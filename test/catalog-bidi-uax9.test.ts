@@ -327,6 +327,65 @@ describe("Catalog Unicode Bidirectional Algorithm (UAX #9)", () => {
     }
   });
 
+  it("bounds work linearly on long nested-FSI paragraphs (DoS regression across x86_64, arm64, and wasm32)", () => {
+    const checkLevels = (lvls: Uint8Array, n: number, label: string): void => {
+      for (let i = 0; i < n; i++) {
+        const exp = i < 62 ? i * 2 : 124;
+        assert.equal(lvls[i], exp, `${label}: level mismatch at index ${String(i)}`);
+      }
+    };
+
+    // 4,096 consecutive FSIs on x86_64, arm64, and wasm32 (with strict interpreter step cap that quadratic O(N^2) exceeds by >18x).
+    const n4k = 4096;
+    const fsi4k = new Uint8Array(n4k).fill(15);
+    for (const arch of ["x86_64", "arm64"] as const) {
+      const r = callNative(
+        arch,
+        "explicit_levels",
+        [fsi4k, new Uint8Array(n4k), new Uint8Array(n4k), new Uint8Array(512)],
+        [{ buf: 0 }, n4k, 0, { buf: 1 }, { buf: 2 }, { buf: 3 }],
+        true,
+      );
+      assert.equal(r.result, 0, `${arch} 4k nested FSI status`);
+      checkLevels(r.buffers[2]!, n4k, `${arch} 4k nested FSI`);
+    }
+
+    const decoded = decodeWasmModule(loadHexBytes("catalog/bidi/explicit_levels@0.0.0/wasm32/code.hex"));
+    assert.equal(decoded.ok, true);
+    const inst = instantiateModule(decoded.module, {
+      limits: { ...WASM_LIMITS, maxSteps: 15_000_000 },
+      imports: [],
+      hooks: null,
+    });
+    assert.equal(inst.ok, true);
+    const mem = inst.instance.memories[0]!;
+    mem.bytes.fill(15, 0, n4k);
+    const wRes = callExport(inst.instance, "explicit_levels", [
+      i32Val(0),
+      i32Val(n4k),
+      i32Val(0),
+      i32Val(4096),
+      i32Val(8192),
+      i32Val(16384),
+    ]);
+    assert.equal(wRes.status, "returned", `wasm32 4k nested FSI must finish within 15M steps (status=${wRes.status})`);
+    assert.ok(wRes.steps < 15_000_000, `wasm32 4k nested FSI took ${String(wRes.steps)} steps`);
+    checkLevels(mem.bytes.subarray(8192, 8192 + n4k), n4k, "wasm32 4k nested FSI");
+
+    // 65,536 consecutive FSIs on native x86_64 (contract ceiling; quadratic scan would exceed 2.1B iterations).
+    const n64k = 65536;
+    const fsi64k = new Uint8Array(n64k).fill(15);
+    const r64k = callNative(
+      "x86_64",
+      "explicit_levels",
+      [fsi64k, new Uint8Array(n64k), new Uint8Array(n64k), new Uint8Array(512)],
+      [{ buf: 0 }, n64k, 0, { buf: 1 }, { buf: 2 }, { buf: 3 }],
+      true,
+    );
+    assert.equal(r64k.result, 0, "x86_64 64k nested FSI status");
+    checkLevels(r64k.buffers[2]!, n64k, "x86_64 64k nested FSI");
+  });
+
   it("proves all 9 Z3 proof obligations (class_lookup, bracket_lookup, paragraph_level x x86_64/arm64/wasm32) when Z3 is available", (t) => {
     const z3Check = spawnSync("z3", ["--version"], { encoding: "utf8" });
     if (z3Check.status !== 0) {

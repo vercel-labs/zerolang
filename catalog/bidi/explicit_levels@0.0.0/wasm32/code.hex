@@ -12,9 +12,9 @@
 0021: 02                                                                                                 ; 2 exports
 0022: 06 6d 65 6d 6f 72 79 02 00                                                                         ; export "memory" mem 0
 002b: 0f 65 78 70 6c 69 63 69 74 5f 6c 65 76 65 6c 73 00 00                                              ; export "explicit_levels" func 0
-003d: 0a 9a 08                                                                                           ; code section (fix-sizes)
+003d: 0a b7 08                                                                                           ; code section (fix-sizes)
 0040: 01                                                                                                 ; 1 body
-0041: 97 08                                                                                              ; body size
+0041: b4 08                                                                                              ; body size
 0043: 01 0d 7f                                                                                           ; 13 i32 locals: 6=pl,7=sp,8=ovf_iso,9=ovf_emb,10=valid_iso,11=i,12=c,13=cur_lvl,14=cur_ovr,15=is_rtl/j,16=iso_d,17=cj/nxt,18=addr
 0046: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                                                             ; if (u)len > 65536 return -1
 0053: 20 05 41 80 fd 0f 4b 04 40 41 7f 0f 0b                                                             ; if (u)scratch > 261632 (262144-512) return -1
@@ -50,60 +50,62 @@
 0197: 20 0e 04 40 20 03 20 0b 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b 20 12 20 0e 41 01 6b 3a 00 00 0b ; if cur_ovr: out_cls[i]=cur_ovr-1
 01b8: 41 00 21 0f                                                                                        ; is_rtl = 0
 01bc: 20 0c 41 0e 46 04 40 41 01 21 0f 05                                                                ; if c == 14: is_rtl = 1 else
-01c8: 20 0c 41 0f 46 04 40                                                                               ; if c == 15 (FSI)
-01cf: 20 0b 41 01 6a 21 0f 41 00 21 10                                                                   ; j = i + 1 (in local 15); iso_d = 0; local 17=result(0)
-01da: 41 00 21 11                                                                                        ; fsi_res = 0
-01de: 02 40 03 40                                                                                        ; block $fe; loop $fl
-01e2: 20 0f 20 01 4f 0d 01                                                                               ; if j >= len br $fe
-01e9: 20 00 20 0f 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b                                              ; addr=orig+j; guard
-01fb: 20 12 2d 00 00 22 0c                                                                               ; cj = load8_u(addr) (reuse local 12!)
-0202: 41 0d 6b 41 02 4d 04 40 20 10 41 01 6a 21 10 05                                                    ; if 13<=cj<=15: iso_d++ else
-0212: 20 0c 41 10 46 04 40 20 10 45 04 40 0c 04 05 20 10 41 01 6b 21 10 0b 05                            ; if cj==16: if iso_d==0 { br $fe } else { iso_d-- } else
-022a: 20 10 45 04 40 20 0c 45 0d 04 20 0c 41 02 4d 04 40 41 01 21 11 0c 05 0b 0b 0b 0b                   ; if iso_d==0: if cj==0 br $fe; if cj<=2: fsi_res=1; br $fe
-0245: 20 0f 41 01 6a 21 0f 0c 00 0b 0b                                                                   ; j++; br $fl; end loop; end block
-0250: 20 11 21 0f                                                                                        ; is_rtl = fsi_res
-0254: 0b 0b                                                                                              ; end if c==15; end if c==14
+01c8: 20 0c 41 0f 46 20 08 45 71 20 09 45 71 20 0d 41 fd 00 49 71 20 07 41 fd 00 49 71 04 40             ; if c==15 && !ovf_iso && !ovf_emb && cur_lvl<125 && sp<125
+01e5: 20 0b 41 01 6a 21 0f 41 00 21 10                                                                   ; j = i + 1 (in local 15); iso_d = 0; local 17=result(0)
+01f0: 41 00 21 11                                                                                        ; fsi_res = 0
+01f4: 02 40                                                                                              ; block $fe
+01f6: 03 40                                                                                              ; loop $fl
+01f8: 20 0f 20 01 4f 0d 01                                                                               ; if j >= len br $fe
+01ff: 20 00 20 0f 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b                                              ; addr=orig+j; guard
+0211: 20 12 2d 00 00 22 0c                                                                               ; cj = load8_u(addr) (reuse local 12!)
+0218: 20 0c 41 09 46 0d 01                                                                               ; if cj == 9 (B) br $fe
+021f: 41 0d 6b 41 02 4d 04 40 20 10 41 01 6a 21 10 05                                                    ; if 13<=cj<=15: iso_d++ else
+022f: 20 0c 41 10 46 04 40 20 10 45 04 40 0c 04 05 20 10 41 01 6b 21 10 0b 05                            ; if cj==16: if iso_d==0 { br $fe } else { iso_d-- } else
+0247: 20 10 45 04 40 20 0c 45 0d 04 20 0c 41 02 4d 04 40 41 01 21 11 0c 05 0b 0b 0b 0b                   ; if iso_d==0: if cj==0 br $fe; if cj<=2: fsi_res=1; br $fe
+0262: 20 0f 41 01 6a 21 0f 0c 00 0b 0b                                                                   ; j++; br $fl; end loop; end block
+026d: 20 11 21 0f                                                                                        ; is_rtl = fsi_res
+0271: 0b 0b                                                                                              ; end if c==15; end if c==14
 ; iso_push
-0256: 20 0f 04 40 20 0d 41 01 6a 41 01 72 21 11 05 20 0d 41 02 6a 41 7e 71 21 11 0b                      ; nxt = is_rtl ? (cur+1)|1 : (cur+2)&~1
-0270: 20 11 41 fd 00 4d 20 08 45 71 20 09 45 71 20 07 41 fd 00 49 71 04 40                               ; if nxt<=125 && !ovf_iso && !ovf_emb && sp<125
-0287: 20 0a 41 01 6a 21 0a 20 07 41 01 6a 22 07 20 05 6a 22 12 20 11 3a 00 00                            ; valid_iso++; sp++; stack_lvl[sp]=nxt
-029f: 20 12 41 00 3a 00 80 01 20 12 41 01 3a 00 80 02                                                    ; stack_ovr[sp]=0; stack_iso[sp]=1
-02af: 05 20 08 41 01 6a 21 08 0b                                                                         ; else ovf_iso++
-02b8: 05                                                                                                 ; else
+0273: 20 0f 04 40 20 0d 41 01 6a 41 01 72 21 11 05 20 0d 41 02 6a 41 7e 71 21 11 0b                      ; nxt = is_rtl ? (cur+1)|1 : (cur+2)&~1
+028d: 20 11 41 fd 00 4d 20 08 45 71 20 09 45 71 20 07 41 fd 00 49 71 04 40                               ; if nxt<=125 && !ovf_iso && !ovf_emb && sp<125
+02a4: 20 0a 41 01 6a 21 0a 20 07 41 01 6a 22 07 20 05 6a 22 12 20 11 3a 00 00                            ; valid_iso++; sp++; stack_lvl[sp]=nxt
+02bc: 20 12 41 00 3a 00 80 01 20 12 41 01 3a 00 80 02                                                    ; stack_ovr[sp]=0; stack_iso[sp]=1
+02cc: 05 20 08 41 01 6a 21 08 0b                                                                         ; else ovf_iso++
+02d5: 05                                                                                                 ; else
 ; if c == 16 (PDI)
-02b9: 20 0c 41 10 46 04 40                                                                               ; if c == 16
-02c0: 20 08 04 40 20 08 41 01 6b 21 08 05                                                                ; if ovf_iso: ovf_iso-- else
-02cc: 20 0a 04 40 41 00 21 09                                                                            ; if valid_iso: ovf_emb = 0
-02d4: 02 40 03 40                                                                                        ; block $pe; loop $pl
-02d8: 20 07 45 0d 01                                                                                     ; if sp == 0 br $pe
-02dd: 20 07 41 fd 00 4b 0d 01                                                                            ; guard sp <= 125
-02e5: 20 05 20 07 6a 2d 00 80 02 0d 01                                                                   ; if stack_iso[sp] != 0 br $pe
-02f0: 20 07 41 01 6b 21 07 0c 00 0b 0b                                                                   ; sp--; br $pl; end loop; end block
-02fb: 20 07 04 40 20 07 41 01 6b 21 07 0b                                                                ; if sp != 0: sp--
-0307: 20 0a 41 01 6b 21 0a 0b 0b                                                                         ; valid_iso--; end if valid_iso; end if ovf_iso
-0310: 20 07 41 fd 00 4b 04 40 41 7f 0f 0b                                                                ; guard sp <= 125
-031c: 20 05 20 07 6a 22 12 2d 00 00 21 0d 20 12 2d 00 80 01 21 0e                                        ; cur_lvl=stack_lvl[sp]; cur_ovr=stack_ovr[sp]
-0330: 20 04 20 0b 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b 20 12 20 0d 3a 00 00                         ; out_lvl[i] = cur_lvl
-0349: 20 0e 04 40 20 03 20 0b 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b 20 12 20 0e 41 01 6b 3a 00 00 0b ; if cur_ovr: out_cls[i]=cur_ovr-1
-036a: 05                                                                                                 ; else
+02d6: 20 0c 41 10 46 04 40                                                                               ; if c == 16
+02dd: 20 08 04 40 20 08 41 01 6b 21 08 05                                                                ; if ovf_iso: ovf_iso-- else
+02e9: 20 0a 04 40 41 00 21 09                                                                            ; if valid_iso: ovf_emb = 0
+02f1: 02 40 03 40                                                                                        ; block $pe; loop $pl
+02f5: 20 07 45 0d 01                                                                                     ; if sp == 0 br $pe
+02fa: 20 07 41 fd 00 4b 0d 01                                                                            ; guard sp <= 125
+0302: 20 05 20 07 6a 2d 00 80 02 0d 01                                                                   ; if stack_iso[sp] != 0 br $pe
+030d: 20 07 41 01 6b 21 07 0c 00 0b 0b                                                                   ; sp--; br $pl; end loop; end block
+0318: 20 07 04 40 20 07 41 01 6b 21 07 0b                                                                ; if sp != 0: sp--
+0324: 20 0a 41 01 6b 21 0a 0b 0b                                                                         ; valid_iso--; end if valid_iso; end if ovf_iso
+032d: 20 07 41 fd 00 4b 04 40 41 7f 0f 0b                                                                ; guard sp <= 125
+0339: 20 05 20 07 6a 22 12 2d 00 00 21 0d 20 12 2d 00 80 01 21 0e                                        ; cur_lvl=stack_lvl[sp]; cur_ovr=stack_ovr[sp]
+034d: 20 04 20 0b 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b 20 12 20 0d 3a 00 00                         ; out_lvl[i] = cur_lvl
+0366: 20 0e 04 40 20 03 20 0b 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b 20 12 20 0e 41 01 6b 3a 00 00 0b ; if cur_ovr: out_cls[i]=cur_ovr-1
+0387: 05                                                                                                 ; else
 ; if c == 22 (PDF)
-036b: 20 0c 41 16 46 04 40                                                                               ; if c == 22
-0372: 20 08 45 04 40                                                                                     ; if ovf_iso == 0
-0377: 20 09 04 40 20 09 41 01 6b 21 09 05                                                                ; if ovf_emb: ovf_emb-- else
-0383: 20 07 04 40 20 05 20 07 6a 2d 00 80 02 45 04 40 20 07 41 01 6b 21 07 0b 0b 0b 0b                   ; if sp!=0 && stack_iso[sp]==0: sp--
-039e: 20 04 20 0b 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b 20 12 41 ff 01 3a 00 00                      ; out_lvl[i] = 0xff
-03b8: 05                                                                                                 ; else
+0388: 20 0c 41 16 46 04 40                                                                               ; if c == 22
+038f: 20 08 45 04 40                                                                                     ; if ovf_iso == 0
+0394: 20 09 04 40 20 09 41 01 6b 21 09 05                                                                ; if ovf_emb: ovf_emb-- else
+03a0: 20 07 04 40 20 05 20 07 6a 2d 00 80 02 45 04 40 20 07 41 01 6b 21 07 0b 0b 0b 0b                   ; if sp!=0 && stack_iso[sp]==0: sp--
+03bb: 20 04 20 0b 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b 20 12 41 ff 01 3a 00 00                      ; out_lvl[i] = 0xff
+03d5: 05                                                                                                 ; else
 ; if c == 9 (B)
-03b9: 20 0c 41 09 46 04 40                                                                               ; if c == 9
-03c0: 41 00 21 07 41 00 21 08 41 00 21 09 41 00 21 0a                                                    ; sp=0; ovf_iso=0; ovf_emb=0; valid_iso=0
-03d0: 20 04 20 0b 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b 20 12 20 06 3a 00 00                         ; out_lvl[i] = pl
-03e9: 05                                                                                                 ; else
+03d6: 20 0c 41 09 46 04 40                                                                               ; if c == 9
+03dd: 41 00 21 07 41 00 21 08 41 00 21 09 41 00 21 0a                                                    ; sp=0; ovf_iso=0; ovf_emb=0; valid_iso=0
+03ed: 20 04 20 0b 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b 20 12 20 06 3a 00 00                         ; out_lvl[i] = pl
+0406: 05                                                                                                 ; else
 ; if c == 17 (BN)
-03ea: 20 0c 41 11 46 04 40                                                                               ; if c == 17
-03f1: 20 04 20 0b 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b 20 12 41 ff 01 3a 00 00                      ; out_lvl[i] = 0xff
-040b: 05                                                                                                 ; else (X6)
-040c: 20 04 20 0b 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b 20 12 20 0d 3a 00 00                         ; out_lvl[i] = cur_lvl
-0425: 20 0e 04 40 20 03 20 0b 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b 20 12 20 0e 41 01 6b 3a 00 00 0b ; if cur_ovr: out_cls[i]=cur_ovr-1
-0446: 0b 0b 0b 0b 0b 0b                                                                                  ; end 6 ifs
-044c: 20 0b 41 01 6a 21 0b 0c 00 0b 0b                                                                   ; i++; br $main; end loop; end block
-0457: 41 00 0b                                                                                           ; return 0; end
+0407: 20 0c 41 11 46 04 40                                                                               ; if c == 17
+040e: 20 04 20 0b 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b 20 12 41 ff 01 3a 00 00                      ; out_lvl[i] = 0xff
+0428: 05                                                                                                 ; else (X6)
+0429: 20 04 20 0b 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b 20 12 20 0d 3a 00 00                         ; out_lvl[i] = cur_lvl
+0442: 20 0e 04 40 20 03 20 0b 6a 22 12 41 ff ff 0f 4b 04 40 41 7f 0f 0b 20 12 20 0e 41 01 6b 3a 00 00 0b ; if cur_ovr: out_cls[i]=cur_ovr-1
+0463: 0b 0b 0b 0b 0b 0b                                                                                  ; end 6 ifs
+0469: 20 0b 41 01 6a 21 0b 0c 00 0b 0b                                                                   ; i++; br $main; end loop; end block
+0474: 41 00 0b                                                                                           ; return 0; end

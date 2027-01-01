@@ -16,11 +16,11 @@
 001d: 41 c6 81 80 00 00 00 00        ; mov byte [r9+128], 0
 0025: 41 c6 81 00 01 00 00 00        ; mov byte [r9+256], 0
 002d: 49 39 f6                       ; main_loop: cmp r14, rsi
-0030: 0f 83 25 02 00 00              ; jae done (0x25b)
+0030: 0f 83 57 02 00 00              ; jae done (0x28d)
 0036: 46 0f b6 3c 37                 ; movzx r15d, byte [rdi+r14]
 003b: 46 88 3c 31                    ; mov byte [rcx+r14], r15b
 003f: 48 83 fb 7d                    ; cmp rbx, 125
-0043: 0f 87 12 02 00 00              ; ja done (0x25b)
+0043: 0f 87 44 02 00 00              ; ja done (0x28d)
 0049: 41 0f b6 04 19                 ; movzx eax, byte [r9+rbx]
 004e: 45 0f b6 94 19 80 00 00 00     ; movzx r10d, byte [r9+rbx+128]
 0057: 45 8d 5f ee                    ; lea r11d, [r15 - 18]
@@ -55,10 +55,10 @@
 00b6: 75 03                          ; jnz emb_x9 (0xbb)
 00b8: 49 ff c4                       ; inc r12
 00bb: 43 c6 04 30 ff                 ; emb_x9: mov byte [r8+r14], 0xff
-00c0: e9 8e 01 00 00                 ; jmp next_i (0x253)
+00c0: e9 c0 01 00 00                 ; jmp next_i (0x285)
 00c5: 45 8d 5f f3                    ; chk_iso: lea r11d, [r15 - 13]
 00c9: 41 83 fb 02                    ; cmp r11d, 2
-00cd: 0f 87 c6 00 00 00              ; ja chk_pdi (0x199)
+00cd: 0f 87 f8 00 00 00              ; ja chk_pdi (0x1cb)
 00d3: 43 88 04 30                    ; mov byte [r8+r14], al
 00d7: 45 85 d2                       ; test r10d, r10d
 00da: 74 07                          ; jz iso_dir (0xe3)
@@ -66,128 +66,138 @@
 00df: 46 88 14 31                    ; mov byte [rcx+r14], r10b
 00e3: 45 31 d2                       ; iso_dir: xor r10d, r10d
 00e6: 41 83 ff 0d                    ; cmp r15d, 13
-00ea: 74 60                          ; je iso_push (0x14c)
-00ec: 41 83 ff 0e                    ; cmp r15d, 14
-00f0: 75 08                          ; jne fsi_scan (0xfa)
-00f2: 41 ba 01 00 00 00              ; mov r10d, 1
-00f8: eb 52                          ; jmp iso_push (0x14c)
-00fa: 4d 8d 56 01                    ; fsi_scan: lea r10, [r14 + 1]
-00fe: 45 31 db                       ; xor r11d, r11d
-0101: 49 39 f2                       ; fsi_loop: cmp r10, rsi
-0104: 73 3b                          ; jae fsi_ltr (0x141)
-0106: 46 0f b6 3c 17                 ; movzx r15d, byte [rdi+r10]
-010b: 41 83 ff 0d                    ; cmp r15d, 13
-010f: 72 1b                          ; jb fsi_chk_str (0x12c)
-0111: 41 83 ff 0f                    ; cmp r15d, 15
-0115: 77 05                          ; ja fsi_chk_pdi (0x11c)
-0117: 49 ff c3                       ; inc r11
-011a: eb 20                          ; jmp fsi_next (0x13c)
-011c: 41 83 ff 10                    ; fsi_chk_pdi: cmp r15d, 16
-0120: 75 1a                          ; jne fsi_next (0x13c)
-0122: 4d 85 db                       ; test r11, r11
-0125: 74 1a                          ; jz fsi_ltr (0x141)
-0127: 49 ff cb                       ; dec r11
-012a: eb 10                          ; jmp fsi_next (0x13c)
-012c: 4d 85 db                       ; fsi_chk_str: test r11, r11
-012f: 75 0b                          ; jnz fsi_next (0x13c)
-0131: 45 85 ff                       ; test r15d, r15d
-0134: 74 0b                          ; jz fsi_ltr (0x141)
-0136: 41 83 ff 02                    ; cmp r15d, 2
-013a: 76 0a                          ; jbe fsi_rtl (0x146)
-013c: 49 ff c2                       ; fsi_next: inc r10
-013f: eb c0                          ; jmp fsi_loop (0x101)
-0141: 45 31 d2                       ; fsi_ltr: xor r10d, r10d
-0144: eb 06                          ; jmp iso_push (0x14c)
-0146: 41 ba 01 00 00 00              ; fsi_rtl: mov r10d, 1
-014c: 45 85 d2                       ; iso_push: test r10d, r10d
-014f: 74 07                          ; jz iso_ltr_lvl (0x158)
-0151: ff c0                          ; inc eax
-0153: 83 c8 01                       ; or eax, 1
-0156: eb 06                          ; jmp iso_chk (0x15e)
-0158: 83 c0 02                       ; iso_ltr_lvl: add eax, 2
-015b: 83 e0 fe                       ; and eax, -2
-015e: 83 f8 7d                       ; iso_chk: cmp eax, 125
-0161: 77 2e                          ; ja iso_ovf (0x191)
-0163: 48 85 ed                       ; test rbp, rbp
-0166: 75 29                          ; jnz iso_ovf (0x191)
-0168: 4d 85 e4                       ; test r12, r12
-016b: 75 24                          ; jnz iso_ovf (0x191)
-016d: 48 83 fb 7d                    ; cmp rbx, 125
-0171: 73 1e                          ; jae iso_ovf (0x191)
-0173: 49 ff c5                       ; inc r13
-0176: 48 ff c3                       ; inc rbx
-0179: 41 88 04 19                    ; mov byte [r9+rbx], al
-017d: 41 c6 84 19 80 00 00 00 00     ; mov byte [r9+rbx+128], 0
-0186: 41 c6 84 19 00 01 00 00 01     ; mov byte [r9+rbx+256], 1
-018f: eb 03                          ; jmp iso_done (0x194)
-0191: 48 ff c5                       ; iso_ovf: inc rbp
-0194: e9 ba 00 00 00                 ; iso_done: jmp next_i (0x253)
-0199: 41 83 ff 10                    ; chk_pdi: cmp r15d, 16
-019d: 75 52                          ; jne chk_pdf (0x1f1)
-019f: 48 85 ed                       ; test rbp, rbp
-01a2: 74 05                          ; jz pdi_valid (0x1a9)
-01a4: 48 ff cd                       ; dec rbp
-01a7: eb 28                          ; jmp pdi_out (0x1d1)
-01a9: 4d 85 ed                       ; pdi_valid: test r13, r13
-01ac: 74 23                          ; jz pdi_out (0x1d1)
-01ae: 45 31 e4                       ; xor r12d, r12d
-01b1: 48 85 db                       ; pdi_pop: test rbx, rbx
-01b4: 74 18                          ; jz pdi_pop_done (0x1ce)
-01b6: 41 80 bc 19 00 01 00 00 00     ; cmp byte [r9+rbx+256], 0
-01bf: 75 05                          ; jnz pdi_pop_iso (0x1c6)
-01c1: 48 ff cb                       ; dec rbx
-01c4: eb eb                          ; jmp pdi_pop (0x1b1)
-01c6: 48 85 db                       ; pdi_pop_iso: test rbx, rbx
-01c9: 74 03                          ; jz pdi_pop_done (0x1ce)
-01cb: 48 ff cb                       ; dec rbx
-01ce: 49 ff cd                       ; pdi_pop_done: dec r13
-01d1: 41 0f b6 04 19                 ; pdi_out: movzx eax, byte [r9+rbx]
-01d6: 43 88 04 30                    ; mov byte [r8+r14], al
-01da: 45 0f b6 94 19 80 00 00 00     ; movzx r10d, byte [r9+rbx+128]
-01e3: 45 85 d2                       ; test r10d, r10d
-01e6: 74 07                          ; jz pdi_next (0x1ef)
-01e8: 41 ff ca                       ; dec r10d
-01eb: 46 88 14 31                    ; mov byte [rcx+r14], r10b
-01ef: eb 62                          ; pdi_next: jmp next_i (0x253)
-01f1: 41 83 ff 16                    ; chk_pdf: cmp r15d, 22
-01f5: 75 29                          ; jne chk_b (0x220)
-01f7: 48 85 ed                       ; test rbp, rbp
-01fa: 75 1d                          ; jnz pdf_x9 (0x219)
-01fc: 4d 85 e4                       ; test r12, r12
-01ff: 74 05                          ; jz pdf_pop (0x206)
-0201: 49 ff cc                       ; dec r12
-0204: eb 13                          ; jmp pdf_x9 (0x219)
-0206: 48 85 db                       ; pdf_pop: test rbx, rbx
-0209: 74 0e                          ; jz pdf_x9 (0x219)
-020b: 41 80 bc 19 00 01 00 00 00     ; cmp byte [r9+rbx+256], 0
-0214: 75 03                          ; jnz pdf_x9 (0x219)
-0216: 48 ff cb                       ; dec rbx
-0219: 43 c6 04 30 ff                 ; pdf_x9: mov byte [r8+r14], 0xff
-021e: eb 33                          ; jmp next_i (0x253)
-0220: 41 83 ff 09                    ; chk_b: cmp r15d, 9
-0224: 75 10                          ; jne chk_bn (0x236)
-0226: 31 db                          ; xor ebx, ebx
-0228: 31 ed                          ; xor ebp, ebp
-022a: 45 31 e4                       ; xor r12d, r12d
-022d: 45 31 ed                       ; xor r13d, r13d
-0230: 43 88 14 30                    ; mov byte [r8+r14], dl
-0234: eb 1d                          ; jmp next_i (0x253)
-0236: 41 83 ff 11                    ; chk_bn: cmp r15d, 17
-023a: 75 07                          ; jne x6_def (0x243)
-023c: 43 c6 04 30 ff                 ; mov byte [r8+r14], 0xff
-0241: eb 10                          ; jmp next_i (0x253)
-0243: 43 88 04 30                    ; x6_def: mov byte [r8+r14], al
-0247: 45 85 d2                       ; test r10d, r10d
-024a: 74 07                          ; jz next_i (0x253)
-024c: 41 ff ca                       ; dec r10d
-024f: 46 88 14 31                    ; mov byte [rcx+r14], r10b
-0253: 49 ff c6                       ; next_i: inc r14
-0256: e9 d2 fd ff ff                 ; jmp main_loop (0x2d)
-025b: 31 c0                          ; done: xor eax, eax
-025d: 41 5f                          ; pop r15
-025f: 41 5e                          ; pop r14
-0261: 41 5d                          ; pop r13
-0263: 41 5c                          ; pop r12
-0265: 5d                             ; pop rbp
-0266: 5b                             ; pop rbx
-0267: c3                             ; ret
+00ea: 0f 84 8e 00 00 00              ; je iso_push (0x17e)
+00f0: 41 83 ff 0e                    ; cmp r15d, 14
+00f4: 75 0b                          ; jne fsi_scan (0x101)
+00f6: 41 ba 01 00 00 00              ; mov r10d, 1
+00fc: e9 7d 00 00 00                 ; jmp iso_push (0x17e)
+0101: 48 85 ed                       ; fsi_scan: test rbp, rbp
+0104: 0f 85 b9 00 00 00              ; jnz iso_ovf (0x1c3)
+010a: 4d 85 e4                       ; test r12, r12
+010d: 0f 85 b0 00 00 00              ; jnz iso_ovf (0x1c3)
+0113: 83 f8 7d                       ; cmp eax, 125
+0116: 0f 83 a7 00 00 00              ; jae iso_ovf (0x1c3)
+011c: 48 83 fb 7d                    ; cmp rbx, 125
+0120: 0f 83 9d 00 00 00              ; jae iso_ovf (0x1c3)
+0126: 4d 8d 56 01                    ; lea r10, [r14 + 1]
+012a: 45 31 db                       ; xor r11d, r11d
+012d: 49 39 f2                       ; fsi_loop: cmp r10, rsi
+0130: 73 41                          ; jae fsi_ltr (0x173)
+0132: 46 0f b6 3c 17                 ; movzx r15d, byte [rdi+r10]
+0137: 41 83 ff 09                    ; cmp r15d, 9
+013b: 74 36                          ; je fsi_ltr (0x173)
+013d: 41 83 ff 0d                    ; cmp r15d, 13
+0141: 72 1b                          ; jb fsi_chk_str (0x15e)
+0143: 41 83 ff 0f                    ; cmp r15d, 15
+0147: 77 05                          ; ja fsi_chk_pdi (0x14e)
+0149: 49 ff c3                       ; inc r11
+014c: eb 20                          ; jmp fsi_next (0x16e)
+014e: 41 83 ff 10                    ; fsi_chk_pdi: cmp r15d, 16
+0152: 75 1a                          ; jne fsi_next (0x16e)
+0154: 4d 85 db                       ; test r11, r11
+0157: 74 1a                          ; jz fsi_ltr (0x173)
+0159: 49 ff cb                       ; dec r11
+015c: eb 10                          ; jmp fsi_next (0x16e)
+015e: 4d 85 db                       ; fsi_chk_str: test r11, r11
+0161: 75 0b                          ; jnz fsi_next (0x16e)
+0163: 45 85 ff                       ; test r15d, r15d
+0166: 74 0b                          ; jz fsi_ltr (0x173)
+0168: 41 83 ff 02                    ; cmp r15d, 2
+016c: 76 0a                          ; jbe fsi_rtl (0x178)
+016e: 49 ff c2                       ; fsi_next: inc r10
+0171: eb ba                          ; jmp fsi_loop (0x12d)
+0173: 45 31 d2                       ; fsi_ltr: xor r10d, r10d
+0176: eb 06                          ; jmp iso_push (0x17e)
+0178: 41 ba 01 00 00 00              ; fsi_rtl: mov r10d, 1
+017e: 45 85 d2                       ; iso_push: test r10d, r10d
+0181: 74 07                          ; jz iso_ltr_lvl (0x18a)
+0183: ff c0                          ; inc eax
+0185: 83 c8 01                       ; or eax, 1
+0188: eb 06                          ; jmp iso_chk (0x190)
+018a: 83 c0 02                       ; iso_ltr_lvl: add eax, 2
+018d: 83 e0 fe                       ; and eax, -2
+0190: 83 f8 7d                       ; iso_chk: cmp eax, 125
+0193: 77 2e                          ; ja iso_ovf (0x1c3)
+0195: 48 85 ed                       ; test rbp, rbp
+0198: 75 29                          ; jnz iso_ovf (0x1c3)
+019a: 4d 85 e4                       ; test r12, r12
+019d: 75 24                          ; jnz iso_ovf (0x1c3)
+019f: 48 83 fb 7d                    ; cmp rbx, 125
+01a3: 73 1e                          ; jae iso_ovf (0x1c3)
+01a5: 49 ff c5                       ; inc r13
+01a8: 48 ff c3                       ; inc rbx
+01ab: 41 88 04 19                    ; mov byte [r9+rbx], al
+01af: 41 c6 84 19 80 00 00 00 00     ; mov byte [r9+rbx+128], 0
+01b8: 41 c6 84 19 00 01 00 00 01     ; mov byte [r9+rbx+256], 1
+01c1: eb 03                          ; jmp iso_done (0x1c6)
+01c3: 48 ff c5                       ; iso_ovf: inc rbp
+01c6: e9 ba 00 00 00                 ; iso_done: jmp next_i (0x285)
+01cb: 41 83 ff 10                    ; chk_pdi: cmp r15d, 16
+01cf: 75 52                          ; jne chk_pdf (0x223)
+01d1: 48 85 ed                       ; test rbp, rbp
+01d4: 74 05                          ; jz pdi_valid (0x1db)
+01d6: 48 ff cd                       ; dec rbp
+01d9: eb 28                          ; jmp pdi_out (0x203)
+01db: 4d 85 ed                       ; pdi_valid: test r13, r13
+01de: 74 23                          ; jz pdi_out (0x203)
+01e0: 45 31 e4                       ; xor r12d, r12d
+01e3: 48 85 db                       ; pdi_pop: test rbx, rbx
+01e6: 74 18                          ; jz pdi_pop_done (0x200)
+01e8: 41 80 bc 19 00 01 00 00 00     ; cmp byte [r9+rbx+256], 0
+01f1: 75 05                          ; jnz pdi_pop_iso (0x1f8)
+01f3: 48 ff cb                       ; dec rbx
+01f6: eb eb                          ; jmp pdi_pop (0x1e3)
+01f8: 48 85 db                       ; pdi_pop_iso: test rbx, rbx
+01fb: 74 03                          ; jz pdi_pop_done (0x200)
+01fd: 48 ff cb                       ; dec rbx
+0200: 49 ff cd                       ; pdi_pop_done: dec r13
+0203: 41 0f b6 04 19                 ; pdi_out: movzx eax, byte [r9+rbx]
+0208: 43 88 04 30                    ; mov byte [r8+r14], al
+020c: 45 0f b6 94 19 80 00 00 00     ; movzx r10d, byte [r9+rbx+128]
+0215: 45 85 d2                       ; test r10d, r10d
+0218: 74 07                          ; jz pdi_next (0x221)
+021a: 41 ff ca                       ; dec r10d
+021d: 46 88 14 31                    ; mov byte [rcx+r14], r10b
+0221: eb 62                          ; pdi_next: jmp next_i (0x285)
+0223: 41 83 ff 16                    ; chk_pdf: cmp r15d, 22
+0227: 75 29                          ; jne chk_b (0x252)
+0229: 48 85 ed                       ; test rbp, rbp
+022c: 75 1d                          ; jnz pdf_x9 (0x24b)
+022e: 4d 85 e4                       ; test r12, r12
+0231: 74 05                          ; jz pdf_pop (0x238)
+0233: 49 ff cc                       ; dec r12
+0236: eb 13                          ; jmp pdf_x9 (0x24b)
+0238: 48 85 db                       ; pdf_pop: test rbx, rbx
+023b: 74 0e                          ; jz pdf_x9 (0x24b)
+023d: 41 80 bc 19 00 01 00 00 00     ; cmp byte [r9+rbx+256], 0
+0246: 75 03                          ; jnz pdf_x9 (0x24b)
+0248: 48 ff cb                       ; dec rbx
+024b: 43 c6 04 30 ff                 ; pdf_x9: mov byte [r8+r14], 0xff
+0250: eb 33                          ; jmp next_i (0x285)
+0252: 41 83 ff 09                    ; chk_b: cmp r15d, 9
+0256: 75 10                          ; jne chk_bn (0x268)
+0258: 31 db                          ; xor ebx, ebx
+025a: 31 ed                          ; xor ebp, ebp
+025c: 45 31 e4                       ; xor r12d, r12d
+025f: 45 31 ed                       ; xor r13d, r13d
+0262: 43 88 14 30                    ; mov byte [r8+r14], dl
+0266: eb 1d                          ; jmp next_i (0x285)
+0268: 41 83 ff 11                    ; chk_bn: cmp r15d, 17
+026c: 75 07                          ; jne x6_def (0x275)
+026e: 43 c6 04 30 ff                 ; mov byte [r8+r14], 0xff
+0273: eb 10                          ; jmp next_i (0x285)
+0275: 43 88 04 30                    ; x6_def: mov byte [r8+r14], al
+0279: 45 85 d2                       ; test r10d, r10d
+027c: 74 07                          ; jz next_i (0x285)
+027e: 41 ff ca                       ; dec r10d
+0281: 46 88 14 31                    ; mov byte [rcx+r14], r10b
+0285: 49 ff c6                       ; next_i: inc r14
+0288: e9 a0 fd ff ff                 ; jmp main_loop (0x2d)
+028d: 31 c0                          ; done: xor eax, eax
+028f: 41 5f                          ; pop r15
+0291: 41 5e                          ; pop r14
+0293: 41 5d                          ; pop r13
+0295: 41 5c                          ; pop r12
+0297: 5d                             ; pop rbp
+0298: 5b                             ; pop rbx
+0299: c3                             ; ret
