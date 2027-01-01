@@ -103,10 +103,13 @@
       "files": {
         "intent.md": "sha256:065485e980560157835cb1c852abed10f5ae54804f0298cf1eeed714b437ca65",
         "tests/public.json": "sha256:9ff1ad989e6f2db26acb26e902bd9b4223fde6f7ea1850376113674d6805a920",
-        "x86_64/code.hex": "sha256:38a8b1fb929e701df6fec03456eec8332ffe6afc5b5dbeebf0cef1d9f8a85666"
+        "x86_64/code.hex": "sha256:38a8b1fb929e701df6fec03456eec8332ffe6afc5b5dbeebf0cef1d9f8a85666",
+        "x86_64/proof.json": "sha256:f538da537f2902ccfa14c7f3c7e2a5f4a91ae359b7421978c0178dc8422bc2e2",
+        "x86_64/spec.json": "sha256:195ec393b7730a7c960020b3ff5ef9eb7d74457cce8e725ab250313db5649ab7"
       },
-      "bundle_digest": "sha256:281992a7eaa625237c927492879771735b40e240fce1c9d91b7258b7e37795db",
-      "tests_digest": "sha256:8cb2c675767d3953d552c8257dcf60637d7e80991d181f74b6d971f44c222e67"
+      "bundle_digest": "sha256:edeb88710e30af71267c290a6589ac1a52b47ac57ed3d0304f7b88648001c13e",
+      "tests_digest": "sha256:8cb2c675767d3953d552c8257dcf60637d7e80991d181f74b6d971f44c222e67",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, x86_64): mem_unchanged_all, off == -1 or (2 <= off <= len && buf[0] == '\\'' && buf[off-1] == '\\''), short/non-quote rejection, exact witnesses for '', 'x, 'x', and escaped '''', and loop termination; longer escaped strings are additionally verified by the concrete test suite."
     },
     "arm64": {
       "id": "yaml-arm64/single_quoted_end",
@@ -221,11 +224,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:6deb098a938e147413108efe009f91582712dab8cdd62edd8de3237915554d58",
+        "arm64/proof.json": "sha256:5b8e5a70a5cfebbb7cf1f322ed01daa7fd6e6d011c635482240d1a5d0198605e",
+        "arm64/spec.json": "sha256:195ec393b7730a7c960020b3ff5ef9eb7d74457cce8e725ab250313db5649ab7",
         "intent.md": "sha256:065485e980560157835cb1c852abed10f5ae54804f0298cf1eeed714b437ca65",
         "tests/public.json": "sha256:9ff1ad989e6f2db26acb26e902bd9b4223fde6f7ea1850376113674d6805a920"
       },
-      "bundle_digest": "sha256:2462ea9c8fc8de7ed066e922a8e72bf898aa675609edeaef886155873c8e2b6b",
-      "tests_digest": "sha256:8cb2c675767d3953d552c8257dcf60637d7e80991d181f74b6d971f44c222e67"
+      "bundle_digest": "sha256:aa224e0a1235577103fe55a4f146e0d6b171515028525a508516c0a2143518b4",
+      "tests_digest": "sha256:8cb2c675767d3953d552c8257dcf60637d7e80991d181f74b6d971f44c222e67",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, arm64): mem_unchanged_all, off == -1 or (2 <= off <= len && buf[0] == '\\'' && buf[off-1] == '\\''), short/non-quote rejection, exact witnesses for '', 'x, 'x', and escaped '''', and loop termination; longer escaped strings are additionally verified by the concrete test suite."
     },
     "wasm32": {
       "id": "yaml-wasm/single_quoted_end",
@@ -280,10 +286,13 @@
       "files": {
         "intent.md": "sha256:065485e980560157835cb1c852abed10f5ae54804f0298cf1eeed714b437ca65",
         "wasm32/code.hex": "sha256:941cd0073467a05518ccca794f87addafe966a920c8545c91b0a3ce91b2a4e6e",
+        "wasm32/proof.json": "sha256:db3ed0995f1da56b5b50eb9e69f87cf409381a0ba3073fdd476e21b485d6e078",
+        "wasm32/spec.json": "sha256:f4a9dec554086cfa44be231d249eca4cbd0b450c9777ee7274c9dc29be25a2fe",
         "wasm32/tests/public.json": "sha256:49eaa27f07ad42310fe68fc32d34bec0de00b243914826bbe25ac723aa5d6a58"
       },
-      "bundle_digest": "sha256:0b582c322e3f20b1ebecb5cfd7551a0f1a9b81ee088283af190603dbbf58f22f",
-      "tests_digest": "sha256:46e8c156c154c2d141a7117c47157ff9acf3171ac121f10f81cbdb3b91f30067"
+      "bundle_digest": "sha256:672e2fabe6cd6e4782b901ae128011194f36dc36ede4f07896d3f7c56d427e09",
+      "tests_digest": "sha256:46e8c156c154c2d141a7117c47157ff9acf3171ac121f10f81cbdb3b91f30067",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32): mem_unchanged_all, OOB -> -1, off == -1 or (2 <= off <= len && buf[0] == '\\'' && buf[off-1] == '\\''), short/non-quote rejection, exact witnesses for '', 'x, 'x', and escaped '''', and loop termination; longer escaped strings are additionally verified by the concrete test suite."
     }
   }
 }
