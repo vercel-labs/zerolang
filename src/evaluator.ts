@@ -2178,6 +2178,9 @@ function verifyCommand(args: readonly string[]): number {
       process.stdout.write(JSON.stringify(parsedM, null, 2) + "\n");
       return EXIT_REJECTED;
     }
+    if (targetArg !== null && targetArg !== parsedM.macho.target && targetArg !== parsedM.macho.arch_id) {
+      return usageError(`--target "${targetArg}" conflicts with Mach-O target "${parsedM.macho.target}"`);
+    }
     const symM = resolveMachOSymbol(read.bytes, parsedM.macho, symbolArg, symbolVa);
     if (symM.ok === false) {
       process.stdout.write(JSON.stringify(symM, null, 2) + "\n");

@@ -1,0 +1,489 @@
+0000: 04 00 80 d2 ; movz x4, #0 ; x4 = 1048576 (1 MiB)
+0004: 04 02 a0 f2 ; movk x4, #0x0010, lsl #16
+0008: 3f 00 04 eb ; cmp  x1, x4 ; in_len <= 1 MiB
+000c: 88 3c 00 54 ; b.hi ret_err                 ; -> 0x79c
+0010: 3f 10 00 f1 ; cmp  x1, #4 ; in_len >= 4 (SOI + marker)
+0014: 43 3c 00 54 ; b.lo ret_err                 ; -> 0x79c
+0018: 04 00 40 39 ; ldrb w4, [x0, #0] ; SOI: 0xFF 0xD8
+001c: 9f fc 03 f1 ; cmp  x4, #255
+0020: e1 3b 00 54 ; b.ne ret_err                 ; -> 0x79c
+0024: 04 04 40 39 ; ldrb w4, [x0, #1]
+0028: 9f 60 03 f1 ; cmp  x4, #216 ; 0xD8
+002c: 81 3b 00 54 ; b.ne ret_err                 ; -> 0x79c
+0030: 04 00 80 d2 ; movz x4, #0 ; zero tables_out[0..2815] (352 qwords)
+0034: 9f 80 05 f1 ; zt_lp: cmp x4, #352
+0038: 82 00 00 54 ; b.hs zt_dn                   ; -> 0x048
+003c: 5f 78 24 f8 ; str  xzr, [x2, x4, lsl #3]
+0040: 84 04 00 91 ; add  x4, x4, #1
+0044: fc ff ff 17 ; b    zt_lp                   ; -> 0x034
+0048: 04 00 80 d2 ; zt_dn: movz x4, #0 ; zero info_out[0..95] (12 qwords)
+004c: 9f 30 00 f1 ; zi_lp: cmp x4, #12
+0050: 82 00 00 54 ; b.hs zi_dn                   ; -> 0x060
+0054: 7f 78 24 f8 ; str  xzr, [x3, x4, lsl #3]
+0058: 84 04 00 91 ; add  x4, x4, #1
+005c: fc ff ff 17 ; b    zi_lp                   ; -> 0x04c
+0060: 44 00 80 d2 ; zi_dn: movz x4, #2 ; x4 = pos = 2
+0064: 05 00 80 d2 ; movz x5, #0 ; x5 = seg_iter = 0..1023 (monotone!)
+0068: e4 03 04 2a ; seg_lp: mov w4, w4
+006c: 9f 00 01 eb ; cmp x4, x1
+0070: 62 39 00 54 ; b.hs ret_err                 ; -> 0x79c
+0074: bf 00 10 f1 ; cmp  x5, #1024 ; cap SECOND!
+0078: 22 39 00 54 ; b.hs ret_err                 ; -> 0x79c
+007c: 06 68 64 38 ; ldrb w6, [x0, x4] ; must start with 0xFF
+0080: df fc 03 f1 ; cmp  x6, #255
+0084: c1 38 00 54 ; b.ne ret_err                 ; -> 0x79c
+0088: 84 04 00 91 ; add  x4, x4, #1
+008c: 07 00 80 d2 ; movz x7, #0 ; skip 0xFF fill bytes (up to 16)
+0090: e4 03 04 2a ; ff_lp: mov w4, w4
+0094: 9f 00 01 eb ; cmp x4, x1
+0098: 22 38 00 54 ; b.hs ret_err                 ; -> 0x79c
+009c: ff 40 00 f1 ; cmp  x7, #16
+00a0: e2 37 00 54 ; b.hs ret_err                 ; -> 0x79c
+00a4: 06 68 64 38 ; ldrb w6, [x0, x4] ; x6 = marker byte
+00a8: 84 04 00 91 ; add  x4, x4, #1
+00ac: df fc 03 f1 ; cmp  x6, #255
+00b0: 61 00 00 54 ; b.ne got_mk                  ; -> 0x0bc
+00b4: e7 04 00 91 ; add  x7, x7, #1
+00b8: f6 ff ff 17 ; b    ff_lp                   ; -> 0x090
+00bc: 06 37 00 b4 ; got_mk: cbz x6, ret_err      ; -> 0x79c
+00c0: df 64 03 f1 ; cmp  x6, #217 ; 0xD9 EOI before SOS -> -1
+00c4: c0 36 00 54 ; b.eq ret_err                 ; -> 0x79c
+00c8: 87 08 00 91 ; add  x7, x4, #2 ; need 2-byte seg_len
+00cc: ff 00 01 eb ; cmp  x7, x1
+00d0: 68 36 00 54 ; b.hi ret_err                 ; -> 0x79c
+00d4: e4 03 04 2a ; mov w4, w4
+00d8: 9f 00 01 eb ; cmp x4, x1
+00dc: 02 36 00 54 ; b.hs ret_err                 ; -> 0x79c
+00e0: 07 68 64 38 ; ldrb w7, [x0, x4] ; seg_len BE16
+00e4: 88 04 00 91 ; add  x8, x4, #1
+00e8: 1f 01 01 eb ; cmp  x8, x1
+00ec: 82 35 00 54 ; b.hs ret_err                 ; -> 0x79c
+00f0: e8 03 08 2a ; mov w8, w8
+00f4: 1f 01 01 eb ; cmp x8, x1
+00f8: 22 35 00 54 ; b.hs ret_err                 ; -> 0x79c
+00fc: 08 68 68 38 ; ldrb w8, [x0, x8]
+0100: e7 dc 78 d3 ; lsl  x7, x7, #8
+0104: e7 00 08 aa ; orr  x7, x7, x8 ; x7 = seg_len
+0108: ff 08 00 f1 ; cmp  x7, #2 ; seg_len >= 2
+010c: 83 34 00 54 ; b.lo ret_err                 ; -> 0x79c
+0110: 88 00 07 8b ; add  x8, x4, x7 ; x8 = payload_end = pos + seg_len
+0114: 1f 01 01 eb ; cmp  x8, x1 ; payload_end <= in_len
+0118: 28 34 00 54 ; b.hi ret_err                 ; -> 0x79c
+011c: 89 08 00 91 ; add  x9, x4, #2 ; x9 = payload_start = pos + 2
+0120: e4 03 08 aa ; mov  x4, x8 ; advance pos = payload_end!
+0124: df 6c 03 f1 ; cmp  x6, #219 ; === 0xDB DQT ===
+0128: 21 0a 00 54 ; b.ne chk_dht                 ; -> 0x26c
+012c: 0a 00 80 d2 ; movz x10, #0 ; x10 = sub-table iter (0..3)
+0130: 3f 01 08 eb ; dqt_lp: cmp x9, x8 ; completion FIRST (p < payload_end)!
+0134: 02 33 00 54 ; b.hs seg_nx                  ; -> 0x794
+0138: 5f 11 00 f1 ; cmp  x10, #4 ; cap SECOND!
+013c: 02 33 00 54 ; b.hs ret_err                 ; -> 0x79c
+0140: e9 03 09 2a ; mov w9, w9
+0144: 3f 01 01 eb ; cmp  x9, x1
+0148: a2 32 00 54 ; b.hs ret_err                 ; -> 0x79c
+014c: 0b 68 69 38 ; ldrb w11, [x0, x9] ; pq_tq
+0150: 29 05 00 91 ; add  x9, x9, #1
+0154: 6c fd 44 d3 ; lsr  x12, x11, #4 ; x12 = pq (0 or 1)
+0158: 9f 05 00 f1 ; cmp  x12, #1
+015c: 08 32 00 54 ; b.hi ret_err                 ; -> 0x79c
+0160: 6b 0d 40 92 ; and  x11, x11, #15 ; x11 = tq (0..3)
+0164: 7f 0d 00 f1 ; cmp  x11, #3
+0168: a8 31 00 54 ; b.hi ret_err                 ; -> 0x79c
+016c: 0d 08 80 d2 ; movz x13, #64 ; need 64 << pq bytes
+0170: ad 21 cc 9a ; lsl  x13, x13, x12
+0174: 2d 01 0d 8b ; add  x13, x9, x13
+0178: bf 01 08 eb ; cmp  x13, x8 ; p + bytes <= payload_end
+017c: 08 31 00 54 ; b.hi ret_err                 ; -> 0x79c
+0180: 0d 00 80 d2 ; movz x13, #0 ; x13 = k = 0..63
+0184: bf 01 01 f1 ; dqk_lp: cmp x13, #64
+0188: 42 06 00 54 ; b.hs dqk_dn                  ; -> 0x250
+018c: e9 03 09 2a ; mov w9, w9
+0190: 3f 01 01 eb ; cmp  x9, x1
+0194: 42 30 00 54 ; b.hs ret_err                 ; -> 0x79c
+0198: 0e 68 69 38 ; ldrb w14, [x0, x9] ; val (8-bit or BE16 hi)
+019c: 29 05 00 91 ; add  x9, x9, #1
+01a0: 0c 01 00 b4 ; cbz  x12, dqk_v              ; -> 0x1c0
+01a4: e9 03 09 2a ; mov w9, w9
+01a8: 3f 01 01 eb ; cmp  x9, x1
+01ac: 82 2f 00 54 ; b.hs ret_err                 ; -> 0x79c
+01b0: 0f 68 69 38 ; ldrb w15, [x0, x9] ; BE16 lo
+01b4: 29 05 00 91 ; add  x9, x9, #1
+01b8: ce dd 78 d3 ; lsl  x14, x14, #8
+01bc: ce 01 0f aa ; orr  x14, x14, x15
+01c0: ef 03 0d aa ; dqk_v: mov x15, x13 ; map zigzag k (x13) -> nat (x16)
+01c4: 11 00 80 d2 ; movz x17, #0 ; upper_half = 0
+01c8: ff 91 00 f1 ; cmp  x15, #36
+01cc: 83 00 00 54 ; b.lo dq_zf                   ; -> 0x1dc
+01d0: ef 07 80 d2 ; movz x15, #63
+01d4: ef 01 0d cb ; sub  x15, x15, x13
+01d8: 31 00 80 d2 ; movz x17, #1
+01dc: 10 00 80 d2 ; dq_zf: movz x16, #0 ; d = 0..7
+01e0: 1f 22 00 f1 ; dq_zl: cmp x16, #8
+01e4: c2 2d 00 54 ; b.hs ret_err                 ; -> 0x79c
+01e8: 07 06 00 91 ; add  x7, x16, #1 ; d + 1 (x7 free now!)
+01ec: ff 01 07 eb ; cmp  x15, x7
+01f0: 83 00 00 54 ; b.lo dq_zd                   ; -> 0x200
+01f4: ef 01 07 cb ; sub  x15, x15, x7
+01f8: 10 06 00 91 ; add  x16, x16, #1
+01fc: f9 ff ff 17 ; b    dq_zl                   ; -> 0x1e0
+0200: 07 02 0f cb ; dq_zd: sub x7, x16, x15 ; d - t (t = x15)
+0204: 10 02 40 92 ; and  x16, x16, #1
+0208: 70 00 00 b4 ; cbz  x16, dq_ze              ; -> 0x214
+020c: f0 03 0f aa ; mov  x16, x15 ; r = t, c = d-t (x7)
+0210: 03 00 00 14 ; b    dq_zfl                  ; -> 0x21c
+0214: f0 03 07 aa ; dq_ze: mov x16, x7 ; r = d-t, c = t (x15)
+0218: e7 03 0f aa ; mov  x7, x15
+021c: 91 00 00 b4 ; dq_zfl: cbz x17, dq_zst      ; -> 0x22c
+0220: ef 00 80 d2 ; movz x15, #7
+0224: f0 01 10 cb ; sub  x16, x15, x16
+0228: e7 01 07 cb ; sub  x7, x15, x7
+022c: f0 0c 10 8b ; dq_zst: add x16, x7, x16, lsl #3 ; nat (0..63)
+0230: 67 e5 7a d3 ; lsl  x7, x11, #6 ; tq * 64
+0234: 10 02 07 8b ; add  x16, x16, x7 ; tq*64 + nat (0..255)
+0238: f0 03 10 2a ; mov  w16, w16
+023c: 1f 02 04 f1 ; cmp  x16, #256
+0240: e2 2a 00 54 ; b.hs ret_err                 ; -> 0x79c
+0244: 4e 78 30 78 ; strh w14, [x2, x16, lsl #1] ; tables_out[tq*64 + nat] = val
+0248: ad 05 00 91 ; add  x13, x13, #1
+024c: ce ff ff 17 ; b    dqk_lp                  ; -> 0x184
+0250: 6d 54 40 b9 ; dqk_dn: ldr w13, [x3, #84] ; dqt_mask |= (1 << tq)
+0254: 2e 00 80 d2 ; movz x14, #1
+0258: ce 21 cb 9a ; lsl  x14, x14, x11
+025c: ad 01 0e aa ; orr  x13, x13, x14
+0260: 6d 54 00 b9 ; str  w13, [x3, #84]
+0264: 4a 05 00 91 ; add  x10, x10, #1
+0268: b2 ff ff 17 ; b    dqt_lp                  ; -> 0x130
+026c: df 10 03 f1 ; chk_dht: cmp x6, #196 ; === 0xC4 DHT ===
+0270: 61 0a 00 54 ; b.ne chk_dri                 ; -> 0x3bc
+0274: 0a 00 80 d2 ; movz x10, #0 ; sub-table iter (0..7)
+0278: 3f 01 08 eb ; dht_lp: cmp x9, x8 ; completion FIRST!
+027c: c2 28 00 54 ; b.hs seg_nx                  ; -> 0x794
+0280: 5f 21 00 f1 ; cmp  x10, #8 ; cap SECOND!
+0284: c2 28 00 54 ; b.hs ret_err                 ; -> 0x79c
+0288: e9 03 09 2a ; mov w9, w9
+028c: 3f 01 01 eb ; cmp  x9, x1
+0290: 62 28 00 54 ; b.hs ret_err                 ; -> 0x79c
+0294: 0b 68 69 38 ; ldrb w11, [x0, x9] ; tc_th
+0298: 29 05 00 91 ; add  x9, x9, #1
+029c: 6c fd 44 d3 ; lsr  x12, x11, #4 ; x12 = tc (0=DC, 1=AC)
+02a0: 9f 05 00 f1 ; cmp  x12, #1
+02a4: c8 27 00 54 ; b.hi ret_err                 ; -> 0x79c
+02a8: 6b 0d 40 92 ; and  x11, x11, #15 ; x11 = th (0..3)
+02ac: 7f 0d 00 f1 ; cmp  x11, #3
+02b0: 68 27 00 54 ; b.hi ret_err                 ; -> 0x79c
+02b4: 2d 41 00 91 ; add  x13, x9, #16 ; need 16 BITS bytes
+02b8: bf 01 08 eb ; cmp  x13, x8
+02bc: 08 27 00 54 ; b.hi ret_err                 ; -> 0x79c
+02c0: 6d 09 0c 8b ; add  x13, x11, x12, lsl #2 ; slot = tc*4 + th (0..7)
+02c4: 0e 24 80 d2 ; movz x14, #288
+02c8: ad 7d 0e 9b ; mul  x13, x13, x14 ; slot * 288
+02cc: ad 01 08 91 ; add  x13, x13, #512 ; x13 = base offset in tables_out (512..2528)
+02d0: 0e 00 80 d2 ; movz x14, #0 ; x14 = n_vals = 0
+02d4: 0f 00 80 d2 ; movz x15, #0 ; x15 = bi = 0..15
+02d8: ff 41 00 f1 ; dh_bl: cmp x15, #16
+02dc: 02 02 00 54 ; b.hs dh_bd                   ; -> 0x31c
+02e0: e9 03 09 2a ; mov w9, w9
+02e4: 3f 01 01 eb ; cmp  x9, x1
+02e8: a2 25 00 54 ; b.hs ret_err                 ; -> 0x79c
+02ec: 10 68 69 38 ; ldrb w16, [x0, x9]
+02f0: 29 05 00 91 ; add  x9, x9, #1
+02f4: b1 01 0f 8b ; add  x17, x13, x15 ; base + bi
+02f8: f1 03 11 2a ; mov  w17, w17
+02fc: 3f 02 2c f1 ; cmp  x17, #2816 ; < 2816 (0xb00 -> imm12=0xb00 = 2816!)
+0300: e2 24 00 54 ; b.hs ret_err                 ; -> 0x79c
+0304: 50 68 31 38 ; strb w16, [x2, x17] ; tables_out[base + bi] = bits[bi]
+0308: ce 01 10 8b ; add  x14, x14, x16 ; n_vals += bits[bi]
+030c: df 01 04 f1 ; cmp  x14, #256
+0310: 68 24 00 54 ; b.hi ret_err                 ; -> 0x79c
+0314: ef 05 00 91 ; add  x15, x15, #1
+0318: f0 ff ff 17 ; b    dh_bl                   ; -> 0x2d8
+031c: 2f 01 0e 8b ; dh_bd: add x15, x9, x14 ; need n_vals HUFFVAL bytes
+0320: ff 01 08 eb ; cmp  x15, x8
+0324: c8 23 00 54 ; b.hi ret_err                 ; -> 0x79c
+0328: 0f 00 80 d2 ; movz x15, #0 ; x15 = vi = 0..n_vals-1
+032c: ff 01 0e eb ; dh_vl: cmp x15, x14 ; completion FIRST!
+0330: 02 02 00 54 ; b.hs dh_vd                   ; -> 0x370
+0334: ff 01 04 f1 ; cmp  x15, #256 ; cap SECOND!
+0338: 22 23 00 54 ; b.hs ret_err                 ; -> 0x79c
+033c: e9 03 09 2a ; mov w9, w9
+0340: 3f 01 01 eb ; cmp  x9, x1
+0344: c2 22 00 54 ; b.hs ret_err                 ; -> 0x79c
+0348: 10 68 69 38 ; ldrb w16, [x0, x9]
+034c: 29 05 00 91 ; add  x9, x9, #1
+0350: b1 41 00 91 ; add  x17, x13, #16
+0354: 31 02 0f 8b ; add  x17, x17, x15 ; base + 16 + vi
+0358: f1 03 11 2a ; mov  w17, w17
+035c: 3f 02 2c f1 ; cmp  x17, #2816
+0360: e2 21 00 54 ; b.hs ret_err                 ; -> 0x79c
+0364: 50 68 31 38 ; strb w16, [x2, x17]
+0368: ef 05 00 91 ; add  x15, x15, #1
+036c: f0 ff ff 17 ; b    dh_vl                   ; -> 0x32c
+0370: b1 41 04 91 ; dh_vd: add x17, x13, #272 ; store vals_len & present=1
+0374: f1 03 11 2a ; mov  w17, w17
+0378: 3f e2 2b f1 ; cmp  x17, #2808 ; <= 2808 -> +4/+8 < 2816!
+037c: 08 21 00 54 ; b.hi ret_err                 ; -> 0x79c
+0380: 4e 68 31 b8 ; str  w14, [x2, x17]
+0384: 31 12 00 91 ; add  x17, x17, #4
+0388: 2e 00 80 d2 ; movz x14, #1
+038c: 4e 68 31 b8 ; str  w14, [x2, x17]
+0390: ce 21 cb 9a ; lsl  x14, x14, x11 ; 1 << th
+0394: ac 00 00 b5 ; cbnz x12, dh_am              ; -> 0x3a8
+0398: 6d 58 40 b9 ; ldr  w13, [x3, #88]
+039c: ad 01 0e aa ; orr  x13, x13, x14
+03a0: 6d 58 00 b9 ; str  w13, [x3, #88]
+03a4: 04 00 00 14 ; b    dh_nx                   ; -> 0x3b4
+03a8: 6d 5c 40 b9 ; dh_am: ldr w13, [x3, #92]
+03ac: ad 01 0e aa ; orr  x13, x13, x14
+03b0: 6d 5c 00 b9 ; str  w13, [x3, #92]
+03b4: 4a 05 00 91 ; dh_nx: add x10, x10, #1
+03b8: b0 ff ff 17 ; b    dht_lp                  ; -> 0x278
+03bc: df 74 03 f1 ; chk_dri: cmp x6, #221 ; === 0xDD DRI ===
+03c0: 01 02 00 54 ; b.ne chk_sof                 ; -> 0x400
+03c4: ff 10 00 f1 ; cmp  x7, #4 ; seg_len == 4
+03c8: a1 1e 00 54 ; b.ne ret_err                 ; -> 0x79c
+03cc: e9 03 09 2a ; mov w9, w9
+03d0: 3f 01 01 eb ; cmp  x9, x1
+03d4: 42 1e 00 54 ; b.hs ret_err                 ; -> 0x79c
+03d8: 0a 68 69 38 ; ldrb w10, [x0, x9]
+03dc: 29 05 00 91 ; add  x9, x9, #1
+03e0: e9 03 09 2a ; mov w9, w9
+03e4: 3f 01 01 eb ; cmp  x9, x1
+03e8: a2 1d 00 54 ; b.hs ret_err                 ; -> 0x79c
+03ec: 0b 68 69 38 ; ldrb w11, [x0, x9]
+03f0: 4a dd 78 d3 ; lsl  x10, x10, #8
+03f4: 4a 01 0b aa ; orr  x10, x10, x11
+03f8: 6a 14 00 b9 ; str  w10, [x3, #20] ; restart_interval
+03fc: e6 00 00 14 ; b    seg_nx                  ; -> 0x794
+0400: df 00 03 f1 ; chk_sof: cmp x6, #192 ; === 0xC0 SOF0 or 0xC2 SOF2 ===
+0404: 60 00 00 54 ; b.eq do_sof                  ; -> 0x410
+0408: df 08 03 f1 ; cmp  x6, #194
+040c: 41 0d 00 54 ; b.ne chk_sos                 ; -> 0x5b4
+0410: ff 20 00 f1 ; do_sof: cmp x7, #8 ; seg_len >= 8
+0414: 43 1c 00 54 ; b.lo ret_err                 ; -> 0x79c
+0418: e9 03 09 2a ; mov w9, w9
+041c: 3f 01 01 eb ; cmp  x9, x1
+0420: e2 1b 00 54 ; b.hs ret_err                 ; -> 0x79c
+0424: 0a 68 69 38 ; ldrb w10, [x0, x9] ; precision == 8
+0428: 5f 21 00 f1 ; cmp  x10, #8
+042c: 81 1b 00 54 ; b.ne ret_err                 ; -> 0x79c
+0430: 29 05 00 91 ; add  x9, x9, #1
+0434: e9 03 09 2a ; mov w9, w9
+0438: 3f 01 01 eb ; cmp  x9, x1
+043c: 02 1b 00 54 ; b.hs ret_err                 ; -> 0x79c
+0440: 0b 68 69 38 ; ldrb w11, [x0, x9] ; H hi
+0444: 29 05 00 91 ; add  x9, x9, #1
+0448: e9 03 09 2a ; mov w9, w9
+044c: 3f 01 01 eb ; cmp  x9, x1
+0450: 62 1a 00 54 ; b.hs ret_err                 ; -> 0x79c
+0454: 0c 68 69 38 ; ldrb w12, [x0, x9] ; H lo
+0458: 29 05 00 91 ; add  x9, x9, #1
+045c: 6b dd 78 d3 ; lsl  x11, x11, #8
+0460: 6b 01 0c aa ; orr  x11, x11, x12 ; x11 = height
+0464: e9 03 09 2a ; mov w9, w9
+0468: 3f 01 01 eb ; cmp  x9, x1
+046c: 82 19 00 54 ; b.hs ret_err                 ; -> 0x79c
+0470: 0c 68 69 38 ; ldrb w12, [x0, x9] ; W hi
+0474: 29 05 00 91 ; add  x9, x9, #1
+0478: e9 03 09 2a ; mov w9, w9
+047c: 3f 01 01 eb ; cmp  x9, x1
+0480: e2 18 00 54 ; b.hs ret_err                 ; -> 0x79c
+0484: 0d 68 69 38 ; ldrb w13, [x0, x9] ; W lo
+0488: 29 05 00 91 ; add  x9, x9, #1
+048c: 8c dd 78 d3 ; lsl  x12, x12, #8
+0490: 8c 01 0d aa ; orr  x12, x12, x13 ; x12 = width
+0494: 4c 18 00 b4 ; cbz  x12, ret_err            ; -> 0x79c
+0498: 9f 05 40 f1 ; cmp  x12, #4096
+049c: 08 18 00 54 ; b.hi ret_err                 ; -> 0x79c
+04a0: eb 17 00 b4 ; cbz  x11, ret_err            ; -> 0x79c
+04a4: 7f 05 40 f1 ; cmp  x11, #4096
+04a8: a8 17 00 54 ; b.hi ret_err                 ; -> 0x79c
+04ac: e9 03 09 2a ; mov w9, w9
+04b0: 3f 01 01 eb ; cmp  x9, x1
+04b4: 42 17 00 54 ; b.hs ret_err                 ; -> 0x79c
+04b8: 0d 68 69 38 ; ldrb w13, [x0, x9] ; n_comp (1 or 3)
+04bc: 29 05 00 91 ; add  x9, x9, #1
+04c0: bf 05 00 f1 ; cmp  x13, #1
+04c4: 60 00 00 54 ; b.eq sof_nc_ok               ; -> 0x4d0
+04c8: bf 0d 00 f1 ; cmp  x13, #3
+04cc: 81 16 00 54 ; b.ne ret_err                 ; -> 0x79c
+04d0: ae 05 0d 8b ; sof_nc_ok: add x14, x13, x13, lsl #1 ; 3 * nc
+04d4: ce 21 00 91 ; add  x14, x14, #8 ; expected seg_len == 8 + 3*nc
+04d8: ff 00 0e eb ; cmp  x7, x14
+04dc: 01 16 00 54 ; b.ne ret_err                 ; -> 0x79c
+04e0: 6c 00 00 b9 ; str  w12, [x3, #0] ; width
+04e4: 6b 04 00 b9 ; str  w11, [x3, #4] ; height
+04e8: 6a 08 00 b9 ; str  w10, [x3, #8] ; precision (8)
+04ec: 6d 0c 00 b9 ; str  w13, [x3, #12] ; n_comp
+04f0: 0a 00 80 d2 ; movz x10, #0
+04f4: df 08 03 f1 ; cmp  x6, #194 ; SOF2?
+04f8: 41 00 00 54 ; b.ne sof_np                  ; -> 0x500
+04fc: 2a 00 80 d2 ; movz x10, #1
+0500: 6a 10 00 b9 ; sof_np: str w10, [x3, #16] ; is_progressive
+0504: 0a 00 80 d2 ; movz x10, #0 ; c = 0..n_comp-1
+0508: 5f 01 0d eb ; sof_cl: cmp x10, x13 ; completion FIRST!
+050c: 42 14 00 54 ; b.hs seg_nx                  ; -> 0x794
+0510: 5f 0d 00 f1 ; cmp  x10, #3 ; cap SECOND!
+0514: 42 14 00 54 ; b.hs ret_err                 ; -> 0x79c
+0518: e9 03 09 2a ; mov w9, w9
+051c: 3f 01 01 eb ; cmp  x9, x1
+0520: e2 13 00 54 ; b.hs ret_err                 ; -> 0x79c
+0524: 0b 68 69 38 ; ldrb w11, [x0, x9] ; cid
+0528: 29 05 00 91 ; add  x9, x9, #1
+052c: e9 03 09 2a ; mov w9, w9
+0530: 3f 01 01 eb ; cmp  x9, x1
+0534: 42 13 00 54 ; b.hs ret_err                 ; -> 0x79c
+0538: 0c 68 69 38 ; ldrb w12, [x0, x9] ; hv
+053c: 29 05 00 91 ; add  x9, x9, #1
+0540: 8e fd 44 d3 ; lsr  x14, x12, #4 ; h in 1..2
+0544: ce 12 00 b4 ; cbz  x14, ret_err            ; -> 0x79c
+0548: df 09 00 f1 ; cmp  x14, #2
+054c: 88 12 00 54 ; b.hi ret_err                 ; -> 0x79c
+0550: 8e 0d 40 92 ; and  x14, x12, #15 ; v in 1..2
+0554: 4e 12 00 b4 ; cbz  x14, ret_err            ; -> 0x79c
+0558: df 09 00 f1 ; cmp  x14, #2
+055c: 08 12 00 54 ; b.hi ret_err                 ; -> 0x79c
+0560: e9 03 09 2a ; mov w9, w9
+0564: 3f 01 01 eb ; cmp  x9, x1
+0568: a2 11 00 54 ; b.hs ret_err                 ; -> 0x79c
+056c: 0e 68 69 38 ; ldrb w14, [x0, x9] ; qsel (0..3)
+0570: 29 05 00 91 ; add  x9, x9, #1
+0574: df 0d 00 f1 ; cmp  x14, #3
+0578: 28 11 00 54 ; b.hi ret_err                 ; -> 0x79c
+057c: ce bd 70 d3 ; lsl  x14, x14, #16 ; qsel << 16
+0580: 4f 05 0a 8b ; add  x15, x10, x10, lsl #1 ; c * 3
+0584: ef f5 7e d3 ; lsl  x15, x15, #2 ; c * 12
+0588: ef c1 00 91 ; add  x15, x15, #48 ; 48 + c*12 (48, 60, 72)
+058c: ef 03 0f 2a ; mov  w15, w15
+0590: ff 31 01 f1 ; cmp  x15, #76 ; <= 76 -> +0,+4,+8 < 88 <= 96!
+0594: 48 10 00 54 ; b.hi ret_err                 ; -> 0x79c
+0598: 6b 68 2f b8 ; str  w11, [x3, x15] ; cid
+059c: ef 11 00 91 ; add  x15, x15, #4
+05a0: 6c 68 2f b8 ; str  w12, [x3, x15] ; hv
+05a4: ef 11 00 91 ; add  x15, x15, #4
+05a8: 6e 68 2f b8 ; str  w14, [x3, x15] ; qsel << 16
+05ac: 4a 05 00 91 ; add  x10, x10, #1
+05b0: d6 ff ff 17 ; b    sof_cl                  ; -> 0x508
+05b4: df 68 03 f1 ; chk_sos: cmp x6, #218 ; === 0xDA SOS ===
+05b8: 21 0e 00 54 ; b.ne chk_app                 ; -> 0x77c
+05bc: 6a 00 40 b9 ; ldr  w10, [x3, #0] ; require SOF already seen (width > 0)
+05c0: ea 0e 00 b4 ; cbz  x10, ret_err            ; -> 0x79c
+05c4: 6d 0c 40 b9 ; ldr  w13, [x3, #12] ; x13 = n_comp
+05c8: e9 03 09 2a ; mov w9, w9
+05cc: 3f 01 01 eb ; cmp  x9, x1
+05d0: 62 0e 00 54 ; b.hs ret_err                 ; -> 0x79c
+05d4: 0a 68 69 38 ; ldrb w10, [x0, x9] ; ns
+05d8: 29 05 00 91 ; add  x9, x9, #1
+05dc: 0a 0e 00 b4 ; cbz  x10, ret_err            ; -> 0x79c
+05e0: 5f 01 0d eb ; cmp  x10, x13 ; 1 <= ns <= n_comp
+05e4: c8 0d 00 54 ; b.hi ret_err                 ; -> 0x79c
+05e8: 4b f9 7f d3 ; lsl  x11, x10, #1 ; 2*ns + 6 == seg_len
+05ec: 6b 19 00 91 ; add  x11, x11, #6
+05f0: ff 00 0b eb ; cmp  x7, x11
+05f4: 41 0d 00 54 ; b.ne ret_err                 ; -> 0x79c
+05f8: 0b 00 80 d2 ; movz x11, #0 ; j = 0..ns-1
+05fc: 7f 01 0a eb ; sos_cl: cmp x11, x10 ; completion FIRST!
+0600: a2 05 00 54 ; b.hs sos_tail                ; -> 0x6b4
+0604: 7f 0d 00 f1 ; cmp  x11, #3 ; cap SECOND!
+0608: a2 0c 00 54 ; b.hs ret_err                 ; -> 0x79c
+060c: e9 03 09 2a ; mov w9, w9
+0610: 3f 01 01 eb ; cmp  x9, x1
+0614: 42 0c 00 54 ; b.hs ret_err                 ; -> 0x79c
+0618: 0c 68 69 38 ; ldrb w12, [x0, x9] ; cs
+061c: 29 05 00 91 ; add  x9, x9, #1
+0620: e9 03 09 2a ; mov w9, w9
+0624: 3f 01 01 eb ; cmp  x9, x1
+0628: a2 0b 00 54 ; b.hs ret_err                 ; -> 0x79c
+062c: 0e 68 69 38 ; ldrb w14, [x0, x9] ; td_ta
+0630: 29 05 00 91 ; add  x9, x9, #1
+0634: cf fd 44 d3 ; lsr  x15, x14, #4 ; td (0..3)
+0638: ff 0d 00 f1 ; cmp  x15, #3
+063c: 08 0b 00 54 ; b.hi ret_err                 ; -> 0x79c
+0640: ce 0d 40 92 ; and  x14, x14, #15 ; ta (0..3)
+0644: df 0d 00 f1 ; cmp  x14, #3
+0648: a8 0a 00 54 ; b.hi ret_err                 ; -> 0x79c
+064c: ce 21 0f aa ; orr  x14, x14, x15, lsl #8 ; (td << 8) | ta
+0650: 0f 00 80 d2 ; movz x15, #0 ; find matching comp c = 0..n_comp-1
+0654: ff 01 0d eb ; sos_ml: cmp x15, x13 ; completion FIRST!
+0658: 22 0a 00 54 ; b.hs ret_err                 ; -> 0x79c
+065c: ff 0d 00 f1 ; cmp  x15, #3 ; cap SECOND!
+0660: e2 09 00 54 ; b.hs ret_err                 ; -> 0x79c
+0664: f0 05 0f 8b ; add  x16, x15, x15, lsl #1 ; c * 3
+0668: 10 f6 7e d3 ; lsl  x16, x16, #2 ; c * 12
+066c: 10 c2 00 91 ; add  x16, x16, #48 ; 48 + c*12
+0670: f0 03 10 2a ; mov  w16, w16
+0674: 1f 32 01 f1 ; cmp  x16, #76
+0678: 28 09 00 54 ; b.hi ret_err                 ; -> 0x79c
+067c: 71 68 70 b8 ; ldr  w17, [x3, x16] ; comp_id[c]
+0680: 3f 02 0c eb ; cmp  x17, x12
+0684: 60 00 00 54 ; b.eq sos_mf                  ; -> 0x690
+0688: ef 05 00 91 ; add  x15, x15, #1
+068c: f2 ff ff 17 ; b    sos_ml                  ; -> 0x654
+0690: 10 22 00 91 ; sos_mf: add x16, x16, #8 ; info_out[48 + c*12 + 8] |= (td<<8)|ta
+0694: f0 03 10 2a ; mov  w16, w16
+0698: 1f 52 01 f1 ; cmp  x16, #84
+069c: 08 08 00 54 ; b.hi ret_err                 ; -> 0x79c
+06a0: 71 68 70 b8 ; ldr  w17, [x3, x16]
+06a4: 31 02 0e aa ; orr  x17, x17, x14
+06a8: 71 68 30 b8 ; str  w17, [x3, x16]
+06ac: 6b 05 00 91 ; add  x11, x11, #1
+06b0: d3 ff ff 17 ; b    sos_cl                  ; -> 0x5fc
+06b4: e9 03 09 2a ; sos_tail: mov w9, w9
+06b8: 3f 01 01 eb ; cmp x9, x1
+06bc: 02 07 00 54 ; b.hs ret_err                 ; -> 0x79c
+06c0: 0a 68 69 38 ; ldrb w10, [x0, x9] ; ss
+06c4: 29 05 00 91 ; add  x9, x9, #1
+06c8: e9 03 09 2a ; mov w9, w9
+06cc: 3f 01 01 eb ; cmp  x9, x1
+06d0: 62 06 00 54 ; b.hs ret_err                 ; -> 0x79c
+06d4: 0b 68 69 38 ; ldrb w11, [x0, x9] ; se
+06d8: 29 05 00 91 ; add  x9, x9, #1
+06dc: e9 03 09 2a ; mov w9, w9
+06e0: 3f 01 01 eb ; cmp  x9, x1
+06e4: c2 05 00 54 ; b.hs ret_err                 ; -> 0x79c
+06e8: 0c 68 69 38 ; ldrb w12, [x0, x9] ; ah_al
+06ec: 8d fd 44 d3 ; lsr  x13, x12, #4 ; ah
+06f0: 8c 0d 40 92 ; and  x12, x12, #15 ; al
+06f4: 6a 20 00 b9 ; str  w10, [x3, #32] ; ss
+06f8: 6b 24 00 b9 ; str  w11, [x3, #36] ; se
+06fc: 6d 28 00 b9 ; str  w13, [x3, #40] ; ah
+0700: 6c 2c 00 b9 ; str  w12, [x3, #44] ; al
+0704: 64 18 00 b9 ; str  w4, [x3, #24] ; scan_off = pos
+0708: ea 03 04 aa ; mov  x10, x4 ; x10 = p = scan_off
+070c: 0b 00 80 d2 ; movz x11, #0 ; x11 = scan_iter (monotone <= 1048576!)
+0710: ea 03 0a 2a ; sc_lp: mov w10, w10
+0714: 5f 01 01 eb ; cmp x10, x1
+0718: 22 04 00 54 ; b.hs ret_err                 ; -> 0x79c
+071c: 7f 01 01 eb ; cmp x11, x1
+0720: e2 03 00 54 ; b.hs ret_err                 ; -> 0x79c
+0724: 0c 68 6a 38 ; ldrb w12, [x0, x10]
+0728: 9f fd 03 f1 ; cmp  x12, #255 ; 0xFF?
+072c: c1 01 00 54 ; b.ne sc_nx                   ; -> 0x764
+0730: 4d 05 00 91 ; add  x13, x10, #1 ; peek next byte
+0734: bf 01 01 eb ; cmp  x13, x1
+0738: 22 03 00 54 ; b.hs ret_err                 ; -> 0x79c
+073c: ed 03 0d 2a ; mov w13, w13
+0740: bf 01 01 eb ; cmp x13, x1
+0744: c2 02 00 54 ; b.hs ret_err                 ; -> 0x79c
+0748: 0d 68 6d 38 ; ldrb w13, [x0, x13] ; b2
+074c: ad 00 00 b4 ; cbz  x13, sc_sk2             ; -> 0x760
+0750: bf 41 03 f1 ; cmp  x13, #208 ; 0xD0..0xD7 RST0..7 -> skip 2 bytes!
+0754: e3 00 00 54 ; b.lo sc_end                  ; -> 0x770
+0758: bf 5d 03 f1 ; cmp  x13, #215
+075c: a8 00 00 54 ; b.hi sc_end                  ; -> 0x770
+0760: 4a 05 00 91 ; sc_sk2: add x10, x10, #1 ; extra +1 (total +2 at sc_nx!)
+0764: 4a 05 00 91 ; sc_nx: add x10, x10, #1
+0768: 6b 05 00 91 ; add  x11, x11, #1 ; pure +1 monotone!
+076c: e9 ff ff 17 ; b    sc_lp                   ; -> 0x710
+0770: 40 01 04 cb ; sc_end: sub x0, x10, x4 ; scan_len = p - scan_off
+0774: 60 1c 00 b9 ; str  w0, [x3, #28] ; info_out.scan_len
+0778: c0 03 5f d6 ; ret
+077c: df 80 03 f1 ; chk_app: cmp x6, #224 ; === 0xE0..0xEF APPn or 0xFE COM ===
+0780: e3 00 00 54 ; b.lo ret_err                 ; -> 0x79c
+0784: df bc 03 f1 ; cmp  x6, #239
+0788: 69 00 00 54 ; b.ls seg_nx                  ; -> 0x794
+078c: df f8 03 f1 ; cmp  x6, #254 ; 0xFE COM
+0790: 61 00 00 54 ; b.ne ret_err                 ; -> 0x79c
+0794: a5 04 00 91 ; seg_nx: add x5, x5, #1 ; pure +1 monotone seg_iter!
+0798: 34 fe ff 17 ; b    seg_lp                  ; -> 0x068
+079c: 00 00 80 92 ; ret_err: movn x0, #0
+07a0: c0 03 5f d6 ; ret

@@ -296,6 +296,18 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "PR-08b x86-64 ISLOW 8x8 FDCT reuses rdi as monotone induction register across two sequential loops",
   },
   {
+    id: "jpeg/mcu_chroma_resample",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-08a JPEG MCU chroma resampler computes strided gy*dst_stride+gx*4 via nonlinear product",
+  },
+  {
+    id: "jpeg/idct_8x8_islow_i16",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-08a x86-64 ISLOW 8x8 IDCT reuses rdi as monotone induction register across two sequential loops",
+  },
+  {
     id: "compress/zlib_stream_frame",
     irCode: "illegal-memory-access",
     catalogOnlyFeature: "multi-region-dynamic-span",
