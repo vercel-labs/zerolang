@@ -236,12 +236,80 @@
             "off": {
               "op": "lit",
               "sort": "u64",
+              "v": 0
+            }
+          },
+          "b": {
+            "op": "let",
+            "name": "h"
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "ne",
+          "a": {
+            "op": "result",
+            "name": "status"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "hdr",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
               "v": 8
             }
           },
           "b": {
             "op": "let",
             "name": "nc"
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "ne",
+          "a": {
+            "op": "result",
+            "name": "status"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "hdr",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 16
+            }
+          },
+          "b": {
+            "op": "let",
+            "name": "cap_h"
           }
         }
       ]
