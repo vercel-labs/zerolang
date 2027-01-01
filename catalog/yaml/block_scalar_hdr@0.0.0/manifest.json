@@ -103,10 +103,13 @@
       "files": {
         "intent.md": "sha256:d47df31f1f02dcac31e9b24500525d141adbc3b4be56c7dc2d520788f352cb3e",
         "tests/public.json": "sha256:a98cb980c9cfd9eddb0d677b8e4e857164f708a9d9aac47aad9c662869f65efc",
-        "x86_64/code.hex": "sha256:43a342de857117f5dd2d202eefbc8198b4303e6fc125b963773248f78658603f"
+        "x86_64/code.hex": "sha256:43a342de857117f5dd2d202eefbc8198b4303e6fc125b963773248f78658603f",
+        "x86_64/proof.json": "sha256:45a2dc7c67af9edc6800b6914044f130d6b43301ef5286b859a01c75985ba455",
+        "x86_64/spec.json": "sha256:4845aadb2ab346dd1f5dabd3e2f368285d25745c9694bdd8b184d64496172591"
       },
-      "bundle_digest": "sha256:aa40b5e8e9aaa6fb3e1cd000d1cdc1765423216db5bb4cd1d1196e86f2554166",
-      "tests_digest": "sha256:8d8d125ffa89c218733ceb43035d2e7fdc859bfd6371988afb6f3fe031a13dba"
+      "bundle_digest": "sha256:1adb2cefa0bcd3447bf6f165e22e0aaeeba74075e3a08d30fd249d927fdae639",
+      "tests_digest": "sha256:8d8d125ffa89c218733ceb43035d2e7fdc859bfd6371988afb6f3fe031a13dba",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): mem_unchanged_all, hdr == -1 or valid packed (style in {1,2}, chomp in {0,1,2}, indent in 0..9), empty/invalid-style rejection, exact witnesses for '|', '>', '|-', '>+', '|2', '|-2', and duplicate-chomp '|-+' rejection, plus loop termination; trailing comments and additional modifier orders are additionally verified by the concrete test suite."
     },
     "arm64": {
       "id": "yaml-arm64/block_scalar_hdr",
@@ -221,11 +224,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:5884eb68ac6f8092eaf66133508791b418e7ffc4f5a8710fa12f85628754521f",
+        "arm64/proof.json": "sha256:6135c1baa31480acf0fe7d2edf794a2320791d87a9a9e61e6b15a1cfa72c57cb",
+        "arm64/spec.json": "sha256:4845aadb2ab346dd1f5dabd3e2f368285d25745c9694bdd8b184d64496172591",
         "intent.md": "sha256:d47df31f1f02dcac31e9b24500525d141adbc3b4be56c7dc2d520788f352cb3e",
         "tests/public.json": "sha256:a98cb980c9cfd9eddb0d677b8e4e857164f708a9d9aac47aad9c662869f65efc"
       },
-      "bundle_digest": "sha256:bb323e494ec285858e7662c4de873947d7f2eb34247b065a4db6f384fae9dbaa",
-      "tests_digest": "sha256:8d8d125ffa89c218733ceb43035d2e7fdc859bfd6371988afb6f3fe031a13dba"
+      "bundle_digest": "sha256:90cd8d17e412256a82841974fcb53670642f8c92da5b28e668546d86ebd7b2eb",
+      "tests_digest": "sha256:8d8d125ffa89c218733ceb43035d2e7fdc859bfd6371988afb6f3fe031a13dba",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): mem_unchanged_all, hdr == -1 or valid packed (style in {1,2}, chomp in {0,1,2}, indent in 0..9), empty/invalid-style rejection, exact witnesses for '|', '>', '|-', '>+', '|2', '|-2', and duplicate-chomp '|-+' rejection, plus loop termination; trailing comments and additional modifier orders are additionally verified by the concrete test suite."
     },
     "wasm32": {
       "id": "yaml-wasm/block_scalar_hdr",
@@ -280,10 +286,13 @@
       "files": {
         "intent.md": "sha256:d47df31f1f02dcac31e9b24500525d141adbc3b4be56c7dc2d520788f352cb3e",
         "wasm32/code.hex": "sha256:abf7ce06b8b6fdd14845f0d575ec88c9701b3435325fbddcad052fb1357f023e",
+        "wasm32/proof.json": "sha256:80abb4d04d6357f2aa811235eaca8b23edef86e5948953264f1b50285b13fa66",
+        "wasm32/spec.json": "sha256:42ae36336a11868cce558dd0620a933ce2c383e408979057bd5ae3400e7607b2",
         "wasm32/tests/public.json": "sha256:126b9ecb1d336796a9548764a5fc89a74a2c122d387d9f7e4f6128cb4561d5d7"
       },
-      "bundle_digest": "sha256:3dcb30fba965c1da9eec76440f1d5223a55e58d251c588fff53ec9d49496bb76",
-      "tests_digest": "sha256:52e24a70e80ff4bf2956267009ce9d6b1fc5bfb35fc54aa6c9b5f258db9a46d6"
+      "bundle_digest": "sha256:f86f949b9e76e481fe41625e20ceac761e7edad34fb6906e5578830a69683690",
+      "tests_digest": "sha256:52e24a70e80ff4bf2956267009ce9d6b1fc5bfb35fc54aa6c9b5f258db9a46d6",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): mem_unchanged_all, OOB -> -1, hdr == -1 or valid packed (style in {1,2}, chomp in {0,1,2}, indent in 0..9), empty/invalid-style rejection, exact witnesses for '|', '>', '|-', '>+', '|2', '|-2', and duplicate-chomp '|-+' rejection, plus loop termination; trailing comments and additional modifier orders are additionally verified by the concrete test suite."
     }
   }
 }
