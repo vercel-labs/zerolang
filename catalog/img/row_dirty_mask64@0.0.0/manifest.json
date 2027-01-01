@@ -369,10 +369,13 @@
       "files": {
         "intent.md": "sha256:c9cb0f1b0c2263f4e3493df613eec9f6b51efb713823dd848d901408b25883f7",
         "wasm32/code.hex": "sha256:4b564d0cc14e08f9d4811efadc7d115e4678510eba546e5f192e8344c41ec3e2",
+        "wasm32/proof.json": "sha256:99ebbb3fbd6671ba543f1f30694decfdf8003b651cb0e21253368e5c221a40c2",
+        "wasm32/spec.json": "sha256:1eb8d7587f1012d3914b64131ed533053213a0a0f699f0f9744be7453a839ac0",
         "wasm32/tests/public.json": "sha256:1bbd6dcbbfe102df3724b5b527ddd787fa4c8e62bae6024b365abfe1e9bd6cdd"
       },
-      "bundle_digest": "sha256:31f5c48825dafb1d290b3db3e062f7df0a00f88d93f3000b3212cd4eea505cd5",
-      "tests_digest": "sha256:1273933a5a5adc945fd5786a96a4ce57001ef1e68e36d4ec3c4bc700c6a5a48a"
+      "bundle_digest": "sha256:9ad6806deadc8adf8f2acce864fd553155a8eccd4482af96ebef02341c76a421",
+      "tests_digest": "sha256:1273933a5a5adc945fd5786a96a4ce57001ef1e68e36d4ec3c4bc700c6a5a48a",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): mem_unchanged_all, nbytes > 4096 or OOB or nbytes < 16 -> 0, exact 16-byte chunk dirty-bit equivalence mask == (a[0..15] != b[0..15] ? 1 : 0) over all 2^256 pairs for 16 <= nbytes < 32, and loop termination; multi-chunk 64-byte lane accumulation is additionally verified by the concrete test suite."
     }
   }
 }
