@@ -4317,7 +4317,7 @@ function runWasmAcyclic(
     const prevPathLen = st.path.length;
     const prevTrapLen = st.trapChecks.length;
     let stepped: { ok: true; next: WasmSymState[] } | { ok: false; code: string; message: string };
-    if (curIns.mnemonic === "if" && !allowThreads && !mem0IsShared) {
+    if (curIns.mnemonic === "if" && !allowThreads && !mem0IsShared && st.relaxedChoices.length === 0) {
       const mergedIf = tryMergePureWasmIfDiamond(
         st,
         idx,
