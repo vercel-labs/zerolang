@@ -7,6 +7,16 @@ import { EmuMemory, PERM_R, PERM_W, PERM_X } from "../src/arm64/emu/memory.ts";
 import { Arm64Cpu, STEP_OK } from "../src/arm64/emu/state.ts";
 import { validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
+import { decodeLeaf } from "../src/verify/decode-x64.ts";
+import {
+  addU64,
+  createConcreteState,
+  evalX64Program,
+  writeRegPlace,
+} from "../src/verify/eval-x64-ir.ts";
+import { u64FromLoHi, u64FromSignedInt } from "../src/verify/ir-x64.ts";
+import { gprIndex } from "../src/verify/isa-profile.ts";
+import { liftAndCheckX64 } from "../src/verify/lift-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import {
   VAL_I32,
@@ -219,5 +229,71 @@ describe("Phase 4b PR-21: AV1 Main Profile Decode Foundation (5 video/av1_* rout
     assert.equal(cdef.call(65536, 73728, 131072), 64);
     assert.equal(cdef.u8[131072], 120);
     assert.equal(cdef.u8[131072 + 63], 120);
+  });
+
+  it("av1_obu_parse rejects truncated mid-header at 64 KiB boundary and oversized payloads across all 3 arches", () => {
+    const x64Bytes = loadHexBytes("catalog/video/av1_obu_parse@0.0.0/x86_64/code.hex");
+    const decX64 = decodeLeaf(Array.from(x64Bytes));
+    assert.equal(decX64.ok, true);
+    const liftedX64 = liftAndCheckX64(decX64.insns);
+    assert.equal(liftedX64.ok, true);
+
+    const a64Bytes = loadHexBytes("catalog/video/av1_obu_parse@0.0.0/arm64/code.hex");
+    const w32 = loadWasm("av1_obu_parse");
+
+    // 3 boundary regression vectors at 64 KiB (with valid decoy header bytes at offset 0..1 to catch any 16-bit wrap):
+    const bufTruncExt = new Uint8Array(65536);
+    bufTruncExt[0] = 0x00; bufTruncExt[1] = 0x04; bufTruncExt[65535] = 0x36; // OBU_FRAME has_ext=1, has_size=1 at EOF
+
+    const bufTruncLeb = new Uint8Array(65536);
+    bufTruncLeb[0] = 0x01; bufTruncLeb[65534] = 0x32; bufTruncLeb[65535] = 0x80; // continuation bit set at EOF
+
+    const bufOversizePay = new Uint8Array(65536);
+    bufOversizePay[65533] = 0x32; bufOversizePay[65534] = 0x05; bufOversizePay[65535] = 0xaa; // pay_sz=5, rem=1
+
+    const vectors = [
+      { name: "64k_trunc_ext", buf: bufTruncExt, len: 65536, pos: 65535 },
+      { name: "64k_trunc_leb128", buf: bufTruncLeb, len: 65536, pos: 65534 },
+      { name: "64k_payload_gt_rem", buf: bufOversizePay, len: 65536, pos: 65533 },
+      { name: "gt_64k_len_rejected", buf: bufTruncExt, len: 65537, pos: 65535 },
+    ];
+
+    for (const v of vectors) {
+      // 1. x86_64 via concrete IR evaluator
+      const st = createConcreteState(65536 + 4096);
+      st.mem.set(v.buf, 0);
+      writeRegPlace(st, { reg: "rdi", width: 64, sub: "full64" }, addU64(st.memBase, u64FromLoHi(0, 0)));
+      writeRegPlace(st, { reg: "rsi", width: 64, sub: "full64" }, u64FromSignedInt(v.len));
+      writeRegPlace(st, { reg: "rdx", width: 64, sub: "full64" }, u64FromSignedInt(v.pos));
+      writeRegPlace(st, { reg: "rcx", width: 64, sub: "full64" }, addU64(st.memBase, u64FromLoHi(65536 + 64, 0)));
+      const rx = evalX64Program(liftedX64.lifted, st, 2000);
+      assert.equal(rx.ok, true, `x86_64 ${v.name}: ${rx.ok ? "" : rx.message}`);
+      assert.deepEqual(rx.state.regs[gprIndex("rax")], u64FromSignedInt(-1), `x86_64 ${v.name} must return -1`);
+
+      // 2. arm64 via built-in ARM64 emulator
+      const mem = new EmuMemory(16 * 1024 * 1024);
+      const CODE = 0x10000000, RET = 0x18000000, DATA = 0x20000000, SP = 0x30010000;
+      mem.mapPages(CODE, 0x10000, PERM_R | PERM_X); mem.loadBytes(CODE, a64Bytes);
+      mem.mapPages(DATA, 0x20000, PERM_R | PERM_W); mem.mapPages(0x30000000, 0x10000, PERM_R | PERM_W);
+      mem.loadBytes(DATA, v.buf);
+      const cpu = new Arm64Cpu(); cpu.pcLo = CODE; cpu.pcHi = 0;
+      cpu.setReg(30, RET, 0, true, false); cpu.setReg(31, SP, 0, true, true);
+      cpu.setReg(0, DATA >>> 0, 0, true, false);
+      cpu.setReg(1, v.len >>> 0, 0, true, false);
+      cpu.setReg(2, v.pos >>> 0, 0, true, false);
+      cpu.setReg(3, (DATA + 0x10100) >>> 0, 0, true, false);
+      let steps = 0;
+      while (cpu.pcLo !== RET && steps < 50000) {
+        assert.equal(stepCpu(cpu, mem), STEP_OK, `arm64 ${v.name} trapped`);
+        steps++;
+      }
+      const ra = (cpu.getRegHi(0, false) | 0) * 4294967296 + (cpu.getRegLo(0, false) >>> 0);
+      assert.equal(ra, -1, `arm64 ${v.name} must return -1`);
+
+      // 3. wasm32 via interpreter
+      w32.u8.set(v.buf, 65536);
+      const rw = w32.call(65536, v.len, v.pos, 196608);
+      assert.equal(rw, -1, `wasm32 ${v.name} must return -1`);
+    }
   });
 });

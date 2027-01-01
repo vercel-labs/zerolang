@@ -141,6 +141,69 @@
         }
       ],
       "mem_checks": []
+    },
+    {
+      "name": "err_trunc_ext_at_eof",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "36"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:1",
+            "i32:0",
+            "i32:131072"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "err_trunc_leb128_at_eof",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "3280"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:2",
+            "i32:0",
+            "i32:131072"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "err_payload_size_exceeds_remaining",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "3205aa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:3",
+            "i32:0",
+            "i32:131072"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
     }
   ]
 }

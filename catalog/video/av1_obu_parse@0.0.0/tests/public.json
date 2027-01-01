@@ -144,6 +144,75 @@
         "status": -1
       },
       "expected_buffers": {}
+    },
+    {
+      "name": "err_trunc_ext_at_eof",
+      "buffers": [
+        {
+          "name": "buf",
+          "hex": "36"
+        },
+        {
+          "name": "out_obu",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "buf": "buf",
+        "buf_len": 1,
+        "pos": 0,
+        "out_obu": "out_obu"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_trunc_leb128_at_eof",
+      "buffers": [
+        {
+          "name": "buf",
+          "hex": "3280"
+        },
+        {
+          "name": "out_obu",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "buf": "buf",
+        "buf_len": 2,
+        "pos": 0,
+        "out_obu": "out_obu"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_payload_size_exceeds_remaining",
+      "buffers": [
+        {
+          "name": "buf",
+          "hex": "3205aa"
+        },
+        {
+          "name": "out_obu",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "buf": "buf",
+        "buf_len": 3,
+        "pos": 0,
+        "out_obu": "out_obu"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
     }
   ]
 }
