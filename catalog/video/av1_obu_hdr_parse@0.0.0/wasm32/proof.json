@@ -1,0 +1,326 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "wasm32",
+  "reg_bindings": {
+    "out": "local0",
+    "src": "local1",
+    "len": "local2"
+  },
+  "ret_bindings": {
+    "rc": "ret0"
+  },
+  "invariants": [
+    {
+      "label": "no_ext",
+      "offset": "0x00de",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "let",
+            "name": "ok_ext"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local0",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "param",
+                "name": "out"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "param",
+                "name": "src"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local2",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local4",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "let",
+                "name": "obu_type"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local5",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "let",
+                "name": "flags"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local6",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "let",
+                "name": "pos0"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "leb_done",
+      "offset": "0x027f",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "let",
+            "name": "ok_ext"
+          },
+          {
+            "op": "let",
+            "name": "has_size"
+          },
+          {
+            "op": "let",
+            "name": "leb_ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local0",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "param",
+                "name": "out"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local2",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local4",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "let",
+                "name": "obu_type"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local5",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "let",
+                "name": "flags"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local6",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "let",
+                "name": "leb_hdr"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "leb_val"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "store",
+      "offset": "0x028f",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "let",
+            "name": "ok_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local0",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "param",
+                "name": "out"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local4",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "let",
+                "name": "obu_type"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local5",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "let",
+                "name": "flags"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local6",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "let",
+                "name": "hdr_len"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "payload"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

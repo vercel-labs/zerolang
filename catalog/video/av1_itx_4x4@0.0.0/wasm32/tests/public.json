@@ -1,0 +1,569 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "tx_0_dct_dct",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "848890a4777c85996a6f778b595d6265"
+        }
+      ]
+    },
+    {
+      "name": "tx_1_adst_dct",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "80848a97787d86996e737c945c60666e"
+        }
+      ]
+    },
+    {
+      "name": "tx_2_dct_adst",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "7d848fa77178839c666c768d5a5e6264"
+        }
+      ]
+    },
+    {
+      "name": "tx_3_adst_adst",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "7b828a997179849d676e7a975b60656e"
+        }
+      ]
+    },
+    {
+      "name": "tx_4_flip_dct",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "7a7e848c787d869e6e737c8f62666c79"
+        }
+      ]
+    },
+    {
+      "name": "tx_5_dct_flip",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "988a898c8d7e7d807e717175555d6369"
+        }
+      ]
+    },
+    {
+      "name": "tx_6_flip_flip",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:6"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "7d7e8388927f7d80847574766c67696c"
+        }
+      ]
+    },
+    {
+      "name": "tx_7_adst_flip",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "80848a97787d86996e737c945c60666e"
+        }
+      ]
+    },
+    {
+      "name": "tx_8_flip_adst",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:8"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "7d8490b17179839764686a655b606670"
+        }
+      ]
+    },
+    {
+      "name": "tx_9_idtx",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:9"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "a06c8d83886a7e7b58716a75605c6668"
+        }
+      ]
+    },
+    {
+      "name": "tx_10_v_dct",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:10"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "99718a848b667f7a7b5d757055616469"
+        }
+      ]
+    },
+    {
+      "name": "tx_11_h_dct",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:11"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "858993ad777c8394626669665c61666f"
+        }
+      ]
+    },
+    {
+      "name": "tx_12_v_adst",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:12"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "8b7786858d667f7a8659786f5f5d6669"
+        }
+      ]
+    },
+    {
+      "name": "tx_13_h_adst",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:13"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "7d8490b17179839764686a655b606670"
+        }
+      ]
+    },
+    {
+      "name": "tx_14_v_flip",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:14"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "7d7b848790638279835c75706d596867"
+        }
+      ]
+    },
+    {
+      "name": "tx_15_h_flip",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:15"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "a28b898c887e7e8056656d736161656a"
+        }
+      ]
+    },
+    {
+      "name": "tx_16_wht_wht",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:16"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "8696baba6f819fa46b7280855562767b"
+        }
+      ]
+    },
+    {
+      "name": "clamp_sat_dct",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "a00f48f4d00718fc54f2c40924faf40100000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "6c7d5c71859293ffadb4e4ffc6c9ffff"
+        }
+      ]
+    },
+    {
+      "name": "err_tx_17",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "787d82876e73787d64696e735a5f6469"
+        },
+        {
+          "offset": 3072,
+          "hex": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3072",
+            "i32:17"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

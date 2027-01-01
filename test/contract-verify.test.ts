@@ -1072,12 +1072,6 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "geom/mesh_tangents_accum", code: "capacity-overflow" },
   { id: "geom/mesh_tangents_ortho", code: "capacity-overflow" },
   { id: "img/row_dirty_mask64", code: "opcode-not-allowed" },
-  // Phase 0 PR-02a (`zerolang-neon-arm64-v1` multi-dim span / countdown); verified under their own profiles by `zero catalog verify --dir`.
-  { id: "img-arm64/aa_resolve", code: "contract-unsupported" },
-  { id: "img-arm64/linear_to_srgb", code: "non-monotone-back-edge" },
-  // Stdlib Area 18 (`yaml`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
-  { id: "yaml/block_scalar_hdr", code: "capacity-overflow" },
-  { id: "yaml/classify_line", code: "capacity-overflow" },
   // Wave 1B PR-12b (Jelly soft-body jiggle + SDF blade/CSG: `zerolang-simd-v1` > 128B x86-64);
   // all 4 arm64 ports prove even under v1 `verifyLeaf`, and all 8 native bundles are clean in shadow-IR.
   { id: "phys/softbody_jiggle_step_f32", code: "capacity-overflow" },
@@ -1095,17 +1089,6 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   // both arm64 ports prove under v1 `verifyLeaf`, and all 4 native bundles are clean in shadow-IR.
   { id: "font/sdf_seg7_glyph_f32", code: "capacity-overflow" },
   { id: "font/sdf_hex_row_f32", code: "capacity-overflow" },
-  // Arabic shaping & OpenType GSUB (`zerolang-func-v2` > 128B x86-64 and nested-loop/multi-offset arm64);
-  // arabic_joining_type/arm64 and arabic_contextual_forms/arm64 prove under v1 `verifyLeaf`,
-  // and all 15 bundles verify under their own profiles via `zero catalog verify --dir`.
-  { id: "font/arabic_joining_type", code: "capacity-overflow" },
-  { id: "font/arabic_contextual_forms", code: "capacity-overflow" },
-  { id: "font/arabic_lam_alef_ligature", code: "capacity-overflow" },
-  { id: "font-arm64/arabic_lam_alef_ligature", code: "non-monotone-back-edge" },
-  { id: "font/gsub_single_apply", code: "capacity-overflow" },
-  { id: "font-arm64/gsub_single_apply", code: "illegal-memory-access" },
-  { id: "font/gsub_ligature_apply", code: "capacity-overflow" },
-  { id: "font-arm64/gsub_ligature_apply", code: "illegal-memory-access" },
   // LLM inference math (`zerolang-simd-v1` x86-64 SSE/FP routines; v1 `LEAF_PROFILE` bans SSE/FP
   // opcodes and caps leaf size at 128B). All 6 arm64 ports verify directly here, and all 12 native
   // bundles verify under `zerolang-simd-v1` via `zero catalog verify --dir` + Z3 proofs.
@@ -1123,11 +1106,6 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "simd/xor16", code: "opcode-not-allowed" },
   { id: "llm/gemv_q4_0_q8_0", code: "capacity-overflow" },
   { id: "llm/gemv_q8_0_q8_0", code: "capacity-overflow" },
-  { id: "llm/rmsnorm_f32", code: "capacity-overflow" },
-  { id: "llm/softmax_row_f32", code: "capacity-overflow" },
-  { id: "llm/rope_f32", code: "capacity-overflow" },
-  { id: "llm/silu_f32", code: "capacity-overflow" },
-  { id: "llm/swiglu_f32", code: "capacity-overflow" },
   { id: "llm/bpe_pretok_next", code: "capacity-overflow" },
   { id: "llm/bpe_merge_step", code: "capacity-overflow" },
   // Wave 1A PR-12a (linear float32 HDR pipeline: `zerolang-simd-v1` > 128B x86-64 and 2D `(w*h)*16` spans on AArch64);
@@ -1229,15 +1207,16 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "img-arm64/webp_vp8l_encode", code: "non-monotone-back-edge" },
   { id: "img/webp_vp8l_decode", code: "capacity-overflow" },
   { id: "img-arm64/webp_vp8l_decode", code: "non-monotone-back-edge" },
-  // Unicode Bidirectional Algorithm (UAX #9): class_lookup, bracket_lookup, paragraph_level (both archs)
-  // and arm64 explicit_levels prove directly under v1; remaining multi-pass func-v2 routines verify via `zero catalog verify --dir`.
-  { id: "bidi/explicit_levels", code: "capacity-overflow" },
-  { id: "bidi/resolve_weak_neutral", code: "capacity-overflow" },
-  { id: "bidi-arm64/resolve_weak_neutral", code: "unreachable-instruction" },
-  { id: "bidi/implicit_levels", code: "capacity-overflow" },
-  { id: "bidi-arm64/implicit_levels", code: "return-range-violation" },
-  { id: "bidi/l2_reorder", code: "capacity-overflow" },
-  { id: "bidi-arm64/l2_reorder", code: "non-monotone-back-edge" },
+  // AV1 intra-frame + AVIF still-image core (all 8 arm64 bundles prove under v2!)
+  { id: "img/avif_isobmff_parse", code: "capacity-overflow" },
+  { id: "video/av1_obu_hdr_parse", code: "capacity-overflow" },
+  { id: "video/av1_seq_hdr_parse", code: "capacity-overflow" },
+  { id: "video/av1_frame_hdr_parse", code: "capacity-overflow" },
+  { id: "video/av1_symbol_decode", code: "capacity-overflow" },
+  { id: "video-arm64/av1_symbol_decode", code: "illegal-memory-access" },
+  { id: "video/av1_intra_pred", code: "capacity-overflow" },
+  { id: "video/av1_itx_4x4", code: "capacity-overflow" },
+  { id: "video/av1_cdef_filter_8x8", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
