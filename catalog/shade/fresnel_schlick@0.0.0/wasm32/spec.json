@@ -1,0 +1,1274 @@
+{
+  "schema": "zerolang-spec-v1",
+  "fp_env": {
+    "register": "wasm-canonical",
+    "rounding_mode": "RNE",
+    "flush_to_zero": false,
+    "denormals_are_zero": false,
+    "exceptions_masked": true
+  },
+  "params": [
+    {
+      "name": "dst",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "write",
+      "fixed_span": 16,
+      "nullable": true
+    },
+    {
+      "name": "f0",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "read",
+      "fixed_span": 16,
+      "nullable": true
+    },
+    {
+      "name": "cos_theta",
+      "kind": "float",
+      "sort": "f32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "dst_out",
+      "sort": "u32"
+    }
+  ],
+  "lets": {
+    "valid": {
+      "op": "and",
+      "args": [
+        {
+          "op": "ule",
+          "a": {
+            "op": "param",
+            "name": "dst"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 65520
+          }
+        },
+        {
+          "op": "ule",
+          "a": {
+            "op": "param",
+            "name": "f0"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 65520
+          }
+        }
+      ]
+    },
+    "f0_lo": {
+      "op": "ite",
+      "cond": {
+        "op": "let",
+        "name": "valid"
+      },
+      "then": {
+        "op": "load_u64",
+        "mem": "pre",
+        "ptr": "f0",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      },
+      "else": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      }
+    },
+    "f0_hi": {
+      "op": "ite",
+      "cond": {
+        "op": "let",
+        "name": "valid"
+      },
+      "then": {
+        "op": "load_u64",
+        "mem": "pre",
+        "ptr": "f0",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 8
+        }
+      },
+      "else": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      }
+    },
+    "is_f0_d": {
+      "op": "and",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "let",
+            "name": "f0_lo"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3e80000000000000"
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "let",
+            "name": "f0_hi"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3f8000003f000000"
+          }
+        }
+      ]
+    },
+    "is_f0_1": {
+      "op": "and",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "let",
+            "name": "f0_lo"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3f8000003f800000"
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "let",
+            "name": "f0_hi"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3f8000003f800000"
+          }
+        }
+      ]
+    }
+  },
+  "requires": [
+    {
+      "op": "fp_is_finite",
+      "x": {
+        "op": "param",
+        "name": "cos_theta"
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "dst_out"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "let",
+          "name": "valid"
+        },
+        "then": {
+          "op": "trunc",
+          "target": "u32",
+          "x": {
+            "op": "param",
+            "name": "dst"
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 0
+        }
+      }
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "dst"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 16
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "f0"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "fp_bit_eq",
+                "a": {
+                  "op": "param",
+                  "name": "cos_theta"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "f32",
+                  "v": "0x00000000"
+                }
+              },
+              {
+                "op": "let",
+                "name": "is_f0_d"
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3f8000003f800000"
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "dst"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 16
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "f0"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "fp_bit_eq",
+                "a": {
+                  "op": "param",
+                  "name": "cos_theta"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "f32",
+                  "v": "0x00000000"
+                }
+              },
+              {
+                "op": "let",
+                "name": "is_f0_d"
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3f8000003f800000"
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "dst"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 16
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "f0"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "fp_bit_eq",
+                "a": {
+                  "op": "param",
+                  "name": "cos_theta"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "f32",
+                  "v": "0x3f800000"
+                }
+              },
+              {
+                "op": "let",
+                "name": "is_f0_d"
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3e80000000000000"
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "dst"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 16
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "f0"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "fp_bit_eq",
+                "a": {
+                  "op": "param",
+                  "name": "cos_theta"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "f32",
+                  "v": "0x3f800000"
+                }
+              },
+              {
+                "op": "let",
+                "name": "is_f0_d"
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3f8000003f000000"
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "dst"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 16
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "f0"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "fp_bit_eq",
+                "a": {
+                  "op": "param",
+                  "name": "cos_theta"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "f32",
+                  "v": "0x40000000"
+                }
+              },
+              {
+                "op": "let",
+                "name": "is_f0_d"
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3e80000000000000"
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "dst"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 16
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "f0"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "fp_bit_eq",
+                "a": {
+                  "op": "param",
+                  "name": "cos_theta"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "f32",
+                  "v": "0x40000000"
+                }
+              },
+              {
+                "op": "let",
+                "name": "is_f0_d"
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3f8000003f000000"
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "dst"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 16
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "f0"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "fp_bit_eq",
+                "a": {
+                  "op": "param",
+                  "name": "cos_theta"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "f32",
+                  "v": "0xbf800000"
+                }
+              },
+              {
+                "op": "let",
+                "name": "is_f0_d"
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3f8000003f800000"
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "dst"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 16
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "f0"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "fp_bit_eq",
+                "a": {
+                  "op": "param",
+                  "name": "cos_theta"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "f32",
+                  "v": "0xbf800000"
+                }
+              },
+              {
+                "op": "let",
+                "name": "is_f0_d"
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3f8000003f800000"
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "dst"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 16
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "f0"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "fp_bit_eq",
+                "a": {
+                  "op": "param",
+                  "name": "cos_theta"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "f32",
+                  "v": "0x3f000000"
+                }
+              },
+              {
+                "op": "let",
+                "name": "is_f0_d"
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3e8c00003d000000"
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "dst"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 16
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "f0"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "fp_bit_eq",
+                "a": {
+                  "op": "param",
+                  "name": "cos_theta"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "f32",
+                  "v": "0x3f000000"
+                }
+              },
+              {
+                "op": "let",
+                "name": "is_f0_d"
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3f8000003f040000"
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "dst"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 16
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "f0"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "fp_bit_eq",
+                "a": {
+                  "op": "param",
+                  "name": "cos_theta"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "f32",
+                  "v": "0x3e800000"
+                }
+              },
+              {
+                "op": "let",
+                "name": "is_f0_d"
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3edb20003e730000"
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "dst"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 16
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "f0"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "fp_bit_eq",
+                "a": {
+                  "op": "param",
+                  "name": "cos_theta"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "f32",
+                  "v": "0x3e800000"
+                }
+              },
+              {
+                "op": "let",
+                "name": "is_f0_d"
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3f8000003f1e6000"
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "dst"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 16
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "f0"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "fp_bit_eq",
+                "a": {
+                  "op": "param",
+                  "name": "cos_theta"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "f32",
+                  "v": "0x3f000000"
+                }
+              },
+              {
+                "op": "let",
+                "name": "is_f0_1"
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3f8000003f800000"
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "dst"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 16
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "f0"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "fp_bit_eq",
+                "a": {
+                  "op": "param",
+                  "name": "cos_theta"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "f32",
+                  "v": "0x3f000000"
+                }
+              },
+              {
+                "op": "let",
+                "name": "is_f0_1"
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x3f8000003f800000"
+          }
+        }
+      ]
+    }
+  ]
+}

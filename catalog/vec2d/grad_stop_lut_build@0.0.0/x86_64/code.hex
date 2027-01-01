@@ -1,0 +1,174 @@
+; vec2d/grad_stop_lut_build@0.0.0 — linux-x86_64 (zerolang-simd-v1)
+; rdi=stops, rsi=stops_bytes, rdx=num_stops (1..64), rcx=out_lut, r8=out_bytes (1024) -> rax (0/-1)
+0000: 53                            ; push rbx
+0001: 55                            ; push rbp
+; Validate num_stops in [1..64], stops_bytes in [num_stops*8..512], out_bytes == 1024
+0002: 48 83 fa 01                   ; cmp rdx, 1
+0006: 0f 82 53 02 00 00             ; jb ret_err ; -> 0x25f
+000c: 48 83 fa 40                   ; cmp rdx, 64
+0010: 0f 87 49 02 00 00             ; ja ret_err ; -> 0x25f
+0016: 48 83 fe 08                   ; cmp rsi, 8
+001a: 0f 82 3f 02 00 00             ; jb ret_err ; -> 0x25f
+0020: 48 81 fe 00 02 00 00          ; cmp rsi, 512
+0027: 0f 87 32 02 00 00             ; ja ret_err ; -> 0x25f
+002d: 48 89 d0                      ; mov rax, rdx
+0030: 48 c1 e0 03                   ; shl rax, 3
+0034: 48 39 f0                      ; cmp rax, rsi
+0037: 0f 87 22 02 00 00             ; ja ret_err ; -> 0x25f
+003d: 49 81 f8 00 04 00 00          ; cmp r8, 1024
+0044: 0f 85 15 02 00 00             ; jne ret_err ; -> 0x25f
+; Validate all stop offsets in [0.0f, 1.0f] and monotonically non-decreasing (NaN-safe!)
+004a: 0f 57 c0                      ; xorps xmm0, xmm0 ; prev = 0.0f
+004d: b8 00 00 80 3f                ; mov eax, 0x3f800000 ; 1.0f
+0052: 66 0f 6e d0                   ; movd xmm2, eax ; 1.0f
+0056: 45 31 c9                      ; xor r9d, r9d ; k = 0
+0059: 49 39 d1                      ; vs_lp: cmp r9, rdx
+005c: 73 46                         ; jae vs_dn ; -> 0x0a4
+005e: 49 83 f9 40                   ; cmp r9, 64
+0062: 73 40                         ; jae vs_dn ; -> 0x0a4
+0064: 4c 89 c8                      ; mov rax, r9
+0067: 48 c1 e0 03                   ; shl rax, 3
+006b: 48 8d 5e f8                   ; lea rbx, [rsi-8]
+006f: 48 39 d8                      ; cmp rax, rbx
+0072: 0f 87 e7 01 00 00             ; ja ret_err ; -> 0x25f
+0078: f3 0f 10 0c 07                ; movss xmm1, dword [rdi+rax] ; cur
+007d: 0f 2e c8                      ; ucomiss xmm1, xmm0 ; cur >= prev?
+0080: 0f 82 d9 01 00 00             ; jb ret_err ; -> 0x25f
+0086: 0f 8a d3 01 00 00             ; jp ret_err ; -> 0x25f
+008c: 0f 2e ca                      ; ucomiss xmm1, xmm2 ; cur <= 1.0f?
+008f: 0f 87 ca 01 00 00             ; ja ret_err ; -> 0x25f
+0095: 0f 8a c4 01 00 00             ; jp ret_err ; -> 0x25f
+009b: f3 0f 10 c1                   ; movss xmm0, xmm1 ; prev = cur
+009f: 49 ff c1                      ; inc r9
+00a2: eb b5                         ; jmp vs_lp ; -> 0x059
+; === BUILD 256-ENTRY LUT: r10 = i = 0..255 ===
+00a4: b8 81 80 80 3b                ; vs_dn: mov eax, 0x3b808081 ; 1/255.0f
+00a9: 66 0f 6e d8                   ; movd xmm3, eax
+00ad: 45 31 d2                      ; xor r10d, r10d ; i = 0
+00b0: 49 81 fa 00 01 00 00          ; lut_lp: cmp r10, 256
+00b7: 0f 83 9d 01 00 00             ; jae ret_ok ; -> 0x25a
+00bd: f3 41 0f 2a e2                ; cvtsi2ss xmm4, r10d ; f32(i)
+00c2: f3 0f 59 e3                   ; mulss xmm4, xmm3 ; t
+; Find largest r9 = k in [0..num_stops-1] with stops[k].offset <= t
+00c6: 45 31 c9                      ; xor r9d, r9d ; k = 0
+00c9: 4d 8d 59 01                   ; fk_lp: lea r11, [r9+1]
+00cd: 49 39 d3                      ; cmp r11, rdx
+00d0: 73 29                         ; jae fk_dn ; -> 0x0fb
+00d2: 49 83 f9 40                   ; cmp r9, 64
+00d6: 73 23                         ; jae fk_dn ; -> 0x0fb
+00d8: 4c 89 d8                      ; mov rax, r11
+00db: 48 c1 e0 03                   ; shl rax, 3
+00df: 48 8d 5e f8                   ; lea rbx, [rsi-8]
+00e3: 48 39 d8                      ; cmp rax, rbx
+00e6: 0f 87 73 01 00 00             ; ja ret_err ; -> 0x25f
+00ec: f3 0f 10 04 07                ; movss xmm0, dword [rdi+rax]
+00f1: 0f 2e c4                      ; ucomiss xmm0, xmm4 ; <= t?
+00f4: 77 05                         ; ja fk_dn ; -> 0x0fb
+00f6: 49 ff c1                      ; inc r9
+00f9: eb ce                         ; jmp fk_lp ; -> 0x0c9
+; off0 (rax) = k*8
+00fb: 4c 89 c8                      ; fk_dn: mov rax, r9
+00fe: 48 c1 e0 03                   ; shl rax, 3
+0102: 48 8d 5e f8                   ; lea rbx, [rsi-8]
+0106: 48 39 d8                      ; cmp rax, rbx
+0109: 0f 87 50 01 00 00             ; ja ret_err ; -> 0x25f
+010f: f3 0f 10 04 07                ; movss xmm0, dword [rdi+rax] ; o0
+0114: 4d 8d 59 01                   ; lea r11, [r9+1]
+0118: 49 39 d3                      ; cmp r11, rdx
+011b: 73 05                         ; jae do_exact ; -> 0x122
+011d: 0f 2e e0                      ; ucomiss xmm4, xmm0 ; t <= o0?
+0120: 77 13                         ; ja do_interp ; -> 0x135
+; Exact copy 4 bytes from stops[k]+4 to out_lut[i*4]
+0122: 8b 5c 07 04                   ; do_exact: mov ebx, dword [rdi+rax+4]
+0126: 4c 89 d5                      ; mov rbp, r10
+0129: 48 c1 e5 02                   ; shl rbp, 2
+012d: 89 1c 29                      ; mov dword [rcx+rbp], ebx
+0130: e9 1d 01 00 00                ; jmp lut_nx ; -> 0x252
+; Interpolate between stops[k] (rax) and stops[k+1] (rbp)
+0135: 4c 89 dd                      ; do_interp: mov rbp, r11
+0138: 48 c1 e5 03                   ; shl rbp, 3
+013c: 48 39 dd                      ; cmp rbp, rbx ; <= stops_bytes - 8
+013f: 0f 87 1a 01 00 00             ; ja ret_err ; -> 0x25f
+0145: f3 0f 10 4c 2f 00             ; movss xmm1, dword [rdi+rbp] ; o1
+014b: f3 0f 10 ea                   ; movss xmm5, xmm2 ; alpha = 1.0f
+014f: 0f 2e c8                      ; ucomiss xmm1, xmm0 ; o1 > o0?
+0152: 76 10                         ; jbe al_dn ; -> 0x164
+0154: f3 0f 10 ec                   ; movss xmm5, xmm4 ; t
+0158: f3 0f 5c e8                   ; subss xmm5, xmm0 ; t - o0
+015c: f3 0f 5c c8                   ; subss xmm1, xmm0 ; o1 - o0
+0160: f3 0f 5e e9                   ; divss xmm5, xmm1 ; alpha
+; Unrolled 4 RGBA channels into out_lut + r11 (r11 = i*4)
+0164: 4d 89 d3                      ; al_dn: mov r11, r10
+0167: 49 c1 e3 02                   ; shl r11, 2 ; i*4 (0..1020 inside 1024B out_lut!)
+; ch 0
+016b: 0f b6 5c 07 04                ; movzx ebx, byte [rdi+rax+4]
+0170: f3 0f 2a f3                   ; cvtsi2ss xmm6, ebx
+0174: 0f b6 5c 2f 04                ; movzx ebx, byte [rdi+rbp+4]
+0179: f3 0f 2a fb                   ; cvtsi2ss xmm7, ebx
+017d: f3 0f 5c fe                   ; subss xmm7, xmm6
+0181: f3 0f 59 fd                   ; mulss xmm7, xmm5
+0185: f3 0f 58 f7                   ; addss xmm6, xmm7
+0189: f3 0f 2d de                   ; cvtss2si ebx, xmm6
+018d: 85 db                         ; test ebx, ebx
+018f: 79 02                         ; jns c0_a ; -> 0x193
+0191: 31 db                         ; xor ebx, ebx
+0193: 81 fb ff 00 00 00             ; c0_a: cmp ebx, 255
+0199: 76 05                         ; jbe c0_b ; -> 0x1a0
+019b: bb ff 00 00 00                ; mov ebx, 255
+01a0: 42 88 1c 19                   ; c0_b: mov byte [rcx+r11], bl
+; ch 1
+01a4: 0f b6 5c 07 05                ; movzx ebx, byte [rdi+rax+5]
+01a9: f3 0f 2a f3                   ; cvtsi2ss xmm6, ebx
+01ad: 0f b6 5c 2f 05                ; movzx ebx, byte [rdi+rbp+5]
+01b2: f3 0f 2a fb                   ; cvtsi2ss xmm7, ebx
+01b6: f3 0f 5c fe                   ; subss xmm7, xmm6
+01ba: f3 0f 59 fd                   ; mulss xmm7, xmm5
+01be: f3 0f 58 f7                   ; addss xmm6, xmm7
+01c2: f3 0f 2d de                   ; cvtss2si ebx, xmm6
+01c6: 85 db                         ; test ebx, ebx
+01c8: 79 02                         ; jns c1_a ; -> 0x1cc
+01ca: 31 db                         ; xor ebx, ebx
+01cc: 81 fb ff 00 00 00             ; c1_a: cmp ebx, 255
+01d2: 76 05                         ; jbe c1_b ; -> 0x1d9
+01d4: bb ff 00 00 00                ; mov ebx, 255
+01d9: 42 88 5c 19 01                ; c1_b: mov byte [rcx+r11+1], bl
+; ch 2
+01de: 0f b6 5c 07 06                ; movzx ebx, byte [rdi+rax+6]
+01e3: f3 0f 2a f3                   ; cvtsi2ss xmm6, ebx
+01e7: 0f b6 5c 2f 06                ; movzx ebx, byte [rdi+rbp+6]
+01ec: f3 0f 2a fb                   ; cvtsi2ss xmm7, ebx
+01f0: f3 0f 5c fe                   ; subss xmm7, xmm6
+01f4: f3 0f 59 fd                   ; mulss xmm7, xmm5
+01f8: f3 0f 58 f7                   ; addss xmm6, xmm7
+01fc: f3 0f 2d de                   ; cvtss2si ebx, xmm6
+0200: 85 db                         ; test ebx, ebx
+0202: 79 02                         ; jns c2_a ; -> 0x206
+0204: 31 db                         ; xor ebx, ebx
+0206: 81 fb ff 00 00 00             ; c2_a: cmp ebx, 255
+020c: 76 05                         ; jbe c2_b ; -> 0x213
+020e: bb ff 00 00 00                ; mov ebx, 255
+0213: 42 88 5c 19 02                ; c2_b: mov byte [rcx+r11+2], bl
+; ch 3
+0218: 0f b6 5c 07 07                ; movzx ebx, byte [rdi+rax+7]
+021d: f3 0f 2a f3                   ; cvtsi2ss xmm6, ebx
+0221: 0f b6 5c 2f 07                ; movzx ebx, byte [rdi+rbp+7]
+0226: f3 0f 2a fb                   ; cvtsi2ss xmm7, ebx
+022a: f3 0f 5c fe                   ; subss xmm7, xmm6
+022e: f3 0f 59 fd                   ; mulss xmm7, xmm5
+0232: f3 0f 58 f7                   ; addss xmm6, xmm7
+0236: f3 0f 2d de                   ; cvtss2si ebx, xmm6
+023a: 85 db                         ; test ebx, ebx
+023c: 79 02                         ; jns c3_a ; -> 0x240
+023e: 31 db                         ; xor ebx, ebx
+0240: 81 fb ff 00 00 00             ; c3_a: cmp ebx, 255
+0246: 76 05                         ; jbe c3_b ; -> 0x24d
+0248: bb ff 00 00 00                ; mov ebx, 255
+024d: 42 88 5c 19 03                ; c3_b: mov byte [rcx+r11+3], bl
+0252: 49 ff c2                      ; lut_nx: inc r10
+0255: e9 56 fe ff ff                ; jmp lut_lp ; -> 0x0b0
+025a: 31 c0                         ; ret_ok: xor eax, eax
+025c: 5d                            ; ret_cmn: pop rbp
+025d: 5b                            ; pop rbx
+025e: c3                            ; ret
+025f: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
+0266: eb f4                         ; jmp ret_cmn ; -> 0x25c

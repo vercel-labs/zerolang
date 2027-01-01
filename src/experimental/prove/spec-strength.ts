@@ -142,6 +142,7 @@ function smtSortOf(sort: SpecSort): string {
   if (sort === "u64") return "(_ BitVec 64)";
   if (sort === "u65") return "(_ BitVec 65)";
   if (sort === "f32") return "(_ BitVec 32)";
+  if (sort === "vec4f") return "(_ BitVec 128)";
   return "(_ BitVec 64)";
 }
 
@@ -150,6 +151,7 @@ function widthOfSort(sort: SpecSort): number {
   if (sort === "u32" || sort === "f32") return 32;
   if (sort === "u64" || sort === "f64") return 64;
   if (sort === "u65") return 65;
+  if (sort === "vec4f") return 128;
   return 0;
 }
 
@@ -373,6 +375,12 @@ function canonicalSpecExprKey(expr: SpecExpr, budget: SyntacticWorkBudget): stri
       out = boundedCanonicalKey(`fp_cast:${expr.kind}:${expr.fromSort}:${expr.toSort}(${x})`);
       break;
     }
+    case "vec4f_lane": {
+      const x = canonicalSpecExprKey(expr.x, budget);
+      if (x === null) return null;
+      out = boundedCanonicalKey(`vec4f_lane:${String(expr.lane)}(${x})`);
+      break;
+    }
     default:
       out = expr.op;
       break;
@@ -547,6 +555,7 @@ export function checkHintRetExprSoundness(
       case "fp_un":
       case "fp_pred":
       case "fp_cast":
+      case "vec4f_lane":
         return findFirstForbiddenInExpr(expr.x);
       case "and":
       case "or":
@@ -711,6 +720,7 @@ export function classifySpecMemoryCoupling(
       case "fp_un":
       case "fp_pred":
       case "fp_cast":
+      case "vec4f_lane":
         walk(expr.x);
         return;
       default:
@@ -861,6 +871,7 @@ function exprDependsOnPostState(
     case "fp_un":
     case "fp_pred":
     case "fp_cast":
+    case "vec4f_lane":
       return exprDependsOnPostState(expr.x, postDependentLets);
     case "and":
     case "or":
@@ -965,6 +976,8 @@ function inferExprSort(expr: SpecExpr, ctx: LowerSpecCtx): SpecSort {
       return expr.sort;
     case "fp_cast":
       return expr.toSort;
+    case "vec4f_lane":
+      return "f32";
     default:
       return "u64";
   }
@@ -1578,6 +1591,7 @@ export type EvaluateSpecStrengthOptions = {
   readonly allowRelational?: boolean;
   readonly budgetLimits?: { readonly maxSteps?: number; readonly maxChars?: number };
   readonly contractSideEffectClass?: string | null;
+  readonly contractResultCount?: number | null;
 };
 
 /**
@@ -1603,6 +1617,25 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
       code: "spec-strength-hint-result-bypass",
       message: hintBypassErrors[0]!,
       classification: "hint-bypass",
+      allowRelational,
+      solver: solverChoice,
+      hintBypassErrors,
+      coupling,
+      queries: [],
+    };
+  }
+
+  if (
+    opts.contractResultCount !== undefined &&
+    opts.contractResultCount !== null &&
+    opts.spec.returns.length < opts.contractResultCount
+  ) {
+    return {
+      schema: SPEC_STRENGTH_SCHEMA,
+      ok: false,
+      code: "spec-contract-return-mismatch",
+      message: `spec declares ${String(opts.spec.returns.length)} return(s), fewer than contract abi.results (${String(opts.contractResultCount)}); omitted return value is unconstrained`,
+      classification: "nondeterministic",
       allowRelational,
       solver: solverChoice,
       hintBypassErrors,

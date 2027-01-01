@@ -1,0 +1,174 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "single_stop_solid",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "0000003f2878c8ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:8",
+            "i32:1",
+            "i32:131072",
+            "i32:1024"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff"
+        }
+      ]
+    },
+    {
+      "name": "two_stop_bw",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "00000000000000ff0000803fffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:16",
+            "i32:2",
+            "i32:131072",
+            "i32:1024"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "000000ff010101ff020202ff030303ff040404ff050505ff060606ff070707ff080808ff090909ff0a0a0aff0b0b0bff0c0c0cff0d0d0dff0e0e0eff0f0f0fff101010ff111111ff121212ff131313ff141414ff151515ff161616ff171717ff181818ff191919ff1a1a1aff1b1b1bff1c1c1cff1d1d1dff1e1e1eff1f1f1fff202020ff212121ff222222ff232323ff242424ff252525ff262626ff272727ff282828ff292929ff2a2a2aff2b2b2bff2c2c2cff2d2d2dff2e2e2eff2f2f2fff303030ff313131ff323232ff333333ff343434ff353535ff363636ff373737ff383838ff393939ff3a3a3aff3b3b3bff3c3c3cff3d3d3dff3e3e3eff3f3f3fff404040ff414141ff424242ff434343ff444444ff454545ff464646ff474747ff484848ff494949ff4a4a4aff4b4b4bff4c4c4cff4d4d4dff4e4e4eff4f4f4fff505050ff515151ff525252ff535353ff545454ff555555ff565656ff575757ff585858ff595959ff5a5a5aff5b5b5bff5c5c5cff5d5d5dff5e5e5eff5f5f5fff606060ff616161ff626262ff636363ff646464ff656565ff666666ff676767ff686868ff696969ff6a6a6aff6b6b6bff6c6c6cff6d6d6dff6e6e6eff6f6f6fff707070ff717171ff727272ff737373ff747474ff757575ff767676ff777777ff787878ff797979ff7a7a7aff7b7b7bff7c7c7cff7d7d7dff7e7e7eff7f7f7fff808080ff818181ff828282ff838383ff848484ff858585ff868686ff878787ff888888ff898989ff8a8a8aff8b8b8bff8c8c8cff8d8d8dff8e8e8eff8f8f8fff909090ff919191ff929292ff939393ff949494ff959595ff969696ff979797ff989898ff999999ff9a9a9aff9b9b9bff9c9c9cff9d9d9dff9e9e9eff9f9f9fffa0a0a0ffa1a1a1ffa2a2a2ffa3a3a3ffa4a4a4ffa5a5a5ffa6a6a6ffa7a7a7ffa8a8a8ffa9a9a9ffaaaaaaffabababffacacacffadadadffaeaeaeffafafafffb0b0b0ffb1b1b1ffb2b2b2ffb3b3b3ffb4b4b4ffb5b5b5ffb6b6b6ffb7b7b7ffb8b8b8ffb9b9b9ffbababaffbbbbbbffbcbcbcffbdbdbdffbebebeffbfbfbfffc0c0c0ffc1c1c1ffc2c2c2ffc3c3c3ffc4c4c4ffc5c5c5ffc6c6c6ffc7c7c7ffc8c8c8ffc9c9c9ffcacacaffcbcbcbffccccccffcdcdcdffcececeffcfcfcfffd0d0d0ffd1d1d1ffd2d2d2ffd3d3d3ffd4d4d4ffd5d5d5ffd6d6d6ffd7d7d7ffd8d8d8ffd9d9d9ffdadadaffdbdbdbffdcdcdcffddddddffdededeffdfdfdfffe0e0e0ffe1e1e1ffe2e2e2ffe3e3e3ffe4e4e4ffe5e5e5ffe6e6e6ffe7e7e7ffe8e8e8ffe9e9e9ffeaeaeaffebebebffecececffedededffeeeeeeffefefeffff0f0f0fff1f1f1fff2f2f2fff3f3f3fff4f4f4fff5f5f5fff6f6f6fff7f7f7fff8f8f8fff9f9f9fffafafafffbfbfbfffcfcfcfffdfdfdfffefefeffffffffff"
+        }
+      ]
+    },
+    {
+      "name": "three_stop_hard_step",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "cdcc4c3eff0000ff0000003f00ff00800000003f0000ffffcdcc4c3fffff00c8"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:32",
+            "i32:4",
+            "i32:131072",
+            "i32:1024"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "ff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000fffc0300fdf80700fcf50a00faf20d00f8ee1100f7eb1400f5e81700f3e41b00f2e11e00f0de2100eeda2500edd72800ebd42b00e9d02f00e8cd3200e6ca3500e4c63900e3c33c00e1c03f00dfbc4300deb94600dcb64900dab24d00d9af5000d7ac5300d5a85700d4a55a00d2a25d00d19e6100cf9b6400cd986700cc946b00ca916e00c88e7100c78a7500c5877800c3847b00c2807f00c07d8200be7a8500bd768900bb738c00b9708f00b86c9300b6699600b4669900b3629d00b15fa000af5ca300ae58a700ac55aa00aa52ad00a94eb100a74bb400a548b700a444bb00a241be00a03ec1009f3ac5009d37c8009b34cb009a30cf00982dd200962ad5009526d9009323dc009120df00901ce3008e19e6008c16e9008b12ed00890ff000870cf3008608f7008405fa008202fd00810202fdff0505fafe0808f7fd0c0cf3fc0f0ff0fc1212edfb1616e9fa1919e6fa1c1ce3f92020dff82323dcf72626d9f72a2ad5f62d2dd2f53030cff53434cbf43737c8f33a3ac5f23e3ec1f24141bef14444bbf04848b7f04b4bb4ef4e4eb1ee5252aded5555aaed5858a7ec5c5ca3eb5f5fa0eb62629dea666699e9696996e86c6c93e870708fe773738ce6767689e57a7a85e57d7d82e480807fe384847be3878778e28a8a75e18e8e71e091916ee094946bdf989867de9b9b64de9e9e61dda2a25ddca5a55adba8a857dbacac53daafaf50d9b2b24dd9b6b649d8b9b946d7bcbc43d6c0c03fd6c3c33cd5c6c639d4caca35d4cdcd32d3d0d02fd2d4d42bd1d7d728d1dada25d0dede21cfe1e11ecee4e41bcee8e817cdebeb14cceeee11ccf2f20dcbf5f50acaf8f807c9fcfc03c9ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8ffff00c8"
+        }
+      ]
+    },
+    {
+      "name": "err_unsorted_stops",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "9a99193f000000ffcdcccc3effffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:16",
+            "i32:2",
+            "i32:131072",
+            "i32:1024"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "err_nan_offset",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "0000c07f000000ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:8",
+            "i32:1",
+            "i32:131072",
+            "i32:1024"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "err_gt_one",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "cdcc8c3f000000ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:8",
+            "i32:1",
+            "i32:131072",
+            "i32:1024"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "err_wrong_out_bytes",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "00000000000000ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:8",
+            "i32:1",
+            "i32:131072",
+            "i32:512"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

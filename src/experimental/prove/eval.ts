@@ -732,6 +732,8 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       );
       return { ok: true, val: { sort: toSort, u: { lo: res.lo >>> 0, hi: res.hi >>> 0, bit64: 0 }, b: false } };
     }
+    case "vec4f_lane":
+      return { ok: false, code: "eval-unsupported-expr", message: "vec4f_lane is not supported in scalar concrete eval" };
     case "reg":
     case "flag":
     case "vec_broadcast_eq":
