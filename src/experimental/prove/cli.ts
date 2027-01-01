@@ -609,6 +609,7 @@ function proveOrAssumeWasmCallee(
   depth: number,
   evidenceSink: SolvedQueryRecord[],
   assumedSink: AssumedCalleeReceipt[],
+  priorCallees: readonly WasmCalleeSummaryHint[] = [],
 ): { ok: true; summary: WasmCalleeSummaryHint } | { ok: false; result: ExperimentalResult } {
   if (depth > 4) {
     return {
@@ -796,7 +797,18 @@ function proveOrAssumeWasmCallee(
       hints_sha256: cHintsSha256,
     });
   } else {
-    const nestedCallees: WasmCalleeSummaryHint[] = [];
+    const nestedByIdx = new Map<number, WasmCalleeSummaryHint>();
+    for (let p = 0; p < priorCallees.length; p++) {
+      const prior = priorCallees[p] as WasmCalleeSummaryHint;
+      if (prior.funcIndex === resolved.funcIndex) {
+        return {
+          ok: false,
+          result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `wasm callee function ${String(resolved.funcIndex)} cannot recursively call itself` })),
+        };
+      }
+      nestedByIdx.set(prior.funcIndex, prior);
+    }
+    const explicitNestedIdx = new Set<number>();
     for (let i = 1; i < chain.length; i++) {
       const sub = proveOrAssumeWasmCallee(
         target,
@@ -808,10 +820,19 @@ function proveOrAssumeWasmCallee(
         depth + 1,
         evidenceSink,
         assumedSink,
+        Array.from(nestedByIdx.values()),
       );
       if (!sub.ok) return sub;
-      nestedCallees.push(sub.summary);
+      if (explicitNestedIdx.has(sub.summary.funcIndex)) {
+        return {
+          ok: false,
+          result: usageError(`duplicate nested --callee summary for wasm function ${String(sub.summary.funcIndex)}`),
+        };
+      }
+      explicitNestedIdx.add(sub.summary.funcIndex);
+      nestedByIdx.set(sub.summary.funcIndex, sub.summary);
     }
+    const nestedCallees: WasmCalleeSummaryHint[] = Array.from(nestedByIdx.values());
     const cHintsWithNested: ProofHints | null =
       nestedCallees.length > 0
         ? cHints !== null
@@ -3903,6 +3924,7 @@ function prepareProve(
         0,
         calleeEvidence,
         assumedCalleesList,
+        wasmCallees,
       );
       if (!sub.ok) return donePrep(sub.result);
       if (seenCalleeIdx.has(sub.summary.funcIndex)) {
