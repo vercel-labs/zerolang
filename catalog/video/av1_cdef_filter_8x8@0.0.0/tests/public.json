@@ -1,0 +1,331 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "dir0_p11_s2_d4",
+      "buffers": {
+        "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "283c5043576b5e7286798da144584b5f73667a8e8195a99c6053677b6e8296899db1a4b85b6f83768a9e91a5b9acc0d4778b7e92a699adc1b4c8dccf93869aaea1b5c9bcd0e4d7eb8ea2b6a9bdd1c4d8ecdff307aabeb1c5d9cce0f4e7fb0f02c6b9cde1d4e8fcef03170a1ec1d5e9dcf004f70b1f12263addf1e4f80cff13271a2e4235f9ec0014071b2f22364a3d51"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 64
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 144
+        },
+        "cfg": 67242752
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "677b6e8296899db183768a9e91a5b9ac7e92a699adc1b4c89aaea1b5c9bcd0e4b6a9bdd1c4d8ecdfb1c5d9cce0f3e7f9cde1d4e8faef0517e9dcef06f70c1f12"
+      }
+    },
+    {
+      "name": "dir1_p6_s1_d5",
+      "buffers": {
+        "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "283c5043576b5e7286798da144584b5f73667a8e8195a99c6053677b6e8296899db1a4b85b6f83768a9e91a5b9acc0d4778b7e92a699adc1b4c8dccf93869aaea1b5c9bcd0e4d7eb8ea2b6a9bdd1c4d8ecdff307aabeb1c5d9cce0f4e7fb0f02c6b9cde1d4e8fcef03170a1ec1d5e9dcf004f70b1f12263addf1e4f80cff13271a2e4235f9ec0014071b2f22364a3d51"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 64
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 144
+        },
+        "cfg": 83953153
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "67777282928d9dad7f7a8a9a95a5b5b08292a29dadbdb8c89aaaa5b5c5c0d0e0b2adbdcdc8d8e8e3b5c5d5d0e0f0ebf9cdddd8e8f8f10513e5e0ef04f70d1b16"
+      }
+    },
+    {
+      "name": "dir2_p15_s4_d6",
+      "buffers": {
+        "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "283c5043576b5e7286798da144584b5f73667a8e8195a99c6053677b6e8296899db1a4b85b6f83768a9e91a5b9acc0d4778b7e92a699adc1b4c8dccf93869aaea1b5c9bcd0e4d7eb8ea2b6a9bdd1c4d8ecdff307aabeb1c5d9cce0f4e7fb0f02c6b9cde1d4e8fcef03170a1ec1d5e9dcf004f70b1f12263addf1e4f80cff13271a2e4235f9ec0014071b2f22364a3d51"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 64
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 144
+        },
+        "cfg": 100929282
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "67767382918e9dac7e7b8a9996a5b4b18392a19eadbcb9c89aa9a6b5c4c1d0dfb1aebdccc9d8e7e2b6c5d4d1e0eeeaf6cddcd9e8f4ef0814e4dfed07f50e1c17"
+      }
+    },
+    {
+      "name": "dir3_p4_s2_d3",
+      "buffers": {
+        "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "283c5043576b5e7286798da144584b5f73667a8e8195a99c6053677b6e8296899db1a4b85b6f83768a9e91a5b9acc0d4778b7e92a699adc1b4c8dccf93869aaea1b5c9bcd0e4d7eb8ea2b6a9bdd1c4d8ecdff307aabeb1c5d9cce0f4e7fb0f02c6b9cde1d4e8fcef03170a1ec1d5e9dcf004f70b1f12263addf1e4f80cff13271a2e4235f9ec0014071b2f22364a3d51"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 64
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 144
+        },
+        "cfg": 50463747
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "677b6e8296899db183768a9e91a5b9ac7e92a699adc1b4c89aaea1b5c9bcd0e4b6a9bdd1c4d8ecdfb1c5d9cce0f4e7fbcde1d4e8fcef0317e9dcf004f70b1f12"
+      }
+    },
+    {
+      "name": "dir4_p9_s1_d4",
+      "buffers": {
+        "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "283c5043576b5e7286798da144584b5f73667a8e8195a99c6053677b6e8296899db1a4b85b6f83768a9e91a5b9acc0d4778b7e92a699adc1b4c8dccf93869aaea1b5c9bcd0e4d7eb8ea2b6a9bdd1c4d8ecdff307aabeb1c5d9cce0f4e7fb0f02c6b9cde1d4e8fcef03170a1ec1d5e9dcf004f70b1f12263addf1e4f80cff13271a2e4235f9ec0014071b2f22364a3d51"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 64
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 144
+        },
+        "cfg": 67176708
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "677b6e8296899db183768a9e91a5b9ac7e92a699adc1b4c89aaea1b5c9bcd0e4b6a9bdd1c4d8ecdfb1c5d9cce0f4e7fbcde1d4e8fcef0317e9dcf004f70b1f12"
+      }
+    },
+    {
+      "name": "dir5_p12_s4_d5",
+      "buffers": {
+        "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "283c5043576b5e7286798da144584b5f73667a8e8195a99c6053677b6e8296899db1a4b85b6f83768a9e91a5b9acc0d4778b7e92a699adc1b4c8dccf93869aaea1b5c9bcd0e4d7eb8ea2b6a9bdd1c4d8ecdff307aabeb1c5d9cce0f4e7fb0f02c6b9cde1d4e8fcef03170a1ec1d5e9dcf004f70b1f12263addf1e4f80cff13271a2e4235f9ec0014071b2f22364a3d51"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 64
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 144
+        },
+        "cfg": 84151301
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "67777282928d9dad7f7a8a9a95a5b5b08292a29dadbdb8c89aaaa5b5c5c0d0e0b2adbdcdc8d8e8e2b5c5d5d0e0f0e9f9cdddd8e6f8f10515e5dfee04f80d1c16"
+      }
+    },
+    {
+      "name": "dir6_p3_s0_d4",
+      "buffers": {
+        "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "283c5043576b5e7286798da144584b5f73667a8e8195a99c6053677b6e8296899db1a4b85b6f83768a9e91a5b9acc0d4778b7e92a699adc1b4c8dccf93869aaea1b5c9bcd0e4d7eb8ea2b6a9bdd1c4d8ecdff307aabeb1c5d9cce0f4e7fb0f02c6b9cde1d4e8fcef03170a1ec1d5e9dcf004f70b1f12263addf1e4f80cff13271a2e4235f9ec0014071b2f22364a3d51"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 64
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 144
+        },
+        "cfg": 67109638
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "677b6e8296899db183768a9e91a5b9ac7e92a699adc1b4c89aaea1b5c9bcd0e4b6a9bdd1c4d8ebdfb1c5d9cce0f3e7fbcde1d4e8fbef0317e8dcf004f70b1f13"
+      }
+    },
+    {
+      "name": "dir7_p0_s2_d5",
+      "buffers": {
+        "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "283c5043576b5e7286798da144584b5f73667a8e8195a99c6053677b6e8296899db1a4b85b6f83768a9e91a5b9acc0d4778b7e92a699adc1b4c8dccf93869aaea1b5c9bcd0e4d7eb8ea2b6a9bdd1c4d8ecdff307aabeb1c5d9cce0f4e7fb0f02c6b9cde1d4e8fcef03170a1ec1d5e9dcf004f70b1f12263addf1e4f80cff13271a2e4235f9ec0014071b2f22364a3d51"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 64
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 144
+        },
+        "cfg": 84017159
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "677a6f82958a9db082778a9d92a5b8ad7f92a59aadc0b5c89aada2b5c8bdd0e3b5aabdd0c5d8ebe0b2c5d8cde0f3e8fbcde0d5e8fbf00316e8ddf004f70b1e13"
+      }
+    },
+    {
+      "name": "noop_p0_s0_d3",
+      "buffers": {
+        "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "283c5043576b5e7286798da144584b5f73667a8e8195a99c6053677b6e8296899db1a4b85b6f83768a9e91a5b9acc0d4778b7e92a699adc1b4c8dccf93869aaea1b5c9bcd0e4d7eb8ea2b6a9bdd1c4d8ecdff307aabeb1c5d9cce0f4e7fb0f02c6b9cde1d4e8fcef03170a1ec1d5e9dcf004f70b1f12263addf1e4f80cff13271a2e4235f9ec0014071b2f22364a3d51"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 64
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 144
+        },
+        "cfg": 50331650
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "677b6e8296899db183768a9e91a5b9ac7e92a699adc1b4c89aaea1b5c9bcd0e4b6a9bdd1c4d8ecdfb1c5d9cce0f4e7fbcde1d4e8fcef0317e9dcf004f70b1f12"
+      }
+    },
+    {
+      "name": "err_sec_3",
+      "buffers": {
+        "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "283c5043576b5e7286798da144584b5f73667a8e8195a99c6053677b6e8296899db1a4b85b6f83768a9e91a5b9acc0d4778b7e92a699adc1b4c8dccf93869aaea1b5c9bcd0e4d7eb8ea2b6a9bdd1c4d8ecdff307aabeb1c5d9cce0f4e7fb0f02c6b9cde1d4e8fcef03170a1ec1d5e9dcf004f70b1f12263addf1e4f80cff13271a2e4235f9ec0014071b2f22364a3d51"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 64
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 144
+        },
+        "cfg": 67306496
+      },
+      "returns": {
+        "rc": -1
+      }
+    },
+    {
+      "name": "err_damp_2",
+      "buffers": {
+        "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "283c5043576b5e7286798da144584b5f73667a8e8195a99c6053677b6e8296899db1a4b85b6f83768a9e91a5b9acc0d4778b7e92a699adc1b4c8dccf93869aaea1b5c9bcd0e4d7eb8ea2b6a9bdd1c4d8ecdff307aabeb1c5d9cce0f4e7fb0f02c6b9cde1d4e8fcef03170a1ec1d5e9dcf004f70b1f12263addf1e4f80cff13271a2e4235f9ec0014071b2f22364a3d51"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 64
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 144
+        },
+        "cfg": 33686528
+      },
+      "returns": {
+        "rc": -1
+      }
+    },
+    {
+      "name": "err_damp_7",
+      "buffers": {
+        "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "283c5043576b5e7286798da144584b5f73667a8e8195a99c6053677b6e8296899db1a4b85b6f83768a9e91a5b9acc0d4778b7e92a699adc1b4c8dccf93869aaea1b5c9bcd0e4d7eb8ea2b6a9bdd1c4d8ecdff307aabeb1c5d9cce0f4e7fb0f02c6b9cde1d4e8fcef03170a1ec1d5e9dcf004f70b1f12263addf1e4f80cff13271a2e4235f9ec0014071b2f22364a3d51"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 64
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 144
+        },
+        "cfg": 117572608
+      },
+      "returns": {
+        "rc": -1
+      }
+    },
+    {
+      "name": "err_reserved_bit",
+      "buffers": {
+        "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "283c5043576b5e7286798da144584b5f73667a8e8195a99c6053677b6e8296899db1a4b85b6f83768a9e91a5b9acc0d4778b7e92a699adc1b4c8dccf93869aaea1b5c9bcd0e4d7eb8ea2b6a9bdd1c4d8ecdff307aabeb1c5d9cce0f4e7fb0f02c6b9cde1d4e8fcef03170a1ec1d5e9dcf004f70b1f12263addf1e4f80cff13271a2e4235f9ec0014071b2f22364a3d51"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 64
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 144
+        },
+        "cfg": 67240976
+      },
+      "returns": {
+        "rc": -1
+      }
+    }
+  ]
+}

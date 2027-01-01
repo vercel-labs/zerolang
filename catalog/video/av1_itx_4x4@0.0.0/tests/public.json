@@ -1,0 +1,610 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "tx_0_dct_dct",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 0
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "848890a4777c85996a6f778b595d6265"
+      }
+    },
+    {
+      "name": "tx_1_adst_dct",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 1
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "80848a97787d86996e737c945c60666e"
+      }
+    },
+    {
+      "name": "tx_2_dct_adst",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 2
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "7d848fa77178839c666c768d5a5e6264"
+      }
+    },
+    {
+      "name": "tx_3_adst_adst",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 3
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "7b828a997179849d676e7a975b60656e"
+      }
+    },
+    {
+      "name": "tx_4_flip_dct",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 4
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "7a7e848c787d869e6e737c8f62666c79"
+      }
+    },
+    {
+      "name": "tx_5_dct_flip",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 5
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "988a898c8d7e7d807e717175555d6369"
+      }
+    },
+    {
+      "name": "tx_6_flip_flip",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 6
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "7d7e8388927f7d80847574766c67696c"
+      }
+    },
+    {
+      "name": "tx_7_adst_flip",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 7
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "8a85878a8e7f7e80887573765f60656a"
+      }
+    },
+    {
+      "name": "tx_8_flip_adst",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 8
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "797e838c717884a1676f7a935d646c7b"
+      }
+    },
+    {
+      "name": "tx_9_idtx",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 9
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "a06c8d83886a7e7b58716a75605c6668"
+      }
+    },
+    {
+      "name": "tx_10_v_dct",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 10
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "99718a848b667f7a7b5d757055616469"
+      }
+    },
+    {
+      "name": "tx_11_h_dct",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 11
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "858993ad777c8394626669665c61666f"
+      }
+    },
+    {
+      "name": "tx_12_v_adst",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 12
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "8b7786858d667f7a8659786f5f5d6669"
+      }
+    },
+    {
+      "name": "tx_13_h_adst",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 13
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "7d8490b17179839764686a655b606670"
+      }
+    },
+    {
+      "name": "tx_14_v_flip",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 14
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "7d7b848790638279835c75706d596867"
+      }
+    },
+    {
+      "name": "tx_15_h_flip",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 15
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "a28b898c887e7e8056656d736161656a"
+      }
+    },
+    {
+      "name": "tx_16_wht_wht",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 16
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "8696baba6f819fa46b7280855562767b"
+      }
+    },
+    {
+      "name": "clamp_sat_dct",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "a00f48f4d00718fc54f2c40924faf40100000000000000000000000000000000"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 0
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "6c7d5c71859293ffadb4e4ffc6c9ffff"
+      }
+    },
+    {
+      "name": "err_tx_17",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pred": "787d82876e73787d64696e735a5f6469",
+        "coeff": "400174ff5800e0ffd200b5ff2c00eeffa0ff3e00e4ff0c003000e8ff1000f8ff"
+      },
+      "params": {
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "pred": {
+          "buffer": "pred",
+          "offset": 0,
+          "len": 16
+        },
+        "coeff": {
+          "buffer": "coeff",
+          "offset": 0,
+          "len": 32
+        },
+        "tx_type": 17
+      },
+      "returns": {
+        "rc": -1
+      }
+    }
+  ]
+}

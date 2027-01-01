@@ -1,0 +1,185 @@
+0000: 0e 02 a0 d2 ; movz x14, #0x10, lsl #16 ; 1048576
+0004: 3f 00 0e eb ; cmp x1, x14
+0008: a8 16 00 54 ; b.hi ret_err
+000c: a5 00 08 37 ; tbnz w5, #1, load_st ; read_bool mode?
+0010: 9f 04 00 f1 ; cmp x4, #1
+0014: 40 16 00 54 ; b.eq ret_err
+0018: 9f 40 00 f1 ; cmp x4, #16
+001c: 08 16 00 54 ; b.hi ret_err
+0020: 46 00 40 b9 ; load_st: ldr w6, [x2, #0] ; byte_pos
+0024: 47 04 40 b9 ; ldr w7, [x2, #4] ; bit_pos
+0028: 48 08 40 b9 ; ldr w8, [x2, #8] ; sym_val
+002c: 49 0c 40 b9 ; ldr w9, [x2, #12] ; sym_rng
+0030: 4a 10 80 b9 ; ldrsw x10, [x2, #16] ; max_bits (signed)
+0034: 29 04 00 b5 ; cbnz x9, st_chk
+0038: 06 00 80 d2 ; movz x6, #0 ; auto-init (§8.2.1)
+003c: 07 00 80 d2 ; movz x7, #0
+0040: 08 00 80 d2 ; movz x8, #0
+0044: 09 00 90 d2 ; movz x9, #0x8000 ; 32768
+0048: 2a f0 7d d3 ; lsl x10, x1, #3 ; max_bits = 8 * in_len
+004c: 0c 00 80 d2 ; movz x12, #0 ; k = 0..14
+0050: 9f 3d 00 f1 ; init_lp: cmp x12, #15
+0054: a2 02 00 54 ; b.hs init_done
+0058: 0e 00 80 d2 ; movz x14, #0 ; bit = 0
+005c: 5f 01 00 f1 ; cmp x10, #0
+0060: ad 01 00 54 ; b.le init_nobit
+0064: df 00 01 eb ; cmp x6, x1
+0068: 62 01 00 54 ; b.hs init_nobit
+006c: 0e 68 66 38 ; ldrb w14, [x0, x6]
+0070: ef 00 80 d2 ; movz x15, #7
+0074: ef 01 07 cb ; sub x15, x15, x7
+0078: ce 25 cf 9a ; lsrv x14, x14, x15
+007c: ce 01 40 92 ; and x14, x14, #1
+0080: e7 04 00 91 ; add x7, x7, #1
+0084: ff 20 00 f1 ; cmp x7, #8
+0088: 63 00 00 54 ; b.lo init_nobit
+008c: 07 00 80 d2 ; movz x7, #0
+0090: c6 04 00 91 ; add x6, x6, #1
+0094: 4a 05 00 d1 ; init_nobit: sub x10, x10, #1
+0098: ce 01 40 d2 ; eor x14, x14, #1
+009c: c8 05 08 aa ; orr x8, x14, x8, lsl #1
+00a0: 8c 05 00 91 ; add x12, x12, #1
+00a4: eb ff ff 17 ; b init_lp
+00a8: 85 02 08 37 ; init_done: tbnz w5, #1, do_bool
+00ac: e4 03 00 b5 ; cbnz x4, do_sym
+00b0: 0b 00 80 d2 ; movz x11, #0
+00b4: 83 00 00 14 ; b save_st
+00b8: 0e 00 90 d2 ; st_chk: movz x14, #0x8000
+00bc: 3f 01 0e eb ; cmp x9, x14
+00c0: e3 10 00 54 ; b.lo ret_err
+00c4: ee ff 9f d2 ; movz x14, #0xffff
+00c8: 3f 01 0e eb ; cmp x9, x14
+00cc: 88 10 00 54 ; b.hi ret_err
+00d0: 1f 01 09 eb ; cmp x8, x9
+00d4: 42 10 00 54 ; b.hs ret_err
+00d8: ff 1c 00 f1 ; cmp x7, #7
+00dc: 08 10 00 54 ; b.hi ret_err
+00e0: df 00 01 eb ; cmp x6, x1
+00e4: c8 0f 00 54 ; b.hi ret_err
+00e8: 85 00 08 37 ; tbnz w5, #1, do_bool
+00ec: e4 01 00 b5 ; cbnz x4, do_sym
+00f0: 0b 00 80 d2 ; movz x11, #0
+00f4: 73 00 00 14 ; b save_st
+00f8: 2e fd 48 d3 ; do_bool: lsr x14, x9, #8 ; §8.2.3
+00fc: ce e1 79 d3 ; lsl x14, x14, #7
+0100: ce 11 00 91 ; add x14, x14, #4 ; cur
+0104: 1f 01 0e eb ; cmp x8, x14
+0108: a3 00 00 54 ; b.lo bool_one
+010c: 0b 00 80 d2 ; movz x11, #0 ; sym = 0
+0110: 29 01 0e cb ; sub x9, x9, x14
+0114: 08 01 0e cb ; sub x8, x8, x14
+0118: 4f 00 00 14 ; b do_renorm
+011c: 2b 00 80 d2 ; bool_one: movz x11, #1 ; sym = 1
+0120: e9 03 0e aa ; mov x9, x14
+0124: 4c 00 00 14 ; b do_renorm
+0128: ec 03 09 aa ; do_sym: mov x12, x9 ; cur = sym_rng
+012c: 0b 00 80 d2 ; movz x11, #0 ; sym = 0
+0130: 7f 01 04 eb ; sym_lp: cmp x11, x4
+0134: 42 0d 00 54 ; b.hs ret_err
+0138: 7f 41 00 f1 ; cmp x11, #16
+013c: 02 0d 00 54 ; b.hs ret_err
+0140: ed 03 0c aa ; mov x13, x12 ; prev = cur
+0144: 6e 05 00 91 ; add x14, x11, #1
+0148: df 01 04 eb ; cmp x14, x4
+014c: 63 00 00 54 ; b.lo sym_not_last
+0150: 0c 00 80 d2 ; movz x12, #0 ; cur = 0
+0154: 0d 00 00 14 ; b sym_cmp
+0158: 6e 78 6b 78 ; sym_not_last: ldrh w14, [x3, x11, lsl #1]
+015c: 0f 00 90 d2 ; movz x15, #0x8000 ; 32768
+0160: df 01 0f eb ; cmp x14, x15
+0164: c8 0b 00 54 ; b.hi ret_err
+0168: ec 01 0e cb ; sub x12, x15, x14 ; f = 32768 - c
+016c: 8c fd 46 d3 ; lsr x12, x12, #6
+0170: 2e fd 48 d3 ; lsr x14, x9, #8
+0174: 8c 7d 0e 9b ; mul x12, x12, x14
+0178: 8c fd 41 d3 ; lsr x12, x12, #1
+017c: 8e 04 00 d1 ; sub x14, x4, #1
+0180: ce 01 0b cb ; sub x14, x14, x11
+0184: 8c 09 0e 8b ; add x12, x12, x14, lsl #2 ; cur
+0188: 1f 01 0c eb ; sym_cmp: cmp x8, x12
+018c: 62 00 00 54 ; b.hs sym_found
+0190: 6b 05 00 91 ; add x11, x11, #1
+0194: e7 ff ff 17 ; b sym_lp
+0198: bf 01 0c eb ; sym_found: cmp x13, x12 ; prev <= cur -> err
+019c: 09 0a 00 54 ; b.ls ret_err
+01a0: a9 01 0c cb ; sub x9, x13, x12 ; sym_rng = prev - cur
+01a4: 08 01 0c cb ; sub x8, x8, x12 ; sym_val -= cur
+01a8: 4e 14 40 b9 ; ldr w14, [x2, #20] ; dis_upd
+01ac: ce 01 05 aa ; orr x14, x14, x5
+01b0: 2e 05 00 37 ; tbnz w14, #0, do_renorm
+01b4: 6e 78 64 78 ; ldrh w14, [x3, x4, lsl #1] ; cnt = cdf[n_syms]
+01b8: 8d 00 80 d2 ; movz x13, #4 ; rate = 4
+01bc: 9f 10 00 f1 ; cmp x4, #4
+01c0: 43 00 00 54 ; b.lo rate_c1
+01c4: ad 05 00 91 ; add x13, x13, #1
+01c8: df 3d 00 f1 ; rate_c1: cmp x14, #15
+01cc: 49 00 00 54 ; b.ls rate_c2
+01d0: ad 05 00 91 ; add x13, x13, #1
+01d4: df 7d 00 f1 ; rate_c2: cmp x14, #31
+01d8: 49 00 00 54 ; b.ls rate_done
+01dc: ad 05 00 91 ; add x13, x13, #1
+01e0: df 81 00 f1 ; rate_done: cmp x14, #32
+01e4: 62 00 00 54 ; b.hs upd_lp_init
+01e8: ce 05 00 91 ; add x14, x14, #1
+01ec: 6e 78 24 78 ; strh w14, [x3, x4, lsl #1]
+01f0: 0c 00 80 d2 ; upd_lp_init: movz x12, #0
+01f4: 8e 05 00 91 ; upd_lp: add x14, x12, #1
+01f8: df 01 04 eb ; cmp x14, x4
+01fc: c2 02 00 54 ; b.hs do_renorm
+0200: 9f 41 00 f1 ; cmp x12, #16
+0204: c2 06 00 54 ; b.hs ret_err
+0208: 6e 78 6c 78 ; ldrh w14, [x3, x12, lsl #1]
+020c: 9f 01 0b eb ; cmp x12, x11
+0210: 82 00 00 54 ; b.hs upd_ge
+0214: cf 25 cd 9a ; lsrv x15, x14, x13
+0218: ce 01 0f cb ; sub x14, x14, x15
+021c: 0b 00 00 14 ; b upd_st
+0220: 10 00 90 d2 ; upd_ge: movz x16, #0x8000 ; 32768
+0224: df 01 10 eb ; cmp x14, x16
+0228: a8 00 00 54 ; b.hi upd_gt32k
+022c: 0f 02 0e cb ; sub x15, x16, x14
+0230: ef 25 cd 9a ; lsrv x15, x15, x13
+0234: ce 01 0f 8b ; add x14, x14, x15
+0238: 04 00 00 14 ; b upd_st
+023c: cf 01 10 cb ; upd_gt32k: sub x15, x14, x16
+0240: ef 25 cd 9a ; lsrv x15, x15, x13
+0244: ce 01 0f cb ; sub x14, x14, x15
+0248: 6e 78 2c 78 ; upd_st: strh w14, [x3, x12, lsl #1]
+024c: 8c 05 00 91 ; add x12, x12, #1
+0250: e9 ff ff 17 ; b upd_lp
+0254: 0c 00 80 d2 ; do_renorm: movz x12, #0 ; k = 0..15
+0258: 0e 00 90 d2 ; rn_lp: movz x14, #0x8000
+025c: 3f 01 0e eb ; cmp x9, x14
+0260: 02 03 00 54 ; b.hs save_st
+0264: 9f 41 00 f1 ; cmp x12, #16
+0268: a2 03 00 54 ; b.hs ret_err
+026c: 29 f9 7f d3 ; lsl x9, x9, #1
+0270: 0e 00 80 d2 ; movz x14, #0 ; bit = 0
+0274: 5f 01 00 f1 ; cmp x10, #0
+0278: ad 01 00 54 ; b.le rn_nobit
+027c: df 00 01 eb ; cmp x6, x1
+0280: 62 01 00 54 ; b.hs rn_nobit
+0284: 0e 68 66 38 ; ldrb w14, [x0, x6]
+0288: ef 00 80 d2 ; movz x15, #7
+028c: ef 01 07 cb ; sub x15, x15, x7
+0290: ce 25 cf 9a ; lsrv x14, x14, x15
+0294: ce 01 40 92 ; and x14, x14, #1
+0298: e7 04 00 91 ; add x7, x7, #1
+029c: ff 20 00 f1 ; cmp x7, #8
+02a0: 63 00 00 54 ; b.lo rn_nobit
+02a4: 07 00 80 d2 ; movz x7, #0
+02a8: c6 04 00 91 ; add x6, x6, #1
+02ac: 4a 05 00 d1 ; rn_nobit: sub x10, x10, #1
+02b0: ce 01 40 d2 ; eor x14, x14, #1
+02b4: c8 05 08 aa ; orr x8, x14, x8, lsl #1
+02b8: 8c 05 00 91 ; add x12, x12, #1
+02bc: e7 ff ff 17 ; b rn_lp
+02c0: 46 00 00 b9 ; save_st: str w6, [x2, #0]
+02c4: 47 04 00 b9 ; str w7, [x2, #4]
+02c8: 48 08 00 b9 ; str w8, [x2, #8]
+02cc: 49 0c 00 b9 ; str w9, [x2, #12]
+02d0: 4a 10 00 b9 ; str w10, [x2, #16]
+02d4: e0 03 0b aa ; mov x0, x11
+02d8: c0 03 5f d6 ; ret
+02dc: 00 00 80 92 ; ret_err: movn x0, #0
+02e0: c0 03 5f d6 ; ret
