@@ -1,0 +1,323 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "llm",
+  "name": "bpe_pretok_next",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "llm/bpe_pretok_next",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "llm/bpe_pretok_next",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e2da00b514959a233645402f2a29f48966b61c1abf1f9542b8ca23135eacc97b",
+        "code_bytes": 300,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "buf",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "rsi"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4096
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "piece_len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4096
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "r8",
+            "r9",
+            "r10",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "rsp",
+            "rdi",
+            "rsi",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "rsi"
+          }
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (universal AUFBV, stack_bytes=0): exact HF ByteLevel pre-tokenizer piece boundaries for contractions, ?L+, ?N+, ?punct+, and \\s+(?!\\S)|\\s+ across all buffers len=0..4096.",
+      "files": {
+        "intent.md": "sha256:792ceace7828059384e2656d31a3dcc3fbddf775a1d2f0b189ca7e856f479cbe",
+        "tests/public.json": "sha256:1ce06dd3fd16ed030be000728eaa9df5d5ae2685ba70a20bd2facee9eaed214a",
+        "x86_64/code.hex": "sha256:f646b8440ba918034fd0cc3eaefb0af70859b8c341f44b3fcab8833e1dda89f3",
+        "x86_64/proof.json": "sha256:a5369bd1549c2cbf245a55e0ce6df4481a75023efeeb0ae93b3741da38c09790",
+        "x86_64/spec.json": "sha256:d04d95cdaebfd21f2aaac8705877d93a3d0143bcd3199c467fece5781a35a36a"
+      },
+      "bundle_digest": "sha256:6c6e813ceb45f60eb7c46010891e46d7405a90c036f2292ef234dd2e0e4c5e59",
+      "tests_digest": "sha256:24c579e73591b4896aea7456951b6de116d723263d7cc19f367fea3a960d438f"
+    },
+    "arm64": {
+      "id": "llm-arm64/bpe_pretok_next",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "llm-arm64/bpe_pretok_next",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:fcbee63145f498e21524e9bcd899887a329f3fcaa13bfb8866de135ba924a723",
+        "code_bytes": 388,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "buf",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "x1"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4096
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "piece_len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4096
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "x1"
+          }
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (universal AUFBV, stack_bytes=0): exact HF ByteLevel pre-tokenizer piece boundaries across all buffers len=0..4096.",
+      "files": {
+        "arm64/code.hex": "sha256:da42634ea11b1b7592ea63c663aa7c820731eb686286cf4f485c6a4f4e359281",
+        "arm64/proof.json": "sha256:bf2cf72efeaeeaa40c86a3411873f256389156acbe587111c84b099908108a04",
+        "arm64/spec.json": "sha256:2c7dddee0202a60ac0580c107f7ea79708c117065433369a334f35c267fbf707",
+        "intent.md": "sha256:792ceace7828059384e2656d31a3dcc3fbddf775a1d2f0b189ca7e856f479cbe",
+        "tests/public.json": "sha256:1ce06dd3fd16ed030be000728eaa9df5d5ae2685ba70a20bd2facee9eaed214a"
+      },
+      "bundle_digest": "sha256:6b37ad5a50123a22ed40f54128f5fc8cccf3d8228846619aee42adbfdee64dc6",
+      "tests_digest": "sha256:24c579e73591b4896aea7456951b6de116d723263d7cc19f367fea3a960d438f"
+    },
+    "wasm32": {
+      "id": "llm-wasm/bpe_pretok_next",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "llm-wasm/bpe_pretok_next",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:a81eb5ebdb936a00590df28a7a1e9417de798f283421b60cb8198a27cbb1a2fa",
+        "code_bytes": 454,
+        "export": "bpe_pretok_next",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "piece_len",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "min_pages": 1,
+          "max_pages": 1,
+          "shared": false,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop"
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (universal AUFBV): exact HF ByteLevel pre-tokenizer piece boundaries across all buffers len=0..4096.",
+      "files": {
+        "intent.md": "sha256:792ceace7828059384e2656d31a3dcc3fbddf775a1d2f0b189ca7e856f479cbe",
+        "wasm32/code.hex": "sha256:8ac44e3a793408a6f238049c51595e6c72526e21ddc398022961df7c34c44d71",
+        "wasm32/proof.json": "sha256:cd04b0c64b101aed51affdbb9c72edf4dbf93a1938026f7ee70706a424fbc09e",
+        "wasm32/spec.json": "sha256:d328fd390a9a39cc2dcb038212ac601b839b79021f4c7f619b6d4a1a34483d59",
+        "wasm32/tests/public.json": "sha256:756650ec97a720cf28db370ff6523997768dc90fb2bbfeff561a4d8b0d09b0e0"
+      },
+      "bundle_digest": "sha256:9df995fffdf604881e40cac010457c5fd0286eda7091cf363c08dcebb888e089",
+      "tests_digest": "sha256:7029e918c9d5ce2767bf997a9c0d7c0701880c47de3266d5e605465ecaa66aab"
+    }
+  }
+}
