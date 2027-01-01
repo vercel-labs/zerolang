@@ -109,10 +109,13 @@
       "files": {
         "intent.md": "sha256:35485c3166dc3daa6da0ee82f79396522e6d805a1509a124b4ed05908baa402b",
         "tests/public.json": "sha256:9f577a11df1d2dc6fdc2a152d04f9a7ae2206ceee50c7164b45bd257f99b7570",
-        "x86_64/code.hex": "sha256:dfb44fc1c44ad4cce07e2251b3efa5fea65a73337b24bc5631d11e61e4f3f631"
+        "x86_64/code.hex": "sha256:dfb44fc1c44ad4cce07e2251b3efa5fea65a73337b24bc5631d11e61e4f3f631",
+        "x86_64/proof.json": "sha256:b4e117098a24e8588480a7284350d2917d98345785495bc4c66a2b759e7071df",
+        "x86_64/spec.json": "sha256:a30b375006d4c1392f89fbd37265794d13153e7a496921163a2fdbe5f087f8d0"
       },
-      "bundle_digest": "sha256:050e8368e1fc96b00dfb86163e363611896289248a2c12da6b36edef7edfe6b5",
-      "tests_digest": "sha256:8b6202ede7b0222c2a92a9ced2bf022c95942d1775f5a159fe6ba1c3c669f3f7"
+      "bundle_digest": "sha256:759f8e83206915d1fcfaa035fa138cb6b9a933f5ee90bbcde9503209465d6afb",
+      "tests_digest": "sha256:8b6202ede7b0222c2a92a9ced2bf022c95942d1775f5a159fe6ba1c3c669f3f7",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): mem_unchanged_all, exact Murmur64A-style hash witnesses for seed == 0 at len == 0 (-> 0) and len == 1 with buf[0] in {0, 1} (-> 0x5825f5f3bd962979, 0xb09b25bfc7c41d07), and word/tail loop termination; arbitrary seeds, 8-byte blocks, and multi-byte streams are additionally verified by the concrete test suite."
     },
     "arm64": {
       "id": "core-arm64/hash64_fast",
@@ -233,11 +236,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:1accfbbea0f1aafb5c3d19950bdb72846eb62cd48ad21280e7d0ff1f40939a6c",
+        "arm64/proof.json": "sha256:21a7dfde46de791ec7d90746af52f5f87d400877abaee8817816df7fdc147fd5",
+        "arm64/spec.json": "sha256:a30b375006d4c1392f89fbd37265794d13153e7a496921163a2fdbe5f087f8d0",
         "intent.md": "sha256:35485c3166dc3daa6da0ee82f79396522e6d805a1509a124b4ed05908baa402b",
         "tests/public.json": "sha256:9f577a11df1d2dc6fdc2a152d04f9a7ae2206ceee50c7164b45bd257f99b7570"
       },
-      "bundle_digest": "sha256:b948aadf8481deac7e74a1f14fe7c08ad9637c7d58b83a44a8113c8588c50ecf",
-      "tests_digest": "sha256:8b6202ede7b0222c2a92a9ced2bf022c95942d1775f5a159fe6ba1c3c669f3f7"
+      "bundle_digest": "sha256:c3e9d17cd80840da61b9d55b84a9e7de0dacb4e6c7aff8a49ed34939250ccc7a",
+      "tests_digest": "sha256:8b6202ede7b0222c2a92a9ced2bf022c95942d1775f5a159fe6ba1c3c669f3f7",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): mem_unchanged_all, exact Murmur64A-style hash witnesses for seed == 0 at len == 0 (-> 0) and len == 1 with buf[0] in {0, 1} (-> 0x5825f5f3bd962979, 0xb09b25bfc7c41d07), and word/tail loop termination; arbitrary seeds, 8-byte blocks, and multi-byte streams are additionally verified by the concrete test suite."
     },
     "wasm32": {
       "id": "core-wasm/hash64_fast",
@@ -291,10 +297,13 @@
       "files": {
         "intent.md": "sha256:35485c3166dc3daa6da0ee82f79396522e6d805a1509a124b4ed05908baa402b",
         "wasm32/code.hex": "sha256:cf1b589f664e58839da8a10293f654b45b526b38621aa8e0887be6d397db9770",
+        "wasm32/proof.json": "sha256:04a60369b7765114fd9419ff482abcf89bb18cd938871ffc29947e04177424e2",
+        "wasm32/spec.json": "sha256:1207ec9dca7d5a9cb979b9f68341d6fc3b6815dfb36b5e7282f88ab0dc61a560",
         "wasm32/tests/public.json": "sha256:f67d263a724b16eab65c0738c14128074ef6ccc3f972ff469e08eeca5af64a00"
       },
-      "bundle_digest": "sha256:191ac824da402230ee451d7514e86cf9be50b8bb8ae9eb21d8fede83e68425a3",
-      "tests_digest": "sha256:29128644ba1165e99262667ce9eee343cff552eeced283c09b8822b652cc6f94"
+      "bundle_digest": "sha256:6b6ef303c9340362561b24bf9d6d35710da5c5f457b044a71f8ce2fe7c24cde1",
+      "tests_digest": "sha256:29128644ba1165e99262667ce9eee343cff552eeced283c09b8822b652cc6f94",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): mem_unchanged_all, OOB -> 0, exact Murmur64A-style hash witnesses for seed == 0 at len == 0 (-> 0) and len == 1 with buf[0] in {0, 1} (-> 0x5825f5f3bd962979, 0xb09b25bfc7c41d07), and word/tail loop termination; arbitrary seeds, 8-byte blocks, and multi-byte streams are additionally verified by the concrete test suite."
     }
   }
 }

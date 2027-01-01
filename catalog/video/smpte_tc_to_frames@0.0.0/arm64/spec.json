@@ -1,0 +1,552 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "fps_ok": {
+      "op": "and",
+      "args": [
+        {
+          "op": "ule",
+          "a": {
+            "op": "param",
+            "name": "drop_frame"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          }
+        },
+        {
+          "op": "or",
+          "args": [
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "fps"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 24
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "fps"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 25
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "fps"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 30
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "fps"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 48
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "fps"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 50
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "fps"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 60
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "hh": {
+      "op": "bitand",
+      "a": {
+        "op": "lshr",
+        "a": {
+          "op": "param",
+          "name": "packed_tc"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 24
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 255
+      }
+    },
+    "mm": {
+      "op": "bitand",
+      "a": {
+        "op": "lshr",
+        "a": {
+          "op": "param",
+          "name": "packed_tc"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 16
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 255
+      }
+    },
+    "ss": {
+      "op": "bitand",
+      "a": {
+        "op": "lshr",
+        "a": {
+          "op": "param",
+          "name": "packed_tc"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 8
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 255
+      }
+    },
+    "ff": {
+      "op": "bitand",
+      "a": {
+        "op": "param",
+        "name": "packed_tc"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 255
+      }
+    },
+    "fields_ok": {
+      "op": "and",
+      "args": [
+        {
+          "op": "let",
+          "name": "fps_ok"
+        },
+        {
+          "op": "ult",
+          "a": {
+            "op": "let",
+            "name": "hh"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 24
+          }
+        },
+        {
+          "op": "ult",
+          "a": {
+            "op": "let",
+            "name": "mm"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 60
+          }
+        },
+        {
+          "op": "ult",
+          "a": {
+            "op": "let",
+            "name": "ss"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 60
+          }
+        },
+        {
+          "op": "ult",
+          "a": {
+            "op": "let",
+            "name": "ff"
+          },
+          "b": {
+            "op": "param",
+            "name": "fps"
+          }
+        }
+      ]
+    },
+    "tm": {
+      "op": "add",
+      "a": {
+        "op": "mul",
+        "a": {
+          "op": "let",
+          "name": "hh"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 60
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "mm"
+      }
+    },
+    "ts": {
+      "op": "add",
+      "a": {
+        "op": "mul",
+        "a": {
+          "op": "let",
+          "name": "tm"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 60
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "ss"
+      }
+    },
+    "ndf": {
+      "op": "add",
+      "a": {
+        "op": "mul",
+        "a": {
+          "op": "let",
+          "name": "ts"
+        },
+        "b": {
+          "op": "param",
+          "name": "fps"
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "ff"
+      }
+    },
+    "drop": {
+      "op": "ite",
+      "cond": {
+        "op": "eq",
+        "a": {
+          "op": "param",
+          "name": "fps"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 30
+        }
+      },
+      "then": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 2
+      },
+      "else": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 4
+      }
+    },
+    "mm_mod10": {
+      "op": "sub",
+      "a": {
+        "op": "let",
+        "name": "mm"
+      },
+      "b": {
+        "op": "mul",
+        "a": {
+          "op": "udiv",
+          "a": {
+            "op": "let",
+            "name": "mm"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 10
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 10
+        }
+      }
+    },
+    "df_fps_ok": {
+      "op": "and",
+      "args": [
+        {
+          "op": "let",
+          "name": "fields_ok"
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "drop_frame"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          }
+        },
+        {
+          "op": "or",
+          "args": [
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "fps"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 30
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "fps"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 60
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "df_bad_tc": {
+      "op": "and",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "let",
+            "name": "ss"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        },
+        {
+          "op": "ult",
+          "a": {
+            "op": "let",
+            "name": "ff"
+          },
+          "b": {
+            "op": "let",
+            "name": "drop"
+          }
+        },
+        {
+          "op": "ne",
+          "a": {
+            "op": "let",
+            "name": "mm_mod10"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        }
+      ]
+    },
+    "df_valid": {
+      "op": "and",
+      "args": [
+        {
+          "op": "let",
+          "name": "df_fps_ok"
+        },
+        {
+          "op": "not",
+          "x": {
+            "op": "let",
+            "name": "df_bad_tc"
+          }
+        }
+      ]
+    },
+    "valid": {
+      "op": "or",
+      "args": [
+        {
+          "op": "and",
+          "args": [
+            {
+              "op": "let",
+              "name": "fields_ok"
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "drop_frame"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            }
+          ]
+        },
+        {
+          "op": "let",
+          "name": "df_valid"
+        }
+      ]
+    },
+    "df_frames": {
+      "op": "sub",
+      "a": {
+        "op": "let",
+        "name": "ndf"
+      },
+      "b": {
+        "op": "mul",
+        "a": {
+          "op": "sub",
+          "a": {
+            "op": "let",
+            "name": "tm"
+          },
+          "b": {
+            "op": "udiv",
+            "a": {
+              "op": "let",
+              "name": "tm"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 10
+            }
+          }
+        },
+        "b": {
+          "op": "let",
+          "name": "drop"
+        }
+      }
+    }
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "frames"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "let",
+          "name": "valid"
+        },
+        "then": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": {
+              "op": "param",
+              "name": "drop_frame"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          "then": {
+            "op": "let",
+            "name": "ndf"
+          },
+          "else": {
+            "op": "let",
+            "name": "df_frames"
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0xffffffffffffffff"
+        }
+      }
+    }
+  ]
+}

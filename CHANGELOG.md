@@ -1,5 +1,71 @@
 # Changelog
 
+## 0.21.2
+
+<!-- release:start -->
+
+### Fixes and security hardening
+
+- Harden PE/COFF symbol, section, and syscall-inventory verification (#1934)
+- Harden Mach-O 64-bit symbol, Darwin syscall, and patch verification checks (#1935)
+- Harden native patch callsite and fuzzing gates, `equiv-orig` prover checks, `guest-exec` isolation, and AArch64 emulator checks (#1936)
+- Fix main test failures in shadow IR and catalog search (#1947)
+
+### Verify and prove more code
+
+- Model WebAssembly `i32.clz` (`0x67`) in `zero prove --target wasm32` (#1915)
+- Share verified `--callee` summaries across topological WebAssembly call graphs at arbitrary depth while rejecting cycles fail-closed (#1915)
+- Merge short pure scalar `if`/`else` diamonds into hash-consed `ite` expressions with per-instruction interning, lane-backed `v128` refusal, relaxed-SIMD divergence preservation, and arm-body coverage attestation (#1915)
+
+### Catalog and examples
+
+- Add new catalog routines for an exact byte-level BPE tokenizer (`llm`), DEFLATE and zlib inflate (`compress`), PNG codec pipeline, JPEG core decode, FDCT, Huffman encoder, and progressive decode, GIF89a LZW, frame compositor, and QOI codec, VP8 keyframe core and WebP parsing, dielectric optics and procedural materials, water reflection, 2D light grid, and shell emitters, and arm64 ports for shade bump, noise, sky, denoise, triangle raster, and PNG writers (#1889, #1893, #1894, #1897, #1904, #1912, #1925, #1930, #1932, #1939, #1942)
+- Raise size caps for 7 tiled and strided media routines (#1917)
+- Add and strengthen full Z3 proofs across catalog areas (`audio`, `b58`, `buf`, `caption`, `cli`, `codec`, `color`, `compress`, `core`, `crypto`, `flac`, `font`, `grpc`, `hash`, `http`, `jwt`, `log`, `math`, `mem`, `mesh3d`, `mime`, `mp3`, `net`, `regex`, `riff`, `rng`, `sh`, `sort`, `sqlite`, `str`, `tex`, `time`, `url`, `utf8`, `uuid`, `vdb`, `vec2d`, `video`, and `ws`)
+- Smooth the `fireworks` example near water and remove idle pulsing (#1895)
+
+### Contributors
+
+- @ctate
+
+<!-- release:end -->
+
+## 0.21.1
+
+<!-- release:start -->
+
+### Fixes and security hardening
+
+- Link `bcrypt` in Windows release builds when the mbedtls archive is linked (#1871)
+- Catch isolation branches that straddle symbol boundaries in foreign x86-64 and arm64 binaries, and harden native patch, wasm linking, and spec-strength checks
+- Enforce empirical patch contracts, `vzeroupper` hygiene, `--struct-bounds`, AArch64 DIT preservation in side-channel checks, and signed reviewer waiver verification in `zero verify`
+- Verify startup envelopes, checked linking, and WebAssembly module lifecycle checks in `zero verify-wasm-leaf`
+- Update stale `catalog/geom` dependency digest pins after spec updates
+
+### Native binary tools and patching
+
+- Add Mach-O 64-bit verify, inspect, disassemble, and patch tools with macOS syscall rules, and PE32+/COFF verify, inspect, disassemble, and patch tools
+- Add same-slot in-place ELF64 leaf patching, new-segment call-site retargeting, `zero prove --equiv-orig` for native patches, `--pe` and `--macho` symbol support in `zero prove` and `zero infer-contract`, and a `native-patch-fuzz` gate with tiered patch receipts
+- Add `zero syscalls-inventory --wasm` for WASI capability auditing
+
+### Verify and prove more code
+
+- Add `--second-checker` to `zero verify-leaf`, hardware attestation checks in `zero verify-receipt`, LRAT replay for the evidence cache, mechanized fragment certificate checks in the assurance policy arbiter, and `kind:set` closure bundle verification
+- Add AArch64 NEON widening multiply, `+dotprod` (`sdot`/`udot`), across-lanes guards, and NEON vector invariants in `zero prove`
+
+### Catalog and examples
+
+- Complete `wasm32` parity and add full Z3 functional proofs across catalog areas (including TLS 1.3, HTTP/2, QUIC, gRPC, MQTT, Redis RESP, PostgreSQL wire, SQLite 3, ASN.1 DER, CBOR, MessagePack, BSON/Avro/Cap'n Proto/FlatBuffers, Protocol Buffers, HTML5, Markdown, regex, SSH, PCAP, Ethernet, DNS, IP, logging, UTF-16, timers, and media/geometry routines)
+- Add new catalog routines for float32 HDR image processing, volumetric smoke and curl advection, soft-body jiggle and SDF blade/CSG, SDF hex and 7-segment glyph fonts, and quantized/f32 LLM GEMM/GEMV micro-kernels
+- Add the `fireworks` example with AArch64 support and interactive controls
+
+### Contributors
+
+- @ctate
+- @Railly
+
+<!-- release:end -->
+
 ## 0.21.0
 
 <!-- release:start -->

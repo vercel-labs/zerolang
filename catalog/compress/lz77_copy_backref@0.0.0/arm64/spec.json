@@ -1,0 +1,205 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "ite",
+      "cond": {
+        "op": "or",
+        "args": [
+          {
+            "op": "eq",
+            "a": {
+              "op": "param",
+              "name": "dist"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          {
+            "op": "ugt",
+            "a": {
+              "op": "param",
+              "name": "dist"
+            },
+            "b": {
+              "op": "param",
+              "name": "out_pos"
+            }
+          },
+          {
+            "op": "ugt",
+            "a": {
+              "op": "param",
+              "name": "match_len"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 258
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "out_pos"
+              },
+              "b": {
+                "op": "param",
+                "name": "match_len"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "out_pos"
+            }
+          },
+          {
+            "op": "ugt",
+            "a": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "out_pos"
+              },
+              "b": {
+                "op": "param",
+                "name": "match_len"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cap"
+            }
+          }
+        ]
+      },
+      "then": {
+        "op": "and",
+        "args": [
+          {
+            "op": "eq",
+            "a": {
+              "op": "result",
+              "name": "new_pos"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": "0xffffffffffffffff"
+            }
+          },
+          {
+            "op": "mem_unchanged_all"
+          }
+        ]
+      },
+      "else": {
+        "op": "and",
+        "args": [
+          {
+            "op": "frame_outside",
+            "ptr": "buf",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "len": {
+              "op": "param",
+              "name": "cap"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "result",
+              "name": "new_pos"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "out_pos"
+              },
+              "b": {
+                "op": "param",
+                "name": "match_len"
+              }
+            }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "match_len"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              },
+              {
+                "op": "uge",
+                "a": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "out_pos"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "match_len"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 4096
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "load_u8",
+                  "mem": "post",
+                  "ptr": "buf",
+                  "off": {
+                    "op": "param",
+                    "name": "out_pos"
+                  }
+                },
+                "b": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "buf",
+                  "off": {
+                    "op": "sub",
+                    "a": {
+                      "op": "param",
+                      "name": "out_pos"
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "dist"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

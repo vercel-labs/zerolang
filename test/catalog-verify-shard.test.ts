@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import test from "node:test";
 
 import {
@@ -12,6 +12,7 @@ import {
   computeVerifierTreeFingerprint,
   discoverCatalogBundles,
   reconcileBundleShards,
+  selectChangedBundles,
   runCatalogVerifyShard,
 } from "../scripts/catalog-verify-shard.ts";
 import { computeBundleDigest, computeTestsDigest, sha256Buffer, validateBundleDir } from "../src/catalog/validate.ts";
@@ -142,6 +143,93 @@ test("catalog-verify-shard CLI validates arguments and reconciles live shards", 
     { cwd: ROOT, encoding: "utf8" },
   );
   assert.equal(bad.status, 2);
+});
+
+test("selectChangedBundles keeps only the bundles a change path touches, per arch and per version", () => {
+  const all = discoverCatalogBundles(join(ROOT, "catalog"));
+  assert.ok(all.length >= 300, `expected >= 300 catalog bundles, got ${String(all.length)}`);
+
+  const target = all.find((b) => b.bundleDir.endsWith("/x86_64") || b.bundleDir.includes("@"));
+  assert.ok(target !== undefined, "expected at least one catalog bundle");
+  const relDir = relative(ROOT, target.bundleDir).split("\\").join("/");
+  const versionDir = relDir.slice(0, relDir.lastIndexOf("/"));
+
+  // A change to one file in a bundle selects that bundle and nothing else.
+  const one = selectChangedBundles(all, [`${relDir}/manifest.json`], ROOT);
+  assert.ok(one.selected.length >= 1, "a changed bundle file must select its bundle");
+  assert.ok(
+    one.selected.every((b) => b.bundleId === target.bundleId || b.bundleDir.startsWith(join(ROOT, versionDir))),
+    "a change inside one bundle must not select an unrelated bundle",
+  );
+  assert.deepEqual(one.unmatched, []);
+
+  // A change to the versioned bundle root reaches every arch bundle under it.
+  const atRoot = selectChangedBundles(all, [`${versionDir}/contract.json`], ROOT);
+  const underVersion = all.filter((b) => b.bundleDir === join(ROOT, versionDir) || b.bundleDir.startsWith(`${join(ROOT, versionDir)}/`));
+  assert.equal(atRoot.selected.length, underVersion.length, "a version-root change must select every arch bundle");
+
+  // Catalog paths outside any bundle are reported, and a change outside the catalog selects nothing.
+  const outside = selectChangedBundles(all, ["catalog/yanked.json", "src/cli.ts"], ROOT);
+  assert.deepEqual(outside.selected, []);
+  assert.deepEqual(outside.unmatched, ["catalog/yanked.json", "src/cli.ts"]);
+
+  // Negative control: the selection is never the whole catalog.
+  assert.ok(one.selected.length < all.length, "a single changed bundle must not select the whole catalog");
+});
+
+test("catalog-verify-shard --paths-from verifies only the named bundles and fails closed on a missing file", () => {
+  const all = discoverCatalogBundles(join(ROOT, "catalog"));
+  const target = all[0]!;
+  const relFile = `${relative(ROOT, target.bundleDir).split("\\").join("/")}/manifest.json`;
+
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-paths-from-"));
+  try {
+    const pathsFile = join(tmp, "changed.txt");
+    writeFileSync(pathsFile, `${relFile}\n`, "utf8");
+    const run = spawnSync(
+      process.execPath,
+      ["scripts/catalog-verify-shard.ts", "--paths-from", pathsFile, "--static-only", "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(run.status, 0, run.stderr || run.stdout);
+    const parsed = JSON.parse(run.stdout) as {
+      ok: boolean;
+      selectedBundles: number;
+      shardBundles: number;
+      selectionPaths: string[] | null;
+      totalBundles: number;
+    };
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.selectionPaths?.[0], relFile);
+    assert.ok(parsed.selectedBundles !== null && parsed.selectedBundles >= 1);
+    assert.equal(parsed.shardBundles, parsed.selectedBundles);
+    assert.ok(parsed.selectedBundles! < parsed.totalBundles, "the run must not fall back to the whole catalog");
+
+    // A change that touches no bundle is a pass with nothing verified, not an error.
+    const emptyFile = join(tmp, "none.txt");
+    writeFileSync(emptyFile, "catalog/yanked.json\n", "utf8");
+    const none = spawnSync(
+      process.execPath,
+      ["scripts/catalog-verify-shard.ts", "--paths-from", emptyFile, "--static-only", "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(none.status, 0, none.stderr || none.stdout);
+    const noneJson = JSON.parse(none.stdout) as { ok: boolean; selectedBundles: number; shardBundles: number };
+    assert.equal(noneJson.ok, true);
+    assert.equal(noneJson.selectedBundles, 0);
+    assert.equal(noneJson.shardBundles, 0);
+
+    // Negative: a missing paths file exits 2 instead of silently verifying nothing.
+    const missing = spawnSync(
+      process.execPath,
+      ["scripts/catalog-verify-shard.ts", "--paths-from", join(tmp, "absent.txt")],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(missing.status, 2);
+    assert.match(missing.stderr, /--paths-from/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("computeVerifierTreeFingerprint invalidates when src/host, src/arm64/emu, or native changes", () => {
@@ -282,6 +370,61 @@ test("catalog-verify-shard refuses in-repo cache directories and forged unauthen
     assert.equal(badMacRes.ok, false, "forged external cache with invalid HMAC must fail closed");
     assert.equal(badMacRes.cached, 0);
     assert.equal(badMacRes.failed, 1);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("catalog-verify-shard --paths-json decodes the list CI publishes and refuses unsafe paths", () => {
+  const all = discoverCatalogBundles(join(ROOT, "catalog"));
+  const target = all[0]!;
+  const relFile = `${relative(ROOT, target.bundleDir).split("\\").join("/")}/manifest.json`;
+
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-paths-json-"));
+  try {
+    const jsonFile = join(tmp, "changed.json");
+    writeFileSync(jsonFile, JSON.stringify([relFile]), "utf8");
+    const run = spawnSync(
+      process.execPath,
+      ["scripts/catalog-verify-shard.ts", "--paths-json", jsonFile, "--static-only", "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(run.status, 0, run.stderr || run.stdout);
+    const parsed = JSON.parse(run.stdout) as { ok: boolean; selectedBundles: number; selectionPaths: string[] | null };
+    assert.equal(parsed.ok, true);
+    assert.deepEqual(parsed.selectionPaths, [relFile]);
+    assert.ok(parsed.selectedBundles !== null && parsed.selectedBundles >= 1);
+
+    // A path a pull request controls may not reach git or a log with a control character in it.
+    const controlFile = join(tmp, "control.json");
+    writeFileSync(controlFile, JSON.stringify([`catalog/evil\nrun_ci=false`]), "utf8");
+    const control = spawnSync(
+      process.execPath,
+      ["scripts/catalog-verify-shard.ts", "--paths-json", controlFile, "--static-only", "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(control.status, 2, control.stdout);
+    assert.match(control.stderr, /control character/);
+
+    // Negative controls: malformed JSON and a non-string entry fail closed.
+    const badJson = join(tmp, "bad.json");
+    writeFileSync(badJson, "{not json", "utf8");
+    const malformed = spawnSync(
+      process.execPath,
+      ["scripts/catalog-verify-shard.ts", "--paths-json", badJson],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(malformed.status, 2);
+
+    const badEntry = join(tmp, "entry.json");
+    writeFileSync(badEntry, JSON.stringify([7]), "utf8");
+    const entry = spawnSync(
+      process.execPath,
+      ["scripts/catalog-verify-shard.ts", "--paths-json", badEntry],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(entry.status, 2);
+    assert.match(entry.stderr, /not a string/);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

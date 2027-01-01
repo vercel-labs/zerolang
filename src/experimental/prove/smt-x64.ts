@@ -11716,3 +11716,334 @@ export function emitX64DiffCheckSmt2(
   }
   return res;
 }
+
+export type EquivOrigPairQuery = {
+  pairIndex: number;
+  origPathIndex: number;
+  newPathIndex: number;
+  smt2: string;
+  modelSmt2: string;
+  watchVars: readonly string[];
+};
+
+export type EquivOrigEmitResult =
+  | {
+      ok: true;
+      origPaths: number;
+      newPaths: number;
+      feasibleSmt2: string;
+      pairQueries: EquivOrigPairQuery[];
+    }
+  | { ok: false; code: string; message: string };
+
+const MAX_EQUIV_ORIG_PATH_PAIRS = 256;
+
+const X64_EQUIV_PRESERVED_REGS: readonly string[] = ["rsp", "rbx", "rbp", "r12", "r13", "r14", "r15"];
+
+/**
+ * Emits SMT-LIB2 bit-vector equivalence queries proving `forall inputs . Out(new) == Out(orig)`
+ * across all acyclic execution paths of `origBytes` and `newBytes` from a single shared
+ * universally-quantified symbolic pre-state `s0`.
+ *
+ * Verifies exact equality of the 64-bit return register (`rax`), stack pointer (`rsp`), and
+ * preserved callee-saved GPRs (`rbx, rbp, r12..r15`) for every feasible `(origPath, newPath)`
+ * pair, plus a non-vacuity feasibility query confirming at least one exit pair is reachable.
+ */
+export function emitX64EquivOrigSmt2(
+  origBytes: readonly number[],
+  newBytes: readonly number[],
+  opts: {
+    argContractKind?: "opaque-ints" | "buf-len-to-u64" | "bytes-slice-to-u64" | "string-to-u64";
+    ptrReg?: string;
+    lenReg?: string;
+    preservedRegs?: readonly string[];
+    watchInputRegs?: readonly string[];
+    requireXmm15Zero?: boolean;
+  } = {},
+): EquivOrigEmitResult {
+  const decOrig = decodeLeaf(origBytes);
+  if (!decOrig.ok) {
+    return { ok: false, code: "prove-orig-decode-failed", message: `original decode failed: ${decOrig.message}` };
+  }
+  const decNew = decodeLeaf(newBytes);
+  if (!decNew.ok) {
+    return { ok: false, code: "prove-new-decode-failed", message: `replacement decode failed: ${decNew.message}` };
+  }
+
+  for (let i = 0; i < decOrig.insns.length; i++) {
+    const di = decOrig.insns[i]!;
+    if (di.segPrefix !== undefined) {
+      return { ok: false, code: "prove-unmodeled-insn", message: `original segment-prefixed instruction (${di.segPrefix}: ${di.opName}) is not modeled` };
+    }
+  }
+  for (let i = 0; i < decNew.insns.length; i++) {
+    const di = decNew.insns[i]!;
+    if (di.segPrefix !== undefined) {
+      return { ok: false, code: "prove-unmodeled-insn", message: `replacement segment-prefixed instruction (${di.segPrefix}: ${di.opName}) is not modeled` };
+    }
+  }
+
+  const liftOrig = liftAndCheckX64(decOrig.insns);
+  if (!liftOrig.ok) {
+    return { ok: false, code: "prove-orig-lift-failed", message: `original lift failed: ${liftOrig.mismatches.join("; ")}` };
+  }
+  const liftNew = liftAndCheckX64(decNew.insns);
+  if (!liftNew.ok) {
+    return { ok: false, code: "prove-new-lift-failed", message: `replacement lift failed: ${liftNew.mismatches.join("; ")}` };
+  }
+
+  const origMap = new Map<number, LiftedInsn>();
+  for (let i = 0; i < liftOrig.lifted.length; i++) {
+    const li = liftOrig.lifted[i]!;
+    origMap.set(li.offset, li);
+  }
+  const newMap = new Map<number, LiftedInsn>();
+  for (let i = 0; i < liftNew.lifted.length; i++) {
+    const li = liftNew.lifted[i]!;
+    newMap.set(li.offset, li);
+  }
+
+  let useAvx512 = false;
+  let useVec = false;
+  const scanVec = (insns: readonly DecodedInsn[]): void => {
+    const checkReg = (r: string | null): void => {
+      if (r === null) return;
+      if (r.startsWith("zmm") || (r.startsWith("k") && r.length === 2)) {
+        useAvx512 = true;
+        useVec = true;
+      } else if (r.startsWith("xmm") || r.startsWith("ymm")) {
+        useVec = true;
+      }
+    };
+    for (let i = 0; i < insns.length; i++) {
+      const di = insns[i]!;
+      if (di.opClass.startsWith("evex_") || di.opClass === "kmask" || di.opWidth === 512 || di.srcWidth === 512) {
+        useAvx512 = true;
+        useVec = true;
+      } else if (di.opWidth === 128 || di.opWidth === 256 || di.opClass.startsWith("simd") || di.opClass.startsWith("avx") || di.opClass.startsWith("vec")) {
+        useVec = true;
+      }
+      checkReg(di.dstReg);
+      checkReg(di.srcReg);
+      checkReg(di.srcReg2);
+      for (let r = 0; r < di.readsRegs.length; r++) checkReg(di.readsRegs[r] ?? null);
+      for (let w = 0; w < di.writesRegs.length; w++) checkReg(di.writesRegs[w] ?? null);
+    }
+  };
+  scanVec(decOrig.insns);
+  scanVec(decNew.insns);
+
+  const vecBits: 0 | 256 | 512 = useAvx512 ? 512 : useVec ? 256 : 0;
+  const nextSym = { n: 0 };
+  const termBudget = { remaining: useVec ? MAX_TERM_CHARS_VEC : MAX_TERM_CHARS };
+  const entry = freshState("s0", 0, nextSym, termBudget, vecBits, useAvx512);
+
+  const origRun = runAcyclic(origMap, origBytes.length, cloneState(entry.st), new Set<number>());
+  if (!origRun.ok) {
+    return { ok: false, code: origRun.code, message: `original symbolic execution failed: ${origRun.message}` };
+  }
+  const newRun = runAcyclic(newMap, newBytes.length, cloneState(entry.st), new Set<number>());
+  if (!newRun.ok) {
+    return { ok: false, code: newRun.code, message: `replacement symbolic execution failed: ${newRun.message}` };
+  }
+  if (origRun.exits.length === 0 || newRun.exits.length === 0) {
+    return { ok: false, code: "prove-equiv-no-exits", message: "original or replacement produced zero return paths" };
+  }
+  const totalPairs = origRun.exits.length * newRun.exits.length;
+  if (totalPairs > MAX_EQUIV_ORIG_PATH_PAIRS) {
+    return {
+      ok: false,
+      code: "prove-equiv-path-explosion",
+      message: `path pair count ${String(totalPairs)} exceeds ${String(MAX_EQUIV_ORIG_PATH_PAIRS)} cap`,
+    };
+  }
+
+  // Always bound s0_rsp away from 0 so `(bvsub s0_rsp #x1000)` never wraps 64-bit unsigned arithmetic.
+  const preAsserts: string[] = [];
+  const argKind = opts.argContractKind ?? "opaque-ints";
+  const ptrRegName = opts.ptrReg ?? "rdi";
+  const lenRegName = opts.lenReg ?? "rsi";
+  const preservedRegs = opts.preservedRegs ?? X64_EQUIV_PRESERVED_REGS;
+  const watchInputRegs = opts.watchInputRegs ?? ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
+  const s0Rsp = entry.st.regs.get("rsp") as string;
+  preAsserts.push(`(assert (bvugt ${s0Rsp} #x0000000000010000))`);
+  let s0Ptr: string | null = null;
+  let s0Len: string | null = null;
+  if (argKind !== "opaque-ints") {
+    const pReg = entry.st.regs.get(ptrRegName);
+    const lReg = entry.st.regs.get(lenRegName);
+    if (pReg === undefined || lReg === undefined) {
+      return {
+        ok: false,
+        code: "prove-equiv-unsupported-abi",
+        message: `unsupported x86-64 buffer registers ptr="${ptrRegName}", len="${lenRegName}"`,
+      };
+    }
+    s0Ptr = pReg;
+    s0Len = lReg;
+    preAsserts.push(`(assert (bvule ${s0Ptr} (bvsub #xffffffffffffffff ${s0Len})))`);
+    // Callee local frame lies strictly below `s0_rsp`; caller-stack buffers (`ptr >= s0_rsp`) are valid inputs!
+    preAsserts.push(
+      `(assert (or (= ${s0Len} #x0000000000000000) (bvule (bvadd ${s0Ptr} ${s0Len}) (bvsub ${s0Rsp} #x0000000000001000)) (bvuge ${s0Ptr} ${s0Rsp})))`,
+    );
+  }
+  if (opts.requireXmm15Zero === true && entry.st.vecs !== null) {
+    const s0Xmm15 = entry.st.vecs.get("xmm15") ?? entry.st.vecs.get("ymm15") ?? entry.st.vecs.get("zmm15");
+    if (s0Xmm15 !== undefined) {
+      preAsserts.push(`(assert (= ((_ extract 127 0) ${s0Xmm15}) #x00000000000000000000000000000000))`);
+    }
+  }
+
+  const pairQueries: EquivOrigPairQuery[] = [];
+  const allDecls = new Set<string>(entry.decls);
+  const feasibleDisjuncts: string[] = [];
+
+  let pairIndex = 0;
+  for (let oi = 0; oi < origRun.exits.length; oi++) {
+    const oEx = origRun.exits[oi]!;
+    if (oEx.loc.kind !== "returned") {
+      return { ok: false, code: "prove-equiv-non-return", message: "original exited without ret" };
+    }
+    if (oEx.overApproximated) {
+      return { ok: false, code: "prove-equiv-overapproximated", message: "original symbolic execution over-approximated an instruction" };
+    }
+    for (let ni = 0; ni < newRun.exits.length; ni++) {
+      const nEx = newRun.exits[ni]!;
+      if (nEx.loc.kind !== "returned") {
+        return { ok: false, code: "prove-equiv-non-return", message: "replacement exited without ret" };
+      }
+      if (nEx.overApproximated) {
+        return { ok: false, code: "prove-equiv-overapproximated", message: "replacement symbolic execution over-approximated an instruction" };
+      }
+
+      const declSet = new Set<string>(entry.decls);
+      const declLines: string[] = [...entry.decls];
+      const addDecl = (d: string): void => {
+        if (!declSet.has(d)) {
+          declSet.add(d);
+          declLines.push(d);
+        }
+        allDecls.add(d);
+      };
+      for (let k = 0; k < oEx.decls.length; k++) addDecl(oEx.decls[k]!);
+      for (let k = 0; k < nEx.decls.length; k++) addDecl(nEx.decls[k]!);
+
+      const hypTerms: string[] = [...oEx.defs, ...oEx.path, ...nEx.defs, ...nEx.path];
+      feasibleDisjuncts.push(
+        hypTerms.length === 0 ? "true" : hypTerms.length === 1 ? hypTerms[0]! : "(and " + hypTerms.join(" ") + ")",
+      );
+
+      const oRax = oEx.regs.get("rax") as string;
+      const nRax = nEx.regs.get("rax") as string;
+      const eqTerms: string[] = [`(= ${oRax} ${nRax})`];
+      for (let p = 0; p < preservedRegs.length; p++) {
+        const regName = preservedRegs[p]!;
+        const oReg = oEx.regs.get(regName);
+        const nReg = nEx.regs.get(regName);
+        if (oReg !== undefined && nReg !== undefined) {
+          eqTerms.push(`(= ${oReg} ${nReg})`);
+        }
+      }
+      if (opts.requireXmm15Zero === true && nEx.vecs !== null) {
+        const nXmm15 = nEx.vecs.get("xmm15") ?? nEx.vecs.get("ymm15") ?? nEx.vecs.get("zmm15");
+        if (nXmm15 !== undefined) {
+          eqTerms.push(`(= ((_ extract 127 0) ${nXmm15}) #x00000000000000000000000000000000)`);
+        }
+      }
+      // Enforce ALL symbolic safety obligations (e.g. non-zero divisor, no signed IDIV overflow)
+      // on both original and replacement so a faulting original cannot be certified equivalent to
+      // a non-faulting replacement.
+      for (let s = 0; s < oEx.safetyObligations.length; s++) {
+        eqTerms.push(oEx.safetyObligations[s]!);
+      }
+      for (let s = 0; s < nEx.safetyObligations.length; s++) {
+        eqTerms.push(nEx.safetyObligations[s]!);
+      }
+      // Enforce memory-access safety (bounds & read-only write contract) on EVERY recorded load/store
+      // of BOTH original and replacement so unused faulting loads or unauthorized writes cannot prove.
+      const addMemAccessObligations = (accesses: readonly RecordedMemAccess[]): void => {
+        for (let m = 0; m < accesses.length; m++) {
+          const acc = accesses[m]!;
+          const wTerm = acc.widthExpr ?? bv64Int(acc.width);
+          const noWrap = `(bvule ${acc.addr} (bvsub #xffffffffffffffff ${wTerm}))`;
+          const inCalleeStack = `(and ${noWrap} (bvuge ${acc.addr} (bvsub ${s0Rsp} #x0000000000001000)) (bvule (bvadd ${acc.addr} ${wTerm}) ${s0Rsp}))`;
+          if (acc.write || argKind === "opaque-ints" || s0Ptr === null || s0Len === null) {
+            eqTerms.push(inCalleeStack);
+          } else {
+            const inBuf = `(and ${noWrap} (bvuge ${acc.addr} ${s0Ptr}) (bvule (bvadd ${acc.addr} ${wTerm}) (bvadd ${s0Ptr} ${s0Len})))`;
+            eqTerms.push(`(or ${inCalleeStack} ${inBuf})`);
+          }
+        }
+      };
+      addMemAccessObligations(oEx.memAccesses);
+      addMemAccessObligations(nEx.memAccesses);
+      // Enforce post-state non-stack memory equality across ALL addresses outside the callee's
+      // dead local stack `[s0_rsp - 4096, s0_rsp)` so dropped stores always produce a counterexample.
+      eqTerms.push(`(= (select ${oEx.mem} equiv_mem_probe) (select ${nEx.mem} equiv_mem_probe))`);
+      const postEq = eqTerms.length === 1 ? eqTerms[0]! : "(and " + eqTerms.join(" ") + ")";
+
+      const watchVars: string[] = [];
+      for (let w = 0; w < watchInputRegs.length; w++) {
+        watchVars.push("s0_" + (watchInputRegs[w] as string));
+      }
+      watchVars.push("s0_rsp", "equiv_orig_rax", "equiv_new_rax", "equiv_orig_rsp", "equiv_new_rsp");
+      const bodyLines: string[] = [
+        ...declLines,
+        "(declare-const equiv_orig_rax (_ BitVec 64))",
+        "(declare-const equiv_new_rax (_ BitVec 64))",
+        "(declare-const equiv_orig_rsp (_ BitVec 64))",
+        "(declare-const equiv_new_rsp (_ BitVec 64))",
+        "(declare-const equiv_mem_probe (_ BitVec 64))",
+        ...preAsserts,
+        `(assert (or (bvult equiv_mem_probe (bvsub ${s0Rsp} #x0000000000001000)) (bvuge equiv_mem_probe ${s0Rsp})))`,
+      ];
+      for (let k = 0; k < hypTerms.length; k++) {
+        bodyLines.push("(assert " + hypTerms[k]! + ")");
+      }
+      bodyLines.push(`(assert (= equiv_orig_rax ${oRax}))`);
+      bodyLines.push(`(assert (= equiv_new_rax ${nRax}))`);
+      bodyLines.push(`(assert (= equiv_orig_rsp ${oEx.regs.get("rsp") as string}))`);
+      bodyLines.push(`(assert (= equiv_new_rsp ${nEx.regs.get("rsp") as string}))`);
+      bodyLines.push(`(assert (not ${postEq}))`);
+      bodyLines.push("(check-sat)");
+
+      const smt2 = ["(set-logic QF_ABV)", "(set-option :produce-models false)", ...bodyLines].join("\n") + "\n";
+      const modelSmt2 =
+        [
+          "(set-logic QF_ABV)",
+          "(set-option :produce-models true)",
+          ...bodyLines,
+          `(get-value (${watchVars.join(" ")}))`,
+        ].join("\n") + "\n";
+
+      pairQueries.push({
+        pairIndex,
+        origPathIndex: oi,
+        newPathIndex: ni,
+        smt2,
+        modelSmt2,
+        watchVars,
+      });
+      pairIndex += 1;
+    }
+  }
+
+  const anyFeasible =
+    feasibleDisjuncts.length === 1 ? feasibleDisjuncts[0]! : "(or " + feasibleDisjuncts.join(" ") + ")";
+  const feasibleSmt2 = [
+    "(set-logic QF_ABV)",
+    "(set-option :produce-models false)",
+    ...Array.from(allDecls),
+    ...preAsserts,
+    `(assert ${anyFeasible})`,
+    "(check-sat)",
+  ].join("\n") + "\n";
+
+  return {
+    ok: true,
+    origPaths: origRun.exits.length,
+    newPaths: newRun.exits.length,
+    feasibleSmt2,
+    pairQueries,
+  };
+}

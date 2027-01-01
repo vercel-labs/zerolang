@@ -1,0 +1,92 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "n_zero_preserves_dst",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "offset": 256,
+          "hex": "efbeaddebebafeca7856341221436587"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:256",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "efbeaddebebafeca7856341221436587"
+        }
+      ]
+    },
+    {
+      "name": "zeros_and_landmarks",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00000000000000800000803f000080bf"
+        },
+        {
+          "offset": 256,
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:256",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0000803f0000803f54f82d40b25abc3e"
+        }
+      ]
+    },
+    {
+      "name": "two_vecs_subnormal_and_extremes",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000003f000000bf00002041000020c10000b0c20000d0c20000b242000080ff"
+        },
+        {
+          "offset": 256,
+          "hex": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:256",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "4c09d33f98451b3fee14ac46ce6b3e38c4ed4100000000000000807f00000000"
+        }
+      ]
+    }
+  ]
+}

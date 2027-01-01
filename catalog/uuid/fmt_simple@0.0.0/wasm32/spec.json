@@ -72,6 +72,198 @@
         "sort": "u64",
         "v": 32
       }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u8",
+        "mem": "post",
+        "ptr": "dst",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "h0"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u8",
+        "mem": "post",
+        "ptr": "dst",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "l0"
+      }
     }
-  ]
+  ],
+  "lets": {
+    "b0": {
+      "op": "ite",
+      "cond": {
+        "op": "ule",
+        "a": {
+          "op": "param",
+          "name": "src"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 65520
+        }
+      },
+      "then": {
+        "op": "load_u8",
+        "mem": "pre",
+        "ptr": "src",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      },
+      "else": {
+        "op": "lit",
+        "sort": "u8",
+        "v": 0
+      }
+    },
+    "h0": {
+      "op": "ite",
+      "cond": {
+        "op": "uge",
+        "a": {
+          "op": "lshr",
+          "a": {
+            "op": "let",
+            "name": "b0"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u8",
+            "v": 4
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u8",
+          "v": 10
+        }
+      },
+      "then": {
+        "op": "add",
+        "a": {
+          "op": "lshr",
+          "a": {
+            "op": "let",
+            "name": "b0"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u8",
+            "v": 4
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u8",
+          "v": 87
+        }
+      },
+      "else": {
+        "op": "add",
+        "a": {
+          "op": "lshr",
+          "a": {
+            "op": "let",
+            "name": "b0"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u8",
+            "v": 4
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u8",
+          "v": 48
+        }
+      }
+    },
+    "l0": {
+      "op": "ite",
+      "cond": {
+        "op": "uge",
+        "a": {
+          "op": "bitand",
+          "a": {
+            "op": "let",
+            "name": "b0"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u8",
+            "v": 15
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u8",
+          "v": 10
+        }
+      },
+      "then": {
+        "op": "add",
+        "a": {
+          "op": "bitand",
+          "a": {
+            "op": "let",
+            "name": "b0"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u8",
+            "v": 15
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u8",
+          "v": 87
+        }
+      },
+      "else": {
+        "op": "add",
+        "a": {
+          "op": "bitand",
+          "a": {
+            "op": "let",
+            "name": "b0"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u8",
+            "v": 15
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u8",
+          "v": 48
+        }
+      }
+    }
+  }
 }

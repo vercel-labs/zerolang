@@ -1915,7 +1915,7 @@ export function runXplatQualifyCommand(args: readonly string[]): XplatCliOutcome
 }
 
 type AppTargetSpec = {
-  readonly target: "linux-x86_64" | "win32-x86_64" | "darwin-aarch64";
+  readonly target: "linux-x86_64" | "win32-x86_64" | "win32-aarch64" | "darwin-aarch64";
   readonly os: XplatOs;
   readonly isa: "x86_64" | "aarch64";
   readonly format: AppImageFormat;
@@ -1927,6 +1927,9 @@ function resolveAppTargetSpec(targetRaw: string): AppTargetSpec | null {
   }
   if (targetRaw === "win32-x86_64") {
     return { target: "win32-x86_64", os: "win32", isa: "x86_64", format: "pe32plus" };
+  }
+  if (targetRaw === "win32-aarch64") {
+    return { target: "win32-aarch64", os: "win32", isa: "aarch64", format: "pe32plus" };
   }
   if (targetRaw === "darwin-aarch64") {
     return { target: "darwin-aarch64", os: "darwin", isa: "aarch64", format: "macho64" };
@@ -2162,11 +2165,13 @@ const SHIPPED_APP_TEMPLATE_PINS: Readonly<Record<AppTargetSpec["target"], string
   "linux-x86_64": null,
   "darwin-aarch64": null,
   "win32-x86_64": null,
+  "win32-aarch64": null,
 };
 
 function bundledAppTemplateFilename(target: AppTargetSpec["target"]): string {
   if (target === "linux-x86_64") return "app-template-linux-x86_64";
   if (target === "darwin-aarch64") return "app-template-darwin-aarch64";
+  if (target === "win32-aarch64") return "app-template-win32-aarch64.exe";
   return "app-template-win32-x86_64.exe";
 }
 

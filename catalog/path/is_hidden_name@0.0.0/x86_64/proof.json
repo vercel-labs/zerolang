@@ -1,29 +1,10 @@
 {
   "schema": "zerolang-proof-hints-v1",
   "target": "linux-x86_64",
-  "reg_bindings": {
-    "path": "rdi",
-    "len": "rsi"
-  },
-  "ret_bindings": {
-    "hidden": "rax"
-  },
   "invariants": [
     {
-      "label": "loop",
       "offset": "0x07",
-      "ranking": {
-        "op": "sub",
-        "a": {
-          "op": "param",
-          "name": "len"
-        },
-        "b": {
-          "op": "reg",
-          "name": "rdx",
-          "sort": "u64"
-        }
-      },
+      "label": "loop",
       "expr": {
         "op": "and",
         "args": [
@@ -67,16 +48,53 @@
             }
           },
           {
-            "op": "ule",
+            "op": "eq",
             "a": {
               "op": "reg",
               "name": "rax",
               "sort": "u64"
             },
             "b": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 1
+              "op": "bitand",
+              "a": {
+                "op": "fold_at",
+                "name": "hn",
+                "index": {
+                  "op": "reg",
+                  "name": "rdx",
+                  "sort": "u64"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lshr",
+              "a": {
+                "op": "fold_at",
+                "name": "hn",
+                "index": {
+                  "op": "reg",
+                  "name": "rdx",
+                  "sort": "u64"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
             }
           },
           {
@@ -91,38 +109,20 @@
               "sort": "u64",
               "v": 4
             }
-          },
-          {
-            "op": "or",
-            "args": [
-              {
-                "op": "ne",
-                "a": {
-                  "op": "param",
-                  "name": "len"
-                },
-                "b": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 0
-                }
-              },
-              {
-                "op": "eq",
-                "a": {
-                  "op": "reg",
-                  "name": "rax",
-                  "sort": "u64"
-                },
-                "b": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 0
-                }
-              }
-            ]
           }
         ]
+      },
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "len"
+        },
+        "b": {
+          "op": "reg",
+          "name": "rdx",
+          "sort": "u64"
+        }
       }
     }
   ]

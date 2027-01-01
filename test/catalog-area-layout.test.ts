@@ -133,7 +133,7 @@ test("existing bundle IDs resolve across x86_64, arm64, wasm32, wasm64, and cros
     ["buf-wasm/bitset_first_set", "0.0.0", join(CATALOG_DIR, "buf", "bitset_first_set@0.0.0", "wasm32")],
     ["wasm/bounded_wait32", "0.0.0", join(CATALOG_DIR, "wasm", "bounded_wait32@0.0.0", "wasm32")],
     ["wasm/json_skip_ws64", "0.0.0", join(CATALOG_DIR, "wasm", "json_skip_ws64@0.0.0", "wasm64")],
-    ["img/row_dirty_mask64", "0.0.0", join(CATALOG_DIR, "img", "row_dirty_mask64@0.0.0", "arm64")],
+    ["img/row_dirty_mask64", "0.0.0", join(CATALOG_DIR, "img", "row_dirty_mask64@0.0.0", "x86_64")],
   ];
   for (const [id, ver, expected] of cases) {
     const resolved = resolveCatalogBundleDir(CATALOG_DIR, id, ver);
