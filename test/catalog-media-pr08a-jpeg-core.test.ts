@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import { validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { decodeWasmModule as decodeWasmModuleAst } from "../src/wasm/decode.ts";
 import {
   VAL_I32,
   callExport,
@@ -293,5 +294,60 @@ describe("Phase 1 PR-08a: Production JPEG Core Decode Pipeline (5 bundles x 3 ar
     // B = 128 + ((116130*(-40) + 32768) >> 16) = 57
     const brOff = 131072 + 12 * dstStride + 12 * 4;
     assert.deepEqual(Array.from(mcu.mem.subarray(brOff, brOff + 4)), [198, 106, 57, 255]);
+  });
+
+  it("security regression (PR #1930): wasm32 SLEB128 bounds (+64 / +1 MiB) reject malformed ZRL-flood blocks fast and contain zero misencoded negative bounds", () => {
+    // 1. Audit every i32.const across all 5 PR-08a wasm32 modules: none may decode to < 0 except -1 error sentinel.
+    for (const rel of PR08A_BUNDLES) {
+      const hex = readFileSync(join(ROOT, rel, "wasm32/code.hex"), "utf8");
+      const parsed = parseHexInput(hex);
+      assert.ok(parsed.ok, `parse ${rel}/wasm32`);
+      const decoded = decodeWasmModuleAst(new Uint8Array(parsed.bytes));
+      assert.ok(decoded.ok, `decode ${rel}/wasm32`);
+      for (const body of decoded.module.codes) {
+        for (const ins of body.insns) {
+          if (ins.mnemonic === "i32.const") {
+            const v = (ins.imm as { value?: number } | undefined)?.value;
+            assert.ok(
+              typeof v !== "number" || v >= 0 || v === -1,
+              `${rel}/wasm32 offset ${ins.offset}: unexpected negative i32.const ${v} (${ins.bytesHex})`,
+            );
+          }
+        }
+      }
+    }
+
+    // 2. Build 1-bit DC=0 table & 1-bit AC=0xF0 (ZRL) table and feed a 64 KiB all-zero ZRL-flood stream.
+    //    With properly encoded +64 (0xC0 0x00), the 4th ZRL overflows k > 64 and returns -1 immediately.
+    const htb = loadWasm("catalog/jpeg/huffman_table_build@0.0.0", "huffman_table_build");
+    const hmd = loadWasm("catalog/jpeg/huffman_mcu_decode@0.0.0", "huffman_mcu_decode");
+    const msp = loadWasm("catalog/jpeg/marker_scan_parse@0.0.0", "marker_scan_parse");
+
+    htb.mem.fill(0, 65536, 65536 + 16);
+    htb.mem[65536] = 1; // 1 code of length 1
+    htb.mem[131072] = 0x00; // DC sym 0
+    assert.equal(htb.call([65536, 131072, 1, 262144]), 1);
+    const dcTbl = Buffer.from(htb.mem.subarray(262144, 262144 + 400));
+
+    htb.mem.fill(0, 65536, 65536 + 16);
+    htb.mem[65536] = 1; // length 1 -> 0xF0 (ZRL)
+    htb.mem[65537] = 1; // length 2 -> 0x00 (EOB)
+    htb.mem[131072] = 0xf0;
+    htb.mem[131073] = 0x00;
+    assert.equal(htb.call([65536, 131072, 2, 262144]), 2);
+    const acTbl = Buffer.from(htb.mem.subarray(262144, 262144 + 400));
+
+    const floodLen = 65536;
+    hmd.mem.fill(0, 131072, 131072 + floodLen); // 524,288 consecutive 1-bit ZRL symbols!
+    hmd.mem.set(dcTbl, 262144);
+    hmd.mem.set(acTbl, 262656);
+    hmd.mem.fill(0, 65536, 65536 + 24);
+    const t0 = performance.now();
+    assert.equal(hmd.call([131072, floodLen, 262144, 262656, 65536, 393216]), -1);
+    assert.ok(performance.now() - t0 < 200, "malformed ZRL-flood block must fail closed immediately");
+
+    // 3. Over-1-MiB input length (> 1048576) fails closed immediately on both wasm32 decoders.
+    assert.equal(hmd.call([131072, 1048577, 262144, 262656, 65536, 393216]), -1);
+    assert.equal(msp.call([131072, 1048577, 262144, 65536]), -1);
   });
 });
