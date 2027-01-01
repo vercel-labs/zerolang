@@ -290,6 +290,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "PR-07 AArch64 PNG chunk/CRC-32 stream iterator tracks dynamic pos+8+clen offsets across chunk loop",
   },
   {
+    id: "jpeg/fdct_8x8_islow_i16",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-08b x86-64 ISLOW 8x8 FDCT reuses rdi as monotone induction register across two sequential loops",
+  },
+  {
     id: "img/aa_resolve",
     irCode: "contract-unsupported",
     catalogOnlyFeature: "nonlinear-product-span",
