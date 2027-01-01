@@ -1,0 +1,122 @@
+; font-arm64/arabic_joining_type (linux-aarch64, zerolang-func-arm64-v2)
+; x0 = cp (u32) -> x0 = Unicode ArabicShaping Joining_Type (0=U, 1=R, 2=D, 3=C, 4=T)
+0000: 1f 00 19 71  ; cmp w0, #0x640
+0004: a0 0d 00 54  ; b.eq ret3
+0008: a2 01 84 52  ; movz w2, #0x200d
+000c: 1f 00 02 6b  ; cmp w0, w2
+0010: 40 0d 00 54  ; b.eq ret3
+0014: 01 0c 22 51  ; sub w1, w0, #0x883
+0018: 3f 08 00 71  ; cmp w1, #2
+001c: e9 0c 00 54  ; b.ls ret3
+0020: 01 00 18 51  ; sub w1, w0, #0x600
+0024: 3f fc 03 71  ; cmp w1, #0xff
+0028: 28 06 00 54  ; b.hi chk_supp
+002c: 22 7c 05 53  ; lsr w2, w1, #5
+0030: 21 10 40 92  ; and x1, x1, #0x1f
+0034: 21 00 01 8b  ; add x1, x1, x1
+0038: 5f 00 00 71  ; cmp w2, #0
+003c: 81 00 00 54  ; b.ne w1
+0040: e3 ff df d2  ; movz x3, #0xffff, lsl #32
+0044: e3 67 e0 f2  ; movk x3, #0x033f, lsl #48
+0048: 60 00 00 14  ; b extract2
+004c: 5f 04 00 71  ; w1: cmp w2, #1
+0050: c1 00 00 54  ; b.ne w2
+0054: 43 aa 8c d2  ; movz x3, #0x6552
+0058: c3 54 ad f2  ; movk x3, #0x6aa6, lsl #16
+005c: a3 52 d5 f2  ; movk x3, #0xaa95, lsl #32
+0060: 43 55 f5 f2  ; movk x3, #0xaaaa, lsl #48
+0064: 59 00 00 14  ; b extract2
+0068: 5f 08 00 71  ; w2: cmp w2, #2
+006c: 81 00 00 54  ; b.ne w3
+0070: e3 aa 8a 92  ; movn x3, #0x5557
+0074: 23 fd bf f2  ; movk x3, #0xffe9, lsl #16
+0078: 54 00 00 14  ; b extract2
+007c: 5f 0c 00 71  ; w3: cmp w2, #3
+0080: a1 00 00 54  ; b.ne w4
+0084: 03 00 b4 d2  ; movz x3, #0xa000, lsl #16
+0088: e3 8a ca f2  ; movk x3, #0x5457, lsl #32
+008c: 43 55 f5 f2  ; movk x3, #0xaaaa, lsl #48
+0090: 4e 00 00 14  ; b extract2
+0094: 5f 10 00 71  ; w4: cmp w2, #4
+0098: c1 00 00 54  ; b.ne w5
+009c: 43 55 95 d2  ; movz x3, #0xaaaa
+00a0: a3 aa aa f2  ; movk x3, #0x5555, lsl #16
+00a4: a3 aa ca f2  ; movk x3, #0x5555, lsl #32
+00a8: a3 54 f5 f2  ; movk x3, #0xaaa5, lsl #48
+00ac: 47 00 00 14  ; b extract2
+00b0: 5f 14 00 71  ; w5: cmp w2, #5
+00b4: 61 00 00 54  ; b.ne w6
+00b8: 40 00 80 d2  ; movz x0, #2
+00bc: c0 03 5f d6  ; ret
+00c0: 5f 18 00 71  ; w6: cmp w2, #6
+00c4: c1 00 00 54  ; b.ne w7
+00c8: 23 ad 8a d2  ; movz x3, #0x5569
+00cc: a3 ca ac f2  ; movk x3, #0x6655, lsl #16
+00d0: 43 8b de f2  ; movk x3, #0xf45a, lsl #32
+00d4: e3 7f f8 f2  ; movk x3, #0xc3ff, lsl #48
+00d8: 3c 00 00 14  ; b extract2
+00dc: e3 7f 98 d2  ; w7: movz x3, #0xc3ff
+00e0: 63 fe ab f2  ; movk x3, #0x5ff3, lsl #16
+00e4: 03 54 f0 f2  ; movk x3, #0x82a0, lsl #48
+00e8: 38 00 00 14  ; b extract2
+00ec: 01 40 1d 51  ; chk_supp: sub w1, w0, #0x750
+00f0: 3f bc 00 71  ; cmp w1, #0x2f
+00f4: 28 01 00 54  ; b.hi chk_ext
+00f8: 03 c0 81 d2  ; movz x3, #0x0e00
+00fc: 03 00 a3 f2  ; movk x3, #0x1800, lsl #16
+0100: 43 63 c0 f2  ; movk x3, #0x031a, lsl #32
+0104: 63 24 c1 9a  ; lsr x3, x3, x1
+0108: 60 00 40 92  ; and x0, x3, #1
+010c: 42 00 80 d2  ; movz x2, #2
+0110: 40 00 00 cb  ; sub x0, x2, x0
+0114: c0 03 5f d6  ; ret
+0118: 01 c0 21 51  ; chk_ext: sub w1, w0, #0x870
+011c: 3f 3c 02 71  ; cmp w1, #0x8f
+0120: a8 03 00 54  ; b.hi chk_marks
+0124: 3f 80 01 71  ; cmp w1, #0x60
+0128: a3 00 00 54  ; b.lo ext_pack
+012c: 3f c8 01 71  ; cmp w1, #0x72
+0130: 00 04 00 54  ; b.eq ret0
+0134: 80 00 80 d2  ; movz x0, #4
+0138: c0 03 5f d6  ; ret
+013c: 22 7c 05 53  ; ext_pack: lsr w2, w1, #5
+0140: 21 10 40 92  ; and x1, x1, #0x1f
+0144: 21 00 01 8b  ; add x1, x1, x1
+0148: 5f 00 00 71  ; cmp w2, #0
+014c: c1 00 00 54  ; b.ne e1
+0150: a3 aa 8a d2  ; movz x3, #0x5555
+0154: a3 aa aa f2  ; movk x3, #0x5555, lsl #16
+0158: a3 02 c4 f2  ; movk x3, #0x2015, lsl #32
+015c: 03 55 e3 f2  ; movk x3, #0x1aa8, lsl #48
+0160: 1a 00 00 14  ; b extract2
+0164: 5f 04 00 71  ; e1: cmp w2, #1
+0168: c1 00 00 54  ; b.ne e2
+016c: 03 00 98 d2  ; movz x3, #0xc000
+0170: e3 ff bf f2  ; movk x3, #0xffff, lsl #16
+0174: 43 55 d5 f2  ; movk x3, #0xaaaa, lsl #32
+0178: 43 2b f2 f2  ; movk x3, #0x915a, lsl #48
+017c: 13 00 00 14  ; b extract2
+0180: c3 52 95 d2  ; e2: movz x3, #0xaa96
+0184: c3 54 b5 f2  ; movk x3, #0xaaa6, lsl #16
+0188: 43 55 d5 f2  ; movk x3, #0xaaaa, lsl #32
+018c: 43 fe ff f2  ; movk x3, #0xfff2, lsl #48
+0190: 0e 00 00 14  ; b extract2
+0194: 01 00 0c 51  ; chk_marks: sub w1, w0, #0x300
+0198: 3f bc 01 71  ; cmp w1, #0x6f
+019c: 29 01 00 54  ; b.ls ret4
+01a0: 02 c0 9f 52  ; movz w2, #0xfe00
+01a4: 01 00 02 4b  ; sub w1, w0, w2
+01a8: 3f 3c 00 71  ; cmp w1, #0x0f
+01ac: a9 00 00 54  ; b.ls ret4
+01b0: 00 00 80 d2  ; ret0: movz x0, #0
+01b4: c0 03 5f d6  ; ret
+01b8: 60 00 80 d2  ; ret3: movz x0, #3
+01bc: c0 03 5f d6  ; ret
+01c0: 80 00 80 d2  ; ret4: movz x0, #4
+01c4: c0 03 5f d6  ; ret
+01c8: 63 24 c1 9a  ; extract2: lsr x3, x3, x1
+01cc: 60 04 40 92  ; and x0, x3, #3
+01d0: 1f 0c 00 f1  ; cmp x0, #3
+01d4: 41 00 00 54  ; b.ne ret_ex
+01d8: 80 00 80 d2  ; movz x0, #4
+01dc: c0 03 5f d6  ; ret_ex: ret

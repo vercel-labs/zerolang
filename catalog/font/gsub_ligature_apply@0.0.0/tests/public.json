@@ -1,0 +1,123 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "arabic_lam_alef_rlig_ignore_marks",
+      "buffers": {
+        "gids": "f400000058020000ab010000e40000005801000058020000ab010000",
+        "forms": "02000402030004",
+        "subtable": "0001000a0002001200240001000200f4015800020006000c01f5000201ab01f6000201a60001000401ff000201ab"
+      },
+      "params": {
+        "gids": { "buffer": "gids", "offset": 0, "len": 28 },
+        "forms": { "buffer": "forms", "offset": 0, "len": 7 },
+        "count": 7,
+        "flags": 1,
+        "subtable": { "buffer": "subtable", "offset": 0, "len": 46 },
+        "sub_len": 46
+      },
+      "returns": { "out_len": 5 },
+      "post": {
+        "gids": "f501000058020000e4000000ff0100005802000058020000ab010000",
+        "forms": "02000203000004"
+      }
+    },
+    {
+      "name": "three_component_cov2_ordered",
+      "buffers": {
+        "gids": "0a0000000b0000000c0000000a0000000b0000000d000000",
+        "forms": "020304020401",
+        "subtable": "000100080001001200020001000a000a000000020006000e03840003000b000c03200002000b"
+      },
+      "params": {
+        "gids": { "buffer": "gids", "offset": 0, "len": 24 },
+        "forms": { "buffer": "forms", "offset": 0, "len": 6 },
+        "count": 6,
+        "flags": 0,
+        "subtable": { "buffer": "subtable", "offset": 0, "len": 38 },
+        "sub_len": 38
+      },
+      "returns": { "out_len": 3 },
+      "post": {
+        "gids": "84030000200300000d0000000a0000000b0000000d000000",
+        "forms": "020201020401"
+      }
+    },
+    {
+      "name": "target_form_filter",
+      "buffers": {
+        "gids": "0a0000000b0000000a0000000b000000",
+        "forms": "01040204",
+        "subtable": "000100080001001200020001000a000a000000020006000e03840003000b000c03200002000b"
+      },
+      "params": {
+        "gids": { "buffer": "gids", "offset": 0, "len": 16 },
+        "forms": { "buffer": "forms", "offset": 0, "len": 4 },
+        "count": 4,
+        "flags": 512,
+        "subtable": { "buffer": "subtable", "offset": 0, "len": 38 },
+        "sub_len": 38
+      },
+      "returns": { "out_len": 3 },
+      "post": {
+        "gids": "0a0000000b000000200300000b000000",
+        "forms": "01040204"
+      }
+    },
+    {
+      "name": "no_match_passthrough",
+      "buffers": {
+        "gids": "3200000033000000",
+        "forms": "0204",
+        "subtable": "0001000a0002001200240001000200f4015800020006000c01f5000201ab01f6000201a60001000401ff000201ab"
+      },
+      "params": {
+        "gids": { "buffer": "gids", "offset": 0, "len": 8 },
+        "forms": { "buffer": "forms", "offset": 0, "len": 2 },
+        "count": 2,
+        "flags": 1,
+        "subtable": { "buffer": "subtable", "offset": 0, "len": 46 },
+        "sub_len": 46
+      },
+      "returns": { "out_len": 2 },
+      "post": {
+        "gids": "3200000033000000",
+        "forms": "0204"
+      }
+    },
+    {
+      "name": "malformed_short_subtable_fail",
+      "buffers": {
+        "gids": "0a000000",
+        "forms": "02",
+        "subtable": "00010008"
+      },
+      "params": {
+        "gids": { "buffer": "gids", "offset": 0, "len": 4 },
+        "forms": { "buffer": "forms", "offset": 0, "len": 1 },
+        "count": 1,
+        "flags": 0,
+        "subtable": { "buffer": "subtable", "offset": 0, "len": 4 },
+        "sub_len": 4
+      },
+      "returns": { "out_len": -1 }
+    },
+    {
+      "name": "malformed_ligset_oob_fail",
+      "buffers": {
+        "gids": "0a000000",
+        "forms": "02",
+        "subtable": "000100080001010000010001000a"
+      },
+      "params": {
+        "gids": { "buffer": "gids", "offset": 0, "len": 4 },
+        "forms": { "buffer": "forms", "offset": 0, "len": 1 },
+        "count": 1,
+        "flags": 0,
+        "subtable": { "buffer": "subtable", "offset": 0, "len": 14 },
+        "sub_len": 14
+      },
+      "returns": { "out_len": -1 }
+    }
+  ]
+}
