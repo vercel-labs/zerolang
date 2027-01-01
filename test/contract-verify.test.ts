@@ -1266,6 +1266,13 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "rast-arm64/tile_gbuf_raster", code: "illegal-memory-access" },
   { id: "shade/deferred_pbr_tile", code: "capacity-overflow" },
   { id: "shade-arm64/deferred_pbr_tile", code: "illegal-memory-access" },
+  // VP8 inter-frame decode (RFC 6386 P-frame core: >128B v1 leaf cap on x86-64; 4/5 arm64 bundles prove under v2)
+  { id: "img/vp8_ref_frame_update", code: "capacity-overflow" },
+  { id: "img/vp8_mv_clamp_chroma", code: "capacity-overflow" },
+  { id: "img/vp8_mv_decode", code: "capacity-overflow" },
+  { id: "img/vp8_ref_border_extend", code: "capacity-overflow" },
+  { id: "img/vp8_subpel_pred", code: "capacity-overflow" },
+  { id: "img-arm64/vp8_subpel_pred", code: "illegal-memory-access" },
   // AV1 intra-frame + AVIF still-image core (7 of 8 arm64 bundles prove directly; all 24 bundles verify under their own profiles).
   { id: "img/avif_isobmff_parse", code: "capacity-overflow" },
   { id: "video/av1_obu_hdr_parse", code: "capacity-overflow" },

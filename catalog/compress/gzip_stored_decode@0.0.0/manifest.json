@@ -281,11 +281,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:077df7f79e97cdd2039c714e402c2e760ac9cabac810f05a8eb24b2d922b0ebb",
+        "arm64/proof.json": "sha256:f0f8996c45facb50f881ea778e432ce873fda7dbd5bf1a947d89c243943f8e94",
+        "arm64/spec.json": "sha256:b5226f62f73b6c81d9d8ffa4a200d9482eb1b4ef720ea915b5f2d9d9340db4d7",
         "intent.md": "sha256:508bc3eb3b404ed1cf56c451b985836525bfd4018c6b1c52412afb218cdf05ea",
         "tests/public.json": "sha256:57257123bbaeac34efc92ea4e215903126d0ff71dfc50a80ac77cc40f70b0b17"
       },
-      "bundle_digest": "sha256:47c7b6d211dc8e8c83ad638927cada375f4b3ad3a1cce6a65c71d45436dc195e",
-      "tests_digest": "sha256:484e491ab0d7a4ce2a825d14dad4d5ae14ef510ba802fae34b1837d31ad946f3"
+      "bundle_digest": "sha256:607c39cef21386427daac54f96fe32c02836d7523e20f490e063d4b0dac3bbe6",
+      "tests_digest": "sha256:484e491ab0d7a4ce2a825d14dad4d5ae14ef510ba802fae34b1837d31ad946f3",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): frame_outside(dst, 0, hdrOk ? src_len-23 : 0), out_len == -1 or (hdrOk && out_len == src_len-23), RFC 1952 magic/CM/FLG/BFINAL/LEN+NLEN validation, exact 0-byte empty stored block (-> 0, corrupted CRC -> -1) and 1-byte 'a' stored block (CRC 0xe8b7be43 -> out_len=1, dst[0]='a') witnesses, and outer/inner CRC loop termination; multi-byte stored blocks are additionally verified by the concrete test suite."
     },
     "wasm32": {
       "id": "compress-wasm/gzip_stored_decode",
@@ -339,12 +342,13 @@
       "files": {
         "intent.md": "sha256:508bc3eb3b404ed1cf56c451b985836525bfd4018c6b1c52412afb218cdf05ea",
         "wasm32/code.hex": "sha256:3f350f990d0dcb90439bb26e5d564ee67633b398d152afc6723275ba83d96804",
-        "wasm32/proof.json": "sha256:d89128b29dc826f30fb02c3709fd1725dfc6702322afaaa18bbcf7b5d9fb540f",
-        "wasm32/spec.json": "sha256:bf8da7d776934795dbedf1082ab4c567a5b928ba80605aac4bc14e0b26b08f6a",
+        "wasm32/proof.json": "sha256:048d05242b6191faf83e932cfdebac9f7520b948b6c5419e4bb2719ee4368fef",
+        "wasm32/spec.json": "sha256:b8ac17392e512a6b04fee02705fd6df55e0a13e10362cfc712b64473fd6f880b",
         "wasm32/tests/public.json": "sha256:7860bc2c0820bfdc8b63b96c96d15a7e624b76a50b1dcb971e371d32fe6b9d13"
       },
-      "bundle_digest": "sha256:a601948142675966c47a9a91af2c06b32c59566aa0aa850a6b72d3a70b33eb23",
-      "tests_digest": "sha256:52461930693fd523556798de286d91766fdea9a5e94244f22b0536ba64430532"
+      "bundle_digest": "sha256:0c010e8e677c9a89f1759bfa0f06686c8ea4dbb6a2a7ab81100eabb39d80a3fe",
+      "tests_digest": "sha256:52461930693fd523556798de286d91766fdea9a5e94244f22b0536ba64430532",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint dst/src in 64KiB): frame_outside(dst, 0, hdrOk ? src_len-23 : 0), out_len == -1 or (hdrOk && out_len == src_len-23), RFC 1952 magic/CM/FLG/BFINAL/LEN+NLEN validation, exact 0-byte empty stored block (-> 0, corrupted CRC -> -1) and 1-byte 'a' stored block (CRC 0xe8b7be43 -> out_len=1, dst[0]='a') witnesses, and outer/inner CRC loop termination; multi-byte stored blocks are additionally verified by the concrete test suite."
     }
   }
 }

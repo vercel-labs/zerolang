@@ -1,0 +1,213 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "clamp_in_bounds",
+      "buffers": {
+        "inp": "ecff2c0080ff000180ff800100000000",
+        "out": "deadbeef"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 16
+        },
+        "out_mv": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "mode": 0
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "ecff2c00"
+      }
+    },
+    {
+      "name": "clamp_out_of_bounds_both",
+      "buffers": {
+        "inp": "0cfe840380ff000180ff800100000000",
+        "out": "deadbeef"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 16
+        },
+        "out_mv": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "mode": 0
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "80ff8001"
+      }
+    },
+    {
+      "name": "chroma_16x16_neg_pos",
+      "buffers": {
+        "inp": "feff0600feff0600feff0600feff0600",
+        "out": "deadbeef"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 16
+        },
+        "out_mv": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "mode": 1
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "ffff0300"
+      }
+    },
+    {
+      "name": "chroma_splitmv_half_away_from_zero",
+      "buffers": {
+        "inp": "feff0200feff02000000000000000000",
+        "out": "deadbeef"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 16
+        },
+        "out_mv": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "mode": 1
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "ffff0100"
+      }
+    },
+    {
+      "name": "chroma_splitmv_quarter_trunc_zero",
+      "buffers": {
+        "inp": "feff0200000000000000000000000000",
+        "out": "deadbeef"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 16
+        },
+        "out_mv": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "mode": 1
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "00000000"
+      }
+    },
+    {
+      "name": "chroma_version3_fullpixel_mask",
+      "buffers": {
+        "inp": "f2ff1600f2ff1600f2ff1600f2ff1600",
+        "out": "deadbeef"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 16
+        },
+        "out_mv": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "mode": 2
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "f8ff0800"
+      }
+    },
+    {
+      "name": "reject_min_gt_max",
+      "buffers": {
+        "inp": "000000000a00f6ff00000a0000000000",
+        "out": "deadbeef"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 16
+        },
+        "out_mv": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "mode": 0
+      },
+      "returns": {
+        "status": -1
+      },
+      "post": {
+        "out": "deadbeef"
+      }
+    },
+    {
+      "name": "reject_invalid_mode",
+      "buffers": {
+        "inp": "00000000000000000000000000000000",
+        "out": "deadbeef"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 16
+        },
+        "out_mv": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "mode": 3
+      },
+      "returns": {
+        "status": -1
+      },
+      "post": {
+        "out": "deadbeef"
+      }
+    }
+  ]
+}
