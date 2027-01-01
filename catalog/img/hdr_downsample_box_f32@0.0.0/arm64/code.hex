@@ -1,0 +1,43 @@
+0000: 22 05 00 b4 ; cbz  x2, ret_zero            ; dst_w == 0 -> 0xa4 (+41 insns)
+0004: 03 05 00 b4 ; cbz  x3, ret_zero            ; dst_h == 0 -> 0xa4 (+40 insns)
+0008: 5f 00 20 f1 ; cmp  x2, #2048               ; dst_w > 2048?
+000c: c8 04 00 54 ; b.hi ret_zero                ; -> 0xa4 (+38 insns)
+0010: 7f 00 20 f1 ; cmp  x3, #2048               ; dst_h > 2048?
+0014: 88 04 00 54 ; b.hi ret_zero                ; -> 0xa4 (+36 insns)
+0018: 04 10 2a 1e ; fmov s4, #0.25               ; 0.25f (exact imm8 = 0x50 -> 0x1e2a1004!)
+001c: 84 04 04 4e ; dup  v4.4s, v4.s[0]          ; broadcast 0.25f
+0020: 44 00 02 8b ; add  x4, x2, x2              ; src_w = 2 * dst_w
+0024: 05 00 80 d2 ; movz x5, #0                  ; y = 0
+0028: bf 00 03 eb ; yloop: cmp x5, x3            ; y >= dst_h?
+002c: 82 03 00 54 ; b.hs done                    ; -> 0x9c (+28 insns)
+0030: 06 00 80 d2 ; movz x6, #0                  ; x = 0
+0034: df 00 02 eb ; xloop: cmp x6, x2            ; x >= dst_w?
+0038: e2 02 00 54 ; b.hs ynext                   ; -> 0x94 (+23 insns)
+003c: a7 00 05 8b ; add  x7, x5, x5              ; 2*y
+0040: e8 7c 04 9b ; mul  x8, x7, x4              ; row0 = 2*y * src_w
+0044: c9 00 06 8b ; add  x9, x6, x6              ; 2*x
+0048: 0a 01 09 8b ; add  x10, x8, x9             ; idx00 = row0 + 2*x
+004c: 00 78 ea 3c ; ldr  q0, [x0, x10, lsl #4]   ; p00
+0050: 4a 05 00 91 ; add  x10, x10, #1            ; idx10 = idx00 + 1
+0054: 01 78 ea 3c ; ldr  q1, [x0, x10, lsl #4]   ; p10
+0058: 00 d4 21 4e ; fadd v0.4s, v0.4s, v1.4s
+005c: e7 04 00 91 ; add  x7, x7, #1              ; 2*y + 1
+0060: e8 7c 04 9b ; mul  x8, x7, x4              ; row1 = (2*y+1) * src_w
+0064: 0a 01 09 8b ; add  x10, x8, x9             ; idx01 = row1 + 2*x
+0068: 01 78 ea 3c ; ldr  q1, [x0, x10, lsl #4]   ; p01
+006c: 4a 05 00 91 ; add  x10, x10, #1            ; idx11 = idx01 + 1
+0070: 02 78 ea 3c ; ldr  q2, [x0, x10, lsl #4]   ; p11
+0074: 00 d4 21 4e ; fadd v0.4s, v0.4s, v1.4s
+0078: 00 d4 22 4e ; fadd v0.4s, v0.4s, v2.4s
+007c: 00 dc 24 6e ; fmul v0.4s, v0.4s, v4.4s     ; * 0.25f
+0080: aa 7c 02 9b ; mul  x10, x5, x2             ; y * dst_w
+0084: 4a 01 06 8b ; add  x10, x10, x6            ; dst_idx = y*dst_w + x
+0088: 20 78 aa 3c ; str  q0, [x1, x10, lsl #4]   ; dst[dst_idx] = avg
+008c: c6 04 00 91 ; add  x6, x6, #1              ; x++
+0090: e9 ff ff 17 ; b    xloop                   ; -> 0x34 (-23 insns)
+0094: a5 04 00 91 ; ynext: add x5, x5, #1        ; y++
+0098: e4 ff ff 17 ; b    yloop                   ; -> 0x28 (-28 insns)
+009c: 40 7c 03 9b ; done: mul x0, x2, x3         ; return dst_w * dst_h
+00a0: c0 03 5f d6 ; ret
+00a4: 00 00 80 d2 ; ret_zero: movz x0, #0        ; return 0
+00a8: c0 03 5f d6 ; ret
