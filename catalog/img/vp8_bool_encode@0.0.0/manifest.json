@@ -428,10 +428,13 @@
       "files": {
         "intent.md": "sha256:4ae3b8426e3879cf44f2d9b060b7df71722d4d60da479df8e90ca0bfb2083c1a",
         "wasm32/code.hex": "sha256:b4bf4cd8bf74a1219227cd4b0f8fcc1989786cc726bb16e3251bd7dfad9f69ea",
+        "wasm32/proof.json": "sha256:a381ee6a46ad0f50a3636517c5a1a352b0271218084853004aed39aaed43b7cc",
+        "wasm32/spec.json": "sha256:31d65879aa067eb57d017266a2accae89505651ab0560e0b8905298435a49778",
         "wasm32/tests/public.json": "sha256:95d7bca37fce390a2caf08bc7e26be05b640473820ea4ef277cfde77a849d9ea"
       },
-      "bundle_digest": "sha256:72cb6e43dfe494d73f6be45cc46b35e4aa4966abe820ac1d491bc2a63fc0d0fb",
-      "tests_digest": "sha256:556358855087cad2dd745a611d0b6f0ef41c025f2411b5f61788d31005e3ccd8"
+      "bundle_digest": "sha256:6efe74cbfa8058d26131317f60c35849c6d72ea13c2a4f1cf78c5990ace9077e",
+      "tests_digest": "sha256:556358855087cad2dd745a611d0b6f0ef41c025f2411b5f61788d31005e3ccd8",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_buf/state_io/cmds_in): pos == -1 or <= out_cap, OOB/bad-caps -> -1 + mem_unchanged_all, exact 1-command + flush witness (auto-init range=255, [prob=128, bit=0] + flush -> 4 zero bytes emitted, state reset to [4, 0, 255, 24], pos=4), and termination of all 5 command/renorm/carry/flush loops; multi-command carry chains are additionally verified by the concrete test suite."
     }
   }
 }
