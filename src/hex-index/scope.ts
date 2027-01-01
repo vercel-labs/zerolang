@@ -91,6 +91,24 @@ export function parseScopeSpec(raw: string): ScopeParseResult {
     };
   }
 
+  if (trimmed.startsWith("data:")) {
+    const rest = trimmed.slice(trimmed.indexOf(":") + 1).trim();
+    if (/^[0-9]+$/.test(rest) === false) {
+      return {
+        ok: false,
+        message: `invalid data segment scope "${raw}"; expected data:<non-negative-index>`,
+      };
+    }
+    const index = parseNonNegativeOffset(rest);
+    if (index === null) {
+      return {
+        ok: false,
+        message: `invalid data segment scope "${raw}"; expected data:<non-negative-index>`,
+      };
+    }
+    return { ok: true, spec: { kind: "data", raw: trimmed, index } };
+  }
+
   if (trimmed.startsWith("routine:") || trimmed.startsWith("label:")) {
     const name = trimmed.slice(trimmed.indexOf(":") + 1).trim();
     if (/^[A-Za-z_.][A-Za-z0-9_.]*$/.test(name) === false) {
@@ -161,6 +179,13 @@ export function resolveScopeForHexSource(
   target: HexIndexArchId,
   base: number | null,
 ): ScopeResolveResult {
+  if (spec.kind === "data") {
+    return {
+      ok: false,
+      code: "scope-unsupported",
+      message: "data segment scopes (data:<index>) require a binary .wasm input",
+    };
+  }
   const parsed = parseHexSource(text, file);
   if (parsed.ok === false) {
     // Source itself did not parse: for line/byte scopes we can still preserve bounds.
@@ -349,6 +374,13 @@ export function resolveScopeForElf(
   ranges: readonly AuthoredRange[],
   imageSize: number,
 ): ScopeResolveResult {
+  if (spec.kind === "data") {
+    return {
+      ok: false,
+      code: "scope-unsupported",
+      message: "data segment scopes (data:<index>) are only supported for binary .wasm input; use a range ID or byte range for ELF",
+    };
+  }
   if (spec.kind === "lines") {
     return {
       ok: false,
@@ -443,10 +475,36 @@ export function resolveScopeForWasmBinary(
     return {
       ok: false,
       code: "scope-not-found",
-      message: `cannot resolve function "${spec.name}" because module failed to decode`,
+      message:
+        spec.kind === "data"
+          ? `cannot resolve data segment "${spec.raw}" because module failed to decode`
+          : `cannot resolve function "${spec.name}" because module failed to decode`,
     };
   }
   const mod = decoded.module;
+  if (spec.kind === "data") {
+    if (spec.index < 0 || spec.index >= mod.data.length) {
+      return {
+        ok: false,
+        code: "scope-not-found",
+        message: `no data segment at index ${String(spec.index)} in wasm module (${String(mod.data.length)} data segment(s))`,
+      };
+    }
+    const seg = mod.data[spec.index]!;
+    return {
+      ok: true,
+      scope: {
+        spec: spec.raw,
+        kind: "data",
+        name: `data_${String(spec.index)}`,
+        origin: 0,
+        startOffset: seg.dataOffset,
+        endOffset: seg.dataOffset + seg.dataLength,
+        startLine: null,
+        endLine: null,
+      },
+    };
+  }
   let importedFuncs = 0;
   for (let i = 0; i < mod.imports.length; i++) {
     if (mod.imports[i]!.desc.kind === "func") importedFuncs += 1;
@@ -484,6 +542,28 @@ export function resolveScopeForWasmBinary(
       };
     }
   }
+  if (spec.name.startsWith("data_")) {
+    const rest = spec.name.slice("data_".length);
+    if (/^[0-9]+$/.test(rest)) {
+      const segIdx = parseNonNegativeOffset(rest);
+      if (segIdx !== null && segIdx >= 0 && segIdx < mod.data.length) {
+        const seg = mod.data[segIdx]!;
+        return {
+          ok: true,
+          scope: {
+            spec: spec.raw,
+            kind: "data",
+            name: spec.name,
+            origin: 0,
+            startOffset: seg.dataOffset,
+            endOffset: seg.dataOffset + seg.dataLength,
+            startLine: null,
+            endLine: null,
+          },
+        };
+      }
+    }
+  }
   return {
     ok: false,
     code: "scope-not-found",
@@ -496,7 +576,7 @@ export function isLocationInScope(
   line: number | null,
   offset: number | null,
 ): boolean {
-  if (scope.kind === "bytes") {
+  if (scope.kind === "bytes" || scope.kind === "data") {
     if (scope.startOffset !== null && scope.endOffset !== null && offset !== null) {
       return offset >= scope.startOffset && offset < scope.endOffset;
     }
@@ -538,7 +618,7 @@ export function doesSpanOverlapScope(
 
 export type ScopeSummaryMeta = {
   spec: string;
-  kind: "bytes" | "lines" | "routine";
+  kind: "bytes" | "lines" | "routine" | "data";
   name: string | null;
   startOffset: number | null;
   endOffset: number | null;

@@ -30,6 +30,15 @@ export type RangeRecord = {
   /** Present and equal to `"data"` only for non-executable data ranges (omitted for code ranges). */
   kind?: "data";
   /**
+   * Optional WebAssembly Data-section metadata pinned when a project declares a WASM data
+   * range (`wasm32-*` / `wasm64-*`). Omitted when absent so prior receipts keep identical bytes.
+   */
+  wasm_data_segment?: number;
+  segment_mode?: "active" | "passive";
+  memory_index?: number;
+  memory_offset?: number | null;
+  access?: "read" | "read_write";
+  /**
    * The catalog bundle the range holds, when the range holds one. A range without a
    * placement has no such field, so a receipt written before placements existed serializes
    * to the same bytes it always did.
@@ -130,6 +139,22 @@ function serializeRange(range: RangeRecord): string {
         quoted("digest") + ":" + quoted(range.bundle.digest) +
         "}";
   const kindField = range.kind === "data" ? "," + quoted("kind") + ":" + quoted("data") : "";
+  const wasmDataFields =
+    (range.wasm_data_segment !== undefined
+      ? "," + quoted("wasm_data_segment") + ":" + numberText(range.wasm_data_segment)
+      : "") +
+    (range.segment_mode !== undefined
+      ? "," + quoted("segment_mode") + ":" + quoted(range.segment_mode)
+      : "") +
+    (range.memory_index !== undefined
+      ? "," + quoted("memory_index") + ":" + numberText(range.memory_index)
+      : "") +
+    (range.memory_offset !== undefined
+      ? "," + quoted("memory_offset") + ":" + (range.memory_offset === null ? "null" : numberText(range.memory_offset))
+      : "") +
+    (range.access !== undefined
+      ? "," + quoted("access") + ":" + quoted(range.access)
+      : "");
   return (
     "{" +
     quoted("range_id") + ":" + quoted(range.range_id) + "," +
@@ -140,6 +165,7 @@ function serializeRange(range: RangeRecord): string {
     quoted("digest") + ":" + quoted(range.digest) + "," +
     quoted("allowed_edges") + ":[" + edges.join(",") + "]" +
     kindField +
+    wasmDataFields +
     bundle +
     "}"
   );
@@ -211,6 +237,85 @@ function rangeShapeProblems(range: RangeRecord): ReceiptProblem[] {
       message: `range ${range.range_id} has invalid kind "${String(range.kind)}"`,
       field: "kind",
     });
+  }
+  const hasWasmDataMeta =
+    range.wasm_data_segment !== undefined ||
+    range.segment_mode !== undefined ||
+    range.memory_index !== undefined ||
+    range.memory_offset !== undefined ||
+    range.access !== undefined;
+  if (hasWasmDataMeta) {
+    if (range.kind !== "data") {
+      problems.push({
+        code: "envelope-mismatch",
+        message: `range ${range.range_id} carries WebAssembly data-segment fields without kind "data"`,
+        field: "kind",
+      });
+    }
+    if (
+      typeof range.wasm_data_segment !== "number" ||
+      Number.isSafeInteger(range.wasm_data_segment) === false ||
+      range.wasm_data_segment < 0
+    ) {
+      problems.push({
+        code: "envelope-mismatch",
+        message: `range ${range.range_id} requires non-negative integer wasm_data_segment`,
+        field: "wasm_data_segment",
+      });
+    }
+    if (range.segment_mode !== "active" && range.segment_mode !== "passive") {
+      problems.push({
+        code: "envelope-mismatch",
+        message: `range ${range.range_id} requires segment_mode "active" or "passive"`,
+        field: "segment_mode",
+      });
+    } else if (range.segment_mode === "active") {
+      if (
+        range.memory_index !== undefined &&
+        (typeof range.memory_index !== "number" ||
+          Number.isSafeInteger(range.memory_index) === false ||
+          range.memory_index < 0)
+      ) {
+        problems.push({
+          code: "envelope-mismatch",
+          message: `range ${range.range_id} active data segment requires non-negative integer memory_index`,
+          field: "memory_index",
+        });
+      }
+      if (
+        typeof range.memory_offset !== "number" ||
+        Number.isSafeInteger(range.memory_offset) === false ||
+        range.memory_offset < 0
+      ) {
+        problems.push({
+          code: "envelope-mismatch",
+          message: `range ${range.range_id} active data segment requires non-negative integer memory_offset`,
+          field: "memory_offset",
+        });
+      }
+    } else {
+      if (range.memory_offset !== undefined && range.memory_offset !== null) {
+        problems.push({
+          code: "envelope-mismatch",
+          message: `range ${range.range_id} passive data segment cannot declare numeric memory_offset`,
+          field: "memory_offset",
+        });
+      }
+      if (range.memory_index !== undefined) {
+        problems.push({
+          code: "envelope-mismatch",
+          message: `range ${range.range_id} passive data segment cannot declare memory_index`,
+          field: "memory_index",
+        });
+      }
+    }
+    if (range.access !== undefined && range.access !== "read" && range.access !== "read_write") {
+      problems.push({
+        code: "envelope-mismatch",
+        message: `range ${range.range_id} data segment access must be "read" or "read_write"`,
+        field: "access",
+      });
+    }
   }
   if (typeof range.file_offset !== "number" || Number.isInteger(range.file_offset) === false || range.file_offset < 0) {
     problems.push({ code: "envelope-mismatch", message: `range ${range.range_id} has no usable file offset`, field: "file_offset" });

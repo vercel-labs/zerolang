@@ -194,11 +194,12 @@ export type SliceReport = {
 export type ScopeSpec =
   | { kind: "bytes"; raw: string; startOffset: number; endOffset: number }
   | { kind: "lines"; raw: string; startLine: number; endLine: number }
-  | { kind: "routine"; raw: string; name: string };
+  | { kind: "routine"; raw: string; name: string }
+  | { kind: "data"; raw: string; index: number };
 
 export type ResolvedScope = {
   spec: string;
-  kind: "bytes" | "lines" | "routine";
+  kind: "bytes" | "lines" | "routine" | "data";
   name: string | null;
   origin: number;
   startOffset: number | null;
