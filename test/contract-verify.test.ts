@@ -1095,6 +1095,17 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   // both arm64 ports prove under v1 `verifyLeaf`, and all 4 native bundles are clean in shadow-IR.
   { id: "font/sdf_seg7_glyph_f32", code: "capacity-overflow" },
   { id: "font/sdf_hex_row_f32", code: "capacity-overflow" },
+  // Arabic shaping & OpenType GSUB (`zerolang-func-v2` > 128B x86-64 and nested-loop/multi-offset arm64);
+  // arabic_joining_type/arm64 and arabic_contextual_forms/arm64 prove under v1 `verifyLeaf`,
+  // and all 15 bundles verify under their own profiles via `zero catalog verify --dir`.
+  { id: "font/arabic_joining_type", code: "capacity-overflow" },
+  { id: "font/arabic_contextual_forms", code: "capacity-overflow" },
+  { id: "font/arabic_lam_alef_ligature", code: "capacity-overflow" },
+  { id: "font-arm64/arabic_lam_alef_ligature", code: "non-monotone-back-edge" },
+  { id: "font/gsub_single_apply", code: "capacity-overflow" },
+  { id: "font-arm64/gsub_single_apply", code: "illegal-memory-access" },
+  { id: "font/gsub_ligature_apply", code: "capacity-overflow" },
+  { id: "font-arm64/gsub_ligature_apply", code: "illegal-memory-access" },
   // LLM inference math (`zerolang-simd-v1` x86-64 SSE/FP routines; v1 `LEAF_PROFILE` bans SSE/FP
   // opcodes and caps leaf size at 128B). All 6 arm64 ports verify directly here, and all 12 native
   // bundles verify under `zerolang-simd-v1` via `zero catalog verify --dir` + Z3 proofs.
