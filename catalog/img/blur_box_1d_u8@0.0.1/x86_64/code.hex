@@ -64,10 +64,10 @@
 010f: 48 ff c3                     ; inc rbx
 0112: e9 bd ff ff ff               ; jmp init_lp                    ; -> 0x0d4
 0117: 31 db                        ; init_dn: xor ebx, ebx ; rbx = i = 0..n-1
-0119: 48 81 fb 00 00 01 00         ; main_lp: cmp rbx, 65536
-0120: 0f 83 d0 00 00 00            ; jae ret_err                    ; -> 0x1f6
-0126: 4c 39 cb                     ; cmp rbx, r9
-0129: 0f 83 ae 00 00 00            ; jae ret_ok                     ; -> 0x1dd
+0119: 4c 39 cb                     ; main_lp: cmp rbx, r9
+011c: 0f 83 bb 00 00 00            ; jae ret_ok                     ; -> 0x1dd
+0122: 48 81 fb 00 00 01 00         ; cmp rbx, 65536
+0129: 0f 83 c7 00 00 00            ; jae ret_err                    ; -> 0x1f6
 012f: 4c 89 f8                     ; mov rax, r15 ; acc
 0132: 49 0f af c3                  ; imul rax, r11 ; acc * inv_w_q16
 0136: 48 05 00 80 00 00            ; add rax, 32768

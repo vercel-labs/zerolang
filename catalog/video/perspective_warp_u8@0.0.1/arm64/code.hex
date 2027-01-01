@@ -45,21 +45,21 @@
 00b0: 1f 02 01 eb ; cmp  x16, x1 ; (tile_y_end-1)*dst_stride + tile_x_end <= dst_cap
 00b4: 28 0a 00 54 ; b.hi ret_err                 ; -> 0x1f8
 00b8: 06 00 80 d2 ; movz x6, #0 ; x6 = ty = 0..tile_h-1
-00bc: df 04 40 f1 ; y_lp: cmp x6, #4096
-00c0: c2 09 00 54 ; b.hs ret_err                 ; -> 0x1f8
-00c4: af 1c 40 b9 ; ldr  w15, [x5, #28] ; tile_h
-00c8: df 00 0f eb ; cmp  x6, x15
-00cc: e2 08 00 54 ; b.hs ret_ok                  ; -> 0x1e8
+00bc: af 1c 40 b9 ; y_lp: ldr w15, [x5, #28]
+00c0: df 00 0f eb ; cmp  x6, x15
+00c4: 22 09 00 54 ; b.hs ret_ok                  ; -> 0x1e8
+00c8: df 04 40 f1 ; cmp  x6, #4096
+00cc: 62 09 00 54 ; b.hs ret_err                 ; -> 0x1f8
 00d0: af 14 40 b9 ; ldr  w15, [x5, #20] ; tile_y
 00d4: eb 01 06 8b ; add  x11, x15, x6 ; x11 = oy
 00d8: b0 0c 40 b9 ; ldr  w16, [x5, #12] ; dst_stride
 00dc: 6c 7d 10 9b ; mul  x12, x11, x16 ; x12 = dst_row = oy * dst_stride
 00e0: 0d 00 80 d2 ; movz x13, #0 ; x13 = tx = 0..tile_w-1
-00e4: bf 05 40 f1 ; x_lp: cmp x13, #4096
-00e8: 82 08 00 54 ; b.hs ret_err                 ; -> 0x1f8
-00ec: af 18 40 b9 ; ldr  w15, [x5, #24] ; tile_w
-00f0: bf 01 0f eb ; cmp  x13, x15
-00f4: 62 07 00 54 ; b.hs y_nx                    ; -> 0x1e0
+00e4: af 18 40 b9 ; x_lp: ldr w15, [x5, #24]
+00e8: bf 01 0f eb ; cmp  x13, x15
+00ec: a2 07 00 54 ; b.hs y_nx                    ; -> 0x1e0
+00f0: bf 05 40 f1 ; cmp  x13, #4096
+00f4: 22 08 00 54 ; b.hs ret_err                 ; -> 0x1f8
 00f8: af 10 40 b9 ; ldr  w15, [x5, #16] ; tile_x
 00fc: ee 01 0d 8b ; add  x14, x15, x13 ; x14 = ox
 0100: 8f 18 80 b9 ; ldrsw x15, [x4, #24] ; m6

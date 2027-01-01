@@ -55,17 +55,17 @@
 00ed: 48 39 f5                     ; cmp rbp, rsi ; <= dst_cap?
 00f0: 0f 87 49 01 00 00            ; ja ret_err                     ; -> 0x23f
 00f6: 31 ed                        ; xor ebp, ebp ; rbp = ty = 0..tile_h-1
-00f8: 48 81 fd 00 10 00 00         ; y_lp: cmp rbp, 4096
-00ff: 0f 83 3a 01 00 00            ; jae ret_err                    ; -> 0x23f
-0105: 41 3b 69 1c                  ; cmp ebp, dword [r9+28]
-0109: 0f 83 1c 01 00 00            ; jae ret_ok                     ; -> 0x22b
+00f8: 41 3b 69 1c                  ; y_lp: cmp ebp, dword [r9+28]
+00fc: 0f 83 29 01 00 00            ; jae ret_ok                     ; -> 0x22b
+0102: 48 81 fd 00 10 00 00         ; cmp rbp, 4096
+0109: 0f 83 30 01 00 00            ; jae ret_err                    ; -> 0x23f
 010f: 45 8b 69 14                  ; mov r13d, dword [r9+20] ; tile_y
 0113: 49 01 ed                     ; add r13, rbp ; r13 = oy
 0116: 31 db                        ; xor ebx, ebx ; rbx = tx = 0..tile_w-1
-0118: 48 81 fb 00 10 00 00         ; x_lp: cmp rbx, 4096
-011f: 0f 83 1a 01 00 00            ; jae ret_err                    ; -> 0x23f
-0125: 41 3b 59 18                  ; cmp ebx, dword [r9+24]
-0129: 0f 83 f4 00 00 00            ; jae y_nx                       ; -> 0x223
+0118: 41 3b 59 18                  ; x_lp: cmp ebx, dword [r9+24]
+011c: 0f 83 01 01 00 00            ; jae y_nx                       ; -> 0x223
+0122: 48 81 fb 00 10 00 00         ; cmp rbx, 4096
+0129: 0f 83 10 01 00 00            ; jae ret_err                    ; -> 0x23f
 012f: 45 8b 71 10                  ; mov r14d, dword [r9+16] ; tile_x
 0133: 49 01 de                     ; add r14, rbx ; r14 = ox
 0136: 49 63 48 18                  ; movsxd rcx, dword [r8+24] ; m6 * ox + m7 * oy + m8 -> rcx = w_den

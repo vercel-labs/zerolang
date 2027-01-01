@@ -66,10 +66,10 @@
 0119: 48 83 ee 04                  ; sub rsi, 4 ; rsi = dst_cap - 4
 011d: 48 83 e9 04                  ; sub rcx, 4 ; rcx = src_len - 4
 0121: 31 ed                        ; xor ebp, ebp ; rbp = ty = 0..tile_h-1
-0123: 48 81 fd 00 08 00 00         ; y_lp: cmp rbp, 2048
-012a: 0f 83 ce 01 00 00            ; jae ret_err                    ; -> 0x2fe
-0130: 41 3b 68 1c                  ; cmp ebp, dword [r8+28] ; ty < tile_h?
-0134: 0f 83 ac 01 00 00            ; jae ret_ok                     ; -> 0x2e6
+0123: 41 3b 68 1c                  ; y_lp: cmp ebp, dword [r8+28]
+0127: 0f 83 b9 01 00 00            ; jae ret_ok                     ; -> 0x2e6
+012d: 48 81 fd 00 08 00 00         ; cmp rbp, 2048
+0134: 0f 83 c4 01 00 00            ; jae ret_err                    ; -> 0x2fe
 013a: 41 8b 40 14                  ; mov eax, dword [r8+20] ; tile_y
 013e: 48 01 e8                     ; add rax, rbp ; oy = tile_y + ty
 0141: 49 89 c6                     ; mov r14, rax ; oy
@@ -85,10 +85,10 @@
 0169: 4c 0f af e0                  ; imul r12, rax ; r12 = row0_byte
 016d: 4c 0f af e8                  ; imul r13, rax ; r13 = row1_byte
 0171: 31 db                        ; xor ebx, ebx ; rbx = tx = 0..tile_w-1
-0173: 48 81 fb 00 08 00 00         ; x_lp: cmp rbx, 2048
-017a: 0f 83 7e 01 00 00            ; jae ret_err                    ; -> 0x2fe
-0180: 41 3b 58 18                  ; cmp ebx, dword [r8+24] ; tx < tile_w?
-0184: 0f 83 54 01 00 00            ; jae y_nx                       ; -> 0x2de
+0173: 41 3b 58 18                  ; x_lp: cmp ebx, dword [r8+24]
+0177: 0f 83 61 01 00 00            ; jae y_nx                       ; -> 0x2de
+017d: 48 81 fb 00 08 00 00         ; cmp rbx, 2048
+0184: 0f 83 74 01 00 00            ; jae ret_err                    ; -> 0x2fe
 018a: 41 8b 40 10                  ; mov eax, dword [r8+16] ; tile_x
 018e: 48 01 d8                     ; add rax, rbx ; ox = tile_x + tx
 0191: 4c 8d 0c 00                  ; lea r9, [rax+rax] ; sx0 = ox * 2

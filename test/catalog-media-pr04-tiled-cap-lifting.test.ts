@@ -174,4 +174,44 @@ describe("Phase 0 PR-04: Tiled & Strided @0.0.1 Cap Lifting (7 bundles x 3 arche
     assert.equal(runMip([4, 4, 16, 16, 1, 0, 2, 2], 64, 64), -1, "tile_x + tile_w > dst_w");
     assert.equal(runMip([4097, 4, 16388, 16388, 0, 0, 1, 1], 65536, 65536), -1, "src_w > 4096");
   });
+
+  it("regression (PR #1917): accepts exact maximum-sized inputs on native/wasm32 and declares written.max === 65536 on resample_polyphase_f32@0.0.1", () => {
+    // 1. Contract return range covers full lifted out_len cap (65536) on both native arches
+    const resampManifest = JSON.parse(
+      readFileSync(join(ROOT, "catalog/audio/resample_polyphase_f32@0.0.1/manifest.json"), "utf8"),
+    ) as { arches: Record<string, { contract: { abi: { returns: Array<{ name: string; max: number }> } } }> };
+    for (const arch of ["x86_64", "arm64"] as const) {
+      const ret = resampManifest.arches[arch]?.contract.abi.returns.find((r) => r.name === "written");
+      assert.equal(ret?.max, 65536, `audio/resample_polyphase_f32@0.0.1/${arch} written.max must be 65536`);
+    }
+
+    // 2. Exact maximum n = 65536 on blur_box_1d_u8@0.0.1/wasm32
+    const blur = loadWasm256("catalog/img/blur_box_1d_u8@0.0.1", "blur_box_1d_u8");
+    blur.mem.fill(0x5a, 131072, 131072 + 65536);
+    blur.dv.setUint32(4096 + 0, 65536, true);
+    blur.dv.setInt32(4096 + 4, 1, true);
+    blur.dv.setInt32(4096 + 8, 21845, true);
+    blur.dv.setUint32(4096 + 12, 1, true);
+    blur.dv.setUint32(4096 + 16, 1, true);
+    assert.equal(blur.call([262144, 65536, 131072, 65536, 4096]), 65536);
+    assert.equal(blur.mem[262144 + 65535], 0x5a);
+
+    // 3. Exact maximum tile_w = 2048 on mipmap_box2x_rgba8@0.0.1/wasm32 (src_w=4096, src_h=2)
+    const mip = loadWasm256("catalog/tex/mipmap_box2x_rgba8@0.0.1", "mipmap_box2x_rgba8");
+    mip.mem.fill(0x40, 131072, 131072 + 4096 * 4 * 2);
+    const mcfg = [4096, 2, 4096 * 4, 2048 * 4, 0, 0, 2048, 1];
+    for (let i = 0; i < 8; i++) mip.dv.setUint32(4096 + i * 4, mcfg[i]!, true);
+    assert.equal(mip.call([262144, 2048 * 4, 131072, 4096 * 4 * 2, 4096]), 2048 * 4);
+    assert.equal(mip.mem[262144 + 2047 * 4], 0x40);
+
+    // 4. Exact maximum tile_w = 4096 on perspective_warp_u8@0.0.1/wasm32 (src_w=4096, src_h=1)
+    const warp = loadWasm256("catalog/video/perspective_warp_u8@0.0.1", "perspective_warp_u8");
+    warp.mem.fill(0x7c, 131072, 131072 + 4096);
+    const mat = [65536, 0, 0, 0, 65536, 0, 0, 0, 65536];
+    for (let i = 0; i < 9; i++) warp.dv.setInt32(4096 + i * 4, mat[i]!, true);
+    const wcfg = [4096, 1, 4096, 4096, 0, 0, 4096, 1];
+    for (let i = 0; i < 8; i++) warp.dv.setUint32(4160 + i * 4, wcfg[i]!, true);
+    assert.equal(warp.call([262144, 4096, 131072, 4096, 4096, 4160]), 4096);
+    assert.equal(warp.mem[262144 + 4095], 0x7c);
+  });
 });

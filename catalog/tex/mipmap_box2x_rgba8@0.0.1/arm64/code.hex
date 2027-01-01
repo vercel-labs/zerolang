@@ -59,11 +59,11 @@
 00e8: 25 10 00 d1 ; sub  x5, x1, #4 ; x5 = dst_cap - 4
 00ec: 66 10 00 d1 ; sub  x6, x3, #4 ; x6 = src_len - 4
 00f0: 07 00 80 d2 ; movz x7, #0 ; x7 = ty = 0..tile_h-1
-00f4: ff 00 20 f1 ; y_lp: cmp x7, #2048 ; monotone x7 < 2048
-00f8: 82 0c 00 54 ; b.hs ret_err                 ; -> 0x288
-00fc: 90 1c 40 b9 ; ldr  w16, [x4, #28] ; tile_h
-0100: ff 00 10 eb ; cmp  x7, x16
-0104: 82 0b 00 54 ; b.hs ret_ok                  ; -> 0x274
+00f4: 90 1c 40 b9 ; y_lp: ldr w16, [x4, #28]
+00f8: ff 00 10 eb ; cmp  x7, x16
+00fc: c2 0b 00 54 ; b.hs ret_ok                  ; -> 0x274
+0100: ff 00 20 f1 ; cmp  x7, #2048
+0104: 22 0c 00 54 ; b.hs ret_err                 ; -> 0x288
 0108: 90 14 40 b9 ; ldr  w16, [x4, #20] ; tile_y
 010c: 10 02 07 8b ; add  x16, x16, x7 ; oy = tile_y + ty
 0110: 91 0c 40 b9 ; ldr  w17, [x4, #12] ; dst_stride
@@ -78,11 +78,11 @@
 0134: 29 7d 10 9b ; mul  x9, x9, x16 ; x9 = row0_byte
 0138: 4a 7d 10 9b ; mul  x10, x10, x16 ; x10 = row1_byte
 013c: 08 00 80 d2 ; movz x8, #0 ; x8 = tx = 0..tile_w-1
-0140: 1f 01 20 f1 ; x_lp: cmp x8, #2048 ; monotone x8 < 2048
-0144: 22 0a 00 54 ; b.hs ret_err                 ; -> 0x288
-0148: 90 18 40 b9 ; ldr  w16, [x4, #24] ; tile_w
-014c: 1f 01 10 eb ; cmp  x8, x16
-0150: e2 08 00 54 ; b.hs y_nx                    ; -> 0x26c
+0140: 90 18 40 b9 ; x_lp: ldr w16, [x4, #24]
+0144: 1f 01 10 eb ; cmp  x8, x16
+0148: 22 09 00 54 ; b.hs y_nx                    ; -> 0x26c
+014c: 1f 01 20 f1 ; cmp  x8, #2048
+0150: c2 09 00 54 ; b.hs ret_err                 ; -> 0x288
 0154: 90 10 40 b9 ; ldr  w16, [x4, #16] ; tile_x
 0158: 10 02 08 8b ; add  x16, x16, x8 ; ox = tile_x + tx
 015c: 0c fa 7f d3 ; lsl  x12, x16, #1 ; sx0 = ox * 2
