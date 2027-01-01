@@ -12,8 +12,15 @@ const CLI = join(ROOT, "src", "cli.ts");
 const ZERO_BIN = process.env.ZERO_BIN;
 const Z3_AVAILABLE = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
+interface WasmMemoryLike {
+  readonly buffer: ArrayBuffer;
+}
 interface WasmInstanceLike {
   readonly exports: Record<string, unknown>;
+}
+interface WasmApi {
+  readonly Module: new (bytes: Uint8Array) => unknown;
+  readonly Instance: new (mod: unknown) => WasmInstanceLike;
 }
 
 const ROUTINES = ["bpe_pretok_next", "bpe_merge_step"] as const;
@@ -638,8 +645,8 @@ function instantiateWasm(routine: (typeof ROUTINES)[number]): WasmInstanceLike {
   const hex = readFileSync(join(ROOT, "catalog", "llm", `${routine}@0.0.0`, "wasm32", "code.hex"), "utf8");
   const parsed = parseHexInput(hex);
   assert.equal(parsed.ok, true, `failed to parse wasm32 hex for ${routine}`);
-  const mod = new WebAssembly.Module(new Uint8Array(parsed.bytes));
-  return new WebAssembly.Instance(mod) as unknown as WasmInstanceLike;
+  const wasm = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly;
+  return new wasm.Instance(new wasm.Module(new Uint8Array(parsed.bytes)));
 }
 
 describe("catalog/llm BPE tokenizer (bpe_pretok_next + bpe_merge_step)", () => {
@@ -673,8 +680,8 @@ describe("catalog/llm BPE tokenizer (bpe_pretok_next + bpe_merge_step)", () => {
     const mrgInst = instantiateWasm("bpe_merge_step");
     const preFn = preInst.exports.bpe_pretok_next as (buf: number, len: number) => number;
     const mrgFn = mrgInst.exports.bpe_merge_step as (toks: number, nToks: number, merges: number, nMerges: number) => number;
-    const preMem = new Uint8Array((preInst.exports.memory as WebAssembly.Memory).buffer);
-    const mrgU32 = new Uint32Array((mrgInst.exports.memory as WebAssembly.Memory).buffer);
+    const preMem = new Uint8Array((preInst.exports.memory as WasmMemoryLike).buffer);
+    const mrgU32 = new Uint32Array((mrgInst.exports.memory as WasmMemoryLike).buffer);
 
     const mergeWordOff = 4096; // byte offset 16384
     for (let r = 0; r < HF_MERGES.length; r++) {
