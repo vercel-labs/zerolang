@@ -332,10 +332,13 @@
       "files": {
         "intent.md": "sha256:62778a9c267ad0337217c98a1b4ca3ad2166e089ebb135fdae1a4e8a549a9947",
         "wasm32/code.hex": "sha256:8b19c26ff5428599a572844363902530e0e6528859eb9920abadb439852b33d3",
+        "wasm32/proof.json": "sha256:8ceb2c7608318f65dd2a6b0dc9e3a752568a31f40e446c98521a1282ff094b5b",
+        "wasm32/spec.json": "sha256:0c863c22d037901e996774bb677e94d4ad6082e34b9dc2911bf31baa1aec3be0",
         "wasm32/tests/public.json": "sha256:75a0d908d173a428b5c1c5130ebf12d720d8c51913f879d97c9163a783c5641e"
       },
-      "bundle_digest": "sha256:d60aa35d256a85492e57f6c41cf97c6d8c719c20114a5be7d73d03d7c7e86bad",
-      "tests_digest": "sha256:93305f44b456b57efbe8dd7c88e812c53b5beeaf5756fb1f0958e2f46037556f"
+      "bundle_digest": "sha256:f23d83e22276f624909fb0ea480255889aafd1339ee541019675d2aed5356e8a",
+      "tests_digest": "sha256:93305f44b456b57efbe8dd7c88e812c53b5beeaf5756fb1f0958e2f46037556f",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out/buf): next_off in {-1, 0..len}, OOB/empty -> -1 + mem_unchanged_all, exact Temporal Delimiter OBU parse witness ([0x12, 0x00] -> type=2, has_size=1, payload_off=2, payload_sz=0, next_off=2), and termination of LEB128 and sequence-header bitfield loops; multi-byte LEB128 and sequence-header frame dimensions are additionally verified by the concrete test suite."
     }
   }
 }

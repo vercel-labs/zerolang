@@ -329,10 +329,13 @@
       "files": {
         "intent.md": "sha256:6154e5314f35912d39574a65adb441e06489e37b395cc961a9ec652099b1f217",
         "wasm32/code.hex": "sha256:543137b06b5fd15efd9c9bce8121f152b08c56c68b595dff2e4fd7358d70d4da",
+        "wasm32/proof.json": "sha256:65025b37fa296c6ebabf14ba55bf8ed0bce1e46ffae5e18c5d8721e47fc48cc6",
+        "wasm32/spec.json": "sha256:60e06e69afdccf3e6baeaa79eb541e63a54b3a59da04f42048cd8036ac9e250f",
         "wasm32/tests/public.json": "sha256:66f9a9fd36fe29ea277362766509ae88de010c1fda4c306315acee7fabdd6951"
       },
-      "bundle_digest": "sha256:c1c41920ef4902f329873d2e998ce534d4cf0e7423121c6074f2c3b3763d1b0a",
-      "tests_digest": "sha256:4ae6dcee7d49f1068a29a2249546fc76f07475c8160f62afc7a29c1e676c40f2"
+      "bundle_digest": "sha256:5aec9a271af4956f54211991dd97dd3fa64ec10e9250f59fa1ff90e6184c751c",
+      "tests_digest": "sha256:4ae6dcee7d49f1068a29a2249546fc76f07475c8160f62afc7a29c1e676c40f2",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out/src/params): written in {-1, 64}, OOB -> -1 + mem_unchanged_all, exact zero-strength bypass witness (dir=0, pri_str=sec_str=0, damp=3, src[26]=0x55 -> out[0]=0x55, written=64), and termination of nested r/c/t CDEF loops; directional primary/secondary CDEF taps are additionally verified by the concrete test suite."
     }
   }
 }

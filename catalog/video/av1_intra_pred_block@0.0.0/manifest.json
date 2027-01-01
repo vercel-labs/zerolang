@@ -332,10 +332,13 @@
       "files": {
         "intent.md": "sha256:f4e0f3171030c2715c75d222438c2984c532a5ed45ffacd189ea0e06c021fae0",
         "wasm32/code.hex": "sha256:ca673b01cae159c807ffdb47ed978190ae8feb80650e8f13d55e2a6ddc2ff7a3",
+        "wasm32/proof.json": "sha256:b18f6456bd5a0e0f3309912aff4ff06de4c0e4320f393f97190e0654c3612a98",
+        "wasm32/spec.json": "sha256:ccf2f5ec1a25884b8624363d1173924beb15eeb6f2eb7f5ac9ab40ea9a1f8962",
         "wasm32/tests/public.json": "sha256:c7144d4c037627a48febd3814f92777621096017c9fe01b7c15a61acedadfaa5"
       },
-      "bundle_digest": "sha256:a17a6ab5a386831a47ed8977974ad00dc53f7ab7eeaca23dc81e0d0b38c47f3b",
-      "tests_digest": "sha256:4845073d6aa9e8c954f734c1e1e35eaec66466215f9851359572a55952c9bfb3"
+      "bundle_digest": "sha256:f94dbd4a6ddbf3626cde0ff3868eec5e692c9ea3bf49ccb15e73cae6b4bca64a",
+      "tests_digest": "sha256:4845073d6aa9e8c954f734c1e1e35eaec66466215f9851359572a55952c9bfb3",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out/refs): invalid log2_bs/mode or OOB -> -1 + mem_unchanged_all, valid return in {16, 64, 256}, exact 4x4 V_PRED witness (refs[1]=0x5a -> out[0]=0x5a, written=16), and termination of DC/row/col prediction loops; all 8 AV1 intra modes across 4x4/8x8/16x16 are additionally verified by the concrete test suite."
     }
   }
 }
