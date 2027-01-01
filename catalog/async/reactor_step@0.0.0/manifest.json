@@ -1,0 +1,449 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "async",
+  "name": "reactor_step",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "async/reactor_step",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "async/reactor_step",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:c0eb9aa7247847a2144d54542a2879cc5fdb9ae9471dfb4c179ab3eec058abd6",
+        "code_bytes": 57,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "fd_events",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rcx"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "fd_tasks",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rcx"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "states",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 256
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "n_ev",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            },
+            {
+              "reg": "r8",
+              "name": "n_tasks",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "woken",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_u64"
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rdx"
+            ],
+            [
+              "rsi",
+              "rdx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "rcx"
+          }
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, stack_bytes=0): memory-coupled functional postconditions matching x86_64/spec.json across all contract inputs.",
+      "files": {
+        "intent.md": "sha256:adfbc593c74cad147e370e509cdb8eeadbbd90914ab99896ed86ff3c1841ace5",
+        "tests/public.json": "sha256:1d6d5010ff7d59b3c8986d78309ab5b0577941edddbf73e5a5373f0f9cee1e8e",
+        "x86_64/code.hex": "sha256:088599a701b3f76e43f14304d43c7bb13e79b3d7fec17225fe63b56670a82e25",
+        "x86_64/proof.json": "sha256:4b67071d9f571e96372ae5b6a5c92b7b1f133070233a0d3a3cc513d786dea901",
+        "x86_64/spec.json": "sha256:3842c7f5c4be84c19f587ca66b6a0dd1d64d37084ec271905373d49754eb8ad7"
+      },
+      "bundle_digest": "sha256:222b57ac828b3ea4c4c81fcaa406cc2061c18ca6fa06cd27e7026a001c5f17e4",
+      "tests_digest": "sha256:2cd3565725d7fffd5fbdaa3f2e7d92a2243ed2c067405eab966a1796ad3d8a19"
+    },
+    "arm64": {
+      "id": "async-arm64/reactor_step",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "async-arm64/reactor_step",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:27b0a261d7b79415c5ebc4fb774815bfb2ab72aed25352d4fd2c926e7c04cc4c",
+        "code_bytes": 92,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "fd_events",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x3"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "fd_tasks",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x3"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "states",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 256
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "n_ev",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            },
+            {
+              "reg": "x4",
+              "name": "n_tasks",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "woken",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_u64"
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x2"
+            ],
+            [
+              "x1",
+              "x2"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "x3"
+          }
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, stack_bytes=0): memory-coupled functional postconditions matching arm64/spec.json across all contract inputs.",
+      "files": {
+        "arm64/code.hex": "sha256:5f9f34929137d7c99922eaccc147173da4fa9dfffe44e0d74cd0bb2229c56e49",
+        "arm64/proof.json": "sha256:a18d143d423d61d6e0b08c78339444658acca04bfd481820415b7ffca6e52abf",
+        "arm64/spec.json": "sha256:a4fc8ebe53e635fad1acef27bdd26ca5e1f18bf9495dceea25e6884c02cc562f",
+        "intent.md": "sha256:adfbc593c74cad147e370e509cdb8eeadbbd90914ab99896ed86ff3c1841ace5",
+        "tests/public.json": "sha256:1d6d5010ff7d59b3c8986d78309ab5b0577941edddbf73e5a5373f0f9cee1e8e"
+      },
+      "bundle_digest": "sha256:3c6dcb055a402f809903f575e455a4c2cce7c81a660910299b5bdd32579d9da6",
+      "tests_digest": "sha256:2cd3565725d7fffd5fbdaa3f2e7d92a2243ed2c067405eab966a1796ad3d8a19"
+    },
+    "wasm32": {
+      "id": "async-wasm/reactor_step",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "async-wasm/reactor_step",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:b56a488b6ea0706584d6d92fa5b77b8e4523c179c0e0357e759d472e03ba6fef",
+        "code_bytes": 224,
+        "export": "reactor_step",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "fd_events",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "fd_tasks",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "states",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "n_ev",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "n_tasks",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "woken",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 256
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32 linear memory): memory-coupled functional postconditions and bounds guard matching wasm32/spec.json across all contract inputs.",
+      "files": {
+        "intent.md": "sha256:adfbc593c74cad147e370e509cdb8eeadbbd90914ab99896ed86ff3c1841ace5",
+        "wasm32/code.hex": "sha256:ae0eadb0e80a237afa7486226a070c1db5127f4536e0c65a23594e73e8c12eeb",
+        "wasm32/proof.json": "sha256:749391a527402e80d4d1a3062a50b1690523a27add1621b0fb36157bff8e392d",
+        "wasm32/spec.json": "sha256:f000975ea8f16b103a7e611bc1ef6913bb98d3ac3dafc960e277fe718294fb9d",
+        "wasm32/tests/public.json": "sha256:a81a634772046d15f399aaa3434b73812cafe65c5e4c351e5e7e2d1ee29a0df3"
+      },
+      "bundle_digest": "sha256:447a90143631a585c727780481deefb859909f645270cf21ef1a9daecb163582",
+      "tests_digest": "sha256:a3d66192c5e5c02d7b7ad8f4b70bf49b43eaa74722c75a40888b46926b6a6675"
+    }
+  }
+}

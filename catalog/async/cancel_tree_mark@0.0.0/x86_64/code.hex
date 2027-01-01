@@ -1,0 +1,26 @@
+0000: 31 c0                      ; xor eax, eax          ; marked = 0
+0002: 48 39 d1                   ; cmp rcx, rdx          ; root < n?
+0005: 73 4c                      ; jae done
+0007: 44 0f b6 04 0e             ; movzx r8d, byte ptr [rsi + rcx]
+000c: 41 f6 c0 01                ; test r8b, 1
+0010: 75 0c                      ; jnz after_root
+0012: 41 83 c8 01                ; or r8d, 1
+0016: 44 88 04 0e                ; mov byte ptr [rsi + rcx], r8b
+001a: 48 83 c0 01                ; add rax, 1
+001e: 45 31 c9                   ; after_root: xor r9d, r9d ; i = 0
+0021: 49 39 d1                   ; loop: cmp r9, rdx     ; i < n?
+0024: 73 2d                      ; jae done
+0026: 46 8b 14 8f                ; mov r10d, dword ptr [rdi + r9*4] ; p = parent[i]
+002a: 49 39 d2                   ; cmp r10, rdx          ; p < n?
+002d: 73 1e                      ; jae next
+002f: 42 f6 04 16 01             ; test byte ptr [rsi + r10], 1 ; parent cancelled?
+0034: 74 17                      ; jz next
+0036: 46 0f b6 04 0e             ; movzx r8d, byte ptr [rsi + r9]
+003b: 41 f6 c0 01                ; test r8b, 1           ; already cancelled?
+003f: 75 0c                      ; jnz next
+0041: 41 83 c8 01                ; or r8d, 1
+0045: 46 88 04 0e                ; mov byte ptr [rsi + r9], r8b
+0049: 48 83 c0 01                ; add rax, 1
+004d: 49 83 c1 01                ; next: add r9, 1
+0051: eb ce                      ; jmp loop
+0053: c3                         ; done: ret
