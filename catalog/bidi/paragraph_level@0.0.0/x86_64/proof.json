@@ -1,0 +1,36 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x17",
+      "ranking": {
+        "op": "sub",
+        "a": { "op": "param", "name": "len" },
+        "b": { "op": "reg", "name": "rcx", "sort": "u64" }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          { "op": "mem_unchanged_all" },
+          { "op": "eq", "a": { "op": "reg", "name": "rdi", "sort": "u64" }, "b": { "op": "param", "name": "classes" } },
+          { "op": "eq", "a": { "op": "reg", "name": "rsi", "sort": "u64" }, "b": { "op": "param", "name": "len" } },
+          { "op": "eq", "a": { "op": "reg", "name": "rdx", "sort": "u64" }, "b": { "op": "param", "name": "mode" } },
+          { "op": "uge", "a": { "op": "param", "name": "mode" }, "b": { "op": "lit", "sort": "u64", "v": 2 } },
+          { "op": "ult", "a": { "op": "reg", "name": "rcx", "sort": "u64" }, "b": { "op": "param", "name": "len" } },
+          {
+            "op": "ite",
+            "cond": { "op": "eq", "a": { "op": "reg", "name": "rcx", "sort": "u64" }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+            "then": { "op": "eq", "a": { "op": "reg", "name": "r8", "sort": "u64" }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+            "else": {
+              "op": "ugt",
+              "a": { "op": "load_u8", "mem": "pre", "ptr": "classes", "off": { "op": "lit", "sort": "u64", "v": 0 } },
+              "b": { "op": "lit", "sort": "u8", "v": 2 }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

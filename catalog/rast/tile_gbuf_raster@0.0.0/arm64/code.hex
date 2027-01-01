@@ -90,12 +90,12 @@
 0164: c6 38 3b 1e                      ; fsub s6, s6, s27
 0168: e7 38 3b 1e                      ; fsub s7, s7, s27
 016c: 70 08 40 b9                      ; ldr w16, [x3, #8]
-0170: 0e 06 00 51                      ; sub w14, w16, #1
-0174: dc 01 23 1e                      ; ucvtf s28, w14
-0178: e0 20 30 1e                      ; fcmp s7, s16
-017c: 4b 1a 00 54                      ; b.lt 0x4c4
-0180: 80 23 26 1e                      ; fcmp s28, s6
-0184: 0b 1a 00 54                      ; b.lt 0x4c4
+0170: 1c 02 23 1e                      ; ucvtf s28, w16
+0174: e0 20 30 1e                      ; fcmp s7, s16
+0178: 6b 1a 00 54                      ; b.lt 0x4c4
+017c: c0 20 3c 1e                      ; fcmp s6, s28
+0180: 22 1a 00 54                      ; b.hs 0x4c4
+0184: 9c 3b 32 1e                      ; fsub s28, s28, s18
 0188: c6 48 30 1e                      ; fmax s6, s6, s16
 018c: e7 58 3c 1e                      ; fmin s7, s7, s28
 0190: ca 00 38 1e                      ; fcvtzs w10, s6
@@ -113,12 +113,12 @@
 01c0: c6 38 3b 1e                      ; fsub s6, s6, s27
 01c4: e7 38 3b 1e                      ; fsub s7, s7, s27
 01c8: 70 0c 40 b9                      ; ldr w16, [x3, #12]
-01cc: 0e 06 00 51                      ; sub w14, w16, #1
-01d0: dc 01 23 1e                      ; ucvtf s28, w14
-01d4: e0 20 30 1e                      ; fcmp s7, s16
-01d8: 6b 17 00 54                      ; b.lt 0x4c4
-01dc: 80 23 26 1e                      ; fcmp s28, s6
-01e0: 2b 17 00 54                      ; b.lt 0x4c4
+01cc: 1c 02 23 1e                      ; ucvtf s28, w16
+01d0: e0 20 30 1e                      ; fcmp s7, s16
+01d4: 8b 17 00 54                      ; b.lt 0x4c4
+01d8: c0 20 3c 1e                      ; fcmp s6, s28
+01dc: 42 17 00 54                      ; b.hs 0x4c4
+01e0: 9c 3b 32 1e                      ; fsub s28, s28, s18
 01e4: c6 48 30 1e                      ; fmax s6, s6, s16
 01e8: e7 58 3c 1e                      ; fmin s7, s7, s28
 01ec: cc 00 38 1e                      ; fcvtzs w12, s6

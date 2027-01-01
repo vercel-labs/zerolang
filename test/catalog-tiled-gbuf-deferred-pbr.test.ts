@@ -19,7 +19,7 @@ interface RoutineExpectation {
 const PIPELINE_BUNDLES: readonly RoutineExpectation[] = [
   { rel: "catalog/rast/gbuf_clear@0.0.0", nativeCases: 3, wasmCases: 3 },
   { rel: "catalog/rast/tri_tile_bin@0.0.0", nativeCases: 3, wasmCases: 3 },
-  { rel: "catalog/rast/tile_gbuf_raster@0.0.0", nativeCases: 2, wasmCases: 3 },
+  { rel: "catalog/rast/tile_gbuf_raster@0.0.0", nativeCases: 3, wasmCases: 4 },
   { rel: "catalog/shade/deferred_pbr_tile@0.0.0", nativeCases: 2, wasmCases: 3 },
 ];
 
@@ -480,6 +480,20 @@ describe("Tiled G-buffer rasterizer and deferred PBR lighting pipeline (4 routin
         ao: 255,
         clearcoat: 0,
       },
+      // 4: tile-boundary regression triangle with min_x=15.2, min_y=15.2 covering last pixel (15,15) of tile (0,0)
+      {
+        v0: [15.2, 15.2, 0.20],
+        v1: [18.0, 15.2, 0.20],
+        v2: [15.2, 18.0, 0.20],
+        n0: { x: 0, y: 0, z: 1 },
+        n1: { x: 0, y: 0, z: 1 },
+        n2: { x: 0, y: 0, z: 1 },
+        albedo: [0.20, 0.85, 0.35],
+        metallic: 0,
+        roughness: 100,
+        ao: 255,
+        clearcoat: 0,
+      },
     ];
 
     const lights: readonly SceneLight[] = [
@@ -584,9 +598,9 @@ describe("Tiled G-buffer rasterizer and deferred PBR lighting pipeline (4 routin
     assert.ok(totalRefs >= 5, `expected triangles binned across multiple tiles, got ${String(totalRefs)}`);
     const binsSnapshot = new Uint8Array(TILES_X * TILES_Y * 128);
     binsSnapshot.set(new Uint8Array(tileBin.memory.buffer, binsOff, binsSnapshot.length));
-    // Verify tile (0,0) does not contain culled tri 3 or bottom-right-only tri 2
+    // Verify tile (0,0) contains tris 0, 1, and boundary tri 4 (not culled tri 3 or bottom-right-only tri 2)
     const tile00Count = new DataView(binsSnapshot.buffer).getUint32(0, true);
-    assert.equal(tile00Count, 2, "tile (0,0) should contain tris 0 and 1 only");
+    assert.equal(tile00Count, 3, "tile (0,0) should contain tris 0, 1, and boundary tri 4");
 
     // 3. Per-tile G-buffer clear -> raster -> deferred PBR shade, stitch into 32×32 image
     const stitched = new Float32Array(W * H * 4);

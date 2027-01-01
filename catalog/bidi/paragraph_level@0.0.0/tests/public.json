@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "auto_ltr_first_strong_L",
+      "buffers": { "c": "0b0c0001" },
+      "params": { "classes": { "buffer": "c", "offset": 0, "len": 4 }, "len": 4, "mode": 2 },
+      "returns": { "para_level": 0 }
+    },
+    {
+      "name": "auto_ltr_first_strong_R",
+      "buffers": { "c": "0b030100" },
+      "params": { "classes": { "buffer": "c", "offset": 0, "len": 4 }, "len": 4, "mode": 2 },
+      "returns": { "para_level": 1 }
+    },
+    {
+      "name": "auto_ltr_first_strong_AL",
+      "buffers": { "c": "0c0200" },
+      "params": { "classes": { "buffer": "c", "offset": 0, "len": 3 }, "len": 3, "mode": 2 },
+      "returns": { "para_level": 1 }
+    },
+    {
+      "name": "auto_skips_isolate_sequence",
+      "buffers": { "c": "0e011000" },
+      "params": { "classes": { "buffer": "c", "offset": 0, "len": 4 }, "len": 4, "mode": 2 },
+      "returns": { "para_level": 0 }
+    },
+    {
+      "name": "auto_skips_nested_isolates",
+      "buffers": { "c": "0d000f0010001001" },
+      "params": { "classes": { "buffer": "c", "offset": 0, "len": 8 }, "len": 8, "mode": 2 },
+      "returns": { "para_level": 1 }
+    },
+    {
+      "name": "auto_ignores_unmatched_pdi",
+      "buffers": { "c": "1001" },
+      "params": { "classes": { "buffer": "c", "offset": 0, "len": 2 }, "len": 2, "mode": 2 },
+      "returns": { "para_level": 1 }
+    },
+    {
+      "name": "auto_no_strong_defaults_ltr",
+      "buffers": { "c": "0b0c03" },
+      "params": { "classes": { "buffer": "c", "offset": 0, "len": 3 }, "len": 3, "mode": 2 },
+      "returns": { "para_level": 0 }
+    },
+    {
+      "name": "auto_no_strong_defaults_rtl",
+      "buffers": { "c": "0b0c03" },
+      "params": { "classes": { "buffer": "c", "offset": 0, "len": 3 }, "len": 3, "mode": 3 },
+      "returns": { "para_level": 1 }
+    },
+    {
+      "name": "force_ltr_overrides_R",
+      "buffers": { "c": "0102" },
+      "params": { "classes": { "buffer": "c", "offset": 0, "len": 2 }, "len": 2, "mode": 0 },
+      "returns": { "para_level": 0 }
+    },
+    {
+      "name": "force_rtl_overrides_L",
+      "buffers": { "c": "0000" },
+      "params": { "classes": { "buffer": "c", "offset": 0, "len": 2 }, "len": 2, "mode": 1 },
+      "returns": { "para_level": 1 }
+    },
+    {
+      "name": "empty_auto_ltr",
+      "buffers": { "c": "" },
+      "params": { "classes": { "buffer": "c", "offset": 0, "len": 0 }, "len": 0, "mode": 2 },
+      "returns": { "para_level": 0 }
+    }
+  ]
+}

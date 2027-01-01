@@ -315,11 +315,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:85ebf9484e3224be96ebd9e889bf21b40d532d15990b881960589b805bce9f75",
+        "arm64/proof.json": "sha256:2968d2d1bfec1fa631d7a55062657fa81aae1bb0be7b9652dc2c1b47d973ffe5",
+        "arm64/spec.json": "sha256:92a8c55d64d453d452f01db7de320dae9c1a9b238f0906101ca426002f1a4fb9",
         "intent.md": "sha256:ba1960eecc8e058847a61b8ace8ae6e320dd61fe4a786cc6542416e2589009b3",
         "tests/public.json": "sha256:7f9d8dd130c1b009efc73aa0832422a3e256e4d57128ebbba6b94567635878f5"
       },
-      "bundle_digest": "sha256:7727e150ff0df984bda0f9a950f25de9795f964734c00df6f1362ab4aabc6b3e",
-      "tests_digest": "sha256:d8271d674d42894e63756f2d3472eb3f142d95f5df37e60a87adc36860245663"
+      "bundle_digest": "sha256:96abf71dcc7c40bfdd1a8ffd16bd3f78c4143655b713c0b7b6e235d7a8b619c1",
+      "tests_digest": "sha256:d8271d674d42894e63756f2d3472eb3f142d95f5df37e60a87adc36860245663",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): frame_outside(out, 0, status==0 ? 8 : 0), status in {0, -1}, invalid count/ppqn/entries[0] rejection, single-entry acceptance + exact witnesses (target=0 -> 0; 120 BPM ppqn=480/uspq=500000: 480 -> 500000, 960 -> 1000000), and validation/sum loop termination; multi-segment tempo maps are additionally verified by the concrete test suite."
     },
     "wasm32": {
       "id": "music-wasm/tempo_tick_to_us",
@@ -383,10 +386,13 @@
       "files": {
         "intent.md": "sha256:ba1960eecc8e058847a61b8ace8ae6e320dd61fe4a786cc6542416e2589009b3",
         "wasm32/code.hex": "sha256:e6c009526b1fd56124fd419e9c4dce8a3def0124b9dc2975706a182c368beeb3",
+        "wasm32/proof.json": "sha256:fe968fac81fbc6fb1c4dda9e0c1946ba404001344143908f291484ba5cd5978c",
+        "wasm32/spec.json": "sha256:aa6a2778b48242b656486aa170e0b2b141ea08a2f7bd594917d87ac0d3be6702",
         "wasm32/tests/public.json": "sha256:4da4171c80ee92d67de9630578665acfa13e064eb6a35faef58b530a8af7a544"
       },
-      "bundle_digest": "sha256:13fb31e88e6fd52c4ca15a5f31933f97727a7d2236e695668e89263ba1c3aebb",
-      "tests_digest": "sha256:219aad41894ea58bc1c0023345dc9c0ebdcbf13d91f1da3f50d87a7c2acb645b"
+      "bundle_digest": "sha256:87260d5e00d655234df23faa4f1d755d7deba04a44876966fd4557749bca0736",
+      "tests_digest": "sha256:219aad41894ea58bc1c0023345dc9c0ebdcbf13d91f1da3f50d87a7c2acb645b",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires entries <= 65528 && out <= 65536): frame_outside(out, 0, status==0 ? 8 : 0), status in {0, -1}, invalid count/ppqn/OOB/entries[0] rejection, single-entry acceptance + exact witnesses (target=0 -> 0; 120 BPM ppqn=480/uspq=500000: 480 -> 500000, 960 -> 1000000), and validation/sum loop termination; multi-segment tempo maps are additionally verified by the concrete test suite."
     }
   }
 }

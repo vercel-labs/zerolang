@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "marhaba_D_R_D_D_R",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000000000" },
+        { "offset": 64, "hex": "0201020201" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:5"], "expected": "i32:5" }],
+      "mem_checks": [{ "offset": 16, "hex": "0204020304" }]
+    },
+    {
+      "name": "salam_with_harakat_transparent",
+      "mem_writes": [
+        { "offset": 16, "hex": "000000000000" },
+        { "offset": 64, "hex": "020402040102" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:6"], "expected": "i32:6" }],
+      "mem_checks": [{ "offset": 16, "hex": "020003000401" }]
+    },
+    {
+      "name": "zwj_zwnj_tatweel",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000000000000000" },
+        { "offset": 64, "hex": "0203000200020301" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:8"], "expected": "i32:8" }],
+      "mem_checks": [{ "offset": 16, "hex": "0200000100020004" }]
+    },
+    {
+      "name": "zwj_forces_medial",
+      "mem_writes": [
+        { "offset": 16, "hex": "000000" },
+        { "offset": 64, "hex": "030203" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:3"], "expected": "i32:3" }],
+      "mem_checks": [{ "offset": 16, "hex": "000300" }]
+    },
+    {
+      "name": "left_joining_and_right_joining",
+      "mem_writes": [
+        { "offset": 16, "hex": "000000000000" },
+        { "offset": 64, "hex": "050101050200" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:6"], "expected": "i32:6" }],
+      "mem_checks": [{ "offset": 16, "hex": "020401020400" }]
+    },
+    {
+      "name": "empty_run",
+      "mem_writes": [{ "offset": 16, "hex": "00" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:0"], "expected": "i32:0" }]
+    },
+    {
+      "name": "over_cap_fail",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:257"], "expected": "i32:-1" }]
+    }
+  ]
+}

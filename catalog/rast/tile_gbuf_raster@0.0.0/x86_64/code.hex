@@ -127,18 +127,18 @@
 0208: 0f 28 f8                         ; movaps xmm7, xmm0
 020b: f3 0f 5f fa                      ; maxss xmm7, xmm2
 020f: f3 0f 5f fc                      ; maxss xmm7, xmm4
-0213: 8b 04 24                         ; mov eax, dword ptr [rsp]
-0216: f3 44 0f 2a c0                   ; cvtsi2ss xmm8, eax
-021b: f3 41 0f 5c f0                   ; subss xmm6, xmm8
-0220: f3 41 0f 5c f8                   ; subss xmm7, xmm8
-0225: 41 8d 45 ff                      ; lea eax, [r13-1]
-0229: f3 44 0f 2a e8                   ; cvtsi2ss xmm13, eax
-022e: 41 0f 2e f9                      ; ucomiss xmm7, xmm9
-0232: 0f 82 f5 03 00 00                ; jb 0x62d
-0238: 44 0f 2e ee                      ; ucomiss xmm13, xmm6
-023c: 0f 82 eb 03 00 00                ; jb 0x62d
-0242: f3 41 0f 5f f1                   ; maxss xmm6, xmm9
-0247: f3 41 0f 5d fd                   ; minss xmm7, xmm13
+0213: f3 44 0f 2a 04 24                ; cvtsi2ss xmm8, dword ptr [rsp]
+0219: f3 41 0f 5c f0                   ; subss xmm6, xmm8
+021e: f3 41 0f 5c f8                   ; subss xmm7, xmm8
+0223: f3 45 0f 2a ed                   ; cvtsi2ss xmm13, r13d
+0228: 41 0f 2e f9                      ; ucomiss xmm7, xmm9
+022c: 0f 82 fb 03 00 00                ; jb 0x62d
+0232: 44 0f 2e ee                      ; ucomiss xmm13, xmm6
+0236: 0f 86 f1 03 00 00                ; jbe 0x62d
+023c: f3 45 0f 5c eb                   ; subss xmm13, xmm11
+0241: f3 41 0f 5f f1                   ; maxss xmm6, xmm9
+0246: f3 41 0f 5d fd                   ; minss xmm7, xmm13
+024b: 90                               ; nop
 024c: f3 0f 2c c6                      ; cvttss2si eax, xmm6
 0250: f3 0f 2c d7                      ; cvttss2si edx, xmm7
 0254: 39 d0                            ; cmp eax, edx
@@ -153,17 +153,16 @@
 0278: 0f 28 f9                         ; movaps xmm7, xmm1
 027b: f3 0f 5f fb                      ; maxss xmm7, xmm3
 027f: f3 0f 5f fd                      ; maxss xmm7, xmm5
-0283: 8b 44 24 04                      ; mov eax, dword ptr [rsp+4]
-0287: f3 44 0f 2a c0                   ; cvtsi2ss xmm8, eax
-028c: f3 41 0f 5c f0                   ; subss xmm6, xmm8
-0291: f3 41 0f 5c f8                   ; subss xmm7, xmm8
-0296: 8b 4c 24 0c                      ; mov ecx, dword ptr [rsp+0xc]
-029a: 8d 41 ff                         ; lea eax, [rcx-1]
-029d: f3 44 0f 2a e8                   ; cvtsi2ss xmm13, eax
-02a2: 41 0f 2e f9                      ; ucomiss xmm7, xmm9
-02a6: 0f 82 81 03 00 00                ; jb 0x62d
-02ac: 44 0f 2e ee                      ; ucomiss xmm13, xmm6
-02b0: 0f 82 77 03 00 00                ; jb 0x62d
+0283: f3 44 0f 2a 44 24 04             ; cvtsi2ss xmm8, dword ptr [rsp+4]
+028a: f3 41 0f 5c f0                   ; subss xmm6, xmm8
+028f: f3 41 0f 5c f8                   ; subss xmm7, xmm8
+0294: 8b 4c 24 0c                      ; mov ecx, dword ptr [rsp+0xc]
+0298: f3 44 0f 2a e9                   ; cvtsi2ss xmm13, ecx
+029d: 41 0f 2e f9                      ; ucomiss xmm7, xmm9
+02a1: 0f 82 86 03 00 00                ; jb 0x62d
+02a7: 44 0f 2e ee                      ; ucomiss xmm13, xmm6
+02ab: 0f 86 7c 03 00 00                ; jbe 0x62d
+02b1: f3 45 0f 5c eb                   ; subss xmm13, xmm11
 02b6: f3 41 0f 5f f1                   ; maxss xmm6, xmm9
 02bb: f3 41 0f 5d fd                   ; minss xmm7, xmm13
 02c0: f3 0f 2c c6                      ; cvttss2si eax, xmm6

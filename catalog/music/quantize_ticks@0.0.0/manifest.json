@@ -351,10 +351,13 @@
       "files": {
         "intent.md": "sha256:d2843b2e2a2c9e12f7658f8e625ec4b26017dda944cfe12599aa8ae7e89ae07f",
         "wasm32/code.hex": "sha256:8f0ba9644836ee4a589b7138afddf2e43e60c9372e5c8f888f1c382251d994a0",
+        "wasm32/proof.json": "sha256:9c31fdf890d7e74c4d046f372616c5c760d1c462ba869b63c099114e24b7609f",
+        "wasm32/spec.json": "sha256:ecaaf033aae5d7f791d35ef6c4431e3429b4253f69cf9e67de6cfefa9448e4cf",
         "wasm32/tests/public.json": "sha256:7c2f755e1ec63e53e751c57ba5cc8513a495391e7bf1dca152475e7ba8b3fbb5"
       },
-      "bundle_digest": "sha256:7c8ce3ed04fc951dc497b0e622885539022fd6d414914ce2c9b36ea0164fd7db",
-      "tests_digest": "sha256:68db6d9f0fcc02857b285dfdba29f998f632868f4ac0b779c3370f3f67d6a3c3"
+      "bundle_digest": "sha256:1a741c326661bf4cb0edee61f6bbb45dca96ea6fe07661926bf3929e7a61c88e",
+      "tests_digest": "sha256:68db6d9f0fcc02857b285dfdba29f998f632868f4ac0b779c3370f3f67d6a3c3",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): parameter validation (count <= 2048, 1 <= grid <= 65536, 50 <= swing <= 75, strength <= 256 -> -1 + unchanged memory), rc == count + frame_outside(ticks, 0, count*4) on valid inputs, strength == 0 identity at grid=480 on ticks[0], exact half-grid rounding witnesses at grid=480/swing=50/strength=256 (240 -> 480, 239 -> 0), and loop termination; arbitrary grids, swing offsets, and multi-note arrays are additionally verified by the concrete test suite."
     }
   }
 }

@@ -1,0 +1,796 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "table",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "read",
+      "fixed_span": 11952,
+      "nullable": false
+    },
+    {
+      "name": "cp",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "cls",
+      "sort": "u32"
+    }
+  ],
+  "lets": {},
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "table"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 53584
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ite",
+      "cond": {
+        "op": "ule",
+        "a": {
+          "op": "param",
+          "name": "cp"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 1114111
+        }
+      },
+      "then": {
+        "op": "ite",
+        "cond": {
+          "op": "uge",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "load_u8",
+              "mem": "pre",
+              "ptr": "table",
+              "off": {
+                "op": "lshr",
+                "a": {
+                  "op": "zext",
+                  "target": "u64",
+                  "x": {
+                    "op": "param",
+                    "name": "cp"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 9
+                }
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 77
+          }
+        },
+        "then": {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "cls"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          }
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "uge",
+            "a": {
+              "op": "bitor",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "table",
+                  "off": {
+                    "op": "add",
+                    "a": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 2176
+                    },
+                    "b": {
+                      "op": "shl",
+                      "a": {
+                        "op": "add",
+                        "a": {
+                          "op": "shl",
+                          "a": {
+                            "op": "zext",
+                            "target": "u64",
+                            "x": {
+                              "op": "load_u8",
+                              "mem": "pre",
+                              "ptr": "table",
+                              "off": {
+                                "op": "lshr",
+                                "a": {
+                                  "op": "zext",
+                                  "target": "u64",
+                                  "x": {
+                                    "op": "param",
+                                    "name": "cp"
+                                  }
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 9
+                                }
+                              }
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 5
+                          }
+                        },
+                        "b": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "zext",
+                              "target": "u64",
+                              "x": {
+                                "op": "param",
+                                "name": "cp"
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 4
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 31
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 1
+                      }
+                    }
+                  }
+                }
+              },
+              "b": {
+                "op": "shl",
+                "a": {
+                  "op": "zext",
+                  "target": "u64",
+                  "x": {
+                    "op": "load_u8",
+                    "mem": "pre",
+                    "ptr": "table",
+                    "off": {
+                      "op": "add",
+                      "a": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 2177
+                      },
+                      "b": {
+                        "op": "shl",
+                        "a": {
+                          "op": "add",
+                          "a": {
+                            "op": "shl",
+                            "a": {
+                              "op": "zext",
+                              "target": "u64",
+                              "x": {
+                                "op": "load_u8",
+                                "mem": "pre",
+                                "ptr": "table",
+                                "off": {
+                                  "op": "lshr",
+                                  "a": {
+                                    "op": "zext",
+                                    "target": "u64",
+                                    "x": {
+                                      "op": "param",
+                                      "name": "cp"
+                                    }
+                                  },
+                                  "b": {
+                                    "op": "lit",
+                                    "sort": "u64",
+                                    "v": 9
+                                  }
+                                }
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 5
+                            }
+                          },
+                          "b": {
+                            "op": "bitand",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "zext",
+                                "target": "u64",
+                                "x": {
+                                  "op": "param",
+                                  "name": "cp"
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 4
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 31
+                            }
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 1
+                        }
+                      }
+                    }
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 8
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 303
+            }
+          },
+          "then": {
+            "op": "eq",
+            "a": {
+              "op": "result",
+              "name": "cls"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 0
+            }
+          },
+          "else": {
+            "op": "eq",
+            "a": {
+              "op": "result",
+              "name": "cls"
+            },
+            "b": {
+              "op": "ite",
+              "cond": {
+                "op": "ule",
+                "a": {
+                  "op": "zext",
+                  "target": "u32",
+                  "x": {
+                    "op": "load_u8",
+                    "mem": "pre",
+                    "ptr": "table",
+                    "off": {
+                      "op": "add",
+                      "a": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 7104
+                      },
+                      "b": {
+                        "op": "add",
+                        "a": {
+                          "op": "shl",
+                          "a": {
+                            "op": "bitor",
+                            "a": {
+                              "op": "zext",
+                              "target": "u64",
+                              "x": {
+                                "op": "load_u8",
+                                "mem": "pre",
+                                "ptr": "table",
+                                "off": {
+                                  "op": "add",
+                                  "a": {
+                                    "op": "lit",
+                                    "sort": "u64",
+                                    "v": 2176
+                                  },
+                                  "b": {
+                                    "op": "shl",
+                                    "a": {
+                                      "op": "add",
+                                      "a": {
+                                        "op": "shl",
+                                        "a": {
+                                          "op": "zext",
+                                          "target": "u64",
+                                          "x": {
+                                            "op": "load_u8",
+                                            "mem": "pre",
+                                            "ptr": "table",
+                                            "off": {
+                                              "op": "lshr",
+                                              "a": {
+                                                "op": "zext",
+                                                "target": "u64",
+                                                "x": {
+                                                  "op": "param",
+                                                  "name": "cp"
+                                                }
+                                              },
+                                              "b": {
+                                                "op": "lit",
+                                                "sort": "u64",
+                                                "v": 9
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "b": {
+                                          "op": "lit",
+                                          "sort": "u64",
+                                          "v": 5
+                                        }
+                                      },
+                                      "b": {
+                                        "op": "bitand",
+                                        "a": {
+                                          "op": "lshr",
+                                          "a": {
+                                            "op": "zext",
+                                            "target": "u64",
+                                            "x": {
+                                              "op": "param",
+                                              "name": "cp"
+                                            }
+                                          },
+                                          "b": {
+                                            "op": "lit",
+                                            "sort": "u64",
+                                            "v": 4
+                                          }
+                                        },
+                                        "b": {
+                                          "op": "lit",
+                                          "sort": "u64",
+                                          "v": 31
+                                        }
+                                      }
+                                    },
+                                    "b": {
+                                      "op": "lit",
+                                      "sort": "u64",
+                                      "v": 1
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "b": {
+                              "op": "shl",
+                              "a": {
+                                "op": "zext",
+                                "target": "u64",
+                                "x": {
+                                  "op": "load_u8",
+                                  "mem": "pre",
+                                  "ptr": "table",
+                                  "off": {
+                                    "op": "add",
+                                    "a": {
+                                      "op": "lit",
+                                      "sort": "u64",
+                                      "v": 2177
+                                    },
+                                    "b": {
+                                      "op": "shl",
+                                      "a": {
+                                        "op": "add",
+                                        "a": {
+                                          "op": "shl",
+                                          "a": {
+                                            "op": "zext",
+                                            "target": "u64",
+                                            "x": {
+                                              "op": "load_u8",
+                                              "mem": "pre",
+                                              "ptr": "table",
+                                              "off": {
+                                                "op": "lshr",
+                                                "a": {
+                                                  "op": "zext",
+                                                  "target": "u64",
+                                                  "x": {
+                                                    "op": "param",
+                                                    "name": "cp"
+                                                  }
+                                                },
+                                                "b": {
+                                                  "op": "lit",
+                                                  "sort": "u64",
+                                                  "v": 9
+                                                }
+                                              }
+                                            }
+                                          },
+                                          "b": {
+                                            "op": "lit",
+                                            "sort": "u64",
+                                            "v": 5
+                                          }
+                                        },
+                                        "b": {
+                                          "op": "bitand",
+                                          "a": {
+                                            "op": "lshr",
+                                            "a": {
+                                              "op": "zext",
+                                              "target": "u64",
+                                              "x": {
+                                                "op": "param",
+                                                "name": "cp"
+                                              }
+                                            },
+                                            "b": {
+                                              "op": "lit",
+                                              "sort": "u64",
+                                              "v": 4
+                                            }
+                                          },
+                                          "b": {
+                                            "op": "lit",
+                                            "sort": "u64",
+                                            "v": 31
+                                          }
+                                        }
+                                      },
+                                      "b": {
+                                        "op": "lit",
+                                        "sort": "u64",
+                                        "v": 1
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 8
+                              }
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 4
+                          }
+                        },
+                        "b": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "zext",
+                            "target": "u64",
+                            "x": {
+                              "op": "param",
+                              "name": "cp"
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 15
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 22
+                }
+              },
+              "then": {
+                "op": "zext",
+                "target": "u32",
+                "x": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "table",
+                  "off": {
+                    "op": "add",
+                    "a": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 7104
+                    },
+                    "b": {
+                      "op": "add",
+                      "a": {
+                        "op": "shl",
+                        "a": {
+                          "op": "bitor",
+                          "a": {
+                            "op": "zext",
+                            "target": "u64",
+                            "x": {
+                              "op": "load_u8",
+                              "mem": "pre",
+                              "ptr": "table",
+                              "off": {
+                                "op": "add",
+                                "a": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 2176
+                                },
+                                "b": {
+                                  "op": "shl",
+                                  "a": {
+                                    "op": "add",
+                                    "a": {
+                                      "op": "shl",
+                                      "a": {
+                                        "op": "zext",
+                                        "target": "u64",
+                                        "x": {
+                                          "op": "load_u8",
+                                          "mem": "pre",
+                                          "ptr": "table",
+                                          "off": {
+                                            "op": "lshr",
+                                            "a": {
+                                              "op": "zext",
+                                              "target": "u64",
+                                              "x": {
+                                                "op": "param",
+                                                "name": "cp"
+                                              }
+                                            },
+                                            "b": {
+                                              "op": "lit",
+                                              "sort": "u64",
+                                              "v": 9
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "b": {
+                                        "op": "lit",
+                                        "sort": "u64",
+                                        "v": 5
+                                      }
+                                    },
+                                    "b": {
+                                      "op": "bitand",
+                                      "a": {
+                                        "op": "lshr",
+                                        "a": {
+                                          "op": "zext",
+                                          "target": "u64",
+                                          "x": {
+                                            "op": "param",
+                                            "name": "cp"
+                                          }
+                                        },
+                                        "b": {
+                                          "op": "lit",
+                                          "sort": "u64",
+                                          "v": 4
+                                        }
+                                      },
+                                      "b": {
+                                        "op": "lit",
+                                        "sort": "u64",
+                                        "v": 31
+                                      }
+                                    }
+                                  },
+                                  "b": {
+                                    "op": "lit",
+                                    "sort": "u64",
+                                    "v": 1
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "b": {
+                            "op": "shl",
+                            "a": {
+                              "op": "zext",
+                              "target": "u64",
+                              "x": {
+                                "op": "load_u8",
+                                "mem": "pre",
+                                "ptr": "table",
+                                "off": {
+                                  "op": "add",
+                                  "a": {
+                                    "op": "lit",
+                                    "sort": "u64",
+                                    "v": 2177
+                                  },
+                                  "b": {
+                                    "op": "shl",
+                                    "a": {
+                                      "op": "add",
+                                      "a": {
+                                        "op": "shl",
+                                        "a": {
+                                          "op": "zext",
+                                          "target": "u64",
+                                          "x": {
+                                            "op": "load_u8",
+                                            "mem": "pre",
+                                            "ptr": "table",
+                                            "off": {
+                                              "op": "lshr",
+                                              "a": {
+                                                "op": "zext",
+                                                "target": "u64",
+                                                "x": {
+                                                  "op": "param",
+                                                  "name": "cp"
+                                                }
+                                              },
+                                              "b": {
+                                                "op": "lit",
+                                                "sort": "u64",
+                                                "v": 9
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "b": {
+                                          "op": "lit",
+                                          "sort": "u64",
+                                          "v": 5
+                                        }
+                                      },
+                                      "b": {
+                                        "op": "bitand",
+                                        "a": {
+                                          "op": "lshr",
+                                          "a": {
+                                            "op": "zext",
+                                            "target": "u64",
+                                            "x": {
+                                              "op": "param",
+                                              "name": "cp"
+                                            }
+                                          },
+                                          "b": {
+                                            "op": "lit",
+                                            "sort": "u64",
+                                            "v": 4
+                                          }
+                                        },
+                                        "b": {
+                                          "op": "lit",
+                                          "sort": "u64",
+                                          "v": 31
+                                        }
+                                      }
+                                    },
+                                    "b": {
+                                      "op": "lit",
+                                      "sort": "u64",
+                                      "v": 1
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 8
+                            }
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 4
+                        }
+                      },
+                      "b": {
+                        "op": "bitand",
+                        "a": {
+                          "op": "zext",
+                          "target": "u64",
+                          "x": {
+                            "op": "param",
+                            "name": "cp"
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 15
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "else": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 0
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "op": "eq",
+        "a": {
+          "op": "result",
+          "name": "cls"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 0
+        }
+      }
+    }
+  ]
+}

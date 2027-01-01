@@ -1,0 +1,20 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "rlo_override_fsi_pdi_pdf",
+      "mem_writes": [
+        { "offset": 16, "hex": "15000f0110001600" },
+        { "offset": 32, "hex": "0000000000000000" },
+        { "offset": 48, "hex": "0000000000000000" }
+      ],
+      "steps": [
+        { "args": ["i32:16", "i32:8", "i32:0", "i32:32", "i32:48", "i32:1024"], "expected": "i32:0" }
+      ],
+      "mem_checks": [
+        { "offset": 32, "hex": "1501010101011600" },
+        { "offset": 48, "hex": "ff0101030101ff00" }
+      ]
+    }
+  ]
+}
