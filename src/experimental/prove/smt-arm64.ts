@@ -4502,6 +4502,7 @@ function makeVc(
   lines: string[],
   qfPartsLines?: string[][],
   refuteLines?: string[],
+  exactConjunctSplit?: boolean,
 ): SmtVc | null {
   const smt2 = lines.join("\n") + "\n";
   if (smt2.length > MAX_VC_CHARS) return null;
@@ -4531,7 +4532,7 @@ function makeVc(
     const r = refuteLines.join("\n") + "\n";
     if (r.length <= MAX_VC_CHARS) refuteSmt2 = r;
   }
-  return { name, kind, smt2, qfSmt2, qfParts, refuteSmt2, sha256: sha256Text(smt2) };
+  return { name, kind, smt2, qfSmt2, qfParts, exactConjunctSplit: exactConjunctSplit === true && qfParts !== undefined ? true : undefined, refuteSmt2, sha256: sha256Text(smt2) };
 }
 
 type FoldAxiomInfo = {
@@ -5169,8 +5170,8 @@ export function emitArm64ProofVcs(
 
   const vcs: SmtVc[] = [];
   let totalSmtChars = 0;
-  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfParts?: string[][], refuteLines?: string[]): { ok: true } | { ok: false; code: string; message: string } {
-    const vc = makeVc(name, kind, lines, qfParts, refuteLines);
+  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfParts?: string[][], refuteLines?: string[], exactConjunctSplit?: boolean): { ok: true } | { ok: false; code: string; message: string } {
+    const vc = makeVc(name, kind, lines, qfParts, refuteLines, exactConjunctSplit);
     if (vc === null || totalSmtChars + vc.smt2.length > MAX_TOTAL_SMT_CHARS) {
       return { ok: false, code: "prove-term-budget", message: `SMT-LIB2 output exceeded size budget on VC '${name}'` };
     }
@@ -5773,15 +5774,17 @@ export function emitArm64ProofVcs(
     });
     const qfLines = qfUnrolled === null ? buildFoldQfWeakeningLines(entryHdr, preAsserts, foldInfos, null, ex.defs, ex.path, goal) : null;
     let qfParts: string[][] | undefined = qfUnrolled !== null ? qfUnrolled : qfLines !== null ? [qfLines] : undefined;
+    let exactConjunctSplit = false;
     if (qfParts === undefined && allowArm64Fp) {
       const clauses = splitSmtTopAndClauses(goal);
       if (clauses.length > 1) {
         const prefix = lines.slice(0, lines.length - 2);
         qfParts = clauses.map((cl) => [...prefix, "(assert (not " + cl + "))", "(check-sat)"]);
+        exactConjunctSplit = true;
       }
     }
     const refuteLines = buildFoldRefuteLines(lines, foldInfos);
-    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfParts, refuteLines);
+    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfParts, refuteLines, exactConjunctSplit);
     if (!pushed.ok) return pushed;
   }
 

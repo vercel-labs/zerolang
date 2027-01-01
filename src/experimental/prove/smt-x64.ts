@@ -67,6 +67,8 @@ export type SmtVc = {
   qfSmt2?: string;
   /** Optional sound quantifier-free weakening split parts (all parts `unsat` guarantees `smt2` is `unsat`). */
   qfParts?: string[];
+  /** True only when `qfParts` are emitted as exact-premise goal-conjunct splits (verified by `isExactGoalConjunctSplit`). */
+  exactConjunctSplit?: boolean;
   /**
    * Optional sound bounded strengthening (`smt2` plus a small fold-count bound): `sat` here
    * guarantees `smt2` is `sat`. Reported by the emitted `.smt2` set; the solver does not consult
@@ -4664,7 +4666,7 @@ function runAcyclic(
   return { ok: true, exits, preCalls, unconditionalInsns };
 }
 
-function makeVc(name: string, kind: SmtVcKind, lines: string[], qfPartsLines?: string[][]): SmtVc | null {
+function makeVc(name: string, kind: SmtVcKind, lines: string[], qfPartsLines?: string[][], exactConjunctSplit?: boolean): SmtVc | null {
   const smt2 = lines.join("\n") + "\n";
   if (smt2.length > MAX_VC_CHARS) return null;
   let qfSmt2: string | undefined = undefined;
@@ -4686,7 +4688,7 @@ function makeVc(name: string, kind: SmtVcKind, lines: string[], qfPartsLines?: s
       qfParts = built;
     }
   }
-  return { name, kind, smt2, qfSmt2, qfParts, sha256: sha256Text(smt2) };
+  return { name, kind, smt2, qfSmt2, qfParts, exactConjunctSplit: exactConjunctSplit === true && qfParts !== undefined ? true : undefined, sha256: sha256Text(smt2) };
 }
 
 type FoldAxiomInfo = {
@@ -10334,8 +10336,8 @@ export function emitX64ProofVcs(
 
   const vcs: SmtVc[] = [];
   let totalSmtChars = 0;
-  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfParts?: string[][]): { ok: true } | { ok: false; code: string; message: string } {
-    const vc = makeVc(name, kind, lines, qfParts);
+  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfParts?: string[][], exactConjunctSplit?: boolean): { ok: true } | { ok: false; code: string; message: string } {
+    const vc = makeVc(name, kind, lines, qfParts, exactConjunctSplit);
     if (vc === null || totalSmtChars + vc.smt2.length > MAX_TOTAL_SMT_CHARS) {
       return { ok: false, code: "prove-term-budget", message: `SMT-LIB2 output exceeded size budget on VC '${name}'` };
     }
@@ -10914,6 +10916,7 @@ export function emitX64ProofVcs(
     const qfFold = qfUnrolled === null ? buildFoldQfWeakeningLines(entryHdr, preAsserts, foldInfos, null, ex.defs, ex.path, goal) : null;
     const qfFoldFrame = qfUnrolled === null && qfFold === null ? buildFoldWithFrameAndPsadbwParts(entryHdr, preAsserts, foldInfos, null, ex.defs, ex.path, goal) : null;
     let qfParts: string[][] | null = qfUnrolled !== null ? qfUnrolled : qfFold !== null ? [qfFold] : qfFoldFrame;
+    let exactConjunctSplit = false;
     if (qfParts === null && postClauses !== null && postClauses.length > 1) {
       let hasFrameForall = false;
       let hasFunctionalQuant = false;
@@ -10954,12 +10957,13 @@ export function emitX64ProofVcs(
           }
         }
         qfParts = [...fastParts, ...slowParts];
+        if (allowX64Fp) exactConjunctSplit = true;
       }
     }
     if (qfParts === null && foldInfos.length === 0) {
       qfParts = buildScalarQuantQfParts([...baseHeader, ...ex.decls], preAsserts, null, ex.defs, ex.path, goal, ptrBases);
     }
-    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfParts ?? undefined);
+    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfParts ?? undefined, exactConjunctSplit);
     if (!pushed.ok) return pushed;
   }
   const entryBoundsRes = emitMemBoundsVcsForExits("entry", [], null, entryRun.exits);

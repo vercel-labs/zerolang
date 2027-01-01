@@ -132,6 +132,8 @@ export type VcSolveInput = {
   smt2: string;
   qfSmt2?: string;
   qfParts?: readonly string[];
+  /** True only when `qfParts` are exact-premise goal-conjunct splits (verified by `isExactGoalConjunctSplit`). */
+  exactConjunctSplit?: boolean;
   /**
    * A sound strengthening of `smt2` (`smt2` plus a bounded fold count): `sat` here means `sat`
    * for `smt2`, so a weakening that answers `sat` can be confirmed as a counterexample without
@@ -1782,7 +1784,7 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
           queries,
         };
       }
-      if (satPart !== null && satPartSmt2 !== null && isExactGoalConjunctSplit(vc.smt2, satPartSmt2)) {
+      if (vc.exactConjunctSplit === true && satPart !== null && satPartSmt2 !== null && isExactGoalConjunctSplit(vc.smt2, satPartSmt2)) {
         const shouldExtract = opts.collectCounterexample ?? (opts.runQuery === undefined);
         let counterexample: ProofCounterexample | null = null;
         if (vc.kind === "proof" && (opts.extractCounterexample !== undefined || shouldExtract)) {
@@ -2335,7 +2337,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
           queries,
         };
       }
-      if (satPart !== null && satPartSmt2 !== null && isExactGoalConjunctSplit(vc.smt2, satPartSmt2)) {
+      if (vc.exactConjunctSplit === true && satPart !== null && satPartSmt2 !== null && isExactGoalConjunctSplit(vc.smt2, satPartSmt2)) {
         const shouldExtract = opts.collectCounterexample ?? (opts.startQuery === undefined);
         let counterexample: ProofCounterexample | null = null;
         if (vc.kind === "proof" && (opts.extractCounterexample !== undefined || shouldExtract)) {

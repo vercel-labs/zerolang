@@ -4588,7 +4588,7 @@ export function buildWasmBindings(
   return { ok: true, paramBindings, retBindings };
 }
 
-function makeVc(name: string, kind: SmtVcKind, lines: string[], qfPartsLines?: string[][]): SmtVc {
+function makeVc(name: string, kind: SmtVcKind, lines: string[], qfPartsLines?: string[][], exactConjunctSplit?: boolean): SmtVc {
   const smt2 = lines.join("\n") + "\n";
   let qfParts: string[] | undefined = undefined;
   if (qfPartsLines !== undefined && qfPartsLines.length > 0) {
@@ -4604,7 +4604,7 @@ function makeVc(name: string, kind: SmtVcKind, lines: string[], qfPartsLines?: s
     }
     if (okLen) qfParts = built;
   }
-  return { name, kind, smt2, qfParts, sha256: sha256Text(smt2) };
+  return { name, kind, smt2, qfParts, exactConjunctSplit: exactConjunctSplit === true && qfParts !== undefined ? true : undefined, sha256: sha256Text(smt2) };
 }
 
 function wasmByteSpanRefToU64Expr(ref: SpecByteSpanRef, params: readonly SpecParam[]): SpecExpr {
@@ -5149,8 +5149,8 @@ function emitWasmProofVcsImpl(
 
   const vcs: SmtVc[] = [];
   let totalSmtChars = 0;
-  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfParts?: string[][]): { ok: true } | { ok: false; code: string; message: string } {
-    const vc = makeVc(name, kind, lines, qfParts);
+  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfParts?: string[][], exactConjunctSplit?: boolean): { ok: true } | { ok: false; code: string; message: string } {
+    const vc = makeVc(name, kind, lines, qfParts, exactConjunctSplit);
     if (vc.smt2.length > MAX_VC_CHARS) {
       return { ok: false, code: "prove-vc-budget", message: `wasm VC '${name}' size (${String(vc.smt2.length)}) exceeds cap of ${String(MAX_VC_CHARS)}` };
     }
@@ -5492,11 +5492,13 @@ function emitWasmProofVcsImpl(
     lines.push("(assert (not " + goal + "))");
     lines.push("(check-sat)");
     let qfParts: string[][] | undefined = undefined;
+    let exactConjunctSplit = false;
     if (fpModel === "ieee") {
       const clauses = splitSmtTopAndClauses(goal);
       if (clauses.length > 1) {
         const prefix = lines.slice(0, lines.length - 2);
         qfParts = clauses.map((cl) => [...prefix, "(assert (not " + cl + "))", "(check-sat)"]);
+        exactConjunctSplit = true;
       }
     } else if (goal.indexOf("(forall ") < 0 && goal.indexOf("(exists ") < 0) {
       const clauses = splitSmtTopAndClauses(goal);
@@ -5534,7 +5536,7 @@ function emitWasmProofVcsImpl(
         }
       }
     }
-    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfParts);
+    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfParts, exactConjunctSplit);
     if (!pushed.ok) return pushed;
   }
 
@@ -5821,11 +5823,13 @@ function emitWasmProofVcsImpl(
       lines.push("(assert (not " + goal + "))");
       lines.push("(check-sat)");
       let qfParts: string[][] | undefined = undefined;
+      let exactConjunctSplit = false;
       if (fpModel === "ieee") {
         const clauses = splitSmtTopAndClauses(goal);
         if (clauses.length > 1) {
           const prefix = lines.slice(0, lines.length - 2);
           qfParts = clauses.map((cl) => [...prefix, "(assert (not " + cl + "))", "(check-sat)"]);
+          exactConjunctSplit = true;
         }
       } else if (goal.indexOf("(forall ") < 0 && goal.indexOf("(exists ") < 0) {
         const clauses = splitSmtTopAndClauses(goal);
@@ -5863,7 +5867,7 @@ function emitWasmProofVcsImpl(
           }
         }
       }
-      const pushed = pushVc("vc_loop_" + String(cutIdx) + "_" + String(i) + "_" + tag, "proof", lines, qfParts);
+      const pushed = pushVc("vc_loop_" + String(cutIdx) + "_" + String(i) + "_" + tag, "proof", lines, qfParts, exactConjunctSplit);
       if (!pushed.ok) return pushed;
     }
   }
