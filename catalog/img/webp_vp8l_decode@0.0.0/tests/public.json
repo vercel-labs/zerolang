@@ -1,0 +1,341 @@
+{
+  "schema": "zerolang-cases-v1",
+  "cases": [
+    {
+      "name": "flat_4x4_lz77_subg",
+      "buffers": [
+        {
+          "name": "in_buf",
+          "hex": "5249464676000000574542505650384c690000002f03c000001551000080009064dbb66ddbb66ddbb66ddbb66ddb36b6cd6cdbb66ddbb66ddbb66ddbb66ddbb66d6c9b1000002040f8ffffffffffffffffffffffffffffff030100000284ffffffffffffffffffffffffffffff3ffd67000040916c731b3c1a14dc0b0100"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "out_info",
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "name": "scratch",
+          "size": 65536
+        }
+      ],
+      "params": {
+        "in_buf": "in_buf",
+        "in_len": 126,
+        "out_rgba": "out_rgba",
+        "out_cap": 64,
+        "out_info": "out_info",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": 64
+      },
+      "expected_buffers": {
+        "out_rgba": "2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff",
+        "out_info": "04000000040000000000000001000000"
+      }
+    },
+    {
+      "name": "checker_4x4_alpha_cc",
+      "buffers": [
+        {
+          "name": "in_buf",
+          "hex": "524946469c000000574542505650384c900000002f03c000101551000080009064dbb66ddbb66ddbb66ddbb66ddb36b6cd6cdbb66ddbb66ddbb66ddbb66ddbb66d6c9b1000002040f8ffffffffffffffffffffffffffffff030100000284ffffffffffffffffffffffffffffff3f1000002040f8ffffffffffffffffffffffffffffffc300008022d9e6363e0704fc07f00f10d07bead4de537bf79eda7bead4de537b03"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "out_info",
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "name": "scratch",
+          "size": 65536
+        }
+      ],
+      "params": {
+        "in_buf": "in_buf",
+        "in_len": 164,
+        "out_rgba": "out_rgba",
+        "out_cap": 64,
+        "out_info": "out_info",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": 64
+      },
+      "expected_buffers": {
+        "out_rgba": "00ff00ffff00008000ff00ffff000080ff00008000ff00ffff00008000ff00ff00ff00ffff00008000ff00ffff000080ff00008000ff00ffff00008000ff00ff",
+        "out_info": "04000000040000000100000001000000"
+      }
+    },
+    {
+      "name": "palette_2bpp_8x4_2d_dist",
+      "buffers": [
+        {
+          "name": "in_buf",
+          "hex": "524946464e000000574542505650384c410000002f07c000101f2020494e34a6f52d69988024010080fa7fb11b0948120000080080c6f47f4763042449ff1775a15505f38a5c250424c990fe3feb882f22fa1fa70100"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "out_info",
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "name": "scratch",
+          "size": 65536
+        }
+      ],
+      "params": {
+        "in_buf": "in_buf",
+        "in_len": 86,
+        "out_rgba": "out_rgba",
+        "out_cap": 128,
+        "out_info": "out_info",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": 128
+      },
+      "expected_buffers": {
+        "out_rgba": "ff140aff0af01eff1428fac8fae63280fae632801428fac80af01effff140affff140aff0af01eff1428fac8fae63280fae632801428fac80af01effff140afffae632801428fac80af01effff140affff140aff0af01eff1428fac8fae63280fae632801428fac80af01effff140affff140aff0af01eff1428fac8fae63280",
+        "out_info": "08000000040000000100000001000000"
+      }
+    },
+    {
+      "name": "reject_bad_magic",
+      "buffers": [
+        {
+          "name": "in_buf",
+          "hex": "4e4f504576000000574542505650384c690000002f03c000001551000080009064dbb66ddbb66ddbb66ddbb66ddb36b6cd6cdbb66ddbb66ddbb66ddbb66ddbb66d6c9b1000002040f8ffffffffffffffffffffffffffffff030100000284ffffffffffffffffffffffffffffff3ffd67000040916c731b3c1a14dc0b0100"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "out_info",
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "name": "scratch",
+          "size": 65536
+        }
+      ],
+      "params": {
+        "in_buf": "in_buf",
+        "in_len": 126,
+        "out_rgba": "out_rgba",
+        "out_cap": 64,
+        "out_info": "out_info",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": -1
+      }
+    },
+    {
+      "name": "reject_nonzero_version",
+      "buffers": [
+        {
+          "name": "in_buf",
+          "hex": "5249464676000000574542505650384c690000002f03c000201551000080009064dbb66ddbb66ddbb66ddbb66ddb36b6cd6cdbb66ddbb66ddbb66ddbb66ddbb66d6c9b1000002040f8ffffffffffffffffffffffffffffff030100000284ffffffffffffffffffffffffffffff3ffd67000040916c731b3c1a14dc0b0100"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "out_info",
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "name": "scratch",
+          "size": 65536
+        }
+      ],
+      "params": {
+        "in_buf": "in_buf",
+        "in_len": 126,
+        "out_rgba": "out_rgba",
+        "out_cap": 64,
+        "out_info": "out_info",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": -1
+      }
+    },
+    {
+      "name": "reject_out_cap_too_small",
+      "buffers": [
+        {
+          "name": "in_buf",
+          "hex": "5249464676000000574542505650384c690000002f03c000001551000080009064dbb66ddbb66ddbb66ddbb66ddb36b6cd6cdbb66ddbb66ddbb66ddbb66ddbb66d6c9b1000002040f8ffffffffffffffffffffffffffffff030100000284ffffffffffffffffffffffffffffff3ffd67000040916c731b3c1a14dc0b0100"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "out_info",
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "name": "scratch",
+          "size": 65536
+        }
+      ],
+      "params": {
+        "in_buf": "in_buf",
+        "in_len": 126,
+        "out_rgba": "out_rgba",
+        "out_cap": 32,
+        "out_info": "out_info",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": -1
+      }
+    },
+    {
+      "name": "truncated_1_byte_short",
+      "buffers": [
+        {
+          "name": "in_buf",
+          "hex": "524946469b000000574542505650384c8f0000002f03c000101551000080009064dbb66ddbb66ddbb66ddbb66ddb36b6cd6cdbb66ddbb66ddbb66ddbb66ddbb66d6c9b1000002040f8ffffffffffffffffffffffffffffff030100000284ffffffffffffffffffffffffffffff3f1000002040f8ffffffffffffffffffffffffffffffc300008022d9e6363e0704fc07f00f10d07bead4de537bf79eda7bead4de537b"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "out_info",
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "name": "scratch",
+          "size": 65536
+        }
+      ],
+      "params": {
+        "in_buf": "in_buf",
+        "in_len": 163,
+        "out_rgba": "out_rgba",
+        "out_cap": 64,
+        "out_info": "out_info",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "truncated_mid_payload",
+      "buffers": [
+        {
+          "name": "in_buf",
+          "hex": "524946464a000000574542505650384c3e0000002f03c000101551000080009064dbb66ddbb66ddbb66ddbb66ddb36b6cd6cdbb66ddbb66ddbb66ddbb66ddbb66d6c9b1000002040f8ffffffffffffffffff"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "out_info",
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "name": "scratch",
+          "size": 65536
+        }
+      ],
+      "params": {
+        "in_buf": "in_buf",
+        "in_len": 82,
+        "out_rgba": "out_rgba",
+        "out_cap": 64,
+        "out_info": "out_info",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "truncated_header_only_25b",
+      "buffers": [
+        {
+          "name": "in_buf",
+          "hex": "5249464611000000574542505650384c050000002f03c00010"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "out_info",
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "name": "scratch",
+          "size": 65536
+        }
+      ],
+      "params": {
+        "in_buf": "in_buf",
+        "in_len": 25,
+        "out_rgba": "out_rgba",
+        "out_cap": 64,
+        "out_info": "out_info",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "truncated_chunk_with_trailing_pad",
+      "buffers": [
+        {
+          "name": "in_buf",
+          "hex": "524946469a000000574542505650384c8e0000002f03c000101551000080009064dbb66ddbb66ddbb66ddbb66ddb36b6cd6cdbb66ddbb66ddbb66ddbb66ddbb66d6c9b1000002040f8ffffffffffffffffffffffffffffff030100000284ffffffffffffffffffffffffffffff3f1000002040f8ffffffffffffffffffffffffffffffc300008022d9e6363e0704fc07f00f10d07bead4de537bf79eda7bead4de5300000000"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "out_info",
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "name": "scratch",
+          "size": 65536
+        }
+      ],
+      "params": {
+        "in_buf": "in_buf",
+        "in_len": 166,
+        "out_rgba": "out_rgba",
+        "out_cap": 64,
+        "out_info": "out_info",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    }
+  ]
+}
