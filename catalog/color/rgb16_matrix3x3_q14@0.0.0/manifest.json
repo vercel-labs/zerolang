@@ -406,10 +406,13 @@
       "files": {
         "intent.md": "sha256:f96f0d5baf8970bd952a216f9d51a2942e8358e7660dd5609101387408849baa",
         "wasm32/code.hex": "sha256:15485d09d4de243000669fc082f793146decbbc91890a583e8a16177f87d4c5f",
+        "wasm32/proof.json": "sha256:4c7f0660cf055b6846e466de3bbf11e9e6358ab82cad2c928b42c00c035ea918",
+        "wasm32/spec.json": "sha256:ffa468b4b8596087fe7bd932b177927aa7ac750c8e49556c28923f4023b2b8d9",
         "wasm32/tests/public.json": "sha256:df153150eee713fef8611c3c441d0b6b7f247ade22dc32bcfa63984f0e98de22"
       },
-      "bundle_digest": "sha256:32810f76b08cbd4ef4df0c281117806edee8f50343be56219f02614beda1f457",
-      "tests_digest": "sha256:5ee2de82e435767ac2d1a53f94c1ee911d3a5bda8d1cd9d9999e8133669eea6a"
+      "bundle_digest": "sha256:c74dd1d0d8fe266930f8a1ac2dbf1a541ab8b78c36c8c129f0c15632967562df",
+      "tests_digest": "sha256:5ee2de82e435767ac2d1a53f94c1ee911d3a5bda8d1cd9d9999e8133669eea6a",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint dst/src/mat): status in {-1, 0}, OOB -> -1 + mem_unchanged_all, npixels == 0 -> 0 + mem_unchanged_all, exact 1-pixel Q14 matrix witness (src=[1,0,0], mat[0,0]=16384 -> dst=[1,0,0]), and termination of nested pixel/row loops; arbitrary matrices and saturation clamping are additionally verified by the concrete test suite."
     }
   }
 }

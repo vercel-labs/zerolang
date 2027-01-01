@@ -434,10 +434,13 @@
       "files": {
         "intent.md": "sha256:08b89033283576a052967bd2187e7d80dd4ac5f9d1640aaa81ba556a3c442294",
         "wasm32/code.hex": "sha256:86d621a9d163b87ac662544d82e52cd20a7e605a21add8d04afd3e71f61f729b",
+        "wasm32/proof.json": "sha256:90daa6639337e0416270df0ef307cdc647d6450d293b0345fbc3632e0e53a85c",
+        "wasm32/spec.json": "sha256:4f0b12f00276651ea2367f68523d216c48ed7522d09e7810623b08d8264b17a1",
         "wasm32/tests/public.json": "sha256:3144f68f0a69870214455d17e97e339acd65db2a7d56d64c97e115b0cc4833a6"
       },
-      "bundle_digest": "sha256:bf47d309a4d53237924141f80bcff019bafb0b03075813bc2537f15872237a35",
-      "tests_digest": "sha256:d2bfc1ae04bc52986912d48e9a5a0bc458b5e2a990be62f5f18bb2adbe356a14"
+      "bundle_digest": "sha256:a01ae52381448bcbfe508e3d3463b75996e3b11df2986f301f4d294688765ac9",
+      "tests_digest": "sha256:d2bfc1ae04bc52986912d48e9a5a0bc458b5e2a990be62f5f18bb2adbe356a14",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint state_io/out_bits/in_buf/probs): decoded in {-1, n_cmds}, OOB -> -1 + mem_unchanged_all, exact RFC 6386 auto-init + 1-bit boolean decode & renorm witness (in=[0xc0,0x00], prob=128 -> bit=1, pos=2, val=0x8000, range=254, bc=1), and loop termination; multi-bit streaming cases are additionally verified by the concrete test suite."
     }
   }
 }
