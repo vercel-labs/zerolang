@@ -1,0 +1,395 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "llm",
+  "name": "bpe_merge_step",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "llm/bpe_merge_step",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "llm/bpe_merge_step",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:264dc9e28840f68674c1eb3909439a9c268d698c983d5c081990c955a38eb7e8",
+        "code_bytes": 179,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdx",
+              "name": "merges",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "const",
+                  "value": 12
+                },
+                "b": {
+                  "op": "param",
+                  "reg": "rcx"
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "n_merges",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 512
+            },
+            {
+              "reg": "rdi",
+              "name": "toks",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 1024
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "n_toks",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "new_len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "rsi",
+            "rdi",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "rsp",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rdx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 525312
+          }
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, stack_bytes=0) for all 0 <= n_toks <= 256 and 0 <= n_merges <= 512: frame_outside(toks, 0, 4*n_toks), 0 <= new_len <= n_toks, n_toks >= 1 -> new_len >= 1, trivial-input preservation (n_toks < 2 || n_merges == 0 -> new_len == n_toks && mem_unchanged_all), plus universal symbolic n_toks == 2 rank-0 merge, rank-1 fallback (rank-0 miss -> rank-1 hit), and 2-token no-match preservation. Multi-token (n_toks >= 3) rank-priority, triple tie-break, and quad compaction are verified by executable public cases and 37-string Hugging Face tokenizers parity tests.",
+      "files": {
+        "intent.md": "sha256:fae80bbe031d390452540a4b120847c0a657440ebfe83e5690ada7aae185ff8a",
+        "tests/public.json": "sha256:7730f0703f8c7b3321fabd7e8c65fb0fc2bfe2e63e427a8f50653742f3bb09de",
+        "x86_64/code.hex": "sha256:f27f5164a410806a106fba61e317ed24d8ac4e1c72ba2147f139e5bee4bee143",
+        "x86_64/proof.json": "sha256:9799e44cf90aaa1cf8d4c0bc0fe476b0691c0b41cf42132b64ecd87bfbb18716",
+        "x86_64/spec.json": "sha256:dab488b9c350b8b6c3d8d4a129c0adf73b0d86d750dfff6fa67d527765d50196"
+      },
+      "bundle_digest": "sha256:342d8fa92bdda8df98a60d1f92c1fdc479e36194e4550982308b6b4b241f50b8",
+      "tests_digest": "sha256:6065c937b44d1ed179d00f864b3268585983626538f0910c22ee2d0e2e590e95"
+    },
+    "arm64": {
+      "id": "llm-arm64/bpe_merge_step",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "llm-arm64/bpe_merge_step",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:bdd80cfa3f9e2f2d28ebe0f3f3f165922120484fd4e80cc99ce7a14043803ec8",
+        "code_bytes": 236,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x2",
+              "name": "merges",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "const",
+                  "value": 12
+                },
+                "b": {
+                  "op": "param",
+                  "reg": "x3"
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "n_merges",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 512
+            },
+            {
+              "reg": "x0",
+              "name": "toks",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 1024
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "n_toks",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "new_len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x2"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 525312
+          }
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, stack_bytes=0) for all 0 <= n_toks <= 256 and 0 <= n_merges <= 512: frame_outside(toks, 0, 4*n_toks), 0 <= new_len <= n_toks, n_toks >= 1 -> new_len >= 1, trivial-input preservation (n_toks < 2 || n_merges == 0 -> new_len == n_toks && mem_unchanged_all), plus universal symbolic n_toks == 2 rank-0 merge, rank-1 fallback (rank-0 miss -> rank-1 hit), and 2-token no-match preservation. Multi-token (n_toks >= 3) rank-priority, triple tie-break, and quad compaction are verified by executable public cases and 37-string Hugging Face tokenizers parity tests.",
+      "files": {
+        "arm64/code.hex": "sha256:f6cd811faba25854009b3d22823a08584f959244b378f327b0b0578e2c0d2435",
+        "arm64/proof.json": "sha256:b9a42ed536abf6d3840b1a80337970dcd635d1d724d62dd56cc9a9f7952dc936",
+        "arm64/spec.json": "sha256:dab488b9c350b8b6c3d8d4a129c0adf73b0d86d750dfff6fa67d527765d50196",
+        "intent.md": "sha256:fae80bbe031d390452540a4b120847c0a657440ebfe83e5690ada7aae185ff8a",
+        "tests/public.json": "sha256:7730f0703f8c7b3321fabd7e8c65fb0fc2bfe2e63e427a8f50653742f3bb09de"
+      },
+      "bundle_digest": "sha256:bad353053a1fddc2d96e42445b53576ad498dd9b49d5bdb4ee2791912569d6a6",
+      "tests_digest": "sha256:6065c937b44d1ed179d00f864b3268585983626538f0910c22ee2d0e2e590e95"
+    },
+    "wasm32": {
+      "id": "llm-wasm/bpe_merge_step",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "llm-wasm/bpe_merge_step",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:6ea8e35e5f937d0b8a3de4618aac70e66ee956f9e8844025e4fdbf0f36d91e53",
+        "code_bytes": 456,
+        "export": "bpe_merge_step",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "toks",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "n_toks",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "merges",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "n_merges",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "new_len",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "min_pages": 1,
+          "max_pages": 1,
+          "shared": false,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop"
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, stack_bytes=0) for all 0 <= n_toks <= 256 and 0 <= n_merges <= 512: frame_outside(toks, 0, 4*n_toks), 0 <= new_len <= n_toks, n_toks >= 1 -> new_len >= 1, trivial-input preservation (n_toks < 2 || n_merges == 0 -> new_len == n_toks && mem_unchanged_all), plus universal symbolic n_toks == 2 rank-0 merge, rank-1 fallback (rank-0 miss -> rank-1 hit), and 2-token no-match preservation. Multi-token (n_toks >= 3) rank-priority, triple tie-break, and quad compaction are verified by executable public cases and 37-string Hugging Face tokenizers parity tests.",
+      "files": {
+        "intent.md": "sha256:fae80bbe031d390452540a4b120847c0a657440ebfe83e5690ada7aae185ff8a",
+        "wasm32/code.hex": "sha256:c89b3fbd00d9db813071a4a6e8d5b5545cccb5171699351656a913753e069eeb",
+        "wasm32/proof.json": "sha256:9d907eb9392856855937ec742f7fe7f07698a62a3db6abf28d09f00d553c9bae",
+        "wasm32/spec.json": "sha256:cb6096eea904fa2185e3baefa09df432de5f6851b39a0583bcd54566e5e8477c",
+        "wasm32/tests/public.json": "sha256:2b6b4d3146244fceb1f0cd72696a4ee21fa8d7ccd6f7d3ef230dc3ed19fdced7"
+      },
+      "bundle_digest": "sha256:12450c005443d66d7ef8e2b10ed200ec7202382c7b1437ad097dd5dff58ee860",
+      "tests_digest": "sha256:07819080c0b84e78a01090e0a92fa9a338646c1531faf59af6e0b6600bef5a64"
+    }
+  }
+}
