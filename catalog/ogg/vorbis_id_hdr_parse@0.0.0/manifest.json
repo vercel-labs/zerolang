@@ -122,10 +122,13 @@
       "files": {
         "intent.md": "sha256:e5b6b01cd5b2cc933e7991343f072f9afe35e73ec4c4e161725f1900e330bf48",
         "tests/public.json": "sha256:aa3f7cebee90ac63b2b45c73e03df90c509daa3e51e0235416ea632fe8bb3b1a",
-        "x86_64/code.hex": "sha256:e0b80f550c84241ae40555b1461f9306e3a0b9a417344013c88992109ed8ec9d"
+        "x86_64/code.hex": "sha256:e0b80f550c84241ae40555b1461f9306e3a0b9a417344013c88992109ed8ec9d",
+        "x86_64/proof.json": "sha256:640c836fba90f5b555cd9586d8a67b05a9ac9857ef5c178ed01e0eb571a54804",
+        "x86_64/spec.json": "sha256:4bed6dcab73d96ba3638f3c6fd83a1f67ab1879d865cafb8d4f031f4fe174da2"
       },
-      "bundle_digest": "sha256:1eae4f17b77228e5ecaa6ed5e5d9b53ce0e8d97b69748b8ba139eb7ef69ccd63",
-      "tests_digest": "sha256:437700ecd760f6953a3d94c953536e3c765d676aa4fac61682c8b1045850b0b7"
+      "bundle_digest": "sha256:92931e5d711a385c48ad68e79c931f673ee6ee2362f24042fcc1e0182c7e8f1f",
+      "tests_digest": "sha256:437700ecd760f6953a3d94c953536e3c765d676aa4fac61682c8b1045850b0b7",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): complete bit-exact RFC/Xiph Vorbis I identification header parser (exact iff valid header, all 6 output u32 fields channels/sample_rate/bitrate_nominal/blocksize_0/blocksize_1/bitrate_max exact, frame_outside(out,0,24))."
     },
     "arm64": {
       "id": "ogg-arm64/vorbis_id_hdr_parse",

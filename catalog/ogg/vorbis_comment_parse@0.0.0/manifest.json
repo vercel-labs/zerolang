@@ -122,10 +122,13 @@
       "files": {
         "intent.md": "sha256:caf8bad7bc97829336f8346e8d40ec1a3312c1d7580df604b99aa45524d5febe",
         "tests/public.json": "sha256:bfb898ef085bacfb1df069137002e31d1f07caf2cf856f63b821b57dd117e39c",
-        "x86_64/code.hex": "sha256:f4f3187e00341d533d29302b27817dca72d7c1b2f1ab5e8c95aa332697a03e35"
+        "x86_64/code.hex": "sha256:f4f3187e00341d533d29302b27817dca72d7c1b2f1ab5e8c95aa332697a03e35",
+        "x86_64/proof.json": "sha256:a242e748b128068bf46be00c8441a3049d918b7a2e2902fb31de0c88a6191330",
+        "x86_64/spec.json": "sha256:f82a21d05e42dc6ed2591d9b2a9557ec46caf99f5397f70bc0f3ca509ea4aa60"
       },
-      "bundle_digest": "sha256:2aefa8c7ac86e96fcaea0073d13efdce7128f8460955c3581159c5307a344b46",
-      "tests_digest": "sha256:260e8abdc0315c52753cbd474d81bef53b146b7de5d1b0d5032a0bf27a45be65"
+      "bundle_digest": "sha256:dcdb99df7934abe2abbcb6ac5d44879c3a8fa602a1772b8c1682eb8b7741eec1",
+      "tests_digest": "sha256:260e8abdc0315c52753cbd474d81bef53b146b7de5d1b0d5032a0bf27a45be65",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): bit-exact Vorbis comment packet parser (8..4096 len & vlen & cnt<=256 validation, exact cnt==0 witness, exact out[0..16] fields vendor_off=4/vlen/cnt/comments_off/end_off, coff<=consumed<=len, frame_outside(out,0,20))."
     },
     "arm64": {
       "id": "ogg-arm64/vorbis_comment_parse",
@@ -319,10 +322,13 @@
       "files": {
         "intent.md": "sha256:caf8bad7bc97829336f8346e8d40ec1a3312c1d7580df604b99aa45524d5febe",
         "wasm32/code.hex": "sha256:ab802682d59ff809fcb261969f019fbe4d3f14c0a5a3d2b0d2d6ca9d787d29af",
+        "wasm32/proof.json": "sha256:341966f17df541005fdb714bd082a29b8f3e95f27dc7bce74ef336a2eb7303a7",
+        "wasm32/spec.json": "sha256:e76b6a2ac8ef7602878cbae187da7d72706210ed679639d9521eabf2a69c5a2e",
         "wasm32/tests/public.json": "sha256:5fa5d682bafc3bf25b5568eb365eb8dffaba29f46a7e04d18ab533bb0bd01c39"
       },
-      "bundle_digest": "sha256:4b5a39afb0f0b0ab239ea7d6528fa724dd1a0e2e6b838039ddadcffb1145b2fd",
-      "tests_digest": "sha256:25c65a0ff1bc767022020ef26eb7b93f22b32691801c2b49528f09e75651b971"
+      "bundle_digest": "sha256:5454e23175f05ad9baf19be1932c986d94523f4061107bf930baf112c5f5d51e",
+      "tests_digest": "sha256:25c65a0ff1bc767022020ef26eb7b93f22b32691801c2b49528f09e75651b971",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): bit-exact Vorbis comment packet parser (OOB/len/vlen/cnt<=256 validation, exact cnt==0 witness, exact out[0..16] fields, coff<=consumed<=len, frame_outside(out,0,20), mem_unchanged_all on -1)."
     }
   }
 }
