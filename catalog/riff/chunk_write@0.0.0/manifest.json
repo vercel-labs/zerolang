@@ -396,10 +396,13 @@
       "files": {
         "intent.md": "sha256:9b94354d1cbdf35d1997e4c344379876385466ae385f4bfc4da04669c9c127bd",
         "wasm32/code.hex": "sha256:3dcd70cd81ad893a981cf95925072895e58266015a6366f3cc93e60800645dfc",
+        "wasm32/proof.json": "sha256:f9d7069bcc27cb244fd159975882f7947a86cb248e8f392d187deafc2e1789ae",
+        "wasm32/spec.json": "sha256:35c41cf126a11f5db7e49f246ecbad8df4dc54b9938e36602de6891af7ea770a",
         "wasm32/tests/public.json": "sha256:2b611593589243c269147321435c82b079e7d232dbdf942cba874a8c405756ad"
       },
-      "bundle_digest": "sha256:ded41b32fbe4bd5f2263ccd0a09aa84260de0b7dd1348627a0653be4bc199eb0",
-      "tests_digest": "sha256:b477e1a68bc69b7de611e58bf51046abbdf29236a0c8d70fc24ce67368e2fc3d"
+      "bundle_digest": "sha256:8f4c1a9fc3b7535912a8c297d419df04430ed20797532f4a932016a07a05cd35",
+      "tests_digest": "sha256:b477e1a68bc69b7de611e58bf51046abbdf29236a0c8d70fc24ce67368e2fc3d",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): invalid/OOB -1 + mem_unchanged_all, valid -> total = 8 + ((src_len + 1) & ~1), frame_outside(dst, 0, total), exact 8-byte header (FourCC + LE/BE size), exact first & last payload bytes for disjoint buffers, and exact zero pad byte when src_len is odd; interior payload bytes are additionally verified by the concrete test suite."
     }
   }
 }

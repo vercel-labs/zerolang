@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.21.2
+
+<!-- release:start -->
+
+### Fixes and security hardening
+
+- Harden PE/COFF symbol, section, and syscall-inventory verification (#1934)
+- Harden Mach-O 64-bit symbol, Darwin syscall, and patch verification checks (#1935)
+- Harden native patch callsite and fuzzing gates, `equiv-orig` prover checks, `guest-exec` isolation, and AArch64 emulator checks (#1936)
+- Fix main test failures in shadow IR and catalog search (#1947)
+
+### Verify and prove more code
+
+- Model WebAssembly `i32.clz` (`0x67`) in `zero prove --target wasm32` (#1915)
+- Share verified `--callee` summaries across topological WebAssembly call graphs at arbitrary depth while rejecting cycles fail-closed (#1915)
+- Merge short pure scalar `if`/`else` diamonds into hash-consed `ite` expressions with per-instruction interning, lane-backed `v128` refusal, relaxed-SIMD divergence preservation, and arm-body coverage attestation (#1915)
+
+### Catalog and examples
+
+- Add new catalog routines for an exact byte-level BPE tokenizer (`llm`), DEFLATE and zlib inflate (`compress`), PNG codec pipeline, JPEG core decode, FDCT, Huffman encoder, and progressive decode, GIF89a LZW, frame compositor, and QOI codec, VP8 keyframe core and WebP parsing, dielectric optics and procedural materials, water reflection, 2D light grid, and shell emitters, and arm64 ports for shade bump, noise, sky, denoise, triangle raster, and PNG writers (#1889, #1893, #1894, #1897, #1904, #1912, #1925, #1930, #1932, #1939, #1942)
+- Raise size caps for 7 tiled and strided media routines (#1917)
+- Add and strengthen full Z3 proofs across catalog areas (`audio`, `b58`, `buf`, `caption`, `cli`, `codec`, `color`, `compress`, `core`, `crypto`, `flac`, `font`, `grpc`, `hash`, `http`, `jwt`, `log`, `math`, `mem`, `mesh3d`, `mime`, `mp3`, `net`, `regex`, `riff`, `rng`, `sh`, `sort`, `sqlite`, `str`, `tex`, `time`, `url`, `utf8`, `uuid`, `vdb`, `vec2d`, `video`, and `ws`)
+- Smooth the `fireworks` example near water and remove idle pulsing (#1895)
+
+### Contributors
+
+- @ctate
+
+<!-- release:end -->
+
 ## 0.21.1
 
 <!-- release:start -->

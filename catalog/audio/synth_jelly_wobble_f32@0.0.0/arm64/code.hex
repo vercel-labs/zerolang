@@ -1,0 +1,82 @@
+0000: 02 0a 00 b4 ; cbz  x2, ret_zero            ; -> 0x140
+0004: 5f 04 40 f1 ; cmp  x2, #4096
+0008: c8 09 00 54 ; b.hi ret_zero                ; -> 0x140
+000c: e6 03 02 aa ; mov  x6, x2 ; save n_samples
+0010: 00 00 40 bd ; ldr  s0, [x0] ; phase
+0014: 01 04 40 bd ; ldr  s1, [x0, #4] ; lfo_phase
+0018: 02 08 40 bd ; ldr  s2, [x0, #8] ; freq_norm
+001c: 03 0c 40 bd ; ldr  s3, [x0, #12] ; lfo_rate
+0020: 04 10 40 bd ; ldr  s4, [x0, #16] ; fm_depth
+0024: 05 14 40 bd ; ldr  s5, [x0, #20] ; env
+0028: 06 18 40 bd ; ldr  s6, [x0, #24] ; env_decay
+002c: 07 1c 40 bd ; ldr  s7, [x0, #28] ; gain
+0030: 11 10 2e 1e ; fmov s17, #1.0
+0034: 12 10 2c 1e ; fmov s18, #0.5
+0038: 13 10 22 1e ; fmov s19, #4.0
+003c: 14 10 2a 1e ; fmov s20, #0.25
+0040: 15 10 2d 1e ; fmov s21, #0.75 ; FP8 0.75 = 0x68 (patched below)
+0044: e4 4d 82 52 ; movz w4, #0x126f ; 0.0005f = 0x3a03126f (patched)
+0048: 64 40 a7 72 ; movk w4, #0x3a03, lsl #16
+004c: 96 00 27 1e ; fmov s22, w4 ; min_freq = 0.0005f
+0050: e2 06 00 b4 ; sloop: cbz x2, done_synth    ; -> 0x12c
+0054: 30 28 32 1e ; fadd s16, s1, s18 ; wrap lfo_phase in [-0.5, 0.5]
+0058: 04 02 38 9e ; fcvtzs x4, s16
+005c: 97 00 22 9e ; scvtf s23, x4
+0060: 00 22 37 1e ; fcmp s16, s23
+0064: 4a 00 00 54 ; b.ge lfo_ok                  ; -> 0x06c
+0068: f7 3a 31 1e ; fsub s23, s23, s17
+006c: 21 38 37 1e ; lfo_ok: fsub s1, s1, s23 ; lfo_phase wrapped
+0070: 30 28 21 1e ; fadd s16, s1, s1 ; t in [-1, 1]
+0074: 17 c2 20 1e ; fabs s23, s16
+0078: 37 3a 37 1e ; fsub s23, s17, s23
+007c: 10 0a 37 1e ; fmul s16, s16, s23
+0080: 10 0a 33 1e ; fmul s16, s16, s19 ; lfo = psin(lfo_phase)
+0084: 10 0a 24 1e ; fmul s16, s16, s4 ; fm_depth * lfo
+0088: 10 2a 31 1e ; fadd s16, s16, s17 ; 1.0 + fm_depth*lfo
+008c: 50 08 30 1e ; fmul s16, s2, s16 ; inst_f
+0090: 10 4a 36 1e ; fmax s16, s16, s22 ; >= 0.0005
+0094: 00 28 30 1e ; fadd s0, s0, s16 ; phase += inst_f
+0098: 21 28 23 1e ; fadd s1, s1, s3 ; lfo_phase += lfo_rate
+009c: 10 28 32 1e ; fadd s16, s0, s18 ; wrap phase in [-0.5, 0.5]
+00a0: 04 02 38 9e ; fcvtzs x4, s16
+00a4: 97 00 22 9e ; scvtf s23, x4
+00a8: 00 22 37 1e ; fcmp s16, s23
+00ac: 4a 00 00 54 ; b.ge ph1_ok                  ; -> 0x0b4
+00b0: f7 3a 31 1e ; fsub s23, s23, s17
+00b4: 00 38 37 1e ; ph1_ok: fsub s0, s0, s23 ; phase wrapped
+00b8: 10 28 20 1e ; fadd s16, s0, s0 ; t1 = 2*phase in [-1, 1]
+00bc: 17 c2 20 1e ; fabs s23, s16
+00c0: 37 3a 37 1e ; fsub s23, s17, s23
+00c4: 18 0a 37 1e ; fmul s24, s16, s23
+00c8: 18 0b 33 1e ; fmul s24, s24, s19 ; fund = psin(phase)
+00cc: 18 0b 35 1e ; fmul s24, s24, s21 ; 0.75 * fund
+00d0: 17 2a 32 1e ; fadd s23, s16, s18 ; wrap 2*phase (= s16) in [-0.5, 0.5]
+00d4: e4 02 38 9e ; fcvtzs x4, s23
+00d8: 99 00 22 9e ; scvtf s25, x4
+00dc: e0 22 39 1e ; fcmp s23, s25
+00e0: 4a 00 00 54 ; b.ge ph2_ok                  ; -> 0x0e8
+00e4: 39 3b 31 1e ; fsub s25, s25, s17
+00e8: 10 3a 39 1e ; ph2_ok: fsub s16, s16, s25 ; p2 in [-0.5, 0.5]
+00ec: 10 2a 30 1e ; fadd s16, s16, s16 ; t2 in [-1, 1]
+00f0: 17 c2 20 1e ; fabs s23, s16
+00f4: 37 3a 37 1e ; fsub s23, s17, s23
+00f8: 10 0a 37 1e ; fmul s16, s16, s23
+00fc: 10 0a 33 1e ; fmul s16, s16, s19 ; h2 = psin(2*phase)
+0100: 10 0a 34 1e ; fmul s16, s16, s20 ; 0.25 * h2
+0104: 10 2b 30 1e ; fadd s16, s24, s16 ; 0.75*fund + 0.25*h2
+0108: 10 0a 25 1e ; fmul s16, s16, s5 ; * env
+010c: 10 0a 27 1e ; fmul s16, s16, s7 ; * gain
+0110: 37 00 40 bd ; ldr  s23, [x1]
+0114: f7 2a 30 1e ; fadd s23, s23, s16 ; additive mix
+0118: 37 00 00 bd ; str  s23, [x1]
+011c: 21 10 00 91 ; add  x1, x1, #4
+0120: a5 08 26 1e ; fmul s5, s5, s6 ; env *= env_decay
+0124: 42 04 00 d1 ; sub  x2, x2, #1
+0128: ca ff ff 17 ; b    sloop                   ; -> 0x050
+012c: 00 00 00 bd ; done_synth: str s0, [x0]
+0130: 01 04 00 bd ; str  s1, [x0, #4]
+0134: 05 14 00 bd ; str  s5, [x0, #20]
+0138: e0 03 06 aa ; mov  x0, x6 ; return n_samples
+013c: c0 03 5f d6 ; ret
+0140: 00 00 80 d2 ; ret_zero: movz x0, #0
+0144: c0 03 5f d6 ; ret

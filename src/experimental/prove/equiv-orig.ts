@@ -104,6 +104,7 @@ export type ProveEquivOrigInput = {
   watchInputRegs?: readonly string[];
   requireXmm15Zero?: boolean;
   solverChoice?: SolverChoice;
+  crosscheckSolver?: boolean;
   timeoutMs?: number;
   rlimit?: number | null;
 };
@@ -271,11 +272,36 @@ export function proveEquivOrig(input: ProveEquivOrigInput): ProveEquivOrigReport
     };
   };
 
-  const solverInfo = resolveSolver(solverChoice);
-  if (solverInfo.ok === false) {
-    return makeFail(solverInfo.code, solverInfo.message, "unknown", "none");
+  const crosscheckEnabled = input.crosscheckSolver === true;
+  let primarySolver: "z3" | "bitwuzla";
+  let secondarySolver: "z3" | "bitwuzla" | null = null;
+  let solverLabel: string;
+
+  if (crosscheckEnabled) {
+    const z3Info = resolveSolver("z3");
+    const bwInfo = resolveSolver("bitwuzla");
+    if (z3Info.ok === false || bwInfo.ok === false) {
+      const missing: string[] = [];
+      if (z3Info.ok === false) missing.push("z3");
+      if (bwInfo.ok === false) missing.push("bitwuzla");
+      return makeFail(
+        "prove-solver-unavailable",
+        `--crosscheck-solver in equivalence mode requires both z3 and bitwuzla on PATH (missing ${missing.join(", ")})`,
+        "unknown",
+        "none",
+      );
+    }
+    primarySolver = "z3";
+    secondarySolver = "bitwuzla";
+    solverLabel = `z3-${z3Info.version}+bitwuzla-${bwInfo.version}`;
+  } else {
+    const solverInfo = resolveSolver(solverChoice);
+    if (solverInfo.ok === false) {
+      return makeFail(solverInfo.code, solverInfo.message, "unknown", "none");
+    }
+    primarySolver = solverInfo.solver;
+    solverLabel = `${solverInfo.solver}-${solverInfo.version}`;
   }
-  const solverLabel = `${solverInfo.solver}-${solverInfo.version}`;
 
   const emitted =
     input.target === "linux-aarch64"
@@ -300,8 +326,35 @@ export function proveEquivOrig(input: ProveEquivOrigInput): ProveEquivOrigReport
   }
 
   // 1. Non-vacuity check: at least one `(origPath, newPath)` pair must be satisfiable.
-  const feasRes = runSmt2(solverInfo.solver, emitted.feasibleSmt2, timeoutMs, rlimit);
-  if (feasRes.status !== "sat") {
+  const feasRes = runSmt2(primarySolver, emitted.feasibleSmt2, timeoutMs, rlimit);
+  if (secondarySolver !== null) {
+    const feasSec = runSmt2(secondarySolver, emitted.feasibleSmt2, timeoutMs, rlimit);
+    if (
+      (feasRes.status === "sat" && feasSec.status === "unsat") ||
+      (feasRes.status === "unsat" && feasSec.status === "sat")
+    ) {
+      return makeFail(
+        "prove-equiv-solver-disagreement",
+        `solver disagreement on equivalence feasibility check: ${primarySolver}=${feasRes.status} vs ${secondarySolver}=${feasSec.status}`,
+        "unknown",
+        solverLabel,
+        emitted.origPaths,
+        emitted.newPaths,
+        0,
+      );
+    }
+    if (feasRes.status !== "sat" || feasSec.status !== "sat") {
+      return makeFail(
+        "prove-equiv-vacuous",
+        `equivalence crosscheck feasibility check returned ${primarySolver}="${feasRes.status}", ${secondarySolver}="${feasSec.status}" (both must be "sat")`,
+        "unknown",
+        solverLabel,
+        emitted.origPaths,
+        emitted.newPaths,
+        0,
+      );
+    }
+  } else if (feasRes.status !== "sat") {
     return makeFail(
       "prove-equiv-vacuous",
       `equivalence feasibility check returned "${feasRes.status}" (expected "sat"): ${feasRes.detail}`,
@@ -317,15 +370,51 @@ export function proveEquivOrig(input: ProveEquivOrigInput): ProveEquivOrigReport
   let pairsChecked = 0;
   for (let i = 0; i < emitted.pairQueries.length; i++) {
     const q = emitted.pairQueries[i]!;
-    const res = runSmt2(solverInfo.solver, q.smt2, timeoutMs, rlimit);
+    const res = runSmt2(primarySolver, q.smt2, timeoutMs, rlimit);
     pairsChecked += 1;
 
-    if (res.status === "unsat") {
+    let effectiveStatus = res.status;
+    let effectiveDetail = res.detail;
+    let satSolver: "z3" | "bitwuzla" = primarySolver;
+    if (secondarySolver !== null) {
+      const secRes = runSmt2(secondarySolver, q.smt2, timeoutMs, rlimit);
+      if (
+        (res.status === "unsat" && secRes.status === "sat") ||
+        (res.status === "sat" && secRes.status === "unsat")
+      ) {
+        return makeFail(
+          "prove-equiv-solver-disagreement",
+          `solver disagreement on path pair ${String(q.pairIndex)}: ${primarySolver}=${res.status} vs ${secondarySolver}=${secRes.status}`,
+          "unknown",
+          solverLabel,
+          emitted.origPaths,
+          emitted.newPaths,
+          pairsChecked,
+        );
+      }
+      if (res.status === "unsat" && secRes.status === "unsat") {
+        effectiveStatus = "unsat";
+      } else if (res.status === "sat" && secRes.status === "sat") {
+        effectiveStatus = "sat";
+        satSolver = primarySolver;
+      } else if (res.status === "sat") {
+        effectiveStatus = "sat";
+        satSolver = primarySolver;
+      } else if (secRes.status === "sat") {
+        effectiveStatus = "sat";
+        satSolver = secondarySolver;
+      } else {
+        effectiveStatus = "unknown";
+        effectiveDetail = `${primarySolver}=${res.status} (${res.detail}); ${secondarySolver}=${secRes.status} (${secRes.detail})`;
+      }
+    }
+
+    if (effectiveStatus === "unsat") {
       continue;
     }
 
-    if (res.status === "sat") {
-      const modelRes = runSmt2(solverInfo.solver, q.modelSmt2, timeoutMs, rlimit);
+    if (effectiveStatus === "sat") {
+      const modelRes = runSmt2(satSolver, q.modelSmt2, timeoutMs, rlimit);
       const vals = parseGetValueBindings(modelRes.detail);
       const inputRegs: Record<string, string> = {};
       const names =
@@ -382,7 +471,7 @@ export function proveEquivOrig(input: ProveEquivOrigInput): ProveEquivOrigReport
 
     return makeFail(
       "prove-equiv-unknown",
-      `SMT solver returned "${res.status}" on path pair ${String(q.pairIndex)}: ${res.detail}`,
+      `SMT solver returned "${effectiveStatus}" on path pair ${String(q.pairIndex)}: ${effectiveDetail}`,
       "unknown",
       solverLabel,
       emitted.origPaths,

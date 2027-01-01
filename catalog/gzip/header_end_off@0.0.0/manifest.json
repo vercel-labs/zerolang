@@ -274,12 +274,13 @@
       "files": {
         "intent.md": "sha256:6899e5f9cf20c13cf82703246b7a420453089804075e2f54ea67f1ff423e0a00",
         "wasm32/code.hex": "sha256:2dee73ba6272d86b74cb96a7f2b52c775c511c24383fb4266dcf83f2ee956e88",
-        "wasm32/proof.json": "sha256:79422200eaf722c34eddcef69f2d4327c146f41d7d9296d686276e3798b19db3",
-        "wasm32/spec.json": "sha256:c81ba3980c61037daf208a613bde129017e4657b04d718e19f8c0dbd42ebf4b1",
+        "wasm32/proof.json": "sha256:177fc64daf2b6053a354932df4a0562c11745d02361a1f0f52566fb2cc470d3a",
+        "wasm32/spec.json": "sha256:3275888b0877b3f9a2d36760870ac02241158d74c2bfa1f4573ff2cdaaf5fd6c",
         "wasm32/tests/public.json": "sha256:89048fd8ce1d82c1de74c802ace372997de873635070fb4c58e367e3190bcf54"
       },
-      "bundle_digest": "sha256:865e188476ab7607f6428abc8f541e8a3ea9b39e44efe2d785985a949d80f094",
-      "tests_digest": "sha256:094819a7c0c581736d84245760fef9953c165cd50a91e8dd184565633ef94562"
+      "bundle_digest": "sha256:97fc55bc2d5e0f0350b7997890930a52a2e57c062feab62e0b7eeaa7b997471c",
+      "tests_digest": "sha256:094819a7c0c581736d84245760fef9953c165cd50a91e8dd184565633ef94562",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free): bit-exact RFC 1952 magic (1f 8b 08), flags <= 0x1f, FEXTRA 16-bit LE xlen, FNAME/FCOMMENT NUL terminator byte (buf[off - hcrc - 1] == 0) + zero-length FNAME witness, FHCRC +2, exact bounds, and mem_unchanged_all."
     }
   }
 }

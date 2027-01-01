@@ -1,0 +1,393 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "simd",
+  "name": "sub_u16x8",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "simd/sub_u16x8",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "simd/sub_u16x8",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:15ad4b3bbf09575ba126df8e670ee860133a83e579e1311fbb34816f5ff5c682",
+        "code_bytes": 19,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "dst",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "a",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack",
+                "rodata"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "b",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack",
+                "rodata"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 1,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "xmm0",
+            "xmm1",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (straight-line 128-bit SSE2 kernel, stack_bytes=0): bit-exact 16-byte lane output and frame_outside safety matching x86_64/spec.json across all inputs (including in-place aliasing).",
+      "files": {
+        "intent.md": "sha256:404f82ae7558cee2930bae255da1338e2e2f403965706047d97b230dc489a2fe",
+        "tests/public.json": "sha256:6e8baecb915f7e2b2226a3232771eb96073316710989fc51740c52e23d65c520",
+        "x86_64/code.hex": "sha256:3fc3568877613ba0da2f285210def9edb0d2a58d0e7fbc8622c3616a926d97c0",
+        "x86_64/spec.json": "sha256:65b82e481fb70cf7cccfd6f9759c1e3660b0736ec01fbfbcec8ac5ac4038f0f4"
+      },
+      "bundle_digest": "sha256:fe18492531bc4c10619d6e50ad39c529099e217728fb13af4cb36fc8b4396c67",
+      "tests_digest": "sha256:4c190fe01da2772dc36ee81a565987c354234e004fe5a5c1fcdda9d40bfc1c93"
+    },
+    "arm64": {
+      "id": "simd-arm64/sub_u16x8",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "simd-arm64/sub_u16x8",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:ec9c32d6d3782a74325ce7b4b42f50223b45cfb0ea0d05b776607d5c0d2f194e",
+        "code_bytes": 24,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "dst",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "a",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack",
+                "rodata"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "b",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack",
+                "rodata"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 1,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "v0",
+            "v1"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31",
+            "flags"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (straight-line 128-bit NEON kernel, stack_bytes=0): bit-exact 16-byte lane output and frame_outside safety matching arm64/spec.json across all inputs (including in-place aliasing).",
+      "files": {
+        "arm64/code.hex": "sha256:2cc308dbcb3618163b805128a1ebe561c6bff0710ba5e4d8d88eca906e5621e1",
+        "arm64/spec.json": "sha256:65b82e481fb70cf7cccfd6f9759c1e3660b0736ec01fbfbcec8ac5ac4038f0f4",
+        "intent.md": "sha256:404f82ae7558cee2930bae255da1338e2e2f403965706047d97b230dc489a2fe",
+        "tests/public.json": "sha256:6e8baecb915f7e2b2226a3232771eb96073316710989fc51740c52e23d65c520"
+      },
+      "bundle_digest": "sha256:57b0be526790d604a854381604cb1e10142e0a81639f1eda614f88faa66b869a",
+      "tests_digest": "sha256:4c190fe01da2772dc36ee81a565987c354234e004fe5a5c1fcdda9d40bfc1c93"
+    },
+    "wasm32": {
+      "id": "simd-wasm/sub_u16x8",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "simd-wasm/sub_u16x8",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:afc168df265ee762ee44b173e8450ede6b971170cbada30f02811a5bf11b8755",
+        "code_bytes": 120,
+        "export": "sub_u16x8",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "a",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "b",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (straight-line Wasm SIMD128 kernel): bit-exact 16-byte lane output, bounds guards, and frame_outside safety matching wasm32/spec.json across all inputs (including in-place aliasing).",
+      "files": {
+        "intent.md": "sha256:404f82ae7558cee2930bae255da1338e2e2f403965706047d97b230dc489a2fe",
+        "wasm32/code.hex": "sha256:00189ba484052a95982f5eecbd402867f9ac6fdcbf76af00a9571ad0f748520d",
+        "wasm32/spec.json": "sha256:afee500ae34cd78d31b8c30dd25f335d42d00e7a936c1d4abb0cec8e08c1a9d4",
+        "wasm32/tests/public.json": "sha256:de99a7bb266822feb3ba85152f7efa802ad2c8bb4f727d93b933d6888196a119"
+      },
+      "bundle_digest": "sha256:4db1cc53df7e67cee4ae845bac4afed9e452f0b9f1db75f184b73961d408eb7e",
+      "tests_digest": "sha256:ca731dfc515fa619d71033d6f7dfb35457fad3618e62ffa8b8a7b9b6c0a1048f"
+    }
+  }
+}

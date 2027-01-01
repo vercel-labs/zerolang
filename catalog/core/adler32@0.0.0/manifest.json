@@ -112,9 +112,11 @@
       "files": {
         "intent.md": "sha256:2eb702b9612fa7ae6ff1190ff3ef7c945977843488b3945459a5db9a192984cd",
         "x86_64/code.hex": "sha256:d7d2c99b59b7864c93f2fed6c18619c35404e1265795617d9cf754bf31965c95",
+        "x86_64/proof.json": "sha256:0158ca040c122e01a86e00fa40dc6ab14dc1db4f1a20d0a2e51eef694bd606e0",
+        "x86_64/spec.json": "sha256:d0d27eb95527ff7dbd489fa9632d3eccd83fdd97007971ca10a070635660a8b5",
         "x86_64/tests/public.json": "sha256:5c7a9270c5556ae118c638cbece053348752a96e219014761eb8521e0747d367"
       },
-      "bundle_digest": "sha256:66ba03a4afb74dc4ea4574858645741c0c34b92621d5e039f5c08bdce90e58d9",
+      "bundle_digest": "sha256:f94553d162b3782ef44c470bef5c7f159e0ac77eb0a717c21a8cdf207be24a3b",
       "tests_digest": "sha256:90e156c526410f7d860a0a0ff7049702762d66f77be50d347f173588e275fe92"
     },
     "arm64": {
@@ -305,10 +307,13 @@
       "files": {
         "intent.md": "sha256:2eb702b9612fa7ae6ff1190ff3ef7c945977843488b3945459a5db9a192984cd",
         "wasm32/code.hex": "sha256:65805c1a36bf9015e34c09c1c07aec646f95416bde5f0c4721ec1324794eddbb",
+        "wasm32/proof.json": "sha256:c5c33cc2c775259ea105940ad9bac3ba9dc5c946f324b0b898dcf7095856fd4d",
+        "wasm32/spec.json": "sha256:fca732b8afe9bc55b85caa3304aefba5b3f3a85ed9b19080679a5725d32f6683",
         "wasm32/tests/public.json": "sha256:1f15876495eaecb8630a3fa9253594295a74a3256bf54801cf20731ab406ad9c"
       },
-      "bundle_digest": "sha256:1a0351d1f84bf2f3d506a7f318e0c3ef7839bfb2fc72d15c579730cbaa56fbe8",
-      "tests_digest": "sha256:c38dedfafd7734a6aa0ae238acbd185d435e4eaec7d28ba4d056d37e047dcee2"
+      "bundle_digest": "sha256:48cbcaad2389d629ea634d00fdf441a6ecbf7ae6088460090d9cc3361f79c5c5",
+      "tests_digest": "sha256:c38dedfafd7734a6aa0ae238acbd185d435e4eaec7d28ba4d056d37e047dcee2",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires len <= 4096 && buf + len <= 65536): mem_unchanged_all, len == 0 -> seed, canonical s1,s2 < 65521 bounds on len >= 1, exact 1- and 2-byte RFC 1950 Adler-32 witnesses for seed == 1, and loop termination; arbitrary seeds and multi-byte streams are additionally verified by the concrete test suite."
     }
   }
 }

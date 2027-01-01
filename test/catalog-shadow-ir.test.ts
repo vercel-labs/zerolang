@@ -66,7 +66,8 @@ test("step7 catalog shadow mode: every discovered native bundle matches legacy v
       if (res.diff.unexpected) {
         unexpected.push(res.diff);
       } else {
-        knownGapsSeen.push(res.id);
+        const g = res.diff.knownGap;
+        knownGapsSeen.push(g?.version !== undefined ? `${res.id}@${g.version}` : res.id);
       }
     } else if (res.oldResult.ok && res.irResult.ok) {
       bothAccepted += 1;
@@ -86,7 +87,7 @@ test("step7 catalog shadow mode: every discovered native bundle matches legacy v
   assert.equal(bothRefused, 0);
   assert.deepEqual(
     knownGapsSeen.sort(),
-    CATALOG_CUTOVER_KNOWN_GAPS.map((g) => g.id).sort(),
+    CATALOG_CUTOVER_KNOWN_GAPS.map((g) => (g.version !== undefined ? `${g.id}@${g.version}` : g.id)).sort(),
   );
   assert.equal(bothAccepted + bothRefused + knownGapsSeen.length, liveNative.length);
   assert.ok(totalExactInsns > 2000 && totalHavocInsns > 1500);

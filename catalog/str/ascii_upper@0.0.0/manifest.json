@@ -331,10 +331,13 @@
       "files": {
         "intent.md": "sha256:b31676ab73d81eb6dde1e122fdd1c80dd79083d1f17c842178997218ef7c2605",
         "wasm32/code.hex": "sha256:8a1f446137bf7c9e1fa4a0af92fa866dd3e2d4dc289fd0b61aa0f91adb898862",
+        "wasm32/proof.json": "sha256:e0a37774b64ea325b0afcf906da7ca10dafb48f445cfd792b2e0da54c4dce187",
+        "wasm32/spec.json": "sha256:9d2167728c13c8a731ac189ebc5a7db2fdf04102c1613f0cee6bc0ea6a159660",
         "wasm32/tests/public.json": "sha256:02822612f2f70712a421b4537df101f5cd906ffbf6f8276f0fca636e166d1aeb"
       },
-      "bundle_digest": "sha256:81784666bee0d940f72a6e5ab6df4678f955f290a917a69f6f0c7bd0b4b8f748",
-      "tests_digest": "sha256:9bf8a7cc324c800e86f4c5e206d3a969377f3122d1978a75b01e9b65dc48df84"
+      "bundle_digest": "sha256:1df97cb444c6c3da1b00fe23a7f4c85cfb7c7c2dcbd4c90cb418fd53d0ef4da7",
+      "tests_digest": "sha256:9bf8a7cc324c800e86f4c5e206d3a969377f3122d1978a75b01e9b65dc48df84",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free): ASCII lowercase-to-uppercase copy — exact written==len (0 + mem_unchanged_all on OOB/empty), bit-exact dst[0] & dst[len-1] conversion for disjoint buffers, and frame_outside(dst, 0, len)."
     }
   }
 }

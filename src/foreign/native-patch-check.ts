@@ -1107,6 +1107,8 @@ export function checkNativePatch(
       abiIdNs,
       argContractNs,
       normalizedStructNs,
+      resolved.codeBytes,
+      normalizedClobberNs,
     );
     if (replRes.ok === false) {
       return failCheck(replRes.code, replRes.message);

@@ -168,6 +168,140 @@
       },
       "bundle_digest": "sha256:f1072719aad457cc424aa6e16f20cddb3f68614427971610f4df4d859ea8c1fa",
       "tests_digest": "sha256:fccec1f9f87043a971294f9024eb512f2e12ebd288a0b1cd2f53e694a79198ef"
+    },
+    "arm64": {
+      "id": "shade-arm64/sky_atmosphere",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "shade-arm64/sky_atmosphere",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:da48ccb1013cf20f4120960af1aa348f544284b39caade6b06210462ac1ef3f6",
+        "code_bytes": 1036,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "v0",
+              "name": "ray_dir",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "v1",
+              "name": "sun_dir",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "v2",
+              "name": "atm_params",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "v0",
+              "name": "radiance_and_transmittance",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v28",
+            "v29",
+            "v30",
+            "v31",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:91485faaf9d689bd79c18261e132ed0d57dd8af5551d9c09590091acfa0965f2",
+        "intent.md": "sha256:13a8a83c46b4d448dcc011e178b5fe3b425ce575e112051a3ea68b466f9db991",
+        "tests/public.json": "sha256:15f13f521163af4dc6c12ec35de5b2655b9358b76ed60655ed997404eedf7250"
+      },
+      "bundle_digest": "sha256:92f8eb4b5d31caacdea054b1aa01ed8e696ed8ab66fed6790c229aab8ff0e5b0",
+      "tests_digest": "sha256:3603132baa8005d1f5766bbddc75a8341c1192503482c5a57955da14eea881c2"
     }
   }
 }

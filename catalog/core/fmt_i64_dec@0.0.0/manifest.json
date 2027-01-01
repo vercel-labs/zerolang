@@ -268,10 +268,13 @@
       "files": {
         "intent.md": "sha256:f5a7d9561d352497448456e49c49ff8f65159f60b2b3c514efb74b14a17979c0",
         "wasm32/code.hex": "sha256:715e2b44a9edb314c1bd29e14c02da9b3414e145641db54a0105ba389a710172",
+        "wasm32/proof.json": "sha256:f8807a4af7fc0dddd92287537e8dd9150298a139191977d1ab95fdfffd63a557",
+        "wasm32/spec.json": "sha256:6bae5c7b456c3dacff5b19e1071eb451acb6a6cbc81af0c77803f00a837b3c44",
         "wasm32/tests/public.json": "sha256:2fbb76cb0fe93b3a79244cfe4b8286b83e9a4916fa5222fb64946feea9fc70bd"
       },
-      "bundle_digest": "sha256:323b712ad4b88f783ef084062956746cd7c359778be38ddf7c4b6f871e1cf803",
-      "tests_digest": "sha256:93cfba0d133401d06c74c755093c83eb704e677216eea022ff00c07a5f3e4891"
+      "bundle_digest": "sha256:5b953c95fe1628e5ed1df2f37c6a23518529cdcff976e0d1def87baa1277b79e",
+      "tests_digest": "sha256:93cfba0d133401d06c74c755093c83eb704e677216eea022ff00c07a5f3e4891",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): OOB -> 0 + mem_unchanged_all, frame_outside(dst, 0, 21), 1 <= len <= 21, leading '-' on negative inputs, exact decimal formatting for 0, 1..9, and -9..-1, and emit/reverse loop termination; multi-digit values and INT64_MIN are additionally verified by the concrete test suite."
     }
   }
 }

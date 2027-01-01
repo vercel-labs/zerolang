@@ -132,10 +132,13 @@
       "files": {
         "intent.md": "sha256:6b583cfb84bdbcfd89de88a4be49cd6fc7295207600f40e0de6781cc269f2675",
         "tests/public.json": "sha256:616bac97efac65788569e361e61d66850a00897b8f2e2aafab5ce6f94f2a9045",
-        "x86_64/code.hex": "sha256:01e8ccd3141d68c4fc8e338d1d5caa5077775fe955869f28d7d2fdd569476994"
+        "x86_64/code.hex": "sha256:01e8ccd3141d68c4fc8e338d1d5caa5077775fe955869f28d7d2fdd569476994",
+        "x86_64/proof.json": "sha256:c2e39808c57006fddaf0465acd94307b2c6ce3fee714fb09b00084454a3991a8",
+        "x86_64/spec.json": "sha256:2140e1d0f79af87289bf40561603310a4759d0b7572c1275a5838f9df599af5d"
       },
-      "bundle_digest": "sha256:9e7b34bed9d139ad9c701dc492a0a4ac81a442dc54cec9ed6a9fc4da736b672c",
-      "tests_digest": "sha256:442501e6b263dcab64e96011b3c33fcf561b62e079e27aabdf5ea16812144c15"
+      "bundle_digest": "sha256:01294d5a6024c9a842db57bbc730d4eb32c8c79fc85d2ba8eebb9842fab2ab43",
+      "tests_digest": "sha256:442501e6b263dcab64e96011b3c33fcf561b62e079e27aabdf5ea16812144c15",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): mem_unchanged_all, equal in {0, 1}, length-mismatch rejection, empty-span equality, exact 1-byte and 8-byte QWORD iff witnesses, first-byte mismatch rejection, and first/last byte soundness on equal == 1; arbitrary interior-byte positions are additionally verified by the concrete test suite."
     },
     "arm64": {
       "id": "core-arm64/span_eq",

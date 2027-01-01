@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "union_nibbles",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "offset": 320,
+          "hex": "0102030405060708090a0b0c0d0e0f00"
+        },
+        {
+          "offset": 384,
+          "hex": "f0e0d0c0b0a0908070605040302010ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:320",
+            "i32:384"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "f1e2d3c4b5a69788796a5b4c3d2e1fff"
+        }
+      ]
+    },
+    {
+      "name": "idempotent",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "offset": 320,
+          "hex": "aa55aa55aa55aa55aa55aa55aa55aa55"
+        },
+        {
+          "offset": 384,
+          "hex": "aa55aa55aa55aa55aa55aa55aa55aa55"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:320",
+            "i32:384"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "aa55aa55aa55aa55aa55aa55aa55aa55"
+        }
+      ]
+    }
+  ]
+}
