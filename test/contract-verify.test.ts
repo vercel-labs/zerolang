@@ -1118,6 +1118,11 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "shade/caustic_clearcoat_f32", code: "capacity-overflow" },
   { id: "tex/proc_marble_f32", code: "capacity-overflow" },
   { id: "tex/proc_brushed_metal_f32", code: "capacity-overflow" },
+  // Phase 0 PR-02c (AArch64 ports: 4-deep A-Trous loop, `(w*h)*4` raster span, & >256B `zerolang-leaf-arm64-v1` PNG encoders)
+  { id: "img-arm64/denoise_atrous", code: "non-monotone-back-edge" },
+  { id: "img-arm64/write_png_stored", code: "capacity-overflow" },
+  { id: "img-arm64/write_png_stream", code: "capacity-overflow" },
+  { id: "rast-arm64/tri_raster_z", code: "illegal-memory-access" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
