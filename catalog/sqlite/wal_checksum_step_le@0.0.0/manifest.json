@@ -301,10 +301,13 @@
       "files": {
         "intent.md": "sha256:8303fa3662f1b553cb7fc0775e3c6c6f6af40fc76d0bc6cdec8cd8c2468d1fc7",
         "wasm32/code.hex": "sha256:040c46211eb783e62aa89d81c3bd53ffa6223b6360636a0cfa2235c4d7b19c27",
+        "wasm32/proof.json": "sha256:a73cc9eaa26065bde061bf69757fd76e9dd9cd8156d84df6183e43187774cdaf",
+        "wasm32/spec.json": "sha256:fa93f86bc372d51101542a0d1116d8211e94e7205472e6a67d4eed790e07a7e5",
         "wasm32/tests/public.json": "sha256:4a7aef1ed50d9405ad34e01642d431e0c20cc2ca5fab21b7baaafbd25bd18886"
       },
-      "bundle_digest": "sha256:fe48952b3a59b273c65820a25e2f89025930c7516b6389122b2924c48d4e2deb",
-      "tests_digest": "sha256:094f5ba5ca38065ba6c79d5f56d782f0da7c78e512a9d17114dc23a1040710f4"
+      "bundle_digest": "sha256:11be52bd0e9fbab253bd7606e20e35691314a4c2c3afb403b08f59804b642933",
+      "tests_digest": "sha256:094f5ba5ca38065ba6c79d5f56d782f0da7c78e512a9d17114dc23a1040710f4",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free): bit-exact SQLite little-endian WAL checksum recurrence (OOB/short identity and exact 8-byte block checksum coupling buf[0..8) and init -> checksum) and mem_unchanged_all."
     }
   }
 }
