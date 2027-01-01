@@ -4123,11 +4123,25 @@ function certifyWasmLoops(
   funcIndex: number = -1,
   waiverChecker: WasmWaiverChecker | null = null,
   waivedOut: WasmWaivedSite[] | null = null,
+  workBudget: { remaining: number } | null = null,
 ): Failure | null {
+  const makeBudgetFailure = (insn: WasmInsn): Failure => ({
+    code: "wasm-verify-budget",
+    message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+    offset: insn.offset,
+    bytesHex: insn.bytesHex,
+    invariant: "capacity",
+  });
+
   for (let li = 0; li < loops.length; li++) {
     const loop = loops[li]!;
     if (loop.backEdges.length === 0) {
       continue;
+    }
+    const hdrInsn = insns[loop.headerPc] as WasmInsn;
+    if (workBudget !== null) {
+      workBudget.remaining -= loop.endPc - loop.headerPc + loop.exitGuards.length;
+      if (workBudget.remaining < 0) return makeBudgetFailure(hdrInsn);
     }
 
     const updatesByLocal = new Map<number, StepUpdate[]>();
@@ -4206,12 +4220,38 @@ function certifyWasmLoops(
       }
     }
 
+    // Index exit guards by referenced local once per loop so each induction local
+    // inspects only guards mentioning it instead of rescanning all exit guards per back edge.
+    const exitGuardsByLocal = new Map<number, ExitGuard[]>();
+    const addExitGuardFor = (loc: number, eg: ExitGuard): void => {
+      if (loc < 0) return;
+      let list = exitGuardsByLocal.get(loc);
+      if (list === undefined) {
+        list = [];
+        exitGuardsByLocal.set(loc, list);
+      }
+      list.push(eg);
+    };
+    for (let ei = 0; ei < loop.exitGuards.length; ei++) {
+      const eg = loop.exitGuards[ei]!;
+      if (eg.guardCmp !== null) {
+        if (eg.guardCmp.lhsLocal >= 0) addExitGuardFor(eg.guardCmp.lhsLocal, eg);
+        if (eg.guardCmp.rhsLocal >= 0 && eg.guardCmp.rhsLocal !== eg.guardCmp.lhsLocal) {
+          addExitGuardFor(eg.guardCmp.rhsLocal, eg);
+        }
+      } else if (eg.directCondLocal >= 0) {
+        addExitGuardFor(eg.directCondLocal, eg);
+      }
+    }
+
     const certifiedList: CertifiedInduction[] = [];
     const stepSummaryMap = new Map<number, LoopStepSummary>();
     let specificFailure: Failure | null = null;
+    let budgetFailure: Failure | null = null;
     const entrySnap = loopEntrySnapshots.get(li) ?? null;
 
     updatesByLocal.forEach((updates, v) => {
+      if (budgetFailure !== null) return;
       if (nonStepLocals.has(v)) return;
       if (updates.length === 0) return;
       const vWidth: 32 | 64 = localTypes[v] === VAL_I64 ? 64 : 32;
@@ -4250,19 +4290,56 @@ function certifyWasmLoops(
       }
 
       let firstUpdatePc = loop.endPc;
+      let firstUncondUpdatePc = loop.endPc;
       for (let u = 0; u < updates.length; u++) {
-        if (updates[u]!.pc < firstUpdatePc) firstUpdatePc = updates[u]!.pc;
+        const upd = updates[u]!;
+        if (upd.pc < firstUpdatePc) firstUpdatePc = upd.pc;
+        if (!upd.inBranch && upd.pc < firstUncondUpdatePc) firstUncondUpdatePc = upd.pc;
       }
       const singleUncondPc = updates.length === 1 && !updates[0]!.inBranch ? updates[0]!.pc : -1;
       stepSummaryMap.set(v, { width: vWidth, sign, totalStep, firstUpdatePc, singleUncondPc });
 
-      const hasUnconditionalUpdateBefore = (pc: number): boolean => {
-        for (let u = 0; u < updates.length; u++) {
-          const upd = updates[u]!;
-          if (!upd.inBranch && upd.pc < pc) return true;
+      const vExits = exitGuardsByLocal.get(v);
+      if (workBudget !== null) {
+        workBudget.remaining -= 1 + loop.backEdges.length + (vExits !== undefined ? vExits.length : 0);
+        if (workBudget.remaining < 0) {
+          budgetFailure = makeBudgetFailure(hdrInsn);
+          return;
         }
-        return false;
-      };
+      }
+
+      // Precompute earliest exit guard certifying `v` once across all `br` back edges.
+      let earliestCertExitPc = loop.endPc + 1;
+      let exitWrapFailure: Failure | null = null;
+      if (vExits !== undefined && vExits.length > 0) {
+        const refInsn = loop.backEdges[0]!.insn;
+        for (let ei = 0; ei < vExits.length; ei++) {
+          const eg = vExits[ei]!;
+          if (eg.pc >= earliestCertExitPc) continue;
+          const egRes = guardCertifiesLocal(
+            v,
+            vWidth,
+            sign,
+            totalStep,
+            eg.guardCmp,
+            eg.guardNegated,
+            eg.directCondLocal,
+            updatesByLocal,
+            nonStepLocals,
+            lenLocalIdx,
+            maxInputBytes,
+            maxLoopUpperBound64,
+            entrySnap,
+            eg.pc < firstUpdatePc,
+            refInsn,
+          );
+          if (egRes.ok) {
+            earliestCertExitPc = eg.pc;
+          } else if (egRes.wrapFailure !== null && exitWrapFailure === null) {
+            exitWrapFailure = egRes.wrapFailure;
+          }
+        }
+      }
 
       let allBackEdgesGuarded = true;
       for (let bi = 0; bi < loop.backEdges.length; bi++) {
@@ -4272,7 +4349,7 @@ function certifyWasmLoops(
           allBackEdgesGuarded = false;
           break;
         }
-        if (!hasUnconditionalUpdateBefore(be.pc)) {
+        if (!(firstUncondUpdatePc < be.pc)) {
           allBackEdgesGuarded = false;
           break;
         }
@@ -4304,38 +4381,11 @@ function certifyWasmLoops(
 
         // For an unconditional `br` back edge, also accept a dominating top-of-loop exit guard
         // (`block $exit; loop $L; <exit-cond>; br_if $exit; ...; v += k; br $L; end; end`).
-        // An exit guard is truly top-tested ONLY when it executes before `firstUpdatePc`.
         if (be.kind === "br") {
-          let exitCertified = false;
-          for (let ei = 0; ei < loop.exitGuards.length; ei++) {
-            const eg = loop.exitGuards[ei]!;
-            if (eg.pc >= be.pc) continue;
-            const egRes = guardCertifiesLocal(
-              v,
-              vWidth,
-              sign,
-              totalStep,
-              eg.guardCmp,
-              eg.guardNegated,
-              eg.directCondLocal,
-              updatesByLocal,
-              nonStepLocals,
-              lenLocalIdx,
-              maxInputBytes,
-              maxLoopUpperBound64,
-              entrySnap,
-              eg.pc < firstUpdatePc,
-              be.insn,
-            );
-            if (egRes.ok) {
-              exitCertified = true;
-              break;
-            }
-            if (egRes.wrapFailure !== null && certifiedList.length === 0) {
-              specificFailure = egRes.wrapFailure;
-            }
+          if (earliestCertExitPc < be.pc) continue;
+          if (exitWrapFailure !== null && certifiedList.length === 0) {
+            specificFailure = exitWrapFailure;
           }
-          if (exitCertified) continue;
         }
 
         allBackEdgesGuarded = false;
@@ -4356,6 +4406,10 @@ function certifyWasmLoops(
         });
       }
     });
+
+    if (budgetFailure !== null) {
+      return budgetFailure;
+    }
 
     stepSummariesOut.set(li, stepSummaryMap);
     if (certifiedList.length > 0) {
@@ -4389,12 +4443,11 @@ function certifyWasmLoops(
       }
       return sf;
     }
-    const hdr = insns[loop.headerPc] as WasmInsn;
     return {
       code: "unbounded-loop",
-      message: `loop at offset ${String(hdr.offset)} has no certified monotone induction variable with a wrap-safe back-edge guard`,
-      offset: hdr.offset,
-      bytesHex: hdr.bytesHex,
+      message: `loop at offset ${String(hdrInsn.offset)} has no certified monotone induction variable with a wrap-safe back-edge guard`,
+      offset: hdrInsn.offset,
+      bytesHex: hdrInsn.bytesHex,
       invariant: "bounded-loops",
     };
   }
@@ -7979,17 +8032,34 @@ const MAX_LOOP_BACK_EDGES = 256;
         callCtx !== null ? callCtx.selfIndex : -1,
         waiverChecker,
         waivedOut,
+        bodyWorkBudget,
       );
       if (loopErr !== null) {
         finalFailure = loopErr;
         break;
       }
 
-      for (let li = 0; li < loopRanges.length; li++) {
+      const chargeRefinementBudget = (cost: number, insn: WasmInsn): boolean => {
+        bodyWorkBudget.remaining -= cost;
+        if (bodyWorkBudget.remaining < 0) {
+          finalFailure = {
+            code: "wasm-verify-budget",
+            message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+            offset: insn.offset,
+            bytesHex: insn.bytesHex,
+            invariant: "capacity",
+          };
+          return false;
+        }
+        return true;
+      };
+
+      for (let li = 0; li < loopRanges.length && finalFailure === null; li++) {
         const loop = loopRanges[li]!;
         if (loop.backEdges.length === 0) continue;
         const certList = certifiedInductions.get(li);
         if (certList === undefined || certList.length === 0) continue;
+        const hdrInsn = insns[loop.headerPc] as WasmInsn;
         const entrySnap = loopEntrySnapshots.get(li) ?? null;
 
         const makeLoopScratch = (backEdgeLocals: readonly AbsVal[]): AbsVal[] => {
@@ -8016,6 +8086,111 @@ const MAX_LOOP_BACK_EDGES = 256;
           return scratch;
         };
 
+        // Precompute exit-guard refinements ONCE per loop across all certified counters using a
+        // single joined scratch state, charging every build and guard evaluation to `bodyWorkBudget`.
+        type ExitGuardFact = { pc: number; lo: number; hi: number; isInt: boolean };
+        const egFactsByLocal = new Map<number, ExitGuardFact[]>();
+        const pushEgFact = (loc: number, fact: ExitGuardFact): void => {
+          let list = egFactsByLocal.get(loc);
+          if (list === undefined) {
+            list = [];
+            egFactsByLocal.set(loc, list);
+          }
+          list.push(fact);
+        };
+
+        if (loop.exitGuards.length > 0) {
+          const joinCost = localTypes.length * loop.backEdges.length;
+          if (!chargeRefinementBudget(joinCost > 0 ? joinCost : 1, hdrInsn)) break;
+          const joinedScratch = makeLoopScratch(loop.backEdges[0]!.backEdgeLocals);
+          for (let bi = 1; bi < loop.backEdges.length; bi++) {
+            const beLocs = loop.backEdges[bi]!.backEdgeLocals;
+            for (let k = 0; k < localTypes.length; k++) {
+              if (k === lenLocalIdx || loopMutatedLocals[li]!.has(k)) continue;
+              const bv = beLocs[k];
+              if (bv !== undefined) {
+                joinedScratch[k] = joinAbs(joinedScratch[k]!, bv);
+              }
+            }
+          }
+
+          for (let ei = 0; ei < loop.exitGuards.length; ei++) {
+            const eg = loop.exitGuards[ei]!;
+            if (!chargeRefinementBudget(1, hdrInsn)) break;
+            if (eg.guardCmp !== null) {
+              const cmp = eg.guardCmp;
+              const truth = !eg.guardNegated;
+              const lhs = cmp.lhsLocal;
+              const rhs = cmp.rhsLocal;
+              const agLoc =
+                cmp.alignGuard !== undefined && cmp.alignGuard !== null ? cmp.alignGuard.localIdx : -1;
+              const touchesAllZeroLocals = cmp.op === 0x45 && !truth && cmp.lhsIsLen;
+              let workScratch: AbsVal[];
+              let origLhs: AbsVal | undefined;
+              let origRhs: AbsVal | undefined;
+              let origAg: AbsVal | undefined;
+              if (touchesAllZeroLocals) {
+                if (!chargeRefinementBudget(localTypes.length, hdrInsn)) break;
+                workScratch = joinedScratch.map(cloneAbs);
+              } else {
+                workScratch = joinedScratch;
+                if (lhs >= 0 && lhs < workScratch.length) {
+                  origLhs = workScratch[lhs];
+                  workScratch[lhs] = cloneAbs(origLhs!);
+                }
+                if (rhs >= 0 && rhs < workScratch.length && rhs !== lhs) {
+                  origRhs = workScratch[rhs];
+                  workScratch[rhs] = cloneAbs(origRhs!);
+                }
+                if (agLoc >= 0 && agLoc < workScratch.length && agLoc !== lhs && agLoc !== rhs) {
+                  origAg = workScratch[agLoc];
+                  workScratch[agLoc] = cloneAbs(origAg!);
+                }
+              }
+              refineLocalsFromCmp(workScratch, cmp, truth, lenLocalIdx, effectiveMaxInputBytes, null, true);
+              if (lhs >= 0 && lhs < workScratch.length) {
+                const sv = workScratch[lhs]!;
+                if (sv.kind === "int" || sv.kind === "len") {
+                  pushEgFact(lhs, { pc: eg.pc, lo: sv.lo, hi: sv.hi, isInt: sv.kind === "int" });
+                }
+              }
+              if (rhs >= 0 && rhs < workScratch.length && rhs !== lhs) {
+                const sv = workScratch[rhs]!;
+                if (sv.kind === "int" || sv.kind === "len") {
+                  pushEgFact(rhs, { pc: eg.pc, lo: sv.lo, hi: sv.hi, isInt: sv.kind === "int" });
+                }
+              }
+              if (!touchesAllZeroLocals) {
+                if (origLhs !== undefined) workScratch[lhs] = origLhs;
+                if (origRhs !== undefined) workScratch[rhs] = origRhs;
+                if (origAg !== undefined) workScratch[agLoc] = origAg;
+              }
+            } else if (eg.directCondLocal >= 0 && !eg.guardNegated) {
+              pushEgFact(eg.directCondLocal, { pc: eg.pc, lo: 1, hi: U32_MAX, isInt: true });
+            }
+          }
+          if (finalFailure !== null) break;
+        }
+
+        // Precompute guarded back-edge refinements ONCE per back edge, charging `bodyWorkBudget`.
+        const beRefinedByEdge: (Map<number, AbsVal> | null)[] = new Array<Map<number, AbsVal> | null>(
+          loop.backEdges.length,
+        ).fill(null);
+        for (let bi = 0; bi < loop.backEdges.length; bi++) {
+          const be = loop.backEdges[bi]!;
+          if (be.guardCmp === null) continue;
+          if (!chargeRefinementBudget(1 + localTypes.length, be.insn)) break;
+          const scratch = makeLoopScratch(be.backEdgeLocals);
+          refineLocalsFromCmp(scratch, be.guardCmp, !be.guardNegated, lenLocalIdx, effectiveMaxInputBytes, null, true);
+          const refinedMap = new Map<number, AbsVal>();
+          const lhs = be.guardCmp.lhsLocal;
+          const rhs = be.guardCmp.rhsLocal;
+          if (lhs >= 0 && lhs < scratch.length) refinedMap.set(lhs, scratch[lhs]!);
+          if (rhs >= 0 && rhs < scratch.length && rhs !== lhs) refinedMap.set(rhs, scratch[rhs]!);
+          beRefinedByEdge[bi] = refinedMap;
+        }
+        if (finalFailure !== null) break;
+
         const refMap = new Map<
           number,
           { width: 32 | 64; lo: number; hi: number; maxMinusLen: number | null; sign: number; reqEntryLo?: number }
@@ -8030,29 +8205,30 @@ const MAX_LOOP_BACK_EDGES = 256;
           const v = cert.localIdx;
           const vWidth: 32 | 64 = cert.width;
           const vMaxBound = vWidth === 64 ? SAFE_U64_MAX : U32_MAX;
+          const vEgFacts = egFactsByLocal.get(v);
+          if (
+            !chargeRefinementBudget(
+              1 + loop.backEdges.length + (vEgFacts !== undefined ? vEgFacts.length : 0),
+              hdrInsn,
+            )
+          ) {
+            break;
+          }
 
           if (cert.sign < 0) {
             // Descending induction local: check underflow-free top-tested and bottom-tested lower guards.
             let topGuardMinLo = 0;
             let topGuardPc = -1;
-            const refLocals = loop.backEdges[0]!.backEdgeLocals;
-            for (let ei = 0; ei < loop.exitGuards.length; ei++) {
-              const eg = loop.exitGuards[ei]!;
-              if (eg.pc >= cert.firstUpdatePc) continue;
-              let lo = 0;
-              if (eg.guardCmp !== null) {
-                const scratch = makeLoopScratch(refLocals);
-                refineLocalsFromCmp(scratch, eg.guardCmp, !eg.guardNegated, lenLocalIdx, effectiveMaxInputBytes, null, true);
-                const sv = scratch[v];
-                if (sv !== undefined && (sv.kind === "int" || sv.kind === "len")) lo = sv.lo;
-              } else if (eg.directCondLocal === v && !eg.guardNegated) {
-                lo = 1;
-              }
-              if (lo > topGuardMinLo) {
-                topGuardMinLo = lo;
-              }
-              if (lo >= cert.totalStep && (topGuardPc < 0 || eg.pc < topGuardPc)) {
-                topGuardPc = eg.pc;
+            if (vEgFacts !== undefined) {
+              for (let ei = 0; ei < vEgFacts.length; ei++) {
+                const f = vEgFacts[ei]!;
+                if (f.pc >= cert.firstUpdatePc) continue;
+                if (f.lo > topGuardMinLo) {
+                  topGuardMinLo = f.lo;
+                }
+                if (f.lo >= cert.totalStep && (topGuardPc < 0 || f.pc < topGuardPc)) {
+                  topGuardPc = f.pc;
+                }
               }
             }
 
@@ -8061,9 +8237,7 @@ const MAX_LOOP_BACK_EDGES = 256;
               const be = loop.backEdges[bi]!;
               let beLo = 0;
               if (be.guardCmp !== null) {
-                const scratch = makeLoopScratch(be.backEdgeLocals);
-                refineLocalsFromCmp(scratch, be.guardCmp, !be.guardNegated, lenLocalIdx, effectiveMaxInputBytes, null, true);
-                const sv = scratch[v];
+                const sv = beRefinedByEdge[bi]?.get(v);
                 if (sv !== undefined && (sv.kind === "int" || sv.kind === "len")) beLo = sv.lo;
               } else if (be.directCondLocal === v && !be.guardNegated) {
                 beLo = 1;
@@ -8114,13 +8288,31 @@ const MAX_LOOP_BACK_EDGES = 256;
           let worstRel: number | null = null;
           let relAvailable = true;
 
+          // Precompute best top-tested exit-guard upper bound before `minBrPc` in O(|vEgFacts|).
+          let minBrPc = loop.endPc + 1;
+          for (let bi = 0; bi < loop.backEdges.length; bi++) {
+            const be = loop.backEdges[bi]!;
+            if (be.guardCmp === null && be.kind === "br" && be.pc < minBrPc) {
+              minBrPc = be.pc;
+            }
+          }
+          let bestTopExitHi: number | null = null;
+          if (minBrPc <= loop.endPc && vEgFacts !== undefined) {
+            const pcLimit = cert.firstUpdatePc < minBrPc ? cert.firstUpdatePc : minBrPc;
+            for (let ei = 0; ei < vEgFacts.length; ei++) {
+              const f = vEgFacts[ei]!;
+              if (f.pc >= pcLimit || !f.isInt || f.hi >= vMaxBound) continue;
+              if (bestTopExitHi === null || f.hi < bestTopExitHi) {
+                bestTopExitHi = f.hi;
+              }
+            }
+          }
+
           for (let bi = 0; bi < loop.backEdges.length; bi++) {
             const be = loop.backEdges[bi]!;
             const guardCmp = be.guardCmp;
             if (guardCmp !== null) {
-              const scratch = makeLoopScratch(be.backEdgeLocals);
-              refineLocalsFromCmp(scratch, guardCmp, !be.guardNegated, lenLocalIdx, effectiveMaxInputBytes, null, true);
-              const sv = scratch[v];
+              const sv = beRefinedByEdge[bi]?.get(v);
               if (sv === undefined || sv.kind !== "int" || (sv.hi >= vMaxBound && sv.maxMinusLen === null)) {
                 allBackEdgesBounded = false;
                 break;
@@ -8137,16 +8329,13 @@ const MAX_LOOP_BACK_EDGES = 256;
               // For an unconditional `br` back edge in a top-tested `while` loop, only accept a
               // dominating exit guard that tests `v` BEFORE its first update in the loop body, and
               // advance its bound by the certified induction local's exact `cert.totalStep`.
-              let bestGuardHi: number | null = null;
-              for (let ei = 0; ei < loop.exitGuards.length; ei++) {
-                const eg = loop.exitGuards[ei]!;
-                if (eg.guardCmp === null || eg.pc >= be.pc || eg.pc >= cert.firstUpdatePc) continue;
-                const scratch = makeLoopScratch(be.backEdgeLocals);
-                refineLocalsFromCmp(scratch, eg.guardCmp, !eg.guardNegated, lenLocalIdx, effectiveMaxInputBytes, null, true);
-                const sv = scratch[v];
-                if (sv !== undefined && sv.kind === "int" && sv.hi < vMaxBound) {
-                  if (bestGuardHi === null || sv.hi < bestGuardHi) {
-                    bestGuardHi = sv.hi;
+              let bestGuardHi: number | null = bestTopExitHi;
+              if (bestGuardHi === null && vEgFacts !== undefined && be.pc > minBrPc) {
+                for (let ei = 0; ei < vEgFacts.length; ei++) {
+                  const f = vEgFacts[ei]!;
+                  if (f.pc >= be.pc || f.pc >= cert.firstUpdatePc || !f.isInt || f.hi >= vMaxBound) continue;
+                  if (bestGuardHi === null || f.hi < bestGuardHi) {
+                    bestGuardHi = f.hi;
                   }
                 }
               }
@@ -8206,6 +8395,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             }
           }
         }
+        if (finalFailure !== null) break;
 
         if (refMap.size > 0) {
           loopEntryRefinements.set(li, refMap);
@@ -8214,6 +8404,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           loopCertifiedDescending.set(li, descMap);
         }
       }
+      if (finalFailure !== null) break;
     } else {
       finalFacts = {
         bytes: rawBytesLength,

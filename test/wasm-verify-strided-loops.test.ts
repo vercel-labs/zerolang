@@ -1084,3 +1084,69 @@ test("positive: unrolled 4-byte and SIMD v128 LZ4 block decoders verify under wa
     assert.equal(fn(512, 64, 0, badBlk.length), -1);
   }
 });
+
+test("regression: many-counter many-exit loop refinement shares exit-guard work and enforces module work budget", () => {
+  // Hostile function within slot/locals limits: 250 locals, 120 certified counters,
+  // 520 top-of-loop exit guards, and 64 unconditional `br` back edges.
+  const nLocals = 250;
+  const nCounters = 120;
+  const extraExits = 400;
+  const nBackEdges = 64;
+  const body: number[] = [0x02, 0x40, 0x03, 0x40];
+  for (let k = 0; k < nCounters; k++) {
+    body.push(...get(k), ...c32(100), 0x4f, 0x0d, 0x01);
+  }
+  for (let e = 0; e < extraExits; e++) {
+    body.push(...get(0), ...c32(99), 0x4f, 0x0d, 0x01);
+  }
+  for (let k = 0; k < nCounters; k++) {
+    body.push(...get(k), ...c32(1), 0x6a, ...set(k));
+  }
+  for (let b = 0; b < nBackEdges - 1; b++) {
+    body.push(...c32(1), 0x04, 0x40, 0x0c, 0x01, 0x0b);
+  }
+  body.push(0x0c, 0x00, 0x0b, 0x0b, ...c32(0));
+
+  const fnBody = codeBody([[nLocals, I32]], body);
+
+  // Single function verifies quickly with shared per-loop guard precomputation (no O(C*B*E*L) blowup).
+  const singleMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(10, [1, ...fnBody]),
+  );
+  const tSingle0 = performance.now();
+  const singleRes = verifyWasmModuleLeaf(singleMod, {
+    profile: WASM32_BROWSER_PROFILE,
+    assumeLeafAbi: false,
+    skipOracle: true,
+  });
+  const singleMs = performance.now() - tSingle0;
+  assert.equal(singleRes.ok, true, `${singleRes.code}: ${singleRes.message}`);
+  assert.ok(singleMs < 2000, `single many-counter function took too long: ${singleMs.toFixed(1)} ms`);
+
+  // Multi-function module with 20 hostile functions charges refinement work to the shared module
+  // work budget and fails closed with `wasm-verify-budget` quickly instead of stalling.
+  const nFuncs = 20;
+  const bodies: number[] = [];
+  for (let f = 0; f < nFuncs; f++) {
+    for (let i = 0; i < fnBody.length; i++) bodies.push(fnBody[i]!);
+  }
+  const multiMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [...uleb(nFuncs), ...new Array<number>(nFuncs).fill(0)]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(10, [...uleb(nFuncs), ...bodies]),
+  );
+  const tMulti0 = performance.now();
+  const multiRes = verifyWasmModuleLeaf(multiMod, {
+    profile: WASM32_BROWSER_PROFILE,
+    assumeLeafAbi: false,
+    skipOracle: true,
+  });
+  const multiMs = performance.now() - tMulti0;
+  assert.equal(multiRes.ok, false);
+  assert.equal(multiRes.code, "wasm-verify-budget");
+  assert.ok(multiMs < 3000, `multi-function hostile module took too long before budget cutoff: ${multiMs.toFixed(1)} ms`);
+});
