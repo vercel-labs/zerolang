@@ -1106,27 +1106,6 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "font-arm64/gsub_single_apply", code: "illegal-memory-access" },
   { id: "font/gsub_ligature_apply", code: "capacity-overflow" },
   { id: "font-arm64/gsub_ligature_apply", code: "illegal-memory-access" },
-  // Variable-font tables: avar, HVAR (DeltaSetIndexMap, ItemVariationStore), and STAT
-  // (`zerolang-func-v2` > 128B x86-64 and multi-buffer arm64 `coords` span);
-  // avar_segment_map_apply/arm64, hvar_delta_set_index/arm64, stat_axis_parse/arm64, and
-  // stat_axis_value_parse/arm64 prove under v1 `verifyLeaf`, and all 18 bundles verify
-  // under their own profiles via `zero catalog verify --dir`.
-  { id: "font/avar_segment_map_apply", code: "capacity-overflow" },
-  { id: "font/hvar_delta_set_index", code: "capacity-overflow" },
-  { id: "font/ivs_delta_eval", code: "capacity-overflow" },
-  { id: "font-arm64/ivs_delta_eval", code: "illegal-memory-access" },
-  { id: "font/hvar_advance_delta", code: "capacity-overflow" },
-  { id: "font-arm64/hvar_advance_delta", code: "illegal-memory-access" },
-  { id: "font/stat_axis_parse", code: "capacity-overflow" },
-  { id: "font/stat_axis_value_parse", code: "capacity-overflow" },
-  // WOFF 1.0 container routines (`zerolang-func-v2` > 128B x86-64 and multi-buffer arm64 spans);
-  // woff1_header_parse/arm64 and sfnt_checksum_u32 (both archs) prove under v1 `verifyLeaf`,
-  // and all bundles verify under their own profiles via `zero catalog verify --dir`.
-  { id: "font/woff1_header_parse", code: "capacity-overflow" },
-  { id: "font/woff1_table_dir_decode", code: "capacity-overflow" },
-  { id: "font-arm64/woff1_table_dir_decode", code: "illegal-memory-access" },
-  { id: "font/woff1_table_to_sfnt", code: "capacity-overflow" },
-  { id: "font-arm64/woff1_table_to_sfnt", code: "illegal-memory-access" },
   // LLM inference math (`zerolang-simd-v1` x86-64 SSE/FP routines; v1 `LEAF_PROFILE` bans SSE/FP
   // opcodes and caps leaf size at 128B). All 6 arm64 ports verify directly here, and all 12 native
   // bundles verify under `zerolang-simd-v1` via `zero catalog verify --dir` + Z3 proofs.
@@ -1259,13 +1238,10 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "bidi-arm64/implicit_levels", code: "return-range-violation" },
   { id: "bidi/l2_reorder", code: "capacity-overflow" },
   { id: "bidi-arm64/l2_reorder", code: "non-monotone-back-edge" },
-  // Tiled G-buffer deferred PBR pipeline (`rast/gbuf_clear` proves under both v1 and IR)
-  { id: "rast/tri_tile_bin", code: "capacity-overflow" },
-  { id: "rast-arm64/tri_tile_bin", code: "illegal-memory-access" },
-  { id: "rast/tile_gbuf_raster", code: "capacity-overflow" },
-  { id: "rast-arm64/tile_gbuf_raster", code: "illegal-memory-access" },
-  { id: "shade/deferred_pbr_tile", code: "capacity-overflow" },
-  { id: "shade-arm64/deferred_pbr_tile", code: "illegal-memory-access" },
+  { id: "color/icc_tag_table_parse", code: "capacity-overflow" },
+  { id: "color/bradford_cat_matrix", code: "capacity-overflow" },
+  { id: "color/icc_trc_curv_para_eval", code: "capacity-overflow" },
+  { id: "color/xyz_lab_oklab_convert", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
