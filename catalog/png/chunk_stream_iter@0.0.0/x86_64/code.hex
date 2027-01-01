@@ -1,0 +1,375 @@
+0000: 53                           ; push rbx
+0001: 55                           ; push rbp
+0002: 41 54                        ; push r12
+0004: 41 55                        ; push r13
+0006: 41 56                        ; push r14
+0008: 41 57                        ; push r15
+000a: 48 83 ec 28                  ; sub rsp, 40 ; [0]=idat_cap,[8]=chunks,[16]=flags,[24]=clen,[32]=ctype
+000e: 48 81 fe 00 00 10 00         ; cmp rsi, 1048576 ; in_len <= 1 MiB
+0015: 0f 87 0e 06 00 00            ; ja ret_err                     ; -> 0x629
+001b: 48 81 f9 00 00 10 00         ; cmp rcx, 1048576 ; idat_cap <= 1 MiB
+0022: 0f 87 01 06 00 00            ; ja ret_err                     ; -> 0x629
+0028: 48 83 fe 08                  ; cmp rsi, 8 ; in_len >= 8?
+002c: 0f 82 f7 05 00 00            ; jb ret_err                     ; -> 0x629
+0032: 8b 07                        ; mov eax, dword [rdi] ; PNG sig[0..3] == 0x474e5089
+0034: 3d 89 50 4e 47               ; cmp eax, 0x474e5089
+0039: 0f 85 ea 05 00 00            ; jne ret_err                    ; -> 0x629
+003f: 8b 47 04                     ; mov eax, dword [rdi+4] ; PNG sig[4..7] == 0x0a1a0a0d
+0042: 3d 0d 0a 1a 0a               ; cmp eax, 0x0a1a0a0d
+0047: 0f 85 dc 05 00 00            ; jne ret_err                    ; -> 0x629
+004d: 31 c0                        ; xor eax, eax ; zero info_out[0..47]
+004f: 49 89 01                     ; mov qword [r9], rax
+0052: 49 89 41 08                  ; mov qword [r9+8], rax
+0056: 49 89 41 10                  ; mov qword [r9+16], rax
+005a: 49 89 41 18                  ; mov qword [r9+24], rax
+005e: 49 89 41 20                  ; mov qword [r9+32], rax
+0062: 49 89 41 28                  ; mov qword [r9+40], rax
+0066: 41 c7 41 20 ff 00 00 00      ; mov dword [r9+32], 0xff ; srgb_intent = 0xff
+006e: 48 c7 44 24 08 00 00 00 00   ; mov qword [rsp+8], 0 ; chunks = 0
+0077: 48 c7 44 24 10 00 00 00 00   ; mov qword [rsp+16], 0 ; flags = 0
+0080: 41 bc 08 00 00 00            ; mov r12d, 8 ; r12 = pos = 8
+0086: 45 31 ed                     ; xor r13d, r13d ; r13 = idat_pos = 0
+0089: 31 db                        ; xor ebx, ebx ; rbx = chunks = 0 (monotone!)
+008b: 49 39 f4                     ; ch_lp: cmp r12, rsi ; completion FIRST! (pos >= in_len)
+008e: 0f 83 5c 05 00 00            ; jae ch_done                    ; -> 0x5f0
+0094: 48 81 fb 00 10 00 00         ; cmp rbx, 4096 ; cap SECOND!
+009b: 0f 83 88 05 00 00            ; jae ret_err                    ; -> 0x629
+00a1: 49 8d 44 24 0c               ; lea rax, [r12+12] ; pos + 12 <= in_len
+00a6: 48 39 f0                     ; cmp rax, rsi
+00a9: 0f 87 7a 05 00 00            ; ja ret_err                     ; -> 0x629
+00af: 42 0f b6 04 27               ; movzx eax, byte [rdi+r12] ; clen BE32
+00b4: c1 e0 08                     ; shl eax, 8
+00b7: 49 8d 6c 24 01               ; lea rbp, [r12+1]
+00bc: 48 39 f5                     ; cmp rbp, rsi
+00bf: 0f 83 64 05 00 00            ; jae ret_err                    ; -> 0x629
+00c5: 0f b6 2c 2f                  ; movzx ebp, byte [rdi+rbp]
+00c9: 09 e8                        ; or eax, ebp
+00cb: c1 e0 08                     ; shl eax, 8
+00ce: 49 8d 6c 24 02               ; lea rbp, [r12+2]
+00d3: 48 39 f5                     ; cmp rbp, rsi
+00d6: 0f 83 4d 05 00 00            ; jae ret_err                    ; -> 0x629
+00dc: 0f b6 2c 2f                  ; movzx ebp, byte [rdi+rbp]
+00e0: 09 e8                        ; or eax, ebp
+00e2: c1 e0 08                     ; shl eax, 8
+00e5: 49 8d 6c 24 03               ; lea rbp, [r12+3]
+00ea: 48 39 f5                     ; cmp rbp, rsi
+00ed: 0f 83 36 05 00 00            ; jae ret_err                    ; -> 0x629
+00f3: 0f b6 2c 2f                  ; movzx ebp, byte [rdi+rbp]
+00f7: 09 e8                        ; or eax, ebp
+00f9: 49 89 c6                     ; mov r14, rax ; r14 = clen
+00fc: 49 8d 6c 24 04               ; lea rbp, [r12+4] ; ctype BE32
+0101: 48 39 f5                     ; cmp rbp, rsi
+0104: 0f 83 1f 05 00 00            ; jae ret_err                    ; -> 0x629
+010a: 0f b6 04 2f                  ; movzx eax, byte [rdi+rbp]
+010e: c1 e0 08                     ; shl eax, 8
+0111: 49 8d 6c 24 05               ; lea rbp, [r12+5]
+0116: 48 39 f5                     ; cmp rbp, rsi
+0119: 0f 83 0a 05 00 00            ; jae ret_err                    ; -> 0x629
+011f: 0f b6 2c 2f                  ; movzx ebp, byte [rdi+rbp]
+0123: 09 e8                        ; or eax, ebp
+0125: c1 e0 08                     ; shl eax, 8
+0128: 49 8d 6c 24 06               ; lea rbp, [r12+6]
+012d: 48 39 f5                     ; cmp rbp, rsi
+0130: 0f 83 f3 04 00 00            ; jae ret_err                    ; -> 0x629
+0136: 0f b6 2c 2f                  ; movzx ebp, byte [rdi+rbp]
+013a: 09 e8                        ; or eax, ebp
+013c: c1 e0 08                     ; shl eax, 8
+013f: 49 8d 6c 24 07               ; lea rbp, [r12+7]
+0144: 48 39 f5                     ; cmp rbp, rsi
+0147: 0f 83 dc 04 00 00            ; jae ret_err                    ; -> 0x629
+014d: 0f b6 2c 2f                  ; movzx ebp, byte [rdi+rbp]
+0151: 09 e8                        ; or eax, ebp
+0153: 49 89 c7                     ; mov r15, rax ; r15 = ctype
+0156: 48 89 f0                     ; mov rax, rsi ; max_clen = in_len - pos - 12
+0159: 4c 29 e0                     ; sub rax, r12
+015c: 48 83 e8 0c                  ; sub rax, 12
+0160: 49 39 c6                     ; cmp r14, rax ; clen <= max_clen?
+0163: 0f 87 c0 04 00 00            ; ja ret_err                     ; -> 0x629
+0169: 41 ba ff ff ff ff            ; mov r10d, 0xffffffff ; === IEEE CRC-32 ===
+016f: 4d 8d 5e 04                  ; lea r11, [r14+4] ; r11 = crc_len = clen + 4
+0173: 31 ed                        ; xor ebp, ebp ; rbp = k = 0..crc_len-1
+0175: 4c 39 dd                     ; crc_lp: cmp rbp, r11 ; completion FIRST!
+0178: 0f 83 4c 00 00 00            ; jae crc_dn                     ; -> 0x1ca
+017e: 48 39 f5                     ; cmp rbp, rsi ; cap SECOND!
+0181: 0f 83 a2 04 00 00            ; jae ret_err                    ; -> 0x629
+0187: 49 8d 44 2c 04               ; lea rax, [r12+rbp+4] ; pos + 4 + k
+018c: 89 c0                        ; mov eax, eax
+018e: 48 39 f0                     ; cmp rax, rsi
+0191: 0f 83 92 04 00 00            ; jae ret_err                    ; -> 0x629
+0197: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+019b: 41 31 c2                     ; xor r10d, eax
+019e: b8 08 00 00 00               ; mov eax, 8 ; 8 bit iterations
+01a3: 85 c0                        ; cb_lp: test eax, eax
+01a5: 0f 84 17 00 00 00            ; jz cb_dn                       ; -> 0x1c2
+01ab: 41 d1 ea                     ; shr r10d, 1
+01ae: 0f 83 07 00 00 00            ; jnc cb_nx                      ; -> 0x1bb
+01b4: 41 81 f2 20 83 b8 ed         ; xor r10d, 0xedb88320
+01bb: ff c8                        ; cb_nx: dec eax
+01bd: e9 e1 ff ff ff               ; jmp cb_lp                      ; -> 0x1a3
+01c2: 48 ff c5                     ; cb_dn: inc rbp
+01c5: e9 ab ff ff ff               ; jmp crc_lp                     ; -> 0x175
+01ca: 41 f7 d2                     ; crc_dn: not r10d ; r10d = computed CRC-32!
+01cd: 4b 8d 6c 34 08               ; lea rbp, [r12+r14+8] ; rbp = crc_off = pos + 8 + clen
+01d2: 89 ed                        ; mov ebp, ebp
+01d4: 48 89 e8                     ; mov rax, rbp
+01d7: 48 83 c0 03                  ; add rax, 3
+01db: 48 39 f0                     ; cmp rax, rsi
+01de: 0f 83 45 04 00 00            ; jae ret_err                    ; -> 0x629
+01e4: 48 39 f5                     ; cmp rbp, rsi
+01e7: 0f 83 3c 04 00 00            ; jae ret_err                    ; -> 0x629
+01ed: 0f b6 04 2f                  ; movzx eax, byte [rdi+rbp] ; expected BE32 CRC
+01f1: 41 89 c3                     ; mov r11d, eax
+01f4: 48 8d 45 01                  ; lea rax, [rbp+1]
+01f8: 48 39 f0                     ; cmp rax, rsi
+01fb: 0f 83 28 04 00 00            ; jae ret_err                    ; -> 0x629
+0201: 41 c1 e3 08                  ; shl r11d, 8
+0205: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+0209: 41 09 c3                     ; or r11d, eax
+020c: 48 8d 45 02                  ; lea rax, [rbp+2]
+0210: 48 39 f0                     ; cmp rax, rsi
+0213: 0f 83 10 04 00 00            ; jae ret_err                    ; -> 0x629
+0219: 41 c1 e3 08                  ; shl r11d, 8
+021d: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+0221: 41 09 c3                     ; or r11d, eax
+0224: 48 8d 45 03                  ; lea rax, [rbp+3]
+0228: 48 39 f0                     ; cmp rax, rsi
+022b: 0f 83 f8 03 00 00            ; jae ret_err                    ; -> 0x629
+0231: 41 c1 e3 08                  ; shl r11d, 8
+0235: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+0239: 41 09 c3                     ; or r11d, eax
+023c: 45 39 da                     ; cmp r10d, r11d ; CRC-32 matches?
+023f: 0f 85 e4 03 00 00            ; jne ret_err                    ; -> 0x629
+0245: 48 89 6c 24 18               ; mov qword [rsp+24], rbp ; save crc_off at [rsp+24]
+024a: 49 8d 6c 24 08               ; lea rbp, [r12+8] ; rbp = data_off = pos + 8
+024f: 48 85 db                     ; test rbx, rbx ; first chunk?
+0252: 0f 85 6a 01 00 00            ; jnz not_first                  ; -> 0x3c2
+0258: 41 81 ff 52 44 48 49         ; cmp r15d, 0x49484452 ; MUST be IHDR
+025f: 0f 85 c4 03 00 00            ; jne ret_err                    ; -> 0x629
+0265: 49 83 fe 0d                  ; cmp r14, 13
+0269: 0f 85 ba 03 00 00            ; jne ret_err                    ; -> 0x629
+026f: 48 39 f5                     ; cmp rbp, rsi
+0272: 0f 83 b1 03 00 00            ; jae ret_err                    ; -> 0x629
+0278: 0f b6 04 2f                  ; movzx eax, byte [rdi+rbp] ; width BE32
+027c: 41 89 c2                     ; mov r10d, eax
+027f: 48 8d 45 01                  ; lea rax, [rbp+1]
+0283: 48 39 f0                     ; cmp rax, rsi
+0286: 0f 83 9d 03 00 00            ; jae ret_err                    ; -> 0x629
+028c: 41 c1 e2 08                  ; shl r10d, 8
+0290: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+0294: 41 09 c2                     ; or r10d, eax
+0297: 48 8d 45 02                  ; lea rax, [rbp+2]
+029b: 48 39 f0                     ; cmp rax, rsi
+029e: 0f 83 85 03 00 00            ; jae ret_err                    ; -> 0x629
+02a4: 41 c1 e2 08                  ; shl r10d, 8
+02a8: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+02ac: 41 09 c2                     ; or r10d, eax
+02af: 48 8d 45 03                  ; lea rax, [rbp+3]
+02b3: 48 39 f0                     ; cmp rax, rsi
+02b6: 0f 83 6d 03 00 00            ; jae ret_err                    ; -> 0x629
+02bc: 41 c1 e2 08                  ; shl r10d, 8
+02c0: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+02c4: 41 09 c2                     ; or r10d, eax
+02c7: 45 85 d2                     ; test r10d, r10d ; width > 0
+02ca: 0f 84 59 03 00 00            ; jz ret_err                     ; -> 0x629
+02d0: 45 89 11                     ; mov dword [r9], r10d
+02d3: 48 8d 45 04                  ; lea rax, [rbp+4] ; height BE32
+02d7: 48 39 f0                     ; cmp rax, rsi
+02da: 0f 83 49 03 00 00            ; jae ret_err                    ; -> 0x629
+02e0: 44 0f b6 14 07               ; movzx r10d, byte [rdi+rax]
+02e5: 48 8d 45 05                  ; lea rax, [rbp+5]
+02e9: 48 39 f0                     ; cmp rax, rsi
+02ec: 0f 83 37 03 00 00            ; jae ret_err                    ; -> 0x629
+02f2: 41 c1 e2 08                  ; shl r10d, 8
+02f6: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+02fa: 41 09 c2                     ; or r10d, eax
+02fd: 48 8d 45 06                  ; lea rax, [rbp+6]
+0301: 48 39 f0                     ; cmp rax, rsi
+0304: 0f 83 1f 03 00 00            ; jae ret_err                    ; -> 0x629
+030a: 41 c1 e2 08                  ; shl r10d, 8
+030e: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+0312: 41 09 c2                     ; or r10d, eax
+0315: 48 8d 45 07                  ; lea rax, [rbp+7]
+0319: 48 39 f0                     ; cmp rax, rsi
+031c: 0f 83 07 03 00 00            ; jae ret_err                    ; -> 0x629
+0322: 41 c1 e2 08                  ; shl r10d, 8
+0326: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+032a: 41 09 c2                     ; or r10d, eax
+032d: 45 85 d2                     ; test r10d, r10d ; height > 0
+0330: 0f 84 f3 02 00 00            ; jz ret_err                     ; -> 0x629
+0336: 45 89 51 04                  ; mov dword [r9+4], r10d
+033a: 48 8d 45 08                  ; lea rax, [rbp+8] ; bit_depth
+033e: 48 39 f0                     ; cmp rax, rsi
+0341: 0f 83 e2 02 00 00            ; jae ret_err                    ; -> 0x629
+0347: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+034b: 41 89 41 08                  ; mov dword [r9+8], eax
+034f: 48 8d 45 09                  ; lea rax, [rbp+9] ; color_type
+0353: 48 39 f0                     ; cmp rax, rsi
+0356: 0f 83 cd 02 00 00            ; jae ret_err                    ; -> 0x629
+035c: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+0360: 41 89 41 0c                  ; mov dword [r9+12], eax
+0364: 48 8d 45 0a                  ; lea rax, [rbp+10] ; comp == 0
+0368: 48 39 f0                     ; cmp rax, rsi
+036b: 0f 83 b8 02 00 00            ; jae ret_err                    ; -> 0x629
+0371: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+0375: 85 c0                        ; test eax, eax
+0377: 0f 85 ac 02 00 00            ; jne ret_err                    ; -> 0x629
+037d: 48 8d 45 0b                  ; lea rax, [rbp+11] ; filter == 0
+0381: 48 39 f0                     ; cmp rax, rsi
+0384: 0f 83 9f 02 00 00            ; jae ret_err                    ; -> 0x629
+038a: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+038e: 85 c0                        ; test eax, eax
+0390: 0f 85 93 02 00 00            ; jne ret_err                    ; -> 0x629
+0396: 48 8d 45 0c                  ; lea rax, [rbp+12] ; interlace <= 1
+039a: 48 39 f0                     ; cmp rax, rsi
+039d: 0f 83 86 02 00 00            ; jae ret_err                    ; -> 0x629
+03a3: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+03a7: 83 f8 01                     ; cmp eax, 1
+03aa: 0f 87 79 02 00 00            ; ja ret_err                     ; -> 0x629
+03b0: 41 89 41 10                  ; mov dword [r9+16], eax
+03b4: 48 81 4c 24 10 00 01 00 00   ; or qword [rsp+16], 256 ; saw_ihdr
+03bd: e9 1d 02 00 00               ; jmp ch_next                    ; -> 0x5df
+03c2: 41 81 ff 54 41 44 49         ; not_first: cmp r15d, 0x49444154 ; IDAT?
+03c9: 0f 85 4f 00 00 00            ; jne chk_plte                   ; -> 0x41e
+03cf: 4b 8d 44 35 00               ; lea rax, [r13+r14] ; idat_pos + clen <= idat_cap?
+03d4: 48 39 c8                     ; cmp rax, rcx
+03d7: 0f 87 4c 02 00 00            ; ja ret_err                     ; -> 0x629
+03dd: 45 31 d2                     ; xor r10d, r10d ; k = 0..clen-1
+03e0: 4d 39 f2                     ; id_lp: cmp r10, r14 ; completion FIRST!
+03e3: 0f 83 f6 01 00 00            ; jae ch_next                    ; -> 0x5df
+03e9: 49 39 f2                     ; cmp r10, rsi ; cap SECOND!
+03ec: 0f 83 37 02 00 00            ; jae ret_err                    ; -> 0x629
+03f2: 4a 8d 44 15 00               ; lea rax, [rbp+r10]
+03f7: 89 c0                        ; mov eax, eax
+03f9: 48 39 f0                     ; cmp rax, rsi
+03fc: 0f 83 27 02 00 00            ; jae ret_err                    ; -> 0x629
+0402: 49 39 cd                     ; cmp r13, rcx
+0405: 0f 83 1e 02 00 00            ; jae ret_err                    ; -> 0x629
+040b: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+040f: 42 88 04 2a                  ; mov byte [rdx+r13], al
+0413: 49 ff c5                     ; inc r13
+0416: 49 ff c2                     ; inc r10
+0419: e9 c2 ff ff ff               ; jmp id_lp                      ; -> 0x3e0
+041e: 41 81 ff 45 54 4c 50         ; chk_plte: cmp r15d, 0x504c5445 ; PLTE?
+0425: 0f 85 74 00 00 00            ; jne chk_trns                   ; -> 0x49f
+042b: 4d 85 f6                     ; test r14, r14
+042e: 0f 84 f5 01 00 00            ; jz ret_err                     ; -> 0x629
+0434: 49 81 fe 00 03 00 00         ; cmp r14, 768
+043b: 0f 87 e8 01 00 00            ; ja ret_err                     ; -> 0x629
+0441: 4c 89 f0                     ; mov rax, r14 ; q = (clen * 0xaaab) >> 17 (exact for clen <= 768!)
+0444: 48 69 c0 ab aa 00 00         ; imul rax, rax, 0xaaab
+044b: 48 c1 e8 11                  ; shr rax, 17 ; entries = clen / 3
+044f: 4c 8d 14 40                  ; lea r10, [rax+rax*2] ; entries * 3
+0453: 4d 39 f2                     ; cmp r10, r14 ; exact multiple of 3?
+0456: 0f 85 cd 01 00 00            ; jne ret_err                    ; -> 0x629
+045c: 41 89 41 14                  ; mov dword [r9+20], eax ; plte_entries
+0460: 48 83 4c 24 10 01            ; or qword [rsp+16], 1 ; flags |= 1
+0466: 45 31 d2                     ; xor r10d, r10d
+0469: 4d 39 f2                     ; pl_lp: cmp r10, r14 ; completion FIRST!
+046c: 0f 83 6d 01 00 00            ; jae ch_next                    ; -> 0x5df
+0472: 49 81 fa 00 03 00 00         ; cmp r10, 768 ; cap SECOND!
+0479: 0f 83 aa 01 00 00            ; jae ret_err                    ; -> 0x629
+047f: 4a 8d 44 15 00               ; lea rax, [rbp+r10]
+0484: 89 c0                        ; mov eax, eax
+0486: 48 39 f0                     ; cmp rax, rsi
+0489: 0f 83 9a 01 00 00            ; jae ret_err                    ; -> 0x629
+048f: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+0493: 43 88 04 10                  ; mov byte [r8+r10], al ; aux_out[k]
+0497: 49 ff c2                     ; inc r10
+049a: e9 ca ff ff ff               ; jmp pl_lp                      ; -> 0x469
+049f: 41 81 ff 53 4e 52 74         ; chk_trns: cmp r15d, 0x74524e53 ; tRNS?
+04a6: 0f 85 5d 00 00 00            ; jne chk_gama                   ; -> 0x509
+04ac: 4d 85 f6                     ; test r14, r14
+04af: 0f 84 74 01 00 00            ; jz ret_err                     ; -> 0x629
+04b5: 49 81 fe 00 01 00 00         ; cmp r14, 256
+04bc: 0f 87 67 01 00 00            ; ja ret_err                     ; -> 0x629
+04c2: 45 89 71 18                  ; mov dword [r9+24], r14d ; trns_len
+04c6: 48 83 4c 24 10 02            ; or qword [rsp+16], 2 ; flags |= 2
+04cc: 45 31 d2                     ; xor r10d, r10d
+04cf: 4d 39 f2                     ; tr_lp: cmp r10, r14 ; completion FIRST!
+04d2: 0f 83 07 01 00 00            ; jae ch_next                    ; -> 0x5df
+04d8: 49 81 fa 00 01 00 00         ; cmp r10, 256 ; cap SECOND!
+04df: 0f 83 44 01 00 00            ; jae ret_err                    ; -> 0x629
+04e5: 4a 8d 44 15 00               ; lea rax, [rbp+r10]
+04ea: 89 c0                        ; mov eax, eax
+04ec: 48 39 f0                     ; cmp rax, rsi
+04ef: 0f 83 34 01 00 00            ; jae ret_err                    ; -> 0x629
+04f5: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+04f9: 43 88 84 10 00 03 00 00      ; mov byte [r8+r10+768], al ; aux_out[768+k]
+0501: 49 ff c2                     ; inc r10
+0504: e9 c6 ff ff ff               ; jmp tr_lp                      ; -> 0x4cf
+0509: 41 81 ff 41 4d 41 67         ; chk_gama: cmp r15d, 0x67414d41 ; gAMA?
+0510: 0f 85 6f 00 00 00            ; jne chk_srgb                   ; -> 0x585
+0516: 49 83 fe 04                  ; cmp r14, 4
+051a: 0f 85 09 01 00 00            ; jne ret_err                    ; -> 0x629
+0520: 48 39 f5                     ; cmp rbp, rsi
+0523: 0f 83 00 01 00 00            ; jae ret_err                    ; -> 0x629
+0529: 44 0f b6 14 2f               ; movzx r10d, byte [rdi+rbp]
+052e: 48 8d 45 01                  ; lea rax, [rbp+1]
+0532: 48 39 f0                     ; cmp rax, rsi
+0535: 0f 83 ee 00 00 00            ; jae ret_err                    ; -> 0x629
+053b: 41 c1 e2 08                  ; shl r10d, 8
+053f: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+0543: 41 09 c2                     ; or r10d, eax
+0546: 48 8d 45 02                  ; lea rax, [rbp+2]
+054a: 48 39 f0                     ; cmp rax, rsi
+054d: 0f 83 d6 00 00 00            ; jae ret_err                    ; -> 0x629
+0553: 41 c1 e2 08                  ; shl r10d, 8
+0557: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+055b: 41 09 c2                     ; or r10d, eax
+055e: 48 8d 45 03                  ; lea rax, [rbp+3]
+0562: 48 39 f0                     ; cmp rax, rsi
+0565: 0f 83 be 00 00 00            ; jae ret_err                    ; -> 0x629
+056b: 41 c1 e2 08                  ; shl r10d, 8
+056f: 0f b6 04 07                  ; movzx eax, byte [rdi+rax]
+0573: 41 09 c2                     ; or r10d, eax
+0576: 45 89 51 1c                  ; mov dword [r9+28], r10d ; gama_u32
+057a: 48 83 4c 24 10 04            ; or qword [rsp+16], 4 ; flags |= 4
+0580: e9 5a 00 00 00               ; jmp ch_next                    ; -> 0x5df
+0585: 41 81 ff 42 47 52 73         ; chk_srgb: cmp r15d, 0x73524742 ; sRGB?
+058c: 0f 85 26 00 00 00            ; jne chk_iend                   ; -> 0x5b8
+0592: 49 83 fe 01                  ; cmp r14, 1
+0596: 0f 85 8d 00 00 00            ; jne ret_err                    ; -> 0x629
+059c: 48 39 f5                     ; cmp rbp, rsi
+059f: 0f 83 84 00 00 00            ; jae ret_err                    ; -> 0x629
+05a5: 0f b6 04 2f                  ; movzx eax, byte [rdi+rbp]
+05a9: 41 89 41 20                  ; mov dword [r9+32], eax ; srgb_intent
+05ad: 48 83 4c 24 10 08            ; or qword [rsp+16], 8 ; flags |= 8
+05b3: e9 27 00 00 00               ; jmp ch_next                    ; -> 0x5df
+05b8: 41 81 ff 44 4e 45 49         ; chk_iend: cmp r15d, 0x49454e44 ; IEND?
+05bf: 0f 85 1a 00 00 00            ; jne ch_next                    ; -> 0x5df
+05c5: 4d 85 f6                     ; test r14, r14 ; IEND len == 0
+05c8: 0f 85 5b 00 00 00            ; jne ret_err                    ; -> 0x629
+05ce: 48 81 4c 24 10 00 02 00 00   ; or qword [rsp+16], 512 ; saw_iend
+05d7: 48 ff c3                     ; inc rbx
+05da: e9 11 00 00 00               ; jmp ch_done                    ; -> 0x5f0
+05df: 4c 8b 64 24 18               ; ch_next: mov r12, qword [rsp+24] ; crc_off
+05e4: 49 83 c4 04                  ; add r12, 4 ; pos = crc_off + 4
+05e8: 48 ff c3                     ; inc rbx ; chunks++
+05eb: e9 9b fa ff ff               ; jmp ch_lp                      ; -> 0x08b
+05f0: 48 8b 44 24 10               ; ch_done: mov rax, qword [rsp+16]
+05f5: 48 89 c5                     ; mov rbp, rax
+05f8: 25 00 03 00 00               ; and eax, 768 ; require saw_ihdr(256) & saw_iend(512)
+05fd: 3d 00 03 00 00               ; cmp eax, 768
+0602: 0f 85 21 00 00 00            ; jne ret_err                    ; -> 0x629
+0608: 45 89 69 24                  ; mov dword [r9+36], r13d ; idat_bytes
+060c: 41 89 59 28                  ; mov dword [r9+40], ebx ; chunk_count
+0610: 83 e5 0f                     ; and ebp, 15
+0613: 41 89 69 2c                  ; mov dword [r9+44], ebp ; flags
+0617: 4c 89 e8                     ; mov rax, r13 ; return idat_bytes
+061a: 48 83 c4 28                  ; add rsp, 40
+061e: 41 5f                        ; pop r15
+0620: 41 5e                        ; pop r14
+0622: 41 5d                        ; pop r13
+0624: 41 5c                        ; pop r12
+0626: 5d                           ; pop rbp
+0627: 5b                           ; pop rbx
+0628: c3                           ; ret
+0629: 48 c7 c0 ff ff ff ff         ; ret_err: mov rax, -1
+0630: 48 83 c4 28                  ; add rsp, 40
+0634: 41 5f                        ; pop r15
+0636: 41 5e                        ; pop r14
+0638: 41 5d                        ; pop r13
+063a: 41 5c                        ; pop r12
+063c: 5d                           ; pop rbp
+063d: 5b                           ; pop rbx
+063e: c3                           ; ret
