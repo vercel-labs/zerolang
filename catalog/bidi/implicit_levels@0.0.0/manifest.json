@@ -397,10 +397,13 @@
       "files": {
         "intent.md": "sha256:d552911698cb9a7079eda05c0849a1c24d12dcc0c8679ac19c83411b858f47a2",
         "wasm32/code.hex": "sha256:eff1f3421789aa653052a572f27d091a164f2effd57fae37af79ceea8f0ca60c",
+        "wasm32/proof.json": "sha256:7335617d53648abb2a555a181cab685c1de0c59a7f90fd775cea9cf927206d5e",
+        "wasm32/spec.json": "sha256:585811b32e56ecdc7bd282551473a389d836463c93084735bf9e7c8fc7186b28",
         "wasm32/tests/public.json": "sha256:3895685d960aa95a145241ad6eb3f873dc21dc5bd4d623bc1d7fb6bd12fad84c"
       },
-      "bundle_digest": "sha256:6887ce8adc3d1c06b284e7958c7bf22d07bd6fb586034ba371ac6b1f9ba3d7b9",
-      "tests_digest": "sha256:ff932f2c91dc7bbcec8b0ea0a7cfd398edaa48e81219c51b03ff25855843d2b3"
+      "bundle_digest": "sha256:0bfbb09512a642d8ab177cee5c516c7016d0c24a6d394bdd85ace54501937e32",
+      "tests_digest": "sha256:ff932f2c91dc7bbcec8b0ea0a7cfd398edaa48e81219c51b03ff25855843d2b3",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint buffers in 256KiB): frame_outside(levels, 0, len), 0 <= max_level <= 126, len == 0 -> max_level == 0, exact 1-element UAX #9 I1/I2/L1 witnesses (even+R -> 1, even+EN -> 2, odd+L -> 2, B -> para_level&1), and forward/backward pass termination; multi-character runs are additionally verified by the concrete test suite."
     }
   }
 }

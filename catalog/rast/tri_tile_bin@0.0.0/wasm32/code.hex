@@ -1,0 +1,88 @@
+0000: 00 61 73 6d                                                                      ; magic \0asm
+0004: 01 00 00 00                                                                      ; version 1
+0008: 01 0b                                                                            ; type section
+000a: 01 60 06 7f 7f 7f 7f 7f 7f 01 7f                                                 ; (i32, i32, i32, i32, i32, i32) -> i32
+0015: 03 02                                                                            ; function section
+0017: 01 00                                                                            ; 1 func: type 0
+0019: 05 04                                                                            ; memory section
+001b: 01 01 01 01                                                                      ; 1 mem: min=1 max=1
+001f: 07 19                                                                            ; export section
+0021: 02                                                                               ; 2 exports
+0022: 06 6d 65 6d 6f 72 79 02 00                                                       ; export "memory" mem 0
+002b: 0c 74 72 69 5f 74 69 6c 65 5f 62 69 6e 00 00                                     ; export "tri_tile_bin" func 0
+003a: 0a c2 06                                                                         ; code section
+003d: 01                                                                               ; 1 body
+003e: bf 06                                                                            ; body size
+0040: 02 0f 7f 15 7d                                                                   ; locals: 6..20 (15 i32), 21..41 (21 f32)
+0045: 20 02 41 80 02 4b 20 03 45 72 20 03 41 10 4b 72 20 04 45 72 20 04 41 10 4b 72 20 05 45 72 20 05 41 c0 00 4b 72 04 40 41 7f 0f 0b ; guard tri_count<=256, 1<=tiles_x/y<=16, 1<=tile_size<=64
+0070: 20 03 20 04 6c 21 06                                                             ; tiles_total = tiles_x * tiles_y
+0077: 20 00 41 80 80 04 20 06 41 07 74 6b 4b 04 40 41 7f 0f 0b                         ; if bins >u 65536 - tiles_total*128 -> -1
+008a: 20 01 41 80 80 04 20 02 41 06 74 6b 4b 04 40 41 7f 0f 0b                         ; if edges >u 65536 - tri_count*64 -> -1
+009d: 41 00 21 07                                                                      ; i = 0
+00a1: 03 40                                                                            ; clear loop
+00a3: 20 00 20 07 41 07 74 6a 22 11                                                    ; bptr = bins + (i << 7)
+00ad: 41 80 ff 03 4b 04 40 41 7f 0f 0b                                                 ; if bptr >u 65408 -> -1
+00b8: 20 11 41 00 36 02 00                                                             ; bptr.count = 0
+00bf: 20 11 41 00 36 02 04                                                             ; bptr.overflow = 0
+00c6: 20 07 41 01 6a 22 07 20 06 49 0d 00                                              ; i++; br_if (i <u tiles_total)
+00d2: 0b                                                                               ; end clear loop
+00d3: 20 02 45 04 40 41 00 0f 0b                                                       ; if tri_count == 0 -> return 0
+00dc: 20 05 b3 21 15 43 00 00 80 3f 20 15 95 21 16                                     ; f_tile = f32(tile_size); inv_tile = 1.0 / f_tile
+00eb: 20 03 20 05 6c b3 21 17                                                          ; screen_w = f32(tiles_x * tile_size)
+00f3: 20 04 20 05 6c b3 21 18                                                          ; screen_h = f32(tiles_y * tile_size)
+00fb: 41 00 21 08                                                                      ; total_binned = 0
+00ff: 41 00 21 07                                                                      ; i = 0
+0103: 03 40                                                                            ; tri loop
+0105: 02 40                                                                            ; block skip_tri
+0107: 20 01 20 07 41 06 74 6a 22 09                                                    ; eptr = edges + (i << 6)
+0111: 41 c0 ff 03 4b 04 40 41 7f 0f 0b                                                 ; if eptr >u 65472 -> -1
+011c: 20 09 2a 02 24 43 00 00 00 00 5e 45 0d 00                                        ; if !(area2 > 0.0) br skip_tri
+012a: 20 09 2a 02 28 21 19                                                             ; min_x = eptr[+40]
+0131: 20 09 2a 02 2c 21 1a                                                             ; min_y = eptr[+44]
+0138: 20 09 2a 02 30 21 1b                                                             ; max_x = eptr[+48]
+013f: 20 09 2a 02 34 21 1c                                                             ; max_y = eptr[+52]
+0146: 20 1b 43 00 00 00 00 60 45 0d 00                                                 ; if !(max_x >= 0.0) br skip_tri
+0151: 20 19 20 17 5d 45 0d 00                                                          ; if !(min_x < screen_w) br skip_tri
+0159: 20 1c 43 00 00 00 00 60 45 0d 00                                                 ; if !(max_y >= 0.0) br skip_tri
+0164: 20 1a 20 18 5d 45 0d 00                                                          ; if !(min_y < screen_h) br skip_tri
+016c: 20 19 20 1b 5f 45 0d 00                                                          ; if !(min_x <= max_x) br skip_tri
+0174: 20 1a 20 1c 5f 45 0d 00                                                          ; if !(min_y <= max_y) br skip_tri
+017c: 20 19 43 00 00 00 00 97 20 16 94 a8 22 0a 20 03 4f 04 40 20 03 41 01 6b 21 0a 0b ; tx0 = min(trunc(max(min_x,0)*inv_tile), tiles_x-1)
+0197: 20 1b 20 17 96 20 16 94 a8 22 0b 20 03 4f 04 40 20 03 41 01 6b 21 0b 0b          ; tx1 = min(trunc(min(max_x,screen_w)*inv_tile), tiles_x-1)
+01af: 20 1a 43 00 00 00 00 97 20 16 94 a8 22 0c 20 04 4f 04 40 20 04 41 01 6b 21 0c 0b ; ty0
+01ca: 20 1c 20 18 96 20 16 94 a8 22 0d 20 04 4f 04 40 20 04 41 01 6b 21 0d 0b          ; ty1
+01e2: 20 0a 20 0b 4b 20 0c 20 0d 4b 72 0d 00                                           ; if tx0 >u tx1 || ty0 >u ty1 br skip_tri
+01ef: 20 0b 41 01 6a 21 0b 20 0d 41 01 6a 21 0d                                        ; tx1++; ty1++ (exclusive bounds for <u)
+01fd: 20 09 2a 02 00 21 1d 20 09 2a 02 04 21 1e 20 09 2a 02 08 21 1f                   ; A0, B0, C0
+0212: 20 09 2a 02 0c 21 20 20 09 2a 02 10 21 21 20 09 2a 02 14 21 22                   ; A1, B1, C1
+0227: 20 09 2a 02 18 21 23 20 09 2a 02 1c 21 24 20 09 2a 02 20 21 25                   ; A2, B2, C2
+023c: 20 0c 21 0e                                                                      ; ty = ty0
+0240: 03 40                                                                            ; ty loop
+0242: 20 0e b3 20 15 94 22 26 20 15 92 21 27                                           ; y0 = f32(ty)*f_tile; y1 = y0 + f_tile
+024f: 20 0e 20 03 6c 21 10                                                             ; row_base = ty * tiles_x
+0256: 20 0a 21 0f                                                                      ; tx = tx0
+025a: 03 40                                                                            ; tx loop
+025c: 02 40                                                                            ; block skip_tile
+025e: 20 0f b3 20 15 94 22 28 20 15 92 21 29                                           ; x0 = f32(tx)*f_tile; x1 = x0 + f_tile
+026b: 20 1d 20 29 20 28 20 1d 43 00 00 00 00 60 1b 94 20 1e 20 27 20 26 20 1e 43 00 00 00 00 60 1b 94 92 20 1f 92 43 00 00 00 00 5d 0d 00 ; edge 0 reject
+0297: 20 20 20 29 20 28 20 20 43 00 00 00 00 60 1b 94 20 21 20 27 20 26 20 21 43 00 00 00 00 60 1b 94 92 20 22 92 43 00 00 00 00 5d 0d 00 ; edge 1 reject
+02c3: 20 23 20 29 20 28 20 23 43 00 00 00 00 60 1b 94 20 24 20 27 20 26 20 24 43 00 00 00 00 60 1b 94 92 20 25 92 43 00 00 00 00 5d 0d 00 ; edge 2 reject
+02ef: 20 10 20 0f 6a 22 14 20 06 4f 0d 00                                              ; t_idx = row_base + tx; if t_idx >=u tiles_total br skip_tile
+02fb: 20 00 20 14 41 07 74 6a 22 11 41 80 ff 03 4b 0d 00                               ; bptr = bins + (t_idx<<7); if bptr >u 65408 br skip_tile
+030c: 20 11 28 02 00 22 12 41 3c 49 04 40                                              ; c = bptr.count; if c <u 60
+0318: 20 11 41 08 6a 20 12 41 01 74 6a 22 13 41 fe ff 03 4b 0d 01                      ; slot = bptr + 8 + (c<<1); if slot >u 65534 br skip_tile
+032c: 20 13 20 07 3b 01 00                                                             ; i32.store16 align=1 off=0 (slot, i)
+0333: 20 11 20 12 41 01 6a 36 02 00                                                    ; bptr.count = c + 1
+033d: 20 08 41 01 6a 21 08                                                             ; total_binned++
+0344: 05                                                                               ; else (overflow)
+0345: 20 11 20 11 28 02 04 41 01 6a 36 02 04                                           ; bptr.overflow++
+0352: 0b                                                                               ; end if
+0353: 0b                                                                               ; end block skip_tile
+0354: 20 0f 41 01 6a 22 0f 20 0b 49 0d 00                                              ; tx++; br_if (tx <u tx1_end)
+0360: 0b                                                                               ; end tx loop
+0361: 20 0e 41 01 6a 22 0e 20 0d 49 0d 00                                              ; ty++; br_if (ty <u ty1_end)
+036d: 0b                                                                               ; end ty loop
+036e: 0b                                                                               ; end block skip_tri
+036f: 20 07 41 01 6a 22 07 20 02 49 0d 00                                              ; i++; br_if (i <u tri_count)
+037b: 0b                                                                               ; end tri loop
+037c: 20 08 0b                                                                         ; return total_binned; end
