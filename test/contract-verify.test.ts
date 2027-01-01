@@ -1167,6 +1167,13 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "compress-arm64/zlib_stream_frame", code: "illegal-memory-access" },
   { id: "compress/deflate_inflate_stream", code: "capacity-overflow" },
   { id: "compress-arm64/deflate_inflate_stream", code: "illegal-memory-access" },
+  // Phase 1 PR-10a (RFC 6386 VP8/WebP keyframe core: 4/5 arm64 bundles prove under v1!)
+  { id: "img/vp8_idct4x4_wht", code: "capacity-overflow" },
+  { id: "img/vp8_bool_decode", code: "capacity-overflow" },
+  { id: "img-arm64/vp8_bool_decode", code: "illegal-memory-access" },
+  { id: "img/webp_riff_vp8_parse", code: "capacity-overflow" },
+  { id: "img/vp8_intra_pred_16x16_4x4", code: "capacity-overflow" },
+  { id: "img/vp8_loop_filter_mb", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
