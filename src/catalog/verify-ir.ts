@@ -266,6 +266,31 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "nonlinear-product-span",
     reason: "4-factor supersampled buffer span `(w * ss) * (h * ss) * 16`",
   },
+  // Wave 4 PR-18a (Fireworks 2D HDR water SSR & light grid: `(w * h) * 16` product span)
+  {
+    id: "shade/water_ssr_reflect_2d_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D RGBA32F grid span `(w * h) * 16` indexed by `y * w + x` requires catalog symbolic product-span reasoning",
+  },
+  {
+    id: "shade-arm64/water_ssr_reflect_2d_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 2D RGBA32F grid span `(w * h) * 16` indexed by `y * w + x` requires catalog symbolic product-span reasoning",
+  },
+  {
+    id: "shade/light_grid_2d_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D RGBA32F grid span `(w * h) * 16` indexed by `y * w + x` requires catalog symbolic product-span reasoning",
+  },
+  {
+    id: "shade-arm64/light_grid_2d_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D RGBA32F grid span `(w * h) * 16` indexed by `y * w + x` requires catalog symbolic product-span reasoning",
+  },
   // Wave 3 PR-17a (Fireworks 2D volumetric shadow march & curl advection: `w * h * 4` product span)
   {
     id: "shade/vol_shadow_march_2d_f32",

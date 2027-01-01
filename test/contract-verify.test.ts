@@ -1118,6 +1118,13 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "shade/caustic_clearcoat_f32", code: "capacity-overflow" },
   { id: "tex/proc_marble_f32", code: "capacity-overflow" },
   { id: "tex/proc_brushed_metal_f32", code: "capacity-overflow" },
+  // Wave 4 PR-18a (Fireworks water SSR, 2D light grid, & pyro shell emitter:
+  // `zerolang-simd-v1` > 128B x86-64 and 2D `(w*h)*16` product-span arm64; pyro_shell_emit_f32/arm64 proves under v1)
+  { id: "shade/water_ssr_reflect_2d_f32", code: "capacity-overflow" },
+  { id: "shade-arm64/water_ssr_reflect_2d_f32", code: "illegal-memory-access" },
+  { id: "shade/light_grid_2d_f32", code: "capacity-overflow" },
+  { id: "shade-arm64/light_grid_2d_f32", code: "illegal-memory-access" },
+  { id: "phys/pyro_shell_emit_f32", code: "capacity-overflow" },
   // Phase 0 PR-02c (AArch64 ports: 4-deep A-Trous loop, `(w*h)*4` raster span, & >256B `zerolang-leaf-arm64-v1` PNG encoders)
   { id: "img-arm64/denoise_atrous", code: "non-monotone-back-edge" },
   { id: "img-arm64/write_png_stored", code: "capacity-overflow" },
