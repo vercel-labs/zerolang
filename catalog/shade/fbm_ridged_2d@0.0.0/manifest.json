@@ -189,6 +189,155 @@
       },
       "bundle_digest": "sha256:08f472039444116b06ca22f25f526f3d7a1f9ab1da8fd9fe7bc1a8cf48820fb1",
       "tests_digest": "sha256:6d49cbb2db0be33eafa7e3ecacc97866e822f2d0a0dc4bd75523fc0ad1472924"
+    },
+    "arm64": {
+      "id": "shade-arm64/fbm_ridged_2d",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "shade-arm64/fbm_ridged_2d",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:c48e63a7c627a42e83090c791b8c676b218938cb9627012d07cfafc2d9d0a676",
+        "code_bytes": 1032,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "v0",
+              "name": "p_freq",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "v1",
+              "name": "style",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "x0",
+              "name": "octaves",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 1,
+              "max": 8
+            },
+            {
+              "reg": "x1",
+              "name": "seed",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "returns": [
+            {
+              "reg": "v0",
+              "name": "height_and_grad",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "flags"
+          ],
+          "preserves": [
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 32
+          }
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:f7e776b4f0fa3b17b224cebb8e37a790bd0ae34286b0a6c900bcb5f7811d08c2",
+        "intent.md": "sha256:d64277a2462fbd4a4120d5c30343e67312341741fd37e0af39e46e512715f588",
+        "tests/public.json": "sha256:1e62d92b713dfa323a146025bc332f6ad7ed3bdceba8f606ab90a5f19b037dbe"
+      },
+      "bundle_digest": "sha256:661aa471da72a3bdd88553dce87ccc69a1014d50b1741699a07cac8c5b0c0b16",
+      "tests_digest": "sha256:5986f266cbae8fa75eb30fb0614c45f4f931d0a8664a4bcf19c1d29f635179c4"
     }
   }
 }

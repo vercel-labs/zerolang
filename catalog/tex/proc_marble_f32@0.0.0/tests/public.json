@@ -1,0 +1,80 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "carrara_stone_base",
+      "buffers": {
+        "q": "3333b33eec51383f000000400000c03fcdcc0c401f856b3f6666663ff6285c3f0ad7a33e7b14ae3e5c8fc23e07000000",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "query": {
+          "buffer": "q",
+          "offset": 0,
+          "len": 48
+        },
+        "out_mat": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "37a73c3f5ba83a3fa3aa363f2053fb3d"
+      }
+    },
+    {
+      "name": "negative_coord_vein",
+      "buffers": {
+        "q": "0000a0bf6666e6be000000400000c03fcdcc0c401f856b3f6666663ff6285c3f0ad7a33e7b14ae3e5c8fc23e07000000",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "query": {
+          "buffer": "q",
+          "offset": 0,
+          "len": 48
+        },
+        "out_mat": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "1f856b3f6666663ff6285c3f0ad7a33d"
+      }
+    },
+    {
+      "name": "zero_warp_origin_vein",
+      "buffers": {
+        "q": "00000000000000000000803f0000803f000000006666663fae47613f9a99593fcdcc4c3eae47613e0000803e01000000",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "query": {
+          "buffer": "q",
+          "offset": 0,
+          "len": 48
+        },
+        "out_mat": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "cccc4c3eb047613e0000803eae47613e"
+      }
+    }
+  ]
+}

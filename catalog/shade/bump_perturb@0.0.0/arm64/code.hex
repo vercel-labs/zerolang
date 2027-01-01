@@ -1,0 +1,27 @@
+0000: 23 dc 20 6e ; fmul v3.4s, v1.4s, v0.4s ; grad_h * N
+0004: 64 04 0c 4e ; dup  v4.4s, v3.s[1]
+0008: 65 04 14 4e ; dup  v5.4s, v3.s[2]
+000c: 63 28 24 1e ; fadd s3, s3, s4
+0010: 63 28 25 1e ; fadd s3, s3, s5 ; dot(grad_h, N)
+0014: 63 04 04 4e ; dup  v3.4s, v3.s[0]
+0018: 63 dc 20 6e ; fmul v3.4s, v3.4s, v0.4s ; dot * N
+001c: 21 d4 a3 4e ; fsub v1.4s, v1.4s, v3.4s ; g_surf = grad_h - dot * N
+0020: 42 04 04 4e ; dup  v2.4s, v2.s[0] ; broadcast strength
+0024: 21 dc 22 6e ; fmul v1.4s, v1.4s, v2.4s ; strength * g_surf
+0028: 03 d4 a1 4e ; fsub v3.4s, v0.4s, v1.4s ; cand = N - strength * g_surf
+002c: 64 dc 23 6e ; fmul v4.4s, v3.4s, v3.4s ; cand^2
+0030: 85 04 0c 4e ; dup  v5.4s, v4.s[1]
+0034: 86 04 14 4e ; dup  v6.4s, v4.s[2]
+0038: 84 28 25 1e ; fadd s4, s4, s5
+003c: 84 28 26 1e ; fadd s4, s4, s6 ; len_sq
+0040: 00 4c 88 52 ; movz w0, #0x4260 ; 1e-30 = 0x0da24260 (patched)
+0044: 40 b4 a1 72 ; movk w0, #0x0da2, lsl #16
+0048: 05 00 27 1e ; fmov s5, w0
+004c: 80 20 25 1e ; fcmp s4, s5
+0050: cb 00 00 54 ; b.lt ret_done                ; -> 0x068
+0054: 84 c0 21 1e ; fsqrt s4, s4 ; len
+0058: 84 04 04 4e ; dup  v4.4s, v4.s[0]
+005c: 60 fc 24 6e ; fdiv v0.4s, v3.4s, v4.4s ; normalize(cand)
+0060: 00 00 80 52 ; movz w0, #0
+0064: 00 1c 1c 4e ; mov  v0.s[3], w0 ; lane 3 = 0.0f
+0068: c0 03 5f d6 ; ret_done: ret

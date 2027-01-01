@@ -23,8 +23,6 @@ struct V { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };
 @group(1) @binding(3) var<storage, read> bB: array<vec4<f32>>;
 @group(2) @binding(0) var<storage, read_write> line: array<vec4<f32>>;
 @group(2) @binding(1) var<uniform> iir: vec4<f32>;
-@group(2) @binding(2) var soften: sampler;
-@group(2) @binding(3) var mirror: texture_2d<f32>;
 
 // True only at 1080x1080, where the picture is the square pixel for pixel. The view is then all constants, so the compiler rounds as if it were not there.
 override SQUARE: bool = false;
@@ -258,14 +256,45 @@ fn soft(x: f32, y: f32) -> vec3<f32> {
   return vec4<f32>(c + soft(min(p.x * 0.25, extent().x * 0.25 - 2.0), p.y * 0.25), 0.0);
 }
 
-// --- smaller and smaller copies of the scene with glow, for filtered reflections (tA the next larger one)
-@fragment fn fs_half(@builtin(position) fp: vec4<f32>) -> @location(0) vec4<f32> {
-  let c = vec2<i32>(fp.xy) * 2; let last = vec2<i32>(textureDimensions(tA)) - 1; let m = vec4<f32>(30.0);
-  return (min(textureLoad(tA, min(c, last), 0), m) + min(textureLoad(tA, min(c + vec2<i32>(1, 0), last), 0), m)
-    + min(textureLoad(tA, min(c + vec2<i32>(0, 1), last), 0), m) + min(textureLoad(tA, min(c + vec2<i32>(1, 1), last), 0), m)) * 0.25;
+// Smooth C2 cubic B-spline in (x, y) over the noise table (removes boxy Hermite cell stair-steps in near water ripples).
+fn bsp(q: vec3<f32>) -> vec4<f32> {
+  let p = q + 4096.0;
+  let c = vec3<i32>(floor(p));
+  let f = p - vec3<f32>(c);
+  let g = 1.0 - f; let f2 = f * f; let f3 = f2 * f;
+  let wx = array<f32, 4>(g.x * g.x * g.x / 6.0, (3.0 * f3.x - 6.0 * f2.x + 4.0) / 6.0, (-3.0 * f3.x + 3.0 * f2.x + 3.0 * f.x + 1.0) / 6.0, f3.x / 6.0);
+  let wy = array<f32, 4>(g.y * g.y * g.y / 6.0, (3.0 * f3.y - 6.0 * f2.y + 4.0) / 6.0, (-3.0 * f3.y + 3.0 * f2.y + 3.0 * f.y + 1.0) / 6.0, f3.y / 6.0);
+  let tz = f.z * f.z * (3.0 - 2.0 * f.z);
+  var sum = vec4<f32>(0.0);
+  for (var j = 0; j < 4; j++) {
+    for (var i = 0; i < 4; i++) {
+      let n = mix4(n3(c.x + i - 1, c.y + j - 1, c.z), n3(c.x + i - 1, c.y + j - 1, c.z + 1), tz);
+      sum += n * (wx[i] * wy[j]);
+    }
+  }
+  return sum;
 }
 
-// --- to the canvas: the scene through a still camera, 2x2 supersample, and below it the water. Then grain, ACES and sRGB (tA scene with glow)
+// --- water: the scene mirrored in moving slopes (tA scene with glow)
+@fragment fn fs_water(@builtin(position) fp: vec4<f32>) -> @location(0) vec4<f32> {
+  let x = floor(fp.x) - origin().x; let d = floor(fp.y) + 1.0;
+  let amp = d * 1.6 + 230.0; let base = d * 1.9;
+  let q = vec3<f32>((x - 1120.0) * (9.4 / (d + 20.0)), 15600.0 / (d + 20.0), frame() * 0.011666667);
+  // Variance-matched C2 B-spline slopes: identical ripple amplitude and motion, with no blocky stair-steps in near ripples.
+  let s = (bsp(q) - 0.5) * 1.38 + (bsp(q * 2.17 + 1.0) - 0.5) * 0.69;
+  let sx = clamp(s.w * (amp * 0.1) + x + origin().x, 10.0, extent().x - 12.0);
+  let top = origin().y + 1790.0;
+  let r = clamp(1790.0 - (s.xyz * amp + base) + origin().y, vec3<f32>(1.0), vec3<f32>(top));
+  let m = vec4<f32>(30.0);
+  let sp = min(d * 0.016, 8.0);
+  let ax = (min(bil(tA, sx, max(r.x - sp, 1.0)), m) + min(bil(tA, sx, min(r.x + sp, top)), m)) * 0.5;
+  let ay = (min(bil(tA, sx, max(r.y - sp, 1.0)), m) + min(bil(tA, sx, min(r.y + sp, top)), m)) * 0.5;
+  let az = (min(bil(tA, sx, max(r.z - sp, 1.0)), m) + min(bil(tA, sx, min(r.z + sp, top)), m)) * 0.5;
+  let a = ax + ay + az;
+  return vec4<f32>(vec3<f32>(0.001, 0.0014, 0.0022) + a.rgb * 0.2, 0.0);
+}
+
+// --- camera: frame the scene for the canvas, 2x2 supersample, grain, ACES, sRGB (tA scene with glow, tB water)
 fn mulhi(a: u32, b: u32) -> u32 {
   let al = a & 65535u; let ah = a >> 16u; let bl = b & 65535u; let bh = b >> 16u;
   let m = ah * bl + ((al * bl) >> 16u); let n = al * bh + (m & 65535u);
@@ -280,21 +309,15 @@ fn grain(k: u32) -> vec3<f32> {
   z = z ^ shr64(z, 31u);
   return bitcast<vec3<f32>>((vec3<u32>(z.x, z.y, z.x * 0x9e3779b1u) >> vec3<u32>(9u)) | vec3<u32>(0x3f800000u)) - 1.0;
 }
-fn px(c: vec2<i32>) -> vec3<f32> { return textureLoad(tA, vec2<i32>(c.x, min(c.y, i32(origin().y) + 1791)), 0).rgb; }
+fn px(c: vec2<i32>) -> vec3<f32> {
+  let shore = i32(origin().y) + 1792;
+  if (c.y < shore) { return textureLoad(tA, c, 0).rgb; }
+  return textureLoad(tB, c - vec2<i32>(0, shore), 0).rgb;
+}
 fn tap(x: f32, y: f32) -> vec3<f32> {
   let c = vec2<i32>(i32(x), i32(y)); let f = vec2<f32>(x, y) - vec2<f32>(c);
   return mix(mix(px(c), px(c + vec2<i32>(1, 0)), f.x), mix(px(c + vec2<i32>(0, 1)), px(c + vec2<i32>(1, 1)), f.x), f.y);
 }
-fn finish(light: vec3<f32>, p: vec2<u32>, wide: u32) -> vec4<f32> {
-  var c = light;
-  let g = grain(p.y * wide + p.x + (u32(tick()) << 21u)) - 0.5;
-  c = max(c * (g * 0.12 + 1.0) + g * 0.006, vec3<f32>(0.0));
-  c = min(c * (c * 2.51 + 0.03) / (c * (c * 2.43 + 0.59) + 0.14), vec3<f32>(1.0));
-  let a = sqrt(c); let b = sqrt(a);
-  c = max(min(c * 12.92, vec3<f32>(0.0404)), a * 0.58512241 + b * 0.78314036 - sqrt(b) * 0.36826274);
-  return vec4<f32>(floor(c * 255.0 + 0.5) / 255.0, 1.0);
-}
-
 @fragment fn fs_camera(@builtin(position) fp: vec4<f32>) -> @location(0) vec4<f32> {
   let p = vec2<u32>(fp.xy); var h = 1.0;
   var x = f32(p.x << 1u) + u.d.x; var y = f32(p.y << 1u) + u.d.y; var wide = 1080u;
@@ -305,62 +328,10 @@ fn finish(light: vec3<f32>, p: vec2<u32>, wide: u32) -> vec4<f32> {
   var c: vec3<f32>;
   // On a dense screen a canvas pixel is about one scene pixel, so one sample is enough, and sharper.
   if (h < 0.8) { c = tap(x + h * 0.5, y + h * 0.5) * 4.0; } else { c = tap(x, y) + tap(x + h, y) + tap(x, y + h) + tap(x + h, y + h); }
-  return finish(c, p, wide);
-}
-
-// Four moving slices of the noise for this frame, one above the other: two sizes of ripple, the far swells and the glints.
-@fragment fn fs_tide(@builtin(position) fp: vec4<f32>) -> @location(0) vec4<f32> {
-  let c = vec2<i32>(fp.xy); let t = frame() * 0.011666667;
-  let z = array<f32, 4>(t, t * 2.17 + 1.0, frame() * 0.024, frame() * 0.05)[c.y / 128] + 4096.0; let f = fract(z);
-  return mix(n3(c.x, c.y, i32(z)), n3(c.x, c.y, i32(z) + 1), f * f * (3.0 - 2.0 * f)) - 0.5;
-}
-// Water, drawn at the resolution of the canvas (tB the slices). The ripples are noise under a cubic B-spline: smooth everywhere, with no cells even right at the shore we stand on.
-fn ripple(q: vec2<f32>, slice: i32) -> vec4<f32> {
-  let p = q + 4096.0; let c = vec2<i32>(floor(p)); let f = p - floor(p); let g = 1.0 - f; let f2 = f * f; let f3 = f2 * f;
-  let w = array<vec2<f32>, 4>(g * g * g / 6.0, (3.0 * f3 - 6.0 * f2 + 4.0) / 6.0, (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0) / 6.0, f3 / 6.0);
-  var sum = vec4<f32>(0.0);
-  for (var j = 0; j < 4; j++) { for (var i = 0; i < 4; i++) {
-    let a = (c + vec2<i32>(i, j) - 1) & vec2<i32>(127);
-    sum += textureLoad(tB, vec2<i32>(a.x, a.y + slice * 128), 0) * (w[i].x * w[j].y);
-  } }
-  return sum;
-}
-@fragment fn fs_water(@builtin(position) fp: vec4<f32>) -> @location(0) vec4<f32> {
-  let p = vec2<u32>(fp.xy); let k = view.a.z; let at = (fp.xy - view.a.xy * 0.5) * k + 1080.0 + u.d.xy;
-  let x = at.x; let d = max(at.y - 1792.0, 0.0) + 1.0; let far = 1.0 / (d + 20.0);
-  let amp = d * 1.6 + 230.0;
-  let q = vec2<f32>((x - 1120.0) * 9.4 * far, 15600.0 * far);
-  // Toward the far shore the ripples get smaller than a pixel. There they become blur, and long low swells that keep their size on screen take over.
-  let small = 15600.0 * far * far * k;
-  let a = 1.0 - smoothstep(0.3, 1.1, small); let b = 1.0 - smoothstep(0.3, 1.1, small * 2.17);
-  var s = vec4<f32>(0.0);
-  if (a > 0.0) { s += ripple(q, 0) * a; }
-  if (b > 0.0) { s += ripple(q * 2.17 + 1.0, 1) * (0.5 * b); }
-  if (b < 1.0) { s += ripple(vec2<f32>((x - 1120.0) * 0.028 + 40.0, 105.0 * log(d + 200.0)), 2) * (0.9 * (1.0 - b)); }
-  s *= 1.6;
-  let blur = amp * (0.07 * (1.0 - a) + 0.035 * (1.0 - b)); let calm = 3.0 + d * 0.035;
-  let size = vec2<f32>(textureDimensions(mirror)); let px = 1.0 / size;
-  let sx = x + s.w * amp * 0.1 + origin().x; let y = vec3<f32>(1790.0 + origin().y - d * 1.9) - s.xyz * amp;
-  var c = vec3<f32>(0.0);
-  for (var i = 0; i < 3; i++) {
-    let t = vec2<f32>(sx, min(y[i], origin().y + 1790.0));
-    var gx = dpdx(t); var gy = dpdy(t);
-    gx.x = max(abs(gx.x), calm) * select(-1.0, 1.0, gx.x >= 0.0);
-    gy.y = -max(abs(gy.y), max(blur * 2.0, calm));
-    c += textureSampleGrad(mirror, soften, t * px, gx * px, gy * px).rgb;
-  }
-  // Glints: where a small crest rises on a ripple, it catches one light. Only light that stands out from the glow around it counts, so they gather below lamps and sparks.
-  let fine = 1.0 / max(1.0, k * 0.9);
-  let tip = ripple(vec2<f32>((x - 1120.0) * 46.0 / (d + 380.0), 200.0 * log(d + 420.0)) * fine, 3);
-  let crest = smoothstep(vec3<f32>(0.11), vec3<f32>(0.22), tip.xyz) * smoothstep(-0.15, 0.15, s.x);
-  // Two look up into the sky, one at the lamps of the city, whose path of light fades toward us.
-  let rows = vec3<f32>(1770.0 - d * 1.9 - amp * 0.1, 1770.0 - d * 1.9 + amp * 0.1, 1762.0);
-  let gain = vec3<f32>(12.0, 12.0, 22.0 * exp(d * -0.006));
-  for (var i = 0; i < 3; i++) {
-    if (crest[i] <= 0.0) { continue; }
-    let t = vec2<f32>(x, clamp(rows[i], 8.0 - origin().y, 1762.0)) + origin(); let tall = select(amp * 0.16, 44.0, i == 2);
-    let light = textureSampleGrad(mirror, soften, t * px, vec2<f32>(12.0, 0.0) * px, vec2<f32>(0.0, tall) * px).rgb - textureSampleLevel(mirror, soften, t * px, 7.0).rgb * 0.8;
-    c += min(max(light, vec3<f32>(0.0)) * gain[i], vec3<f32>(5.0)) * crest[i];
-  }
-  return finish((vec3<f32>(0.001, 0.0014, 0.0022) + c * 0.2) * 4.0, p, u32(view.a.x));
+  let g = grain(p.y * wide + p.x + (u32(tick()) << 21u)) - 0.5;
+  c = max(c * (g * 0.12 + 1.0) + g * 0.006, vec3<f32>(0.0));
+  c = min(c * (c * 2.51 + 0.03) / (c * (c * 2.43 + 0.59) + 0.14), vec3<f32>(1.0));
+  let a = sqrt(c); let b = sqrt(a);
+  c = max(min(c * 12.92, vec3<f32>(0.0404)), a * 0.58512241 + b * 0.78314036 - sqrt(b) * 0.36826274);
+  return vec4<f32>(floor(c * 255.0 + 0.5) / 255.0, 1.0);
 }
