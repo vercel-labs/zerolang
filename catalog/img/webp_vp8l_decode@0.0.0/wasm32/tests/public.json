@@ -162,6 +162,98 @@
           "expected": "i32:-1"
         }
       ]
+    },
+    {
+      "name": "truncated_1_byte_short",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "524946469b000000574542505650384c8f0000002f03c000101551000080009064dbb66ddbb66ddbb66ddbb66ddb36b6cd6cdbb66ddbb66ddbb66ddbb66ddbb66d6c9b1000002040f8ffffffffffffffffffffffffffffff030100000284ffffffffffffffffffffffffffffff3f1000002040f8ffffffffffffffffffffffffffffffc300008022d9e6363e0704fc07f00f10d07bead4de537bf79eda7bead4de537b"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:163",
+            "i32:262144",
+            "i32:64",
+            "i32:131072",
+            "i32:196608"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "truncated_mid_payload",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "524946464a000000574542505650384c3e0000002f03c000101551000080009064dbb66ddbb66ddbb66ddbb66ddb36b6cd6cdbb66ddbb66ddbb66ddbb66ddbb66d6c9b1000002040f8ffffffffffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:82",
+            "i32:262144",
+            "i32:64",
+            "i32:131072",
+            "i32:196608"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "truncated_header_only_25b",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "5249464611000000574542505650384c050000002f03c00010"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:25",
+            "i32:262144",
+            "i32:64",
+            "i32:131072",
+            "i32:196608"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "truncated_chunk_with_trailing_pad",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "524946469a000000574542505650384c8e0000002f03c000101551000080009064dbb66ddbb66ddbb66ddbb66ddb36b6cd6cdbb66ddbb66ddbb66ddbb66ddbb66d6c9b1000002040f8ffffffffffffffffffffffffffffff030100000284ffffffffffffffffffffffffffffff3f1000002040f8ffffffffffffffffffffffffffffffc300008022d9e6363e0704fc07f00f10d07bead4de537bf79eda7bead4de5300000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:166",
+            "i32:262144",
+            "i32:64",
+            "i32:131072",
+            "i32:196608"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
     }
   ]
 }

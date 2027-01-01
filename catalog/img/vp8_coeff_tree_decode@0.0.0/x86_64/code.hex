@@ -71,8 +71,8 @@
 0135: 31 ed                         ; xor ebp, ebp ; iter = 0
 0137: 48 83 fb 10                   ; main_lp: cmp rbx, 16 ; completion FIRST!
 013b: 0f 83 b8 04 00 00             ; jae done ; -> 0x5f9
-0141: 48 81 fd 20 01 00 00          ; cmp rbp, 288 ; cap SECOND!
-0148: 0f 83 ab 04 00 00             ; jae done ; -> 0x5f9
+0141: 48 81 fd 80 01 00 00          ; cmp rbp, 384 ; cap SECOND!
+0148: 0f 83 d5 04 00 00             ; jae ret_err ; -> 0x623
 014e: 4c 8b 44 24 30                ; mov r8, qword [rsp+48] ; r8 = phase
 0153: 49 83 f8 09                   ; cmp r8, 9
 0157: 0f 86 2a 00 00 00             ; jbe prob_tree ; -> 0x187

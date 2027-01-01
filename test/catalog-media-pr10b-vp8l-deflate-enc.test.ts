@@ -173,5 +173,38 @@ describe("Phase 1 PR-10b: VP8 coeff tree + DEFLATE LZ77/Huff compressor + Lossle
     // Out-of-bounds buffer / wraparound rejection
     assert.equal(dec.call([65536, 10, 262144, 1024, 131072, 196608]), -1);
     assert.equal(dec.call([0x01000000 - 8, 64, 262144, 1024, 131072, 196608]), -1);
+
+    // Strict EOF regression: every truncation of a multi-pixel VP8L stream (from 25 B up to len-1)
+    // and any stream whose VP8L chunk size truncates the bitstream before trailing bytes MUST fail (-1).
+    const raw8 = new Uint8Array(8 * 8 * 4);
+    for (let i = 0; i < 64; i++) {
+      raw8[i * 4] = (i * 37 + 11) & 255;
+      raw8[i * 4 + 1] = (i * 71 + 29) & 255;
+      raw8[i * 4 + 2] = (i * 19 + 53) & 255;
+      raw8[i * 4 + 3] = (i * 11 + 7) & 255;
+    }
+    enc.mem.set(raw8, 65536);
+    enc.dv.setUint32(131072, 8, true);
+    enc.dv.setUint32(131076, 8, true);
+    enc.dv.setUint32(131080, 0, true);
+    enc.dv.setUint32(131084, 0, true);
+    const fullLen = enc.call([65536, raw8.length, 131072, 262144, 65536, 196608]);
+    assert.ok(fullLen > 30);
+    const fullBuf = Buffer.from(enc.mem.subarray(262144, 262144 + fullLen));
+    for (const cutLen of [25, 26, Math.floor(fullLen / 2), fullLen - 4, fullLen - 2, fullLen - 1]) {
+      const tb = Buffer.from(fullBuf.subarray(0, cutLen));
+      tb.writeUInt32LE(cutLen - 8, 4);
+      tb.writeUInt32LE(cutLen - 20, 16);
+      dec.mem.fill(0, 196608, 196608 + 65536);
+      dec.mem.set(tb, 65536);
+      assert.equal(dec.call([65536, tb.length, 262144, raw8.length, 131072, 196608]), -1, `truncated len=${cutLen} must fail`);
+    }
+    // Truncated VP8L chunk size with trailing padding bytes past vp8l_end
+    const padded = Buffer.concat([fullBuf.subarray(0, fullLen - 2), Buffer.from([0, 0, 0, 0])]);
+    padded.writeUInt32LE(padded.length - 8, 4);
+    padded.writeUInt32LE(fullLen - 2 - 20, 16);
+    dec.mem.fill(0, 196608, 196608 + 65536);
+    dec.mem.set(padded, 65536);
+    assert.equal(dec.call([65536, padded.length, 262144, raw8.length, 131072, 196608]), -1, "truncated vp8l_end with trailing pad must fail");
   });
 });
