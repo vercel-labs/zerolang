@@ -1,7 +1,7 @@
 /**
  * Test for shared memory limits validation with threads feature
  */
-import { test } from "scriptc:test";
+import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -53,7 +53,7 @@ test("shared memory module fails validation without threads feature", () => {
 });
 
 test("simple wasm still validates without threads", () => {
-  const wasmPath = join(process.cwd(), "test/fixtures/wasm/sum-loop.hex");
+  const wasmPath = join(process.cwd(), "examples/ocean-wasm/ocean.wasm");
   const bytes = Array.from(readFileSync(wasmPath));
   
   const validated = validateWasmModuleBytes(bytes, { threads: false });
