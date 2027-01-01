@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
@@ -50,6 +51,77 @@ describe("Phase 0 PR-02b: AArch64 ports for 6 shade/ BRDF & noise routines", () 
         `${rel}/arm64 xplat: ${qualArm.reason_code}: ${qualArm.reason_message}`,
       );
       assert.deepEqual(qualArm.portable_targets, ["linux-aarch64", "darwin-aarch64", "win32-aarch64"]);
+    }
+  });
+
+  it("matches exact quintic 6t^5-15t^4+10t^3 / 30t^2(t-1)^2 outputs at non-midpoint fractional coords", () => {
+    const f32h = (...vals: number[]): string => {
+      const b = Buffer.alloc(vals.length * 4);
+      vals.forEach((v, i) => b.writeFloatLE(v, i * 4));
+      return b.toString("hex");
+    };
+    // Exact outputs cross-checked against wasm32 V8 at (1.37, -2.71, 0.23), seed=42:
+    const checks: readonly {
+      readonly rel: string;
+      readonly retName: string;
+      readonly params: Record<string, unknown>;
+      readonly expected: string;
+    }[] = [
+      {
+        rel: "catalog/shade/noise_grad_2d@0.0.0",
+        retName: "val_and_grad",
+        params: { p: { bytes: f32h(1.37, -2.71, 0, 0) }, seed: 42 },
+        expected: f32h(-0.22088, 0.29629, -0.30016, 0),
+      },
+      {
+        rel: "catalog/shade/noise_grad_3d@0.0.0",
+        retName: "val_grad",
+        params: { p: { bytes: f32h(1.37, -2.71, 0.23, 0) }, seed: 42 },
+        expected: f32h(-0.020929, 0.568808, -0.018031, 0.067499),
+      },
+      {
+        rel: "catalog/shade/fbm_ridged_2d@0.0.0",
+        retName: "height_and_grad",
+        params: {
+          p_freq: { bytes: f32h(1.37, -2.71, 2.0, 0.5) },
+          style: { bytes: f32h(0.6, 0.4, 0, 0) },
+          octaves: 4,
+          seed: 42,
+        },
+        expected: f32h(0.512368, 0.995458, -1.615516, 1.059873),
+      },
+    ];
+    for (const c of checks) {
+      const armDir = join(ROOT, c.rel, "arm64");
+      const armHex = parseHexInput(readFileSync(join(armDir, "code.hex"), "utf8"));
+      assert.equal(armHex.ok, true);
+      if (!armHex.ok) return;
+      const contract = readCatalogContract<RoutineContract>(armDir);
+
+      const tmp = mkdtempSync(join(tmpdir(), "zl-pr02b-noise-"));
+      try {
+        mkdirSync(join(tmp, "tests"), { recursive: true });
+        writeFileSync(
+          join(tmp, "tests/public.json"),
+          JSON.stringify({
+            schema: "zerolang-catalog-cases-v2",
+            cases: [
+              {
+                name: "non_midpoint_fractional",
+                buffers: {},
+                params: c.params,
+                returns: { [c.retName]: { bytes: c.expected, tolerance: 1e-4 } },
+              },
+            ],
+          }),
+        );
+        const res = verifyContractBytes(contract, armHex.bytes, tmp);
+        assert.equal(res.ok, true, `${c.rel}/arm64 non-midpoint: ${res.code}: ${res.message}`);
+        assert.equal(res.cases?.executed ?? 0, 1);
+        assert.equal(res.cases?.failed ?? 0, 0);
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
     }
   });
 
