@@ -1004,3 +1004,85 @@ test("Phase 2.2 security & review fixes: bytes-slice cap register (rdx), go-inte
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("security sweep (#13): native-patch-fuzz maps adjacent ELF data so behavior-changing patches cannot pass on omitted data", () => {
+  const dir = fresh();
+  try {
+    // 1. x86-64: `read_const` @ 0x1000 (7 bytes: `mov eax, dword ptr [rip + 1]; ret` = `8b 05 01 00 00 00 c3`)
+    //    reads 4-byte constant `0x12345678` stored immediately after `read_const` at 0x1007 inside `.text` PT_LOAD!
+    //    Previously, fuzzing omitted adjacent bytes (0x00000000), so `xor eax, eax; ret` falsely passed!
+    const x64Elf = buildPieElf(62, "read_const", [0x8b, 0x05, 0x01, 0x00, 0x00, 0x00, 0xc3]);
+    // Write `0x12345678` at file offset 0x1007 (VA 0x1007, right after 7-byte `read_const`, inside 48-byte PT_LOAD!)
+    w32(x64Elf, 0x1007, 0x12345678);
+    const x64Path = join(dir, "read_const_x64.elf");
+    writeFileSync(x64Path, x64Elf);
+
+    // Negative: behavior-changing patch `xor eax, eax; ret` (`31 c0 c3`) MUST fail with `fuzz-mismatch`!
+    const rBadChk = runCli([
+      "native-patch-check", "--elf", x64Path, "--symbol", "read_const", "--hex", "31c0c3",
+      "--clobber-basis", "verified-callers-dead", "--extra-clobbers", "rflags",
+      "--clobber-justification", "testing fuzz gate adjacent ELF data mismatch",
+    ]);
+    assert.equal(rBadChk.status, 0, rBadChk.stdout + rBadChk.stderr);
+    const badManPath = join(dir, "bad-x64-man.json");
+    writeFileSync(badManPath, JSON.stringify((JSON.parse(rBadChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest, null, 2));
+    const rBadFuzz = runCli([
+      "native-patch-fuzz", "--elf", x64Path, "--manifest", badManPath,
+      "--seed", "42", "--cases", "64", "--allow-reduced-cases",
+    ]);
+    assert.equal(rBadFuzz.status, 1, "behavior-changing patch omitting adjacent ELF data must fail fuzz gate");
+    assert.equal((JSON.parse(rBadFuzz.stdout) as { code: string }).code, "fuzz-mismatch");
+
+    // Positive: genuinely equivalent patch `mov eax, 0x12345678; ret` (`b8 78 56 34 12 c3`) MUST pass!
+    const rOkChk = runCli([
+      "native-patch-check", "--elf", x64Path, "--symbol", "read_const", "--hex", "b878563412c3",
+    ]);
+    assert.equal(rOkChk.status, 0, rOkChk.stdout + rOkChk.stderr);
+    const okManPath = join(dir, "ok-x64-man.json");
+    writeFileSync(okManPath, JSON.stringify((JSON.parse(rOkChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest, null, 2));
+    const rOkFuzz = runCli([
+      "native-patch-fuzz", "--elf", x64Path, "--manifest", okManPath,
+      "--seed", "42", "--cases", "64", "--allow-reduced-cases",
+    ]);
+    assert.equal(rOkFuzz.status, 0, rOkFuzz.stdout + rOkFuzz.stderr);
+
+    // 2. AArch64: `read_const_arm` @ 0x1000 (`ldr w0, [pc, #8]; ret` = `40 00 00 18 c0 03 5f d6`)
+    //    reads `0x12345678` at 0x1008 -> behavior-changing patch returning `0xd4200000` (trap pattern!) MUST fail!
+    const armElf = buildPieElf(183, "read_const_arm", [0x40, 0x00, 0x00, 0x18, 0xc0, 0x03, 0x5f, 0xd6]);
+    w32(armElf, 0x1008, 0x12345678);
+    const armPath = join(dir, "read_const_arm.elf");
+    writeFileSync(armPath, armElf);
+    // Replacement returning 0xd4200000 (`movz w0, #0xd420, lsl #16; ret` = `00 84 ba 52 c0 03 5f d6`)
+    const rBadArmChk = runCli([
+      "native-patch-check", "--elf", armPath, "--symbol", "read_const_arm", "--hex", "0084ba52c0035fd6",
+    ]);
+    assert.equal(rBadArmChk.status, 0, rBadArmChk.stdout + rBadArmChk.stderr);
+    const badArmManPath = join(dir, "bad-arm-man.json");
+    writeFileSync(badArmManPath, JSON.stringify((JSON.parse(rBadArmChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest, null, 2));
+    const rBadArmFuzz = runCli([
+      "native-patch-fuzz", "--elf", armPath, "--manifest", badArmManPath,
+      "--seed", "42", "--cases", "32", "--allow-reduced-cases",
+    ]);
+    assert.equal(rBadArmFuzz.status, 1, "AArch64 behavior-changing patch must fail fuzz gate");
+    assert.equal((JSON.parse(rBadArmFuzz.stdout) as { code: string }).code, "fuzz-mismatch");
+
+    // 3. Unmapped RIP-relative read outside mapped read-only ELF data (`mov eax, [rip + 0x5000]; ret`) -> fails closed (`fuzz-unmapped-elf-data`)!
+    const unmappedElf = buildPieElf(62, "read_unmapped", [0x8b, 0x05, 0x00, 0x50, 0x00, 0x00, 0xc3]);
+    const unmappedPath = join(dir, "read_unmapped.elf");
+    writeFileSync(unmappedPath, unmappedElf);
+    const rUnmapChk = runCli([
+      "native-patch-check", "--elf", unmappedPath, "--symbol", "read_unmapped", "--hex", "b800000000c3",
+    ]);
+    assert.equal(rUnmapChk.status, 0, rUnmapChk.stdout + rUnmapChk.stderr);
+    const unmapManPath = join(dir, "unmap-man.json");
+    writeFileSync(unmapManPath, JSON.stringify((JSON.parse(rUnmapChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest, null, 2));
+    const rUnmapFuzz = runCli([
+      "native-patch-fuzz", "--elf", unmappedPath, "--manifest", unmapManPath,
+      "--seed", "42", "--cases", "32", "--allow-reduced-cases",
+    ]);
+    assert.equal(rUnmapFuzz.status, 1);
+    assert.equal((JSON.parse(rUnmapFuzz.stdout) as { code: string }).code, "fuzz-unmapped-elf-data");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

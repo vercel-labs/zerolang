@@ -525,6 +525,8 @@ export function applyNativePatch(
       manifest.abi,
       argContract,
       normalizedStructBounds,
+      resolved.codeBytes,
+      normalizedClobberAssumption,
     );
     if (replRes.ok === false) {
       return { ok: false, code: replRes.code, message: replRes.message };
