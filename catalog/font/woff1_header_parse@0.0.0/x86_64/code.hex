@@ -131,7 +131,7 @@
 01c6: 4c 01 d0                ; add rax, r10
 01c9: 4c 39 c8                ; cmp rax, r9
 01cc: 0f 87 df 00 00 00       ; ja fail
-; write_out (01d2):
+; write_out:
 01d2: 0f b6 46 04             ; movzx eax, byte [rsi+4] ; flavor
 01d6: c1 e0 08                ; shl eax, 8
 01d9: 0f b6 4e 05             ; movzx ecx, byte [rsi+5]
@@ -204,6 +204,6 @@
 02a9: 44 89 57 24             ; mov [rdi+36], r10d ; privLength
 02ad: 4c 89 c0                ; mov rax, r8
 02b0: c3                      ; ret
-; fail (02b1):
+; fail:
 02b1: 48 c7 c0 ff ff ff ff    ; mov rax, -1
 02b8: c3                      ; ret

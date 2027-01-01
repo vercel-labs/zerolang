@@ -211,7 +211,7 @@
 02c7: 48 83 c5 01             ; add rbp, 1
 02cb: 48 39 cd                ; cmp rbp, rcx
 02ce: 72 d9                   ; jb copy_loop
-; pad_zero (up to 3 bytes straight-line):
+; pad_zero:
 02d0: 4d 39 e5                ; cmp r13, r12
 02d3: 73 34                   ; jae done
 02d5: 49 39 f5                ; cmp r13, rsi

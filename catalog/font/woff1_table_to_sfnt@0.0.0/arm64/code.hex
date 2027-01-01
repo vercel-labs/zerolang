@@ -168,7 +168,7 @@
 0274: ad 05 00 91  ; add x13, x13, #1
 0278: bf 01 03 eb  ; cmp x13, x3
 027c: e3 fe ff 54  ; b.lo copy_loop
-; pad_zero (up to 3 bytes straight-line):
+; pad_zero:
 0280: 9f 01 0b eb  ; cmp x12, x11
 0284: 22 02 00 54  ; b.hs done
 0288: 9f 01 01 eb  ; cmp x12, x1
