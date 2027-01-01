@@ -40,6 +40,7 @@ const PROVED_OBLIGATIONS: ReadonlyArray<{
   { rel: "catalog/font/woff1_header_parse@0.0.0", arch: "x86_64", target: "linux-x86_64" },
   { rel: "catalog/font/woff1_header_parse@0.0.0", arch: "arm64", target: "linux-aarch64" },
   { rel: "catalog/font/woff1_header_parse@0.0.0", arch: "wasm32", target: "wasm32", func: "woff1_header_parse" },
+  { rel: "catalog/font/woff1_table_to_sfnt@0.0.0", arch: "wasm32", target: "wasm32", func: "woff1_table_to_sfnt" },
   { rel: "catalog/font/woff1_table_checksum_verify@0.0.0", arch: "x86_64", target: "linux-x86_64" },
   { rel: "catalog/font/woff1_table_checksum_verify@0.0.0", arch: "arm64", target: "linux-aarch64" },
   { rel: "catalog/font/woff1_table_checksum_verify@0.0.0", arch: "wasm32", target: "wasm32", func: "woff1_table_checksum_verify" },
@@ -431,7 +432,36 @@ describe("WOFF 1.0 Font Catalog Routines (4 bundles x 3 arches = 12 bundles)", (
     assert.equal(csum.call([64, tamperedSfnt.length, 0xb1b0afba | 0, 0]), 0);
   });
 
-  it("discharges all 6 sealed Z3 proofs (woff1_header_parse + woff1_table_checksum_verify across x86_64, arm64, wasm32)", () => {
+  it("regression: rejects sfnt_offset > total_sfnt_size without unsigned underflow or out-of-bounds linear memory writes", () => {
+    const toSfnt = loadWasm("catalog/font/woff1_table_to_sfnt@0.0.0", "woff1_table_to_sfnt");
+    const sfntOutOff = 64;
+    const totalSfntSize = 36;
+    const metaOff = 16;
+    const srcOff = 512;
+    const badOffsets = [40, 100, 4096, 0xfffffffc];
+
+    for (const badOff of badOffsets) {
+      toSfnt.mem.fill(0xcc);
+      const before = Buffer.from(toSfnt.mem);
+      toSfnt.mem.set(Buffer.from("deadbeef42", "hex"), srcOff);
+      toSfnt.dv.setUint32(metaOff + 0, 0x00010000, true);
+      toSfnt.dv.setUint32(metaOff + 4, 1, true);
+      toSfnt.dv.setUint32(metaOff + 8, 0, true);
+      toSfnt.dv.setUint32(metaOff + 12, tagU32("cmap"), true);
+      toSfnt.dv.setUint32(metaOff + 16, 0, true);
+      toSfnt.dv.setUint32(metaOff + 20, badOff >>> 0, true);
+      toSfnt.dv.setUint32(metaOff + 24, 5, true);
+      toSfnt.dv.setUint32(metaOff + 28, totalSfntSize, true);
+
+      const snapshot = Buffer.from(toSfnt.mem);
+      const rc = toSfnt.call([sfntOutOff, totalSfntSize, srcOff, 5, metaOff]);
+      assert.equal(rc, -1, `expected -1 for sfnt_offset=${String(badOff)}`);
+      assert.deepEqual(Buffer.from(toSfnt.mem), snapshot, `linear memory must be untouched for sfnt_offset=${String(badOff)}`);
+      assert.equal(toSfnt.mem[sfntOutOff + 100], before[sfntOutOff + 100]);
+    }
+  });
+
+  it("discharges all 7 sealed Z3 proofs (woff1_header_parse x3, woff1_table_to_sfnt wasm32, woff1_table_checksum_verify x3)", () => {
     const z3 = resolveSolver("z3");
     if (process.env["ZERO_REQUIRE_Z3"] === "1") {
       assert.equal(z3.ok, true, "ZERO_REQUIRE_Z3=1 requires z3 on PATH");

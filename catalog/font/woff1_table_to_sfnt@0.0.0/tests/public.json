@@ -231,6 +231,72 @@
       "post": {
         "sfnt_out": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
       }
+    },
+    {
+      "name": "reject_sfnt_offset_gt_total_sfnt",
+      "buffers": {
+        "sfnt_out": "abababababababababababababababababababababababababababababababababababab",
+        "table_src": "deadbeef42",
+        "meta": "00000100010000000000000070616d6300000000640000000500000024000000"
+      },
+      "params": {
+        "sfnt_out": {
+          "buffer": "sfnt_out",
+          "offset": 0,
+          "len": 36
+        },
+        "sfnt_cap": 36,
+        "table_src": {
+          "buffer": "table_src",
+          "offset": 0,
+          "len": 5
+        },
+        "src_len": 5,
+        "meta": {
+          "buffer": "meta",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "end_off": -1
+      },
+      "post": {
+        "sfnt_out": "abababababababababababababababababababababababababababababababababababab"
+      }
+    },
+    {
+      "name": "reject_sfnt_offset_near_u32_max",
+      "buffers": {
+        "sfnt_out": "babababababababababababababababababababababababababababababababababababa",
+        "table_src": "deadbeef42",
+        "meta": "00000100010000000000000070616d6300000000fcffffff0500000024000000"
+      },
+      "params": {
+        "sfnt_out": {
+          "buffer": "sfnt_out",
+          "offset": 0,
+          "len": 36
+        },
+        "sfnt_cap": 36,
+        "table_src": {
+          "buffer": "table_src",
+          "offset": 0,
+          "len": 5
+        },
+        "src_len": 5,
+        "meta": {
+          "buffer": "meta",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "end_off": -1
+      },
+      "post": {
+        "sfnt_out": "babababababababababababababababababababababababababababababababababababa"
+      }
     }
   ]
 }
