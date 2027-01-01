@@ -241,6 +241,25 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "nonlinear-product-span",
     reason: "heightfield raymarcher indexes 2D grid cells via catalog-only nonlinear span tracking",
   },
+  // Phase 0 PR-02c: AArch64 ports (`sky_nishita`, `sky_atmosphere`, `denoise_atrous`, `write_png_stored` are shadow-IR clean)
+  {
+    id: "rast-arm64/tri_raster_z",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 Pineda triangle rasterizer indexes `(w * h) * 4` RGBA8 and Z buffers via nonlinear 2D product span",
+  },
+  {
+    id: "img-arm64/write_png_stream",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 streaming PNG encoder indexes `out_buf + 6 + i` within `43 + 3 * width` affine span",
+  },
+  {
+    id: "img-arm64/write_png_stored",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 stored PNG encoder bounds IDAT CRC loop by nonlinear `6 + H * (6 + 3 * W)` product",
+  },
   {
     id: "png/adam7_deinterlace_row",
     irCode: "illegal-memory-access",
@@ -294,6 +313,67 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     irCode: "non-monotone-back-edge",
     catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "PR-08b x86-64 ISLOW 8x8 FDCT reuses rdi as monotone induction register across two sequential loops",
+  },
+  // Phase 1 PR-09 (GIF89a LZW + frame compositor & QOI codec: multi-region dynamic spans)
+  {
+    id: "img/qoi_decode_rgba",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-09 QOI decoder tracks independent input/output/hash-table spans across opcode loop",
+  },
+  {
+    id: "img-arm64/qoi_decode_rgba",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-09 AArch64 QOI decoder tracks independent input/output/hash-table spans across opcode loop",
+  },
+  {
+    id: "img/qoi_encode_rgba",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-09 QOI encoder tracks independent input/output/hash-table spans across pixel loop",
+  },
+  {
+    id: "img-arm64/qoi_encode_rgba",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-09 AArch64 QOI encoder tracks independent input/output/hash-table spans across pixel loop",
+  },
+  {
+    id: "img/gif_lzw_decode",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-09 GIF89a LZW decoder tracks dynamic bit-buffer/prefix-stack/output spans across variable-width code loop",
+  },
+  {
+    id: "img-arm64/gif_lzw_decode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-09 AArch64 GIF89a LZW decoder tracks dynamic bit-buffer/prefix-stack/output spans across variable-width code loop",
+  },
+  {
+    id: "img/gif_lzw_encode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-09 GIF89a LZW encoder tracks dynamic input/output/8192-slot hash-table spans",
+  },
+  {
+    id: "img-arm64/gif_lzw_encode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-09 AArch64 GIF89a LZW encoder tracks dynamic input/output/8192-slot hash-table spans",
+  },
+  {
+    id: "img/gif_frame_composite_rgba",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-09 GIF89a interlaced frame compositor computes (fy+y)*cw+(fx+sx) strided canvas offsets",
+  },
+  {
+    id: "img-arm64/gif_frame_composite_rgba",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-09 AArch64 GIF89a interlaced frame compositor computes (fy+y)*cw+(fx+sx) strided canvas offsets",
   },
   {
     id: "jpeg/mcu_chroma_resample",
