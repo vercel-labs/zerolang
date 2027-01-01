@@ -1134,6 +1134,10 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "png-arm64/plte_expand_rgba8", code: "illegal-memory-access" },
   { id: "png/chunk_stream_iter", code: "capacity-overflow" },
   { id: "png-arm64/chunk_stream_iter", code: "non-monotone-back-edge" },
+  // Phase 1 PR-08b (JPEG ISLOW FDCT + Huffman Encoder + Progressive Scan Decode: >128B v1 leaf cap on x86-64; 3/3 arm64 prove under v1!)
+  { id: "jpeg/fdct_8x8_islow_i16", code: "capacity-overflow" },
+  { id: "jpeg/huffman_mcu_encode", code: "capacity-overflow" },
+  { id: "jpeg/prog_scan_decode", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
