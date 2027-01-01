@@ -130,6 +130,32 @@
           "expected": "i32:-1"
         }
       ]
+    },
+    {
+      "name": "idct_extreme_i16_no_pass2_i32_overflow",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "ff7fff7fff7fff7fff7fff7fff7fff7fff7fff7fff7fff7fff7fff7fff7fff7f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:131072",
+            "i32:0",
+            "i32:196608"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "e0ece2d01e2f5f09e2d05f09a1f623fe1e2fa1f65f09dd01600923fedd015f00"
+        }
+      ]
     }
   ]
 }

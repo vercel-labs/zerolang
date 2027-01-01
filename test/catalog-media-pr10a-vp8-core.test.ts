@@ -207,4 +207,54 @@ describe("Phase 1 PR-10a: RFC 6386 Lossy WebP & VP8 Keyframe Core (5 bundles x 3
       );
     }
   });
+
+  it("review regression (PR #1942): wasm32 vp8_idct4x4_wht matches 64-bit RFC 6386 IDCT on extreme full-range i16 blocks", () => {
+    const idct = loadWasm("catalog/img/vp8_idct4x4_wht@0.0.0", "vp8_idct4x4_wht");
+    const refIdct64 = (inp: readonly number[]): number[] => {
+      const t = new Array<bigint>(16).fill(0n);
+      for (let c = 0; c < 4; c++) {
+        const ip0 = BigInt(inp[c]!);
+        const ip1 = BigInt(inp[4 + c]!);
+        const ip2 = BigInt(inp[8 + c]!);
+        const ip3 = BigInt(inp[12 + c]!);
+        const a1 = ip0 + ip2;
+        const b1 = ip0 - ip2;
+        const c1 = ((ip1 * 35468n) >> 16n) - (ip3 + ((ip3 * 20091n) >> 16n));
+        const d1 = (ip1 + ((ip1 * 20091n) >> 16n)) + ((ip3 * 35468n) >> 16n);
+        t[c] = a1 + d1;
+        t[4 + c] = b1 + c1;
+        t[8 + c] = b1 - c1;
+        t[12 + c] = a1 - d1;
+      }
+      const out = new Array<number>(16).fill(0);
+      for (let r = 0; r < 4; r++) {
+        const ip0 = t[4 * r]!;
+        const ip1 = t[4 * r + 1]!;
+        const ip2 = t[4 * r + 2]!;
+        const ip3 = t[4 * r + 3]!;
+        const a1 = ip0 + ip2;
+        const b1 = ip0 - ip2;
+        const c1 = ((ip1 * 35468n) >> 16n) - (ip3 + ((ip3 * 20091n) >> 16n));
+        const d1 = (ip1 + ((ip1 * 20091n) >> 16n)) + ((ip3 * 35468n) >> 16n);
+        const vals = [(a1 + d1 + 4n) >> 3n, (b1 + c1 + 4n) >> 3n, (b1 - c1 + 4n) >> 3n, (a1 - d1 + 4n) >> 3n];
+        for (let j = 0; j < 4; j++) {
+          const u16 = Number(vals[j]! & 0xffffn);
+          out[4 * r + j] = u16 >= 0x8000 ? u16 - 0x10000 : u16;
+        }
+      }
+      return out;
+    };
+
+    const blocks: readonly [string, readonly number[]][] = [
+      ["all_32767", new Array<number>(16).fill(32767)],
+      ["all_neg_32768", new Array<number>(16).fill(-32768)],
+      ["alternating_extremes", Array.from({ length: 16 }, (_, i) => (i % 2 === 0 ? 32767 : -32768))],
+    ];
+    for (const [label, blk] of blocks) {
+      for (let i = 0; i < 16; i++) idct.dv.setInt16(65536 + i * 2, blk[i]!, true);
+      assert.equal(idct.call([65536, 131072, 0, 196608]), 0, `${label}: call failed`);
+      const got = Array.from({ length: 16 }, (_, i) => idct.dv.getInt16(131072 + i * 2, true));
+      assert.deepEqual(got, refIdct64(blk), `${label}: wasm32 diverged from 64-bit RFC 6386 IDCT`);
+    }
+  });
 });
