@@ -135,7 +135,7 @@
           {
             "id": "geom/orient3d_exact",
             "version": "0.0.0",
-            "bundle_digest": "sha256:b38dc320ea2f0806fb1e8fc66b0e325926be3cfedd0d80e5e88de8f43fbcce45"
+            "bundle_digest": "sha256:25b2750b9218fe0e153de50487e6d3a3e7f248f2908a791e5d3ddc4cce0418d5"
           }
         ]
       },
@@ -145,7 +145,7 @@
         "tests/public.json": "sha256:66a74e2e94dcef6faa06c28f0af1e78af73b3bd225a7494c2b9e7dfe925c9d67",
         "x86_64/code.hex": "sha256:b010f6ff8c0fb6fe54b8b55405d691d67433796a8ec16484074c6f39c1953c69"
       },
-      "bundle_digest": "sha256:ee59f56a3aa3b3fc51b23e541f98bf2638df9a56507f1171d3720cba74310660",
+      "bundle_digest": "sha256:039170b60729a41dc7c0a78190b0b17c7c32b53148a1a4bbc83fcdb70386a6ae",
       "tests_digest": "sha256:2af293001f3289aa4afbc5e2182ed618deaae9df22b3998ee1ceb61ee540aa40"
     },
     "arm64": {
@@ -310,7 +310,7 @@
           {
             "id": "geom-arm64/orient3d_exact",
             "version": "0.0.0",
-            "bundle_digest": "sha256:80a4f81e7e66fbe7ee11f0cdd83aec87ebf8637e10c230d6aaf4d16a67e17106"
+            "bundle_digest": "sha256:b1ff163a8c2d6c8b6eb78e03d7a1940cdc4a23e923e2deffafc282e332f9d8bf"
           }
         ]
       },
@@ -320,7 +320,7 @@
         "intent.md": "sha256:0bec4230c5b82fa01d7e52db27ce36b1c7cf3dd2dcf59bdd72fa59b6242a8dd4",
         "tests/public.json": "sha256:66a74e2e94dcef6faa06c28f0af1e78af73b3bd225a7494c2b9e7dfe925c9d67"
       },
-      "bundle_digest": "sha256:cc6ac3938089fac5d690b303011eacc71a6798b773993a65f60e5a850f59c8f1",
+      "bundle_digest": "sha256:eb8742241eeb84b39e3d95a17ef64cecd83bbf718b319a81bdcdba19e782573a",
       "tests_digest": "sha256:2af293001f3289aa4afbc5e2182ed618deaae9df22b3998ee1ceb61ee540aa40"
     },
     "wasm32": {
