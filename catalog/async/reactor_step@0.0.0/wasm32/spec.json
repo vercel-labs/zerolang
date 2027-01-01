@@ -448,13 +448,21 @@
                       {
                         "op": "eq",
                         "a": {
-                          "op": "load_u8",
-                          "mem": "pre",
-                          "ptr": "states",
-                          "off": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "load_u8",
+                            "mem": "pre",
+                            "ptr": "states",
+                            "off": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 0
+                            }
+                          },
+                          "b": {
                             "op": "lit",
-                            "sort": "u64",
-                            "v": 0
+                            "sort": "u8",
+                            "v": 127
                           }
                         },
                         "b": {

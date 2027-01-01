@@ -1,16 +1,18 @@
 0000: 31 c0                      ; xor eax, eax          ; woken = 0
 0002: 45 31 c9                   ; xor r9d, r9d          ; i = 0
 0005: 49 39 c9                   ; loop: cmp r9, rcx     ; i < n_ev?
-0008: 73 26                      ; jae done
+0008: 73 2e                      ; jae done
 000a: 42 83 3c 8f 00             ; cmp dword ptr [rdi + r9*4], 0 ; fd_events[i] != 0?
-000f: 74 19                      ; je next
+000f: 74 21                      ; je next
 0011: 46 8b 14 8e                ; mov r10d, dword ptr [rsi + r9*4] ; tid = fd_tasks[i]
 0015: 4d 39 c2                   ; cmp r10, r8           ; tid < n_tasks?
-0018: 73 10                      ; jae next
-001a: 42 80 3c 12 03             ; cmp byte ptr [rdx + r10], 3 ; WAITING (3)?
-001f: 75 09                      ; jne next
-0021: 42 c6 04 12 01             ; mov byte ptr [rdx + r10], 1 ; states[tid] = READY (1)
-0026: 48 83 c0 01                ; add rax, 1            ; woken++
-002a: 49 83 c1 01                ; next: add r9, 1
-002e: eb d5                      ; jmp loop
-0030: c3                         ; done: ret
+0018: 73 18                      ; jae next
+001a: 46 0f b6 1c 12             ; movzx r11d, byte ptr [rdx + r10] ; s = states[tid]
+001f: 41 83 e3 7f                ; and r11d, 0x7f        ; ignore TIMER_ARMED bit 7
+0023: 41 83 fb 03                ; cmp r11d, 3           ; WAITING (3)?
+0027: 75 09                      ; jne next
+0029: 42 c6 04 12 01             ; mov byte ptr [rdx + r10], 1 ; states[tid] = READY (1), disarm timer
+002e: 48 83 c0 01                ; add rax, 1            ; woken++
+0032: 49 83 c1 01                ; next: add r9, 1
+0036: eb cd                      ; jmp loop
+0038: c3                         ; done: ret

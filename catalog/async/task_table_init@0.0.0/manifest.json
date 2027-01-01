@@ -278,12 +278,12 @@
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32 linear memory): memory-coupled functional postconditions and bounds guard matching wasm32/spec.json across all contract inputs.",
       "files": {
         "intent.md": "sha256:7f0abda1ff546489c7d5e8c1d2400b8691a134366330ca585afe6e582a007216",
-        "wasm32/code.hex": "sha256:6ddf89722bd4fe4767ba77ba6dedfb08dfb3cd103fdaefbde07bff36b8aca8c6",
+        "wasm32/code.hex": "sha256:2703ae51acbb5cab2538a70ff9827c50f9ab99efe5c57ea995e0845e32751f6e",
         "wasm32/proof.json": "sha256:cf7dd4c06f767b216c1694391ecab2756cb853bf5c03b748b9f1882a812c2efb",
         "wasm32/spec.json": "sha256:c84e49b702db22e51499ec431bb7427b695a2c5759adff4d7b295c70ae989acc",
         "wasm32/tests/public.json": "sha256:b0a48d240fabaa219f954b33214828314a9a323c4ad59d2d2fc6fb5b4c898e74"
       },
-      "bundle_digest": "sha256:fa53b3c1c6b447ec472bb868c8a6b82d2d992fdcc2d688684f8c97bf005555b5",
+      "bundle_digest": "sha256:3d19f15ebf3cb213ad8776cd90e718c4a235ae5046dceeb8171de5aed23826be",
       "tests_digest": "sha256:1aab3d11c3de549d1de4808b5ff7823a8b9089cc133c9b2009cd16f0c1213fdc"
     }
   }

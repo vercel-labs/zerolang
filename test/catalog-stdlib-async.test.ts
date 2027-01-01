@@ -135,20 +135,20 @@ describe("catalog/async stdlib area (Area 26: sans-I/O step-reactor, timers, can
     assert.equal(twU8[4096 + 2], 1); // woken to READY!
     assert.equal(twU8[4096 + 3], 0x83); // still armed!
 
-    // 3. Reactor I/O readiness wake
+    // 3. Reactor I/O readiness wake (including timed-wait 0x83 = WAITING | TIMER_ARMED)
     const rxInst = instantiateWasm("reactor_step");
     const rxBuf = (rxInst.exports.memory as WasmMemoryLike).buffer;
     const rxU8 = new Uint8Array(rxBuf);
     const rxU32 = new Uint32Array(rxBuf);
     rxU8.set(twU8.slice(4096, 4096 + 8), 4096);
-    rxU8[4096 + 3] = 3; // task 3 waiting on fd
+    assert.equal(rxU8[4096 + 3], 0x83); // task 3 waiting on fd with TIMER_ARMED
     rxU32[0] = 1; // POLLIN
     rxU32[1] = 0; // no event
-    rxU32[256 + 0] = 3; // fd 0 -> task 3
+    rxU32[256 + 0] = 3; // fd 0 -> task 3 (0x83 -> wakes & disarms timer!)
     rxU32[256 + 1] = 2; // fd 1 -> task 2
     const rxFn = rxInst.exports.reactor_step as (ev: number, tk: number, st: number, nev: number, nt: number) => number;
     assert.equal(rxFn(0, 1024, 4096, 2, 8), 1);
-    assert.equal(rxU8[4096 + 3], 1); // task 3 woken to READY!
+    assert.equal(rxU8[4096 + 3], 1); // task 3 woken to READY (and TIMER_ARMED cleared)!
 
     // 4. Waker bitset set + pop across multiple 64-bit words
     const wbsInst = instantiateWasm("waker_bitset_set");
