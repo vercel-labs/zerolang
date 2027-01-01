@@ -1,7 +1,5 @@
 # sync/waitgroup_add@0.0.0
 
-Overflow- and underflow-safe WaitGroup counter update (`0 <= count, delta <= 0x7ffffffe`).
+Atomic overflow- and underflow-safe WaitGroup counter update (`0 <= count, delta <= 0x7ffffffe`; 8-byte aligned `u64`).
 
-- `is_done == 0`: adds `delta` to `cnt[0]` if `cnt[0] + delta <= 0x7ffffffe`, returning the new count.
-- `is_done != 0`: subtracts `delta` from `cnt[0]` if `cnt[0] >= delta`, returning the new count (`0` means all waiters can wake).
-- Returns `0x7fffffff` without modifying memory on overflow, underflow, or out-of-range state.
+- Atomically adds (`is_done == 0`) or subtracts (`is_done != 0`) `delta` with acq/rel ordering (`lock cmpxchg` CAS loop on `x86_64`, `ldaxr`/`stlxr` loop on `arm64`), returning the new count or `0x7fffffff` on overflow/underflow.

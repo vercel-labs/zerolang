@@ -1,10 +1,20 @@
-0000: 31 c0                      ; xor eax, eax          ; default 0 (invalid transition)
-0002: 48 8b 0f                   ; mov rcx, [rdi]        ; s = seq[0]
-0005: 48 89 ca                   ; mov rdx, rcx
-0008: 48 31 f2                   ; xor rdx, rsi          ; s ^ is_write_begin
-000b: f6 c2 01                   ; test dl, 1            ; must be 1 for valid step
-000e: 74 0c                      ; jz fail
-0010: 48 83 c1 01                ; add rcx, 1
-0014: 48 89 0f                   ; mov [rdi], rcx        ; seq[0] = s + 1
-0017: b8 01 00 00 00             ; mov eax, 1
-001c: c3                         ; fail: ret
+0000: 31 d2                      ; xor edx, edx              ; wb = 0
+0002: 48 85 f6                   ; test rsi, rsi             ; is_write_begin != 0?
+0005: 0f 95 c2                   ; setne dl                  ; wb = (is_write_begin != 0) ? 1 : 0
+0008: 45 31 db                   ; xor r11d, r11d            ; retries = 0
+000b: 48 8b 07                   ; retry: mov rax, [rdi]     ; expected = seq[0]
+000e: 49 89 c0                   ; mov r8, rax
+0011: 49 31 d0                   ; xor r8, rdx               ; s ^ wb
+0014: 41 f6 c0 01                ; test r8b, 1               ; valid iff ((s ^ wb) & 1) != 0
+0018: 74 19                      ; je fail
+001a: 48 8d 48 01                ; lea rcx, [rax + 1]        ; desired = s + 1
+001e: f0 48 0f b1 0f             ; lock cmpxchg [rdi], rcx   ; atomic acq/rel CAS(s -> s + 1)
+0023: 74 11                      ; je ok
+0025: f3 90                      ; pause
+0027: 49 ff c3                   ; inc r11
+002a: 49 81 fb 00 20 00 00       ; cmp r11, 8192
+0031: 72 d8                      ; jb retry
+0033: 31 c0                      ; fail: xor eax, eax
+0035: c3                         ; ret
+0036: b8 01 00 00 00             ; ok: mov eax, 1
+003b: c3                         ; ret

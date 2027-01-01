@@ -1,7 +1,8 @@
-0000: 31 c0                      ; xor eax, eax          ; default 0 (busy)
-0002: 48 83 3f 00                ; cmp qword ptr [rdi], 0 ; UNLOCKED (0)?
-0006: 75 0d                      ; jne busy
-0008: b9 00 00 00 40             ; mov ecx, 0x40000000   ; WRITE_LOCKED
-000d: 48 89 0f                   ; mov [rdi], rcx
-0010: b8 01 00 00 00             ; mov eax, 1
-0015: c3                         ; busy: ret
+0000: 31 c0                      ; xor eax, eax              ; expected = 0 (UNLOCKED)
+0002: b9 00 00 00 40             ; mov ecx, 0x40000000       ; desired = WRITE_LOCKED
+0007: f0 48 0f b1 0f             ; lock cmpxchg [rdi], rcx   ; atomic acquire CAS(0 -> 0x40000000)
+000c: 74 03                      ; je ok
+000e: 31 c0                      ; xor eax, eax
+0010: c3                         ; ret
+0011: b8 01 00 00 00             ; ok: mov eax, 1
+0016: c3                         ; ret

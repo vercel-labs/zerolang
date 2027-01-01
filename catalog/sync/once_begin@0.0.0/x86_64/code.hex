@@ -1,11 +1,12 @@
-0000: 48 8b 0f                   ; mov rcx, [rdi]        ; s = state[0]
-0003: 48 85 c9                   ; test rcx, rcx         ; UNINIT (0)?
-0006: 75 0d                      ; jne not_uninit
-0008: 48 c7 07 01 00 00 00       ; mov qword ptr [rdi], 1 ; RUNNING (1)
-000f: b8 01 00 00 00             ; mov eax, 1            ; RUN_INIT
-0014: c3                         ; ret
-0015: 31 c0                      ; not_uninit: xor eax, eax ; ALREADY_DONE (0)
-0017: 48 83 f9 02                ; cmp rcx, 2            ; DONE (2)?
-001b: 74 05                      ; je done
-001d: b8 02 00 00 00             ; mov eax, 2            ; WAIT_RUNNING
-0022: c3                         ; done: ret
+0000: 31 c0                      ; xor eax, eax              ; expected = 0 (UNINIT)
+0002: b9 01 00 00 00             ; mov ecx, 1                ; desired = 1 (RUNNING)
+0007: f0 48 0f b1 0f             ; lock cmpxchg [rdi], rcx   ; atomic acquire CAS(0 -> 1); rax = current state
+000c: 74 0c                      ; je run_init
+000e: 48 83 f8 02                ; cmp rax, 2                ; current == DONE?
+0012: 74 0c                      ; je already_done
+0014: b8 02 00 00 00             ; mov eax, 2                ; WAIT_RUNNING
+0019: c3                         ; ret
+001a: b8 01 00 00 00             ; run_init: mov eax, 1      ; RUN_INIT
+001f: c3                         ; ret
+0020: 31 c0                      ; already_done: xor eax, eax ; ALREADY_DONE
+0022: c3                         ; ret

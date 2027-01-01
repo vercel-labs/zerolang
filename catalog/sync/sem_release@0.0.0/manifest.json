@@ -12,10 +12,10 @@
         "id": "sync/sem_release",
         "version": "0.0.0",
         "target": "linux-x86_64",
-        "isa_profile": "zerolang-leaf-v1",
+        "isa_profile": "zerolang-func-v2+atomic",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:87f52791984894780aba5fea925c6f737055d4113cf47d73c589333a0cb8a35b",
-        "code_bytes": 33,
+        "code_sha256": "sha256:db1ea769773fd48ae21e2f357101cf18d65e7a8587b967ce46f7dcf576937c5d",
+        "code_bytes": 56,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -38,7 +38,7 @@
                 "op": "const",
                 "value": 8
               },
-              "align": 1,
+              "align": 8,
               "nullable": false
             },
             {
@@ -75,6 +75,7 @@
             "rax",
             "rcx",
             "r8",
+            "r11",
             "flags"
           ],
           "preserves": [
@@ -83,7 +84,6 @@
             "rdi",
             "r9",
             "r10",
-            "r11",
             "rbx",
             "rbp",
             "rsp",
@@ -101,17 +101,20 @@
           "writes_only_declared_params": true
         },
         "termination": {
-          "kind": "straight_line"
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 8192
+          }
         }
       },
-      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, straight-line, stack_bytes=0): bit-exact memory-coupled state transition and frame_outside safety matching x86_64/spec.json across all contract inputs.",
+      "proof_notes": "Atomic x86_64 (zerolang-func-v2+atomic, align=8, stack_bytes=0): verified by verifyLeaf + verifyLeafIr (natural 8-byte alignment, bounded lock cmpxchg + pause CAS loop, full seq_cst/acq_rel barrier) and multithreaded native pthreads stress tests.",
       "files": {
-        "intent.md": "sha256:78c52f27dac54e73a20ec2d48f83757ce63d37bdb46df2241f3b7ea2930839a1",
+        "intent.md": "sha256:74715b081325838d5b1994dbafc4b3bd6cf6e9d9888ea67d1d559c2763b6905a",
         "tests/public.json": "sha256:5e03f6f7891f728717ccb2f9ea47d2b23a36e03ff8729adbc3ae1af988dc6751",
-        "x86_64/code.hex": "sha256:9bf4e66028d9a26f4ad7662d67df97d8ee0988b750323ff8165f0c7de4f927cf",
-        "x86_64/spec.json": "sha256:274981f6a63456f0a2f1aec6f40acf5b6638a32e36daae35a6c8aad29b0f1a26"
+        "x86_64/code.hex": "sha256:d9ec1bd85ed5c809f210131d20e1793f5dc9472175a6abd4031c6373596fefb7"
       },
-      "bundle_digest": "sha256:8ec1c0ac55ad3f3c0b58e46407717b06a4f869046dcea95fe48822630350ade6",
+      "bundle_digest": "sha256:8293e27e2d3ce163118d2254b060c9c2330a576bc6940915343281ae58d43dd4",
       "tests_digest": "sha256:5470749d44c90eb5663563e613110ae0047694bc1604d8c752b32684a7410fdd"
     },
     "arm64": {
@@ -121,10 +124,10 @@
         "id": "sync-arm64/sem_release",
         "version": "0.0.0",
         "target": "linux-aarch64",
-        "isa_profile": "zerolang-leaf-arm64-v1",
+        "isa_profile": "zerolang-func-arm64-v2+atomic",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:b62dd48d7fc71481e537069e4e3a4c72c4b754c372f022eac9b7b1a8c1980015",
-        "code_bytes": 48,
+        "code_sha256": "sha256:0b6d5f314794af67ea76b4e7d94010cd9d27e34208dc7dc08807739f4fe0ada9",
+        "code_bytes": 76,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -147,7 +150,7 @@
                 "op": "const",
                 "value": 8
               },
-              "align": 1,
+              "align": 8,
               "nullable": false
             },
             {
@@ -184,14 +187,14 @@
             "x0",
             "x3",
             "x4",
+            "x5",
+            "x6",
+            "x7",
             "flags"
           ],
           "preserves": [
             "x1",
             "x2",
-            "x5",
-            "x6",
-            "x7",
             "x8",
             "x9",
             "x10",
@@ -226,17 +229,20 @@
           "writes_only_declared_params": true
         },
         "termination": {
-          "kind": "straight_line"
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 65536
+          }
         }
       },
-      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, straight-line, stack_bytes=0): bit-exact memory-coupled state transition and frame_outside safety matching arm64/spec.json across all contract inputs.",
+      "proof_notes": "Atomic arm64 (zerolang-func-arm64-v2+atomic, align=8, stack_bytes=0): verified by verifyLeaf + verifyLeafIr (natural 8-byte alignment, bounded ldaxr/stlxr + yield LL/SC loop, acquire-load / release-store ordering) and multithreaded native pthreads stress tests.",
       "files": {
-        "arm64/code.hex": "sha256:78c2247ffdba9b9b1e785c317e2c2d6c3feb5d30ab0b8229bbf6d6c39690a092",
-        "arm64/spec.json": "sha256:274981f6a63456f0a2f1aec6f40acf5b6638a32e36daae35a6c8aad29b0f1a26",
-        "intent.md": "sha256:78c52f27dac54e73a20ec2d48f83757ce63d37bdb46df2241f3b7ea2930839a1",
+        "arm64/code.hex": "sha256:c46a39da8912b3f3a858523471dca4d27edefc03fcc86d5370a18bfb4988805a",
+        "intent.md": "sha256:74715b081325838d5b1994dbafc4b3bd6cf6e9d9888ea67d1d559c2763b6905a",
         "tests/public.json": "sha256:5e03f6f7891f728717ccb2f9ea47d2b23a36e03ff8729adbc3ae1af988dc6751"
       },
-      "bundle_digest": "sha256:9e9737dae8ce9b884a84b47ba52949702904d92c93ad32c8971bef2b040154a6",
+      "bundle_digest": "sha256:53462b948930f32556a41f3f4937e5841a6066e88ac3bfe710f1becd6f55ce73",
       "tests_digest": "sha256:5470749d44c90eb5663563e613110ae0047694bc1604d8c752b32684a7410fdd"
     },
     "wasm32": {
@@ -287,14 +293,14 @@
           "kind": "straight_line"
         }
       },
-      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, straight-line, wasm32 linear memory): bit-exact memory-coupled state transition, bounds guard, and frame_outside safety matching wasm32/spec.json across all contract inputs.",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, straight-line, unshared wasm32 linear memory): bit-exact memory-coupled state transition, bounds guard, and frame_outside safety matching wasm32/spec.json across all inputs.",
       "files": {
-        "intent.md": "sha256:78c52f27dac54e73a20ec2d48f83757ce63d37bdb46df2241f3b7ea2930839a1",
+        "intent.md": "sha256:74715b081325838d5b1994dbafc4b3bd6cf6e9d9888ea67d1d559c2763b6905a",
         "wasm32/code.hex": "sha256:165ddbf534043d302786d1f99b09f10dd97aa05e3828bb892a9ddd4ee27688bf",
         "wasm32/spec.json": "sha256:ae52426ef54b13a837c0a3a5d2561252288f0a008ea9b14681e6cbfe910d545f",
         "wasm32/tests/public.json": "sha256:22d116901cec2fd43bfa1dc519911e3ee350c4de6137a235330aa347c721ae8e"
       },
-      "bundle_digest": "sha256:1a5196b2c7f8db1b0b12c7c34c6483304118d8e75803d75b98e2fef3e1ab0c19",
+      "bundle_digest": "sha256:e6c2b187e5987a02c53b561e8181a39ccee0afc683fbd47b7a4dd695cc839208",
       "tests_digest": "sha256:390f663c59ebb30945a99856acdf35bbb1156a3468859fa02412b924e4395121"
     }
   }

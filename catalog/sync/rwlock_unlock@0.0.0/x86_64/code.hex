@@ -1,20 +1,26 @@
-0000: 48 8b 0f                   ; mov rcx, [rdi]        ; s = state[0]
-0003: ba 00 00 00 40             ; mov edx, 0x40000000   ; WRITE_LOCKED
-0008: 48 39 d1                   ; cmp rcx, rdx          ; s == WRITE_LOCKED?
-000b: 75 0d                      ; jne check_rd
-000d: 48 c7 07 00 00 00 00       ; mov qword ptr [rdi], 0
-0014: b8 02 00 00 00             ; mov eax, 2            ; wake all
-0019: c3                         ; ret
-001a: 48 85 c9                   ; check_rd: test rcx, rcx ; s == 0?
-001d: 74 19                      ; je invalid
-001f: 48 39 d1                   ; cmp rcx, rdx          ; s < 0x40000000?
-0022: 73 14                      ; jae invalid
-0024: 48 83 e9 01                ; sub rcx, 1
-0028: 48 89 0f                   ; mov [rdi], rcx        ; state[0] = s - 1
-002b: 31 c0                      ; xor eax, eax          ; 0 (still readers)
-002d: 48 85 c9                   ; test rcx, rcx         ; last reader?
-0030: 75 05                      ; jne done
-0032: b8 01 00 00 00             ; mov eax, 1            ; wake writer
-0037: c3                         ; done: ret
-0038: b8 03 00 00 00             ; invalid: mov eax, 3   ; ERR_INVALID
-003d: c3                         ; ret
+0000: 45 31 db                   ; xor r11d, r11d            ; retries = 0
+0003: ba 00 00 00 40             ; mov edx, 0x40000000       ; WRITE_LOCKED
+0008: 48 8b 07                   ; retry: mov rax, [rdi]     ; expected = state[0]
+000b: 48 39 d0                   ; cmp rax, rdx              ; s == WRITE_LOCKED?
+000e: 75 0a                      ; jne check_rd
+0010: 31 c9                      ; xor ecx, ecx              ; desired = 0
+0012: 41 b8 02 00 00 00          ; mov r8d, 2                ; wake_all
+0018: eb 18                      ; jmp do_cas
+001a: 48 85 c0                   ; check_rd: test rax, rax   ; s == 0?
+001d: 74 28                      ; je invalid
+001f: 48 39 d0                   ; cmp rax, rdx              ; s < WRITE_LOCKED?
+0022: 73 23                      ; jae invalid
+0024: 48 8d 48 ff                ; lea rcx, [rax - 1]        ; desired = s - 1
+0028: 45 31 c0                   ; xor r8d, r8d
+002b: 48 85 c9                   ; test rcx, rcx             ; new == 0?
+002e: 41 0f 94 c0                ; sete r8b                  ; 1 = wake_writer, 0 = ok
+0032: f0 48 0f b1 0f             ; do_cas: lock cmpxchg [rdi], rcx
+0037: 74 14                      ; je ok
+0039: f3 90                      ; pause
+003b: 49 ff c3                   ; inc r11
+003e: 49 81 fb 00 20 00 00       ; cmp r11, 8192
+0045: 72 c1                      ; jb retry
+0047: b8 03 00 00 00             ; invalid: mov eax, 3       ; ERR_INVALID
+004c: c3                         ; ret
+004d: 4c 89 c0                   ; ok: mov rax, r8
+0050: c3                         ; ret

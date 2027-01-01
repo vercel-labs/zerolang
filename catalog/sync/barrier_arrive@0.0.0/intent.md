@@ -1,7 +1,6 @@
 # sync/barrier_arrive@0.0.0
 
-Reusable cyclic barrier arrival (`hdr[0] = arrived`, `hdr[1] = epoch`, `16` bytes).
+Atomic reusable cyclic barrier arrival over a single 8-byte aligned packed `u64` control word (`low32 = arrived`, `high32 = epoch`).
 
-- If `parties == 0`, leaves memory unchanged and returns `0`.
-- If `hdr[0] >= parties - 1`, resets `hdr[0] = 0`, increments `hdr[1] = epoch + 1`, and returns `2` (`LEADER`).
-- Otherwise increments `hdr[0] = arrived + 1`, leaves `hdr[1]` unchanged, and returns `1` (`FOLLOWER`).
+- If `parties == 0`, returns `0` leaving memory unchanged.
+- Atomically transitions `(arrived, epoch)` in one 64-bit CAS (`lock cmpxchg` on `x86_64`, `ldaxr`/`stlxr` on `arm64`): if `arrived >= parties - 1`, resets `arrived = 0`, increments `epoch`, and returns `2` (`LEADER`); else increments `arrived` and returns `1` (`FOLLOWER`).

@@ -1,8 +1,5 @@
 # sync/condvar_signal@0.0.0
 
-Futex condition-variable signal / broadcast (`hdr[0] = seq`, `hdr[1] = waiters`, `16` bytes).
+Atomic futex condition-variable signal / broadcast over a single 8-byte aligned packed `u64` control word (`low32 = seq`, `high32 = waiters`).
 
-- Always increments `hdr[0] = seq + 1`.
-- If `hdr[1] == 0`, returns `0`.
-- If `broadcast != 0`, resets `hdr[1] = 0` and returns `pre.waiters`.
-- Otherwise decrements `hdr[1] = pre.waiters - 1` and returns `1`.
+- Atomically increments `seq = (seq + 1) & 0xffffffff` and updates `waiters` in one 64-bit CAS (`lock cmpxchg` on `x86_64`, `ldaxr`/`stlxr` on `arm64`): returns `0` if `waiters == 0`, `pre.waiters` if `broadcast != 0` (clearing waiters), or `1` otherwise (decrementing waiters).

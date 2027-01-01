@@ -1,21 +1,27 @@
-0000: 48 8b 0f                   ; mov rcx, [rdi]        ; c = cnt[0]
-0003: 41 b8 fe ff ff 7f          ; mov r8d, 0x7ffffffe   ; MAX_CNT
-0009: 4c 39 c1                   ; cmp rcx, r8           ; c <= MAX_CNT?
-000c: 77 26                      ; ja err
-000e: 48 85 d2                   ; test rdx, rdx         ; is_done != 0?
-0011: 75 12                      ; jnz do_done
-0013: 49 29 c8                   ; sub r8, rcx           ; avail = MAX_CNT - c
-0016: 4c 39 c6                   ; cmp rsi, r8           ; delta <= avail?
-0019: 77 19                      ; ja err
-001b: 48 01 f1                   ; add rcx, rsi
-001e: 48 89 0f                   ; mov [rdi], rcx        ; cnt[0] = c + delta
-0021: 48 89 c8                   ; mov rax, rcx
-0024: c3                         ; ret
-0025: 48 39 f1                   ; do_done: cmp rcx, rsi ; c >= delta?
-0028: 72 0a                      ; jb err
-002a: 48 29 f1                   ; sub rcx, rsi
-002d: 48 89 0f                   ; mov [rdi], rcx        ; cnt[0] = c - delta
-0030: 48 89 c8                   ; mov rax, rcx
-0033: c3                         ; ret
-0034: b8 ff ff ff 7f             ; err: mov eax, 0x7fffffff
-0039: c3                         ; ret
+0000: 45 31 db                   ; xor r11d, r11d            ; retries = 0
+0003: 41 b8 fe ff ff 7f          ; mov r8d, 0x7ffffffe       ; MAX_CNT
+0009: 48 8b 07                   ; retry: mov rax, [rdi]     ; expected = cnt[0]
+000c: 4c 39 c0                   ; cmp rax, r8               ; c <= MAX_CNT?
+000f: 77 36                      ; ja err
+0011: 48 85 d2                   ; test rdx, rdx             ; is_done != 0?
+0014: 75 11                      ; jne do_done
+0016: 4d 89 c1                   ; mov r9, r8
+0019: 49 29 c1                   ; sub r9, rax               ; avail = MAX_CNT - c
+001c: 4c 39 ce                   ; cmp rsi, r9               ; delta <= avail?
+001f: 77 26                      ; ja err
+0021: 48 8d 0c 30                ; lea rcx, [rax + rsi]      ; desired = c + delta
+0025: eb 0b                      ; jmp do_cas
+0027: 48 39 f0                   ; do_done: cmp rax, rsi     ; c >= delta?
+002a: 72 1b                      ; jb err
+002c: 48 89 c1                   ; mov rcx, rax
+002f: 48 29 f1                   ; sub rcx, rsi              ; desired = c - delta
+0032: f0 48 0f b1 0f             ; do_cas: lock cmpxchg [rdi], rcx
+0037: 74 14                      ; je ok
+0039: f3 90                      ; pause
+003b: 49 ff c3                   ; inc r11
+003e: 49 81 fb 00 20 00 00       ; cmp r11, 8192
+0045: 72 c2                      ; jb retry
+0047: b8 ff ff ff 7f             ; err: mov eax, 0x7fffffff
+004c: c3                         ; ret
+004d: 48 89 c8                   ; ok: mov rax, rcx
+0050: c3                         ; ret

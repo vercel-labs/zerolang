@@ -26,6 +26,18 @@ const ROUTINES = [
 
 const ARCHES = ["x86_64", "arm64", "wasm32"] as const;
 
+// Historical non-atomic mutex_try_lock & sem_try_acquire bytes (from pre-atomic revision 64cc60e)
+// used strictly as a negative control to prove the multithreaded stress harness catches races.
+const OLD_NONATOMIC_X64_MUTEX_TRY_LOCK = [
+  0x31, 0xc0, 0x48, 0x83, 0x3f, 0x00, 0x75, 0x0c, 0x48, 0xc7, 0x07, 0x01, 0x00, 0x00, 0x00,
+  0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3,
+];
+const OLD_NONATOMIC_ARM64_MUTEX_TRY_LOCK = [
+  0x01, 0x00, 0x40, 0xf9, 0xa1, 0x00, 0x00, 0xb5, 0x22, 0x00, 0x80, 0xd2, 0x02, 0x00, 0x00,
+  0xf9, 0x20, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6, 0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03,
+  0x5f, 0xd6,
+];
+
 interface WasmMemoryLike {
   readonly buffer: ArrayBuffer;
 }
@@ -49,15 +61,329 @@ function runCli(args: string[]): { status: number; stdout: string; stderr: strin
   return { status: res.status ?? 1, stdout: res.stdout, stderr: res.stderr };
 }
 
-function instantiateWasm(routine: (typeof ROUTINES)[number]): WasmInstanceLike {
-  const hex = readFileSync(join(ROOT, "catalog", "sync", `${routine}@0.0.0`, "wasm32", "code.hex"), "utf8");
+function loadBytes(routine: (typeof ROUTINES)[number], arch: (typeof ARCHES)[number]): number[] {
+  const hex = readFileSync(join(ROOT, "catalog", "sync", `${routine}@0.0.0`, arch, "code.hex"), "utf8");
   const parsed = parseHexInput(hex);
-  assert.equal(parsed.ok, true, `failed to parse wasm32 hex for ${routine}`);
-  const wasm = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly;
-  return new wasm.Instance(new wasm.Module(new Uint8Array(parsed.bytes)));
+  assert.equal(parsed.ok, true, `failed to parse ${arch} hex for ${routine}`);
+  return [...parsed.bytes];
 }
 
-describe("catalog/sync stdlib area (Area 24: mutex, rwlock, once, semaphore, waitgroup, barrier, condvar, seqlock)", () => {
+function instantiateWasm(routine: (typeof ROUTINES)[number]): WasmInstanceLike {
+  const bytes = loadBytes(routine, "wasm32");
+  const wasm = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly;
+  return new wasm.Instance(new wasm.Module(new Uint8Array(bytes)));
+}
+
+function pack32(lo: number, hi: number): bigint {
+  return (BigInt(hi >>> 0) << 32n) | BigInt(lo >>> 0);
+}
+
+function buildNativeStressC(arch: "x86_64" | "arm64"): string {
+  const arrDef = (name: string, bytes: readonly number[]): string =>
+    `static const unsigned char ${name}[] = { ${bytes.join(", ")} };`;
+  const defs = ROUTINES.map((r) => arrDef(`code_${r}`, loadBytes(r, arch))).join("\n");
+  const oldBytes = arch === "x86_64" ? OLD_NONATOMIC_X64_MUTEX_TRY_LOCK : OLD_NONATOMIC_ARM64_MUTEX_TRY_LOCK;
+  return `#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <pthread.h>
+#include <sched.h>
+#include <sys/mman.h>
+#if defined(__APPLE__)
+#include <libkern/OSCacheControl.h>
+#endif
+
+${defs}
+${arrDef("code_old_nonatomic_mutex_try_lock", oldBytes)}
+
+typedef uint64_t (*fn1_t)(uint64_t *);
+typedef uint64_t (*fn2_t)(uint64_t *, uint64_t);
+typedef uint64_t (*fn3_t)(uint64_t *, uint64_t, uint64_t);
+
+static void *map_code(const unsigned char *src, size_t n) {
+  int flags = MAP_PRIVATE | MAP_ANON;
+#if defined(__APPLE__) && defined(MAP_JIT)
+  flags |= MAP_JIT;
+#endif
+  void *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, flags, -1, 0);
+  if (p == MAP_FAILED) { perror("mmap"); exit(90); }
+#if defined(__APPLE__) && defined(__aarch64__)
+  pthread_jit_write_protect_np(0);
+#endif
+  memcpy(p, src, n);
+#if defined(__APPLE__) && defined(__aarch64__)
+  pthread_jit_write_protect_np(1);
+  sys_icache_invalidate(p, n);
+#elif defined(__aarch64__)
+  __builtin___clear_cache((char *)p, (char *)p + n);
+#endif
+  return p;
+}
+
+static fn1_t f_mutex_try_lock, f_mutex_unlock, f_rw_try_wrlock, f_rw_unlock, f_once_begin, f_old_mutex_try_lock;
+static fn2_t f_rw_try_rdlock, f_sem_try_acquire, f_barrier_arrive, f_condvar_signal, f_seqlock_step;
+static fn3_t f_sem_release, f_waitgroup_add;
+
+enum { NTHREADS = 4, ITERS = 25000 };
+
+// 1. Negative control: old non-atomic mutex_try_lock MUST race under contention
+static _Alignas(64) uint64_t old_mtx = 0;
+static volatile uint64_t old_counter = 0;
+static int old_in_cs = 0;
+static int old_violations = 0;
+static int start_flag = 0;
+
+static void *old_mutex_worker(void *arg) {
+  (void)arg;
+  while (!__atomic_load_n(&start_flag, __ATOMIC_ACQUIRE)) {}
+  for (int i = 0; i < 40000; i++) {
+    while (!f_old_mutex_try_lock(&old_mtx)) { sched_yield(); }
+    int prev = __atomic_fetch_add(&old_in_cs, 1, __ATOMIC_ACQ_REL);
+    if (prev != 0) __atomic_fetch_add(&old_violations, 1, __ATOMIC_RELAXED);
+    uint64_t c = old_counter;
+    old_counter = c + 1;
+    __atomic_fetch_sub(&old_in_cs, 1, __ATOMIC_ACQ_REL);
+    old_mtx = 0;
+  }
+  return NULL;
+}
+
+// 2. Positive: atomic mutex_try_lock + mutex_unlock
+static _Alignas(64) uint64_t new_mtx = 0;
+static volatile uint64_t new_counter = 0;
+static int new_in_cs = 0;
+static int new_violations = 0;
+
+static void *new_mutex_worker(void *arg) {
+  (void)arg;
+  while (!__atomic_load_n(&start_flag, __ATOMIC_ACQUIRE)) {}
+  for (int i = 0; i < ITERS; i++) {
+    while (!f_mutex_try_lock(&new_mtx)) {}
+    int prev = __atomic_fetch_add(&new_in_cs, 1, __ATOMIC_ACQ_REL);
+    if (prev != 0) __atomic_fetch_add(&new_violations, 1, __ATOMIC_RELAXED);
+    new_counter = new_counter + 1;
+    __atomic_fetch_sub(&new_in_cs, 1, __ATOMIC_ACQ_REL);
+    if (f_mutex_unlock(&new_mtx) == 2) __atomic_fetch_add(&new_violations, 1, __ATOMIC_RELAXED);
+  }
+  return NULL;
+}
+
+// 3. Positive: atomic rwlock (2 readers + 2 writers)
+static _Alignas(64) uint64_t rw_state = 0;
+static volatile uint64_t rw_writes = 0;
+static int rw_active_rd = 0, rw_active_wr = 0, rw_violations = 0;
+
+static void *rw_worker(void *arg) {
+  int is_writer = (int)(intptr_t)arg;
+  while (!__atomic_load_n(&start_flag, __ATOMIC_ACQUIRE)) {}
+  for (int i = 0; i < ITERS / 2; i++) {
+    if (is_writer) {
+      while (!f_rw_try_wrlock(&rw_state)) {}
+      int w = __atomic_fetch_add(&rw_active_wr, 1, __ATOMIC_ACQ_REL);
+      int r = __atomic_load_n(&rw_active_rd, __ATOMIC_ACQUIRE);
+      if (w != 0 || r != 0) __atomic_fetch_add(&rw_violations, 1, __ATOMIC_RELAXED);
+      rw_writes = rw_writes + 1;
+      __atomic_fetch_sub(&rw_active_wr, 1, __ATOMIC_ACQ_REL);
+      if (f_rw_unlock(&rw_state) != 2) __atomic_fetch_add(&rw_violations, 1, __ATOMIC_RELAXED);
+    } else {
+      while (!f_rw_try_rdlock(&rw_state, 64)) {}
+      __atomic_fetch_add(&rw_active_rd, 1, __ATOMIC_ACQ_REL);
+      if (__atomic_load_n(&rw_active_wr, __ATOMIC_ACQUIRE) != 0) __atomic_fetch_add(&rw_violations, 1, __ATOMIC_RELAXED);
+      __atomic_fetch_sub(&rw_active_rd, 1, __ATOMIC_ACQ_REL);
+      if (f_rw_unlock(&rw_state) == 3) __atomic_fetch_add(&rw_violations, 1, __ATOMIC_RELAXED);
+    }
+  }
+  return NULL;
+}
+
+// 4. Positive: atomic once_begin across 256 words
+enum { NONCE = 256 };
+static _Alignas(64) uint64_t once_words[NONCE];
+static int once_inits[NONCE];
+
+static void *once_worker(void *arg) {
+  (void)arg;
+  while (!__atomic_load_n(&start_flag, __ATOMIC_ACQUIRE)) {}
+  for (int i = 0; i < NONCE; i++) {
+    uint64_t act = f_once_begin(&once_words[i]);
+    if (act == 1) {
+      __atomic_fetch_add(&once_inits[i], 1, __ATOMIC_RELAXED);
+      __atomic_store_n(&once_words[i], 2, __ATOMIC_RELEASE);
+    }
+  }
+  return NULL;
+}
+
+// 5. Positive: atomic semaphore (max_permits = 2)
+static _Alignas(64) uint64_t sem_permits = 2;
+static int sem_inflight = 0, sem_violations = 0;
+
+static void *sem_worker(void *arg) {
+  (void)arg;
+  while (!__atomic_load_n(&start_flag, __ATOMIC_ACQUIRE)) {}
+  for (int i = 0; i < ITERS / 2; i++) {
+    while (!f_sem_try_acquire(&sem_permits, 1)) {}
+    int cur = __atomic_fetch_add(&sem_inflight, 1, __ATOMIC_ACQ_REL) + 1;
+    if (cur > 2) __atomic_fetch_add(&sem_violations, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_sub(&sem_inflight, 1, __ATOMIC_ACQ_REL);
+    if (!f_sem_release(&sem_permits, 1, 2)) __atomic_fetch_add(&sem_violations, 1, __ATOMIC_RELAXED);
+  }
+  return NULL;
+}
+
+// 6. Positive: atomic waitgroup_add
+static _Alignas(64) uint64_t wg_cnt = 0;
+static int wg_violations = 0;
+
+static void *wg_worker(void *arg) {
+  (void)arg;
+  while (!__atomic_load_n(&start_flag, __ATOMIC_ACQUIRE)) {}
+  for (int i = 0; i < ITERS; i++) {
+    if (f_waitgroup_add(&wg_cnt, 1, 0) == 0x7fffffff) __atomic_fetch_add(&wg_violations, 1, __ATOMIC_RELAXED);
+    if (f_waitgroup_add(&wg_cnt, 1, 1) == 0x7fffffff) __atomic_fetch_add(&wg_violations, 1, __ATOMIC_RELAXED);
+  }
+  return NULL;
+}
+
+// 7. Positive: atomic cyclic barrier_arrive (single-word packed u64)
+static _Alignas(64) uint64_t bar_hdr = 0;
+static uint64_t bar_leaders = 0;
+static int bar_violations = 0;
+enum { BAR_ROUNDS = 2000 };
+
+static void *bar_worker(void *arg) {
+  (void)arg;
+  while (!__atomic_load_n(&start_flag, __ATOMIC_ACQUIRE)) {}
+  for (uint64_t ep = 0; ep < BAR_ROUNDS; ep++) {
+    uint64_t role = f_barrier_arrive(&bar_hdr, NTHREADS);
+    if (role == 2) __atomic_fetch_add(&bar_leaders, 1, __ATOMIC_RELAXED);
+    else if (role != 1) __atomic_fetch_add(&bar_violations, 1, __ATOMIC_RELAXED);
+    while ((__atomic_load_n(&bar_hdr, __ATOMIC_ACQUIRE) >> 32) <= ep) {}
+  }
+  return NULL;
+}
+
+// 8. Positive: atomic condvar_signal (single-word packed u64)
+static _Alignas(64) uint64_t cv_hdr = ((uint64_t)(NTHREADS * 10000) << 32);
+static uint64_t cv_total_woken = 0;
+
+static void *cv_worker(void *arg) {
+  (void)arg;
+  while (!__atomic_load_n(&start_flag, __ATOMIC_ACQUIRE)) {}
+  for (int i = 0; i < 10000; i++) {
+    __atomic_fetch_add(&cv_total_woken, f_condvar_signal(&cv_hdr, 0), __ATOMIC_RELAXED);
+  }
+  return NULL;
+}
+
+// 9. Positive: atomic seqlock_step
+static _Alignas(64) uint64_t sl_seq = 0;
+static volatile uint64_t sl_writes = 0;
+static int sl_in_wr = 0, sl_violations = 0;
+
+static void *sl_worker(void *arg) {
+  (void)arg;
+  while (!__atomic_load_n(&start_flag, __ATOMIC_ACQUIRE)) {}
+  for (int i = 0; i < ITERS / 2; i++) {
+    while (!f_seqlock_step(&sl_seq, 1)) {}
+    int prev = __atomic_fetch_add(&sl_in_wr, 1, __ATOMIC_ACQ_REL);
+    if (prev != 0) __atomic_fetch_add(&sl_violations, 1, __ATOMIC_RELAXED);
+    sl_writes = sl_writes + 1;
+    __atomic_fetch_sub(&sl_in_wr, 1, __ATOMIC_ACQ_REL);
+    if (!f_seqlock_step(&sl_seq, 0)) __atomic_fetch_add(&sl_violations, 1, __ATOMIC_RELAXED);
+  }
+  return NULL;
+}
+
+static void run_group(void *(*fn)(void *), int pass_idx) {
+  pthread_t ts[NTHREADS];
+  __atomic_store_n(&start_flag, 0, __ATOMIC_RELEASE);
+  for (int i = 0; i < NTHREADS; i++) pthread_create(&ts[i], NULL, fn, (void *)(intptr_t)(pass_idx ? (i & 1) : i));
+  __atomic_store_n(&start_flag, 1, __ATOMIC_RELEASE);
+  for (int i = 0; i < NTHREADS; i++) pthread_join(ts[i], NULL);
+}
+
+int main(void) {
+  f_mutex_try_lock = (fn1_t)map_code(code_mutex_try_lock, sizeof(code_mutex_try_lock));
+  f_mutex_unlock = (fn1_t)map_code(code_mutex_unlock, sizeof(code_mutex_unlock));
+  f_rw_try_rdlock = (fn2_t)map_code(code_rwlock_try_rdlock, sizeof(code_rwlock_try_rdlock));
+  f_rw_try_wrlock = (fn1_t)map_code(code_rwlock_try_wrlock, sizeof(code_rwlock_try_wrlock));
+  f_rw_unlock = (fn1_t)map_code(code_rwlock_unlock, sizeof(code_rwlock_unlock));
+  f_once_begin = (fn1_t)map_code(code_once_begin, sizeof(code_once_begin));
+  f_sem_try_acquire = (fn2_t)map_code(code_sem_try_acquire, sizeof(code_sem_try_acquire));
+  f_sem_release = (fn3_t)map_code(code_sem_release, sizeof(code_sem_release));
+  f_waitgroup_add = (fn3_t)map_code(code_waitgroup_add, sizeof(code_waitgroup_add));
+  f_barrier_arrive = (fn2_t)map_code(code_barrier_arrive, sizeof(code_barrier_arrive));
+  f_condvar_signal = (fn2_t)map_code(code_condvar_signal, sizeof(code_condvar_signal));
+  f_seqlock_step = (fn2_t)map_code(code_seqlock_step, sizeof(code_seqlock_step));
+  f_old_mutex_try_lock = (fn1_t)map_code(code_old_nonatomic_mutex_try_lock, sizeof(code_old_nonatomic_mutex_try_lock));
+
+  // Negative control: old non-atomic code MUST fail (race violation or lost update)
+  run_group(old_mutex_worker, 0);
+  int old_raced = (old_violations > 0) || (old_counter != (uint64_t)NTHREADS * 40000ULL);
+  printf("OLD_NONATOMIC: counter=%llu/%llu violations=%d raced=%d\\n",
+         (unsigned long long)old_counter, (unsigned long long)(NTHREADS * 40000ULL), (int)old_violations, old_raced);
+  if (!old_raced) { fprintf(stderr, "FAIL: old non-atomic mutex did not race!\\n"); return 10; }
+
+  // Positive tests for all 12 new atomic routines
+  run_group(new_mutex_worker, 0);
+  if (new_violations != 0 || new_counter != (uint64_t)NTHREADS * ITERS || new_mtx != 0) {
+    fprintf(stderr, "FAIL mutex: v=%d c=%llu s=%llu\\n", (int)new_violations, (unsigned long long)new_counter, (unsigned long long)new_mtx);
+    return 11;
+  }
+
+  run_group(rw_worker, 1);
+  if (rw_violations != 0 || rw_writes != (uint64_t)(NTHREADS / 2) * (ITERS / 2) || rw_state != 0) {
+    fprintf(stderr, "FAIL rwlock: v=%d w=%llu s=%llu\\n", (int)rw_violations, (unsigned long long)rw_writes, (unsigned long long)rw_state);
+    return 12;
+  }
+
+  run_group(once_worker, 0);
+  for (int i = 0; i < NONCE; i++) {
+    if (once_inits[i] != 1 || once_words[i] != 2) {
+      fprintf(stderr, "FAIL once[%d]: inits=%d state=%llu\\n", i, (int)once_inits[i], (unsigned long long)once_words[i]);
+      return 13;
+    }
+  }
+
+  run_group(sem_worker, 0);
+  if (sem_violations != 0 || sem_permits != 2) {
+    fprintf(stderr, "FAIL sem: v=%d permits=%llu\\n", (int)sem_violations, (unsigned long long)sem_permits);
+    return 14;
+  }
+
+  run_group(wg_worker, 0);
+  if (wg_violations != 0 || wg_cnt != 0) {
+    fprintf(stderr, "FAIL waitgroup: v=%d cnt=%llu\\n", (int)wg_violations, (unsigned long long)wg_cnt);
+    return 15;
+  }
+
+  run_group(bar_worker, 0);
+  if (bar_violations != 0 || bar_leaders != BAR_ROUNDS || (bar_hdr >> 32) != BAR_ROUNDS || (bar_hdr & 0xffffffffULL) != 0) {
+    fprintf(stderr, "FAIL barrier: v=%d leaders=%llu hdr=%llx\\n", (int)bar_violations, (unsigned long long)bar_leaders, (unsigned long long)bar_hdr);
+    return 16;
+  }
+
+  run_group(cv_worker, 0);
+  if (cv_total_woken != (uint64_t)NTHREADS * 10000ULL || (cv_hdr >> 32) != 0 || (cv_hdr & 0xffffffffULL) != (uint64_t)NTHREADS * 10000ULL) {
+    fprintf(stderr, "FAIL condvar: woken=%llu hdr=%llx\\n", (unsigned long long)cv_total_woken, (unsigned long long)cv_hdr);
+    return 17;
+  }
+
+  run_group(sl_worker, 0);
+  if (sl_violations != 0 || sl_writes != (uint64_t)NTHREADS * (ITERS / 2) || sl_seq != (uint64_t)NTHREADS * ITERS) {
+    fprintf(stderr, "FAIL seqlock: v=%d writes=%llu seq=%llu\\n", (int)sl_violations, (unsigned long long)sl_writes, (unsigned long long)sl_seq);
+    return 18;
+  }
+
+  printf("ALL_12_ATOMIC_SYNC_STRESS_PASSED\\n");
+  return 0;
+}
+`;
+}
+
+describe("catalog/sync stdlib area (Area 24: atomic native mutex, rwlock, once, semaphore, waitgroup, barrier, condvar, seqlock)", () => {
   it("validates, verifies, and executes all public cases across x86_64, arm64, and wasm32", () => {
     for (const routine of ROUTINES) {
       const base = join("catalog", "sync", `${routine}@0.0.0`);
@@ -83,8 +409,7 @@ describe("catalog/sync stdlib area (Area 24: mutex, rwlock, once, semaphore, wai
     }
   });
 
-  it("exercises full state-machine protocols across all 12 wasm32 synchronization primitives", () => {
-    // 1. Futex 3-state Mutex
+  it("exercises full state-machine protocols across all 12 unshared wasm32 synchronization primitives", () => {
     const ml = instantiateWasm("mutex_try_lock");
     const mu = instantiateWasm("mutex_unlock");
     const mlU64 = new BigUint64Array((ml.exports.memory as WasmMemoryLike).buffer);
@@ -93,13 +418,12 @@ describe("catalog/sync stdlib area (Area 24: mutex, rwlock, once, semaphore, wai
     const unlock = mu.exports.mutex_unlock as (p: number) => number;
     assert.equal(tryLock(0), 1);
     assert.equal(mlU64[0], 1n);
-    assert.equal(tryLock(0), 0); // already locked
-    muU64[0] = 2n; // contended
-    assert.equal(unlock(0), 1); // wake waiter!
+    assert.equal(tryLock(0), 0);
+    muU64[0] = 2n;
+    assert.equal(unlock(0), 1);
     assert.equal(muU64[0], 0n);
-    assert.equal(unlock(0), 2); // ERR_NOT_LOCKED
+    assert.equal(unlock(0), 2);
 
-    // 2. RwLock (multiple readers -> writer blocked -> last reader wakes writer -> writer wakes all)
     const rdl = instantiateWasm("rwlock_try_rdlock");
     const wrl = instantiateWasm("rwlock_try_wrlock");
     const rwu = instantiateWasm("rwlock_unlock");
@@ -111,28 +435,26 @@ describe("catalog/sync stdlib area (Area 24: mutex, rwlock, once, semaphore, wai
     const rwUnlock = rwu.exports.rwlock_unlock as (p: number) => number;
     assert.equal(tryRd(0, 2), 1);
     assert.equal(tryRd(0, 2), 1);
-    assert.equal(tryRd(0, 2), 0); // at max_readers=2
+    assert.equal(tryRd(0, 2), 0);
     wrlU64[0] = rdlU64[0]!;
-    assert.equal(tryWr(0), 0); // blocked by readers
+    assert.equal(tryWr(0), 0);
     rwuU64[0] = rdlU64[0]!;
-    assert.equal(rwUnlock(0), 0); // 1 reader remains
-    assert.equal(rwUnlock(0), 1); // last reader -> wake writer!
+    assert.equal(rwUnlock(0), 0);
+    assert.equal(rwUnlock(0), 1);
     wrlU64[0] = rwuU64[0]!;
     assert.equal(tryWr(0), 1);
     assert.equal(wrlU64[0], 0x40000000n);
     rwuU64[0] = wrlU64[0]!;
-    assert.equal(rwUnlock(0), 2); // writer -> wake all!
+    assert.equal(rwUnlock(0), 2);
 
-    // 3. OnceLock
     const oc = instantiateWasm("once_begin");
     const ocU64 = new BigUint64Array((oc.exports.memory as WasmMemoryLike).buffer);
     const onceBegin = oc.exports.once_begin as (p: number) => number;
-    assert.equal(onceBegin(0), 1); // RUN_INIT
-    assert.equal(onceBegin(0), 2); // WAIT_RUNNING
-    ocU64[0] = 2n; // DONE
-    assert.equal(onceBegin(0), 0); // ALREADY_DONE
+    assert.equal(onceBegin(0), 1);
+    assert.equal(onceBegin(0), 2);
+    ocU64[0] = 2n;
+    assert.equal(onceBegin(0), 0);
 
-    // 4. Counting Semaphore
     const sa = instantiateWasm("sem_try_acquire");
     const sr = instantiateWasm("sem_release");
     const saU64 = new BigUint64Array((sa.exports.memory as WasmMemoryLike).buffer);
@@ -140,68 +462,82 @@ describe("catalog/sync stdlib area (Area 24: mutex, rwlock, once, semaphore, wai
     const semAcq = sa.exports.sem_try_acquire as (p: number, c: bigint) => number;
     const semRel = sr.exports.sem_release as (p: number, c: bigint, m: bigint) => number;
     assert.equal(semRel(0, 4n, 4n), 1);
-    assert.equal(semRel(0, 1n, 4n), 0); // cap=4 reached
+    assert.equal(semRel(0, 1n, 4n), 0);
     saU64[0] = srU64[0]!;
     assert.equal(semAcq(0, 3n), 1);
-    assert.equal(semAcq(0, 2n), 0); // only 1 left
+    assert.equal(semAcq(0, 2n), 0);
     assert.equal(semAcq(0, 1n), 1);
     assert.equal(saU64[0], 0n);
 
-    // 5. WaitGroup
     const wg = instantiateWasm("waitgroup_add");
     const wgAdd = wg.exports.waitgroup_add as (p: number, d: number, done: number) => number;
     assert.equal(wgAdd(0, 3, 0), 3);
     assert.equal(wgAdd(0, 1, 1), 2);
-    assert.equal(wgAdd(0, 2, 1), 0); // all done!
-    assert.equal(wgAdd(0, 1, 1), 0x7fffffff); // underflow rejected
+    assert.equal(wgAdd(0, 2, 1), 0);
+    assert.equal(wgAdd(0, 1, 1), 0x7fffffff);
 
-    // 6. Cyclic Barrier (3 parties, 2 full epochs)
     const br = instantiateWasm("barrier_arrive");
     const brU64 = new BigUint64Array((br.exports.memory as WasmMemoryLike).buffer);
     const arrive = br.exports.barrier_arrive as (p: number, parties: number) => number;
     assert.equal(arrive(0, 3), 1);
     assert.equal(arrive(0, 3), 1);
-    assert.equal(arrive(0, 3), 2); // LEADER -> epoch 1!
-    assert.equal(brU64[0], 0n);
-    assert.equal(brU64[1], 1n);
+    assert.equal(arrive(0, 3), 2);
+    assert.equal(brU64[0], pack32(0, 1));
     assert.equal(arrive(0, 3), 1);
+    assert.equal(brU64[0], pack32(1, 1));
 
-    // 7. Condvar Signal & Broadcast
     const cv = instantiateWasm("condvar_signal");
     const cvU64 = new BigUint64Array((cv.exports.memory as WasmMemoryLike).buffer);
     const signal = cv.exports.condvar_signal as (p: number, bc: number) => bigint;
-    cvU64[0] = 7n;
-    cvU64[1] = 5n;
+    cvU64[0] = pack32(7, 5);
     assert.equal(signal(0, 0), 1n);
-    assert.equal(cvU64[0], 8n);
-    assert.equal(cvU64[1], 4n);
+    assert.equal(cvU64[0], pack32(8, 4));
     assert.equal(signal(0, 1), 4n);
-    assert.equal(cvU64[0], 9n);
-    assert.equal(cvU64[1], 0n);
+    assert.equal(cvU64[0], pack32(9, 0));
     assert.equal(signal(0, 1), 0n);
 
-    // 8. SeqLock
     const sl = instantiateWasm("seqlock_step");
     const slU64 = new BigUint64Array((sl.exports.memory as WasmMemoryLike).buffer);
     const seqStep = sl.exports.seqlock_step as (p: number, wb: number) => number;
-    assert.equal(seqStep(0, 0), 0); // cannot end when even
-    assert.equal(seqStep(0, 1), 1); // 0 -> 1 (writer active)
-    assert.equal(seqStep(0, 1), 0); // cannot begin twice
-    assert.equal(seqStep(0, 2), 0); // nonzero even is still begin, must not end active writer
-    assert.equal(seqStep(0, 0), 1); // 1 -> 2 (published)
+    assert.equal(seqStep(0, 0), 0);
+    assert.equal(seqStep(0, 1), 1);
+    assert.equal(seqStep(0, 1), 0);
+    assert.equal(seqStep(0, 2), 0);
+    assert.equal(seqStep(0, 0), 1);
     assert.equal(slU64[0], 2n);
-    assert.equal(seqStep(0, 2), 1); // nonzero even begins from even (2 -> 3)
+    assert.equal(seqStep(0, 2), 1);
     assert.equal(slU64[0], 3n);
   });
 
-  it("qualifies all 12 catalog/sync routines across x86_64 and arm64", () => {
+  it("stress-tests all 12 native atomic sync routines under real OS pthreads and catches races on the old non-atomic code", () => {
+    const hostArch = process.arch === "x64" ? "x86_64" : process.arch === "arm64" ? "arm64" : null;
+    if (hostArch === null || (process.platform !== "linux" && process.platform !== "darwin")) return;
+    const cc = spawnSync("clang", ["--version"], { encoding: "utf8" });
+    if (cc.status !== 0) return;
+    const tmp = mkdtempSync(join(tmpdir(), "sync-mt-stress-"));
+    try {
+      const cPath = join(tmp, "stress.c");
+      const binPath = join(tmp, "stress");
+      writeFileSync(cPath, buildNativeStressC(hostArch));
+      const build = spawnSync("clang", ["-O2", "-pthread", cPath, "-o", binPath], { encoding: "utf8" });
+      assert.equal(build.status, 0, `clang failed: ${build.stderr}`);
+      const run = spawnSync(binPath, [], { encoding: "utf8", timeout: 60000 });
+      assert.equal(run.status, 0, `native ${hostArch} multithreaded stress failed:\n${run.stdout}\n${run.stderr}`);
+      assert.ok(run.stdout.includes("raced=1"), `expected old non-atomic mutex to fail under contention:\n${run.stdout}`);
+      assert.ok(run.stdout.includes("ALL_12_ATOMIC_SYNC_STRESS_PASSED"), `missing pass sentinel:\n${run.stdout}`);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("classifies +atomic native catalog/sync bundles cleanly in qualifyCatalog with zero unqualified bundles", () => {
     const qual = qualifyCatalog(join(ROOT, "catalog"));
     assert.equal(qual.ok, true);
     assert.equal(qual.unqualified, 0);
-    const qualIds = new Set(qual.entries.filter((e) => e.status === "qualified").map((e) => e.id));
+    const byId = new Map(qual.entries.map((e) => [e.id, e]));
     for (const routine of ROUTINES) {
-      assert.equal(qualIds.has(`sync/${routine}`), true, `sync/${routine} not qualified`);
-      assert.equal(qualIds.has(`sync-arm64/${routine}`), true, `sync-arm64/${routine} not qualified`);
+      assert.equal(byId.get(`sync/${routine}`)?.reason_code, "catalog-atomic-profile");
+      assert.equal(byId.get(`sync-arm64/${routine}`)?.reason_code, "catalog-atomic-profile");
     }
   });
 
@@ -219,51 +555,31 @@ describe("catalog/sync stdlib area (Area 24: mutex, rwlock, once, semaphore, wai
     }
   });
 
-  it("proves all 36 catalog/sync bundles live with Z3 when available", () => {
+  it("proves all 12 unshared wasm32 catalog/sync bundles live with Z3 when available", () => {
     const probe = spawnSync("z3", ["--version"], { encoding: "utf8" });
     if (probe.status !== 0) return;
-    const tmp = mkdtempSync(join(tmpdir(), "sync-z3-"));
-    try {
-      for (const routine of ROUTINES) {
-        const dir = join(ROOT, "catalog/sync", `${routine}@0.0.0`);
-        const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as {
-          arches: Record<string, { contract: unknown }>;
-        };
-        for (const [arch, tgt] of [
-          ["x86_64", "linux-x86_64"],
-          ["arm64", "linux-aarch64"],
-          ["wasm32", "wasm32"],
-        ] as const) {
-          const args = [
-            "prove",
-            "--target",
-            tgt,
-            "--hex",
-            join(dir, arch, "code.hex"),
-            "--spec",
-            join(dir, arch, "spec.json"),
-            "--rlimit",
-            "100000000",
-            "--timeout-ms",
-            "60000",
-            "--no-cache",
-            "--json",
-          ];
-          if (arch !== "wasm32") {
-            const cf = join(tmp, `${routine}-${arch}-contract.json`);
-            writeFileSync(cf, JSON.stringify(manifest.arches[arch]!.contract));
-            args.push("--contract", cf);
-          } else {
-            args.push("--func", routine);
-          }
-          const res = runCli(args);
-          assert.equal(res.status, 0, `prove failed for ${routine}/${arch}: ${res.stdout}${res.stderr}`);
-          const j = JSON.parse(res.stdout) as { verdict?: string };
-          assert.equal(j.verdict, "PROVED", `expected PROVED for ${routine}/${arch}, got ${String(j.verdict)}`);
-        }
-      }
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
+    for (const routine of ROUTINES) {
+      const dir = join(ROOT, "catalog/sync", `${routine}@0.0.0`);
+      const res = runCli([
+        "prove",
+        "--target",
+        "wasm32",
+        "--hex",
+        join(dir, "wasm32", "code.hex"),
+        "--spec",
+        join(dir, "wasm32", "spec.json"),
+        "--func",
+        routine,
+        "--rlimit",
+        "100000000",
+        "--timeout-ms",
+        "60000",
+        "--no-cache",
+        "--json",
+      ]);
+      assert.equal(res.status, 0, `prove failed for ${routine}/wasm32: ${res.stdout}${res.stderr}`);
+      const j = JSON.parse(res.stdout) as { verdict?: string };
+      assert.equal(j.verdict, "PROVED", `expected PROVED for ${routine}/wasm32, got ${String(j.verdict)}`);
     }
   });
 });

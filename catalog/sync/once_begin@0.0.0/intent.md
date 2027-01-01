@@ -1,7 +1,5 @@
 # sync/once_begin@0.0.0
 
-One-time initialization state machine (`0 = UNINIT`, `1 = RUNNING`, `2 = DONE`).
+Atomic one-time initialization state machine (`0 = UNINIT`, `1 = RUNNING`, `2 = DONE`; 8-byte aligned `u64`).
 
-- `0 -> 1`, returns `1` (`RUN_INIT`).
-- `2 -> 2`, returns `0` (`ALREADY_DONE`).
-- Any other value (e.g. `1`), leaves memory unchanged and returns `2` (`WAIT_RUNNING`).
+- Atomically transitions `0 -> 1` (`RUN_INIT = 1`) or observes `2` (`ALREADY_DONE = 0`) with acquire ordering (`lock cmpxchg` on `x86_64`, `ldaxr`/`stlxr` on `arm64`); returns `2` (`WAIT_RUNNING`) otherwise.
