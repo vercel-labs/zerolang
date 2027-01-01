@@ -1,0 +1,90 @@
+0000: 48 85 d2                        ; test rdx, rdx
+0003: 0f 84 6b 01 00 00               ; jz ret_zero                   ; -> 0x0174
+0009: 48 81 fa 00 10 00 00            ; cmp rdx, 4096
+0010: 0f 87 5e 01 00 00               ; ja ret_zero                   ; -> 0x0174
+0016: 49 89 d1                        ; mov r9, rdx                   ; save n_samples
+0019: 44 8b 07                        ; mov r8d, [rdi]                ; rng_state
+001c: f3 0f 10 47 04                  ; movss xmm0, [rdi+4]           ; lp1
+0021: f3 0f 10 4f 08                  ; movss xmm1, [rdi+8]           ; lp2
+0026: f3 0f 10 57 0c                  ; movss xmm2, [rdi+12]          ; sub_phase
+002b: f3 0f 10 5f 10                  ; movss xmm3, [rdi+16]          ; env
+0030: f3 0f 10 67 14                  ; movss xmm4, [rdi+20]          ; env_decay
+0035: f3 0f 10 6f 18                  ; movss xmm5, [rdi+24]          ; cutoff
+003a: 45 0f 57 c0                     ; xorps xmm8, xmm8              ; 0.0f
+003e: b8 00 00 80 3f                  ; mov eax, 0x3f800000           ; 1.0f
+0043: 66 44 0f 6e c8                  ; movd xmm9, eax
+0048: b8 00 00 00 3f                  ; mov eax, 0x3f000000           ; 0.5f
+004d: 66 44 0f 6e d0                  ; movd xmm10, eax
+0052: b8 00 00 80 40                  ; mov eax, 0x40800000           ; 4.0f
+0057: 66 44 0f 6e d8                  ; movd xmm11, eax
+005c: b8 00 00 00 38                  ; mov eax, 0x38000000           ; 1/32768
+0061: 66 44 0f 6e e0                  ; movd xmm12, eax
+0066: b8 0a d7 23 3b                  ; mov eax, 0x3b23d70a           ; 0.0025f
+006b: 66 44 0f 6e e8                  ; movd xmm13, eax
+0070: b8 ff ff ff 7f                  ; mov eax, 0x7fffffff           ; abs mask
+0075: 66 44 0f 6e f0                  ; movd xmm14, eax
+007a: f3 41 0f 5f e8                  ; maxss xmm5, xmm8              ; clamp cutoff in [0, 1]
+007f: f3 41 0f 5d e9                  ; minss xmm5, xmm9
+0084: 48 85 d2                        ; sloop: test rdx, rdx
+0087: 0f 84 cc 00 00 00               ; jz done_synth                 ; -> 0x0159
+008d: 44 89 c0                        ; mov eax, r8d                  ; xorshift32
+0090: c1 e0 0d                        ; shl eax, 13
+0093: 41 31 c0                        ; xor r8d, eax
+0096: 44 89 c0                        ; mov eax, r8d
+0099: c1 e8 11                        ; shr eax, 17
+009c: 41 31 c0                        ; xor r8d, eax
+009f: 44 89 c0                        ; mov eax, r8d
+00a2: c1 e0 05                        ; shl eax, 5
+00a5: 41 31 c0                        ; xor r8d, eax
+00a8: 44 89 c0                        ; mov eax, r8d
+00ab: 25 ff ff 00 00                  ; and eax, 0xffff
+00b0: f3 0f 2a f8                     ; cvtsi2ss xmm7, eax
+00b4: f3 41 0f 59 fc                  ; mulss xmm7, xmm12
+00b9: f3 41 0f 5c f9                  ; subss xmm7, xmm9              ; wn
+00be: f3 0f 5c f8                     ; subss xmm7, xmm0
+00c2: f3 0f 59 fd                     ; mulss xmm7, xmm5
+00c6: f3 0f 58 c7                     ; addss xmm0, xmm7              ; lp1
+00ca: 0f 28 f8                        ; movaps xmm7, xmm0
+00cd: f3 0f 5c f9                     ; subss xmm7, xmm1
+00d1: f3 0f 59 fd                     ; mulss xmm7, xmm5
+00d5: f3 0f 58 cf                     ; addss xmm1, xmm7              ; lp2
+00d9: 0f 28 fa                        ; movaps xmm7, xmm2
+00dc: f3 41 0f 58 fa                  ; addss xmm7, xmm10             ; sub_phase + 0.5
+00e1: f3 48 0f 2c c7                  ; cvttss2si rax, xmm7
+00e6: f3 48 0f 2a f0                  ; cvtsi2ss xmm6, rax
+00eb: 0f 2e fe                        ; ucomiss xmm7, xmm6
+00ee: 73 05                           ; jae sp_ok
+00f0: f3 41 0f 5c f1                  ; subss xmm6, xmm9
+00f5: f3 0f 5c d6                     ; sp_ok: subss xmm2, xmm6       ; sub_phase wrapped
+00f9: 0f 28 fa                        ; movaps xmm7, xmm2
+00fc: f3 0f 58 ff                     ; addss xmm7, xmm7              ; t
+0100: 44 0f 28 ff                     ; movaps xmm15, xmm7
+0104: 45 0f 54 fe                     ; andps xmm15, xmm14            ; |t|
+0108: 41 0f 28 f1                     ; movaps xmm6, xmm9
+010c: f3 41 0f 5c f7                  ; subss xmm6, xmm15             ; 1 - |t|
+0111: f3 0f 59 fe                     ; mulss xmm7, xmm6
+0115: f3 41 0f 59 fb                  ; mulss xmm7, xmm11             ; psin
+011a: f3 41 0f 59 fa                  ; mulss xmm7, xmm10             ; 0.5 * sub
+011f: f3 0f 58 f9                     ; addss xmm7, xmm1              ; x = lp2 + 0.5*sub
+0123: 0f 28 f7                        ; movaps xmm6, xmm7
+0126: 41 0f 54 f6                     ; andps xmm6, xmm14             ; |x|
+012a: f3 41 0f 58 f1                  ; addss xmm6, xmm9              ; 1 + |x|
+012f: f3 0f 5e fe                     ; divss xmm7, xmm6              ; x / (1 + |x|)
+0133: f3 0f 59 fb                     ; mulss xmm7, xmm3              ; * env
+0137: f3 0f 59 7f 1c                  ; mulss xmm7, [rdi+28]          ; * gain
+013c: f3 0f 58 3e                     ; addss xmm7, [rsi]             ; additive mix
+0140: f3 0f 11 3e                     ; movss [rsi], xmm7
+0144: 48 83 c6 04                     ; add rsi, 4
+0148: f3 41 0f 58 d5                  ; addss xmm2, xmm13             ; sub_phase += 0.0025
+014d: f3 0f 59 dc                     ; mulss xmm3, xmm4              ; env *= env_decay
+0151: 48 ff ca                        ; dec rdx
+0154: e9 2b ff ff ff                  ; jmp sloop                     ; -> 0x0084
+0159: 44 89 07                        ; done_synth: mov [rdi], r8d
+015c: f3 0f 11 47 04                  ; movss [rdi+4], xmm0
+0161: f3 0f 11 4f 08                  ; movss [rdi+8], xmm1
+0166: f3 0f 11 57 0c                  ; movss [rdi+12], xmm2
+016b: f3 0f 11 5f 10                  ; movss [rdi+16], xmm3
+0170: 4c 89 c8                        ; mov rax, r9
+0173: c3                              ; ret
+0174: 31 c0                           ; ret_zero: xor eax, eax
+0176: c3                              ; ret

@@ -1116,6 +1116,13 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "geom-arm64/bvh_build_sah", code: "non-monotone-back-edge" },
   { id: "geom-arm64/bvh_traverse", code: "non-monotone-back-edge" },
   { id: "geom-arm64/grid_traverse", code: "non-monotone-back-edge" },
+  // Wave 4 PR-19a (Jelly + Fireworks procedural audio synthesis voices: `zerolang-simd-v1` > 128B x86-64);
+  // all 5 arm64 ports prove even under v1 `verifyLeaf`, and all 10 native bundles are clean in shadow-IR.
+  { id: "audio/synth_slice_whoosh_f32", code: "capacity-overflow" },
+  { id: "audio/synth_jelly_wobble_f32", code: "capacity-overflow" },
+  { id: "audio/synth_impact_thud_f32", code: "capacity-overflow" },
+  { id: "audio/synth_shell_burst_f32", code: "capacity-overflow" },
+  { id: "audio/synth_crackle_burst_f32", code: "capacity-overflow" },
   // Wave 3 PR-17b (Jelly dielectric optics & procedural materials: `zerolang-simd-v1` > 128B x86-64);
   // all 4 arm64 ports prove under v1 `verifyLeaf`, and all 8 native bundles are clean in shadow-IR.
   { id: "shade/snell_refract_beer_f32", code: "capacity-overflow" },
