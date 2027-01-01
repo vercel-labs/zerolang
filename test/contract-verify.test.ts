@@ -1138,6 +1138,17 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "jpeg/fdct_8x8_islow_i16", code: "capacity-overflow" },
   { id: "jpeg/huffman_mcu_encode", code: "capacity-overflow" },
   { id: "jpeg/prog_scan_decode", code: "capacity-overflow" },
+  // Phase 1 PR-09 (GIF89a LZW + compositor & QOI codec)
+  { id: "img/qoi_decode_rgba", code: "capacity-overflow" },
+  { id: "img-arm64/qoi_decode_rgba", code: "non-monotone-back-edge" },
+  { id: "img/qoi_encode_rgba", code: "capacity-overflow" },
+  { id: "img-arm64/qoi_encode_rgba", code: "non-monotone-back-edge" },
+  { id: "img/gif_lzw_decode", code: "capacity-overflow" },
+  { id: "img-arm64/gif_lzw_decode", code: "non-monotone-back-edge" },
+  { id: "img/gif_lzw_encode", code: "capacity-overflow" },
+  { id: "img-arm64/gif_lzw_encode", code: "non-monotone-back-edge" },
+  { id: "img/gif_frame_composite_rgba", code: "capacity-overflow" },
+  { id: "img-arm64/gif_frame_composite_rgba", code: "illegal-memory-access" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
