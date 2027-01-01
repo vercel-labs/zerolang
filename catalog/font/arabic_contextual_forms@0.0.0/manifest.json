@@ -327,10 +327,13 @@
       "files": {
         "intent.md": "sha256:945b997d750bce1a434fe2b375e0cabdf2d828fffed116bee369bc45fe694080",
         "wasm32/code.hex": "sha256:ed1657b06e5d39616c37abdae5dfb3ebcb3564b3431eca0f3ef7cc5ba70e5bbd",
+        "wasm32/proof.json": "sha256:96f7c11b1632b6794508c7881eb38e348c2f81fe04c3e85bac47564b6868ed8f",
+        "wasm32/spec.json": "sha256:bb339a73006befaf36a6a04e7a07da5923e174438b976dee8545a69d587ba958",
         "wasm32/tests/public.json": "sha256:0f9bb94ca63dc7ca1bb7d47419727f3dfd428c85b91629a286e42b9782a33aad"
       },
-      "bundle_digest": "sha256:432763a0f3e5856c4ffa67852150a09f20b12b817638afabe7b0f5e213086613",
-      "tests_digest": "sha256:29b8cbe8fff3429bb54ee1fdb58d8ff07be298aef99ef71157555c203840d618"
+      "bundle_digest": "sha256:1597dee59aa417c7085defbc518a365c46cb68db638818f06531d3f14f72cee7",
+      "tests_digest": "sha256:29b8cbe8fff3429bb54ee1fdb58d8ff07be298aef99ef71157555c203840d618",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_forms/jtypes in 64KiB): len > 256 or OOB -> -1 + unchanged memory, frame_outside(out_forms, 0, len), exact 1-byte and 2-byte Arabic contextual joining witnesses (D+D, D+R -> init/fina; R+D -> isol/isol), and loop termination; longer Arabic runs are additionally verified by the concrete test suite."
     }
   }
 }

@@ -1072,6 +1072,42 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "AArch64 dual dynamic length drivers (`dst_cap` and `src_len`)",
   },
+  {
+    id: "rast/tri_tile_bin",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "tiled triangle binner tracks independent tile_bins (`tiles_x*tiles_y*128`) and tri_edges (`tri_count*64`) spans",
+  },
+  {
+    id: "rast-arm64/tri_tile_bin",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "AArch64 tiled triangle binner tracks independent tile_bins (`tiles_x*tiles_y*128`) and tri_edges (`tri_count*64`) spans",
+  },
+  {
+    id: "rast/tile_gbuf_raster",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "per-tile G-buffer rasterizer tracks independent gbuf (`tile_pixels*32`) and tris (`tri_count*128`) spans via indirect bin indices",
+  },
+  {
+    id: "rast-arm64/tile_gbuf_raster",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "AArch64 per-tile G-buffer rasterizer tracks independent gbuf (`tile_pixels*32`) and tris (`tri_count*128`) spans via indirect bin indices",
+  },
+  {
+    id: "shade/deferred_pbr_tile",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "deferred PBR tile pass tracks independent out (`tile_pixels*16`), gbuf (`tile_pixels*32`), and lights (`light_count*64`) spans",
+  },
+  {
+    id: "shade-arm64/deferred_pbr_tile",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "AArch64 deferred PBR tile pass tracks independent out (`tile_pixels*16`), gbuf (`tile_pixels*32`), and lights (`light_count*64`) spans",
+  },
   // Phase 2 PR-13a (2D curves, dash split, gradient stop LUT: 6/8 IR CLEAN; path_dash_split has 2 dynamic spans pts_bytes & out_bytes)
   {
     id: "vec2d/path_dash_split",

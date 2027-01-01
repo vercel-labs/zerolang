@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_pixels",
+      "buffers": {
+        "gbuf": "deadbeef112233445566778899aabbccdeadbeef112233445566778899aabbcc"
+      },
+      "params": {
+        "gbuf": { "buffer": "gbuf", "offset": 0, "len": 0 },
+        "count_pixels": 0
+      },
+      "returns": {
+        "cleared_pixels": 0
+      },
+      "post": {
+        "gbuf": "deadbeef112233445566778899aabbccdeadbeef112233445566778899aabbcc"
+      }
+    },
+    {
+      "name": "one_pixel_dirty",
+      "buffers": {
+        "gbuf": "ffffffff112233445566778899aabbccdeadbeef112233445566778899aabbcc"
+      },
+      "params": {
+        "gbuf": { "buffer": "gbuf", "offset": 0, "len": 32 },
+        "count_pixels": 1
+      },
+      "returns": {
+        "cleared_pixels": 1
+      },
+      "post": {
+        "gbuf": "0000803f00000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "four_pixels",
+      "buffers": {
+        "gbuf": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "gbuf": { "buffer": "gbuf", "offset": 0, "len": 128 },
+        "count_pixels": 4
+      },
+      "returns": {
+        "cleared_pixels": 4
+      },
+      "post": {
+        "gbuf": "0000803f000000000000000000000000000000000000000000000000000000000000803f000000000000000000000000000000000000000000000000000000000000803f000000000000000000000000000000000000000000000000000000000000803f00000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  ]
+}
