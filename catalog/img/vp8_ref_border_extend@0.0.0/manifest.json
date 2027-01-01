@@ -313,10 +313,13 @@
       "files": {
         "intent.md": "sha256:c7dd5e9fbc7606c48437390185eaffdfee12a92283f9d079debda16b0cccfd08",
         "wasm32/code.hex": "sha256:0bbc1b4636f33bedbcec073c5f66867159285f1feeaecb678d845bf6c00b308d",
+        "wasm32/proof.json": "sha256:0fc7dbbff6a43e827ac58f1763f44973672fb00d8062913f01d00a35edfec12c",
+        "wasm32/spec.json": "sha256:fa5affece132f9e69796b22de71b9b7b7d8d6cc6b70705acac7f2cc5f72884bc",
         "wasm32/tests/public.json": "sha256:38f1d71644e35972c51e3a4563c649ca5db9946916fb9da20dfffce45c528cb9"
       },
-      "bundle_digest": "sha256:2363c9919622d1d2408efc6930ce0cac487675d9a76b0d90f6c222940517f9f8",
-      "tests_digest": "sha256:ed5c5a0edfe6742493260fea8163577f76dfe08dac3f629cba963de56d345e6e"
+      "bundle_digest": "sha256:53c47a903ca92931cc5e54936e57f8dae561312b1ecc038a37f0d4fc2f7af2be",
+      "tests_digest": "sha256:ed5c5a0edfe6742493260fea8163577f76dfe08dac3f629cba963de56d345e6e",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint plane/cfg in 16MiB): rc in {0, -1}, OOB plane_len/plane/cfg -> -1 + mem_unchanged_all, exact 1x1 left+right 1px border replication witness (plane[1]=0x5a -> plane[0..2]=0x5a), and termination of all 7 border-extension loops; top/bottom extension and larger frame dimensions are additionally verified by the concrete test suite."
     }
   }
 }
