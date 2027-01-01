@@ -1125,6 +1125,12 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "shade/light_grid_2d_f32", code: "capacity-overflow" },
   { id: "shade-arm64/light_grid_2d_f32", code: "illegal-memory-access" },
   { id: "phys/pyro_shell_emit_f32", code: "capacity-overflow" },
+  // Phase 1 PR-06 (RFC 1950+1951 DEFLATE inflate: >128B v1 leaf cap on x86-64, AArch64 LZ77 index sub+zero-extend)
+  { id: "compress/huff_canon_build", code: "capacity-overflow" },
+  { id: "compress/zlib_stream_frame", code: "capacity-overflow" },
+  { id: "compress-arm64/zlib_stream_frame", code: "illegal-memory-access" },
+  { id: "compress/deflate_inflate_stream", code: "capacity-overflow" },
+  { id: "compress-arm64/deflate_inflate_stream", code: "illegal-memory-access" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

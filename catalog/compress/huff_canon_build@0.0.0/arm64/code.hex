@@ -1,0 +1,67 @@
+0000: 21 08 00 b4 ; cbz  x1, ret_err             ; -> 0x104
+0004: 3f 00 05 f1 ; cmp  x1, #320 ; n_syms > 320? (320 = 0x140 -> 3f 00 05 f1)
+0008: e8 07 00 54 ; b.hi ret_err                 ; -> 0x104
+000c: 03 00 80 d2 ; movz x3, #0 ; zero table_out[0..127] (16 * 8B)
+0010: 7f 40 00 f1 ; zloop: cmp x3, #16
+0014: 82 00 00 54 ; b.hs zdone                   ; -> 0x024
+0018: 5f 78 23 f8 ; str  xzr, [x2, x3, lsl #3]
+001c: 63 04 00 91 ; add  x3, x3, #1
+0020: fc ff ff 17 ; b    zloop                   ; -> 0x010
+0024: 03 00 80 d2 ; zdone: movz x3, #0 ; histogram i = 0..n_syms-1
+0028: 7f 00 01 eb ; hloop: cmp x3, x1
+002c: 22 01 00 54 ; b.hs hdone                   ; -> 0x050
+0030: 04 68 63 38 ; ldrb w4, [x0, x3] ; len = lengths[i]
+0034: 9f 3c 00 f1 ; cmp  x4, #15 ; len > 15?
+0038: 68 06 00 54 ; b.hi ret_err                 ; -> 0x104
+003c: 45 78 64 78 ; ldrh w5, [x2, x4, lsl #1] ; count[len]++
+0040: a5 04 00 11 ; add  w5, w5, #1
+0044: 45 78 24 78 ; strh w5, [x2, x4, lsl #1]
+0048: 63 04 00 91 ; add  x3, x3, #1
+004c: f7 ff ff 17 ; b    hloop                   ; -> 0x028
+0050: 05 00 80 d2 ; hdone: movz x5, #0 ; x5 = code = 0
+0054: 06 00 80 d2 ; movz x6, #0 ; x6 = off = 0 (total assigned symbols)
+0058: 07 00 80 d2 ; movz x7, #0 ; x7 = kraft = 0
+005c: 23 00 80 d2 ; movz x3, #1 ; l = 1..15
+0060: 7f 40 00 f1 ; kloop: cmp x3, #16
+0064: 62 02 00 54 ; b.hs kdone                   ; -> 0x0b0
+0068: 44 78 63 78 ; ldrh w4, [x2, x3, lsl #1] ; c = count[l]
+006c: e8 01 80 d2 ; movz x8, #15
+0070: 08 01 03 cb ; sub  x8, x8, x3 ; 15 - l
+0074: 89 20 c8 9a ; lsl  x9, x4, x8 ; c << (15 - l)
+0078: e7 00 09 8b ; add  x7, x7, x9 ; kraft += c << (15 - l)
+007c: ff 20 40 f1 ; cmp  x7, #32768 ; kraft > 32768? (8 << 12 -> ff 20 40 f1)
+0080: 28 04 00 54 ; b.hi ret_err                 ; -> 0x104
+0084: 4a 80 00 91 ; add  x10, x2, #32 ; first_code[l] = code
+0088: 45 79 23 78 ; strh w5, [x10, x3, lsl #1]
+008c: 4a 00 01 91 ; add  x10, x2, #64 ; first_sym[l] = off
+0090: 46 79 23 78 ; strh w6, [x10, x3, lsl #1]
+0094: 4a 80 01 91 ; add  x10, x2, #96 ; cursor[l] = off
+0098: 46 79 23 78 ; strh w6, [x10, x3, lsl #1]
+009c: a5 00 04 8b ; add  x5, x5, x4 ; code = (code + c) << 1
+00a0: a5 f8 7f d3 ; lsl  x5, x5, #1
+00a4: c6 00 04 8b ; add  x6, x6, x4 ; off += c
+00a8: 63 04 00 91 ; add  x3, x3, #1
+00ac: ed ff ff 17 ; b    kloop                   ; -> 0x060
+00b0: 03 00 80 d2 ; kdone: movz x3, #0 ; scatter i = 0..n_syms-1
+00b4: 7f 00 01 eb ; sloop: cmp x3, x1
+00b8: e2 01 00 54 ; b.hs sdone                   ; -> 0x0f4
+00bc: 04 68 63 38 ; ldrb w4, [x0, x3] ; len = lengths[i]
+00c0: 64 01 00 b4 ; cbz  x4, snext               ; -> 0x0ec
+00c4: 9f 3c 00 f1 ; cmp  x4, #15
+00c8: e8 01 00 54 ; b.hi ret_err                 ; -> 0x104
+00cc: 4a 80 01 91 ; add  x10, x2, #96 ; &cursor[0]
+00d0: 48 79 64 78 ; ldrh w8, [x10, x4, lsl #1] ; pos = cursor[len]
+00d4: 1f 01 05 f1 ; cmp  x8, #320 ; prove pos < 320
+00d8: 62 01 00 54 ; b.hs ret_err                 ; -> 0x104
+00dc: 4b 00 02 91 ; add  x11, x2, #128 ; &syms[0]
+00e0: 63 79 28 78 ; strh w3, [x11, x8, lsl #1] ; syms[pos] = i
+00e4: 08 05 00 11 ; add  w8, w8, #1
+00e8: 48 79 24 78 ; strh w8, [x10, x4, lsl #1] ; cursor[len] = pos + 1
+00ec: 63 04 00 91 ; snext: add x3, x3, #1
+00f0: f1 ff ff 17 ; b    sloop                   ; -> 0x0b4
+00f4: df 00 05 f1 ; sdone: cmp x6, #320 ; prove return off <= 320
+00f8: 68 00 00 54 ; b.hi ret_err                 ; -> 0x104
+00fc: e0 03 06 aa ; mov  x0, x6 ; return total assigned symbols
+0100: c0 03 5f d6 ; ret
+0104: 00 00 80 92 ; ret_err: movn x0, #0 ; return -1
+0108: c0 03 5f d6 ; ret
