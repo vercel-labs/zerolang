@@ -261,6 +261,52 @@
         "status": -1
       },
       "expected_buffers": {}
+    },
+    {
+      "name": "err_leb128_overflow_byte5",
+      "buffers": [
+        {
+          "name": "buf",
+          "hex": "328080808010"
+        },
+        {
+          "name": "out_obu",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "buf": "buf",
+        "buf_len": 6,
+        "pos": 0,
+        "out_obu": "out_obu"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_leb128_overflow_byte6",
+      "buffers": [
+        {
+          "name": "buf",
+          "hex": "32808080808002"
+        },
+        {
+          "name": "out_obu",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "buf": "buf",
+        "buf_len": 7,
+        "pos": 0,
+        "out_obu": "out_obu"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
     }
   ]
 }
