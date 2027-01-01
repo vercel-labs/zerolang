@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 08                                                          ; type section (8 bytes)
+000a: 01 60 03 7f 7f 7f 01 7f                                        ; type 0: (i32, i32, i32) -> i32
+0012: 03 02                                                          ; function section (2 bytes)
+0014: 01 00                                                          ; func 0 -> type 0
+0016: 05 04                                                          ; memory section (4 bytes)
+0018: 01 01 01 01                                                    ; 1 memory, min 1 page, max 1 page
+001c: 07 16                                                          ; export section (22 bytes)
+001e: 02                                                             ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                     ; "memory" -> memory 0
+0028: 09 61 64 64 5f 75 33 32 78 34 00 00                            ; "add_u32x4" -> func 0
+0034: 0a 42                                                          ; code section (66 bytes)
+0036: 01                                                             ; 1 function body
+0037: 40                                                             ; body size (64 bytes)
+0038: 00                                                             ; 0 locals
+0039: 20 00 41 f0 ff 03 4b 04 40 41 01 0f 0b                         ; if dst > 65520 return 1
+0046: 20 01 41 f0 ff 03 4b 04 40 41 01 0f 0b                         ; if a > 65520 return 1
+0053: 20 02 41 f0 ff 03 4b 04 40 41 01 0f 0b                         ; if b > 65520 return 1
+0060: 20 00 20 01 fd 00 00 00 20 02 fd 00 00 00 fd ae 01 fd 0b 00 00 ; v128.store(dst, i32x4.add(v128.load(a), v128.load(b)))
+0075: 41 00                                                          ; i32.const 0
+0077: 0b                                                             ; end func
