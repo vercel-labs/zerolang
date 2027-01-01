@@ -1,0 +1,40 @@
+; bidi/paragraph_level (linux-x86_64, zerolang-func-v2)
+; rdi=classes, rsi=len, rdx=mode -> rax=para_level (0 or 1)
+0000: 31 c0              ; xor eax, eax
+0002: 48 85 d2           ; test rdx, rdx
+0005: 74 58              ; jz ret_zero (0x5f)
+0007: 48 83 fa 01        ; cmp rdx, 1
+000b: 74 55              ; je ret_one (0x62)
+000d: 31 c9              ; xor ecx, ecx                ; i = 0
+000f: 45 31 c0           ; xor r8d, r8d                ; depth = 0
+0012: 48 85 f6           ; test rsi, rsi
+0015: 74 42              ; jz default_ret (0x59)
+0017: 44 0f b6 0c 0f     ; loop: movzx r9d, byte [rdi+rcx]
+001c: 41 8d 41 f3        ; lea eax, [r9 - 13]
+0020: 83 f8 02           ; cmp eax, 2
+0023: 77 05              ; ja chk_pdi (0x2a)
+0025: 49 ff c0           ; inc r8
+0028: eb 27              ; jmp next (0x51)
+002a: 41 83 f9 10        ; chk_pdi: cmp r9d, 16
+002e: 75 0a              ; jne chk_strong (0x3a)
+0030: 4d 85 c0           ; test r8, r8
+0033: 74 1c              ; jz next (0x51)
+0035: 49 ff c8           ; dec r8
+0038: eb 17              ; jmp next (0x51)
+003a: 4d 85 c0           ; chk_strong: test r8, r8
+003d: 75 12              ; jnz next (0x51)
+003f: 80 3c 0f 00        ; cmp byte [rdi+rcx], 0
+0043: 74 1a              ; je ret_zero (0x5f)
+0045: 80 3c 0f 01        ; cmp byte [rdi+rcx], 1
+0049: 74 17              ; je ret_one (0x62)
+004b: 80 3c 0f 02        ; cmp byte [rdi+rcx], 2
+004f: 74 11              ; je ret_one (0x62)
+0051: 48 ff c1           ; next: inc rcx
+0054: 48 39 f1           ; cmp rcx, rsi
+0057: 72 be              ; jb loop (0x17)
+0059: 48 83 fa 03        ; default_ret: cmp rdx, 3
+005d: 74 03              ; je ret_one (0x62)
+005f: 31 c0              ; ret_zero: xor eax, eax
+0061: c3                 ; ret
+0062: b8 01 00 00 00     ; ret_one: mov eax, 1
+0067: c3                 ; ret

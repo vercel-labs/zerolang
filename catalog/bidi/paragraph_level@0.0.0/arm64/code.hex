@@ -1,0 +1,32 @@
+; bidi-arm64/paragraph_level (linux-aarch64, zerolang-func-arm64-v2)
+; x0=classes, x1=len, x2=mode -> x0=para_level (0 or 1)
+0000: 42 03 00 b4  ; cbz x2, ret_zero (0x68)
+0004: 5f 04 00 f1  ; cmp x2, #1
+0008: 40 03 00 54  ; b.eq ret_one (0x70)
+000c: 03 00 80 d2  ; movz x3, #0
+0010: 04 00 80 d2  ; movz x4, #0
+0014: 7f 00 01 eb  ; loop: cmp x3, x1
+0018: 42 02 00 54  ; b.hs default_ret (0x60)
+001c: 05 68 63 38  ; ldrb w5, [x0, x3]
+0020: a6 34 00 51  ; sub w6, w5, #13
+0024: df 08 00 71  ; cmp w6, #2
+0028: 68 00 00 54  ; b.hi chk_pdi (0x34)
+002c: 84 04 00 91  ; add x4, x4, #1
+0030: 0a 00 00 14  ; b next (0x58)
+0034: bf 40 00 71  ; chk_pdi: cmp w5, #16
+0038: 81 00 00 54  ; b.ne chk_strong (0x48)
+003c: e4 00 00 b4  ; cbz x4, next (0x58)
+0040: 84 04 00 d1  ; sub x4, x4, #1
+0044: 05 00 00 14  ; b next (0x58)
+0048: 84 00 00 b5  ; chk_strong: cbnz x4, next (0x58)
+004c: e5 00 00 34  ; cbz w5, ret_zero (0x68)
+0050: bf 08 00 71  ; cmp w5, #2
+0054: e9 00 00 54  ; b.ls ret_one (0x70)
+0058: 63 04 00 91  ; next: add x3, x3, #1
+005c: ee ff ff 17  ; b loop (0x14)
+0060: 5f 0c 00 f1  ; default_ret: cmp x2, #3
+0064: 60 00 00 54  ; b.eq ret_one (0x70)
+0068: 00 00 80 d2  ; ret_zero: movz x0, #0
+006c: c0 03 5f d6  ; ret
+0070: 20 00 80 d2  ; ret_one: movz x0, #1
+0074: c0 03 5f d6  ; ret

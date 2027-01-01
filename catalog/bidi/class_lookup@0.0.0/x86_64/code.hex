@@ -1,0 +1,27 @@
+; bidi/class_lookup (linux-x86_64, zerolang-func-v2)
+; rdi=table (12672 B), rsi=cp -> rax=cls (0..22)
+0000: 31 c0                    ; xor eax, eax
+0002: 48 81 fe ff ff 10 00     ; cmp rsi, 0x10ffff
+0009: 77 4d                    ; ja ret_zero (0x58)
+000b: 48 89 f1                 ; mov rcx, rsi
+000e: 48 c1 e9 09              ; shr rcx, 9
+0012: 0f b6 14 0f              ; movzx edx, byte [rdi+rcx]
+0016: 83 fa 4c                 ; cmp edx, 76
+0019: 73 3d                    ; jae ret_zero (0x58)
+001b: 48 c1 e2 05              ; shl rdx, 5
+001f: 48 89 f1                 ; mov rcx, rsi
+0022: 48 c1 e9 04              ; shr rcx, 4
+0026: 83 e1 1f                 ; and ecx, 31
+0029: 48 01 ca                 ; add rdx, rcx
+002c: 0f b7 94 57 80 08 00 00  ; movzx edx, word [rdi+rdx*2+0x880]
+0034: 81 fa 60 01 00 00        ; cmp edx, 352
+003a: 73 1c                    ; jae ret_zero (0x58)
+003c: 48 c1 e2 04              ; shl rdx, 4
+0040: 48 89 f1                 ; mov rcx, rsi
+0043: 83 e1 0f                 ; and ecx, 15
+0046: 48 01 ca                 ; add rdx, rcx
+0049: 0f b6 84 17 80 1b 00 00  ; movzx eax, byte [rdi+rdx+0x1b80]
+0051: 83 f8 16                 ; cmp eax, 22
+0054: 76 02                    ; jbe done (0x58)
+0056: 31 c0                    ; xor eax, eax
+0058: c3                       ; ret

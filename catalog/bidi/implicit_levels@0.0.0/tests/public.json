@@ -1,0 +1,39 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "i1_even_level_R_EN_AN_and_l1_trailing_ws",
+      "buffers": {
+        "orig": "000103060b110b",
+        "work": "00010306011101",
+        "lvls": "0000000000ff00"
+      },
+      "params": {
+        "orig_cls": { "buffer": "orig", "offset": 0, "len": 7 },
+        "work_cls": { "buffer": "work", "offset": 0, "len": 7 },
+        "levels": { "buffer": "lvls", "offset": 0, "len": 7 },
+        "len": 7,
+        "para_level": 0
+      },
+      "returns": { "max_level": 2 },
+      "post": { "lvls": "0001020200ff00" }
+    },
+    {
+      "name": "i2_odd_level_L_EN_AN_and_l1_segment_sep",
+      "buffers": {
+        "orig": "0100030b0a010b",
+        "work": "01000301010101",
+        "lvls": "01010103030103"
+      },
+      "params": {
+        "orig_cls": { "buffer": "orig", "offset": 0, "len": 7 },
+        "work_cls": { "buffer": "work", "offset": 0, "len": 7 },
+        "levels": { "buffer": "lvls", "offset": 0, "len": 7 },
+        "len": 7,
+        "para_level": 1
+      },
+      "returns": { "max_level": 2 },
+      "post": { "lvls": "01020201010101" }
+    }
+  ]
+}

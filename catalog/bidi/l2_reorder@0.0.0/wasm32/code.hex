@@ -1,0 +1,71 @@
+; bidi-wasm/l2_reorder (wasm32-browser, zerolang-wasm32-browser-v1)
+; (levels: i32, len: i32, out_order: i32) -> vis_len: i32
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 08                                                             ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                           ; (i32,i32,i32) -> i32
+0012: 03 02                                                             ; function section
+0014: 01 00                                                             ; func 0 -> type 0
+0016: 05 04                                                             ; memory section
+0018: 01 01 08 08                                                       ; 8 pages (524288 B = 0x80000)
+001c: 07 17                                                             ; export section
+001e: 02                                                                ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0028: 0a 6c 32 5f 72 65 6f 72 64 65 72 00 00                            ; export "l2_reorder" func 0
+0035: 0a a5 04                                                          ; code section (fix-sizes)
+0038: 01                                                                ; 1 body
+0039: a2 04                                                             ; body size
+003b: 01 0e 7f                                                          ; 14 i32 locals: 3=vn,4=i/tgt,5=max,6=min_odd,7=lv,8=k,9=rs/lo,10=hi,11=idx,12=t1,13=t2,14=a1,15=a2,16=step
+003e: 20 01 41 80 80 04 4b 04 40 41 00 0f 0b                            ; if (u)len > 65536 return 0
+004b: 41 ff 01 21 06                                                    ; min_odd = 255
+; Pass 1: compact visible indices
+0050: 02 40 03 40                                                       ; block $p1_end; loop $p1
+0054: 20 04 20 01 4f 0d 01                                              ; if (u)i >= len br $p1_end
+005b: 20 00 20 04 6a 22 0e 41 ff ff 1f 4b 04 40 20 03 0f 0b             ; a1 = levels+i; if (u)a1 > 524287 return vn
+006d: 20 0e 2d 00 00 22 07                                              ; lv = load8_u(a1)
+0074: 41 ff 01 47 04 40                                                 ; if lv != 255
+007a: 20 07 41 fe 00 4b 04 40 41 fe 00 21 07 0b                         ; if (u)lv > 126: lv = 126
+0088: 20 02 20 03 41 02 74 6a 22 0e 41 fc ff 1f 4b 04 40 20 03 0f 0b    ; a1 = out_order+vn*4; if (u)a1 > 524284 return vn
+009d: 20 0e 20 04 36 02 00                                              ; store32(a1, i)
+00a4: 20 03 41 01 6a 21 03                                              ; vn++
+00ab: 20 07 20 05 4b 04 40 20 07 21 05 0b                               ; if (u)lv > max: max = lv
+00b7: 20 07 41 01 71 20 07 20 06 49 71 04 40 20 07 21 06 0b             ; if (lv&1) && lv < min_odd: min_odd = lv
+00c9: 0b                                                                ; end if lv != 255
+00ca: 20 04 41 01 6a 21 04 0c 00 0b 0b                                  ; i++; br $p1; end loop; end block
+00d5: 20 03 45 20 06 20 05 4b 72 04 40 20 03 0f 0b                      ; if vn == 0 || min_odd > max return vn
+; Pass 2: target = max down to min_odd
+00e4: 20 05 21 04                                                       ; tgt = max
+00e8: 02 40 03 40                                                       ; block $t_end; loop $t
+00ec: 20 04 45 0d 01 20 04 20 06 49 0d 01                               ; if tgt == 0 || (u)tgt < min_odd br $t_end
+00f8: 41 00 21 08 41 00 21 10                                           ; k = 0; step = 0
+0100: 02 40 03 40                                                       ; block $k_end; loop $k
+0104: 20 10 20 03 4f 0d 01 20 10 41 01 6a 21 10 20 08 20 03 4f 0d 01    ; if step>=vn br; step++; if k>=vn br
+0119: 20 02 20 08 41 02 74 6a 22 0e 41 fc ff 1f 4b 04 40 20 03 0f 0b    ; a1 = out_order+k*4; guard
+012e: 20 0e 28 02 00 22 0b                                              ; idx = load32(a1)
+0135: 20 01 4f 04 40 20 08 41 01 6a 21 08 0c 01 0b                      ; if (u)idx >= len: k++; br $k
+0144: 20 00 20 0b 6a 22 0e 41 ff ff 1f 4b 04 40 20 03 0f 0b             ; a1 = levels+idx; guard
+0156: 20 0e 2d 00 00 22 07                                              ; lv = load8_u(a1)
+015d: 41 ff 01 46 20 07 20 04 49 72 04 40 20 08 41 01 6a 21 08 0c 01 0b ; if lv==255 || lv<tgt: k++; br $k
+; found run at rs=k
+0173: 20 08 21 09 20 08 41 01 6a 21 08                                  ; rs = k; k++
+017e: 02 40 03 40                                                       ; block $r_end; loop $r
+0182: 20 08 20 03 4f 0d 01                                              ; if (u)k >= vn br $r_end
+0189: 20 02 20 08 41 02 74 6a 22 0e 41 fc ff 1f 4b 04 40 20 03 0f 0b    ; a1 = out_order+k*4; guard
+019e: 20 0e 28 02 00 22 0b                                              ; idx = load32(a1)
+01a5: 20 01 4f 0d 01                                                    ; if (u)idx >= len br $r_end
+01aa: 20 00 20 0b 6a 22 0e 41 ff ff 1f 4b 04 40 20 03 0f 0b             ; a1 = levels+idx; guard
+01bc: 20 0e 2d 00 00 22 07                                              ; lv = load8_u(a1)
+01c3: 41 ff 01 46 20 07 20 04 49 72 0d 01                               ; if lv==255 || lv<tgt br $r_end
+01cf: 20 08 41 01 6a 21 08 0c 00 0b 0b                                  ; k++; br $r; end loop; end block
+; reverse [lo=rs .. hi=k-1]
+01da: 20 08 41 01 6b 21 0a                                              ; hi = k - 1 (lo is already in local 9!)
+01e1: 02 40 03 40                                                       ; block $v_end; loop $v
+01e5: 20 09 20 03 4f 0d 01 20 09 20 0a 4f 0d 01                         ; if (u)lo >= vn || (u)lo >= hi br $v_end
+01f3: 20 02 20 09 41 02 74 6a 22 0e 41 fc ff 1f 4b 04 40 20 03 0f 0b    ; a1 = out_order+lo*4; guard
+0208: 20 02 20 0a 41 02 74 6a 22 0f 41 fc ff 1f 4b 04 40 20 03 0f 0b    ; a2 = out_order+hi*4; guard
+021d: 20 0e 28 02 00 21 0c 20 0f 28 02 00 21 0d                         ; t1 = load32(a1); t2 = load32(a2)
+022b: 20 0e 20 0d 36 02 00 20 0f 20 0c 36 02 00                         ; store32(a1, t2); store32(a2, t1)
+0239: 20 09 41 01 6a 21 09 20 0a 41 01 6b 21 0a 0c 00 0b 0b             ; lo++; hi--; br $v; end loop; end block
+024b: 0c 00 0b 0b                                                       ; br $k; end loop; end block
+024f: 20 04 41 01 6b 21 04 0c 00 0b 0b                                  ; tgt--; br $t; end loop; end block
+025a: 20 03 0b                                                          ; return vn; end
