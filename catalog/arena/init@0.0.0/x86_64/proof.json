@@ -1,0 +1,185 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "invariants": [
+    {
+      "label": "ok_after_cur",
+      "offset": "0x1d",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi"
+            },
+            "b": {
+              "op": "param",
+              "name": "arena"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rax"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "base"
+              },
+              "b": {
+                "op": "param",
+                "name": "capacity"
+              }
+            }
+          },
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "load_u64",
+              "mem": "post",
+              "ptr": "arena",
+              "off": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "base"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "load_u64",
+              "mem": "post",
+              "ptr": "arena",
+              "off": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 8
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "base"
+            }
+          },
+          {
+            "op": "frame_outside",
+            "ptr": "arena",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "len": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 16
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "err_after_cur",
+      "offset": "0x2d",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi"
+            },
+            "b": {
+              "op": "param",
+              "name": "arena"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rax"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "ok"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "load_u64",
+              "mem": "post",
+              "ptr": "arena",
+              "off": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "load_u64",
+              "mem": "post",
+              "ptr": "arena",
+              "off": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 8
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          {
+            "op": "frame_outside",
+            "ptr": "arena",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "len": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 16
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

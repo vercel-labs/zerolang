@@ -1,0 +1,44 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 08                                                       ; type section (8 bytes)
+000a: 01 60 03 7f 7f 7f 01 7f                                     ; type 0: (i32, i32, i32) -> i32
+0012: 03 02                                                       ; function section (2 bytes)
+0014: 01 00                                                       ; func 0 -> type 0
+0016: 05 04                                                       ; memory section (4 bytes)
+0018: 01 01 01 01                                                 ; memory 0: min 1 page, max 1 page
+001c: 07 18                                                       ; export section (24 bytes)
+001e: 02                                                          ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" -> mem 0
+0028: 0b 65 78 70 5f 66 33 32 5f 76 65 63 00 00                   ; export "exp_f32_vec" -> func 0
+0036: 0a a1 08                                                    ; code section (1057 bytes)
+0039: 01                                                          ; 1 function body
+003a: 9e 08                                                       ; body size 1054 bytes
+003c: 03 03 7f 08 7e 04 7b                                        ; locals: 3 i32 (3..5), 8 i64 (6..13), 4 v128 (14..17)
+0043: 20 02 41 80 08 4b 04 40 41 00 0f 0b                         ; if n_vecs > 1024 return 0
+004f: 20 00 41 80 80 03 4b 04 40 41 00 0f 0b                      ; if src > 49152 return 0
+005c: 20 01 41 80 80 03 4b 04 40 41 00 0f 0b                      ; if dst > 49152 return 0
+0069: 20 02 45 04 40 41 00 0f 0b                                  ; if n_vecs == 0 return 0
+0072: 20 00 29 02 00 21 06 20 00 29 02 08 21 07                   ; vec0 load x into p0, p1
+0080: 20 06 fd 12 20 07 fd 1e 01 43 00 00 d0 c2 fd 13 fd e9 01 43 00 00 b2 42 fd 13 fd e8 01 22 0e fd 1d 00 21 0c 20 0e fd 1d 01 21 0d ; vec0 clamp -> x0, x1
+00ab: 20 0c fd 12 20 0d fd 1e 01 43 3b aa b8 3f fd 13 fd e6 01 43 00 00 40 4b fd 13 fd e4 01 22 0f 43 00 00 40 4b fd 13 fd e5 01 22 10 fd 1d 00 21 08 20 10 fd 1d 01 21 09 20 0f 41 80 80 80 da 04 fd 11 fd b1 01 22 0f fd 1d 00 21 0a 20 0f fd 1d 01 21 0b ; vec0 magic round -> kf, k
+00fd: 20 0c fd 12 20 0d fd 1e 01 20 08 fd 12 20 09 fd 1e 01 22 10 43 00 72 31 3f fd 13 fd e6 01 fd e5 01 20 10 43 8e be bf 35 fd 13 fd e6 01 fd e5 01 22 11 fd 1d 00 21 08 20 11 fd 1d 01 21 09 ; vec0 Cody-Waite -> r0, r1
+013b: 43 01 0d 50 39 fd 13 20 08 fd 12 20 09 fd 1e 01 fd e6 01 43 61 0b b6 3a fd 13 fd e4 01 22 0e fd 1d 00 21 06 20 0e fd 1d 01 21 07 ; vec0 h1 -> p0, p1
+0166: 20 06 fd 12 20 07 fd 1e 01 20 08 fd 12 20 09 fd 1e 01 fd e6 01 43 89 88 08 3c fd 13 fd e4 01 22 0e fd 1d 00 21 06 20 0e fd 1d 01 21 07 ; vec0 h2 -> p0, p1
+0193: 20 06 fd 12 20 07 fd 1e 01 20 08 fd 12 20 09 fd 1e 01 fd e6 01 43 ab aa 2a 3d fd 13 fd e4 01 22 0e fd 1d 00 21 06 20 0e fd 1d 01 21 07 ; vec0 h3 -> p0, p1
+01c0: 20 06 fd 12 20 07 fd 1e 01 20 08 fd 12 20 09 fd 1e 01 fd e6 01 43 ab aa 2a 3e fd 13 fd e4 01 22 0e fd 1d 00 21 06 20 0e fd 1d 01 21 07 ; vec0 h4 -> p0, p1
+01ed: 20 06 fd 12 20 07 fd 1e 01 20 08 fd 12 20 09 fd 1e 01 fd e6 01 43 00 00 00 3f fd 13 fd e4 01 22 0e fd 1d 00 21 06 20 0e fd 1d 01 21 07 ; vec0 h5 -> p0, p1
+021a: 20 06 fd 12 20 07 fd 1e 01 20 08 fd 12 20 09 fd 1e 01 fd e6 01 43 00 00 80 3f fd 13 fd e4 01 22 0e fd 1d 00 21 06 20 0e fd 1d 01 21 07 ; vec0 h6 -> p0, p1
+0247: 20 06 fd 12 20 07 fd 1e 01 20 08 fd 12 20 09 fd 1e 01 fd e6 01 43 00 00 80 3f fd 13 fd e4 01 22 0e fd 1d 00 21 06 20 0e fd 1d 01 21 07 ; vec0 h7 -> p0, p1
+0274: 20 0a fd 12 20 0b fd 1e 01 22 0f 41 01 fd ac 01 21 10 20 0f 20 10 fd b1 01 21 0f 20 06 fd 12 20 07 fd 1e 01 20 10 41 ff 00 fd 11 fd ae 01 41 17 fd ab 01 fd e6 01 20 0f 41 ff 00 fd 11 fd ae 01 41 17 fd ab 01 fd e6 01 22 0e fd 1d 00 21 06 20 0e fd 1d 01 21 07 ; vec0 scale 2^k -> out in p0, p1
+02ca: 20 01 20 06 37 02 00 20 01 20 07 37 02 08                   ; vec0 store dst
+02d8: 20 02 41 01 46 04 40 41 00 0f 0b                            ; if n_vecs == 1 return 0
+02e3: 41 01 21 03                                                 ; i = 1
+02e7: 02 40 03 40                                                 ; block $done; loop $tail_loop
+02eb: 20 03 20 02 4f 0d 01                                        ; if i >= n_vecs br $done
+02f2: 20 00 20 03 41 04 74 6a 21 04 20 01 20 03 41 04 74 6a 21 05 ; sp = src + (i<<4); dp = dst + (i<<4)
+0306: 20 04 29 02 00 21 06 20 04 29 02 08 21 07                   ; tail load x into p0, p1
+0314: 20 06 fd 12 20 07 fd 1e 01 43 00 00 d0 c2 fd 13 fd e9 01 43 00 00 b2 42 fd 13 fd e8 01 22 0e 43 3b aa b8 3f fd 13 fd e6 01 43 00 00 40 4b fd 13 fd e4 01 22 0f 43 00 00 40 4b fd 13 fd e5 01 21 10 20 0f 41 80 80 80 da 04 fd 11 fd b1 01 21 0f 20 0e 20 10 43 00 72 31 3f fd 13 fd e6 01 fd e5 01 20 10 43 8e be bf 35 fd 13 fd e6 01 fd e5 01 21 11 ; tail clamp + reduce
+0386: 43 01 0d 50 39 fd 13 20 11 fd e6 01 43 61 0b b6 3a fd 13 fd e4 01 20 11 fd e6 01 43 89 88 08 3c fd 13 fd e4 01 20 11 fd e6 01 43 ab aa 2a 3d fd 13 fd e4 01 20 11 fd e6 01 43 ab aa 2a 3e fd 13 fd e4 01 20 11 fd e6 01 43 00 00 00 3f fd 13 fd e4 01 20 11 fd e6 01 43 00 00 80 3f fd 13 fd e4 01 20 11 fd e6 01 43 00 00 80 3f fd 13 fd e4 01 21 0e ; tail Horner poly
+03f8: 20 0f 41 01 fd ac 01 21 10 20 0f 20 10 fd b1 01 21 0f 20 0e 20 10 41 ff 00 fd 11 fd ae 01 41 17 fd ab 01 fd e6 01 20 0f 41 ff 00 fd 11 fd ae 01 41 17 fd ab 01 fd e6 01 22 0e fd 1d 00 21 06 20 0e fd 1d 01 21 07 ; tail scale 2^k -> p0, p1
+043e: 20 05 20 06 37 02 00 20 05 20 07 37 02 08                   ; tail store dst
+044c: 20 03 41 01 6a 21 03 0c 00 0b 0b 41 00 0b                   ; i += 1; br 0; end; return 0

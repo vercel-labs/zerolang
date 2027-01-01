@@ -1,0 +1,150 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "digit_0_center_hole",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "00000000000000000ad7a33d0ad7a33c"
+        },
+        {
+          "offset": 48,
+          "hex": "0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:16",
+            "i32:48"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 48,
+          "hex": "9c24aa3e00000000"
+        }
+      ]
+    },
+    {
+      "name": "digit_8_midbar_inside",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "00000000000000000ad7a33d0ad7a33c"
+        },
+        {
+          "offset": 48,
+          "hex": "0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:8",
+            "i32:16",
+            "i32:48"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 48,
+          "hex": "0ad7a3bd0000803f"
+        }
+      ]
+    },
+    {
+      "name": "hex_F_upper_left_edge",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "cdccccbecdcc4c3f0ad7a33d0ad7a33c"
+        },
+        {
+          "offset": 48,
+          "hex": "0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:15",
+            "i32:16",
+            "i32:48"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 48,
+          "hex": "88c2f5bc0000803f"
+        }
+      ]
+    },
+    {
+      "name": "glyph_dash_center",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "00000000000000000ad7a33d0ad7a33c"
+        },
+        {
+          "offset": 48,
+          "hex": "0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:16",
+            "i32:48"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 48,
+          "hex": "0ad7a3bd0000803f"
+        }
+      ]
+    },
+    {
+      "name": "invalid_glyph_18",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "00000000000000000ad7a33d0ad7a33c"
+        },
+        {
+          "offset": 48,
+          "hex": "0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:18",
+            "i32:16",
+            "i32:48"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 48,
+          "hex": "0000000000000000"
+        }
+      ]
+    }
+  ]
+}

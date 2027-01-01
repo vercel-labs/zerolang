@@ -1,0 +1,193 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "rfc6386_init_and_24_skewed_probs",
+      "buffers": {
+        "inp": "9a3cf1058842deadbeef1122",
+        "st": "00000000000000000000000000000000",
+        "pr": "80c83201ff80af40f00f808063d321b48007fa8090588080",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 12
+        },
+        "in_len": 12,
+        "state_io": {
+          "buffer": "st",
+          "offset": 0,
+          "len": 16
+        },
+        "probs_in": {
+          "buffer": "pr",
+          "offset": 0,
+          "len": 24
+        },
+        "n_cmds": 24,
+        "out_bits": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 24
+        }
+      },
+      "returns": {
+        "n_decoded": 24
+      },
+      "post": {
+        "out": "010001010000000000010101010101000101000001000001",
+        "st": "0400000014000000e400000002000000"
+      }
+    },
+    {
+      "name": "rfc6386_streaming_resume_state",
+      "buffers": {
+        "inp": "9a3cf1058842deadbeef1122",
+        "st": "0400000014000000e400000002000000",
+        "pr": "800af580a05a80c828808080",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 12
+        },
+        "in_len": 12,
+        "state_io": {
+          "buffer": "st",
+          "offset": 0,
+          "len": 16
+        },
+        "probs_in": {
+          "buffer": "pr",
+          "offset": 0,
+          "len": 12
+        },
+        "n_cmds": 12,
+        "out_bits": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "n_decoded": 12
+      },
+      "post": {
+        "out": "000000000000000001000100",
+        "st": "0500000000940000a000000007000000"
+      }
+    },
+    {
+      "name": "zero_prob_fail_closed",
+      "buffers": {
+        "inp": "9a3cf1058842deadbeef1122",
+        "st": "00000000000000000000000000000000",
+        "pr": "800080",
+        "out": "000000"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 12
+        },
+        "in_len": 12,
+        "state_io": {
+          "buffer": "st",
+          "offset": 0,
+          "len": 16
+        },
+        "probs_in": {
+          "buffer": "pr",
+          "offset": 0,
+          "len": 3
+        },
+        "n_cmds": 3,
+        "out_bits": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 3
+        }
+      },
+      "returns": {
+        "n_decoded": -1
+      }
+    },
+    {
+      "name": "short_init_1b_fail_closed",
+      "buffers": {
+        "inp": "aa",
+        "st": "00000000000000000000000000000000",
+        "pr": "80",
+        "out": "00"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 1
+        },
+        "in_len": 1,
+        "state_io": {
+          "buffer": "st",
+          "offset": 0,
+          "len": 16
+        },
+        "probs_in": {
+          "buffer": "pr",
+          "offset": 0,
+          "len": 1
+        },
+        "n_cmds": 1,
+        "out_bits": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 1
+        }
+      },
+      "returns": {
+        "n_decoded": -1
+      }
+    },
+    {
+      "name": "bad_range_64_fail_closed",
+      "buffers": {
+        "inp": "9a3cf1058842deadbeef1122",
+        "st": "02000000000000004000000000000000",
+        "pr": "80",
+        "out": "00"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 12
+        },
+        "in_len": 12,
+        "state_io": {
+          "buffer": "st",
+          "offset": 0,
+          "len": 16
+        },
+        "probs_in": {
+          "buffer": "pr",
+          "offset": 0,
+          "len": 1
+        },
+        "n_cmds": 1,
+        "out_bits": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 1
+        }
+      },
+      "returns": {
+        "n_decoded": -1
+      }
+    }
+  ]
+}

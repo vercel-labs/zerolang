@@ -122,10 +122,13 @@
       "files": {
         "intent.md": "sha256:caf8bad7bc97829336f8346e8d40ec1a3312c1d7580df604b99aa45524d5febe",
         "tests/public.json": "sha256:bfb898ef085bacfb1df069137002e31d1f07caf2cf856f63b821b57dd117e39c",
-        "x86_64/code.hex": "sha256:f4f3187e00341d533d29302b27817dca72d7c1b2f1ab5e8c95aa332697a03e35"
+        "x86_64/code.hex": "sha256:f4f3187e00341d533d29302b27817dca72d7c1b2f1ab5e8c95aa332697a03e35",
+        "x86_64/proof.json": "sha256:a242e748b128068bf46be00c8441a3049d918b7a2e2902fb31de0c88a6191330",
+        "x86_64/spec.json": "sha256:f82a21d05e42dc6ed2591d9b2a9557ec46caf99f5397f70bc0f3ca509ea4aa60"
       },
-      "bundle_digest": "sha256:2aefa8c7ac86e96fcaea0073d13efdce7128f8460955c3581159c5307a344b46",
-      "tests_digest": "sha256:260e8abdc0315c52753cbd474d81bef53b146b7de5d1b0d5032a0bf27a45be65"
+      "bundle_digest": "sha256:dcdb99df7934abe2abbcb6ac5d44879c3a8fa602a1772b8c1682eb8b7741eec1",
+      "tests_digest": "sha256:260e8abdc0315c52753cbd474d81bef53b146b7de5d1b0d5032a0bf27a45be65",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64, 11 VCs): frame_outside(out, 0, 20), rejection when len < 8 or len > 4096, and on total_bytes != -1: 8 <= total_bytes <= len <= 4096, out[0] == 4, out[1] == 0, out[4] == buf[0], out[5] == buf[1], out[9] <= 1, out[10] == out[11] == 0, out[16] == trunc_u8(total_bytes), and when buf[0..3] == 0, out[8] == buf[4]. Full comment-list parsing and upper bytes are checked by the concrete test suite."
     },
     "arm64": {
       "id": "ogg-arm64/vorbis_comment_parse",
@@ -259,10 +262,12 @@
       },
       "files": {
         "arm64/code.hex": "sha256:8fbacec527752e185158265d469a8b67c4d226f89105adeaddb3fe2ea587be97",
+        "arm64/proof.json": "sha256:14e66bded0a811415fe79776112c56a29ab955b16f445a842825ea46391d55d6",
+        "arm64/spec.json": "sha256:9788e8d6e458687738d7ea0d81b57bc2e11b10697b687805e4c688283d583601",
         "intent.md": "sha256:caf8bad7bc97829336f8346e8d40ec1a3312c1d7580df604b99aa45524d5febe",
         "tests/public.json": "sha256:bfb898ef085bacfb1df069137002e31d1f07caf2cf856f63b821b57dd117e39c"
       },
-      "bundle_digest": "sha256:485c5ad7872e7cd2b51629dae233f1861af96f02ec4b52b70bee67af831c8bf8",
+      "bundle_digest": "sha256:8e4013ebc4e00547b566d32674f5b02504832d7f2b5a5915c89bb6421bc4737e",
       "tests_digest": "sha256:260e8abdc0315c52753cbd474d81bef53b146b7de5d1b0d5032a0bf27a45be65"
     },
     "wasm32": {
@@ -317,10 +322,13 @@
       "files": {
         "intent.md": "sha256:caf8bad7bc97829336f8346e8d40ec1a3312c1d7580df604b99aa45524d5febe",
         "wasm32/code.hex": "sha256:ab802682d59ff809fcb261969f019fbe4d3f14c0a5a3d2b0d2d6ca9d787d29af",
+        "wasm32/proof.json": "sha256:341966f17df541005fdb714bd082a29b8f3e95f27dc7bce74ef336a2eb7303a7",
+        "wasm32/spec.json": "sha256:e76b6a2ac8ef7602878cbae187da7d72706210ed679639d9521eabf2a69c5a2e",
         "wasm32/tests/public.json": "sha256:5fa5d682bafc3bf25b5568eb365eb8dffaba29f46a7e04d18ab533bb0bd01c39"
       },
-      "bundle_digest": "sha256:4b5a39afb0f0b0ab239ea7d6528fa724dd1a0e2e6b838039ddadcffb1145b2fd",
-      "tests_digest": "sha256:25c65a0ff1bc767022020ef26eb7b93f22b32691801c2b49528f09e75651b971"
+      "bundle_digest": "sha256:5454e23175f05ad9baf19be1932c986d94523f4061107bf930baf112c5f5d51e",
+      "tests_digest": "sha256:25c65a0ff1bc767022020ef26eb7b93f22b32691801c2b49528f09e75651b971",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, 17 VCs): mem_unchanged_all on -1, OOB/len-bounds/vlen>len-8 rejection, exact total_bytes == 8 witness when vlen == 0 and cnt == 0, and on total_bytes != -1: frame_outside(out, 0, 20), 8 <= total_bytes <= len, out[0] == 4, out[1] == 0, out[4] == buf[0], out[5] == buf[1], out[9] <= 1, out[10] == out[11] == 0, out[16] == trunc_u8(total_bytes), and for disjoint buffers with vlen == 0, out[8] == buf[4]. Full comment-list parsing and upper bytes are checked by the concrete test suite."
     }
   }
 }

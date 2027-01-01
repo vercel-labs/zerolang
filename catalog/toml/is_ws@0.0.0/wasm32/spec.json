@@ -13,20 +13,7 @@
       "sort": "u32"
     }
   ],
-  "requires": [
-    {
-      "op": "ule",
-      "a": {
-        "op": "param",
-        "name": "b"
-      },
-      "b": {
-        "op": "lit",
-        "sort": "u32",
-        "v": 255
-      }
-    }
-  ],
+  "requires": [],
   "ensures": [
     {
       "op": "mem_unchanged_all"

@@ -47,6 +47,7 @@ export type CatalogIrVerifyResult = {
 
 export type CatalogCutoverGap = {
   id: string;
+  version?: string;
   irCode: string;
   catalogOnlyFeature:
     | "struct-ptr-field-return"
@@ -224,16 +225,453 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "multi-step triangle index walk (`stride 12`, `step 3`) and dynamic `12 * idx` gather/scatter",
   },
   {
+    id: "geom/mesh_tangents_accum",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "x86-64 multi-step triangle index walk and dynamic `12/24 * idx` gather/scatter",
+  },
+  {
+    id: "geom/mesh_tangents_ortho",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "x86-64 strided `12 * i` / `24 * i` (`lea [r8+r8*2]; shl`) tangent orthogonalization loop",
+  },
+  {
     id: "geom/ray_heightfield",
     irCode: "illegal-memory-access",
     catalogOnlyFeature: "nonlinear-product-span",
     reason: "heightfield raymarcher indexes 2D grid cells via catalog-only nonlinear span tracking",
+  },
+  // Phase 0 PR-02c: AArch64 ports (`sky_nishita`, `sky_atmosphere`, `denoise_atrous`, `write_png_stored` are shadow-IR clean)
+  {
+    id: "rast-arm64/tri_raster_z",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 Pineda triangle rasterizer indexes `(w * h) * 4` RGBA8 and Z buffers via nonlinear 2D product span",
+  },
+  {
+    id: "img-arm64/write_png_stream",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 streaming PNG encoder indexes `out_buf + 6 + i` within `43 + 3 * width` affine span",
+  },
+  {
+    id: "img-arm64/write_png_stored",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 stored PNG encoder bounds IDAT CRC loop by nonlinear `6 + H * (6 + 3 * W)` product",
+  },
+  {
+    id: "png/adam7_deinterlace_row",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-07 Adam7 row scatter computes (y0+pass_y*dy)*dst_stride+(x0+px*dx)*4 via nonlinear product",
+  },
+  {
+    id: "png-arm64/adam7_deinterlace_row",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-07 AArch64 Adam7 row scatter computes strided row*stride+x*4 via nonlinear product",
+  },
+  {
+    id: "png/filter_row_adaptive",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-07 adaptive PNG filter indexes cur_row/prev_row at i-bpp and out_row at i+1 across two passes",
+  },
+  {
+    id: "png-arm64/filter_row_adaptive",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-07 AArch64 adaptive PNG filter indexes cur_row/prev_row at i-bpp and out_row at i+1",
+  },
+  {
+    id: "png/plte_expand_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-07 multi-depth PNG row expander indexes bit-packed src_row and aux_buf PLTE/tRNS tables",
+  },
+  {
+    id: "png-arm64/plte_expand_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-07 AArch64 multi-depth PNG row expander indexes bit-packed src_row and aux_buf PLTE/tRNS tables",
+  },
+  {
+    id: "png/chunk_stream_iter",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-07 PNG chunk/CRC-32 stream iterator tracks dynamic pos+8+clen offsets across chunk loop",
+  },
+  {
+    id: "png-arm64/chunk_stream_iter",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-07 AArch64 PNG chunk/CRC-32 stream iterator tracks dynamic pos+8+clen offsets across chunk loop",
+  },
+  {
+    id: "jpeg/fdct_8x8_islow_i16",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-08b x86-64 ISLOW 8x8 FDCT reuses rdi as monotone induction register across two sequential loops",
+  },
+  // Phase 1 PR-09 (GIF89a LZW + frame compositor & QOI codec: multi-region dynamic spans)
+  {
+    id: "img/qoi_decode_rgba",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-09 QOI decoder tracks independent input/output/hash-table spans across opcode loop",
+  },
+  {
+    id: "img-arm64/qoi_decode_rgba",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-09 AArch64 QOI decoder tracks independent input/output/hash-table spans across opcode loop",
+  },
+  {
+    id: "img/qoi_encode_rgba",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-09 QOI encoder tracks independent input/output/hash-table spans across pixel loop",
+  },
+  {
+    id: "img-arm64/qoi_encode_rgba",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-09 AArch64 QOI encoder tracks independent input/output/hash-table spans across pixel loop",
+  },
+  {
+    id: "img/gif_lzw_decode",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-09 GIF89a LZW decoder tracks dynamic bit-buffer/prefix-stack/output spans across variable-width code loop",
+  },
+  {
+    id: "img-arm64/gif_lzw_decode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-09 AArch64 GIF89a LZW decoder tracks dynamic bit-buffer/prefix-stack/output spans across variable-width code loop",
+  },
+  {
+    id: "img/gif_lzw_encode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-09 GIF89a LZW encoder tracks dynamic input/output/8192-slot hash-table spans",
+  },
+  {
+    id: "img-arm64/gif_lzw_encode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-09 AArch64 GIF89a LZW encoder tracks dynamic input/output/8192-slot hash-table spans",
+  },
+  {
+    id: "img/gif_frame_composite_rgba",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-09 GIF89a interlaced frame compositor computes (fy+y)*cw+(fx+sx) strided canvas offsets",
+  },
+  {
+    id: "img-arm64/gif_frame_composite_rgba",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-09 AArch64 GIF89a interlaced frame compositor computes (fy+y)*cw+(fx+sx) strided canvas offsets",
+  },
+  {
+    id: "jpeg/mcu_chroma_resample",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-08a JPEG MCU chroma resampler computes strided gy*dst_stride+gx*4 via nonlinear product",
+  },
+  {
+    id: "jpeg/idct_8x8_islow_i16",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-08a x86-64 ISLOW 8x8 IDCT reuses rdi as monotone induction register across two sequential loops",
+  },
+  // Phase 1 PR-10a (RFC 6386 Lossy WebP / VP8 keyframe core: 8/10 shadow-IR CLEAN; only vp8_bool_decode uses 3 dynamic spans)
+  {
+    id: "img/vp8_bool_decode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-10a RFC 6386 boolean decoder tracks independent in_buf/probs_in/out_bits dynamic spans",
+  },
+  {
+    id: "img-arm64/vp8_bool_decode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-10a AArch64 RFC 6386 boolean decoder tracks independent in_buf/probs_in/out_bits dynamic spans",
+  },
+  // Phase 1 PR-10b (VP8 coeff tree + DEFLATE LZ77/Huff compressor + Lossless WebP VP8L encode/decode; vp8_coeff_tree_decode is 2/2 IR CLEAN)
+  {
+    id: "compress/deflate_compress_lz77_huff",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-10b RFC 1951 LZ77+Fixed-Huffman compressor tracks independent src/dst dynamic spans with stored-block fallback",
+  },
+  {
+    id: "compress-arm64/deflate_compress_lz77_huff",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-10b AArch64 RFC 1951 LZ77+Fixed-Huffman compressor tracks independent src/dst dynamic spans with stored-block fallback",
+  },
+  {
+    id: "img/webp_vp8l_encode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-10b Lossless WebP VP8L encoder tracks independent rgba_in/dst dynamic spans across bitstream and LZ77 emission",
+  },
+  {
+    id: "img-arm64/webp_vp8l_encode",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-10b AArch64 Lossless WebP VP8L encoder advances pixel index by variable LZ77 run length under bounded outer guard",
+  },
+  {
+    id: "img/webp_vp8l_decode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-10b Lossless WebP VP8L decoder tracks independent in_buf/out_rgba/scratch spans across canonical Huffman and palette tables",
+  },
+  {
+    id: "img-arm64/webp_vp8l_decode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-10b AArch64 Lossless WebP VP8L decoder tracks independent in_buf/out_rgba/scratch spans across canonical Huffman and palette tables",
+  },
+  {
+    id: "compress/zlib_stream_frame",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "RFC 1950/1951 dynamic trailer/scratch offset exceeds IR single-pass affine span domain",
+  },
+  {
+    id: "compress-arm64/zlib_stream_frame",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "RFC 1950/1951 dynamic trailer/scratch offset exceeds IR single-pass affine span domain",
+  },
+  {
+    id: "compress/deflate_inflate_stream",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "RFC 1950/1951 dynamic trailer/scratch offset exceeds IR single-pass affine span domain",
+  },
+  {
+    id: "compress-arm64/deflate_inflate_stream",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "RFC 1950/1951 dynamic trailer/scratch offset exceeds IR single-pass affine span domain",
+  },
+  {
+    id: "geom/halfedge_build_twins",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-04 @0.0.1 lifted n_he<=65536 half-edge twin matcher shares @0.0.0 indirect index pattern",
+  },
+  {
+    id: "geom-arm64/halfedge_build_twins",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-04 @0.0.1 AArch64 lifted n_he<=65536 half-edge twin matcher shares @0.0.0 indirect index pattern",
+  },
+  {
+    id: "tex/mipmap_box2x_rgba8",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-04 @0.0.1 tiled/strided 2x2 RGBA8 mipmap indexes oy*dst_stride+ox*4 via nonlinear product",
+  },
+  {
+    id: "tex-arm64/mipmap_box2x_rgba8",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-04 @0.0.1 AArch64 tiled/strided 2x2 RGBA8 mipmap indexes oy*dst_stride+ox*4 via nonlinear product",
+  },
+  {
+    id: "audio/resample_polyphase_f32",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-04 @0.0.1 lifted dynamic src_len*4 polyphase tap indexing exceeds IR affine span domain",
+  },
+  {
+    id: "audio-arm64/resample_polyphase_f32",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-04 @0.0.1 AArch64 lifted dynamic src_len*4 polyphase tap indexing exceeds IR affine span domain",
+  },
+  {
+    id: "img/blur_box_1d_u8",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-04 @0.0.1 strided 1D blur indexes i*stride via nonlinear product outside IR linear-span domain",
+  },
+  {
+    id: "img-arm64/blur_box_1d_u8",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-04 @0.0.1 AArch64 strided 1D blur indexes i*stride via nonlinear product outside IR linear-span domain",
+  },
+  {
+    id: "video/perspective_warp_u8",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-04 @0.0.1 tiled/strided perspective warp indexes iy*src_stride+ix via nonlinear product",
+  },
+  {
+    id: "video-arm64/perspective_warp_u8",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-04 @0.0.1 AArch64 tiled/strided perspective warp indexes iy*src_stride+ix via nonlinear product",
+  },
+  // Phase 0 PR-01: AArch64 ports of BVH/DDA multi-loop geometry kernels (`geom-arm64/ray_heightfield` is shadow-IR clean)
+  {
+    id: "geom-arm64/bvh_build_sah",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "AArch64 SAH BVH builder uses nested node/axis/bin/partition loops with fuel-counter termination",
+  },
+  {
+    id: "geom-arm64/bvh_traverse",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "AArch64 iterative BVH2 traversal uses stack-pop outer loop + leaf triangle inner loop with shared fuel counter",
+  },
+  {
+    id: "geom-arm64/grid_traverse",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "AArch64 3D Amanatides-Woo DDA traversal decrements step budget across 3-axis step arms",
   },
   {
     id: "img/aa_resolve",
     irCode: "contract-unsupported",
     catalogOnlyFeature: "nonlinear-product-span",
     reason: "4-factor supersampled buffer span `(w * ss) * (h * ss) * 16`",
+  },
+  // Wave 4 PR-18a (Fireworks 2D HDR water SSR & light grid: `(w * h) * 16` product span)
+  {
+    id: "shade/water_ssr_reflect_2d_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D RGBA32F grid span `(w * h) * 16` indexed by `y * w + x` requires catalog symbolic product-span reasoning",
+  },
+  {
+    id: "shade-arm64/water_ssr_reflect_2d_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 2D RGBA32F grid span `(w * h) * 16` indexed by `y * w + x` requires catalog symbolic product-span reasoning",
+  },
+  {
+    id: "shade/light_grid_2d_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D RGBA32F grid span `(w * h) * 16` indexed by `y * w + x` requires catalog symbolic product-span reasoning",
+  },
+  {
+    id: "shade-arm64/light_grid_2d_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D RGBA32F grid span `(w * h) * 16` indexed by `y * w + x` requires catalog symbolic product-span reasoning",
+  },
+  // Wave 3 PR-17a (Fireworks 2D volumetric shadow march & curl advection: `w * h * 4` product span)
+  {
+    id: "shade/vol_shadow_march_2d_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D density grid span w * h * 4 indexed by iy * w + ix requires catalog symbolic product-span reasoning",
+  },
+  {
+    id: "shade-arm64/vol_shadow_march_2d_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 2D density grid span w * h * 4 indexed by iy * w + ix requires catalog symbolic product-span reasoning",
+  },
+  {
+    id: "phys/grid2d_curl_advect_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D scalar grid span w * h * 4 indexed by y * w + x requires catalog symbolic product-span reasoning",
+  },
+  {
+    id: "phys-arm64/grid2d_curl_advect_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 2D scalar grid span w * h * 4 indexed by y * w + x requires catalog symbolic product-span reasoning",
+  },
+  {
+    id: "tex/sample_bilinear_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D RGBA32F texture gather indexes `(y * w + x) * 16` against `(w * h) * 16`",
+  },
+  {
+    id: "tex-arm64/sample_bilinear_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 2D RGBA32F texture gather indexes `(y * w + x) * 16` against `(w * h) * 16`",
+  },
+  {
+    id: "img/hdr_downsample_box_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D 2x2 RGBA32F box downsample indexes `(2*y * 2*w + 2*x) * 16` against `w * h * 64`",
+  },
+  {
+    id: "img-arm64/hdr_downsample_box_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 2D 2x2 RGBA32F box downsample indexes `(2*y * 2*w + 2*x) * 16` against `w * h * 64`",
+  },
+  {
+    id: "img/bloom_hdr_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D RGBA32F separable Atrous bloom indexes `(y * w + x) * 16` against `(w * h) * 16`",
+  },
+  {
+    id: "img-arm64/bloom_hdr_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 2D RGBA32F separable Atrous bloom indexes `(y * w + x) * 16` against `(w * h) * 16`",
+  },
+  {
+    id: "img/tonemap_hdr_camera_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D RGBA32F camera tonemapper indexes `(y * w + x) * 16` against `(w * h) * 16`",
+  },
+  {
+    id: "img-arm64/tonemap_hdr_camera_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 2D RGBA32F camera tonemapper indexes `(y * w + x) * 16` against `(w * h) * 16`",
+  },
+  {
+    id: "gfx2d/splat_streak_hdr_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D RGBA32F sub-pixel bilinear streak splat indexes `(y * w + x) * 16` against `(w * h) * 16`",
+  },
+  {
+    id: "gfx2d-arm64/splat_streak_hdr_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 2D RGBA32F sub-pixel bilinear streak splat indexes `(y * w + x) * 16` against `(w * h) * 16`",
+  },
+  {
+    id: "img-arm64/aa_resolve",
+    irCode: "contract-unsupported",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 4-factor supersampled buffer span `(w * ss) * (h * ss) * 16`",
   },
   {
     id: "img/denoise_atrous",
@@ -637,7 +1075,7 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
 ];
 
 const KNOWN_GAP_BY_ID = new Map<string, CatalogCutoverGap>(
-  CATALOG_CUTOVER_KNOWN_GAPS.map((g) => [g.id, g]),
+  CATALOG_CUTOVER_KNOWN_GAPS.map((g) => [g.version !== undefined ? `${g.id}@${g.version}` : g.id, g]),
 );
 
 export type CatalogShadowDiff = {
@@ -970,7 +1408,8 @@ export function verifyCatalogBundleShadow(dirPath: string): CatalogShadowResult 
   const oldResult = verifyCatalogBundle(dirPath);
   const irResult = verifyCatalogBundleIr(dirPath);
   const id = oldResult.id ?? irResult.id ?? dirPath;
-  const knownGap = KNOWN_GAP_BY_ID.get(id) ?? null;
+  const ver = oldResult.version ?? irResult.version ?? null;
+  const knownGap = (ver !== null ? KNOWN_GAP_BY_ID.get(`${id}@${ver}`) : undefined) ?? KNOWN_GAP_BY_ID.get(id) ?? null;
 
   if (oldResult.ok === irResult.ok) {
     // Both accepted: require exact code agreement (`verified` vs `audited-syscall-verified`)

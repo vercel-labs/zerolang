@@ -25,7 +25,7 @@ import {
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import type { ForeignTargetId } from "./subject.ts";
 
-export type ForeignAbiId = "zerolang-leaf-v1" | "sysv" | "aapcs64" | "go-internal" | "go-abi0";
+export type ForeignAbiId = "zerolang-leaf-v1" | "sysv" | "win64" | "aapcs64" | "go-internal" | "go-abi0";
 
 export type ForeignSignatureId =
   | "buf-len-to-u64"
@@ -36,6 +36,7 @@ export type ForeignSignatureId =
 export const FOREIGN_ABI_IDS: readonly ForeignAbiId[] = [
   "zerolang-leaf-v1",
   "sysv",
+  "win64",
   "aapcs64",
   "go-internal",
   "go-abi0",
@@ -102,6 +103,10 @@ export function isForeignSignatureId(raw: string): raw is ForeignSignatureId {
 }
 
 const SYSV_X64_PRESERVED: readonly string[] = ["rbx", "rbp", "r12", "r13", "r14", "r15"];
+const WIN64_X64_PRESERVED: readonly string[] = ["rbx", "rbp", "rdi", "rsi", "r12", "r13", "r14", "r15"];
+const WIN64_X64_PRESERVED_SIMD: readonly string[] = [
+  "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+];
 const GO_INTERNAL_X64_PRESERVED: readonly string[] = ["rbp", "r14"];
 const GO_ABI0_X64_PRESERVED: readonly string[] = ["rbp"];
 const AAPCS64_PRESERVED: readonly string[] = [
@@ -148,6 +153,21 @@ export function foreignAbiSpecFor(abi: ForeignAbiId, target: ForeignTargetId): F
       argRegs: ["rdi", "rsi", "rdx", "rcx", "r8", "r9"],
       returnRegs: ["rax", "rdx"],
       preservedRegs: SYSV_X64_PRESERVED,
+      entryStackResidue: "mod16_8",
+      forbiddenPrefixBytes: 8,
+      requireXmm15ZeroAtRet: false,
+      defaultCallerSlotAccess: "ro_init",
+      stackOnlyArgs: false,
+    };
+  }
+  if (abi === "win64") {
+    if (target !== "linux-x86_64") return null;
+    return {
+      id: abi,
+      target,
+      argRegs: ["rcx", "rdx", "r8", "r9"],
+      returnRegs: ["rax"],
+      preservedRegs: WIN64_X64_PRESERVED,
       entryStackResidue: "mod16_8",
       forbiddenPrefixBytes: 8,
       requireXmm15ZeroAtRet: false,
@@ -411,6 +431,10 @@ export function resolveForeignAbiContext(input: ResolveForeignAbiInput): Resolve
     lenHi: maxLen,
     lenReg,
   };
+  if (spec.id === "win64") {
+    verifyCtx.preservedSimdRegs = WIN64_X64_PRESERVED_SIMD;
+    verifyCtx.redZoneBytes = 0;
+  }
 
   return {
     ok: true,

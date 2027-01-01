@@ -1,0 +1,272 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "status"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      }
+    },
+    {
+      "op": "frame_outside",
+      "ptr": "dst",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 16
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "trunc",
+        "target": "u32",
+        "x": {
+          "op": "load_u64",
+          "mem": "post",
+          "ptr": "dst",
+          "off": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        }
+      },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "trunc",
+          "target": "u32",
+          "x": {
+            "op": "load_u64",
+            "mem": "pre",
+            "ptr": "a",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          }
+        },
+        "b": {
+          "op": "trunc",
+          "target": "u32",
+          "x": {
+            "op": "load_u64",
+            "mem": "pre",
+            "ptr": "b",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "trunc",
+        "target": "u32",
+        "x": {
+          "op": "lshr",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 32
+          }
+        }
+      },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "trunc",
+          "target": "u32",
+          "x": {
+            "op": "lshr",
+            "a": {
+              "op": "load_u64",
+              "mem": "pre",
+              "ptr": "a",
+              "off": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 32
+            }
+          }
+        },
+        "b": {
+          "op": "trunc",
+          "target": "u32",
+          "x": {
+            "op": "lshr",
+            "a": {
+              "op": "load_u64",
+              "mem": "pre",
+              "ptr": "b",
+              "off": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 32
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "trunc",
+        "target": "u32",
+        "x": {
+          "op": "load_u64",
+          "mem": "post",
+          "ptr": "dst",
+          "off": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 8
+          }
+        }
+      },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "trunc",
+          "target": "u32",
+          "x": {
+            "op": "load_u64",
+            "mem": "pre",
+            "ptr": "a",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          }
+        },
+        "b": {
+          "op": "trunc",
+          "target": "u32",
+          "x": {
+            "op": "load_u64",
+            "mem": "pre",
+            "ptr": "b",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "trunc",
+        "target": "u32",
+        "x": {
+          "op": "lshr",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 32
+          }
+        }
+      },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "trunc",
+          "target": "u32",
+          "x": {
+            "op": "lshr",
+            "a": {
+              "op": "load_u64",
+              "mem": "pre",
+              "ptr": "a",
+              "off": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 8
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 32
+            }
+          }
+        },
+        "b": {
+          "op": "trunc",
+          "target": "u32",
+          "x": {
+            "op": "lshr",
+            "a": {
+              "op": "load_u64",
+              "mem": "pre",
+              "ptr": "b",
+              "off": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 8
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 32
+            }
+          }
+        }
+      }
+    }
+  ]
+}

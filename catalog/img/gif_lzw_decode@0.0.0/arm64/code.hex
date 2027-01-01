@@ -1,0 +1,140 @@
+0000: 06 00 80 d2 ; movz x6, #0 ; in_len <= 4 MiB && out_cap <= 16 MiB
+0004: 06 08 a0 f2 ; movk x6, #0x0040, lsl #16
+0008: 3f 00 06 eb ; cmp  x1, x6
+000c: e8 10 00 54 ; b.hi ret_err                 ; -> 0x228
+0010: 06 00 80 d2 ; movz x6, #0
+0014: 06 20 a0 f2 ; movk x6, #0x0100, lsl #16
+0018: 7f 00 06 eb ; cmp  x3, x6
+001c: 68 10 00 54 ; b.hi ret_err                 ; -> 0x228
+0020: 9f 08 00 f1 ; cmp  x4, #2 ; 2 <= min_code_size <= 8
+0024: 23 10 00 54 ; b.lo ret_err                 ; -> 0x228
+0028: 9f 20 00 f1 ; cmp  x4, #8
+002c: e8 0f 00 54 ; b.hi ret_err                 ; -> 0x228
+0030: 26 00 80 d2 ; movz x6, #1 ; x6 = clear_code = 1 << min_code_size (4..256)
+0034: c6 20 c4 9a ; lsl  x6, x6, x4
+0038: 87 04 00 91 ; add  x7, x4, #1 ; x7 = code_size = min_code_size + 1
+003c: c8 08 00 91 ; add  x8, x6, #2 ; x8 = next_code = clear_code + 2
+0040: e9 ff 9f d2 ; movz x9, #0xffff ; x9 = prev_code = 0xffff (none)
+0044: 0a 00 80 d2 ; movz x10, #0 ; x10 = first_char = 0
+0048: 0b 00 80 d2 ; movz x11, #0 ; x11 = bit_buf = 0
+004c: 0c 00 80 d2 ; movz x12, #0 ; x12 = bit_cnt = 0
+0050: 0d 00 80 d2 ; movz x13, #0 ; x13 = in_pos = 0
+0054: 0e 00 80 d2 ; movz x14, #0 ; x14 = out_pos = 0
+0058: 0f 00 80 d2 ; movz x15, #0 ; x15 = step = 0 (pure +1 < 16777216!)
+005c: ff fd 7f f1 ; main_lp: cmp x15, #16773120
+0060: 42 0e 00 54 ; b.hs ret_err                 ; -> 0x228
+0064: 9f 01 07 eb ; cmp  x12, x7
+0068: 62 02 00 54 ; b.hs ref_dn                  ; -> 0x0b4
+006c: ed 03 0d 2a ; mov  w13, w13
+0070: bf 01 01 eb ; cmp  x13, x1
+0074: a2 0d 00 54 ; b.hs ret_err                 ; -> 0x228
+0078: 10 68 6d 38 ; ldrb w16, [x0, x13]
+007c: ad 05 00 91 ; add  x13, x13, #1
+0080: 10 22 cc 9a ; lsl  x16, x16, x12
+0084: 6b 01 10 aa ; orr  x11, x11, x16
+0088: 8c 21 00 91 ; add  x12, x12, #8
+008c: 9f 01 07 eb ; cmp  x12, x7
+0090: 22 01 00 54 ; b.hs ref_dn                  ; -> 0x0b4
+0094: ed 03 0d 2a ; mov  w13, w13
+0098: bf 01 01 eb ; cmp  x13, x1
+009c: 62 0c 00 54 ; b.hs ret_err                 ; -> 0x228
+00a0: 10 68 6d 38 ; ldrb w16, [x0, x13]
+00a4: ad 05 00 91 ; add  x13, x13, #1
+00a8: 10 22 cc 9a ; lsl  x16, x16, x12
+00ac: 6b 01 10 aa ; orr  x11, x11, x16
+00b0: 8c 21 00 91 ; add  x12, x12, #8
+00b4: 30 00 80 d2 ; ref_dn: movz x16, #1 ; mask = (1 << code_size) - 1
+00b8: 10 22 c7 9a ; lsl  x16, x16, x7
+00bc: 10 06 00 d1 ; sub  x16, x16, #1
+00c0: 70 01 10 8a ; and  x16, x11, x16 ; x16 = code
+00c4: 6b 25 c7 9a ; lsr  x11, x11, x7
+00c8: 8c 01 07 cb ; sub  x12, x12, x7
+00cc: 1f 02 06 eb ; cmp  x16, x6 ; code == clear_code?
+00d0: a1 00 00 54 ; b.ne chk_eoi                 ; -> 0x0e4
+00d4: 87 04 00 91 ; add  x7, x4, #1 ; reset dictionary
+00d8: c8 08 00 91 ; add  x8, x6, #2
+00dc: e9 ff 9f d2 ; movz x9, #0xffff
+00e0: 4e 00 00 14 ; b    main_nx                 ; -> 0x218
+00e4: d1 04 00 91 ; chk_eoi: add x17, x6, #1 ; eoi_code = clear_code + 1
+00e8: 1f 02 11 eb ; cmp  x16, x17
+00ec: a0 09 00 54 ; b.eq ret_ok                  ; -> 0x220
+00f0: f1 ff 9f d2 ; movz x17, #0xffff
+00f4: 3f 01 11 eb ; cmp  x9, x17 ; prev_code == 0xffff?
+00f8: 61 01 00 54 ; b.ne dec_str                 ; -> 0x124
+00fc: 1f 02 06 eb ; cmp  x16, x6 ; first code < clear_code!
+0100: 42 09 00 54 ; b.hs ret_err                 ; -> 0x228
+0104: ee 03 0e 2a ; mov  w14, w14
+0108: df 01 03 eb ; cmp  x14, x3
+010c: e2 08 00 54 ; b.hs ret_err                 ; -> 0x228
+0110: 50 68 2e 38 ; strb w16, [x2, x14]
+0114: ce 05 00 91 ; add  x14, x14, #1
+0118: e9 03 10 aa ; mov  x9, x16 ; prev_code = code
+011c: ea 03 10 aa ; mov  x10, x16 ; first_char = code
+0120: 3e 00 00 14 ; b    main_nx                 ; -> 0x218
+0124: 1f 02 08 eb ; dec_str: cmp x16, x8 ; code <= next_code && code < 4096?
+0128: 08 08 00 54 ; b.hi ret_err                 ; -> 0x228
+012c: 1f 06 40 f1 ; cmp  x16, #4096
+0130: c2 07 00 54 ; b.hs ret_err                 ; -> 0x228
+0134: b0 00 00 79 ; strh w16, [x5, #0] ; save code in unused prefix[0] (clear >= 4!)
+0138: a9 04 00 79 ; strh w9, [x5, #2] ; save prev_code in unused prefix[1]
+013c: f1 03 10 aa ; mov  x17, x16 ; x17 = cur = code
+0140: 1f 02 08 eb ; cmp  x16, x8 ; KwKwK: code == next_code?
+0144: c1 00 00 54 ; b.ne no_kwk                  ; -> 0x15c
+0148: 10 00 86 d2 ; movz x16, #12288 ; stack[0] = first_char
+014c: aa 68 30 38 ; strb w10, [x5, x16]
+0150: 2a 00 80 d2 ; movz x10, #1 ; x10 = stk = 1
+0154: f1 03 09 aa ; mov  x17, x9 ; cur = prev_code
+0158: 02 00 00 14 ; b    wk_lp                   ; -> 0x160
+015c: 0a 00 80 d2 ; no_kwk: movz x10, #0 ; x10 = stk = 0
+0160: 3f 02 06 eb ; wk_lp: cmp x17, x6 ; while cur >= clear_code
+0164: 63 01 00 54 ; b.lo wk_dn                   ; -> 0x190
+0168: 5f 05 40 f1 ; cmp  x10, #4096
+016c: e2 05 00 54 ; b.hs ret_err                 ; -> 0x228
+0170: 31 2e 40 92 ; and  x17, x17, #4095
+0174: 30 0a 40 91 ; add  x16, x17, #8192 ; scratch + 8192 + cur
+0178: a9 68 70 38 ; ldrb w9, [x5, x16] ; w9 = suffix[cur]
+017c: 50 0d 40 91 ; add  x16, x10, #12288 ; scratch + 12288 + stk
+0180: a9 68 30 38 ; strb w9, [x5, x16] ; stack[stk] = suffix[cur]
+0184: 4a 05 00 91 ; add  x10, x10, #1 ; stk++
+0188: b1 78 71 78 ; ldrh w17, [x5, x17, lsl #1] ; cur = prefix[cur]
+018c: f5 ff ff 17 ; b    wk_lp                   ; -> 0x160
+0190: 5f 05 40 f1 ; wk_dn: cmp x10, #4096 ; x17 = first_char (< clear_code)
+0194: a2 04 00 54 ; b.hs ret_err                 ; -> 0x228
+0198: 50 0d 40 91 ; add  x16, x10, #12288
+019c: b1 68 30 38 ; strb w17, [x5, x16] ; stack[stk++] = first_char
+01a0: 4a 05 00 91 ; add  x10, x10, #1
+01a4: 8a 01 00 b4 ; pop_lp: cbz x10, pop_dn      ; -> 0x1d4
+01a8: 4a 05 00 d1 ; sub  x10, x10, #1
+01ac: 5f 05 40 f1 ; cmp  x10, #4096
+01b0: c2 03 00 54 ; b.hs ret_err                 ; -> 0x228
+01b4: 50 0d 40 91 ; add  x16, x10, #12288
+01b8: a9 68 70 38 ; ldrb w9, [x5, x16] ; byte
+01bc: ee 03 0e 2a ; mov  w14, w14
+01c0: df 01 03 eb ; cmp  x14, x3
+01c4: 22 03 00 54 ; b.hs ret_err                 ; -> 0x228
+01c8: 49 68 2e 38 ; strb w9, [x2, x14]
+01cc: ce 05 00 91 ; add  x14, x14, #1
+01d0: f5 ff ff 17 ; b    pop_lp                  ; -> 0x1a4
+01d4: ea 03 11 aa ; pop_dn: mov x10, x17 ; restore x10 = first_char
+01d8: a9 04 40 79 ; ldrh w9, [x5, #2] ; restore x9 = prev_code
+01dc: 1f 05 40 f1 ; cmp  x8, #4096 ; if next_code < 4096: insert (prev_code, first_char)
+01e0: a2 01 00 54 ; b.hs set_prev                ; -> 0x214
+01e4: 08 2d 40 92 ; and  x8, x8, #4095
+01e8: a9 78 28 78 ; strh w9, [x5, x8, lsl #1] ; prefix[next_code] = prev_code
+01ec: 10 09 40 91 ; add  x16, x8, #8192
+01f0: aa 68 30 38 ; strb w10, [x5, x16] ; suffix[next_code] = first_char
+01f4: 08 05 00 91 ; add  x8, x8, #1 ; next_code++
+01f8: 30 00 80 d2 ; movz x16, #1 ; if next_code == (1 << code_size) && code_size < 12: code_size++
+01fc: 10 22 c7 9a ; lsl  x16, x16, x7
+0200: 1f 01 10 eb ; cmp  x8, x16
+0204: 81 00 00 54 ; b.ne set_prev                ; -> 0x214
+0208: ff 30 00 f1 ; cmp  x7, #12
+020c: 42 00 00 54 ; b.hs set_prev                ; -> 0x214
+0210: e7 04 00 91 ; add  x7, x7, #1
+0214: a9 00 40 79 ; set_prev: ldrh w9, [x5, #0] ; prev_code = code
+0218: ef 05 00 91 ; main_nx: add x15, x15, #1
+021c: 90 ff ff 17 ; b    main_lp                 ; -> 0x05c
+0220: e0 03 0e aa ; ret_ok: mov x0, x14 ; return out_pos
+0224: c0 03 5f d6 ; ret
+0228: 00 00 80 92 ; ret_err: movn x0, #0
+022c: c0 03 5f d6 ; ret

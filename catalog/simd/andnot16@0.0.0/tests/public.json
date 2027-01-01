@@ -1,0 +1,67 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "clear_low_bits",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "a": "ffffffffffffffffffffffffffffffff",
+        "b": "0f0f0f0f0f0f0f0f5555555555555555"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "dst": "f0f0f0f0f0f0f0f0aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "clear_self",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "a": "0123456789abcdefdeadbeefcafebabe",
+        "b": "0123456789abcdefdeadbeefcafebabe"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "dst": "00000000000000000000000000000000"
+      }
+    }
+  ]
+}

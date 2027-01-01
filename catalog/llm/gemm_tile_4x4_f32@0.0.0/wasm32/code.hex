@@ -1,0 +1,37 @@
+0000: 00 61 73 6d                                                                                              ; magic \0asm
+0004: 01 00 00 00                                                                                              ; version 1
+0008: 01 09                                                                                                    ; type section (9 bytes)
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                                               ; type 0: (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                                                    ; function section (2 bytes)
+0015: 01 00                                                                                                    ; func 0 -> type 0
+0017: 05 04                                                                                                    ; memory section (4 bytes)
+0019: 01 01 01 01                                                                                              ; memory 0: min 1 page, max 1 page
+001d: 07 1e                                                                                                    ; export section (30 bytes)
+001f: 02                                                                                                       ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                                               ; export "memory" -> mem 0
+0029: 11 67 65 6d 6d 5f 74 69 6c 65 5f 34 78 34 5f 66 33 32 00 00                                              ; export "gemm_tile_4x4_f32" -> func 0
+003d: 0a d0 03                                                                                                 ; code section (464 bytes: 1 + 2 + 461)
+0040: 01                                                                                                       ; 1 function body
+0041: cd 03                                                                                                    ; body size 461 bytes
+0043: 03 03 7f 0e 7e 01 7b                                                                                     ; locals: 3 i32 (4: p, 5: ap, 6: bp), 14 i64 (7..14: c0..c7, 15..18: bq0,bq1,aq0,aq1, 19..20: t0,t1), 1 v128 (21: tmp)
+004a: 20 03 41 80 02 4b 04 40 41 00 0f 0b                                                                      ; if k > 256 return 0
+0056: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b                                                                   ; if a > 61440 return 0
+0063: 20 01 41 80 e0 03 4b 04 40 41 00 0f 0b                                                                   ; if b > 61440 return 0
+0070: 20 02 41 c0 ff 03 4b 04 40 41 00 0f 0b                                                                   ; if c > 65472 return 0
+007d: 20 03 45 04 40 41 00 0f 0b                                                                               ; if k == 0 return 0
+0086: 20 02 29 02 00 21 07 20 02 29 02 08 21 08 20 02 29 02 10 21 09 20 02 29 02 18 21 0a 20 02 29 02 20 21 0b 20 02 29 02 28 21 0c 20 02 29 02 30 21 0d 20 02 29 02 38 21 0e ; load c0..c7
+00be: 41 00 21 04                                                                                              ; p = 0
+00c2: 02 40 03 40                                                                                              ; block $done; loop $k_loop
+00c6: 20 04 20 03 4f 0d 01                                                                                     ; if p >= k br $done
+00cd: 20 00 20 04 41 04 74 6a 21 05                                                                            ; ap = a + (p << 4)
+00d7: 20 01 20 04 41 04 74 6a 21 06                                                                            ; bp = b + (p << 4)
+00e1: 20 06 29 02 00 21 0f 20 06 29 02 08 21 10 20 05 29 02 00 21 11 20 05 29 02 08 21 12                      ; load bq0..aq1
+00fd: 20 11 a7 be fd 13 20 0f fd 12 20 10 fd 1e 01 fd e6 01 22 15 fd 1d 00 21 13 20 15 fd 1d 01 21 14          ; row 0 mul
+011d: 20 07 fd 12 20 08 fd 1e 01 20 13 fd 12 20 14 fd 1e 01 fd e4 01 22 15 fd 1d 00 21 07 20 15 fd 1d 01 21 08 ; row 0 add
+0140: 20 09 fd 12 20 0a fd 1e 01 20 11 42 20 88 a7 be fd 13 20 0f fd 12 20 10 fd 1e 01 fd e6 01 fd e4 01 22 15 fd 1d 00 21 09 20 15 fd 1d 01 21 0a ; row 1 fp
+016f: 20 0b fd 12 20 0c fd 1e 01 20 12 a7 be fd 13 20 0f fd 12 20 10 fd 1e 01 fd e6 01 fd e4 01 22 15 fd 1d 00 21 0b 20 15 fd 1d 01 21 0c ; row 2 fp
+019b: 20 0d fd 12 20 0e fd 1e 01 20 12 42 20 88 a7 be fd 13 20 0f fd 12 20 10 fd 1e 01 fd e6 01 fd e4 01 22 15 fd 1d 00 21 0d 20 15 fd 1d 01 21 0e ; row 3 fp
+01ca: 20 04 41 01 6a 21 04                                                                                     ; p += 1
+01d1: 0c 00 0b 0b                                                                                              ; br 0; end loop; end block
+01d5: 20 02 20 07 37 02 00 20 02 20 08 37 02 08 20 02 20 09 37 02 10 20 02 20 0a 37 02 18 20 02 20 0b 37 02 20 20 02 20 0c 37 02 28 20 02 20 0d 37 02 30 20 02 20 0e 37 02 38 ; store c0..c7
+020d: 41 00 0b                                                                                                 ; return 0; end func

@@ -381,6 +381,22 @@ const POSITIVE_FIXTURES: readonly PositiveFixture[] = [
   { group: "neon:widen", label: "saddw2 v0.4s, v1.4s, v2.8h", word: 0x4e621020, opClass: "neon_arith", opName: "saddw2" },
   { group: "neon:widen", label: "uaddw v0.2d, v1.2d, v2.2s", word: 0x2ea21020, opClass: "neon_arith", opName: "uaddw" },
   { group: "neon:widen", label: "uaddw2 v0.2d, v1.2d, v2.4s", word: 0x6ea21020, opClass: "neon_arith", opName: "uaddw2" },
+  { group: "neon:widen", label: "smull v0.8h, v1.8b, v2.8b", word: 0x0e22c020, opClass: "neon_arith", opName: "smull" },
+  { group: "neon:widen", label: "smull2 v0.4s, v1.8h, v2.8h", word: 0x4e62c020, opClass: "neon_arith", opName: "smull2" },
+  { group: "neon:widen", label: "umull v0.2d, v1.2s, v2.2s", word: 0x2ea2c020, opClass: "neon_arith", opName: "umull" },
+  { group: "neon:widen", label: "umull2 v0.2d, v1.4s, v2.4s", word: 0x6ea2c020, opClass: "neon_arith", opName: "umull2" },
+  { group: "neon:widen", label: "smlal v0.8h, v1.8b, v2.8b", word: 0x0e228020, opClass: "neon_arith", opName: "smlal" },
+  { group: "neon:widen", label: "smlal2 v0.4s, v1.8h, v2.8h", word: 0x4e628020, opClass: "neon_arith", opName: "smlal2" },
+  { group: "neon:widen", label: "umlal v0.2d, v1.2s, v2.2s", word: 0x2ea28020, opClass: "neon_arith", opName: "umlal" },
+  { group: "neon:widen", label: "umlal2 v0.2d, v1.4s, v2.4s", word: 0x6ea28020, opClass: "neon_arith", opName: "umlal2" },
+  { group: "neon:widen", label: "smlsl v0.8h, v1.8b, v2.8b", word: 0x0e22a020, opClass: "neon_arith", opName: "smlsl" },
+  { group: "neon:widen", label: "smlsl2 v0.4s, v1.8h, v2.8h", word: 0x4e62a020, opClass: "neon_arith", opName: "smlsl2" },
+  { group: "neon:widen", label: "umlsl v0.2d, v1.2s, v2.2s", word: 0x2ea2a020, opClass: "neon_arith", opName: "umlsl" },
+  { group: "neon:widen", label: "umlsl2 v0.2d, v1.4s, v2.4s", word: 0x6ea2a020, opClass: "neon_arith", opName: "umlsl2" },
+  { group: "neon:dotprod", label: "sdot v0.2s, v1.8b, v2.8b", word: 0x0e829420, opClass: "neon_arith", opName: "sdot" },
+  { group: "neon:dotprod", label: "sdot v0.4s, v1.16b, v2.16b", word: 0x4e829420, opClass: "neon_arith", opName: "sdot" },
+  { group: "neon:dotprod", label: "udot v0.2s, v1.8b, v2.8b", word: 0x2e829420, opClass: "neon_arith", opName: "udot" },
+  { group: "neon:dotprod", label: "udot v0.4s, v1.16b, v2.16b", word: 0x6e829420, opClass: "neon_arith", opName: "udot" },
 ];
 
 const NEGATIVE_FIXTURES: readonly NegativeFixture[] = [
@@ -478,6 +494,10 @@ const NEGATIVE_FIXTURES: readonly NegativeFixture[] = [
   { group: "neon:ext", label: "64-bit ext imm4=8", word: 0x2e024020, code: "undecodable" },
   { group: "neon:2misc", label: "64-bit abs D lane", word: 0x0ee0b820, code: "undecodable" },
   { group: "neon:across", label: "64-bit addv 2s", word: 0x0eb1b820, code: "undecodable" },
+  { group: "neon:across", label: "64-bit saddlv 2s", word: 0x0eb03820, code: "undecodable" },
+  { group: "neon:across", label: "saddlv reserved size=3", word: 0x4ef03820, code: "undecodable" },
+  { group: "neon:across", label: "64-bit uaddlv 2s", word: 0x2eb03820, code: "undecodable" },
+  { group: "neon:across", label: "uaddlv reserved size=3", word: 0x6ef03820, code: "undecodable" },
   { group: "neon:modimm", label: "modimm o2 bit=1 (bit 11)", word: 0x4f00ec00, code: "undecodable" },
   { group: "neon:modimm", label: "fmov 64-bit modimm Q=0", word: 0x2f00f400, code: "undecodable" },
   { group: "neon:shimm", label: "64-bit shl 1d (immh=8, Q=0)", word: 0x0f475420, code: "undecodable" },
@@ -495,6 +515,16 @@ const NEGATIVE_FIXTURES: readonly NegativeFixture[] = [
   { group: "neon:widen", label: "uaddw2 reserved size=3, Q=1", word: 0x6ee21020, code: "undecodable" },
   { group: "neon:widen", label: "three-diff unallocated opcode=15", word: 0x0e22f020, code: "undecodable" },
   { group: "neon:widen", label: "three-diff valid but unsupported ssubl", word: 0x0e222020, code: "undecodable" },
+  { group: "neon:widen", label: "smull reserved size=3, Q=0", word: 0x0ee2c020, code: "undecodable" },
+  { group: "neon:widen", label: "umull2 reserved size=3, Q=1", word: 0x6ee2c020, code: "undecodable" },
+  { group: "neon:widen", label: "smlal reserved size=3, Q=0", word: 0x0ee28020, code: "undecodable" },
+  { group: "neon:widen", label: "umlal2 reserved size=3, Q=1", word: 0x6ee28020, code: "undecodable" },
+  { group: "neon:widen", label: "smlsl reserved size=3, Q=0", word: 0x0ee2a020, code: "undecodable" },
+  { group: "neon:widen", label: "umlsl2 reserved size=3, Q=1", word: 0x6ee2a020, code: "undecodable" },
+  { group: "neon:dotprod", label: "sdot invalid size=0", word: 0x0e029420, code: "undecodable" },
+  { group: "neon:dotprod", label: "sdot invalid size=1", word: 0x4e429420, code: "undecodable" },
+  { group: "neon:dotprod", label: "udot invalid size=3", word: 0x6ec29420, code: "undecodable" },
+  { group: "neon:dotprod", label: "sdot wrong opcode bit10=0", word: 0x4e829020, code: "undecodable" },
 ];
 
 test("zerolang-leaf-arm64-v1 and zerolang-neon-arm64-v1 ABI constants match specification", () => {
@@ -753,6 +783,44 @@ test("stack delta, branch targets, and x18 / policy refusals behave as specified
   assert.equal(arm64ProfileVerdictFor("zerolang-leaf-arm64-v1", neonAdd).ok, false);
   assert.equal(arm64ProfileVerdictFor("zerolang-neon-arm64-v1", neonAdd).ok, true);
   assert.equal(arm64ProfileVerdictFor("bogus-profile", neonAdd).ok, false);
+});
+
+test("cross-check detects swapped Rd/Rn/Rm and vector arrangement/width mismatches on widening NEON and DotProd", () => {
+  const smullBytes = wordsToBytes([0x0e22c020]); // smull v0.8h, v1.8b, v2.8b
+  const smullDec = decodeArm64Leaf(smullBytes);
+  assert.equal(smullDec.ok, true);
+  if (smullDec.ok) {
+    assert.equal(crossCheckArm64(smullBytes, smullDec.insns).ok, true);
+    const base = smullDec.insns[0]!;
+    // Swapped Rd/Rn (same unordered register set {v0,v1,v2}, wrong order) -> decoder-disagreement.
+    const swapped = crossCheckArm64(smullBytes, [{ ...base, dstReg: "v1", srcReg: "v0", writesRegs: ["v1"], readsRegs: ["v0", "v2"] }]);
+    assert.equal(swapped.ok, false);
+    if (!swapped.ok) assert.equal(swapped.code, "decoder-disagreement");
+    // Wrong widening lane arrangement (4s/4h instead of 8h/8b) -> decoder-disagreement.
+    const badArr = crossCheckArm64(smullBytes, [{ ...base, vecArrangements: ["4s", "4h", "4h"] }]);
+    assert.equal(badArr.ok, false);
+    if (!badArr.ok) assert.equal(badArr.code, "decoder-disagreement");
+  }
+
+  const sdotBytes = wordsToBytes([0x4e829420]); // sdot v0.4s, v1.16b, v2.16b
+  const sdotDec = decodeArm64Leaf(sdotBytes);
+  assert.equal(sdotDec.ok, true);
+  if (sdotDec.ok) {
+    assert.equal(crossCheckArm64(sdotBytes, sdotDec.insns).ok, true);
+    const base = sdotDec.insns[0]!;
+    // Swapped Rn/Rm on sdot -> decoder-disagreement.
+    const swapped = crossCheckArm64(sdotBytes, [{ ...base, srcReg: "v2", srcReg2: "v1" }]);
+    assert.equal(swapped.ok, false);
+    if (!swapped.ok) assert.equal(swapped.code, "decoder-disagreement");
+    // Wrong .2s arrangement on .4s sdot -> decoder-disagreement.
+    const badLane = crossCheckArm64(sdotBytes, [{ ...base, vecArrangements: ["2s", "8b", "8b"] }]);
+    assert.equal(badLane.ok, false);
+    if (!badLane.ok) assert.equal(badLane.code, "decoder-disagreement");
+    // Wrong opWidth (64 instead of 128) on .4s sdot -> decoder-disagreement.
+    const badWidth = crossCheckArm64(sdotBytes, [{ ...base, opWidth: 64, srcWidth: 64 }]);
+    assert.equal(badWidth.ok, false);
+    if (!badWidth.ok) assert.equal(badWidth.code, "decoder-disagreement");
+  }
 });
 
 test("realistic scalar and NEON leaf sequences decode, cross-check, and satisfy profile policies", () => {

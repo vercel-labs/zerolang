@@ -108,9 +108,9 @@
         "intent.md": "sha256:ef05083554540ec476903585436777ed8a5d927831314848a5aed91501268603",
         "tests/public.json": "sha256:d49601f86656732d863fa350879a4e4d9fa3f88e2b4f3fb261a5d8f761347ca8",
         "x86_64/code.hex": "sha256:10f2421a526ebd075981550b8431ee6af6d223387b2d2169838378cf3263678d",
-        "x86_64/spec.json": "sha256:8f89c10a42a70838305a0440a876a264bd37ed5d883efe8368eb6c91b8fc8d8a"
+        "x86_64/spec.json": "sha256:87a4ddcfe6be2cfd6ff4c014428bb72124b6c677da94fdc5d2c2b7bb13d79b46"
       },
-      "bundle_digest": "sha256:3c3b6dbc2e25f23a2f68fbea803263df8bbfcd304291139fb55f916b7e4dbf9c",
+      "bundle_digest": "sha256:870427997113194b255cf88f276109278a8d65e96128c6b6e839f841e0dff7fb",
       "tests_digest": "sha256:802f9d8a24e5ef228cd8089bf4b88fd7159ab313e5565c91150273557d2aef1c"
     },
     "arm64": {
@@ -246,11 +246,11 @@
       "proof_notes": "Verified arm64 implementation of geom/orient2d_exact@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
         "arm64/code.hex": "sha256:7f9aee979c93d5322172db72f4bd8daf247d3867e18d0ab6a5397814cdec5bda",
-        "arm64/spec.json": "sha256:c30080881d99e9466393bc9d79cf233dcd51d2fbd98d01d4dd266b082f2944e3",
+        "arm64/spec.json": "sha256:71a4dbba98c0445a26acaf2e753dab54f63a37a5596679ae4629ac3b14e7d735",
         "intent.md": "sha256:ef05083554540ec476903585436777ed8a5d927831314848a5aed91501268603",
         "tests/public.json": "sha256:d49601f86656732d863fa350879a4e4d9fa3f88e2b4f3fb261a5d8f761347ca8"
       },
-      "bundle_digest": "sha256:4210c1d299184b7866c5a6e31a8be72e2ab1782885fcda5cc307f8107c324302",
+      "bundle_digest": "sha256:71c13f9bc22fad80a53eda3253368bceb36ce387f7b65d4d695e0dac72fd9439",
       "tests_digest": "sha256:802f9d8a24e5ef228cd8089bf4b88fd7159ab313e5565c91150273557d2aef1c"
     },
     "wasm32": {

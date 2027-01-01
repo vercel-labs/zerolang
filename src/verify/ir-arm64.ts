@@ -99,6 +99,8 @@ export type Arm64VecPermOp = "uzp1" | "uzp2" | "trn1" | "trn2" | "zip1" | "zip2"
 
 export type Arm64VecShiftImmOp = "shl" | "sshr" | "ushr" | "sli" | "sri" | "ssra" | "usra";
 
+export type Arm64VecWidenMulOp = "smull" | "umull" | "smlal" | "umlal" | "smlsl" | "umlsl";
+
 /** 128-bit AArch64 NEON vector expression (pure value, zero BigInt). */
 export type Arm64VecExpr =
   | { kind: "readVec"; reg: number }
@@ -124,7 +126,9 @@ export type Arm64VecExpr =
   | { kind: "vecShiftImm"; op: Arm64VecShiftImmOp; a: Arm64VecExpr; dst?: Arm64VecExpr; size: 0 | 1 | 2 | 3; shift: number; q: 0 | 1 }
   | { kind: "vecNarrow"; op: "shrn" | "xtn"; a: Arm64VecExpr; dst?: Arm64VecExpr; dstSize: 0 | 1 | 2; shift: number; q: 0 | 1 }
   | { kind: "vecWidenShift"; op: "sshll" | "ushll" | "shll"; a: Arm64VecExpr; srcSize: 0 | 1 | 2; shift: number; q: 0 | 1 }
-  | { kind: "vecWidenAdd"; op: "saddl" | "uaddl" | "saddw" | "uaddw"; a: Arm64VecExpr; b: Arm64VecExpr; srcSize: 0 | 1 | 2; q: 0 | 1 };
+  | { kind: "vecWidenAdd"; op: "saddl" | "uaddl" | "saddw" | "uaddw"; a: Arm64VecExpr; b: Arm64VecExpr; srcSize: 0 | 1 | 2; q: 0 | 1 }
+  | { kind: "vecWidenMul"; op: Arm64VecWidenMulOp; a: Arm64VecExpr; b: Arm64VecExpr; acc?: Arm64VecExpr; srcSize: 0 | 1 | 2; q: 0 | 1 }
+  | { kind: "vecDot"; signed: boolean; acc: Arm64VecExpr; a: Arm64VecExpr; b: Arm64VecExpr; q: 0 | 1 };
 
 export type Arm64Expr =
   | { kind: "const"; width: Arm64Width; value: U64Word }
