@@ -9,8 +9,8 @@ import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const COMPRESS_DIR = join(ROOT, "catalog", "compress");
 
-describe("catalog/compress Z3 proof coverage (60/66 proved across 22 routines)", () => {
-  it("validates all 22 routines with 60 sealed spec entries across x86_64/arm64/wasm32", () => {
+describe("catalog/compress Z3 proof coverage (64/78 proved across 26 routines)", () => {
+  it("validates all 26 routines with 64 sealed spec entries across x86_64/arm64/wasm32", () => {
     const dirs = readdirSync(COMPRESS_DIR)
       .filter((d) => d.endsWith("@0.0.0"))
       .sort();
@@ -36,7 +36,7 @@ describe("catalog/compress Z3 proof coverage (60/66 proved across 22 routines)",
         }
       }
     }
-    assert.equal(totalSpecs, 60);
+    assert.equal(totalSpecs, 64);
   });
 
   it("verifies all 22 routines x 3 arches (66/66) via verifyCatalogBundle", () => {
