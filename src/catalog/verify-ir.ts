@@ -401,6 +401,43 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "PR-10a AArch64 RFC 6386 boolean decoder tracks independent in_buf/probs_in/out_bits dynamic spans",
   },
+  // Phase 1 PR-10b (VP8 coeff tree + DEFLATE LZ77/Huff compressor + Lossless WebP VP8L encode/decode; vp8_coeff_tree_decode is 2/2 IR CLEAN)
+  {
+    id: "compress/deflate_compress_lz77_huff",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-10b RFC 1951 LZ77+Fixed-Huffman compressor tracks independent src/dst dynamic spans with stored-block fallback",
+  },
+  {
+    id: "compress-arm64/deflate_compress_lz77_huff",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-10b AArch64 RFC 1951 LZ77+Fixed-Huffman compressor tracks independent src/dst dynamic spans with stored-block fallback",
+  },
+  {
+    id: "img/webp_vp8l_encode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-10b Lossless WebP VP8L encoder tracks independent rgba_in/dst dynamic spans across bitstream and LZ77 emission",
+  },
+  {
+    id: "img-arm64/webp_vp8l_encode",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-10b AArch64 Lossless WebP VP8L encoder advances pixel index by variable LZ77 run length under bounded outer guard",
+  },
+  {
+    id: "img/webp_vp8l_decode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-10b Lossless WebP VP8L decoder tracks independent in_buf/out_rgba/scratch spans across canonical Huffman and palette tables",
+  },
+  {
+    id: "img-arm64/webp_vp8l_decode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-10b AArch64 Lossless WebP VP8L decoder tracks independent in_buf/out_rgba/scratch spans across canonical Huffman and palette tables",
+  },
   {
     id: "compress/zlib_stream_frame",
     irCode: "illegal-memory-access",

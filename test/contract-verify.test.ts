@@ -1180,6 +1180,14 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "phys-arm64/grid2d_advect_f32", version: "0.0.1", code: "non-monotone-back-edge" },
   { id: "phys-arm64/grid2d_project_jacobi_f32", version: "0.0.1", code: "non-monotone-back-edge" },
   { id: "video-arm64/perspective_warp_u8", version: "0.0.1", code: "illegal-memory-access" },
+  // Phase 1 PR-10b (VP8 coeff tree + DEFLATE LZ77/Huff compressor + Lossless WebP VP8L encode/decode; img-arm64/vp8_coeff_tree_decode proves under v1!)
+  { id: "img/vp8_coeff_tree_decode", code: "capacity-overflow" },
+  { id: "compress/deflate_compress_lz77_huff", code: "capacity-overflow" },
+  { id: "compress-arm64/deflate_compress_lz77_huff", code: "non-monotone-back-edge" },
+  { id: "img/webp_vp8l_encode", code: "capacity-overflow" },
+  { id: "img-arm64/webp_vp8l_encode", code: "non-monotone-back-edge" },
+  { id: "img/webp_vp8l_decode", code: "capacity-overflow" },
+  { id: "img-arm64/webp_vp8l_decode", code: "non-monotone-back-edge" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
