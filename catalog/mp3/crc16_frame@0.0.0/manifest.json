@@ -272,10 +272,13 @@
       "files": {
         "intent.md": "sha256:d08a82ae90911dae4a7ceabc1e20d00aa82640b90c351d2f21886b5043b80cbd",
         "wasm32/code.hex": "sha256:7f8f0a19fc6d1619f6e54dd2e7fe4432c9ef435314b061c5c11687162cb5d329",
+        "wasm32/proof.json": "sha256:782d370564d2dbaf6a2e01b59a0bda9bb52889160d241e7ea54724b08040cf52",
+        "wasm32/spec.json": "sha256:bb6aa1961cadfd28e7744c8759b9a1a39303bf598647c7e624c412f6b418a502",
         "wasm32/tests/public.json": "sha256:1546bb9fab6c2d244835201fc1eef18c47552396de0d727e9e9337338d3e0413"
       },
-      "bundle_digest": "sha256:b1d44b418c7001584915576eaa42f7be20877e45d0e6dce43bcef5a66757a897",
-      "tests_digest": "sha256:04522d930ab22a5e7a81448d9eaa13c81588b679b6ce545ef1f7d0d53774cd05"
+      "bundle_digest": "sha256:921038296baa4822d1b22b84d5783c100d7510d1ee540b0baa69d71e8ece0e89",
+      "tests_digest": "sha256:04522d930ab22a5e7a81448d9eaa13c81588b679b6ce545ef1f7d0d53774cd05",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): mem_unchanged_all, OOB/oversize -1, valid result <= 0xffff, empty -> 0xffff, exact 1-byte CRC-16-IBM witnesses (0x00 -> 0xfd02, 0x01 -> 0x7d07), and nested loop termination; arbitrary multi-byte frames are additionally verified by the concrete test suite."
     }
   }
 }

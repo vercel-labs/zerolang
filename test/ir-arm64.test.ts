@@ -41,7 +41,7 @@ function walkArm64Hex(dir: string, out: string[] = []): string[] {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
     if (e.isDirectory()) walkArm64Hex(p, out);
-    else if (e.name.endsWith(".hex") && (p.includes("arm64") || p.includes("aarch64"))) out.push(p);
+    else if (e.name.endsWith(".hex") && e.name !== "rodata.hex" && (p.includes("arm64") || p.includes("aarch64"))) out.push(p);
   }
   return out;
 }

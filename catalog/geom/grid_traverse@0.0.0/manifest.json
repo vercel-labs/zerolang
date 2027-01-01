@@ -286,6 +286,242 @@
       },
       "bundle_digest": "sha256:d66321c6d0d9b3d6a6c85b843b02d8a8ab6a7d5b4729ca28985075aa661cf887",
       "tests_digest": "sha256:38a673b3fce051c740ae8de8e47d69f84bf28c8d8ce12dc48840747dafe5d12b"
+    },
+    "arm64": {
+      "id": "geom-arm64/grid_traverse",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/grid_traverse",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:bb5367892a5df47f258e415fb342591ccc19ce7c383e10a9f48d57ad425c38b4",
+        "code_bytes": 1176,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "grid_hdr",
+              "kind": "struct_ptr",
+              "struct_type": "grid3d_v1",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 64
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "voxels",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "x5"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "ray",
+              "kind": "struct_ptr",
+              "struct_type": "ray_v1",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 48
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "hit_out",
+              "kind": "struct_ptr",
+              "struct_type": "hit_v1",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 32
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x4",
+              "name": "max_steps",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65535
+            },
+            {
+              "reg": "x5",
+              "name": "voxel_bytes",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 67108864
+            },
+            {
+              "reg": "v0",
+              "name": "tmax",
+              "kind": "f32",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "hit",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x3",
+              "x0"
+            ],
+            [
+              "x3",
+              "x1"
+            ],
+            [
+              "x3",
+              "x2"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "x4"
+          }
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:8dadc08c981f3ffcaa6f4becaef1c322a1516f8f8615096237a829515e0f0090",
+        "intent.md": "sha256:dc3c463cde89319c385872ce8087698c15d061024bce2cf876d55f96ef782ad0",
+        "tests/public.json": "sha256:8224626c1aa341b50bc8a6999955d2cfd4e43037546fb1f93b60d0ca6617dbb0"
+      },
+      "bundle_digest": "sha256:d45f0e7675cdd70fb2e6b58acdb3300ee74fb03a5c0990335202aa4e4247ff9e",
+      "tests_digest": "sha256:948496434bb25eb932d5ffba7af9f97696993ebe78a4862c6ab8a06c501adf23"
     }
   }
 }

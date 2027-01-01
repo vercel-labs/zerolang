@@ -836,37 +836,132 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
     }
   }
 
-  // Parse Load Config Directory (DataDirectory[10]: IMAGE_LOAD_CONFIG_DIRECTORY64) for `SecurityCookie`
-  // (8-byte VA overwritten with a random stack cookie by the Windows PE loader at load time).
+  // Parse Load Config Directory (DataDirectory[10]: IMAGE_LOAD_CONFIG_DIRECTORY64) for ALL
+  // Windows loader-written pointers (`SecurityCookie`, CFG/RFG/XFG/CastGuard/Memcpy function
+  // pointers), DVRT/HotPatch/CHPE load-time code-patching tables, and Guard CF/IAT/LongJump/EH tables.
   if (!isCoffObj && numDataDirs > 10) {
     const lcRva = readU32LE(bytes, dataDirOff + 10 * 8);
     if (lcRva > 0) {
       const lcOff = rvaToFileOffset(sections, lcRva);
       if (lcOff === null || lcOff + 4 > bytes.length) {
         hasUnparseableLoaderWrites = true;
+        hasUnparseableCallableTable = true;
       } else {
         const lcStructSize = readU32LE(bytes, lcOff);
-        if (lcStructSize >= 96) {
-          if (lcOff + 96 > bytes.length) {
+        const addLoaderPtrVa = (fieldOff: number, minSize: number, label: string): void => {
+          if (lcStructSize < minSize) return;
+          if (lcOff + minSize > bytes.length) {
             hasUnparseableLoaderWrites = true;
-          } else {
-            const cookieVa = readU64LESafe(bytes, lcOff + 88);
-            if (cookieVa === null) {
+            return;
+          }
+          const va = readU64LESafe(bytes, lcOff + fieldOff);
+          if (va === null) {
+            hasUnparseableLoaderWrites = true;
+          } else if (va > 0) {
+            const rva = va - imageBase;
+            if (rva < 0) {
               hasUnparseableLoaderWrites = true;
-            } else if (cookieVa > 0) {
-              const cookieRva = cookieVa - imageBase;
-              if (cookieRva < 0) {
-                hasUnparseableLoaderWrites = true;
-              } else {
-                loaderWrittenRanges.push({
-                  start: cookieRva,
-                  end: cookieRva + 8,
-                  label: "IMAGE_LOAD_CONFIG_DIRECTORY64.SecurityCookie",
-                });
-              }
+            } else {
+              loaderWrittenRanges.push({ start: rva, end: rva + 8, label });
             }
           }
+        };
+        addLoaderPtrVa(88, 96, "IMAGE_LOAD_CONFIG_DIRECTORY64.SecurityCookie");
+        addLoaderPtrVa(112, 120, "IMAGE_LOAD_CONFIG_DIRECTORY64.GuardCFCheckFunctionPointer");
+        addLoaderPtrVa(120, 128, "IMAGE_LOAD_CONFIG_DIRECTORY64.GuardCFDispatchFunctionPointer");
+        addLoaderPtrVa(216, 224, "IMAGE_LOAD_CONFIG_DIRECTORY64.GuardRFFailureRoutineFunctionPointer");
+        addLoaderPtrVa(232, 240, "IMAGE_LOAD_CONFIG_DIRECTORY64.GuardRFVerifyStackPointerFunctionPointer");
+        addLoaderPtrVa(280, 288, "IMAGE_LOAD_CONFIG_DIRECTORY64.GuardXFGCheckFunctionPointer");
+        addLoaderPtrVa(288, 296, "IMAGE_LOAD_CONFIG_DIRECTORY64.GuardXFGDispatchFunctionPointer");
+        addLoaderPtrVa(296, 304, "IMAGE_LOAD_CONFIG_DIRECTORY64.GuardXFGTableDispatchFunctionPointer");
+        addLoaderPtrVa(304, 312, "IMAGE_LOAD_CONFIG_DIRECTORY64.CastGuardOsDeterminedFailureMode");
+        addLoaderPtrVa(312, 320, "IMAGE_LOAD_CONFIG_DIRECTORY64.GuardMemcpyFunctionPointer");
+
+        // Dynamic Value Relocation Table (DVRT), CHPE metadata, and HotPatch tables rewrite code at load time.
+        if (lcStructSize >= 200) {
+          if (lcOff + 200 > bytes.length) {
+            hasUnparseableLoaderWrites = true;
+          } else {
+            const dvrtVa = readU64LESafe(bytes, lcOff + 192);
+            if (dvrtVa === null || dvrtVa > 0) hasUnparseableLoaderWrites = true;
+          }
         }
+        if (lcStructSize >= 208) {
+          if (lcOff + 208 > bytes.length) {
+            hasUnparseableLoaderWrites = true;
+          } else {
+            const chpeVa = readU64LESafe(bytes, lcOff + 200);
+            if (chpeVa === null || chpeVa > 0) hasUnparseableLoaderWrites = true;
+          }
+        }
+        if (lcStructSize >= 232) {
+          if (lcOff + 232 > bytes.length) {
+            hasUnparseableLoaderWrites = true;
+          } else {
+            const dvrtOff = readU32LE(bytes, lcOff + 224);
+            const dvrtSec = readU16LE(bytes, lcOff + 228);
+            if (dvrtOff !== 0 || dvrtSec !== 0) hasUnparseableLoaderWrites = true;
+          }
+        }
+        if (lcStructSize >= 244) {
+          if (lcOff + 244 > bytes.length) {
+            hasUnparseableLoaderWrites = true;
+          } else if (readU32LE(bytes, lcOff + 240) !== 0) {
+            hasUnparseableLoaderWrites = true;
+          }
+        }
+
+        // Guard CF / IAT / LongJump / EH continuation tables: record table span and harvest target RVAs.
+        const guardFlags =
+          lcStructSize >= 148 && lcOff + 148 <= bytes.length ? readU32LE(bytes, lcOff + 144) : 0;
+        const cfExtraStride = (guardFlags >>> 28) & 0x0f;
+        const MAX_GUARD_TABLE_ENTRIES = 65536;
+        let guardEntriesScanned = 0;
+        const parseGuardTable = (
+          tableOff: number,
+          countOff: number,
+          minSize: number,
+          stride: number,
+          label: string,
+        ): void => {
+          if (lcStructSize < minSize) return;
+          if (lcOff + minSize > bytes.length) {
+            hasUnparseableLoaderWrites = true;
+            hasUnparseableCallableTable = true;
+            return;
+          }
+          const tblVa = readU64LESafe(bytes, lcOff + tableOff);
+          const tblCnt = readU64LESafe(bytes, lcOff + countOff);
+          if (tblVa === null || tblCnt === null) {
+            hasUnparseableLoaderWrites = true;
+            hasUnparseableCallableTable = true;
+            return;
+          }
+          if (tblVa === 0 || tblCnt === 0) return;
+          const tblRva = tblVa - imageBase;
+          if (tblRva < 0 || tblCnt > MAX_GUARD_TABLE_ENTRIES || guardEntriesScanned + tblCnt > MAX_GUARD_TABLE_ENTRIES) {
+            hasUnparseableLoaderWrites = true;
+            hasUnparseableCallableTable = true;
+            return;
+          }
+          const tblByteSize = tblCnt * stride;
+          loaderWrittenRanges.push({ start: tblRva, end: tblRva + tblByteSize, label });
+          const tblFileOff = rvaToFileOffset(sections, tblRva);
+          if (tblFileOff === null || tblFileOff + tblByteSize > bytes.length) {
+            hasUnparseableLoaderWrites = true;
+            hasUnparseableCallableTable = true;
+            return;
+          }
+          for (let g = 0; g < tblCnt; g++) {
+            guardEntriesScanned++;
+            const entryRva = readU32LE(bytes, tblFileOff + g * stride);
+            if (entryRva > 0) callableEntrySet.add(entryRva);
+          }
+        };
+        parseGuardTable(128, 136, 144, 4 + cfExtraStride, "IMAGE_LOAD_CONFIG_DIRECTORY64.GuardCFFunctionTable");
+        parseGuardTable(160, 168, 176, 4 + cfExtraStride, "IMAGE_LOAD_CONFIG_DIRECTORY64.GuardAddressTakenIatEntryTable");
+        parseGuardTable(176, 184, 192, 4 + cfExtraStride, "IMAGE_LOAD_CONFIG_DIRECTORY64.GuardLongJumpTargetTable");
+        parseGuardTable(264, 272, 280, 4 + cfExtraStride, "IMAGE_LOAD_CONFIG_DIRECTORY64.GuardEHContinuationTable");
       }
     }
   }
@@ -1609,13 +1704,91 @@ export function checkAndApplyPeSymbolPatch(
       message: `refusing to patch "${sym.name}": PE image has unparseable/truncated base relocations`,
     };
   }
+  if (pe.has_unparseable_loader_writes) {
+    return {
+      ok: false,
+      code: "pe-patch-reloc-overlap",
+      message: `refusing to patch "${sym.name}": PE image has unparseable/truncated TLS or Load Config directory`,
+    };
+  }
+  for (let i = 0; i < pe.sections.length; i++) {
+    const sec = pe.sections[i]!;
+    const secSpan = Math.max(sec.virtual_size, sec.raw_size);
+    const rvaOverlap =
+      sec.index === sym.section_index ||
+      (secSpan > 0 && sec.virtual_address < symEndRva && sec.virtual_address + secSpan > sym.rva);
+    const fileOverlap =
+      sec.raw_size > 0 && sec.raw_ptr < symEndOff && sec.raw_ptr + sec.raw_size > sym.file_offset;
+    if (!rvaOverlap && !fileOverlap) continue;
+    if (sec.is_writable) {
+      return {
+        ok: false,
+        code: "pe-patch-reloc-overlap",
+        message: `section ${sec.name} overlapping "${sym.name}" is writable; refusing in-place patch fail-closed`,
+      };
+    }
+    if (sec.num_relocs > 0 || sec.has_reloc_overflow) {
+      return {
+        ok: false,
+        code: "pe-patch-reloc-overlap",
+        message: `section ${sec.name} carries ${String(sec.num_relocs)} COFF relocation(s) overlapping "${sym.name}" that can rewrite verified bytes at link time; refusing fail-closed`,
+      };
+    }
+  }
+  const rvaRangeOverlapsPatchFile = (startRva: number, endRva: number): boolean => {
+    for (let s = 0; s < pe.sections.length; s++) {
+      const sec = pe.sections[s]!;
+      if (sec.raw_size <= 0) continue;
+      const secEndRva = sec.virtual_address + sec.raw_size;
+      const lo = Math.max(startRva, sec.virtual_address);
+      const hi = Math.min(endRva, secEndRva);
+      if (lo < hi) {
+        const fStart = sec.raw_ptr + (lo - sec.virtual_address);
+        const fEnd = sec.raw_ptr + (hi - sec.virtual_address);
+        if (fStart < symEndOff && fEnd > sym.file_offset) return true;
+      }
+    }
+    return false;
+  };
   for (let i = 0; i < pe.base_reloc_ranges.length; i++) {
     const rel = pe.base_reloc_ranges[i]!;
-    if (rel.start < symEndRva && rel.end > sym.rva) {
+    if ((rel.start < symEndRva && rel.end > sym.rva) || rvaRangeOverlapsPatchFile(rel.start, rel.end)) {
       return {
         ok: false,
         code: "pe-patch-reloc-overlap",
         message: `base relocation at RVA 0x${rel.start.toString(16)}..0x${rel.end.toString(16)} overlaps "${sym.name}" patch span and would rewrite verified replacement bytes on rebase`,
+      };
+    }
+  }
+  if (pe.iat_dir_range !== null) {
+    const iat = pe.iat_dir_range;
+    if ((iat.start < symEndRva && iat.end > sym.rva) || rvaRangeOverlapsPatchFile(iat.start, iat.end)) {
+      return {
+        ok: false,
+        code: "pe-patch-reloc-overlap",
+        message: `IAT directory 0x${iat.start.toString(16)}..0x${iat.end.toString(16)} overlaps "${sym.name}" patch span and is overwritten by the loader`,
+      };
+    }
+  }
+  for (let i = 0; i < pe.imports.length; i++) {
+    const imp = pe.imports[i]!;
+    if (imp.iat_rva <= 0) continue;
+    const iatEnd = imp.iat_rva + 8;
+    if ((imp.iat_rva < symEndRva && iatEnd > sym.rva) || rvaRangeOverlapsPatchFile(imp.iat_rva, iatEnd)) {
+      return {
+        ok: false,
+        code: "pe-patch-reloc-overlap",
+        message: `import thunk IAT slot at RVA 0x${imp.iat_rva.toString(16)} overlaps "${sym.name}" patch span and is overwritten by the loader`,
+      };
+    }
+  }
+  for (let i = 0; i < pe.loader_written_ranges.length; i++) {
+    const lw = pe.loader_written_ranges[i]!;
+    if ((lw.start < symEndRva && lw.end > sym.rva) || rvaRangeOverlapsPatchFile(lw.start, lw.end)) {
+      return {
+        ok: false,
+        code: "pe-patch-reloc-overlap",
+        message: `loader-written ${lw.label} at RVA 0x${lw.start.toString(16)}..0x${lw.end.toString(16)} overlaps "${sym.name}" patch span and rewrites verified bytes at load time`,
       };
     }
   }

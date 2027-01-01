@@ -278,10 +278,13 @@
       "files": {
         "intent.md": "sha256:9466bea60ed1b813dacb8ed8b246f622dd9c0bc135241b04a06d446fa09b28a3",
         "wasm32/code.hex": "sha256:59edc2c89c65c485ad13754111b1b2632e44d4547078e0281544a1b1e3ce0a97",
+        "wasm32/proof.json": "sha256:774262447627e9d2ea8dc8d553bfa43315ae697aa49e6335c9245e9f4545757e",
+        "wasm32/spec.json": "sha256:b144ac05c107eebe5b08f1399d6ea6303026090e8083e6e91d0b8d9561d88a94",
         "wasm32/tests/public.json": "sha256:f79b1af54e13bdf48c42c9c2ee77d82a86826958df8a04bd922a488a4873e45a"
       },
-      "bundle_digest": "sha256:055acef53b9bff9821c71b69e485ba060e152b593226d0ca086b56c086026334",
-      "tests_digest": "sha256:2c858694de479601be80864bcca1979b6c5826c9404283c7c4678b5f2e8f73e6"
+      "bundle_digest": "sha256:c2bf494cc2a89a1b35e50825af0046c89bc5aa92d1c4ca87849070c9272289da",
+      "tests_digest": "sha256:2c858694de479601be80864bcca1979b6c5826c9404283c7c4678b5f2e8f73e6",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free): bit-exact gRPC timeout parser (exact 1..3-digit decimal decoding, unit H/M/S/m/u/n validation, full 2..9-byte <= 99999999 range & boundary-digit soundness, OOB/invalid -1) and mem_unchanged_all."
     }
   }
 }

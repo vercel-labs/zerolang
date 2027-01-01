@@ -1,0 +1,213 @@
+0000: e3 03 03 2a ; mov  w3, w3 ; zero-extend w -> x3
+0004: e4 03 04 2a ; mov  w4, w4 ; zero-extend h -> x4
+0008: 06 00 80 d2 ; movz x6, #0 ; x6 = pixels_written = 0
+000c: 63 19 00 b4 ; cbz  x3, ret_done            ; -> 0x338
+0010: 44 19 00 b4 ; cbz  x4, ret_done            ; -> 0x338
+0014: 7f 08 40 f1 ; cmp  x3, #8192 ; w <= 8192? (0x2000 = 2 << 12 -> 7f 08 40 f1)
+0018: 08 19 00 54 ; b.hi ret_done                ; -> 0x338
+001c: 9f 08 40 f1 ; cmp  x4, #8192 ; h <= 8192?
+0020: c8 18 00 54 ; b.hi ret_done                ; -> 0x338
+0024: 65 7c 04 9b ; mul  x5, x3, x4 ; x5 = w * h (pixel count)
+0028: 11 04 00 4f ; movi v17.4s, #0 ; v17 = 0.0 * 4
+002c: 12 10 2c 1e ; fmov s18, #0.5
+0030: 4f 02 26 1e ; fmov w15, s18
+0034: f2 0d 04 4e ; dup  v18.4s, w15 ; v18 = 0.5 * 4
+0038: 13 10 2e 1e ; fmov s19, #1.0
+003c: 6f 02 26 1e ; fmov w15, s19
+0040: f3 0d 04 4e ; dup  v19.4s, w15 ; v19 = 1.0 * 4
+0044: 0f 00 80 52 ; movz w15, #0 ; 255.0 = 0x437f0000
+0048: ef 6f a8 72 ; movk w15, #0x437f, lsl #16
+004c: f4 0d 04 4e ; dup  v20.4s, w15 ; v20 = 255.0 * 4
+0050: 40 00 40 bd ; ldr  s0, [x2, #0] ; x0
+0054: 41 04 40 bd ; ldr  s1, [x2, #4] ; y0
+0058: 42 20 40 bd ; ldr  s2, [x2, #32] ; x1
+005c: 43 24 40 bd ; ldr  s3, [x2, #36] ; y1
+0060: 44 40 40 bd ; ldr  s4, [x2, #64] ; x2
+0064: 45 44 40 bd ; ldr  s5, [x2, #68] ; y2
+0068: 59 38 20 1e ; fsub s25, s2, s0 ; s25 = e2_dx = x1 - x0
+006c: 7a 38 21 1e ; fsub s26, s3, s1 ; s26 = e2_dy = y1 - y0
+0070: a6 38 21 1e ; fsub s6, s5, s1 ; y2 - y0
+0074: c6 08 39 1e ; fmul s6, s6, s25 ; (x1-x0)*(y2-y0)
+0078: 87 38 20 1e ; fsub s7, s4, s0 ; x2 - x0
+007c: e7 08 3a 1e ; fmul s7, s7, s26 ; (x2-x0)*(y1-y0)
+0080: d0 38 27 1e ; fsub s16, s6, s7 ; area2 = (x1-x0)*(y2-y0) - (x2-x0)*(y1-y0)
+0084: 00 22 31 1e ; fcmp s16, s17 ; area2 <= 0?
+0088: 8d 15 00 54 ; b.le ret_done                ; -> 0x338
+008c: 70 1a 30 1e ; fdiv s16, s19, s16 ; s16 = inv_area = 1.0 / area2
+0090: 95 38 22 1e ; fsub s21, s4, s2 ; s21 = e0_dx = x2 - x1
+0094: b6 38 23 1e ; fsub s22, s5, s3 ; s22 = e0_dy = y2 - y1
+0098: 17 38 24 1e ; fsub s23, s0, s4 ; s23 = e1_dx = x0 - x2
+009c: 38 38 25 1e ; fsub s24, s1, s5 ; s24 = e1_dy = y0 - y2
+00a0: 07 00 80 52 ; movz w7, #0 ; w7 = tl_mask (bits 0, 1, 2)
+00a4: c0 22 31 1e ; fcmp s22, s17 ; e0 top-left: dy < 0 || (dy == 0 && dx > 0)
+00a8: 8b 00 00 54 ; b.lt tl0_set                 ; -> 0x0b8
+00ac: 8c 00 00 54 ; b.gt tl0_done                ; -> 0x0bc
+00b0: a0 22 31 1e ; fcmp s21, s17
+00b4: 4d 00 00 54 ; b.le tl0_done                ; -> 0x0bc
+00b8: e7 00 00 32 ; tl0_set: orr w7, w7, #1
+00bc: 00 23 31 1e ; tl0_done: fcmp s24, s17 ; e1 top-left
+00c0: 8b 00 00 54 ; b.lt tl1_set                 ; -> 0x0d0
+00c4: 8c 00 00 54 ; b.gt tl1_done                ; -> 0x0d4
+00c8: e0 22 31 1e ; fcmp s23, s17
+00cc: 4d 00 00 54 ; b.le tl1_done                ; -> 0x0d4
+00d0: e7 00 1f 32 ; tl1_set: orr w7, w7, #2
+00d4: 40 23 31 1e ; tl1_done: fcmp s26, s17 ; e2 top-left
+00d8: 8b 00 00 54 ; b.lt tl2_set                 ; -> 0x0e8
+00dc: 8c 00 00 54 ; b.gt tl2_done                ; -> 0x0ec
+00e0: 20 23 31 1e ; fcmp s25, s17
+00e4: 4d 00 00 54 ; b.le tl2_done                ; -> 0x0ec
+00e8: e7 00 1e 32 ; tl2_set: orr w7, w7, #4
+00ec: 06 58 22 1e ; tl2_done: fmin s6, s0, s2 ; min_x_f = min(x0, x1, x2)
+00f0: c6 58 24 1e ; fmin s6, s6, s4
+00f4: 07 48 22 1e ; fmax s7, s0, s2 ; max_x_f = max(x0, x1, x2)
+00f8: e7 48 24 1e ; fmax s7, s7, s4
+00fc: 6f 04 00 51 ; sub  w15, w3, #1 ; w - 1
+0100: ff 01 22 1e ; scvtf s31, w15 ; float(w - 1)
+0104: e0 20 31 1e ; fcmp s7, s17 ; max_x_f < 0?
+0108: 8b 11 00 54 ; b.lt ret_done                ; -> 0x338
+010c: c0 20 3f 1e ; fcmp s6, s31 ; min_x_f > w-1?
+0110: 4c 11 00 54 ; b.gt ret_done                ; -> 0x338
+0114: c6 48 31 1e ; fmax s6, s6, s17
+0118: e7 58 3f 1e ; fmin s7, s7, s31
+011c: c8 00 38 1e ; fcvtzs w8, s6 ; x8 = min_x (zero-ext)
+0120: e9 00 38 1e ; fcvtzs w9, s7 ; x9 = max_x
+0124: 1f 01 09 eb ; cmp  x8, x9 ; min_x > max_x?
+0128: 88 10 00 54 ; b.hi ret_done                ; -> 0x338
+012c: 26 58 23 1e ; fmin s6, s1, s3 ; min_y_f = min(y0, y1, y2)
+0130: c6 58 25 1e ; fmin s6, s6, s5
+0134: 27 48 23 1e ; fmax s7, s1, s3 ; max_y_f = max(y0, y1, y2)
+0138: e7 48 25 1e ; fmax s7, s7, s5
+013c: 8f 04 00 51 ; sub  w15, w4, #1 ; h - 1
+0140: ff 01 22 1e ; scvtf s31, w15 ; float(h - 1)
+0144: e0 20 31 1e ; fcmp s7, s17
+0148: 8b 0f 00 54 ; b.lt ret_done                ; -> 0x338
+014c: c0 20 3f 1e ; fcmp s6, s31
+0150: 4c 0f 00 54 ; b.gt ret_done                ; -> 0x338
+0154: c6 48 31 1e ; fmax s6, s6, s17
+0158: e7 58 3f 1e ; fmin s7, s7, s31
+015c: ca 00 38 1e ; fcvtzs w10, s6 ; x10 = min_y
+0160: eb 00 38 1e ; fcvtzs w11, s7 ; x11 = max_y
+0164: 5f 01 0b eb ; cmp  x10, x11 ; min_y > max_y?
+0168: 88 0e 00 54 ; b.hi ret_done                ; -> 0x338
+016c: 3f 01 03 eb ; cmp  x9, x3 ; clamp max_x < w (proves x <= max_x < w)
+0170: 42 0e 00 54 ; b.hs ret_done                ; -> 0x338
+0174: 7f 01 04 eb ; cmp  x11, x4 ; clamp max_y < h (proves y <= max_y < h)
+0178: 02 0e 00 54 ; b.hs ret_done                ; -> 0x338
+017c: ec 03 0a aa ; mov  x12, x10 ; y = min_y
+0180: 9f 01 0b eb ; y_loop: cmp x12, x11 ; y <= max_y?
+0184: a8 0d 00 54 ; b.hi ret_done                ; -> 0x338
+0188: 9b 01 22 1e ; scvtf s27, w12 ; py = float(y) + 0.5
+018c: 7b 2b 32 1e ; fadd s27, s27, s18
+0190: 8e 7d 03 9b ; mul  x14, x12, x3 ; x14 = y * w
+0194: ed 03 08 aa ; mov  x13, x8 ; x = min_x
+0198: bf 01 09 eb ; x_loop: cmp x13, x9 ; x <= max_x?
+019c: a8 0c 00 54 ; b.hi next_y                  ; -> 0x330
+01a0: a0 01 22 1e ; scvtf s0, w13 ; px = float(x) + 0.5
+01a4: 00 28 32 1e ; fadd s0, s0, s18
+01a8: 42 24 40 bd ; ldr  s2, [x2, #36] ; y1
+01ac: 62 3b 22 1e ; fsub s2, s27, s2 ; py - y1
+01b0: 42 08 35 1e ; fmul s2, s2, s21 ; * e0_dx
+01b4: 43 20 40 bd ; ldr  s3, [x2, #32] ; x1
+01b8: 03 38 23 1e ; fsub s3, s0, s3 ; px - x1
+01bc: 63 08 36 1e ; fmul s3, s3, s22 ; * e0_dy
+01c0: 42 38 23 1e ; fsub s2, s2, s3 ; e0
+01c4: 40 20 31 1e ; fcmp s2, s17
+01c8: 0b 0b 00 54 ; b.lt next_x                  ; -> 0x328
+01cc: 6c 00 00 54 ; b.gt e0_ok                   ; -> 0x1d8
+01d0: ef 00 00 12 ; and  w15, w7, #1
+01d4: af 0a 00 34 ; cbz  w15, next_x             ; -> 0x328
+01d8: 5c 08 30 1e ; e0_ok: fmul s28, s2, s16 ; s28 = w0 = e0 * inv_area
+01dc: 42 44 40 bd ; ldr  s2, [x2, #68] ; y2
+01e0: 62 3b 22 1e ; fsub s2, s27, s2
+01e4: 42 08 37 1e ; fmul s2, s2, s23 ; * e1_dx
+01e8: 43 40 40 bd ; ldr  s3, [x2, #64] ; x2
+01ec: 03 38 23 1e ; fsub s3, s0, s3
+01f0: 63 08 38 1e ; fmul s3, s3, s24 ; * e1_dy
+01f4: 42 38 23 1e ; fsub s2, s2, s3 ; e1
+01f8: 40 20 31 1e ; fcmp s2, s17
+01fc: 6b 09 00 54 ; b.lt next_x                  ; -> 0x328
+0200: 6c 00 00 54 ; b.gt e1_ok                   ; -> 0x20c
+0204: ef 00 1f 12 ; and  w15, w7, #2
+0208: 0f 09 00 34 ; cbz  w15, next_x             ; -> 0x328
+020c: 5d 08 30 1e ; e1_ok: fmul s29, s2, s16 ; s29 = w1 = e1 * inv_area
+0210: 42 04 40 bd ; ldr  s2, [x2, #4] ; y0
+0214: 62 3b 22 1e ; fsub s2, s27, s2
+0218: 42 08 39 1e ; fmul s2, s2, s25 ; * e2_dx
+021c: 43 00 40 bd ; ldr  s3, [x2, #0] ; x0
+0220: 03 38 23 1e ; fsub s3, s0, s3
+0224: 63 08 3a 1e ; fmul s3, s3, s26 ; * e2_dy
+0228: 42 38 23 1e ; fsub s2, s2, s3 ; e2
+022c: 40 20 31 1e ; fcmp s2, s17
+0230: cb 07 00 54 ; b.lt next_x                  ; -> 0x328
+0234: 6c 00 00 54 ; b.gt e2_ok                   ; -> 0x240
+0238: ef 00 1e 12 ; and  w15, w7, #4
+023c: 6f 07 00 34 ; cbz  w15, next_x             ; -> 0x328
+0240: 5e 08 30 1e ; e2_ok: fmul s30, s2, s16 ; s30 = w2 = e2 * inv_area
+0244: 40 08 40 bd ; ldr  s0, [x2, #8] ; z0
+0248: 00 08 3c 1e ; fmul s0, s0, s28
+024c: 41 28 40 bd ; ldr  s1, [x2, #40] ; z1
+0250: 21 08 3d 1e ; fmul s1, s1, s29
+0254: 00 28 21 1e ; fadd s0, s0, s1
+0258: 41 48 40 bd ; ldr  s1, [x2, #72] ; z2
+025c: 21 08 3e 1e ; fmul s1, s1, s30
+0260: 00 28 21 1e ; fadd s0, s0, s1 ; s0 = z
+0264: cf 01 0d 0b ; add  w15, w14, w13 ; idx = y*w + x (zero-ext to x15!)
+0268: ff 01 05 eb ; cmp  x15, x5 ; prove idx < w*h
+026c: e2 05 00 54 ; b.hs next_x                  ; -> 0x328
+0270: 21 78 6f bc ; ldr  s1, [x1, x15, lsl #2] ; zbuf[idx]
+0274: 20 20 20 1e ; fcmp s1, s0 ; zbuf <= z?
+0278: 8d 05 00 54 ; b.le next_x                  ; -> 0x328
+027c: 20 78 2f bc ; str  s0, [x1, x15, lsl #2] ; zbuf[idx] = z
+0280: 40 0c 40 bd ; ldr  s0, [x2, #12] ; inv_w0
+0284: 00 08 3c 1e ; fmul s0, s0, s28 ; pw0
+0288: 41 2c 40 bd ; ldr  s1, [x2, #44] ; inv_w1
+028c: 21 08 3d 1e ; fmul s1, s1, s29 ; pw1
+0290: 42 4c 40 bd ; ldr  s2, [x2, #76] ; inv_w2
+0294: 42 08 3e 1e ; fmul s2, s2, s30 ; pw2
+0298: 03 28 21 1e ; fadd s3, s0, s1
+029c: 63 28 22 1e ; fadd s3, s3, s2 ; pw_sum
+02a0: 64 1a 23 1e ; fdiv s4, s19, s3 ; 1 / pw_sum
+02a4: 90 00 26 1e ; fmov w16, s4
+02a8: 04 0e 04 4e ; dup  v4.4s, w16 ; v4 = 1/pw_sum
+02ac: 10 00 26 1e ; fmov w16, s0
+02b0: 00 0e 04 4e ; dup  v0.4s, w16 ; v0 = pw0
+02b4: 30 00 26 1e ; fmov w16, s1
+02b8: 01 0e 04 4e ; dup  v1.4s, w16 ; v1 = pw1
+02bc: 50 00 26 1e ; fmov w16, s2
+02c0: 02 0e 04 4e ; dup  v2.4s, w16 ; v2 = pw2
+02c4: 45 04 c0 3d ; ldr  q5, [x2, #16] ; c0
+02c8: 00 dc 25 6e ; fmul v0.4s, v0.4s, v5.4s
+02cc: 45 0c c0 3d ; ldr  q5, [x2, #48] ; c1
+02d0: 21 dc 25 6e ; fmul v1.4s, v1.4s, v5.4s
+02d4: 45 14 c0 3d ; ldr  q5, [x2, #80] ; c2
+02d8: 42 dc 25 6e ; fmul v2.4s, v2.4s, v5.4s
+02dc: 00 d4 21 4e ; fadd v0.4s, v0.4s, v1.4s
+02e0: 00 d4 22 4e ; fadd v0.4s, v0.4s, v2.4s
+02e4: 00 dc 24 6e ; fmul v0.4s, v0.4s, v4.4s ; interp rgba
+02e8: 00 f4 31 4e ; fmax v0.4s, v0.4s, v17.4s ; clamp [0, 1]
+02ec: 00 f4 b3 4e ; fmin v0.4s, v0.4s, v19.4s
+02f0: 00 dc 34 6e ; fmul v0.4s, v0.4s, v20.4s ; * 255.0
+02f4: 00 d4 32 4e ; fadd v0.4s, v0.4s, v18.4s ; + 0.5
+02f8: 01 04 0c 4e ; dup  v1.4s, v0.s[1] ; pack 4 channels into u32 RGBA8
+02fc: 02 04 14 4e ; dup  v2.4s, v0.s[2]
+0300: 03 04 1c 4e ; dup  v3.4s, v0.s[3]
+0304: 10 00 38 1e ; fcvtzs w16, s0 ; R
+0308: 31 00 38 1e ; fcvtzs w17, s1 ; G
+030c: 10 22 11 2a ; orr  w16, w16, w17, lsl #8
+0310: 51 00 38 1e ; fcvtzs w17, s2 ; B
+0314: 10 42 11 2a ; orr  w16, w16, w17, lsl #16
+0318: 71 00 38 1e ; fcvtzs w17, s3 ; A
+031c: 10 62 11 2a ; orr  w16, w16, w17, lsl #24
+0320: 10 78 2f b8 ; str  w16, [x0, x15, lsl #2] ; rgba_buf[idx] = RGBA8
+0324: c6 04 00 91 ; add  x6, x6, #1 ; pixels_written++
+0328: ad 05 00 91 ; next_x: add x13, x13, #1
+032c: 9b ff ff 17 ; b    x_loop                  ; -> 0x198
+0330: 8c 05 00 91 ; next_y: add x12, x12, #1
+0334: 93 ff ff 17 ; b    y_loop                  ; -> 0x180
+0338: e6 03 06 2a ; ret_done: mov w6, w6 ; zero-extend pixels_written -> [0, u32max]
+033c: 0f 80 a0 d2 ; movz x15, #0x0400, lsl #16 ; 67108864 exact 64-bit const
+0340: df 00 0f eb ; cmp  x6, x15 ; prove x6 <= 67108864
+0344: 49 00 00 54 ; b.ls ret_ok                  ; -> 0x34c
+0348: e6 03 0f aa ; mov  x6, x15
+034c: e0 03 06 aa ; ret_ok: mov x0, x6 ; return pixels_written
+0350: c0 03 5f d6 ; ret

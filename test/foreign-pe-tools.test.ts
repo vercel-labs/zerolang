@@ -15,6 +15,7 @@ import {
   IMAGE_FILE_MACHINE_AMD64,
   IMAGE_FILE_MACHINE_ARM64,
   checkAndApplyPeSymbolPatch,
+  checkPeSymbolRelocationFree,
   parseForeignPe,
   resolvePeSymbol,
 } from "../src/foreign/pe-symbols.ts";
@@ -1411,4 +1412,200 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   assert.equal(parsedHugeRel.pe.has_unparseable_relocs, true);
   assert.equal(relDosMs < 500, true, `huge virtual reloc dir took too long: ${String(relDosMs)}ms`);
   assert.equal(checkAndApplyPeSymbolPatch(hugeRelocPe, parsedHugeRel.pe, "target_fn", [0x31, 0xc0, 0xc3]).ok, false);
+});
+
+test("security sweep (PE/COFF): CFG loader writes (#8), COFF link-time relocations on patch (#14), and writable IAT hiding traps (#15)", () => {
+  // #8: IMAGE_LOAD_CONFIG_DIRECTORY64 CFG/XFG/Memcpy loader-written pointers & DVRT overlapping proved symbol bytes
+  const buildPeWithLoadConfig = (mutateLc: (dv: DataView, lcOff: number, imageBase: bigint) => void): Uint8Array => {
+    const pe = buildSyntheticPeImage({
+      machine: IMAGE_FILE_MACHINE_AMD64,
+      functions: [{ name: "target_fn", bytes: [0x48, 0x8d, 0x41, 0x01, 0xc3, 0x90, 0x90, 0x90] }],
+    });
+    const parsed0 = parseForeignPe(pe);
+    assert.equal(parsed0.ok, true);
+    const rdata = parsed0.pe.sections.find((s) => s.name === ".rdata")!;
+    const lcOff = rdata.raw_ptr + 0x200;
+    const lcRva = rdata.virtual_address + 0x200;
+    const dv = new DataView(pe.buffer);
+    // DataDirectory[10] = Load Config Directory (opt header starts at 0x58, data dirs at 0x58 + 112)
+    dv.setUint32(0x58 + 112 + 10 * 8, lcRva, true);
+    dv.setUint32(0x58 + 112 + 10 * 8 + 4, 320, true);
+    dv.setUint32(lcOff, 320, true); // Size = 320
+    mutateLc(dv, lcOff, BigInt(parsed0.pe.image_base));
+    return pe;
+  };
+
+  // Positive check: GuardCFCheckFunctionPointer in .rdata (non-overlapping RVA 0x2180) passes
+  const okCfgPe = buildPeWithLoadConfig((dv, lcOff, ib) => {
+    dv.setBigUint64(lcOff + 112, ib + 0x2180n, true);
+  });
+  const pOkCfg = parseForeignPe(okCfgPe);
+  assert.equal(pOkCfg.ok, true);
+  const symOkCfg = resolvePeSymbol(okCfgPe, pOkCfg.pe, "target_fn");
+  assert.equal(symOkCfg.ok, true);
+  assert.equal(checkPeSymbolRelocationFree(pOkCfg.pe, symOkCfg.symbol).ok, true);
+
+  // Negative checks: GuardCFCheckFunctionPointer (+112), GuardCFDispatchFunctionPointer (+120),
+  // GuardXFGCheckFunctionPointer (+280), GuardMemcpyFunctionPointer (+312), and DVRT (+192)
+  for (const [label, fieldOff, targetRva] of [
+    ["GuardCFCheckFunctionPointer", 112, 0x1000n],
+    ["GuardCFDispatchFunctionPointer", 120, 0x1000n],
+    ["GuardXFGCheckFunctionPointer", 280, 0x1000n],
+    ["GuardMemcpyFunctionPointer", 312, 0x1000n],
+    ["DynamicValueRelocTable", 192, 0x2380n],
+  ] as const) {
+    const badCfgPe = buildPeWithLoadConfig((dv, lcOff, ib) => {
+      dv.setBigUint64(lcOff + fieldOff, ib + targetRva, true);
+    });
+    const pBad = parseForeignPe(badCfgPe);
+    assert.equal(pBad.ok, true, label);
+    const symBad = resolvePeSymbol(badCfgPe, pBad.pe, "target_fn");
+    assert.equal(symBad.ok, true, label);
+    const rfRes = checkPeSymbolRelocationFree(pBad.pe, symBad.symbol);
+    assert.equal(rfRes.ok, false, `${label} must fail checkPeSymbolRelocationFree`);
+    assert.equal(rfRes.code, "pe-symbol-reloc-overlap");
+    const patchRes = checkAndApplyPeSymbolPatch(badCfgPe, pBad.pe, "target_fn", [0x31, 0xc0, 0xc3]);
+    assert.equal(patchRes.ok, false, `${label} must fail checkAndApplyPeSymbolPatch`);
+    assert.equal(patchRes.code, "pe-patch-reloc-overlap");
+  }
+
+  // Also test GuardCFFunctionTable (+128/+136) overlapping proved bytes
+  const badGuardTblPe = buildPeWithLoadConfig((dv, lcOff, ib) => {
+    dv.setBigUint64(lcOff + 128, ib + 0x1000n, true); // GuardCFFunctionTable points onto target_fn!
+    dv.setBigUint64(lcOff + 136, 1n, true); // GuardCFFunctionCount = 1
+  });
+  const pBadTbl = parseForeignPe(badGuardTblPe);
+  assert.equal(pBadTbl.ok, true);
+  const symBadTbl = resolvePeSymbol(badGuardTblPe, pBadTbl.pe, "target_fn");
+  assert.equal(symBadTbl.ok, true);
+  const badTblRes = checkPeSymbolRelocationFree(pBadTbl.pe, symBadTbl.symbol);
+  assert.equal(badTblRes.ok, false);
+  assert.equal(badTblRes.code, "pe-symbol-reloc-overlap");
+
+  // #14: COFF .obj patch check MUST refuse sections with link-time COFF relocations (`NumberOfRelocations > 0`
+  //      or `IMAGE_SCN_LNK_NRELOC_OVFL`)!
+  const buildCoffObj = (machine: number, codeBytes: readonly number[], numRelocs: number, relocOverflow: boolean): Uint8Array => {
+    const symOff = 60 + codeBytes.length;
+    const buf = new Uint8Array(symOff + 18 + 4);
+    const dv = new DataView(buf.buffer);
+    dv.setUint16(0, machine, true);
+    dv.setUint16(2, 1, true); // 1 section
+    dv.setUint32(8, symOff, true);
+    dv.setUint32(12, 1, true);
+    dv.setUint16(16, 0, true);
+    writeAscii(buf, 20, ".text");
+    dv.setUint32(20 + 16, codeBytes.length, true); // SizeOfRawData
+    dv.setUint32(20 + 20, 60, true); // PointerToRawData
+    dv.setUint16(20 + 32, numRelocs, true); // NumberOfRelocations
+    dv.setUint32(20 + 36, 0x60000020 | (relocOverflow ? 0x01000000 : 0), true);
+    for (let i = 0; i < codeBytes.length; i++) buf[60 + i] = codeBytes[i]!;
+    writeAscii(buf, symOff, "leaf_fn");
+    dv.setUint32(symOff + 8, 0, true);
+    dv.setInt16(symOff + 12, 1, true);
+    dv.setUint16(symOff + 14, 0x20, true);
+    buf[symOff + 16] = 2; // EXTERNAL
+    dv.setUint32(symOff + 18, 4, true);
+    return buf;
+  };
+  const coffCleanX64 = buildCoffObj(IMAGE_FILE_MACHINE_AMD64, [0x48, 0x8d, 0x41, 0x01, 0xc3], 0, false);
+  const pCoffClean = parseForeignPe(coffCleanX64);
+  assert.equal(pCoffClean.ok, true);
+  assert.equal(checkAndApplyPeSymbolPatch(coffCleanX64, pCoffClean.pe, "leaf_fn", [0x31, 0xc0, 0xc3]).ok, true);
+
+  const coffRelocX64 = buildCoffObj(IMAGE_FILE_MACHINE_AMD64, [0x48, 0x8d, 0x41, 0x01, 0xc3], 1, false);
+  const pCoffReloc = parseForeignPe(coffRelocX64);
+  assert.equal(pCoffReloc.ok, true);
+  const coffRelPatch = checkAndApplyPeSymbolPatch(coffRelocX64, pCoffReloc.pe, "leaf_fn", [0x31, 0xc0, 0xc3]);
+  assert.equal(coffRelPatch.ok, false);
+  assert.equal(coffRelPatch.code, "pe-patch-reloc-overlap");
+
+  const coffOvflArm = buildCoffObj(IMAGE_FILE_MACHINE_ARM64, [0x00, 0x04, 0x00, 0x91, 0xc0, 0x03, 0x5f, 0xd6], 0, true);
+  const pCoffOvfl = parseForeignPe(coffOvflArm);
+  assert.equal(pCoffOvfl.ok, true);
+  const coffOvflPatch = checkAndApplyPeSymbolPatch(coffOvflArm, pCoffOvfl.pe, "leaf_fn", [0xc0, 0x03, 0x5f, 0xd6]);
+  assert.equal(coffOvflPatch.ok, false);
+  assert.equal(coffOvflPatch.code, "pe-patch-reloc-overlap");
+
+  // #15: Writable IAT slot MUST NOT exempt `jmp qword ptr [rip + iat]` from indirect-jump uncertainty,
+  //      so embedded `0f 05` kernel traps CANNOT be hidden behind a writable IAT!
+  const buildPeWithIatSection = (iatWritable: boolean): Uint8Array => {
+    const out = new Uint8Array(0x4000);
+    const dv = new DataView(out.buffer);
+    out[0] = 0x4d; out[1] = 0x5a;
+    dv.setUint32(0x3c, 0x40, true);
+    out[0x40] = 0x50; out[0x41] = 0x45;
+    dv.setUint16(0x44, IMAGE_FILE_MACHINE_AMD64, true);
+    dv.setUint16(0x46, 3, true); // .text, .rdata (imports), .iatsec (IAT)
+    dv.setUint16(0x54, 240, true);
+    dv.setUint16(0x56, 0x0022, true);
+    const opt = 0x58;
+    dv.setUint16(opt, 0x20b, true);
+    dv.setUint32(opt + 16, 0x1000, true);
+    dv.setBigUint64(opt + 24, 0x140000000n, true);
+    dv.setUint32(opt + 32, 0x1000, true);
+    dv.setUint32(opt + 36, 0x200, true);
+    dv.setUint32(opt + 56, 0x4000, true);
+    dv.setUint32(opt + 60, 0x400, true);
+    dv.setUint16(opt + 70, IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA | IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE | IMAGE_DLLCHARACTERISTICS_NX_COMPAT, true);
+    dv.setUint32(opt + 108, 16, true);
+    // DataDirectory[0] = Export Directory at RVA 0x2100 (size 0x100) so `fn_entry` is symbolized
+    dv.setUint32(opt + 112 + 0, 0x2100, true);
+    dv.setUint32(opt + 112 + 4, 0x100, true);
+    // DataDirectory[1] = Import Directory at RVA 0x2000 (size 40)
+    dv.setUint32(opt + 112 + 8, 0x2000, true);
+    dv.setUint32(opt + 112 + 12, 40, true);
+    // Sections at opt + 240
+    const s0 = opt + 240;
+    // .text @ RVA 0x1000, file 0x1000 (11 bytes exact, no `ret`!)
+    writeAscii(out, s0, ".text");
+    dv.setUint32(s0 + 8, 11, true); dv.setUint32(s0 + 12, 0x1000, true);
+    dv.setUint32(s0 + 16, 11, true); dv.setUint32(s0 + 20, 0x1000, true);
+    dv.setUint32(s0 + 36, 0x60000020, true); // R | X | CODE
+    // .rdata @ RVA 0x2000, file 0x2000 (import descriptor + ILT + strings + export dir)
+    const s1 = s0 + 40;
+    writeAscii(out, s1, ".rdata");
+    dv.setUint32(s1 + 8, 0x1000, true); dv.setUint32(s1 + 12, 0x2000, true);
+    dv.setUint32(s1 + 16, 0x1000, true); dv.setUint32(s1 + 20, 0x2000, true);
+    dv.setUint32(s1 + 36, 0x40000040, true); // R | INITIALIZED_DATA
+    // .iatsec @ RVA 0x3000, file 0x3000 (holds IAT slot at 0x3000)
+    const s2 = s1 + 40;
+    writeAscii(out, s2, ".iatsec");
+    dv.setUint32(s2 + 8, 0x1000, true); dv.setUint32(s2 + 12, 0x3000, true);
+    dv.setUint32(s2 + 16, 0x1000, true); dv.setUint32(s2 + 20, 0x3000, true);
+    dv.setUint32(s2 + 36, iatWritable ? 0xc0000040 : 0x40000040, true); // R|W vs R-only!
+    // Code @ 0x1000 (11 bytes, tail-jumps straight to ExitProcess IAT with zero `ret`):
+    //   0x1000..0x1005: `mov eax, 0x050f9090` (`b8 90 90 0f 05`) (embedded 0f 05!)
+    //   0x1005..0x100b: `jmp qword ptr [rip + 0x1ff5]` (`ff 25 f5 1f 00 00`) -> RVA 0x100b + 0x1ff5 = 0x3000 (IAT!)
+    out.set([0xb8, 0x90, 0x90, 0x0f, 0x05, 0xff, 0x25, 0xf5, 0x1f, 0x00, 0x00], 0x1000);
+    // Export directory @ 0x2100 exporting `fn_entry` -> RVA 0x1000
+    dv.setUint32(0x2110, 1, true); // OrdinalBase
+    dv.setUint32(0x2114, 1, true); // NumberOfFunctions
+    dv.setUint32(0x2118, 1, true); // NumberOfNames
+    dv.setUint32(0x211c, 0x2140, true); // AddressOfFunctions
+    dv.setUint32(0x2120, 0x2148, true); // AddressOfNames
+    dv.setUint32(0x2124, 0x2150, true); // AddressOfNameOrdinals
+    dv.setUint32(0x2140, 0x1000, true);
+    dv.setUint32(0x2148, 0x2160, true);
+    dv.setUint16(0x2150, 0, true);
+    writeAscii(out, 0x2160, "fn_entry");
+    // Import descriptor @ 0x2000: OriginalFirstThunk=0x2040, Name=0x2080, FirstThunk(IAT)=0x3000
+    dv.setUint32(0x2000, 0x2040, true);
+    dv.setUint32(0x200c, 0x2080, true);
+    dv.setUint32(0x2010, 0x3000, true);
+    // ILT @ 0x2040 -> Hint/Name @ 0x20a0
+    dv.setBigUint64(0x2040, 0x20a0n, true);
+    dv.setBigUint64(0x3000, 0x20a0n, true);
+    writeAscii(out, 0x2080, "KERNEL32.dll");
+    dv.setUint16(0x20a0, 0, true);
+    writeAscii(out, 0x20a2, "ExitProcess");
+    return out;
+  };
+  const writableIatPe = buildPeWithIatSection(true);
+  const verWritableIat = verifyForeignPeContainer(writableIatPe, { allowedApis: ["ExitProcess"] });
+  assert.equal(verWritableIat.ok, false, "writable IAT target must disable embedded 0f 05 exemption and fail verify-pe");
+  assert.equal(verWritableIat.code, "pe-policy-refused");
+
+  const roIatPe = buildPeWithIatSection(false);
+  const verRoIat = verifyForeignPeContainer(roIatPe, { allowedApis: ["ExitProcess"] });
+  assert.equal(verRoIat.ok, true, "read-only IAT target should still verify cleanly");
 });
