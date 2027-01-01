@@ -528,6 +528,14 @@ function i8x16AllTrue(v: string): string {
   return "(ite (and " + parts.join(" ") + ") #x00000001 #x00000000)";
 }
 
+function i32Clz(x: string): string {
+  let acc = bv32(32);
+  for (let i = 0; i <= 31; i++) {
+    acc = "(ite (= ((_ extract " + String(i) + " " + String(i) + ") " + x + ") #b1) " + bv32(31 - i) + " " + acc + ")";
+  }
+  return acc;
+}
+
 function i32Ctz(x: string): string {
   let acc = bv32(32);
   for (let i = 31; i >= 0; i--) {
@@ -1654,6 +1662,15 @@ function stepWasmInsn(
   if (m === "i64.eqz") {
     const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i64.eqz underflow" };
     s.stack.push({ type: "i32", expr: "(ite (= " + a.expr + " #x0000000000000000) #x00000001 #x00000000)" });
+    return { ok: true, next: [s] };
+  }
+  if (m === "i32.clz") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i32.clz underflow" };
+    const sharedArg = shareWasmExpr(s, "i32", a.expr, prefix);
+    if (sharedArg === null) return { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded" };
+    const sharedRes = shareWasmExpr(s, "i32", i32Clz(sharedArg), prefix);
+    if (sharedRes === null) return { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded" };
+    s.stack.push({ type: "i32", expr: sharedRes });
     return { ok: true, next: [s] };
   }
   if (m === "i32.ctz") {
