@@ -22,7 +22,7 @@ type RoutineMeta = {
 
 const GROUP_B_ROUTINES: readonly RoutineMeta[] = [
   { id: "core/fnv1a_64", dir: "catalog/core/fnv1a_64@0.0.0/x86_64", pure: true, expectedBytes: 41, expectedFiles: 5 },
-  { id: "core/hash64_fast", dir: "catalog/core/hash64_fast@0.0.0/x86_64", pure: true, expectedBytes: 125 },
+  { id: "core/hash64_fast", dir: "catalog/core/hash64_fast@0.0.0/x86_64", pure: true, expectedBytes: 125, expectedFiles: 5 },
   { id: "core/parse_u64_dec", dir: "catalog/core/parse_u64_dec@0.0.0/x86_64", pure: true, expectedBytes: 87, expectedFiles: 5 },
   { id: "core/parse_i64_dec", dir: "catalog/core/parse_i64_dec@0.0.0/x86_64", pure: true, expectedBytes: 127, expectedFiles: 5 },
   { id: "core/parse_u64_hex", dir: "catalog/core/parse_u64_hex@0.0.0/x86_64", pure: true, expectedBytes: 95, expectedFiles: 5 },

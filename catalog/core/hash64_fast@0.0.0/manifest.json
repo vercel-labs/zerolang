@@ -109,10 +109,13 @@
       "files": {
         "intent.md": "sha256:35485c3166dc3daa6da0ee82f79396522e6d805a1509a124b4ed05908baa402b",
         "tests/public.json": "sha256:9f577a11df1d2dc6fdc2a152d04f9a7ae2206ceee50c7164b45bd257f99b7570",
-        "x86_64/code.hex": "sha256:dfb44fc1c44ad4cce07e2251b3efa5fea65a73337b24bc5631d11e61e4f3f631"
+        "x86_64/code.hex": "sha256:dfb44fc1c44ad4cce07e2251b3efa5fea65a73337b24bc5631d11e61e4f3f631",
+        "x86_64/proof.json": "sha256:b4e117098a24e8588480a7284350d2917d98345785495bc4c66a2b759e7071df",
+        "x86_64/spec.json": "sha256:a30b375006d4c1392f89fbd37265794d13153e7a496921163a2fdbe5f087f8d0"
       },
-      "bundle_digest": "sha256:050e8368e1fc96b00dfb86163e363611896289248a2c12da6b36edef7edfe6b5",
-      "tests_digest": "sha256:8b6202ede7b0222c2a92a9ced2bf022c95942d1775f5a159fe6ba1c3c669f3f7"
+      "bundle_digest": "sha256:759f8e83206915d1fcfaa035fa138cb6b9a933f5ee90bbcde9503209465d6afb",
+      "tests_digest": "sha256:8b6202ede7b0222c2a92a9ced2bf022c95942d1775f5a159fe6ba1c3c669f3f7",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): mem_unchanged_all, exact Murmur64A-style hash witnesses for seed == 0 at len == 0 (-> 0) and len == 1 with buf[0] in {0, 1} (-> 0x5825f5f3bd962979, 0xb09b25bfc7c41d07), and word/tail loop termination; arbitrary seeds, 8-byte blocks, and multi-byte streams are additionally verified by the concrete test suite."
     },
     "arm64": {
       "id": "core-arm64/hash64_fast",

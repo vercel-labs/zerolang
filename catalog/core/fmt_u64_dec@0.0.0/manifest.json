@@ -215,11 +215,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:eba25be4d9cf2b96ef63231ae6d2b5c276f19839b35c7ee72a6b22d3d6a0f287",
+        "arm64/proof.json": "sha256:77abdb27ae5d6746753e1e80390df50f6f81205a4af4015bcd2e45717afa3b72",
+        "arm64/spec.json": "sha256:1c10bf3ae2358a60ac6fc1887ba472c4cccdeafd757740249978ee7ffd7af0d9",
         "intent.md": "sha256:35a4469a934569dd845b35e81eb147a7261e08207da72bf7afcc4978abd4ed89",
         "tests/public.json": "sha256:c3286ee2b42f72289610c3e5f45ddc0d6496eed240e7e5b131841a4ad10c06ff"
       },
-      "bundle_digest": "sha256:dd3cc91e4ba91594103267576d19f0fce0c371619dca41210d440568cb9cf03d",
-      "tests_digest": "sha256:3a61e33feaeedc32ec9a2991017064a757af93f975f8faa9fce2401e7d8a9d7f"
+      "bundle_digest": "sha256:dcb5f0195e64ae2ed80bb1ce553f35a79364b6361727aa597b377af2a1286073",
+      "tests_digest": "sha256:3a61e33feaeedc32ec9a2991017064a757af93f975f8faa9fce2401e7d8a9d7f",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): frame_outside(dst, 0, 20), 1 <= written <= 20, exact decimal formatting for val == 0 ('0') and 1..9 ('1'..'9'), and emit/reverse loop termination; multi-digit values are additionally verified by the concrete test suite."
     },
     "wasm32": {
       "id": "core-wasm/fmt_u64_dec",
@@ -268,10 +271,13 @@
       "files": {
         "intent.md": "sha256:35a4469a934569dd845b35e81eb147a7261e08207da72bf7afcc4978abd4ed89",
         "wasm32/code.hex": "sha256:829bf0f95280630849b8d20d9126e6d2c20535b3dd2ec90751febe35fee827fa",
+        "wasm32/proof.json": "sha256:1cbd3f05aba746ce02327659469e4fc0f1bff320cae2be7e7c8d827d6d73b785",
+        "wasm32/spec.json": "sha256:6250e022e1d6c3793e95258f4ab2985bdca02e8ad5f2cafe5a000a5ebbcb3877",
         "wasm32/tests/public.json": "sha256:524107554280b3ba8b2a4de3826622cc1f5c62a32082424c08d7f77de2a0322e"
       },
-      "bundle_digest": "sha256:45d5c608c4ff4dd51e6131fadf9e5945a4d5de8e1e2a041578b75cc4b29b1e9c",
-      "tests_digest": "sha256:cf3b623089508ccf91a2c048f620a407cc40fafe13d62fd05fe3aabe6aedf742"
+      "bundle_digest": "sha256:5ecc61b22986437b3772be145c064fbcd3d86ae9e13d82012e5f4ca20b0a8c08",
+      "tests_digest": "sha256:cf3b623089508ccf91a2c048f620a407cc40fafe13d62fd05fe3aabe6aedf742",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): OOB -> 0 + mem_unchanged_all, frame_outside(dst, 0, 20), 1 <= len <= 20, exact decimal formatting for val == 0 ('0') and 1..9 ('1'..'9'), and emit/reverse loop termination; multi-digit values are additionally verified by the concrete test suite."
     }
   }
 }
