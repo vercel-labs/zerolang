@@ -1,0 +1,727 @@
+; tex/etc2_eac_block_decode@0.0.0 — linux-x86_64 (zerolang-simd-v1)
+; rdi=block(16B), rsi=mode(0|1), rdx=out_rgba(64B) -> rax (submode 0..4 or -1)
+; Stack (32B): [0]=submode, [8]=lo, [16]=hi, [24]=cw_or_pad
+; Packed RGB colors (r | (g<<8) | (b<<16)): r10=C0/CO, r11=C1/col_h, r12=C2/CV, r13=C3/(cw1|(cw2<<8))
+0000: 53                            ; push rbx
+0001: 55                            ; push rbp
+0002: 41 54                         ; push r12
+0004: 41 55                         ; push r13
+0006: 41 56                         ; push r14
+0008: 41 57                         ; push r15
+000a: 48 83 ec 20                   ; sub rsp, 32
+; Validate mode in {0, 1}
+000e: 48 83 fe 01                   ; cmp rsi, 1
+0012: 0f 87 ca 08 00 00             ; ja ret_err ; -> 0x8e2
+; r8 = rgb_off = mode << 3 (0 or 8)
+0018: 49 89 f0                      ; mov r8, rsi
+001b: 49 c1 e0 03                   ; shl r8, 3
+001f: 41 83 e0 08                   ; and r8d, 8 ; tag="int" [0..8]
+; Load big-endian hi(r9) = be32(block[r8+0..3]), lo(rax) = be32(block[r8+4..7])
+0023: 46 0f b6 0c 07                ; movzx r9d, byte [rdi+r8]
+0028: 49 c1 e1 08                   ; shl r9, 8
+002c: 42 0f b6 44 07 01             ; movzx eax, byte [rdi+r8+1]
+0032: 49 09 c1                      ; or r9, rax
+0035: 49 c1 e1 08                   ; shl r9, 8
+0039: 42 0f b6 44 07 02             ; movzx eax, byte [rdi+r8+2]
+003f: 49 09 c1                      ; or r9, rax
+0042: 49 c1 e1 08                   ; shl r9, 8
+0046: 42 0f b6 44 07 03             ; movzx eax, byte [rdi+r8+3]
+004c: 49 09 c1                      ; or r9, rax
+004f: 42 0f b6 44 07 04             ; movzx eax, byte [rdi+r8+4]
+0055: 48 c1 e0 08                   ; shl rax, 8
+0059: 42 0f b6 5c 07 05             ; movzx ebx, byte [rdi+r8+5]
+005f: 48 09 d8                      ; or rax, rbx
+0062: 48 c1 e0 08                   ; shl rax, 8
+0066: 42 0f b6 5c 07 06             ; movzx ebx, byte [rdi+r8+6]
+006c: 48 09 d8                      ; or rax, rbx
+006f: 48 c1 e0 08                   ; shl rax, 8
+0073: 42 0f b6 5c 07 07             ; movzx ebx, byte [rdi+r8+7]
+0079: 48 09 d8                      ; or rax, rbx
+007c: 4c 89 4c 24 10                ; mov qword [rsp+16], r9 ; hi
+0081: 48 89 44 24 08                ; mov qword [rsp+8], rax ; lo
+; Check diff = (r9 >> 1) & 1
+0086: 41 f6 c1 02                   ; test r9b, 2
+008a: 0f 85 8a 00 00 00             ; jnz m_diff_check ; -> 0x11a
+; === MODE 0: INDIVIDUAL ===
+0090: 48 c7 04 24 00 00 00 00       ; mov qword [rsp], 0
+; C0(r10): R1=(hi>>28)&15, G1=(hi>>20)&15, B1=(hi>>12)&15 -> expand 4->8
+0098: 44 89 c8                      ; mov eax, r9d
+009b: c1 e8 1c                      ; shr eax, 28
+009e: 6b c0 11                      ; imul eax, eax, 17 ; (v<<4)|v!
+00a1: 49 89 c2                      ; mov r10, rax
+00a4: 44 89 c8                      ; mov eax, r9d
+00a7: c1 e8 14                      ; shr eax, 20
+00aa: 83 e0 0f                      ; and eax, 15
+00ad: 6b c0 11                      ; imul eax, eax, 17
+00b0: c1 e0 08                      ; shl eax, 8
+00b3: 49 09 c2                      ; or r10, rax
+00b6: 44 89 c8                      ; mov eax, r9d
+00b9: c1 e8 0c                      ; shr eax, 12
+00bc: 83 e0 0f                      ; and eax, 15
+00bf: 6b c0 11                      ; imul eax, eax, 17
+00c2: c1 e0 10                      ; shl eax, 16
+00c5: 49 09 c2                      ; or r10, rax
+; C1(r11): R2=(hi>>24)&15, G2=(hi>>16)&15, B2=(hi>>8)&15
+00c8: 44 89 c8                      ; mov eax, r9d
+00cb: c1 e8 18                      ; shr eax, 24
+00ce: 83 e0 0f                      ; and eax, 15
+00d1: 6b c0 11                      ; imul eax, eax, 17
+00d4: 49 89 c3                      ; mov r11, rax
+00d7: 44 89 c8                      ; mov eax, r9d
+00da: c1 e8 10                      ; shr eax, 16
+00dd: 83 e0 0f                      ; and eax, 15
+00e0: 6b c0 11                      ; imul eax, eax, 17
+00e3: c1 e0 08                      ; shl eax, 8
+00e6: 49 09 c3                      ; or r11, rax
+00e9: 44 89 c8                      ; mov eax, r9d
+00ec: c1 e8 08                      ; shr eax, 8
+00ef: 83 e0 0f                      ; and eax, 15
+00f2: 6b c0 11                      ; imul eax, eax, 17
+00f5: c1 e0 10                      ; shl eax, 16
+00f8: 49 09 c3                      ; or r11, rax
+; r13 = cw1 | (cw2 << 8)
+00fb: 45 89 cd                      ; mov r13d, r9d
+00fe: 41 c1 ed 05                   ; shr r13d, 5
+0102: 41 83 e5 07                   ; and r13d, 7
+0106: 44 89 c8                      ; mov eax, r9d
+0109: c1 e8 02                      ; shr eax, 2
+010c: 83 e0 07                      ; and eax, 7
+010f: c1 e0 08                      ; shl eax, 8
+0112: 49 09 c5                      ; or r13, rax
+0115: e9 ee 04 00 00                ; jmp render_rgb ; -> 0x608
+; === DIFF == 1: CHECK R+dR, G+dG, B+dB ===
+; r10=R0, r11=G0, r12=B0, r13=R1, r14=G1, r15=B1
+011a: 45 89 ca                      ; m_diff_check: mov r10d, r9d
+011d: 41 c1 ea 1b                   ; shr r10d, 27 ; R0
+0121: 44 89 c8                      ; mov eax, r9d
+0124: c1 e0 05                      ; shl eax, 5
+0127: c1 f8 1d                      ; sar eax, 29 ; sext3(dR)
+012a: 48 63 c0                      ; movsxd rax, eax
+012d: 4d 8d 2c 02                   ; lea r13, [r10+rax] ; R1
+0131: 45 89 cb                      ; mov r11d, r9d
+0134: 41 c1 eb 13                   ; shr r11d, 19
+0138: 41 83 e3 1f                   ; and r11d, 31 ; G0
+013c: 44 89 c8                      ; mov eax, r9d
+013f: c1 e0 0d                      ; shl eax, 13
+0142: c1 f8 1d                      ; sar eax, 29 ; sext3(dG)
+0145: 48 63 c0                      ; movsxd rax, eax
+0148: 4d 8d 34 03                   ; lea r14, [r11+rax] ; G1
+014c: 45 89 cc                      ; mov r12d, r9d
+014f: 41 c1 ec 0b                   ; shr r12d, 11
+0153: 41 83 e4 1f                   ; and r12d, 31 ; B0
+0157: 44 89 c8                      ; mov eax, r9d
+015a: c1 e0 15                      ; shl eax, 21
+015d: c1 f8 1d                      ; sar eax, 29 ; sext3(dB)
+0160: 48 63 c0                      ; movsxd rax, eax
+0163: 4d 8d 3c 04                   ; lea r15, [r12+rax] ; B1
+0167: 49 83 fd 1f                   ; cmp r13, 31 ; R1 >u 31 -> T-mode!
+016b: 0f 87 ae 00 00 00             ; ja m_t ; -> 0x21f
+0171: 49 83 fe 1f                   ; cmp r14, 31 ; G1 >u 31 -> H-mode!
+0175: 0f 87 c5 01 00 00             ; ja m_h ; -> 0x340
+017b: 49 83 ff 1f                   ; cmp r15, 31 ; B1 >u 31 -> Planar!
+017f: 0f 87 7c 03 00 00             ; ja m_planar ; -> 0x501
+; === MODE 1: DIFFERENTIAL ===
+0185: 48 c7 04 24 01 00 00 00       ; mov qword [rsp], 1
+; Expand 5->8: (v<<3)|(v>>2) -> pack C0(r10), C1(r11)
+018d: 4c 89 d0                      ; mov rax, r10
+0190: 48 c1 e0 03                   ; shl rax, 3
+0194: 49 c1 ea 02                   ; shr r10, 2
+0198: 49 09 c2                      ; or r10, rax ; R0_8
+019b: 4c 89 d8                      ; mov rax, r11
+019e: 48 c1 e0 03                   ; shl rax, 3
+01a2: 49 c1 eb 02                   ; shr r11, 2
+01a6: 4c 09 d8                      ; or rax, r11 ; G0_8
+01a9: 48 c1 e0 08                   ; shl rax, 8
+01ad: 49 09 c2                      ; or r10, rax
+01b0: 4c 89 e0                      ; mov rax, r12
+01b3: 48 c1 e0 03                   ; shl rax, 3
+01b7: 49 c1 ec 02                   ; shr r12, 2
+01bb: 4c 09 e0                      ; or rax, r12 ; B0_8
+01be: 48 c1 e0 10                   ; shl rax, 16
+01c2: 49 09 c2                      ; or r10, rax ; C0 done
+01c5: 4c 89 e8                      ; mov rax, r13
+01c8: 48 c1 e0 03                   ; shl rax, 3
+01cc: 49 c1 ed 02                   ; shr r13, 2
+01d0: 4c 09 e8                      ; or rax, r13
+01d3: 49 89 c3                      ; mov r11, rax
+01d6: 4c 89 f0                      ; mov rax, r14
+01d9: 48 c1 e0 03                   ; shl rax, 3
+01dd: 49 c1 ee 02                   ; shr r14, 2
+01e1: 4c 09 f0                      ; or rax, r14
+01e4: 48 c1 e0 08                   ; shl rax, 8
+01e8: 49 09 c3                      ; or r11, rax
+01eb: 4c 89 f8                      ; mov rax, r15
+01ee: 48 c1 e0 03                   ; shl rax, 3
+01f2: 49 c1 ef 02                   ; shr r15, 2
+01f6: 4c 09 f8                      ; or rax, r15
+01f9: 48 c1 e0 10                   ; shl rax, 16
+01fd: 49 09 c3                      ; or r11, rax ; C1 done
+0200: 45 89 cd                      ; mov r13d, r9d
+0203: 41 c1 ed 05                   ; shr r13d, 5
+0207: 41 83 e5 07                   ; and r13d, 7
+020b: 44 89 c8                      ; mov eax, r9d
+020e: c1 e8 02                      ; shr eax, 2
+0211: 83 e0 07                      ; and eax, 7
+0214: c1 e0 08                      ; shl eax, 8
+0217: 49 09 c5                      ; or r13, rax
+021a: e9 e9 03 00 00                ; jmp render_rgb ; -> 0x608
+; === MODE 2: T-MODE ===
+021f: 48 c7 04 24 02 00 00 00       ; m_t: mov qword [rsp], 2
+; C0(r10): R1=(((hi>>27)&3)<<2)|((hi>>24)&3), G1=(hi>>20)&15, B1=(hi>>16)&15
+0227: 44 89 c8                      ; mov eax, r9d
+022a: c1 e8 1b                      ; shr eax, 27
+022d: 83 e0 03                      ; and eax, 3
+0230: c1 e0 02                      ; shl eax, 2
+0233: 44 89 cb                      ; mov ebx, r9d
+0236: c1 eb 18                      ; shr ebx, 24
+0239: 83 e3 03                      ; and ebx, 3
+023c: 09 d8                         ; or eax, ebx
+023e: 6b c0 11                      ; imul eax, eax, 17
+0241: 49 89 c2                      ; mov r10, rax
+0244: 44 89 c8                      ; mov eax, r9d
+0247: c1 e8 14                      ; shr eax, 20
+024a: 83 e0 0f                      ; and eax, 15
+024d: 6b c0 11                      ; imul eax, eax, 17
+0250: c1 e0 08                      ; shl eax, 8
+0253: 49 09 c2                      ; or r10, rax
+0256: 44 89 c8                      ; mov eax, r9d
+0259: c1 e8 10                      ; shr eax, 16
+025c: 83 e0 0f                      ; and eax, 15
+025f: 6b c0 11                      ; imul eax, eax, 17
+0262: c1 e0 10                      ; shl eax, 16
+0265: 49 09 c2                      ; or r10, rax
+; C2(r12): R2=(hi>>12)&15, G2=(hi>>8)&15, B2=(hi>>4)&15
+0268: 45 89 cc                      ; mov r12d, r9d
+026b: 41 c1 ec 0c                   ; shr r12d, 12
+026f: 41 83 e4 0f                   ; and r12d, 15
+0273: 45 6b e4 11                   ; imul r12d, r12d, 17 ; R2_8
+0277: 45 89 ce                      ; mov r14d, r9d
+027a: 41 c1 ee 08                   ; shr r14d, 8
+027e: 41 83 e6 0f                   ; and r14d, 15
+0282: 45 6b f6 11                   ; imul r14d, r14d, 17 ; G2_8
+0286: 45 89 cf                      ; mov r15d, r9d
+0289: 41 c1 ef 04                   ; shr r15d, 4
+028d: 41 83 e7 0f                   ; and r15d, 15
+0291: 45 6b ff 11                   ; imul r15d, r15d, 17 ; B2_8
+; d(rbp) = DIST_TBL[(((hi>>2)&3)<<1)|(hi&1)]
+0295: 44 89 c9                      ; mov ecx, r9d
+0298: c1 e9 02                      ; shr ecx, 2
+029b: 83 e1 03                      ; and ecx, 3
+029e: d1 e1                         ; shl ecx, 1
+02a0: 44 89 c8                      ; mov eax, r9d
+02a3: 83 e0 01                      ; and eax, 1
+02a6: 09 c1                         ; or ecx, eax
+02a8: c1 e1 03                      ; shl ecx, 3 ; * 8
+02ab: 48 bd 03 06 0b 10 17 20 29 40 ; mov rbp, 0x40292017100b0603
+02b5: 48 d3 ed                      ; shr rbp, cl
+02b8: 81 e5 ff 00 00 00             ; and ebp, 0xff ; d
+; C1(r11) = clamp(C2 + d), C3(r13) = clamp(C2 - d), C2(r12) = pack(R2,G2,B2)
+02be: 49 8d 04 2c                   ; lea rax, [r12+rbp]
+02c2: 48 3d ff 00 00 00             ; cmp rax, 255
+02c8: 76 05                         ; jbe t1r ; -> 0x2cf
+02ca: b8 ff 00 00 00                ; mov eax, 255
+02cf: 49 89 c3                      ; t1r: mov r11, rax
+02d2: 49 8d 04 2e                   ; lea rax, [r14+rbp]
+02d6: 48 3d ff 00 00 00             ; cmp rax, 255
+02dc: 76 05                         ; jbe t1g ; -> 0x2e3
+02de: b8 ff 00 00 00                ; mov eax, 255
+02e3: c1 e0 08                      ; t1g: shl eax, 8
+02e6: 49 09 c3                      ; or r11, rax
+02e9: 49 8d 04 2f                   ; lea rax, [r15+rbp]
+02ed: 48 3d ff 00 00 00             ; cmp rax, 255
+02f3: 76 05                         ; jbe t1b ; -> 0x2fa
+02f5: b8 ff 00 00 00                ; mov eax, 255
+02fa: c1 e0 10                      ; t1b: shl eax, 16
+02fd: 49 09 c3                      ; or r11, rax ; C1 done
+0300: 4c 89 e0                      ; mov rax, r12
+0303: 48 29 e8                      ; sub rax, rbp
+0306: 79 02                         ; jns t3r ; -> 0x30a
+0308: 31 c0                         ; xor eax, eax
+030a: 49 89 c5                      ; t3r: mov r13, rax
+030d: 4c 89 f0                      ; mov rax, r14
+0310: 48 29 e8                      ; sub rax, rbp
+0313: 79 02                         ; jns t3g ; -> 0x317
+0315: 31 c0                         ; xor eax, eax
+0317: c1 e0 08                      ; t3g: shl eax, 8
+031a: 49 09 c5                      ; or r13, rax
+031d: 4c 89 f8                      ; mov rax, r15
+0320: 48 29 e8                      ; sub rax, rbp
+0323: 79 02                         ; jns t3b ; -> 0x327
+0325: 31 c0                         ; xor eax, eax
+0327: c1 e0 10                      ; t3b: shl eax, 16
+032a: 49 09 c5                      ; or r13, rax ; C3 done
+032d: 49 c1 e6 08                   ; shl r14, 8
+0331: 4d 09 f4                      ; or r12, r14
+0334: 49 c1 e7 10                   ; shl r15, 16
+0338: 4d 09 fc                      ; or r12, r15 ; C2 done
+033b: e9 c8 02 00 00                ; jmp render_rgb ; -> 0x608
+; === MODE 3: H-MODE ===
+0340: 48 c7 04 24 03 00 00 00       ; m_h: mov qword [rsp], 3
+; Ca: R1(r10)=(hi>>27)&15, G1(r11)=(((hi>>24)&7)<<1)|((hi>>20)&1), B1(r12)=(((hi>>19)&1)<<3)|((hi>>15)&7)
+0348: 45 89 ca                      ; mov r10d, r9d
+034b: 41 c1 ea 1b                   ; shr r10d, 27
+034f: 41 83 e2 0f                   ; and r10d, 15
+0353: 45 6b d2 11                   ; imul r10d, r10d, 17 ; R1
+0357: 45 89 cb                      ; mov r11d, r9d
+035a: 41 c1 eb 18                   ; shr r11d, 24
+035e: 41 83 e3 07                   ; and r11d, 7
+0362: 41 d1 e3                      ; shl r11d, 1
+0365: 44 89 c8                      ; mov eax, r9d
+0368: c1 e8 14                      ; shr eax, 20
+036b: 83 e0 01                      ; and eax, 1
+036e: 41 09 c3                      ; or r11d, eax
+0371: 45 6b db 11                   ; imul r11d, r11d, 17 ; G1
+0375: 45 89 cc                      ; mov r12d, r9d
+0378: 41 c1 ec 13                   ; shr r12d, 19
+037c: 41 83 e4 01                   ; and r12d, 1
+0380: 41 c1 e4 03                   ; shl r12d, 3
+0384: 44 89 c8                      ; mov eax, r9d
+0387: c1 e8 0f                      ; shr eax, 15
+038a: 83 e0 07                      ; and eax, 7
+038d: 41 09 c4                      ; or r12d, eax
+0390: 45 6b e4 11                   ; imul r12d, r12d, 17 ; B1
+; Cb: R2(r13)=(hi>>11)&15, G2(r14)=(hi>>7)&15, B2(r15)=(hi>>3)&15
+0394: 45 89 cd                      ; mov r13d, r9d
+0397: 41 c1 ed 0b                   ; shr r13d, 11
+039b: 41 83 e5 0f                   ; and r13d, 15
+039f: 45 6b ed 11                   ; imul r13d, r13d, 17
+03a3: 45 89 ce                      ; mov r14d, r9d
+03a6: 41 c1 ee 07                   ; shr r14d, 7
+03aa: 41 83 e6 0f                   ; and r14d, 15
+03ae: 45 6b f6 11                   ; imul r14d, r14d, 17
+03b2: 45 89 cf                      ; mov r15d, r9d
+03b5: 41 c1 ef 03                   ; shr r15d, 3
+03b9: 41 83 e7 0f                   ; and r15d, 15
+03bd: 45 6b ff 11                   ; imul r15d, r15d, 17
+; da = (((hi>>2)&1)<<2) | ((hi&1)<<1) | (va >= vb ? 1 : 0)
+03c1: 44 89 d0                      ; mov eax, r10d
+03c4: c1 e0 10                      ; shl eax, 16
+03c7: 44 89 db                      ; mov ebx, r11d
+03ca: c1 e3 08                      ; shl ebx, 8
+03cd: 09 d8                         ; or eax, ebx
+03cf: 44 09 e0                      ; or eax, r12d ; va
+03d2: 44 89 eb                      ; mov ebx, r13d
+03d5: c1 e3 10                      ; shl ebx, 16
+03d8: 44 89 f5                      ; mov ebp, r14d
+03db: c1 e5 08                      ; shl ebp, 8
+03de: 09 eb                         ; or ebx, ebp
+03e0: 44 09 fb                      ; or ebx, r15d ; vb
+03e3: 31 c9                         ; xor ecx, ecx
+03e5: 39 d8                         ; cmp eax, ebx
+03e7: 72 03                         ; jb h_lt ; -> 0x3ec
+03e9: 48 ff c1                      ; inc rcx
+03ec: 44 89 c8                      ; h_lt: mov eax, r9d
+03ef: 83 e0 04                      ; and eax, 4
+03f2: 09 c1                         ; or ecx, eax
+03f4: 44 89 c8                      ; mov eax, r9d
+03f7: 83 e0 01                      ; and eax, 1
+03fa: d1 e0                         ; shl eax, 1
+03fc: 09 c1                         ; or ecx, eax
+03fe: c1 e1 03                      ; shl ecx, 3 ; da*8
+0401: 48 bd 03 06 0b 10 17 20 29 40 ; mov rbp, 0x40292017100b0603
+040b: 48 d3 ed                      ; shr rbp, cl
+040e: 81 e5 ff 00 00 00             ; and ebp, 0xff ; d
+; Save Cb in [rsp+24] packed so we can pack C0(r10), C1(r11), C2(r12), C3(r13) cleanly!
+; First build C0(rbx)=clamp(Ca+d) and C1(rcx)=clamp(Ca-d) using r10,r11,r12, then overwrite r10=rbx, r11=rcx!
+0414: 49 8d 04 2a                   ; lea rax, [r10+rbp]
+0418: 48 3d ff 00 00 00             ; cmp rax, 255
+041e: 76 05                         ; jbe h0r ; -> 0x425
+0420: b8 ff 00 00 00                ; mov eax, 255
+0425: 48 89 c3                      ; h0r: mov rbx, rax
+0428: 49 8d 04 2b                   ; lea rax, [r11+rbp]
+042c: 48 3d ff 00 00 00             ; cmp rax, 255
+0432: 76 05                         ; jbe h0g ; -> 0x439
+0434: b8 ff 00 00 00                ; mov eax, 255
+0439: c1 e0 08                      ; h0g: shl eax, 8
+043c: 48 09 c3                      ; or rbx, rax
+043f: 49 8d 04 2c                   ; lea rax, [r12+rbp]
+0443: 48 3d ff 00 00 00             ; cmp rax, 255
+0449: 76 05                         ; jbe h0b ; -> 0x450
+044b: b8 ff 00 00 00                ; mov eax, 255
+0450: c1 e0 10                      ; h0b: shl eax, 16
+0453: 48 09 c3                      ; or rbx, rax ; C0 in rbx
+0456: 4c 89 d0                      ; mov rax, r10
+0459: 48 29 e8                      ; sub rax, rbp
+045c: 79 02                         ; jns h1r ; -> 0x460
+045e: 31 c0                         ; xor eax, eax
+0460: 48 89 c1                      ; h1r: mov rcx, rax
+0463: 4c 89 d8                      ; mov rax, r11
+0466: 48 29 e8                      ; sub rax, rbp
+0469: 79 02                         ; jns h1g ; -> 0x46d
+046b: 31 c0                         ; xor eax, eax
+046d: c1 e0 08                      ; h1g: shl eax, 8
+0470: 48 09 c1                      ; or rcx, rax
+0473: 4c 89 e0                      ; mov rax, r12
+0476: 48 29 e8                      ; sub rax, rbp
+0479: 79 02                         ; jns h1b ; -> 0x47d
+047b: 31 c0                         ; xor eax, eax
+047d: c1 e0 10                      ; h1b: shl eax, 16
+0480: 48 09 c1                      ; or rcx, rax ; C1 in rcx
+0483: 49 89 da                      ; mov r10, rbx ; C0
+0486: 49 89 cb                      ; mov r11, rcx ; C1
+; Now C2(r12)=clamp(Cb+d), C3(rbx)=clamp(Cb-d) using r13,r14,r15, then r13=rbx!
+0489: 49 8d 44 2d 00                ; lea rax, [r13+rbp]
+048e: 48 3d ff 00 00 00             ; cmp rax, 255
+0494: 76 05                         ; jbe h2r ; -> 0x49b
+0496: b8 ff 00 00 00                ; mov eax, 255
+049b: 49 89 c4                      ; h2r: mov r12, rax
+049e: 49 8d 04 2e                   ; lea rax, [r14+rbp]
+04a2: 48 3d ff 00 00 00             ; cmp rax, 255
+04a8: 76 05                         ; jbe h2g ; -> 0x4af
+04aa: b8 ff 00 00 00                ; mov eax, 255
+04af: c1 e0 08                      ; h2g: shl eax, 8
+04b2: 49 09 c4                      ; or r12, rax
+04b5: 49 8d 04 2f                   ; lea rax, [r15+rbp]
+04b9: 48 3d ff 00 00 00             ; cmp rax, 255
+04bf: 76 05                         ; jbe h2b ; -> 0x4c6
+04c1: b8 ff 00 00 00                ; mov eax, 255
+04c6: c1 e0 10                      ; h2b: shl eax, 16
+04c9: 49 09 c4                      ; or r12, rax ; C2
+04cc: 4c 89 e8                      ; mov rax, r13
+04cf: 48 29 e8                      ; sub rax, rbp
+04d2: 79 02                         ; jns h3r ; -> 0x4d6
+04d4: 31 c0                         ; xor eax, eax
+04d6: 48 89 c3                      ; h3r: mov rbx, rax
+04d9: 4c 89 f0                      ; mov rax, r14
+04dc: 48 29 e8                      ; sub rax, rbp
+04df: 79 02                         ; jns h3g ; -> 0x4e3
+04e1: 31 c0                         ; xor eax, eax
+04e3: c1 e0 08                      ; h3g: shl eax, 8
+04e6: 48 09 c3                      ; or rbx, rax
+04e9: 4c 89 f8                      ; mov rax, r15
+04ec: 48 29 e8                      ; sub rax, rbp
+04ef: 79 02                         ; jns h3b ; -> 0x4f3
+04f1: 31 c0                         ; xor eax, eax
+04f3: c1 e0 10                      ; h3b: shl eax, 16
+04f6: 48 09 c3                      ; or rbx, rax
+04f9: 49 89 dd                      ; mov r13, rbx ; C3
+04fc: e9 07 01 00 00                ; jmp render_rgb ; -> 0x608
+; === MODE 4: PLANAR ===
+; Pack CO->r10, col_h->r11, CV->r12 (r | (g<<8) | (b<<16))
+0501: 48 c7 04 24 04 00 00 00       ; m_planar: mov qword [rsp], 4
+0509: 4c 8b 7c 24 08                ; mov r15, qword [rsp+8] ; lo
+; RO=(hi>>25)&63 -> ex6
+050e: 44 89 c8                      ; mov eax, r9d
+0511: c1 e8 19                      ; shr eax, 25
+0514: 83 e0 3f                      ; and eax, 63
+0517: 89 c3                         ; mov ebx, eax
+0519: c1 e0 02                      ; shl eax, 2
+051c: c1 eb 04                      ; shr ebx, 4
+051f: 09 d8                         ; or eax, ebx
+0521: 49 89 c2                      ; mov r10, rax
+; GO=(((hi>>24)&1)<<6)|((hi>>17)&63) -> ex7
+0524: 44 89 c8                      ; mov eax, r9d
+0527: c1 e8 12                      ; shr eax, 18
+052a: 83 e0 40                      ; and eax, 64
+052d: 44 89 cb                      ; mov ebx, r9d
+0530: c1 eb 11                      ; shr ebx, 17
+0533: 83 e3 3f                      ; and ebx, 63
+0536: 09 d8                         ; or eax, ebx
+0538: 89 c3                         ; mov ebx, eax
+053a: d1 e0                         ; shl eax, 1
+053c: c1 eb 06                      ; shr ebx, 6
+053f: 09 d8                         ; or eax, ebx
+0541: c1 e0 08                      ; shl eax, 8
+0544: 49 09 c2                      ; or r10, rax
+; BO=(((hi>>16)&1)<<5)|(((hi>>11)&3)<<3)|((hi>>7)&7) -> ex6
+0547: 44 89 c8                      ; mov eax, r9d
+054a: c1 e8 0b                      ; shr eax, 11
+054d: 83 e0 20                      ; and eax, 32
+0550: 44 89 cb                      ; mov ebx, r9d
+0553: c1 eb 08                      ; shr ebx, 8
+0556: 83 e3 18                      ; and ebx, 24
+0559: 09 d8                         ; or eax, ebx
+055b: 44 89 cb                      ; mov ebx, r9d
+055e: c1 eb 07                      ; shr ebx, 7
+0561: 83 e3 07                      ; and ebx, 7
+0564: 09 d8                         ; or eax, ebx
+0566: 89 c3                         ; mov ebx, eax
+0568: c1 e0 02                      ; shl eax, 2
+056b: c1 eb 04                      ; shr ebx, 4
+056e: 09 d8                         ; or eax, ebx
+0570: c1 e0 10                      ; shl eax, 16
+0573: 49 09 c2                      ; or r10, rax ; CO done
+; RH=(((hi>>2)&31)<<1)|(hi&1) -> ex6
+0576: 44 89 c8                      ; mov eax, r9d
+0579: d1 e8                         ; shr eax, 1
+057b: 83 e0 3e                      ; and eax, 62
+057e: 44 89 cb                      ; mov ebx, r9d
+0581: 83 e3 01                      ; and ebx, 1
+0584: 09 d8                         ; or eax, ebx
+0586: 89 c3                         ; mov ebx, eax
+0588: c1 e0 02                      ; shl eax, 2
+058b: c1 eb 04                      ; shr ebx, 4
+058e: 09 d8                         ; or eax, ebx
+0590: 49 89 c3                      ; mov r11, rax
+; GH=(lo>>25)&127 -> ex7
+0593: 44 89 f8                      ; mov eax, r15d
+0596: c1 e8 19                      ; shr eax, 25
+0599: 83 e0 7f                      ; and eax, 127
+059c: 89 c3                         ; mov ebx, eax
+059e: d1 e0                         ; shl eax, 1
+05a0: c1 eb 06                      ; shr ebx, 6
+05a3: 09 d8                         ; or eax, ebx
+05a5: c1 e0 08                      ; shl eax, 8
+05a8: 49 09 c3                      ; or r11, rax
+; BH=(lo>>19)&63 -> ex6
+05ab: 44 89 f8                      ; mov eax, r15d
+05ae: c1 e8 13                      ; shr eax, 19
+05b1: 83 e0 3f                      ; and eax, 63
+05b4: 89 c3                         ; mov ebx, eax
+05b6: c1 e0 02                      ; shl eax, 2
+05b9: c1 eb 04                      ; shr ebx, 4
+05bc: 09 d8                         ; or eax, ebx
+05be: c1 e0 10                      ; shl eax, 16
+05c1: 49 09 c3                      ; or r11, rax ; col_h done
+; RV=(lo>>13)&63 -> ex6
+05c4: 44 89 f8                      ; mov eax, r15d
+05c7: c1 e8 0d                      ; shr eax, 13
+05ca: 83 e0 3f                      ; and eax, 63
+05cd: 89 c3                         ; mov ebx, eax
+05cf: c1 e0 02                      ; shl eax, 2
+05d2: c1 eb 04                      ; shr ebx, 4
+05d5: 09 d8                         ; or eax, ebx
+05d7: 49 89 c4                      ; mov r12, rax
+; GV=(lo>>6)&127 -> ex7
+05da: 44 89 f8                      ; mov eax, r15d
+05dd: c1 e8 06                      ; shr eax, 6
+05e0: 83 e0 7f                      ; and eax, 127
+05e3: 89 c3                         ; mov ebx, eax
+05e5: d1 e0                         ; shl eax, 1
+05e7: c1 eb 06                      ; shr ebx, 6
+05ea: 09 d8                         ; or eax, ebx
+05ec: c1 e0 08                      ; shl eax, 8
+05ef: 49 09 c4                      ; or r12, rax
+; BV=lo&63 -> ex6
+05f2: 44 89 f8                      ; mov eax, r15d
+05f5: 83 e0 3f                      ; and eax, 63
+05f8: 89 c3                         ; mov ebx, eax
+05fa: c1 e0 02                      ; shl eax, 2
+05fd: c1 eb 04                      ; shr ebx, 4
+0600: 09 d8                         ; or eax, ebx
+0602: c1 e0 10                      ; shl eax, 16
+0605: 49 09 c4                      ; or r12, rax ; CV done
+; === RENDER 4×4 RGB PIXELS (r14 = y = 0..3, r15 = x = 0..3) ===
+0608: 45 31 f6                      ; render_rgb: xor r14d, r14d
+060b: 49 83 fe 04                   ; y_lp: cmp r14, 4
+060f: 0f 83 86 01 00 00             ; jae eac_chk ; -> 0x79b
+0615: 45 31 ff                      ; xor r15d, r15d
+0618: 49 83 ff 04                   ; x_lp: cmp r15, 4
+061c: 0f 83 71 01 00 00             ; jae y_nx ; -> 0x793
+; Check submode == 4 (Planar)
+0622: 48 83 3c 24 04                ; cmp qword [rsp], 4
+0627: 0f 85 6f 00 00 00             ; jne not_planar ; -> 0x69c
+; Planar: compute R,G,B for ch=0,8,16 in loop? Unroll 3 channels cleanly -> pack into r8d = R|(G<<8)|(B<<16)|(255<<24)!
+062d: 41 b8 00 00 00 ff             ; mov r8d, 0xff000000
+0633: 31 c9                         ; xor ecx, ecx ; shift = 0, 8, 16
+0635: 48 83 f9 18                   ; pl_ch: cmp rcx, 24
+0639: 0f 83 3d 01 00 00             ; jae store_px ; -> 0x77c
+063f: 4c 89 d0                      ; mov rax, r10 ; CO
+0642: 48 d3 e8                      ; shr rax, cl
+0645: 25 ff 00 00 00                ; and eax, 0xff ; co
+064a: 4c 89 db                      ; mov rbx, r11 ; col_h
+064d: 48 d3 eb                      ; shr rbx, cl
+0650: 81 e3 ff 00 00 00             ; and ebx, 0xff ; col_h
+0656: 48 29 c3                      ; sub rbx, rax ; col_h - co
+0659: 49 0f af df                   ; imul rbx, r15 ; * x
+065d: 4c 89 e5                      ; mov rbp, r12 ; CV
+0660: 48 d3 ed                      ; shr rbp, cl
+0663: 81 e5 ff 00 00 00             ; and ebp, 0xff ; cv
+0669: 48 29 c5                      ; sub rbp, rax ; cv - co
+066c: 49 0f af ee                   ; imul rbp, r14 ; * y
+0670: 48 01 eb                      ; add rbx, rbp
+0673: 48 8d 44 83 02                ; lea rax, [rbx+rax*4+2]
+0678: 48 c1 f8 02                   ; sar rax, 2
+067c: 48 85 c0                      ; test rax, rax
+067f: 79 02                         ; jns pl_hi ; -> 0x683
+0681: 31 c0                         ; xor eax, eax
+0683: 48 3d ff 00 00 00             ; pl_hi: cmp rax, 255
+0689: 76 05                         ; jbe pl_pk ; -> 0x690
+068b: b8 ff 00 00 00                ; mov eax, 255
+0690: 48 d3 e0                      ; pl_pk: shl rax, cl
+0693: 49 09 c0                      ; or r8, rax
+0696: 48 83 c1 08                   ; add rcx, 8
+069a: eb 99                         ; jmp pl_ch ; -> 0x635
+; Non-planar: pix_i(ecx) = x*4 + y; sel(rbx) = (((lo>>(pi+16))&1)<<1) | ((lo>>pi)&1)
+069c: 4b 8d 0c be                   ; not_planar: lea rcx, [r14+r15*4] ; pi
+06a0: 48 8b 44 24 08                ; mov rax, qword [rsp+8] ; lo
+06a5: 48 d3 e8                      ; shr rax, cl
+06a8: 89 c3                         ; mov ebx, eax
+06aa: 83 e3 01                      ; and ebx, 1 ; lsb
+06ad: c1 e8 0f                      ; shr eax, 15
+06b0: 83 e0 02                      ; and eax, 2 ; msb<<1
+06b3: 09 c3                         ; or ebx, eax ; sel (0..3)
+; If submode >= 2 (T/H): select C0..C3 directly!
+06b5: 48 83 3c 24 02                ; cmp qword [rsp], 2
+06ba: 72 26                         ; jb ind_diff_px ; -> 0x6e2
+06bc: 4d 89 d0                      ; mov r8, r10
+06bf: 85 db                         ; test ebx, ebx
+06c1: 74 13                         ; jz th_alpha ; -> 0x6d6
+06c3: 4d 89 d8                      ; mov r8, r11
+06c6: 83 fb 01                      ; cmp ebx, 1
+06c9: 74 0b                         ; je th_alpha ; -> 0x6d6
+06cb: 4d 89 e0                      ; mov r8, r12
+06ce: 83 fb 02                      ; cmp ebx, 2
+06d1: 74 03                         ; je th_alpha ; -> 0x6d6
+06d3: 4d 89 e8                      ; mov r8, r13
+06d6: 41 81 c8 00 00 00 ff          ; th_alpha: or r8d, 0xff000000
+06dd: e9 9a 00 00 00                ; jmp store_px ; -> 0x77c
+; Individual/Differential: subblock = (hi&1) ? (y>=2) : (x>=2)
+06e2: 48 8b 44 24 10                ; ind_diff_px: mov rax, qword [rsp+16] ; hi
+06e7: a8 01                         ; test al, 1
+06e9: 74 06                         ; jz sb_x ; -> 0x6f1
+06eb: 49 83 fe 02                   ; cmp r14, 2
+06ef: eb 04                         ; jmp sb_sel ; -> 0x6f5
+06f1: 49 83 ff 02                   ; sb_x: cmp r15, 2
+06f5: 73 0b                         ; sb_sel: jae sb_1 ; -> 0x702
+06f7: 4c 89 d5                      ; mov rbp, r10 ; base = C0
+06fa: 4c 89 e9                      ; mov rcx, r13
+06fd: 83 e1 07                      ; and ecx, 7 ; cw1
+0700: eb 0d                         ; jmp get_mod ; -> 0x70f
+0702: 4c 89 dd                      ; sb_1: mov rbp, r11 ; base = C1
+0705: 4c 89 e9                      ; mov rcx, r13
+0708: 48 c1 e9 08                   ; shr rcx, 8
+070c: 83 e1 07                      ; and ecx, 7 ; cw2
+; Modifier: (sel&1)? LARGE : SMALL; shift by cw*8; negate if sel&2
+070f: c1 e1 03                      ; get_mod: shl ecx, 3
+0712: f6 c3 01                      ; test bl, 1
+0715: 75 0c                         ; jnz mod_lg ; -> 0x723
+0717: 48 b8 02 05 09 0d 12 18 21 2f ; mov rax, 0x2f2118120d090502
+0721: eb 0a                         ; jmp mod_sh ; -> 0x72d
+0723: 48 b8 08 11 1d 2a 3c 50 6a b7 ; mod_lg: mov rax, 0xb76a503c2a1d1108
+072d: 48 d3 e8                      ; mod_sh: shr rax, cl
+0730: 25 ff 00 00 00                ; and eax, 0xff
+0735: f6 c3 02                      ; test bl, 2
+0738: 74 03                         ; jz mod_ok ; -> 0x73d
+073a: 48 f7 d8                      ; neg rax
+; Add mod(rbx) to each of R,G,B in rbp -> pack into r8d | 0xff000000
+073d: 48 89 c3                      ; mod_ok: mov rbx, rax
+0740: 41 b8 00 00 00 ff             ; mov r8d, 0xff000000
+0746: 31 c9                         ; xor ecx, ecx ; shift = 0,8,16
+0748: 48 83 f9 18                   ; id_ch: cmp rcx, 24
+074c: 73 2e                         ; jae store_px ; -> 0x77c
+074e: 48 89 e8                      ; mov rax, rbp
+0751: 48 d3 e8                      ; shr rax, cl
+0754: 25 ff 00 00 00                ; and eax, 0xff
+0759: 48 01 d8                      ; add rax, rbx
+075c: 48 85 c0                      ; test rax, rax
+075f: 79 02                         ; jns id_hi ; -> 0x763
+0761: 31 c0                         ; xor eax, eax
+0763: 48 3d ff 00 00 00             ; id_hi: cmp rax, 255
+0769: 76 05                         ; jbe id_pk ; -> 0x770
+076b: b8 ff 00 00 00                ; mov eax, 255
+0770: 48 d3 e0                      ; id_pk: shl rax, cl
+0773: 49 09 c0                      ; or r8, rax
+0776: 48 83 c1 08                   ; add rcx, 8
+077a: eb cc                         ; jmp id_ch ; -> 0x748
+; Store packed RGBA8 pixel r8d at out_rgba[((y*4+x)<<2) & 0x3c]
+077c: 4b 8d 04 b7                   ; store_px: lea rax, [r15+r14*4] ; y*4 + x
+0780: 48 c1 e0 02                   ; shl rax, 2
+0784: 83 e0 3c                      ; and eax, 0x3c ; tag="int" [0..60]
+0787: 44 89 04 02                   ; mov dword [rdx+rax], r8d
+078b: 49 ff c7                      ; inc r15
+078e: e9 85 fe ff ff                ; jmp x_lp ; -> 0x618
+0793: 49 ff c6                      ; y_nx: inc r14
+0796: e9 70 fe ff ff                ; jmp y_lp ; -> 0x60b
+; === EAC 8-BIT ALPHA PASS (when rsi == 1) ===
+079b: 48 85 f6                      ; eac_chk: test rsi, rsi
+079e: 0f 84 2b 01 00 00             ; jz ret_ok ; -> 0x8cf
+; base(r10)=block[0], mul(r11)=block[1]>>4, tbl(rax)=block[1]&15
+07a4: 44 0f b6 17                   ; movzx r10d, byte [rdi]
+07a8: 0f b6 47 01                   ; movzx eax, byte [rdi+1]
+07ac: 89 c3                         ; mov ebx, eax
+07ae: c1 eb 04                      ; shr ebx, 4
+07b1: 49 89 db                      ; mov r11, rbx ; mul
+07b4: 83 e0 0f                      ; and eax, 15 ; tbl
+; Load 48-bit big-endian block[2..7] into r12
+07b7: 44 0f b6 67 02                ; movzx r12d, byte [rdi+2]
+07bc: 49 c1 e4 08                   ; shl r12, 8
+07c0: 0f b6 5f 03                   ; movzx ebx, byte [rdi+3]
+07c4: 49 09 dc                      ; or r12, rbx
+07c7: 49 c1 e4 08                   ; shl r12, 8
+07cb: 0f b6 5f 04                   ; movzx ebx, byte [rdi+4]
+07cf: 49 09 dc                      ; or r12, rbx
+07d2: 49 c1 e4 08                   ; shl r12, 8
+07d6: 0f b6 5f 05                   ; movzx ebx, byte [rdi+5]
+07da: 49 09 dc                      ; or r12, rbx
+07dd: 49 c1 e4 08                   ; shl r12, 8
+07e1: 0f b6 5f 06                   ; movzx ebx, byte [rdi+6]
+07e5: 49 09 dc                      ; or r12, rbx
+07e8: 49 c1 e4 08                   ; shl r12, 8
+07ec: 0f b6 5f 07                   ; movzx ebx, byte [rdi+7]
+07f0: 49 09 dc                      ; or r12, rbx
+; Select 16-bit table row into r13
+07f3: 89 c1                         ; mov ecx, eax
+07f5: c1 e9 02                      ; shr ecx, 2 ; grp (0..3)
+07f8: 49 bd 52 e8 62 e9 41 c7 31 c5 ; mov r13, 0xc531c741e962e852
+0802: 85 c9                         ; test ecx, ecx
+0804: 74 28                         ; jz eac_sh ; -> 0x82e
+0806: 49 bd 52 b7 62 a8 63 a7 42 a7 ; mov r13, 0xa742a763a862b752
+0810: 83 f9 01                      ; cmp ecx, 1
+0813: 74 19                         ; je eac_sh ; -> 0x82e
+0815: 49 bd 51 97 41 97 31 97 41 96 ; mov r13, 0x9641973197419751
+081f: 83 f9 02                      ; cmp ecx, 2
+0822: 74 0a                         ; je eac_sh ; -> 0x82e
+0824: 49 bd 32 96 10 92 53 87 42 86 ; mov r13, 0x8642875392109632
+082e: 89 c1                         ; eac_sh: mov ecx, eax
+0830: 83 e1 03                      ; and ecx, 3
+0833: c1 e1 04                      ; shl ecx, 4 ; (tbl&3)*16
+0836: 49 d3 ed                      ; shr r13, cl
+0839: 41 81 e5 ff ff 00 00          ; and r13d, 0xffff ; tbl_row
+; Loop y(r14)=0..3, x(r15)=0..3
+0840: 45 31 f6                      ; xor r14d, r14d
+0843: 49 83 fe 04                   ; ey_lp: cmp r14, 4
+0847: 0f 83 82 00 00 00             ; jae ret_ok ; -> 0x8cf
+084d: 45 31 ff                      ; xor r15d, r15d
+0850: 49 83 ff 04                   ; ex_lp: cmp r15, 4
+0854: 73 71                         ; jae ey_nx ; -> 0x8c7
+; shift(ecx) = 45 - (x*4+y)*3
+0856: 4b 8d 04 be                   ; lea rax, [r14+r15*4]
+085a: 48 6b c0 03                   ; imul rax, rax, 3
+085e: b9 2d 00 00 00                ; mov ecx, 45
+0863: 29 c1                         ; sub ecx, eax
+0865: 4c 89 e0                      ; mov rax, r12
+0868: 48 d3 e8                      ; shr rax, cl
+086b: 83 e0 07                      ; and eax, 7 ; idx3
+086e: 83 f8 04                      ; cmp eax, 4
+0871: 72 11                         ; jb eac_neg ; -> 0x884
+0873: 8d 48 fc                      ; lea ecx, [rax-4]
+0876: c1 e1 02                      ; shl ecx, 2
+0879: 4c 89 e8                      ; mov rax, r13
+087c: 48 d3 e8                      ; shr rax, cl
+087f: 83 e0 0f                      ; and eax, 15
+0882: eb 14                         ; jmp eac_mul ; -> 0x898
+0884: 89 c1                         ; eac_neg: mov ecx, eax
+0886: c1 e1 02                      ; shl ecx, 2
+0889: 4c 89 e8                      ; mov rax, r13
+088c: 48 d3 e8                      ; shr rax, cl
+088f: 83 e0 0f                      ; and eax, 15
+0892: 48 ff c0                      ; inc rax
+0895: 48 f7 d8                      ; neg rax
+0898: 49 0f af c3                   ; eac_mul: imul rax, r11
+089c: 4c 01 d0                      ; add rax, r10
+089f: 48 85 c0                      ; test rax, rax
+08a2: 79 02                         ; jns eac_hi ; -> 0x8a6
+08a4: 31 c0                         ; xor eax, eax
+08a6: 48 3d ff 00 00 00             ; eac_hi: cmp rax, 255
+08ac: 76 05                         ; jbe eac_st ; -> 0x8b3
+08ae: b8 ff 00 00 00                ; mov eax, 255
+08b3: 4b 8d 1c b7                   ; eac_st: lea rbx, [r15+r14*4]
+08b7: 48 c1 e3 02                   ; shl rbx, 2
+08bb: 83 e3 3c                      ; and ebx, 0x3c
+08be: 88 44 1a 03                   ; mov byte [rdx+rbx+3], al
+08c2: 49 ff c7                      ; inc r15
+08c5: eb 89                         ; jmp ex_lp ; -> 0x850
+08c7: 49 ff c6                      ; ey_nx: inc r14
+08ca: e9 74 ff ff ff                ; jmp ey_lp ; -> 0x843
+08cf: 48 8b 04 24                   ; ret_ok: mov rax, qword [rsp] ; submode
+08d3: 48 83 c4 20                   ; ret_cmn: add rsp, 32
+08d7: 41 5f                         ; pop r15
+08d9: 41 5e                         ; pop r14
+08db: 41 5d                         ; pop r13
+08dd: 41 5c                         ; pop r12
+08df: 5d                            ; pop rbp
+08e0: 5b                            ; pop rbx
+08e1: c3                            ; ret
+08e2: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
+08e9: eb e8                         ; jmp ret_cmn ; -> 0x8d3
