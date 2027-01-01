@@ -1,0 +1,145 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "quantize_mixed_dc_ac_fc0",
+      "buffers": {
+        "coef": "7800d3ff1e00f4ff40001600eeff0900dfff0f000700fcff0b00f8ff0300feff",
+        "cfg": "0e00000014000000070000000a00000000000000000000000000000000000000",
+        "qout": "0000000000000000000000000000000000000000000000000000000000000000",
+        "dqout": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "coef_in": { "buffer": "coef", "offset": 0, "len": 32 },
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "qcoef_out": { "buffer": "qout", "offset": 0, "len": 32 },
+        "dqcoef_out": { "buffer": "dqout", "offset": 0, "len": 32 }
+      },
+      "returns": { "nz_count": 10 },
+      "post": {
+        "qout": "0900feff0200ffff03000100ffff0000feff0100000000000100000000000000",
+        "dqout": "7e00d8ff2800ecff3c001400ecff0000d8ff1400000000001400000000000000"
+      }
+    },
+    {
+      "name": "quantize_skip_dc_fc1",
+      "buffers": {
+        "coef": "7800d3ff1e00f4ff40001600eeff0900dfff0f000700fcff0b00f8ff0300feff",
+        "cfg": "0e00000014000000070000000a00000001000000000000000000000000000000",
+        "qout": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "dqout": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "params": {
+        "coef_in": { "buffer": "coef", "offset": 0, "len": 32 },
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "qcoef_out": { "buffer": "qout", "offset": 0, "len": 32 },
+        "dqcoef_out": { "buffer": "dqout", "offset": 0, "len": 32 }
+      },
+      "returns": { "nz_count": 9 },
+      "post": {
+        "qout": "0000feff0200ffff03000100ffff0000feff0100000000000100000000000000",
+        "dqout": "0000d8ff2800ecff3c001400ecff0000d8ff1400000000001400000000000000"
+      }
+    },
+    {
+      "name": "quantize_extreme_clamp_2047_and_i16",
+      "buffers": {
+        "coef": "ff7f0080ff7f0080000000000000000000000000000000000000000000000000",
+        "cfg": "0100000064000000000000006300000000000000000000000000000000000000",
+        "qout": "0000000000000000000000000000000000000000000000000000000000000000",
+        "dqout": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "coef_in": { "buffer": "coef", "offset": 0, "len": 32 },
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "qcoef_out": { "buffer": "qout", "offset": 0, "len": 32 },
+        "dqcoef_out": { "buffer": "dqout", "offset": 0, "len": 32 }
+      },
+      "returns": { "nz_count": 4 },
+      "post": {
+        "qout": "ff07b8fe4801b8fe000000000000000000000000000000000000000000000000",
+        "dqout": "ff070080ff7f0080000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "quantize_all_zero_deadzone",
+      "buffers": {
+        "coef": "0300feff0400fcff00000100ffff020000000000000000000000000000000000",
+        "cfg": "0a0000000a000000040000000400000000000000000000000000000000000000",
+        "qout": "1111111111111111111111111111111111111111111111111111111111111111",
+        "dqout": "2222222222222222222222222222222222222222222222222222222222222222"
+      },
+      "params": {
+        "coef_in": { "buffer": "coef", "offset": 0, "len": 32 },
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "qcoef_out": { "buffer": "qout", "offset": 0, "len": 32 },
+        "dqcoef_out": { "buffer": "dqout", "offset": 0, "len": 32 }
+      },
+      "returns": { "nz_count": 0 },
+      "post": {
+        "qout": "0000000000000000000000000000000000000000000000000000000000000000",
+        "dqout": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "invalid_dc_q_zero_fail_closed",
+      "buffers": {
+        "coef": "7800d3ff1e00f4ff40001600eeff0900dfff0f000700fcff0b00f8ff0300feff",
+        "cfg": "0000000014000000000000000a00000000000000000000000000000000000000",
+        "qout": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "dqout": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "params": {
+        "coef_in": { "buffer": "coef", "offset": 0, "len": 32 },
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "qcoef_out": { "buffer": "qout", "offset": 0, "len": 32 },
+        "dqcoef_out": { "buffer": "dqout", "offset": 0, "len": 32 }
+      },
+      "returns": { "nz_count": -1 },
+      "post": {
+        "qout": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "dqout": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    {
+      "name": "invalid_bias_ge_q_fail_closed",
+      "buffers": {
+        "coef": "7800d3ff1e00f4ff40001600eeff0900dfff0f000700fcff0b00f8ff0300feff",
+        "cfg": "0e00000014000000070000001400000000000000000000000000000000000000",
+        "qout": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "dqout": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      "params": {
+        "coef_in": { "buffer": "coef", "offset": 0, "len": 32 },
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "qcoef_out": { "buffer": "qout", "offset": 0, "len": 32 },
+        "dqcoef_out": { "buffer": "dqout", "offset": 0, "len": 32 }
+      },
+      "returns": { "nz_count": -1 },
+      "post": {
+        "qout": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "dqout": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      }
+    },
+    {
+      "name": "invalid_first_coeff_2_fail_closed",
+      "buffers": {
+        "coef": "7800d3ff1e00f4ff40001600eeff0900dfff0f000700fcff0b00f8ff0300feff",
+        "cfg": "0e00000014000000070000000a00000002000000000000000000000000000000",
+        "qout": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "dqout": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "params": {
+        "coef_in": { "buffer": "coef", "offset": 0, "len": 32 },
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "qcoef_out": { "buffer": "qout", "offset": 0, "len": 32 },
+        "dqcoef_out": { "buffer": "dqout", "offset": 0, "len": 32 }
+      },
+      "returns": { "nz_count": -1 },
+      "post": {
+        "qout": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "dqout": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+    }
+  ]
+}

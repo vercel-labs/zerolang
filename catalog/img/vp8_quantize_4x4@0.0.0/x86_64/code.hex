@@ -1,0 +1,82 @@
+0000: 53                           ; push rbx
+0001: 55                           ; push rbp
+0002: 41 54                        ; push r12
+0004: 41 55                        ; push r13
+0006: 49 89 d0                     ; mov r8, rdx ; r8 = qcoef_out
+0009: 8b 06                        ; mov eax, dword [rsi] ; dc_q (1..2048)
+000b: 85 c0                        ; test eax, eax
+000d: 0f 84 1f 01 00 00            ; jz ret_err                     ; -> 0x132
+0013: 3d 00 08 00 00               ; cmp eax, 2048
+0018: 0f 87 14 01 00 00            ; ja ret_err                     ; -> 0x132
+001e: 8b 56 08                     ; mov edx, dword [rsi+8] ; dc_bias < dc_q
+0021: 39 c2                        ; cmp edx, eax
+0023: 0f 83 09 01 00 00            ; jae ret_err                    ; -> 0x132
+0029: 8b 46 04                     ; mov eax, dword [rsi+4] ; ac_q (1..2048)
+002c: 85 c0                        ; test eax, eax
+002e: 0f 84 fe 00 00 00            ; jz ret_err                     ; -> 0x132
+0034: 3d 00 08 00 00               ; cmp eax, 2048
+0039: 0f 87 f3 00 00 00            ; ja ret_err                     ; -> 0x132
+003f: 8b 56 0c                     ; mov edx, dword [rsi+12] ; ac_bias < ac_q
+0042: 39 c2                        ; cmp edx, eax
+0044: 0f 83 e8 00 00 00            ; jae ret_err                    ; -> 0x132
+004a: 44 8b 4e 10                  ; mov r9d, dword [rsi+16] ; first_coeff (0..1)
+004e: 41 83 f9 01                  ; cmp r9d, 1
+0052: 0f 87 da 00 00 00            ; ja ret_err                     ; -> 0x132
+0058: 45 31 d2                     ; xor r10d, r10d ; r10 = nz_count = 0
+005b: 31 db                        ; xor ebx, ebx ; rbx = i = 0..15
+005d: 48 83 fb 10                  ; lp: cmp rbx, 16
+0061: 0f 83 c1 00 00 00            ; jae done                       ; -> 0x128
+0067: 4c 39 cb                     ; cmp rbx, r9 ; i < first_coeff?
+006a: 0f 83 12 00 00 00            ; jae do_q                       ; -> 0x082
+0070: 66 41 c7 04 58 00 00         ; mov word [r8+rbx*2], 0
+0077: 66 c7 04 59 00 00            ; mov word [rcx+rbx*2], 0
+007d: e9 9e 00 00 00               ; jmp nx_i                       ; -> 0x120
+0082: 48 85 db                     ; do_q: test rbx, rbx
+0085: 0f 85 0c 00 00 00            ; jnz use_ac                     ; -> 0x097
+008b: 44 8b 26                     ; mov r12d, dword [rsi] ; dc_q
+008e: 44 8b 6e 08                  ; mov r13d, dword [rsi+8] ; dc_bias
+0092: e9 08 00 00 00               ; jmp have_q                     ; -> 0x09f
+0097: 44 8b 66 04                  ; use_ac: mov r12d, dword [rsi+4] ; ac_q
+009b: 44 8b 6e 0c                  ; mov r13d, dword [rsi+12] ; ac_bias
+009f: 48 0f bf 04 5f               ; have_q: movsx rax, word [rdi+rbx*2]
+00a4: 45 31 db                     ; xor r11d, r11d ; neg = 0
+00a7: 48 85 c0                     ; test rax, rax
+00aa: 0f 8d 09 00 00 00            ; jge is_pos                     ; -> 0x0b9
+00b0: 48 f7 d8                     ; neg rax
+00b3: 41 bb 01 00 00 00            ; mov r11d, 1
+00b9: 4c 01 e8                     ; is_pos: add rax, r13 ; abs_v + bias
+00bc: 31 d2                        ; xor edx, edx
+00be: 49 f7 f4                     ; div r12 ; rax = mag
+00c1: 48 3d ff 07 00 00            ; cmp rax, 2047
+00c7: 0f 86 05 00 00 00            ; jbe mag_ok                     ; -> 0x0d2
+00cd: b8 ff 07 00 00               ; mov eax, 2047
+00d2: 48 85 c0                     ; mag_ok: test rax, rax
+00d5: 0f 84 03 00 00 00            ; jz zero_q                      ; -> 0x0de
+00db: 49 ff c2                     ; inc r10 ; nz_count++
+00de: 4d 85 db                     ; zero_q: test r11, r11
+00e1: 0f 84 03 00 00 00            ; jz pos_q                       ; -> 0x0ea
+00e7: 48 f7 d8                     ; neg rax ; qval = -mag
+00ea: 66 41 89 04 58               ; pos_q: mov word [r8+rbx*2], ax
+00ef: 49 0f af c4                  ; imul rax, r12 ; dq = qval * q
+00f3: 48 3d ff 7f 00 00            ; cmp rax, 32767
+00f9: 0f 8e 0a 00 00 00            ; jle chk_lo                     ; -> 0x109
+00ff: b8 ff 7f 00 00               ; mov eax, 32767
+0104: e9 13 00 00 00               ; jmp st_dq                      ; -> 0x11c
+0109: 48 3d 00 80 ff ff            ; chk_lo: cmp rax, -32768
+010f: 0f 8d 07 00 00 00            ; jge st_dq                      ; -> 0x11c
+0115: 48 c7 c0 00 80 ff ff         ; mov rax, -32768
+011c: 66 89 04 59                  ; st_dq: mov word [rcx+rbx*2], ax
+0120: 48 ff c3                     ; nx_i: inc rbx
+0123: e9 35 ff ff ff               ; jmp lp                         ; -> 0x05d
+0128: 4c 89 d0                     ; done: mov rax, r10
+012b: 41 5d                        ; pop r13
+012d: 41 5c                        ; pop r12
+012f: 5d                           ; pop rbp
+0130: 5b                           ; pop rbx
+0131: c3                           ; ret
+0132: 48 c7 c0 ff ff ff ff         ; ret_err: mov rax, -1
+0139: 41 5d                        ; pop r13
+013b: 41 5c                        ; pop r12
+013d: 5d                           ; pop rbp
+013e: 5b                           ; pop rbx
+013f: c3                           ; ret
