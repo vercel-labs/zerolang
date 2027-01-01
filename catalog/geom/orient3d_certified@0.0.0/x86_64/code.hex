@@ -1,0 +1,225 @@
+; geom/orient3d_certified@0.0.0 — linux-x86_64 (zerolang-simd-v1)
+; rdi=pts(96B = 12×i64), rsi=work(128B) -> rax (0=zero, 1=pos, 2=neg, -1=range err)
+; Stack (32B): [0]=k(0..5), [8]=sgn(0|1), [16]=z_lo(32b), [24]=z_hi(32b)
+; Registers: r8=p0, r9=p1, r10=p2, r11=p3, r12=x0/carry, r13=x1, r14=y0, r15=y1
+0000: 53                            ; push rbx
+0001: 55                            ; push rbp
+0002: 41 54                         ; push r12
+0004: 41 55                         ; push r13
+0006: 41 56                         ; push r14
+0008: 41 57                         ; push r15
+000a: 48 83 ec 20                   ; sub rsp, 32
+; Validate all 12 i64 coordinates in [-2^61, +2^61]: (c + 2^61) <=u 2^62
+000e: 48 b8 00 00 00 00 00 00 00 20 ; mov rax, 0x2000000000000000 ; lim = 2^61
+0018: 48 bb 00 00 00 00 00 00 00 40 ; mov rbx, 0x4000000000000000 ; 2*lim = 2^62
+0022: 31 c9                         ; xor ecx, ecx ; i = 0..11
+0024: 48 83 f9 0c                   ; v_lp: cmp rcx, 12
+0028: 73 15                         ; jae m_init ; -> 0x03f
+002a: 48 8b 14 cf                   ; mov rdx, qword [rdi+rcx*8]
+002e: 48 01 c2                      ; add rdx, rax
+0031: 48 39 da                      ; cmp rdx, rbx
+0034: 0f 87 5f 02 00 00             ; ja ret_err ; -> 0x299
+003a: 48 ff c1                      ; inc rcx
+003d: eb e5                         ; jmp v_lp ; -> 0x024
+; Compute shifted 3x3 matrix M[0..8] = pts[0..8] - pts[9+(i%3)] -> work[0..71]
+003f: 31 c9                         ; m_init: xor ecx, ecx ; i = 0..8
+0041: 31 d2                         ; xor edx, edx ; col = i % 3 (0,1,2)
+0043: 48 83 f9 09                   ; m_lp: cmp rcx, 9
+0047: 73 1d                         ; jae z_init ; -> 0x066
+0049: 48 8b 04 cf                   ; mov rax, qword [rdi+rcx*8]
+004d: 48 2b 44 d7 48                ; sub rax, qword [rdi+rdx*8+72] ; - d[col]
+0052: 48 89 04 ce                   ; mov qword [rsi+rcx*8], rax
+0056: 48 ff c2                      ; inc rdx
+0059: 48 83 fa 03                   ; cmp rdx, 3
+005d: 72 02                         ; jb m_nx ; -> 0x061
+005f: 31 d2                         ; xor edx, edx
+0061: 48 ff c1                      ; m_nx: inc rcx
+0064: eb dd                         ; jmp m_lp ; -> 0x043
+; Zero 256-bit accumulator work[72..103] (4 × u64)
+0066: 31 c9                         ; z_init: xor ecx, ecx
+0068: 48 83 f9 04                   ; z_lp: cmp rcx, 4
+006c: 73 0e                         ; jae k_init ; -> 0x07c
+006e: 48 c7 44 ce 48 00 00 00 00    ; mov qword [rsi+rcx*8+72], 0
+0077: 48 ff c1                      ; inc rcx
+007a: eb ec                         ; jmp z_lp ; -> 0x068
+; === LOOP 6 TRIPLE-PRODUCT TERMS (k = 0..5 in rdi; pts no longer needed!) ===
+007c: 31 ff                         ; k_init: xor edi, edi
+007e: 48 83 ff 06                   ; k_lp: cmp rdi, 6
+0082: 0f 83 da 01 00 00             ; jae classify ; -> 0x262
+0088: 48 89 f8                      ; mov rax, rdi
+; Compute (c0=rcx, c1=rdx, c2=rbp, sgn=[rsp+8])
+; Packed table of 6 triples (4b each = 12b per term, 6*12=72? Pack 3×2b=6b per term -> 6*6=36 bits in ONE u64!!):
+; k=0: (0,1,2) -> 0 | (1<<2) | (2<<4) = 0x24
+; k=1: (1,2,0) -> 1 | (2<<2) | (0<<4) = 0x09
+; k=2: (2,0,1) -> 2 | (0<<2) | (1<<4) = 0x12
+; k=3: (2,1,0) -> 2 | (1<<2) | (0<<4) = 0x06
+; k=4: (1,0,2) -> 1 | (0<<2) | (2<<4) = 0x21
+; k=5: (0,2,1) -> 0 | (2<<2) | (1<<4) = 0x18
+; Pack 1 byte per term: 0x0000_18_21_06_12_09_24!! GENIUS!!
+008b: 48 89 c1                      ; mov rcx, rax
+008e: 48 c1 e1 03                   ; shl rcx, 3 ; k * 8
+0092: 48 ba 24 09 12 06 21 18 00 00 ; mov rdx, 0x0000182106120924
+009c: 48 d3 ea                      ; shr rdx, cl
+009f: 31 db                         ; xor ebx, ebx ; sgn = (k >= 3)
+00a1: 48 83 f8 03                   ; cmp rax, 3
+00a5: 72 05                         ; jb sg_st ; -> 0x0ac
+00a7: bb 01 00 00 00                ; mov ebx, 1
+00ac: 48 89 5c 24 08                ; sg_st: mov qword [rsp+8], rbx
+; Extract c0(rax), c1(rcx), c2(rbp) -> load x=M[c0], y=M[3+c1], z=M[6+c2]
+00b1: 89 d0                         ; mov eax, edx
+00b3: 83 e0 03                      ; and eax, 3 ; c0
+00b6: 48 8b 04 c6                   ; mov rax, qword [rsi+rax*8] ; x
+00ba: 89 d1                         ; mov ecx, edx
+00bc: c1 e9 02                      ; shr ecx, 2
+00bf: 83 e1 03                      ; and ecx, 3 ; c1
+00c2: 48 8b 5c ce 18                ; mov rbx, qword [rsi+rcx*8+24] ; y
+00c7: 89 d5                         ; mov ebp, edx
+00c9: c1 ed 04                      ; shr ebp, 4
+00cc: 83 e5 03                      ; and ebp, 3 ; c2
+00cf: 48 8b 54 ee 30                ; mov rdx, qword [rsi+rbp*8+48] ; z
+; Extract signs & |x|(rax), |y|(rbx), |z|(rdx)
+00d4: 48 85 c0                      ; test rax, rax
+00d7: 79 09                         ; jns abs_y ; -> 0x0e2
+00d9: 48 f7 d8                      ; neg rax
+00dc: 48 83 74 24 08 01             ; xor qword [rsp+8], 1
+00e2: 48 85 db                      ; abs_y: test rbx, rbx
+00e5: 79 09                         ; jns abs_z ; -> 0x0f0
+00e7: 48 f7 db                      ; neg rbx
+00ea: 48 83 74 24 08 01             ; xor qword [rsp+8], 1
+00f0: 48 85 d2                      ; abs_z: test rdx, rdx
+00f3: 79 09                         ; jns spl_l ; -> 0x0fe
+00f5: 48 f7 da                      ; neg rdx
+00f8: 48 83 74 24 08 01             ; xor qword [rsp+8], 1
+; Split into 32-bit limbs: x0(r12), x1(r13), y0(r14), y1(r15), z0([rsp+16]), z1([rsp+24])
+00fe: 41 89 c4                      ; spl_l: mov r12d, eax
+0101: 49 89 c5                      ; mov r13, rax
+0104: 49 c1 ed 20                   ; shr r13, 32
+0108: 41 89 de                      ; mov r14d, ebx
+010b: 49 89 df                      ; mov r15, rbx
+010e: 49 c1 ef 20                   ; shr r15, 32
+0112: 89 d0                         ; mov eax, edx ; zero-ext u32 -> z0
+0114: 48 89 44 24 10                ; mov qword [rsp+16], rax ; z0
+0119: 48 c1 ea 20                   ; shr rdx, 32
+011d: 48 89 54 24 18                ; mov qword [rsp+24], rdx ; z1
+; Exact 128-bit unsigned product P(r8=p0, r9=p1, r10=p2, r11=p3) = |x| * |y|
+0122: 4c 89 e0                      ; mov rax, r12 ; x0
+0125: 49 0f af c6                   ; imul rax, r14 ; x0 * y0
+0129: 41 89 c0                      ; mov r8d, eax ; p0
+012c: 48 c1 e8 20                   ; shr rax, 32 ; carry
+0130: 4c 89 e3                      ; mov rbx, r12 ; x0
+0133: 49 0f af df                   ; imul rbx, r15 ; x0 * y1
+0137: 48 01 d8                      ; add rax, rbx
+013a: 4c 89 eb                      ; mov rbx, r13 ; x1
+013d: 49 0f af de                   ; imul rbx, r14 ; x1 * y0
+0141: 89 da                         ; mov edx, ebx ; lo32(x1*y0)
+0143: 48 01 d0                      ; add rax, rdx
+0146: 41 89 c1                      ; mov r9d, eax ; p1
+0149: 48 c1 e8 20                   ; shr rax, 32
+014d: 48 c1 eb 20                   ; shr rbx, 32 ; hi32(x1*y0)
+0151: 48 01 d8                      ; add rax, rbx
+0154: 4c 89 eb                      ; mov rbx, r13 ; x1
+0157: 49 0f af df                   ; imul rbx, r15 ; x1 * y1
+015b: 48 01 d8                      ; add rax, rbx
+015e: 41 89 c2                      ; mov r10d, eax ; p2
+0161: 48 c1 e8 20                   ; shr rax, 32
+0165: 49 89 c3                      ; mov r11, rax ; p3
+; Exact 192-bit Q = P * z0 -> work[104..127] (6 × u32)
+0168: 48 8b 54 24 10                ; mov rdx, qword [rsp+16] ; z0
+016d: 4c 89 c0                      ; mov rax, r8
+0170: 48 0f af c2                   ; imul rax, rdx
+0174: 89 46 68                      ; mov dword [rsi+104], eax ; q0
+0177: 48 c1 e8 20                   ; shr rax, 32
+017b: 4c 89 cb                      ; mov rbx, r9
+017e: 48 0f af da                   ; imul rbx, rdx
+0182: 48 01 d8                      ; add rax, rbx
+0185: 89 46 6c                      ; mov dword [rsi+108], eax ; q1
+0188: 48 c1 e8 20                   ; shr rax, 32
+018c: 4c 89 d3                      ; mov rbx, r10
+018f: 48 0f af da                   ; imul rbx, rdx
+0193: 48 01 d8                      ; add rax, rbx
+0196: 89 46 70                      ; mov dword [rsi+112], eax ; q2
+0199: 48 c1 e8 20                   ; shr rax, 32
+019d: 4c 89 db                      ; mov rbx, r11
+01a0: 48 0f af da                   ; imul rbx, rdx
+01a4: 48 01 d8                      ; add rax, rbx
+01a7: 89 46 74                      ; mov dword [rsi+116], eax ; q3
+01aa: 48 c1 e8 20                   ; shr rax, 32
+01ae: 89 46 78                      ; mov dword [rsi+120], eax ; q4
+01b1: c7 46 7c 00 00 00 00          ; mov dword [rsi+124], 0 ; q5 = 0
+; Add (P * z1) << 32 into q1..q5 (work[108..127])
+01b8: 48 8b 54 24 18                ; mov rdx, qword [rsp+24] ; z1
+01bd: 4c 89 c0                      ; mov rax, r8
+01c0: 48 0f af c2                   ; imul rax, rdx
+01c4: 8b 5e 6c                      ; mov ebx, dword [rsi+108]
+01c7: 48 01 d8                      ; add rax, rbx
+01ca: 89 46 6c                      ; mov dword [rsi+108], eax ; q1
+01cd: 48 c1 e8 20                   ; shr rax, 32
+01d1: 4c 89 cb                      ; mov rbx, r9
+01d4: 48 0f af da                   ; imul rbx, rdx
+01d8: 48 01 d8                      ; add rax, rbx
+01db: 8b 5e 70                      ; mov ebx, dword [rsi+112]
+01de: 48 01 d8                      ; add rax, rbx
+01e1: 89 46 70                      ; mov dword [rsi+112], eax ; q2
+01e4: 48 c1 e8 20                   ; shr rax, 32
+01e8: 4c 89 d3                      ; mov rbx, r10
+01eb: 48 0f af da                   ; imul rbx, rdx
+01ef: 48 01 d8                      ; add rax, rbx
+01f2: 8b 5e 74                      ; mov ebx, dword [rsi+116]
+01f5: 48 01 d8                      ; add rax, rbx
+01f8: 89 46 74                      ; mov dword [rsi+116], eax ; q3
+01fb: 48 c1 e8 20                   ; shr rax, 32
+01ff: 4c 89 db                      ; mov rbx, r11
+0202: 48 0f af da                   ; imul rbx, rdx
+0206: 48 01 d8                      ; add rax, rbx
+0209: 8b 5e 78                      ; mov ebx, dword [rsi+120]
+020c: 48 01 d8                      ; add rax, rbx
+020f: 89 46 78                      ; mov dword [rsi+120], eax ; q4
+0212: 48 c1 e8 20                   ; shr rax, 32
+0216: 01 46 7c                      ; add dword [rsi+124], eax ; q5
+; Accumulate +/- Q into 256-bit acc[0..7] @ work[72..103]
+0219: 4c 8b 64 24 08                ; mov r12, qword [rsp+8] ; carry = sgn (0 or 1)
+021e: 48 8b 6c 24 08                ; mov rbp, qword [rsp+8] ; sgn
+0223: 31 c9                         ; xor ecx, ecx ; j = 0..7
+0225: 48 83 f9 08                   ; a_lp: cmp rcx, 8
+0229: 73 2f                         ; jae k_nx ; -> 0x25a
+022b: 31 c0                         ; xor eax, eax ; q_j = 0
+022d: 48 83 f9 06                   ; cmp rcx, 6
+0231: 73 04                         ; jae a_inv ; -> 0x237
+0233: 8b 44 8e 68                   ; mov eax, dword [rsi+rcx*4+104] ; q_j
+0237: 48 85 ed                      ; a_inv: test rbp, rbp
+023a: 74 04                         ; jz a_add ; -> 0x240
+023c: f7 d0                         ; not eax ; (~q_j) & 0xffffffff (zero-ext to 64b!)
+023e: 89 c0                         ; mov eax, eax
+0240: 8b 5c 8e 48                   ; a_add: mov ebx, dword [rsi+rcx*4+72] ; acc[j]
+0244: 48 01 d8                      ; add rax, rbx
+0247: 4c 01 e0                      ; add rax, r12 ; + carry
+024a: 89 44 8e 48                   ; mov dword [rsi+rcx*4+72], eax
+024e: 48 c1 e8 20                   ; shr rax, 32
+0252: 49 89 c4                      ; mov r12, rax ; carry
+0255: 48 ff c1                      ; inc rcx
+0258: eb cb                         ; jmp a_lp ; -> 0x225
+025a: 48 ff c7                      ; k_nx: inc rdi
+025d: e9 1c fe ff ff                ; jmp k_lp ; -> 0x07e
+; === CLASSIFY 256-BIT SIGNED ACCUMULATOR work[72..103] ===
+0262: 8b 46 64                      ; classify: mov eax, dword [rsi+100] ; acc[7]
+0265: 85 c0                         ; test eax, eax
+0267: 79 07                         ; jns chk_zero ; -> 0x270
+0269: b8 02 00 00 00                ; mov eax, 2 ; negative
+026e: eb 1a                         ; jmp ret_cmn ; -> 0x28a
+0270: 48 8b 46 48                   ; chk_zero: mov rax, qword [rsi+72]
+0274: 48 0b 46 50                   ; or rax, qword [rsi+80]
+0278: 48 0b 46 58                   ; or rax, qword [rsi+88]
+027c: 48 0b 46 60                   ; or rax, qword [rsi+96]
+0280: 48 85 c0                      ; test rax, rax
+0283: 74 05                         ; jz ret_cmn ; -> 0x28a
+0285: b8 01 00 00 00                ; mov eax, 1 ; positive
+028a: 48 83 c4 20                   ; ret_cmn: add rsp, 32
+028e: 41 5f                         ; pop r15
+0290: 41 5e                         ; pop r14
+0292: 41 5d                         ; pop r13
+0294: 41 5c                         ; pop r12
+0296: 5d                            ; pop rbp
+0297: 5b                            ; pop rbx
+0298: c3                            ; ret
+0299: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
+02a0: eb e8                         ; jmp ret_cmn ; -> 0x28a

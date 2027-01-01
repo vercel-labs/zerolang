@@ -1,0 +1,64 @@
+; mesh3d/stl_bin_decode@0.0.0 — linux-aarch64 (zerolang-neon-arm64-v1, ZERO STACK!)
+; x0=stl(stl_len), x1=stl_len(84..4096), x2=out_verts(2880B), x3=out_meta(1280B), x4=max_tris(1..80) -> x0 (tri_cnt or -1)
+0000: 3f 50 01 f1 ; cmp x1, #84
+0004: c3 06 00 54 ; b.lo ret_err ; -> 0x0dc
+0008: 3f 04 40 f1 ; cmp x1, #4096
+000c: 88 06 00 54 ; b.hi ret_err ; -> 0x0dc
+0010: 64 06 00 b4 ; cbz x4, ret_err ; -> 0x0dc
+0014: 9f 40 01 f1 ; cmp x4, #80
+0018: 28 06 00 54 ; b.hi ret_err ; -> 0x0dc
+; Read u32 tri_cnt(x5) = stl[80..83]; check tri_cnt <= max_tris and 84 + tri_cnt*50 <= stl_len
+001c: 05 50 40 b9 ; ldr w5, [x0, #80]
+0020: bf 00 04 eb ; cmp x5, x4
+0024: c8 05 00 54 ; b.hi ret_err ; -> 0x0dc
+0028: 46 06 80 d2 ; movz x6, #50
+002c: a7 7c 06 9b ; mul x7, x5, x6
+0030: e7 50 01 91 ; add x7, x7, #84
+0034: ff 00 01 eb ; cmp x7, x1
+0038: 28 05 00 54 ; b.hi ret_err ; -> 0x0dc
+; Loop i(x8) = 0..tri_cnt-1, src_off(x9) = 84 + i*50
+003c: 08 00 80 d2 ; movz x8, #0
+0040: 89 0a 80 d2 ; movz x9, #84 ; src_off = 84
+0044: 1f 01 05 eb ; tr_lp: cmp x8, x5
+0048: 62 04 00 54 ; b.hs tr_dn ; -> 0x0d4
+004c: 1f 41 01 f1 ; cmp x8, #80
+0050: 22 04 00 54 ; b.hs tr_dn ; -> 0x0d4
+0054: 2f c8 00 d1 ; sub x15, x1, #50
+0058: 3f 01 0f eb ; cmp x9, x15
+005c: c8 03 00 54 ; b.hi tr_dn ; -> 0x0d4
+; vptr(x10) = out_verts + i*36, mptr(x11) = out_meta + i*16
+0060: 8a 04 80 d2 ; movz x10, #36
+0064: 0a 7d 0a 9b ; mul x10, x8, x10
+0068: 4a 00 0a 8b ; add x10, x2, x10
+006c: 6b 10 08 8b ; add x11, x3, x8, lsl #4
+; Copy 3 normal u32s + u16 attr from [x0+x9+...]
+0070: 0f 00 09 8b ; add x15, x0, x9
+0074: ec 01 40 b9 ; ldr w12, [x15]
+0078: 6c 01 00 b9 ; str w12, [x11]
+007c: ec 05 40 b9 ; ldr w12, [x15, #4]
+0080: 6c 05 00 b9 ; str w12, [x11, #4]
+0084: ec 09 40 b9 ; ldr w12, [x15, #8]
+0088: 6c 09 00 b9 ; str w12, [x11, #8]
+008c: ec 61 40 79 ; ldrh w12, [x15, #48]
+0090: 6c 0d 00 b9 ; str w12, [x11, #12]
+; Copy 9 vertex u32s: j(x12) = 0..8
+0094: 0c 00 80 d2 ; movz x12, #0
+0098: 9f 25 00 f1 ; v_lp: cmp x12, #9
+009c: 62 01 00 54 ; b.hs v_dn ; -> 0x0c8
+00a0: 2d 09 0c 8b ; add x13, x9, x12, lsl #2 ; src_off + j*4
+00a4: 2f 40 00 d1 ; sub x15, x1, #16
+00a8: bf 01 0f eb ; cmp x13, x15
+00ac: e8 00 00 54 ; b.hi v_dn ; -> 0x0c8
+00b0: 0d 00 0d 8b ; add x13, x0, x13 ; &stl[src_off + j*4]
+00b4: ae 0d 40 b9 ; ldr w14, [x13, #12]
+00b8: 4d 09 0c 8b ; add x13, x10, x12, lsl #2
+00bc: ae 01 00 b9 ; str w14, [x13]
+00c0: 8c 05 00 91 ; add x12, x12, #1
+00c4: f5 ff ff 17 ; b v_lp ; -> 0x098
+00c8: 29 c9 00 91 ; v_dn: add x9, x9, #50
+00cc: 08 05 00 91 ; add x8, x8, #1
+00d0: dd ff ff 17 ; b tr_lp ; -> 0x044
+00d4: e0 03 05 aa ; tr_dn: mov x0, x5
+00d8: c0 03 5f d6 ; ret
+00dc: 00 00 80 92 ; ret_err: movn x0, #0
+00e0: c0 03 5f d6 ; ret
