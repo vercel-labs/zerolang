@@ -224,6 +224,196 @@
       },
       "bundle_digest": "sha256:b84cc17a736163baf9a62ba112968d47de10c9acd0dd85d65eec18bfd9428dae",
       "tests_digest": "sha256:f84204c6e49ed6467fda28d042d39b0a20f10ddb74539c8952bbfee7dfd64ab9"
+    },
+    "arm64": {
+      "id": "shade-arm64/brdf_ggx_sample",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "shade-arm64/brdf_ggx_sample",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:6134779bec242985529ff410bd1c469a05ecc779f0e94a5efc564fc5d556784c",
+        "code_bytes": 1152,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "hit_mat",
+              "kind": "struct_ptr",
+              "struct_type": "hit_mat_v1",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 64
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "ray_inout",
+              "kind": "struct_ptr",
+              "struct_type": "ray_v1",
+              "access": "readwrite",
+              "regions": [
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 48
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "throughput_inout",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "v0",
+              "name": "u",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "v0",
+              "name": "pdf",
+              "kind": "f32",
+              "finite_only": true
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31",
+            "flags"
+          ],
+          "preserves": [
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x1",
+              "x0"
+            ],
+            [
+              "x2",
+              "x0"
+            ],
+            [
+              "x1",
+              "x2"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:43a7e604db568eb5da3836aa2345869f73bbe412a6b960c699f19aa42f72b7ee",
+        "intent.md": "sha256:e9e020ba980f0deb3d4832b36a7dd325eab41444f9626ad6c152cf78e754c905",
+        "tests/public.json": "sha256:13099a95eb574fb532fe9ca1b3780d0e704ef5172204cd070af7f76a828eadd9"
+      },
+      "bundle_digest": "sha256:91cc23b98631e74ae8b399678147a78766344bbdabde3284d63c0d78d47efccd",
+      "tests_digest": "sha256:d1f2a422785faacb8fa27c7a5b4abd9d9ac6036043d41a76d51fa3d4ce6e6c69"
     }
   }
 }
