@@ -693,6 +693,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "AArch64 2D RGBA32F sub-pixel bilinear streak splat indexes `(y * w + x) * 16` against `(w * h) * 16`",
   },
   {
+    id: "img-arm64/aa_resolve",
+    irCode: "contract-unsupported",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 4-factor supersampled buffer span `(w * ss) * (h * ss) * 16`",
+  },
+  {
     id: "img/denoise_atrous",
     irCode: "non-monotone-back-edge",
     catalogOnlyFeature: "2d-nested-event-loop",
@@ -1090,6 +1096,42 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     irCode: "illegal-memory-access",
     catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "AArch64 dual dynamic length drivers (`dst_cap` and `src_len`)",
+  },
+  {
+    id: "rast/tri_tile_bin",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "tiled triangle binner tracks independent tile_bins (`tiles_x*tiles_y*128`) and tri_edges (`tri_count*64`) spans",
+  },
+  {
+    id: "rast-arm64/tri_tile_bin",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "AArch64 tiled triangle binner tracks independent tile_bins (`tiles_x*tiles_y*128`) and tri_edges (`tri_count*64`) spans",
+  },
+  {
+    id: "rast/tile_gbuf_raster",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "per-tile G-buffer rasterizer tracks independent gbuf (`tile_pixels*32`) and tris (`tri_count*128`) spans via indirect bin indices",
+  },
+  {
+    id: "rast-arm64/tile_gbuf_raster",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "AArch64 per-tile G-buffer rasterizer tracks independent gbuf (`tile_pixels*32`) and tris (`tri_count*128`) spans via indirect bin indices",
+  },
+  {
+    id: "shade/deferred_pbr_tile",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "deferred PBR tile pass tracks independent out (`tile_pixels*16`), gbuf (`tile_pixels*32`), and lights (`light_count*64`) spans",
+  },
+  {
+    id: "shade-arm64/deferred_pbr_tile",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "AArch64 deferred PBR tile pass tracks independent out (`tile_pixels*16`), gbuf (`tile_pixels*32`), and lights (`light_count*64`) spans",
   },
 ];
 

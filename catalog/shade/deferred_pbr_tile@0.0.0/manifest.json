@@ -1,0 +1,636 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "shade",
+  "name": "deferred_pbr_tile",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "shade/deferred_pbr_tile",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "shade/deferred_pbr_tile",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:8b4825dd7cbcda936ec3fd79e74485bc3b492a9296633de86f7540b2bfa40b83",
+        "code_bytes": 2132,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "out_rgba32f",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "framebuf",
+                "scratch",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "r8"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 16
+                }
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "gbuf",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "framebuf",
+                "buf",
+                "rodata",
+                "scratch",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "r8"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 32
+                }
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "lights",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "r9"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 64
+                }
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "pass_cfg",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 112
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "r8",
+              "name": "tile_pixels",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1024
+            },
+            {
+              "reg": "r9",
+              "name": "light_count",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 32
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "shaded_pixels",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1024
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rsp",
+            "rbp",
+            "rsi",
+            "rdi",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 304,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rsi"
+            ],
+            [
+              "rdi",
+              "rdx"
+            ],
+            [
+              "rdi",
+              "rcx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "nested_bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 131072
+          }
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "shade/brdf_ggx_eval",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:39b017a85119f85c0871758a8c43aee0a3610f53894abf80c82343b9f5f8cfc7"
+          },
+          {
+            "id": "shade/fresnel_schlick",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:3063092a82bf87f8a2e405479625df199ff72674d2530bd253a47fd5cf7f4aed"
+          },
+          {
+            "id": "shade/light_dir_eval",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:fb516bb2241ac972504f57bb026be07b26429d409a6c67a1d0b05daf90aa71c5"
+          },
+          {
+            "id": "shade/light_point_eval",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:ac4d74c030764ed5e56bf17c817dfdf9fea7e1778c97a4f30df52ef55f082b7f"
+          },
+          {
+            "id": "shade/light_spot_eval",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:d0131e7f5a8fab5c06746f957b5f91192e33e84e7408bbfaf8229eaba8f529be"
+          }
+        ]
+      },
+      "files": {
+        "intent.md": "sha256:1b70471e901570675025838fb84d2ed7c219018480113f03852e2628a2e4dfd5",
+        "tests/public.json": "sha256:2950ac22743a973a579171f2937cc221bf738ff91d6cdd768b87ba47d1807e94",
+        "x86_64/code.hex": "sha256:4c2753950ebbbb1881a7fb9337e791f5681010d121ed60ec42fd572137df8dfd"
+      },
+      "bundle_digest": "sha256:98914483f860c96fb6f1621ed431388082340bd6a7417f9f5b94cd01c5667c74",
+      "tests_digest": "sha256:0940b29a8ee8908324e9582f014170024861d8636080e0bfd12e514deca1f25c"
+    },
+    "arm64": {
+      "id": "shade-arm64/deferred_pbr_tile",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "shade-arm64/deferred_pbr_tile",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:19095570876d114e29585d6437f9bffb317231c32990df828c9bdf4484526d6b",
+        "code_bytes": 1472,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "out_rgba32f",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "framebuf",
+                "scratch",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x4"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 16
+                }
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "gbuf",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "framebuf",
+                "buf",
+                "rodata",
+                "scratch",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x4"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 32
+                }
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "lights",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x5"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 64
+                }
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "pass_cfg",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 112
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x4",
+              "name": "tile_pixels",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1024
+            },
+            {
+              "reg": "x5",
+              "name": "light_count",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 32
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "shaded_pixels",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1024
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x1"
+            ],
+            [
+              "x0",
+              "x2"
+            ],
+            [
+              "x0",
+              "x3"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "nested_bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 131072
+          }
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "shade-arm64/brdf_ggx_eval",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:86d007afe50c27e1d4195f9d807b26709486321ef1586897c33d095885a5e04e"
+          },
+          {
+            "id": "shade-arm64/fresnel_schlick",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:6ef7cebceca3f8717b135f00f2aee6ba9b9f875cb20a47dc9feb8e79f6ece1bf"
+          },
+          {
+            "id": "shade-arm64/light_dir_eval",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:529cebea404cebe60254ed8f0a5ec3c22e0371d965edc4010da32fee7257946b"
+          },
+          {
+            "id": "shade-arm64/light_point_eval",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:23a3d4ffa93b5055bcdd468c4425f69c335e4cd9c57f5753722ab84dcc62fabe"
+          },
+          {
+            "id": "shade-arm64/light_spot_eval",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:a461d20c41d4448d959f5389f05a96241d7287d5ad6f36c45f22c33f262e56c2"
+          }
+        ]
+      },
+      "files": {
+        "arm64/code.hex": "sha256:db124586af7e830d185baac4513e84acb94803cb6a2b4bbfe873b578524571a9",
+        "intent.md": "sha256:1b70471e901570675025838fb84d2ed7c219018480113f03852e2628a2e4dfd5",
+        "tests/public.json": "sha256:2950ac22743a973a579171f2937cc221bf738ff91d6cdd768b87ba47d1807e94"
+      },
+      "bundle_digest": "sha256:bb4ef53fc9a3c0c77599a73de8b15b3f3ba66c067f90a6f74d355d351d629b05",
+      "tests_digest": "sha256:0940b29a8ee8908324e9582f014170024861d8636080e0bfd12e514deca1f25c"
+    },
+    "wasm32": {
+      "id": "shade-wasm/deferred_pbr_tile",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "shade-wasm/deferred_pbr_tile",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:bb0f4fd11e543bdd85723a4777155a7e6efffb4cf67ed9134df7e428d1fdda31",
+        "code_bytes": 1977,
+        "export": "deferred_pbr_tile",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "out_rgba32f",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "gbuf",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "lights",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "pass_cfg",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "tile_pixels",
+              "type": "i32"
+            },
+            {
+              "index": 5,
+              "name": "light_count",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "shaded_pixels",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 131072
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "shade-wasm/brdf_ggx_eval",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:358ed67485e1031f17ac511d1f80d9dea097900ea59b7768c581355701cb935e"
+          },
+          {
+            "id": "shade-wasm/fresnel_schlick",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:5ab338efaadfa0cd9b90a3df715a922ae5a100b4f9e20c94a170ccc725b2d3a8"
+          },
+          {
+            "id": "shade-wasm/light_dir_eval",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:d3b7443cc345ddc83aba7c3eaacdccf717d709829ef3aa009c09ab0aa1fd9969"
+          },
+          {
+            "id": "shade-wasm/light_point_eval",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:570bac7fcac546e25a978d3c7222d81a469e0ea56b9df9b3246f5768a704ee5b"
+          },
+          {
+            "id": "shade-wasm/light_spot_eval",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:fdc3e9d2ad5fc93faee3c66f6342aaa289a1c4fd92a6fdcca21209f36683909f"
+          }
+        ]
+      },
+      "files": {
+        "intent.md": "sha256:1b70471e901570675025838fb84d2ed7c219018480113f03852e2628a2e4dfd5",
+        "wasm32/code.hex": "sha256:a5690d93185dd3307aac8cab6028ffdcdff41381a7b29fbcdd4a13d176c86f83",
+        "wasm32/tests/public.json": "sha256:897363ec22d324e090373385eb0ee5359c8722b144d68a0d5d3453bb4c5277cb"
+      },
+      "bundle_digest": "sha256:eebad6bc71df63fcc6f535a688a186d0ed318443bfe57ecb8c2c874d35bb704e",
+      "tests_digest": "sha256:703e38b7e90e068bc72b135a996dd8f07e4e695df089efbb2fc92fe3925fc2f3"
+    }
+  }
+}
