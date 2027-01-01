@@ -495,6 +495,25 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "nonlinear-product-span",
     reason: "PR-04 @0.0.1 AArch64 tiled/strided perspective warp indexes iy*src_stride+ix via nonlinear product",
   },
+  // Phase 0 PR-01: AArch64 ports of BVH/DDA multi-loop geometry kernels (`geom-arm64/ray_heightfield` is shadow-IR clean)
+  {
+    id: "geom-arm64/bvh_build_sah",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "AArch64 SAH BVH builder uses nested node/axis/bin/partition loops with fuel-counter termination",
+  },
+  {
+    id: "geom-arm64/bvh_traverse",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "AArch64 iterative BVH2 traversal uses stack-pop outer loop + leaf triangle inner loop with shared fuel counter",
+  },
+  {
+    id: "geom-arm64/grid_traverse",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "AArch64 3D Amanatides-Woo DDA traversal decrements step budget across 3-axis step arms",
+  },
   {
     id: "img/aa_resolve",
     irCode: "contract-unsupported",
