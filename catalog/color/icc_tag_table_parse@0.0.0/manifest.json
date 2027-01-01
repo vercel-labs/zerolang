@@ -298,12 +298,15 @@
         }
       },
       "files": {
+        "arm64/code.hex": "sha256:87439352c75a5ffdf69d5cfa06bbb752a5a1036082f187f46a4c414038397312",
+        "arm64/proof.json": "sha256:f7ea7bb0f85aebe96896f0fa1f3c179479ee9b549b3231552b0073bcdd9ef34e",
+        "arm64/spec.json": "sha256:f10ef6029e1b34f2800ddd6b2957ca3539576571c69b0b62301bb5095aa894c6",
         "intent.md": "sha256:f9b15d0755f5445f321fddaf281035e8596dd94097795e52f26dcb81703b7c65",
-        "tests/public.json": "sha256:7fffb54c816137b4bc79e5f8e90a692da33fda644f22a86403c546d71c063172",
-        "arm64/code.hex": "sha256:87439352c75a5ffdf69d5cfa06bbb752a5a1036082f187f46a4c414038397312"
+        "tests/public.json": "sha256:7fffb54c816137b4bc79e5f8e90a692da33fda644f22a86403c546d71c063172"
       },
-      "bundle_digest": "sha256:8d4e57271cc868fbe1fdd3b76699a0c94be6172798137310814de326180fe5a0",
-      "tests_digest": "sha256:2ee26954f603933f640b00ac9b18ad88c4578a56867961643412be074b477a18"
+      "bundle_digest": "sha256:bd4ac7c3fada068c1905c045988d8ffe230e16980327eac362d3d77dcf1b85d1",
+      "tests_digest": "sha256:2ee26954f603933f640b00ac9b18ad88c4578a56867961643412be074b477a18",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): status in {-2, -1, 1..64}, icc_len outside [132..16384] -> -1 + mem_unchanged_all, exact 1-tag ICC profile parse witness (148B 'acsp' profile with 'desc' tag at offset 144 size 4 -> out_tags[0]=[0x64657363, 144, 4], status=1), and loop termination; multi-tag profiles and overflow (-2) are additionally verified by the concrete test suite."
     },
     "wasm32": {
       "id": "color-wasm/icc_tag_table_parse",
@@ -358,10 +361,13 @@
       "files": {
         "intent.md": "sha256:f9b15d0755f5445f321fddaf281035e8596dd94097795e52f26dcb81703b7c65",
         "wasm32/code.hex": "sha256:68d4f904d3cced906f857152399328bc61eef27223fe18bf6f6bded535f61238",
+        "wasm32/proof.json": "sha256:aa045dcdc91dc602ca8a9b92849160ef8fdf74b39c7e7094dd1b51940344f6c6",
+        "wasm32/spec.json": "sha256:b8248861ad7c81d13310cb0c60a2b92a0fb266172ceda9f524296920fbea4815",
         "wasm32/tests/public.json": "sha256:9ac9c8230c2654c60a152f683ba52f6aba6eefa6a980f1632a29b21a14473116"
       },
-      "bundle_digest": "sha256:f0def18652998d5e2bd7c57d81b6cb80a63552e72d4259ce5817b193ccc12388",
-      "tests_digest": "sha256:0a86ed4b5565378d5deea93a7aa176670473c5a1a2f2f91e6880826ffa2d12ec"
+      "bundle_digest": "sha256:7ab2e6a272340db3b0b152399c75b10293c3f03fce102fe3f577c5e2fbec7a09",
+      "tests_digest": "sha256:0a86ed4b5565378d5deea93a7aa176670473c5a1a2f2f91e6880826ffa2d12ec",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint icc/out_tags): status in {-2, -1, 1..64}, invalid icc_len or OOB -> -1 + mem_unchanged_all, exact 1-tag ICC profile parse witness (148B 'acsp' profile with 'desc' tag at offset 144 size 4 -> out_tags[0]=[0x64657363, 144, 4], status=1), and loop termination; multi-tag profiles and overflow (-2) are additionally verified by the concrete test suite."
     }
   }
 }

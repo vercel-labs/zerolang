@@ -352,10 +352,13 @@
       "files": {
         "intent.md": "sha256:ed6c2c392bbabab61049a4feb551806ca3f83e884fd76794a147d71d4b286f70",
         "wasm32/code.hex": "sha256:105b1fcd0450aed7f0762181b18faae4b5d23ef4a35487d0ef0b4261c5d3422e",
+        "wasm32/proof.json": "sha256:4fe3ae33034efd92d6104d16330235bdcba23f4fd6e1a2e671ca3bc701e16b82",
+        "wasm32/spec.json": "sha256:c7b68706ecc062f2213db8683c56a7a3acd15655c3f89eac8d0bfa3f91977224",
         "wasm32/tests/public.json": "sha256:e63d1951dfba235ad50eaa14394b5226ea96e19f747a9ffbff61a3b31f57724d"
       },
-      "bundle_digest": "sha256:484a1d080e13344a3a3aacab693c733263dc8a785e762e431414dde5d2ba8404",
-      "tests_digest": "sha256:8a3b57b3ed7c039f9cf74dcc56c6cdaab52dcd8430b599189a7624ebe23fae20"
+      "bundle_digest": "sha256:f0cbaf9090b43aae50351ee4aab3078731d7f21e6360a5a45b7c18b93b6c797e",
+      "tests_digest": "sha256:8a3b57b3ed7c039f9cf74dcc56c6cdaab52dcd8430b599189a7624ebe23fae20",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_decision/candidates/rd_params): status in {-1, 0..n_cands-1}, invalid n_cands or OOB -> -1 + mem_unchanged_all, exact 1-candidate RD mode-decision witness (mode=2, ref=0, dist=100, intra_b=10 -> out_decision=[0, 2, 0, 110, 0], status=0), and loop termination; multi-candidate RD selection and skip comparison are additionally verified by the concrete test suite."
     }
   }
 }
