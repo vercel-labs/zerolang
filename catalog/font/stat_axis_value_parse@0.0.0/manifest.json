@@ -344,10 +344,13 @@
       "files": {
         "intent.md": "sha256:519f1dcbd9807da601a83a8c8d30f67e215e0df329dc2f703cae5976ce700d0d",
         "wasm32/code.hex": "sha256:0ce4230c35fa2dec7c79c555f90d7e951dab1b0221668f470b3135eb162a815f",
+        "wasm32/proof.json": "sha256:bbc280d7bfd565b905506d37d00b130108d481c3f6db7680bb4b90260a4e8f95",
+        "wasm32/spec.json": "sha256:29818566e0f54bad2a255b2a804ff64a2d8058d398659ddccd8015161abfa490",
         "wasm32/tests/public.json": "sha256:7b79952ccdc66aa7cda82996ef52d36e86de90bdbb2a65b48246083555a273a6"
       },
-      "bundle_digest": "sha256:99a604508ac6e1420fcad657aa538f482dc1f19c916b438fcd4d14c7807f73a1",
-      "tests_digest": "sha256:38683d134578fa2613d4b2419874f962b8369ab451c1edaedb3d502b6da8efc0"
+      "bundle_digest": "sha256:ea0fd0e3524baa874f52617a049371a546da1a3217a708dd7a86183194cefd30",
+      "tests_digest": "sha256:38683d134578fa2613d4b2419874f962b8369ab451c1edaedb3d502b6da8efc0",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, straight-line wasm32, requires disjoint out/buf in 64KiB): frame_outside(out, 0, format == -1 ? 0 : 28), format in {-1, 1, 2, 3, 4}, OOB/short/bad-major rejection, and exact 28-byte format-1 STAT AxisValue decode witness; formats 2-4 and arbitrary table layouts are additionally verified by the concrete test suite."
     }
   }
 }
