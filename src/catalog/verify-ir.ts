@@ -307,6 +307,19 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "PR-08a x86-64 ISLOW 8x8 IDCT reuses rdi as monotone induction register across two sequential loops",
   },
+  // Phase 1 PR-10a (RFC 6386 Lossy WebP / VP8 keyframe core: 8/10 shadow-IR CLEAN; only vp8_bool_decode uses 3 dynamic spans)
+  {
+    id: "img/vp8_bool_decode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-10a RFC 6386 boolean decoder tracks independent in_buf/probs_in/out_bits dynamic spans",
+  },
+  {
+    id: "img-arm64/vp8_bool_decode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-10a AArch64 RFC 6386 boolean decoder tracks independent in_buf/probs_in/out_bits dynamic spans",
+  },
   {
     id: "img/aa_resolve",
     irCode: "contract-unsupported",

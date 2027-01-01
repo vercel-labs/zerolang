@@ -1,0 +1,280 @@
+0000: 7f 04 00 f1 ; cmp  x3, #1 ; flags in {0, 1}
+0004: a8 22 00 54 ; b.hi ret_err                 ; -> 0x458
+0008: 04 00 80 d2 ; movz x4, #0 ; in_len <= 16 MiB
+000c: 04 20 a0 f2 ; movk x4, #0x0100, lsl #16
+0010: 3f 00 04 eb ; cmp  x1, x4
+0014: 28 22 00 54 ; b.hi ret_err                 ; -> 0x458
+0018: 04 00 80 d2 ; movz x4, #0 ; zero info_out[0..63] (8 qwords)
+001c: 9f 20 00 f1 ; zi_lp: cmp x4, #8
+0020: 82 00 00 54 ; b.hs zi_dn                   ; -> 0x030
+0024: 5f 78 24 f8 ; str  xzr, [x2, x4, lsl #3]
+0028: 84 04 00 91 ; add  x4, x4, #1
+002c: fc ff ff 17 ; b    zi_lp                   ; -> 0x01c
+0030: 83 00 00 b4 ; zi_dn: cbz x3, parse_riff    ; -> 0x040
+0034: 04 00 80 d2 ; movz x4, #0 ; x4 = vp8_off = 0
+0038: e5 03 01 aa ; mov  x5, x1 ; x5 = vp8_len = in_len
+003c: ac 00 00 14 ; b    parse_vp8               ; -> 0x2ec
+0040: 3f 30 00 f1 ; parse_riff: cmp x1, #12 ; RIFF + size + WEBP (12 bytes)
+0044: a3 20 00 54 ; b.lo ret_err                 ; -> 0x458
+0048: 06 00 40 39 ; ldrb w6, [x0, #0] ; "RIFF" = 0x46464952
+004c: 07 04 40 39 ; ldrb w7, [x0, #1]
+0050: 08 08 40 39 ; ldrb w8, [x0, #2]
+0054: 09 0c 40 39 ; ldrb w9, [x0, #3]
+0058: c6 20 07 aa ; orr  x6, x6, x7, lsl #8
+005c: c6 40 08 aa ; orr  x6, x6, x8, lsl #16
+0060: c6 60 09 aa ; orr  x6, x6, x9, lsl #24
+0064: 4a 2a 89 d2 ; movz x10, #0x4952 ; "RI"
+0068: ca c8 a8 f2 ; movk x10, #0x4646, lsl #16 ; "FF"
+006c: df 00 0a eb ; cmp  x6, x10
+0070: 41 1f 00 54 ; b.ne ret_err                 ; -> 0x458
+0074: 06 10 40 39 ; ldrb w6, [x0, #4] ; riff_size LE32
+0078: 07 14 40 39 ; ldrb w7, [x0, #5]
+007c: 08 18 40 39 ; ldrb w8, [x0, #6]
+0080: 09 1c 40 39 ; ldrb w9, [x0, #7]
+0084: c6 20 07 aa ; orr  x6, x6, x7, lsl #8
+0088: c6 40 08 aa ; orr  x6, x6, x8, lsl #16
+008c: c6 60 09 aa ; orr  x6, x6, x9, lsl #24
+0090: ce 20 00 91 ; add  x14, x6, #8 ; riff_end = riff_size + 8
+0094: df 01 01 eb ; cmp  x14, x1 ; riff_end <= in_len && riff_end >= 12
+0098: 08 1e 00 54 ; b.hi ret_err                 ; -> 0x458
+009c: df 31 00 f1 ; cmp  x14, #12
+00a0: c3 1d 00 54 ; b.lo ret_err                 ; -> 0x458
+00a4: 06 20 40 39 ; ldrb w6, [x0, #8] ; "WEBP" = 0x50424557
+00a8: 07 24 40 39 ; ldrb w7, [x0, #9]
+00ac: 08 28 40 39 ; ldrb w8, [x0, #10]
+00b0: 09 2c 40 39 ; ldrb w9, [x0, #11]
+00b4: c6 20 07 aa ; orr  x6, x6, x7, lsl #8
+00b8: c6 40 08 aa ; orr  x6, x6, x8, lsl #16
+00bc: c6 60 09 aa ; orr  x6, x6, x9, lsl #24
+00c0: ea aa 88 d2 ; movz x10, #0x4557 ; "WE"
+00c4: 4a 08 aa f2 ; movk x10, #0x5042, lsl #16 ; "BP"
+00c8: df 00 0a eb ; cmp  x6, x10
+00cc: 61 1c 00 54 ; b.ne ret_err                 ; -> 0x458
+00d0: 04 00 80 d2 ; movz x4, #0 ; x4 = vp8_off = 0
+00d4: 05 00 80 d2 ; movz x5, #0 ; x5 = vp8_len = 0 (found iff != 0)
+00d8: 8b 01 80 d2 ; movz x11, #12 ; x11 = pos = 12
+00dc: 0c 00 80 d2 ; movz x12, #0 ; x12 = step = 0 (< 4096 chunks!)
+00e0: 7f 01 0e eb ; ch_lp: cmp x11, x14 ; pos >= riff_end -> done! (completion FIRST!)
+00e4: 22 10 00 54 ; b.hs ch_dn                   ; -> 0x2e8
+00e8: 9f 05 40 f1 ; cmp  x12, #4096 ; cap SECOND!
+00ec: 62 1b 00 54 ; b.hs ret_err                 ; -> 0x458
+00f0: 6d 21 00 91 ; add  x13, x11, #8 ; need 8-byte chunk header <= riff_end
+00f4: bf 01 0e eb ; cmp  x13, x14
+00f8: 08 1b 00 54 ; b.hi ret_err                 ; -> 0x458
+00fc: ed 03 0b aa ; mov  x13, x11 ; read 4CC & clen byte-by-byte
+0100: ed 03 0d 2a ; mov  w13, w13
+0104: bf 01 01 eb ; cmp  x13, x1
+0108: 82 1a 00 54 ; b.hs ret_err                 ; -> 0x458
+010c: 06 68 6d 38 ; ldrb w6, [x0, x13]
+0110: ad 05 00 91 ; add  x13, x13, #1
+0114: ed 03 0d 2a ; mov  w13, w13
+0118: bf 01 01 eb ; cmp  x13, x1
+011c: e2 19 00 54 ; b.hs ret_err                 ; -> 0x458
+0120: 07 68 6d 38 ; ldrb w7, [x0, x13]
+0124: c6 20 07 aa ; orr  x6, x6, x7, lsl #8
+0128: ad 05 00 91 ; add  x13, x13, #1
+012c: ed 03 0d 2a ; mov  w13, w13
+0130: bf 01 01 eb ; cmp  x13, x1
+0134: 22 19 00 54 ; b.hs ret_err                 ; -> 0x458
+0138: 07 68 6d 38 ; ldrb w7, [x0, x13]
+013c: c6 40 07 aa ; orr  x6, x6, x7, lsl #16
+0140: ad 05 00 91 ; add  x13, x13, #1
+0144: ed 03 0d 2a ; mov  w13, w13
+0148: bf 01 01 eb ; cmp  x13, x1
+014c: 62 18 00 54 ; b.hs ret_err                 ; -> 0x458
+0150: 07 68 6d 38 ; ldrb w7, [x0, x13]
+0154: c6 60 07 aa ; orr  x6, x6, x7, lsl #24 ; x6 = fourcc
+0158: ad 05 00 91 ; add  x13, x13, #1
+015c: ed 03 0d 2a ; mov  w13, w13
+0160: bf 01 01 eb ; cmp  x13, x1
+0164: a2 17 00 54 ; b.hs ret_err                 ; -> 0x458
+0168: 08 68 6d 38 ; ldrb w8, [x0, x13] ; clen LE32
+016c: ad 05 00 91 ; add  x13, x13, #1
+0170: ed 03 0d 2a ; mov  w13, w13
+0174: bf 01 01 eb ; cmp  x13, x1
+0178: 02 17 00 54 ; b.hs ret_err                 ; -> 0x458
+017c: 07 68 6d 38 ; ldrb w7, [x0, x13]
+0180: 08 21 07 aa ; orr  x8, x8, x7, lsl #8
+0184: ad 05 00 91 ; add  x13, x13, #1
+0188: ed 03 0d 2a ; mov  w13, w13
+018c: bf 01 01 eb ; cmp  x13, x1
+0190: 42 16 00 54 ; b.hs ret_err                 ; -> 0x458
+0194: 07 68 6d 38 ; ldrb w7, [x0, x13]
+0198: 08 41 07 aa ; orr  x8, x8, x7, lsl #16
+019c: ad 05 00 91 ; add  x13, x13, #1
+01a0: ed 03 0d 2a ; mov  w13, w13
+01a4: bf 01 01 eb ; cmp  x13, x1
+01a8: 82 15 00 54 ; b.hs ret_err                 ; -> 0x458
+01ac: 07 68 6d 38 ; ldrb w7, [x0, x13]
+01b0: 08 61 07 aa ; orr  x8, x8, x7, lsl #24 ; x8 = clen
+01b4: 6f 21 00 91 ; add  x15, x11, #8 ; x15 = pay_off = pos + 8
+01b8: f0 01 08 8b ; add  x16, x15, x8 ; pay_end = pay_off + clen <= riff_end
+01bc: 1f 02 0e eb ; cmp  x16, x14
+01c0: c8 14 00 54 ; b.hi ret_err                 ; -> 0x458
+01c4: ca 0a 8a d2 ; movz x10, #0x5056 ; "VP"
+01c8: 0a 07 a4 f2 ; movk x10, #0x2038, lsl #16 ; "8 " -> "VP8 " = 0x20385056
+01cc: df 00 0a eb ; cmp  x6, x10
+01d0: a1 00 00 54 ; b.ne chk_alph                ; -> 0x1e4
+01d4: 25 08 00 b5 ; cbnz x5, ch_nx               ; -> 0x2d8
+01d8: e4 03 0f aa ; mov  x4, x15 ; vp8_off = pay_off
+01dc: e5 03 08 aa ; mov  x5, x8 ; vp8_len = clen
+01e0: 3e 00 00 14 ; b    ch_nx                   ; -> 0x2d8
+01e4: 2a 88 89 d2 ; chk_alph: movz x10, #0x4c41 ; "AL"
+01e8: 0a 0a a9 f2 ; movk x10, #0x4850, lsl #16 ; "PH" -> "ALPH" = 0x48504c41
+01ec: df 00 0a eb ; cmp  x6, x10
+01f0: c1 00 00 54 ; b.ne chk_vp8x                ; -> 0x208
+01f4: 2a 00 80 d2 ; movz x10, #1
+01f8: 4a 24 00 b9 ; str  w10, [x2, #36] ; has_alph = 1
+01fc: 4f 28 00 b9 ; str  w15, [x2, #40] ; alph_off
+0200: 48 2c 00 b9 ; str  w8, [x2, #44] ; alph_len
+0204: 35 00 00 14 ; b    ch_nx                   ; -> 0x2d8
+0208: ca 0a 8a d2 ; chk_vp8x: movz x10, #0x5056 ; "VP"
+020c: 0a 07 ab f2 ; movk x10, #0x5838, lsl #16 ; "8X" -> "VP8X" = 0x58385056
+0210: df 00 0a eb ; cmp  x6, x10
+0214: 21 06 00 54 ; b.ne ch_nx                   ; -> 0x2d8
+0218: 1f 29 00 f1 ; cmp  x8, #10 ; VP8X payload must be 10 bytes!
+021c: e1 11 00 54 ; b.ne ret_err                 ; -> 0x458
+0220: 2a 00 80 d2 ; movz x10, #1
+0224: 4a 30 00 b9 ; str  w10, [x2, #48] ; has_vp8x = 1
+0228: ed 03 0f aa ; mov  x13, x15 ; read flags, w24, h24 from pay_off
+022c: ed 03 0d 2a ; mov  w13, w13
+0230: bf 01 01 eb ; cmp  x13, x1
+0234: 22 11 00 54 ; b.hs ret_err                 ; -> 0x458
+0238: 07 68 6d 38 ; ldrb w7, [x0, x13]
+023c: 47 34 00 b9 ; str  w7, [x2, #52] ; vp8x_flags
+0240: ad 11 00 91 ; add  x13, x13, #4 ; pay_off + 4 -> w24
+0244: ed 03 0d 2a ; mov  w13, w13
+0248: bf 01 01 eb ; cmp  x13, x1
+024c: 62 10 00 54 ; b.hs ret_err                 ; -> 0x458
+0250: 07 68 6d 38 ; ldrb w7, [x0, x13]
+0254: ad 05 00 91 ; add  x13, x13, #1
+0258: ed 03 0d 2a ; mov  w13, w13
+025c: bf 01 01 eb ; cmp  x13, x1
+0260: c2 0f 00 54 ; b.hs ret_err                 ; -> 0x458
+0264: 09 68 6d 38 ; ldrb w9, [x0, x13]
+0268: e7 20 09 aa ; orr  x7, x7, x9, lsl #8
+026c: ad 05 00 91 ; add  x13, x13, #1
+0270: ed 03 0d 2a ; mov  w13, w13
+0274: bf 01 01 eb ; cmp  x13, x1
+0278: 02 0f 00 54 ; b.hs ret_err                 ; -> 0x458
+027c: 09 68 6d 38 ; ldrb w9, [x0, x13]
+0280: e7 40 09 aa ; orr  x7, x7, x9, lsl #16
+0284: e7 04 00 91 ; add  x7, x7, #1 ; canvas_width = 1 + u24
+0288: 47 38 00 b9 ; str  w7, [x2, #56]
+028c: ad 05 00 91 ; add  x13, x13, #1 ; pay_off + 7 -> h24
+0290: ed 03 0d 2a ; mov  w13, w13
+0294: bf 01 01 eb ; cmp  x13, x1
+0298: 02 0e 00 54 ; b.hs ret_err                 ; -> 0x458
+029c: 07 68 6d 38 ; ldrb w7, [x0, x13]
+02a0: ad 05 00 91 ; add  x13, x13, #1
+02a4: ed 03 0d 2a ; mov  w13, w13
+02a8: bf 01 01 eb ; cmp  x13, x1
+02ac: 62 0d 00 54 ; b.hs ret_err                 ; -> 0x458
+02b0: 09 68 6d 38 ; ldrb w9, [x0, x13]
+02b4: e7 20 09 aa ; orr  x7, x7, x9, lsl #8
+02b8: ad 05 00 91 ; add  x13, x13, #1
+02bc: ed 03 0d 2a ; mov  w13, w13
+02c0: bf 01 01 eb ; cmp  x13, x1
+02c4: a2 0c 00 54 ; b.hs ret_err                 ; -> 0x458
+02c8: 09 68 6d 38 ; ldrb w9, [x0, x13]
+02cc: e7 40 09 aa ; orr  x7, x7, x9, lsl #16
+02d0: e7 04 00 91 ; add  x7, x7, #1 ; canvas_height = 1 + u24
+02d4: 47 3c 00 b9 ; str  w7, [x2, #60]
+02d8: 09 01 40 92 ; ch_nx: and x9, x8, #1 ; RIFF even-byte padding: pos = pay_end + (clen & 1)
+02dc: 0b 02 09 8b ; add  x11, x16, x9
+02e0: 8c 05 00 91 ; add  x12, x12, #1
+02e4: 7f ff ff 17 ; b    ch_lp                   ; -> 0x0e0
+02e8: 85 0b 00 b4 ; ch_dn: cbz x5, ret_err       ; -> 0x458
+02ec: bf 28 00 f1 ; parse_vp8: cmp x5, #10 ; VP8 keyframe uncompressed header is 10 bytes!
+02f0: 43 0b 00 54 ; b.lo ret_err                 ; -> 0x458
+02f4: ed 03 04 aa ; mov  x13, x4 ; read 3-byte frame tag
+02f8: ed 03 0d 2a ; mov  w13, w13
+02fc: bf 01 01 eb ; cmp  x13, x1
+0300: c2 0a 00 54 ; b.hs ret_err                 ; -> 0x458
+0304: 06 68 6d 38 ; ldrb w6, [x0, x13] ; b0
+0308: ad 05 00 91 ; add  x13, x13, #1
+030c: ed 03 0d 2a ; mov  w13, w13
+0310: bf 01 01 eb ; cmp  x13, x1
+0314: 22 0a 00 54 ; b.hs ret_err                 ; -> 0x458
+0318: 07 68 6d 38 ; ldrb w7, [x0, x13] ; b1
+031c: ad 05 00 91 ; add  x13, x13, #1
+0320: ed 03 0d 2a ; mov  w13, w13
+0324: bf 01 01 eb ; cmp  x13, x1
+0328: 82 09 00 54 ; b.hs ret_err                 ; -> 0x458
+032c: 08 68 6d 38 ; ldrb w8, [x0, x13] ; b2
+0330: c6 20 07 aa ; orr  x6, x6, x7, lsl #8
+0334: c6 40 08 aa ; orr  x6, x6, x8, lsl #16 ; x6 = tag24
+0338: c7 00 40 92 ; and  x7, x6, #1 ; frame_type == 0 (keyframe)!
+033c: e7 08 00 b5 ; cbnz x7, ret_err             ; -> 0x458
+0340: c7 fc 41 d3 ; lsr  x7, x6, #1 ; version = (tag >> 1) & 7 (must be <= 3!)
+0344: e7 08 40 92 ; and  x7, x7, #7
+0348: ff 0c 00 f1 ; cmp  x7, #3
+034c: 68 08 00 54 ; b.hi ret_err                 ; -> 0x458
+0350: c8 fc 44 d3 ; lsr  x8, x6, #4 ; show_frame = (tag >> 4) & 1
+0354: 08 01 40 92 ; and  x8, x8, #1
+0358: c9 fc 45 d3 ; lsr  x9, x6, #5 ; first_part_size = tag >> 5
+035c: 2a 29 00 91 ; add  x10, x9, #10 ; 10 + first_part_size <= vp8_len!
+0360: 5f 01 05 eb ; cmp  x10, x5
+0364: a8 07 00 54 ; b.hi ret_err                 ; -> 0x458
+0368: 47 10 00 b9 ; str  w7, [x2, #16] ; version
+036c: 48 14 00 b9 ; str  w8, [x2, #20] ; show_frame
+0370: 49 18 00 b9 ; str  w9, [x2, #24] ; first_part_size
+0374: 44 1c 00 b9 ; str  w4, [x2, #28] ; vp8_data_off
+0378: 45 20 00 b9 ; str  w5, [x2, #32] ; vp8_data_len
+037c: ad 05 00 91 ; add  x13, x13, #1 ; check 3-byte sync code 0x9d 0x01 0x2a
+0380: ed 03 0d 2a ; mov  w13, w13
+0384: bf 01 01 eb ; cmp  x13, x1
+0388: 82 06 00 54 ; b.hs ret_err                 ; -> 0x458
+038c: 06 68 6d 38 ; ldrb w6, [x0, x13]
+0390: df 74 02 f1 ; cmp  x6, #0x9d
+0394: 21 06 00 54 ; b.ne ret_err                 ; -> 0x458
+0398: ad 05 00 91 ; add  x13, x13, #1
+039c: ed 03 0d 2a ; mov  w13, w13
+03a0: bf 01 01 eb ; cmp  x13, x1
+03a4: a2 05 00 54 ; b.hs ret_err                 ; -> 0x458
+03a8: 06 68 6d 38 ; ldrb w6, [x0, x13]
+03ac: df 04 00 f1 ; cmp  x6, #0x01
+03b0: 41 05 00 54 ; b.ne ret_err                 ; -> 0x458
+03b4: ad 05 00 91 ; add  x13, x13, #1
+03b8: ed 03 0d 2a ; mov  w13, w13
+03bc: bf 01 01 eb ; cmp  x13, x1
+03c0: c2 04 00 54 ; b.hs ret_err                 ; -> 0x458
+03c4: 06 68 6d 38 ; ldrb w6, [x0, x13]
+03c8: df a8 00 f1 ; cmp  x6, #0x2a
+03cc: 61 04 00 54 ; b.ne ret_err                 ; -> 0x458
+03d0: ad 05 00 91 ; add  x13, x13, #1 ; width_raw LE16 (14-bit width | 2-bit h_scale)
+03d4: ed 03 0d 2a ; mov  w13, w13
+03d8: bf 01 01 eb ; cmp  x13, x1
+03dc: e2 03 00 54 ; b.hs ret_err                 ; -> 0x458
+03e0: 06 68 6d 38 ; ldrb w6, [x0, x13]
+03e4: ad 05 00 91 ; add  x13, x13, #1
+03e8: ed 03 0d 2a ; mov  w13, w13
+03ec: bf 01 01 eb ; cmp  x13, x1
+03f0: 42 03 00 54 ; b.hs ret_err                 ; -> 0x458
+03f4: 07 68 6d 38 ; ldrb w7, [x0, x13]
+03f8: c6 20 07 aa ; orr  x6, x6, x7, lsl #8
+03fc: c7 34 40 92 ; and  x7, x6, #0x3fff ; width
+0400: c7 02 00 b4 ; cbz  x7, ret_err             ; -> 0x458
+0404: c8 fc 4e d3 ; lsr  x8, x6, #14 ; h_scale
+0408: 47 00 00 b9 ; str  w7, [x2, #0]
+040c: 48 08 00 b9 ; str  w8, [x2, #8]
+0410: ad 05 00 91 ; add  x13, x13, #1 ; height_raw LE16 (14-bit height | 2-bit v_scale)
+0414: ed 03 0d 2a ; mov  w13, w13
+0418: bf 01 01 eb ; cmp  x13, x1
+041c: e2 01 00 54 ; b.hs ret_err                 ; -> 0x458
+0420: 06 68 6d 38 ; ldrb w6, [x0, x13]
+0424: ad 05 00 91 ; add  x13, x13, #1
+0428: ed 03 0d 2a ; mov  w13, w13
+042c: bf 01 01 eb ; cmp  x13, x1
+0430: 42 01 00 54 ; b.hs ret_err                 ; -> 0x458
+0434: 07 68 6d 38 ; ldrb w7, [x0, x13]
+0438: c6 20 07 aa ; orr  x6, x6, x7, lsl #8
+043c: c7 34 40 92 ; and  x7, x6, #0x3fff ; height
+0440: c7 00 00 b4 ; cbz  x7, ret_err             ; -> 0x458
+0444: c8 fc 4e d3 ; lsr  x8, x6, #14 ; v_scale
+0448: 47 04 00 b9 ; str  w7, [x2, #4]
+044c: 48 0c 00 b9 ; str  w8, [x2, #12]
+0450: e0 03 05 aa ; mov  x0, x5 ; return vp8_data_len
+0454: c0 03 5f d6 ; ret
+0458: 00 00 80 92 ; ret_err: movn x0, #0
+045c: c0 03 5f d6 ; ret
