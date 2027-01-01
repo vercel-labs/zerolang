@@ -14,10 +14,10 @@
 0024: 41 bf 04 00 00 00    ; mov r15d, 4
 002a: eb 1c                ; jmp tx_go
 002c: d1 e1                ; tx_tbl: shl ecx, 1
-002e: 41 be 50 28 3d b7    ; mov r14d, 0xb73d2850
+002e: 41 be 50 a8 3d b7    ; mov r14d, 0xb73da850
 0034: 41 d3 ee             ; shr r14d, cl
 0037: 41 83 e6 03          ; and r14d, 3
-003b: 41 bf 44 62 cf ed    ; mov r15d, 0xedcf6244
+003b: 41 bf 44 62 ce ed    ; mov r15d, 0xedce6244
 0041: 41 d3 ef             ; shr r15d, cl
 0044: 41 83 e7 03          ; and r15d, 3
 0048: 31 db                ; tx_go: xor ebx, ebx

@@ -25,13 +25,13 @@
 005a: 20 02 41 80 80 02 4b 04 40 41 7f 0f 0b                            ; coeff >u 32768 -> -1
 0067: 20 03 41 10 4b 04 40 41 7f 0f 0b                                  ; tx_type >u 16 -> -1
 ; Compute h_kind(36) and v_kind(37): if tx_type == 16 -> both 4 (WHT); else lookup 2-bit tables
-; H_TBL = 0xb73d2850 = -1220728752 -> SLEB128: d0 d0 f4 b9 7b
-; V_TBL = 0xedcf6244 = -305175996  -> SLEB128: c4 c4 bd ee 7e
+; H_TBL = 0xb73da850 = -1220695984 -> SLEB128: d0 d0 f6 b9 7b
+; V_TBL = 0xedce6244 = -305241532  -> SLEB128: c4 c4 b9 ee 7e
 0072: 20 03 41 10 46 04 40
 0079: 41 04 21 24 41 04 21 25
 0081: 05
-0082: 41 d0 d0 f4 b9 7b 20 03 41 01 74 76 41 03 71 21 24                ; h_kind = (H_TBL >>u (tx_type*2)) & 3
-0093: 41 c4 c4 bd ee 7e 20 03 41 01 74 76 41 03 71 21 25                ; v_kind = (V_TBL >>u (tx_type*2)) & 3
+0082: 41 d0 d0 f6 b9 7b 20 03 41 01 74 76 41 03 71 21 24                ; h_kind = (H_TBL >>u (tx_type*2)) & 3
+0093: 41 c4 c4 b9 ee 7e 20 03 41 01 74 76 41 03 71 21 25                ; v_kind = (V_TBL >>u (tx_type*2)) & 3
 00a4: 0b
 ; Loop pass(20) = 0..1
 00a5: 41 00 21 14

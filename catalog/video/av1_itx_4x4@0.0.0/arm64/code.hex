@@ -7,13 +7,13 @@
 0010: 8e 00 80 d2 ; movz x14, #4
 0014: 8f 00 80 d2 ; movz x15, #4
 0018: 0a 00 00 14 ; b tx_pk
-001c: 0e 0a 85 52 ; tx_tbl: movz w14, #0x2850
+001c: 0e 0a 95 52 ; tx_tbl: movz w14, #0xa850
 0020: ae e7 b6 72 ; movk w14, #0xb73d, lsl #16
 0024: 6c f8 7f d3 ; lsl x12, x3, #1
 0028: ce 25 cc 9a ; lsr x14, x14, x12
 002c: ce 05 40 92 ; and x14, x14, #3
 0030: 8f 48 8c 52 ; movz w15, #0x6244
-0034: ef b9 bd 72 ; movk w15, #0xedcf, lsl #16
+0034: cf b9 bd 72 ; movk w15, #0xedce, lsl #16
 0038: ef 25 cc 9a ; lsr x15, x15, x12
 003c: ef 05 40 92 ; and x15, x15, #3
 0040: ce 11 0f aa ; tx_pk: orr x14, x14, x15, lsl #4
