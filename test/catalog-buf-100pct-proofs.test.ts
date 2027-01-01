@@ -8,6 +8,15 @@ import { parseHexInput } from "../src/verify/parse-hex.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
+function hasZ3(): boolean {
+  try {
+    execFileSync("z3", ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const NEW_PROOFS: ReadonlyArray<{
   routine: string;
   arch: "x86_64" | "arm64" | "wasm32";
@@ -22,7 +31,14 @@ const NEW_PROOFS: ReadonlyArray<{
 ];
 
 describe("catalog/buf 100% provable coverage live Z3 proofs", () => {
-  it("proves all 7 newly specced catalog/buf bundles with Z3 under CI rlimit", () => {
+  it("proves all 7 newly specced catalog/buf bundles with Z3 under CI rlimit", (t) => {
+    if (!hasZ3()) {
+      if (process.env.ZERO_REQUIRE_Z3 === "1") {
+        assert.fail("ZERO_REQUIRE_Z3=1 is set but z3 is not on PATH");
+      }
+      t.skip("z3 not available on PATH");
+      return;
+    }
     const tmp = mkdtempSync(join(tmpdir(), "zl-buf-100pct-"));
     try {
       for (const { routine, arch } of NEW_PROOFS) {
