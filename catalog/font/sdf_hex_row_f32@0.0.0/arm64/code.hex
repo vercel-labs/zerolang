@@ -1,0 +1,158 @@
+0000: 02 08 40 b9 ; ldr  w2, [x0, #8] ; n_digits
+0004: 62 13 00 b4 ; cbz  x2, invalid             ; -> 0x270
+0008: 5f 40 00 f1 ; cmp  x2, #16 ; n_digits > 16?
+000c: 28 13 00 54 ; b.hi invalid                 ; -> 0x270
+0010: 03 00 40 f9 ; ldr  x3, [x0] ; value (64-bit LE: val_lo | val_hi<<32)
+0014: 00 10 40 bd ; ldr  s0, [x0, #16] ; px
+0018: 01 14 40 bd ; ldr  s1, [x0, #20] ; py
+001c: 15 18 40 bd ; ldr  s21, [x0, #24] ; char_step
+0020: 02 1c 40 bd ; ldr  s2, [x0, #28] ; stroke_r
+0024: 03 20 40 bd ; ldr  s3, [x0, #32] ; aa_width
+0028: 04 80 84 52 ; movz w4, #0x2400 ; best_d = 1e6f (0x49742400)
+002c: 84 2e a9 72 ; movk w4, #0x4974, lsl #16
+0030: 84 00 27 1e ; fmov s4, w4 ; s4 = best_d
+0034: 10 04 00 4f ; movi v16.4s, #0 ; 0.0f
+0038: 64 66 86 52 ; movz w4, #0x3333 ; 0.35f (0x3eb33333)
+003c: 64 d6 a7 72 ; movk w4, #0x3eb3, lsl #16
+0040: 91 00 27 1e ; fmov s17, w4 ; 0.35f
+0044: 44 33 93 52 ; movz w4, #0x999a ; 0.30f (0x3e99999a)
+0048: 24 d3 a7 72 ; movk w4, #0x3e99, lsl #16
+004c: 92 00 27 1e ; fmov s18, w4 ; 0.30f
+0050: a4 99 99 52 ; movz w4, #0xcccd ; 0.40f (0x3ecccccd)
+0054: 84 d9 a7 72 ; movk w4, #0x3ecc, lsl #16
+0058: 93 00 27 1e ; fmov s19, w4 ; 0.40f
+005c: 74 2a 33 1e ; fadd s20, s19, s19 ; 0.80f
+0060: a4 99 99 52 ; movz w4, #0xcccd ; 0.1f (0x3dcccccd)
+0064: 84 b9 a7 72 ; movk w4, #0x3dcc, lsl #16
+0068: 85 00 27 1e ; fmov s5, w4
+006c: b5 4a 25 1e ; fmax s21, s21, s5 ; char_step = max(char_step, 0.1f)
+0070: e9 c7 80 d2 ; movz x9, #0x063f ; lo_lut 0..7
+0074: 69 eb a9 f2 ; movk x9, #0x4f5b, lsl #16
+0078: c9 ac cd f2 ; movk x9, #0x6d66, lsl #32
+007c: a9 ef e0 f2 ; movk x9, #0x077d, lsl #48
+0080: ea ef 8d d2 ; movz x10, #0x6f7f ; hi_lut 8..15
+0084: ea 8e af f2 ; movk x10, #0x7c77, lsl #16
+0088: 2a c7 cb f2 ; movk x10, #0x5e39, lsl #32
+008c: 2a 2f ee f2 ; movk x10, #0x7179, lsl #48
+0090: 05 00 80 d2 ; movz x5, #0 ; i = 0
+0094: bf 00 02 eb ; dloop: cmp x5, x2 ; i >= n_digits?
+0098: 42 0c 00 54 ; b.hs aa_calc                 ; -> 0x220
+009c: 46 04 00 d1 ; sub  x6, x2, #1 ; n_digits - 1
+00a0: c6 00 05 cb ; sub  x6, x6, x5 ; n_digits - 1 - i
+00a4: c6 f4 7e d3 ; lsl  x6, x6, #2 ; shift = (n_digits - 1 - i) * 4 (fix: 0xd37ef4c6 -> lsl #2 is ubfm 62, 61 = 0xd37ef4c6!)
+00a8: 66 24 c6 9a ; lsr  x6, x3, x6 ; value >> shift
+00ac: c6 0c 40 92 ; and  x6, x6, #0xf ; nib in 0..15
+00b0: c7 08 40 92 ; and  x7, x6, #7
+00b4: e7 f0 7d d3 ; lsl  x7, x7, #3 ; (nib & 7) * 8
+00b8: df 20 00 f1 ; cmp  x6, #8
+00bc: 62 00 00 54 ; b.hs use_hi                  ; -> 0x0c8
+00c0: 28 25 c7 9a ; lsr  x8, x9, x7
+00c4: 02 00 00 14 ; b    got_mask                ; -> 0x0cc
+00c8: 48 25 c7 9a ; use_hi: lsr x8, x10, x7
+00cc: 08 19 40 92 ; got_mask: and x8, x8, #0x7f ; mask
+00d0: b6 00 23 9e ; ucvtf s22, x5 ; f32(i)
+00d4: d6 0a 35 1e ; fmul s22, s22, s21 ; i * char_step
+00d8: 16 38 36 1e ; fsub s22, s0, s22 ; lx = px - i*char_step
+00dc: c5 c2 20 1e ; fabs s5, s22 ; abs(lx)
+00e0: a5 38 31 1e ; fsub s5, s5, s17
+00e4: a5 48 30 1e ; fmax s5, s5, s16
+00e8: a5 08 25 1e ; fmul s5, s5, s5 ; hdx^2
+00ec: 04 01 40 92 ; and  x4, x8, #1 ; bit 0 (a)
+00f0: e4 00 00 b4 ; cbz  x4, chk_b               ; -> 0x10c
+00f4: 26 38 34 1e ; fsub s6, s1, s20
+00f8: c6 08 26 1e ; fmul s6, s6, s6
+00fc: c6 28 25 1e ; fadd s6, s6, s5
+0100: c6 c0 21 1e ; fsqrt s6, s6
+0104: c6 38 22 1e ; fsub s6, s6, s2
+0108: 84 58 26 1e ; fmin s4, s4, s6
+010c: 04 01 7f 92 ; chk_b: and x4, x8, #2 ; bit 1 (b)
+0110: 84 01 00 b4 ; cbz  x4, chk_c               ; -> 0x140
+0114: c6 3a 33 1e ; fsub s6, s22, s19
+0118: c6 08 26 1e ; fmul s6, s6, s6
+011c: 27 38 33 1e ; fsub s7, s1, s19
+0120: e7 c0 20 1e ; fabs s7, s7
+0124: e7 38 32 1e ; fsub s7, s7, s18
+0128: e7 48 30 1e ; fmax s7, s7, s16
+012c: e7 08 27 1e ; fmul s7, s7, s7
+0130: c6 28 27 1e ; fadd s6, s6, s7
+0134: c6 c0 21 1e ; fsqrt s6, s6
+0138: c6 38 22 1e ; fsub s6, s6, s2
+013c: 84 58 26 1e ; fmin s4, s4, s6
+0140: 04 01 7e 92 ; chk_c: and x4, x8, #4 ; bit 2 (c)
+0144: 84 01 00 b4 ; cbz  x4, chk_d               ; -> 0x174
+0148: c6 3a 33 1e ; fsub s6, s22, s19
+014c: c6 08 26 1e ; fmul s6, s6, s6
+0150: 27 28 33 1e ; fadd s7, s1, s19
+0154: e7 c0 20 1e ; fabs s7, s7
+0158: e7 38 32 1e ; fsub s7, s7, s18
+015c: e7 48 30 1e ; fmax s7, s7, s16
+0160: e7 08 27 1e ; fmul s7, s7, s7
+0164: c6 28 27 1e ; fadd s6, s6, s7
+0168: c6 c0 21 1e ; fsqrt s6, s6
+016c: c6 38 22 1e ; fsub s6, s6, s2
+0170: 84 58 26 1e ; fmin s4, s4, s6
+0174: 04 01 7d 92 ; chk_d: and x4, x8, #8 ; bit 3 (d)
+0178: e4 00 00 b4 ; cbz  x4, chk_e               ; -> 0x194
+017c: 26 28 34 1e ; fadd s6, s1, s20
+0180: c6 08 26 1e ; fmul s6, s6, s6
+0184: c6 28 25 1e ; fadd s6, s6, s5
+0188: c6 c0 21 1e ; fsqrt s6, s6
+018c: c6 38 22 1e ; fsub s6, s6, s2
+0190: 84 58 26 1e ; fmin s4, s4, s6
+0194: 04 01 7c 92 ; chk_e: and x4, x8, #16 ; bit 4 (e)
+0198: 84 01 00 b4 ; cbz  x4, chk_f               ; -> 0x1c8
+019c: c6 2a 33 1e ; fadd s6, s22, s19
+01a0: c6 08 26 1e ; fmul s6, s6, s6
+01a4: 27 28 33 1e ; fadd s7, s1, s19
+01a8: e7 c0 20 1e ; fabs s7, s7
+01ac: e7 38 32 1e ; fsub s7, s7, s18
+01b0: e7 48 30 1e ; fmax s7, s7, s16
+01b4: e7 08 27 1e ; fmul s7, s7, s7
+01b8: c6 28 27 1e ; fadd s6, s6, s7
+01bc: c6 c0 21 1e ; fsqrt s6, s6
+01c0: c6 38 22 1e ; fsub s6, s6, s2
+01c4: 84 58 26 1e ; fmin s4, s4, s6
+01c8: 04 01 7b 92 ; chk_f: and x4, x8, #32 ; bit 5 (f)
+01cc: 84 01 00 b4 ; cbz  x4, chk_g               ; -> 0x1fc
+01d0: c6 2a 33 1e ; fadd s6, s22, s19
+01d4: c6 08 26 1e ; fmul s6, s6, s6
+01d8: 27 38 33 1e ; fsub s7, s1, s19
+01dc: e7 c0 20 1e ; fabs s7, s7
+01e0: e7 38 32 1e ; fsub s7, s7, s18
+01e4: e7 48 30 1e ; fmax s7, s7, s16
+01e8: e7 08 27 1e ; fmul s7, s7, s7
+01ec: c6 28 27 1e ; fadd s6, s6, s7
+01f0: c6 c0 21 1e ; fsqrt s6, s6
+01f4: c6 38 22 1e ; fsub s6, s6, s2
+01f8: 84 58 26 1e ; fmin s4, s4, s6
+01fc: 04 01 7a 92 ; chk_g: and x4, x8, #64 ; bit 6 (g)
+0200: c4 00 00 b4 ; cbz  x4, dnext               ; -> 0x218
+0204: 26 08 21 1e ; fmul s6, s1, s1
+0208: c6 28 25 1e ; fadd s6, s6, s5
+020c: c6 c0 21 1e ; fsqrt s6, s6
+0210: c6 38 22 1e ; fsub s6, s6, s2
+0214: 84 58 26 1e ; fmin s4, s4, s6
+0218: a5 04 00 91 ; dnext: add x5, x5, #1 ; i++
+021c: 9e ff ff 17 ; b    dloop                   ; -> 0x094
+0220: e4 e2 96 52 ; aa_calc: movz w4, #0xb717 ; 1e-4f (0x38d1b717)
+0224: 24 1a a7 72 ; movk w4, #0x38d1, lsl #16
+0228: 85 00 27 1e ; fmov s5, w4
+022c: 63 48 25 1e ; fmax s3, s3, s5
+0230: 63 28 23 1e ; fadd s3, s3, s3
+0234: 85 18 23 1e ; fdiv s5, s4, s3
+0238: 06 10 2c 1e ; fmov s6, #0.5
+023c: c5 38 25 1e ; fsub s5, s6, s5
+0240: 07 10 2e 1e ; fmov s7, #1.0
+0244: a5 48 30 1e ; fmax s5, s5, s16
+0248: a5 58 27 1e ; fmin s5, s5, s7
+024c: 06 10 21 1e ; fmov s6, #3.0
+0250: a7 28 25 1e ; fadd s7, s5, s5
+0254: c6 38 27 1e ; fsub s6, s6, s7
+0258: a5 08 25 1e ; fmul s5, s5, s5
+025c: a5 08 26 1e ; fmul s5, s5, s6
+0260: 24 00 00 bd ; str  s4, [x1] ; store dist
+0264: 25 04 00 bd ; str  s5, [x1, #4] ; store alpha
+0268: 00 00 80 d2 ; movz x0, #0 ; status = 0
+026c: c0 03 5f d6 ; ret
+0270: 20 00 80 d2 ; invalid: movz x0, #1 ; status = 1
+0274: c0 03 5f d6 ; ret

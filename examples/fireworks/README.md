@@ -10,7 +10,7 @@ Serve the folder and open it in a browser with WebGPU, such as Chrome, Edge or S
 python3 -m http.server 8000 --directory examples/fireworks
 ```
 
-Open `http://localhost:8000/` and press **Start with sound**. The replay button appears when the show ends.
+Open `http://localhost:8000/` and press **Play**. The city and the water move from the start. After the show the smoke drifts away, the button comes back, and you can play it again.
 
 Python's server does not send the headers that threads need, so this runs on one thread. Add `?fps` to the address to see the frame rate.
 
@@ -24,7 +24,11 @@ The folder is a static site. In Vercel, set the Root Directory to `examples/fire
 
 When the page can share memory, `fireworks-threads.wasm` splits the smoke between up to four workers. The picture is the same with any number of workers. The page falls back to one thread when it can't use threads, and shows a message when WebGPU is missing.
 
-The picture is always the full 1080x1080 square, scaled to fit the window.
+The picture fills the window at any shape, framed the same way as `ocean-wasm`. A wide window shows more sky, city and water at the sides. A tall one crops the sides a little and shows more above and below. The canvas is sized in device pixels, up to 2 for each CSS pixel, and dense screens get spark trails at twice the resolution. The skyline is painted for the middle square and continues mirrored past its ends.
+
+At exactly 1080x1080 the picture is the original square, pixel for pixel, apart from the shimmer of the city lights that the page adds.
+
+The city never stops. One clock runs from page load through every show, so the water does not jump. Between shows nothing is simulated: the wasm only passes on the frame number, and the shaders draw the city lights and the water.
 
 ## Files
 

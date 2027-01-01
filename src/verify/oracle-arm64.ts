@@ -215,6 +215,7 @@ type PatternKind =
   | "fp_imm"
   | "neon_3same"
   | "neon_3diff"
+  | "neon_dotprod"
   | "neon_copy"
   | "neon_perm"
   | "neon_ext"
@@ -316,6 +317,7 @@ const PATTERNS: readonly PatternEntry[] = [
   // Advanced SIMD (NEON)
   { mask: 0x9f200400, match: 0x0e200400, kind: "neon_3same" },
   { mask: 0x9f200c00, match: 0x0e200000, kind: "neon_3diff" },
+  { mask: 0x9fe0fc00, match: 0x0e809400, kind: "neon_dotprod" },
   { mask: 0x9fe08400, match: 0x0e000400, kind: "neon_copy" },
   { mask: 0xbf208c00, match: 0x0e000800, kind: "neon_perm" },
   { mask: 0xbfe08400, match: 0x2e000000, kind: "neon_ext" },
@@ -1074,17 +1076,35 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
 
   if (kind === "neon_3diff") {
     const opcode = (word >>> 12) & 15;
-    if (size <= 2 && (opcode === 0 || opcode === 1)) {
+    if (size <= 2 && (opcode === 0 || opcode === 1 || opcode === 8 || opcode === 10 || opcode === 12)) {
       const dstArr = arrName(size + 1, 1);
       const narrowArr = arrName(size, q);
       if (opcode === 0) {
         const mnem = u === 0 ? (q === 1 ? "saddl2" : "saddl") : (q === 1 ? "uaddl2" : "uaddl");
         return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, narrowArr) + ", " + vecArr(rm, narrowArr));
       }
-      const mnem = u === 0 ? (q === 1 ? "saddw2" : "saddw") : (q === 1 ? "uaddw2" : "uaddw");
-      return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, dstArr) + ", " + vecArr(rm, narrowArr));
+      if (opcode === 1) {
+        const mnem = u === 0 ? (q === 1 ? "saddw2" : "saddw") : (q === 1 ? "uaddw2" : "uaddw");
+        return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, dstArr) + ", " + vecArr(rm, narrowArr));
+      }
+      let mnem: string;
+      if (opcode === 8) {
+        mnem = u === 0 ? (q === 1 ? "smlal2" : "smlal") : (q === 1 ? "umlal2" : "umlal");
+      } else if (opcode === 10) {
+        mnem = u === 0 ? (q === 1 ? "smlsl2" : "smlsl") : (q === 1 ? "umlsl2" : "umlsl");
+      } else {
+        mnem = u === 0 ? (q === 1 ? "smull2" : "smull") : (q === 1 ? "umull2" : "umull");
+      }
+      return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, narrowArr) + ", " + vecArr(rm, narrowArr));
     }
     return failAt(bytes, offset, "unallocated neon_3diff");
+  }
+
+  if (kind === "neon_dotprod") {
+    const dstArr = q === 1 ? "4s" : "2s";
+    const srcArr = q === 1 ? "16b" : "8b";
+    const mnem = u === 0 ? "sdot" : "udot";
+    return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr) + ", " + vecArr(rm, srcArr));
   }
 
   if (kind === "neon_copy") {

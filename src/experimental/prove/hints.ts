@@ -449,10 +449,19 @@ export function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget)
         }
       }
     } else if (target === "linux-aarch64") {
-      const m = /^v(\d+)$/.exec(expr.reg);
+      const m = /^v(0|[1-9]\d?)$/.exec(expr.reg);
       const n = m !== null ? Number.parseInt(m[1] as string, 10) : -1;
       if (m === null || n < 0 || n > 31) {
         return `vector register '${expr.reg}' is not a valid aarch64 v0..v31 register`;
+      }
+      if (expr.op === "vec_eq" && expr.hex.length !== 32) {
+        return `vec_eq on '${expr.reg}' requires 32 hex chars (128 bits)`;
+      }
+      if (expr.op === "vec_lane") {
+        const maxLanes = 128 / expr.laneBits;
+        if (!Number.isInteger(expr.index) || expr.index < 0 || expr.index >= maxLanes) {
+          return `vec_lane index ${String(expr.index)} out of range for '${expr.reg}' (${String(maxLanes)} lanes of ${String(expr.laneBits)} bits)`;
+        }
       }
     } else {
       return `vector hint op '${expr.op}' is not valid for target ${target}`;

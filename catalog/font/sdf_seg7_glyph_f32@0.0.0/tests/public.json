@@ -1,0 +1,135 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "digit_0_center_hole",
+      "buffers": {
+        "q": "00000000000000000ad7a33d0ad7a33c",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "glyph_id": 0,
+        "query": {
+          "buffer": "q",
+          "offset": 0,
+          "len": 16
+        },
+        "out_res": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "9c24aa3e00000000"
+      }
+    },
+    {
+      "name": "digit_8_midbar_inside",
+      "buffers": {
+        "q": "00000000000000000ad7a33d0ad7a33c",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "glyph_id": 8,
+        "query": {
+          "buffer": "q",
+          "offset": 0,
+          "len": 16
+        },
+        "out_res": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "0ad7a3bd0000803f"
+      }
+    },
+    {
+      "name": "hex_F_upper_left_edge",
+      "buffers": {
+        "q": "cdccccbecdcc4c3f0ad7a33d0ad7a33c",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "glyph_id": 15,
+        "query": {
+          "buffer": "q",
+          "offset": 0,
+          "len": 16
+        },
+        "out_res": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "88c2f5bc0000803f"
+      }
+    },
+    {
+      "name": "glyph_dash_center",
+      "buffers": {
+        "q": "00000000000000000ad7a33d0ad7a33c",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "glyph_id": 16,
+        "query": {
+          "buffer": "q",
+          "offset": 0,
+          "len": 16
+        },
+        "out_res": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "0ad7a3bd0000803f"
+      }
+    },
+    {
+      "name": "invalid_glyph_18",
+      "buffers": {
+        "q": "00000000000000000ad7a33d0ad7a33c",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "glyph_id": 18,
+        "query": {
+          "buffer": "q",
+          "offset": 0,
+          "len": 16
+        },
+        "out_res": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "status": 1
+      },
+      "post": {
+        "out": "0000000000000000"
+      }
+    }
+  ]
+}

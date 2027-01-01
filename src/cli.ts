@@ -20,7 +20,7 @@ import {
 } from "./experimental/registry.ts";
 import type { ExperimentalFeature } from "./experimental/registry.ts";
 
-const VERSION = "0.21.0";
+const VERSION = "0.21.1";
 const NAME = "zero";
 const TARGET = "linux-x86_64";
 const LEAF_ABI = "zerolang-leaf-v1";
@@ -40,8 +40,13 @@ const EVALUATOR_COMMANDS: readonly string[] = [
   "syscalls-inventory",
   "inspect-elf",
   "native-patch-check",
+  "native-patch-fuzz",
   "native-patch-apply",
   "native-patch-revert",
+  "verify-pe",
+  "pe-patch-check",
+  "verify-macho",
+  "macho-patch-check",
   "verify-wasm-leaf",
   "verify-elf",
   "validate-wasm",

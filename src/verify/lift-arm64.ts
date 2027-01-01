@@ -562,7 +562,33 @@ function liftArm64Neon(insn: DecodedInsn, word: number): LiftedArm64Insn | null 
           { kind: "writeVec", reg: rd, value: { kind: "vecWidenAdd", op, a: readVec(rn), b: readVec(rm), srcSize, q } },
         ]);
       }
+      if (size <= 2 && (opcode === 8 || opcode === 10 || opcode === 12)) {
+        const srcSize = size as 0 | 1 | 2;
+        const op: "smull" | "umull" | "smlal" | "umlal" | "smlsl" | "umlsl" =
+          opcode === 8
+            ? (uBit === 0 ? "smlal" : "umlal")
+            : opcode === 10
+              ? (uBit === 0 ? "smlsl" : "umlsl")
+              : (uBit === 0 ? "smull" : "umull");
+        const needsAcc = opcode === 8 || opcode === 10;
+        return makeExact(insn, [
+          {
+            kind: "writeVec",
+            reg: rd,
+            value: needsAcc
+              ? { kind: "vecWidenMul", op, a: readVec(rn), b: readVec(rm), acc: readVec(rd), srcSize, q }
+              : { kind: "vecWidenMul", op, a: readVec(rn), b: readVec(rm), srcSize, q },
+          },
+        ]);
+      }
       return null;
+    }
+
+    // ARMv8.2-A DotProd vector (`sdot`/`udot`): bits[23:21] = 100 (size=2, bit21=0), bits[15:10] = 100101
+    if (wBits(word, 23, 21) === 4 && wBits(word, 15, 10) === 0x25) {
+      return makeExact(insn, [
+        { kind: "writeVec", reg: rd, value: { kind: "vecDot", signed: uBit === 0, acc: readVec(rd), a: readVec(rn), b: readVec(rm), q } },
+      ]);
     }
 
     // Copy: bits[23:21] = 000, bit 15 = 0, bit 10 = 1
@@ -1512,6 +1538,16 @@ function collectVecExprSemantics(expr: Arm64VecExpr, reads: string[], mems: MemA
       collectVecExprSemantics(expr.a, reads, mems);
       collectVecExprSemantics(expr.b, reads, mems);
       return;
+    case "vecWidenMul":
+      if (expr.acc !== undefined) collectVecExprSemantics(expr.acc, reads, mems);
+      collectVecExprSemantics(expr.a, reads, mems);
+      collectVecExprSemantics(expr.b, reads, mems);
+      return;
+    case "vecDot":
+      collectVecExprSemantics(expr.acc, reads, mems);
+      collectVecExprSemantics(expr.a, reads, mems);
+      collectVecExprSemantics(expr.b, reads, mems);
+      return;
   }
 }
 
@@ -2031,6 +2067,20 @@ export const EXACT_ARM64_FORM_IDS: readonly string[] = [
   "neon/saddw2",
   "neon/uaddw",
   "neon/uaddw2",
+  "neon/smull",
+  "neon/smull2",
+  "neon/umull",
+  "neon/umull2",
+  "neon/smlal",
+  "neon/smlal2",
+  "neon/umlal",
+  "neon/umlal2",
+  "neon/smlsl",
+  "neon/smlsl2",
+  "neon/umlsl",
+  "neon/umlsl2",
+  "neon/sdot",
+  "neon/udot",
   "neon/mul",
   "neon/mla",
   "neon/mls",
