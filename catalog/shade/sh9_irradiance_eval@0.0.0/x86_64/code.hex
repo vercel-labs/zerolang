@@ -1,0 +1,107 @@
+; shade/sh9_irradiance_eval@0.0.0 — linux-x86_64 (zerolang-simd-v1)
+; rdi=normal_q15(12B), rsi=coeffs_rgb(108B), rdx=out_rgb(12B) -> rax (0 or -1)
+0000: 53                            ; push rbx
+0001: 55                            ; push rbp
+0002: 41 54                         ; push r12
+0004: 41 55                         ; push r13
+0006: 41 56                         ; push r14
+0008: 41 57                         ; push r15
+; Load & validate nx(r8), ny(r9), nz(r10) in [-32768..+32768]
+000a: 4c 63 07                      ; movsxd r8, dword [rdi]
+000d: 4c 63 4f 04                   ; movsxd r9, dword [rdi+4]
+0011: 4c 63 57 08                   ; movsxd r10, dword [rdi+8]
+0015: 49 8d 80 00 80 00 00          ; lea rax, [r8+32768]
+001c: 48 3d 00 00 01 00             ; cmp rax, 65536
+0022: 0f 87 4d 01 00 00             ; ja ret_err ; -> 0x175
+0028: 49 8d 81 00 80 00 00          ; lea rax, [r9+32768]
+002f: 48 3d 00 00 01 00             ; cmp rax, 65536
+0035: 0f 87 3a 01 00 00             ; ja ret_err ; -> 0x175
+003b: 49 8d 82 00 80 00 00          ; lea rax, [r10+32768]
+0042: 48 3d 00 00 01 00             ; cmp rax, 65536
+0048: 0f 87 27 01 00 00             ; ja ret_err ; -> 0x175
+; Validate all 27 coeffs in [-1048576..+1048576] (k in rcx = 0..26)
+004e: 31 c9                         ; xor ecx, ecx
+0050: 48 83 f9 1b                   ; vc_lp: cmp rcx, 27
+0054: 73 1b                         ; jae vc_dn ; -> 0x071
+0056: 48 63 04 8e                   ; movsxd rax, dword [rsi+rcx*4]
+005a: 48 05 00 00 10 00             ; add rax, 1048576
+0060: 48 3d 00 00 20 00             ; cmp rax, 2097152
+0066: 0f 87 09 01 00 00             ; ja ret_err ; -> 0x175
+006c: 48 ff c1                      ; inc rcx
+006f: eb df                         ; jmp vc_lp ; -> 0x050
+; Compute L2 basis: r11=y4, r12=y5, r13=y6, r14=y7, r15=y8
+0071: 4d 89 c3                      ; vc_dn: mov r11, r8
+0074: 4d 0f af d9                   ; imul r11, r9
+0078: 49 c1 fb 0f                   ; sar r11, 15 ; y4 = (nx*ny)>>15
+007c: 4d 89 cc                      ; mov r12, r9
+007f: 4d 0f af e2                   ; imul r12, r10
+0083: 49 c1 fc 0f                   ; sar r12, 15 ; y5 = (ny*nz)>>15
+0087: 4d 89 d5                      ; mov r13, r10
+008a: 4d 0f af ea                   ; imul r13, r10
+008e: 49 c1 fd 0f                   ; sar r13, 15 ; nz^2>>15
+0092: 4d 6b ed 03                   ; imul r13, r13, 3
+0096: 49 81 ed 00 80 00 00          ; sub r13, 32768
+009d: 49 c1 fd 01                   ; sar r13, 1 ; y6 = (3*z2 - 32768)>>1
+00a1: 4d 89 d6                      ; mov r14, r10
+00a4: 4d 0f af f0                   ; imul r14, r8
+00a8: 49 c1 fe 0f                   ; sar r14, 15 ; y7 = (nz*nx)>>15
+00ac: 4d 89 c7                      ; mov r15, r8
+00af: 4d 0f af f8                   ; imul r15, r8
+00b3: 49 c1 ff 0f                   ; sar r15, 15 ; nx^2>>15
+00b7: 4c 89 c8                      ; mov rax, r9
+00ba: 49 0f af c1                   ; imul rax, r9
+00be: 48 c1 f8 0f                   ; sar rax, 15 ; ny^2>>15
+00c2: 49 29 c7                      ; sub r15, rax
+00c5: 49 c1 ff 01                   ; sar r15, 1 ; y8 = (x2 - y2)>>1
+; Evaluate ch(rcx) = 0..2
+00c9: 31 c9                         ; xor ecx, ecx
+00cb: 48 83 f9 03                   ; ch_lp: cmp rcx, 3
+00cf: 0f 83 93 00 00 00             ; jae ch_dn ; -> 0x168
+; acc(rbx) = sum_{b=0..8} Y[b]*c[b*3 + ch]
+00d5: 48 63 1c 8e                   ; movsxd rbx, dword [rsi+rcx*4]
+00d9: 48 c1 e3 0f                   ; shl rbx, 15 ; Y0 = 32768
+00dd: 48 63 44 8e 0c                ; movsxd rax, dword [rsi+rcx*4+12]
+00e2: 49 0f af c1                   ; imul rax, r9 ; Y1 = ny
+00e6: 48 01 c3                      ; add rbx, rax
+00e9: 48 63 44 8e 18                ; movsxd rax, dword [rsi+rcx*4+24]
+00ee: 49 0f af c2                   ; imul rax, r10 ; Y2 = nz
+00f2: 48 01 c3                      ; add rbx, rax
+00f5: 48 63 44 8e 24                ; movsxd rax, dword [rsi+rcx*4+36]
+00fa: 49 0f af c0                   ; imul rax, r8 ; Y3 = nx
+00fe: 48 01 c3                      ; add rbx, rax
+0101: 48 63 44 8e 30                ; movsxd rax, dword [rsi+rcx*4+48]
+0106: 49 0f af c3                   ; imul rax, r11 ; Y4
+010a: 48 01 c3                      ; add rbx, rax
+010d: 48 63 44 8e 3c                ; movsxd rax, dword [rsi+rcx*4+60]
+0112: 49 0f af c4                   ; imul rax, r12 ; Y5
+0116: 48 01 c3                      ; add rbx, rax
+0119: 48 63 44 8e 48                ; movsxd rax, dword [rsi+rcx*4+72]
+011e: 49 0f af c5                   ; imul rax, r13 ; Y6
+0122: 48 01 c3                      ; add rbx, rax
+0125: 48 63 44 8e 54                ; movsxd rax, dword [rsi+rcx*4+84]
+012a: 49 0f af c6                   ; imul rax, r14 ; Y7
+012e: 48 01 c3                      ; add rbx, rax
+0131: 48 63 44 8e 60                ; movsxd rax, dword [rsi+rcx*4+96]
+0136: 49 0f af c7                   ; imul rax, r15 ; Y8
+013a: 48 01 c3                      ; add rbx, rax
+013d: 48 81 c3 00 40 00 00          ; add rbx, 16384
+0144: 48 c1 fb 0f                   ; sar rbx, 15
+0148: 48 85 db                      ; test rbx, rbx
+014b: 79 02                         ; jns cl_hi ; -> 0x14f
+014d: 31 db                         ; xor ebx, ebx
+014f: 48 81 fb ff ff 00 00          ; cl_hi: cmp rbx, 65535
+0156: 76 05                         ; jbe cl_st ; -> 0x15d
+0158: bb ff ff 00 00                ; mov ebx, 65535
+015d: 89 1c 8a                      ; cl_st: mov dword [rdx+rcx*4], ebx
+0160: 48 ff c1                      ; inc rcx
+0163: e9 63 ff ff ff                ; jmp ch_lp ; -> 0x0cb
+0168: 31 c0                         ; ch_dn: xor eax, eax
+016a: 41 5f                         ; ret_cmn: pop r15
+016c: 41 5e                         ; pop r14
+016e: 41 5d                         ; pop r13
+0170: 41 5c                         ; pop r12
+0172: 5d                            ; pop rbp
+0173: 5b                            ; pop rbx
+0174: c3                            ; ret
+0175: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
+017c: eb ec                         ; jmp ret_cmn ; -> 0x16a

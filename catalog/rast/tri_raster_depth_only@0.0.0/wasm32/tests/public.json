@@ -1,0 +1,145 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "rast_half_tile_A",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "0000000000000000e8030000000000000001000000000000d0070000000000000000000000010000b80b000000000000"
+        },
+        {
+          "offset": 73728,
+          "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:0",
+            "i32:73728"
+          ],
+          "expected": "i32:120"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 73728,
+          "hex": "45048404c20401053f057e05bc05fb0539067806b606f50633077207b007ffffc20401053f057e05bc05fb0539067806b606f50633077207b007ef07ffffffff3f057e05bc05fb0539067806b606f50633077207b007ef072d08ffffffffffffbc05fb0539067806b606f50633077207b007ef072d086c08ffffffffffffffff39067806b606f50633077207b007ef072d086c08aa08ffffffffffffffffffffb606f50633077207b007ef072d086c08aa08e908ffffffffffffffffffffffff33077207b007ef072d086c08aa08e9082709ffffffffffffffffffffffffffffb007ef072d086c08aa08e90827096609ffffffffffffffffffffffffffffffff2d086c08aa08e90827096609a409ffffffffffffffffffffffffffffffffffffaa08e90827096609a409e309ffffffffffffffffffffffffffffffffffffffff27096609a409e309210affffffffffffffffffffffffffffffffffffffffffffa409e309210a600affffffffffffffffffffffffffffffffffffffffffffffff210a600a9e0affffffffffffffffffffffffffffffffffffffffffffffffffff9e0add0affffffffffffffffffffffffffffffffffffffffffffffffffffffff1b0bffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      ]
+    },
+    {
+      "name": "rast_half_tile_B_watertight",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "0001000000000000d0070000000000000001000000010000a00f0000000000000000000000010000b80b000000000000"
+        },
+        {
+          "offset": 73728,
+          "hex": "45048404c20401053f057e05bc05fb0539067806b606f50633077207b007ffffc20401053f057e05bc05fb0539067806b606f50633077207b007ef07ffffffff3f057e05bc05fb0539067806b606f50633077207b007ef072d08ffffffffffffbc05fb0539067806b606f50633077207b007ef072d086c08ffffffffffffffff39067806b606f50633077207b007ef072d086c08aa08ffffffffffffffffffffb606f50633077207b007ef072d086c08aa08e908ffffffffffffffffffffffff33077207b007ef072d086c08aa08e9082709ffffffffffffffffffffffffffffb007ef072d086c08aa08e90827096609ffffffffffffffffffffffffffffffff2d086c08aa08e90827096609a409ffffffffffffffffffffffffffffffffffffaa08e90827096609a409e309ffffffffffffffffffffffffffffffffffffffff27096609a409e309210affffffffffffffffffffffffffffffffffffffffffffa409e309210a600affffffffffffffffffffffffffffffffffffffffffffffff210a600a9e0affffffffffffffffffffffffffffffffffffffffffffffffffff9e0add0affffffffffffffffffffffffffffffffffffffffffffffffffffffff1b0bffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:0",
+            "i32:73728"
+          ],
+          "expected": "i32:136"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 73728,
+          "hex": "45048404c20401053f057e05bc05fb0539067806b606f50633077207b007ef07c20401053f057e05bc05fb0539067806b606f50633077207b007ef072d086c083f057e05bc05fb0539067806b606f50633077207b007ef072d086c08aa08e908bc05fb0539067806b606f50633077207b007ef072d086c08aa08e9082709660939067806b606f50633077207b007ef072d086c08aa08e90827096609a409e309b606f50633077207b007ef072d086c08aa08e90827096609a409e309210a600a33077207b007ef072d086c08aa08e90827096609a409e309210a600a9e0add0ab007ef072d086c08aa08e90827096609a409e309210a600a9e0add0a1b0b5a0b2d086c08aa08e90827096609a409e309210a600a9e0add0a1b0b5a0b980bd70baa08e90827096609a409e309210a600a9e0add0a1b0b5a0b980bd70b150c540c27096609a409e309210a600a9e0add0a1b0b5a0b980bd70b150c540c920cd10ca409e309210a600a9e0add0a1b0b5a0b980bd70b150c540c920cd10c0f0d4e0d210a600a9e0add0a1b0b5a0b980bd70b150c540c920cd10c0f0d4e0d8c0dcb0d9e0add0a1b0b5a0b980bd70b150c540c920cd10c0f0d4e0d8c0dcb0d090e480e1b0b5a0b980bd70b150c540c920cd10c0f0d4e0d8c0dcb0d090e480e860ec50e980bd70b150c540c920cd10c0f0d4e0d8c0dcb0d090e480e860ec50e030f420f"
+        }
+      ]
+    },
+    {
+      "name": "rast_backface_culled",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "0000000000000000e8030000000000000000000000010000b80b0000000000000001000000000000d007000000000000"
+        },
+        {
+          "offset": 73728,
+          "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:0",
+            "i32:73728"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 73728,
+          "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      ]
+    },
+    {
+      "name": "rast_depth_occluded",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "000000000000000050c3000000000000000100000000000050c3000000000000000000000001000050c3000000000000"
+        },
+        {
+          "offset": 73728,
+          "hex": "45048404c20401053f057e05bc05fb0539067806b606f50633077207b007ffffc20401053f057e05bc05fb0539067806b606f50633077207b007ef07ffffffff3f057e05bc05fb0539067806b606f50633077207b007ef072d08ffffffffffffbc05fb0539067806b606f50633077207b007ef072d086c08ffffffffffffffff39067806b606f50633077207b007ef072d086c08aa08ffffffffffffffffffffb606f50633077207b007ef072d086c08aa08e908ffffffffffffffffffffffff33077207b007ef072d086c08aa08e9082709ffffffffffffffffffffffffffffb007ef072d086c08aa08e90827096609ffffffffffffffffffffffffffffffff2d086c08aa08e90827096609a409ffffffffffffffffffffffffffffffffffffaa08e90827096609a409e309ffffffffffffffffffffffffffffffffffffffff27096609a409e309210affffffffffffffffffffffffffffffffffffffffffffa409e309210a600affffffffffffffffffffffffffffffffffffffffffffffff210a600a9e0affffffffffffffffffffffffffffffffffffffffffffffffffff9e0add0affffffffffffffffffffffffffffffffffffffffffffffffffffffff1b0bffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:0",
+            "i32:73728"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 73728,
+          "hex": "45048404c20401053f057e05bc05fb0539067806b606f50633077207b007ffffc20401053f057e05bc05fb0539067806b606f50633077207b007ef07ffffffff3f057e05bc05fb0539067806b606f50633077207b007ef072d08ffffffffffffbc05fb0539067806b606f50633077207b007ef072d086c08ffffffffffffffff39067806b606f50633077207b007ef072d086c08aa08ffffffffffffffffffffb606f50633077207b007ef072d086c08aa08e908ffffffffffffffffffffffff33077207b007ef072d086c08aa08e9082709ffffffffffffffffffffffffffffb007ef072d086c08aa08e90827096609ffffffffffffffffffffffffffffffff2d086c08aa08e90827096609a409ffffffffffffffffffffffffffffffffffffaa08e90827096609a409e309ffffffffffffffffffffffffffffffffffffffff27096609a409e309210affffffffffffffffffffffffffffffffffffffffffffa409e309210a600affffffffffffffffffffffffffffffffffffffffffffffff210a600a9e0affffffffffffffffffffffffffffffffffffffffffffffffffff9e0add0affffffffffffffffffffffffffffffffffffffffffffffffffffffff1b0bffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      ]
+    },
+    {
+      "name": "err_tile_xy_oob",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "0000000000000000e8030000000000000001000000000000d0070000000000000000000000010000b80b000000000000"
+        },
+        {
+          "offset": 73728,
+          "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:2048",
+            "i32:73728"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

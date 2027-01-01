@@ -1,0 +1,37 @@
+; rast/msaa4x_resolve_rgba8@0.0.0 — linux-aarch64 (zerolang-neon-arm64-v1, ZERO STACK!)
+; x0=samples(4096B), x1=n_pixels(1..256), x2=out_rgba(1024B) -> x0 (n_pixels or -1)
+0000: 21 04 00 b4 ; cbz x1, ret_err ; -> 0x084
+0004: 3f 00 04 f1 ; cmp x1, #256
+0008: e8 03 00 54 ; b.hi ret_err ; -> 0x084
+000c: 03 00 80 d2 ; movz x3, #0 ; p = 0..n_pixels-1
+0010: 7f 00 01 eb ; p_lp: cmp x3, x1
+0014: 42 03 00 54 ; b.hs p_dn ; -> 0x07c
+0018: 7f 00 04 f1 ; cmp x3, #256
+001c: 02 03 00 54 ; b.hs p_dn ; -> 0x07c
+0020: 04 00 80 d2 ; movz x4, #0 ; ch = 0..3
+0024: 9f 10 00 f1 ; c_lp: cmp x4, #4
+0028: 62 02 00 54 ; b.hs c_dn ; -> 0x074
+002c: 65 1c 40 92 ; and x5, x3, #255
+0030: 86 04 40 92 ; and x6, x4, #3
+0034: c7 10 05 8b ; add x7, x6, x5, lsl #4 ; p*16 + ch
+0038: 07 00 07 8b ; add x7, x0, x7
+003c: e8 00 40 39 ; ldrb w8, [x7]
+0040: e9 10 40 39 ; ldrb w9, [x7, #4]
+0044: 08 01 09 8b ; add x8, x8, x9
+0048: e9 20 40 39 ; ldrb w9, [x7, #8]
+004c: 08 01 09 8b ; add x8, x8, x9
+0050: e9 30 40 39 ; ldrb w9, [x7, #12]
+0054: 08 01 09 8b ; add x8, x8, x9
+0058: 08 09 00 91 ; add x8, x8, #2
+005c: 08 fd 42 d3 ; lsr x8, x8, #2
+0060: c7 08 05 8b ; add x7, x6, x5, lsl #2 ; p*4 + ch
+0064: 47 00 07 8b ; add x7, x2, x7
+0068: e8 00 00 39 ; strb w8, [x7]
+006c: 84 04 00 91 ; add x4, x4, #1
+0070: ed ff ff 17 ; b c_lp ; -> 0x024
+0074: 63 04 00 91 ; c_dn: add x3, x3, #1
+0078: e6 ff ff 17 ; b p_lp ; -> 0x010
+007c: e0 03 01 aa ; p_dn: mov x0, x1
+0080: c0 03 5f d6 ; ret
+0084: 00 00 80 92 ; ret_err: movn x0, #0
+0088: c0 03 5f d6 ; ret
