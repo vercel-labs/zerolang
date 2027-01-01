@@ -4138,6 +4138,9 @@ function tryMergePureWasmIfDiamond(
     if (r.next.length !== 1) return { matched: false };
     tSt = r.next[0] as WasmSymState;
     if (tSt.trapChecks.length !== prevTrapLen || tSt.loc.kind !== "at") return { matched: false };
+    if (!internStepState(tSt, tSt.path.length, prevTrapLen, prefix, isMemory64)) {
+      return { matched: true, result: { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during execution" } };
+    }
   }
   if (tSt.stack.length !== expectedHeight) return { matched: false };
 
@@ -4159,6 +4162,9 @@ function tryMergePureWasmIfDiamond(
       if (r.next.length !== 1) return { matched: false };
       fSt = r.next[0] as WasmSymState;
       if (fSt.trapChecks.length !== prevTrapLen || fSt.loc.kind !== "at") return { matched: false };
+      if (!internStepState(fSt, fSt.path.length, prevTrapLen, prefix, isMemory64)) {
+        return { matched: true, result: { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during execution" } };
+      }
     }
   }
   if (fSt.stack.length !== expectedHeight) return { matched: false };

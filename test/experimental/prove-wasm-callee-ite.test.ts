@@ -560,3 +560,58 @@ test("wasm32 pure if-diamond security regression: refuses merging lane-backed v1
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("wasm32 pure if-diamond per-instruction interning: 5 consecutive i32.ctz inside an if arm stays O(N) DAG and proves", () => {
+  const I32 = 0x7f;
+  const typeSec = section(1, vec([[0x60, 0x01, I32, 0x01, I32]]));
+  const funcSec = section(3, [0x01, 0x00]);
+  const memSec = section(5, [0x01, 0x00, 0x01]);
+  const expSec = section(7, vec([
+    [...encodeStr("ctz5_if"), 0x00, 0x00],
+    [...encodeStr("memory"), 0x02, 0x00],
+  ]));
+  // if (x != 0) { x = ctz(ctz(ctz(ctz(ctz(x))))) } return x (always <= 32 when x != 0, or 0 when x == 0 -> always <= 32!)
+  const body = [
+    0x00,
+    0x20, 0x00, 0x04, 0x40,
+    0x20, 0x00, 0x68, 0x68, 0x68, 0x68, 0x68, 0x21, 0x00,
+    0x0b,
+    0x20, 0x00, 0x0b,
+  ];
+  const codeSec = section(10, vec([[...lebU32(body.length), ...body]]));
+  const modBytes = Uint8Array.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...typeSec, ...funcSec, ...memSec, ...expSec, ...codeSec,
+  ]);
+
+  const solver = resolveSolver("z3");
+  if (!solver.ok) return;
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-prove-ctz5-"));
+  try {
+    const wasmPath = join(tmpDir, "ctz5.wasm");
+    writeFileSync(wasmPath, modBytes);
+    const specPath = join(tmpDir, "ctz5.spec.json");
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "ule", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 32 } }],
+      }, null, 2) + "\n",
+      "utf8",
+    );
+    const res = runCli([
+      "prove", "--target", "wasm32", "--wasm", wasmPath, "--func", "ctz5_if",
+      "--spec", specPath, "--solver", "z3", "--no-cache",
+    ]);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    const j = JSON.parse(res.stdout) as { ok: boolean; verdict: string; vcs: { name: string }[] };
+    assert.equal(j.ok, true);
+    assert.equal(j.verdict, "PROVED");
+    assert.equal(j.vcs.length, 2);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
