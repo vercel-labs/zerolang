@@ -468,10 +468,13 @@
       "files": {
         "intent.md": "sha256:ca640ca097a85523d64ae83695f5269a23e945eb527c367cbba7688b4739ad34",
         "wasm32/code.hex": "sha256:04bd299f9c4c11d5e51db591e5a442d8374e66fd1387f16077169f31d5744113",
+        "wasm32/proof.json": "sha256:d1e9999252f9485f4c0cec59c07222f04e0ee4937e18b80b877e40fad284767b",
+        "wasm32/spec.json": "sha256:be7b20a36f393b8002913660b061b741d07a2850548276c8624422d902ce2e10",
         "wasm32/tests/public.json": "sha256:e4d1cb2a5838249d173722f8b13a602c1449b4a2ccc05add2623ef47f6fadaab"
       },
-      "bundle_digest": "sha256:8ffc5301fa1dc282aa48b2813e88f3e354f0ec06e994eac42655405d76528697",
-      "tests_digest": "sha256:b1d4f360b9ded82e8311f5688e7aadccb4d996b24ed39d5fd182db20380aa272"
+      "bundle_digest": "sha256:583218d1bb5d2ba67b6229774e85097bfaab1239fe942e314bb64eef782869d7",
+      "tests_digest": "sha256:b1d4f360b9ded82e8311f5688e7aadccb4d996b24ed39d5fd182db20380aa272",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint orig/out_cls/out_lvl/scratch in 256KiB): status in {0, -1}, len > 65536 or scratch > 261760 -> -1 + mem_unchanged_all, len == 0 -> 0 with scratch[0]=para_level&1, exact 1-char LTR (L -> out_cls=0, out_lvl=0) and RLE (19 -> out_cls=19, out_lvl=0xff, scratch[1]=1) witnesses, and termination of main/FSI/PDI loops; full UAX #9 X1-X8 embedding/isolate nesting is additionally verified by the concrete test suite."
     }
   }
 }
