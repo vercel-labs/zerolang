@@ -1298,6 +1298,11 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "img-arm64/vp8_bool_encode", code: "non-monotone-back-edge" },
   { id: "img/vp8_coeff_tree_encode", code: "capacity-overflow" },
   { id: "img-arm64/vp8_coeff_tree_encode", code: "non-monotone-back-edge" },
+  // Phase 5 PR-22 (VP8 Encoder Core: all 4 arm64 bundles prove directly under v1!)
+  { id: "video/vp8_ftx_4x4_wht_quant", code: "capacity-overflow" },
+  { id: "video/vp8_hadamard_satd", code: "capacity-overflow" },
+  { id: "video/vp8_me_diamond_subpel", code: "capacity-overflow" },
+  { id: "video/vp8_mb_mode_decide", code: "capacity-overflow" },
   // Phase 4b PR-21 (AV1 Main Profile Decode Foundation: all 5 arm64 bundles prove directly under v1!)
   { id: "video/av1_obu_parse", code: "capacity-overflow" },
   { id: "video/av1_cdf_symbol_decode", code: "capacity-overflow" },

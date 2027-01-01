@@ -365,10 +365,13 @@
       "files": {
         "intent.md": "sha256:8db99afde52a34de19086eee818397c2762c1d16b070e0ccb713a893bc6d8285",
         "wasm32/code.hex": "sha256:a904a87c2729621920ee7ac796044a797878f37a5381960189753426bc48d49a",
+        "wasm32/proof.json": "sha256:1a93b77323d0a6bd7fae8827fe996c40ef0ab36bb1274283abbe2bc00301af56",
+        "wasm32/spec.json": "sha256:14479aff96143fcd4988ff579fa22def9eeaae6c8891544147d5d1a69277cb81",
         "wasm32/tests/public.json": "sha256:52d8088bbc5a56b8848623ac3803910e2ec6b763bc484e1e762820ca3bc7f11a"
       },
-      "bundle_digest": "sha256:19c9aeb7ba7f8b4a4fd53ac3866b3be97d68c0e6a0fe19d78f4ef669f344119b",
-      "tests_digest": "sha256:d92a9a2ef2c1c88ea7c5e6d5fc98ee7cd50494da7a900caeff7cc5094d8453ec"
+      "bundle_digest": "sha256:adf155a048bd8f07c330159286e1ce646dc56e9d1e8f9dd010fb2e4fd8efb4e4",
+      "tests_digest": "sha256:d92a9a2ef2c1c88ea7c5e6d5fc98ee7cd50494da7a900caeff7cc5094d8453ec",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint src/cues_out): cue_cnt in {-1, 0..2048}, OOB -> -1 + mem_unchanged_all, len == 0 -> 0 + mem_unchanged_all, exact 13-byte CuePoint decode witness (CueTime=5, CueTrack=1, CueClusterPosition=42 -> cue_cnt=1, cues_out[0..31]=(5, 42, 0, 1, 0)), and termination of the monotone EBML loop and all 4 VINT/BE-uint inner loops; multi-cue tables and unknown elements are additionally verified by the concrete test suite."
     }
   }
 }
