@@ -353,7 +353,7 @@ describe("Catalog Unicode Bidirectional Algorithm (UAX #9)", () => {
     const decoded = decodeWasmModule(loadHexBytes("catalog/bidi/explicit_levels@0.0.0/wasm32/code.hex"));
     assert.equal(decoded.ok, true);
     const inst = instantiateModule(decoded.module, {
-      limits: { ...WASM_LIMITS, maxSteps: 15_000_000 },
+      limits: { ...WASM_LIMITS, fuel: 15_000_000 },
       imports: [],
       hooks: null,
     });
