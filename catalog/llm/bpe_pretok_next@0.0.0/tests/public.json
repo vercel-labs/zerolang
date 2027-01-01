@@ -1,0 +1,167 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": "00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "piece_len": 0
+      },
+      "post": {}
+    },
+    {
+      "name": "indent_4_before_def",
+      "buffers": {
+        "buf": "20202020646566"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "piece_len": 3
+      },
+      "post": {}
+    },
+    {
+      "name": "space_word",
+      "buffers": {
+        "buf": "2064656620666f6f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "piece_len": 4
+      },
+      "post": {}
+    },
+    {
+      "name": "contraction_re",
+      "buffers": {
+        "buf": "277265206f6b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "piece_len": 3
+      },
+      "post": {}
+    },
+    {
+      "name": "contraction_s",
+      "buffers": {
+        "buf": "2773206f6b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "piece_len": 2
+      },
+      "post": {}
+    },
+    {
+      "name": "ws_eof",
+      "buffers": {
+        "buf": "2020200a2020"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "piece_len": 6
+      },
+      "post": {}
+    },
+    {
+      "name": "single_tab_before_ret",
+      "buffers": {
+        "buf": "0972657475726e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "piece_len": 1
+      },
+      "post": {}
+    },
+    {
+      "name": "space_digits",
+      "buffers": {
+        "buf": "203132333435616263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "piece_len": 6
+      },
+      "post": {}
+    },
+    {
+      "name": "space_punct",
+      "buffers": {
+        "buf": "20213d3d2078"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "piece_len": 4
+      },
+      "post": {}
+    }
+  ]
+}

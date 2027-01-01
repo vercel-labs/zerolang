@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "wet_jelly_glint_red_caustic",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000000000000803f0000000000000000f304353ff304353f00000000f304353ff30435bf0ad7a33d0000803f0000803fec51383e8fc2f53d000000400000003f"
+        },
+        {
+          "offset": 96,
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:96"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 96,
+          "hex": "a626c13f36d3603f7902553fff603d3f"
+        }
+      ]
+    },
+    {
+      "name": "grazing_fresnel_coat",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000000000000803f0000000000000000cdcc4c3ee7d37a3f00000000cdcc4c3ee7d37abf0ad7233d0000803fcdcc4c3e6666663fcdcccc3e0000c03f0000803f"
+        },
+        {
+          "offset": 96,
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:96"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 96,
+          "hex": "1c178d428d248d42f31a8d4245138d42"
+        }
+      ]
+    },
+    {
+      "name": "backlit_zero_ndotl",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000000000000803f00000000000000000000803f0000000000000000000080bf00000000cdcccc3d0000803f0000803f0000003fcdcc4c3e00002040cdcc4c3e"
+        },
+        {
+          "offset": 96,
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:96"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 96,
+          "hex": "00000000000000000000000000000000"
+        }
+      ]
+    }
+  ]
+}

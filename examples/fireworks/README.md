@@ -26,9 +26,7 @@ When the page can share memory, `fireworks-threads.wasm` splits the smoke betwee
 
 The picture fills the window at any shape, framed the same way as `ocean-wasm`. A wide window shows more sky, city and water at the sides. A tall one crops the sides a little and shows more above and below. The canvas is sized in device pixels, up to 2 for each CSS pixel, and dense screens get spark trails at twice the resolution. The skyline is painted for the middle square and continues mirrored past its ends.
 
-The water is drawn straight to the canvas at its full resolution. Its ripples are smooth noise with no visible cells, and each reflection is averaged over the area that its pixel covers. Small crests on the ripples catch sharp glints, but only from light that stands out: city lamps and sparks, not smoke or sky.
-
-At exactly 1080x1080 each canvas pixel is two by two scene pixels, so nothing above the water is resampled.
+At exactly 1080x1080 the picture is the original square, pixel for pixel, apart from the shimmer of the city lights that the page adds.
 
 The city never stops. One clock runs from page load through every show, so the water does not jump. Between shows nothing is simulated: the wasm only passes on the frame number, and the shaders draw the city lights and the water.
 

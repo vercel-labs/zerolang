@@ -1,0 +1,71 @@
+0000: a1 08 00 b4 ; cbz  x1, ret_zero            ; -> 0x114
+0004: 83 08 00 b4 ; cbz  x3, ret_zero            ; -> 0x114
+0008: 64 08 00 b4 ; cbz  x4, ret_zero            ; -> 0x114
+000c: 3f 00 04 f1 ; cmp  x1, #256 ; n_lights > 256?
+0010: 28 08 00 54 ; b.hi ret_zero                ; -> 0x114
+0014: 7f 00 04 f1 ; cmp  x3, #256 ; gw > 256?
+0018: e8 07 00 54 ; b.hi ret_zero                ; -> 0x114
+001c: 9f 00 04 f1 ; cmp  x4, #256 ; gh > 256?
+0020: a8 07 00 54 ; b.hi ret_zero                ; -> 0x114
+0024: 10 04 00 4f ; movi v16.4s, #0 ; 0.0f
+0028: 11 10 2e 1e ; fmov s17, #1.0 ; 1.0f
+002c: 2a 02 26 1e ; fmov w10, s17 ; 0x3f800000 (1.0f bits for lane 3)
+0030: 12 10 2c 1e ; fmov s18, #0.5 ; 0.5f
+0034: e5 e2 96 52 ; movz w5, #0xb717 ; 1e-4f = 0x38d1b717
+0038: 25 1a a7 72 ; movk w5, #0x38d1, lsl #16
+003c: b3 00 27 1e ; fmov s19, w5 ; 1e-4f
+0040: 05 00 80 d2 ; movz x5, #0 ; gy = 0
+0044: bf 00 04 eb ; yloop: cmp x5, x4
+0048: 22 06 00 54 ; b.hs done_all                ; -> 0x10c
+004c: a0 00 23 9e ; ucvtf s0, x5 ; f32(gy)
+0050: 00 28 32 1e ; fadd s0, s0, s18 ; cy = gy + 0.5
+0054: 06 00 80 d2 ; movz x6, #0 ; gx = 0
+0058: df 00 03 eb ; xloop: cmp x6, x3
+005c: 42 05 00 54 ; b.hs ynext                   ; -> 0x104
+0060: c1 00 23 9e ; ucvtf s1, x6 ; f32(gx)
+0064: 21 28 32 1e ; fadd s1, s1, s18 ; cx = gx + 0.5
+0068: a7 7c 03 9b ; mul  x7, x5, x3 ; gy * gw
+006c: e7 00 06 8b ; add  x7, x7, x6 ; cell_idx
+0070: 54 78 e7 3c ; ldr  q20, [x2, x7, lsl #4] ; load existing [r,g,b,a]
+0074: e8 03 00 aa ; mov  x8, x0 ; lp = lights
+0078: e9 03 01 aa ; mov  x9, x1 ; rem = n_lights
+007c: e9 03 00 b4 ; lloop: cbz x9, ldone         ; -> 0x0f8
+0080: 02 01 40 bd ; ldr  s2, [x8] ; lx
+0084: 03 05 40 bd ; ldr  s3, [x8, #4] ; ly
+0088: 22 38 22 1e ; fsub s2, s1, s2 ; cx - lx
+008c: 03 38 23 1e ; fsub s3, s0, s3 ; cy - ly
+0090: 42 08 22 1e ; fmul s2, s2, s2
+0094: 63 08 23 1e ; fmul s3, s3, s3
+0098: 42 28 23 1e ; fadd s2, s2, s3 ; d2
+009c: 03 15 40 bd ; ldr  s3, [x8, #20] ; radius
+00a0: 63 08 23 1e ; fmul s3, s3, s3 ; radius^2
+00a4: 63 48 33 1e ; fmax s3, s3, s19 ; max(r^2, 1e-4)
+00a8: 43 18 23 1e ; fdiv s3, s2, s3 ; d2 / r^2
+00ac: 23 3a 23 1e ; fsub s3, s17, s3 ; 1 - d2/r^2
+00b0: 63 48 30 1e ; fmax s3, s3, s16 ; win >= 0
+00b4: 63 08 23 1e ; fmul s3, s3, s3 ; win^2
+00b8: 04 19 40 bd ; ldr  s4, [x8, #24] ; falloff_k
+00bc: 84 48 30 1e ; fmax s4, s4, s16 ; k >= 0
+00c0: 84 08 22 1e ; fmul s4, s4, s2 ; k * d2
+00c4: 84 28 31 1e ; fadd s4, s4, s17 ; 1 + k*d2
+00c8: 05 1d 40 bd ; ldr  s5, [x8, #28] ; intensity
+00cc: 63 08 25 1e ; fmul s3, s3, s5 ; intensity * win^2
+00d0: 63 18 24 1e ; fdiv s3, s3, s4 ; att in s3
+00d4: 6b 00 26 1e ; fmov w11, s3 ; att bits
+00d8: 63 0d 04 4e ; dup  v3.4s, w11 ; [att, att, att, att] (all 128 bits defined!)
+00dc: 04 81 c0 3c ; ldur q4, [x8, #8] ; [lr, lg, lb, radius] (all 128 bits defined!)
+00e0: 44 1d 1c 4e ; mov  v4.s[3], w10 ; [lr, lg, lb, 1.0]
+00e4: 84 dc 23 6e ; fmul v4.4s, v4.4s, v3.4s ; [lr*att, lg*att, lb*att, att]
+00e8: 94 d6 24 4e ; fadd v20.4s, v20.4s, v4.4s ; accumulate into q20!
+00ec: 08 81 00 91 ; add  x8, x8, #32 ; lp += 32
+00f0: 29 05 00 d1 ; sub  x9, x9, #1
+00f4: e2 ff ff 17 ; b    lloop                   ; -> 0x07c
+00f8: 54 78 a7 3c ; ldone: str q20, [x2, x7, lsl #4] ; store accumulated cell
+00fc: c6 04 00 91 ; add  x6, x6, #1
+0100: d6 ff ff 17 ; b    xloop                   ; -> 0x058
+0104: a5 04 00 91 ; ynext: add x5, x5, #1
+0108: cf ff ff 17 ; b    yloop                   ; -> 0x044
+010c: e0 03 01 aa ; done_all: mov x0, x1 ; return n_lights
+0110: c0 03 5f d6 ; ret
+0114: 00 00 80 d2 ; ret_zero: movz x0, #0
+0118: c0 03 5f d6 ; ret

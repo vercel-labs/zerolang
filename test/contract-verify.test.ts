@@ -1090,7 +1090,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "font/sdf_seg7_glyph_f32", code: "capacity-overflow" },
   { id: "font/sdf_hex_row_f32", code: "capacity-overflow" },
   // LLM inference math (`zerolang-simd-v1` x86-64 SSE/FP routines; v1 `LEAF_PROFILE` bans SSE/FP
-  // opcodes and caps leaf size at 128B). All arm64 ports verify directly here, and all native
+  // opcodes and caps leaf size at 128B). All 6 arm64 ports verify directly here, and all 12 native
   // bundles verify under `zerolang-simd-v1` via `zero catalog verify --dir` + Z3 proofs.
   { id: "llm/dot_q4_0_q8_0", code: "capacity-overflow" },
   { id: "llm/dot_q8_0_q8_0", code: "capacity-overflow" },
@@ -1101,6 +1101,33 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "llm/rope_f32", code: "capacity-overflow" },
   { id: "llm/silu_f32", code: "capacity-overflow" },
   { id: "llm/swiglu_f32", code: "capacity-overflow" },
+  { id: "llm/bpe_pretok_next", code: "capacity-overflow" },
+  { id: "llm/bpe_merge_step", code: "capacity-overflow" },
+  // Wave 1A PR-12a (linear float32 HDR pipeline: `zerolang-simd-v1` > 128B x86-64 and 2D `(w*h)*16` spans on AArch64);
+  // all verified under their own profiles by `zero catalog verify --dir`.
+  { id: "tex/sample_bilinear_f32", code: "capacity-overflow" },
+  { id: "tex-arm64/sample_bilinear_f32", code: "illegal-memory-access" },
+  { id: "img/hdr_downsample_box_f32", code: "capacity-overflow" },
+  { id: "img-arm64/hdr_downsample_box_f32", code: "illegal-memory-access" },
+  { id: "img/bloom_hdr_f32", code: "capacity-overflow" },
+  { id: "img-arm64/bloom_hdr_f32", code: "illegal-memory-access" },
+  { id: "img/tonemap_hdr_camera_f32", code: "capacity-overflow" },
+  { id: "img-arm64/tonemap_hdr_camera_f32", code: "illegal-memory-access" },
+  { id: "gfx2d/splat_streak_hdr_f32", code: "capacity-overflow" },
+  { id: "gfx2d-arm64/splat_streak_hdr_f32", code: "illegal-memory-access" },
+  // Wave 3 PR-17b (Jelly dielectric optics & procedural materials: `zerolang-simd-v1` > 128B x86-64);
+  // all 4 arm64 ports prove under v1 `verifyLeaf`, and all 8 native bundles are clean in shadow-IR.
+  { id: "shade/snell_refract_beer_f32", code: "capacity-overflow" },
+  { id: "shade/caustic_clearcoat_f32", code: "capacity-overflow" },
+  { id: "tex/proc_marble_f32", code: "capacity-overflow" },
+  { id: "tex/proc_brushed_metal_f32", code: "capacity-overflow" },
+  // Wave 4 PR-18a (Fireworks water SSR, 2D light grid, & pyro shell emitter:
+  // `zerolang-simd-v1` > 128B x86-64 and 2D `(w*h)*16` product-span arm64; pyro_shell_emit_f32/arm64 proves under v1)
+  { id: "shade/water_ssr_reflect_2d_f32", code: "capacity-overflow" },
+  { id: "shade-arm64/water_ssr_reflect_2d_f32", code: "illegal-memory-access" },
+  { id: "shade/light_grid_2d_f32", code: "capacity-overflow" },
+  { id: "shade-arm64/light_grid_2d_f32", code: "illegal-memory-access" },
+  { id: "phys/pyro_shell_emit_f32", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
