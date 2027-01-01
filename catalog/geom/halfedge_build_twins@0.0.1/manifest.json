@@ -1,0 +1,345 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "halfedge_build_twins",
+  "version": "0.0.1",
+  "arches": {
+    "x86_64": {
+      "id": "geom/halfedge_build_twins",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/halfedge_build_twins",
+        "version": "0.0.1",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:276e90f9368efcf09f112d8e3051ecc35da87a4383c194550d853beae687c950",
+        "code_bytes": 270,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "he_buf",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rsi"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 16
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "n_he",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65536
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "matched",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "rsi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 32,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 4294967295
+          }
+        }
+      },
+      "proof_notes": "Verified x86_64 implementation of geom/halfedge_build_twins@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:3765cbe659899b4145b072671246d1fb9f6726524bd7c1ab304e1e5c7898d279",
+        "tests/public.json": "sha256:053fe4a56d8d8abe0c258274e774d08ccbab29f021945fa5cb6b6f2b5859353b",
+        "x86_64/code.hex": "sha256:e614d2978b19999b83f00385fe6f2ec03fddad95946090b9ee187d1988c1fb21"
+      },
+      "bundle_digest": "sha256:45ffcffdabee4b8729fae8015338e1a9c46ae025438756652f776c2567ed8754",
+      "tests_digest": "sha256:e83d57923c4ff1bfbafbbcf0f239b935a41fa1e3560c2fc5ee1d23596cbeae2e"
+    },
+    "arm64": {
+      "id": "geom-arm64/halfedge_build_twins",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/halfedge_build_twins",
+        "version": "0.0.1",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:cee12607bc6b448a741fed6794f5f27083507f72ea6dbf083e321a6c08728b5f",
+        "code_bytes": 336,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "he_buf",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x1"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 16
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "n_he",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65536
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "matched",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "flags"
+          ],
+          "preserves": [
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 4294967295
+          }
+        }
+      },
+      "proof_notes": "Verified arm64 implementation of geom/halfedge_build_twins@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "arm64/code.hex": "sha256:85f784b50a46539d1657ba460237724259ba591f8ff590eed2a4d325b585299e",
+        "intent.md": "sha256:3765cbe659899b4145b072671246d1fb9f6726524bd7c1ab304e1e5c7898d279",
+        "tests/public.json": "sha256:053fe4a56d8d8abe0c258274e774d08ccbab29f021945fa5cb6b6f2b5859353b"
+      },
+      "bundle_digest": "sha256:ca0683d2987d34828ba24658146765c0ca056043f87716fb212327eee31f79ac",
+      "tests_digest": "sha256:e83d57923c4ff1bfbafbbcf0f239b935a41fa1e3560c2fc5ee1d23596cbeae2e"
+    },
+    "wasm32": {
+      "id": "geom-wasm/halfedge_build_twins",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/halfedge_build_twins",
+        "version": "0.0.1",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:0bd5394a00bdb6fc9ecf5ecb725daf215e866dc6cf3659660741c877769dbf28",
+        "code_bytes": 422,
+        "export": "halfedge_build_twins",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "he_buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "n_he",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "matched",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 256,
+          "max_pages": 256,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 4294967296
+        }
+      },
+      "proof_notes": "Verified wasm32 implementation of geom/halfedge_build_twins@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:3765cbe659899b4145b072671246d1fb9f6726524bd7c1ab304e1e5c7898d279",
+        "wasm32/code.hex": "sha256:c865b91dc2b8f95235c5ec66c0aac3c58e4d766c0fdae73c3ad65515517f6b0d",
+        "wasm32/tests/public.json": "sha256:6765462cf6267d09b301ebcf68a88358197dd23048d8ce5183bf128811c83b5d"
+      },
+      "bundle_digest": "sha256:f1844d356498a16b67b2fdc66c84f091f7e81abd7fc9d649ea75b5f11beabe93",
+      "tests_digest": "sha256:b017c4a9263dbb00770bba2f3e0f3aef81b22b8c2b6fb9d7181e4022bd82b29a"
+    }
+  }
+}

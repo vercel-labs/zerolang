@@ -489,7 +489,7 @@ test("a span with no bound in the tracked domain is refused", () => {
  * is decoded or checked against the allowlist, so those rows read `capacity-overflow` even
  * though the bundle's own profile proves the routine.
  */
-const CATALOG_REFUSALS: { id: string; code: string }[] = [
+const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "arena/alloc", code: "return-value" },
   { id: "core/fmt_i64_dec", code: "capacity-overflow" },
   { id: "core-arm64/fmt_i64_dec", code: "contract-unsupported" },
@@ -1174,6 +1174,12 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "img/webp_riff_vp8_parse", code: "capacity-overflow" },
   { id: "img/vp8_intra_pred_16x16_4x4", code: "capacity-overflow" },
   { id: "img/vp8_loop_filter_mb", code: "capacity-overflow" },
+  // Phase 0 PR-04 (@0.0.1 tiled/strided cap-lifted AArch64 variants whose @0.0.0 predecessors proved under v1)
+  { id: "audio-arm64/resample_polyphase_f32", version: "0.0.1", code: "illegal-memory-access" },
+  { id: "img-arm64/blur_box_1d_u8", version: "0.0.1", code: "illegal-memory-access" },
+  { id: "phys-arm64/grid2d_advect_f32", version: "0.0.1", code: "non-monotone-back-edge" },
+  { id: "phys-arm64/grid2d_project_jacobi_f32", version: "0.0.1", code: "non-monotone-back-edge" },
+  { id: "video-arm64/perspective_warp_u8", version: "0.0.1", code: "illegal-memory-access" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
@@ -1234,10 +1240,11 @@ test("the contract engine proves every catalog routine the boundary table accept
       assert.equal(result.code, "capacity-overflow", bundle.id + ": " + result.message);
       assert.equal(result.instructions.length, 0, bundle.id + " must be refused before decoding");
     }
-    let refusal: { id: string; code: string } | null = null;
+    let refusal: { id: string; version?: string; code: string } | null = null;
     for (const entry of CATALOG_REFUSALS) {
-      if (entry.id === bundle.id) {
-        refusal = entry;
+      const e = entry as { id: string; version?: string; code: string };
+      if (e.id === bundle.id && (e.version === undefined || e.version === validated.value.version)) {
+        refusal = e;
       }
     }
     if (refusal === null) {

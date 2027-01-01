@@ -47,6 +47,7 @@ export type CatalogIrVerifyResult = {
 
 export type CatalogCutoverGap = {
   id: string;
+  version?: string;
   irCode: string;
   catalogOnlyFeature:
     | "struct-ptr-field-return"
@@ -423,6 +424,76 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     irCode: "illegal-memory-access",
     catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "RFC 1950/1951 dynamic trailer/scratch offset exceeds IR single-pass affine span domain",
+  },
+  {
+    id: "geom/halfedge_build_twins",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-04 @0.0.1 lifted n_he<=65536 half-edge twin matcher shares @0.0.0 indirect index pattern",
+  },
+  {
+    id: "geom-arm64/halfedge_build_twins",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-04 @0.0.1 AArch64 lifted n_he<=65536 half-edge twin matcher shares @0.0.0 indirect index pattern",
+  },
+  {
+    id: "tex/mipmap_box2x_rgba8",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-04 @0.0.1 tiled/strided 2x2 RGBA8 mipmap indexes oy*dst_stride+ox*4 via nonlinear product",
+  },
+  {
+    id: "tex-arm64/mipmap_box2x_rgba8",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-04 @0.0.1 AArch64 tiled/strided 2x2 RGBA8 mipmap indexes oy*dst_stride+ox*4 via nonlinear product",
+  },
+  {
+    id: "audio/resample_polyphase_f32",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-04 @0.0.1 lifted dynamic src_len*4 polyphase tap indexing exceeds IR affine span domain",
+  },
+  {
+    id: "audio-arm64/resample_polyphase_f32",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-04 @0.0.1 AArch64 lifted dynamic src_len*4 polyphase tap indexing exceeds IR affine span domain",
+  },
+  {
+    id: "img/blur_box_1d_u8",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-04 @0.0.1 strided 1D blur indexes i*stride via nonlinear product outside IR linear-span domain",
+  },
+  {
+    id: "img-arm64/blur_box_1d_u8",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-04 @0.0.1 AArch64 strided 1D blur indexes i*stride via nonlinear product outside IR linear-span domain",
+  },
+  {
+    id: "video/perspective_warp_u8",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-04 @0.0.1 tiled/strided perspective warp indexes iy*src_stride+ix via nonlinear product",
+  },
+  {
+    id: "video-arm64/perspective_warp_u8",
+    version: "0.0.1",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-04 @0.0.1 AArch64 tiled/strided perspective warp indexes iy*src_stride+ix via nonlinear product",
   },
   {
     id: "img/aa_resolve",
@@ -942,7 +1013,7 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
 ];
 
 const KNOWN_GAP_BY_ID = new Map<string, CatalogCutoverGap>(
-  CATALOG_CUTOVER_KNOWN_GAPS.map((g) => [g.id, g]),
+  CATALOG_CUTOVER_KNOWN_GAPS.map((g) => [g.version !== undefined ? `${g.id}@${g.version}` : g.id, g]),
 );
 
 export type CatalogShadowDiff = {
@@ -1275,7 +1346,8 @@ export function verifyCatalogBundleShadow(dirPath: string): CatalogShadowResult 
   const oldResult = verifyCatalogBundle(dirPath);
   const irResult = verifyCatalogBundleIr(dirPath);
   const id = oldResult.id ?? irResult.id ?? dirPath;
-  const knownGap = KNOWN_GAP_BY_ID.get(id) ?? null;
+  const ver = oldResult.version ?? irResult.version ?? null;
+  const knownGap = (ver !== null ? KNOWN_GAP_BY_ID.get(`${id}@${ver}`) : undefined) ?? KNOWN_GAP_BY_ID.get(id) ?? null;
 
   if (oldResult.ok === irResult.ok) {
     // Both accepted: require exact code agreement (`verified` vs `audited-syscall-verified`)
