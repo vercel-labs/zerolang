@@ -140,7 +140,7 @@ test("Stdlib Area (md-full-proofs): all 11 hardened Markdown/GFM obligations pro
   for (const [name, arch] of nativeTargets) {
     const target = arch === "x86_64" ? "linux-x86_64" : "linux-aarch64";
     const dir = join(AREA_DIR, `${name}@0.0.0`, arch);
-    const out = runZero(["prove", "--target", target, "--dir", dir, "--solver", "z3", "--rlimit", "100000000", "--json"]);
+    const out = runZero(["prove", "--target", target, "--dir", dir, "--solver", "z3", "--rlimit", "100000000", "--timeout-ms", "60000", "--json"]);
     const receipt = JSON.parse(out) as { ok: boolean; verdict: string };
     assert.equal(receipt.ok, true, `md/${name}/${arch} prove failed`);
     assert.equal(receipt.verdict, "PROVED", `md/${name}/${arch} verdict=${receipt.verdict}`);
