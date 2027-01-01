@@ -1,0 +1,409 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "dc_4x4_both",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "0a1e375a78a0c8f0fadcb48c644628140f2d506e96bed7f5e6c3a57d553219054000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:0",
+            "i32:6"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "36363636363636363636363636363636000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "dc_8x8_both",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "0a1e375a78a0c8f0fadcb48c644628140f2d506e96bed7f5e6c3a57d553219054000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:0",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a"
+        }
+      ]
+    },
+    {
+      "name": "dc_4x4_above",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "0a1e375a78a0c8f0fadcb48c644628140f2d506e96bed7f5e6c3a57d553219054000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "dc_4x4_left",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "0a1e375a78a0c8f0fadcb48c644628140f2d506e96bed7f5e6c3a57d553219054000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "dc_8x8_none",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "0a1e375a78a0c8f0fadcb48c644628140f2d506e96bed7f5e6c3a57d553219054000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "80808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080"
+        }
+      ]
+    },
+    {
+      "name": "v_8x8",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "0a1e375a78a0c8f0fadcb48c644628140f2d506e96bed7f5e6c3a57d553219054000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:1",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "0a1e375a78a0c8f00a1e375a78a0c8f00a1e375a78a0c8f00a1e375a78a0c8f00a1e375a78a0c8f00a1e375a78a0c8f00a1e375a78a0c8f00a1e375a78a0c8f0"
+        }
+      ]
+    },
+    {
+      "name": "h_8x8",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "0a1e375a78a0c8f0fadcb48c644628140f2d506e96bed7f5e6c3a57d553219054000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:2",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "0f0f0f0f0f0f0f0f2d2d2d2d2d2d2d2d50505050505050506e6e6e6e6e6e6e6e9696969696969696bebebebebebebebed7d7d7d7d7d7d7d7f5f5f5f5f5f5f5f5"
+        }
+      ]
+    },
+    {
+      "name": "smooth_4x4",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "0a1e375a78a0c8f0fadcb48c644628140f2d506e96bed7f5e6c3a57d553219054000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3",
+            "i32:6"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "0d263c5130404d594e54595f61606064000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "smooth_8x8",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "0a1e375a78a0c8f0fadcb48c644628140f2d506e96bed7f5e6c3a57d553219054000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:3",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "0d31547794b2cce23755728fa7bfd3e460788fa5b8cbdae78294a6b8c6d4e0e9a4b1becad4dee6ecc3cad2d9dfe5eaefd5d9dee2e6eaedf1e6e7e8eaebeef0f3"
+        }
+      ]
+    },
+    {
+      "name": "smooth_v_8x8",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "0a1e375a78a0c8f0fadcb48c644628140f2d506e96bed7f5e6c3a57d553219054000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:4",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "0b1f385b78a0c8f04050637e95b4d2f16f7a899daec5dbf2959da7b5c2d2e3f3b2b8bfc9d1dde8f4c7cbd0d7dde4ecf4d3d6dadfe3e9eef4d8dadde2e5eaeff4"
+        }
+      ]
+    },
+    {
+      "name": "smooth_h_8x8",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "0a1e375a78a0c8f0fadcb48c644628140f2d506e96bed7f5e6c3a57d553219054000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:5",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "10437094b0c4cfd42e5a81a0b8cad4d8517595aec2d1d9dc6f8ca6bbcbd7dde096abbdcbd6dee3e5becad3dbe2e6e9ead7dde2e6e9ebecedf5f4f3f2f1f1f1f1"
+        }
+      ]
+    },
+    {
+      "name": "paeth_8x8",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "0a1e375a78a0c8f0fadcb48c644628140f2d506e96bed7f5e6c3a57d553219054000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:6",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "0a0f0f404040c8f00a1e2d4078a0c8f00a1e405a78a0c8f040406e6e78a0c8f04096969696a0c8f0bebebebebebec8f0d7d7d7d7d7d7d7f0f5f5f5f5f5f5f5f5"
+        }
+      ]
+    },
+    {
+      "name": "d45_8x8",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "0a1e375a78a0c8f0fadcb48c644628140f2d506e96bed7f5e6c3a57d553219054000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:7",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "1e375a78a0c8f0fa375a78a0c8f0fadc5a78a0c8f0fadcb478a0c8f0fadcb48ca0c8f0fadcb48c64c8f0fadcb48c6446f0fadcb48c644628fadcb48c64462814"
+        }
+      ]
+    },
+    {
+      "name": "d135_8x8",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "0a1e375a78a0c8f0fadcb48c644628140f2d506e96bed7f5e6c3a57d553219054000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:8",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1024,
+          "hex": "400a1e375a78a0c80f400a1e375a78a02d0f400a1e375a78502d0f400a1e375a6e502d0f400a1e37966e502d0f400a1ebe966e502d0f400ad7be966e502d0f40"
+        }
+      ]
+    },
+    {
+      "name": "err_mode_9",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "0a1e375a78a0c8f0fadcb48c644628140f2d506e96bed7f5e6c3a57d553219054000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:9",
+            "i32:7"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "err_flags_8",
+      "mem_writes": [
+        {
+          "offset": 2048,
+          "hex": "0a1e375a78a0c8f0fadcb48c644628140f2d506e96bed7f5e6c3a57d553219054000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1024",
+            "i32:2048",
+            "i32:0",
+            "i32:8"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

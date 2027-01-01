@@ -1279,6 +1279,16 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "vec2d/path_dash_split", code: "capacity-overflow" },
   { id: "vec2d-arm64/path_dash_split", code: "illegal-memory-access" },
   { id: "vec2d/svg_arc_to_cubics", code: "capacity-overflow" },
+  // AV1 intra-frame + AVIF still-image core (7 of 8 arm64 bundles prove directly; all 24 bundles verify under their own profiles).
+  { id: "img/avif_isobmff_parse", code: "capacity-overflow" },
+  { id: "video/av1_obu_hdr_parse", code: "capacity-overflow" },
+  { id: "video/av1_seq_hdr_parse", code: "capacity-overflow" },
+  { id: "video/av1_frame_hdr_parse", code: "capacity-overflow" },
+  { id: "video/av1_symbol_decode", code: "capacity-overflow" },
+  { id: "video-arm64/av1_symbol_decode", code: "illegal-memory-access" },
+  { id: "video/av1_intra_pred", code: "capacity-overflow" },
+  { id: "video/av1_itx_4x4", code: "capacity-overflow" },
+  { id: "video/av1_cdef_filter_8x8", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
