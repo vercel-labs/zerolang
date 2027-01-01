@@ -416,10 +416,13 @@
       "files": {
         "intent.md": "sha256:b231eef88d68122e00d05bc27cdc660b21af673ad8dfa45a5d2f40eb8d4b491b",
         "wasm32/code.hex": "sha256:f466d3cf94e4ab1e748f3ea8ef1290941e5aca5a7bc4c16718f1fe7676e64c4f",
+        "wasm32/proof.json": "sha256:ad968e67330ad92ea9c9d653649fb0d8497aebf634cbcd4bd087e69fb8aa9a19",
+        "wasm32/spec.json": "sha256:d06c0042f52887efa399901c76ce198ea0f577baf6c34b67fc2d0d96c7a7a4e7",
         "wasm32/tests/public.json": "sha256:17a6a4ce1956c693046e4fd5de5cfb93f310c80e6bd3bd7c8d846f772157d4e6"
       },
-      "bundle_digest": "sha256:346b8e3c3cef3510e408a829dd1116bafe914876470e6a3ee02ddde76b1d9868",
-      "tests_digest": "sha256:09641f6481f2f27c941194713913728b2e4b08b8dd01c070907e9d5bccf85bdd"
+      "bundle_digest": "sha256:2240293d38b6bbff1edca58bfe7def075a1f2088f45093f83339214925867248",
+      "tests_digest": "sha256:09641f6481f2f27c941194713913728b2e4b08b8dd01c070907e9d5bccf85bdd",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint src/hdr_out/frames_out): nframes in {-1, 1..256}, short/OOB -> -1 + mem_unchanged_all, exact 1-frame unlaced SimpleBlock decode witness (track=1, rel_ts=+10, flags=0x80, lacing=0, hdr_bytes=4, data_off=4, payload_len=4, frames_out=[4, 4]), and termination of all 7 track-VINT/fixed/Xiph/EBML-lacing loops; laced multi-frame blocks are additionally verified by the concrete test suite."
     }
   }
 }

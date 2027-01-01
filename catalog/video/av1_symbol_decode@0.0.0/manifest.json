@@ -406,10 +406,13 @@
       "files": {
         "intent.md": "sha256:7d86bf4718d987b9a5555771d51a5a0ec0e7e25501665dd80f9f50a61a25e4e5",
         "wasm32/code.hex": "sha256:76194bf1e702856e279f3b9c81106de7b0df212e554cc89cac2b27a1172663a7",
+        "wasm32/proof.json": "sha256:5a3b63c58c250c8f8b4555c087d75ed77b88ec376a643efce7059d04d78c4083",
+        "wasm32/spec.json": "sha256:d89c31db231337d05154e483643b44aa6ffe9f8890cd1772f1091033fa9493fb",
         "wasm32/tests/public.json": "sha256:4d43880441d1fd938ae6dfe479562a217bb2c6175015550d26e000c357ac5528"
       },
-      "bundle_digest": "sha256:b0b2a483aac3e87a8e85f9464e815963dba766b92ebd7fdf7a66984d87029d11",
-      "tests_digest": "sha256:9a75375b313e4d676aefa2d78a323bb91f59d6c75063958c2eace552238d3962"
+      "bundle_digest": "sha256:594cb2c8f3bfb81b0b923aa679f6ca5ac5ceda54553341074c19ffb3d13544a6",
+      "tests_digest": "sha256:9a75375b313e4d676aefa2d78a323bb91f59d6c75063958c2eace552238d3962",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint in_buf/state_io/cdf_io): sym in {-1, 0..15}, OOB/invalid-n_syms -> -1 + mem_unchanged_all, exact 2-symbol CDF decode + §8.2.4 adaptive update + §8.2.2 renormalization witness (n_syms=2, cdf[0]=16384->17408, cnt=0->1, rng=40000->40056, val=20000->56, sym=0), and termination of all 4 init/symbol/update/renorm loops; multi-symbol CDFs and read_bool mode are additionally verified by the concrete test suite."
     }
   }
 }
