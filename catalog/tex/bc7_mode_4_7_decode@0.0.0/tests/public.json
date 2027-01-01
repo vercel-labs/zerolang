@@ -1,0 +1,197 @@
+{
+  "schema": "zerolang-cases-v1",
+  "cases": [
+    {
+      "name": "mode4_rot0_sel0",
+      "buffers": [
+        {
+          "name": "block",
+          "hex": "1035a25c718e44912b67d41983e255aa"
+        },
+        {
+          "name": "part_lut",
+          "hex": "cccc0f88880feeee0fc8ec0f80c80fecfe0fc8fe0f80ec0f00c80fecff0f80fe0f00e80fe8ff0f00ff0ff0ff0f00f00f10f70f8e0002007108ce08028c0002107308003108ce8c0f8c08021031086666026c3602e81708f00f088e71029c3902aaaa0ff0f00f5a5a06cc33083c3c02aa550896960f5aa50fce7302c813084c3202dc3b029669023cc30f66990f600606720206e40402404e0620270836c90f6c930fc639029c630236930fc69c0f7e810f18e70ff0cc0fcc0f0244770222ee0f"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "block": "block",
+        "part_lut": "part_lut",
+        "out_rgba": "out_rgba"
+      },
+      "expected": {
+        "status": 4
+      },
+      "expected_buffers": {
+        "out_rgba": "a270b5afad42adaf97a0be2097a0be74ad42adcb97a0be3cad42ade78ccec674a270b5afa270b574a270b52097a0beaf8ccec658ad42ad748ccec6afad42ad58"
+      }
+    },
+    {
+      "name": "mode4_rot1_sel1",
+      "buffers": [
+        {
+          "name": "block",
+          "hex": "b0f123456789abcdef1032547698badc"
+        },
+        {
+          "name": "part_lut",
+          "hex": "cccc0f88880feeee0fc8ec0f80c80fecfe0fc8fe0f80ec0f00c80fecff0f80fe0f00e80fe8ff0f00ff0ff0ff0f00f00f10f70f8e0002007108ce08028c0002107308003108ce8c0f8c08021031086666026c3602e81708f00f088e71029c3902aaaa0ff0f00f5a5a06cc33083c3c02aa550896960f5aa50fce7302c813084c3202dc3b029669023cc30f66990f600606720206e40402404e0620270836c90f6c930fc639029c630236930fc69c0f7e810f18e70ff0cc0fcc0f0244770222ee0f"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "block": "block",
+        "part_lut": "part_lut",
+        "out_rgba": "out_rgba"
+      },
+      "expected": {
+        "status": 4
+      },
+      "expected_buffers": {
+        "out_rgba": "9644a49caf509defaf42a58ce347a2acca4e9fdfaf4ba0ceca4e9fdfe349a1bde342a58caf49a1bde347a2acaf4e9fdf9649a1bdca44a49c96529cff96509def"
+      }
+    },
+    {
+      "name": "mode5_rot2",
+      "buffers": [
+        {
+          "name": "block",
+          "hex": "a08844cc22aa66ee119955dd33bb77ff"
+        },
+        {
+          "name": "part_lut",
+          "hex": "cccc0f88880feeee0fc8ec0f80c80fecfe0fc8fe0f80ec0f00c80fecff0f80fe0f00e80fe8ff0f00ff0ff0ff0f00f00f10f70f8e0002007108ce08028c0002107308003108ce8c0f8c08021031086666026c3602e81708f00f088e71029c3902aaaa0ff0f00f5a5a06cc33083c3c02aa550896960f5aa50fce7302c813084c3202dc3b029669023cc30f66990f600606720206e40402404e0620270836c90f6c930fc639029c630236930fc69c0f7e810f18e70ff0cc0fcc0f0244770222ee0f"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "block": "block",
+        "part_lut": "part_lut",
+        "out_rgba": "out_rgba"
+      },
+      "expected": {
+        "status": 5
+      },
+      "expected_buffers": {
+        "out_rgba": "108f44621199893e107b44621199893e107b44621285ab2c107b44621285ab2c117b893e118f893e117b893e118f893e117b893e127bab2c117b893e127bab2c"
+      }
+    },
+    {
+      "name": "mode6_4bit_pbits",
+      "buffers": [
+        {
+          "name": "block",
+          "hex": "405aa53cc30ff09669123456789abcde"
+        },
+        {
+          "name": "part_lut",
+          "hex": "cccc0f88880feeee0fc8ec0f80c80fecfe0fc8fe0f80ec0f00c80fecff0f80fe0f00e80fe8ff0f00ff0ff0ff0f00f00f10f70f8e0002007108ce08028c0002107308003108ce8c0f8c08021031086666026c3602e81708f00f088e71029c3902aaaa0ff0f00f5a5a06cc33083c3c02aa550896960f5aa50fce7302c813084c3202dc3b029669023cc30f66990f600606720206e40402404e0620270836c90f6c930fc639029c630236930fc69c0f7e810f18e70ff0cc0fcc0f0244770222ee0f"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "block": "block",
+        "part_lut": "part_lut",
+        "out_rgba": "out_rgba"
+      },
+      "expected": {
+        "status": 6
+      },
+      "expected_buffers": {
+        "out_rgba": "59b0b3bd50a292a160bdd0d565c5e2e559b0b3bd5cb7c1c950a292a155aaa4b1489675894c9c83953f88546d4490667d387b37553b8245612f6d163934752849"
+      }
+    },
+    {
+      "name": "mode7_part17_2sub",
+      "buffers": [
+        {
+          "name": "block",
+          "hex": "80d1914e728bc355aa1ef02d6c93a45b"
+        },
+        {
+          "name": "part_lut",
+          "hex": "cccc0f88880feeee0fc8ec0f80c80fecfe0fc8fe0f80ec0f00c80fecff0f80fe0f00e80fe8ff0f00ff0ff0ff0f00f00f10f70f8e0002007108ce08028c0002107308003108ce8c0f8c08021031086666026c3602e81708f00f088e71029c3902aaaa0ff0f00f5a5a06cc33083c3c02aa550896960f5aa50fce7302c813084c3202dc3b029669023cc30f66990f600606720206e40402404e0620270836c90f6c930fc639029c630236930fc69c0f7e810f18e70ff0cc0fcc0f0244770222ee0f"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "block": "block",
+        "part_lut": "part_lut",
+        "out_rgba": "out_rgba"
+      },
+      "expected": {
+        "status": 7
+      },
+      "expected_buffers": {
+        "out_rgba": "56d398267c866ee37c866ee37c866ee392b2510038e3ba3856d3982687458dca38e3ba3856d3982674c2731274c2731292b2510074c2731256d3982656d39826"
+      }
+    },
+    {
+      "name": "err_mode0_rejected",
+      "buffers": [
+        {
+          "name": "block",
+          "hex": "01000000000000000000000000000000"
+        },
+        {
+          "name": "part_lut",
+          "hex": "cccc0f88880feeee0fc8ec0f80c80fecfe0fc8fe0f80ec0f00c80fecff0f80fe0f00e80fe8ff0f00ff0ff0ff0f00f00f10f70f8e0002007108ce08028c0002107308003108ce8c0f8c08021031086666026c3602e81708f00f088e71029c3902aaaa0ff0f00f5a5a06cc33083c3c02aa550896960f5aa50fce7302c813084c3202dc3b029669023cc30f66990f600606720206e40402404e0620270836c90f6c930fc639029c630236930fc69c0f7e810f18e70ff0cc0fcc0f0244770222ee0f"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "block": "block",
+        "part_lut": "part_lut",
+        "out_rgba": "out_rgba"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_zero_mode_byte",
+      "buffers": [
+        {
+          "name": "block",
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "name": "part_lut",
+          "hex": "cccc0f88880feeee0fc8ec0f80c80fecfe0fc8fe0f80ec0f00c80fecff0f80fe0f00e80fe8ff0f00ff0ff0ff0f00f00f10f70f8e0002007108ce08028c0002107308003108ce8c0f8c08021031086666026c3602e81708f00f088e71029c3902aaaa0ff0f00f5a5a06cc33083c3c02aa550896960f5aa50fce7302c813084c3202dc3b029669023cc30f66990f600606720206e40402404e0620270836c90f6c930fc639029c630236930fc69c0f7e810f18e70ff0cc0fcc0f0244770222ee0f"
+        },
+        {
+          "name": "out_rgba",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "block": "block",
+        "part_lut": "part_lut",
+        "out_rgba": "out_rgba"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    }
+  ]
+}

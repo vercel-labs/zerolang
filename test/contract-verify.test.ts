@@ -1293,6 +1293,11 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "video/av1_tx_4x4_16x16_add", code: "capacity-overflow" },
   { id: "video/av1_intra_pred_block", code: "capacity-overflow" },
   { id: "video/av1_cdef_filter_block", code: "capacity-overflow" },
+  // Phase 3 PR-18a (GPU Texture Codecs: ETC2/EAC + BC7 0-7 + BC6H 14 modes; all 4 arm64 bundles prove directly under v1!)
+  { id: "tex/etc2_eac_block_decode", code: "capacity-overflow" },
+  { id: "tex/bc7_mode_0_3_decode", code: "capacity-overflow" },
+  { id: "tex/bc7_mode_4_7_decode", code: "capacity-overflow" },
+  { id: "tex/bc6h_full_block_decode", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
