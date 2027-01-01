@@ -1238,6 +1238,13 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "bidi-arm64/implicit_levels", code: "return-range-violation" },
   { id: "bidi/l2_reorder", code: "capacity-overflow" },
   { id: "bidi-arm64/l2_reorder", code: "non-monotone-back-edge" },
+  // Tiled G-buffer deferred PBR pipeline (`rast/gbuf_clear` proves under both v1 and IR)
+  { id: "rast/tri_tile_bin", code: "capacity-overflow" },
+  { id: "rast-arm64/tri_tile_bin", code: "illegal-memory-access" },
+  { id: "rast/tile_gbuf_raster", code: "capacity-overflow" },
+  { id: "rast-arm64/tile_gbuf_raster", code: "illegal-memory-access" },
+  { id: "shade/deferred_pbr_tile", code: "capacity-overflow" },
+  { id: "shade-arm64/deferred_pbr_tile", code: "illegal-memory-access" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
