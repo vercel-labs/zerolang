@@ -14,7 +14,7 @@
 003d: 01                                                                               ; 1 function body
 003e: 88 03                                                                            ; body size
 0040: 01 0a 7f                                                                         ; locals: 10 i32 (4: r, 5: rp, 6: i, 7: w, 8: a, 9: b, 10: nid, 11: v, 12: found, 13: skip)
-0043: 20 01 41 80 08 4b 04 40 41 00 0f 0b                                              ; if n_toks > 1024 return 0
+0043: 20 01 41 80 02 4b 04 40 41 00 0f 0b                                              ; if n_toks > 256 return 0
 004f: 20 03 41 80 04 4b 04 40 41 00 0f 0b                                              ; if n_merges > 512 return 0
 005b: 20 00 41 f8 df 03 4b 04 40 41 00 0f 0b                                           ; if toks > 61432 return 0
 0068: 20 02 41 f0 bf 02 4b 04 40 41 00 0f 0b                                           ; if merges > 40944 return 0

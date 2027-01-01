@@ -6,7 +6,7 @@
       "kind": "ptr",
       "elem": "u8",
       "access": "readwrite",
-      "fixed_span": 4096,
+      "fixed_span": 1024,
       "nullable": false
     },
     {
