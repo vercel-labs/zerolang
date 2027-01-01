@@ -230,6 +230,67 @@
       },
       "bundle_digest": "sha256:360ef69ceb1217a423c718e43e87074f989cebdd0a40d98f52566584cfdfc311",
       "tests_digest": "sha256:79c80219880ebdec872e132d6cdac26ca066fc6dbab47d55d6c1d9abc60ac884"
+    },
+    "wasm32": {
+      "id": "yaml-wasm/indent_spaces",
+      "files": {
+        "intent.md": "sha256:2756a7cfc2d77142d525f857e8d506ad57236638623190d7b0a6d084dd9d91d8",
+        "wasm32/code.hex": "sha256:46fde46f3c6b562fa053642fc15fe8116ab4fcd700634dbf6ef2a9d28803751a",
+        "wasm32/proof.json": "sha256:2ae4167d1d8204112a565edb7b5f388041f7ada6cdd3978de6a3934a5edf3d36",
+        "wasm32/spec.json": "sha256:9e146ff09de85806552ecf775f151f77176f1e0f903600470c7eab39ebe4d9b5",
+        "wasm32/tests/public.json": "sha256:ed043fd24dca051b2e7ce25ea809e06266ce6d171580e8153eeb10f4e8e5b455"
+      },
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "yaml-wasm/indent_spaces",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:d233bfc5b8cd493e12fa4bf9fc4a55de13a3fd87d3f4c010ca57a7f5183016c6",
+        "code_bytes": 159,
+        "export": "indent_spaces",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "line",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "indent",
+              "type": "i32"
+            }
+          ],
+          "entry_preconditions": {
+            "ptr_param": 0,
+            "len_param": 1,
+            "max_len": 4096,
+            "ptr_align": 1
+          }
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 4096
+        }
+      },
+      "bundle_digest": "sha256:a6dd975a377e2041641e26e3cb819880add60b9770da5c99b83b53d55a04d64b",
+      "tests_digest": "sha256:fb38ae34897916db9591d0c8535bcfe41c0b53c07bbecf604f21b6b0524ec0f5",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32): mem_unchanged_all, OOB -> -1, leading tab rejection, universal forall k < n: line[k] == ' ' with non-space/non-tab at line[n] if n < len, and loop termination."
     }
   }
 }

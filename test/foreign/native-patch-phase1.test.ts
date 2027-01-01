@@ -2259,3 +2259,252 @@ test("Native patch isolation catches x86-64 branches straddling a symbol boundar
   const chk5 = checkNativePatch(elf5, { symbol: "fn_target", replacementBytes: newX64 });
   assert.equal(chk5.ok, true, chk5.ok ? "" : chk5.message);
 });
+
+test("Isolation hardening (b): partially stripped PIE unsymbolized caller branching into target interior refused (x86-64 & AArch64)", () => {
+  const dir = fresh();
+  try {
+    const buildPartiallyStripped = (machine: 62 | 183, rawExecCode: readonly number[], targetOffInExec: number, targetLen: number): Uint8Array => {
+      const codeOff = 0x1000;
+      const symtabOff = 0x2000;
+      const strtab: number[] = [0];
+      const nameOff = strtab.length;
+      for (const ch of "fn_target") strtab.push(ch.charCodeAt(0));
+      strtab.push(0);
+      const shstrtab: number[] = [0];
+      const addSh = (s: string): number => {
+        const o = shstrtab.length;
+        for (let i = 0; i < s.length; i++) shstrtab.push(s.charCodeAt(i));
+        shstrtab.push(0);
+        return o;
+      };
+      const shText = addSh(".text");
+      const shSym = addSh(".symtab");
+      const shStr = addSh(".strtab");
+      const shShstr = addSh(".shstrtab");
+      const symtabSize = 2 * 24;
+      const strtabOff = symtabOff + 64;
+      const shstrOff = strtabOff + ((strtab.length + 15) & ~15);
+      const shdrOff = shstrOff + ((shstrtab.length + 15) & ~15);
+      const buf = new Uint8Array(shdrOff + 5 * 64);
+
+      buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+      buf[4] = 2; buf[5] = 1; buf[6] = 1;
+      w16(buf, 16, 3); w16(buf, 18, machine); w32(buf, 20, 1);
+      w64(buf, 24, 0x1000); w64(buf, 32, 64); w64(buf, 40, shdrOff);
+      w16(buf, 52, 64); w16(buf, 54, 56); w16(buf, 56, 2);
+      w16(buf, 58, 64); w16(buf, 60, 5); w16(buf, 62, 4);
+
+      w32(buf, 64 + 0, 1); w32(buf, 64 + 4, 5);
+      w64(buf, 64 + 8, codeOff); w64(buf, 64 + 16, 0x1000); w64(buf, 64 + 24, 0x1000);
+      w64(buf, 64 + 32, rawExecCode.length); w64(buf, 64 + 40, rawExecCode.length); w64(buf, 64 + 48, 0x1000);
+      w32(buf, 120 + 0, 0x6474e551); w32(buf, 120 + 4, 6); w64(buf, 120 + 48, 0x10);
+
+      for (let i = 0; i < rawExecCode.length; i++) buf[codeOff + i] = rawExecCode[i] as number;
+
+      // ONLY fn_target is symbolized — the caller at 0x1000 has NO symbol!
+      const sOff = symtabOff + 24;
+      w32(buf, sOff + 0, nameOff);
+      buf[sOff + 4] = (1 << 4) | 2;
+      w16(buf, sOff + 6, 1);
+      w64(buf, sOff + 8, 0x1000 + targetOffInExec);
+      w64(buf, sOff + 16, targetLen);
+
+      for (let i = 0; i < strtab.length; i++) buf[strtabOff + i] = strtab[i] as number;
+      for (let i = 0; i < shstrtab.length; i++) buf[shstrOff + i] = shstrtab[i] as number;
+      const writeSh = (idx: number, name: number, type: number, flags: number, addr: number, off: number, size: number, link: number, info: number, align: number, entsize: number): void => {
+        const p = shdrOff + idx * 64;
+        w32(buf, p + 0, name); w32(buf, p + 4, type); w64(buf, p + 8, flags);
+        w64(buf, p + 16, addr); w64(buf, p + 24, off); w64(buf, p + 32, size);
+        w32(buf, p + 40, link); w32(buf, p + 44, info); w64(buf, p + 48, align); w64(buf, p + 56, entsize);
+      };
+      writeSh(1, shText, 1, 6, 0x1000, codeOff, rawExecCode.length, 0, 0, 16, 0);
+      writeSh(2, shSym, 2, 0, 0, symtabOff, symtabSize, 3, 1, 8, 24);
+      writeSh(3, shStr, 3, 0, 0, strtabOff, strtab.length, 0, 0, 1, 0);
+      writeSh(4, shShstr, 3, 0, 0, shstrOff, shstrtab.length, 0, 0, 1, 0);
+      return buf;
+    };
+
+    const noOut = join(dir, "unsym-no-out.elf");
+
+    // 1. x86-64: unsymbolized code at 0x1000 (`ud2; jmp +0x10` -> lands at 0x1014 inside fn_target [0x1010, 0x101b))
+    const x64BadCode = new Array<number>(0x20).fill(0x90);
+    x64BadCode[0] = 0x0f; x64BadCode[1] = 0x0b; // ud2 (unsupported by leaf decoder)
+    x64BadCode[2] = 0xeb; x64BadCode[3] = 0x10; // jmp 0x1004 + 0x10 = 0x1014 (interior!)
+    for (let i = 0; i < X64_ORIG.length; i++) x64BadCode[0x10 + i] = X64_ORIG[i] as number;
+    const x64BadElf = buildPartiallyStripped(62, x64BadCode, 0x10, X64_ORIG.length);
+    const x64BadPath = join(dir, "x64-unsym-bad.elf");
+    const x64BadMan = join(dir, "x64-unsym-bad.json");
+    writeFileSync(x64BadPath, x64BadElf);
+
+    const rX64Chk = runCli(["native-patch-check", "--elf", x64BadPath, "--symbol", "fn_target", "--hex", X64_NEW_HEX]);
+    assert.equal(rX64Chk.status, 1);
+    assert.equal((JSON.parse(rX64Chk.stdout) as { code: string }).code, "target-tail-shared");
+
+    const newPadded = [0x48, 0x8d, 0x04, 0x77, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc];
+    writeFileSync(
+      x64BadMan,
+      JSON.stringify(
+        makeHandWrittenCodeOnlyManifest({
+          elfBytes: x64BadElf,
+          target: "linux-x86_64",
+          symbol: "fn_target",
+          vaddr: 0x1010,
+          fileOffset: 0x1010,
+          origBytes: X64_ORIG,
+          newBytesPadded: newPadded,
+        }),
+      ),
+    );
+    const rX64App = runCli(["native-patch-apply", "--elf", x64BadPath, "--manifest", x64BadMan, "--out", noOut]);
+    assert.equal(rX64App.status, 1);
+    assert.equal((JSON.parse(rX64App.stdout) as { code: string }).code, "target-tail-shared");
+    assert.equal(existsSync(noOut), false);
+
+    // 2. Positive x86-64 control: unsymbolized caller jumps to ENTRY 0x1010 (`eb 0e` at 0x1000 -> 0x1010) -> PASSES!
+    const x64GoodCode = new Array<number>(0x20).fill(0x90);
+    x64GoodCode[0] = 0xeb; x64GoodCode[1] = 0x0e; // jmp 0x1002 + 0x0e = 0x1010 (entry, NOT interior!)
+    for (let i = 0; i < X64_ORIG.length; i++) x64GoodCode[0x10 + i] = X64_ORIG[i] as number;
+    const x64GoodElf = buildPartiallyStripped(62, x64GoodCode, 0x10, X64_ORIG.length);
+    const x64GoodPath = join(dir, "x64-unsym-good.elf");
+    writeFileSync(x64GoodPath, x64GoodElf);
+    const rX64Good = runCli(["native-patch-check", "--elf", x64GoodPath, "--symbol", "fn_target", "--hex", X64_NEW_HEX]);
+    assert.equal(rX64Good.status, 0, rX64Good.stdout + rX64Good.stderr);
+
+    // 3. AArch64: unsymbolized code at 0x1000 (`b +0x14` = 0x14000005 -> lands at 0x1014 inside [0x1010, 0x101c))
+    const armBadCode = new Array<number>(0x20).fill(0);
+    // 0x1000: b +20 (0x14000005 -> 0x1014 interior!)
+    armBadCode[0] = 0x05; armBadCode[1] = 0x00; armBadCode[2] = 0x00; armBadCode[3] = 0x14;
+    // 0x1004..0x1010: NOP (1f 20 03 d5)
+    for (let o = 4; o < 0x10; o += 4) {
+      armBadCode[o] = 0x1f; armBadCode[o + 1] = 0x20; armBadCode[o + 2] = 0x03; armBadCode[o + 3] = 0xd5;
+    }
+    for (let i = 0; i < ARM64_ORIG.length; i++) armBadCode[0x10 + i] = ARM64_ORIG[i] as number;
+    const armBadElf = buildPartiallyStripped(183, armBadCode, 0x10, ARM64_ORIG.length);
+    const armBadPath = join(dir, "arm-unsym-bad.elf");
+    writeFileSync(armBadPath, armBadElf);
+    const rArmChk = runCli(["native-patch-check", "--elf", armBadPath, "--symbol", "fn_target", "--hex", ARM64_NEW_HEX]);
+    assert.equal(rArmChk.status, 1);
+    assert.equal((JSON.parse(rArmChk.stdout) as { code: string }).code, "target-tail-shared");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Isolation hardening DoS regression: 4,000 early symbol aliases + 500 executable PT_LOAD segments stay linear O(spans + segments)", () => {
+  // Craft a valid PIE with 4,000 sized symbol aliases at va 0x10000 and 500 distinct tiny
+  // executable PT_LOAD segments at 0x20000..0x20000 + 500 * 0x1000, with `fn_target` at
+  // the last segment. Old nested loop did 4,000 * 500 = 2,000,000 scans; merged two-pointer
+  // sweep collapses the 4,000 aliases into 1 merged span and sweeps once in O(spans + segments).
+  const numAliases = 4000;
+  const numExtraSegs = 500;
+  const totalPhdrs = 1 + numExtraSegs + 1; // PT_LOAD #0 + 500 extra PT_LOAD + PT_GNU_STACK
+  const phdrOff = 64;
+  const phdrBytes = totalPhdrs * 56;
+  const codeBaseOff = (phdrOff + phdrBytes + 0xfff) & ~0xfff;
+  const seg0Size = 0x20;
+  const extraCodeSize = numExtraSegs * 0x1000;
+  const totalCodeBytes = 0x1000 + extraCodeSize;
+  const symtabOff = (codeBaseOff + totalCodeBytes + 0xfff) & ~0xfff;
+
+  const strtab: number[] = [0];
+  const addStr = (s: string): number => {
+    const o = strtab.length;
+    for (let i = 0; i < s.length; i++) strtab.push(s.charCodeAt(i));
+    strtab.push(0);
+    return o;
+  };
+  const targetNameOff = addStr("fn_target");
+  const aliasNameOff = addStr("early_alias");
+
+  const shstrtab: number[] = [0];
+  const addSh = (s: string): number => {
+    const o = shstrtab.length;
+    for (let i = 0; i < s.length; i++) shstrtab.push(s.charCodeAt(i));
+    shstrtab.push(0);
+    return o;
+  };
+  const shText = addSh(".text");
+  const shSym = addSh(".symtab");
+  const shStr = addSh(".strtab");
+  const shShstr = addSh(".shstrtab");
+
+  const symCount = 1 + numAliases + 1;
+  const symtabSize = symCount * 24;
+  const strtabOff = symtabOff + ((symtabSize + 15) & ~15);
+  const shstrOff = strtabOff + ((strtab.length + 15) & ~15);
+  const shdrOff = shstrOff + ((shstrtab.length + 15) & ~15);
+  const buf = new Uint8Array(shdrOff + 5 * 64);
+
+  buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+  buf[4] = 2; buf[5] = 1; buf[6] = 1;
+  w16(buf, 16, 3); w16(buf, 18, 62); w32(buf, 20, 1);
+  w64(buf, 24, 0x10000); w64(buf, 32, phdrOff); w64(buf, 40, shdrOff);
+  w16(buf, 52, 64); w16(buf, 54, 56); w16(buf, 56, totalPhdrs);
+  w16(buf, 58, 64); w16(buf, 60, 5); w16(buf, 62, 4);
+
+  // PT_LOAD #0 at va 0x10000 (holds 4,000 early symbol aliases)
+  w32(buf, phdrOff + 0, 1); w32(buf, phdrOff + 4, 5);
+  w64(buf, phdrOff + 8, codeBaseOff); w64(buf, phdrOff + 16, 0x10000); w64(buf, phdrOff + 24, 0x10000);
+  w64(buf, phdrOff + 32, seg0Size); w64(buf, phdrOff + 40, seg0Size); w64(buf, phdrOff + 48, 0x1000);
+  buf[codeBaseOff] = 0xc3;
+
+  // 500 distinct non-overlapping tiny executable PT_LOAD segments at 0x20000 + i * 0x1000
+  let lastSegVa = 0;
+  let lastSegOff = 0;
+  for (let i = 0; i < numExtraSegs; i++) {
+    const p = phdrOff + (1 + i) * 56;
+    const va = 0x20000 + i * 0x1000;
+    const foff = codeBaseOff + 0x1000 + i * 0x1000;
+    w32(buf, p + 0, 1); w32(buf, p + 4, 5);
+    w64(buf, p + 8, foff); w64(buf, p + 16, va); w64(buf, p + 24, va);
+    w64(buf, p + 32, 0x20); w64(buf, p + 40, 0x20); w64(buf, p + 48, 0x1000);
+    for (let k = 0; k < 0x20; k++) buf[foff + k] = 0x90;
+    buf[foff + 0x1f] = 0xc3;
+    lastSegVa = va;
+    lastSegOff = foff;
+  }
+  for (let k = 0; k < X64_ORIG.length; k++) buf[lastSegOff + k] = X64_ORIG[k] as number;
+
+  // PT_GNU_STACK RW
+  const stackPh = phdrOff + (1 + numExtraSegs) * 56;
+  w32(buf, stackPh + 0, 0x6474e551); w32(buf, stackPh + 4, 6); w64(buf, stackPh + 48, 0x10);
+
+  // 4,000 sized aliases at 0x10000 + fn_target at lastSegVa
+  for (let i = 0; i < numAliases; i++) {
+    const off = symtabOff + (1 + i) * 24;
+    w32(buf, off + 0, aliasNameOff);
+    buf[off + 4] = (1 << 4) | 2;
+    w16(buf, off + 6, 1);
+    w64(buf, off + 8, 0x10000);
+    w64(buf, off + 16, 1);
+  }
+  const tgtSymOff = symtabOff + (1 + numAliases) * 24;
+  w32(buf, tgtSymOff + 0, targetNameOff);
+  buf[tgtSymOff + 4] = (1 << 4) | 2;
+  w16(buf, tgtSymOff + 6, 1);
+  w64(buf, tgtSymOff + 8, lastSegVa);
+  w64(buf, tgtSymOff + 16, X64_ORIG.length);
+
+  for (let i = 0; i < strtab.length; i++) buf[strtabOff + i] = strtab[i] as number;
+  for (let i = 0; i < shstrtab.length; i++) buf[shstrOff + i] = shstrtab[i] as number;
+
+  const writeSh = (idx: number, name: number, type: number, flags: number, addr: number, off: number, size: number, link: number, info: number, align: number, entsize: number): void => {
+    const p = shdrOff + idx * 64;
+    w32(buf, p + 0, name); w32(buf, p + 4, type); w64(buf, p + 8, flags);
+    w64(buf, p + 16, addr); w64(buf, p + 24, off); w64(buf, p + 32, size);
+    w32(buf, p + 40, link); w32(buf, p + 44, info); w64(buf, p + 48, align); w64(buf, p + 56, entsize);
+  };
+  writeSh(1, shText, 1, 6, 0x10000, codeBaseOff, totalCodeBytes, 0, 0, 16, 0);
+  writeSh(2, shSym, 2, 0, 0, symtabOff, symtabSize, 3, 1, 8, 24);
+  writeSh(3, shStr, 3, 0, 0, strtabOff, strtab.length, 0, 0, 1, 0);
+  writeSh(4, shShstr, 3, 0, 0, shstrOff, shstrtab.length, 0, 0, 1, 0);
+
+  const t0 = performance.now();
+  const res = checkNativePatch(buf, {
+    symbol: "fn_target",
+    replacementBytes: [0x48, 0x8d, 0x04, 0x77, 0xc3],
+  });
+  const elapsedMs = performance.now() - t0;
+  assert.equal(res.ok, true, res.ok ? "" : res.message);
+  assert.ok(elapsedMs < 1500, `expected O(spans + segments) sweep < 1500 ms, took ${elapsedMs.toFixed(1)} ms`);
+});

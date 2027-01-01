@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "no_ws",
+      "buffers": {
+        "buf": "6b65793a2031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "spaces",
+      "buffers": {
+        "buf": "202020616263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "off": 3
+      }
+    },
+    {
+      "name": "mixed_ws",
+      "buffers": {
+        "buf": "2009200976616c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "off": 4
+      }
+    },
+    {
+      "name": "all_ws",
+      "buffers": {
+        "buf": "20200920"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "off": 4
+      }
+    },
+    {
+      "name": "stops_at_lf",
+      "buffers": {
+        "buf": "20200a2020"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "off": 2
+      }
+    },
+    {
+      "name": "stops_at_cr",
+      "buffers": {
+        "buf": "090d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "off": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,83 @@
+; font-arm64/hvar_delta_set_index (linux-aarch64, zerolang-func-arm64-v2)
+; x0=buf (DeltaSetIndexMap), x1=len (0..65536), x2=idx (0..65535)
+; -> x0=(outer<<16)|inner (0..0xffffffff) or -1
+0000: 3f 10 00 f1  ; cmp x1, #4
+0004: a3 09 00 54  ; b.lo fail (0x138)
+0008: e3 ff 9f d2  ; movz x3, #0xffff
+000c: 5f 00 03 eb  ; cmp x2, x3
+0010: 48 09 00 54  ; b.hi fail (0x138)
+0014: 03 04 40 39  ; ldrb w3, [x0, #1]
+0018: 7f 04 1a 72  ; tst w3, #0xc0
+001c: e1 08 00 54  ; b.ne fail (0x138)
+0020: 64 0c 00 12  ; and w4, w3, #0xf
+0024: 84 04 00 91  ; add x4, x4, #1
+0028: 65 7c 04 53  ; lsr w5, w3, #4
+002c: a5 04 00 12  ; and w5, w5, #3
+0030: a5 04 00 91  ; add x5, x5, #1
+0034: 03 00 40 39  ; ldrb w3, [x0, #0]
+0038: c3 00 00 35  ; cbnz w3, check_fmt1 (0x50)
+003c: 86 00 80 d2  ; movz x6, #4
+0040: 07 08 40 39  ; ldrb w7, [x0, #2]
+0044: 08 0c 40 39  ; ldrb w8, [x0, #3]
+0048: 07 21 07 2a  ; orr w7, w8, w7, lsl #8
+004c: 0d 00 00 14  ; b have_mc (0x80)
+0050: 7f 04 00 71  ; check_fmt1: cmp w3, #1
+0054: 21 07 00 54  ; b.ne fail (0x138)
+0058: 3f 18 00 f1  ; cmp x1, #6
+005c: e3 06 00 54  ; b.lo fail (0x138)
+0060: c6 00 80 d2  ; movz x6, #6
+0064: 07 08 40 39  ; ldrb w7, [x0, #2]
+0068: 08 0c 40 39  ; ldrb w8, [x0, #3]
+006c: 07 21 07 2a  ; orr w7, w8, w7, lsl #8
+0070: 08 10 40 39  ; ldrb w8, [x0, #4]
+0074: 07 21 07 2a  ; orr w7, w8, w7, lsl #8
+0078: 08 14 40 39  ; ldrb w8, [x0, #5]
+007c: 07 21 07 2a  ; orr w7, w8, w7, lsl #8
+0080: c7 05 00 b4  ; have_mc: cbz x7, fail (0x138)
+0084: ff 00 01 eb  ; cmp x7, x1
+0088: 88 05 00 54  ; b.hi fail (0x138)
+008c: e8 7c 05 9b  ; mul x8, x7, x5
+0090: 08 01 06 8b  ; add x8, x8, x6
+0094: 1f 01 01 eb  ; cmp x8, x1
+0098: 08 05 00 54  ; b.hi fail (0x138)
+009c: e8 04 00 d1  ; sub x8, x7, #1
+00a0: 5f 00 08 eb  ; cmp x2, x8
+00a4: 48 30 88 9a  ; csel x8, x2, x8, lo
+00a8: 08 7d 05 9b  ; mul x8, x8, x5
+00ac: 08 01 06 8b  ; add x8, x8, x6
+00b0: 1f 01 01 eb  ; cmp x8, x1
+00b4: 22 04 00 54  ; b.hs fail (0x138)
+00b8: 07 68 68 38  ; ldrb w7, [x0, x8]
+00bc: bf 08 00 f1  ; cmp x5, #2
+00c0: 83 02 00 54  ; b.lo split (0x110)
+00c4: 08 05 00 91  ; add x8, x8, #1
+00c8: 1f 01 01 eb  ; cmp x8, x1
+00cc: 62 03 00 54  ; b.hs fail (0x138)
+00d0: 09 68 68 38  ; ldrb w9, [x0, x8]
+00d4: 27 21 07 2a  ; orr w7, w9, w7, lsl #8
+00d8: bf 0c 00 f1  ; cmp x5, #3
+00dc: a3 01 00 54  ; b.lo split (0x110)
+00e0: 08 05 00 91  ; add x8, x8, #1
+00e4: 1f 01 01 eb  ; cmp x8, x1
+00e8: 82 02 00 54  ; b.hs fail (0x138)
+00ec: 09 68 68 38  ; ldrb w9, [x0, x8]
+00f0: 27 21 07 2a  ; orr w7, w9, w7, lsl #8
+00f4: bf 10 00 f1  ; cmp x5, #4
+00f8: c3 00 00 54  ; b.lo split (0x110)
+00fc: 08 05 00 91  ; add x8, x8, #1
+0100: 1f 01 01 eb  ; cmp x8, x1
+0104: a2 01 00 54  ; b.hs fail (0x138)
+0108: 09 68 68 38  ; ldrb w9, [x0, x8]
+010c: 27 21 07 2a  ; orr w7, w9, w7, lsl #8
+0110: e8 24 c4 9a  ; split: lsr x8, x7, x4
+0114: e9 ff 9f d2  ; movz x9, #0xffff
+0118: 1f 01 09 eb  ; cmp x8, x9
+011c: e8 00 00 54  ; b.hi fail (0x138)
+0120: 29 00 80 d2  ; movz x9, #1
+0124: 29 21 c4 9a  ; lsl x9, x9, x4
+0128: 29 05 00 d1  ; sub x9, x9, #1
+012c: e7 00 09 8a  ; and x7, x7, x9
+0130: e0 40 08 aa  ; orr x0, x7, x8, lsl #16
+0134: c0 03 5f d6  ; ret
+0138: 00 00 80 92  ; fail: movn x0, #0
+013c: c0 03 5f d6  ; ret

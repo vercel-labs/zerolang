@@ -141,7 +141,7 @@
 01e0: 40 22 33 1e ; dw_lp: fcmp s18, s19 ; pos >= seg_len?
 01e4: e2 05 00 54 ; b.hs ed_nx ; -> 0x2a0
 01e8: bf 11 40 f1 ; cmp x13, #4, lsl #12 ; 16384
-01ec: a2 05 00 54 ; b.hs ed_nx ; -> 0x2a0
+01ec: 62 06 00 54 ; b.hs ret_ovf ; -> 0x2b8
 ; avail(s0) = seg_len - pos; step(s1) = min(rem, avail)
 01f0: 60 3a 32 1e ; fsub s0, s19, s18
 01f4: 01 5a 20 1e ; fmin s1, s16, s0 ; step

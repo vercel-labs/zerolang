@@ -1,0 +1,45 @@
+; font-wasm/arabic_contextual_forms (wasm32-browser, zerolang-wasm32-browser-v1)
+; (out_forms: i32, jtypes: i32, len: i32) -> i32 len or -1
+0000: 00 61 73 6d                                                                            ; magic \0asm
+0004: 01 00 00 00                                                                            ; version 1
+0008: 01 08                                                                                  ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                                ; (i32, i32, i32) -> i32
+0012: 03 02                                                                                  ; func section
+0014: 01 00                                                                                  ; 1 func: type 0
+0016: 05 04                                                                                  ; memory section
+0018: 01 01 01 01                                                                            ; 1 mem: min=1 max=1
+001c: 07 24                                                                                  ; export section
+001e: 02                                                                                     ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                             ; export "memory" mem 0
+0028: 17 61 72 61 62 69 63 5f 63 6f 6e 74 65 78 74 75 61 6c 5f 66 6f 72 6d 73 00 00          ; export "arabic_contextual_forms" func 0
+0042: 0a ae 02                                                                               ; code section (fixed by zero fmt --fix-sizes)
+0045: 01                                                                                     ; 1 body
+0046: ab 02                                                                                  ; body size
+0048: 01 07 7f                                                                               ; 7 i32 locals: 3=i, 4=prev_idx, 5=prev_jt, 6=prev_form, 7=jt, 8=cur_form, 9=addr
+004b: 20 02 41 80 02 4b 04 40 41 7f 0f 0b                                                    ; len >u 256 -> -1
+0057: 20 00 41 80 80 04 20 02 6b 4b 04 40 41 7f 0f 0b                                        ; out_forms OOB -> -1
+0067: 20 01 41 80 80 04 20 02 6b 4b 04 40 41 7f 0f 0b                                        ; jtypes OOB -> -1
+0077: 02 40 03 40                                                                            ; block $done; loop $lp
+007b: 20 03 20 02 4f 0d 01                                                                   ; i >=u len -> break $done
+0082: 20 01 20 03 6a 22 09 41 ff ff 03 4b 0d 01                                              ; addr = jtypes + i
+0090: 20 09 2d 00 00 22 07 41 04 46 04 40                                                    ; jt = jtypes[i]; if jt == 4 (T)
+009c: 20 00 20 03 6a 22 09 41 ff ff 03 4b 0d 02                                              ; out addr check
+00aa: 20 09 41 00 3a 00 00                                                                   ; out_forms[i] = 0
+00b1: 05                                                                                     ; else (non-T)
+00b2: 20 05 41 02 46 20 05 41 03 46 72 20 05 41 05 46 72 20 07 41 01 6b 41 02 4d 71 04 40    ; if prev_left && cur_right
+00ce: 20 04 20 02 49 04 40                                                                   ; if prev_idx <u len
+00d5: 20 06 41 01 46 04 40                                                                   ; if prev_form == 1
+00dc: 20 00 20 04 6a 22 09 41 ff ff 03 4d 04 40 20 09 41 02 3a 00 00 0b                      ; out_forms[prev_idx] = 2
+00f2: 05 20 06 41 04 46 04 40                                                                ; else if prev_form == 4
+00fa: 20 00 20 04 6a 22 09 41 ff ff 03 4d 04 40 20 09 41 03 3a 00 00 0b                      ; out_forms[prev_idx] = 3
+0110: 0b 0b 0b                                                                               ; end prev_form ifs + prev_idx if
+0113: 20 07 41 03 46 04 40 41 00 21 08 05 41 04 21 08 0b                                     ; cur_form = (jt == 3) ? 0 : 4
+0124: 05                                                                                     ; else (no_join)
+0125: 20 07 41 01 46 20 07 41 02 46 72 20 07 41 05 46 72 04 40 41 01 21 08 05 41 00 21 08 0b ; cur_form = (R|D|L) ? 1 : 0
+0142: 0b                                                                                     ; end joins if
+0143: 20 00 20 03 6a 22 09 41 ff ff 03 4b 0d 02                                              ; out addr check
+0151: 20 09 20 08 3a 00 00                                                                   ; out_forms[i] = cur_form
+0158: 20 03 21 04 20 07 21 05 20 08 21 06                                                    ; prev_idx = i; prev_jt = jt; prev_form = cur_form
+0164: 0b                                                                                     ; end T/non-T if
+0165: 20 03 41 01 6a 21 03 0c 00 0b 0b                                                       ; i++; br $lp; end; end
+0170: 20 02 0b                                                                               ; return len; end

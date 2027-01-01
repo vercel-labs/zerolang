@@ -1,0 +1,32 @@
+0000: 00 61 73 6d                                                                                                    ; magic \0asm
+0004: 01 00 00 00                                                                                                    ; version 1
+0008: 01 07                                                                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                                           ; (i32, i32) -> i32
+0011: 03 02                                                                                                          ; function section
+0013: 01 00                                                                                                          ; 1 func: type 0
+0015: 05 04                                                                                                          ; memory section
+0017: 01 01 01 01                                                                                                    ; 1 mem: min=1 max=1
+001b: 07 18                                                                                                          ; export section
+001d: 02                                                                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                                     ; export "memory" mem 0
+0027: 0b 63 6f 6d 6d 65 6e 74 5f 6f 66 66 00 00                                                                      ; export "comment_off" func 0
+0035: 0a c5 01                                                                                                       ; code section
+0038: 01 c2 01                                                                                                       ; 1 body
+003b: 01 04 7f                                                                                                       ; 4 i32 locals (2=i, 3=c, 4=st, 5=p)
+003e: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                                                                            ; if len > 4096 ret -1
+004a: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 7f 0f 0b                                                                ; if line > 65536 - len ret -1
+005a: 41 01 21 04                                                                                                    ; st = 1
+005e: 02 40 03 40                                                                                                    ; block $eof; loop $scan
+0062: 20 02 20 01 4f 0d 01                                                                                           ; if i >= len br $eof
+0069: 20 00 20 02 6a 22 05 41 80 80 04 4f 04 40 41 7f 0f 0b                                                          ; p = line + i; if p >= 65536 ret -1
+007b: 20 05 2d 00 00 21 03                                                                                           ; c = line[i]
+0082: 20 04 41 02 46 04 40 41 22 21 04                                                                               ; if st == 2: st = '"'
+008d: 05 20 04 41 02 4b 04 40                                                                                        ; else if st > 2 (in quote)
+0095: 20 04 41 22 46 20 03 41 dc 00 46 71 04 40 41 02 21 04 05 20 03 20 04 46 04 40 41 00 21 04 0b 0b                ; esc or close quote
+00b5: 05                                                                                                             ; else (unquoted)
+00b6: 20 03 41 23 46 20 04 71 04 40 20 02 0f 0b                                                                      ; if c == '#' && prev_ws ret i
+00c4: 41 00 21 04                                                                                                    ; st = 0
+00c8: 20 03 41 22 46 20 03 41 27 46 72 04 40 20 03 21 04 05 20 03 41 20 46 20 03 41 09 46 72 04 40 41 01 21 04 0b 0b ; quote or ws
+00ed: 0b 0b                                                                                                          ; end if st > 2; end if st == 2
+00ef: 20 02 41 01 6a 21 02 0c 00 0b 0b                                                                               ; i++; br $scan
+00fa: 41 7f 0b                                                                                                       ; ret -1

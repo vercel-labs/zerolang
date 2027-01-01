@@ -1,0 +1,95 @@
+; font/hvar_delta_set_index (linux-x86_64, zerolang-func-v2)
+; rdi=buf (DeltaSetIndexMap), rsi=len (0..65536), rdx=idx (0..65535)
+; -> rax=(outer<<16)|inner (0..0xffffffff) or -1
+0000: 48 83 fe 04                ; cmp rsi, 4
+0004: 0f 82 48 01 00 00          ; jb fail
+000a: 48 81 fa ff ff 00 00       ; cmp rdx, 65535
+0011: 0f 87 3b 01 00 00          ; ja fail
+0017: 44 0f b6 4f 01             ; movzx r9d, byte [rdi + 1]
+001c: 41 f7 c1 c0 00 00 00       ; test r9d, 0xc0
+0023: 0f 85 29 01 00 00          ; jnz fail
+0029: 44 89 c9                   ; mov ecx, r9d
+002c: 83 e1 0f                   ; and ecx, 15
+002f: ff c1                      ; inc ecx
+0031: 41 c1 e9 04                ; shr r9d, 4
+0035: 41 83 e1 03                ; and r9d, 3
+0039: 41 ff c1                   ; inc r9d
+003c: 0f b6 07                   ; movzx eax, byte [rdi]
+003f: 85 c0                      ; test eax, eax
+0041: 75 18                      ; jnz check_fmt1
+0043: 41 bb 04 00 00 00          ; mov r11d, 4
+0049: 44 0f b6 57 02             ; movzx r10d, byte [rdi + 2]
+004e: 41 c1 e2 08                ; shl r10d, 8
+0052: 0f b6 47 03                ; movzx eax, byte [rdi + 3]
+0056: 41 09 c2                   ; or r10d, eax
+0059: eb 3f                      ; jmp have_mc
+005b: 83 f8 01                   ; check_fmt1: cmp eax, 1
+005e: 0f 85 ee 00 00 00          ; jne fail
+0064: 48 83 fe 06                ; cmp rsi, 6
+0068: 0f 82 e4 00 00 00          ; jb fail
+006e: 41 bb 06 00 00 00          ; mov r11d, 6
+0074: 44 0f b6 57 02             ; movzx r10d, byte [rdi + 2]
+0079: 41 c1 e2 08                ; shl r10d, 8
+007d: 0f b6 47 03                ; movzx eax, byte [rdi + 3]
+0081: 41 09 c2                   ; or r10d, eax
+0084: 41 c1 e2 08                ; shl r10d, 8
+0088: 0f b6 47 04                ; movzx eax, byte [rdi + 4]
+008c: 41 09 c2                   ; or r10d, eax
+008f: 41 c1 e2 08                ; shl r10d, 8
+0093: 0f b6 47 05                ; movzx eax, byte [rdi + 5]
+0097: 41 09 c2                   ; or r10d, eax
+009a: 4d 85 d2                   ; have_mc: test r10, r10
+009d: 0f 84 af 00 00 00          ; jz fail
+00a3: 49 39 f2                   ; cmp r10, rsi
+00a6: 0f 87 a6 00 00 00          ; ja fail
+00ac: 4d 89 d0                   ; mov r8, r10
+00af: 4d 0f af c1                ; imul r8, r9
+00b3: 4d 01 d8                   ; add r8, r11
+00b6: 49 39 f0                   ; cmp r8, rsi
+00b9: 0f 87 93 00 00 00          ; ja fail
+00bf: 4d 8d 42 ff                ; lea r8, [r10 - 1]
+00c3: 4c 39 c2                   ; cmp rdx, r8
+00c6: 4c 0f 42 c2                ; cmovb r8, rdx
+00ca: 4d 0f af c1                ; imul r8, r9
+00ce: 4d 01 d8                   ; add r8, r11
+00d1: 49 39 f0                   ; cmp r8, rsi
+00d4: 73 7c                      ; jae fail
+00d6: 46 0f b6 14 07             ; movzx r10d, byte [rdi + r8]
+00db: 41 83 f9 02                ; cmp r9d, 2
+00df: 72 48                      ; jb split
+00e1: 49 ff c0                   ; inc r8
+00e4: 49 39 f0                   ; cmp r8, rsi
+00e7: 73 69                      ; jae fail
+00e9: 42 0f b6 04 07             ; movzx eax, byte [rdi + r8]
+00ee: 41 c1 e2 08                ; shl r10d, 8
+00f2: 41 09 c2                   ; or r10d, eax
+00f5: 41 83 f9 03                ; cmp r9d, 3
+00f9: 72 2e                      ; jb split
+00fb: 49 ff c0                   ; inc r8
+00fe: 49 39 f0                   ; cmp r8, rsi
+0101: 73 4f                      ; jae fail
+0103: 42 0f b6 04 07             ; movzx eax, byte [rdi + r8]
+0108: 41 c1 e2 08                ; shl r10d, 8
+010c: 41 09 c2                   ; or r10d, eax
+010f: 41 83 f9 04                ; cmp r9d, 4
+0113: 72 14                      ; jb split
+0115: 49 ff c0                   ; inc r8
+0118: 49 39 f0                   ; cmp r8, rsi
+011b: 73 35                      ; jae fail
+011d: 42 0f b6 04 07             ; movzx eax, byte [rdi + r8]
+0122: 41 c1 e2 08                ; shl r10d, 8
+0126: 41 09 c2                   ; or r10d, eax
+0129: 4d 89 d3                   ; split: mov r11, r10
+012c: 49 d3 eb                   ; shr r11, cl
+012f: 49 81 fb ff ff 00 00       ; cmp r11, 65535
+0136: 77 1a                      ; ja fail
+0138: 41 b8 01 00 00 00          ; mov r8d, 1
+013e: 49 d3 e0                   ; shl r8, cl
+0141: 49 ff c8                   ; dec r8
+0144: 4d 21 c2                   ; and r10, r8
+0147: 4c 89 d8                   ; mov rax, r11
+014a: 48 c1 e0 10                ; shl rax, 16
+014e: 4c 09 d0                   ; or rax, r10
+0151: c3                         ; ret
+0152: 48 c7 c0 ff ff ff ff       ; fail: mov rax, -1
+0159: c3                         ; ret

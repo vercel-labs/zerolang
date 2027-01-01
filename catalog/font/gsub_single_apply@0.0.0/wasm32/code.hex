@@ -1,0 +1,80 @@
+; font-wasm/gsub_single_apply (wasm32-browser, zerolang-wasm32-browser-v1)
+; (gids: i32, forms: i32, count: i32, target_form: i32, subtable: i32, sub_len: i32) -> i32 substituted or -1
+0000: 00 61 73 6d                                                                                  ; magic \0asm
+0004: 01 00 00 00                                                                                  ; version 1
+0008: 01 0b                                                                                        ; type section
+000a: 01 60 06 7f 7f 7f 7f 7f 7f 01 7f                                                             ; (i32 x6) -> i32
+0015: 03 02                                                                                        ; func section
+0017: 01 00                                                                                        ; 1 func: type 0
+0019: 05 04                                                                                        ; memory section
+001b: 01 01 01 01                                                                                  ; 1 mem: min=1 max=1
+001f: 07 1e                                                                                        ; export section
+0021: 02                                                                                           ; 2 exports
+0022: 06 6d 65 6d 6f 72 79 02 00                                                                   ; export "memory" mem 0
+002b: 11 67 73 75 62 5f 73 69 6e 67 6c 65 5f 61 70 70 6c 79 00 00                                  ; export "gsub_single_apply" func 0
+003f: 0a 93 06                                                                                     ; code section (fixed by zero fmt --fix-sizes)
+0042: 01                                                                                           ; 1 body
+0043: 90 06                                                                                        ; body size
+0045: 01 0d 7f                                                                                     ; 13 i32 locals: 6=sfmt, 7=coff, 8=cfmt, 9=ccnt, 10=arg4, 11=scnt, 12=i, 13=gid, 14=k, 15=off, 16=cidx, 17=tmp, 18=addr
+0048: 20 02 41 80 02 4b 04 40 41 7f 0f 0b                                                          ; count >u 256 -> -1
+0054: 20 05 41 06 49 20 05 41 80 80 04 4b 72 04 40 41 7f 0f 0b                                     ; sub_len <u 6 || sub_len >u 65536 -> -1
+0067: 20 00 41 80 80 04 20 02 41 02 74 6b 4b 04 40 41 7f 0f 0b                                     ; gids OOB -> -1
+007a: 20 01 41 80 80 04 20 02 6b 4b 04 40 41 7f 0f 0b                                              ; forms OOB -> -1
+008a: 20 04 41 fa ff 03 4b 04 40 41 7f 0f 0b                                                       ; subtable >u 65530 -> -1
+0097: 20 04 41 80 80 04 20 05 6b 4b 04 40 41 7f 0f 0b                                              ; subtable OOB -> -1
+00a7: 20 04 2d 00 00 41 08 74 20 04 2d 00 01 72 22 06 41 01 47 20 06 41 02 47 71 04 40 41 7f 0f 0b ; sfmt != 1 && sfmt != 2 -> -1
+00c6: 20 04 2d 00 02 41 08 74 20 04 2d 00 03 72 22 07 41 04 6a 20 05 4b 04 40 41 7f 0f 0b          ; coff + 4 >u sub_len -> -1
+00e2: 20 04 20 07 6a 22 12 41 fc ff 03 4b 04 40 41 7f 0f 0b                                        ; addr = subtable + coff <= 65532
+00f4: 20 12 2d 00 00 41 08 74 20 12 2d 00 01 72 21 08                                              ; cfmt
+0104: 20 12 2d 00 02 41 08 74 20 12 2d 00 03 72 22 09 41 80 02 4b 04 40 41 7f 0f 0b                ; ccnt >u 256 -> -1
+011e: 20 08 41 01 46 04 40                                                                         ; if cfmt == 1
+0125: 20 07 41 04 6a 20 09 41 01 74 6a 20 05 4b 04 40 41 7f 0f 0b                                  ; coff+4+ccnt*2 >u sub_len -> -1
+0139: 05 20 08 41 02 46 04 40                                                                      ; else if cfmt == 2
+0141: 20 07 41 04 6a 20 09 41 06 6c 6a 20 05 4b 04 40 41 7f 0f 0b                                  ; coff+4+ccnt*6 >u sub_len -> -1
+0155: 05 41 7f 0f 0b 0b                                                                            ; else -> -1; end 2 ifs
+015b: 20 04 2d 00 04 41 08 74 20 04 2d 00 05 72 21 0a                                              ; arg4
+016b: 20 06 41 02 46 04 40 41 06 20 0a 41 01 74 6a 20 05 4b 04 40 41 7f 0f 0b 0b                   ; if sfmt==2 && 6+arg4*2 >u sub_len -> -1
+0184: 02 40 03 40                                                                                  ; block $done; loop $outer
+0188: 20 0c 20 02 4f 0d 01                                                                         ; i >=u count -> break $done
+018f: 02 40                                                                                        ; block $next_i
+0191: 20 03 04 40                                                                                  ; if target_form != 0
+0195: 20 01 20 0c 6a 22 12 41 ff ff 03 4b 0d 01                                                    ; addr = forms + i
+01a3: 20 12 2d 00 00 20 03 47 0d 01                                                                ; forms[i] != target_form -> br $next_i
+01ad: 0b                                                                                           ; end if
+01ae: 20 00 20 0c 41 02 74 6a 22 12 41 fc ff 03 4b 0d 00                                           ; addr = gids + i*4
+01bf: 20 12 28 02 00 22 0d 41 ff ff 03 4b 0d 00                                                    ; gid = gids[i]; if gid >u 0xffff -> br $next_i
+01cd: 41 7f 21 10 41 00 21 0e                                                                      ; cidx = -1; k = 0
+01d5: 20 08 41 01 46 04 40                                                                         ; if cfmt == 1
+01dc: 02 40 03 40                                                                                  ; block $c1d; loop $c1
+01e0: 20 0e 20 09 4f 0d 01                                                                         ; k >=u ccnt -> br $c1d
+01e7: 20 07 41 04 6a 20 0e 41 01 74 6a 22 0f 41 02 6a 20 05 4b 04 40 41 7f 0f 0b                   ; off+2 >u sub_len -> -1
+0200: 20 04 20 0f 6a 22 12 41 fe ff 03 4b 0d 01                                                    ; addr = subtable + off <= 65534
+020e: 20 12 2d 00 00 41 08 74 20 12 2d 00 01 72 20 0d 46 04 40 20 0e 21 10 0c 02 0b                ; hit -> cidx=k; br $c1d
+0228: 20 0e 41 01 6a 21 0e 0c 00 0b 0b                                                             ; k++; br $c1; end; end
+0233: 05                                                                                           ; else (cfmt == 2)
+0234: 02 40 03 40                                                                                  ; block $c2d; loop $c2
+0238: 20 0e 20 09 4f 0d 01                                                                         ; k >=u ccnt -> br $c2d
+023f: 20 07 41 04 6a 20 0e 41 06 6c 6a 22 0f 41 06 6a 20 05 4b 04 40 41 7f 0f 0b                   ; off+6 >u sub_len -> -1
+0258: 20 04 20 0f 6a 22 12 41 fa ff 03 4b 0d 01                                                    ; addr = subtable + off <= 65530
+0266: 20 12 2d 00 00 41 08 74 20 12 2d 00 01 72 21 11                                              ; tmp = start
+0276: 20 0d 20 11 4f 20 0d 20 12 2d 00 02 41 08 74 20 12 2d 00 03 72 4d 71 04 40                   ; if gid >=u start && gid <=u end
+028f: 20 12 2d 00 04 41 08 74 20 12 2d 00 05 72 20 0d 20 11 6b 6a 21 10 0c 02 0b                   ; cidx = startCov + (gid - start); br $c2d
+02a8: 20 0e 41 01 6a 21 0e 0c 00 0b 0b                                                             ; k++; br $c2; end; end
+02b3: 0b                                                                                           ; end cfmt if
+02b4: 20 10 41 00 48 0d 00                                                                         ; if cidx <s 0 -> br $next_i
+02bb: 20 06 41 01 46 04 40                                                                         ; if sfmt == 1
+02c2: 20 00 20 0c 41 02 74 6a 22 12 41 fc ff 03 4b 0d 01                                           ; gids[i] addr
+02d3: 20 12 20 0d 20 0a 6a 41 ff ff 03 71 36 02 00                                                 ; gids[i] = (gid + delta) & 0xffff
+02e2: 20 0b 41 01 6a 21 0b                                                                         ; scnt++
+02e9: 05                                                                                           ; else (sfmt == 2)
+02ea: 20 10 20 0a 49 04 40                                                                         ; if cidx <u glyphCount
+02f1: 41 06 20 10 41 01 74 6a 22 0f 41 02 6a 20 05 4b 04 40 41 7f 0f 0b                            ; off = 6 + cidx*2; off+2 >u sub_len -> -1
+0307: 20 04 20 0f 6a 22 12 41 fe ff 03 4b 0d 02                                                    ; sub addr
+0315: 20 12 2d 00 00 41 08 74 20 12 2d 00 01 72 21 11                                              ; tmp = sub_gid
+0325: 20 00 20 0c 41 02 74 6a 22 12 41 fc ff 03 4b 0d 02                                           ; gids[i] addr
+0336: 20 12 20 11 36 02 00                                                                         ; gids[i] = tmp
+033d: 20 0b 41 01 6a 21 0b                                                                         ; scnt++
+0344: 0b 0b                                                                                        ; end cidx<glyphCount, sfmt ifs
+0346: 0b                                                                                           ; end $next_i
+0347: 20 0c 41 01 6a 21 0c 0c 00 0b 0b                                                             ; i++; br $outer; end; end
+0352: 20 0b 0b                                                                                     ; return scnt; end

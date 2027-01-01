@@ -166,7 +166,7 @@
 0272: 45 0f 2e c8                   ; dw_lp: ucomiss xmm9, xmm8 ; pos >= seg_len?
 0276: 0f 83 f3 00 00 00             ; jae dw_dn ; -> 0x36f
 027c: 49 81 ff 00 40 00 00          ; cmp r15, 16384
-0283: 0f 83 e6 00 00 00             ; jae dw_dn ; -> 0x36f
+0283: 0f 83 10 01 00 00             ; jae ret_ovf ; -> 0x399
 ; avail(xmm0) = seg_len - pos; step(xmm10) = min(rem, avail)
 0289: f3 41 0f 10 c0                ; movss xmm0, xmm8
 028e: f3 41 0f 5c c1                ; subss xmm0, xmm9 ; avail

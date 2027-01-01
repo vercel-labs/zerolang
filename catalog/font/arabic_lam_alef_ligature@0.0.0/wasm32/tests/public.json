@@ -1,0 +1,80 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "la_isolated",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000000000000000" },
+        { "offset": 64, "hex": "0000" },
+        { "offset": 96, "hex": "4406000027060000" },
+        { "offset": 160, "hex": "0204" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:96", "i32:160", "i32:2"], "expected": "i32:1" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "fbfe0000" },
+        { "offset": 64, "hex": "01" }
+      ]
+    },
+    {
+      "name": "bila_final_lam_alef",
+      "mem_writes": [
+        { "offset": 16, "hex": "000000000000000000000000" },
+        { "offset": 64, "hex": "000000" },
+        { "offset": 96, "hex": "280600004406000027060000" },
+        { "offset": 160, "hex": "020304" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:96", "i32:160", "i32:3"], "expected": "i32:2" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "28060000fcfe0000" },
+        { "offset": 64, "hex": "0204" }
+      ]
+    },
+    {
+      "name": "lam_fatha_alef_hamza_above",
+      "mem_writes": [
+        { "offset": 16, "hex": "000000000000000000000000" },
+        { "offset": 64, "hex": "000000" },
+        { "offset": 96, "hex": "440600004e06000023060000" },
+        { "offset": 160, "hex": "020004" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:96", "i32:160", "i32:3"], "expected": "i32:2" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "f7fe00004e060000" },
+        { "offset": 64, "hex": "0100" }
+      ]
+    },
+    {
+      "name": "beh_lam_alef_madda_and_hamza_below",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000000000000000000000000000000000000000" },
+        { "offset": 64, "hex": "0000000000" },
+        { "offset": 96, "hex": "2806000044060000220600004406000025060000" },
+        { "offset": 160, "hex": "0203040204" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:96", "i32:160", "i32:5"], "expected": "i32:3" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "28060000f6fe0000f9fe0000" },
+        { "offset": 64, "hex": "020401" }
+      ]
+    },
+    {
+      "name": "lam_zwnj_alef_no_ligature",
+      "mem_writes": [
+        { "offset": 16, "hex": "000000000000000000000000" },
+        { "offset": 64, "hex": "000000" },
+        { "offset": 96, "hex": "440600000c20000027060000" },
+        { "offset": 160, "hex": "010001" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:96", "i32:160", "i32:3"], "expected": "i32:3" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "440600000c20000027060000" },
+        { "offset": 64, "hex": "010001" }
+      ]
+    },
+    {
+      "name": "over_cap_fail",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:96", "i32:160", "i32:257"], "expected": "i32:-1" }]
+    }
+  ]
+}

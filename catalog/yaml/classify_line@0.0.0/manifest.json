@@ -1,0 +1,292 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "yaml",
+  "name": "classify_line",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "yaml/classify_line",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "yaml/classify_line",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:eebc39138a3e167f1507f12084183b736580b1168518a7176e1eb674aa9dca56",
+        "code_bytes": 210,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "line",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "rsi"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_input_bytes"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "kind",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 6
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "rsi"
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:fb067e39af8ffca85ce79f0c50085ec3fa08b2637413613c4189ffe16a76dd3e",
+        "tests/public.json": "sha256:e290db4ffef9bcafa6c190b1d58bb48925b602608ce27bf440ddbc806ef746b0",
+        "x86_64/code.hex": "sha256:e493612e3b4832819d09c301a079856f9e489ac38c838fc5d41db6d3f79c734c",
+        "x86_64/proof.json": "sha256:4a516cd613c2b010c8c3c2c0ff813db8fc243cbb0ddc80b062c5ee0328a68ef5",
+        "x86_64/spec.json": "sha256:40ba18a726784616a3ff10032a9138c8be5f0246423e6475e5131ec7f47b2e44"
+      },
+      "bundle_digest": "sha256:1b086004f252eb36ac142399d14a20dbae99145a51c82cdb41947ec82c4e2cbc",
+      "tests_digest": "sha256:bc863073c6dede33ea6449d6d1a59d6da8ffa0c268a9fa1487281a83b4b3f387",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): mem_unchanged_all, 0 <= kind <= 6, exact classification for all 7 kinds (0=empty/comment, 1='---', 2='...', 3='- ', 4='? ', 5='%', 6='a...'), and leading-whitespace loop termination; indented lines are additionally verified by the concrete test suite."
+    },
+    "arm64": {
+      "id": "yaml-arm64/classify_line",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "yaml-arm64/classify_line",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0c91d5041e8742fcf9130e92a8c04ffe9d358e14d95385fc130a6efa5daa6215",
+        "code_bytes": 296,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "line",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "x1"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_input_bytes"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "kind",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 6
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "flags"
+          ],
+          "preserves": [
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "x1"
+          }
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:60c3c3422bff6e7c53f26ecdd6d2bb9b2f485246f919d09e3a299186aba8fceb",
+        "arm64/proof.json": "sha256:a5cda705e2887951bf39013b8444a0f0c66772964126f54076176fee300dae04",
+        "arm64/spec.json": "sha256:40ba18a726784616a3ff10032a9138c8be5f0246423e6475e5131ec7f47b2e44",
+        "intent.md": "sha256:fb067e39af8ffca85ce79f0c50085ec3fa08b2637413613c4189ffe16a76dd3e",
+        "tests/public.json": "sha256:e290db4ffef9bcafa6c190b1d58bb48925b602608ce27bf440ddbc806ef746b0"
+      },
+      "bundle_digest": "sha256:7e8b0e8227f22d66cf24f795fac6455b1d71445c92fe7e5ba10ac4475a0fa5be",
+      "tests_digest": "sha256:bc863073c6dede33ea6449d6d1a59d6da8ffa0c268a9fa1487281a83b4b3f387",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): mem_unchanged_all, 0 <= kind <= 6, exact classification for all 7 kinds (0=empty/comment, 1='---', 2='...', 3='- ', 4='? ', 5='%', 6='a...'), and leading-whitespace loop termination; indented lines are additionally verified by the concrete test suite."
+    },
+    "wasm32": {
+      "id": "yaml-wasm/classify_line",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "yaml-wasm/classify_line",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0d9d39b2406addce86136b32df0cf4dd2f674ea14429cccfe3a80e916951e771",
+        "code_bytes": 456,
+        "export": "classify_line",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "line",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "kind",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 4096
+        }
+      },
+      "files": {
+        "intent.md": "sha256:fb067e39af8ffca85ce79f0c50085ec3fa08b2637413613c4189ffe16a76dd3e",
+        "wasm32/code.hex": "sha256:897c48cdeafe6f588845a333c2707e761fc287ac5f8d837a1f5796715c3a7396",
+        "wasm32/proof.json": "sha256:c4eeeda31e93b95443e6f351a853fd04bf7b8d072a058253c4bfc47e84a462e1",
+        "wasm32/spec.json": "sha256:d91cae1c50c00b0f63f32fd1a40cebf221607a1f4ba03e241f7cba661c03d951",
+        "wasm32/tests/public.json": "sha256:a8ed7215de676d2a820fe91efa91329aeb75ba93953032961c76c4a41b53fe9f"
+      },
+      "bundle_digest": "sha256:23895296cfea6006f0f1b92ef89743cb65c5909dd83d3c0386b152c66e8b791b",
+      "tests_digest": "sha256:c0f3a764ce7ad68404af9a661f3b35aff2d9200afb287801ff2e836af33fbaf4",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): mem_unchanged_all, OOB -> 0, 0 <= kind <= 6, exact classification for all 7 kinds (0=empty/comment, 1='---', 2='...', 3='- ', 4='? ', 5='%', 6='a...'), and leading-whitespace loop termination; indented lines are additionally verified by the concrete test suite."
+    }
+  }
+}

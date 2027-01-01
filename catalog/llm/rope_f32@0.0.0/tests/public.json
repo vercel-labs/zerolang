@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_0",
+      "buffers": {
+        "x": "deadbeef",
+        "cos_sin": "deadbeef",
+        "out": "deadbeef"
+      },
+      "params": {
+        "x": {
+          "buffer": "x",
+          "offset": 0,
+          "len": 0
+        },
+        "cos_sin": {
+          "buffer": "cos_sin",
+          "offset": 0,
+          "len": 0
+        },
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 0
+        },
+        "n_pairs": 0
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "deadbeef"
+      }
+    },
+    {
+      "name": "rot90_single",
+      "buffers": {
+        "x": "0000404000008040",
+        "cos_sin": "000000000000803f",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "x": {
+          "buffer": "x",
+          "offset": 0,
+          "len": 8
+        },
+        "cos_sin": {
+          "buffer": "cos_sin",
+          "offset": 0,
+          "len": 8
+        },
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        },
+        "n_pairs": 1
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "000080c000004040"
+      }
+    },
+    {
+      "name": "four_pairs",
+      "buffers": {
+        "x": "00004040000080c00000404000008040000020400000c0bf0000803f00000000",
+        "cos_sin": "0000803f00000000000000000000803f000080bf00000000f304353ff304353f",
+        "out": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "x": {
+          "buffer": "x",
+          "offset": 0,
+          "len": 32
+        },
+        "cos_sin": {
+          "buffer": "cos_sin",
+          "offset": 0,
+          "len": 32
+        },
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 32
+        },
+        "n_pairs": 4
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "00004040000080c0000080c000004040000020c00000c03ff304353ff304353f"
+      }
+    }
+  ]
+}

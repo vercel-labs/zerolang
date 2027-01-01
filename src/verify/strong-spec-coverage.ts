@@ -192,6 +192,22 @@ export type JsonSpecCouplingSummary = {
   readonly safetyOnly: boolean;
 };
 
+/** Returns true when a contract's `memory.side_effect_class` permits writes to linear/guest memory. */
+export function isMemoryWriteSideEffectClass(sideEffectClass: string | null | undefined): boolean {
+  return (
+    sideEffectClass === "mem_write" ||
+    sideEffectClass === "stateful_arena" ||
+    sideEffectClass === "atomic_wait"
+  );
+}
+
+function contractMemorySideEffectClass(contractObj: ReturnType<typeof asObj>): string | null {
+  if (contractObj === null) return null;
+  const mem = asObj(objGet(contractObj, "memory"));
+  if (mem === null) return null;
+  return asString(objGet(mem, "side_effect_class"));
+}
+
 /**
  * Frozen per-pointer syntactic memory-coupling classifier over raw `spec.json` + optional
  * contract JSON object (no `src/experimental/` imports so `src/verify/` stays TCB-isolated).
@@ -218,19 +234,20 @@ export function classifyRawSpecMemoryCoupling(
     for (let i = 0; i < paramItems.length; i++) {
       const p = asObj(paramItems[i] ?? null);
       if (p === null) continue;
+      const name = asString(objGet(p, "name"));
+      if (name === null) continue;
       const kind = asString(objGet(p, "kind"));
       const hasSpan =
         objGet(p, "span_bytes") !== null ||
         objGet(p, "span_param") !== null ||
         objGet(p, "fixed_span") !== null;
       if (kind !== "ptr" && !hasSpan) continue;
-      const name = asString(objGet(p, "name"));
-      if (name === null) continue;
       const access = asString(objGet(p, "access")) ?? "";
       if (access === "write" || access === "readwrite") writePtrs.push(name);
       if (access === "read" || access === "readwrite" || access === "") readPtrs.push(name);
     }
   }
+  const contractWritesMem = isMemoryWriteSideEffectClass(contractMemorySideEffectClass(contractObj));
 
   const prePtrs = new Set<string>();
   const postPtrs = new Set<string>();
@@ -343,7 +360,8 @@ export function classifyRawSpecMemoryCoupling(
   }
 
   const readBlind = readPtrs.some((p) => !prePtrs.has(p) && !postPtrs.has(p));
-  const writeBlind = writePtrs.some((p) => !postPtrs.has(p));
+  const writeBlind =
+    writePtrs.some((p) => !postPtrs.has(p)) || (contractWritesMem && writePtrs.length === 0);
   return { readBlind, writeBlind, safetyOnly: readBlind || writeBlind };
 }
 

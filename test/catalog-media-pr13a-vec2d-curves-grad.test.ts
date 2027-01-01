@@ -5,6 +5,9 @@ import { describe, it } from "node:test";
 
 import { validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
+import { stepCpu } from "../src/arm64/emu/cpu.ts";
+import { EmuMemory, PERM_R, PERM_W, PERM_X } from "../src/arm64/emu/memory.ts";
+import { Arm64Cpu, STEP_OK } from "../src/arm64/emu/state.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { decodeWasmModule as decodeWasmModuleAst } from "../src/wasm/decode.ts";
 import {
@@ -163,5 +166,88 @@ describe("Phase 2 PR-13a — Deep 2D Vector Curves, Dash Splitting & Gradient St
     assert.equal(grad.call([pStops, 16, 2, pOut, 1024]), -1);
     grad.dv.setFloat32(pStops + 0, Number.NaN, true);
     assert.equal(grad.call([pStops, 16, 2, pOut, 1024]), -1);
+  });
+
+  it("executes all 4 arm64 bundles bit-exact on the built-in ARM64 emulator and verifies path_dash_split 16384-step cap fails closed (-2)", () => {
+    for (const rel of PR13A_BUNDLES) {
+      const m = JSON.parse(readFileSync(join(ROOT, rel, "manifest.json"), "utf8")) as {
+        arches: { arm64: { contract: { abi: { params: Array<{ name: string; reg: string; kind: string }> } } } };
+      };
+      const pub = JSON.parse(readFileSync(join(ROOT, rel, "tests/public.json"), "utf8")) as {
+        cases: Array<{
+          name: string;
+          buffers: Array<{ name: string; hex?: string; size?: number }>;
+          params: Record<string, string | number>;
+          expected: { status: number };
+          expected_buffers?: Record<string, string>;
+        }>;
+      };
+      const parsed = parseHexInput(readFileSync(join(ROOT, rel, "arm64/code.hex"), "utf8"));
+      assert.ok(parsed.ok, `parse ${rel}/arm64`);
+      const codeBytes = new Uint8Array(parsed.bytes);
+
+      for (const c of pub.cases) {
+        const mem = new EmuMemory(16 * 1024 * 1024);
+        const CODE = 0x10000000;
+        const RET = 0x18000000;
+        const DATA = 0x20000000;
+        const SP = 0x30010000;
+        mem.mapPages(CODE, 0x10000, PERM_R | PERM_X);
+        mem.loadBytes(CODE, codeBytes);
+        mem.mapPages(DATA, 0x40000, PERM_R | PERM_W);
+        mem.mapPages(0x30000000, 0x10000, PERM_R | PERM_W);
+
+        const bufMap = new Map<string, { addr: number; len: number }>();
+        let off = 0;
+        for (const b of c.buffers) {
+          const data = b.hex !== undefined ? Buffer.from(b.hex, "hex") : Buffer.alloc(b.size ?? 0);
+          mem.loadBytes(DATA + off, new Uint8Array(data));
+          bufMap.set(b.name, { addr: DATA + off, len: data.length });
+          off = (off + data.length + 63) & ~63;
+        }
+
+        const cpu = new Arm64Cpu();
+        cpu.pcLo = CODE;
+        cpu.pcHi = 0;
+        cpu.setReg(30, RET, 0, true, false);
+        cpu.setReg(31, SP, 0, true, true);
+        for (const p of m.arches.arm64.contract.abi.params) {
+          const v = c.params[p.name]!;
+          const reg = Number(p.reg.slice(1));
+          const val = p.kind === "ptr" ? bufMap.get(String(v))!.addr : Number(v);
+          cpu.setReg(reg, val >>> 0, Math.floor(val / 4294967296) >>> 0, true, false);
+        }
+
+        let steps = 0;
+        while (cpu.pcLo !== RET && steps < 2_000_000) {
+          const st = stepCpu(cpu, mem);
+          assert.equal(st, STEP_OK, `${rel}/arm64 ${c.name}: trap ${st} at pc=0x${(cpu.pcLo - CODE).toString(16)}`);
+          steps++;
+        }
+        assert.equal(cpu.pcLo, RET, `${rel}/arm64 ${c.name}: exceeded step limit`);
+        const ret = (cpu.getRegHi(0, false) | 0) * 4294967296 + (cpu.getRegLo(0, false) >>> 0);
+        assert.equal(ret, c.expected.status, `${rel}/arm64 ${c.name}: status mismatch`);
+        for (const [bname, expHex] of Object.entries(c.expected_buffers ?? {})) {
+          const info = bufMap.get(bname)!;
+          const out = Buffer.alloc(info.len);
+          for (let i = 0; i < info.len; i++) out[i] = mem.peekByte(info.addr + i);
+          assert.equal(out.toString("hex"), expHex, `${rel}/arm64 ${c.name}: buffer ${bname} mismatch`);
+        }
+      }
+    }
+
+    // Confirm wasm32 path_dash_split also fails closed (-2) when 16384-step cap is reached
+    const dash = loadWasm("catalog/vec2d/path_dash_split@0.0.0", "path_dash_split");
+    dash.dv.setFloat32(65536 + 0, 0.0, true);
+    dash.dv.setFloat32(65536 + 4, 0.0, true);
+    dash.dv.setFloat32(65536 + 8, 20000.0, true);
+    dash.dv.setFloat32(65536 + 12, 0.0, true);
+    dash.dv.setFloat32(131072 + 0, 0.0, true);
+    dash.dv.setFloat32(131072 + 4, 1.0, true);
+    dash.dv.setUint32(262144 + 0, 2, true);
+    dash.dv.setUint32(262144 + 4, 2, true);
+    dash.dv.setFloat32(262144 + 8, 0.0, true);
+    dash.dv.setUint32(262144 + 12, 0, true);
+    assert.equal(dash.call([65536, 16, 131072, 196608, 64, 262144]), -2);
   });
 });

@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "no_eol",
+      "buffers": {
+        "buf": "6b65793a2076616c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "off": 8
+      }
+    },
+    {
+      "name": "lf",
+      "buffers": {
+        "buf": "6162630a646566"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "off": 3
+      }
+    },
+    {
+      "name": "cr",
+      "buffers": {
+        "buf": "6162630d646566"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "off": 3
+      }
+    },
+    {
+      "name": "crlf",
+      "buffers": {
+        "buf": "6162630d0a646566"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "off": 3
+      }
+    },
+    {
+      "name": "leading_lf",
+      "buffers": {
+        "buf": "0a616263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "leading_cr",
+      "buffers": {
+        "buf": "0d0a616263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "off": 0
+      }
+    }
+  ]
+}

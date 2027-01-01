@@ -1,0 +1,45 @@
+; yaml/comment_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = offset of first unquoted YAML '#' comment (col 0 or after SP/HTAB), or -1
+0000: 31 c9                ; xor ecx, ecx
+0002: b8 01 00 00 00       ; mov eax, 1
+0007: 89 c2                ; mov edx, eax
+0009: 48 39 f1             ; loop: cmp rcx, rsi
+000c: 73 4d                ; jae fail
+000e: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+0012: 83 fa 02             ; cmp edx, 2
+0015: 72 1b                ; jb unquoted
+0017: 77 04                ; ja in_q
+0019: b2 22                ; mov dl, 0x22
+001b: eb 35                ; jmp next
+001d: 83 fa 22             ; in_q: cmp edx, 0x22
+0020: 75 08                ; jne chk_qend
+0022: 3c 5c                ; cmp al, 0x5c
+0024: 75 04                ; jne chk_qend
+0026: b2 02                ; mov dl, 2
+0028: eb 28                ; jmp next
+002a: 39 d0                ; chk_qend: cmp eax, edx
+002c: 75 24                ; jne next
+002e: 31 d2                ; xor edx, edx
+0030: eb 20                ; jmp next
+0032: 3c 23                ; unquoted: cmp al, 0x23
+0034: 75 04                ; jne chk_q
+0036: 85 d2                ; test edx, edx
+0038: 75 1d                ; jnz found
+003a: 31 d2                ; chk_q: xor edx, edx
+003c: 3c 22                ; cmp al, 0x22
+003e: 74 04                ; je set_q
+0040: 3c 27                ; cmp al, 0x27
+0042: 75 04                ; jne chk_ws
+0044: 89 c2                ; set_q: mov edx, eax
+0046: eb 0a                ; jmp next
+0048: 3c 20                ; chk_ws: cmp al, 0x20
+004a: 74 04                ; je set_ws
+004c: 3c 09                ; cmp al, 0x09
+004e: 75 02                ; jne next
+0050: ff c2                ; set_ws: inc edx
+0052: 48 ff c1             ; next: inc rcx
+0055: eb b2                ; jmp loop
+0057: 48 89 c8             ; found: mov rax, rcx
+005a: c3                   ; ret
+005b: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0062: c3                   ; ret

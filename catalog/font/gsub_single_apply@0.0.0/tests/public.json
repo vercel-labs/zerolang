@@ -1,0 +1,116 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "fmt1_cov2_init_delta",
+      "buffers": {
+        "gids": "0a0000000f000000140000000c000000",
+        "forms": "02030402",
+        "subtable": "00010006006400020001000a00140000"
+      },
+      "params": {
+        "gids": { "buffer": "gids", "offset": 0, "len": 16 },
+        "forms": { "buffer": "forms", "offset": 0, "len": 4 },
+        "count": 4,
+        "target_form": 2,
+        "subtable": { "buffer": "subtable", "offset": 0, "len": 16 },
+        "sub_len": 16
+      },
+      "returns": { "substituted": 2 },
+      "post": {
+        "gids": "6e0000000f0000001400000070000000"
+      }
+    },
+    {
+      "name": "fmt2_cov1_medi_table",
+      "buffers": {
+        "gids": "0a0000000e000000120000000e000000",
+        "forms": "02030403",
+        "subtable": "0002000c0003012d012e012f00010003000a000e0012"
+      },
+      "params": {
+        "gids": { "buffer": "gids", "offset": 0, "len": 16 },
+        "forms": { "buffer": "forms", "offset": 0, "len": 4 },
+        "count": 4,
+        "target_form": 3,
+        "subtable": { "buffer": "subtable", "offset": 0, "len": 22 },
+        "sub_len": 22
+      },
+      "returns": { "substituted": 2 },
+      "post": {
+        "gids": "0a0000002e010000120000002e010000"
+      }
+    },
+    {
+      "name": "fmt1_neg_delta_all_forms",
+      "buffers": {
+        "gids": "640000006600000069000000",
+        "forms": "010204",
+        "subtable": "00010006fffb0001000200640069"
+      },
+      "params": {
+        "gids": { "buffer": "gids", "offset": 0, "len": 12 },
+        "forms": { "buffer": "forms", "offset": 0, "len": 3 },
+        "count": 3,
+        "target_form": 0,
+        "subtable": { "buffer": "subtable", "offset": 0, "len": 14 },
+        "sub_len": 14
+      },
+      "returns": { "substituted": 2 },
+      "post": {
+        "gids": "5f0000006600000064000000"
+      }
+    },
+    {
+      "name": "malformed_short_subtable_fail",
+      "buffers": {
+        "gids": "0a000000",
+        "forms": "02",
+        "subtable": "00010006"
+      },
+      "params": {
+        "gids": { "buffer": "gids", "offset": 0, "len": 4 },
+        "forms": { "buffer": "forms", "offset": 0, "len": 1 },
+        "count": 1,
+        "target_form": 2,
+        "subtable": { "buffer": "subtable", "offset": 0, "len": 4 },
+        "sub_len": 4
+      },
+      "returns": { "substituted": -1 }
+    },
+    {
+      "name": "malformed_format_fail",
+      "buffers": {
+        "gids": "0a000000",
+        "forms": "02",
+        "subtable": "00030006000000010000"
+      },
+      "params": {
+        "gids": { "buffer": "gids", "offset": 0, "len": 4 },
+        "forms": { "buffer": "forms", "offset": 0, "len": 1 },
+        "count": 1,
+        "target_form": 2,
+        "subtable": { "buffer": "subtable", "offset": 0, "len": 10 },
+        "sub_len": 10
+      },
+      "returns": { "substituted": -1 }
+    },
+    {
+      "name": "malformed_cov_oob_fail",
+      "buffers": {
+        "gids": "0a000000",
+        "forms": "02",
+        "subtable": "000100200001"
+      },
+      "params": {
+        "gids": { "buffer": "gids", "offset": 0, "len": 4 },
+        "forms": { "buffer": "forms", "offset": 0, "len": 1 },
+        "count": 1,
+        "target_form": 2,
+        "subtable": { "buffer": "subtable", "offset": 0, "len": 6 },
+        "sub_len": 6
+      },
+      "returns": { "substituted": -1 }
+    }
+  ]
+}

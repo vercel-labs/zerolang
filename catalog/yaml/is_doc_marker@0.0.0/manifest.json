@@ -222,6 +222,60 @@
       },
       "bundle_digest": "sha256:21f6d16c1456349ca2f964f8b04779bb8cc9070651b754323b0249e3c48615bc",
       "tests_digest": "sha256:1ac4389b37691886c339088a63d85854ab454fc86ec40f9628e49ed7cfb8f5b0"
+    },
+    "wasm32": {
+      "id": "yaml-wasm/is_doc_marker",
+      "files": {
+        "intent.md": "sha256:2feba927179185ed039a49fa35b6da935fccdbb23f953f349eac9fbc1d4e8845",
+        "wasm32/code.hex": "sha256:faae6fc4b16a062e0fcfe064d25ff99acc2c4bb91e28a1fb98b57aa52eafa75d",
+        "wasm32/proof.json": "sha256:60301940818b29818eceb80d6a240dd818ba4d757552508a7328bb0f9aa5c543",
+        "wasm32/spec.json": "sha256:cde0ac4eec1a0079bea4ed78e99c8848f59d019436d788d93771af32346445c1",
+        "wasm32/tests/public.json": "sha256:b443d5eeff9e21d47532247d0586d0161ed17bdb616aed0e39e8b2fe172a7962"
+      },
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "yaml-wasm/is_doc_marker",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:7cb8dfd5786c3acbff5fc3d6be42e95de847c3a57012b0d3a57d7726f18d31bd",
+        "code_bytes": 233,
+        "export": "is_doc_marker",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "line",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "marker",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "bundle_digest": "sha256:9638437a746944581733a72fe14d6fb0f2b13239b1be2810bf99f5b77399c24c",
+      "tests_digest": "sha256:400819eaaad10e1daffb9c65733d850530b9508db54f0c279882c5f88141a037",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, straight-line wasm32): mem_unchanged_all, exact YAML 1.2 document marker classification ('---' + EOF/ws/nl -> 1, '...' + EOF/ws/nl -> 2, all other/OOB inputs -> 0)."
     }
   }
 }

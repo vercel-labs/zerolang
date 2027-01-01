@@ -139,8 +139,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:918ca7b86c106eb744da39426fae85d4732831c7db0274851452d3a07fdac8c6",
-        "code_bytes": 2096,
+        "code_sha256": "sha256:4992f9b9a4ce4021fbf81f63c8bbf6e83834f89aaee6677b04ec5885b94c5461",
+        "code_bytes": 2124,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -282,9 +282,9 @@
       "files": {
         "intent.md": "sha256:41ff5c84399fe6aac32dc5dad75bc97dabecab3e7b48778962ae3575ad037336",
         "tests/public.json": "sha256:cc62286473b5af63893c9f525da6797f065c38c0dd5cbb6c46dc6a91a8bb505d",
-        "arm64/code.hex": "sha256:4f34f35be259b4e2669e55ff2660cb01919266eea46399ed03a1dcddbcd792b3"
+        "arm64/code.hex": "sha256:805f513307267d52e10e581a1214633d16c0bb1e6925cbaf05ef5611b8d3628d"
       },
-      "bundle_digest": "sha256:2a881aae23b88f6c701c0f4b219d00cbc382f51c4b974ee9c724ef2baf1866a0",
+      "bundle_digest": "sha256:989363b37af1a8eb88debc75de4513ae0366d2c75c561487d88f0e699bf7e3ae",
       "tests_digest": "sha256:1615644cb9990a1798bc8ebe60f5071e15c6ce2a8049b5a89b9ba4a3d7f1e1ce"
     },
     "wasm32": {

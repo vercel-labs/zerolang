@@ -1,0 +1,366 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "inter_vf_opsz_zero",
+      "buffers": {
+        "buf": "00010000000000020003c000c00000000000400040000007c000c000000000000ccd0b85199a170a2666228f333330a440004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 52
+        },
+        "len": 52,
+        "axis_idx": 0,
+        "coord": 0
+      },
+      "returns": {
+        "mapped": 0
+      }
+    },
+    {
+      "name": "inter_vf_opsz_half",
+      "buffers": {
+        "buf": "00010000000000020003c000c00000000000400040000007c000c000000000000ccd0b85199a170a2666228f333330a440004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 52
+        },
+        "len": 52,
+        "axis_idx": 0,
+        "coord": 8192
+      },
+      "returns": {
+        "mapped": 8192
+      }
+    },
+    {
+      "name": "inter_vf_wght_neg_half",
+      "buffers": {
+        "buf": "00010000000000020003c000c00000000000400040000007c000c000000000000ccd0b85199a170a2666228f333330a440004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 52
+        },
+        "len": 52,
+        "axis_idx": 1,
+        "coord": 4294959104
+      },
+      "returns": {
+        "mapped": -8192
+      }
+    },
+    {
+      "name": "inter_vf_wght_exact_knot_0_2",
+      "buffers": {
+        "buf": "00010000000000020003c000c00000000000400040000007c000c000000000000ccd0b85199a170a2666228f333330a440004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 52
+        },
+        "len": 52,
+        "axis_idx": 1,
+        "coord": 3277
+      },
+      "returns": {
+        "mapped": 2949
+      }
+    },
+    {
+      "name": "inter_vf_wght_interp_0_1",
+      "buffers": {
+        "buf": "00010000000000020003c000c00000000000400040000007c000c000000000000ccd0b85199a170a2666228f333330a440004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 52
+        },
+        "len": 52,
+        "axis_idx": 1,
+        "coord": 1638
+      },
+      "returns": {
+        "mapped": 1474
+      }
+    },
+    {
+      "name": "inter_vf_wght_interp_0_3",
+      "buffers": {
+        "buf": "00010000000000020003c000c00000000000400040000007c000c000000000000ccd0b85199a170a2666228f333330a440004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 52
+        },
+        "len": 52,
+        "axis_idx": 1,
+        "coord": 4915
+      },
+      "returns": {
+        "mapped": 4423
+      }
+    },
+    {
+      "name": "inter_vf_wght_interp_0_5",
+      "buffers": {
+        "buf": "00010000000000020003c000c00000000000400040000007c000c000000000000ccd0b85199a170a2666228f333330a440004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 52
+        },
+        "len": 52,
+        "axis_idx": 1,
+        "coord": 8192
+      },
+      "returns": {
+        "mapped": 7372
+      }
+    },
+    {
+      "name": "inter_vf_wght_interp_0_7",
+      "buffers": {
+        "buf": "00010000000000020003c000c00000000000400040000007c000c000000000000ccd0b85199a170a2666228f333330a440004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 52
+        },
+        "len": 52,
+        "axis_idx": 1,
+        "coord": 11469
+      },
+      "returns": {
+        "mapped": 10650
+      }
+    },
+    {
+      "name": "inter_vf_wght_interp_0_9",
+      "buffers": {
+        "buf": "00010000000000020003c000c00000000000400040000007c000c000000000000ccd0b85199a170a2666228f333330a440004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 52
+        },
+        "len": 52,
+        "axis_idx": 1,
+        "coord": 14746
+      },
+      "returns": {
+        "mapped": 14418
+      }
+    },
+    {
+      "name": "inter_vf_wght_max_1_0",
+      "buffers": {
+        "buf": "00010000000000020003c000c00000000000400040000007c000c000000000000ccd0b85199a170a2666228f333330a440004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 52
+        },
+        "len": 52,
+        "axis_idx": 1,
+        "coord": 16384
+      },
+      "returns": {
+        "mapped": 16384
+      }
+    },
+    {
+      "name": "inter_vf_wght_min_neg1_0",
+      "buffers": {
+        "buf": "00010000000000020003c000c00000000000400040000007c000c000000000000ccd0b85199a170a2666228f333330a440004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 52
+        },
+        "len": 52,
+        "axis_idx": 1,
+        "coord": 4294950912
+      },
+      "returns": {
+        "mapped": -16384
+      }
+    },
+    {
+      "name": "syn_empty_map_identity",
+      "buffers": {
+        "buf": "000100000000000200000004c000c000e000f0000000000040004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 28
+        },
+        "len": 28,
+        "axis_idx": 0,
+        "coord": 5000
+      },
+      "returns": {
+        "mapped": 5000
+      }
+    },
+    {
+      "name": "syn_neg_segment_interp_lo",
+      "buffers": {
+        "buf": "000100000000000200000004c000c000e000f0000000000040004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 28
+        },
+        "len": 28,
+        "axis_idx": 1,
+        "coord": 4294955008
+      },
+      "returns": {
+        "mapped": -10240
+      }
+    },
+    {
+      "name": "syn_neg_segment_interp_hi",
+      "buffers": {
+        "buf": "000100000000000200000004c000c000e000f0000000000040004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 28
+        },
+        "len": 28,
+        "axis_idx": 1,
+        "coord": 4294963200
+      },
+      "returns": {
+        "mapped": -2048
+      }
+    },
+    {
+      "name": "inter_vf_axis_oob_fail",
+      "buffers": {
+        "buf": "00010000000000020003c000c00000000000400040000007c000c000000000000ccd0b85199a170a2666228f333330a440004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 52
+        },
+        "len": 52,
+        "axis_idx": 2,
+        "coord": 0
+      },
+      "returns": {
+        "mapped": -32769
+      }
+    },
+    {
+      "name": "coord_above_16384_fail",
+      "buffers": {
+        "buf": "00010000000000020003c000c00000000000400040000007c000c000000000000ccd0b85199a170a2666228f333330a440004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 52
+        },
+        "len": 52,
+        "axis_idx": 1,
+        "coord": 16385
+      },
+      "returns": {
+        "mapped": -32769
+      }
+    },
+    {
+      "name": "coord_below_neg16384_fail",
+      "buffers": {
+        "buf": "00010000000000020003c000c00000000000400040000007c000c000000000000ccd0b85199a170a2666228f333330a440004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 52
+        },
+        "len": 52,
+        "axis_idx": 1,
+        "coord": 4294950911
+      },
+      "returns": {
+        "mapped": -32769
+      }
+    },
+    {
+      "name": "bad_major_version_fail",
+      "buffers": {
+        "buf": "00020000000000010000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "axis_idx": 0,
+        "coord": 0
+      },
+      "returns": {
+        "mapped": -32769
+      }
+    },
+    {
+      "name": "truncated_table_fail",
+      "buffers": {
+        "buf": "00010000000000020003c000c000000000004000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20,
+        "axis_idx": 1,
+        "coord": 0
+      },
+      "returns": {
+        "mapped": -32769
+      }
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "cp_ok": {
+      "op": "ule",
+      "a": { "op": "param", "name": "cp" },
+      "b": { "op": "lit", "sort": "u64", "v": 65535 }
+    },
+    "b1": {
+      "op": "zext",
+      "target": "u64",
+      "x": {
+        "op": "load_u8",
+        "mem": "pre",
+        "ptr": "table",
+        "off": {
+          "op": "lshr",
+          "a": { "op": "param", "name": "cp" },
+          "b": { "op": "lit", "sort": "u64", "v": 6 }
+        }
+      }
+    },
+    "b1_ok": {
+      "op": "ult",
+      "a": { "op": "let", "name": "b1" },
+      "b": { "op": "lit", "sort": "u64", "v": 18 }
+    },
+    "off2": {
+      "op": "add",
+      "a": { "op": "lit", "sort": "u64", "v": 1024 },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": { "op": "let", "name": "b1" },
+          "b": { "op": "lit", "sort": "u64", "v": 6 }
+        },
+        "b": {
+          "op": "bitand",
+          "a": { "op": "param", "name": "cp" },
+          "b": { "op": "lit", "sort": "u64", "v": 63 }
+        }
+      }
+    },
+    "raw_brk": {
+      "op": "zext",
+      "target": "u64",
+      "x": {
+        "op": "load_u8",
+        "mem": "pre",
+        "ptr": "table",
+        "off": { "op": "let", "name": "off2" }
+      }
+    },
+    "expected": {
+      "op": "ite",
+      "cond": { "op": "let", "name": "cp_ok" },
+      "then": {
+        "op": "ite",
+        "cond": { "op": "let", "name": "b1_ok" },
+        "then": {
+          "op": "ite",
+          "cond": {
+            "op": "ule",
+            "a": { "op": "let", "name": "raw_brk" },
+            "b": { "op": "lit", "sort": "u64", "v": 129 }
+          },
+          "then": { "op": "let", "name": "raw_brk" },
+          "else": { "op": "lit", "sort": "u64", "v": 0 }
+        },
+        "else": { "op": "lit", "sort": "u64", "v": 0 }
+      },
+      "else": { "op": "lit", "sort": "u64", "v": 0 }
+    }
+  },
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "brk" },
+      "b": { "op": "let", "name": "expected" }
+    }
+  ]
+}

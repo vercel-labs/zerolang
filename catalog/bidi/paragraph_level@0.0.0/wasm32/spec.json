@@ -1,0 +1,143 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "classes",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "read",
+      "span_param": "len",
+      "nullable": false
+    },
+    {
+      "name": "len",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "mode",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "para_level",
+      "sort": "u32"
+    }
+  ],
+  "lets": {},
+  "requires": [
+    {
+      "op": "ule",
+      "a": { "op": "param", "name": "len" },
+      "b": { "op": "lit", "sort": "u32", "v": 4096 }
+    },
+    {
+      "op": "ule",
+      "a": { "op": "param", "name": "classes" },
+      "b": { "op": "lit", "sort": "u64", "v": 65536 }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "add",
+        "a": { "op": "param", "name": "classes" },
+        "b": { "op": "zext", "target": "u64", "x": { "op": "param", "name": "len" } }
+      },
+      "b": { "op": "lit", "sort": "u64", "v": 65536 }
+    },
+    {
+      "op": "ule",
+      "a": { "op": "param", "name": "mode" },
+      "b": { "op": "lit", "sort": "u32", "v": 3 }
+    }
+  ],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "ule",
+      "a": { "op": "result", "name": "para_level" },
+      "b": { "op": "lit", "sort": "u32", "v": 1 }
+    },
+    {
+      "op": "ite",
+      "cond": {
+        "op": "eq",
+        "a": { "op": "param", "name": "mode" },
+        "b": { "op": "lit", "sort": "u32", "v": 0 }
+      },
+      "then": {
+        "op": "eq",
+        "a": { "op": "result", "name": "para_level" },
+        "b": { "op": "lit", "sort": "u32", "v": 0 }
+      },
+      "else": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": { "op": "param", "name": "mode" },
+          "b": { "op": "lit", "sort": "u32", "v": 1 }
+        },
+        "then": {
+          "op": "eq",
+          "a": { "op": "result", "name": "para_level" },
+          "b": { "op": "lit", "sort": "u32", "v": 1 }
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": { "op": "param", "name": "len" },
+            "b": { "op": "lit", "sort": "u32", "v": 0 }
+          },
+          "then": {
+            "op": "eq",
+            "a": { "op": "result", "name": "para_level" },
+            "b": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": { "op": "param", "name": "mode" },
+                "b": { "op": "lit", "sort": "u32", "v": 3 }
+              },
+              "then": { "op": "lit", "sort": "u32", "v": 1 },
+              "else": { "op": "lit", "sort": "u32", "v": 0 }
+            }
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "eq",
+              "a": { "op": "load_u8", "mem": "pre", "ptr": "classes", "off": { "op": "lit", "sort": "u64", "v": 0 } },
+              "b": { "op": "lit", "sort": "u8", "v": 0 }
+            },
+            "then": {
+              "op": "eq",
+              "a": { "op": "result", "name": "para_level" },
+              "b": { "op": "lit", "sort": "u32", "v": 0 }
+            },
+            "else": {
+              "op": "ite",
+              "cond": {
+                "op": "ule",
+                "a": { "op": "load_u8", "mem": "pre", "ptr": "classes", "off": { "op": "lit", "sort": "u64", "v": 0 } },
+                "b": { "op": "lit", "sort": "u8", "v": 2 }
+              },
+              "then": {
+                "op": "eq",
+                "a": { "op": "result", "name": "para_level" },
+                "b": { "op": "lit", "sort": "u32", "v": 1 }
+              },
+              "else": {
+                "op": "ule",
+                "a": { "op": "result", "name": "para_level" },
+                "b": { "op": "lit", "sort": "u32", "v": 1 }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

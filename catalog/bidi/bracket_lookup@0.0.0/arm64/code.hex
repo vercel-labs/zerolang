@@ -1,0 +1,19 @@
+; bidi-arm64/bracket_lookup (linux-aarch64, zerolang-func-arm64-v2)
+; x0=table (2176 B), x1=cp -> x0=brk (0..129)
+0000: 3f 40 40 f1  ; cmp x1, #0x10, lsl #12
+0004: c2 01 00 54  ; b.hs ret_zero (0x3c)
+0008: 22 fc 46 d3  ; lsr x2, x1, #6
+000c: 42 24 40 92  ; and x2, x2, #0x3ff
+0010: 02 68 62 38  ; ldrb w2, [x0, x2]
+0014: 5f 48 00 f1  ; cmp x2, #18
+0018: 22 01 00 54  ; b.hs ret_zero (0x3c)
+001c: 23 14 40 92  ; and x3, x1, #0x3f
+0020: 42 e4 7a d3  ; lsl x2, x2, #6
+0024: 42 00 03 8b  ; add x2, x2, x3
+0028: 03 00 10 91  ; add x3, x0, #0x400
+002c: 60 68 62 38  ; ldrb w0, [x3, x2]
+0030: 1f 04 02 f1  ; cmp x0, #129
+0034: 48 00 00 54  ; b.hi ret_zero (0x3c)
+0038: c0 03 5f d6  ; ret
+003c: 00 00 80 d2  ; ret_zero: movz x0, #0
+0040: c0 03 5f d6  ; ret

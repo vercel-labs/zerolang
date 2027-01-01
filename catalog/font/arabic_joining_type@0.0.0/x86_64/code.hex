@@ -1,0 +1,97 @@
+; font/arabic_joining_type (linux-x86_64, zerolang-func-v2)
+; rdi = cp (u32) -> rax = Unicode ArabicShaping Joining_Type (0=U, 1=R, 2=D, 3=C, 4=T)
+0000: 81 ff 40 06 00 00                ; cmp edi, 0x0640
+0006: 0f 84 5b 01 00 00                ; je ret3
+000c: 81 ff 0d 20 00 00                ; cmp edi, 0x200d
+0012: 0f 84 4f 01 00 00                ; je ret3
+0018: 8d 87 7d f7 ff ff                ; lea eax, [rdi - 0x0883]
+001e: 83 f8 02                         ; cmp eax, 2
+0021: 0f 86 40 01 00 00                ; jbe ret3
+0027: 8d 8f 00 fa ff ff                ; lea ecx, [rdi - 0x0600]
+002d: 81 f9 ff 00 00 00                ; cmp ecx, 0xff
+0033: 0f 87 9b 00 00 00                ; ja chk_supp
+0039: 89 c8                            ; mov eax, ecx
+003b: c1 e8 05                         ; shr eax, 5
+003e: 83 e1 1f                         ; and ecx, 31
+0041: d1 e1                            ; shl ecx, 1
+0043: 85 c0                            ; test eax, eax
+0045: 75 0f                            ; jne w1
+0047: 48 b8 00 00 00 00 ff ff 3f 03    ; movabs rax, 0x033fffff00000000
+0051: e9 1d 01 00 00                   ; jmp extract2
+0056: 83 f8 01                         ; w1: cmp eax, 1
+0059: 75 0f                            ; jne w2
+005b: 48 b8 52 65 a6 6a 95 aa aa aa    ; movabs rax, 0xaaaaaa956aa66552
+0065: e9 09 01 00 00                   ; jmp extract2
+006a: 83 f8 02                         ; w2: cmp eax, 2
+006d: 75 0f                            ; jne w3
+006f: 48 b8 a8 aa e9 ff ff ff ff ff    ; movabs rax, 0xffffffffffe9aaa8
+0079: e9 f5 00 00 00                   ; jmp extract2
+007e: 83 f8 03                         ; w3: cmp eax, 3
+0081: 75 0f                            ; jne w4
+0083: 48 b8 00 00 00 a0 57 54 aa aa    ; movabs rax, 0xaaaa5457a0000000
+008d: e9 e1 00 00 00                   ; jmp extract2
+0092: 83 f8 04                         ; w4: cmp eax, 4
+0095: 75 0f                            ; jne w5
+0097: 48 b8 aa aa 55 55 55 55 a5 aa    ; movabs rax, 0xaaa555555555aaaa
+00a1: e9 cd 00 00 00                   ; jmp extract2
+00a6: 83 f8 05                         ; w5: cmp eax, 5
+00a9: 75 06                            ; jne w6
+00ab: b8 02 00 00 00                   ; mov eax, 2
+00b0: c3                               ; ret
+00b1: 83 f8 06                         ; w6: cmp eax, 6
+00b4: 75 0f                            ; jne w7
+00b6: 48 b8 69 55 55 66 5a f4 ff c3    ; movabs rax, 0xc3fff45a66555569
+00c0: e9 ae 00 00 00                   ; jmp extract2
+00c5: 48 b8 ff c3 f3 5f 00 00 a0 82    ; w7: movabs rax, 0x82a000005ff3c3ff
+00cf: e9 9f 00 00 00                   ; jmp extract2
+00d4: 8d 8f b0 f8 ff ff                ; chk_supp: lea ecx, [rdi - 0x0750]
+00da: 83 f9 2f                         ; cmp ecx, 0x2f
+00dd: 77 1a                            ; ja chk_ext
+00df: 48 b8 00 0e 00 18 1a 03 00 00    ; movabs rax, 0x0000031a18000e00
+00e9: 48 d3 e8                         ; shr rax, cl
+00ec: 83 e0 01                         ; and eax, 1
+00ef: b9 02 00 00 00                   ; mov ecx, 2
+00f4: 29 c1                            ; sub ecx, eax
+00f6: 89 c8                            ; mov eax, ecx
+00f8: c3                               ; ret
+00f9: 8d 8f 90 f7 ff ff                ; chk_ext: lea ecx, [rdi - 0x0870]
+00ff: 81 f9 8f 00 00 00                ; cmp ecx, 0x8f
+0105: 77 47                            ; ja chk_marks
+0107: 83 f9 60                         ; cmp ecx, 0x60
+010a: 72 0b                            ; jb ext_pack
+010c: 83 f9 72                         ; cmp ecx, 0x72
+010f: 74 53                            ; je ret0
+0111: b8 04 00 00 00                   ; mov eax, 4
+0116: c3                               ; ret
+0117: 89 c8                            ; ext_pack: mov eax, ecx
+0119: c1 e8 05                         ; shr eax, 5
+011c: 83 e1 1f                         ; and ecx, 31
+011f: d1 e1                            ; shl ecx, 1
+0121: 85 c0                            ; test eax, eax
+0123: 75 0c                            ; jne e1
+0125: 48 b8 55 55 55 55 15 20 a8 1a    ; movabs rax, 0x1aa8201555555555
+012f: eb 42                            ; jmp extract2
+0131: 83 f8 01                         ; e1: cmp eax, 1
+0134: 75 0c                            ; jne e2
+0136: 48 b8 00 c0 ff ff aa aa 5a 91    ; movabs rax, 0x915aaaaaffffc000
+0140: eb 31                            ; jmp extract2
+0142: 48 b8 96 aa a6 aa aa aa f2 ff    ; e2: movabs rax, 0xfff2aaaaaaa6aa96
+014c: eb 25                            ; jmp extract2
+014e: 8d 87 00 fd ff ff                ; chk_marks: lea eax, [rdi - 0x0300]
+0154: 83 f8 6f                         ; cmp eax, 0x6f
+0157: 76 14                            ; jbe ret4
+0159: 8d 87 00 02 ff ff                ; lea eax, [rdi - 0xfe00]
+015f: 83 f8 0f                         ; cmp eax, 0x0f
+0162: 76 09                            ; jbe ret4
+0164: 31 c0                            ; ret0: xor eax, eax
+0166: c3                               ; ret
+0167: b8 03 00 00 00                   ; ret3: mov eax, 3
+016c: c3                               ; ret
+016d: b8 04 00 00 00                   ; ret4: mov eax, 4
+0172: c3                               ; ret
+0173: 48 d3 e8                         ; extract2: shr rax, cl
+0176: 83 e0 03                         ; and eax, 3
+0179: 83 f8 03                         ; cmp eax, 3
+017c: 75 05                            ; jne ret_ex
+017e: b8 04 00 00 00                   ; mov eax, 4
+0183: c3                               ; ret_ex: ret
