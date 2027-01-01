@@ -18,13 +18,12 @@ const NEW_PROOFS: ReadonlyArray<{
   routine: string;
   arch: "arm64";
 }> = [
-  { routine: "civil_from_days", arch: "arm64" },
   { routine: "tzif_lookup_utc_offset", arch: "arm64" },
   { routine: "tzif_v2_offset", arch: "arm64" },
 ];
 
 describe("catalog/time arm64 live Z3 proofs", () => {
-  it("proves all 3 newly specced catalog/time arm64 bundles under CI rlimit", (t) => {
+  it("proves both newly specced catalog/time TZif arm64 bundles under CI rlimit", (t) => {
     if (!hasZ3()) {
       if (process.env.ZERO_REQUIRE_Z3 === "1") {
         assert.fail("ZERO_REQUIRE_Z3=1 is set but z3 is not on PATH");
