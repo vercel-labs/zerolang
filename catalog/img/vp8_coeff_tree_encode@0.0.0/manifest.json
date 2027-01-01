@@ -478,10 +478,13 @@
       "files": {
         "intent.md": "sha256:f8de3e2914462923a6fdd9897d1d19bc3681b66208967e6054437c88f9d28c96",
         "wasm32/code.hex": "sha256:e76fdad4bec0d7c070aa5429085b7b72738df733539736aec0dfe8b954532aac",
+        "wasm32/proof.json": "sha256:644c4ede3505eaeb787c782c76a1b4b217b907d936d601f5b6d141d793739229",
+        "wasm32/spec.json": "sha256:357bcb63803cbd2c6478a4aa4b70447b78550dd9bbd2ee32ad9a49f4a8dc862f",
         "wasm32/tests/public.json": "sha256:35ffc047aac7c98af6c029f289e08d2578909ed2771c94b5dbd77e358d8b3bf7"
       },
-      "bundle_digest": "sha256:2cbafe99b7536c8bbaf272f7f6926e476aeb957f51741d43745bf13a41a46194",
-      "tests_digest": "sha256:990e679e063c5ecfffec4f69b45c03678e803176e81be950224fbeed8e4dc038"
+      "bundle_digest": "sha256:344835619c612847c4e14ae9153ca2bb8677a261e02400e5976519112300bd77",
+      "tests_digest": "sha256:990e679e063c5ecfffec4f69b45c03678e803176e81be950224fbeed8e4dc038",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_buf/state_io/probs/cfg/qcoef_in): has_nz in {-1, 0, 1}, OOB -> -1 + mem_unchanged_all, exact all-zero EOB + byte-emission witness (qcoef_in==0, probs[0]=128, state=[0,0,128,1] -> out_buf[0]=0, state=[1,0,128,8], has_nz=0), and termination of prescan/main/renorm/carry loops; non-zero DCT token trees are additionally verified by the concrete test suite."
     }
   }
 }

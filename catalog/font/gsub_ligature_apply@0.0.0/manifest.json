@@ -442,10 +442,13 @@
       "files": {
         "intent.md": "sha256:3436e80a4c89f84286558fd59b8b1ea2544157647534b5acdb89af6d6930cdb7",
         "wasm32/code.hex": "sha256:85dea724541d90f2b82f85b55c8c082384bd77901ceb6ab760218a1587371180",
+        "wasm32/proof.json": "sha256:7e9f8d817b08d67dfef77e9826365cb3dc86136ab5965e526a1f8d1218158724",
+        "wasm32/spec.json": "sha256:61c48f7b5e41182a9be173ec65e0022869a992a197b2df968f9f1a7732c6693f",
         "wasm32/tests/public.json": "sha256:8a9d1714847c90194fa4ce1d92016ddf3954d72a9543ef40239fb3a59323e762"
       },
-      "bundle_digest": "sha256:721e46be916c495357c69db24eab4bacff9e81b58d162664ef4b635dde691354",
-      "tests_digest": "sha256:9eac0b57104575c430bc1a545ee0fa16ad41773cf69b7236f478029553f6c597"
+      "bundle_digest": "sha256:92d80471706f65a8a7d60d212cebf52a111ad89c25b21feb1cf1df2993f0d714",
+      "tests_digest": "sha256:9eac0b57104575c430bc1a545ee0fa16ad41773cf69b7236f478029553f6c597",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint gids/forms/subtable in 64KiB): out_len == -1 or <= count, OOB/short -> -1 + mem_unchanged_all, exact 2-glyph Format-1 LigatureSubst witness ([10, 20] -> [99], out_len=1), and termination of all 7 coverage/ligature/component/mark loops; IgnoreMarks, Coverage-2, and multi-glyph ligatures are additionally verified by the concrete test suite."
     }
   }
 }
