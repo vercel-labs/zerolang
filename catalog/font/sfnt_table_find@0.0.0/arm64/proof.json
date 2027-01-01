@@ -57,6 +57,34 @@
             }
           },
           {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "tag_be"
+            }
+          },
+          {
+            "op": "let",
+            "name": "hdrOk"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "nt"
+            }
+          },
+          {
             "op": "ule",
             "a": {
               "op": "reg",
@@ -64,10 +92,63 @@
               "sort": "u64"
             },
             "b": {
-              "op": "reg",
-              "name": "x3",
-              "sort": "u64"
+              "op": "let",
+              "name": "nt"
             }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x5",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 12
+              },
+              "b": {
+                "op": "shl",
+                "a": {
+                  "op": "reg",
+                  "name": "x4",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 4
+                }
+              }
+            }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "x4",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              },
+              {
+                "op": "not",
+                "x": {
+                  "op": "let",
+                  "name": "hit0"
+                }
+              }
+            ]
           }
         ]
       }
