@@ -5,6 +5,15 @@ import { describe, it } from "node:test";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
+function hasZ3(): boolean {
+  try {
+    execFileSync("z3", ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const HARDENED_PROOFS: ReadonlyArray<{
   routine: string;
   arch: "x86_64" | "arm64";
@@ -16,7 +25,14 @@ const HARDENED_PROOFS: ReadonlyArray<{
 ];
 
 describe("catalog/font final 4 safety-only burn-down live Z3 proofs", () => {
-  it("proves all 4 final catalog/font obligations under CI rlimit", () => {
+  it("proves all 4 final catalog/font obligations under CI rlimit", (t) => {
+    if (!hasZ3()) {
+      if (process.env.ZERO_REQUIRE_Z3 === "1") {
+        assert.fail("ZERO_REQUIRE_Z3=1 is set but z3 is not on PATH");
+      }
+      t.skip("z3 not available on PATH");
+      return;
+    }
     for (const { routine, arch } of HARDENED_PROOFS) {
       const target = arch === "x86_64" ? "linux-x86_64" : "linux-aarch64";
       const dir = join(ROOT, "catalog", "font", `${routine}@0.0.0`, arch);
