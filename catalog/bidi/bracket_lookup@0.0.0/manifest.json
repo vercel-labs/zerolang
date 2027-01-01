@@ -104,10 +104,10 @@
         "intent.md": "sha256:b3299805caf10b1ed0642a05b6f4fc182d4a58accf4b9d521c407274ce29ddd5",
         "spec.json": "sha256:9104dce53014ff30bf62e8545f9b540fe75e6fc4016273d35984b8c1a7b752fd",
         "tests/public.json": "sha256:24dc0c44923c64af8836fb943d86fb188ec95018d9b67a8674449e2540343321",
-        "x86_64/code.hex": "sha256:a4a2da06f70b60103215370fce8f05a1552b1c657eb141d6f5bb1482630998b0",
-        "x86_64/rodata.hex": "sha256:6bc875adab9a25d9e81b063fc399e30bd3aa7fdaf72274e9dcb56981def9dce5"
+        "x86_64/code.hex": "sha256:3db93642792f3e4bb7c282c380b1b1fe2ad7441443a5589548249fee45a985df",
+        "x86_64/rodata.hex": "sha256:437d9ba61e13b747d7f6aa7ddefe8550c03880f1b882088bc195aa19bf2bd33b"
       },
-      "bundle_digest": "sha256:88a3a074b2eae166e5e9aef8b9c1aad068f8bcc51f3f18aa5905debc0c6ec7f6",
+      "bundle_digest": "sha256:8329bb1a8fa7a65374ec73f61fa235f27ca485c3f3a263a451f681da69f976a1",
       "tests_digest": "sha256:ed643ff65b3ccdd67de1f8296f5f3d682ea99adf3d70cee85a889d0df8dc8177"
     },
     "arm64": {
@@ -222,13 +222,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:91a58c90add47367c1a92db07937c38017814fd18147c25e74a66200419e644d",
-        "arm64/rodata.hex": "sha256:6bc875adab9a25d9e81b063fc399e30bd3aa7fdaf72274e9dcb56981def9dce5",
+        "arm64/code.hex": "sha256:3d7343ee859eb38edbc95e3d1369f94034c869b0da9de28d771da38c55476404",
+        "arm64/rodata.hex": "sha256:437d9ba61e13b747d7f6aa7ddefe8550c03880f1b882088bc195aa19bf2bd33b",
         "intent.md": "sha256:b3299805caf10b1ed0642a05b6f4fc182d4a58accf4b9d521c407274ce29ddd5",
         "spec.json": "sha256:9104dce53014ff30bf62e8545f9b540fe75e6fc4016273d35984b8c1a7b752fd",
         "tests/public.json": "sha256:24dc0c44923c64af8836fb943d86fb188ec95018d9b67a8674449e2540343321"
       },
-      "bundle_digest": "sha256:33cf2c344f1bf3ec26bef09cd3f2f44ad0c4def6f869e231233be847897e4e5e",
+      "bundle_digest": "sha256:cbc35483ae23aaab0647d867f118e7d42ea726f41c00dad134c4920f74aba202",
       "tests_digest": "sha256:ed643ff65b3ccdd67de1f8296f5f3d682ea99adf3d70cee85a889d0df8dc8177"
     },
     "wasm32": {

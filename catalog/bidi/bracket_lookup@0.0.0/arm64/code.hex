@@ -15,5 +15,5 @@
 0030: 1f 04 02 f1  ; cmp x0, #129
 0034: 48 00 00 54  ; b.hi ret_zero (0x3c)
 0038: c0 03 5f d6  ; ret
-003c: 00 00 80 d2  ; movz x0, #0
+003c: 00 00 80 d2  ; ret_zero: movz x0, #0
 0040: c0 03 5f d6  ; ret

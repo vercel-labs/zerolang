@@ -12,16 +12,16 @@
 001d: 02                                                                            ; 2 exports
 001e: 06 6d 65 6d 6f 72 79 02 00                                                    ; export "memory" mem 0
 0027: 0c 63 6c 61 73 73 5f 6c 6f 6f 6b 75 70 00 00                                  ; export "class_lookup" func 0
-0036: 0a 7b                                                                         ; code section (will fix-sizes)
+0036: 0a 7b                                                                         ; code section
 0038: 01                                                                            ; 1 body
 0039: 79                                                                            ; body size
 003a: 01 02 7f                                                                      ; 2 i32 locals: 2=i1, 3=i2
-003d: 20 00 41 80 9d 03 4b 04 40 41 00 0f 0b                                        ; if (u)table > 52864 return 0
+003d: 20 00 41 d0 a2 03 4b 04 40 41 00 0f 0b                                        ; if (u)table > 53584 return 0
 004a: 20 01 41 ff ff c3 00 4b 04 40 41 00 0f 0b                                     ; if (u)cp > 0x10ffff return 0
 0058: 20 00 20 01 41 09 76 6a 2d 00 00 22 02                                        ; i1 = load8_u(table + (cp >>> 9))
-0065: 41 cc 00 4f 04 40 41 00 0f 0b                                                 ; if (u)i1 >= 76 return 0
+0065: 41 cd 00 4f 04 40 41 00 0f 0b                                                 ; if (u)i1 >= 77 return 0
 006f: 20 00 20 02 41 05 74 20 01 41 04 76 41 1f 71 6a 41 01 74 6a 2f 00 80 11 22 03 ; i2 = load16_u[2176](table + (((i1<<5)+((cp>>>4)&31))<<1))
-0089: 41 e0 02 4f 04 40 41 00 0f 0b                                                 ; if (u)i2 >= 352 return 0
-0093: 20 00 20 03 41 04 74 20 01 41 0f 71 6a 6a 2d 00 80 37 22 02                   ; i1 = load8_u[7040](table + ((i2<<4)+(cp&15)))
+0089: 41 af 02 4f 04 40 41 00 0f 0b                                                 ; if (u)i2 >= 303 return 0
+0093: 20 00 20 03 41 04 74 20 01 41 0f 71 6a 6a 2d 00 c0 37 22 02                   ; i1 = load8_u[7104](table + ((i2<<4)+(cp&15)))
 00a7: 41 16 4b 04 40 41 00 0f 0b                                                    ; if (u)i1 > 22 return 0
 00b0: 20 02 0b                                                                      ; return i1; end

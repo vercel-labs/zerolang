@@ -270,6 +270,14 @@ const OFFICIAL_UAX9_VECTORS: readonly BidiVector[] = [
     levels: [1, 1, 1, 1, 1, 1, 0],
     order: [5, 4, 3, 2, 1, 0, 6],
   },
+  {
+    name: "uax9_unassigned_missing_defaults_hebrew_arabic_currency",
+    cps: [0x05FF, 0x0020, 0x07B2, 0x0020, 0x20CF, 0x0031],
+    mode: 2,
+    paraLevel: 1,
+    levels: [1, 1, 1, 1, 1, 2],
+    order: [5, 4, 3, 2, 1, 0],
+  },
 ];
 
 describe("Catalog Unicode Bidirectional Algorithm (UAX #9)", () => {

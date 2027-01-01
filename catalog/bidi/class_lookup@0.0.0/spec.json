@@ -23,7 +23,7 @@
     "i1_ok": {
       "op": "ult",
       "a": { "op": "let", "name": "i1" },
-      "b": { "op": "lit", "sort": "u64", "v": 76 }
+      "b": { "op": "lit", "sort": "u64", "v": 77 }
     },
     "idx2": {
       "op": "add",
@@ -85,11 +85,11 @@
     "i2_ok": {
       "op": "ult",
       "a": { "op": "let", "name": "i2" },
-      "b": { "op": "lit", "sort": "u64", "v": 352 }
+      "b": { "op": "lit", "sort": "u64", "v": 303 }
     },
     "off3": {
       "op": "add",
-      "a": { "op": "lit", "sort": "u64", "v": 7040 },
+      "a": { "op": "lit", "sort": "u64", "v": 7104 },
       "b": {
         "op": "add",
         "a": {

@@ -14,6 +14,6 @@
 0025: 48 01 ca                 ; add rdx, rcx
 0028: 0f b6 84 17 00 04 00 00  ; movzx eax, byte [rdi+rdx+0x400]
 0030: 3d 81 00 00 00           ; cmp eax, 129
-0035: 76 02                    ; jbe done (0x39)
+0035: 76 02                    ; jbe ret_zero (0x39)
 0037: 31 c0                    ; xor eax, eax
-0039: c3                       ; ret
+0039: c3                       ; ret_zero: ret

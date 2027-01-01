@@ -19,7 +19,8 @@
 003e: 20 01 41 80 80 04 4b 04 40 41 00 0f 0b                            ; if (u)len > 65536 return 0
 004b: 41 ff 01 21 06                                                    ; min_odd = 255
 ; Pass 1: compact visible indices
-0050: 02 40 03 40                                                       ; block $p1_end; loop $p1
+0050: 02 40                                                             ; block $p1_end
+0052: 03 40                                                             ; loop $p1
 0054: 20 04 20 01 4f 0d 01                                              ; if (u)i >= len br $p1_end
 005b: 20 00 20 04 6a 22 0e 41 ff ff 1f 4b 04 40 20 03 0f 0b             ; a1 = levels+i; if (u)a1 > 524287 return vn
 006d: 20 0e 2d 00 00 22 07                                              ; lv = load8_u(a1)
@@ -35,10 +36,12 @@
 00d5: 20 03 45 20 06 20 05 4b 72 04 40 20 03 0f 0b                      ; if vn == 0 || min_odd > max return vn
 ; Pass 2: target = max down to min_odd
 00e4: 20 05 21 04                                                       ; tgt = max
-00e8: 02 40 03 40                                                       ; block $t_end; loop $t
+00e8: 02 40                                                             ; block $t_end
+00ea: 03 40                                                             ; loop $t
 00ec: 20 04 45 0d 01 20 04 20 06 49 0d 01                               ; if tgt == 0 || (u)tgt < min_odd br $t_end
 00f8: 41 00 21 08 41 00 21 10                                           ; k = 0; step = 0
-0100: 02 40 03 40                                                       ; block $k_end; loop $k
+0100: 02 40                                                             ; block $k_end
+0102: 03 40                                                             ; loop $k
 0104: 20 10 20 03 4f 0d 01 20 10 41 01 6a 21 10 20 08 20 03 4f 0d 01    ; if step>=vn br; step++; if k>=vn br
 0119: 20 02 20 08 41 02 74 6a 22 0e 41 fc ff 1f 4b 04 40 20 03 0f 0b    ; a1 = out_order+k*4; guard
 012e: 20 0e 28 02 00 22 0b                                              ; idx = load32(a1)
@@ -48,7 +51,8 @@
 015d: 41 ff 01 46 20 07 20 04 49 72 04 40 20 08 41 01 6a 21 08 0c 01 0b ; if lv==255 || lv<tgt: k++; br $k
 ; found run at rs=k
 0173: 20 08 21 09 20 08 41 01 6a 21 08                                  ; rs = k; k++
-017e: 02 40 03 40                                                       ; block $r_end; loop $r
+017e: 02 40                                                             ; block $r_end
+0180: 03 40                                                             ; loop $r
 0182: 20 08 20 03 4f 0d 01                                              ; if (u)k >= vn br $r_end
 0189: 20 02 20 08 41 02 74 6a 22 0e 41 fc ff 1f 4b 04 40 20 03 0f 0b    ; a1 = out_order+k*4; guard
 019e: 20 0e 28 02 00 22 0b                                              ; idx = load32(a1)
@@ -59,7 +63,8 @@
 01cf: 20 08 41 01 6a 21 08 0c 00 0b 0b                                  ; k++; br $r; end loop; end block
 ; reverse [lo=rs .. hi=k-1]
 01da: 20 08 41 01 6b 21 0a                                              ; hi = k - 1 (lo is already in local 9!)
-01e1: 02 40 03 40                                                       ; block $v_end; loop $v
+01e1: 02 40                                                             ; block $v_end
+01e3: 03 40                                                             ; loop $v
 01e5: 20 09 20 03 4f 0d 01 20 09 20 0a 4f 0d 01                         ; if (u)lo >= vn || (u)lo >= hi br $v_end
 01f3: 20 02 20 09 41 02 74 6a 22 0e 41 fc ff 1f 4b 04 40 20 03 0f 0b    ; a1 = out_order+lo*4; guard
 0208: 20 02 20 0a 41 02 74 6a 22 0f 41 fc ff 1f 4b 04 40 20 03 0f 0b    ; a2 = out_order+hi*4; guard

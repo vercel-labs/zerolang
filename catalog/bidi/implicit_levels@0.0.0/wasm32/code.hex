@@ -19,7 +19,8 @@
 0045: 20 03 41 80 80 04 4b 04 40 41 00 0f 0b                                     ; if (u)len > 65536 return 0
 0052: 20 04 41 01 71 21 05                                                       ; pl = para_level & 1
 ; Pass 1: I1 & I2
-0059: 02 40 03 40                                                                ; block $p1_end; loop $p1
+0059: 02 40                                                                      ; block $p1_end
+005b: 03 40                                                                      ; loop $p1
 005d: 20 06 20 03 4f 0d 01                                                       ; if (u)i >= len br $p1_end
 0064: 20 02 20 06 6a 22 0b 41 ff ff 0f 4b 04 40 41 00 0f 0b                      ; addr = levels+i; guard <= 262143
 0076: 20 0b 2d 00 00 22 07                                                       ; lv = load8_u(addr)
@@ -38,7 +39,8 @@
 00fe: 20 06 41 01 6a 21 06 0c 00 0b 0b                                           ; i++; br $p1; end loop; end block
 ; Pass 2: L1 + max_level
 0109: 41 01 21 09 20 03 21 06                                                    ; rst = 1; i = len
-0111: 02 40 03 40                                                                ; block $p2_end; loop $p2
+0111: 02 40                                                                      ; block $p2_end
+0113: 03 40                                                                      ; loop $p2
 0115: 20 06 45 0d 01                                                             ; if i == 0 br $p2_end
 011a: 20 06 41 01 6b 21 06                                                       ; i--
 0121: 20 00 20 06 6a 22 0b 41 ff ff 0f 4b 04 40 41 00 0f 0b                      ; addr = orig+i; guard
