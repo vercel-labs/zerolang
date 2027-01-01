@@ -360,10 +360,13 @@
       "files": {
         "intent.md": "sha256:908dc17b912daac116416f15f7bf0b840aa56caefe67eb219edda2b29482b02d",
         "wasm32/code.hex": "sha256:61edace72c11dce9ffcb54be47979d7fee4a14974208872f8996ff74a3752b84",
+        "wasm32/proof.json": "sha256:32f3f7e440b67edbebe6e7f6dd748235f92d7113e59138421d22af215ba44f84",
+        "wasm32/spec.json": "sha256:9fb846f35aa157a2083e37044f166b3bb9353e2340d31cfee3f64146303951f5",
         "wasm32/tests/public.json": "sha256:ccf081cbb3f82a57a7bfd7ff14847983d6872c836df538c80becd9245e29139b"
       },
-      "bundle_digest": "sha256:4a8cbd12fcdf9eef714d16d5a9714b7cc388b16fc3247c32382858d82accbb8c",
-      "tests_digest": "sha256:899fad1ff389bc418f5f16b15d9bd14230bf98b10025150caa14cb0e39908c49"
+      "bundle_digest": "sha256:e0a2da5dd4f77d294403d1c8423dfb52384a3546235d6a52289f834d31faccd7",
+      "tests_digest": "sha256:899fad1ff389bc418f5f16b15d9bd14230bf98b10025150caa14cb0e39908c49",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_tris/scratch/pts): status in {-1, 0..62}, invalid n_pts/OOB -> -1 + mem_unchanged_all, exact 3-vertex CCW right-triangle witness ([(0,0),(1,0),(0,1)] -> out_tris=[0,1,2], n_tris=1), and termination of area/init/ear-clipping/shift loops; concave/reflex multi-vertex polygons are additionally verified by the concrete test suite."
     }
   }
 }

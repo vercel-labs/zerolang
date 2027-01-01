@@ -314,12 +314,15 @@
         }
       },
       "files": {
+        "arm64/code.hex": "sha256:6b210ef28342d474d3851a2b976e963d8cee203710f94582b02a2308ded0d44f",
+        "arm64/proof.json": "sha256:9fd413c2b1bddc805e8e8cda35715fd94cd222c36446a0221e65282a15148676",
+        "arm64/spec.json": "sha256:75bbb791372187aba2aeb75dfcffa01d9031b218f66d8d867a2e989179bfc9c8",
         "intent.md": "sha256:a107d01f009c6e42f9e72b97351ee1c4e36a3b5ba67a84b78d8b5c320013d1b8",
-        "tests/public.json": "sha256:549db475a065a7c6b9bdb565bfa7ecda440238b3e253d170f5cbc55240874378",
-        "arm64/code.hex": "sha256:6b210ef28342d474d3851a2b976e963d8cee203710f94582b02a2308ded0d44f"
+        "tests/public.json": "sha256:549db475a065a7c6b9bdb565bfa7ecda440238b3e253d170f5cbc55240874378"
       },
-      "bundle_digest": "sha256:9b12e07f8e2add62474c0d5327023df1eaa67db826151a2fed86b10e7cb29fc8",
-      "tests_digest": "sha256:2e592c419d8b7abbf07c87c707603c47e048a81d1567e847f8a8273ead952928"
+      "bundle_digest": "sha256:a1351728c0fb4cf00a9dfa3da14b0a0aceeae65bd33b3b908aa2813291e73b73",
+      "tests_digest": "sha256:2e592c419d8b7abbf07c87c707603c47e048a81d1567e847f8a8273ead952928",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free linux-aarch64, zero stack, requires disjoint out_verts/out_meta/stl): status in {-1, 0..max_tris}, invalid header/OOB -> -1 + mem_unchanged_all, exact 1-triangle binary STL unpack witness (normal[0], attr u16->u32, vert[0] bit-exact), and termination of triangle/vertex loops; multi-triangle meshes are additionally verified by the concrete test suite."
     },
     "wasm32": {
       "id": "mesh3d-wasm/stl_bin_decode",
@@ -383,10 +386,13 @@
       "files": {
         "intent.md": "sha256:a107d01f009c6e42f9e72b97351ee1c4e36a3b5ba67a84b78d8b5c320013d1b8",
         "wasm32/code.hex": "sha256:d4577a2d67ebee2a4bd947426766999917ece3db757d1ede4fdac7371e91526e",
+        "wasm32/proof.json": "sha256:98514e0faaa246532989ea324487128e901592259cb880b316932bea4cdcc5ab",
+        "wasm32/spec.json": "sha256:b72d8872554392594205cf5d64ecb4eba73430acf1dbda664aaa5ba0d7bf73d0",
         "wasm32/tests/public.json": "sha256:8a21f21dfaca398fac7f5b4177e96d166c489c71cb002192de2c30f804c6dd68"
       },
-      "bundle_digest": "sha256:fc166e276894a53b6e69195424abb054da05112c5bd2f9a85e31b28c0cae0e96",
-      "tests_digest": "sha256:da3b0ba96b63f8d27bc2bcd485036982e1d958edf6901afd967f6163207af9bb"
+      "bundle_digest": "sha256:8322c159db1c97bf6e12f270b0a40baa769d49128f058795cda1a8bf1de6f6a7",
+      "tests_digest": "sha256:da3b0ba96b63f8d27bc2bcd485036982e1d958edf6901afd967f6163207af9bb",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_verts/out_meta/stl): status in {-1, 0..max_tris}, invalid header/OOB -> -1 + mem_unchanged_all, exact 1-triangle binary STL unpack witness (normal[0], attr u16->u32, vert[0] bit-exact), and termination of triangle/vertex loops; multi-triangle meshes are additionally verified by the concrete test suite."
     }
   }
 }
