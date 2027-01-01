@@ -348,10 +348,13 @@
       "files": {
         "intent.md": "sha256:ca7a10ca1670a7f1b03d9967582272241d5b0f8b3c8b8a822db34eca378c5324",
         "wasm32/code.hex": "sha256:8bfdc48d977313b2a6d3af5b1b98e47f22a2f6702abe44889d87033ccccae911",
+        "wasm32/proof.json": "sha256:786f0f5f0e6b3a1847b3e830c38c5e3e7ea3370d5352d27fed6528e5609a7281",
+        "wasm32/spec.json": "sha256:fa75db155532b549ef60c0f2b6378a8a27b4428c7052590da089e60976cc3ec5",
         "wasm32/tests/public.json": "sha256:2b7566855744be5f3ba1c326bf9bb5bf55b2500e638d27be0b05621a163f67d3"
       },
-      "bundle_digest": "sha256:cab05b6550786b2be096590da1311e7d8973ac14774001c4e694dd1b5df231b5",
-      "tests_digest": "sha256:e16fb94048e4d41d84df97cafcd0c02c978dcaa6c617ae90e2a1ddbfdeac0134"
+      "bundle_digest": "sha256:a7681ddd70ab6fcf567fdd7cdc6b639ed80ac02e0ded47a68d17d8eb1ed08cb2",
+      "tests_digest": "sha256:e16fb94048e4d41d84df97cafcd0c02c978dcaa6c617ae90e2a1ddbfdeac0134",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out/buf in 64KiB): num_tables in {-1, 1..256}, OOB/short/bad-'wOFF'-signature rejection with mem_unchanged_all, exact 1-table WOFF 1.0 directory decode witness (24B output struct + sfnt_off=28), and loop termination; multi-table WOFF files and out-of-slice preservation are additionally verified by the concrete test suite."
     }
   }
 }
