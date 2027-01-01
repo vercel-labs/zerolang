@@ -1,0 +1,237 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "clamp_in_bounds",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "ecff2c0080ff000180ff800100000000"
+        },
+        {
+          "offset": 131072,
+          "hex": "deadbeef"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:131072",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "ecff2c00"
+        }
+      ]
+    },
+    {
+      "name": "clamp_out_of_bounds_both",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "0cfe840380ff000180ff800100000000"
+        },
+        {
+          "offset": 131072,
+          "hex": "deadbeef"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:131072",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "80ff8001"
+        }
+      ]
+    },
+    {
+      "name": "chroma_16x16_neg_pos",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "feff0600feff0600feff0600feff0600"
+        },
+        {
+          "offset": 131072,
+          "hex": "deadbeef"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:131072",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "ffff0300"
+        }
+      ]
+    },
+    {
+      "name": "chroma_splitmv_half_away_from_zero",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "feff0200feff02000000000000000000"
+        },
+        {
+          "offset": 131072,
+          "hex": "deadbeef"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:131072",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "ffff0100"
+        }
+      ]
+    },
+    {
+      "name": "chroma_splitmv_quarter_trunc_zero",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "feff0200000000000000000000000000"
+        },
+        {
+          "offset": 131072,
+          "hex": "deadbeef"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:131072",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "00000000"
+        }
+      ]
+    },
+    {
+      "name": "chroma_version3_fullpixel_mask",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "f2ff1600f2ff1600f2ff1600f2ff1600"
+        },
+        {
+          "offset": 131072,
+          "hex": "deadbeef"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:131072",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "f8ff0800"
+        }
+      ]
+    },
+    {
+      "name": "reject_min_gt_max",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "000000000a00f6ff00000a0000000000"
+        },
+        {
+          "offset": 131072,
+          "hex": "deadbeef"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:131072",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "deadbeef"
+        }
+      ]
+    },
+    {
+      "name": "reject_invalid_mode",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "offset": 131072,
+          "hex": "deadbeef"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:131072",
+            "i32:3"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "deadbeef"
+        }
+      ]
+    }
+  ]
+}

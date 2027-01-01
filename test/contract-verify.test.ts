@@ -1266,6 +1266,13 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "rast-arm64/tile_gbuf_raster", code: "illegal-memory-access" },
   { id: "shade/deferred_pbr_tile", code: "capacity-overflow" },
   { id: "shade-arm64/deferred_pbr_tile", code: "illegal-memory-access" },
+  // VP8 inter-frame decode (RFC 6386 P-frame core: >128B v1 leaf cap on x86-64; 4/5 arm64 bundles prove under v2)
+  { id: "img/vp8_ref_frame_update", code: "capacity-overflow" },
+  { id: "img/vp8_mv_clamp_chroma", code: "capacity-overflow" },
+  { id: "img/vp8_mv_decode", code: "capacity-overflow" },
+  { id: "img/vp8_ref_border_extend", code: "capacity-overflow" },
+  { id: "img/vp8_subpel_pred", code: "capacity-overflow" },
+  { id: "img-arm64/vp8_subpel_pred", code: "illegal-memory-access" },
   // Lossy WebP / VP8 keyframe encode (img-arm64/vp8_fdct4x4_wht and img-arm64/vp8_quantize_4x4 prove under v1!)
   { id: "img/webp_riff_vp8_write", code: "capacity-overflow" },
   { id: "img-arm64/webp_riff_vp8_write", code: "non-monotone-back-edge" },
