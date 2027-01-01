@@ -542,11 +542,11 @@
 0794: cf 71 00 91 ; add x15, x14, #28
 0798: 6b 68 6f b8 ; ldr w11, [x3, x15] (dur -> x11 lo32; shift to hi32!)
 079c: 6b 7d 60 d3 ; lsl x11, x11, #32 (dur in x11[32..63], prev_sz=0 in lo32!)
-; count nframes in x15 = 1..255 (x13 = pi, x16 = lacing)
+; count nframes in x15 = 1..256 (x13 = pi, x16 = lacing)
 07a0: 2f 00 80 d2 ; movz x15, #1 (nframes = 1)
 07a4: 30 02 00 b4 ; cbz x16, nf_dn
 07a8: 50 14 40 b9 ; ldr w16, [x2, #20] (pkt_cnt, loop-invariant!)
-07ac: ff fd 03 f1 ; nf_lp: cmp x15, #255
+07ac: ff 01 04 f1 ; nf_lp: cmp x15, #256
 07b0: c2 01 00 54 ; b.hs nf_dn
 07b4: b1 01 0f 8b ; add x17, x13, x15 (pi + nframes)
 07b8: 3f 02 10 eb ; cmp x17, x16

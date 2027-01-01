@@ -387,10 +387,11 @@ describe("catalog/video/ WebM demux & mux suite (6 routines x 3 arches)", () => 
     assert.deepEqual(dmW.tracks, dmX.tracks, "wasm32 demux tracks mismatch");
     assert.deepEqual(dmW.records, dmX.records, "wasm32 demux records mismatch");
 
-    // Verify all 9 packet payloads & BlockDuration survived intact
+    // Verify all 9 packet payloads, BlockDuration, and LACE_CONT (bit 8) survived intact
     const rdv = new DataView(dmX.records.buffer, dmX.records.byteOffset);
     let pktCount = 0;
     let cueCount = 0;
+    const expectedLaceCont = [false, false, false, true, false, true, false, true, true];
     for (let i = 0; i < dmX.ret; i++) {
       const b = i * 32;
       const typ = rdv.getUint32(b, true);
@@ -399,7 +400,13 @@ describe("catalog/video/ WebM demux & mux suite (6 routines x 3 arches)", () => 
         const expLen = pdv.getUint32(pktCount * 32 + 20, true);
         const gotOff = rdv.getUint32(b + 16, true);
         const gotLen = rdv.getUint32(b + 20, true);
+        const gotFlags = rdv.getUint32(b + 24, true);
         assert.equal(gotLen, expLen, `pkt ${pktCount} len mismatch`);
+        assert.equal(
+          (gotFlags & 0x100) !== 0,
+          expectedLaceCont[pktCount],
+          `pkt ${pktCount} LACE_CONT mismatch (flags=0x${gotFlags.toString(16)})`,
+        );
         assert.deepEqual(
           mxX.out.subarray(gotOff, gotOff + gotLen),
           payloads.subarray(expOff, expOff + expLen),
@@ -416,7 +423,7 @@ describe("catalog/video/ WebM demux & mux suite (6 routines x 3 arches)", () => 
     assert.equal(pktCount, 9);
     assert.equal(cueCount, 2);
 
-    // Re-mux from demuxed records (skipping Cue records automatically) and verify round-trip stability
+    // Re-mux from demuxed records (skipping Cue records automatically) and verify laced blocks stay grouped
     const meta2 = buildMetaFromDemux(dmX, 1);
     const reX = runMuxNative("x86_64", mxX.out, meta2, dmX.records, 4096);
     const reA = runMuxNative("arm64", mxX.out, meta2, dmX.records, 4096);
@@ -424,6 +431,59 @@ describe("catalog/video/ WebM demux & mux suite (6 routines x 3 arches)", () => 
     assert.ok(reX.ret > 100);
     assert.deepEqual(reA.out, reX.out, "arm64 remux must match x86_64");
     assert.deepEqual(reW.out, reX.out, "wasm32 remux must match x86_64");
+    // Re-demuxing the remuxed WebM must yield the exact same 9 packets with identical LACE_CONT flags
+    const dmRe = runDemuxNative("x86_64", reX.out, 64);
+    assert.equal(dmRe.ret, 10, "remuxed WebM (1 Cluster) should have 9 packets + 1 cue");
+    const rdv2 = new DataView(dmRe.records.buffer, dmRe.records.byteOffset);
+    for (let i = 0; i < 9; i++) {
+      assert.equal(
+        (rdv2.getUint32(i * 32 + 24, true) & 0x100) !== 0,
+        expectedLaceCont[i],
+        `remuxed pkt ${i} lost LACE_CONT grouping`,
+      );
+    }
+
+    // 256-frame single laced block regression test across all 3 arches (Matroska num_frames-1 = 0xff)
+    const pay256 = new Uint8Array(512);
+    for (let i = 0; i < pay256.length; i++) pay256[i] = (i * 7 + 3) & 0xff;
+    const meta256 = new Uint8Array(576);
+    const m256dv = new DataView(meta256.buffer);
+    m256dv.setBigUint64(0, 1000000n, true);
+    m256dv.setUint32(16, 1, true); // 1 track
+    m256dv.setUint32(20, 256, true); // 256 packets -> 1 Fixed-laced SimpleBlock
+    m256dv.setUint32(24, 0, true); // no Cues
+    m256dv.setUint32(64 + 0, 1, true);
+    m256dv.setUint32(64 + 4, 2, true); // Audio
+    m256dv.setUint32(64 + 8, 5, true); // A_OPUS
+    m256dv.setUint32(64 + 12, 3, true);
+    m256dv.setUint32(64 + 16, 1, true);
+    m256dv.setBigUint64(64 + 48, 0x40e7700000000000n, true);
+    const pkts256 = new Uint8Array(256 * 32);
+    const p256dv = new DataView(pkts256.buffer);
+    for (let i = 0; i < 256; i++) {
+      const b = i * 32;
+      p256dv.setUint32(b + 0, 1, true);
+      p256dv.setUint32(b + 4, 1, true);
+      p256dv.setBigInt64(b + 8, 0n, true);
+      p256dv.setUint32(b + 16, i * 2, true);
+      p256dv.setUint32(b + 20, 2, true);
+      p256dv.setUint32(b + 24, i === 0 ? 0x11 : 0x111, true); // Fixed lacing + LACE_CONT on 1..255
+    }
+    const m256X = runMuxNative("x86_64", pay256, meta256, pkts256, 4096);
+    const m256A = runMuxNative("arm64", pay256, meta256, pkts256, 4096);
+    const m256W = await runMuxWasm(pay256, meta256, pkts256, 4096);
+    assert.ok(m256X.ret > 512, `256-frame lace mux failed: ${m256X.ret}`);
+    assert.deepEqual(m256A.out, m256X.out, "arm64 256-frame lace mux != x86_64");
+    assert.deepEqual(m256W.out, m256X.out, "wasm32 256-frame lace mux != x86_64");
+    const d256X = runDemuxNative("x86_64", m256X.out, 256);
+    const d256A = runDemuxNative("arm64", m256X.out, 256);
+    const d256W = await runDemuxWasm(m256X.out, 256);
+    assert.equal(d256X.ret, 256, `expected 256 frames from single laced block, got ${d256X.ret}`);
+    assert.deepEqual(d256A.records, d256X.records, "arm64 256-frame lace demux != x86_64");
+    assert.deepEqual(d256W.records, d256X.records, "wasm32 256-frame lace demux != x86_64");
+    const d256dv = new DataView(d256X.records.buffer, d256X.records.byteOffset);
+    assert.equal(d256dv.getUint32(24, true) & 0x100, 0, "frame 0 must not have LACE_CONT");
+    assert.equal(d256dv.getUint32(255 * 32 + 24, true) & 0x100, 0x100, "frame 255 must keep LACE_CONT in same block");
 
     // Negative checks across all 3 arches
     const badMagic = new Uint8Array([0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07]);

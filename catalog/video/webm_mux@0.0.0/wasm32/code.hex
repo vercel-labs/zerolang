@@ -255,7 +255,7 @@
 0c1f: 20 12 04 40                                                                                                    ; if lacing != 0
 0c23: 02 40 03 40                                                                                                    ; block; loop
 0c27: 20 0a 20 11 6a 20 08 4f 0d 01                                                                                  ; if pi + nframes >=u pkt_cnt break
-0c31: 20 11 41 ff 01 4f 0d 01                                                                                        ; if nframes >=u 255 break
+0c31: 20 11 41 80 02 4f 0d 01                                                                                        ; if nframes >=u 256 break
 0c39: 20 0a 20 11 6a 22 1c 41 80 02 4f 04 40 41 7f 0f 0b 20 03 20 1c 41 05 74 6a 21 0b                               ; ptr = pkts_in + (pi + nframes)*32
 0c54: 20 0b 28 00 00 41 01 47 0d 01                                                                                  ; if rec_type != 1 break
 0c5e: 20 0b 28 00 18 41 80 02 71 45 0d 01                                                                            ; if (flags & 0x100) == 0 break

@@ -565,11 +565,11 @@
 07a0: 89 44 24 54                      ; mov [rsp+84], eax (lacing)
 07a4: 8b 44 11 1c                      ; mov eax, [rcx+rdx+28] (dur)
 07a8: 89 44 24 50                      ; mov [rsp+80], eax (dur)
-; Count laced frames: r8 = nframes (1..255)
+; Count laced frames: r8 = nframes (1..256)
 07ac: 41 b8 01 00 00 00                ; mov r8d, 1 (nframes = 1)
 07b2: 83 7c 24 54 00                   ; cmp dword [rsp+84], 0 (lacing != 0?)
 07b7: 74 31                            ; je nf_dn
-07b9: 49 81 f8 ff 00 00 00             ; nf_lp: cmp r8, 255
+07b9: 49 81 f8 00 01 00 00             ; nf_lp: cmp r8, 256
 07c0: 73 28                            ; jae nf_dn
 07c2: 4a 8d 04 03                      ; lea rax, [rbx+r8] (pi + nframes)
 07c6: 3b 44 24 14                      ; cmp eax, [rsp+20] (pkt_cnt)
