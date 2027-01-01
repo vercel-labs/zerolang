@@ -1,0 +1,241 @@
+; vec2d/path_dash_split@0.0.0 — linux-x86_64 (zerolang-simd-v1)
+; rdi=pts, rsi=pts_bytes(16..32768), rdx=dashes(128B), rcx=out_segs, r8=out_bytes(16..65536), r9=params(16B) -> rax (seg_count, -1 err, -2 ovf)
+; Stack (48B): [rsp+0]=num_pts, [rsp+8]=num_dashes, [rsp+16]=n_edges, [rsp+24]=max_segs, [rsp+32]=seg_count, [rsp+40]=total_steps
+0000: 53                            ; push rbx
+0001: 55                            ; push rbp
+0002: 41 54                         ; push r12
+0004: 41 55                         ; push r13
+0006: 41 56                         ; push r14
+0008: 41 57                         ; push r15
+000a: 48 83 ec 30                   ; sub rsp, 48
+; Validate pts_bytes in [16..32768], out_bytes in [16..65536]
+000e: 48 83 fe 10                   ; cmp rsi, 16
+0012: 0f 82 78 03 00 00             ; jb ret_err ; -> 0x390
+0018: 48 81 fe 00 80 00 00          ; cmp rsi, 32768
+001f: 0f 87 6b 03 00 00             ; ja ret_err ; -> 0x390
+0025: 49 83 f8 10                   ; cmp r8, 16
+0029: 0f 82 61 03 00 00             ; jb ret_err ; -> 0x390
+002f: 49 81 f8 00 00 01 00          ; cmp r8, 65536
+0036: 0f 87 54 03 00 00             ; ja ret_err ; -> 0x390
+; Load params: r10=num_pts, r11=num_dashes, xmm0=dash_off, r12=flags
+003c: 45 8b 11                      ; mov r10d, dword [r9]
+003f: 45 8b 59 04                   ; mov r11d, dword [r9+4]
+0043: f3 41 0f 10 41 08             ; movss xmm0, dword [r9+8]
+0049: 45 8b 61 0c                   ; mov r12d, dword [r9+12]
+; Validate num_pts in [2..4096], num_dashes in [1..32], flags <= 1, num_pts*8 <= pts_bytes
+004d: 49 83 fa 02                   ; cmp r10, 2
+0051: 0f 82 39 03 00 00             ; jb ret_err ; -> 0x390
+0057: 49 81 fa 00 10 00 00          ; cmp r10, 4096
+005e: 0f 87 2c 03 00 00             ; ja ret_err ; -> 0x390
+0064: 49 83 fb 01                   ; cmp r11, 1
+0068: 0f 82 22 03 00 00             ; jb ret_err ; -> 0x390
+006e: 49 83 fb 20                   ; cmp r11, 32
+0072: 0f 87 18 03 00 00             ; ja ret_err ; -> 0x390
+0078: 49 83 fc 01                   ; cmp r12, 1
+007c: 0f 87 0e 03 00 00             ; ja ret_err ; -> 0x390
+0082: 4c 89 d0                      ; mov rax, r10
+0085: 48 c1 e0 03                   ; shl rax, 3
+0089: 48 39 f0                      ; cmp rax, rsi
+008c: 0f 87 fe 02 00 00             ; ja ret_err ; -> 0x390
+; Validate dash_off finite (|dash_off| <= 1e15 = 0x58635fa9)
+0092: b8 ff ff ff 7f                ; mov eax, 0x7fffffff
+0097: 66 44 0f 6e d8                ; movd xmm11, eax ; abs mask
+009c: b8 a9 5f 63 58                ; mov eax, 0x58635fa9 ; 1e15f
+00a1: 66 44 0f 6e e0                ; movd xmm12, eax ; 1e15f
+00a6: 45 0f 57 ed                   ; xorps xmm13, xmm13 ; 0.0f
+00aa: f3 0f 10 c8                   ; movss xmm1, xmm0
+00ae: 41 0f 54 cb                   ; andps xmm1, xmm11
+00b2: 41 0f 2e cc                   ; ucomiss xmm1, xmm12
+00b6: 0f 87 d4 02 00 00             ; ja ret_err ; -> 0x390
+00bc: 0f 8a ce 02 00 00             ; jp ret_err ; -> 0x390
+; Validate all dashes in [0.0f, 1e15f] and compute sum (xmm1) > 0.0f
+00c2: 0f 57 c9                      ; xorps xmm1, xmm1 ; sum = 0.0f
+00c5: 45 31 ed                      ; xor r13d, r13d
+00c8: 4d 39 dd                      ; vd_lp: cmp r13, r11
+00cb: 73 2f                         ; jae vd_dn ; -> 0x0fc
+00cd: 49 83 fd 20                   ; cmp r13, 32
+00d1: 73 29                         ; jae vd_dn ; -> 0x0fc
+00d3: f3 42 0f 10 14 aa             ; movss xmm2, dword [rdx+r13*4]
+00d9: 41 0f 2e d5                   ; ucomiss xmm2, xmm13 ; >= 0?
+00dd: 0f 82 ad 02 00 00             ; jb ret_err ; -> 0x390
+00e3: 0f 8a a7 02 00 00             ; jp ret_err ; -> 0x390
+00e9: 41 0f 2e d4                   ; ucomiss xmm2, xmm12 ; <= 1e15?
+00ed: 0f 87 9d 02 00 00             ; ja ret_err ; -> 0x390
+00f3: f3 0f 58 ca                   ; addss xmm1, xmm2
+00f7: 49 ff c5                      ; inc r13
+00fa: eb cc                         ; jmp vd_lp ; -> 0x0c8
+; Check sum > 0.0f && sum <= 1e15f
+00fc: 41 0f 2e cd                   ; vd_dn: ucomiss xmm1, xmm13
+0100: 0f 86 8a 02 00 00             ; jbe ret_err ; -> 0x390
+0106: 41 0f 2e cc                   ; ucomiss xmm1, xmm12
+010a: 0f 87 80 02 00 00             ; ja ret_err ; -> 0x390
+; period(xmm1) = (num_dashes & 1) ? 2*sum : sum
+0110: 41 f7 c3 01 00 00 00          ; test r11d, 1
+0117: 74 04                         ; jz per_ok ; -> 0x11d
+0119: f3 0f 58 c9                   ; addss xmm1, xmm1
+; Normalize off(xmm0) = dash_off - floor(dash_off / period) * period into [0, period)
+011d: f3 0f 10 d0                   ; per_ok: movss xmm2, xmm0
+0121: f3 0f 5e d1                   ; divss xmm2, xmm1 ; q_f = dash_off / period
+0125: f3 48 0f 2c c2                ; cvttss2si rax, xmm2
+012a: f3 48 0f 2a d8                ; cvtsi2ss xmm3, rax
+012f: 0f 2e da                      ; ucomiss xmm3, xmm2 ; trunc > q_f?
+0132: 76 08                         ; jbe fl_ok ; -> 0x13c
+0134: 48 ff c8                      ; dec rax
+0137: f3 48 0f 2a d8                ; cvtsi2ss xmm3, rax
+013c: f3 0f 59 d9                   ; fl_ok: mulss xmm3, xmm1 ; floor * period
+0140: f3 0f 5c c3                   ; subss xmm0, xmm3 ; off
+0144: 41 0f 2e c5                   ; ucomiss xmm0, xmm13 ; off < 0?
+0148: 73 03                         ; jae off_c0 ; -> 0x14d
+014a: 0f 57 c0                      ; xorps xmm0, xmm0
+014d: 0f 2e c1                      ; off_c0: ucomiss xmm0, xmm1 ; off >= period?
+0150: 72 03                         ; jb off_c1 ; -> 0x155
+0152: 0f 57 c0                      ; xorps xmm0, xmm0
+; Save stack vars: num_pts, num_dashes, n_edges, max_segs, seg_count=0, total_steps=0
+0155: 4c 89 14 24                   ; off_c1: mov qword [rsp], r10
+0159: 4c 89 5c 24 08                ; mov qword [rsp+8], r11
+015e: 4c 89 d0                      ; mov rax, r10
+0161: 4d 85 e4                      ; test r12, r12
+0164: 75 03                         ; jnz ne_ok ; -> 0x169
+0166: 48 ff c8                      ; dec rax
+0169: 48 89 44 24 10                ; ne_ok: mov qword [rsp+16], rax ; n_edges
+016e: 4c 89 c0                      ; mov rax, r8
+0171: 48 c1 e8 04                   ; shr rax, 4
+0175: 48 89 44 24 18                ; mov qword [rsp+24], rax ; max_segs
+017a: 48 c7 44 24 20 00 00 00 00    ; mov qword [rsp+32], 0 ; seg_count = 0
+0183: 48 c7 44 24 28 00 00 00 00    ; mov qword [rsp+40], 0 ; total_steps = 0
+; Advance (r12=didx=0, r13=is_on=1, xmm14=rem=dashes[0]) through off(xmm0)
+018c: 45 31 e4                      ; xor r12d, r12d
+018f: 41 bd 01 00 00 00             ; mov r13d, 1
+0195: f3 44 0f 10 32                ; movss xmm14, dword [rdx] ; rem
+019a: 45 31 f6                      ; xor r14d, r14d ; k = 0
+019d: 49 83 fe 40                   ; adv_lp: cmp r14, 64
+01a1: 73 25                         ; jae adv_dn ; -> 0x1c8
+01a3: 41 0f 2e c6                   ; ucomiss xmm0, xmm14 ; off < rem?
+01a7: 72 1f                         ; jb adv_dn ; -> 0x1c8
+01a9: f3 41 0f 5c c6                ; subss xmm0, xmm14 ; off -= rem
+01ae: 49 ff c4                      ; inc r12
+01b1: 4d 39 dc                      ; cmp r12, r11
+01b4: 72 03                         ; jb adv_w ; -> 0x1b9
+01b6: 45 31 e4                      ; xor r12d, r12d
+01b9: 41 83 f5 01                   ; adv_w: xor r13d, 1
+01bd: f3 46 0f 10 34 a2             ; movss xmm14, dword [rdx+r12*4]
+01c3: 49 ff c6                      ; inc r14
+01c6: eb d5                         ; jmp adv_lp ; -> 0x19d
+01c8: f3 44 0f 5c f0                ; adv_dn: subss xmm14, xmm0 ; rem -= off
+; === WALK POLYLINE EDGES: r14 = e = 0 .. n_edges - 1 ===
+01cd: 45 31 f6                      ; xor r14d, r14d
+01d0: 4c 3b 74 24 10                ; ed_lp: cmp r14, qword [rsp+16]
+01d5: 0f 83 a1 01 00 00             ; jae ret_ok ; -> 0x37c
+01db: 49 81 fe 00 10 00 00          ; cmp r14, 4096
+01e2: 0f 83 94 01 00 00             ; jae ret_ok ; -> 0x37c
+; nxt (rbp) = (e + 1 >= num_pts) ? 0 : e + 1
+01e8: 49 8d 6e 01                   ; lea rbp, [r14+1]
+01ec: 48 3b 2c 24                   ; cmp rbp, qword [rsp]
+01f0: 72 02                         ; jb nxt_ok ; -> 0x1f4
+01f2: 31 ed                         ; xor ebp, ebp
+; Load p0(xmm4,5) = pts[e], p1 = pts[nxt], dx(xmm6), dy(xmm7), seg_len(xmm8)
+01f4: 4c 89 f0                      ; nxt_ok: mov rax, r14
+01f7: 48 c1 e0 03                   ; shl rax, 3
+01fb: 48 c1 e5 03                   ; shl rbp, 3
+01ff: 48 8d 5e f8                   ; lea rbx, [rsi-8]
+0203: 48 39 d8                      ; cmp rax, rbx
+0206: 0f 87 84 01 00 00             ; ja ret_err ; -> 0x390
+020c: 48 39 dd                      ; cmp rbp, rbx
+020f: 0f 87 7b 01 00 00             ; ja ret_err ; -> 0x390
+0215: f3 0f 10 24 07                ; movss xmm4, dword [rdi+rax] ; x0
+021a: f3 0f 10 6c 07 04             ; movss xmm5, dword [rdi+rax+4] ; y0
+0220: f3 0f 10 34 2f                ; movss xmm6, dword [rdi+rbp] ; x1
+0225: f3 0f 10 7c 2f 04             ; movss xmm7, dword [rdi+rbp+4] ; y1
+022b: f3 0f 5c f4                   ; subss xmm6, xmm4 ; d_x
+022f: f3 0f 5c fd                   ; subss xmm7, xmm5 ; dy
+0233: f3 44 0f 10 c6                ; movss xmm8, xmm6
+0238: f3 45 0f 59 c0                ; mulss xmm8, xmm8
+023d: f3 0f 10 c7                   ; movss xmm0, xmm7
+0241: f3 0f 59 c0                   ; mulss xmm0, xmm0
+0245: f3 44 0f 58 c0                ; addss xmm8, xmm0
+024a: f3 45 0f 51 c0                ; sqrtss xmm8, xmm8 ; seg_len
+; Check seg_len finite (<= 1e15f) and > 0.0f
+024f: 45 0f 2e c4                   ; ucomiss xmm8, xmm12
+0253: 0f 87 37 01 00 00             ; ja ret_err ; -> 0x390
+0259: 0f 8a 31 01 00 00             ; jp ret_err ; -> 0x390
+025f: 45 0f 2e c5                   ; ucomiss xmm8, xmm13
+0263: 0f 86 0b 01 00 00             ; jbe ed_nx ; -> 0x374
+; Inner dash loop along edge: xmm9 = pos = 0.0f, r15 = total_steps (pure +1 monotone GPR!)
+0269: 45 0f 57 c9                   ; xorps xmm9, xmm9 ; pos = 0.0f
+026d: 4c 8b 7c 24 28                ; mov r15, qword [rsp+40] ; total_steps
+0272: 45 0f 2e c8                   ; dw_lp: ucomiss xmm9, xmm8 ; pos >= seg_len?
+0276: 0f 83 f3 00 00 00             ; jae dw_dn ; -> 0x36f
+027c: 49 81 ff 00 40 00 00          ; cmp r15, 16384
+0283: 0f 83 e6 00 00 00             ; jae dw_dn ; -> 0x36f
+; avail(xmm0) = seg_len - pos; step(xmm10) = min(rem, avail)
+0289: f3 41 0f 10 c0                ; movss xmm0, xmm8
+028e: f3 41 0f 5c c1                ; subss xmm0, xmm9 ; avail
+0293: f3 45 0f 10 d6                ; movss xmm10, xmm14 ; rem
+0298: f3 44 0f 5d d0                ; minss xmm10, xmm0 ; step
+; If is_on && step > 0.0f -> emit segment
+029d: 4d 85 ed                      ; test r13, r13
+02a0: 0f 84 98 00 00 00             ; jz dw_adv ; -> 0x33e
+02a6: 45 0f 2e d5                   ; ucomiss xmm10, xmm13
+02aa: 0f 86 8e 00 00 00             ; jbe dw_adv ; -> 0x33e
+02b0: 48 8b 44 24 20                ; mov rax, qword [rsp+32] ; seg_count
+02b5: 48 3b 44 24 18                ; cmp rax, qword [rsp+24] ; >= max_segs?
+02ba: 0f 83 d9 00 00 00             ; jae ret_ovf ; -> 0x399
+02c0: 25 ff 0f 00 00                ; and eax, 0xfff ; tag="int" [0..4095]
+02c5: 48 c1 e0 04                   ; shl rax, 4 ; seg_count * 16
+02c9: 4c 89 c3                      ; mov rbx, r8
+02cc: 48 83 eb 10                   ; sub rbx, 16
+02d0: 48 39 d8                      ; cmp rax, rbx
+02d3: 0f 87 c0 00 00 00             ; ja ret_ovf ; -> 0x399
+; t0(xmm0) = pos/seg_len, t1(xmm1) = (pos+step)/seg_len
+02d9: f3 41 0f 10 c1                ; movss xmm0, xmm9
+02de: f3 41 0f 5e c0                ; divss xmm0, xmm8 ; t0
+02e3: f3 41 0f 10 c9                ; movss xmm1, xmm9
+02e8: f3 41 0f 58 ca                ; addss xmm1, xmm10
+02ed: f3 41 0f 5e c8                ; divss xmm1, xmm8 ; t1
+02f2: f3 0f 10 d6                   ; movss xmm2, xmm6
+02f6: f3 0f 59 d0                   ; mulss xmm2, xmm0
+02fa: f3 0f 58 d4                   ; addss xmm2, xmm4 ; sx0
+02fe: f3 0f 11 14 01                ; movss dword [rcx+rax], xmm2
+0303: f3 0f 10 d7                   ; movss xmm2, xmm7
+0307: f3 0f 59 d0                   ; mulss xmm2, xmm0
+030b: f3 0f 58 d5                   ; addss xmm2, xmm5 ; sy0
+030f: f3 0f 11 54 01 04             ; movss dword [rcx+rax+4], xmm2
+0315: f3 0f 10 d6                   ; movss xmm2, xmm6
+0319: f3 0f 59 d1                   ; mulss xmm2, xmm1
+031d: f3 0f 58 d4                   ; addss xmm2, xmm4 ; sx1
+0321: f3 0f 11 54 01 08             ; movss dword [rcx+rax+8], xmm2
+0327: f3 0f 10 d7                   ; movss xmm2, xmm7
+032b: f3 0f 59 d1                   ; mulss xmm2, xmm1
+032f: f3 0f 58 d5                   ; addss xmm2, xmm5 ; sy1
+0333: f3 0f 11 54 01 0c             ; movss dword [rcx+rax+12], xmm2
+0339: 48 ff 44 24 20                ; inc qword [rsp+32] ; seg_count++
+; pos += step; rem -= step; if rem <= 0 advance dash
+033e: f3 45 0f 58 ca                ; dw_adv: addss xmm9, xmm10
+0343: f3 45 0f 5c f2                ; subss xmm14, xmm10
+0348: 45 0f 2e f5                   ; ucomiss xmm14, xmm13 ; rem <= 0?
+034c: 77 19                         ; ja dw_nx ; -> 0x367
+034e: 49 ff c4                      ; inc r12
+0351: 4d 39 dc                      ; cmp r12, r11
+0354: 72 03                         ; jb dw_w ; -> 0x359
+0356: 45 31 e4                      ; xor r12d, r12d
+0359: 41 83 f5 01                   ; dw_w: xor r13d, 1
+035d: 41 83 e4 1f                   ; and r12d, 31 ; tag="int" [0..31]
+0361: f3 46 0f 10 34 a2             ; movss xmm14, dword [rdx+r12*4]
+0367: 49 ff c7                      ; dw_nx: inc r15 ; total_steps++
+036a: e9 03 ff ff ff                ; jmp dw_lp ; -> 0x272
+036f: 4c 89 7c 24 28                ; dw_dn: mov qword [rsp+40], r15
+0374: 49 ff c6                      ; ed_nx: inc r14 ; e++
+0377: e9 54 fe ff ff                ; jmp ed_lp ; -> 0x1d0
+037c: 48 8b 44 24 20                ; ret_ok: mov rax, qword [rsp+32]
+0381: 48 83 c4 30                   ; ret_cmn: add rsp, 48
+0385: 41 5f                         ; pop r15
+0387: 41 5e                         ; pop r14
+0389: 41 5d                         ; pop r13
+038b: 41 5c                         ; pop r12
+038d: 5d                            ; pop rbp
+038e: 5b                            ; pop rbx
+038f: c3                            ; ret
+0390: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
+0397: eb e8                         ; jmp ret_cmn ; -> 0x381
+0399: 48 c7 c0 fe ff ff ff          ; ret_ovf: mov rax, -2
+03a0: eb df                         ; jmp ret_cmn ; -> 0x381

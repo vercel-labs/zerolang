@@ -1212,6 +1212,12 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "img-arm64/webp_vp8l_encode", code: "non-monotone-back-edge" },
   { id: "img/webp_vp8l_decode", code: "capacity-overflow" },
   { id: "img-arm64/webp_vp8l_decode", code: "non-monotone-back-edge" },
+  // Phase 2 PR-13a (2D curves, dash split, gradient stop LUT: 3/4 arm64 bundles prove under v1!)
+  { id: "vec2d/grad_stop_lut_build", code: "capacity-overflow" },
+  { id: "vec2d/cubic_bezier_flatten_adaptive", code: "capacity-overflow" },
+  { id: "vec2d/path_dash_split", code: "capacity-overflow" },
+  { id: "vec2d-arm64/path_dash_split", code: "illegal-memory-access" },
+  { id: "vec2d/svg_arc_to_cubics", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
