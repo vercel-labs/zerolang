@@ -284,10 +284,13 @@
       "files": {
         "intent.md": "sha256:98213f71ba48478f5ba3fd844da030483a05aa32a8b1ff3dd108377d358b2862",
         "wasm32/code.hex": "sha256:abba48dae3fa92bea163acaf26240d5c3ed7e525db04c57d84a0175d716b5d51",
+        "wasm32/proof.json": "sha256:521cd97e06d6dca975710e19835443f10be97d6f325085e22ce2fcc348775d97",
+        "wasm32/spec.json": "sha256:cf95e57011b436d954a2c562756c065a1deb827f438bc17f93c2a4187e24a8c3",
         "wasm32/tests/public.json": "sha256:c138305accff97af7eed9fb66aa8509925eb3b28719087f78eb1756a3071beab"
       },
-      "bundle_digest": "sha256:5d0a82ae78b2e81a0599ccf4a36ec4c94b8a8d9238db5bf440246f8565d01837",
-      "tests_digest": "sha256:f955b7c678dcefb9ce0b0eacad4f53987c1717c1faef91ab92d5a63d67e8c520"
+      "bundle_digest": "sha256:7891fe894fb12dec1364b27db801fb95ae33bf276184aa93c803c343f028b5f0",
+      "tests_digest": "sha256:f955b7c678dcefb9ce0b0eacad4f53987c1717c1faef91ab92d5a63d67e8c520",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free): bit-exact ASCII identifier validation ([A-Za-z_][A-Za-z0-9_]* — empty/bad-start rejection, 1- and 2-byte exact witnesses, start/end char soundness on ok==1) and mem_unchanged_all."
     }
   }
 }
