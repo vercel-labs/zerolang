@@ -103,10 +103,13 @@
       "files": {
         "intent.md": "sha256:dce5abee49d88a5a8cde53825cbb89a089865ded917787438163feedbc0f2700",
         "tests/public.json": "sha256:6ad3e7a85471eba31a3db0a26d9780357bb8a840269de7264aace051d25c972c",
-        "x86_64/code.hex": "sha256:0f6a6d1a291c02932eef3ed2873eab160d46267f6c93c416527083f92507131a"
+        "x86_64/code.hex": "sha256:0f6a6d1a291c02932eef3ed2873eab160d46267f6c93c416527083f92507131a",
+        "x86_64/proof.json": "sha256:3a061d1d163553615c8c6f90808c13d085ee1ddadf76e69ec5a7f02160b27fb3",
+        "x86_64/spec.json": "sha256:3f7d3463d68cf6ec3eba31a6906215a90c67334d19d8664e5b0f24d6334318e9"
       },
-      "bundle_digest": "sha256:0149e6ec129a1a4553005cb5bf020b454b0e52be2cd57466426bf009a7c5c5f7",
-      "tests_digest": "sha256:653f98e9ca27260344bbdf9f77a4539986d3eccd86d81ab145dbc072c053c83b"
+      "bundle_digest": "sha256:2c9a360fb09c829a32369cecbc34defa9d63611266cc28ce8e1f7c1af139da18",
+      "tests_digest": "sha256:653f98e9ca27260344bbdf9f77a4539986d3eccd86d81ab145dbc072c053c83b",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, x86_64): mem_unchanged_all, off == -1 or (2 <= off <= len && buf[0] == '\"' && buf[off-1] == '\"'), short/non-quote/control-char rejection, exact witnesses for \"\", \"x\", and escaped \"\\\"\", and loop termination; longer escaped strings are additionally verified by the concrete test suite."
     },
     "arm64": {
       "id": "yaml-arm64/double_quoted_end",
@@ -221,11 +224,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:d59d8c9043c059a197249f54342a45950c6aa5ac3ac3ed0f3e1743b822013e9a",
+        "arm64/proof.json": "sha256:0bcd34a3e525ef317a1f0b5badd4813722096f2a798e00fc41b4ba8a154e3229",
+        "arm64/spec.json": "sha256:3f7d3463d68cf6ec3eba31a6906215a90c67334d19d8664e5b0f24d6334318e9",
         "intent.md": "sha256:dce5abee49d88a5a8cde53825cbb89a089865ded917787438163feedbc0f2700",
         "tests/public.json": "sha256:6ad3e7a85471eba31a3db0a26d9780357bb8a840269de7264aace051d25c972c"
       },
-      "bundle_digest": "sha256:8c83ae1fa78c1bfc2e4ed66375c43fe41b8397ea8d49e14f53c09973fcca3a53",
-      "tests_digest": "sha256:653f98e9ca27260344bbdf9f77a4539986d3eccd86d81ab145dbc072c053c83b"
+      "bundle_digest": "sha256:99927f73fefa719f0e22a8cebf181153d61f1a5bb107ce0f5262034f02b5ff75",
+      "tests_digest": "sha256:653f98e9ca27260344bbdf9f77a4539986d3eccd86d81ab145dbc072c053c83b",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, arm64): mem_unchanged_all, off == -1 or (2 <= off <= len && buf[0] == '\"' && buf[off-1] == '\"'), short/non-quote/control-char rejection, exact witnesses for \"\", \"x\", and escaped \"\\\"\", and loop termination; longer escaped strings are additionally verified by the concrete test suite."
     },
     "wasm32": {
       "id": "yaml-wasm/double_quoted_end",
@@ -280,10 +286,13 @@
       "files": {
         "intent.md": "sha256:dce5abee49d88a5a8cde53825cbb89a089865ded917787438163feedbc0f2700",
         "wasm32/code.hex": "sha256:8605b718bfff37e006ee91152fc21d310bfa1b1ece3e1b1a43c21ddd95a09fb1",
+        "wasm32/proof.json": "sha256:3e0340ae15aafdf712912f5b1dc075e5e6562b814fa21b12ea31f4b727551dbf",
+        "wasm32/spec.json": "sha256:dd477feb10497e0de7245c610a1d2a70651ed6fdf3dcb46af2e0f2650ae8410f",
         "wasm32/tests/public.json": "sha256:53917100089b0b9139b9618d09e857c8879d00996f4413eb42613c37d56c1bb7"
       },
-      "bundle_digest": "sha256:740a739bd1a16847d4ce9e05cbafe7e7cc1f9b597121c5e068db2d8d1eb13933",
-      "tests_digest": "sha256:63c06ea633245f98cbf880e3e4abf6f2057e06cb09fa31a87c11925533b44ba0"
+      "bundle_digest": "sha256:6dd198722840dc49c110110611a1112a15554cd4d3c28fbee13a322bf541ac40",
+      "tests_digest": "sha256:63c06ea633245f98cbf880e3e4abf6f2057e06cb09fa31a87c11925533b44ba0",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32): mem_unchanged_all, OOB -> -1, off == -1 or (2 <= off <= len && buf[0] == '\"' && buf[off-1] == '\"'), short/non-quote/control-char rejection, exact witnesses for \"\", \"x\", and escaped \"\\\"\", and loop termination; longer escaped strings are additionally verified by the concrete test suite."
     }
   }
 }

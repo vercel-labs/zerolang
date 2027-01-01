@@ -103,10 +103,13 @@
       "files": {
         "intent.md": "sha256:29083e1d1f71f877cf5181d2d3ce65d9d81e55038d82dd5e68cbf0b3253fac6b",
         "tests/public.json": "sha256:75c94f9738306944c7d2125a369bc5f4d2ea75359949c29cfe8c8975db11d62c",
-        "x86_64/code.hex": "sha256:f99fc391c5cc759f32845ca2a3a41d8b814c60c8984b8928d6c5f64e20e8314b"
+        "x86_64/code.hex": "sha256:f99fc391c5cc759f32845ca2a3a41d8b814c60c8984b8928d6c5f64e20e8314b",
+        "x86_64/proof.json": "sha256:0e77754b809c3df6b49d25673100ec5ba4bc9e7e71c0772443875669e72244ae",
+        "x86_64/spec.json": "sha256:2150c2deeac1ed9591c247aaaac2139efac0fb41447634307078e075d229f887"
       },
-      "bundle_digest": "sha256:a89c4c1280970ea318b4145d1b7466d7c080b0cf4270f5074a8f57dd8352f9d9",
-      "tests_digest": "sha256:ad8ab3997e35a56172921c127144301bdc347e129fff005de790b61a6e5f2e73"
+      "bundle_digest": "sha256:fc4102edc55122d170f59d5bee0bb415e0c7771c01e73bdfc32d24a4afe1bbec",
+      "tests_digest": "sha256:ad8ab3997e35a56172921c127144301bdc347e129fff005de790b61a6e5f2e73",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, x86_64): mem_unchanged_all, exact universal &anchor / *alias token length (0 iff len < 2 || buf[0] not in {'&','*'} || buf[1] is stop char; else 2 <= n <= len with forall k in [1, n) non-stop and buf[n] stop if n < len), and loop termination."
     },
     "arm64": {
       "id": "yaml-arm64/anchor_len",
@@ -221,11 +224,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:f7ee1306c3571a4c20337b33d07f750ddc330505de14daa9b5197a62ed0bc7a9",
+        "arm64/proof.json": "sha256:dfadae4f75fd993e86c42aef7c543961fbf9db6942ff836b131a569a31381c0b",
+        "arm64/spec.json": "sha256:54112f0174036530d638edc4dad1ee8f9b3ab1180e518c212b8e114836a0d0df",
         "intent.md": "sha256:29083e1d1f71f877cf5181d2d3ce65d9d81e55038d82dd5e68cbf0b3253fac6b",
         "tests/public.json": "sha256:75c94f9738306944c7d2125a369bc5f4d2ea75359949c29cfe8c8975db11d62c"
       },
-      "bundle_digest": "sha256:be6e8b4d86cdaee451c03d23947108b9b923f91b87e25ac7472b57a56841715a",
-      "tests_digest": "sha256:ad8ab3997e35a56172921c127144301bdc347e129fff005de790b61a6e5f2e73"
+      "bundle_digest": "sha256:97486ef43fa62087fadaf9a582c8ccc7606758a75bd55a1e74896610d70856fe",
+      "tests_digest": "sha256:ad8ab3997e35a56172921c127144301bdc347e129fff005de790b61a6e5f2e73",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): mem_unchanged_all, n == 0 iff len < 2 || buf[0] not in {'&','*'} || buf[1] is stop char, 2 <= n <= len with stop char at buf[n] if n < len, exact 2- and 3-byte token witnesses, and loop termination; longer anchor names are additionally verified by the concrete test suite."
     },
     "wasm32": {
       "id": "yaml-wasm/anchor_len",
@@ -280,10 +286,13 @@
       "files": {
         "intent.md": "sha256:29083e1d1f71f877cf5181d2d3ce65d9d81e55038d82dd5e68cbf0b3253fac6b",
         "wasm32/code.hex": "sha256:2ae5f8ad1e75da31bf05b0887f58cb9c76884a3a53bd4ea3d0c9a08b72fd8cfe",
+        "wasm32/proof.json": "sha256:d28726bf6281c83738e7ab2312818f2667f8067a3fe3faff82116bce459d3862",
+        "wasm32/spec.json": "sha256:37920dfd5126473994253150242d36af7bb41fafd1ec0186b86fa3f91e583883",
         "wasm32/tests/public.json": "sha256:903e039d5c4aa4ecf4023f5c0670f6d4fb40290dfafe1776eaa14e2629bf0dcf"
       },
-      "bundle_digest": "sha256:af65957ed0483abd5ebe0ec241cdb4a8a18099802fc4a02bb83a503b5695148d",
-      "tests_digest": "sha256:599fa34cbc389ba4147fed842f473508d1e51c1acdae25b9156bec5ab4ab0a0b"
+      "bundle_digest": "sha256:0b8dc10388d41de6f4ef484d1d47622968916894d8e93f9c1002dc9110c244ef",
+      "tests_digest": "sha256:599fa34cbc389ba4147fed842f473508d1e51c1acdae25b9156bec5ab4ab0a0b",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): mem_unchanged_all, OOB -> 0, n == 0 iff len < 2 || buf[0] not in {'&','*'} || buf[1] is stop char, 2 <= n <= len with stop char at buf[n] if n < len, exact 2- and 3-byte token witnesses, and loop termination; longer anchor names are additionally verified by the concrete test suite."
     }
   }
 }
