@@ -1659,7 +1659,9 @@ refused as `cov-empty-target`.
     an `ET_DYN` PIE `linux-x86_64` or `linux-aarch64` ELF64 target and author-supplied replacement
     bytes, runs `inspectForeignElf(..., { requireHardening: true })` as a pre-check (never a
     whole-image verification certificate; `whole_image_verified: false`), enforces single-entry
-    isolation (`target-icf-aliased`, `target-tail-shared`, `target-eh-landing-pad`, `reloc-overlap`,
+    isolation (`target-icf-aliased`, `splice-file-mapping-aliased`, `target-tail-shared` across
+    both symbolized siblings and full executable `PT_LOAD` segments including unsymbolized callers
+    in partially stripped PIEs, `exec-segment-unaligned`, `target-eh-landing-pad`, `reloc-overlap`,
     `ifunc-refused`, `elf-non-pie-unsupported`), entry landing-pad preservation
     (`missing-entry-landing-pad` whenever the original function starts with `endbr64` on x86-64 or
     `bti*`/`paciasp`/`pacibsp` on AArch64), strict frameless-leaf invariants
