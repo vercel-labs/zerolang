@@ -59,10 +59,13 @@
       "files": {
         "intent.md": "sha256:0980e0c6c318442cb045ff0ab1bbbb64c3dfce24f548d57e55e8ef2653eb7c4c",
         "tests/public.json": "sha256:a3368555d9bc38f05f410f8245be0a33aecb236666bd8001603fc76105150370",
-        "wasm32/code.hex": "sha256:672507fa45d62cfbdd0c2511c7d5c98d1ff4083ea76b16d836013acb4780ab28"
+        "wasm32/code.hex": "sha256:672507fa45d62cfbdd0c2511c7d5c98d1ff4083ea76b16d836013acb4780ab28",
+        "wasm32/proof.json": "sha256:4544bb34f5e23527dc8c2a1e5df63d3e0e02586568682aa131a230e1fcaee129",
+        "wasm32/spec.json": "sha256:66187efdf5fc9eb65fa159c8a6ec8575e17d017c3af032a6ed09dd083ade2948"
       },
-      "bundle_digest": "sha256:4a9bb94774e3ff1591daeded2b31c6418c74a2d937854e992c8076d061e1c087",
-      "tests_digest": "sha256:1d95fea39c913f64abda42c32ce8fbeb517afb958d95730d93d23fdd798ad14a"
+      "bundle_digest": "sha256:0a22c1d31689ecf4bb76f37c15ff5e3582d5b5b711ff87c35ff57c230b69dba2",
+      "tests_digest": "sha256:1d95fea39c913f64abda42c32ce8fbeb517afb958d95730d93d23fdd798ad14a",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, quantifier-free wasm32): mem_unchanged_all, 0 <= off <= len, universal non-whitespace stop byte (off < len => buf[off] not in {0x20,0x09,0x0a,0x0d}), exact behavior for len==0, immediate non-ws, and all 2^16 2-byte prefixes, and loop termination; longer whitespace prefixes are additionally verified by the concrete test suite."
     }
   }
 }
