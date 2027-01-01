@@ -1,0 +1,492 @@
+; font-arm64/hvar_advance_delta (linux-aarch64, zerolang-func-arm64-v2)
+; x0=buf (HVAR), x1=len (0..65536), x2=gid (0..65535), x3=coords (i16[]), x4=axis_count (0..64)
+; -> x0=rounded advance delta (i32 range) or -2147483649 (-0x80000001)
+0000: 3f 50 00 f1  ; cmp x1, #20
+0004: 83 3a 00 54  ; b.lo bad (0x754)
+0008: e6 ff 9f d2  ; movz x6, #0xffff
+000c: 5f 00 06 eb  ; cmp x2, x6
+0010: 28 3a 00 54  ; b.hi bad (0x754)
+0014: 9f 00 01 f1  ; cmp x4, #64
+0018: e8 39 00 54  ; b.hi bad (0x754)
+; validate all coords[0..axis_count] in [-16384, +16384]
+001c: 84 01 00 b4  ; cbz x4, coords_ok (0x4c)
+0020: 0f 00 80 d2  ; movz x15, #0
+0024: e6 ff 87 92  ; movn x6, #0x3fff
+0028: 0b 00 88 d2  ; movz x11, #0x4000
+002c: 71 78 af 78  ; cv_loop: ldrsh x17, [x3, x15, lsl #1]
+0030: 3f 02 06 eb  ; cmp x17, x6
+0034: 0b 39 00 54  ; b.lt bad (0x754)
+0038: 3f 02 0b eb  ; cmp x17, x11
+003c: cc 38 00 54  ; b.gt bad (0x754)
+0040: ef 05 00 91  ; add x15, x15, #1
+0044: ff 01 04 eb  ; cmp x15, x4
+0048: 23 ff ff 54  ; b.lo cv_loop (0x2c)
+; coords_ok: (0x004c) check HVAR major==1, minor==0
+004c: 06 00 40 39  ; ldrb w6, [x0, #0]
+0050: 0b 04 40 39  ; ldrb w11, [x0, #1]
+0054: 66 21 06 2a  ; orr w6, w11, w6, lsl #8
+0058: df 04 00 71  ; cmp w6, #1
+005c: c1 37 00 54  ; b.ne bad (0x754)
+0060: 06 08 40 39  ; ldrb w6, [x0, #2]
+0064: 0b 0c 40 39  ; ldrb w11, [x0, #3]
+0068: 66 21 06 2a  ; orr w6, w11, w6, lsl #8
+006c: 46 37 00 35  ; cbnz w6, bad (0x754)
+; ivsOff = u32be(buf+4) -> x12; check 20 <= ivsOff && ivsOff <= len && ivsOff+8 <= len
+0070: 0c 10 40 39  ; ldrb w12, [x0, #4]
+0074: 0b 14 40 39  ; ldrb w11, [x0, #5]
+0078: 6c 21 0c 2a  ; orr w12, w11, w12, lsl #8
+007c: 0b 18 40 39  ; ldrb w11, [x0, #6]
+0080: 6c 21 0c 2a  ; orr w12, w11, w12, lsl #8
+0084: 0b 1c 40 39  ; ldrb w11, [x0, #7]
+0088: 6c 21 0c 2a  ; orr w12, w11, w12, lsl #8
+008c: 9f 51 00 f1  ; cmp x12, #20
+0090: 23 36 00 54  ; b.lo bad (0x754)
+0094: 9f 01 01 eb  ; cmp x12, x1
+0098: e8 35 00 54  ; b.hi bad (0x754)
+009c: 86 21 00 91  ; add x6, x12, #8
+00a0: df 00 01 eb  ; cmp x6, x1
+00a4: 88 35 00 54  ; b.hi bad (0x754)
+; advOff = u32be(buf+8) -> x13
+00a8: 0d 20 40 39  ; ldrb w13, [x0, #8]
+00ac: 0b 24 40 39  ; ldrb w11, [x0, #9]
+00b0: 6d 21 0d 2a  ; orr w13, w11, w13, lsl #8
+00b4: 0b 28 40 39  ; ldrb w11, [x0, #10]
+00b8: 6d 21 0d 2a  ; orr w13, w11, w13, lsl #8
+00bc: 0b 2c 40 39  ; ldrb w11, [x0, #11]
+00c0: 6d 21 0d 2a  ; orr w13, w11, w13, lsl #8
+00c4: 8d 00 00 b5  ; cbnz x13, parse_dsim (0xd4)
+00c8: 09 00 80 d2  ; movz x9, #0                   ; outer = 0
+00cc: ea 03 02 aa  ; mov x10, x2                   ; inner = gid
+00d0: 6a 00 00 14  ; b ivs_start (0x278)
+; parse_dsim: (0x00d4) check advOff <= len && advOff+4 <= len
+00d4: bf 01 01 eb  ; cmp x13, x1
+00d8: e8 33 00 54  ; b.hi bad (0x754)
+00dc: a6 11 00 91  ; add x6, x13, #4
+00e0: df 00 01 eb  ; cmp x6, x1
+00e4: 88 33 00 54  ; b.hi bad (0x754)
+; read fmt(w6) and ef(w11) at x14 = advOff
+00e8: ee 03 0d aa  ; mov x14, x13
+00ec: df 01 01 eb  ; cmp x14, x1
+00f0: 22 33 00 54  ; b.hs bad (0x754)
+00f4: 06 68 6e 38  ; ldrb w6, [x0, x14]
+00f8: ce 05 00 91  ; add x14, x14, #1
+00fc: df 01 01 eb  ; cmp x14, x1
+0100: a2 32 00 54  ; b.hs bad (0x754)
+0104: 0b 68 6e 38  ; ldrb w11, [x0, x14]
+0108: 7f 05 1a 72  ; tst w11, #0xc0
+010c: 41 32 00 54  ; b.ne bad (0x754)
+0110: 6f 0d 00 12  ; and w15, w11, #0xf
+0114: ef 05 00 91  ; add x15, x15, #1              ; ib (1..16)
+0118: 70 7d 04 53  ; lsr w16, w11, #4
+011c: 10 06 00 12  ; and w16, w16, #3
+0120: 10 06 00 91  ; add x16, x16, #1              ; es (1..4)
+0124: ce 05 00 91  ; add x14, x14, #1              ; x14 = advOff + 2
+0128: 86 01 00 35  ; cbnz w6, dsim_f1 (0x158)
+; fmt == 0: hdr(x7)=4, mc(x8)=u16be(advOff+2)
+012c: 87 00 80 d2  ; movz x7, #4
+0130: df 01 01 eb  ; cmp x14, x1
+0134: 02 31 00 54  ; b.hs bad (0x754)
+0138: 08 68 6e 38  ; ldrb w8, [x0, x14]
+013c: ce 05 00 91  ; add x14, x14, #1
+0140: df 01 01 eb  ; cmp x14, x1
+0144: 82 30 00 54  ; b.hs bad (0x754)
+0148: 11 68 6e 38  ; ldrb w17, [x0, x14]
+014c: 28 22 08 2a  ; orr w8, w17, w8, lsl #8
+0150: 08 3d 00 12  ; and w8, w8, #0xffff
+0154: 19 00 00 14  ; b dsim_have_mc (0x1b8)
+; dsim_f1: (0x0158) -- WAIT 0128 cbnz target is 0x158 (12 insns = 0x30 -> 0x35000186)!
+0158: df 04 00 71  ; cmp w6, #1
+015c: c1 2f 00 54  ; b.ne bad (0x754)
+0160: a6 19 00 91  ; add x6, x13, #6
+0164: df 00 01 eb  ; cmp x6, x1
+0168: 68 2f 00 54  ; b.hi bad (0x754)
+016c: c7 00 80 d2  ; movz x7, #6
+0170: df 01 01 eb  ; cmp x14, x1
+0174: 02 2f 00 54  ; b.hs bad (0x754)
+0178: 08 68 6e 38  ; ldrb w8, [x0, x14]
+017c: ce 05 00 91  ; add x14, x14, #1
+0180: df 01 01 eb  ; cmp x14, x1
+0184: 82 2e 00 54  ; b.hs bad (0x754)
+0188: 11 68 6e 38  ; ldrb w17, [x0, x14]
+018c: 28 22 08 2a  ; orr w8, w17, w8, lsl #8
+0190: ce 05 00 91  ; add x14, x14, #1
+0194: df 01 01 eb  ; cmp x14, x1
+0198: e2 2d 00 54  ; b.hs bad (0x754)
+019c: 11 68 6e 38  ; ldrb w17, [x0, x14]
+01a0: 28 22 08 2a  ; orr w8, w17, w8, lsl #8
+01a4: ce 05 00 91  ; add x14, x14, #1
+01a8: df 01 01 eb  ; cmp x14, x1
+01ac: 42 2d 00 54  ; b.hs bad (0x754)
+01b0: 11 68 6e 38  ; ldrb w17, [x0, x14]
+01b4: 28 22 08 2a  ; orr w8, w17, w8, lsl #8
+; dsim_have_mc: (0x01b8) -- note 0154 b target = 0x1b8 ((0x1b8-0x154)/4 = 25 = 0x19)!
+01b8: e8 2c 00 b4  ; cbz x8, bad (0x754)
+01bc: 1f 01 01 eb  ; cmp x8, x1
+01c0: a8 2c 00 54  ; b.hi bad (0x754)
+01c4: 06 7d 10 9b  ; mul x6, x8, x16
+01c8: c6 00 07 8b  ; add x6, x6, x7
+01cc: c6 00 0d 8b  ; add x6, x6, x13
+01d0: df 00 01 eb  ; cmp x6, x1
+01d4: 08 2c 00 54  ; b.hi bad (0x754)
+; eff = min(gid, mc-1); off(x14) = advOff + hdr + eff * es
+01d8: 0e 05 00 d1  ; sub x14, x8, #1
+01dc: 5f 00 0e eb  ; cmp x2, x14
+01e0: 4e 30 8e 9a  ; csel x14, x2, x14, lo
+01e4: ce 7d 10 9b  ; mul x14, x14, x16
+01e8: ce 01 07 8b  ; add x14, x14, x7
+01ec: ce 01 0d 8b  ; add x14, x14, x13
+; read es bytes big-endian into x8 (val)
+01f0: df 01 01 eb  ; cmp x14, x1
+01f4: 02 2b 00 54  ; b.hs bad (0x754)
+01f8: 08 68 6e 38  ; ldrb w8, [x0, x14]
+01fc: 1f 0a 00 f1  ; cmp x16, #2
+0200: 83 02 00 54  ; b.lo dsim_split (0x250)
+0204: ce 05 00 91  ; add x14, x14, #1
+0208: df 01 01 eb  ; cmp x14, x1
+020c: 42 2a 00 54  ; b.hs bad (0x754)
+0210: 11 68 6e 38  ; ldrb w17, [x0, x14]
+0214: 28 22 08 2a  ; orr w8, w17, w8, lsl #8
+0218: 1f 0e 00 f1  ; cmp x16, #3
+021c: a3 01 00 54  ; b.lo dsim_split (0x250)
+0220: ce 05 00 91  ; add x14, x14, #1
+0224: df 01 01 eb  ; cmp x14, x1
+0228: 62 29 00 54  ; b.hs bad (0x754)
+022c: 11 68 6e 38  ; ldrb w17, [x0, x14]
+0230: 28 22 08 2a  ; orr w8, w17, w8, lsl #8
+0234: 1f 12 00 f1  ; cmp x16, #4
+0238: c3 00 00 54  ; b.lo dsim_split (0x250)
+023c: ce 05 00 91  ; add x14, x14, #1
+0240: df 01 01 eb  ; cmp x14, x1
+0244: 82 28 00 54  ; b.hs bad (0x754)
+0248: 11 68 6e 38  ; ldrb w17, [x0, x14]
+024c: 28 22 08 2a  ; orr w8, w17, w8, lsl #8
+; dsim_split: (0x0250) outer(x9) = val >> ib, check outer <= 65535; inner(x10) = val & ((1<<ib)-1)
+0250: 09 25 cf 9a  ; lsr x9, x8, x15
+0254: e6 ff 9f d2  ; movz x6, #0xffff
+0258: 3f 01 06 eb  ; cmp x9, x6
+025c: c8 27 00 54  ; b.hi bad (0x754)
+0260: 29 3d 00 12  ; and w9, w9, #0xffff
+0264: 26 00 80 d2  ; movz x6, #1
+0268: c6 20 cf 9a  ; lsl x6, x6, x15
+026c: c6 04 00 d1  ; sub x6, x6, #1
+0270: 0a 01 06 8a  ; and x10, x8, x6
+0274: 4a 3d 00 12  ; and w10, w10, #0xffff
+; ivs_start: (0x0270) x12=ivsOff, x9=outer, x10=inner
+; read IVS header at x15 = x12: fmt==1, regRel->x5, dataCnt->x6
+0278: ef 03 0c aa  ; mov x15, x12
+027c: ff 01 01 eb  ; cmp x15, x1
+0280: a2 26 00 54  ; b.hs bad (0x754)
+0284: 06 68 6f 38  ; ldrb w6, [x0, x15]
+0288: ef 05 00 91  ; add x15, x15, #1
+028c: ff 01 01 eb  ; cmp x15, x1
+0290: 22 26 00 54  ; b.hs bad (0x754)
+0294: 0b 68 6f 38  ; ldrb w11, [x0, x15]
+0298: 66 21 06 2a  ; orr w6, w11, w6, lsl #8
+029c: df 04 00 71  ; cmp w6, #1
+02a0: a1 25 00 54  ; b.ne bad (0x754)
+; regRel = u32be(ivsOff + 2) -> x5
+02a4: ef 05 00 91  ; add x15, x15, #1
+02a8: ff 01 01 eb  ; cmp x15, x1
+02ac: 42 25 00 54  ; b.hs bad (0x754)
+02b0: 05 68 6f 38  ; ldrb w5, [x0, x15]
+02b4: ef 05 00 91  ; add x15, x15, #1
+02b8: ff 01 01 eb  ; cmp x15, x1
+02bc: c2 24 00 54  ; b.hs bad (0x754)
+02c0: 0b 68 6f 38  ; ldrb w11, [x0, x15]
+02c4: 65 21 05 2a  ; orr w5, w11, w5, lsl #8
+02c8: ef 05 00 91  ; add x15, x15, #1
+02cc: ff 01 01 eb  ; cmp x15, x1
+02d0: 22 24 00 54  ; b.hs bad (0x754)
+02d4: 0b 68 6f 38  ; ldrb w11, [x0, x15]
+02d8: 65 21 05 2a  ; orr w5, w11, w5, lsl #8
+02dc: ef 05 00 91  ; add x15, x15, #1
+02e0: ff 01 01 eb  ; cmp x15, x1
+02e4: 82 23 00 54  ; b.hs bad (0x754)
+02e8: 0b 68 6f 38  ; ldrb w11, [x0, x15]
+02ec: 65 21 05 2a  ; orr w5, w11, w5, lsl #8
+02f0: bf 00 01 eb  ; cmp x5, x1
+02f4: 08 23 00 54  ; b.hi bad (0x754)
+02f8: a5 00 0c 8b  ; add x5, x5, x12               ; regAbs = ivsOff + regRel
+02fc: bf 00 01 eb  ; cmp x5, x1
+0300: a8 22 00 54  ; b.hi bad (0x754)
+0304: a6 10 00 91  ; add x6, x5, #4
+0308: df 00 01 eb  ; cmp x6, x1
+030c: 48 22 00 54  ; b.hi bad (0x754)
+; dataCnt = u16be(ivsOff + 6) -> x6
+0310: ef 05 00 91  ; add x15, x15, #1
+0314: ff 01 01 eb  ; cmp x15, x1
+0318: e2 21 00 54  ; b.hs bad (0x754)
+031c: 06 68 6f 38  ; ldrb w6, [x0, x15]
+0320: ef 05 00 91  ; add x15, x15, #1
+0324: ff 01 01 eb  ; cmp x15, x1
+0328: 62 21 00 54  ; b.hs bad (0x754)
+032c: 0b 68 6f 38  ; ldrb w11, [x0, x15]
+0330: 66 21 06 2a  ; orr w6, w11, w6, lsl #8
+0334: c6 3c 00 12  ; and w6, w6, #0xffff
+0338: 3f 01 06 eb  ; cmp x9, x6
+033c: c2 20 00 54  ; b.hs bad (0x754)
+0340: c6 f4 7e d3  ; lsl x6, x6, #2
+0344: c6 00 0c 8b  ; add x6, x6, x12
+0348: c6 20 00 91  ; add x6, x6, #8
+034c: df 00 01 eb  ; cmp x6, x1
+0350: 28 20 00 54  ; b.hi bad (0x754)
+; dataRel = u32be(ivsOff + 8 + outer*4) -> x14
+0354: 2f f5 7e d3  ; lsl x15, x9, #2
+0358: ef 01 0c 8b  ; add x15, x15, x12
+035c: ef 21 00 91  ; add x15, x15, #8
+0360: ff 01 01 eb  ; cmp x15, x1
+0364: 82 1f 00 54  ; b.hs bad (0x754)
+0368: 0e 68 6f 38  ; ldrb w14, [x0, x15]
+036c: ef 05 00 91  ; add x15, x15, #1
+0370: ff 01 01 eb  ; cmp x15, x1
+0374: 02 1f 00 54  ; b.hs bad (0x754)
+0378: 0b 68 6f 38  ; ldrb w11, [x0, x15]
+037c: 6e 21 0e 2a  ; orr w14, w11, w14, lsl #8
+0380: ef 05 00 91  ; add x15, x15, #1
+0384: ff 01 01 eb  ; cmp x15, x1
+0388: 62 1e 00 54  ; b.hs bad (0x754)
+038c: 0b 68 6f 38  ; ldrb w11, [x0, x15]
+0390: 6e 21 0e 2a  ; orr w14, w11, w14, lsl #8
+0394: ef 05 00 91  ; add x15, x15, #1
+0398: ff 01 01 eb  ; cmp x15, x1
+039c: c2 1d 00 54  ; b.hs bad (0x754)
+03a0: 0b 68 6f 38  ; ldrb w11, [x0, x15]
+03a4: 6e 21 0e 2a  ; orr w14, w11, w14, lsl #8
+03a8: 2e 1d 00 b4  ; cbz x14, ret_zero (0x74c)
+03ac: df 01 01 eb  ; cmp x14, x1
+03b0: 28 1d 00 54  ; b.hi bad (0x754)
+03b4: ce 01 0c 8b  ; add x14, x14, x12             ; dataAbs = ivsOff + dataRel
+03b8: df 01 01 eb  ; cmp x14, x1
+03bc: c8 1c 00 54  ; b.hi bad (0x754)
+03c0: c7 19 00 91  ; add x7, x14, #6               ; ridx_base = dataAbs + 6
+03c4: ff 00 01 eb  ; cmp x7, x1
+03c8: 68 1c 00 54  ; b.hi bad (0x754)
+; === Below is 100% identical to ivs_delta_eval (shifted by +0x2a4 from 0x120 -> 0x3c4)! ===
+03cc: ef 03 05 aa  ; mov x15, x5
+03d0: ff 01 01 eb  ; cmp x15, x1
+03d4: 02 1c 00 54  ; b.hs bad (0x754)
+03d8: 06 68 6f 38  ; ldrb w6, [x0, x15]
+03dc: ef 05 00 91  ; add x15, x15, #1
+03e0: ff 01 01 eb  ; cmp x15, x1
+03e4: 82 1b 00 54  ; b.hs bad (0x754)
+03e8: 0b 68 6f 38  ; ldrb w11, [x0, x15]
+03ec: 66 21 06 2a  ; orr w6, w11, w6, lsl #8
+03f0: c6 3c 00 12  ; and w6, w6, #0xffff
+03f4: df 00 04 eb  ; cmp x6, x4
+03f8: e1 1a 00 54  ; b.ne bad (0x754)
+03fc: ef 05 00 91  ; add x15, x15, #1
+0400: ff 01 01 eb  ; cmp x15, x1
+0404: 82 1a 00 54  ; b.hs bad (0x754)
+0408: 10 68 6f 38  ; ldrb w16, [x0, x15]
+040c: ef 05 00 91  ; add x15, x15, #1
+0410: ff 01 01 eb  ; cmp x15, x1
+0414: 02 1a 00 54  ; b.hs bad (0x754)
+0418: 0b 68 6f 38  ; ldrb w11, [x0, x15]
+041c: 70 21 10 2a  ; orr w16, w11, w16, lsl #8
+0420: 10 3e 00 12  ; and w16, w16, #0xffff
+0424: 06 7e 04 9b  ; mul x6, x16, x4
+0428: c6 04 06 8b  ; add x6, x6, x6, lsl #1
+042c: c6 f8 7f d3  ; lsl x6, x6, #1
+0430: c6 00 05 8b  ; add x6, x6, x5
+0434: c6 10 00 91  ; add x6, x6, #4
+0438: df 00 01 eb  ; cmp x6, x1
+043c: c8 18 00 54  ; b.hi bad (0x754)
+0440: a5 80 10 aa  ; orr x5, x5, x16, lsl #32
+0444: ef 03 0e aa  ; mov x15, x14
+0448: ff 01 01 eb  ; cmp x15, x1
+044c: 42 18 00 54  ; b.hs bad (0x754)
+0450: 06 68 6f 38  ; ldrb w6, [x0, x15]
+0454: ef 05 00 91  ; add x15, x15, #1
+0458: ff 01 01 eb  ; cmp x15, x1
+045c: c2 17 00 54  ; b.hs bad (0x754)
+0460: 11 68 6f 38  ; ldrb w17, [x0, x15]
+0464: 26 22 06 2a  ; orr w6, w17, w6, lsl #8
+0468: c6 3c 00 12  ; and w6, w6, #0xffff
+046c: 5f 01 06 eb  ; cmp x10, x6
+0470: 22 17 00 54  ; b.hs bad (0x754)
+0474: ef 05 00 91  ; add x15, x15, #1
+0478: ff 01 01 eb  ; cmp x15, x1
+047c: c2 16 00 54  ; b.hs bad (0x754)
+0480: 0b 68 6f 38  ; ldrb w11, [x0, x15]
+0484: ef 05 00 91  ; add x15, x15, #1
+0488: ff 01 01 eb  ; cmp x15, x1
+048c: 42 16 00 54  ; b.hs bad (0x754)
+0490: 11 68 6f 38  ; ldrb w17, [x0, x15]
+0494: 2b 22 0b 2a  ; orr w11, w17, w11, lsl #8
+0498: 6b 3d 00 12  ; and w11, w11, #0xffff
+049c: ef 05 00 91  ; add x15, x15, #1
+04a0: ff 01 01 eb  ; cmp x15, x1
+04a4: 82 15 00 54  ; b.hs bad (0x754)
+04a8: 10 68 6f 38  ; ldrb w16, [x0, x15]
+04ac: ef 05 00 91  ; add x15, x15, #1
+04b0: ff 01 01 eb  ; cmp x15, x1
+04b4: 02 15 00 54  ; b.hs bad (0x754)
+04b8: 11 68 6f 38  ; ldrb w17, [x0, x15]
+04bc: 30 22 10 2a  ; orr w16, w17, w16, lsl #8
+04c0: 10 3e 00 12  ; and w16, w16, #0xffff
+04c4: 1f 02 04 f1  ; cmp x16, #256
+04c8: 68 14 00 54  ; b.hi bad (0x754)
+04cc: 71 39 00 12  ; and w17, w11, #0x7fff
+04d0: 3f 02 10 eb  ; cmp x17, x16
+04d4: 08 14 00 54  ; b.hi bad (0x754)
+04d8: 11 02 11 8b  ; add x17, x16, x17
+04dc: 4b 00 78 36  ; tbz w11, #15, +8 (0x4e4)
+04e0: 31 fa 7f d3  ; lsl x17, x17, #1
+04e4: e8 04 10 8b  ; add x8, x7, x16, lsl #1
+04e8: c6 7c 11 9b  ; mul x6, x6, x17
+04ec: c6 00 08 8b  ; add x6, x6, x8
+04f0: df 00 01 eb  ; cmp x6, x1
+04f4: 08 13 00 54  ; b.hi bad (0x754)
+04f8: 4a 7d 11 9b  ; mul x10, x10, x17
+04fc: 08 01 0a 8b  ; add x8, x8, x10
+0500: e7 80 0b aa  ; orr x7, x7, x11, lsl #32
+0504: ea 03 10 aa  ; mov x10, x16
+0508: 2a 12 00 b4  ; cbz x10, ret_zero (0x74c)
+050c: 02 00 80 d2  ; movz x2, #0
+0510: 09 00 80 d2  ; movz x9, #0
+0514: eb fc 60 d3  ; outer_loop: lsr x11, x7, #32
+0518: 66 fd 4f d3  ; lsr x6, x11, #15
+051c: 6b 39 00 12  ; and w11, w11, #0x7fff
+0520: 3f 01 0b eb  ; cmp x9, x11
+0524: e6 00 00 b5  ; cbnz x6, lw1_branch (0x540)
+0528: e3 00 00 54  ; b.lo read_i16 (0x544)
+052c: 1f 01 01 eb  ; read_i8: cmp x8, x1
+0530: 22 11 00 54  ; b.hs bad (0x754)
+0534: 0c 68 a8 38  ; ldrsb x12, [x0, x8]
+0538: 08 05 00 91  ; add x8, x8, #1
+053c: 21 00 00 14  ; b have_delta (0x5c0)
+0540: 83 01 00 54  ; lw1_branch: b.lo read_i32 (0x570)
+0544: 1f 01 01 eb  ; read_i16: cmp x8, x1
+0548: 62 10 00 54  ; b.hs bad (0x754)
+054c: 0c 68 68 38  ; ldrb w12, [x0, x8]
+0550: 08 05 00 91  ; add x8, x8, #1
+0554: 1f 01 01 eb  ; cmp x8, x1
+0558: e2 0f 00 54  ; b.hs bad (0x754)
+055c: 11 68 68 38  ; ldrb w17, [x0, x8]
+0560: 2c 22 0c 2a  ; orr w12, w17, w12, lsl #8
+0564: 8c 3d 40 93  ; sxth x12, w12
+0568: 08 05 00 91  ; add x8, x8, #1
+056c: 15 00 00 14  ; b have_delta (0x5c0)
+0570: 1f 01 01 eb  ; read_i32: cmp x8, x1
+0574: 02 0f 00 54  ; b.hs bad (0x754)
+0578: 0c 68 68 38  ; ldrb w12, [x0, x8]
+057c: 08 05 00 91  ; add x8, x8, #1
+0580: 1f 01 01 eb  ; cmp x8, x1
+0584: 82 0e 00 54  ; b.hs bad (0x754)
+0588: 11 68 68 38  ; ldrb w17, [x0, x8]
+058c: 2c 22 0c 2a  ; orr w12, w17, w12, lsl #8
+0590: 08 05 00 91  ; add x8, x8, #1
+0594: 1f 01 01 eb  ; cmp x8, x1
+0598: e2 0d 00 54  ; b.hs bad (0x754)
+059c: 11 68 68 38  ; ldrb w17, [x0, x8]
+05a0: 2c 22 0c 2a  ; orr w12, w17, w12, lsl #8
+05a4: 08 05 00 91  ; add x8, x8, #1
+05a8: 1f 01 01 eb  ; cmp x8, x1
+05ac: 42 0d 00 54  ; b.hs bad (0x754)
+05b0: 11 68 68 38  ; ldrb w17, [x0, x8]
+05b4: 2c 22 0c 2a  ; orr w12, w17, w12, lsl #8
+05b8: 8c 7d 40 93  ; sxtw x12, w12
+05bc: 08 05 00 91  ; add x8, x8, #1
+05c0: ee 40 00 12  ; have_delta: and w14, w7, #0x1ffff
+05c4: ce 05 09 8b  ; add x14, x14, x9, lsl #1
+05c8: df 01 01 eb  ; cmp x14, x1
+05cc: 42 0c 00 54  ; b.hs bad (0x754)
+05d0: 06 68 6e 38  ; ldrb w6, [x0, x14]
+05d4: ce 05 00 91  ; add x14, x14, #1
+05d8: df 01 01 eb  ; cmp x14, x1
+05dc: c2 0b 00 54  ; b.hs bad (0x754)
+05e0: 11 68 6e 38  ; ldrb w17, [x0, x14]
+05e4: 26 22 06 2a  ; orr w6, w17, w6, lsl #8
+05e8: c6 3c 00 12  ; and w6, w6, #0xffff
+05ec: ab fc 60 d3  ; lsr x11, x5, #32
+05f0: df 00 0b eb  ; cmp x6, x11
+05f4: 02 0b 00 54  ; b.hs bad (0x754)
+05f8: 0d 00 88 d2  ; movz x13, #0x4000
+05fc: 44 09 00 b4  ; cbz x4, after_inner (0x724)
+0600: ce 7c 04 9b  ; mul x14, x6, x4
+0604: ce 05 0e 8b  ; add x14, x14, x14, lsl #1
+0608: ce f9 7f d3  ; lsl x14, x14, #1
+060c: a6 40 00 12  ; and w6, w5, #0x1ffff
+0610: ce 01 06 8b  ; add x14, x14, x6
+0614: ce 11 00 91  ; add x14, x14, #4
+0618: 0f 00 80 d2  ; movz x15, #0
+061c: ed 07 00 b4  ; inner_loop: cbz x13, inner_next (0x718)
+0620: df 01 01 eb  ; cmp x14, x1
+0624: 82 09 00 54  ; b.hs bad (0x754)
+0628: 06 68 6e 38  ; ldrb w6, [x0, x14]
+062c: ce 05 00 91  ; add x14, x14, #1
+0630: df 01 01 eb  ; cmp x14, x1
+0634: 02 09 00 54  ; b.hs bad (0x754)
+0638: 11 68 6e 38  ; ldrb w17, [x0, x14]
+063c: 26 22 06 2a  ; orr w6, w17, w6, lsl #8
+0640: c6 3c 40 93  ; sxth x6, w6
+0644: ce 05 00 91  ; add x14, x14, #1
+0648: df 01 01 eb  ; cmp x14, x1
+064c: 42 08 00 54  ; b.hs bad (0x754)
+0650: 0b 68 6e 38  ; ldrb w11, [x0, x14]
+0654: ce 05 00 91  ; add x14, x14, #1
+0658: df 01 01 eb  ; cmp x14, x1
+065c: c2 07 00 54  ; b.hs bad (0x754)
+0660: 11 68 6e 38  ; ldrb w17, [x0, x14]
+0664: 2b 22 0b 2a  ; orr w11, w17, w11, lsl #8
+0668: 6b 3d 40 93  ; sxth x11, w11
+066c: ce 05 00 91  ; add x14, x14, #1
+0670: df 01 01 eb  ; cmp x14, x1
+0674: 02 07 00 54  ; b.hs bad (0x754)
+0678: 10 68 6e 38  ; ldrb w16, [x0, x14]
+067c: ce 05 00 91  ; add x14, x14, #1
+0680: df 01 01 eb  ; cmp x14, x1
+0684: 82 06 00 54  ; b.hs bad (0x754)
+0688: 11 68 6e 38  ; ldrb w17, [x0, x14]
+068c: 30 22 10 2a  ; orr w16, w17, w16, lsl #8
+0690: 10 3e 40 93  ; sxth x16, w16
+0694: ce 05 00 91  ; add x14, x14, #1
+0698: 71 78 af 78  ; ldrsh x17, [x3, x15, lsl #1]
+069c: eb 03 00 b4  ; cbz x11, inner_next (0x718)
+06a0: 3f 02 0b eb  ; cmp x17, x11
+06a4: a0 03 00 54  ; b.eq inner_next (0x718)
+06a8: df 00 0b eb  ; cmp x6, x11
+06ac: 6c 03 00 54  ; b.gt inner_next (0x718)
+06b0: 7f 01 10 eb  ; cmp x11, x16
+06b4: 2c 03 00 54  ; b.gt inner_next (0x718)
+06b8: df 00 00 f1  ; cmp x6, #0
+06bc: 6a 00 00 54  ; b.ge chk_range (0x6c8)
+06c0: 1f 02 00 f1  ; cmp x16, #0
+06c4: ac 02 00 54  ; b.gt inner_next (0x718)
+06c8: 3f 02 06 eb  ; chk_range: cmp x17, x6
+06cc: 4b 02 00 54  ; b.lt zero_scalar (0x714)
+06d0: 3f 02 10 eb  ; cmp x17, x16
+06d4: 0c 02 00 54  ; b.gt zero_scalar (0x714)
+06d8: 3f 02 0b eb  ; cmp x17, x11
+06dc: ca 00 00 54  ; b.ge hi_side (0x6f4)
+06e0: 31 02 06 cb  ; sub x17, x17, x6
+06e4: 31 c6 72 d3  ; lsl x17, x17, #14
+06e8: 6b 01 06 cb  ; sub x11, x11, x6
+06ec: 31 0e cb 9a  ; sdiv x17, x17, x11
+06f0: 05 00 00 14  ; b mul_scalar (0x704)
+06f4: 11 02 11 cb  ; hi_side: sub x17, x16, x17
+06f8: 31 c6 72 d3  ; lsl x17, x17, #14
+06fc: 10 02 0b cb  ; sub x16, x16, x11
+0700: 31 0e d0 9a  ; sdiv x17, x17, x16
+0704: ad 7d 11 9b  ; mul_scalar: mul x13, x13, x17
+0708: ad 09 40 91  ; add x13, x13, #0x2000
+070c: ad fd 4e 93  ; asr x13, x13, #14
+0710: 02 00 00 14  ; b inner_next (0x718)
+0714: 0d 00 80 d2  ; zero_scalar: movz x13, #0
+0718: ef 05 00 91  ; inner_next: add x15, x15, #1
+071c: ff 01 04 eb  ; cmp x15, x4
+0720: e3 f7 ff 54  ; b.lo inner_loop (0x61c)
+0724: 82 09 0d 9b  ; after_inner: madd x2, x12, x13, x2
+0728: 29 05 00 91  ; add x9, x9, #1
+072c: 3f 01 0a eb  ; cmp x9, x10
+0730: 23 ef ff 54  ; b.lo outer_loop (0x514)
+0734: 42 08 40 91  ; done: add x2, x2, #0x2000
+0738: 40 fc 4e 93  ; asr x0, x2, #14
+073c: 06 7c 40 93  ; sxtw x6, w0
+0740: 1f 00 06 eb  ; cmp x0, x6
+0744: 81 00 00 54  ; b.ne bad (0x754)
+0748: c0 03 5f d6  ; ret
+074c: 00 00 80 d2  ; ret_zero: movz x0, #0
+0750: c0 03 5f d6  ; ret
+0754: 00 00 b0 92  ; bad: movn x0, #0x8000, lsl #16
+0758: c0 03 5f d6  ; ret

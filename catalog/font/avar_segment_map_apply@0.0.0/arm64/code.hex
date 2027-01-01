@@ -1,0 +1,131 @@
+; font-arm64/avar_segment_map_apply (linux-aarch64, zerolang-func-arm64-v2)
+; x0=buf (avar table), x1=len (0..65536), x2=axis_idx (0..63), x3=coord (F2DOT14 i32 in -16384..16384)
+; -> x0=mapped F2DOT14 (-32768..32767) or -32769
+0000: 63 7c 40 93  ; sxtw x3, w3
+0004: e4 ff 87 92  ; movn x4, #0x3fff         ; -16384
+0008: 7f 00 04 eb  ; cmp x3, x4
+000c: 6b 0f 00 54  ; b.lt bad (0x1f8)
+0010: 04 00 88 d2  ; movz x4, #0x4000         ; +16384
+0014: 7f 00 04 eb  ; cmp x3, x4
+0018: 0c 0f 00 54  ; b.gt bad (0x1f8)
+001c: 3f 20 00 f1  ; cmp x1, #8
+0020: c3 0e 00 54  ; b.lo bad (0x1f8)
+0024: 5f fc 00 f1  ; cmp x2, #63
+0028: 88 0e 00 54  ; b.hi bad (0x1f8)
+002c: 04 00 40 39  ; ldrb w4, [x0, #0]
+0030: 05 04 40 39  ; ldrb w5, [x0, #1]
+0034: a4 20 04 2a  ; orr w4, w5, w4, lsl #8
+0038: 9f 04 00 71  ; cmp w4, #1
+003c: e1 0d 00 54  ; b.ne bad (0x1f8)
+0040: 04 08 40 39  ; ldrb w4, [x0, #2]
+0044: 05 0c 40 39  ; ldrb w5, [x0, #3]
+0048: a4 20 04 2a  ; orr w4, w5, w4, lsl #8
+004c: 64 0d 00 35  ; cbnz w4, bad (0x1f8)
+0050: 04 18 40 39  ; ldrb w4, [x0, #6]
+0054: 05 1c 40 39  ; ldrb w5, [x0, #7]
+0058: a4 20 04 2a  ; orr w4, w5, w4, lsl #8
+005c: 5f 00 04 eb  ; cmp x2, x4
+0060: c2 0c 00 54  ; b.hs bad (0x1f8)
+0064: 04 01 80 d2  ; movz x4, #8              ; off = 8
+0068: e5 03 02 aa  ; mov x5, x2               ; rem = axis_idx (0..63)
+006c: 05 02 00 b4  ; cbz x5, target_map (0xac)
+0070: 9f 00 01 eb  ; skip_loop: cmp x4, x1
+0074: 22 0c 00 54  ; b.hs bad (0x1f8)
+0078: 06 68 64 38  ; ldrb w6, [x0, x4]
+007c: 84 04 00 91  ; add x4, x4, #1
+0080: 9f 00 01 eb  ; cmp x4, x1
+0084: a2 0b 00 54  ; b.hs bad (0x1f8)
+0088: 07 68 64 38  ; ldrb w7, [x0, x4]
+008c: e6 20 06 2a  ; orr w6, w7, w6, lsl #8
+0090: c6 3c 00 12  ; and w6, w6, #0xffff
+0094: 84 04 00 91  ; add x4, x4, #1
+0098: 84 08 06 8b  ; add x4, x4, x6, lsl #2
+009c: 9f 00 01 eb  ; cmp x4, x1
+00a0: c8 0a 00 54  ; b.hi bad (0x1f8)
+00a4: a5 04 00 d1  ; sub x5, x5, #1
+00a8: 45 fe ff b5  ; cbnz x5, skip_loop (0x70)
+00ac: 9f 00 01 eb  ; target_map: cmp x4, x1
+00b0: 42 0a 00 54  ; b.hs bad (0x1f8)
+00b4: 05 68 64 38  ; ldrb w5, [x0, x4]
+00b8: 84 04 00 91  ; add x4, x4, #1
+00bc: 9f 00 01 eb  ; cmp x4, x1
+00c0: c2 09 00 54  ; b.hs bad (0x1f8)
+00c4: 07 68 64 38  ; ldrb w7, [x0, x4]
+00c8: e5 20 05 2a  ; orr w5, w7, w5, lsl #8
+00cc: a5 3c 00 12  ; and w5, w5, #0xffff
+00d0: 84 04 00 91  ; add x4, x4, #1
+00d4: bf 00 04 f1  ; cmp x5, #256
+00d8: 08 09 00 54  ; b.hi bad (0x1f8)
+00dc: 86 08 05 8b  ; add x6, x4, x5, lsl #2
+00e0: df 00 01 eb  ; cmp x6, x1
+00e4: a8 08 00 54  ; b.hi bad (0x1f8)
+00e8: bf 08 00 f1  ; cmp x5, #2
+00ec: 23 08 00 54  ; b.lo ret_coord (0x1f0)
+00f0: 9f 00 01 eb  ; cmp x4, x1
+00f4: 22 08 00 54  ; b.hs bad (0x1f8)
+00f8: 08 68 64 38  ; ldrb w8, [x0, x4]
+00fc: 84 04 00 91  ; add x4, x4, #1
+0100: 9f 00 01 eb  ; cmp x4, x1
+0104: a2 07 00 54  ; b.hs bad (0x1f8)
+0108: 07 68 64 38  ; ldrb w7, [x0, x4]
+010c: e8 20 08 2a  ; orr w8, w7, w8, lsl #8
+0110: 08 3d 40 93  ; sxth x8, w8              ; f0
+0114: 84 04 00 91  ; add x4, x4, #1
+0118: 9f 00 01 eb  ; cmp x4, x1
+011c: e2 06 00 54  ; b.hs bad (0x1f8)
+0120: 09 68 64 38  ; ldrb w9, [x0, x4]
+0124: 84 04 00 91  ; add x4, x4, #1
+0128: 9f 00 01 eb  ; cmp x4, x1
+012c: 62 06 00 54  ; b.hs bad (0x1f8)
+0130: 07 68 64 38  ; ldrb w7, [x0, x4]
+0134: e9 20 09 2a  ; orr w9, w7, w9, lsl #8
+0138: 29 3d 40 93  ; sxth x9, w9              ; t0
+013c: 84 04 00 91  ; add x4, x4, #1
+0140: 7f 00 08 eb  ; cmp x3, x8
+0144: 2d 05 00 54  ; b.le ret_t0 (0x1e8)
+0148: a5 04 00 d1  ; sub x5, x5, #1           ; rem = cnt - 1 (1..255)
+014c: 9f 00 01 eb  ; pair_loop: cmp x4, x1
+0150: 42 05 00 54  ; b.hs bad (0x1f8)
+0154: 0a 68 64 38  ; ldrb w10, [x0, x4]
+0158: 84 04 00 91  ; add x4, x4, #1
+015c: 9f 00 01 eb  ; cmp x4, x1
+0160: c2 04 00 54  ; b.hs bad (0x1f8)
+0164: 07 68 64 38  ; ldrb w7, [x0, x4]
+0168: ea 20 0a 2a  ; orr w10, w7, w10, lsl #8
+016c: 4a 3d 40 93  ; sxth x10, w10            ; f1
+0170: 84 04 00 91  ; add x4, x4, #1
+0174: 9f 00 01 eb  ; cmp x4, x1
+0178: 02 04 00 54  ; b.hs bad (0x1f8)
+017c: 0b 68 64 38  ; ldrb w11, [x0, x4]
+0180: 84 04 00 91  ; add x4, x4, #1
+0184: 9f 00 01 eb  ; cmp x4, x1
+0188: 82 03 00 54  ; b.hs bad (0x1f8)
+018c: 07 68 64 38  ; ldrb w7, [x0, x4]
+0190: eb 20 0b 2a  ; orr w11, w7, w11, lsl #8
+0194: 6b 3d 40 93  ; sxth x11, w11            ; t1
+0198: 84 04 00 91  ; add x4, x4, #1
+019c: 7f 00 0a eb  ; cmp x3, x10
+01a0: cd 00 00 54  ; b.le found (0x1b8)
+01a4: e8 03 0a aa  ; mov x8, x10
+01a8: e9 03 0b aa  ; mov x9, x11
+01ac: a5 04 00 d1  ; sub x5, x5, #1
+01b0: e5 fc ff b5  ; cbnz x5, pair_loop (0x14c)
+01b4: 0d 00 00 14  ; b ret_t0 (0x1e8)
+01b8: 7f 00 0a eb  ; found: cmp x3, x10
+01bc: 20 01 00 54  ; b.eq ret_t1 (0x1e0)
+01c0: 46 01 08 eb  ; subs x6, x10, x8         ; den = f1 - f0
+01c4: ed 00 00 54  ; b.le ret_t1 (0x1e0)
+01c8: 67 00 08 cb  ; sub x7, x3, x8           ; coord - f0
+01cc: 68 01 09 cb  ; sub x8, x11, x9          ; t1 - t0
+01d0: e7 7c 08 9b  ; mul x7, x7, x8           ; num
+01d4: e7 0c c6 9a  ; sdiv x7, x7, x6          ; num / den
+01d8: 20 01 07 8b  ; add x0, x9, x7           ; t0 + num / den
+01dc: c0 03 5f d6  ; ret
+01e0: e0 03 0b aa  ; ret_t1: mov x0, x11
+01e4: c0 03 5f d6  ; ret
+01e8: e0 03 09 aa  ; ret_t0: mov x0, x9
+01ec: c0 03 5f d6  ; ret
+01f0: e0 03 03 aa  ; ret_coord: mov x0, x3
+01f4: c0 03 5f d6  ; ret
+01f8: 00 00 90 92  ; bad: movn x0, #0x8000    ; -32769
+01fc: c0 03 5f d6  ; ret
