@@ -13,7 +13,7 @@
 002a: 45 31 ed                         ; xor r13d, r13d ; r13 = bit_buf = 0
 002d: 45 31 f6                         ; xor r14d, r14d ; r14 = bit_cnt = 0
 0030: 31 db                            ; xor ebx, ebx ; rbx = dst_pos = 0
-0032: bd 00 04 00 00                   ; mov ebp, 1024 ; rbp = blk_fuel = 1024
+0032: bd 00 00 01 00                   ; mov ebp, 65536 ; rbp = blk_fuel = 65536
 0037: 41 c7 80 40 0a 00 00 00 00 00 00 ; mov dword [r8+2624], 0 ; blocks_decoded = 0
 0042: 41 c7 80 60 0a 00 00 10 11 12 00 ; mov dword [r8+2656], 0x00121110 ; cl_order[0..3]
 004d: 41 c7 80 64 0a 00 00 08 07 09 06 ; mov dword [r8+2660], 0x06090708 ; cl_order[4..7]

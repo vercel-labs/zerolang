@@ -7,7 +7,7 @@
 0018: 08 00 80 d2 ; movz x8, #0 ; x8 = bit_cnt = 0
 001c: 09 00 80 d2 ; movz x9, #0 ; x9 = dst_pos = 0
 0020: 9f 40 0a b9 ; str  wzr, [x4, #2624] ; blocks_decoded = 0
-0024: 0a 80 80 d2 ; movz x10, #1024 ; x10 = block_fuel = 1024 (monotone outer block loop!)
+0024: 2a 00 a0 d2 ; movz x10, #1, lsl #16 ; x10 = block_fuel = 65536 (monotone outer block loop!)
 0028: 0e 22 82 52 ; movz w14, #0x1110 ; init cl_order[0..18] at [x4+2656..2674]
 002c: 4e 02 a0 72 ; movk w14, #0x0012, lsl #16
 0030: 8e 60 0a b9 ; str  w14, [x4, #2656]
