@@ -1,0 +1,80 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "stainless_blade_center",
+      "buffers": {
+        "q": "0000803ecdcccc3e00008040000000430000803e14ae473fcdcc4c3fe17a543fae47613e0d000000",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "query": {
+          "buffer": "q",
+          "offset": 0,
+          "len": 40
+        },
+        "out_mat": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "a4e5533f8f54593fed7a613f7fad6a3e"
+      }
+    },
+    {
+      "name": "blade_bevel_neg_uv",
+      "buffers": {
+        "q": "9a9919bf9a99193e00008040000000439a99993e0000403fb81e453fcdcc4c3fec51383e0d000000",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "query": {
+          "buffer": "q",
+          "offset": 0,
+          "len": 40
+        },
+        "out_mat": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "bbfb433fa435493f830c513fb5813b3e"
+      }
+    },
+    {
+      "name": "zero_contrast_mirror",
+      "buffers": {
+        "q": "0000003f0000003f0000804000008042000000009a99593ff6285c3fae47613f0ad7233c05000000",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "query": {
+          "buffer": "q",
+          "offset": 0,
+          "len": 40
+        },
+        "out_mat": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "9a99593ff6285c3fae47613f0ad7a33c"
+      }
+    }
+  ]
+}
