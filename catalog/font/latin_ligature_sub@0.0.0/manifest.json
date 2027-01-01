@@ -424,10 +424,13 @@
       "files": {
         "intent.md": "sha256:00013302bede525fac5c57d50878c7d8a4de8594cde1b3a46f4bb927717c80a1",
         "wasm32/code.hex": "sha256:5101d6c4cb2a9b0f2478566317dceb04dedf94ac7f1ed2d3235e396ca2348ca6",
+        "wasm32/proof.json": "sha256:ef50e57bd2c590b292a6de7e7d54aab6a018075120153f6dbf98e88bb8a2032f",
+        "wasm32/spec.json": "sha256:1219c282cf5a71f5ba9853791a7376b82c1066f2721a4a3a628eb480a0506943",
         "wasm32/tests/public.json": "sha256:c04c17f9ed226f255ef05180873c9079a855d1f0457286c0a0f78fc807ca6be6"
       },
-      "bundle_digest": "sha256:d9d0cabd68c1f9261a7ddeb18b8d4931e1de745c59256d4b099575a164681865",
-      "tests_digest": "sha256:625c5758822f8e9e2e6d60894dcd18978151fca4de1fb5e72fb2f66460fd1527"
+      "bundle_digest": "sha256:0a52b8466b2b54b4d9e2b00c17ec91848019de5c5cdc16a3c3da3716f945c282",
+      "tests_digest": "sha256:625c5758822f8e9e2e6d60894dcd18978151fca4de1fb5e72fb2f66460fd1527",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out/inp/rules in 64KiB): frame_outside(out, 0, okB ? out_cap*4 : 0), OOB/over-cap -> -1 + mem_unchanged_all, out_len == -1 or <= min(out_cap, in_len), in_len == 0 -> 0 + mem_unchanged_all, exact 2-glyph 'fi' ligature substitution witness ([0x66,0x69] -> [0xfb01], out_len=1), and nested loop termination; 3-glyph ligatures and multi-rule priority are additionally verified by the concrete test suite."
     }
   }
 }
