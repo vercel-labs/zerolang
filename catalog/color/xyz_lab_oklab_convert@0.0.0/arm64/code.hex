@@ -1,0 +1,373 @@
+; color/xyz_lab_oklab_convert@0.0.0 — linux-aarch64 (zerolang-neon-arm64-v1, ZERO STACK, caller-saved s0..s7 & s16..s31 ONLY!)
+; x0=src(6144B), x1=count(1..512), x2=mode(0..3), x3=out(6144B) -> x0 (count or -1)
+; Regs: x4=i, x5=ch, x6=nr, x7=12, x8..x15=scratch
+; Caller-saved FP ONLY: s16=t0, s17=t1, s18=t2, s19=inv_3, s20=eps_lab, s21=d6_29, s22=d4_29, s23=v0, s24=v1, s25=v2
+0000: 3f 04 00 f1 ; cmp x1, #1
+0004: 63 2b 00 54 ; b.lo ret_err ; -> 0x570
+0008: 3f 00 08 f1 ; cmp x1, #512
+000c: 28 2b 00 54 ; b.hi ret_err ; -> 0x570
+0010: 5f 0c 00 f1 ; cmp x2, #3
+0014: e8 2a 00 54 ; b.hi ret_err ; -> 0x570
+; Validate all count*3 inputs finite: |v0|+|v1|+|v2| <= 3e4 (0x46ea6000)
+0018: 0f 00 8c 52 ; movz w15, #0x6000
+001c: 4f dd a8 72 ; movk w15, #0x46ea, lsl #16 ; 3e4f (0x46ea<<5=0x8dd40 -> 0x72a8dd4f)
+0020: e2 01 27 1e ; fmov s2, w15
+0024: 87 01 80 d2 ; movz x7, #12
+0028: 04 00 80 d2 ; movz x4, #0
+002c: 9f 00 01 eb ; vs_lp: cmp x4, x1
+0030: 22 02 00 54 ; b.hs vs_dn ; -> 0x074
+0034: 9f 00 08 f1 ; cmp x4, #512
+0038: e2 01 00 54 ; b.hs vs_dn ; -> 0x074
+003c: 88 7c 07 9b ; mul x8, x4, x7
+0040: 08 00 08 8b ; add x8, x0, x8
+0044: 00 01 40 bd ; ldr s0, [x8]
+0048: 00 c0 20 1e ; fabs s0, s0
+004c: 01 05 40 bd ; ldr s1, [x8, #4]
+0050: 21 c0 20 1e ; fabs s1, s1
+0054: 00 28 21 1e ; fadd s0, s0, s1
+0058: 01 09 40 bd ; ldr s1, [x8, #8]
+005c: 21 c0 20 1e ; fabs s1, s1
+0060: 00 28 21 1e ; fadd s0, s0, s1
+0064: 00 20 22 1e ; fcmp s0, s2
+0068: 48 28 00 54 ; b.hi ret_err ; -> 0x570
+006c: 84 04 00 91 ; add x4, x4, #1
+0070: ef ff ff 17 ; b vs_lp ; -> 0x02c
+; Load constants into s19..s22: inv_3, eps_lab, d6_29, d4_29
+0074: 6f 55 95 52 ; vs_dn: movz w15, #0xaaab
+0078: 4f d5 a7 72 ; movk w15, #0x3eaa, lsl #16 ; inv_3
+007c: f3 01 27 1e ; fmov s19, w15
+0080: ef 54 83 52 ; movz w15, #0x1aa7
+0084: 2f 82 a7 72 ; movk w15, #0x3c11, lsl #16 ; eps_lab
+0088: f4 01 27 1e ; fmov s20, w15
+008c: 2f 96 9b 52 ; movz w15, #0xdcb1
+0090: 6f ca a7 72 ; movk w15, #0x3e53, lsl #16 ; d6_29
+0094: f5 01 27 1e ; fmov s21, w15
+0098: 6f b9 87 52 ; movz w15, #0x3dcb
+009c: af c1 a7 72 ; movk w15, #0x3e0d, lsl #16 ; d4_29
+00a0: f6 01 27 1e ; fmov s22, w15
+; === MAIN LOOP: x4 = i = 0 .. count - 1 ===
+00a4: 04 00 80 d2 ; movz x4, #0
+00a8: 9f 00 01 eb ; lp: cmp x4, x1
+00ac: e2 25 00 54 ; b.hs ret_ok ; -> 0x568
+00b0: 9f 00 08 f1 ; cmp x4, #512
+00b4: a2 25 00 54 ; b.hs ret_ok ; -> 0x568
+00b8: 88 7c 07 9b ; mul x8, x4, x7
+00bc: 08 00 08 8b ; add x8, x0, x8
+00c0: 17 01 40 bd ; ldr s23, [x8] ; v0
+00c4: 18 05 40 bd ; ldr s24, [x8, #4] ; v1
+00c8: 19 09 40 bd ; ldr s25, [x8, #8] ; v2
+; === PRE-TRANSFORM INTO s16, s17, s18 ===
+00cc: 62 01 00 b5 ; cbnz x2, pre_1 ; -> 0x0f8
+; mode 0 (XYZ->Lab)
+00d0: 6f 72 95 52 ; movz w15, #0xab93
+00d4: cf f0 a7 72 ; movk w15, #0x3f86, lsl #16 ; inv_xn
+00d8: e0 01 27 1e ; fmov s0, w15
+00dc: f0 0a 20 1e ; fmul s16, s23, s0
+00e0: 11 43 20 1e ; fmov s17, s24
+00e4: 2f ac 83 52 ; movz w15, #0x1d61
+00e8: 6f ed a7 72 ; movk w15, #0x3f6b, lsl #16 ; inv_zn
+00ec: e0 01 27 1e ; fmov s0, w15
+00f0: 32 0b 20 1e ; fmul s18, s25, s0
+00f4: 60 00 00 14 ; b nl_st ; -> 0x274
+; mode 1 (Lab->XYZ)
+00f8: 5f 04 00 f1 ; pre_1: cmp x2, #1
+00fc: 61 02 00 54 ; b.ne pre_2 ; -> 0x148
+0100: 0f 30 a8 52 ; movz w15, #0x4180, lsl #16 ; 16.0f
+0104: e0 01 27 1e ; fmov s0, w15
+0108: f1 2a 20 1e ; fadd s17, s23, s0
+010c: 6f b9 87 52 ; movz w15, #0x3dcb
+0110: af 81 a7 72 ; movk w15, #0x3c0d, lsl #16 ; inv_116
+0114: e0 01 27 1e ; fmov s0, w15
+0118: 31 0a 20 1e ; fmul s17, s17, s0 ; fy
+011c: ef 4d 82 52 ; movz w15, #0x126f
+0120: 6f 60 a7 72 ; movk w15, #0x3b03, lsl #16 ; inv_500
+0124: e0 01 27 1e ; fmov s0, w15
+0128: 00 0b 20 1e ; fmul s0, s24, s0
+012c: 30 2a 20 1e ; fadd s16, s17, s0 ; fx
+0130: 4f e1 9a 52 ; movz w15, #0xd70a
+0134: 6f 74 a7 72 ; movk w15, #0x3ba3, lsl #16 ; inv_200
+0138: e0 01 27 1e ; fmov s0, w15
+013c: 20 0b 20 1e ; fmul s0, s25, s0
+0140: 32 3a 20 1e ; fsub s18, s17, s0 ; fz
+0144: 4c 00 00 14 ; b nl_st ; -> 0x274
+; mode 2 (XYZ->OKLab): s16..18 = M1 * s23..25
+0148: 5f 08 00 f1 ; pre_2: cmp x2, #2
+014c: 81 05 00 54 ; b.ne pre_3 ; -> 0x1fc
+0150: 0f b3 94 52 ; movz w15, #0xa598
+0154: 2f ea a7 72 ; movk w15, #0x3f51, lsl #16 ; M1_00
+0158: e0 01 27 1e ; fmov s0, w15
+015c: f0 0a 20 1e ; fmul s16, s23, s0
+0160: 2f d3 88 52 ; movz w15, #0x4699
+0164: 2f d7 a7 72 ; movk w15, #0x3eb9, lsl #16 ; M1_01
+0168: e0 01 27 1e ; fmov s0, w15
+016c: 00 0b 20 1e ; fmul s0, s24, s0
+0170: 10 2a 20 1e ; fadd s16, s16, s0
+0174: af 79 9e 52 ; movz w15, #0xf3cd
+0178: 6f c0 b7 72 ; movk w15, #0xbe03, lsl #16 ; M1_02
+017c: e0 01 27 1e ; fmov s0, w15
+0180: 20 0b 20 1e ; fmul s0, s25, s0
+0184: 10 2a 20 1e ; fadd s16, s16, s0
+0188: af 59 83 52 ; movz w15, #0x1acd
+018c: ef a0 a7 72 ; movk w15, #0x3d07, lsl #16 ; M1_10
+0190: e0 01 27 1e ; fmov s0, w15
+0194: f1 0a 20 1e ; fmul s17, s23, s0
+0198: 4f ec 9c 52 ; movz w15, #0xe762
+019c: af ed a7 72 ; movk w15, #0x3f6d, lsl #16 ; M1_11
+01a0: e0 01 27 1e ; fmov s0, w15
+01a4: 00 0b 20 1e ; fmul s0, s24, s0
+01a8: 31 2a 20 1e ; fadd s17, s17, s0
+01ac: 6f ae 81 52 ; movz w15, #0x0d73
+01b0: 8f a2 a7 72 ; movk w15, #0x3d14, lsl #16 ; M1_12
+01b4: e0 01 27 1e ; fmov s0, w15
+01b8: 20 0b 20 1e ; fmul s0, s25, s0
+01bc: 31 2a 20 1e ; fadd s17, s17, s0
+01c0: cf b5 8d 52 ; movz w15, #0x6dae
+01c4: af a8 a7 72 ; movk w15, #0x3d45, lsl #16 ; M1_20
+01c8: e0 01 27 1e ; fmov s0, w15
+01cc: f2 0a 20 1e ; fmul s18, s23, s0
+01d0: 8f 60 8b 52 ; movz w15, #0x5b04
+01d4: ef d0 a7 72 ; movk w15, #0x3e87, lsl #16 ; M1_21
+01d8: e0 01 27 1e ; fmov s0, w15
+01dc: 00 0b 20 1e ; fmul s0, s24, s0
+01e0: 52 2a 20 1e ; fadd s18, s18, s0
+01e4: 6f 83 88 52 ; movz w15, #0x441b
+01e8: 4f e4 a7 72 ; movk w15, #0x3f22, lsl #16 ; M1_22
+01ec: e0 01 27 1e ; fmov s0, w15
+01f0: 20 0b 20 1e ; fmul s0, s25, s0
+01f4: 52 2a 20 1e ; fadd s18, s18, s0
+01f8: 1f 00 00 14 ; b nl_st ; -> 0x274
+; mode 3 (OKLab->XYZ): s16..18 = M2^-1 * s23..25
+01fc: 2f 99 9d 52 ; pre_3: movz w15, #0xecc9
+0200: 4f d9 a7 72 ; movk w15, #0x3eca, lsl #16 ; M2I_01
+0204: e0 01 27 1e ; fmov s0, w15
+0208: 10 0b 20 1e ; fmul s16, s24, s0
+020c: 10 2a 37 1e ; fadd s16, s16, s23
+0210: 2f 75 9f 52 ; movz w15, #0xfba9
+0214: 8f cb a7 72 ; movk w15, #0x3e5c, lsl #16 ; M2I_02
+0218: e0 01 27 1e ; fmov s0, w15
+021c: 20 0b 20 1e ; fmul s0, s25, s0
+0220: 10 2a 20 1e ; fadd s16, s16, s0
+0224: 8f 11 86 52 ; movz w15, #0x308c
+0228: 0f bb b7 72 ; movk w15, #0xbdd8, lsl #16 ; M2I_11
+022c: e0 01 27 1e ; fmov s0, w15
+0230: 11 0b 20 1e ; fmul s17, s24, s0
+0234: 31 2a 37 1e ; fadd s17, s17, s23
+0238: 4f bf 98 52 ; movz w15, #0xc5fa
+023c: 4f b0 b7 72 ; movk w15, #0xbd82, lsl #16 ; M2I_12
+0240: e0 01 27 1e ; fmov s0, w15
+0244: 20 0b 20 1e ; fmul s0, s25, s0
+0248: 31 2a 20 1e ; fadd s17, s17, s0
+024c: 8f 6f 88 52 ; movz w15, #0x437c
+0250: ef b6 b7 72 ; movk w15, #0xbdb7, lsl #16 ; M2I_21
+0254: e0 01 27 1e ; fmov s0, w15
+0258: 12 0b 20 1e ; fmul s18, s24, s0
+025c: 52 2a 37 1e ; fadd s18, s18, s23
+0260: cf ec 89 52 ; movz w15, #0x4f66
+0264: af f4 b7 72 ; movk w15, #0xbfa5, lsl #16 ; M2I_22
+0268: e0 01 27 1e ; fmov s0, w15
+026c: 20 0b 20 1e ; fmul s0, s25, s0
+0270: 52 2a 20 1e ; fadd s18, s18, s0
+; === NONLINEAR CHANNEL LOOP: x5 = ch = 0 .. 2 ===
+0274: 05 00 80 d2 ; nl_st: movz x5, #0
+0278: bf 0c 00 f1 ; nl_lp: cmp x5, #3
+027c: 22 08 00 54 ; b.hs nl_dn ; -> 0x380
+0280: 00 42 20 1e ; fmov s0, s16 ; ch==0
+0284: a5 00 00 b4 ; cbz x5, nl_got ; -> 0x298
+0288: 20 42 20 1e ; fmov s0, s17 ; ch==1
+028c: bf 04 00 f1 ; cmp x5, #1
+0290: 40 00 00 54 ; b.eq nl_got ; -> 0x298
+0294: 40 42 20 1e ; fmov s0, s18 ; ch==2
+0298: 82 04 00 37 ; nl_got: tbnz w2, #0, nl_cube ; mode 1 or 3 -> cube ; -> 0x328
+; mode 0 or 2 -> cbrt (with Lab linear floor for mode 0!)
+029c: 22 01 00 b5 ; cbnz x2, do_cbrt ; -> 0x2c0
+02a0: 00 20 34 1e ; fcmp s0, s20 ; cur > eps_lab?
+02a4: ec 00 00 54 ; b.gt do_cbrt ; -> 0x2c0
+02a8: 0f ed 85 52 ; movz w15, #0x2f68
+02ac: 2f 1f a8 72 ; movk w15, #0x40f9, lsl #16 ; kap_lab
+02b0: e1 01 27 1e ; fmov s1, w15
+02b4: 00 08 21 1e ; fmul s0, s0, s1
+02b8: 00 28 36 1e ; fadd s0, s0, s22 ; + d4_29
+02bc: 27 00 00 14 ; b nl_put ; -> 0x358
+; cbrt(s0) -> s0 (4 NR steps)
+02c0: 08 20 20 1e ; do_cbrt: fcmp s0, #0.0
+02c4: a0 04 00 54 ; b.eq nl_put ; -> 0x358
+02c8: 08 00 26 1e ; fmov w8, s0 ; bits
+02cc: 09 01 01 12 ; and w9, w8, #0x80000000 ; sgn
+02d0: 0a 79 00 12 ; and w10, w8, #0x7fffffff ; abits
+02d4: 41 01 27 1e ; fmov s1, w10 ; a
+02d8: 6b 00 80 52 ; movz w11, #3
+02dc: 4b 09 cb 1a ; udiv w11, w10, w11 ; abits / 3
+02e0: 2f 98 8f 52 ; movz w15, #0x7cc1
+02e4: 2f 4a a5 72 ; movk w15, #0x2a51, lsl #16 ; cbrt_magic
+02e8: 6b 01 0f 0b ; add w11, w11, w15
+02ec: 60 01 27 1e ; fmov s0, w11 ; y
+02f0: 06 00 80 d2 ; movz x6, #0
+02f4: df 10 00 f1 ; nr_lp: cmp x6, #4
+02f8: 02 01 00 54 ; b.hs nr_dn ; -> 0x318
+02fc: 02 08 20 1e ; fmul s2, s0, s0 ; y*y
+0300: 22 18 22 1e ; fdiv s2, s1, s2 ; a / (y*y)
+0304: 00 28 20 1e ; fadd s0, s0, s0 ; 2*y
+0308: 00 28 22 1e ; fadd s0, s0, s2
+030c: 00 08 33 1e ; fmul s0, s0, s19 ; * inv_3
+0310: c6 04 00 91 ; add x6, x6, #1
+0314: f8 ff ff 17 ; b nr_lp ; -> 0x2f4
+0318: 08 00 26 1e ; nr_dn: fmov w8, s0
+031c: 08 01 09 2a ; orr w8, w8, w9 ; restore sign
+0320: 00 01 27 1e ; fmov s0, w8
+0324: 0d 00 00 14 ; b nl_put ; -> 0x358
+; mode 1 or 3 -> cube (with Lab linear floor for mode 1!)
+0328: 5f 04 00 f1 ; nl_cube: cmp x2, #1
+032c: 21 01 00 54 ; b.ne do_cube ; -> 0x350
+0330: 00 20 35 1e ; fcmp s0, s21 ; cur > d6_29?
+0334: ec 00 00 54 ; b.gt do_cube ; -> 0x350
+0338: 00 38 36 1e ; fsub s0, s0, s22 ; cur - d4_29
+033c: ef 04 90 52 ; movz w15, #0x8027
+0340: 6f c0 a7 72 ; movk w15, #0x3e03, lsl #16 ; inv_kap
+0344: e1 01 27 1e ; fmov s1, w15
+0348: 00 08 21 1e ; fmul s0, s0, s1
+034c: 03 00 00 14 ; b nl_put ; -> 0x358
+0350: 01 08 20 1e ; do_cube: fmul s1, s0, s0
+0354: 00 08 21 1e ; fmul s0, s0, s1
+; Put s0 back into s16/s17/s18
+0358: 65 00 00 b5 ; nl_put: cbnz x5, nl_p1 ; -> 0x364
+035c: 10 40 20 1e ; fmov s16, s0
+0360: 06 00 00 14 ; b nl_nx ; -> 0x378
+0364: bf 04 00 f1 ; nl_p1: cmp x5, #1
+0368: 61 00 00 54 ; b.ne nl_p2 ; -> 0x374
+036c: 11 40 20 1e ; fmov s17, s0
+0370: 02 00 00 14 ; b nl_nx ; -> 0x378
+0374: 12 40 20 1e ; nl_p2: fmov s18, s0
+0378: a5 04 00 91 ; nl_nx: add x5, x5, #1
+037c: bf ff ff 17 ; b nl_lp ; -> 0x278
+; === POST-TRANSFORM INTO (s0, s1, s2) ===
+0380: 02 02 00 b5 ; nl_dn: cbnz x2, post_1 ; -> 0x3c0
+; mode 0 (XYZ->Lab): L=116*s17-16, a=500*(s16-s17), b=200*(s17-s18)
+0384: 0f 5d a8 52 ; movz w15, #0x42e8, lsl #16 ; 116.0f
+0388: e0 01 27 1e ; fmov s0, w15
+038c: 00 08 31 1e ; fmul s0, s0, s17
+0390: 0f 30 a8 52 ; movz w15, #0x4180, lsl #16 ; 16.0f
+0394: e1 01 27 1e ; fmov s1, w15
+0398: 00 38 21 1e ; fsub s0, s0, s1 ; L*
+039c: 01 3a 31 1e ; fsub s1, s16, s17
+03a0: 4f 7f a8 52 ; movz w15, #0x43fa, lsl #16 ; 500.0f (0x43fa<<5=0x87f40 -> 0x52a87f4f = 4f 7f a8 52!)
+03a4: e2 01 27 1e ; fmov s2, w15
+03a8: 21 08 22 1e ; fmul s1, s1, s2 ; a*
+03ac: 22 3a 32 1e ; fsub s2, s17, s18
+03b0: 0f 69 a8 52 ; movz w15, #0x4348, lsl #16 ; 200.0f (0x4348<<5=0x86900 -> 0x52a8690f = 0f 69 a8 52!)
+03b4: e3 01 27 1e ; fmov s3, w15
+03b8: 42 08 23 1e ; fmul s2, s2, s3 ; b*
+03bc: 64 00 00 14 ; b do_st ; -> 0x54c
+; mode 1 (Lab->XYZ)
+03c0: 5f 04 00 f1 ; post_1: cmp x2, #1
+03c4: 61 01 00 54 ; b.ne post_2 ; -> 0x3f0
+03c8: 0f 40 8a 52 ; movz w15, #0x5200
+03cc: 6f ee a7 72 ; movk w15, #0x3f73, lsl #16 ; xn
+03d0: e0 01 27 1e ; fmov s0, w15
+03d4: 00 0a 20 1e ; fmul s0, s16, s0
+03d8: 21 42 20 1e ; fmov s1, s17
+03dc: 0f d9 8b 52 ; movz w15, #0x5ec8
+03e0: 6f f1 a7 72 ; movk w15, #0x3f8b, lsl #16 ; zn
+03e4: e2 01 27 1e ; fmov s2, w15
+03e8: 42 0a 22 1e ; fmul s2, s18, s2
+03ec: 58 00 00 14 ; b do_st ; -> 0x54c
+; mode 2 (XYZ->OKLab): o = M2 * s16..18
+03f0: 5f 08 00 f1 ; post_2: cmp x2, #2
+03f4: 81 05 00 54 ; b.ne post_3 ; -> 0x4a4
+03f8: 4f 2a 90 52 ; movz w15, #0x8152
+03fc: ef ca a7 72 ; movk w15, #0x3e57, lsl #16 ; M2_00
+0400: e3 01 27 1e ; fmov s3, w15
+0404: 00 0a 23 1e ; fmul s0, s16, s3
+0408: 2f 51 85 52 ; movz w15, #0x2a89
+040c: 6f e9 a7 72 ; movk w15, #0x3f4b, lsl #16 ; M2_01
+0410: e3 01 27 1e ; fmov s3, w15
+0414: 23 0a 23 1e ; fmul s3, s17, s3
+0418: 00 28 23 1e ; fadd s0, s0, s3
+041c: cf d9 8d 52 ; movz w15, #0x6ece
+0420: af 70 b7 72 ; movk w15, #0xbb85, lsl #16 ; M2_02
+0424: e3 01 27 1e ; fmov s3, w15
+0428: 43 0a 23 1e ; fmul s3, s18, s3
+042c: 00 28 23 1e ; fadd s0, s0, s3
+0430: cf e1 85 52 ; movz w15, #0x2f0e
+0434: af ff a7 72 ; movk w15, #0x3ffd, lsl #16 ; M2_10
+0438: e3 01 27 1e ; fmov s3, w15
+043c: 01 0a 23 1e ; fmul s1, s16, s3
+0440: cf c1 8d 52 ; movz w15, #0x6e0e
+0444: 6f 03 b8 72 ; movk w15, #0xc01b, lsl #16 ; M2_11
+0448: e3 01 27 1e ; fmov s3, w15
+044c: 23 0a 23 1e ; fmul s3, s17, s3
+0450: 21 28 23 1e ; fadd s1, s1, s3
+0454: 0f 87 96 52 ; movz w15, #0xb438
+0458: cf dc a7 72 ; movk w15, #0x3ee6, lsl #16 ; M2_12
+045c: e3 01 27 1e ; fmov s3, w15
+0460: 43 0a 23 1e ; fmul s3, s18, s3
+0464: 21 28 23 1e ; fadd s1, s1, s3
+0468: 8f 96 86 52 ; movz w15, #0x34b4
+046c: 8f 9a a7 72 ; movk w15, #0x3cd4, lsl #16 ; M2_20
+0470: e3 01 27 1e ; fmov s3, w15
+0474: 02 0a 23 1e ; fmul s2, s16, s3
+0478: 6f 77 8c 52 ; movz w15, #0x63bb
+047c: 0f e9 a7 72 ; movk w15, #0x3f48, lsl #16 ; M2_21
+0480: e3 01 27 1e ; fmov s3, w15
+0484: 23 0a 23 1e ; fmul s3, s17, s3
+0488: 42 28 23 1e ; fadd s2, s2, s3
+048c: 0f ac 80 52 ; movz w15, #0x0560
+0490: ef e9 b7 72 ; movk w15, #0xbf4f, lsl #16 ; M2_22
+0494: e3 01 27 1e ; fmov s3, w15
+0498: 43 0a 23 1e ; fmul s3, s18, s3
+049c: 42 28 23 1e ; fadd s2, s2, s3
+04a0: 2b 00 00 14 ; b do_st ; -> 0x54c
+; mode 3 (OKLab->XYZ): o = M1^-1 * s16..18
+04a4: 4f d9 81 52 ; post_3: movz w15, #0x0eca
+04a8: af f3 a7 72 ; movk w15, #0x3f9d, lsl #16 ; M1I_00
+04ac: e3 01 27 1e ; fmov s3, w15
+04b0: 00 0a 23 1e ; fmul s0, s16, s3
+04b4: 6f 7f 99 52 ; movz w15, #0xcbfb
+04b8: cf e1 b7 72 ; movk w15, #0xbf0e, lsl #16 ; M1I_01
+04bc: e3 01 27 1e ; fmov s3, w15
+04c0: 23 0a 23 1e ; fmul s3, s17, s3
+04c4: 00 28 23 1e ; fadd s0, s0, s3
+04c8: cf 19 80 52 ; movz w15, #0x00ce
+04cc: 0f d2 a7 72 ; movk w15, #0x3e90, lsl #16 ; M1I_02
+04d0: e3 01 27 1e ; fmov s3, w15
+04d4: 43 0a 23 1e ; fmul s3, s18, s3
+04d8: 00 28 23 1e ; fadd s0, s0, s3
+04dc: ef ec 86 52 ; movz w15, #0x3767
+04e0: cf a4 b7 72 ; movk w15, #0xbd26, lsl #16 ; M1I_10
+04e4: e3 01 27 1e ; fmov s3, w15
+04e8: 01 0a 23 1e ; fmul s1, s16, s3
+04ec: ef cd 8b 52 ; movz w15, #0x5e6f
+04f0: cf f1 a7 72 ; movk w15, #0x3f8e, lsl #16 ; M1I_11
+04f4: e3 01 27 1e ; fmov s3, w15
+04f8: 23 0a 23 1e ; fmul s3, s17, s3
+04fc: 21 28 23 1e ; fadd s1, s1, s3
+0500: 2f 67 99 52 ; movz w15, #0xcb39
+0504: 4f b2 b7 72 ; movk w15, #0xbd92, lsl #16 ; M1I_12
+0508: e3 01 27 1e ; fmov s3, w15
+050c: 43 0a 23 1e ; fmul s3, s18, s3
+0510: 21 28 23 1e ; fadd s1, s1, s3
+0514: 4f b9 8d 52 ; movz w15, #0x6dca
+0518: 8f b3 b7 72 ; movk w15, #0xbd9c, lsl #16 ; M1I_20
+051c: e3 01 27 1e ; fmov s3, w15
+0520: 02 0a 23 1e ; fmul s2, s16, s3
+0524: 8f 8f 99 52 ; movz w15, #0xcc7c
+0528: ef da b7 72 ; movk w15, #0xbed7, lsl #16 ; M1I_21
+052c: e3 01 27 1e ; fmov s3, w15
+0530: 23 0a 23 1e ; fmul s3, s17, s3
+0534: 42 28 23 1e ; fadd s2, s2, s3
+0538: af ec 80 52 ; movz w15, #0x0765
+053c: 6f f9 a7 72 ; movk w15, #0x3fcb, lsl #16 ; M1I_22
+0540: e3 01 27 1e ; fmov s3, w15
+0544: 43 0a 23 1e ; fmul s3, s18, s3
+0548: 42 28 23 1e ; fadd s2, s2, s3
+; Store (s0, s1, s2) to out + i*12
+054c: 88 7c 07 9b ; do_st: mul x8, x4, x7
+0550: 68 00 08 8b ; add x8, x3, x8
+0554: 00 01 00 bd ; str s0, [x8]
+0558: 01 05 00 bd ; str s1, [x8, #4]
+055c: 02 09 00 bd ; str s2, [x8, #8]
+0560: 84 04 00 91 ; add x4, x4, #1
+0564: d1 fe ff 17 ; b lp ; -> 0x0a8
+0568: e0 03 01 aa ; ret_ok: mov x0, x1
+056c: c0 03 5f d6 ; ret
+0570: 00 00 80 92 ; ret_err: movn x0, #0
+0574: c0 03 5f d6 ; ret
