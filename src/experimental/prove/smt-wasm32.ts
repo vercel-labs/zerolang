@@ -63,6 +63,10 @@ const MAX_LOCALS = 256;
 const MAX_TERM_CHARS = 262_144;
 const MAX_VC_CHARS = 2_097_152;
 const MAX_TOTAL_SMT_CHARS = 16_777_216;
+const MAX_SPLIT_PARTS = 128;
+const MAX_SPLIT_TOTAL_LINES = 65_536;
+const MAX_SPLIT_TOTAL_CHARS = 16_777_216;
+const MAX_TOTAL_SPLIT_SMT_CHARS = 134_217_728;
 
 export type WasmSymType = "i32" | "i64" | "f32" | "f64" | "v128";
 export type WasmFpModel = "refuse" | "opaque-bv" | "ieee";
@@ -5149,6 +5153,142 @@ function emitWasmProofVcsImpl(
 
   const vcs: SmtVc[] = [];
   let totalSmtChars = 0;
+  let totalSplitSmtChars = 0;
+  function buildBoundedGoalSplit(
+    vcName: string,
+    lines: readonly string[],
+    goal: string,
+  ):
+    | { ok: true; qfParts: string[][] | undefined; exactConjunctSplit: boolean }
+    | { ok: false; code: string; message: string } {
+    if (fpModel === "ieee") {
+      const clauses = splitSmtTopAndClauses(goal);
+      if (clauses.length <= 1) return { ok: true, qfParts: undefined, exactConjunctSplit: false };
+      if (clauses.length > MAX_SPLIT_PARTS) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `wasm VC '${vcName}' split conjunct count (${String(clauses.length)}) exceeds cap of ${String(MAX_SPLIT_PARTS)}`,
+        };
+      }
+      const prefixLineCount = Math.max(0, lines.length - 2);
+      const projectedLines = clauses.length * (prefixLineCount + 2);
+      if (projectedLines > MAX_SPLIT_TOTAL_LINES) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `wasm VC '${vcName}' split query lines (${String(projectedLines)}) exceed cap of ${String(MAX_SPLIT_TOTAL_LINES)}`,
+        };
+      }
+      let prefixChars = 0;
+      for (let i = 0; i < prefixLineCount; i++) prefixChars += (lines[i] as string).length + 1;
+      let clausesChars = 0;
+      for (let i = 0; i < clauses.length; i++) clausesChars += (clauses[i] as string).length + 28;
+      const projectedChars = clauses.length * prefixChars + clausesChars;
+      if (projectedChars > MAX_SPLIT_TOTAL_CHARS) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `wasm VC '${vcName}' split query size (${String(projectedChars)}) exceeds cap of ${String(MAX_SPLIT_TOTAL_CHARS)}`,
+        };
+      }
+      if (totalSplitSmtChars + projectedChars > MAX_TOTAL_SPLIT_SMT_CHARS) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `total wasm split SMT-LIB2 output exceeds cap of ${String(MAX_TOTAL_SPLIT_SMT_CHARS)}`,
+        };
+      }
+      const prefix = lines.slice(0, prefixLineCount);
+      const parts = clauses.map((cl) => [...prefix, "(assert (not " + cl + "))", "(check-sat)"]);
+      totalSplitSmtChars += projectedChars;
+      return { ok: true, qfParts: parts, exactConjunctSplit: true };
+    }
+    if (goal.indexOf("(forall ") < 0 && goal.indexOf("(exists ") < 0) {
+      const clauses = splitSmtTopAndClauses(goal);
+      if (clauses.length <= 1) return { ok: true, qfParts: undefined, exactConjunctSplit: false };
+      const nonMem: string[] = [];
+      const memClauses: string[] = [];
+      for (let ci = 0; ci < clauses.length; ci++) {
+        const cl = clauses[ci] as string;
+        if (cl.indexOf("(select ") >= 0) memClauses.push(cl);
+        else nonMem.push(cl);
+      }
+      if (memClauses.length < 4) return { ok: true, qfParts: undefined, exactConjunctSplit: false };
+      const partCount = memClauses.length + (nonMem.length > 0 ? 1 : 0);
+      if (partCount > MAX_SPLIT_PARTS) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `wasm VC '${vcName}' split part count (${String(partCount)}) exceeds cap of ${String(MAX_SPLIT_PARTS)}`,
+        };
+      }
+      const prefixLineCount = Math.max(0, lines.length - 2);
+      const projectedLines = partCount * (prefixLineCount + 2);
+      if (projectedLines > MAX_SPLIT_TOTAL_LINES) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `wasm VC '${vcName}' split query lines (${String(projectedLines)}) exceed cap of ${String(MAX_SPLIT_TOTAL_LINES)}`,
+        };
+      }
+      let prefixChars = 0;
+      for (let i = 0; i < prefixLineCount; i++) prefixChars += (lines[i] as string).length + 1;
+      let clausesChars = 0;
+      for (let i = 0; i < clauses.length; i++) clausesChars += (clauses[i] as string).length + 28;
+      const projectedChars = partCount * prefixChars + clausesChars;
+      if (projectedChars > MAX_SPLIT_TOTAL_CHARS) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `wasm VC '${vcName}' split query size (${String(projectedChars)}) exceeds cap of ${String(MAX_SPLIT_TOTAL_CHARS)}`,
+        };
+      }
+      if (totalSplitSmtChars + projectedChars > MAX_TOTAL_SPLIT_SMT_CHARS) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `total wasm split SMT-LIB2 output exceeds cap of ${String(MAX_TOTAL_SPLIT_SMT_CHARS)}`,
+        };
+      }
+      const prefix = lines.slice(0, prefixLineCount);
+      const parts: string[][] = [];
+      let actualChars = 0;
+      if (nonMem.length > 0) {
+        const nmGoal = nonMem.length === 1 ? (nonMem[0] as string) : "(and " + nonMem.join(" ") + ")";
+        const pLines = [...prefix, "(assert (not " + nmGoal + "))", "(check-sat)"];
+        for (let k = 0; k < pLines.length; k++) actualChars += (pLines[k] as string).length + 1;
+        parts.push(pLines);
+      }
+      for (let mi = 0; mi < memClauses.length; mi++) {
+        const cl = memClauses[mi] as string;
+        let maxLetRef = -1;
+        const lm = cl.matchAll(/\blet_(\d+)\b/g);
+        for (const m of lm) {
+          const n = Number(m[1]);
+          if (n > maxLetRef) maxLetRef = n;
+        }
+        const partPrefix = prefix.filter((ln) => {
+          if (!ln.startsWith("(assert (= let_") || ln.indexOf("(bvmul ") < 0) return true;
+          const km = ln.match(/^\(assert \(= let_(\d+) /);
+          return km === null || Number(km[1]) <= maxLetRef;
+        });
+        const pLines = [...partPrefix, "(assert (not " + cl + "))", "(check-sat)"];
+        for (let k = 0; k < pLines.length; k++) actualChars += (pLines[k] as string).length + 1;
+        if (actualChars > MAX_SPLIT_TOTAL_CHARS || totalSplitSmtChars + actualChars > MAX_TOTAL_SPLIT_SMT_CHARS) {
+          return {
+            ok: false,
+            code: "prove-vc-budget",
+            message: `wasm VC '${vcName}' split query size exceeds budget cap`,
+          };
+        }
+        parts.push(pLines);
+      }
+      totalSplitSmtChars += actualChars;
+      return { ok: true, qfParts: parts, exactConjunctSplit: false };
+    }
+    return { ok: true, qfParts: undefined, exactConjunctSplit: false };
+  }
   function pushVc(name: string, kind: SmtVcKind, lines: string[], qfParts?: string[][], exactConjunctSplit?: boolean): { ok: true } | { ok: false; code: string; message: string } {
     const vc = makeVc(name, kind, lines, qfParts, exactConjunctSplit);
     if (vc.smt2.length > MAX_VC_CHARS) {
@@ -5491,52 +5631,10 @@ function emitWasmProofVcsImpl(
     for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
     lines.push("(assert (not " + goal + "))");
     lines.push("(check-sat)");
-    let qfParts: string[][] | undefined = undefined;
-    let exactConjunctSplit = false;
-    if (fpModel === "ieee") {
-      const clauses = splitSmtTopAndClauses(goal);
-      if (clauses.length > 1) {
-        const prefix = lines.slice(0, lines.length - 2);
-        qfParts = clauses.map((cl) => [...prefix, "(assert (not " + cl + "))", "(check-sat)"]);
-        exactConjunctSplit = true;
-      }
-    } else if (goal.indexOf("(forall ") < 0 && goal.indexOf("(exists ") < 0) {
-      const clauses = splitSmtTopAndClauses(goal);
-      if (clauses.length > 1) {
-        const prefix = lines.slice(0, lines.length - 2);
-        const nonMem: string[] = [];
-        const memParts: string[][] = [];
-        for (let ci = 0; ci < clauses.length; ci++) {
-          const cl = clauses[ci] as string;
-          if (cl.indexOf("(select ") >= 0) {
-            let maxLetRef = -1;
-            const lm = cl.matchAll(/\blet_(\d+)\b/g);
-            for (const m of lm) {
-              const n = Number(m[1]);
-              if (n > maxLetRef) maxLetRef = n;
-            }
-            const partPrefix = prefix.filter((ln) => {
-              if (!ln.startsWith("(assert (= let_") || ln.indexOf("(bvmul ") < 0) return true;
-              const km = ln.match(/^\(assert \(= let_(\d+) /);
-              return km === null || Number(km[1]) <= maxLetRef;
-            });
-            memParts.push([...partPrefix, "(assert (not " + cl + "))", "(check-sat)"]);
-          } else {
-            nonMem.push(cl);
-          }
-        }
-        if (memParts.length >= 4) {
-          const parts: string[][] = [];
-          if (nonMem.length > 0) {
-            const nmGoal = nonMem.length === 1 ? (nonMem[0] as string) : "(and " + nonMem.join(" ") + ")";
-            parts.push([...prefix, "(assert (not " + nmGoal + "))", "(check-sat)"]);
-          }
-          for (let mi = 0; mi < memParts.length; mi++) parts.push(memParts[mi] as string[]);
-          qfParts = parts;
-        }
-      }
-    }
-    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfParts, exactConjunctSplit);
+    const vcName = "vc_entry_" + String(i) + "_" + tag;
+    const splitRes = buildBoundedGoalSplit(vcName, lines, goal);
+    if (!splitRes.ok) return splitRes;
+    const pushed = pushVc(vcName, "proof", lines, splitRes.qfParts, splitRes.exactConjunctSplit);
     if (!pushed.ok) return pushed;
   }
 
@@ -5822,52 +5920,10 @@ function emitWasmProofVcsImpl(
       for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
       lines.push("(assert (not " + goal + "))");
       lines.push("(check-sat)");
-      let qfParts: string[][] | undefined = undefined;
-      let exactConjunctSplit = false;
-      if (fpModel === "ieee") {
-        const clauses = splitSmtTopAndClauses(goal);
-        if (clauses.length > 1) {
-          const prefix = lines.slice(0, lines.length - 2);
-          qfParts = clauses.map((cl) => [...prefix, "(assert (not " + cl + "))", "(check-sat)"]);
-          exactConjunctSplit = true;
-        }
-      } else if (goal.indexOf("(forall ") < 0 && goal.indexOf("(exists ") < 0) {
-        const clauses = splitSmtTopAndClauses(goal);
-        if (clauses.length > 1) {
-          const prefix = lines.slice(0, lines.length - 2);
-          const nonMem: string[] = [];
-          const memParts: string[][] = [];
-          for (let ci = 0; ci < clauses.length; ci++) {
-            const cl = clauses[ci] as string;
-            if (cl.indexOf("(select ") >= 0) {
-              let maxLetRef = -1;
-              const lm = cl.matchAll(/\blet_(\d+)\b/g);
-              for (const m of lm) {
-                const n = Number(m[1]);
-                if (n > maxLetRef) maxLetRef = n;
-              }
-              const partPrefix = prefix.filter((ln) => {
-                if (!ln.startsWith("(assert (= let_") || ln.indexOf("(bvmul ") < 0) return true;
-                const km = ln.match(/^\(assert \(= let_(\d+) /);
-                return km === null || Number(km[1]) <= maxLetRef;
-              });
-              memParts.push([...partPrefix, "(assert (not " + cl + "))", "(check-sat)"]);
-            } else {
-              nonMem.push(cl);
-            }
-          }
-          if (memParts.length >= 4) {
-            const parts: string[][] = [];
-            if (nonMem.length > 0) {
-              const nmGoal = nonMem.length === 1 ? (nonMem[0] as string) : "(and " + nonMem.join(" ") + ")";
-              parts.push([...prefix, "(assert (not " + nmGoal + "))", "(check-sat)"]);
-            }
-            for (let mi = 0; mi < memParts.length; mi++) parts.push(memParts[mi] as string[]);
-            qfParts = parts;
-          }
-        }
-      }
-      const pushed = pushVc("vc_loop_" + String(cutIdx) + "_" + String(i) + "_" + tag, "proof", lines, qfParts, exactConjunctSplit);
+      const vcName = "vc_loop_" + String(cutIdx) + "_" + String(i) + "_" + tag;
+      const splitRes = buildBoundedGoalSplit(vcName, lines, goal);
+      if (!splitRes.ok) return splitRes;
+      const pushed = pushVc(vcName, "proof", lines, splitRes.qfParts, splitRes.exactConjunctSplit);
       if (!pushed.ok) return pushed;
     }
   }

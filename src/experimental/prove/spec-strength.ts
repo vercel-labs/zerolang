@@ -1591,6 +1591,7 @@ export type EvaluateSpecStrengthOptions = {
   readonly allowRelational?: boolean;
   readonly budgetLimits?: { readonly maxSteps?: number; readonly maxChars?: number };
   readonly contractSideEffectClass?: string | null;
+  readonly contractResultCount?: number | null;
 };
 
 /**
@@ -1616,6 +1617,25 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
       code: "spec-strength-hint-result-bypass",
       message: hintBypassErrors[0]!,
       classification: "hint-bypass",
+      allowRelational,
+      solver: solverChoice,
+      hintBypassErrors,
+      coupling,
+      queries: [],
+    };
+  }
+
+  if (
+    opts.contractResultCount !== undefined &&
+    opts.contractResultCount !== null &&
+    opts.spec.returns.length < opts.contractResultCount
+  ) {
+    return {
+      schema: SPEC_STRENGTH_SCHEMA,
+      ok: false,
+      code: "spec-contract-return-mismatch",
+      message: `spec declares ${String(opts.spec.returns.length)} return(s), fewer than contract abi.results (${String(opts.contractResultCount)}); omitted return value is unconstrained`,
+      classification: "nondeterministic",
       allowRelational,
       solver: solverChoice,
       hintBypassErrors,

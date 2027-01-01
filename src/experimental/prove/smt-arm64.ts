@@ -69,6 +69,9 @@ const MAX_TERM_CHARS = 262_144;
 const MAX_TERM_CHARS_VEC = 8_388_608;
 const MAX_VC_CHARS = 1_048_576;
 const MAX_TOTAL_SMT_CHARS = 8_388_608;
+const MAX_SPLIT_PARTS = 128;
+const MAX_SPLIT_TOTAL_LINES = 65_536;
+const MAX_SPLIT_TOTAL_CHARS = 16_777_216;
 
 const WMASK_BUF = new Uint32Array(2);
 const TMASK_BUF = new Uint32Array(2);
@@ -5778,7 +5781,25 @@ export function emitArm64ProofVcs(
     if (qfParts === undefined && allowArm64Fp) {
       const clauses = splitSmtTopAndClauses(goal);
       if (clauses.length > 1) {
-        const prefix = lines.slice(0, lines.length - 2);
+        const prefixLineCount = Math.max(0, lines.length - 2);
+        const projectedLines = clauses.length * (prefixLineCount + 2);
+        let prefixChars = 0;
+        for (let k = 0; k < prefixLineCount; k++) prefixChars += (lines[k] as string).length + 1;
+        let clausesChars = 0;
+        for (let k = 0; k < clauses.length; k++) clausesChars += (clauses[k] as string).length + 28;
+        const projectedChars = clauses.length * prefixChars + clausesChars;
+        if (
+          clauses.length > MAX_SPLIT_PARTS ||
+          projectedLines > MAX_SPLIT_TOTAL_LINES ||
+          projectedChars > MAX_SPLIT_TOTAL_CHARS
+        ) {
+          return {
+            ok: false,
+            code: "prove-vc-budget",
+            message: `arm64 VC 'vc_entry_${String(i)}_${tag}' split query budget exceeded (${String(clauses.length)} parts, ${String(projectedLines)} lines, ${String(projectedChars)} chars)`,
+          };
+        }
+        const prefix = lines.slice(0, prefixLineCount);
         qfParts = clauses.map((cl) => [...prefix, "(assert (not " + cl + "))", "(check-sat)"]);
         exactConjunctSplit = true;
       }

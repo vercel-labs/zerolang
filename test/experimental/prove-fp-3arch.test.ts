@@ -944,3 +944,100 @@ test("Native IEEE float vec4f proof class: x64 shufps, arm64 vec4f_lane, and neg
     }
   }
 });
+
+test("Wasm goal splitting enforces pre-allocation conjunct and premises*conjuncts budget (fail-closed)", () => {
+  // Minimal valid wasm32 module exporting f(f32) -> f32 returning local.get 0
+  const idF32Wasm = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x06, 0x01, 0x60, 0x01, 0x7d, 0x01, 0x7d,
+    0x03, 0x02, 0x01, 0x00,
+    0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+    0x0a, 0x06, 0x01, 0x04, 0x00, 0x20, 0x00, 0x0b,
+  ];
+  const manyEnsures = [];
+  for (let i = 0; i < 140; i++) {
+    manyEnsures.push({
+      op: "fp_bit_eq",
+      a: { op: "result", name: "r" },
+      b: { op: "param", name: "x" },
+    });
+  }
+  const oversizedFpSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "float", sort: "f32" }],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [],
+      ensures: manyEnsures,
+    }),
+    null,
+  );
+  assert.equal(oversizedFpSpec.ok, true, oversizedFpSpec.ok ? "" : oversizedFpSpec.message);
+  if (oversizedFpSpec.ok) {
+    const res = emitWasm32ProofVcs(idF32Wasm, "f", oversizedFpSpec.spec, null, false, { fpModel: "ieee" });
+    assert.equal(res.ok, false, "wasm goal splitting with >128 IEEE FP conjuncts must fail closed before allocating");
+    if (!res.ok) assert.equal(res.code, "prove-vc-budget");
+  }
+
+  // Also test memory-select split budget on non-FP wasm32 spec (>128 memory-select ensures)
+  // Minimal wasm32 module with 1 page linear memory exporting g(i32) -> i32 returning local.get 0
+  const memIdWasm = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f,
+    0x03, 0x02, 0x01, 0x00,
+    0x05, 0x03, 0x01, 0x00, 0x01,
+    0x07, 0x05, 0x01, 0x01, 0x67, 0x00, 0x00,
+    0x0a, 0x06, 0x01, 0x04, 0x00, 0x20, 0x00, 0x0b,
+  ];
+  const manyMemEnsures = [];
+  for (let i = 0; i < 130; i++) {
+    manyMemEnsures.push({
+      op: "eq",
+      a: { op: "load_u8", mem: "post", ptr: "p", off: { op: "lit", sort: "u64", v: i } },
+      b: { op: "lit", sort: "u8", v: 0 },
+    });
+  }
+  const oversizedMemSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 256, nullable: true }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [{ op: "ule", a: { op: "trunc", target: "u32", x: { op: "param", name: "p" } }, b: { op: "lit", sort: "u32", v: 65000 } }],
+      ensures: manyMemEnsures,
+    }),
+    null,
+  );
+  assert.equal(oversizedMemSpec.ok, true, oversizedMemSpec.ok ? "" : oversizedMemSpec.message);
+  if (oversizedMemSpec.ok) {
+    const res = emitWasm32ProofVcs(memIdWasm, "g", oversizedMemSpec.spec, null, false);
+    assert.equal(res.ok, false, "wasm goal splitting with >128 memory-select conjuncts must fail closed before allocating");
+    if (!res.ok) assert.equal(res.code, "prove-vc-budget");
+  }
+
+  // Also test premises * conjuncts line cap when conjuncts <= 128 (80 conjuncts * ~900 requires > 65,536 lines)
+  const manyRequires = [];
+  for (let i = 0; i < 900; i++) {
+    manyRequires.push({
+      op: "fp_bit_eq",
+      a: { op: "param", name: "x" },
+      b: { op: "param", name: "x" },
+    });
+  }
+  const eightyEnsures = manyEnsures.slice(0, 80);
+  const quadraticFpSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "float", sort: "f32" }],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: manyRequires,
+      ensures: eightyEnsures,
+    }),
+    null,
+  );
+  assert.equal(quadraticFpSpec.ok, true, quadraticFpSpec.ok ? "" : quadraticFpSpec.message);
+  if (quadraticFpSpec.ok) {
+    const res = emitWasm32ProofVcs(idF32Wasm, "f", quadraticFpSpec.spec, null, false, { fpModel: "ieee" });
+    assert.equal(res.ok, false, "wasm goal splitting exceeding premises*conjuncts line budget must fail closed");
+    if (!res.ok) assert.equal(res.code, "prove-vc-budget");
+  }
+});

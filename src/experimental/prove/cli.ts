@@ -1734,6 +1734,7 @@ function loadSpecFromFlags(
       spec: ReturnType<typeof parseAndValidateSpec> & { ok: true };
       specText: string;
       contractText: string | null;
+      contractResultCount: number | null;
       target: ProofTarget | null;
     }
   | { ok: false; result: ExperimentalResult } {
@@ -1757,6 +1758,7 @@ function loadSpecFromFlags(
 
   let isWasmContract = false;
   let wasmContractTarget: string | null = null;
+  let wasmContractResultCount: number | null = null;
   if (contractText !== null) {
     const cj = parseJson(contractText);
     const co = cj.ok ? asObj(cj.value) : null;
@@ -1777,6 +1779,7 @@ function loadSpecFromFlags(
       }
       isWasmContract = true;
       wasmContractTarget = wValid.value.target;
+      wasmContractResultCount = wValid.value.abi.results.length;
     }
   }
   const parsed = parseAndValidateSpec(specFile.text, isWasmContract ? null : contractText);
@@ -1784,6 +1787,19 @@ function loadSpecFromFlags(
     return {
       ok: false,
       result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: parsed.code, message: parsed.message })),
+    };
+  }
+  if (wasmContractResultCount !== null && parsed.spec.returns.length < wasmContractResultCount) {
+    return {
+      ok: false,
+      result: jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          code: "spec-contract-return-mismatch",
+          message: `spec declares ${String(parsed.spec.returns.length)} return(s), fewer than Wasm contract abi.results (${String(wasmContractResultCount)})`,
+        }),
+      ),
     };
   }
   if (contractText !== null && targetRes.target !== null) {
@@ -1827,7 +1843,14 @@ function loadSpecFromFlags(
       }
     }
   }
-  return { ok: true, spec: parsed, specText: specFile.text, contractText, target: targetRes.target };
+  return {
+    ok: true,
+    spec: parsed,
+    specText: specFile.text,
+    contractText,
+    contractResultCount: wasmContractResultCount,
+    target: targetRes.target,
+  };
 }
 
 function runSpecCheck(args: readonly string[]): ExperimentalResult {
@@ -6141,6 +6164,7 @@ function runSpecStrength(args: readonly string[]): ExperimentalResult {
     rlimit,
     allowRelational,
     contractSideEffectClass,
+    contractResultCount: loaded.contractResultCount,
   });
   return jsonOut(report.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(report));
 }

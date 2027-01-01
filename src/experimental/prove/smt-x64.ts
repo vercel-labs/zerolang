@@ -116,6 +116,9 @@ const MAX_TERM_CHARS = 262_144;
 const MAX_TERM_CHARS_VEC = 8_388_608;
 const MAX_VC_CHARS = 8_388_608;
 const MAX_TOTAL_SMT_CHARS = 67_108_864;
+const MAX_SPLIT_PARTS = 128;
+const MAX_SPLIT_TOTAL_LINES = 65_536;
+const MAX_SPLIT_TOTAL_CHARS = 16_777_216;
 
 type SubRegInfo = { base: string; part: "full64" | "low32" | "low16" | "low8" | "high8"; width: number };
 
@@ -10928,6 +10931,25 @@ export function emitX64ProofVcs(
         }
       }
       if ((hasFrameForall || allowX64Fp) && !hasFunctionalQuant) {
+        if (allowX64Fp && !hasFrameForall) {
+          const projectedLines = postClauses.length * (prefixLines.length + 2);
+          let prefixChars = 0;
+          for (let k = 0; k < prefixLines.length; k++) prefixChars += (prefixLines[k] as string).length + 1;
+          let clausesChars = 0;
+          for (let k = 0; k < postClauses.length; k++) clausesChars += (postClauses[k] as string).length + 28;
+          const projectedChars = postClauses.length * prefixChars + clausesChars;
+          if (
+            postClauses.length > MAX_SPLIT_PARTS ||
+            projectedLines > MAX_SPLIT_TOTAL_LINES ||
+            projectedChars > MAX_SPLIT_TOTAL_CHARS
+          ) {
+            return {
+              ok: false,
+              code: "prove-vc-budget",
+              message: `x64 VC 'vc_entry_${String(i)}_${tag}' split query budget exceeded (${String(postClauses.length)} parts, ${String(projectedLines)} lines, ${String(projectedChars)} chars)`,
+            };
+          }
+        }
         // Order fast non-return-address QF functional clauses first so counterexamples refute fast,
         // followed by stack/return-address clauses and quantified frame clauses.
         const fastParts: string[][] = [];
