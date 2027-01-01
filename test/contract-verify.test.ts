@@ -1110,6 +1110,10 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "img-arm64/tonemap_hdr_camera_f32", code: "illegal-memory-access" },
   { id: "gfx2d/splat_streak_hdr_f32", code: "capacity-overflow" },
   { id: "gfx2d-arm64/splat_streak_hdr_f32", code: "illegal-memory-access" },
+  // Phase 0 PR-01 (AArch64 BVH kernels: nested loops exceed v1 single-counter check)
+  { id: "geom-arm64/bvh_build_sah", code: "non-monotone-back-edge" },
+  { id: "geom-arm64/bvh_traverse", code: "non-monotone-back-edge" },
+  { id: "geom-arm64/grid_traverse", code: "non-monotone-back-edge" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

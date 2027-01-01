@@ -330,6 +330,286 @@
       },
       "bundle_digest": "sha256:c50d5feb15a43d48ec05e04043c6092373962f5e8073d98d22184525d7bc349f",
       "tests_digest": "sha256:2cee31f86750829eb79eacdb5bcb7f9c070a1378d14abf3de6c96e71536d1508"
+    },
+    "arm64": {
+      "id": "geom-arm64/bvh_traverse",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/bvh_traverse",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:44a5c56aeaecebfa1cf01747f52242ba5c6204c38afe347edc337bcf4a53d71c",
+        "code_bytes": 896,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "bvh_nodes",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x5"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 64
+                }
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "ray",
+              "kind": "struct_ptr",
+              "struct_type": "ray_v1",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 48
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "hit_out",
+              "kind": "struct_ptr",
+              "struct_type": "hit_v1",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 32
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "tris",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x5"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 48
+                }
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x4",
+              "name": "stack_buf",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 256
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x5",
+              "name": "n_tris",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65535
+            },
+            {
+              "reg": "v0",
+              "name": "tmax",
+              "kind": "f32",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "hit",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x2",
+              "x0"
+            ],
+            [
+              "x2",
+              "x1"
+            ],
+            [
+              "x2",
+              "x3"
+            ],
+            [
+              "x2",
+              "x4"
+            ],
+            [
+              "x4",
+              "x0"
+            ],
+            [
+              "x4",
+              "x1"
+            ],
+            [
+              "x4",
+              "x3"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "nested_bounded_loop",
+          "max_iterations": {
+            "op": "mul",
+            "a": {
+              "op": "param",
+              "reg": "x5"
+            },
+            "b": {
+              "op": "const",
+              "value": 4
+            }
+          }
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:6a389efa16b384c905fa233289b71b096470929b6bb0d5079718890a76627521",
+        "intent.md": "sha256:8151756ae800bffd98b69a5e1e2a28a93421de40eb0fe556545932daf6d9ff3e",
+        "tests/public.json": "sha256:a23fda5a6c3b6d6531c1cd1ef6195ea6f70cdf197f87ca6a2b363dddb98c67d3"
+      },
+      "bundle_digest": "sha256:7a654c64e6ec0834a99a2849117f5f0a6ca8b2e089df08a20e130d498fceedd5",
+      "tests_digest": "sha256:506d06d1db166401a0d9c396ae4fb37582af614c6368524d89066d0982be7923"
     }
   }
 }
