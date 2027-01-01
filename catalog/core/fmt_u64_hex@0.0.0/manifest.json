@@ -215,11 +215,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:a5903d93994cdc907f0e0e12662e8f7a11344ba0042790cf3cef41943e4dc063",
+        "arm64/proof.json": "sha256:3eabe6ae7b7ff4beece548603a27ab61d0380d6f599540516ff63f19f84447b7",
+        "arm64/spec.json": "sha256:e9d9f4ebd048eb6ba0e57d0a0269db8cba19e5f6f12f3b723062b21c70b48334",
         "intent.md": "sha256:7cfd2bcd2e48462d6c691a40fb11237060ce16278c6a74f0815de7550e936fce",
         "tests/public.json": "sha256:4f0e05f924d023c2416b36761d5ef4503f40a24b10c913713a410ff37895f4a8"
       },
-      "bundle_digest": "sha256:cb3fd1982510e0d8014216ae9972676fd9b698aa56a9154eaf0f9e2cfd3f8196",
-      "tests_digest": "sha256:3e2884ea2d2d93181f903afa3e81a8f55ed3ab560d5932f0976c5a2d5fd850e1"
+      "bundle_digest": "sha256:183d162fa2f13afce54aa611b2b894597afb8013ab5d29fb31d3f74a35ce6580",
+      "tests_digest": "sha256:3e2884ea2d2d93181f903afa3e81a8f55ed3ab560d5932f0976c5a2d5fd850e1",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): frame_outside(dst, 0, 16), 1 <= written <= 16, exact lowercase hex output for val == 0 ('0'), 1..15 (1 digit), and 16..255 (2 digits), and emit/reverse loop termination; wider 64-bit values are additionally verified by the concrete test suite."
     },
     "wasm32": {
       "id": "core-wasm/fmt_u64_hex",
@@ -268,10 +271,13 @@
       "files": {
         "intent.md": "sha256:7cfd2bcd2e48462d6c691a40fb11237060ce16278c6a74f0815de7550e936fce",
         "wasm32/code.hex": "sha256:727cf051ae149fde6545c2f08981b7e5b1e3450e504d98cfac57e15291e7f12d",
+        "wasm32/proof.json": "sha256:377be6e30f262dc1d1602d151eeba17f5aae9a04b117b32f5a73d0cf80a3cfba",
+        "wasm32/spec.json": "sha256:015be82db6d9e1123c7777e2cd12bcdb34485adb26df860211dcffe2296e6d87",
         "wasm32/tests/public.json": "sha256:abaf1a8b7ca3acb2ddcd327ba325140cc3c212cb64846ce9ea95478e80a6c9b0"
       },
-      "bundle_digest": "sha256:34efd64dc80c615a0c7dbd567ba96aa037fabaeba7299fb7e703260e40a3e488",
-      "tests_digest": "sha256:9b0d20c76bdf680fd27f0ee541572776780a2981219527766736b34b797c3e44"
+      "bundle_digest": "sha256:50660216dded430b49f22d1ed1186eda48c598694a6c6596990a9fb933a1c94c",
+      "tests_digest": "sha256:9b0d20c76bdf680fd27f0ee541572776780a2981219527766736b34b797c3e44",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): OOB -> 0 + mem_unchanged_all, frame_outside(dst, 0, 16), 1 <= len <= 16, exact lowercase hex output for val == 0 ('0'), 1..15 (1 digit), and 16..255 (2 digits), and emit/reverse loop termination; wider 64-bit values are additionally verified by the concrete test suite."
     }
   }
 }
