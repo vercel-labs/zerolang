@@ -264,10 +264,14 @@ export type GuestRequest = {
   cgroupRoot?: string;
   /** Optional fixed virtual load address for a leaf (`--code-va`), used to sweep code alignment offsets without modifying bytes. */
   codeVa?: number;
+  /** Optional preceding ELF bytes on the same code page `[codeVa - codePrefix.length, codeVa)` (`--code-prefix`). */
+  codePrefix?: Uint8Array;
   /** Optional read-only ELF data regions mapped alongside `codeVa` (`--rodata`) without engaging `--foreign-abi` trampolines. */
   roRegions?: readonly { readonly va: number; readonly bytes: Uint8Array }[];
   /** Opt-in foreign-symbol execution context (undefined for default `.hex` leaves). */
   foreign?: ForeignRunLeafContext;
+  /** Internal staged code-prefix temp file for `guestArguments` (populated by `runGuest`). */
+  codePrefixFile?: string;
   /** Internal staged RODATA temp files for `guestArguments` (populated by `runGuest`). */
   foreignRoFiles?: readonly { va: number; path: string }[];
   /** Optional required host CPU level passed through `--require-isa` to `guest-exec`. */
@@ -665,6 +669,9 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
   if (req.foreign === undefined && req.codeVa !== undefined && Number.isSafeInteger(req.codeVa) && req.codeVa >= 0) {
     args.push("--code-va", "0x" + req.codeVa.toString(16));
   }
+  if (req.foreign === undefined && req.codePrefixFile !== undefined && req.codePrefixFile.length > 0) {
+    args.push("--code-prefix", guestPath(req.codePrefixFile));
+  }
   if (req.foreign === undefined && req.foreignRoFiles !== undefined) {
     for (let r = 0; r < req.foreignRoFiles.length; r++) {
       const rf = req.foreignRoFiles[r] as { va: number; path: string };
@@ -967,6 +974,7 @@ export function runGuest(req: GuestRequest): RunReply {
       coverage: req.coverage ?? null,
       foreign: emuForeign,
       codeVa: req.codeVa,
+      codePrefix: req.codePrefix,
       roRegions: req.roRegions,
       regs: req.regs,
       vecs: req.vecs,
@@ -1027,10 +1035,17 @@ export function runGuest(req: GuestRequest): RunReply {
     foreignRoFiles.push({ va: reg.va, path: roPath });
   }
 
+  let codePrefixFile: string | undefined = undefined;
+  if (req.foreign === undefined && req.codePrefix !== undefined && req.codePrefix.length > 0) {
+    codePrefixFile = join(dir, "code-prefix.bin");
+    writeFileSync(codePrefixFile, req.codePrefix);
+  }
+
   const launchReq: GuestRequest = {
     ...req,
     requireIsa: computedRequireIsa !== undefined ? computedRequireIsa : req.requireIsa,
     collectCoverage: wantCov ? true : req.collectCoverage,
+    codePrefixFile,
     foreignRoFiles: foreignRoFiles.length > 0 ? foreignRoFiles : undefined,
   };
   const args: string[] = guestArguments(launchReq, codePath, stdinPath);
