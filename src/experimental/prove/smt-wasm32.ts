@@ -110,6 +110,7 @@ type WasmSelectArm = {
   declCount: number;
   assertCount: number;
   pathSnapshot: string[];
+  insns?: number[];
 };
 
 type WasmCallPrecondCheck = {
@@ -4038,7 +4039,7 @@ const MAX_PURE_IF_DIAMOND_INSNS = 48;
 
 function isPureIfDiamondMnemonic(m: string): boolean {
   return (
-    m === "nop" || m === "drop" || m === "select" ||
+    m === "nop" || m === "drop" ||
     m === "local.get" || m === "local.set" || m === "local.tee" ||
     m === "i32.const" || m === "i64.const" ||
     m === "i32.eqz" || m === "i64.eqz" || m === "i32.clz" || m === "i32.ctz" || m === "i64.ctz" ||
@@ -4052,6 +4053,20 @@ function isPureIfDiamondMnemonic(m: string): boolean {
     m === "i64.eq" || m === "i64.ne" || m === "i64.lt_s" || m === "i64.lt_u" || m === "i64.gt_s" || m === "i64.gt_u" ||
     m === "i64.le_s" || m === "i64.le_u" || m === "i64.ge_s" || m === "i64.ge_u"
   );
+}
+
+function stackValStructurallyEqual(a: StackVal, b: StackVal): boolean {
+  if (a.type !== b.type || a.expr !== b.expr) return false;
+  if (a.lanes === undefined && b.lanes === undefined) return true;
+  if (a.lanes === undefined || b.lanes === undefined || a.lanes.length !== b.lanes.length) return false;
+  for (let i = 0; i < a.lanes.length; i++) {
+    if (a.lanes[i] !== b.lanes[i]) return false;
+  }
+  return true;
+}
+
+function isScalarUnlanedStackVal(v: StackVal): boolean {
+  return (v.type === "i32" || v.type === "i64") && v.lanes === undefined;
 }
 
 /**
@@ -4084,11 +4099,24 @@ function tryMergePureWasmIfDiamond(
   if (!ar.ok || (ar.arity !== 0 && ar.arity !== 1)) return { matched: false };
   const arity = ar.arity;
 
+  const thenInsns: number[] = [];
+  const elseInsns: number[] = [];
   for (let k = curIdx + 1; k < endIdx; k++) {
     if (stopIndices.has(k)) return { matched: false };
     if (k === elseIdx) continue;
-    const km = (insns[k] as WasmInsn).mnemonic;
+    const kins = insns[k] as WasmInsn;
+    const km = kins.mnemonic;
     if (!isPureIfDiamondMnemonic(km)) return { matched: false };
+    // Refuse merging any diamond that touches a non-scalar / lane-backed (e.g. v128) local.
+    if (km === "local.get" || km === "local.set" || km === "local.tee") {
+      if (kins.imm.kind !== "u32") return { matched: false };
+      const lv = st.locals[kins.imm.value];
+      if (lv === undefined || !isScalarUnlanedStackVal(lv)) return { matched: false };
+    }
+    if (!isWasmStructuralDelimiter(kins.opcode)) {
+      if (elseIdx < 0 || k < elseIdx) thenInsns.push(kins.offset);
+      else elseInsns.push(kins.offset);
+    }
   }
 
   const cond = st.stack[st.stack.length - 1] as StackVal;
@@ -4136,17 +4164,23 @@ function tryMergePureWasmIfDiamond(
   if (fSt.stack.length !== expectedHeight) return { matched: false };
   if (fSt.mem !== tSt.mem || fSt.locals.length !== tSt.locals.length) return { matched: false };
 
-  // Ensure every changed local and optional result is scalar i32/i64 (no v128 lane mismatch).
+  // Ensure every changed local and optional result is scalar i32/i64 (never lane-backed / v128),
+  // using full structural comparison (including `lanes`) so lane-backed v128 values with empty `expr`
+  // can never appear equal across arms.
   for (let li = 0; li < tSt.locals.length; li++) {
     const tl = tSt.locals[li] as StackVal;
     const fl = fSt.locals[li] as StackVal;
     if (tl.type !== fl.type) return { matched: false };
-    if (tl.expr !== fl.expr && tl.type !== "i32" && tl.type !== "i64") return { matched: false };
+    if (!stackValStructurallyEqual(tl, fl) && (!isScalarUnlanedStackVal(tl) || !isScalarUnlanedStackVal(fl))) {
+      return { matched: false };
+    }
   }
   if (arity === 1) {
     const tr = tSt.stack[expectedHeight - 1] as StackVal;
     const fr = fSt.stack[expectedHeight - 1] as StackVal;
-    if (tr.type !== fr.type || (tr.expr !== fr.expr && tr.type !== "i32" && tr.type !== "i64")) return { matched: false };
+    if (tr.type !== fr.type || !isScalarUnlanedStackVal(tr) || !isScalarUnlanedStackVal(fr)) {
+      return { matched: false };
+    }
   }
 
   // Merge into one exact symbolic state using hash-consed `ite`s.
@@ -4167,6 +4201,7 @@ function tryMergePureWasmIfDiamond(
       declCount: merged.extraDecls.length,
       assertCount: merged.extraAsserts.length,
       pathSnapshot: merged.path.slice(),
+      insns: elseInsns,
     });
     merged.selectArms.push({
       image_offset: ins.offset,
@@ -4175,6 +4210,7 @@ function tryMergePureWasmIfDiamond(
       declCount: merged.extraDecls.length,
       assertCount: merged.extraAsserts.length,
       pathSnapshot: merged.path.slice(),
+      insns: thenInsns,
     });
   } else {
     merged.approxArms.push({ image_offset: ins.offset, arm: 0 });
@@ -4184,7 +4220,7 @@ function tryMergePureWasmIfDiamond(
   for (let li = 0; li < tSt.locals.length; li++) {
     const tl = tSt.locals[li] as StackVal;
     const fl = fSt.locals[li] as StackVal;
-    if (tl.expr !== fl.expr) {
+    if (!stackValStructurallyEqual(tl, fl)) {
       const sh = shareWasmExpr(merged, tl.type, "(ite " + condTrue + " " + tl.expr + " " + fl.expr + ")", prefix);
       if (sh === null) {
         return { matched: true, result: { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded" } };
@@ -4196,7 +4232,7 @@ function tryMergePureWasmIfDiamond(
   if (arity === 1) {
     const tr = tSt.stack[expectedHeight - 1] as StackVal;
     const fr = fSt.stack[expectedHeight - 1] as StackVal;
-    if (tr.expr === fr.expr) {
+    if (stackValStructurallyEqual(tr, fr)) {
       merged.stack.push(tr);
     } else {
       const sh = shareWasmExpr(merged, tr.type, "(ite " + condTrue + " " + tr.expr + " " + fr.expr + ")", prefix);
@@ -5827,7 +5863,12 @@ function emitWasmProofVcsImpl(
           const sk = String(sa.image_offset) + ":" + String(sa.arm) + ":" + createHash("sha256").update(sSmt2).digest("hex");
           if (!seenSelectKeys.has(sk)) {
             seenSelectKeys.add(sk);
-            selectArmQueries.push({ image_offset: sa.image_offset, arm: sa.arm, smt2: sSmt2 });
+            selectArmQueries.push({
+              image_offset: sa.image_offset,
+              arm: sa.arm,
+              smt2: sSmt2,
+              insns: sa.insns,
+            });
           }
         } else {
           mayReachViaCutpointOrApprox.push({ image_offset: sa.image_offset, arm: sa.arm });

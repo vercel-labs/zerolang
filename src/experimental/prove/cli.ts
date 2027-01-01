@@ -610,6 +610,7 @@ function proveOrAssumeWasmCallee(
   evidenceSink: SolvedQueryRecord[],
   assumedSink: AssumedCalleeReceipt[],
   priorCallees: readonly WasmCalleeSummaryHint[] = [],
+  ancestors: ReadonlySet<number> = new Set<number>([callerFuncIndex]),
 ): { ok: true; summary: WasmCalleeSummaryHint } | { ok: false; result: ExperimentalResult } {
   if (depth > 4) {
     return {
@@ -660,7 +661,7 @@ function proveOrAssumeWasmCallee(
       result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: resolved.message })),
     };
   }
-  if (resolved.funcIndex === callerFuncIndex) {
+  if (resolved.funcIndex === callerFuncIndex || ancestors.has(resolved.funcIndex)) {
     return {
       ok: false,
       result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `wasm callee function ${String(resolved.funcIndex)} cannot recursively call itself` })),
@@ -800,14 +801,13 @@ function proveOrAssumeWasmCallee(
     const nestedByIdx = new Map<number, WasmCalleeSummaryHint>();
     for (let p = 0; p < priorCallees.length; p++) {
       const prior = priorCallees[p] as WasmCalleeSummaryHint;
-      if (prior.funcIndex === resolved.funcIndex) {
-        return {
-          ok: false,
-          result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `wasm callee function ${String(resolved.funcIndex)} cannot recursively call itself` })),
-        };
-      }
+      // Skip our own prior summary (e.g. a leaf listed both at top-level and again in a later explicit `|` chain);
+      // true cycles are rejected above via `ancestors`.
+      if (prior.funcIndex === resolved.funcIndex) continue;
       nestedByIdx.set(prior.funcIndex, prior);
     }
+    const childAncestors = new Set<number>(ancestors);
+    childAncestors.add(resolved.funcIndex);
     const explicitNestedIdx = new Set<number>();
     for (let i = 1; i < chain.length; i++) {
       const sub = proveOrAssumeWasmCallee(
@@ -821,6 +821,7 @@ function proveOrAssumeWasmCallee(
         evidenceSink,
         assumedSink,
         Array.from(nestedByIdx.values()),
+        childAncestors,
       );
       if (!sub.ok) return sub;
       if (explicitNestedIdx.has(sub.summary.funcIndex)) {

@@ -241,11 +241,23 @@ test("wasm32 pure if-diamond ite-merging: collapses 2^10 sequential guards with 
       "--spec", specPath, "--solver", "z3", "--no-cache",
     ]);
     assert.equal(res.status, 0, res.stdout + res.stderr);
-    const j = JSON.parse(res.stdout) as { ok: boolean; verdict: string; vcs: { name: string }[] };
+    const j = JSON.parse(res.stdout) as {
+      ok: boolean;
+      verdict: string;
+      vcs: { name: string }[];
+      path_coverage?: { feasible_insns?: number[]; infeasible_arms?: unknown[] };
+    };
     assert.equal(j.ok, true);
     assert.equal(j.verdict, "PROVED");
     // Merged into 1 path -> only vc_non_vacuity + vc_entry_0_ret!
     assert.equal(j.vcs.length, 2, `expected 2 VCs from merged diamond, got ${String(j.vcs.length)}`);
+    // Merged branch-body executable instructions must still be witnessed feasible in path_coverage!
+    assert.ok(j.path_coverage && Array.isArray(j.path_coverage.feasible_insns), "missing path_coverage.feasible_insns");
+    assert.ok(
+      j.path_coverage.feasible_insns.length >= 60,
+      `expected merged if-body instructions in feasible_insns, got only ${String(j.path_coverage.feasible_insns.length)}`,
+    );
+    assert.equal(j.path_coverage.infeasible_arms?.length ?? 0, 0);
 
     // Negative control: wrong cap 9 instead of 10 must be REFUTED.
     const badSpecPath = join(tmpDir, "chain_if_bad.spec.json");
@@ -369,6 +381,181 @@ test("wasm32 topological DAG --callee sharing: proves 6-level diamond call chain
     ]);
     assert.notEqual(badCallee.status, 0);
     assert.equal((JSON.parse(badCallee.stdout) as { code: string }).code, "prove-unverified-callee");
+
+    // 4. Regression: leaf F0 supplied both as earlier top-level --callee and in a later explicit nested `|` chain
+    // must succeed (acyclic!), while a genuine self-cycle `0:...|0:...` must still be rejected.
+    const dupLeafProved = runCli([
+      "prove", "--target", "wasm32", "--wasm", wasmPath, "--func", "top",
+      "--spec", topSpecPath,
+      "--callee", `0:${calleeSpecs[0]!}`,
+      "--callee", `1:${calleeSpecs[1]!}|0:${calleeSpecs[0]!}`,
+      "--callee", `2:${calleeSpecs[2]!}`,
+      "--callee", `3:${calleeSpecs[3]!}`,
+      "--callee", `4:${calleeSpecs[4]!}`,
+      "--solver", "z3", "--no-cache",
+    ]);
+    assert.equal(dupLeafProved.status, 0, dupLeafProved.stdout + dupLeafProved.stderr);
+    assert.equal((JSON.parse(dupLeafProved.stdout) as { verdict: string }).verdict, "PROVED");
+
+    const selfCycle = runCli([
+      "prove", "--target", "wasm32", "--wasm", wasmPath, "--func", "top",
+      "--spec", topSpecPath,
+      "--callee", `0:${calleeSpecs[0]!}|0:${calleeSpecs[0]!}`,
+      "--solver", "z3", "--no-cache",
+    ]);
+    assert.notEqual(selfCycle.status, 0);
+    assert.equal((JSON.parse(selfCycle.stdout) as { code: string }).code, "prove-unverified-callee");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Builds a wasm32 SIMD128 module with two functions testing lane-backed v128 values across `if`:
+ *  - `v128_local_if(cond: i32) -> i32`:
+ *      v0 = i8x16.splat(1); v1 = i8x16.splat(2);
+ *      if (cond != 0) { v0 = v1; }
+ *      return i8x16.extract_lane_u 0 (v0);
+ *  - `v128_result_if(cond: i32) -> i32`:
+ *      v0 = i8x16.splat(1); v1 = i8x16.splat(2);
+ *      return i8x16.extract_lane_u 0 (if (result v128) (cond != 0) { v1 } else { v0 });
+ */
+function buildV128IfDiamondModule(): Uint8Array {
+  const I32 = 0x7f;
+  const V128 = 0x7b;
+  const typeSec = section(1, vec([[0x60, 0x01, I32, 0x01, I32]]));
+  const funcSec = section(3, [0x02, 0x00, 0x00]);
+  const memSec = section(5, [0x01, 0x00, 0x01]);
+  const expSec = section(7, vec([
+    [...encodeStr("v128_local_if"), 0x00, 0x00],
+    [...encodeStr("v128_result_if"), 0x00, 0x01],
+    [...encodeStr("memory"), 0x02, 0x00],
+  ]));
+
+  const bodyLocalIf: number[] = [
+    0x01, 0x02, V128, // local1 (v0), local2 (v1)
+    0x41, 0x01, 0xfd, 0x0f, 0x21, 0x01, // v0 = i8x16.splat(1)
+    0x41, 0x02, 0xfd, 0x0f, 0x21, 0x02, // v1 = i8x16.splat(2)
+    0x20, 0x00, // local.get 0 (cond)
+    0x04, 0x40, // if (empty)
+    0x20, 0x02, 0x21, 0x01, // v0 = v1
+    0x0b, // end
+    0x20, 0x01, 0xfd, 0x16, 0x00, // i8x16.extract_lane_u 0 (v0)
+    0x0b,
+  ];
+  const bodyResultIf: number[] = [
+    0x01, 0x02, V128,
+    0x41, 0x01, 0xfd, 0x0f, 0x21, 0x01,
+    0x41, 0x02, 0xfd, 0x0f, 0x21, 0x02,
+    0x20, 0x00,
+    0x04, V128, // if (result v128)
+    0x20, 0x02, // v1
+    0x05, // else
+    0x20, 0x01, // v0
+    0x0b,
+    0xfd, 0x16, 0x00, // i8x16.extract_lane_u 0
+    0x0b,
+  ];
+
+  const codeSec = section(10, vec([
+    [...lebU32(bodyLocalIf.length), ...bodyLocalIf],
+    [...lebU32(bodyResultIf.length), ...bodyResultIf],
+  ]));
+  return Uint8Array.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...typeSec,
+    ...funcSec,
+    ...memSec,
+    ...expSec,
+    ...codeSec,
+  ]);
+}
+
+test("wasm32 pure if-diamond security regression: refuses merging lane-backed v128 local/result updates and refutes false scalar spec", () => {
+  const modBytes = buildV128IfDiamondModule();
+  const dec = decodeInterpWasmModule(modBytes);
+  assert.equal(dec.ok, true);
+  if (!dec.ok) return;
+  const inst = instantiateModule(dec.module);
+  assert.equal(inst.ok, true);
+  if (!inst.ok) return;
+
+  for (const fn of ["v128_local_if", "v128_result_if"] as const) {
+    const r0 = callExport(inst.instance, fn, [i32Val(0)]);
+    const r1 = callExport(inst.instance, fn, [i32Val(1)]);
+    assert.equal(r0.status, "returned");
+    assert.equal(r1.status, "returned");
+    if (r0.status !== "returned" || r1.status !== "returned") return;
+    assert.equal((r0.values[0]!.a) >>> 0, 1, `${fn}(0)`);
+    assert.equal((r1.values[0]!.a) >>> 0, 2, `${fn}(1)`);
+  }
+
+  const solver = resolveSolver("z3");
+  if (!solver.ok) return;
+
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-prove-v128-if-"));
+  try {
+    const wasmPath = join(tmpDir, "v128_if.wasm");
+    writeFileSync(wasmPath, modBytes);
+
+    // False spec claiming return is always 1 (ignoring the v128 conditional update when cond != 0).
+    const falseSpecPath = join(tmpDir, "false.spec.json");
+    writeFileSync(
+      falseSpecPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "cond", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 1 } }],
+      }, null, 2) + "\n",
+      "utf8",
+    );
+
+    // Exact true spec: cond == 0 ? 1 : 2.
+    const trueSpecPath = join(tmpDir, "true.spec.json");
+    writeFileSync(
+      trueSpecPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "cond", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [],
+        ensures: [
+          {
+            op: "eq",
+            a: { op: "result", name: "r" },
+            b: {
+              op: "ite",
+              cond: { op: "eq", a: { op: "param", name: "cond" }, b: { op: "lit", sort: "u32", v: 0 } },
+              then: { op: "lit", sort: "u32", v: 1 },
+              else: { op: "lit", sort: "u32", v: 2 },
+            },
+          },
+        ],
+      }, null, 2) + "\n",
+      "utf8",
+    );
+
+    for (const fn of ["v128_local_if", "v128_result_if"] as const) {
+      const bad = runCli([
+        "prove", "--target", "wasm32", "--wasm", wasmPath, "--func", fn,
+        "--spec", falseSpecPath, "--solver", "z3", "--no-cache",
+      ]);
+      assert.notEqual(bad.status, 0, `${fn}: false scalar spec r==1 must NOT prove`);
+      const badJson = JSON.parse(bad.stdout) as { ok: boolean; verdict: string };
+      assert.equal(badJson.ok, false);
+      assert.equal(badJson.verdict, "REFUTED");
+
+      const ok = runCli([
+        "prove", "--target", "wasm32", "--wasm", wasmPath, "--func", fn,
+        "--spec", trueSpecPath, "--solver", "z3", "--no-cache",
+      ]);
+      assert.equal(ok.status, 0, `${fn}: exact spec failed: ${ok.stdout}${ok.stderr}`);
+      const okJson = JSON.parse(ok.stdout) as { ok: boolean; verdict: string };
+      assert.equal(okJson.ok, true);
+      assert.equal(okJson.verdict, "PROVED");
+    }
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
