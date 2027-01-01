@@ -1125,6 +1125,15 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "shade/light_grid_2d_f32", code: "capacity-overflow" },
   { id: "shade-arm64/light_grid_2d_f32", code: "illegal-memory-access" },
   { id: "phys/pyro_shell_emit_f32", code: "capacity-overflow" },
+  // Phase 1 PR-07 (Compressed PNG codec pipeline: >128B v1 leaf cap on x86-64, multi-region/nested-loop arm64)
+  { id: "png/adam7_deinterlace_row", code: "capacity-overflow" },
+  { id: "png-arm64/adam7_deinterlace_row", code: "illegal-memory-access" },
+  { id: "png/filter_row_adaptive", code: "capacity-overflow" },
+  { id: "png-arm64/filter_row_adaptive", code: "illegal-memory-access" },
+  { id: "png/plte_expand_rgba8", code: "capacity-overflow" },
+  { id: "png-arm64/plte_expand_rgba8", code: "illegal-memory-access" },
+  { id: "png/chunk_stream_iter", code: "capacity-overflow" },
+  { id: "png-arm64/chunk_stream_iter", code: "non-monotone-back-edge" },
   // Phase 0 PR-02c (AArch64 ports: 4-deep A-Trous loop, `(w*h)*4` raster span, & >256B `zerolang-leaf-arm64-v1` PNG encoders)
   { id: "img-arm64/denoise_atrous", code: "non-monotone-back-edge" },
   { id: "img-arm64/write_png_stored", code: "capacity-overflow" },
