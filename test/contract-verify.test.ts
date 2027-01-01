@@ -1109,6 +1109,8 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "simd/xor16", code: "opcode-not-allowed" },
   { id: "llm/gemv_q4_0_q8_0", code: "capacity-overflow" },
   { id: "llm/gemv_q8_0_q8_0", code: "capacity-overflow" },
+  { id: "llm/rmsnorm_f32", code: "capacity-overflow" },
+  { id: "llm/softmax_row_f32", code: "capacity-overflow" },
   { id: "llm/bpe_pretok_next", code: "capacity-overflow" },
   { id: "llm/bpe_merge_step", code: "capacity-overflow" },
   // Wave 1A PR-12a (linear float32 HDR pipeline: `zerolang-simd-v1` > 128B x86-64 and 2D `(w*h)*16` spans on AArch64);
