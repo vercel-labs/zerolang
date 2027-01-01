@@ -1831,6 +1831,35 @@ test("security sweep (Mach-O): shared tails (#1), init/term entries (#2), qsort/
     assert.equal(pEntryX64.ok, true);
     assert.equal(checkAndApplyMachOSymbolPatch(entryCallX64, pEntryX64.macho, "_target", [0x31, 0xc0, 0xc3]).ok, true);
 
+    // Positive check: unprefixed `e8 rel32` in raw scan (after `ud2` = `0f 0b`) whose low 16 bits
+    // would land inside `_target` if misinterpreted as `rel16`, while true `rel32` targets far away,
+    // MUST NOT falsely reject a valid patch; prefixed `66 e9 rel16` targeting interior MUST still fail!
+    // `_target` @ 0x100001000..0x100001008; `_raw_sib` @ 0x100001008: `ud2 (0f 0b); call +0x0001fff5`
+    //   at pc = 0x10000100a: rel32 = 0x0001fff5 -> 0x100011004 (outside _target!),
+    //   low16 = 0xfff5 (-11) -> pc + 3 - 11 = 0x100001002 (would be INSIDE _target if treated as rel16!)
+    const unprefixedNearX64 = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [
+        { name: "_target", bytes: [0x90, 0x90, 0x90, 0x90, 0x31, 0xc0, 0xc3, 0x90] },
+        { name: "_raw_sib", bytes: [0x0f, 0x0b, 0xe8, 0xf5, 0xff, 0x01, 0x00, 0xc3] },
+      ],
+    });
+    const pUnprefNear = parseForeignMachO(unprefixedNearX64);
+    assert.equal(pUnprefNear.ok, true);
+    assert.equal(checkAndApplyMachOSymbolPatch(unprefixedNearX64, pUnprefNear.macho, "_target", [0x31, 0xc0, 0xc3]).ok, true);
+
+    const prefixedRel16X64 = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [
+        { name: "_target", bytes: [0x90, 0x90, 0x90, 0x90, 0x31, 0xc0, 0xc3, 0x90] },
+        // `ud2; 66 e9 f4 ff` at 0x10000100b -> pc + 3 - 12 = 0x100001002 (interior!)
+        { name: "_rel16_sib", bytes: [0x0f, 0x0b, 0x66, 0xe9, 0xf4, 0xff, 0xc3] },
+      ],
+    });
+    const pPrefRel16 = parseForeignMachO(prefixedRel16X64);
+    assert.equal(pPrefRel16.ok, true);
+    assert.equal(checkAndApplyMachOSymbolPatch(prefixedRel16X64, pPrefRel16.macho, "_target", [0x31, 0xc0, 0xc3]).code, "macho-patch-interior-target");
+
     // ARM64: `_target` @ 0x100001000 (8 B: `nop; ret`), `_sibling` @ 0x100001008 (`b -4` -> 0x100001004, interior!)
     const sharedTailArm = buildSyntheticMachO64({
       cputype: CPU_TYPE_ARM64,

@@ -2186,7 +2186,7 @@ function x64MachORawBranchInteriorTarget(
       const dest = pcVa + 5 + rel32;
       if (dest > targetVa && dest < targetEnd) return dest;
     }
-    if (p + 3 <= bufEnd) {
+    if (p > baseOff && buf[p - 1] === 0x66 && p + 3 <= bufEnd) {
       const raw16 = (buf[p + 1]! | (buf[p + 2]! << 8)) & 0xffff;
       const rel16 = raw16 >= 32768 ? raw16 - 65536 : raw16;
       const dest = pcVa + 3 + rel16;
@@ -2199,7 +2199,7 @@ function x64MachORawBranchInteriorTarget(
       const dest = pcVa + 6 + rel32;
       if (dest > targetVa && dest < targetEnd) return dest;
     }
-    if (p + 4 <= bufEnd) {
+    if (p > baseOff && buf[p - 1] === 0x66 && p + 4 <= bufEnd) {
       const raw16 = (buf[p + 2]! | (buf[p + 3]! << 8)) & 0xffff;
       const rel16 = raw16 >= 32768 ? raw16 - 65536 : raw16;
       const dest = pcVa + 4 + rel16;
