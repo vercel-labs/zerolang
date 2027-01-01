@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.21.2
+
+<!-- release:start -->
+
+### Verify and prove more code
+
+- Model WebAssembly `i32.clz` (`0x67`) in `zero prove --target wasm32` (#1915)
+- Share verified `--callee` summaries across topological WebAssembly call graphs at arbitrary depth while rejecting cycles fail-closed (#1915)
+- Merge short pure scalar `if`/`else` diamonds into hash-consed `ite` expressions with per-instruction interning, lane-backed `v128` refusal, relaxed-SIMD divergence preservation, and arm-body coverage attestation (#1915)
+
+### Catalog and examples
+
+- Add full Z3 proofs across remaining catalog routines (including `codec`, `sort`, `color`, `sh`, `cli`, `log`, `mime`, `http`, `rng`, `utf8`, `regex`, `b58`, `font`, `compress`, `audio`, `url`, `net`, and `uuid`)
+- Add new catalog routines for an exact byte-level BPE tokenizer (`llm`), PNG codec pipeline, dielectric optics and procedural materials, water reflection / 2D light grid / shell emitters, and arm64 shade bump and noise ports
+- Smooth the `fireworks` example near water and remove idle pulsing (#1895)
+
+### Contributors
+
+- @ctate
+
+<!-- release:end -->
+
 ## 0.21.1
 
 <!-- release:start -->
