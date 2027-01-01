@@ -805,6 +805,11 @@ function inlineHintLetsWithBudget(
       if (!x.ok) return x;
       return { ok: true, expr: { op: "fp_cast", kind: expr.kind, fromSort: expr.fromSort, toSort: expr.toSort, rm: expr.rm, x: x.expr } };
     }
+    case "vec4f_lane": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "vec4f_lane", x: x.expr, lane: expr.lane } };
+    }
   }
 }
 

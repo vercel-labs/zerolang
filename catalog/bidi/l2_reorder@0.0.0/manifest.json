@@ -337,10 +337,13 @@
       "files": {
         "intent.md": "sha256:b14390107df8f9017eef54e235da4b5d7867407b94536da7bba447f808630a3e",
         "wasm32/code.hex": "sha256:1d8a725e43a5f3fc38ac21afd6f1fb35a52a84577019ea073a5d6fb9015dd7c9",
+        "wasm32/proof.json": "sha256:da3fae53be1ce3e2fb1738cbc35428131557c9abf433517e6cb54a0cdfbbfaa3",
+        "wasm32/spec.json": "sha256:1dc595a4f68f8554b327478fafdce323108b46d0a5d8abb012d7fd2878d17e91",
         "wasm32/tests/public.json": "sha256:8e50920b37c71d848d0cef2e7161563e8d6bd363f762ad4da81960fc25cb7f4c"
       },
-      "bundle_digest": "sha256:96154067b98582ba8dd546737f03d3ea9c99fd82485ad265e9d852bd88d63985",
-      "tests_digest": "sha256:f22580edcf612840df14fff93cb94f3a1116d79af9466d871a9234b5723527d8"
+      "bundle_digest": "sha256:2c6faff0cb86d5594d455f0b5e5e88865c5f5a1323b9f41178160c799d2f169a",
+      "tests_digest": "sha256:f22580edcf612840df14fff93cb94f3a1116d79af9466d871a9234b5723527d8",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint levels/out_order in 512KiB): len > 65536 -> 0 + mem_unchanged_all, 0 <= vis_len <= len, len == 0 -> 0 + mem_unchanged_all, exact 1-element LTR passthrough ([0] -> [0]) and 2-element RTL reversal ([1, 1] -> [1, 0]) witnesses, and termination of all 5 nested passes; out-of-slice preservation, multi-level runs, and removed-level compaction are additionally verified by the concrete test suite."
     }
   }
 }

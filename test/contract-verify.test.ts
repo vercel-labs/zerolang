@@ -1252,6 +1252,12 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "img/vp8_ref_border_extend", code: "capacity-overflow" },
   { id: "img/vp8_subpel_pred", code: "capacity-overflow" },
   { id: "img-arm64/vp8_subpel_pred", code: "illegal-memory-access" },
+  // Phase 2 PR-13a (2D curves, dash split, gradient stop LUT: 3/4 arm64 bundles prove under v1!)
+  { id: "vec2d/grad_stop_lut_build", code: "capacity-overflow" },
+  { id: "vec2d/cubic_bezier_flatten_adaptive", code: "capacity-overflow" },
+  { id: "vec2d/path_dash_split", code: "capacity-overflow" },
+  { id: "vec2d-arm64/path_dash_split", code: "illegal-memory-access" },
+  { id: "vec2d/svg_arc_to_cubics", code: "capacity-overflow" },
   // Phase 2 PR-16 (Full ICC Color Engine: all 4 arm64 bundles prove directly under v1!)
   { id: "color/icc_tag_table_parse", code: "capacity-overflow" },
   { id: "color/bradford_cat_matrix", code: "capacity-overflow" },
