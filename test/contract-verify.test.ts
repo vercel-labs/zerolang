@@ -1106,27 +1106,6 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "font-arm64/gsub_single_apply", code: "illegal-memory-access" },
   { id: "font/gsub_ligature_apply", code: "capacity-overflow" },
   { id: "font-arm64/gsub_ligature_apply", code: "illegal-memory-access" },
-  // Variable-font tables: avar, HVAR (DeltaSetIndexMap, ItemVariationStore), and STAT
-  // (`zerolang-func-v2` > 128B x86-64 and multi-buffer arm64 `coords` span);
-  // avar_segment_map_apply/arm64, hvar_delta_set_index/arm64, stat_axis_parse/arm64, and
-  // stat_axis_value_parse/arm64 prove under v1 `verifyLeaf`, and all 18 bundles verify
-  // under their own profiles via `zero catalog verify --dir`.
-  { id: "font/avar_segment_map_apply", code: "capacity-overflow" },
-  { id: "font/hvar_delta_set_index", code: "capacity-overflow" },
-  { id: "font/ivs_delta_eval", code: "capacity-overflow" },
-  { id: "font-arm64/ivs_delta_eval", code: "illegal-memory-access" },
-  { id: "font/hvar_advance_delta", code: "capacity-overflow" },
-  { id: "font-arm64/hvar_advance_delta", code: "illegal-memory-access" },
-  { id: "font/stat_axis_parse", code: "capacity-overflow" },
-  { id: "font/stat_axis_value_parse", code: "capacity-overflow" },
-  // WOFF 1.0 container routines (`zerolang-func-v2` > 128B x86-64 and multi-buffer arm64 spans);
-  // woff1_header_parse/arm64 and sfnt_checksum_u32 (both archs) prove under v1 `verifyLeaf`,
-  // and all bundles verify under their own profiles via `zero catalog verify --dir`.
-  { id: "font/woff1_header_parse", code: "capacity-overflow" },
-  { id: "font/woff1_table_dir_decode", code: "capacity-overflow" },
-  { id: "font-arm64/woff1_table_dir_decode", code: "illegal-memory-access" },
-  { id: "font/woff1_table_to_sfnt", code: "capacity-overflow" },
-  { id: "font-arm64/woff1_table_to_sfnt", code: "illegal-memory-access" },
   // LLM inference math (`zerolang-simd-v1` x86-64 SSE/FP routines; v1 `LEAF_PROFILE` bans SSE/FP
   // opcodes and caps leaf size at 128B). All 6 arm64 ports verify directly here, and all 12 native
   // bundles verify under `zerolang-simd-v1` via `zero catalog verify --dir` + Z3 proofs.
@@ -1298,6 +1277,16 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "img-arm64/vp8_bool_encode", code: "non-monotone-back-edge" },
   { id: "img/vp8_coeff_tree_encode", code: "capacity-overflow" },
   { id: "img-arm64/vp8_coeff_tree_encode", code: "non-monotone-back-edge" },
+  // Phase 5 PR-22 (VP8 Encoder Core: all 4 arm64 bundles prove directly under v1!)
+  { id: "video/vp8_ftx_4x4_wht_quant", code: "capacity-overflow" },
+  { id: "video/vp8_hadamard_satd", code: "capacity-overflow" },
+  { id: "video/vp8_me_diamond_subpel", code: "capacity-overflow" },
+  { id: "video/vp8_mb_mode_decide", code: "capacity-overflow" },
+  // Phase 2 PR-16 (Full ICC Color Engine: all 4 arm64 bundles prove directly under v1!)
+  { id: "color/icc_tag_table_parse", code: "capacity-overflow" },
+  { id: "color/bradford_cat_matrix", code: "capacity-overflow" },
+  { id: "color/icc_trc_curv_para_eval", code: "capacity-overflow" },
+  { id: "color/xyz_lab_oklab_convert", code: "capacity-overflow" },
   // Phase 3 PR-18a (GPU Texture Codecs: ETC2/EAC + BC7 0-7 + BC6H 14 modes; all 4 arm64 bundles prove directly under v1!)
   { id: "tex/etc2_eac_block_decode", code: "capacity-overflow" },
   { id: "tex/bc7_mode_0_3_decode", code: "capacity-overflow" },

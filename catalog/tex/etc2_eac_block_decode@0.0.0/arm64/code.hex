@@ -470,7 +470,7 @@
 ; Select 16-bit table row into x9
 06a8: 8d fd 42 d3 ; lsr x13, x12, #2 ; grp (0..3)
 06ac: 49 0a 9d d2 ; movz x9, #0xe852
-06b0: 49 2c bd f2 ; movk x9, #0xe962, lsl #16
+06b0: 49 2c b9 f2 ; movk x9, #0xc962, lsl #16
 06b4: 29 e8 d8 f2 ; movk x9, #0xc741, lsl #32
 06b8: 29 a6 f8 f2 ; movk x9, #0xc531, lsl #48
 06bc: 2d 02 00 b4 ; cbz x13, eac_sh ; -> 0x700

@@ -653,7 +653,7 @@
 ; Select 16-bit table row into r13
 07f3: 89 c1                         ; mov ecx, eax
 07f5: c1 e9 02                      ; shr ecx, 2 ; grp (0..3)
-07f8: 49 bd 52 e8 62 e9 41 c7 31 c5 ; mov r13, 0xc531c741e962e852
+07f8: 49 bd 52 e8 62 c9 41 c7 31 c5 ; mov r13, 0xc531c741c962e852
 0802: 85 c9                         ; test ecx, ecx
 0804: 74 28                         ; jz eac_sh ; -> 0x82e
 0806: 49 bd 52 b7 62 a8 63 a7 42 a7 ; mov r13, 0xa742a763a862b752
