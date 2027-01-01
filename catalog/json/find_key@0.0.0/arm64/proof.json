@@ -183,7 +183,7 @@
             "op": "ite",
             "cond": {
               "op": "let",
-              "name": "emptyObj"
+              "name": "emptyObjKey"
             },
             "then": {
               "op": "and",
@@ -385,7 +385,7 @@
             "op": "not",
             "x": {
               "op": "let",
-              "name": "emptyObj"
+              "name": "emptyObjKey"
             }
           },
           {
@@ -524,7 +524,7 @@
             "op": "not",
             "x": {
               "op": "let",
-              "name": "emptyObj"
+              "name": "emptyObjKey"
             }
           },
           {
@@ -663,7 +663,7 @@
             "op": "not",
             "x": {
               "op": "let",
-              "name": "emptyObj"
+              "name": "emptyObjKey"
             }
           },
           {
@@ -802,7 +802,7 @@
             "op": "not",
             "x": {
               "op": "let",
-              "name": "emptyObj"
+              "name": "emptyObjKey"
             }
           },
           {
@@ -941,7 +941,7 @@
             "op": "not",
             "x": {
               "op": "let",
-              "name": "emptyObj"
+              "name": "emptyObjKey"
             }
           },
           {
@@ -1080,7 +1080,7 @@
             "op": "not",
             "x": {
               "op": "let",
-              "name": "emptyObj"
+              "name": "emptyObjKey"
             }
           },
           {
@@ -1219,7 +1219,7 @@
             "op": "not",
             "x": {
               "op": "let",
-              "name": "emptyObj"
+              "name": "emptyObjKey"
             }
           },
           {
@@ -1357,7 +1357,7 @@
             "op": "ite",
             "cond": {
               "op": "let",
-              "name": "emptyObj"
+              "name": "emptyObjKey"
             },
             "then": {
               "op": "and",

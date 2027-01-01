@@ -62,6 +62,16 @@
         "v": 0
       }
     },
+    "k0": {
+      "op": "load_u8",
+      "mem": "pre",
+      "ptr": "key",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      }
+    },
     "bad0": {
       "op": "and",
       "args": [
@@ -147,7 +157,7 @@
         }
       ]
     },
-    "emptyObj": {
+    "emptyObjKey": {
       "op": "and",
       "args": [
         {
@@ -160,6 +170,18 @@
             "op": "lit",
             "sort": "u64",
             "v": 2
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "key_len"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
           }
         },
         {
@@ -184,6 +206,18 @@
             "op": "lit",
             "sort": "u8",
             "v": 125
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "let",
+            "name": "k0"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u8",
+            "v": 97
           }
         }
       ]
@@ -315,7 +349,7 @@
       "op": "ite",
       "cond": {
         "op": "let",
-        "name": "emptyObj"
+        "name": "emptyObjKey"
       },
       "then": {
         "op": "eq",
