@@ -19,16 +19,8 @@
             {
               "op": "eq",
               "a": {
-                "op": "bitand",
-                "a": {
-                  "op": "param",
-                  "name": "b"
-                },
-                "b": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 4294967295
-                }
+                "op": "param",
+                "name": "b"
               },
               "b": {
                 "op": "lit",
@@ -39,16 +31,8 @@
             {
               "op": "eq",
               "a": {
-                "op": "bitand",
-                "a": {
-                  "op": "param",
-                  "name": "b"
-                },
-                "b": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 4294967295
-                }
+                "op": "param",
+                "name": "b"
               },
               "b": {
                 "op": "lit",
