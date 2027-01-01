@@ -236,6 +236,8 @@
       "files": {
         "intent.md": "sha256:2baded259f85ee843cbab73e68383f73846d63a0b29d98dba527313797d5e4e5",
         "wasm32/code.hex": "sha256:b256bfbdad12f1035db3c92abfeaeb56f54e2950d67468b3be2254a8e844c19f",
+        "wasm32/proof.json": "sha256:feb970421a93f48faa7368fdd55b08f1c8fa2589a18dba26c8c6d898162e4ffe",
+        "wasm32/spec.json": "sha256:8f9a4229e9d5828f4e06015034a6fdbec9455cbfc20e6f39fefbbe5e898a3dae",
         "wasm32/tests/public.json": "sha256:62bdcd68cd1390b7a0934bce9f544ab8ba954dde702643c795f9233846f7030e"
       },
       "contract": {
@@ -286,8 +288,9 @@
           "max_iterations": 4096
         }
       },
-      "bundle_digest": "sha256:cfc6a96d46dd356e18f092708253825af1e9cf3caad2fcde315eda2d5f2d1e07",
-      "tests_digest": "sha256:3971b1de64ba75b305a02df7392a2c89d692e87d4e1fc444c9566676fff3ada4"
+      "bundle_digest": "sha256:3cab79507bbabbc577525fde46f391531b0ef0e89346d554978881d6663718ab",
+      "tests_digest": "sha256:3971b1de64ba75b305a02df7392a2c89d692e87d4e1fc444c9566676fff3ada4",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): mem_unchanged_all, OOB -> -1, off == -1 or 1 <= off <= len, empty/non-dash rejection, exact '-' EOF, '-\\n', '- x', and '-x' witnesses, and loop termination; indented multi-space sequence entries are additionally verified by the concrete test suite."
     }
   }
 }

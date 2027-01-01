@@ -1,0 +1,64 @@
+; font-wasm/stat_axis_value_parse (wasm32-browser, zerolang-wasm32-browser-v1)
+; (out: i32, buf: i32, len: i32, value_idx: i32) -> i32 format (1..4) or -1
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 09                                                                      ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                 ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                      ; func section
+0015: 01 00                                                                      ; 1 func: type 0
+0017: 05 04                                                                      ; memory section
+0019: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001d: 07 22                                                                      ; export section
+001f: 02                                                                         ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0029: 15 73 74 61 74 5f 61 78 69 73 5f 76 61 6c 75 65 5f 70 61 72 73 65 00 00    ; export "stat_axis_value_parse" func 0
+0041: 0a 8e 05                                                                   ; code section (fixed by zero fmt --fix-sizes)
+0044: 01                                                                         ; 1 body
+0045: 8b 05                                                                      ; body size
+0047: 01 0d 7f                                                                   ; 13 i32 locals: 4=minor, 5=avc, 6=avo, 7=eoff, 8=toff, 9=ptr, 10=fmt, 11=f3, 12=flags, 13=nid, 14=w4, 15=w5, 16=w6
+; standalone guard: out >u 65508 -> -1
+004a: 20 00 41 e4 ff 03 4b 04 40 41 7f 0f 0b
+; validate len <= 65536, buf <= 65536-len, len >= 18, value_idx <= 65535
+0057: 20 02 41 80 80 04 4b 20 01 41 80 80 04 20 02 6b 4b 72 20 02 41 12 49 72 20 03 41 ff ff 03 4b 72 04 40 41 7f 0f 0b
+; standalone guard: buf >u 65518 -> -1
+007d: 20 01 41 ee ff 03 4b 04 40 41 7f 0f 0b
+; major == 1
+008a: 20 01 2d 00 00 41 08 74 20 01 2d 00 01 72 41 01 47 04 40 41 7f 0f 0b
+; minor <= 2; if minor != 0 && len < 20 -> -1
+00a1: 20 01 2d 00 02 41 08 74 20 01 2d 00 03 72 22 04 41 02 4b 04 40 41 7f 0f 0b
+00ba: 20 04 04 40 20 02 41 14 49 04 40 41 7f 0f 0b 0b
+; avc = u16be(buf+12); value_idx >=u avc -> -1
+00ca: 20 01 2d 00 0c 41 08 74 20 01 2d 00 0d 72 21 05 20 03 20 05 4f 04 40 41 7f 0f 0b
+; avo = u32be(buf+14); avo >u len -> -1
+00e5: 20 01 2d 00 0e 41 18 74 20 01 2d 00 0f 41 10 74 72 20 01 2d 00 10 41 08 74 72 20 01 2d 00 11 72 22 06 20 02 4b 04 40 41 7f 0f 0b
+; eoff = avo + (value_idx << 1); eoff + 2 >u len -> -1
+0110: 20 06 20 03 41 01 74 6a 22 07 41 02 6a 20 02 4b 04 40 41 7f 0f 0b
+; ptr = buf + eoff; guard ptr >u 65534; toff = avo + u16be(ptr); toff + 8 >u len -> -1
+0126: 20 01 20 07 6a 22 09 41 fe ff 03 4b 04 40 41 7f 0f 0b
+0138: 20 06 20 09 2d 00 00 41 08 74 20 09 2d 00 01 72 6a 22 08 41 08 6a 20 02 4b 04 40 41 7f 0f 0b
+; ptr = buf + toff; guard ptr >u 65528 -> -1
+0157: 20 01 20 08 6a 22 09 41 f8 ff 03 4b 04 40 41 7f 0f 0b
+; read common 8-byte header: fmt(10), f3(11), flags(12), nid(13)
+0169: 20 09 2d 00 00 41 08 74 20 09 2d 00 01 72 21 0a
+0179: 20 09 2d 00 02 41 08 74 20 09 2d 00 03 72 21 0b
+0189: 20 09 2d 00 04 41 08 74 20 09 2d 00 05 72 21 0c
+0199: 20 09 2d 00 06 41 08 74 20 09 2d 00 07 72 21 0d
+; validate fmt in 1..4
+01a9: 20 0a 45 20 0a 41 04 4b 72 04 40 41 7f 0f 0b
+; if fmt == 4: check toff + 8 + f3 * 6 <= len; w4 = toff + 8
+01b8: 20 0a 41 04 46 04 40 20 08 41 08 6a 22 0e 20 0b 41 06 6c 6a 20 02 4b 04 40 41 7f 0f 0b
+; else (fmt 1, 2, or 3):
+01d5: 05
+; check toff + 12 <= len, ptr <= 65524; w4 = u32be(ptr+8)
+01d6: 20 08 41 0c 6a 20 02 4b 04 40 41 7f 0f 0b
+01e4: 20 09 41 f4 ff 03 4b 04 40 41 7f 0f 0b
+01f1: 20 09 2d 00 08 41 18 74 20 09 2d 00 09 41 10 74 72 20 09 2d 00 0a 41 08 74 72 20 09 2d 00 0b 72 21 0e
+; if fmt != 1 (i.e. fmt 2 or 3): check toff + 16 <= len, ptr <= 65520; w5 = u32be(ptr+12)
+0213: 20 0a 41 01 47 04 40 20 08 41 10 6a 20 02 4b 04 40 41 7f 0f 0b 20 09 41 f0 ff 03 4b 04 40 41 7f 0f 0b 20 09 2d 00 0c 41 18 74 20 09 2d 00 0d 41 10 74 72 20 09 2d 00 0e 41 08 74 72 20 09 2d 00 0f 72 21 0f
+; if fmt == 2: check toff + 20 <= len, ptr <= 65516; w6 = u32be(ptr+16)
+0257: 20 0a 41 02 46 04 40 20 08 41 14 6a 20 02 4b 04 40 41 7f 0f 0b 20 09 41 ec ff 03 4b 04 40 41 7f 0f 0b 20 09 2d 00 10 41 18 74 20 09 2d 00 11 41 10 74 72 20 09 2d 00 12 41 08 74 72 20 09 2d 00 13 72 21 10 0b
+029c: 0b 0b
+; store all 7 u32 words to out
+029e: 20 00 20 0a 36 02 00 20 00 20 0c 36 02 04 20 00 20 0d 36 02 08 20 00 20 0b 36 02 0c 20 00 20 0e 36 02 10 20 00 20 0f 36 02 14 20 00 20 10 36 02 18
+; return fmt
+02cf: 20 0a 0b

@@ -1,0 +1,82 @@
+; font-wasm/arabic_lam_alef_ligature (wasm32-browser, zerolang-wasm32-browser-v1)
+; (out_cp: i32, out_forms: i32, in_cp: i32, in_forms: i32, len: i32) -> i32 out_len or -1
+0000: 00 61 73 6d                                                                            ; magic \0asm
+0004: 01 00 00 00                                                                            ; version 1
+0008: 01 0a                                                                                  ; type section
+000a: 01 60 05 7f 7f 7f 7f 7f 01 7f                                                          ; (i32 x5) -> i32
+0014: 03 02                                                                                  ; func section
+0016: 01 00                                                                                  ; 1 func: type 0
+0018: 05 04                                                                                  ; memory section
+001a: 01 01 01 01                                                                            ; 1 mem: min=1 max=1
+001e: 07 25                                                                                  ; export section
+0020: 02                                                                                     ; 2 exports
+0021: 06 6d 65 6d 6f 72 79 02 00                                                             ; export "memory" mem 0
+002a: 18 61 72 61 62 69 63 5f 6c 61 6d 5f 61 6c 65 66 5f 6c 69 67 61 74 75 72 65 00 00       ; export "arabic_lam_alef_ligature" func 0
+0045: 0a a4 05                                                                               ; code section (fixed by zero fmt --fix-sizes)
+0048: 01                                                                                     ; 1 body
+0049: a1 05                                                                                  ; body size
+004b: 01 0b 7f                                                                               ; 11 i32 locals: 5=i, 6=olen, 7=j, 8=cp, 9=fm, 10=lig, 11=lfm, 12=mcp, 13=addr, 14=k, 15=next_i
+004e: 20 04 41 80 02 4b 04 40 41 7f 0f 0b                                                    ; len >u 256 -> -1
+005a: 20 00 41 80 80 04 20 04 41 02 74 6b 4b 04 40 41 7f 0f 0b                               ; out_cp OOB -> -1
+006d: 20 01 41 80 80 04 20 04 6b 4b 04 40 41 7f 0f 0b                                        ; out_forms OOB -> -1
+007d: 20 02 41 80 80 04 20 04 41 02 74 6b 4b 04 40 41 7f 0f 0b                               ; in_cp OOB -> -1
+0090: 20 03 41 80 80 04 20 04 6b 4b 04 40 41 7f 0f 0b                                        ; in_forms OOB -> -1
+00a0: 02 40 03 40                                                                            ; block $done; loop $outer
+00a4: 20 05 20 04 4f 0d 01                                                                   ; i >=u len -> break $done
+00ab: 20 05 20 0f 4f 04 40                                                                   ; if i >=u next_i
+00b2: 20 02 20 05 41 02 74 6a 22 0d 41 fc ff 03 4b 0d 02                                     ; addr = in_cp + i*4
+00c3: 20 0d 28 02 00 21 08                                                                   ; cp = in_cp[i]
+00ca: 20 03 20 05 6a 22 0d 41 ff ff 03 4b 0d 02                                              ; addr = in_forms + i
+00d8: 20 0d 2d 00 00 21 09                                                                   ; fm = in_forms[i]
+00df: 41 00 21 0a                                                                            ; lig = 0
+00e3: 20 08 41 c4 0c 46 20 09 41 02 46 20 09 41 03 46 72 71 04 40                            ; if cp==0x644 && (fm==2||fm==3)
+00f7: 20 05 41 01 6a 21 07                                                                   ; j = i + 1
+00fe: 02 40 03 40                                                                            ; block $scan_done; loop $scan
+0102: 20 07 20 04 4f 0d 01                                                                   ; j >=u len -> break $scan_done
+0109: 20 03 20 07 6a 22 0d 41 ff ff 03 4b 0d 01                                              ; addr = in_forms + j
+0117: 20 0d 2d 00 00 0d 01                                                                   ; in_forms[j] != 0 -> break $scan_done
+011e: 20 02 20 07 41 02 74 6a 22 0d 41 fc ff 03 4b 0d 01                                     ; addr = in_cp + j*4
+012f: 20 0d 28 02 00 21 0c                                                                   ; mcp = in_cp[j]
+0136: 20 0c 41 cb 0c 6b 41 14 4d 20 0c 41 f0 0c 46 72 20 0c 41 90 0c 6b 41 0a 4d 72 45 0d 01 ; !is_mark -> break $scan_done
+0153: 20 07 41 01 6a 21 07 0c 00 0b 0b                                                       ; j++; br $scan; end; end
+015e: 20 07 20 04 49 04 40                                                                   ; if j <u len
+0165: 20 02 20 07 41 02 74 6a 22 0d 41 fc ff 03 4d 04 40                                     ; addr = in_cp + j*4 <= 65532
+0176: 20 0d 28 02 00 21 0c                                                                   ; mcp = in_cp[j] (alef candidate)
+017d: 20 0c 41 a2 0c 46 04 40 41 f5 fd 03 21 0a 05                                           ; 0622 -> 0xfef5
+018c: 20 0c 41 a3 0c 46 04 40 41 f7 fd 03 21 0a 05                                           ; 0623 -> 0xfef7
+019b: 20 0c 41 a5 0c 46 04 40 41 f9 fd 03 21 0a 05                                           ; 0625 -> 0xfef9
+01aa: 20 0c 41 a7 0c 46 04 40 41 fb fd 03 21 0a 0b 0b 0b 0b                                  ; 0627 -> 0xfefb; end 4 ifs
+01bc: 0b 0b 0b                                                                               ; end addr, j<len, lam ifs
+01bf: 20 0a 04 40                                                                            ; if lig != 0
+01c3: 20 09 41 03 46 04 40 20 0a 41 01 6a 21 0a 41 04 21 0b 05 41 01 21 0b 0b                ; fm==3 ? (lig++,lfm=4) : (lfm=1)
+01db: 20 06 20 04 4f 04 40 41 7f 0f 0b                                                       ; olen >=u len -> -1
+01e6: 20 00 20 06 41 02 74 6a 22 0d 41 fc ff 03 4b 0d 03                                     ; out_cp addr
+01f7: 20 0d 20 0a 36 02 00                                                                   ; out_cp[olen] = lig
+01fe: 20 01 20 06 6a 22 0d 41 ff ff 03 4b 0d 03                                              ; out_forms addr
+020c: 20 0d 20 0b 3a 00 00                                                                   ; out_forms[olen] = lfm
+0213: 20 06 41 01 6a 21 06                                                                   ; olen++
+021a: 20 05 41 01 6a 21 0e                                                                   ; k = i + 1
+0221: 02 40 03 40                                                                            ; block $cp_done; loop $cp_lp
+0225: 20 0e 20 07 4f 0d 01                                                                   ; k >=u j -> break $cp_done
+022c: 20 0e 20 04 4f 0d 01                                                                   ; k >=u len -> break $cp_done
+0233: 20 06 20 04 4f 04 40 41 7f 0f 0b                                                       ; olen >=u len -> -1
+023e: 20 02 20 0e 41 02 74 6a 22 0d 41 fc ff 03 4b 0d 01                                     ; in_cp[k] addr
+024f: 20 0d 28 02 00 21 0c                                                                   ; mcp = in_cp[k]
+0256: 20 00 20 06 41 02 74 6a 22 0d 41 fc ff 03 4b 0d 01                                     ; out_cp[olen] addr
+0267: 20 0d 20 0c 36 02 00                                                                   ; out_cp[olen] = mcp
+026e: 20 01 20 06 6a 22 0d 41 ff ff 03 4b 0d 01                                              ; out_forms[olen] addr
+027c: 20 0d 41 00 3a 00 00                                                                   ; out_forms[olen] = 0
+0283: 20 06 41 01 6a 21 06                                                                   ; olen++
+028a: 20 0e 41 01 6a 21 0e 0c 00 0b 0b                                                       ; k++; br $cp_lp; end; end
+0295: 20 07 41 01 6a 21 0f                                                                   ; next_i = j + 1
+029c: 05                                                                                     ; else (no_lig)
+029d: 20 06 20 04 4f 04 40 41 7f 0f 0b                                                       ; olen >=u len -> -1
+02a8: 20 00 20 06 41 02 74 6a 22 0d 41 fc ff 03 4b 0d 03                                     ; out_cp[olen] addr
+02b9: 20 0d 20 08 36 02 00                                                                   ; out_cp[olen] = cp
+02c0: 20 01 20 06 6a 22 0d 41 ff ff 03 4b 0d 03                                              ; out_forms[olen] addr
+02ce: 20 0d 20 09 3a 00 00                                                                   ; out_forms[olen] = fm
+02d5: 20 06 41 01 6a 21 06                                                                   ; olen++
+02dc: 0b                                                                                     ; end lig if
+02dd: 0b                                                                                     ; end i >= next_i if
+02de: 20 05 41 01 6a 21 05 0c 00 0b 0b                                                       ; i++; br $outer; end; end
+02e9: 20 06 0b                                                                               ; return olen; end

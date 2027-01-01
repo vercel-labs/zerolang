@@ -105,6 +105,48 @@
               "op": "param",
               "name": "len"
             }
+          },
+          {
+            "op": "let",
+            "name": "pfx"
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local2",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 2
+            }
+          },
+          {
+            "op": "ite",
+            "cond": {
+              "op": "let",
+              "name": "hit3"
+            },
+            "then": {
+              "op": "ule",
+              "a": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 3
+              }
+            },
+            "else": {
+              "op": "lit",
+              "sort": "bool",
+              "v": true
+            }
           }
         ]
       }

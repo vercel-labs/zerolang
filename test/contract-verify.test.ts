@@ -1095,6 +1095,17 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   // both arm64 ports prove under v1 `verifyLeaf`, and all 4 native bundles are clean in shadow-IR.
   { id: "font/sdf_seg7_glyph_f32", code: "capacity-overflow" },
   { id: "font/sdf_hex_row_f32", code: "capacity-overflow" },
+  // Arabic shaping & OpenType GSUB (`zerolang-func-v2` > 128B x86-64 and nested-loop/multi-offset arm64);
+  // arabic_joining_type/arm64 and arabic_contextual_forms/arm64 prove under v1 `verifyLeaf`,
+  // and all 15 bundles verify under their own profiles via `zero catalog verify --dir`.
+  { id: "font/arabic_joining_type", code: "capacity-overflow" },
+  { id: "font/arabic_contextual_forms", code: "capacity-overflow" },
+  { id: "font/arabic_lam_alef_ligature", code: "capacity-overflow" },
+  { id: "font-arm64/arabic_lam_alef_ligature", code: "non-monotone-back-edge" },
+  { id: "font/gsub_single_apply", code: "capacity-overflow" },
+  { id: "font-arm64/gsub_single_apply", code: "illegal-memory-access" },
+  { id: "font/gsub_ligature_apply", code: "capacity-overflow" },
+  { id: "font-arm64/gsub_ligature_apply", code: "illegal-memory-access" },
   // LLM inference math (`zerolang-simd-v1` x86-64 SSE/FP routines; v1 `LEAF_PROFILE` bans SSE/FP
   // opcodes and caps leaf size at 128B). All 6 arm64 ports verify directly here, and all 12 native
   // bundles verify under `zerolang-simd-v1` via `zero catalog verify --dir` + Z3 proofs.
@@ -1218,6 +1229,15 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "img-arm64/webp_vp8l_encode", code: "non-monotone-back-edge" },
   { id: "img/webp_vp8l_decode", code: "capacity-overflow" },
   { id: "img-arm64/webp_vp8l_decode", code: "non-monotone-back-edge" },
+  // Unicode Bidirectional Algorithm (UAX #9): class_lookup, bracket_lookup, paragraph_level (both archs)
+  // and arm64 explicit_levels prove directly under v1; remaining multi-pass func-v2 routines verify via `zero catalog verify --dir`.
+  { id: "bidi/explicit_levels", code: "capacity-overflow" },
+  { id: "bidi/resolve_weak_neutral", code: "capacity-overflow" },
+  { id: "bidi-arm64/resolve_weak_neutral", code: "unreachable-instruction" },
+  { id: "bidi/implicit_levels", code: "capacity-overflow" },
+  { id: "bidi-arm64/implicit_levels", code: "return-range-violation" },
+  { id: "bidi/l2_reorder", code: "capacity-overflow" },
+  { id: "bidi-arm64/l2_reorder", code: "non-monotone-back-edge" },
   // VP8 inter-frame decode (RFC 6386 P-frame core: >128B v1 leaf cap on x86-64; 4/5 arm64 bundles prove under v2)
   { id: "img/vp8_ref_frame_update", code: "capacity-overflow" },
   { id: "img/vp8_mv_clamp_chroma", code: "capacity-overflow" },

@@ -1,0 +1,49 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "n0_paired_brackets_rtl_in_ltr_para",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "01010c01010c00"
+        },
+        {
+          "offset": 32,
+          "hex": "01010c01010c00"
+        },
+        {
+          "offset": 48,
+          "hex": "00000000000000"
+        },
+        {
+          "offset": 64,
+          "hex": "00000200000300"
+        },
+        {
+          "offset": 4096,
+          "hex": "00"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:32",
+            "i32:48",
+            "i32:64",
+            "i32:7",
+            "i32:4096"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "01010101010100"
+        }
+      ]
+    }
+  ]
+}

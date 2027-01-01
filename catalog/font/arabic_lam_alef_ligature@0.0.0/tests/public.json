@@ -1,0 +1,127 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "la_isolated",
+      "buffers": {
+        "out_cp": "0000000000000000",
+        "out_forms": "0000",
+        "in_cp": "4406000027060000",
+        "in_forms": "0204"
+      },
+      "params": {
+        "out_cp": { "buffer": "out_cp", "offset": 0, "len": 8 },
+        "out_forms": { "buffer": "out_forms", "offset": 0, "len": 2 },
+        "in_cp": { "buffer": "in_cp", "offset": 0, "len": 8 },
+        "in_forms": { "buffer": "in_forms", "offset": 0, "len": 2 },
+        "len": 2
+      },
+      "returns": { "out_len": 1 },
+      "post": {
+        "out_cp": "fbfe000000000000",
+        "out_forms": "0100"
+      }
+    },
+    {
+      "name": "bila_final_lam_alef",
+      "buffers": {
+        "out_cp": "000000000000000000000000",
+        "out_forms": "000000",
+        "in_cp": "280600004406000027060000",
+        "in_forms": "020304"
+      },
+      "params": {
+        "out_cp": { "buffer": "out_cp", "offset": 0, "len": 12 },
+        "out_forms": { "buffer": "out_forms", "offset": 0, "len": 3 },
+        "in_cp": { "buffer": "in_cp", "offset": 0, "len": 12 },
+        "in_forms": { "buffer": "in_forms", "offset": 0, "len": 3 },
+        "len": 3
+      },
+      "returns": { "out_len": 2 },
+      "post": {
+        "out_cp": "28060000fcfe000000000000",
+        "out_forms": "020400"
+      }
+    },
+    {
+      "name": "lam_fatha_alef_hamza_above",
+      "buffers": {
+        "out_cp": "000000000000000000000000",
+        "out_forms": "000000",
+        "in_cp": "440600004e06000023060000",
+        "in_forms": "020004"
+      },
+      "params": {
+        "out_cp": { "buffer": "out_cp", "offset": 0, "len": 12 },
+        "out_forms": { "buffer": "out_forms", "offset": 0, "len": 3 },
+        "in_cp": { "buffer": "in_cp", "offset": 0, "len": 12 },
+        "in_forms": { "buffer": "in_forms", "offset": 0, "len": 3 },
+        "len": 3
+      },
+      "returns": { "out_len": 2 },
+      "post": {
+        "out_cp": "f7fe00004e06000000000000",
+        "out_forms": "010000"
+      }
+    },
+    {
+      "name": "beh_lam_alef_madda_and_hamza_below",
+      "buffers": {
+        "out_cp": "0000000000000000000000000000000000000000",
+        "out_forms": "0000000000",
+        "in_cp": "2806000044060000220600004406000025060000",
+        "in_forms": "0203040204"
+      },
+      "params": {
+        "out_cp": { "buffer": "out_cp", "offset": 0, "len": 20 },
+        "out_forms": { "buffer": "out_forms", "offset": 0, "len": 5 },
+        "in_cp": { "buffer": "in_cp", "offset": 0, "len": 20 },
+        "in_forms": { "buffer": "in_forms", "offset": 0, "len": 5 },
+        "len": 5
+      },
+      "returns": { "out_len": 3 },
+      "post": {
+        "out_cp": "28060000f6fe0000f9fe00000000000000000000",
+        "out_forms": "0204010000"
+      }
+    },
+    {
+      "name": "lam_zwnj_alef_no_ligature",
+      "buffers": {
+        "out_cp": "000000000000000000000000",
+        "out_forms": "000000",
+        "in_cp": "440600000c20000027060000",
+        "in_forms": "010001"
+      },
+      "params": {
+        "out_cp": { "buffer": "out_cp", "offset": 0, "len": 12 },
+        "out_forms": { "buffer": "out_forms", "offset": 0, "len": 3 },
+        "in_cp": { "buffer": "in_cp", "offset": 0, "len": 12 },
+        "in_forms": { "buffer": "in_forms", "offset": 0, "len": 3 },
+        "len": 3
+      },
+      "returns": { "out_len": 3 },
+      "post": {
+        "out_cp": "440600000c20000027060000",
+        "out_forms": "010001"
+      }
+    },
+    {
+      "name": "over_cap_fail",
+      "buffers": {
+        "out_cp": "00000000",
+        "out_forms": "00",
+        "in_cp": "00000000",
+        "in_forms": "00"
+      },
+      "params": {
+        "out_cp": { "buffer": "out_cp", "offset": 0, "len": 4 },
+        "out_forms": { "buffer": "out_forms", "offset": 0, "len": 1 },
+        "in_cp": { "buffer": "in_cp", "offset": 0, "len": 4 },
+        "in_forms": { "buffer": "in_forms", "offset": 0, "len": 1 },
+        "len": 257
+      },
+      "returns": { "out_len": -1 }
+    }
+  ]
+}

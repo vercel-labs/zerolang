@@ -321,10 +321,13 @@
       "files": {
         "intent.md": "sha256:916da9e1ad78aa7e66e2cda09a408bf8e3e5de791bedb3b51e3ff6c1f5404382",
         "wasm32/code.hex": "sha256:22785ab3668e6aaa3e218fd50612c523d6d8ada7ad556155170e6825eeb05b05",
+        "wasm32/proof.json": "sha256:b7d770f0f3c2ef5adba1fcf93ee1fe43cea1a7724a690ab1a6595fee35dac009",
+        "wasm32/spec.json": "sha256:e16f79ce08cf1ad7c4aa005d80b82a2fe4c21cc9f9c9a46866c4be44e0804ef0",
         "wasm32/tests/public.json": "sha256:04f02d6043831b9eed9fc40fd31575b35fbed93ca24421d7dfad7f354b7fe596"
       },
-      "bundle_digest": "sha256:baea6737c423335ad0832ce9eda7efc3b307383a0227b18b37335f35bdd43580",
-      "tests_digest": "sha256:452d6f10f530222e223945e29cba3c7273c9c5b0536fd13b1839cd72b6ff8fb1"
+      "bundle_digest": "sha256:a49b8dea8da5eae48ff2e6c6be740b8841e308c37d7b1c9eadf26b10b46fe337",
+      "tests_digest": "sha256:452d6f10f530222e223945e29cba3c7273c9c5b0536fd13b1839cd72b6ff8fb1",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires buf <= 65536 && len <= 4096 && buf + len <= 65536): mem_unchanged_all, len == 0 -> seed, exact 1-byte IEEE 802.3 CRC-32 witnesses for seed == 0 with buf[0] in {0x00, 0x61 ('a')} (-> 0xd202ef8d, 0xe8b7be43), and outer/inner loop termination; arbitrary seeds and multi-byte streams (including '123456789' -> 0xcbf43926) are additionally verified by the concrete test suite."
     }
   }
 }

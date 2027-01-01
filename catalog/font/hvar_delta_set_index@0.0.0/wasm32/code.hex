@@ -1,0 +1,54 @@
+; font-wasm/hvar_delta_set_index (wasm32-browser, zerolang-wasm32-browser-v1)
+; (buf: i32, len: i32, idx: i32) -> i64 ((outer<<16)|inner) or -1
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 08                                                                      ; type section
+000a: 01 60 03 7f 7f 7f 01 7e                                                    ; (i32, i32, i32) -> i64
+0012: 03 02                                                                      ; func section
+0014: 01 00                                                                      ; 1 func: type 0
+0016: 05 04                                                                      ; memory section
+0018: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001c: 07 21                                                                      ; export section
+001e: 02                                                                         ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0028: 14 68 76 61 72 5f 64 65 6c 74 61 5f 73 65 74 5f 69 6e 64 65 78 00 00       ; export "hvar_delta_set_index" func 0
+003f: 0a ad 03                                                                   ; code section (fixed by zero fmt --fix-sizes)
+0042: 01                                                                         ; 1 body
+0043: aa 03                                                                      ; body size
+0045: 01 08 7f                                                                   ; 8 i32 locals: 3=ef, 4=ib, 5=es, 6=hdr, 7=mc, 8=ptr, 9=val, 10=outer
+; validate len <= 65536, buf <= 65536-len, len >= 4, idx <= 65535
+0048: 20 01 41 80 80 04 4b 20 00 41 80 80 04 20 01 6b 4b 72 20 01 41 04 49 72 20 02 41 ff ff 03 4b 72 04 40 42 7f 0f 0b
+; standalone guard: buf >u 65532 -> -1
+006e: 20 00 41 fc ff 03 4b 04 40 42 7f 0f 0b
+; ef = buf[1]; (ef & 0xc0) != 0 -> -1
+007b: 20 00 2d 00 01 22 03 41 c0 01 71 04 40 42 7f 0f 0b
+; ib = (ef & 15) + 1; es = ((ef >> 4) & 3) + 1
+008c: 20 03 41 0f 71 41 01 6a 21 04 20 03 41 04 76 41 03 71 41 01 6a 21 05
+; fmt = buf[0]
+00a3: 20 00 2d 00 00 45 04 40
+; fmt == 0: hdr=4, mc=u16be(buf+2)
+00ab: 41 04 21 06 20 00 2d 00 02 41 08 74 20 00 2d 00 03 72 21 07
+00bf: 05
+; else: fmt != 1 || len < 6 -> -1; standalone guard buf >u 65530 -> -1; hdr=6, mc=u32be(buf+2)
+00c0: 20 00 2d 00 00 41 01 47 20 01 41 06 49 72 04 40 42 7f 0f 0b
+00d4: 20 00 41 fa ff 03 4b 04 40 42 7f 0f 0b
+00e1: 41 06 21 06 20 00 2d 00 02 41 18 74 20 00 2d 00 03 41 10 74 72 20 00 2d 00 04 41 08 74 72 20 00 2d 00 05 72 21 07
+0107: 0b
+; mc == 0 || mc >u len || hdr + mc * es >u len -> -1
+0108: 20 07 45 20 07 20 01 4b 72 04 40 42 7f 0f 0b
+0117: 20 06 20 07 20 05 6c 6a 20 01 4b 04 40 42 7f 0f 0b
+; eff = (idx <u mc) ? idx : (mc - 1); ptr = buf + hdr + eff * es
+0128: 20 00 20 06 6a 20 02 20 07 41 01 6b 20 02 20 07 49 1b 20 05 6c 6a 21 08
+; standalone guard ptr >u 65535 -> -1; val = buf[ptr]
+0140: 20 08 41 ff ff 03 4b 04 40 42 7f 0f 0b
+014d: 20 08 2d 00 00 21 09
+; if es >= 2: ptr++; guard ptr >u 65535; val = (val << 8) | buf[ptr]
+0154: 20 05 41 02 4f 04 40 20 08 41 01 6a 22 08 41 ff ff 03 4b 04 40 42 7f 0f 0b 20 09 41 08 74 20 08 2d 00 00 72 21 09 0b
+; if es >= 3
+017b: 20 05 41 03 4f 04 40 20 08 41 01 6a 22 08 41 ff ff 03 4b 04 40 42 7f 0f 0b 20 09 41 08 74 20 08 2d 00 00 72 21 09 0b
+; if es >= 4
+01a2: 20 05 41 04 4f 04 40 20 08 41 01 6a 22 08 41 ff ff 03 4b 04 40 42 7f 0f 0b 20 09 41 08 74 20 08 2d 00 00 72 21 09 0b
+; outer = val >>u ib; if outer >u 65535 -> -1
+01c9: 20 09 20 04 76 22 0a 41 ff ff 03 4b 04 40 42 7f 0f 0b
+; inner = val & ((1 << ib) - 1); return (i64(outer) << 16) | i64(inner)
+01db: 20 0a ad 42 10 86 20 09 41 01 20 04 74 41 01 6b 71 ad 84 0b

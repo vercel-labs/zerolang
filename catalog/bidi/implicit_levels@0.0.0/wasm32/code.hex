@@ -1,0 +1,64 @@
+; bidi-wasm/implicit_levels (wasm32-browser, zerolang-wasm32-browser-v1)
+; (orig: i32, work: i32, levels: i32, len: i32, para_level: i32) -> max_level: i32
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 0a                                                                      ; type section
+000a: 01 60 05 7f 7f 7f 7f 7f 01 7f                                              ; (i32,i32,i32,i32,i32) -> i32
+0014: 03 02                                                                      ; function section
+0016: 01 00                                                                      ; func 0 -> type 0
+0018: 05 04                                                                      ; memory section
+001a: 01 01 04 04                                                                ; 4 pages (262144 B)
+001e: 07 1c                                                                      ; export section
+0020: 02                                                                         ; 2 exports
+0021: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+002a: 0f 69 6d 70 6c 69 63 69 74 5f 6c 65 76 65 6c 73 00 00                      ; export "implicit_levels" func 0
+003c: 0a 8f 03                                                                   ; code section (fix-sizes)
+003f: 01                                                                         ; 1 body
+0040: 8c 03                                                                      ; body size
+0042: 01 07 7f                                                                   ; 7 i32 locals: 5=pl, 6=i, 7=lv, 8=c, 9=rst, 10=max, 11=addr
+0045: 20 03 41 80 80 04 4b 04 40 41 00 0f 0b                                     ; if (u)len > 65536 return 0
+0052: 20 04 41 01 71 21 05                                                       ; pl = para_level & 1
+; Pass 1: I1 & I2
+0059: 02 40                                                                      ; block $p1_end
+005b: 03 40                                                                      ; loop $p1
+005d: 20 06 20 03 4f 0d 01                                                       ; if (u)i >= len br $p1_end
+0064: 20 02 20 06 6a 22 0b 41 ff ff 0f 4b 04 40 41 00 0f 0b                      ; addr = levels+i; guard <= 262143
+0076: 20 0b 2d 00 00 22 07                                                       ; lv = load8_u(addr)
+007d: 41 fd 00 4d 04 40                                                          ; if (u)lv <= 125
+0083: 20 01 20 06 6a 22 0b 41 ff ff 0f 4b 04 40 41 00 0f 0b                      ; addr = work+i; guard <= 262143
+0095: 20 0b 2d 00 00 21 08                                                       ; c = load8_u(addr)
+009c: 20 07 41 01 71 45 04 40                                                    ; if (lv & 1) == 0
+00a4: 20 08 41 01 46 04 40 20 07 41 01 6a 21 07 05                               ; if c == 1: lv += 1 else
+00b3: 20 08 41 03 46 20 08 41 06 46 72 04 40 20 07 41 02 6a 21 07 0b 0b          ; if c==3|c==6: lv += 2
+00c9: 05                                                                         ; else (odd)
+00ca: 20 08 45 20 08 41 03 46 72 20 08 41 06 46 72 04 40 20 07 41 01 6a 21 07 0b ; if c==0|3|6: lv += 1
+00e3: 0b                                                                         ; end if odd/even
+00e4: 20 02 20 06 6a 22 0b 41 ff ff 0f 4b 04 40 41 00 0f 0b                      ; addr = levels+i; guard
+00f6: 20 0b 20 07 3a 00 00                                                       ; store8(addr, lv)
+00fd: 0b                                                                         ; end if lv <= 125
+00fe: 20 06 41 01 6a 21 06 0c 00 0b 0b                                           ; i++; br $p1; end loop; end block
+; Pass 2: L1 + max_level
+0109: 41 01 21 09 20 03 21 06                                                    ; rst = 1; i = len
+0111: 02 40                                                                      ; block $p2_end
+0113: 03 40                                                                      ; loop $p2
+0115: 20 06 45 0d 01                                                             ; if i == 0 br $p2_end
+011a: 20 06 41 01 6b 21 06                                                       ; i--
+0121: 20 00 20 06 6a 22 0b 41 ff ff 0f 4b 04 40 41 00 0f 0b                      ; addr = orig+i; guard
+0133: 20 0b 2d 00 00 22 08                                                       ; c = load8_u(addr)
+013a: 41 09 46 20 08 41 0a 46 72 04 40                                           ; if c == 9 || c == 10
+0145: 20 02 20 06 6a 22 0b 41 ff ff 0f 4b 04 40 41 00 0f 0b                      ; addr = levels+i; guard
+0157: 20 0b 20 05 3a 00 00 41 01 21 09                                           ; store8(addr, pl); rst = 1
+0162: 05                                                                         ; else
+0163: 20 08 41 11 49 04 40                                                       ; if (u)c < 17
+016a: 20 08 41 0b 4f 20 08 41 0c 47 71 04 40                                     ; if (u)c >= 11 && c != 12
+0177: 20 09 04 40                                                                ; if rst != 0
+017b: 20 02 20 06 6a 22 0b 41 ff ff 0f 4b 04 40 41 00 0f 0b                      ; addr = levels+i; guard
+018d: 20 0b 20 05 3a 00 00                                                       ; store8(addr, pl)
+0194: 0b                                                                         ; end if rst
+0195: 05 41 00 21 09 0b                                                          ; else rst = 0 end if
+019b: 0b 0b                                                                      ; end if c<17; end if B/S
+019d: 20 02 20 06 6a 22 0b 41 ff ff 0f 4b 04 40 41 00 0f 0b                      ; addr = levels+i; guard
+01af: 20 0b 2d 00 00 22 07                                                       ; lv = load8_u(addr)
+01b6: 41 fe 00 4d 20 07 20 0a 4b 71 04 40 20 07 21 0a 0b                         ; if lv<=126 && lv>max: max=lv
+01c7: 0c 00 0b 0b                                                                ; br $p2; end loop; end block
+01cb: 20 0a 0b                                                                   ; return max; end

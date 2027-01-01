@@ -1,0 +1,59 @@
+; font-arm64/arabic_contextual_forms (linux-aarch64, zerolang-func-arm64-v2)
+; x0=out_forms(u8*), x1=jtypes(u8*), x2=len(<=256) -> x0=len or -1
+0000: 5f 00 04 f1  ; cmp x2, #256
+0004: c8 06 00 54  ; b.hi fail
+0008: 03 00 80 d2  ; movz x3, #0
+000c: 04 00 80 d2  ; movz x4, #0
+0010: 05 00 80 d2  ; movz x5, #0
+0014: 06 00 80 d2  ; movz x6, #0
+0018: 7f 00 02 eb  ; loop: cmp x3, x2
+001c: c2 05 00 54  ; b.hs done
+0020: 27 68 63 38  ; ldrb w7, [x1, x3]
+0024: ff 10 00 71  ; cmp w7, #4
+0028: 61 00 00 54  ; b.ne non_t
+002c: 1f 68 23 38  ; strb wzr, [x0, x3]
+0030: 27 00 00 14  ; b step_i
+0034: bf 08 00 71  ; non_t: cmp w5, #2
+0038: a0 00 00 54  ; b.eq chk_cur
+003c: bf 0c 00 71  ; cmp w5, #3
+0040: 60 00 00 54  ; b.eq chk_cur
+0044: bf 14 00 71  ; cmp w5, #5
+0048: 81 02 00 54  ; b.ne no_join
+004c: e8 04 00 51  ; chk_cur: sub w8, w7, #1
+0050: 1f 09 00 71  ; cmp w8, #2
+0054: 28 02 00 54  ; b.hi no_join
+0058: 9f 00 02 eb  ; cmp x4, x2
+005c: 42 01 00 54  ; b.hs cur_join
+0060: df 04 00 71  ; cmp w6, #1
+0064: 81 00 00 54  ; b.ne chk_pf4
+0068: 48 00 80 52  ; movz w8, #2
+006c: 08 68 24 38  ; strb w8, [x0, x4]
+0070: 05 00 00 14  ; b cur_join
+0074: df 10 00 71  ; chk_pf4: cmp w6, #4
+0078: 61 00 00 54  ; b.ne cur_join
+007c: 68 00 80 52  ; movz w8, #3
+0080: 08 68 24 38  ; strb w8, [x0, x4]
+0084: 08 00 80 52  ; cur_join: movz w8, #0
+0088: ff 0c 00 71  ; cmp w7, #3
+008c: 80 01 00 54  ; b.eq emit
+0090: 88 00 80 52  ; movz w8, #4
+0094: 0a 00 00 14  ; b emit
+0098: ff 04 00 71  ; no_join: cmp w7, #1
+009c: e0 00 00 54  ; b.eq set_isol
+00a0: ff 08 00 71  ; cmp w7, #2
+00a4: a0 00 00 54  ; b.eq set_isol
+00a8: ff 14 00 71  ; cmp w7, #5
+00ac: 60 00 00 54  ; b.eq set_isol
+00b0: 08 00 80 52  ; movz w8, #0
+00b4: 02 00 00 14  ; b emit
+00b8: 28 00 80 52  ; set_isol: movz w8, #1
+00bc: 08 68 23 38  ; emit: strb w8, [x0, x3]
+00c0: e4 03 03 aa  ; mov x4, x3
+00c4: e5 03 07 2a  ; mov w5, w7
+00c8: e6 03 08 2a  ; mov w6, w8
+00cc: 63 04 00 91  ; step_i: add x3, x3, #1
+00d0: d2 ff ff 17  ; b loop
+00d4: e0 03 02 aa  ; done: mov x0, x2
+00d8: c0 03 5f d6  ; ret
+00dc: 00 00 80 92  ; fail: movn x0, #0
+00e0: c0 03 5f d6  ; ret

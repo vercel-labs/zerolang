@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "marhaba_D_R_D_D_R",
+      "buffers": {
+        "out_forms": "0000000000",
+        "jtypes": "0201020201"
+      },
+      "params": {
+        "out_forms": { "buffer": "out_forms", "offset": 0, "len": 5 },
+        "jtypes": { "buffer": "jtypes", "offset": 0, "len": 5 },
+        "len": 5
+      },
+      "returns": { "out_len": 5 },
+      "post": { "out_forms": "0204020304" }
+    },
+    {
+      "name": "salam_with_harakat_transparent",
+      "buffers": {
+        "out_forms": "000000000000",
+        "jtypes": "020402040102"
+      },
+      "params": {
+        "out_forms": { "buffer": "out_forms", "offset": 0, "len": 6 },
+        "jtypes": { "buffer": "jtypes", "offset": 0, "len": 6 },
+        "len": 6
+      },
+      "returns": { "out_len": 6 },
+      "post": { "out_forms": "020003000401" }
+    },
+    {
+      "name": "zwj_zwnj_tatweel",
+      "buffers": {
+        "out_forms": "0000000000000000",
+        "jtypes": "0203000200020301"
+      },
+      "params": {
+        "out_forms": { "buffer": "out_forms", "offset": 0, "len": 8 },
+        "jtypes": { "buffer": "jtypes", "offset": 0, "len": 8 },
+        "len": 8
+      },
+      "returns": { "out_len": 8 },
+      "post": { "out_forms": "0200000100020004" }
+    },
+    {
+      "name": "zwj_forces_medial",
+      "buffers": {
+        "out_forms": "000000",
+        "jtypes": "030203"
+      },
+      "params": {
+        "out_forms": { "buffer": "out_forms", "offset": 0, "len": 3 },
+        "jtypes": { "buffer": "jtypes", "offset": 0, "len": 3 },
+        "len": 3
+      },
+      "returns": { "out_len": 3 },
+      "post": { "out_forms": "000300" }
+    },
+    {
+      "name": "left_joining_and_right_joining",
+      "buffers": {
+        "out_forms": "000000000000",
+        "jtypes": "050101050200"
+      },
+      "params": {
+        "out_forms": { "buffer": "out_forms", "offset": 0, "len": 6 },
+        "jtypes": { "buffer": "jtypes", "offset": 0, "len": 6 },
+        "len": 6
+      },
+      "returns": { "out_len": 6 },
+      "post": { "out_forms": "020401020400" }
+    },
+    {
+      "name": "empty_run",
+      "buffers": {
+        "out_forms": "00",
+        "jtypes": "00"
+      },
+      "params": {
+        "out_forms": { "buffer": "out_forms", "offset": 0, "len": 1 },
+        "jtypes": { "buffer": "jtypes", "offset": 0, "len": 1 },
+        "len": 0
+      },
+      "returns": { "out_len": 0 }
+    },
+    {
+      "name": "over_cap_fail",
+      "buffers": {
+        "out_forms": "00",
+        "jtypes": "00"
+      },
+      "params": {
+        "out_forms": { "buffer": "out_forms", "offset": 0, "len": 1 },
+        "jtypes": { "buffer": "jtypes", "offset": 0, "len": 1 },
+        "len": 257
+      },
+      "returns": { "out_len": -1 }
+    }
+  ]
+}

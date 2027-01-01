@@ -1,0 +1,94 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "def_lvl": {
+      "op": "ite",
+      "cond": {
+        "op": "eq",
+        "a": { "op": "param", "name": "mode" },
+        "b": { "op": "lit", "sort": "u64", "v": 3 }
+      },
+      "then": { "op": "lit", "sort": "u64", "v": 1 },
+      "else": { "op": "lit", "sort": "u64", "v": 0 }
+    }
+  },
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "ule",
+      "a": { "op": "result", "name": "para_level" },
+      "b": { "op": "lit", "sort": "u64", "v": 1 }
+    },
+    {
+      "op": "ite",
+      "cond": {
+        "op": "eq",
+        "a": { "op": "param", "name": "mode" },
+        "b": { "op": "lit", "sort": "u64", "v": 0 }
+      },
+      "then": {
+        "op": "eq",
+        "a": { "op": "result", "name": "para_level" },
+        "b": { "op": "lit", "sort": "u64", "v": 0 }
+      },
+      "else": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": { "op": "param", "name": "mode" },
+          "b": { "op": "lit", "sort": "u64", "v": 1 }
+        },
+        "then": {
+          "op": "eq",
+          "a": { "op": "result", "name": "para_level" },
+          "b": { "op": "lit", "sort": "u64", "v": 1 }
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": { "op": "param", "name": "len" },
+            "b": { "op": "lit", "sort": "u64", "v": 0 }
+          },
+          "then": {
+            "op": "eq",
+            "a": { "op": "result", "name": "para_level" },
+            "b": { "op": "let", "name": "def_lvl" }
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "eq",
+              "a": { "op": "load_u8", "mem": "pre", "ptr": "classes", "off": { "op": "lit", "sort": "u64", "v": 0 } },
+              "b": { "op": "lit", "sort": "u8", "v": 0 }
+            },
+            "then": {
+              "op": "eq",
+              "a": { "op": "result", "name": "para_level" },
+              "b": { "op": "lit", "sort": "u64", "v": 0 }
+            },
+            "else": {
+              "op": "ite",
+              "cond": {
+                "op": "ule",
+                "a": { "op": "load_u8", "mem": "pre", "ptr": "classes", "off": { "op": "lit", "sort": "u64", "v": 0 } },
+                "b": { "op": "lit", "sort": "u8", "v": 2 }
+              },
+              "then": {
+                "op": "eq",
+                "a": { "op": "result", "name": "para_level" },
+                "b": { "op": "lit", "sort": "u64", "v": 1 }
+              },
+              "else": {
+                "op": "ule",
+                "a": { "op": "result", "name": "para_level" },
+                "b": { "op": "lit", "sort": "u64", "v": 1 }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

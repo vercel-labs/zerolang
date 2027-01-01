@@ -1,0 +1,91 @@
+; bidi/l2_reorder (linux-x86_64, zerolang-func-v2)
+; rdi=levels, rsi=len, rdx=out_order -> rax=vis_len
+0000: 53                    ; push rbx
+0001: 55                    ; push rbp
+0002: 31 c0                 ; xor eax, eax
+0004: 31 c9                 ; xor ecx, ecx
+0006: 45 31 d2              ; xor r10d, r10d
+0009: 41 b8 ff 00 00 00     ; mov r8d, 255
+000f: 48 39 f1              ; p1_loop: cmp rcx, rsi
+0012: 73 40                 ; jae p1_done (0x54)
+0014: 44 0f b6 0c 0f        ; movzx r9d, byte [rdi+rcx]
+0019: 41 81 f9 ff 00 00 00  ; cmp r9d, 255
+0020: 74 2d                 ; je p1_next (0x4f)
+0022: 41 83 f9 7e           ; cmp r9d, 126
+0026: 76 06                 ; jbe p1_ok (0x2e)
+0028: 41 b9 7e 00 00 00     ; mov r9d, 126
+002e: 48 39 f0              ; p1_ok: cmp rax, rsi
+0031: 73 21                 ; jae p1_done (0x54)
+0033: 89 0c 82              ; mov dword [rdx+rax*4], ecx
+0036: 48 ff c0              ; inc rax
+0039: 45 39 d1              ; cmp r9d, r10d
+003c: 76 03                 ; jbe p1_odd (0x41)
+003e: 45 89 ca              ; mov r10d, r9d
+0041: 41 f6 c1 01           ; p1_odd: test r9b, 1
+0045: 74 08                 ; jz p1_next (0x4f)
+0047: 45 39 c1              ; cmp r9d, r8d
+004a: 73 03                 ; jae p1_next (0x4f)
+004c: 45 89 c8              ; mov r8d, r9d
+004f: 48 ff c1              ; p1_next: inc rcx
+0052: eb bb                 ; jmp p1_loop (0x0f)
+0054: 48 85 c0              ; p1_done: test rax, rax
+0057: 0f 84 c3 00 00 00     ; jz done (0x120)
+005d: 45 39 d0              ; cmp r8d, r10d
+0060: 0f 87 ba 00 00 00     ; ja done (0x120)
+0066: 44 89 d1              ; mov ecx, r10d
+0069: 48 85 c9              ; tgt_loop: test rcx, rcx
+006c: 0f 84 ae 00 00 00     ; jz done (0x120)
+0072: 44 39 c1              ; cmp ecx, r8d
+0075: 0f 82 a5 00 00 00     ; jb done (0x120)
+007b: 45 31 c9              ; xor r9d, r9d
+007e: 49 39 c1              ; k_loop: cmp r9, rax
+0081: 0f 83 91 00 00 00     ; jae tgt_next (0x118)
+0087: 49 39 f1              ; cmp r9, rsi
+008a: 0f 83 88 00 00 00     ; jae tgt_next (0x118)
+0090: 46 8b 14 8a           ; mov r10d, dword [rdx+r9*4]
+0094: 49 39 f2              ; cmp r10, rsi
+0097: 73 77                 ; jae k_inc (0x110)
+0099: 46 0f b6 1c 17        ; movzx r11d, byte [rdi+r10]
+009e: 41 81 fb ff 00 00 00  ; cmp r11d, 255
+00a5: 74 69                 ; je k_inc (0x110)
+00a7: 41 39 cb              ; cmp r11d, ecx
+00aa: 72 64                 ; jb k_inc (0x110)
+00ac: 4c 89 cb              ; mov rbx, r9
+00af: 49 ff c1              ; inc r9
+00b2: 49 39 c1              ; run_scan: cmp r9, rax
+00b5: 73 26                 ; jae do_rev (0xdd)
+00b7: 49 39 f1              ; cmp r9, rsi
+00ba: 73 21                 ; jae do_rev (0xdd)
+00bc: 46 8b 14 8a           ; mov r10d, dword [rdx+r9*4]
+00c0: 49 39 f2              ; cmp r10, rsi
+00c3: 73 18                 ; jae do_rev (0xdd)
+00c5: 46 0f b6 1c 17        ; movzx r11d, byte [rdi+r10]
+00ca: 41 81 fb ff 00 00 00  ; cmp r11d, 255
+00d1: 74 0a                 ; je do_rev (0xdd)
+00d3: 41 39 cb              ; cmp r11d, ecx
+00d6: 72 05                 ; jb do_rev (0xdd)
+00d8: 49 ff c1              ; inc r9
+00db: eb d5                 ; jmp run_scan (0xb2)
+00dd: 49 89 da              ; do_rev: mov r10, rbx
+00e0: 4d 8d 59 ff           ; lea r11, [r9 - 1]
+00e4: 4d 39 da              ; rev_loop: cmp r10, r11
+00e7: 73 22                 ; jae k_back (0x10b)
+00e9: 49 39 f2              ; cmp r10, rsi
+00ec: 73 1d                 ; jae k_back (0x10b)
+00ee: 49 39 f3              ; cmp r11, rsi
+00f1: 73 18                 ; jae k_back (0x10b)
+00f3: 42 8b 1c 92           ; mov ebx, dword [rdx+r10*4]
+00f7: 42 8b 2c 9a           ; mov ebp, dword [rdx+r11*4]
+00fb: 42 89 2c 92           ; mov dword [rdx+r10*4], ebp
+00ff: 42 89 1c 9a           ; mov dword [rdx+r11*4], ebx
+0103: 49 ff c2              ; inc r10
+0106: 49 ff cb              ; dec r11
+0109: eb d9                 ; jmp rev_loop (0xe4)
+010b: e9 6e ff ff ff        ; k_back: jmp k_loop (0x7e)
+0110: 49 ff c1              ; k_inc: inc r9
+0113: e9 66 ff ff ff        ; jmp k_loop (0x7e)
+0118: 48 ff c9              ; tgt_next: dec rcx
+011b: e9 49 ff ff ff        ; jmp tgt_loop (0x69)
+0120: 5d                    ; done: pop rbp
+0121: 5b                    ; pop rbx
+0122: c3                    ; ret

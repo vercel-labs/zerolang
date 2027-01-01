@@ -1,0 +1,237 @@
+; font/woff1_table_dir_decode (linux-x86_64, zerolang-func-v2)
+; rdi=out, rsi=out_cap, rdx=buf, rcx=len -> rax=numTables (1..256) or -1
+0000: 53                      ; push rbx
+0001: 55                      ; push rbp
+0002: 41 54                   ; push r12
+0004: 41 55                   ; push r13
+0006: 41 56                   ; push r14
+0008: 41 57                   ; push r15
+000a: 48 83 ec 20             ; sub rsp, 32
+000e: 48 83 f9 2c             ; cmp rcx, 44
+0012: 0f 82 ec 02 00 00       ; jb fail
+0018: 8b 02                   ; mov eax, [rdx]
+001a: 3d 77 4f 46 46          ; cmp eax, 0x46464f77 ; "wOFF"
+001f: 0f 85 df 02 00 00       ; jne fail
+; r8d = numTables = be16(rdx+12)
+0025: 44 0f b6 42 0c          ; movzx r8d, byte [rdx+12]
+002a: 41 c1 e0 08             ; shl r8d, 8
+002e: 44 0f b6 7a 0d          ; movzx r15d, byte [rdx+13]
+0033: 45 01 f8                ; add r8d, r15d
+0036: 45 85 c0                ; test r8d, r8d
+0039: 0f 84 c5 02 00 00       ; jz fail
+003f: 41 81 f8 00 01 00 00    ; cmp r8d, 256
+0046: 0f 87 b8 02 00 00       ; ja fail
+004c: 66 83 7a 0e 00          ; cmp word [rdx+14], 0
+0051: 0f 85 ad 02 00 00       ; jne fail
+; r11 = dirEnd = 44 + 20 * numTables
+0057: 4f 8d 1c 80             ; lea r11, [r8+r8*4]
+005b: 49 c1 e3 02             ; shl r11, 2
+005f: 49 83 c3 2c             ; add r11, 44
+; check out_cap >= 24 * numTables
+0063: 4b 8d 04 40             ; lea rax, [r8+r8*2]
+0067: 48 c1 e0 03             ; shl rax, 3
+006b: 48 39 c6                ; cmp rsi, rax
+006e: 0f 82 90 02 00 00       ; jb fail
+; r9d = woffLen = be32(rdx+8)
+0074: 44 0f b6 4a 08          ; movzx r9d, byte [rdx+8]
+0079: 41 c1 e1 08             ; shl r9d, 8
+007d: 44 0f b6 7a 09          ; movzx r15d, byte [rdx+9]
+0082: 45 09 f9                ; or r9d, r15d
+0085: 41 c1 e1 08             ; shl r9d, 8
+0089: 44 0f b6 7a 0a          ; movzx r15d, byte [rdx+10]
+008e: 45 09 f9                ; or r9d, r15d
+0091: 41 c1 e1 08             ; shl r9d, 8
+0095: 44 0f b6 7a 0b          ; movzx r15d, byte [rdx+11]
+009a: 45 09 f9                ; or r9d, r15d
+009d: 4d 39 d9                ; cmp r9, r11
+00a0: 0f 82 5e 02 00 00       ; jb fail
+00a6: 49 39 c9                ; cmp r9, rcx
+00a9: 0f 87 55 02 00 00       ; ja fail
+; r10d = totalSfntSize = be32(rdx+16)
+00af: 44 0f b6 52 10          ; movzx r10d, byte [rdx+16]
+00b4: 41 c1 e2 08             ; shl r10d, 8
+00b8: 44 0f b6 7a 11          ; movzx r15d, byte [rdx+17]
+00bd: 45 09 fa                ; or r10d, r15d
+00c0: 41 c1 e2 08             ; shl r10d, 8
+00c4: 44 0f b6 7a 12          ; movzx r15d, byte [rdx+18]
+00c9: 45 09 fa                ; or r10d, r15d
+00cc: 41 c1 e2 08             ; shl r10d, 8
+00d0: 44 0f b6 7a 13          ; movzx r15d, byte [rdx+19]
+00d5: 45 09 fa                ; or r10d, r15d
+00d8: 41 f6 c2 03             ; test r10b, 3
+00dc: 0f 85 22 02 00 00       ; jnz fail
+; r12 = sfntOff = 12 + numTables * 16
+00e2: 4d 89 c4                ; mov r12, r8
+00e5: 49 c1 e4 04             ; shl r12, 4
+00e9: 49 83 c4 0c             ; add r12, 12
+00ed: 4d 39 e2                ; cmp r10, r12
+00f0: 0f 82 0e 02 00 00       ; jb fail
+; init: rbx=i=0, rbp=prevTag=0, r13=srcOff=44, r14=dstOff=0
+00f6: 31 db                   ; xor ebx, ebx
+00f8: 31 ed                   ; xor ebp, ebp
+00fa: 41 bd 2c 00 00 00       ; mov r13d, 44
+0100: 45 31 f6                ; xor r14d, r14d
+; outer: read tag
+0103: 31 c0                   ; xor eax, eax
+0105: 45 31 ff                ; xor r15d, r15d
+0108: 49 39 cd                ; cmp r13, rcx
+010b: 0f 83 f3 01 00 00       ; jae fail
+0111: c1 e0 08                ; shl eax, 8
+0114: 42 8a 04 2a             ; mov al, byte [rdx+r13]
+0118: 49 83 c5 01             ; add r13, 1
+011c: 49 83 c7 01             ; add r15, 1
+0120: 49 83 ff 04             ; cmp r15, 4
+0124: 72 e2                   ; jb 0108
+0126: 48 85 db                ; test rbx, rbx
+0129: 74 09                   ; jz tag_ok
+012b: 48 39 e8                ; cmp rax, rbp
+012e: 0f 86 d0 01 00 00       ; jbe fail
+; tag_ok:
+0134: 48 89 c5                ; mov rbp, rax
+; write tag
+0137: 45 31 ff                ; xor r15d, r15d
+013a: 49 39 f6                ; cmp r14, rsi
+013d: 0f 83 c1 01 00 00       ; jae fail
+0143: 42 88 04 37             ; mov byte [rdi+r14], al
+0147: c1 e8 08                ; shr eax, 8
+014a: 49 83 c6 01             ; add r14, 1
+014e: 49 83 c7 01             ; add r15, 1
+0152: 49 83 ff 04             ; cmp r15, 4
+0156: 72 e2                   ; jb 013a
+; read off
+0158: 31 c0                   ; xor eax, eax
+015a: 45 31 ff                ; xor r15d, r15d
+015d: 49 39 cd                ; cmp r13, rcx
+0160: 0f 83 9e 01 00 00       ; jae fail
+0166: c1 e0 08                ; shl eax, 8
+0169: 42 8a 04 2a             ; mov al, byte [rdx+r13]
+016d: 49 83 c5 01             ; add r13, 1
+0171: 49 83 c7 01             ; add r15, 1
+0175: 49 83 ff 04             ; cmp r15, 4
+0179: 72 e2                   ; jb 015d
+017b: 4c 39 d8                ; cmp rax, r11
+017e: 0f 82 80 01 00 00       ; jb fail
+0184: a8 03                   ; test al, 3
+0186: 0f 85 78 01 00 00       ; jnz fail
+018c: 4c 39 c8                ; cmp rax, r9
+018f: 0f 87 6f 01 00 00       ; ja fail
+0195: 48 89 04 24             ; mov [rsp], rax
+; write off
+0199: 45 31 ff                ; xor r15d, r15d
+019c: 49 39 f6                ; cmp r14, rsi
+019f: 0f 83 5f 01 00 00       ; jae fail
+01a5: 42 88 04 37             ; mov byte [rdi+r14], al
+01a9: c1 e8 08                ; shr eax, 8
+01ac: 49 83 c6 01             ; add r14, 1
+01b0: 49 83 c7 01             ; add r15, 1
+01b4: 49 83 ff 04             ; cmp r15, 4
+01b8: 72 e2                   ; jb 019c
+; read compLen
+01ba: 31 c0                   ; xor eax, eax
+01bc: 45 31 ff                ; xor r15d, r15d
+01bf: 49 39 cd                ; cmp r13, rcx
+01c2: 0f 83 3c 01 00 00       ; jae fail
+01c8: c1 e0 08                ; shl eax, 8
+01cb: 42 8a 04 2a             ; mov al, byte [rdx+r13]
+01cf: 49 83 c5 01             ; add r13, 1
+01d3: 49 83 c7 01             ; add r15, 1
+01d7: 49 83 ff 04             ; cmp r15, 4
+01db: 72 e2                   ; jb 01bf
+01dd: 48 89 44 24 08          ; mov [rsp+8], rax
+01e2: 4c 8b 3c 24             ; mov r15, [rsp]
+01e6: 49 01 c7                ; add r15, rax
+01e9: 4d 39 cf                ; cmp r15, r9
+01ec: 0f 87 12 01 00 00       ; ja fail
+; write compLen
+01f2: 45 31 ff                ; xor r15d, r15d
+01f5: 49 39 f6                ; cmp r14, rsi
+01f8: 0f 83 06 01 00 00       ; jae fail
+01fe: 42 88 04 37             ; mov byte [rdi+r14], al
+0202: c1 e8 08                ; shr eax, 8
+0205: 49 83 c6 01             ; add r14, 1
+0209: 49 83 c7 01             ; add r15, 1
+020d: 49 83 ff 04             ; cmp r15, 4
+0211: 72 e2                   ; jb 01f5
+; read origLen
+0213: 31 c0                   ; xor eax, eax
+0215: 45 31 ff                ; xor r15d, r15d
+0218: 49 39 cd                ; cmp r13, rcx
+021b: 0f 83 e3 00 00 00       ; jae fail
+0221: c1 e0 08                ; shl eax, 8
+0224: 42 8a 04 2a             ; mov al, byte [rdx+r13]
+0228: 49 83 c5 01             ; add r13, 1
+022c: 49 83 c7 01             ; add r15, 1
+0230: 49 83 ff 04             ; cmp r15, 4
+0234: 72 e2                   ; jb 0218
+0236: 48 3b 44 24 08          ; cmp rax, [rsp+8]
+023b: 0f 82 c3 00 00 00       ; jb fail
+0241: 4c 39 d0                ; cmp rax, r10
+0244: 0f 87 ba 00 00 00       ; ja fail
+024a: 4c 89 64 24 10          ; mov [rsp+16], r12 ; save sfntOff
+024f: 4c 8d 78 03             ; lea r15, [rax+3]
+0253: 49 83 e7 fc             ; and r15, -4
+0257: 4d 01 fc                ; add r12, r15
+025a: 4d 39 d4                ; cmp r12, r10
+025d: 0f 87 a1 00 00 00       ; ja fail
+; write origLen
+0263: 45 31 ff                ; xor r15d, r15d
+0266: 49 39 f6                ; cmp r14, rsi
+0269: 0f 83 95 00 00 00       ; jae fail
+026f: 42 88 04 37             ; mov byte [rdi+r14], al
+0273: c1 e8 08                ; shr eax, 8
+0276: 49 83 c6 01             ; add r14, 1
+027a: 49 83 c7 01             ; add r15, 1
+027e: 49 83 ff 04             ; cmp r15, 4
+0282: 72 e2                   ; jb 0266
+; read origCsum
+0284: 31 c0                   ; xor eax, eax
+0286: 45 31 ff                ; xor r15d, r15d
+0289: 49 39 cd                ; cmp r13, rcx
+028c: 0f 83 72 00 00 00       ; jae fail
+0292: c1 e0 08                ; shl eax, 8
+0295: 42 8a 04 2a             ; mov al, byte [rdx+r13]
+0299: 49 83 c5 01             ; add r13, 1
+029d: 49 83 c7 01             ; add r15, 1
+02a1: 49 83 ff 04             ; cmp r15, 4
+02a5: 72 e2                   ; jb 0289
+; write origCsum
+02a7: 45 31 ff                ; xor r15d, r15d
+02aa: 49 39 f6                ; cmp r14, rsi
+02ad: 0f 83 51 00 00 00       ; jae fail
+02b3: 42 88 04 37             ; mov byte [rdi+r14], al
+02b7: c1 e8 08                ; shr eax, 8
+02ba: 49 83 c6 01             ; add r14, 1
+02be: 49 83 c7 01             ; add r15, 1
+02c2: 49 83 ff 04             ; cmp r15, 4
+02c6: 72 e2                   ; jb 02aa
+; write old sfntOff
+02c8: 8b 44 24 10             ; mov eax, [rsp+16]
+02cc: 45 31 ff                ; xor r15d, r15d
+02cf: 49 39 f6                ; cmp r14, rsi
+02d2: 0f 83 2c 00 00 00       ; jae fail
+02d8: 42 88 04 37             ; mov byte [rdi+r14], al
+02dc: c1 e8 08                ; shr eax, 8
+02df: 49 83 c6 01             ; add r14, 1
+02e3: 49 83 c7 01             ; add r15, 1
+02e7: 49 83 ff 04             ; cmp r15, 4
+02eb: 72 e2                   ; jb 02cf
+; advance outer
+02ed: 48 83 c3 01             ; add rbx, 1
+02f1: 4c 39 c3                ; cmp rbx, r8
+02f4: 0f 82 09 fe ff ff       ; jb outer
+; post-loop:
+02fa: 4d 39 d4                ; cmp r12, r10
+02fd: 75 05                   ; jne fail
+02ff: 4c 89 c0                ; mov rax, r8
+0302: eb 07                   ; jmp epilogue
+; fail:
+0304: 48 c7 c0 ff ff ff ff    ; mov rax, -1
+; epilogue:
+030b: 48 83 c4 20             ; add rsp, 32
+030f: 41 5f                   ; pop r15
+0311: 41 5e                   ; pop r14
+0313: 41 5d                   ; pop r13
+0315: 41 5c                   ; pop r12
+0317: 5d                      ; pop rbp
+0318: 5b                      ; pop rbx
+0319: c3                      ; ret
