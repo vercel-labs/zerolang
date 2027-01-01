@@ -6,7 +6,6 @@
       "kind": "ptr",
       "elem": "u64",
       "access": "read",
-      "span_param": "count",
       "nullable": false
     },
     {
@@ -112,6 +111,67 @@
             "op": "param",
             "name": "count"
           }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "index"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4294967295
+          }
+        },
+        {
+          "op": "and",
+          "args": [
+            {
+              "op": "ult",
+              "a": {
+                "op": "result",
+                "name": "index"
+              },
+              "b": {
+                "op": "param",
+                "name": "count"
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "load_u64",
+                "mem": "pre",
+                "ptr": "arr",
+                "off": {
+                  "op": "shl",
+                  "a": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "result",
+                      "name": "index"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 3
+                  }
+                }
+              },
+              "b": {
+                "op": "param",
+                "name": "target"
+              }
+            }
+          ]
         }
       ]
     }
