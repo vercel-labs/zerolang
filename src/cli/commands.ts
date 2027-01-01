@@ -189,6 +189,18 @@ import {
   readForeignElfFileBounded,
   resolveElfSymbol,
 } from "../foreign/elf-symbols.ts";
+import {
+  MAX_FOREIGN_PE_BYTES,
+  parseForeignPe,
+  readForeignPeFileBounded,
+  resolvePeSymbol,
+} from "../foreign/pe-symbols.ts";
+import {
+  MAX_FOREIGN_MACHO_BYTES,
+  parseForeignMachO,
+  readForeignMachOFileBounded,
+  resolveMachOSymbol,
+} from "../foreign/macho-symbols.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { CallDiagnostic } from "../verify/cfg.ts";
 import { leafFlow, type FlowSummary } from "../verify/flow.ts";
@@ -245,10 +257,10 @@ import { defaultEvaluatorCoverageDir, isWithinRoot } from "../coverage/safe-io.t
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.21.0";
+export const VERSION = "0.21.2";
 export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.21.0";
+export const VERIFIER_VERSION = "0.21.2";
 
 /**
  * The platform this binary runs on, named the way the targets are named: the OS Node
@@ -2413,6 +2425,8 @@ function disassembleCommand(args: Args): number {
   const hexArg = flagValue(args, "hex");
   const fileArg = flagValue(args, "file");
   const elfArg = flagValue(args, "elf");
+  const peArg = flagValue(args, "pe");
+  const machoArg = flagValue(args, "macho");
   const wasmArg = flagValue(args, "wasm");
   const symbolArg = flagValue(args, "symbol");
   const symbolVaRaw = flagValue(args, "symbol-va");
@@ -2424,15 +2438,17 @@ function disassembleCommand(args: Args): number {
     (hexArg !== null ? 1 : 0) +
     (fileArg !== null ? 1 : 0) +
     (elfArg !== null ? 1 : 0) +
+    (peArg !== null ? 1 : 0) +
+    (machoArg !== null ? 1 : 0) +
     (wasmArg !== null ? 1 : 0);
   if (inputCount === 0) {
-    return usageError("disassemble needs --hex \"<bytes>\", --file <path>, --elf <path> --symbol <name>, or --wasm <path>");
+    return usageError("disassemble needs --hex \"<bytes>\", --file <path>, --elf <path> --symbol <name>, --pe <path> --symbol <name>, --macho <path> --symbol <name>, or --wasm <path>");
   }
   if (inputCount > 1) {
-    return usageError("disassemble: pass only one of --hex, --file, --elf, or --wasm");
+    return usageError("disassemble: pass only one of --hex, --file, --elf, --pe, --macho, or --wasm");
   }
-  if (elfArg === null && (symbolArg !== null || symbolVaRaw !== null)) {
-    return usageError("--symbol and --symbol-va require --elf <path>");
+  if (elfArg === null && peArg === null && machoArg === null && (symbolArg !== null || symbolVaRaw !== null)) {
+    return usageError("--symbol and --symbol-va require --elf <path>, --pe <path>, or --macho <path>");
   }
   if (wasmArg === null && funcArg !== null) {
     return usageError("--func requires --wasm <path>");
@@ -2611,8 +2627,140 @@ function disassembleCommand(args: Args): number {
   let arch: ArchDescriptor = DEFAULT_ARCH;
   let baseAddr = 0;
   let elfSymbol: DisassembleElfSymbolInfo | null = null;
+  let peSymbol: {
+    readonly name: string;
+    readonly rva: string;
+    readonly vaddr: string;
+    readonly file_offset: number;
+    readonly size: number;
+    readonly kind: string;
+    readonly target: string;
+    readonly code_sha256: string;
+    readonly pe_sha256: string;
+  } | null = null;
+  let machoSymbol: {
+    readonly name: string;
+    readonly vaddr: string;
+    readonly file_offset: number;
+    readonly size: number;
+    readonly filetype: string;
+    readonly target: string;
+    readonly code_sha256: string;
+    readonly macho_sha256: string;
+  } | null = null;
 
-  if (elfArg !== null) {
+  if (machoArg !== null) {
+    if (machoArg.length === 0) {
+      return usageError("disassemble --macho requires a Mach-O file path");
+    }
+    if (symbolArg === null || symbolArg.length === 0) {
+      return usageError("disassemble --macho requires --symbol <name>");
+    }
+    let symbolVa: number | null = null;
+    if (symbolVaRaw !== null) {
+      const parsedVa = offsetNumber(symbolVaRaw);
+      if (parsedVa === null) {
+        return usageError(`invalid --symbol-va value: ${symbolVaRaw}`);
+      }
+      symbolVa = parsedVa;
+    }
+    const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_MACHO_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        const obj = {
+          ok: false,
+          code: "macho-too-large",
+          message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_MACHO_BYTES)}-byte limit`,
+        };
+        emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const parsedMachO = parseForeignMachO(read.bytes);
+    if (parsedMachO.ok === false) {
+      const obj = { ok: false, code: parsedMachO.code, message: parsedMachO.message };
+      emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+      return EXIT_REJECTED;
+    }
+    if (targetArg !== null && targetArg !== parsedMachO.macho.target && targetArg !== parsedMachO.macho.arch_id) {
+      return usageError(`--target "${targetArg}" conflicts with Mach-O target "${parsedMachO.macho.target}"`);
+    }
+    const resolved = resolveMachOSymbol(read.bytes, parsedMachO.macho, symbolArg, symbolVa);
+    if (resolved.ok === false) {
+      emit(compact ? JSON.stringify(resolved) : JSON.stringify(resolved, null, 2));
+      return EXIT_REJECTED;
+    }
+    arch = archById(resolved.arch_id) ?? DEFAULT_ARCH;
+    bytes = resolved.bytes.slice();
+    baseAddr = explicitBase !== null ? explicitBase : resolved.symbol.vaddr;
+    machoSymbol = {
+      name: resolved.symbol.name,
+      vaddr: "0x" + resolved.symbol.vaddr.toString(16),
+      file_offset: resolved.symbol.file_offset,
+      size: resolved.symbol.size,
+      filetype: parsedMachO.macho.filetype,
+      target: resolved.target,
+      code_sha256: resolved.code_sha256,
+      macho_sha256: parsedMachO.macho.macho_sha256,
+    };
+  } else if (peArg !== null) {
+    if (peArg.length === 0) {
+      return usageError("disassemble --pe requires a PE/COFF file path");
+    }
+    if (symbolArg === null || symbolArg.length === 0) {
+      return usageError("disassemble --pe requires --symbol <name>");
+    }
+    let symbolVa: number | null = null;
+    if (symbolVaRaw !== null) {
+      const parsedVa = offsetNumber(symbolVaRaw);
+      if (parsedVa === null) {
+        return usageError(`invalid --symbol-va value: ${symbolVaRaw}`);
+      }
+      symbolVa = parsedVa;
+    }
+    const read = readForeignPeFileBounded(peArg, MAX_FOREIGN_PE_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        const obj = {
+          ok: false,
+          code: "pe-too-large",
+          message: `${peArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_PE_BYTES)}-byte limit`,
+        };
+        emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const parsedPe = parseForeignPe(read.bytes);
+    if (parsedPe.ok === false) {
+      const obj = { ok: false, code: parsedPe.code, message: parsedPe.message };
+      emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+      return EXIT_REJECTED;
+    }
+    if (targetArg !== null && targetArg !== parsedPe.pe.target && targetArg !== parsedPe.pe.arch_id) {
+      return usageError(`--target "${targetArg}" conflicts with PE target "${parsedPe.pe.target}"`);
+    }
+    const resolved = resolvePeSymbol(read.bytes, parsedPe.pe, symbolArg, symbolVa);
+    if (resolved.ok === false) {
+      emit(compact ? JSON.stringify(resolved) : JSON.stringify(resolved, null, 2));
+      return EXIT_REJECTED;
+    }
+    arch = archById(resolved.arch_id) ?? DEFAULT_ARCH;
+    bytes = resolved.bytes.slice();
+    baseAddr = explicitBase !== null ? explicitBase : resolved.symbol.vaddr;
+    peSymbol = {
+      name: resolved.symbol.name,
+      rva: "0x" + resolved.symbol.rva.toString(16),
+      vaddr: "0x" + resolved.symbol.vaddr.toString(16),
+      file_offset: resolved.symbol.file_offset,
+      size: resolved.symbol.size,
+      kind: parsedPe.pe.kind,
+      target: resolved.target,
+      code_sha256: resolved.code_sha256,
+      pe_sha256: parsedPe.pe.pe_sha256,
+    };
+  } else if (elfArg !== null) {
     if (elfArg.length === 0) {
       return usageError("disassemble --elf requires an ELF file path");
     }
@@ -2781,13 +2929,15 @@ function disassembleCommand(args: Args): number {
   const payload = {
     ok: true,
     code: "disassembled",
-    target: arch.id,
+    target: machoSymbol !== null ? machoSymbol.target : peSymbol !== null ? peSymbol.target : arch.id,
     base: "0x" + baseAddr.toString(16),
     bytes: bytes.length,
     sha256: digestBytes(bytes),
     count: instructions.length,
     instructions,
     elf_symbol: elfSymbol,
+    ...(peSymbol !== null ? { pe_symbol: peSymbol } : {}),
+    ...(machoSymbol !== null ? { macho_symbol: machoSymbol } : {}),
   };
   emit(compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2));
   return EXIT_OK;

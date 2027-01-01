@@ -4,6 +4,78 @@
   "ensures": [
     {
       "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "sse"
+      },
+      "b": {
+        "op": "fold_at",
+        "name": "sse_sum",
+        "index": {
+          "op": "param",
+          "name": "len"
+        }
+      }
+    }
+  ],
+  "folds": [
+    {
+      "name": "sse_sum",
+      "elem": "u8",
+      "ptr": "a",
+      "ptr2": "b",
+      "count": "len",
+      "init": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "step": {
+        "op": "add",
+        "a": {
+          "op": "acc"
+        },
+        "b": {
+          "op": "mul",
+          "a": {
+            "op": "sub",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "elem"
+              }
+            },
+            "b": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "elem2"
+              }
+            }
+          },
+          "b": {
+            "op": "sub",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "elem"
+              }
+            },
+            "b": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "elem2"
+              }
+            }
+          }
+        }
+      }
     }
   ]
 }

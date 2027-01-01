@@ -216,6 +216,327 @@
       },
       "bundle_digest": "sha256:cb0421f1ac817294f09441cd9c0f7a9f2b21a406b1317c0b2d60fb8ce3a17aec",
       "tests_digest": "sha256:ced747582fbc8a41eddb91df668d184f791f259ad050f0bc0a1d622818340c5e"
+    },
+    "wasm32": {
+      "id": "geom-wasm/ray_heightfield",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/ray_heightfield",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:93332423a90c41159e1eed28d56b84b6e5731353b8432fff2456ea6d39b0f73d",
+        "code_bytes": 1548,
+        "export": "ray_heightfield",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "hf_hdr",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "heights",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "ray",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "hit_out",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "max_steps",
+              "type": "i32"
+            },
+            {
+              "index": 5,
+              "name": "height_count",
+              "type": "i32"
+            },
+            {
+              "index": 6,
+              "name": "tmax",
+              "type": "f32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "hit",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:e20ec97e211e3448af21899ce8bdff249e899988b842f71e11aec2b71010b616",
+        "wasm32/code.hex": "sha256:f1c91b4ae0e468ae74509584bd36c432e9fa7ab0598e9045c5015d405b9fa3a8",
+        "wasm32/tests/public.json": "sha256:92459dd54162bc6ee495d136bf25fa49b49f7ae8f2081a51af3739bda45ffca3"
+      },
+      "bundle_digest": "sha256:78ea193319cee1fea1872e92639417352fcdf9a6fc6436572d4e80fab39a8ebc",
+      "tests_digest": "sha256:0bd45aac9f955df1e9aa05bd8411cf7cc7441fbd08d3a29e8d6fd719f078ea68"
+    },
+    "arm64": {
+      "id": "geom-arm64/ray_heightfield",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/ray_heightfield",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:ed3d763c5b0f30f96486e2f99dd983503b7e0dc997c309d7c454dce9409e23e8",
+        "code_bytes": 1100,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "hf_hdr",
+              "kind": "struct_ptr",
+              "struct_type": "heightfield_v1",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 64
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "heights",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "const",
+                  "value": 4
+                },
+                "b": {
+                  "op": "param",
+                  "reg": "x5"
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "ray",
+              "kind": "struct_ptr",
+              "struct_type": "ray_v1",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 48
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "hit_out",
+              "kind": "struct_ptr",
+              "struct_type": "hf_hit_v1",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 32
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x4",
+              "name": "max_steps",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65536
+            },
+            {
+              "reg": "x5",
+              "name": "height_count",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 16777216
+            },
+            {
+              "reg": "v0",
+              "name": "tmax",
+              "kind": "f32",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "hit",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x3",
+              "x0"
+            ],
+            [
+              "x3",
+              "x1"
+            ],
+            [
+              "x3",
+              "x2"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "x4"
+          }
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:da419153b234cc8b686e955b94ac98fee0bc74f599421bfd18bc13eea397492e",
+        "intent.md": "sha256:e20ec97e211e3448af21899ce8bdff249e899988b842f71e11aec2b71010b616",
+        "tests/public.json": "sha256:6f89f696bddb5ad1b2eaba857e1d11208932b0b147009218d1aeab49e4b03f32"
+      },
+      "bundle_digest": "sha256:0470f9fc2a5a7e62cb65adae7b3593f40347a2ce29257d12761f633b188c943d",
+      "tests_digest": "sha256:ced747582fbc8a41eddb91df668d184f791f259ad050f0bc0a1d622818340c5e"
     }
   }
 }

@@ -1,5 +1,146 @@
 {
   "schema": "zerolang-spec-v1",
+  "folds": [
+    {
+      "name": "b64cnt",
+      "elem": "u8",
+      "ptr": "buf",
+      "count": "len",
+      "init": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "step": {
+        "op": "add",
+        "a": {
+          "op": "acc"
+        },
+        "b": {
+          "op": "ite",
+          "cond": {
+            "op": "or",
+            "args": [
+              {
+                "op": "or",
+                "args": [
+                  {
+                    "op": "ule",
+                    "a": {
+                      "op": "sub",
+                      "a": {
+                        "op": "bitor",
+                        "a": {
+                          "op": "zext",
+                          "target": "u64",
+                          "x": {
+                            "op": "elem"
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 32
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 97
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 25
+                    }
+                  },
+                  {
+                    "op": "ule",
+                    "a": {
+                      "op": "sub",
+                      "a": {
+                        "op": "zext",
+                        "target": "u64",
+                        "x": {
+                          "op": "elem"
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 48
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 9
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "zext",
+                      "target": "u64",
+                      "x": {
+                        "op": "elem"
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 43
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "zext",
+                      "target": "u64",
+                      "x": {
+                        "op": "elem"
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 47
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "zext",
+                  "target": "u64",
+                  "x": {
+                    "op": "elem"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 61
+                }
+              }
+            ]
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          },
+          "else": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        }
+      }
+    }
+  ],
   "requires": [],
   "ensures": [
     {
@@ -14,6 +155,21 @@
       "b": {
         "op": "param",
         "name": "len"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "count"
+      },
+      "b": {
+        "op": "fold_at",
+        "name": "b64cnt",
+        "index": {
+          "op": "param",
+          "name": "len"
+        }
       }
     }
   ]

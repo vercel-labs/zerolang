@@ -1,0 +1,117 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "two_pyro_lights_2x2",
+      "buffers": {
+        "lights": "0000803f0000803f00000040cdcc4c3fcdcc4c3e000000400000003f000080400000c03f0000003fcdcc4c3e9a99193f000020400000c03f0000803f00004040",
+        "grid": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "lights": {
+          "buffer": "lights",
+          "offset": 0,
+          "len": 64
+        },
+        "n_lights": 2,
+        "grid_hdr": {
+          "buffer": "grid",
+          "offset": 0,
+          "len": 64
+        },
+        "gw": 2,
+        "gh": 2
+      },
+      "returns": {
+        "lights_applied": 2
+      },
+      "post": {
+        "grid": "52c39f40c0370f4040ded23ffc6d3a400000b040d8a3704014aeff406666ae4007e19c4002d4fb3f5b57053f13971d4052c39f40c0370f4040ded23ffc6d3a40"
+      }
+    },
+    {
+      "name": "additive_over_ambient",
+      "buffers": {
+        "lights": "0000803f0000803f00000040cdcc4c3fcdcc4c3e000000400000003f00008040",
+        "grid": "cdcccc3dcdcc4c3e9a99993e0000003fcdcccc3dcdcc4c3e9a99993e0000003fcdcccc3dcdcc4c3e9a99993e0000003fcdcccc3dcdcc4c3e9a99993e0000003f"
+      },
+      "params": {
+        "lights": {
+          "buffer": "lights",
+          "offset": 0,
+          "len": 32
+        },
+        "n_lights": 1,
+        "grid_hdr": {
+          "buffer": "grid",
+          "offset": 0,
+          "len": 64
+        },
+        "gw": 2,
+        "gh": 2
+      },
+      "returns": {
+        "lights_applied": 1
+      },
+      "post": {
+        "grid": "0000a040713d0a40713d4a3fcdcc3c400000a040713d0a40713d4a3fcdcc3c400000a040713d0a40713d4a3fcdcc3c400000a040713d0a40713d4a3fcdcc3c40"
+      }
+    },
+    {
+      "name": "out_of_range_zero_win",
+      "buffers": {
+        "lights": "00002041000020410000a0400000a0400000a0400000803f0000003f00002041",
+        "grid": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "lights": {
+          "buffer": "lights",
+          "offset": 0,
+          "len": 32
+        },
+        "n_lights": 1,
+        "grid_hdr": {
+          "buffer": "grid",
+          "offset": 0,
+          "len": 64
+        },
+        "gw": 2,
+        "gh": 2
+      },
+      "returns": {
+        "lights_applied": 1
+      },
+      "post": {
+        "grid": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "zero_lights_noop",
+      "buffers": {
+        "lights": "0000000000000000000000000000000000000000000000000000000000000000",
+        "grid": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "lights": {
+          "buffer": "lights",
+          "offset": 0,
+          "len": 0
+        },
+        "n_lights": 0,
+        "grid_hdr": {
+          "buffer": "grid",
+          "offset": 0,
+          "len": 64
+        },
+        "gw": 2,
+        "gh": 2
+      },
+      "returns": {
+        "lights_applied": 0
+      },
+      "post": {
+        "grid": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  ]
+}

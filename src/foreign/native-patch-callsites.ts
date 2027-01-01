@@ -1,0 +1,1880 @@
+/**
+ * Phase 3 (PR 3.1) ELF64 new-segment layout planner, relocated PHT builder, address-taken
+ * auditor, direct call-site enumerator, and read-only fallback guard verifier.
+ *
+ * Strictly zero code generation in `apply`:
+ *   - `native-patch-check --placement new-segment` computes and prints all proposed byte splices
+ *     (`elf_header`, `call_site`) and `append_pages` (`pht_ro`, `code_rx`) for author review.
+ *   - `native-patch-apply` validates every author-committed byte against these invariants
+ *     (never synthesizing or silently repairing bytes), stamps ONLY committed bytes, and
+ *     re-derives the exact `expected_output_sha256`.
+ *   - The original function at `orig_va` is NEVER modified; fallback exits in `fast_va` tail-jump
+ *     directly to untouched `orig_va` (`jmp rel32` / `b imm26`) after strictly read-only guards.
+ *
+ * Pure erasable TypeScript with zero `BigInt` and zero imports from `src/experimental/`.
+ */
+import type { ArchDescriptor } from "../arch/descriptor.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
+import { decodeForArch } from "../arch/dispatch.ts";
+import { decodeOne as decodeOneX64 } from "../verify/decode-x64.ts";
+import { verifyLeaf } from "../verify/index.ts";
+import type { LeafProfile } from "../verify/isa-profile.ts";
+import { resolveForeignAbiContext } from "./abi.ts";
+import type { ElfSymbolEntry, LoadSegment, ParsedForeignElf } from "./elf-symbols.ts";
+import {
+  MAX_SIBLING_SCAN_BYTES,
+  checkSpliceFileMappingExclusivity,
+} from "./native-patch-check.ts";
+import {
+  bytesToHexLower,
+  formatHexVa,
+  hexToBytesStrict,
+  parseHexVa,
+  type NativePatchAppendPage,
+  type NativePatchArgContract,
+  type NativePatchClobberAssumption,
+  type NativePatchSplice,
+  type NativePatchStructBounds,
+} from "./native-patch-manifest.ts";
+import {
+  ALL_ARM64_FLAGS,
+  ALL_X64_FLAGS,
+  applyStructBoundsToVerifyContext,
+  extractInsnModifiedFlags,
+} from "./patch-contract.ts";
+import type { ForeignTargetId } from "./subject.ts";
+
+const PT_LOAD = 1;
+const PT_PHDR = 6;
+const PT_GNU_RELRO = 0x6474e552;
+
+const SHT_RELA = 4;
+const SHT_REL = 9;
+const SHT_DYNSYM = 11;
+const SHT_INIT_ARRAY = 14;
+const SHT_FINI_ARRAY = 15;
+const SHT_PREINIT_ARRAY = 16;
+const SHT_RELR = 19;
+
+const SHN_LORESERVE = 0xff00;
+const SHN_XINDEX = 0xffff;
+
+const MAX_CALL_SITES = 240;
+const MAX_ADDRESS_TAKEN_REFS = 32;
+const MAX_RELOC_ENTRIES = 262_144;
+
+export type Elf64NewSegmentLayout = {
+  pageSize: number;
+  ePhoff: number;
+  ePhnum: number;
+  newPhnum: number;
+  maxLoadVaddrEnd: number;
+  roFileOffset: number;
+  roVaddr: number;
+  roFileSize: number;
+  rxFileOffset: number;
+  rxVaddr: number;
+  relroFileRanges: { start: number; end: number }[];
+  relroVaRanges: { start: number; end: number }[];
+};
+
+export type AddressTakenRef = {
+  kind: "dynsym-export" | "reloc-rela" | "reloc-relr" | "init-fini-array" | "pcrel-lea" | "pcrel-adr";
+  vaddr: string;
+  detail: string;
+};
+
+export type DirectCallSite = {
+  label: string;
+  kind: "call" | "jmp" | "bl" | "b";
+  fileOffset: number;
+  vaddr: number;
+  length: number;
+  expectedBytes: number[];
+  newBytes: number[];
+};
+
+function readU16LE(b: Uint8Array, off: number): number {
+  return (b[off] as number) | ((b[off + 1] as number) << 8);
+}
+
+function readU32LE(b: Uint8Array, off: number): number {
+  return (
+    ((b[off] as number) |
+      ((b[off + 1] as number) << 8) |
+      ((b[off + 2] as number) << 16) |
+      ((b[off + 3] as number) << 24)) >>>
+    0
+  );
+}
+
+function readI32LE(b: Uint8Array, off: number): number {
+  return (
+    (b[off] as number) |
+    ((b[off + 1] as number) << 8) |
+    ((b[off + 2] as number) << 16) |
+    ((b[off + 3] as number) << 24)
+  );
+}
+
+function readU64SafeLE(b: Uint8Array, off: number): number | null {
+  const lo = readU32LE(b, off);
+  const hi = readU32LE(b, off + 4);
+  if (hi > 0x1fffff) return null;
+  return hi * 4294967296 + lo;
+}
+
+function writeU16LE(out: Uint8Array, off: number, val: number): void {
+  out[off] = val & 0xff;
+  out[off + 1] = (val >>> 8) & 0xff;
+}
+
+function writeU32LE(out: Uint8Array, off: number, val: number): void {
+  out[off] = val & 0xff;
+  out[off + 1] = (val >>> 8) & 0xff;
+  out[off + 2] = (val >>> 16) & 0xff;
+  out[off + 3] = (val >>> 24) & 0xff;
+}
+
+function writeU64LE(out: Uint8Array, off: number, val: number): void {
+  const lo = val >>> 0;
+  const hi = Math.floor(val / 4294967296) >>> 0;
+  writeU32LE(out, off, lo);
+  writeU32LE(out, off + 4, hi);
+}
+
+function alignUp(val: number, align: number): number {
+  const rem = val % align;
+  return rem === 0 ? val : val + (align - rem);
+}
+
+function signExtendBits(val: number, bits: number): number {
+  const signBit = 1 << (bits - 1);
+  return (val & signBit) !== 0 ? val - (1 << bits) : val;
+}
+
+function bytesEqual(a: Uint8Array | readonly number[], b: Uint8Array | readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if ((a[i] as number) !== (b[i] as number)) return false;
+  }
+  return true;
+}
+
+export function newSegmentPageSizeForTarget(target: ForeignTargetId): number {
+  return target === "linux-aarch64" ? 0x10000 : 0x1000;
+}
+
+/**
+ * Reads ELF64 PHT / PT_LOAD / PT_GNU_RELRO metadata and computes the page-aligned
+ * placement for relocated PHT (`PF_R`) and `fast_va` (`PF_R|PF_X`) strictly past `.bss`.
+ */
+export function readElf64LayoutForNewSegment(
+  elfBytes: Uint8Array,
+  target: ForeignTargetId,
+): { ok: true; layout: Elf64NewSegmentLayout } | { ok: false; code: string; message: string } {
+  if (elfBytes.length < 64) {
+    return { ok: false, code: "elf-invalid", message: "ELF64 image shorter than 64-byte header" };
+  }
+  const ePhoff = readU64SafeLE(elfBytes, 32);
+  const ePhentsize = readU16LE(elfBytes, 54);
+  const ePhnum = readU16LE(elfBytes, 56);
+  if (ePhoff === null || ePhentsize !== 56 || ePhnum === 0 || ePhnum >= 65533) {
+    return {
+      ok: false,
+      code: "elf-phdr-unsupported",
+      message: `unsupported ELF64 program header table (e_phoff=${String(ePhoff)}, e_phentsize=${String(ePhentsize)}, e_phnum=${String(ePhnum)})`,
+    };
+  }
+  if (ePhoff + ePhnum * 56 > elfBytes.length) {
+    return {
+      ok: false,
+      code: "elf-phdr-truncated",
+      message: "ELF64 program header table exceeds file length",
+    };
+  }
+
+  let maxLoadVaddrEnd = 0;
+  let loadCount = 0;
+  const relroFileRanges: { start: number; end: number }[] = [];
+  const relroVaRanges: { start: number; end: number }[] = [];
+
+  for (let i = 0; i < ePhnum; i++) {
+    const off = ePhoff + i * 56;
+    const pType = readU32LE(elfBytes, off);
+    const pOffset = readU64SafeLE(elfBytes, off + 8);
+    const pVaddr = readU64SafeLE(elfBytes, off + 16);
+    const pFilesz = readU64SafeLE(elfBytes, off + 32);
+    const pMemsz = readU64SafeLE(elfBytes, off + 40);
+    if (pOffset === null || pVaddr === null || pFilesz === null || pMemsz === null) {
+      return { ok: false, code: "elf-phdr-overflow", message: `program header #${String(i)} field exceeds safe integer range` };
+    }
+    if (pType === PT_LOAD) {
+      loadCount += 1;
+      const span = Math.max(pFilesz, pMemsz);
+      const end = pVaddr + span;
+      if (end > Number.MAX_SAFE_INTEGER) {
+        return { ok: false, code: "elf-phdr-overflow", message: `PT_LOAD #${String(i)} vaddr+memsz overflow` };
+      }
+      if (end > maxLoadVaddrEnd) maxLoadVaddrEnd = end;
+    } else if (pType === PT_GNU_RELRO) {
+      if (pFilesz > 0) relroFileRanges.push({ start: pOffset, end: pOffset + pFilesz });
+      if (pMemsz > 0) relroVaRanges.push({ start: pVaddr, end: pVaddr + pMemsz });
+    }
+  }
+
+  if (loadCount === 0 || maxLoadVaddrEnd <= 0) {
+    return { ok: false, code: "elf-no-load-segments", message: "ELF64 image has no PT_LOAD segments" };
+  }
+
+  const pageSize = newSegmentPageSizeForTarget(target);
+  const newPhnum = ePhnum + 2;
+  const roFileSize = newPhnum * 56;
+  const roFileOffset = alignUp(elfBytes.length, pageSize);
+  const roVaddr = alignUp(maxLoadVaddrEnd, pageSize);
+  const rxFileOffset = alignUp(roFileOffset + roFileSize, pageSize);
+  const rxVaddr = alignUp(roVaddr + roFileSize, pageSize);
+
+  if (rxVaddr > Number.MAX_SAFE_INTEGER - 0x100000 || rxFileOffset > Number.MAX_SAFE_INTEGER - 0x100000) {
+    return { ok: false, code: "elf-address-overflow", message: "computed new-segment addresses exceed safe integer range" };
+  }
+
+  return {
+    ok: true,
+    layout: {
+      pageSize,
+      ePhoff,
+      ePhnum,
+      newPhnum,
+      maxLoadVaddrEnd,
+      roFileOffset,
+      roVaddr,
+      roFileSize,
+      rxFileOffset,
+      rxVaddr,
+      relroFileRanges,
+      relroVaRanges,
+    },
+  };
+}
+
+/**
+ * Builds the exact relocated ELF64 Program Header Table bytes for the new `PF_R` segment:
+ * copies all original program headers (updating `PT_PHDR` to point to `roVaddr`/`roFileOffset`),
+ * then appends the `PF_R` PHT `PT_LOAD` and `PF_R|PF_X` fast-path `PT_LOAD`.
+ */
+export function buildRelocatedPhtBytes(
+  elfBytes: Uint8Array,
+  layout: Elf64NewSegmentLayout,
+  rxCodeSize: number,
+): Uint8Array {
+  const out = new Uint8Array(layout.roFileSize);
+  const origBytes = layout.ePhnum * 56;
+  out.set(elfBytes.subarray(layout.ePhoff, layout.ePhoff + origBytes), 0);
+
+  // Update any existing PT_PHDR to point to the relocated PHT inside the new PF_R PT_LOAD.
+  for (let i = 0; i < layout.ePhnum; i++) {
+    const off = i * 56;
+    const pType = readU32LE(out, off);
+    if (pType === PT_PHDR) {
+      writeU32LE(out, off + 4, 4); // PF_R
+      writeU64LE(out, off + 8, layout.roFileOffset);
+      writeU64LE(out, off + 16, layout.roVaddr);
+      writeU64LE(out, off + 24, layout.roVaddr);
+      writeU64LE(out, off + 32, layout.roFileSize);
+      writeU64LE(out, off + 40, layout.roFileSize);
+      writeU64LE(out, off + 48, 8);
+    }
+  }
+
+  // Append PT_LOAD #new-1: PF_R mapping the relocated PHT.
+  const roPh = layout.ePhnum * 56;
+  writeU32LE(out, roPh + 0, PT_LOAD);
+  writeU32LE(out, roPh + 4, 4); // PF_R
+  writeU64LE(out, roPh + 8, layout.roFileOffset);
+  writeU64LE(out, roPh + 16, layout.roVaddr);
+  writeU64LE(out, roPh + 24, layout.roVaddr);
+  writeU64LE(out, roPh + 32, layout.roFileSize);
+  writeU64LE(out, roPh + 40, layout.roFileSize);
+  writeU64LE(out, roPh + 48, layout.pageSize);
+
+  // Append PT_LOAD #new-2: PF_R | PF_X mapping `fast_va` replacement code (strictly W^X).
+  const rxPh = (layout.ePhnum + 1) * 56;
+  writeU32LE(out, rxPh + 0, PT_LOAD);
+  writeU32LE(out, rxPh + 4, 5); // PF_R | PF_X
+  writeU64LE(out, rxPh + 8, layout.rxFileOffset);
+  writeU64LE(out, rxPh + 16, layout.rxVaddr);
+  writeU64LE(out, rxPh + 24, layout.rxVaddr);
+  writeU64LE(out, rxPh + 32, rxCodeSize);
+  writeU64LE(out, rxPh + 40, rxCodeSize);
+  writeU64LE(out, rxPh + 48, layout.pageSize);
+
+  return out;
+}
+
+/** Builds the exact two ELF64 header splices (`e_phoff` and `e_phnum`) pointing to the relocated PHT. */
+export function buildElfHeaderPhdrSplices(
+  elfBytes: Uint8Array,
+  layout: Elf64NewSegmentLayout,
+): NativePatchSplice[] {
+  const newPhoffBytes = new Uint8Array(8);
+  writeU64LE(newPhoffBytes, 0, layout.roFileOffset);
+  const newPhnumBytes = new Uint8Array(2);
+  writeU16LE(newPhnumBytes, 0, layout.newPhnum);
+
+  return [
+    {
+      label: "elf_header_e_phoff",
+      kind: "elf_header",
+      file_offset: 32,
+      vaddr: "0x0",
+      length: 8,
+      expected_hex: bytesToHexLower(elfBytes.subarray(32, 40)),
+      new_hex: bytesToHexLower(newPhoffBytes),
+    },
+    {
+      label: "elf_header_e_phnum",
+      kind: "elf_header",
+      file_offset: 56,
+      vaddr: "0x0",
+      length: 2,
+      expected_hex: bytesToHexLower(elfBytes.subarray(56, 58)),
+      new_hex: bytesToHexLower(newPhnumBytes),
+    },
+  ];
+}
+
+function readSectionTableMeta(
+  elfBytes: Uint8Array,
+): { shoff: number; shnum: number; shentsize: number } | null {
+  if (elfBytes.length < 64) return null;
+  const shoff = readU64SafeLE(elfBytes, 40);
+  const shentsize = readU16LE(elfBytes, 58);
+  const rawShnum = readU16LE(elfBytes, 60);
+  if (shoff === null || shoff === 0 || shentsize !== 64) return null;
+  let shnum = rawShnum;
+  if (shnum === 0) {
+    if (shoff + 64 > elfBytes.length) return null;
+    const ext = readU64SafeLE(elfBytes, shoff + 32);
+    if (ext === null || ext === 0) return null;
+    shnum = ext;
+  }
+  if (shnum > 65536 || shoff + shnum * 64 > elfBytes.length) return null;
+  return { shoff, shnum, shentsize };
+}
+
+function vaToFileOffsetInLoads(segments: readonly LoadSegment[], va: number, size: number): number | null {
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i] as LoadSegment;
+    if (seg.fileSize <= 0) continue;
+    if (va >= seg.vaddr && va + size <= seg.vaddr + seg.fileSize) {
+      return seg.fileOffset + (va - seg.vaddr);
+    }
+  }
+  return null;
+}
+
+/** Collects all dynamic relocation target VAs (`r_offset`) so no call-site splice overlaps a relocation. */
+export function collectRelocTargetVaRanges(
+  elfBytes: Uint8Array,
+): { ok: true; ranges: { start: number; end: number }[] } | { ok: false; code: string; message: string } {
+  const ranges: { start: number; end: number }[] = [];
+  const meta = readSectionTableMeta(elfBytes);
+  if (meta === null) return { ok: true, ranges };
+  let totalEntries = 0;
+  for (let i = 0; i < meta.shnum; i++) {
+    const p = meta.shoff + i * 64;
+    const shType = readU32LE(elfBytes, p + 4);
+    if (shType !== SHT_RELA && shType !== SHT_REL) continue;
+    const shOff = readU64SafeLE(elfBytes, p + 24);
+    const shSize = readU64SafeLE(elfBytes, p + 32);
+    const shEntsize = readU64SafeLE(elfBytes, p + 56);
+    const ent = shEntsize !== null && shEntsize > 0 ? shEntsize : shType === SHT_RELA ? 24 : 16;
+    if (shOff === null || shSize === null || shOff + shSize > elfBytes.length || ent < 16) continue;
+    const count = Math.floor(shSize / ent);
+    totalEntries += count;
+    if (totalEntries > MAX_RELOC_ENTRIES) {
+      return { ok: false, code: "reloc-scan-limit", message: `relocation count exceeds ${String(MAX_RELOC_ENTRIES)}` };
+    }
+    for (let k = 0; k < count; k++) {
+      const rOff = readU64SafeLE(elfBytes, shOff + k * ent);
+      if (rOff !== null) ranges.push({ start: rOff, end: rOff + 8 });
+    }
+  }
+  return { ok: true, ranges };
+}
+
+function overlapsAnyRange(start: number, end: number, ranges: readonly { start: number; end: number }[]): boolean {
+  for (let i = 0; i < ranges.length; i++) {
+    const r = ranges[i]!;
+    if (start < r.end && r.start < end) return true;
+  }
+  return false;
+}
+
+/**
+ * Audits whether `targetVa` is address-taken or externally exported:
+ *   1. Exported in `.dynsym` (`SHT_DYNSYM`, non-UND, global/weak)
+ *   2. Referenced in `.rela.*` / `.rel.*` or `.relr.dyn` (relative or symbol relocations)
+ *   3. Listed in `.init_array` / `.fini_array` / `.preinit_array`
+ *   4. Referenced via PC-relative address-taking instructions in any executable `PT_LOAD`
+ *      (`lea reg, [rip+disp32]` on x86-64; `adr` or `adrp+add` on AArch64)
+ */
+export function auditTargetAddressTaken(
+  elfBytes: Uint8Array,
+  parsed: ParsedForeignElf,
+  arch: ArchDescriptor,
+  targetVa: number,
+  targetEnd: number,
+): { ok: true; refs: AddressTakenRef[] } | { ok: false; code: string; message: string } {
+  const refs: AddressTakenRef[] = [];
+  const pushRef = (ref: AddressTakenRef): void => {
+    if (refs.length < MAX_ADDRESS_TAKEN_REFS) refs.push(ref);
+  };
+
+  const meta = readSectionTableMeta(elfBytes);
+  if (meta !== null) {
+    let totalRelocs = 0;
+    for (let i = 0; i < meta.shnum; i++) {
+      const p = meta.shoff + i * 64;
+      const shType = readU32LE(elfBytes, p + 4);
+      const shOff = readU64SafeLE(elfBytes, p + 24);
+      const shSize = readU64SafeLE(elfBytes, p + 32);
+      const shLink = readU32LE(elfBytes, p + 40);
+      const shEntsize = readU64SafeLE(elfBytes, p + 56);
+      if (shOff === null || shSize === null || shOff + shSize > elfBytes.length) continue;
+
+      // 1. `.dynsym` exports
+      if (shType === SHT_DYNSYM) {
+        const ent = shEntsize !== null && shEntsize >= 24 ? shEntsize : 24;
+        const count = Math.floor(shSize / ent);
+        for (let k = 0; k < count; k++) {
+          const sOff = shOff + k * ent;
+          const stInfo = elfBytes[sOff + 4] as number;
+          const bind = stInfo >>> 4;
+          const stShndx = readU16LE(elfBytes, sOff + 6);
+          const stVal = readU64SafeLE(elfBytes, sOff + 8);
+          if (stShndx !== 0 && stVal === targetVa && (bind === 1 || bind === 2)) {
+            pushRef({
+              kind: "dynsym-export",
+              vaddr: formatHexVa(targetVa),
+              detail: `exported in .dynsym entry #${String(k)}`,
+            });
+            break;
+          }
+        }
+      }
+
+      // 2. `.rela.*` relocations referencing `targetVa` via addend or linked symbol
+      if (shType === SHT_RELA) {
+        const ent = shEntsize !== null && shEntsize >= 24 ? shEntsize : 24;
+        const count = Math.floor(shSize / ent);
+        totalRelocs += count;
+        if (totalRelocs > MAX_RELOC_ENTRIES) {
+          return { ok: false, code: "reloc-scan-limit", message: `relocation audit exceeded ${String(MAX_RELOC_ENTRIES)} entries` };
+        }
+        let symOff: number | null = null;
+        let symSize = 0;
+        let symEnt = 24;
+        if (shLink > 0 && shLink < meta.shnum) {
+          const lp = meta.shoff + shLink * 64;
+          const lOff = readU64SafeLE(elfBytes, lp + 24);
+          const lSize = readU64SafeLE(elfBytes, lp + 32);
+          const lEnt = readU64SafeLE(elfBytes, lp + 56);
+          if (lOff !== null && lSize !== null && lOff + lSize <= elfBytes.length) {
+            symOff = lOff;
+            symSize = lSize;
+            if (lEnt !== null && lEnt >= 24) symEnt = lEnt;
+          }
+        }
+        for (let k = 0; k < count; k++) {
+          const rPos = shOff + k * ent;
+          const rOffset = readU64SafeLE(elfBytes, rPos);
+          const rInfoHi = readU32LE(elfBytes, rPos + 12); // ELF64_R_SYM
+          const rAddend = readU64SafeLE(elfBytes, rPos + 16);
+          if (rInfoHi === 0 && rAddend === targetVa) {
+            pushRef({
+              kind: "reloc-rela",
+              vaddr: rOffset !== null ? formatHexVa(rOffset) : "0x0",
+              detail: `R_*_RELATIVE addend equals target ${formatHexVa(targetVa)}`,
+            });
+          } else if (rInfoHi > 0 && symOff !== null && (rInfoHi + 1) * symEnt <= symSize) {
+            const sp = symOff + rInfoHi * symEnt;
+            const stShndx = readU16LE(elfBytes, sp + 6);
+            const stVal = readU64SafeLE(elfBytes, sp + 8);
+            if (stShndx !== 0 && stVal === targetVa) {
+              pushRef({
+                kind: "reloc-rela",
+                vaddr: rOffset !== null ? formatHexVa(rOffset) : "0x0",
+                detail: `relocation references symbol #${String(rInfoHi)} at ${formatHexVa(targetVa)}`,
+              });
+            }
+          }
+        }
+      }
+
+      // 2b. `.relr.dyn` compact relative relocations
+      if (shType === SHT_RELR) {
+        const count = Math.floor(shSize / 8);
+        totalRelocs += count;
+        if (totalRelocs > MAX_RELOC_ENTRIES) {
+          return { ok: false, code: "reloc-scan-limit", message: `RELR audit exceeded ${String(MAX_RELOC_ENTRIES)} entries` };
+        }
+        let where = 0;
+        const checkRelrSlot = (slotVa: number): void => {
+          const foff = vaToFileOffsetInLoads(parsed.loadSegments, slotVa, 8);
+          if (foff !== null && foff + 8 <= elfBytes.length) {
+            const val = readU64SafeLE(elfBytes, foff);
+            if (val === targetVa) {
+              pushRef({
+                kind: "reloc-relr",
+                vaddr: formatHexVa(slotVa),
+                detail: `RELR relocated pointer equals target ${formatHexVa(targetVa)}`,
+              });
+            }
+          }
+        };
+        for (let k = 0; k < count; k++) {
+          const lo = readU32LE(elfBytes, shOff + k * 8);
+          const hi = readU32LE(elfBytes, shOff + k * 8 + 4);
+          if ((lo & 1) === 0) {
+            const addr = readU64SafeLE(elfBytes, shOff + k * 8);
+            if (addr === null) continue;
+            checkRelrSlot(addr);
+            where = addr + 8;
+          } else {
+            // 63-bit bitmap in bits 1..63 of (hi << 32 | lo)
+            for (let bit = 1; bit < 32; bit++) {
+              if (((lo >>> bit) & 1) !== 0) checkRelrSlot(where + (bit - 1) * 8);
+            }
+            for (let bit = 0; bit < 32; bit++) {
+              if (((hi >>> bit) & 1) !== 0) checkRelrSlot(where + (31 + bit) * 8);
+            }
+            where += 63 * 8;
+          }
+        }
+      }
+
+      // 3. `.init_array` / `.fini_array` / `.preinit_array`
+      if (shType === SHT_INIT_ARRAY || shType === SHT_FINI_ARRAY || shType === SHT_PREINIT_ARRAY) {
+        const count = Math.floor(shSize / 8);
+        for (let k = 0; k < count; k++) {
+          const ptr = readU64SafeLE(elfBytes, shOff + k * 8);
+          if (ptr === targetVa) {
+            pushRef({
+              kind: "init-fini-array",
+              vaddr: formatHexVa(shOff + k * 8),
+              detail: `init/fini array entry #${String(k)} points to ${formatHexVa(targetVa)}`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // 3b. Also scan PT_DYNAMIC directly (DT_RELA, DT_JMPREL, DT_RELR, DT_INIT_ARRAY, DT_FINI_ARRAY)
+  //     so section-stripped PIEs (`e_shoff === 0`) cannot bypass the address-taken audit.
+  const ePhoffDyn = readU64SafeLE(elfBytes, 32);
+  const ePhnumDyn = readU16LE(elfBytes, 56);
+  if (ePhoffDyn !== null && ePhnumDyn > 0 && ePhoffDyn + ePhnumDyn * 56 <= elfBytes.length) {
+    for (let pi = 0; pi < ePhnumDyn; pi++) {
+      const phOff = ePhoffDyn + pi * 56;
+      if (readU32LE(elfBytes, phOff) !== 2) continue; // PT_DYNAMIC = 2
+      const dOff = readU64SafeLE(elfBytes, phOff + 8);
+      const dSize = readU64SafeLE(elfBytes, phOff + 32);
+      if (dOff === null || dSize === null || dOff + dSize > elfBytes.length) continue;
+      let dtRela: number | null = null;
+      let dtRelaSz = 0;
+      let dtRelr: number | null = null;
+      let dtRelrSz = 0;
+      let dtInitArr: number | null = null;
+      let dtInitArrSz = 0;
+      let dtFiniArr: number | null = null;
+      let dtFiniArrSz = 0;
+      for (let off = dOff; off + 16 <= dOff + dSize; off += 16) {
+        const tag = readU64SafeLE(elfBytes, off);
+        const val = readU64SafeLE(elfBytes, off + 8);
+        if (tag === null || tag === 0) break;
+        if (val === null) continue;
+        if (tag === 7) dtRela = val;
+        else if (tag === 8) dtRelaSz = val;
+        else if (tag === 36) dtRelr = val;
+        else if (tag === 35) dtRelrSz = val;
+        else if (tag === 25) dtInitArr = val;
+        else if (tag === 27) dtInitArrSz = val;
+        else if (tag === 26) dtFiniArr = val;
+        else if (tag === 28) dtFiniArrSz = val;
+      }
+      if (dtRela !== null && dtRelaSz >= 24 && dtRelaSz <= MAX_RELOC_ENTRIES * 24) {
+        const foff = vaToFileOffsetInLoads(parsed.loadSegments, dtRela, dtRelaSz);
+        if (foff !== null && foff + dtRelaSz <= elfBytes.length) {
+          const count = Math.floor(dtRelaSz / 24);
+          for (let k = 0; k < count; k++) {
+            const rPos = foff + k * 24;
+            const rOffset = readU64SafeLE(elfBytes, rPos);
+            const rSym = readU32LE(elfBytes, rPos + 12);
+            const rAddend = readU64SafeLE(elfBytes, rPos + 16);
+            if (rSym === 0 && rAddend === targetVa) {
+              pushRef({
+                kind: "reloc-rela",
+                vaddr: rOffset !== null ? formatHexVa(rOffset) : "0x0",
+                detail: `PT_DYNAMIC DT_RELA addend equals target ${formatHexVa(targetVa)}`,
+              });
+            }
+          }
+        }
+      }
+      if (dtRelr !== null && dtRelrSz >= 8 && dtRelrSz <= MAX_RELOC_ENTRIES * 8) {
+        const foff = vaToFileOffsetInLoads(parsed.loadSegments, dtRelr, dtRelrSz);
+        if (foff !== null && foff + dtRelrSz <= elfBytes.length) {
+          const count = Math.floor(dtRelrSz / 8);
+          let where = 0;
+          const checkSlot = (slotVa: number): void => {
+            const sfo = vaToFileOffsetInLoads(parsed.loadSegments, slotVa, 8);
+            if (sfo !== null && sfo + 8 <= elfBytes.length && readU64SafeLE(elfBytes, sfo) === targetVa) {
+              pushRef({ kind: "reloc-relr", vaddr: formatHexVa(slotVa), detail: `PT_DYNAMIC DT_RELR pointer equals ${formatHexVa(targetVa)}` });
+            }
+          };
+          for (let k = 0; k < count; k++) {
+            const lo = readU32LE(elfBytes, foff + k * 8);
+            const hi = readU32LE(elfBytes, foff + k * 8 + 4);
+            if ((lo & 1) === 0) {
+              const addr = readU64SafeLE(elfBytes, foff + k * 8);
+              if (addr !== null) { checkSlot(addr); where = addr + 8; }
+            } else {
+              for (let bit = 1; bit < 32; bit++) if (((lo >>> bit) & 1) !== 0) checkSlot(where + (bit - 1) * 8);
+              for (let bit = 0; bit < 32; bit++) if (((hi >>> bit) & 1) !== 0) checkSlot(where + (31 + bit) * 8);
+              where += 63 * 8;
+            }
+          }
+        }
+      }
+      const scanDynPtrArray = (va: number | null, sz: number): void => {
+        if (va === null || sz < 8 || sz > MAX_RELOC_ENTRIES * 8) return;
+        const foff = vaToFileOffsetInLoads(parsed.loadSegments, va, sz);
+        if (foff === null || foff + sz > elfBytes.length) return;
+        const count = Math.floor(sz / 8);
+        for (let k = 0; k < count; k++) {
+          if (readU64SafeLE(elfBytes, foff + k * 8) === targetVa) {
+            pushRef({ kind: "init-fini-array", vaddr: formatHexVa(va + k * 8), detail: `PT_DYNAMIC init/fini entry points to ${formatHexVa(targetVa)}` });
+          }
+        }
+      };
+      scanDynPtrArray(dtInitArr, dtInitArrSz);
+      scanDynPtrArray(dtFiniArr, dtFiniArrSz);
+    }
+  }
+
+  // 4. Executable PC-relative address-taking instructions (`lea [rip+disp32]` / `adr` / `adrp+add`)
+  let scannedBytes = 0;
+  for (let si = 0; si < parsed.loadSegments.length; si++) {
+    const seg = parsed.loadSegments[si] as LoadSegment;
+    if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
+    if (seg.fileOffset < 0 || seg.fileOffset + seg.fileSize > elfBytes.length) {
+      return { ok: false, code: "call-site-scan-truncated", message: `executable PT_LOAD #${String(si)} exceeds file size` };
+    }
+    scannedBytes += seg.fileSize;
+    if (scannedBytes > MAX_SIBLING_SCAN_BYTES) {
+      return { ok: false, code: "call-site-scan-limit", message: `address-taken scan exceeded ${String(MAX_SIBLING_SCAN_BYTES)} bytes` };
+    }
+
+    if (arch.id === "linux-aarch64") {
+      const targetPage = targetVa - (targetVa % 4096);
+      const targetPageOff = targetVa % 4096;
+      const adrpReg = new Int32Array(32); // -1 = none, else offset of ADRP targeting targetPage
+      for (let r = 0; r < 32; r++) adrpReg[r] = -1;
+
+      for (let off = 0; off + 4 <= seg.fileSize; off += 4) {
+        const pc = seg.vaddr + off;
+        if (pc >= targetVa && pc < targetEnd) continue;
+        const w = readU32LE(elfBytes, seg.fileOffset + off);
+        const rd = w & 31;
+        // ADR Xd, label: op=0, bits[28:24]=10000 -> ((w & 0x9f000000) >>> 0) === 0x10000000
+        if (((w & 0x9f000000) >>> 0) === 0x10000000) {
+          const immlo = (w >>> 29) & 3;
+          const immhi = (w >>> 5) & 0x7ffff;
+          const imm21 = signExtendBits((immhi << 2) | immlo, 21);
+          if (pc + imm21 === targetVa) {
+            pushRef({ kind: "pcrel-adr", vaddr: formatHexVa(pc), detail: `adr x${String(rd)}, ${formatHexVa(targetVa)}` });
+          }
+          adrpReg[rd] = -1;
+          continue;
+        }
+        // ADRP Xd, page: ((w & 0x9f000000) >>> 0) === 0x90000000
+        if (((w & 0x9f000000) >>> 0) === 0x90000000) {
+          const immlo = (w >>> 29) & 3;
+          const immhi = (w >>> 5) & 0x7ffff;
+          const imm21 = signExtendBits((immhi << 2) | immlo, 21);
+          const page = (pc - (pc % 4096)) + imm21 * 4096;
+          adrpReg[rd] = page === targetPage ? off : -1;
+          continue;
+        }
+        // ADD Xd, Xn, #imm12 (unshifted): ((w & 0xffc00000) >>> 0) === 0x91000000
+        if (((w & 0xffc00000) >>> 0) === 0x91000000) {
+          const rn = (w >>> 5) & 31;
+          const imm12 = (w >>> 10) & 0xfff;
+          const adrpOff = adrpReg[rn] as number;
+          if (adrpOff >= 0 && off - adrpOff <= 32 && imm12 === targetPageOff) {
+            pushRef({
+              kind: "pcrel-adr",
+              vaddr: formatHexVa(seg.vaddr + adrpOff),
+              detail: `adrp+add computes target address ${formatHexVa(targetVa)}`,
+            });
+          }
+          adrpReg[rd] = -1;
+          continue;
+        }
+        // Any branch resets adrp tracking conservatively
+        if (((w & 0x7c000000) >>> 0) === 0x14000000 || ((w & 0xfe000000) >>> 0) === 0xd6000000) {
+          for (let r = 0; r < 32; r++) adrpReg[r] = -1;
+        }
+      }
+    } else {
+      // x86-64: scan for RIP-relative LEA (`48..4f 8d modrm disp32`, mod=00, rm=101 -> (modrm & 0xc7) === 0x05)
+      for (let off = 0; off + 7 <= seg.fileSize; off++) {
+        const va = seg.vaddr + off;
+        if (va >= targetVa && va < targetEnd) continue;
+        const b0 = elfBytes[seg.fileOffset + off] as number;
+        if ((b0 & 0xf8) === 0x48 && elfBytes[seg.fileOffset + off + 1] === 0x8d) {
+          const modrm = elfBytes[seg.fileOffset + off + 2] as number;
+          if ((modrm & 0xc7) === 0x05) {
+            const disp = readI32LE(elfBytes, seg.fileOffset + off + 3);
+            if (va + 7 + disp === targetVa) {
+              pushRef({
+                kind: "pcrel-lea",
+                vaddr: formatHexVa(va),
+                detail: `lea reg, [rip + ${String(disp)}] computes target address ${formatHexVa(targetVa)}`,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return { ok: true, refs };
+}
+
+function encodeX64Rel32Branch(opcode: 0xe8 | 0xe9, rel32: number): number[] {
+  return [
+    opcode,
+    rel32 & 0xff,
+    (rel32 >>> 8) & 0xff,
+    (rel32 >>> 16) & 0xff,
+    (rel32 >>> 24) & 0xff,
+  ];
+}
+
+function encodeArm64Imm26Branch(isCall: boolean, deltaBytes: number): number[] {
+  const imm26 = ((deltaBytes / 4) | 0) & 0x03ffffff;
+  const word = ((isCall ? 0x94000000 : 0x14000000) | imm26) >>> 0;
+  return [
+    word & 0xff,
+    (word >>> 8) & 0xff,
+    (word >>> 16) & 0xff,
+    (word >>> 24) & 0xff,
+  ];
+}
+
+/**
+ * Enumerates every direct incoming call/tail-jump targeting `targetVa` across all executable
+ * `PT_LOAD` segments (strictly outside `[targetVa, targetEnd)`), verifying displacement range,
+ * relocation non-overlap, `PT_GNU_RELRO` non-overlap, and `PT_LOAD` file-mapping exclusivity.
+ */
+export function enumerateDirectCallSites(
+  elfBytes: Uint8Array,
+  parsed: ParsedForeignElf,
+  arch: ArchDescriptor,
+  layout: Elf64NewSegmentLayout,
+  targetVa: number,
+  targetEnd: number,
+  fastVa: number,
+): { ok: true; sites: DirectCallSite[] } | { ok: false; code: string; message: string } {
+  const relocRes = collectRelocTargetVaRanges(elfBytes);
+  if (relocRes.ok === false) return relocRes;
+  const relocRanges = relocRes.ranges;
+
+  const sites: DirectCallSite[] = [];
+  const seenSiteOffsets = new Set<number>();
+
+  const registerSite = (
+    kind: "call" | "jmp" | "bl" | "b",
+    siteVa: number,
+    siteFileOffset: number,
+    length: number,
+    expectedBytes: number[],
+  ): { ok: true } | { ok: false; code: string; message: string } => {
+    if (seenSiteOffsets.has(siteFileOffset)) return { ok: true };
+    if (sites.length >= MAX_CALL_SITES) {
+      return { ok: false, code: "call-site-limit", message: `direct call-site count exceeds ${String(MAX_CALL_SITES)}` };
+    }
+    if (overlapsAnyRange(siteVa, siteVa + length, relocRanges)) {
+      return { ok: false, code: "reloc-overlap", message: `call site at ${formatHexVa(siteVa)} overlaps a dynamic relocation` };
+    }
+    if (
+      overlapsAnyRange(siteFileOffset, siteFileOffset + length, layout.relroFileRanges) ||
+      overlapsAnyRange(siteVa, siteVa + length, layout.relroVaRanges)
+    ) {
+      return { ok: false, code: "elf-relro-or-nx-violated", message: `call site at ${formatHexVa(siteVa)} overlaps PT_GNU_RELRO` };
+    }
+    const excl = checkSpliceFileMappingExclusivity(
+      parsed.loadSegments,
+      siteFileOffset,
+      length,
+      siteVa,
+      `call_site_${formatHexVa(siteVa)}`,
+    );
+    if (excl.ok === false) {
+      return { ok: false, code: excl.code, message: excl.message };
+    }
+
+    let newBytes: number[];
+    if (arch.id === "linux-aarch64") {
+      const delta = fastVa - siteVa;
+      if (delta % 4 !== 0 || delta < -0x08000000 || delta > 0x07fffffc) {
+        return {
+          ok: false,
+          code: "elf-arm64-branch-out-of-range",
+          message: `AArch64 call site at ${formatHexVa(siteVa)} cannot reach fast_va ${formatHexVa(fastVa)} (delta ${String(delta)} exceeds +-128 MiB)`,
+        };
+      }
+      newBytes = encodeArm64Imm26Branch(kind === "bl", delta);
+    } else {
+      const newDisp = fastVa - (siteVa + 5);
+      if (newDisp < -0x80000000 || newDisp > 0x7fffffff) {
+        return {
+          ok: false,
+          code: "call-site-out-of-range",
+          message: `x86-64 call site at ${formatHexVa(siteVa)} cannot reach fast_va ${formatHexVa(fastVa)} (rel32 ${String(newDisp)} out of range)`,
+        };
+      }
+      newBytes = encodeX64Rel32Branch(kind === "call" ? 0xe8 : 0xe9, newDisp);
+    }
+
+    seenSiteOffsets.add(siteFileOffset);
+    sites.push({
+      label: `call_site_${formatHexVa(siteVa)}`,
+      kind,
+      fileOffset: siteFileOffset,
+      vaddr: siteVa,
+      length,
+      expectedBytes,
+      newBytes,
+    });
+    return { ok: true };
+  };
+
+  if (arch.id === "linux-aarch64") {
+    // Only scan verified executable code ranges (SHF_ALLOC | SHF_EXECINSTR sections inside
+    // executable PT_LOAD segments when section headers exist), NEVER read-only data sections
+    // (`.rodata`, `.eh_frame`, ELF headers) merged into an RX PT_LOAD segment!
+    const execCodeRanges: { readonly vaddr: number; readonly fileOffset: number; readonly size: number }[] = [];
+    const secMeta = readSectionTableMeta(elfBytes);
+    if (secMeta !== null) {
+      for (let i = 0; i < secMeta.shnum; i++) {
+        const p = secMeta.shoff + i * 64;
+        const shType = readU32LE(elfBytes, p + 4);
+        const shFlags = readU64SafeLE(elfBytes, p + 8);
+        const shAddr = readU64SafeLE(elfBytes, p + 16);
+        const shOff = readU64SafeLE(elfBytes, p + 24);
+        const shSize = readU64SafeLE(elfBytes, p + 32);
+        if (shType !== 1 || shFlags === null || shAddr === null || shOff === null || shSize === null) continue;
+        if ((shFlags & 0x6) !== 0x6 || shSize <= 0) continue; // SHF_ALLOC | SHF_EXECINSTR
+        if (shOff < 0 || shOff + shSize > elfBytes.length) {
+          return { ok: false, code: "call-site-scan-truncated", message: `executable section #${String(i)} exceeds file size` };
+        }
+        // Confirm section lies inside an executable PT_LOAD segment at matching fileOffset.
+        for (let si = 0; si < parsed.loadSegments.length; si++) {
+          const seg = parsed.loadSegments[si] as LoadSegment;
+          if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
+          if (shAddr >= seg.vaddr && shAddr + shSize <= seg.vaddr + seg.fileSize) {
+            const mappedOff = seg.fileOffset + (shAddr - seg.vaddr);
+            if (mappedOff === shOff) {
+              execCodeRanges.push({ vaddr: shAddr, fileOffset: shOff, size: shSize });
+            }
+            break;
+          }
+        }
+      }
+    } else {
+      for (let si = 0; si < parsed.loadSegments.length; si++) {
+        const seg = parsed.loadSegments[si] as LoadSegment;
+        if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
+        if (seg.fileOffset < 0 || seg.fileOffset + seg.fileSize > elfBytes.length) {
+          return { ok: false, code: "call-site-scan-truncated", message: `executable PT_LOAD #${String(si)} exceeds file size` };
+        }
+        execCodeRanges.push({ vaddr: seg.vaddr, fileOffset: seg.fileOffset, size: seg.fileSize });
+      }
+    }
+
+    const inExecCodeRange = (va: number, size: number): { readonly fileOffset: number } | null => {
+      for (let r = 0; r < execCodeRanges.length; r++) {
+        const er = execCodeRanges[r]!;
+        if (va >= er.vaddr && va + size <= er.vaddr + er.size) {
+          return { fileOffset: er.fileOffset + (va - er.vaddr) };
+        }
+      }
+      return null;
+    };
+
+    const armExecSyms: { readonly sym: ElfSymbolEntry; readonly fileOffset: number }[] = [];
+    for (let i = 0; i < parsed.symbols.length; i++) {
+      const s = parsed.symbols[i] as ElfSymbolEntry;
+      if (s.vaddr === targetVa || s.size <= 0) continue;
+      const mapped = inExecCodeRange(s.vaddr, s.size);
+      if (mapped !== null) {
+        armExecSyms.push({ sym: s, fileOffset: mapped.fileOffset });
+      }
+    }
+    armExecSyms.sort((a, b) => a.sym.vaddr - b.sym.vaddr);
+
+    const armCovered: { start: number; end: number }[] = [{ start: targetVa, end: targetEnd }];
+    const seenArmSpan = new Set<string>();
+    let scannedBytes = 0;
+
+    for (let i = 0; i < armExecSyms.length; i++) {
+      const e = armExecSyms[i]!;
+      const s = e.sym;
+      const key = String(s.vaddr) + ":" + String(e.fileOffset) + ":" + String(s.size);
+      if (seenArmSpan.has(key)) continue;
+      seenArmSpan.add(key);
+      armCovered.push({ start: s.vaddr, end: s.vaddr + s.size });
+
+      scannedBytes += s.size;
+      if (scannedBytes > MAX_SIBLING_SCAN_BYTES) {
+        return { ok: false, code: "call-site-scan-limit", message: `call-site scan exceeded ${String(MAX_SIBLING_SCAN_BYTES)} bytes` };
+      }
+
+      const startMis = s.vaddr & 3;
+      const firstOff = startMis === 0 ? 0 : 4 - startMis;
+      for (let off = firstOff; off + 4 <= s.size; off += 4) {
+        const pc = s.vaddr + off;
+        if (pc >= targetVa && pc < targetEnd) continue;
+        const foff = e.fileOffset + off;
+        const w = readU32LE(elfBytes, foff);
+        const isBl = ((w & 0xfc000000) >>> 0) === 0x94000000;
+        const isB = ((w & 0xfc000000) >>> 0) === 0x14000000;
+        if (isBl || isB) {
+          const dest = pc + signExtendBits(w & 0x03ffffff, 26) * 4;
+          if (dest === targetVa) {
+            const exp = [
+              elfBytes[foff] as number,
+              elfBytes[foff + 1] as number,
+              elfBytes[foff + 2] as number,
+              elfBytes[foff + 3] as number,
+            ];
+            const reg = registerSite(isBl ? "bl" : "b", pc, foff, 4, exp);
+            if (reg.ok === false) return reg;
+          }
+          continue;
+        }
+        // Fail closed on non-retargetable AArch64 conditional branches targeting `targetVa`
+        // (`b.cond`, `cbz`/`cbnz`, `tbz`/`tbnz`).
+        let condDest: number | null = null;
+        if (((w & 0xff000010) >>> 0) === 0x54000000 || ((w & 0x7e000000) >>> 0) === 0x34000000) {
+          condDest = pc + signExtendBits((w >>> 5) & 0x7ffff, 19) * 4;
+        } else if (((w & 0x7e000000) >>> 0) === 0x36000000) {
+          condDest = pc + signExtendBits((w >>> 5) & 0x3fff, 14) * 4;
+        }
+        if (condDest === targetVa) {
+          return {
+            ok: false,
+            code: "call-site-short-branch-unsupported",
+            message: `AArch64 conditional branch at ${formatHexVa(pc)} targets ${formatHexVa(targetVa)} and cannot be retargeted to new segment`,
+          };
+        }
+      }
+    }
+
+    // Fail closed if any unsymbolized gap inside executable code sections contains a branch/call
+    // targeting `targetVa` (never blindly patch an unsymbolized word or inline literal pool!).
+    armCovered.sort((a, b) => a.start - b.start);
+    for (let r = 0; r < execCodeRanges.length; r++) {
+      const er = execCodeRanges[r]!;
+      const erEnd = er.vaddr + er.size;
+      let cursor = er.vaddr;
+      const scanArmGap = (gStart: number, gEnd: number): { ok: true } | { ok: false; code: string; message: string } => {
+        const gSize = gEnd - gStart;
+        if (gSize < 4) return { ok: true };
+        scannedBytes += gSize;
+        if (scannedBytes > MAX_SIBLING_SCAN_BYTES) {
+          return { ok: false, code: "call-site-scan-limit", message: `call-site scan exceeded ${String(MAX_SIBLING_SCAN_BYTES)} bytes` };
+        }
+        const mis = gStart & 3;
+        const firstOff = mis === 0 ? 0 : 4 - mis;
+        const baseFoff = er.fileOffset + (gStart - er.vaddr);
+        for (let k = firstOff; k + 4 <= gSize; k += 4) {
+          const pc = gStart + k;
+          const w = readU32LE(elfBytes, baseFoff + k);
+          let dest: number | null = null;
+          if (((w & 0x7c000000) >>> 0) === 0x14000000) {
+            dest = pc + signExtendBits(w & 0x03ffffff, 26) * 4;
+          } else if (((w & 0xff000010) >>> 0) === 0x54000000 || ((w & 0x7e000000) >>> 0) === 0x34000000) {
+            dest = pc + signExtendBits((w >>> 5) & 0x7ffff, 19) * 4;
+          } else if (((w & 0x7e000000) >>> 0) === 0x36000000) {
+            dest = pc + signExtendBits((w >>> 5) & 0x3fff, 14) * 4;
+          }
+          if (dest === targetVa) {
+            return {
+              ok: false,
+              code: "call-site-unsymbolized-caller",
+              message: `unsymbolized executable gap at ${formatHexVa(pc)} contains an AArch64 branch/call to ${formatHexVa(targetVa)}; refusing ambiguous retarget`,
+            };
+          }
+        }
+        return { ok: true };
+      };
+      for (let c = 0; c < armCovered.length; c++) {
+        const iv = armCovered[c]!;
+        if (iv.end <= cursor) continue;
+        if (iv.start >= erEnd) break;
+        if (iv.start > cursor) {
+          const gRes = scanArmGap(cursor, Math.min(iv.start, erEnd));
+          if (gRes.ok === false) return gRes;
+        }
+        if (iv.end > cursor) cursor = Math.min(iv.end, erEnd);
+      }
+      if (cursor < erEnd) {
+        const gRes = scanArmGap(cursor, erEnd);
+        if (gRes.ok === false) return gRes;
+      }
+    }
+  } else {
+    // x86-64: decode every executable sibling symbol instruction-by-instruction so we never
+    // mistake an immediate/displacement byte `0xe8`/`0xe9` for a real instruction.
+    const execSyms: { sym: ElfSymbolEntry; fileOffset: number; seg: LoadSegment }[] = [];
+    for (let i = 0; i < parsed.symbols.length; i++) {
+      const s = parsed.symbols[i] as ElfSymbolEntry;
+      if (s.vaddr === targetVa || s.size <= 0) continue;
+      for (let si = 0; si < parsed.loadSegments.length; si++) {
+        const seg = parsed.loadSegments[si] as LoadSegment;
+        if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
+        if (s.vaddr >= seg.vaddr && s.vaddr + s.size <= seg.vaddr + seg.fileSize) {
+          execSyms.push({ sym: s, fileOffset: seg.fileOffset + (s.vaddr - seg.vaddr), seg });
+          break;
+        }
+      }
+    }
+    execSyms.sort((a, b) => a.sym.vaddr - b.sym.vaddr);
+
+    const covered: { start: number; end: number }[] = [{ start: targetVa, end: targetEnd }];
+    const seenSymSpan = new Set<string>();
+    let scannedBytes = 0;
+
+    for (let i = 0; i < execSyms.length; i++) {
+      const e = execSyms[i]!;
+      const s = e.sym;
+      const key = String(s.vaddr) + ":" + String(e.fileOffset) + ":" + String(s.size);
+      if (seenSymSpan.has(key)) continue;
+      seenSymSpan.add(key);
+      covered.push({ start: s.vaddr, end: s.vaddr + s.size });
+
+      scannedBytes += s.size;
+      if (scannedBytes > MAX_SIBLING_SCAN_BYTES) {
+        return { ok: false, code: "call-site-scan-limit", message: `call-site scan exceeded ${String(MAX_SIBLING_SCAN_BYTES)} bytes` };
+      }
+
+      const slice: number[] = [];
+      for (let k = 0; k < s.size; k++) slice.push(elfBytes[e.fileOffset + k] as number);
+      let off = 0;
+      while (off < slice.length) {
+        const b0 = slice[off] as number;
+        if ((b0 === 0xe8 || b0 === 0xe9) && off + 5 <= slice.length) {
+          const disp = readI32LE(elfBytes, e.fileOffset + off + 1);
+          const siteVa = s.vaddr + off;
+          if (siteVa + 5 + disp === targetVa) {
+            const exp = [
+              slice[off] as number,
+              slice[off + 1] as number,
+              slice[off + 2] as number,
+              slice[off + 3] as number,
+              slice[off + 4] as number,
+            ];
+            const reg = registerSite(b0 === 0xe8 ? "call" : "jmp", siteVa, e.fileOffset + off, 5, exp);
+            if (reg.ok === false) return reg;
+          }
+          off += 5;
+          continue;
+        }
+        // Fail closed on short tail jumps (`eb rel8`), short conditional branches (`70..7f rel8`,
+        // `e0..e3 rel8`), or near conditional branches (`0f 80..8f rel32`) targeting `targetVa`
+        // (cannot be widened/retargeted safely without leaving direct callers on `orig_va`).
+        if ((b0 === 0xeb || (b0 >= 0x70 && b0 <= 0x7f) || (b0 >= 0xe0 && b0 <= 0xe3)) && off + 2 <= slice.length) {
+          const raw = slice[off + 1] as number;
+          const rel8 = raw >= 128 ? raw - 256 : raw;
+          if (s.vaddr + off + 2 + rel8 === targetVa) {
+            return {
+              ok: false,
+              code: "call-site-short-branch-unsupported",
+              message: `caller "${s.name}" has a short branch/tail-jump at ${formatHexVa(s.vaddr + off)} targeting ${formatHexVa(targetVa)} that cannot be widened for new-segment retargeting`,
+            };
+          }
+          off += 2;
+          continue;
+        }
+        if (b0 === 0x0f && off + 6 <= slice.length) {
+          const b1 = slice[off + 1] as number;
+          if (b1 >= 0x80 && b1 <= 0x8f) {
+            const disp = readI32LE(elfBytes, e.fileOffset + off + 2);
+            if (s.vaddr + off + 6 + disp === targetVa) {
+              return {
+                ok: false,
+                code: "call-site-short-branch-unsupported",
+                message: `caller "${s.name}" has a conditional branch at ${formatHexVa(s.vaddr + off)} targeting ${formatHexVa(targetVa)} that is not retargeted in Phase 3.1`,
+              };
+            }
+            off += 6;
+            continue;
+          }
+        }
+        const dec = decodeOneX64(slice, off);
+        if ("ok" in dec || dec.length <= 0 || off + dec.length > slice.length) {
+          // Decoding lost sync inside a sibling function; check if ANY remaining raw branch/call
+          // in this symbol targets `targetVa`. If so, fail closed rather than patching blindly.
+          for (let k = off; k < slice.length; k++) {
+            const rb = slice[k] as number;
+            if ((rb === 0xe8 || rb === 0xe9) && k + 5 <= slice.length) {
+              const disp = readI32LE(elfBytes, e.fileOffset + k + 1);
+              if (s.vaddr + k + 5 + disp === targetVa) {
+                return {
+                  ok: false,
+                  code: "call-site-undecodable-caller",
+                  message: `caller "${s.name}" has an undecodable instruction before a call/jmp to target at ${formatHexVa(s.vaddr + k)}; refusing unsafe call-site retarget`,
+                };
+              }
+            } else if ((rb === 0xeb || (rb >= 0x70 && rb <= 0x7f) || (rb >= 0xe0 && rb <= 0xe3)) && k + 2 <= slice.length) {
+              const raw = slice[k + 1] as number;
+              const rel8 = raw >= 128 ? raw - 256 : raw;
+              if (s.vaddr + k + 2 + rel8 === targetVa) {
+                return {
+                  ok: false,
+                  code: "call-site-undecodable-caller",
+                  message: `caller "${s.name}" has an undecodable instruction before a short branch to target at ${formatHexVa(s.vaddr + k)}; refusing unsafe call-site retarget`,
+                };
+              }
+            }
+          }
+          break;
+        }
+        if (dec.branchTarget !== null && s.vaddr + dec.branchTarget === targetVa) {
+          return {
+            ok: false,
+            code: "call-site-short-branch-unsupported",
+            message: `caller "${s.name}" has an unsupported direct branch "${dec.opName}" at ${formatHexVa(s.vaddr + off)} targeting ${formatHexVa(targetVa)}`,
+          };
+        }
+        off += dec.length;
+      }
+    }
+
+    // Also audit unsymbolized executable gaps: if a raw `e8`/`e9` targets `targetVa`, fail closed
+    // (`call-site-unsymbolized-caller`) so stripped callers are never silently missed.
+    covered.sort((a, b) => a.start - b.start || a.end - b.end);
+    for (let si = 0; si < parsed.loadSegments.length; si++) {
+      const seg = parsed.loadSegments[si] as LoadSegment;
+      if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
+      let cursor = seg.vaddr;
+      const segEnd = seg.vaddr + seg.fileSize;
+      const segFileEnd = Math.min(elfBytes.length, seg.fileOffset + seg.fileSize);
+      const checkGap = (gStart: number, gEnd: number): { ok: true } | { ok: false; code: string; message: string } => {
+        const gSize = gEnd - gStart;
+        if (gSize <= 0) return { ok: true };
+        const gOff = seg.fileOffset + (gStart - seg.vaddr);
+        for (let k = 0; k < gSize; k++) {
+          const pos = gOff + k;
+          const rb = elfBytes[pos] as number;
+          if ((rb === 0xe8 || rb === 0xe9) && pos + 5 <= segFileEnd) {
+            const disp = readI32LE(elfBytes, pos + 1);
+            if (gStart + k + 5 + disp === targetVa) {
+              return {
+                ok: false,
+                code: "call-site-unsymbolized-caller",
+                message: `unsymbolized executable gap at ${formatHexVa(gStart + k)} contains a direct call/jmp to ${formatHexVa(targetVa)}; refusing ambiguous retarget`,
+              };
+            }
+          } else if ((rb === 0xeb || (rb >= 0x70 && rb <= 0x7f) || (rb >= 0xe0 && rb <= 0xe3)) && pos + 2 <= segFileEnd) {
+            const raw = elfBytes[pos + 1] as number;
+            const rel8 = raw >= 128 ? raw - 256 : raw;
+            if (gStart + k + 2 + rel8 === targetVa) {
+              return {
+                ok: false,
+                code: "call-site-unsymbolized-caller",
+                message: `unsymbolized executable gap at ${formatHexVa(gStart + k)} contains a short branch/tail-jump to ${formatHexVa(targetVa)}; refusing ambiguous retarget`,
+              };
+            }
+          } else if (rb === 0x0f && pos + 6 <= segFileEnd) {
+            const b1 = elfBytes[pos + 1] as number;
+            if (b1 >= 0x80 && b1 <= 0x8f) {
+              const disp = readI32LE(elfBytes, pos + 2);
+              if (gStart + k + 6 + disp === targetVa) {
+                return {
+                  ok: false,
+                  code: "call-site-unsymbolized-caller",
+                  message: `unsymbolized executable gap at ${formatHexVa(gStart + k)} contains a conditional branch to ${formatHexVa(targetVa)}; refusing ambiguous retarget`,
+                };
+              }
+            }
+          }
+        }
+        return { ok: true };
+      };
+      for (let ci = 0; ci < covered.length; ci++) {
+        const iv = covered[ci]!;
+        if (iv.end <= cursor) continue;
+        if (iv.start >= segEnd) break;
+        if (iv.start > cursor) {
+          const r = checkGap(cursor, Math.min(iv.start, segEnd));
+          if (r.ok === false) return r;
+        }
+        if (iv.end > cursor) cursor = Math.min(iv.end, segEnd);
+      }
+      if (cursor < segEnd) {
+        const r = checkGap(cursor, segEnd);
+        if (r.ok === false) return r;
+      }
+    }
+  }
+
+  if (sites.length === 0) {
+    return {
+      ok: false,
+      code: "no-direct-call-sites",
+      message: `no direct call/tail-jump sites targeting "${formatHexVa(targetVa)}" were found for new-segment retargeting`,
+    };
+  }
+  sites.sort((a, b) => a.fileOffset - b.fileOffset);
+  return { ok: true, sites };
+}
+
+/** Validates a single author-committed `call_site` splice inside `applyNativePatch`. */
+export function validateCallSiteSplice(
+  elfBytes: Uint8Array,
+  arch: ArchDescriptor,
+  splice: NativePatchSplice,
+  origVa: number,
+  fastVa: number,
+): { ok: true } | { ok: false; code: string; message: string } {
+  const siteVa = parseHexVa(splice.vaddr);
+  if (siteVa === null) {
+    return { ok: false, code: "manifest-invalid", message: `invalid call_site vaddr "${splice.vaddr}"` };
+  }
+  const expBytes = hexToBytesStrict(splice.expected_hex);
+  const newBytes = hexToBytesStrict(splice.new_hex);
+  if (expBytes === null || newBytes === null) {
+    return { ok: false, code: "manifest-invalid", message: `invalid hex in call_site "${splice.label}"` };
+  }
+  if (arch.id === "linux-aarch64") {
+    if (splice.length !== 4 || siteVa % 4 !== 0) {
+      return { ok: false, code: "call-site-invalid", message: `AArch64 call_site "${splice.label}" must be 4-byte aligned` };
+    }
+    const expW = readU32LE(new Uint8Array(expBytes), 0);
+    const newW = readU32LE(new Uint8Array(newBytes), 0);
+    const expIsBl = ((expW & 0xfc000000) >>> 0) === 0x94000000;
+    const expIsB = ((expW & 0xfc000000) >>> 0) === 0x14000000;
+    const newIsBl = ((newW & 0xfc000000) >>> 0) === 0x94000000;
+    const newIsB = ((newW & 0xfc000000) >>> 0) === 0x14000000;
+    if ((!expIsBl && !expIsB) || expIsBl !== newIsBl || expIsB !== newIsB) {
+      return { ok: false, code: "call-site-invalid", message: `AArch64 call_site "${splice.label}" must preserve bl/b opcode` };
+    }
+    const expDest = siteVa + signExtendBits(expW & 0x03ffffff, 26) * 4;
+    const newDest = siteVa + signExtendBits(newW & 0x03ffffff, 26) * 4;
+    if (expDest !== origVa || newDest !== fastVa) {
+      return {
+        ok: false,
+        code: "call-site-target-mismatch",
+        message: `AArch64 call_site "${splice.label}" must retarget ${formatHexVa(origVa)} -> ${formatHexVa(fastVa)} (got ${formatHexVa(expDest)} -> ${formatHexVa(newDest)})`,
+      };
+    }
+    return { ok: true };
+  }
+
+  if (splice.length !== 5) {
+    return { ok: false, code: "call-site-invalid", message: `x86-64 call_site "${splice.label}" must be 5 bytes (call/jmp rel32)` };
+  }
+  const expOp = expBytes[0] as number;
+  const newOp = newBytes[0] as number;
+  if ((expOp !== 0xe8 && expOp !== 0xe9) || expOp !== newOp) {
+    return { ok: false, code: "call-site-invalid", message: `x86-64 call_site "${splice.label}" must preserve e8/e9 opcode` };
+  }
+  const expDisp = readI32LE(new Uint8Array(expBytes), 1);
+  const newDisp = readI32LE(new Uint8Array(newBytes), 1);
+  if (siteVa + 5 + expDisp !== origVa || siteVa + 5 + newDisp !== fastVa) {
+    return {
+      ok: false,
+      code: "call-site-target-mismatch",
+      message: `x86-64 call_site "${splice.label}" must retarget ${formatHexVa(origVa)} -> ${formatHexVa(fastVa)}`,
+    };
+  }
+  // Confirm expected bytes match file bytes
+  for (let k = 0; k < 5; k++) {
+    if (elfBytes[splice.file_offset + k] !== expBytes[k]) {
+      return { ok: false, code: "expected-bytes-mismatch", message: `call_site "${splice.label}" expected_hex mismatch` };
+    }
+  }
+  return { ok: true };
+}
+
+/**
+ * Validates `append_pages` (`pht_ro` + `code_rx`) and `elf_header` splices inside `applyNativePatch`:
+ * enforces `.bss` non-overlap (`elf-bss-overlap`), page alignment (`elf-page-size-unsupported`),
+ * `W^X`, and exact byte-for-byte match against the deterministic relocated PHT and ELF64 header updates.
+ */
+export function validateAppendedPagesAndHeaders(
+  elfBytes: Uint8Array,
+  layout: Elf64NewSegmentLayout,
+  splices: readonly NativePatchSplice[],
+  appendPages: readonly NativePatchAppendPage[],
+  manifestFastVa: number,
+): { ok: true; codeRxBytes: number[] } | { ok: false; code: string; message: string } {
+  const phtPage = appendPages.find((p) => p.kind === "pht_ro");
+  const codePage = appendPages.find((p) => p.kind === "code_rx");
+  if (phtPage === undefined || codePage === undefined) {
+    return { ok: false, code: "manifest-invalid", message: 'new-segment manifest requires "pht_ro" and "code_rx" append_pages' };
+  }
+
+  const phtVa = parseHexVa(phtPage.vaddr);
+  const codeVa = parseHexVa(codePage.vaddr);
+  if (phtVa === null || codeVa === null) {
+    return { ok: false, code: "manifest-invalid", message: "invalid vaddr in append_pages" };
+  }
+
+  // Enforce strict `.bss` non-overlap (`elf-bss-overlap`)
+  if (phtVa < layout.maxLoadVaddrEnd || codeVa < layout.maxLoadVaddrEnd) {
+    return {
+      ok: false,
+      code: "elf-bss-overlap",
+      message: `new-segment vaddr (${formatHexVa(Math.min(phtVa, codeVa))}) overlaps existing PT_LOAD/.bss end (${formatHexVa(layout.maxLoadVaddrEnd)})`,
+    };
+  }
+
+  // Enforce target page alignment (`0x1000` x86-64, `0x10000` AArch64)
+  const pg = layout.pageSize;
+  if (
+    phtPage.file_offset % pg !== 0 ||
+    phtVa % pg !== 0 ||
+    codePage.file_offset % pg !== 0 ||
+    codeVa % pg !== 0
+  ) {
+    return {
+      ok: false,
+      code: "elf-page-size-unsupported",
+      message: `new-segment file offsets and vaddrs must be aligned to 0x${pg.toString(16)}`,
+    };
+  }
+
+  if (
+    phtPage.file_offset !== layout.roFileOffset ||
+    phtVa !== layout.roVaddr ||
+    phtPage.length !== layout.roFileSize ||
+    codePage.file_offset !== layout.rxFileOffset ||
+    codeVa !== layout.rxVaddr ||
+    codeVa !== manifestFastVa
+  ) {
+    return {
+      ok: false,
+      code: "new-segment-layout-mismatch",
+      message: `append_pages layout does not match canonical relocated PHT (${formatHexVa(layout.roVaddr)}) and fast_va (${formatHexVa(layout.rxVaddr)})`,
+    };
+  }
+
+  const codeRxBytes = hexToBytesStrict(codePage.hex);
+  const phtActualBytes = hexToBytesStrict(phtPage.hex);
+  if (codeRxBytes === null || phtActualBytes === null) {
+    return { ok: false, code: "manifest-invalid", message: "invalid hex in append_pages" };
+  }
+
+  const expectedPht = buildRelocatedPhtBytes(elfBytes, layout, codeRxBytes.length);
+  if (!bytesEqual(phtActualBytes, expectedPht)) {
+    return {
+      ok: false,
+      code: "pht-bytes-mismatch",
+      message: "committed pht_ro bytes do not match deterministic relocated ELF64 program header table",
+    };
+  }
+
+  const expectedHdrSplices = buildElfHeaderPhdrSplices(elfBytes, layout);
+  const actualHdrSplices = splices.filter((s) => s.kind === "elf_header");
+  if (actualHdrSplices.length !== expectedHdrSplices.length) {
+    return { ok: false, code: "elf-header-splice-mismatch", message: "expected exactly 2 elf_header splices (e_phoff, e_phnum)" };
+  }
+  for (let i = 0; i < expectedHdrSplices.length; i++) {
+    const exp = expectedHdrSplices[i]!;
+    const match = actualHdrSplices.find(
+      (s) =>
+        s.file_offset === exp.file_offset &&
+        s.length === exp.length &&
+        s.expected_hex === exp.expected_hex &&
+        s.new_hex === exp.new_hex,
+    );
+    if (match === undefined) {
+      return {
+        ok: false,
+        code: "elf-header-splice-mismatch",
+        message: `elf_header splice "${exp.label}" does not match relocated PHT header update`,
+      };
+    }
+  }
+
+  return { ok: true, codeRxBytes };
+}
+
+function insnReadsStatusFlags(arch: ArchDescriptor, insn: DecodedInsn): boolean {
+  const op = insn.opName.toLowerCase();
+  if (
+    insn.opClass === "call" ||
+    insn.opClass === "call_indirect" ||
+    insn.opClass === "jmp_indirect" ||
+    insn.opClass === "syscall" ||
+    insn.opClass === "unknown"
+  ) {
+    return true;
+  }
+  if (arch.id === "linux-aarch64") {
+    if (insn.branchKind === "jcc") {
+      // `cbz`/`cbnz`/`tbz`/`tbnz` test a GPR bit, NOT NZCV flags!
+      if (op === "cbz" || op === "cbnz" || op === "tbz" || op === "tbnz") return false;
+      return true;
+    }
+    return (
+      op === "adc" || op === "adcs" || op === "sbc" || op === "sbcs" ||
+      op === "ngc" || op === "ngcs" ||
+      op === "csel" || op === "csinc" || op === "csinv" || op === "csneg" ||
+      op === "cset" || op === "csetm" || op === "cinc" || op === "cinv" || op === "cneg" ||
+      op === "ccmp" || op === "ccmn" || op === "fccmp" || op === "fccmpe" ||
+      op === "mrs" || op === "rmif"
+    );
+  }
+  // linux-x86_64
+  if (insn.branchKind === "jcc") {
+    // `jrcxz`/`jecxz`/`jcxz`/`loop` test RCX, NOT RFLAGS (`loope`/`loopne` read ZF!).
+    if (op === "jrcxz" || op === "jecxz" || op === "jcxz" || op === "loop") return false;
+    return true;
+  }
+  return (
+    op.startsWith("cmov") ||
+    op.startsWith("set") ||
+    op === "adc" || op === "sbb" || op === "adcx" || op === "adox" ||
+    op === "rcl" || op === "rcr" ||
+    op === "pushf" || op === "pushfq" || op === "lahf" || op === "cmc" ||
+    op === "daa" || op === "das" || op === "aaa" || op === "aas" || op === "into"
+  );
+}
+
+/**
+ * Computes the set of architectural status flags that may be LIVE on entry to `origBytes`
+ * (fail-closed: any flag read on a reachable path before being unconditionally overwritten,
+ * or preserved to `ret` without being authorized in `clobberAssumption`, or ALL flags if
+ * `origBytes` is absent or fails decode).
+ */
+function computeOrigLiveInFlags(
+  arch: ArchDescriptor,
+  origBytes: readonly number[] | null,
+  clobberAssumption: NativePatchClobberAssumption | null,
+): ReadonlySet<string> {
+  const allFlags = arch.id === "linux-aarch64" ? ALL_ARM64_FLAGS : ALL_X64_FLAGS;
+  const allSet = new Set<string>(allFlags);
+  if (origBytes === null || origBytes.length === 0) return allSet;
+  const dec = decodeForArch(arch, origBytes);
+  if (dec.ok === false || dec.insns.length === 0) return allSet;
+
+  const insns = dec.insns;
+  const allMask = (1 << allFlags.length) - 1;
+  const flagBit = (f: string): number => {
+    const idx = allFlags.indexOf(f);
+    return idx >= 0 ? 1 << idx : 0;
+  };
+  let authorizedMask = 0;
+  if (clobberAssumption !== null) {
+    const aggToken = arch.id === "linux-aarch64" ? "nzcv" : "rflags";
+    for (let i = 0; i < clobberAssumption.extra_clobbers.length; i++) {
+      const tok = clobberAssumption.extra_clobbers[i]!;
+      if (tok === aggToken) {
+        authorizedMask = allMask;
+        break;
+      }
+      authorizedMask |= flagBit(tok);
+    }
+  }
+
+  const offToIdx = new Map<number, number>();
+  const insnKillMask: number[] = new Array<number>(insns.length);
+  for (let i = 0; i < insns.length; i++) {
+    const ins = insns[i]!;
+    offToIdx.set(ins.offset, i);
+    const killed = extractInsnModifiedFlags(arch, ins, true);
+    let m = 0;
+    for (let k = 0; k < killed.length; k++) m |= flagBit(killed[k]!);
+    insnKillMask[i] = m;
+  }
+
+  // Forward must-kill dataflow over `origBytes`: `inKill[i]` = flags unconditionally overwritten
+  // along EVERY path from offset 0 before executing `insns[i]`.
+  const inKill = new Int32Array(insns.length);
+  const visited = new Uint8Array(insns.length);
+  for (let i = 0; i < insns.length; i++) inKill[i] = allMask;
+  inKill[0] = 0;
+  visited[0] = 1;
+  const queue: number[] = [0];
+  let qHead = 0;
+  let liveInMask = 0;
+  let sawRet = false;
+
+  while (qHead < queue.length) {
+    const idx = queue[qHead] as number;
+    qHead += 1;
+    const ins = insns[idx]!;
+    const curKilled = inKill[idx] as number;
+    const notYetKilled = allMask & ~curKilled;
+
+    if (insnReadsStatusFlags(arch, ins)) {
+      liveInMask |= notYetKilled;
+    }
+
+    const outKill = curKilled | (insnKillMask[idx] as number);
+    if (ins.branchKind === "ret" || ins.opClass === "ret") {
+      sawRet = true;
+      // Any flag neither unconditionally overwritten by `orig` nor explicitly authorized as
+      // caller-dead in `clobber_assumption` remains live across the fallback path!
+      liveInMask |= (allMask & ~outKill) & ~authorizedMask;
+      continue;
+    }
+
+    const pushEdge = (nextIdx: number): void => {
+      if (nextIdx < 0 || nextIdx >= insns.length) {
+        liveInMask |= allMask;
+        return;
+      }
+      if (visited[nextIdx] === 0) {
+        visited[nextIdx] = 1;
+        inKill[nextIdx] = outKill;
+        queue.push(nextIdx);
+      } else {
+        const merged = (inKill[nextIdx] as number) & outKill;
+        if (merged !== inKill[nextIdx]) {
+          inKill[nextIdx] = merged;
+          queue.push(nextIdx);
+        }
+      }
+    };
+
+    if (ins.branchKind === "jmp") {
+      if (ins.branchTarget !== null) {
+        const t = offToIdx.get(ins.branchTarget);
+        if (t !== undefined) pushEdge(t);
+        else liveInMask |= allMask;
+      } else {
+        liveInMask |= allMask;
+      }
+      continue;
+    }
+    if (ins.branchKind === "jcc") {
+      if (ins.branchTarget !== null) {
+        const t = offToIdx.get(ins.branchTarget);
+        if (t !== undefined) pushEdge(t);
+        else liveInMask |= allMask;
+      } else {
+        liveInMask |= allMask;
+      }
+      pushEdge(idx + 1);
+      continue;
+    }
+    if (ins.terminates) {
+      liveInMask |= allMask;
+      continue;
+    }
+    pushEdge(idx + 1);
+  }
+
+  if (!sawRet) return allSet;
+  const out = new Set<string>();
+  for (let i = 0; i < allFlags.length; i++) {
+    if ((liveInMask & (1 << i)) !== 0) out.add(allFlags[i]!);
+  }
+  return out;
+}
+
+/**
+ * Validates `new-segment` replacement bytes placed at `fastVa`:
+ *   - Supports both pure frameless leaf replacements (even larger than `orig_size`!) AND
+ *     guarded fast-path replacements containing unconditional fallback tail-jumps directly
+ *     to untouched `origVa` (`jmp rel32` on x86-64 / `b imm26` on AArch64).
+ *   - Enforces strict read-only guard discipline on every CFG path reaching any fallback
+ *     tail-jump: ZERO memory stores, ZERO atomics, ZERO calls, ZERO SP changes, ZERO
+ *     GPR/vector register writes, and ZERO clobbers of live incoming status flags before
+ *     `jmp orig_va` / `b orig_va`.
+ *   - Runs full `verifyLeaf` on the fast-path body (using an in-memory-only analysis copy
+ *     with fallback jumps mapped to `ret` + NOPs; zero artifact bytes are ever synthesized).
+ */
+export function validateNewSegmentReplacementAndFallback(
+  arch: ArchDescriptor,
+  replacementBytes: readonly number[],
+  fastVa: number,
+  origVa: number,
+  profile: LeafProfile,
+  abiArg: string,
+  argContract: NativePatchArgContract,
+  structBounds: NativePatchStructBounds | null = null,
+  origBytes: readonly number[] | null = null,
+  clobberAssumption: NativePatchClobberAssumption | null = null,
+):
+  | { ok: true; fallbackCount: number; decodedInsns: DecodedInsn[] }
+  | { ok: false; code: string; message: string } {
+  if (replacementBytes.length === 0) {
+    return { ok: false, code: "replacement-empty", message: "replacement code bytes must be non-empty" };
+  }
+  if (arch.id === "linux-aarch64" && replacementBytes.length % 4 !== 0) {
+    return { ok: false, code: "arm64-alignment-invalid", message: "AArch64 replacement length must be a multiple of 4" };
+  }
+  if (replacementBytes.length > profile.maxLeafBytes) {
+    return {
+      ok: false,
+      code: "replacement-too-large",
+      message: `replacement length ${String(replacementBytes.length)} exceeds profile maxLeafBytes ${String(profile.maxLeafBytes)}`,
+    };
+  }
+
+  // Decode all instructions and locate any unconditional tail jumps targeting exact `origVa`.
+  // Track `trueInsnStarts` from the real `replacementBytes` so operand bytes of a 5-byte
+  // fallback `jmp rel32` (or 4-byte AArch64 `b imm26`) can NEVER act as branch targets.
+  const fallbackOffsets = new Set<number>();
+  const trueInsnStarts = new Set<number>();
+  const analysisBytes = replacementBytes.slice();
+
+  if (arch.id === "linux-aarch64") {
+    for (let off = 0; off + 4 <= replacementBytes.length; off += 4) {
+      trueInsnStarts.add(off);
+      const w = readU32LE(new Uint8Array(replacementBytes), off);
+      if (((w & 0xfc000000) >>> 0) === 0x14000000) {
+        const dest = fastVa + off + signExtendBits(w & 0x03ffffff, 26) * 4;
+        if (dest === origVa) {
+          fallbackOffsets.add(off);
+          // In-memory verification copy only: replace fallback `b orig_va` with `ret` (0xd65f03c0).
+          analysisBytes[off] = 0xc0;
+          analysisBytes[off + 1] = 0x03;
+          analysisBytes[off + 2] = 0x5f;
+          analysisBytes[off + 3] = 0xd6;
+        }
+      }
+    }
+  } else {
+    let off = 0;
+    while (off < replacementBytes.length) {
+      trueInsnStarts.add(off);
+      const b0 = replacementBytes[off] as number;
+      if (b0 === 0xe9 && off + 5 <= replacementBytes.length) {
+        const disp = readI32LE(new Uint8Array(replacementBytes), off + 1);
+        const dest = fastVa + off + 5 + disp;
+        if (dest === origVa) {
+          fallbackOffsets.add(off);
+          // In-memory verification copy only: replace fallback `jmp orig_va` with `nop*4; ret`
+          // so all 5 bytes remain reachable for `verifyLeaf` without shifting any subsequent offset;
+          // `trueInsnStarts` strictly excludes `off+1..off+4` from valid branch targets.
+          analysisBytes[off] = 0x90;
+          analysisBytes[off + 1] = 0x90;
+          analysisBytes[off + 2] = 0x90;
+          analysisBytes[off + 3] = 0x90;
+          analysisBytes[off + 4] = 0xc3;
+          off += 5;
+          continue;
+        }
+      }
+      const dec = decodeOneX64(replacementBytes, off);
+      if ("ok" in dec || dec.length <= 0 || off + dec.length > replacementBytes.length) {
+        return {
+          ok: false,
+          code: "replacement-decode-failed",
+          message: `replacement byte sequence failed to decode at offset ${String(off)}`,
+        };
+      }
+      off += dec.length;
+    }
+  }
+
+  // Run full frameless leaf verification (`verifyLeaf`) on `analysisBytes`.
+  const effectiveProfile: LeafProfile = {
+    ...profile,
+    maxStackBytes: 0,
+    maxFrameBytes: 0,
+    maxLocalBytes: 0,
+  };
+  const signature = argContract.kind === "opaque-ints" ? "u64-to-u64" : argContract.kind;
+  const abiCtxRes = resolveForeignAbiContext({
+    abi: abiArg,
+    target: arch.id,
+    signature,
+    callerStackBytes: 0,
+    profile: effectiveProfile,
+    hasExplicitContract: false,
+  });
+  if (abiCtxRes.ok === false) {
+    return { ok: false, code: abiCtxRes.code, message: abiCtxRes.message };
+  }
+  const verifyCtx = applyStructBoundsToVerifyContext(abiCtxRes.verifyCtx, structBounds);
+
+  const decoded = decodeForArch(arch, analysisBytes, effectiveProfile.maxLeafBytes);
+  if (decoded.ok === false) {
+    return { ok: false, code: decoded.code, message: decoded.message };
+  }
+
+  // Reject any branch whose target is NOT a real instruction start in `replacementBytes`
+  // (e.g. a jump landing inside the 4 displacement bytes of a 5-byte `jmp rel32` fallback).
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const ins = decoded.insns[i]!;
+    if (ins.branchTarget !== null && !trueInsnStarts.has(ins.branchTarget)) {
+      return {
+        ok: false,
+        code: "patch-mid-instruction-branch",
+        message: `branch "${ins.opName}" at +${String(ins.offset)} targets +${String(ins.branchTarget)}, which is not a real instruction start in replacement bytes`,
+      };
+    }
+  }
+
+  const verified = verifyLeaf(
+    analysisBytes,
+    effectiveProfile,
+    null,
+    null,
+    null,
+    "bytes",
+    null,
+    null,
+    verifyCtx,
+  );
+  if (verified.ok === false) {
+    return {
+      ok: false,
+      code: "patch-not-frameless-leaf",
+      message: `replacement bytes failed frameless leaf verification (${verified.code}): ${verified.message}`,
+    };
+  }
+  if (verified.facts === null || verified.facts.stackBytes !== 0 || verified.facts.calls !== 0) {
+    return {
+      ok: false,
+      code: "patch-not-frameless-leaf",
+      message: "new-segment leaf replacement requires verified stackBytes === 0 and calls === 0",
+    };
+  }
+
+  // Enforce strict read-only guard discipline on every CFG path reaching any fallback tail-jump:
+  // backward reachability from every fallback offset to offset 0; every instruction strictly
+  // before a fallback jump must NOT write memory, perform atomics/calls, alter SP, or write GPRs/vectors.
+  if (fallbackOffsets.size > 0) {
+    const insns = decoded.insns;
+    const offToIdx = new Map<number, number>();
+    for (let i = 0; i < insns.length; i++) offToIdx.set(insns[i]!.offset, i);
+
+    const preds: number[][] = [];
+    for (let i = 0; i < insns.length; i++) preds.push([]);
+    for (let i = 0; i < insns.length; i++) {
+      const ins = insns[i]!;
+      if (fallbackOffsets.has(ins.offset) || !trueInsnStarts.has(ins.offset)) continue;
+      if (ins.branchKind === "ret") continue;
+      // Follow direct unconditional internal jumps (`jmp`/`b`) BEFORE checking `ins.terminates`
+      // (decoders mark unconditional `jmp`/`b` as `terminates: true`!).
+      if (ins.branchKind === "jmp") {
+        if (ins.branchTarget !== null) {
+          const t = offToIdx.get(ins.branchTarget);
+          if (t !== undefined) preds[t]!.push(i);
+        }
+        continue;
+      }
+      if (ins.terminates) continue;
+      if (ins.branchKind === "jcc") {
+        if (ins.branchTarget !== null) {
+          const t = offToIdx.get(ins.branchTarget);
+          if (t !== undefined) preds[t]!.push(i);
+        }
+        if (i + 1 < insns.length) preds[i + 1]!.push(i);
+        continue;
+      }
+      if (i + 1 < insns.length) preds[i + 1]!.push(i);
+    }
+
+    const canReachFallback = new Uint8Array(insns.length);
+    const queue: number[] = [];
+    for (const fbOff of fallbackOffsets) {
+      const fbIdx = offToIdx.get(fbOff);
+      if (fbIdx !== undefined) {
+        const ps = preds[fbIdx]!;
+        for (let k = 0; k < ps.length; k++) {
+          const p = ps[k] as number;
+          if (canReachFallback[p] === 0) {
+            canReachFallback[p] = 1;
+            queue.push(p);
+          }
+        }
+      }
+    }
+    let qh = 0;
+    while (qh < queue.length) {
+      const cur = queue[qh] as number;
+      qh += 1;
+      const ps = preds[cur]!;
+      for (let k = 0; k < ps.length; k++) {
+        const p = ps[k] as number;
+        if (canReachFallback[p] === 0) {
+          canReachFallback[p] = 1;
+          queue.push(p);
+        }
+      }
+    }
+
+    const liveInFlags = computeOrigLiveInFlags(arch, origBytes, clobberAssumption);
+    for (let i = 0; i < insns.length; i++) {
+      if (canReachFallback[i] === 0) continue;
+      const ins = insns[i]!;
+      if (
+        ins.opClass === "atomic" ||
+        ins.opClass === "simd" ||
+        ins.opClass === "fp" ||
+        ins.lockPrefix === true ||
+        ins.branchKind === "call" ||
+        ins.stackDelta !== 0
+      ) {
+        return {
+          ok: false,
+          code: "patch-fallback-guard-impure",
+          message: `instruction "${ins.opName}" at +${String(ins.offset)} on fallback path is not read-only`,
+        };
+      }
+      for (let m = 0; m < ins.memAccess.length; m++) {
+        const ma = ins.memAccess[m]!;
+        if (ma.kind === "write" || ma.kind === "readwrite") {
+          return {
+            ok: false,
+            code: "patch-fallback-guard-impure",
+            message: `memory store "${ins.opName}" at +${String(ins.offset)} executes before fallback tail-jump`,
+          };
+        }
+      }
+      if (ins.writesRegs.length > 0) {
+        return {
+          ok: false,
+          code: "patch-fallback-guard-impure",
+          message: `register write "${ins.opName}" (${ins.writesRegs.join(",")}) at +${String(ins.offset)} executes before fallback tail-jump; guards must be strictly read-only`,
+        };
+      }
+      if (liveInFlags.size > 0) {
+        const modFlags = extractInsnModifiedFlags(arch, ins, false);
+        const clobberedLive: string[] = [];
+        for (let f = 0; f < modFlags.length; f++) {
+          const fl = modFlags[f]!;
+          if (liveInFlags.has(fl)) clobberedLive.push(fl);
+        }
+        if (clobberedLive.length > 0) {
+          return {
+            ok: false,
+            code: "patch-fallback-guard-impure",
+            message: `guard instruction "${ins.opName}" at +${String(ins.offset)} clobbers live incoming status flag(s) [${clobberedLive.join(",")}] before fallback tail-jump; flags must be dead or preserved across the guard`,
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    fallbackCount: fallbackOffsets.size,
+    decodedInsns: decoded.insns,
+  };
+}

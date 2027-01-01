@@ -1,0 +1,159 @@
+0000: 53                           ; push rbx
+0001: 55                           ; push rbp
+0002: 41 54                        ; push r12
+0004: 41 55                        ; push r13
+0006: 41 56                        ; push r14
+0008: 41 57                        ; push r15
+000a: 48 83 ec 48                  ; sub rsp, 72 ; [0]=out_idx [8]=out_cap [16]=min_cs [24]=clear [32]=code_size [40]=next_code [48]=prev_code [56]=first_char [64]=code
+000e: 48 89 14 24                  ; mov qword [rsp], rdx
+0012: 48 89 4c 24 08               ; mov qword [rsp+8], rcx
+0017: 4c 89 44 24 10               ; mov qword [rsp+16], r8
+001c: 48 81 fe 00 00 40 00         ; cmp rsi, 4194304 ; in_len <= 4 MiB
+0023: 0f 87 89 02 00 00            ; ja ret_err                     ; -> 0x2b2
+0029: 48 81 f9 00 00 00 01         ; cmp rcx, 16777216 ; out_cap <= 16 MiB
+0030: 0f 87 7c 02 00 00            ; ja ret_err                     ; -> 0x2b2
+0036: 49 83 f8 02                  ; cmp r8, 2 ; 2 <= min_code_size <= 8
+003a: 0f 82 72 02 00 00            ; jb ret_err                     ; -> 0x2b2
+0040: 49 83 f8 08                  ; cmp r8, 8
+0044: 0f 87 68 02 00 00            ; ja ret_err                     ; -> 0x2b2
+004a: 44 89 c1                     ; mov ecx, r8d ; clear_code = 1 << min_code_size
+004d: b8 01 00 00 00               ; mov eax, 1
+0052: 48 d3 e0                     ; shl rax, cl
+0055: 48 89 44 24 18               ; mov qword [rsp+24], rax ; clear_code
+005a: 49 8d 50 01                  ; lea rdx, [r8+1]
+005e: 48 89 54 24 20               ; mov qword [rsp+32], rdx ; code_size
+0063: 48 8d 50 02                  ; lea rdx, [rax+2]
+0067: 48 89 54 24 28               ; mov qword [rsp+40], rdx ; next_code
+006c: 48 c7 44 24 30 ff ff 00 00   ; mov qword [rsp+48], 65535 ; prev_code
+0075: 48 c7 44 24 38 00 00 00 00   ; mov qword [rsp+56], 0 ; first_char
+007e: 45 31 d2                     ; xor r10d, r10d ; r10 = bit_buf = 0
+0081: 45 31 db                     ; xor r11d, r11d ; r11 = bit_cnt = 0
+0084: 45 31 e4                     ; xor r12d, r12d ; r12 = in_pos = 0
+0087: 45 31 ed                     ; xor r13d, r13d ; r13 = out_pos = 0
+008a: 45 31 ff                     ; xor r15d, r15d ; r15 = step = 0 (pure +1 < 16777216!)
+008d: 49 81 ff 00 00 00 01         ; main_lp: cmp r15, 16777216
+0094: 0f 83 18 02 00 00            ; jae ret_err                    ; -> 0x2b2
+009a: 4c 3b 5c 24 20               ; ref_lp: cmp r11, qword [rsp+32] ; while bit_cnt < code_size
+009f: 0f 83 23 00 00 00            ; jae ref_dn                     ; -> 0x0c8
+00a5: 49 39 f4                     ; cmp r12, rsi
+00a8: 0f 83 04 02 00 00            ; jae ret_err                    ; -> 0x2b2
+00ae: 42 0f b6 04 27               ; movzx eax, byte [rdi+r12]
+00b3: 49 ff c4                     ; inc r12
+00b6: 44 89 d9                     ; mov ecx, r11d
+00b9: 48 d3 e0                     ; shl rax, cl
+00bc: 49 09 c2                     ; or r10, rax
+00bf: 49 83 c3 08                  ; add r11, 8
+00c3: e9 d2 ff ff ff               ; jmp ref_lp                     ; -> 0x09a
+00c8: 48 8b 4c 24 20               ; ref_dn: mov rcx, qword [rsp+32] ; code_size
+00cd: b8 01 00 00 00               ; mov eax, 1
+00d2: 48 d3 e0                     ; shl rax, cl
+00d5: 48 ff c8                     ; dec rax ; mask
+00d8: 4c 21 d0                     ; and rax, r10 ; rax = code
+00db: 49 d3 ea                     ; shr r10, cl
+00de: 49 29 cb                     ; sub r11, rcx
+00e1: 48 89 44 24 40               ; mov qword [rsp+64], rax ; save code
+00e6: 48 8b 54 24 18               ; mov rdx, qword [rsp+24] ; clear_code
+00eb: 48 39 d0                     ; cmp rax, rdx ; code == clear_code?
+00ee: 0f 85 24 00 00 00            ; jne chk_eoi                    ; -> 0x118
+00f4: 48 8b 4c 24 10               ; mov rcx, qword [rsp+16]
+00f9: 48 ff c1                     ; inc rcx
+00fc: 48 89 4c 24 20               ; mov qword [rsp+32], rcx ; code_size = min_cs + 1
+0101: 48 8d 4a 02                  ; lea rcx, [rdx+2]
+0105: 48 89 4c 24 28               ; mov qword [rsp+40], rcx ; next_code = clear + 2
+010a: 48 c7 44 24 30 ff ff 00 00   ; mov qword [rsp+48], 65535 ; prev_code = 0xffff
+0113: e9 80 01 00 00               ; jmp main_nx                    ; -> 0x298
+0118: 48 8d 4a 01                  ; chk_eoi: lea rcx, [rdx+1] ; eoi_code
+011c: 48 39 c8                     ; cmp rax, rcx
+011f: 0f 84 7b 01 00 00            ; je ret_ok                      ; -> 0x2a0
+0125: 48 81 7c 24 30 ff ff 00 00   ; cmp qword [rsp+48], 65535 ; prev_code == 0xffff?
+012e: 0f 85 2e 00 00 00            ; jne dec_str                    ; -> 0x162
+0134: 48 39 d0                     ; cmp rax, rdx ; first code < clear_code?
+0137: 0f 83 75 01 00 00            ; jae ret_err                    ; -> 0x2b2
+013d: 4c 3b 6c 24 08               ; cmp r13, qword [rsp+8]
+0142: 0f 83 6a 01 00 00            ; jae ret_err                    ; -> 0x2b2
+0148: 48 8b 0c 24                  ; mov rcx, qword [rsp]
+014c: 42 88 04 29                  ; mov byte [rcx+r13], al
+0150: 49 ff c5                     ; inc r13
+0153: 48 89 44 24 30               ; mov qword [rsp+48], rax ; prev_code = code
+0158: 48 89 44 24 38               ; mov qword [rsp+56], rax ; first_char = code
+015d: e9 36 01 00 00               ; jmp main_nx                    ; -> 0x298
+0162: 48 3b 44 24 28               ; dec_str: cmp rax, qword [rsp+40] ; code <= next_code && code < 4096?
+0167: 0f 87 45 01 00 00            ; ja ret_err                     ; -> 0x2b2
+016d: 48 3d 00 10 00 00            ; cmp rax, 4096
+0173: 0f 83 39 01 00 00            ; jae ret_err                    ; -> 0x2b2
+0179: 31 db                        ; xor ebx, ebx ; rbx = stk = 0
+017b: 48 89 c5                     ; mov rbp, rax ; rbp = cur = code
+017e: 48 3b 44 24 28               ; cmp rax, qword [rsp+40] ; KwKwK?
+0183: 0f 85 16 00 00 00            ; jne wk_lp                      ; -> 0x19f
+0189: 48 8b 4c 24 38               ; mov rcx, qword [rsp+56] ; first_char
+018e: 41 88 89 00 30 00 00         ; mov byte [r9+12288], cl ; stack[0] = first_char
+0195: bb 01 00 00 00               ; mov ebx, 1 ; stk = 1
+019a: 48 8b 6c 24 30               ; mov rbp, qword [rsp+48] ; cur = prev_code
+019f: 48 3b 6c 24 18               ; wk_lp: cmp rbp, qword [rsp+24] ; while cur >= clear_code
+01a4: 0f 82 31 00 00 00            ; jb wk_dn                       ; -> 0x1db
+01aa: 48 81 fb 00 10 00 00         ; cmp rbx, 4096
+01b1: 0f 83 fb 00 00 00            ; jae ret_err                    ; -> 0x2b2
+01b7: 81 e5 ff 0f 00 00            ; and ebp, 4095
+01bd: 41 0f b6 84 29 00 20 00 00   ; movzx eax, byte [r9+rbp+8192] ; suffix[cur]
+01c6: 41 88 84 19 00 30 00 00      ; mov byte [r9+rbx+12288], al ; stack[stk] = suffix[cur]
+01ce: 48 ff c3                     ; inc rbx
+01d1: 41 0f b7 2c 69               ; movzx ebp, word [r9+rbp*2] ; cur = prefix[cur]
+01d6: e9 c4 ff ff ff               ; jmp wk_lp                      ; -> 0x19f
+01db: 48 89 6c 24 38               ; wk_dn: mov qword [rsp+56], rbp ; first_char = cur
+01e0: 48 81 fb 00 10 00 00         ; cmp rbx, 4096
+01e7: 0f 83 c5 00 00 00            ; jae ret_err                    ; -> 0x2b2
+01ed: 48 89 e8                     ; mov rax, rbp ; avoid bpl!
+01f0: 41 88 84 19 00 30 00 00      ; mov byte [r9+rbx+12288], al ; stack[stk++] = first_char
+01f8: 48 ff c3                     ; inc rbx
+01fb: 48 85 db                     ; pop_lp: test rbx, rbx ; pop stack into out_idx
+01fe: 0f 84 2d 00 00 00            ; jz pop_dn                      ; -> 0x231
+0204: 48 ff cb                     ; dec rbx
+0207: 81 e3 ff 0f 00 00            ; and ebx, 4095
+020d: 41 0f b6 84 19 00 30 00 00   ; movzx eax, byte [r9+rbx+12288]
+0216: 4c 3b 6c 24 08               ; cmp r13, qword [rsp+8]
+021b: 0f 83 91 00 00 00            ; jae ret_err                    ; -> 0x2b2
+0221: 48 8b 0c 24                  ; mov rcx, qword [rsp]
+0225: 42 88 04 29                  ; mov byte [rcx+r13], al
+0229: 49 ff c5                     ; inc r13
+022c: e9 ca ff ff ff               ; jmp pop_lp                     ; -> 0x1fb
+0231: 48 8b 44 24 28               ; pop_dn: mov rax, qword [rsp+40] ; next_code
+0236: 48 3d 00 10 00 00            ; cmp rax, 4096
+023c: 0f 83 4c 00 00 00            ; jae set_prev                   ; -> 0x28e
+0242: 25 ff 0f 00 00               ; and eax, 4095
+0247: 48 8b 54 24 30               ; mov rdx, qword [rsp+48] ; prev_code
+024c: 66 41 89 14 41               ; mov word [r9+rax*2], dx ; prefix[next_code] = prev_code
+0251: 48 8b 54 24 38               ; mov rdx, qword [rsp+56] ; first_char
+0256: 41 88 94 01 00 20 00 00      ; mov byte [r9+rax+8192], dl ; suffix[next_code] = first_char
+025e: 48 ff c0                     ; inc rax
+0261: 48 89 44 24 28               ; mov qword [rsp+40], rax ; next_code++
+0266: 48 8b 4c 24 20               ; mov rcx, qword [rsp+32] ; code_size
+026b: ba 01 00 00 00               ; mov edx, 1
+0270: 48 d3 e2                     ; shl rdx, cl
+0273: 48 39 d0                     ; cmp rax, rdx ; next_code == (1 << code_size)?
+0276: 0f 85 12 00 00 00            ; jne set_prev                   ; -> 0x28e
+027c: 48 83 f9 0c                  ; cmp rcx, 12 ; code_size < 12?
+0280: 0f 83 08 00 00 00            ; jae set_prev                   ; -> 0x28e
+0286: 48 ff c1                     ; inc rcx
+0289: 48 89 4c 24 20               ; mov qword [rsp+32], rcx
+028e: 48 8b 44 24 40               ; set_prev: mov rax, qword [rsp+64] ; prev_code = code
+0293: 48 89 44 24 30               ; mov qword [rsp+48], rax
+0298: 49 ff c7                     ; main_nx: inc r15
+029b: e9 ed fd ff ff               ; jmp main_lp                    ; -> 0x08d
+02a0: 4c 89 e8                     ; ret_ok: mov rax, r13 ; return out_pos
+02a3: 48 83 c4 48                  ; add rsp, 72
+02a7: 41 5f                        ; pop r15
+02a9: 41 5e                        ; pop r14
+02ab: 41 5d                        ; pop r13
+02ad: 41 5c                        ; pop r12
+02af: 5d                           ; pop rbp
+02b0: 5b                           ; pop rbx
+02b1: c3                           ; ret
+02b2: 48 c7 c0 ff ff ff ff         ; ret_err: mov rax, -1
+02b9: 48 83 c4 48                  ; add rsp, 72
+02bd: 41 5f                        ; pop r15
+02bf: 41 5e                        ; pop r14
+02c1: 41 5d                        ; pop r13
+02c3: 41 5c                        ; pop r12
+02c5: 5d                           ; pop rbp
+02c6: 5b                           ; pop rbx
+02c7: c3                           ; ret

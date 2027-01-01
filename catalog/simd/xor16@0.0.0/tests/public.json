@@ -1,0 +1,67 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "pattern_xor",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "a": "00112233445566778899aabbccddeeff",
+        "b": "ffeeddccbbaa99887766554433221100"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "dst": "ffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "name": "self_cancel",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "a": "deadbeefcafebabe0123456789abcdef",
+        "b": "deadbeefcafebabe0123456789abcdef"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "dst": "00000000000000000000000000000000"
+      }
+    }
+  ]
+}

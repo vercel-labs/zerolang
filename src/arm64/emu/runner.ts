@@ -108,6 +108,8 @@ export type EmuLeafOptions = {
   verified: boolean;
   coverage?: Arm64CoverageSink | null;
   foreign?: EmuForeignLeafOptions | null;
+  codeVa?: number;
+  roRegions?: readonly EmuForeignRoRegion[];
   regs?: Record<string, string>;
   vecs?: Record<string, string>;
   readVecs?: boolean;
@@ -354,16 +356,18 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
 
   const mem = new EmuMemory(opts.limits.rssBytes);
   const foreign = opts.foreign ?? null;
+  const layoutCodeVa = foreign !== null ? foreign.codeVa : (opts.codeVa ?? 0);
+  const layoutRoRegions = foreign !== null ? foreign.roRegions : (opts.roRegions ?? []);
   let codeBase: number = CODE_BASE;
   let codeMapSize: number = roundPage(opts.code.length);
-  if (foreign !== null && (foreign.roRegions.length > 0 || foreign.codeVa !== 0)) {
-    const codePageLo = Math.floor(foreign.codeVa / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
-    const codePageHi = Math.ceil((foreign.codeVa + opts.code.length) / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
+  if (layoutRoRegions.length > 0 || layoutCodeVa !== 0) {
+    const codePageLo = Math.floor(layoutCodeVa / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
+    const codePageHi = Math.ceil((layoutCodeVa + opts.code.length) / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
     let spanLo = codePageLo;
     let spanHi = codePageHi;
     const roRanges: { lo: number; hi: number; va: number; bytes: Uint8Array }[] = [];
-    for (let r = 0; r < foreign.roRegions.length; r++) {
-      const reg = foreign.roRegions[r] as EmuForeignRoRegion;
+    for (let r = 0; r < layoutRoRegions.length; r++) {
+      const reg = layoutRoRegions[r] as EmuForeignRoRegion;
       if (reg.bytes.length === 0) continue;
       const rLo = Math.floor(reg.va / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
       const rHi = Math.ceil((reg.va + reg.bytes.length) / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
@@ -385,7 +389,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
     }
     const codePageMapped = CODE_BASE + (codePageLo - spanLo);
     codeMapSize = codePageHi - codePageLo;
-    codeBase = CODE_BASE + (foreign.codeVa - spanLo);
+    codeBase = CODE_BASE + (layoutCodeVa - spanLo);
     if (!mem.mapPages(codePageMapped, codeMapSize, PERM_R | PERM_X, true)) {
       return errorReply("rss-limit-exceeded", "leaf code exceeds rss limit");
     }

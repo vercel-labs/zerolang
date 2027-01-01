@@ -1,0 +1,137 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "lit_edge_plume_8steps",
+      "buffers": {
+        "grid": "0000000000000000cdcc4c3f9a99993f00000000cdcc4c3e0000803f0000c03fcdcccc3d0000003f9a99993f0000803f00000000cdcccc3dcdcccc3ecdcc4c3e",
+        "ray": "0000803f0000803f000040400000803f00008040000020409a99993f0000c03f0000803ecdcc4c3d0ad7a33d9a99193e080000003333b33e",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "density_grid": {
+          "buffer": "grid",
+          "offset": 0,
+          "len": 64
+        },
+        "w": 4,
+        "h": 4,
+        "ray_desc": {
+          "buffer": "ray",
+          "offset": 0,
+          "len": 56
+        },
+        "out_rgba": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "steps_marched": 8
+      },
+      "post": {
+        "out": "9693033e626fee3da2e20d3e07a73d3f"
+      }
+    },
+    {
+      "name": "empty_sky_transparent",
+      "buffers": {
+        "grid": "0000000000000000cdcc4c3f9a99993f00000000cdcc4c3e0000803f0000c03fcdcccc3d0000003f9a99993f0000803f00000000cdcccc3dcdcccc3ecdcc4c3e",
+        "ray": "000000000000000000000000000040400000a0400000a0400000a040000000400000003fcdcccc3dcdcc4c3ecdcccc3e040000000000003f",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "density_grid": {
+          "buffer": "grid",
+          "offset": 0,
+          "len": 64
+        },
+        "w": 4,
+        "h": 4,
+        "ray_desc": {
+          "buffer": "ray",
+          "offset": 0,
+          "len": 56
+        },
+        "out_rgba": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "steps_marched": 4
+      },
+      "post": {
+        "out": "cdcccc3dcdcc4c3ecdcccc3e0000803f"
+      }
+    },
+    {
+      "name": "clamped_zero_steps",
+      "buffers": {
+        "grid": "0000000000000000cdcc4c3f9a99993f00000000cdcc4c3e0000803f0000c03fcdcccc3d0000003f9a99993f0000803f00000000cdcccc3dcdcccc3ecdcc4c3e",
+        "ray": "00000040000000400000000000000000000040400000c03f0000003f0000803f0000003f000000000000000000000000000000000000003f",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "density_grid": {
+          "buffer": "grid",
+          "offset": 0,
+          "len": 64
+        },
+        "w": 4,
+        "h": 4,
+        "ray_desc": {
+          "buffer": "ray",
+          "offset": 0,
+          "len": 56
+        },
+        "out_rgba": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "steps_marched": 1
+      },
+      "post": {
+        "out": "68b7d23f68b7523f457a8c3e4e6a9b3e"
+      }
+    },
+    {
+      "name": "zero_dims_noop",
+      "buffers": {
+        "grid": "0000000000000000cdcc4c3f9a99993f00000000cdcc4c3e0000803f0000c03fcdcccc3d0000003f9a99993f0000803f00000000cdcccc3dcdcccc3ecdcc4c3e",
+        "ray": "00000000000000000000803f0000803f0000803f0000803f0000803f0000803f00000000000000000000000000000000040000000000003f",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "density_grid": {
+          "buffer": "grid",
+          "offset": 0,
+          "len": 64
+        },
+        "w": 0,
+        "h": 4,
+        "ray_desc": {
+          "buffer": "ray",
+          "offset": 0,
+          "len": 56
+        },
+        "out_rgba": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "steps_marched": 0
+      },
+      "post": {
+        "out": "00000000000000000000000000000000"
+      }
+    }
+  ]
+}

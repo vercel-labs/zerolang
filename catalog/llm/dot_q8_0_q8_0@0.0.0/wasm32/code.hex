@@ -1,0 +1,186 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 08                                           ; type section (8 bytes)
+000a: 01 60 03 7f 7f 7f 01 7f                         ; type 0: (i32, i32, i32) -> i32
+0012: 03 02                                           ; function section (2 bytes)
+0014: 01 00                                           ; func 0 -> type 0
+0016: 05 04                                           ; memory section (4 bytes)
+0018: 01 01 01 01                                     ; memory 0: min 1 page, max 1 page
+001c: 07 1a                                           ; export section (26 bytes)
+001e: 02                                              ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" -> mem 0
+0028: 0d 64 6f 74 5f 71 38 5f 30 5f 71 38 5f 30 00 00 ; export "dot_q8_0_q8_0" -> func 0
+0038: 0a c8 06                                        ; code section (840 bytes)
+003b: 01                                              ; 1 function body
+003c: c5 06                                           ; body size 837 bytes
+003e: 01 0b 7f                                        ; 11 locals of i32 (3..13: b, h, s, e, m, isum, acc, dw, dx, wp, xp)
+0041: 20 02 41 f8 00 4b 04 40 41 00 0f 0b             ; if nb > 120 return 0
+004d: 20 00 41 90 e0 03 4b 04 40 41 00 0f 0b          ; if w > 61456 return 0
+005a: 20 01 41 90 e0 03 4b 04 40 41 00 0f 0b          ; if x > 61456 return 0
+0067: 41 00                                           ; i32.const 0
+0069: 21 09                                           ; local.set 9 (acc = +0.0f)
+006b: 41 00                                           ; i32.const 0
+006d: 21 03                                           ; local.set 3 (b = 0)
+006f: 02 40                                           ; block $done
+0071: 03 40                                           ; loop $blk_loop
+0073: 20 03                                           ; local.get 3 (b)
+0075: 20 02                                           ; local.get 2 (nb)
+0077: 4f                                              ; i32.ge_u
+0078: 0d 01                                           ; br_if 1 ($done)
+007a: 20 03 41 22 6c 21 04                            ; h = b * 34
+0081: 20 00 20 04 6a 21 0c                            ; wp = w + h
+0088: 20 01 20 04 6a 21 0d                            ; xp = x + h
+008f: 20 0c                                           ; local.get 12 (wp)
+0091: 2f 00 00                                        ; i32.load16_u offset=0
+0094: 21 04                                           ; local.set 4 (h)
+0096: 20 04                                           ; local.get 4
+0098: 41 80 80 02                                     ; i32.const 0x8000
+009c: 71                                              ; i32.and
+009d: 41 10                                           ; i32.const 16
+009f: 74                                              ; i32.shl
+00a0: 21 05                                           ; local.set 5 (s)
+00a2: 20 04                                           ; local.get 4
+00a4: 41 0a                                           ; i32.const 10
+00a6: 76                                              ; i32.shr_u
+00a7: 41 1f                                           ; i32.const 31
+00a9: 71                                              ; i32.and
+00aa: 21 06                                           ; local.set 6 (e)
+00ac: 20 04                                           ; local.get 4
+00ae: 41 ff 07                                        ; i32.const 0x3ff
+00b1: 71                                              ; i32.and
+00b2: 21 07                                           ; local.set 7 (m)
+00b4: 20 06                                           ; local.get 6 (e)
+00b6: 45                                              ; i32.eqz
+00b7: 04 7f                                           ; if (result i32) [e == 0]
+00b9: 20 07                                           ; local.get 7 (m)
+00bb: 45                                              ; i32.eqz
+00bc: 04 7f                                           ; if (result i32) [m == 0]
+00be: 20 05                                           ; local.get 5 (s: +-0.0f)
+00c0: 05                                              ; else [subnormal]
+00c1: 20 07                                           ; local.get 7 (m)
+00c3: 41 00                                           ; i32.const 0
+00c5: 20 07                                           ; local.get 7 (m)
+00c7: 6b                                              ; i32.sub (-m)
+00c8: 20 05                                           ; local.get 5 (s)
+00ca: 45                                              ; i32.eqz
+00cb: 1b                                              ; select (s==0 ? m : -m)
+00cc: b2                                              ; f32.convert_i32_s
+00cd: 43 00 00 80 33                                  ; f32.const 2^-24
+00d2: 94                                              ; f32.mul
+00d3: bc                                              ; i32.reinterpret_f32
+00d4: 0b                                              ; end
+00d5: 05                                              ; else [normal / inf / nan]
+00d6: 20 07                                           ; local.get 7 (m)
+00d8: 41 0d                                           ; i32.const 13
+00da: 74                                              ; i32.shl
+00db: 41 ff 01                                        ; i32.const 255
+00de: 20 06                                           ; local.get 6 (e)
+00e0: 41 f0 00                                        ; i32.const 112
+00e3: 6a                                              ; i32.add
+00e4: 20 06                                           ; local.get 6 (e)
+00e6: 41 1f                                           ; i32.const 31
+00e8: 46                                              ; i32.eq
+00e9: 1b                                              ; select (e==31 ? 255 : e+112)
+00ea: 41 17                                           ; i32.const 23
+00ec: 74                                              ; i32.shl
+00ed: 72                                              ; i32.or
+00ee: 20 05                                           ; local.get 5 (s)
+00f0: 72                                              ; i32.or
+00f1: 0b                                              ; end
+00f2: 21 0a                                           ; local.set 10 (dw_bits)
+00f4: 20 0d                                           ; local.get 13 (xp)
+00f6: 2f 00 00                                        ; i32.load16_u offset=0
+00f9: 21 04                                           ; local.set 4 (h)
+00fb: 20 04                                           ; local.get 4
+00fd: 41 80 80 02                                     ; i32.const 0x8000
+0101: 71                                              ; i32.and
+0102: 41 10                                           ; i32.const 16
+0104: 74                                              ; i32.shl
+0105: 21 05                                           ; local.set 5 (s)
+0107: 20 04                                           ; local.get 4
+0109: 41 0a                                           ; i32.const 10
+010b: 76                                              ; i32.shr_u
+010c: 41 1f                                           ; i32.const 31
+010e: 71                                              ; i32.and
+010f: 21 06                                           ; local.set 6 (e)
+0111: 20 04                                           ; local.get 4
+0113: 41 ff 07                                        ; i32.const 0x3ff
+0116: 71                                              ; i32.and
+0117: 21 07                                           ; local.set 7 (m)
+0119: 20 06                                           ; local.get 6 (e)
+011b: 45                                              ; i32.eqz
+011c: 04 7f                                           ; if (result i32) [e == 0]
+011e: 20 07                                           ; local.get 7 (m)
+0120: 45                                              ; i32.eqz
+0121: 04 7f                                           ; if (result i32) [m == 0]
+0123: 20 05                                           ; local.get 5 (s: +-0.0f)
+0125: 05                                              ; else [subnormal]
+0126: 20 07                                           ; local.get 7 (m)
+0128: 41 00                                           ; i32.const 0
+012a: 20 07                                           ; local.get 7 (m)
+012c: 6b                                              ; i32.sub (-m)
+012d: 20 05                                           ; local.get 5 (s)
+012f: 45                                              ; i32.eqz
+0130: 1b                                              ; select (s==0 ? m : -m)
+0131: b2                                              ; f32.convert_i32_s
+0132: 43 00 00 80 33                                  ; f32.const 2^-24
+0137: 94                                              ; f32.mul
+0138: bc                                              ; i32.reinterpret_f32
+0139: 0b                                              ; end
+013a: 05                                              ; else [normal / inf / nan]
+013b: 20 07                                           ; local.get 7 (m)
+013d: 41 0d                                           ; i32.const 13
+013f: 74                                              ; i32.shl
+0140: 41 ff 01                                        ; i32.const 255
+0143: 20 06                                           ; local.get 6 (e)
+0145: 41 f0 00                                        ; i32.const 112
+0148: 6a                                              ; i32.add
+0149: 20 06                                           ; local.get 6 (e)
+014b: 41 1f                                           ; i32.const 31
+014d: 46                                              ; i32.eq
+014e: 1b                                              ; select (e==31 ? 255 : e+112)
+014f: 41 17                                           ; i32.const 23
+0151: 74                                              ; i32.shl
+0152: 72                                              ; i32.or
+0153: 20 05                                           ; local.get 5 (s)
+0155: 72                                              ; i32.or
+0156: 0b                                              ; end
+0157: 21 0b                                           ; local.set 11 (dx_bits)
+0159: 20 0a be 20 0b be 94 bc 21 0a                   ; dw = f32(dw) * f32(dx)
+0163: 41 00 21 08                                     ; isum = 0
+0167: 20 08 20 0c 2c 00 02 20 0d 2c 00 02 6c 6a 21 08 ; elem 0
+0177: 20 08 20 0c 2c 00 03 20 0d 2c 00 03 6c 6a 21 08 ; elem 1
+0187: 20 08 20 0c 2c 00 04 20 0d 2c 00 04 6c 6a 21 08 ; elem 2
+0197: 20 08 20 0c 2c 00 05 20 0d 2c 00 05 6c 6a 21 08 ; elem 3
+01a7: 20 08 20 0c 2c 00 06 20 0d 2c 00 06 6c 6a 21 08 ; elem 4
+01b7: 20 08 20 0c 2c 00 07 20 0d 2c 00 07 6c 6a 21 08 ; elem 5
+01c7: 20 08 20 0c 2c 00 08 20 0d 2c 00 08 6c 6a 21 08 ; elem 6
+01d7: 20 08 20 0c 2c 00 09 20 0d 2c 00 09 6c 6a 21 08 ; elem 7
+01e7: 20 08 20 0c 2c 00 0a 20 0d 2c 00 0a 6c 6a 21 08 ; elem 8
+01f7: 20 08 20 0c 2c 00 0b 20 0d 2c 00 0b 6c 6a 21 08 ; elem 9
+0207: 20 08 20 0c 2c 00 0c 20 0d 2c 00 0c 6c 6a 21 08 ; elem 10
+0217: 20 08 20 0c 2c 00 0d 20 0d 2c 00 0d 6c 6a 21 08 ; elem 11
+0227: 20 08 20 0c 2c 00 0e 20 0d 2c 00 0e 6c 6a 21 08 ; elem 12
+0237: 20 08 20 0c 2c 00 0f 20 0d 2c 00 0f 6c 6a 21 08 ; elem 13
+0247: 20 08 20 0c 2c 00 10 20 0d 2c 00 10 6c 6a 21 08 ; elem 14
+0257: 20 08 20 0c 2c 00 11 20 0d 2c 00 11 6c 6a 21 08 ; elem 15
+0267: 20 08 20 0c 2c 00 12 20 0d 2c 00 12 6c 6a 21 08 ; elem 16
+0277: 20 08 20 0c 2c 00 13 20 0d 2c 00 13 6c 6a 21 08 ; elem 17
+0287: 20 08 20 0c 2c 00 14 20 0d 2c 00 14 6c 6a 21 08 ; elem 18
+0297: 20 08 20 0c 2c 00 15 20 0d 2c 00 15 6c 6a 21 08 ; elem 19
+02a7: 20 08 20 0c 2c 00 16 20 0d 2c 00 16 6c 6a 21 08 ; elem 20
+02b7: 20 08 20 0c 2c 00 17 20 0d 2c 00 17 6c 6a 21 08 ; elem 21
+02c7: 20 08 20 0c 2c 00 18 20 0d 2c 00 18 6c 6a 21 08 ; elem 22
+02d7: 20 08 20 0c 2c 00 19 20 0d 2c 00 19 6c 6a 21 08 ; elem 23
+02e7: 20 08 20 0c 2c 00 1a 20 0d 2c 00 1a 6c 6a 21 08 ; elem 24
+02f7: 20 08 20 0c 2c 00 1b 20 0d 2c 00 1b 6c 6a 21 08 ; elem 25
+0307: 20 08 20 0c 2c 00 1c 20 0d 2c 00 1c 6c 6a 21 08 ; elem 26
+0317: 20 08 20 0c 2c 00 1d 20 0d 2c 00 1d 6c 6a 21 08 ; elem 27
+0327: 20 08 20 0c 2c 00 1e 20 0d 2c 00 1e 6c 6a 21 08 ; elem 28
+0337: 20 08 20 0c 2c 00 1f 20 0d 2c 00 1f 6c 6a 21 08 ; elem 29
+0347: 20 08 20 0c 2c 00 20 20 0d 2c 00 20 6c 6a 21 08 ; elem 30
+0357: 20 08 20 0c 2c 00 21 20 0d 2c 00 21 6c 6a 21 08 ; elem 31
+0367: 20 09 be 20 0a be 20 08 b2 94 92 bc 21 09       ; acc += scale * float(isum)
+0375: 20 03 41 01 6a 21 03                            ; b += 1
+037c: 0c 00 0b 0b                                     ; br 0; end loop; end block
+0380: 20 09 0b                                        ; local.get 9 (acc); end func

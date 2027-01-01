@@ -1,0 +1,36 @@
+0000: 00 61 73 6d                                                                                              ; magic \0asm
+0004: 01 00 00 00                                                                                              ; version 1
+0008: 01 0a                                                                                                    ; type section
+000a: 01 60 05 7f 7f 7f 7f 7f 01 7f                                                                            ; (dst, dst_cap, src, src_len, params) -> i32
+0014: 03 02                                                                                                    ; func section
+0016: 01 00                                                                                                    ; func 0 -> type 0
+0018: 05 06                                                                                                    ; memory section
+001a: 01 01 80 02 80 02                                                                                        ; min=256 max=256 (16 MiB static!)
+0020: 07 1b                                                                                                    ; export section (2 + 10 + 17 = 29 = 0x1d)
+0022: 02                                                                                                       ; 2 exports
+0023: 06 6d 65 6d 6f 72 79 02 00                                                                               ; "memory"
+002c: 0e 62 6c 75 72 5f 62 6f 78 5f 31 64 5f 75 38 00 00                                                       ; "blur_box_1d_u8"
+003d: 0a c0 04                                                                                                 ; code section
+0040: 01                                                                                                       ; 1 body
+0041: bd 04                                                                                                    ; body 0
+0043: 02 09 7f 01 7e                                                                                           ; 9 i32 locals (5=n,6=rad,7=invw,8=dstr,9=sstr,10=i,11=idx,12=addr,13=val) + 1 i64 (14=acc)
+0048: 20 01 41 80 80 80 08 4b 04 40 41 7f 0f 0b 20 03 41 80 80 80 08 4b 04 40 41 7f 0f 0b                      ; guard dst_cap, src_len <= 16 MiB
+0064: 20 00 41 80 80 80 08 20 01 6b 4b 04 40 41 7f 0f 0b 20 02 41 80 80 80 08 20 03 6b 4b 04 40 41 7f 0f 0b    ; guard dst, src in 16 MiB
+0086: 20 04 41 ec ff ff 07 4b 04 40 41 7f 0f 0b                                                                ; guard params (20B <= 16777216-20 = 16777196 = 0xffffec -> ec ff ff 07)
+0094: 20 04 28 02 00 22 05 45 04 40 41 00 0f 0b 20 05 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; n=params[0]; n==0->0; n>65536->-1
+00af: 20 04 28 02 04 22 06 41 00 48 04 40 41 00 21 06 05 20 06 41 10 4a 04 40 41 10 21 06 0b 0b                ; clamp radius [0,16]
+00cd: 20 04 28 02 08 21 07 20 04 28 02 0c 22 08 45 04 40 41 7f 0f 0b 20 04 28 02 10 22 09 45 04 40 41 7f 0f 0b ; invw, dstr!=0, sstr!=0
+00f0: 20 08 41 80 80 80 08 4b 04 40 41 7f 0f 0b 20 09 41 80 80 80 08 4b 04 40 41 7f 0f 0b                      ; strides <= 16 MiB
+010c: 20 05 41 01 6b ad 20 08 ad 7e 20 01 ad 5a 04 40 41 7f 0f 0b 20 05 41 01 6b ad 20 09 ad 7e 20 03 ad 5a 04 40 41 7f 0f 0b ; (n-1)*stride < cap in u64!
+0134: 20 02 41 ff ff ff 07 4b 04 40 41 7f 0f 0b 20 02 2d 00 00 ad 20 06 41 01 6a ad 7e 21 0e                   ; acc = u64(src[0]) * (rad+1)
+0151: 41 01 21 0a 02 40 03 40 20 0a 20 06 4b 0d 01                                                             ; init loop i = 1..rad
+0160: 20 0a 20 05 49 04 40 20 0a 21 0b 05 20 05 41 01 6b 21 0b 0b                                              ; idx = min(i, n-1)
+0174: 20 02 20 0b 20 09 6c 6a 22 0c 41 ff ff ff 07 4b 04 40 41 7f 0f 0b 20 0e 20 0c 2d 00 00 ad 7c 21 0e 20 0a 41 01 6a 21 0a 0c 00 0b 0b ; acc += src[idx*sstr]
+01a0: 41 00 21 0a 02 40 03 40 20 0a 20 05 4f 0d 01                                                             ; main loop i = 0..n-1
+01af: 20 0e 20 07 ac 7e 42 80 80 02 7c 42 10 87 a7 22 0d 41 00 48 04 40 41 00 21 0d 05 20 0d 41 ff 01 4a 04 40 41 ff 01 21 0d 0b 0b ; val = clamp((acc*invw+32768)>>16, 0, 255)
+01d9: 20 00 20 0a 20 08 6c 6a 22 0c 41 ff ff ff 07 4b 04 40 41 7f 0f 0b 20 0c 20 0d 3a 00 00                   ; dst[i*dstr] = val
+01f6: 20 0a 20 06 6a 41 01 6a 22 0b 20 05 4f 04 40 20 05 41 01 6b 21 0b 0b                                     ; add_idx = min(i+rad+1, n-1)
+020d: 20 02 20 0b 20 09 6c 6a 22 0c 41 ff ff ff 07 4b 04 40 41 7f 0f 0b 20 0e 20 0c 2d 00 00 ad 7c 21 0e       ; acc += src[add_idx*sstr]
+022e: 20 0a 20 06 4f 04 40 20 0a 20 06 6b 21 0b 05 41 00 21 0b 0b 20 0b 20 05 4f 04 40 20 05 41 01 6b 21 0b 0b ; sub_idx = max(0, i-rad)
+0251: 20 02 20 0b 20 09 6c 6a 22 0c 41 ff ff ff 07 4b 04 40 41 7f 0f 0b 20 0e 20 0c 2d 00 00 ad 7d 21 0e       ; acc -= src[sub_idx*sstr]
+0272: 20 0a 41 01 6a 21 0a 0c 00 0b 0b 20 05 0b                                                                ; i++, br 0; return n

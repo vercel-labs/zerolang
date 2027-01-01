@@ -1,0 +1,37 @@
+0000: 00 61 73 6d                                                                      ; magic \0asm
+0004: 01 00 00 00                                                                      ; version 1
+0008: 01 09                                                                            ; type section (9 bytes)
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                       ; type 0: (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                            ; function section (2 bytes)
+0015: 01 00                                                                            ; func 0 -> type 0
+0017: 05 04                                                                            ; memory section (4 bytes)
+0019: 01 01 01 01                                                                      ; memory 0: min 1 page, max 1 page
+001d: 07 1b                                                                            ; export section (27 bytes)
+001f: 02                                                                               ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                       ; export "memory" -> mem 0
+0029: 0e 62 70 65 5f 6d 65 72 67 65 5f 73 74 65 70 00 00                               ; export "bpe_merge_step" -> func 0
+003a: 0a 8b 03                                                                         ; code section
+003d: 01                                                                               ; 1 function body
+003e: 88 03                                                                            ; body size
+0040: 01 0a 7f                                                                         ; locals: 10 i32 (4: r, 5: rp, 6: i, 7: w, 8: a, 9: b, 10: nid, 11: v, 12: found, 13: skip)
+0043: 20 01 41 80 02 4b 04 40 41 00 0f 0b                                              ; if n_toks > 256 return 0
+004f: 20 03 41 80 04 4b 04 40 41 00 0f 0b                                              ; if n_merges > 512 return 0
+005b: 20 00 41 f8 df 03 4b 04 40 41 00 0f 0b                                           ; if toks > 61432 return 0
+0068: 20 02 41 f0 bf 02 4b 04 40 41 00 0f 0b                                           ; if merges > 40944 return 0
+0075: 20 01 41 02 49 20 03 45 72 04 40 20 01 0f 0b                                     ; if n_toks < 2 || n_merges == 0 return n_toks
+0084: 41 00 21 04 41 00 21 0c                                                          ; r = 0; found = 0
+008c: 02 40 03 40                                                                      ; block $r_done; loop $rule_loop
+0090: 20 04 20 03 4f 0d 01                                                             ; rule_loop: if r >= n_merges br $r_done
+0097: 20 02 20 04 41 0c 6c 6a 22 05 28 02 00 21 08 20 05 28 02 04 21 09 41 00 21 06    ; rp = merges + r*12; a = rp[0]; b = rp[1]; i = 0
+00b1: 02 40 03 40                                                                      ; block $p_done; loop $pair_loop
+00b5: 20 06 41 01 6a 20 01 4f 0d 01                                                    ; pair_loop: if i + 1 >= n_toks br $p_done
+00bf: 20 00 20 06 41 02 74 6a 28 02 00 20 08 46 20 00 20 06 41 01 6a 41 02 74 6a 28 02 00 20 09 46 71 04 40 20 05 28 02 08 21 0a 41 01 21 0c 0c 04 0b ; if toks[i]==a && toks[i+1]==b { nid=rp[2]; found=1; br $r_done }
+00ef: 20 06 41 01 6a 21 06 0c 00 0b 0b                                                 ; i += 1; br $pair_loop; end
+00fa: 20 04 41 01 6a 21 04 0c 00 0b 0b                                                 ; r += 1; br $rule_loop; end
+0105: 20 0c 45 04 40 20 01 0f 0b 20 01 41 02 46 04 40 20 00 20 0a 36 02 00 41 01 0f 0b ; after_rules: if !found return n_toks; if n_toks==2 { toks[0]=nid; return 1 }
+0120: 41 00 21 07 41 00 21 06 41 00 21 0d                                              ; w = 0; i = 0; skip = 0
+012c: 02 40 03 40                                                                      ; block $c_done; loop $compact_loop
+0130: 20 06 20 01 4f 0d 01 20 07 20 01 4f 0d 01                                        ; compact_loop: if i >= n_toks || w >= n_toks br $c_done
+013e: 20 0d 04 40 41 00 21 0d 05 20 00 20 06 41 02 74 6a 28 02 00 22 0b 20 08 46 20 06 41 01 6a 20 01 49 71 04 40 20 00 20 06 41 01 6a 41 02 74 6a 28 02 00 20 09 46 04 40 20 00 20 07 41 02 74 6a 20 0a 36 02 00 20 07 41 01 6a 21 07 41 01 21 0d 05 20 00 20 07 41 02 74 6a 20 0b 36 02 00 20 07 41 01 6a 21 07 0b 05 20 00 20 07 41 02 74 6a 20 0b 36 02 00 20 07 41 01 6a 21 07 0b 0b ; if skip { skip=0 } else if v==a && i+1<n_toks && toks[i+1]==b { toks[w]=nid; w+=1; skip=1 } else { toks[w]=v; w+=1 }
+01ba: 20 06 41 01 6a 21 06 0c 00 0b 0b                                                 ; i += 1; br $compact_loop; end
+01c5: 20 07 0b                                                                         ; return w; end func

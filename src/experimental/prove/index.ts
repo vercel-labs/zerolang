@@ -98,6 +98,15 @@ export {
   type VerifyReceiptResult,
 } from "./verify-receipt.ts";
 export {
+  NATIVE_PATCH_PROOF_SCHEMA,
+  NATIVE_PATCH_PROVER_VERSION,
+  proveEquivOrig,
+  type EquivOrigCounterexample,
+  type NativePatchProofEvidenceDoc,
+  type ProveEquivOrigInput,
+  type ProveEquivOrigReport,
+} from "./equiv-orig.ts";
+export {
   PROVE_FEATURE,
   checkProveCacheReadOnly,
   runPromotedProveCommand,
@@ -295,8 +304,14 @@ export {
   crosscheckSolversSideBySide,
   elapsedBudgetMs,
   isBitwuzlaEligible,
+  DEFAULT_SOLVER_SEED,
   MAX_SOLVER_RLIMIT,
+  MAX_SOLVER_SEED,
+  MAX_SOLVER_TIMEOUT_MS,
   MIN_SOLVER_RLIMIT,
+  Z3_DETERMINISTIC_ARGV,
+  normalizeSolverSeed,
+  z3DeterministicArgv,
   parseBitwuzlaStatsOutput,
   parseZ3StatsOutput,
   raceSolversSideBySide,

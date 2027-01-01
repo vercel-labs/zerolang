@@ -119,10 +119,13 @@
       "files": {
         "intent.md": "sha256:d4e7278a448c82a043860d558ccf58474455a649b38f1ec03d08e021871d59f9",
         "tests/public.json": "sha256:27ad40e14e187b6b74bd4244e35eb317c5c9d876c75a37110cb7fc515bfae317",
-        "x86_64/code.hex": "sha256:d4adf17d11297f227cca422c40c9f8392dd1b58abbb9a0743facfbeeba77c8c4"
+        "x86_64/code.hex": "sha256:d4adf17d11297f227cca422c40c9f8392dd1b58abbb9a0743facfbeeba77c8c4",
+        "x86_64/proof.json": "sha256:4a26f48a0704e1b462dde33a7a71837cd8826c8c9806b198a93c894f2cf84ab1",
+        "x86_64/spec.json": "sha256:ffb6e4e7700cef108317e803655f8a2926f7392f989146df96ad7e244c753fa2"
       },
-      "bundle_digest": "sha256:81cd780be91db58db1e7eebc4f1f49040274d967b2d816ee7ca4fd317d8c7252",
-      "tests_digest": "sha256:7e09de74eeaaf40528e81bb4112126772fd26580a779a1feaa1f9e768cd58da9"
+      "bundle_digest": "sha256:e2d2e7ca2b6074b8dc9acaecb2466fcb49159661120c5e3391083d3bbefe2ccd",
+      "tests_digest": "sha256:7e09de74eeaaf40528e81bb4112126772fd26580a779a1feaa1f9e768cd58da9",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): mem_unchanged_all, status in 0..3 (val == 0 on error), empty -> 1, invalid first byte -> 2, exact 1- and 2-digit decimal parse witnesses (and 2nd-byte invalid rejection), and loop termination; longer inputs and UINT64_MAX overflow are additionally verified by the concrete test suite."
     },
     "arm64": {
       "id": "core-arm64/parse_u64_dec",
@@ -253,11 +256,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:1993f3300b89a63fa3e16046d97f55d28b38c81515ed711006b7d42f06eb879c",
+        "arm64/proof.json": "sha256:83151b4af35c9d9c8691cf99dad3a492759757174d3a1d4d01faac7fc500a7f0",
+        "arm64/spec.json": "sha256:ffb6e4e7700cef108317e803655f8a2926f7392f989146df96ad7e244c753fa2",
         "intent.md": "sha256:d4e7278a448c82a043860d558ccf58474455a649b38f1ec03d08e021871d59f9",
         "tests/public.json": "sha256:27ad40e14e187b6b74bd4244e35eb317c5c9d876c75a37110cb7fc515bfae317"
       },
-      "bundle_digest": "sha256:9f9b03975022a4d5ae653f2ce9e29ad0ea4b3db82daad1ea779645dbf4ea1215",
-      "tests_digest": "sha256:7e09de74eeaaf40528e81bb4112126772fd26580a779a1feaa1f9e768cd58da9"
+      "bundle_digest": "sha256:c392485d47894d7e588ff7b368b2e724dc36a6383fd0f6fa43773581ea9543a6",
+      "tests_digest": "sha256:7e09de74eeaaf40528e81bb4112126772fd26580a779a1feaa1f9e768cd58da9",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): mem_unchanged_all, status in 0..3 (val == 0 on error), empty -> 1, invalid first byte -> 2, exact 1- and 2-digit decimal parse witnesses (and 2nd-byte invalid rejection), and loop termination; longer inputs and UINT64_MAX overflow are additionally verified by the concrete test suite."
     },
     "wasm32": {
       "id": "core-wasm/parse_u64_dec",
@@ -311,10 +317,13 @@
       "files": {
         "intent.md": "sha256:d4e7278a448c82a043860d558ccf58474455a649b38f1ec03d08e021871d59f9",
         "wasm32/code.hex": "sha256:9162116d2cbc77799b3047b69dd45ee565a4a8e6dee63bbbac8430e1f2170a86",
+        "wasm32/proof.json": "sha256:94b5e9c9a56048bda37a6af0f9edae89f0452076c3b9a1e8f6af5092d5cf9ab1",
+        "wasm32/spec.json": "sha256:62a4bb54b35f29e591c93b7711503dd8fb8a4ec4f29911e2a4d4240f04b620b4",
         "wasm32/tests/public.json": "sha256:40ccfe3f014ef37ebfba285b551a1218a081ac777d5f2e89ec99f7d2ca2eb690"
       },
-      "bundle_digest": "sha256:f04b17f26639917d5b604c8b7c27f4215d819a4564438c8f6f21baf617021a1f",
-      "tests_digest": "sha256:b600cc8186fb3bfa9f3e544884175ee4a4a03e89093b78399ddd5f650cd5378c"
+      "bundle_digest": "sha256:985ebd42b55e70ed6214208e4e966bfba90dfd14f6f9714e40d6e71296a1df9c",
+      "tests_digest": "sha256:b600cc8186fb3bfa9f3e544884175ee4a4a03e89093b78399ddd5f650cd5378c",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): OOB -> -1 + mem_unchanged_all, valid -> err in 0..3 & frame_outside(out_ptr, 0, 12) (out_ptr[0..8]==0 on error), empty -> 1, invalid first byte -> 2, exact 1- and 2-digit decimal parse witnesses (and 2nd-byte invalid rejection), and loop termination; longer inputs and UINT64_MAX overflow are additionally verified by the concrete test suite."
     }
   }
 }

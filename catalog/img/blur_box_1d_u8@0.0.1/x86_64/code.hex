@@ -1,0 +1,135 @@
+0000: 53                           ; push rbx
+0001: 41 54                        ; push r12
+0003: 41 55                        ; push r13
+0005: 41 56                        ; push r14
+0007: 41 57                        ; push r15
+0009: 48 81 fe 00 00 00 01         ; cmp rsi, 16777216 ; dst_cap <= 16 MiB?
+0010: 0f 87 e0 01 00 00            ; ja ret_err                     ; -> 0x1f6
+0016: 48 81 f9 00 00 00 01         ; cmp rcx, 16777216 ; src_len <= 16 MiB?
+001d: 0f 87 d3 01 00 00            ; ja ret_err                     ; -> 0x1f6
+0023: 45 8b 08                     ; mov r9d, dword [r8] ; r9 = n
+0026: 4d 85 c9                     ; test r9, r9
+0029: 0f 84 bb 01 00 00            ; jz ret_zero                    ; -> 0x1ea
+002f: 49 81 f9 00 00 01 00         ; cmp r9, 65536 ; n <= 65536?
+0036: 0f 87 ba 01 00 00            ; ja ret_err                     ; -> 0x1f6
+003c: 4d 63 50 04                  ; movsxd r10, dword [r8+4] ; r10 = radius
+0040: 4d 85 d2                     ; test r10, r10
+0043: 0f 89 03 00 00 00            ; jns r_nonneg                   ; -> 0x04c
+0049: 45 31 d2                     ; xor r10d, r10d
+004c: 49 83 fa 10                  ; r_nonneg: cmp r10, 16
+0050: 0f 86 06 00 00 00            ; jbe r_ok                       ; -> 0x05c
+0056: 41 ba 10 00 00 00            ; mov r10d, 16
+005c: 4d 63 58 08                  ; r_ok: movsxd r11, dword [r8+8] ; r11 = inv_w_q16
+0060: 45 8b 60 0c                  ; mov r12d, dword [r8+12] ; r12 = dst_stride
+0064: 45 8b 68 10                  ; mov r13d, dword [r8+16] ; r13 = src_stride
+0068: 4d 85 e4                     ; test r12, r12
+006b: 0f 84 85 01 00 00            ; jz ret_err                     ; -> 0x1f6
+0071: 4d 85 ed                     ; test r13, r13
+0074: 0f 84 7c 01 00 00            ; jz ret_err                     ; -> 0x1f6
+007a: 49 81 fc 00 00 00 01         ; cmp r12, 16777216
+0081: 0f 87 6f 01 00 00            ; ja ret_err                     ; -> 0x1f6
+0087: 49 81 fd 00 00 00 01         ; cmp r13, 16777216
+008e: 0f 87 62 01 00 00            ; ja ret_err                     ; -> 0x1f6
+0094: 4d 8d 71 ff                  ; lea r14, [r9-1] ; r14 = n - 1
+0098: 4c 89 f0                     ; mov rax, r14
+009b: 49 0f af c4                  ; imul rax, r12 ; (n-1)*dst_stride
+009f: 48 39 f0                     ; cmp rax, rsi
+00a2: 0f 83 4e 01 00 00            ; jae ret_err                    ; -> 0x1f6
+00a8: 4c 89 f0                     ; mov rax, r14
+00ab: 49 0f af c5                  ; imul rax, r13 ; (n-1)*src_stride
+00af: 89 c0                        ; mov eax, eax ; zero-extend off
+00b1: 48 39 c8                     ; cmp rax, rcx
+00b4: 0f 83 3c 01 00 00            ; jae ret_err                    ; -> 0x1f6
+00ba: 48 85 c9                     ; test rcx, rcx ; prove src_len >= 1
+00bd: 0f 84 33 01 00 00            ; jz ret_err                     ; -> 0x1f6
+00c3: 44 0f b6 3a                  ; movzx r15d, byte [rdx] ; src[0]
+00c7: 49 8d 42 01                  ; lea rax, [r10+1] ; radius + 1
+00cb: 4c 0f af f8                  ; imul r15, rax ; r15 = acc = src[0] * (radius + 1)
+00cf: bb 01 00 00 00               ; mov ebx, 1 ; rbx = i = 1..radius
+00d4: 48 83 fb 10                  ; init_lp: cmp rbx, 16
+00d8: 0f 87 39 00 00 00            ; ja init_dn                     ; -> 0x117
+00de: 48 89 d8                     ; mov rax, rbx ; copy i without re-comparing induction reg
+00e1: 4c 39 d0                     ; cmp rax, r10 ; i >= radius?
+00e4: 0f 87 2d 00 00 00            ; ja init_dn                     ; -> 0x117
+00ea: 48 89 d8                     ; mov rax, rbx
+00ed: 4c 39 c8                     ; cmp rax, r9
+00f0: 0f 82 03 00 00 00            ; jb init_inb                    ; -> 0x0f9
+00f6: 4c 89 f0                     ; mov rax, r14
+00f9: 49 0f af c5                  ; init_inb: imul rax, r13 ; off = idx * src_stride
+00fd: 89 c0                        ; mov eax, eax ; zero-extend off
+00ff: 48 39 c8                     ; cmp rax, rcx
+0102: 0f 83 ee 00 00 00            ; jae ret_err                    ; -> 0x1f6
+0108: 0f b6 04 02                  ; movzx eax, byte [rdx+rax]
+010c: 49 01 c7                     ; add r15, rax
+010f: 48 ff c3                     ; inc rbx
+0112: e9 bd ff ff ff               ; jmp init_lp                    ; -> 0x0d4
+0117: 31 db                        ; init_dn: xor ebx, ebx ; rbx = i = 0..n-1
+0119: 4c 39 cb                     ; main_lp: cmp rbx, r9
+011c: 0f 83 bb 00 00 00            ; jae ret_ok                     ; -> 0x1dd
+0122: 48 81 fb 00 00 01 00         ; cmp rbx, 65536
+0129: 0f 83 c7 00 00 00            ; jae ret_err                    ; -> 0x1f6
+012f: 4c 89 f8                     ; mov rax, r15 ; acc
+0132: 49 0f af c3                  ; imul rax, r11 ; acc * inv_w_q16
+0136: 48 05 00 80 00 00            ; add rax, 32768
+013c: 48 c1 f8 10                  ; sar rax, 16
+0140: 48 85 c0                     ; test rax, rax
+0143: 0f 89 02 00 00 00            ; jns cl_hi                      ; -> 0x14b
+0149: 31 c0                        ; xor eax, eax
+014b: 48 3d ff 00 00 00            ; cl_hi: cmp rax, 255
+0151: 0f 8e 05 00 00 00            ; jle cl_dn                      ; -> 0x15c
+0157: b8 ff 00 00 00               ; mov eax, 255
+015c: 49 89 d8                     ; cl_dn: mov r8, rbx ; dst_off = i * dst_stride (r8 params no longer needed!)
+015f: 4d 0f af c4                  ; imul r8, r12
+0163: 45 89 c0                     ; mov r8d, r8d ; zero-extend dst_off
+0166: 49 39 f0                     ; cmp r8, rsi
+0169: 0f 83 87 00 00 00            ; jae ret_err                    ; -> 0x1f6
+016f: 42 88 04 07                  ; mov byte [rdi+r8], al
+0173: 4a 8d 44 13 01               ; lea rax, [rbx+r10+1] ; add_idx = min(i+radius+1, n-1)
+0178: 4c 39 c8                     ; cmp rax, r9
+017b: 0f 82 03 00 00 00            ; jb add_inb                     ; -> 0x184
+0181: 4c 89 f0                     ; mov rax, r14
+0184: 49 0f af c5                  ; add_inb: imul rax, r13
+0188: 89 c0                        ; mov eax, eax ; zero-extend off
+018a: 48 39 c8                     ; cmp rax, rcx
+018d: 0f 83 63 00 00 00            ; jae ret_err                    ; -> 0x1f6
+0193: 0f b6 04 02                  ; movzx eax, byte [rdx+rax]
+0197: 49 01 c7                     ; add r15, rax
+019a: 48 89 d8                     ; mov rax, rbx ; copy i without re-comparing induction reg
+019d: 4c 39 d0                     ; cmp rax, r10 ; i >= radius?
+01a0: 0f 83 07 00 00 00            ; jae sub_nz                     ; -> 0x1ad
+01a6: 31 c0                        ; xor eax, eax
+01a8: e9 12 00 00 00               ; jmp sub_inb                    ; -> 0x1bf
+01ad: 48 89 d8                     ; sub_nz: mov rax, rbx
+01b0: 4c 29 d0                     ; sub rax, r10
+01b3: 4c 39 c8                     ; cmp rax, r9
+01b6: 0f 82 03 00 00 00            ; jb sub_inb                     ; -> 0x1bf
+01bc: 4c 89 f0                     ; mov rax, r14
+01bf: 49 0f af c5                  ; sub_inb: imul rax, r13
+01c3: 89 c0                        ; mov eax, eax ; zero-extend off
+01c5: 48 39 c8                     ; cmp rax, rcx
+01c8: 0f 83 28 00 00 00            ; jae ret_err                    ; -> 0x1f6
+01ce: 0f b6 04 02                  ; movzx eax, byte [rdx+rax]
+01d2: 49 29 c7                     ; sub r15, rax
+01d5: 48 ff c3                     ; inc rbx
+01d8: e9 3c ff ff ff               ; jmp main_lp                    ; -> 0x119
+01dd: 4c 89 c8                     ; ret_ok: mov rax, r9 ; return n
+01e0: 41 5f                        ; pop r15
+01e2: 41 5e                        ; pop r14
+01e4: 41 5d                        ; pop r13
+01e6: 41 5c                        ; pop r12
+01e8: 5b                           ; pop rbx
+01e9: c3                           ; ret
+01ea: 31 c0                        ; ret_zero: xor eax, eax
+01ec: 41 5f                        ; pop r15
+01ee: 41 5e                        ; pop r14
+01f0: 41 5d                        ; pop r13
+01f2: 41 5c                        ; pop r12
+01f4: 5b                           ; pop rbx
+01f5: c3                           ; ret
+01f6: 48 c7 c0 ff ff ff ff         ; ret_err: mov rax, -1
+01fd: 41 5f                        ; pop r15
+01ff: 41 5e                        ; pop r14
+0201: 41 5d                        ; pop r13
+0203: 41 5c                        ; pop r12
+0205: 5b                           ; pop rbx
+0206: c3                           ; ret
