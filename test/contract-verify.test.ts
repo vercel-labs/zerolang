@@ -1110,6 +1110,13 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "img-arm64/tonemap_hdr_camera_f32", code: "illegal-memory-access" },
   { id: "gfx2d/splat_streak_hdr_f32", code: "capacity-overflow" },
   { id: "gfx2d-arm64/splat_streak_hdr_f32", code: "illegal-memory-access" },
+  // Wave 4 PR-19a (Jelly + Fireworks procedural audio synthesis voices: `zerolang-simd-v1` > 128B x86-64);
+  // all 5 arm64 ports prove even under v1 `verifyLeaf`, and all 10 native bundles are clean in shadow-IR.
+  { id: "audio/synth_slice_whoosh_f32", code: "capacity-overflow" },
+  { id: "audio/synth_jelly_wobble_f32", code: "capacity-overflow" },
+  { id: "audio/synth_impact_thud_f32", code: "capacity-overflow" },
+  { id: "audio/synth_shell_burst_f32", code: "capacity-overflow" },
+  { id: "audio/synth_crackle_burst_f32", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
