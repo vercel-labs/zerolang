@@ -228,6 +228,8 @@
       "files": {
         "intent.md": "sha256:e299e670de29bdae3e141fabe01592af8a28e976965570813371c751a05d0112",
         "wasm32/code.hex": "sha256:97338e49ca3737ac55a25a84c983ff519c01940a30e30f4f720defd49387a21e",
+        "wasm32/proof.json": "sha256:60301940818b29818eceb80d6a240dd818ba4d757552508a7328bb0f9aa5c543",
+        "wasm32/spec.json": "sha256:be9c0770ed999546c45657bf8d720d52ecad4f2ec5afe589e8b2171f8a6f68a2",
         "wasm32/tests/public.json": "sha256:3201f5d04161b61317ca10d735d976d2e151eb9166018f1a6dbfee56fe78d012"
       },
       "contract": {
@@ -271,8 +273,9 @@
           "kind": "straight_line"
         }
       },
-      "bundle_digest": "sha256:ef5dd13d24b04b5db1c11284398d9a27cfaba37fdcbf1d959fa2af9fb5f9c594",
-      "tests_digest": "sha256:f70d06c192bd06b45c5c4061b637b59ed7becca2c94e583e319d9d5e78aee1ef"
+      "bundle_digest": "sha256:81bb021d0998490ed8e6d64771e3875d0de312c00f0ba6a9bd68977221bb4eee",
+      "tests_digest": "sha256:f70d06c192bd06b45c5c4061b637b59ed7becca2c94e583e319d9d5e78aee1ef",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, straight-line wasm32): mem_unchanged_all, exact YAML 1.2 Core null classification (''|'~'|'null'|'Null'|'NULL' -> 1, all other/OOB inputs -> 0)."
     }
   }
 }
