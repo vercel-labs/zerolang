@@ -126,6 +126,8 @@ export function formatExpr(expr: SpecExpr): string {
       return "fp_" + expr.pred + "(" + formatExpr(expr.x) + ")";
     case "fp_cast":
       return "fp_" + expr.kind + "<" + expr.toSort + ">(" + formatExpr(expr.x) + ")";
+    case "vec4f_lane":
+      return "vec4f_lane(" + formatExpr(expr.x) + ", " + String(expr.lane) + ")";
   }
 }
 

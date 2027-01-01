@@ -54,7 +54,7 @@ import {
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 import { stepWasmSimd128IntegerInsn } from "./smt-wasm32-simd.ts";
 import { packBytesLeCompact, stepWasmFpInsn } from "./smt-wasm32-fp.ts";
-import { fpFromBvSmt, fpNanBvConstraint, fpToBvSmt, lowerFpSpecExprToSmt } from "./fp-smt.ts";
+import { fpFromBvSmt, fpNanBvConstraint, fpToBvSmt, lowerFpSpecExprToSmt, splitSmtTopAndClauses } from "./fp-smt.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
 const MAX_ACYCLIC_STEPS = 512;
@@ -961,6 +961,7 @@ function exprReadsMemory(expr: SpecExpr): boolean {
     case "fp_un":
     case "fp_pred":
     case "fp_cast":
+    case "vec4f_lane":
       return exprReadsMemory(expr.x);
   }
 }
@@ -3484,6 +3485,8 @@ function exprSort(expr: SpecExpr, spec: RoutineSpec): SpecSort {
       return "bool";
     case "fp_cast":
       return expr.toSort;
+    case "vec4f_lane":
+      return "f32";
     case "ite": return exprSort(expr.thenExpr, spec);
     case "load": return expr.width === 1 ? "u8" : "u64";
     case "fold_at": {
@@ -3969,6 +3972,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
     case "vec_eq":
     case "vec_lane":
     case "vec_lane_sum":
+    case "vec4f_lane":
       return null;
     case "fp_bin":
     case "fp_fma":
@@ -4584,9 +4588,23 @@ export function buildWasmBindings(
   return { ok: true, paramBindings, retBindings };
 }
 
-function makeVc(name: string, kind: SmtVcKind, lines: string[]): SmtVc {
+function makeVc(name: string, kind: SmtVcKind, lines: string[], qfPartsLines?: string[][]): SmtVc {
   const smt2 = lines.join("\n") + "\n";
-  return { name, kind, smt2, sha256: sha256Text(smt2) };
+  let qfParts: string[] | undefined = undefined;
+  if (qfPartsLines !== undefined && qfPartsLines.length > 0) {
+    const built: string[] = [];
+    let okLen = true;
+    for (let i = 0; i < qfPartsLines.length; i++) {
+      const q = (qfPartsLines[i] as string[]).join("\n") + "\n";
+      if (q.length > MAX_VC_CHARS) {
+        okLen = false;
+        break;
+      }
+      built.push(q);
+    }
+    if (okLen) qfParts = built;
+  }
+  return { name, kind, smt2, qfParts, sha256: sha256Text(smt2) };
 }
 
 function wasmByteSpanRefToU64Expr(ref: SpecByteSpanRef, params: readonly SpecParam[]): SpecExpr {
@@ -5131,8 +5149,8 @@ function emitWasmProofVcsImpl(
 
   const vcs: SmtVc[] = [];
   let totalSmtChars = 0;
-  function pushVc(name: string, kind: SmtVcKind, lines: string[]): { ok: true } | { ok: false; code: string; message: string } {
-    const vc = makeVc(name, kind, lines);
+  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfParts?: string[][]): { ok: true } | { ok: false; code: string; message: string } {
+    const vc = makeVc(name, kind, lines, qfParts);
     if (vc.smt2.length > MAX_VC_CHARS) {
       return { ok: false, code: "prove-vc-budget", message: `wasm VC '${name}' size (${String(vc.smt2.length)}) exceeds cap of ${String(MAX_VC_CHARS)}` };
     }
@@ -5473,7 +5491,50 @@ function emitWasmProofVcsImpl(
     for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
     lines.push("(assert (not " + goal + "))");
     lines.push("(check-sat)");
-    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines);
+    let qfParts: string[][] | undefined = undefined;
+    if (fpModel === "ieee") {
+      const clauses = splitSmtTopAndClauses(goal);
+      if (clauses.length > 1) {
+        const prefix = lines.slice(0, lines.length - 2);
+        qfParts = clauses.map((cl) => [...prefix, "(assert (not " + cl + "))", "(check-sat)"]);
+      }
+    } else if (goal.indexOf("(forall ") < 0 && goal.indexOf("(exists ") < 0) {
+      const clauses = splitSmtTopAndClauses(goal);
+      if (clauses.length > 1) {
+        const prefix = lines.slice(0, lines.length - 2);
+        const nonMem: string[] = [];
+        const memParts: string[][] = [];
+        for (let ci = 0; ci < clauses.length; ci++) {
+          const cl = clauses[ci] as string;
+          if (cl.indexOf("(select ") >= 0) {
+            let maxLetRef = -1;
+            const lm = cl.matchAll(/\blet_(\d+)\b/g);
+            for (const m of lm) {
+              const n = Number(m[1]);
+              if (n > maxLetRef) maxLetRef = n;
+            }
+            const partPrefix = prefix.filter((ln) => {
+              if (!ln.startsWith("(assert (= let_") || ln.indexOf("(bvmul ") < 0) return true;
+              const km = ln.match(/^\(assert \(= let_(\d+) /);
+              return km === null || Number(km[1]) <= maxLetRef;
+            });
+            memParts.push([...partPrefix, "(assert (not " + cl + "))", "(check-sat)"]);
+          } else {
+            nonMem.push(cl);
+          }
+        }
+        if (memParts.length >= 4) {
+          const parts: string[][] = [];
+          if (nonMem.length > 0) {
+            const nmGoal = nonMem.length === 1 ? (nonMem[0] as string) : "(and " + nonMem.join(" ") + ")";
+            parts.push([...prefix, "(assert (not " + nmGoal + "))", "(check-sat)"]);
+          }
+          for (let mi = 0; mi < memParts.length; mi++) parts.push(memParts[mi] as string[]);
+          qfParts = parts;
+        }
+      }
+    }
+    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfParts);
     if (!pushed.ok) return pushed;
   }
 
@@ -5759,7 +5820,50 @@ function emitWasmProofVcsImpl(
       for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
       lines.push("(assert (not " + goal + "))");
       lines.push("(check-sat)");
-      const pushed = pushVc("vc_loop_" + String(cutIdx) + "_" + String(i) + "_" + tag, "proof", lines);
+      let qfParts: string[][] | undefined = undefined;
+      if (fpModel === "ieee") {
+        const clauses = splitSmtTopAndClauses(goal);
+        if (clauses.length > 1) {
+          const prefix = lines.slice(0, lines.length - 2);
+          qfParts = clauses.map((cl) => [...prefix, "(assert (not " + cl + "))", "(check-sat)"]);
+        }
+      } else if (goal.indexOf("(forall ") < 0 && goal.indexOf("(exists ") < 0) {
+        const clauses = splitSmtTopAndClauses(goal);
+        if (clauses.length > 1) {
+          const prefix = lines.slice(0, lines.length - 2);
+          const nonMem: string[] = [];
+          const memParts: string[][] = [];
+          for (let ci = 0; ci < clauses.length; ci++) {
+            const cl = clauses[ci] as string;
+            if (cl.indexOf("(select ") >= 0) {
+              let maxLetRef = -1;
+              const lm = cl.matchAll(/\blet_(\d+)\b/g);
+              for (const m of lm) {
+                const n = Number(m[1]);
+                if (n > maxLetRef) maxLetRef = n;
+              }
+              const partPrefix = prefix.filter((ln) => {
+                if (!ln.startsWith("(assert (= let_") || ln.indexOf("(bvmul ") < 0) return true;
+                const km = ln.match(/^\(assert \(= let_(\d+) /);
+                return km === null || Number(km[1]) <= maxLetRef;
+              });
+              memParts.push([...partPrefix, "(assert (not " + cl + "))", "(check-sat)"]);
+            } else {
+              nonMem.push(cl);
+            }
+          }
+          if (memParts.length >= 4) {
+            const parts: string[][] = [];
+            if (nonMem.length > 0) {
+              const nmGoal = nonMem.length === 1 ? (nonMem[0] as string) : "(and " + nonMem.join(" ") + ")";
+              parts.push([...prefix, "(assert (not " + nmGoal + "))", "(check-sat)"]);
+            }
+            for (let mi = 0; mi < memParts.length; mi++) parts.push(memParts[mi] as string[]);
+            qfParts = parts;
+          }
+        }
+      }
+      const pushed = pushVc("vc_loop_" + String(cutIdx) + "_" + String(i) + "_" + tag, "proof", lines, qfParts);
       if (!pushed.ok) return pushed;
     }
   }

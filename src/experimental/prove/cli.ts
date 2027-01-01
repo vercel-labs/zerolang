@@ -20,11 +20,10 @@ import {
   isProofTarget,
   type ProofTarget,
 } from "../../arch/targets.ts";
-import { MAX_JSON_CHARS, asObj, asString, canonicalJsonValue, objGet, parseJson } from "../../catalog/json.ts";
+import { MAX_JSON_CHARS, canonicalJsonValue, parseJson } from "../../catalog/json.ts";
 import { resolveV3BundleContext } from "../../catalog/layout.ts";
 import { readBundleContractJson } from "../../catalog/validate.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
-import { validateWasmContract } from "../../catalog/wasm-contract.ts";
 import { decodeArm64Leaf } from "../../verify/decode-arm64.ts";
 import { isProveFunctionalSupportedProfile, profileScope } from "../../verify/isa-policy.ts";
 import { commonProfileRefusal } from "../../verify/isa-profile.ts";
@@ -1729,13 +1728,7 @@ function parseOptionalTargetFlag(
 function loadSpecFromFlags(
   flags: readonly Flag[],
 ):
-  | {
-      ok: true;
-      spec: ReturnType<typeof parseAndValidateSpec> & { ok: true };
-      specText: string;
-      contractText: string | null;
-      target: ProofTarget | null;
-    }
+  | { ok: true; spec: ReturnType<typeof parseAndValidateSpec> & { ok: true }; specText: string; target: ProofTarget | null }
   | { ok: false; result: ExperimentalResult } {
   const targetRes = parseOptionalTargetFlag(flags);
   if (!targetRes.ok) return targetRes;
@@ -1755,31 +1748,7 @@ function loadSpecFromFlags(
     contractText = cFile.text;
   }
 
-  let isWasmContract = false;
-  let wasmContractTarget: string | null = null;
-  if (contractText !== null) {
-    const cj = parseJson(contractText);
-    const co = cj.ok ? asObj(cj.value) : null;
-    if (cj.ok && co !== null && asString(objGet(co, "schema")) === "zerolang-wasm-contract-v1") {
-      const wValid = validateWasmContract(cj.value);
-      if (!wValid.ok) {
-        return {
-          ok: false,
-          result: jsonOut(
-            EXIT_REFUSED,
-            JSON.stringify({
-              ok: false,
-              code: "contract-invalid",
-              message: wValid.errors.map((e) => (e.path.length > 0 ? `${e.path}: ${e.message}` : e.message)).join("; "),
-            }),
-          ),
-        };
-      }
-      isWasmContract = true;
-      wasmContractTarget = wValid.value.target;
-    }
-  }
-  const parsed = parseAndValidateSpec(specFile.text, isWasmContract ? null : contractText);
+  const parsed = parseAndValidateSpec(specFile.text, contractText);
   if (!parsed.ok) {
     return {
       ok: false,
@@ -1787,14 +1756,10 @@ function loadSpecFromFlags(
     };
   }
   if (contractText !== null && targetRes.target !== null) {
-    if (wasmContractTarget !== null) {
-      const isContractThreads = wasmContractTarget.endsWith("-threads");
-      const targetOk =
-        (targetRes.target === "wasm32" && wasmContractTarget.startsWith("wasm32-") && !isContractThreads) ||
-        (targetRes.target === "wasm32-threads" && wasmContractTarget.startsWith("wasm32-") && isContractThreads) ||
-        (targetRes.target === "wasm64" && wasmContractTarget.startsWith("wasm64-") && !isContractThreads) ||
-        (targetRes.target === "wasm64-threads" && wasmContractTarget.startsWith("wasm64-") && isContractThreads);
-      if (!targetOk) {
+    const cJson = parseJson(contractText);
+    if (cJson.ok) {
+      const cValid = validateContract(cJson.value);
+      if (cValid.ok && cValid.value.target !== targetRes.target) {
         return {
           ok: false,
           result: jsonOut(
@@ -1802,32 +1767,14 @@ function loadSpecFromFlags(
             JSON.stringify({
               ok: false,
               code: "spec-target-mismatch",
-              message: `contract target '${wasmContractTarget}' does not match --target '${targetRes.target}'`,
+              message: `contract target '${cValid.value.target}' does not match --target '${targetRes.target}'`,
             }),
           ),
         };
       }
-    } else {
-      const cJson = parseJson(contractText);
-      if (cJson.ok) {
-        const cValid = validateContract(cJson.value);
-        if (cValid.ok && cValid.value.target !== targetRes.target) {
-          return {
-            ok: false,
-            result: jsonOut(
-              EXIT_REFUSED,
-              JSON.stringify({
-                ok: false,
-                code: "spec-target-mismatch",
-                message: `contract target '${cValid.value.target}' does not match --target '${targetRes.target}'`,
-              }),
-            ),
-          };
-        }
-      }
     }
   }
-  return { ok: true, spec: parsed, specText: specFile.text, contractText, target: targetRes.target };
+  return { ok: true, spec: parsed, specText: specFile.text, target: targetRes.target };
 }
 
 function runSpecCheck(args: readonly string[]): ExperimentalResult {
@@ -2917,7 +2864,7 @@ function prepareProve(
     fpModelFlag === null &&
     ((parsedSpec.spec.fpEnv !== undefined && parsedSpec.spec.fpEnv !== null) ||
       parsedSpec.spec.params.some((p) => p.kind === "float") ||
-      parsedSpec.spec.returns.some((r) => r.sort === "f32" || r.sort === "f64"))
+      parsedSpec.spec.returns.some((r) => r.sort === "f32" || r.sort === "f64" || r.sort === "vec4f"))
   ) {
     fpModel = "ieee";
   }
@@ -6126,13 +6073,6 @@ function runSpecStrength(args: readonly string[]): ExperimentalResult {
       }
     }
   }
-  let contractSideEffectClass: string | null = null;
-  if (loaded.contractText !== null) {
-    const cParsed = parseJson(loaded.contractText);
-    const cObj = cParsed.ok ? asObj(cParsed.value) : null;
-    const cMem = cObj !== null ? asObj(objGet(cObj, "memory")) : null;
-    contractSideEffectClass = cMem !== null ? asString(objGet(cMem, "side_effect_class")) : null;
-  }
   const report = evaluateSpecStrength({
     spec: loaded.spec.spec,
     hints,
@@ -6140,7 +6080,6 @@ function runSpecStrength(args: readonly string[]): ExperimentalResult {
     timeoutMs,
     rlimit,
     allowRelational,
-    contractSideEffectClass,
   });
   return jsonOut(report.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(report));
 }

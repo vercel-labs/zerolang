@@ -551,6 +551,13 @@ function readReg(st: SymState, name: string): string | null {
           return "((_ extract " + String(lane * 32 + 31) + " " + String(lane * 32) + ") " + vSym + ")";
         }
       }
+      const mx = name.match(/^xmm(\d+)$/);
+      if (mx !== null) {
+        const vSym = st.vecs.get("xmm" + String(Number(mx[1])));
+        if (vSym !== undefined) {
+          return st.vecBits === 128 ? vSym : "((_ extract 127 0) " + vSym + ")";
+        }
+      }
     }
     return null;
   }
@@ -3425,6 +3432,7 @@ function sortWidth(s: SpecSort): number {
   if (s === "u32" || s === "f32") return 32;
   if (s === "u64" || s === "f64") return 64;
   if (s === "u65") return 65;
+  if (s === "vec4f") return 128;
   throw new Error(`sortWidth: unsupported non-bitvector sort '${String(s)}'`);
 }
 
@@ -3438,7 +3446,7 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
   switch (expr.op) {
     case "param": {
       const p = findParam(spec, expr.name);
-      return p !== null && p.kind === "int" ? p.sort : "u64";
+      return p !== null && (p.kind === "int" || p.kind === "float") ? p.sort : "u64";
     }
     case "result": {
       const r = findResult(spec, expr.name);
@@ -3485,6 +3493,8 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
       return "bool";
     case "fp_cast":
       return expr.toSort;
+    case "vec4f_lane":
+      return "f32";
     case "ite": return exprSort(expr.thenExpr, ctx);
     case "load": return expr.width === 1 ? "u8" : "u64";
     case "fold_at": {
@@ -3541,6 +3551,8 @@ function substVar(expr: SpecExpr, name: string, replacement: SpecExpr): SpecExpr
       return { op: "fp_pred", pred: expr.pred, sort: expr.sort, x: substVar(expr.x, name, replacement) };
     case "fp_cast":
       return { op: "fp_cast", kind: expr.kind, fromSort: expr.fromSort, toSort: expr.toSort, rm: expr.rm, x: substVar(expr.x, name, replacement) };
+    case "vec4f_lane":
+      return { op: "vec4f_lane", x: substVar(expr.x, name, replacement), lane: expr.lane };
     case "bin":
       return { op: "bin", binOp: expr.binOp, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement) };
     case "bitnot":
@@ -4155,6 +4167,13 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       );
       return term === null ? null : { term, safe: andSafe(safeParts) };
     }
+    case "vec4f_lane": {
+      const x = lowerExprChecked(expr.x, ctx);
+      if (x === null) return null;
+      const hi = expr.lane * 32 + 31;
+      const lo = expr.lane * 32;
+      return { term: "((_ extract " + String(hi) + " " + String(lo) + ") " + x.term + ")", safe: x.safe };
+    }
   }
 }
 
@@ -4225,7 +4244,7 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
     const p = spec.params[i] as SpecParam;
     if (p.kind === "float") {
       const hintReg = hintParamMap.get(p.name);
-      const laneTag = p.sort === "f32" ? "_d0" : "_q0";
+      const laneTag = p.sort === "vec4f" ? "" : p.sort === "f32" ? "_d0" : "_q0";
       let rawReg: string;
       if (p.abiReg !== undefined) {
         rawReg = p.abiReg;
@@ -4358,10 +4377,10 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
   const usedRetLocs = new Map<string, string>();
   for (let i = 0; i < spec.returns.length; i++) {
     const r = spec.returns[i] as SpecResult;
-    if (r.sort === "f32" || r.sort === "f64") {
+    if (r.sort === "f32" || r.sort === "f64" || r.sort === "vec4f") {
       if (retExprs.has(r.name)) continue;
       const hintLoc = hintRetMap.get(r.name);
-      const laneTag = r.sort === "f32" ? "_d0" : "_q0";
+      const laneTag = r.sort === "vec4f" ? "" : r.sort === "f32" ? "_d0" : "_q0";
       const rawLoc = r.abiReg ?? hintLoc ?? "xmm0";
       const xm = rawLoc.match(/^xmm(\d+)(?:_[dq]0)?$/);
       if (xm === null || Number(xm[1]) > 15) {
@@ -9295,7 +9314,7 @@ export function emitX64ProofVcs(
     fpModel === "ieee" ||
     (spec.fpEnv !== undefined && spec.fpEnv !== null) ||
     spec.params.some((p) => p.kind === "float") ||
-    spec.returns.some((r) => r.sort === "f32" || r.sort === "f64");
+    spec.returns.some((r) => r.sort === "f32" || r.sort === "f64" || r.sort === "vec4f");
   const fpDecodedByOffset = allowX64Fp ? decodedByOffset : null;
   const insnMap = new Map<number, LiftedInsn>();
   let rspWritten = false;
@@ -9656,6 +9675,19 @@ export function emitX64ProofVcs(
     if (p.kind === "int") {
       if (p.min !== null) preAsserts.push("(bvuge " + pTerm + " " + u65ToSmt(p.min, p.sort) + ")");
       if (p.max !== null) preAsserts.push("(bvule " + pTerm + " " + u65ToSmt(p.max, p.sort) + ")");
+    } else if (p.kind === "float") {
+      if (p.finiteOnly === true) {
+        if (p.sort === "vec4f") {
+          for (let lane = 0; lane < 4; lane++) {
+            const fp = "((_ to_fp 8 24) ((_ extract " + String(lane * 32 + 31) + " " + String(lane * 32) + ") " + pTerm + "))";
+            preAsserts.push("(and (not (fp.isNaN " + fp + ")) (not (fp.isInfinite " + fp + ")))");
+          }
+        } else {
+          const eb = p.sort === "f32" ? "8 24" : "11 53";
+          const fp = "((_ to_fp " + eb + ") " + pTerm + ")";
+          preAsserts.push("(and (not (fp.isNaN " + fp + ")) (not (fp.isInfinite " + fp + ")))");
+        }
+      }
     } else if (p.kind === "ptr") {
       ptrBases.push(pTerm);
       if (!p.nullable) preAsserts.push("(not (= " + pTerm + " " + bv64Int(0) + "))");
@@ -10892,7 +10924,7 @@ export function emitX64ProofVcs(
           hasFunctionalQuant = true;
         }
       }
-      if (hasFrameForall && !hasFunctionalQuant) {
+      if ((hasFrameForall || allowX64Fp) && !hasFunctionalQuant) {
         // Order fast non-return-address QF functional clauses first so counterexamples refute fast,
         // followed by stack/return-address clauses and quantified frame clauses.
         const fastParts: string[][] = [];

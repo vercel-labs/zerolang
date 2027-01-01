@@ -857,3 +857,90 @@ test("P4.3b security regressions: ARM64 fminnm/fmaxnm sNaN returns NaN (not fini
     }
   }
 });
+
+test("Native IEEE float vec4f proof class: x64 shufps, arm64 vec4f_lane, and negative controls", () => {
+  const avail = resolveFpTestSolver();
+
+  // Negative schema controls for vec4f_lane
+  const badLane = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "v", kind: "float", sort: "vec4f" }],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [],
+      ensures: [{ op: "fp_bit_eq", a: { op: "result", name: "r" }, b: { op: "vec4f_lane", x: { op: "param", name: "v" }, lane: 4 } }],
+    }),
+    null,
+  );
+  assert.equal(badLane.ok, false);
+  if (!badLane.ok) assert.equal(badLane.code, "spec-invalid");
+
+  const badType = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "float", sort: "f32" }],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [],
+      ensures: [{ op: "fp_bit_eq", a: { op: "result", name: "r" }, b: { op: "vec4f_lane", x: { op: "param", name: "x" }, lane: 0 } }],
+    }),
+    null,
+  );
+  assert.equal(badType.ok, false);
+  if (!badType.ok) assert.equal(badType.code, "spec-type-error");
+
+  // x64 shufps xmm0, xmm0, 0x00; ret (0f c6 c0 00 c3): broadcasts lane 0 across all 4 lanes
+  const x64Bcast = [0x0f, 0xc6, 0xc0, 0x00, 0xc3];
+  // arm64 dup v0.4s, v0.s[0]; ret (00 04 04 4e c0 03 5f d6)
+  const arm64Bcast = [0x00, 0x04, 0x04, 0x4e, 0xc0, 0x03, 0x5f, 0xd6];
+  const bcastSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "v", kind: "float", sort: "vec4f" }],
+      returns: [{ name: "out", sort: "vec4f" }],
+      requires: [],
+      ensures: [0, 1, 2, 3].map((lane) => ({
+        op: "fp_bit_eq",
+        a: { op: "vec4f_lane", x: { op: "result", name: "out" }, lane },
+        b: { op: "vec4f_lane", x: { op: "param", name: "v" }, lane: 0 },
+      })),
+    }),
+    null,
+  );
+  assert.equal(bcastSpec.ok, true, bcastSpec.ok ? "" : bcastSpec.message);
+  if (bcastSpec.ok) {
+    const x64Vcs = emitX64ProofVcs(x64Bcast, bcastSpec.spec, null, false);
+    assert.equal(x64Vcs.ok, true, x64Vcs.ok ? "" : x64Vcs.message);
+    const armVcs = emitArm64ProofVcs(arm64Bcast, bcastSpec.spec, null, false);
+    assert.equal(armVcs.ok, true, armVcs.ok ? "" : armVcs.message);
+    if (x64Vcs.ok && armVcs.ok && avail.ok) {
+      assert.equal(solveAllVcs(x64Vcs.vcs).allUnsat, true, "x64 shufps broadcast must prove all 4 lanes equal lane 0");
+      assert.equal(solveAllVcs(armVcs.vcs).allUnsat, true, "arm64 dup.4s broadcast must prove all 4 lanes equal lane 0");
+    }
+  }
+
+  // Negative semantic control: shufps broadcast must refute out[3] == v[3]
+  const wrongLaneSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "v", kind: "float", sort: "vec4f" }],
+      returns: [{ name: "out", sort: "vec4f" }],
+      requires: [],
+      ensures: [
+        {
+          op: "fp_bit_eq",
+          a: { op: "vec4f_lane", x: { op: "result", name: "out" }, lane: 3 },
+          b: { op: "vec4f_lane", x: { op: "param", name: "v" }, lane: 3 },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(wrongLaneSpec.ok, true);
+  if (wrongLaneSpec.ok && avail.ok) {
+    const wrongVcs = emitX64ProofVcs(x64Bcast, wrongLaneSpec.spec, null, false);
+    assert.equal(wrongVcs.ok, true);
+    if (wrongVcs.ok) {
+      assert.equal(solveAllVcs(wrongVcs.vcs).allUnsat, false, "shufps 0x00 must refute out[3] == v[3]");
+    }
+  }
+});
