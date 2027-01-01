@@ -1125,6 +1125,15 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "shade/light_grid_2d_f32", code: "capacity-overflow" },
   { id: "shade-arm64/light_grid_2d_f32", code: "illegal-memory-access" },
   { id: "phys/pyro_shell_emit_f32", code: "capacity-overflow" },
+  // Phase 1 PR-07 (Compressed PNG codec pipeline: >128B v1 leaf cap on x86-64, multi-region/nested-loop arm64)
+  { id: "png/adam7_deinterlace_row", code: "capacity-overflow" },
+  { id: "png-arm64/adam7_deinterlace_row", code: "illegal-memory-access" },
+  { id: "png/filter_row_adaptive", code: "capacity-overflow" },
+  { id: "png-arm64/filter_row_adaptive", code: "illegal-memory-access" },
+  { id: "png/plte_expand_rgba8", code: "capacity-overflow" },
+  { id: "png-arm64/plte_expand_rgba8", code: "illegal-memory-access" },
+  { id: "png/chunk_stream_iter", code: "capacity-overflow" },
+  { id: "png-arm64/chunk_stream_iter", code: "non-monotone-back-edge" },
   // Phase 0 PR-04 (@0.0.1 tiled/strided cap-lifted AArch64 variants whose @0.0.0 predecessors proved under v1)
   { id: "audio-arm64/resample_polyphase_f32", version: "0.0.1", code: "illegal-memory-access" },
   { id: "img-arm64/blur_box_1d_u8", version: "0.0.1", code: "illegal-memory-access" },
