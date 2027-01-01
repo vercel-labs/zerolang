@@ -105,7 +105,7 @@
 0194: bf 04 00 f1 ; cmp x5, #1
 0198: e1 08 00 54 ; b.ne ret_ok ; -> 0x2b4
 019c: ff 10 00 f1 ; cmp x7, #4
-01a0: a3 08 00 54 ; b.lo ret_ok ; -> 0x2b4
+01a0: e3 08 00 54 ; b.lo ret_err ; truncated seq hdr (<4B) -> error ; -> 0x2bc
 01a4: df 00 01 eb ; cmp x6, x1 ; full-width EOF check before seq hdr b0
 01a8: a2 08 00 54 ; b.hs ret_err ; -> 0x2bc
 01ac: cd 3c 40 92 ; and x13, x6, #0xffff

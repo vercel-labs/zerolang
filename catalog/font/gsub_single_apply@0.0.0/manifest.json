@@ -438,10 +438,13 @@
       "files": {
         "intent.md": "sha256:cdff0537f544ad2de89209406566798ff6315e910f5868fe75f1eb998b27f673",
         "wasm32/code.hex": "sha256:48663fd6c73fe685c67b0b95e18ba4f49b7f4612d3a643a1081fdf00e0ac2cfe",
+        "wasm32/proof.json": "sha256:80789d8a889af7793abbb84484accc3db86e572539558b43d93f29d54d76784e",
+        "wasm32/spec.json": "sha256:4fbc8c2af8a1c4b1faa5ee733356a8bdc4947e43ed21c86bcea46cb3423a7e3e",
         "wasm32/tests/public.json": "sha256:c91999380718dcb5d9a3959d57d1729e81b90fbc7a40f9bd253d6c3f18b33a20"
       },
-      "bundle_digest": "sha256:9f39cd7a8010f745e45bdec2a1fad8dcbded72f83064b980f0825043c821977c",
-      "tests_digest": "sha256:ee039d639a865fa430a41ac3a4c3fcbf18fd7a59ec4ee79db6d171ea5501db63"
+      "bundle_digest": "sha256:1a62f4127b56b1e93ce2082c257e03a13e8ce4998ada575f1bf8a595b26c01a1",
+      "tests_digest": "sha256:ee039d639a865fa430a41ac3a4c3fcbf18fd7a59ec4ee79db6d171ea5501db63",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint gids/forms/subtable in 64KiB): frame_outside(gids, 0, okB ? count*4 : 0), OOB/invalid-header -> -1, substituted == -1 or <= count, count == 0 -> 0, exact Format-1 SingleSubst + Coverage-1 witness (GID 10 + delta 5 -> GID 15, substituted=1), and outer/coverage loop termination; Format-2 subtables, Coverage-2 ranges, and multi-glyph runs are additionally verified by the concrete test suite."
     }
   }
 }

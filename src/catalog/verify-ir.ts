@@ -438,6 +438,31 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "PR-10b AArch64 Lossless WebP VP8L decoder tracks independent in_buf/out_rgba/scratch spans across canonical Huffman and palette tables",
   },
+  // Lossy WebP / VP8 keyframe encode (6/10 shadow-IR CLEAN: vp8_fdct4x4_wht, vp8_quantize_4x4, vp8_coeff_tree_encode; only webp_riff_vp8_write and vp8_bool_encode track dual dynamic spans)
+  {
+    id: "img/webp_riff_vp8_write",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "Lossy WebP RIFF/VP8 writer tracks independent payload_in/dst dynamic spans with RIFF even-byte padding",
+  },
+  {
+    id: "img-arm64/webp_riff_vp8_write",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "AArch64 Lossy WebP RIFF/VP8 writer tracks independent payload_in/dst dynamic spans with RIFF even-byte padding",
+  },
+  {
+    id: "img/vp8_bool_encode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "RFC 6386 boolean encoder tracks independent cmds_in/out_buf dynamic spans with carry propagation",
+  },
+  {
+    id: "img-arm64/vp8_bool_encode",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "AArch64 RFC 6386 boolean encoder tracks independent cmds_in/out_buf dynamic spans with carry propagation",
+  },
   {
     id: "compress/zlib_stream_frame",
     irCode: "illegal-memory-access",

@@ -213,6 +213,54 @@
         "status": -1
       },
       "expected_buffers": {}
+    },
+    {
+      "name": "obu_frame_leb128_256",
+      "buffers": [
+        {
+          "name": "buf",
+          "hex": "328002aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "name": "out_obu",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "buf": "buf",
+        "buf_len": 259,
+        "pos": 0,
+        "out_obu": "out_obu"
+      },
+      "expected": {
+        "status": 259
+      },
+      "expected_buffers": {
+        "out_obu": "060000000000000001000000000000000000000003000000000100000301000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "err_seq_hdr_truncated_3b",
+      "buffers": [
+        {
+          "name": "buf",
+          "hex": "0a03080000"
+        },
+        {
+          "name": "out_obu",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "buf": "buf",
+        "buf_len": 5,
+        "pos": 0,
+        "out_obu": "out_obu"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
     }
   ]
 }

@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "fdct4x4_const_dc_10",
+      "buffers": {
+        "inp": "0a000a000a000a000a000a000a000a000a000a000a000a000a000a000a000a00",
+        "out": "0000000000000000000000000000000000000000000000000000000000000000",
+        "scr": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "in_i16": { "buffer": "inp", "offset": 0, "len": 32 },
+        "out_i16": { "buffer": "out", "offset": 0, "len": 32 },
+        "mode": 0,
+        "scratch": { "buffer": "scr", "offset": 0, "len": 64 }
+      },
+      "returns": { "status": 0 },
+      "post": {
+        "out": "5000010000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "fdct4x4_full_ac_block",
+      "buffers": {
+        "inp": "16001500130019001100120017001d00070009000f002400fdfff9fff8ff1200",
+        "out": "0000000000000000000000000000000000000000000000000000000000000000",
+        "scr": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "in_i16": { "buffer": "inp", "offset": 0, "len": 32 },
+        "out_i16": { "buffer": "out", "offset": 0, "len": 32 },
+        "mode": 0,
+        "scratch": { "buffer": "scr", "offset": 0, "len": 64 }
+      },
+      "returns": { "status": 0 },
+      "post": {
+        "out": "7800d4ff1e00f4ff3f001700eeff0800deff0f000600fbff0b00f8ff0300fdff"
+      }
+    },
+    {
+      "name": "fwht4x4_y2_dc_block",
+      "buffers": {
+        "inp": "ebfff7ffceffa2fff0fff7ffe0ffc4ffdbfff5ffb8ff66ffc6ffedff89ff10ff",
+        "out": "0000000000000000000000000000000000000000000000000000000000000000",
+        "scr": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "in_i16": { "buffer": "inp", "offset": 0, "len": 32 },
+        "out_i16": { "buffer": "out", "offset": 0, "len": 32 },
+        "mode": 1,
+        "scratch": { "buffer": "scr", "offset": 0, "len": 64 }
+      },
+      "returns": { "status": 0 },
+      "post": {
+        "out": "0bfe40014cff5f00d10074ff5800d5ff92ff4b00dbff12003400e3ff0f00f8ff"
+      }
+    },
+    {
+      "name": "fdct4x4_extreme_i16_64bit_parity",
+      "buffers": {
+        "inp": "ff7f0080ff7f00800080ff7f0080ff7fff7f0080ff7f00800080ff7f0080ff7f",
+        "out": "0000000000000000000000000000000000000000000000000000000000000000",
+        "scr": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "in_i16": { "buffer": "inp", "offset": 0, "len": 32 },
+        "out_i16": { "buffer": "out", "offset": 0, "len": 32 },
+        "mode": 0,
+        "scratch": { "buffer": "scr", "offset": 0, "len": 64 }
+      },
+      "returns": { "status": 0 },
+      "post": {
+        "out": "fcff0100000000000000f8950000126a00000000000000000000126a0000296a"
+      }
+    },
+    {
+      "name": "invalid_mode_2_fail_closed",
+      "buffers": {
+        "inp": "0a000a000a000a000a000a000a000a000a000a000a000a000a000a000a000a00",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "scr": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "in_i16": { "buffer": "inp", "offset": 0, "len": 32 },
+        "out_i16": { "buffer": "out", "offset": 0, "len": 32 },
+        "mode": 2,
+        "scratch": { "buffer": "scr", "offset": 0, "len": 64 }
+      },
+      "returns": { "status": -1 },
+      "post": {
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  ]
+}

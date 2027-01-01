@@ -130,7 +130,7 @@
 01c6: 49 83 f9 01                   ; cmp r9, 1
 01ca: 0f 85 10 01 00 00             ; jne ret_ok ; -> 0x2e0
 01d0: 49 83 fb 04                   ; cmp r11, 4
-01d4: 0f 82 06 01 00 00             ; jb ret_ok ; -> 0x2e0
+01d4: 0f 82 18 01 00 00             ; jb ret_err ; truncated seq hdr (<4B) -> error ; -> 0x2f2
 01da: 49 39 f2                      ; cmp r10, rsi ; full-width EOF check before seq hdr b0
 01dd: 0f 83 0f 01 00 00             ; jae ret_err ; -> 0x2f2
 01e3: 4c 89 d0                      ; mov rax, r10

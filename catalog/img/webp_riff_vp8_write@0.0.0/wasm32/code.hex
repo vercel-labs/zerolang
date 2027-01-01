@@ -1,0 +1,65 @@
+0000: 00 61 73 6d                                                                                                    ; magic \0asm
+0004: 01 00 00 00                                                                                                    ; version 1
+0008: 01 0a                                                                                                          ; type section
+000a: 01 60 05 7f 7f 7f 7f 7f 01 7f                                                                                  ; (cfg, payload_in, payload_len, dst, dst_cap) -> i32
+0014: 03 02                                                                                                          ; func section
+0016: 01 00                                                                                                          ; func 0
+0018: 05 06                                                                                                          ; memory section
+001a: 01 01 80 02 80 02                                                                                              ; min=256 max=256 (16 MiB)
+0020: 07 20                                                                                                          ; export section
+0022: 02                                                                                                             ; 2 exports
+0023: 06 6d 65 6d 6f 72 79 02 00                                                                                     ; "memory"
+002c: 13 77 65 62 70 5f 72 69 66 66 5f 76 70 38 5f 77 72 69 74 65 00 00                                              ; "webp_riff_vp8_write"
+0042: 0a be 05                                                                                                       ; code section
+0045: 01                                                                                                             ; 1 body
+0046: bb 05                                                                                                          ; body 0
+0048: 01 09 7f                                                                                                       ; 9 i32 locals (5=w16,6=h16,7=tag,8=flags,9=total,10=i,11=t0,12=t1,13=addr)
+004b: 20 02 41 e0 ff ff 07 4b 20 04 41 80 80 80 08 4b 72 04 40 41 7f 0f 0b                                           ; caps
+0062: 20 00 41 e0 ff ff 07 4b 04 40 41 7f 0f 0b                                                                      ; cfg <= 16MiB-32
+0070: 20 01 41 80 80 80 08 20 02 6b 4b 04 40 41 7f 0f 0b                                                             ; payload_in bounds
+0081: 20 03 41 80 80 80 08 20 04 6b 4b 04 40 41 7f 0f 0b                                                             ; dst bounds
+0092: 20 00 28 02 00 22 0b 45 20 0b 41 ff ff 00 4b 72 04 40 41 7f 0f 0b                                              ; width (1..16383)
+00a8: 20 00 28 02 14 22 0c 41 03 4b 04 40 41 7f 0f 0b                                                                ; h_scale (0..3)
+00b8: 20 0b 20 0c 41 0e 74 72 21 05                                                                                  ; w16 = width | (h_scale << 14)
+00c2: 20 00 28 02 04 22 0b 45 20 0b 41 ff ff 00 4b 72 04 40 41 7f 0f 0b                                              ; height (1..16383)
+00d8: 20 00 28 02 18 22 0c 41 03 4b 04 40 41 7f 0f 0b                                                                ; v_scale (0..3)
+00e8: 20 0b 20 0c 41 0e 74 72 21 06                                                                                  ; h16 = height | (v_scale << 14)
+00f2: 20 00 28 02 08 22 0b 45 20 0b 41 ff ff 1f 4b 72 20 0b 20 02 4b 72 04 40 41 7f 0f 0b                            ; first_part_size (1..524287, <= payload_len)
+010e: 20 00 28 02 0c 22 0c 41 03 4b 04 40 41 7f 0f 0b                                                                ; version (0..3)
+011e: 20 0c 41 01 74 20 0b 41 05 74 72 21 07                                                                         ; tag = (version<<1) | (first_part<<5)
+012b: 20 00 28 02 10 22 0b 41 01 4b 04 40 41 7f 0f 0b                                                                ; show_frame (0..1)
+013b: 20 07 20 0b 41 04 74 72 21 07                                                                                  ; tag |= show_frame << 4
+0145: 20 00 28 02 1c 22 08 41 01 4b 04 40 41 7f 0f 0b                                                                ; flags (0..1)
+0155: 20 08 45 04 40                                                                                                 ; if flags == 0 (RIFF WEBP)
+015a: 20 02 41 1f 6a 41 01 76 41 01 74 22 09 20 04 4b 04 40 41 7f 0f 0b                                              ; total <= dst_cap
+0170: 20 03 41 e0 ff ff 07 4b 04 40 41 7f 0f 0b                                                                      ; dst <= 16MiB-32 (proves dst+0..29)
+017e: 20 03 41 d2 92 99 b2 04 36 02 00                                                                               ; "RIFF"
+0189: 20 03 20 09 41 08 6b 36 02 04                                                                                  ; riff_size = total - 8
+0193: 20 03 41 d7 8a 89 82 05 36 02 08                                                                               ; "WEBP"
+019e: 20 03 41 d6 a0 e1 81 02 36 02 0c                                                                               ; "VP8 "
+01a9: 20 03 20 02 41 0a 6a 36 02 10                                                                                  ; vp8_len = payload_len + 10
+01b3: 20 03 20 07 36 02 14                                                                                           ; tag
+01ba: 20 03 41 9d 01 3a 00 17                                                                                        ; 0x9d
+01c2: 20 03 41 81 d4 00 3b 01 18                                                                                     ; 0x2a01
+01cb: 20 03 20 05 3b 01 1a                                                                                           ; w16
+01d2: 20 03 20 06 3b 01 1c                                                                                           ; h16
+01d9: 41 00 21 0a 02 40 03 40 20 0a 20 02 4f 0d 01 20 0a 41 e0 ff ff 07 4f 0d 01                                     ; lp0
+01f2: 20 01 20 0a 6a 22 0d 41 ff ff ff 07 4b 04 40 41 7f 0f 0b 20 0d 2d 00 00 21 0b                                  ; t0 = payload_in[i]
+020c: 20 03 41 1e 6a 20 0a 6a 22 0d 41 ff ff ff 07 4b 04 40 41 7f 0f 0b 20 0d 20 0b 3a 00 00                         ; dst[30+i] = t0
+0229: 20 0a 41 01 6a 21 0a 0c 00 0b 0b                                                                               ; i++
+0234: 20 02 41 01 71 04 40 20 03 41 1e 6a 20 02 6a 22 0d 41 ff ff ff 07 4b 04 40 41 7f 0f 0b 20 0d 41 00 3a 00 00 0b ; pad byte
+0259: 20 09 0f                                                                                                       ; return total
+025c: 05                                                                                                             ; else (flags == 1: raw VP8)
+025d: 20 02 41 0a 6a 22 09 20 04 4b 04 40 41 7f 0f 0b                                                                ; total = payload_len + 10 <= dst_cap
+026d: 20 03 41 f6 ff ff 07 4b 04 40 41 7f 0f 0b                                                                      ; dst <= 16MiB-10 (proves dst+0..9)
+027b: 20 03 20 07 36 02 00                                                                                           ; tag
+0282: 20 03 41 9d 01 3a 00 03                                                                                        ; 0x9d
+028a: 20 03 41 81 d4 00 3b 01 04                                                                                     ; 0x2a01
+0293: 20 03 20 05 3b 01 06                                                                                           ; w16
+029a: 20 03 20 06 3b 01 08                                                                                           ; h16
+02a1: 41 00 21 0a 02 40 03 40 20 0a 20 02 4f 0d 01 20 0a 41 e0 ff ff 07 4f 0d 01                                     ; lp1
+02ba: 20 01 20 0a 6a 22 0d 41 ff ff ff 07 4b 04 40 41 7f 0f 0b 20 0d 2d 00 00 21 0b                                  ; t0 = payload_in[i]
+02d4: 20 03 41 0a 6a 20 0a 6a 22 0d 41 ff ff ff 07 4b 04 40 41 7f 0f 0b 20 0d 20 0b 3a 00 00                         ; dst[10+i] = t0
+02f1: 20 0a 41 01 6a 21 0a 0c 00 0b 0b                                                                               ; i++
+02fc: 20 09 0f 0b                                                                                                    ; return total; end if
+0300: 41 7f 0b                                                                                                       ; fallback return -1; end func
