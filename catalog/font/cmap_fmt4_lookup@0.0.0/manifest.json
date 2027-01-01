@@ -301,10 +301,13 @@
       "files": {
         "intent.md": "sha256:7d18083f22bc40748829531f99e283865a0ba3e72c3d87e4ff2ab9e07447673c",
         "wasm32/code.hex": "sha256:5946e939d4fab83c554243e92f28ea8c1c3cd1fcff0289be7599db3952e3cb6f",
+        "wasm32/proof.json": "sha256:55db6e5893f3eddeb3a4056a97a14ef32044281ffb37db53bdc1d6e48fe09f47",
+        "wasm32/spec.json": "sha256:5371e448d59d81de1892036ad211a3050a2196632c132f4bb4e5e73cf0d3e1a2",
         "wasm32/tests/public.json": "sha256:108d4e040df8838d9a6c16b407b61deedb850664a0d4ee1f8491030a9c6ac5d5"
       },
-      "bundle_digest": "sha256:8fe5a5917205113f50f49c6c2cd51948dcc9fe2f30e832f7ba419551ea3eca38",
-      "tests_digest": "sha256:e84867c9aace4f493ece5fe78785639e2b5be367810b4924b5d78b9834939134"
+      "bundle_digest": "sha256:de8718ea48bd2207afcf23dac6e8406a6fa2de5bc0a6537742d709f7ba4fbfb6",
+      "tests_digest": "sha256:e84867c9aace4f493ece5fe78785639e2b5be367810b4924b5d78b9834939134",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): mem_unchanged_all, OOB and format!=4 rejection (-1), exact 1-segment idRangeOffset==0 lookup witness (cp==0 -> idDelta), glyph_id <= 0xffff and format==4 soundness on non-error, and segment-scan loop termination; general multi-segment and idRangeOffset!=0 glyphIdArray lookups are additionally verified by the concrete test suite."
     }
   }
 }

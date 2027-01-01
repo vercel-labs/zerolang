@@ -301,10 +301,13 @@
       "files": {
         "intent.md": "sha256:cb730bc29525cc5e49ca87813d9d750a3fb83e97c34ae3b59b6df0646d09d577",
         "wasm32/code.hex": "sha256:52a91a1213ca5d45c20d069290eafc188abb0e81fea1d1c0c150247aa721af59",
+        "wasm32/proof.json": "sha256:6820ea5e0c2d9503e32b7330278bdb25ab73e34c4369826e3d9d0b157621b392",
+        "wasm32/spec.json": "sha256:99a66bd55bea07d4aa226bc6204bd03fdf618aa4d5063daf567688fb9db09dbe",
         "wasm32/tests/public.json": "sha256:5ca765a8d431cdd0c8b250b5c88751eaa4ccc12a6b086e216075bd47b4956d38"
       },
-      "bundle_digest": "sha256:98982ab07a2cd21dd839d7ae59767038357bb889fab48732ea2dab752b3baa92",
-      "tests_digest": "sha256:01367d66c417bfecf9e4280d119c3837f2b49a19b82dd5dff54c98be675259e2"
+      "bundle_digest": "sha256:031b9b1b627c991a4f490f287bbe69f3d42dfe559203aff8446e1a8b46dce64d",
+      "tests_digest": "sha256:01367d66c417bfecf9e4280d119c3837f2b49a19b82dd5dff54c98be675259e2",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires src + len <= 65536): mem_unchanged_all, len/pos>4096 -> -1, pos>=len -> 0, exact packed command/relative/arity/next-pos witnesses for 'M'/'m'/'Z'/'L'/'C'/'A'/digits/invalid '!', and separator-skip loop termination; remaining SVG commands are additionally verified by the concrete test suite."
     }
   }
 }
