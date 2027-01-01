@@ -1,0 +1,515 @@
+0000: 00 61 73 6d                                                                                                       ; magic \0asm
+0004: 01 00 00 00                                                                                                       ; version 1
+0008: 01 0b                                                                                                             ; type section
+000a: 01 60 06 7f 7f 7f 7f 7f 7f 01 7f                                                                                  ; (i32 x 6) -> i32
+0015: 03 02                                                                                                             ; function section
+0017: 01 00                                                                                                             ; 1 func: type 0
+0019: 05 06                                                                                                             ; memory section
+001b: 01 01 80 02 80 02                                                                                                 ; 1 mem: min=256 max=256 (16 MiB)
+0021: 07 17                                                                                                             ; export section
+0023: 02                                                                                                                ; 2 exports
+0024: 06 6d 65 6d 6f 72 79 02 00                                                                                        ; export "memory" mem 0
+002d: 0a 77 65 62 6d 5f 64 65 6d 75 78 00 00                                                                            ; export "webm_demux" func 0
+003a: 0a 8a 33                                                                                                          ; code section (fixed by zero fmt)
+003d: 01                                                                                                                ; 1 body
+003e: 87 33                                                                                                             ; body size (fixed by zero fmt)
+; params: 0=src, 1=src_len, 2=info_out, 3=tracks_out, 4=records_out, 5=records_cap
+; locals:
+; i32 (44): indices 6..49 (0x06..0x31)
+; 6=pos, 7=steps, 8=eid, 9=esz, 10=b0, 11=vlen, 12=j, 13=elem_end
+; 14=seg_end, 15=in_ebml, 16=ebml_end, 17=in_seg, 18=seg_unk
+; 19=sub_state (0=none, 1=Info, 2=Tracks, 3=Cluster, 4=Cues)
+; 20=sub_end, 21=cl_unk
+; 22=in_te, 23=te_end, 24=te_sub (0=none, 1=Video, 2=Audio), 25=te_sub_end, 26=te_ptr
+; 27=in_bg, 28=bg_end, 29=bg_flags(bit0=has_blk,bit1=has_ref,bit2=has_dur), 30=bg_blk_off, 31=bg_blk_len, 32=bg_dur
+; 33=in_cp, 34=cp_end, 35=in_ctp, 36=ctp_end, 37=cue_flags(bit0=time,bit1=trk,bit2=cpos), 38=cue_trk, 39=cue_bnum
+; 40=trk_cnt, 41=cl_cnt, 42=pkt_cnt, 43=cue_cnt, 44=rec_cnt, 45=info_flags, 46=doctype
+; 47=blk_pos, 48=blk_end, 49=blk_flags_mode(bit0=is_bg, bit1=bg_key, bit2=bg_has_dur)
+; i64 (8): indices 50..57 (0x32..0x39)
+; 50=val64, 51=cl_ts, 52=cue_time, 53=cue_cpos, 54=cue_rpos, 55=pts64, 56=bias64, 57=tmp64
+; extra i32 (10): indices 58..67 (0x3a..0x43) for block/lacing parser
+; 58=b_trk, 59=b_relts, 60=b_flags, 61=b_lace, 62=b_nframes, 63=b_num_m1, 64=b_i, 65=b_sum, 66=b_sz, 67=b_prev
+0040: 03 2c 7f 08 7e 0a 7f                                                                                              ; 44 i32, 8 i64, 10 i32
+; --- bounds checks (16 MiB = 0x1000000; src_len <= 2097152 = 0x200000, records_cap <= 524288 = 0x80000) ---
+; SLEB128: 2097152 (0x200000) = 80 80 80 01; 524288 (0x80000) = 80 80 20; 14680064 (0xE00000) = 80 80 80 07
+0047: 20 01 41 80 80 80 01 4b 04 40 41 7f 0f 0b                                                                         ; if src_len >u 2097152 return -1
+0055: 20 05 41 80 80 20 4b 04 40 41 7f 0f 0b                                                                            ; if records_cap >u 524288 return -1
+0062: 20 00 41 80 80 80 07 4b 04 40 41 7f 0f 0b                                                                         ; if src >u 14680064 return -1
+0070: 20 02 41 80 80 80 07 4b 04 40 41 7f 0f 0b                                                                         ; if info_out >u 14680064 return -1
+007e: 20 03 41 80 80 80 07 4b 04 40 41 7f 0f 0b                                                                         ; if tracks_out >u 14680064 return -1
+008c: 20 04 41 80 80 80 07 4b 04 40 41 7f 0f 0b                                                                         ; if records_out >u 14680064 return -1
+; zero info_out[0..64) and set default timestamp_scale_ns = 1000000 (0xF4240 = c0 84 3d)
+009a: 41 00 21 0c                                                                                                       ; j = 0
+009e: 02 40 03 40                                                                                                       ; block; loop (zero info_out)
+00a2: 20 0c 41 c0 00 4f 0d 01                                                                                           ; if j >=u 64 br 1
+00aa: 20 02 20 0c 6a 42 00 37 00 00                                                                                     ; info_out[j..j+8] = 0
+00b4: 20 0c 41 08 6a 21 0c 0c 00 0b 0b                                                                                  ; j += 8; br 0; end
+00bf: 20 02 42 c0 84 3d 37 00 00                                                                                        ; info_out[0..8] = 1000000 (default TimestampScale)
+; zero tracks_out[0..512)
+00c8: 41 00 21 0c                                                                                                       ; j = 0
+00cc: 02 40 03 40                                                                                                       ; block; loop (zero tracks_out)
+00d0: 20 0c 41 80 04 4f 0d 01                                                                                           ; if j >=u 512 br 1
+00d8: 20 03 20 0c 6a 42 00 37 00 00                                                                                     ; tracks_out[j..j+8] = 0
+00e2: 20 0c 41 08 6a 21 0c 0c 00 0b 0b                                                                                  ; j += 8; br 0; end
+; init state: pos = 0, steps = 0, seg_end = src_len
+00ed: 41 00 21 06 41 00 21 07 20 01 21 0e                                                                               ; pos = 0; steps = 0; seg_end = src_len
+; --- MAIN MONOTONE EBML LOOP ---
+00f9: 02 40 03 40                                                                                                       ; block $done; loop $lp
+00fd: 20 07 20 01 41 04 6a 4f 0d 01                                                                                     ; if steps >=u src_len + 4 br $done
+0107: 20 07 41 01 6a 21 07                                                                                              ; steps += 1
+; === 1. CLOSE FINISHED CONTAINERS (innermost to outermost) ===
+; 1a. CueTrackPositions (local 35=in_ctp, 36=ctp_end)
+010e: 20 23 04 40                                                                                                       ; if in_ctp != 0
+0112: 20 06 20 24 4f 04 40                                                                                              ; if pos >=u ctp_end
+0119: 20 06 20 24 47 04 40 41 7f 0f 0b                                                                                  ; if pos != ctp_end return -1
+0124: 20 25 41 07 46 04 40                                                                                              ; if cue_flags == 7 (has time, trk, cpos)
+012b: 20 2c 41 01 6a 41 05 74 20 05 4b 04 40 41 7f 0f 0b                                                                ; if (rec_cnt+1)*32 >u records_cap return -1
+013c: 20 2c 41 80 80 01 4f 04 40 41 7f 0f 0b                                                                            ; if rec_cnt >=u 16384 return -1
+0149: 20 04 20 2c 41 05 74 6a 21 0c                                                                                     ; j = records_out + rec_cnt * 32
+0153: 20 0c 41 02 36 00 00                                                                                              ; [j+0] = 2 (Cue record)
+015a: 20 0c 20 26 36 00 04                                                                                              ; [j+4] = cue_trk
+0161: 20 0c 20 34 37 00 08                                                                                              ; [j+8..16] = cue_time
+0168: 20 0c 20 35 37 00 10                                                                                              ; [j+16..24] = cue_cpos
+016f: 20 0c 20 36 a7 36 00 18                                                                                           ; [j+24..28] = wrap(cue_rpos)
+0177: 20 0c 20 27 36 00 1c                                                                                              ; [j+28..32] = cue_bnum
+017e: 20 2b 41 01 6a 21 2b 20 2c 41 01 6a 21 2c                                                                         ; cue_cnt++; rec_cnt++
+018c: 0b                                                                                                                ; end if cue_flags == 7
+018d: 41 00 21 23                                                                                                       ; in_ctp = 0
+0191: 0b 0b                                                                                                             ; end if pos; end if in_ctp
+; 1b. CuePoint (33=in_cp, 34=cp_end)
+0193: 20 21 04 40                                                                                                       ; if in_cp != 0
+0197: 20 06 20 22 4f 04 40                                                                                              ; if pos >=u cp_end
+019e: 20 06 20 22 47 04 40 41 7f 0f 0b                                                                                  ; if pos != cp_end return -1
+01a9: 41 00 21 21 41 00 21 25                                                                                           ; in_cp = 0; cue_flags = 0
+01b1: 0b 0b
+; 1c. BlockGroup (27=in_bg, 28=bg_end) -> if closing and has_blk, decode block now!
+01b3: 20 1b 04 40                                                                                                       ; if in_bg != 0
+01b7: 20 06 20 1c 4f 04 40                                                                                              ; if pos >=u bg_end
+01be: 20 06 20 1c 47 04 40 41 7f 0f 0b                                                                                  ; if pos != bg_end return -1
+01c9: 41 00 21 1b                                                                                                       ; in_bg = 0
+01cd: 20 1d 41 01 71 04 40                                                                                              ; if (bg_flags & 1) != 0 (has Block)
+; --- INLINE BLOCK DECODER FOR BLOCKGROUP (blk_pos=bg_blk_off, blk_end=bg_blk_off+bg_blk_len) ---
+01d4: 20 1e 21 2f 20 1e 20 1f 6a 21 30                                                                                  ; blk_pos = bg_blk_off; blk_end = bg_blk_off + bg_blk_len
+; set blk_flags_mode = 1 | (has_ref==0 ? 2 : 0) | ((bg_flags&4) ? 4 : 0)
+01df: 41 01 20 1d 41 02 71 45 41 01 74 72 20 1d 41 04 71 72 21 31                                                       ; blk_flags_mode
+; decode track VINT at blk_pos
+01f3: 20 2f 41 04 6a 20 30 4b 04 40 41 7f 0f 0b                                                                         ; if blk_pos + 4 >u blk_end return -1
+0201: 20 2f 20 01 4f 04 40 41 7f 0f 0b                                                                                  ; if blk_pos >=u src_len return -1
+020c: 20 00 20 2f 6a 2d 00 00 22 0a 45 04 40 41 7f 0f 0b                                                                ; b0 = src[blk_pos]; if b0 == 0 return -1
+021d: 20 0a 67 41 17 6b 22 0b 41 08 4b 04 40 41 7f 0f 0b                                                                ; vlen = clz(b0) - 23; if vlen >u 8 return -1
+022e: 20 2f 20 0b 6a 41 03 6a 20 30 4b 04 40 41 7f 0f 0b                                                                ; if blk_pos + vlen + 3 >u blk_end return -1
+023f: 20 0a 41 80 01 20 0b 41 01 6b 76 41 01 6b 71 ad 21 32                                                             ; val64 = zext64(b0 & mask)
+0251: 20 2f 41 01 6a 21 2f 41 01 21 0c                                                                                  ; blk_pos++; j = 1
+025c: 02 40 03 40                                                                                                       ; block; loop (bg trk vint)
+0260: 20 0c 20 0b 4f 0d 01 20 0c 41 08 4f 0d 01                                                                         ; if j >=u vlen || j >=u 8 br 1
+026e: 20 2f 20 01 4f 04 40 41 7f 0f 0b                                                                                  ; if blk_pos >=u src_len return -1
+0279: 20 32 42 08 86 20 00 20 2f 6a 2d 00 00 ad 84 21 32                                                                ; val64 = (val64 << 8) | src[blk_pos]
+028a: 20 2f 41 01 6a 21 2f 20 0c 41 01 6a 21 0c 0c 00 0b 0b                                                             ; blk_pos++; j++; br 0; end
+029c: 20 32 50 20 32 42 ff ff ff ff 0f 56 72 04 40 41 7f 0f 0b                                                          ; if val64 == 0 || val64 >u 0xFFFFFFFF return -1
+02af: 20 32 a7 21 3a                                                                                                    ; b_trk = wrap(val64)
+; rel_ts (BE i16 -> i32) + flags
+02b4: 20 2f 20 01 4f 04 40 41 7f 0f 0b 20 2f 41 03 6a 20 01 4b 04 40 41 7f 0f 0b                                        ; if blk_pos + 3 >u src_len return -1
+02cd: 20 00 20 2f 6a 2d 00 00 41 08 74 20 00 20 2f 6a 2d 00 01 72 41 10 74 41 10 75 21 3b                               ; b_relts
+02e9: 20 00 20 2f 6a 2d 00 02 21 3c                                                                                     ; b_flags = src[blk_pos+2]
+02f3: 20 2f 41 03 6a 21 2f                                                                                              ; blk_pos += 3
+02fa: 20 3c 41 01 76 41 03 71 21 3d                                                                                     ; b_lace = (b_flags >> 1) & 3
+0304: 20 33 20 3b ac 7c 21 37                                                                                           ; pts64 = cl_ts + sext64(b_relts)
+; compute rec_flags in b_flags:
+; bit0 = keyframe (for BG: (blk_flags_mode>>1)&1), bit1 = (b_flags>>3)&1, bit2 = b_flags&1,
+; bits4..3 = b_lace<<3, bit5 = 1 (0x20), bit6 = (blk_flags_mode&4) ? 0x40 : 0
+030c: 20 31 41 01 76 41 01 71 20 3c 41 03 76 41 01 71 41 01 74 72 20 3c 41 01 71 41 02 74 72 20 3d 41 03 74 72 41 20 72 20 31 41 04 71 41 04 74 72 21 3c
+; dispatch lacing for BG block (0=none, 1=xiph, 2=fixed, 3=ebml)
+033d: 20 3d 45 04 40                                                                                                    ; if b_lace == 0
+0342: 20 2c 41 01 6a 41 05 74 20 05 4b 04 40 41 7f 0f 0b                                                                ; cap check
+0353: 20 2c 41 80 80 01 4f 04 40 41 7f 0f 0b                                                                            ; rec_cnt < 16384
+0360: 20 04 20 2c 41 05 74 6a 21 0c                                                                                     ; j = rec_out + rec_cnt*32
+036a: 20 0c 41 01 36 00 00 20 0c 20 3a 36 00 04 20 0c 20 37 37 00 08 20 0c 20 2f 36 00 10 20 0c 20 30 20 2f 6b 36 00 14 20 0c 20 3c 36 00 18 20 0c 20 20 36 00 1c
+039e: 20 2a 41 01 6a 21 2a 20 2c 41 01 6a 21 2c                                                                         ; pkt_cnt++; rec_cnt++
+03ac: 05                                                                                                                ; else (BG laced 1..3)
+03ad: 20 2f 20 30 4f 04 40 41 7f 0f 0b 20 2f 20 01 4f 04 40 41 7f 0f 0b                                                 ; if blk_pos >=u blk_end || >=u src_len return -1
+03c3: 20 00 20 2f 6a 2d 00 00 22 3f 41 01 6a 21 3e                                                                      ; b_num_m1 = src[blk_pos]; b_nframes = b_num_m1 + 1
+03d2: 20 2f 41 01 6a 21 2f                                                                                              ; blk_pos++
+03d9: 20 2c 20 3e 6a 41 05 74 20 05 4b 04 40 41 7f 0f 0b                                                                ; if (rec_cnt+nframes)*32 >u records_cap return -1
+03ea: 20 2c 41 80 80 01 4f 04 40 41 7f 0f 0b 20 2c 20 3e 6a 41 80 80 01 4b 04 40 41 7f 0f 0b                            ; if rec_cnt+nframes >u 16384 return -1
+0407: 20 3d 41 02 46 04 40                                                                                              ; if b_lace == 2 (Fixed)
+040e: 20 30 20 2f 6b 22 41 20 3e 70 04 40 41 7f 0f 0b                                                                   ; rem = blk_end - blk_pos; if rem % nframes != 0 return -1
+041e: 20 41 20 3e 6e 21 42 41 00 21 40                                                                                  ; b_sz = rem / nframes; b_i = 0
+0429: 02 40 03 40                                                                                                       ; block; loop (bg fixed)
+042d: 20 40 20 3e 4f 0d 01 20 40 41 80 02 4f 0d 01                                                                      ; if b_i >=u nframes || >=u 256 br 1
+043c: 20 04 20 2c 20 40 6a 41 05 74 6a 21 0c                                                                            ; j = rec_out + (rec_cnt+b_i)*32
+0449: 20 0c 41 01 36 00 00 20 0c 20 3a 36 00 04 20 0c 20 37 37 00 08 20 0c 20 2f 20 40 20 42 6c 6a 36 00 10 20 0c 20 42 36 00 14 20 0c 20 3c 36 00 18 20 0c 20 20 36 00 1c
+0480: 20 40 41 01 6a 21 40 0c 00 0b 0b                                                                                  ; b_i++; br 0; end
+048b: 20 2a 20 3e 6a 21 2a 20 2c 20 3e 6a 21 2c                                                                         ; pkt_cnt += nframes; rec_cnt += nframes
+0499: 05                                                                                                                ; else (BG Xiph or EBML)
+049a: 41 00 21 41 41 00 21 40                                                                                           ; b_sum = 0; b_i = 0
+04a2: 20 3d 41 01 46 04 40                                                                                              ; if b_lace == 1 (Xiph)
+04a9: 02 40 03 40                                                                                                       ; block; loop (bg xiph outer)
+04ad: 20 40 20 3f 4f 0d 01 20 40 41 80 02 4f 0d 01                                                                      ; if b_i >=u num_m1 || >=u 256 br 1
+04bc: 41 00 21 42 41 ff 01 21 0a                                                                                        ; b_sz = 0; b0 = 255
+04c5: 02 40 03 40                                                                                                       ; block; loop (bg xiph byte)
+04c9: 20 2f 20 30 4f 0d 01 20 2f 20 01 4f 0d 01                                                                         ; if blk_pos >=u blk_end || >=u src_len br 1
+04d7: 20 00 20 2f 6a 2d 00 00 21 0a 20 2f 41 01 6a 21 2f                                                                ; b0 = src[blk_pos++]
+04e8: 20 42 20 0a 6a 22 42 20 30 4b 04 40 41 7f 0f 0b                                                                   ; b_sz += b0; if b_sz >u blk_end return -1
+04f8: 20 0a 41 ff 01 49 0d 01 0c 00 0b 0b                                                                               ; if b0 < 255 br 1; br 0; end
+0504: 20 0a 41 ff 01 46 04 40 41 7f 0f 0b                                                                               ; if b0 == 255 return -1
+0510: 20 41 20 42 6a 22 41 20 30 4b 04 40 41 7f 0f 0b                                                                   ; b_sum += b_sz; if b_sum >u blk_end return -1
+0520: 20 04 20 2c 20 40 6a 41 05 74 6a 20 42 36 00 14                                                                   ; rec[rec_cnt+b_i].len = b_sz
+0530: 20 40 41 01 6a 21 40 0c 00 0b 0b                                                                                  ; b_i++; br 0; end
+053b: 05                                                                                                                ; else (BG EBML lacing)
+053c: 41 00 21 43                                                                                                       ; b_prev = 0
+0540: 02 40 03 40                                                                                                       ; block; loop (bg ebml outer)
+0544: 20 40 20 3f 4f 0d 01 20 40 41 80 02 4f 0d 01                                                                      ; if b_i >=u num_m1 || >=u 256 br 1
+0553: 20 2f 20 30 4f 04 40 41 7f 0f 0b 20 2f 20 01 4f 04 40 41 7f 0f 0b                                                 ; if blk_pos >=u blk_end || >=u src_len return -1
+0569: 20 00 20 2f 6a 2d 00 00 22 0a 45 04 40 41 7f 0f 0b                                                                ; b0 = src[blk_pos]; if b0 == 0 return -1
+057a: 20 0a 67 41 17 6b 22 0b 41 08 4b 04 40 41 7f 0f 0b                                                                ; vlen = clz(b0)-23; if vlen >u 8 return -1
+058b: 20 2f 20 0b 6a 20 30 4b 04 40 41 7f 0f 0b                                                                         ; if blk_pos + vlen >u blk_end return -1
+0599: 20 0a 41 80 01 20 0b 41 01 6b 76 41 01 6b 71 ad 21 32                                                             ; val64 = zext64(b0 & mask)
+05ab: 20 2f 41 01 6a 21 2f 41 01 21 0c                                                                                  ; blk_pos++; j = 1
+05b6: 02 40 03 40                                                                                                       ; block; loop (bg ebml vint)
+05ba: 20 0c 20 0b 4f 0d 01 20 0c 41 08 4f 0d 01                                                                         ; if j >=u vlen || >=u 8 br 1
+05c8: 20 2f 20 01 4f 04 40 41 7f 0f 0b                                                                                  ; if blk_pos >=u src_len return -1
+05d3: 20 32 42 08 86 20 00 20 2f 6a 2d 00 00 ad 84 21 32                                                                ; val64 = (val64 << 8) | src[blk_pos]
+05e4: 20 2f 41 01 6a 21 2f 20 0c 41 01 6a 21 0c 0c 00 0b 0b                                                             ; blk_pos++; j++; br 0; end
+05f6: 20 32 42 01 20 0b 41 07 6c ad 86 42 01 7d 51 04 40 41 7f 0f 0b                                                    ; reject unknown sentinel
+060b: 20 40 45 04 40                                                                                                    ; if b_i == 0
+0610: 20 32 20 30 ad 56 04 40 41 7f 0f 0b 20 32 a7 21 43                                                                ; if val64 >u blk_end ret -1; b_prev = wrap(val64)
+0621: 05                                                                                                                ; else signed delta
+0622: 42 01 20 0b 41 07 6c 41 01 6b ad 86 42 01 7d 21 38                                                                ; bias64 = (1 << (7*vlen-1)) - 1
+0633: 20 43 ad 20 32 7c 20 38 7d 22 39 20 30 ad 56 04 40 41 7f 0f 0b                                                    ; tmp64 = prev+val64-bias64; if >u blk_end ret -1
+0648: 20 39 a7 21 43 0b                                                                                                 ; b_prev = wrap(tmp64); end if
+064e: 20 41 20 43 6a 22 41 20 30 4b 04 40 41 7f 0f 0b                                                                   ; b_sum += b_prev; if >u blk_end ret -1
+065e: 20 04 20 2c 20 40 6a 41 05 74 6a 20 43 36 00 14                                                                   ; rec[rec_cnt+b_i].len = b_prev
+066e: 20 40 41 01 6a 21 40 0c 00 0b 0b                                                                                  ; b_i++; br 0; end
+0679: 0b                                                                                                                ; end if b_lace == 1
+; finalize BG Xiph & EBML
+067a: 20 41 20 30 20 2f 6b 4b 04 40 41 7f 0f 0b                                                                         ; if b_sum >u (blk_end - blk_pos) return -1
+0688: 20 04 20 2c 20 3f 6a 41 05 74 6a 20 30 20 2f 6b 20 41 6b 36 00 14                                                 ; rec[rec_cnt+num_m1].len = rem - sum
+069e: 41 00 21 40                                                                                                       ; b_i = 0
+06a2: 02 40 03 40                                                                                                       ; block; loop (bg fill)
+06a6: 20 40 20 3e 4f 0d 01 20 40 41 80 02 4f 0d 01                                                                      ; if b_i >=u nframes || >=u 256 br 1
+06b5: 20 04 20 2c 20 40 6a 41 05 74 6a 21 0c                                                                            ; j = rec_out + (rec_cnt+b_i)*32
+06c2: 20 0c 41 01 36 00 00 20 0c 20 3a 36 00 04 20 0c 20 37 37 00 08 20 0c 20 2f 36 00 10 20 0c 20 3c 36 00 18 20 0c 20 20 36 00 1c
+06ec: 20 2f 20 0c 28 00 14 6a 21 2f                                                                                     ; blk_pos += rec.len
+06f6: 20 40 41 01 6a 21 40 0c 00 0b 0b                                                                                  ; b_i++; br 0; end
+0701: 20 2a 20 3e 6a 21 2a 20 2c 20 3e 6a 21 2c                                                                         ; pkt_cnt += nframes; rec_cnt += nframes
+070f: 0b 0b                                                                                                             ; end if b_lace==2; end if b_lace==0
+0711: 0b                                                                                                                ; end if has_blk
+0712: 0b 0b                                                                                                             ; end if pos>=bg_end; end if in_bg
+; 1d. TrackEntry sub (Video/Audio: 24=te_sub, 25=te_sub_end)
+0714: 20 18 04 40 20 06 20 19 4f 04 40 41 00 21 18 0b 0b                                                                ; if te_sub && pos>=te_sub_end: te_sub=0
+; 1e. TrackEntry (22=in_te, 23=te_end)
+0725: 20 16 04 40 20 06 20 17 4f 04 40 41 00 21 16 0b 0b                                                                ; if in_te && pos>=te_end: in_te=0
+; 1f. Segment child sub_state (19=sub_state, 20=sub_end, 21=cl_unk)
+0736: 20 13 04 40 20 06 20 14 4f 04 40 41 00 21 13 41 00 21 15 0b 0b                                                    ; if sub_state && pos>=sub_end: sub_state=0; cl_unk=0
+; 1g. EBML header (15=in_ebml, 16=ebml_end)
+074b: 20 0f 04 40 20 06 20 10 4f 04 40 41 00 21 0f 0b 0b                                                                ; if in_ebml && pos>=ebml_end: in_ebml=0
+; === 2. LOOP EXIT CHECK ===
+075c: 20 06 20 0e 4f 0d 01 20 06 20 01 4f 0d 01                                                                         ; if pos >=u seg_end || pos >=u src_len br $done
+; === 3. PARSE NEXT EBML ELEMENT HEADER (eid, esz, unknown) ===
+076a: 20 00 20 06 6a 2d 00 00 22 0a                                                                                     ; b0 = src[pos]
+0774: 41 f0 01 71 45 04 40 41 7f 0f 0b                                                                                  ; if (b0 & 0xf0) == 0 return -1
+077f: 20 0a 67 41 17 6b 22 0b 41 04 4b 04 40 41 7f 0f 0b                                                                ; vlen = clz(b0)-23; if vlen >u 4 return -1
+0790: 20 0a 21 08 20 06 41 01 6a 21 06 41 01 21 0c                                                                      ; eid = b0; pos++; j = 1
+079f: 02 40 03 40                                                                                                       ; block; loop (id bytes)
+07a3: 20 0c 20 0b 4f 0d 01 20 0c 41 04 4f 0d 01                                                                         ; if j >=u vlen || >=u 4 br 1
+07b1: 20 06 20 01 4f 04 40 41 7f 0f 0b                                                                                  ; if pos >=u src_len return -1
+07bc: 20 08 41 08 74 20 00 20 06 6a 2d 00 00 72 21 08                                                                   ; eid = (eid << 8) | src[pos]
+07cc: 20 06 41 01 6a 21 06 20 0c 41 01 6a 21 0c 0c 00 0b 0b                                                             ; pos++; j++; br 0; end
+; size VINT
+07de: 20 06 20 01 4f 04 40 41 7f 0f 0b                                                                                  ; if pos >=u src_len return -1
+07e9: 20 00 20 06 6a 2d 00 00 22 0a 45 04 40 41 7f 0f 0b                                                                ; b0 = src[pos]; if b0 == 0 return -1
+07fa: 20 0a 67 41 17 6b 22 0b 41 08 4b 04 40 41 7f 0f 0b                                                                ; vlen = clz(b0)-23; if vlen >u 8 return -1
+080b: 20 0a 41 80 01 20 0b 41 01 6b 76 41 01 6b 71 ad 21 32                                                             ; val64 = zext64(b0 & mask)
+081d: 20 06 41 01 6a 21 06 41 01 21 0c                                                                                  ; pos++; j = 1
+0828: 02 40 03 40                                                                                                       ; block; loop (sz bytes)
+082c: 20 0c 20 0b 4f 0d 01 20 0c 41 08 4f 0d 01                                                                         ; if j >=u vlen || >=u 8 br 1
+083a: 20 06 20 01 4f 04 40 41 7f 0f 0b                                                                                  ; if pos >=u src_len return -1
+0845: 20 32 42 08 86 20 00 20 06 6a 2d 00 00 ad 84 21 32                                                                ; val64 = (val64 << 8) | src[pos]
+0856: 20 06 41 01 6a 21 06 20 0c 41 01 6a 21 0c 0c 00 0b 0b                                                             ; pos++; j++; br 0; end
+; check unknown-size sentinel: if unknown, set esz = -1 (0xFFFFFFFF), else check pos+esz <= seg_end && <= src_len
+0868: 20 32 42 01 20 0b 41 07 6c ad 86 42 01 7d 51 04 40                                                                ; if val64 == sentinel
+0879: 41 7f 21 09 20 0e 21 0d                                                                                           ; esz = -1; elem_end = seg_end
+0881: 05                                                                                                                ; else (known size)
+0882: 20 32 20 0e 20 06 6b ad 56 04 40 41 7f 0f 0b                                                                      ; if val64 >u (seg_end - pos) return -1
+0891: 20 32 a7 22 09 41 80 80 80 01 4b 04 40 41 7f 0f 0b                                                                ; esz = wrap(val64); if esz >u 2097152 return -1
+08a2: 20 06 20 09 6a 21 0d                                                                                              ; elem_end = pos + esz
+08a9: 0b                                                                                                                ; end if unknown
+; If we are inside an unknown-size Cluster (sub_state==3 && cl_unk==1) and hit a top-level Segment child ID, close Cluster!
+08aa: 20 13 41 03 46 20 15 71 04 40                                                                                     ; if sub_state == 3 && cl_unk != 0
+08b4: 20 08 41 f5 ec 8e fa 01 46 20 08 41 eb f6 ce e2 01 46 72 20 08 41 e6 d2 a6 aa 01 46 72 20 08 41 eb dc d2 b2 01 46 72 20 08 41 f4 b6 b6 8a 01 46 72 20 08 41 e7 86 d3 92 01 46 72 04 40
+08f1: 41 00 21 13 41 00 21 15                                                                                           ; sub_state = 0; cl_unk = 0
+08f9: 0b 0b                                                                                                             ; end if
+; === 4. DISPATCH BY CONTAINER STATE ===
+; 4a. Top level (in_ebml==0 && in_seg==0)
+08fb: 20 0f 45 20 11 45 71 04 40                                                                                        ; if !in_ebml && !in_seg
+0904: 20 08 41 a3 bf 97 d2 01 46 04 40                                                                                  ; if eid == 0x1A45DFA3 (EBML)
+090f: 20 09 41 7f 46 04 40 41 7f 0f 0b                                                                                  ; EBML header must have known size
+091a: 41 01 21 0f 20 0d 21 10                                                                                           ; in_ebml = 1; ebml_end = elem_end
+0922: 05 20 08 41 e7 80 ce c2 01 46 04 40                                                                               ; else if eid == 0x18538067 (Segment)
+092e: 41 01 21 11 20 02 20 06 ad 37 00 10                                                                               ; in_seg = 1; info_out[16..24] = segment_data_off = pos
+093a: 20 09 41 7f 46 04 40                                                                                              ; if unknown size
+0941: 41 01 21 12 20 01 21 0e 20 02 42 7f 37 00 18 20 2d 41 08 72 21 2d                                                 ; seg_unk=1; seg_end=src_len; info[24]=-1; flags|=8
+0957: 05                                                                                                                ; else known size
+0958: 20 0d 21 0e 20 02 20 09 ad 37 00 18                                                                               ; seg_end = elem_end; info[24] = esz
+0964: 0b                                                                                                                ; end if unk
+0965: 05                                                                                                                ; else top-level unknown: skip if known size
+0966: 20 09 41 7f 46 04 40 41 7f 0f 0b 20 0d 21 06                                                                      ; pos = elem_end
+0975: 0b 0b                                                                                                             ; end ifs
+0977: 05                                                                                                                ; else (in_ebml || in_seg)
+; 4b. Inside EBML header (in_ebml == 1)
+0978: 20 0f 04 40                                                                                                       ; if in_ebml != 0
+097c: 20 09 41 7f 46 20 0d 20 10 4b 72 04 40 41 7f 0f 0b                                                                ; require known size & <= ebml_end
+098d: 20 08 41 82 85 01 46 04 40                                                                                        ; if eid == 0x4282 (DocType)
+; check "webm" (len 4, 77 65 62 6d) or "matroska" (len 8, 6d 61 74 72 6f 73 6b 61)
+0996: 20 09 41 04 46 04 40                                                                                              ; if esz == 4
+099d: 20 06 20 01 4f 04 40 41 7f 0f 0b 20 06 41 04 6a 20 01 4b 04 40 41 7f 0f 0b                                        ; bounds
+; "webm" LE32 = 0x6d626577 = f7 ca 89 eb 06
+09b6: 20 00 20 06 6a 28 00 00 41 f7 ca 89 eb 06 46 04 40 41 01 21 2e 0b                                                 ; if "webm": doctype = 1
+09cc: 05 20 09 41 08 46 04 40                                                                                           ; else if esz == 8
+09d4: 20 06 20 01 4f 04 40 41 7f 0f 0b 20 06 41 08 6a 20 01 4b 04 40 41 7f 0f 0b                                        ; bounds
+; "matr" LE32 = 0x7274616d = ed c2 d1 93 07; "oska" LE32 = 0x616b736f = ef e6 ad 8b 06
+09ed: 20 00 20 06 6a 28 00 00 41 ed c2 d1 93 07 46 20 00 20 06 6a 28 00 04 41 ef e6 ad 8b 06 46 71 04 40 41 02 21 2e 0b ; if "matroska": doctype=2
+0a13: 0b 0b                                                                                                             ; end if esz
+0a15: 0b                                                                                                                ; end if DocType
+0a16: 20 0d 21 06                                                                                                       ; pos = elem_end
+0a1a: 05                                                                                                                ; else (in_seg == 1)
+; 4c. Inside Segment, top-level child (sub_state == 0)
+0a1b: 20 13 45 04 40                                                                                                    ; if sub_state == 0
+0a20: 20 08 41 e6 d2 a6 aa 01 46 04 40                                                                                  ; if eid == 0x1549A966 (Info)
+0a2b: 20 09 41 7f 46 04 40 41 7f 0f 0b                                                                                  ; must have known size
+0a36: 41 01 21 13 20 0d 21 14 20 2d 41 01 72 21 2d                                                                      ; sub_state=1; sub_end=elem_end; flags|=1
+0a45: 05 20 08 41 eb dc d2 b2 01 46 04 40                                                                               ; else if eid == 0x1654AE6B (Tracks)
+0a51: 20 09 41 7f 46 04 40 41 7f 0f 0b
+0a5c: 41 02 21 13 20 0d 21 14 20 2d 41 02 72 21 2d                                                                      ; sub_state=2; sub_end=elem_end; flags|=2
+0a6b: 05 20 08 41 f5 ec 8e fa 01 46 04 40                                                                               ; else if eid == 0x1F43B675 (Cluster)
+0a77: 41 03 21 13 42 00 21 33 20 29 41 01 6a 21 29                                                                      ; sub_state=3; cl_ts=0; cl_cnt++
+0a86: 20 09 41 7f 46 04 40 41 01 21 15 20 0e 21 14 05 41 00 21 15 20 0d 21 14 0b                                        ; cl_unk & sub_end
+0a9f: 05 20 08 41 eb f6 ce e2 01 46 04 40                                                                               ; else if eid == 0x1C53BB6B (Cues)
+0aab: 20 09 41 7f 46 04 40 41 7f 0f 0b
+0ab6: 41 04 21 13 20 0d 21 14 20 2d 41 04 72 21 2d                                                                      ; sub_state=4; sub_end=elem_end; flags|=4
+0ac5: 05                                                                                                                ; else skip SeekHead/Void/Tags/etc.
+0ac6: 20 09 41 7f 46 04 40 41 7f 0f 0b 20 0d 21 06                                                                      ; pos = elem_end
+0ad5: 0b 0b 0b 0b                                                                                                       ; end 4 ifs
+0ad9: 05                                                                                                                ; else (sub_state in 1..4)
+; require known size & <= sub_end for all non-Cluster children (and all elements inside sub_state 1..4)
+0ada: 20 09 41 7f 46 20 0d 20 14 4b 72 04 40 41 7f 0f 0b                                                                ; if unknown || elem_end >u sub_end return -1
+; 4d. sub_state == 1 (Info)
+0aeb: 20 13 41 01 46 04 40                                                                                              ; if sub_state == 1 (Info)
+0af2: 20 08 41 b1 af ab 01 46 04 40                                                                                     ; if eid == 0x2AD7B1 (TimestampScale)
+0afc: 20 09 41 08 4b 04 40 41 7f 0f 0b                                                                                  ; if esz >u 8 return -1
+0b07: 42 00 21 32 41 00 21 0c                                                                                           ; val64 = 0; j = 0
+0b0f: 02 40 03 40 20 0c 20 09 4f 0d 01 20 0c 41 08 4f 0d 01 20 06 20 01 4f 04 40 41 7f 0f 0b 20 32 42 08 86 20 00 20 06 6a 2d 00 00 ad 84 21 32 20 06 41 01 6a 21 06 20 0c 41 01 6a 21 0c 0c 00 0b 0b
+0b4f: 20 02 20 32 37 00 00                                                                                              ; info_out[0..8] = TimestampScale
+0b56: 05 20 08 41 89 89 01 46 04 40                                                                                     ; else if eid == 0x4489 (Duration f32/f64)
+0b60: 20 09 41 08 46 04 40                                                                                              ; if esz == 8 (BE f64)
+0b67: 42 00 21 32 41 00 21 0c
+0b6f: 02 40 03 40 20 0c 41 08 4f 0d 01 20 06 20 01 4f 04 40 41 7f 0f 0b 20 32 42 08 86 20 00 20 06 6a 2d 00 00 ad 84 21 32 20 06 41 01 6a 21 06 20 0c 41 01 6a 21 0c 0c 00 0b 0b
+0ba8: 20 02 20 32 37 00 08                                                                                              ; info_out[8..16] = f64_bits
+0baf: 05 20 09 41 04 46 04 40                                                                                           ; else if esz == 4 (BE f32 -> f64 bits)
+0bb7: 42 00 21 32 41 00 21 0c
+0bbf: 02 40 03 40 20 0c 41 04 4f 0d 01 20 06 20 01 4f 04 40 41 7f 0f 0b 20 32 42 08 86 20 00 20 06 6a 2d 00 00 ad 84 21 32 20 06 41 01 6a 21 06 20 0c 41 01 6a 21 0c 0c 00 0b 0b
+; convert f32 in val64 (bits 0..31) to f64 bits in tmp64 (local 57)
+; sign = (val64>>31)&1, exp = (val64>>23)&0xFF, frac = val64&0x7FFFFF
+0bf8: 20 32 42 17 88 42 ff 01 83 22 39 50 04 40                                                                         ; if exp == 0
+0c06: 20 32 42 1f 88 42 3f 86 21 39                                                                                     ; tmp64 = sign << 63
+0c10: 05 20 39 42 ff 01 51 04 40                                                                                        ; else if exp == 255
+0c19: 20 32 42 1f 88 42 3f 86 42 ff 0f 42 34 86 84 20 32 42 ff ff ff 03 83 42 1d 86 84 21 39                            ; inf/nan
+0c36: 05                                                                                                                ; else normal: ((exp+896)<<52) | (frac<<29) | (sign<<63)
+0c37: 20 32 42 1f 88 42 3f 86 20 39 42 80 07 7c 42 34 86 84 20 32 42 ff ff ff 03 83 42 1d 86 84 21 39                   ; 896 = 0x380 = 80 07
+0c57: 0b 0b                                                                                                             ; end ifs
+0c59: 20 02 20 39 37 00 08                                                                                              ; info_out[8..16] = tmp64
+0c60: 05 20 0d 21 06                                                                                                    ; else (0-byte float): pos = elem_end
+0c65: 0b 0b
+0c67: 05 20 0d 21 06                                                                                                    ; else skip Info child
+0c6c: 0b 0b
+; 4e. sub_state == 2 (Tracks)
+0c6e: 05 20 13 41 02 46 04 40                                                                                           ; else if sub_state == 2 (Tracks)
+0c76: 20 16 45 04 40                                                                                                    ; if !in_te
+0c7b: 20 08 41 ae 01 46 04 40                                                                                           ; if eid == 0xAE (TrackEntry)
+0c83: 20 28 41 08 49 04 40                                                                                              ; if trk_cnt < 8
+0c8a: 41 01 21 16 20 0d 21 17 41 00 21 18                                                                               ; in_te=1; te_end=elem_end; te_sub=0
+0c96: 20 03 20 28 41 06 74 6a 21 1a                                                                                     ; te_ptr = tracks_out + trk_cnt * 64
+0ca0: 20 28 41 01 6a 21 28                                                                                              ; trk_cnt++
+0ca7: 05 20 0d 21 06 0b                                                                                                 ; else (>8 tracks): skip
+0cad: 05 20 0d 21 06 0b                                                                                                 ; else not TrackEntry: skip
+0cb3: 05                                                                                                                ; else (in_te == 1)
+0cb4: 20 0d 20 17 4b 04 40 41 7f 0f 0b 20 1a 41 80 80 c0 07 4b 04 40 41 7f 0f 0b                                        ; if elem_end >u te_end return -1
+0ccd: 20 18 45 04 40                                                                                                    ; if te_sub == 0 (direct TrackEntry child)
+0cd2: 20 08 41 e0 01 46 04 40 41 01 21 18 20 0d 21 19                                                                   ; if eid == 0xE0 (Video): te_sub=1; te_sub_end=elem_end
+0ce2: 05 20 08 41 e1 01 46 04 40 41 02 21 18 20 0d 21 19                                                                ; else if eid == 0xE1 (Audio): te_sub=2; te_sub_end=elem_end
+0cf3: 05 20 08 41 86 01 46 04 40                                                                                        ; else if eid == 0x86 (CodecID string)
+0cfc: 20 1a 20 06 36 00 18 20 1a 20 09 36 00 1c                                                                         ; te.codec_id_off = pos; te.codec_id_len = esz
+; match "V_VP8"(1), "V_VP9"(2), "V_AV1"(3), "A_OPUS"(5), "A_VORBIS"(4)
+0d0a: 20 09 41 05 46 04 40                                                                                              ; if esz == 5
+0d11: 20 06 20 01 4f 04 40 41 7f 0f 0b 20 06 41 05 6a 20 01 4b 04 40 41 7f 0f 0b
+; "V_VP" LE32 = 0x50565f56 = d6 be d9 82 05
+0d2a: 20 00 20 06 6a 28 00 00 41 d6 be d9 82 05 46 04 40                                                                ; if "V_VP"
+0d3b: 20 00 20 06 6a 2d 00 04 41 38 46 04 40 20 1a 41 01 36 00 08 0b                                                    ; '8' -> 1 (V_VP8)
+0d50: 20 00 20 06 6a 2d 00 04 41 39 46 04 40 20 1a 41 02 36 00 08 0b                                                    ; '9' -> 2 (V_VP9)
+0d65: 0b
+; "V_AV" LE32 = 0x56415f56 = d6 be 85 b2 05, '1'=0x31
+0d66: 20 00 20 06 6a 28 00 00 41 d6 be 85 b2 05 46 20 00 20 06 6a 2d 00 04 41 31 46 71 04 40 20 1a 41 03 36 00 08 0b    ; V_AV1 -> 3
+0d8b: 05 20 09 41 06 46 04 40                                                                                           ; else if esz == 6 ("A_OPUS")
+0d93: 20 06 20 01 4f 04 40 41 7f 0f 0b 20 06 41 06 6a 20 01 4b 04 40 41 7f 0f 0b
+; "A_OP" LE32 = 0x504f5f41 = c1 be bd 82 05; "US" LE16 = 0x5355 = d5 a6 01
+0dac: 20 00 20 06 6a 28 00 00 41 c1 be bd 82 05 46 20 00 20 06 6a 2f 00 04 41 d5 a6 01 46 71 04 40 20 1a 41 05 36 00 08 0b ; A_OPUS -> 5
+0dd3: 05 20 09 41 08 46 04 40                                                                                           ; else if esz == 8 ("A_VORBIS")
+0ddb: 20 06 20 01 4f 04 40 41 7f 0f 0b 20 06 41 08 6a 20 01 4b 04 40 41 7f 0f 0b
+; "A_VO" LE32 = 0x4f565f41 = c1 be d9 fa 04; "RBIS" LE32 = 0x53494252 = d2 84 a5 9a 05
+0df4: 20 00 20 06 6a 28 00 00 41 c1 be d9 fa 04 46 20 00 20 06 6a 28 00 04 41 d2 84 a5 9a 05 46 71 04 40 20 1a 41 04 36 00 08 0b ; A_VORBIS -> 4
+0e1d: 0b 0b 0b                                                                                                          ; end 3 esz ifs
+0e20: 20 0d 21 06                                                                                                       ; pos = elem_end
+0e24: 05 20 08 41 a2 c7 01 46 04 40                                                                                     ; else if eid == 0x63A2 (CodecPrivate)
+0e2e: 20 1a 20 06 36 00 20 20 1a 20 09 36 00 24 20 1a 20 1a 28 00 0c 41 04 72 36 00 0c 20 0d 21 06                      ; set off, len, flags|=4, pos=elem_end
+0e4d: 05                                                                                                                ; else TrackEntry uint children (D7,83,88,9C,23E383,56AA)
+0e4e: 20 08 41 d7 01 46 20 08 41 83 01 46 72 20 08 41 88 01 46 72 20 08 41 9c 01 46 72 20 08 41 83 c7 8f 01 46 72 20 08 41 aa ad 01 46 72 04 40
+0e7c: 20 09 41 08 4b 04 40 41 7f 0f 0b 42 00 21 32 41 00 21 0c
+0e8f: 02 40 03 40 20 0c 20 09 4f 0d 01 20 0c 41 08 4f 0d 01 20 06 20 01 4f 04 40 41 7f 0f 0b 20 32 42 08 86 20 00 20 06 6a 2d 00 00 ad 84 21 32 20 06 41 01 6a 21 06 20 0c 41 01 6a 21 0c 0c 00 0b 0b
+0ecf: 20 08 41 d7 01 46 04 40 20 1a 20 32 a7 36 00 00 0b                                                                ; TrackNumber
+0ee0: 20 08 41 83 01 46 04 40 20 1a 20 32 a7 36 00 04 0b                                                                ; TrackType
+0ef1: 20 08 41 88 01 46 04 40 20 32 42 00 52 04 40 20 1a 20 1a 28 00 0c 41 01 72 36 00 0c 0b 0b                         ; FlagDefault
+0f0f: 20 08 41 9c 01 46 04 40 20 32 42 00 52 04 40 20 1a 20 1a 28 00 0c 41 02 72 36 00 0c 0b 0b                         ; FlagLacing
+0f2d: 20 08 41 83 c7 8f 01 46 04 40 20 1a 20 32 37 00 28 0b                                                             ; DefaultDuration
+0f3f: 20 08 41 aa ad 01 46 04 40 20 1a 20 32 37 00 38 0b                                                                ; CodecDelay
+0f50: 05 20 0d 21 06 0b                                                                                                 ; else skip unknown TrackEntry child
+0f56: 0b 0b 0b 0b                                                                                                       ; end Video/Audio/CodecID/CodecPrivate ifs
+0f5a: 05                                                                                                                ; else (te_sub == 1 Video or 2 Audio)
+0f5b: 20 0d 20 19 4b 04 40 41 7f 0f 0b                                                                                  ; if elem_end >u te_sub_end return -1
+0f66: 20 18 41 01 46 04 40                                                                                              ; if te_sub == 1 (Video: B0=W, BA=H)
+0f6d: 20 08 41 b0 01 46 20 08 41 ba 01 46 72 04 40
+0f7c: 20 09 41 08 4b 04 40 41 7f 0f 0b 42 00 21 32 41 00 21 0c
+0f8f: 02 40 03 40 20 0c 20 09 4f 0d 01 20 0c 41 08 4f 0d 01 20 06 20 01 4f 04 40 41 7f 0f 0b 20 32 42 08 86 20 00 20 06 6a 2d 00 00 ad 84 21 32 20 06 41 01 6a 21 06 20 0c 41 01 6a 21 0c 0c 00 0b 0b
+0fcf: 20 08 41 b0 01 46 04 40 20 1a 20 32 a7 36 00 10 05 20 1a 20 32 a7 36 00 14 0b                                     ; W or H
+0fe9: 05 20 0d 21 06 0b                                                                                                 ; else skip Video child
+0fef: 05                                                                                                                ; else (te_sub == 2 Audio: 9F=Ch, 6264=BD, B5=SR)
+0ff0: 20 08 41 b5 01 46 04 40                                                                                           ; if eid == 0xB5 (SamplingFrequency f32/f64)
+0ff8: 20 09 41 08 46 04 40                                                                                              ; if esz == 8
+0fff: 42 00 21 32 41 00 21 0c
+1007: 02 40 03 40 20 0c 41 08 4f 0d 01 20 06 20 01 4f 04 40 41 7f 0f 0b 20 32 42 08 86 20 00 20 06 6a 2d 00 00 ad 84 21 32 20 06 41 01 6a 21 06 20 0c 41 01 6a 21 0c 0c 00 0b 0b
+1040: 20 1a 20 32 37 00 30                                                                                              ; te.sr_f64 = val64
+1047: 05 20 09 41 04 46 04 40                                                                                           ; else if esz == 4 (f32 -> f64)
+104f: 42 00 21 32 41 00 21 0c
+1057: 02 40 03 40 20 0c 41 04 4f 0d 01 20 06 20 01 4f 04 40 41 7f 0f 0b 20 32 42 08 86 20 00 20 06 6a 2d 00 00 ad 84 21 32 20 06 41 01 6a 21 06 20 0c 41 01 6a 21 0c 0c 00 0b 0b
+1090: 20 32 42 17 88 42 ff 01 83 22 39 50 04 40 20 32 42 1f 88 42 3f 86 21 39 05 20 39 42 ff 01 51 04 40 20 32 42 1f 88 42 3f 86 42 ff 0f 42 34 86 84 20 32 42 ff ff ff 03 83 42 1d 86 84 21 39 05 20 32 42 1f 88 42 3f 86 20 39 42 80 07 7c 42 34 86 84 20 32 42 ff ff ff 03 83 42 1d 86 84 21 39 0b 0b
+10f1: 20 1a 20 39 37 00 30                                                                                              ; te.sr_f64 = tmp64
+10f8: 05 20 0d 21 06 0b 0b
+10ff: 05 20 08 41 9f 01 46 20 08 41 e4 c4 01 46 72 04 40                                                                ; else if eid == 0x9F (Ch) || 0x6264 (BitDepth)
+1110: 20 09 41 08 4b 04 40 41 7f 0f 0b 42 00 21 32 41 00 21 0c
+1123: 02 40 03 40 20 0c 20 09 4f 0d 01 20 0c 41 08 4f 0d 01 20 06 20 01 4f 04 40 41 7f 0f 0b 20 32 42 08 86 20 00 20 06 6a 2d 00 00 ad 84 21 32 20 06 41 01 6a 21 06 20 0c 41 01 6a 21 0c 0c 00 0b 0b
+1163: 20 08 41 9f 01 46 04 40 20 1a 20 32 a7 36 00 10 05 20 1a 20 32 a7 36 00 14 0b
+117d: 05 20 0d 21 06 0b 0b                                                                                              ; else skip Audio child
+1184: 0b 0b 0b                                                                                                          ; end te_sub; end in_te
+; 4f. sub_state == 3 (Cluster)
+1187: 05 20 13 41 03 46 04 40                                                                                           ; else if sub_state == 3 (Cluster)
+118f: 20 1b 45 04 40                                                                                                    ; if !in_bg
+1194: 20 08 41 e7 01 46 04 40                                                                                           ; if eid == 0xE7 (Cluster Timestamp)
+119c: 20 09 41 08 4b 04 40 41 7f 0f 0b 42 00 21 32 41 00 21 0c
+11af: 02 40 03 40 20 0c 20 09 4f 0d 01 20 0c 41 08 4f 0d 01 20 06 20 01 4f 04 40 41 7f 0f 0b 20 32 42 08 86 20 00 20 06 6a 2d 00 00 ad 84 21 32 20 06 41 01 6a 21 06 20 0c 41 01 6a 21 0c 0c 00 0b 0b
+11ef: 20 32 21 33                                                                                                       ; cl_ts = val64
+11f3: 05 20 08 41 a0 01 46 04 40                                                                                        ; else if eid == 0xA0 (BlockGroup)
+11fc: 41 01 21 1b 20 0d 21 1c 41 00 21 1d 41 00 21 20                                                                   ; in_bg=1; bg_end=elem_end; bg_flags=0; bg_dur=0
+120c: 05 20 08 41 a3 01 46 04 40                                                                                        ; else if eid == 0xA3 (SimpleBlock)
+; --- INLINE SIMPLEBLOCK DECODER (blk_pos=pos, blk_end=elem_end, then pos=elem_end) ---
+1215: 20 06 21 2f 20 0d 21 30 20 0d 21 06                                                                               ; blk_pos=pos; blk_end=elem_end; pos=elem_end
+1221: 20 2f 41 04 6a 20 30 4b 04 40 41 7f 0f 0b                                                                         ; if blk_pos + 4 >u blk_end return -1
+122f: 20 2f 20 01 4f 04 40 41 7f 0f 0b
+123a: 20 00 20 2f 6a 2d 00 00 22 0a 45 04 40 41 7f 0f 0b
+124b: 20 0a 67 41 17 6b 22 0b 41 08 4b 04 40 41 7f 0f 0b
+125c: 20 2f 20 0b 6a 41 03 6a 20 30 4b 04 40 41 7f 0f 0b
+126d: 20 0a 41 80 01 20 0b 41 01 6b 76 41 01 6b 71 ad 21 32
+127f: 20 2f 41 01 6a 21 2f 41 01 21 0c
+128a: 02 40 03 40 20 0c 20 0b 4f 0d 01 20 0c 41 08 4f 0d 01 20 2f 20 01 4f 04 40 41 7f 0f 0b 20 32 42 08 86 20 00 20 2f 6a 2d 00 00 ad 84 21 32 20 2f 41 01 6a 21 2f 20 0c 41 01 6a 21 0c 0c 00 0b 0b
+12ca: 20 32 50 20 32 42 ff ff ff ff 0f 56 72 04 40 41 7f 0f 0b
+12dd: 20 32 a7 21 3a
+12e2: 20 2f 20 01 4f 04 40 41 7f 0f 0b 20 2f 41 03 6a 20 01 4b 04 40 41 7f 0f 0b
+12fb: 20 00 20 2f 6a 2d 00 00 41 08 74 20 00 20 2f 6a 2d 00 01 72 41 10 74 41 10 75 21 3b
+1317: 20 00 20 2f 6a 2d 00 02 21 3c
+1321: 20 2f 41 03 6a 21 2f
+1328: 20 3c 41 01 76 41 03 71 21 3d
+1332: 20 33 20 3b ac 7c 21 37
+; rec_flags for SimpleBlock: bit0=(b_flags>>7)&1, bit1=(b_flags>>3)&1, bit2=b_flags&1, bits4..3=b_lace<<3
+133a: 20 3c 41 07 76 41 01 71 20 3c 41 03 76 41 01 71 41 01 74 72 20 3c 41 01 71 41 02 74 72 20 3d 41 03 74 72 21 3c
+135f: 20 3d 45 04 40                                                                                                    ; if b_lace == 0
+1364: 20 2c 41 01 6a 41 05 74 20 05 4b 04 40 41 7f 0f 0b
+1375: 20 2c 41 80 80 01 4f 04 40 41 7f 0f 0b
+1382: 20 04 20 2c 41 05 74 6a 21 0c
+138c: 20 0c 41 01 36 00 00 20 0c 20 3a 36 00 04 20 0c 20 37 37 00 08 20 0c 20 2f 36 00 10 20 0c 20 30 20 2f 6b 36 00 14 20 0c 20 3c 36 00 18 20 0c 41 00 36 00 1c
+13c0: 20 2a 41 01 6a 21 2a 20 2c 41 01 6a 21 2c
+13ce: 05                                                                                                                ; else SimpleBlock laced 1..3
+13cf: 20 2f 20 30 4f 04 40 41 7f 0f 0b 20 2f 20 01 4f 04 40 41 7f 0f 0b
+13e5: 20 00 20 2f 6a 2d 00 00 22 3f 41 01 6a 21 3e
+13f4: 20 2f 41 01 6a 21 2f
+13fb: 20 2c 20 3e 6a 41 05 74 20 05 4b 04 40 41 7f 0f 0b
+140c: 20 2c 41 80 80 01 4f 04 40 41 7f 0f 0b 20 2c 20 3e 6a 41 80 80 01 4b 04 40 41 7f 0f 0b
+1429: 20 3d 41 02 46 04 40                                                                                              ; Fixed
+1430: 20 30 20 2f 6b 22 41 20 3e 70 04 40 41 7f 0f 0b
+1440: 20 41 20 3e 6e 21 42 41 00 21 40
+144b: 02 40 03 40 20 40 20 3e 4f 0d 01 20 40 41 80 02 4f 0d 01 20 04 20 2c 20 40 6a 41 05 74 6a 21 0c 20 0c 41 01 36 00 00 20 0c 20 3a 36 00 04 20 0c 20 37 37 00 08 20 0c 20 2f 20 40 20 42 6c 6a 36 00 10 20 0c 20 42 36 00 14 20 0c 20 3c 36 00 18 20 0c 41 00 36 00 1c 20 40 41 01 6a 21 40 0c 00 0b 0b
+14ad: 20 2a 20 3e 6a 21 2a 20 2c 20 3e 6a 21 2c
+14bb: 05                                                                                                                ; Xiph or EBML
+14bc: 41 00 21 41 41 00 21 40
+14c4: 20 3d 41 01 46 04 40                                                                                              ; Xiph
+14cb: 02 40 03 40 20 40 20 3f 4f 0d 01 20 40 41 80 02 4f 0d 01 41 00 21 42 41 ff 01 21 0a 02 40 03 40 20 2f 20 30 4f 0d 01 20 2f 20 01 4f 0d 01 20 00 20 2f 6a 2d 00 00 21 0a 20 2f 41 01 6a 21 2f 20 42 20 0a 6a 22 42 20 30 4b 04 40 41 7f 0f 0b 20 0a 41 ff 01 49 0d 01 0c 00 0b 0b 20 0a 41 ff 01 46 04 40 41 7f 0f 0b 20 41 20 42 6a 22 41 20 30 4b 04 40 41 7f 0f 0b 20 04 20 2c 20 40 6a 41 05 74 6a 20 42 36 00 14 20 40 41 01 6a 21 40 0c 00 0b 0b
+155d: 05                                                                                                                ; EBML
+155e: 41 00 21 43
+1562: 02 40 03 40 20 40 20 3f 4f 0d 01 20 40 41 80 02 4f 0d 01 20 2f 20 30 4f 04 40 41 7f 0f 0b 20 2f 20 01 4f 04 40 41 7f 0f 0b 20 00 20 2f 6a 2d 00 00 22 0a 45 04 40 41 7f 0f 0b 20 0a 67 41 17 6b 22 0b 41 08 4b 04 40 41 7f 0f 0b 20 2f 20 0b 6a 20 30 4b 04 40 41 7f 0f 0b 20 0a 41 80 01 20 0b 41 01 6b 76 41 01 6b 71 ad 21 32 20 2f 41 01 6a 21 2f 41 01 21 0c 02 40 03 40 20 0c 20 0b 4f 0d 01 20 0c 41 08 4f 0d 01 20 2f 20 01 4f 04 40 41 7f 0f 0b 20 32 42 08 86 20 00 20 2f 6a 2d 00 00 ad 84 21 32 20 2f 41 01 6a 21 2f 20 0c 41 01 6a 21 0c 0c 00 0b 0b 20 32 42 01 20 0b 41 07 6c ad 86 42 01 7d 51 04 40 41 7f 0f 0b 20 40 45 04 40 20 32 20 30 ad 56 04 40 41 7f 0f 0b 20 32 a7 21 43 05 42 01 20 0b 41 07 6c 41 01 6b ad 86 42 01 7d 21 38 20 43 ad 20 32 7c 20 38 7d 22 39 20 30 ad 56 04 40 41 7f 0f 0b 20 39 a7 21 43 0b 20 41 20 43 6a 22 41 20 30 4b 04 40 41 7f 0f 0b 20 04 20 2c 20 40 6a 41 05 74 6a 20 43 36 00 14 20 40 41 01 6a 21 40 0c 00 0b 0b
+169b: 0b
+169c: 20 41 20 30 20 2f 6b 4b 04 40 41 7f 0f 0b
+16aa: 20 04 20 2c 20 3f 6a 41 05 74 6a 20 30 20 2f 6b 20 41 6b 36 00 14
+16c0: 41 00 21 40
+16c4: 02 40 03 40 20 40 20 3e 4f 0d 01 20 40 41 80 02 4f 0d 01 20 04 20 2c 20 40 6a 41 05 74 6a 21 0c 20 0c 41 01 36 00 00 20 0c 20 3a 36 00 04 20 0c 20 37 37 00 08 20 0c 20 2f 36 00 10 20 0c 20 3c 36 00 18 20 0c 41 00 36 00 1c 20 2f 20 0c 28 00 14 6a 21 2f 20 40 41 01 6a 21 40 0c 00 0b 0b
+1723: 20 2a 20 3e 6a 21 2a 20 2c 20 3e 6a 21 2c
+1731: 0b 0b
+1733: 05 20 0d 21 06                                                                                                    ; else skip Cluster child
+1738: 0b 0b 0b                                                                                                          ; end E7/A0/A3
+173b: 05                                                                                                                ; else (in_bg == 1)
+173c: 20 0d 20 1c 4b 04 40 41 7f 0f 0b                                                                                  ; if elem_end >u bg_end return -1
+1747: 20 08 41 a1 01 46 04 40                                                                                           ; if eid == 0xA1 (Block)
+174f: 20 06 21 1e 20 09 21 1f 20 1d 41 01 72 21 1d 20 0d 21 06                                                          ; bg_blk_off=pos; bg_blk_len=esz; flags|=1; pos=elem_end
+1762: 05 20 08 41 fb 01 46 04 40                                                                                        ; else if eid == 0xFB (ReferenceBlock)
+176b: 20 1d 41 02 72 21 1d 20 0d 21 06                                                                                  ; flags|=2; pos=elem_end
+1776: 05 20 08 41 9b 01 46 04 40                                                                                        ; else if eid == 0x9B (BlockDuration)
+177f: 20 09 41 08 4b 04 40 41 7f 0f 0b 42 00 21 32 41 00 21 0c
+1792: 02 40 03 40 20 0c 20 09 4f 0d 01 20 0c 41 08 4f 0d 01 20 06 20 01 4f 04 40 41 7f 0f 0b 20 32 42 08 86 20 00 20 06 6a 2d 00 00 ad 84 21 32 20 06 41 01 6a 21 06 20 0c 41 01 6a 21 0c 0c 00 0b 0b
+17d2: 20 32 a7 21 20 20 1d 41 04 72 21 1d                                                                               ; bg_dur=wrap(val64); flags|=4
+17de: 05 20 0d 21 06                                                                                                    ; else skip BG child (DiscardPadding etc.)
+17e3: 0b 0b 0b 0b                                                                                                       ; end A1/FB/9B; end in_bg
+; 4g. sub_state == 4 (Cues)
+17e7: 05                                                                                                                ; else (sub_state == 4: Cues)
+17e8: 20 21 45 04 40                                                                                                    ; if !in_cp
+17ed: 20 08 41 bb 01 46 04 40                                                                                           ; if eid == 0xBB (CuePoint)
+17f5: 41 01 21 21 20 0d 21 22 41 00 21 25 42 00 21 34                                                                   ; in_cp=1; cp_end=elem_end; cue_flags=0; cue_time=0
+1805: 05 20 0d 21 06 0b                                                                                                 ; else skip
+180b: 05 20 23 45 04 40                                                                                                 ; else if !in_ctp (inside CuePoint)
+1811: 20 0d 20 22 4b 04 40 41 7f 0f 0b                                                                                  ; if elem_end >u cp_end return -1
+181c: 20 08 41 b7 01 46 04 40                                                                                           ; if eid == 0xB7 (CueTrackPositions)
+1824: 41 01 21 23 20 0d 21 24 20 25 41 01 71 21 25 41 00 21 26 41 00 21 27 42 00 21 35 42 00 21 36                      ; init ctp
+1843: 05 20 08 41 b3 01 46 04 40                                                                                        ; else if eid == 0xB3 (CueTime)
+184c: 20 09 41 08 4b 04 40 41 7f 0f 0b 42 00 21 32 41 00 21 0c
+185f: 02 40 03 40 20 0c 20 09 4f 0d 01 20 0c 41 08 4f 0d 01 20 06 20 01 4f 04 40 41 7f 0f 0b 20 32 42 08 86 20 00 20 06 6a 2d 00 00 ad 84 21 32 20 06 41 01 6a 21 06 20 0c 41 01 6a 21 0c 0c 00 0b 0b
+189f: 20 32 21 34 20 25 41 01 72 21 25                                                                                  ; cue_time=val64; cue_flags|=1
+18aa: 05 20 0d 21 06 0b 0b                                                                                              ; else skip
+18b1: 05                                                                                                                ; else (in_ctp == 1)
+18b2: 20 0d 20 24 4b 04 40 41 7f 0f 0b                                                                                  ; if elem_end >u ctp_end return -1
+18bd: 20 08 41 f7 01 46 20 08 41 f1 01 46 72 20 08 41 f0 01 46 72 20 08 41 f8 a6 01 46 72 04 40
+18db: 20 09 41 08 4b 04 40 41 7f 0f 0b 42 00 21 32 41 00 21 0c
+18ee: 02 40 03 40 20 0c 20 09 4f 0d 01 20 0c 41 08 4f 0d 01 20 06 20 01 4f 04 40 41 7f 0f 0b 20 32 42 08 86 20 00 20 06 6a 2d 00 00 ad 84 21 32 20 06 41 01 6a 21 06 20 0c 41 01 6a 21 0c 0c 00 0b 0b
+192e: 20 08 41 f7 01 46 04 40 20 32 a7 21 26 20 25 41 02 72 21 25 0b                                                    ; CueTrack
+1943: 20 08 41 f1 01 46 04 40 20 32 21 35 20 25 41 04 72 21 25 0b                                                       ; CueClusterPosition
+1957: 20 08 41 f0 01 46 04 40 20 32 21 36 0b                                                                            ; CueRelativePosition
+1964: 20 08 41 f8 a6 01 46 04 40 20 32 a7 21 27 0b                                                                      ; CueBlockNumber
+1973: 05 20 0d 21 06 0b                                                                                                 ; else skip
+1979: 0b 0b                                                                                                             ; end in_ctp; end in_cp
+197b: 0b 0b 0b                                                                                                          ; end sub_state 3/2/1
+197e: 0b 0b 0b                                                                                                          ; end sub_state==0; end in_ebml; end top-level
+1981: 0c 00 0b 0b                                                                                                       ; br $lp; end loop; end block
+; === 5. FINAL VALIDATION & SUMMARY WRITE ===
+1985: 20 11 45 20 2e 45 72 04 40 41 7f 0f 0b                                                                            ; if !in_seg || doctype == 0 return -1
+1992: 20 02 20 2e 36 00 20                                                                                              ; info_out[32] = doctype
+1999: 20 02 20 28 36 00 24                                                                                              ; info_out[36] = trk_cnt
+19a0: 20 02 20 29 36 00 28                                                                                              ; info_out[40] = cl_cnt
+19a7: 20 02 20 2a 36 00 2c                                                                                              ; info_out[44] = pkt_cnt
+19ae: 20 02 20 2b 36 00 30                                                                                              ; info_out[48] = cue_cnt
+19b5: 20 02 20 2c 36 00 34                                                                                              ; info_out[52] = rec_cnt
+19bc: 20 02 20 2d 36 00 38                                                                                              ; info_out[56] = info_flags
+19c3: 20 2c 0f 0b                                                                                                       ; return rec_cnt; end

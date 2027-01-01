@@ -1,0 +1,3 @@
+# video/ebml_vint_encode@0.0.0
+
+Encode an RFC 8794 EBML Data Size variable-length integer (VINT, 1..8 bytes) into `dst[0..cap)` (`cap` in `0..4096`). Reads the 64-bit unsigned little-endian value from `val_in[0..8)`. When `width == 0`, selects the minimal canonical VINT width (`1..8` bytes; `8` bytes for the unknown-size sentinel `0xFFFFFFFFFFFFFFFF`); when `width` is `1..8`, uses that exact width. Rejects `width > 8`, values exceeding `(1 << (7 * w)) - 2` (other than `0xFFFFFFFFFFFFFFFF`), or `cap < w` with `-1` without modifying `dst`. On success writes `w` big-endian bytes with leading width marker bit (`0x80 >> (w - 1)`) to `dst[0..w)` and returns `w` (`1..8`).

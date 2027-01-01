@@ -1,0 +1,3 @@
+# video/ebml_elem_hdr_write@0.0.0
+
+Write a Matroska/WebM RFC 8794 EBML element header (1..4 byte Element ID followed by 1..8 byte Data Size VINT) into `dst[0..cap)` (`cap` in `0..4096`). Reads `[elem_id_u64, data_size_u64, size_width_u64]` (24 bytes LE) from `hdr_in[0..24)`. Validates that `elem_id` is a legal 1..4 byte EBML Element ID with marker bit set (rejecting all-zero and all-ones IDs), `size_width` is `0..8` (`0` = minimal canonical width, `8` for unknown-size sentinel `0xFFFFFFFFFFFFFFFF`), `data_size` fits within `size_width`, and `id_len + size_len <= cap`. On success writes the header bytes to `dst[0..id_len+size_len)` and returns `id_len + size_len` (`2..12`), or `-1` without modifying `dst` on error.

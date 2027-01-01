@@ -1,0 +1,54 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 09                                                          ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                     ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                          ; function section
+0015: 01 00                                                          ; 1 func: type 0
+0017: 05 04                                                          ; memory section
+0019: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001d: 07 1d                                                          ; export section
+001f: 02                                                             ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0029: 10 65 62 6d 6c 5f 76 69 6e 74 5f 65 6e 63 6f 64 65 00 00       ; export "ebml_vint_encode" func 0
+003c: 0a b8 03                                                       ; code section
+003f: 01                                                             ; 1 body
+0040: b5 03                                                          ; body size
+0042: 02 01 7f 03 7e                                                 ; locals: 4=w (i32); 5=v, 6=marker, 7=enc (i64)
+0047: 20 00 41 80 80 02 4b 04 40 41 7f 0f 0b                         ; if dst >u 32768 return -1
+0054: 20 02 41 80 80 02 4b 04 40 41 7f 0f 0b                         ; if val_in >u 32768 return -1
+0061: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                            ; if cap >u 4096 return -1
+006d: 20 03 41 08 4b 04 40 41 7f 0f 0b                               ; if width >u 8 return -1
+0078: 20 02 29 00 00 21 05                                           ; v = i64.load(val_in)
+007f: 20 05 42 7f 51 04 40                                           ; if v == -1 (unknown size)
+0086: 20 03 41 08 20 03 1b 21 04                                     ; w = select(width, 8, width != 0)
+008f: 42 01 20 04 41 07 6c ad 86 22 06                               ; marker = 1 << (7 * w)
+009a: 20 06 7c 42 01 7d 21 07                                        ; enc = marker + marker - 1
+00a2: 05                                                             ; else (normal value)
+00a3: 20 03 04 40 20 03 21 04                                        ; if width != 0 { w = width }
+00ab: 05                                                             ; else (minimal width via select)
+00ac: 20 05 42 fe ff ff ff ff ff ff ff 00 56 04 40 41 7f 0f 0b       ; if v >u 0x00fffffffffffffe return -1
+00bf: 41 08 21 04                                                    ; w = 8
+00c3: 41 07 20 04 20 05 42 fe ff ff ff ff ff ff 00 58 1b 21 04       ; w = select(7, w, v <=u 0x1fffffffffffe)
+00d6: 41 06 20 04 20 05 42 fe ff ff ff ff ff 00 58 1b 21 04          ; w = select(6, w, v <=u 0x3fffffffffe)
+00e8: 41 05 20 04 20 05 42 fe ff ff ff ff 00 58 1b 21 04             ; w = select(5, w, v <=u 0x7fffffffe)
+00f9: 41 04 20 04 20 05 42 fe ff ff ff 00 58 1b 21 04                ; w = select(4, w, v <=u 0x0ffffffe)
+0109: 41 03 20 04 20 05 42 fe ff ff 00 58 1b 21 04                   ; w = select(3, w, v <=u 0x1ffffe)
+0118: 41 02 20 04 20 05 42 fe ff 00 58 1b 21 04                      ; w = select(2, w, v <=u 0x3ffe)
+0126: 41 01 20 04 20 05 42 fe 00 58 1b 21 04                         ; w = select(1, w, v <=u 0x7e)
+0133: 0b                                                             ; end if width
+0134: 42 01 20 04 41 07 6c ad 86 21 06                               ; marker = 1 << (7 * w)
+013f: 20 05 20 06 42 01 7d 5a 04 40 41 7f 0f 0b                      ; if v >=u (marker - 1) return -1
+014d: 20 06 20 05 84 21 07                                           ; enc = marker | v
+0154: 0b                                                             ; end if unknown
+0155: 20 01 20 04 49 04 40 41 7f 0f 0b                               ; if cap <u w return -1
+0160: 20 07 41 08 20 04 6b 41 03 74 ad 86 21 07                      ; enc <<= (8 - w) * 8
+016e: 20 00 20 07 42 38 88 3c 00 00                                  ; dst[0] = enc >>u 56
+0178: 20 04 41 02 4f 04 40 20 00 20 07 42 30 88 3c 00 01             ; if w >= 2: dst[1] = enc >>u 48
+0189: 20 04 41 03 4f 04 40 20 00 20 07 42 28 88 3c 00 02             ; if w >= 3: dst[2] = enc >>u 40
+019a: 20 04 41 04 4f 04 40 20 00 20 07 42 20 88 3c 00 03             ; if w >= 4: dst[3] = enc >>u 32
+01ab: 20 04 41 05 4f 04 40 20 00 20 07 42 18 88 3c 00 04             ; if w >= 5: dst[4] = enc >>u 24
+01bc: 20 04 41 06 4f 04 40 20 00 20 07 42 10 88 3c 00 05             ; if w >= 6: dst[5] = enc >>u 16
+01cd: 20 04 41 07 4f 04 40 20 00 20 07 42 08 88 3c 00 06             ; if w >= 7: dst[6] = enc >>u 8
+01de: 20 04 41 08 4f 04 40 20 00 20 07 3c 00 07                      ; if w >= 8: dst[7] = enc
+01ec: 0b 0b 0b 0b 0b 0b 0b                                           ; end 7 nested ifs
+01f3: 20 04 0f 0b                                                    ; return w; end

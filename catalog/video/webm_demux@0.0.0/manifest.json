@@ -1,0 +1,520 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "video",
+  "name": "webm_demux",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "video/webm_demux",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "video/webm_demux",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:f9661415cd668915f7608e7d788373f9527defcbb570f8534a5e41c6624a7e73",
+        "code_bytes": 4089,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "src",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "rsi"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "src_len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 2097152
+            },
+            {
+              "reg": "rdx",
+              "name": "info_out",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 64
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "tracks_out",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 512
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "r8",
+              "name": "records_out",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "framebuf"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "r9"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "r9",
+              "name": "records_cap",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 524288
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "rc",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 16384
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "stack_bytes": 176,
+          "stack_align": 16,
+          "preserves": [
+            "rbx",
+            "rbp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "rsp"
+          ]
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rdx"
+            ],
+            [
+              "rdi",
+              "rcx"
+            ],
+            [
+              "rdi",
+              "r8"
+            ],
+            [
+              "rdx",
+              "rcx"
+            ],
+            [
+              "rdx",
+              "r8"
+            ],
+            [
+              "rcx",
+              "r8"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 2097156
+          }
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "video/ebml_elem_hdr_parse",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:79d9dd98a05702c34b093e7bc572f2d2b12f39e0f50dfcc38ded57d129b0c8c2",
+            "slot_index": 0
+          },
+          {
+            "id": "video/webm_block_parse",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:23f366c226ee433a242ea099f2255b6bcf26bb1255d77ee0e502a9c62134cfc3",
+            "slot_index": 1
+          },
+          {
+            "id": "video/webm_cues_parse",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:b641ab007792558cbec29be8c0a82643d2eb8e514e11eb2eb04f0373e9d6f107",
+            "slot_index": 2
+          }
+        ]
+      },
+      "files": {
+        "intent.md": "sha256:70f5961b68af75aa5694822168a0a37c827ae34a4e0c58c808b3dc387766dd38",
+        "tests/public.json": "sha256:adbabca9ebc29681c49db696be9f131471e7d164f442cdf8d889cf936ff00991",
+        "x86_64/code.hex": "sha256:8cd60ddf6a25d3f843ae051573f38084426068f1ea169108ef58f99dac523ab7"
+      },
+      "bundle_digest": "sha256:d8b67adfce4538dcfa1aa3baac9952f0484af10477980b2c392652070ffc9c6d",
+      "tests_digest": "sha256:36271e40be84991ead8b03514ee3eef74228a51aa5eb6e4cfbf7fb2d0b624a81"
+    },
+    "wasm32": {
+      "id": "video-wasm/webm_demux",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "video-wasm/webm_demux",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:fd441e33b645c2edb5540a0afe3461f86533f7252bf92bc3751623f482ea3ff5",
+        "code_bytes": 6599,
+        "export": "webm_demux",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "src",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "src_len",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "info_out",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "tracks_out",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "records_out",
+              "type": "i32"
+            },
+            {
+              "index": 5,
+              "name": "records_cap",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "rc",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 256,
+          "max_pages": 256,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 2097156
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "video-wasm/ebml_elem_hdr_parse",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:17605a192f35c437fc45555cc02298cecabbcf63927af19c33b6ca4e873d3dc6",
+            "slot_index": 0
+          },
+          {
+            "id": "video-wasm/webm_block_parse",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:346b8e3c3cef3510e408a829dd1116bafe914876470e6a3ee02ddde76b1d9868",
+            "slot_index": 1
+          },
+          {
+            "id": "video-wasm/webm_cues_parse",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:a58f17ad8b195ec6d7d6adcd90eda4289b8c2ab45c07405462b4afede91ac0a1",
+            "slot_index": 2
+          }
+        ]
+      },
+      "files": {
+        "intent.md": "sha256:70f5961b68af75aa5694822168a0a37c827ae34a4e0c58c808b3dc387766dd38",
+        "wasm32/code.hex": "sha256:d84dde795f92d3b38c0b3717bcb7987efe773c1480c2da446ab67caa1db17f53",
+        "wasm32/tests/public.json": "sha256:277766f509e907694b1ce799850ffd064ba706fe2abf93692b26a2231b28e72a"
+      },
+      "bundle_digest": "sha256:440a57ce41d2a7917915f74f079f0645e79178a13b4a6dda52f9a9154d115366",
+      "tests_digest": "sha256:765fcb47e3291fddf7e49ad6beac7ec0dae18ce2264d2745674d02ea5c0f33f6"
+    },
+    "arm64": {
+      "id": "video-arm64/webm_demux",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "video-arm64/webm_demux",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:dd35ff67274c04a52aa497902ba3386c57cabeacfd1f2a632ee0be90769f910b",
+        "code_bytes": 4080,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "src",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "x1"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "src_len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 2097152
+            },
+            {
+              "reg": "x2",
+              "name": "info_out",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 64
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "tracks_out",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 512
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x4",
+              "name": "records_out",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "framebuf"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "x5"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x5",
+              "name": "records_cap",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 524288
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "rc",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 16384
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "flags"
+          ],
+          "preserves": [
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x2"
+            ],
+            [
+              "x0",
+              "x3"
+            ],
+            [
+              "x0",
+              "x4"
+            ],
+            [
+              "x2",
+              "x3"
+            ],
+            [
+              "x2",
+              "x4"
+            ],
+            [
+              "x3",
+              "x4"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 2097156
+          }
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "video-arm64/ebml_elem_hdr_parse",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:ac504996f39ab95ed100a221865c30d5cce1c893413007d086d9554fb68fe88b",
+            "slot_index": 0
+          },
+          {
+            "id": "video-arm64/webm_block_parse",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:ead4d19153cb88c72d2a7e3f1f6e076e63a8cbc89b89a734f7bb1d24cc97a75f",
+            "slot_index": 1
+          },
+          {
+            "id": "video-arm64/webm_cues_parse",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:a3bf2ce14c0cbec43e9fdc454ed1a37ae9457407aad972f1ba5a2b18154785e0",
+            "slot_index": 2
+          }
+        ]
+      },
+      "files": {
+        "arm64/code.hex": "sha256:b615a16c7e77d4b3c73ab0b9f4814929b95c40f42a1a1a2fabee0a0607c6cd03",
+        "intent.md": "sha256:70f5961b68af75aa5694822168a0a37c827ae34a4e0c58c808b3dc387766dd38",
+        "tests/public.json": "sha256:adbabca9ebc29681c49db696be9f131471e7d164f442cdf8d889cf936ff00991"
+      },
+      "bundle_digest": "sha256:d64ac3c1fad5d955b828023c12f318e1932b3dcda5bebcca7575a66b009f3943",
+      "tests_digest": "sha256:36271e40be84991ead8b03514ee3eef74228a51aa5eb6e4cfbf7fb2d0b624a81"
+    }
+  }
+}

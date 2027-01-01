@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ebml_header_minimal",
+      "buffers": {
+        "dst": "000000000000000000000000",
+        "hdr_in": "a3df451a000000001f000000000000000000000000000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 12 },
+        "cap": 12,
+        "hdr_in": { "buffer": "hdr_in", "offset": 0, "len": 24 }
+      },
+      "returns": { "rc": 5 },
+      "post": {
+        "dst": "1a45dfa39f00000000000000"
+      }
+    },
+    {
+      "name": "segment_unknown_size_8bytes",
+      "buffers": {
+        "dst": "000000000000000000000000",
+        "hdr_in": "6780531800000000ffffffffffffffff0000000000000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 12 },
+        "cap": 12,
+        "hdr_in": { "buffer": "hdr_in", "offset": 0, "len": 24 }
+      },
+      "returns": { "rc": 12 },
+      "post": {
+        "dst": "1853806701ffffffffffffff"
+      }
+    },
+    {
+      "name": "simpleblock_1byte_id_2byte_size",
+      "buffers": {
+        "dst": "000000000000000000000000",
+        "hdr_in": "a300000000000000f4010000000000000000000000000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 12 },
+        "cap": 12,
+        "hdr_in": { "buffer": "hdr_in", "offset": 0, "len": 24 }
+      },
+      "returns": { "rc": 3 },
+      "post": {
+        "dst": "a341f4000000000000000000"
+      }
+    },
+    {
+      "name": "timestampscale_3byte_id_fixed_width",
+      "buffers": {
+        "dst": "000000000000000000000000",
+        "hdr_in": "b1d72a000000000003000000000000000200000000000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 12 },
+        "cap": 12,
+        "hdr_in": { "buffer": "hdr_in", "offset": 0, "len": 24 }
+      },
+      "returns": { "rc": 5 },
+      "post": {
+        "dst": "2ad7b1400300000000000000"
+      }
+    },
+    {
+      "name": "reject_invalid_id_zero_or_all_ones",
+      "buffers": {
+        "dst": "000000000000000000000000",
+        "hdr_in": "ff0000000000000001000000000000000000000000000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 12 },
+        "cap": 12,
+        "hdr_in": { "buffer": "hdr_in", "offset": 0, "len": 24 }
+      },
+      "returns": { "rc": -1 }
+    },
+    {
+      "name": "reject_cap_too_small",
+      "buffers": {
+        "dst": "00000000",
+        "hdr_in": "a3df451a000000001f000000000000000000000000000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "cap": 4,
+        "hdr_in": { "buffer": "hdr_in", "offset": 0, "len": 24 }
+      },
+      "returns": { "rc": -1 }
+    }
+  ]
+}

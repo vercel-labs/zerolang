@@ -1,0 +1,11 @@
+# video/webm_demux@0.0.0
+
+Full Matroska/WebM container demuxer (RFC 8794 / RFC 9559): parses EBML header (`0x1A45DFA3`, validating DocType `"webm"` or `"matroska"`), `Segment` (`0x18538067`, known or unknown size), `Info` (`0x1549A966`: `TimestampScale`, `Duration` f32/f64), `Tracks` (`0x1654AE6B`: up to 8 `TrackEntry` records with `TrackNumber`, `TrackType`, `CodecID`, `CodecPrivate`, `DefaultDuration`, `CodecDelay`, `Video` `{PixelWidth, PixelHeight}`, `Audio` `{SamplingFrequency, Channels, BitDepth}`), all `Cluster` elements (`0x1F43B675`, known or unknown size: `Timestamp`, `SimpleBlock`, `BlockGroup` with `Block` + `BlockDuration` + `ReferenceBlock`, expanding all four lacing modes: none, Xiph, fixed-size, EBML), and `Cues` (`0x1C53BB6B`: `CuePoint` -> `CueTime` + `CueTrackPositions`).
+
+## Interface
+`webm_demux(src, src_len, info_out, tracks_out, records_out, records_cap) -> i64`
+- `src` (`*const u8`, `src_len <= 2097152`): complete `.webm` file bytes.
+- `info_out` (`*mut u8[64]`): LE summary struct: `[0..8] timestamp_scale_ns (u64)`, `[8..16] duration_f64_bits (u64)`, `[16..24] segment_data_off (u64)`, `[24..32] segment_data_size (u64)`, `[32..36] doctype_code (1=webm, 2=matroska)`, `[36..40] track_count`, `[40..44] cluster_count`, `[44..48] packet_count`, `[48..52] cue_count`, `[52..56] total_records`, `[56..60] flags (bit0=info, bit1=tracks, bit2=cues, bit3=unknown_seg_size)`, `[60..64] 0`.
+- `tracks_out` (`*mut u8[512]`): up to 8 × 64-byte LE track descriptors (`[0] track_number`, `[4] track_type`, `[8] codec_code (1=VP8,2=VP9,3=AV1,4=VORBIS,5=OPUS,0=other)`, `[12] flags`, `[16] width_or_channels`, `[20] height_or_bitdepth`, `[24] codec_id_off`, `[28] codec_id_len`, `[32] codec_priv_off`, `[36] codec_priv_len`, `[40..48] default_duration_ns`, `[48..56] sample_rate_f64_bits`, `[56..64] codec_delay_ns`).
+- `records_out` (`*mut u8`, `records_cap <= 524288`): packed 32-byte LE records (`type=1` Packet: `[0] 1, [4] track, [8..16] pts_i64, [16] data_off, [20] data_len, [24] flags, [28] duration`; `type=2` Cue: `[0] 2, [4] track, [8..16] cue_time, [16..24] cluster_pos, [24] rel_pos, [28] block_num`).
+- Returns `total_records` (`packet_count + cue_count`) on success, or `-1` on malformed/truncated container, unsupported DocType, invalid lacing, or insufficient `records_cap`.

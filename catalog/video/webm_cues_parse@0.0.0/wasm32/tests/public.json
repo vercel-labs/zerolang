@@ -1,0 +1,46 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "cues_wrapped_single_cuepoint",
+      "mem_writes": [
+        { "offset": 4096, "hex": "1c53bb6b91bb8fb38100b78af78101f1820264f08106" }
+      ],
+      "steps": [{ "args": ["i32:4096", "i32:22", "i32:8192", "i32:128"], "expected": "i32:1" }],
+      "mem_checks": [
+        { "offset": 8192, "hex": "0000000000000000640200000000000006000000000000000100000000000000" }
+      ]
+    },
+    {
+      "name": "cues_two_cuepoints_with_block_number",
+      "mem_writes": [
+        { "offset": 4096, "hex": "bb90b38203e8b78af78101f1812053788103bb8cb38207d0b786f78102f18150" }
+      ],
+      "steps": [{ "args": ["i32:4096", "i32:32", "i32:8192", "i32:128"], "expected": "i32:2" }],
+      "mem_checks": [
+        { "offset": 8192, "hex": "e803000000000000200000000000000000000000000000000100000003000000d007000000000000500000000000000000000000000000000200000000000000" }
+      ]
+    },
+    {
+      "name": "reject_missing_cuetime",
+      "mem_writes": [
+        { "offset": 4096, "hex": "bb88b786f78101f18110" }
+      ],
+      "steps": [{ "args": ["i32:4096", "i32:10", "i32:8192", "i32:128"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "reject_truncated_cuepoint",
+      "mem_writes": [
+        { "offset": 4096, "hex": "1c53bb6b91bb8fb38100" }
+      ],
+      "steps": [{ "args": ["i32:4096", "i32:10", "i32:8192", "i32:128"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "reject_cap_too_small",
+      "mem_writes": [
+        { "offset": 4096, "hex": "1c53bb6b91bb8fb38100b78af78101f1820264f08106" }
+      ],
+      "steps": [{ "args": ["i32:4096", "i32:22", "i32:8192", "i32:16"], "expected": "i32:-1" }]
+    }
+  ]
+}
