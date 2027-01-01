@@ -1,8 +1,8 @@
 ; video-arm64/webm_mux@0.0.0 — Zero-stack ARM64 WebM/Matroska muxer
 ; ABI: x0=payloads_in, x1=payloads_len, x2=meta_in[576], x3=pkts_in[8192], x4=dst, x5=dst_cap -> x0 (out_len|-1)
 ; Regs: x6=out_pos, x7=loop_idx/step, x8=packed_offs(sz_off[0..20]|sub_sz_off/cend[21..41]|first_cl_off[42..62]|in_cl[63]),
-;       x9=packed_pkt(cl_sz_off[0..20]|pi[21..29]|nframes[30..38]|lacing[39..40]|flags[41..48]|trk[49..56]),
-;       x10=cl_ts, x11=prev_sz|dur<<32, x12=pts/rel_ts, x13..x17=scratch
+; x9=packed_pkt(cl_sz_off[0..20]|pi[21..29]|nframes[30..38]|lacing[39..40]|flags[41..48]|trk[49..56]),
+; x10=cl_ts, x11=prev_sz|dur<<32, x12=pts/rel_ts, x13..x17=scratch
 
 ; --- 0. Validate cfg ---
 0000: bf c0 00 f1 ; cmp x5, #48
@@ -93,7 +93,7 @@
 012c: 1f 22 00 f1 ; cmp x16, #8
 0130: 61 00 00 54 ; b.ne ih_12
 0134: 4e e5 9a d2 ; movz x14, #0xd72a
-0138: 2e 16 b1 f2 ; movk x14, #0x88b1, lsl #16 (2a d7 b1 88)
+0138: 2e 16 b1 f2 ; movk x14, #0x88b1, lsl #16 (tag hi)
 013c: 1f 32 00 f1 ; ih_12: cmp x16, #12
 0140: 41 00 00 54 ; b.ne ih_w
 0144: ee 03 0d aa ; mov x14, x13
@@ -201,7 +201,7 @@
 02ac: ad 51 40 92 ; and x13, x13, #0x1fffff
 02b0: 08 55 0d aa ; orr x8, x8, x13, lsl #21
 ; Emit 18B core TrackEntry header+fields in ONE loop:
-;  [0..4]=ae 10 00 00 00 (x14), [5..11]=d7 81 trk 73 c5 81 trk (x13), [12..17]=83 81 type 9c 81 lace (x15)
+; [0..4]=ae 10 00 00 00 (x14), [5..11]=d7 81 trk 73 c5 81 trk (x13), [12..17]=83 81 type 9c 81 lace (x15)
 02b4: ee 3a 90 d2 ; movz x14, #0x81d7
 02b8: 0e 60 ae f2 ; movk x14, #0x7300, lsl #16
 02bc: ae 38 d0 f2 ; movk x14, #0x81c5, lsl #32
@@ -521,9 +521,9 @@
 074c: 29 55 0d aa ; orr x9, x9, x13, lsl #21
 0750: 8a 01 00 14 ; b pkt_nx
 
-; pkt_go: load trk(1..126), pts(x12), flags, dur(x11 hi32), lacing, count nframes(1..255)
+; pkt_go - load trk(1..126), pts(x12), flags, dur(x11 hi32), lacing, count nframes(1..255)
 ; pack into x9[30..56]: nframes[30..38], lacing[39..40], flags[41..48], trk[49..56] (keep x9[0..29]!)
-0754: 29 75 40 92 ; pkt_go: and x9, x9, #0x3fffffff (keep bits 0..29: N=1,immr=0,imms=29=0x1d -> 29 75 40 92!)
+0754: 29 75 40 92 ; pkt_go: and x9, x9, #0x3fffffff (keep bits 0..29)
 0758: cf 11 00 91 ; add x15, x14, #4
 075c: 70 68 6f b8 ; ldr w16, [x3, x15] (trk)
 0760: 90 44 00 b4 ; cbz x16, fail
@@ -565,7 +565,7 @@
 
 ; Check if new Cluster needed: !in_cl (x8 bit63==0) || (pts-cl_ts < -32768 || > 32767) || (flags & 0x80 = x9 bit48)
 07ec: 08 01 f8 b6 ; tbz x8, #63, new_cl
-07f0: e9 00 80 b7 ; tbnz x9, #48, new_cl (force_new_cl)
+07f0: e9 00 80 b7 ; tbnz x9, #48, new_cl
 07f4: 8d 01 0a cb ; sub x13, x12, x10 (pts - cl_ts)
 07f8: 0e 00 90 d2 ; movz x14, #0x8000 (32768)
 07fc: ad 01 0e 8b ; add x13, x13, x14 (rel + 32768 in [0..65535] iff signed i16!)
@@ -573,7 +573,7 @@
 0804: bf 01 0e eb ; cmp x13, x14
 0808: c9 05 00 54 ; b.ls cl_ready
 
-; new_cl: close previous cluster if in_cl (x8 bit63==1)
+; new_cl - close previous cluster if in_cl (x8 bit63==1)
 080c: 08 02 f8 b6 ; new_cl: tbz x8, #63, emit_cl
 0810: 2d 51 40 92 ; and x13, x9, #0x1fffff (cl_sz_off)
 0814: ce 00 0d cb ; sub x14, x6, x13
@@ -590,7 +590,7 @@
 0840: ce dd 78 d3 ; lsl x14, x14, #8
 0844: 10 06 00 91 ; add x16, x16, #1
 0848: f7 ff ff 17 ; b cbp_l
-; emit_cl: save cl_sz_off = x6+4 in x9[0..20], set in_cl=1(x8 bit63), emit 1f 43 b6 75 10 00 00 00 + e7 88 + cl_ts(8B BE)
+; emit_cl - save cl_sz_off = x6+4 in x9[0..20], set in_cl=1(x8 bit63), emit Cluster hdr + Timestamp
 084c: 29 a9 6b 92 ; emit_cl: and x9, x9, #~0x1fffff
 0850: cd 10 00 91 ; add x13, x6, #4
 0854: ad 51 40 92 ; and x13, x13, #0x1fffff
@@ -604,7 +604,7 @@
 0870: ad 0d c0 da ; rev x13, x13 (BE cl_ts in LE order!)
 0874: ee 63 88 d2 ; movz x14, #0x431f
 0878: ce b6 ae f2 ; movk x14, #0x75b6, lsl #16
-087c: 0e 02 c0 f2 ; movk x14, #0x0010, lsl #32 (1f 43 b6 75 10 00 00 00)
+087c: 0e 02 c0 f2 ; movk x14, #0x0010, lsl #32 (Cluster size placeholder)
 0880: 10 00 80 d2 ; movz x16, #0
 0884: 1f 4a 00 f1 ; clh_l: cmp x16, #18
 0888: c2 01 00 54 ; b.hs cl_ready
@@ -622,7 +622,7 @@
 08b8: 10 06 00 91 ; add x16, x16, #1
 08bc: f2 ff ff 17 ; b clh_l
 
-; cl_ready: rel_ts = pts - cl_ts (validate signed i16) -> store in x12!
+; cl_ready - rel_ts = pts - cl_ts (validate signed i16) -> store in x12!
 08c0: 8c 01 0a cb ; cl_ready: sub x12, x12, x10 (rel_ts)
 08c4: 0e 00 90 d2 ; movz x14, #0x8000
 08c8: 8d 01 0e 8b ; add x13, x12, x14
@@ -817,7 +817,7 @@
 0b80: 88 23 00 54 ; b.hi fail
 0b84: 30 02 6b b2 ; orr x16, x17, #0x200000
 0b88: 71 00 80 d2 ; movz x17, #3
-; eb_emit: save prev_sz(x15) into x11 lo32, emit x17(1..4) BE bytes of x16, restore x13=3!
+; eb_emit - save prev_sz(x15) into x11 lo32, emit x17(1..4) BE bytes of x16, restore x13=3!
 0b8c: 6b 7d 60 92 ; eb_emit: and x11, x11, #0xffffffff00000000
 0b90: ef 7d 40 92 ; and x15, x15, #0xffffffff
 0b94: 6b 01 0f aa ; orr x11, x11, x15 (prev_sz = cur_sz)
@@ -943,7 +943,7 @@
 0d50: 10 06 00 91 ; add x16, x16, #1
 0d54: f7 ff ff 17 ; b bgbp_l
 
-; pkt_adv: pi += nframes, store in x9[21..29]; pkt_nx: keep x6 bounded, x7++, b pkt_lp
+; pkt_adv - pi += nframes, store in x9[21..29]; pkt_nx keeps x6 bounded, x7++, b pkt_lp
 0d58: 2d fd 55 d3 ; pkt_adv: lsr x13, x9, #21
 0d5c: ad 21 40 92 ; and x13, x13, #0x1ff (pi)
 0d60: 2e fd 5e d3 ; lsr x14, x9, #30

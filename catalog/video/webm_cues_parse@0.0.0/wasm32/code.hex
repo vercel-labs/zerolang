@@ -130,7 +130,7 @@
 045c: 05 20 04 20 0f 6a 21 04                                                 ; else skip unknown child: pos += esz
 0464: 0b                                                                      ; end if known ctp child
 0465: 0b 0b                                                                   ; end if in_ctp; end if in_cp
-0467: 0c 00 0b 0b                                                             ; br $lp; end loop; end block
+0467: 0c 00 0b 0b                                                             ; br 0; end loop; end block
 ; --- post-loop final flush ---
 046b: 20 08 04 40                                                             ; if in_ctp != 0
 046f: 20 04 20 09 47 04 40 41 7f 0f 0b                                        ; if pos != ctp_end return -1

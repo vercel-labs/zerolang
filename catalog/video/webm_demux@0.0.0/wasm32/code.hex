@@ -502,7 +502,7 @@
 1979: 0b 0b                                                                                                             ; end in_ctp; end in_cp
 197b: 0b 0b 0b                                                                                                          ; end sub_state 3/2/1
 197e: 0b 0b 0b                                                                                                          ; end sub_state==0; end in_ebml; end top-level
-1981: 0c 00 0b 0b                                                                                                       ; br $lp; end loop; end block
+1981: 0c 00 0b 0b                                                                                                       ; br 0; end loop; end block
 ; === 5. FINAL VALIDATION & SUMMARY WRITE ===
 1985: 20 11 45 20 2e 45 72 04 40 41 7f 0f 0b                                                                            ; if !in_seg || doctype == 0 return -1
 1992: 20 02 20 2e 36 00 20                                                                                              ; info_out[32] = doctype
