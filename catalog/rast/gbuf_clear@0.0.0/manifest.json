@@ -231,11 +231,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:97fa9dcc25eb22951b246deaf80d274c50bf03cbd73fbaba657d19c667e8d82d",
+        "arm64/proof.json": "sha256:c6cb0502562acf33947143aa70aef82d24901655994a8f69969a57b46494db02",
+        "arm64/spec.json": "sha256:245a10f3f3788b4ea4775aeee2ecca69a20bb76766271ea71b77aff26083f62c",
         "intent.md": "sha256:0658053a2ee9f2a7d7dd8fe4bcf63b22334852c025e676ae43583806ed2b4d43",
         "tests/public.json": "sha256:66e0180999dcc9c5b97d8b6b008e8539c66fd90235609b61cb1b486090e52e7f"
       },
-      "bundle_digest": "sha256:7162c777b8927671ed1f1235aea8a00f23c39ee652577fdec848342bd927f662",
-      "tests_digest": "sha256:97dc13403c506e7aa9f6163339d5952398466dfc11541c9fdf36cbb6e6482d84"
+      "bundle_digest": "sha256:c68e8d7241a9469011b4adf9ac918f8c247e4976d318af1b814a4511e57f981b",
+      "tests_digest": "sha256:97dc13403c506e7aa9f6163339d5952398466dfc11541c9fdf36cbb6e6482d84",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV arm64, universal forall_u64 over all count_pixels * 32 bytes): cleared_pixels == count_pixels, frame_outside(gbuf, 0, count_pixels * 32), every pixel's depth initialized to 1.0f (0x3f800000 LE) and remaining 28 bytes zeroed, and loop termination."
     },
     "wasm32": {
       "id": "rast-wasm/gbuf_clear",
