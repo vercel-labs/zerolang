@@ -1,0 +1,243 @@
+; font/woff1_table_to_sfnt (linux-x86_64, zerolang-func-v2)
+; rdi=sfnt_out, rsi=sfnt_cap, rdx=table_src, rcx=src_len, r8=meta(u32[8]) -> rax=end_off or -1
+0000: 53                      ; push rbx
+0001: 55                      ; push rbp
+0002: 41 54                   ; push r12
+0004: 41 55                   ; push r13
+; validate meta & bounds
+0006: 45 8b 48 04             ; mov r9d, [r8+4]         ; num_tables
+000a: 45 85 c9                ; test r9d, r9d
+000d: 0f 84 fb 02 00 00       ; jz fail
+0013: 41 81 f9 00 01 00 00    ; cmp r9d, 256
+001a: 0f 87 ee 02 00 00       ; ja fail
+0020: 45 8b 50 08             ; mov r10d, [r8+8]        ; table_idx
+0024: 4d 39 ca                ; cmp r10, r9
+0027: 0f 83 e1 02 00 00       ; jae fail
+002d: 41 8b 68 1c             ; mov ebp, [r8+28]        ; total_sfnt_size
+0031: 48 39 f5                ; cmp rbp, rsi
+0034: 0f 87 d4 02 00 00       ; ja fail
+003a: 40 f6 c5 03             ; test bpl, 3
+003e: 0f 85 ca 02 00 00       ; jnz fail
+0044: 4c 89 c8                ; mov rax, r9
+0047: 48 c1 e0 04             ; shl rax, 4
+004b: 48 83 c0 0c             ; add rax, 12             ; min_sfnt
+004f: 48 39 c5                ; cmp rbp, rax
+0052: 0f 82 b6 02 00 00       ; jb fail
+0058: 41 8b 58 18             ; mov ebx, [r8+24]        ; orig_length
+005c: 48 39 cb                ; cmp rbx, rcx
+005f: 0f 85 a9 02 00 00       ; jne fail
+0065: 45 8b 58 14             ; mov r11d, [r8+20]       ; sfnt_offset
+0069: 41 f6 c3 03             ; test r11b, 3
+006d: 0f 85 9b 02 00 00       ; jnz fail
+0073: 49 39 c3                ; cmp r11, rax
+0076: 0f 82 92 02 00 00       ; jb fail
+007c: 4c 8d 63 03             ; lea r12, [rbx+3]
+0080: 49 83 e4 fc             ; and r12, -4
+0084: 4d 01 dc                ; add r12, r11            ; end_off
+0087: 49 39 ec                ; cmp r12, rbp
+008a: 0f 87 7e 02 00 00       ; ja fail
+0090: 48 83 fe 0c             ; cmp rsi, 12
+0094: 0f 82 74 02 00 00       ; jb fail
+; compute entrySelector (r13d) and searchRange (ebp) straight-line
+009a: 45 31 ed                ; xor r13d, r13d
+009d: bd 10 00 00 00          ; mov ebp, 16
+00a2: 4c 89 c8                ; mov rax, r9
+00a5: 48 3d 00 01 00 00       ; cmp rax, 256
+00ab: 72 0d                   ; jb sel_lt256
+00ad: 41 bd 08 00 00 00       ; mov r13d, 8
+00b3: bd 00 10 00 00          ; mov ebp, 4096
+00b8: eb 2e                   ; jmp sel_done
+; sel_lt256:
+00ba: 48 83 f8 10             ; cmp rax, 16
+00be: 72 0b                   ; jb sel_lt16
+00c0: 41 83 c5 04             ; add r13d, 4
+00c4: c1 e5 04                ; shl ebp, 4
+00c7: 48 c1 e8 04             ; shr rax, 4
+; sel_lt16:
+00cb: 48 83 f8 04             ; cmp rax, 4
+00cf: 72 0b                   ; jb sel_lt4
+00d1: 41 83 c5 02             ; add r13d, 2
+00d5: c1 e5 02                ; shl ebp, 2
+00d8: 48 c1 e8 02             ; shr rax, 2
+; sel_lt4:
+00dc: 48 83 f8 02             ; cmp rax, 2
+00e0: 72 06                   ; jb sel_done
+00e2: 41 83 c5 01             ; add r13d, 1
+00e6: d1 e5                   ; shl ebp, 1
+; sel_done: write 12-byte BE SFNT header at [rdi+0..11]
+00e8: 41 8b 00                ; mov eax, [r8]           ; flavor
+00eb: 88 47 03                ; mov [rdi+3], al
+00ee: c1 e8 08                ; shr eax, 8
+00f1: 88 47 02                ; mov [rdi+2], al
+00f4: c1 e8 08                ; shr eax, 8
+00f7: 88 47 01                ; mov [rdi+1], al
+00fa: c1 e8 08                ; shr eax, 8
+00fd: 88 07                   ; mov [rdi], al
+00ff: 44 89 c8                ; mov eax, r9d            ; numTables
+0102: 88 47 05                ; mov [rdi+5], al
+0105: c1 e8 08                ; shr eax, 8
+0108: 88 47 04                ; mov [rdi+4], al
+010b: 89 e8                   ; mov eax, ebp            ; searchRange
+010d: 88 47 07                ; mov [rdi+7], al
+0110: c1 e8 08                ; shr eax, 8
+0113: 88 47 06                ; mov [rdi+6], al
+0116: 44 89 e8                ; mov eax, r13d           ; entrySelector
+0119: 88 47 09                ; mov [rdi+9], al
+011c: c1 e8 08                ; shr eax, 8
+011f: 88 47 08                ; mov [rdi+8], al
+0122: 44 89 c8                ; mov eax, r9d            ; rangeShift
+0125: c1 e0 04                ; shl eax, 4
+0128: 29 e8                   ; sub eax, ebp
+012a: 88 47 0b                ; mov [rdi+11], al
+012d: c1 e8 08                ; shr eax, 8
+0130: 88 47 0a                ; mov [rdi+10], al
+; write 16-byte BE TableRecord at r13 = 12 + table_idx * 16
+0133: 4d 89 d5                ; mov r13, r10
+0136: 49 c1 e5 04             ; shl r13, 4
+013a: 49 83 c5 0c             ; add r13, 12
+; word 0: tag = [r8+12]
+013e: 41 8b 68 0c             ; mov ebp, [r8+12]
+0142: 89 e8                   ; mov eax, ebp
+0144: c1 e8 18                ; shr eax, 24
+0147: 49 39 f5                ; cmp r13, rsi
+014a: 0f 83 be 01 00 00       ; jae fail
+0150: 42 88 04 2f             ; mov [rdi+r13], al
+0154: 49 83 c5 01             ; add r13, 1
+0158: 89 e8                   ; mov eax, ebp
+015a: c1 e8 10                ; shr eax, 16
+015d: 49 39 f5                ; cmp r13, rsi
+0160: 0f 83 a8 01 00 00       ; jae fail
+0166: 42 88 04 2f             ; mov [rdi+r13], al
+016a: 49 83 c5 01             ; add r13, 1
+016e: 89 e8                   ; mov eax, ebp
+0170: c1 e8 08                ; shr eax, 8
+0173: 49 39 f5                ; cmp r13, rsi
+0176: 0f 83 92 01 00 00       ; jae fail
+017c: 42 88 04 2f             ; mov [rdi+r13], al
+0180: 49 83 c5 01             ; add r13, 1
+0184: 89 e8                   ; mov eax, ebp
+0186: 49 39 f5                ; cmp r13, rsi
+0189: 0f 83 7f 01 00 00       ; jae fail
+018f: 42 88 04 2f             ; mov [rdi+r13], al
+0193: 49 83 c5 01             ; add r13, 1
+; word 1: orig_checksum = [r8+16]
+0197: 41 8b 68 10             ; mov ebp, [r8+16]
+019b: 89 e8                   ; mov eax, ebp
+019d: c1 e8 18                ; shr eax, 24
+01a0: 49 39 f5                ; cmp r13, rsi
+01a3: 0f 83 65 01 00 00       ; jae fail
+01a9: 42 88 04 2f             ; mov [rdi+r13], al
+01ad: 49 83 c5 01             ; add r13, 1
+01b1: 89 e8                   ; mov eax, ebp
+01b3: c1 e8 10                ; shr eax, 16
+01b6: 49 39 f5                ; cmp r13, rsi
+01b9: 0f 83 4f 01 00 00       ; jae fail
+01bf: 42 88 04 2f             ; mov [rdi+r13], al
+01c3: 49 83 c5 01             ; add r13, 1
+01c7: 89 e8                   ; mov eax, ebp
+01c9: c1 e8 08                ; shr eax, 8
+01cc: 49 39 f5                ; cmp r13, rsi
+01cf: 0f 83 39 01 00 00       ; jae fail
+01d5: 42 88 04 2f             ; mov [rdi+r13], al
+01d9: 49 83 c5 01             ; add r13, 1
+01dd: 89 e8                   ; mov eax, ebp
+01df: 49 39 f5                ; cmp r13, rsi
+01e2: 0f 83 26 01 00 00       ; jae fail
+01e8: 42 88 04 2f             ; mov [rdi+r13], al
+01ec: 49 83 c5 01             ; add r13, 1
+; word 2: sfnt_offset = r11d
+01f0: 44 89 dd                ; mov ebp, r11d
+01f3: 89 e8                   ; mov eax, ebp
+01f5: c1 e8 18                ; shr eax, 24
+01f8: 49 39 f5                ; cmp r13, rsi
+01fb: 0f 83 0d 01 00 00       ; jae fail
+0201: 42 88 04 2f             ; mov [rdi+r13], al
+0205: 49 83 c5 01             ; add r13, 1
+0209: 89 e8                   ; mov eax, ebp
+020b: c1 e8 10                ; shr eax, 16
+020e: 49 39 f5                ; cmp r13, rsi
+0211: 0f 83 f7 00 00 00       ; jae fail
+0217: 42 88 04 2f             ; mov [rdi+r13], al
+021b: 49 83 c5 01             ; add r13, 1
+021f: 89 e8                   ; mov eax, ebp
+0221: c1 e8 08                ; shr eax, 8
+0224: 49 39 f5                ; cmp r13, rsi
+0227: 0f 83 e1 00 00 00       ; jae fail
+022d: 42 88 04 2f             ; mov [rdi+r13], al
+0231: 49 83 c5 01             ; add r13, 1
+0235: 89 e8                   ; mov eax, ebp
+0237: 49 39 f5                ; cmp r13, rsi
+023a: 0f 83 ce 00 00 00       ; jae fail
+0240: 42 88 04 2f             ; mov [rdi+r13], al
+0244: 49 83 c5 01             ; add r13, 1
+; word 3: orig_length = ebx
+0248: 89 dd                   ; mov ebp, ebx
+024a: 89 e8                   ; mov eax, ebp
+024c: c1 e8 18                ; shr eax, 24
+024f: 49 39 f5                ; cmp r13, rsi
+0252: 0f 83 b6 00 00 00       ; jae fail
+0258: 42 88 04 2f             ; mov [rdi+r13], al
+025c: 49 83 c5 01             ; add r13, 1
+0260: 89 e8                   ; mov eax, ebp
+0262: c1 e8 10                ; shr eax, 16
+0265: 49 39 f5                ; cmp r13, rsi
+0268: 0f 83 a0 00 00 00       ; jae fail
+026e: 42 88 04 2f             ; mov [rdi+r13], al
+0272: 49 83 c5 01             ; add r13, 1
+0276: 89 e8                   ; mov eax, ebp
+0278: c1 e8 08                ; shr eax, 8
+027b: 49 39 f5                ; cmp r13, rsi
+027e: 0f 83 8a 00 00 00       ; jae fail
+0284: 42 88 04 2f             ; mov [rdi+r13], al
+0288: 49 83 c5 01             ; add r13, 1
+028c: 89 e8                   ; mov eax, ebp
+028e: 49 39 f5                ; cmp r13, rsi
+0291: 0f 83 77 00 00 00       ; jae fail
+0297: 42 88 04 2f             ; mov [rdi+r13], al
+029b: 49 83 c5 01             ; add r13, 1
+; copy orig_length bytes from table_src[0..rbx) to sfnt_out[r11..]
+029f: 4d 89 dd                ; mov r13, r11
+02a2: 31 ed                   ; xor ebp, ebp
+02a4: 48 85 db                ; test rbx, rbx
+02a7: 74 27                   ; jz pad_zero
+; copy_loop:
+02a9: 48 39 cd                ; cmp rbp, rcx
+02ac: 0f 83 5c 00 00 00       ; jae fail
+02b2: 49 39 f5                ; cmp r13, rsi
+02b5: 0f 83 53 00 00 00       ; jae fail
+02bb: 0f b6 04 2a             ; movzx eax, byte [rdx+rbp]
+02bf: 42 88 04 2f             ; mov [rdi+r13], al
+02c3: 49 83 c5 01             ; add r13, 1
+02c7: 48 83 c5 01             ; add rbp, 1
+02cb: 48 39 cd                ; cmp rbp, rcx
+02ce: 72 d9                   ; jb copy_loop
+; pad_zero (up to 3 bytes straight-line):
+02d0: 4d 39 e5                ; cmp r13, r12
+02d3: 73 34                   ; jae done
+02d5: 49 39 f5                ; cmp r13, rsi
+02d8: 73 34                   ; jae fail
+02da: 42 c6 04 2f 00          ; mov byte [rdi+r13], 0
+02df: 49 83 c5 01             ; add r13, 1
+02e3: 4d 39 e5                ; cmp r13, r12
+02e6: 73 21                   ; jae done
+02e8: 49 39 f5                ; cmp r13, rsi
+02eb: 73 21                   ; jae fail
+02ed: 42 c6 04 2f 00          ; mov byte [rdi+r13], 0
+02f2: 49 83 c5 01             ; add r13, 1
+02f6: 4d 39 e5                ; cmp r13, r12
+02f9: 73 0e                   ; jae done
+02fb: 49 39 f5                ; cmp r13, rsi
+02fe: 73 0e                   ; jae fail
+0300: 42 c6 04 2f 00          ; mov byte [rdi+r13], 0
+0305: 49 83 c5 01             ; add r13, 1
+; done:
+0309: 4c 89 e0                ; mov rax, r12
+030c: eb 07                   ; jmp epilogue
+; fail:
+030e: 48 c7 c0 ff ff ff ff    ; mov rax, -1
+; epilogue:
+0315: 41 5d                   ; pop r13
+0317: 41 5c                   ; pop r12
+0319: 5d                      ; pop rbp
+031a: 5b                      ; pop rbx
+031b: c3                      ; ret

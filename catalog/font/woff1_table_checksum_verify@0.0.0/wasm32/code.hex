@@ -1,0 +1,32 @@
+; font-wasm/woff1_table_checksum_verify (wasm32-browser, zerolang-wasm32-browser-v1)
+; (buf: i32, len: i32, expected: i32, is_head: i32) -> i32 (1=match, 0=mismatch, -1=invalid)
+0000: 00 61 73 6d                                                                             ; magic \0asm
+0004: 01 00 00 00                                                                             ; version 1
+0008: 01 09                                                                                   ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                              ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                                   ; func section
+0015: 01 00                                                                                   ; 1 func: type 0
+0017: 05 04                                                                                   ; memory section
+0019: 01 01 01 01                                                                             ; 1 mem: min=1 max=1
+001d: 07 28                                                                                   ; export section (40 bytes)
+001f: 02                                                                                      ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                              ; export "memory" mem 0
+0029: 1b 77 6f 66 66 31 5f 74 61 62 6c 65 5f 63 68 65 63 6b 73 75 6d 5f 76 65 72 69 66 79 00 00 ; export "woff1_table_checksum_verify" func 0
+0047: 0a 8e 01                                                                                ; code section (142 bytes)
+004a: 01                                                                                      ; 1 body
+004b: 8b 01                                                                                   ; body size (139 bytes)
+004d: 01 03 7f                                                                                ; 3 i32 locals: 4=sum, 5=i, 6=ptr
+0050: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                                                  ; len > 65536 -> -1
+005d: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 7f 0f 0b                                         ; buf > 65536 - len -> -1
+006d: 20 03 41 01 4b 04 40 41 7f 0f 0b                                                        ; is_head > 1 -> -1
+0078: 20 03 20 01 41 0c 49 71 04 40 41 7f 0f 0b                                               ; is_head!=0 && len<12 -> -1
+0086: 02 40                                                                                   ; block $exit
+0088: 03 40                                                                                   ; loop $L
+008a: 20 05 20 01 4f 0d 01                                                                    ; if i >=_u len br $exit
+0091: 20 00 20 05 6a 22 06 41 ff ff 03 4b 0d 01                                               ; ptr = buf + i; if ptr > 65535 br $exit
+009f: 20 03 20 05 41 08 4f 71 20 05 41 0c 49 71 45 04 40                                      ; if !(is_head && i>=8 && i<12)
+00b0: 20 04 20 06 2d 00 00 20 05 41 03 71 41 03 73 41 03 74 74 6a 21 04                       ; sum += ptr[0] << (((i&3)^3)<<3)
+00c6: 0b                                                                                      ; end if
+00c7: 20 05 41 01 6a 21 05 0c 00                                                              ; i += 1; br $L
+00d0: 0b 0b                                                                                   ; end loop; end block
+00d2: 20 04 20 02 46 0b                                                                       ; return sum == expected
