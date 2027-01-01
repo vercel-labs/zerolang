@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_0",
+      "buffers": {
+        "gate": "deadbeef",
+        "up": "deadbeef",
+        "out": "deadbeef"
+      },
+      "params": {
+        "gate": {
+          "buffer": "gate",
+          "offset": 0,
+          "len": 0
+        },
+        "up": {
+          "buffer": "up",
+          "offset": 0,
+          "len": 0
+        },
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 0
+        },
+        "n": 0
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "deadbeef"
+      }
+    },
+    {
+      "name": "single_pos",
+      "buffers": {
+        "gate": "0000803f",
+        "up": "00000040",
+        "out": "00000000"
+      },
+      "params": {
+        "gate": {
+          "buffer": "gate",
+          "offset": 0,
+          "len": 4
+        },
+        "up": {
+          "buffer": "up",
+          "offset": 0,
+          "len": 4
+        },
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "n": 1
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "a826bb3f"
+      }
+    },
+    {
+      "name": "four_mixed",
+      "buffers": {
+        "gate": "000000000000803f000080bf0000c842",
+        "up": "0000a04000000040000040c00000003f",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "gate": {
+          "buffer": "gate",
+          "offset": 0,
+          "len": 16
+        },
+        "up": {
+          "buffer": "up",
+          "offset": 0,
+          "len": 16
+        },
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "n": 4
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "00000000a826bb3f0a8c4e3f00004842"
+      }
+    }
+  ]
+}

@@ -1,0 +1,485 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "llm",
+  "name": "swiglu_f32",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "llm/swiglu_f32",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "llm/swiglu_f32",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:91846191ddbf20f9eb57f22439b65f7234dd1eafcef5f076a89e822efd54d685",
+        "code_bytes": 706,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "gate",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "const",
+                  "value": 4
+                },
+                "b": {
+                  "op": "param",
+                  "reg": "rcx"
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "up",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "const",
+                  "value": 4
+                },
+                "b": {
+                  "op": "param",
+                  "reg": "rcx"
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "const",
+                  "value": 4
+                },
+                "b": {
+                  "op": "param",
+                  "reg": "rcx"
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "n",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4096
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rdi",
+            "rsi",
+            "rdx",
+            "rcx",
+            "r9",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "rsp",
+            "r8",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rdx"
+            ],
+            [
+              "rsi",
+              "rdx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "rcx"
+          }
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (MXCSR RNE, stack_bytes=0): frame_outside(out, 0, 4*n), n=0 preservation, and exact fused SwiGLU outputs across 4 gate/up cases.",
+      "files": {
+        "intent.md": "sha256:77439af3c544a4481717bef69a4cfb8bcff3a005504b6a41ae0935c5b7da142a",
+        "tests/public.json": "sha256:13ca58416ababa2d3463cf6b3b82e9d0d6c46e69b1201c42ec8bca971d5d6d58",
+        "x86_64/code.hex": "sha256:0714c082d2aee1b7f0073dd3a4dc64055648fa6262afe1c5a95fcf68218c1bcf",
+        "x86_64/proof.json": "sha256:585936c07614fb5e9cf6dec743f1989d584b0c0a23d87efade0925e341244f37",
+        "x86_64/spec.json": "sha256:5c5d085d6d7120d5cc0942cf2edf0b0efdf5d2d9853e5324ab5d03b6aa9582f2"
+      },
+      "bundle_digest": "sha256:fedb93c5184487481d367155fb14d3dcf4cabb2857fd90b364744e25e9edcdc1",
+      "tests_digest": "sha256:4ec1651fbc4db39597179a9930472e6827b92a5c0a650c254d73ff747bf217ae"
+    },
+    "arm64": {
+      "id": "llm-arm64/swiglu_f32",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "llm-arm64/swiglu_f32",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2b41a80287e8119577ea388c547251f2cbe5a2a75fdd50e2d6fa6fea117141e3",
+        "code_bytes": 800,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "gate",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "const",
+                  "value": 4
+                },
+                "b": {
+                  "op": "param",
+                  "reg": "x3"
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "up",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "const",
+                  "value": 4
+                },
+                "b": {
+                  "op": "param",
+                  "reg": "x3"
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "const",
+                  "value": 4
+                },
+                "b": {
+                  "op": "param",
+                  "reg": "x3"
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "n",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4096
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x11",
+            "x12",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "flags"
+          ],
+          "preserves": [
+            "x4",
+            "x9",
+            "x10",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x2"
+            ],
+            [
+              "x1",
+              "x2"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "x3"
+          }
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (FPCR RNE, stack_bytes=0): frame_outside(out, 0, 4*n), n=0 preservation, and exact fused SwiGLU outputs across 4 gate/up cases.",
+      "files": {
+        "arm64/code.hex": "sha256:f6ba92c6413f74c3dc8dcc7ccdb17cdcfff0fd567fd767662fa04c36e700c9e2",
+        "arm64/proof.json": "sha256:fecd63fdee5606b8498d83e7f43cacd894bc8e798d262188d800af93f68d873b",
+        "arm64/spec.json": "sha256:7e7ca046f6ddac8be38a92b985d087bd0484d78431ed6d0bd5ac20b6e39358ed",
+        "intent.md": "sha256:77439af3c544a4481717bef69a4cfb8bcff3a005504b6a41ae0935c5b7da142a",
+        "tests/public.json": "sha256:13ca58416ababa2d3463cf6b3b82e9d0d6c46e69b1201c42ec8bca971d5d6d58"
+      },
+      "bundle_digest": "sha256:6dfd8c142a633d09e62ef801c331b305a8bca7ba34d22c293069859abf592236",
+      "tests_digest": "sha256:4ec1651fbc4db39597179a9930472e6827b92a5c0a650c254d73ff747bf217ae"
+    },
+    "wasm32": {
+      "id": "llm-wasm/swiglu_f32",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "llm-wasm/swiglu_f32",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2a1acfbbee4e1456783cc5decea18c329e088f9e52477fac781b4c989c8f05af",
+        "code_bytes": 668,
+        "export": "swiglu_f32",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "gate",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "up",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "out",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "n",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "min_pages": 1,
+          "max_pages": 1,
+          "shared": false,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop"
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (wasm-canonical RNE): frame_outside(out, 0, 4*n), n=0 preservation, and exact fused SwiGLU outputs across 4 gate/up cases.",
+      "files": {
+        "intent.md": "sha256:77439af3c544a4481717bef69a4cfb8bcff3a005504b6a41ae0935c5b7da142a",
+        "wasm32/code.hex": "sha256:8b273bd6a0c39caabb724aedad3723f451cdf36eab1bee9502b765235d5ba4aa",
+        "wasm32/proof.json": "sha256:5af486b45e9a40a8371589a17956f4729120c785b3c41c8041fedcc80101bad0",
+        "wasm32/spec.json": "sha256:a6522306b346841dae1d6761f585638825ce9356ef058249cb82bf7edf09ef8d",
+        "wasm32/tests/public.json": "sha256:00a14ae7714ee7dacb29d5b131013b9328eddf21e49faa8c55ce897a0b73cf16"
+      },
+      "bundle_digest": "sha256:bda61cb26f0bd04a03752881f1ccfa7e89300b6014f57992c0e0729fabc34cea",
+      "tests_digest": "sha256:a2328e09e6221574f767ddd7dbc21df8221f935bf102faa22733df31b4e8840e"
+    }
+  }
+}
