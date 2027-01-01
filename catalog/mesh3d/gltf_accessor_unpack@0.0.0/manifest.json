@@ -352,10 +352,13 @@
       "files": {
         "intent.md": "sha256:4c16805009dd44eb69c5cf1242fe11c347483790b4ed9b54a4e8d86ad61c4d2b",
         "wasm32/code.hex": "sha256:bbd24dbfceacf51110123dfdeedb4f59576b732bdb1911c62659d7a6092d828e",
+        "wasm32/proof.json": "sha256:e3d0f34e0a4b02cf1b85bef4c8083d4b17f1f0ba5a1b7410170a3aa020b2587f",
+        "wasm32/spec.json": "sha256:b00550afd2f19384a74a505fb77a1c331c17a3ea0e823c8e8a725a6db73f14b4",
         "wasm32/tests/public.json": "sha256:c81777a40dd13ab106b639abe69409d7fa21c489a5979a1f75797ecd08082edc"
       },
-      "bundle_digest": "sha256:32341ef12b436c3508597fd10aafd68bace4aef7e2d55bc75463be1e89f8d66d",
-      "tests_digest": "sha256:21d9198a0bf0367ab359dac3ddbe226840317d25d9d01b4964dc9e64962bd636"
+      "bundle_digest": "sha256:83844ae8eb03c6d41b1d4e1dbd8a1e39824a5fa2abebca0a88cf64eaac577b7e",
+      "tests_digest": "sha256:21d9198a0bf0367ab359dac3ddbe226840317d25d9d01b4964dc9e64962bd636",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out/src/desc): status in {-1, 0..256}, invalid bounds -> -1 + mem_unchanged_all, exact glTF UNSIGNED_BYTE (5121) SCALAR unpack witness (src[0]=0xab -> out[0]=0x000000ab, total=1), and termination of element/component loops; all 6 component types and strided VEC/MAT layouts are additionally verified by the concrete test suite."
     }
   }
 }
