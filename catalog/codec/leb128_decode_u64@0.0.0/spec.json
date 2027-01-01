@@ -69,6 +69,17 @@
                 "sort": "u64",
                 "v": 10
               }
+            },
+            {
+              "op": "ule",
+              "a": {
+                "op": "result",
+                "name": "consumed_or_err"
+              },
+              "b": {
+                "op": "param",
+                "name": "len"
+              }
             }
           ]
         }
