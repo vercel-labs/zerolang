@@ -330,7 +330,7 @@
 04d0: 3f 02 10 eb  ; cmp x17, x16
 04d4: 08 14 00 54  ; b.hi bad (0x754)
 04d8: 11 02 11 8b  ; add x17, x16, x17
-04dc: 4b 00 78 36  ; tbz w11, #15, +8 (0x4dc)
+04dc: 4b 00 78 36  ; tbz w11, #15, +8 (0x4e4)
 04e0: 31 fa 7f d3  ; lsl x17, x17, #1
 04e4: e8 04 10 8b  ; add x8, x7, x16, lsl #1
 04e8: c6 7c 11 9b  ; mul x6, x6, x17
@@ -348,14 +348,14 @@
 0518: 66 fd 4f d3  ; lsr x6, x11, #15
 051c: 6b 39 00 12  ; and w11, w11, #0x7fff
 0520: 3f 01 0b eb  ; cmp x9, x11
-0524: e6 00 00 b5  ; cbnz x6, lw1_branch (0x538)
-0528: e3 00 00 54  ; b.lo read_i16 (0x53c)
+0524: e6 00 00 b5  ; cbnz x6, lw1_branch (0x540)
+0528: e3 00 00 54  ; b.lo read_i16 (0x544)
 052c: 1f 01 01 eb  ; read_i8: cmp x8, x1
 0530: 22 11 00 54  ; b.hs bad (0x754)
 0534: 0c 68 a8 38  ; ldrsb x12, [x0, x8]
 0538: 08 05 00 91  ; add x8, x8, #1
-053c: 21 00 00 14  ; b have_delta (0x5b8)
-0540: 83 01 00 54  ; lw1_branch: b.lo read_i32 (0x568)
+053c: 21 00 00 14  ; b have_delta (0x5c0)
+0540: 83 01 00 54  ; lw1_branch: b.lo read_i32 (0x570)
 0544: 1f 01 01 eb  ; read_i16: cmp x8, x1
 0548: 62 10 00 54  ; b.hs bad (0x754)
 054c: 0c 68 68 38  ; ldrb w12, [x0, x8]
@@ -366,7 +366,7 @@
 0560: 2c 22 0c 2a  ; orr w12, w17, w12, lsl #8
 0564: 8c 3d 40 93  ; sxth x12, w12
 0568: 08 05 00 91  ; add x8, x8, #1
-056c: 15 00 00 14  ; b have_delta (0x5b8)
+056c: 15 00 00 14  ; b have_delta (0x5c0)
 0570: 1f 01 01 eb  ; read_i32: cmp x8, x1
 0574: 02 0f 00 54  ; b.hs bad (0x754)
 0578: 0c 68 68 38  ; ldrb w12, [x0, x8]
@@ -402,7 +402,7 @@
 05f0: df 00 0b eb  ; cmp x6, x11
 05f4: 02 0b 00 54  ; b.hs bad (0x754)
 05f8: 0d 00 88 d2  ; movz x13, #0x4000
-05fc: 44 09 00 b4  ; cbz x4, after_inner (0x71c)
+05fc: 44 09 00 b4  ; cbz x4, after_inner (0x724)
 0600: ce 7c 04 9b  ; mul x14, x6, x4
 0604: ce 05 0e 8b  ; add x14, x14, x14, lsl #1
 0608: ce f9 7f d3  ; lsl x14, x14, #1
@@ -410,7 +410,7 @@
 0610: ce 01 06 8b  ; add x14, x14, x6
 0614: ce 11 00 91  ; add x14, x14, #4
 0618: 0f 00 80 d2  ; movz x15, #0
-061c: ed 07 00 b4  ; inner_loop: cbz x13, inner_next (0x710)
+061c: ed 07 00 b4  ; inner_loop: cbz x13, inner_next (0x718)
 0620: df 01 01 eb  ; cmp x14, x1
 0624: 82 09 00 54  ; b.hs bad (0x754)
 0628: 06 68 6e 38  ; ldrb w6, [x0, x14]
@@ -442,28 +442,28 @@
 0690: 10 3e 40 93  ; sxth x16, w16
 0694: ce 05 00 91  ; add x14, x14, #1
 0698: 71 78 af 78  ; ldrsh x17, [x3, x15, lsl #1]
-069c: eb 03 00 b4  ; cbz x11, inner_next (0x710)
+069c: eb 03 00 b4  ; cbz x11, inner_next (0x718)
 06a0: 3f 02 0b eb  ; cmp x17, x11
-06a4: a0 03 00 54  ; b.eq inner_next (0x710)
+06a4: a0 03 00 54  ; b.eq inner_next (0x718)
 06a8: df 00 0b eb  ; cmp x6, x11
-06ac: 6c 03 00 54  ; b.gt inner_next (0x710)
+06ac: 6c 03 00 54  ; b.gt inner_next (0x718)
 06b0: 7f 01 10 eb  ; cmp x11, x16
-06b4: 2c 03 00 54  ; b.gt inner_next (0x710)
+06b4: 2c 03 00 54  ; b.gt inner_next (0x718)
 06b8: df 00 00 f1  ; cmp x6, #0
-06bc: 6a 00 00 54  ; b.ge chk_range (0x6c0)
+06bc: 6a 00 00 54  ; b.ge chk_range (0x6c8)
 06c0: 1f 02 00 f1  ; cmp x16, #0
-06c4: ac 02 00 54  ; b.gt inner_next (0x710)
+06c4: ac 02 00 54  ; b.gt inner_next (0x718)
 06c8: 3f 02 06 eb  ; chk_range: cmp x17, x6
-06cc: 4b 02 00 54  ; b.lt zero_scalar (0x70c)
+06cc: 4b 02 00 54  ; b.lt zero_scalar (0x714)
 06d0: 3f 02 10 eb  ; cmp x17, x16
-06d4: 0c 02 00 54  ; b.gt zero_scalar (0x70c)
+06d4: 0c 02 00 54  ; b.gt zero_scalar (0x714)
 06d8: 3f 02 0b eb  ; cmp x17, x11
-06dc: ca 00 00 54  ; b.ge hi_side (0x6ec)
+06dc: ca 00 00 54  ; b.ge hi_side (0x6f4)
 06e0: 31 02 06 cb  ; sub x17, x17, x6
 06e4: 31 c6 72 d3  ; lsl x17, x17, #14
 06e8: 6b 01 06 cb  ; sub x11, x11, x6
 06ec: 31 0e cb 9a  ; sdiv x17, x17, x11
-06f0: 05 00 00 14  ; b mul_scalar (0x6fc)
+06f0: 05 00 00 14  ; b mul_scalar (0x704)
 06f4: 11 02 11 cb  ; hi_side: sub x17, x16, x17
 06f8: 31 c6 72 d3  ; lsl x17, x17, #14
 06fc: 10 02 0b cb  ; sub x16, x16, x11
@@ -471,15 +471,15 @@
 0704: ad 7d 11 9b  ; mul_scalar: mul x13, x13, x17
 0708: ad 09 40 91  ; add x13, x13, #0x2000
 070c: ad fd 4e 93  ; asr x13, x13, #14
-0710: 02 00 00 14  ; b inner_next (0x710)
+0710: 02 00 00 14  ; b inner_next (0x718)
 0714: 0d 00 80 d2  ; zero_scalar: movz x13, #0
 0718: ef 05 00 91  ; inner_next: add x15, x15, #1
 071c: ff 01 04 eb  ; cmp x15, x4
-0720: e3 f7 ff 54  ; b.lo inner_loop (0x614)
+0720: e3 f7 ff 54  ; b.lo inner_loop (0x61c)
 0724: 82 09 0d 9b  ; after_inner: madd x2, x12, x13, x2
 0728: 29 05 00 91  ; add x9, x9, #1
 072c: 3f 01 0a eb  ; cmp x9, x10
-0730: 23 ef ff 54  ; b.lo outer_loop (0x50c)
+0730: 23 ef ff 54  ; b.lo outer_loop (0x514)
 0734: 42 08 40 91  ; done: add x2, x2, #0x2000
 0738: 40 fc 4e 93  ; asr x0, x2, #14
 073c: 06 7c 40 93  ; sxtw x6, w0

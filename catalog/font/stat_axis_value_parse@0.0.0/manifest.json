@@ -280,11 +280,11 @@
         "code_bytes": 716
       },
       "files": {
-        "arm64/code.hex": "sha256:326a7720a425f8a26a2a83ac181d0fa0d5fde732a4bfb422f1059804ffae2951",
+        "arm64/code.hex": "sha256:2b897cd2969732bfcefc269f905e9b45010f99ea954541be70fd2588b05692e9",
         "intent.md": "sha256:519f1dcbd9807da601a83a8c8d30f67e215e0df329dc2f703cae5976ce700d0d",
         "tests/public.json": "sha256:9dc32c98bbffa184d7a45cd52e2fca755438d601bfdd1537bb0f4f5ccefe7a41"
       },
-      "bundle_digest": "sha256:f4de5acd485349abd1499dac4000938e24cea0b3620e1ec67baa04076775c9a3",
+      "bundle_digest": "sha256:9a9f94c792c9fab2a1e27ddbe4ab57a064e8ab09c06c808da09d4dce17afc3c0",
       "tests_digest": "sha256:3f5939a5b04f50d243cef95da382ab8731ef183acfd2c2325b1078e65af4d6bb"
     },
     "wasm32": {

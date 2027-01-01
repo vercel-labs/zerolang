@@ -194,6 +194,10 @@ describe("catalog/font variable-font tables (avar, HVAR, ItemVariationStore, Del
         );
       }
     }
+
+    // Unsupported axis_count (> 64) must fail closed on wasm32 as well as native arches
+    assert.equal(ivsEval(256, sahelIvs.length, 0, 16, 65), -2147483649n);
+    assert.equal(hvarDelta(256, sahelHvar.length, 0, 16, 65), -2147483649n);
   });
 
   it("parses all design axes and axis values of real Inter Variable STAT table", () => {
