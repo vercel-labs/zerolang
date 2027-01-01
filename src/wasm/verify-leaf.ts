@@ -363,7 +363,7 @@ type Failure = {
   invariant: string;
 };
 
-type AlignMod = 1 | 2 | 4 | 8;
+type AlignMod = 1 | 2 | 4 | 8 | 16;
 
 type AlignMaskMeta = {
   localIdx: number;
@@ -380,9 +380,10 @@ type AlignGuardMeta = {
   eqZero: boolean;
 };
 
-function gcd8(n: number): AlignMod {
-  const m = n & 7;
-  if (m === 0) return 8;
+function gcd16(n: number): AlignMod {
+  const m = n & 15;
+  if (m === 0) return 16;
+  if ((m & 7) === 0) return 8;
   if ((m & 3) === 0) return 4;
   if ((m & 1) === 0) return 2;
   return 1;
@@ -398,6 +399,7 @@ function maxAlign(a: AlignMod, b: AlignMod): AlignMod {
 
 function mulAlign(a: AlignMod, b: AlignMod): AlignMod {
   const p = a * b;
+  if (p >= 16) return 16;
   if (p >= 8) return 8;
   if (p === 4) return 4;
   if (p === 2) return 2;
@@ -405,7 +407,8 @@ function mulAlign(a: AlignMod, b: AlignMod): AlignMod {
 }
 
 function shlAlign(a: AlignMod, shift: number): AlignMod {
-  if (shift >= 3) return 8;
+  if (shift >= 4) return 16;
+  if (shift === 3) return mulAlign(a, 8);
   if (shift === 2) return mulAlign(a, 4);
   if (shift === 1) return mulAlign(a, 2);
   return a;
@@ -415,6 +418,336 @@ function withAlign(v: AbsVal, alignMod: AlignMod, alignMask: AlignMaskMeta | nul
   v.alignMod = alignMod;
   v.alignMask = alignMask;
   return v;
+}
+
+type SumMeta = {
+  aLocal: number;
+  aVer: number;
+  bLocal: number;
+  bVer: number;
+  noWrap: boolean;
+};
+
+type SubFromMeta = {
+  bound: number;
+  subLocal: number;
+  subVer: number;
+};
+
+type SubDiffMeta = {
+  aLocal: number;
+  aVer: number;
+  minSub: number;
+};
+
+type AndSrcMeta = {
+  srcLocal: number;
+  srcVer: number;
+};
+
+type SumUpperFact = {
+  a: number;
+  b: number;
+  verA: number;
+  verB: number;
+  bound: number;
+};
+
+type DiffUpperFact = {
+  a: number;
+  b: number;
+  verA: number;
+  verB: number;
+  bound: number;
+};
+
+type RelState = {
+  sumUpper: Map<string, SumUpperFact>;
+  diffUpper: Map<string, DiffUpperFact>;
+};
+
+const MAX_REL_FACTS = 64;
+const MAX_COMPOUND_CMPS = 8;
+
+function makeRelState(): RelState {
+  return { sumUpper: new Map<string, SumUpperFact>(), diffUpper: new Map<string, DiffUpperFact>() };
+}
+
+function sumKey(a: number, b: number): string {
+  return a < b ? `${String(a)}:${String(b)}` : `${String(b)}:${String(a)}`;
+}
+
+function diffKey(a: number, b: number): string {
+  return `${String(a)}:${String(b)}`;
+}
+
+function isSumFactFresh(f: SumUpperFact, localVersions: readonly number[]): boolean {
+  return f.verA === localVersions[f.a] && f.verB === localVersions[f.b];
+}
+
+function isDiffFactFresh(f: DiffUpperFact, localVersions: readonly number[]): boolean {
+  return f.verA === localVersions[f.a] && f.verB === localVersions[f.b];
+}
+
+function cloneRelState(
+  rel: RelState,
+  sourceVersions: readonly number[],
+  remapVersions: readonly number[] | null = null,
+): RelState {
+  const out = makeRelState();
+  rel.sumUpper.forEach((f, k) => {
+    if (!isSumFactFresh(f, sourceVersions)) return;
+    out.sumUpper.set(k, {
+      a: f.a,
+      b: f.b,
+      verA: remapVersions !== null ? (remapVersions[f.a] as number) : f.verA,
+      verB: remapVersions !== null ? (remapVersions[f.b] as number) : f.verB,
+      bound: f.bound,
+    });
+  });
+  rel.diffUpper.forEach((f, k) => {
+    if (!isDiffFactFresh(f, sourceVersions)) return;
+    out.diffUpper.set(k, {
+      a: f.a,
+      b: f.b,
+      verA: remapVersions !== null ? (remapVersions[f.a] as number) : f.verA,
+      verB: remapVersions !== null ? (remapVersions[f.b] as number) : f.verB,
+      bound: f.bound,
+    });
+  });
+  return out;
+}
+
+function joinRelState(
+  a: RelState,
+  b: RelState,
+  mergedVersions: readonly number[] | null = null,
+): RelState {
+  const out = makeRelState();
+  a.sumUpper.forEach((fa, k) => {
+    const fb = b.sumUpper.get(k);
+    if (fb === undefined) return;
+    out.sumUpper.set(k, {
+      a: fa.a,
+      b: fa.b,
+      verA: mergedVersions !== null ? (mergedVersions[fa.a] as number) : fa.verA,
+      verB: mergedVersions !== null ? (mergedVersions[fa.b] as number) : fa.verB,
+      bound: fa.bound > fb.bound ? fa.bound : fb.bound,
+    });
+  });
+  a.diffUpper.forEach((fa, k) => {
+    const fb = b.diffUpper.get(k);
+    if (fb === undefined) return;
+    out.diffUpper.set(k, {
+      a: fa.a,
+      b: fa.b,
+      verA: mergedVersions !== null ? (mergedVersions[fa.a] as number) : fa.verA,
+      verB: mergedVersions !== null ? (mergedVersions[fa.b] as number) : fa.verB,
+      bound: fa.bound > fb.bound ? fa.bound : fb.bound,
+    });
+  });
+  return out;
+}
+
+function pruneStaleRel(rel: RelState, localVersions: readonly number[]): void {
+  const dropSum: string[] = [];
+  rel.sumUpper.forEach((f, k) => {
+    if (!isSumFactFresh(f, localVersions)) dropSum.push(k);
+  });
+  for (let i = 0; i < dropSum.length; i++) rel.sumUpper.delete(dropSum[i]!);
+  const dropDiff: string[] = [];
+  rel.diffUpper.forEach((f, k) => {
+    if (!isDiffFactFresh(f, localVersions)) dropDiff.push(k);
+  });
+  for (let i = 0; i < dropDiff.length; i++) rel.diffUpper.delete(dropDiff[i]!);
+}
+
+function addSumUpperFact(
+  rel: RelState,
+  a: number,
+  b: number,
+  bound: number,
+  localVersions: readonly number[],
+  locals: AbsVal[] | null = null,
+  propagate: boolean = true,
+): void {
+  if (a < 0 || b < 0 || a === b || !Number.isSafeInteger(bound) || bound < 0 || bound > U32_MAX) return;
+  const loIdx = a < b ? a : b;
+  const hiIdx = a < b ? b : a;
+  const k = `${String(loIdx)}:${String(hiIdx)}`;
+  const existing = rel.sumUpper.get(k);
+  const verA = localVersions[loIdx] as number;
+  const verB = localVersions[hiIdx] as number;
+  let improved = false;
+  if (existing !== undefined && isSumFactFresh(existing, localVersions)) {
+    if (bound < existing.bound) {
+      rel.sumUpper.set(k, { a: loIdx, b: hiIdx, verA, verB, bound });
+      improved = true;
+    }
+  } else {
+    if (rel.sumUpper.size >= MAX_REL_FACTS) {
+      pruneStaleRel(rel, localVersions);
+    }
+    if (rel.sumUpper.size < MAX_REL_FACTS) {
+      rel.sumUpper.set(k, { a: loIdx, b: hiIdx, verA, verB, bound });
+      improved = true;
+    }
+  }
+  if (locals !== null) {
+    const refineOne = (idx: number, otherIdx: number): void => {
+      const cur = locals[idx];
+      const oth = locals[otherIdx];
+      if (cur === undefined || cur.width !== 32) return;
+      const otherLo = oth !== undefined && (oth.kind === "int" || oth.kind === "len") ? oth.lo : 0;
+      const tight = bound - otherLo;
+      if (tight < 0) return;
+      if (cur.kind === "top") {
+        locals[idx] = makeInt(0, tight, null, idx, 0, cur.localVersion, cur.alignMod);
+      } else if (cur.kind === "int" && tight < cur.hi) {
+        locals[idx] = makeInt(cur.lo, tight, cur.maxMinusLen, idx, 0, cur.localVersion, cur.alignMod);
+      } else if (cur.kind === "len" && tight < cur.hi) {
+        locals[idx] = makeLen(cur.lo, tight, idx, cur.localVersion, 32, cur.alignMod);
+      }
+    };
+    refineOne(loIdx, hiIdx);
+    refineOne(hiIdx, loIdx);
+  }
+  if (propagate && improved) {
+    // 1-step propagation: (x - a <= d <= 0) && (a + b <= bound) => x + b <= bound + d.
+    const derivedSums: { x: number; y: number; m: number }[] = [];
+    rel.diffUpper.forEach((df) => {
+      if (!isDiffFactFresh(df, localVersions) || df.bound > 0) return;
+      if (df.b === loIdx && df.a !== hiIdx) {
+        const nm = bound + df.bound;
+        if (nm >= 0 && nm <= U32_MAX) derivedSums.push({ x: df.a, y: hiIdx, m: nm });
+      } else if (df.b === hiIdx && df.a !== loIdx) {
+        const nm = bound + df.bound;
+        if (nm >= 0 && nm <= U32_MAX) derivedSums.push({ x: df.a, y: loIdx, m: nm });
+      }
+    });
+    for (let i = 0; i < derivedSums.length; i++) {
+      const ds = derivedSums[i]!;
+      addSumUpperFact(rel, ds.x, ds.y, ds.m, localVersions, locals, false);
+    }
+  }
+}
+
+function addDiffUpperFact(
+  rel: RelState,
+  a: number,
+  b: number,
+  bound: number,
+  localVersions: readonly number[],
+  propagate: boolean = true,
+): void {
+  if (a < 0 || b < 0 || a === b || !Number.isSafeInteger(bound)) return;
+  const k = diffKey(a, b);
+  const verA = localVersions[a] as number;
+  const verB = localVersions[b] as number;
+  const existing = rel.diffUpper.get(k);
+  if (existing !== undefined && isDiffFactFresh(existing, localVersions)) {
+    if (bound >= existing.bound) return;
+    rel.diffUpper.set(k, { a, b, verA, verB, bound });
+  } else {
+    if (rel.diffUpper.size >= MAX_REL_FACTS) {
+      pruneStaleRel(rel, localVersions);
+    }
+    if (rel.diffUpper.size < MAX_REL_FACTS) {
+      rel.diffUpper.set(k, { a, b, verA, verB, bound });
+    }
+  }
+  if (!propagate) return;
+  // 1-step transitivity: (a - b <= bound) && (b - c <= d2) => a - c <= bound + d2
+  // and (x - a <= d1) && (a - b <= bound) => x - b <= d1 + bound.
+  const derivedDiffs: { x: number; y: number; d: number }[] = [];
+  rel.diffUpper.forEach((f) => {
+    if (!isDiffFactFresh(f, localVersions)) return;
+    if (f.a === b && f.b !== a) {
+      const nd = bound + f.bound;
+      if (Number.isSafeInteger(nd)) derivedDiffs.push({ x: a, y: f.b, d: nd });
+    } else if (f.b === a && f.a !== b) {
+      const nd = f.bound + bound;
+      if (Number.isSafeInteger(nd)) derivedDiffs.push({ x: f.a, y: b, d: nd });
+    }
+  });
+  for (let i = 0; i < derivedDiffs.length; i++) {
+    const dd = derivedDiffs[i]!;
+    addDiffUpperFact(rel, dd.x, dd.y, dd.d, localVersions, false);
+  }
+  // Propagate through SumUpper: (a - b <= bound) && (b + c <= M) => a + c <= M + bound (when M + bound <= U32_MAX).
+  if (bound <= 0) {
+    const derivedSums: { x: number; y: number; m: number }[] = [];
+    rel.sumUpper.forEach((sf) => {
+      if (!isSumFactFresh(sf, localVersions)) return;
+      if (sf.a === b && sf.b !== a) {
+        const nm = sf.bound + bound;
+        if (nm >= 0 && nm <= U32_MAX) derivedSums.push({ x: a, y: sf.b, m: nm });
+      } else if (sf.b === b && sf.a !== a) {
+        const nm = sf.bound + bound;
+        if (nm >= 0 && nm <= U32_MAX) derivedSums.push({ x: a, y: sf.a, m: nm });
+      }
+    });
+    for (let i = 0; i < derivedSums.length; i++) {
+      const ds = derivedSums[i]!;
+      addSumUpperFact(rel, ds.x, ds.y, ds.m, localVersions, null);
+    }
+  }
+}
+
+function getDiffUpper(rel: RelState | null, a: number, b: number, localVersions: readonly number[]): number | null {
+  if (rel === null || a < 0 || b < 0) return null;
+  if (a === b) return 0;
+  const f = rel.diffUpper.get(diffKey(a, b));
+  if (f === undefined || !isDiffFactFresh(f, localVersions)) return null;
+  return f.bound;
+}
+
+function getSumUpper(rel: RelState | null, a: number, b: number, localVersions: readonly number[]): number | null {
+  if (rel === null || a < 0 || b < 0 || a === b) return null;
+  const f = rel.sumUpper.get(sumKey(a, b));
+  if (f === undefined || !isSumFactFresh(f, localVersions)) return null;
+  return f.bound;
+}
+
+function tightenLocalsFromSumUpper(
+  rel: RelState,
+  locals: AbsVal[],
+  localVersions: readonly number[],
+  onlyInvolving: number = -1,
+): void {
+  rel.sumUpper.forEach((f) => {
+    if (!isSumFactFresh(f, localVersions)) return;
+    if (onlyInvolving >= 0 && f.a !== onlyInvolving && f.b !== onlyInvolving) return;
+    const va = locals[f.a];
+    const vb = locals[f.b];
+    if (va !== undefined && vb !== undefined && va.width === 32 && vb.width === 32) {
+      if (vb.kind === "int" || vb.kind === "len") {
+        const tightA = f.bound - vb.lo;
+        if (tightA >= 0) {
+          if (va.kind === "top") {
+            locals[f.a] = makeInt(0, tightA, null, f.a, 0, va.localVersion, va.alignMod);
+          } else if (va.kind === "int" && tightA < va.hi) {
+            locals[f.a] = makeInt(va.lo, tightA, va.maxMinusLen, f.a, 0, va.localVersion, va.alignMod);
+          } else if (va.kind === "len" && tightA < va.hi) {
+            locals[f.a] = makeLen(va.lo, tightA, f.a, va.localVersion, 32, va.alignMod);
+          }
+        }
+      }
+      const va2 = locals[f.a]!;
+      if (va2.kind === "int" || va2.kind === "len") {
+        const tightB = f.bound - va2.lo;
+        if (tightB >= 0) {
+          if (vb.kind === "top") {
+            locals[f.b] = makeInt(0, tightB, null, f.b, 0, vb.localVersion, vb.alignMod);
+          } else if (vb.kind === "int" && tightB < vb.hi) {
+            locals[f.b] = makeInt(vb.lo, tightB, vb.maxMinusLen, f.b, 0, vb.localVersion, vb.alignMod);
+          } else if (vb.kind === "len" && tightB < vb.hi) {
+            locals[f.b] = makeLen(vb.lo, tightB, f.b, vb.localVersion, 32, vb.alignMod);
+          }
+        }
+      }
+    }
+  });
 }
 
 type CmpMeta = {
@@ -434,6 +767,10 @@ type CmpMeta = {
   lhsOffset: number;
   rhsOffset: number;
   alignGuard?: AlignGuardMeta | null;
+  lhsSumMeta?: SumMeta | null;
+  rhsSumMeta?: SumMeta | null;
+  lhsSubFromMeta?: SubFromMeta | null;
+  rhsSubFromMeta?: SubFromMeta | null;
 };
 
 type AbsVal = {
@@ -448,6 +785,12 @@ type AbsVal = {
   alignMod: AlignMod;
   alignMask: AlignMaskMeta | null;
   cmp: CmpMeta | null;
+  compoundOp?: "and" | "or";
+  compoundCmps?: readonly CmpMeta[];
+  sumMeta?: SumMeta | null;
+  subFromMeta?: SubFromMeta | null;
+  subDiffMeta?: SubDiffMeta | null;
+  andSrcMeta?: AndSrcMeta | null;
   structName?: string;
   structSize?: number;
   structAccess?: WasmStructAccess;
@@ -496,7 +839,7 @@ function makeInt(
 ): AbsVal {
   const clo = lo < 0 ? 0 : lo > U32_MAX ? U32_MAX : lo;
   const chi = hi < clo ? clo : hi > U32_MAX ? U32_MAX : hi;
-  const effAlign: AlignMod = clo === chi ? gcd8(clo >>> 0) : alignMod;
+  const effAlign: AlignMod = clo === chi ? gcd16(clo >>> 0) : alignMod;
   return {
     kind: "int",
     width: 32,
@@ -525,7 +868,7 @@ function makeInt64(
   if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 0 || hi < lo || hi > SAFE_U64_MAX) {
     return makeTop(64, alignMod);
   }
-  const effAlign: AlignMod = lo === hi ? gcd8(lo % 8) : alignMod;
+  const effAlign: AlignMod = lo === hi ? gcd16(lo % 16) : alignMod;
   return {
     kind: "int",
     width: 64,
@@ -567,7 +910,7 @@ function makeConst(u32: number): AbsVal {
     localIdx: -1,
     localVersion: -1,
     localOffset: 0,
-    alignMod: gcd8(v),
+    alignMod: gcd16(v),
     alignMask: null,
     cmp: null,
   };
@@ -586,7 +929,7 @@ function makeConst64(val: number): AbsVal {
     localIdx: -1,
     localVersion: -1,
     localOffset: 0,
-    alignMod: gcd8(val % 8),
+    alignMod: gcd16(val % 16),
     alignMask: null,
     cmp: null,
   };
@@ -623,7 +966,7 @@ function makeLen(lo: number, hi: number, localIdx = -1, localVersion = -1, width
   if (width === 64 && (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 0 || hi < lo || hi > SAFE_U64_MAX)) {
     return makeTop(64, alignMod);
   }
-  const effAlign: AlignMod = lo === hi ? gcd8(lo % 8) : alignMod;
+  const effAlign: AlignMod = lo === hi ? gcd16(lo % 16) : alignMod;
   return {
     kind: "len",
     width,
@@ -692,6 +1035,14 @@ function cloneAbs(v: AbsVal): AbsVal {
     alignMask: v.alignMask,
     cmp: v.cmp,
   };
+  if (v.compoundOp !== undefined && v.compoundCmps !== undefined) {
+    out.compoundOp = v.compoundOp;
+    out.compoundCmps = v.compoundCmps;
+  }
+  if (v.sumMeta !== undefined) out.sumMeta = v.sumMeta;
+  if (v.subFromMeta !== undefined) out.subFromMeta = v.subFromMeta;
+  if (v.subDiffMeta !== undefined) out.subDiffMeta = v.subDiffMeta;
+  if (v.andSrcMeta !== undefined) out.andSrcMeta = v.andSrcMeta;
   if (v.kind === "struct_ptr") {
     out.structName = v.structName;
     out.structSize = v.structSize;
@@ -2507,7 +2858,13 @@ function checkImportedCalleeMemory(
   );
 }
 
-function evalI32Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
+function evalI32Add(
+  a: AbsVal,
+  b: AbsVal,
+  maxInputBytes: number,
+  rel: RelState | null = null,
+  localVersions: readonly number[] | null = null,
+): AbsVal {
   const al = minAlign(a.alignMod, b.alignMod);
   if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
     return makeConst((a.lo + b.lo) >>> 0);
@@ -2520,7 +2877,7 @@ function evalI32Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
     return makeStructPtr(a.structName, sSize, a.structAccess, a.lo + b.lo, a.hi + b.hi, -1, -1, 32, al);
   }
   if ((a.kind === "int" || a.kind === "len") && b.kind === "struct_ptr") {
-    return evalI32Add(b, a, maxInputBytes);
+    return evalI32Add(b, a, maxInputBytes, rel, localVersions);
   }
   if (a.kind === "ptr" && (b.kind === "int" || b.kind === "len")) {
     if (a.hi + b.hi > U32_MAX) return makeTop(32, al);
@@ -2533,26 +2890,92 @@ function evalI32Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
     return makePtr(a.lo + b.lo, a.hi + b.hi, newMaxMinusLen, -1, -1, 32, al);
   }
   if ((a.kind === "int" || a.kind === "len") && b.kind === "ptr") {
-    return evalI32Add(b, a, maxInputBytes);
+    return evalI32Add(b, a, maxInputBytes, rel, localVersions);
   }
+
+  let sumMeta: SumMeta | null = null;
+  if (
+    a.localIdx >= 0 &&
+    a.localOffset === 0 &&
+    b.localIdx >= 0 &&
+    b.localOffset === 0 &&
+    a.localIdx !== b.localIdx &&
+    (localVersions === null || (a.localVersion === localVersions[a.localIdx] && b.localVersion === localVersions[b.localIdx]))
+  ) {
+    const noWrap =
+      (a.kind === "int" || a.kind === "len") &&
+      (b.kind === "int" || b.kind === "len") &&
+      a.hi + b.hi <= U32_MAX;
+    sumMeta = {
+      aLocal: a.localIdx,
+      aVer: a.localVersion,
+      bLocal: b.localIdx,
+      bVer: b.localVersion,
+      noWrap,
+    };
+  }
+
+  // Check dominating-guard relational bounds (`p + n <= M` combined with `i + iOff <= n + d`).
+  let relHi: number | null = null;
+  if (rel !== null && localVersions !== null) {
+    const tryRelPair = (base: AbsVal, idx: AbsVal): void => {
+      if (
+        base.localIdx < 0 ||
+        base.localOffset !== 0 ||
+        idx.localIdx < 0 ||
+        idx.localOffset < 0 ||
+        base.localVersion !== localVersions[base.localIdx] ||
+        idx.localVersion !== localVersions[idx.localIdx]
+      ) {
+        return;
+      }
+      if (idx.localOffset === 0 && base.localIdx !== idx.localIdx) {
+        const direct = getSumUpper(rel, base.localIdx, idx.localIdx, localVersions);
+        if (direct !== null && (relHi === null || direct < relHi)) {
+          relHi = direct;
+        }
+      }
+      rel.sumUpper.forEach((sf) => {
+        if (!isSumFactFresh(sf, localVersions)) return;
+        let boundLocal = -1;
+        if (sf.a === base.localIdx) boundLocal = sf.b;
+        else if (sf.b === base.localIdx) boundLocal = sf.a;
+        else return;
+        const d = getDiffUpper(rel, idx.localIdx, boundLocal, localVersions);
+        if (d !== null && d + idx.localOffset <= 0) {
+          const cand = sf.bound + d + idx.localOffset;
+          if (cand >= 0 && cand <= U32_MAX && (relHi === null || cand < relHi)) {
+            relHi = cand;
+          }
+        }
+      });
+    };
+    tryRelPair(a, b);
+    tryRelPair(b, a);
+  }
+
+  let localIdx = -1;
+  let localVersion = -1;
+  let localOffset = 0;
+  if (a.localIdx >= 0 && b.kind === "int" && b.lo === b.hi && b.lo <= MAX_STEP_MAGNITUDE) {
+    localIdx = a.localIdx;
+    localVersion = a.localVersion;
+    localOffset = a.localOffset + b.lo;
+  } else if (b.localIdx >= 0 && a.kind === "int" && a.lo === a.hi && a.lo <= MAX_STEP_MAGNITUDE) {
+    localIdx = b.localIdx;
+    localVersion = b.localVersion;
+    localOffset = b.localOffset + a.lo;
+  }
+
   if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len")) {
-    let localIdx = -1;
-    let localVersion = -1;
-    let localOffset = 0;
-    if (a.localIdx >= 0 && b.kind === "int" && b.lo === b.hi && b.lo <= MAX_STEP_MAGNITUDE) {
-      localIdx = a.localIdx;
-      localVersion = a.localVersion;
-      localOffset = a.localOffset + b.lo;
-    } else if (b.localIdx >= 0 && a.kind === "int" && a.lo === a.hi && a.lo <= MAX_STEP_MAGNITUDE) {
-      localIdx = b.localIdx;
-      localVersion = b.localVersion;
-      localOffset = b.localOffset + a.lo;
-    }
-    if (a.hi + b.hi > U32_MAX) {
+    const rawHi = a.hi + b.hi;
+    const effHi = relHi !== null && relHi < rawHi ? relHi : rawHi;
+    if (effHi > U32_MAX) {
       const top = makeTop(32, al);
       top.localIdx = localIdx;
       top.localVersion = localVersion;
       top.localOffset = localOffset;
+      if (sumMeta !== null) top.sumMeta = sumMeta;
       return top;
     }
     let maxMinusLen: number | null = null;
@@ -2561,35 +2984,71 @@ function evalI32Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
     } else if (b.maxMinusLen !== null && a.lo === a.hi) {
       maxMinusLen = b.maxMinusLen + a.lo;
     }
-    return makeInt(a.lo + b.lo, a.hi + b.hi, maxMinusLen, localIdx, localOffset, localVersion, al);
+    const loSum = a.lo + b.lo <= effHi ? a.lo + b.lo : 0;
+    const out = makeInt(loSum, effHi, maxMinusLen, localIdx, localOffset, localVersion, al);
+    if (sumMeta !== null) out.sumMeta = { ...sumMeta, noWrap: true };
+    return out;
+  }
+  if (relHi !== null && relHi <= U32_MAX) {
+    const out = makeInt(0, relHi, null, localIdx, localOffset, localVersion, al);
+    if (sumMeta !== null) out.sumMeta = { ...sumMeta, noWrap: true };
+    return out;
   }
   const top = makeTop(32, al);
-  if (a.localIdx >= 0 && b.kind === "int" && b.lo === b.hi && b.lo <= MAX_STEP_MAGNITUDE) {
-    top.localIdx = a.localIdx;
-    top.localVersion = a.localVersion;
-    top.localOffset = a.localOffset + b.lo;
-  } else if (b.localIdx >= 0 && a.kind === "int" && a.lo === a.hi && a.lo <= MAX_STEP_MAGNITUDE) {
-    top.localIdx = b.localIdx;
-    top.localVersion = b.localVersion;
-    top.localOffset = b.localOffset + a.lo;
-  }
+  top.localIdx = localIdx;
+  top.localVersion = localVersion;
+  top.localOffset = localOffset;
+  if (sumMeta !== null) top.sumMeta = sumMeta;
   return top;
 }
 
-function evalI32Sub(a: AbsVal, b: AbsVal): AbsVal {
+function evalI32Sub(
+  a: AbsVal,
+  b: AbsVal,
+  rel: RelState | null = null,
+  localVersions: readonly number[] | null = null,
+): AbsVal {
   const al = minAlign(a.alignMod, b.alignMod);
   if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
     return makeConst((a.lo - b.lo) >>> 0);
   }
-  if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len")) {
-    if (a.lo < b.hi) return makeTop(32, al);
+  const aFreshLocal =
+    a.localIdx >= 0 && a.localOffset === 0 && (localVersions === null || a.localVersion === localVersions[a.localIdx]);
+  const bFreshLocal =
+    b.localIdx >= 0 && b.localOffset === 0 && (localVersions === null || b.localVersion === localVersions[b.localIdx]);
+
+  if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len") && a.lo >= b.hi) {
     const lo = a.lo - b.hi;
     const hi = a.hi - b.lo;
     let maxMinusLen: number | null = null;
     if (a.maxMinusLen !== null && b.lo === b.hi) {
       maxMinusLen = a.maxMinusLen - b.lo;
     }
-    return makeInt(lo, hi, maxMinusLen, -1, 0, -1, al);
+    const out = makeInt(lo, hi, maxMinusLen, -1, 0, -1, al);
+    if (bFreshLocal) {
+      out.subFromMeta = { bound: a.hi, subLocal: b.localIdx, subVer: b.localVersion };
+    }
+    if (aFreshLocal) {
+      out.subDiffMeta = { aLocal: a.localIdx, aVer: a.localVersion, minSub: b.lo };
+    }
+    return out;
+  }
+
+  // Relational non-underflowing subtraction: when `b <= a + d` with `d <= 0`, `a - b >= -d >= 0` cannot underflow.
+  if (rel !== null && localVersions !== null && aFreshLocal && bFreshLocal) {
+    const d = getDiffUpper(rel, b.localIdx, a.localIdx, localVersions);
+    if (d !== null && d <= 0) {
+      const lo = -d;
+      const bLo = b.kind === "int" || b.kind === "len" ? b.lo : 0;
+      const aHi = a.kind === "int" || a.kind === "len" ? a.hi : U32_MAX;
+      const hi = aHi >= bLo ? (aHi - bLo >= lo ? aHi - bLo : lo) : U32_MAX;
+      const out = makeInt(lo, hi, null, -1, 0, -1, al);
+      if (a.kind === "int" || a.kind === "len") {
+        out.subFromMeta = { bound: a.hi, subLocal: b.localIdx, subVer: b.localVersion };
+      }
+      out.subDiffMeta = { aLocal: a.localIdx, aVer: a.localVersion, minSub: bLo };
+      return out;
+    }
   }
   return makeTop(32, al);
 }
@@ -2616,14 +3075,29 @@ function evalI32And(a: AbsVal, b: AbsVal): AbsVal {
     };
   }
   let hi = U32_MAX;
+  let maxMinusLen: number | null = null;
   if (a.kind === "int" || a.kind === "len") {
     if (a.hi < hi) hi = a.hi;
+    if (a.maxMinusLen !== null) maxMinusLen = a.maxMinusLen;
   }
   if (b.kind === "int" || b.kind === "len") {
     if (b.hi < hi) hi = b.hi;
+    if (b.maxMinusLen !== null && (maxMinusLen === null || b.maxMinusLen < maxMinusLen)) {
+      maxMinusLen = b.maxMinusLen;
+    }
   }
-  if (hi < U32_MAX) return withAlign(makeInt(0, hi, null, -1, 0, -1, al), al, maskMeta);
-  return withAlign(makeTop(32, al), al, maskMeta);
+  let andSrcMeta: AndSrcMeta | null = null;
+  if (a.localIdx >= 0 && a.localOffset === 0) {
+    andSrcMeta = { srcLocal: a.localIdx, srcVer: a.localVersion };
+  } else if (b.localIdx >= 0 && b.localOffset === 0) {
+    andSrcMeta = { srcLocal: b.localIdx, srcVer: b.localVersion };
+  }
+  const out =
+    hi < U32_MAX
+      ? withAlign(makeInt(0, hi, maxMinusLen, -1, 0, -1, al), al, maskMeta)
+      : withAlign(makeTop(32, al), al, maskMeta);
+  if (andSrcMeta !== null) out.andSrcMeta = andSrcMeta;
+  return out;
 }
 
 function evalI32ShrU(a: AbsVal, b: AbsVal): AbsVal {
@@ -2908,7 +3382,9 @@ function refineLocalsFromCmp(
   certifiedLoopLhsWrapSafe: boolean = false,
   alignFactsOut: Map<number, AlignFact> | null = null,
   currentVersionsForFacts: readonly number[] | null = null,
+  relOut: RelState | null = null,
 ): void {
+  const factVersions = currentVersionsForFacts ?? localVersions;
   if (cmp.alignGuard !== undefined && cmp.alignGuard !== null) {
     const g = cmp.alignGuard;
     if (
@@ -2938,26 +3414,45 @@ function refineLocalsFromCmp(
       ? locals[lenLocalIdx]!.hi
       : maxInputBytes;
 
+  const preserveMeta = (dst: AbsVal, src: AbsVal): AbsVal => {
+    if (src.sumMeta !== undefined) dst.sumMeta = src.sumMeta;
+    return dst;
+  };
+
   if (cmp.op === 0x45 && cmp.lhsLocal >= 0 && cmp.lhsLocal < locals.length) {
     const cur = locals[cmp.lhsLocal]!;
     if (truth) {
       if (cur.kind === "len") {
-        locals[cmp.lhsLocal] = makeLen(0, 0, cmp.lhsLocal, cur.localVersion, w);
+        locals[cmp.lhsLocal] = makeLen(0, 0, cmp.lhsLocal, cur.localVersion, w, cur.alignMod);
       } else {
-        locals[cmp.lhsLocal] = makeIntW(w, 0, 0, cur.maxMinusLen, cmp.lhsLocal, 0, cur.localVersion);
+        locals[cmp.lhsLocal] = preserveMeta(
+          makeIntW(w, 0, 0, cur.maxMinusLen, cmp.lhsLocal, 0, cur.localVersion, cur.alignMod),
+          cur,
+        );
       }
     } else {
       const nextLo = cur.lo < 1 ? 1 : cur.lo;
       if (cur.kind === "len") {
-        locals[cmp.lhsLocal] = makeLen(nextLo, cur.hi, cmp.lhsLocal, cur.localVersion, w);
+        locals[cmp.lhsLocal] = makeLen(nextLo, cur.hi, cmp.lhsLocal, cur.localVersion, w, cur.alignMod);
       } else if (cur.kind === "int") {
-        locals[cmp.lhsLocal] = makeIntW(w, nextLo, cur.hi, cur.maxMinusLen, cmp.lhsLocal, 0, cur.localVersion);
+        locals[cmp.lhsLocal] = preserveMeta(
+          makeIntW(w, nextLo, cur.hi, cur.maxMinusLen, cmp.lhsLocal, 0, cur.localVersion, cur.alignMod),
+          cur,
+        );
+      } else if (cur.kind === "top" && w === 32) {
+        locals[cmp.lhsLocal] = preserveMeta(
+          makeInt(1, U32_MAX, null, cmp.lhsLocal, 0, cur.localVersion, cur.alignMod),
+          cur,
+        );
+      }
+      if (relOut !== null && factVersions !== null && w === 32) {
+        tightenLocalsFromSumUpper(relOut, locals, factVersions, cmp.lhsLocal);
       }
       if (cmp.lhsIsLen) {
         for (let idx = 0; idx < locals.length; idx++) {
           const lv = locals[idx]!;
           if (lv.kind === "int" && lv.width === w && lv.hi === 0 && (lv.maxMinusLen === null || lv.maxMinusLen > -1)) {
-            locals[idx] = makeIntW(w, lv.lo, lv.hi, -1, idx, 0, lv.localVersion);
+            locals[idx] = makeIntW(w, lv.lo, lv.hi, -1, idx, 0, lv.localVersion, lv.alignMod);
           }
         }
       }
@@ -2966,6 +3461,14 @@ function refineLocalsFromCmp(
   }
 
   const op = truth ? cmp.op : negateCmpOp(cmp.op);
+
+  const checkSumMetaFresh = (sm: SumMeta | null | undefined): SumMeta | null => {
+    if (sm === undefined || sm === null) return null;
+    if (localVersions !== null) {
+      if (localVersions[sm.aLocal] !== sm.aVer || localVersions[sm.bLocal] !== sm.bVer) return null;
+    }
+    return sm;
+  };
 
   // Account for BOTH operands' offsets (`lOff` and `rOff`) in absolute and length-relative
   // refinements, and refuse refinement whenever either operand expression can wrap.
@@ -2977,21 +3480,33 @@ function refineLocalsFromCmp(
     rLocal: number,
     rOff: number,
     strict: boolean,
+    recordDiff: boolean = false,
   ): void => {
     if (lIdx < 0 || lIdx >= locals.length) return;
     const cur = locals[lIdx]!;
     const fromTop = cur.kind === "top";
     if (cur.kind !== "int" && cur.kind !== "len" && !(fromTop && (lOff === 0 || certifiedLoopLhsWrapSafe))) return;
     if (!certifiedLoopLhsWrapSafe && ((lOff > 0 && cur.hi > maxBound - lOff) || (lOff < 0 && cur.lo + lOff < 0))) return;
-    const slack = strict ? 1 : 0;
+    let constSlack = strict ? 1 : 0;
+    let localSlack = strict ? 1 : 0;
+    if (strict && lOff === 0 && rOff === 0 && cur.alignMod >= 2) {
+      if (rConst !== null) {
+        constSlack = minAlign(cur.alignMod, gcd16(rConst % 16));
+      }
+      if (rLocal >= 0 && rLocal < locals.length) {
+        localSlack = minAlign(cur.alignMod, locals[rLocal]!.alignMod);
+      }
+    }
     let newHi = fromTop ? Infinity : cur.hi;
     let newMaxMinusLen = cur.maxMinusLen;
 
     if (rConst !== null) {
-      const bound = rConst - lOff - slack;
+      const bound = rConst - lOff - constSlack;
       if (bound >= 0 && bound <= maxBound && bound < newHi) newHi = bound;
     }
+    let rWrapsLocal = false;
     if (rIsLen) {
+      const slack = rLocal >= 0 ? localSlack : (strict ? 1 : 0);
       if (rOff >= 0 && lenHi <= maxBound - rOff) {
         const rel = rOff - lOff - slack;
         if (newMaxMinusLen === null || rel < newMaxMinusLen) newMaxMinusLen = rel;
@@ -3001,37 +3516,167 @@ function refineLocalsFromCmp(
     } else if (rLocal >= 0 && rLocal < locals.length) {
       const rv = locals[rLocal]!;
       if (rv.kind === "int" || rv.kind === "len") {
-        const rWraps = (rOff > 0 && rv.hi > maxBound - rOff) || (rOff < 0 && rv.lo + rOff < 0);
-        if (!rWraps) {
+        rWrapsLocal = (rOff > 0 && rv.hi > maxBound - rOff) || (rOff < 0 && rv.lo + rOff < 0);
+        if (!rWrapsLocal) {
           if (rv.maxMinusLen !== null) {
-            const rel = rv.maxMinusLen + rOff - lOff - slack;
+            const rel = rv.maxMinusLen + rOff - lOff - localSlack;
             if (newMaxMinusLen === null || rel < newMaxMinusLen) newMaxMinusLen = rel;
           }
-          const bound = rv.hi + rOff - lOff - slack;
+          const bound = rv.hi + rOff - lOff - localSlack;
           if (bound >= 0 && bound <= maxBound && bound < newHi) newHi = bound;
         }
+      } else {
+        rWrapsLocal = rOff !== 0;
       }
+    }
+    if (
+      recordDiff &&
+      w === 32 &&
+      relOut !== null &&
+      factVersions !== null &&
+      rLocal >= 0 &&
+      rLocal !== lIdx &&
+      !rWrapsLocal
+    ) {
+      addDiffUpperFact(relOut, lIdx, rLocal, rOff - lOff - localSlack, factVersions);
     }
     if (fromTop && (!Number.isFinite(newHi) || newHi > maxBound) && newMaxMinusLen === null) return;
     if (!Number.isFinite(newHi) || newHi > maxBound) return;
     if (cur.kind === "len") {
-      locals[lIdx] = makeLen(cur.lo, newHi, lIdx, cur.localVersion, w);
+      locals[lIdx] = makeLen(cur.lo, newHi, lIdx, cur.localVersion, w, cur.alignMod);
     } else {
-      locals[lIdx] = makeIntW(w, cur.lo, newHi, newMaxMinusLen, lIdx, 0, cur.localVersion);
+      locals[lIdx] = preserveMeta(
+        makeIntW(w, cur.lo, newHi, newMaxMinusLen, lIdx, 0, cur.localVersion, cur.alignMod),
+        cur,
+      );
     }
   };
 
   const applyLower = (lIdx: number, lOff: number, rConst: number | null, strict: boolean): void => {
     if (lIdx < 0 || lIdx >= locals.length || rConst === null) return;
     const cur = locals[lIdx]!;
-    if (cur.kind !== "int" && cur.kind !== "len") return;
+    if (cur.kind !== "int" && cur.kind !== "len") {
+      if (w === 32 && cur.kind === "top" && lOff === 0) {
+        const bound = rConst + (strict ? 1 : 0);
+        if (bound >= 1 && bound <= U32_MAX) {
+          locals[lIdx] = preserveMeta(
+            makeInt(bound, U32_MAX, null, lIdx, 0, cur.localVersion, cur.alignMod),
+            cur,
+          );
+          if (relOut !== null && factVersions !== null) {
+            tightenLocalsFromSumUpper(relOut, locals, factVersions, lIdx);
+          }
+        }
+      }
+      return;
+    }
     if ((lOff > 0 && cur.hi > maxBound - lOff) || (lOff < 0 && cur.lo + lOff < 0)) return;
     const bound = rConst - lOff + (strict ? 1 : 0);
     const nextLo = bound > cur.lo ? bound : cur.lo;
     if (cur.kind === "len") {
-      locals[lIdx] = makeLen(nextLo, cur.hi, lIdx, cur.localVersion, w);
+      locals[lIdx] = makeLen(nextLo, cur.hi, lIdx, cur.localVersion, w, cur.alignMod);
     } else {
-      locals[lIdx] = makeIntW(w, nextLo, cur.hi, cur.maxMinusLen, lIdx, 0, cur.localVersion);
+      locals[lIdx] = preserveMeta(
+        makeIntW(w, nextLo, cur.hi, cur.maxMinusLen, lIdx, 0, cur.localVersion, cur.alignMod),
+        cur,
+      );
+    }
+    if (relOut !== null && factVersions !== null && w === 32 && nextLo > cur.lo) {
+      tightenLocalsFromSumUpper(relOut, locals, factVersions, lIdx);
+    }
+  };
+
+  // Standard unsigned wrap check helpers (i32):
+  //   1. `((x + k) mod 2^32) >=u x` (for k > 0) <=> `x <= U32_MAX - k`.
+  //   2. `s = (a + b) mod 2^32; s >=u a` (or `s >=u b`) <=> `a + b < 2^32` (no wrap).
+  const applyUnsignedGeCheck = (
+    hiSideLocal: number,
+    hiSideOff: number,
+    loSideLocal: number,
+    loSideOff: number,
+  ): void => {
+    if (w !== 32) return;
+    if (hiSideLocal >= 0 && hiSideLocal === loSideLocal && hiSideOff > 0 && loSideOff === 0) {
+      const cur = locals[hiSideLocal]!;
+      const maxNoWrap = U32_MAX - hiSideOff;
+      if (maxNoWrap >= 0) {
+        if (cur.kind === "top") {
+          locals[hiSideLocal] = preserveMeta(
+            makeInt(0, maxNoWrap, null, hiSideLocal, 0, cur.localVersion, cur.alignMod),
+            cur,
+          );
+        } else if (cur.kind === "int" && maxNoWrap < cur.hi) {
+          locals[hiSideLocal] = preserveMeta(
+            makeInt(cur.lo, maxNoWrap, cur.maxMinusLen, hiSideLocal, 0, cur.localVersion, cur.alignMod),
+            cur,
+          );
+        }
+      }
+      return;
+    }
+    if (hiSideLocal >= 0 && hiSideOff === 0 && loSideLocal >= 0 && loSideOff === 0) {
+      const curHi = locals[hiSideLocal];
+      const sm = checkSumMetaFresh(curHi?.sumMeta);
+      if (sm !== null && (loSideLocal === sm.aLocal || loSideLocal === sm.bLocal)) {
+        curHi!.sumMeta = { ...sm, noWrap: true };
+        if (
+          relOut !== null &&
+          factVersions !== null &&
+          curHi!.kind === "int" &&
+          curHi!.hi < U32_MAX
+        ) {
+          addSumUpperFact(relOut, sm.aLocal, sm.bLocal, curHi!.hi, factVersions, locals);
+        }
+      }
+    }
+  };
+
+  // Dominating-guard relational sum upper bound:
+  //   - `s <=u M` (where `s = a + b` is wrap-free) => `a + b <= M`
+  //   - `x <=u (M - y)` (where `M - y` is underflow-free) => `x + y <= M`
+  const applyRelationalSumUpper = (
+    lLocal: number,
+    lOff: number,
+    lSumMeta: SumMeta | null | undefined,
+    rConst: number | null,
+    rLocal: number,
+    rOff: number,
+    rSubFrom: SubFromMeta | null | undefined,
+    strict: boolean,
+  ): void => {
+    if (w !== 32 || relOut === null || factVersions === null) return;
+    const slack = strict ? 1 : 0;
+    const sm =
+      (lLocal >= 0 && lOff === 0 ? checkSumMetaFresh(locals[lLocal]?.sumMeta) : null) ??
+      checkSumMetaFresh(lSumMeta);
+    if (sm !== null && sm.noWrap) {
+      let rhsHi: number | null = null;
+      if (rConst !== null) {
+        rhsHi = rConst;
+      } else if (rLocal >= 0 && rLocal < locals.length) {
+        const rv = locals[rLocal]!;
+        if ((rv.kind === "int" || rv.kind === "len") && rOff >= 0 && rv.hi <= U32_MAX - rOff) {
+          rhsHi = rv.hi + rOff;
+        }
+      }
+      if (rhsHi !== null) {
+        const bound = rhsHi - lOff - slack;
+        if (bound >= 0 && bound <= U32_MAX) {
+          addSumUpperFact(relOut, sm.aLocal, sm.bLocal, bound, factVersions, locals);
+        }
+      }
+    }
+    if (
+      lLocal >= 0 &&
+      lOff === 0 &&
+      rSubFrom !== undefined &&
+      rSubFrom !== null &&
+      (localVersions === null || localVersions[rSubFrom.subLocal] === rSubFrom.subVer)
+    ) {
+      const bound = rSubFrom.bound - slack;
+      if (bound >= 0 && bound <= U32_MAX) {
+        addSumUpperFact(relOut, lLocal, rSubFrom.subLocal, bound, factVersions, locals);
+      }
     }
   };
 
@@ -3042,9 +3687,9 @@ function refineLocalsFromCmp(
     if (w === 64 || lIdx < 0 || lIdx >= locals.length || lOff !== 0) return;
     const cur = locals[lIdx]!;
     if (cur.kind === "top") {
-      locals[lIdx] = makeInt(0, I32_MAX, null, lIdx, 0, cur.localVersion);
+      locals[lIdx] = makeInt(0, I32_MAX, null, lIdx, 0, cur.localVersion, cur.alignMod);
     } else if (cur.kind === "int" && cur.hi > I32_MAX) {
-      locals[lIdx] = makeInt(cur.lo, I32_MAX, cur.maxMinusLen, lIdx, 0, cur.localVersion);
+      locals[lIdx] = makeInt(cur.lo, I32_MAX, cur.maxMinusLen, lIdx, 0, cur.localVersion, cur.alignMod);
     }
   };
 
@@ -3057,17 +3702,39 @@ function refineLocalsFromCmp(
   };
 
   if (op === 0x49) {
-    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLocal, cmp.rhsOffset, true);
+    applyUnsignedGeCheck(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsLocal, cmp.lhsOffset);
+    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLocal, cmp.rhsOffset, true, true);
     applyLower(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, true);
+    applyRelationalSumUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.lhsSumMeta, cmp.rhsConst, cmp.rhsLocal, cmp.rhsOffset, cmp.rhsSubFromMeta, true);
   } else if (op === 0x4d) {
-    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLocal, cmp.rhsOffset, false);
+    applyUnsignedGeCheck(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsLocal, cmp.lhsOffset);
+    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLocal, cmp.rhsOffset, false, true);
     applyLower(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, false);
+    applyRelationalSumUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.lhsSumMeta, cmp.rhsConst, cmp.rhsLocal, cmp.rhsOffset, cmp.rhsSubFromMeta, false);
   } else if (op === 0x4b) {
-    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLocal, cmp.lhsOffset, true);
+    applyUnsignedGeCheck(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsLocal, cmp.rhsOffset);
+    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLocal, cmp.lhsOffset, true, true);
     applyLower(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, true);
+    applyRelationalSumUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.rhsSumMeta, cmp.lhsConst, cmp.lhsLocal, cmp.lhsOffset, cmp.lhsSubFromMeta, true);
   } else if (op === 0x4f) {
-    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLocal, cmp.lhsOffset, false);
+    applyUnsignedGeCheck(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsLocal, cmp.rhsOffset);
+    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLocal, cmp.lhsOffset, false, true);
     applyLower(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false);
+    applyRelationalSumUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.rhsSumMeta, cmp.lhsConst, cmp.lhsLocal, cmp.lhsOffset, cmp.lhsSubFromMeta, false);
+  } else if (op === 0x46) {
+    // Equality `lhs == rhs`: refines both upper and lower bounds and difference == 0.
+    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLocal, cmp.rhsOffset, false, true);
+    applyLower(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false);
+    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLocal, cmp.lhsOffset, false, true);
+    applyLower(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, false);
+  } else if (op === 0x47) {
+    // Inequality `lhs != 0` / `0 != rhs` implies lower bound >= 1.
+    if (cmp.rhsConst === 0) {
+      applyLower(cmp.lhsLocal, cmp.lhsOffset, 0, true);
+    }
+    if (cmp.lhsConst === 0) {
+      applyLower(cmp.rhsLocal, cmp.rhsOffset, 0, true);
+    }
   } else if (op === 0x48) {
     // Signed `lhs <s rhs`: ONLY implies unsigned `lhs <u rhs` when `lhs` is ALREADY proven non-negative!
     if (isProvenNonNegative(cmp.lhsLocal, cmp.lhsOffset)) {
@@ -3416,6 +4083,19 @@ type CertifiedInduction = {
   sign: number;
   totalStep: number;
   firstUpdatePc: number;
+  singleUncondPc: number;
+  /** Non-null when a top-tested guard before `firstUpdatePc` certifies `v >= topGuardMinLo`, or when bottom-tested guards certify `v >= bottomGuardMinLo`. */
+  topGuardMinLo: number;
+  topGuardPc: number;
+  bottomGuardMinLo: number;
+};
+
+type LoopStepSummary = {
+  width: 32 | 64;
+  sign: number;
+  totalStep: number;
+  firstUpdatePc: number;
+  singleUncondPc: number;
 };
 
 function smallSignedI64Step(lo: number, hi: number): number | null {
@@ -3438,7 +4118,8 @@ function certifyWasmLoops(
   maxInputBytes: number,
   maxLoopUpperBound64: number,
   loopEntrySnapshots: ReadonlyMap<number, readonly AbsVal[]>,
-  certifiedOut: Map<number, CertifiedInduction>,
+  certifiedOut: Map<number, CertifiedInduction[]>,
+  stepSummariesOut: Map<number, Map<number, LoopStepSummary>>,
   funcIndex: number = -1,
   waiverChecker: WasmWaiverChecker | null = null,
   waivedOut: WasmWaivedSite[] | null = null,
@@ -3525,12 +4206,12 @@ function certifyWasmLoops(
       }
     }
 
-    let certified = false;
+    const certifiedList: CertifiedInduction[] = [];
+    const stepSummaryMap = new Map<number, LoopStepSummary>();
     let specificFailure: Failure | null = null;
     const entrySnap = loopEntrySnapshots.get(li) ?? null;
 
     updatesByLocal.forEach((updates, v) => {
-      if (certified) return;
       if (nonStepLocals.has(v)) return;
       if (updates.length === 0) return;
       const vWidth: 32 | 64 = localTypes[v] === VAL_I64 ? 64 : 32;
@@ -3542,24 +4223,28 @@ function certifyWasmLoops(
       for (let u = 0; u < updates.length; u++) {
         const upd = updates[u]!;
         if ((upd.delta > 0 ? 1 : -1) !== sign) {
-          specificFailure = {
-            code: "non-monotone-back-edge",
-            message: `loop induction local ${String(v)} moves in opposite directions across loop paths`,
-            offset: upd.insn.offset,
-            bytesHex: upd.insn.bytesHex,
-            invariant: "bounded-loops",
-          };
+          if (certifiedList.length === 0) {
+            specificFailure = {
+              code: "non-monotone-back-edge",
+              message: `loop induction local ${String(v)} moves in opposite directions across loop paths`,
+              offset: upd.insn.offset,
+              bytesHex: upd.insn.bytesHex,
+              invariant: "bounded-loops",
+            };
+          }
           return;
         }
         totalStep += Math.abs(upd.delta);
         if (totalStep > MAX_STEP_MAGNITUDE) {
-          specificFailure = {
-            code: "loop-wrap-unsafe",
-            message: `aggregate loop step (${String(totalStep)}) on local ${String(v)} exceeds safe bound`,
-            offset: upd.insn.offset,
-            bytesHex: upd.insn.bytesHex,
-            invariant: "bounded-loops",
-          };
+          if (certifiedList.length === 0) {
+            specificFailure = {
+              code: "loop-wrap-unsafe",
+              message: `aggregate loop step (${String(totalStep)}) on local ${String(v)} exceeds safe bound`,
+              offset: upd.insn.offset,
+              bytesHex: upd.insn.bytesHex,
+              invariant: "bounded-loops",
+            };
+          }
           return;
         }
       }
@@ -3568,6 +4253,8 @@ function certifyWasmLoops(
       for (let u = 0; u < updates.length; u++) {
         if (updates[u]!.pc < firstUpdatePc) firstUpdatePc = updates[u]!.pc;
       }
+      const singleUncondPc = updates.length === 1 && !updates[0]!.inBranch ? updates[0]!.pc : -1;
+      stepSummaryMap.set(v, { width: vWidth, sign, totalStep, firstUpdatePc, singleUncondPc });
 
       const hasUnconditionalUpdateBefore = (pc: number): boolean => {
         for (let u = 0; u < updates.length; u++) {
@@ -3610,7 +4297,7 @@ function certifyWasmLoops(
         );
         if (direct.ok) continue;
         if (direct.wrapFailure !== null) {
-          specificFailure = direct.wrapFailure;
+          if (certifiedList.length === 0) specificFailure = direct.wrapFailure;
           allBackEdgesGuarded = false;
           break;
         }
@@ -3644,7 +4331,7 @@ function certifyWasmLoops(
               exitCertified = true;
               break;
             }
-            if (egRes.wrapFailure !== null) {
+            if (egRes.wrapFailure !== null && certifiedList.length === 0) {
               specificFailure = egRes.wrapFailure;
             }
           }
@@ -3656,50 +4343,70 @@ function certifyWasmLoops(
       }
 
       if (allBackEdgesGuarded) {
-        certified = true;
-        certifiedOut.set(li, { localIdx: v, width: vWidth, sign, totalStep, firstUpdatePc });
+        certifiedList.push({
+          localIdx: v,
+          width: vWidth,
+          sign,
+          totalStep,
+          firstUpdatePc,
+          singleUncondPc,
+          topGuardMinLo: 0,
+          topGuardPc: -1,
+          bottomGuardMinLo: 0,
+        });
       }
     });
 
-    if (!certified) {
-      if (specificFailure !== null) {
-        const sf: Failure = specificFailure;
-        if (waiverChecker !== null && sf.offset !== null) {
-          const exId = waiverChecker({
-            funcIndex,
-            offset: sf.offset,
-            code: sf.code,
-            message: sf.message,
-            bytesHex: sf.bytesHex,
-          });
-          if (exId !== null) {
-            if (waivedOut !== null) {
-              waivedOut.push({
-                funcIndex,
-                offset: sf.offset,
-                code: sf.code,
-                message: sf.message,
-                bytesHex: sf.bytesHex,
-                exceptionId: exId,
-              });
-            }
-            continue;
-          }
-        }
-        return sf;
-      }
-      const hdr = insns[loop.headerPc] as WasmInsn;
-      return {
-        code: "unbounded-loop",
-        message: `loop at offset ${String(hdr.offset)} has no certified monotone induction variable with a wrap-safe back-edge guard`,
-        offset: hdr.offset,
-        bytesHex: hdr.bytesHex,
-        invariant: "bounded-loops",
-      };
+    stepSummariesOut.set(li, stepSummaryMap);
+    if (certifiedList.length > 0) {
+      certifiedOut.set(li, certifiedList);
+      continue;
     }
+
+    if (specificFailure !== null) {
+      const sf: Failure = specificFailure;
+      if (waiverChecker !== null && sf.offset !== null) {
+        const exId = waiverChecker({
+          funcIndex,
+          offset: sf.offset,
+          code: sf.code,
+          message: sf.message,
+          bytesHex: sf.bytesHex,
+        });
+        if (exId !== null) {
+          if (waivedOut !== null) {
+            waivedOut.push({
+              funcIndex,
+              offset: sf.offset,
+              code: sf.code,
+              message: sf.message,
+              bytesHex: sf.bytesHex,
+              exceptionId: exId,
+            });
+          }
+          continue;
+        }
+      }
+      return sf;
+    }
+    const hdr = insns[loop.headerPc] as WasmInsn;
+    return {
+      code: "unbounded-loop",
+      message: `loop at offset ${String(hdr.offset)} has no certified monotone induction variable with a wrap-safe back-edge guard`,
+      offset: hdr.offset,
+      bytesHex: hdr.bytesHex,
+      invariant: "bounded-loops",
+    };
   }
   return null;
 }
+
+type LoopRestoreSum = {
+  p: number;
+  r: number;
+  bound: number;
+  restorePc: number;
+};
 
 type FrameEntry = {
   opcode: number;
@@ -3712,12 +4419,18 @@ type FrameEntry = {
   entryUnreachable: boolean;
   preIfLocals: AbsVal[] | null;
   preIfVersions: number[] | null;
+  preIfRel: RelState | null;
   thenEndLocals: AbsVal[] | null;
+  thenEndRel: RelState | null;
   blockExitLocals: AbsVal[] | null;
+  blockExitRel: RelState | null;
   ifCondCmp: CmpMeta | null;
+  ifCondCompoundOp: "and" | "or" | null;
+  ifCondCompoundCmps: readonly CmpMeta[] | null;
   ifCondLocal: number;
   ifCondLocalVersion: number;
   loopIdx: number;
+  loopRestoreSums: LoopRestoreSum[] | null;
 };
 
 type WasmMemoryBound = {
@@ -4133,7 +4846,7 @@ function verifyFunctionBody(
   }
 
   // Precompute 2-pass sound loop-header `alignMod` step GCDs per loop:
-  // A mutated local keeps `min(entry.alignMod, gcd8(delta_1), ...)` at the loop header ONLY when
+  // A mutated local keeps `min(entry.alignMod, gcd16(delta_1), ...)` at the loop header ONLY when
   // EVERY write to it anywhere inside the loop (and nested loops) is a constant additive step
   // `local +/- const`. Any cross-local copy (`a = b`), unknown shift, or other write resets to 1.
   const loopAlignStepByLoop: Map<number, AlignMod>[] = [];
@@ -4185,7 +4898,7 @@ function verifyFunctionBody(
         if (deltaLo === null) {
           nonStepAlign.add(v);
         } else {
-          const g = gcd8(deltaLo);
+          const g = gcd16(deltaLo);
           const prev = stepAlign.get(v);
           stepAlign.set(v, prev === undefined ? g : minAlign(prev, g));
         }
@@ -4197,9 +4910,14 @@ function verifyFunctionBody(
 
   const loopEntryRefinements = new Map<
     number,
-    Map<number, { width: 32 | 64; lo: number; hi: number; maxMinusLen: number | null; sign: number }>
+    Map<number, { width: 32 | 64; lo: number; hi: number; maxMinusLen: number | null; sign: number; reqEntryLo?: number }>
   >();
   const loopEntrySnapshots = new Map<number, AbsVal[]>();
+  const loopStepSummaries = new Map<number, Map<number, LoopStepSummary>>();
+  const loopCertifiedDescending = new Map<
+    number,
+    Map<number, { totalStep: number; singleUncondPc: number; topGuardPc: number; topGuardMinLo: number; bottomGuardMinLo: number }>
+  >();
 
   let finalFacts: WasmLeafFacts | null = null;
   let finalFailure: Failure | null = null;
@@ -4276,6 +4994,7 @@ function verifyFunctionBody(
     const valAbs: AbsVal[] = [];
     const locals: AbsVal[] = initLocals();
     const localVersions: number[] = new Array<number>(localTypes.length).fill(0);
+    let relState: RelState = makeRelState();
     const ctrlStack: FrameEntry[] = [
       {
         opcode: 0x00,
@@ -4287,18 +5006,69 @@ function verifyFunctionBody(
         entryUnreachable: false,
         preIfLocals: null,
         preIfVersions: null,
+        preIfRel: null,
         thenEndLocals: null,
+        thenEndRel: null,
         blockExitLocals: null,
+        blockExitRel: null,
         ifCondCmp: null,
+        ifCondCompoundOp: null,
+        ifCondCompoundCmps: null,
         ifCondLocal: -1,
         ifCondLocalVersion: -1,
         loopIdx: -1,
+        loopRestoreSums: null,
       },
     ];
 
     const bumpLocalVersion = (idx: number): void => {
       if (idx >= 0 && idx < localVersions.length) {
         localVersions[idx] = (localVersions[idx] as number) + 1;
+      }
+    };
+
+    const applyCondRefinement = (
+      targetLocals: AbsVal[],
+      targetRel: RelState | null,
+      cmp: CmpMeta | null,
+      compoundOp: "and" | "or" | null | undefined,
+      compoundCmps: readonly CmpMeta[] | null | undefined,
+      truth: boolean,
+      cmpVersions: readonly number[] | null,
+      alignOut: Map<number, AlignFact> | null,
+      factVersions: readonly number[] | null,
+    ): void => {
+      if (cmp !== null) {
+        refineLocalsFromCmp(
+          targetLocals,
+          cmp,
+          truth,
+          lenLocalIdx,
+          effectiveMaxInputBytes,
+          cmpVersions,
+          false,
+          alignOut,
+          factVersions,
+          targetRel,
+        );
+      }
+      if (compoundCmps !== undefined && compoundCmps !== null && compoundCmps.length > 0) {
+        if ((truth && compoundOp === "and") || (!truth && compoundOp === "or")) {
+          for (let ci = 0; ci < compoundCmps.length; ci++) {
+            refineLocalsFromCmp(
+              targetLocals,
+              compoundCmps[ci]!,
+              truth,
+              lenLocalIdx,
+              effectiveMaxInputBytes,
+              cmpVersions,
+              false,
+              alignOut,
+              factVersions,
+              targetRel,
+            );
+          }
+        }
       }
     };
 
@@ -4445,14 +5215,23 @@ function verifyFunctionBody(
       return true;
     };
 
-    const joinIntoBlockExit = (target: FrameEntry, state: readonly AbsVal[]): void => {
+    const joinIntoBlockExit = (
+      target: FrameEntry,
+      state: readonly AbsVal[],
+      stateRel: RelState,
+      stateVersions: readonly number[],
+    ): void => {
       if (target.opcode === 0x03) return; // branching to a loop jumps to its header, not its exit
+      const freshRel = cloneRelState(stateRel, stateVersions);
       if (target.blockExitLocals === null) {
         target.blockExitLocals = state.map(cloneAbs);
+        target.blockExitRel = freshRel;
       } else {
         for (let i = 0; i < state.length; i++) {
           target.blockExitLocals[i] = joinAbs(target.blockExitLocals[i]!, state[i]!);
         }
+        target.blockExitRel =
+          target.blockExitRel !== null ? joinRelState(target.blockExitRel, freshRel) : makeRelState();
       }
     };
 
@@ -4736,18 +5515,34 @@ const MAX_LOOP_BACK_EDGES = 256;
 
         let preIfLocals: AbsVal[] | null = null;
         let preIfVersions: number[] | null = null;
+        let preIfRel: RelState | null = null;
         let ifCondCmp: CmpMeta | null = null;
+        let ifCondCompoundOp: "and" | "or" | null = null;
+        let ifCondCompoundCmps: readonly CmpMeta[] | null = null;
         let ifCondLocal = -1;
         let ifCondLocalVersion = -1;
         let loopIdx = -1;
+        let loopRestoreSums: LoopRestoreSum[] | null = null;
         const parentUnreachable = topCtrl().unreachable;
 
         if (!parentUnreachable) {
           if (op === 0x04 && condVal !== null) {
             preIfLocals = locals.map(cloneAbs);
             preIfVersions = localVersions.slice();
+            preIfRel = cloneRelState(relState, localVersions);
             if (condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx)) {
               ifCondCmp = condVal.cmp;
+            }
+            if (condVal.compoundOp !== undefined && condVal.compoundCmps !== undefined) {
+              const freshList: CmpMeta[] = [];
+              for (let ci = 0; ci < condVal.compoundCmps.length; ci++) {
+                const c = condVal.compoundCmps[ci]!;
+                if (cmpStillFresh(c, localVersions, lenLocalIdx)) freshList.push(c);
+              }
+              if (freshList.length > 0) {
+                ifCondCompoundOp = condVal.compoundOp;
+                ifCondCompoundCmps = freshList;
+              }
             }
             if (
               ifCondCmp === null &&
@@ -4757,20 +5552,33 @@ const MAX_LOOP_BACK_EDGES = 256;
             ) {
               ifCondLocal = condVal.localIdx;
               ifCondLocalVersion = condVal.localVersion;
+              ifCondCmp = {
+                op: 0x47,
+                width: 32,
+                lhsLocal: ifCondLocal,
+                rhsLocal: -1,
+                lhsVersion: ifCondLocalVersion,
+                rhsVersion: -1,
+                lenVersion: lenLocalIdx >= 0 ? (localVersions[lenLocalIdx] as number) : -1,
+                lhsConst: null,
+                rhsConst: 0,
+                lhsIsLen: condVal.kind === "len",
+                rhsIsLen: false,
+                lhsOffset: 0,
+                rhsOffset: 0,
+              };
             }
-            if (ifCondCmp !== null) {
-              refineLocalsFromCmp(
-                locals,
-                ifCondCmp,
-                true,
-                lenLocalIdx,
-                effectiveMaxInputBytes,
-                localVersions,
-                false,
-                activeAlignFacts,
-                localVersions,
-              );
-            }
+            applyCondRefinement(
+              locals,
+              relState,
+              ifCondCmp,
+              ifCondCompoundOp,
+              ifCondCompoundCmps,
+              true,
+              localVersions,
+              activeAlignFacts,
+              localVersions,
+            );
           } else if (op === 0x03) {
             activeAlignFacts.clear();
             loopIdx = loopHeaderToIdx.get(pc) ?? -1;
@@ -4791,8 +5599,10 @@ const MAX_LOOP_BACK_EDGES = 256;
                   }
                 }
               }
+              const preLoopLocals = locals.map(cloneAbs);
+              const preLoopRel = cloneRelState(relState, localVersions);
               if (pass === 0) {
-                loopEntrySnapshots.set(loopIdx, locals.map(cloneAbs));
+                loopEntrySnapshots.set(loopIdx, preLoopLocals);
               }
               const mutated = loopMutatedLocals[loopIdx]!;
               const refined = loopEntryRefinements.get(loopIdx);
@@ -4807,6 +5617,9 @@ const MAX_LOOP_BACK_EDGES = 256;
                 if (refined !== undefined && refined.has(lIdx)) {
                   const ref = refined.get(lIdx)!;
                   const entryFitsHi = (cur.kind === "int" || cur.kind === "len") && cur.hi <= ref.hi;
+                  const entryFitsLo =
+                    ref.reqEntryLo === undefined ||
+                    ((cur.kind === "int" || cur.kind === "len") && cur.lo >= ref.reqEntryLo);
                   const entryFitsRel =
                     ref.maxMinusLen === null ||
                     (cur.maxMinusLen !== null && cur.maxMinusLen <= ref.maxMinusLen) ||
@@ -4814,7 +5627,7 @@ const MAX_LOOP_BACK_EDGES = 256;
                       lenLocalIdx >= 0 &&
                       locals[lenLocalIdx]!.kind === "len" &&
                       locals[lenLocalIdx]!.lo >= -ref.maxMinusLen);
-                  if (entryFitsHi && entryFitsRel) {
+                  if (entryFitsHi && entryFitsLo && entryFitsRel) {
                     const entryLo = ref.sign > 0 ? cur.lo : Math.min(cur.lo, ref.lo);
                     locals[lIdx] = makeIntW(ref.width, entryLo, ref.hi, ref.maxMinusLen, lIdx, 0, ver, loopAlign);
                     return;
@@ -4826,6 +5639,55 @@ const MAX_LOOP_BACK_EDGES = 256;
                     ? makeInt(0, U32_MAX, null, lIdx, 0, ver, loopAlign)
                     : withAlign(defaultAbsForType(lt, lIdx, ver), loopAlign);
               });
+
+              // Preserve loop-invariant relational facts and sound lockstep `p + r <= M` invariants.
+              const nextRel = makeRelState();
+              preLoopRel.diffUpper.forEach((df) => {
+                if (!mutated.has(df.a) && !mutated.has(df.b)) {
+                  addDiffUpperFact(nextRel, df.a, df.b, df.bound, localVersions, false);
+                }
+              });
+              const stepMap = pass === 1 ? loopStepSummaries.get(loopIdx) : undefined;
+              const descMap = pass === 1 ? loopCertifiedDescending.get(loopIdx) : undefined;
+              preLoopRel.sumUpper.forEach((sf) => {
+                if (!mutated.has(sf.a) && !mutated.has(sf.b)) {
+                  addSumUpperFact(nextRel, sf.a, sf.b, sf.bound, localVersions, locals);
+                  return;
+                }
+                if (stepMap === undefined || descMap === undefined) return;
+                const tryLockstep = (p: number, r: number): boolean => {
+                  const sp = stepMap.get(p);
+                  const sr = descMap.get(r);
+                  if (sp === undefined || sr === undefined) return false;
+                  if (sp.width !== 32 || sp.sign <= 0 || sp.singleUncondPc < 0) return false;
+                  if (sr.singleUncondPc < 0 || sr.totalStep < sp.totalStep) return false;
+                  const topOk =
+                    sr.topGuardMinLo >= sr.totalStep &&
+                    sr.topGuardPc >= 0 &&
+                    sr.topGuardPc < sp.singleUncondPc &&
+                    sr.topGuardPc < sr.singleUncondPc;
+                  const preR = preLoopLocals[r];
+                  const botOk =
+                    sr.bottomGuardMinLo >= sr.totalStep &&
+                    preR !== undefined &&
+                    (preR.kind === "int" || preR.kind === "len") &&
+                    preR.lo >= sr.totalStep;
+                  if (!topOk && !botOk) return false;
+                  addSumUpperFact(nextRel, p, r, sf.bound, localVersions, locals);
+                  if (loopRestoreSums === null) loopRestoreSums = [];
+                  loopRestoreSums.push({
+                    p,
+                    r,
+                    bound: sf.bound,
+                    restorePc: sp.singleUncondPc > sr.singleUncondPc ? sp.singleUncondPc : sr.singleUncondPc,
+                  });
+                  return true;
+                };
+                if (!tryLockstep(sf.a, sf.b)) {
+                  tryLockstep(sf.b, sf.a);
+                }
+              });
+              relState = nextRel;
             }
           }
         }
@@ -4840,12 +5702,18 @@ const MAX_LOOP_BACK_EDGES = 256;
           entryUnreachable: parentUnreachable,
           preIfLocals,
           preIfVersions,
+          preIfRel,
           thenEndLocals: null,
+          thenEndRel: null,
           blockExitLocals: null,
+          blockExitRel: null,
           ifCondCmp,
+          ifCondCompoundOp,
+          ifCondCompoundCmps,
           ifCondLocal,
           ifCondLocalVersion,
           loopIdx,
+          loopRestoreSums,
         });
         pushValsTop(bt.params, insn);
       } else if (op === 0x05) {
@@ -4863,25 +5731,42 @@ const MAX_LOOP_BACK_EDGES = 256;
         }
         // Finding 7: Capture the `then`-arm ending locals BEFORE restoring `preIfLocals` for `else`!
         const thenEndLocals = frame.unreachable ? null : locals.map(cloneAbs);
+        const thenEndRel = frame.unreachable ? null : cloneRelState(relState, localVersions);
         ctrlStack.pop();
-        if (!frame.entryUnreachable && frame.preIfLocals !== null) {
+        if (!frame.entryUnreachable && frame.preIfLocals !== null && frame.preIfVersions !== null) {
           activeAlignFacts.clear();
           for (let i = 0; i < locals.length; i++) {
             locals[i] = cloneAbs(frame.preIfLocals[i]!);
             bumpLocalVersion(i);
           }
-          if (frame.ifCondCmp !== null && cmpStillFresh(frame.ifCondCmp, frame.preIfVersions)) {
-            refineLocalsFromCmp(
-              locals,
-              frame.ifCondCmp,
-              false,
-              lenLocalIdx,
-              effectiveMaxInputBytes,
-              frame.preIfVersions,
-              false,
-              activeAlignFacts,
-              localVersions,
-            );
+          relState =
+            frame.preIfRel !== null
+              ? cloneRelState(frame.preIfRel, frame.preIfVersions, localVersions)
+              : makeRelState();
+          applyCondRefinement(
+            locals,
+            relState,
+            frame.ifCondCmp,
+            frame.ifCondCompoundOp,
+            frame.ifCondCompoundCmps,
+            false,
+            frame.preIfVersions,
+            activeAlignFacts,
+            localVersions,
+          );
+          for (let i = 0; i < locals.length; i++) {
+            const sm = locals[i]!.sumMeta;
+            if (sm !== undefined && sm !== null) {
+              if (sm.aVer === frame.preIfVersions[sm.aLocal] && sm.bVer === frame.preIfVersions[sm.bLocal]) {
+                locals[i]!.sumMeta = {
+                  ...sm,
+                  aVer: localVersions[sm.aLocal] as number,
+                  bVer: localVersions[sm.bLocal] as number,
+                };
+              } else {
+                locals[i]!.sumMeta = null;
+              }
+            }
           }
         }
         ctrlStack.push({
@@ -4894,12 +5779,18 @@ const MAX_LOOP_BACK_EDGES = 256;
           entryUnreachable: frame.entryUnreachable,
           preIfLocals: frame.preIfLocals,
           preIfVersions: frame.preIfVersions,
+          preIfRel: frame.preIfRel,
           thenEndLocals,
+          thenEndRel,
           blockExitLocals: frame.blockExitLocals,
+          blockExitRel: frame.blockExitRel,
           ifCondCmp: frame.ifCondCmp,
+          ifCondCompoundOp: frame.ifCondCompoundOp,
+          ifCondCompoundCmps: frame.ifCondCompoundCmps,
           ifCondLocal: frame.ifCondLocal,
           ifCondLocalVersion: frame.ifCondLocalVersion,
           loopIdx: -1,
+          loopRestoreSums: null,
         });
         pushValsTop(frame.startTypes, insn);
       } else if (op === WASM_END_BYTE) {
@@ -4933,35 +5824,51 @@ const MAX_LOOP_BACK_EDGES = 256;
         // Dead code after `br`/`return`/`unreachable` never overwrites live local bounds.
         if (ctrlStack.length > 0 && !frame.entryUnreachable) {
           let merged: AbsVal[] | null = null;
-          const mergeArm = (arm: readonly AbsVal[] | null): void => {
+          let mergedRel: RelState | null = null;
+          const mergeArm = (arm: readonly AbsVal[] | null, armRel: RelState | null): void => {
             if (arm === null) return;
             if (merged === null) {
               merged = arm.map(cloneAbs);
+              mergedRel = armRel !== null ? armRel : makeRelState();
             } else {
               for (let i = 0; i < arm.length; i++) {
                 merged[i] = joinAbs(merged[i]!, arm[i]!);
               }
+              mergedRel =
+                mergedRel !== null && armRel !== null ? joinRelState(mergedRel, armRel) : makeRelState();
             }
           };
 
-          if (frame.opcode === 0x04 && frame.preIfLocals !== null) {
+          if (frame.opcode === 0x04 && frame.preIfLocals !== null && frame.preIfVersions !== null) {
             // `if` without `else`: false arm is always reachable from pre-if state, plus live `then` fallthrough + live `br` exits.
             const falseLocals = frame.preIfLocals.map(cloneAbs);
-            if (frame.ifCondCmp !== null && cmpStillFresh(frame.ifCondCmp, frame.preIfVersions)) {
-              refineLocalsFromCmp(falseLocals, frame.ifCondCmp, false, lenLocalIdx, effectiveMaxInputBytes, frame.preIfVersions);
-            }
-            mergeArm(falseLocals);
-            if (!frame.unreachable) mergeArm(locals);
-            mergeArm(frame.blockExitLocals);
+            const falseRel =
+              frame.preIfRel !== null
+                ? cloneRelState(frame.preIfRel, frame.preIfVersions)
+                : makeRelState();
+            applyCondRefinement(
+              falseLocals,
+              falseRel,
+              frame.ifCondCmp,
+              frame.ifCondCompoundOp,
+              frame.ifCondCompoundCmps,
+              false,
+              frame.preIfVersions,
+              null,
+              frame.preIfVersions,
+            );
+            mergeArm(falseLocals, falseRel);
+            if (!frame.unreachable) mergeArm(locals, cloneRelState(relState, localVersions));
+            mergeArm(frame.blockExitLocals, frame.blockExitRel);
           } else if (frame.opcode === 0x05) {
             // `if`/`else`: join live `then` arm, live `else` arm, and any live `br` exits to this `if`.
-            mergeArm(frame.thenEndLocals);
-            if (!frame.unreachable) mergeArm(locals);
-            mergeArm(frame.blockExitLocals);
+            mergeArm(frame.thenEndLocals, frame.thenEndRel);
+            if (!frame.unreachable) mergeArm(locals, cloneRelState(relState, localVersions));
+            mergeArm(frame.blockExitLocals, frame.blockExitRel);
           } else {
             // `block` / `loop`: join live fallthrough and live `br` exits into this block.
-            if (!frame.unreachable) mergeArm(locals);
-            mergeArm(frame.blockExitLocals);
+            if (!frame.unreachable) mergeArm(locals, cloneRelState(relState, localVersions));
+            mergeArm(frame.blockExitLocals, frame.blockExitRel);
           }
 
           if (merged !== null) {
@@ -4971,26 +5878,63 @@ const MAX_LOOP_BACK_EDGES = 256;
               locals[i] = finalMerged[i]!;
               bumpLocalVersion(i);
             }
+            const nextRel = makeRelState();
+            if (mergedRel !== null) {
+              (mergedRel as RelState).sumUpper.forEach((f, k) => {
+                nextRel.sumUpper.set(k, {
+                  a: f.a,
+                  b: f.b,
+                  verA: localVersions[f.a] as number,
+                  verB: localVersions[f.b] as number,
+                  bound: f.bound,
+                });
+              });
+              (mergedRel as RelState).diffUpper.forEach((f, k) => {
+                nextRel.diffUpper.set(k, {
+                  a: f.a,
+                  b: f.b,
+                  verA: localVersions[f.a] as number,
+                  verB: localVersions[f.b] as number,
+                  bound: f.bound,
+                });
+              });
+            }
+            relState = nextRel;
             if (
               frame.opcode === 0x04 &&
               frame.preIfLocals !== null &&
+              frame.preIfVersions !== null &&
               frame.unreachable &&
-              frame.blockExitLocals === null &&
-              frame.ifCondCmp !== null &&
-              cmpStillFresh(frame.ifCondCmp, frame.preIfVersions)
+              frame.blockExitLocals === null
             ) {
-              refineLocalsFromCmp(
+              // Remap any fresh `sumMeta` on single-path fallthrough locals to post-bump versions.
+              for (let i = 0; i < locals.length; i++) {
+                const sm = locals[i]!.sumMeta;
+                if (sm !== undefined && sm !== null) {
+                  if (sm.aVer === frame.preIfVersions[sm.aLocal] && sm.bVer === frame.preIfVersions[sm.bLocal]) {
+                    locals[i]!.sumMeta = {
+                      ...sm,
+                      aVer: localVersions[sm.aLocal] as number,
+                      bVer: localVersions[sm.bLocal] as number,
+                    };
+                  } else {
+                    locals[i]!.sumMeta = null;
+                  }
+                }
+              }
+              applyCondRefinement(
                 locals,
+                null,
                 frame.ifCondCmp,
+                frame.ifCondCompoundOp,
+                frame.ifCondCompoundCmps,
                 false,
-                lenLocalIdx,
-                effectiveMaxInputBytes,
                 frame.preIfVersions,
-                false,
                 activeAlignFacts,
                 localVersions,
               );
             }
+            tightenLocalsFromSumUpper(relState, locals, localVersions);
           } else {
             // Every path through this block diverged: enclosing frame becomes unreachable.
             setUnreachable();
@@ -5012,7 +5956,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         const target = ctrlStack[ctrlStack.length - 1 - depth] as FrameEntry;
         if (!topCtrl().unreachable) {
           recordBranchToLoop(target, pc, "br", insn, null, locals);
-          joinIntoBlockExit(target, locals);
+          joinIntoBlockExit(target, locals, relState, localVersions);
         }
         popVals(labelTypes(target), insn);
         if (failure !== null) break;
@@ -5032,6 +5976,19 @@ const MAX_LOOP_BACK_EDGES = 256;
         const targetIdx = ctrlStack.length - 1 - depth;
         const target = ctrlStack[targetIdx] as FrameEntry;
         const freshCmp = condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx) ? condVal.cmp : null;
+        let freshCompoundOp: "and" | "or" | null = null;
+        let freshCompoundCmps: readonly CmpMeta[] | null = null;
+        if (condVal.compoundOp !== undefined && condVal.compoundCmps !== undefined) {
+          const list: CmpMeta[] = [];
+          for (let ci = 0; ci < condVal.compoundCmps.length; ci++) {
+            const c = condVal.compoundCmps[ci]!;
+            if (cmpStillFresh(c, localVersions, lenLocalIdx)) list.push(c);
+          }
+          if (list.length > 0) {
+            freshCompoundOp = condVal.compoundOp;
+            freshCompoundCmps = list;
+          }
+        }
         const freshDirectLocal =
           freshCmp === null &&
           condVal.localIdx >= 0 &&
@@ -5047,13 +6004,22 @@ const MAX_LOOP_BACK_EDGES = 256;
 
         if (!topCtrl().unreachable) {
           const takenLocals = locals.map(cloneAbs);
-          if (freshCmp !== null) {
-            refineLocalsFromCmp(takenLocals, freshCmp, true, lenLocalIdx, effectiveMaxInputBytes, localVersions);
-          }
+          const takenRel = cloneRelState(relState, localVersions);
+          applyCondRefinement(
+            takenLocals,
+            takenRel,
+            freshCmp,
+            freshCompoundOp,
+            freshCompoundCmps,
+            true,
+            localVersions,
+            null,
+            localVersions,
+          );
           recordBranchToLoop(target, pc, "br_if", insn, condForGuard, takenLocals);
           // Taken branch exits into `target` with `freshCmp === true`.
           if (target.opcode !== 0x03) {
-            joinIntoBlockExit(target, takenLocals);
+            joinIntoBlockExit(target, takenLocals, takenRel, localVersions);
           }
 
           if (pass === 0 && topCtrl().opcode === 0x03 && topCtrl().loopIdx >= 0 && targetIdx < ctrlStack.length - 1) {
@@ -5064,6 +6030,16 @@ const MAX_LOOP_BACK_EDGES = 256;
               guardNegated: true,
               directCondLocal: freshDirectLocal,
             });
+            if (freshCompoundOp === "or" && freshCompoundCmps !== null) {
+              for (let ci = 0; ci < freshCompoundCmps.length; ci++) {
+                loop.exitGuards.push({
+                  pc,
+                  guardCmp: freshCompoundCmps[ci]!,
+                  guardNegated: true,
+                  directCondLocal: -1,
+                });
+              }
+            }
           }
         }
 
@@ -5071,15 +6047,15 @@ const MAX_LOOP_BACK_EDGES = 256;
         popVals(lt, insn);
         if (failure !== null) break;
         pushValsTop(lt, insn);
-        if (!topCtrl().unreachable && freshCmp !== null) {
-          refineLocalsFromCmp(
+        if (!topCtrl().unreachable) {
+          applyCondRefinement(
             locals,
+            relState,
             freshCmp,
+            freshCompoundOp,
+            freshCompoundCmps,
             false,
-            lenLocalIdx,
-            effectiveMaxInputBytes,
             localVersions,
-            false,
             activeAlignFacts,
             localVersions,
           );
@@ -5123,7 +6099,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             // Finding 5: Never pass `br_table` selector as a conditional loop guard!
             recordBranchToLoop(target, pc, "br_table", insn, null, locals);
             if (failure !== null) break;
-            joinIntoBlockExit(target, locals);
+            joinIntoBlockExit(target, locals, relState, localVersions);
           }
           const lt = labelTypes(target);
           if (lt.length !== defTypes.length) {
@@ -5682,31 +6658,75 @@ const MAX_LOOP_BACK_EDGES = 256;
             cur.localOffset = 0;
           }
           push(lt, cur, insn);
-        } else if (op === 0x21) {
-          const v = popExpect(lt, insn);
-          if (failure !== null) break;
-          if (!topCtrl().unreachable) {
-            bumpLocalVersion(idx);
-            const ver = localVersions[idx] as number;
-            const stored = isRefTypeCode(lt) ? makeRef(idx, ver) : cloneAbs(v);
-            stored.localIdx = idx;
-            stored.localVersion = ver;
-            stored.localOffset = 0;
-            locals[idx] = stored;
-          }
         } else {
           const v = popExpect(lt, insn);
           if (failure !== null) break;
           if (!topCtrl().unreachable) {
+            const copiedFrom =
+              lt === VAL_I32 &&
+              v.localIdx >= 0 &&
+              v.localIdx !== idx &&
+              v.localOffset === 0 &&
+              v.localVersion === localVersions[v.localIdx]
+                ? v.localIdx
+                : -1;
+            const subDiff =
+              lt === VAL_I32 &&
+              v.subDiffMeta !== undefined &&
+              v.subDiffMeta !== null &&
+              v.subDiffMeta.aLocal !== idx &&
+              v.subDiffMeta.aVer === localVersions[v.subDiffMeta.aLocal]
+                ? v.subDiffMeta
+                : null;
+            const andSrc =
+              lt === VAL_I32 &&
+              v.andSrcMeta !== undefined &&
+              v.andSrcMeta !== null &&
+              v.andSrcMeta.srcLocal !== idx &&
+              v.andSrcMeta.srcVer === localVersions[v.andSrcMeta.srcLocal]
+                ? v.andSrcMeta
+                : null;
             bumpLocalVersion(idx);
             const ver = localVersions[idx] as number;
             const stored = isRefTypeCode(lt) ? makeRef(idx, ver) : cloneAbs(v);
             stored.localIdx = idx;
             stored.localVersion = ver;
             stored.localOffset = 0;
+            stored.subDiffMeta = null;
+            stored.subFromMeta = null;
+            stored.andSrcMeta = null;
+            if (
+              stored.sumMeta !== undefined &&
+              stored.sumMeta !== null &&
+              (stored.sumMeta.aLocal === idx ||
+                stored.sumMeta.bLocal === idx ||
+                stored.sumMeta.aVer !== localVersions[stored.sumMeta.aLocal] ||
+                stored.sumMeta.bVer !== localVersions[stored.sumMeta.bLocal])
+            ) {
+              stored.sumMeta = null;
+            }
             locals[idx] = stored;
-            push(lt, cloneAbs(stored), insn);
-          } else {
+            if (copiedFrom >= 0) {
+              addDiffUpperFact(relState, idx, copiedFrom, 0, localVersions);
+              addDiffUpperFact(relState, copiedFrom, idx, 0, localVersions);
+            } else if (subDiff !== null) {
+              addDiffUpperFact(relState, idx, subDiff.aLocal, -subDiff.minSub, localVersions);
+            } else if (andSrc !== null) {
+              addDiffUpperFact(relState, idx, andSrc.srcLocal, 0, localVersions);
+            }
+            const curFrame = topCtrl();
+            if (curFrame.opcode === 0x03 && curFrame.loopRestoreSums !== null) {
+              for (let ri = 0; ri < curFrame.loopRestoreSums.length; ri++) {
+                const rs = curFrame.loopRestoreSums[ri]!;
+                if (rs.restorePc === pc) {
+                  addSumUpperFact(relState, rs.p, rs.r, rs.bound, localVersions, locals);
+                }
+              }
+            }
+            if (op === 0x22) {
+              push(lt, cloneAbs(locals[idx]!), insn);
+            }
+          } else if (op === 0x22) {
             push(lt, defaultAbsForType(lt), insn);
           }
         }
@@ -5993,7 +7013,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         if (insn.imm.kind === "i64" && (insn.imm.hi >>> 0) <= SAFE_U64_MAX_HI32) {
           push(VAL_I64, makeConst64((insn.imm.hi >>> 0) * 0x100000000 + (insn.imm.lo >>> 0)), insn);
         } else {
-          const al: AlignMod = insn.imm.kind === "i64" ? gcd8(insn.imm.lo >>> 0) : 1;
+          const al: AlignMod = insn.imm.kind === "i64" ? gcd16(insn.imm.lo >>> 0) : 1;
           push(VAL_I64, makeTop(64, al), insn);
         }
       } else if (op === 0x43) {
@@ -6005,6 +7025,20 @@ const MAX_LOOP_BACK_EDGES = 256;
         if (failure !== null) break;
         const res = makeInt(0, 1);
         if (!topCtrl().unreachable) {
+          const negateOneCmp = (c: CmpMeta): CmpMeta | null => {
+            if (!cmpStillFresh(c, localVersions, lenLocalIdx)) return null;
+            const flippedAg =
+              c.alignGuard !== undefined && c.alignGuard !== null
+                ? { ...c.alignGuard, eqZero: !c.alignGuard.eqZero }
+                : null;
+            if (c.op === 0x45) {
+              return { ...c, op: 0x47, rhsConst: 0, alignGuard: flippedAg };
+            }
+            if (c.op >= 0x46 && c.op <= 0x4f) {
+              return { ...c, op: negateCmpOp(c.op), alignGuard: flippedAg };
+            }
+            return null;
+          };
           const ag: AlignGuardMeta | null =
             v.alignMask !== null && v.alignMask.localVersion === localVersions[v.alignMask.localIdx]
               ? { ...v.alignMask, eqZero: true }
@@ -6026,6 +7060,24 @@ const MAX_LOOP_BACK_EDGES = 256;
               rhsOffset: 0,
               alignGuard: ag,
             };
+          } else if (v.cmp !== null) {
+            const neg = negateOneCmp(v.cmp);
+            if (neg !== null) res.cmp = neg;
+          } else if (v.compoundOp !== undefined && v.compoundCmps !== undefined && v.compoundCmps.length > 0) {
+            const negList: CmpMeta[] = [];
+            let allOk = true;
+            for (let ci = 0; ci < v.compoundCmps.length; ci++) {
+              const nc = negateOneCmp(v.compoundCmps[ci]!);
+              if (nc === null) {
+                allOk = false;
+                break;
+              }
+              negList.push(nc);
+            }
+            if (allOk && negList.length > 0) {
+              res.compoundOp = v.compoundOp === "or" ? "and" : "or";
+              res.compoundCmps = negList;
+            }
           } else if (ag !== null) {
             res.cmp = {
               op: 0x45,
@@ -6066,6 +7118,32 @@ const MAX_LOOP_BACK_EDGES = 256;
               ag = { ...rhs.alignMask, eqZero: op === 0x46 };
             }
           }
+          const lhsSumMeta =
+            lhs.sumMeta !== undefined &&
+            lhs.sumMeta !== null &&
+            localVersions[lhs.sumMeta.aLocal] === lhs.sumMeta.aVer &&
+            localVersions[lhs.sumMeta.bLocal] === lhs.sumMeta.bVer
+              ? lhs.sumMeta
+              : null;
+          const rhsSumMeta =
+            rhs.sumMeta !== undefined &&
+            rhs.sumMeta !== null &&
+            localVersions[rhs.sumMeta.aLocal] === rhs.sumMeta.aVer &&
+            localVersions[rhs.sumMeta.bLocal] === rhs.sumMeta.bVer
+              ? rhs.sumMeta
+              : null;
+          const lhsSubFromMeta =
+            lhs.subFromMeta !== undefined &&
+            lhs.subFromMeta !== null &&
+            localVersions[lhs.subFromMeta.subLocal] === lhs.subFromMeta.subVer
+              ? lhs.subFromMeta
+              : null;
+          const rhsSubFromMeta =
+            rhs.subFromMeta !== undefined &&
+            rhs.subFromMeta !== null &&
+            localVersions[rhs.subFromMeta.subLocal] === rhs.subFromMeta.subVer
+              ? rhs.subFromMeta
+              : null;
           res.cmp = {
             op,
             width: 32,
@@ -6081,6 +7159,10 @@ const MAX_LOOP_BACK_EDGES = 256;
             lhsOffset: lhsFresh ? lhs.localOffset : 0,
             rhsOffset: rhsFresh ? rhs.localOffset : 0,
             alignGuard: ag,
+            lhsSumMeta,
+            rhsSumMeta,
+            lhsSubFromMeta,
+            rhsSubFromMeta,
           };
         }
         push(VAL_I32, res, insn);
@@ -6193,10 +7275,40 @@ const MAX_LOOP_BACK_EDGES = 256;
         const lhs = popExpect(VAL_I32, insn);
         if (failure !== null) break;
         let out: AbsVal = makeTop();
-        if (op === 0x6a) out = evalI32Add(lhs, rhs, effectiveMaxInputBytes);
-        else if (op === 0x6b) out = evalI32Sub(lhs, rhs);
+        if (op === 0x6a) out = evalI32Add(lhs, rhs, effectiveMaxInputBytes, relState, localVersions);
+        else if (op === 0x6b) out = evalI32Sub(lhs, rhs, relState, localVersions);
         else if (op === 0x6c) out = evalI32Mul(lhs, rhs);
-        else if (op === 0x71) out = evalI32And(lhs, rhs);
+        else if (op === 0x71 || op === 0x72) {
+          out = op === 0x71 ? evalI32And(lhs, rhs) : makeTop();
+          if (!topCtrl().unreachable) {
+            const wantOp: "and" | "or" = op === 0x71 ? "and" : "or";
+            const terms: CmpMeta[] = [];
+            const collectTerms = (side: AbsVal): boolean => {
+              if (side.cmp !== null && cmpStillFresh(side.cmp, localVersions, lenLocalIdx)) {
+                terms.push(side.cmp);
+                return true;
+              }
+              if (side.compoundOp === wantOp && side.compoundCmps !== undefined && side.compoundCmps.length > 0) {
+                let added = false;
+                for (let ci = 0; ci < side.compoundCmps.length; ci++) {
+                  const c = side.compoundCmps[ci]!;
+                  if (cmpStillFresh(c, localVersions, lenLocalIdx)) {
+                    terms.push(c);
+                    added = true;
+                  }
+                }
+                return added;
+              }
+              return false;
+            };
+            const lHas = collectTerms(lhs);
+            const rHas = collectTerms(rhs);
+            if (lHas && rHas && terms.length <= MAX_COMPOUND_CMPS) {
+              out.compoundOp = wantOp;
+              out.compoundCmps = terms;
+            }
+          }
+        }
         else if (op === 0x74) out = evalI32Shl(lhs, rhs);
         else if (op === 0x76) out = evalI32ShrU(lhs, rhs);
         push(VAL_I32, out, insn);
@@ -6659,7 +7771,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         const memOffsetHi = insn.imm.offsetHi;
         const checkAtomicAlign = (addrVal: AbsVal, width: 1 | 2 | 4 | 8): boolean => {
           if (width === 1) return true;
-          if (memOffsetHi === 0 && minAlign(addrVal.alignMod, gcd8(memOffset >>> 0)) >= width) {
+          if (memOffsetHi === 0 && minAlign(addrVal.alignMod, gcd16(memOffset >>> 0)) >= width) {
             return true;
           }
           if (memOffsetHi === 0 && addrVal.localIdx >= 0 && addrVal.localVersion === localVersions[addrVal.localIdx]) {
@@ -6851,7 +7963,9 @@ const MAX_LOOP_BACK_EDGES = 256;
         }
       }
 
-      const certifiedInductions = new Map<number, CertifiedInduction>();
+      const certifiedInductions = new Map<number, CertifiedInduction[]>();
+      loopStepSummaries.clear();
+      loopCertifiedDescending.clear();
       const loopErr = certifyWasmLoops(
         insns,
         loopRanges,
@@ -6861,6 +7975,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         maxLoopUpperBound64,
         loopEntrySnapshots,
         certifiedInductions,
+        loopStepSummaries,
         callCtx !== null ? callCtx.selfIndex : -1,
         waiverChecker,
         waivedOut,
@@ -6873,19 +7988,9 @@ const MAX_LOOP_BACK_EDGES = 256;
       for (let li = 0; li < loopRanges.length; li++) {
         const loop = loopRanges[li]!;
         if (loop.backEdges.length === 0) continue;
-        const cert = certifiedInductions.get(li);
-        if (cert === undefined) continue;
-        const v = cert.localIdx;
-        const vWidth: 32 | 64 = cert.width;
-        const vMaxBound = vWidth === 64 ? SAFE_U64_MAX : U32_MAX;
-
-        // Derive an entry invariant ONLY for the certified induction local `v` with its exact
-        // proven `cert.totalStep`, verified across EVERY back edge of the loop.
-        let allBackEdgesBounded = true;
-        let worstLo: number | null = null;
-        let worstHi: number | null = null;
-        let worstRel: number | null = null;
-        let relAvailable = true;
+        const certList = certifiedInductions.get(li);
+        if (certList === undefined || certList.length === 0) continue;
+        const entrySnap = loopEntrySnapshots.get(li) ?? null;
 
         const makeLoopScratch = (backEdgeLocals: readonly AbsVal[]): AbsVal[] => {
           const scratch: AbsVal[] = [];
@@ -6911,101 +8016,202 @@ const MAX_LOOP_BACK_EDGES = 256;
           return scratch;
         };
 
-        for (let bi = 0; bi < loop.backEdges.length; bi++) {
-          const be = loop.backEdges[bi]!;
-          const guardCmp = be.guardCmp;
-          if (guardCmp !== null) {
-            const scratch = makeLoopScratch(be.backEdgeLocals);
-            refineLocalsFromCmp(scratch, guardCmp, !be.guardNegated, lenLocalIdx, effectiveMaxInputBytes, null, true);
-            const sv = scratch[v];
-            if (sv === undefined || sv.kind !== "int" || (sv.hi >= vMaxBound && sv.maxMinusLen === null)) {
+        const refMap = new Map<
+          number,
+          { width: 32 | 64; lo: number; hi: number; maxMinusLen: number | null; sign: number; reqEntryLo?: number }
+        >();
+        const descMap = new Map<
+          number,
+          { totalStep: number; singleUncondPc: number; topGuardPc: number; topGuardMinLo: number; bottomGuardMinLo: number }
+        >();
+
+        for (let ci = 0; ci < certList.length; ci++) {
+          const cert = certList[ci]!;
+          const v = cert.localIdx;
+          const vWidth: 32 | 64 = cert.width;
+          const vMaxBound = vWidth === 64 ? SAFE_U64_MAX : U32_MAX;
+
+          if (cert.sign < 0) {
+            // Descending induction local: check underflow-free top-tested and bottom-tested lower guards.
+            let topGuardMinLo = 0;
+            let topGuardPc = -1;
+            const refLocals = loop.backEdges[0]!.backEdgeLocals;
+            for (let ei = 0; ei < loop.exitGuards.length; ei++) {
+              const eg = loop.exitGuards[ei]!;
+              if (eg.pc >= cert.firstUpdatePc) continue;
+              let lo = 0;
+              if (eg.guardCmp !== null) {
+                const scratch = makeLoopScratch(refLocals);
+                refineLocalsFromCmp(scratch, eg.guardCmp, !eg.guardNegated, lenLocalIdx, effectiveMaxInputBytes, null, true);
+                const sv = scratch[v];
+                if (sv !== undefined && (sv.kind === "int" || sv.kind === "len")) lo = sv.lo;
+              } else if (eg.directCondLocal === v && !eg.guardNegated) {
+                lo = 1;
+              }
+              if (lo > topGuardMinLo) {
+                topGuardMinLo = lo;
+              }
+              if (lo >= cert.totalStep && (topGuardPc < 0 || eg.pc < topGuardPc)) {
+                topGuardPc = eg.pc;
+              }
+            }
+
+            let bottomGuardMinLo: number | null = null;
+            for (let bi = 0; bi < loop.backEdges.length; bi++) {
+              const be = loop.backEdges[bi]!;
+              let beLo = 0;
+              if (be.guardCmp !== null) {
+                const scratch = makeLoopScratch(be.backEdgeLocals);
+                refineLocalsFromCmp(scratch, be.guardCmp, !be.guardNegated, lenLocalIdx, effectiveMaxInputBytes, null, true);
+                const sv = scratch[v];
+                if (sv !== undefined && (sv.kind === "int" || sv.kind === "len")) beLo = sv.lo;
+              } else if (be.directCondLocal === v && !be.guardNegated) {
+                beLo = 1;
+              }
+              bottomGuardMinLo = bottomGuardMinLo === null || beLo < bottomGuardMinLo ? beLo : bottomGuardMinLo;
+            }
+            const effBotLo = bottomGuardMinLo ?? 0;
+
+            if (vWidth === 32 && (topGuardMinLo >= cert.totalStep || effBotLo >= cert.totalStep)) {
+              descMap.set(v, {
+                totalStep: cert.totalStep,
+                singleUncondPc: cert.singleUncondPc,
+                topGuardPc,
+                topGuardMinLo,
+                bottomGuardMinLo: effBotLo,
+              });
+            }
+
+            const ev = entrySnap !== null ? entrySnap[v] : undefined;
+            if (ev !== undefined && (ev.kind === "int" || ev.kind === "len") && ev.hi < vMaxBound) {
+              if (topGuardMinLo >= cert.totalStep) {
+                refMap.set(v, {
+                  width: vWidth,
+                  lo: 0,
+                  hi: ev.hi,
+                  maxMinusLen: ev.maxMinusLen,
+                  sign: -1,
+                });
+              } else if (effBotLo >= cert.totalStep && ev.lo >= cert.totalStep) {
+                refMap.set(v, {
+                  width: vWidth,
+                  lo: effBotLo,
+                  hi: ev.hi,
+                  maxMinusLen: ev.maxMinusLen,
+                  sign: -1,
+                  reqEntryLo: cert.totalStep,
+                });
+              }
+            }
+            continue;
+          }
+
+          // Ascending induction local: derive an entry invariant ONLY for `v` with its exact
+          // proven `cert.totalStep`, verified across EVERY back edge of the loop.
+          let allBackEdgesBounded = true;
+          let worstLo: number | null = null;
+          let worstHi: number | null = null;
+          let worstRel: number | null = null;
+          let relAvailable = true;
+
+          for (let bi = 0; bi < loop.backEdges.length; bi++) {
+            const be = loop.backEdges[bi]!;
+            const guardCmp = be.guardCmp;
+            if (guardCmp !== null) {
+              const scratch = makeLoopScratch(be.backEdgeLocals);
+              refineLocalsFromCmp(scratch, guardCmp, !be.guardNegated, lenLocalIdx, effectiveMaxInputBytes, null, true);
+              const sv = scratch[v];
+              if (sv === undefined || sv.kind !== "int" || (sv.hi >= vMaxBound && sv.maxMinusLen === null)) {
+                allBackEdgesBounded = false;
+                break;
+              }
+              worstLo = worstLo === null || sv.lo < worstLo ? sv.lo : worstLo;
+              worstHi = worstHi === null || sv.hi > worstHi ? sv.hi : worstHi;
+              if (sv.maxMinusLen === null) {
+                relAvailable = false;
+                worstRel = null;
+              } else if (relAvailable) {
+                worstRel = worstRel === null || sv.maxMinusLen > worstRel ? sv.maxMinusLen : worstRel;
+              }
+            } else if (be.kind === "br" && loop.exitGuards.length > 0) {
+              // For an unconditional `br` back edge in a top-tested `while` loop, only accept a
+              // dominating exit guard that tests `v` BEFORE its first update in the loop body, and
+              // advance its bound by the certified induction local's exact `cert.totalStep`.
+              let bestGuardHi: number | null = null;
+              for (let ei = 0; ei < loop.exitGuards.length; ei++) {
+                const eg = loop.exitGuards[ei]!;
+                if (eg.guardCmp === null || eg.pc >= be.pc || eg.pc >= cert.firstUpdatePc) continue;
+                const scratch = makeLoopScratch(be.backEdgeLocals);
+                refineLocalsFromCmp(scratch, eg.guardCmp, !eg.guardNegated, lenLocalIdx, effectiveMaxInputBytes, null, true);
+                const sv = scratch[v];
+                if (sv !== undefined && sv.kind === "int" && sv.hi < vMaxBound) {
+                  if (bestGuardHi === null || sv.hi < bestGuardHi) {
+                    bestGuardHi = sv.hi;
+                  }
+                }
+              }
+              if (bestGuardHi === null) {
+                allBackEdgesBounded = false;
+                break;
+              }
+              const backHi = bestGuardHi + cert.totalStep;
+              if (backHi > vMaxBound) {
+                allBackEdgesBounded = false;
+                break;
+              }
+              worstLo = 0;
+              worstHi = worstHi === null || backHi > worstHi ? backHi : worstHi;
+              relAvailable = false;
+              worstRel = null;
+            } else {
               allBackEdgesBounded = false;
               break;
             }
-            worstLo = worstLo === null || sv.lo < worstLo ? sv.lo : worstLo;
-            worstHi = worstHi === null || sv.hi > worstHi ? sv.hi : worstHi;
-            if (sv.maxMinusLen === null) {
-              relAvailable = false;
-              worstRel = null;
-            } else if (relAvailable) {
-              worstRel = worstRel === null || sv.maxMinusLen > worstRel ? sv.maxMinusLen : worstRel;
-            }
-          } else if (be.kind === "br" && loop.exitGuards.length > 0) {
-            // For an unconditional `br` back edge in a top-tested `while` loop, only accept a
-            // dominating exit guard that tests `v` BEFORE its first update in the loop body, and
-            // advance its bound by the certified induction local's exact `cert.totalStep`.
-            let bestGuardHi: number | null = null;
-            for (let ei = 0; ei < loop.exitGuards.length; ei++) {
-              const eg = loop.exitGuards[ei]!;
-              if (eg.guardCmp === null || eg.pc >= be.pc || eg.pc >= cert.firstUpdatePc) continue;
-              const scratch = makeLoopScratch(be.backEdgeLocals);
-              refineLocalsFromCmp(scratch, eg.guardCmp, !eg.guardNegated, lenLocalIdx, effectiveMaxInputBytes, null, true);
-              const sv = scratch[v];
-              if (sv !== undefined && sv.kind === "int" && sv.hi < vMaxBound) {
-                if (bestGuardHi === null || sv.hi < bestGuardHi) {
-                  bestGuardHi = sv.hi;
+          }
+
+          if (allBackEdgesBounded && worstHi !== null && (worstHi < vMaxBound || worstRel !== null)) {
+            // Verify that the derived loop-entry bound actually covers EVERY live back-edge state
+            // of the certified induction variable `v`; reject any entry bound that omits a back-edge state.
+            let coversAllBackStates = true;
+            let refinedLo = worstLo === null ? 0 : worstLo;
+            for (let bi = 0; bi < loop.backEdges.length; bi++) {
+              const be = loop.backEdges[bi]!;
+              const beState = be.backEdgeLocals[v];
+              if (beState === undefined) {
+                coversAllBackStates = false;
+                break;
+              }
+              if (beState.kind === "int" && beState.lo < refinedLo) {
+                refinedLo = beState.lo;
+              }
+              if (beState.kind === "int" && beState.hi > worstHi) {
+                coversAllBackStates = false;
+                break;
+              }
+              if (relAvailable && worstRel !== null && beState.kind === "int") {
+                if (beState.maxMinusLen === null || beState.maxMinusLen > worstRel) {
+                  relAvailable = false;
+                  worstRel = null;
                 }
               }
             }
-            if (bestGuardHi === null) {
-              allBackEdgesBounded = false;
-              break;
+            if (coversAllBackStates && (worstHi < vMaxBound || (relAvailable && worstRel !== null))) {
+              refMap.set(v, {
+                width: vWidth,
+                lo: refinedLo,
+                hi: worstHi,
+                maxMinusLen: relAvailable ? worstRel : null,
+                sign: cert.sign,
+              });
             }
-            const backHi = cert.sign > 0 ? bestGuardHi + cert.totalStep : bestGuardHi;
-            if (backHi > vMaxBound) {
-              allBackEdgesBounded = false;
-              break;
-            }
-            worstLo = 0;
-            worstHi = worstHi === null || backHi > worstHi ? backHi : worstHi;
-            relAvailable = false;
-            worstRel = null;
-          } else {
-            allBackEdgesBounded = false;
-            break;
           }
         }
 
-        if (allBackEdgesBounded && worstHi !== null && (worstHi < vMaxBound || worstRel !== null)) {
-          // Verify that the derived loop-entry bound actually covers EVERY live back-edge state
-          // of the certified induction variable `v`; reject any entry bound that omits a back-edge state.
-          let coversAllBackStates = true;
-          let refinedLo = worstLo === null ? 0 : worstLo;
-          for (let bi = 0; bi < loop.backEdges.length; bi++) {
-            const be = loop.backEdges[bi]!;
-            const beState = be.backEdgeLocals[v];
-            if (beState === undefined) {
-              coversAllBackStates = false;
-              break;
-            }
-            if (beState.kind === "int" && beState.lo < refinedLo) {
-              refinedLo = beState.lo;
-            }
-            if (beState.kind === "int" && beState.hi > worstHi) {
-              coversAllBackStates = false;
-              break;
-            }
-            if (relAvailable && worstRel !== null && beState.kind === "int") {
-              if (beState.maxMinusLen === null || beState.maxMinusLen > worstRel) {
-                relAvailable = false;
-                worstRel = null;
-              }
-            }
-          }
-          if (coversAllBackStates && (worstHi < vMaxBound || (relAvailable && worstRel !== null))) {
-            const map = new Map<
-              number,
-              { width: 32 | 64; lo: number; hi: number; maxMinusLen: number | null; sign: number }
-            >();
-            map.set(v, {
-              width: vWidth,
-              lo: refinedLo,
-              hi: worstHi,
-              maxMinusLen: relAvailable ? worstRel : null,
-              sign: cert.sign,
-            });
-            loopEntryRefinements.set(li, map);
-          }
+        if (refMap.size > 0) {
+          loopEntryRefinements.set(li, refMap);
+        }
+        if (descMap.size > 0) {
+          loopCertifiedDescending.set(li, descMap);
         }
       }
     } else {
