@@ -266,12 +266,16 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
     m === "sqsub" || m === "uqsub" || m === "addv" || m === "saddlv" || m === "uaddlv" ||
     m === "smaxv" || m === "umaxv" || m === "sminv" || m === "uminv" ||
     m === "saddl" || m === "saddl2" || m === "uaddl" || m === "uaddl2" ||
-    m === "saddw" || m === "saddw2" || m === "uaddw" || m === "uaddw2"
+    m === "saddw" || m === "saddw2" || m === "uaddw" || m === "uaddw2" ||
+    m === "smull2" || m === "umull2" ||
+    m === "smlal" || m === "smlal2" || m === "umlal" || m === "umlal2" ||
+    m === "smlsl" || m === "smlsl2" || m === "umlsl" || m === "umlsl2" ||
+    m === "sdot" || m === "udot"
   ) {
     return "neon_arith";
   }
 
-  // Mnemonics shared between scalar and NEON (`mov`, `mvn`, `rev16`, `rev32`, `add`, `sub`, `mul`, `neg`, `and`, `bic`, `orr`, `orn`, `eor`).
+  // Mnemonics shared between scalar and NEON (`mov`, `mvn`, `rev16`, `rev32`, `add`, `sub`, `mul`, `smull`, `umull`, `neg`, `and`, `bic`, `orr`, `orn`, `eor`).
   if (m === "mov") return hasVec ? "neon_mov" : "mov";
   if (m === "movz" || m === "movn" || m === "movk") return "mov";
   if (m === "mvn") return hasVec ? "neon_bitwise" : "unary";
@@ -282,7 +286,8 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
   if (m === "and" || m === "bic" || m === "orr" || m === "orn" || m === "eor") {
     return hasVec ? "neon_bitwise" : "alu";
   }
-  if (m === "mul") return hasVec ? "neon_arith" : "imul";
+  if (m === "mul" || m === "smull") return hasVec ? "neon_arith" : "imul";
+  if (m === "umull") return hasVec ? "neon_arith" : "mul";
 
   // Pure scalar integer mnemonics.
   if (m === "adds" || m === "subs" || m === "ands" || m === "bics" || m === "eon") return "alu";
@@ -450,6 +455,75 @@ function oracleArm64BranchTarget(theirClass: string, operands: string): number |
   return parseSignedHexTarget(token);
 }
 
+function isOrderedVecThreeOpMnemonic(m: string): boolean {
+  return (
+    m === "saddl" || m === "saddl2" || m === "uaddl" || m === "uaddl2" ||
+    m === "saddw" || m === "saddw2" || m === "uaddw" || m === "uaddw2" ||
+    m === "smull" || m === "smull2" || m === "umull" || m === "umull2" ||
+    m === "smlal" || m === "smlal2" || m === "umlal" || m === "umlal2" ||
+    m === "smlsl" || m === "smlsl2" || m === "umlsl" || m === "umlsl2" ||
+    m === "sdot" || m === "udot"
+  );
+}
+
+function vecArrangementBits(arr: string): number {
+  if (arr === "8b" || arr === "4h" || arr === "2s") return 64;
+  if (arr === "16b" || arr === "8h" || arr === "4s" || arr === "2d") return 128;
+  return 0;
+}
+
+function parseOracleVecArrOperand(raw: string): { reg: string; arr: string } | null {
+  const s = raw.trim().toLowerCase();
+  const dot = s.indexOf(".");
+  if (dot <= 1) return null;
+  const reg = s.slice(0, dot);
+  const arr = s.slice(dot + 1);
+  if (reg.charCodeAt(0) !== 0x76) return null;
+  const tok = REG_TOKENS.get(reg);
+  if (tok === undefined || tok.kind !== "v") return null;
+  if (vecArrangementBits(arr) === 0) return null;
+  return { reg: tok.name, arr };
+}
+
+/**
+ * Verifies ordered `Rd`/`Rn`/`Rm`, vector lane arrangements, and operand widths for
+ * NEON three-different widening ops and DotProd vector ops.
+ */
+function compareArm64VecThreeOpShape(mine: DecodedInsn, oracle: OracleInsn): string | null {
+  if (!mine.opClass.startsWith("neon_")) return null;
+  const ourM = mine.opName.toLowerCase();
+  const theirM = oracle.mnemonic.toLowerCase();
+  if (!isOrderedVecThreeOpMnemonic(ourM) && !isOrderedVecThreeOpMnemonic(theirM) && mine.vecArrangements === undefined) {
+    return null;
+  }
+  const parts = oracle.operands.split(",");
+  if (parts.length !== 3) {
+    return `oracle expected 3 vector operands, got (${oracle.operands})`;
+  }
+  const p0 = parseOracleVecArrOperand(parts[0] as string);
+  const p1 = parseOracleVecArrOperand(parts[1] as string);
+  const p2 = parseOracleVecArrOperand(parts[2] as string);
+  if (p0 === null || p1 === null || p2 === null) {
+    return `oracle vector arrangement unparseable (${oracle.operands})`;
+  }
+  if (mine.dstReg !== p0.reg || mine.srcReg !== p1.reg || mine.srcReg2 !== p2.reg) {
+    return `ordered regs ours [${String(mine.dstReg)},${String(mine.srcReg)},${String(mine.srcReg2)}], oracle [${p0.reg},${p1.reg},${p2.reg}]`;
+  }
+  const arrs = mine.vecArrangements;
+  if (arrs === undefined || arrs.length !== 3) {
+    return `ours missing vecArrangements, oracle has [${p0.arr},${p1.arr},${p2.arr}]`;
+  }
+  if (arrs[0] !== p0.arr || arrs[1] !== p1.arr || arrs[2] !== p2.arr) {
+    return `arrangements ours [${arrs[0]},${arrs[1]},${arrs[2]}], oracle [${p0.arr},${p1.arr},${p2.arr}]`;
+  }
+  const expectedOpW = vecArrangementBits(p0.arr);
+  const expectedSrcW = vecArrangementBits(p1.arr);
+  if (mine.opWidth !== expectedOpW || mine.srcWidth !== expectedSrcW) {
+    return `widths ours (${String(mine.opWidth)}/${String(mine.srcWidth)}), oracle (${String(expectedOpW)}/${String(expectedSrcW)})`;
+  }
+  return null;
+}
+
 export function compareWithArm64Oracle(
   ours: readonly DecodedInsn[],
   oracle: readonly OracleInsn[],
@@ -487,6 +561,16 @@ export function compareWithArm64Oracle(
         field: "operands",
         ours: decodedArm64OperandRegisters(mine).join(","),
         oracle: `${regProblem}; oracle: ${theirs.mnemonic} ${theirs.operands}`,
+      });
+      continue;
+    }
+    const vecShapeProblem = compareArm64VecThreeOpShape(mine, theirs);
+    if (vecShapeProblem !== null) {
+      out.push({
+        offset: mine.offset,
+        field: "operands",
+        ours: `${String(mine.dstReg)}.${mine.vecArrangements?.[0] ?? "?"}, ${String(mine.srcReg)}.${mine.vecArrangements?.[1] ?? "?"}, ${String(mine.srcReg2)}.${mine.vecArrangements?.[2] ?? "?"}`,
+        oracle: `${vecShapeProblem}; oracle: ${theirs.mnemonic} ${theirs.operands}`,
       });
       continue;
     }

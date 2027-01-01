@@ -1,0 +1,468 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "area": "shade",
+  "name": "light_grid_2d_f32",
+  "version": "0.0.0",
+  "kind": "routine",
+  "arches": {
+    "x86_64": {
+      "id": "shade/light_grid_2d_f32",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "shade/light_grid_2d_f32",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2949a33fcca35b5dedc4768d8fa62ecafd7d045335d7ec61b88fe83e037236ac",
+        "code_bytes": 406,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "lights",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rsi"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 32
+                }
+              }
+            },
+            {
+              "reg": "rsi",
+              "name": "n_lights",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            },
+            {
+              "reg": "rdx",
+              "name": "grid_hdr",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "mul",
+                  "a": {
+                    "op": "param",
+                    "reg": "rcx"
+                  },
+                  "b": {
+                    "op": "param",
+                    "reg": "r8"
+                  }
+                },
+                "b": {
+                  "op": "const",
+                  "value": 16
+                }
+              }
+            },
+            {
+              "reg": "rcx",
+              "name": "gw",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            },
+            {
+              "reg": "r8",
+              "name": "gh",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "lights_applied",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "r9",
+            "r10",
+            "r11",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r8",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 8,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdx",
+              "rdi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "mul",
+            "a": {
+              "op": "param",
+              "reg": "rcx"
+            },
+            "b": {
+              "op": "param",
+              "reg": "r8"
+            }
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:9618e657b588094cd4dfce7622f1f0786d72f5ab40f69cd55c271b114ad12d7a",
+        "tests/public.json": "sha256:53ea5e45489b4b8a027620dac3f730e4cdb019a1ef1adb23d1b2630b2311b17d",
+        "x86_64/code.hex": "sha256:8749f1cb4ca0cc80af756f240011f165c9ffdc56da7d4c11b31b61e29004aa0b"
+      },
+      "bundle_digest": "sha256:620d6674cb0c8bedfa2ed076e2f9d948039d9fde68ff12948fbd0e221639bb0d",
+      "tests_digest": "sha256:04be218314d983b0067ef71f7e4ba47a5140bc37bc86c45cbfbb93d626915ace"
+    },
+    "arm64": {
+      "id": "shade-arm64/light_grid_2d_f32",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "shade-arm64/light_grid_2d_f32",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:cad62bea864de165ec04423fbd42a420d3e392339bbc37ebfc100c373ddb9bb8",
+        "code_bytes": 284,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "lights",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x1"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 32
+                }
+              }
+            },
+            {
+              "reg": "x1",
+              "name": "n_lights",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            },
+            {
+              "reg": "x2",
+              "name": "grid_hdr",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "mul",
+                  "a": {
+                    "op": "param",
+                    "reg": "x3"
+                  },
+                  "b": {
+                    "op": "param",
+                    "reg": "x4"
+                  }
+                },
+                "b": {
+                  "op": "const",
+                  "value": 16
+                }
+              }
+            },
+            {
+              "reg": "x3",
+              "name": "gw",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            },
+            {
+              "reg": "x4",
+              "name": "gh",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "lights_applied",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v6",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x2",
+              "x0"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "mul",
+            "a": {
+              "op": "param",
+              "reg": "x3"
+            },
+            "b": {
+              "op": "param",
+              "reg": "x4"
+            }
+          }
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:b70b3011ae437954d31b48a086b82ac93c64f14e5b82df0f5c91f55830bd6411",
+        "intent.md": "sha256:9618e657b588094cd4dfce7622f1f0786d72f5ab40f69cd55c271b114ad12d7a",
+        "tests/public.json": "sha256:53ea5e45489b4b8a027620dac3f730e4cdb019a1ef1adb23d1b2630b2311b17d"
+      },
+      "bundle_digest": "sha256:0e28a1f7ca747c8a3a4f10ca60e24ffb40d57c473311345f55d6ca4103e196ae",
+      "tests_digest": "sha256:04be218314d983b0067ef71f7e4ba47a5140bc37bc86c45cbfbb93d626915ace"
+    },
+    "wasm32": {
+      "id": "shade-wasm/light_grid_2d_f32",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "shade-wasm/light_grid_2d_f32",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:1529d4f2d9d43d61be9a1a0ed0a53f50302b9cd8fd3e14992c7347f3b5251e99",
+        "code_bytes": 528,
+        "export": "light_grid_2d_f32",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "lights",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "n_lights",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "grid_hdr",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "gw",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "gh",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "lights_applied",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 65536
+        }
+      },
+      "files": {
+        "intent.md": "sha256:9618e657b588094cd4dfce7622f1f0786d72f5ab40f69cd55c271b114ad12d7a",
+        "wasm32/code.hex": "sha256:b852cd9fb6fe9e33c0383ca1042bfa5a72555d0965a41ba943926a9e0e9fdda5",
+        "wasm32/tests/public.json": "sha256:e2e78011279e44762d0a063486801db2f55e29275c398ff3f25d698a553132c4"
+      },
+      "bundle_digest": "sha256:f818cc36002b1ff602741c74ad9a74a217bc1531fc81a89d09027ba6163d57f2",
+      "tests_digest": "sha256:5b508ed70bd0782e33ea6fc0e8f00be8f8f6889c283b8d35e3970a728e35cb27"
+    }
+  }
+}

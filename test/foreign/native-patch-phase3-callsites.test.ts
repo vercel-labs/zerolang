@@ -1,0 +1,1031 @@
+/**
+ * Phase 3 (PR 3.1) tests for new-segment call-site retargeting (`--placement new-segment`),
+ * relocated PHT (`PF_R`) + new `W^X` code segment (`PF_R|PF_X`) past `.bss`, untouched `orig_va`
+ * fallback tail-jumps, address-taken audit (`target-address-taken` / `--allow-direct-callers-only`),
+ * AArch64 64 KiB page alignment, and exact byte-for-byte revert.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { applyNativePatch, revertNativePatch } from "../../src/foreign/native-patch-apply.ts";
+import { readElf64LayoutForNewSegment } from "../../src/foreign/native-patch-callsites.ts";
+import {
+  bytesToHexLower,
+  computeExpectedOutputDigest,
+  formatHexVa,
+  parseNativePatchManifestJson,
+  type NativePatchManifest,
+} from "../../src/foreign/native-patch-manifest.ts";
+
+const ZERO_BIN = process.env.ZERO_BIN ?? "";
+
+function runCli(args: readonly string[]): { status: number; stdout: string; stderr: string } {
+  const res =
+    ZERO_BIN.length > 0
+      ? spawnSync(ZERO_BIN, args, { encoding: "utf8" })
+      : spawnSync(process.execPath, ["src/cli.ts", ...args], { encoding: "utf8" });
+  return {
+    status: res.status ?? -1,
+    stdout: res.stdout ?? "",
+    stderr: res.stderr ?? "",
+  };
+}
+
+function sha256Hex(buf: Uint8Array): string {
+  return "sha256:" + createHash("sha256").update(buf).digest("hex");
+}
+
+function fresh(tag: string): string {
+  const dir = join(tmpdir(), `zero-p31-${tag}-${String(process.pid)}-${String(Date.now())}-${Math.random().toString(16).slice(2, 8)}`);
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function w16(b: Uint8Array, off: number, v: number): void {
+  b[off] = v & 0xff;
+  b[off + 1] = (v >>> 8) & 0xff;
+}
+
+function w32(b: Uint8Array, off: number, v: number): void {
+  b[off] = v & 0xff;
+  b[off + 1] = (v >>> 8) & 0xff;
+  b[off + 2] = (v >>> 16) & 0xff;
+  b[off + 3] = (v >>> 24) & 0xff;
+}
+
+function w64(b: Uint8Array, off: number, v: number): void {
+  w32(b, off, v >>> 0);
+  w32(b, off + 4, Math.floor(v / 4294967296) >>> 0);
+}
+
+function encodeI32LE(val: number): number[] {
+  return [val & 0xff, (val >>> 8) & 0xff, (val >>> 16) & 0xff, (val >>> 24) & 0xff];
+}
+
+function hasClang(): boolean {
+  const r = spawnSync("clang", ["--version"], { encoding: "utf8" });
+  return r.status === 0;
+}
+
+/**
+ * Builds a minimal hardened ET_DYN PIE ELF64 with:
+ *   - PT_LOAD #0 RX (`0x1000` x86-64 / `0x10000` arm64) holding `syms`
+ *   - PT_LOAD #1 RW with `.bss` (`p_memsz > p_filesz`)
+ *   - PT_GNU_STACK RW (NX)
+ *   - Optional `.dynsym`, `.rela.dyn`, `.init_array` sections for address-taken tests.
+ */
+function buildPhase3SyntheticPie(opts: {
+  machine: 62 | 183;
+  codeBytes: readonly number[];
+  symbols: readonly { name: string; off: number; size: number; binding?: "local" | "global" }[];
+  bssMemsz?: number;
+  dynsymExportTarget?: boolean;
+  relaAddendVa?: number | null;
+  initArrayVa?: number | null;
+}): Uint8Array {
+  const isArm = opts.machine === 183;
+  const baseVa = isArm ? 0x10000 : 0x1000;
+  const codeOff = 0x1000;
+  const codeLen = opts.codeBytes.length;
+  const rwVa = isArm ? 0x20000 : 0x2000;
+  const rwOff = 0x2000;
+  const rwFilesz = 0x100;
+  const rwMemsz = opts.bssMemsz ?? 0x4500; // `.bss` extends past rwVa + rwFilesz!
+
+  const strtab: number[] = [0];
+  const symNameOffs: number[] = [];
+  for (let i = 0; i < opts.symbols.length; i++) {
+    symNameOffs.push(strtab.length);
+    const n = opts.symbols[i]!.name;
+    for (let j = 0; j < n.length; j++) strtab.push(n.charCodeAt(j));
+    strtab.push(0);
+  }
+
+  const shstrtab: number[] = [0];
+  const addSh = (s: string): number => {
+    const o = shstrtab.length;
+    for (let i = 0; i < s.length; i++) shstrtab.push(s.charCodeAt(i));
+    shstrtab.push(0);
+    return o;
+  };
+  const shText = addSh(".text");
+  const shSym = addSh(".symtab");
+  const shStr = addSh(".strtab");
+  const shShstr = addSh(".shstrtab");
+  const shDynsym = opts.dynsymExportTarget ? addSh(".dynsym") : 0;
+  const shRela = opts.relaAddendVa !== undefined && opts.relaAddendVa !== null ? addSh(".rela.dyn") : 0;
+  const shInit = opts.initArrayVa !== undefined && opts.initArrayVa !== null ? addSh(".init_array") : 0;
+
+  let cursor = rwOff + rwFilesz;
+  const align16 = (x: number): number => (x + 15) & ~15;
+
+  cursor = align16(cursor);
+  const symtabOff = cursor;
+  const symtabSize = (1 + opts.symbols.length) * 24;
+  cursor = align16(symtabOff + symtabSize);
+
+  const strtabOff = cursor;
+  cursor = align16(strtabOff + strtab.length);
+
+  let dynsymOff = 0;
+  let dynsymSize = 0;
+  if (opts.dynsymExportTarget) {
+    dynsymOff = cursor;
+    dynsymSize = 2 * 24;
+    cursor = align16(dynsymOff + dynsymSize);
+  }
+
+  let relaOff = 0;
+  let relaSize = 0;
+  let relaVa = 0;
+  if (opts.relaAddendVa !== undefined && opts.relaAddendVa !== null) {
+    relaOff = rwOff + 0x20;
+    relaVa = rwVa + 0x20;
+    relaSize = 24;
+  }
+
+  let initOff = 0;
+  let initSize = 0;
+  if (opts.initArrayVa !== undefined && opts.initArrayVa !== null) {
+    initOff = cursor;
+    initSize = 8;
+    cursor = align16(initOff + initSize);
+  }
+
+  const shstrOff = cursor;
+  cursor = align16(shstrOff + shstrtab.length);
+
+  const shdrOff = cursor;
+  let shCount = 5; // null, .text, .symtab, .strtab, .shstrtab
+  if (opts.dynsymExportTarget) shCount += 1;
+  if (opts.relaAddendVa !== undefined && opts.relaAddendVa !== null) shCount += 1;
+  if (opts.initArrayVa !== undefined && opts.initArrayVa !== null) shCount += 1;
+
+  const buf = new Uint8Array(shdrOff + shCount * 64);
+
+  // ELF64 header
+  buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+  buf[4] = 2; buf[5] = 1; buf[6] = 1;
+  w16(buf, 16, 3); // ET_DYN
+  w16(buf, 18, opts.machine);
+  w32(buf, 20, 1);
+  w64(buf, 24, baseVa);
+  w64(buf, 32, 64); // e_phoff
+  w64(buf, 40, shdrOff);
+  w16(buf, 52, 64);
+  w16(buf, 54, 56);
+  w16(buf, 56, 3); // PT_LOAD RX, PT_LOAD RW (.bss), PT_GNU_STACK RW
+  w16(buf, 58, 64);
+  w16(buf, 60, shCount);
+  w16(buf, 62, 4); // .shstrtab index
+
+  // PT_LOAD #0 RX
+  w32(buf, 64 + 0, 1); w32(buf, 64 + 4, 5);
+  w64(buf, 64 + 8, codeOff); w64(buf, 64 + 16, baseVa); w64(buf, 64 + 24, baseVa);
+  w64(buf, 64 + 32, codeLen); w64(buf, 64 + 40, codeLen); w64(buf, 64 + 48, isArm ? 0x10000 : 0x1000);
+  // PT_LOAD #1 RW with `.bss` (`rwMemsz > rwFilesz`)
+  w32(buf, 120 + 0, 1); w32(buf, 120 + 4, 6);
+  w64(buf, 120 + 8, rwOff); w64(buf, 120 + 16, rwVa); w64(buf, 120 + 24, rwVa);
+  w64(buf, 120 + 32, rwFilesz); w64(buf, 120 + 40, rwMemsz); w64(buf, 120 + 48, isArm ? 0x10000 : 0x1000);
+  // PT_GNU_STACK RW (NX)
+  w32(buf, 176 + 0, 0x6474e551); w32(buf, 176 + 4, 6); w64(buf, 176 + 48, 0x10);
+
+  for (let i = 0; i < codeLen; i++) buf[codeOff + i] = opts.codeBytes[i] as number;
+
+  for (let i = 0; i < opts.symbols.length; i++) {
+    const s = opts.symbols[i]!;
+    const off = symtabOff + (i + 1) * 24;
+    w32(buf, off + 0, symNameOffs[i]!);
+    const bind = s.binding === "local" ? 0 : 1;
+    buf[off + 4] = (bind << 4) | 2; // STT_FUNC
+    w16(buf, off + 6, 1);
+    w64(buf, off + 8, baseVa + s.off);
+    w64(buf, off + 16, s.size);
+  }
+  for (let i = 0; i < strtab.length; i++) buf[strtabOff + i] = strtab[i] as number;
+  for (let i = 0; i < shstrtab.length; i++) buf[shstrOff + i] = shstrtab[i] as number;
+
+  if (opts.dynsymExportTarget) {
+    const s0 = opts.symbols[0]!;
+    const off = dynsymOff + 24;
+    w32(buf, off + 0, symNameOffs[0]!);
+    buf[off + 4] = (1 << 4) | 2; // STB_GLOBAL | STT_FUNC
+    w16(buf, off + 6, 1);
+    w64(buf, off + 8, baseVa + s0.off);
+    w64(buf, off + 16, s0.size);
+  }
+  if (opts.relaAddendVa !== undefined && opts.relaAddendVa !== null) {
+    w64(buf, relaOff + 0, rwVa); // r_offset
+    w32(buf, relaOff + 8, isArm ? 1027 : 8); // R_*_RELATIVE
+    w32(buf, relaOff + 12, 0); // sym=0
+    w64(buf, relaOff + 16, opts.relaAddendVa);
+  }
+  if (opts.initArrayVa !== undefined && opts.initArrayVa !== null) {
+    w64(buf, initOff, opts.initArrayVa);
+  }
+
+  const writeSh = (idx: number, name: number, type: number, flags: number, addr: number, off: number, size: number, link: number, info: number, align: number, entsize: number): void => {
+    const p = shdrOff + idx * 64;
+    w32(buf, p + 0, name); w32(buf, p + 4, type); w64(buf, p + 8, flags);
+    w64(buf, p + 16, addr); w64(buf, p + 24, off); w64(buf, p + 32, size);
+    w32(buf, p + 40, link); w32(buf, p + 44, info); w64(buf, p + 48, align); w64(buf, p + 56, entsize);
+  };
+  writeSh(1, shText, 1, 6, baseVa, codeOff, codeLen, 0, 0, 16, 0);
+  writeSh(2, shSym, 2, 0, 0, symtabOff, symtabSize, 3, 1, 8, 24);
+  writeSh(3, shStr, 3, 0, 0, strtabOff, strtab.length, 0, 0, 1, 0);
+  writeSh(4, shShstr, 3, 0, 0, shstrOff, shstrtab.length, 0, 0, 1, 0);
+  let nextIdx = 5;
+  if (opts.dynsymExportTarget) {
+    writeSh(nextIdx++, shDynsym, 11, 2, 0, dynsymOff, dynsymSize, 3, 1, 8, 24);
+  }
+  if (opts.relaAddendVa !== undefined && opts.relaAddendVa !== null) {
+    writeSh(nextIdx++, shRela, 4, 2, relaVa, relaOff, relaSize, 2, 0, 8, 24);
+  }
+  if (opts.initArrayVa !== undefined && opts.initArrayVa !== null) {
+    writeSh(nextIdx++, shInit, 14, 3, rwVa, initOff, initSize, 0, 0, 8, 8);
+  }
+  return buf;
+}
+
+test("Phase 3.1: real compiled Linux x86-64 dynamic PIE with .interp & .bss — new-segment larger replacement & guarded fallback execute natively under ld.so and revert byte-for-byte", {
+  skip: process.platform !== "linux" || process.arch !== "x64" || !hasClang(),
+}, () => {
+  const dir = fresh("real-pie");
+  try {
+    const srcPath = join(dir, "pie_p3.c");
+    const binPath = join(dir, "pie_p3");
+    writeFileSync(
+      srcPath,
+      [
+        "#include <stdint.h>",
+        "#include <stdio.h>",
+        "static volatile unsigned char big_bss[65536];",
+        "__attribute__((noinline))",
+        "static uint64_t hot_calc(uint64_t x) {",
+        "  uint64_t acc = x * 3ULL;",
+        "  return acc + 7ULL;",
+        "}",
+        "int main(void) {",
+        "  big_bss[0] = 1;",
+        "  big_bss[65535] = 2;",
+        "  uint64_t a = hot_calc(5ULL);",
+        "  uint64_t b = hot_calc(20ULL);",
+        "  uint64_t c = hot_calc(0ULL);",
+        "  printf(\"%llu %llu %llu %u %u\\n\",",
+        "    (unsigned long long)a,",
+        "    (unsigned long long)b,",
+        "    (unsigned long long)c,",
+        "    (unsigned)big_bss[0],",
+        "    (unsigned)big_bss[65535]);",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const cc = spawnSync("clang", ["-O2", "-fPIE", "-pie", "-Wl,-z,relro,-z,now,-z,noexecstack", srcPath, "-o", binPath], {
+      encoding: "utf8",
+    });
+    assert.equal(cc.status, 0, cc.stderr);
+
+    // Baseline execution
+    const baseRun = spawnSync(binPath, [], { encoding: "utf8" });
+    assert.equal(baseRun.status, 0, baseRun.stderr);
+    assert.equal(baseRun.stdout.trim(), "22 67 7 1 2");
+
+    const origBytes = new Uint8Array(readFileSync(binPath));
+    const origSha = sha256Hex(origBytes);
+    const layoutRes = readElf64LayoutForNewSegment(origBytes, "linux-x86_64");
+    assert.equal(layoutRes.ok, true, layoutRes.ok ? "" : layoutRes.message);
+    const layout = layoutRes.layout;
+
+    // 1A. Larger-than-slot pure replacement (padded with NOPs to 48 bytes > hot_calc's ~10 B slot):
+    //     computes `x * 3 + 7` via `lea rax, [rdi + rdi*2 + 7]; nop*40; ret`
+    const largerRepl = [0x48, 0x8d, 0x44, 0x7f, 0x07, ...new Array<number>(40).fill(0x90), 0xc3];
+    const rChk1 = runCli([
+      "native-patch-check",
+      "--elf", binPath,
+      "--symbol", "hot_calc",
+      "--placement", "new-segment",
+      "--hex", bytesToHexLower(largerRepl),
+    ]);
+    assert.equal(rChk1.status, 0, rChk1.stdout + rChk1.stderr);
+    const chk1Obj = JSON.parse(rChk1.stdout) as {
+      ok: boolean;
+      fast_vaddr: string;
+      direct_call_sites: number;
+      fallback_jumps: number;
+      target_symbol: { vaddr: string; file_offset: number; size: number };
+      proposed_manifest: NativePatchManifest;
+    };
+    assert.equal(chk1Obj.ok, true);
+    assert.ok(chk1Obj.direct_call_sites >= 3, `expected >= 3 call sites, got ${String(chk1Obj.direct_call_sites)}`);
+    assert.equal(chk1Obj.fallback_jumps, 0);
+    assert.ok(largerRepl.length > chk1Obj.target_symbol.size, "replacement should exceed original in-place slot size");
+
+    const man1Path = join(dir, "man1.json");
+    const patched1Path = join(dir, "pie_p3.patched1");
+    const rcpt1Path = join(dir, "rcpt1.json");
+    const rev1Path = join(dir, "pie_p3.reverted1");
+    writeFileSync(man1Path, JSON.stringify(chk1Obj.proposed_manifest, null, 2));
+
+    const rApp1 = runCli([
+      "native-patch-apply",
+      "--elf", binPath,
+      "--manifest", man1Path,
+      "--out", patched1Path,
+      "--receipt", rcpt1Path,
+    ]);
+    assert.equal(rApp1.status, 0, rApp1.stdout + rApp1.stderr);
+
+    // Confirm `orig_va` bytes in patched binary are 100% UNTOUCHED!
+    const patched1Bytes = new Uint8Array(readFileSync(patched1Path));
+    const slotStart = chk1Obj.target_symbol.file_offset;
+    const slotEnd = slotStart + chk1Obj.target_symbol.size;
+    assert.deepEqual(patched1Bytes.subarray(slotStart, slotEnd), origBytes.subarray(slotStart, slotEnd));
+
+    // EXECUTE patched dynamic PIE natively under Linux ld.so!
+    const run1 = spawnSync(patched1Path, [], { encoding: "utf8" });
+    assert.equal(run1.status, 0, run1.stderr);
+    assert.equal(run1.stdout.trim(), "22 67 7 1 2");
+
+    // Exact byte-for-byte revert!
+    const rRev1 = runCli([
+      "native-patch-revert",
+      "--elf", patched1Path,
+      "--manifest", man1Path,
+      "--out", rev1Path,
+    ]);
+    assert.equal(rRev1.status, 0, rRev1.stdout + rRev1.stderr);
+    const rev1Bytes = new Uint8Array(readFileSync(rev1Path));
+    assert.equal(rev1Bytes.length, origBytes.length);
+    assert.equal(sha256Hex(rev1Bytes), origSha);
+
+    // 1B. Guarded fast path at `fast_va` with fallback tail-jump (`jmp orig_va`) to untouched `orig_va`!
+    //     Guard: `cmp rdi, 16 (48 83 ff 10); jae +10 (73 0a)` -> strictly read-only!
+    //     Fast path (`x < 16`): `lea rax, [rdi + rdi*2 + 7] (48 8d 44 7f 07); add rax, 1000?` ->
+    //       use `lea rax, [rdi + rdi*2 + 107] (48 8d 44 7f 6b); nop*4 (90*4); ret (c3)` (10 bytes!)
+    //       so x=5 -> 122, x=0 -> 107 (proves fast_va ran for x < 16!),
+    //     Fallback (`x >= 16` at offset 16): `jmp orig_va` (`e9 <rel32>`) ->
+    //       x=20 -> untouched orig_va returns 67 (proves fallback tail-jumped cleanly to orig_va!)
+    const fastVa = layout.rxVaddr;
+    const origVa = parseInt(chk1Obj.target_symbol.vaddr, 16);
+    const fbInsnOff = 16;
+    const fbRel32 = origVa - (fastVa + fbInsnOff + 5);
+    const guardedFastRepl = [
+      0x48, 0x83, 0xff, 0x10,       // 0..4:   cmp rdi, 16
+      0x73, 0x0a,                   // 4..6:   jae +10 -> offset 16 (fallback)
+      0x48, 0x8d, 0x44, 0x7f, 0x6b, // 6..11:  lea rax, [rdi + rdi*2 + 107] (fast path marker +100!)
+      0x90, 0x90, 0x90, 0x90,       // 11..15: nop*4
+      0xc3,                         // 15..16: ret
+      0xe9, ...encodeI32LE(fbRel32), // 16..21: jmp orig_va (untouched original!)
+    ];
+    const rChk2 = runCli([
+      "native-patch-check",
+      "--elf", binPath,
+      "--symbol", "hot_calc",
+      "--placement", "new-segment",
+      "--hex", bytesToHexLower(guardedFastRepl),
+      "--clobber-basis", "verified-callers-dead",
+      "--extra-clobbers", "rflags",
+      "--clobber-justification", "test fixture verifies guarded fast path + fallback tail-jump",
+    ]);
+    assert.equal(rChk2.status, 0, rChk2.stdout + rChk2.stderr);
+    const chk2Obj = JSON.parse(rChk2.stdout) as {
+      ok: boolean;
+      fallback_jumps: number;
+      proposed_manifest: NativePatchManifest;
+    };
+    assert.equal(chk2Obj.ok, true);
+    assert.equal(chk2Obj.fallback_jumps, 1);
+
+    const man2Path = join(dir, "man2.json");
+    const patched2Path = join(dir, "pie_p3.patched2");
+    const rev2Path = join(dir, "pie_p3.reverted2");
+    writeFileSync(man2Path, JSON.stringify(chk2Obj.proposed_manifest, null, 2));
+    const rApp2 = runCli(["native-patch-apply", "--elf", binPath, "--manifest", man2Path, "--out", patched2Path]);
+    assert.equal(rApp2.status, 0, rApp2.stdout + rApp2.stderr);
+
+    // Execute patched PIE natively under Linux ld.so:
+    //   hot_calc(5)  -> fast_va -> 122
+    //   hot_calc(20) -> fallback `jmp orig_va` -> untouched orig_va -> 67
+    //   hot_calc(0)  -> fast_va -> 107
+    //   big_bss[0]=1, big_bss[65535]=2
+    const run2 = spawnSync(patched2Path, [], { encoding: "utf8" });
+    assert.equal(run2.status, 0, run2.stderr);
+    assert.equal(run2.stdout.trim(), "122 67 107 1 2");
+
+    // Exact byte-for-byte revert!
+    const rRev2 = runCli(["native-patch-revert", "--elf", patched2Path, "--manifest", man2Path, "--out", rev2Path]);
+    assert.equal(rRev2.status, 0, rRev2.stdout + rRev2.stderr);
+    assert.equal(sha256Hex(new Uint8Array(readFileSync(rev2Path))), origSha);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Phase 3.1: AArch64 new-segment enforces 64 KiB page alignment (0x10000), retargets bl imm26, validates b orig_va fallback, and reverts byte-for-byte", () => {
+  const dir = fresh("arm64-p3");
+  try {
+    // baseVa = 0x10000:
+    //   0x10000..0x10008: fn_target (`add x0, x0, x0, lsl #1; ret` = 00 04 00 8b c0 03 5f d6)
+    //   0x10008..0x10018: caller (`bl -8` = 0x97fffffe; `bl -12` = 0x97fffffd; `ret` = 0xd65f03c0; `nop`)
+    const code = [
+      0x00, 0x04, 0x00, 0x8b, // add x0, x0, x0, lsl #1
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+      0xfe, 0xff, 0xff, 0x97, // bl 0x10000 (from 0x10008)
+      0xfd, 0xff, 0xff, 0x97, // bl 0x10000 (from 0x1000c)
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+      0x1f, 0x20, 0x03, 0xd5, // nop
+    ];
+    const elfBytes = buildPhase3SyntheticPie({
+      machine: 183,
+      codeBytes: code,
+      symbols: [
+        { name: "fn_target", off: 0, size: 8, binding: "global" },
+        { name: "caller", off: 8, size: 16, binding: "global" },
+      ],
+      bssMemsz: 0x12000, // RW at 0x20000..0x32000 -> roVaddr=0x40000, rxVaddr=0x50000!
+    });
+    const elfPath = join(dir, "arm64.elf");
+    writeFileSync(elfPath, elfBytes);
+
+    const layoutRes = readElf64LayoutForNewSegment(elfBytes, "linux-aarch64");
+    assert.equal(layoutRes.ok, true);
+    assert.equal(layoutRes.layout.pageSize, 0x10000);
+    assert.equal(layoutRes.layout.roVaddr % 0x10000, 0);
+    assert.equal(layoutRes.layout.rxVaddr % 0x10000, 0);
+    assert.equal(layoutRes.layout.roVaddr, 0x40000);
+    assert.equal(layoutRes.layout.rxVaddr, 0x50000);
+
+    // Guarded AArch64 replacement at 0x50000 with `cbz x0, +8` -> `b 0x10000` (delta = -0x4000c = -65539 * 4)
+    const fbOff = 12;
+    const fbDelta = 0x10000 - (0x50000 + fbOff);
+    const fbWord = (0x14000000 | (((fbDelta / 4) | 0) & 0x03ffffff)) >>> 0;
+    const armRepl = [
+      0x60, 0x00, 0x00, 0xb4, // 0:  cbz x0, +12 (offset 12 = fallback!)
+      0x00, 0x04, 0x00, 0x8b, // 4:  add x0, x0, x0, lsl #1
+      0xc0, 0x03, 0x5f, 0xd6, // 8:  ret
+      fbWord & 0xff, (fbWord >>> 8) & 0xff, (fbWord >>> 16) & 0xff, (fbWord >>> 24) & 0xff, // 12: b 0x10000
+    ];
+
+    const rChk = runCli([
+      "native-patch-check", "--elf", elfPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", bytesToHexLower(armRepl),
+    ]);
+    assert.equal(rChk.status, 0, rChk.stdout + rChk.stderr);
+    const chkObj = JSON.parse(rChk.stdout) as {
+      fast_vaddr: string;
+      direct_call_sites: number;
+      fallback_jumps: number;
+      proposed_manifest: NativePatchManifest;
+    };
+    assert.equal(chkObj.fast_vaddr, "0x50000");
+    assert.equal(chkObj.direct_call_sites, 2);
+    assert.equal(chkObj.fallback_jumps, 1);
+
+    const manPath = join(dir, "arm64-man.json");
+    const outPath = join(dir, "arm64-patched.elf");
+    const revPath = join(dir, "arm64-reverted.elf");
+    writeFileSync(manPath, JSON.stringify(chkObj.proposed_manifest, null, 2));
+    const rApp = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", manPath, "--out", outPath]);
+    assert.equal(rApp.status, 0, rApp.stdout + rApp.stderr);
+    const rRev = runCli(["native-patch-revert", "--elf", outPath, "--manifest", manPath, "--out", revPath]);
+    assert.equal(rRev.status, 0, rRev.stdout + rRev.stderr);
+    assert.equal(sha256Hex(new Uint8Array(readFileSync(revPath))), sha256Hex(elfBytes));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Phase 3.1: address-taken targets refused fail-closed by default (lea [rip], .rela.dyn, .init_array, .dynsym); --allow-direct-callers-only opts in", () => {
+  const dir = fresh("addr-taken");
+  try {
+    const replHex = "488d047fc3"; // lea rax, [rdi + rdi*2]; ret
+    // fn_target at 0x1000 (5 B): lea rax, [rdi + rdi*2]; ret
+    // caller at 0x1008: call 0x1000 (e8 f3 ff ff ff); ret (c3)
+    const baseCode = [
+      0x48, 0x8d, 0x04, 0x7f, 0xc3, 0x90, 0x90, 0x90,
+      0xe8, 0xf3, 0xff, 0xff, 0xff, 0xc3, 0x90, 0x90,
+    ];
+    // Variant with `lea rax, [rip - 21]` at 0x100e -> 0x1015 - 21 = 0x1000!
+    const leaCode = [
+      0x48, 0x8d, 0x04, 0x7f, 0xc3, 0x90, 0x90, 0x90,
+      0xe8, 0xf3, 0xff, 0xff, 0xff, 0x90,
+      0x48, 0x8d, 0x05, 0xeb, 0xff, 0xff, 0xff, // lea rax, [rip - 21] -> 0x1000!
+      0xc3,
+    ];
+
+    const cases: readonly { label: string; elf: Uint8Array }[] = [
+      {
+        label: "pcrel_lea",
+        elf: buildPhase3SyntheticPie({
+          machine: 62,
+          codeBytes: leaCode,
+          symbols: [
+            { name: "fn_target", off: 0, size: 5, binding: "local" },
+            { name: "caller", off: 8, size: leaCode.length - 8, binding: "global" },
+          ],
+        }),
+      },
+      {
+        label: "rela_dyn",
+        elf: buildPhase3SyntheticPie({
+          machine: 62,
+          codeBytes: baseCode,
+          symbols: [
+            { name: "fn_target", off: 0, size: 5, binding: "local" },
+            { name: "caller", off: 8, size: 8, binding: "global" },
+          ],
+          relaAddendVa: 0x1000,
+        }),
+      },
+      {
+        label: "init_array",
+        elf: buildPhase3SyntheticPie({
+          machine: 62,
+          codeBytes: baseCode,
+          symbols: [
+            { name: "fn_target", off: 0, size: 5, binding: "local" },
+            { name: "caller", off: 8, size: 8, binding: "global" },
+          ],
+          initArrayVa: 0x1000,
+        }),
+      },
+      {
+        label: "dynsym_export",
+        elf: buildPhase3SyntheticPie({
+          machine: 62,
+          codeBytes: baseCode,
+          symbols: [
+            { name: "fn_target", off: 0, size: 5, binding: "global" },
+            { name: "caller", off: 8, size: 8, binding: "global" },
+          ],
+          dynsymExportTarget: true,
+        }),
+      },
+    ];
+
+    for (let i = 0; i < cases.length; i++) {
+      const tc = cases[i]!;
+      const elfPath = join(dir, `${tc.label}.elf`);
+      writeFileSync(elfPath, tc.elf);
+
+      // Default: MUST FAIL CLOSED with `target-address-taken`
+      const rDef = runCli([
+        "native-patch-check", "--elf", elfPath, "--symbol", "fn_target",
+        "--placement", "new-segment", "--hex", replHex,
+      ]);
+      assert.equal(rDef.status, 1, `expected default refusal for ${tc.label}`);
+      assert.equal((JSON.parse(rDef.stdout) as { code: string }).code, "target-address-taken");
+
+      // With `--allow-direct-callers-only`: MUST PASS check & apply, recording `direct_callers_only: true`
+      const rOpt = runCli([
+        "native-patch-check", "--elf", elfPath, "--symbol", "fn_target",
+        "--placement", "new-segment", "--allow-direct-callers-only", "--hex", replHex,
+      ]);
+      assert.equal(rOpt.status, 0, `${tc.label} opt-in failed: ${rOpt.stdout}${rOpt.stderr}`);
+      const optObj = JSON.parse(rOpt.stdout) as {
+        address_taken_refs: { kind: string }[];
+        proposed_manifest: NativePatchManifest;
+      };
+      assert.ok(optObj.address_taken_refs.length >= 1);
+      assert.equal(optObj.proposed_manifest.direct_callers_only, true);
+
+      // Apply without `direct_callers_only` flag in hand-edited manifest -> STILL REFUSED by apply!
+      const badMan: NativePatchManifest = { ...optObj.proposed_manifest };
+      delete badMan.direct_callers_only;
+      const rBadApp = applyNativePatch(tc.elf, badMan);
+      assert.equal(rBadApp.ok, false);
+      if (rBadApp.ok === false) assert.equal(rBadApp.code, "target-address-taken");
+
+      // Apply with `direct_callers_only: true` -> PASSES!
+      const rGoodApp = applyNativePatch(tc.elf, optObj.proposed_manifest);
+      assert.equal(rGoodApp.ok, true, rGoodApp.ok ? "" : rGoodApp.message);
+      if (rGoodApp.ok) assert.equal(rGoodApp.receipt.direct_callers_only, true);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Phase 3.1: fail-closed security matrix (.bss overlap, page misalignment, W^X, tampered PHT, orig-slot touch, impure fallback guard, unsymbolized caller, gap padding)", () => {
+  const dir = fresh("sec-matrix");
+  try {
+    const baseCode = [
+      0x48, 0x8d, 0x04, 0x7f, 0xc3, 0x90, 0x90, 0x90, // 0x1000: fn_target
+      0xe8, 0xf3, 0xff, 0xff, 0xff, 0xc3, 0x90, 0x90, // 0x1008: caller
+    ];
+    const elfBytes = buildPhase3SyntheticPie({
+      machine: 62,
+      codeBytes: baseCode,
+      symbols: [
+        { name: "fn_target", off: 0, size: 5, binding: "local" },
+        { name: "caller", off: 8, size: 8, binding: "global" },
+      ],
+      bssMemsz: 0x4500, // RW segment ends at 0x6500 -> roVaddr=0x7000, rxVaddr=0x8000
+    });
+    const elfPath = join(dir, "base.elf");
+    writeFileSync(elfPath, elfBytes);
+
+    const replHex = "488d047fc3";
+    const rOk = runCli([
+      "native-patch-check", "--elf", elfPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", replHex,
+    ]);
+    assert.equal(rOk.status, 0, rOk.stdout + rOk.stderr);
+    const validMan = (JSON.parse(rOk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest;
+
+    // 1. Overlapping `.bss`: vaddr 0x5000 < 0x6500 -> refused with `elf-bss-overlap`!
+    const bssOverlapMan: NativePatchManifest = {
+      ...validMan,
+      append_pages: validMan.append_pages!.map((p) => (p.kind === "pht_ro" ? { ...p, vaddr: "0x5000" } : p)),
+    };
+    const rBss = applyNativePatch(elfBytes, bssOverlapMan);
+    assert.equal(rBss.ok, false);
+    if (rBss.ok === false) assert.equal(rBss.code, "elf-bss-overlap");
+
+    // 2. Misaligned page vaddr (`0x7080` % 0x1000 != 0) -> refused with `elf-page-size-unsupported`!
+    const misalignMan: NativePatchManifest = {
+      ...validMan,
+      append_pages: validMan.append_pages!.map((p) => (p.kind === "pht_ro" ? { ...p, vaddr: "0x7080" } : p)),
+    };
+    const rAlign = applyNativePatch(elfBytes, misalignMan);
+    assert.equal(rAlign.ok, false);
+    if (rAlign.ok === false) assert.equal(rAlign.code, "elf-page-size-unsupported");
+
+    // 3. W^X violation (`flags: 7` on `code_rx` in manifest JSON) -> parser refuses `elf-relro-or-nx-violated`!
+    const wxJson = JSON.stringify({
+      ...validMan,
+      append_pages: validMan.append_pages!.map((p) => (p.kind === "code_rx" ? { ...p, flags: 7 } : p)),
+    });
+    const rWx = parseNativePatchManifestJson(wxJson);
+    assert.equal(rWx.ok, false);
+    if (rWx.ok === false) assert.equal(rWx.code, "elf-relro-or-nx-violated");
+
+    // 4. Tampered `pht_ro` bytes (flipping new code PT_LOAD flags from 5 to 7) -> `pht-bytes-mismatch`!
+    const phtOrig = validMan.append_pages!.find((p) => p.kind === "pht_ro")!;
+    const phtModHex = phtOrig.hex.slice(0, phtOrig.hex.length - 104) + "07" + phtOrig.hex.slice(phtOrig.hex.length - 102);
+    const tamperedPhtMan: NativePatchManifest = {
+      ...validMan,
+      append_pages: validMan.append_pages!.map((p) => (p.kind === "pht_ro" ? { ...p, hex: phtModHex } : p)),
+    };
+    const rPht = applyNativePatch(elfBytes, tamperedPhtMan);
+    assert.equal(rPht.ok, false);
+    if (rPht.ok === false) assert.equal(rPht.code, "pht-bytes-mismatch");
+
+    // 5. Splice touching untouched `[orig_va, orig_va + orig_size)` -> `orig-slot-must-stay-untouched`!
+    const touchOrigMan: NativePatchManifest = {
+      ...validMan,
+      splices: [
+        ...validMan.splices,
+        {
+          label: "bad_orig_touch",
+          kind: "call_site",
+          file_offset: 0x1000,
+          vaddr: "0x1000",
+          length: 5,
+          expected_hex: "488d047fc3",
+          new_hex: "90909090c3",
+        },
+      ],
+    };
+    const rOrigTouch = applyNativePatch(elfBytes, touchOrigMan);
+    assert.equal(rOrigTouch.ok, false);
+    if (rOrigTouch.ok === false) assert.equal(rOrigTouch.code, "orig-slot-must-stay-untouched");
+
+    // 6. Impure fallback guard (writes `rcx` before `jmp orig_va`) -> `patch-fallback-guard-impure`!
+    const fastVa = parseInt(validMan.fast_vaddr!, 16);
+    const fbRel = 0x1000 - (fastVa + 12 + 5);
+    // mov rcx, rdi (48 89 f9); cmp rdi, 16 (48 83 ff 10); jae +5 (73 05); lea rax,[rdi+rdi*2] (48 8d 04 7f); ret (c3); jmp orig_va
+    const impureGuard = [
+      0x48, 0x89, 0xf9,             // impure GPR write BEFORE fallback!
+      0x48, 0x83, 0xff, 0x10,       // cmp rdi, 16
+      0x73, 0x05,                   // jae +5 -> offset 14 (wait: 3+4+2=9, +5=14)
+      0x48, 0x8d, 0x04, 0x7f,       // 9..13
+      0xc3,                         // 13..14
+      0xe9, ...encodeI32LE(0x1000 - (fastVa + 14 + 5)),
+    ];
+    void fbRel;
+    const rImpure = runCli([
+      "native-patch-check", "--elf", elfPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", bytesToHexLower(impureGuard),
+      "--clobber-basis", "verified-callers-dead", "--extra-clobbers", "rcx,rflags",
+      "--clobber-justification", "testing impure fallback guard refusal",
+    ]);
+    assert.equal(rImpure.status, 1);
+    assert.equal((JSON.parse(rImpure.stdout) as { code: string }).code, "patch-fallback-guard-impure");
+
+    // 7. Unsymbolized caller calling `fn_target` -> `call-site-unsymbolized-caller`!
+    const unsymElf = buildPhase3SyntheticPie({
+      machine: 62,
+      codeBytes: baseCode,
+      symbols: [
+        { name: "fn_target", off: 0, size: 5, binding: "local" },
+        // caller at 0x1008 is NOT symbolized!
+      ],
+    });
+    const unsymPath = join(dir, "unsym.elf");
+    writeFileSync(unsymPath, unsymElf);
+    const rUnsym = runCli([
+      "native-patch-check", "--elf", unsymPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", replHex,
+    ]);
+    assert.equal(rUnsym.status, 1);
+    assert.equal((JSON.parse(rUnsym.stdout) as { code: string }).code, "call-site-unsymbolized-caller");
+
+    // 8. Revert refuses non-zero byte tampered in alignment gap!
+    const appOk = applyNativePatch(elfBytes, validMan);
+    assert.equal(appOk.ok, true);
+    if (appOk.ok) {
+      const tamperedOut = new Uint8Array(appOk.outputBytes);
+      tamperedOut[elfBytes.length] = 0xaa; // tamper gap byte between input end and roFileOffset!
+      const badRevMan: NativePatchManifest = {
+        ...validMan,
+        expected_output_sha256: sha256Hex(tamperedOut),
+      };
+      const rBadRev = revertNativePatch(tamperedOut, badRevMan);
+      assert.equal(rBadRev.ok, false);
+      if (rBadRev.ok === false) assert.equal(rBadRev.code, "patched-padding-mismatch");
+    }
+
+    // 9. Hand-crafted `call_site` splice targeting a non-executable `.data` byte that happens to
+    //    resemble `e8 <disp>` -> refused by apply with `call-site-unverified`!
+    const dataFakeElf = new Uint8Array(elfBytes);
+    // RW segment is at fileOffset 0x2000, vaddr 0x2000; put `e8 fb ef ff ff` (0x2005 - 0x1005 = 0x1000!)
+    const fakeDisp = 0x1000 - (0x2000 + 5);
+    dataFakeElf[0x2000] = 0xe8;
+    const fakeDispBytes = encodeI32LE(fakeDisp);
+    for (let k = 0; k < 4; k++) dataFakeElf[0x2001 + k] = fakeDispBytes[k] as number;
+    const fakeNewDisp = parseInt(validMan.fast_vaddr!, 16) - (0x2000 + 5);
+    const fakeCallMan: NativePatchManifest = {
+      ...validMan,
+      input_binary_sha256: sha256Hex(dataFakeElf),
+      splices: [
+        ...validMan.splices,
+        {
+          label: "fake_data_call_site",
+          kind: "call_site",
+          file_offset: 0x2000,
+          vaddr: "0x2000",
+          length: 5,
+          expected_hex: bytesToHexLower([0xe8, ...fakeDispBytes]),
+          new_hex: bytesToHexLower([0xe8, ...encodeI32LE(fakeNewDisp)]),
+        },
+      ],
+    };
+    const rFakeSite = applyNativePatch(dataFakeElf, fakeCallMan);
+    assert.equal(rFakeSite.ok, false);
+    if (rFakeSite.ok === false) assert.equal(rFakeSite.code, "call-site-unverified");
+
+    // 10. Security Review on c9b8e71 (1): impure write BEFORE an internal unconditional `jmp`
+    //     that jumps to the fallback `jmp orig_va` MUST be refused in BOTH check and apply!
+    //     0..3:   cmp rdi, 16 (48 83 ff 10 -> 4 B, offset 0..4)
+    //     4..6:   jb +4 -> offset 10 (72 04)
+    //     6..8:   xor edi, edi (31 ff -> corrupts arg reg rdi!)
+    //     8..10:  jmp +5 -> offset 15 (eb 05 -> internal unconditional jmp to fallback!)
+    //     10..14: lea rax, [rdi + rdi*2] (48 8d 04 7f)
+    //     14..15: ret (c3)
+    //     15..20: jmp orig_va (e9 <rel32>)
+    const impureViaJmp = [
+      0x48, 0x83, 0xff, 0x10,
+      0x72, 0x04,
+      0x31, 0xff,
+      0xeb, 0x05,
+      0x48, 0x8d, 0x04, 0x7f,
+      0xc3,
+      0xe9, ...encodeI32LE(0x1000 - (fastVa + 15 + 5)),
+    ];
+    const rImpJmpChk = runCli([
+      "native-patch-check", "--elf", elfPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", bytesToHexLower(impureViaJmp),
+      "--clobber-basis", "verified-callers-dead", "--extra-clobbers", "rdi,rflags",
+      "--clobber-justification", "testing impure write before internal jmp to fallback",
+    ]);
+    assert.equal(rImpJmpChk.status, 1, "check must refuse impure write before internal jmp to fallback");
+    assert.equal((JSON.parse(rImpJmpChk.stdout) as { code: string }).code, "patch-fallback-guard-impure");
+
+    // Also verify apply refuses a hand-crafted manifest containing `impureViaJmp`!
+    const impJmpLayout = readElf64LayoutForNewSegment(elfBytes, "linux-x86_64");
+    assert.equal(impJmpLayout.ok, true);
+    const impJmpMan: NativePatchManifest = {
+      ...validMan,
+      clobber_assumption: {
+        basis: "verified-callers-dead",
+        extra_clobbers: ["rdi", "rflags"],
+        justification: "testing impure write before internal jmp to fallback",
+      },
+      append_pages: validMan.append_pages!.map((p) => {
+        if (p.kind === "code_rx") return { ...p, length: impureViaJmp.length, hex: bytesToHexLower(impureViaJmp) };
+        // Update pht_ro's rxCodeSize field to match impureViaJmp.length
+        const ph = new Uint8Array(p.hex.length / 2);
+        for (let b = 0; b < ph.length; b++) ph[b] = parseInt(p.hex.slice(b * 2, b * 2 + 2), 16);
+        w64(ph, ph.length - 24, impureViaJmp.length);
+        w64(ph, ph.length - 16, impureViaJmp.length);
+        return { ...p, hex: bytesToHexLower(ph) };
+      }),
+    };
+    const impJmpDigest = computeExpectedOutputDigest(elfBytes, impJmpMan.splices, impJmpMan.append_pages);
+    assert.equal(impJmpDigest.ok, true);
+    impJmpMan.expected_output_sha256 = impJmpDigest.sha256;
+    impJmpMan.expected_output_bytes = impJmpDigest.outputBytes;
+    const rImpJmpApp = applyNativePatch(elfBytes, impJmpMan);
+    assert.equal(rImpJmpApp.ok, false, "apply must refuse impure write before internal jmp to fallback");
+    if (rImpJmpApp.ok === false) assert.equal(rImpJmpApp.code, "patch-fallback-guard-impure");
+
+    // 10b. AArch64 equivalent of Finding (1): write `x0` before internal unconditional `b` to fallback `b orig_va`
+    const armCode = [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6,
+      0xfe, 0xff, 0xff, 0x97, 0xc0, 0x03, 0x5f, 0xd6,
+    ];
+    const armElf = buildPhase3SyntheticPie({
+      machine: 183,
+      codeBytes: armCode,
+      symbols: [
+        { name: "fn_target", off: 0, size: 8, binding: "global" },
+        { name: "caller", off: 8, size: 8, binding: "global" },
+      ],
+      bssMemsz: 0x12000, // rxVaddr = 0x50000
+    });
+    const armElfPath = join(dir, "arm-impure-b.elf");
+    writeFileSync(armElfPath, armElf);
+    // 0:  cbnz x0, +12 -> offset 12 (fast)       (0x35000060? use 64-bit cbnz x0, +12 = 0xb5000060)
+    // 4:  movz x0, #0 (0xd2800000) -> corrupts x0!
+    // 8:  b +12 -> offset 20 (0x14000003 -> internal unconditional b to fallback!)
+    // 12: add x0, x0, x0, lsl #1 (0x8b000400)
+    // 16: ret (0xd65f03c0)
+    // 20: b 0x10000 (from 0x50014: delta = 0x10000 - 0x50014 = -0x40014)
+    const armFbDelta = 0x10000 - (0x50000 + 20);
+    const armFbW = (0x14000000 | (((armFbDelta / 4) | 0) & 0x03ffffff)) >>> 0;
+    const armImpureViaB = [
+      0x60, 0x00, 0x00, 0xb5, // 0:  cbnz x0, +12
+      0x00, 0x00, 0x80, 0xd2, // 4:  movz x0, #0 (impure!)
+      0x03, 0x00, 0x00, 0x14, // 8:  b +12 -> 20 (internal unconditional b!)
+      0x00, 0x04, 0x00, 0x8b, // 12: add x0, x0, x0, lsl #1
+      0xc0, 0x03, 0x5f, 0xd6, // 16: ret
+      armFbW & 0xff, (armFbW >>> 8) & 0xff, (armFbW >>> 16) & 0xff, (armFbW >>> 24) & 0xff,
+    ];
+    const rArmImpB = runCli([
+      "native-patch-check", "--elf", armElfPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", bytesToHexLower(armImpureViaB),
+    ]);
+    assert.equal(rArmImpB.status, 1, "AArch64 check must refuse impure write before internal b to fallback");
+    assert.equal((JSON.parse(rArmImpB.stdout) as { code: string }).code, "patch-fallback-guard-impure");
+
+    // 11. Security Review on c9b8e71 (2): branching into the operand/displacement bytes of a
+    //     5-byte `jmp orig_va` (`e9 <rel32>`) MUST be refused with `patch-mid-instruction-branch`
+    //     in BOTH check and apply (even when offset 13 is ALSO reachable from offset 11 so all
+    //     bytes of the synthetic `nop*4; ret` would otherwise pass `verifyLeaf`!).
+    //     0..4:   cmp rdi, 16 (48 83 ff 10)
+    //     4..6:   je +9 -> offset 15 (74 09 -> lands INSIDE `e9`'s displacement bytes at 13..18!)
+    //     6..8:   ja +5 -> offset 13 (77 05 -> reaches offset 13!)
+    //     8..12:  lea rax, [rdi + rdi*2] (48 8d 04 7f)
+    //     12..13: ret (c3)
+    //     13..18: jmp orig_va (e9 <rel32>)  <-- offset 15 is byte +2 of `e9`!
+    const midInsnRepl = [
+      0x48, 0x83, 0xff, 0x10,
+      0x74, 0x09, // 6 + 9 = 15 (inside 5-byte `e9` at 13..18!)
+      0x77, 0x05, // 8 + 5 = 13 (fallback start!)
+      0x48, 0x8d, 0x04, 0x7f,
+      0xc3,
+      0xe9, ...encodeI32LE(0x1000 - (fastVa + 13 + 5)),
+    ];
+    const rMidChk = runCli([
+      "native-patch-check", "--elf", elfPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", bytesToHexLower(midInsnRepl),
+      "--clobber-basis", "verified-callers-dead", "--extra-clobbers", "rflags",
+      "--clobber-justification", "testing branch into fallback jmp displacement refusal",
+    ]);
+    assert.equal(rMidChk.status, 1, "check must refuse branch targeting displacement bytes of fallback jmp");
+    assert.equal((JSON.parse(rMidChk.stdout) as { code: string }).code, "patch-mid-instruction-branch");
+
+    const midMan: NativePatchManifest = {
+      ...validMan,
+      clobber_assumption: {
+        basis: "verified-callers-dead",
+        extra_clobbers: ["rflags"],
+        justification: "testing branch into fallback jmp displacement refusal",
+      },
+      append_pages: validMan.append_pages!.map((p) => {
+        if (p.kind === "code_rx") return { ...p, length: midInsnRepl.length, hex: bytesToHexLower(midInsnRepl) };
+        const ph = new Uint8Array(p.hex.length / 2);
+        for (let b = 0; b < ph.length; b++) ph[b] = parseInt(p.hex.slice(b * 2, b * 2 + 2), 16);
+        w64(ph, ph.length - 24, midInsnRepl.length);
+        w64(ph, ph.length - 16, midInsnRepl.length);
+        return { ...p, hex: bytesToHexLower(ph) };
+      }),
+    };
+    const midDigest = computeExpectedOutputDigest(elfBytes, midMan.splices, midMan.append_pages);
+    assert.equal(midDigest.ok, true);
+    midMan.expected_output_sha256 = midDigest.sha256;
+    midMan.expected_output_bytes = midDigest.outputBytes;
+    const rMidApp = applyNativePatch(elfBytes, midMan);
+    assert.equal(rMidApp.ok, false, "apply must refuse branch targeting displacement bytes of fallback jmp");
+    if (rMidApp.ok === false) assert.equal(rMidApp.code, "patch-mid-instruction-branch");
+
+    // 12. Agent Review r5113107991: caller with a short tail jump (`jmp rel8`, `eb f4`) targeting
+    //     `fn_target` MUST be refused fail-closed with `call-site-short-branch-unsupported`!
+    //     0x1000..0x1005: fn_target (`lea rax, [rdi+rdi*2]; ret`)
+    //     0x1008..0x1010: caller (`call 0x1000` at 0x1008 = `e8 f3 ff ff ff`; `jmp 0x1000` at 0x100d = `eb f1` -> 0x100f - 15 = 0x1000!)
+    const shortJmpCode = [
+      0x48, 0x8d, 0x04, 0x7f, 0xc3, 0x90, 0x90, 0x90,
+      0xe8, 0xf3, 0xff, 0xff, 0xff,
+      0xeb, 0xf1, // jmp rel8 (-15): 0x100f - 15 = 0x1000!
+      0xc3,
+    ];
+    const shortJmpElf = buildPhase3SyntheticPie({
+      machine: 62,
+      codeBytes: shortJmpCode,
+      symbols: [
+        { name: "fn_target", off: 0, size: 5, binding: "local" },
+        { name: "caller", off: 8, size: 8, binding: "global" },
+      ],
+    });
+    const shortJmpPath = join(dir, "short-jmp.elf");
+    writeFileSync(shortJmpPath, shortJmpElf);
+    const rShortChk = runCli([
+      "native-patch-check", "--elf", shortJmpPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", replHex,
+    ]);
+    assert.equal(rShortChk.status, 1, "check must refuse short tail-jump jmp rel8 to target");
+    assert.equal((JSON.parse(rShortChk.stdout) as { code: string }).code, "call-site-short-branch-unsupported");
+
+    // 12b. Short tail jump (`eb f8`) inside a 2-byte UNSYMBOLIZED gap targeting `fn_target` MUST
+    //      also be refused fail-closed (`call-site-unsymbolized-caller`)!
+    //      0x1000..0x1005: fn_target (5 B)
+    //      0x1005..0x1008: 3-byte UNSYMBOLIZED gap holding `eb f9` at 0x1005 -> 0x1007 - 7 = 0x1000!
+    //      0x1008..0x1010: symbolized caller with `call 0x1000`
+    const gapShortCode = [
+      0x48, 0x8d, 0x04, 0x7f, 0xc3,
+      0xeb, 0xf9, 0x90, // unsymbolized 3-byte gap with `jmp 0x1000`!
+      0xe8, 0xf3, 0xff, 0xff, 0xff, 0xc3, 0x90, 0x90,
+    ];
+    const gapShortElf = buildPhase3SyntheticPie({
+      machine: 62,
+      codeBytes: gapShortCode,
+      symbols: [
+        { name: "fn_target", off: 0, size: 5, binding: "local" },
+        { name: "caller", off: 8, size: 8, binding: "global" },
+      ],
+    });
+    const gapShortPath = join(dir, "gap-short-jmp.elf");
+    writeFileSync(gapShortPath, gapShortElf);
+    const rGapShort = runCli([
+      "native-patch-check", "--elf", gapShortPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", replHex,
+    ]);
+    assert.equal(rGapShort.status, 1, "check must refuse short tail-jump in unsymbolized gap");
+    assert.equal((JSON.parse(rGapShort.stdout) as { code: string }).code, "call-site-unsymbolized-caller");
+
+    // 13. Agent Review r5113107995: manifest that omits a discovered direct call site MUST be
+    //     refused by apply with `call-site-missing`!
+    //     Two direct `call 0x1000` sites in `caller` (at 0x1008 and 0x100d).
+    const twoCallCode = [
+      0x48, 0x8d, 0x04, 0x7f, 0xc3, 0x90, 0x90, 0x90,
+      0xe8, 0xf3, 0xff, 0xff, 0xff, // 0x1008: call 0x1000
+      0xe8, 0xee, 0xff, 0xff, 0xff, // 0x100d: call 0x1000
+      0xc3, 0x90,
+    ];
+    const twoCallElf = buildPhase3SyntheticPie({
+      machine: 62,
+      codeBytes: twoCallCode,
+      symbols: [
+        { name: "fn_target", off: 0, size: 5, binding: "local" },
+        { name: "caller", off: 8, size: 12, binding: "global" },
+      ],
+    });
+    const twoCallPath = join(dir, "two-calls.elf");
+    writeFileSync(twoCallPath, twoCallElf);
+    const rTwoChk = runCli([
+      "native-patch-check", "--elf", twoCallPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", replHex,
+    ]);
+    assert.equal(rTwoChk.status, 0, rTwoChk.stdout + rTwoChk.stderr);
+    const twoFullMan = (JSON.parse(rTwoChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest;
+    const callSplices = twoFullMan.splices.filter((s) => s.kind === "call_site");
+    assert.equal(callSplices.length, 2);
+
+    // Drop the second call_site splice and re-sign expected_output_sha256 -> apply MUST refuse `call-site-missing`!
+    const partialSplices = twoFullMan.splices.filter((s) => s.label !== callSplices[1]!.label);
+    const partialDigest = computeExpectedOutputDigest(twoCallElf, partialSplices, twoFullMan.append_pages);
+    assert.equal(partialDigest.ok, true);
+    const partialMan: NativePatchManifest = {
+      ...twoFullMan,
+      splices: partialSplices,
+      expected_output_sha256: partialDigest.sha256,
+      expected_output_bytes: partialDigest.outputBytes,
+    };
+    const rPartialApp = applyNativePatch(twoCallElf, partialMan);
+    assert.equal(rPartialApp.ok, false, "apply must refuse manifest that omits a discovered direct call site");
+    if (rPartialApp.ok === false) assert.equal(rPartialApp.code, "call-site-missing");
+    void computeExpectedOutputDigest;
+    void formatHexVa;
+    void existsSync;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -193,7 +193,7 @@ export const PINNED_HOST_SHIM_GPU_HEADER: {
 };
 
 export function hostShimOsForAppTarget(
-  target: "linux-x86_64" | "darwin-aarch64" | "win32-x86_64",
+  target: "linux-x86_64" | "darwin-aarch64" | "win32-x86_64" | "win32-aarch64",
 ): HostShimOs {
   if (target === "linux-x86_64") return "linux";
   if (target === "darwin-aarch64") return "macos";

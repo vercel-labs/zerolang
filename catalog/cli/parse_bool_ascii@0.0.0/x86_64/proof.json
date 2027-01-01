@@ -58,6 +58,47 @@
               "op": "param",
               "name": "len"
             }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 2
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 5
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rax",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "fold_at",
+              "name": "pack_ci",
+              "index": {
+                "op": "reg",
+                "name": "rcx",
+                "sort": "u64"
+              }
+            }
           }
         ]
       }

@@ -1,0 +1,102 @@
+0000: 48 85 f6          ; test rsi, rsi
+0003: 0f 84 20 01 00 00 ; je ret_zero
+0009: 0f b6 07          ; movzx eax, byte ptr [rdi]
+000c: 3c 27             ; cmp al, 0x27
+000e: 75 52             ; jne not_contr
+0010: 48 83 fe 02       ; cmp rsi, 2
+0014: 72 4c             ; jb not_contr
+0016: 0f b6 57 01       ; movzx edx, byte ptr [rdi + 1]
+001a: 80 fa 73          ; cmp dl, 0x73
+001d: 74 3d             ; je ret_two
+001f: 80 fa 74          ; cmp dl, 0x74
+0022: 74 38             ; je ret_two
+0024: 80 fa 6d          ; cmp dl, 0x6d
+0027: 74 33             ; je ret_two
+0029: 80 fa 64          ; cmp dl, 0x64
+002c: 74 2e             ; je ret_two
+002e: 48 83 fe 03       ; cmp rsi, 3
+0032: 72 2e             ; jb not_contr
+0034: 0f b6 4f 02       ; movzx ecx, byte ptr [rdi + 2]
+0038: 80 fa 72          ; cmp dl, 0x72
+003b: 75 05             ; jne chk_ve
+003d: 80 f9 65          ; cmp cl, 0x65
+0040: 74 14             ; je ret_three
+0042: 80 fa 76          ; chk_ve: cmp dl, 0x76
+0045: 75 05             ; jne chk_ll
+0047: 80 f9 65          ; cmp cl, 0x65
+004a: 74 0a             ; je ret_three
+004c: 80 fa 6c          ; chk_ll: cmp dl, 0x6c
+004f: 75 11             ; jne not_contr
+0051: 80 f9 6c          ; cmp cl, 0x6c
+0054: 75 0c             ; jne not_contr
+0056: b8 03 00 00 00    ; ret_three: mov eax, 3
+005b: c3                ; ret
+005c: b8 02 00 00 00    ; ret_two: mov eax, 2
+0061: c3                ; ret
+0062: 31 c9             ; not_contr: xor ecx, ecx
+0064: 3c 20             ; cmp al, 0x20
+0066: 75 21             ; jne classify_start
+0068: 48 83 fe 02       ; cmp rsi, 2
+006c: 72 1b             ; jb classify_start
+006e: 0f b6 57 01       ; movzx edx, byte ptr [rdi + 1]
+0072: 80 fa 20          ; cmp dl, 0x20
+0075: 74 12             ; je classify_start
+0077: 8d 42 f7          ; lea eax, [rdx - 9]
+007a: 3c 04             ; cmp al, 4
+007c: 76 09             ; jbe restore_al
+007e: 89 d0             ; mov eax, edx
+0080: b9 01 00 00 00    ; mov ecx, 1
+0085: eb 02             ; jmp classify_start
+0087: b0 20             ; restore_al: mov al, 0x20
+0089: 45 31 c0          ; classify_start: xor r8d, r8d
+008c: 3c 20             ; cmp al, 0x20
+008e: 74 2f             ; je got_tcls
+0090: 8d 50 f7          ; lea edx, [rax - 9]
+0093: 80 fa 04          ; cmp dl, 4
+0096: 76 27             ; jbe got_tcls
+0098: 41 b8 01 00 00 00 ; mov r8d, 1
+009e: 89 c2             ; mov edx, eax
+00a0: 80 ca 20          ; or dl, 0x20
+00a3: 80 ea 61          ; sub dl, 0x61
+00a6: 80 fa 19          ; cmp dl, 25
+00a9: 76 14             ; jbe got_tcls
+00ab: 41 b8 02 00 00 00 ; mov r8d, 2
+00b1: 8d 50 d0          ; lea edx, [rax - 48]
+00b4: 80 fa 09          ; cmp dl, 9
+00b7: 76 06             ; jbe got_tcls
+00b9: 41 b8 03 00 00 00 ; mov r8d, 3
+00bf: 48 8d 41 01       ; got_tcls: lea rax, [rcx + 1]
+00c3: 48 39 f0          ; scan_loop: cmp rax, rsi
+00c6: 73 4c             ; jae scan_done
+00c8: 0f b6 14 07       ; movzx edx, byte ptr [rdi + rax]
+00cc: 45 31 c9          ; xor r9d, r9d
+00cf: 80 fa 20          ; cmp dl, 0x20
+00d2: 74 35             ; je cmp_cls
+00d4: 44 8d 52 f7       ; lea r10d, [rdx - 9]
+00d8: 41 80 fa 04       ; cmp r10b, 4
+00dc: 76 2b             ; jbe cmp_cls
+00de: 41 b9 01 00 00 00 ; mov r9d, 1
+00e4: 41 89 d2          ; mov r10d, edx
+00e7: 41 80 ca 20       ; or r10b, 0x20
+00eb: 41 80 ea 61       ; sub r10b, 0x61
+00ef: 41 80 fa 19       ; cmp r10b, 25
+00f3: 76 14             ; jbe cmp_cls
+00f5: 41 b9 02 00 00 00 ; mov r9d, 2
+00fb: 83 ea 30          ; sub edx, 48
+00fe: 80 fa 09          ; cmp dl, 9
+0101: 76 06             ; jbe cmp_cls
+0103: 41 b9 03 00 00 00 ; mov r9d, 3
+0109: 45 39 c8          ; cmp_cls: cmp r8d, r9d
+010c: 75 06             ; jne scan_done
+010e: 48 83 c0 01       ; add rax, 1
+0112: eb af             ; jmp scan_loop
+0114: 45 85 c0          ; scan_done: test r8d, r8d
+0117: 75 0f             ; jne ret_rax
+0119: 48 39 f0          ; cmp rax, rsi
+011c: 74 0a             ; je ret_rax
+011e: 48 83 f8 01       ; cmp rax, 1
+0122: 74 04             ; je ret_rax
+0124: 48 83 e8 01       ; sub rax, 1
+0128: c3                ; ret_rax: ret
+0129: 31 c0             ; ret_zero: xor eax, eax
+012b: c3                ; ret

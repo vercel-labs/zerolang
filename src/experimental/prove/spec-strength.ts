@@ -4,8 +4,8 @@
  *
  * Implements four orthogonal fail-closed checks:
  *   - S0 (Binding soundness): refuses `ret_exprs` entries containing `quant` (`forall`/`exists`),
- *     `fold_at`, or `load(..., mem: "pre")` so a hints file cannot restate `spec.json` and
- *     award `PROVED` to a stub `ret`.
+ *     `fold_at`, or `load` (`mem: "pre"` or `mem: "post"`) so a hints file cannot restate
+ *     `spec.json` or substitute memory reads for the return register and award `PROVED` to a stub `ret`.
  *   - S1 (Tautology & domain non-vacuity): rejects empty or syntactically trivial `ensures`,
  *     and under SMT checks `SAT(requires)` (non-vacuous domain) and `SAT(requires ∧ ¬ensures)`
  *     (`UNSAT` => `spec-tautology`; `unknown`/`timeout` fails closed).
@@ -63,6 +63,7 @@ export type SpecMemoryCouplingReport = {
   readonly unreferencedWritePtrs: readonly string[];
   readonly syntacticTautology: boolean;
   readonly safetyOnly: boolean;
+  readonly budgetExceededReason?: string;
 };
 
 export type SpecStrengthQuery = {
@@ -75,6 +76,8 @@ export type SpecStrengthQuery = {
 
 export const MAX_SPEC_STRENGTH_LOWER_STEPS = 100_000;
 export const MAX_SPEC_STRENGTH_SMT_CHARS = 2_000_000;
+export const MAX_SPEC_STRENGTH_SYNTACTIC_STEPS = 100_000;
+export const MAX_SPEC_STRENGTH_SYNTACTIC_CHARS = 2_000_000;
 export const MAX_HINT_BYPASS_ERRORS = 64;
 export const MAX_HINT_WALK_STEPS = 50_000;
 
@@ -154,76 +157,243 @@ function sha256Text(text: string): string {
   return "sha256:" + createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-function canonicalSpecExprKey(expr: SpecExpr): string {
-  switch (expr.op) {
-    case "param":
-      return `param:${expr.name}`;
-    case "result":
-      return `result:${expr.name}`;
-    case "var":
-      return `var:${expr.name}`;
-    case "let":
-      return `let:${expr.name}`;
-    case "acc":
-      return "acc";
-    case "elem":
-      return "elem";
-    case "elem2":
-      return "elem2";
-    case "lit":
-      return `lit:${expr.sort}:${expr.sort === "bool" ? (expr.boolValue ? "1" : "0") : `${expr.value.bit64}:${expr.value.hi}:${expr.value.lo}`}`;
-    case "bin":
-      return `bin:${expr.binOp}(${canonicalSpecExprKey(expr.a)},${canonicalSpecExprKey(expr.b)})`;
-    case "bitnot":
-      return `bitnot(${canonicalSpecExprKey(expr.x)})`;
-    case "zext":
-      return `zext:${expr.target}(${canonicalSpecExprKey(expr.x)})`;
-    case "sext":
-      return `sext:${expr.target}(${canonicalSpecExprKey(expr.x)})`;
-    case "trunc":
-      return `trunc:${expr.target}(${canonicalSpecExprKey(expr.x)})`;
-    case "cmp":
-      return `cmp:${expr.cmpOp}(${canonicalSpecExprKey(expr.a)},${canonicalSpecExprKey(expr.b)})`;
-    case "and":
-      return `and(${expr.args.map((x) => canonicalSpecExprKey(x)).join(",")})`;
-    case "or":
-      return `or(${expr.args.map((x) => canonicalSpecExprKey(x)).join(",")})`;
-    case "not":
-      return `not(${canonicalSpecExprKey(expr.x)})`;
-    case "ite":
-      return `ite(${canonicalSpecExprKey(expr.cond)},${canonicalSpecExprKey(expr.thenExpr)},${canonicalSpecExprKey(expr.elseExpr)})`;
-    case "load":
-      return `load:${expr.width}:${expr.mem}:${expr.ptr}(${canonicalSpecExprKey(expr.off)})`;
-    case "quant":
-      return `quant:${expr.quant}:${expr.varName}(${canonicalSpecExprKey(expr.lo)},${canonicalSpecExprKey(expr.hi)},${canonicalSpecExprKey(expr.body)})`;
-    case "fold_at":
-      return `fold_at:${expr.name}(${canonicalSpecExprKey(expr.index)})`;
-    case "mem_unchanged_all":
-      return "mem_unchanged_all";
-    case "frame_outside":
-      return `frame_outside:${expr.ptr}(${canonicalSpecExprKey(expr.off)},${canonicalSpecExprKey(expr.len)})`;
-    case "reg":
-      return `reg:${expr.sort}:${expr.name}`;
-    case "entry_reg":
-      return `entry_reg:${expr.sort}:${expr.name}`;
-    case "flag":
-      return `flag:${expr.name}`;
-    default:
-      return expr.op;
+type SyntacticWorkBudget = {
+  steps: number;
+  readonly maxSteps: number;
+  chars: number;
+  readonly maxChars: number;
+  exceededReason: string | null;
+};
+
+function chargeSyntacticBudget(budget: SyntacticWorkBudget, addedChars: number): boolean {
+  budget.steps += 1;
+  budget.chars += addedChars;
+  if (budget.steps > budget.maxSteps) {
+    budget.exceededReason = `spec-strength syntactic analysis exceeded work budget (${String(budget.maxSteps)} steps)`;
+    return false;
   }
+  if (budget.chars > budget.maxChars) {
+    budget.exceededReason = `spec-strength syntactic analysis exceeded key size budget (${String(budget.maxChars)} chars)`;
+    return false;
+  }
+  return true;
 }
 
-function evalSyntacticConstBool(expr: SpecExpr, depth: number = 0): boolean | null {
+function boundedCanonicalKey(raw: string): string {
+  return raw.length <= 128 ? raw : "h:" + createHash("sha256").update(raw, "utf8").digest("hex");
+}
+
+function canonicalSpecExprKey(expr: SpecExpr, budget: SyntacticWorkBudget): string | null {
+  if (!chargeSyntacticBudget(budget, 8)) return null;
+  let out: string;
+  switch (expr.op) {
+    case "param":
+      out = `param:${expr.name}`;
+      break;
+    case "result":
+      out = `result:${expr.name}`;
+      break;
+    case "var":
+      out = `var:${expr.name}`;
+      break;
+    case "let":
+      out = `let:${expr.name}`;
+      break;
+    case "acc":
+      out = "acc";
+      break;
+    case "elem":
+      out = "elem";
+      break;
+    case "elem2":
+      out = "elem2";
+      break;
+    case "lit":
+      out = `lit:${expr.sort}:${expr.sort === "bool" ? (expr.boolValue ? "1" : "0") : `${expr.value.bit64}:${expr.value.hi}:${expr.value.lo}`}`;
+      break;
+    case "bin": {
+      const a = canonicalSpecExprKey(expr.a, budget);
+      if (a === null) return null;
+      const b = canonicalSpecExprKey(expr.b, budget);
+      if (b === null) return null;
+      out = boundedCanonicalKey(`bin:${expr.binOp}(${a},${b})`);
+      break;
+    }
+    case "bitnot": {
+      const x = canonicalSpecExprKey(expr.x, budget);
+      if (x === null) return null;
+      out = boundedCanonicalKey(`bitnot(${x})`);
+      break;
+    }
+    case "zext": {
+      const x = canonicalSpecExprKey(expr.x, budget);
+      if (x === null) return null;
+      out = boundedCanonicalKey(`zext:${expr.target}(${x})`);
+      break;
+    }
+    case "sext": {
+      const x = canonicalSpecExprKey(expr.x, budget);
+      if (x === null) return null;
+      out = boundedCanonicalKey(`sext:${expr.target}(${x})`);
+      break;
+    }
+    case "trunc": {
+      const x = canonicalSpecExprKey(expr.x, budget);
+      if (x === null) return null;
+      out = boundedCanonicalKey(`trunc:${expr.target}(${x})`);
+      break;
+    }
+    case "cmp": {
+      const a = canonicalSpecExprKey(expr.a, budget);
+      if (a === null) return null;
+      const b = canonicalSpecExprKey(expr.b, budget);
+      if (b === null) return null;
+      out = boundedCanonicalKey(`cmp:${expr.cmpOp}(${a},${b})`);
+      break;
+    }
+    case "and": {
+      const parts: string[] = [];
+      for (let i = 0; i < expr.args.length; i++) {
+        const p = canonicalSpecExprKey(expr.args[i]!, budget);
+        if (p === null) return null;
+        parts.push(p);
+      }
+      out = boundedCanonicalKey(`and(${parts.join(",")})`);
+      break;
+    }
+    case "or": {
+      const parts: string[] = [];
+      for (let i = 0; i < expr.args.length; i++) {
+        const p = canonicalSpecExprKey(expr.args[i]!, budget);
+        if (p === null) return null;
+        parts.push(p);
+      }
+      out = boundedCanonicalKey(`or(${parts.join(",")})`);
+      break;
+    }
+    case "not": {
+      const x = canonicalSpecExprKey(expr.x, budget);
+      if (x === null) return null;
+      out = boundedCanonicalKey(`not(${x})`);
+      break;
+    }
+    case "ite": {
+      const c = canonicalSpecExprKey(expr.cond, budget);
+      if (c === null) return null;
+      const t = canonicalSpecExprKey(expr.thenExpr, budget);
+      if (t === null) return null;
+      const e = canonicalSpecExprKey(expr.elseExpr, budget);
+      if (e === null) return null;
+      out = boundedCanonicalKey(`ite(${c},${t},${e})`);
+      break;
+    }
+    case "load": {
+      const off = canonicalSpecExprKey(expr.off, budget);
+      if (off === null) return null;
+      out = boundedCanonicalKey(`load:${expr.width}:${expr.mem}:${expr.ptr}(${off})`);
+      break;
+    }
+    case "quant": {
+      const lo = canonicalSpecExprKey(expr.lo, budget);
+      if (lo === null) return null;
+      const hi = canonicalSpecExprKey(expr.hi, budget);
+      if (hi === null) return null;
+      const body = canonicalSpecExprKey(expr.body, budget);
+      if (body === null) return null;
+      out = boundedCanonicalKey(`quant:${expr.quant}:${expr.varName}(${lo},${hi},${body})`);
+      break;
+    }
+    case "fold_at": {
+      const idx = canonicalSpecExprKey(expr.index, budget);
+      if (idx === null) return null;
+      out = boundedCanonicalKey(`fold_at:${expr.name}(${idx})`);
+      break;
+    }
+    case "mem_unchanged_all":
+      out = "mem_unchanged_all";
+      break;
+    case "frame_outside": {
+      const off = canonicalSpecExprKey(expr.off, budget);
+      if (off === null) return null;
+      const len = canonicalSpecExprKey(expr.len, budget);
+      if (len === null) return null;
+      out = boundedCanonicalKey(`frame_outside:${expr.ptr}(${off},${len})`);
+      break;
+    }
+    case "reg":
+      out = `reg:${expr.sort}:${expr.name}`;
+      break;
+    case "entry_reg":
+      out = `entry_reg:${expr.sort}:${expr.name}`;
+      break;
+    case "flag":
+      out = `flag:${expr.name}`;
+      break;
+    case "fp_bin": {
+      const a = canonicalSpecExprKey(expr.a, budget);
+      if (a === null) return null;
+      const b = canonicalSpecExprKey(expr.b, budget);
+      if (b === null) return null;
+      out = boundedCanonicalKey(`fp_bin:${expr.fpOp}:${expr.sort}(${a},${b})`);
+      break;
+    }
+    case "fp_cmp": {
+      const a = canonicalSpecExprKey(expr.a, budget);
+      if (a === null) return null;
+      const b = canonicalSpecExprKey(expr.b, budget);
+      if (b === null) return null;
+      out = boundedCanonicalKey(`fp_cmp:${expr.cmpOp}:${expr.sort}(${a},${b})`);
+      break;
+    }
+    case "fp_fma": {
+      const a = canonicalSpecExprKey(expr.a, budget);
+      if (a === null) return null;
+      const b = canonicalSpecExprKey(expr.b, budget);
+      if (b === null) return null;
+      const c = canonicalSpecExprKey(expr.c, budget);
+      if (c === null) return null;
+      out = boundedCanonicalKey(`fp_fma:${expr.sort}(${a},${b},${c})`);
+      break;
+    }
+    case "fp_un": {
+      const x = canonicalSpecExprKey(expr.x, budget);
+      if (x === null) return null;
+      out = boundedCanonicalKey(`fp_un:${expr.fpOp}:${expr.sort}(${x})`);
+      break;
+    }
+    case "fp_pred": {
+      const x = canonicalSpecExprKey(expr.x, budget);
+      if (x === null) return null;
+      out = boundedCanonicalKey(`fp_pred:${expr.pred}:${expr.sort}(${x})`);
+      break;
+    }
+    case "fp_cast": {
+      const x = canonicalSpecExprKey(expr.x, budget);
+      if (x === null) return null;
+      out = boundedCanonicalKey(`fp_cast:${expr.kind}:${expr.fromSort}:${expr.toSort}(${x})`);
+      break;
+    }
+    default:
+      out = expr.op;
+      break;
+  }
+  if (!chargeSyntacticBudget(budget, out.length)) return null;
+  return out;
+}
+
+function evalSyntacticConstBool(expr: SpecExpr, depth: number, budget: SyntacticWorkBudget): boolean | null {
+  if (!chargeSyntacticBudget(budget, 1)) return null;
   if (depth > 32) return null;
   if (expr.op === "lit" && expr.sort === "bool") return expr.boolValue;
   if (expr.op === "not") {
-    const inner = evalSyntacticConstBool(expr.x, depth + 1);
+    const inner = evalSyntacticConstBool(expr.x, depth + 1, budget);
     return inner === null ? null : !inner;
   }
   if (expr.op === "and") {
     let allTrue = true;
     for (let i = 0; i < expr.args.length; i++) {
-      const v = evalSyntacticConstBool(expr.args[i]!, depth + 1);
+      const v = evalSyntacticConstBool(expr.args[i]!, depth + 1, budget);
+      if (budget.exceededReason !== null) return null;
       if (v === false) return false;
       if (v !== true) allTrue = false;
     }
@@ -232,43 +402,58 @@ function evalSyntacticConstBool(expr: SpecExpr, depth: number = 0): boolean | nu
   if (expr.op === "or") {
     let allFalse = true;
     for (let i = 0; i < expr.args.length; i++) {
-      const v = evalSyntacticConstBool(expr.args[i]!, depth + 1);
+      const v = evalSyntacticConstBool(expr.args[i]!, depth + 1, budget);
+      if (budget.exceededReason !== null) return null;
       if (v === true) return true;
       if (v !== false) allFalse = false;
     }
-    // Check `x || !x`
+    // Check `x || !x` in O(N) by serializing each operand once and doing set lookups.
+    const seenKeys = new Set<string>();
+    const negatedKeys = new Set<string>();
     for (let i = 0; i < expr.args.length; i++) {
       const a = expr.args[i]!;
       if (a.op === "not") {
-        const innerKey = canonicalSpecExprKey(a.x);
-        for (let j = 0; j < expr.args.length; j++) {
-          if (i !== j && canonicalSpecExprKey(expr.args[j]!) === innerKey) return true;
-        }
+        const innerKey = canonicalSpecExprKey(a.x, budget);
+        if (innerKey === null) return null;
+        if (seenKeys.has(innerKey)) return true;
+        negatedKeys.add(innerKey);
+        const notKey = boundedCanonicalKey(`not(${innerKey})`);
+        if (negatedKeys.has(notKey)) return true;
+        seenKeys.add(notKey);
+      } else {
+        const k = canonicalSpecExprKey(a, budget);
+        if (k === null) return null;
+        if (negatedKeys.has(k)) return true;
+        seenKeys.add(k);
       }
     }
     return allFalse ? false : null;
   }
   if (expr.op === "ite") {
-    const c = evalSyntacticConstBool(expr.cond, depth + 1);
-    const t = evalSyntacticConstBool(expr.thenExpr, depth + 1);
-    const e = evalSyntacticConstBool(expr.elseExpr, depth + 1);
+    const c = evalSyntacticConstBool(expr.cond, depth + 1, budget);
+    if (budget.exceededReason !== null) return null;
+    const t = evalSyntacticConstBool(expr.thenExpr, depth + 1, budget);
+    if (budget.exceededReason !== null) return null;
+    const e = evalSyntacticConstBool(expr.elseExpr, depth + 1, budget);
+    if (budget.exceededReason !== null) return null;
     if (c === true) return t;
     if (c === false) return e;
     if (t !== null && t === e) return t;
     return null;
   }
   if (expr.op === "cmp") {
-    if (
-      (expr.cmpOp === "eq" || expr.cmpOp === "ule" || expr.cmpOp === "uge") &&
-      canonicalSpecExprKey(expr.a) === canonicalSpecExprKey(expr.b)
-    ) {
-      return true;
-    }
-    if (
-      (expr.cmpOp === "ne" || expr.cmpOp === "ult" || expr.cmpOp === "ugt") &&
-      canonicalSpecExprKey(expr.a) === canonicalSpecExprKey(expr.b)
-    ) {
-      return false;
+    if (expr.cmpOp === "eq" || expr.cmpOp === "ule" || expr.cmpOp === "uge") {
+      const ka = canonicalSpecExprKey(expr.a, budget);
+      if (ka === null) return null;
+      const kb = canonicalSpecExprKey(expr.b, budget);
+      if (kb === null) return null;
+      if (ka === kb) return true;
+    } else if (expr.cmpOp === "ne" || expr.cmpOp === "ult" || expr.cmpOp === "ugt") {
+      const ka = canonicalSpecExprKey(expr.a, budget);
+      if (ka === null) return null;
+      const kb = canonicalSpecExprKey(expr.b, budget);
+      if (kb === null) return null;
+      if (ka === kb) return false;
     }
   }
   return null;
@@ -324,7 +509,7 @@ export function checkHintRetExprSoundness(
         if (expr.mem === "pre") {
           return `reads entry ('pre') memory from pointer '${expr.ptr}'`;
         }
-        return findFirstForbiddenInExpr(expr.off);
+        return `reads exit ('post') memory from pointer '${expr.ptr}'`;
       case "let": {
         const cached = letReasonCache.get(expr.name);
         if (cached !== undefined) return cached;
@@ -404,14 +589,22 @@ export function checkHintRetExprSoundness(
 }
 
 /**
- * S3: Frozen per-pointer memory-coupling classifier over `RoutineSpec` + optional `ProofHints`.
- * Follows referenced `lets`, `folds`, and `hints.retExprs`.
+ * S3: Frozen per-pointer memory-coupling classifier over `RoutineSpec`.
+ * Follows referenced `lets` and `folds` in `spec.ensures`.
  */
 export function classifySpecMemoryCoupling(
   spec: RoutineSpec,
   hints?: ProofHints | null,
   contractSideEffectClass?: string | null,
+  budgetLimits?: { readonly maxSteps?: number; readonly maxChars?: number },
 ): SpecMemoryCouplingReport {
+  const budget: SyntacticWorkBudget = {
+    steps: 0,
+    maxSteps: budgetLimits?.maxSteps ?? MAX_SPEC_STRENGTH_SYNTACTIC_STEPS,
+    chars: 0,
+    maxChars: budgetLimits?.maxChars ?? MAX_SPEC_STRENGTH_SYNTACTIC_CHARS,
+    exceededReason: null,
+  };
   const readPtrs: string[] = [];
   const writePtrs: string[] = [];
   const intAddrParams: string[] = [];
@@ -446,6 +639,7 @@ export function classifySpecMemoryCoupling(
   const visitedFolds = new Set<string>();
 
   const walk = (expr: SpecExpr): void => {
+    if (!chargeSyntacticBudget(budget, 1)) return;
     switch (expr.op) {
       case "load":
         if (expr.mem === "post") postPtrsUsed.add(expr.ptr);
@@ -526,11 +720,14 @@ export function classifySpecMemoryCoupling(
 
   let allTrivial = spec.ensures.length > 0;
   for (let i = 0; i < spec.ensures.length; i++) {
+    if (budget.exceededReason !== null) break;
     const e = spec.ensures[i]!;
-    if (evalSyntacticConstBool(e, 0) !== true) allTrivial = false;
+    if (evalSyntacticConstBool(e, 0, budget) !== true) allTrivial = false;
+    if (budget.exceededReason !== null) break;
     walk(e);
   }
-  const syntacticTautology = spec.ensures.length === 0 || allTrivial;
+  const syntacticTautology =
+    spec.ensures.length === 0 || (budget.exceededReason === null && allTrivial);
 
   // Also credit `post` memory observations inside hints `ret_exprs` (e.g. `count_lf_{sse2,avx2}`).
   if (hints !== null && hints !== undefined && hints.retExprs !== undefined) {
@@ -595,6 +792,7 @@ export function classifySpecMemoryCoupling(
     unreferencedWritePtrs,
     syntacticTautology,
     safetyOnly,
+    ...(budget.exceededReason !== null ? { budgetExceededReason: budget.exceededReason } : {}),
   };
 }
 
@@ -618,6 +816,8 @@ type LowerSpecCtx = {
   readonly accSym: string | null;
   readonly elemSym: string | null;
   readonly elem2Sym: string | null;
+  readonly accSort?: SpecSort | null;
+  readonly elemSort?: SpecSort | null;
   readonly budget: LowerWorkBudget;
 };
 
@@ -724,6 +924,11 @@ function inferExprSort(expr: SpecExpr, ctx: LowerSpecCtx): SpecSort {
       return "u64";
     case "let":
       return ctx.letMap.get(expr.name)?.sort ?? "u64";
+    case "acc":
+      return ctx.accSort ?? "u64";
+    case "elem":
+    case "elem2":
+      return ctx.elemSort ?? "u8";
     case "lit":
       return expr.sort;
     case "bin":
@@ -763,6 +968,13 @@ function inferExprSort(expr: SpecExpr, ctx: LowerSpecCtx): SpecSort {
     default:
       return "u64";
   }
+}
+
+function shiftMaskForSort(sort: SpecSort): string | null {
+  if (sort === "u8") return bv8Hex(7);
+  if (sort === "u32") return bv32Hex(31);
+  if (sort === "u64") return bv64Int(63);
+  return null;
 }
 
 function lowerSpanExprToBv64(span: SpecSpanExpr, paramMap: ReadonlyMap<string, SpecParam>): string | null {
@@ -859,6 +1071,13 @@ function lowerSpecExprToSmt(expr: SpecExpr, ctx: LowerSpecCtx): string | null {
         lshr: "bvlshr",
         ashr: "bvashr",
       };
+      if (expr.binOp === "shl" || expr.binOp === "lshr" || expr.binOp === "ashr") {
+        // Mask shift counts by (width - 1) to match `spec-eval` and the x64/arm64/wasm32 provers.
+        const mask = shiftMaskForSort(inferExprSort(expr.a, ctx));
+        if (mask === null) return null;
+        res = `(${opMap[expr.binOp]} ${a} (bvand ${b} ${mask}))`;
+        break;
+      }
       res = `(${opMap[expr.binOp]} ${a} ${b})`;
       break;
     }
@@ -1055,6 +1274,8 @@ function buildBasePreamble(
       accSym: `(fold_${f.name} fn)`,
       elemSym: elem1,
       elem2Sym: elem2,
+      accSort: f.sort,
+      elemSort: elemW === 8 ? "u64" : "u8",
     });
     if (stepTerm === null) {
       if (ctx.budget.exceededReason !== null) {
@@ -1355,6 +1576,7 @@ export type EvaluateSpecStrengthOptions = {
   readonly timeoutMs?: number;
   readonly rlimit?: number | null;
   readonly allowRelational?: boolean;
+  readonly budgetLimits?: { readonly maxSteps?: number; readonly maxChars?: number };
   readonly contractSideEffectClass?: string | null;
 };
 
@@ -1372,7 +1594,7 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
   // S0: Hint binding soundness
   const hintBypassErrors = checkHintRetExprSoundness(opts.hints, opts.spec);
   // S3: Frozen per-pointer memory coupling + S1 syntactic tautology
-  const coupling = classifySpecMemoryCoupling(opts.spec, opts.hints, opts.contractSideEffectClass);
+  const coupling = classifySpecMemoryCoupling(opts.spec, opts.hints, opts.contractSideEffectClass, opts.budgetLimits);
 
   if (hintBypassErrors.length > 0) {
     return {
@@ -1381,6 +1603,21 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
       code: "spec-strength-hint-result-bypass",
       message: hintBypassErrors[0]!,
       classification: "hint-bypass",
+      allowRelational,
+      solver: solverChoice,
+      hintBypassErrors,
+      coupling,
+      queries: [],
+    };
+  }
+
+  if (coupling.budgetExceededReason !== undefined) {
+    return {
+      schema: SPEC_STRENGTH_SCHEMA,
+      ok: false,
+      code: "spec-strength-budget-exceeded",
+      message: coupling.budgetExceededReason,
+      classification: "inconclusive",
       allowRelational,
       solver: solverChoice,
       hintBypassErrors,
@@ -1407,7 +1644,7 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
     };
   }
 
-  const built = buildSpecStrengthQueries(opts.spec, undefined, opts.contractSideEffectClass);
+  const built = buildSpecStrengthQueries(opts.spec, opts.budgetLimits, opts.contractSideEffectClass);
   if (!built.ok) {
     // Budget overflows MUST fail closed even with --solver none.
     if (built.code === "spec-strength-budget-exceeded" || solverChoice !== "none") {

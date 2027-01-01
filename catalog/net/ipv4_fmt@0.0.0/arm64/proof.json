@@ -13,16 +13,32 @@
       "label": "loop",
       "offset": "0x0c",
       "ranking": {
-        "op": "sub",
+        "op": "add",
         "a": {
-          "op": "lit",
-          "sort": "u64",
-          "v": 4
+          "op": "shl",
+          "a": {
+            "op": "sub",
+            "a": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 4
+            },
+            "b": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          }
         },
         "b": {
-          "op": "reg",
-          "name": "x3",
-          "sort": "u64"
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
         }
       },
       "expr": {
@@ -55,6 +71,18 @@
             }
           },
           {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "w1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "ipv4_be32"
+            }
+          },
+          {
             "op": "ule",
             "a": {
               "op": "reg",
@@ -65,6 +93,39 @@
               "op": "lit",
               "sort": "u64",
               "v": 4
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "w4",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 24
+              },
+              "b": {
+                "op": "trunc",
+                "target": "u32",
+                "x": {
+                  "op": "shl",
+                  "a": {
+                    "op": "reg",
+                    "name": "x3",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 3
+                  }
+                }
+              }
             }
           },
           {
@@ -79,6 +140,537 @@
               "sort": "u64",
               "v": 15
             }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "shl",
+              "a": {
+                "op": "reg",
+                "name": "x3",
+                "sort": "u64"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 2
+              }
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "x3",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 4
+                }
+              },
+              "then": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 7
+              },
+              "else": {
+                "op": "shl",
+                "a": {
+                  "op": "reg",
+                  "name": "x3",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              }
+            }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "x3",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              },
+              {
+                "op": "or",
+                "args": [
+                  {
+                    "op": "not",
+                    "x": {
+                      "op": "ult",
+                      "a": {
+                        "op": "lshr",
+                        "a": {
+                          "op": "param",
+                          "name": "ipv4_be32"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 24
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u32",
+                        "v": 10
+                      }
+                    }
+                  },
+                  {
+                    "op": "and",
+                    "args": [
+                      {
+                        "op": "eq",
+                        "a": {
+                          "op": "load_u8",
+                          "mem": "post",
+                          "ptr": "dst",
+                          "off": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 0
+                          }
+                        },
+                        "b": {
+                          "op": "add",
+                          "a": {
+                            "op": "trunc",
+                            "target": "u8",
+                            "x": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "param",
+                                "name": "ipv4_be32"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 24
+                              }
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u8",
+                            "v": 48
+                          }
+                        }
+                      },
+                      {
+                        "op": "eq",
+                        "a": {
+                          "op": "load_u8",
+                          "mem": "post",
+                          "ptr": "dst",
+                          "off": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 1
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u8",
+                          "v": 46
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "label": "emit_u",
+      "offset": "0x80",
+      "ranking": {
+        "op": "shl",
+        "a": {
+          "op": "sub",
+          "a": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 4
+          },
+          "b": {
+            "op": "reg",
+            "name": "x3",
+            "sort": "u64"
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "frame_outside",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "len": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 15
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x0",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "dst"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "w1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "ipv4_be32"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 4
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "w4",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 24
+              },
+              "b": {
+                "op": "trunc",
+                "target": "u32",
+                "x": {
+                  "op": "shl",
+                  "a": {
+                    "op": "reg",
+                    "name": "x3",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 3
+                  }
+                }
+              }
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "shl",
+                "a": {
+                  "op": "reg",
+                  "name": "x3",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 2
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 2
+              }
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "shl",
+              "a": {
+                "op": "reg",
+                "name": "x3",
+                "sort": "u64"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "w5",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 10
+            }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "x3",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              },
+              {
+                "op": "or",
+                "args": [
+                  {
+                    "op": "not",
+                    "x": {
+                      "op": "ult",
+                      "a": {
+                        "op": "lshr",
+                        "a": {
+                          "op": "param",
+                          "name": "ipv4_be32"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 24
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u32",
+                        "v": 10
+                      }
+                    }
+                  },
+                  {
+                    "op": "and",
+                    "args": [
+                      {
+                        "op": "eq",
+                        "a": {
+                          "op": "load_u8",
+                          "mem": "post",
+                          "ptr": "dst",
+                          "off": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 0
+                          }
+                        },
+                        "b": {
+                          "op": "add",
+                          "a": {
+                            "op": "trunc",
+                            "target": "u8",
+                            "x": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "param",
+                                "name": "ipv4_be32"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 24
+                              }
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u8",
+                            "v": 48
+                          }
+                        }
+                      },
+                      {
+                        "op": "eq",
+                        "a": {
+                          "op": "load_u8",
+                          "mem": "post",
+                          "ptr": "dst",
+                          "off": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 1
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u8",
+                          "v": 46
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "ne",
+                "a": {
+                  "op": "reg",
+                  "name": "x3",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              },
+              {
+                "op": "not",
+                "x": {
+                  "op": "ult",
+                  "a": {
+                    "op": "lshr",
+                    "a": {
+                      "op": "param",
+                      "name": "ipv4_be32"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u32",
+                      "v": 24
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 10
+                  }
+                }
+              },
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "reg",
+                      "name": "x2",
+                      "sort": "u64"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "reg",
+                      "name": "w5",
+                      "sort": "u32"
+                    },
+                    "b": {
+                      "op": "lshr",
+                      "a": {
+                        "op": "param",
+                        "name": "ipv4_be32"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u32",
+                        "v": 24
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
           }
         ]
       }

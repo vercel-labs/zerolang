@@ -1,0 +1,420 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "area": "geom",
+  "name": "sdf_csg_eval_f32",
+  "version": "0.0.0",
+  "kind": "routine",
+  "arches": {
+    "x86_64": {
+      "id": "geom/sdf_csg_eval_f32",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/sdf_csg_eval_f32",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:d3085cad101a0b2e3962f4f2bdc877edc29ad5a5a6658332ab3b94ebeb473f8b",
+        "code_bytes": 522,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "a_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "const",
+                "value": 8
+              }
+            },
+            {
+              "reg": "rsi",
+              "name": "b_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "const",
+                "value": 8
+              }
+            },
+            {
+              "reg": "rdx",
+              "name": "params",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              }
+            },
+            {
+              "reg": "rcx",
+              "name": "out_res",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "const",
+                "value": 12
+              }
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "r8",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rcx",
+              "rdi"
+            ],
+            [
+              "rcx",
+              "rsi"
+            ],
+            [
+              "rcx",
+              "rdx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:bb638b54906809d27a49b773bcd7808581e721eb9d5ecc45b72cee01ee52369f",
+        "tests/public.json": "sha256:4f43bce48b4c04932e99e179958f9524da743d6db9e05a4f151ee8de2350db7e",
+        "x86_64/code.hex": "sha256:f3ca403ade0496b9f1f457fb6442581fef0762418e6e39fd7ae431177b0a824e"
+      },
+      "bundle_digest": "sha256:a5364b3d0a8f7c54bbac894bfffff591896d57755accf1e03a3dcb50643b4bf2",
+      "tests_digest": "sha256:13f5bdb21662e47ee28934358102a116a0514f8b4681ddff80f28e7d570ce343"
+    },
+    "arm64": {
+      "id": "geom-arm64/sdf_csg_eval_f32",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/sdf_csg_eval_f32",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:baf4eff476605ace91de8421d7a43d0cfc4a2d8790557a546e87ed47e644ce84",
+        "code_bytes": 420,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "a_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "const",
+                "value": 8
+              }
+            },
+            {
+              "reg": "x1",
+              "name": "b_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "const",
+                "value": 8
+              }
+            },
+            {
+              "reg": "x2",
+              "name": "params",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              }
+            },
+            {
+              "reg": "x3",
+              "name": "out_res",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "const",
+                "value": 12
+              }
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x4",
+            "x5",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x3",
+              "x0"
+            ],
+            [
+              "x3",
+              "x1"
+            ],
+            [
+              "x3",
+              "x2"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:47985f89703474914523c61e56e01b7edcab3cacc00836db84248d5db7f5d364",
+        "intent.md": "sha256:bb638b54906809d27a49b773bcd7808581e721eb9d5ecc45b72cee01ee52369f",
+        "tests/public.json": "sha256:4f43bce48b4c04932e99e179958f9524da743d6db9e05a4f151ee8de2350db7e"
+      },
+      "bundle_digest": "sha256:5b595a10e91ae5e94c2fac19da9bddb63ab80c53d3dc9f1a6b6648602851ea9d",
+      "tests_digest": "sha256:13f5bdb21662e47ee28934358102a116a0514f8b4681ddff80f28e7d570ce343"
+    },
+    "wasm32": {
+      "id": "geom-wasm/sdf_csg_eval_f32",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/sdf_csg_eval_f32",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:9a86c54ef110bba95a46114ca57e59bb5658f42d56a499a57ac54e1a9909f6ab",
+        "code_bytes": 685,
+        "export": "sdf_csg_eval_f32",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "a_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "b_in",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "params",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "out_res",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:bb638b54906809d27a49b773bcd7808581e721eb9d5ecc45b72cee01ee52369f",
+        "wasm32/code.hex": "sha256:b87e7d450e23e8a5fd2fb0494f2390a4448a00833f0ab0d88baafd0dfc4351c4",
+        "wasm32/tests/public.json": "sha256:dd307383e4840af4d0ba019581dd47c963a61ad568af812b1496ea8c9c735d5e"
+      },
+      "bundle_digest": "sha256:68edb50486a8c1534b86b4ac98280682df0b058f7c30ad337eb82bd512da4c8a",
+      "tests_digest": "sha256:c7d4166c106a08625762bb8fbcb2243c81726739698b09ded450a14729aeb410"
+    }
+  }
+}

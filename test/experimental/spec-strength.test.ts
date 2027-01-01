@@ -10,8 +10,10 @@ import {
   scanCatalogSpecStrength,
   validateBaseRef,
 } from "../../scripts/check-spec-strength.ts";
+import { evaluateCase } from "../../src/experimental/prove/eval.ts";
 import { parseProofHints } from "../../src/experimental/prove/hints.ts";
 import { parseAndValidateSpec } from "../../src/experimental/prove/schema.ts";
+import { emitX64ProofVcs } from "../../src/experimental/prove/smt-x64.ts";
 import {
   SPEC_STRENGTH_SCHEMA,
   buildSpecStrengthQueries,
@@ -479,6 +481,220 @@ test("spec-strength shares deep repeated let chains in O(|lets|) and fails close
   }
 });
 
+test("S0 rejects post-state memory reads in ret_exprs (direct and hint-let-aliased) on read-only specs", () => {
+  const readOnlySpecObj = {
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 16 },
+    ],
+    returns: [{ name: "out", sort: "u8" }],
+    requires: [],
+    ensures: [
+      { op: "mem_unchanged_all" },
+      { op: "eq", a: { op: "result", name: "out" }, b: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: 0 } } },
+    ],
+  };
+  const readOnlySpec = mustParseSpec(readOnlySpecObj);
+
+  const directPostHints = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      ret_exprs: {
+        out: { op: "load_u8", mem: "post", ptr: "p", off: { op: "lit", sort: "u64", v: 0 } },
+      },
+    }),
+    readOnlySpec,
+  );
+  assert.equal(directPostHints.ok, true);
+  if (directPostHints.ok) {
+    const errs = checkHintRetExprSoundness(directPostHints.hints, readOnlySpec);
+    assert.ok(errs.length > 0, "direct post-memory load in ret_exprs must be rejected by S0");
+    const rep = evaluateSpecStrength({ spec: readOnlySpec, hints: directPostHints.hints, solver: "none" });
+    assert.equal(rep.ok, false);
+    assert.equal(rep.code, "spec-strength-hint-result-bypass");
+    assert.equal(rep.classification, "hint-bypass");
+  }
+
+  const aliasedPostHints = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      lets: {
+        post_b0: { op: "load_u8", mem: "post", ptr: "p", off: { op: "lit", sort: "u64", v: 0 } },
+      },
+      ret_exprs: {
+        out: { op: "let", name: "post_b0" },
+      },
+    }),
+    readOnlySpec,
+  );
+  assert.equal(aliasedPostHints.ok, true);
+  if (aliasedPostHints.ok) {
+    const errs = checkHintRetExprSoundness(aliasedPostHints.hints, readOnlySpec);
+    assert.ok(errs.length > 0, "hint-let-aliased post-memory load in ret_exprs must be rejected by S0");
+    const rep = evaluateSpecStrength({ spec: readOnlySpec, hints: aliasedPostHints.hints, solver: "none" });
+    assert.equal(rep.ok, false);
+    assert.equal(rep.code, "spec-strength-hint-result-bypass");
+    assert.equal(rep.classification, "hint-bypass");
+  }
+
+  // Positive control: pure register expression in ret_exprs remains allowed by S0
+  const regHints = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      ret_exprs: {
+        out: { op: "reg", name: "al", sort: "u8" },
+      },
+    }),
+    readOnlySpec,
+  );
+  assert.equal(regHints.ok, true);
+  if (regHints.ok) {
+    const errs = checkHintRetExprSoundness(regHints.hints, readOnlySpec);
+    assert.deepEqual(errs, []);
+  }
+});
+
+test("S1 syntactic tautology complement search runs in linear time and enforces work budget under --solver none", () => {
+  // Build a wide OR of 1,500 negated comparisons plus a single complement at the end.
+  // A quadratic complement search would serialize > 2.25M subtrees before SMT lowering.
+  const args: unknown[] = [];
+  for (let i = 0; i < 1500; i++) {
+    args.push({
+      op: "not",
+      x: {
+        op: "eq",
+        a: { op: "add", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: i } },
+        b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: i + 1 } },
+      },
+    });
+  }
+  const wideNonTautSpec = mustParseSpec({
+    schema: "zerolang-spec-v1",
+    params: [{ name: "x", kind: "int", sort: "u64" }],
+    returns: [{ name: "r", sort: "u64" }],
+    requires: [],
+    ensures: [{ op: "or", args }],
+  });
+
+  const t0 = Date.now();
+  const wideRep = evaluateSpecStrength({ spec: wideNonTautSpec, solver: "none" });
+  const elapsedMs = Date.now() - t0;
+  assert.equal(wideRep.ok, true, wideRep.message);
+  assert.ok(elapsedMs < 1500, `expected linear-time complement check, took ${String(elapsedMs)}ms`);
+
+  // Positive tautology detection: complement pair `[!P, P]` in wide OR must still be caught as spec-tautology.
+  const wideTautSpec = mustParseSpec({
+    schema: "zerolang-spec-v1",
+    params: [{ name: "x", kind: "int", sort: "u64" }],
+    returns: [{ name: "r", sort: "u64" }],
+    requires: [],
+    ensures: [
+      {
+        op: "or",
+        args: [
+          ...args,
+          {
+            op: "eq",
+            a: { op: "add", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 7 } },
+            b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 8 } },
+          },
+        ],
+      },
+    ],
+  });
+  const tautRep = evaluateSpecStrength({ spec: wideTautSpec, solver: "none" });
+  assert.equal(tautRep.ok, false);
+  assert.equal(tautRep.code, "spec-tautology");
+
+  // Tight syntactic budget must fail closed BEFORE tautology/SMT phases even with --solver none.
+  const budgeted = evaluateSpecStrength({
+    spec: wideTautSpec,
+    solver: "none",
+    budgetLimits: { maxSteps: 200 },
+  });
+  assert.equal(budgeted.ok, false);
+  assert.equal(budgeted.code, "spec-strength-budget-exceeded");
+  assert.equal(budgeted.classification, "inconclusive");
+});
+
+test("shift-count masking parity across spec-eval, prover SMT, and spec-strength SMT (u8, u32, u64)", () => {
+  const cases: readonly {
+    readonly sort: "u8" | "u32" | "u64";
+    readonly width: number;
+    readonly maskHex: string;
+    readonly sampleVal: number;
+  }[] = [
+    { sort: "u8", width: 8, maskHex: "#x07", sampleVal: 0xa5 },
+    { sort: "u32", width: 32, maskHex: "#x0000001f", sampleVal: 0xdeadbeef },
+    { sort: "u64", width: 64, maskHex: "#x000000000000003f", sampleVal: 0x12345678 },
+  ];
+  const ops: readonly { readonly op: "shl" | "lshr" | "ashr"; readonly smtOp: string }[] = [
+    { op: "shl", smtOp: "bvshl" },
+    { op: "lshr", smtOp: "bvlshr" },
+    { op: "ashr", smtOp: "bvashr" },
+  ];
+
+  for (const tc of cases) {
+    for (const opInfo of ops) {
+      // `op(r, width) == r`: tautology under masked shift semantics (`width & (width - 1) == 0`),
+      // whereas unmasked SMT-LIB2 `bvshl`/`bvlshr`/`bvashr` collapses to 0 or sign-fill.
+      const spec = mustParseSpec({
+        schema: "zerolang-spec-v1",
+        params: [],
+        returns: [{ name: "r", sort: tc.sort }],
+        requires: [],
+        ensures: [
+          {
+            op: "eq",
+            a: {
+              op: opInfo.op,
+              a: { op: "result", name: "r" },
+              b: { op: "lit", sort: tc.sort, v: tc.width },
+            },
+            b: { op: "result", name: "r" },
+          },
+        ],
+      });
+
+      // 1. spec-eval: masked shift means arbitrary non-zero `r` satisfies `op(r, width) == r`.
+      const evalRes = evaluateCase(spec, {
+        name: `${tc.sort}_${opInfo.op}_tautology`,
+        scalars: [],
+        buffers: [],
+        outputs: [{ name: "r", sort: tc.sort, value: { lo: tc.sampleVal >>> 0, hi: 0, bit64: 0 }, boolValue: false }],
+      });
+      assert.equal(evalRes.ok, true, `spec-eval should satisfy masked ${tc.sort} ${opInfo.op}: ${evalRes.message}`);
+
+      // 2. Prover SMT lowering (x86-64): emits `(bvand <rhs> <maskHex>)`.
+      const proveRes = emitX64ProofVcs([0xc3], spec, null);
+      assert.equal(proveRes.ok, true, proveRes.ok ? "" : proveRes.message);
+      if (proveRes.ok) {
+        const postVc = proveRes.vcs.find((v) => v.name !== "vc_non_vacuity");
+        assert.ok(postVc !== undefined, "expected prover postcondition VC");
+        assert.ok(
+          postVc.smt2.includes(`(${opInfo.smtOp} `) && postVc.smt2.includes(` ${tc.maskHex})`),
+          `expected prover SMT to mask ${tc.sort} ${opInfo.op} by ${tc.maskHex}`,
+        );
+      }
+
+      // 3. spec-strength SMT lowering: must mask identically with `(bvand <rhs> <maskHex>)`.
+      const strengthQueries = buildSpecStrengthQueries(spec);
+      assert.equal(strengthQueries.ok, true, strengthQueries.ok ? "" : strengthQueries.message);
+      if (strengthQueries.ok) {
+        const tautQ = strengthQueries.queries.find((q) => q.kind === "tautology");
+        assert.ok(tautQ !== undefined, "expected tautology query");
+        assert.ok(
+          tautQ.smt2.includes(`(${opInfo.smtOp} `) && tautQ.smt2.includes(`(bvand `) && tautQ.smt2.includes(` ${tc.maskHex})`),
+          `expected spec-strength SMT to mask ${tc.sort} ${opInfo.op} by ${tc.maskHex}, got:\n${tautQ.smt2}`,
+        );
+      }
+    }
+  }
+});
+
 test("zero spec-strength --require-trusted-solver refuses unpinned PATH solver", () => {
   const tmp = mkdtempSync(join(tmpdir(), "zl-spec-trusted-cli-"));
   try {
@@ -567,6 +783,27 @@ test(
     });
     assert.equal(semTaut.ok, false);
     assert.equal(semTaut.code, "spec-tautology");
+
+    // Masked-shift tautology: `shl(r, 64) == r` must be rejected as spec-tautology (never deterministic-functional)
+    const shiftTaut = evaluateSpecStrength({
+      spec: mustParseSpec({
+        schema: "zerolang-spec-v1",
+        params: [],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [
+          {
+            op: "eq",
+            a: { op: "shl", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 64 } },
+            b: { op: "result", name: "r" },
+          },
+        ],
+      }),
+      solver: "z3",
+    });
+    assert.equal(shiftTaut.ok, false);
+    assert.equal(shiftTaut.code, "spec-tautology");
+    assert.equal(shiftTaut.classification, "vacuous");
   },
 );
 

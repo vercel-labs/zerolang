@@ -34,6 +34,7 @@ import {
   type NativePatchManifest,
   type NativePatchSplice,
 } from "../../src/foreign/native-patch-manifest.ts";
+import { applyNativePatch } from "../../src/foreign/native-patch-apply.ts";
 import { checkNativePatch } from "../../src/foreign/native-patch-check.ts";
 import { runCli } from "../harness.ts";
 
@@ -1876,4 +1877,385 @@ test("Security rescan 5: same file bytes mapped at two executable VAs where only
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("Native patch refuses when target file bytes are shared by another executable PT_LOAD mapping (direct or page-aliased)", () => {
+  const buildTwoExecLoadElf = (opts: {
+    seg1Vaddr: number;
+    seg1FileOff: number;
+    targetVaddr: number;
+    targetFileOff: number;
+  }): Uint8Array => {
+    const codeOff = 0x1000;
+    const codeLen = 0x20;
+    const symtabOff = 0x3000;
+    const syms: { name: string; vaddr: number; size: number }[] = [
+      { name: "fn_target", vaddr: opts.targetVaddr, size: X64_ORIG.length },
+    ];
+    const strtab: number[] = [0];
+    const nameOffs: number[] = [];
+    for (const s of syms) {
+      nameOffs.push(strtab.length);
+      for (let i = 0; i < s.name.length; i++) strtab.push(s.name.charCodeAt(i));
+      strtab.push(0);
+    }
+    const shstrtab: number[] = [0];
+    const addSh = (s: string): number => {
+      const o = shstrtab.length;
+      for (let i = 0; i < s.length; i++) shstrtab.push(s.charCodeAt(i));
+      shstrtab.push(0);
+      return o;
+    };
+    const shText = addSh(".text");
+    const shSym = addSh(".symtab");
+    const shStr = addSh(".strtab");
+    const shShstr = addSh(".shstrtab");
+
+    const symtabSize = (1 + syms.length) * 24;
+    const strtabOff = symtabOff + ((symtabSize + 15) & ~15);
+    const shstrOff = strtabOff + ((strtab.length + 15) & ~15);
+    const shdrOff = shstrOff + ((shstrtab.length + 15) & ~15);
+    const shnum = 5;
+    const buf = new Uint8Array(shdrOff + shnum * 64);
+
+    // ELF64 header (ET_DYN PIE, EM_X86_64)
+    buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+    buf[4] = 2; buf[5] = 1; buf[6] = 1;
+    w16(buf, 16, 3);
+    w16(buf, 18, 62);
+    w32(buf, 20, 1);
+    w64(buf, 24, 0x1000);
+    w64(buf, 32, 64);
+    w64(buf, 40, shdrOff);
+    w16(buf, 52, 64);
+    w16(buf, 54, 56);
+    w16(buf, 56, 3); // 2 PT_LOAD RX + 1 PT_GNU_STACK RW
+    w16(buf, 58, 64);
+    w16(buf, 60, shnum);
+    w16(buf, 62, 4);
+
+    // PT_LOAD #0: va 0x1000 -> fileOffset 0x1000, size 0x20 (PF_R | PF_X)
+    w32(buf, 64 + 0, 1); w32(buf, 64 + 4, 5);
+    w64(buf, 64 + 8, codeOff); w64(buf, 64 + 16, 0x1000); w64(buf, 64 + 24, 0x1000);
+    w64(buf, 64 + 32, codeLen); w64(buf, 64 + 40, codeLen); w64(buf, 64 + 48, 0x1000);
+    // PT_LOAD #1: second executable mapping sharing direct or page-aligned file bytes
+    w32(buf, 120 + 0, 1); w32(buf, 120 + 4, 5);
+    w64(buf, 120 + 8, opts.seg1FileOff); w64(buf, 120 + 16, opts.seg1Vaddr); w64(buf, 120 + 24, opts.seg1Vaddr);
+    w64(buf, 120 + 32, codeLen); w64(buf, 120 + 40, codeLen); w64(buf, 120 + 48, 0x1000);
+    // PT_GNU_STACK RW
+    w32(buf, 176 + 0, 0x6474e551); w32(buf, 176 + 4, 6); w64(buf, 176 + 48, 0x10);
+
+    for (let i = 0; i < 0x200; i++) buf[codeOff + i] = 0x90;
+    for (let i = 0; i < X64_ORIG.length; i++) buf[opts.targetFileOff + i] = X64_ORIG[i] as number;
+
+    for (let i = 0; i < syms.length; i++) {
+      const s = syms[i]!;
+      const off = symtabOff + (i + 1) * 24;
+      w32(buf, off + 0, nameOffs[i]!);
+      buf[off + 4] = (1 << 4) | 2;
+      w16(buf, off + 6, 1);
+      w64(buf, off + 8, s.vaddr);
+      w64(buf, off + 16, s.size);
+    }
+    for (let i = 0; i < strtab.length; i++) buf[strtabOff + i] = strtab[i] as number;
+    for (let i = 0; i < shstrtab.length; i++) buf[shstrOff + i] = shstrtab[i] as number;
+
+    const writeSh = (idx: number, name: number, type: number, flags: number, addr: number, off: number, size: number, link: number, info: number, align: number, entsize: number): void => {
+      const p = shdrOff + idx * 64;
+      w32(buf, p + 0, name); w32(buf, p + 4, type); w64(buf, p + 8, flags);
+      w64(buf, p + 16, addr); w64(buf, p + 24, off); w64(buf, p + 32, size);
+      w32(buf, p + 40, link); w32(buf, p + 44, info); w64(buf, p + 48, align); w64(buf, p + 56, entsize);
+    };
+    writeSh(1, shText, 1, 6, 0x1000, codeOff, codeLen, 0, 0, 16, 0);
+    writeSh(2, shSym, 2, 0, 0, symtabOff, symtabSize, 3, 1, 8, 24);
+    writeSh(3, shStr, 3, 0, 0, strtabOff, strtab.length, 0, 0, 1, 0);
+    writeSh(4, shShstr, 3, 0, 0, shstrOff, shstrtab.length, 0, 0, 1, 0);
+    return buf;
+  };
+
+  const newBytes = [0x48, 0x8d, 0x04, 0x77, 0xc3];
+  const newPadded = [0x48, 0x8d, 0x04, 0x77, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc];
+
+  // 1. Direct file-offset aliasing between two executable PT_LOAD segments
+  const directElf = buildTwoExecLoadElf({
+    seg1Vaddr: 0x2000,
+    seg1FileOff: 0x1000,
+    targetVaddr: 0x2000,
+    targetFileOff: 0x1000,
+  });
+  const directChk = checkNativePatch(directElf, { symbol: "fn_target", replacementBytes: newBytes });
+  assert.equal(directChk.ok, false, "checkNativePatch must refuse direct file-mapping alias across PT_LOAD segments");
+  assert.equal(directChk.code, "splice-file-mapping-aliased");
+
+  const directMan = makeHandWrittenCodeOnlyManifest({
+    elfBytes: directElf,
+    target: "linux-x86_64",
+    symbol: "fn_target",
+    vaddr: 0x2000,
+    fileOffset: 0x1000,
+    origBytes: X64_ORIG,
+    newBytesPadded: newPadded,
+  });
+  const directApp = applyNativePatch(directElf, directMan);
+  assert.equal(directApp.ok, false, "applyNativePatch must refuse direct file-mapping alias across PT_LOAD segments");
+  assert.equal(directApp.code, "splice-file-mapping-aliased");
+
+  // 2. Page-aligned file-offset aliasing between two executable PT_LOAD segments (same 4KB file page)
+  const pageElf = buildTwoExecLoadElf({
+    seg1Vaddr: 0x2100,
+    seg1FileOff: 0x1100,
+    targetVaddr: 0x1000,
+    targetFileOff: 0x1000,
+  });
+  const pageChk = checkNativePatch(pageElf, { symbol: "fn_target", replacementBytes: newBytes });
+  assert.equal(pageChk.ok, false, "checkNativePatch must refuse page-aliased executable PT_LOAD mapping");
+  assert.equal(pageChk.code, "splice-file-mapping-aliased");
+
+  const pageMan = makeHandWrittenCodeOnlyManifest({
+    elfBytes: pageElf,
+    target: "linux-x86_64",
+    symbol: "fn_target",
+    vaddr: 0x1000,
+    fileOffset: 0x1000,
+    origBytes: X64_ORIG,
+    newBytesPadded: newPadded,
+  });
+  const pageApp = applyNativePatch(pageElf, pageMan);
+  assert.equal(pageApp.ok, false, "applyNativePatch must refuse page-aliased executable PT_LOAD mapping");
+  assert.equal(pageApp.code, "splice-file-mapping-aliased");
+});
+
+test("Native patch isolation detects incoming branches from unsymbolized executable regions (x86-64 and AArch64)", () => {
+  // 1. x86-64: place unsymbolized executable code right after `fn_target` (no .symtab entry!)
+  //    that jumps back into `fn_target` interior (`targetVa + 4`).
+  const x64Base = buildSyntheticElf({
+    machine: 62,
+    symbols: [
+      { name: "fn_target", bytes: X64_ORIG },
+    ],
+  });
+  // `fn_target` is at va 0x1000..0x100b (fileOffset 0x1000..0x100b), .text/PT_LOAD has size >= 16.
+  // Place `eb f5` (`jmp -11`, from va 0x100d -> next RIP 0x100f - 11 = 0x1004, inside [0x1000, 0x100b))
+  // at unsymbolized offset 0x100d (after fn_target's 11 bytes, within the 16-byte RX PT_LOAD).
+  const x64Unsym = new Uint8Array(x64Base);
+  x64Unsym[0x100d] = 0xeb;
+  x64Unsym[0x100e] = 0xf5; // -11 signed: 0x100f - 11 = 0x1004
+
+  const newX64 = [0x48, 0x8d, 0x04, 0x77, 0xc3];
+  const newX64Padded = [0x48, 0x8d, 0x04, 0x77, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc];
+
+  const x64Chk = checkNativePatch(x64Unsym, { symbol: "fn_target", replacementBytes: newX64 });
+  assert.equal(x64Chk.ok, false, "checkNativePatch must catch x86-64 branch from unsymbolized executable region");
+  assert.equal(x64Chk.code, "target-tail-shared");
+
+  const x64Man = makeHandWrittenCodeOnlyManifest({
+    elfBytes: x64Unsym,
+    target: "linux-x86_64",
+    symbol: "fn_target",
+    vaddr: 0x1000,
+    fileOffset: 0x1000,
+    origBytes: X64_ORIG,
+    newBytesPadded: newX64Padded,
+  });
+  const x64App = applyNativePatch(x64Unsym, x64Man);
+  assert.equal(x64App.ok, false, "applyNativePatch must catch x86-64 branch from unsymbolized executable region");
+  assert.equal(x64App.code, "target-tail-shared");
+
+  // 2. AArch64: place unsymbolized `b -8` (0x17fffffe) at 0x100c (after 12-byte fn_target at 0x1000..0x100c),
+  //    branching to 0x100c - 8 = 0x1004 (inside fn_target (0x1000, 0x100c)).
+  const arm64Base = buildSyntheticElf({
+    machine: 183,
+    symbols: [
+      { name: "fn_target", bytes: ARM64_ORIG },
+    ],
+  });
+  const arm64Unsym = new Uint8Array(arm64Base);
+  // ARM64_ORIG is 12 bytes (0x1000..0x100c); PT_LOAD codeLen is max(12, 16) = 16 bytes (0x1000..0x1010).
+  // Put `b -8` (`0x17fffffe` LE: fe ff ff 17) at unsymbolized offset 0x100c -> target = 0x1004!
+  w32(arm64Unsym, 0x100c, 0x17fffffe);
+
+  const arm64New = [0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6]; // add x0, x0, x0, lsl #1; ret (8 B)
+  const arm64Chk = checkNativePatch(arm64Unsym, { symbol: "fn_target", replacementBytes: arm64New });
+  assert.equal(arm64Chk.ok, false, "checkNativePatch must catch AArch64 branch from unsymbolized executable region");
+  assert.equal(arm64Chk.code, "target-tail-shared");
+});
+
+test("Native patch isolation catches x86-64 branches straddling a symbol boundary (gap -> symbol and symbol -> gap)", () => {
+  const buildBoundaryStraddleElf = (
+    rawExec: readonly number[],
+    symbols: readonly { name: string; vaddr: number; size: number }[],
+  ): Uint8Array => {
+    const codeOff = 0x1000;
+    const symtabOff = 0x2000;
+    const strtab: number[] = [0];
+    const nameOffs: number[] = [];
+    for (let i = 0; i < symbols.length; i++) {
+      nameOffs.push(strtab.length);
+      const n = symbols[i]!.name;
+      for (let j = 0; j < n.length; j++) strtab.push(n.charCodeAt(j));
+      strtab.push(0);
+    }
+    const shstrtab: number[] = [0];
+    const addSh = (s: string): number => {
+      const o = shstrtab.length;
+      for (let i = 0; i < s.length; i++) shstrtab.push(s.charCodeAt(i));
+      shstrtab.push(0);
+      return o;
+    };
+    const shText = addSh(".text");
+    const shSym = addSh(".symtab");
+    const shStr = addSh(".strtab");
+    const shShstr = addSh(".shstrtab");
+    const symtabSize = (1 + symbols.length) * 24;
+    const strtabOff = symtabOff + ((symtabSize + 15) & ~15);
+    const shstrOff = strtabOff + ((strtab.length + 15) & ~15);
+    const shdrOff = shstrOff + ((shstrtab.length + 15) & ~15);
+    const buf = new Uint8Array(shdrOff + 5 * 64);
+
+    buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+    buf[4] = 2; buf[5] = 1; buf[6] = 1;
+    w16(buf, 16, 3); w16(buf, 18, 62); w32(buf, 20, 1);
+    w64(buf, 24, 0x1000); w64(buf, 32, 64); w64(buf, 40, shdrOff);
+    w16(buf, 52, 64); w16(buf, 54, 56); w16(buf, 56, 2);
+    w16(buf, 58, 64); w16(buf, 60, 5); w16(buf, 62, 4);
+
+    // PT_LOAD #0 RX
+    w32(buf, 64 + 0, 1); w32(buf, 64 + 4, 5);
+    w64(buf, 64 + 8, codeOff); w64(buf, 64 + 16, 0x1000); w64(buf, 64 + 24, 0x1000);
+    w64(buf, 64 + 32, rawExec.length); w64(buf, 64 + 40, rawExec.length); w64(buf, 64 + 48, 0x1000);
+    // PT_GNU_STACK RW
+    w32(buf, 120 + 0, 0x6474e551); w32(buf, 120 + 4, 6); w64(buf, 120 + 48, 0x10);
+
+    for (let i = 0; i < rawExec.length; i++) buf[codeOff + i] = rawExec[i] as number;
+    for (let i = 0; i < symbols.length; i++) {
+      const s = symbols[i]!;
+      const off = symtabOff + (i + 1) * 24;
+      w32(buf, off + 0, nameOffs[i]!);
+      buf[off + 4] = (1 << 4) | 2;
+      w16(buf, off + 6, 1);
+      w64(buf, off + 8, s.vaddr);
+      w64(buf, off + 16, s.size);
+    }
+    for (let i = 0; i < strtab.length; i++) buf[strtabOff + i] = strtab[i] as number;
+    for (let i = 0; i < shstrtab.length; i++) buf[shstrOff + i] = shstrtab[i] as number;
+    const writeSh = (idx: number, name: number, type: number, flags: number, addr: number, off: number, size: number, link: number, info: number, align: number, entsize: number): void => {
+      const p = shdrOff + idx * 64;
+      w32(buf, p + 0, name); w32(buf, p + 4, type); w64(buf, p + 8, flags);
+      w64(buf, p + 16, addr); w64(buf, p + 24, off); w64(buf, p + 32, size);
+      w32(buf, p + 40, link); w32(buf, p + 44, info); w64(buf, p + 48, align); w64(buf, p + 56, entsize);
+    };
+    writeSh(1, shText, 1, 6, 0x1000, codeOff, rawExec.length, 0, 0, 16, 0);
+    writeSh(2, shSym, 2, 0, 0, symtabOff, symtabSize, 3, 1, 8, 24);
+    writeSh(3, shStr, 3, 0, 0, strtabOff, strtab.length, 0, 0, 1, 0);
+    writeSh(4, shShstr, 3, 0, 0, shstrOff, shstrtab.length, 0, 0, 1, 0);
+    return buf;
+  };
+
+  const newX64 = [0x48, 0x8d, 0x04, 0x77, 0xc3];
+  const newX64Padded = [0x48, 0x8d, 0x04, 0x77, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc];
+
+  // 1. Gap -> following symbol straddle (`e9 rel32` starts at 0x1000 in 1-byte gap [0x1000, 0x1001);
+  //    its 4-byte displacement sits in sibling `fn_sib` at [0x1001, 0x1010) and jumps to 0x1014
+  //    inside `fn_target` [0x1010, 0x101b): next RIP 0x1005 + 0x0f = 0x1014).
+  const code1 = new Array<number>(0x20).fill(0x90);
+  code1[0] = 0xe9; // jmp rel32 starting in gap [0x1000, 0x1001)
+  code1[1] = 0x0f; code1[2] = 0x00; code1[3] = 0x00; code1[4] = 0x00; // inside fn_sib!
+  for (let i = 0; i < X64_ORIG.length; i++) code1[0x10 + i] = X64_ORIG[i] as number;
+  const elf1 = buildBoundaryStraddleElf(code1, [
+    { name: "fn_sib", vaddr: 0x1001, size: 0x0f },
+    { name: "fn_target", vaddr: 0x1010, size: X64_ORIG.length },
+  ]);
+  const chk1 = checkNativePatch(elf1, { symbol: "fn_target", replacementBytes: newX64 });
+  assert.equal(chk1.ok, false, "checkNativePatch must catch gap->symbol straddling e9 rel32");
+  assert.equal(chk1.code, "target-tail-shared");
+  const app1 = applyNativePatch(elf1, makeHandWrittenCodeOnlyManifest({
+    elfBytes: elf1,
+    target: "linux-x86_64",
+    symbol: "fn_target",
+    vaddr: 0x1010,
+    fileOffset: 0x1010,
+    origBytes: X64_ORIG,
+    newBytesPadded: newX64Padded,
+  }));
+  assert.equal(app1.ok, false, "applyNativePatch must catch gap->symbol straddling e9 rel32");
+  assert.equal(app1.code, "target-tail-shared");
+
+  // 2. Gap -> following symbol short jump straddle (`eb 12` split across 0x1000 | 0x1001 -> 0x1002 + 0x12 = 0x1014).
+  const code2 = new Array<number>(0x20).fill(0x90);
+  code2[0] = 0xeb; code2[1] = 0x12;
+  for (let i = 0; i < X64_ORIG.length; i++) code2[0x10 + i] = X64_ORIG[i] as number;
+  const elf2 = buildBoundaryStraddleElf(code2, [
+    { name: "fn_sib", vaddr: 0x1001, size: 0x0f },
+    { name: "fn_target", vaddr: 0x1010, size: X64_ORIG.length },
+  ]);
+  const chk2 = checkNativePatch(elf2, { symbol: "fn_target", replacementBytes: newX64 });
+  assert.equal(chk2.ok, false, "checkNativePatch must catch gap->symbol straddling eb rel8");
+  assert.equal(chk2.code, "target-tail-shared");
+
+  // 3. Sibling symbol -> following gap straddle (`0f 84 rel32` starts at 0x1000 inside 2-byte
+  //    `fn_sib` [0x1000, 0x1002); its 4-byte displacement sits in gap [0x1002, 0x1010) and jumps
+  //    to 0x1006 + 0x0e = 0x1014 inside `fn_target` [0x1010, 0x101b)).
+  const code3 = new Array<number>(0x20).fill(0x90);
+  code3[0] = 0x0f; code3[1] = 0x84; // je rel32 inside fn_sib [0x1000, 0x1002)
+  code3[2] = 0x0e; code3[3] = 0x00; code3[4] = 0x00; code3[5] = 0x00; // in gap!
+  for (let i = 0; i < X64_ORIG.length; i++) code3[0x10 + i] = X64_ORIG[i] as number;
+  const elf3 = buildBoundaryStraddleElf(code3, [
+    { name: "fn_sib", vaddr: 0x1000, size: 2 },
+    { name: "fn_target", vaddr: 0x1010, size: X64_ORIG.length },
+  ]);
+  const chk3 = checkNativePatch(elf3, { symbol: "fn_target", replacementBytes: newX64 });
+  assert.equal(chk3.ok, false, "checkNativePatch must catch symbol->gap straddling 0f 84 rel32");
+  assert.equal(chk3.code, "target-tail-shared");
+  const app3 = applyNativePatch(elf3, makeHandWrittenCodeOnlyManifest({
+    elfBytes: elf3,
+    target: "linux-x86_64",
+    symbol: "fn_target",
+    vaddr: 0x1010,
+    fileOffset: 0x1010,
+    origBytes: X64_ORIG,
+    newBytesPadded: newX64Padded,
+  }));
+  assert.equal(app3.ok, false, "applyNativePatch must catch symbol->gap straddling 0f 84 rel32");
+  assert.equal(app3.code, "target-tail-shared");
+
+  // 4. Straddling non-branch instruction hiding an interior short jump in its immediate:
+  //    `fn_sib` [0x1000, 0x1003) contains `b8 eb 11` and bytes `00 00` sit at 0x1003..0x1005
+  //    (`mov eax, 0x000011eb` straddles the boundary); byte offset 0x1001 holds `eb 11`
+  //    (`jmp 0x1003 + 0x11 = 0x1014`, interior to `fn_target` [0x1010, 0x101b)). Both check
+  //    and apply must still refuse with `target-tail-shared`!
+  const code4 = new Array<number>(0x20).fill(0x90);
+  code4[0] = 0xb8; // mov eax, imm32 (5 bytes straddling fn_sib size=3)
+  code4[1] = 0xeb; code4[2] = 0x11; // hidden `jmp +0x11` at 0x1001 -> 0x1014 interior!
+  code4[3] = 0x00; code4[4] = 0x00;
+  for (let i = 0; i < X64_ORIG.length; i++) code4[0x10 + i] = X64_ORIG[i] as number;
+  const elf4 = buildBoundaryStraddleElf(code4, [
+    { name: "fn_sib", vaddr: 0x1000, size: 3 },
+    { name: "fn_target", vaddr: 0x1010, size: X64_ORIG.length },
+  ]);
+  const chk4 = checkNativePatch(elf4, { symbol: "fn_target", replacementBytes: newX64 });
+  assert.equal(chk4.ok, false, "checkNativePatch must catch embedded short jmp inside straddling immediate");
+  assert.equal(chk4.code, "target-tail-shared");
+  const app4 = applyNativePatch(elf4, makeHandWrittenCodeOnlyManifest({
+    elfBytes: elf4,
+    target: "linux-x86_64",
+    symbol: "fn_target",
+    vaddr: 0x1010,
+    fileOffset: 0x1010,
+    origBytes: X64_ORIG,
+    newBytesPadded: newX64Padded,
+  }));
+  assert.equal(app4.ok, false, "applyNativePatch must catch embedded short jmp inside straddling immediate");
+  assert.equal(app4.code, "target-tail-shared");
+
+  // 5. Positive control: straddling `e9 rel32` targets `fn_target` ENTRY (0x1005 + 0x0b = 0x1010) -> PASSES!
+  const code5 = new Array<number>(0x20).fill(0x90);
+  code5[0] = 0xe9;
+  code5[1] = 0x0b; code5[2] = 0x00; code5[3] = 0x00; code5[4] = 0x00;
+  for (let i = 0; i < X64_ORIG.length; i++) code5[0x10 + i] = X64_ORIG[i] as number;
+  const elf5 = buildBoundaryStraddleElf(code5, [
+    { name: "fn_sib", vaddr: 0x1001, size: 0x0f },
+    { name: "fn_target", vaddr: 0x1010, size: X64_ORIG.length },
+  ]);
+  const chk5 = checkNativePatch(elf5, { symbol: "fn_target", replacementBytes: newX64 });
+  assert.equal(chk5.ok, true, chk5.ok ? "" : chk5.message);
 });

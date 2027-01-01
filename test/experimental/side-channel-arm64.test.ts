@@ -692,12 +692,23 @@ test("AArch64 return-register exemption covers only declared return width and re
 });
 
 test("aarch64-dit-v2 covers DDI 0601 FEAT_DIT extensions while dit-v1 stays frozen and unknown models fail closed", () => {
-  // Frozen v1 excludes v2 carry/crypto/CRC extensions and reports null revision.
+  // Frozen v1 table digest must stay byte-identical to origin/main merge-base.
+  assert.equal(
+    latencyTableArm64Sha256("aarch64-dit-v1"),
+    "sha256:44119530b85ed535020a595a17dfca2003bbfcdd457b9287c56a90daf043bb30",
+    "aarch64-dit-v1 latency table digest must remain frozen",
+  );
+  // Frozen v1 excludes v2 carry/crypto/CRC/widening/DotProd extensions and reports null revision.
   assert.equal(ditListRevisionForArm64Model("aarch64-dit-v1"), null);
   assert.equal(ditListRevisionForArm64Model("aarch64-dit-v2"), ARM64_DIT_V2_LIST_REVISION);
   assert.notEqual(latencyTableArm64Sha256("aarch64-dit-v1"), latencyTableArm64Sha256("aarch64-dit-v2"));
 
-  for (const op of ["adc", "adcs", "sbc", "sbcs", "aese", "aesd", "aesmc", "aesimc", "pmul", "pmull", "pmull2", "sha256h", "sha512h", "crc32b", "crc32cx"]) {
+  for (const op of [
+    "adc", "adcs", "sbc", "sbcs", "aese", "aesd", "aesmc", "aesimc", "pmul", "pmull", "pmull2",
+    "sha256h", "sha512h", "crc32b", "crc32cx",
+    "smull2", "umull2", "smlal", "smlal2", "umlal", "umlal2", "smlsl", "smlsl2", "umlsl", "umlsl2",
+    "sdot", "udot",
+  ]) {
     assert.equal(lookupArm64Latency(op, "aarch64-dit-v1"), null, `${op} must remain absent from frozen aarch64-dit-v1`);
     assert.equal(lookupArm64Latency(op, "aarch64-dit-v2"), "fixed_all", `${op} must be fixed_all under aarch64-dit-v2`);
   }

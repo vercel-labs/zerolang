@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.21.1
+
+<!-- release:start -->
+
+### Fixes and security hardening
+
+- Link `bcrypt` in Windows release builds when the mbedtls archive is linked (#1871)
+- Catch isolation branches that straddle symbol boundaries in foreign x86-64 and arm64 binaries, and harden native patch, wasm linking, and spec-strength checks
+- Enforce empirical patch contracts, `vzeroupper` hygiene, `--struct-bounds`, AArch64 DIT preservation in side-channel checks, and signed reviewer waiver verification in `zero verify`
+- Verify startup envelopes, checked linking, and WebAssembly module lifecycle checks in `zero verify-wasm-leaf`
+- Update stale `catalog/geom` dependency digest pins after spec updates
+
+### Native binary tools and patching
+
+- Add Mach-O 64-bit verify, inspect, disassemble, and patch tools with macOS syscall rules, and PE32+/COFF verify, inspect, disassemble, and patch tools
+- Add same-slot in-place ELF64 leaf patching, new-segment call-site retargeting, `zero prove --equiv-orig` for native patches, `--pe` and `--macho` symbol support in `zero prove` and `zero infer-contract`, and a `native-patch-fuzz` gate with tiered patch receipts
+- Add `zero syscalls-inventory --wasm` for WASI capability auditing
+
+### Verify and prove more code
+
+- Add `--second-checker` to `zero verify-leaf`, hardware attestation checks in `zero verify-receipt`, LRAT replay for the evidence cache, mechanized fragment certificate checks in the assurance policy arbiter, and `kind:set` closure bundle verification
+- Add AArch64 NEON widening multiply, `+dotprod` (`sdot`/`udot`), across-lanes guards, and NEON vector invariants in `zero prove`
+
+### Catalog and examples
+
+- Complete `wasm32` parity and add full Z3 functional proofs across catalog areas (including TLS 1.3, HTTP/2, QUIC, gRPC, MQTT, Redis RESP, PostgreSQL wire, SQLite 3, ASN.1 DER, CBOR, MessagePack, BSON/Avro/Cap'n Proto/FlatBuffers, Protocol Buffers, HTML5, Markdown, regex, SSH, PCAP, Ethernet, DNS, IP, logging, UTF-16, timers, and media/geometry routines)
+- Add new catalog routines for float32 HDR image processing, volumetric smoke and curl advection, soft-body jiggle and SDF blade/CSG, SDF hex and 7-segment glyph fonts, and quantized/f32 LLM GEMM/GEMV micro-kernels
+- Add the `fireworks` example with AArch64 support and interactive controls
+
+### Contributors
+
+- @ctate
+- @Railly
+
+<!-- release:end -->
+
 ## 0.21.0
 
 <!-- release:start -->

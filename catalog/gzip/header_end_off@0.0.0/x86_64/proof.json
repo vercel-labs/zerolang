@@ -1,6 +1,13 @@
 {
   "schema": "zerolang-proof-hints-v1",
   "target": "linux-x86_64",
+  "reg_bindings": {
+    "buf": "rdi",
+    "len": "rsi"
+  },
+  "ret_bindings": {
+    "off": "rax"
+  },
   "invariants": [
     {
       "label": "fn_loop",
@@ -48,17 +55,20 @@
             }
           },
           {
-            "op": "ule",
+            "op": "eq",
             "a": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 10
+              "op": "reg",
+              "name": "rdx",
+              "sort": "u64"
             },
             "b": {
-              "op": "reg",
-              "name": "rcx",
-              "sort": "u64"
+              "op": "let",
+              "name": "flg"
             }
+          },
+          {
+            "op": "let",
+            "name": "ok_hdr"
           },
           {
             "op": "ule",
@@ -70,6 +80,38 @@
             "b": {
               "op": "param",
               "name": "len"
+            }
+          },
+          {
+            "op": "let",
+            "name": "has_fn"
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "rcx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "off0"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "fold_at",
+              "name": "nc",
+              "index": {
+                "op": "reg",
+                "name": "rcx",
+                "sort": "u64"
+              }
+            },
+            "b": {
+              "op": "let",
+              "name": "nc0"
             }
           }
         ]
@@ -121,17 +163,20 @@
             }
           },
           {
-            "op": "ule",
+            "op": "eq",
             "a": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 10
+              "op": "reg",
+              "name": "rdx",
+              "sort": "u64"
             },
             "b": {
-              "op": "reg",
-              "name": "rcx",
-              "sort": "u64"
+              "op": "let",
+              "name": "flg"
             }
+          },
+          {
+            "op": "let",
+            "name": "ok_hdr"
           },
           {
             "op": "ule",
@@ -143,6 +188,78 @@
             "b": {
               "op": "param",
               "name": "len"
+            }
+          },
+          {
+            "op": "let",
+            "name": "has_fc"
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "rcx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "let",
+                "name": "off0"
+              },
+              "b": {
+                "op": "ite",
+                "cond": {
+                  "op": "let",
+                  "name": "has_fn"
+                },
+                "then": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                },
+                "else": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "fold_at",
+              "name": "nc",
+              "index": {
+                "op": "reg",
+                "name": "rcx",
+                "sort": "u64"
+              }
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "let",
+                "name": "nc0"
+              },
+              "b": {
+                "op": "ite",
+                "cond": {
+                  "op": "let",
+                  "name": "has_fn"
+                },
+                "then": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                },
+                "else": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              }
             }
           }
         ]

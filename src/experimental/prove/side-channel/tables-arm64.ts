@@ -400,6 +400,20 @@ export const ARM64_DIT_V2_EXTENSIONS: readonly Arm64LatencyRow[] = [
   { opName: "crc32ch", dit: "fixed_all" },
   { opName: "crc32cw", dit: "fixed_all" },
   { opName: "crc32cx", dit: "fixed_all" },
+
+  // NEON widening multiply/accumulate and ARMv8.2-A DotProd (DDI 0601 FEAT_DIT)
+  { opName: "smull2", dit: "fixed_all" },
+  { opName: "umull2", dit: "fixed_all" },
+  { opName: "smlal", dit: "fixed_all" },
+  { opName: "smlal2", dit: "fixed_all" },
+  { opName: "umlal", dit: "fixed_all" },
+  { opName: "umlal2", dit: "fixed_all" },
+  { opName: "smlsl", dit: "fixed_all" },
+  { opName: "smlsl2", dit: "fixed_all" },
+  { opName: "umlsl", dit: "fixed_all" },
+  { opName: "umlsl2", dit: "fixed_all" },
+  { opName: "sdot", dit: "fixed_all" },
+  { opName: "udot", dit: "fixed_all" },
 ];
 
 function assertArm64CtModel(model: Arm64CtModelId): Arm64CtModelId {
