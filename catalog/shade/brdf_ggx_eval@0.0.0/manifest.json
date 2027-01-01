@@ -210,6 +210,172 @@
       },
       "bundle_digest": "sha256:358ed67485e1031f17ac511d1f80d9dea097900ea59b7768c581355701cb935e",
       "tests_digest": "sha256:c3e508e2760962f26f5a6683f3cb27aa43092040eb76ea817fa5834e975488d1"
+    },
+    "arm64": {
+      "id": "shade-arm64/brdf_ggx_eval",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "shade-arm64/brdf_ggx_eval",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:973a32ecda016038db2765f6ab8f368497444eb58ab887c5ea1d96aa184be810",
+        "code_bytes": 1136,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "mat",
+              "kind": "struct_ptr",
+              "struct_type": "mat_pbr_v1",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 48
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "v0",
+              "name": "v",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "v1",
+              "name": "l",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "v2",
+              "name": "n",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "v3",
+              "name": "t",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "v0",
+              "name": "brdf_cos",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "v1",
+              "name": "pdf",
+              "kind": "f32",
+              "finite_only": true
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31",
+            "flags"
+          ],
+          "preserves": [
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:8e94757fca977ec45b2eb52b21d4c1a8714fc3b2c617a780369700485f330ead",
+        "intent.md": "sha256:2374510319e96b3fee28c9f70f08fa2fd59a312369e6a952f33c04055f579d1e",
+        "tests/public.json": "sha256:96cdffad6f14a5bd998556e0db6e257c676fea96440dc01ac43b1b1313c0c265"
+      },
+      "bundle_digest": "sha256:86d007afe50c27e1d4195f9d807b26709486321ef1586897c33d095885a5e04e",
+      "tests_digest": "sha256:880d31af3b0d70bd99c3fb2a944204c8436d885ad96f72998b9e1d680246b6f6"
     }
   }
 }
