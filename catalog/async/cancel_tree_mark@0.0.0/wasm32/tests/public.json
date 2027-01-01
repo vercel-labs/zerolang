@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "root_oob",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "ffffffff00000000"
+        },
+        {
+          "offset": 1344,
+          "hex": "0000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:1344",
+            "i32:2",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1344,
+          "hex": "0000"
+        }
+      ]
+    },
+    {
+      "name": "propagate_subtree",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "ffffffff000000000100000000000000ffffffff"
+        },
+        {
+          "offset": 1344,
+          "hex": "0000000200"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:1344",
+            "i32:5",
+            "i32:0"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1344,
+          "hex": "0101010300"
+        }
+      ]
+    },
+    {
+      "name": "already_marked_root_only",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "ffffffff00000000"
+        },
+        {
+          "offset": 1344,
+          "hex": "0100"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:1344",
+            "i32:2",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1344,
+          "hex": "0101"
+        }
+      ]
+    },
+    {
+      "name": "already_all_marked",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "ffffffff00000000"
+        },
+        {
+          "offset": 1344,
+          "hex": "0101"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:1344",
+            "i32:2",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 1344,
+          "hex": "0101"
+        }
+      ]
+    }
+  ]
+}

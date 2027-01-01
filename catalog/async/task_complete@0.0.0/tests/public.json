@@ -1,0 +1,137 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "running_to_done",
+      "buffers": {
+        "states": "010200"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 3
+        },
+        "n": 3,
+        "idx": 1,
+        "next_state": 4
+      },
+      "returns": {
+        "ok": 1
+      },
+      "post": {
+        "states": "010400"
+      }
+    },
+    {
+      "name": "running_to_waiting",
+      "buffers": {
+        "states": "0200"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 2
+        },
+        "n": 2,
+        "idx": 0,
+        "next_state": 3
+      },
+      "returns": {
+        "ok": 1
+      },
+      "post": {
+        "states": "0300"
+      }
+    },
+    {
+      "name": "running_to_cancelled",
+      "buffers": {
+        "states": "0002"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 2
+        },
+        "n": 2,
+        "idx": 1,
+        "next_state": 5
+      },
+      "returns": {
+        "ok": 1
+      },
+      "post": {
+        "states": "0005"
+      }
+    },
+    {
+      "name": "not_running_rejected",
+      "buffers": {
+        "states": "0103"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 2
+        },
+        "n": 2,
+        "idx": 1,
+        "next_state": 4
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "states": "0103"
+      }
+    },
+    {
+      "name": "invalid_next_state",
+      "buffers": {
+        "states": "0200"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 2
+        },
+        "n": 2,
+        "idx": 0,
+        "next_state": 1
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "states": "0200"
+      }
+    },
+    {
+      "name": "oob_idx",
+      "buffers": {
+        "states": "0202"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 2
+        },
+        "n": 2,
+        "idx": 2,
+        "next_state": 4
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "states": "0202"
+      }
+    }
+  ]
+}

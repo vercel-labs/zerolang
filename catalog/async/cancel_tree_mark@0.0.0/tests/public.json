@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "root_oob",
+      "buffers": {
+        "parent": "ffffffff00000000",
+        "flags": "0000"
+      },
+      "params": {
+        "parent": {
+          "buffer": "parent",
+          "offset": 0,
+          "len": 8
+        },
+        "flags": {
+          "buffer": "flags",
+          "offset": 0,
+          "len": 2
+        },
+        "n": 2,
+        "root": 2
+      },
+      "returns": {
+        "marked": 0
+      },
+      "post": {
+        "flags": "0000"
+      }
+    },
+    {
+      "name": "propagate_subtree",
+      "buffers": {
+        "parent": "ffffffff000000000100000000000000ffffffff",
+        "flags": "0000000200"
+      },
+      "params": {
+        "parent": {
+          "buffer": "parent",
+          "offset": 0,
+          "len": 20
+        },
+        "flags": {
+          "buffer": "flags",
+          "offset": 0,
+          "len": 5
+        },
+        "n": 5,
+        "root": 0
+      },
+      "returns": {
+        "marked": 4
+      },
+      "post": {
+        "flags": "0101010300"
+      }
+    },
+    {
+      "name": "already_marked_root_only",
+      "buffers": {
+        "parent": "ffffffff00000000",
+        "flags": "0100"
+      },
+      "params": {
+        "parent": {
+          "buffer": "parent",
+          "offset": 0,
+          "len": 8
+        },
+        "flags": {
+          "buffer": "flags",
+          "offset": 0,
+          "len": 2
+        },
+        "n": 2,
+        "root": 0
+      },
+      "returns": {
+        "marked": 1
+      },
+      "post": {
+        "flags": "0101"
+      }
+    },
+    {
+      "name": "already_all_marked",
+      "buffers": {
+        "parent": "ffffffff00000000",
+        "flags": "0101"
+      },
+      "params": {
+        "parent": {
+          "buffer": "parent",
+          "offset": 0,
+          "len": 8
+        },
+        "flags": {
+          "buffer": "flags",
+          "offset": 0,
+          "len": 2
+        },
+        "n": 2,
+        "root": 0
+      },
+      "returns": {
+        "marked": 0
+      },
+      "post": {
+        "flags": "0101"
+      }
+    }
+  ]
+}

@@ -1,0 +1,356 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "async",
+  "name": "work_steal_push",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "async/work_steal_push",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "async/work_steal_push",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:a29180f77fbdaa37fe53c9f6b89daa4c605dd159b1055bfd6ed4d19dc18c0c08",
+        "code_bytes": 55,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "ring",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 4096
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "hdr",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "cap_mask",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1023
+            },
+            {
+              "reg": "rcx",
+              "name": "task_id",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "pushed",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "r8",
+            "r9",
+            "r10",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r11",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rsi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, stack_bytes=0): memory-coupled functional postconditions matching x86_64/spec.json across all contract inputs.",
+      "files": {
+        "intent.md": "sha256:139a41c0b01ecdbc574fff6a436dd89ec52177e667c19b599c1de15fccc2efa0",
+        "tests/public.json": "sha256:8ff9685cbc17e7c2a03c87a20e6f2d58ee78ca2ab0ec18bed9fb01c473e61254",
+        "x86_64/code.hex": "sha256:66c3498880bde61804769f62a5da96161703f838f1ad11f8e7678d09976f5338",
+        "x86_64/proof.json": "sha256:a1ecb0262dcdec1732fde274649f4e5da41d0ff23e6b8a7ec363a575427101a3",
+        "x86_64/spec.json": "sha256:bb47797980783fb1b7da0b3a1edfb91438ff6a864acf6fc2bbd8fac07284722e"
+      },
+      "bundle_digest": "sha256:6312cd77a72e3494d9a01ee2976a2b3e438d31ef6f7cbe516c45152f570e39f2",
+      "tests_digest": "sha256:849f1c87c43a393d15ff9a1545980295210d19040e2d73d35d28b71035cac7b2"
+    },
+    "arm64": {
+      "id": "async-arm64/work_steal_push",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "async-arm64/work_steal_push",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:d52901815614ea8bc7dc15066b909b66176765f06fd0c388690fed276f2469ac",
+        "code_bytes": 56,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "ring",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 4096
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "hdr",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "cap_mask",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1023
+            },
+            {
+              "reg": "x3",
+              "name": "task_id",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "pushed",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x4",
+            "x5",
+            "x6",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x1"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, stack_bytes=0): memory-coupled functional postconditions matching arm64/spec.json across all contract inputs.",
+      "files": {
+        "arm64/code.hex": "sha256:f3262112c82cb6e1d1715e70139df85270a0694be2a263a7669a5d739eca5867",
+        "arm64/proof.json": "sha256:5983a43b8acd723fb7ab372bba0e9c83233d32204a04909617aa6764485f786b",
+        "arm64/spec.json": "sha256:c56417a8764eeb3bacae756b9f56a0a5510ad7605082e5f0b80a2c8860bd06d6",
+        "intent.md": "sha256:139a41c0b01ecdbc574fff6a436dd89ec52177e667c19b599c1de15fccc2efa0",
+        "tests/public.json": "sha256:8ff9685cbc17e7c2a03c87a20e6f2d58ee78ca2ab0ec18bed9fb01c473e61254"
+      },
+      "bundle_digest": "sha256:bc8272cbc06a028475a9224dcddfdf7de7c9cdf7983687e8272682c578959dfe",
+      "tests_digest": "sha256:849f1c87c43a393d15ff9a1545980295210d19040e2d73d35d28b71035cac7b2"
+    },
+    "wasm32": {
+      "id": "async-wasm/work_steal_push",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "async-wasm/work_steal_push",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:68c78ce5f9287a8f53ba483f4322757defe0080212607c2c7e2b9ade2c0cf606",
+        "code_bytes": 173,
+        "export": "work_steal_push",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "ring",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "hdr",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "cap_mask",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "task_id",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "pushed",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32 linear memory): memory-coupled functional postconditions and bounds guard matching wasm32/spec.json across all contract inputs.",
+      "files": {
+        "intent.md": "sha256:139a41c0b01ecdbc574fff6a436dd89ec52177e667c19b599c1de15fccc2efa0",
+        "wasm32/code.hex": "sha256:61e940b97058b658f1e3e45168e3519a8552433ffb9441ca9ac071bbe44463b0",
+        "wasm32/spec.json": "sha256:68779911375708f1c3b30d8ef5324428e9488793290e9b6ad82ca9746875eaab",
+        "wasm32/tests/public.json": "sha256:58ada6a49c118dc89aa191bb16c5d9077236ba276178fb1c5778bdb7ef139498"
+      },
+      "bundle_digest": "sha256:a9a8ee94d9662394d01c53f3ef912a8452cf9cc61f9a83d0c9b946c3743f6883",
+      "tests_digest": "sha256:fc0b07a978c7d1b3f3f0d3c53adabcb980836383023f01e35fa3581596f52d00"
+    }
+  }
+}

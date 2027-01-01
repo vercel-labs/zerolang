@@ -1,0 +1,161 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "running_to_done",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "010200"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:3",
+            "i32:1",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "010400"
+        }
+      ]
+    },
+    {
+      "name": "running_to_waiting",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0200"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:2",
+            "i32:0",
+            "i32:3"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0300"
+        }
+      ]
+    },
+    {
+      "name": "running_to_cancelled",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0002"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:2",
+            "i32:1",
+            "i32:5"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0005"
+        }
+      ]
+    },
+    {
+      "name": "not_running_rejected",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0103"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:2",
+            "i32:1",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0103"
+        }
+      ]
+    },
+    {
+      "name": "invalid_next_state",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0200"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:2",
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0200"
+        }
+      ]
+    },
+    {
+      "name": "oob_idx",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0202"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:2",
+            "i32:2",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0202"
+        }
+      ]
+    }
+  ]
+}

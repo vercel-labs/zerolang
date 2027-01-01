@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                ; magic \0asm
+0004: 01 00 00 00                ; version 1
+0008: 01 07                      ; type section (7 bytes)
+000a: 01 60 02 7f 7f 01 7f       ; type 0: (i32, i32) -> i32
+0011: 03 02                      ; function section (2 bytes)
+0013: 01 00                      ; func 0 -> type 0
+0015: 05 04                      ; memory section (4 bytes)
+0017: 01 01 01 01                ; 1 memory, min 1 page, max 1 page
+001b: 07 1d                      ; export section (29 bytes)
+001d: 02                         ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00 ; "memory" -> memory 0
+0027: 10 77 61 6b 65 72 5f 62 69 74 73 65 74 5f 70 6f 70 00 00 ; "waker_bitset_pop" -> func 0
+003a: 0a 6c                      ; code section
+003c: 01                         ; 1 function body
+003d: 6a                         ; body size
+003e: 02 01 7f 01 7e             ; locals: w(2:i32), v(3:i64)
+0043: 20 01 41 c0 00 4b 04 40 41 7f 0f 0b ; if n_words > 64 return -1
+004f: 20 00 41 80 fc 03 4b 04 40 41 7f 0f 0b ; if bits > 65024 return -1
+005c: 20 01 45 04 40 41 7f 0f 0b ; if n_words == 0 return -1
+0065: 03 40                      ; loop $lp
+0067: 20 00 20 02 41 03 74 6a 29 03 00 22 03 42 00 52 04 40 ; v = bits[w]; if v != 0
+0079: 20 00 20 02 41 03 74 6a 20 03 20 03 42 01 7d 83 37 03 00 ; bits[w] = v & (v - 1)
+008c: 20 02 41 06 74 20 03 7a a7 72 0f 0b ; return (w << 6) | ctz(v)
+0098: 20 02 41 01 6a 22 02 20 01 49 0d 00 ; w++; br_if $lp (w <u n_words)
+00a4: 0b                         ; end loop
+00a5: 41 7f                      ; i32.const -1
+00a7: 0b                         ; end func

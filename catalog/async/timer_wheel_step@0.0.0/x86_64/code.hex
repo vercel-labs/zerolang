@@ -1,0 +1,20 @@
+0000: 31 c0                      ; xor eax, eax          ; fired = 0
+0002: 45 31 c9                   ; xor r9d, r9d          ; i = 0
+0005: 49 39 d1                   ; loop: cmp r9, rdx     ; i < n?
+0008: 73 33                      ; jae done
+000a: 46 0f b6 14 0e             ; movzx r10d, byte ptr [rsi + r9] ; s = states[i]
+000f: 41 f6 c2 80                ; test r10b, 0x80       ; TIMER_ARMED?
+0013: 74 22                      ; jz next
+0015: 4d 89 cb                   ; mov r11, r9           ; off = i
+0018: 49 c1 e3 03                ; shl r11, 3            ; off = i << 3
+001c: 4a 39 0c 1f                ; cmp [rdi + r11], rcx  ; deadlines[i] <= now_ns?
+0020: 77 15                      ; ja next
+0022: 41 83 e2 7f                ; and r10d, 0x7f        ; clear TIMER_ARMED
+0026: 41 83 fa 03                ; cmp r10d, 3           ; WAITING (3)?
+002a: 75 03                      ; jne store_s
+002c: 41 b2 01                   ; mov r10b, 1           ; READY (1)
+002f: 46 88 14 0e                ; store_s: mov byte ptr [rsi + r9], r10b
+0033: 48 83 c0 01                ; add rax, 1            ; fired++
+0037: 49 83 c1 01                ; next: add r9, 1
+003b: eb c8                      ; jmp loop
+003d: c3                         ; done: ret

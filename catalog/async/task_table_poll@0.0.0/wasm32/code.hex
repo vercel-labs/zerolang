@@ -1,0 +1,28 @@
+0000: 00 61 73 6d                ; magic \0asm
+0004: 01 00 00 00                ; version 1
+0008: 01 08                      ; type section (8 bytes)
+000a: 01 60 03 7f 7f 7f 01 7f    ; type 0: (i32, i32, i32) -> i32
+0012: 03 02                      ; function section (2 bytes)
+0014: 01 00                      ; func 0 -> type 0
+0016: 05 04                      ; memory section (4 bytes)
+0018: 01 01 01 01                ; 1 memory, min 1 page, max 1 page
+001c: 07 1c                      ; export section (28 bytes)
+001e: 02                         ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00 ; "memory" -> memory 0
+0028: 0f 74 61 73 6b 5f 74 61 62 6c 65 5f 70 6f 6c 6c 00 00 ; "task_table_poll" -> func 0
+003a: 0a 7d                      ; code section
+003c: 01                         ; 1 function body
+003d: 7b                         ; body size
+003e: 01 02 7f                   ; 2 locals: cur(3), step(4)
+0041: 20 01 45 04 40 41 7f 0f 0b ; if n == 0 return -1
+004a: 20 01 41 80 02 4b 04 40 41 7f 0f 0b ; if n > 256 return -1
+0056: 20 00 41 80 fe 03 4b 04 40 41 7f 0f 0b ; if states > 65280 return -1
+0063: 20 02 20 01 49 04 40 20 02 21 03 0b ; if start <u n cur = start
+006f: 03 40                      ; loop $lp
+0071: 20 03 41 ff 01 4b 04 40 41 7f 0f 0b ; if cur >u 255 return -1
+007d: 20 00 20 03 6a 2d 00 00 41 01 46 04 40 20 00 20 03 6a 41 02 3a 00 00 20 03 0f 0b ; if states[cur]==1 { states[cur]=2; return cur }
+0098: 20 03 41 01 6a 22 03 20 01 4f 04 40 41 00 21 03 0b ; cur++; if cur >=u n cur = 0
+00a9: 20 04 41 01 6a 22 04 20 01 49 0d 00 ; step++; br_if $lp (step <u n)
+00b5: 0b                         ; end loop
+00b6: 41 7f                      ; i32.const -1
+00b8: 0b                         ; end func
