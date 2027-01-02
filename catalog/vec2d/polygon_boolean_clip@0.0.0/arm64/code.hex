@@ -4,13 +4,13 @@
 ; x6=cur_n, x7=next_n, x8=ce, x9=i, x10=src_off(0/2048), x11=dst_off(2048/0), x12=in_s, x13=in_e, x14..x16=scratch
 ; s16=orient, s17=e0x, s18=e0y, s19=edx_c, s20=edy_c, s21=2e7f
 0000: 3f 0c 00 f1 ; cmp x1, #3
-0004: 63 17 00 54 ; b.lo ret_err ; -> 0x2f0
+0004: 03 1b 00 54 ; b.lo ret_err ; -> 0x364
 0008: 3f 00 02 f1 ; cmp x1, #128
-000c: 28 17 00 54 ; b.hi ret_err ; -> 0x2f0
+000c: c8 1a 00 54 ; b.hi ret_err ; -> 0x364
 0010: 7f 0c 00 f1 ; cmp x3, #3
-0014: e3 16 00 54 ; b.lo ret_err ; -> 0x2f0
+0014: 83 1a 00 54 ; b.lo ret_err ; -> 0x364
 0018: 7f 00 01 f1 ; cmp x3, #64
-001c: a8 16 00 54 ; b.hi ret_err ; -> 0x2f0
+001c: 48 1a 00 54 ; b.hi ret_err ; -> 0x364
 ; s21 = 2e7f (0x4b989680)
 0020: 0e d0 92 52 ; movz w14, #0x9680
 0024: 0e 73 a9 72 ; movk w14, #0x4b98, lsl #16 ; 2e7f
@@ -28,7 +28,7 @@
 0050: 23 c0 20 1e ; fabs s3, s1
 0054: 42 28 23 1e ; fadd s2, s2, s3
 0058: 40 20 35 1e ; fcmp s2, s21
-005c: a8 14 00 54 ; b.hi ret_err ; -> 0x2f0
+005c: 48 18 00 54 ; b.hi ret_err ; -> 0x364
 0060: ae 0c 09 8b ; add x14, x5, x9, lsl #3
 0064: c0 01 00 bd ; str s0, [x14]
 0068: c1 05 00 bd ; str s1, [x14, #4]
@@ -48,7 +48,7 @@
 009c: 23 c0 20 1e ; fabs s3, s1
 00a0: 42 28 23 1e ; fadd s2, s2, s3
 00a4: 40 20 35 1e ; fcmp s2, s21
-00a8: 48 12 00 54 ; b.hi ret_err ; -> 0x2f0
+00a8: e8 15 00 54 ; b.hi ret_err ; -> 0x364
 00ac: 2f 05 00 91 ; add x15, x9, #1
 00b0: ff 01 03 eb ; cmp x15, x3
 00b4: 43 00 00 54 ; b.lo cl_nx ; -> 0x0bc
@@ -65,8 +65,8 @@
 00e0: e7 ff ff 17 ; b cl_lp ; -> 0x07c
 ; Reject clip_area2 == 0 or NaN; set s16 = +1.0f or -1.0f
 00e4: 08 22 20 1e ; cl_dn: fcmp s16, #0.0
-00e8: 40 10 00 54 ; b.eq ret_err ; -> 0x2f0
-00ec: 26 10 00 54 ; b.vs ret_err ; -> 0x2f0
+00e8: e0 13 00 54 ; b.eq ret_err ; -> 0x364
+00ec: c6 13 00 54 ; b.vs ret_err ; -> 0x364
 00f0: 0e f0 a7 52 ; movz w14, #0x3f80, lsl #16 ; +1.0f
 00f4: 4c 00 00 54 ; b.gt or_ok ; -> 0x0fc
 00f8: 0e f0 b7 52 ; movz w14, #0xbf80, lsl #16 ; -1.0f
@@ -77,10 +77,10 @@
 0108: 0b 00 81 d2 ; movz x11, #2048 ; dst_off = 2048
 010c: 08 00 80 d2 ; movz x8, #0 ; ce = 0
 0110: 1f 01 03 eb ; ce_lp: cmp x8, x3
-0114: 22 0c 00 54 ; b.hs clip_dn ; -> 0x298
+0114: a2 0c 00 54 ; b.hs clip_dn ; -> 0x2a8
 0118: 1f 01 01 f1 ; cmp x8, #64
-011c: e2 0b 00 54 ; b.hs clip_dn ; -> 0x298
-0120: c6 0b 00 b4 ; cbz x6, clip_dn ; -> 0x298
+011c: 62 0c 00 54 ; b.hs clip_dn ; -> 0x2a8
+0120: 46 0c 00 b4 ; cbz x6, clip_dn ; -> 0x2a8
 ; E0 = clip[ce], E1 = clip[(ce+1)%clip_n]
 0124: 0f 05 00 91 ; add x15, x8, #1
 0128: ff 01 03 eb ; cmp x15, x3
@@ -119,9 +119,9 @@
 01a0: 07 00 80 d2 ; ins_dn: movz x7, #0
 01a4: 09 00 80 d2 ; movz x9, #0
 01a8: 3f 01 06 eb ; vi_lp: cmp x9, x6
-01ac: c2 06 00 54 ; b.hs vi_dn ; -> 0x284
+01ac: 42 07 00 54 ; b.hs vi_dn ; -> 0x294
 01b0: 3f 01 04 f1 ; cmp x9, #256
-01b4: 82 06 00 54 ; b.hs vi_dn ; -> 0x284
+01b4: 02 07 00 54 ; b.hs vi_dn ; -> 0x294
 ; E(s3,4) = cur_buf[i]
 01b8: 2e f1 7d d3 ; lsl x14, x9, #3
 01bc: ce 01 0a 8b ; add x14, x14, x10
@@ -140,74 +140,103 @@
 01ec: a8 20 20 1e ; fcmp s5, #0.0
 01f0: 4b 00 00 54 ; b.lt ine_dn ; -> 0x1f8
 01f4: 2d 00 80 d2 ; movz x13, #1
-; If in_s != in_e -> emit intersection I = S + (ds/(ds-de))*(E-S)
+; If in_s != in_e AND ds != 0.0 AND de != 0.0 -> emit intersection I = S + (ds/(ds-de))*(E-S)
 01f8: 9f 01 0d eb ; ine_dn: cmp x12, x13
-01fc: 40 02 00 54 ; b.eq chk_ine ; -> 0x244
-0200: ff 00 04 f1 ; cmp x7, #256
-0204: a2 07 00 54 ; b.hs ret_ovf ; -> 0x2f8
-0208: 46 38 25 1e ; fsub s6, s2, s5 ; ds - de
-020c: 47 18 26 1e ; fdiv s7, s2, s6 ; t = ds / (ds - de)
-0210: 66 38 20 1e ; fsub s6, s3, s0 ; ex - sx
-0214: c6 08 27 1e ; fmul s6, s6, s7
-0218: c6 28 20 1e ; fadd s6, s6, s0 ; ix
-021c: ee f0 7d d3 ; lsl x14, x7, #3
-0220: ce 01 0b 8b ; add x14, x14, x11
-0224: ce 21 7d 92 ; and x14, x14, #0xff8
-0228: ae 00 0e 8b ; add x14, x5, x14
-022c: c6 01 00 bd ; str s6, [x14]
-0230: 86 38 21 1e ; fsub s6, s4, s1 ; ey - sy
-0234: c6 08 27 1e ; fmul s6, s6, s7
-0238: c6 28 21 1e ; fadd s6, s6, s1 ; iy
-023c: c6 05 00 bd ; str s6, [x14, #4]
-0240: e7 04 00 91 ; add x7, x7, #1 ; next_n++
+01fc: c0 02 00 54 ; b.eq chk_ine ; -> 0x254
+0200: 48 20 20 1e ; fcmp s2, #0.0 ; ds == 0.0?
+0204: 80 02 00 54 ; b.eq chk_ine ; -> 0x254
+0208: a8 20 20 1e ; fcmp s5, #0.0 ; de == 0.0?
+020c: 40 02 00 54 ; b.eq chk_ine ; -> 0x254
+0210: ff 00 04 f1 ; cmp x7, #256
+0214: c2 0a 00 54 ; b.hs ret_ovf ; -> 0x36c
+0218: 46 38 25 1e ; fsub s6, s2, s5 ; ds - de
+021c: 47 18 26 1e ; fdiv s7, s2, s6 ; t = ds / (ds - de)
+0220: 66 38 20 1e ; fsub s6, s3, s0 ; ex - sx
+0224: c6 08 27 1e ; fmul s6, s6, s7
+0228: c6 28 20 1e ; fadd s6, s6, s0 ; ix
+022c: ee f0 7d d3 ; lsl x14, x7, #3
+0230: ce 01 0b 8b ; add x14, x14, x11
+0234: ce 21 7d 92 ; and x14, x14, #0xff8
+0238: ae 00 0e 8b ; add x14, x5, x14
+023c: c6 01 00 bd ; str s6, [x14]
+0240: 86 38 21 1e ; fsub s6, s4, s1 ; ey - sy
+0244: c6 08 27 1e ; fmul s6, s6, s7
+0248: c6 28 21 1e ; fadd s6, s6, s1 ; iy
+024c: c6 05 00 bd ; str s6, [x14, #4]
+0250: e7 04 00 91 ; add x7, x7, #1 ; next_n++
 ; If in_e != 0 -> emit E
-0244: 4d 01 00 b4 ; chk_ine: cbz x13, vi_adv ; -> 0x26c
-0248: ff 00 04 f1 ; cmp x7, #256
-024c: 62 05 00 54 ; b.hs ret_ovf ; -> 0x2f8
-0250: ee f0 7d d3 ; lsl x14, x7, #3
-0254: ce 01 0b 8b ; add x14, x14, x11
-0258: ce 21 7d 92 ; and x14, x14, #0xff8
-025c: ae 00 0e 8b ; add x14, x5, x14
-0260: c3 01 00 bd ; str s3, [x14]
-0264: c4 05 00 bd ; str s4, [x14, #4]
-0268: e7 04 00 91 ; add x7, x7, #1
+0254: 4d 01 00 b4 ; chk_ine: cbz x13, vi_adv ; -> 0x27c
+0258: ff 00 04 f1 ; cmp x7, #256
+025c: 82 08 00 54 ; b.hs ret_ovf ; -> 0x36c
+0260: ee f0 7d d3 ; lsl x14, x7, #3
+0264: ce 01 0b 8b ; add x14, x14, x11
+0268: ce 21 7d 92 ; and x14, x14, #0xff8
+026c: ae 00 0e 8b ; add x14, x5, x14
+0270: c3 01 00 bd ; str s3, [x14]
+0274: c4 05 00 bd ; str s4, [x14, #4]
+0278: e7 04 00 91 ; add x7, x7, #1
 ; S = E, ds = de, in_s = in_e
-026c: 60 40 20 1e ; vi_adv: fmov s0, s3
-0270: 81 40 20 1e ; fmov s1, s4
-0274: a2 40 20 1e ; fmov s2, s5
-0278: ec 03 0d aa ; mov x12, x13
-027c: 29 05 00 91 ; add x9, x9, #1
-0280: ca ff ff 17 ; b vi_lp ; -> 0x1a8
+027c: 60 40 20 1e ; vi_adv: fmov s0, s3
+0280: 81 40 20 1e ; fmov s1, s4
+0284: a2 40 20 1e ; fmov s2, s5
+0288: ec 03 0d aa ; mov x12, x13
+028c: 29 05 00 91 ; add x9, x9, #1
+0290: c6 ff ff 17 ; b vi_lp ; -> 0x1a8
 ; Swap src_off <-> dst_off, cur_n = next_n
-0284: e6 03 07 aa ; vi_dn: mov x6, x7
-0288: 4a 01 75 d2 ; eor x10, x10, #2048 ; immr=53, imms=0 -> 1<<11 = 2048!
-028c: 6b 01 75 d2 ; eor x11, x11, #2048
-0290: 08 05 00 91 ; add x8, x8, #1
-0294: 9f ff ff 17 ; b ce_lp ; -> 0x110
-; === COPY OUTPUT TO out_pts (if cur_n < 3 return 0) ===
-0298: df 0c 00 f1 ; clip_dn: cmp x6, #3
-029c: 62 00 00 54 ; b.hs cp_out ; -> 0x2a8
-02a0: 00 00 80 d2 ; movz x0, #0
-02a4: c0 03 5f d6 ; ret
-02a8: 09 00 80 d2 ; cp_out: movz x9, #0
-02ac: 3f 01 06 eb ; cp_lp: cmp x9, x6
-02b0: 82 01 00 54 ; b.hs ret_ok ; -> 0x2e0
-02b4: 3f 01 04 f1 ; cmp x9, #256
-02b8: 42 01 00 54 ; b.hs ret_ok ; -> 0x2e0
-02bc: 2e f1 7d d3 ; lsl x14, x9, #3
-02c0: ce 01 0a 8b ; add x14, x14, x10
-02c4: ce 21 7d 92 ; and x14, x14, #0xff8
-02c8: ae 00 0e 8b ; add x14, x5, x14
-02cc: cf 01 40 f9 ; ldr x15, [x14]
-02d0: 8e 0c 09 8b ; add x14, x4, x9, lsl #3
-02d4: cf 01 00 f9 ; str x15, [x14]
-02d8: 29 05 00 91 ; add x9, x9, #1
-02dc: f4 ff ff 17 ; b cp_lp ; -> 0x2ac
-02e0: df 00 04 f1 ; ret_ok: cmp x6, #256
-02e4: a8 00 00 54 ; b.hi ret_ovf ; -> 0x2f8
-02e8: e0 03 06 aa ; mov x0, x6
-02ec: c0 03 5f d6 ; ret
-02f0: 00 00 80 92 ; ret_err: movn x0, #0
-02f4: c0 03 5f d6 ; ret
-02f8: 20 00 80 92 ; ret_ovf: movn x0, #1
-02fc: c0 03 5f d6 ; ret
+0294: e6 03 07 aa ; vi_dn: mov x6, x7
+0298: 4a 01 75 d2 ; eor x10, x10, #2048 ; immr=53, imms=0 -> 1<<11 = 2048!
+029c: 6b 01 75 d2 ; eor x11, x11, #2048
+02a0: 08 05 00 91 ; add x8, x8, #1
+02a4: 9b ff ff 17 ; b ce_lp ; -> 0x110
+; === COPY DEDUPLICATED OUTPUT TO out_pts (skip consecutive & wrap-around duplicates; if out_n < 3 return 0) ===
+02a8: df 0c 00 f1 ; clip_dn: cmp x6, #3
+02ac: 62 00 00 54 ; b.hs cp_out ; -> 0x2b8
+02b0: 00 00 80 d2 ; ret_zero: movz x0, #0
+02b4: c0 03 5f d6 ; ret
+02b8: 09 00 80 d2 ; cp_out: movz x9, #0 ; i = 0..cur_n-1
+02bc: 0c 00 80 d2 ; movz x12, #0 ; out_n = 0
+02c0: 3f 01 06 eb ; cp_lp: cmp x9, x6
+02c4: 62 03 00 54 ; b.hs cp_dn ; -> 0x330
+02c8: 3f 01 04 f1 ; cmp x9, #256
+02cc: 22 03 00 54 ; b.hs cp_dn ; -> 0x330
+02d0: 2e f1 7d d3 ; lsl x14, x9, #3
+02d4: ce 01 0a 8b ; add x14, x14, x10
+02d8: ce 21 7d 92 ; and x14, x14, #0xff8
+02dc: ae 00 0e 8b ; add x14, x5, x14
+02e0: c0 01 40 bd ; ldr s0, [x14] ; vx
+02e4: c1 05 40 bd ; ldr s1, [x14, #4] ; vy
+02e8: cc 00 00 b4 ; cbz x12, cp_first ; -> 0x300
+02ec: 00 20 22 1e ; fcmp s0, s2 ; vx == prev_x?
+02f0: c1 00 00 54 ; b.ne cp_st ; -> 0x308
+02f4: 20 20 23 1e ; fcmp s1, s3 ; vy == prev_y?
+02f8: 80 01 00 54 ; b.eq cp_nx ; -> 0x328
+02fc: 03 00 00 14 ; b cp_st ; -> 0x308
+0300: 04 40 20 1e ; cp_first: fmov s4, s0 ; first_x
+0304: 25 40 20 1e ; fmov s5, s1 ; first_y
+0308: 9f 01 04 f1 ; cp_st: cmp x12, #256
+030c: 22 01 00 54 ; b.hs cp_dn ; -> 0x330
+0310: 8e 0c 0c 8b ; add x14, x4, x12, lsl #3
+0314: c0 01 00 bd ; str s0, [x14]
+0318: c1 05 00 bd ; str s1, [x14, #4]
+031c: 02 40 20 1e ; fmov s2, s0 ; prev_x
+0320: 23 40 20 1e ; fmov s3, s1 ; prev_y
+0324: 8c 05 00 91 ; add x12, x12, #1
+0328: 29 05 00 91 ; cp_nx: add x9, x9, #1
+032c: e5 ff ff 17 ; b cp_lp ; -> 0x2c0
+0330: 9f 09 00 f1 ; cp_dn: cmp x12, #2
+0334: c3 00 00 54 ; b.lo cp_chk3 ; -> 0x34c
+0338: 40 20 24 1e ; fcmp s2, s4 ; last_x == first_x?
+033c: 81 00 00 54 ; b.ne cp_chk3 ; -> 0x34c
+0340: 60 20 25 1e ; fcmp s3, s5 ; last_y == first_y?
+0344: 41 00 00 54 ; b.ne cp_chk3 ; -> 0x34c
+0348: 8c 05 00 d1 ; sub x12, x12, #1
+034c: 9f 0d 00 f1 ; cp_chk3: cmp x12, #3
+0350: 03 fb ff 54 ; b.lo ret_zero ; -> 0x2b0
+0354: 9f 01 04 f1 ; ret_ok: cmp x12, #256
+0358: a8 00 00 54 ; b.hi ret_ovf ; -> 0x36c
+035c: e0 03 0c aa ; mov x0, x12
+0360: c0 03 5f d6 ; ret
+0364: 00 00 80 92 ; ret_err: movn x0, #0
+0368: c0 03 5f d6 ; ret
+036c: 20 00 80 92 ; ret_ovf: movn x0, #1
+0370: c0 03 5f d6 ; ret

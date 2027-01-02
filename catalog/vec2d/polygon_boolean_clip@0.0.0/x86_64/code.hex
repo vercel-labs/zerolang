@@ -10,13 +10,13 @@
 0008: 41 57                         ; push r15
 ; Validate subj_n in [3..128], clip_n in [3..64]
 000a: 48 83 fe 03                   ; cmp rsi, 3
-000e: 0f 82 46 03 00 00             ; jb ret_err ; -> 0x35a
+000e: 0f 82 b1 03 00 00             ; jb ret_err ; -> 0x3c5
 0014: 48 81 fe 80 00 00 00          ; cmp rsi, 128
-001b: 0f 87 39 03 00 00             ; ja ret_err ; -> 0x35a
+001b: 0f 87 a4 03 00 00             ; ja ret_err ; -> 0x3c5
 0021: 48 83 f9 03                   ; cmp rcx, 3
-0025: 0f 82 2f 03 00 00             ; jb ret_err ; -> 0x35a
+0025: 0f 82 9a 03 00 00             ; jb ret_err ; -> 0x3c5
 002b: 48 83 f9 40                   ; cmp rcx, 64
-002f: 0f 87 25 03 00 00             ; ja ret_err ; -> 0x35a
+002f: 0f 87 90 03 00 00             ; ja ret_err ; -> 0x3c5
 ; Constants
 0035: b8 ff ff ff 7f                ; mov eax, 0x7fffffff
 003a: 66 44 0f 6e f0                ; movd xmm14, eax ; abs_mask
@@ -37,8 +37,8 @@
 0077: 41 0f 54 de                   ; andps xmm3, xmm14
 007b: f3 0f 58 d3                   ; addss xmm2, xmm3
 007f: 41 0f 2e d7                   ; ucomiss xmm2, xmm15
-0083: 0f 87 d1 02 00 00             ; ja ret_err ; -> 0x35a
-0089: 0f 8a cb 02 00 00             ; jp ret_err ; -> 0x35a
+0083: 0f 87 3c 03 00 00             ; ja ret_err ; -> 0x3c5
+0089: 0f 8a 36 03 00 00             ; jp ret_err ; -> 0x3c5
 008f: f3 43 0f 11 04 e9             ; movss dword [r9+r13*8], xmm0
 0095: f3 43 0f 11 4c e9 04          ; movss dword [r9+r13*8+4], xmm1
 009c: 49 ff c5                      ; inc r13
@@ -58,8 +58,8 @@
 00cc: 41 0f 54 de                   ; andps xmm3, xmm14
 00d0: f3 0f 58 d3                   ; addss xmm2, xmm3
 00d4: 41 0f 2e d7                   ; ucomiss xmm2, xmm15
-00d8: 0f 87 7c 02 00 00             ; ja ret_err ; -> 0x35a
-00de: 0f 8a 76 02 00 00             ; jp ret_err ; -> 0x35a
+00d8: 0f 87 e7 02 00 00             ; ja ret_err ; -> 0x3c5
+00de: 0f 8a e1 02 00 00             ; jp ret_err ; -> 0x3c5
 00e4: 49 8d 45 01                   ; lea rax, [r13+1]
 00e8: 48 39 c8                      ; cmp rax, rcx
 00eb: 72 02                         ; jb cl_nx ; -> 0x0ef
@@ -75,8 +75,8 @@
 0111: eb 95                         ; jmp cl_lp ; -> 0x0a8
 ; Reject clip_area2 == 0 or NaN; set xmm8 = +1.0f or -1.0f
 0113: 45 0f 2e c5                   ; cl_dn: ucomiss xmm8, xmm13
-0117: 0f 84 3d 02 00 00             ; je ret_err ; -> 0x35a
-011d: 0f 8a 37 02 00 00             ; jp ret_err ; -> 0x35a
+0117: 0f 84 a8 02 00 00             ; je ret_err ; -> 0x3c5
+011d: 0f 8a a2 02 00 00             ; jp ret_err ; -> 0x3c5
 0123: b8 00 00 80 3f                ; mov eax, 0x3f800000 ; +1.0f
 0128: 77 05                         ; ja or_ok ; -> 0x12f
 012a: b8 00 00 80 bf                ; mov eax, 0xbf800000 ; -1.0f
@@ -87,11 +87,11 @@
 013a: 41 bf 00 08 00 00             ; mov r15d, 2048 ; dst_off = 2048
 0140: 45 31 e4                      ; xor r12d, r12d ; ce = 0
 0143: 49 39 cc                      ; ce_lp: cmp r12, rcx
-0146: 0f 83 c6 01 00 00             ; jae clip_dn ; -> 0x312
+0146: 0f 83 d2 01 00 00             ; jae clip_dn ; -> 0x31e
 014c: 49 83 fc 40                   ; cmp r12, 64
-0150: 0f 83 bc 01 00 00             ; jae clip_dn ; -> 0x312
+0150: 0f 83 c8 01 00 00             ; jae clip_dn ; -> 0x31e
 0156: 4d 85 d2                      ; test r10, r10 ; cur_n == 0?
-0159: 0f 84 b3 01 00 00             ; jz clip_dn ; -> 0x312
+0159: 0f 84 bf 01 00 00             ; jz clip_dn ; -> 0x31e
 ; E0 = clip[ce], E1 = clip[(ce+1)%clip_n]
 015f: 49 8d 44 24 01                ; lea rax, [r12+1]
 0164: 48 39 c8                      ; cmp rax, rcx
@@ -129,9 +129,9 @@
 01e6: 45 31 db                      ; ins_dn: xor r11d, r11d
 01e9: 45 31 ed                      ; xor r13d, r13d
 01ec: 4d 39 d5                      ; vi_lp: cmp r13, r10
-01ef: 0f 83 04 01 00 00             ; jae vi_dn ; -> 0x2f9
+01ef: 0f 83 10 01 00 00             ; jae vi_dn ; -> 0x305
 01f5: 49 81 fd 00 01 00 00          ; cmp r13, 256
-01fc: 0f 83 f7 00 00 00             ; jae vi_dn ; -> 0x2f9
+01fc: 0f 83 03 01 00 00             ; jae vi_dn ; -> 0x305
 ; E(xmm3,4) = cur_buf[i]
 0202: 4c 89 e8                      ; mov rax, r13
 0205: 48 c1 e0 03                   ; shl rax, 3
@@ -152,82 +152,112 @@
 0245: 41 0f 2e ed                   ; ucomiss xmm5, xmm13
 0249: 72 05                         ; jb ine_dn ; -> 0x250
 024b: bd 01 00 00 00                ; mov ebp, 1
-; If in_s != in_e -> emit intersection I = S + (ds/(ds-de))*(E-S)
+; If in_s != in_e AND ds != 0.0 AND de != 0.0 -> emit intersection I = S + (ds/(ds-de))*(E-S)
 0250: 48 39 eb                      ; ine_dn: cmp rbx, rbp
-0253: 74 5c                         ; je chk_ine ; -> 0x2b1
-0255: 49 81 fb 00 01 00 00          ; cmp r11, 256
-025c: 0f 83 01 01 00 00             ; jae ret_ovf ; -> 0x363
-0262: f3 0f 10 f2                   ; movss xmm6, xmm2 ; ds
-0266: f3 0f 5c f5                   ; subss xmm6, xmm5 ; ds - de
-026a: f3 0f 10 fa                   ; movss xmm7, xmm2 ; ds
-026e: f3 0f 5e fe                   ; divss xmm7, xmm6 ; t = ds/(ds-de)
-0272: f3 0f 10 f3                   ; movss xmm6, xmm3 ; ex
-0276: f3 0f 5c f0                   ; subss xmm6, xmm0 ; ex-sx
-027a: f3 0f 59 f7                   ; mulss xmm6, xmm7
-027e: f3 0f 58 f0                   ; addss xmm6, xmm0 ; ix
-0282: 4c 89 d8                      ; mov rax, r11
-0285: 48 c1 e0 03                   ; shl rax, 3
-0289: 4c 01 f8                      ; add rax, r15 ; dst_off
-028c: 25 f8 0f 00 00                ; and eax, 0xff8
-0291: f3 41 0f 11 34 01             ; movss dword [r9+rax], xmm6 ; store ix
-0297: f3 0f 10 f4                   ; movss xmm6, xmm4 ; ey
-029b: f3 0f 5c f1                   ; subss xmm6, xmm1 ; ey-sy
-029f: f3 0f 59 f7                   ; mulss xmm6, xmm7 ; *t
-02a3: f3 0f 58 f1                   ; addss xmm6, xmm1 ; iy
-02a7: f3 41 0f 11 74 01 04          ; movss dword [r9+rax+4], xmm6 ; store iy
-02ae: 49 ff c3                      ; inc r11 ; next_n++
+0253: 74 68                         ; je chk_ine ; -> 0x2bd
+0255: 41 0f 2e d5                   ; ucomiss xmm2, xmm13 ; ds == 0.0?
+0259: 74 62                         ; je chk_ine ; -> 0x2bd
+025b: 41 0f 2e ed                   ; ucomiss xmm5, xmm13 ; de == 0.0?
+025f: 74 5c                         ; je chk_ine ; -> 0x2bd
+0261: 49 81 fb 00 01 00 00          ; cmp r11, 256
+0268: 0f 83 60 01 00 00             ; jae ret_ovf ; -> 0x3ce
+026e: f3 0f 10 f2                   ; movss xmm6, xmm2 ; ds
+0272: f3 0f 5c f5                   ; subss xmm6, xmm5 ; ds - de
+0276: f3 0f 10 fa                   ; movss xmm7, xmm2 ; ds
+027a: f3 0f 5e fe                   ; divss xmm7, xmm6 ; t = ds/(ds-de)
+027e: f3 0f 10 f3                   ; movss xmm6, xmm3 ; ex
+0282: f3 0f 5c f0                   ; subss xmm6, xmm0 ; ex-sx
+0286: f3 0f 59 f7                   ; mulss xmm6, xmm7
+028a: f3 0f 58 f0                   ; addss xmm6, xmm0 ; ix
+028e: 4c 89 d8                      ; mov rax, r11
+0291: 48 c1 e0 03                   ; shl rax, 3
+0295: 4c 01 f8                      ; add rax, r15 ; dst_off
+0298: 25 f8 0f 00 00                ; and eax, 0xff8
+029d: f3 41 0f 11 34 01             ; movss dword [r9+rax], xmm6 ; store ix
+02a3: f3 0f 10 f4                   ; movss xmm6, xmm4 ; ey
+02a7: f3 0f 5c f1                   ; subss xmm6, xmm1 ; ey-sy
+02ab: f3 0f 59 f7                   ; mulss xmm6, xmm7 ; *t
+02af: f3 0f 58 f1                   ; addss xmm6, xmm1 ; iy
+02b3: f3 41 0f 11 74 01 04          ; movss dword [r9+rax+4], xmm6 ; store iy
+02ba: 49 ff c3                      ; inc r11 ; next_n++
 ; If in_e != 0 -> emit E
-02b1: 48 85 ed                      ; chk_ine: test rbp, rbp
-02b4: 74 2c                         ; jz vi_adv ; -> 0x2e2
-02b6: 49 81 fb 00 01 00 00          ; cmp r11, 256
-02bd: 0f 83 a0 00 00 00             ; jae ret_ovf ; -> 0x363
-02c3: 4c 89 d8                      ; mov rax, r11
-02c6: 48 c1 e0 03                   ; shl rax, 3
-02ca: 4c 01 f8                      ; add rax, r15
-02cd: 25 f8 0f 00 00                ; and eax, 0xff8
-02d2: f3 41 0f 11 1c 01             ; movss dword [r9+rax], xmm3
-02d8: f3 41 0f 11 64 01 04          ; movss dword [r9+rax+4], xmm4
-02df: 49 ff c3                      ; inc r11
+02bd: 48 85 ed                      ; chk_ine: test rbp, rbp
+02c0: 74 2c                         ; jz vi_adv ; -> 0x2ee
+02c2: 49 81 fb 00 01 00 00          ; cmp r11, 256
+02c9: 0f 83 ff 00 00 00             ; jae ret_ovf ; -> 0x3ce
+02cf: 4c 89 d8                      ; mov rax, r11
+02d2: 48 c1 e0 03                   ; shl rax, 3
+02d6: 4c 01 f8                      ; add rax, r15
+02d9: 25 f8 0f 00 00                ; and eax, 0xff8
+02de: f3 41 0f 11 1c 01             ; movss dword [r9+rax], xmm3
+02e4: f3 41 0f 11 64 01 04          ; movss dword [r9+rax+4], xmm4
+02eb: 49 ff c3                      ; inc r11
 ; S = E, ds = de, in_s = in_e
-02e2: f3 0f 10 c3                   ; vi_adv: movss xmm0, xmm3
-02e6: f3 0f 10 cc                   ; movss xmm1, xmm4
-02ea: f3 0f 10 d5                   ; movss xmm2, xmm5
-02ee: 48 89 eb                      ; mov rbx, rbp
-02f1: 49 ff c5                      ; inc r13
-02f4: e9 f3 fe ff ff                ; jmp vi_lp ; -> 0x1ec
+02ee: f3 0f 10 c3                   ; vi_adv: movss xmm0, xmm3
+02f2: f3 0f 10 cc                   ; movss xmm1, xmm4
+02f6: f3 0f 10 d5                   ; movss xmm2, xmm5
+02fa: 48 89 eb                      ; mov rbx, rbp
+02fd: 49 ff c5                      ; inc r13
+0300: e9 e7 fe ff ff                ; jmp vi_lp ; -> 0x1ec
 ; Swap src_off <-> dst_off, cur_n = next_n
-02f9: 4d 89 da                      ; vi_dn: mov r10, r11
-02fc: 49 81 f6 00 08 00 00          ; xor r14, 2048
-0303: 49 81 f7 00 08 00 00          ; xor r15, 2048
-030a: 49 ff c4                      ; inc r12
-030d: e9 31 fe ff ff                ; jmp ce_lp ; -> 0x143
-; === COPY OUTPUT TO out_pts (if cur_n < 3 return 0) ===
-0312: 49 83 fa 03                   ; clip_dn: cmp r10, 3
-0316: 73 07                         ; jae cp_out ; -> 0x31f
-0318: 31 c0                         ; xor eax, eax
-031a: e9 30 00 00 00                ; jmp ret_cmn ; -> 0x34f
-031f: 45 31 ed                      ; cp_out: xor r13d, r13d
-0322: 4d 39 d5                      ; cp_lp: cmp r13, r10
-0325: 73 25                         ; jae ret_ok ; -> 0x34c
-0327: 49 81 fd 00 01 00 00          ; cmp r13, 256
-032e: 73 1c                         ; jae ret_ok ; -> 0x34c
-0330: 4c 89 e8                      ; mov rax, r13
-0333: 48 c1 e0 03                   ; shl rax, 3
-0337: 4c 01 f0                      ; add rax, r14
-033a: 25 f8 0f 00 00                ; and eax, 0xff8
-033f: 49 8b 1c 01                   ; mov rbx, qword [r9+rax]
-0343: 4b 89 1c e8                   ; mov qword [r8+r13*8], rbx
-0347: 49 ff c5                      ; inc r13
-034a: eb d6                         ; jmp cp_lp ; -> 0x322
-034c: 4c 89 d0                      ; ret_ok: mov rax, r10
-034f: 41 5f                         ; ret_cmn: pop r15
-0351: 41 5e                         ; pop r14
-0353: 41 5d                         ; pop r13
-0355: 41 5c                         ; pop r12
-0357: 5d                            ; pop rbp
-0358: 5b                            ; pop rbx
-0359: c3                            ; ret
-035a: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
-0361: eb ec                         ; jmp ret_cmn ; -> 0x34f
-0363: 48 c7 c0 fe ff ff ff          ; ret_ovf: mov rax, -2
-036a: eb e3                         ; jmp ret_cmn ; -> 0x34f
+0305: 4d 89 da                      ; vi_dn: mov r10, r11
+0308: 49 81 f6 00 08 00 00          ; xor r14, 2048
+030f: 49 81 f7 00 08 00 00          ; xor r15, 2048
+0316: 49 ff c4                      ; inc r12
+0319: e9 25 fe ff ff                ; jmp ce_lp ; -> 0x143
+; === COPY DEDUPLICATED OUTPUT TO out_pts (skip consecutive & wrap-around duplicates; if out_n < 3 return 0) ===
+031e: 49 83 fa 03                   ; clip_dn: cmp r10, 3
+0322: 73 07                         ; jae cp_out ; -> 0x32b
+0324: 31 c0                         ; ret_zero: xor eax, eax
+0326: e9 8f 00 00 00                ; jmp ret_cmn ; -> 0x3ba
+032b: 45 31 ed                      ; cp_out: xor r13d, r13d ; i = 0..cur_n-1
+032e: 45 31 db                      ; xor r11d, r11d ; out_n = 0
+0331: 4d 39 d5                      ; cp_lp: cmp r13, r10
+0334: 73 64                         ; jae cp_dn ; -> 0x39a
+0336: 49 81 fd 00 01 00 00          ; cmp r13, 256
+033d: 73 5b                         ; jae cp_dn ; -> 0x39a
+033f: 4c 89 e8                      ; mov rax, r13
+0342: 48 c1 e0 03                   ; shl rax, 3
+0346: 4c 01 f0                      ; add rax, r14
+0349: 25 f8 0f 00 00                ; and eax, 0xff8
+034e: f3 41 0f 10 04 01             ; movss xmm0, dword [r9+rax] ; vx
+0354: f3 41 0f 10 4c 01 04          ; movss xmm1, dword [r9+rax+4] ; vy
+035b: 4d 85 db                      ; test r11, r11
+035e: 74 0c                         ; jz cp_first ; -> 0x36c
+0360: 0f 2e c2                      ; ucomiss xmm0, xmm2 ; vx == prev_x?
+0363: 75 0f                         ; jne cp_st ; -> 0x374
+0365: 0f 2e cb                      ; ucomiss xmm1, xmm3 ; vy == prev_y?
+0368: 74 2b                         ; je cp_nx ; -> 0x395
+036a: eb 08                         ; jmp cp_st ; -> 0x374
+036c: f3 0f 10 e0                   ; cp_first: movss xmm4, xmm0 ; first_x
+0370: f3 0f 10 e9                   ; movss xmm5, xmm1 ; first_y
+0374: 49 81 fb 00 01 00 00          ; cp_st: cmp r11, 256
+037b: 73 1d                         ; jae cp_dn ; -> 0x39a
+037d: f3 43 0f 11 04 d8             ; movss dword [r8+r11*8], xmm0
+0383: f3 43 0f 11 4c d8 04          ; movss dword [r8+r11*8+4], xmm1
+038a: f3 0f 10 d0                   ; movss xmm2, xmm0 ; prev_x
+038e: f3 0f 10 d9                   ; movss xmm3, xmm1 ; prev_y
+0392: 49 ff c3                      ; inc r11
+0395: 49 ff c5                      ; cp_nx: inc r13
+0398: eb 97                         ; jmp cp_lp ; -> 0x331
+039a: 49 83 fb 02                   ; cp_dn: cmp r11, 2
+039e: 72 0d                         ; jb cp_chk3 ; -> 0x3ad
+03a0: 0f 2e d4                      ; ucomiss xmm2, xmm4 ; last_x == first_x?
+03a3: 75 08                         ; jne cp_chk3 ; -> 0x3ad
+03a5: 0f 2e dd                      ; ucomiss xmm3, xmm5 ; last_y == first_y?
+03a8: 75 03                         ; jne cp_chk3 ; -> 0x3ad
+03aa: 49 ff cb                      ; dec r11
+03ad: 49 83 fb 03                   ; cp_chk3: cmp r11, 3
+03b1: 0f 82 6d ff ff ff             ; jb ret_zero ; -> 0x324
+03b7: 4c 89 d8                      ; ret_ok: mov rax, r11
+03ba: 41 5f                         ; ret_cmn: pop r15
+03bc: 41 5e                         ; pop r14
+03be: 41 5d                         ; pop r13
+03c0: 41 5c                         ; pop r12
+03c2: 5d                            ; pop rbp
+03c3: 5b                            ; pop rbx
+03c4: c3                            ; ret
+03c5: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
+03cc: eb ec                         ; jmp ret_cmn ; -> 0x3ba
+03ce: 48 c7 c0 fe ff ff ff          ; ret_ovf: mov rax, -2
+03d5: eb e3                         ; jmp ret_cmn ; -> 0x3ba
