@@ -376,10 +376,13 @@
       "files": {
         "intent.md": "sha256:fce8338c84d48ff5bdf2e166110e8b1e7519770d8c7b2f8166f2dbdcc802b5ec",
         "wasm32/code.hex": "sha256:90391bb70e3bd0583e1e7da017316fa93710ffe165ce1110adab35de2eb8153c",
+        "wasm32/proof.json": "sha256:dc07f6e53c72dc0f6947f4d1362182978295e9c10025e8d1b2e8f9732fdffe3b",
+        "wasm32/spec.json": "sha256:1c43b0eb3ac2f387e5abfc1861f703b34aa1878fb537f0a6f3fd764d9764d617",
         "wasm32/tests/public.json": "sha256:04e6dd804d5f31337678169c8e202585b6775a2d2c7d2bc862d8b97fccd9a4a8"
       },
-      "bundle_digest": "sha256:8e4fbd7a8b34b9ee7ed13f9593f201a5d17f25165655998af1c8caef5c54c6ef",
-      "tests_digest": "sha256:65574b608b170cd7bb007f3eb11ec1a565b3fe4cbd940ba7ad5a9d35dd04eed7"
+      "bundle_digest": "sha256:bc6096a9de174afbf66e0359e0bf9f3424b2ff9c6e7f5be1f3b27cea7f28fff4",
+      "tests_digest": "sha256:65574b608b170cd7bb007f3eb11ec1a565b3fe4cbd940ba7ad5a9d35dd04eed7",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): rc in {-1, 0}, bit-exact studio-black (Y=16, U=V=128 -> all 12 RGB bytes 0) 2x2 quad witness across all 3 BT.601/709/2020 standards via 0xd5/0x140/0x188/0x1b7 cutpoints, and 2-loop termination."
     }
   }
 }
