@@ -98,7 +98,11 @@ import { runWasmPublicCases } from "./wasm-cases.ts";
 import { decodeWasmModule } from "../wasm/decode.ts";
 import { wasmProfileById } from "../wasm/targets.ts";
 import { validateWasmModuleBytes } from "../wasm/validate.ts";
-import { verifyWasmModuleLeaf, type WasmModuleVerifyOptions } from "../wasm/verify-leaf.ts";
+import {
+  verifyWasmModuleLeaf,
+  type WasmMemorySubRegion,
+  type WasmModuleVerifyOptions,
+} from "../wasm/verify-leaf.ts";
 
 export type CatalogVerifyFacts = {
   bytes: number;
@@ -7479,7 +7483,18 @@ export function verifyCatalogBundleWithSource(
       features: contractFeatures,
     };
     if (wc.memory.sub_regions !== undefined) {
-      verifyOpts.memorySubRegions = wc.memory.sub_regions;
+      const subRegions: WasmMemorySubRegion[] = [];
+      for (let sri = 0; sri < wc.memory.sub_regions.length; sri++) {
+        const sr = wc.memory.sub_regions[sri]!;
+        subRegions.push({
+          name: sr.name,
+          base: sr.base,
+          size: sr.size,
+          access: sr.access,
+          memIdx: 0,
+        });
+      }
+      verifyOpts.memorySubRegions = subRegions;
     }
     if (entryPreconditionsByExport !== null) {
       verifyOpts.entryPreconditionsByExport = entryPreconditionsByExport;
