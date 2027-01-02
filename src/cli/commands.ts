@@ -1135,7 +1135,6 @@ export function verifyRangesScoped(
       }
       if (
         effectiveAllowedSyscallsByRange === null &&
-        elfLayout === "standalone" &&
         allowedSyscalls !== undefined &&
         allowedSyscalls.length > 0
       ) {
@@ -2181,7 +2180,6 @@ function rangeFlow(
           }
         }
         if (
-          elfLayout === "standalone" &&
           projectAllowedSyscalls !== undefined &&
           projectAllowedSyscalls.length > 0
         ) {
@@ -4426,13 +4424,14 @@ function testCommand(args: Args): number {
     recorded = revision.sealed.receipt.results.public.length;
   }
   const profile = projectProfile(project);
-  const isStandaloneElf =
+  const isNativeElf =
     !isWasmTarget(project.file.target) &&
-    hasElfMagic(project.app) &&
-    inspectImageEnvelope(project.app).kind !== "pinned";
+    hasElfMagic(project.app);
+  const elfTestLayout: ElfLayout =
+    isNativeElf && inspectImageEnvelope(project.app).kind === "pinned" ? "envelope" : "standalone";
   let allowedSyscallsByRange: Map<string, AllowedRangeSyscalls> | null = null;
   if (
-    isStandaloneElf &&
+    isNativeElf &&
     project.file.allowed_syscalls !== undefined &&
     project.file.allowed_syscalls.length > 0
   ) {
@@ -4458,7 +4457,7 @@ function testCommand(args: Args): number {
       }
     }
     const elfVerdict = verifyElfAgainstProject(project.app, project.dir, {
-      layout: "standalone",
+      layout: elfTestLayout,
       maxBssBytes,
     });
     if (elfVerdict.status === "usage") {
@@ -4583,7 +4582,7 @@ function testCommand(args: Args): number {
   }
   if (wantCoverage) {
     const mapRes = buildProjectCoverageMap(project, {
-      layout: isStandaloneElf ? "standalone" : "envelope",
+      layout: isNativeElf ? elfTestLayout : "envelope",
       maxBssBytes,
     });
     if (mapRes.ok === false) {

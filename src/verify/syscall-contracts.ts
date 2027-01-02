@@ -29,17 +29,145 @@ export type SyscallRelationalSpec = {
   readonly terminates_process: boolean;
 };
 
+function relSpec(
+  name: string,
+  short_io_possible: boolean,
+  may_block: boolean,
+  mutates_mappings: boolean = false,
+  spawns_thread: boolean = false,
+  terminates_thread: boolean = false,
+  terminates_process: boolean = false,
+): SyscallRelationalSpec {
+  return {
+    name,
+    short_io_possible,
+    may_block,
+    mutates_mappings,
+    spawns_thread,
+    terminates_thread,
+    terminates_process,
+  };
+}
+
+/**
+ * Relational contracts for modeled Linux syscalls.
+ *
+ * Rows beyond the six explicit policy-checked syscalls (`mmap`, `munmap`, `mprotect`, `clone`,
+ * `futex`, `seccomp`) are admitted ONLY when paired with a proved synchronous flat-buffer or
+ * scalar memory effect in `classifySyscallMemoryEffect` + `applySyscallMemoryEffect`.
+ * Nested-vector (`readv`/`writev`/`*msg`), remapping (`mremap`), context-restoring
+ * (`rt_sigreturn`), and retained-pointer (`set_tid_address`/`set_robust_list`/`rseq`) syscalls
+ * remain unmodeled and refused fail-closed.
+ */
 export const SYSCALL_RELATIONAL_SPECS: Readonly<Record<string, SyscallRelationalSpec>> = {
-  read: { name: "read", short_io_possible: true, may_block: true, mutates_mappings: false, spawns_thread: false, terminates_thread: false, terminates_process: false },
-  write: { name: "write", short_io_possible: true, may_block: true, mutates_mappings: false, spawns_thread: false, terminates_thread: false, terminates_process: false },
-  mmap: { name: "mmap", short_io_possible: false, may_block: false, mutates_mappings: true, spawns_thread: false, terminates_thread: false, terminates_process: false },
-  munmap: { name: "munmap", short_io_possible: false, may_block: false, mutates_mappings: true, spawns_thread: false, terminates_thread: false, terminates_process: false },
-  mprotect: { name: "mprotect", short_io_possible: false, may_block: false, mutates_mappings: true, spawns_thread: false, terminates_thread: false, terminates_process: false },
-  clone: { name: "clone", short_io_possible: false, may_block: false, mutates_mappings: false, spawns_thread: true, terminates_thread: false, terminates_process: false },
-  futex: { name: "futex", short_io_possible: false, may_block: true, mutates_mappings: false, spawns_thread: false, terminates_thread: false, terminates_process: false },
-  seccomp: { name: "seccomp", short_io_possible: false, may_block: false, mutates_mappings: false, spawns_thread: false, terminates_thread: false, terminates_process: false },
-  exit: { name: "exit", short_io_possible: false, may_block: false, mutates_mappings: false, spawns_thread: false, terminates_thread: true, terminates_process: false },
-  exit_group: { name: "exit_group", short_io_possible: false, may_block: false, mutates_mappings: false, spawns_thread: false, terminates_thread: true, terminates_process: true },
+  // Core I/O, mapping, concurrency, seccomp, and termination contracts
+  read: relSpec("read", true, true),
+  write: relSpec("write", true, true),
+  mmap: relSpec("mmap", false, false, true),
+  munmap: relSpec("munmap", false, false, true),
+  mprotect: relSpec("mprotect", false, false, true),
+  clone: relSpec("clone", false, false, false, true),
+  futex: relSpec("futex", false, true),
+  seccomp: relSpec("seccomp", false, false),
+  exit: relSpec("exit", false, false, false, false, true, false),
+  exit_group: relSpec("exit_group", false, false, false, false, true, true),
+
+  // Paired pure scalar (`no_mem`) syscalls
+  close: relSpec("close", false, true),
+  lseek: relSpec("lseek", false, false),
+  fsync: relSpec("fsync", false, true),
+  fdatasync: relSpec("fdatasync", false, true),
+  dup: relSpec("dup", false, false),
+  dup2: relSpec("dup2", false, false),
+  dup3: relSpec("dup3", false, false),
+  shutdown: relSpec("shutdown", false, false),
+  fchmod: relSpec("fchmod", false, true),
+  ftruncate: relSpec("ftruncate", false, true),
+  fadvise64: relSpec("fadvise64", false, false),
+  getpid: relSpec("getpid", false, false),
+  getppid: relSpec("getppid", false, false),
+  getuid: relSpec("getuid", false, false),
+  geteuid: relSpec("geteuid", false, false),
+  getgid: relSpec("getgid", false, false),
+  getegid: relSpec("getegid", false, false),
+  gettid: relSpec("gettid", false, false),
+  umask: relSpec("umask", false, false),
+  sched_yield: relSpec("sched_yield", false, true),
+  socket: relSpec("socket", false, false),
+  listen: relSpec("listen", false, false),
+  epoll_create: relSpec("epoll_create", false, false),
+  epoll_create1: relSpec("epoll_create1", false, false),
+  eventfd: relSpec("eventfd", false, false),
+  eventfd2: relSpec("eventfd2", false, false),
+  timerfd_create: relSpec("timerfd_create", false, false),
+
+  // Paired flat buffer+length (`read_buf_len` / `write_buf_len`) syscalls
+  pread64: relSpec("pread64", true, true),
+  pwrite64: relSpec("pwrite64", true, true),
+  getdents: relSpec("getdents", true, true),
+  getdents64: relSpec("getdents64", true, true),
+  getrandom: relSpec("getrandom", true, true),
+  getcwd: relSpec("getcwd", false, false),
+  bind: relSpec("bind", false, false),
+  connect: relSpec("connect", false, true),
+  setsockopt: relSpec("setsockopt", false, false),
+
+  // Paired single C-string pathname (`read_cstr`) syscalls
+  open: relSpec("open", false, true),
+  openat: relSpec("openat", false, true),
+  creat: relSpec("creat", false, true),
+  access: relSpec("access", false, true),
+  faccessat: relSpec("faccessat", false, true),
+  faccessat2: relSpec("faccessat2", false, true),
+  chdir: relSpec("chdir", false, true),
+  mkdir: relSpec("mkdir", false, true),
+  mkdirat: relSpec("mkdirat", false, true),
+  rmdir: relSpec("rmdir", false, true),
+  unlink: relSpec("unlink", false, true),
+  unlinkat: relSpec("unlinkat", false, true),
+  chmod: relSpec("chmod", false, true),
+  fchmodat: relSpec("fchmodat", false, true),
+  truncate: relSpec("truncate", false, true),
+
+  // Paired fixed-size struct (`write_fixed` / `read_fixed`) syscalls
+  fstat: relSpec("fstat", false, true),
+  clock_gettime: relSpec("clock_gettime", false, false),
+  clock_getres: relSpec("clock_getres", false, false),
+  pipe: relSpec("pipe", false, false),
+  pipe2: relSpec("pipe2", false, false),
+  socketpair: relSpec("socketpair", false, false),
+  uname: relSpec("uname", false, false),
+  fstatfs: relSpec("fstatfs", false, true),
+  timerfd_gettime: relSpec("timerfd_gettime", false, false),
+  getrlimit: relSpec("getrlimit", false, false),
+  setrlimit: relSpec("setrlimit", false, false),
+  sysinfo: relSpec("sysinfo", false, false),
+  epoll_ctl: relSpec("epoll_ctl", false, false),
+  sendfile: relSpec("sendfile", true, true),
+
+  // Paired multi-operand synchronous flat-buffer (`flat_mem`) syscalls
+  stat: relSpec("stat", false, true),
+  lstat: relSpec("lstat", false, true),
+  newfstatat: relSpec("newfstatat", false, true),
+  statx: relSpec("statx", false, true),
+  statfs: relSpec("statfs", false, true),
+  nanosleep: relSpec("nanosleep", false, true),
+  clock_nanosleep: relSpec("clock_nanosleep", false, true),
+  gettimeofday: relSpec("gettimeofday", false, false),
+  timerfd_settime: relSpec("timerfd_settime", false, false),
+  prlimit64: relSpec("prlimit64", false, false),
+  sendto: relSpec("sendto", true, true),
+  recvfrom: relSpec("recvfrom", true, true),
+  readlink: relSpec("readlink", true, true),
+  readlinkat: relSpec("readlinkat", true, true),
+  rename: relSpec("rename", false, true),
+  renameat: relSpec("renameat", false, true),
+  renameat2: relSpec("renameat2", false, true),
+  link: relSpec("link", false, true),
+  linkat: relSpec("linkat", false, true),
+  symlink: relSpec("symlink", false, true),
+  symlinkat: relSpec("symlinkat", false, true),
+  utimensat: relSpec("utimensat", false, true),
 };
 
 export type SyscallSiteCheck = {

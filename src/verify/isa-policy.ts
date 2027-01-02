@@ -1453,13 +1453,16 @@ export function scanArm64RequiredFeatures(bytes: readonly number[], strict: bool
       mask = (mask | ARM64_FEAT_PMULL) >>> 0;
       continue;
     }
-    // SHA1 (3-reg `0x5e000000..0x5e003fff` with bit 12..14 in 0..3, or 2-reg `sha1h`/`sha1su1` `0x5e280800`/`0x5e281800`)
-    if (((w & 0xff208c00) >>> 0) === 0x5e000000 || ((w & 0xffffec00) >>> 0) === 0x5e280800) {
+    // SHA1 (3-reg `sha1c`/`sha1p`/`sha1m`/`sha1su0` `0x5e000000..0x5e003fff`, or 2-reg `sha1h`/`sha1su1` `0x5e280800`/`0x5e281800`)
+    if (((w & 0xffe0cc00) >>> 0) === 0x5e000000 || ((w & 0xffffec00) >>> 0) === 0x5e280800) {
       mask = (mask | ARM64_FEAT_SHA1) >>> 0;
       continue;
     }
-    // SHA256 (3-reg `sha256h`/`sha256h2`/`sha256su1` `0x5e004000..0x5e006c00` or 2-reg `sha256su0` `0x5e282800`)
-    if (((w & 0xff208c00) >>> 0) === 0x5e004000 || ((w & 0xfffffc00) >>> 0) === 0x5e282800) {
+    // SHA256 (3-reg `sha256h`/`sha256h2`/`sha256su1` `0x5e004000..0x5e006fff` or 2-reg `sha256su0` `0x5e282800`)
+    if (
+      (((w & 0xffe0cc00) >>> 0) === 0x5e004000 && ((w & 0x00003000) >>> 0) !== 0x00003000) ||
+      ((w & 0xfffffc00) >>> 0) === 0x5e282800
+    ) {
       mask = (mask | ARM64_FEAT_SHA256) >>> 0;
       continue;
     }

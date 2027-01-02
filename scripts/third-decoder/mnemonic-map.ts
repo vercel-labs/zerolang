@@ -185,7 +185,7 @@ const X64_OUTSIDE_GROUPS: readonly MnemonicGroup[] = [
       "vshufps", "vshufpd", "vblendps", "vblendpd", "vblendvps", "vblendvpd", "vpblendd",
       "vroundps", "vroundpd", "vroundss", "vroundsd",
       "vbroadcastss", "vbroadcastsd", "vbroadcastf128",
-      "vpermilps", "vpermilpd", "vperm2f128", "vpermq", "vpermpd",
+      "vpermilps", "vpermilpd", "vperm2f128", "vpermpd",
       "vinsertf128", "vextractf128",
     ],
   },

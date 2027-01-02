@@ -779,7 +779,6 @@ function decodeSseTwoByte(
     if (op2 === 0x70) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pshufhw", 16, false, false, true, true, "none");
     if (op2 === 0x7e) return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movq", 8, false, false, true, false, "none");
     if (op2 === 0x7f) return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movdqu", 16, true, false, true, false, "none");
-    if (op2 === 0xb8) return decodePopcnt(cur, offset, pfx);
     if (op2 === 0xc2) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "cmpss", 4, false, true, true, true, "none");
     if (op2 === 0xe6) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "cvtdq2pd", 8, false, false, true, false, "none");
     return failure(
@@ -1664,34 +1663,6 @@ function vecPrefixState(st: VecState): PrefixState {
 
 function vecFailure(code: string, offset: number, cur: Cursor, message: string): DecodeFailure {
   return failure(code, offset, cur.bytes, message);
-}
-
-/** popcnt (f3 0f b8): population count of a 16-, 32-, or 64-bit integer operand. */
-function decodePopcnt(
-  cur: Cursor,
-  offset: number,
-  pfx: PrefixState,
-): DecodedInsn | DecodeFailure {
-  const width = operandWidth(pfx);
-  const op0r = readModRM(cur, pfx, widthBytes(width), "read");
-  if (op0r.ok === false) return op0r;
-  const op0 = op0r.op;
-  const dest = regName(op0.reg, width, pfx.rexPresent);
-  const src = op0.mod === 3 ? regName(op0.rm, width, pfx.rexPresent) : null;
-  const reads: string[] = [];
-  if (src !== null) reads.push(normalizeReg(src));
-  for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
-  return readableInsn(offset, cur, "bitscan", {
-    opName: "popcnt",
-    dstReg: dest,
-    srcReg: src,
-    opWidth: width,
-    srcWidth: width,
-    readsRegs: reads,
-    writesRegs: [normalizeReg(dest)],
-    memAccess: op0.mem === null ? [] : [op0.mem],
-    flagEffect: "clobber",
-  });
 }
 
 /** bsf and bsr, bt and its write forms, and bswap. */
@@ -3176,7 +3147,7 @@ function decodeVectorLayout(
       srcWidth: gprWidth,
       readsRegs: reads,
       writesRegs: [normalizeReg(dst)],
-      flagEffect: name === "shlx" ? "none" : "clobber",
+      flagEffect: name === "shlx" || name === "shrx" || name === "sarx" ? "none" : "clobber",
       memAccess: op0.mem === null ? [] : [op0.mem],
     });
   }
@@ -5851,6 +5822,10 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "rotate", opName: "rcr", countForm: "imm" },
   { opClass: "rotate", opName: "rcl", countForm: "reg" },
   { opClass: "rotate", opName: "rcr", countForm: "reg" },
+  { opClass: "shift_double", opName: "shld", countForm: "imm" },
+  { opClass: "shift_double", opName: "shld", countForm: "reg" },
+  { opClass: "shift_double", opName: "shrd", countForm: "imm" },
+  { opClass: "shift_double", opName: "shrd", countForm: "reg" },
 
   // Exchange, bitops, atomics, string, system
   { opClass: "xchg", opName: "xchg", countForm: "reg" },

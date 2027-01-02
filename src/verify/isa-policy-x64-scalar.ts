@@ -86,18 +86,17 @@ export function registerX64ScalarForms(m: Map<string, FormPolicyEntry>): void {
     proveExact: false,
     ctEligible: false,
   };
-  addForms(m, "base", ["syscall", "cpuid", "xgetbv", "cld", "std", "cmc", "pushf", "popf"], ["none"], alwaysRefusedV1);
+  addForms(m, "base", ["syscall", "cpuid", "xgetbv", "cld", "std", "pushf", "popf"], ["none"], alwaysRefusedV1);
   addForms(m, "base", ["movsb", "movsq", "stosb", "stosq", "cmpsb", "lodsb", "scasb"], ["none"], alwaysRefusedV1);
-  addForms(m, "base", ["xadd", "cmpxchg"], ["reg", "mem"], alwaysRefusedV1);
   // Memory bit-test forms (`bt* m, r` / `bt* m, imm8`) are permanently refused: `bt m, r`
   // indexes `base + floor(sext(r) / 8)` outside ModRM width.
   addForms(m, "base", ["bt", "bts", "btr", "btc", "bswap"], ["mem"], alwaysRefusedV1);
   addForms(m, "base", ["push", "pop"], ["mem"], alwaysRefusedV1);
   addForms(m, "base", ["pop"], ["imm"], alwaysRefusedV1);
 
-  // func-v3 scalar extensions (`bswap`, register-only `bt*`, `adc`, `sbb`, `rcl`, `rcr`):
-  // dominated by `func-v3`, `stream-v1`, and opt-in v2 SIMD/AVX/AVX-512 profiles without
-  // altering frozen v1 profiles.
+  // func-v3 scalar extensions (`bswap`, register-only `bt*`, `adc`, `sbb`, `rcl`/`rcr`,
+  // `shld`/`shrd`, `cbw`/`cwde`/`cdqe`, `cmc`, and non-locked `xadd`/`cmpxchg`): dominated by
+  // `func-v3`, `stream-v1`, and opt-in v2 SIMD/AVX/AVX-512 profiles without altering frozen v1 profiles.
   const funcV3Exact: FormPolicyEntry = {
     verifyProfileMin: "zerolang-func-v3",
     requiredCpuLevel: "x86-64-v1",
@@ -108,11 +107,20 @@ export function registerX64ScalarForms(m: Map<string, FormPolicyEntry>): void {
     verifyProfileMin: "zerolang-func-v3",
     requiredCpuLevel: "x86-64-v1",
     proveExact: false,
+    ctEligible: false,
+  };
+  const funcV3HavocCt: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-v3",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: false,
     ctEligible: true,
   };
   addForms(m, "base", ["bswap", "bt", "bts", "btr", "btc"], ["reg"], funcV3Exact);
   addForms(m, "base", ["adc", "sbb"], ["reg", "mem"], funcV3Exact);
-  addForms(m, "base", ["rcl", "rcr"], ["reg", "mem"], funcV3Havoc);
+  addForms(m, "base", ["rcl", "rcr"], ["reg", "mem"], funcV3HavocCt);
+  addForms(m, "base", ["shld", "shrd"], ["reg", "mem"], funcV3Havoc);
+  addForms(m, "base", ["cbw", "cwde", "cdqe", "cmc"], ["none"], funcV3Havoc);
+  addForms(m, "base", ["xadd", "cmpxchg"], ["reg", "mem"], funcV3Havoc);
 
   // Opt-in ADX dual-carry-chain arithmetic (`+adx`, gated on CPUID `adx` feature bit).
   const adxV2: FormPolicyEntry = {
