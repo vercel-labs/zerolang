@@ -76,6 +76,86 @@ export const WIN32_ARM64_LAYOUT = {
   stackReserveHeaderRva: 0xe0,
 } as const;
 
+/**
+ * Opt-in `xplat-large-v1` Windows ARM64 PE32+ layout (256 KiB code + 1 MiB rodata).
+ * Keeps `.text`, `.rdata`, `.ctx`, `.shim`, and `.scratch` at their exact `xplat-112k-v1` RVAs,
+ * followed contiguously by `.core` (`0x3C000..0x7FFFF`, trampolines `0x3FC00..0x3FFFF`,
+ * `core_main` `0x40000..0x7FFFF`) and `.rodata` (`0x80000..0x17FFFF`, `rodataOffsetFromCore = 0x40000`).
+ */
+export const WIN32_ARM64_LARGE_LAYOUT = {
+  textSize: 0x1b000,
+  coreSecRva: 0x3c000,
+  coreSecSize: 0x44000,
+  coreSecRawPtr: 0x20000,
+  trampolineBaseRva: 0x3fc00,
+  trampolineTopRva: 0x3fff0,
+  coreRva: 0x40000,
+  coreMaxBytes: 0x40000,
+  rodataRva: 0x80000,
+  rodataBytes: 0x100000,
+  rodataRawPtr: 0x64000,
+  totalFileBytes: 0x164000,
+  sizeOfImage: 0x180000,
+} as const;
+
+/** Verbatim 4-byte AArch64 bridge at `0x4000` (`b +0x3c000 -> 0x40000`) for `xplat-large-v1`. */
+export const WIN32_ARM64_LARGE_ENTRY_BRIDGE_HEX = "00 f0 00 14";
+
+/** Fixed RVA inside the `0x1538..0x1580` `.text` gap where the `IsProcessorFeaturePresent` gate lives. */
+export const WIN32_ARM64_CPU_GATE_RVA = 0x1540;
+
+/** Optional `KERNEL32.dll` import slot 39 (`0x1C138`) added when `cpuLevel === "armv8.2-a"`. */
+export const WIN32_ARM64_CPU_GATE_IMPORT = "IsProcessorFeaturePresent";
+
+/**
+ * Hand-authored verbatim Win32 ARM64 startup `IsProcessorFeaturePresent` gate for `armv8.2-a`
+ * at `0x1540` (64 B, canonical `stp x29,x30,[sp,#-0x10]!; mov x29,sp` frame).
+ * Verifies `PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE (31)` and `PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE (43)`
+ * via `KERNEL32!IsProcessorFeaturePresent` (IAT `0x1C138`), exits `126` via `_start`'s `ExitProcess`
+ * (`0x1130`) on missing features, and branches to `_start` (`0x1000`) on pass.
+ */
+export const WIN32_ARM64_CPU_GATE_V82_HEX = `
+  fd 7b bf a9  fd 03 00 91  e0 03 80 52  d0 00 00 f0
+  10 9e 40 f9  00 02 3f d6  00 01 00 34  60 05 80 52
+  d0 00 00 f0  10 9e 40 f9  00 02 3f d6  60 00 00 34
+  fd 7b c1 a8  a3 fe ff 17  c0 0f 80 52  ed fe ff 17
+`;
+
+/**
+ * Hand-authored verbatim `veh_handler` override for `xplat-large-v1` at `0x1200`:
+ * updates `sizeOfImage` check from `0x3C000` to `0x180000`.
+ */
+export const WIN32_ARM64_VEH_HANDLER_LARGE_HEX = `
+fd 7b be a9                    ; 1200: stp x29, x30, [sp, #-0x20]!
+f3 53 01 a9                    ; 1204: stp x19, x20, [sp, #0x10]
+fd 03 00 91                    ; 1208: mov x29, sp
+01 00 40 f9                    ; 120c: ldr x1, [x0, #0]
+34 00 40 b9                    ; 1210: ldr w20, [x1, #0]
+02 04 40 f9                    ; 1214: ldr x2, [x0, #8]
+43 84 40 f9                    ; 1218: ldr x3, [x2, #0x108]
+04 01 00 f0                    ; 121c: adrp x4, +0x23000 -> 0x24000
+84 10 40 f9                    ; 1220: ldr x4, [x4, #0x20]
+63 00 04 cb                    ; 1224: sub x3, x3, x4
+05 00 80 d2                    ; 1228: mov x5, #0
+05 03 a0 f2                    ; 122c: movk x5, #0x18, lsl #16 ; 0x180000 (sizeOfImage)
+7f 00 05 eb                    ; 1230: cmp x3, x5
+42 01 00 54                    ; 1234: b.hs +0x28 -> 0x125c
+d0 00 00 f0                    ; 1238: adrp x16, +0x1b000 -> 0x1C000
+10 2e 40 f9                    ; 123c: ldr x16, [x16, #0x58]
+00 02 3f d6                    ; 1240: blr x16
+c0 00 00 35                    ; 1244: cbnz w0, +0x18 -> 0x125c
+00 00 80 92                    ; 1248: mov x0, #-1
+e1 03 14 2a                    ; 124c: mov w1, w20
+d0 00 00 f0                    ; 1250: adrp x16, +0x1b000 -> 0x1C000
+10 06 40 f9                    ; 1254: ldr x16, [x16, #0x08]
+00 02 3f d6                    ; 1258: blr x16
+00 00 80 52                    ; 125c: mov w0, #0
+bf 03 00 91                    ; 1260: mov sp, x29
+f3 53 41 a9                    ; 1264: ldp x19, x20, [sp, #0x10]
+fd 7b c2 a8                    ; 1268: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 126c: ret
+`;
+
 /** Fixed `KERNEL32.dll` IAT imports at `0x1C000 + index * 8`. */
 export const WIN32_ARM64_KERNEL32_IMPORTS: readonly string[] = [
   "ExitProcess",                    // 0:  0x1C000
@@ -3792,7 +3872,11 @@ function writeU32LE(buf: Uint8Array, offset: number, value: number): void {
  * Enabled implemented slots emit `b <thunkRva>` followed by 3× `brk #0xF000`;
  * disabled/unimplemented slots stay 4× `brk #0xF000`.
  */
-export function buildWin32Arm64Trampolines(enabledSlotIndices: ReadonlySet<number>): Uint8Array {
+export function buildWin32Arm64Trampolines(
+  enabledSlotIndices: ReadonlySet<number>,
+  trampolineTopRva: number = WIN32_ARM64_LAYOUT.trampolineTopRva,
+  trampolineBaseRva: number = WIN32_ARM64_LAYOUT.trampolineBaseRva,
+): Uint8Array {
   const table = new Uint8Array(WIN32_ARM64_LAYOUT.trampolineBytes);
   for (let off = 0; off < table.length; off += 4) {
     writeU32LE(table, off, WIN32_ARM64_BRK_WORD);
@@ -3808,8 +3892,8 @@ export function buildWin32Arm64Trampolines(enabledSlotIndices: ReadonlySet<numbe
     if (!enabledSlotIndices.has(slot)) continue;
     const targetRva = thunkRvaBySlot.get(slot);
     if (targetRva === undefined) continue;
-    const slotRva = WIN32_ARM64_LAYOUT.trampolineTopRva - slot * 16;
-    const off = slotRva - WIN32_ARM64_LAYOUT.trampolineBaseRva;
+    const slotRva = trampolineTopRva - slot * 16;
+    const off = slotRva - trampolineBaseRva;
     const imm26 = ((targetRva - slotRva) >> 2) & 0x03ffffff;
     const bWord = (0x14000000 | imm26) >>> 0;
     writeU32LE(table, off, bWord);
@@ -3817,3 +3901,21 @@ export function buildWin32Arm64Trampolines(enabledSlotIndices: ReadonlySet<numbe
   return table;
 }
 
+/** Parses the pinned verbatim Win32 ARM64 `IsProcessorFeaturePresent` gate for `armv8.2-a` (null for `armv8.0-a`). */
+export function parseWin32Arm64CpuGateBytes(cpuLevel: string): number[] | null {
+  if (cpuLevel !== "armv8.2-a") return null;
+  const parsed = parseHexInput(WIN32_ARM64_CPU_GATE_V82_HEX);
+  if (!parsed.ok) {
+    throw new Error(`win32-aarch64 cpu gate hex parse error: ${parsed.error.message}`);
+  }
+  return parsed.bytes;
+}
+
+/** Parses a verbatim hex snippet for Win32 ARM64 large-layout helpers. */
+export function parseWin32Arm64FixedHex(label: string, hex: string): number[] {
+  const parsed = parseHexInput(hex);
+  if (!parsed.ok) {
+    throw new Error(`win32-aarch64 ${label} hex parse error: ${parsed.error.message}`);
+  }
+  return parsed.bytes;
+}

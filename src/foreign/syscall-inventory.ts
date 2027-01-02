@@ -31,10 +31,13 @@ import type { ForeignElfType, ForeignTargetId } from "./subject.ts";
 
 export const FOREIGN_SYSCALL_INVENTORY_SCHEMA = "zerolang-foreign-syscall-inventory-v1";
 export const MAX_INVENTORY_SITES = 4096;
-const MAX_SYMBOL_DECODE_BYTES = 131072;
-const MAX_SYMBOL_DECODE_INSNS = 32768;
-export const MAX_TOTAL_DECODED_BYTES = 2 * 1024 * 1024;
-export const MAX_TOTAL_DECODED_INSNS = 262144;
+/** Per-symbol decode size cap (256 KiB, local engineering choice; fail-closed to "unknown"). */
+export const MAX_SYMBOL_DECODE_BYTES = 262144;
+const MAX_SYMBOL_DECODE_INSNS = 65536;
+/** Whole-image read-only decode byte budget (16 MiB, local engineering choice, aligned with MAX_PLT_SCAN_BYTES). */
+export const MAX_TOTAL_DECODED_BYTES = 16 * 1024 * 1024;
+/** Whole-image read-only decode instruction budget (2M insns, local engineering choice, aligned with MAX_WASM_SCAN_INSNS). */
+export const MAX_TOTAL_DECODED_INSNS = 2 * 1024 * 1024;
 const PF_X = 1;
 
 export type ForeignSyscallEncoding = "syscall" | "sysenter" | "int80" | "svc" | "hvc" | "smc";
@@ -129,7 +132,8 @@ const R_X86_64_JUMP_SLOT = 7;
 const R_AARCH64_GLOB_DAT = 1025;
 const R_AARCH64_JUMP_SLOT = 1026;
 const MAX_PLT_SECTIONS = 4096;
-const MAX_PLT_RELOCS = 8192;
+/** Maximum relocation entries scanned across SHT_RELA sections (local engineering choice). */
+const MAX_PLT_RELOCS = 65536;
 const MAX_PLT_CALL_SITES = 4096;
 const MAX_PLT_SCAN_BYTES = 16 * 1024 * 1024;
 
@@ -166,50 +170,328 @@ function stripSymbolVersion(name: string): string {
   return at >= 0 ? name.slice(0, at) : name;
 }
 
-const LIBC_WRAPPER_SYSCALLS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
+/**
+ * Audited glibc / musl / POSIX C-library wrapper -> canonical Linux syscall mapping
+ * (precedent: Linux man 2 / man 3 syscall-wrapper contracts and GNU libc
+ * `sysdeps/unix/sysv/linux/`). Every mapped syscall name belongs to `LINUX_SYSCALL_CATALOG`.
+ * Dynamic dispatchers (`syscall(3)`) are intentionally omitted so they are never misattributed.
+ */
+export const LIBC_WRAPPER_SYSCALLS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
+  // Stream & FD I/O (including _FORTIFY_SOURCE *_chk and *_unlocked variants)
   ["read", ["read"]],
   ["__read", ["read"]],
+  ["__read_chk", ["read"]],
   ["fread", ["read"]],
+  ["__fread_chk", ["read"]],
+  ["fread_unlocked", ["read"]],
+  ["__fread_unlocked_chk", ["read"]],
   ["fgets", ["read"]],
+  ["__fgets_chk", ["read"]],
+  ["fgets_unlocked", ["read"]],
+  ["__fgets_unlocked_chk", ["read"]],
+  ["fgetc", ["read"]],
+  ["fgetc_unlocked", ["read"]],
+  ["getc", ["read"]],
+  ["getc_unlocked", ["read"]],
+  ["getchar", ["read"]],
+  ["getchar_unlocked", ["read"]],
   ["getline", ["read"]],
+  ["getdelim", ["read"]],
+  ["scanf", ["read"]],
+  ["fscanf", ["read"]],
+  ["vscanf", ["read"]],
+  ["vfscanf", ["read"]],
+  ["__isoc99_scanf", ["read"]],
+  ["__isoc99_fscanf", ["read"]],
+  ["__isoc23_scanf", ["read"]],
+  ["__isoc23_fscanf", ["read"]],
   ["pread", ["pread64"]],
   ["pread64", ["pread64"]],
+  ["__pread_chk", ["pread64"]],
+  ["__pread64_chk", ["pread64"]],
+  ["readv", ["readv"]],
   ["write", ["write"]],
   ["__write", ["write"]],
   ["fwrite", ["write"]],
+  ["fwrite_unlocked", ["write"]],
   ["puts", ["write"]],
   ["fputs", ["write"]],
+  ["fputs_unlocked", ["write"]],
   ["putchar", ["write"]],
+  ["putchar_unlocked", ["write"]],
+  ["fputc", ["write"]],
+  ["fputc_unlocked", ["write"]],
+  ["putc", ["write"]],
+  ["putc_unlocked", ["write"]],
   ["printf", ["write"]],
   ["fprintf", ["write"]],
   ["vprintf", ["write"]],
   ["vfprintf", ["write"]],
+  ["dprintf", ["write"]],
+  ["vdprintf", ["write"]],
   ["__printf_chk", ["write"]],
   ["__fprintf_chk", ["write"]],
+  ["__vprintf_chk", ["write"]],
+  ["__vfprintf_chk", ["write"]],
+  ["__dprintf_chk", ["write"]],
+  ["__vdprintf_chk", ["write"]],
+  ["fflush", ["write"]],
+  ["fflush_unlocked", ["write"]],
+  ["perror", ["write"]],
+  ["err", ["write"]],
+  ["errx", ["write"]],
+  ["warn", ["write"]],
+  ["warnx", ["write"]],
+  ["verr", ["write"]],
+  ["vwarn", ["write"]],
   ["pwrite", ["pwrite64"]],
   ["pwrite64", ["pwrite64"]],
+  ["writev", ["writev"]],
+  ["close", ["close"]],
+  ["__close", ["close"]],
+  ["fclose", ["close"]],
+  ["closedir", ["close"]],
+  ["lseek", ["lseek"]],
+  ["lseek64", ["lseek"]],
+  ["fseek", ["lseek"]],
+  ["fseeko", ["lseek"]],
+  ["fseeko64", ["lseek"]],
+  ["ftell", ["lseek"]],
+  ["ftello", ["lseek"]],
+  ["ftello64", ["lseek"]],
+  ["rewind", ["lseek"]],
+  ["fgetpos", ["lseek"]],
+  ["fsetpos", ["lseek"]],
+  ["dup", ["dup"]],
+  ["dup2", ["dup2"]],
+  ["dup3", ["dup3"]],
+  ["fcntl", ["fcntl"]],
+  ["fcntl64", ["fcntl"]],
+  ["__fcntl", ["fcntl"]],
+  ["ioctl", ["ioctl"]],
+  ["isatty", ["ioctl"]],
+  ["tcgetattr", ["ioctl"]],
+  ["tcsetattr", ["ioctl"]],
+  ["posix_fadvise", ["fadvise64"]],
+  ["posix_fadvise64", ["fadvise64"]],
+
+  // Read-only filesystem & metadata
   ["open", ["openat"]],
   ["open64", ["openat"]],
   ["openat", ["openat"]],
   ["openat64", ["openat"]],
   ["fopen", ["openat"]],
   ["fopen64", ["openat"]],
+  ["freopen", ["openat"]],
+  ["freopen64", ["openat"]],
   ["__open_2", ["openat"]],
-  ["close", ["close"]],
-  ["fclose", ["close"]],
-  ["lseek", ["lseek"]],
-  ["lseek64", ["lseek"]],
+  ["__open64_2", ["openat"]],
+  ["__openat_2", ["openat"]],
+  ["__openat64_2", ["openat"]],
+  ["opendir", ["openat"]],
+  ["readdir", ["getdents64"]],
+  ["readdir64", ["getdents64"]],
+  ["readdir_r", ["getdents64"]],
+  ["readdir64_r", ["getdents64"]],
+  ["getdents64", ["getdents64"]],
   ["stat", ["newfstatat"]],
-  ["fstat", ["fstat"]],
+  ["stat64", ["newfstatat"]],
   ["lstat", ["newfstatat"]],
+  ["lstat64", ["newfstatat"]],
+  ["fstatat", ["newfstatat"]],
+  ["fstatat64", ["newfstatat"]],
+  ["__xstat", ["newfstatat"]],
+  ["__xstat64", ["newfstatat"]],
+  ["__lxstat", ["newfstatat"]],
+  ["__lxstat64", ["newfstatat"]],
+  ["__fxstatat", ["newfstatat"]],
+  ["__fxstatat64", ["newfstatat"]],
+  ["fstat", ["fstat"]],
+  ["fstat64", ["fstat"]],
+  ["__fxstat", ["fstat"]],
+  ["__fxstat64", ["fstat"]],
+  ["statx", ["statx"]],
+  ["statfs", ["statfs"]],
+  ["statfs64", ["statfs"]],
+  ["statvfs", ["statfs"]],
+  ["statvfs64", ["statfs"]],
+  ["fstatfs", ["fstatfs"]],
+  ["fstatfs64", ["fstatfs"]],
+  ["fstatvfs", ["fstatfs"]],
+  ["fstatvfs64", ["fstatfs"]],
+  ["access", ["faccessat"]],
+  ["eaccess", ["faccessat"]],
+  ["euidaccess", ["faccessat"]],
+  ["faccessat", ["faccessat"]],
+  ["readlink", ["readlinkat"]],
+  ["__readlink_chk", ["readlinkat"]],
+  ["readlinkat", ["readlinkat"]],
+  ["__readlinkat_chk", ["readlinkat"]],
+  ["realpath", ["readlinkat"]],
+  ["__realpath_chk", ["readlinkat"]],
+  ["getcwd", ["getcwd"]],
+  ["__getcwd_chk", ["getcwd"]],
+
+  // Writable filesystem mutations
+  ["creat", ["creat"]],
+  ["creat64", ["creat"]],
+  ["unlink", ["unlinkat"]],
+  ["unlinkat", ["unlinkat"]],
+  ["remove", ["unlinkat"]],
+  ["rename", ["renameat2"]],
+  ["renameat", ["renameat2"]],
+  ["renameat2", ["renameat2"]],
+  ["mkdir", ["mkdirat"]],
+  ["mkdirat", ["mkdirat"]],
+  ["rmdir", ["unlinkat"]],
+  ["link", ["linkat"]],
+  ["linkat", ["linkat"]],
+  ["symlink", ["symlinkat"]],
+  ["symlinkat", ["symlinkat"]],
+  ["chmod", ["fchmodat"]],
+  ["fchmod", ["fchmod"]],
+  ["fchmodat", ["fchmodat"]],
+  ["truncate", ["truncate"]],
+  ["truncate64", ["truncate"]],
+  ["ftruncate", ["ftruncate"]],
+  ["ftruncate64", ["ftruncate"]],
+  ["fsync", ["fsync"]],
+  ["fdatasync", ["fdatasync"]],
+  ["utime", ["utimensat"]],
+  ["utimes", ["utimensat"]],
+  ["lutimes", ["utimensat"]],
+  ["futimes", ["utimensat"]],
+  ["futimesat", ["utimensat"]],
+  ["utimensat", ["utimensat"]],
+  ["futimens", ["utimensat"]],
+  ["chdir", ["chdir"]],
+  ["umask", ["umask"]],
+  ["mkstemp", ["openat"]],
+  ["mkstemp64", ["openat"]],
+  ["mkostemp", ["openat"]],
+  ["mkostemp64", ["openat"]],
+  ["tmpfile", ["openat"]],
+  ["tmpfile64", ["openat"]],
+  ["mkdtemp", ["mkdirat"]],
+
+  // Memory management & dynamic loader
   ["mmap", ["mmap"]],
   ["mmap64", ["mmap"]],
   ["munmap", ["munmap"]],
   ["mprotect", ["mprotect"]],
   ["mremap", ["mremap"]],
   ["madvise", ["madvise"]],
+  ["posix_madvise", ["madvise"]],
   ["brk", ["brk"]],
   ["sbrk", ["brk"]],
+  ["mlock", ["mlock"]],
+  ["mlock2", ["mlock"]],
+  ["mincore", ["mincore"]],
+  ["malloc", ["brk", "mmap"]],
+  ["calloc", ["brk", "mmap"]],
+  ["realloc", ["brk", "mmap"]],
+  ["reallocarray", ["brk", "mmap"]],
+  ["posix_memalign", ["brk", "mmap"]],
+  ["aligned_alloc", ["brk", "mmap"]],
+  ["valloc", ["brk", "mmap"]],
+  ["memalign", ["brk", "mmap"]],
+  ["free", ["munmap"]],
+  ["dlopen", ["openat", "mmap", "mprotect"]],
+  ["dlmopen", ["openat", "mmap", "mprotect"]],
+
+  // Time, entropy, process metadata, limits, signals, threads
+  ["clock_gettime", ["clock_gettime"]],
+  ["time", ["clock_gettime"]],
+  ["timespec_get", ["clock_gettime"]],
+  ["clock_getres", ["clock_getres"]],
+  ["clock_nanosleep", ["clock_nanosleep"]],
+  ["nanosleep", ["clock_nanosleep", "nanosleep"]],
+  ["sleep", ["clock_nanosleep", "nanosleep"]],
+  ["usleep", ["clock_nanosleep", "nanosleep"]],
+  ["gettimeofday", ["gettimeofday"]],
+  ["getrandom", ["getrandom"]],
+  ["getentropy", ["getrandom"]],
+  ["arc4random", ["getrandom"]],
+  ["arc4random_buf", ["getrandom"]],
+  ["arc4random_uniform", ["getrandom"]],
+  ["getpid", ["getpid"]],
+  ["getppid", ["getppid"]],
+  ["gettid", ["gettid"]],
+  ["getuid", ["getuid"]],
+  ["geteuid", ["geteuid"]],
+  ["getgid", ["getgid"]],
+  ["getegid", ["getegid"]],
+  ["uname", ["uname"]],
+  ["sysinfo", ["sysinfo"]],
+  ["getrlimit", ["prlimit64"]],
+  ["getrlimit64", ["prlimit64"]],
+  ["setrlimit", ["prlimit64"]],
+  ["setrlimit64", ["prlimit64"]],
+  ["prlimit", ["prlimit64"]],
+  ["prlimit64", ["prlimit64"]],
+  ["prctl", ["prctl"]],
+  ["seccomp", ["seccomp"]],
+  ["sched_yield", ["sched_yield"]],
+  ["pthread_yield", ["sched_yield"]],
+  ["sched_getaffinity", ["sched_getaffinity"]],
+  ["pthread_getaffinity_np", ["sched_getaffinity"]],
+  ["sigaction", ["rt_sigaction"]],
+  ["signal", ["rt_sigaction"]],
+  ["bsd_signal", ["rt_sigaction"]],
+  ["sysv_signal", ["rt_sigaction"]],
+  ["sigprocmask", ["rt_sigprocmask"]],
+  ["pthread_sigmask", ["rt_sigprocmask"]],
+  ["sigaltstack", ["sigaltstack"]],
+  ["raise", ["tgkill"]],
+  ["tgkill", ["tgkill"]],
+  ["pthread_kill", ["tgkill"]],
+  ["pthread_create", ["clone"]],
+  ["pthread_exit", ["exit"]],
+  ["pthread_join", ["futex"]],
+  ["pthread_mutex_lock", ["futex"]],
+  ["pthread_mutex_unlock", ["futex"]],
+  ["pthread_cond_wait", ["futex"]],
+  ["pthread_cond_timedwait", ["futex"]],
+  ["pthread_cond_signal", ["futex"]],
+  ["pthread_cond_broadcast", ["futex"]],
+  ["pthread_rwlock_rdlock", ["futex"]],
+  ["pthread_rwlock_wrlock", ["futex"]],
+  ["pthread_rwlock_unlock", ["futex"]],
+  ["sem_wait", ["futex"]],
+  ["sem_post", ["futex"]],
+  ["sem_timedwait", ["futex"]],
+  ["exit", ["exit_group"]],
+  ["_exit", ["exit_group"]],
+  ["_Exit", ["exit_group"]],
+  ["abort", ["rt_sigprocmask", "tgkill"]],
+
+  // IPC & event multiplexing
+  ["pipe", ["pipe", "pipe2"]],
+  ["pipe2", ["pipe2"]],
+  ["poll", ["poll", "ppoll"]],
+  ["__poll_chk", ["poll", "ppoll"]],
+  ["ppoll", ["ppoll"]],
+  ["__ppoll_chk", ["ppoll"]],
+  ["select", ["select", "pselect6"]],
+  ["pselect", ["pselect6"]],
+  ["epoll_create", ["epoll_create", "epoll_create1"]],
+  ["epoll_create1", ["epoll_create1"]],
+  ["epoll_ctl", ["epoll_ctl"]],
+  ["epoll_wait", ["epoll_wait", "epoll_pwait"]],
+  ["epoll_pwait", ["epoll_pwait"]],
+  ["epoll_pwait2", ["epoll_pwait2"]],
+  ["eventfd", ["eventfd", "eventfd2"]],
+  ["timerfd_create", ["timerfd_create"]],
+  ["timerfd_settime", ["timerfd_settime"]],
+  ["timerfd_gettime", ["timerfd_gettime"]],
+  ["signalfd", ["signalfd", "signalfd4"]],
+  ["sendfile", ["sendfile"]],
+  ["sendfile64", ["sendfile"]],
+  ["splice", ["splice"]],
+  ["copy_file_range", ["copy_file_range"]],
+  ["socketpair", ["socketpair"]],
+
+  // Networking
   ["socket", ["socket"]],
   ["connect", ["connect"]],
   ["bind", ["bind"]],
@@ -219,34 +501,87 @@ const LIBC_WRAPPER_SYSCALLS: ReadonlyMap<string, readonly string[]> = new Map<st
   ["send", ["sendto"]],
   ["sendto", ["sendto"]],
   ["recv", ["recvfrom"]],
+  ["__recv_chk", ["recvfrom"]],
   ["recvfrom", ["recvfrom"]],
+  ["__recvfrom_chk", ["recvfrom"]],
+  ["sendmsg", ["sendmsg"]],
+  ["recvmsg", ["recvmsg"]],
+  ["sendmmsg", ["sendmmsg"]],
+  ["recvmmsg", ["recvmmsg"]],
+  ["shutdown", ["shutdown"]],
+  ["getsockname", ["getsockname"]],
+  ["getpeername", ["getpeername"]],
+  ["setsockopt", ["setsockopt"]],
+  ["getsockopt", ["getsockopt"]],
+  ["getaddrinfo", ["socket", "connect", "sendto", "recvfrom", "openat"]],
+  ["getnameinfo", ["socket", "connect", "sendto", "recvfrom", "openat"]],
+  ["gethostbyname", ["socket", "connect", "sendto", "recvfrom", "openat"]],
+  ["gethostbyaddr", ["socket", "connect", "sendto", "recvfrom", "openat"]],
+
+  // Permanently forbidden syscall wrappers (process creation, tracing, namespaces, mounts, kernel surface)
   ["execve", ["execve"]],
   ["execvp", ["execve"]],
   ["execv", ["execve"]],
   ["execl", ["execve"]],
   ["execlp", ["execve"]],
+  ["execle", ["execve"]],
   ["execvpe", ["execve"]],
+  ["execveat", ["execveat"]],
+  ["fexecve", ["execveat"]],
   ["system", ["execve", "clone"]],
   ["popen", ["execve", "clone"]],
   ["posix_spawn", ["execve", "clone"]],
   ["posix_spawnp", ["execve", "clone"]],
   ["fork", ["fork", "clone"]],
   ["vfork", ["vfork", "clone"]],
-  ["pthread_create", ["clone"]],
-  ["dlopen", ["openat", "mmap", "mprotect"]],
-  ["unlink", ["unlinkat"]],
-  ["unlinkat", ["unlinkat"]],
-  ["remove", ["unlinkat"]],
-  ["rename", ["renameat2"]],
-  ["renameat", ["renameat2"]],
-  ["mkdir", ["mkdirat"]],
-  ["rmdir", ["unlinkat"]],
+  ["clone", ["clone"]],
+  ["clone3", ["clone3"]],
+  ["wait", ["wait4"]],
+  ["waitpid", ["wait4"]],
+  ["wait3", ["wait4"]],
+  ["wait4", ["wait4"]],
+  ["waitid", ["waitid"]],
   ["kill", ["kill"]],
+  ["killpg", ["kill"]],
+  ["tkill", ["tkill"]],
   ["ptrace", ["ptrace"]],
-  ["exit", ["exit_group"]],
-  ["_exit", ["exit_group"]],
-  ["_Exit", ["exit_group"]],
-  ["abort", ["rt_sigprocmask", "tgkill"]],
+  ["process_vm_readv", ["process_vm_readv"]],
+  ["process_vm_writev", ["process_vm_writev"]],
+  ["pidfd_open", ["pidfd_open"]],
+  ["pidfd_getfd", ["pidfd_getfd"]],
+  ["unshare", ["unshare"]],
+  ["setns", ["setns"]],
+  ["mount", ["mount"]],
+  ["umount", ["umount2"]],
+  ["umount2", ["umount2"]],
+  ["pivot_root", ["pivot_root"]],
+  ["chroot", ["chroot"]],
+  ["mknod", ["mknod"]],
+  ["__xmknod", ["mknod"]],
+  ["mknodat", ["mknodat"]],
+  ["__xmknodat", ["mknodat"]],
+  ["open_by_handle_at", ["open_by_handle_at"]],
+  ["name_to_handle_at", ["name_to_handle_at"]],
+  ["personality", ["personality"]],
+  ["klogctl", ["syslog"]],
+  ["reboot", ["reboot"]],
+  ["acct", ["acct"]],
+  ["swapon", ["swapon"]],
+  ["swapoff", ["swapoff"]],
+  ["ioperm", ["ioperm"]],
+  ["iopl", ["iopl"]],
+  ["modify_ldt", ["modify_ldt"]],
+  ["init_module", ["init_module"]],
+  ["finit_module", ["finit_module"]],
+  ["delete_module", ["delete_module"]],
+  ["kexec_load", ["kexec_load"]],
+  ["keyctl", ["keyctl"]],
+  ["add_key", ["add_key"]],
+  ["request_key", ["request_key"]],
+  ["open_tree", ["open_tree"]],
+  ["move_mount", ["move_mount"]],
+  ["fsopen", ["fsopen"]],
+  ["mount_setattr", ["mount_setattr"]],
 ]);
 
 function impliedSyscallsForImport(rawSym: string): string[] {
@@ -960,9 +1295,64 @@ function collectBranchTargets(insns: readonly DecodedInsn[]): Set<number> {
   return targets;
 }
 
+const MAX_TRACKED_SYSCALL_CONST = 0xffffffff;
+
+function isTrackedU32Const(v: number | null): v is number {
+  return v !== null && Number.isSafeInteger(v) && v >= 0 && v <= MAX_TRACKED_SYSCALL_CONST;
+}
+
+const X64_FULL_GPR_CANON: ReadonlyMap<string, string> = new Map<string, string>([
+  ["rax", "rax"], ["eax", "rax"],
+  ["rcx", "rcx"], ["ecx", "rcx"],
+  ["rdx", "rdx"], ["edx", "rdx"],
+  ["rbx", "rbx"], ["ebx", "rbx"],
+  ["rsi", "rsi"], ["esi", "rsi"],
+  ["rdi", "rdi"], ["edi", "rdi"],
+  ["rbp", "rbp"], ["ebp", "rbp"],
+  ["r8", "r8"], ["r8d", "r8"],
+  ["r9", "r9"], ["r9d", "r9"],
+  ["r10", "r10"], ["r10d", "r10"],
+  ["r11", "r11"], ["r11d", "r11"],
+  ["r12", "r12"], ["r12d", "r12"],
+  ["r13", "r13"], ["r13d", "r13"],
+  ["r14", "r14"], ["r14d", "r14"],
+  ["r15", "r15"], ["r15d", "r15"],
+]);
+
+const X64_ANY_GPR_CANON: ReadonlyMap<string, string> = new Map<string, string>([
+  ["rax", "rax"], ["eax", "rax"], ["ax", "rax"], ["al", "rax"], ["ah", "rax"],
+  ["rcx", "rcx"], ["ecx", "rcx"], ["cx", "rcx"], ["cl", "rcx"], ["ch", "rcx"],
+  ["rdx", "rdx"], ["edx", "rdx"], ["dx", "rdx"], ["dl", "rdx"], ["dh", "rdx"],
+  ["rbx", "rbx"], ["ebx", "rbx"], ["bx", "rbx"], ["bl", "rbx"], ["bh", "rbx"],
+  ["rsi", "rsi"], ["esi", "rsi"], ["si", "rsi"], ["sil", "rsi"],
+  ["rdi", "rdi"], ["edi", "rdi"], ["di", "rdi"], ["dil", "rdi"],
+  ["rbp", "rbp"], ["ebp", "rbp"], ["bp", "rbp"], ["bpl", "rbp"],
+  ["r8", "r8"], ["r8d", "r8"], ["r8w", "r8"], ["r8b", "r8"],
+  ["r9", "r9"], ["r9d", "r9"], ["r9w", "r9"], ["r9b", "r9"],
+  ["r10", "r10"], ["r10d", "r10"], ["r10w", "r10"], ["r10b", "r10"],
+  ["r11", "r11"], ["r11d", "r11"], ["r11w", "r11"], ["r11b", "r11"],
+  ["r12", "r12"], ["r12d", "r12"], ["r12w", "r12"], ["r12b", "r12"],
+  ["r13", "r13"], ["r13d", "r13"], ["r13w", "r13"], ["r13b", "r13"],
+  ["r14", "r14"], ["r14d", "r14"], ["r14w", "r14"], ["r14b", "r14"],
+  ["r15", "r15"], ["r15d", "r15"], ["r15w", "r15"], ["r15b", "r15"],
+]);
+
+function arm64GprCanonical(reg: string): string | null {
+  if (reg.length < 2 || reg.length > 3) return null;
+  const prefix = reg[0];
+  if (prefix !== "x" && prefix !== "w") return null;
+  const numStr = reg.slice(1);
+  if (numStr === "zr" || numStr === "sp") return null;
+  const n = Number(numStr);
+  if (!Number.isInteger(n) || n < 0 || n > 28) return null;
+  return "x" + String(n);
+}
+
 /**
- * Recovers a straight-line constant syscall number immediately preceding `siteIndex` on x86-64.
- * Fails closed (`null`) on any non-constant write, branch merge, or partial-register mutation.
+ * Recovers a straight-line constant `rax`/`eax` syscall number immediately preceding `siteIndex` on x86-64.
+ * Uses intra-block constant propagation over full-width 32/64-bit GPRs (precedent: Kildall 1973 / LLVM
+ * intra-block constant propagation), halting at any branch/barrier or branch target and failing closed
+ * (`null`) on any non-constant write, memory load, or partial-register (`al`/`ah`/`ax`) mutation.
  */
 function recoverX64StraightLineSyscallNr(
   insns: readonly DecodedInsn[],
@@ -978,45 +1368,61 @@ function recoverX64StraightLineSyscallNr(
     blockStart -= 1;
   }
 
-  let raxConst: number | null = null;
+  const consts = new Map<string, number>();
   for (let i = blockStart; i < siteIndex; i++) {
     const insn = insns[i]!;
-    const writesRax =
-      insn.writesRegs.indexOf("rax") >= 0 ||
-      insn.writesRegs.indexOf("eax") >= 0 ||
-      insn.writesRegs.indexOf("ax") >= 0 ||
-      insn.writesRegs.indexOf("al") >= 0 ||
-      insn.writesRegs.indexOf("ah") >= 0;
-    if (!writesRax) continue;
+    if (insn.writesRegs.length === 0) continue;
 
-    if (
-      insn.opClass === "mov" &&
-      (insn.dstReg === "eax" || insn.dstReg === "rax") &&
-      insn.srcReg === null &&
-      insn.memAccess.length === 0 &&
-      insn.immediate !== null &&
-      Number.isSafeInteger(insn.immediate) &&
-      insn.immediate >= 0
-    ) {
-      raxConst = insn.immediate;
-      continue;
+    // Evaluate RHS against pre-state before invalidating all written registers.
+    let nextDst: string | null = null;
+    let nextVal: number | null = null;
+    if (insn.memAccess.length === 0 && insn.writesRegs.length === 1 && insn.dstReg !== null) {
+      const dstCanon = X64_FULL_GPR_CANON.get(insn.dstReg) ?? null;
+      if (dstCanon !== null) {
+        if (insn.opClass === "mov" && insn.srcReg === null && isTrackedU32Const(insn.immediate)) {
+          nextDst = dstCanon;
+          nextVal = insn.immediate;
+        } else if (insn.opClass === "mov" && insn.srcReg !== null && insn.immediate === null) {
+          const srcCanon = X64_FULL_GPR_CANON.get(insn.srcReg) ?? null;
+          if (srcCanon !== null && consts.has(srcCanon)) {
+            nextDst = dstCanon;
+            nextVal = consts.get(srcCanon)!;
+          }
+        } else if ((insn.opName === "xor" || insn.opName === "sub") && insn.srcReg === insn.dstReg) {
+          nextDst = dstCanon;
+          nextVal = 0;
+        } else if (
+          (insn.opName === "add" || insn.opName === "sub") &&
+          insn.srcReg === null &&
+          isTrackedU32Const(insn.immediate) &&
+          consts.has(dstCanon)
+        ) {
+          const prevVal = consts.get(dstCanon)!;
+          const computed = insn.opName === "add" ? prevVal + insn.immediate : prevVal - insn.immediate;
+          if (isTrackedU32Const(computed)) {
+            nextDst = dstCanon;
+            nextVal = computed;
+          }
+        }
+      }
     }
-    if (
-      insn.opName === "xor" &&
-      (insn.dstReg === "eax" || insn.dstReg === "rax") &&
-      insn.srcReg === insn.dstReg &&
-      insn.memAccess.length === 0
-    ) {
-      raxConst = 0;
-      continue;
+
+    for (let w = 0; w < insn.writesRegs.length; w++) {
+      const canon = X64_ANY_GPR_CANON.get(insn.writesRegs[w]!) ?? null;
+      if (canon !== null) consts.delete(canon);
     }
-    raxConst = null;
+    if (nextDst !== null && nextVal !== null) {
+      consts.set(nextDst, nextVal);
+    }
   }
-  return raxConst;
+  return consts.get("rax") ?? null;
 }
 
 /**
  * Recovers a straight-line constant `x8`/`w8` syscall number immediately preceding `siteIndex` on AArch64.
+ * Mirrors `recoverX64StraightLineSyscallNr` with intra-block constant propagation over `x0`..`x28`
+ * (`w0`..`w28` zero-extending into `x0`..`x28` per ARMv8-A), failing closed on any branch/barrier,
+ * memory load, shifted/extended operand modifier, or non-constant write.
  */
 function recoverArm64StraightLineSyscallNr(
   insns: readonly DecodedInsn[],
@@ -1032,39 +1438,85 @@ function recoverArm64StraightLineSyscallNr(
     blockStart -= 1;
   }
 
-  let x8Const: number | null = null;
+  const consts = new Map<string, number>();
   for (let i = blockStart; i < siteIndex; i++) {
     const insn = insns[i]!;
-    const writesX8 = insn.writesRegs.indexOf("x8") >= 0 || insn.writesRegs.indexOf("w8") >= 0;
-    if (!writesX8) continue;
+    if (insn.writesRegs.length === 0) continue;
 
+    let nextDst: string | null = null;
+    let nextVal: number | null = null;
     if (
-      (insn.opName === "movz" || insn.opName === "mov") &&
-      (insn.dstReg === "x8" || insn.dstReg === "w8") &&
-      (insn.srcReg === null || insn.srcReg === "xzr" || insn.srcReg === "wzr") &&
       insn.memAccess.length === 0 &&
-      insn.immediate !== null &&
-      Number.isSafeInteger(insn.immediate) &&
-      insn.immediate >= 0
+      insn.writesRegs.length === 1 &&
+      insn.dstReg !== null &&
+      !insn.operandModifier
     ) {
-      x8Const = insn.immediate;
-      continue;
+      const dstCanon = arm64GprCanonical(insn.dstReg);
+      if (dstCanon !== null) {
+        if (
+          (insn.opName === "movz" || insn.opName === "mov") &&
+          (insn.srcReg === null || insn.srcReg === "xzr" || insn.srcReg === "wzr") &&
+          isTrackedU32Const(insn.immediate)
+        ) {
+          nextDst = dstCanon;
+          nextVal = insn.immediate;
+        } else if (
+          insn.opName === "mov" &&
+          (insn.srcReg === "xzr" || insn.srcReg === "wzr") &&
+          insn.immediate === null
+        ) {
+          nextDst = dstCanon;
+          nextVal = 0;
+        } else if (insn.opName === "mov" && insn.srcReg !== null && insn.immediate === null) {
+          const srcCanon = arm64GprCanonical(insn.srcReg);
+          if (srcCanon !== null && consts.has(srcCanon)) {
+            nextDst = dstCanon;
+            nextVal = consts.get(srcCanon)!;
+          }
+        } else if (
+          insn.opName === "add" &&
+          (insn.srcReg === "xzr" || insn.srcReg === "wzr") &&
+          insn.srcReg2 === null &&
+          isTrackedU32Const(insn.immediate)
+        ) {
+          nextDst = dstCanon;
+          nextVal = insn.immediate;
+        } else if (
+          (insn.opName === "add" || insn.opName === "sub") &&
+          insn.srcReg !== null &&
+          insn.srcReg2 === null &&
+          isTrackedU32Const(insn.immediate)
+        ) {
+          const srcCanon = arm64GprCanonical(insn.srcReg);
+          if (srcCanon !== null && consts.has(srcCanon)) {
+            const prevVal = consts.get(srcCanon)!;
+            const computed = insn.opName === "add" ? prevVal + insn.immediate : prevVal - insn.immediate;
+            if (isTrackedU32Const(computed)) {
+              nextDst = dstCanon;
+              nextVal = computed;
+            }
+          }
+        } else if (
+          (insn.opName === "eor" || insn.opName === "sub") &&
+          insn.srcReg !== null &&
+          insn.srcReg === insn.srcReg2 &&
+          insn.immediate === null
+        ) {
+          nextDst = dstCanon;
+          nextVal = 0;
+        }
+      }
     }
-    if (
-      insn.opName === "add" &&
-      (insn.dstReg === "x8" || insn.dstReg === "w8") &&
-      (insn.srcReg === "xzr" || insn.srcReg === "wzr") &&
-      insn.memAccess.length === 0 &&
-      insn.immediate !== null &&
-      Number.isSafeInteger(insn.immediate) &&
-      insn.immediate >= 0
-    ) {
-      x8Const = insn.immediate;
-      continue;
+
+    for (let w = 0; w < insn.writesRegs.length; w++) {
+      const canon = arm64GprCanonical(insn.writesRegs[w]!);
+      if (canon !== null) consts.delete(canon);
     }
-    x8Const = null;
+    if (nextDst !== null && nextVal !== null) {
+      consts.set(nextDst, nextVal);
+    }
   }
-  return x8Const;
+  return consts.get("x8") ?? null;
 }
 
 type DecodedSymbolInfo = {
@@ -1197,6 +1649,12 @@ export function buildForeignSyscallInventory(
           byOffset,
           branchTargets: collectBranchTargets(decoded.insns),
         };
+      } else if (decoded.code === "instruction-budget-exceeded") {
+        totalDecodedInsns += maxInsns;
+        decodeFailReason =
+          remainingInsns <= MAX_SYMBOL_DECODE_INSNS
+            ? "global symbol decode budget exceeded"
+            : "enclosing symbol exceeds per-symbol decode size cap";
       }
     }
 

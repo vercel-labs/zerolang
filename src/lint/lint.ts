@@ -105,6 +105,8 @@ export type LintReport = {
   problems: LintFinding[];
   /** Every advisory, in source order. */
   advisories: LintFinding[];
+  /** Present and `true` when the advisory list was truncated at the per-report cap. */
+  advisories_truncated?: true;
   /** The codes `problems` holds, each once, in the order they first appear. */
   codes: string[];
 };
@@ -158,6 +160,16 @@ function originOf(map: ByteSourceMap, base: number | null): number {
   return 0;
 }
 
+/** Strips any trailing `; ...` or `// ...` sub-comment from an instruction comment. */
+function primaryCommentOf(text: string): string {
+  const semi = text.indexOf(";");
+  const slash = text.indexOf("//");
+  let cut = text.length;
+  if (semi >= 0 && semi < cut) cut = semi;
+  if (slash >= 0 && slash < cut) cut = slash;
+  return text.slice(0, cut).trim();
+}
+
 /** The words of a text, lowercased, with punctuation around each word removed. */
 function wordsOf(text: string): string[] {
   const out: string[] = [];
@@ -190,7 +202,7 @@ function registersOf(words: readonly string[], arch: ArchDescriptor): string[] {
 function registersOfInsn(insn: DecodedInsn, arch: ArchDescriptor): string[] {
   const known = lintRegisterNamesForArch(arch);
   const out: string[] = [];
-  const names: (string | null)[] = [insn.dstReg, insn.srcReg];
+  const names: (string | null)[] = [insn.dstReg, insn.srcReg, insn.srcReg2];
   for (const name of insn.readsRegs) {
     names.push(name);
   }
@@ -294,10 +306,10 @@ const X64_IMM_CHECK_CLASSES: ReadonlySet<string> = new Set<string>([
 
 function parsePureIntLiteral(raw: string): number | null {
   const s = raw.trim();
-  if (/^-?0x[0-9a-fA-F]+$/.test(s)) {
+  if (/^-?0[xX][0-9a-fA-F]+$/.test(s)) {
     const neg = s.startsWith("-");
     const digits = neg ? s.slice(3) : s.slice(2);
-    if (digits.length > 13) return null;
+    if (digits.length > 16) return null;
     const val = parseInt(digits, 16);
     if (!Number.isSafeInteger(val)) return null;
     return neg ? -val : val;
@@ -336,8 +348,7 @@ function x64ImmMatches(stated: number, actual: number, opWidth: number): boolean
 }
 
 function x64PrimaryCommentOperandText(comment: string, named: string): string {
-  const semi = comment.indexOf(";");
-  const primary = (semi >= 0 ? comment.slice(0, semi) : comment).trim();
+  const primary = primaryCommentOf(comment);
   const idx = primary.toLowerCase().indexOf(named.toLowerCase());
   if (idx < 0) return "";
   return primary.slice(idx + named.length).trim();
@@ -536,7 +547,13 @@ export function lintSource(
     const bytes = map.bytes.slice(span.startByte, span.endByte);
     const decoded = decodeForArch(arch, bytes);
     if (decoded.ok === false) {
-      return { ok: false, code: decoded.code, message: decoded.message, line: null };
+      const badRecord = lineOf(map, span.startByte + decoded.offset);
+      return {
+        ok: false,
+        code: decoded.code,
+        message: decoded.message,
+        line: badRecord === null ? null : badRecord.line,
+      };
     }
     instructions += decoded.insns.length;
     const isStartSpan = hasLabelAtOffset(map, span.startByte, "_start");
@@ -548,7 +565,9 @@ export function lintSource(
         // onto the same line carries no comment of its own, so there is nothing to compare.
         continue;
       }
-      const words = wordsOf(record.comment);
+      // Strip trailing `; ...` or `// ...` sub-comments so explanatory prose never triggers false disagreements.
+      const primaryComment = primaryCommentOf(record.comment);
+      const words = wordsOf(primaryComment);
       const first = words.length > 0 ? (words[0] as string) : "";
       // `lock` is a prefix the bytes carry, not a second instruction, so the word after it
       // names the operation and the operands start after that word. A prefix the bytes do
@@ -568,7 +587,7 @@ export function lintSource(
       const target = insn.branchTarget === null ? null : span.startByte + insn.branchTarget;
       // Only a comment that claims an instruction is compared with one. Prose that happens
       // to name a register describes nothing the bytes can disagree with.
-      const claim = named !== "" && isMnemonicForArch(arch, named) && looksLikeOperands(words, record.comment, arch);
+      const claim = named !== "" && isMnemonicForArch(arch, named) && looksLikeOperands(words, primaryComment, arch);
 
       // The high byte pair is the more precise finding, so the register half of the
       // comment check stands aside for it and the mnemonic half still applies.
@@ -678,8 +697,8 @@ export function lintSource(
 
   problems.sort(byPlace);
   advisories.sort(byPlace);
-  const cappedAdvisories =
-    advisories.length > MAX_LINT_ADVISORIES ? advisories.slice(0, MAX_LINT_ADVISORIES) : advisories;
+  const advisoriesTruncated = advisories.length > MAX_LINT_ADVISORIES;
+  const cappedAdvisories = advisoriesTruncated ? advisories.slice(0, MAX_LINT_ADVISORIES) : advisories;
   const codes: string[] = [];
   for (const problem of problems) {
     if (codes.indexOf(problem.code) < 0) {
@@ -703,6 +722,7 @@ export function lintSource(
       instructions,
       problems,
       advisories: cappedAdvisories,
+      advisories_truncated: advisoriesTruncated ? true : undefined,
       codes,
     },
   };
@@ -763,8 +783,8 @@ export function lintDecodedBytes(
     symbolName === "_start" ? 0 : 8,
   );
   advisories.sort(byPlace);
-  const cappedAdvisories =
-    advisories.length > MAX_LINT_ADVISORIES ? advisories.slice(0, MAX_LINT_ADVISORIES) : advisories;
+  const advisoriesTruncated = advisories.length > MAX_LINT_ADVISORIES;
+  const cappedAdvisories = advisoriesTruncated ? advisories.slice(0, MAX_LINT_ADVISORIES) : advisories;
   return {
     ok: true,
     report: {
@@ -781,6 +801,7 @@ export function lintDecodedBytes(
       instructions: decoded.insns.length,
       problems: [],
       advisories: cappedAdvisories,
+      advisories_truncated: advisoriesTruncated ? true : undefined,
       codes: [],
     },
   };
@@ -877,7 +898,7 @@ function usageError(message: string): number {
 
 /** A non-negative byte offset written in decimal or with a `0x` prefix. */
 function offsetNumber(text: string): number | null {
-  if (/^0x[0-9a-fA-F]+$/.test(text)) {
+  if (/^0[xX][0-9a-fA-F]+$/.test(text)) {
     const value = parseInt(text.slice(2), 16);
     return Number.isSafeInteger(value) ? value : null;
   }
@@ -983,6 +1004,7 @@ export function runLint(argv: readonly string[]): number {
         file: outcome.report.file,
         problems: [],
         advisories: outcome.report.advisories.length,
+        advisories_truncated: outcome.report.advisories_truncated,
       }));
       return EXIT_OK;
     }
@@ -993,6 +1015,7 @@ export function runLint(argv: readonly string[]): number {
       file: outcome.report.file,
       problem_count: outcome.report.problems.length,
       problems: outcome.report.problems.slice(0, 10),
+      advisories_truncated: outcome.report.advisories_truncated,
     }));
     return EXIT_REFUSED;
   }

@@ -83,6 +83,7 @@ import {
   type BrowserHostImportSpec,
 } from "../wasm/host-imports.ts";
 import { validateWasmModuleBytes } from "../wasm/validate.ts";
+import { parseWasiGrantFlags } from "../wasm/wasi.ts";
 import {
   parseWasmOwnershipJson,
   type WasmOwnershipSpec,
@@ -1108,6 +1109,13 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
   const allowUnboundedMemory = hasFlagToken(args, "--allow-unbounded-memory");
   const maxModuleBytesArg = findFlagValue(args, "--max-module-bytes");
   const hostImportsFile = findFlagValue(args, "--host-imports-file");
+  const rawWasiGrantArgs = findFlagValues(args, "--wasi-grant");
+  if (hasFlagToken(args, "--wasi-grant") && rawWasiGrantArgs.length === 0) {
+    return usageResult("verify-wasm-leaf: --wasi-grant requires fs-write or poll");
+  }
+  const parsedWasiGrants = parseWasiGrantFlags(rawWasiGrantArgs);
+  if (parsedWasiGrants.ok === false) return usageResult(`verify-wasm-leaf: ${parsedWasiGrants.message}`);
+  const wasiGrants = parsedWasiGrants.grants.length > 0 ? parsedWasiGrants.grants : undefined;
   const ptrAlignArg = findFlagValue(args, "--ptr-align");
   const patchMode = hasFlagToken(args, "--patch-mode");
   const allowedImports = findFlagValues(args, "--allow-import");
@@ -1215,6 +1223,7 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     allowBoundedMemoryGrow,
     allowUnboundedMemory,
     hostImports,
+    wasiGrants,
     features: wasmFeatures,
     patchMode,
     allowedImports,
@@ -1312,6 +1321,13 @@ function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): H
   const allowUnboundedMemory = hasFlagToken(args, "--allow-unbounded-memory");
   const maxModuleBytesArg = findFlagValue(args, "--max-module-bytes");
   const hostImportsFile = findFlagValue(args, "--host-imports-file");
+  const rawWasiGrantArgs = findFlagValues(args, "--wasi-grant");
+  if (hasFlagToken(args, "--wasi-grant") && rawWasiGrantArgs.length === 0) {
+    return usageResult("validate-wasm: --wasi-grant requires fs-write or poll");
+  }
+  const parsedWasiGrants = parseWasiGrantFlags(rawWasiGrantArgs);
+  if (parsedWasiGrants.ok === false) return usageResult(`validate-wasm: ${parsedWasiGrants.message}`);
+  const wasiGrants = parsedWasiGrants.grants.length > 0 ? parsedWasiGrants.grants : undefined;
 
   let sources = 0;
   if (wasmArg !== null) sources += 1;
@@ -1415,7 +1431,7 @@ function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): H
   if (parsedFeatures.ok === false) {
     return usageResult("validate-wasm: " + parsedFeatures.message);
   }
-  const result = validateWasmModuleBytes(rawBytes, { profile, simd, requirePadded, maxModuleBytes, allowBoundedMemoryGrow, allowUnboundedMemory, hostImports, features: parsedFeatures.features });
+  const result = validateWasmModuleBytes(rawBytes, { profile, simd, requirePadded, maxModuleBytes, allowBoundedMemoryGrow, allowUnboundedMemory, hostImports, wasiGrants, features: parsedFeatures.features });
   return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, buildScopedValidateWasmPayload(result, resolvedScope.scope));
 }
 

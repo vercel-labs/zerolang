@@ -136,13 +136,14 @@ export function buildWasmModuleCacheKey(
   if (options.waiverChecker !== undefined && options.waiverChecker !== null) {
     return null;
   }
-  // Exclude wasm32-threads, wasm64, race-freedom ownership checks, opt-in bounded recursion, and operator host imports fail-closed.
+  // Exclude wasm32-threads, wasm64, race-freedom ownership checks, opt-in bounded recursion, operator host imports, and WASI grants fail-closed.
   if (
     profile.threads === true ||
     profile.memory.addressType === "i64" ||
     options.checkRaceFreedom === true ||
     (options.ownership !== undefined && options.ownership !== null) ||
     (options.hostImports !== undefined && options.hostImports.length > 0) ||
+    (options.wasiGrants !== undefined && options.wasiGrants.length > 0) ||
     (options.recursion !== undefined && options.recursion !== null) ||
     (options.recursionByFunc !== undefined && options.recursionByFunc !== null)
   ) {

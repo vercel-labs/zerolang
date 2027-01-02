@@ -18,6 +18,7 @@ import {
 import {
   WASM32_KERNEL_MAX_MEMORY_PAGES,
   WASM64_BROWSER_MAX_MEMORY_PAGES,
+  WASM64_WASI_MAX_MEMORY_PAGES,
   WASM_CORE_LEAF_MAX_BYTES,
   WASM_CORE_SIMD_MAX_BYTES,
   WASM_DEFAULT_MAX_MEMORY_PAGES,
@@ -27,6 +28,7 @@ import {
   WASM_PADDED_U32_LEB_BYTES,
   WASM_TARGETS,
   WASM_TRAP_BYTE,
+  safeU64Pages,
   type WasmFuncType,
   type WasmImport,
   type WasmLimits,
@@ -40,8 +42,15 @@ import {
   WASI_PREVIEW1_MODULE,
   checkWasiImport,
   isWasiModuleName,
+  normalizeWasiGrants,
+  type WasiCapabilityGrant,
 } from "./wasi.ts";
 
+/**
+ * Profile stack/call/local caps aligned with WebAssembly JS API Implementation Limits
+ * and production engines (V8 / SpiderMonkey / Wasmtime allow >= 1,000 control depth,
+ * >= 1,024 operand stack slots, >= 1,000 call frames, and up to 50,000 locals).
+ */
 export const WASM32_LEAF_PROFILE: WasmProfile = {
   id: "zerolang-wasm32-leaf-v1",
   target: "wasm32-core",
@@ -49,9 +58,9 @@ export const WASM32_LEAF_PROFILE: WasmProfile = {
   maxSlotBytes: WASM_CORE_LEAF_MAX_BYTES,
   maxModuleBytes: WASM_MAX_MODULE_BYTES,
   maxInputBytes: 4096,
-  maxStackDepth: 64,
-  maxCallDepth: 16,
-  maxLocals: 64,
+  maxStackDepth: 256,
+  maxCallDepth: 64,
+  maxLocals: 256,
   trapByte: WASM_TRAP_BYTE,
   endByte: WASM_END_BYTE,
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
@@ -80,9 +89,9 @@ export const WASM32_SIMD_PROFILE: WasmProfile = {
   maxSlotBytes: WASM_CORE_SIMD_MAX_BYTES,
   maxModuleBytes: WASM_MAX_MODULE_BYTES,
   maxInputBytes: 4096,
-  maxStackDepth: 256,
-  maxCallDepth: 64,
-  maxLocals: 256,
+  maxStackDepth: 1024,
+  maxCallDepth: 256,
+  maxLocals: 1024,
   trapByte: WASM_TRAP_BYTE,
   endByte: WASM_END_BYTE,
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
@@ -111,9 +120,9 @@ export const WASM32_WASI_PROFILE: WasmProfile = {
   maxSlotBytes: WASM_MODULE_SLOT_MAX_BYTES,
   maxModuleBytes: WASM_MAX_MODULE_BYTES,
   maxInputBytes: 4096,
-  maxStackDepth: 256,
-  maxCallDepth: 64,
-  maxLocals: 256,
+  maxStackDepth: 1024,
+  maxCallDepth: 256,
+  maxLocals: 1024,
   trapByte: WASM_TRAP_BYTE,
   endByte: WASM_END_BYTE,
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
@@ -142,9 +151,9 @@ export const WASM32_BROWSER_PROFILE: WasmProfile = {
   maxSlotBytes: WASM_MODULE_SLOT_MAX_BYTES,
   maxModuleBytes: WASM_MAX_MODULE_BYTES,
   maxInputBytes: 4096,
-  maxStackDepth: 256,
-  maxCallDepth: 64,
-  maxLocals: 256,
+  maxStackDepth: 1024,
+  maxCallDepth: 256,
+  maxLocals: 1024,
   trapByte: WASM_TRAP_BYTE,
   endByte: WASM_END_BYTE,
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
@@ -173,9 +182,9 @@ export const WASM32_KERNEL_PROFILE: WasmProfile = {
   maxSlotBytes: WASM_MODULE_SLOT_MAX_BYTES,
   maxModuleBytes: WASM_MAX_MODULE_BYTES,
   maxInputBytes: 4096,
-  maxStackDepth: 256,
-  maxCallDepth: 64,
-  maxLocals: 256,
+  maxStackDepth: 1024,
+  maxCallDepth: 256,
+  maxLocals: 1024,
   trapByte: WASM_TRAP_BYTE,
   endByte: WASM_END_BYTE,
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
@@ -206,9 +215,9 @@ export const WASM64_LEAF_PROFILE: WasmProfile = {
   maxSlotBytes: WASM_CORE_LEAF_MAX_BYTES,
   maxModuleBytes: WASM_MAX_MODULE_BYTES,
   maxInputBytes: 4096,
-  maxStackDepth: 64,
-  maxCallDepth: 16,
-  maxLocals: 64,
+  maxStackDepth: 256,
+  maxCallDepth: 64,
+  maxLocals: 256,
   trapByte: WASM_TRAP_BYTE,
   endByte: WASM_END_BYTE,
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
@@ -237,9 +246,9 @@ export const WASM64_SIMD_PROFILE: WasmProfile = {
   maxSlotBytes: WASM_CORE_SIMD_MAX_BYTES,
   maxModuleBytes: WASM_MAX_MODULE_BYTES,
   maxInputBytes: 4096,
-  maxStackDepth: 256,
-  maxCallDepth: 64,
-  maxLocals: 256,
+  maxStackDepth: 1024,
+  maxCallDepth: 256,
+  maxLocals: 1024,
   trapByte: WASM_TRAP_BYTE,
   endByte: WASM_END_BYTE,
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
@@ -261,6 +270,37 @@ export const WASM64_SIMD_PROFILE: WasmProfile = {
   fixtureReadOnly: false,
 };
 
+export const WASM64_WASI_PROFILE: WasmProfile = {
+  id: "zerolang-wasm64-wasi-v1",
+  target: "wasm64-wasi",
+  abi: "zerolang-wasm64-wasi-v1",
+  maxSlotBytes: WASM_MODULE_SLOT_MAX_BYTES,
+  maxModuleBytes: WASM_MAX_MODULE_BYTES,
+  maxInputBytes: 4096,
+  maxStackDepth: 1024,
+  maxCallDepth: 256,
+  maxLocals: 1024,
+  trapByte: WASM_TRAP_BYTE,
+  endByte: WASM_END_BYTE,
+  paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
+  simd: true,
+  memory: {
+    addressType: "i64",
+    maxPages: WASM64_WASI_MAX_MEMORY_PAGES,
+    requireExplicitMax: true,
+    allowMemoryGrow: true,
+    maxMemories: 1,
+  },
+  imports: {
+    kind: "wasi-preview1",
+    allowWasi: true,
+    allowedModules: [WASI_PREVIEW1_MODULE],
+  },
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena", "wasi:preview1"],
+  fixtureMountPath: WASI_FIXTURE_PATH,
+  fixtureReadOnly: true,
+};
+
 export const WASM64_BROWSER_PROFILE: WasmProfile = {
   id: "zerolang-wasm64-browser-v1",
   target: "wasm64-browser",
@@ -268,9 +308,9 @@ export const WASM64_BROWSER_PROFILE: WasmProfile = {
   maxSlotBytes: WASM_MODULE_SLOT_MAX_BYTES,
   maxModuleBytes: WASM_MAX_MODULE_BYTES,
   maxInputBytes: 4096,
-  maxStackDepth: 256,
-  maxCallDepth: 64,
-  maxLocals: 256,
+  maxStackDepth: 1024,
+  maxCallDepth: 256,
+  maxLocals: 1024,
   trapByte: WASM_TRAP_BYTE,
   endByte: WASM_END_BYTE,
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
@@ -299,9 +339,9 @@ export const WASM32_THREADS_PROFILE: WasmProfile = {
   maxSlotBytes: WASM_CORE_SIMD_MAX_BYTES,
   maxModuleBytes: WASM_MAX_MODULE_BYTES,
   maxInputBytes: 4096,
-  maxStackDepth: 256,
-  maxCallDepth: 64,
-  maxLocals: 256,
+  maxStackDepth: 1024,
+  maxCallDepth: 256,
+  maxLocals: 1024,
   trapByte: WASM_TRAP_BYTE,
   endByte: WASM_END_BYTE,
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
@@ -335,9 +375,9 @@ export const WASM32_BROWSER_THREADS_PROFILE: WasmProfile = {
   maxSlotBytes: WASM_MODULE_SLOT_MAX_BYTES,
   maxModuleBytes: WASM_MAX_MODULE_BYTES,
   maxInputBytes: 4096,
-  maxStackDepth: 256,
-  maxCallDepth: 64,
-  maxLocals: 256,
+  maxStackDepth: 1024,
+  maxCallDepth: 256,
+  maxLocals: 1024,
   trapByte: WASM_TRAP_BYTE,
   endByte: WASM_END_BYTE,
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
@@ -371,9 +411,9 @@ export const WASM32_KERNEL_THREADS_PROFILE: WasmProfile = {
   maxSlotBytes: WASM_MODULE_SLOT_MAX_BYTES,
   maxModuleBytes: WASM_MAX_MODULE_BYTES,
   maxInputBytes: 4096,
-  maxStackDepth: 256,
-  maxCallDepth: 64,
-  maxLocals: 256,
+  maxStackDepth: 1024,
+  maxCallDepth: 256,
+  maxLocals: 1024,
   trapByte: WASM_TRAP_BYTE,
   endByte: WASM_END_BYTE,
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
@@ -408,9 +448,9 @@ export const WASM64_THREADS_PROFILE: WasmProfile = {
   maxSlotBytes: WASM_CORE_SIMD_MAX_BYTES,
   maxModuleBytes: WASM_MAX_MODULE_BYTES,
   maxInputBytes: 4096,
-  maxStackDepth: 256,
-  maxCallDepth: 64,
-  maxLocals: 256,
+  maxStackDepth: 1024,
+  maxCallDepth: 256,
+  maxLocals: 1024,
   trapByte: WASM_TRAP_BYTE,
   endByte: WASM_END_BYTE,
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
@@ -444,9 +484,9 @@ export const WASM64_BROWSER_THREADS_PROFILE: WasmProfile = {
   maxSlotBytes: WASM_MODULE_SLOT_MAX_BYTES,
   maxModuleBytes: WASM_MAX_MODULE_BYTES,
   maxInputBytes: 4096,
-  maxStackDepth: 256,
-  maxCallDepth: 64,
-  maxLocals: 256,
+  maxStackDepth: 1024,
+  maxCallDepth: 256,
+  maxLocals: 1024,
   trapByte: WASM_TRAP_BYTE,
   endByte: WASM_END_BYTE,
   paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
@@ -481,6 +521,7 @@ export const WASM_PROFILES: readonly WasmProfile[] = [
   WASM32_KERNEL_PROFILE,
   WASM64_LEAF_PROFILE,
   WASM64_SIMD_PROFILE,
+  WASM64_WASI_PROFILE,
   WASM64_BROWSER_PROFILE,
   WASM32_THREADS_PROFILE,
   WASM32_BROWSER_THREADS_PROFILE,
@@ -546,6 +587,21 @@ export const WASM64_CORE_TARGET: WasmTargetDescriptor = {
   allowWasiImports: false,
   fixtureMountPath: null,
   fixtureReadOnly: false,
+  runtime: "ts-interpreter",
+};
+
+export const WASM64_WASI_TARGET: WasmTargetDescriptor = {
+  id: "wasm64-wasi",
+  arch: "wasm64",
+  container: "wasm",
+  defaultAbi: "zerolang-wasm64-wasi-v1",
+  profiles: ["zerolang-wasm64-wasi-v1"],
+  trapByte: WASM_TRAP_BYTE,
+  maxMemoryPages: WASM64_WASI_MAX_MEMORY_PAGES,
+  requireBoundedMemory: true,
+  allowWasiImports: true,
+  fixtureMountPath: WASI_FIXTURE_PATH,
+  fixtureReadOnly: true,
   runtime: "ts-interpreter",
 };
 
@@ -633,6 +689,7 @@ export const WASM_TARGET_DESCRIPTORS: readonly WasmTargetDescriptor[] = [
   WASM32_WASI_TARGET,
   WASM32_BROWSER_TARGET,
   WASM64_CORE_TARGET,
+  WASM64_WASI_TARGET,
   WASM64_BROWSER_TARGET,
   WASM32_CORE_THREADS_TARGET,
   WASM32_BROWSER_THREADS_TARGET,
@@ -695,6 +752,16 @@ export const WASM_ARCH_ENTRIES: readonly WasmArchEntry[] = [
     defaultAbi: "zerolang-wasm64-leaf-v1",
     maxLeafBytes: WASM_CORE_LEAF_MAX_BYTES,
     profiles: [WASM64_LEAF_PROFILE, WASM64_SIMD_PROFILE],
+    runtime: "ts-interpreter",
+  },
+  {
+    target: "wasm64-wasi",
+    arch: "wasm64",
+    container: "wasm",
+    trapByte: WASM_TRAP_BYTE,
+    defaultAbi: "zerolang-wasm64-wasi-v1",
+    maxLeafBytes: WASM_MODULE_SLOT_MAX_BYTES,
+    profiles: [WASM64_WASI_PROFILE],
     runtime: "ts-interpreter",
   },
   {
@@ -914,7 +981,8 @@ export function validateWasmMemoryLimits(
         message: `profile ${profile.id} requires an explicit memory max limit (<= ${String(profile.memory.maxPages)} pages)`,
       };
     }
-    if (minHi > 0 || limits.min > profile.memory.maxPages) {
+    const minPages64 = safeU64Pages(limits.min, minHi);
+    if (minPages64 === null || minPages64 > profile.memory.maxPages) {
       return {
         ok: false,
         code: "memory-limit-exceeded",
@@ -943,28 +1011,35 @@ export function validateWasmMemoryLimits(
       message: `memory min (${String(limits.min)}) exceeds memory max (${String(limits.max)})`,
     };
   }
-  if (maxHi > 0 || limits.max > profile.memory.maxPages) {
+  const maxPages64 = safeU64Pages(limits.max, maxHi);
+  if (maxPages64 === null || maxPages64 > profile.memory.maxPages) {
     return {
       ok: false,
       code: "memory-limit-exceeded",
-      message: `memory max (${String(limits.max)} pages) exceeds profile ${profile.id} ceiling of ${String(profile.memory.maxPages)} pages`,
+      message: `memory max (${maxPages64 !== null ? String(maxPages64) : `hi=${String(maxHi)},lo=${String(limits.max)}`} pages) exceeds profile ${profile.id} ceiling of ${String(profile.memory.maxPages)} pages`,
     };
   }
   return { ok: true };
 }
 
 /**
- * Validates one module import against a wasm32 profile's import policy.
+ * Validates one module import against a wasm32/wasm64 profile's import policy.
  *
- * - `wasm32-core` refuses every import.
- * - `wasm32-browser` refuses all WASI imports (`wasi_snapshot_preview1`, `wasi_unstable`,
- *   `wasi:*`) and all host imports.
- * - `wasm32-wasi` permits only function imports in the 18-function `wasi_snapshot_preview1`
- *   allowlist whose declared type matches the exact WASI preview1 signature.
+ * - `wasm32-core` / `wasm64-core` refuses every import.
+ * - `wasm32-browser` / `wasm64-browser` refuses all WASI imports (`wasi_snapshot_preview1`,
+ *   `wasi_unstable`, `wasi:*`) and all host imports unless attested via `--host-imports-file`.
+ * - `wasm32-wasi` / `wasm64-wasi` permits only function imports in the 22-function
+ *   `wasi_snapshot_preview1` baseline allowlist (plus opt-in functions matching `wasiGrants`)
+ *   whose declared type matches the exact WASI preview1 signature.
  */
 /** True when `profile` is a non-threads browser profile eligible for opt-in `--host-imports-file`. */
 export function isBrowserHostImportsProfile(profile: WasmProfile): boolean {
   return profile.id === WASM32_BROWSER_PROFILE.id || profile.id === WASM64_BROWSER_PROFILE.id;
+}
+
+/** True when `profile` is a WASI preview1 profile eligible for opt-in `--wasi-grant`. */
+export function isWasiProfile(profile: WasmProfile): boolean {
+  return profile.imports.kind === "wasi-preview1" && profile.imports.allowWasi === true;
 }
 
 export function validateWasmImportForProfile(
@@ -973,7 +1048,23 @@ export function validateWasmImportForProfile(
   profile: WasmProfile,
   hostImports?: readonly BrowserHostImportSpec[],
   allowUnboundedMemory: boolean = false,
+  wasiGrants?: readonly WasiCapabilityGrant[],
 ): WasmPolicyCheck {
+  const normGrants = normalizeWasiGrants(wasiGrants);
+  if (normGrants.ok === false) {
+    return {
+      ok: false,
+      code: "wasi-grant-disallowed",
+      message: normGrants.message,
+    };
+  }
+  if (normGrants.grants.length > 0 && !isWasiProfile(profile)) {
+    return {
+      ok: false,
+      code: "wasi-grant-disallowed",
+      message: `profile ${profile.id} does not support --wasi-grant`,
+    };
+  }
   if (profile.imports.allowWasi === false && isWasiModuleName(imp.module)) {
     return {
       ok: false,
@@ -1071,7 +1162,7 @@ export function validateWasmImportForProfile(
       message: `import ${imp.module}.${imp.name} has no resolved function type`,
     };
   }
-  const checked = checkWasiImport(imp.module, imp.name, funcType);
+  const checked = checkWasiImport(imp.module, imp.name, funcType, normGrants.grants);
   if (checked.ok === false) {
     return { ok: false, code: checked.code, message: checked.message };
   }

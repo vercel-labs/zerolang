@@ -6,7 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { decodeWasmModule } from "../src/wasm/decode.ts";
-import { parseWasmOwnershipJson, verifyWasmThreadsOwnership, type WasmOwnershipSpec } from "../src/wasm/ownership.ts";
+import {
+  DEFAULT_OWNERSHIP_WORK_BUDGET,
+  parseWasmOwnershipJson,
+  verifyWasmThreadsOwnership,
+  type WasmOwnershipSpec,
+} from "../src/wasm/ownership.ts";
 import { WASM32_LEAF_PROFILE, WASM32_THREADS_PROFILE } from "../src/wasm/targets.ts";
 import { verifyWasmModuleLeaf } from "../src/wasm/verify-leaf.ts";
 import { runCli } from "./harness.ts";
@@ -841,5 +846,187 @@ test("dynamic base_param ownership regions: positive controls and fail-closed ne
     const rOob = verifyWasmThreadsOwnership(dynPrivOobMod.module, dynPrivParsed.spec, WASM32_THREADS_PROFILE);
     assert.equal(rOob.ok, false);
     if (!rOob.ok) assert.equal(rOob.code, "ownership-violation");
+  }
+});
+
+test("ownership verifier uses deterministic work counter instead of wall-clock timer", () => {
+  // Build a valid worker module with locals, private store, shared_ro load, and atomic RMW.
+  const workerBody = [
+    0x20, 0x00,                       // local.get 0 (tid)
+    0x41, ...lebS32(256),             // i32.const 256
+    0x6c,                             // i32.mul
+    0x41, ...lebS32(1024),            // i32.const 1024
+    0x6a,                             // i32.add -> private_addr
+    0x21, 0x01,                       // local.set 1
+    0x20, 0x01,                       // local.get 1
+    0x41, 0x00,                       // i32.const 0
+    0x28, 0x02, 0x00,                 // i32.load from shared_ro
+    0x36, 0x02, 0x04,                 // i32.store into thread_private
+    0x41, ...lebS32(64),              // i32.const 64
+    0x41, 0x01,                       // i32.const 1
+    0xfe, 0x1e, 0x02, 0x00,           // i32.atomic.rmw.add on atomic_only
+  ];
+  const typeSec = section(1, [1, 0x60, 1, I32, 1, I32]);
+  const funcSec = section(3, [1, 0]);
+  const memSec = section(5, [1, 0x03, ...lebU32(1), ...lebU32(1)]);
+  const expSec = section(7, [1, ...encodeStr("worker"), 0x00, 0]);
+  const bodyPayload = [1, ...lebU32(1), I32, ...workerBody, 0x0b];
+  const codeSec = section(10, [1, ...lebU32(bodyPayload.length), ...bodyPayload]);
+  const modBytes = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...typeSec, ...funcSec, ...memSec, ...expSec, ...codeSec,
+  ];
+  const dec = decodeWasmModule(Uint8Array.from(modBytes), { threads: true });
+  assert.equal(dec.ok, true);
+  if (!dec.ok) throw new Error("decode failed");
+
+  // 1. Positive: exact deterministic work accounting, immune to wall-clock jumps.
+  const b1 = { remaining: DEFAULT_OWNERSHIP_WORK_BUDGET };
+  const r1 = verifyWasmThreadsOwnership(dec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE, {
+    workBudget: b1,
+  });
+  assert.equal(r1.ok, true, r1.ok ? "" : r1.message);
+  const usedUnits = DEFAULT_OWNERSHIP_WORK_BUDGET - b1.remaining;
+  assert.ok(usedUnits > 0, "work budget must charge positive units");
+
+  const origDateNow = Date.now;
+  let fakeNow = origDateNow();
+  Date.now = () => {
+    fakeNow += 60_000;
+    return fakeNow;
+  };
+  try {
+    const b2 = { remaining: DEFAULT_OWNERSHIP_WORK_BUDGET };
+    const r2 = verifyWasmThreadsOwnership(dec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE, {
+      workBudget: b2,
+    });
+    assert.equal(r2.ok, true, r2.ok ? "" : r2.message);
+    assert.equal(b2.remaining, b1.remaining, "work-unit consumption must be bit-for-bit deterministic");
+  } finally {
+    Date.now = origDateNow;
+  }
+
+  // Exact boundary: `usedUnits` passes, `usedUnits - 1` fails closed deterministically.
+  const exactPass = verifyWasmThreadsOwnership(dec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE, {
+    maxWorkUnits: usedUnits,
+  });
+  assert.equal(exactPass.ok, true, exactPass.ok ? "" : exactPass.message);
+  const exactFail = verifyWasmThreadsOwnership(dec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE, {
+    maxWorkUnits: usedUnits - 1,
+  });
+  assert.equal(exactFail.ok, false);
+  if (!exactFail.ok) {
+    assert.equal(exactFail.code, "ownership-budget-exceeded");
+    assert.match(exactFail.message, /work budget/);
+    assert.equal(exactFail.funcIndex, 0);
+    assert.notEqual(exactFail.offset, null);
+  }
+
+  // 2. Negative: invalid, non-positive, or pre-exhausted budgets fail closed (never widen to default).
+  for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const rBad = verifyWasmThreadsOwnership(dec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE, {
+      maxWorkUnits: bad,
+    });
+    assert.equal(rBad.ok, false);
+    if (!rBad.ok) assert.equal(rBad.code, "ownership-budget-exceeded");
+  }
+  for (const badRem of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const rBadShared = verifyWasmThreadsOwnership(dec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE, {
+      workBudget: { remaining: badRem },
+    });
+    assert.equal(rBadShared.ok, false);
+    if (!rBadShared.ok) assert.equal(rBadShared.code, "ownership-budget-exceeded");
+  }
+
+  // 3. Negative: locals * control-flow blocks work blowup (well under MAX_OWNERSHIP_TOTAL_INSNS)
+  //    is caught deterministically by the work counter rather than a wall-clock deadline.
+  const blockInsns: number[] = [];
+  for (let i = 0; i < 200; i++) {
+    blockInsns.push(0x02, 0x40, 0x0b); // block (void) ... end
+  }
+  blockInsns.push(0x41, 0x00);
+  const bigLocalsBody = [1, ...lebU32(128), I32, ...blockInsns, 0x0b];
+  const bigLocalsMod = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...typeSec, ...funcSec, ...memSec, ...expSec,
+    ...section(10, [1, ...lebU32(bigLocalsBody.length), ...bigLocalsBody]),
+  ];
+  const bigLocalsDec = decodeWasmModule(Uint8Array.from(bigLocalsMod), { threads: true });
+  assert.equal(bigLocalsDec.ok, true);
+  if (bigLocalsDec.ok) {
+    const bTrack = { remaining: DEFAULT_OWNERSHIP_WORK_BUDGET };
+    const rOk = verifyWasmThreadsOwnership(bigLocalsDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE, {
+      workBudget: bTrack,
+    });
+    assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+    const blocksWork = DEFAULT_OWNERSHIP_WORK_BUDGET - bTrack.remaining;
+    assert.ok(blocksWork > 50_000, `expected >50_000 work units for 200 blocks x 129 locals, got ${String(blocksWork)}`);
+
+    const rCap = verifyWasmThreadsOwnership(bigLocalsDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE, {
+      maxWorkUnits: 10_000,
+    });
+    assert.equal(rCap.ok, false);
+    if (!rCap.ok) {
+      assert.equal(rCap.code, "ownership-budget-exceeded");
+      assert.equal(rCap.funcIndex, 0);
+      assert.notEqual(rCap.offset, null);
+    }
+  }
+
+  // 4. Positive + Negative: br_table with duplicate targets charges target-list work and preserves soundness.
+  const buildBrTableMod = (corruptOnInnerPath: boolean): number[] => {
+    const targets: number[] = [];
+    for (let i = 0; i < 64; i++) targets.push(1); // duplicate target depth 1 ($outer)
+    targets.push(0);                              // target depth 0 ($inner)
+    const body = [
+      // local 1 = 1024 + tid * 256 (valid thread_private address)
+      0x20, 0x00,
+      0x41, ...lebS32(256),
+      0x6c,
+      0x41, ...lebS32(1024),
+      0x6a,
+      0x21, 0x01,
+      0x02, 0x40,                                 // block $outer
+        0x02, 0x40,                               //   block $inner
+          0x20, 0x00,                             //     br_table selector (tid)
+          0x0e, ...lebU32(targets.length), ...targets.flatMap((t) => lebU32(t)), ...lebU32(1),
+        0x0b,                                     //   end $inner
+        ...(corruptOnInnerPath
+          ? [0x41, ...lebS32(1024), 0x21, 0x01]   //   racy: overwrite local 1 with constant 1024
+          : [0x20, 0x01, 0x41, 0x04, 0x6a, 0x21, 0x01]), // safe: private_addr + 4
+      0x0b,                                       // end $outer
+      0x20, 0x01,
+      0x41, 0x07,
+      0x36, 0x02, 0x00,                           // i32.store [local 1] = 7
+      0x41, 0x00,
+    ];
+    const payload = [1, ...lebU32(1), I32, ...body, 0x0b];
+    return [
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...typeSec, ...funcSec, ...memSec, ...expSec,
+      ...section(10, [1, ...lebU32(payload.length), ...payload]),
+    ];
+  };
+
+  const safeBrDec = decodeWasmModule(Uint8Array.from(buildBrTableMod(false)), { threads: true });
+  assert.equal(safeBrDec.ok, true);
+  if (safeBrDec.ok) {
+    const rSafe = verifyWasmThreadsOwnership(safeBrDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(rSafe.ok, true, rSafe.ok ? "" : rSafe.message);
+
+    // Tight budget must fail closed on the 65-entry br_table scan.
+    const rTightBr = verifyWasmThreadsOwnership(safeBrDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE, {
+      maxWorkUnits: 120,
+    });
+    assert.equal(rTightBr.ok, false);
+    if (!rTightBr.ok) assert.equal(rTightBr.code, "ownership-budget-exceeded");
+  }
+
+  const racyBrDec = decodeWasmModule(Uint8Array.from(buildBrTableMod(true)), { threads: true });
+  assert.equal(racyBrDec.ok, true);
+  if (racyBrDec.ok) {
+    const rRacy = verifyWasmThreadsOwnership(racyBrDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(rRacy.ok, false, "racy local joined across br_table with duplicate targets must still be refused");
+    if (!rRacy.ok) assert.equal(rRacy.code, "ownership-violation");
   }
 });

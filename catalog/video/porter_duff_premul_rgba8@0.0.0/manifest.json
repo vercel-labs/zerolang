@@ -376,10 +376,13 @@
       "files": {
         "intent.md": "sha256:d4a87cd69b467dc9485b189463d043d7f810f1f82361c60235c480420fd2fc16",
         "wasm32/code.hex": "sha256:e671e4f62caf4f3547110724d34b8a2ec5aba861570502a8dc8024601f607c10",
+        "wasm32/proof.json": "sha256:e580b54c3a8637f55ab0fc1c4bfd9dce05efc7241dbe978edefbdf3160989b6b",
+        "wasm32/spec.json": "sha256:eeee54c3beeae40f53e0774b380ec2f7761fe8470853c2fdf88ba1d7d0586082",
         "wasm32/tests/public.json": "sha256:ee1a7c18ccdbb4e94d2d4adbe3072692800080d529906eb8c3297c8b3c4ce400"
       },
-      "bundle_digest": "sha256:ff9e1dcc7404cc5c38db87ef08fce2ad2a59a606573063f9ba2e08ec775ecad8",
-      "tests_digest": "sha256:183a80442197cc2b075d98ec5f2c885d5bad11b35ed15b162af077bd428c59a7"
+      "bundle_digest": "sha256:63a5dc4e89020cfc2dd3c74cf90f017a1227c3e66688ac3627917f396af9e8d3",
+      "tests_digest": "sha256:183a80442197cc2b075d98ec5f2c885d5bad11b35ed15b162af077bd428c59a7",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): rc in {-1, 0}, universal Porter-Duff CLEAR (op=0 -> 0), SRC (op=1 -> src[0..3] over all 2^32 RGBA), and DST (op=2 -> dst[0..3] unchanged over all 2^32 RGBA) witnesses, and 2-loop termination."
     }
   }
 }

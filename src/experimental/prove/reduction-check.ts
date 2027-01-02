@@ -4117,53 +4117,71 @@ export type TheoryTranslationCheckResult =
       message: string;
     };
 
+const LIA_SUPPORTED_WIDTHS = [8, 16, 32, 64, 65] as const;
+
 const LIA_MOD_DEC: Record<number, string> = {
   8: "256",
+  16: "65536",
   32: "4294967296",
   64: "18446744073709551616",
+  65: "36893488147419103232",
 };
 
 const LIA_MAX_DEC: Record<number, string> = {
   8: "255",
+  16: "65535",
   32: "4294967295",
   64: "18446744073709551615",
+  65: "36893488147419103231",
 };
 
 const LIA_MOD_NAME: Record<number, string> = {
   8: "M8",
+  16: "M16",
   32: "M32",
   64: "M64",
+  65: "M65",
 };
 
 const LIA_UADD_NAME: Record<number, string> = {
   8: "uadd8",
+  16: "uadd16",
   32: "uadd32",
   64: "uadd64",
+  65: "uadd65",
 };
 
 const LIA_USUB_NAME: Record<number, string> = {
   8: "usub8",
+  16: "usub16",
   32: "usub32",
   64: "usub64",
+  65: "usub65",
 };
 
 const RESERVED_LIA_HELPERS = new Set<string>([
   "M8",
   "uadd8",
   "usub8",
+  "M16",
+  "uadd16",
+  "usub16",
   "M32",
   "uadd32",
   "usub32",
   "M64",
   "uadd64",
   "usub64",
+  "M65",
+  "uadd65",
+  "usub65",
   "bvor1",
 ]);
 
 const MAX_TRANSLATION_CHECK_CHARS = 2_000_000;
 
 function isSupportedLiaBvWidth(w: number): boolean {
-  return w === 8 || w === 32 || w === 64;
+  return w === 8 || w === 16 || w === 32 || w === 64 || w === 65;
 }
 
 function chkPow2Dec(exp: number): string {
@@ -4226,12 +4244,70 @@ function chkParseBvLit(tok: string): { width: number; bits: string } | null {
   }
   if (tok.startsWith("#b")) {
     const binLen = tok.length - 2;
-    if (binLen <= 0 || binLen > 64) return null;
+    if (binLen <= 0 || binLen > 65) return null;
     for (let i = 2; i < tok.length; i++) {
       const c = tok.charCodeAt(i);
       if (c !== 0x30 && c !== 0x31) return null;
     }
     return { width: binLen, bits: tok.slice(2) };
+  }
+  return null;
+}
+
+function chkDecimalToBvBits(nStr: string, width: number): string | null {
+  if (nStr.length === 0 || width <= 0 || width > 65) return null;
+  const digits: number[] = [];
+  for (let i = 0; i < nStr.length; i++) {
+    const d = nStr.charCodeAt(i) - 0x30;
+    if (d < 0 || d > 9) return null;
+    digits.push(d);
+  }
+  const bits: string[] = [];
+  for (let b = 0; b < width; b++) {
+    let rem = 0;
+    let nonZero = false;
+    for (let i = 0; i < digits.length; i++) {
+      const cur = rem * 10 + (digits[i] as number);
+      const q = Math.floor(cur / 2);
+      rem = cur % 2;
+      digits[i] = q;
+      if (q !== 0) nonZero = true;
+    }
+    bits.push(rem === 1 ? "1" : "0");
+    if (!nonZero) {
+      for (let z = b + 1; z < width; z++) bits.push("0");
+      break;
+    }
+  }
+  for (let i = 0; i < digits.length; i++) {
+    if ((digits[i] as number) !== 0) return null;
+  }
+  bits.reverse();
+  return bits.join("");
+}
+
+function chkParseIndexedBvLit(bvTok: string, widthTok: string): { width: number; dec: string; bits: string } | null {
+  if (!bvTok.startsWith("bv")) return null;
+  const nStr = bvTok.slice(2);
+  if (!/^(?:0|[1-9][0-9]*)$/.test(nStr)) return null;
+  if (!/^[1-9][0-9]*$/.test(widthTok)) return null;
+  const w = Number(widthTok);
+  if (!Number.isSafeInteger(w) || w < 1 || w > 65) return null;
+  const bits = chkDecimalToBvBits(nStr, w);
+  if (bits === null) return null;
+  return { width: w, dec: nStr, bits };
+}
+
+function chkParseBvLitExpr(node: SExpr): { width: number; bits: string } | null {
+  if (node.kind === "atom") return chkParseBvLit(node.text);
+  if (
+    node.items.length === 3 &&
+    isAtom(node.items[0], "_") &&
+    node.items[1]?.kind === "atom" &&
+    node.items[2]?.kind === "atom"
+  ) {
+    const idx = chkParseIndexedBvLit(node.items[1].text, node.items[2].text);
+    return idx !== null ? { width: idx.width, bits: idx.bits } : null;
   }
   return null;
 }
@@ -4679,7 +4755,7 @@ function checkAllowedLiaHelper(form: SExpr, definedHelpers: Set<string>): { ok: 
     return { ok: false, message: "invalid bvor1 helper body" };
   }
 
-  for (const w of [8, 32, 64]) {
+  for (const w of LIA_SUPPORTED_WIDTHS) {
     const mName = LIA_MOD_NAME[w] as string;
     const mDec = LIA_MOD_DEC[w] as string;
     if (name === mName) {
@@ -4827,6 +4903,16 @@ function translateBvExprToLiaForCheck(
 
   if (head.kind !== "atom") return { ok: false, code: "translation-unsupported-op", message: "non-atomic head" };
   const op = head.text;
+  if (op === "_" && items.length === 3 && items[1]?.kind === "atom" && items[2]?.kind === "atom") {
+    const idxLit = chkParseIndexedBvLit(items[1].text, items[2].text);
+    if (idxLit === null) {
+      return { ok: false, code: "translation-invalid-literal", message: `invalid indexed BV literal '${sexprKey(expr)}'` };
+    }
+    if (!isSupportedLiaBvWidth(idxLit.width)) {
+      return { ok: false, code: "translation-unsupported-width", message: `unsupported literal width ${String(idxLit.width)}` };
+    }
+    return recordTerm(`(_ BitVec ${String(idxLit.width)})`, { kind: "atom", text: idxLit.dec });
+  }
   if (op === "forall" || op === "exists") {
     return { ok: false, code: "translation-quantifier-forbidden", message: "quantifiers are forbidden" };
   }
@@ -4923,8 +5009,8 @@ function translateBvExprToLiaForCheck(
   if (op === "bvand" && items.length === 3) {
     const n1 = items[1] as SExpr;
     const n2 = items[2] as SExpr;
-    const l2 = n2.kind === "atom" ? chkParseBvLit(n2.text) : null;
-    const l1 = n1.kind === "atom" ? chkParseBvLit(n1.text) : null;
+    const l2 = chkParseBvLitExpr(n2);
+    const l1 = chkParseBvLitExpr(n1);
     if (l2 !== null && isSupportedLiaBvWidth(l2.width)) {
       const k = chkMatchPow2Mask(l2.bits);
       if (k !== null) {
@@ -4978,8 +5064,8 @@ function translateBvExprToLiaForCheck(
   if (op === "bvor" && items.length === 3) {
     const n1 = items[1] as SExpr;
     const n2 = items[2] as SExpr;
-    const l2 = n2.kind === "atom" ? chkParseBvLit(n2.text) : null;
-    const l1 = n1.kind === "atom" ? chkParseBvLit(n1.text) : null;
+    const l2 = chkParseBvLitExpr(n2);
+    const l1 = chkParseBvLitExpr(n1);
     const pick =
       l2 !== null && isSupportedLiaBvWidth(l2.width) && chkSmallUnsigned(l2.bits, 1) === 1
         ? { node: n1, w: l2.width }
@@ -5000,8 +5086,8 @@ function translateBvExprToLiaForCheck(
     }
     return { ok: false, code: "translation-unsupported-op", message: "bvor only supported for constant 1" };
   }
-  if (op === "bvshl" && items.length === 3 && items[2]?.kind === "atom") {
-    const l2 = chkParseBvLit(items[2].text);
+  if (op === "bvshl" && items.length === 3) {
+    const l2 = chkParseBvLitExpr(items[2] as SExpr);
     if (l2 !== null && isSupportedLiaBvWidth(l2.width)) {
       const a = translateBvExprToLiaForCheck(items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
       if (!a.ok) return a;
@@ -5022,8 +5108,8 @@ function translateBvExprToLiaForCheck(
     }
     return { ok: false, code: "translation-unsupported-op", message: "bvshl requires constant shift amount" };
   }
-  if (op === "bvlshr" && items.length === 3 && items[2]?.kind === "atom") {
-    const l2 = chkParseBvLit(items[2].text);
+  if (op === "bvlshr" && items.length === 3) {
+    const l2 = chkParseBvLitExpr(items[2] as SExpr);
     if (l2 !== null && isSupportedLiaBvWidth(l2.width)) {
       const a = translateBvExprToLiaForCheck(items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
       if (!a.ok) return a;
@@ -5041,8 +5127,8 @@ function translateBvExprToLiaForCheck(
   if (op === "bvmul" && items.length === 3) {
     const n1 = items[1] as SExpr;
     const n2 = items[2] as SExpr;
-    const l2 = n2.kind === "atom" ? chkParseBvLit(n2.text) : null;
-    const l1 = n1.kind === "atom" ? chkParseBvLit(n1.text) : null;
+    const l2 = chkParseBvLitExpr(n2);
+    const l1 = chkParseBvLitExpr(n1);
     const pick =
       l2 !== null && isSupportedLiaBvWidth(l2.width)
         ? { node: n1, lit: l2 }
@@ -5070,13 +5156,17 @@ function translateBvExprToLiaForCheck(
     return { ok: false, code: "translation-unsupported-op", message: "bvmul requires constant multiplier" };
   }
   if (op === "concat" && items.length === 3) {
-    const hi = translateBvExprToLiaForCheck(items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+    const hiNode = items[1] as SExpr;
+    const hi: BvTranslateTermResult =
+      hiNode.kind === "atom" && (hiNode.text === "#b0" || hiNode.text === "#b1")
+        ? { ok: true, bvSort: "(_ BitVec 1)", liaExpr: { kind: "atom", text: hiNode.text === "#b1" ? "1" : "0" } }
+        : translateBvExprToLiaForCheck(hiNode, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
     if (!hi.ok) return hi;
     const lo = translateBvExprToLiaForCheck(items[2] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
     if (!lo.ok) return lo;
     const wHi = parseBvWidth(hi.bvSort);
     const wLo = parseBvWidth(lo.bvSort);
-    if (wHi === null || wLo === null || wHi + wLo > 64) {
+    if (wHi === null || wLo === null || wHi + wLo > 65) {
       return { ok: false, code: "translation-unsupported-width", message: `unsupported concat width ${String(wHi)}+${String(wLo)}` };
     }
     return recordTerm(`(_ BitVec ${String(wHi + wLo)})`, {
@@ -5141,7 +5231,7 @@ function isValidSingleBvRangeBound(
   if (op === "<" && rhs.kind === "atom") {
     const minW = validBvTermsByLiaKey.get(sexprKey(lhs));
     if (minW === undefined) return false;
-    for (const w of [8, 32, 64]) {
+    for (const w of LIA_SUPPORTED_WIDTHS) {
       if (w < minW) continue;
       const modDec = LIA_MOD_DEC[w] as string;
       const modName = LIA_MOD_NAME[w] as string;
@@ -5152,7 +5242,7 @@ function isValidSingleBvRangeBound(
   if (op === "<=" && rhs.kind === "atom") {
     const minW = validBvTermsByLiaKey.get(sexprKey(lhs));
     if (minW === undefined) return false;
-    for (const w of [8, 32, 64]) {
+    for (const w of LIA_SUPPORTED_WIDTHS) {
       if (w < minW) continue;
       if (rhs.text === (LIA_MAX_DEC[w] as string)) return true;
     }

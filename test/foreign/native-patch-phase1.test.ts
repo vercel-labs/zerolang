@@ -514,12 +514,18 @@ test("Phase 1 `.eh_frame` FDE: proposes DW_CFA_nop splice, applies, and reverts 
 test("Phase 1 fail-closed refusal matrix (ELF layout, leaf invariants, isolation, LSDA, manifest tampering)", () => {
   const dir = fresh();
   try {
-    // 1. Non-PIE ET_EXEC refused
+    // 1. Hardened ET_EXEC ELF64 is supported (System V gABI Ch. 4-5), while non-executable ET_REL is refused
     const execPath = join(dir, "exec.elf");
     writeFileSync(execPath, buildSyntheticElf({ machine: 62, elfType: 2, symbols: [{ name: "fn", bytes: X64_ORIG }] }));
     const rExec = runCli(["native-patch-check", "--elf", execPath, "--symbol", "fn", "--hex", X64_NEW_HEX]);
-    assert.equal(rExec.status, 1);
-    assert.equal((JSON.parse(rExec.stdout) as { code: string }).code, "elf-non-pie-unsupported");
+    assert.equal(rExec.status, 0, rExec.stdout + rExec.stderr);
+    assert.equal((JSON.parse(rExec.stdout) as { elf_type: string }).elf_type, "ET_EXEC");
+
+    const relPath = join(dir, "rel.elf");
+    writeFileSync(relPath, buildSyntheticElf({ machine: 62, elfType: 1, symbols: [{ name: "fn", bytes: X64_ORIG }] }));
+    const rRel = runCli(["native-patch-check", "--elf", relPath, "--symbol", "fn", "--hex", X64_NEW_HEX]);
+    assert.equal(rRel.status, 1);
+    assert.equal((JSON.parse(rRel.stdout) as { code: string }).code, "elf-type");
 
     // 2. Hardening failure (executable PT_GNU_STACK) refused
     const wxStackPath = join(dir, "execstack.elf");

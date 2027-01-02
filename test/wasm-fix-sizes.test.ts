@@ -440,7 +440,7 @@ test("failure cases refuse to write and leave the input file untouched", () => {
           "0000: 00 61 73 6d 01 00 00 00",
           "0008: 01 ?? 01 60 00 00",
           "000e: 03 ?? 01 00",
-          "0012: 0a ?? 01 ?? 00 " + Array.from({ length: 260 }, () => "01").join(" ") + " 0b",
+          "0012: 0a ?? 01 ?? 00 " + Array.from({ length: 4100 }, () => "01").join(" ") + " 0b",
           "",
         ].join("\n"),
         expectedCode: "capacity-overflow",

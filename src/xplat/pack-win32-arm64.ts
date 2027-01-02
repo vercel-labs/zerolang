@@ -16,25 +16,36 @@
 import { createHash } from "node:crypto";
 
 import { decodeArm64Leaf, type DecodedInsn } from "../verify/decode-arm64.ts";
-import { computeHostAbiSummaryDigest, resolveAllowedHostSlots } from "./host-abi.ts";
+import { computeHostAbiSummaryDigest, resolveAllowedHostSlots, resolvePortableLayout } from "./host-abi.ts";
 import {
   PORTABLE_RECEIPT_SCHEMA,
   computeVerifiedSubjectDigest,
   validatePortableReceipt,
   type PortableReceipt,
 } from "./receipt.ts";
-import { MAX_PORTABLE_STACK_BYTES, PORTABLE_LAYOUT_112K_V1 } from "./targets.ts";
-import { verifyCore } from "./verify-core.ts";
+import {
+  MAX_PORTABLE_STACK_BYTES,
+  MAX_PROBED_PORTABLE_STACK_BYTES,
+  PORTABLE_LAYOUT_LARGE_V1,
+} from "./targets.ts";
+import { resolvePortableCpuLevel, verifyCore } from "./verify-core.ts";
 import {
   WIN32_ARM64_BCRYPT_IAT_RVA,
   WIN32_ARM64_BCRYPT_IMPORTS,
   WIN32_ARM64_BRK_WORD,
+  WIN32_ARM64_CPU_GATE_IMPORT,
+  WIN32_ARM64_CPU_GATE_RVA,
   WIN32_ARM64_KERNEL32_IMPORTS,
+  WIN32_ARM64_LARGE_ENTRY_BRIDGE_HEX,
+  WIN32_ARM64_LARGE_LAYOUT,
   WIN32_ARM64_LAYOUT,
   WIN32_ARM64_SHIM_CHUNKS,
+  WIN32_ARM64_VEH_HANDLER_LARGE_HEX,
   WIN32_ARM64_WS2_32_IAT_RVA,
   WIN32_ARM64_WS2_32_IMPORTS,
   buildWin32Arm64Trampolines,
+  parseWin32Arm64CpuGateBytes,
+  parseWin32Arm64FixedHex,
   parseWin32Arm64ShimChunkBytes,
 } from "./win32-arm64-shim.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
@@ -60,7 +71,8 @@ const PE_DLL_CHARACTERISTICS =
 
 const IMAGE_REL_BASED_DIR64 = 10;
 
-// Microsoft ARM64 `.xdata` unwind opcodes
+// Microsoft ARM64 `.xdata` unwind opcodes (LLVM AArch64WinEH / Microsoft ARM64 EH spec)
+const ARM64_UWOP_ALLOC_L = 0xe0;
 const ARM64_UWOP_SET_FP = 0xe1;
 const ARM64_UWOP_END = 0xe4;
 
@@ -87,6 +99,12 @@ export type PackWin32Arm64Options = {
   readonly coreBytes: readonly number[] | Uint8Array;
   readonly rodataBytes?: readonly number[] | Uint8Array;
   readonly allowedHostSlots: readonly string[];
+  /** Opt-in portable layout (`xplat-112k-v1` default, or `xplat-large-v1`). */
+  readonly layout?: string;
+  /** Opt-in AArch64 CPU level (`armv8.0-a` default, or `armv8.2-a` with pinned `IsProcessorFeaturePresent` gate). */
+  readonly cpuLevel?: string;
+  /** Opt-in stack ceiling (default 192 KiB; up to 2 MiB with probed stack + PE stack reservation). */
+  readonly maxStackBytes?: number;
 };
 
 export type PackWin32Arm64Result =
@@ -244,7 +262,15 @@ function encodeSaveRegPair(k: number, offsetBytes: number): number[] {
   return [b0, b1];
 }
 
-/** Encodes `save_reg` (`str x(19+k), [sp, #off]`, `0 <= k <= 9`, `off % 8 === 0`). */
+/** Encodes `save_regp_x` (`stp x(19+k), x(20+k), [sp, #-N]!`, `0 <= k <= 8`, `16 <= N <= 512`, `N % 16 === 0`). */
+function encodeSaveRegPairX(k: number, allocBytes: number): number[] {
+  const z = ((allocBytes >>> 3) - 1) & 0x3f;
+  const b0 = 0xcc | ((k >>> 2) & 0x03);
+  const b1 = ((k & 0x03) << 6) | z;
+  return [b0, b1];
+}
+
+/** Encodes `save_reg` (`str x(19+k), [sp, #off]`, `0 <= k <= 10`, `off % 8 === 0`). */
 function encodeSaveReg(k: number, offsetBytes: number): number[] {
   const z = (offsetBytes >>> 3) & 0x3f;
   const b0 = 0xd0 | ((k >>> 2) & 0x03);
@@ -252,20 +278,79 @@ function encodeSaveReg(k: number, offsetBytes: number): number[] {
   return [b0, b1];
 }
 
-/** Encodes `alloc_s` (`N < 512`) or `alloc_m` (`N < 32768`) for `sub sp, sp, #N` (`N % 16 === 0`). */
+/** Encodes `save_reg_x` (`str x(19+k), [sp, #-N]!`, `0 <= k <= 10`, `16 <= N <= 256`, `N % 16 === 0`). */
+function encodeSaveRegX(k: number, allocBytes: number): number[] {
+  const z = ((allocBytes >>> 3) - 1) & 0x1f;
+  const b0 = 0xd4 | ((k >>> 3) & 0x01);
+  const b1 = ((k & 0x07) << 5) | z;
+  return [b0, b1];
+}
+
+/** Encodes `save_fregp` (`stp d(8+k), d(9+k), [sp, #off]`, `0 <= k <= 6`, `0 <= off <= 504`, `off % 8 === 0`). */
+function encodeSaveFregPair(k: number, offsetBytes: number): number[] {
+  const z = (offsetBytes >>> 3) & 0x3f;
+  const b0 = 0xd8 | ((k >>> 2) & 0x01);
+  const b1 = ((k & 0x03) << 6) | z;
+  return [b0, b1];
+}
+
+/** Encodes `save_fregp_x` (`stp d(8+k), d(9+k), [sp, #-N]!`, `0 <= k <= 6`, `16 <= N <= 512`, `N % 16 === 0`). */
+function encodeSaveFregPairX(k: number, allocBytes: number): number[] {
+  const z = ((allocBytes >>> 3) - 1) & 0x3f;
+  const b0 = 0xda | ((k >>> 2) & 0x01);
+  const b1 = ((k & 0x03) << 6) | z;
+  return [b0, b1];
+}
+
+/** Encodes `save_freg` (`str d(8+k), [sp, #off]`, `0 <= k <= 7`, `0 <= off <= 504`, `off % 8 === 0`). */
+function encodeSaveFreg(k: number, offsetBytes: number): number[] {
+  const z = (offsetBytes >>> 3) & 0x3f;
+  const b0 = 0xdc | ((k >>> 2) & 0x01);
+  const b1 = ((k & 0x03) << 6) | z;
+  return [b0, b1];
+}
+
+/** Encodes `save_freg_x` (`str d(8+k), [sp, #-N]!`, `0 <= k <= 7`, `16 <= N <= 256`, `N % 16 === 0`). */
+function encodeSaveFregX(k: number, allocBytes: number): number[] {
+  const z = ((allocBytes >>> 3) - 1) & 0x1f;
+  const b0 = 0xde;
+  const b1 = ((k & 0x07) << 5) | z;
+  return [b0, b1];
+}
+
+/**
+ * Encodes `alloc_s` (`N < 512`), `alloc_m` (`N < 32768`), or `alloc_l` (`0xE0`, 24-bit BE
+ * `N / 16` up to `256 MiB - 16 B`) for `sub sp, sp, #N` (`N % 16 === 0`), per Microsoft
+ * ARM64 EH / LLVM `AArch64WinEH`.
+ */
 function encodeAllocStack(allocBytes: number): number[] {
   const units = allocBytes >>> 4;
   if (units < 32) {
     return [units & 0x1f];
   }
-  return [0xc0 | ((units >>> 8) & 0x07), units & 0xff];
+  if (units < 2048) {
+    return [0xc0 | ((units >>> 8) & 0x07), units & 0xff];
+  }
+  return [
+    ARM64_UWOP_ALLOC_L,
+    (units >>> 16) & 0xff,
+    (units >>> 8) & 0xff,
+    units & 0xff,
+  ];
 }
 
 function parseCalleeSavedRegIndex(regName: string): number {
   if (!regName.startsWith("x")) return -1;
   const n = Number(regName.slice(1));
-  if (!Number.isInteger(n) || n < 19 || n > 28) return -1;
+  if (!Number.isInteger(n) || n < 19 || n > 29) return -1;
   return n - 19;
+}
+
+function parseCalleeSavedFregIndex(regName: string): number {
+  if (!regName.startsWith("d")) return -1;
+  const n = Number(regName.slice(1));
+  if (!Number.isInteger(n) || n < 8 || n > 15) return -1;
+  return n - 8;
 }
 
 /**
@@ -278,6 +363,7 @@ function parseCalleeSavedRegIndex(regName: string): number {
  */
 export function extractWin32Arm64CoreUnwindEntries(
   coreBytes: readonly number[] | Uint8Array,
+  coreRva: number = WIN32_ARM64_LAYOUT.coreRva,
 ): ExtractArm64CoreUnwindResult {
   const bytesArr = coreBytes instanceof Uint8Array ? Array.from(coreBytes) : coreBytes;
   if (bytesArr.length === 0 || bytesArr.length % 4 !== 0) {
@@ -373,7 +459,7 @@ export function extractWin32Arm64CoreUnwindEntries(
         prologCount = i + 1;
         continue;
       }
-      // 2. sub sp, sp, #N
+      // 2. sub sp, sp, #N (alloc_s / alloc_m / alloc_l 0xE0)
       if (
         ins.opName === "sub" &&
         ins.opWidth === 64 &&
@@ -384,7 +470,7 @@ export function extractWin32Arm64CoreUnwindEntries(
         ins.immediate > 0
       ) {
         const alloc = ins.immediate;
-        if (alloc % 16 !== 0 || alloc >= 32768) {
+        if (alloc % 16 !== 0 || alloc > 0x0ffffff0) {
           return {
             ok: false,
             code: "win32-arm64-unwind-unrepresentable",
@@ -421,7 +507,7 @@ export function extractWin32Arm64CoreUnwindEntries(
         prologCount = i + 1;
         continue;
       }
-      // 4. stp x(19+k), x(20+k), [sp, #off] (non-writeback)
+      // 4a. stp x(19+k), x(20+k), [sp, #off] (non-writeback) OR stp d(8+k), d(9+k), [sp, #off] (save_fregp)
       if (
         ins.opName === "stp" &&
         ins.opWidth === 64 &&
@@ -443,8 +529,69 @@ export function extractWin32Arm64CoreUnwindEntries(
           prologCount = i + 1;
           continue;
         }
+        if (ins.srcReg !== null && ins.srcReg2 !== null) {
+          const f0 = parseCalleeSavedFregIndex(ins.srcReg);
+          const f1 = parseCalleeSavedFregIndex(ins.srcReg2);
+          if (f0 >= 0 && f1 === f0 + 1 && f0 <= 6) {
+            prologOps.push(encodeSaveFregPair(f0, ins.memAccess[0]!.disp));
+            prologCount = i + 1;
+            continue;
+          }
+        }
       }
-      // 5. str x(19+k), [sp, #off] (non-writeback)
+      // 4b. pre-index stp x(19+k), x(20+k), [sp, #-N]! (save_regp_x) OR stp d(8+k), d(9+k), [sp, #-N]! (save_fregp_x)
+      if (
+        ins.opName === "stp" &&
+        ins.opWidth === 64 &&
+        ins.writeback === "pre" &&
+        ins.writesRegs.length === 1 &&
+        ins.writesRegs[0] === "sp" &&
+        ins.readsRegs.length === 3 &&
+        ins.readsRegs[2] === "sp" &&
+        ins.memAccess.length === 2 &&
+        ins.memAccess[0]!.base === "sp" &&
+        ins.memAccess[0]!.index === null &&
+        ins.memAccess[0]!.width === 8 &&
+        ins.memAccess[0]!.disp < 0 &&
+        ins.immediate === ins.memAccess[0]!.disp
+      ) {
+        const alloc = -ins.memAccess[0]!.disp;
+        const r0 = parseCalleeSavedRegIndex(ins.readsRegs[0]!);
+        const r1 = parseCalleeSavedRegIndex(ins.readsRegs[1]!);
+        if (r0 >= 0 && r1 === r0 + 1 && r0 <= 8) {
+          if (alloc % 16 !== 0 || alloc < 16 || alloc > 512) {
+            return {
+              ok: false,
+              code: "win32-arm64-unwind-unrepresentable",
+              offset: ins.offset,
+              message: `Unrepresentable pre-index save_regp_x frame size (${String(alloc)})`,
+            };
+          }
+          prologOps.push(encodeSaveRegPairX(r0, alloc));
+          frameSize += alloc;
+          prologCount = i + 1;
+          continue;
+        }
+        if (ins.srcReg !== null && ins.srcReg2 !== null) {
+          const f0 = parseCalleeSavedFregIndex(ins.srcReg);
+          const f1 = parseCalleeSavedFregIndex(ins.srcReg2);
+          if (f0 >= 0 && f1 === f0 + 1 && f0 <= 6) {
+            if (alloc % 16 !== 0 || alloc < 16 || alloc > 512) {
+              return {
+                ok: false,
+                code: "win32-arm64-unwind-unrepresentable",
+                offset: ins.offset,
+                message: `Unrepresentable pre-index save_fregp_x frame size (${String(alloc)})`,
+              };
+            }
+            prologOps.push(encodeSaveFregPairX(f0, alloc));
+            frameSize += alloc;
+            prologCount = i + 1;
+            continue;
+          }
+        }
+      }
+      // 5a. str x(19+k), [sp, #off] (save_reg) OR str d(8+k), [sp, #off] (save_freg)
       if (
         ins.opName === "str" &&
         ins.opWidth === 64 &&
@@ -462,6 +609,59 @@ export function extractWin32Arm64CoreUnwindEntries(
         const r0 = parseCalleeSavedRegIndex(ins.srcReg);
         if (r0 >= 0) {
           prologOps.push(encodeSaveReg(r0, ins.memAccess[0]!.disp));
+          prologCount = i + 1;
+          continue;
+        }
+        const f0 = parseCalleeSavedFregIndex(ins.srcReg);
+        if (f0 >= 0) {
+          prologOps.push(encodeSaveFreg(f0, ins.memAccess[0]!.disp));
+          prologCount = i + 1;
+          continue;
+        }
+      }
+      // 5b. pre-index str x(19+k), [sp, #-N]! (save_reg_x) OR str d(8+k), [sp, #-N]! (save_freg_x)
+      if (
+        ins.opName === "str" &&
+        ins.opWidth === 64 &&
+        ins.writeback === "pre" &&
+        ins.writesRegs.length === 1 &&
+        ins.writesRegs[0] === "sp" &&
+        ins.memAccess.length === 1 &&
+        ins.memAccess[0]!.base === "sp" &&
+        ins.memAccess[0]!.index === null &&
+        ins.memAccess[0]!.width === 8 &&
+        ins.memAccess[0]!.disp < 0 &&
+        ins.immediate === ins.memAccess[0]!.disp &&
+        ins.srcReg !== null
+      ) {
+        const alloc = -ins.memAccess[0]!.disp;
+        const r0 = parseCalleeSavedRegIndex(ins.srcReg);
+        if (r0 >= 0) {
+          if (alloc % 16 !== 0 || alloc < 16 || alloc > 256) {
+            return {
+              ok: false,
+              code: "win32-arm64-unwind-unrepresentable",
+              offset: ins.offset,
+              message: `Unrepresentable pre-index save_reg_x frame size (${String(alloc)})`,
+            };
+          }
+          prologOps.push(encodeSaveRegX(r0, alloc));
+          frameSize += alloc;
+          prologCount = i + 1;
+          continue;
+        }
+        const f0 = parseCalleeSavedFregIndex(ins.srcReg);
+        if (f0 >= 0) {
+          if (alloc % 16 !== 0 || alloc < 16 || alloc > 256) {
+            return {
+              ok: false,
+              code: "win32-arm64-unwind-unrepresentable",
+              offset: ins.offset,
+              message: `Unrepresentable pre-index save_freg_x frame size (${String(alloc)})`,
+            };
+          }
+          prologOps.push(encodeSaveFregX(f0, alloc));
+          frameSize += alloc;
           prologCount = i + 1;
           continue;
         }
@@ -497,17 +697,12 @@ export function extractWin32Arm64CoreUnwindEntries(
         let epilogCount = 0;
         while (k >= prologCount) {
           const prev = fnInsns[k]!;
-          const isPostLdpFpLr =
-            prev.opName === "ldp" &&
+          const isPostLdpRestore =
+            (prev.opName === "ldp" || prev.opName === "ldr") &&
             prev.opWidth === 64 &&
             prev.writeback === "post" &&
-            prev.dstReg === "x29" &&
-            prev.srcReg2 === "x30" &&
-            prev.writesRegs.length === 3 &&
-            prev.writesRegs[0] === "x29" &&
-            prev.writesRegs[1] === "x30" &&
-            prev.writesRegs[2] === "sp" &&
-            prev.memAccess.length === 2 &&
+            prev.writesRegs.includes("sp") &&
+            prev.memAccess.length > 0 &&
             prev.memAccess[0]!.base === "sp" &&
             prev.memAccess[0]!.index === null &&
             prev.memAccess[0]!.width === 8 &&
@@ -543,7 +738,7 @@ export function extractWin32Arm64CoreUnwindEntries(
             prev.memAccess[0]!.index === null &&
             prev.memAccess[0]!.width === 8 &&
             !prev.writesRegs.includes("sp");
-          if (isPostLdpFpLr || isAddSp || isMovSpFp || isLdpRestore) {
+          if (isPostLdpRestore || isAddSp || isMovSpFp || isLdpRestore) {
             epilogIndices.add(k);
             epilogCount++;
             k--;
@@ -554,7 +749,13 @@ export function extractWin32Arm64CoreUnwindEntries(
         if (i === fnInsns.length - 1) {
           if (epilogCount === prologOps.length) {
             epilogStartIndex = 0;
-          } else if (hasFp && epilogCount === prologOps.length - 1) {
+          } else if (
+            hasFp &&
+            prologOps.length > 0 &&
+            prologOps[prologOps.length - 1]!.length === 1 &&
+            prologOps[prologOps.length - 1]![0] === ARM64_UWOP_SET_FP &&
+            epilogCount === prologOps.length - 1
+          ) {
             // Canonical ARM64 epilog without `mov sp, x29`: skip leading `set_fp` byte (index 1).
             epilogStartIndex = 1;
           }
@@ -589,11 +790,29 @@ export function extractWin32Arm64CoreUnwindEntries(
       }
     }
     unwindBytes.push(ARM64_UWOP_END);
+    const fnLenBytes = fnEnd - fnStart;
+    if ((fnLenBytes >>> 2) > 0x3ffff) {
+      return {
+        ok: false,
+        code: "win32-arm64-unwind-unrepresentable",
+        offset: fnStart,
+        message: `Function length ${String(fnLenBytes)} B exceeds ARM64 .xdata 18-bit FunctionLength limit`,
+      };
+    }
+    const paddedCodeWords = Math.ceil(unwindBytes.length / 4);
+    if (paddedCodeWords > 31) {
+      return {
+        ok: false,
+        code: "win32-arm64-unwind-unrepresentable",
+        offset: fnStart,
+        message: `Prolog unwind codes (${String(paddedCodeWords)} words) exceed ARM64 .xdata 5-bit CodeWords limit`,
+      };
+    }
 
-    const xdataBytes = buildArm64XdataRecord(fnEnd - fnStart, unwindBytes, null, epilogStartIndex);
+    const xdataBytes = buildArm64XdataRecord(fnLenBytes, unwindBytes, null, epilogStartIndex);
     unwindEntries.push({
-      beginRva: WIN32_ARM64_LAYOUT.coreRva + fnStart,
-      endRva: WIN32_ARM64_LAYOUT.coreRva + fnEnd,
+      beginRva: coreRva + fnStart,
+      endRva: coreRva + fnEnd,
       xdataBytes,
       hasExceptionHandler: false,
       name: fi === 0 ? "core_main" : `core_fn_0x${fnStart.toString(16)}`,
@@ -622,10 +841,14 @@ type BuiltRdataDirectories = {
 function populateArm64RdataSection(
   image: Uint8Array,
   unwindEntries: readonly Win32Arm64UnwindFunctionEntry[],
+  includeCpuGateImport: boolean = false,
 ): BuiltRdataDirectories {
   const view = new DataView(image.buffer, image.byteOffset, image.byteLength);
 
-  const k32Count = WIN32_ARM64_KERNEL32_IMPORTS.length;
+  const k32Imports = includeCpuGateImport
+    ? [...WIN32_ARM64_KERNEL32_IMPORTS, WIN32_ARM64_CPU_GATE_IMPORT]
+    : WIN32_ARM64_KERNEL32_IMPORTS;
+  const k32Count = k32Imports.length;
   const bcCount = WIN32_ARM64_BCRYPT_IMPORTS.length;
   const wsCount = WIN32_ARM64_WS2_32_IMPORTS.length;
   const iatRva = WIN32_ARM64_LAYOUT.iatRva;
@@ -641,14 +864,39 @@ function populateArm64RdataSection(
   let hintCursor = wsIltRva + (wsCount + 1) * 8;
   hintCursor = alignUp(hintCursor, 2);
 
-  for (let i = 0; i < k32Count; i++) {
-    const fnName = WIN32_ARM64_KERNEL32_IMPORTS[i]!;
-    const hintEntryRva = hintCursor;
-    view.setUint16(hintEntryRva, 0, true);
-    hintCursor = writeAscii(image, hintEntryRva + 2, fnName);
-    image[hintCursor++] = 0;
-    hintCursor = alignUp(hintCursor, 2);
+  let overflowHintCursor = WIN32_ARM64_LAYOUT.aslrSlotRva + 0x20; // 0x1EE20..0x1EFFF (480 B free inside .rdata)
+  const allocHintName = (fnName: string): number => {
+    const need = alignUp(2 + fnName.length + 1, 2);
+    let rva: number;
+    if (includeCpuGateImport && hintCursor + need > WIN32_ARM64_LAYOUT.pdataRva) {
+      rva = overflowHintCursor;
+      overflowHintCursor = alignUp(rva + need, 2);
+    } else {
+      rva = hintCursor;
+      hintCursor = alignUp(rva + need, 2);
+    }
+    view.setUint16(rva, 0, true);
+    const end = writeAscii(image, rva + 2, fnName);
+    image[end] = 0;
+    return rva;
+  };
+  const allocDllName = (dllName: string): number => {
+    const need = alignUp(dllName.length + 1, 2);
+    let rva: number;
+    if (includeCpuGateImport && hintCursor + need > WIN32_ARM64_LAYOUT.pdataRva) {
+      rva = overflowHintCursor;
+      overflowHintCursor = alignUp(rva + need, 2);
+    } else {
+      rva = hintCursor;
+      hintCursor = alignUp(rva + need, 2);
+    }
+    const end = writeAscii(image, rva, dllName);
+    image[end] = 0;
+    return rva;
+  };
 
+  for (let i = 0; i < k32Count; i++) {
+    const hintEntryRva = allocHintName(k32Imports[i]!);
     writeU64LE(view, iatRva + i * 8, hintEntryRva);
     writeU64LE(view, k32IltRva + i * 8, hintEntryRva);
   }
@@ -656,13 +904,7 @@ function populateArm64RdataSection(
   writeU64LE(view, k32IltRva + k32Count * 8, 0);
 
   for (let i = 0; i < bcCount; i++) {
-    const fnName = WIN32_ARM64_BCRYPT_IMPORTS[i]!;
-    const hintEntryRva = hintCursor;
-    view.setUint16(hintEntryRva, 0, true);
-    hintCursor = writeAscii(image, hintEntryRva + 2, fnName);
-    image[hintCursor++] = 0;
-    hintCursor = alignUp(hintCursor, 2);
-
+    const hintEntryRva = allocHintName(WIN32_ARM64_BCRYPT_IMPORTS[i]!);
     writeU64LE(view, bcIatRva + i * 8, hintEntryRva);
     writeU64LE(view, bcIltRva + i * 8, hintEntryRva);
   }
@@ -670,32 +912,16 @@ function populateArm64RdataSection(
   writeU64LE(view, bcIltRva + bcCount * 8, 0);
 
   for (let i = 0; i < wsCount; i++) {
-    const fnName = WIN32_ARM64_WS2_32_IMPORTS[i]!;
-    const hintEntryRva = hintCursor;
-    view.setUint16(hintEntryRva, 0, true);
-    hintCursor = writeAscii(image, hintEntryRva + 2, fnName);
-    image[hintCursor++] = 0;
-    hintCursor = alignUp(hintCursor, 2);
-
+    const hintEntryRva = allocHintName(WIN32_ARM64_WS2_32_IMPORTS[i]!);
     writeU64LE(view, wsIatRva + i * 8, hintEntryRva);
     writeU64LE(view, wsIltRva + i * 8, hintEntryRva);
   }
   writeU64LE(view, wsIatRva + wsCount * 8, 0);
   writeU64LE(view, wsIltRva + wsCount * 8, 0);
 
-  const k32DllNameRva = hintCursor;
-  hintCursor = writeAscii(image, k32DllNameRva, "KERNEL32.dll");
-  image[hintCursor++] = 0;
-  hintCursor = alignUp(hintCursor, 2);
-
-  const bcDllNameRva = hintCursor;
-  hintCursor = writeAscii(image, bcDllNameRva, "bcrypt.dll");
-  image[hintCursor++] = 0;
-  hintCursor = alignUp(hintCursor, 2);
-
-  const wsDllNameRva = hintCursor;
-  hintCursor = writeAscii(image, wsDllNameRva, "WS2_32.dll");
-  image[hintCursor++] = 0;
+  const k32DllNameRva = allocDllName("KERNEL32.dll");
+  const bcDllNameRva = allocDllName("bcrypt.dll");
+  const wsDllNameRva = allocDllName("WS2_32.dll");
 
   // Descriptor 0: KERNEL32.dll
   view.setUint32(importDirRva + 0, k32IltRva, true);
@@ -781,6 +1007,8 @@ function writeSectionHeader(
 function buildArm64PeHeaders(
   stackCommitReserveBytes: number,
   dirs: BuiltRdataDirectories,
+  isLarge: boolean = false,
+  entryPointRva: number = WIN32_ARM64_LAYOUT.shimBaseRva,
 ): Uint8Array {
   const hdr = new Uint8Array(WIN32_ARM64_LAYOUT.headerBytes);
   const view = new DataView(hdr.buffer, hdr.byteOffset, hdr.byteLength);
@@ -793,7 +1021,7 @@ function buildArm64PeHeaders(
   view.setUint32(PE_OFFSET, PE_NT_SIG, true);
   const coff = PE_OFFSET + 4;
   view.setUint16(coff + 0, IMAGE_FILE_MACHINE_ARM64, true);
-  view.setUint16(coff + 2, 6, true); // NumberOfSections
+  view.setUint16(coff + 2, isLarge ? 7 : 6, true); // NumberOfSections
   view.setUint32(coff + 4, 0, true); // TimeDateStamp = 0 (deterministic)
   view.setUint32(coff + 8, 0, true);
   view.setUint32(coff + 12, 0, true);
@@ -802,17 +1030,25 @@ function buildArm64PeHeaders(
 
   // Optional Header PE32+ (240 B)
   const opt = coff + 20;
+  const sizeOfCode = isLarge
+    ? WIN32_ARM64_LARGE_LAYOUT.textSize + WIN32_ARM64_LARGE_LAYOUT.coreSecSize
+    : WIN32_ARM64_LAYOUT.textSize;
+  const sizeOfInitData = isLarge
+    ? WIN32_ARM64_LARGE_LAYOUT.rodataBytes + WIN32_ARM64_LAYOUT.rdataBytes
+    : WIN32_ARM64_LAYOUT.rodataBytes + WIN32_ARM64_LAYOUT.rdataBytes;
+  const sizeOfImage = isLarge ? WIN32_ARM64_LARGE_LAYOUT.sizeOfImage : WIN32_ARM64_LAYOUT.sizeOfImage;
+
   view.setUint16(opt + 0, IMAGE_NT_OPTIONAL_HDR64_MAGIC, true);
   hdr[opt + 2] = 14;
   hdr[opt + 3] = 0;
-  view.setUint32(opt + 4, WIN32_ARM64_LAYOUT.textSize, true);
-  view.setUint32(opt + 8, WIN32_ARM64_LAYOUT.rodataBytes + WIN32_ARM64_LAYOUT.rdataBytes, true);
+  view.setUint32(opt + 4, sizeOfCode, true);
+  view.setUint32(opt + 8, sizeOfInitData, true);
   view.setUint32(
     opt + 12,
     WIN32_ARM64_LAYOUT.ctxBytes + WIN32_ARM64_LAYOUT.shimDataBytes + WIN32_ARM64_LAYOUT.scratchBytes,
     true,
   );
-  view.setUint32(opt + 16, WIN32_ARM64_LAYOUT.shimBaseRva, true); // AddressOfEntryPoint = 0x1000
+  view.setUint32(opt + 16, entryPointRva, true); // AddressOfEntryPoint
   view.setUint32(opt + 20, WIN32_ARM64_LAYOUT.textRva, true);
   writeU64LE(view, opt + 24, WIN32_ARM64_LAYOUT.imageBase);
   view.setUint32(opt + 32, WIN32_ARM64_LAYOUT.sectionAlignment, true);
@@ -824,7 +1060,7 @@ function buildArm64PeHeaders(
   view.setUint16(opt + 48, 6, true); // MajorSubsystemVersion (6.0)
   view.setUint16(opt + 50, 0, true);
   view.setUint32(opt + 52, 0, true);
-  view.setUint32(opt + 56, WIN32_ARM64_LAYOUT.sizeOfImage, true);
+  view.setUint32(opt + 56, sizeOfImage, true);
   view.setUint32(opt + 60, WIN32_ARM64_LAYOUT.headerBytes, true);
   view.setUint32(opt + 64, 0, true);
   view.setUint16(opt + 68, IMAGE_SUBSYSTEM_WINDOWS_CUI, true);
@@ -847,40 +1083,79 @@ function buildArm64PeHeaders(
   view.setUint32(dd + 12 * 8 + 4, dirs.iatSize, true);
 
   const sec = opt + 240;
-  writeSectionHeader(hdr, sec + 0 * 40, ".text", WIN32_ARM64_LAYOUT.textSize, WIN32_ARM64_LAYOUT.textRva, WIN32_ARM64_LAYOUT.textSize, WIN32_ARM64_LAYOUT.textRva, 0x60000020);
-  writeSectionHeader(hdr, sec + 1 * 40, ".rodata", WIN32_ARM64_LAYOUT.rodataBytes, WIN32_ARM64_LAYOUT.rodataRva, WIN32_ARM64_LAYOUT.rodataBytes, WIN32_ARM64_LAYOUT.rodataRva, 0x40000040);
-  writeSectionHeader(hdr, sec + 2 * 40, ".rdata", WIN32_ARM64_LAYOUT.rdataBytes, WIN32_ARM64_LAYOUT.rdataRva, WIN32_ARM64_LAYOUT.rdataBytes, WIN32_ARM64_LAYOUT.rdataRva, 0x40000040);
-  writeSectionHeader(hdr, sec + 3 * 40, ".ctx", WIN32_ARM64_LAYOUT.ctxBytes, WIN32_ARM64_LAYOUT.ctxRva, 0, 0, 0xc0000080);
-  writeSectionHeader(hdr, sec + 4 * 40, ".shim", WIN32_ARM64_LAYOUT.shimDataBytes, WIN32_ARM64_LAYOUT.shimDataRva, 0, 0, 0xc0000080);
-  writeSectionHeader(hdr, sec + 5 * 40, ".scratch", WIN32_ARM64_LAYOUT.scratchBytes, WIN32_ARM64_LAYOUT.scratchRva, 0, 0, 0xc0000080);
+  if (!isLarge) {
+    writeSectionHeader(hdr, sec + 0 * 40, ".text", WIN32_ARM64_LAYOUT.textSize, WIN32_ARM64_LAYOUT.textRva, WIN32_ARM64_LAYOUT.textSize, WIN32_ARM64_LAYOUT.textRva, 0x60000020);
+    writeSectionHeader(hdr, sec + 1 * 40, ".rodata", WIN32_ARM64_LAYOUT.rodataBytes, WIN32_ARM64_LAYOUT.rodataRva, WIN32_ARM64_LAYOUT.rodataBytes, WIN32_ARM64_LAYOUT.rodataRva, 0x40000040);
+    writeSectionHeader(hdr, sec + 2 * 40, ".rdata", WIN32_ARM64_LAYOUT.rdataBytes, WIN32_ARM64_LAYOUT.rdataRva, WIN32_ARM64_LAYOUT.rdataBytes, WIN32_ARM64_LAYOUT.rdataRva, 0x40000040);
+    writeSectionHeader(hdr, sec + 3 * 40, ".ctx", WIN32_ARM64_LAYOUT.ctxBytes, WIN32_ARM64_LAYOUT.ctxRva, 0, 0, 0xc0000080);
+    writeSectionHeader(hdr, sec + 4 * 40, ".shim", WIN32_ARM64_LAYOUT.shimDataBytes, WIN32_ARM64_LAYOUT.shimDataRva, 0, 0, 0xc0000080);
+    writeSectionHeader(hdr, sec + 5 * 40, ".scratch", WIN32_ARM64_LAYOUT.scratchBytes, WIN32_ARM64_LAYOUT.scratchRva, 0, 0, 0xc0000080);
+  } else {
+    writeSectionHeader(hdr, sec + 0 * 40, ".text", WIN32_ARM64_LARGE_LAYOUT.textSize, WIN32_ARM64_LAYOUT.textRva, WIN32_ARM64_LARGE_LAYOUT.textSize, WIN32_ARM64_LAYOUT.textRva, 0x60000020);
+    writeSectionHeader(hdr, sec + 1 * 40, ".rdata", WIN32_ARM64_LAYOUT.rdataBytes, WIN32_ARM64_LAYOUT.rdataRva, WIN32_ARM64_LAYOUT.rdataBytes, WIN32_ARM64_LAYOUT.rdataRva, 0x40000040);
+    writeSectionHeader(hdr, sec + 2 * 40, ".ctx", WIN32_ARM64_LAYOUT.ctxBytes, WIN32_ARM64_LAYOUT.ctxRva, 0, 0, 0xc0000080);
+    writeSectionHeader(hdr, sec + 3 * 40, ".shim", WIN32_ARM64_LAYOUT.shimDataBytes, WIN32_ARM64_LAYOUT.shimDataRva, 0, 0, 0xc0000080);
+    writeSectionHeader(hdr, sec + 4 * 40, ".scratch", WIN32_ARM64_LAYOUT.scratchBytes, WIN32_ARM64_LAYOUT.scratchRva, 0, 0, 0xc0000080);
+    writeSectionHeader(hdr, sec + 5 * 40, ".core", WIN32_ARM64_LARGE_LAYOUT.coreSecSize, WIN32_ARM64_LARGE_LAYOUT.coreSecRva, WIN32_ARM64_LARGE_LAYOUT.coreSecSize, WIN32_ARM64_LARGE_LAYOUT.coreSecRawPtr, 0x60000020);
+    writeSectionHeader(hdr, sec + 6 * 40, ".rodata", WIN32_ARM64_LARGE_LAYOUT.rodataBytes, WIN32_ARM64_LARGE_LAYOUT.rodataRva, WIN32_ARM64_LARGE_LAYOUT.rodataBytes, WIN32_ARM64_LARGE_LAYOUT.rodataRawPtr, 0x40000040);
+  }
 
   return hdr;
 }
 
 /**
- * Stamps a verified OS-free `arch-aarch64` core into the fixed 131,072-byte `win32-aarch64`
- * PE32+ executable (`Machine = 0xAA64`, `Commit == Reserve`, `.reloc` ASLR, 8-byte `.pdata` +
- * `.xdata` unwind metadata, selective VEH, and `brk #0xF000`-stamped unused slots).
+ * Stamps a verified OS-free `arch-aarch64` core into the `win32-aarch64` PE32+ executable
+ * (`Machine = 0xAA64`, `Commit == Reserve`, `.reloc` ASLR, 8-byte `.pdata` + `.xdata` unwind
+ * metadata, selective VEH, and `brk #0xF000`-stamped unused slots).
  */
 export function packWin32Arm64PortablePe(opts: PackWin32Arm64Options): PackWin32Arm64Result {
+  const layoutRes = resolvePortableLayout(opts.layout);
+  if (!layoutRes.ok) {
+    return { ok: false, code: layoutRes.code, offset: 0, message: layoutRes.message };
+  }
+  const isLarge = layoutRes.id === PORTABLE_LAYOUT_LARGE_V1;
+  const coreMaxBytes = isLarge ? WIN32_ARM64_LARGE_LAYOUT.coreMaxBytes : WIN32_ARM64_LAYOUT.coreMaxBytes;
+  const rodataMaxBytes = isLarge ? WIN32_ARM64_LARGE_LAYOUT.rodataBytes : WIN32_ARM64_LAYOUT.rodataBytes;
+  const coreRva = isLarge ? WIN32_ARM64_LARGE_LAYOUT.coreRva : WIN32_ARM64_LAYOUT.coreRva;
+
+  const cpuRes = resolvePortableCpuLevel("aarch64", opts.cpuLevel);
+  if (!cpuRes.ok) {
+    return { ok: false, code: cpuRes.code, offset: 0, message: cpuRes.message };
+  }
+  const requestedCpuLevel = cpuRes.portableLevel;
+
+  const maxStackBytes = opts.maxStackBytes ?? MAX_PORTABLE_STACK_BYTES;
+  if (
+    !Number.isInteger(maxStackBytes) ||
+    maxStackBytes < 0 ||
+    maxStackBytes > MAX_PROBED_PORTABLE_STACK_BYTES
+  ) {
+    return {
+      ok: false,
+      code: "core-stack-ceiling-invalid",
+      offset: 0,
+      message: `maxStackBytes must be an integer in [0, ${String(MAX_PROBED_PORTABLE_STACK_BYTES)}]`,
+    };
+  }
+
   const rodataBytes = opts.rodataBytes ?? [];
   if (opts.coreBytes.length === 0) {
     return { ok: false, code: "core-empty", offset: 0, message: "coreBytes must not be empty" };
   }
-  if (opts.coreBytes.length > WIN32_ARM64_LAYOUT.coreMaxBytes) {
+  if (opts.coreBytes.length > coreMaxBytes) {
     return {
       ok: false,
       code: "core-too-large",
       offset: 0,
-      message: `coreBytes (${String(opts.coreBytes.length)} B) exceeds ${String(WIN32_ARM64_LAYOUT.coreMaxBytes)} B region`,
+      message: `coreBytes (${String(opts.coreBytes.length)} B) exceeds ${String(coreMaxBytes)} B region`,
     };
   }
-  if (rodataBytes.length > WIN32_ARM64_LAYOUT.rodataBytes) {
+  if (rodataBytes.length > rodataMaxBytes) {
     return {
       ok: false,
       code: "rodata-too-large",
       offset: 0,
-      message: `rodataBytes (${String(rodataBytes.length)} B) exceeds ${String(WIN32_ARM64_LAYOUT.rodataBytes)} B region`,
+      message: `rodataBytes (${String(rodataBytes.length)} B) exceeds ${String(rodataMaxBytes)} B region`,
     };
   }
 
@@ -909,7 +1184,9 @@ export function packWin32Arm64PortablePe(opts: PackWin32Arm64Options): PackWin32
     bytes: coreBytesArr,
     allowedHostSlots: slotRes.canonicalNames,
     entryMode: "core-program" as const,
-    maxStackBytes: MAX_PORTABLE_STACK_BYTES,
+    maxStackBytes,
+    cpuLevel: requestedCpuLevel,
+    layout: layoutRes.id,
     deferCalleeSpillCheck: true,
   };
   const coreRes = verifyCore(verifyOpts);
@@ -921,22 +1198,29 @@ export function packWin32Arm64PortablePe(opts: PackWin32Arm64Options): PackWin32
     return { ok: false, code: ws.code, offset: ws.offset, message: ws.message };
   }
 
-  const coreUnwind = extractWin32Arm64CoreUnwindEntries(opts.coreBytes);
+  const coreUnwind = extractWin32Arm64CoreUnwindEntries(opts.coreBytes, coreRva);
   if (!coreUnwind.ok) {
     return { ok: false, code: coreUnwind.code, offset: coreUnwind.offset, message: coreUnwind.message };
   }
 
   const stackCommitReserveBytes = alignUp(Math.max(0x40000, coreRes.maxStackBytes + 0x10000), 0x10000);
 
-  const image = new Uint8Array(WIN32_ARM64_LAYOUT.totalFileBytes);
-  // Fill executable `.text` (`0x1000..0x17FFF`) with `brk #0xF000` (`00 00 3e d4`) trap padding.
+  const totalFileBytes = isLarge ? WIN32_ARM64_LARGE_LAYOUT.totalFileBytes : WIN32_ARM64_LAYOUT.totalFileBytes;
+  const textFillSize = isLarge ? WIN32_ARM64_LARGE_LAYOUT.textSize : WIN32_ARM64_LAYOUT.textSize;
+  const image = new Uint8Array(totalFileBytes);
+  // Fill executable `.text` (and `.core` in `xplat-large-v1`) with `brk #0xF000` (`00 00 3e d4`) trap padding.
   const imgView = new DataView(image.buffer, image.byteOffset, image.byteLength);
-  for (
-    let off: number = WIN32_ARM64_LAYOUT.textRva;
-    off < WIN32_ARM64_LAYOUT.textRva + WIN32_ARM64_LAYOUT.textSize;
-    off += 4
-  ) {
+  for (let off: number = WIN32_ARM64_LAYOUT.textRva; off < WIN32_ARM64_LAYOUT.textRva + textFillSize; off += 4) {
     imgView.setUint32(off, WIN32_ARM64_BRK_WORD, true);
+  }
+  if (isLarge) {
+    for (
+      let off: number = WIN32_ARM64_LARGE_LAYOUT.coreSecRawPtr;
+      off < WIN32_ARM64_LARGE_LAYOUT.coreSecRawPtr + WIN32_ARM64_LARGE_LAYOUT.coreSecSize;
+      off += 4
+    ) {
+      imgView.setUint32(off, WIN32_ARM64_BRK_WORD, true);
+    }
   }
 
   let thunkHandlerRva = 0;
@@ -947,13 +1231,16 @@ export function packWin32Arm64PortablePe(opts: PackWin32Arm64Options): PackWin32
     }
   }
 
-  // Stamp audited Win64 ARM64 shim chunks (`0x1000..0x1FFF`; disabled slot thunks stay `brk #0xF000`!).
+  // Stamp audited Win64 ARM64 shim chunks (`0x1000..0x3BFF`; disabled slot thunks stay `brk #0xF000`!).
   const shimHasher = createHash("sha256");
   const allUnwindEntries: Win32Arm64UnwindFunctionEntry[] = [];
 
   for (let i = 0; i < WIN32_ARM64_SHIM_CHUNKS.length; i++) {
     const chunk = WIN32_ARM64_SHIM_CHUNKS[i]!;
-    const bytes = parseWin32Arm64ShimChunkBytes(chunk);
+    const bytes =
+      isLarge && chunk.name === "veh_handler"
+        ? parseWin32Arm64FixedHex("veh_handler_large", WIN32_ARM64_VEH_HANDLER_LARGE_HEX)
+        : parseWin32Arm64ShimChunkBytes(chunk);
     shimHasher.update(chunk.name + "\0");
     shimHasher.update(Uint8Array.from(bytes));
     const slotEnabled =
@@ -1010,6 +1297,28 @@ export function packWin32Arm64PortablePe(opts: PackWin32Arm64Options): PackWin32
       });
     }
   }
+
+  const cpuGateBytes = parseWin32Arm64CpuGateBytes(requestedCpuLevel);
+  const entryPointRva = cpuGateBytes !== null ? WIN32_ARM64_CPU_GATE_RVA : WIN32_ARM64_LAYOUT.shimBaseRva;
+  if (cpuGateBytes !== null) {
+    shimHasher.update("cpu_gate_armv8.2-a\0");
+    shimHasher.update(Uint8Array.from(cpuGateBytes));
+    image.set(cpuGateBytes, WIN32_ARM64_CPU_GATE_RVA);
+    const gateCodes = [ARM64_UWOP_SET_FP, ...encodeSaveFpLrX(0x10), ARM64_UWOP_END];
+    allUnwindEntries.push({
+      beginRva: WIN32_ARM64_CPU_GATE_RVA,
+      endRva: WIN32_ARM64_CPU_GATE_RVA + cpuGateBytes.length,
+      xdataBytes: buildArm64XdataRecord(cpuGateBytes.length, gateCodes, null, null),
+      hasExceptionHandler: false,
+      name: "cpu_gate_armv8.2-a",
+    });
+  }
+  if (isLarge) {
+    const bridgeBytes = parseWin32Arm64FixedHex("large_entry_bridge", WIN32_ARM64_LARGE_ENTRY_BRIDGE_HEX);
+    shimHasher.update("large_entry_bridge\0");
+    shimHasher.update(Uint8Array.from(bridgeBytes));
+    image.set(bridgeBytes, WIN32_ARM64_LAYOUT.coreRva);
+  }
   const shimBundleDigest = "sha256:" + shimHasher.digest("hex");
 
   for (let i = 0; i < coreUnwind.entries.length; i++) {
@@ -1037,15 +1346,34 @@ export function packWin32Arm64PortablePe(opts: PackWin32Arm64Options): PackWin32
     };
   }
 
-  const tramps = buildWin32Arm64Trampolines(enabledIndices);
-  image.set(tramps, WIN32_ARM64_LAYOUT.trampolineBaseRva);
-  image.set(opts.coreBytes, WIN32_ARM64_LAYOUT.coreRva);
-  if (rodataBytes.length > 0) {
-    image.set(rodataBytes, WIN32_ARM64_LAYOUT.rodataRva);
+  if (!isLarge) {
+    const tramps = buildWin32Arm64Trampolines(enabledIndices);
+    image.set(tramps, WIN32_ARM64_LAYOUT.trampolineBaseRva);
+    image.set(opts.coreBytes, WIN32_ARM64_LAYOUT.coreRva);
+    if (rodataBytes.length > 0) {
+      image.set(rodataBytes, WIN32_ARM64_LAYOUT.rodataRva);
+    }
+  } else {
+    const tramps = buildWin32Arm64Trampolines(
+      enabledIndices,
+      WIN32_ARM64_LARGE_LAYOUT.trampolineTopRva,
+      WIN32_ARM64_LARGE_LAYOUT.trampolineBaseRva,
+    );
+    const trampRawOff =
+      WIN32_ARM64_LARGE_LAYOUT.coreSecRawPtr +
+      (WIN32_ARM64_LARGE_LAYOUT.trampolineBaseRva - WIN32_ARM64_LARGE_LAYOUT.coreSecRva);
+    const coreRawOff =
+      WIN32_ARM64_LARGE_LAYOUT.coreSecRawPtr +
+      (WIN32_ARM64_LARGE_LAYOUT.coreRva - WIN32_ARM64_LARGE_LAYOUT.coreSecRva);
+    image.set(tramps, trampRawOff);
+    image.set(opts.coreBytes, coreRawOff);
+    if (rodataBytes.length > 0) {
+      image.set(rodataBytes, WIN32_ARM64_LARGE_LAYOUT.rodataRawPtr);
+    }
   }
 
-  const dirs = populateArm64RdataSection(image, allUnwindEntries);
-  const hdr = buildArm64PeHeaders(stackCommitReserveBytes, dirs);
+  const dirs = populateArm64RdataSection(image, allUnwindEntries, cpuGateBytes !== null);
+  const hdr = buildArm64PeHeaders(stackCommitReserveBytes, dirs, isLarge, entryPointRva);
   image.set(hdr, 0);
 
   const coreSha256 = sha256Prefixed(Uint8Array.from(opts.coreBytes));
@@ -1055,11 +1383,11 @@ export function packWin32Arm64PortablePe(opts: PackWin32Arm64Options): PackWin32
 
   const verifiedSubjectSha256 = computeVerifiedSubjectDigest({
     isa: "aarch64",
-    cpu_level: "armv8.0-a",
+    cpu_level: requestedCpuLevel,
     entry_mode: "core-program",
     core_sha256: coreSha256,
     rodata_sha256: rodataSha256,
-    relative_layout_id: PORTABLE_LAYOUT_112K_V1,
+    relative_layout_id: layoutRes.id,
     allowed_host_slots: slotRes.canonicalNames,
     max_stack_bytes: coreRes.maxStackBytes,
     host_abi_summary_digest: computeHostAbiSummaryDigest(),
@@ -1115,11 +1443,15 @@ export function verifyWin32Arm64PeRederivation(
   coreBytes: readonly number[] | Uint8Array,
   allowedHostSlots: readonly string[],
   rodataBytes?: readonly number[] | Uint8Array,
+  extraOpts?: { readonly layout?: string; readonly cpuLevel?: string; readonly maxStackBytes?: number },
 ): VerifyWin32Arm64RederivationResult {
   const repacked = packWin32Arm64PortablePe({
     coreBytes,
     rodataBytes,
     allowedHostSlots,
+    layout: extraOpts?.layout,
+    cpuLevel: extraOpts?.cpuLevel,
+    maxStackBytes: extraOpts?.maxStackBytes,
   });
   if (!repacked.ok) {
     return repacked;
@@ -1307,7 +1639,7 @@ export function inspectWin32Arm64PeHeaders(image: Uint8Array): InspectWin32Arm64
   if (importRva === 0 || importSize < 20 || importRva + importSize > image.length) {
     return { ok: false, code: "pe-bad-imports", message: "Missing or truncated import directory" };
   }
-  const allowedK32Imports = new Set<string>(WIN32_ARM64_KERNEL32_IMPORTS);
+  const allowedK32Imports = new Set<string>([...WIN32_ARM64_KERNEL32_IMPORTS, WIN32_ARM64_CPU_GATE_IMPORT]);
   const allowedBcryptImports = new Set<string>(WIN32_ARM64_BCRYPT_IMPORTS);
   const allowedWs2Imports = new Set<string>(WIN32_ARM64_WS2_32_IMPORTS);
   const importedDlls: string[] = [];

@@ -117,8 +117,8 @@ test("profile allowlist accepts valid leaves and templates and refuses disallowe
   const indirectLeaf = [0x00, 0x41, 0x00, 0x11, 0x00, 0x00, 0x0f];
   assert.equal(verifyWasmLeaf(indirectLeaf).code, "indirect-call-disallowed");
 
-  // Capacity overflow > 256 B on leaf profile.
-  const overCap = [0x00, ...new Array(260).fill(0x01), 0x41, 0x00, 0x0f];
+  // Capacity overflow > 4096 B on leaf profile.
+  const overCap = [0x00, ...new Array(4100).fill(0x01), 0x41, 0x00, 0x0f];
   assert.equal(verifyWasmLeaf(overCap, { profile: WASM32_LEAF_PROFILE }).code, "capacity-overflow");
 });
 
@@ -309,14 +309,14 @@ test("acyclic call graph check accepts DAG calls and rejects recursion, mutual c
     "side-effect-disallowed",
   );
 
-  // Static call chain deeper than leaf profile's maxCallDepth (16) fails closed.
+  // Static call chain deeper than leaf profile's maxCallDepth (64) fails closed.
   const deepCallees = [];
-  for (let i = 1; i <= 18; i++) {
+  for (let i = 1; i <= 66; i++) {
     deepCallees.push({
       index: i,
       params: ["i32", "i32"] as const,
       results: ["i32"] as const,
-      calls: i < 18 ? [i + 1] : [],
+      calls: i < 66 ? [i + 1] : [],
       pure: true,
     });
   }

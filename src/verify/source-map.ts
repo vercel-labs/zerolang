@@ -64,10 +64,12 @@ export type SourceLine = {
 export type ByteSourceMap = {
   file: string;
   bytes: number[];
-  /** The word order the source declares, `bytes` when it declares none. */
+  /** The first word order the source declares, `bytes` when it declares none. */
   wordOrder: WordOrder;
-  /** The 1-based line that declares the word order; 0 when it declares none. */
+  /** The 1-based line that declares the first word order; 0 when it declares none. */
   wordOrderLine: number;
+  /** Effective scoped word order per 1-based source line (index `line - 1`). */
+  lineWordOrders?: readonly WordOrder[];
   lines: SourceLine[];
   /**
    * Every line of the source as written, without its line terminator, indexed by
@@ -76,6 +78,15 @@ export type ByteSourceMap = {
    */
   sourceLines: string[];
 };
+
+/** Effective word order on 1-based `line` of `map`, honoring scoped `# word-order:` directives. */
+export function wordOrderOfLine(map: ByteSourceMap, line: number): WordOrder {
+  const perLine = map.lineWordOrders;
+  if (perLine !== undefined && line >= 1 && line <= perLine.length) {
+    return perLine[line - 1] as WordOrder;
+  }
+  return map.wordOrder;
+}
 
 export type ParseMapResult = { ok: true; map: ByteSourceMap } | { ok: false; error: ParseError };
 
@@ -92,9 +103,9 @@ type MeasuredGaps =
 /** The largest cumulative gap or image size a gapped source may describe, in bytes. */
 export const MAX_GAP_FILL: number = 64 * 1024 * 1024;
 
-/** A label name: a letter, `.` or `_` first, then the same plus digits. */
+/** A label name: a letter, `.`, `_`, or `$` first, then the same plus digits. */
 function isLabelName(text: string): boolean {
-  return /^[A-Za-z_.][A-Za-z0-9_.]*$/.test(text);
+  return /^[A-Za-z_.$][A-Za-z0-9_.$]*$/.test(text);
 }
 
 type Annotation = { label: string | null; comment: string; marker: SpanKind | null };
@@ -282,6 +293,7 @@ export function withElfHeaderData(map: ByteSourceMap): ByteSourceMap {
     bytes: map.bytes,
     wordOrder: map.wordOrder,
     wordOrderLine: map.wordOrderLine,
+    lineWordOrders: map.lineWordOrders,
     lines,
     sourceLines: map.sourceLines,
   };
@@ -300,6 +312,7 @@ export function parseHexWithMap(text: string, file: string): ParseMapResult {
 
   const lines: SourceLine[] = [];
   const written: string[] = [];
+  const lineWordOrders: WordOrder[] = [];
   let cursor = 0;
   let spanKind: SpanKind = "code";
 
@@ -307,6 +320,7 @@ export function parseHexWithMap(text: string, file: string): ParseMapResult {
     const cleanRaw = withoutCarriageReturn(src.sourceLines[i] as string);
     written.push(cleanRaw);
     const entry = src.parsedLines[i] as ParsedHexLine;
+    lineWordOrders.push(entry.wordOrder);
     const read = readAnnotation(entry.annotation);
     if (read.marker !== null) {
       spanKind = read.marker;
@@ -337,6 +351,7 @@ export function parseHexWithMap(text: string, file: string): ParseMapResult {
       bytes: src.bytes,
       wordOrder: src.wordOrder,
       wordOrderLine: src.wordOrderLine,
+      lineWordOrders,
       lines,
       sourceLines: written,
     },
@@ -444,6 +459,7 @@ export function parseHexWithGapsFromSource(
 
   const lines: SourceLine[] = [];
   const written: string[] = [];
+  const lineWordOrders: WordOrder[] = [];
   const hasGaps = measured.totalGap > 0;
   const bytes: number[] = hasGaps ? [] : src.bytes;
   let cursor = 0;
@@ -454,6 +470,7 @@ export function parseHexWithGapsFromSource(
     const cleanRaw = withoutCarriageReturn(src.sourceLines[i] as string);
     written.push(cleanRaw);
     const entry = src.parsedLines[i] as ParsedHexLine;
+    lineWordOrders.push(entry.wordOrder);
     const read = readAnnotation(entry.annotation);
     if (read.marker !== null) {
       spanKind = read.marker;
@@ -497,6 +514,7 @@ export function parseHexWithGapsFromSource(
       bytes,
       wordOrder: src.wordOrder,
       wordOrderLine: src.wordOrderLine,
+      lineWordOrders,
       lines,
       sourceLines: written,
     },

@@ -14,12 +14,20 @@ import {
   type SExpr,
 } from "./reduction-check.ts";
 
-const STD_WIDTHS = [8, 32, 64] as const;
+const STD_WIDTHS = [8, 16, 32, 64, 65] as const;
 const MAX_LIA_OUTPUT_CHARS = 2_000_000;
 const MAX_LIA_NODES = 200_000;
 
+/**
+ * Supported bit-vector widths for bit-precise modular integer lowering (`QF_AUFBV -> QF_AUFLIA`).
+ *
+ * Precedent: exact `bv2nat` / `Z / 2^w Z` modular integer translation (SMT-LIB2 FixedSizeBitVectors
+ * theory, Z3 `bv2int`, CVC5 `--solve-bv-as-int`, and Boogie's bit-precise integer encoding) applies
+ * identically to 8/16/32/64-bit machine words and 65-bit carry/overflow-free bounds (`u65`). Every
+ * lowered script is independently checked by Gate 0's `checkBvToAufliaTranslation`.
+ */
 function isStdWidth(w: number): boolean {
-  return w === 8 || w === 32 || w === 64;
+  return w === 8 || w === 16 || w === 32 || w === 64 || w === 65;
 }
 
 function parseBvWidthRange(sortKey: string, start: number, end: number): number | null {
@@ -35,7 +43,7 @@ function parseBvWidthRange(sortKey: string, start: number, end: number): number 
     w = w * 10 + (ch - 0x30);
     digits += 1;
   }
-  return digits > 0 && w >= 1 && w <= 64 ? w : null;
+  return digits > 0 && w >= 1 && w <= 65 ? w : null;
 }
 
 function parseBvWidthKey(sortKey: string): number | null {
@@ -82,7 +90,7 @@ export function unsignedDigitsToDecimal(digits: string, base: number): string | 
   return out;
 }
 
-/** Computes `2^exp` as an exact decimal string for `0 <= exp <= 64`. */
+/** Computes `2^exp` as an exact decimal string for `0 <= exp <= 65`. */
 export function pow2Decimal(exp: number): string {
   const dec: number[] = [1];
   for (let k = 0; k < exp; k++) {
@@ -128,12 +136,79 @@ export function parseBvLiteralBits(tok: string): BvLitBits | null {
   }
   if (tok.startsWith("#b")) {
     const binLen = tok.length - 2;
-    if (binLen <= 0 || binLen > 64) return null;
+    if (binLen <= 0 || binLen > 65) return null;
     for (let i = 2; i < tok.length; i++) {
       const c = tok.charCodeAt(i);
       if (c !== 0x30 && c !== 0x31) return null;
     }
     return { width: binLen, bits: tok.slice(2) };
+  }
+  return null;
+}
+
+/**
+ * Converts a non-negative decimal integer string into an exact MSB-first binary string of
+ * `width` bits, returning `null` if the value is `>= 2^width`. Zero `BigInt` for `scriptc --strict`.
+ */
+function decimalToBvBits(nStr: string, width: number): string | null {
+  if (nStr.length === 0 || width <= 0 || width > 65) return null;
+  const digits: number[] = [];
+  for (let i = 0; i < nStr.length; i++) {
+    const d = nStr.charCodeAt(i) - 0x30;
+    if (d < 0 || d > 9) return null;
+    digits.push(d);
+  }
+  const bits: string[] = [];
+  for (let b = 0; b < width; b++) {
+    let rem = 0;
+    let nonZero = false;
+    for (let i = 0; i < digits.length; i++) {
+      const cur = rem * 10 + (digits[i] as number);
+      const q = Math.floor(cur / 2);
+      rem = cur % 2;
+      digits[i] = q;
+      if (q !== 0) nonZero = true;
+    }
+    bits.push(rem === 1 ? "1" : "0");
+    if (!nonZero) {
+      for (let z = b + 1; z < width; z++) bits.push("0");
+      break;
+    }
+  }
+  for (let i = 0; i < digits.length; i++) {
+    if ((digits[i] as number) !== 0) return null;
+  }
+  bits.reverse();
+  return bits.join("");
+}
+
+/**
+ * Parses an SMT-LIB2 indexed bit-vector numeral `(_ bv<N> <W>)` with `1 <= W <= 65`
+ * and exact decimal bounds check `0 <= N < 2^W`.
+ */
+function parseIndexedBvLiteral(bvTok: string, widthTok: string): { width: number; dec: string; bits: string } | null {
+  if (!bvTok.startsWith("bv")) return null;
+  const nStr = bvTok.slice(2);
+  if (!/^(?:0|[1-9][0-9]*)$/.test(nStr)) return null;
+  if (!/^[1-9][0-9]*$/.test(widthTok)) return null;
+  const w = Number(widthTok);
+  if (!Number.isSafeInteger(w) || w < 1 || w > 65) return null;
+  const bits = decimalToBvBits(nStr, w);
+  if (bits === null) return null;
+  return { width: w, dec: nStr, bits };
+}
+
+function parseBvLiteralExprBits(node: SExpr): BvLitBits | null {
+  if (node.kind === "atom") return parseBvLiteralBits(node.text);
+  if (
+    node.items.length === 3 &&
+    node.items[0]?.kind === "atom" &&
+    node.items[0].text === "_" &&
+    node.items[1]?.kind === "atom" &&
+    node.items[2]?.kind === "atom"
+  ) {
+    const idx = parseIndexedBvLiteral(node.items[1].text, node.items[2].text);
+    return idx !== null ? { width: idx.width, bits: idx.bits } : null;
   }
   return null;
 }
@@ -688,12 +763,18 @@ const RESERVED_HELPERS = new Set<string>([
   "M8",
   "uadd8",
   "usub8",
+  "M16",
+  "uadd16",
+  "usub16",
   "M32",
   "uadd32",
   "usub32",
   "M64",
   "uadd64",
   "usub64",
+  "M65",
+  "uadd65",
+  "usub65",
   "bvor1",
 ]);
 
@@ -710,9 +791,10 @@ type DeclSig = { paramSorts: string[]; retSort: string };
 
 /**
  * Lowers a quantifier-free bit-vector SMT-LIB2 script (`QF_AUFBV`/`QF_ABV`/`QF_UFBV`/`QF_BV`)
- * to bit-precise `QF_AUFLIA` using exact mod-2^w arithmetic (`uadd64`/`usub64`, `uadd32`/`usub32`,
- * `uadd8`/`usub8`), exact unsigned `zero_extend`, low-bit `extract`, power-of-2-mask `bvand`,
- * constant-shift `bvshl`, constant-multiplier `bvmul`, and low-bit-1 `bvor`.
+ * to bit-precise `QF_AUFLIA` using exact mod-2^w arithmetic (`uadd65`/`usub65`, `uadd64`/`usub64`,
+ * `uadd32`/`usub32`, `uadd16`/`usub16`, `uadd8`/`usub8`), exact unsigned `zero_extend`, low-bit
+ * `extract`, power-of-2-mask `bvand`, constant-shift `bvshl`, constant-multiplier `bvmul`, and
+ * low-bit-1 `bvor`.
  *
  * Returns `null` if any unsupported operator, sort, quantifier, or symbol collision appears.
  */
@@ -810,6 +892,11 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
 
     if (head.kind !== "atom") return null;
     const op = head.text;
+    if (op === "_" && items.length === 3 && items[1]?.kind === "atom" && items[2]?.kind === "atom") {
+      const idxLit = parseIndexedBvLiteral(items[1].text, items[2].text);
+      if (idxLit === null || !isStdWidth(idxLit.width)) return null;
+      return { sort: `(_ BitVec ${String(idxLit.width)})`, text: idxLit.dec };
+    }
     if (op === "forall" || op === "exists") return null;
 
     if (op === "not" && items.length === 2) {
@@ -890,8 +977,8 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
     if (op === "bvand" && items.length === 3) {
       const n1 = items[1] as SExpr;
       const n2 = items[2] as SExpr;
-      const l2 = n2.kind === "atom" ? parseBvLiteralBits(n2.text) : null;
-      const l1 = n1.kind === "atom" ? parseBvLiteralBits(n1.text) : null;
+      const l2 = parseBvLiteralExprBits(n2);
+      const l1 = parseBvLiteralExprBits(n1);
       if (l2 !== null && isStdWidth(l2.width)) {
         const k = matchPow2MaskWidth(l2.bits);
         if (k !== null) {
@@ -931,8 +1018,8 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
     if (op === "bvor" && items.length === 3) {
       const n1 = items[1] as SExpr;
       const n2 = items[2] as SExpr;
-      const l2 = n2.kind === "atom" ? parseBvLiteralBits(n2.text) : null;
-      const l1 = n1.kind === "atom" ? parseBvLiteralBits(n1.text) : null;
+      const l2 = parseBvLiteralExprBits(n2);
+      const l1 = parseBvLiteralExprBits(n1);
       if (l2 !== null && isStdWidth(l2.width) && parseSmallUnsignedBits(l2.bits, 1) === 1) {
         const a = translateExpr(n1, locals);
         if (a !== null && a.sort === `(_ BitVec ${String(l2.width)})`) {
@@ -949,8 +1036,8 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
       }
       return null;
     }
-    if (op === "bvshl" && items.length === 3 && items[2]?.kind === "atom") {
-      const l2 = parseBvLiteralBits(items[2].text);
+    if (op === "bvshl" && items.length === 3) {
+      const l2 = parseBvLiteralExprBits(items[2] as SExpr);
       if (l2 === null || !isStdWidth(l2.width)) return null;
       const a = translateExpr(items[1] as SExpr, locals);
       if (a === null || a.sort !== `(_ BitVec ${String(l2.width)})`) return null;
@@ -962,8 +1049,8 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
       needWidth(l2.width);
       return { sort: a.sort, text: `(mod (* ${pow2Decimal(sh)} ${a.text}) M${String(l2.width)})` };
     }
-    if (op === "bvlshr" && items.length === 3 && items[2]?.kind === "atom") {
-      const l2 = parseBvLiteralBits(items[2].text);
+    if (op === "bvlshr" && items.length === 3) {
+      const l2 = parseBvLiteralExprBits(items[2] as SExpr);
       if (l2 === null || !isStdWidth(l2.width)) return null;
       const a = translateExpr(items[1] as SExpr, locals);
       if (a === null || a.sort !== `(_ BitVec ${String(l2.width)})`) return null;
@@ -977,8 +1064,8 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
     if (op === "bvmul" && items.length === 3) {
       const n1 = items[1] as SExpr;
       const n2 = items[2] as SExpr;
-      const l2 = n2.kind === "atom" ? parseBvLiteralBits(n2.text) : null;
-      const l1 = n1.kind === "atom" ? parseBvLiteralBits(n1.text) : null;
+      const l2 = parseBvLiteralExprBits(n2);
+      const l1 = parseBvLiteralExprBits(n1);
       if (l2 !== null && isStdWidth(l2.width)) {
         const dec = unsignedDigitsToDecimal(l2.bits, 2);
         const a = dec !== null ? translateExpr(n1, locals) : null;
@@ -998,12 +1085,16 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
       return null;
     }
     if (op === "concat" && items.length === 3) {
-      const hi = translateExpr(items[1] as SExpr, locals);
+      const hiNode = items[1] as SExpr;
+      const hi =
+        hiNode.kind === "atom" && (hiNode.text === "#b0" || hiNode.text === "#b1")
+          ? { sort: "(_ BitVec 1)", text: hiNode.text === "#b1" ? "1" : "0" }
+          : translateExpr(hiNode, locals);
       const lo = translateExpr(items[2] as SExpr, locals);
       if (hi === null || lo === null) return null;
       const wHi = parseBvWidthKey(hi.sort);
       const wLo = parseBvWidthKey(lo.sort);
-      if (wHi === null || wLo === null || wHi + wLo > 64) return null;
+      if (wHi === null || wLo === null || wHi + wLo > 65) return null;
       return { sort: `(_ BitVec ${String(wHi + wLo)})`, text: `(+ (* ${pow2Decimal(wLo)} ${hi.text}) ${lo.text})` };
     }
     if (op === "select" && items.length === 3) {

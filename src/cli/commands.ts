@@ -1490,7 +1490,11 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
         return { ok: false, status: EXIT_REJECTED };
       }
       if (target === TARGET) {
-        usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-stream-v1, zerolang-simd-v1, zerolang-module-v1");
+        usageError(
+          "unknown --abi " +
+            abi +
+            "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-stream-v1, zerolang-simd-v1, zerolang-simd-v2, zerolang-module-v1, zerolang-sse4-v1, zerolang-sse4-v2, zerolang-avx2-v1, zerolang-avx2-v2, zerolang-avx512-v1, zerolang-avx512-v2, zerolang-kernel-avx512-v1, zerolang-kernel-avx512-v2",
+        );
       } else {
         usageError(bounds.message);
       }
@@ -6394,9 +6398,10 @@ function projectRangeCommand(parsed: Args): number {
   const bounds = rangeBoundsFor(project.file.target, project.file.abi);
   if (bounds.ok === false) return refuse(bounds.code, bounds.message);
   if (kindRaw === "code" && capacity > bounds.maxBytes) {
+    const upgradeAbi = project.file.target === "linux-aarch64" ? "zerolang-module-arm64-v1" : "zerolang-module-v1";
     return refuse(
       "capacity-overflow",
-      `range ${rangeId} capacity ${String(capacity)} exceeds ${bounds.profileId}'s ${String(bounds.maxBytes)}-byte limit (upgrade ABI with zero project-abi --abi zerolang-module-v1 for up to 16384 B)`,
+      `range ${rangeId} capacity ${String(capacity)} exceeds ${bounds.profileId}'s ${String(bounds.maxBytes)}-byte limit (upgrade ABI with zero project-abi --abi ${upgradeAbi} for up to 65536 B)`,
     );
   }
   if (fileOffset + capacity > maxImageBytes) {

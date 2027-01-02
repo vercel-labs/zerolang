@@ -1,0 +1,232 @@
+/**
+ * Partitioned x86-64 SIMD form policy tables: SSE/SSE2/SSSE3/SSE4, VEX AVX2/BMI, and EVEX AVX-512.
+ */
+import { addForms, type FormPolicyEntry } from "./isa-policy-types.ts";
+
+/** Registers SSE, SSE2, SSE3, SSSE3, SSE4.1, and SSE4.2 vector/FP forms. */
+export function registerX64SseForms(m: Map<string, FormPolicyEntry>): void {
+  // SSE2 integer forms promoted to exact tier under zerolang-simd-v1 (x86-64-v1); FP stays havoc.
+  const simdIntExact: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-simd-v1",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: true,
+    ctEligible: true,
+  };
+  const simdFpHavoc: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-simd-v1",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: false,
+    ctEligible: true,
+  };
+  addForms(
+    m,
+    "sse",
+    [
+      "movdqa", "movdqu", "movd", "movq",
+      "pand", "pandn", "por", "pxor",
+      "paddb", "paddw", "paddd", "paddq", "psubb", "psubw", "psubd", "psubq",
+      "paddusb", "paddusw", "psubusb", "psubusw", "paddsb", "paddsw", "psubsb", "psubsw",
+      "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
+      "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpgtb", "pcmpgtw", "pcmpgtd",
+      "punpcklbw", "punpckhbw", "punpcklwd", "punpckhwd", "punpckldq", "punpckhdq", "punpcklqdq", "punpckhqdq",
+      "pshufd", "pshuflw", "pshufhw",
+      "psllw", "pslld", "psllq", "psrlw", "psrld", "psrlq", "psraw", "psrad", "pslldq", "psrldq",
+      "pmovmskb",
+      "packsswb", "packssdw", "packuswb",
+    ],
+    ["reg", "mem"],
+    simdIntExact,
+  );
+  addForms(
+    m,
+    "sse",
+    [
+      "movaps", "movups", "movapd", "movupd", "movss", "movsd",
+      "movlps", "movhps", "movlpd", "movhpd", "movhlps", "movlhps", "movmskps",
+      "andps", "andnps", "orps", "xorps", "andpd", "andnpd", "orpd", "xorpd",
+      "addps", "addss", "addsd", "subps", "subss", "subsd", "mulps", "mulss", "mulsd", "divps", "divss", "divsd",
+      "sqrtps", "sqrtss", "sqrtsd", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
+      "minps", "minss", "minsd", "maxps", "maxss", "maxsd",
+      "comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmpss", "cmpsd",
+      "shufps", "unpcklps", "unpckhps",
+      "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
+      "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd",
+    ],
+    ["reg", "mem"],
+    simdFpHavoc,
+  );
+
+  // SSSE3 pshufb: stays admitted in zerolang-simd-v1 / zerolang-module-v1 for backward
+  // compatibility while tagged with its true requiredCpuLevel ("x86-64-v2") and lifted
+  // to the exact 128-bit IR / QF_BV tier.
+  addForms(m, "sse", ["pshufb"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-simd-v1",
+    requiredCpuLevel: "x86-64-v2",
+    proveExact: true,
+    ctEligible: true,
+  });
+
+  // SSE3 / SSSE3 / SSE4.1 / SSE4.2 (`zerolang-sse4-v1`, requires x86-64-v2).
+  const sse4Exact: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-sse4-v1",
+    requiredCpuLevel: "x86-64-v2",
+    proveExact: true,
+    ctEligible: true,
+  };
+  const sse4Havoc: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-sse4-v1",
+    requiredCpuLevel: "x86-64-v2",
+    proveExact: false,
+    ctEligible: true,
+  };
+  addForms(m, "sse", ["lddqu"], ["mem"], sse4Exact);
+  addForms(
+    m,
+    "sse",
+    [
+      "palignr", "ptest",
+      "pminsb", "pminsd", "pminuw", "pminud",
+      "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud",
+      "pmulld", "pcmpeqq", "pcmpgtq", "packusdw",
+      "pmovzxwd",
+    ],
+    ["reg", "mem"],
+    sse4Exact,
+  );
+  addForms(
+    m,
+    "sse",
+    [
+      "movddup", "movsldup", "movshdup",
+      "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw",
+      "psignb", "psignw", "psignd", "pabsb", "pabsw", "pabsd",
+      "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
+      "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwq", "pmovzxdq",
+      "pblendw",
+    ],
+    ["reg", "mem"],
+    sse4Havoc,
+  );
+}
+
+/** Registers VEX-encoded AVX2, BMI1, and BMI2 forms (`zerolang-avx2-v1`, requires `x86-64-v3`). */
+export function registerX64Avx2Forms(m: Map<string, FormPolicyEntry>): void {
+  const avx2Exact: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-avx2-v1",
+    requiredCpuLevel: "x86-64-v3",
+    proveExact: true,
+    ctEligible: true,
+  };
+  addForms(
+    m,
+    "vex",
+    [
+      "vpand", "vpandn", "vpor", "vpxor",
+      "vpcmpeqb", "vpcmpeqw", "vpcmpeqd", "vpcmpeqq",
+      "vpcmpgtb", "vpcmpgtw", "vpcmpgtd", "vpcmpgtq",
+      "vptest",
+      "vpaddb", "vpaddw", "vpaddd", "vpaddq",
+      "vpsubb", "vpsubw", "vpsubd", "vpsubq",
+      "vpaddusb", "vpaddusw", "vpsubusb", "vpsubusw",
+      "vpaddsb", "vpaddsw", "vpsubsb", "vpsubsw",
+      "vpminub", "vpminuw", "vpminud", "vpminsb", "vpminsw", "vpminsd",
+      "vpmaxub", "vpmaxuw", "vpmaxud", "vpmaxsb", "vpmaxsw", "vpmaxsd",
+      "vpmullw", "vpmulld", "vpmuludq", "vpsadbw",
+      "vpshufb", "vpshufd", "vpshuflw", "vpshufhw", "vpalignr",
+      "vpunpcklbw", "vpunpckhbw", "vpunpcklwd", "vpunpckhwd",
+      "vpunpckldq", "vpunpckhdq", "vpunpcklqdq", "vpunpckhqdq",
+      "vpacksswb", "vpackuswb", "vpackssdw", "vpackusdw",
+      "vpermq", "vpermd", "vperm2i128", "vinserti128",
+      "vpsllw", "vpslld", "vpsllq",
+      "vpsrlw", "vpsrld", "vpsrlq",
+      "vpsraw", "vpsrad",
+      "vpslldq", "vpsrldq",
+      "vpsllvd", "vpsllvq", "vpsrlvd", "vpsrlvq", "vpsravd",
+      "vpmovmskb",
+      "vmovd", "vmovq", "vmovdqa", "vmovdqu",
+      "vpbroadcastb", "vpbroadcastw", "vpbroadcastd", "vpbroadcastq", "vbroadcasti128",
+      "vextracti128",
+      "andn", "blsr", "blsmsk", "blsi",
+    ],
+    ["reg", "mem"],
+    avx2Exact,
+  );
+  addForms(m, "vex", ["vzeroupper"], ["none"], avx2Exact);
+
+  const avx2Havoc: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-avx2-v1",
+    requiredCpuLevel: "x86-64-v3",
+    proveExact: false,
+    ctEligible: true,
+  };
+  addForms(m, "vex", ["bzhi", "shlx"], ["reg", "mem"], avx2Exact);
+  addForms(m, "vex", ["vpmaddubsw", "bextr"], ["reg", "mem"], avx2Havoc);
+}
+
+/** Registers AVX-512 VEX kmask, EVEX vector/FP, VNNI, and permanently refused EVEX forms (`x86-64-v4`). */
+export function registerX64Avx512Forms(m: Map<string, FormPolicyEntry>): void {
+  const avx512Exact: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-avx512-v1",
+    requiredCpuLevel: "x86-64-v4",
+    proveExact: true,
+    ctEligible: true,
+  };
+  addForms(
+    m,
+    "vex",
+    [
+      "kmovb", "kmovw", "kmovd", "kmovq",
+      "kortestb", "kortestw", "kortestd", "kortestq",
+      "korb", "korw", "kord", "korq",
+      "kandb", "kandw", "kandd", "kandq",
+      "kandnb", "kandnw", "kandnd", "kandnq",
+      "kxnorb", "kxnorw", "kxnord", "kxnorq",
+      "kxorb", "kxorw", "kxord", "kxorq",
+      "knotb", "knotw", "knotd", "knotq",
+      "kshiftlb", "kshiftlw", "kshiftld", "kshiftlq",
+      "kshiftrb", "kshiftrw", "kshiftrd", "kshiftrq",
+    ],
+    ["reg", "mem"],
+    avx512Exact,
+  );
+  addForms(
+    m,
+    "evex",
+    [
+      "vpandd", "vpandnd", "vpord", "vpxord",
+      "vpandq", "vpandnq", "vporq", "vpxorq",
+      "vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpmulld",
+      "vpsrlw", "vpsrld", "vpslld", "vpsrldq", "vpsllvd",
+      "vpshufb", "vpmovzxwd",
+      "vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti32x4",
+      "vmovdqu8", "vmovdqu32", "vmovdqu64", "vmovdqa64",
+      "vpcmpeqb", "vpcmpgtb", "vpcmpb", "vpcmpub", "vptestmb", "vptestnmb", "vptestmd", "vptestmq",
+      "vpmovb2m",
+    ],
+    ["reg", "mem"],
+    avx512Exact,
+  );
+  // AVX-512 VNNI exact integer dot-product accumulate (`+vnni` profile feature + `avx512_vnni` CPUID bit)
+  addForms(m, "evex", ["vpdpbusd"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-avx512-v1",
+    requiredProfileFeatures: ["vnni"],
+    requiredCpuLevel: "x86-64-v4",
+    requiredCpuFeatures: ["avx512_vnni"],
+    proveExact: true,
+    ctEligible: true,
+  });
+  // AVX-512 FP32/FP16 kernel conversion & arithmetic forms (havoc tier for integer proving; structurally verified)
+  addForms(m, "evex", ["vcvtph2ps", "vcvtdq2ps", "vmulps", "vfmadd231ps"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-avx512-v1",
+    requiredCpuLevel: "x86-64-v4",
+    proveExact: false,
+    ctEligible: true,
+  });
+  // Gather forms stay refused unless explicitly bounded.
+  addForms(m, "evex", ["vpgatherdd"], ["mem"], {
+    verifyProfileMin: null,
+    requiredCpuLevel: "x86-64-v4",
+    proveExact: false,
+    ctEligible: false,
+  });
+}

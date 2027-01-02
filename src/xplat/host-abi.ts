@@ -174,6 +174,75 @@ export const XPLAT_112K_LAYOUT = {
   rwTotalBytes: 0x1c000,
 } as const;
 
+/**
+ * Opt-in large portable layout (`xplat-large-v1`, 16 KiB aligned on Apple silicon):
+ * 256 KiB `core_code` + 1 MiB `core_rodata` at fixed relative offset `core_base + 0x40000`,
+ * matching `XPLAT_GUI_V1_LAYOUT` (`app-v1.ts`). Base `XPLAT_112K_LAYOUT` and the sealed
+ * `computeHostAbiSummaryDigest()` remain 100% bit-identical.
+ */
+export const XPLAT_LARGE_V1_LAYOUT = {
+  id: "xplat-large-v1",
+  codeRegionBytes: 0x44000,
+  coreOffset: 0x4000,
+  coreMaxBytes: 0x40000,
+  rodataOffsetFromCore: 0x40000,
+  rodataOffset: 0x44000,
+  rodataBytes: 0x100000,
+  importsOffset: 0x144000,
+  importsBytes: 0x4000,
+  contextOffset: 0x148000,
+  contextBytes: 0x4000,
+  shimStateOffset: 0x14c000,
+  shimStateBytes: 0x8000,
+  scratchOffset: 0x154000,
+  scratchBytes: 0x10000,
+  rwTotalBytes: 0x1c000,
+} as const;
+
+export type ResolvedPortableLayout =
+  | {
+      readonly ok: true;
+      readonly id: "xplat-112k-v1" | "xplat-large-v1";
+      readonly coreMaxBytes: number;
+      readonly rodataOffsetFromCore: number;
+      readonly rodataMaxBytes: number;
+      readonly scratchBytes: number;
+      readonly contextBytes: number;
+    }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+/** Resolves a portable layout identifier (`xplat-112k-v1` default, or opt-in `xplat-large-v1`) fail-closed. */
+export function resolvePortableLayout(rawLayout?: string): ResolvedPortableLayout {
+  const id = rawLayout ?? XPLAT_112K_LAYOUT.id;
+  if (id === XPLAT_112K_LAYOUT.id) {
+    return {
+      ok: true,
+      id: "xplat-112k-v1",
+      coreMaxBytes: 0x14000,
+      rodataOffsetFromCore: 0x14000,
+      rodataMaxBytes: XPLAT_112K_LAYOUT.rodataBytes,
+      scratchBytes: XPLAT_112K_LAYOUT.scratchBytes,
+      contextBytes: XPLAT_112K_LAYOUT.contextBytes,
+    };
+  }
+  if (id === XPLAT_LARGE_V1_LAYOUT.id) {
+    return {
+      ok: true,
+      id: "xplat-large-v1",
+      coreMaxBytes: XPLAT_LARGE_V1_LAYOUT.coreMaxBytes,
+      rodataOffsetFromCore: XPLAT_LARGE_V1_LAYOUT.rodataOffsetFromCore,
+      rodataMaxBytes: XPLAT_LARGE_V1_LAYOUT.rodataBytes,
+      scratchBytes: XPLAT_LARGE_V1_LAYOUT.scratchBytes,
+      contextBytes: XPLAT_LARGE_V1_LAYOUT.contextBytes,
+    };
+  }
+  return {
+    ok: false,
+    code: "xplat-unknown-layout",
+    message: `unsupported portable layout '${id}' (expected xplat-112k-v1 or xplat-large-v1)`,
+  };
+}
+
 /** Packs a tagged handle `(gen << 16) | idx` (`idx` in `0..1023`, `gen` in `1..65535`). */
 export function packTaggedHandle(gen: number, idx: number): number {
   if (!Number.isInteger(idx) || idx < 0 || idx >= HOST_HANDLE_TABLE_CAPACITY) {

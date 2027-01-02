@@ -30,6 +30,44 @@ export const LINUX_ARM64_RODATA_VA = 0x18000;
 export const LINUX_ARM64_RODATA_MAX_BYTES = 0x4000;
 export const LINUX_ARM64_TRAMPOLINE_BASE = 0x3c00;
 
+/**
+ * Opt-in `xplat-large-v1` Linux AArch64 container constants (256 KiB code + 1 MiB rodata).
+ * Keeps all 45 audited shim chunks at `0x1000..0x1FFF` and data at `0x20000..0x3BFFF` verbatim,
+ * placing trampolines at `0x3FC00..0x3FFFF`, `core_main` at `0x40000..0x7FFFF`, and
+ * `core_rodata` at `0x80000..0x17FFFF` (`rodataOffsetFromCore = 0x40000`, 16 KiB aligned).
+ */
+export const LINUX_ARM64_LARGE_SHIM_FILE_BYTES = 0x8000;
+export const LINUX_ARM64_LARGE_CORE_SEG_VA = 0x3c000;
+export const LINUX_ARM64_LARGE_CORE_SEG_OFF = 0x8000;
+export const LINUX_ARM64_LARGE_CORE_SEG_BYTES = 0x44000;
+export const LINUX_ARM64_LARGE_TRAMPOLINE_BASE = 0x3fc00;
+export const LINUX_ARM64_LARGE_CORE_VA = 0x40000;
+export const LINUX_ARM64_LARGE_CORE_MAX_BYTES = 0x40000;
+export const LINUX_ARM64_LARGE_RODATA_VA = 0x80000;
+export const LINUX_ARM64_LARGE_RODATA_OFF = 0x4c000;
+export const LINUX_ARM64_LARGE_RODATA_MAX_BYTES = 0x100000;
+export const LINUX_ARM64_LARGE_FILE_BYTES = 0x14c000;
+
+/** Verbatim 4-byte AArch64 bridge at `0x4000` (`b +0x3c000 -> 0x40000`) for `xplat-large-v1`. */
+export const LINUX_ARM64_LARGE_ENTRY_BRIDGE_HEX = "00 f0 00 14";
+
+/** Fixed VA inside RX shim region where the pinned `AT_HWCAP` gate for `armv8.2-a` lives. */
+export const LINUX_ARM64_CPU_GATE_VA = 0x3800;
+
+/**
+ * Hand-authored verbatim Linux AArch64 `AT_HWCAP` startup gate for `armv8.2-a` at `0x3800`.
+ * Walks `[sp]` (`argc`, `argv`, `envp`, `auxv`), locates `AT_HWCAP` (`16`), verifies
+ * `HWCAP_CRC32 (1<<7) | HWCAP_ASIMDDP (1<<20)` (`0x00100080`), exits `126` via
+ * `exit_group` (`x8=94`) on failure, and branches to `_start` (`0x1000`) on pass.
+ */
+export const LINUX_ARM64_CPU_GATE_V82_HEX = `
+  e9 03 40 f9  ea 23 00 91  4a 0d 09 8b  4a 21 00 91
+  4b 85 40 f8  eb ff ff b5  4b 31 c1 a8  0b 01 00 b4
+  7f 41 00 f1  a1 ff ff 54  0d 10 80 d2  0d 02 a0 f2
+  8c 01 0d 8a  9f 01 0d eb  80 00 00 54  c0 0f 80 d2
+  c8 0b 80 d2  01 00 00 d4  ee f5 ff 17
+`;
+
 export type LinuxArm64ShimChunk = {
   readonly name: string;
   readonly va: number;
@@ -456,6 +494,46 @@ export const LINUX_ARM64_ENABLED_TRAMPOLINES_HEX: readonly string[] = [
   "4c f7 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 32 (host_poll_wait @ 0x1b20)
 ];
 
+/**
+ * Verbatim enabled 16-byte trampoline entries for `xplat-large-v1` (`0x3FC00..0x3FFFF`,
+ * `slot i` at `0x3FFF0 - 16*i` branching back to the unchanged shim thunks at `0x1330..0x1B20`).
+ */
+export const LINUX_ARM64_LARGE_ENABLED_TRAMPOLINES_HEX: readonly string[] = [
+  "d0 04 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 0 (host_exit @ 0x1330)
+  "d8 04 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 1 (host_read @ 0x1340)
+  "e4 04 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 2 (host_write @ 0x1360)
+  "f0 04 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 3 (host_close @ 0x1380)
+  "14 05 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 4 (host_mem_alloc @ 0x1400)
+  "2c 05 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 5 (host_mem_free @ 0x1450)
+  "38 05 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 6 (host_clock_mono_ns @ 0x1470)
+  "48 05 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 7 (host_clock_wall_ns @ 0x14a0)
+  "58 05 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 8 (host_sleep_ns @ 0x14d0)
+  "68 05 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 9 (host_get_random @ 0x1500)
+  "70 05 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 10 (host_sys_info @ 0x1510)
+  "84 05 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 11 (host_user_name @ 0x1550)
+  "94 05 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 12 (host_open @ 0x1580)
+  "b0 05 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 13 (host_stat @ 0x15e0)
+  "cc 05 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 14 (host_fstat @ 0x1640)
+  "e4 05 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 15 (host_dir_open @ 0x1690)
+  "f8 05 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 16 (host_dir_read @ 0x16d0)
+  "04 06 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 17 (host_dir_close @ 0x16f0)
+  "0c 06 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 18 (host_mkdir @ 0x1700)
+  "20 06 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 19 (host_unlink @ 0x1740)
+  "38 06 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 20 (host_rename @ 0x1790)
+  "48 06 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 21 (host_link @ 0x17c0)
+  "64 06 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 22 (host_utimes @ 0x1820)
+  "7c 06 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 23 (host_getcwd @ 0x1870)
+  "88 06 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 24 (host_chmod @ 0x1890)
+  "9c 06 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 25 (host_seek @ 0x18d0)
+  "c8 06 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 26 (host_tcp_listen @ 0x1970)
+  "dc 06 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 27 (host_tcp_accept @ 0x19b0)
+  "f0 06 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 28 (host_tcp_connect @ 0x19f0)
+  "14 07 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 29 (host_tcp_shutdown @ 0x1a70)
+  "20 07 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 30 (host_poll_create @ 0x1a90)
+  "2c 07 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 31 (host_poll_ctl @ 0x1ab0)
+  "4c 07 ff 17  00 00 20 d4  00 00 20 d4  00 00 20 d4", // slot 32 (host_poll_wait @ 0x1b20)
+];
+
 function parseTrampolineHex(label: string, hex: string): number[] {
   const res = parseHexInput(hex);
   if (!res.ok || res.bytes.length !== 16) {
@@ -465,19 +543,36 @@ function parseTrampolineHex(label: string, hex: string): number[] {
 }
 
 /**
- * Stamps the 1,024-byte 64-slot trampoline table (`0x3C00..0x3FFF`) using verbatim hex entries.
+ * Stamps the 1,024-byte 64-slot trampoline table (`0x3C00..0x3FFF` for `xplat-112k-v1`,
+ * or `0x3FC00..0x3FFFF` when `large === true`) using verbatim hex entries.
  */
-export function buildLinuxArm64TrampolineTable(enabledSlotIndices: ReadonlySet<number>): Uint8Array {
+export function buildLinuxArm64TrampolineTable(
+  enabledSlotIndices: ReadonlySet<number>,
+  large: boolean = false,
+): Uint8Array {
   const table = new Uint8Array(HOST_TABLE_SLOTS * 16);
   const disabledBytes = parseTrampolineHex("disabled", LINUX_ARM64_DISABLED_TRAMPOLINE_HEX);
+  const enabledHex = large ? LINUX_ARM64_LARGE_ENABLED_TRAMPOLINES_HEX : LINUX_ARM64_ENABLED_TRAMPOLINES_HEX;
+  const coreVa = large ? LINUX_ARM64_LARGE_CORE_VA : LINUX_ARM64_CORE_VA;
+  const trampBase = large ? LINUX_ARM64_LARGE_TRAMPOLINE_BASE : LINUX_ARM64_TRAMPOLINE_BASE;
   for (let i = 0; i < HOST_TABLE_SLOTS; i++) {
-    const entryVa = LINUX_ARM64_CORE_VA + slotOffset(i);
-    const tableOff = entryVa - LINUX_ARM64_TRAMPOLINE_BASE;
+    const entryVa = coreVa + slotOffset(i);
+    const tableOff = entryVa - trampBase;
     const entryBytes =
       i < HOST_ACTIVE_SLOT_COUNT && enabledSlotIndices.has(i)
-        ? parseTrampolineHex(`slot-${String(i)}`, LINUX_ARM64_ENABLED_TRAMPOLINES_HEX[i]!)
+        ? parseTrampolineHex(`slot-${String(i)}`, enabledHex[i]!)
         : disabledBytes;
     table.set(entryBytes, tableOff);
   }
   return table;
+}
+
+/** Parses the pinned verbatim Linux AArch64 `AT_HWCAP` gate for `armv8.2-a` (null for `armv8.0-a`). */
+export function parseLinuxArm64CpuGateBytes(cpuLevel: string): number[] | null {
+  if (cpuLevel !== "armv8.2-a") return null;
+  const res = parseHexInput(LINUX_ARM64_CPU_GATE_V82_HEX);
+  if (!res.ok) {
+    throw new Error(`invalid linux-aarch64 cpu gate hex: ${res.error.message}`);
+  }
+  return res.bytes;
 }

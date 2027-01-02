@@ -34,7 +34,15 @@ const EXIT_OK = 0;
 const EXIT_REFUSED = 1;
 const EXIT_USAGE = 2;
 
-const BOOLEAN_FMT_FLAGS: readonly string[] = ["check", "fix-sizes", "require-padded", "json", "compact", "no-compact"];
+const BOOLEAN_FMT_FLAGS: readonly string[] = [
+  "check",
+  "fix-sizes",
+  "no-decode",
+  "require-padded",
+  "json",
+  "compact",
+  "no-compact",
+];
 
 type Flag = { name: string; value: string | null };
 
@@ -108,6 +116,7 @@ export function formatRepairSuggestion(
   file: string,
   target: string | null,
   platform: string = process.platform,
+  noDecode: boolean = false,
 ): string {
   const quotedTarget = target === null ? "" : shellQuoteArgOrNull(target, platform);
   const quotedFile = shellQuoteArgOrNull(file, platform);
@@ -115,7 +124,8 @@ export function formatRepairSuggestion(
     return "the source is not in canonical form; re-run zero fmt without --check";
   }
   const targetPart = target !== null ? " --target " + quotedTarget : "";
-  return "the source is not in canonical form; run zero fmt" + targetPart + " --file " + quotedFile;
+  const noDecodePart = noDecode ? " --no-decode" : "";
+  return "the source is not in canonical form; run zero fmt" + targetPart + noDecodePart + " --file " + quotedFile;
 }
 
 function formatFixSizesRepairSuggestion(
@@ -196,6 +206,7 @@ export function runFmt(argv: readonly string[]): number {
   }
   const check = has(flags, "check");
   const fixSizes = has(flags, "fix-sizes");
+  const noDecode = has(flags, "no-decode");
   const profileArg = flagValue(flags, "profile");
   const hasProfileFlag = has(flags, "profile");
   const requirePadded = has(flags, "require-padded");
@@ -211,6 +222,9 @@ export function runFmt(argv: readonly string[]): number {
   }
   if (!fixSizes && (hasProfileFlag || requirePadded)) {
     return usageError("--profile and --require-padded require --fix-sizes");
+  }
+  if (noDecode && fixSizes) {
+    return usageError("--no-decode cannot be combined with --fix-sizes");
   }
   if (
     target !== null &&
@@ -357,10 +371,10 @@ export function runFmt(argv: readonly string[]): number {
   }
 
   const formatted = isWasm
-    ? formatWasmSource(parsed.map, text, true, MAX_WASM_FMT_OUTPUT_CHARS, isWasm64, isThreads, null, wasmFeatures)
+    ? formatWasmSource(parsed.map, text, true, MAX_WASM_FMT_OUTPUT_CHARS, isWasm64, isThreads, null, wasmFeatures, noDecode)
     : target === "linux-aarch64"
-      ? formatArm64Source(parsed.map, text)
-      : formatSource(parsed.map, text);
+      ? formatArm64Source(parsed.map, text, undefined, noDecode)
+      : formatSource(parsed.map, text, undefined, { noDecode });
   if (formatted.ok === false) {
     const errObj = {
       ok: false,
@@ -391,7 +405,7 @@ export function runFmt(argv: readonly string[]): number {
   }
 
   if (check) {
-    const suggestion = formatRepairSuggestion(file, target);
+    const suggestion = formatRepairSuggestion(file, target, process.platform, noDecode);
     if (compact) {
       emit(JSON.stringify({ ok: false, code: "not-formatted", message: suggestion, file, changed: true, check: true }));
       return EXIT_REFUSED;

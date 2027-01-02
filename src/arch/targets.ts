@@ -71,17 +71,17 @@ export const PROVE_CT_MODEL_IDS: readonly CtModelId[] = [
 ];
 
 /**
- * Canonical `--target` values accepted by source-level CLI commands (`lint`, `fmt`,
- * `lint-offsets`, `offset propose`, `hex-index search`, `hex-index slice`):
- * Linux targets from `SUPPORTED_ARCHS`, umbrella `wasm32`/`wasm64`/`wasm32-threads`/`wasm64-threads`,
- * and every concrete target in `WASM_TARGETS`.
+ * Canonical `--target` values advertised in MCP tool schemas (`zero mcp tools/list`),
+ * preserving the Tier-1 AX surface until a Tier-2 live evaluation updates it (mirroring
+ * `CT_MODEL_IDS` vs `PROVE_CT_MODEL_IDS`).
  */
 export type CliTargetValue = ArchId | WasmArchId | WasmTargetId;
 
-function buildCliTargetValues(): readonly CliTargetValue[] {
+function buildCliTargetValues(includeExperimentalTargets: boolean): readonly CliTargetValue[] {
   const out: CliTargetValue[] = [];
   const seen = new Set<string>();
   const pushUnique = (v: CliTargetValue): void => {
+    if (!includeExperimentalTargets && v === "wasm64-wasi") return;
     if (!seen.has(v)) {
       seen.add(v);
       out.push(v);
@@ -107,17 +107,31 @@ function buildCliTargetValues(): readonly CliTargetValue[] {
   return out;
 }
 
-export const CLI_TARGET_VALUES: readonly CliTargetValue[] = buildCliTargetValues();
+export const CLI_TARGET_VALUES: readonly CliTargetValue[] = buildCliTargetValues(false);
+
+/** Full set of canonical `--target` values accepted by source-level CLI commands. */
+export const ALL_CLI_TARGET_VALUES: readonly CliTargetValue[] = buildCliTargetValues(true);
 
 /**
- * Concrete `--target` values sealed in catalog bundle contracts (`catalog search` and `catalog show`).
+ * Concrete `--target` values advertised in MCP catalog tool schemas (`catalog search` and `catalog show`).
  * Excludes umbrella architecture aliases (`wasm32`, `wasm64`, `wasm32-threads`, `wasm64-threads`).
  */
 export type CatalogTargetValue = ArchId | WasmTargetId;
-export const CATALOG_TARGET_VALUES: readonly CatalogTargetValue[] = [
-  ...SUPPORTED_ARCHS,
-  ...WASM_TARGETS,
-];
+function buildCatalogTargetValues(): readonly CatalogTargetValue[] {
+  const out: CatalogTargetValue[] = [];
+  for (let i = 0; i < SUPPORTED_ARCHS.length; i += 1) {
+    out.push(SUPPORTED_ARCHS[i] as ArchId);
+  }
+  for (let i = 0; i < WASM_TARGETS.length; i += 1) {
+    const target = WASM_TARGETS[i] as WasmTargetId;
+    if (target !== "wasm64-wasi") {
+      out.push(target);
+    }
+  }
+  return out;
+}
+
+export const CATALOG_TARGET_VALUES: readonly CatalogTargetValue[] = buildCatalogTargetValues();
 
 /** Type guard for `PROOF_TARGETS`. */
 export function isProofTarget(value: string): value is ProofTarget {
@@ -139,10 +153,10 @@ export function isCtModelId(value: string): value is CtModelId {
   return false;
 }
 
-/** Type guard for `CLI_TARGET_VALUES`. */
+/** Type guard for `ALL_CLI_TARGET_VALUES`. */
 export function isCliTargetValue(value: string): value is CliTargetValue {
-  for (let i = 0; i < CLI_TARGET_VALUES.length; i += 1) {
-    if (CLI_TARGET_VALUES[i] === value) {
+  for (let i = 0; i < ALL_CLI_TARGET_VALUES.length; i += 1) {
+    if (ALL_CLI_TARGET_VALUES[i] === value) {
       return true;
     }
   }

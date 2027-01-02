@@ -29,16 +29,19 @@ import { wasmSlotSlackProblem } from "./slot.ts";
 import type { BrowserHostImportSpec } from "./host-imports.ts";
 import {
   isBrowserHostImportsProfile,
+  isWasiProfile,
   resolveEffectiveAllowMemoryGrow,
   validateWasmImportForProfile,
   validateWasmMemoryLimits,
 } from "./targets.ts";
+import { normalizeWasiGrants, type WasiCapabilityGrant } from "./wasi.ts";
 import {
   WASM64_SPEC_MAX_PAGES_HI,
   WASM64_SPEC_MAX_PAGES_LO,
   WASM_END_BYTE,
   WASM_MAX_MODULE_BYTES,
   normalizeWasmFeatures,
+  safeU64Pages,
   unsupportedWasmFeatureMessage,
   valTypeCode,
   type WasmFeatureSet,
@@ -124,6 +127,8 @@ export type WasmValidateOptions = {
   allowUnboundedMemory?: boolean;
   /** Optional operator-attested browser host imports (`wasm32-browser` / `wasm64-browser` only). */
   hostImports?: readonly BrowserHostImportSpec[];
+  /** Optional explicit WASI preview1 capability grants (`fs-write`, `poll`; `wasm32-wasi` / `wasm64-wasi` only). */
+  wasiGrants?: readonly WasiCapabilityGrant[];
   /** Require 5-byte padded LEB128 section and code-body size headers plus 0x00 slot slack. */
   requirePadded?: boolean;
   /** Maximum module byte size. Defaults to profile.maxModuleBytes or WASM_MAX_MODULE_BYTES. */
@@ -2026,6 +2031,39 @@ export function validateDecodedWasmModule(
       disagreements: [],
     };
   }
+  const normWasiGrants = normalizeWasiGrants(options.wasiGrants);
+  if (normWasiGrants.ok === false) {
+    return {
+      ok: false,
+      code: "wasi-grant-disallowed",
+      message: normWasiGrants.message,
+      section: "import",
+      funcIndex: null,
+      offset: null,
+      bytesHex: null,
+      facts: null,
+      oracle: { used: false, name: null, checked: 0 },
+      disagreements: [],
+    };
+  }
+  const wasiGrants = normWasiGrants.grants;
+  if (wasiGrants.length > 0 && (profile === null || !isWasiProfile(profile))) {
+    return {
+      ok: false,
+      code: "wasi-grant-disallowed",
+      message:
+        profile === null
+          ? "--wasi-grant requires a wasm32-wasi or wasm64-wasi profile"
+          : `profile ${profile.id} does not support --wasi-grant`,
+      section: "import",
+      funcIndex: null,
+      offset: null,
+      bytesHex: null,
+      facts: null,
+      oracle: { used: false, name: null, checked: 0 },
+      disagreements: [],
+    };
+  }
   const allowUnboundedMemory = options.allowUnboundedMemory === true;
   if (allowUnboundedMemory && options.allowBoundedMemoryGrow === true) {
     return {
@@ -2180,7 +2218,14 @@ export function validateDecodedWasmModule(
     const imp = mod.imports[i]!;
     if (profile !== null) {
       const impFuncType = imp.desc.kind === "func" ? (mod.types[imp.desc.typeIndex] ?? null) : null;
-      const impCheck = validateWasmImportForProfile(imp, impFuncType, profile, hostImports, allowUnboundedMemory);
+      const impCheck = validateWasmImportForProfile(
+        imp,
+        impFuncType,
+        profile,
+        hostImports,
+        allowUnboundedMemory,
+        wasiGrants,
+      );
       if (impCheck.ok === false) {
         return failRes({
           code: impCheck.code,
@@ -2221,6 +2266,7 @@ export function validateDecodedWasmModule(
       if (profile !== null) {
         const memCheck = validateWasmMemoryLimits(lim, profile);
         if (memCheck.ok === false) {
+          const minPages64 = safeU64Pages(lim.min, lim.minHi ?? 0);
           const allowNoMax =
             allowUnboundedMemory &&
             !allowMemoryGrow &&
@@ -2228,9 +2274,9 @@ export function validateDecodedWasmModule(
             lim.max === null &&
             lim.shared !== true &&
             (lim.memory64 === true) === (profile.memory.addressType === "i64") &&
-            (lim.minHi ?? 0) === 0 &&
-            lim.min >= 0 &&
-            lim.min <= profile.memory.maxPages;
+            minPages64 !== null &&
+            minPages64 >= 0 &&
+            minPages64 <= profile.memory.maxPages;
           if (!allowNoMax) {
             return failRes({
               code: memCheck.code,
@@ -2369,6 +2415,7 @@ export function validateDecodedWasmModule(
     if (profile !== null) {
       const memCheck = validateWasmMemoryLimits(lim, profile);
       if (memCheck.ok === false) {
+        const minPages64 = safeU64Pages(lim.min, lim.minHi ?? 0);
         const allowNoMax =
           allowUnboundedMemory &&
           !allowMemoryGrow &&
@@ -2376,9 +2423,9 @@ export function validateDecodedWasmModule(
           lim.max === null &&
           lim.shared !== true &&
           (lim.memory64 === true) === (profile.memory.addressType === "i64") &&
-          (lim.minHi ?? 0) === 0 &&
-          lim.min >= 0 &&
-          lim.min <= profile.memory.maxPages;
+          minPages64 !== null &&
+          minPages64 >= 0 &&
+          minPages64 <= profile.memory.maxPages;
         if (!allowNoMax) {
           return failRes({
             code: memCheck.code,
