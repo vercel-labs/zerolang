@@ -1184,3 +1184,88 @@ test("AArch64 exclusive stores (stxr/stlxr/stxp/stlxp) do not mark uninitialized
   });
   assert.equal(rPlain.ok, true, rPlain.ok ? "" : rPlain.message);
 });
+
+test("x86-64 lods invalidates comparison facts on rax even though flags are preserved", () => {
+  // Attack: establish `cmp rax, 8` (flags say rax <= 8), then `lodsq` / `lodsd` loads an untrusted
+  // value from `[rsi]` into `rax` without modifying flags, followed by `ja exit` and `mov [rsi + rax], 0`.
+  // The verifier MUST drop the stale `cmpFact` on `rax` and refuse the indexed store fail-closed.
+  const buildLodsStaleCmp = (lodsBytes: readonly number[]): number[] => {
+    const out: number[] = [
+      0x48, 0x8b, 0x77, 0x28, // mov rsi, [rdi + 40] (scratch)
+      0x31, 0xc0, // xor eax, eax (rax = 0)
+      0x48, 0x83, 0xf8, 0x08, // cmp rax, 8 (sets cmpFact on rax <= 8)
+      ...lodsBytes, // lodsq / lodsd: overwrites rax without touching flags!
+      0x77, 0x04, // ja exit (+4 bytes: skip mov byte [rsi + rax], 0)
+      0xc6, 0x04, 0x06, 0x00, // mov byte ptr [rsi + rax], 0 (UNTRUSTED rax!)
+      0x31, 0xff, // exit: xor edi, edi
+    ];
+    out.push(...x64Call(out.length, slotOffset(0)));
+    return out;
+  };
+
+  for (const [name, bytes] of [
+    ["lodsq", [0x48, 0xad]],
+    ["lodsd", [0xad]],
+  ] as const) {
+    const r = verifyWriteSafety({
+      isa: "x86_64",
+      bytes: buildLodsStaleCmp(bytes),
+      allowedHostSlots: ["host_exit"],
+    });
+    assert.equal(r.ok, false, `${name} must drop stale cmpFact on rax before indexed store`);
+    if (!r.ok) assert.equal(r.code, "core-unproved-store");
+  }
+});
+
+test("cross-function tail call or branch targeting core_main (offset 0) is rejected fail-closed", () => {
+  // Attack: main (0x00) trusts rdi as HostContext and loads scratch from [rdi + 40].
+  // Main tail-calls helper (which is also an internal entry); helper replaces rdi with scratch (rsi)
+  // and jumps back to offset 0, attempting to re-seed HostContext with attacker-controlled memory.
+  const buildReenterMain = (kind: "jmp_0" | "jcc_0"): number[] => {
+    const main: number[] = [
+      0x48, 0x8b, 0x77, 0x28, // 00: mov rsi, [rdi + 40] (scratch from HostContext)
+      0x48, 0x8b, 0x07, // 04: mov rax, [rdi] (argc)
+      0x48, 0x85, 0xc0, // 07: test rax, rax
+      0x74, 0x05, // 0a: jz call_h (skip 5-byte jmp)
+    ];
+    const jmpHelperPos = main.length;
+    main.push(0xe9, 0, 0, 0, 0); // jmp helper (tail call at depth 0)
+    const callHelperPos = main.length;
+    main.push(0xe8, 0, 0, 0, 0); // call helper (adds helper to internalEntrySet)
+    main.push(0x31, 0xff);
+    main.push(...x64Call(main.length, slotOffset(0)));
+
+    const helperOff = main.length;
+    const helper: number[] = [
+      0x48, 0x89, 0xf7, // mov rdi, rsi (substitute scratch for HostContext!)
+    ];
+    if (kind === "jmp_0") {
+      helper.push(...x64JmpRel32(helperOff + helper.length, 0)); // jmp 0 (tail-call re-entry to core_main!)
+    } else {
+      helper.push(0x48, 0x85, 0xff); // test rdi, rdi
+      const jnzOff = helperOff + helper.length;
+      helper.push(0x0f, 0x85, ...le32(0 - (jnzOff + 6))); // jnz 0 (conditional re-entry to core_main!)
+      helper.push(0xc3); // ret
+    }
+
+    const full = [...main, ...helper];
+    const pJmp = x64JmpRel32(jmpHelperPos, helperOff);
+    const pCall = x64Call(callHelperPos, helperOff);
+    for (let i = 0; i < 5; i++) {
+      full[jmpHelperPos + i] = pJmp[i]!;
+      full[callHelperPos + i] = pCall[i]!;
+    }
+    return full;
+  };
+
+  for (const kind of ["jmp_0", "jcc_0"] as const) {
+    const bytes = buildReenterMain(kind);
+    const rCore = verifyCore({ isa: "x86_64", bytes, allowedHostSlots: ["host_exit"] });
+    assert.equal(rCore.ok, false, `${kind} targeting core_main (0x0) must fail verifyCore`);
+    if (!rCore.ok) assert.equal(rCore.code, "core-recursion-forbidden");
+
+    const rWs = verifyWriteSafety({ isa: "x86_64", bytes, allowedHostSlots: ["host_exit"] });
+    assert.equal(rWs.ok, false, `${kind} targeting core_main (0x0) must fail verifyWriteSafety`);
+    if (!rWs.ok) assert.equal(rWs.code, "core-recursion-forbidden");
+  }
+});

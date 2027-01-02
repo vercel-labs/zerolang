@@ -2142,6 +2142,13 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         } else {
           const target = insn.branchTarget;
           if (internalEntrySet.has(target) && target !== entryOff) {
+            if (target === 0) {
+              return fail(
+                "core-recursion-forbidden",
+                insn.offset,
+                `cross-function tail call to core entry 0x0 at 0x${insn.offset.toString(16)} is forbidden`,
+              );
+            }
             if (nextDepth !== 0) {
               return fail(
                 "core-unbalanced-ret",
@@ -2161,7 +2168,15 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
           }
         }
       } else if (insn.branchKind === "jcc") {
-        const targetIdx = indexByOffset.get(insn.branchTarget as number) as number;
+        const target = insn.branchTarget as number;
+        if (target === 0 && entryOff !== 0) {
+          return fail(
+            "core-recursion-forbidden",
+            insn.offset,
+            `cross-function conditional branch to core entry 0x0 at 0x${insn.offset.toString(16)} is forbidden`,
+          );
+        }
+        const targetIdx = indexByOffset.get(target) as number;
         const nextByteOff = insn.offset + insn.length;
         if (idx + 1 >= insns.length || insns[idx + 1]!.offset !== nextByteOff) {
           return fail("core-fallthrough-past-end", insn.offset, `conditional branch at 0x${insn.offset.toString(16)} falls through past end of authored code`);

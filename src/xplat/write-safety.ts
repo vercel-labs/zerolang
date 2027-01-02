@@ -2867,6 +2867,13 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     const initLiveAllocs = new Map<number, number>();
     const initCallerSlices = new Map<number, SafeSlice>();
     if (isMain) {
+      if (helperEntrySummaries.has(0)) {
+        return fail(
+          "core-recursion-forbidden",
+          0,
+          "internal re-entry into core_main (0x0) is forbidden",
+        );
+      }
       initRegs.set(isa === "x86_64" ? "rdi" : "x0", {
         kind: "ptr",
         region: "context",
@@ -3643,6 +3650,12 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           }
         }
 
+        const dropCmpFactForReg = (reg: string): void => {
+          if (next.cmpFact !== null && next.cmpFact.reg === reg) {
+            next.cmpFact = null;
+          }
+        };
+
         if (strRes.ok) {
           const post = strRes.post;
           if (post.rcx.kind === "interval") {
@@ -3653,9 +3666,11 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                 : { kind: "interval", lo: clampLo(post.rcx.lo), hi: clampHi(post.rcx.hi) },
             );
             invalidateCstrBytesForIdx(next, "rcx");
+            dropCmpFactForReg("rcx");
           } else if (post.rcx.kind === "top") {
             next.regs.set("rcx", VAL_TOP);
             invalidateCstrBytesForIdx(next, "rcx");
+            dropCmpFactForReg("rcx");
           }
           if (post.srcDelta.kind === "interval") {
             const deltaVal: AbsVal =
@@ -3664,9 +3679,11 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                 : { kind: "interval", lo: clampLo(post.srcDelta.lo), hi: clampHi(post.srcDelta.hi) };
             next.regs.set("rsi", addAbsVals(rsiVal, deltaVal));
             invalidateCstrBytesForIdx(next, "rsi");
+            dropCmpFactForReg("rsi");
           } else if (post.srcDelta.kind === "top") {
             next.regs.set("rsi", VAL_TOP);
             invalidateCstrBytesForIdx(next, "rsi");
+            dropCmpFactForReg("rsi");
           }
           if (post.dstDelta.kind === "interval") {
             const deltaVal: AbsVal =
@@ -3675,16 +3692,20 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                 : { kind: "interval", lo: clampLo(post.dstDelta.lo), hi: clampHi(post.dstDelta.hi) };
             next.regs.set("rdi", addAbsVals(rdiVal, deltaVal));
             invalidateCstrBytesForIdx(next, "rdi");
+            dropCmpFactForReg("rdi");
           } else if (post.dstDelta.kind === "top") {
             next.regs.set("rdi", VAL_TOP);
             invalidateCstrBytesForIdx(next, "rdi");
+            dropCmpFactForReg("rdi");
           }
           if (post.rax === "u32") {
             next.regs.set("rax", { kind: "interval", lo: 0, hi: 0xffff_ffff });
             invalidateCstrBytesForIdx(next, "rax");
+            dropCmpFactForReg("rax");
           } else if (post.rax === "top") {
             next.regs.set("rax", VAL_TOP);
             invalidateCstrBytesForIdx(next, "rax");
+            dropCmpFactForReg("rax");
           }
           for (let ai = 0; ai < strRes.accesses.length; ai++) {
             const acc = strRes.accesses[ai]!;
@@ -3703,19 +3724,28 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           if (spec.usesRcx) {
             next.regs.set("rcx", VAL_TOP);
             invalidateCstrBytesForIdx(next, "rcx");
+            dropCmpFactForReg("rcx");
           }
           if (spec.readsSrc) {
             next.regs.set("rsi", VAL_TOP);
             invalidateCstrBytesForIdx(next, "rsi");
+            dropCmpFactForReg("rsi");
           }
           if (spec.readsDst || spec.writesDst) {
             next.regs.set("rdi", VAL_TOP);
             invalidateCstrBytesForIdx(next, "rdi");
+            dropCmpFactForReg("rdi");
           }
           if (spec.writesRax) {
             next.regs.set("rax", VAL_TOP);
             invalidateCstrBytesForIdx(next, "rax");
+            dropCmpFactForReg("rax");
           }
+        }
+        // Any register written by the string instruction invalidates any comparison fact mentioning it,
+        // even when the instruction does not modify architectural flags (e.g., `lods`/`movs`/`stos`).
+        for (let wi = 0; wi < insn.writesRegs.length; wi++) {
+          dropCmpFactForReg(normReg(isa, insn.writesRegs[wi]!));
         }
         if (spec.clobbersFlags) {
           next.cmpFact = null;
