@@ -914,6 +914,17 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
         }
         case "havocReg": {
           const reg = stmt.place.reg;
+          if (archNormalizeReg(arch, reg) === profile.stackReg) {
+            return {
+              ok: false,
+              violation: bad(
+                "stack-imbalance",
+                insn,
+                "stack pointer",
+                `rsp may only change through push, pop, and a constant multiple of eight through sub or add in profile ${profile.id}`,
+              ),
+            };
+          }
           writtenRegs.push(reg);
           const idx = archGprIndex(arch, reg);
           // PAC/AUT re-sign the pointer but leave the register's role alone, so the untouched

@@ -2282,13 +2282,15 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
-  // Locked atomic RMW operations (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg`):
-  // another thread may have written the target memory word, so any register loaded by `xadd`
-  // or `cmpxchg` is widened to an unknown value bounded only by 32-bit zero-extension (`top`
-  // for 8/16/64-bit). Memory writes and stack-slot invalidation are handled by `applyInsn`.
+  // Locked atomic RMW operations (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg`)
+  // and non-locked `xadd`/`cmpxchg`: widen written registers soundly. For 32-bit `cmpxchg`,
+  // a matching compare leaves `rax` untouched (preserving its upper 32 bits) and a mismatching
+  // reg-reg compare leaves `dst` untouched, so `cmpxchg` must widen to full `top` rather than
+  // claiming 32-bit zero-extension. Memory writes and stack-slot invalidation are handled by
+  // `applyInsn`.
   if (insn.lockPrefix === true || op === "xadd" || op === "cmpxchg") {
     for (const written of insn.writesRegs) {
-      if (insn.opWidth === 32) {
+      if (insn.opWidth === 32 && op !== "cmpxchg") {
         writeReg(state, written, "low32", intVal(0, 0xffffffff, null, null));
       } else {
         writeReg(state, written, "full64", topVal());
