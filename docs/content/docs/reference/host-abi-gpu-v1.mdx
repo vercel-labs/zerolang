@@ -221,9 +221,13 @@ mutated.
 
 ### Per-submit pixel-work budget
 
-Every `BEGIN_PASS` clear and every `DRAW` or `DRAW_INDEXED` adds `pass_width * pass_height` pixels
-to the submit's running pixel-work total. Let `ref_pixels` be
-`max(swapchain_w * swapchain_h, max_pass_target_pixels)` across the stream.
+Validation checks pixel work incrementally in stream order. Each `BEGIN_PASS` updates
+`max_pass_target_pixels` to the largest render pass target area encountered up to that command, then
+each `BEGIN_PASS` clear and each `DRAW` or `DRAW_INDEXED` adds `pass_width * pass_height` pixels to
+the running total and checks it against the budget for `ref_pixels = max(swapchain_w * swapchain_h,
+max_pass_target_pixels)` at that point in the stream. A larger target in a later pass does not
+retroactively raise the budget for earlier commands, so earlier passes that exceed the current
+budget are refused before the later pass is reached.
 
 | Stream and backend | Formula | Floor | Ceiling | Full-4K (`3840 × 2160`) clears or draws |
 | --- | --- | --- | --- | --- |
