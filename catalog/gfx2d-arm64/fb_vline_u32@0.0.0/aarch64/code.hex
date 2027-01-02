@@ -1,0 +1,12 @@
+0000: 06 00 80 d2          ; mov x6,#0x0
+0004: 22 01 00 b4          ; cbz x2,done
+0008: 04 01 00 b4          ; cbz x4,done
+000c: 7f 00 01 eb          ; cmp x3,x1
+0010: c2 00 00 54          ; b.hs done
+0014: 05 78 23 b8          ; str w5,[x0,x3,lsl #2]
+0018: 63 00 02 8b          ; add x3,x3,x2
+001c: c6 04 00 91          ; add x6,x6,#0x1
+0020: df 00 04 eb          ; cmp x6,x4
+0024: 43 ff ff 54          ; b.lo loop
+0028: e0 03 06 aa          ; mov x0,x6
+002c: c0 03 5f d6          ; ret

@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "alpha_0",
+      "params": {
+        "dst": 4279312947,
+        "src": 4289379276,
+        "alpha": 0
+      },
+      "returns": {
+        "out": 1122867
+      }
+    },
+    {
+      "name": "alpha_255",
+      "params": {
+        "dst": 4279312947,
+        "src": 4289379276,
+        "alpha": 255
+      },
+      "returns": {
+        "out": 11189196
+      }
+    },
+    {
+      "name": "alpha_over_255_clamped",
+      "params": {
+        "dst": 0,
+        "src": 16702650,
+        "alpha": 300
+      },
+      "returns": {
+        "out": 16702650
+      }
+    },
+    {
+      "name": "half_black_white",
+      "params": {
+        "dst": 0,
+        "src": 16777215,
+        "alpha": 128
+      },
+      "returns": {
+        "out": 8355711
+      }
+    },
+    {
+      "name": "half_same_color",
+      "params": {
+        "dst": 16744512,
+        "src": 16744512,
+        "alpha": 128
+      },
+      "returns": {
+        "out": 16744512
+      }
+    },
+    {
+      "name": "quarter_channels",
+      "params": {
+        "dst": 4227264,
+        "src": 16512,
+        "alpha": 64
+      },
+      "returns": {
+        "out": 3174576
+      }
+    }
+  ]
+}

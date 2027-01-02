@@ -1,0 +1,47 @@
+0000: 48 83 ec 18          ; sub rsp,24
+0004: 48 c7 04 24 00 00 00 00 ; mov qword [rsp],0 (drawn)
+000c: 31 c0                ; xor eax,eax (row=0)
+000e: 48 85 d2             ; test rdx,rdx (stride)
+0011: 74 7a                ; je done
+0013: 45 89 c2             ; mov r10d,r8d (w)
+0016: 4d 85 d2             ; test r10,r10
+0019: 74 72                ; je done
+001b: 4d 89 c3             ; mov r11,r8
+001e: 49 c1 eb 20          ; shr r11,32 (h)
+0022: 4d 85 db             ; test r11,r11
+0025: 74 66                ; je done
+0027: 4c 89 5c 24 08       ; mov [rsp+8],r11 (h)
+002c: 48 89 4c 24 10       ; mov [rsp+16],rcx (start_idx)
+0031: 44 8b 5c 24 08       ; mov r11d,[rsp+8] (u32 h)
+0036: 4c 39 d8             ; cmp rax,r11 (row >= h?)
+0039: 73 52                ; jae done
+003b: 48 39 f0             ; cmp rax,rsi (row >= count?)
+003e: 73 4d                ; jae done
+0040: 49 89 c2             ; mov r10,rax (row)
+0043: 4c 0f af d2          ; imul r10,rdx (row*stride)
+0047: 4c 03 54 24 10       ; add r10,[rsp+16] (row_base)
+004c: 4d 89 d3             ; mov r11,r10
+004f: 49 c1 eb 20          ; shr r11,32
+0053: 4d 85 db             ; test r11,r11
+0056: 75 35                ; jne done (overflow)
+0058: 45 89 d2             ; mov r10d,r10d (exact u32)
+005b: 49 39 f2             ; cmp r10,rsi (row_base >= count)
+005e: 73 2d                ; jae done
+0060: 45 31 db             ; xor r11d,r11d (col=0)
+0063: 49 39 f2             ; cmp r10,rsi (cur_idx >= count)
+0066: 73 25                ; jae done
+0068: 46 89 0c 97          ; mov DWORD PTR [rdi+r10*4],r9d
+006c: 48 ff 04 24          ; inc qword [rsp]
+0070: 49 ff c2             ; inc r10
+0073: 49 ff c3             ; inc r11
+0076: 45 39 c3             ; cmp r11d,r8d (col < w)
+0079: 72 e8                ; jb inner
+007b: 48 ff c0             ; inc rax (row++)
+007e: 48 39 f0             ; cmp rax,rsi (row < count)
+0081: 73 0a                ; jae done
+0083: 44 8b 5c 24 08       ; mov r11d,[rsp+8] (u32 h)
+0088: 4c 39 d8             ; cmp rax,r11 (row < h)
+008b: 72 a4                ; jb outer
+008d: 48 8b 04 24          ; mov rax,[rsp]
+0091: 48 83 c4 18          ; add rsp,24
+0095: c3                   ; ret
