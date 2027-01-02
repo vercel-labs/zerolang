@@ -1699,7 +1699,7 @@ refused as `cov-empty-target`.
     destination (`closure-undeclared-edge` and `entry-into-interior` fail closed), and
     discharges full compositional contracts via `verifyLeaf` with `CallContext` across all slots.
 - Orthogonal opt-in system-capability and atomic profile features (`+io`, `+mmap`, `+threads`,
-  `+atomic`, and AArch64 `+lse`):
+  `+atomic`, x86-64 `+cx16`, and AArch64 `+lse`):
   - Non-leaf native profiles (`zerolang-func-v2` and above on `linux-x86_64`;
     `zerolang-func-arm64-v2` and above on `linux-aarch64`) accept orthogonal least-privilege
     capability features `+io` (`syscall:read`, `syscall:write`, `syscall:exit`), `+mmap`
@@ -1711,24 +1711,27 @@ refused as `cov-empty-target`.
     and `+threads` fail-closed, and raw `syscall`/`svc` instructions remain permanently refused.
   - Opt-in `+atomic` admits bounded, naturally aligned atomic memory operations, barriers, and spin
     hints (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg` + `pause`, `sfence`, `mfence` on
-    x86-64 from `zerolang-func-v2+atomic`; `lfence` is admitted generally from `zerolang-leaf-v1`;
-    `ldar*`/`stlr*`/`ldxr*`/`ldaxr*`/`stxr*`/`stlxr*`, 64-bit/128-bit
-    pair exclusives `ldxp`/`ldaxp`/`stxp`/`stlxp`, `clrex`, `dmb`/`dsb`/`isb`/`ssbb`/`pssbb`, and
+    x86-64 from `zerolang-func-v2+atomic`, plus 16-byte aligned `lock cmpxchg16b` under
+    `+atomic+cx16` gated on the `cx16` CPUID feature bit; `lfence` is admitted generally from
+    `zerolang-leaf-v1`; `ldar*`/`stlr*`/`ldxr*`/`ldaxr*`/`stxr*`/`stlxr*`, 64-bit/128-bit pair
+    exclusives `ldxp`/`ldaxp`/`stxp`/`stlxp`, `clrex`, `dmb`/`dsb`/`isb`/`ssbb`/`pssbb`, and
     `yield` on AArch64 from `zerolang-func-arm64-v2+atomic` and `zerolang-neon-arm64-v1+atomic`,
     plus ARMv8.1 LSE single-word atomics `ldadd*`/`ldclr*`/`ldeor*`/`ldset*`/`ldsmax*`/`ldsmin*`/
     `ldumax*`/`ldumin*`/`stadd*`/`stclr*`/`steor*`/`stset*`/`stsmax*`/`stsmin*`/`stumax*`/`stumin*`/
     `swp*`/`cas*` and pair `casp*` under `+atomic+lse` gated on `hwcap_atomics`). Every atomic
-    memory access requires static proof of natural alignment — including full pair alignment (8 B
-    for 32-bit pairs and 16 B for 64-bit pairs on `casp*`/`ldxp`/`ldaxp`/`stxp`/`stlxp`;
+    memory access requires static proof of natural alignment — including 16-byte alignment for
+    `lock cmpxchg16b` and full pair alignment (8 B for 32-bit pairs and 16 B for 64-bit pairs on
+    `casp*`/`ldxp`/`ldaxp`/`stxp`/`stlxp`;
     `unaligned-memory-access` otherwise) — writable-region span bounds, stack-spill invalidation on
     `write`/`readwrite` in both main and IR verifiers, and concurrent-havoc register widening
     (`proveExact: false`, `ctEligible: false`). Non-temporal pair loads/stores (`ldnp`/`stnp`) and
     no-fault cache prefetches (`prfm`/`prfum`) are admitted on non-leaf AArch64 profiles
     (`zerolang-func-arm64-v2`, `zerolang-neon-arm64-v1`, and dominating profiles, with `ldnp`/`stnp`
     excluded from `+atomic` ordering claims and all four excluded from constant-time). Unlocked
-    `xadd`/`cmpxchg`, `lock adc/sbb/bts/btr/btc`, and AArch64 `dfb` stay fail-closed
-    (`core-atomic-forbidden` in `xplat`); portable `xplat` cores admit baseline sequential atomics
-    subject to proved spatial bounds and natural alignment (`core-unaligned-atomic`).
+    `cmpxchg16b`, `lock adc/sbb/bts/btr/btc`, segment-prefixed TLS accesses (`fs:`/`gs:` / `+tls`),
+    and AArch64 `dfb` stay fail-closed (`core-atomic-forbidden` in `xplat`); portable `xplat` cores
+    admit baseline sequential atomics subject to proved spatial bounds and natural alignment
+    (`core-unaligned-atomic`).
   - Opt-in `+adx` admits x86-64 ADX dual-carry-chain arithmetic (`adcx`, `adox` on 32/64-bit
     register or memory sources) from `zerolang-func-v2+adx`, gated on the hardware CPUID `adx`
     feature bit (`requiredCpuFeatures: ["adx"]`, `X64_FEAT_ADX` in ELF startup gates). On x86-64,

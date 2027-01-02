@@ -484,7 +484,7 @@ function pushSpelling(list: RegSpelling[], spelling: RegSpelling): void {
  *   stack access (retaining explicit memory operands on `push [mem]` / `pop [mem]` and
  *   the pushed register in `readsRegs` on `push reg`).
  * - Fixed implicit registers on `syscall`, `cdq`/`cqo`/`cwd`/`cbw`/`cwde`/`cdqe`, `cpuid`,
- *   `xgetbv`, one-operand `mul`/`imul`/`div`/`idiv`, `cmpxchg`, `sha256rnds2` (`xmm0`), and
+ *   `xgetbv`, one-operand `mul`/`imul`/`div`/`idiv`, `cmpxchg`, `cmpxchg16b`, `sha256rnds2` (`xmm0`), and
  *   `string` ops live only in `readsRegs`/`writesRegs` and are not printed by the oracle.
  * - Variable `cl`-counted shifts/rotates (`shiftCountKind === "reg"`), BMI/VEX control
  *   registers (`ctrlReg`), and EVEX opmasks (`evexMask` 1..7) ARE printed by the oracle

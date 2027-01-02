@@ -757,7 +757,7 @@ export function checkAccessAlignment(
 ): string | null {
   for (const access of insn.memAccess) {
     // Atomic memory operations (AArch64 `opClass === "atomic"` / x86-64 `lockPrefix`) require
-    // natural operand-width alignment (2/4/8 B) to prevent architectural alignment faults and
+    // natural operand-width alignment (2/4/8/16 B) to prevent architectural alignment faults and
     // cross-cacheline atomic tearing.
     const baseReq = access.requiredAlign ?? 1;
     const needsNaturalAlign = insn.lockPrefix === true || insn.opClass === "atomic";

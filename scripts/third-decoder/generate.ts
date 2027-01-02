@@ -285,6 +285,11 @@ const FORMS: readonly Form[] = [
   // The exchange and compare-and-exchange forms, with and without a lock prefix
   (rng) => {
     const locked = rng.chance(0.6);
+    if (rng.chance(0.25)) {
+      const rex = rng.chance(0.85) ? [0x48 | (rng.int(8) & 0x07)] : rng.chance(0.5) ? [rexByte(rng)] : [];
+      const reg = rng.chance(0.75) ? 1 : rng.int(8);
+      return [...(locked ? [0xf0] : []), ...rex, 0x0f, 0xc7, ...modrmBytes(rng, reg)];
+    }
     const rex = rng.chance(0.3) ? [rexByte(rng)] : [];
     const opcode = rng.pick([0xb0, 0xb1, 0xc0, 0xc1]);
     return [...(locked ? [0xf0] : []), ...rex, 0x0f, opcode, ...modrmBytes(rng, rng.int(8))];

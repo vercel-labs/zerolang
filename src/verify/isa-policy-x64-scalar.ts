@@ -88,6 +88,14 @@ export function registerX64ScalarForms(m: Map<string, FormPolicyEntry>): void {
   };
   addForms(m, "base", ["syscall", "cpuid", "xgetbv", "cld", "std", "pushf", "popf"], ["none"], alwaysRefusedV1);
   addForms(m, "base", ["movsb", "movsq", "stosb", "stosq", "cmpsb", "lodsb", "scasb"], ["none"], alwaysRefusedV1);
+  // Unlocked `cmpxchg16b` remains permanently refused; only `lock cmpxchg16b` under `+atomic+cx16` is admitted.
+  addForms(m, "base", ["cmpxchg16b"], ["mem"], {
+    verifyProfileMin: null,
+    requiredCpuLevel: "x86-64-v1",
+    requiredCpuFeatures: ["cx16"],
+    proveExact: false,
+    ctEligible: false,
+  });
   // Memory bit-test forms (`bt* m, r` / `bt* m, imm8`) are permanently refused: `bt m, r`
   // indexes `base + floor(sext(r) / 8)` outside ModRM width.
   addForms(m, "base", ["bt", "bts", "btr", "btc", "bswap"], ["mem"], alwaysRefusedV1);
@@ -153,6 +161,17 @@ export function registerX64AtomicForms(m: Map<string, FormPolicyEntry>): void {
     ["add", "or", "and", "sub", "xor", "inc", "dec", "not", "neg", "xadd", "cmpxchg"],
     lockedAtomicV1,
   );
+  // Opt-in `+atomic+cx16` (`func-v2+atomic+cx16` and up): admits 16-byte aligned
+  // `lock cmpxchg16b` gated on the `cx16` CPUID feature bit (CPUID.01H:ECX[13]).
+  const lockedAtomicCx16: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-v2",
+    requiredCpuLevel: "x86-64-v1",
+    requiredProfileFeatures: ["atomic", "cx16"],
+    requiredCpuFeatures: ["cx16"],
+    proveExact: false,
+    ctEligible: false,
+  };
+  addLockedForms(m, ["cmpxchg16b"], lockedAtomicCx16);
   // Carry-flag locked ops (`adc`/`sbb`) and bit-string memory ops (`bts`/`btr`/`btc`) remain
   // permanently refused (`verifyProfileMin: null`) even under `+atomic`.
   const lockedRefusedV1: FormPolicyEntry = {
