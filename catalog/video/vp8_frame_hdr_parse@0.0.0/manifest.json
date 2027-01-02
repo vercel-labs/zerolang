@@ -133,11 +133,11 @@
       },
       "files": {
         "intent.md": "sha256:001729132af277e7bcfd645953f6f350748639a66e15f5f5cf5a6fb4a42efd51",
-        "tests/public.json": "sha256:ca23054a2a6dd674645185bb85674d550d0b9d32c8f0240eda136bfc9a2ce03b",
+        "tests/public.json": "sha256:2ffc18ed0e5691c67cbc3ef115e0ba399faebfb576534796f917fd4c8ae9d083",
         "x86_64/code.hex": "sha256:b671c7fade3f8bb963b987825ac8c9b619f9c16091af02a95b96aec4789b4b26"
       },
       "bundle_digest": "sha256:0d882a25d1bfe5a473f955e186db3dac0c376d1ad2305bce912b22df04430fff",
-      "tests_digest": "sha256:4c6ffbe96a1c9ae1a6a70d88f3fe3153dd8e481b205637a0888c84d698e9bb3b"
+      "tests_digest": "sha256:9de3a71d0806f1ebdf4985b8e2572de1f17c2beaae6c6c3a7adcc338ebd3d943"
     },
     "arm64": {
       "id": "video-arm64/vp8_frame_hdr_parse",
@@ -148,7 +148,7 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:7b5da40160d641ae45cc145f4ec15f2735e64fc6953a6aa326fd6e9a21f59c20",
+        "code_sha256": "sha256:29acb134af778043968230542aad50876576804da614c896a8b957c0a195c251",
         "code_bytes": 1260,
         "rodata": null,
         "allowed_entry_offsets": [
@@ -299,11 +299,11 @@
       },
       "files": {
         "intent.md": "sha256:001729132af277e7bcfd645953f6f350748639a66e15f5f5cf5a6fb4a42efd51",
-        "tests/public.json": "sha256:ca23054a2a6dd674645185bb85674d550d0b9d32c8f0240eda136bfc9a2ce03b",
-        "arm64/code.hex": "sha256:38f44d49346dcd1dea0d6deaa668226a668604db43ff81287c6978e0087b4ba9"
+        "tests/public.json": "sha256:2ffc18ed0e5691c67cbc3ef115e0ba399faebfb576534796f917fd4c8ae9d083",
+        "arm64/code.hex": "sha256:86b740dc65e6808924f18162ccd2f7fc65c66ecf9a722a7bce8f5774ed29bd6c"
       },
-      "bundle_digest": "sha256:3bc2615e5b214e012e5090b99d9eeb9f1841283147b5c994b4a854d2086c6641",
-      "tests_digest": "sha256:4c6ffbe96a1c9ae1a6a70d88f3fe3153dd8e481b205637a0888c84d698e9bb3b"
+      "bundle_digest": "sha256:39bb70927b611a488eadc176fafa18338171ebe1c2cd73d14c80831563541f91",
+      "tests_digest": "sha256:9de3a71d0806f1ebdf4985b8e2572de1f17c2beaae6c6c3a7adcc338ebd3d943"
     },
     "wasm32": {
       "id": "video-wasm/vp8_frame_hdr_parse",
@@ -358,10 +358,10 @@
       "files": {
         "intent.md": "sha256:001729132af277e7bcfd645953f6f350748639a66e15f5f5cf5a6fb4a42efd51",
         "wasm32/code.hex": "sha256:7f32eb569b345f8b0b6fff03395e13d26388b7ffbc84652c576735fd69987aeb",
-        "wasm32/tests/public.json": "sha256:409cbb80da803695fcb38d988411ce17b0584c620199d4de41e020e753102e6c"
+        "wasm32/tests/public.json": "sha256:14ea377cdeb6d8a78c19391d0b14e5b81273122e20f110ad13440006f3f3191e"
       },
       "bundle_digest": "sha256:edc55a287c47a554f90ad4430f92b15b2337a1402eba65013cf8db2e8d413fb0",
-      "tests_digest": "sha256:03e433a7566d09769aa3e9ed8faeeb39a0b453bb68850272962db8ee3dc60512"
+      "tests_digest": "sha256:06dad46f729155ca7c863f5abeeedb77f6eefd6d4b2db8ca7bdc21241a088895"
     }
   }
 }
