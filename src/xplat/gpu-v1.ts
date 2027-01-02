@@ -582,10 +582,14 @@ type GpuTexBinding = {
   readonly samplerFlags: number;
 };
 
-type GpuUploadOverlay = {
-  readonly dstOff: number;
-  readonly streamOff: number;
-  readonly byteLen: number;
+const GPU_INDEX_SHADOW_PAGE_SHIFT = 10;
+const GPU_INDEX_SHADOW_PAGE_BYTES = 1 << GPU_INDEX_SHADOW_PAGE_SHIFT; // 1024 B (multiple of 2 and 4)
+const GPU_INDEX_SHADOW_KNOWN_BYTES = GPU_INDEX_SHADOW_PAGE_BYTES >>> 3; // 128 B bitset (1 bit/byte)
+
+type GpuIndexShadowPage = {
+  readonly data: Uint8Array;
+  readonly dv: DataView;
+  readonly known: Uint8Array;
 };
 
 function matchesMagic(stream: Uint8Array, magic: string): boolean {
@@ -603,74 +607,137 @@ type IndexedVertexCheckResult =
 
 const GPU_MAX_CACHED_RANGES_PER_BUFFER = 64;
 
-function validateIndexedVerticesInChunkedOverlays(
-  stream: Uint8Array,
+function markKnownBits(known: Uint8Array, start: number, end: number): void {
+  let i = start;
+  while (i < end && (i & 7) !== 0) {
+    known[i >>> 3] = (known[i >>> 3]! | (1 << (i & 7))) & 0xff;
+    i += 1;
+  }
+  while (i + 8 <= end) {
+    known[i >>> 3] = 0xff;
+    i += 8;
+  }
+  while (i < end) {
+    known[i >>> 3] = (known[i >>> 3]! | (1 << (i & 7))) & 0xff;
+    i += 1;
+  }
+}
+
+function isKnownBit(known: Uint8Array, off: number): boolean {
+  return (known[off >>> 3]! & (1 << (off & 7))) !== 0;
+}
+
+function applyIndexBufferUploadToSparseShadow(
+  pages: Map<number, GpuIndexShadowPage>,
   backingData: Uint8Array | undefined,
   createdZeroed: boolean,
-  overlays: readonly GpuUploadOverlay[] | undefined,
+  stream: Uint8Array,
+  streamOff: number,
+  dstOff: number,
+  byteLen: number,
+): void {
+  let cur = dstOff;
+  const end = dstOff + byteLen;
+  while (cur < end) {
+    const pageIdx = cur >>> GPU_INDEX_SHADOW_PAGE_SHIFT;
+    const pageStart = pageIdx * GPU_INDEX_SHADOW_PAGE_BYTES;
+    const offInPage = cur - pageStart;
+    const take = Math.min(GPU_INDEX_SHADOW_PAGE_BYTES - offInPage, end - cur);
+    let page = pages.get(pageIdx);
+    if (page === undefined) {
+      const data = new Uint8Array(GPU_INDEX_SHADOW_PAGE_BYTES);
+      const known = new Uint8Array(GPU_INDEX_SHADOW_KNOWN_BYTES);
+      if (createdZeroed) {
+        known.fill(0xff);
+      } else if (backingData !== undefined && pageStart < backingData.length) {
+        const avail = Math.min(GPU_INDEX_SHADOW_PAGE_BYTES, backingData.length - pageStart);
+        data.set(backingData.subarray(pageStart, pageStart + avail), 0);
+        markKnownBits(known, 0, avail);
+      }
+      page = { data, dv: new DataView(data.buffer), known };
+      pages.set(pageIdx, page);
+    }
+    const srcPos = streamOff + (cur - dstOff);
+    page.data.set(stream.subarray(srcPos, srcPos + take), offInPage);
+    markKnownBits(page.known, offInPage, offInPage + take);
+    cur += take;
+  }
+}
+
+function validateIndexedVerticesFromSparseShadow(
+  backingData: Uint8Array | undefined,
+  createdZeroed: boolean,
+  pages: ReadonlyMap<number, GpuIndexShadowPage> | undefined,
   byteStart: number,
   byteEnd: number,
   elemSize: number,
   baseVertex: number,
   minVbVerts: number,
 ): IndexedVertexCheckResult {
-  const chunk = new Uint8Array(4096);
-  const known = new Uint8Array(4096);
-  const chunkDv = new DataView(chunk.buffer);
+  const backingDv =
+    backingData !== undefined
+      ? new DataView(backingData.buffer, backingData.byteOffset, backingData.byteLength)
+      : null;
   let hasUnknown = false;
   let maxIndex = 0;
   let cur = byteStart;
   while (cur < byteEnd) {
-    const chunkBytes = Math.min(4096, byteEnd - cur);
-    if (createdZeroed) {
-      chunk.fill(0, 0, chunkBytes);
-      known.fill(1, 0, chunkBytes);
-    } else if (backingData !== undefined) {
-      known.fill(0, 0, chunkBytes);
-      if (cur < backingData.length) {
-        const avail = Math.min(chunkBytes, backingData.length - cur);
-        chunk.set(backingData.subarray(cur, cur + avail), 0);
-        known.fill(1, 0, avail);
-      }
-    } else {
-      known.fill(0, 0, chunkBytes);
-    }
-    if (overlays !== undefined) {
-      for (let oi = 0; oi < overlays.length; oi++) {
-        const ov = overlays[oi]!;
-        const ovStart = Math.max(cur, ov.dstOff);
-        const ovEnd = Math.min(cur + chunkBytes, ov.dstOff + ov.byteLen);
-        if (ovStart < ovEnd) {
-          const srcOff = ov.streamOff + (ovStart - ov.dstOff);
-          const dstStart = ovStart - cur;
-          const span = ovEnd - ovStart;
-          chunk.set(stream.subarray(srcOff, srcOff + span), dstStart);
-          known.fill(1, dstStart, dstStart + span);
+    const pageIdx = cur >>> GPU_INDEX_SHADOW_PAGE_SHIFT;
+    const pageStart = pageIdx * GPU_INDEX_SHADOW_PAGE_BYTES;
+    const offInPage = cur - pageStart;
+    const take = Math.min(GPU_INDEX_SHADOW_PAGE_BYTES - offInPage, byteEnd - cur);
+    const page = pages !== undefined ? pages.get(pageIdx) : undefined;
+    if (page !== undefined) {
+      const lim = offInPage + take;
+      if (elemSize === 2) {
+        for (let o = offInPage; o < lim; o += 2) {
+          if (isKnownBit(page.known, o) && isKnownBit(page.known, o + 1)) {
+            const idx = page.dv.getUint16(o, true);
+            if (idx > maxIndex) maxIndex = idx;
+            if (baseVertex + idx >= minVbVerts) return { status: "oob" };
+          } else {
+            hasUnknown = true;
+          }
+        }
+      } else {
+        for (let o = offInPage; o < lim; o += 4) {
+          if (
+            isKnownBit(page.known, o) &&
+            isKnownBit(page.known, o + 1) &&
+            isKnownBit(page.known, o + 2) &&
+            isKnownBit(page.known, o + 3)
+          ) {
+            const idx = page.dv.getUint32(o, true);
+            if (idx > maxIndex) maxIndex = idx;
+            if (baseVertex + idx >= minVbVerts) return { status: "oob" };
+          } else {
+            hasUnknown = true;
+          }
         }
       }
-    }
-    if (elemSize === 2) {
-      for (let o = 0; o < chunkBytes; o += 2) {
-        if (known[o] === 1 && known[o + 1] === 1) {
-          const idx = chunkDv.getUint16(o, true);
+    } else if (createdZeroed) {
+      // Untouched page of a newly created zero-initialized buffer holds only index 0 (already <= minVbVerts - 1 - baseVertex).
+    } else if (backingData !== undefined && backingDv !== null) {
+      const sliceEnd = cur + take;
+      const availEnd = Math.min(sliceEnd, backingData.length);
+      if (availEnd < sliceEnd) hasUnknown = true;
+      if (elemSize === 2) {
+        for (let o = cur; o + 2 <= availEnd; o += 2) {
+          const idx = backingDv.getUint16(o, true);
           if (idx > maxIndex) maxIndex = idx;
           if (baseVertex + idx >= minVbVerts) return { status: "oob" };
-        } else {
-          hasUnknown = true;
+        }
+      } else {
+        for (let o = cur; o + 4 <= availEnd; o += 4) {
+          const idx = backingDv.getUint32(o, true);
+          if (idx > maxIndex) maxIndex = idx;
+          if (baseVertex + idx >= minVbVerts) return { status: "oob" };
         }
       }
     } else {
-      for (let o = 0; o < chunkBytes; o += 4) {
-        if (known[o] === 1 && known[o + 1] === 1 && known[o + 2] === 1 && known[o + 3] === 1) {
-          const idx = chunkDv.getUint32(o, true);
-          if (idx > maxIndex) maxIndex = idx;
-          if (baseVertex + idx >= minVbVerts) return { status: "oob" };
-        } else {
-          hasUnknown = true;
-        }
-      }
+      hasUnknown = true;
     }
-    cur += chunkBytes;
+    cur += take;
   }
   return hasUnknown ? { status: "unknown" } : { status: "ok", maxIndex };
 }
@@ -768,7 +835,7 @@ function validateGpuCommandStreamWithCounter(
 
   const shadow = new Map<number, GpuShadowResource>(existingResources);
   const createdInStream = new Set<number>();
-  const bufferOverlays = new Map<number, GpuUploadOverlay[]>();
+  const indexShadowPages = new Map<number, Map<number, GpuIndexShadowPage>>();
   let curMem = existingMemBytes;
   let inPass = false;
   let activeTargetId = 0;
@@ -842,7 +909,7 @@ function validateGpuCommandStreamWithCounter(
       if (curMem + byteLen > maxMem) return { ok: false, code: "gpu-mem-quota-exceeded", offset: pos, message: "GPU memory budget exceeded" };
       shadow.set(resId, { kind: "buffer", byteSize: byteLen, usage, width: 0, height: 0, fmt: 0 });
       createdInStream.add(resId);
-      bufferOverlays.delete(resId);
+      indexShadowPages.delete(resId);
       curMem += byteLen;
     } else if (op === GPU_CMD.UPLOAD_BUFFER) {
       if (inPass) return { ok: false, code: "gpu-cmd-in-pass", offset: pos, message: "UPLOAD_BUFFER forbidden inside render pass" };
@@ -857,12 +924,20 @@ function validateGpuCommandStreamWithCounter(
       if (res === undefined || res.kind !== "buffer") return { ok: false, code: "gpu-resource-unknown", offset: pos, message: `unknown buffer ${String(resId)}` };
       if (dstOff > res.byteSize || byteLen > res.byteSize - dstOff) return { ok: false, code: "gpu-buffer-oob", offset: pos, message: "UPLOAD_BUFFER exceeds buffer bounds" };
       if (streamVersion >= 2 && byteLen > 0 && (res.usage & GPU_BUF_USAGE.INDEX) !== 0) {
-        let ovs = bufferOverlays.get(resId);
-        if (ovs === undefined) {
-          ovs = [];
-          bufferOverlays.set(resId, ovs);
+        let pages = indexShadowPages.get(resId);
+        if (pages === undefined) {
+          pages = new Map<number, GpuIndexShadowPage>();
+          indexShadowPages.set(resId, pages);
         }
-        ovs.push({ dstOff, streamOff: pos + 20, byteLen });
+        applyIndexBufferUploadToSparseShadow(
+          pages,
+          res.data,
+          createdInStream.has(resId),
+          stream,
+          pos + 20,
+          dstOff,
+          byteLen,
+        );
       }
     } else if (op === GPU_CMD.DESTROY_RESOURCE) {
       if (inPass) return { ok: false, code: "gpu-cmd-in-pass", offset: pos, message: "DESTROY_RESOURCE forbidden inside render pass" };
@@ -872,7 +947,7 @@ function validateGpuCommandStreamWithCounter(
       if (res === undefined) return { ok: false, code: "gpu-resource-unknown", offset: pos, message: `cannot destroy unknown resource ${String(resId)}` };
       shadow.delete(resId);
       createdInStream.delete(resId);
-      bufferOverlays.delete(resId);
+      indexShadowPages.delete(resId);
       curMem = Math.max(0, curMem - res.byteSize);
     } else if (op === GPU_CMD.CREATE_TEXTURE_2D) {
       if (inPass) return { ok: false, code: "gpu-cmd-in-pass", offset: pos, message: "CREATE_TEXTURE_2D forbidden inside render pass" };
@@ -1120,14 +1195,14 @@ function validateGpuCommandStreamWithCounter(
           }
           if (vertsCap < minVbVerts) minVbVerts = vertsCap;
         }
-        const overlaysForIb = bufferOverlays.get(boundIb.resId);
+        const pagesForIb = indexShadowPages.get(boundIb.resId);
         const createdZeroed = createdInStream.has(boundIb.resId);
         const canUseRangeCache =
           opts.maxIndexCache !== undefined &&
           !createdZeroed &&
           ibBuf.data !== undefined &&
           indexByteEnd <= ibBuf.data.length &&
-          (overlaysForIb === undefined || overlaysForIb.length === 0);
+          (pagesForIb === undefined || pagesForIb.size === 0);
         const rangeKey = canUseRangeCache
           ? `${String(boundIb.elemSize)}:${String(indexByteStart)}:${String(indexByteEnd)}`
           : "";
@@ -1149,11 +1224,10 @@ function validateGpuCommandStreamWithCounter(
             };
           }
         } else {
-          const vertCheck = validateIndexedVerticesInChunkedOverlays(
-            stream,
+          const vertCheck = validateIndexedVerticesFromSparseShadow(
             ibBuf.data,
             createdZeroed,
-            overlaysForIb,
+            pagesForIb,
             indexByteStart,
             indexByteEnd,
             boundIb.elemSize,

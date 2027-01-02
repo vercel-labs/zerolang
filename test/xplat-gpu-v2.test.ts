@@ -1180,3 +1180,131 @@ test("Headless Replay v2 meters ZLGPU2 DRAW_INDEXED scans against maxPayloadByte
     }
   }
 });
+
+test("ZLGPU2 sparse index shadow validates thousands of overlapping uploads + hundreds of indexed draws in linear time without overlay replay", () => {
+  // 1. Positive: 3,000 overlapping UPLOAD_BUFFER commands across multiple 1024-byte pages (including
+  //    last-write-wins overwriting an earlier OOB index back to valid!) + 200 DRAW_INDEXED calls of
+  //    8,192 U16 indices each (1.6M indices total). Under overlay replay this would do ~3,000 * 800 =
+  //    2.4M+ overlay replays; with the sparse page shadow it stays strictly O(uploadBytes + indexCount).
+  const gpu = new GpuNullBackend(8, 8);
+  const bValid = GpuCommandStreamBuilder.v2()
+    .createBuffer(1, 64, GPU_BUF_USAGE.VERTEX) // 4 vertices at stride 16
+    .createBuffer(2, 32768, GPU_BUF_USAGE.INDEX) // 16,384 U16 indices (32 pages of 1024 B)
+    .uploadBuffer(2, 1022, u16Bytes([999])); // early OOB index at end of page 0
+  const validPatch = u16Bytes([0, 1, 2, 3]);
+  for (let i = 0; i < 3000; i++) {
+    // Overlapping writes straddling page boundaries (0, 1020, 2044, ...)
+    const off = ((i * 1020) % 16000) & ~1;
+    bValid.uploadBuffer(2, off, validPatch);
+  }
+  // Overwrite the early OOB index at offset 1022 back to valid index 2 via two 1-byte unaligned uploads!
+  bValid.uploadBuffer(2, 1022, new Uint8Array([0x02]));
+  bValid.uploadBuffer(2, 1023, new Uint8Array([0x00]));
+  bValid
+    .beginPass(0, 0)
+    .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.MESH_LIT_3D)
+    .bindVertexBuffer(0, 1, 0, 16)
+    .bindIndexBuffer(2, 0, GPU_INDEX_FMT.U16);
+  for (let d = 0; d < 200; d++) {
+    bValid.drawIndexed(8192, 1, 0, 0, 0);
+  }
+  const validStream = bValid.endPass().build();
+  const rValid = gpu.submit(validStream);
+  assert.equal(rValid.ok, true, rValid.ok ? "" : rValid.message);
+  if (rValid.ok) {
+    assert.equal(rValid.summary.indexedDrawCount, 200);
+    assert.equal(rValid.summary.indexedVerticesScanned, 200 * 8192);
+  }
+
+  // 2. Negative: same 3,000 overlapping uploads, but a single 1-byte unaligned high-byte write sets
+  //    index at byte offset 1022 to 0x0102 (258 >= 4 verts) -> MUST fail closed with gpu-vertex-oob!
+  const gpuNeg = new GpuNullBackend(8, 8);
+  const bOob = GpuCommandStreamBuilder.v2()
+    .createBuffer(1, 64, GPU_BUF_USAGE.VERTEX)
+    .createBuffer(2, 32768, GPU_BUF_USAGE.INDEX);
+  for (let i = 0; i < 3000; i++) {
+    const off = ((i * 1020) % 16000) & ~1;
+    bOob.uploadBuffer(2, off, validPatch);
+  }
+  bOob.uploadBuffer(2, 1023, new Uint8Array([0x01])); // high byte of U16 at 1022 -> >= 256 -> OOB!
+  bOob
+    .beginPass(0, 0)
+    .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.MESH_LIT_3D)
+    .bindVertexBuffer(0, 1, 0, 16)
+    .bindIndexBuffer(2, 0, GPU_INDEX_FMT.U16)
+    .drawIndexed(8192, 1, 0, 0, 0)
+    .endPass();
+  const oobStream = bOob.build();
+  const rOob = gpuNeg.submit(oobStream);
+  assert.equal(rOob.ok, false);
+  if (!rOob.ok) assert.equal(rOob.code, "gpu-vertex-oob");
+  assert.equal(gpuNeg.getLiveResourceCount(), 0, "atomic rollback must leave zero resources");
+
+  // 3. Negative: data-less existing index buffer with 1-byte unaligned upload covering only half of a U16
+  //    MUST fail closed with gpu-index-data-unavailable!
+  const existingNoData = new Map<number, GpuShadowResource>([
+    [1, { kind: "buffer", byteSize: 64, usage: GPU_BUF_USAGE.VERTEX, width: 0, height: 0, fmt: 0 }],
+    [2, { kind: "buffer", byteSize: 16, usage: GPU_BUF_USAGE.INDEX, width: 0, height: 0, fmt: 0 }],
+  ]);
+  const halfByteStream = GpuCommandStreamBuilder.v2()
+    .uploadBuffer(2, 0, new Uint8Array([0x01])) // only low byte of index 0 known; high byte unknown!
+    .beginPass(0, 0)
+    .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.MESH_LIT_3D)
+    .bindVertexBuffer(0, 1, 0, 16)
+    .bindIndexBuffer(2, 0, GPU_INDEX_FMT.U16)
+    .drawIndexed(1, 1, 0, 0, 0)
+    .endPass()
+    .build();
+  const rHalf = validateGpuCommandStream(halfByteStream, existingNoData, 80, { swapchainWidth: 8, swapchainHeight: 8 });
+  assert.equal(rHalf.ok, false);
+  if (!rHalf.ok) assert.equal(rHalf.code, "gpu-index-data-unavailable");
+
+  // 4. Positive + negative C11 parity on Linux x86-64: run the same 3,000-overlapping-upload streams through native/zl-gpu-v1.h!
+  if (process.platform !== "linux" || process.arch !== "x64") return;
+  const cc = spawnSync("clang", ["--version"], { encoding: "utf8" });
+  if (cc.status !== 0) return;
+  const tmp = mkdtempSync(join(tmpdir(), "zl-gpu-v2-shadow-c-"));
+  try {
+    const validPath = join(tmp, "valid.bin");
+    const oobPath = join(tmp, "oob.bin");
+    writeFileSync(validPath, validStream);
+    writeFileSync(oobPath, oobStream);
+    const harnessC = join(tmp, "shadow-unit.c");
+    const harnessBin = join(tmp, "shadow-unit");
+    writeFileSync(
+      harnessC,
+      [
+        "#include <assert.h>",
+        "#include <stdio.h>",
+        "#include <stdlib.h>",
+        `#include "${join(ROOT, "native/zl-gpu-v1.h")}"`,
+        "static uint8_t *read_all(const char *p, size_t *out_n) {",
+        "  FILE *f = fopen(p, \"rb\"); assert(f != NULL);",
+        "  assert(fseek(f, 0, SEEK_END) == 0); long n = ftell(f); assert(n > 0);",
+        "  rewind(f); uint8_t *b = (uint8_t *)malloc((size_t)n); assert(b != NULL);",
+        "  assert(fread(b, 1, (size_t)n, f) == (size_t)n); fclose(f); *out_n = (size_t)n; return b;",
+        "}",
+        "int main(int argc, char **argv) {",
+        "  assert(argc == 3);",
+        "  size_t vn = 0, on = 0;",
+        "  uint8_t *vb = read_all(argv[1], &vn);",
+        "  uint8_t *ob = read_all(argv[2], &on);",
+        "  ZLGpuContext ctx; ZLGpuSubmitResult res;",
+        "  assert(zl_gpu_init(&ctx, 8, 8, 1024 * 1024, 0) == ZL_GPU_ERR_OK);",
+        "  assert(zl_gpu_submit(&ctx, ob, on, &res) == ZL_GPU_ERR_EINVAL);",
+        "  assert(ctx.res_count == 0 && ctx.live_mem_bytes == 0);",
+        "  assert(zl_gpu_submit(&ctx, vb, vn, &res) == ZL_GPU_ERR_OK);",
+        "  assert(res.draw_count == 200);",
+        "  uint8_t px[4] = {0}; assert(zl_gpu_readback_range(&ctx, 0, px, 4) == 4);",
+        "  zl_gpu_destroy(&ctx); free(vb); free(ob); return 0;",
+        "}",
+      ].join("\n"),
+    );
+    const cRes = spawnSync("clang", ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-o", harnessBin, harnessC], { encoding: "utf8" });
+    assert.equal(cRes.status, 0, `C11 sparse shadow compile failed: ${cRes.stderr}`);
+    const runRes = spawnSync(harnessBin, [validPath, oobPath], { encoding: "utf8" });
+    assert.equal(runRes.status, 0, `C11 sparse shadow test failed: ${runRes.stderr}`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

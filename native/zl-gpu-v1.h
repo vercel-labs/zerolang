@@ -157,13 +157,17 @@ typedef struct {
     uint32_t sampler_flags;
 } ZLGpuTexBinding;
 
+#define ZL_GPU_IDX_PAGE_SHIFT       10U
+#define ZL_GPU_IDX_PAGE_BYTES       1024U
+#define ZL_GPU_IDX_PAGE_HT_CAP      16384U
+#define ZL_GPU_IDX_PAGE_MAX         8192U
+
 typedef struct {
     uint32_t res_id;
     uint32_t gen;
-    uint32_t dst_off;
-    size_t stream_off;
-    uint32_t byte_len;
-} ZLGpuUploadOverlay;
+    uint32_t page_idx;
+    uint8_t *data;
+} ZLGpuIdxPageSlot;
 
 typedef struct {
     uint32_t command_count;
@@ -220,11 +224,82 @@ static uint64_t zl_gpu_pixel_budget(const ZLGpuContext *ctx, int stream_version,
     return scaled;
 }
 
+static ZLGpuIdxPageSlot *zl_gpu_idx_page_find(
+    ZLGpuIdxPageSlot *ht,
+    uint32_t res_id,
+    uint32_t gen,
+    uint32_t page_idx
+) {
+    if (!ht) return NULL;
+    uint32_t h = (res_id * 2654435761U ^ gen * 2246822519U ^ page_idx * 3266489917U) & (ZL_GPU_IDX_PAGE_HT_CAP - 1U);
+    for (uint32_t probe = 0; probe < ZL_GPU_IDX_PAGE_HT_CAP; probe++) {
+        ZLGpuIdxPageSlot *slot = &ht[(h + probe) & (ZL_GPU_IDX_PAGE_HT_CAP - 1U)];
+        if (!slot->data) return NULL;
+        if (slot->res_id == res_id && slot->gen == gen && slot->page_idx == page_idx) return slot;
+    }
+    return NULL;
+}
+
+static int zl_gpu_idx_apply_upload(
+    ZLGpuIdxPageSlot **ht_ptr,
+    uint32_t *page_count,
+    const ZLGpuShadowRes *s,
+    const uint8_t *src,
+    uint32_t dst_off,
+    uint32_t byte_len
+) {
+    if (!*ht_ptr) {
+        *ht_ptr = (ZLGpuIdxPageSlot *)calloc(ZL_GPU_IDX_PAGE_HT_CAP, sizeof(ZLGpuIdxPageSlot));
+        if (!*ht_ptr) return ZL_GPU_ERR_ENOMEM;
+    }
+    ZLGpuIdxPageSlot *ht = *ht_ptr;
+    uint64_t cur = (uint64_t)dst_off;
+    uint64_t end = (uint64_t)dst_off + (uint64_t)byte_len;
+    while (cur < end) {
+        uint32_t page_idx = (uint32_t)(cur >> ZL_GPU_IDX_PAGE_SHIFT);
+        uint64_t page_start = (uint64_t)page_idx * (uint64_t)ZL_GPU_IDX_PAGE_BYTES;
+        uint32_t off_in_page = (uint32_t)(cur - page_start);
+        uint64_t rem = end - cur;
+        uint32_t avail_page = ZL_GPU_IDX_PAGE_BYTES - off_in_page;
+        uint32_t take = rem < (uint64_t)avail_page ? (uint32_t)rem : avail_page;
+
+        uint32_t h = (s->id * 2654435761U ^ s->gen * 2246822519U ^ page_idx * 3266489917U) & (ZL_GPU_IDX_PAGE_HT_CAP - 1U);
+        ZLGpuIdxPageSlot *target = NULL;
+        for (uint32_t probe = 0; probe < ZL_GPU_IDX_PAGE_HT_CAP; probe++) {
+            ZLGpuIdxPageSlot *slot = &ht[(h + probe) & (ZL_GPU_IDX_PAGE_HT_CAP - 1U)];
+            if (!slot->data) {
+                if (*page_count >= ZL_GPU_IDX_PAGE_MAX) return ZL_GPU_ERR_ENOMEM;
+                uint8_t *page_buf = (uint8_t *)calloc(1U, ZL_GPU_IDX_PAGE_BYTES);
+                if (!page_buf) return ZL_GPU_ERR_ENOMEM;
+                if (s->existing_data && page_start < (uint64_t)s->byte_size) {
+                    uint64_t exist_rem = (uint64_t)s->byte_size - page_start;
+                    size_t copy_n = exist_rem < (uint64_t)ZL_GPU_IDX_PAGE_BYTES
+                        ? (size_t)exist_rem : (size_t)ZL_GPU_IDX_PAGE_BYTES;
+                    memcpy(page_buf, s->existing_data + (size_t)page_start, copy_n);
+                }
+                slot->res_id = s->id;
+                slot->gen = s->gen;
+                slot->page_idx = page_idx;
+                slot->data = page_buf;
+                (*page_count)++;
+                target = slot;
+                break;
+            }
+            if (slot->res_id == s->id && slot->gen == s->gen && slot->page_idx == page_idx) {
+                target = slot;
+                break;
+            }
+        }
+        if (!target) return ZL_GPU_ERR_ENOMEM;
+        memcpy(target->data + off_in_page, src + (size_t)(cur - (uint64_t)dst_off), (size_t)take);
+        cur += (uint64_t)take;
+    }
+    return ZL_GPU_ERR_OK;
+}
+
 static int zl_gpu_validate_indexed_verts(
-    const uint8_t *stream,
+    ZLGpuIdxPageSlot *ht,
     const uint8_t *existing_data,
-    const ZLGpuUploadOverlay *overlays,
-    uint32_t overlay_count,
     uint32_t res_id,
     uint32_t res_gen,
     uint64_t byte_start,
@@ -233,40 +308,36 @@ static int zl_gpu_validate_indexed_verts(
     uint32_t base_vertex,
     uint32_t min_vb_verts
 ) {
-    uint8_t chunk[4096];
     uint64_t cur = byte_start;
     while (cur < byte_end) {
+        uint32_t page_idx = (uint32_t)(cur >> ZL_GPU_IDX_PAGE_SHIFT);
+        uint64_t page_start = (uint64_t)page_idx * (uint64_t)ZL_GPU_IDX_PAGE_BYTES;
+        uint32_t off_in_page = (uint32_t)(cur - page_start);
         uint64_t rem = byte_end - cur;
-        size_t chunk_bytes = rem < sizeof(chunk) ? (size_t)rem : sizeof(chunk);
-        if (existing_data) {
-            memcpy(chunk, existing_data + (size_t)cur, chunk_bytes);
-        } else {
-            memset(chunk, 0, chunk_bytes);
+        uint32_t avail_page = ZL_GPU_IDX_PAGE_BYTES - off_in_page;
+        size_t take = rem < (uint64_t)avail_page ? (size_t)rem : (size_t)avail_page;
+
+        ZLGpuIdxPageSlot *slot = zl_gpu_idx_page_find(ht, res_id, res_gen, page_idx);
+        const uint8_t *slice = NULL;
+        if (slot) {
+            slice = slot->data + off_in_page;
+        } else if (existing_data) {
+            slice = existing_data + (size_t)cur;
         }
-        for (uint32_t oi = 0; oi < overlay_count; oi++) {
-            const ZLGpuUploadOverlay *ov = &overlays[oi];
-            if (ov->res_id != res_id || ov->gen != res_gen) continue;
-            uint64_t ov_start = cur > (uint64_t)ov->dst_off ? cur : (uint64_t)ov->dst_off;
-            uint64_t ov_end_a = cur + (uint64_t)chunk_bytes;
-            uint64_t ov_end_b = (uint64_t)ov->dst_off + (uint64_t)ov->byte_len;
-            uint64_t ov_end = ov_end_a < ov_end_b ? ov_end_a : ov_end_b;
-            if (ov_start < ov_end) {
-                size_t src_off = ov->stream_off + (size_t)(ov_start - (uint64_t)ov->dst_off);
-                memcpy(chunk + (size_t)(ov_start - cur), stream + src_off, (size_t)(ov_end - ov_start));
+        if (slice) {
+            if (elem_size == 2U) {
+                for (size_t o = 0; o < take; o += 2U) {
+                    uint32_t idx = (uint32_t)zl_gpu_u16le(slice + o);
+                    if ((uint64_t)base_vertex + (uint64_t)idx >= (uint64_t)min_vb_verts) return 0;
+                }
+            } else {
+                for (size_t o = 0; o < take; o += 4U) {
+                    uint32_t idx = zl_gpu_u32le(slice + o);
+                    if ((uint64_t)base_vertex + (uint64_t)idx >= (uint64_t)min_vb_verts) return 0;
+                }
             }
         }
-        if (elem_size == 2U) {
-            for (size_t o = 0; o < chunk_bytes; o += 2U) {
-                uint32_t idx = (uint32_t)zl_gpu_u16le(chunk + o);
-                if ((uint64_t)base_vertex + (uint64_t)idx >= (uint64_t)min_vb_verts) return 0;
-            }
-        } else {
-            for (size_t o = 0; o < chunk_bytes; o += 4U) {
-                uint32_t idx = zl_gpu_u32le(chunk + o);
-                if ((uint64_t)base_vertex + (uint64_t)idx >= (uint64_t)min_vb_verts) return 0;
-            }
-        }
-        cur += (uint64_t)chunk_bytes;
+        cur += (uint64_t)take;
     }
     return 1;
 }
@@ -373,8 +444,8 @@ static int zl_gpu_validate_stream(
     ZLGpuShadowRes *shadow = (ZLGpuShadowRes *)calloc(ZL_GPU_MAX_RESOURCES, sizeof(ZLGpuShadowRes));
     if (!shadow) return ZL_GPU_ERR_ENOMEM;
 
-    ZLGpuUploadOverlay *overlays = NULL;
-    uint32_t overlay_count = 0;
+    ZLGpuIdxPageSlot *idx_pages = NULL;
+    uint32_t idx_page_count = 0;
     uint32_t next_gen = 1U;
 
     uint32_t live_count = 0;
@@ -464,18 +535,8 @@ static int zl_gpu_validate_stream(
                 rc = ZL_GPU_ERR_EINVAL; break;
             }
             if (stream_version >= 2 && len > 0 && (s->usage & ZL_GPU_BUF_INDEX) != 0U) {
-                if (!overlays) {
-                    overlays = (ZLGpuUploadOverlay *)calloc(ZL_GPU_MAX_CMDS, sizeof(ZLGpuUploadOverlay));
-                    if (!overlays) { rc = ZL_GPU_ERR_ENOMEM; break; }
-                }
-                if (overlay_count < ZL_GPU_MAX_CMDS) {
-                    overlays[overlay_count].res_id = id;
-                    overlays[overlay_count].gen = s->gen;
-                    overlays[overlay_count].dst_off = off;
-                    overlays[overlay_count].stream_off = pos + 20U;
-                    overlays[overlay_count].byte_len = len;
-                    overlay_count++;
-                }
+                int urc = zl_gpu_idx_apply_upload(&idx_pages, &idx_page_count, s, stream + pos + 20U, off, len);
+                if (urc != ZL_GPU_ERR_OK) { rc = urc; break; }
             }
         } else if (op == ZL_GPU_CMD_DESTROY_RES) {
             if (in_pass || payload_bytes != 8U) { rc = ZL_GPU_ERR_EINVAL; break; }
@@ -698,7 +759,7 @@ static int zl_gpu_validate_stream(
             if (!vb_ok) { rc = ZL_GPU_ERR_EINVAL; break; }
             if (has_vb) {
                 if (!zl_gpu_validate_indexed_verts(
-                        stream, ib_buf->existing_data, overlays, overlay_count,
+                        idx_pages, ib_buf->existing_data,
                         ib_buf->id, ib_buf->gen, idx_start, idx_end, ib.elem_size,
                         base_vertex, min_vb_verts)) {
                     rc = ZL_GPU_ERR_EINVAL; break;
@@ -764,7 +825,12 @@ static int zl_gpu_validate_stream(
         pos += 4U + (size_t)payload_bytes;
     }
 
-    free(overlays);
+    if (idx_pages) {
+        for (uint32_t pi = 0; pi < ZL_GPU_IDX_PAGE_HT_CAP; pi++) {
+            free(idx_pages[pi].data);
+        }
+        free(idx_pages);
+    }
     free(shadow);
     if (rc != ZL_GPU_ERR_OK) return rc;
     if (in_pass || cmd_idx != declared_cmds) return ZL_GPU_ERR_EINVAL;
