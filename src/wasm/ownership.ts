@@ -67,19 +67,49 @@ const MAX_THREADS_BOUND = 4096;
 const MAX_OWNERSHIP_REGIONS = 64;
 const MAX_OWNERSHIP_FUNC_INSNS = 65_536;
 const MAX_OWNERSHIP_TOTAL_INSNS = 200_000;
-const DEFAULT_OWNERSHIP_TIME_BUDGET_MS = 2_000;
+/**
+ * Deterministic work-unit budget for module-wide ownership verification (local engineering choice,
+ * aligned with `WASM_MAX_VALIDATION_WORK` in `validate.ts`). Replaces wall-clock deadlines so
+ * verification verdicts and receipts are host-speed-independent and reproducible while still
+ * failing closed against adversarial blowup (precedent: Linux eBPF verifier complexity counter
+ * `BPF_COMPLEXITY_LIMIT_INSNS` and `validate.ts`/`verify-leaf.ts` deterministic work budgets).
+ */
+export const DEFAULT_OWNERSHIP_WORK_BUDGET = 4_000_000;
 const U32_LIMIT = 4_294_967_296;
+
+export type OwnershipWorkBudget = { remaining: number };
 
 export type VerifyWasmOwnershipOptions = {
   /** Selected/reachable defined code indices (0-based into `mod.codes`). Defaults to reachable exports + start. */
   readonly codeIndices?: readonly number[];
   /** Additional function indices (module-wide, including imported count) that must be included as roots alongside exports/start/tables. */
   readonly extraRootFuncIndices?: readonly number[];
-  /** Optional wall-clock budget in milliseconds (default 2000 ms). */
-  readonly timeBudgetMs?: number;
+  /** Optional deterministic work-unit budget (default `DEFAULT_OWNERSHIP_WORK_BUDGET`). */
+  readonly maxWorkUnits?: number;
+  /** Optional shared mutable work-unit counter (overrides `maxWorkUnits` when provided). */
+  readonly workBudget?: OwnershipWorkBudget;
   /** Optional maximum total instructions across analyzed functions (default 200_000). */
   readonly maxTotalInstructions?: number;
 };
+
+function chargeWork(workBudget: OwnershipWorkBudget, units: number): boolean {
+  workBudget.remaining -= units;
+  return workBudget.remaining >= 0;
+}
+
+function makeWorkBudgetExceeded(
+  budgetLimit: number,
+  funcIndex: number | null,
+  offset: number | null,
+): WasmOwnershipResult {
+  return {
+    ok: false,
+    code: "ownership-budget-exceeded",
+    message: `static race-freedom verification exceeded work budget (${String(budgetLimit)} units)`,
+    funcIndex,
+    offset,
+  };
+}
 
 /** Parses and structurally validates a JSON ownership partition document. */
 export function parseWasmOwnershipJson(
@@ -256,9 +286,10 @@ function countImportedFuncs(mod: WasmDecodedModule): number {
 
 function computeReachableCodeIndices(
   mod: WasmDecodedModule,
+  importedFuncs: number,
+  workBudget: OwnershipWorkBudget,
   extraRootFuncIndices?: readonly number[],
-): number[] {
-  const importedFuncs = countImportedFuncs(mod);
+): number[] | null {
   const definedCount = mod.codes.length;
   const roots: number[] = [];
   const seen = new Set<number>();
@@ -269,43 +300,50 @@ function computeReachableCodeIndices(
       roots.push(ci);
     }
   };
-  const scanRefFuncs = (insns: readonly WasmInsn[]): void => {
+  const scanRefFuncs = (insns: readonly WasmInsn[]): boolean => {
+    if (!chargeWork(workBudget, 1 + insns.length)) return false;
     for (let i = 0; i < insns.length; i++) {
       const ins = insns[i] as WasmInsn;
       if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
         addDef(ins.imm.value);
       }
     }
+    return true;
   };
   if (extraRootFuncIndices !== undefined) {
+    if (!chargeWork(workBudget, extraRootFuncIndices.length)) return null;
     for (let i = 0; i < extraRootFuncIndices.length; i++) {
       addDef(extraRootFuncIndices[i] as number);
     }
   }
   if (mod.start !== null) addDef(mod.start);
+  if (!chargeWork(workBudget, 1 + mod.exports.length)) return null;
   for (let i = 0; i < mod.exports.length; i++) {
     const ex = mod.exports[i]!;
     if (ex.kind === "func") addDef(ex.index);
   }
   // Include all functions referenced in element segments (exported/active/passive funcref tables)
+  if (!chargeWork(workBudget, mod.elements.length)) return null;
   for (let i = 0; i < mod.elements.length; i++) {
     const el = mod.elements[i]!;
     if (el.funcIndices !== null) {
+      if (!chargeWork(workBudget, el.funcIndices.length)) return null;
       for (let j = 0; j < el.funcIndices.length; j++) {
         addDef(el.funcIndices[j] as number);
       }
     }
     if (el.initExprs !== null) {
       for (let j = 0; j < el.initExprs.length; j++) {
-        scanRefFuncs(el.initExprs[j] as WasmInsn[]);
+        if (!scanRefFuncs(el.initExprs[j] as WasmInsn[])) return null;
       }
     }
   }
   // Include any functions referenced in global initializers (`ref.func`)
   for (let i = 0; i < mod.globals.length; i++) {
-    scanRefFuncs(mod.globals[i]!.init);
+    if (!scanRefFuncs(mod.globals[i]!.init)) return null;
   }
   if (roots.length === 0) {
+    if (!chargeWork(workBudget, definedCount)) return null;
     for (let ci = 0; ci < definedCount; ci++) {
       seen.add(ci);
       roots.push(ci);
@@ -319,7 +357,11 @@ function computeReachableCodeIndices(
     const ci = queue[head++] as number;
     order.push(ci);
     const body = mod.codes[ci];
-    if (body === undefined) continue;
+    if (body === undefined) {
+      if (!chargeWork(workBudget, 1)) return null;
+      continue;
+    }
+    if (!chargeWork(workBudget, 1 + body.insns.length)) return null;
     for (let ii = 0; ii < body.insns.length; ii++) {
       const ins = body.insns[ii] as WasmInsn;
       if ((ins.opcode === 0x10 || ins.opcode === 0x12 || ins.opcode === 0xd2) && ins.imm.kind === "u32") {
@@ -648,6 +690,24 @@ export function verifyWasmThreadsOwnership(
     };
   }
 
+  const configuredWorkLimit =
+    options?.maxWorkUnits !== undefined
+      ? Number.isFinite(options.maxWorkUnits) && options.maxWorkUnits > 0
+        ? Math.floor(options.maxWorkUnits)
+        : 0
+      : DEFAULT_OWNERSHIP_WORK_BUDGET;
+  const workBudget: OwnershipWorkBudget = options?.workBudget ?? { remaining: configuredWorkLimit };
+  if (!Number.isFinite(workBudget.remaining) || workBudget.remaining < 0) {
+    return makeWorkBudgetExceeded(0, null, null);
+  }
+  const reportedWorkLimit =
+    options?.workBudget !== undefined ? Math.floor(workBudget.remaining) : configuredWorkLimit;
+
+  // Charge module import and memory scans before walking them.
+  if (!chargeWork(workBudget, 1 + mod.imports.length * 2 + mod.memories.length)) {
+    return makeWorkBudgetExceeded(reportedWorkLimit, null, null);
+  }
+
   // Zero unmodeled imported callbacks allowed.
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
@@ -699,6 +759,10 @@ export function verifyWasmThreadsOwnership(
   const addrLimit = profile.memory.addressType === "i64" ? memBytes : Math.min(memBytes, U32_LIMIT);
 
   // Validate region bounds and pairwise disjointness.
+  const regionPairsWork = spec.regions.length + ((spec.regions.length * (spec.regions.length - 1)) >> 1);
+  if (!chargeWork(workBudget, regionPairsWork)) {
+    return makeWorkBudgetExceeded(reportedWorkLimit, null, null);
+  }
   const dynamicBaseParamSet = new Set<number>();
   for (let i = 0; i < spec.regions.length; i++) {
     const a = spec.regions[i]!;
@@ -759,14 +823,12 @@ export function verifyWasmThreadsOwnership(
     options?.maxTotalInstructions !== undefined && options.maxTotalInstructions > 0
       ? options.maxTotalInstructions
       : MAX_OWNERSHIP_TOTAL_INSNS;
-  const timeBudgetMs =
-    options?.timeBudgetMs !== undefined && options.timeBudgetMs > 0
-      ? options.timeBudgetMs
-      : DEFAULT_OWNERSHIP_TIME_BUDGET_MS;
-  const deadlineMs = Date.now() + timeBudgetMs;
 
   const importedFuncs = countImportedFuncs(mod);
   if (options?.extraRootFuncIndices !== undefined) {
+    if (!chargeWork(workBudget, options.extraRootFuncIndices.length)) {
+      return makeWorkBudgetExceeded(reportedWorkLimit, null, null);
+    }
     for (let i = 0; i < options.extraRootFuncIndices.length; i++) {
       const fnIdx = options.extraRootFuncIndices[i] as number;
       const ci = fnIdx - importedFuncs;
@@ -781,10 +843,13 @@ export function verifyWasmThreadsOwnership(
       }
     }
   }
-  const targetCodeIndices: readonly number[] =
+  const targetCodeIndices: readonly number[] | null =
     options?.codeIndices !== undefined
       ? options.codeIndices
-      : computeReachableCodeIndices(mod, options?.extraRootFuncIndices);
+      : computeReachableCodeIndices(mod, importedFuncs, workBudget, options?.extraRootFuncIndices);
+  if (targetCodeIndices === null) {
+    return makeWorkBudgetExceeded(reportedWorkLimit, null, null);
+  }
 
   for (let ti = 0; ti < targetCodeIndices.length; ti++) {
     const ci = targetCodeIndices[ti] as number;
@@ -798,14 +863,8 @@ export function verifyWasmThreadsOwnership(
         offset: null,
       };
     }
-    if (Date.now() > deadlineMs) {
-      return {
-        ok: false,
-        code: "ownership-budget-exceeded",
-        message: `static race-freedom verification exceeded time budget (${String(timeBudgetMs)} ms)`,
-        funcIndex: body.funcIndex,
-        offset: body.bodyOffset,
-      };
+    if (!chargeWork(workBudget, 1 + dynamicBaseParams.length)) {
+      return makeWorkBudgetExceeded(reportedWorkLimit, body.funcIndex, body.bodyOffset);
     }
     if (body.insns.length > MAX_OWNERSHIP_FUNC_INSNS) {
       return {
@@ -881,6 +940,9 @@ export function verifyWasmThreadsOwnership(
     }
 
     // Initialize local abstract environment (`tidParam` = `{ kind: "tid" }`, declared `base_param`s = `{ kind: "param_addr" }`, other params = `top`, locals = `const 0`).
+    if (!chargeWork(workBudget, body.locals.length)) {
+      return makeWorkBudgetExceeded(reportedWorkLimit, body.funcIndex, body.bodyOffset);
+    }
     let totalLocals = ft.params.length;
     for (let li = 0; li < body.locals.length; li++) {
       totalLocals += body.locals[li]!.count;
@@ -894,6 +956,9 @@ export function verifyWasmThreadsOwnership(
         };
       }
     }
+    if (!chargeWork(workBudget, totalLocals)) {
+      return makeWorkBudgetExceeded(reportedWorkLimit, body.funcIndex, body.bodyOffset);
+    }
     const locals: OwnershipVal[] = [];
     for (let li = 0; li < totalLocals; li++) {
       if (li === spec.tidParam) locals.push({ kind: "tid" });
@@ -903,6 +968,9 @@ export function verifyWasmThreadsOwnership(
     }
 
     // Linear O(insns) pre-pass: record the highest instruction index where each local is written.
+    if (!chargeWork(workBudget, body.insns.length)) {
+      return makeWorkBudgetExceeded(reportedWorkLimit, body.funcIndex, body.bodyOffset);
+    }
     const lastWritePos = new Map<number, number>();
     for (let ii = 0; ii < body.insns.length; ii++) {
       const jInsn = body.insns[ii] as WasmInsn;
@@ -911,6 +979,9 @@ export function verifyWasmThreadsOwnership(
       }
     }
     // Subset of locals written somewhere in the function whose current abstract value is non-TOP.
+    if (!chargeWork(workBudget, lastWritePos.size)) {
+      return makeWorkBudgetExceeded(reportedWorkLimit, body.funcIndex, body.bodyOffset);
+    }
     const activeMutatedLocals = new Set<number>();
     for (const li of lastWritePos.keys()) {
       if (li !== spec.tidParam && !dynamicBaseParamSet.has(li) && li < locals.length && (locals[li] as OwnershipVal).kind !== "top") {
@@ -939,11 +1010,12 @@ export function verifyWasmThreadsOwnership(
     const ctrlStack: CtrlFrame[] = [];
     const currentMinDepth = (): number =>
       ctrlStack.length > 0 ? (ctrlStack[ctrlStack.length - 1] as CtrlFrame).stackDepth : 0;
-    const mergeBranchToLabel = (depth: number): void => {
+    const mergeBranchToLabel = (depth: number): boolean => {
       const targetIdx = ctrlStack.length - 1 - depth;
-      if (targetIdx < 0) return;
+      if (targetIdx < 0) return true;
       const frame = ctrlStack[targetIdx] as CtrlFrame;
-      if (frame.op === 0x03) return; // loop branch jumps back to header (already widened)
+      if (frame.op === 0x03) return true; // loop branch jumps back to header (already widened)
+      if (!chargeWork(workBudget, locals.length)) return false;
       if (frame.exitLocals === null) {
         frame.exitLocals = locals.slice();
       } else {
@@ -951,19 +1023,14 @@ export function verifyWasmThreadsOwnership(
           frame.exitLocals[li] = joinVal(frame.exitLocals[li] as OwnershipVal, locals[li] as OwnershipVal);
         }
       }
+      return true;
     };
 
     for (let ii = 0; ii < body.insns.length; ii++) {
-      if ((ii & 255) === 0 && Date.now() > deadlineMs) {
-        return {
-          ok: false,
-          code: "ownership-budget-exceeded",
-          message: `static race-freedom verification exceeded time budget (${String(timeBudgetMs)} ms)`,
-          funcIndex: body.funcIndex,
-          offset: (body.insns[ii] as WasmInsn).offset,
-        };
-      }
       const insn = body.insns[ii] as WasmInsn;
+      if (!chargeWork(workBudget, 1)) {
+        return makeWorkBudgetExceeded(reportedWorkLimit, body.funcIndex, insn.offset);
+      }
       const op = insn.opcode;
       const minD = currentMinDepth();
 
@@ -1009,6 +1076,10 @@ export function verifyWasmThreadsOwnership(
             offset: insn.offset,
           };
         }
+        const ctrlWork = arity.params * 2 + locals.length + (op === 0x03 ? activeMutatedLocals.size : 0);
+        if (!chargeWork(workBudget, ctrlWork)) {
+          return makeWorkBudgetExceeded(reportedWorkLimit, body.funcIndex, insn.offset);
+        }
         if (op === 0x04) popVal(vstack, minD); // if condition
         const entryParams: OwnershipVal[] = new Array<OwnershipVal>(arity.params);
         for (let pi = arity.params - 1; pi >= 0; pi--) {
@@ -1051,6 +1122,10 @@ export function verifyWasmThreadsOwnership(
       if (op === 0x05) {
         const top = ctrlStack.length > 0 ? ctrlStack[ctrlStack.length - 1] : undefined;
         if (top !== undefined && top.op === 0x04) {
+          const elseWork = locals.length * 2 + (top.savedParams !== null ? top.savedParams.length : 0);
+          if (!chargeWork(workBudget, elseWork)) {
+            return makeWorkBudgetExceeded(reportedWorkLimit, body.funcIndex, insn.offset);
+          }
           top.thenLocals = locals.slice();
           for (let li = 0; li < locals.length; li++) {
             setLocalVal(li, top.savedLocals[li] as OwnershipVal);
@@ -1067,6 +1142,9 @@ export function verifyWasmThreadsOwnership(
       if (op === 0x0b) {
         const frame = ctrlStack.pop();
         if (frame !== undefined) {
+          if (!chargeWork(workBudget, locals.length + frame.resultCount)) {
+            return makeWorkBudgetExceeded(reportedWorkLimit, body.funcIndex, insn.offset);
+          }
           const other = frame.thenLocals ?? frame.savedLocals;
           for (let li = 0; li < locals.length; li++) {
             let joined = joinVal(locals[li] as OwnershipVal, other[li] as OwnershipVal);
@@ -1138,6 +1216,9 @@ export function verifyWasmThreadsOwnership(
             funcIndex: body.funcIndex,
             offset: insn.offset,
           };
+        }
+        if (!chargeWork(workBudget, calleeFt.params.length + calleeFt.results.length + dynamicBaseParams.length)) {
+          return makeWorkBudgetExceeded(reportedWorkLimit, body.funcIndex, insn.offset);
         }
         const argVals: OwnershipVal[] = new Array<OwnershipVal>(calleeFt.params.length);
         for (let ai = calleeFt.params.length - 1; ai >= 0; ai--) {
@@ -1362,6 +1443,9 @@ export function verifyWasmThreadsOwnership(
           addrVal = popVal(vstack, minD);
         }
 
+        if (!chargeWork(workBudget, spec.regions.length)) {
+          return makeWorkBudgetExceeded(reportedWorkLimit, body.funcIndex, insn.offset);
+        }
         const violation = checkMemAccessOwnership(addrVal, memOff, memOffHi, memCls, spec, addrLimit, body.funcIndex, insn);
         if (violation !== null) return violation;
 
@@ -1384,19 +1468,36 @@ export function verifyWasmThreadsOwnership(
       if (op === 0x0d) {
         // br_if pops condition and may jump to target label
         popVal(vstack, minD);
-        if (insn.imm.kind === "u32") mergeBranchToLabel(insn.imm.value);
+        if (insn.imm.kind === "u32" && !mergeBranchToLabel(insn.imm.value)) {
+          return makeWorkBudgetExceeded(reportedWorkLimit, body.funcIndex, insn.offset);
+        }
         continue;
       }
       if (op === 0x0c) {
-        if (insn.imm.kind === "u32") mergeBranchToLabel(insn.imm.value);
+        if (insn.imm.kind === "u32" && !mergeBranchToLabel(insn.imm.value)) {
+          return makeWorkBudgetExceeded(reportedWorkLimit, body.funcIndex, insn.offset);
+        }
         vstack.length = minD;
         continue;
       }
       if (op === 0x0e) {
         popVal(vstack, minD);
         if (insn.imm.kind === "br_table") {
-          for (let ti = 0; ti < insn.imm.targets.length; ti++) mergeBranchToLabel(insn.imm.targets[ti] as number);
-          mergeBranchToLabel(insn.imm.defaultTarget);
+          if (!chargeWork(workBudget, insn.imm.targets.length + 1)) {
+            return makeWorkBudgetExceeded(reportedWorkLimit, body.funcIndex, insn.offset);
+          }
+          const seenDepths = new Set<number>();
+          for (let ti = 0; ti < insn.imm.targets.length; ti++) {
+            const depth = insn.imm.targets[ti] as number;
+            if (seenDepths.has(depth)) continue;
+            seenDepths.add(depth);
+            if (!mergeBranchToLabel(depth)) {
+              return makeWorkBudgetExceeded(reportedWorkLimit, body.funcIndex, insn.offset);
+            }
+          }
+          if (!seenDepths.has(insn.imm.defaultTarget) && !mergeBranchToLabel(insn.imm.defaultTarget)) {
+            return makeWorkBudgetExceeded(reportedWorkLimit, body.funcIndex, insn.offset);
+          }
         }
         vstack.length = minD;
         continue;
