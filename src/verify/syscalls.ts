@@ -10,11 +10,14 @@
  * `allowed_syscalls` allowlist of canonical Linux syscall names for its target architecture.
  * When present, an authored range may issue `syscall` / `svc #0` only when every site is a
  * decoded syscall instruction (never bytes inside an immediate or straddling spans), the
- * image contains no indirect jump or indirect call that could bypass constant setup, every
- * direct branch target lands on an instruction boundary, the syscall-number register (`rax`
- * on x86-64, `x8` on AArch64) is statically proved to hold a constant non-negative integer
- * along every straight-line basic-block entry to the site, and that constant maps to a name
- * in `allowed_syscalls`. Anything else fails closed with `elf-syscall`.
+ * image contains no uncertified indirect jump or indirect call that could bypass constant
+ * setup (certified read-only jump tables contribute their closed intra-span targets to CFG
+ * leaders and edges), every returning span has statically proved stack balance and return-slot
+ * disjointness, every direct branch target lands on an instruction boundary, the syscall-number
+ * register (`rax` on x86-64, `x8` on AArch64) is statically proved to hold a single constant
+ * non-negative integer across every intra-span CFG path via 3-level Kildall constant
+ * propagation, and that constant maps to a name in `allowed_syscalls`. Anything else fails
+ * closed with `elf-syscall`.
  *
  * `sysenter` (`0f 34`), `hvc`, `smc`, and non-zero `svc` immediates are refused everywhere.
  *
@@ -26,9 +29,11 @@ import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import { decodeForArch } from "../arch/dispatch.ts";
 import { decodeSpanMemoized, type SpanDecodeMemo } from "./span-decode-memo.ts";
 import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
+import { verifyReturnSlotSafety } from "./bounds.ts";
 import { toHex } from "./bytes.ts";
-import { arm64NormalizeReg } from "./isa-arm64.ts";
-import { normalizeReg } from "./isa-profile.ts";
+import { FUNC_ARM64_V2_PROFILE, arm64NormalizeReg } from "./isa-arm64.ts";
+import { FUNC_V2_PROFILE, normalizeReg, type LeafProfile } from "./isa-profile.ts";
+import { arm64AdrpPageVa, type RoDataRegion } from "./jump-tables.ts";
 import {
   grantRequiredForTier,
   isPermanentlyForbiddenSyscall,
@@ -122,6 +127,26 @@ export type SyscallPolicyResult = SyscallPolicyOk | SyscallPolicyRefusal;
  * later policy layers (such as derived seccomp-bpf) can inspect or tighten the same spans.
  */
 export type SyscallPolicyEvaluator = (spans: readonly SyscallSpan[]) => SyscallPolicyResult;
+
+/**
+ * Optional whole-image verification facts threaded from `verifyElf` / `verifyLeaf` into
+ * `syscallPolicy` so certified jump tables, read-only `.rodata` `sigaction` structs, writable
+ * `.data`/`.bss` segments, and pre-proved leaf return-slot safety proofs are honored soundly.
+ */
+export type SyscallPolicyExtraContext = {
+  /** Exact closed intra-span target offsets (span-relative) keyed by certified indirect-jump file offset. */
+  readonly certifiedIndirectJumpTargets?: ReadonlyMap<number, readonly number[]>;
+  /** Verified read-only `PT_LOAD` (`PF_R`, non-`PF_W`, non-`PF_X`) ELF segments. */
+  readonly roRegions?: readonly RoDataRegion[];
+  /** Optional ISA profile used by `verifyReturnSlotSafety` (defaults to the architecture's default profile). */
+  readonly profile?: LeafProfile;
+  /**
+   * Optional set of authored span IDs whose stack balance and return-slot disjointness were
+   * already statically proved by `verifyLeaf`/`bounds.ts` with zero waivers and stack-disjoint
+   * callers. Syscall absence, plain `ret` encoding, and call-only entry rules still apply.
+   */
+  readonly verifiedReturnSafeSpans?: ReadonlySet<string>;
+};
 
 /** Canonical Linux x86-64 (`asm/unistd_64.h`) syscall name -> number table. */
 function x64SyscallNumberForName(name: string): number | null {
@@ -808,12 +833,12 @@ function writesRegisterValue(arch: ArchDescriptor, canonicalReg: string, insn: D
 }
 
 /**
- * Returns true only when every instruction in `insns` provably preserves the hardware return
- * address established by a direct `call` (x86-64 `[rsp]`) or `bl` (AArch64 `x30`) entry:
- * zero syscalls, zero calls, and (on x86-64) zero memory writes, string ops, or `rsp` writes;
- * (on AArch64) zero writes to `x30`. Only plain `ret` encodings are accepted.
+ * Baseline encoding guard for spans whose stack balance and return-slot disjointness were
+ * already statically proved by `verifyLeaf`/`bounds.ts` (`verifiedReturnSafeSpans`): still
+ * requires zero syscalls, plain return encodings, verified direct calls, and no uncertified
+ * indirect branches when acting as a callee.
  */
-function isPureReturnSafeBody(
+function isVerifiedReturnEncodingSafe(
   insns: readonly DecodedInsn[],
   arch: ArchDescriptor,
   isSafeDirectCall?: (relTarget: number) => boolean,
@@ -826,7 +851,6 @@ function isPureReturnSafeBody(
     }
     if (insn.branchKind === "call") {
       if (
-        arch.id !== "linux-x86_64" ||
         isSafeDirectCall === undefined ||
         insn.branchTarget === null ||
         isSafeDirectCall(insn.branchTarget) === false
@@ -853,38 +877,10 @@ function isPureReturnSafeBody(
     }
     if (
       forbidIndirectBranch &&
-      insn.opClass === "branch" &&
-      insn.branchTarget === null
+      (insn.opClass === "jmp_indirect" ||
+        insn.opClass === "call_indirect" ||
+        (insn.opClass === "branch" && insn.branchTarget === null))
     ) {
-      return false;
-    }
-    if (arch.id === "linux-x86_64") {
-      if (insn.opClass === "string" || insn.stackDelta !== 0) {
-        return false;
-      }
-      for (let m = 0; m < insn.memAccess.length; m++) {
-        const access = insn.memAccess[m]!;
-        if (access.kind !== "read") {
-          return false;
-        }
-      }
-      if (writesRegister(arch, "rsp", insn)) {
-        return false;
-      }
-    } else if (arch.id === "linux-aarch64") {
-      // PAC sign/authenticate instructions (`paciasp`/`pacibsp`/`autiasp`/`autibsp`) preserve
-      // entry `x30` identity (verified by strict PAC pairing + stack balance); any other write
-      // to `x30` (including `xpaclri`, `adr x30`, `mov x30`, `ldr x30`, or `bl`) could forge
-      // an arbitrary return target (e.g. a certified switch dispatch instruction).
-      const isPacSignOrAuth =
-        insn.opName === "paciasp" ||
-        insn.opName === "pacibsp" ||
-        insn.opName === "autiasp" ||
-        insn.opName === "autibsp";
-      if (!isPacSignOrAuth && writesRegister(arch, "x30", insn)) {
-        return false;
-      }
-    } else {
       return false;
     }
   }
@@ -973,15 +969,7 @@ function writesSyscallRegister(arch: ArchDescriptor, syscallReg: string, insn: D
   if (insn.branchKind === "call") {
     return true;
   }
-  if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === syscallReg) {
-    return true;
-  }
-  for (let i = 0; i < insn.writesRegs.length; i++) {
-    if (archNormalizeReg(arch, insn.writesRegs[i] as string) === syscallReg) {
-      return true;
-    }
-  }
-  return false;
+  return writesRegisterValue(arch, syscallReg, insn);
 }
 
 function nextSyscallConst(
@@ -1066,6 +1054,137 @@ function nextSyscallConst(
   return null;
 }
 
+const SYSCALL_CONST_UNREACHABLE = -2;
+const SYSCALL_CONST_TOP = -1;
+
+function joinSyscallConst(a: number, b: number): number {
+  if (a === SYSCALL_CONST_UNREACHABLE) return b;
+  if (b === SYSCALL_CONST_UNREACHABLE) return a;
+  return a === b ? a : SYSCALL_CONST_TOP;
+}
+
+/**
+ * 3-level Kildall (1973) CFG constant propagation for the syscall-number register (`rax` on
+ * x86-64, `x8` on AArch64) over an executable span's decoded instructions.
+ *
+ * Lattice: `UNREACHABLE (-2) ⊑ CONST(c >= 0) ⊑ TOP (-1)` (height 2 -> guaranteed O(N + E)
+ * termination). Every external entry point (offset 0, `allowed_edges`, `e_entry`, and any
+ * cross-span branch/call target) is seeded with `TOP` so no external entry can bypass constant
+ * setup. Unreachable `syscall` / `svc #0` sites stay unproved (`null`, fail closed).
+ */
+function proveSpanSyscallConstantsKildall(
+  arch: ArchDescriptor,
+  insns: readonly DecodedInsn[],
+  byteLength: number,
+  externalEntryOffsets: ReadonlySet<number>,
+  jumpTargetsByJmpOffset?: ReadonlyMap<number, readonly number[]> | null,
+): {
+  readonly inConst: Int32Array;
+  readonly provedByOffset: Map<number, number | null>;
+} {
+  const n = insns.length;
+  const inConst = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    inConst[i] = SYSCALL_CONST_UNREACHABLE;
+  }
+  const provedByOffset = new Map<number, number | null>();
+  if (n === 0) {
+    return { inConst, provedByOffset };
+  }
+
+  const syscallReg = arch.id === "linux-aarch64" ? "x8" : "rax";
+  const indexOf = new Map<number, number>();
+  for (let i = 0; i < n; i++) {
+    indexOf.set((insns[i] as DecodedInsn).offset, i);
+  }
+
+  const succ: number[][] = new Array<number[]>(n);
+  for (let i = 0; i < n; i++) {
+    const insn = insns[i] as DecodedInsn;
+    const out: number[] = [];
+    if (insn.opClass === "jmp_indirect") {
+      const targets = jumpTargetsByJmpOffset?.get(insn.offset);
+      if (targets !== undefined) {
+        for (let t = 0; t < targets.length; t++) {
+          const tIdx = indexOf.get(targets[t] as number);
+          if (tIdx !== undefined && out.indexOf(tIdx) < 0) {
+            out.push(tIdx);
+          }
+        }
+      }
+    } else {
+      if (insn.branchTarget !== null && insn.branchKind !== "call") {
+        if (insn.branchTarget >= 0 && insn.branchTarget < byteLength) {
+          const tIdx = indexOf.get(insn.branchTarget);
+          if (tIdx !== undefined && out.indexOf(tIdx) < 0) {
+            out.push(tIdx);
+          }
+        }
+      }
+      const stops =
+        insn.terminates ||
+        insn.branchKind === "jmp" ||
+        isReturnInsn(insn);
+      if (!stops && i + 1 < n && out.indexOf(i + 1) < 0) {
+        out.push(i + 1);
+      }
+    }
+    succ[i] = out;
+  }
+
+  const inQueue = new Uint8Array(n);
+  const worklist: number[] = [];
+  const propagate = (idx: number, val: number): void => {
+    const prev = inConst[idx] as number;
+    const nextVal = joinSyscallConst(prev, val);
+    if (nextVal !== prev) {
+      inConst[idx] = nextVal;
+      if (inQueue[idx] === 0) {
+        inQueue[idx] = 1;
+        worklist.push(idx);
+      }
+    }
+  };
+
+  propagate(0, SYSCALL_CONST_TOP);
+  for (const off of externalEntryOffsets) {
+    const idx = indexOf.get(off);
+    if (idx !== undefined) {
+      propagate(idx, SYSCALL_CONST_TOP);
+    }
+  }
+
+  for (let head = 0; head < worklist.length; head++) {
+    const i = worklist[head] as number;
+    inQueue[i] = 0;
+    const cur = inConst[i] as number;
+    if (cur === SYSCALL_CONST_UNREACHABLE) continue;
+    const insn = insns[i] as DecodedInsn;
+    let outVal: number;
+    if (insn.opClass === "syscall") {
+      // Every syscall clobbers the return register / requires reloading before any subsequent syscall.
+      outVal = SYSCALL_CONST_TOP;
+    } else {
+      const next = nextSyscallConst(arch, syscallReg, insn, cur >= 0 ? cur : null);
+      outVal = next !== null ? next : SYSCALL_CONST_TOP;
+    }
+    const edges = succ[i] as number[];
+    for (let e = 0; e < edges.length; e++) {
+      propagate(edges[e] as number, outVal);
+    }
+  }
+
+  for (let i = 0; i < n; i++) {
+    const insn = insns[i] as DecodedInsn;
+    if (insn.opClass === "syscall") {
+      const v = inConst[i] as number;
+      provedByOffset.set(insn.offset, v >= 0 ? v : null);
+    }
+  }
+
+  return { inConst, provedByOffset };
+}
+
 /**
  * True only when `insn` provably writes zero to the whole of `reg`. A move from the register
  * itself is a no-op, not a zero, so it is refused here along with any other form that leaves the
@@ -1074,10 +1193,12 @@ function nextSyscallConst(
 function zeroesRegister(arch: ArchDescriptor, reg: string, insn: DecodedInsn): boolean {
   if (insn.memAccess.length > 0) return false;
   if (insn.dstReg === null || archNormalizeReg(arch, insn.dstReg) !== reg) return false;
-  if (insn.opName === "mov" && insn.srcReg === null && insn.immediate === 0) {
-    return insn.dstSubReg === "low32" || insn.dstSubReg === "full64";
-  }
+  const fullWidth = insn.dstSubReg === "low32" || insn.dstSubReg === "full64";
+  if (!fullWidth) return false;
   if (arch.id === "linux-x86_64") {
+    if (insn.opName === "mov" && insn.srcReg === null && insn.immediate === 0) {
+      return true;
+    }
     /* Only a 32- or 64-bit self-xor or self-sub zeroes the whole register. `xor sil,sil` leaves
      * the upper 56 bits of rsi in place, so it proves nothing about the act argument. */
     return (
@@ -1085,71 +1206,341 @@ function zeroesRegister(arch: ArchDescriptor, reg: string, insn: DecodedInsn): b
       insn.srcReg !== null &&
       archNormalizeReg(arch, insn.srcReg) === reg &&
       insn.srcSubReg === insn.dstSubReg &&
-      (insn.dstSubReg === "low32" || insn.dstSubReg === "full64") &&
       insn.immediate === null
     );
   }
-  return insn.opName === "mov" && (insn.srcReg === "xzr" || insn.srcReg === "wzr");
+  if (arch.id === "linux-aarch64") {
+    const noSrc2Mod = insn.src2Modifier === null || insn.src2Modifier === undefined;
+    if (insn.operandModifier === true || !noSrc2Mod) return false;
+    if ((insn.opName === "movz" || insn.opName === "mov") && insn.srcReg === null && insn.srcReg2 === null && insn.immediate === 0) {
+      return true;
+    }
+    if ((insn.opName === "mov" || insn.opName === "orr") && (insn.srcReg === "xzr" || insn.srcReg === "wzr") && insn.srcReg2 === null && insn.immediate === null) {
+      return true;
+    }
+    if (
+      (insn.opName === "eor" || insn.opName === "sub") &&
+      insn.srcReg !== null &&
+      insn.srcReg2 !== null &&
+      insn.srcReg === insn.srcReg2 &&
+      insn.immediate === null
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function evalLocalRegConst(
+  arch: ArchDescriptor,
+  regName: string,
+  consts: ReadonlyMap<string, number>,
+): number | null {
+  if (arch.id === "linux-aarch64" && (regName === "xzr" || regName === "wzr")) {
+    return 0;
+  }
+  const canonical = archNormalizeReg(arch, regName);
+  const val = consts.get(canonical);
+  return val === undefined ? null : val;
+}
+
+function checkRoDataSigactionHandler(
+  roRegions: readonly RoDataRegion[] | null | undefined,
+  targetVa: number,
+): "safe" | "code_address" | "unplaced" {
+  if (roRegions === undefined || roRegions === null) {
+    return "unplaced";
+  }
+  for (let r = 0; r < roRegions.length; r++) {
+    const reg = roRegions[r] as RoDataRegion;
+    if (targetVa >= reg.va && targetVa + 8 <= reg.va + reg.bytes.length) {
+      const off = targetVa - reg.va;
+      const b0 = reg.bytes[off] as number;
+      for (let k = 1; k < 8; k++) {
+        if ((reg.bytes[off + k] as number) !== 0) {
+          return "code_address";
+        }
+      }
+      return b0 === 0 || b0 === 1 ? "safe" : "code_address";
+    }
+  }
+  return "unplaced";
 }
 
 /**
  * `rt_sigaction` can name an entry point the rest of the policy never sees: a handler address is
  * data, not a branch, so the kernel can start executing at any instruction with the interrupted
  * registers. On x86-64 that is `rax = 0` at the handler, which would run an approved `read` site
- * where the verifier proved `write`. A handler is accepted only when the act argument is null or
- * its `sa_handler` is proved to be SIG_DFL (0) or SIG_IGN (1), which enter no code.
+ * where the verifier proved `write`. A handler is accepted only when the act argument is null,
+ * points into a verified read-only `.rodata` struct whose 8-byte `sa_handler` is SIG_DFL (0) or
+ * SIG_IGN (1), or points to a stack/frame slot (`rbp`/`rsp` on x86-64, `sp`/`x29` on AArch64)
+ * whose 8-byte `sa_handler` is proved written with constant 0 or 1 in the same basic block.
  */
 function sigactionHandlerProblem(
   arch: ArchDescriptor,
   insns: readonly DecodedInsn[],
   syscallIndex: number,
   leaders: ReadonlySet<number>,
+  spanVaddr: number,
+  roRegions?: readonly RoDataRegion[],
 ): string | null {
   let blockStart = syscallIndex;
   while (blockStart > 0 && leaders.has((insns[blockStart] as DecodedInsn).offset) === false) {
     blockStart--;
   }
 
-  const actReg = arch.id === "linux-aarch64" ? "x1" : "rsi";
-  /* The handler field is addressed as a frame displacement, so the base register must not move
-   * between the store and the call. A write to rbp in the block makes the two displacements
-   * name different memory. */
-  if (arch.id === "linux-x86_64") {
-    for (let i = blockStart; i < syscallIndex; i++) {
-      if (writesRegisterValue(arch, "rbp", insns[i] as DecodedInsn)) {
-        return "rt_sigaction call changes rbp in its basic block, so the handler displacement names another address";
+  // Forward local constant & AArch64 `adrp` page-base tracking across [blockStart, syscallIndex).
+  const blockLen = syscallIndex - blockStart;
+  const constsBefore: Map<string, number>[] = new Array<Map<string, number>>(blockLen);
+  const pageBaseBefore: Map<string, number>[] = new Array<Map<string, number>>(blockLen);
+  const curConsts = new Map<string, number>();
+  const curPageBase = new Map<string, number>();
+
+  for (let i = blockStart; i < syscallIndex; i++) {
+    const relIdx = i - blockStart;
+    constsBefore[relIdx] = new Map<string, number>(curConsts);
+    pageBaseBefore[relIdx] = new Map<string, number>(curPageBase);
+    const insn = insns[i] as DecodedInsn;
+
+    if (insn.branchKind === "call" || insn.opClass === "syscall") {
+      curConsts.clear();
+      curPageBase.clear();
+      continue;
+    }
+
+    if (
+      arch.id === "linux-aarch64" &&
+      insn.opClass === "adr" &&
+      insn.opName === "adrp" &&
+      insn.dstReg !== null &&
+      insn.immediate !== null
+    ) {
+      const dst = archNormalizeReg(arch, insn.dstReg);
+      curConsts.delete(dst);
+      curPageBase.set(dst, arm64AdrpPageVa(spanVaddr + insn.offset, insn.immediate));
+      continue;
+    }
+
+    let definedReg: string | null = null;
+    let definedConst: number | null = null;
+    if (
+      insn.memAccess.length === 0 &&
+      insn.dstReg !== null &&
+      (insn.dstSubReg === "low32" || insn.dstSubReg === "full64")
+    ) {
+      const dst = archNormalizeReg(arch, insn.dstReg);
+      if (writesRegisterValue(arch, dst, insn)) {
+        definedReg = dst;
+        const direct = nextSyscallConst(arch, dst, insn, curConsts.get(dst) ?? null);
+        if (direct !== null) {
+          definedConst = direct;
+        } else if (
+          insn.opName === "mov" &&
+          insn.srcReg !== null &&
+          insn.srcReg2 === null &&
+          insn.immediate === null &&
+          insn.operandModifier !== true &&
+          (insn.src2Modifier === null || insn.src2Modifier === undefined) &&
+          (insn.srcSubReg === insn.dstSubReg ||
+            (arch.id === "linux-aarch64" && (insn.srcReg === "xzr" || insn.srcReg === "wzr")))
+        ) {
+          definedConst = evalLocalRegConst(arch, insn.srcReg, curConsts);
+        }
       }
     }
+
+    // Invalidate all registers written by this instruction before recording any proved constant.
+    if (insn.dstReg !== null) {
+      const cDst = archNormalizeReg(arch, insn.dstReg);
+      if (writesRegisterValue(arch, cDst, insn)) {
+        curConsts.delete(cDst);
+        curPageBase.delete(cDst);
+      }
+    }
+    for (let w = 0; w < insn.writesRegs.length; w++) {
+      const cReg = archNormalizeReg(arch, insn.writesRegs[w] as string);
+      if (writesRegisterValue(arch, cReg, insn)) {
+        curConsts.delete(cReg);
+        curPageBase.delete(cReg);
+      }
+    }
+    if (definedReg !== null && definedConst !== null) {
+      curConsts.set(definedReg, definedConst);
+    }
   }
-  let frameSlot: number | null = null;
-  let actFound = false;
+
+  const actReg = arch.id === "linux-aarch64" ? "x1" : "rsi";
+  let actIdx = -1;
   for (let i = syscallIndex - 1; i >= blockStart; i--) {
     const insn = insns[i] as DecodedInsn;
-    if (writesRegisterValue(arch, actReg, insn) === false) continue;
-    actFound = true;
-    if (insn.opName === "lea" && insn.memAccess.length === 1) {
-      const mem = insn.memAccess[0] as MemAccess;
-      if (mem.base === "rbp" && mem.index === null && mem.scale === 1) {
-        frameSlot = mem.disp;
-      }
-    } else if (zeroesRegister(arch, actReg, insn)) {
-      return null;
+    if (writesRegisterValue(arch, actReg, insn)) {
+      actIdx = i;
+      break;
     }
-    break;
   }
-  if (actFound === false) {
+  if (actIdx < 0) {
     return "rt_sigaction act argument is not set in the same basic block";
   }
-  if (frameSlot === null) {
+
+  const actInsn = insns[actIdx] as DecodedInsn;
+  const actRelIdx = actIdx - blockStart;
+
+  // 1. Null `act` argument (only queries old handler, installs nothing).
+  if (zeroesRegister(arch, actReg, actInsn)) {
+    return null;
+  }
+  if (curConsts.get(actReg) === 0) {
+    return null;
+  }
+
+  // 2. Read-only `.rodata` `struct sigaction` pointer (`lea rsi, [rip + disp]`, `adr`, `adrp + add`).
+  let roTargetVa: number | null = null;
+  if (arch.id === "linux-x86_64") {
+    // Require a full 64-bit destination (`rsi`, never narrow 32-bit `esi` which truncates RIP in hardware).
+    if (
+      actInsn.opName === "lea" &&
+      actInsn.opWidth === 64 &&
+      actInsn.dstSubReg === "full64" &&
+      actInsn.memAccess.length === 1
+    ) {
+      const mem = actInsn.memAccess[0] as MemAccess;
+      if (mem.ripRelative) {
+        roTargetVa = spanVaddr + actInsn.offset + actInsn.length + mem.disp;
+      }
+    }
+  } else if (arch.id === "linux-aarch64") {
+    if (actInsn.opClass === "adr" && actInsn.opName === "adr" && actInsn.immediate !== null) {
+      roTargetVa = spanVaddr + actInsn.offset + actInsn.immediate;
+    } else if (
+      actInsn.opName === "add" &&
+      actInsn.opWidth === 64 &&
+      actInsn.dstSubReg === "full64" &&
+      actInsn.srcReg !== null &&
+      actInsn.srcReg2 === null &&
+      actInsn.immediate !== null &&
+      actInsn.operandModifier !== true
+    ) {
+      const srcBase = archNormalizeReg(arch, actInsn.srcReg);
+      const pageVa = (pageBaseBefore[actRelIdx] as Map<string, number>).get(srcBase);
+      if (pageVa !== undefined) {
+        roTargetVa = pageVa + actInsn.immediate;
+      }
+    }
+  }
+  if (roTargetVa !== null) {
+    const verdict = checkRoDataSigactionHandler(roRegions, roTargetVa);
+    if (verdict === "safe") {
+      return null;
+    }
+    if (verdict === "code_address") {
+      return "rt_sigaction registers a code address as a signal handler, which would enter an approved syscall site with unverified registers";
+    }
     return "rt_sigaction registers a signal handler this verifier cannot place, so the handler could enter an approved syscall site with unverified registers";
+  }
+
+  // 3. Stack/frame-relative `struct sigaction` (`rbp`/`rsp` on x86-64; `sp`/`x29` on AArch64).
+  let frameBase: string | null = null;
+  let frameSlot: number | null = null;
+  if (arch.id === "linux-x86_64") {
+    // Require a full 64-bit destination (`rsi`, never narrow 32-bit `esi` which truncates the stack address).
+    if (
+      actInsn.opName === "lea" &&
+      actInsn.opWidth === 64 &&
+      actInsn.dstSubReg === "full64" &&
+      actInsn.memAccess.length === 1
+    ) {
+      const mem = actInsn.memAccess[0] as MemAccess;
+      if ((mem.base === "rbp" || mem.base === "rsp") && mem.index === null && mem.scale === 1) {
+        frameBase = mem.base;
+        frameSlot = mem.disp;
+      }
+    } else if (
+      actInsn.opName === "mov" &&
+      actInsn.memAccess.length === 0 &&
+      actInsn.dstSubReg === "full64" &&
+      actInsn.srcSubReg === "full64" &&
+      actInsn.srcReg !== null
+    ) {
+      const src = archNormalizeReg(arch, actInsn.srcReg);
+      if (src === "rbp" || src === "rsp") {
+        frameBase = src;
+        frameSlot = 0;
+      }
+    }
+  } else if (arch.id === "linux-aarch64") {
+    if (
+      actInsn.memAccess.length === 0 &&
+      actInsn.opWidth === 64 &&
+      actInsn.srcReg !== null &&
+      actInsn.srcReg2 === null &&
+      actInsn.operandModifier !== true
+    ) {
+      const src = archNormalizeReg(arch, actInsn.srcReg);
+      if (src === "sp" || src === "x29") {
+        if (actInsn.opName === "mov" && actInsn.immediate === null) {
+          frameBase = src;
+          frameSlot = 0;
+        } else if ((actInsn.opName === "add" || actInsn.opName === "sub") && actInsn.immediate !== null) {
+          frameBase = src;
+          frameSlot = actInsn.opName === "sub" ? -actInsn.immediate : actInsn.immediate;
+        }
+      }
+    }
+  }
+
+  if (frameBase === null || frameSlot === null) {
+    return "rt_sigaction registers a signal handler this verifier cannot place, so the handler could enter an approved syscall site with unverified registers";
+  }
+
+  const modifiesFrameBase = (insn: DecodedInsn): boolean => {
+    if (writesRegisterValue(arch, frameBase as string, insn)) {
+      return true;
+    }
+    if ((frameBase === "rsp" || frameBase === "sp") && insn.stackDelta !== 0) {
+      return true;
+    }
+    return false;
+  };
+
+  /* The handler field is addressed as a displacement from `frameBase`, so `frameBase` must not
+   * move after `act` is formed (nor between the handler store and `act`). */
+  for (let i = actIdx + 1; i < syscallIndex; i++) {
+    if (modifiesFrameBase(insns[i] as DecodedInsn)) {
+      return "rt_sigaction call changes " + frameBase + " in its basic block, so the handler displacement names another address";
+    }
   }
 
   const slot: number = frameSlot;
   const fieldEnd: number = slot + 8;
   let handler: number | null = null;
   let found = false;
+  let baseChangedBeforeStore = false;
+
   for (let i = syscallIndex - 1; i >= blockStart; i--) {
     const insn = insns[i] as DecodedInsn;
+    // Only AArch64 `sp` pre-indexed writeback carries an exact `stackDelta === immediate`;
+    // refuse writeback stores on non-SP bases (e.g. `x29`) so `stackDelta === 0` can never
+    // mismodel the stored offset.
+    const isPreIndexedSpWrite =
+      i <= actIdx &&
+      frameBase === "sp" &&
+      insn.writeback === "pre" &&
+      insn.stackDelta !== 0 &&
+      insn.immediate === insn.stackDelta &&
+      insn.memAccess.length > 0 &&
+      insn.memAccess[0]!.base !== null &&
+      archNormalizeReg(arch, insn.memAccess[0]!.base) === "sp";
+
+    // A non-SP-pre-indexed write to `frameBase` before `actIdx` means any earlier store addressed a
+    // different frame base; stop scanning so earlier stores cannot prove this slot.
+    if (i < actIdx && !isPreIndexedSpWrite && modifiesFrameBase(insn)) {
+      baseChangedBeforeStore = true;
+      break;
+    }
+
+    const hasDisallowedWriteback =
+      (insn.writeback === "pre" || insn.writeback === "post") && !isPreIndexedSpWrite;
+
     for (let m = 0; m < insn.memAccess.length; m++) {
       const mem = insn.memAccess[m] as MemAccess;
       /* A plain store replaces the field, so it can be read as the value it writes. A
@@ -1157,38 +1548,69 @@ function sigactionHandlerProblem(
        * proves the field's value and is refused below. A read alone leaves the field alone. */
       const plainStore = mem.kind === "write";
       if (mem.kind === "read") continue;
-      if (mem.base === "rbp" && mem.index === null && mem.scale === 1) {
-        const start = mem.disp;
-        const end = mem.disp + (mem.width > 0 ? mem.width : 8);
+      const memBase = mem.base !== null ? archNormalizeReg(arch, mem.base) : null;
+      if (memBase === frameBase && mem.index === null && mem.scale === 1 && !hasDisallowedWriteback) {
+        const effDisp = isPreIndexedSpWrite ? mem.disp - insn.stackDelta : mem.disp;
+        const start = effDisp;
+        const end = effDisp + (mem.width > 0 ? mem.width : 8);
         if (start >= fieldEnd || end <= slot) continue;
         /* Any write that lands inside the eight-byte sa_handler field decides its value, so a
          * partial store, an overlapping store, or a read-modify-write is refused instead of
-         * skipped. Only one plain full-width store of 0 or 1 at the field's start proves
-         * SIG_DFL or SIG_IGN. */
+         * skipped. Only one plain full-width store of constant 0 or 1 at the field's start
+         * proves SIG_DFL or SIG_IGN. */
         if (plainStore === false) {
           return "rt_sigaction sa_handler field is rewritten by a read-modify-write";
         }
-        if (start !== slot || mem.width !== 8 || insn.immediate === null) {
+        if (start !== slot || mem.width !== 8) {
           return "rt_sigaction sa_handler field is written by a partial or overlapping store";
         }
-        handler = insn.immediate;
+        const localConsts = constsBefore[i - blockStart] as Map<string, number>;
+        let val: number | null = null;
+        if (arch.id === "linux-x86_64") {
+          if (insn.opName === "mov" && insn.srcReg === null && insn.immediate !== null) {
+            val = insn.immediate;
+          } else if (insn.opName === "mov" && insn.srcReg !== null && insn.srcSubReg === "full64") {
+            val = evalLocalRegConst(arch, insn.srcReg, localConsts);
+          }
+        } else if (arch.id === "linux-aarch64") {
+          if ((insn.opName === "str" || insn.opName === "stur") && insn.opClass === "mov" && insn.srcReg !== null) {
+            val = evalLocalRegConst(arch, insn.srcReg, localConsts);
+          } else if (insn.opName === "stp" && insn.opClass === "mov") {
+            const regForAccess = m === 0 ? insn.srcReg : insn.srcReg2;
+            if (regForAccess !== null) {
+              val = evalLocalRegConst(arch, regForAccess, localConsts);
+            }
+          }
+        }
+        if (val === null) {
+          return "rt_sigaction registers a signal handler this verifier cannot place, so the handler could enter an approved syscall site with unverified registers";
+        }
+        handler = val;
         found = true;
         break;
       }
       /* A store closer to the call than the handler store could rewrite the slot after it. */
-      if (mem.base === "rbp" && mem.index !== null) {
+      if (memBase === frameBase && mem.index !== null) {
         return "rt_sigaction sa_handler slot may be rewritten through an indexed frame address";
       }
-      if (mem.base === "rsp") {
+      if (memBase === "rsp" || memBase === "sp") {
         return "rt_sigaction sa_handler slot may be rewritten through the stack pointer";
       }
-      if (mem.base !== null && mem.base !== "rbp" && mem.base !== "rip") {
+      if (memBase !== "rip") {
         return "rt_sigaction sa_handler slot may be rewritten through an unknown base register";
       }
     }
     if (found) break;
+    if (isPreIndexedSpWrite) {
+      // Pre-indexed store moved `sp` right before storing, so earlier stores addressed another stack base.
+      baseChangedBeforeStore = true;
+      break;
+    }
   }
   if (found === false) {
+    if (baseChangedBeforeStore) {
+      return "rt_sigaction call changes " + frameBase + " in its basic block, so the handler displacement names another address";
+    }
     return "rt_sigaction sa_handler is not written in the same basic block";
   }
   if (handler !== 0 && handler !== 1) {
@@ -1333,8 +1755,9 @@ function decodeArm64GatedEnvelopeWords(
 }
 
 /**
- * Decodes every authored span and proves constant syscall numbers along straight-line basic
- * blocks. Fails closed on decode errors, indirect control flow, or interior branch targets.
+ * Decodes every authored span and proves constant syscall numbers across the intra-span CFG via
+ * 3-level Kildall (1973) constant propagation. Fails closed on decode errors, uncertified indirect
+ * control flow, return-slot violations, or interior branch targets.
  */
 function analyzeAuthoredSyscalls(
   ordered: readonly SyscallSpan[],
@@ -1346,7 +1769,15 @@ function analyzeAuthoredSyscalls(
   standaloneMode: boolean = false,
   verifiedCloneCallSites: boolean = false,
   verifiedCloneWorkerEntryVas?: ReadonlySet<number>,
+  extraContext?: SyscallPolicyExtraContext,
 ): AuthoredSyscallAnalysis {
+  const certifiedIndirectJumpTargets = extraContext?.certifiedIndirectJumpTargets;
+  const roRegions = extraContext?.roRegions;
+  const verifiedReturnSafeSpans = extraContext?.verifiedReturnSafeSpans;
+  const returnSlotProfile: LeafProfile =
+    extraContext?.profile ??
+    (arch.id === "linux-aarch64" ? FUNC_ARM64_V2_PROFILE : FUNC_V2_PROFILE);
+  void standaloneMode;
   const provedBySpan = new Map<string, Map<number, number | null>>();
   const startsBySpan = new Map<string, Set<number>>();
   const opaqueSpans = new Set<string>();
@@ -1402,36 +1833,40 @@ function analyzeAuthoredSyscalls(
       const insn = spanInsns[i] as DecodedInsn;
       starts.add(insn.offset);
       if (isIndirectControlFlow(insn)) {
-        if (proveConstants) {
-          return {
-            provedBySpan,
-            globalBlockReason:
-              "indirect control flow at offset " + String(span.file_offset + insn.offset) +
-              " in " + span.kind + " " + span.span_id + " prevents proving constant syscall numbers",
-          };
-        }
-        /* Without an allowlist there is no constant to prove, but the target is still chosen
-         * at run time: a jump, call, or return can land on an audited catalog primitive's or
-         * the envelope's syscall instruction with whatever registers the caller set, which is
-         * the entry the audit never sanctioned. Trusted bytes are audited for the entry only,
-         * and their own interior is reachable only through themselves, so they keep theirs.
-         * A constant jump table certified post-flow by `certifyJumpTablesSelfContained` is proved
-         * only for entry at offset 0 of its span, so we record the site here and validate below
-         * that no cross-span branch, entry point, or allowed edge enters the span interior on,
-         * before, or reaching any certified indirect jump before granting the exemption. */
-        if (
+        /* A constant jump table certified post-flow by `certifyJumpTablesSelfContained` has an
+         * exact closed set of intra-span targets and is proved only for entry at offset 0 of its
+         * span. Check certification BEFORE refusing under `proveConstants` (requiring explicit
+         * closed targets under `proveConstants` so every table target is added to block leaders
+         * and CFG edges), and validate below that no cross-span branch, entry point, or allowed
+         * edge enters the span interior on, before, or reaching any certified indirect jump. */
+        const absOff = span.file_offset + insn.offset;
+        const hasTargets =
+          certifiedIndirectJumpTargets !== undefined &&
+          certifiedIndirectJumpTargets.has(absOff) &&
+          (certifiedIndirectJumpTargets.get(absOff)?.length ?? 0) > 0;
+        const isCertifiedCandidate =
           insn.opClass === "jmp_indirect" &&
           certifiedIndirectJumpOffsets !== undefined &&
-          certifiedIndirectJumpOffsets.has(span.file_offset + insn.offset)
-        ) {
+          certifiedIndirectJumpOffsets.has(absOff) &&
+          (!proveConstants || hasTargets);
+        if (isCertifiedCandidate) {
           let rels = certifiedRelsBySpan.get(span.span_id);
           if (rels === undefined) {
             rels = new Set<number>();
             certifiedRelsBySpan.set(span.span_id, rels);
           }
           rels.add(insn.offset);
-        }
-        if (hasTrustedSpan && isTrustedSpan(span) === false) {
+          if (proveConstants || (hasTrustedSpan && isTrustedSpan(span) === false)) {
+            untrustedIndirectSites.push({ span, insn });
+          }
+        } else if (proveConstants) {
+          return {
+            provedBySpan,
+            globalBlockReason:
+              "indirect control flow at offset " + String(absOff) +
+              " in " + span.kind + " " + span.span_id + " prevents proving constant syscall numbers",
+          };
+        } else if (hasTrustedSpan && isTrustedSpan(span) === false) {
           untrustedIndirectSites.push({ span, insn });
         }
       }
@@ -1570,7 +2005,9 @@ function analyzeAuthoredSyscalls(
         globalBlockReason:
           "indirect control flow at offset " + String(site.span.file_offset + site.insn.offset) +
           " in " + site.span.kind + " " + site.span.span_id +
-          " could enter a catalog or envelope syscall site at an interior offset",
+          (proveConstants
+            ? " prevents proving constant syscall numbers"
+            : " could enter a catalog or envelope syscall site at an interior offset"),
       };
     }
   }
@@ -1691,11 +2128,16 @@ function analyzeAuthoredSyscalls(
         }
       }
     }
-    const pureSpanCache = new Map<string, boolean>();
+    const pureRootCache = new Map<string, boolean>();
+    const purePredCache = new Map<string, boolean>();
     const pureCalleeCache = new Map<string, boolean>();
     const pureVisiting = new Set<string>();
-    const isSpanPureReturnSafe = (spanId: string, asCallee: boolean = false): boolean => {
-      const cache = asCallee ? pureCalleeCache : pureSpanCache;
+    const isSpanPureReturnSafe = (
+      spanId: string,
+      mode: "root" | "pred" | "callee" = "root",
+    ): boolean => {
+      const asCallee = mode === "callee";
+      const cache = mode === "callee" ? pureCalleeCache : mode === "pred" ? purePredCache : pureRootCache;
       const cached = cache.get(spanId);
       if (cached !== undefined) return cached;
       if (pureVisiting.has(spanId)) return false;
@@ -1705,23 +2147,64 @@ function analyzeAuthoredSyscalls(
         return false;
       }
       pureVisiting.add(spanId);
-      let ok = isPureReturnSafeBody(
-        rec.insns,
-        arch,
-        (relTarget: number): boolean => {
-          const targetVa = rec.span.vaddr + relTarget;
-          const dst = decodedByStartVaddr.get(targetVa);
-          if (dst === undefined || dst === null) return false;
-          if (dst.span.span_id === rec.span.span_id) return false;
-          if (isTrustedSpan(dst.span)) return false;
-          const verifiedTarget =
-            (dst.span.kind === "catalog" && dst.span.pinned === true) ||
-            dst.span.kind === "authored";
-          if (!verifiedTarget) return false;
-          return isSpanPureReturnSafe(dst.span.span_id, true);
-        },
-        asCallee,
-      );
+      const isSafeDirectCall = (relTarget: number): boolean => {
+        const targetVa = rec.span.vaddr + relTarget;
+        const dst = decodedByStartVaddr.get(targetVa);
+        if (dst === undefined || dst === null) return false;
+        if (dst.span.span_id === rec.span.span_id) return false;
+        if (isTrustedSpan(dst.span)) return false;
+        const verifiedTarget =
+          (dst.span.kind === "catalog" && dst.span.pinned === true) ||
+          dst.span.kind === "authored";
+        if (!verifiedTarget) return false;
+        return isSpanPureReturnSafe(dst.span.span_id, "callee");
+      };
+      let ok: boolean;
+      if (verifiedReturnSafeSpans !== undefined && verifiedReturnSafeSpans.has(spanId)) {
+        ok = isVerifiedReturnEncodingSafe(rec.insns, arch, isSafeDirectCall, asCallee);
+      } else {
+        let spanJtTargets: Map<number, readonly number[]> | null = null;
+        const certRels = certifiedRelsBySpan.get(spanId);
+        if (certRels !== undefined && certifiedIndirectJumpTargets !== undefined) {
+          for (const rel of certRels) {
+            const absOff = rec.span.file_offset + rel;
+            if (!effectiveCertified.has(absOff)) continue;
+            const tOffs = certifiedIndirectJumpTargets.get(absOff);
+            if (tOffs !== undefined && tOffs.length > 0) {
+              if (spanJtTargets === null) {
+                spanJtTargets = new Map<number, readonly number[]>();
+              }
+              spanJtTargets.set(rel, tOffs);
+            }
+          }
+        }
+        let extraEntryOffsets: number[] | null = null;
+        const pushExtra = (off: number): void => {
+          if (off <= 0 || off >= rec.span.bytes.length) return;
+          if (extraEntryOffsets === null) extraEntryOffsets = [];
+          if (extraEntryOffsets.indexOf(off) < 0) extraEntryOffsets.push(off);
+        };
+        if (rec.span.allowed_edges !== undefined) {
+          for (let e = 0; e < rec.span.allowed_edges.length; e++) {
+            pushExtra(rec.span.allowed_edges[e] as number);
+          }
+        }
+        if (
+          entryVaddr !== undefined &&
+          entryVaddr > rec.span.vaddr &&
+          entryVaddr < rec.span.vaddr + rec.span.bytes.length
+        ) {
+          pushExtra(entryVaddr - rec.span.vaddr);
+        }
+        ok = verifyReturnSlotSafety(rec.insns, rec.span.bytes.length, returnSlotProfile, {
+          jumpTargetsByJmpOffset: spanJtTargets,
+          extraEntryOffsets,
+          isSafeDirectCall,
+          forbidIndirectBranch: asCallee,
+          forbidUncertifiedIndirect: asCallee || proveConstants || hasTrustedSpan,
+          requireBalancedCrossSpanExits: mode !== "root",
+        }).ok;
+      }
       if (ok && asCallee) {
         // A callee executed before the caller's `ret` must not escape via an interior,
         // unmapped, or unsafe cross-span jump, nor fall through into an unsafe/unmapped region.
@@ -1736,7 +2219,7 @@ function analyzeAuthoredSyscalls(
             dst === undefined ||
             dst === null ||
             isTrustedSpan(dst.span) ||
-            !isSpanPureReturnSafe(dst.span.span_id, true)
+            !isSpanPureReturnSafe(dst.span.span_id, "callee")
           ) {
             ok = false;
             break;
@@ -1753,7 +2236,7 @@ function analyzeAuthoredSyscalls(
               nextId === undefined ||
               nextRec === undefined ||
               isTrustedSpan(nextRec.span) ||
-              !isSpanPureReturnSafe(nextId, true)
+              !isSpanPureReturnSafe(nextId, "callee")
             ) {
               ok = false;
             }
@@ -1774,7 +2257,7 @@ function analyzeAuthoredSyscalls(
         for (const predId of preds) {
           if (visited.has(predId)) continue;
           visited.add(predId);
-          if (!isSpanPureReturnSafe(predId)) {
+          if (!isSpanPureReturnSafe(predId, "pred")) {
             return predId;
           }
           queue.push(predId);
@@ -1880,12 +2363,16 @@ function analyzeAuthoredSyscalls(
 
   }
 
-  // Collect all basic-block leaders per authored span, including cross-span direct targets.
+  // Collect all basic-block leaders, external entry points, and certified jump-table target maps per authored span.
   const leadersBySpan = new Map<string, Set<number>>();
+  const externalEntriesBySpan = new Map<string, Set<number>>();
+  const jumpTargetsBySpan = new Map<string, Map<number, readonly number[]>>();
   for (let s = 0; s < decodedAuthored.length; s++) {
     const item = decodedAuthored[s]!;
     const leaders = new Set<number>();
+    const extEntries = new Set<number>();
     leaders.add(0);
+    extEntries.add(0);
     const edges = item.span.allowed_edges;
     if (edges !== undefined) {
       for (let e = 0; e < edges.length; e++) {
@@ -1907,6 +2394,7 @@ function analyzeAuthoredSyscalls(
           };
         }
         leaders.add(edge);
+        extEntries.add(edge);
       }
     }
     if (entryVaddr !== undefined && entryVaddr > item.span.vaddr && entryVaddr < item.span.vaddr + item.span.bytes.length) {
@@ -1919,8 +2407,36 @@ function analyzeAuthoredSyscalls(
         };
       }
       leaders.add(entryRel);
+      extEntries.add(entryRel);
+    }
+    const certRels = certifiedRelsBySpan.get(item.span.span_id);
+    if (certRels !== undefined && certifiedIndirectJumpTargets !== undefined) {
+      const jtMap = new Map<number, readonly number[]>();
+      for (const rel of certRels) {
+        const absOff = item.span.file_offset + rel;
+        if (!effectiveCertified.has(absOff)) continue;
+        const targets = certifiedIndirectJumpTargets.get(absOff);
+        if (targets === undefined || targets.length === 0) continue;
+        for (let t = 0; t < targets.length; t++) {
+          const tRel = targets[t] as number;
+          if (item.starts.has(tRel) === false) {
+            return {
+              provedBySpan,
+              globalBlockReason:
+                "certified jump-table target +" + String(tRel) + " in authored " + item.span.span_id +
+                " does not land on a decoded instruction boundary",
+            };
+          }
+          leaders.add(tRel);
+        }
+        jtMap.set(rel, targets);
+      }
+      if (jtMap.size > 0) {
+        jumpTargetsBySpan.set(item.span.span_id, jtMap);
+      }
     }
     leadersBySpan.set(item.span.span_id, leaders);
+    externalEntriesBySpan.set(item.span.span_id, extEntries);
   }
 
   /* A direct branch or call may enter another span, so its target must be an instruction
@@ -1967,6 +2483,9 @@ function analyzeAuthoredSyscalls(
         }
         if (dst.span.kind === "authored") {
           (leadersBySpan.get(dst.span.span_id) as Set<number>).add(rel);
+          if (srcSpan.span_id !== dst.span.span_id || insn.branchKind === "call") {
+            (externalEntriesBySpan.get(dst.span.span_id) as Set<number>).add(rel);
+          }
         }
       }
     }
@@ -2005,6 +2524,7 @@ function analyzeAuthoredSyscalls(
       const insn = src.insns[i] as DecodedInsn;
       if (
         (insn.branchKind === "jmp" ||
+          insn.opClass === "jmp_indirect" ||
           isReturnInsn(insn) ||
           insn.branchKind === "call" ||
           insn.opClass === "syscall" ||
@@ -2017,49 +2537,55 @@ function analyzeAuthoredSyscalls(
   }
 
   if (proveConstants) {
-    const syscallReg = arch.id === "linux-aarch64" ? "x8" : "rax";
     const sigactionNumber = linuxSyscallNumberForName(arch, "rt_sigaction");
     const sigreturnNumber = linuxSyscallNumberForName(arch, "rt_sigreturn");
     for (let s = 0; s < decodedAuthored.length; s++) {
       const item = decodedAuthored[s]!;
       const leaders = leadersBySpan.get(item.span.span_id) as Set<number>;
-      const proved = new Map<number, number | null>();
-      let trackedConst: number | null = null;
+      const extEntries = externalEntriesBySpan.get(item.span.span_id) as Set<number>;
+      const spanJtMap = jumpTargetsBySpan.get(item.span.span_id) ?? null;
+      const kildall = proveSpanSyscallConstantsKildall(
+        arch,
+        item.insns,
+        item.span.bytes.length,
+        extEntries,
+        spanJtMap,
+      );
 
       for (let i = 0; i < item.insns.length; i++) {
         const insn = item.insns[i] as DecodedInsn;
-        if (leaders.has(insn.offset)) {
-          trackedConst = null;
+        if (insn.opClass !== "syscall") continue;
+        const trackedConst = kildall.provedByOffset.get(insn.offset) ?? null;
+        /* rt_sigreturn restores a whole register context from a signal frame, so the kernel can
+         * resume at any accepted syscall site with any rax, which no local proof models. */
+        if (sigreturnNumber !== null && trackedConst === sigreturnNumber) {
+          return {
+            provedBySpan,
+            globalBlockReason:
+              "at offset " + String(item.span.file_offset + insn.offset) + " in authored " +
+              item.span.span_id + ": rt_sigreturn restores a signal context the verifier cannot model",
+          };
         }
-        if (insn.opClass === "syscall") {
-          /* rt_sigreturn restores a whole register context from a signal frame, so the kernel can
-           * resume at any accepted syscall site with any rax, which no local proof models. */
-          if (sigreturnNumber !== null && trackedConst === sigreturnNumber) {
+        if (sigactionNumber !== null && trackedConst === sigactionNumber) {
+          const problem = sigactionHandlerProblem(
+            arch,
+            item.insns,
+            i,
+            leaders,
+            item.span.vaddr,
+            roRegions,
+          );
+          if (problem !== null) {
             return {
               provedBySpan,
               globalBlockReason:
                 "at offset " + String(item.span.file_offset + insn.offset) + " in authored " +
-                item.span.span_id + ": rt_sigreturn restores a signal context the verifier cannot model",
+                item.span.span_id + ": " + problem,
             };
           }
-          if (sigactionNumber !== null && trackedConst === sigactionNumber) {
-            const problem = sigactionHandlerProblem(arch, item.insns, i, leaders);
-            if (problem !== null) {
-              return {
-                provedBySpan,
-                globalBlockReason:
-                  "at offset " + String(item.span.file_offset + insn.offset) + " in authored " +
-                  item.span.span_id + ": " + problem,
-              };
-            }
-          }
-          proved.set(insn.offset, trackedConst);
-          trackedConst = null;
-          continue;
         }
-        trackedConst = nextSyscallConst(arch, syscallReg, insn, trackedConst);
       }
-      provedBySpan.set(item.span.span_id, proved);
+      provedBySpan.set(item.span.span_id, kildall.provedByOffset);
     }
   }
 
@@ -2079,48 +2605,14 @@ function proveTrustedSpanSyscalls(
   decodeMemo?: SpanDecodeMemo,
 ): Map<string, Map<number, number | null>> {
   const provedTrusted = new Map<string, Map<number, number | null>>();
-  const syscallReg = arch.id === "linux-aarch64" ? "x8" : "rax";
+  const entryZeroOnly = new Set<number>([0]);
   for (let s = 0; s < ordered.length; s++) {
     const span = ordered[s]!;
     if (allowsRawSyscall(span) === false) continue;
     const dec = decodeSpanMemoized(decodeMemo, arch, span.file_offset, span.bytes);
     if (dec.ok === false) continue;
-    const insns = dec.insns;
-    const leaders = new Set<number>();
-    leaders.add(0);
-    for (let i = 0; i < insns.length; i++) {
-      const insn = insns[i] as DecodedInsn;
-      if (insn.branchTarget !== null) {
-        if (insn.branchTarget >= 0 && insn.branchTarget < span.bytes.length) {
-          leaders.add(insn.branchTarget);
-        }
-      }
-      if (
-        (insn.branchKind === "jmp" ||
-          isReturnInsn(insn) ||
-          insn.branchKind === "call" ||
-          insn.opClass === "syscall" ||
-          insn.terminates) &&
-        i + 1 < insns.length
-      ) {
-        leaders.add((insns[i + 1] as DecodedInsn).offset);
-      }
-    }
-    const proved = new Map<number, number | null>();
-    let trackedConst: number | null = null;
-    for (let i = 0; i < insns.length; i++) {
-      const insn = insns[i] as DecodedInsn;
-      if (leaders.has(insn.offset)) {
-        trackedConst = null;
-      }
-      if (insn.opClass === "syscall") {
-        proved.set(insn.offset, trackedConst);
-        trackedConst = null;
-        continue;
-      }
-      trackedConst = nextSyscallConst(arch, syscallReg, insn, trackedConst);
-    }
-    provedTrusted.set(span.span_id, proved);
+    const kildall = proveSpanSyscallConstantsKildall(arch, dec.insns, span.bytes.length, entryZeroOnly, null);
+    provedTrusted.set(span.span_id, kildall.provedByOffset);
   }
   return provedTrusted;
 }
@@ -2202,6 +2694,7 @@ export function syscallPolicy(
   standaloneMode: boolean = false,
   verifiedCloneCallSites: boolean = false,
   verifiedCloneWorkerEntryVas?: ReadonlySet<number>,
+  extraContext?: SyscallPolicyExtraContext,
 ): SyscallPolicyResult {
   const sites: SyscallSite[] = [];
   let refusal: SyscallPolicyRefusal | null = null;
@@ -2248,6 +2741,7 @@ export function syscallPolicy(
       standaloneMode,
       verifiedCloneCallSites,
       verifiedCloneWorkerEntryVas,
+      extraContext,
     );
   if (analysis.globalBlockReason !== null) {
     return {
