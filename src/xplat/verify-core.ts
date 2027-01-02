@@ -17,8 +17,11 @@
  * Strictly isolated under `src/xplat/` and statically typed for `scriptc --strict`.
  */
 import type { DecodedInsn, SubRegKind } from "../arch/insn.ts";
+import { certifyJumpTablesSelfContained } from "../verify/bounds.ts";
 import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
+import { MODULE_ARM64_PROFILE } from "../verify/isa-arm64.ts";
+import { MODULE_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import {
   ARM64_FEAT_CRC32,
   ARM64_FEAT_DOTPROD,
@@ -30,14 +33,23 @@ import {
   x64LevelToFeatureMask,
   type CpuLevel,
 } from "../verify/isa-policy.ts";
+import type { JumpTableContext } from "../verify/jump-tables.ts";
+import { maySetDirectionFlagInsn, parseX64StringOp } from "../verify/x64-string-bounds.ts";
 
 import {
   HOST_ACTIVE_SLOT_COUNT,
+  XPLAT_112K_LAYOUT,
   resolveAllowedHostSlots,
+  resolvePortableLayout,
   slotIndexFromOffset,
   type HostSlotSpec,
 } from "./host-abi.ts";
-import { activeSlotCountForProfiles, resolveHostSlotsWithProfiles } from "./app-v1.ts";
+import {
+  XPLAT_GUI_V1_LAYOUT,
+  activeSlotCountForProfiles,
+  hasAppV1Profile,
+  resolveHostSlotsWithProfiles,
+} from "./app-v1.ts";
 import {
   MAX_PORTABLE_STACK_BYTES,
   MAX_PROBED_PORTABLE_STACK_BYTES,
@@ -108,6 +120,12 @@ export type VerifyCoreOptions = {
    */
   readonly requireStackProbe?: boolean;
   readonly cpuLevel?: string;
+  /** Opt-in portable layout (`xplat-112k-v1` default, or `xplat-large-v1`). */
+  readonly layout?: string;
+  /** Optional raw `.rodata` bytes used to certify constant read-only jump tables (`certifyJumpTablesSelfContained`). */
+  readonly rodataBytes?: readonly number[] | Uint8Array;
+  /** Override distance from `core_base` to `rodata_base` (defaults to layout's `rodataOffsetFromCore`). */
+  readonly rodataOffsetFromCore?: number;
   /**
    * Internal composed-mode switch: when `true` and `entryMode !== "leaf"`, defers
    * clearing `savedSlots` on non-SP memory stores / calls to Phase 3 (`verifyWriteSafety`),
@@ -148,6 +166,10 @@ export type VerifyCoreSuccess = {
   readonly calledHostSlots: readonly string[];
   readonly maxStackBytes: number;
   readonly coreMainReturns: boolean;
+  /** Certified jump-table targets keyed by `jmp_indirect` byte offset (omitted when empty). */
+  readonly certifiedJumpTargets?: ReadonlyMap<number, readonly number[]>;
+  /** Certified jump-table `.rodata` load instruction byte offsets (omitted when empty). */
+  readonly certifiedJumpLoadOffsets?: ReadonlySet<number>;
 };
 
 export type VerifyCoreFailure = {
@@ -982,6 +1004,7 @@ type InternalCallEdge = {
   readonly calleeOffset: number;
   readonly depthAtCall: number;
   readonly callSiteOffset: number;
+  readonly isTailCall: boolean;
 };
 
 type FunctionAnalysis = {
@@ -1512,6 +1535,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
   // Pass 1: Instruction-level portable floor + branch/call target validation.
   const calledSlotNames = new Set<string>();
   const internalEntrySet = new Set<number>([0]);
+  const indirectJmpIndices: number[] = [];
   const stackDeltas: number[] = new Array(insns.length).fill(0);
 
   for (let i = 0; i < insns.length; i++) {
@@ -1525,16 +1549,19 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       );
     }
 
-    if (insn.opClass === "atomic" || insn.opClass === "barrier" || insn.lockPrefix === true) {
-      return fail(
-        "core-atomic-forbidden",
-        insn.offset,
-        `atomic/barrier instruction '${insn.opName}' at 0x${insn.offset.toString(16)} is forbidden in single-threaded portable v1 cores`,
-      );
-    }
-
     if (isa === "x86_64") {
       const formEntry = lookupX64FormPolicy(insn);
+      if (
+        (insn.lockPrefix === true || insn.opClass === "atomic") &&
+        formEntry !== null &&
+        formEntry.verifyProfileMin === null
+      ) {
+        return fail(
+          "core-atomic-forbidden",
+          insn.offset,
+          `atomic instruction '${insn.opName}' at 0x${insn.offset.toString(16)} is disallowed in portable cores`,
+        );
+      }
       const reqLevel: CpuLevel =
         formEntry !== null
           ? formEntry.requiredCpuLevel
@@ -1559,6 +1586,17 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       }
     } else {
       const formEntry = lookupArm64FormPolicy(insn);
+      if (
+        (insn.opClass === "atomic" || insn.opClass === "barrier") &&
+        formEntry !== null &&
+        formEntry.verifyProfileMin === null
+      ) {
+        return fail(
+          "core-atomic-forbidden",
+          insn.offset,
+          `atomic/barrier instruction '${insn.opName}' at 0x${insn.offset.toString(16)} is disallowed in portable cores`,
+        );
+      }
       if (formEntry !== null && formEntry.requiredCpuFeatures !== undefined && formEntry.requiredCpuFeatures.length > 0) {
         const disallowedFeats: string[] = [];
         for (let fi = 0; fi < formEntry.requiredCpuFeatures.length; fi++) {
@@ -1578,11 +1616,11 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       }
     }
 
-    if (isa === "x86_64" && insn.opName === "std") {
+    if (isa === "x86_64" && maySetDirectionFlagInsn(insn)) {
       return fail(
         "core-df-forbidden",
         insn.offset,
-        `std at 0x${insn.offset.toString(16)} is forbidden; portable cores must preserve DF=0`,
+        `${insn.opName} at 0x${insn.offset.toString(16)} is forbidden; portable cores must preserve DF=0`,
       );
     }
 
@@ -1644,6 +1682,10 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
 
     if (insn.branchKind === "jmp" || insn.branchKind === "jcc" || insn.branchKind === "call") {
       if (insn.branchTarget === null) {
+        if (insn.branchKind === "jmp" && insn.opClass === "jmp_indirect") {
+          indirectJmpIndices.push(i);
+          continue;
+        }
         return fail(
           "core-indirect-branch-forbidden",
           insn.offset,
@@ -1758,10 +1800,170 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
     }
   }
 
+  const entryOffsets = Array.from(internalEntrySet).sort((a, b) => a - b);
+
+  // Pass 1b: Self-contained constant read-only jump-table certification (`certifyJumpTablesSelfContained`).
+  // Every indirect jump (`jmp_indirect`) must be certified against immutable `.rodata` bytes under PIE rules
+  // (forbidding `abs64`, requiring intra-function bounds and dominating index checks); otherwise fail closed.
+  const certifiedJumpTargets = new Map<number, readonly number[]>();
+  const certifiedJumpLoadOffsets = new Set<number>();
+  if (indirectJmpIndices.length > 0) {
+    const rodataBytes = opts.rodataBytes;
+    if (rodataBytes === undefined || rodataBytes.length === 0) {
+      const firstInd = insns[indirectJmpIndices[0]!]!;
+      return fail(
+        "core-indirect-branch-forbidden",
+        firstInd.offset,
+        `indirect jmp at 0x${firstInd.offset.toString(16)} requires immutable rodataBytes for jump-table certification`,
+      );
+    }
+    const resolvedLayout = opts.layout !== undefined ? resolvePortableLayout(opts.layout) : null;
+    if (resolvedLayout !== null && !resolvedLayout.ok) {
+      return fail(resolvedLayout.code, 0, resolvedLayout.message);
+    }
+    const isAppV1 = hasAppV1Profile(opts.activeProfiles);
+    const CORE_BASE_VA = 0x4000;
+    const rodataOffsetFromCore =
+      opts.rodataOffsetFromCore !== undefined
+        ? opts.rodataOffsetFromCore
+        : resolvedLayout !== null
+          ? resolvedLayout.rodataOffsetFromCore
+          : isAppV1
+            ? XPLAT_GUI_V1_LAYOUT.rodataOffsetFromCore
+            : XPLAT_112K_LAYOUT.rodataOffset - CORE_BASE_VA;
+    const rodataBaseVa = CORE_BASE_VA + rodataOffsetFromCore;
+
+    // Partition core byte ranges by function entry / placed range boundaries so each function
+    // containing an indirect jump is certified self-contained via `certifyJumpTablesSelfContained`.
+    const boundarySet = new Set<number>([bytes.length]);
+    for (let i = 0; i < entryOffsets.length; i++) boundarySet.add(entryOffsets[i]!);
+    for (let i = 0; i < placedRanges.length; i++) boundarySet.add(placedRanges[i]!.rangeStart);
+    const boundaries = Array.from(boundarySet).sort((a, b) => a - b);
+
+    const baseProfile: LeafProfile = isa === "x86_64" ? MODULE_PROFILE : MODULE_ARM64_PROFILE;
+    const jtProfile: LeafProfile = {
+      ...baseProfile,
+      maxLeafBytes: Math.max(baseProfile.maxLeafBytes, bytes.length),
+      maxStackBytes: Math.max(baseProfile.maxStackBytes, maxAllowedStack),
+      maxFrameBytes: Math.max(baseProfile.maxFrameBytes ?? 4096, maxAllowedStack),
+    };
+
+    const funcsWithIndirect = new Set<number>();
+    for (let k = 0; k < indirectJmpIndices.length; k++) {
+      const jmpOff = insns[indirectJmpIndices[k]!]!.offset;
+      let ownerEntry = 0;
+      for (let ei = 0; ei < entryOffsets.length; ei++) {
+        const eo = entryOffsets[ei]!;
+        if (eo <= jmpOff) ownerEntry = eo;
+        else break;
+      }
+      funcsWithIndirect.add(ownerEntry);
+    }
+
+    for (const funcStart of funcsWithIndirect) {
+      let funcEnd = bytes.length;
+      for (let bi = 0; bi < boundaries.length; bi++) {
+        const b = boundaries[bi]!;
+        if (b > funcStart) {
+          funcEnd = b;
+          break;
+        }
+      }
+      const sliceInsns: DecodedInsn[] = [];
+      const noreturnCallOffsets = new Set<number>();
+      const tailCallOffsets = new Set<number>();
+      for (let ii = 0; ii < insns.length; ii++) {
+        const di = insns[ii]!;
+        if (di.offset < funcStart || di.offset >= funcEnd) continue;
+        const relOff = di.offset - funcStart;
+        if (di.branchKind === "call" && di.branchTarget !== null && di.branchTarget < 0) {
+          const slotIdx = slotIndexFromOffset(di.branchTarget);
+          const spec = allowedSlotByIndex.get(slotIdx);
+          if (spec !== undefined && spec.noreturn) {
+            noreturnCallOffsets.add(relOff);
+          }
+        }
+        if (
+          di.branchKind === "jmp" &&
+          di.branchTarget !== null &&
+          internalEntrySet.has(di.branchTarget) &&
+          di.branchTarget !== funcStart
+        ) {
+          tailCallOffsets.add(relOff);
+        }
+        sliceInsns.push({
+          ...di,
+          offset: relOff,
+          branchTarget:
+            di.branchTarget !== null
+              ? di.branchKind === "call"
+                ? di.branchTarget
+                : di.branchTarget - funcStart
+              : null,
+        });
+      }
+      const jtCtx: JumpTableContext = {
+        codeVa: CORE_BASE_VA + funcStart,
+        roRegions: [{ va: rodataBaseVa, bytes: rodataBytes }],
+        isPie: true,
+      };
+      const cert = certifyJumpTablesSelfContained(
+        sliceInsns,
+        funcEnd - funcStart,
+        jtProfile,
+        jtCtx,
+        null,
+        false,
+        {
+          noreturnCallOffsets,
+          tailCallOffsets,
+          allowOpaqueCalls: true,
+          allowUnreachableNopPadding: true,
+        },
+      );
+      if (!cert.ok) {
+        return fail(
+          "core-indirect-branch-forbidden",
+          funcStart + cert.offset,
+          `indirect jmp failed jump-table certification (${cert.code}): ${cert.message}`,
+        );
+      }
+      for (let ci = 0; ci < cert.certifiedJumps.length; ci++) {
+        const site = cert.certifiedJumps[ci]!;
+        const absJmpOff = funcStart + site.jmpOffset;
+        const absLoadOff = funcStart + site.loadOffset;
+        const absTargets: number[] = [];
+        for (let ti = 0; ti < site.targetOffsets.length; ti++) {
+          const absTarget = funcStart + site.targetOffsets[ti]!;
+          if (!indexByOffset.has(absTarget) || findPlacedContaining(absTarget) !== null) {
+            return fail(
+              "core-indirect-branch-forbidden",
+              absJmpOff,
+              `certified jump-table target 0x${absTarget.toString(16)} is outside authored instructions`,
+            );
+          }
+          absTargets.push(absTarget);
+        }
+        certifiedJumpTargets.set(absJmpOff, absTargets);
+        certifiedJumpLoadOffsets.add(absLoadOff);
+      }
+    }
+
+    for (let k = 0; k < indirectJmpIndices.length; k++) {
+      const jmpInsn = insns[indirectJmpIndices[k]!]!;
+      if (!certifiedJumpTargets.has(jmpInsn.offset)) {
+        return fail(
+          "core-indirect-branch-forbidden",
+          jmpInsn.offset,
+          `indirect jmp at 0x${jmpInsn.offset.toString(16)} was not certified by a constant read-only jump table`,
+        );
+      }
+    }
+  }
+
   // Pass 2: Per-function CFG, constant stack depth, alignment, callee-saved, and post-call clobber verification.
   // Stream one entry at a time using reusable O(N) buffers (never retaining per-entry CFG maps
   // simultaneously across functions) and enforce a fail-closed total work budget across all entries.
-  const entryOffsets = Array.from(internalEntrySet).sort((a, b) => a - b);
   const MAX_TOTAL_CFG_VISITS = Math.max(insns.length * 16, 262_144);
   const MAX_TOTAL_FLOW_STEPS = Math.max(insns.length * 64, 524_288);
   let totalCfgVisits = 0;
@@ -1888,6 +2090,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
             calleeOffset: target,
             depthAtCall: nextDepth,
             callSiteOffset: insn.offset,
+            isTailCall: false,
           });
         }
         if (!isNoReturn) {
@@ -1898,8 +2101,47 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
           succs.push(idx + 1);
         }
       } else if (insn.branchKind === "jmp") {
-        const targetIdx = indexByOffset.get(insn.branchTarget as number) as number;
-        succs.push(targetIdx);
+        if (insn.branchTarget === null) {
+          const jtTargets = certifiedJumpTargets.get(insn.offset);
+          if (jtTargets === undefined || jtTargets.length === 0) {
+            return fail(
+              "core-indirect-branch-forbidden",
+              insn.offset,
+              `indirect jmp at 0x${insn.offset.toString(16)} has no certified jump-table targets`,
+            );
+          }
+          for (let ti = 0; ti < jtTargets.length; ti++) {
+            const tIdx = indexByOffset.get(jtTargets[ti]!);
+            if (tIdx === undefined) {
+              return fail(
+                "core-branch-mid-insn",
+                insn.offset,
+                `jump-table target 0x${jtTargets[ti]!.toString(16)} lands mid-instruction`,
+              );
+            }
+            if (!succs.includes(tIdx)) succs.push(tIdx);
+          }
+        } else {
+          const target = insn.branchTarget;
+          if (internalEntrySet.has(target) && target !== entryOff) {
+            if (nextDepth !== 0) {
+              return fail(
+                "core-unbalanced-ret",
+                insn.offset,
+                `direct tail call to 0x${target.toString(16)} at 0x${insn.offset.toString(16)} has unbalanced stack depth ${String(nextDepth)} B (must be 0 B)`,
+              );
+            }
+            internalCalls.push({
+              calleeOffset: target,
+              depthAtCall: 0,
+              callSiteOffset: insn.offset,
+              isTailCall: true,
+            });
+          } else {
+            const targetIdx = indexByOffset.get(target) as number;
+            succs.push(targetIdx);
+          }
+        }
       } else if (insn.branchKind === "jcc") {
         const targetIdx = indexByOffset.get(insn.branchTarget as number) as number;
         const nextByteOff = insn.offset + insn.length;
@@ -2118,8 +2360,13 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         }
       }
 
-      // Check ret callee-saved preservation.
-      if (isRetInsn(insn)) {
+      // Check ret and direct tail-call callee-saved preservation.
+      const isDirectTailCall =
+        insn.branchKind === "jmp" &&
+        insn.branchTarget !== null &&
+        internalEntrySet.has(insn.branchTarget) &&
+        insn.branchTarget !== entryOff;
+      if (isRetInsn(insn) || isDirectTailCall) {
         const calleeList = isa === "x86_64" ? X64_CALLEE_SAVED : ARM64_CALLEE_SAVED;
         for (let ci = 0; ci < calleeList.length; ci++) {
           const reg = calleeList[ci]!;
@@ -2127,7 +2374,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
             return fail(
               "core-callee-saved-clobbered",
               insn.offset,
-              `ret at 0x${insn.offset.toString(16)} returns without restoring callee-saved register '${reg}'`,
+              `${isDirectTailCall ? "tail call" : "ret"} at 0x${insn.offset.toString(16)} exits without restoring callee-saved register '${reg}'`,
             );
           }
         }
@@ -2375,6 +2622,12 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
                 }
               }
             }
+          }
+        }
+        if (insn.opClass === "string" && !deferCalleeSpill) {
+          const strSpec = parseX64StringOp(insn);
+          if (strSpec === null || strSpec.writesDst) {
+            nextSlots.clear();
           }
         }
         for (let wi = 0; wi < insn.writesRegs.length; wi++) {
@@ -2627,42 +2880,129 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
   }
 
   // Pass 3: Static call-graph cycle refusal & total worst-case stack ceiling check.
+  // Direct tail calls (`isTailCall === true`, `depthAtCall === 0`) add zero stack bytes and are
+  // permitted even in pure tail-call cycles; any cycle containing a non-tail `call` fails closed.
   const callPushBytes = isa === "x86_64" ? 8 : 0;
-  const memoStack = new Map<number, number>();
-  const visiting = new Set<number>();
+  const tarjanIndex = new Map<number, number>();
+  const tarjanLow = new Map<number, number>();
+  const tarjanOnStack = new Set<number>();
+  const tarjanStack: number[] = [];
+  let nextTarjanIdx = 0;
+  const sccs: number[][] = [];
+  const sccOf = new Map<number, number>();
 
-  const computeTotalStack = (fnOff: number): number | VerifyCoreFailure => {
-    const placed = placedByEntry.get(fnOff);
-    if (placed !== undefined) return placed.stackBytes;
-    const cached = memoStack.get(fnOff);
-    if (cached !== undefined) return cached;
-    if (visiting.has(fnOff)) {
-      return fail(
-        "core-recursion-forbidden",
-        fnOff,
-        `recursive call cycle detected at function offset 0x${fnOff.toString(16)}; recursion is forbidden in portable cores`,
-      );
+  const runTarjan = (startNode: number): VerifyCoreFailure | null => {
+    type Frame = {
+      readonly node: number;
+      readonly edges: readonly InternalCallEdge[];
+      edgePos: number;
+    };
+    const getEdges = (n: number): readonly InternalCallEdge[] | VerifyCoreFailure => {
+      if (placedByEntry.has(n)) return [];
+      const fn = fnAnalysisByOffset.get(n);
+      if (fn === undefined) {
+        return fail("core-branch-out-of-range", n, `missing function analysis for offset 0x${n.toString(16)}`);
+      }
+      return fn.internalCalls;
+    };
+    const initEdges = getEdges(startNode);
+    if (!Array.isArray(initEdges)) return initEdges as VerifyCoreFailure;
+    tarjanIndex.set(startNode, nextTarjanIdx);
+    tarjanLow.set(startNode, nextTarjanIdx);
+    nextTarjanIdx += 1;
+    tarjanStack.push(startNode);
+    tarjanOnStack.add(startNode);
+    const frames: Frame[] = [{ node: startNode, edges: initEdges, edgePos: 0 }];
+
+    while (frames.length > 0) {
+      const top = frames[frames.length - 1]!;
+      if (top.edgePos < top.edges.length) {
+        const edge = top.edges[top.edgePos]!;
+        top.edgePos += 1;
+        const w = edge.calleeOffset;
+        if (!tarjanIndex.has(w)) {
+          const wEdges = getEdges(w);
+          if (!Array.isArray(wEdges)) return wEdges as VerifyCoreFailure;
+          tarjanIndex.set(w, nextTarjanIdx);
+          tarjanLow.set(w, nextTarjanIdx);
+          nextTarjanIdx += 1;
+          tarjanStack.push(w);
+          tarjanOnStack.add(w);
+          frames.push({ node: w, edges: wEdges, edgePos: 0 });
+        } else if (tarjanOnStack.has(w)) {
+          const curLow = tarjanLow.get(top.node)!;
+          const wIdx = tarjanIndex.get(w)!;
+          if (wIdx < curLow) tarjanLow.set(top.node, wIdx);
+        }
+      } else {
+        const v = top.node;
+        frames.pop();
+        const vLow = tarjanLow.get(v)!;
+        if (frames.length > 0) {
+          const parent = frames[frames.length - 1]!.node;
+          const pLow = tarjanLow.get(parent)!;
+          if (vLow < pLow) tarjanLow.set(parent, vLow);
+        }
+        if (vLow === tarjanIndex.get(v)!) {
+          const sccId = sccs.length;
+          const comp: number[] = [];
+          while (tarjanStack.length > 0) {
+            const w = tarjanStack.pop()!;
+            tarjanOnStack.delete(w);
+            sccOf.set(w, sccId);
+            comp.push(w);
+            if (w === v) break;
+          }
+          sccs.push(comp);
+        }
+      }
     }
-    visiting.add(fnOff);
-    const fn = fnAnalysisByOffset.get(fnOff);
-    if (fn === undefined) {
-      return fail("core-branch-out-of-range", fnOff, `missing function analysis for offset 0x${fnOff.toString(16)}`);
-    }
-    let worst = fn.localMaxStackBytes;
-    for (let ci = 0; ci < fn.internalCalls.length; ci++) {
-      const edge = fn.internalCalls[ci]!;
-      const calleeStack = computeTotalStack(edge.calleeOffset);
-      if (typeof calleeStack !== "number") return calleeStack;
-      const totalThroughCall = edge.depthAtCall + callPushBytes + calleeStack;
-      if (totalThroughCall > worst) worst = totalThroughCall;
-    }
-    visiting.delete(fnOff);
-    memoStack.set(fnOff, worst);
-    return worst;
+    return null;
   };
 
-  const totalStack = computeTotalStack(0);
-  if (typeof totalStack !== "number") return totalStack;
+  const tarjanErr = runTarjan(0);
+  if (tarjanErr !== null) return tarjanErr;
+
+  // Tarjan yields SCCs in reverse topological order (callees before callers).
+  const sccTotalStack = new Map<number, number>();
+  for (let si = 0; si < sccs.length; si++) {
+    const comp = sccs[si]!;
+    const compSet = new Set<number>(comp);
+    let compWorst = 0;
+    for (let ci = 0; ci < comp.length; ci++) {
+      const u = comp[ci]!;
+      const placed = placedByEntry.get(u);
+      if (placed !== undefined) {
+        if (placed.stackBytes > compWorst) compWorst = placed.stackBytes;
+        continue;
+      }
+      const fn = fnAnalysisByOffset.get(u)!;
+      if (fn.localMaxStackBytes > compWorst) compWorst = fn.localMaxStackBytes;
+      for (let ei = 0; ei < fn.internalCalls.length; ei++) {
+        const edge = fn.internalCalls[ei]!;
+        if (compSet.has(edge.calleeOffset)) {
+          if (!edge.isTailCall) {
+            return fail(
+              "core-recursion-forbidden",
+              edge.calleeOffset,
+              `recursive call cycle detected at function offset 0x${edge.calleeOffset.toString(16)}; recursion is forbidden in portable cores`,
+            );
+          }
+          // Pure tail-call edge inside SCC (`depthAtCall === 0`): adds zero stack growth.
+          continue;
+        }
+        const calleeScc = sccOf.get(edge.calleeOffset)!;
+        const calleeStack = sccTotalStack.get(calleeScc)!;
+        const totalThroughCall = edge.isTailCall
+          ? calleeStack
+          : edge.depthAtCall + callPushBytes + calleeStack;
+        if (totalThroughCall > compWorst) compWorst = totalThroughCall;
+      }
+    }
+    sccTotalStack.set(si, compWorst);
+  }
+
+  const totalStack = sccTotalStack.get(sccOf.get(0)!)!;
   if (totalStack > maxAllowedStack) {
     return fail(
       "core-stack-ceiling-exceeded",
@@ -2671,12 +3011,36 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
     );
   }
 
-  const mainAnalysis = fnAnalysisByOffset.get(0)!;
+  // `coreMainReturns`: true iff `0` or any function reachable from `0` via direct tail calls has a reachable `ret`.
+  let mainReturns = false;
+  const tailReachSeen = new Set<number>([0]);
+  const tailReachQueue: number[] = [0];
+  for (let qi = 0; qi < tailReachQueue.length; qi++) {
+    const curOff = tailReachQueue[qi]!;
+    if (placedByEntry.has(curOff)) {
+      mainReturns = true;
+      break;
+    }
+    const fn = fnAnalysisByOffset.get(curOff);
+    if (fn === undefined) continue;
+    if (fn.hasRet) {
+      mainReturns = true;
+      break;
+    }
+    for (let ei = 0; ei < fn.internalCalls.length; ei++) {
+      const edge = fn.internalCalls[ei]!;
+      if (edge.isTailCall && !tailReachSeen.has(edge.calleeOffset)) {
+        tailReachSeen.add(edge.calleeOffset);
+        tailReachQueue.push(edge.calleeOffset);
+      }
+    }
+  }
+
   if (opts.entryMode === "leaf") {
     if (calledSlotNames.size > 0) {
       return fail("core-leaf-host-call-forbidden", 0, "leaf entryMode cannot call host-abi slots");
     }
-    if (!mainAnalysis.hasRet) {
+    if (!mainReturns) {
       return fail("core-leaf-missing-ret", 0, "leaf entryMode must have at least one reachable ret");
     }
   }
@@ -2688,6 +3052,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
     functionEntries: entryOffsets,
     calledHostSlots: Array.from(calledSlotNames).sort(),
     maxStackBytes: totalStack,
-    coreMainReturns: mainAnalysis.hasRet,
+    coreMainReturns: mainReturns,
+    ...(certifiedJumpTargets.size > 0 ? { certifiedJumpTargets, certifiedJumpLoadOffsets } : {}),
   };
 }

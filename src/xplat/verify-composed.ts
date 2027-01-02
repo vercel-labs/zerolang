@@ -7,10 +7,15 @@
  */
 import type { DecodedInsn } from "../arch/insn.ts";
 import { parseJson } from "../catalog/json.ts";
-import { validateContract, type RoutineContract } from "../catalog/schema.ts";
+import {
+  isPureScalarStructParam,
+  validateContract,
+  type RoutineContract,
+} from "../catalog/schema.ts";
 import { verifyContractBytes } from "../catalog/verify.ts";
 import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
+import { maySetDirectionFlagInsn } from "../verify/x64-string-bounds.ts";
 import {
   cpuLevelRank,
   minCpuLevelForProfile,
@@ -49,6 +54,8 @@ export type VerifyComposedCoreOptions = {
   readonly cpuLevel?: string;
   readonly strictReadSafety?: boolean;
   readonly contextBytes?: number;
+  readonly layout?: string;
+  readonly rodataBytes?: readonly number[] | Uint8Array;
   readonly actualRodataBytes?: number;
   readonly rodataOffsetFromCore?: number;
   readonly rodataLimitBytes?: number;
@@ -79,25 +86,6 @@ export type VerifyComposedCoreResult = VerifyComposedCoreSuccess | VerifyCompose
 function fail(code: string, offset: number, message: string): VerifyComposedCoreFailure {
   return { ok: false, code, offset, message };
 }
-
-const COMPOSED_PURE_SCALAR_STRUCT_TYPES: ReadonlySet<string> = new Set([
-  "grid3_hdr_v1",
-  "ray3_v1",
-  "hit3_v1",
-  "ray_v1",
-  "aabb_v1",
-  "hf2_hdr_v1",
-  "tri_edge_v1",
-  "sip_state_v1",
-  "atrous_params_v1",
-  "tri_clip_v1",
-  "screen_tri_v1",
-  "pcg32_v1",
-  "mat_pbr_v1",
-  "hit_mat_v1",
-  "pool_hdr_v1",
-  "deque_hdr_v1",
-]);
 
 function isPortableSideEffectClass(cls: string): boolean {
   // Refuse `stateful_arena` (arena_v1 descriptors contain embedded cursor/end pointers not proved by authored code).
@@ -609,7 +597,7 @@ function validatePortableContractSubset(
         `placed routine '${validatedContract.id}@${validatedContract.version}' parameter name '${p.name}' on '${p.reg}' shadows another register name`,
       );
     }
-    if (p.kind === "struct_ptr" && !COMPOSED_PURE_SCALAR_STRUCT_TYPES.has(p.struct_type)) {
+    if (p.kind === "struct_ptr" && !isPureScalarStructParam(p)) {
       return fail(
         "composed-unsupported-contract",
         offset,
@@ -764,9 +752,6 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
         if (insn.opClass === "syscall" || insn.opName === "syscall" || insn.opName === "svc") {
           return fail("composed-syscall-forbidden", at, `placed routine contains raw ${insn.opName}`);
         }
-        if (insn.opClass === "atomic" || insn.opClass === "barrier" || insn.lockPrefix === true) {
-          return fail("composed-atomic-forbidden", at, `placed routine contains atomic/barrier '${insn.opName}' disallowed in single-threaded portable v1 cores`);
-        }
         if (insn.segPrefix !== undefined) {
           return fail("composed-segment-prefix-forbidden", at, `placed routine contains segment prefix '${insn.segPrefix}:'`);
         }
@@ -774,8 +759,8 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
           return fail("composed-nested-call-forbidden", at, `placed routine contains '${insn.opName}' disallowed in leaf composed placement`);
         }
         if (opts.isa === "x86_64") {
-          if (insn.opName === "std") {
-            return fail("composed-df-forbidden", at, "placed routine contains std (DF=1)");
+          if (maySetDirectionFlagInsn(insn)) {
+            return fail("composed-df-forbidden", at, `placed routine contains ${insn.opName} (DF!=0)`);
           }
           if (insn.opClass !== "push") {
             for (let m = 0; m < insn.memAccess.length; m++) {
@@ -834,6 +819,9 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
     entryMode,
     maxStackBytes: opts.maxStackBytes,
     cpuLevel: declaredPortableLevel,
+    layout: opts.layout,
+    rodataBytes: opts.rodataBytes,
+    rodataOffsetFromCore: opts.rodataOffsetFromCore,
     deferCalleeSpillCheck: entryMode !== "leaf",
     placedRanges: placedRanges.length > 0 ? placedRanges : undefined,
   });
@@ -849,6 +837,8 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
     entryMode,
     maxStackBytes: opts.maxStackBytes,
     cpuLevel: declaredPortableLevel,
+    layout: opts.layout,
+    rodataBytes: opts.rodataBytes,
     placedRanges: placedRanges.length > 0 ? placedRanges : undefined,
     placedContracts: placedContracts.size > 0 ? placedContracts : undefined,
     strictReadSafety,
