@@ -4,7 +4,7 @@
 
 | Target | Leaf ABI | Trap slack | Profiles | Runtime |
 | --- | --- | --- | --- | --- |
-| `linux-x86_64` (default) | `rdi`=buf, `rsi`=len (`0..4096`), `rax`=ret, callee-saved `rbx`,`rbp`,`r12`-`r15`, 128 B red zone | `0xCC` | `zerolang-leaf-v1`, `zerolang-func-v2`, `zerolang-func-v3`, `zerolang-stream-v1`, `zerolang-simd-v1`/`v2`, `zerolang-module-v1`, `zerolang-sse4-v1`/`v2`, `zerolang-avx2-v1`/`v2`, `zerolang-avx512-v1`/`v2` | `guest-exec` (Linux x86-64) |
+| `linux-x86_64` (default) | `rdi`=buf, `rsi`=len (`0..4096`), `rax`=ret, callee-saved `rbx`,`rbp`,`r12`-`r15`, 128 B red zone | `0xCC` | `zerolang-leaf-v1`, `zerolang-func-v2`, `zerolang-simd-v1`, `zerolang-module-v1`, `zerolang-avx2-v1`, `zerolang-avx512-v1` | `guest-exec` (Linux x86-64) |
 | `linux-aarch64` | `x0`=buf, `x1`=len (`0..4096`), `x0`=ret, callee-saved `x19`-`x30` and `v8`-`v15` (`d8`-`d15`), `sp` 16 B aligned, `x18` forbidden | `00 00 20 d4` (`brk #0`) | `zerolang-leaf-arm64-v1`, `zerolang-neon-arm64-v1` | Built-in emulator on all hosts (or Linux arm64 `guest-exec`) |
 
 - Run `zero host-features --json` to inspect supported ISA levels (`x86-64-v1`..`x86-64-v4`, `armv8-a`) and runnable profiles. Pass `--profile <id>` to `verify-leaf`, `run-leaf`, and `trace-leaf` for extended profiles. On `linux-x86_64`, SSE2 scalar double-precision forms require `zerolang-simd-v1` (`havoc` tier, `proveExact: false`).
