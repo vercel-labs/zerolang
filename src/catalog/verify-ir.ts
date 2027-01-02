@@ -1146,6 +1146,43 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "PR-13a AArch64 SVG/Canvas polyline dash splitter tracks two independent dynamic buffer spans (pts_bytes and out_bytes)",
   },
+  // Phase 1 PR-12 (Spectral DSP & 2D filtering; fft_radix2_inplace_f32, sinc_kaiser_taps_f32, fft2d_f32 are 6/6 shadow-IR clean!)
+  {
+    id: "audio/rfft_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-12 real FFT tracks independent src_bytes and dst_bytes spans across forward/inverse Hermitian pack/unpack",
+  },
+  {
+    id: "audio-arm64/rfft_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-12 AArch64 real FFT tracks independent src_bytes and dst_bytes spans across forward/inverse Hermitian pack/unpack",
+  },
+  {
+    id: "img/blur_gaussian_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-12 2-pass Gaussian blur tracks independent src/dst dynamic spans alongside 524800B scratch intermediate",
+  },
+  {
+    id: "img-arm64/blur_gaussian_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-12 AArch64 2-pass Gaussian blur tracks independent src/dst dynamic spans alongside 524800B scratch intermediate",
+  },
+  {
+    id: "img/resize_lanczos3_2d_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-12 2-pass Lanczos-3 resizer tracks independent src/dst dynamic spans alongside 524800B Q9.6 scratch intermediate",
+  },
+  {
+    id: "img-arm64/resize_lanczos3_2d_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-12 AArch64 2-pass Lanczos-3 resizer tracks independent src/dst dynamic spans alongside 524800B Q9.6 scratch intermediate",
+  },
 ];
 
 const KNOWN_GAP_BY_ID = new Map<string, CatalogCutoverGap>(

@@ -1,0 +1,167 @@
+{
+  "schema": "zerolang-cases-v1",
+  "cases": [
+    {
+      "name": "fwd_n2_dc",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "0000803f000000000000803f00000000"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 16,
+        "n": 2,
+        "inverse": 0
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "data": "00000040000000000000000000000000"
+      }
+    },
+    {
+      "name": "fwd_n4_impulse_shifted",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "00000000000000000000803f0000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 32,
+        "n": 4,
+        "inverse": 0
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "data": "0000803f0000000000000000000080bf000080bf00000000000000000000803f"
+      }
+    },
+    {
+      "name": "fwd_n8_ramp",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "0000803f0000000000004040000080be0000a040000000bf0000e040000040bf00001041000080bf000030410000a0bf000050410000c0bf000070410000e0bf"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 64,
+        "n": 8,
+        "inverse": 0
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "data": "000080420000e0c0c4beb2c07a82a2410000e0c000001041c4bef2c0e6098a40000000c10000803f9ea006c1cc1314c0000010c10000e0c09ea026c17a8292c1"
+      }
+    },
+    {
+      "name": "inv_n8_roundtrip",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "000080420000e0c0c4beb2c07a82a2410000e0c000001041c4bef2c0e6098a40000000c10000803f9ea006c1cc1314c0000010c10000e0c09ea026c17a8292c1"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 64,
+        "n": 8,
+        "inverse": 1
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "data": "0000803f000000b400004040040080be0000a040000000bf0000e040020040bf00001041feff7fbf00003041ffff9fbf000050410000c0bf00007041ffffdfbf"
+      }
+    },
+    {
+      "name": "fwd_n16_tone",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "0000803f0000000015efc33e5e836c3ff30435bff304353f5e836cbf15efc3becac953a5000080bf5e836c3f15efc3bef304353ff304353f15efc3be5e836c3f000080bfcac9d32515efc3be5e836cbff304353ff30435bf5e836c3f15efc33e58d71e260000803f5e836cbf15efc33ef30435bff30435bf15efc33e5e836cbf"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 128,
+        "n": 16,
+        "inverse": 0
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "data": "cbc9d325cac9d32500000000cac9d325cbc9d3a5cac9d3250000804100008034cbc9d325cac9d32500000000cac9d325cbc9d3a5cac9d32551be093415ef43b3cbc9d325cac9d32500000000cac9d325cbc9d3a5cac9d32500000035000080b4cbc9d325cac9d32500000000cac9d325cbc9d3a5cac9d325d820bb3415ef4333"
+      }
+    },
+    {
+      "name": "err_non_pow2_n6",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 48,
+        "n": 6,
+        "inverse": 0
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_short_buf",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 32,
+        "n": 8,
+        "inverse": 0
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_bad_inverse",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 32,
+        "n": 4,
+        "inverse": 2
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    }
+  ]
+}

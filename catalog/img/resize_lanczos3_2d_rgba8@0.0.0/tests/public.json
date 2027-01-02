@@ -1,0 +1,244 @@
+{
+  "schema": "zerolang-cases-v1",
+  "cases": [
+    {
+      "name": "identity_6x4",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "000000ff291747ff522e8eff7b45d5ffa45c1cffcd7363ff11350bff3a4c52ff636399ff8c7ae0ffb59127ffdea86eff226a16ff4b815dff7498a4ff9dafebffc6c632ffefdd79ff339f21ff5cb668ff85cdafffaee4f6ffd7fb3dff001284ff"
+        },
+        {
+          "name": "dst",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "params",
+          "hex": "06000000040000000600000004000000"
+        },
+        {
+          "name": "scratch",
+          "size": 524800
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 96,
+        "dst": "dst",
+        "dst_bytes": 96,
+        "params": "params",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "dst": "000000ff291747ff522e8eff7b45d5ffa45c1cffcd7363ff11350bff3a4c52ff636399ff8c7ae0ffb59127ffdea86eff226a16ff4b815dff7498a4ff9dafebffc6c632ffefdd79ff339f21ff5cb668ff85cdafffaee4f6ffd7fb3dff001284ff"
+      }
+    },
+    {
+      "name": "flat_upscale_4x4_to_9x7",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff"
+        },
+        {
+          "name": "dst",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "params",
+          "hex": "04000000040000000900000007000000"
+        },
+        {
+          "name": "scratch",
+          "size": 524800
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 64,
+        "dst": "dst",
+        "dst_bytes": 252,
+        "params": "params",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "dst": "2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff2878c8ff"
+      }
+    },
+    {
+      "name": "gradient_upscale_4x4_to_7x5",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "000000ff3c001eff78003cffb4005aff003c1eff3c3c3cff783c5affb43c78ff00783cff3c785aff787878ffb47896ff00b45aff3cb478ff78b496ffb4b4b4ff"
+        },
+        {
+          "name": "dst",
+          "hex": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "params",
+          "hex": "04000000040000000700000005000000"
+        },
+        {
+          "name": "scratch",
+          "size": 524800
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 64,
+        "dst": "dst",
+        "dst_bytes": 140,
+        "params": "params",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "dst": "000000ff0f0007ff37001bff5a002cff7d003dffa50051ffb8005bff002712ff0f271bff37272fff5a2741ff7d2752ffa52766ffb82770ff005a2bff0f5a35ff375a49ff5a5a5aff7d5a6bffa55a7fffb85a89ff008d44ff0f8d4eff378d62ff5a8d73ff7d8d85ffa58d99ffb88da2ff00b659ff0fb663ff37b677ff5ab688ff7db699ffa5b6adffb8b6b7ff"
+      }
+    },
+    {
+      "name": "downscale_8x8_to_3x4",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "141e00c8141e19c8f01e32c8f01e4bc8141e64c8141e7dc8f01e96c8f01eafc8141e0fc8141e28c8f01e41c8f01e5ac8141e73c8141e8cc8f01ea5c8f01ebec814dc1ec814dc37c8f0dc50c8f0dc69c814dc82c814dc9bc8f0dcb4c8f0dccdc814dc2dc814dc46c8f0dc5fc8f0dc78c814dc91c814dcaac8f0dcc3c8f0dcdcc8141e3cc8141e55c8f01e6ec8f01e87c8141ea0c8141eb9c8f01ed2c8f01eebc8141e4bc8141e64c8f01e7dc8f01e96c8141eafc8141ec8c8f01ee1c8f01efac814dc5ac814dc73c8f0dc8cc8f0dca5c814dcbec814dcd7c8f0dcf0c8f0dc09c814dc69c814dc82c8f0dc9bc8f0dcb4c814dccdc814dce6c8f0dcffc8f0dc18c8"
+        },
+        {
+          "name": "dst",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "params",
+          "hex": "08000000080000000300000004000000"
+        },
+        {
+          "name": "scratch",
+          "size": 524800
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 256,
+        "dst": "dst",
+        "dst_bytes": 48,
+        "params": "params",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "dst": "5f2c1bc8822c5fc8a52ca2c85fc539c882c57dc8a5c5c2c85f3557c882359cc8a535dac85fce72c882cecac8a5cea3c8"
+      }
+    },
+    {
+      "name": "err_zero_dim",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "dst",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "params",
+          "hex": "00000000040000000400000004000000"
+        },
+        {
+          "name": "scratch",
+          "size": 524800
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 64,
+        "dst": "dst",
+        "dst_bytes": 64,
+        "params": "params",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_dim_gt_1024",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "dst",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "params",
+          "hex": "01040000040000000400000004000000"
+        },
+        {
+          "name": "scratch",
+          "size": 524800
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 64,
+        "dst": "dst",
+        "dst_bytes": 64,
+        "params": "params",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_short_dst",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "dst",
+          "hex": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "params",
+          "hex": "04000000040000000400000004000000"
+        },
+        {
+          "name": "scratch",
+          "size": 524800
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 64,
+        "dst": "dst",
+        "dst_bytes": 32,
+        "params": "params",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    }
+  ]
+}

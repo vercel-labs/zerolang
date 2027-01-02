@@ -1320,6 +1320,16 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "shade/sh9_irradiance_eval", code: "capacity-overflow" },
   { id: "rast/tri_raster_depth_only", code: "capacity-overflow" },
   { id: "rast/clip_tri_frustum_6plane", code: "capacity-overflow" },
+  // Phase 1 PR-12 (Spectral DSP & 2D filtering: >128B v1 leaf cap on x86-64; 3/6 arm64 prove under v1!)
+  { id: "audio/fft_radix2_inplace_f32", code: "capacity-overflow" },
+  { id: "audio/rfft_f32", code: "capacity-overflow" },
+  { id: "audio-arm64/rfft_f32", code: "illegal-memory-access" },
+  { id: "audio/sinc_kaiser_taps_f32", code: "capacity-overflow" },
+  { id: "img/fft2d_f32", code: "capacity-overflow" },
+  { id: "img/blur_gaussian_rgba8", code: "capacity-overflow" },
+  { id: "img-arm64/blur_gaussian_rgba8", code: "illegal-memory-access" },
+  { id: "img/resize_lanczos3_2d_rgba8", code: "capacity-overflow" },
+  { id: "img-arm64/resize_lanczos3_2d_rgba8", code: "illegal-memory-access" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
