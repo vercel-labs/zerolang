@@ -341,10 +341,12 @@
       "files": {
         "intent.md": "sha256:95f4d888dc12c2b1cf465c99878e1b8540576382acb5822eca343bfea66d24e5",
         "wasm32/code.hex": "sha256:22d0e07f3b87d3b786cf2ee971804d9190a26320942c454b8938b16e36416e0e",
+        "wasm32/spec.json": "sha256:5cda4cfaca5ed5c89ec8964cccb06873787fd35ebe98bd90cf62ce9c483b67c8",
         "wasm32/tests/public.json": "sha256:af0681a4ad0fb5711cbf14e61b95789b8590eb9835cbcb1341433b88d85143bc"
       },
-      "bundle_digest": "sha256:47cbf65c1aa98c53f0f5359e79cbec1cb82ad94a4c2b7cff0e5d8d11f3f36acb",
-      "tests_digest": "sha256:817983dd83856ada1b01aa3203b5f4bcd88d2b031cd234a9dcfc643b69ae757e"
+      "bundle_digest": "sha256:795ac74b2fceae357f21897519b74b29423d1d91c85ec953cb59f5dabc452a33",
+      "tests_digest": "sha256:817983dd83856ada1b01aa3203b5f4bcd88d2b031cd234a9dcfc643b69ae757e",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): ok==0 and bit-exact 192-bit IEEE-754 f32 Hooke+Kelvin-Voigt 3D spring-damper action/reaction force witnesses via load_u64 (stretched 1D spring & zero-length guard; 0 loops)."
     }
   }
 }

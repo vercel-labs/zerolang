@@ -341,10 +341,12 @@
       "files": {
         "intent.md": "sha256:9adf7c6583125fe059c706df3ed543207c6b2f4120a285448e888a91c78f6591",
         "wasm32/code.hex": "sha256:3605a4e88566fd8ce1c26e8c044dd194780fae951882aa17147379c69c6fdeec",
+        "wasm32/spec.json": "sha256:1d1bdf9079db69ecf23800103a810c97113a1bb14c6eb5d5874f4e2eb6429036",
         "wasm32/tests/public.json": "sha256:03c4e3d5f57105e180393c8a32706e45e5a596b63a98ca4a184f5916c74c880f"
       },
-      "bundle_digest": "sha256:3c51fe16cc5f283b6bc6aeff795016abaf63a59d72108fd3f49b4c3262477880",
-      "tests_digest": "sha256:3a7e503ca2c0e23992382ecab5ed5145794e225af006c83873ba6dca8f5251c3"
+      "bundle_digest": "sha256:065af2d94c1e3449b0ce64cb9c40b8d5fda980823683e5bad468aecc4fec6fa2",
+      "tests_digest": "sha256:3a7e503ca2c0e23992382ecab5ed5145794e225af006c83873ba6dca8f5251c3",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): front_facing in {0, 1} and bit-exact 512-bit IEEE-754 f32 triangle edge-equation & AABB setup witnesses via load_u64 (CCW front-facing & CW back-facing unit triangles; 0 loops)."
     }
   }
 }
