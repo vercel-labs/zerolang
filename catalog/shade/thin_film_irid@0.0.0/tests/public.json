@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "normal_zero_weight",
+      "buffers": {},
+      "params": {
+        "cos_theta": {
+          "bytes": "0000803f"
+        },
+        "film_k": {
+          "bytes": "00003841"
+        }
+      },
+      "returns": {
+        "irid": {
+          "bytes": "00000000000000000000000000000000",
+          "tolerance": 0.001
+        }
+      }
+    },
+    {
+      "name": "grazing_half",
+      "buffers": {},
+      "params": {
+        "cos_theta": {
+          "bytes": "0000003f"
+        },
+        "film_k": {
+          "bytes": "00003841"
+        }
+      },
+      "returns": {
+        "irid": {
+          "bytes": "8e3b6e3ed039013e0619843c0000803e",
+          "tolerance": 0.002
+        }
+      }
+    },
+    {
+      "name": "grazing_edge",
+      "buffers": {},
+      "params": {
+        "cos_theta": {
+          "bytes": "00000000"
+        },
+        "film_k": {
+          "bytes": "00000041"
+        }
+      },
+      "returns": {
+        "irid": {
+          "bytes": "0000803fb6f67f3eb6f67f3e0000803f",
+          "tolerance": 0.002
+        }
+      }
+    }
+  ]
+}

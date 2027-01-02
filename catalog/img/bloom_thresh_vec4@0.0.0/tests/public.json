@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "below_threshold",
+      "buffers": {},
+      "params": {
+        "hdr_rgb": {
+          "bytes": "cdcc4c3e9a99993ecdcccc3e0000803f"
+        },
+        "params": {
+          "bytes": "0000803fcdcc4c3e0000000000000000"
+        }
+      },
+      "returns": {
+        "bright_rgb": {
+          "bytes": "00000000000000000000000000000000",
+          "tolerance": 0.00001
+        }
+      }
+    },
+    {
+      "name": "inside_soft_knee",
+      "buffers": {},
+      "params": {
+        "hdr_rgb": {
+          "bytes": "3333733f0000003fcdcc4c3e0000803f"
+        },
+        "params": {
+          "bytes": "0000803fcdcc4c3e0000000000000000"
+        }
+      },
+      "returns": {
+        "bright_rgb": {
+          "bytes": "5466e63ca986723c5405c23b00000000",
+          "tolerance": 0.00001
+        }
+      }
+    },
+    {
+      "name": "bright_hdr_peak",
+      "buffers": {},
+      "params": {
+        "hdr_rgb": {
+          "bytes": "00008040000000400000003f0000803f"
+        },
+        "params": {
+          "bytes": "0000803fcdcc4c3e0000000000000000"
+        }
+      },
+      "returns": {
+        "bright_rgb": {
+          "bytes": "000040400000c03f0000c03e00000000",
+          "tolerance": 0.00001
+        }
+      }
+    },
+    {
+      "name": "zero_knee_hard",
+      "buffers": {},
+      "params": {
+        "hdr_rgb": {
+          "bytes": "000020400000803f000000000000803f"
+        },
+        "params": {
+          "bytes": "0000803f000000000000000000000000"
+        }
+      },
+      "returns": {
+        "bright_rgb": {
+          "bytes": "0000c03f9a99193f0000000000000000",
+          "tolerance": 0.00001
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "img/bloom_thresh_vec4",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:aadd1a1a64b15caccf7b4ff405e3dedd8c965e1f2edf80d683e92d584b33e4c2",
+    "intent.md": "sha256:2f5131cd26298d47ddfce5b7145ce357ac07eb0d97831c255dc7097b8453ecd5",
+    "tests/public.json": "sha256:8d302912b224654c348c7ff66bd247337d9983213c18d933c97973f88e5db31f",
+    "x86_64/code.hex": "sha256:3ff44bdd2fcb6698eeb83e328d67c30b0e931c84a0ba5d3f54d9a780b66b61ff",
+    "x86_64/convention.md": "sha256:c329c4cc42cd415b56661869cf2fade9317b7024372f626f71cf4f86e329ffe0",
+    "x86_64/proof-card.md": "sha256:b1fb5ddc265e84d373267a66bbe8d8f1292631e1697bec53d94ae98a31e47ba4"
+  },
+  "bundle_digest": "sha256:257465d512856c4fe778fbdff93c5820b92bdfbc8bba8e4f60c4623fd573465e",
+  "tests_digest": "sha256:bc4fc6989aa55dd10cfd183a2c31eb167e58f6265cf877ac493d8f6d58bf60dc"
+}

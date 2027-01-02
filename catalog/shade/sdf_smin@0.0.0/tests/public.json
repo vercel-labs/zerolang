@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "equal_blend",
+      "buffers": {},
+      "params": {
+        "a": {
+          "bytes": "cdcc4c3e"
+        },
+        "b": {
+          "bytes": "cdcc4c3e"
+        },
+        "k": {
+          "bytes": "cdcccc3e"
+        }
+      },
+      "returns": {
+        "res": {
+          "bytes": "cdcccc3d0000003f0000000000000000",
+          "tolerance": 0.00001
+        }
+      }
+    },
+    {
+      "name": "a_far_smaller",
+      "buffers": {},
+      "params": {
+        "a": {
+          "bytes": "000000bf"
+        },
+        "b": {
+          "bytes": "cdcc4c3f"
+        },
+        "k": {
+          "bytes": "cdcc4c3e"
+        }
+      },
+      "returns": {
+        "res": {
+          "bytes": "000000bf0000803f0000000000000000",
+          "tolerance": 0.00001
+        }
+      }
+    },
+    {
+      "name": "zero_k_clamped",
+      "buffers": {},
+      "params": {
+        "a": {
+          "bytes": "9a99993e"
+        },
+        "b": {
+          "bytes": "cdcccc3d"
+        },
+        "k": {
+          "bytes": "00000000"
+        }
+      },
+      "returns": {
+        "res": {
+          "bytes": "cdcccc3d000000000000000000000000",
+          "tolerance": 0.00001
+        }
+      }
+    },
+    {
+      "name": "smooth_bridge",
+      "buffers": {},
+      "params": {
+        "a": {
+          "bytes": "cdcc4c3d"
+        },
+        "b": {
+          "bytes": "8fc2f53d"
+        },
+        "k": {
+          "bytes": "9a99993e"
+        }
+      },
+      "returns": {
+        "res": {
+          "bytes": "99e0c13bdedd1d3f0000000000000000",
+          "tolerance": 0.00001
+        }
+      }
+    }
+  ]
+}

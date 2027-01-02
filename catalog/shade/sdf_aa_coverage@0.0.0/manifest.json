@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "shade/sdf_aa_coverage",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:a67a6af802986908e6d16b1c3e7ede559cac42c31169d1c043dc98df40cf14bd",
+    "intent.md": "sha256:075af86e110609c926692eca5801dcb0b93ee194ed545994a0a748fd2ce10563",
+    "tests/public.json": "sha256:08d01a8b1b03ec6da2277ca2fcaf1d178713e0c1206f5cd060ac94fd71975e24",
+    "x86_64/code.hex": "sha256:a210fbd41a4909b2c59a5f82219495ec0cb73b4140b41d7a22ef61296257378c",
+    "x86_64/convention.md": "sha256:c7420d2a87d1479faeb37dd7426e36c1a52849b4b6de50ca11de21d05620a2a0",
+    "x86_64/proof-card.md": "sha256:9c4e8b0b68a18673f660a2bb19ee90e7d2bb093e5db0d06e8516e4ca4d4fef60"
+  },
+  "bundle_digest": "sha256:9b43ab09cfad88bf6e68d4df4584a41aa98b72eb8afec96bda71c6e73f958d89",
+  "tests_digest": "sha256:da9ee2a1bf33736ecdda29c0d13d29aaf15d88322f7c795e085ce5daa0a39bb3"
+}
