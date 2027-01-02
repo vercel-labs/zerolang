@@ -2575,6 +2575,7 @@ function checkStackProbes(
   arch: ArchDescriptor,
   callTargets: ReadonlyMap<number, CallTarget>,
   callCtx: CallContext | null,
+  calleeStackMemo: Map<string, number>,
 ): Violation | null {
   if (insns.length === 0) return null;
 
@@ -2598,7 +2599,7 @@ function checkStackProbes(
     }
     if (insn.opClass === "call") {
       const target = callTargets.get(insn.offset);
-      const calleeStack = target !== undefined ? cumulativeCalleeStackBytes(target, callCtx) : 0;
+      const calleeStack = target !== undefined ? cumulativeCalleeStackBytes(target, callCtx, calleeStackMemo) : 0;
       const callHorizon =
         state.frame.rspOffset +
         arch.callReturnPushBytes +
@@ -2662,7 +2663,7 @@ function checkStackProbes(
 
     if (insn.opClass === "call") {
       const target = callTargets.get(insn.offset);
-      const calleeStack = target !== undefined ? cumulativeCalleeStackBytes(target, callCtx) : 0;
+      const calleeStack = target !== undefined ? cumulativeCalleeStackBytes(target, callCtx, calleeStackMemo) : 0;
       const callReturnDepth = state.frame.rspOffset + arch.callReturnPushBytes;
       if (callReturnDepth - curProbed > OS_STACK_GUARD_PAGE_BYTES) {
         return violation(
@@ -2751,6 +2752,7 @@ function verifyStructureCore(
     work: 4 * (insns.length + windows.length) + 64,
     exhausted: false,
   };
+  const calleeStackMemo = new Map<string, number>();
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
     const state = states[i] as FlowState;
@@ -2763,7 +2765,7 @@ function verifyStructureCore(
       calls += 1;
       const target = callTargets.get(insn.offset);
       if (target !== undefined && !solved.recursiveTargetIds.has(target.rangeId)) {
-        const calleeStack = cumulativeCalleeStackBytes(target, callCtx);
+        const calleeStack = cumulativeCalleeStackBytes(target, callCtx, calleeStackMemo);
         const alignSlack = callStackAlignmentSlack(frameBytes, arch.callReturnPushBytes, target.contract.abi.stack_align);
         const callDepth = frameBytes + arch.callReturnPushBytes + alignSlack + calleeStack;
         if (callDepth > maxStackBytes) {
@@ -2776,7 +2778,7 @@ function verifyStructureCore(
       if (tailRes.ok === false) {
         return tailRes.violation;
       }
-      const tailStack = cumulativeCalleeStackBytes(tailTarget, callCtx);
+      const tailStack = cumulativeCalleeStackBytes(tailTarget, callCtx, calleeStackMemo);
       if (!solved.recursiveTargetIds.has(tailTarget.rangeId) && tailStack > maxStackBytes) {
         maxStackBytes = tailStack;
       }
@@ -2944,7 +2946,7 @@ function verifyStructureCore(
     }
   }
 
-  const probeErr = checkStackProbes(insns, solved.cfg, states, profile, arch, callTargets, callCtx);
+  const probeErr = checkStackProbes(insns, solved.cfg, states, profile, arch, callTargets, callCtx, calleeStackMemo);
   if (probeErr !== null) {
     return probeErr;
   }

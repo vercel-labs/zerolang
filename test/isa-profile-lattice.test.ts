@@ -802,3 +802,76 @@ test("host-features lists new profiles and profile-promotion gate checks pass", 
     assert.equal(promo.ok, true, `${profileId} promotion failed: ${JSON.stringify(promo.violations)}`);
   }
 });
+
+test("diamond-chain call graph (40 levels, 2^40 paths) finishes in linear time for cumulative stack DP and denied-form checks while still rejecting cycles", () => {
+  // Build a 40-level diamond-chain DAG (`d0 -> {d1_a, d1_b}`, `d{k}_a, d{k}_b -> {d{k+1}_a, d{k+1}_b}`, ..., `sink`):
+  // 82 nodes, 160 edges, 2^40 (~1.1e12) distinct paths — any unmemoized DFS would stall indefinitely.
+  const LEVELS = 40;
+  const leafBytes = hexBytes("31 c0 c3");
+  const cleanFormKeys = formKeysOfX64(leafBytes);
+  const buildDiamondCtx = (opts: {
+    sinkStack: number;
+    sinkFormKeys: readonly string[];
+    sinkCallees?: readonly string[];
+    isaProfile?: string;
+  }): CallContext => {
+    const targets: CallTarget[] = [];
+    let nextVa = 0x1100;
+    const prof = opts.isaProfile ?? "zerolang-func-v2";
+    const mkNode = (id: string, stackBytes: number, callees: readonly string[], fks: readonly string[]): CallTarget => {
+      const entryVa = nextVa;
+      nextVa += 0x40;
+      return {
+        rangeId: id,
+        entryVa,
+        allowedOffsets: [0],
+        contract: makeSimpleX64Contract({ id: "test/" + id, isaProfile: prof, bytes: leafBytes, stackBytes, stackAlign: 16 }),
+        callees,
+        verifiedFormKeys: fks,
+      };
+    };
+    targets.push(mkNode("d0", 16, ["d1_a", "d1_b"], cleanFormKeys));
+    for (let lvl = 1; lvl < LEVELS; lvl++) {
+      const children = lvl + 1 < LEVELS ? [`d${String(lvl + 1)}_a`, `d${String(lvl + 1)}_b`] : ["sink"];
+      targets.push(mkNode(`d${String(lvl)}_a`, 16, children, cleanFormKeys));
+      targets.push(mkNode(`d${String(lvl)}_b`, 16, children, cleanFormKeys));
+    }
+    targets.push(mkNode("sink", opts.sinkStack, opts.sinkCallees ?? [], opts.sinkFormKeys));
+    return { callerRangeId: "caller", callerVa: 0x1000, targets };
+  };
+
+  // Caller at 0x1000: `sub rsp, 8; call +0xf7 (-> 0x1100); add rsp, 8; ret`
+  const callerBytes = hexBytes("48 83 ec 08 e8 f7 00 00 00 48 83 c4 08 c3");
+
+  // 1. Clean 40-level diamond with sink stack 128 B -> exact DP = 128, denied-free = true, kernel-avx512-v1 accepts fast.
+  const t0 = Date.now();
+  const okCtx = buildDiamondCtx({ sinkStack: 128, sinkFormKeys: cleanFormKeys });
+  assert.equal(cumulativeCalleeStackBytes(okCtx.targets[0]!, okCtx), 128);
+  assert.equal(targetFreeOfDeniedForms(KERNEL_AVX512_PROFILE.id, okCtx.targets[0]!, okCtx), true);
+  const rOk = verifyLeaf(callerBytes, KERNEL_AVX512_PROFILE, okCtx);
+  assert.equal(rOk.ok, true, rOk.ok ? "" : `${rOk.code}: ${rOk.message}`);
+
+  // 2. Oversized sink stack (4088 B) at bottom of 40-level diamond -> exact DP = 4088, caller(8)+ret(8)+4088=4104 > 4096 -> stack-imbalance!
+  const overCtx = buildDiamondCtx({ sinkStack: 4088, sinkFormKeys: cleanFormKeys });
+  assert.equal(cumulativeCalleeStackBytes(overCtx.targets[0]!, overCtx), 4088);
+  const rOver = verifyLeaf(callerBytes, AVX512_V2_PROFILE, overCtx);
+  assert.equal(rOver.ok, false);
+  if (!rOver.ok) assert.equal(rOver.code, "stack-imbalance");
+
+  // 3. Denied form (`base:div:reg`) hidden at sink of 40-level diamond -> denied-free = false, kernel-avx512-v1 refuses fast!
+  const badFormCtx = buildDiamondCtx({ sinkStack: 64, sinkFormKeys: ["base:div:reg", "base:ret:none"] });
+  assert.equal(targetFreeOfDeniedForms(KERNEL_AVX512_PROFILE.id, badFormCtx.targets[0]!, badFormCtx), false);
+  const rBadForm = verifyLeaf(callerBytes, KERNEL_AVX512_PROFILE, badFormCtx);
+  assert.equal(rBadForm.ok, false);
+  if (!rBadForm.ok) assert.equal(rBadForm.code, "capability-denied");
+
+  // 4. Cyclic diamond (`sink -> d10_a`) -> verifyLeaf still fails closed with `call-cycle`, and direct DP finishes in linear time!
+  const cycCtx = buildDiamondCtx({ sinkStack: 256, sinkFormKeys: cleanFormKeys, sinkCallees: ["d10_a"] });
+  assert.equal(cumulativeCalleeStackBytes(cycCtx.targets[0]!, cycCtx), 256);
+  const rCyc = verifyLeaf(callerBytes, AVX512_V2_PROFILE, cycCtx);
+  assert.equal(rCyc.ok, false);
+  if (!rCyc.ok) assert.equal(rCyc.code, "call-cycle");
+
+  const elapsedMs = Date.now() - t0;
+  assert.ok(elapsedMs < 5000, `40-level diamond-chain checks must finish in linear time (took ${String(elapsedMs)}ms)`);
+});

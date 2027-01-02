@@ -87,67 +87,118 @@ export type CallTarget = {
  * `callCtx` carries independently verified `verifiedFormKeys` containing zero forms denied
  * by `callerProfileId`. Fails closed (`false`) if any callee lacks `verifiedFormKeys` or
  * cannot be resolved in `callCtx`.
+ *
+ * Uses iterative graph reachability with a permanent visited set (`O(|V| + |E|)` time and
+ * space), avoiding exponential re-traversal of shared DAG subgraphs.
  */
 export function targetFreeOfDeniedForms(
   callerProfileId: string,
   target: CallTarget,
   callCtx: CallContext | null,
-  visited: Set<string> = new Set<string>(),
 ): boolean {
   if (target.verifiedFormKeys === undefined) return false;
   if (!formKeysFreeOfDeniedForms(callerProfileId, target.verifiedFormKeys)) return false;
   if (target.callees.length === 0) return true;
   if (callCtx === null) return false;
-  if (visited.has(target.rangeId)) return true;
+
+  const byId = new Map<string, CallTarget>();
+  for (let i = 0; i < callCtx.targets.length; i++) {
+    const t = callCtx.targets[i]!;
+    byId.set(t.rangeId, t);
+  }
+  byId.set(target.rangeId, target);
+
+  const visited = new Set<string>();
   visited.add(target.rangeId);
-  for (let i = 0; i < target.callees.length; i++) {
-    const childId = target.callees[i]!;
-    let childTarget: CallTarget | null = null;
-    for (let j = 0; j < callCtx.targets.length; j++) {
-      const candidate = callCtx.targets[j]!;
-      if (candidate.rangeId === childId) {
-        childTarget = candidate;
-        break;
-      }
-    }
-    if (childTarget === null) {
-      visited.delete(target.rangeId);
-      return false;
-    }
-    if (!targetFreeOfDeniedForms(callerProfileId, childTarget, callCtx, visited)) {
-      visited.delete(target.rangeId);
-      return false;
+  const worklist: CallTarget[] = [target];
+  while (worklist.length > 0) {
+    const node = worklist.pop()!;
+    for (let i = 0; i < node.callees.length; i++) {
+      const childId = node.callees[i]!;
+      if (visited.has(childId)) continue;
+      const child = byId.get(childId);
+      if (child === undefined) return false;
+      if (child.verifiedFormKeys === undefined) return false;
+      if (!formKeysFreeOfDeniedForms(callerProfileId, child.verifiedFormKeys)) return false;
+      visited.add(childId);
+      worklist.push(child);
     }
   }
-  visited.delete(target.rangeId);
   return true;
 }
 
 /**
  * Worst-case cumulative stack bytes required by `target` across its declared `abi.stack_bytes`
- * and any transitive callees listed in `target.callees` within `callCtx` (cycle-safe).
+ * and any transitive callees listed in `target.callees` within `callCtx`.
+ *
+ * Uses memoized iterative 3-color post-order DP over the call graph (`O(|V| + |E|)` time and
+ * space, no re-traversal of shared DAG subgraphs, cycle-safe for verified bounded-recursion
+ * targets; unverified cycles are rejected up front by `checkCallGraphAcyclic`).
  */
 export function cumulativeCalleeStackBytes(
   target: CallTarget,
   callCtx: CallContext | null,
-  visited: Set<string> = new Set<string>(),
+  memo?: Map<string, number>,
 ): number {
-  let worst = target.contract.abi.stack_bytes;
-  if (callCtx === null || target.callees.length === 0) return worst;
-  if (visited.has(target.rangeId)) return worst;
-  visited.add(target.rangeId);
-  for (let i = 0; i < target.callees.length; i++) {
-    const childId = target.callees[i]!;
-    for (let j = 0; j < callCtx.targets.length; j++) {
-      const child = callCtx.targets[j]!;
-      if (child.rangeId !== childId) continue;
-      const childStack = cumulativeCalleeStackBytes(child, callCtx, visited);
-      if (childStack > worst) worst = childStack;
-      break;
+  const own = target.contract.abi.stack_bytes;
+  if (callCtx === null || target.callees.length === 0) return own;
+  if (memo !== undefined) {
+    const hit = memo.get(target.rangeId);
+    if (hit !== undefined) return hit;
+  }
+
+  const byId = new Map<string, CallTarget>();
+  for (let i = 0; i < callCtx.targets.length; i++) {
+    const t = callCtx.targets[i]!;
+    byId.set(t.rangeId, t);
+  }
+  byId.set(target.rangeId, target);
+
+  const dp = memo ?? new Map<string, number>();
+  // 0 (absent): unvisited; 1: on active DFS stack (cycle back-edge); 2: finished & memoized in `dp`.
+  const color = new Map<string, number>();
+  type DpFrame = { readonly node: CallTarget; nextIdx: number; worst: number };
+  const stack: DpFrame[] = [{ node: target, nextIdx: 0, worst: own }];
+  color.set(target.rangeId, 1);
+
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1]!;
+    const callees = top.node.callees;
+    if (top.nextIdx < callees.length) {
+      const childId = callees[top.nextIdx]!;
+      top.nextIdx += 1;
+      const cached = dp.get(childId);
+      if (cached !== undefined) {
+        if (cached > top.worst) top.worst = cached;
+        continue;
+      }
+      const cState = color.get(childId) ?? 0;
+      if (cState === 1) {
+        // Cycle back-edge: unverified cycles are rejected up front by `checkCallGraphAcyclic`,
+        // and verified bounded-recursion cycles are bounded separately by `verifyBoundedRecursion`.
+        const cyc = byId.get(childId);
+        if (cyc !== undefined && cyc.contract.abi.stack_bytes > top.worst) {
+          top.worst = cyc.contract.abi.stack_bytes;
+        }
+        continue;
+      }
+      const child = byId.get(childId);
+      if (child === undefined) continue;
+      color.set(childId, 1);
+      stack.push({ node: child, nextIdx: 0, worst: child.contract.abi.stack_bytes });
+      continue;
+    }
+
+    stack.pop();
+    color.set(top.node.rangeId, 2);
+    dp.set(top.node.rangeId, top.worst);
+    if (stack.length > 0) {
+      const parent = stack[stack.length - 1]!;
+      if (top.worst > parent.worst) parent.worst = top.worst;
     }
   }
-  visited.delete(target.rangeId);
-  return worst;
+
+  return dp.get(target.rangeId) ?? own;
 }
 
 /**
