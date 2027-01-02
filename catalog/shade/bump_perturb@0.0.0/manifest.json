@@ -164,10 +164,12 @@
       "files": {
         "intent.md": "sha256:6a375d38ab665c3d72cbdafdc8dc0c3205d83cd364208158f4982be47e5531b3",
         "wasm32/code.hex": "sha256:48efed2c1aaafc0c756f239669f4f5f7d208059ea13fb36365579499457607ca",
+        "wasm32/spec.json": "sha256:1d317bb187e4c42bdfd59f06fe28e9bf69a2b3cd3ba7eb058dc7d800c251bb3d",
         "wasm32/tests/public.json": "sha256:51b95df0bd2fa811fedb0c92bfdd05359e565d3daeb1d26ddbedb5e31c7d8842"
       },
-      "bundle_digest": "sha256:96667666227ed9cab9d4cb344aef79072ea14c7053605f0e22189503add24719",
-      "tests_digest": "sha256:6204b87cdee94479f32b3049a38c87e30479ce42e76840aaee5f95979d35cf3f"
+      "bundle_digest": "sha256:50ddcb28728ec45a9aa0c693c0af5ab6e0a41ba4366676f6afac0374291e9138",
+      "tests_digest": "sha256:6204b87cdee94479f32b3049a38c87e30479ce42e76840aaee5f95979d35cf3f",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact 128-bit IEEE-754 f32 surface-gradient bump perturbation witnesses via load_u64 (zero strength preserves +Z normal; zero-normal guard -> [0,0,0,0] with exact zero signs; 0 loops)."
     },
     "arm64": {
       "id": "shade-arm64/bump_perturb",

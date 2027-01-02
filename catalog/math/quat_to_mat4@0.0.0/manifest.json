@@ -335,10 +335,12 @@
       "files": {
         "intent.md": "sha256:1923322a063d1c4166283b3d97ced2021bc8fc50f12cd2a26d4150607a499c49",
         "wasm32/code.hex": "sha256:a909df6e27e2f93449463dd107146becd5ad934a8f9bb3c5ad92e4da63ee27f0",
+        "wasm32/spec.json": "sha256:20751d14e9ab331579da9f26e5799c09b29d423e4fd79779f0244e28579cec51",
         "wasm32/tests/public.json": "sha256:c4afad61756a5044e377437e2d8da7615ae386db258a17e335413504f05be7ec"
       },
-      "bundle_digest": "sha256:1c48c393f98f85484d9e6c6944b0213f313fe878eba5fcecd8f2d4a789e1cd25",
-      "tests_digest": "sha256:a51a01dc3d0f4e6f806ebbd687787062b9075689d2505c4a3477eece4c7ea88c"
+      "bundle_digest": "sha256:de4acbc325e86676ea9562df77dda58507dbc218eb17cc217122694b9a34bf25",
+      "tests_digest": "sha256:a51a01dc3d0f4e6f806ebbd687787062b9075689d2505c4a3477eece4c7ea88c",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact 512-bit IEEE-754 f32 4x4 rotation matrix witnesses via load_u64 (identity q->I4; 180-deg Z q->diag(-1,-1,1,1) with exact zero signs; 0 loops)."
     }
   }
 }
