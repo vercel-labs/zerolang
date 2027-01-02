@@ -406,10 +406,13 @@
       "files": {
         "intent.md": "sha256:e4f349102f1f2c355bf94e726aa9f3ccb3dbcdabeec0b63a637312be85ec43c7",
         "wasm32/code.hex": "sha256:785c8dbf4051aeb697a6df937abf58a3ef465a3dba7c6b38c1eb3712372c8807",
+        "wasm32/proof.json": "sha256:46c8a77fa95b374827b4c61f9fe03f2e39aee268b8743289743e83754fb80b18",
+        "wasm32/spec.json": "sha256:d33c24761ca30cee3d72ae2ae8af943e2af9e16deba0e5e8054e65bbe2bf2569",
         "wasm32/tests/public.json": "sha256:6a84a8b66480662a329dbb3cad2fcda8c95210cfa716ffe3c3de763a5d89baf9"
       },
-      "bundle_digest": "sha256:59eecd974fde8f03739cc23cb7dfb8fdc7a798e0869ab0257366d576b683b71f",
-      "tests_digest": "sha256:754e40051383ad6b8211699131bfd494255ff037ebfc8bbb9e58b152672f4da3"
+      "bundle_digest": "sha256:9cb359787f7a610618813b48da4848211c89365c3d5c742c5193929584af2f99",
+      "tests_digest": "sha256:754e40051383ad6b8211699131bfd494255ff037ebfc8bbb9e58b152672f4da3",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_buf/in_idx/scratch): bytes_written in {-1, 0..out_cap}, invalid bounds -> -1 + mem_unchanged_all, exact 1-symbol GIF89a LZW encoding witness (mcs=2, in_idx=[1] -> CLEAR(4)+1+EOI(5) = [0x4c, 0x01], bytes_written=2), and clear/encode/probe loop termination."
     }
   }
 }
