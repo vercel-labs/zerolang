@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-ax-verdict-v1",
+  "base_sha": "50f676b54d50b9ca9ffc83f3f08f04e96ddf1182",
+  "head_sha": "870f817750301adfc19bd87cd3e433d163026b9d",
+  "base_surface_sha256": "sha256:9a09a9b462afe974fd4aa7f5ecab130f4f5a7f13ccef58becf3ee7be736e0aa4",
+  "head_surface_sha256": "sha256:3228ae429223d4a6b72d4b1ce3c551e0c6a48be11960b0b733cff7ef2717989e",
+  "aa_pass": true,
+  "raw_jsonl_sha256": "sha256:51d066cf1e2c34e541e8ef272280427d340617654d2965b16f7400cfbee99aa7",
+  "score": {
+    "schema": "zerolang-ax-score-v1",
+    "ok": true,
+    "code": "ax-pass",
+    "control_arm": "before",
+    "treatment_arm": "after",
+    "non_inferiority_margin": 1.1,
+    "compare_wall": true,
+    "models_scored": [
+      "google/gemini-4-neon"
+    ],
+    "total_pairs": 96,
+    "comparisons": [
+      {
+        "arm_control": "before",
+        "arm_treatment": "after",
+        "model": "google/gemini-4-neon",
+        "catalog_harness_scorecard": {
+          "ok": false,
+          "code": "gate-fail",
+          "reasons": [
+            "token-ci-not-above-parity: 95% CI low=0.941",
+            "wall-ci-not-above-parity: 95% CI low=0.915"
+          ],
+          "total_pairs": 96,
+          "control_green_rate": 1,
+          "treatment_green_rate": 1,
+          "pass_rate_delta_pp": 0,
+          "hidden_wrong_total": 0,
+          "control_hidden_wrong_total": 0,
+          "executed_adoption_rate": 0.125,
+          "executed_catalog_byte_share": 0.018753662824770465,
+          "token_improvement": {
+            "estimable": true,
+            "point": 1.0154605238102217,
+            "ci95_low": 0.9405410725515783,
+            "ci95_high": 1.1272829778627462,
+            "label": "1.02× fewer tokens",
+            "tasks_used": 8,
+            "censored_tasks": 0
+          },
+          "wall_improvement": {
+            "estimable": true,
+            "point": 1.0040637054781956,
+            "ci95_low": 0.9150433941994618,
+            "ci95_high": 1.0850867664132453,
+            "label": "1.00× parity (speed)",
+            "tasks_used": 8,
+            "censored_tasks": 0
+          },
+          "turns_improvement": {
+            "estimable": true,
+            "point": 1,
+            "ci95_low": 1,
+            "ci95_high": 1.1387886347566916,
+            "label": "1.00× parity (turns)",
+            "tasks_used": 8,
+            "censored_tasks": 0
+          },
+          "control_non_inferiority": {
+            "checked": false,
+            "passed": true,
+            "token_ratio": {
+              "estimable": false,
+              "reason": "no_paired_tasks",
+              "point": null,
+              "ci95_low": null,
+              "ci95_high": null,
+              "label": "not estimable (no paired tasks)",
+              "tasks_used": 0,
+              "censored_tasks": 0
+            },
+            "wall_ratio": {
+              "estimable": false,
+              "reason": "no_paired_tasks",
+              "point": null,
+              "ci95_low": null,
+              "ci95_high": null,
+              "label": "not estimable (no paired tasks)",
+              "tasks_used": 0,
+              "censored_tasks": 0
+            }
+          }
+        },
+        "pass_rate_control": 1,
+        "pass_rate_treatment": 1,
+        "pass_rate_delta_pp": 0,
+        "tokens_total": {
+          "estimable": true,
+          "point": 1.0155,
+          "ci95_low": 0.9405,
+          "ci95_high": 1.1273,
+          "label": "1.02× fewer tokens"
+        },
+        "tokens_input": {
+          "estimable": true,
+          "point": 1.0113,
+          "ci95_low": 0.9308,
+          "ci95_high": 1.1186,
+          "label": "1.01× fewer tokens"
+        },
+        "tokens_output": {
+          "estimable": true,
+          "point": 1.1216,
+          "ci95_low": 1.02,
+          "ci95_high": 1.2995,
+          "label": "1.12× fewer tokens"
+        },
+        "cost_usd": {
+          "estimable": true,
+          "point": 1.0561,
+          "ci95_low": 0.9956,
+          "ci95_high": 1.1534,
+          "label": "1.06× fewer dollars"
+        },
+        "wall_time": {
+          "estimable": true,
+          "point": 1.0041,
+          "ci95_low": 0.915,
+          "ci95_high": 1.0851,
+          "label": "1.00× parity (speed)"
+        },
+        "median_control": {
+          "input_tokens": 58863,
+          "output_tokens": 4641,
+          "total_tokens": 63489,
+          "cost_usd": 0.121702,
+          "wall_ms": 70387
+        },
+        "median_treatment": {
+          "input_tokens": 58255,
+          "output_tokens": 4179,
+          "total_tokens": 62092,
+          "cost_usd": 0.119157,
+          "wall_ms": 70946
+        }
+      }
+    ],
+    "failures": []
+  }
+}

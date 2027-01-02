@@ -15,6 +15,25 @@ import {
   unpackRoutine,
 } from "@/lib/catalog-types";
 import c from "./catalog.module.css";
+import { CatalogRowsSkeleton } from "./skeletons";
+
+function SelectChevron() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 6.25 8 10.25 12 6.25" />
+    </svg>
+  );
+}
 
 interface IndexedRoutine {
   routine: CatalogRoutine;
@@ -257,6 +276,7 @@ export function CatalogBrowser({
   }, [routines, query, domain, target, effect]);
 
   const visible = filtered.slice(0, visibleCount);
+  const isLoadingFiltered = !fullLoaded && !loadError && hasFilters;
   const totalDisplayedCount =
     !fullLoaded && !hasFilters ? stats.totalRoutines : filtered.length;
 
@@ -314,115 +334,135 @@ export function CatalogBrowser({
           />
           {!query && <kbd>/</kbd>}
         </div>
-        <select
-          aria-label="Filter by domain"
-          value={domain}
-          onChange={(e) => {
-            setDomain(e.target.value);
-            restart();
-          }}
-        >
-          <option value="">All domains</option>
-          {stats.domains.map((item) => (
-            <option key={item.domain} value={item.domain}>
-              {item.domain} ({item.count})
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Filter by target"
-          value={target}
-          onChange={(e) => {
-            setTarget(e.target.value as CatalogArchKey | "");
-            restart();
-          }}
-        >
-          <option value="">All targets</option>
-          {CATALOG_ARCH_ORDER.map((key) => (
-            <option key={key} value={key}>
-              {CATALOG_ARCH_LABELS[key]}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Filter by memory effect"
-          value={effect}
-          onChange={(e) => {
-            setEffect(e.target.value);
-            restart();
-          }}
-        >
-          <option value="">All effects</option>
-          {EFFECTS.map((key) => (
-            <option key={key} value={key}>
-              {formatSideEffect(key)}
-            </option>
-          ))}
-        </select>
+        <div className={c.select}>
+          <select
+            aria-label="Filter by domain"
+            value={domain}
+            onChange={(e) => {
+              setDomain(e.target.value);
+              restart();
+            }}
+          >
+            <option value="">All domains</option>
+            {stats.domains.map((item) => (
+              <option key={item.domain} value={item.domain}>
+                {item.domain} ({item.count})
+              </option>
+            ))}
+          </select>
+          <SelectChevron />
+        </div>
+        <div className={c.select}>
+          <select
+            aria-label="Filter by target"
+            value={target}
+            onChange={(e) => {
+              setTarget(e.target.value as CatalogArchKey | "");
+              restart();
+            }}
+          >
+            <option value="">All targets</option>
+            {CATALOG_ARCH_ORDER.map((key) => (
+              <option key={key} value={key}>
+                {CATALOG_ARCH_LABELS[key]}
+              </option>
+            ))}
+          </select>
+          <SelectChevron />
+        </div>
+        <div className={c.select}>
+          <select
+            aria-label="Filter by memory effect"
+            value={effect}
+            onChange={(e) => {
+              setEffect(e.target.value);
+              restart();
+            }}
+          >
+            <option value="">All effects</option>
+            {EFFECTS.map((key) => (
+              <option key={key} value={key}>
+                {formatSideEffect(key)}
+              </option>
+            ))}
+          </select>
+          <SelectChevron />
+        </div>
       </div>
       <div className={`${c.row} ${c.labels}`}>
-        <div aria-live="polite">
-          {totalDisplayedCount.toLocaleString("en-US")}{" "}
-          {totalDisplayedCount === 1 ? "routine" : "routines"}{" "}
+        <div aria-live="polite" className={c.countCell}>
+          {isLoadingFiltered ? (
+            <span
+              className={`${c.skeleton} ${c.skelCount}`}
+              aria-hidden="true"
+            />
+          ) : (
+            <span>
+              {totalDisplayedCount.toLocaleString("en-US")}{" "}
+              {totalDisplayedCount === 1 ? "routine" : "routines"}
+            </span>
+          )}
           {hasFilters && <button onClick={resetFilters}>Clear filters</button>}
         </div>
         <span>Side effects</span>
         <span>Targets</span>
         <span>Code size</span>
       </div>
-      {!fullLoaded && (
-        <p role="status">
-          {loadError
-            ? "Could not load the full catalog. Reload to retry."
-            : "Loading catalog…"}
+      {loadError && (
+        <p role="alert" className={c.error}>
+          Could not load the full catalog. Reload to retry.
         </p>
       )}
-      <div ref={results} className={c.list}>
-        {visible.map((r) => {
-          const arches = r.arches.filter(
-            (a) =>
-              (!target || a.arch === target) &&
-              matchesEffect(a.sideEffect, effect),
-          );
-          const path = routinePath(r, stats.archived);
-          const term = query.trim().toLowerCase();
-          const match = term ? r.name.toLowerCase().indexOf(term) : -1;
-          const selected = target || effect ? `?target=${arches[0].arch}` : "";
-          return (
-            <Link
-              className={c.row}
-              href={`${catalogHref}/${path}${selected}`}
-              prefetch={false}
-              key={path}
-            >
-              <div>
-                <div className={c.identifier}>
-                  <span>{r.domain}/</span>
-                  {match < 0 ? (
-                    r.name
-                  ) : (
-                    <>
-                      {r.name.slice(0, match)}
-                      <mark>{r.name.slice(match, match + term.length)}</mark>
-                      {r.name.slice(match + term.length)}
-                    </>
-                  )}
-                  {path !== r.id && `@${r.version}`}
+      <div ref={results} className={c.list} aria-busy={isLoadingFiltered}>
+        {isLoadingFiltered ? (
+          <CatalogRowsSkeleton count={8} />
+        ) : (
+          visible.map((r) => {
+            const arches = r.arches.filter(
+              (a) =>
+                (!target || a.arch === target) &&
+                matchesEffect(a.sideEffect, effect),
+            );
+            const path = routinePath(r, stats.archived);
+            const term = query.trim().toLowerCase();
+            const match = term ? r.name.toLowerCase().indexOf(term) : -1;
+            const selected = target || effect ? `?target=${arches[0].arch}` : "";
+            return (
+              <Link
+                className={c.row}
+                href={`${catalogHref}/${path}${selected}`}
+                prefetch={false}
+                key={path}
+              >
+                <div>
+                  <div className={c.identifier}>
+                    <span>{r.domain}/</span>
+                    {match < 0 ? (
+                      r.name
+                    ) : (
+                      <>
+                        {r.name.slice(0, match)}
+                        <mark>{r.name.slice(match, match + term.length)}</mark>
+                        {r.name.slice(match + term.length)}
+                      </>
+                    )}
+                    {path !== r.id && `@${r.version}`}
+                  </div>
+                  <p>{r.summary}</p>
                 </div>
-                <p>{r.summary}</p>
-              </div>
-              <span>
-                {[
-                  ...new Set(arches.map((a) => formatSideEffect(a.sideEffect))),
-                ].join(", ")}
-              </span>
-              <span>
-                {arches.map((a) => CATALOG_ARCH_LABELS[a.arch]).join(" · ")}
-              </span>
-              <span>{formatByteRange(arches)}</span>
-            </Link>
-          );
-        })}
+                <span>
+                  {[
+                    ...new Set(arches.map((a) => formatSideEffect(a.sideEffect))),
+                  ].join(", ")}
+                </span>
+                <span>
+                  {arches.map((a) => CATALOG_ARCH_LABELS[a.arch]).join(" · ")}
+                </span>
+                <span>{formatByteRange(arches)}</span>
+              </Link>
+            );
+          })
+        )}
       </div>
       {fullLoaded && !filtered.length && (
         <div className={c.empty}>
@@ -431,7 +471,7 @@ export function CatalogBrowser({
           <button onClick={resetFilters}>Show all routines</button>
         </div>
       )}
-      {visibleCount < filtered.length && (
+      {!isLoadingFiltered && visibleCount < filtered.length && (
         <button
           className={c.more}
           onClick={() => setVisibleCount((n) => n + PAGE_SIZE)}

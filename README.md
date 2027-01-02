@@ -76,6 +76,48 @@ and tests. Other agents review the pull request adversarially to check that thos
 `intent.md` and raise any flags to the developers. `zero` checks the bytes against the spec and
 runs the tests.
 
+## Routine catalog
+
+`catalog/` ships 2339 verified routine bundles across x86-64, AArch64, and WebAssembly. Search the
+catalog before writing a routine by hand, and reuse matching bundles unchanged.
+
+```sh
+zero catalog search --q find_byte --target linux-x86_64 --limit 3
+zero catalog show --id core/find_byte --target linux-x86_64
+zero create app --range caller:4096:64 --range find_byte:4160:64 --leaf "31 c0 c3"
+zero catalog place --project app --id core/find_byte --range find_byte
+```
+
+`zero catalog place` copies the bundle bytes verbatim into the target range, records the bundle
+digest in `project.json` and the receipt, and prints the range offset and ABI summary. Use
+`zero catalog validate` and `zero catalog verify` to check a bundle's manifest, contract, and
+bytes. Agents connected to `zero mcp` can query the catalog with `zero_catalog_search` and
+`zero_catalog_show`.
+
+## Author and edit a program
+
+Inspect `.hex` files with `index`, `search`, `slice`, and `disassemble` instead of reading raw bytes
+by hand:
+
+```sh
+zero index --file examples/dirname/src/x86_64/dirname.hex --raw
+zero search --file examples/dirname/src/x86_64/dirname.hex --syscall 1 --raw
+zero slice --file examples/dirname/src/x86_64/dirname.hex --routine _start --raw
+zero disassemble --hex "31 c0 c3" --raw
+```
+
+Format and lint `.hex` files, compute branch and displacement updates with `offset propose` before
+length-changing edits, then write, edit, and verify project ranges:
+
+```sh
+zero fmt --file leaf.hex --check && zero lint --file leaf.hex
+zero new demo
+zero write --project demo --range leaf_main --leaf-hex "b8 01 00 00 00 c3"
+zero offset propose --project demo --range leaf_main --at 0 --expected "b8 01 00 00 00" --new "b8 02 00 00 00"
+zero edit --project demo --range leaf_main --offset 0 --expected "b8 01 00 00 00" --new "b8 02 00 00 00"
+zero verify --project demo
+```
+
 ## Static verification
 
 The verifier fails closed on any fact it cannot check:
@@ -144,8 +186,9 @@ Experimental commands may change or be removed without a major release:
 
 ## MCP server
 
-`zero mcp` exposes seven read-only tools (`zero_verify`, `zero_prove`, `zero_test`, `zero_lint`,
-`zero_offset_propose`, `zero_hex_index_search`, and `zero_hex_index_slice`) over stdio using
+`zero mcp` exposes 11 read-only tools (`zero_verify`, `zero_prove`, `zero_test`, `zero_lint`,
+`zero_offset_propose`, `zero_hex_index_search`, `zero_hex_index_slice`, `zero_coverage_report`,
+`zero_coverage_show`, `zero_catalog_search`, and `zero_catalog_show`) over stdio using
 newline-delimited JSON-RPC:
 
 ```json
