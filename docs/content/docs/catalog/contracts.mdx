@@ -90,3 +90,19 @@ or `"program"`) and per-architecture `src/<arch>/` paths.
 `bundle_digest` is the SHA-256 of the `<path> <sha256>\n` lines sorted lexicographically by `path`.
 Path traversal (`..`), absolute paths, missing required files, and mismatched file digests are
 refused by `zero catalog validate`.
+
+## Public test cases (`tests/public.json`)
+
+- **Native (`zerolang-catalog-cases-v2`):** per-buffer images allow up to `MAX_BUFFER_BYTES`
+  (`1 MiB`, bounded across the file by `MAX_PLANNED_BYTES = 8 MiB` and `MAX_DECODE_BYTES = 1 MiB`),
+  while fixture files and pipes stay capped at `64 KiB`. Secondary GPR returns are read directly
+  from `guest-exec`'s returned `registers` and per-call `callRegisters` snapshots without enabling
+  single-step `--trace`, so multi-register routines running past 65,536 instructions do not hit the
+  trace step cap.
+- **WebAssembly (`zerolang-wasm-cases-v1`):** supports `expected: null` or `[]` for `void`
+  routines, multi-value `expected: [...]` arrays with exact arity checking,
+  `expected_trap: "<TrapKind>"` (mutually exclusive with `expected`; fuel/wall exhaustion never
+  matches a trap), float/SIMD tolerance (`{ value, tolerance, lane_type? }` and `mem_checks`
+  `tolerance`/`lane_type`, failing closed on `NaN` and finite-vs-non-finite mismatches), per-step
+  `mem_writes`/`mem_checks` (including shared-memory multi-step persistence), and cooperative
+  multi-thread `threads: [...]` cases on imported shared linear memory.

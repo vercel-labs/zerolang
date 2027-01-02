@@ -28,6 +28,7 @@ import type {
   ContractParam,
   ContractReturn,
   IntLimit,
+  RecursionMeasureExpr,
   RecursionSpec,
   RodataSpec,
   RoutineContract,
@@ -381,9 +382,23 @@ function encodeStepContract(sc: StepContract | undefined): string {
   );
 }
 
+function encodeRecursionMeasureExpr(expr: RecursionMeasureExpr | undefined): string {
+  if (expr === undefined) return "undef";
+  return "expr:" + encodeStr(expr.op) + "," + encodeStr(expr.hi_reg) + "," + encodeStr(expr.lo_reg);
+}
+
 function encodeRecursionSpec(rec: RecursionSpec | undefined): string {
   if (rec === undefined) return "undef";
-  return "rec:" + encodeStr(rec.measure_reg) + "," + encodeNum(rec.max_depth);
+  return (
+    "rec:" +
+    (rec.measure_reg === undefined ? "undef" : "reg:" + encodeStr(rec.measure_reg)) +
+    "," +
+    encodeRecursionMeasureExpr(rec.measure_expr) +
+    "," +
+    encodeNum(rec.max_depth) +
+    "," +
+    (rec.frame_bytes === undefined ? "undef" : "fb:" + encodeNum(rec.frame_bytes))
+  );
 }
 
 function encodeDisjointPairs(pairs: readonly [string, string][]): string {

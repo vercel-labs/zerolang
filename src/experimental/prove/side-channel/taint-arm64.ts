@@ -336,7 +336,7 @@ function parseArm64Vec(reg: string, opWidth: number): VecParsed | null {
   const n = Number(r.slice(1));
   if (!Number.isInteger(n) || n < 0 || n >= NUM_VECS) return null;
   if (p === "q") return { idx: n, is128: true };
-  if (p === "v") return { idx: n, is128: opWidth !== 64 };
+  if (p === "v") return { idx: n, is128: opWidth > 64 };
   return { idx: n, is128: false };
 }
 
@@ -929,10 +929,16 @@ function stepArm64Insn(
   const selfClear = isArm64SelfClear(insn);
 
   if (!selfClear) {
+    const isVecLaneExtractToGpr =
+      insn.opClass === "neon_mov" &&
+      (op === "umov" || op === "smov" || op === "mov") &&
+      insn.dstReg !== null &&
+      parseArm64Gpr(insn.dstReg) >= 0;
     for (let i = 0; i < insn.readsRegs.length; i++) {
       const r = insn.readsRegs[i] as string;
       if (insn.memAccess.length > 0 && addrRegSet.has(r.toLowerCase())) continue;
-      tIn |= readRegTaint(pre, r, insn.srcWidth || insn.opWidth);
+      const readWidth = isVecLaneExtractToGpr ? 128 : (insn.srcWidth || insn.opWidth);
+      tIn |= readRegTaint(pre, r, readWidth);
     }
     for (let i = 0; i < insn.memAccess.length; i++) {
       const m = insn.memAccess[i] as MemAccess;
@@ -1119,7 +1125,19 @@ export function verifySideChannelArm64(
       return fail("ct-unmapped-secret-region", insns[0] as DecodedInsn, "entry-binding", sp.name, `secret parameter '${sp.name}' has no contract ABI register`);
     }
     if (sp.scope === "value" || sp.scope === "both") {
-      writeRegTaint(entry, param.abiReg, 64, 1, false);
+      let paramWidth = 64;
+      if (param.kind === "float") {
+        paramWidth = param.sort === "vec4f" ? 128 : param.sort === "f32" ? 32 : 64;
+      } else {
+        for (let cj = 0; cj < contract.abi.params.length; cj++) {
+          const cp = contract.abi.params[cj] as (typeof contract.abi.params)[number];
+          if (cp.name === sp.name && cp.kind === "vec4f") {
+            paramWidth = 128;
+            break;
+          }
+        }
+      }
+      writeRegTaint(entry, param.abiReg, paramWidth, 1, false);
     }
     if (sp.scope === "pointee" || sp.scope === "both") {
       const rIdx = findRegionIndexByParam(regionsMeta, sp.name);

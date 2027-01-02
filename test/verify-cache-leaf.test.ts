@@ -787,6 +787,37 @@ test("leaf-v1 contract cache key: x86-64 and AArch64 hits, contract-vs-null isol
       serializeRoutineContract({ ...baseContract, abi: { ...baseContract.abi, recursion: { measure_reg: "rdi", max_depth: 8 } } }),
     );
     assert.notEqual(
+      serializeRoutineContract({ ...baseContract, abi: { ...baseContract.abi, recursion: { measure_reg: "rdi", max_depth: 8 } } }),
+      serializeRoutineContract({
+        ...baseContract,
+        abi: { ...baseContract.abi, recursion: { measure_expr: { op: "sub", hi_reg: "rsi", lo_reg: "rdi" }, max_depth: 8 } },
+      }),
+    );
+    assert.notEqual(
+      serializeRoutineContract({
+        ...baseContract,
+        abi: { ...baseContract.abi, recursion: { measure_expr: { op: "sub", hi_reg: "rsi", lo_reg: "rdi" }, max_depth: 8 } },
+      }),
+      serializeRoutineContract({
+        ...baseContract,
+        abi: { ...baseContract.abi, recursion: { measure_expr: { op: "sub", hi_reg: "rdx", lo_reg: "rdi" }, max_depth: 8 } },
+      }),
+    );
+    assert.notEqual(
+      serializeRoutineContract({ ...baseContract, abi: { ...baseContract.abi, recursion: { measure_reg: "rdi", max_depth: 8 } } }),
+      serializeRoutineContract({
+        ...baseContract,
+        abi: { ...baseContract.abi, recursion: { measure_reg: "rdi", max_depth: 8, frame_bytes: 32 } },
+      }),
+    );
+    assert.notEqual(
+      serializeRoutineContract({
+        ...baseContract,
+        abi: { ...baseContract.abi, recursion: { measure_reg: "rdi", max_depth: 8, frame_bytes: 0 } },
+      }),
+      serializeRoutineContract({ ...baseContract, abi: { ...baseContract.abi, recursion: { measure_reg: "rdi", max_depth: 8 } } }),
+    );
+    assert.notEqual(
       serializeRoutineContract(baseContract),
       serializeRoutineContract({ ...baseContract, memory: { ...baseContract.memory, writes_only_declared_params: false } }),
     );
