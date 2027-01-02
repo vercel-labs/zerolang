@@ -1,0 +1,188 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "folds": [
+    {
+      "name": "m",
+      "elem": "u8",
+      "ptr": "a",
+      "count": {
+        "op": "lshr",
+        "a": {
+          "op": "param",
+          "name": "nbytes"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 4
+        }
+      },
+      "init": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "step": {
+        "op": "bitor",
+        "a": {
+          "op": "acc"
+        },
+        "b": {
+          "op": "ite",
+          "cond": {
+            "op": "or",
+            "args": [
+              {
+                "op": "ne",
+                "a": {
+                  "op": "load_u64",
+                  "mem": "pre",
+                  "ptr": "a",
+                  "off": {
+                    "op": "shl",
+                    "a": {
+                      "op": "idx"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 4
+                    }
+                  }
+                },
+                "b": {
+                  "op": "load_u64",
+                  "mem": "pre",
+                  "ptr": "b",
+                  "off": {
+                    "op": "shl",
+                    "a": {
+                      "op": "idx"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 4
+                    }
+                  }
+                }
+              },
+              {
+                "op": "ne",
+                "a": {
+                  "op": "load_u64",
+                  "mem": "pre",
+                  "ptr": "a",
+                  "off": {
+                    "op": "add",
+                    "a": {
+                      "op": "shl",
+                      "a": {
+                        "op": "idx"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 4
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 8
+                    }
+                  }
+                },
+                "b": {
+                  "op": "load_u64",
+                  "mem": "pre",
+                  "ptr": "b",
+                  "off": {
+                    "op": "add",
+                    "a": {
+                      "op": "shl",
+                      "a": {
+                        "op": "idx"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 4
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 8
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "op": "shl",
+            "a": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            },
+            "b": {
+              "op": "bitand",
+              "a": {
+                "op": "lshr",
+                "a": {
+                  "op": "idx"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 2
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 63
+              }
+            }
+          },
+          "else": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        }
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "dirty_mask"
+      },
+      "b": {
+        "op": "fold_at",
+        "name": "m",
+        "index": {
+          "op": "lshr",
+          "a": {
+            "op": "param",
+            "name": "nbytes"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 4
+          }
+        }
+      }
+    }
+  ]
+}
