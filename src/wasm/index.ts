@@ -255,8 +255,13 @@ export {
   WASM_MAX_CONTROL_DEPTH,
   WASM_MAX_VALIDATION_WORK,
   WASM_SPEC_MAX_PAGES,
+  evalWasmConstExprFuncref,
+  evalWasmConstExprI32,
+  evalWasmConstExprI64,
   validateDecodedWasmModule,
+  validateWasmConstExpr,
   validateWasmModuleBytes,
+  type WasmConstExprGlobalSig,
   type WasmModuleFacts,
   type WasmValidateOptions,
   type WasmValidateResult,
@@ -297,8 +302,10 @@ export {
   MAX_WASM_STRUCT_TYPES,
   MAX_WASM_SUB_REGIONS,
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
+  analyzeWasmTableMutations,
   buildWasmModuleVerifyOptions,
   checkWasmCallGraphAcyclic,
+  isWasmTableImmutablyClosed,
   parseWasmMemorySubRegionsJson,
   parseWasmMemorySubRegionsSpec,
   parseWasmStructBoundsJson,
@@ -326,6 +333,7 @@ export {
   type WasmStructPointerField,
   type WasmStructTypeSpec,
   type WasmTableBound,
+  type WasmTableMutationAnalysis,
 } from "./verify-leaf.ts";
 
 export {

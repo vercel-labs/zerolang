@@ -148,6 +148,7 @@ import {
   tnumAlignMod64,
   tnumConst32,
   tnumConst64Parts,
+  tnumContains32,
   tnumFromAlign32,
   tnumFromAlign64,
   withAlign,
@@ -156,12 +157,21 @@ import {
   type AlignGuardMeta,
   type AlignMod,
   type CmpMeta,
+  type GrowGuardMeta,
+  type GrowResultMeta,
   type RelState,
   type SumMeta,
   type Tnum32,
   type Tnum64,
   type WasmStructAccess,
 } from "./transfer.ts";
+import {
+  evalWasmConstExprFuncref,
+  evalWasmConstExprI32,
+  evalWasmConstExprI64,
+  validateWasmConstExpr,
+  type WasmConstExprGlobalSig,
+} from "./validate.ts";
 
 export {
   absTnum32,
@@ -423,6 +433,8 @@ export type WasmLeafAssumptions = {
   assumedCallees?: readonly number[];
   hostMemoryUnboundedMax?: boolean;
   structBounds?: WasmStructBoundAssumption;
+  /** Emitted outside `strictKernel` when a `call_indirect` site on an immutable table with `ref.null` holes cannot statically rule out reaching a null slot. */
+  indirect_null_trap_possible?: true;
 };
 
 export type WasmEntryAbiPrecondition =
@@ -433,11 +445,157 @@ export type WasmImmutableTable = {
   tableIndex: number;
   size: number;
   slots: readonly (number | null)[];
+  /** True when at least one slot in `0..size-1` is `null` (uninitialized or explicitly `ref.null`). */
+  hasNullSlots: boolean;
   /** Canonical interned signature ID per slot (null when slot is empty). */
   slotSigIds: readonly (number | null)[];
   /** Deduplicated target function indices grouped by canonical signature ID. */
   targetsBySigId: ReadonlyMap<number, readonly number[]>;
 };
+
+export type WasmTableMutationAnalysis = {
+  /** Per-table indices dynamically mutated by `table.set`, `table.init`, `table.copy` (dst), `table.grow`, or `table.fill`. */
+  readonly mutatedTables: ReadonlySet<number>;
+  /** True when an unknown-target table mutation or an unknown host table writer (`hasHostTableWriter`) vetoes every table. */
+  readonly allTablesVetoed: boolean;
+  /** Per-table indices grown by `table.grow`. */
+  readonly grownTables: ReadonlySet<number>;
+  /** True when a malformed `table.grow` immediate could grow any table. */
+  readonly allTablesGrow: boolean;
+  /** Tables exported by the module (host-mutable). */
+  readonly exportedTables: ReadonlySet<number>;
+  /** Tables imported by the module (host-mutable). */
+  readonly importedTables: ReadonlySet<number>;
+  /** Tables referenced by `call_indirect` or `return_call_indirect`. */
+  readonly referencedIndirectTables: ReadonlySet<number>;
+};
+
+function recordTableMutationInsn(
+  insn: WasmInsn,
+  mutatedTables: Set<number>,
+  grownTables: Set<number>,
+  flags: { allTablesVetoed: boolean; allTablesGrow: boolean },
+): void {
+  if (insn.opcode === 0x26) {
+    if (insn.imm.kind === "u32") mutatedTables.add(insn.imm.value);
+    else flags.allTablesVetoed = true;
+    return;
+  }
+  if (insn.opcode === 0xfc) {
+    const sub = insn.subOpcode;
+    if (sub === 12 || sub === 14 || sub === 15 || sub === 17) {
+      if (sub === 12) {
+        if (insn.imm.kind === "u32_pair") mutatedTables.add(insn.imm.second);
+        else flags.allTablesVetoed = true;
+      } else if (sub === 14) {
+        if (insn.imm.kind === "u32_pair") mutatedTables.add(insn.imm.first);
+        else flags.allTablesVetoed = true;
+      } else if (sub === 15) {
+        if (insn.imm.kind === "u32") {
+          mutatedTables.add(insn.imm.value);
+          grownTables.add(insn.imm.value);
+        } else {
+          flags.allTablesVetoed = true;
+          flags.allTablesGrow = true;
+        }
+      } else {
+        if (insn.imm.kind === "u32") mutatedTables.add(insn.imm.value);
+        else flags.allTablesVetoed = true;
+      }
+    }
+  }
+}
+
+/**
+ * Per-table WebAssembly mutation and host-mutability analysis shared by `verifyWasmModuleLeaf`
+ * and whole-project verification. Strictly preserves the unknown-host-writer veto
+ * (`hasHostTableWriter`) and marks imported and exported tables non-immutable.
+ */
+export function analyzeWasmTableMutations(
+  mod: WasmDecodedModule,
+  options: {
+    hasHostTableWriter?: boolean;
+    workBudget?: { remaining: number };
+  } = {},
+):
+  | { readonly ok: true; readonly analysis: WasmTableMutationAnalysis }
+  | { readonly ok: false; readonly code: "wasm-verify-budget"; readonly offset: number } {
+  const mutatedTables = new Set<number>();
+  const grownTables = new Set<number>();
+  const exportedTables = new Set<number>();
+  const importedTables = new Set<number>();
+  const referencedIndirectTables = new Set<number>();
+  const flags = {
+    allTablesVetoed: options.hasHostTableWriter === true,
+    allTablesGrow: false,
+  };
+  const budget = options.workBudget ?? null;
+
+  let impTblCount = 0;
+  for (let i = 0; i < mod.imports.length; i++) {
+    if (budget !== null) {
+      budget.remaining -= 1;
+      if (budget.remaining < 0) return { ok: false, code: "wasm-verify-budget", offset: 0 };
+    }
+    if (mod.imports[i]!.desc.kind === "table") {
+      importedTables.add(impTblCount);
+      impTblCount += 1;
+    }
+  }
+  for (let i = 0; i < mod.exports.length; i++) {
+    if (budget !== null) {
+      budget.remaining -= 1;
+      if (budget.remaining < 0) return { ok: false, code: "wasm-verify-budget", offset: 0 };
+    }
+    const exp = mod.exports[i]!;
+    if (exp.kind === "table") {
+      exportedTables.add(exp.index);
+    }
+  }
+  for (let i = 0; i < mod.codes.length; i++) {
+    const body = mod.codes[i]!;
+    if (budget !== null) {
+      budget.remaining -= body.insns.length + 1;
+      if (budget.remaining < 0) {
+        return { ok: false, code: "wasm-verify-budget", offset: body.bodyOffset };
+      }
+    }
+    for (let k = 0; k < body.insns.length; k++) {
+      const insn = body.insns[k]!;
+      recordTableMutationInsn(insn, mutatedTables, grownTables, flags);
+      const edge = callEdgesOf(insn);
+      if (edge !== null && edge.kind === "indirect") {
+        referencedIndirectTables.add(edge.tableIdx);
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    analysis: {
+      mutatedTables,
+      allTablesVetoed: flags.allTablesVetoed,
+      grownTables,
+      allTablesGrow: flags.allTablesGrow,
+      exportedTables,
+      importedTables,
+      referencedIndirectTables,
+    },
+  };
+}
+
+/** True iff `tableIndex` is locally owned, unexported, unmutated, and not vetoed by any host/unknown table writer. */
+export function isWasmTableImmutablyClosed(
+  analysis: WasmTableMutationAnalysis,
+  tableIndex: number,
+): boolean {
+  return (
+    !analysis.allTablesVetoed &&
+    !analysis.mutatedTables.has(tableIndex) &&
+    !analysis.exportedTables.has(tableIndex) &&
+    !analysis.importedTables.has(tableIndex)
+  );
+}
 
 export type WasmTableBound = {
   elemType: WasmRefType;
@@ -618,136 +776,27 @@ function validateLeafConstExpr(
   allowSimd: boolean,
   label: string,
 ): Failure | null {
-  if (expr.length === 0) {
-    return {
-      code: "wasm-invalid-const-expr",
-      message: `${label}: empty constant expression`,
-      offset: null,
-      bytesHex: null,
-      invariant: "type-safety",
-    };
+  const sigs: WasmConstExprGlobalSig[] = [];
+  for (let i = 0; i < importedGlobals.length; i++) {
+    const g = importedGlobals[i]!;
+    sigs.push({ type: valTypeCode(g.valType), mutable: g.mutable });
   }
-  const last = expr[expr.length - 1]!;
-  if (last.opcode !== WASM_END_BYTE) {
-    return {
-      code: "wasm-invalid-const-expr",
-      message: `${label}: constant expression missing closing end`,
-      offset: last.offset,
-      bytesHex: last.bytesHex,
-      invariant: "decoding",
-    };
-  }
-  if (expr.length !== 2) {
-    const insn = expr[0]!;
-    return {
-      code: "wasm-invalid-const-expr",
-      message: `${label}: constant expression must produce exactly one value`,
-      offset: insn.offset,
-      bytesHex: insn.bytesHex,
-      invariant: "type-safety",
-    };
-  }
-  const insn = expr[0]!;
-  let actualType = VAL_UNKNOWN;
-  if (insn.opcode === 0x41) {
-    actualType = VAL_I32;
-  } else if (insn.opcode === 0x42) {
-    actualType = VAL_I64;
-  } else if (insn.opcode === 0x43) {
-    actualType = VAL_F32;
-  } else if (insn.opcode === 0x44) {
-    actualType = VAL_F64;
-  } else if (insn.opcode === 0xfd && insn.subOpcode === 12) {
-    if (!allowSimd) {
-      return {
-        code: "simd-disallowed",
-        message: `${label}: v128.const is disallowed by profile`,
-        offset: insn.offset,
-        bytesHex: insn.bytesHex,
-        invariant: "allowlist",
-      };
-    }
-    actualType = VAL_V128;
-  } else if (insn.opcode === 0xd0) {
-    if (insn.imm.kind !== "reftype") {
-      return {
-        code: "wasm-invalid-immediate",
-        message: `${label}: expected reftype immediate for ref.null`,
-        offset: insn.offset,
-        bytesHex: insn.bytesHex,
-        invariant: "decoding",
-      };
-    }
-    actualType = valTypeCode(insn.imm.refType);
-  } else if (insn.opcode === 0xd2) {
-    if (insn.imm.kind !== "u32") {
-      return {
-        code: "wasm-invalid-immediate",
-        message: `${label}: expected func index for ref.func`,
-        offset: insn.offset,
-        bytesHex: insn.bytesHex,
-        invariant: "decoding",
-      };
-    }
-    if (insn.imm.value >= totalFuncs) {
-      return {
-        code: "wasm-unknown-func",
-        message: `${label}: unknown function index ${String(insn.imm.value)} in ref.func`,
-        offset: insn.offset,
-        bytesHex: insn.bytesHex,
-        invariant: "type-safety",
-      };
-    }
-    actualType = VAL_FUNCREF;
-  } else if (insn.opcode === 0x23) {
-    if (insn.imm.kind !== "u32") {
-      return {
-        code: "wasm-invalid-immediate",
-        message: `${label}: expected global index for global.get`,
-        offset: insn.offset,
-        bytesHex: insn.bytesHex,
-        invariant: "decoding",
-      };
-    }
-    const g = importedGlobals[insn.imm.value];
-    if (g === undefined) {
-      return {
-        code: "wasm-invalid-const-expr",
-        message: `${label}: global.get ${String(insn.imm.value)} in constant expression must reference an imported global`,
-        offset: insn.offset,
-        bytesHex: insn.bytesHex,
-        invariant: "type-safety",
-      };
-    }
-    if (g.mutable) {
-      return {
-        code: "wasm-invalid-const-expr",
-        message: `${label}: global.get ${String(insn.imm.value)} in constant expression must reference an immutable global`,
-        offset: insn.offset,
-        bytesHex: insn.bytesHex,
-        invariant: "type-safety",
-      };
-    }
-    actualType = valTypeCode(g.valType);
-  } else {
-    return {
-      code: "wasm-invalid-const-expr",
-      message: `${label}: opcode ${insn.mnemonic} is not allowed in constant expression`,
-      offset: insn.offset,
-      bytesHex: insn.bytesHex,
-      invariant: "type-safety",
-    };
-  }
-  if (actualType !== expectedType) {
-    return {
-      code: "wasm-type-mismatch",
-      message: `${label}: constant expression type mismatch (expected ${valTypeName(expectedType)}, got ${valTypeName(actualType)})`,
-      offset: insn.offset,
-      bytesHex: insn.bytesHex,
-      invariant: "type-safety",
-    };
-  }
-  return null;
+  const err = validateWasmConstExpr(expr, expectedType, sigs, totalFuncs, allowSimd, label, label);
+  if (err === null) return null;
+  const code = err.code === "wasm-const-expr-invalid" ? "wasm-invalid-const-expr" : err.code;
+  const invariant =
+    code === "simd-disallowed"
+      ? "allowlist"
+      : err.message.indexOf("missing closing end") >= 0
+        ? "decoding"
+        : "type-safety";
+  return {
+    code,
+    message: err.message,
+    offset: err.offset,
+    bytesHex: err.bytesHex,
+    invariant,
+  };
 }
 
 function scalarMemInfo(op: number): { isStore: boolean; valType: number; maxAlign: number; width: number } {
@@ -3245,20 +3294,41 @@ type FrameEntry = {
   preIfLocals: AbsVal[] | null;
   preIfVersions: number[] | null;
   preIfRel: RelState | null;
+  preIfMinPages: number[] | null;
+  preIfDroppedData: Set<number> | null;
+  preIfDroppedElem: Set<number> | null;
   entryParamAbs: AbsVal[] | null;
   thenEndLocals: AbsVal[] | null;
   thenEndRel: RelState | null;
+  thenEndMinPages: number[] | null;
+  thenEndDroppedData: Set<number> | null;
+  thenEndDroppedElem: Set<number> | null;
   thenEndResults: AbsVal[] | null;
   blockExitLocals: AbsVal[] | null;
   blockExitRel: RelState | null;
+  blockExitMinPages: number[] | null;
+  blockExitDroppedData: Set<number> | null;
+  blockExitDroppedElem: Set<number> | null;
   blockExitResults: AbsVal[] | null;
   ifCondCmp: CmpMeta | null;
   ifCondCompoundOp: "and" | "or" | null;
   ifCondCompoundCmps: readonly CmpMeta[] | null;
+  ifCondGrowGuard: GrowGuardMeta | null;
   ifCondLocal: number;
   ifCondLocalVersion: number;
   loopIdx: number;
   loopRestoreSums: LoopRestoreSum[] | null;
+};
+
+type WasmDataSegmentBound = {
+  readonly mode: "active" | "passive";
+  readonly dataLength: number;
+};
+
+type WasmElementSegmentBound = {
+  readonly mode: "active" | "passive" | "declarative";
+  readonly refType: WasmRefType;
+  readonly length: number;
 };
 
 type WasmMemoryBound = {
@@ -3321,6 +3391,231 @@ function checkTableAccess(
   };
 }
 
+function checkTableBulkRange(
+  base: AbsVal,
+  count: AbsVal,
+  bound: number,
+  insn: WasmInsn,
+  label: string,
+  wasDropped: boolean = false,
+): Failure | null {
+  if (base.kind === "ref" || count.kind === "ref") {
+    return {
+      code: "wasm-type-mismatch",
+      message: `${insn.mnemonic} ${label} operand cannot be an opaque reference value`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "type-safety",
+    };
+  }
+  if (
+    (base.kind !== "int" && base.kind !== "len") ||
+    (count.kind !== "int" && count.kind !== "len") ||
+    base.lo < 0 ||
+    base.hi < base.lo ||
+    count.lo < 0 ||
+    count.hi < count.lo
+  ) {
+    return {
+      code: "table-out-of-bounds",
+      message: `${insn.mnemonic} ${label} range is not proven within size (${String(bound)})`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "table-bounds",
+    };
+  }
+  if (base.hi + count.hi > U32_MAX + 1) {
+    return {
+      code: "table-out-of-bounds",
+      message: `${insn.mnemonic} ${label} range upper bound (${String(base.hi)} + ${String(count.hi)}) can wrap 32 bits`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "table-bounds",
+    };
+  }
+  if (count.hi <= bound && base.hi <= bound - count.hi) {
+    return null;
+  }
+  return {
+    code: "table-out-of-bounds",
+    message: wasDropped
+      ? `${insn.mnemonic} ${label} may already be dropped (effective size 0)`
+      : `${insn.mnemonic} ${label} range is not proven within size (${String(bound)})`,
+    offset: insn.offset,
+    bytesHex: insn.bytesHex,
+    invariant: "table-bounds",
+  };
+}
+
+function checkDataSegmentBulkRange(
+  src: AbsVal,
+  count: AbsVal,
+  bound: number,
+  insn: WasmInsn,
+  dataIdx: number,
+  wasDropped: boolean,
+): Failure | null {
+  if (src.kind === "ref" || count.kind === "ref") {
+    return {
+      code: "opaque-ref-memory-access",
+      message: `${insn.mnemonic} cannot use an opaque reference value as a data segment operand`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "type-safety",
+    };
+  }
+  if (
+    (src.kind !== "int" && src.kind !== "len") ||
+    (count.kind !== "int" && count.kind !== "len") ||
+    src.lo < 0 ||
+    src.hi < src.lo ||
+    count.lo < 0 ||
+    count.hi < count.lo
+  ) {
+    return {
+      code: "memory-out-of-bounds",
+      message: `${insn.mnemonic} source range is not proven within data segment ${String(dataIdx)} (${String(bound)} bytes)`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+  if (src.hi + count.hi > U32_MAX + 1) {
+    return {
+      code: "memory-wrap-unsafe",
+      message: `${insn.mnemonic} source range upper bound (${String(src.hi)} + ${String(count.hi)}) can wrap 32 bits`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+  if (count.hi <= bound && src.hi <= bound - count.hi) {
+    return null;
+  }
+  return {
+    code: "memory-out-of-bounds",
+    message: wasDropped
+      ? `${insn.mnemonic} accesses data segment ${String(dataIdx)} which may already be dropped (effective size 0)`
+      : `${insn.mnemonic} source range exceeds data segment ${String(dataIdx)} (${String(bound)} bytes)`,
+    offset: insn.offset,
+    bytesHex: insn.bytesHex,
+    invariant: "memory-bounds",
+  };
+}
+
+function isNegOneI32(v: AbsVal): boolean {
+  return v.width === 32 && v.kind === "int" && v.lo === U32_MAX && v.hi === U32_MAX;
+}
+
+function isNegOneI64(v: AbsVal): boolean {
+  return (
+    v.width === 64 &&
+    v.tnum64 !== undefined &&
+    v.tnum64.mLo === 0 &&
+    v.tnum64.mHi === 0 &&
+    (v.tnum64.vLo >>> 0) === 0xffffffff &&
+    (v.tnum64.vHi >>> 0) === 0xffffffff
+  );
+}
+
+function isZeroConstAbs(v: AbsVal): boolean {
+  return v.kind === "int" && v.lo === 0 && v.hi === 0;
+}
+
+/**
+ * Recognizes comparisons that prove a `memory.grow` return value succeeded (`prev != -1` or
+ * `prev >=s 0`, and their negations `prev == -1` / `prev <s 0`, in both operand orders).
+ */
+function detectGrowGuard(
+  op: number,
+  width: 32 | 64,
+  lhs: AbsVal,
+  rhs: AbsVal,
+  lhsLoc: number,
+  lhsVer: number,
+  rhsLoc: number,
+  rhsVer: number,
+): GrowGuardMeta | null {
+  const isNegOne = width === 32 ? isNegOneI32 : isNegOneI64;
+  // Normalize i64 comparison opcodes (`0x51..0x5a`) to i32 comparison opcodes (`0x46..0x4f`).
+  const normOp = width === 64 ? op - 11 : op;
+  const lhsGm = lhs.growMeta !== undefined && lhs.growMeta !== null && lhs.growMeta.width === width ? lhs.growMeta : null;
+  const rhsGm = rhs.growMeta !== undefined && rhs.growMeta !== null && rhs.growMeta.width === width ? rhs.growMeta : null;
+
+  const make = (gm: GrowResultMeta, onTrue: boolean, srcLocal: number, srcVersion: number): GrowGuardMeta => ({
+    memIdx: gm.memIdx,
+    prevMinPages: gm.prevMinPages,
+    newMinPages: gm.newMinPages,
+    maxPages: gm.maxPages,
+    deltaLo: gm.deltaLo,
+    onTrue,
+    width,
+    srcLocal,
+    srcVersion,
+  });
+
+  if (lhsGm !== null) {
+    if (normOp === 0x47 && isNegOne(rhs)) return make(lhsGm, true, lhsLoc, lhsVer);  // prev != -1
+    if (normOp === 0x46 && isNegOne(rhs)) return make(lhsGm, false, lhsLoc, lhsVer); // prev == -1
+    if (normOp === 0x4e && isZeroConstAbs(rhs)) return make(lhsGm, true, lhsLoc, lhsVer);  // prev >=s 0
+    if (normOp === 0x48 && isZeroConstAbs(rhs)) return make(lhsGm, false, lhsLoc, lhsVer); // prev <s 0
+  }
+  if (rhsGm !== null) {
+    if (normOp === 0x47 && isNegOne(lhs)) return make(rhsGm, true, rhsLoc, rhsVer);  // -1 != prev
+    if (normOp === 0x46 && isNegOne(lhs)) return make(rhsGm, false, rhsLoc, rhsVer); // -1 == prev
+    if (normOp === 0x4c && isZeroConstAbs(lhs)) return make(rhsGm, true, rhsLoc, rhsVer);  // 0 <=s prev
+    if (normOp === 0x4a && isZeroConstAbs(lhs)) return make(rhsGm, false, rhsLoc, rhsVer); // 0 >s prev
+  }
+  return null;
+}
+
+/**
+ * Checks whether a non-constant `call_indirect` index `idxVal` can reach a `null` slot
+ * (or an out-of-bounds index) on an immutable table that contains `ref.null` holes.
+ * Returns `false` ONLY when `idxVal` is statically proven within `[0, immTable.size - 1]`
+ * and every concrete slot matching its `[lo, hi]`, `tnum32`, and `alignMod` is non-null.
+ */
+function canIndirectIndexReachNullSlot(
+  idxVal: AbsVal,
+  immTable: WasmImmutableTable,
+  workBudget: { remaining: number },
+): "no" | "yes" | "budget" {
+  if (!immTable.hasNullSlots) return "no";
+  if ((idxVal.kind !== "int" && idxVal.kind !== "len") || idxVal.lo < 0 || idxVal.hi >= immTable.size) {
+    return "yes";
+  }
+  const t32 = idxVal.tnum32;
+  const alignMask = idxVal.alignMod > 1 ? idxVal.alignMod - 1 : 0;
+  for (let s = idxVal.lo; s <= idxVal.hi; s++) {
+    workBudget.remaining -= 1;
+    if (workBudget.remaining < 0) return "budget";
+    if (alignMask !== 0 && (s & alignMask) !== 0) continue;
+    if (t32 !== undefined && !tnumContains32(t32, s)) continue;
+    if (immTable.slots[s] === null || immTable.slots[s] === undefined) {
+      return "yes";
+    }
+  }
+  return "no";
+}
+
+function joinMinPagesArrays(a: readonly number[], b: readonly number[]): number[] {
+  const out: number[] = new Array<number>(a.length);
+  for (let i = 0; i < a.length; i++) {
+    const va = a[i] as number;
+    const vb = b[i] as number;
+    out[i] = va < vb ? va : vb;
+  }
+  return out;
+}
+
+function unionSegSets(a: ReadonlySet<number> | null, b: ReadonlySet<number> | null): Set<number> | null {
+  if (a === null || a.size === 0) return b === null || b.size === 0 ? null : new Set(b);
+  if (b === null || b.size === 0) return new Set(a);
+  const out = new Set<number>(a);
+  b.forEach((v) => out.add(v));
+  return out;
+}
+
 function verifyFunctionBody(
   insns: readonly WasmInsn[],
   rawBytesLength: number,
@@ -3352,7 +3647,12 @@ function verifyFunctionBody(
   structBounds: WasmStructBoundsSpec | null = null,
   forbidMemoryGrow: boolean = false,
   allowReadOnlyMem1: boolean = false,
-): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
+  moduleDataSegments: readonly WasmDataSegmentBound[] | null = null,
+  hasDataCount: boolean = false,
+  initialDroppedDataSegs: ReadonlySet<number> | null = null,
+  moduleElements: readonly WasmElementSegmentBound[] | null = null,
+  initialDroppedElemSegs: ReadonlySet<number> | null = null,
+): { ok: true; facts: WasmLeafFacts; indirectNullTrapPossible?: true } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowThreads = profile.threads === true;
   const isStrictKernel = profile.strictKernel === true;
@@ -3847,6 +4147,7 @@ function verifyFunctionBody(
 
   let finalFacts: WasmLeafFacts | null = null;
   let finalFailure: Failure | null = null;
+  let finalIndirectNullTrapPossible = false;
 
   let lenMutatedAnywhere = false;
   if (lenLocalIdx >= 0) {
@@ -3894,15 +4195,39 @@ function verifyFunctionBody(
   };
   const loopStructStores: StructStoreEvent[][] = [];
   const loopInvalidatesAllStructs: boolean[] = [];
+  const loopDroppedDataByLoop: Set<number>[] = [];
+  const loopDroppedElemByLoop: Set<number>[] = [];
   for (let li = 0; li < loopRanges.length; li++) {
     loopStructStores.push([]);
     loopInvalidatesAllStructs.push(false);
+    const ld = new Set<number>();
+    const le = new Set<number>();
+    const lr = loopRanges[li]!;
+    for (let pi = lr.headerPc; pi <= lr.endPc && pi < insns.length; pi++) {
+      const insn = insns[pi]!;
+      if (insn.opcode === 0xfc && insn.subOpcode === 9 && insn.imm.kind === "u32") {
+        ld.add(insn.imm.value);
+      } else if (insn.opcode === 0xfc && insn.subOpcode === 13 && insn.imm.kind === "u32") {
+        le.add(insn.imm.value);
+      }
+    }
+    loopDroppedDataByLoop.push(ld);
+    loopDroppedElemByLoop.push(le);
   }
 
   for (let pass = 0; pass < 2; pass++) {
     const activeAlignFacts = new Map<number, AlignFact>();
     const activeStructStores: StructStoreEvent[] = [];
     let allStructsInvalidated = false;
+    let indirectNullTrapPossible = false;
+    let curMinPages: number[] = [];
+    for (let mi = 0; mi < memories.length; mi++) {
+      curMinPages.push(Math.floor(memories[mi]!.minBytes / WASM_PAGE_BYTES));
+    }
+    let droppedDataSegs: Set<number> =
+      initialDroppedDataSegs !== null ? new Set<number>(initialDroppedDataSegs) : new Set<number>();
+    let droppedElemSegs: Set<number> =
+      initialDroppedElemSegs !== null ? new Set<number>(initialDroppedElemSegs) : new Set<number>();
     bodyWorkBudget.remaining -= insns.length;
     if (bodyWorkBudget.remaining < 0) {
       return {
@@ -3933,22 +4258,93 @@ function verifyFunctionBody(
         preIfLocals: null,
         preIfVersions: null,
         preIfRel: null,
+        preIfMinPages: null,
+        preIfDroppedData: null,
+        preIfDroppedElem: null,
         entryParamAbs: null,
         thenEndLocals: null,
         thenEndRel: null,
+        thenEndMinPages: null,
+        thenEndDroppedData: null,
+        thenEndDroppedElem: null,
         thenEndResults: null,
         blockExitLocals: null,
         blockExitRel: null,
+        blockExitMinPages: null,
+        blockExitDroppedData: null,
+        blockExitDroppedElem: null,
         blockExitResults: null,
         ifCondCmp: null,
         ifCondCompoundOp: null,
         ifCondCompoundCmps: null,
+        ifCondGrowGuard: null,
         ifCondLocal: -1,
         ifCondLocalVersion: -1,
         loopIdx: -1,
         loopRestoreSums: null,
       },
     ];
+
+    const curMemMinBytes = (memIdx: number): number => {
+      const mem = memories[memIdx];
+      if (mem === undefined) return 0;
+      const grownBytes = (curMinPages[memIdx] ?? 0) * WASM_PAGE_BYTES;
+      return grownBytes > mem.minBytes ? grownBytes : mem.minBytes;
+    };
+
+    const effectiveMemoriesForCallee = (): readonly WasmMemoryBound[] => {
+      let anyGrown = false;
+      for (let mi = 0; mi < memories.length; mi++) {
+        if ((curMinPages[mi] ?? 0) * WASM_PAGE_BYTES > memories[mi]!.minBytes) {
+          anyGrown = true;
+          break;
+        }
+      }
+      if (!anyGrown) return memories;
+      const out: WasmMemoryBound[] = [];
+      for (let mi = 0; mi < memories.length; mi++) {
+        const m = memories[mi]!;
+        const minB = curMemMinBytes(mi);
+        out.push(minB > m.minBytes ? { ...m, minBytes: minB } : m);
+      }
+      return out;
+    };
+
+    const applyGrowGuard = (
+      guard: GrowGuardMeta | null,
+      branchTaken: boolean,
+      targetMinPages: number[],
+      targetLocals: AbsVal[] | null,
+      refVersions: readonly number[] | null,
+    ): void => {
+      if (guard === null) return;
+      if (branchTaken !== guard.onTrue) return;
+      const mIdx = guard.memIdx;
+      if (mIdx >= 0 && mIdx < targetMinPages.length) {
+        const cur = targetMinPages[mIdx] as number;
+        if (guard.newMinPages > cur) {
+          targetMinPages[mIdx] = guard.newMinPages;
+        }
+      }
+      if (
+        targetLocals !== null &&
+        refVersions !== null &&
+        guard.srcLocal >= 0 &&
+        guard.srcLocal < targetLocals.length &&
+        refVersions[guard.srcLocal] === guard.srcVersion
+      ) {
+        const maxPrev = guard.maxPages - guard.deltaLo;
+        if (guard.prevMinPages >= 0 && maxPrev >= guard.prevMinPages) {
+          const prevVal = targetLocals[guard.srcLocal]!;
+          const refined =
+            guard.width === 64
+              ? makeInt64(guard.prevMinPages, maxPrev, prevVal.localIdx, prevVal.localVersion)
+              : makeInt(guard.prevMinPages, maxPrev, prevVal.localIdx, prevVal.localVersion);
+          if (prevVal.growMeta !== undefined) refined.growMeta = prevVal.growMeta;
+          targetLocals[guard.srcLocal] = refined;
+        }
+      }
+    };
 
     const bumpLocalVersion = (idx: number): void => {
       if (idx >= 0 && idx < localVersions.length) {
@@ -4178,6 +4574,9 @@ function verifyFunctionBody(
       c.alignMask = null;
       c.compoundOp = undefined;
       c.compoundCmps = undefined;
+      if (c.growGuard !== undefined && c.growGuard !== null && c.growGuard.srcLocal >= 0) {
+        c.growGuard = { ...c.growGuard, srcLocal: -1, srcVersion: -1 };
+      }
       return c;
     };
 
@@ -4254,6 +4653,9 @@ function verifyFunctionBody(
       stateRel: RelState,
       stateVersions: readonly number[],
       results: readonly AbsVal[] | null = null,
+      stateMinPages: readonly number[] = curMinPages,
+      stateDroppedData: ReadonlySet<number> = droppedDataSegs,
+      stateDroppedElem: ReadonlySet<number> = droppedElemSegs,
     ): void => {
       if (target.opcode === 0x03) return; // branching to a loop jumps to its header, not its exit
       const freshRel = cloneRelState(stateRel, stateVersions);
@@ -4261,6 +4663,9 @@ function verifyFunctionBody(
         if (!chargeSnapshotWork(state.length, null, true)) return;
         target.blockExitLocals = state.map(cloneAbs);
         target.blockExitRel = freshRel;
+        target.blockExitMinPages = stateMinPages.slice();
+        target.blockExitDroppedData = stateDroppedData.size > 0 ? new Set<number>(stateDroppedData) : null;
+        target.blockExitDroppedElem = stateDroppedElem.size > 0 ? new Set<number>(stateDroppedElem) : null;
       } else {
         if (!chargeSnapshotWork(state.length, null, false)) return;
         for (let i = 0; i < state.length; i++) {
@@ -4268,6 +4673,12 @@ function verifyFunctionBody(
         }
         target.blockExitRel =
           target.blockExitRel !== null ? joinRelState(target.blockExitRel, freshRel) : makeRelState();
+        target.blockExitMinPages =
+          target.blockExitMinPages !== null
+            ? joinMinPagesArrays(target.blockExitMinPages, stateMinPages)
+            : stateMinPages.slice();
+        target.blockExitDroppedData = unionSegSets(target.blockExitDroppedData, stateDroppedData);
+        target.blockExitDroppedElem = unionSegSets(target.blockExitDroppedElem, stateDroppedElem);
       }
       if (results !== null) {
         target.blockExitResults = joinResultsInto(target.blockExitResults, results);
@@ -4590,9 +5001,13 @@ const MAX_LOOP_BACK_EDGES = 1024;
         let preIfLocals: AbsVal[] | null = null;
         let preIfVersions: number[] | null = null;
         let preIfRel: RelState | null = null;
+        let preIfMinPages: number[] | null = null;
+        let preIfDroppedData: Set<number> | null = null;
+        let preIfDroppedElem: Set<number> | null = null;
         let ifCondCmp: CmpMeta | null = null;
         let ifCondCompoundOp: "and" | "or" | null = null;
         let ifCondCompoundCmps: readonly CmpMeta[] | null = null;
+        let ifCondGrowGuard: GrowGuardMeta | null = null;
         let ifCondLocal = -1;
         let ifCondLocalVersion = -1;
         let loopIdx = -1;
@@ -4605,6 +5020,12 @@ const MAX_LOOP_BACK_EDGES = 1024;
             preIfLocals = locals.map(cloneAbs);
             preIfVersions = localVersions.slice();
             preIfRel = cloneRelState(relState, localVersions);
+            preIfMinPages = curMinPages.slice();
+            preIfDroppedData = droppedDataSegs.size > 0 ? new Set<number>(droppedDataSegs) : null;
+            preIfDroppedElem = droppedElemSegs.size > 0 ? new Set<number>(droppedElemSegs) : null;
+            if (condVal.growGuard !== undefined && condVal.growGuard !== null) {
+              ifCondGrowGuard = condVal.growGuard;
+            }
             if (condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx)) {
               ifCondCmp = condVal.cmp;
             }
@@ -4676,10 +5097,14 @@ const MAX_LOOP_BACK_EDGES = 1024;
               activeAlignFacts,
               localVersions,
             );
+            applyGrowGuard(ifCondGrowGuard, true, curMinPages, locals, localVersions);
           } else if (op === 0x03) {
             activeAlignFacts.clear();
             loopIdx = loopHeaderToIdx.get(pc) ?? -1;
             if (loopIdx >= 0) {
+              // Any data.drop / elem.drop executed inside the loop body may have run on a prior iteration.
+              loopDroppedDataByLoop[loopIdx]!.forEach((dIdx) => droppedDataSegs.add(dIdx));
+              loopDroppedElemByLoop[loopIdx]!.forEach((eIdx) => droppedElemSegs.add(eIdx));
               if (pass === 1 && structByName.size > 0) {
                 if (loopInvalidatesAllStructs[loopIdx]) {
                   allStructsInvalidated = true;
@@ -4847,16 +5272,26 @@ const MAX_LOOP_BACK_EDGES = 1024;
           preIfLocals,
           preIfVersions,
           preIfRel,
+          preIfMinPages,
+          preIfDroppedData,
+          preIfDroppedElem,
           entryParamAbs: op === 0x03 || parentUnreachable ? null : entryParamAbs.map(cloneAbs),
           thenEndLocals: null,
           thenEndRel: null,
+          thenEndMinPages: null,
+          thenEndDroppedData: null,
+          thenEndDroppedElem: null,
           thenEndResults: null,
           blockExitLocals: null,
           blockExitRel: null,
+          blockExitMinPages: null,
+          blockExitDroppedData: null,
+          blockExitDroppedElem: null,
           blockExitResults: null,
           ifCondCmp,
           ifCondCompoundOp,
           ifCondCompoundCmps,
+          ifCondGrowGuard,
           ifCondLocal,
           ifCondLocalVersion,
           loopIdx,
@@ -4884,6 +5319,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
         if (!frame.unreachable && !chargeSnapshotWork(locals.length, insn, true)) break;
         const thenEndLocals = frame.unreachable ? null : locals.map(cloneAbs);
         const thenEndRel = frame.unreachable ? null : cloneRelState(relState, localVersions);
+        const thenEndMinPages = frame.unreachable ? null : curMinPages.slice();
+        const thenEndDroppedData = frame.unreachable || droppedDataSegs.size === 0 ? null : new Set<number>(droppedDataSegs);
+        const thenEndDroppedElem = frame.unreachable || droppedElemSegs.size === 0 ? null : new Set<number>(droppedElemSegs);
         const thenEndResults = frame.unreachable ? null : thenRes.map(stripResultLocalMeta);
         ctrlStack.pop();
         if (!frame.entryUnreachable && frame.preIfLocals !== null && frame.preIfVersions !== null) {
@@ -4896,6 +5334,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
             frame.preIfRel !== null
               ? cloneRelState(frame.preIfRel, frame.preIfVersions, localVersions)
               : makeRelState();
+          curMinPages = frame.preIfMinPages !== null ? frame.preIfMinPages.slice() : curMinPages.slice();
+          droppedDataSegs = frame.preIfDroppedData !== null ? new Set<number>(frame.preIfDroppedData) : new Set<number>();
+          droppedElemSegs = frame.preIfDroppedElem !== null ? new Set<number>(frame.preIfDroppedElem) : new Set<number>();
           applyCondRefinement(
             locals,
             relState,
@@ -4907,6 +5348,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             activeAlignFacts,
             localVersions,
           );
+          applyGrowGuard(frame.ifCondGrowGuard, false, curMinPages, locals, frame.preIfVersions);
           for (let i = 0; i < locals.length; i++) {
             const sm = locals[i]!.sumMeta;
             if (sm !== undefined && sm !== null) {
@@ -4933,16 +5375,26 @@ const MAX_LOOP_BACK_EDGES = 1024;
           preIfLocals: frame.preIfLocals,
           preIfVersions: frame.preIfVersions,
           preIfRel: frame.preIfRel,
+          preIfMinPages: frame.preIfMinPages,
+          preIfDroppedData: frame.preIfDroppedData,
+          preIfDroppedElem: frame.preIfDroppedElem,
           entryParamAbs: frame.entryParamAbs,
           thenEndLocals,
           thenEndRel,
+          thenEndMinPages,
+          thenEndDroppedData,
+          thenEndDroppedElem,
           thenEndResults,
           blockExitLocals: frame.blockExitLocals,
           blockExitRel: frame.blockExitRel,
+          blockExitMinPages: frame.blockExitMinPages,
+          blockExitDroppedData: frame.blockExitDroppedData,
+          blockExitDroppedElem: frame.blockExitDroppedElem,
           blockExitResults: frame.blockExitResults,
           ifCondCmp: frame.ifCondCmp,
           ifCondCompoundOp: frame.ifCondCompoundOp,
           ifCondCompoundCmps: frame.ifCondCompoundCmps,
+          ifCondGrowGuard: frame.ifCondGrowGuard,
           ifCondLocal: frame.ifCondLocal,
           ifCondLocalVersion: frame.ifCondLocalVersion,
           loopIdx: -1,
@@ -5001,19 +5453,37 @@ const MAX_LOOP_BACK_EDGES = 1024;
         if (ctrlStack.length > 0 && !frame.entryUnreachable) {
           let merged: AbsVal[] | null = null;
           let mergedRel: RelState | null = null;
+          let mergedMinPages: number[] | null = null;
+          let mergedDroppedData: Set<number> | null = null;
+          let mergedDroppedElem: Set<number> | null = null;
           let singleFallthrough = false;
-          const mergeArm = (arm: readonly AbsVal[] | null, armRel: RelState | null): void => {
+          const mergeArm = (
+            arm: readonly AbsVal[] | null,
+            armRel: RelState | null,
+            armMinPages: readonly number[] | null,
+            armDroppedData: ReadonlySet<number> | null,
+            armDroppedElem: ReadonlySet<number> | null,
+          ): void => {
             if (arm === null || failure !== null) return;
             if (!chargeSnapshotWork(arm.length, insn, false)) return;
             if (merged === null) {
               merged = arm.map(cloneAbs);
               mergedRel = armRel !== null ? armRel : makeRelState();
+              mergedMinPages = armMinPages !== null ? armMinPages.slice() : curMinPages.slice();
+              mergedDroppedData = armDroppedData !== null && armDroppedData.size > 0 ? new Set<number>(armDroppedData) : null;
+              mergedDroppedElem = armDroppedElem !== null && armDroppedElem.size > 0 ? new Set<number>(armDroppedElem) : null;
             } else {
               for (let i = 0; i < arm.length; i++) {
                 merged[i] = joinAbs(merged[i]!, arm[i]!);
               }
               mergedRel =
                 mergedRel !== null && armRel !== null ? joinRelState(mergedRel, armRel) : makeRelState();
+              if (armMinPages !== null) {
+                mergedMinPages =
+                  mergedMinPages !== null ? joinMinPagesArrays(mergedMinPages, armMinPages) : armMinPages.slice();
+              }
+              mergedDroppedData = unionSegSets(mergedDroppedData, armDroppedData);
+              mergedDroppedElem = unionSegSets(mergedDroppedElem, armDroppedElem);
             }
           };
 
@@ -5025,6 +5495,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
               frame.preIfRel !== null
                 ? cloneRelState(frame.preIfRel, frame.preIfVersions)
                 : makeRelState();
+            const falseMinPages = frame.preIfMinPages !== null ? frame.preIfMinPages.slice() : curMinPages.slice();
             applyCondRefinement(
               falseLocals,
               falseRel,
@@ -5036,23 +5507,42 @@ const MAX_LOOP_BACK_EDGES = 1024;
               null,
               frame.preIfVersions,
             );
-            mergeArm(falseLocals, falseRel);
+            applyGrowGuard(frame.ifCondGrowGuard, false, falseMinPages, falseLocals, frame.preIfVersions);
+            mergeArm(falseLocals, falseRel, falseMinPages, frame.preIfDroppedData, frame.preIfDroppedElem);
             mergedResults = joinResultsInto(mergedResults, frame.entryParamAbs);
             if (!frame.unreachable) {
-              mergeArm(locals, cloneRelState(relState, localVersions));
+              mergeArm(locals, cloneRelState(relState, localVersions), curMinPages, droppedDataSegs, droppedElemSegs);
               mergedResults = joinResultsInto(mergedResults, endRes);
             }
-            mergeArm(frame.blockExitLocals, frame.blockExitRel);
+            mergeArm(
+              frame.blockExitLocals,
+              frame.blockExitRel,
+              frame.blockExitMinPages,
+              frame.blockExitDroppedData,
+              frame.blockExitDroppedElem,
+            );
             mergedResults = joinResultsInto(mergedResults, frame.blockExitResults);
           } else if (frame.opcode === 0x05) {
             // `if`/`else`: join live `then` arm, live `else` arm, and any live `br` exits to this `if`.
-            mergeArm(frame.thenEndLocals, frame.thenEndRel);
+            mergeArm(
+              frame.thenEndLocals,
+              frame.thenEndRel,
+              frame.thenEndMinPages,
+              frame.thenEndDroppedData,
+              frame.thenEndDroppedElem,
+            );
             mergedResults = joinResultsInto(mergedResults, frame.thenEndResults);
             if (!frame.unreachable) {
-              mergeArm(locals, cloneRelState(relState, localVersions));
+              mergeArm(locals, cloneRelState(relState, localVersions), curMinPages, droppedDataSegs, droppedElemSegs);
               mergedResults = joinResultsInto(mergedResults, endRes);
             }
-            mergeArm(frame.blockExitLocals, frame.blockExitRel);
+            mergeArm(
+              frame.blockExitLocals,
+              frame.blockExitRel,
+              frame.blockExitMinPages,
+              frame.blockExitDroppedData,
+              frame.blockExitDroppedElem,
+            );
             mergedResults = joinResultsInto(mergedResults, frame.blockExitResults);
           } else if (!frame.unreachable && frame.blockExitLocals === null) {
             // Single-fallthrough `block` / `loop` with zero `br` exits: `locals` and `relState`
@@ -5063,10 +5553,16 @@ const MAX_LOOP_BACK_EDGES = 1024;
           } else {
             // `block` / `loop`: join live fallthrough and live `br` exits into this block.
             if (!frame.unreachable) {
-              mergeArm(locals, cloneRelState(relState, localVersions));
+              mergeArm(locals, cloneRelState(relState, localVersions), curMinPages, droppedDataSegs, droppedElemSegs);
               mergedResults = joinResultsInto(mergedResults, endRes);
             }
-            mergeArm(frame.blockExitLocals, frame.blockExitRel);
+            mergeArm(
+              frame.blockExitLocals,
+              frame.blockExitRel,
+              frame.blockExitMinPages,
+              frame.blockExitDroppedData,
+              frame.blockExitDroppedElem,
+            );
             mergedResults = joinResultsInto(mergedResults, frame.blockExitResults);
           }
           if (failure !== null) break;
@@ -5080,6 +5576,11 @@ const MAX_LOOP_BACK_EDGES = 1024;
               locals[i] = finalMerged[i]!;
               bumpLocalVersion(i);
             }
+            if (mergedMinPages !== null) {
+              curMinPages = mergedMinPages;
+            }
+            droppedDataSegs = mergedDroppedData !== null ? mergedDroppedData : new Set<number>();
+            droppedElemSegs = mergedDroppedElem !== null ? mergedDroppedElem : new Set<number>();
             const nextRel = makeRelState();
             if (mergedRel !== null) {
               (mergedRel as RelState).sumUpper.forEach((f, k) => {
@@ -5234,10 +5735,13 @@ const MAX_LOOP_BACK_EDGES = 1024;
           localIdx: freshDirectLocal,
         };
 
+        const freshGrowGuard: GrowGuardMeta | null =
+          condVal.growGuard !== undefined && condVal.growGuard !== null ? condVal.growGuard : null;
         if (!topCtrl().unreachable) {
           if (!chargeSnapshotWork(locals.length, insn, false)) break;
           const takenLocals = locals.map(cloneAbs);
           const takenRel = cloneRelState(relState, localVersions);
+          const takenMinPages = curMinPages.slice();
           applyCondRefinement(
             takenLocals,
             takenRel,
@@ -5249,6 +5753,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             null,
             localVersions,
           );
+          applyGrowGuard(freshGrowGuard, true, takenMinPages, takenLocals, localVersions);
           recordBranchToLoop(target, pc, "br_if", insn, condForGuard, takenLocals);
           // Taken branch exits into `target` with `freshCmp === true`.
           if (target.opcode !== 0x03) {
@@ -5257,7 +5762,16 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 ? takenLocals[bv.localIdx]!
                 : bv,
             );
-            joinIntoBlockExit(target, takenLocals, takenRel, localVersions, takenBrVals);
+            joinIntoBlockExit(
+              target,
+              takenLocals,
+              takenRel,
+              localVersions,
+              takenBrVals,
+              takenMinPages,
+              droppedDataSegs,
+              droppedElemSegs,
+            );
           }
 
           if (pass === 0 && topCtrl().opcode === 0x03 && topCtrl().loopIdx >= 0 && targetIdx < ctrlStack.length - 1) {
@@ -5299,6 +5813,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             activeAlignFacts,
             localVersions,
           );
+          applyGrowGuard(freshGrowGuard, false, curMinPages, locals, localVersions);
         }
       } else if (op === 0x0e) {
         popExpect(VAL_I32, insn);
@@ -5438,7 +5953,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           const impErr = checkImportedCalleeMemory(
             callee,
             argVals,
-            memories,
+            effectiveMemoriesForCallee(),
             effectiveMaxInputBytes,
             allowMemoryGrow,
             insn,
@@ -5644,7 +6159,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             const impErr = checkImportedCalleeMemory(
               callee,
               argVals,
-              memories,
+              effectiveMemoriesForCallee(),
               effectiveMaxInputBytes,
               allowMemoryGrow,
               insn,
@@ -5669,6 +6184,30 @@ const MAX_LOOP_BACK_EDGES = 1024;
               "acyclic-calls",
             );
             break;
+          }
+          if (pass === 1 && !topCtrl().unreachable && immTable.hasNullSlots) {
+            const reachNull = canIndirectIndexReachNullSlot(idxVal, immTable, bodyWorkBudget);
+            if (reachNull === "budget") {
+              fail(
+                "wasm-verify-budget",
+                `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+                insn,
+                "capacity",
+              );
+              break;
+            }
+            if (reachNull === "yes") {
+              if (isStrictKernel) {
+                fail(
+                  "indirect-call-null-slot",
+                  `call_indirect through immutable table ${String(tableIdx)} may reach a ref.null slot in strict kernel profile ${profile.id}`,
+                  insn,
+                  "acyclic-calls",
+                );
+                break;
+              }
+              indirectNullTrapPossible = true;
+            }
           }
           const matchingTargets = wantSigId !== undefined ? immTable.targetsBySigId.get(wantSigId) : undefined;
           if (matchingTargets !== undefined) {
@@ -5738,7 +6277,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 const impErr = checkImportedCalleeMemory(
                   callee,
                   argVals,
-                  memories,
+                  effectiveMemoriesForCallee(),
                   effectiveMaxInputBytes,
                   allowMemoryGrow,
                   insn,
@@ -6023,7 +6562,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           addrVal,
           insn.imm.offset,
           spec.width,
-          mem.minBytes,
+          curMemMinBytes(memIdx),
           effectiveMaxInputBytes,
           insn,
           spec.isStore ? "write" : "read",
@@ -6124,7 +6663,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
         const thisMemIs64 = mem.isMemory64 ?? isMemory64;
         const thisMemAddrType = thisMemIs64 ? VAL_I64 : VAL_I32;
         const thisMemAddrWidth: 32 | 64 = thisMemIs64 ? 64 : 32;
-        const minPages = Math.floor(mem.minBytes / WASM_PAGE_BYTES);
+        const baseMinPages = Math.floor(mem.minBytes / WASM_PAGE_BYTES);
+        const curPages = curMinPages[memIdx] ?? baseMinPages;
+        const minPages = curPages > baseMinPages ? curPages : baseMinPages;
         if (!mem.hasExplicitMax) {
           // A memory without an explicit declared maximum can be grown by the host up to the
           // architectural WebAssembly limit (65536 pages on wasm32, unbounded on wasm64).
@@ -6219,7 +6760,29 @@ const MAX_LOOP_BACK_EDGES = 1024;
           }
         }
         // Width-exact result: i32 (-1 = 0xffffffff) for memory32, i64 (-1 = 0xffffffffffffffff) for memory64.
-        if (failure === null) push(thisMemAddrType, makeTop(thisMemAddrWidth), insn);
+        if (failure === null) {
+          const growRes = makeTop(thisMemAddrWidth);
+          if (
+            !topCtrl().unreachable &&
+            mem.hasExplicitMax &&
+            (deltaVal.kind === "int" || deltaVal.kind === "len") &&
+            deltaVal.lo > 0
+          ) {
+            const baseMin = Math.floor(mem.minBytes / WASM_PAGE_BYTES);
+            const curMin = curMinPages[memIdx] !== undefined && curMinPages[memIdx]! > baseMin ? curMinPages[memIdx]! : baseMin;
+            const grown = curMin + deltaVal.lo;
+            const newMinPages = grown > mem.maxPages ? mem.maxPages : grown;
+            growRes.growMeta = {
+              memIdx,
+              prevMinPages: curMin,
+              newMinPages,
+              maxPages: mem.maxPages,
+              deltaLo: deltaVal.lo,
+              width: thisMemAddrWidth,
+            };
+          }
+          push(thisMemAddrType, growRes, insn);
+        }
       } else if (op === 0x41) {
         const c = insn.imm.kind === "i32" ? (insn.imm.value >>> 0) : 0;
         push(VAL_I32, makeConst(c), insn);
@@ -6259,6 +6822,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
             v.alignMask !== null && v.alignMask.localVersion === localVersions[v.alignMask.localIdx]
               ? { ...v.alignMask, eqZero: true }
               : null;
+          if (v.growGuard !== undefined && v.growGuard !== null) {
+            res.growGuard = { ...v.growGuard, onTrue: !v.growGuard.onTrue };
+          }
           if (v.localIdx >= 0 && v.localOffset === 0 && v.localVersion === localVersions[v.localIdx]) {
             res.cmp = {
               op: 0x45,
@@ -6380,6 +6946,17 @@ const MAX_LOOP_BACK_EDGES = 1024;
             lhsSubFromMeta,
             rhsSubFromMeta,
           };
+          const gg32 = detectGrowGuard(
+            op,
+            32,
+            lhs,
+            rhs,
+            lhsLoc,
+            lhsFresh ? lhs.localVersion : -1,
+            rhsLoc,
+            rhsFresh ? rhs.localVersion : -1,
+          );
+          if (gg32 !== null) res.growGuard = gg32;
         }
         push(VAL_I32, res, insn);
       } else if (op === 0x50) {
@@ -6464,6 +7041,17 @@ const MAX_LOOP_BACK_EDGES = 1024;
             rhsOffset: rhsFresh ? rhs.localOffset : 0,
             alignGuard: ag,
           };
+          const gg64 = detectGrowGuard(
+            op,
+            64,
+            lhs,
+            rhs,
+            lhsLoc,
+            lhsFresh ? lhs.localVersion : -1,
+            rhsLoc,
+            rhsFresh ? rhs.localVersion : -1,
+          );
+          if (gg64 !== null) res.growGuard = gg64;
         }
         push(VAL_I32, res, insn);
       } else if (op >= 0x5b && op <= 0x60) {
@@ -6726,6 +7314,88 @@ const MAX_LOOP_BACK_EDGES = 1024;
         } else if (sub === 6 || sub === 7) {
           popExpect(VAL_F64, insn);
           if (failure === null) push(VAL_I64, makeTop(), insn);
+        } else if (sub === 8) {
+          if (pureOnly) {
+            fail("side-effect-disallowed", `pure profile ${profile.id} forbids memory.init`, insn, "allowlist");
+            break;
+          }
+          if (!hasDataCount || moduleDataSegments === null) {
+            fail("wasm-datacount-required", "memory.init requires a DataCount section", insn, "decoding");
+            break;
+          }
+          if (insn.imm.kind !== "mem_init") {
+            fail("wasm-invalid-immediate", "expected data and memory indices for memory.init", insn, "decoding");
+            break;
+          }
+          const dataIdx = insn.imm.dataIndex;
+          const memIdx = insn.imm.memIdx;
+          const seg = moduleDataSegments[dataIdx];
+          if (seg === undefined) {
+            fail("wasm-unknown-data", `unknown data segment ${String(dataIdx)}`, insn, "memory-bounds");
+            break;
+          }
+          const mem = memories[memIdx];
+          if (mem === undefined) {
+            fail("wasm-unknown-memory", `memory index ${String(memIdx)} is not declared`, insn, "memory-bounds");
+            break;
+          }
+          const thisMemIs64 = mem.isMemory64 ?? isMemory64;
+          const nVal = popExpect(VAL_I32, insn);
+          const srcVal = popExpect(VAL_I32, insn);
+          const dstVal = popExpect(thisMemIs64 ? VAL_I64 : VAL_I32, insn);
+          if (failure !== null) break;
+          writesMemory = true;
+          if (mayAliasMem0(memIdx)) {
+            invalidateAllWritableStructs();
+          }
+          memOpCount += 1;
+          if (pass === 1) {
+            const e1 = checkBulkMemoryRange(
+              dstVal,
+              nVal,
+              curMemMinBytes(memIdx),
+              effectiveMaxInputBytes,
+              insn,
+              "write",
+              subRegions,
+              thisMemIs64,
+              maxPossibleMemBytes(mem, allowMemoryGrow),
+              memIdx,
+              allowReadOnlyMem1,
+            );
+            if (e1 !== null) {
+              failure = e1;
+              break;
+            }
+            const wasDropped = seg.mode === "active" || droppedDataSegs.has(dataIdx);
+            const effDataLen = wasDropped ? 0 : seg.dataLength;
+            const e2 = checkDataSegmentBulkRange(srcVal, nVal, effDataLen, insn, dataIdx, wasDropped);
+            if (e2 !== null) {
+              failure = e2;
+              break;
+            }
+          }
+        } else if (sub === 9) {
+          if (pureOnly) {
+            fail("side-effect-disallowed", `pure profile ${profile.id} forbids data.drop`, insn, "allowlist");
+            break;
+          }
+          if (!hasDataCount || moduleDataSegments === null) {
+            fail("wasm-datacount-required", "data.drop requires a DataCount section", insn, "decoding");
+            break;
+          }
+          if (insn.imm.kind !== "u32") {
+            fail("wasm-invalid-immediate", "expected data index for data.drop", insn, "decoding");
+            break;
+          }
+          const dataIdx = insn.imm.value;
+          if (dataIdx >= moduleDataSegments.length) {
+            fail("wasm-unknown-data", `unknown data segment ${String(dataIdx)}`, insn, "memory-bounds");
+            break;
+          }
+          if (!topCtrl().unreachable) {
+            droppedDataSegs.add(dataIdx);
+          }
         } else if (sub === 10) {
           if (pureOnly) {
             fail("side-effect-disallowed", `pure profile ${profile.id} forbids memory.copy`, insn, "allowlist");
@@ -6757,13 +7427,13 @@ const MAX_LOOP_BACK_EDGES = 1024;
           memOpCount += 1;
           if (pass === 1) {
             const dstSubSpan = maxPossibleMemBytes(dstMem, allowMemoryGrow);
-            const e1 = checkBulkMemoryRange(dstVal, nVal, dstMem.minBytes, effectiveMaxInputBytes, insn, "write", subRegions, dstIs64, dstSubSpan, dstMemIdx, allowReadOnlyMem1);
+            const e1 = checkBulkMemoryRange(dstVal, nVal, curMemMinBytes(dstMemIdx), effectiveMaxInputBytes, insn, "write", subRegions, dstIs64, dstSubSpan, dstMemIdx, allowReadOnlyMem1);
             if (e1 !== null) {
               failure = e1;
               break;
             }
             const srcSubSpan = maxPossibleMemBytes(srcMem, allowMemoryGrow);
-            const e2 = checkBulkMemoryRange(srcVal, nVal, srcMem.minBytes, effectiveMaxInputBytes, insn, "read", subRegions, srcIs64, srcSubSpan, srcMemIdx, allowReadOnlyMem1);
+            const e2 = checkBulkMemoryRange(srcVal, nVal, curMemMinBytes(srcMemIdx), effectiveMaxInputBytes, insn, "read", subRegions, srcIs64, srcSubSpan, srcMemIdx, allowReadOnlyMem1);
             if (e2 !== null) {
               failure = e2;
               break;
@@ -6792,9 +7462,122 @@ const MAX_LOOP_BACK_EDGES = 1024;
           }
           memOpCount += 1;
           if (pass === 1) {
-            const e1 = checkBulkMemoryRange(dstVal, nVal, mem.minBytes, effectiveMaxInputBytes, insn, "write", subRegions, thisMemIs64, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1);
+            const e1 = checkBulkMemoryRange(dstVal, nVal, curMemMinBytes(memIdx), effectiveMaxInputBytes, insn, "write", subRegions, thisMemIs64, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1);
             if (e1 !== null) {
               failure = e1;
+              break;
+            }
+          }
+        } else if (sub === 12) {
+          if (pureOnly) {
+            fail("side-effect-disallowed", `pure profile ${profile.id} forbids table.init`, insn, "allowlist");
+            break;
+          }
+          if (insn.imm.kind !== "u32_pair") {
+            fail("wasm-invalid-immediate", "expected elem/table indices for table.init", insn, "decoding");
+            break;
+          }
+          const elemIdx = insn.imm.first;
+          const tblIdx = insn.imm.second;
+          const elem = moduleElements !== null ? moduleElements[elemIdx] : undefined;
+          if (elem === undefined) {
+            fail("wasm-unknown-elem", `unknown elem segment ${String(elemIdx)}`, insn, "type-safety");
+            break;
+          }
+          const tbl = moduleTables[tblIdx];
+          if (tbl === undefined) {
+            fail("wasm-unknown-table", `unknown table index ${String(tblIdx)}`, insn, "type-safety");
+            break;
+          }
+          if (!tbl.isLocal) {
+            fail("table-import-disallowed", `table.init requires a locally defined table (table ${String(tblIdx)} is imported)`, insn, "allowlist");
+            break;
+          }
+          if (valTypeCode(elem.refType) !== valTypeCode(tbl.elemType)) {
+            fail("wasm-type-mismatch", "table.init element type mismatch", insn, "type-safety");
+            break;
+          }
+          const nVal = popExpect(VAL_I32, insn);
+          const srcVal = popExpect(VAL_I32, insn);
+          const dstVal = popExpect(VAL_I32, insn);
+          if (failure !== null) break;
+          if (pass === 1) {
+            const e1 = checkTableBulkRange(dstVal, nVal, tbl.min, insn, `table ${String(tblIdx)}`);
+            if (e1 !== null) {
+              failure = e1;
+              break;
+            }
+            const wasDropped = elem.mode !== "passive" || droppedElemSegs.has(elemIdx);
+            const effElemLen = wasDropped ? 0 : elem.length;
+            const e2 = checkTableBulkRange(srcVal, nVal, effElemLen, insn, `element segment ${String(elemIdx)}`, wasDropped);
+            if (e2 !== null) {
+              failure = e2;
+              break;
+            }
+          }
+        } else if (sub === 13) {
+          if (pureOnly) {
+            fail("side-effect-disallowed", `pure profile ${profile.id} forbids elem.drop`, insn, "allowlist");
+            break;
+          }
+          if (insn.imm.kind !== "u32") {
+            fail("wasm-invalid-immediate", "expected elem index for elem.drop", insn, "decoding");
+            break;
+          }
+          const elemIdx = insn.imm.value;
+          if (moduleElements === null || elemIdx >= moduleElements.length) {
+            fail("wasm-unknown-elem", `unknown elem segment ${String(elemIdx)}`, insn, "type-safety");
+            break;
+          }
+          if (!topCtrl().unreachable) {
+            droppedElemSegs.add(elemIdx);
+          }
+        } else if (sub === 14) {
+          if (pureOnly) {
+            fail("side-effect-disallowed", `pure profile ${profile.id} forbids table.copy`, insn, "allowlist");
+            break;
+          }
+          if (insn.imm.kind !== "u32_pair") {
+            fail("wasm-invalid-immediate", "expected dst/src table indices for table.copy", insn, "decoding");
+            break;
+          }
+          const dstIdx = insn.imm.first;
+          const srcIdx = insn.imm.second;
+          const dstTbl = moduleTables[dstIdx];
+          const srcTbl = moduleTables[srcIdx];
+          if (dstTbl === undefined) {
+            fail("wasm-unknown-table", `unknown table index ${String(dstIdx)}`, insn, "type-safety");
+            break;
+          }
+          if (srcTbl === undefined) {
+            fail("wasm-unknown-table", `unknown table index ${String(srcIdx)}`, insn, "type-safety");
+            break;
+          }
+          if (!dstTbl.isLocal) {
+            fail("table-import-disallowed", `table.copy requires a locally defined destination table (table ${String(dstIdx)} is imported)`, insn, "allowlist");
+            break;
+          }
+          if (!srcTbl.isLocal) {
+            fail("table-import-disallowed", `table.copy requires a locally defined source table (table ${String(srcIdx)} is imported)`, insn, "allowlist");
+            break;
+          }
+          if (valTypeCode(dstTbl.elemType) !== valTypeCode(srcTbl.elemType)) {
+            fail("wasm-type-mismatch", "table.copy element type mismatch", insn, "type-safety");
+            break;
+          }
+          const nVal = popExpect(VAL_I32, insn);
+          const srcVal = popExpect(VAL_I32, insn);
+          const dstVal = popExpect(VAL_I32, insn);
+          if (failure !== null) break;
+          if (pass === 1) {
+            const e1 = checkTableBulkRange(dstVal, nVal, dstTbl.min, insn, `destination table ${String(dstIdx)}`);
+            if (e1 !== null) {
+              failure = e1;
+              break;
+            }
+            const e2 = checkTableBulkRange(srcVal, nVal, srcTbl.min, insn, `source table ${String(srcIdx)}`);
+            if (e2 !== null) {
+              failure = e2;
               break;
             }
           }
@@ -6820,6 +7603,36 @@ const MAX_LOOP_BACK_EDGES = 1024;
             push(VAL_I32, makeInt(tbl.min, upper > tbl.min ? upper : tbl.min), insn);
           } else {
             push(VAL_I32, makeConst(tbl.min), insn);
+          }
+        } else if (sub === 17) {
+          if (pureOnly) {
+            fail("side-effect-disallowed", `pure profile ${profile.id} forbids table.fill`, insn, "allowlist");
+            break;
+          }
+          if (insn.imm.kind !== "u32") {
+            fail("wasm-invalid-immediate", "expected table index for table.fill", insn, "decoding");
+            break;
+          }
+          const tblIdx = insn.imm.value;
+          const tbl = moduleTables[tblIdx];
+          if (tbl === undefined) {
+            fail("wasm-unknown-table", `unknown table index ${String(tblIdx)}`, insn, "type-safety");
+            break;
+          }
+          if (!tbl.isLocal) {
+            fail("table-import-disallowed", `table.fill requires a locally defined table (table ${String(tblIdx)} is imported)`, insn, "allowlist");
+            break;
+          }
+          const nVal = popExpect(VAL_I32, insn);
+          popExpect(valTypeCode(tbl.elemType), insn);
+          const dstVal = popExpect(VAL_I32, insn);
+          if (failure !== null) break;
+          if (pass === 1) {
+            const e1 = checkTableBulkRange(dstVal, nVal, tbl.min, insn, `table ${String(tblIdx)}`);
+            if (e1 !== null) {
+              failure = e1;
+              break;
+            }
           }
         } else if (allowWideArithmetic && (sub === 19 || sub === 20)) {
           // Opt-in Wide Arithmetic (i64.add128, i64.sub128): pure non-trapping [i64, i64, i64, i64] -> [i64, i64]
@@ -6899,7 +7712,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             addrVal,
             memOffset,
             memInfo.width,
-            mem.minBytes,
+            curMemMinBytes(memIdx),
             effectiveMaxInputBytes,
             insn,
             memInfo.isStore ? "write" : "read",
@@ -7087,7 +7900,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           const addrVal = popExpect(thisMemAddrType, insn);
           if (failure !== null) break;
           if (pass === 1) {
-            const memErr = checkMemoryAccess(addrVal, memOffset, 4, mem.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1);
+            const memErr = checkMemoryAccess(addrVal, memOffset, 4, curMemMinBytes(memIdx), effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1);
             if (memErr !== null) {
               failure = memErr;
               break;
@@ -7144,7 +7957,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
               );
               break;
             }
-            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1);
+            const memErr = checkMemoryAccess(addrVal, memOffset, width, curMemMinBytes(memIdx), effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1);
             if (memErr !== null) {
               failure = memErr;
               break;
@@ -7195,7 +8008,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           const addrVal = popExpect(thisMemAddrType, insn);
           if (failure !== null) break;
           if (pass === 1) {
-            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem.minBytes, effectiveMaxInputBytes, insn, accessKind, subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1);
+            const memErr = checkMemoryAccess(addrVal, memOffset, width, curMemMinBytes(memIdx), effectiveMaxInputBytes, insn, accessKind, subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1);
             if (memErr !== null) {
               failure = memErr;
               break;
@@ -7658,6 +8471,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
       loopEntrySnapshots.clear();
       if (finalFailure !== null) break;
     } else {
+      finalIndirectNullTrapPossible = indirectNullTrapPossible;
       finalFacts = {
         bytes: rawBytesLength,
         instructions: insns.length,
@@ -7681,7 +8495,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
   if (finalFailure !== null) {
     return { ok: false, failure: finalFailure };
   }
-  return { ok: true, facts: finalFacts! };
+  return finalIndirectNullTrapPossible
+    ? { ok: true, facts: finalFacts!, indirectNullTrapPossible: true }
+    : { ok: true, facts: finalFacts! };
 }
 
 function summarizeStructBounds(spec: WasmStructBoundsSpec): WasmStructBoundAssumption {
@@ -9009,7 +9825,8 @@ export function verifyWasmModuleLeaf(
     }
     const offInsn = seg.offsetExpr[0]!;
     if (segMemIs64) {
-      if (offInsn.opcode !== 0x42 || offInsn.imm.kind !== "i64") {
+      const eval64 = evalWasmConstExprI64(seg.offsetExpr);
+      if (eval64 === null) {
         return {
           ...base,
           code: "memory-out-of-bounds",
@@ -9020,8 +9837,8 @@ export function verifyWasmModuleLeaf(
           oracle: oracleInfo,
         };
       }
-      const offHi = offInsn.imm.hi >>> 0;
-      const offLo = offInsn.imm.lo >>> 0;
+      const offHi = eval64.hi >>> 0;
+      const offLo = eval64.lo >>> 0;
       const off64 = offHi <= SAFE_U64_MAX_HI32 ? offHi * 4294967296 + offLo : -1;
       if (off64 < 0 || !Number.isSafeInteger(off64) || seg.dataLength > segMem.minBytes || off64 > segMem.minBytes - seg.dataLength) {
         return {
@@ -9034,13 +9851,24 @@ export function verifyWasmModuleLeaf(
           oracle: oracleInfo,
         };
       }
-    } else if (offInsn.opcode === 0x41 && offInsn.imm.kind === "i32") {
-      const off = offInsn.imm.value >>> 0;
-      if (seg.dataLength > segMem.minBytes || off > segMem.minBytes - seg.dataLength) {
+    } else {
+      const off32 = evalWasmConstExprI32(seg.offsetExpr);
+      if (off32 === null) {
         return {
           ...base,
           code: "memory-out-of-bounds",
-          message: `data ${String(i)}: active data segment [${String(off)}, +${String(seg.dataLength)}) exceeds linear memory ${String(seg.memoryIndex)} (${String(segMem.minBytes)} bytes)`,
+          message: `data ${String(i)}: active data offset must be a constant i32 within linear memory ${String(seg.memoryIndex)}`,
+          offset: offInsn.offset,
+          bytesHex: offInsn.bytesHex,
+          violatedInvariant: "memory-bounds",
+          oracle: oracleInfo,
+        };
+      }
+      if (seg.dataLength > segMem.minBytes || off32 > segMem.minBytes - seg.dataLength) {
+        return {
+          ...base,
+          code: "memory-out-of-bounds",
+          message: `data ${String(i)}: active data segment [${String(off32)}, +${String(seg.dataLength)}) exceeds linear memory ${String(seg.memoryIndex)} (${String(segMem.minBytes)} bytes)`,
           offset: offInsn.offset,
           bytesHex: offInsn.bytesHex,
           violatedInvariant: "memory-bounds",
@@ -9049,6 +9877,18 @@ export function verifyWasmModuleLeaf(
       }
     }
   }
+  const moduleDataBounds: WasmDataSegmentBound[] = [];
+  for (let i = 0; i < mod.data.length; i++) {
+    const seg = mod.data[i]!;
+    moduleDataBounds.push({ mode: seg.mode, dataLength: seg.dataLength });
+  }
+  const moduleElemBounds: WasmElementSegmentBound[] = [];
+  for (let i = 0; i < mod.elements.length; i++) {
+    const el = mod.elements[i]!;
+    const len = el.funcIndices !== null ? el.funcIndices.length : el.initExprs !== null ? el.initExprs.length : 0;
+    moduleElemBounds.push({ mode: el.mode, refType: el.refType, length: len });
+  }
+  const hasModuleDataCount = mod.dataCount !== null;
   if (mod.start !== null) {
     if (isStrictKernel) {
       return {
@@ -9284,6 +10124,25 @@ export function verifyWasmModuleLeaf(
     if (structBoundAssumptions !== undefined) {
       patchAssumptions.structBounds = structBoundAssumptions;
     }
+    const patchDroppedData = new Set<number>();
+    for (let i = 0; i < moduleDataBounds.length; i++) {
+      if (moduleDataBounds[i]!.mode === "active") patchDroppedData.add(i);
+    }
+    const patchDroppedElem = new Set<number>();
+    for (let i = 0; i < moduleElemBounds.length; i++) {
+      if (moduleElemBounds[i]!.mode !== "passive") patchDroppedElem.add(i);
+    }
+    for (let ci = 0; ci < mod.codes.length; ci++) {
+      const cb = mod.codes[ci]!;
+      for (let ki = 0; ki < cb.insns.length; ki++) {
+        const insn = cb.insns[ki]!;
+        if (insn.opcode === 0xfc && insn.subOpcode === 9 && insn.imm.kind === "u32") {
+          patchDroppedData.add(insn.imm.value);
+        } else if (insn.opcode === 0xfc && insn.subOpcode === 13 && insn.imm.kind === "u32") {
+          patchDroppedElem.add(insn.imm.value);
+        }
+      }
+    }
     const res = verifyFunctionBody(
       targetBody.insns,
       targetBody.bodySize,
@@ -9315,6 +10174,11 @@ export function verifyWasmModuleLeaf(
       structBounds,
       allowUnboundedMemory,
       options.requireReadOnlyMemory1 === true,
+      moduleDataBounds,
+      hasModuleDataCount,
+      patchDroppedData,
+      moduleElemBounds,
+      patchDroppedElem,
     );
     if (res.ok === false) {
       return {
@@ -9329,6 +10193,9 @@ export function verifyWasmModuleLeaf(
         waived: waivedSites.length > 0 ? waivedSites : undefined,
         assumptions: patchAssumptions,
       };
+    }
+    if (res.indirectNullTrapPossible === true) {
+      patchAssumptions.indirect_null_trap_possible = true;
     }
     let patchLifecycleField: WasmLifecycleGateReport | undefined = undefined;
     if (options.lifecyclePolicy !== undefined && options.lifecyclePolicy !== null) {
@@ -9414,11 +10281,16 @@ export function verifyWasmModuleLeaf(
   }
 
   // Single budgeted pass over all function bodies to detect table mutations, collect direct
-  // call edges and deduplicated indirect call sites, and classify function purity.
+  // call edges and deduplicated indirect call sites, track data.drop/elem.drop, and classify purity.
   const mutatedTables = new Set<number>();
   const referencedIndirectTables = new Set<number>();
   const grownTables = new Set<number>();
-  let allTablesGrow = false;
+  const tableMutFlags = {
+    allTablesVetoed: hasHostTableWriter,
+    allTablesGrow: false,
+  };
+  const dataDropByCode: Set<number>[] = [];
+  const elemDropByCode: Set<number>[] = [];
   const directCallsByCode: number[][] = [];
   const seenCallsByCode: Set<number>[] = [];
   const indirectSitesByCode: { tableIdx: number; typeIdx: number; offset: number }[][] = [];
@@ -9436,20 +10308,19 @@ export function verifyWasmModuleLeaf(
     const seenCalls = new Set<number>();
     const indirectSites: { tableIdx: number; typeIdx: number; offset: number }[] = [];
     const seenIndirect = new Set<string>();
+    const droppedDataInBody = new Set<number>();
+    const droppedElemInBody = new Set<number>();
     let pure = true;
     let directWritesMem = false;
     let hasNonAtomicMemWrite = false;
     for (let k = 0; k < body.insns.length; k++) {
       const insn = body.insns[k]!;
-      if (insn.opcode === 0x26) {
-        if (insn.imm.kind === "u32") mutatedTables.add(insn.imm.value);
-        else mutatedTables.add(-1);
-      } else if (insn.opcode === 0xfc) {
-        const sub = insn.subOpcode;
-        if (sub === 12 || sub === 14 || sub === 15 || sub === 17) {
-          if (insn.imm.kind === "u32") mutatedTables.add(insn.imm.value);
-          else if (insn.imm.kind === "u32_pair") mutatedTables.add(sub === 12 ? insn.imm.second : insn.imm.first);
-          else mutatedTables.add(-1);
+      recordTableMutationInsn(insn, mutatedTables, grownTables, tableMutFlags);
+      if (insn.opcode === 0xfc) {
+        if (insn.subOpcode === 9 && insn.imm.kind === "u32") {
+          droppedDataInBody.add(insn.imm.value);
+        } else if (insn.subOpcode === 13 && insn.imm.kind === "u32") {
+          droppedElemInBody.add(insn.imm.value);
         }
       } else {
         const edge = callEdgesOf(insn);
@@ -9472,13 +10343,6 @@ export function verifyWasmModuleLeaf(
           }
         }
       }
-      if (insn.opcode === 0xfc && insn.subOpcode === 15) {
-        if (insn.imm.kind === "u32") {
-          grownTables.add(insn.imm.value);
-        } else {
-          allTablesGrow = true;
-        }
-      }
       const isNonAtomicWrite =
         (insn.opcode >= 0x36 && insn.opcode <= 0x3e) ||
         (insn.opcode === 0xfc && (insn.subOpcode === 8 || insn.subOpcode === 10 || insn.subOpcode === 11)) ||
@@ -9497,12 +10361,20 @@ export function verifyWasmModuleLeaf(
         isDirectMemWrite ||
         insn.opcode === 0x24 ||
         insn.opcode === 0x26 ||
-        (insn.opcode === 0xfc && (insn.subOpcode === 12 || insn.subOpcode === 14 || insn.subOpcode === 15 || insn.subOpcode === 17)) ||
+        (insn.opcode === 0xfc &&
+          (insn.subOpcode === 9 ||
+            insn.subOpcode === 12 ||
+            insn.subOpcode === 13 ||
+            insn.subOpcode === 14 ||
+            insn.subOpcode === 15 ||
+            insn.subOpcode === 17)) ||
         (insn.opcode === 0xfe && insn.subOpcode === 0x03)
       ) {
         pure = false;
       }
     }
+    dataDropByCode.push(droppedDataInBody);
+    elemDropByCode.push(droppedElemInBody);
     directCallsByCode.push(calls);
     seenCallsByCode.push(seenCalls);
     indirectSitesByCode.push(indirectSites);
@@ -9510,12 +10382,13 @@ export function verifyWasmModuleLeaf(
     directWritesMemByCode.push(directWritesMem);
     hasNonAtomicMemWriteByCode.push(hasNonAtomicMemWrite);
   }
+  const allTablesGrow = tableMutFlags.allTablesGrow;
 
   // Only build immutable-table metadata and intern type signatures when the module actually
   // contains `call_indirect`. All work is charged to `workBudget`, table/slot counts are capped,
   // and active element segments are processed in a single pass.
   if (hasHostTableWriter) {
-    mutatedTables.add(-1);
+    tableMutFlags.allTablesVetoed = true;
     if (referencedIndirectTables.size > 0) {
       return {
         ...base,
@@ -9532,7 +10405,7 @@ export function verifyWasmModuleLeaf(
   const MAX_IMMUTABLE_TABLE_SIZE = 1024;
   const MAX_TOTAL_IMMUTABLE_SLOTS = 8192;
 
-  if (referencedIndirectTables.size > 0 && !mutatedTables.has(-1)) {
+  if (referencedIndirectTables.size > 0 && !tableMutFlags.allTablesVetoed) {
     const typeSigIds: number[] = [];
     const sigKeyToId = new Map<string, number>();
     let nextSigId = 0;
@@ -9617,16 +10490,7 @@ export function verifyWasmModuleLeaf(
           candidateSlots.delete(targetTbl);
           continue;
         }
-        let offsetConst: number | null = null;
-        if (
-          elem.offsetExpr.length >= 1 &&
-          elem.offsetExpr[0]!.opcode === 0x41 &&
-          elem.offsetExpr[0]!.imm.kind === "i32" &&
-          (elem.offsetExpr.length === 1 ||
-            (elem.offsetExpr.length === 2 && elem.offsetExpr[1]!.opcode === WASM_END_BYTE))
-        ) {
-          offsetConst = elem.offsetExpr[0]!.imm.value >>> 0;
-        }
+        const offsetConst = evalWasmConstExprI32(elem.offsetExpr);
         if (offsetConst === null) {
           candidateSlots.delete(targetTbl);
           continue;
@@ -9662,21 +10526,20 @@ export function verifyWasmModuleLeaf(
           let okSeg = true;
           for (let j = 0; j < elem.initExprs.length; j++) {
             const expr = elem.initExprs[j]!;
-            if (
-              expr.length >= 1 &&
-              expr[0]!.opcode === 0xd2 &&
-              expr[0]!.imm.kind === "u32" &&
-              (expr.length === 1 || (expr.length === 2 && expr[1]!.opcode === WASM_END_BYTE))
-            ) {
-              const fn = expr[0]!.imm.value;
+            const ev = evalWasmConstExprFuncref(expr);
+            if (ev === null) {
+              okSeg = false;
+              break;
+            }
+            if (ev.kind === "null") {
+              cand.slots[offsetConst + j] = null;
+            } else {
+              const fn = ev.funcIndex;
               if (fn < 0 || fn >= allFuncTypes.length) {
                 okSeg = false;
                 break;
               }
               cand.slots[offsetConst + j] = fn;
-            } else {
-              okSeg = false;
-              break;
             }
           }
           if (!okSeg) candidateSlots.delete(targetTbl);
@@ -9694,15 +10557,18 @@ export function verifyWasmModuleLeaf(
         const slotSigIds: (number | null)[] = [];
         const targetsBySigId = new Map<number, number[]>();
         const seenBySig = new Map<number, Set<number>>();
+        let hasNullSlots = false;
         for (let s = 0; s < cand.slots.length; s++) {
           const fn = cand.slots[s];
           if (fn === null || fn === undefined) {
+            hasNullSlots = true;
             slotSigIds.push(null);
             continue;
           }
           const fnTypeIdx = allFuncTypeIndices[fn];
           const sigId = fnTypeIdx !== undefined ? typeSigIds[fnTypeIdx] : undefined;
           if (sigId === undefined) {
+            hasNullSlots = true;
             slotSigIds.push(null);
             continue;
           }
@@ -9724,6 +10590,7 @@ export function verifyWasmModuleLeaf(
           tableIndex: ti,
           size: cand.size,
           slots: cand.slots,
+          hasNullSlots,
           slotSigIds,
           targetsBySigId,
         });
@@ -10171,6 +11038,41 @@ export function verifyWasmModuleLeaf(
     }
   }
 
+  const isUniqueStartFunc =
+    mod.start !== null &&
+    !exportedFuncIndices.has(mod.start) &&
+    !tableReferencedFuncs.has(mod.start) &&
+    !internallyCalled.has(mod.start);
+  const droppedDataForStart = new Set<number>();
+  const droppedDataForOther = new Set<number>();
+  for (let i = 0; i < moduleDataBounds.length; i++) {
+    if (moduleDataBounds[i]!.mode === "active") {
+      droppedDataForStart.add(i);
+      droppedDataForOther.add(i);
+    }
+  }
+  const droppedElemForStart = new Set<number>();
+  const droppedElemForOther = new Set<number>();
+  for (let i = 0; i < moduleElemBounds.length; i++) {
+    if (moduleElemBounds[i]!.mode !== "passive") {
+      droppedElemForStart.add(i);
+      droppedElemForOther.add(i);
+    }
+  }
+  for (let i = 0; i < mod.codes.length; i++) {
+    const codeFnIdx = importedFuncs + i;
+    const isStartCode = isUniqueStartFunc && codeFnIdx === mod.start;
+    dataDropByCode[i]!.forEach((dIdx) => {
+      droppedDataForOther.add(dIdx);
+      if (!isStartCode) droppedDataForStart.add(dIdx);
+    });
+    elemDropByCode[i]!.forEach((eIdx) => {
+      droppedElemForOther.add(eIdx);
+      if (!isStartCode) droppedElemForStart.add(eIdx);
+    });
+  }
+  let anyIndirectNullTrapPossible = false;
+
   for (let ti = 0; ti < orderedCodeIndices.length; ti++) {
     const ci = orderedCodeIndices[ti] as number;
     const body = mod.codes[ci]!;
@@ -10227,6 +11129,10 @@ export function verifyWasmModuleLeaf(
         : rootCodeIndices.length === 1 && fnIdx === importedFuncs + (rootCodeIndices[0] as number))
         ? structBounds
         : null;
+    const fnInitialDroppedData =
+      isUniqueStartFunc && fnIdx === mod.start ? droppedDataForStart : droppedDataForOther;
+    const fnInitialDroppedElem =
+      isUniqueStartFunc && fnIdx === mod.start ? droppedElemForStart : droppedElemForOther;
     const res = verifyFunctionBody(
       body.insns,
       body.bodySize,
@@ -10260,6 +11166,11 @@ export function verifyWasmModuleLeaf(
       applyStructBounds,
       allowUnboundedMemory,
       options.requireReadOnlyMemory1 === true,
+      moduleDataBounds,
+      hasModuleDataCount,
+      fnInitialDroppedData,
+      moduleElemBounds,
+      fnInitialDroppedElem,
     );
     if (res.ok === false) {
       return {
@@ -10273,6 +11184,9 @@ export function verifyWasmModuleLeaf(
         oracle: oracleInfo,
         waived: waivedSites.length > 0 ? waivedSites : undefined,
       };
+    }
+    if (res.indirectNullTrapPossible === true) {
+      anyIndirectNullTrapPossible = true;
     }
     // Helper verified cleanly: propagate its proved worst-case growth summary to callers.
     const fnGrow = res.facts.maxGrowPages ?? 0;
@@ -10484,7 +11398,8 @@ export function verifyWasmModuleLeaf(
     wasmCacheKey !== null &&
     waiverChecker === null &&
     waivedSites.length === 0 &&
-    usedBrowserHosts.length === 0
+    usedBrowserHosts.length === 0 &&
+    !anyIndirectNullTrapPossible
   ) {
     verifyCache.set(
       wasmCacheKey,
@@ -10501,13 +11416,14 @@ export function verifyWasmModuleLeaf(
   }
 
   let finalAssumptions: WasmLeafAssumptions | undefined = threadsAssumptions;
-  if (structBoundAssumptions !== undefined || hostMemoryUnboundedMax) {
+  if (structBoundAssumptions !== undefined || hostMemoryUnboundedMax || anyIndirectNullTrapPossible) {
     finalAssumptions = {
       entryAbiGranted: threadsAssumptions !== undefined ? threadsAssumptions.entryAbiGranted : false,
       ptrAlign: threadsAssumptions !== undefined ? threadsAssumptions.ptrAlign : 1,
       workerOnly: threadsAssumptions !== undefined ? threadsAssumptions.workerOnly : workerOnly,
       ...(structBoundAssumptions !== undefined ? { structBounds: structBoundAssumptions } : {}),
       ...(hostMemoryUnboundedMax ? { hostMemoryUnboundedMax: true } : {}),
+      ...(anyIndirectNullTrapPossible ? { indirect_null_trap_possible: true as const } : {}),
     };
   }
 

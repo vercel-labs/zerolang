@@ -115,11 +115,11 @@ test("wasm64 static verifier verifies 64-bit leaf arithmetic, shifts mod 64, mul
   assert.equal(bigOffRes.ok, false);
   assert.equal(bigOffRes.code, "memory-out-of-bounds");
 
-  // 6. `memory.init` and `data.drop` stay disallowed in verified wasm64 leaves.
+  // 6. Standalone raw wasm64 leaves have no DataCount section, so `memory.init` and `data.drop` fail closed.
   const memInit = [0x00, ...i64Const(0n), ...i32Const(0), ...i32Const(1), ...fcOp(8, 0, 0), ...i64Const(0n), 0x0f];
-  assert.equal(verifyWasmLeaf(memInit, { profile: WASM64_BROWSER_PROFILE }).code, "opcode-not-allowed");
+  assert.equal(verifyWasmLeaf(memInit, { profile: WASM64_BROWSER_PROFILE }).code, "wasm-datacount-required");
   const dataDrop = [0x00, ...fcOp(9, 0), ...i64Const(0n), 0x0f];
-  assert.equal(verifyWasmLeaf(dataDrop, { profile: WASM64_BROWSER_PROFILE }).code, "opcode-not-allowed");
+  assert.equal(verifyWasmLeaf(dataDrop, { profile: WASM64_BROWSER_PROFILE }).code, "wasm-datacount-required");
 });
 
 test("wasm64 static verifier certifies bounded i64 loops and refuses unconstrained 2^64-step loops", () => {
