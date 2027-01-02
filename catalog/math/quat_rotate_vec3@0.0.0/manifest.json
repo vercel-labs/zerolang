@@ -327,11 +327,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:451717cbc63e5b7296bfccdfdbc59e9ef28e0f898afff6d5b85927328cde0776",
+        "arm64/spec.json": "sha256:a78cd108d1e1a115c7b91564145c304fbdab00d2399a11f03e0d2dc8b51adb29",
         "intent.md": "sha256:c157fe460cf307a23d5b34ebe3e98eedc95aaa5cb0320faf5236b87f1f4b74ab",
         "tests/public.json": "sha256:b15fad7a732bc9bb71d025a1cf29e045d37287b89e635d3f34222cd6394ee0db"
       },
-      "bundle_digest": "sha256:7bd570c7ce2517f354cc29d4f64ed4f81c5f83fdbb3edda053853c91577c8ef2",
-      "tests_digest": "sha256:e2bdb499766c0eab879e38a2a216c9ee40386df434105cbfef1101f5ef16dc8e"
+      "bundle_digest": "sha256:72ffc048f2bba834e674db8ae7705f22fe89fdeb977e83e364ed5ff006d77cf6",
+      "tests_digest": "sha256:e2bdb499766c0eab879e38a2a216c9ee40386df434105cbfef1101f5ef16dc8e",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): dst_out==dst and bit-exact 96-bit quaternion-vector rotation (identity & 180-deg Z) witnesses via load_u64/load_u8 (0 loops)."
     },
     "wasm32": {
       "id": "math-wasm/quat_rotate_vec3",

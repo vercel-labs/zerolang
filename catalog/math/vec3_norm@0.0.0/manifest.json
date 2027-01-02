@@ -211,11 +211,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:9867c4c2cac48f2f3f748788cb2e932c85155d0ff8f7aab5b784aa9c108baff9",
+        "arm64/spec.json": "sha256:aa4809aec1de5d27deb3db20962c6ea9de7242b0ebb024ce737d6ac6efc1c8ba",
         "intent.md": "sha256:29c463be23ae128e0824813f88d3a66a9d50720256d3e8af8dcbb40969a57cb4",
         "tests/public.json": "sha256:d2b95b4241523f231285468435536391756218a7ca54b9a8e1ad2ebd1354f79c"
       },
-      "bundle_digest": "sha256:02a6c1cb57a129d6d2d98b3eb537796a4a1507e4f2ebd9dc9b2d2b3c26a5043a",
-      "tests_digest": "sha256:b8eaa2294ac6d5bcefa5d8b7aea355a0b1f5a79035746bf42189305bb80cf758"
+      "bundle_digest": "sha256:79a1d989de19ed59ac9bb77b239d358e54c56fc8898679280086acbbb79a896b",
+      "tests_digest": "sha256:b8eaa2294ac6d5bcefa5d8b7aea355a0b1f5a79035746bf42189305bb80cf758",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): mem_unchanged_all and IEEE-754 f32 vec4f 3D normalization ((3,4,0)->(0.6,0.8,0) & zero-vector guard) witnesses via vec4f_lane (0 loops)."
     },
     "wasm32": {
       "id": "math-wasm/vec3_norm",

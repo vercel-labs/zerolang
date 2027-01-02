@@ -281,11 +281,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:c7e639f585888c37fd2932a945a2132f877393aabe47abceabed9d60208cd878",
+        "arm64/spec.json": "sha256:50e5db6b9c79d758f78170c69f82afec79b3f8c2ff540da528f7cb86aa2403a3",
         "intent.md": "sha256:1923322a063d1c4166283b3d97ced2021bc8fc50f12cd2a26d4150607a499c49",
         "tests/public.json": "sha256:dd702ff94fc6d702e5b733ca77de701ad450a4e91a76ffecd13ff0cc3039d3ec"
       },
-      "bundle_digest": "sha256:44b1b86b0deacf22b10e650e01d40b579ff832c3531e1200071e632291118a20",
-      "tests_digest": "sha256:83e40833c743ac148ea89040d1459c6b65f10ff9d12ab7793cb7dcefd6f4f037"
+      "bundle_digest": "sha256:ebc7a74ec81ac753656b3f1552104d4fc8fd6a89e94d8c25a923aacc165261a1",
+      "tests_digest": "sha256:83e40833c743ac148ea89040d1459c6b65f10ff9d12ab7793cb7dcefd6f4f037",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): bit-exact IEEE-754 f32 quat_to_mat4 witnesses via load_u64 (0 loops)."
     },
     "wasm32": {
       "id": "math-wasm/quat_to_mat4",

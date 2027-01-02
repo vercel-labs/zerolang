@@ -287,11 +287,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:cfcb5a848e958de1a667e9429d20b155dd8b187196827ca2991128d6196736af",
+        "arm64/spec.json": "sha256:53f2efa371efb228132dd32abfecfce9a75db63bcdb5737901337c6f302dc17d",
         "intent.md": "sha256:95f4d888dc12c2b1cf465c99878e1b8540576382acb5822eca343bfea66d24e5",
         "tests/public.json": "sha256:28594bbacab7d3225cff37c4daafd581d7ccb14c82a9f4bf615399805969b376"
       },
-      "bundle_digest": "sha256:cfa8ee18ebf9e4fecdfbebd356f00e16403daabd0c532d35c9b176132531f9a5",
-      "tests_digest": "sha256:0eea42d2eb6fe8cedbbd8cddd06cf1e0550e35e0f72cc4aa1fd6824cb77ed0a9"
+      "bundle_digest": "sha256:9c473c1b7dc8bc0efcd9a5b91438d4124c35b431836b9f14e7c0f0531dee5f18",
+      "tests_digest": "sha256:0eea42d2eb6fe8cedbbd8cddd06cf1e0550e35e0f72cc4aa1fd6824cb77ed0a9",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): strict bit-exact IEEE-754 f32 spring_damper_3d witnesses via load_u64/load_u8 (0 loops)."
     },
     "wasm32": {
       "id": "phys-wasm/spring_damper_3d",

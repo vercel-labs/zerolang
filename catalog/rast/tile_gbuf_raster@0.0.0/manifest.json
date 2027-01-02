@@ -468,7 +468,7 @@
           {
             "id": "rast-arm64/tri_edge_setup",
             "version": "0.0.0",
-            "bundle_digest": "sha256:99521e8da0912ad884911f7ad6c60b32edf7d951d127294204d33dd8eb32e5bf"
+            "bundle_digest": "sha256:e7f2e386917d8c83d60a824b553b484aa5c76caf22801ae2ff12509642258168"
           },
           {
             "id": "rast-arm64/tri_raster_z",
@@ -482,7 +482,7 @@
         "intent.md": "sha256:ec7f10178d5121b76558f48fa041d0c251afe4fa4d2b9c7dccd6ed1e2a2acb92",
         "tests/public.json": "sha256:889b0ef3762305d17a850e3fdc35e0239e88501ea26c4280cc2ec9db077d3888"
       },
-      "bundle_digest": "sha256:83fa6e638596af66eb4566cf74e8920c319ae63892a25880daad76d97a18f437",
+      "bundle_digest": "sha256:8346f106b188b8336665cdf45056aebca096bb676e5a0f0e91916d542fadd248",
       "tests_digest": "sha256:753c51d804fd5fd93599acd12b33f051edd1e2f42e015a2175a57ba8e8dca25b"
     },
     "wasm32": {

@@ -288,13 +288,14 @@
           "max_iterations": null
         }
       },
-      "proof_notes": "Verified arm64 implementation of geom/sdf_capsule@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): strict bit-exact IEEE-754 f32 sdf_capsule witness via load_u8 (0 loops).",
       "files": {
         "arm64/code.hex": "sha256:0220c7e097e4d22350f0ce1abf79641e60820c13622ce2dbc9129e0020a402f7",
+        "arm64/spec.json": "sha256:2fca18a341368f1f3a5e704626146ef29d3d2bfcc33c82f3c27311769b9e9b80",
         "intent.md": "sha256:f95ef555acff4b7440b570a63c463654cd08c6e12195bbd209330a3ed9a62f8d",
         "tests/public.json": "sha256:ae3e64280ca39dfcdc22951d3ee04f35cd5fa5165a7a5926a0758769862e3ecf"
       },
-      "bundle_digest": "sha256:0e7b3315e193676b7dfab2d0020b082b82321778110202cb5521ce7416be7f0f",
+      "bundle_digest": "sha256:8b723ae851dc4760080be2635bbd1e74e1ece71a8a3fe46743c58e60005ebdc1",
       "tests_digest": "sha256:65aad0391e54c6b59322ace37638249f16a2d5791b7226b6776cb35e66ebf528"
     },
     "wasm32": {

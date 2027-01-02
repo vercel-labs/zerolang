@@ -287,11 +287,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:2f78c537e109f9fc148653fac037af70a7791072c7dd3a763a71d8e7fa95637a",
+        "arm64/spec.json": "sha256:92d9ff8fb9d7a84305aaebae8cad3482370861969d38545accb779754680f087",
         "intent.md": "sha256:9adf7c6583125fe059c706df3ed543207c6b2f4120a285448e888a91c78f6591",
         "tests/public.json": "sha256:1515cab7d948ba043eed62b5f4e35c1703a8c4316497427923f14c74f34b005e"
       },
-      "bundle_digest": "sha256:99521e8da0912ad884911f7ad6c60b32edf7d951d127294204d33dd8eb32e5bf",
-      "tests_digest": "sha256:a17151cf56a1b34917984b9835c14c0f9b028a9907c37f192f8708a0e9926cab"
+      "bundle_digest": "sha256:e7f2e386917d8c83d60a824b553b484aa5c76caf22801ae2ff12509642258168",
+      "tests_digest": "sha256:a17151cf56a1b34917984b9835c14c0f9b028a9907c37f192f8708a0e9926cab",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): strict bit-exact IEEE-754 f32 tri_edge_setup witnesses via load_u64/load_u8 (0 loops)."
     },
     "wasm32": {
       "id": "rast-wasm/tri_edge_setup",

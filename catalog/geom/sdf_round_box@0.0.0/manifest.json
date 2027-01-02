@@ -288,11 +288,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:9c56f2ef55ffa086000115c56859ab24b197bc3b291c6995b4cb50b7fdfd74f3",
+        "arm64/spec.json": "sha256:5148426b9129f7a38b6617430eef56483c0da28af2e722aeb6b532721672ea81",
         "intent.md": "sha256:43a5da6d93de5a787e8d4ba52687031a170af46b6705f7fac1a1cb204919461c",
         "tests/public.json": "sha256:d382e99cbcebf03649ebf729c7aebfc9bd9936955bdb884be35bf70fdd91dff3"
       },
-      "bundle_digest": "sha256:101075e1a31b8dd2962a962c9f8e7689411a3990d96e70d782da6f95158a1d02",
-      "tests_digest": "sha256:d2b90df991b3834abccc6c1abf8fdfbc8c2491600bdaaae0b77d099a7f155694"
+      "bundle_digest": "sha256:106e8aa84f06d73d81c53254d41b602155e6b688e9a76af28c501946b53bb7c1",
+      "tests_digest": "sha256:d2b90df991b3834abccc6c1abf8fdfbc8c2491600bdaaae0b77d099a7f155694",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): mem_unchanged_all and IEEE-754 f32 vec4f rounded-box SDF (exterior +X -> 0.75 & interior origin -> -1.25) witnesses via vec4f_lane (0 loops)."
     }
   }
 }

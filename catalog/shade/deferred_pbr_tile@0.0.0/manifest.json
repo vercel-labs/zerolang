@@ -512,7 +512,7 @@
           {
             "id": "shade-arm64/light_point_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:ff0f62a3423c434e1c1fa98a941251deabaeb32dcb2b06ae1b1f2e0cf419ae77"
+            "bundle_digest": "sha256:d4fcb7e6a4233f3732442ab45ab439962da8c06f8e1ac59a658c9bd77f20f343"
           },
           {
             "id": "shade-arm64/light_spot_eval",
@@ -526,7 +526,7 @@
         "intent.md": "sha256:1b70471e901570675025838fb84d2ed7c219018480113f03852e2628a2e4dfd5",
         "tests/public.json": "sha256:2950ac22743a973a579171f2937cc221bf738ff91d6cdd768b87ba47d1807e94"
       },
-      "bundle_digest": "sha256:3b0e658b5d7d9c6b1f01f1f591626711127e745ce9e39c0af3d0a064226b493d",
+      "bundle_digest": "sha256:cf113fdb185472ac19bfdd40407536c354e36184d370a47d7c78408b797f78d7",
       "tests_digest": "sha256:0940b29a8ee8908324e9582f014170024861d8636080e0bfd12e514deca1f25c"
     },
     "wasm32": {
@@ -620,7 +620,7 @@
           {
             "id": "shade-wasm/light_spot_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:53856db0f27c6a879f39849794c9049d7c79a50d48dd19d36d0e66fe744a7f47"
+            "bundle_digest": "sha256:2a1d1b3d8619cbc99205ac4d41053d088334db10cbbf7af145e9eba355e3ffa2"
           }
         ]
       },
@@ -629,7 +629,7 @@
         "wasm32/code.hex": "sha256:0b06937c5c7fc0bd9c96d68d35de3b301cbb19d929111fda116cbf00d7e4c670",
         "wasm32/tests/public.json": "sha256:897363ec22d324e090373385eb0ee5359c8722b144d68a0d5d3453bb4c5277cb"
       },
-      "bundle_digest": "sha256:59fa525b26fe0258e3e10598473860730815a7b37b10906f7b786f591874c43b",
+      "bundle_digest": "sha256:e0318eaac879a73bbec12cda715422ead4a2f6077365bc5b19d065c087fc042f",
       "tests_digest": "sha256:703e38b7e90e068bc72b135a996dd8f07e4e695df089efbb2fc92fe3925fc2f3"
     }
   }

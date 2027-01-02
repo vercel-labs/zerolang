@@ -311,11 +311,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:a14f6264314c339963edfabc217a2a5385444d13eef8c09919b34c0dd1f31622",
+        "arm64/spec.json": "sha256:57270677a6fd4f6827810a30446c65d1ec3233f4c93eaf468b08936a373d9478",
         "intent.md": "sha256:6fcac055c7328cd333f42f07ca3da2eab22884927244723d89ec7c8caa532b8b",
         "tests/public.json": "sha256:09933042cdeb5e05d4635f1fc49b98ab373f3e9a641ee5f4aafb433da9271938"
       },
-      "bundle_digest": "sha256:42e2118cd3465e5d2f278cec21f915ca3d119f4b0532ad31fc7e69997806cc2d",
-      "tests_digest": "sha256:6f364c0b6dafaf8b50b3039296ef78e9dd5181c60d5f0699dce4a7fe22920dfc"
+      "bundle_digest": "sha256:3f6d094e27a45c737abdb266bcdff09c46342748eb556fb0538bbae11c29d902",
+      "tests_digest": "sha256:6f364c0b6dafaf8b50b3039296ef78e9dd5181c60d5f0699dce4a7fe22920dfc",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): strict bit-exact IEEE-754 f32 softbody_deform_eval_f32 witnesses via load_u64/load_u8 (0 loops)."
     },
     "wasm32": {
       "id": "phys-wasm/softbody_deform_eval_f32",
@@ -368,10 +370,12 @@
       "files": {
         "intent.md": "sha256:6fcac055c7328cd333f42f07ca3da2eab22884927244723d89ec7c8caa532b8b",
         "wasm32/code.hex": "sha256:5bc6bcf910510f3a6c31be11113c4f06f64f091f26bd1d5d5ea85b18dcf7da20",
+        "wasm32/spec.json": "sha256:00b7c4dd453a370b0204b36316536bb671d4cc31d475679c4f5acb34789afa30",
         "wasm32/tests/public.json": "sha256:49c4642120068971eab4fc65374c123ec4b21ac3965eb9a08acea4b33d373996"
       },
-      "bundle_digest": "sha256:6371e70939748c1f71a831465ab880962b34bda654d0f54b54560b56985c4f24",
-      "tests_digest": "sha256:c660b128adc80a25078a1d40cd9cd4f896bad355bd01797e20c61c894bd517b9"
+      "bundle_digest": "sha256:9a82103fcefaa47b9b355329e362892da802245c20eb1d4667a6d5da59301d61",
+      "tests_digest": "sha256:c660b128adc80a25078a1d40cd9cd4f896bad355bd01797e20c61c894bd517b9",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): status==0 and bit-exact 128-bit IEEE-754 f32 softbody inverse-deformation & Lipschitz-bound witnesses via load_u64 (rest state & radial bulge; 0 loops)."
     }
   }
 }

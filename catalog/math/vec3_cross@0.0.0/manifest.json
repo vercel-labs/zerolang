@@ -96,10 +96,12 @@
       "files": {
         "intent.md": "sha256:d9c779c5bb62f8e53baf088e21bf3dda8773f9e5d6ddf6038eac5f729e857bb0",
         "tests/public.json": "sha256:51764b90f728a70ba2bfbc111f4e94b5d2f7b8bf27b065fd24656c718ff9dc73",
-        "x86_64/code.hex": "sha256:1b098d4798f2af968f385805419737f882265e7adabce7cee767a47afdba7c2c"
+        "x86_64/code.hex": "sha256:1b098d4798f2af968f385805419737f882265e7adabce7cee767a47afdba7c2c",
+        "x86_64/spec.json": "sha256:d259e0e02fd6f6f64387d7ff7e467d29e96640e97d59009a30db5b43685c7dfd"
       },
-      "bundle_digest": "sha256:dd3f22355b464969071fb1d5096870b9d627ff5768ce75b626e642ea74f0f1de",
-      "tests_digest": "sha256:cc2ae33d3b312e579c77b57347244bfef1604c0d0072c423ac320f6ccc13c146"
+      "bundle_digest": "sha256:8f96db076fa4c331e4588c0efe2b2a33a5d31cf06d97cdf7ba7edb2f11230872",
+      "tests_digest": "sha256:cc2ae33d3b312e579c77b57347244bfef1604c0d0072c423ac320f6ccc13c146",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP MXCSR RNE, x86_64): mem_unchanged_all and IEEE-754 f32 vec4f right-handed 3D cross product (i x j = +k & j x i = -k) witnesses via vec4f_lane (0 loops)."
     },
     "arm64": {
       "id": "math-arm64/vec3_cross",
@@ -223,11 +225,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:cf1aa99c1bc06001b94843370155f2e0e197b89992996513e5a357fbc725270a",
+        "arm64/spec.json": "sha256:3fafbc8ca8a5cea534bf48bf48dd3ad171892342449ca34c361b93f048536d0a",
         "intent.md": "sha256:d9c779c5bb62f8e53baf088e21bf3dda8773f9e5d6ddf6038eac5f729e857bb0",
         "tests/public.json": "sha256:51764b90f728a70ba2bfbc111f4e94b5d2f7b8bf27b065fd24656c718ff9dc73"
       },
-      "bundle_digest": "sha256:c2cc63ac31790e64b69e8ce3dcbd56930c02704d47b2500856cdebbc02da413a",
-      "tests_digest": "sha256:cc2ae33d3b312e579c77b57347244bfef1604c0d0072c423ac320f6ccc13c146"
+      "bundle_digest": "sha256:20786216fad7f647a78e84f58f5bf7a4b05adf05c623095dd383028abf861a83",
+      "tests_digest": "sha256:cc2ae33d3b312e579c77b57347244bfef1604c0d0072c423ac320f6ccc13c146",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): mem_unchanged_all and IEEE-754 f32 vec4f right-handed 3D cross product (i x j = +k & j x i = -k) witnesses via vec4f_lane (0 loops)."
     },
     "wasm32": {
       "id": "math-wasm/vec3_cross",

@@ -1,0 +1,212 @@
+{
+  "schema": "zerolang-spec-v1",
+  "fp_env": {
+    "register": "FPCR",
+    "rounding_mode": "RNE",
+    "flush_to_zero": false,
+    "denormals_are_zero": false,
+    "exceptions_masked": true
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "t_bits"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 1056964608
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "mode"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 0
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "out_bits"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1056964608
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "t_bits"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 1053609165
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "mode"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 1
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "out_bits"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1042536203
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "t_bits"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 1053609165
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "mode"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 2
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "out_bits"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1059313418
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "t_bits"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 1061158912
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "mode"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 3
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "out_bits"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1063256064
+          }
+        }
+      ]
+    }
+  ]
+}

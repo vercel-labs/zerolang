@@ -305,11 +305,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:0678422fb4aecab5a6c496aaf702f9f660b8774954c8f84d844d458fd9a1ccbf",
+        "arm64/spec.json": "sha256:18061b54e3c0e279c9880e1b124ab4ba7ea858ec6cdb4285c211750b5f11fbed",
         "intent.md": "sha256:f6cbb1604cd82a7f6a8cf776721a46a2767a777410ff2833d40346c85e05065d",
         "tests/public.json": "sha256:e2b5f7fafb2f4e01fc47146754190deb32291c12483257040e8511e9fb5ddf68"
       },
-      "bundle_digest": "sha256:e656679d57001e5d731be294252fd6d88b16a5dbc3b89da36fb5811b92d2a8c0",
-      "tests_digest": "sha256:ed2dcf66b232de857d9167e4715064a30be9ed75a9a8c47e02eae9832720828c"
+      "bundle_digest": "sha256:10279718d24c30cd5c7f89c40023a750ec631ba00f6ee067052c83c90e9ea983",
+      "tests_digest": "sha256:ed2dcf66b232de857d9167e4715064a30be9ed75a9a8c47e02eae9832720828c",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): ok in {0, 1} and strict bit-exact 64-bit IEEE-754 f32 Hermite/Bezier keyframe spline value+derivative witnesses via load_u64 (0 loops)."
     },
     "wasm32": {
       "id": "anim-wasm/keyframe_spline_f32",

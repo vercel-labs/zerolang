@@ -281,11 +281,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:e54eb8dd836e05ca01e0cd96795ecbbecd5315e63c1dfb6d9a82df07309ea7bc",
+        "arm64/spec.json": "sha256:180b3433a9827150da149d88da68181e6a8dee6905154ca94a6d12542793b74f",
         "intent.md": "sha256:f77be72f4d7dda89c6a2c489d104788da41f26f2155a9cb1480a80e8c95efdfe",
         "tests/public.json": "sha256:1473db49e371f42f3b3a1718860e7e4d3ff8710da6bbd4789e048cd9f72911a5"
       },
-      "bundle_digest": "sha256:56dc5068e1bad6be3c7cc07980c9186956908cadaacff4e42ffc58c5aa117659",
-      "tests_digest": "sha256:ffd91daa3a01c87cb4e502d41c63d1e57d4474223930756043779da3d88933b4"
+      "bundle_digest": "sha256:1027827a9a0428e11adeada60bdcff0d4f393b53a19311b0bddfdb243265e806",
+      "tests_digest": "sha256:ffd91daa3a01c87cb4e502d41c63d1e57d4474223930756043779da3d88933b4",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): strict bit-exact IEEE-754 f32 brdf_disney_diffuse witnesses via load_u64/load_u8 (0 loops)."
     },
     "wasm32": {
       "id": "shade-wasm/brdf_disney_diffuse",

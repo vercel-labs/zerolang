@@ -281,11 +281,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:0b38877d28d47c36c17d6704dd03d8de83bf5f54a5eb9131d49d12387405cfd3",
+        "arm64/spec.json": "sha256:a04e0fc63484d82be2b78f22293936e734519ddbda5136fe85c0d32ce70164ef",
         "intent.md": "sha256:c5c4835afafa7859fe41171ad6b54955c1be07bedb6af03d4ae09c7cccdcec6e",
         "tests/public.json": "sha256:124f951ba0abac9a0b92cf72188188b47385e9881a36533ce2dd1c0264315a13"
       },
-      "bundle_digest": "sha256:ff0f62a3423c434e1c1fa98a941251deabaeb32dcb2b06ae1b1f2e0cf419ae77",
-      "tests_digest": "sha256:1cd87b9966bda8d75d8a27070e28401ac014132fd7e8fab765c43f6199e07679"
+      "bundle_digest": "sha256:d4fcb7e6a4233f3732442ab45ab439962da8c06f8e1ac59a658c9bd77f20f343",
+      "tests_digest": "sha256:1cd87b9966bda8d75d8a27070e28401ac014132fd7e8fab765c43f6199e07679",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): strict bit-exact IEEE-754 f32 light_point_eval witnesses via load_u64/load_u8 (0 loops)."
     },
     "wasm32": {
       "id": "shade-wasm/light_point_eval",

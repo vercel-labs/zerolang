@@ -281,10 +281,12 @@
       },
       "files": {
         "arm64/code.hex": "sha256:fbfb4e81b781474cbd1906fe45ba144869f5c25c13b2ef7e84ffc8d11062751b",
+        "arm64/proof.json": "sha256:f4dfd00ddf0e97762c6371045a4cdb8b5975d2128e7b66609b7aafc7f005eaef",
+        "arm64/spec.json": "sha256:f44faad3e3bc2a4fc0ba13e58966702d6053668cd4ca4811562769d50c8e4644",
         "intent.md": "sha256:519f1dcbd9807da601a83a8c8d30f67e215e0df329dc2f703cae5976ce700d0d",
         "tests/public.json": "sha256:9dc32c98bbffa184d7a45cd52e2fca755438d601bfdd1537bb0f4f5ccefe7a41"
       },
-      "bundle_digest": "sha256:ae20c9b1f632b7a32b1b5942d4bd1e9ac6b5434991fea751ce2f6d3bd81a100e",
+      "bundle_digest": "sha256:8e6158185c5a22458f2c3af0a74183d0c5a8095b72c7eaa577ee0fe86e6e3924",
       "tests_digest": "sha256:3f5939a5b04f50d243cef95da382ab8731ef183acfd2c2325b1078e65af4d6bb"
     },
     "wasm32": {

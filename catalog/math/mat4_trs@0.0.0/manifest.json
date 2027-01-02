@@ -281,11 +281,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:b43e252fad2e2c9df59dc5b1f85daa9a2d180f2101a9dccf3af6bae6559fc663",
+        "arm64/spec.json": "sha256:a358e513e892aaa810467590644329f5185188ea2fce8d8e7e4f2d8d07cc7249",
         "intent.md": "sha256:a688a9cbc0a679a69a72a8e30f9a9ba85b49a00b4ee305ac54a5bcb14e5a5957",
         "tests/public.json": "sha256:448c55c6728e1a81e9ccbca305b85c02d275abec0b07e07ec1bba98f6a39c868"
       },
-      "bundle_digest": "sha256:58fb623d0ac00b134de902f8bc252ec828b73fb4da18f818ea129694e00c746a",
-      "tests_digest": "sha256:3498f0900fff2eaff4e2831d9e81c065d23175bd483b0726f10a588595988ee1"
+      "bundle_digest": "sha256:1af48dd4371b5528e35ea4a87d543f247af6673c0f2d3d0b9747abbd8156daf9",
+      "tests_digest": "sha256:3498f0900fff2eaff4e2831d9e81c065d23175bd483b0726f10a588595988ee1",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): strict bit-exact IEEE-754 f32 mat4_trs witness via load_u64/load_u8 (0 loops)."
     },
     "wasm32": {
       "id": "math-wasm/mat4_trs",

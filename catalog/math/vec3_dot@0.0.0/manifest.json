@@ -223,11 +223,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:3e6e2f9bf65dfb140b33c6064f4796b04698a7e8e5f04f29924a8d1fca4c7389",
+        "arm64/spec.json": "sha256:1600e5fa523abf9741e99acdf27c4cce498988a626c9805bda93bd7e551234ed",
         "intent.md": "sha256:be05daf4730e4fe1a8776e21039f7c1167ee73c39fb789a86be442749a8f1b57",
         "tests/public.json": "sha256:cd5e014d00a5ea996806ccb23368962586e11fb4d767d0a2ee65cbfc7440f899"
       },
-      "bundle_digest": "sha256:9502d4b3413b3dbb4d36556b68228db056d1306d8070bf2a12bf4ee362fe524f",
-      "tests_digest": "sha256:4767de30a792b5506d2ca7161b4b8564534ab1660d8ae0ba8a7c786b842fc061"
+      "bundle_digest": "sha256:2ab5ee65424a80b080bb29b67cd5fd4079554250d84ff4bbb6006aad48fe04ed",
+      "tests_digest": "sha256:4767de30a792b5506d2ca7161b4b8564534ab1660d8ae0ba8a7c786b842fc061",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): mem_unchanged_all and IEEE-754 f32 vec4f 3D dot product ((1,2,3).(4,0,2)=10.0f & orthogonal=0.0f) witnesses via vec4f_lane (0 loops)."
     },
     "wasm32": {
       "id": "math-wasm/vec3_dot",
