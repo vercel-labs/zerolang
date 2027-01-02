@@ -128,16 +128,20 @@ larger instruction sets and contract shapes while keeping the same fail-closed d
   forms and SSSE3 `pshufb` stay `havoc`. Static PIE ELF64 template `elf64-pie-simd` provides a
   3,840-byte `leaf_main` slot.
 - `zerolang-module-v1`: verifies multi-routine modules with inter-range calls.
-- `zerolang-avx2-v1`: adds 256-bit VEX AVX2 instructions (`ymm0`–`ymm15`), BMI1 (`blsr`, `blsmsk`,
-  `blsi`, `andn`, `bextr`), BMI2 (`bzhi`, `shlx`, `shrx`, `sarx`, `mulx`, `rorx`, `pdep`, `pext`),
-  `popcnt`, and 16/32/64-bit `tzcnt`/`lzcnt`. The two-tier IR lifts the AVX2 integer set
-  (three-operand bitwise, compare, `vptest`, modular and saturating arithmetic, min/max, multiplies,
-  in-lane shuffles/packs/unpacks, cross-lane permutes, `vinserti128`/`vextracti128`, immediate,
+- `zerolang-avx2-v1`: adds 256-bit VEX AVX2 instructions (`ymm0`–`ymm15`), VEX floating-point
+  (`avx_fp`), FMA3 (`avx_fma`), vector extract/insert (`vpextrd`/`vpextrq`, `vpinsrd`/`vpinsrq`),
+  FP sign-mask extraction (`vmovmskps`/`vmovmskpd`), BMI1 (`blsr`, `blsmsk`, `blsi`, `andn`,
+  `bextr`), BMI2 (`bzhi`, `shlx`, `shrx`, `sarx`, `mulx`, `rorx`, `pdep`, `pext`), `popcnt`, and
+  16/32/64-bit `tzcnt`/`lzcnt`. The two-tier IR lifts the AVX2 integer set (three-operand bitwise,
+  compare, `vptest`, modular and saturating arithmetic, min/max, multiplies, in-lane
+  shuffles/packs/unpacks, cross-lane permutes, `vinserti128`/`vextracti128`, immediate,
   register/memory-count, and variable per-lane shifts, `vpmovmskb`, aligned and unaligned moves,
   broadcasts, and `vzeroupper`), BMI1 (`andn`/`blsr`/`blsmsk`/`blsi`), `bzhi`, `shlx`, `popcnt`,
-  and `tzcnt`/`lzcnt` exactly at 128 and 256 bits. Unmodeled VEX forms (`vpmaddubsw`, `bextr`,
-  `shrx`, `sarx`, `mulx`, `rorx`, `pdep`, `pext`) stay `havoc` and are refused by the prover. Static
-  PIE ELF64 templates `elf64-pie-avx2` and `elf64-pie-avx2-cet` carry the `x86-64-v3`
+  and `tzcnt`/`lzcnt` exactly at 128 and 256 bits. VEX floating-point (`avx_fp`), FMA3
+  (`avx_fma`), `vpextrd`/`vpextrq`, `vpinsrd`/`vpinsrq`, `vmovmskps`/`vmovmskpd`, `vpmaddubsw`,
+  `bextr`, `shrx`, `sarx`, `mulx`, `rorx`, `pdep`, and `pext` stay `havoc` for integer proving
+  (while FP/FMA3 routines can opt into `--fp-model ieee`). Static PIE ELF64 templates
+  `elf64-pie-avx2` and `elf64-pie-avx2-cet` carry the `x86-64-v3`
   `GNU_PROPERTY_X86_ISA_1_NEEDED` note and a pinned CPUID/OSXSAVE/XGETBV startup gate.
 - `zerolang-avx512-v1`: adds 512-bit EVEX AVX-512 instructions (`zmm0`–`zmm31`) and `k0`–`k7`
   opmask instructions across 128, 256, and 512 bits (unmasked, merging `{k1}`, and zeroing

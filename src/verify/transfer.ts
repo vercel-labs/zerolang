@@ -3792,9 +3792,16 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
-  if (op === "movmskps") {
+  if (op === "movmskps" || op === "vmovmskps") {
     if (insn.dstReg !== null) {
-      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, 15, null, null));
+      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, insn.srcWidth === 256 ? 255 : 15, null, null));
+    }
+    return null;
+  }
+
+  if (op === "vmovmskpd") {
+    if (insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, insn.srcWidth === 256 ? 15 : 3, null, null));
     }
     return null;
   }
