@@ -44,6 +44,7 @@ import {
   extractProofSubject,
   parseAssumptionLedgerFromReceipt,
   parseAssumedCalleesFromReceipt,
+  parseCrosscheckFromReceipt,
   parseSideChannelFromReceipt,
   parseThreadsSealFromReceipt,
 } from "./coverage-bridge.ts";
@@ -557,8 +558,9 @@ export function receiptToAssuranceInput(
   }
 
   const key = opts.evaluatorKey !== undefined ? opts.evaluatorKey : readEvaluatorKey();
+  const parsedCc = parseCrosscheckFromReceipt(root);
   let sealValid = false;
-  if (subject !== null && pathCoverage !== null && sc !== null && key !== null && key.length > 0) {
+  if (parsedCc.ok && subject !== null && pathCoverage !== null && sc !== null && key !== null && key.length > 0) {
     const sealPayload: ProofSealPayload = {
       schema,
       lowering,
@@ -588,6 +590,9 @@ export function receiptToAssuranceInput(
       assumed_callees: assumedCalleesRes.callees,
       assumption_ledger: ledgerRes.ledger,
       solver_provenance: solverProvenance,
+      secondary_solver: parsedCc.secondarySolver,
+      secondary_solver_version: parsedCc.secondarySolverVersion,
+      crosscheck: parsedCc.crosscheck,
     };
     sealValid = verifyProofReceiptSeal(sealPayload, seal, key);
   }

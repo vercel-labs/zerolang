@@ -2266,16 +2266,46 @@ function applyX64HoareCalleeSummary(
   const calleeRsp = isCall ? (retSlotLo as string) : curRsp;
   const calleePrivLo = calleePrivBytes > 0 ? "(bvsub " + calleeRsp + " " + bv64Int(calleePrivBytes) + ")" : null;
 
+  // Reject any callee stack return binding overlapping the 8-byte x86-64 return-address slot [rsp, rsp + 8).
+  for (const [resName, retLoc] of cBindings.retBindings.entries()) {
+    const retExt = parseExtendedParamLoc(retLoc);
+    if (retExt !== null && (retExt.kind === "stack_u8" || retExt.kind === "stack_u64") && retExt.disp < 8) {
+      return {
+        ok: false,
+        code: "prove-callee-binding-mismatch",
+        message: `callee stack return '${resName}' at '${retLoc}' overlaps the 8-byte x86-64 return-address slot [rsp, rsp + 8)`,
+      };
+    }
+  }
+
+  // Model CALL's 8-byte return-address push BEFORE binding callee entry memory and stack parameters,
+  // so callee stack reads and entry memory observe post-CALL memory rather than stale pre-CALL bytes.
+  const retAddrSym = retSlotLo === null ? null : "ra_" + String(st.nextSym.n);
+  let pushMem: string | null = null;
+  if (retSlotLo !== null && retAddrSym !== null) {
+    st.nextSym.n += 1;
+    const raDecl = "(declare-const " + retAddrSym + " (_ BitVec 64))";
+    st.decls.push(raDecl);
+    chargeChars(st.termBudget, raDecl.length);
+    let m = st.mem;
+    for (let b = 0; b < 8; b++) {
+      m = "(store " + m + " " + retSlotByteAddr(retSlotLo, b) + " " + retAddrByte(retAddrSym, b) + ")";
+    }
+    pushMem = bindMem(st, m);
+  }
+  const calleeEntryMem = pushMem ?? st.mem;
+
   const calleePreRegs = new Map(st.regs);
   calleePreRegs.set("rsp", calleeRsp);
   const calleePreState: SymState = {
     ...st,
+    mem: calleeEntryMem,
     regs: calleePreRegs,
     vecs: st.vecs !== null ? new Map(st.vecs) : null,
     kregs: st.kregs !== null ? st.kregs.slice() : null,
   };
 
-  // Resolve callee parameter terms from the pre-call caller state (GPR, XMM/FP, stack_u8/u64, minusReg).
+  // Resolve callee parameter terms from the post-CALL entry state (GPR, XMM/FP, stack_u8/u64, minusReg).
   const cParamTerms = new Map<string, string>();
   for (let i = 0; i < cSpec.params.length; i++) {
     const p = cSpec.params[i] as SpecParam;
@@ -2286,11 +2316,29 @@ function applyX64HoareCalleeSummary(
     const extLoc = parseExtendedParamLoc(regName);
     let pTerm: string | null = null;
     if (extLoc !== null) {
-      if (extLoc.kind === "stack_u8") {
-        const addr = extLoc.disp === 0 ? calleeRsp : "(bvadd " + calleeRsp + " " + bv64Int(extLoc.disp) + ")";
-        pTerm = "(select " + calleePreState.mem + " " + addr + ")";
-      } else if (extLoc.kind === "stack_u64") {
-        pTerm = readStackU64(calleePreState.mem, calleeRsp, extLoc.disp);
+      if (extLoc.kind === "stack_u8" || extLoc.kind === "stack_u64") {
+        if (extLoc.disp < 8) {
+          return {
+            ok: false,
+            code: "prove-callee-binding-mismatch",
+            message: `callee stack param '${p.name}' at '${regName}' overlaps the 8-byte x86-64 return-address slot [rsp, rsp + 8)`,
+          };
+        }
+        const width = extLoc.kind === "stack_u64" ? 8 : 1;
+        const addr = "(bvadd " + calleeRsp + " " + bv64Int(extLoc.disp) + ")";
+        st.memAccesses.push({
+          addr,
+          width,
+          requiredAlign: 1,
+          write: false,
+          declCount: st.decls.length,
+          defCount: st.defs.length,
+          pathSnapshot: st.path.slice(),
+        });
+        pTerm =
+          extLoc.kind === "stack_u8"
+            ? "(select " + calleeEntryMem + " " + addr + ")"
+            : readStackU64(calleeEntryMem, calleeRsp, extLoc.disp);
       } else if (extLoc.kind === "vec_lane0") {
         const vSym = calleePreState.vecs?.get("xmm" + String(extLoc.vecIdx)) ?? null;
         if (vSym === null) return { ok: false, code: "prove-callee-binding-mismatch", message: `callee vector location '${regName}' unavailable` };
@@ -2650,22 +2698,7 @@ function applyX64HoareCalleeSummary(
     for (let i = 0; i < preGoals.length; i++) st.safetyObligations.push(preGoals[i] as string);
   }
 
-  // Push return address for non-tail CALL into pre-call memory.
-  const retAddrSym = retSlotLo === null ? null : "ra_" + String(st.nextSym.n);
-  let pushMem: string | null = null;
-  if (retSlotLo !== null && retAddrSym !== null) {
-    st.nextSym.n += 1;
-    const raDecl = "(declare-const " + retAddrSym + " (_ BitVec 64))";
-    st.decls.push(raDecl);
-    chargeChars(st.termBudget, raDecl.length);
-    let m = st.mem;
-    for (let b = 0; b < 8; b++) {
-      m = "(store " + m + " " + retSlotByteAddr(retSlotLo, b) + " " + retAddrByte(retAddrSym, b) + ")";
-    }
-    pushMem = bindMem(st, m);
-  }
-  const calleeEntryMem = pushMem ?? st.mem;
-  const calleeEntryState: SymState = { ...calleePreState, mem: calleeEntryMem };
+  const calleeEntryState: SymState = calleePreState;
 
   // Havoc clobbered registers, vector/FP registers, opmasks, and flags.
   const provesMemUnchangedAll = cSpec.ensures.some((e) => e.op === "mem_unchanged_all");

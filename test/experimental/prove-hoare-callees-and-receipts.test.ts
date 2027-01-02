@@ -15,12 +15,14 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 import { ROOT } from "../harness.ts";
+import { verifyCalleeReceiptForComposition, verifyProofReceiptFile } from "../../src/experimental/prove/verify-receipt.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 const REQUIRE_Z3 = process.env["ZERO_REQUIRE_Z3"] === "1";
@@ -1655,6 +1657,305 @@ test("Wasm ranked recursive calls: sound sum_to(n) proves & composes; unranked, 
     ]);
     assert.equal(assumeSelf.status, 1, "assume: self-callee must be refused");
     assert.equal((JSON.parse(assumeSelf.stdout) as { code: string }).code, "prove-unverified-callee");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// 6. Security Review Regressions
+// ============================================================================
+
+test("Security Review finding 1: relabeling a single-solver receipt as crosschecked breaks the HMAC seal", (t) => {
+  if (!HAS_Z3 && !REQUIRE_Z3) {
+    t.skip("z3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zl-sec-cc-"));
+  const keyPath = join(dir, "eval.key");
+  writeFileSync(keyPath, "0123456789abcdef".repeat(4) + "\n", "utf8");
+  try {
+    const calleeHex = join(dir, "inc1.hex");
+    writeFileSync(calleeHex, "48 8d 47 01 c3\n", "utf8");
+    const calleeSpec = join(dir, "inc1.spec.json");
+    const calleeSpecText = JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 1 } } },
+      ],
+    });
+    writeFileSync(calleeSpec, calleeSpecText, "utf8");
+
+    // Prove callee with single solver (`z3`, crosscheck disabled) -> valid sealed receipt.
+    const proveCallee = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", calleeHex,
+        "--spec", calleeSpec,
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      { ZEROLANG_KEY_FILE: keyPath },
+    );
+    assert.equal(proveCallee.status, 0, proveCallee.stdout + proveCallee.stderr);
+    const singleReceipt = JSON.parse(proveCallee.stdout) as Record<string, unknown>;
+    assert.equal(singleReceipt["verdict"], "PROVED");
+    assert.equal(typeof singleReceipt["seal"], "string");
+
+    // Relabel the single-solver receipt as crosschecked WITHOUT re-sealing.
+    const relabeledPath = join(dir, "inc1-relabeled-cc.receipt.json");
+    writeFileSync(
+      relabeledPath,
+      JSON.stringify({
+        ...singleReceipt,
+        secondary_solver: "bitwuzla",
+        secondary_solver_version: "0.8.0",
+        crosscheck: { enabled: true, agreed: 1, disagreed: 0, ineligible: 0 },
+      }),
+      "utf8",
+    );
+
+    // 1. CLI receipt composition must reject the relabeled receipt with bad seal!
+    const callerHex = join(dir, "inc2.hex");
+    writeFileSync(callerHex, "e8 05 00 00 00 48 8d 40 01 c3 48 8d 47 01 c3\n", "utf8");
+    const callerSpec = join(dir, "inc2.spec.json");
+    writeFileSync(
+      callerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 2 } } },
+        ],
+      }),
+      "utf8",
+    );
+    const cliRes = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", callerHex,
+        "--offset", "0",
+        "--length", "10",
+        "--spec", callerSpec,
+        "--callee", `receipt:10:${relabeledPath}:${calleeSpec}`,
+        "--callee-key", keyPath,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      { ZEROLANG_KEY_FILE: keyPath },
+    );
+    assert.equal(cliRes.status, 1, "relabeled crosscheck receipt must be rejected by CLI");
+    assert.equal((JSON.parse(cliRes.stdout) as { code: string }).code, "prove-callee-receipt-bad-seal");
+
+    // 2. Direct verifyCalleeReceiptForComposition: unmodified single-solver receipt verifies
+    // under crosscheckSolver=false, fails solver policy under crosscheckSolver=true, and the
+    // relabeled receipt fails HMAC seal verification (`prove-callee-receipt-bad-seal`).
+    const origPath = join(dir, "inc1-orig.receipt.json");
+    writeFileSync(origPath, proveCallee.stdout, "utf8");
+    const specSha = "sha256:" + createHash("sha256").update(calleeSpecText, "utf8").digest("hex");
+    const baseOpts = {
+      keyPath,
+      expectedTarget: "linux-x86_64",
+      expectedLowering: "x64-ir-v1",
+      expectedIrSchema: "zerolang-ir-x64-v1",
+      expectedAbiId: "zerolang-func-v2",
+      expectedSpecSha256: specSha,
+      expectedHintsSha256: null,
+      expectedContractSha256: null,
+      expectedRodataSha256: null,
+      expectedWasmFuncIndex: null,
+      expectedCodeSha256: null,
+      resolveNativeLiveBytes: () => ({ ok: true as const, bytes: [0x48, 0x8d, 0x47, 0x01, 0xc3] }),
+      callerIsConditional: false,
+      requireTrustedSolver: false,
+      expectedFpModel: "refuse" as const,
+      calleeSpecUsesFp: false,
+    };
+    const origOk = verifyCalleeReceiptForComposition({ ...baseOpts, receiptPath: origPath, crosscheckSolver: false });
+    assert.equal(origOk.ok, true, origOk.ok ? "" : origOk.message);
+    const origNoCc = verifyCalleeReceiptForComposition({ ...baseOpts, receiptPath: origPath, crosscheckSolver: true });
+    assert.equal(origNoCc.ok, false);
+    if (!origNoCc.ok) {
+      assert.equal(origNoCc.code, "prove-callee-receipt-solver-policy");
+    }
+    const directRes = verifyCalleeReceiptForComposition({ ...baseOpts, receiptPath: relabeledPath, crosscheckSolver: true });
+    assert.equal(directRes.ok, false);
+    if (!directRes.ok) {
+      assert.equal(directRes.code, "prove-callee-receipt-bad-seal");
+    }
+
+    // 3. Standalone verify-receipt must also reject the relabeled receipt with bad seal!
+    const vr = verifyProofReceiptFile({
+      receiptPath: relabeledPath,
+      hexPath: calleeHex,
+      wasmPath: null,
+      specPath: calleeSpec,
+      contractPath: null,
+      hintsPath: null,
+      keyPath,
+      requireTrustedSolver: false,
+      disallowCacheHit: false,
+    });
+    assert.equal(vr.ok, false);
+    if (!vr.ok) {
+      assert.equal(vr.code, "verify-receipt-bad-seal");
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Security Review finding 2: x86-64 Hoare callee rejects stack params overlapping return-address slot and reads disp>=8 from post-CALL memory", (t) => {
+  if (!HAS_Z3 && !REQUIRE_Z3) {
+    t.skip("z3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zl-sec-x64-stk-"));
+  try {
+    // Negative: caller writes 0x42 to [rsp - 8] (which CALL overwrites with the return address!)
+    // then calls callee whose stack param `x` binds `stack:+0` (aliasing [calleeRsp, calleeRsp+1)).
+    // Callee (5 bytes): movzx eax, byte ptr [rsp]; ret  (0f b6 04 24 c3)
+    const badCalleeHex = join(dir, "read_ret_slot.hex");
+    writeFileSync(badCalleeHex, "0f b6 04 24 c3\n", "utf8");
+    // Caller (11 bytes): mov byte ptr [rsp-8], 0x42; call +1 (target=11); ret
+    const badCallerHex = join(dir, "bad_stack_caller.hex");
+    writeFileSync(badCallerHex, "c6 44 24 f8 42 e8 01 00 00 00 c3 0f b6 04 24 c3\n", "utf8");
+
+    const badCalleeSpec = join(dir, "read_ret_slot.spec.json");
+    writeFileSync(
+      badCalleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 1, nullable: false },
+          { name: "x", kind: "int", sort: "u8" },
+        ],
+        returns: [{ name: "r", sort: "u8" }],
+        requires: [],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "x" } },
+        ],
+      }),
+      "utf8",
+    );
+    const badCalleeHints = join(dir, "read_ret_slot.hints.json");
+    writeFileSync(
+      badCalleeHints,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { p: "rdi", x: "stack:+0" },
+      }),
+      "utf8",
+    );
+    const badCallerSpec = join(dir, "bad_stack_caller.spec.json");
+    writeFileSync(
+      badCallerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [{ name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 1, nullable: false }],
+        returns: [{ name: "r", sort: "u8" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u8", v: 0x42 } }],
+      }),
+      "utf8",
+    );
+
+    const overlapRes = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", badCallerHex,
+      "--offset", "0",
+      "--length", "11",
+      "--spec", badCallerSpec,
+      "--callee", `11:${badCalleeHex}:${badCalleeSpec}:${badCalleeHints}`,
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(overlapRes.status, 1, "stack:+0 parameter overlapping CALL return-address slot must fail closed");
+    assert.equal((JSON.parse(overlapRes.stdout) as { code: string }).code, "prove-callee-binding-mismatch");
+
+    // Positive: callee stack_u64:+8 parameter (above the 8-byte return-address slot) proves cleanly!
+    // Callee (9 bytes): mov rax, qword ptr [rsp+8]; inc rax; ret  (48 8b 44 24 08 48 ff c0 c3)
+    const okCalleeHex = join(dir, "inc_stack8.hex");
+    writeFileSync(okCalleeHex, "48 8b 44 24 08 48 ff c0 c3\n", "utf8");
+    // Caller (18 bytes): sub rsp, 16; mov qword ptr [rsp], rsi; call +5 (target=18); add rsp, 16; ret
+    //   48 83 ec 10 | 48 89 34 24 | e8 05 00 00 00 | 48 83 c4 10 | c3
+    const okCallerHex = join(dir, "ok_stack_caller.hex");
+    writeFileSync(
+      okCallerHex,
+      "48 83 ec 10 48 89 34 24 e8 05 00 00 00 48 83 c4 10 c3 48 8b 44 24 08 48 ff c0 c3\n",
+      "utf8",
+    );
+    const okCalleeSpec = join(dir, "inc_stack8.spec.json");
+    writeFileSync(
+      okCalleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 1, nullable: false },
+          { name: "x", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 1 } } },
+        ],
+      }),
+      "utf8",
+    );
+    const okCalleeHints = join(dir, "inc_stack8.hints.json");
+    writeFileSync(
+      okCalleeHints,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { p: "rdi", x: "stack_u64:+8" },
+      }),
+      "utf8",
+    );
+    const okCallerSpec = join(dir, "ok_stack_caller.spec.json");
+    writeFileSync(
+      okCallerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 32,
+        params: [
+          { name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 1, nullable: false },
+          { name: "x", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 1 } } },
+        ],
+      }),
+      "utf8",
+    );
+    const okRes = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", okCallerHex,
+      "--offset", "0",
+      "--length", "18",
+      "--spec", okCallerSpec,
+      "--callee", `18:${okCalleeHex}:${okCalleeSpec}:${okCalleeHints}`,
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(okRes.status, 0, okRes.stdout + okRes.stderr);
+    assert.equal((JSON.parse(okRes.stdout) as { verdict: string }).verdict, "PROVED");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

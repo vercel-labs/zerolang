@@ -196,6 +196,13 @@ export function buildProofAssumptionLedger(input: {
   return entries;
 }
 
+export type ProofCrosscheckSeal = {
+  readonly enabled: boolean;
+  readonly agreed: number;
+  readonly disagreed: number;
+  readonly ineligible: number;
+};
+
 export type ProofSealPayload = {
   schema: string;
   lowering: string;
@@ -225,6 +232,9 @@ export type ProofSealPayload = {
   assumed_callees?: readonly ProofAssumedCalleeSeal[] | null;
   assumption_ledger?: readonly ProofAssumptionEntry[] | null;
   solver_provenance?: SolverProvenance | null;
+  secondary_solver?: string | null;
+  secondary_solver_version?: string | null;
+  crosscheck?: ProofCrosscheckSeal | null;
 };
 
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
@@ -897,6 +907,31 @@ function canonicalSealInput(p: ProofSealPayload): string {
     p.solver_provenance !== undefined && p.solver_provenance !== null
       ? ',"solver_provenance":' + q(p.solver_provenance)
       : "";
+  const cc = p.crosscheck ?? null;
+  const secSolver = p.secondary_solver ?? null;
+  const secSolverVer = p.secondary_solver_version ?? null;
+  const hasCrosscheckClaim =
+    secSolver !== null ||
+    secSolverVer !== null ||
+    (cc !== null && (cc.enabled || cc.agreed !== 0 || cc.disagreed !== 0 || cc.ineligible !== 0));
+  const crosscheckPart = hasCrosscheckClaim
+    ? ',"secondary_solver":' +
+      qn(secSolver) +
+      ',"secondary_solver_version":' +
+      qn(secSolverVer) +
+      ',"crosscheck":' +
+      (cc === null
+        ? "null"
+        : '{"enabled":' +
+          (cc.enabled ? "true" : "false") +
+          ',"agreed":' +
+          String(cc.agreed) +
+          ',"disagreed":' +
+          String(cc.disagreed) +
+          ',"ineligible":' +
+          String(cc.ineligible) +
+          "}")
+    : "";
   return (
     "{" +
     '"schema":' + q(p.schema) + "," +
@@ -935,6 +970,7 @@ function canonicalSealInput(p: ProofSealPayload): string {
     assumedPart +
     ledgerPart +
     provPart +
+    crosscheckPart +
     "}"
   );
 }

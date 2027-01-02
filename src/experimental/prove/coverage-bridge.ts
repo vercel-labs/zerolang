@@ -54,6 +54,7 @@ import {
   verifyProofReceiptSeal,
   type ProofAssumptionEntry,
   type ProofAssumedCalleeSeal,
+  type ProofCrosscheckSeal,
   type ProofPathArm,
   type ProofPathCoverage,
   type ProofSealPayload,
@@ -443,6 +444,62 @@ export function parseAssumedCalleesFromReceipt(
   return { ok: true, callees: out };
 }
 
+/**
+ * Extracts and validates `secondary_solver`, `secondary_solver_version`, and `crosscheck`
+ * from a receipt object so crosscheck claims are strictly authenticated by the HMAC-SHA256 seal.
+ */
+export function parseCrosscheckFromReceipt(
+  root: JsonObject,
+):
+  | {
+      ok: true;
+      secondarySolver: string | null;
+      secondarySolverVersion: string | null;
+      crosscheck: ProofCrosscheckSeal | null;
+    }
+  | { ok: false; message: string } {
+  const secNode = objGet(root, "secondary_solver");
+  let secondarySolver: string | null = null;
+  if (secNode !== null && secNode.kind !== "null") {
+    const s = asString(secNode);
+    if (s === null || s.length === 0) {
+      return { ok: false, message: "secondary_solver must be null or a non-empty string" };
+    }
+    secondarySolver = s;
+  }
+  const secVerNode = objGet(root, "secondary_solver_version");
+  let secondarySolverVersion: string | null = null;
+  if (secVerNode !== null && secVerNode.kind !== "null") {
+    const s = asString(secVerNode);
+    if (s === null) {
+      return { ok: false, message: "secondary_solver_version must be null or a string" };
+    }
+    secondarySolverVersion = s;
+  }
+  const ccNode = objGet(root, "crosscheck");
+  let crosscheck: ProofCrosscheckSeal | null = null;
+  if (ccNode !== null && ccNode.kind !== "null") {
+    const ccObj = asObj(ccNode);
+    if (ccObj === null) {
+      return { ok: false, message: "crosscheck must be an object when present" };
+    }
+    const enabled = asBool(objGet(ccObj, "enabled"));
+    const agreed = asNum(objGet(ccObj, "agreed"));
+    const disagreed = asNum(objGet(ccObj, "disagreed"));
+    const ineligible = asNum(objGet(ccObj, "ineligible"));
+    if (
+      enabled === null ||
+      agreed === null || !Number.isSafeInteger(agreed) || agreed < 0 ||
+      disagreed === null || !Number.isSafeInteger(disagreed) || disagreed < 0 ||
+      ineligible === null || !Number.isSafeInteger(ineligible) || ineligible < 0
+    ) {
+      return { ok: false, message: "crosscheck must contain boolean enabled and non-negative integer agreed/disagreed/ineligible" };
+    }
+    crosscheck = { enabled, agreed, disagreed, ineligible };
+  }
+  return { ok: true, secondarySolver, secondarySolverVersion, crosscheck };
+}
+
 function readBoundedFileBytes(
   filePath: string,
 ): { ok: true; bytes: Uint8Array; text: string; sha256: string } | { ok: false; message: string } {
@@ -785,6 +842,12 @@ export function buildProofCoverageOverlay(
       audits.push({ path: pPath, status: "claimed", reason: "unsealed-or-invalid-seal", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
       continue;
     }
+    const parsedCc = parseCrosscheckFromReceipt(root);
+    if (!parsedCc.ok) {
+      overlay.claimed_only = true;
+      audits.push({ path: pPath, status: "claimed", reason: "unsealed-or-invalid-seal", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
+      continue;
+    }
     const threadsSeal = parseThreadsSealFromReceipt(root);
     const sealPayload: ProofSealPayload = {
       schema: asString(objGet(root, "schema")) ?? "",
@@ -815,6 +878,9 @@ export function buildProofCoverageOverlay(
       assumed_callees: receiptAssumedCallees,
       assumption_ledger: parsedLedger.ledger,
       solver_provenance: parsedProv.provenance,
+      secondary_solver: parsedCc.secondarySolver,
+      secondary_solver_version: parsedCc.secondarySolverVersion,
+      crosscheck: parsedCc.crosscheck,
     };
     if (!verifyProofReceiptSeal(sealPayload, sealVal, options.evaluatorKey)) {
       overlay.claimed_only = true;

@@ -76,7 +76,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   [
     "prove",
     [
-      "abi", "arch", "blocking-context", "cache-dir", "cache-max-mb", "callee", "callee-tail",
+      "abi", "arch", "blocking-context", "cache-dir", "cache-max-mb", "callee", "callee-key", "callee-tail",
       "caller-stack-bytes", "clear-cache", "concurrency-model", "contract", "crosscheck-solver",
       "ct-model", "dir", "elf", "emit-smt2", "equiv-orig", "fp-model", "fragment-exit", "func", "hex", "hints",
       "jobs", "length", "macho", "manifest", "mode", "no-cache", "no-persistent-z3", "offset", "out", "ownership", "pe", "profile",

@@ -51,6 +51,7 @@ import {
   extractProofSubject,
   parseAssumptionLedgerFromReceipt,
   parseAssumedCalleesFromReceipt,
+  parseCrosscheckFromReceipt,
   parseSideChannelFromReceipt,
   parseSolverProvenanceFromReceipt,
   parseThreadsSealFromReceipt,
@@ -643,6 +644,10 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail("verify-receipt-invalid-provenance", parsedProv.message);
   }
   const solverProvenance = parsedProv.provenance;
+  const parsedCc = parseCrosscheckFromReceipt(root);
+  if (!parsedCc.ok) {
+    return fail("verify-receipt-invalid-crosscheck", parsedCc.message);
+  }
 
   const sealPayload: ProofSealPayload = {
     schema,
@@ -673,6 +678,9 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     assumed_callees: assumedCallees,
     assumption_ledger: assumptionLedger,
     solver_provenance: solverProvenance,
+    secondary_solver: parsedCc.secondarySolver,
+    secondary_solver_version: parsedCc.secondarySolverVersion,
+    crosscheck: parsedCc.crosscheck,
   };
 
   if (!verifyProofReceiptSeal(sealPayload, sealVal, evaluatorKey)) {
@@ -1264,21 +1272,6 @@ export function verifyCalleeReceiptForComposition(
     };
   }
 
-  if (opts.crosscheckSolver) {
-    const ccObj = asObj(objGet(root, "crosscheck"));
-    const ccEnabled = ccObj !== null && asBool(objGet(ccObj, "enabled")) === true;
-    const ccAgreed = ccObj !== null ? (asNum(objGet(ccObj, "agreed")) ?? 0) : 0;
-    const ccDisagreed = ccObj !== null ? (asNum(objGet(ccObj, "disagreed")) ?? 1) : 1;
-    const secSolver = asString(objGet(root, "secondary_solver"));
-    if (!ccEnabled || ccDisagreed !== 0 || ccAgreed <= 0 || secSolver === null) {
-      return {
-        ok: false,
-        code: "prove-callee-receipt-solver-policy",
-        message: "callee receipt does not satisfy caller's --crosscheck-solver policy",
-      };
-    }
-  }
-
   const vcCheck = checkCompleteVcs(root);
   if (!vcCheck.ok) {
     return {
@@ -1345,8 +1338,12 @@ export function verifyCalleeReceiptForComposition(
   if (!parsedProv.ok) {
     return { ok: false, code: "prove-callee-receipt-invalid", message: parsedProv.message };
   }
+  const parsedCc = parseCrosscheckFromReceipt(root);
+  if (!parsedCc.ok) {
+    return { ok: false, code: "prove-callee-receipt-invalid", message: parsedCc.message };
+  }
 
-  // Verify HMAC-SHA256 evaluator seal BEFORE trusting any field.
+  // Verify HMAC-SHA256 evaluator seal BEFORE trusting any field (including crosscheck / secondary_solver).
   let evaluatorKey: string | null = null;
   if (opts.keyPath !== null) {
     const kRead = readBoundedRegularFile(opts.keyPath, "callee receipt key", 4096);
@@ -1396,6 +1393,9 @@ export function verifyCalleeReceiptForComposition(
     assumed_callees: parsedAssumed.callees,
     assumption_ledger: assumptionLedger,
     solver_provenance: parsedProv.provenance,
+    secondary_solver: parsedCc.secondarySolver,
+    secondary_solver_version: parsedCc.secondarySolverVersion,
+    crosscheck: parsedCc.crosscheck,
   };
   if (!verifyProofReceiptSeal(sealPayload, sealVal, evaluatorKey)) {
     return {
@@ -1403,6 +1403,26 @@ export function verifyCalleeReceiptForComposition(
       code: "prove-callee-receipt-bad-seal",
       message: "callee receipt HMAC-SHA256 seal verification failed (tampered receipt or wrong evaluator key)",
     };
+  }
+
+  // Enforce crosscheck policy strictly from seal-authenticated fields.
+  if (opts.crosscheckSolver) {
+    const cc = parsedCc.crosscheck;
+    const secSolver = parsedCc.secondarySolver;
+    if (
+      cc === null ||
+      cc.enabled !== true ||
+      cc.disagreed !== 0 ||
+      cc.agreed <= 0 ||
+      secSolver === null ||
+      secSolver === solver
+    ) {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-solver-policy",
+        message: "callee receipt does not satisfy caller's --crosscheck-solver policy",
+      };
+    }
   }
 
   // Verify exact spec / hints / contract / rodata digests.
