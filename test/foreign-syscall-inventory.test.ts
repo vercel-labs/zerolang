@@ -16,7 +16,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { buildForeignSyscallInventory } from "../src/foreign/syscall-inventory.ts";
+import {
+  buildForeignSyscallInventory,
+  LIBC_WRAPPER_SYSCALLS,
+  MAX_SYMBOL_DECODE_BYTES,
+  MAX_TOTAL_DECODED_BYTES,
+  MAX_TOTAL_DECODED_INSNS,
+} from "../src/foreign/syscall-inventory.ts";
+import { isPermanentlyForbiddenSyscall, lookupSyscallCatalog } from "../src/verify/syscall-catalog.ts";
 import { runCli } from "./harness.ts";
 
 function w16(b: Uint8Array, off: number, v: number): void {
@@ -62,7 +69,7 @@ function buildSyntheticElf(opts: {
   const symtabSize = symCount * 24;
   const strtabSize = strtabBytes.length;
 
-  const symtabOff = 0x2000;
+  const symtabOff = Math.max(0x2000, codeOff + ((codeLen + 15) & ~15));
   const strtabOff = symtabOff + ((symtabSize + 15) & ~15);
   const shdrOff = strtabOff + ((strtabSize + 15) & ~15);
   const shnum = 4;
@@ -285,8 +292,9 @@ test("security regression: overlapping symbols enforce global total-decoded-byte
   // All 80 overlapping symbols starting at `codeOff` deduplicated into one decode pass!
   assert.equal(rep.conditional_count, symCount);
 
-  // Also test staggered overlapping symbols at distinct fileOffsets whose cumulative bytes > 2 MiB:
-  // global decode budget caps total work and classifies overflow sites fail-closed as "unknown".
+  // Also test staggered overlapping symbols at distinct fileOffsets whose cumulative decoded
+  // instructions exceed MAX_TOTAL_DECODED_INSNS (2M): global decode budget caps total work and
+  // classifies overflow sites fail-closed as "unknown".
   const buf2 = buf.slice();
   for (let i = 0; i < symCount; i++) {
     const off = symtabOff + (i + 1) * 24;
@@ -300,6 +308,475 @@ test("security regression: overlapping symbols enforce global total-decoded-byte
   if (!rep2.ok) return;
   assert.equal(rep2.site_count, symCount);
   assert.equal(rep2.sites.some((s) => s.reason === "global symbol decode budget exceeded"), true);
+});
+
+test("LIBC_WRAPPER_SYSCALLS audit: expanded glibc/musl wrappers map only to canonical catalog entries and flag forbidden wrappers", () => {
+  assert.ok(LIBC_WRAPPER_SYSCALLS.size >= 200, `expected >= 200 audited wrappers, got ${String(LIBC_WRAPPER_SYSCALLS.size)}`);
+  LIBC_WRAPPER_SYSCALLS.forEach((syscalls, wrapper) => {
+    assert.ok(syscalls.length > 0, `wrapper ${wrapper} must map to at least one syscall`);
+    for (const sc of syscalls) {
+      assert.notEqual(lookupSyscallCatalog(sc), null, `wrapper ${wrapper} maps to uncataloged syscall '${sc}'`);
+    }
+  });
+  // Newly expanded fortified, filesystem, IPC, time/entropy, and memory wrappers
+  assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("__read_chk"), ["read"]);
+  assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("__openat_2"), ["openat"]);
+  assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("readdir"), ["getdents64"]);
+  assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("clock_gettime"), ["clock_gettime"]);
+  assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("getrandom"), ["getrandom"]);
+  assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("epoll_pwait"), ["epoll_pwait"]);
+  assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("pthread_mutex_lock"), ["futex"]);
+  assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("malloc"), ["brk", "mmap"]);
+  assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("creat"), ["creat"]);
+
+  // Newly expanded permanently-forbidden wrappers must all trigger the permanent deny-list
+  for (const wrapper of [
+    "waitpid",
+    "waitid",
+    "fexecve",
+    "clone3",
+    "unshare",
+    "setns",
+    "mount",
+    "umount",
+    "chroot",
+    "mknod",
+    "klogctl",
+    "killpg",
+    "process_vm_readv",
+    "pidfd_open",
+    "keyctl",
+    "reboot",
+    "init_module",
+  ]) {
+    const mapped = LIBC_WRAPPER_SYSCALLS.get(wrapper);
+    assert.ok(mapped !== undefined && mapped.length > 0, `missing forbidden wrapper ${wrapper}`);
+    assert.ok(
+      mapped.some((sc) => isPermanentlyForbiddenSyscall(sc)),
+      `expected wrapper ${wrapper} -> ${JSON.stringify(mapped)} to flag permanently forbidden`,
+    );
+  }
+
+  // Negative checks: dynamic variadic syscall(3) and POSIX syslog(3) must NOT be misattributed
+  assert.equal(LIBC_WRAPPER_SYSCALLS.has("syscall"), false);
+  assert.equal(LIBC_WRAPPER_SYSCALLS.has("syslog"), false);
+});
+
+/**
+ * Builds a minimal synthetic ELF64 with `.dynsym`, `.dynstr`, `.rela.plt`, `.plt`, and `.text`
+ * on either x86-64 (`machine = 62`) or AArch64 (`machine = 183`) for PLT/GOT wrapper parity tests.
+ */
+function buildSyntheticPltElf(opts: {
+  machine: 62 | 183;
+  imports: readonly string[];
+}): Uint8Array {
+  const pltOff = 0x1000;
+  const pltVa = 0x401000;
+  const textOff = 0x2000;
+  const textVa = 0x402000;
+  const gotVa = 0x404000;
+
+  const stubStride = 16;
+  const pltBytes = new Uint8Array(opts.imports.length * stubStride);
+  const textBytes = new Uint8Array(opts.imports.length * 8 + 4);
+
+  for (let i = 0; i < opts.imports.length; i++) {
+    const stubVa = pltVa + i * stubStride;
+    const gotSlotVa = gotVa + i * 8;
+    const stubOff = i * stubStride;
+    if (opts.machine === 62) {
+      // endbr64 (f3 0f 1e fa); jmp qword ptr [rip + disp32] (ff 25 disp32)
+      pltBytes[stubOff + 0] = 0xf3;
+      pltBytes[stubOff + 1] = 0x0f;
+      pltBytes[stubOff + 2] = 0x1e;
+      pltBytes[stubOff + 3] = 0xfa;
+      pltBytes[stubOff + 4] = 0xff;
+      pltBytes[stubOff + 5] = 0x25;
+      const disp = gotSlotVa - (stubVa + 4 + 6);
+      w32(pltBytes, stubOff + 6, disp >>> 0);
+      // .text: call rel32 (e8 rel32) at i * 8
+      const callVa = textVa + i * 8;
+      textBytes[i * 8] = 0xe8;
+      w32(textBytes, i * 8 + 1, (stubVa - (callVa + 5)) >>> 0);
+      textBytes[i * 8 + 5] = 0x90;
+      textBytes[i * 8 + 6] = 0x90;
+      textBytes[i * 8 + 7] = 0x90;
+    } else {
+      // bti c (d503245f); adrp x16, page; ldr x17, [x16, #off]; br x17 (d61f0220)
+      w32(pltBytes, stubOff + 0, 0xd503245f);
+      const adrpPc = stubVa + 4;
+      const pageDelta = Math.floor(gotSlotVa / 4096) - Math.floor(adrpPc / 4096);
+      const imm21 = pageDelta & 0x1fffff;
+      const immlo = imm21 & 3;
+      const immhi = (imm21 >>> 2) & 0x7ffff;
+      const adrpWord = (0x90000010 | (immlo << 29) | (immhi << 5)) >>> 0;
+      w32(pltBytes, stubOff + 4, adrpWord);
+      const ldrImm12 = ((gotSlotVa & 0xfff) >>> 3) & 0xfff;
+      const ldrWord = (0xf9400211 | (ldrImm12 << 10)) >>> 0;
+      w32(pltBytes, stubOff + 8, ldrWord);
+      w32(pltBytes, stubOff + 12, 0xd61f0220);
+      // .text: bl imm26 at i * 8
+      const callVa = textVa + i * 8;
+      const imm26 = ((stubVa - callVa) >> 2) & 0x03ffffff;
+      w32(textBytes, i * 8, ((0x25 << 26) | imm26) >>> 0);
+      w32(textBytes, i * 8 + 4, 0xd503201f); // nop
+    }
+  }
+  if (opts.machine === 62) {
+    textBytes[opts.imports.length * 8] = 0xc3; // ret
+  } else {
+    w32(textBytes, opts.imports.length * 8, 0xd65f03c0); // ret
+  }
+
+  const dynstrBytes: number[] = [0];
+  const symNameOffs: number[] = [];
+  for (const name of opts.imports) {
+    symNameOffs.push(dynstrBytes.length);
+    for (let k = 0; k < name.length; k++) dynstrBytes.push(name.charCodeAt(k));
+    dynstrBytes.push(0);
+  }
+  const dynsymOff = 0x2800;
+  const dynsymSize = (1 + opts.imports.length) * 24;
+  const dynstrOff = 0x2c00;
+  const relaOff = 0x3000;
+  const relaSize = opts.imports.length * 24;
+  const shstrtabStr = "\0.plt\0.text\0.dynsym\0.dynstr\0.rela.plt\0.shstrtab\0";
+  const shstrtabOff = 0x3400;
+  const shoff = 0x3600;
+  const shnum = 7;
+
+  const buf = new Uint8Array(shoff + shnum * 64);
+  buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+  buf[4] = 2; buf[5] = 1; buf[6] = 1;
+  w16(buf, 16, 3); // ET_DYN
+  w16(buf, 18, opts.machine);
+  w32(buf, 20, 1);
+  w64(buf, 24, textVa);
+  w64(buf, 32, 64);
+  w64(buf, 40, shoff);
+  w16(buf, 52, 64);
+  w16(buf, 54, 56);
+  w16(buf, 56, 1);
+  w16(buf, 58, 64);
+  w16(buf, 60, shnum);
+  w16(buf, 62, 6); // .shstrtab index
+
+  // One executable PT_LOAD covering [pltOff, textOff + textBytes.length)
+  const loadLen = textOff + textBytes.length - pltOff;
+  w32(buf, 64 + 0, 1);
+  w32(buf, 64 + 4, 5);
+  w64(buf, 64 + 8, pltOff);
+  w64(buf, 64 + 16, pltVa);
+  w64(buf, 64 + 24, pltVa);
+  w64(buf, 64 + 32, loadLen);
+  w64(buf, 64 + 40, loadLen);
+  w64(buf, 64 + 48, 0x1000);
+
+  buf.set(pltBytes, pltOff);
+  buf.set(textBytes, textOff);
+
+  for (let i = 0; i < opts.imports.length; i++) {
+    const off = dynsymOff + (i + 1) * 24;
+    w32(buf, off + 0, symNameOffs[i]!);
+    buf[off + 4] = (1 << 4) | 2;
+  }
+  for (let i = 0; i < dynstrBytes.length; i++) buf[dynstrOff + i] = dynstrBytes[i]!;
+
+  const rType = opts.machine === 62 ? 7 : 1026; // JUMP_SLOT
+  for (let i = 0; i < opts.imports.length; i++) {
+    const off = relaOff + i * 24;
+    w64(buf, off + 0, gotVa + i * 8);
+    w32(buf, off + 8, rType);
+    w32(buf, off + 12, i + 1);
+  }
+  for (let i = 0; i < shstrtabStr.length; i++) buf[shstrtabOff + i] = shstrtabStr.charCodeAt(i);
+
+  const nameOff = (s: string): number => shstrtabStr.indexOf(s);
+  // 1: .plt
+  const s1 = shoff + 64 * 1;
+  w32(buf, s1 + 0, nameOff(".plt")); w32(buf, s1 + 4, 1); w64(buf, s1 + 8, 6); w64(buf, s1 + 16, pltVa); w64(buf, s1 + 24, pltOff); w64(buf, s1 + 32, pltBytes.length);
+  // 2: .text
+  const s2 = shoff + 64 * 2;
+  w32(buf, s2 + 0, nameOff(".text")); w32(buf, s2 + 4, 1); w64(buf, s2 + 8, 6); w64(buf, s2 + 16, textVa); w64(buf, s2 + 24, textOff); w64(buf, s2 + 32, textBytes.length);
+  // 3: .dynsym
+  const s3 = shoff + 64 * 3;
+  w32(buf, s3 + 0, nameOff(".dynsym")); w32(buf, s3 + 4, 11); w64(buf, s3 + 24, dynsymOff); w64(buf, s3 + 32, dynsymSize); w32(buf, s3 + 40, 4); w64(buf, s3 + 56, 24);
+  // 4: .dynstr
+  const s4 = shoff + 64 * 4;
+  w32(buf, s4 + 0, nameOff(".dynstr")); w32(buf, s4 + 4, 3); w64(buf, s4 + 24, dynstrOff); w64(buf, s4 + 32, dynstrBytes.length);
+  // 5: .rela.plt
+  const s5 = shoff + 64 * 5;
+  w32(buf, s5 + 0, nameOff(".rela.plt")); w32(buf, s5 + 4, 4); w64(buf, s5 + 24, relaOff); w64(buf, s5 + 32, relaSize); w32(buf, s5 + 40, 3); w64(buf, s5 + 56, 24);
+  // 6: .shstrtab
+  const s6 = shoff + 64 * 6;
+  w32(buf, s6 + 0, nameOff(".shstrtab")); w32(buf, s6 + 4, 3); w64(buf, s6 + 24, shstrtabOff); w64(buf, s6 + 32, shstrtabStr.length);
+  return buf;
+}
+
+test("x86-64 and AArch64 PLT parity: resolves expanded glibc wrappers and flags newly covered forbidden wrappers", () => {
+  const x64Elf = buildSyntheticPltElf({
+    machine: 62,
+    imports: ["clock_gettime@GLIBC_2.17", "__openat_2", "epoll_pwait", "waitpid", "unshare", "custom_app_fn"],
+  });
+  const x64Rep = buildForeignSyscallInventory(x64Elf);
+  assert.equal(x64Rep.ok, true);
+  if (!x64Rep.ok) return;
+  assert.equal(x64Rep.plt_call_count, 6);
+  assert.deepEqual(x64Rep.conditional_syscalls, ["clock_gettime", "epoll_pwait", "openat", "unshare", "wait4"]);
+  assert.deepEqual(x64Rep.forbidden_candidates, ["unshare", "wait4"]);
+  const customSym = x64Rep.imported_symbols.find((s) => s.symbol === "custom_app_fn");
+  assert.deepEqual(customSym?.implied_syscalls, []);
+  assert.equal(customSym?.permanently_forbidden, false);
+
+  const armElf = buildSyntheticPltElf({
+    machine: 183,
+    imports: ["getrandom@GLIBC_2.25", "readdir", "pthread_mutex_lock", "fexecve", "mount"],
+  });
+  const armRep = buildForeignSyscallInventory(armElf);
+  assert.equal(armRep.ok, true);
+  if (!armRep.ok) return;
+  assert.equal(armRep.plt_call_count, 5);
+  assert.deepEqual(armRep.conditional_syscalls, ["execveat", "futex", "getdents64", "getrandom", "mount"]);
+  assert.deepEqual(armRep.forbidden_candidates, ["execveat", "mount"]);
+});
+
+test("x86-64 and AArch64 intra-block constant propagation recovers indirect register/arith setups and fails closed on unsafe patterns", () => {
+  // x86-64 positive cases:
+  // 1. sub eax, eax; syscall; ret -> read (0)
+  const x64SubZero = [0x29, 0xc0, 0x0f, 0x05, 0xc3];
+  // 2. mov r10d, 231; mov eax, r10d; syscall; ret -> exit_group (231)
+  const x64RegCopy = [0x41, 0xba, 0xe7, 0x00, 0x00, 0x00, 0x44, 0x89, 0xd0, 0x0f, 0x05, 0xc3];
+  // 3. mov eax, 50; add eax, 9; syscall; ret -> execve (59, forbidden)
+  const x64AddConst = [0xb8, 0x32, 0x00, 0x00, 0x00, 0x83, 0xc0, 0x09, 0x0f, 0x05, 0xc3];
+  // x86-64 negative cases (must fail closed to "unknown"):
+  // 4. partial-register write: mov eax, 60; mov al, 1; syscall; ret
+  const x64PartialAl = [0xb8, 0x3c, 0x00, 0x00, 0x00, 0xb0, 0x01, 0x0f, 0x05, 0xc3];
+  // 5. memory load: mov rax, [rdi]; syscall; ret
+  const x64MemLoad = [0x48, 0x8b, 0x07, 0x0f, 0x05, 0xc3];
+  // 6. branch target barrier: mov eax, 60; je +0; syscall; ret (je +0 targets syscall offset)
+  const x64BranchBarrier = [0xb8, 0x3c, 0x00, 0x00, 0x00, 0x74, 0x00, 0x0f, 0x05, 0xc3];
+  // 7. > u32 immediate: movabs rax, 0x10000003c; syscall; ret
+  const x64WideImm = [0x48, 0xb8, 0x3c, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xc3];
+
+  const x64Elf = buildSyntheticElf({
+    machine: 62,
+    symbols: [
+      { name: "sub_zero", bytes: x64SubZero },
+      { name: "reg_copy", bytes: x64RegCopy },
+      { name: "add_const", bytes: x64AddConst },
+      { name: "partial_al", bytes: x64PartialAl },
+      { name: "mem_load", bytes: x64MemLoad },
+      { name: "branch_barrier", bytes: x64BranchBarrier },
+      { name: "wide_imm", bytes: x64WideImm },
+    ],
+  });
+  const x64Rep = buildForeignSyscallInventory(x64Elf);
+  assert.equal(x64Rep.ok, true);
+  if (!x64Rep.ok) return;
+  const xBySym = new Map(x64Rep.sites.map((s) => [s.symbol, s]));
+  assert.equal(xBySym.get("sub_zero")?.syscall_name, "read");
+  assert.equal(xBySym.get("reg_copy")?.syscall_name, "exit_group");
+  assert.equal(xBySym.get("add_const")?.syscall_name, "execve");
+  assert.equal(xBySym.get("add_const")?.permanently_forbidden, true);
+  assert.equal(xBySym.get("partial_al")?.status, "unknown");
+  assert.equal(xBySym.get("mem_load")?.status, "unknown");
+  assert.equal(xBySym.get("branch_barrier")?.status, "unknown");
+  assert.equal(xBySym.get("wide_imm")?.status, "unknown");
+
+  // AArch64 positive cases:
+  // 1. movz w9, #94; mov w8, w9; svc #0; ret -> exit_group (94)
+  const armRegCopy = [
+    0xc9, 0x0b, 0x80, 0x52,
+    0xe8, 0x03, 0x09, 0x2a,
+    0x01, 0x00, 0x00, 0xd4,
+    0xc0, 0x03, 0x5f, 0xd6,
+  ];
+  // 2. movz x8, #60; add x8, x8, #4; svc #0; ret -> write (64)
+  const armAddConst = [
+    0x88, 0x07, 0x80, 0xd2,
+    0x08, 0x11, 0x00, 0x91,
+    0x01, 0x00, 0x00, 0xd4,
+    0xc0, 0x03, 0x5f, 0xd6,
+  ];
+  // 3. movz w9, #221; mov w8, w9; svc #0; ret -> execve (221, forbidden)
+  const armExecveCopy = [
+    0xa9, 0x1b, 0x80, 0x52,
+    0xe8, 0x03, 0x09, 0x2a,
+    0x01, 0x00, 0x00, 0xd4,
+    0xc0, 0x03, 0x5f, 0xd6,
+  ];
+  // 4. eor x8, x8, x8; add x8, x8, #63; svc #0; ret -> read (63)
+  const armEorZero = [
+    0x08, 0x01, 0x08, 0xca,
+    0x08, 0xfd, 0x00, 0x91,
+    0x01, 0x00, 0x00, 0xd4,
+    0xc0, 0x03, 0x5f, 0xd6,
+  ];
+  // 5. mov x8, xzr; add x8, x8, #64; svc #0; ret -> write (64)
+  const armMovXzr = [
+    0xe8, 0x03, 0x1f, 0xaa,
+    0x08, 0x01, 0x01, 0x91,
+    0x01, 0x00, 0x00, 0xd4,
+    0xc0, 0x03, 0x5f, 0xd6,
+  ];
+  // AArch64 negative cases (must fail closed to "unknown"):
+  // 6. ldr x8, [x0]; svc #0; ret
+  const armMemLoad = [
+    0x08, 0x00, 0x40, 0xf9,
+    0x01, 0x00, 0x00, 0xd4,
+    0xc0, 0x03, 0x5f, 0xd6,
+  ];
+  // 7. movz x9, #1; add x8, xzr, x9, lsl #6; svc #0; ret (shifted operand modifier -> fail closed)
+  const armShiftedAdd = [
+    0x29, 0x00, 0x80, 0xd2,
+    0xe8, 0x1b, 0x09, 0x8b,
+    0x01, 0x00, 0x00, 0xd4,
+    0xc0, 0x03, 0x5f, 0xd6,
+  ];
+  // 8. movz x8, #94; b +4; svc #0; ret (branch barrier -> fail closed)
+  const armBranchBarrier = [
+    0xc8, 0x0b, 0x80, 0xd2,
+    0x01, 0x00, 0x00, 0x14,
+    0x01, 0x00, 0x00, 0xd4,
+    0xc0, 0x03, 0x5f, 0xd6,
+  ];
+
+  const armElf = buildSyntheticElf({
+    machine: 183,
+    symbols: [
+      { name: "arm_reg_copy", bytes: armRegCopy },
+      { name: "arm_add_const", bytes: armAddConst },
+      { name: "arm_execve_copy", bytes: armExecveCopy },
+      { name: "arm_eor_zero", bytes: armEorZero },
+      { name: "arm_mov_xzr", bytes: armMovXzr },
+      { name: "arm_mem_load", bytes: armMemLoad },
+      { name: "arm_shifted_add", bytes: armShiftedAdd },
+      { name: "arm_branch_barrier", bytes: armBranchBarrier },
+    ],
+  });
+  const armRep = buildForeignSyscallInventory(armElf);
+  assert.equal(armRep.ok, true);
+  if (!armRep.ok) return;
+  const aBySym = new Map(armRep.sites.map((s) => [s.symbol, s]));
+  assert.equal(aBySym.get("arm_reg_copy")?.syscall_name, "exit_group");
+  assert.equal(aBySym.get("arm_add_const")?.syscall_name, "write");
+  assert.equal(aBySym.get("arm_execve_copy")?.syscall_name, "execve");
+  assert.equal(aBySym.get("arm_execve_copy")?.permanently_forbidden, true);
+  assert.equal(aBySym.get("arm_eor_zero")?.syscall_name, "read");
+  assert.equal(aBySym.get("arm_mov_xzr")?.syscall_name, "write");
+  assert.equal(aBySym.get("arm_mem_load")?.status, "unknown");
+  assert.equal(aBySym.get("arm_shifted_add")?.status, "unknown");
+  assert.equal(aBySym.get("arm_branch_barrier")?.status, "unknown");
+});
+
+test("16 MiB decode budget decodes > 2 MiB images cleanly and still fails closed past per-symbol and 16 MiB caps", () => {
+  assert.equal(MAX_TOTAL_DECODED_BYTES, 16 * 1024 * 1024);
+  assert.equal(MAX_TOTAL_DECODED_INSNS, 2 * 1024 * 1024);
+
+  // 1. Positive: 20 disjoint 160 KiB symbols (~3.1 MiB total, exceeding the old 2 MiB cap) using
+  //    10-byte `movabs rcx, 0` instructions (16,384 insns/sym -> ~327k insns total, well under 2M).
+  const symSize = 160 * 1024;
+  const fillerCount = Math.floor((symSize - 8) / 10);
+  const symTemplate = new Uint8Array(symSize);
+  symTemplate.fill(0x90);
+  for (let k = 0; k < fillerCount; k++) {
+    symTemplate[k * 10] = 0x48;
+    symTemplate[k * 10 + 1] = 0xb9; // movabs rcx, 0
+  }
+  const tail = [0xb8, 0xe7, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xc3];
+  for (let k = 0; k < tail.length; k++) symTemplate[symSize - 8 + k] = tail[k]!;
+
+  const bigSyms: { name: string; bytes: readonly number[] }[] = [];
+  const symArr = Array.from(symTemplate);
+  for (let i = 0; i < 20; i++) {
+    bigSyms.push({ name: `large_fn_${String(i)}`, bytes: symArr });
+  }
+  const bigElf = buildSyntheticElf({ machine: 62, symbols: bigSyms });
+  const bigRep = buildForeignSyscallInventory(bigElf);
+  assert.equal(bigRep.ok, true);
+  if (!bigRep.ok) return;
+  assert.equal(bigRep.site_count, 20);
+  assert.equal(bigRep.conditional_count, 20);
+  assert.equal(bigRep.unknown_count, 0);
+
+  // 2. Negative: single symbol > MAX_SYMBOL_DECODE_BYTES fails closed with per-symbol cap reason.
+  const hugeSymBytes = new Array<number>(MAX_SYMBOL_DECODE_BYTES + 16).fill(0x90);
+  for (let k = 0; k < tail.length; k++) hugeSymBytes[hugeSymBytes.length - 8 + k] = tail[k]!;
+  const hugeElf = buildSyntheticElf({
+    machine: 62,
+    symbols: [{ name: "too_big_fn", bytes: hugeSymBytes }],
+  });
+  const hugeRep = buildForeignSyscallInventory(hugeElf);
+  assert.equal(hugeRep.ok, true);
+  if (!hugeRep.ok) return;
+  assert.equal(hugeRep.site_count, 1);
+  assert.equal(hugeRep.unknown_count, 1);
+  assert.equal(hugeRep.sites[0]!.reason, "enclosing symbol exceeds per-symbol decode size cap");
+
+  // 3. Negative: 66 staggered overlapping 256 KiB symbols (~16.5 MiB total > 16 MiB cap, < 2M insns
+  //    using 10-byte movabs instructions) hit the 16 MiB byte budget fail-closed.
+  const codeOff = 0x1000;
+  const codeVa = 0x401000;
+  const staggerCount = 66;
+  const baseBytes = 256 * 1024 - 1024; // ~255 KiB each -> 66 * 255 KiB > 16 MiB
+  const codeLen = baseBytes + staggerCount * 10 + 16;
+  const code = new Uint8Array(codeLen);
+  code.fill(0x90);
+  for (let pos = 0; pos + 10 <= baseBytes; pos += 10) {
+    code[pos] = 0x48;
+    code[pos + 1] = 0xb9; // movabs rcx, 0
+  }
+  for (let i = 0; i < staggerCount; i++) {
+    const pos = baseBytes + i * 10;
+    for (let k = 0; k < tail.length; k++) code[pos + k] = tail[k]!;
+  }
+  const strtab: number[] = [0];
+  const nOffs: number[] = [];
+  for (let i = 0; i < staggerCount; i++) {
+    nOffs.push(strtab.length);
+    const nm = "st_" + String(i);
+    for (let k = 0; k < nm.length; k++) strtab.push(nm.charCodeAt(k));
+    strtab.push(0);
+  }
+  const symtabOff = codeOff + ((codeLen + 15) & ~15);
+  const symtabSize = (1 + staggerCount) * 24;
+  const strtabOff = symtabOff + ((symtabSize + 15) & ~15);
+  const shdrOff = strtabOff + ((strtab.length + 15) & ~15);
+  const capBuf = new Uint8Array(shdrOff + 4 * 64);
+  capBuf[0] = 0x7f; capBuf[1] = 0x45; capBuf[2] = 0x4c; capBuf[3] = 0x46;
+  capBuf[4] = 2; capBuf[5] = 1; capBuf[6] = 1;
+  w16(capBuf, 16, 2); w16(capBuf, 18, 62); w32(capBuf, 20, 1);
+  w64(capBuf, 24, codeVa); w64(capBuf, 32, 64); w64(capBuf, 40, shdrOff);
+  w16(capBuf, 52, 64); w16(capBuf, 54, 56); w16(capBuf, 56, 1); w16(capBuf, 58, 64); w16(capBuf, 60, 4);
+  w32(capBuf, 64, 1); w32(capBuf, 68, 5);
+  w64(capBuf, 72, codeOff); w64(capBuf, 80, codeVa); w64(capBuf, 88, codeVa);
+  w64(capBuf, 96, codeLen); w64(capBuf, 104, codeLen); w64(capBuf, 112, 0x1000);
+  capBuf.set(code, codeOff);
+  for (let i = 0; i < staggerCount; i++) {
+    const off = symtabOff + (i + 1) * 24;
+    w32(capBuf, off, nOffs[i]!);
+    capBuf[off + 4] = (1 << 4) | 2;
+    w16(capBuf, off + 6, 1);
+    const sOff = i * 10;
+    const eOff = baseBytes + i * 10 + 8;
+    w64(capBuf, off + 8, codeVa + sOff);
+    w64(capBuf, off + 16, eOff - sOff);
+  }
+  for (let i = 0; i < strtab.length; i++) capBuf[strtabOff + i] = strtab[i]!;
+  const sh1 = shdrOff + 64;
+  w32(capBuf, sh1 + 4, 1); w64(capBuf, sh1 + 8, 6); w64(capBuf, sh1 + 16, codeVa); w64(capBuf, sh1 + 24, codeOff); w64(capBuf, sh1 + 32, codeLen);
+  const sh2 = shdrOff + 128;
+  w32(capBuf, sh2 + 4, 2); w64(capBuf, sh2 + 24, symtabOff); w64(capBuf, sh2 + 32, symtabSize); w32(capBuf, sh2 + 40, 3); w64(capBuf, sh2 + 56, 24);
+  const sh3 = shdrOff + 192;
+  w32(capBuf, sh3 + 4, 3); w64(capBuf, sh3 + 24, strtabOff); w64(capBuf, sh3 + 32, strtab.length);
+
+  const capRep = buildForeignSyscallInventory(capBuf);
+  assert.equal(capRep.ok, true);
+  if (!capRep.ok) return;
+  assert.equal(capRep.site_count, staggerCount);
+  assert.ok(capRep.conditional_count >= 60, `expected >= 60 symbols decoded under 16 MiB cap, got ${String(capRep.conditional_count)}`);
+  assert.ok(capRep.unknown_count >= 1, "expected symbols past 16 MiB byte budget to fail closed as unknown");
+  assert.equal(capRep.sites.some((s) => s.reason === "global symbol decode budget exceeded"), true);
 });
 
 test("CLI: zero syscalls-inventory --elf works and refuses missing/malformed inputs", () => {
