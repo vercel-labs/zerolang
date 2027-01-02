@@ -1,15 +1,15 @@
 {
   "name": "zerolang-docs",
   "description": "The zerolang website, served at zerolang.ai.",
-  "version": "0.21.3",
+  "version": "0.22.0",
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
+    "dev": "node scripts/generate-catalog.mjs && next dev",
+    "build": "node scripts/generate-catalog.mjs && next build",
     "start": "next start",
-    "postinstall": "fumadocs-mdx",
-    "typecheck": "fumadocs-mdx && tsc --noEmit"
+    "postinstall": "fumadocs-mdx && node scripts/generate-catalog.mjs",
+    "typecheck": "fumadocs-mdx && node scripts/generate-catalog.mjs && tsc --noEmit"
   },
   "dependencies": {
     "@ai-sdk/react": "^3.0.134",

@@ -169,7 +169,7 @@ const X64_FLAG_WRITING_OPS: ReadonlySet<string> = new Set([
   "cmp", "test", "mul", "imul", "div", "idiv",
   "shl", "sal", "shr", "sar", "rol", "ror", "rcl", "rcr",
   "bsf", "bsr", "popcnt", "tzcnt", "lzcnt",
-  "bt", "bts", "btr", "btc", "xadd", "cmpxchg",
+  "bt", "bts", "btr", "btc", "xadd", "cmpxchg", "cmpxchg16b",
   "clc", "stc", "cmc", "popfq",
   "andn", "blsi", "blsmsk", "blsr", "bzhi", "bextr",
   "comiss", "comisd", "ucomiss", "ucomisd",
@@ -1367,9 +1367,40 @@ function evalContractSpanExpr(
     }
     return b;
   }
+  if (expr.op === "div_const") {
+    if (expr.divisor < 1) return null;
+    const a = evalContractSpanExpr(expr.a, state, isa, curDepth, depth + 1);
+    if (a === null) return null;
+    return { lo: Math.floor(a.lo / expr.divisor), hi: Math.floor(a.hi / expr.divisor) };
+  }
+  if (expr.op === "shr_const") {
+    if (expr.shift < 0 || expr.shift > 52) return null;
+    const a = evalContractSpanExpr(expr.a, state, isa, curDepth, depth + 1);
+    if (a === null) return null;
+    const div = Math.pow(2, expr.shift);
+    return { lo: Math.floor(a.lo / div), hi: Math.floor(a.hi / div) };
+  }
+  if (expr.op === "align_up") {
+    if (expr.align < 1 || (expr.align & (expr.align - 1)) !== 0) return null;
+    const a = evalContractSpanExpr(expr.a, state, isa, curDepth, depth + 1);
+    if (a === null) return null;
+    const loShifted = a.lo + (expr.align - 1);
+    const hiShifted = a.hi + (expr.align - 1);
+    if (!Number.isSafeInteger(loShifted) || !Number.isSafeInteger(hiShifted)) return null;
+    const lo = Math.floor(loShifted / expr.align) * expr.align;
+    const hi = Math.floor(hiShifted / expr.align) * expr.align;
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi > MAX_TRACKED_INT) return null;
+    return { lo, hi };
+  }
   const a = evalContractSpanExpr(expr.a, state, isa, curDepth, depth + 1);
   const b = evalContractSpanExpr(expr.b, state, isa, curDepth, depth + 1);
   if (a === null || b === null) return null;
+  if (expr.op === "min") {
+    return { lo: Math.min(a.lo, b.lo), hi: Math.min(a.hi, b.hi) };
+  }
+  if (expr.op === "max") {
+    return { lo: Math.max(a.lo, b.lo), hi: Math.max(a.hi, b.hi) };
+  }
   if (expr.op === "add") {
     const lo = a.lo + b.lo;
     const hi = a.hi + b.hi;

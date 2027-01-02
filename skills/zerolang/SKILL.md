@@ -1,12 +1,12 @@
 ---
 name: zerolang
-description: Write, verify, run, fuzz, and edit zerolang programs as hex bytes with the zero CLI and its 2339-bundle verified routine catalog across linux-x86_64, linux-aarch64, wasm32, wasm64, and WebAssembly Threads. Search the catalog before writing routines by hand. Use when a task names zerolang, a zerolang project, a leaf, a range, a catalog bundle, or a zero command.
+description: Write, verify, run, fuzz, and edit zerolang programs as hex bytes with the zero CLI and its 2339-bundle verified routine catalog across linux-x86_64, linux-aarch64, wasm32, wasm64, and WebAssembly Threads. Use when a task names zerolang, a zerolang project, a leaf, a range, a catalog bundle, or a zero command.
 ---
 
 # zerolang
 
 Author machine code directly as hex bytes (no compiler, assembler, or code-generating script).
-**Catalog first:** search the 2339-bundle verified catalog (`zero catalog search`, `zero catalog show`, or MCP `zero_catalog_search` and `zero_catalog_show`) before writing a routine by hand. Reuse matching bundles unchanged with `zero catalog place` or `zero catalog show --out <file>`.
+**Catalog first:** before writing a reusable or nontrivial routine by hand (such as CRC/hash, JSON/HTTP/UTF-8 parsing, compression, crypto, or CLI parsing), run one `zero catalog search --q <k> --target <t> --limit 3` (or MCP `zero_catalog_search`) and reuse a match unchanged (`zero catalog place` or `zero catalog show --out <file>`). Skip searching for trivial short custom loops, and if nothing matches, write the routine immediately.
 Commands print JSON (`--json` on `--version`, `--help`, `host-features`, `skills`; run `zero --help` only if a flag is unclear). Exit codes: `0` pass, `1` refusal/failure, `2` usage error on `stderr` (unknown flags exit `2` before running). Never hand-edit `app`, `project.json`, or `receipt.json`.
 
 ## Core loop
@@ -20,8 +20,6 @@ zero catalog place --project multi (--bundle <dir> | --id <id>) --range callee
 zero slice --file prog.hex (--routine <n> | --label <n> | --lines <a..b> | --range <a..b>) [--raw]
 zero search --file prog.hex (--label <n> | --query <t> | --mnemonic <op> | --bytes <hex> | --reg <r> | --syscall <n>) [--context N] [--raw]
 zero index --file prog.hex [--target <id>] [--limit <n>] [--raw]
-zero disassemble (--file prog.hex | --hex "<hex>" | --elf app --symbol <n>) [--target <id>] [--base <hex>] [--raw]
-zero observe --project demo [--range leaf_main] [--flow]    # alias: zero read
 zero verify-leaf [--target <id>] [--profile <id>] --file leaf.hex [--scope <spec>] && zero lint [--target <id>] --file leaf.hex [--scope <spec>]
 zero fmt [--target <id>] --file leaf.hex [--check|--fix-sizes]
 zero lint-offsets [--target <id>] --file prog.hex [--scope <spec>]
@@ -36,9 +34,9 @@ zero pack --file prog.hex --out prog [--executable]
 
 - **Leaf ABIs:** `linux-x86_64` (`zerolang-leaf-v1`) `(rdi=buf, rsi=len 0..4096) -> rax`; `linux-aarch64` (`zerolang-leaf-arm64-v1`) `(x0=buf, x1=len 0..4096) -> x0` (`; word-order: le32` on line 1 or memory-order; `run-leaf --code-hex` is space-free memory-order).
 - **Projects:** `tests/public.json` = `{"cases":[{"name":"t","stdin_hex":"616263","stdout":"294\n","exit":0}]}`. On `zero new --template`, criteria freeze after the first authored `write` (omit `--intent-file`/`--tests-file` later). On `zero create`, criteria freeze at creation time and `--tests-file` runs immediately against `--leaf` — for multi-range composition with placeholder `--leaf "31 c0 c3"`, omit `--tests-file`, call `catalog place`, then `write` the caller. Batch `write && verify && test && receipt` in one shell call and stop once all pass.
-- **Offsets and calls:** use `zero offset propose` before length-changing edits and `zero index` or `zero observe` (alias `zero read`) for byte offsets instead of hand-counting displacements or offsets. `catalog place` prints `offset`, `summary`, `params`, `returns`, and `clobbers` directly (for direct x86-64 `call rel32` = `e8 <le32>`, `rel32 = callee_offset - (caller_offset + call_insn_offset + 5)`).
+- **Offsets and calls:** use `zero offset propose` before length-changing edits and `zero index` or `zero observe` (alias `zero read`) for byte offsets instead of hand-counting displacements or offsets. `catalog place` prints `offset`, `summary`, `params`, `returns`, and `clobbers` directly (direct x86-64 `call rel32` = `e8 <le32>`, `rel32 = callee_offset - (caller_offset + call_insn_offset + 5)`).
 - **Compact & batched:** coding-agent environments default to compact single-line JSON automatically (override with `ZERO_OUTPUT=compact|full` or `--compact`/`--no-compact`; no need to pass `--compact` on every command). Chain checks in one shell call (`verify-leaf && lint && run-leaf --file leaf.hex --case ...`).
-- **Reading `.hex` (50+ lines) and binaries:** never read a whole `.hex` file. Use `zero index --file f.hex --raw` for the routine table, `zero search --file f.hex <filter> --raw` to locate code, `zero slice --file f.hex --routine <n> --raw` (or `--lines a..b`) to read one span, and `zero disassemble` (`--file`, `--hex`, or `--elf <bin> --symbol <n>`) to decode bytes to instructions. Use `--scope <routine|lines:a..b|0x..0x>` on check commands (the full check still runs). Use `zero symbols --elf <bin>` to list or extract ELF64 functions, `zero infer-contract` to draft a routine contract, and `zero coverage report|show` after `zero test --coverage` to inspect execution coverage.
+- **Reading `.hex` (50+ lines) and binaries:** read small leaves directly, and never read a whole 50+ line `.hex` file. Known routine → `zero slice --file f.hex --routine <n> --raw` or `zero index --file f.hex --raw` for the table, unknown → `zero search --file f.hex <filter> --raw`, then `zero slice --lines a..b --raw` or bounded `read_file`. Use `--scope <routine|lines:a..b|0x..0x>` on checks. When inspecting raw bytes or ELF binaries, use `zero disassemble` (bytes → instructions), `zero symbols` (ELF64 functions), `zero infer-contract` (draft contract), and `zero coverage report|show` (coverage).
 
 ## Hot-loop replacement
 

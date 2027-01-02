@@ -233,6 +233,16 @@ function encodeSpanExpr(expr: SpanExpr): string {
       return "sub(" + encodeSpanExpr(expr.a) + "," + encodeSpanExpr(expr.b) + ")";
     case "mul":
       return "mul(" + encodeSpanExpr(expr.a) + "," + encodeSpanExpr(expr.b) + ")";
+    case "div_const":
+      return "div_const(" + encodeSpanExpr(expr.a) + "," + encodeNum(expr.divisor) + ")";
+    case "shr_const":
+      return "shr_const(" + encodeSpanExpr(expr.a) + "," + encodeNum(expr.shift) + ")";
+    case "min":
+      return "min(" + encodeSpanExpr(expr.a) + "," + encodeSpanExpr(expr.b) + ")";
+    case "max":
+      return "max(" + encodeSpanExpr(expr.a) + "," + encodeSpanExpr(expr.b) + ")";
+    case "align_up":
+      return "align_up(" + encodeSpanExpr(expr.a) + "," + encodeNum(expr.align) + ")";
     default:
       return assertNever(expr);
   }
@@ -365,7 +375,16 @@ function encodeContractReturn(ret: ContractReturn): string {
 
 function encodeRodataSpec(ro: RodataSpec | null): string {
   if (ro === null) return "none";
-  return "ro:" + encodeStr(ro.sha256) + "," + encodeNum(ro.bytes) + "," + String(ro.align);
+  return (
+    "ro:" +
+    encodeStr(ro.sha256) +
+    "," +
+    encodeNum(ro.bytes) +
+    "," +
+    String(ro.align) +
+    "," +
+    (ro.pc_rel_offset === undefined ? "undef" : "n:" + encodeNum(ro.pc_rel_offset))
+  );
 }
 
 function encodeStepContract(sc: StepContract | undefined): string {

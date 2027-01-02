@@ -3371,13 +3371,13 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return applyDynamicStackAlign(state.frame, dynAlignX64, profile, arch);
   }
 
-  // Locked atomic RMW operations (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg`)
+  // Locked atomic RMW operations (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg/cmpxchg16b`)
   // and non-locked `xadd`/`cmpxchg`: widen written registers soundly. For 32-bit `cmpxchg`,
   // a matching compare leaves `rax` untouched (preserving its upper 32 bits) and a mismatching
   // reg-reg compare leaves `dst` untouched, so `cmpxchg` must widen to full `top` rather than
   // claiming 32-bit zero-extension. Memory writes and stack-slot invalidation are handled by
   // `applyInsn`.
-  if (insn.lockPrefix === true || op === "xadd" || op === "cmpxchg") {
+  if (insn.lockPrefix === true || op === "xadd" || op === "cmpxchg" || op === "cmpxchg16b") {
     for (const written of insn.writesRegs) {
       if (insn.opWidth === 32 && op !== "cmpxchg") {
         writeReg(state, written, "low32", intVal(0, 0xffffffff, null, null));
@@ -3792,9 +3792,16 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
-  if (op === "movmskps") {
+  if (op === "movmskps" || op === "vmovmskps") {
     if (insn.dstReg !== null) {
-      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, 15, null, null));
+      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, insn.srcWidth === 256 ? 255 : 15, null, null));
+    }
+    return null;
+  }
+
+  if (op === "vmovmskpd") {
+    if (insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, insn.srcWidth === 256 ? 15 : 3, null, null));
     }
     return null;
   }

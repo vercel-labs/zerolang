@@ -3,14 +3,13 @@ import type { NextConfig } from "next";
 
 const withGeistdocs = createGeistdocs();
 
-// The site's top-level pages moved under /docs when it adopted Geistdocs. Keep
-// the shorter URLs working for anything that already links to them.
+// The site's top-level docs pages moved under /docs when it adopted Geistdocs.
+// Keep the shorter URLs working for anything that already links to them.
 const legacySlugs = [
   "install",
   "getting-started",
   "cli",
   "program-format",
-  "catalog",
   "examples",
 ];
 

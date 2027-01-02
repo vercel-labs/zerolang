@@ -1171,6 +1171,15 @@ function jSpanExpr(span: SpanExpr): JsonValue {
   if (span.op === "param") {
     return jObj([["op", jStr("param")], ["reg", jStr(span.reg)]]);
   }
+  if (span.op === "div_const") {
+    return jObj([["op", jStr("div_const")], ["a", jSpanExpr(span.a)], ["divisor", jNum(span.divisor)]]);
+  }
+  if (span.op === "shr_const") {
+    return jObj([["op", jStr("shr_const")], ["a", jSpanExpr(span.a)], ["shift", jNum(span.shift)]]);
+  }
+  if (span.op === "align_up") {
+    return jObj([["op", jStr("align_up")], ["a", jSpanExpr(span.a)], ["align", jNum(span.align)]]);
+  }
   return jObj([["op", jStr(span.op)], ["a", jSpanExpr(span.a)], ["b", jSpanExpr(span.b)]]);
 }
 function jIntLimit(lim: IntLimit): JsonValue {

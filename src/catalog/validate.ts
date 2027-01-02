@@ -1517,6 +1517,7 @@ export type SealedRoutineResolution =
       codeHexRelPath: string;
       codeHexSha256: string;
       codeHexData: Buffer;
+      rodataHexData: Buffer | null;
       rodataSha256: string;
       intentSummary: string;
       sealedFiles: ReadonlySet<string>;
@@ -1637,6 +1638,7 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
     }
     const roEntry = manifest.files.find((f) => f.path === `${v3Ctx.archKey}/rodata.hex`);
     let rodataSha256 = "none";
+    let rodataHexData: Buffer | null = null;
     if (roEntry !== undefined) {
       const rLoaded = readContainedRegularFile(rootReal, join(v3Ctx.bundleRoot, roEntry.path));
       if (rLoaded.ok === false) {
@@ -1646,6 +1648,7 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
       if (actualRoSha !== roEntry.sha256) {
         return { ok: false, code: "catalog-digest-mismatch", message: `${roEntry.path} digest disagrees with manifest.files` };
       }
+      rodataHexData = rLoaded.data;
       rodataSha256 = sha256Buffer(Buffer.from(roEntry.path + ":" + actualRoSha, "utf8"));
     }
     const expectedDigest = computeV3BundleDigest(manifest.kind, contractRaw, depsRaw, manifest.files);
@@ -1675,6 +1678,7 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
       codeHexRelPath: "code.hex",
       codeHexSha256: codeEntry.sha256,
       codeHexData: hLoaded.data,
+      rodataHexData,
       rodataSha256,
       intentSummary,
       sealedFiles: sealedSet,
@@ -1821,6 +1825,7 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
     }
   }
   let rodataSha256 = "none";
+  let rodataHexData: Buffer | null = null;
   if (rodataPaths.length > 0) {
     rodataPaths.sort();
     const roParts: string[] = [];
@@ -1840,6 +1845,9 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
           code: "catalog-digest-mismatch",
           message: `${rp} digest disagrees with manifest.files`,
         };
+      }
+      if (rp === "rodata.hex" || rp === arch.rodataHex || rp.endsWith(".rodata.hex")) {
+        rodataHexData = rLoaded.data;
       }
       roParts.push(rp + ":" + actualRoSha);
     }
@@ -1881,6 +1889,7 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
     codeHexRelPath,
     codeHexSha256,
     codeHexData: hLoaded.data,
+    rodataHexData,
     rodataSha256,
     intentSummary,
     sealedFiles: new Set<string>(sealedPaths),

@@ -153,7 +153,7 @@ may stop before the end of the module, and an offset past it has no line. `zero 
 ## `zero verify-wasm-leaf`
 
 ```sh
-zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--target <id>] [--profile <id>] [--func <selector>] [--params <types>] [--results <types>] [--memory-pages <n>] [--memory-subregions <spec>] [--assume-leaf-abi] [--ptr-align <1|2|4|8>] [--worker-only] [--patch-mode] [--allow-import <module.name>]... [--struct-bounds <json> | --struct-bounds-file <path>] [--calls <path>]
+zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--target <id>] [--profile <id>] [--func <selector>] [--params <types>] [--results <types>] [--memory-pages <n>] [--memory-subregions <spec>] [--assume-leaf-abi] [--ptr-align <1|2|4|8|16>] [--worker-only] [--patch-mode] [--allow-import <module.name>]... [--struct-bounds <json> | --struct-bounds-file <path>] [--calls <path>]
 ```
 
 The command proves what a function may do before anything runs it: the instruction allowlist of the
@@ -176,7 +176,7 @@ ABI preconditions. On threads targets (`wasm*-threads`), only `--wasm` module mo
 | `--wasi-grant <fs-write\|poll>` | none | Repeatable on `wasm32-wasi` / `wasm64-wasi`: enable opt-in WASI preview1 capability grants (`fs-write`, `poll`); recorded in `wasiGrants` and refused on non-WASI profiles |
 | `--func <selector>` | every function | The function to verify in a module, by index or by export name |
 | `--assume-leaf-abi` | off | Threads module mode: opt in to `(ptr, len)` leaf ABI preconditions on the single entry export |
-| `--ptr-align <1\|2\|4\|8>` | `1` | Threads module mode (requires `--assume-leaf-abi` when `> 1`): assumed alignment of entry parameter 0 (`ptr`) |
+| `--ptr-align <1\|2\|4\|8\|16>` | `1` | Threads module mode (requires `--assume-leaf-abi` when `> 1`): assumed alignment of entry parameter 0 (`ptr`) |
 | `--worker-only` | off | `wasm*-browser-threads` module mode: declare the module worker-only (`[[CanBlock]] = true`) to allow bounded `memory.atomic.wait32`/`wait64` (blocking waits trap on the browser main thread) |
 | `--params <types>` | `i32,i32` (`i64,i64` on `wasm64-*`) | Body mode only: parameter types, comma-separated or `none` |
 | `--results <types>` | `i32` (`i64` on `wasm64-*`) | Body mode only: result types |

@@ -1248,23 +1248,37 @@ through it. The contract decides the entry state and what every `ret` must leave
 - Each pointer parameter starts at offset 0 of one region. A write parameter binds to the
   first region it names that the profile does not keep read-only. `buf` and `rodata` are
   read-only, so a write parameter that names only those is refused.
-- A pointer parameter's `span_bytes` is its region's length. A span written as `param R`
-  makes `R` the length variable: guards on `R` move the region's bounds, and an offset
-  the analysis proves as a relation to `R` is checked against them. A span written as a
-  constant is a fixed length. One routine may name several length variables, but a
-  pointer measured by a variable other than the length variable bounds an access only
-  where the state proves that variable equal to the length variable.
+- A pointer parameter's `span_bytes` is its region's length. `SpanExpr` accepts `const`,
+  `param`, `add`, `sub`, `mul`, and the monotone non-decreasing operators `div_const`
+  (`divisor` in `[1, 0xffffffff]`), `shr_const` (`shift` in `[0, 52]`), `min`, `max`, and
+  `align_up` (power-of-two `align` in `[1, 65536]`). A span written as `param R` makes `R`
+  the length variable: guards on `R` move the region's bounds, and an offset the analysis
+  proves as a relation to `R` is checked against them. A span written as a constant is a
+  fixed length. One routine may name several length variables, but a pointer measured by a
+  variable other than the length variable bounds an access only where the state proves that
+  variable equal to the length variable.
 - An access through a pointer must fit the span of its region. The proof is either the
   interval alone (the whole access lies below the region's smallest length) or an upper
   relation to the length variable (`offset + width <= R`). A strided loop proves the
   second through the alignment it establishes: `and r9,-8` makes the trip count a
   multiple of eight, and a counter stepped by eight from zero stays a multiple of eight,
   so `counter < r9` is `counter + 8 <= r9 <= R`.
-- A RIP-relative operand may only read a pinned constant segment: `rodata` must be
-  declared, the access must be a read, and `target = next_rip + disp` plus `width` must
-  land inside `[rodata_base, rodata_base + rodata.bytes)` where `rodata_base` is the code
-  length rounded up to `rodata.align`. A RIP-relative store, a load with no segment
-  declared, or a target outside the segment is refused.
+- A RIP-relative or AArch64 PC-relative (`adr`, `adrp [+ add]`, `ldr` literal) operand may
+  only read a pinned constant segment: `rodata` must be declared, the access must be a
+  read, and `target` plus `width` must land inside `[rodata_base, rodata_base + rodata.bytes)`
+  where `rodata_base` is `rodata.pc_rel_offset` when specified or the code length rounded
+  up to `rodata.align`. In `catalog verify`, PC-relative `rodata` addressing and certified
+  intra-routine constant jump tables (`discoverJumpTables` + post-flow dominance and index
+  bound verification) require an explicit `rodata.pc_rel_offset` (aligned to `rodata.align`,
+  disjoint from `[0, code_bytes)`) backed by sealed `rodata.hex` bytes; `place` and project
+  verification fail closed unless the placed image holds those exact SHA-256-sealed bytes
+  at `code_va + pc_rel_offset` in a non-writable, non-executable (`PF_R`) segment (with
+  4 KiB code page alignment for AArch64 `adrp`). Fixed-slot closures (`zerolang-closure-v1`)
+  require every slot declaring `rodata` to seal `rodata_hex` and specify a fixed placement
+  (`rodata_va` or `rodata.pc_rel_offset`, agreeing when both are given, disjoint from closure
+  code and conflicting slot rodata) to enable sealed PC-relative `rodata` and certified
+  intra-slot jump tables in `verifyClosureBundle`. A RIP-relative store, a load with no segment
+  declared, an uncertified indirect jump, or a target outside the segment is refused.
 - At every `ret`, each declared return must hold: an integer return (unsigned or signed
   interval) inside its declared range and `max_param` bound, a pointer return in its
   declared region and span, and an alias return still pointing where the parameter it
@@ -1338,7 +1352,7 @@ Receipts emitted by WebAssembly Threads lowerings (`lowering: "wasm32-threads-v1
 (`"single-thread-atomics"` or `"interference-havoc"`), `shared_memory` (`false` under
 `"single-thread-atomics"`, boolean under `"interference-havoc"`), `atomics_count` (integer >= 0),
 `proof_scope` (`"post-instantiation-invocation"`), `blocking_context` (`"main" | "worker"`),
-`entry_abi_granted` (`boolean`), `ptr_align` (`1 | 2 | 4 | 8`), and
+`entry_abi_granted` (`boolean`), `ptr_align` (`1 | 2 | 4 | 8 | 16`), and
 `host_memory_model_unverified` (`true`). All eight fields are bound into the proof cache key and forbidden on
 legacy lowerings (`x64-ir-v1`, `arm64-v1`, `wasm32-v1`, `wasm64-v1`). Default `single-thread-atomics`
 proving and all `--mode side-channel` constant-time checks refuse shared-memory modules. Opt-in
@@ -1664,7 +1678,7 @@ refused as `cov-empty-target`.
     (`schema: "zerolang-data-pack-v1"`) declaring `id`, `version`, `format` (`"raw-table" |
     "tzif-pack" | "ucd-pack" | "cldr-pack" | "lookup-trie"`), `license`, `upstream_source`,
     and up to `64` binary tables under `data/` (total `<= 16 MiB`, power-of-two `align` in
-    `1..64`, optional `record_bytes` dividing `bytes` evenly). `validateBundleDir` enforces
+    `1..64` or `4096`, optional `record_bytes` dividing `bytes` evenly). `validateBundleDir` enforces
     that every declared table is sealed in `manifest.json` with matching byte length and
     SHA-256 digest and refuses unsealed `data-pack.json` files on disk.
   - `verifyWasmReadOnlyMemory1` and `verifyDecodedWasmReadOnlyMemory1` (`src/wasm/rodata-memory.ts`)
@@ -1699,7 +1713,7 @@ refused as `cov-empty-target`.
     destination (`closure-undeclared-edge` and `entry-into-interior` fail closed), and
     discharges full compositional contracts via `verifyLeaf` with `CallContext` across all slots.
 - Orthogonal opt-in system-capability and atomic profile features (`+io`, `+mmap`, `+threads`,
-  `+atomic`, and AArch64 `+lse`):
+  `+atomic`, x86-64 `+cx16`, and AArch64 `+lse`):
   - Non-leaf native profiles (`zerolang-func-v2` and above on `linux-x86_64`;
     `zerolang-func-arm64-v2` and above on `linux-aarch64`) accept orthogonal least-privilege
     capability features `+io` (`syscall:read`, `syscall:write`, `syscall:exit`), `+mmap`
@@ -1711,24 +1725,27 @@ refused as `cov-empty-target`.
     and `+threads` fail-closed, and raw `syscall`/`svc` instructions remain permanently refused.
   - Opt-in `+atomic` admits bounded, naturally aligned atomic memory operations, barriers, and spin
     hints (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg` + `pause`, `sfence`, `mfence` on
-    x86-64 from `zerolang-func-v2+atomic`; `lfence` is admitted generally from `zerolang-leaf-v1`;
-    `ldar*`/`stlr*`/`ldxr*`/`ldaxr*`/`stxr*`/`stlxr*`, 64-bit/128-bit
-    pair exclusives `ldxp`/`ldaxp`/`stxp`/`stlxp`, `clrex`, `dmb`/`dsb`/`isb`/`ssbb`/`pssbb`, and
+    x86-64 from `zerolang-func-v2+atomic`, plus 16-byte aligned `lock cmpxchg16b` under
+    `+atomic+cx16` gated on the `cx16` CPUID feature bit; `lfence` is admitted generally from
+    `zerolang-leaf-v1`; `ldar*`/`stlr*`/`ldxr*`/`ldaxr*`/`stxr*`/`stlxr*`, 64-bit/128-bit pair
+    exclusives `ldxp`/`ldaxp`/`stxp`/`stlxp`, `clrex`, `dmb`/`dsb`/`isb`/`ssbb`/`pssbb`, and
     `yield` on AArch64 from `zerolang-func-arm64-v2+atomic` and `zerolang-neon-arm64-v1+atomic`,
     plus ARMv8.1 LSE single-word atomics `ldadd*`/`ldclr*`/`ldeor*`/`ldset*`/`ldsmax*`/`ldsmin*`/
     `ldumax*`/`ldumin*`/`stadd*`/`stclr*`/`steor*`/`stset*`/`stsmax*`/`stsmin*`/`stumax*`/`stumin*`/
     `swp*`/`cas*` and pair `casp*` under `+atomic+lse` gated on `hwcap_atomics`). Every atomic
-    memory access requires static proof of natural alignment — including full pair alignment (8 B
-    for 32-bit pairs and 16 B for 64-bit pairs on `casp*`/`ldxp`/`ldaxp`/`stxp`/`stlxp`;
+    memory access requires static proof of natural alignment — including 16-byte alignment for
+    `lock cmpxchg16b` and full pair alignment (8 B for 32-bit pairs and 16 B for 64-bit pairs on
+    `casp*`/`ldxp`/`ldaxp`/`stxp`/`stlxp`;
     `unaligned-memory-access` otherwise) — writable-region span bounds, stack-spill invalidation on
     `write`/`readwrite` in both main and IR verifiers, and concurrent-havoc register widening
     (`proveExact: false`, `ctEligible: false`). Non-temporal pair loads/stores (`ldnp`/`stnp`) and
     no-fault cache prefetches (`prfm`/`prfum`) are admitted on non-leaf AArch64 profiles
     (`zerolang-func-arm64-v2`, `zerolang-neon-arm64-v1`, and dominating profiles, with `ldnp`/`stnp`
     excluded from `+atomic` ordering claims and all four excluded from constant-time). Unlocked
-    `xadd`/`cmpxchg`, `lock adc/sbb/bts/btr/btc`, and AArch64 `dfb` stay fail-closed
-    (`core-atomic-forbidden` in `xplat`); portable `xplat` cores admit baseline sequential atomics
-    subject to proved spatial bounds and natural alignment (`core-unaligned-atomic`).
+    `cmpxchg16b`, `lock adc/sbb/bts/btr/btc`, segment-prefixed TLS accesses (`fs:`/`gs:` / `+tls`),
+    and AArch64 `dfb` stay fail-closed (`core-atomic-forbidden` in `xplat`); portable `xplat` cores
+    admit baseline sequential atomics subject to proved spatial bounds and natural alignment
+    (`core-unaligned-atomic`).
   - Opt-in `+adx` admits x86-64 ADX dual-carry-chain arithmetic (`adcx`, `adox` on 32/64-bit
     register or memory sources) from `zerolang-func-v2+adx`, gated on the hardware CPUID `adx`
     feature bit (`requiredCpuFeatures: ["adx"]`, `X64_FEAT_ADX` in ELF startup gates). On x86-64,

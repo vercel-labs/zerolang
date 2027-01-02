@@ -28,7 +28,12 @@
  */
 import { decodeWasmModule, type WasmDecodedModule } from "./decode.ts";
 import { findBrowserHostImport, type BrowserHostImportSpec } from "./host-imports.ts";
-import { type WasmFeatureSet, type WasmLimits } from "./types.ts";
+import {
+  WASM64_SAFE_MAX_PAGES,
+  WASM_PAGE_BYTES,
+  type WasmFeatureSet,
+  type WasmLimits,
+} from "./types.ts";
 import { WASI_PREVIEW1_MODULE, findWasiImport } from "./wasi.ts";
 
 export const WASM_RODATA_MEM1_MAX_PAGES = 4; // 4 * 65536 = 262,144 B (256 KiB)
@@ -525,4 +530,396 @@ export function verifyWasmReadOnlyMemory1(
     return fail(decoded.code, decoded.offset, decoded.message);
   }
   return verifyDecodedWasmReadOnlyMemory1(decoded.module, options);
+}
+
+export type WasmPureActiveDataOptions = {
+  /** Explicit operator attestation that an exported memory holding active data is exposed strictly read-only. */
+  readonly attestedReadOnlyExport?: boolean;
+  /** Explicit operator attestation that an imported memory holding active data is immutable. */
+  readonly attestedImmutableImport?: boolean;
+  /** Optional operator-attested browser host import manifests (omitted = refuse all host function imports). */
+  readonly hostImports?: readonly BrowserHostImportSpec[];
+};
+
+export type WasmPureActiveDataResult =
+  | {
+      readonly ok: true;
+      readonly activeSegments: number;
+      readonly memoriesChecked: readonly number[];
+    }
+  | {
+      readonly ok: false;
+      readonly code: string;
+      readonly offset: number;
+      readonly message: string;
+    };
+
+/**
+ * Closed-world immutability proof for active data segments in `pure` WebAssembly modules.
+ *
+ * Admits active data segments ONLY when every memory targeted by an active data segment is:
+ *  - non-shared,
+ *  - non-imported (or explicitly `attestedImmutableImport` with at most one imported memory),
+ *  - non-exported (or explicitly `attestedReadOnlyExport`),
+ *  - initialized at a static constant offset wholly within `[0, minBytes]`, and
+ *  - statically free of all local, intra-module callee, bulk, SIMD, atomic, and host stores.
+ */
+export function verifyPureActiveDataImmutability(
+  mod: WasmDecodedModule,
+  options?: WasmPureActiveDataOptions,
+): WasmPureActiveDataResult {
+  let activeCount = 0;
+  for (let i = 0; i < mod.data.length; i++) {
+    if (mod.data[i]!.mode === "active") activeCount += 1;
+  }
+  if (activeCount === 0) {
+    return { ok: true, activeSegments: 0, memoriesChecked: [] };
+  }
+
+  const attestedRoExport = options?.attestedReadOnlyExport === true;
+  const attestedImmutableImport = options?.attestedImmutableImport === true;
+  const hostImports = options?.hostImports;
+
+  let importedMemories = 0;
+  let importedTables = 0;
+  const allMemories: WasmLimits[] = [];
+  for (let i = 0; i < mod.imports.length; i++) {
+    const imp = mod.imports[i]!;
+    if (imp.desc.kind === "memory") {
+      importedMemories += 1;
+      allMemories.push(imp.desc.memoryType.limits);
+    } else if (imp.desc.kind === "table") {
+      importedTables += 1;
+    }
+  }
+  for (let i = 0; i < mod.memories.length; i++) {
+    allMemories.push(mod.memories[i]!.limits);
+  }
+  const totalMemories = allMemories.length;
+
+  const exportedMemories = new Set<number>();
+  for (let i = 0; i < mod.exports.length; i++) {
+    const exp = mod.exports[i]!;
+    if (exp.kind === "memory") {
+      exportedMemories.add(exp.index);
+    }
+  }
+
+  const activeMemSet = new Set<number>();
+  for (let i = 0; i < mod.data.length; i++) {
+    const seg = mod.data[i]!;
+    if (seg.mode !== "active") continue;
+    const memIdx = seg.memoryIndex ?? 0;
+    if (memIdx < 0 || memIdx >= totalMemories) {
+      return {
+        ok: false,
+        code: "wasm-pure-active-data-mem-oob",
+        offset: seg.dataOffset,
+        message: `active data segment ${String(i)} targets undeclared memory #${String(memIdx)}`,
+      };
+    }
+    const mem = allMemories[memIdx]!;
+    if (mem.shared === true) {
+      return {
+        ok: false,
+        code: "wasm-pure-active-data-shared",
+        offset: seg.dataOffset,
+        message: `active data segment ${String(i)} targets shared memory #${String(memIdx)} and cannot be proved immutable in a pure module`,
+      };
+    }
+    const isImported = memIdx < importedMemories;
+    if (isImported) {
+      if (!attestedImmutableImport) {
+        return {
+          ok: false,
+          code: "wasm-pure-active-data-imported",
+          offset: seg.dataOffset,
+          message: `active data segment ${String(i)} targets imported memory #${String(memIdx)} without immutable-import attestation`,
+        };
+      }
+      if (importedMemories >= 2) {
+        return {
+          ok: false,
+          code: "wasm-pure-active-data-imported",
+          offset: seg.dataOffset,
+          message: `active data segment ${String(i)} targets imported memory #${String(memIdx)} alongside other imported memories (host imports may alias)`,
+        };
+      }
+    }
+    if (exportedMemories.has(memIdx) && !attestedRoExport) {
+      return {
+        ok: false,
+        code: "wasm-pure-active-data-exported",
+        offset: seg.dataOffset,
+        message: `active data segment ${String(i)} targets exported memory #${String(memIdx)} without read-only export attestation`,
+      };
+    }
+
+    const expr = seg.offsetExpr;
+    if (expr === null || expr.length !== 2 || expr[1]!.opcode !== 0x0b) {
+      return {
+        ok: false,
+        code: "wasm-pure-active-data-offset",
+        offset: seg.dataOffset,
+        message: `active data segment ${String(i)} must use a constant offset expression`,
+      };
+    }
+    const first = expr[0]!;
+    let segStart = -1;
+    if (mem.memory64 === true) {
+      if (first.opcode !== 0x42 || first.imm.kind !== "i64" || (first.imm.hi >>> 0) > 0x001fffff) {
+        return {
+          ok: false,
+          code: "wasm-pure-active-data-offset",
+          offset: seg.dataOffset,
+          message: `active data segment ${String(i)} on memory64 #${String(memIdx)} requires a safe i64.const offset`,
+        };
+      }
+      segStart = (first.imm.hi >>> 0) * 4294967296 + (first.imm.lo >>> 0);
+    } else {
+      if (first.opcode !== 0x41 || first.imm.kind !== "i32") {
+        return {
+          ok: false,
+          code: "wasm-pure-active-data-offset",
+          offset: seg.dataOffset,
+          message: `active data segment ${String(i)} on memory #${String(memIdx)} requires an i32.const offset`,
+        };
+      }
+      segStart = first.imm.value >>> 0;
+    }
+    if ((mem.minHi ?? 0) !== 0 || mem.min > WASM64_SAFE_MAX_PAGES) {
+      return {
+        ok: false,
+        code: "wasm-pure-active-data-oob",
+        offset: seg.dataOffset,
+        message: `active data segment ${String(i)} memory #${String(memIdx)} min size exceeds safe integer bound`,
+      };
+    }
+    const minBytes = mem.min * WASM_PAGE_BYTES;
+    if (seg.dataLength > minBytes || segStart > minBytes - seg.dataLength) {
+      return {
+        ok: false,
+        code: "wasm-pure-active-data-oob",
+        offset: seg.dataOffset,
+        message: `active data segment ${String(i)} [${String(segStart)}, +${String(seg.dataLength)}) exceeds memory #${String(memIdx)} min size (${String(minBytes)} bytes)`,
+      };
+    }
+    activeMemSet.add(memIdx);
+  }
+
+  // Host-write freedom: every imported function must either be absent or proven non-writing on all active memories.
+  for (let i = 0; i < mod.imports.length; i++) {
+    const imp = mod.imports[i]!;
+    if (imp.desc.kind !== "func") continue;
+    const hostSpec = hostImports !== undefined ? findBrowserHostImport(hostImports, imp.module, imp.name) : null;
+    if (hostSpec === null) {
+      return {
+        ok: false,
+        code: "wasm-pure-active-data-host-write",
+        offset: 0,
+        message: `imported function ${imp.module}.${imp.name} cannot be proved free of writes to active data memory in a pure module`,
+      };
+    }
+    if (hostSpec.reentry === "may_reenter") {
+      return {
+        ok: false,
+        code: "wasm-pure-active-data-host-write",
+        offset: 0,
+        message: `host import ${imp.module}.${imp.name} may re-enter module and cannot be proved free of active data writes`,
+      };
+    }
+    if (hostSpec.memoryEffect === "write_declared") {
+      for (let si = 0; si < hostSpec.declaredSpans.length; si++) {
+        const sp = hostSpec.declaredSpans[si]!;
+        const targetMem = sp.memIdx ?? 0;
+        if (sp.access === "write" && activeMemSet.has(targetMem)) {
+          return {
+            ok: false,
+            code: "wasm-pure-active-data-host-write",
+            offset: 0,
+            message: `host import ${imp.module}.${imp.name} declares a write span on active data memory #${String(targetMem)}`,
+          };
+        }
+      }
+    }
+  }
+
+  // Closed-world scan over every function body in the module (covers all local, callee, and start-function paths).
+  for (let fi = 0; fi < mod.codes.length; fi++) {
+    const body = mod.codes[fi]!;
+    for (let k = 0; k < body.insns.length; k++) {
+      const insn = body.insns[k]!;
+      const op = insn.opcode;
+      const sub = insn.subOpcode;
+      const imm = insn.imm;
+      const opOff = insn.offset;
+
+      if ((op === 0x11 || op === 0x13) && imm.kind === "call_indirect") {
+        if (imm.tableIndex < importedTables) {
+          return {
+            ok: false,
+            code: "wasm-pure-active-data-host-write",
+            offset: opOff,
+            message: `${insn.mnemonic} through imported table ${String(imm.tableIndex)} could invoke a host writer on active data memory`,
+          };
+        }
+        continue;
+      }
+
+      if (op >= 0x28 && op <= 0x35) continue; // scalar loads
+      if (op === 0x3f) continue; // memory.size
+
+      if (op >= 0x36 && op <= 0x3e) {
+        if (imm.kind !== "memarg") {
+          return { ok: false, code: "wasm-pure-active-data-unsupported-op", offset: opOff, message: `expected memarg immediate for ${insn.mnemonic}` };
+        }
+        if (activeMemSet.has(imm.memIdx)) {
+          return {
+            ok: false,
+            code: "wasm-pure-active-data-store",
+            offset: opOff,
+            message: `store ${insn.mnemonic} in function ${String(body.funcIndex)} writes to active data memory #${String(imm.memIdx)}`,
+          };
+        }
+        continue;
+      }
+
+      if (op === 0x40) {
+        if (imm.kind !== "mem_zero") {
+          return { ok: false, code: "wasm-pure-active-data-unsupported-op", offset: opOff, message: "expected mem_zero immediate for memory.grow" };
+        }
+        if (activeMemSet.has(imm.memIdx)) {
+          return {
+            ok: false,
+            code: "wasm-pure-active-data-grow",
+            offset: opOff,
+            message: `memory.grow in function ${String(body.funcIndex)} mutates active data memory #${String(imm.memIdx)}`,
+          };
+        }
+        continue;
+      }
+
+      if (op === 0xfc) {
+        if (sub === 8 && imm.kind === "mem_init") {
+          if (activeMemSet.has(imm.memIdx)) {
+            return {
+              ok: false,
+              code: "wasm-pure-active-data-bulk-write",
+              offset: opOff,
+              message: `memory.init in function ${String(body.funcIndex)} writes to active data memory #${String(imm.memIdx)}`,
+            };
+          }
+          continue;
+        }
+        if (sub === 10 && imm.kind === "mem_copy") {
+          if (activeMemSet.has(imm.dstMemIdx)) {
+            return {
+              ok: false,
+              code: "wasm-pure-active-data-bulk-write",
+              offset: opOff,
+              message: `memory.copy in function ${String(body.funcIndex)} targets active data memory #${String(imm.dstMemIdx)}`,
+            };
+          }
+          continue;
+        }
+        if (sub === 11 && imm.kind === "mem_zero") {
+          if (activeMemSet.has(imm.memIdx)) {
+            return {
+              ok: false,
+              code: "wasm-pure-active-data-bulk-write",
+              offset: opOff,
+              message: `memory.fill in function ${String(body.funcIndex)} writes to active data memory #${String(imm.memIdx)}`,
+            };
+          }
+          continue;
+        }
+        if (
+          imm.kind === "memarg" ||
+          imm.kind === "memarg_lane" ||
+          imm.kind === "mem_zero" ||
+          imm.kind === "mem_copy" ||
+          imm.kind === "mem_init"
+        ) {
+          return {
+            ok: false,
+            code: "wasm-pure-active-data-unsupported-op",
+            offset: opOff,
+            message: `unclassified memory op ${insn.mnemonic} in function ${String(body.funcIndex)}`,
+          };
+        }
+        continue;
+      }
+
+      if (op === 0xfd) {
+        if (sub !== null && ((sub >= 0x00 && sub <= 0x0a) || sub === 0x5c || sub === 0x5d || (sub >= 0x54 && sub <= 0x57))) {
+          continue; // SIMD loads
+        }
+        if (sub === 0x0b || (sub !== null && sub >= 0x58 && sub <= 0x5b)) {
+          if (imm.kind !== "memarg" && imm.kind !== "memarg_lane") {
+            return { ok: false, code: "wasm-pure-active-data-unsupported-op", offset: opOff, message: `expected memarg immediate for ${insn.mnemonic}` };
+          }
+          if (activeMemSet.has(imm.memIdx)) {
+            return {
+              ok: false,
+              code: "wasm-pure-active-data-store",
+              offset: opOff,
+              message: `${insn.mnemonic} in function ${String(body.funcIndex)} writes to active data memory #${String(imm.memIdx)}`,
+            };
+          }
+          continue;
+        }
+        if (
+          imm.kind === "memarg" ||
+          imm.kind === "memarg_lane" ||
+          imm.kind === "mem_zero" ||
+          imm.kind === "mem_copy" ||
+          imm.kind === "mem_init"
+        ) {
+          return {
+            ok: false,
+            code: "wasm-pure-active-data-unsupported-op",
+            offset: opOff,
+            message: `unclassified SIMD memory op ${insn.mnemonic} in function ${String(body.funcIndex)}`,
+          };
+        }
+        continue;
+      }
+
+      if (op === 0xfe) {
+        if (sub === 0x03) continue; // atomic.fence
+        if (imm.kind !== "memarg" || sub === null) {
+          return { ok: false, code: "wasm-pure-active-data-unsupported-op", offset: opOff, message: `expected memarg immediate for atomic ${insn.mnemonic}` };
+        }
+        if (activeMemSet.has(imm.memIdx) && !(sub >= 0x10 && sub <= 0x16)) {
+          return {
+            ok: false,
+            code: "wasm-pure-active-data-atomic-write",
+            offset: opOff,
+            message: `atomic op ${insn.mnemonic} in function ${String(body.funcIndex)} writes to active data memory #${String(imm.memIdx)}`,
+          };
+        }
+        continue;
+      }
+
+      if (
+        imm.kind === "memarg" ||
+        imm.kind === "memarg_lane" ||
+        imm.kind === "mem_zero" ||
+        imm.kind === "mem_copy" ||
+        imm.kind === "mem_init"
+      ) {
+        return {
+          ok: false,
+          code: "wasm-pure-active-data-unsupported-op",
+          offset: opOff,
+          message: `unclassified memory op ${insn.mnemonic} in function ${String(body.funcIndex)}`,
+        };
+      }
+    }
+  }
+
+  const memoriesChecked: number[] = [];
+  activeMemSet.forEach((m) => memoriesChecked.push(m));
+  memoriesChecked.sort((a, b) => a - b);
+  return { ok: true, activeSegments: activeCount, memoriesChecked };
 }

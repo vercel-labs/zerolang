@@ -300,7 +300,7 @@ as `wasm-decode-limit`. [Commands](/docs/wasm/commands) lists each limit.
 - `verify-wasm-leaf` takes a `.wasm` file, or one function body as hex (`--hex`) or as a framed hex
   source (`--file`) on non-threads targets. On threads targets, `verify-wasm-leaf` is **module-only**
   (`--wasm`, since raw `--hex`/`--file` bodies are refused as `target-not-implemented`), defaults to
-  `grantEntryAbi = false` (pass `--assume-leaf-abi`, optional `--ptr-align 1|2|4|8`, and
+  `grantEntryAbi = false` (pass `--assume-leaf-abi`, optional `--ptr-align 1|2|4|8|16`, and
   `--worker-only` for `wasm*-browser-threads` `wait`), enforces `atomic_only` sub-region access
   discipline, 2-pass `alignMod` alignment, and imported-shared active-data/`start` checks, and
   reports `assumptions` and `race_freedom: "not-checked"`.

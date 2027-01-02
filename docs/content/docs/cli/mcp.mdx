@@ -1,7 +1,7 @@
 ---
 title: MCP server
-description: The zero mcp stdio server, the 11 read-only tools it exposes, their schemas, output limits, and safety boundaries
-summary: One newline-delimited JSON-RPC 2.0 server on stdio exposes verify, prove, test, lint, offset propose, hex-index, coverage, and catalog tools to AI agents.
+description: The zero mcp stdio server, the eleven read-only tools it exposes, their schemas, output limits, and safety boundaries
+summary: One newline-delimited JSON-RPC 2.0 server on stdio exposes verify, prove, test, lint, offset propose, hex-index search and slice, coverage report and show, and catalog search and show to AI agents.
 related:
   - /docs/cli
   - /docs/cli/lsp
@@ -10,7 +10,7 @@ related:
   - /docs/prove
 ---
 
-`zero mcp` serves 11 read-only `zero` commands as tools over the Model Context Protocol (MCP) on
+`zero mcp` serves eleven read-only `zero` commands as tools over the Model Context Protocol (MCP) on
 stdin and stdout. Add it to an MCP client configuration:
 
 ```json
@@ -43,7 +43,7 @@ Supported protocol versions are `2026-07-28`, `2025-11-25`, `2025-06-18`, `2025-
 | `initialize` | request | Echoes `protocolVersion` when in the legacy list (else `2025-11-25`), returns `capabilities: { tools: {} }`, `serverInfo`, and `instructions` |
 | `server/discover` | request | Returns `supportedVersions`, `capabilities`, `instructions`, `ttlMs` (24 hours), and `cacheScope: "private"` |
 | `ping` | request | Returns an empty result object |
-| `tools/list` | request | Returns all 11 tool definitions with `ttlMs` (24 hours) and `cacheScope: "public"` |
+| `tools/list` | request | Returns all eleven tool definitions with `ttlMs` (24 hours) and `cacheScope: "public"` |
 | `tools/call` | request | Validates arguments and concurrency, spawns `zero`, and returns a `CallToolResult` |
 | `notifications/initialized` | notification | Ignored with no response |
 | `notifications/cancelled` | notification | Kills the running child process tree for `params.requestId` and suppresses its response |
@@ -113,7 +113,7 @@ places the parsed refusal JSON under `structuredContent.report` so agents can in
 
 ## Safety boundaries
 
-All 11 exposed tools declare `readOnlyHint: true` and `openWorldHint: false`. They never write
+All eleven exposed tools declare `readOnlyHint: true` and `openWorldHint: false`. They never write
 project bytes, pack executables, or synthesize instructions:
 
 - **Closed executable surface:** `zero mcp` runs with `shell: false` and spawns only the same
@@ -130,4 +130,5 @@ project bytes, pack executables, or synthesize instructions:
   `prove` resolves `z3` and `bitwuzla` strictly to absolute paths outside the working directory and
   refuses with `solver-not-found` rather than executing a solver binary planted in a checkout.
 - **No mutating commands:** `new`, `create`, `edit`, `write`, `rollback`, `pack`, `catalog place`,
-  `fmt`, `run-elf --unverified`, and `catalog show --out` are not exposed by `zero mcp`.
+  `fmt`, and `run-elf --unverified` are not exposed by `zero mcp`. `zero_catalog_show` omits
+  `--out` so it never writes files to disk.

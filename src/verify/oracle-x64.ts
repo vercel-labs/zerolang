@@ -2633,6 +2633,25 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
     const name = op2 === 0xb0 || op2 === 0xb1 ? "cmpxchg" : "xadd";
     return finish(cur, offset, name, eff.value.text + "," + reg);
   }
+  if (op2 === 0xc7) {
+    if (!rex.w) {
+      return fail(cur, offset, "two-byte opcode 0f c7 without REX.W is not a form this decoder knows");
+    }
+    if (!need(cur, 1)) {
+      return fail(cur, cur.pos, "truncated ModRM byte");
+    }
+    const modrm = cur.bytes[cur.pos] as number;
+    const group = (modrm >> 3) & 7;
+    if (group !== 1) {
+      return fail(cur, offset, "two-byte opcode 0f c7 /" + String(group) + " is not a form this decoder knows");
+    }
+    if ((modrm >> 6) === 3) {
+      return fail(cur, offset, "cmpxchg16b requires a memory operand");
+    }
+    const eff = effective(cur, rex, 16);
+    if (eff.ok === false) return eff;
+    return finish(cur, offset, "cmpxchg16b", eff.value.text);
+  }
   if (op2 >= 0x40 && op2 <= 0x4f) {
     const eff = effective(cur, rex, size);
     if (eff.ok === false) return eff;
@@ -2789,6 +2808,9 @@ function twoByteScalarPrefixShape(op2: number, f3: boolean): OraclePrefixShape |
   if (op2 === 0xba) {
     return { modrm: true, regIsReg: false, opcodeReg: false, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: true };
   }
+  if (op2 === 0xc7) {
+    return { modrm: true, regIsReg: false, opcodeReg: false, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: false };
+  }
   if (op2 === 0xb6 || op2 === 0xbe) {
     return { modrm: true, regIsReg: true, opcodeReg: false, canWiden: true, byteReg: false, byteRm: true, byteOpcodeReg: false, allow66Override: true };
   }
@@ -2880,6 +2902,10 @@ function isTwoByteLockable(op2: number, modrm: number): boolean {
   if (op2 === 0xba) {
     const group = (modrm >> 3) & 7;
     return group >= 5;
+  }
+  if (op2 === 0xc7) {
+    const group = (modrm >> 3) & 7;
+    return group === 1;
   }
   return false;
 }

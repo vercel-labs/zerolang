@@ -164,10 +164,18 @@ test("unimplemented opcodes fail with non-overridable undecodable while decoded 
   assert.equal(unimpl.reason, "unimplemented-opcode");
   assert.equal(NON_OVERRIDABLE_CODES.indexOf(unimpl.code) >= 0, true);
 
-  // Decoded VEX FP vaddps xmm0, xmm0, xmm0; ret under zerolang-avx2-v1 -> opcode-not-allowed
+  // Decoded VEX FP vaddps xmm0, xmm0, xmm0; ret is admitted under zerolang-avx2-v1 and reports requiredProfile under zerolang-simd-v1
   const vaddpsUnderAvx2 = verifyLeaf(hexBytes("c5 f8 58 c0 c3"), AVX2_PROFILE);
-  assert.equal(vaddpsUnderAvx2.ok, false);
-  assert.equal(vaddpsUnderAvx2.code, "opcode-not-allowed");
+  assert.equal(vaddpsUnderAvx2.ok, true, `${vaddpsUnderAvx2.code}: ${vaddpsUnderAvx2.message}`);
+  const vaddpsUnderSimd = verifyLeaf(hexBytes("c5 f8 58 c0 c3"), SIMD_PROFILE);
+  assert.equal(vaddpsUnderSimd.ok, false);
+  assert.equal(vaddpsUnderSimd.code, "opcode-not-allowed");
+  assert.equal(vaddpsUnderSimd.requiredProfile, "zerolang-avx2-v1");
+
+  // Decoded-but-unmapped VEX vphminposuw xmm0, xmm0; ret under zerolang-avx2-v1 -> opcode-not-allowed
+  const vphminUnderAvx2 = verifyLeaf(hexBytes("c4 e2 79 41 c0 c3"), AVX2_PROFILE);
+  assert.equal(vphminUnderAvx2.ok, false);
+  assert.equal(vphminUnderAvx2.code, "opcode-not-allowed");
 
   // Decoded SSE2 movaps xmm0, xmm1; ret under zerolang-leaf-v1 -> opcode-not-allowed + requiredProfile
   const outOfProfile = verifyLeaf(hexBytes("0f 28 c1 c3"), LEAF_PROFILE);

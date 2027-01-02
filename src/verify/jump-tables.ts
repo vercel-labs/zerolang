@@ -29,6 +29,8 @@ export type RoDataRegion = {
   va: number;
   /** Immutable bytes starting at `va`. */
   bytes: readonly number[] | Uint8Array;
+  /** Optional explicit base alignment guarantee (defaults to `gcd(4096, va)` when page-fixed). */
+  align?: number;
 };
 
 export type RoDataSpan = {
@@ -52,6 +54,8 @@ export type JumpTableContext = {
   roRegions: readonly RoDataRegion[];
   /** True when the containing ELF image is static PIE (`ET_DYN`), where ASLR adds a load bias. */
   isPie?: boolean;
+  /** When false, `codeVa`/`roRegions[].va` are synthetic relative VAs so alignment uses `reg.align`, not `gcd(4096, va)`. Defaults to true. */
+  isPageFixedVa?: boolean;
 };
 
 export type JumpTableEncoding = "rel32s" | "rel32u" | "rel16u" | "rel8u" | "abs64";
@@ -1463,6 +1467,117 @@ function isRegUnclobberedBetween(
  * 3. Converged abstract flow state at `loadIndex` proves `0 <= indexReg <= maxIndex` along
  *    every path reaching the jump table.
  */
+/**
+ * Verifies CFG-level jump-table post-flow invariants shared by both `verifyLeaf` and
+ * `catalog/verify.ts`: dominance (`lea -> baseDef -> load -> jmp`, `baseLea -> add`),
+ * single-entry dispatch tail `[load+1 .. jmp]` and adjacent `adrp+add`, extra-entry
+ * anti-bypass, and unclobbered separate code-label `adr` base register.
+ */
+export function verifyJumpTableCfgPostFlow(
+  t: CertifiedJumpTable,
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  arch: ArchDescriptor,
+  extraEntryIndices: readonly number[] | null = null,
+): Violation | null {
+  const jmpInsn = insns[t.jmpIndex] as DecodedInsn;
+
+  // 1. Dominance: `lea -> baseDef -> load -> jmp`, plus separate code `adr -> add` if present.
+  if (
+    (t.baseDefIndex !== t.leaIndex && !dominates(cfg, t.leaIndex, t.baseDefIndex)) ||
+    !dominates(cfg, t.baseDefIndex, t.loadIndex) ||
+    !dominates(cfg, t.loadIndex, t.jmpIndex) ||
+    (t.baseLeaIndex !== null && t.addIndex !== null && !dominates(cfg, t.baseLeaIndex, t.addIndex))
+  ) {
+    return bad(
+      "unproven-indirect-jump",
+      jmpInsn,
+      "constant jump table dominance",
+      "jump table dispatch sequence can be bypassed on a control-flow path",
+    );
+  }
+
+  // 2. Single-entry dispatch tail `[load+1 .. jmp]` (and adjacent `adrp+add` pair).
+  if (t.baseDefIndex === t.leaIndex + 1) {
+    const addPreds = cfg.pred[t.baseDefIndex] as number[];
+    if (addPreds.length !== 1 || addPreds[0] !== t.leaIndex) {
+      return bad(
+        "unproven-indirect-jump",
+        insns[t.baseDefIndex] as DecodedInsn,
+        "constant jump table entry",
+        "control flow enters the middle of a jump table dispatch sequence",
+      );
+    }
+  }
+  for (let k = t.loadIndex + 1; k <= t.jmpIndex; k++) {
+    const preds = cfg.pred[k] as number[];
+    if (preds.length !== 1 || preds[0] !== k - 1) {
+      return bad(
+        "unproven-indirect-jump",
+        insns[k] as DecodedInsn,
+        "constant jump table entry",
+        "control flow enters the middle of a jump table dispatch sequence",
+      );
+    }
+  }
+
+  // 3. External/cross-span interior entries must not land inside dispatch tail/pair or bypass setup.
+  if (extraEntryIndices !== null && extraEntryIndices.length > 0) {
+    const canReachLoadWithoutLea = reverseReachableWithout(cfg, t.loadIndex, t.leaIndex);
+    const canReachLoadWithoutBaseDef =
+      t.baseDefIndex !== t.leaIndex ? reverseReachableWithout(cfg, t.loadIndex, t.baseDefIndex) : null;
+    const canReachJmpWithoutLoad = reverseReachableWithout(cfg, t.jmpIndex, t.loadIndex);
+    const canReachAddWithoutBaseLea =
+      t.baseLeaIndex !== null && t.addIndex !== null
+        ? reverseReachableWithout(cfg, t.addIndex, t.baseLeaIndex)
+        : null;
+    for (let ei = 0; ei < extraEntryIndices.length; ei++) {
+      const entryIdx = extraEntryIndices[ei] as number;
+      if (
+        (entryIdx > t.loadIndex && entryIdx <= t.jmpIndex) ||
+        (t.baseDefIndex === t.leaIndex + 1 && entryIdx === t.baseDefIndex)
+      ) {
+        return bad(
+          "unproven-indirect-jump",
+          insns[entryIdx] as DecodedInsn,
+          "constant jump table entry",
+          "external control flow enters the middle of a jump table dispatch sequence",
+        );
+      }
+      if (
+        canReachLoadWithoutLea[entryIdx] === 1 ||
+        (canReachLoadWithoutBaseDef !== null && canReachLoadWithoutBaseDef[entryIdx] === 1) ||
+        canReachJmpWithoutLoad[entryIdx] === 1 ||
+        (canReachAddWithoutBaseLea !== null && canReachAddWithoutBaseLea[entryIdx] === 1)
+      ) {
+        return bad(
+          "unproven-indirect-jump",
+          jmpInsn,
+          "constant jump table dominance",
+          "external interior entry can reach jump table dispatch without passing through its setup",
+        );
+      }
+    }
+  }
+
+  // 5. When a separate AArch64 code-label `adr` supplies the Form C add base, verify it is
+  //    never clobbered on any path from `baseLeaIndex` to `addIndex`.
+  if (
+    t.baseLeaIndex !== null &&
+    t.addIndex !== null &&
+    !isRegUnclobberedBetween(arch, insns, cfg, t.baseLeaIndex, t.addIndex, t.baseReg)
+  ) {
+    return bad(
+      "unproven-indirect-jump",
+      jmpInsn,
+      "constant jump table base",
+      "jump table code base register " + t.baseReg + " may be modified between adr and dispatch add",
+    );
+  }
+
+  return null;
+}
+
 export function verifyJumpTablesPostFlow(
   tables: readonly CertifiedJumpTable[],
   insns: readonly DecodedInsn[],
@@ -1474,84 +1589,10 @@ export function verifyJumpTablesPostFlow(
   for (let i = 0; i < tables.length; i++) {
     const t = tables[i] as CertifiedJumpTable;
     const loadInsn = insns[t.loadIndex] as DecodedInsn;
-    const jmpInsn = insns[t.jmpIndex] as DecodedInsn;
 
-    // 1. Dominance: `lea -> baseDef -> load -> jmp`, plus separate code `adr -> add` if present.
-    if (
-      (t.baseDefIndex !== t.leaIndex && !dominates(cfg, t.leaIndex, t.baseDefIndex)) ||
-      !dominates(cfg, t.baseDefIndex, t.loadIndex) ||
-      !dominates(cfg, t.loadIndex, t.jmpIndex) ||
-      (t.baseLeaIndex !== null && t.addIndex !== null && !dominates(cfg, t.baseLeaIndex, t.addIndex))
-    ) {
-      return bad(
-        "unproven-indirect-jump",
-        jmpInsn,
-        "constant jump table dominance",
-        "jump table dispatch sequence can be bypassed on a control-flow path",
-      );
-    }
-
-    // 2. Single-entry dispatch tail `[load+1 .. jmp]` (and adjacent `adrp+add` pair).
-    if (t.baseDefIndex === t.leaIndex + 1) {
-      const addPreds = cfg.pred[t.baseDefIndex] as number[];
-      if (addPreds.length !== 1 || addPreds[0] !== t.leaIndex) {
-        return bad(
-          "unproven-indirect-jump",
-          insns[t.baseDefIndex] as DecodedInsn,
-          "constant jump table entry",
-          "control flow enters the middle of a jump table dispatch sequence",
-        );
-      }
-    }
-    for (let k = t.loadIndex + 1; k <= t.jmpIndex; k++) {
-      const preds = cfg.pred[k] as number[];
-      if (preds.length !== 1 || preds[0] !== k - 1) {
-        return bad(
-          "unproven-indirect-jump",
-          insns[k] as DecodedInsn,
-          "constant jump table entry",
-          "control flow enters the middle of a jump table dispatch sequence",
-        );
-      }
-    }
-
-    // 3. External/cross-span interior entries must not land inside dispatch tail/pair or bypass setup.
-    if (extraEntryIndices !== null && extraEntryIndices.length > 0) {
-      const canReachLoadWithoutLea = reverseReachableWithout(cfg, t.loadIndex, t.leaIndex);
-      const canReachLoadWithoutBaseDef =
-        t.baseDefIndex !== t.leaIndex ? reverseReachableWithout(cfg, t.loadIndex, t.baseDefIndex) : null;
-      const canReachJmpWithoutLoad = reverseReachableWithout(cfg, t.jmpIndex, t.loadIndex);
-      const canReachAddWithoutBaseLea =
-        t.baseLeaIndex !== null && t.addIndex !== null
-          ? reverseReachableWithout(cfg, t.addIndex, t.baseLeaIndex)
-          : null;
-      for (let ei = 0; ei < extraEntryIndices.length; ei++) {
-        const entryIdx = extraEntryIndices[ei] as number;
-        if (
-          (entryIdx > t.loadIndex && entryIdx <= t.jmpIndex) ||
-          (t.baseDefIndex === t.leaIndex + 1 && entryIdx === t.baseDefIndex)
-        ) {
-          return bad(
-            "unproven-indirect-jump",
-            insns[entryIdx] as DecodedInsn,
-            "constant jump table entry",
-            "external control flow enters the middle of a jump table dispatch sequence",
-          );
-        }
-        if (
-          canReachLoadWithoutLea[entryIdx] === 1 ||
-          (canReachLoadWithoutBaseDef !== null && canReachLoadWithoutBaseDef[entryIdx] === 1) ||
-          canReachJmpWithoutLoad[entryIdx] === 1 ||
-          (canReachAddWithoutBaseLea !== null && canReachAddWithoutBaseLea[entryIdx] === 1)
-        ) {
-          return bad(
-            "unproven-indirect-jump",
-            jmpInsn,
-            "constant jump table dominance",
-            "external interior entry can reach jump table dispatch without passing through its setup",
-          );
-        }
-      }
+    const cfgErr = verifyJumpTableCfgPostFlow(t, insns, cfg, arch, extraEntryIndices);
+    if (cfgErr !== null) {
+      return cfgErr;
     }
 
     // 4. Converged abstract flow state at `loadIndex` MUST prove `tableBaseReg` holds the exact
@@ -1575,21 +1616,6 @@ export function verifyJumpTablesPostFlow(
         "jump table base register " +
           t.tableBaseReg +
           " is not proven to hold the exact read-only table base across all paths",
-      );
-    }
-
-    // 5. When a separate AArch64 code-label `adr` supplies the Form C add base, verify it is
-    //    never clobbered on any path from `baseLeaIndex` to `addIndex`.
-    if (
-      t.baseLeaIndex !== null &&
-      t.addIndex !== null &&
-      !isRegUnclobberedBetween(arch, insns, cfg, t.baseLeaIndex, t.addIndex, t.baseReg)
-    ) {
-      return bad(
-        "unproven-indirect-jump",
-        jmpInsn,
-        "constant jump table base",
-        "jump table code base register " + t.baseReg + " may be modified between adr and dispatch add",
       );
     }
 

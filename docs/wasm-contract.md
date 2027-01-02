@@ -178,11 +178,13 @@ This build implements:
   and `i64` loops, direct and indirect calls, reference types, 32-bit and 64-bit memory
   sub-regions (`read`, `read_write`, `atomic_only`), active data segments, WASI memory effects
   (`wasm32-wasi`), `memory.grow`, overflow-free address bounds, 2-pass sound `alignMod` atomic
-  alignment (`1 | 2 | 4 | 8`) + dominating alignment guards, unshared/browser/timeout `wait`
+  alignment (`1 | 2 | 4 | 8 | 16`) + dominating alignment guards, unshared/browser/timeout `wait`
   refusals (`--worker-only`), unconditional imported-shared active-data and non-atomic `start`
-  refusals, and entry-only leaf ABI preconditions (defaulting to `grantEntryAbi = false` under
-  threads unless `--assume-leaf-abi` and optional `--ptr-align 1|2|4|8` are passed. Threads
-  results report `assumptions` and `race_freedom: "not-checked"`). Hand-authored padded-slot
+  refusals, multi-buffer `(ptr_k, len_k)` pointer provenance with optional `ptr_region` sub-region
+  binding and `disjoint_pairs`, and entry-only leaf ABI preconditions (defaulting to
+  `grantEntryAbi = false` under threads unless `--assume-leaf-abi` and optional
+  `--ptr-align 1|2|4|8|16` are passed. Threads results report `assumptions` and
+  `race_freedom: "not-checked"`). Hand-authored padded-slot
   templates ship for `wasm32-core`, `wasm32-core-simd`, `wasm32-wasi`, `wasm32-browser`,
   `wasm64-core`, `wasm64-core-simd`, `wasm64-browser`, `wasm32-core-threads`,
   `wasm32-browser-threads`, `wasm64-core-threads`, and `wasm64-browser-threads`.

@@ -20,6 +20,7 @@ export default async function Layout({ children }: LayoutProps<"/[lang]">) {
         <footer className={s.wrap}>
           <span className={s.logo} role="img" aria-label="Vercel" />
           <Link href={getLocalizedPath(lang, "/docs")}>Docs</Link>
+          <Link href={getLocalizedPath(lang, "/catalog")}>Catalog</Link>
           <a href="https://github.com/vercel-labs/zerolang">GitHub ↗</a>
         </footer>
       </div>

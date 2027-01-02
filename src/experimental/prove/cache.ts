@@ -114,7 +114,7 @@ export type ProofCacheKeyInputs = {
   proofScope?: string | null;
   blockingContext?: "main" | "worker" | null;
   entryAbiGranted?: boolean | null;
-  ptrAlign?: 1 | 2 | 4 | 8 | null;
+  ptrAlign?: 1 | 2 | 4 | 8 | 16 | null;
   hostMemoryModelUnverified?: boolean | null;
   ownershipPartitionSha256?: string | null;
   relyGuaranteeSha256?: string | null;
