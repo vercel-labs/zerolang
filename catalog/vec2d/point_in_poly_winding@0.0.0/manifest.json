@@ -128,10 +128,13 @@
       "files": {
         "intent.md": "sha256:294c935f42b548d932b565df0aa8c78a5510248ed4e6c68f0031aa77dbf8ebca",
         "tests/public.json": "sha256:1735997cad47ce9b2be7bec1fe4d00438bccc7791c8783631af50e4aa1b5b1bd",
-        "x86_64/code.hex": "sha256:6cc9f44b5824d5075dd1d7115161d6f6fc3cb0107171f5e2f63b803395bdd18c"
+        "x86_64/code.hex": "sha256:6cc9f44b5824d5075dd1d7115161d6f6fc3cb0107171f5e2f63b803395bdd18c",
+        "x86_64/proof.json": "sha256:a2667a802eead2147d5d960dd23a2a6e9e4d398d5df1985ab5d218319f9a61ab",
+        "x86_64/spec.json": "sha256:27a6fc1bd5ff85f27fb08a2378c4b172ef6a57246d13ab043ff5096774b7aa74"
       },
-      "bundle_digest": "sha256:631a472beef1665551b07799f0435bda045e630c5fdf4520d74d8c08f7664385",
-      "tests_digest": "sha256:a7a957cb4a778358e18b8ce7548d6f21a6fcc5e2f457320f190619ea332cfaa0"
+      "bundle_digest": "sha256:dfdaa520fe7c13f7caa4ea4931ba3cb297d16cc9f8044c141c289152f60810c9",
+      "tests_digest": "sha256:a7a957cb4a778358e18b8ce7548d6f21a6fcc5e2f457320f190619ea332cfaa0",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, linux-x86_64, matching arm64/spec.json): mem_unchanged_all, universal collinear-y=0 triangle witness (n=3, py=0, all y_i=0 -> wn=0 over all 2^96 x_i and all px), and edge loop termination."
     },
     "arm64": {
       "id": "vec2d-arm64/point_in_poly_winding",
