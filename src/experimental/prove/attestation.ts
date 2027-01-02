@@ -114,7 +114,8 @@ export type ProofAssumptionCategory =
   | "platform"
   | "model_exclusion"
   | "hardware_timing"
-  | "fp_env";
+  | "fp_env"
+  | "caller_premise";
 
 export type ProofAssumptionEntry = {
   readonly id: string;
@@ -124,15 +125,16 @@ export type ProofAssumptionEntry = {
 };
 
 /**
- * Builds the canonical 4-category assumption ledger for a proof receipt,
+ * Builds the canonical assumption ledger for a proof receipt,
  * surfacing model exclusions, platform/JIT assumptions, hardware timing
- * unattested modes, and floating-point environment assumptions.
+ * unattested modes, floating-point environment assumptions, and caller premises.
  */
 export function buildProofAssumptionLedger(input: {
   target: string;
   sideChannelChecked: boolean;
   fpModel: string | null;
   callerDisjointnessAssumed?: boolean;
+  hasContractRequires?: boolean;
 }): ProofAssumptionEntry[] {
   const entries: ProofAssumptionEntry[] = [
     {
@@ -199,6 +201,15 @@ export function buildProofAssumptionLedger(input: {
       category: "platform",
       attested: false,
       summary: "Standalone native side-channel proof derived ABI and pointer regions strictly from spec.json without a pinned contract.json; caller ABI conformance and pointer disjointness are assumed.",
+    });
+  }
+
+  if (input.hasContractRequires === true) {
+    entries.push({
+      id: "caller_requires_unverified",
+      category: "caller_premise",
+      attested: false,
+      summary: "Contracted entrypoint declares spec.requires preconditions assumed of external ABI callers (must be discharged at verified call sites).",
     });
   }
 
@@ -307,6 +318,7 @@ export type ProofSealPayload = {
   path_coverage: ProofPathCoverage;
   threads?: ProofThreadsSealFields | null;
   assumed_callees?: readonly ProofAssumedCalleeSeal[] | null;
+  caller_premises?: readonly string[] | null;
   assumption_ledger?: readonly ProofAssumptionEntry[] | null;
   solver_provenance?: SolverProvenance | null;
   secondary_solver?: string | null;
@@ -990,6 +1002,13 @@ function canonicalSealInput(p: ProofSealPayload): string {
     }
     ledgerPart = ',"assumption_ledger":[' + lParts.join(",") + "]";
   }
+  let callerPremisesPart = "";
+  if (p.caller_premises !== undefined && p.caller_premises !== null && p.caller_premises.length > 0) {
+    const sortedCp = [...p.caller_premises].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const cpParts: string[] = [];
+    for (let i = 0; i < sortedCp.length; i++) cpParts.push(q(sortedCp[i] as string));
+    callerPremisesPart = ',"caller_premises":[' + cpParts.join(",") + "]";
+  }
   const provPart =
     p.solver_provenance !== undefined && p.solver_provenance !== null
       ? ',"solver_provenance":' + q(p.solver_provenance)
@@ -1104,6 +1123,7 @@ function canonicalSealInput(p: ProofSealPayload): string {
       ',"unknown_arms":' + armsJson(pc.unknown_arms) + "}" +
     threadsPart +
     assumedPart +
+    callerPremisesPart +
     ledgerPart +
     provPart +
     crosscheckPart +

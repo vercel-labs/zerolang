@@ -28,9 +28,13 @@ import {
 import {
   I64_OK,
   I64_OUT,
+  I64_TRAP_DIV_ZERO,
+  I64_TRAP_OVERFLOW,
   i64Add,
+  i64DivS,
   i64DivU,
   i64Mul,
+  i64RemS,
   i64RemU,
   i64Shl,
   i64ShrS,
@@ -58,6 +62,11 @@ import {
 } from "./fp-ieee.ts";
 import {
   DEFAULT_QUANTIFIER_CAP,
+  foldCountSpecExpr,
+  foldElemSort,
+  foldElemWidth,
+  foldMemKind,
+  loadExprSort,
   type CaseEvalOutcome,
   type ClauseOutcome,
   type ConcreteEvalCase,
@@ -67,6 +76,7 @@ import {
   type RoutineSpec,
   type SpecExpr,
   type SpecFold,
+  type SpecLoadSort,
   type SpecParam,
   type SpecResult,
   type SpecSort,
@@ -101,6 +111,7 @@ type RuntimeEnv = {
   acc: EvalVal | null;
   elem: EvalVal | null;
   elem2: EvalVal | null;
+  idx: EvalVal | null;
   budget: WorkBudget;
   spans: { name: string; len: number }[];
 };
@@ -159,9 +170,54 @@ function err(code: string, message: string): EvalResult {
 
 function maskToSort(u: U65, sort: SpecSort): U65 {
   if (sort === "u8") return { lo: u.lo & 0xff, hi: 0, bit64: 0 };
+  if (sort === "u16") return { lo: u.lo & 0xffff, hi: 0, bit64: 0 };
   if (sort === "u32") return { lo: u.lo >>> 0, hi: 0, bit64: 0 };
   if (sort === "u64") return { lo: u.lo >>> 0, hi: u.hi >>> 0, bit64: 0 };
   return { lo: u.lo >>> 0, hi: u.hi >>> 0, bit64: u.bit64 & 1 };
+}
+
+function signBitOf(sort: SpecSort, u: U65): number {
+  if (sort === "u8") return (u.lo >>> 7) & 1;
+  if (sort === "u16") return (u.lo >>> 15) & 1;
+  if (sort === "u32") return (u.lo >>> 31) & 1;
+  if (sort === "u64") return (u.hi >>> 31) & 1;
+  return u.bit64 & 1;
+}
+
+function cmpSigned(sort: SpecSort, a: U65, b: U65): number {
+  const sa = signBitOf(sort, a);
+  const sb = signBitOf(sort, b);
+  if (sa !== sb) return sa === 1 ? -1 : 1;
+  return cmpU65(a, b);
+}
+
+function readLeVal(bytes: Uint8Array, off: number, width: 1 | 2 | 4 | 8, sort: SpecLoadSort): EvalVal {
+  if (width === 1) {
+    return { sort, u: { lo: bytes[off] as number, hi: 0, bit64: 0 }, b: false };
+  }
+  if (width === 2) {
+    const lo = ((bytes[off] as number) | ((bytes[off + 1] as number) << 8)) & 0xffff;
+    return { sort, u: { lo: lo >>> 0, hi: 0, bit64: 0 }, b: false };
+  }
+  if (width === 4) {
+    const lo =
+      ((bytes[off] as number) |
+        ((bytes[off + 1] as number) << 8) |
+        ((bytes[off + 2] as number) << 16) |
+        ((bytes[off + 3] as number) << 24)) >>> 0;
+    return { sort, u: { lo, hi: 0, bit64: 0 }, b: false };
+  }
+  const lo =
+    ((bytes[off] as number) |
+      ((bytes[off + 1] as number) << 8) |
+      ((bytes[off + 2] as number) << 16) |
+      ((bytes[off + 3] as number) << 24)) >>> 0;
+  const hi =
+    ((bytes[off + 4] as number) |
+      ((bytes[off + 5] as number) << 8) |
+      ((bytes[off + 6] as number) << 16) |
+      ((bytes[off + 7] as number) << 24)) >>> 0;
+  return { sort, u: { lo, hi, bit64: 0 }, b: false };
 }
 
 export function cmpU65(a: U65, b: U65): number {
@@ -242,6 +298,9 @@ function findFold(list: readonly SpecFold[], name: string): SpecFold | null {
 }
 
 function evalBinary(op: string, sort: SpecSort, a: U65, b: U65): EvalResult {
+  if (sort === "u128" || sort === "v128") {
+    return err("eval-unsupported-expr", `${sort} operator '${op}' is not supported in scalar concrete eval`);
+  }
   if (sort === "u65") {
     if (op === "add") return okBv("u65", addU65(a, b));
     if (op === "sub") return okBv("u65", subU65(a, b));
@@ -250,11 +309,15 @@ function evalBinary(op: string, sort: SpecSort, a: U65, b: U65): EvalResult {
     if (op === "bitxor") return okBv("u65", { lo: (a.lo ^ b.lo) >>> 0, hi: (a.hi ^ b.hi) >>> 0, bit64: a.bit64 ^ b.bit64 });
     return err("eval-unsupported-u65-op", `operator '${op}' is not supported on sort u65 in concrete evaluator`);
   }
-  if (sort === "u8" || sort === "u32") {
-    const mask = sort === "u8" ? 0xff : 0xffffffff;
-    const width = sort === "u8" ? 8 : 32;
+  if (sort === "u8" || sort === "u16" || sort === "u32") {
+    const mask = sort === "u8" ? 0xff : sort === "u16" ? 0xffff : 0xffffffff;
+    const width = sort === "u8" ? 8 : sort === "u16" ? 16 : 32;
     const av = (a.lo & mask) >>> 0;
     const bv = (b.lo & mask) >>> 0;
+    const signShift = 32 - width;
+    const sa = (av << signShift) >> signShift;
+    const sb = (bv << signShift) >> signShift;
+    const intMin = width === 32 ? -2147483648 : -(1 << (width - 1));
     let out = 0;
     if (op === "add") out = (av + bv) & mask;
     else if (op === "sub") out = (av - bv) & mask;
@@ -265,14 +328,21 @@ function evalBinary(op: string, sort: SpecSort, a: U65, b: U65): EvalResult {
     } else if (op === "urem") {
       if (bv === 0) return err("eval-div-zero", `remainder by zero in ${sort} urem`);
       out = (av % bv) & mask;
+    } else if (op === "sdiv") {
+      if (sb === 0) return err("eval-div-zero", `division by zero in ${sort} sdiv`);
+      if (sa === intMin && sb === -1) return err("eval-sdiv-overflow", `signed division overflow (INT_MIN / -1) in ${sort} sdiv`);
+      out = Math.trunc(sa / sb) & mask;
+    } else if (op === "srem") {
+      if (sb === 0) return err("eval-div-zero", `remainder by zero in ${sort} srem`);
+      if (sa === intMin && sb === -1) return err("eval-sdiv-overflow", `signed remainder overflow (INT_MIN % -1) in ${sort} srem`);
+      out = (sa % sb) & mask;
     } else if (op === "bitand") out = (av & bv) & mask;
     else if (op === "bitor") out = (av | bv) & mask;
     else if (op === "bitxor") out = (av ^ bv) & mask;
     else if (op === "shl") out = (av << (bv & (width - 1))) & mask;
     else if (op === "lshr") out = (av >>> (bv & (width - 1))) & mask;
     else if (op === "ashr") {
-      const signed = sort === "u8" ? ((av << 24) >> 24) : (av | 0);
-      out = (signed >> (bv & (width - 1))) & mask;
+      out = (sa >> (bv & (width - 1))) & mask;
     }
     return okBv(sort, { lo: out >>> 0, hi: 0, bit64: 0 });
   }
@@ -297,6 +367,25 @@ function evalBinary(op: string, sort: SpecSort, a: U65, b: U65): EvalResult {
   if (op === "urem") {
     const rc = i64RemU(a.lo, a.hi, b.lo, b.hi);
     if (rc !== I64_OK) return err("eval-div-zero", "remainder by zero in u64 urem");
+    return okBv("u64", { lo: I64_OUT[0] as number, hi: I64_OUT[1] as number, bit64: 0 });
+  }
+  if (op === "sdiv") {
+    const rc = i64DivS(a.lo, a.hi, b.lo, b.hi);
+    if (rc === I64_TRAP_DIV_ZERO) return err("eval-div-zero", "division by zero in u64 sdiv");
+    if (rc === I64_TRAP_OVERFLOW) return err("eval-sdiv-overflow", "signed division overflow (INT64_MIN / -1) in u64 sdiv");
+    return okBv("u64", { lo: I64_OUT[0] as number, hi: I64_OUT[1] as number, bit64: 0 });
+  }
+  if (op === "srem") {
+    if (
+      (a.lo >>> 0) === 0 &&
+      (a.hi >>> 0) === 0x80000000 &&
+      (b.lo >>> 0) === 0xffffffff &&
+      (b.hi >>> 0) === 0xffffffff
+    ) {
+      return err("eval-sdiv-overflow", "signed remainder overflow (INT64_MIN % -1) in u64 srem");
+    }
+    const rc = i64RemS(a.lo, a.hi, b.lo, b.hi);
+    if (rc === I64_TRAP_DIV_ZERO) return err("eval-div-zero", "remainder by zero in u64 srem");
     return okBv("u64", { lo: I64_OUT[0] as number, hi: I64_OUT[1] as number, bit64: 0 });
   }
   if (op === "bitand") return okBv("u64", { lo: (a.lo & b.lo) >>> 0, hi: (a.hi & b.hi) >>> 0, bit64: 0 });
@@ -350,7 +439,13 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
     case "elem2":
       if (env.elem2 === null) return err("eval-invalid", "elem2 outside two-pointer fold");
       return { ok: true, val: env.elem2 };
+    case "idx":
+      if (env.idx === null) return err("eval-invalid", "idx outside fold");
+      return { ok: true, val: env.idx };
     case "lit":
+      if (expr.sort === "u128" || expr.sort === "v128") {
+        return err("eval-unsupported-expr", `${expr.sort} literal is not supported in scalar concrete eval`);
+      }
       return expr.sort === "bool" ? okBool(expr.boolValue) : okBv(expr.sort, expr.value);
     case "bin": {
       const a = evalExpr(expr.a, env);
@@ -368,16 +463,21 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
     case "zext": {
       const x = evalExpr(expr.x, env);
       if (!x.ok) return x;
+      if (expr.target === "u128") return err("eval-unsupported-expr", "zext to u128 is not supported in scalar concrete eval");
       return okBv(expr.target, { lo: x.val.u.lo >>> 0, hi: x.val.u.hi >>> 0, bit64: x.val.u.bit64 });
     }
     case "sext": {
       const x = evalExpr(expr.x, env);
       if (!x.ok) return x;
+      if (expr.target === "u128") return err("eval-unsupported-expr", "sext to u128 is not supported in scalar concrete eval");
       const u = x.val.u;
       let ext: U65;
       if (x.val.sort === "u8") {
         const neg = (u.lo & 0x80) !== 0;
         ext = neg ? { lo: (u.lo | 0xffffff00) >>> 0, hi: 0xffffffff, bit64: 1 } : { lo: u.lo & 0xff, hi: 0, bit64: 0 };
+      } else if (x.val.sort === "u16") {
+        const neg = (u.lo & 0x8000) !== 0;
+        ext = neg ? { lo: (u.lo | 0xffff0000) >>> 0, hi: 0xffffffff, bit64: 1 } : { lo: u.lo & 0xffff, hi: 0, bit64: 0 };
       } else if (x.val.sort === "u32") {
         const neg = (u.lo & 0x80000000) !== 0;
         ext = neg ? { lo: u.lo >>> 0, hi: 0xffffffff, bit64: 1 } : { lo: u.lo >>> 0, hi: 0, bit64: 0 };
@@ -402,6 +502,13 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       if (a.val.sort === "bool") {
         const eq = a.val.b === b.val.b;
         return okBool(expr.cmpOp === "eq" ? eq : !eq);
+      }
+      if (expr.cmpOp === "slt" || expr.cmpOp === "sle" || expr.cmpOp === "sgt" || expr.cmpOp === "sge") {
+        const cs = cmpSigned(a.val.sort, a.val.u, b.val.u);
+        if (expr.cmpOp === "slt") return okBool(cs < 0);
+        if (expr.cmpOp === "sle") return okBool(cs <= 0);
+        if (expr.cmpOp === "sgt") return okBool(cs > 0);
+        return okBool(cs >= 0);
       }
       const c = cmpU65(a.val.u, b.val.u);
       if (expr.cmpOp === "eq") return okBool(c === 0);
@@ -452,20 +559,7 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
           `${expr.mem} load of ${String(expr.width)}B at ${expr.ptr}+${offNum === null ? "overflow" : String(offNum)} exceeds declared span ${String(limit)}`,
         );
       }
-      if (expr.width === 1) {
-        return okBv("u8", { lo: bytes[offNum] as number, hi: 0, bit64: 0 });
-      }
-      const lo =
-        ((bytes[offNum] as number) |
-          ((bytes[offNum + 1] as number) << 8) |
-          ((bytes[offNum + 2] as number) << 16) |
-          ((bytes[offNum + 3] as number) << 24)) >>> 0;
-      const hi =
-        ((bytes[offNum + 4] as number) |
-          ((bytes[offNum + 5] as number) << 8) |
-          ((bytes[offNum + 6] as number) << 16) |
-          ((bytes[offNum + 7] as number) << 24)) >>> 0;
-      return okBv("u64", { lo, hi, bit64: 0 });
+      return { ok: true, val: readLeVal(bytes, offNum, expr.width, loadExprSort(expr)) };
     }
     case "quant": {
       const enterErr = chargeStep(env.budget, expr.quant);
@@ -512,15 +606,15 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       if (foldPtr2 !== null && buf2 === null) {
         return err("eval-missing-buffer", `missing fold ptr2 buffer '${foldPtr2}'`);
       }
-      const cntBinding = findScalar(env.caseData.scalars, fold.count);
-      if (cntBinding === null) return err("eval-missing-input", `missing fold count parameter '${fold.count}'`);
-      if (cmpU65(cntBinding.value, MAX_U64) >= 0) {
+      const cntRes = evalExpr(foldCountSpecExpr(fold), env);
+      if (!cntRes.ok) return cntRes;
+      if (cmpU65(cntRes.val.u, MAX_U64) >= 0) {
         return err("concrete-eval-bound", `fold '${fold.name}' count must be strictly below 2^64 - 1`);
       }
       const idxRes = evalExpr(expr.index, env);
       if (!idxRes.ok) return idxRes;
-      if (cmpU65(idxRes.val.u, cntBinding.value) > 0) {
-        return err("out-of-span-load", `fold '${fold.name}' index exceeds declared count parameter '${fold.count}'`);
+      if (cmpU65(idxRes.val.u, cntRes.val.u) > 0) {
+        return err("out-of-span-load", `fold '${fold.name}' index exceeds declared fold count`);
       }
       const n = toSafeNumber(idxRes.val.u);
       if (n === null || n > env.budget.limit - env.budget.spent) {
@@ -529,15 +623,20 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
           `fold '${fold.name}' index exceeds shared evaluation work budget (${String(env.budget.limit)} steps)`,
         );
       }
-      const elemWidth = fold.elem === "u8" ? 1 : 8;
+      const elemWidth = foldElemWidth(fold.elem);
+      const elemSort = foldElemSort(fold.elem);
+      const isPostFold = foldMemKind(fold) === "post";
+      const srcBytes = isPostFold ? buf.postBytes : buf.preBytes;
       const declSpan = lookupSpan(env.spans, fold.ptr);
-      const spanLimit = declSpan !== null && declSpan < buf.preBytes.length ? declSpan : buf.preBytes.length;
+      const spanLimit = declSpan !== null && declSpan < srcBytes.length ? declSpan : srcBytes.length;
       if (n * elemWidth > spanLimit) {
         return err("out-of-span-load", `fold '${fold.name}' reads ${String(n * elemWidth)}B past declared span ${String(spanLimit)}`);
       }
+      let srcBytes2: Uint8Array | null = null;
       if (foldPtr2 !== null && buf2 !== null) {
+        srcBytes2 = isPostFold ? buf2.postBytes : buf2.preBytes;
         const declSpan2 = lookupSpan(env.spans, foldPtr2);
-        const spanLimit2 = declSpan2 !== null && declSpan2 < buf2.preBytes.length ? declSpan2 : buf2.preBytes.length;
+        const spanLimit2 = declSpan2 !== null && declSpan2 < srcBytes2.length ? declSpan2 : srcBytes2.length;
         if (n * elemWidth > spanLimit2) {
           return err("out-of-span-load", `fold '${fold.name}' ptr2 reads ${String(n * elemWidth)}B past declared span ${String(spanLimit2)}`);
         }
@@ -548,57 +647,29 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       const prevAcc = env.acc;
       const prevElem = env.elem;
       const prevElem2 = env.elem2;
+      const prevIdx = env.idx;
       for (let i = 0; i < n; i++) {
         const budgetErr = chargeStep(env.budget, `fold '${fold.name}'`);
         if (budgetErr !== null) {
           env.acc = prevAcc;
           env.elem = prevElem;
           env.elem2 = prevElem2;
+          env.idx = prevIdx;
           return err("concrete-eval-bound", budgetErr);
         }
         const off = i * elemWidth;
-        let elemVal: EvalVal;
-        if (elemWidth === 1) {
-          elemVal = { sort: "u8", u: { lo: buf.preBytes[off] as number, hi: 0, bit64: 0 }, b: false };
-        } else {
-          const lo =
-            ((buf.preBytes[off] as number) |
-              ((buf.preBytes[off + 1] as number) << 8) |
-              ((buf.preBytes[off + 2] as number) << 16) |
-              ((buf.preBytes[off + 3] as number) << 24)) >>> 0;
-          const hi =
-            ((buf.preBytes[off + 4] as number) |
-              ((buf.preBytes[off + 5] as number) << 8) |
-              ((buf.preBytes[off + 6] as number) << 16) |
-              ((buf.preBytes[off + 7] as number) << 24)) >>> 0;
-          elemVal = { sort: "u64", u: { lo, hi, bit64: 0 }, b: false };
-        }
-        let elem2Val: EvalVal | null = null;
-        if (buf2 !== null) {
-          if (elemWidth === 1) {
-            elem2Val = { sort: "u8", u: { lo: buf2.preBytes[off] as number, hi: 0, bit64: 0 }, b: false };
-          } else {
-            const lo2 =
-              ((buf2.preBytes[off] as number) |
-                ((buf2.preBytes[off + 1] as number) << 8) |
-                ((buf2.preBytes[off + 2] as number) << 16) |
-                ((buf2.preBytes[off + 3] as number) << 24)) >>> 0;
-            const hi2 =
-              ((buf2.preBytes[off + 4] as number) |
-                ((buf2.preBytes[off + 5] as number) << 8) |
-                ((buf2.preBytes[off + 6] as number) << 16) |
-                ((buf2.preBytes[off + 7] as number) << 24)) >>> 0;
-            elem2Val = { sort: "u64", u: { lo: lo2, hi: hi2, bit64: 0 }, b: false };
-          }
-        }
+        const elemVal = readLeVal(srcBytes, off, elemWidth, elemSort);
+        const elem2Val = srcBytes2 !== null ? readLeVal(srcBytes2, off, elemWidth, elemSort) : null;
         env.acc = acc;
         env.elem = elemVal;
         env.elem2 = elem2Val;
+        env.idx = { sort: "u64", u: u65FromSafeInt(i), b: false };
         const stepRes = evalExpr(fold.step, env);
         if (!stepRes.ok) {
           env.acc = prevAcc;
           env.elem = prevElem;
           env.elem2 = prevElem2;
+          env.idx = prevIdx;
           return stepRes;
         }
         acc = stepRes.val;
@@ -606,6 +677,7 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       env.acc = prevAcc;
       env.elem = prevElem;
       env.elem2 = prevElem2;
+      env.idx = prevIdx;
       return { ok: true, val: acc };
     }
     case "mem_unchanged_all": {
@@ -641,6 +713,42 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
         if (scanErr !== null) return err("concrete-eval-bound", scanErr);
         for (let j = 0; j < buf.preBytes.length; j++) {
           const inAllowed = buf.name === expr.ptr && j >= offNum && j < offNum + lenNum;
+          if (!inAllowed && buf.preBytes[j] !== buf.postBytes[j]) return okBool(false);
+        }
+      }
+      return okBool(true);
+    }
+    case "frame_outside_many": {
+      const enterErr = chargeStep(env.budget, "frame_outside_many");
+      if (enterErr !== null) return err("concrete-eval-bound", enterErr);
+      const resolved: { ptr: string; off: number; len: number }[] = [];
+      for (let r = 0; r < expr.regions.length; r++) {
+        const reg = expr.regions[r]!;
+        const offRes = evalExpr(reg.off, env);
+        if (!offRes.ok) return offRes;
+        const lenRes = evalExpr(reg.len, env);
+        if (!lenRes.ok) return lenRes;
+        const offNum = toSafeNumber(offRes.val.u);
+        const lenNum = toSafeNumber(lenRes.val.u);
+        if (offNum === null || lenNum === null) {
+          return err("concrete-eval-bound", "frame_outside_many bounds exceed safe integer");
+        }
+        resolved.push({ ptr: reg.ptr, off: offNum, len: lenNum });
+      }
+      for (let i = 0; i < env.caseData.buffers.length; i++) {
+        const buf = env.caseData.buffers[i] as EvalBufferCase;
+        if (buf.preBytes.length !== buf.postBytes.length) return okBool(false);
+        const scanErr = chargeSteps(env.budget, buf.preBytes.length, "frame_outside_many");
+        if (scanErr !== null) return err("concrete-eval-bound", scanErr);
+        for (let j = 0; j < buf.preBytes.length; j++) {
+          let inAllowed = false;
+          for (let r = 0; r < resolved.length; r++) {
+            const reg = resolved[r]!;
+            if (buf.name === reg.ptr && j >= reg.off && j < reg.off + reg.len) {
+              inAllowed = true;
+              break;
+            }
+          }
           if (!inAllowed && buf.preBytes[j] !== buf.postBytes[j]) return okBool(false);
         }
       }
@@ -734,6 +842,8 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
     }
     case "vec4f_lane":
       return { ok: false, code: "eval-unsupported-expr", message: "vec4f_lane is not supported in scalar concrete eval" };
+    case "vec2d_lane":
+      return { ok: false, code: "eval-unsupported-expr", message: "vec2d_lane is not supported in scalar concrete eval" };
     case "reg":
     case "flag":
     case "vec_broadcast_eq":
@@ -875,6 +985,7 @@ function evaluateCaseWithBudget(spec: RoutineSpec, c: ConcreteEvalCase, budget: 
     acc: null,
     elem: null,
     elem2: null,
+    idx: null,
     budget,
     spans: boundRes.spans,
   };

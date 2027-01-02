@@ -181,14 +181,14 @@ test("negative schema fixtures fail closed: unknown key, duplicate key, reg op, 
   assert.equal(r5.ok, false);
   if (!r5.ok) assert.equal(r5.code, "spec-unsupported-syscall");
 
-  // Non-empty requires with --contract refused
+  // Non-empty requires with --contract is accepted (discharged at callee sites; CONDITIONAL_PROVED at top-level entrypoints)
   const memchrContract = JSON.stringify(readCatalogContract(join(ROOT, "catalog/core/memchr@0.0.0/x86_64")));
   const r6 = parseAndValidateSpec(
     JSON.stringify({ schema: "zerolang-spec-v1", requires: [{ op: "lit", sort: "bool", v: true }], ensures: [{ op: "lit", sort: "bool", v: true }] }),
     memchrContract,
   );
-  assert.equal(r6.ok, false);
-  if (!r6.ok) assert.equal(r6.code, "spec-requires-with-contract");
+  assert.equal(r6.ok, true);
+  if (r6.ok) assert.equal(r6.spec.requires.length, 1);
 });
 
 test("negative evaluator fixtures fail closed: out-of-span load, iteration cap, wrong output, frame_outside violation", () => {

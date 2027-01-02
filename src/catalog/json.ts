@@ -168,8 +168,8 @@ function parseNumber(cur: Cursor): JsonParseResult {
   return { ok: true, value: { kind: "num", value } };
 }
 
-function parseValue(cur: Cursor, depth: number): JsonParseResult {
-  if (depth > MAX_JSON_DEPTH) {
+function parseValue(cur: Cursor, depth: number, maxDepth: number): JsonParseResult {
+  if (depth > maxDepth) {
     return { ok: false, message: "JSON nesting depth exceeded", offset: cur.pos };
   }
   skipWs(cur);
@@ -207,7 +207,7 @@ function parseValue(cur: Cursor, depth: number): JsonParseResult {
       return { ok: true, value: { kind: "arr", items } };
     }
     while (true) {
-      const elem = parseValue(cur, depth + 1);
+      const elem = parseValue(cur, depth + 1, maxDepth);
       if (elem.ok === false) return elem;
       items.push(elem.value);
       skipWs(cur);
@@ -253,7 +253,7 @@ function parseValue(cur: Cursor, depth: number): JsonParseResult {
         return { ok: false, message: "expected ':' after object key", offset: cur.pos };
       }
       cur.pos += 1;
-      const valRes = parseValue(cur, depth + 1);
+      const valRes = parseValue(cur, depth + 1, maxDepth);
       if (valRes.ok === false) return valRes;
       keys.push(keyRes.value);
       values.push(valRes.value);
@@ -275,15 +275,22 @@ function parseValue(cur: Cursor, depth: number): JsonParseResult {
   return { ok: false, message: "unexpected token in JSON", offset: cur.pos };
 }
 
-export function parseJson(text: string, maxChars: number = MAX_JSON_CHARS): JsonParseResult {
+export function parseJson(
+  text: string,
+  maxChars: number = MAX_JSON_CHARS,
+  maxDepth: number = MAX_JSON_DEPTH,
+): JsonParseResult {
   if (!Number.isSafeInteger(maxChars) || maxChars <= 0) {
     return { ok: false, message: `invalid JSON maxChars limit: ${String(maxChars)}`, offset: 0 };
+  }
+  if (!Number.isSafeInteger(maxDepth) || maxDepth <= 0) {
+    return { ok: false, message: `invalid JSON maxDepth limit: ${String(maxDepth)}`, offset: 0 };
   }
   if (text.length > maxChars) {
     return { ok: false, message: `JSON input exceeds ${String(maxChars)} characters`, offset: 0 };
   }
   const cur: Cursor = { text, pos: 0 };
-  const result = parseValue(cur, 0);
+  const result = parseValue(cur, 0, maxDepth);
   if (result.ok === false) {
     return result;
   }

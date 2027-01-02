@@ -6,7 +6,20 @@
  * read-only disassembly lens.
  */
 import { computeBindingsSha256, type ProofHints } from "./hints.ts";
-import type { RoutineSpec, SpecBinaryOp, SpecByteSpanRef, SpecCmpOp, SpecExpr, SpecParam, SpecResult, SpecSpanExpr, U65 } from "./types.ts";
+import {
+  foldCountSpecExpr,
+  foldMemKind,
+  loadExprSort,
+  type RoutineSpec,
+  type SpecBinaryOp,
+  type SpecByteSpanRef,
+  type SpecCmpOp,
+  type SpecExpr,
+  type SpecParam,
+  type SpecResult,
+  type SpecSpanExpr,
+  type U65,
+} from "./types.ts";
 
 function formatU65(v: U65): string {
   if (v.bit64 === 0 && v.hi === 0) return String(v.lo >>> 0);
@@ -24,6 +37,8 @@ function binSymbol(op: SpecBinaryOp): string {
   if (op === "mul") return "*";
   if (op === "udiv") return "/";
   if (op === "urem") return "%";
+  if (op === "sdiv") return "/s";
+  if (op === "srem") return "%s";
   if (op === "bitand") return "&";
   if (op === "bitor") return "|";
   if (op === "bitxor") return "^";
@@ -38,7 +53,11 @@ function cmpSymbol(op: SpecCmpOp): string {
   if (op === "ult") return "<";
   if (op === "ule") return "<=";
   if (op === "ugt") return ">";
-  return ">=";
+  if (op === "uge") return ">=";
+  if (op === "slt") return "<s";
+  if (op === "sle") return "<=s";
+  if (op === "sgt") return ">s";
+  return ">=s";
 }
 
 export function formatExpr(expr: SpecExpr): string {
@@ -59,6 +78,8 @@ export function formatExpr(expr: SpecExpr): string {
       return "elem";
     case "elem2":
       return "elem2";
+    case "idx":
+      return "idx";
     case "lit":
       return expr.sort === "bool" ? (expr.boolValue ? "true" : "false") : expr.raw;
     case "bin":
@@ -92,7 +113,7 @@ export function formatExpr(expr: SpecExpr): string {
     case "ite":
       return "(if " + formatExpr(expr.cond) + " then " + formatExpr(expr.thenExpr) + " else " + formatExpr(expr.elseExpr) + ")";
     case "load": {
-      const tag = expr.width === 1 ? "u8" : "u64";
+      const tag = loadExprSort(expr);
       return tag + "_" + expr.mem + "(" + expr.ptr + ", " + formatExpr(expr.off) + ")";
     }
     case "quant":
@@ -103,6 +124,14 @@ export function formatExpr(expr: SpecExpr): string {
       return "mem_unchanged_all(outside priv_stack)";
     case "frame_outside":
       return "frame_outside(" + expr.ptr + ", " + formatExpr(expr.off) + ", " + formatExpr(expr.len) + ")";
+    case "frame_outside_many": {
+      const rParts: string[] = [];
+      for (let i = 0; i < expr.regions.length; i++) {
+        const reg = expr.regions[i]!;
+        rParts.push("(" + reg.ptr + ", " + formatExpr(reg.off) + ", " + formatExpr(reg.len) + ")");
+      }
+      return "frame_outside_many(" + rParts.join(", ") + ")";
+    }
     case "reg":
       return "reg(" + expr.name + ")";
     case "flag":
@@ -129,6 +158,8 @@ export function formatExpr(expr: SpecExpr): string {
       return "fp_" + expr.kind + "<" + expr.toSort + ">(" + formatExpr(expr.x) + ")";
     case "vec4f_lane":
       return "vec4f_lane(" + formatExpr(expr.x) + ", " + String(expr.lane) + ")";
+    case "vec2d_lane":
+      return "vec2d_lane(" + formatExpr(expr.x) + ", " + String(expr.lane) + ")";
   }
 }
 
@@ -233,7 +264,9 @@ export function formatSpecInfix(spec: RoutineSpec, hints?: ProofHints | null): s
   for (let i = 0; i < spec.folds.length; i++) {
     const f = spec.folds[i] as (typeof spec.folds)[number];
     const ptrs = f.ptr2 !== undefined && f.ptr2 !== null ? f.ptr + ", " + f.ptr2 : f.ptr;
-    lines.push("  fold " + f.name + "(" + ptrs + ", " + f.count + ", " + f.elem + "): init=" + formatExpr(f.init) + " step=" + formatExpr(f.step));
+    const cntStr = f.count !== null ? f.count : formatExpr(f.rawCountExpr ?? foldCountSpecExpr(f));
+    const memTag = foldMemKind(f) === "post" ? ", post" : "";
+    lines.push("  fold " + f.name + "(" + ptrs + ", " + cntStr + ", " + f.elem + memTag + "): init=" + formatExpr(f.init) + " step=" + formatExpr(f.step));
   }
   for (let i = 0; i < spec.lets.length; i++) {
     const l = spec.lets[i] as (typeof spec.lets)[number];

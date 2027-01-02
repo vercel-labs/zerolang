@@ -81,7 +81,22 @@ import {
   type SmtVcKind,
   type VcEmitResult,
 } from "./smt-x64.ts";
-import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
+import {
+  foldCountSpecExpr,
+  foldElemSort,
+  foldElemWidth,
+  foldMemKind,
+  loadExprSort,
+  type RoutineSpec,
+  type SpecByteSpanRef,
+  type SpecExpr,
+  type SpecFold,
+  type SpecParam,
+  type SpecResult,
+  type SpecSort,
+  type SpecSpanExpr,
+  type U65,
+} from "./types.ts";
 
 const ABI_PARAM_REGS: readonly string[] = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"];
 const ABI_RET_REGS: readonly string[] = ["x0", "x1"];
@@ -169,6 +184,7 @@ function bvZero(width: number): string {
 
 function bvAllOnes(width: number): string {
   if (width === 128) return "#xffffffffffffffffffffffffffffffff";
+  if (width === 65) return "(concat #b1 #xffffffffffffffff)";
   if (width === 64) return "#xffffffffffffffff";
   if (width === 32) return "#xffffffff";
   if (width === 16) return "#xffff";
@@ -177,10 +193,23 @@ function bvAllOnes(width: number): string {
   return "(bvnot (_ bv0 " + String(width) + "))";
 }
 
-function u65ToSmt(u: U65, sort: SpecSort): string {
+function bvIntMin(width: number): string {
+  if (width === 8) return "#x80";
+  if (width === 16) return "#x8000";
+  if (width === 32) return "#x80000000";
+  if (width === 64) return "#x8000000000000000";
+  if (width === 65) return "(concat #b1 #x0000000000000000)";
+  return "#x80000000000000000000000000000000";
+}
+
+function u65ToSmt(u: U65, sort: SpecSort, hex128?: string): string {
   if (sort === "u8") return bv8Hex(u.lo);
+  if (sort === "u16") return "#x" + hexPad(u.lo & 0xffff, 4);
   if (sort === "u32" || sort === "f32") return bv32Hex(u.lo);
   if (sort === "u64" || sort === "f64") return bv64Hex(u.lo, u.hi);
+  if (sort === "u128" || sort === "v128") {
+    return "#x" + (hex128 !== undefined ? hex128 : "0000000000000000" + hexPad(u.hi >>> 0, 8) + hexPad(u.lo >>> 0, 8));
+  }
   return "(concat " + (u.bit64 !== 0 ? "#b1" : "#b0") + " " + bv64Hex(u.lo, u.hi) + ")";
 }
 
@@ -567,18 +596,18 @@ function writeGprIdx(st: Arm64SymState, index: number, val: string, is64: boolea
 
 /** Reads an AArch64 register by spelling (`xN`/`sp`, `wN`/`wsp`, `sN`, `dN`) at the requested spec sort. */
 function readRegForSort(st: Arm64SymState, name: string, sort: SpecSort): string | null {
-  if (sort === "f32" || sort === "f64" || sort === "vec4f") {
+  if (sort === "f32" || sort === "f64" || sort === "vec4f" || sort === "vec2d" || sort === "v128") {
     const m = name.match(/^[sdv](\d+)$/);
     if (m === null || st.vecs === null) return null;
     const idx = Number(m[1]);
     if (!Number.isInteger(idx) || idx < 0 || idx > 31) return null;
     const v = st.vecs.get(ARM64_REG_V[idx] as string);
     if (v === undefined) return null;
-    if (sort === "vec4f") return v;
+    if (sort === "vec4f" || sort === "vec2d" || sort === "v128") return v;
     return sort === "f32" ? "((_ extract 31 0) " + v + ")" : "((_ extract 63 0) " + v + ")";
   }
   if (name === "xzr") return sort === "u64" ? bvZero(64) : null;
-  if (name === "wzr") return sort === "u32" ? bvZero(32) : sort === "u8" ? bvZero(8) : null;
+  if (name === "wzr") return sort === "u32" ? bvZero(32) : sort === "u16" ? bvZero(16) : sort === "u8" ? bvZero(8) : null;
   const base = canonicalArm64RegBase(name);
   if (base === null) return null;
   const full = st.regs.get(base);
@@ -589,6 +618,9 @@ function readRegForSort(st: Arm64SymState, name: string, sort: SpecSort): string
   }
   if (sort === "u32") {
     return isW ? "((_ extract 31 0) " + full + ")" : null;
+  }
+  if (sort === "u16") {
+    return isW && base !== "sp" ? "((_ extract 15 0) " + full + ")" : null;
   }
   if (sort === "u8") {
     return isW && base !== "sp" ? "((_ extract 7 0) " + full + ")" : null;
@@ -643,6 +675,7 @@ function hintExprUsesVec(expr: SpecExpr): boolean {
     case "acc":
     case "elem":
     case "elem2":
+    case "idx":
     case "lit":
     case "mem_unchanged_all":
     case "reg":
@@ -665,6 +698,7 @@ function hintExprUsesVec(expr: SpecExpr): boolean {
     case "fp_pred":
     case "fp_cast":
     case "vec4f_lane":
+    case "vec2d_lane":
       return hintExprUsesVec(expr.x);
     case "and":
     case "or": {
@@ -683,6 +717,8 @@ function hintExprUsesVec(expr: SpecExpr): boolean {
       return hintExprUsesVec(expr.index);
     case "frame_outside":
       return hintExprUsesVec(expr.off) || hintExprUsesVec(expr.len);
+    case "frame_outside_many":
+      return expr.regions.some((r) => hintExprUsesVec(r.off) || hintExprUsesVec(r.len));
   }
 }
 
@@ -1399,16 +1435,23 @@ function applyArm64HoareCalleeSummary(
   // Declare callee-scoped fold UFs and axioms against pre-call memory.
   for (let i = 0; i < cSpec.folds.length; i++) {
     const f = cSpec.folds[i] as SpecFold;
+    if (foldMemKind(f) !== "pre") {
+      return { ok: false, code: "prove-lower-error", message: `callee fold '${f.name}' over post-state memory is not supported in Hoare callee summaries` };
+    }
     const fnName = "cfold_" + String(callSeq) + "_" + String(i);
     cFoldFnNames.set(f.name, fnName);
     const fnDecl = "(declare-fun " + fnName + " ((_ BitVec 64)) " + smtSortOf(f.sort) + ")";
     st.decls.push(fnDecl);
     chargeChars(st.termBudget, fnDecl.length);
-    const cntTerm = readParamAsU64(calleePreState, cSpec, cBindings.paramBindings, f.count);
+    const cntExpr = foldCountSpecExpr(f);
+    const cntLow = lowerExprChecked(cntExpr, calleePreCtx);
     const ptrTerm = readParamTerm(calleePreState, cSpec, cBindings.paramBindings, f.ptr);
-    if (cntTerm === null || ptrTerm === null) {
+    if (cntLow === null || ptrTerm === null) {
       return { ok: false, code: "prove-callee-binding-mismatch", message: `callee fold '${f.name}' missing pointer or count binding` };
     }
+    if (cntLow.safe !== "true") preGoals.push(cntLow.safe);
+    const cntSort = exprSort(cntExpr, calleePreCtx);
+    const cntTerm = cntSort === "u64" ? cntLow.term : "((_ zero_extend " + String(64 - sortWidth(cntSort)) + ") " + cntLow.term + ")";
     const ptr2Name = f.ptr2 ?? null;
     const ptr2Term = ptr2Name !== null ? readParamTerm(calleePreState, cSpec, cBindings.paramBindings, ptr2Name) : null;
     if (ptr2Name !== null && ptr2Term === null) {
@@ -1421,18 +1464,20 @@ function applyArm64HoareCalleeSummary(
     const baseAx = "(= (" + fnName + " " + bvZero(64) + ") " + initLow.term + ")";
     st.path.push(baseAx);
     chargeChars(st.termBudget, baseAx.length);
-    const elemWidth = f.elem === "u8" ? 1 : 8;
+    const elemWidth = foldElemWidth(f.elem);
     const stepIdx = "cfn_" + String(callSeq) + "_" + String(i);
-    const stepOff = elemWidth === 1 ? stepIdx : "(bvmul " + stepIdx + " " + bv64Int(8) + ")";
+    const stepOff = elemWidth === 1 ? stepIdx : "(bvmul " + stepIdx + " " + bv64Int(elemWidth) + ")";
     calleePreCtx.accTerm = "(" + fnName + " " + stepIdx + ")";
     calleePreCtx.elemTerm = loadMem(calleePreState.mem, "(bvadd " + ptrTerm + " " + stepOff + ")", elemWidth);
     calleePreCtx.elem2Term = ptr2Term !== null ? loadMem(calleePreState.mem, "(bvadd " + ptr2Term + " " + stepOff + ")", elemWidth) : null;
+    calleePreCtx.idxTerm = stepIdx;
     calleePreCtx.accSort = f.sort;
-    calleePreCtx.elemSort = f.elem === "u8" ? "u8" : "u64";
+    calleePreCtx.elemSort = foldElemSort(f.elem);
     const stepLow = lowerExprChecked(f.step, calleePreCtx);
     calleePreCtx.accTerm = null;
     calleePreCtx.elemTerm = null;
     calleePreCtx.elem2Term = null;
+    calleePreCtx.idxTerm = null;
     calleePreCtx.accSort = null;
     calleePreCtx.elemSort = null;
     if (stepLow === null) return { ok: false, code: "prove-lower-error", message: `cannot lower callee fold '${f.name}' step` };
@@ -3921,6 +3966,7 @@ type LowerCtx = {
   accTerm: string | null;
   elemTerm: string | null;
   elem2Term: string | null;
+  idxTerm?: string | null;
   accSort: SpecSort | null;
   elemSort: SpecSort | null;
   foldFnNames: Map<string, string>;
@@ -3948,10 +3994,11 @@ function findResult(spec: RoutineSpec, name: string): SpecResult | null {
 
 function sortWidth(s: SpecSort): number {
   if (s === "u8") return 8;
+  if (s === "u16") return 16;
   if (s === "u32" || s === "f32") return 32;
   if (s === "u64" || s === "f64") return 64;
   if (s === "u65") return 65;
-  if (s === "vec4f") return 128;
+  if (s === "u128" || s === "v128" || s === "vec4f" || s === "vec2d") return 128;
   throw new Error(`sortWidth: unsupported non-bitvector sort '${String(s)}'`);
 }
 
@@ -3984,6 +4031,7 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
     case "acc": return ctx.accSort ?? "u64";
     case "elem": return ctx.elemSort ?? "u8";
     case "elem2": return ctx.elemSort ?? "u8";
+    case "idx": return "u64";
     case "lit": return expr.sort;
     case "bin": return exprSort(expr.a, ctx);
     case "bitnot": return exprSort(expr.x, ctx);
@@ -3997,6 +4045,7 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
     case "quant":
     case "mem_unchanged_all":
     case "frame_outside":
+    case "frame_outside_many":
     case "flag":
       return "bool";
     case "vec_broadcast_eq":
@@ -4017,8 +4066,10 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
       return expr.toSort;
     case "vec4f_lane":
       return "f32";
+    case "vec2d_lane":
+      return "f64";
     case "ite": return exprSort(expr.thenExpr, ctx);
-    case "load": return expr.width === 1 ? "u8" : "u64";
+    case "load": return loadExprSort(expr);
     case "fold_at": {
       for (let i = 0; i < spec.folds.length; i++) {
         const f = spec.folds[i] as SpecFold;
@@ -4060,6 +4111,7 @@ function substVar(expr: SpecExpr, name: string, replacement: SpecExpr): SpecExpr
     case "acc":
     case "elem":
     case "elem2":
+    case "idx":
     case "lit":
     case "mem_unchanged_all":
     case "reg":
@@ -4083,6 +4135,8 @@ function substVar(expr: SpecExpr, name: string, replacement: SpecExpr): SpecExpr
       return { op: "fp_cast", kind: expr.kind, fromSort: expr.fromSort, toSort: expr.toSort, rm: expr.rm, x: substVar(expr.x, name, replacement) };
     case "vec4f_lane":
       return { op: "vec4f_lane", x: substVar(expr.x, name, replacement), lane: expr.lane };
+    case "vec2d_lane":
+      return { op: "vec2d_lane", x: substVar(expr.x, name, replacement), lane: expr.lane };
     case "bin":
       return { op: "bin", binOp: expr.binOp, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement) };
     case "bitnot":
@@ -4109,13 +4163,24 @@ function substVar(expr: SpecExpr, name: string, replacement: SpecExpr): SpecExpr
         elseExpr: substVar(expr.elseExpr, name, replacement),
       };
     case "load":
-      return { op: "load", width: expr.width, mem: expr.mem, ptr: expr.ptr, off: substVar(expr.off, name, replacement) };
+      return expr.sort !== undefined
+        ? { op: "load", width: expr.width, sort: expr.sort, mem: expr.mem, ptr: expr.ptr, off: substVar(expr.off, name, replacement) }
+        : { op: "load", width: expr.width, mem: expr.mem, ptr: expr.ptr, off: substVar(expr.off, name, replacement) };
     case "frame_outside":
       return {
         op: "frame_outside",
         ptr: expr.ptr,
         off: substVar(expr.off, name, replacement),
         len: substVar(expr.len, name, replacement),
+      };
+    case "frame_outside_many":
+      return {
+        op: "frame_outside_many",
+        regions: expr.regions.map((r) => ({
+          ptr: r.ptr,
+          off: substVar(r.off, name, replacement),
+          len: substVar(r.len, name, replacement),
+        })),
       };
     case "fold_at":
       return { op: "fold_at", name: expr.name, index: substVar(expr.index, name, replacement) };
@@ -4406,9 +4471,11 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       return ctx.elemTerm === null ? null : { term: ctx.elemTerm, safe: "true" };
     case "elem2":
       return ctx.elem2Term === null ? null : { term: ctx.elem2Term, safe: "true" };
+    case "idx":
+      return ctx.idxTerm === undefined || ctx.idxTerm === null ? null : { term: ctx.idxTerm, safe: "true" };
     case "lit":
       return {
-        term: expr.sort === "bool" ? (expr.boolValue ? "true" : "false") : u65ToSmt(expr.value, expr.sort),
+        term: expr.sort === "bool" ? (expr.boolValue ? "true" : "false") : u65ToSmt(expr.value, expr.sort, expr.hex128),
         safe: "true",
       };
     case "bin": {
@@ -4417,6 +4484,7 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       if (a === null || b === null) return null;
       const opMap: Record<string, string> = {
         add: "bvadd", sub: "bvsub", mul: "bvmul", udiv: "bvudiv", urem: "bvurem",
+        sdiv: "bvsdiv", srem: "bvsrem",
         bitand: "bvand", bitor: "bvor", bitxor: "bvxor", shl: "bvshl", lshr: "bvlshr", ashr: "bvashr",
       };
       if (expr.binOp === "shl" || expr.binOp === "lshr" || expr.binOp === "ashr") {
@@ -4433,6 +4501,15 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
         return {
           term: "(" + (opMap[expr.binOp] as string) + " " + a.term + " " + b.term + ")",
           safe: andSafe([a.safe, b.safe, nonzero]),
+        };
+      }
+      if (expr.binOp === "sdiv" || expr.binOp === "srem") {
+        const w = sortWidth(exprSort(expr.b, ctx));
+        const nonzero = "(not (= " + b.term + " " + bvLit(0, w) + "))";
+        const noOverflow = "(not (and (= " + a.term + " " + bvIntMin(w) + ") (= " + b.term + " " + bvAllOnes(w) + ")))";
+        return {
+          term: "(" + (opMap[expr.binOp] as string) + " " + a.term + " " + b.term + ")",
+          safe: andSafe([a.safe, b.safe, nonzero, noOverflow]),
         };
       }
       return {
@@ -4477,7 +4554,10 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       const safe = andSafe([a.safe, b.safe]);
       if (expr.cmpOp === "eq") return { term: "(= " + a.term + " " + b.term + ")", safe };
       if (expr.cmpOp === "ne") return { term: "(not (= " + a.term + " " + b.term + "))", safe };
-      const cmpMap: Record<string, string> = { ult: "bvult", ule: "bvule", ugt: "bvugt", uge: "bvuge" };
+      const cmpMap: Record<string, string> = {
+        ult: "bvult", ule: "bvule", ugt: "bvugt", uge: "bvuge",
+        slt: "bvslt", sle: "bvsle", sgt: "bvsgt", sge: "bvsge",
+      };
       return { term: "(" + (cmpMap[expr.cmpOp] as string) + " " + a.term + " " + b.term + ")", safe };
     }
     case "and": {
@@ -4630,6 +4710,35 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
         safe: andSafe([off.safe, len.safe]),
       };
     }
+    case "frame_outside_many": {
+      const fa = "fa_" + String(ctx.nextQuantId.n);
+      ctx.nextQuantId.n += 1;
+      const outsideParts: string[] = [];
+      const safeParts: string[] = [];
+      for (let i = 0; i < expr.regions.length; i++) {
+        const reg = expr.regions[i]!;
+        const base = readParamTerm(ctx.entryState, ctx.spec, ctx.paramBindings, reg.ptr);
+        const off = lowerExprChecked(reg.off, ctx);
+        const len = lowerExprChecked(reg.len, ctx);
+        if (base === null || off === null || len === null) return null;
+        const wLo = "(bvadd " + base + " " + off.term + ")";
+        const wHi = "(bvadd " + wLo + " " + len.term + ")";
+        outsideParts.push("(or (bvult " + fa + " " + wLo + ") (bvuge " + fa + " " + wHi + "))");
+        if (off.safe !== "true") safeParts.push(off.safe);
+        if (len.safe !== "true") safeParts.push(len.safe);
+      }
+      const privBytes = ctx.spec.stackBytes + ctx.spec.redZoneBytes;
+      if (privBytes > 0) {
+        const sp0 = ctx.entryState.regs.get("sp") as string;
+        const pLo = "(bvsub " + sp0 + " " + bv64Int(privBytes) + ")";
+        outsideParts.push("(or (bvult " + fa + " " + pLo + ") (bvuge " + fa + " " + sp0 + "))");
+      }
+      const guard = outsideParts.length === 1 ? (outsideParts[0] as string) : "(and " + outsideParts.join(" ") + ")";
+      return {
+        term: "(forall ((" + fa + " (_ BitVec 64))) (=> " + guard + " (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
+        safe: andSafe(safeParts),
+      };
+    }
     case "reg": {
       if (!validateArm64LocForSort(expr.name, expr.sort, false).ok) return null;
       const t = readRegForSort(ctx.curState, expr.name, expr.sort);
@@ -4713,6 +4822,13 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       const lo = expr.lane * 32;
       return { term: "((_ extract " + String(hi) + " " + String(lo) + ") " + x.term + ")", safe: x.safe };
     }
+    case "vec2d_lane": {
+      const x = lowerExprChecked(expr.x, ctx);
+      if (x === null) return null;
+      const hi = expr.lane * 64 + 63;
+      const lo = expr.lane * 64;
+      return { term: "((_ extract " + String(hi) + " " + String(lo) + ") " + x.term + ")", safe: x.safe };
+    }
     case "flag": {
       const ft = readFlagByName(ctx.curState, expr.name);
       return ft === null ? null : { term: ft, safe: "true" };
@@ -4774,7 +4890,7 @@ function buildBindings(
     const p = spec.params[i] as SpecParam;
     if (p.kind === "float") {
       const hintBinding = hintParamMap.get(p.name);
-      const prefix = p.sort === "vec4f" ? "v" : p.sort === "f32" ? "s" : "d";
+      const prefix = p.sort === "vec4f" || p.sort === "vec2d" || p.sort === "v128" ? "v" : p.sort === "f32" ? "s" : "d";
       let chosenReg: string;
       if (p.abiReg !== undefined) {
         if (hintBinding !== undefined && isStackParamLoc(parseExtendedParamLoc(hintBinding.reg))) {
@@ -4934,10 +5050,10 @@ function buildBindings(
   const usedRetStackSpans: { lo: number; hi: number; name: string }[] = [];
   for (let i = 0; i < spec.returns.length; i++) {
     const r = spec.returns[i] as SpecResult;
-    if (r.sort === "f32" || r.sort === "f64" || r.sort === "vec4f") {
+    if (r.sort === "f32" || r.sort === "f64" || r.sort === "vec4f" || r.sort === "vec2d" || r.sort === "v128") {
       if (retExprs.has(r.name)) continue;
       const hintBinding = hintRetMap.get(r.name);
-      const chosenLoc = r.abiReg ?? (hintBinding !== undefined ? hintBinding.loc : (r.sort === "vec4f" ? "v0" : r.sort === "f32" ? "s0" : "d0"));
+      const chosenLoc = r.abiReg ?? (hintBinding !== undefined ? hintBinding.loc : (r.sort === "vec4f" || r.sort === "vec2d" || r.sort === "v128" ? "v0" : r.sort === "f32" ? "s0" : "d0"));
       const retFpExt = parseExtendedParamLoc(chosenLoc);
       if (isStackParamLoc(retFpExt)) {
         const reqSort = extendedStackLocSort(retFpExt);
@@ -6053,7 +6169,8 @@ export function emitArm64ProofVcs(
   const specHasFloat =
     (spec.fpEnv !== undefined && spec.fpEnv !== null) ||
     spec.params.some((p) => p.kind === "float") ||
-    spec.returns.some((r) => r.sort === "f32" || r.sort === "f64" || r.sort === "vec4f");
+    spec.returns.some((r) => r.sort === "f32" || r.sort === "f64" || r.sort === "vec4f" || r.sort === "vec2d" || r.sort === "v128") ||
+    spec.folds.some((f) => f.elem === "f32le" || f.elem === "f64le");
   const allowArm64Fp = fpModel === "ieee" || specHasFloat;
   const calleeUsesNeon =
     hints !== null &&
@@ -6101,7 +6218,12 @@ export function emitArm64ProofVcs(
             const fp = "((_ to_fp 8 24) ((_ extract " + String(lane * 32 + 31) + " " + String(lane * 32) + ") " + pTerm + "))";
             preAsserts.push("(and (not (fp.isNaN " + fp + ")) (not (fp.isInfinite " + fp + ")))");
           }
-        } else {
+        } else if (p.sort === "vec2d") {
+          for (let lane = 0; lane < 2; lane++) {
+            const fp = "((_ to_fp 11 53) ((_ extract " + String(lane * 64 + 63) + " " + String(lane * 64) + ") " + pTerm + "))";
+            preAsserts.push("(and (not (fp.isNaN " + fp + ")) (not (fp.isInfinite " + fp + ")))");
+          }
+        } else if (p.sort === "f32" || p.sort === "f64") {
           const eb = p.sort === "f32" ? "8 24" : "11 53";
           const fp = "((_ to_fp " + eb + ") " + pTerm + ")";
           preAsserts.push("(and (not (fp.isNaN " + fp + ")) (not (fp.isInfinite " + fp + ")))");
@@ -6349,16 +6471,23 @@ export function emitArm64ProofVcs(
   const foldAxioms: string[] = [];
   const foldNonVacuityAxioms: string[] = [];
   const foldInfos: FoldAxiomInfo[] = [];
+  const postFolds: { index: number; fold: SpecFold; cntTerm: string; ptrTerm: string; ptr2Term: string | null }[] = [];
   const pendingSafetyVcs: { name: string; asserts: string[] | null; includeFolds: boolean; goal: string }[] = [];
   for (let i = 0; i < spec.folds.length; i++) {
     const f = spec.folds[i] as SpecFold;
-    const fnName = "fold_" + String(i);
-    foldFnNames.set(f.name, fnName);
-    baseHeader.push("(declare-fun " + fnName + " ((_ BitVec 64)) " + smtSortOf(f.sort) + ")");
-    const cntTerm = readParamAsU64(entry.st, spec, paramBindings, f.count);
+    const cntLowered = lowerExprChecked(foldCountSpecExpr(f), ctxBase);
     const ptrTerm = readParamTerm(entry.st, spec, paramBindings, f.ptr);
-    if (cntTerm === null || ptrTerm === null) {
+    if (cntLowered === null || ptrTerm === null) {
       return { ok: false, code: "prove-binding-error", message: `fold '${f.name}' missing pointer or count binding` };
+    }
+    const cntTerm = cntLowered.term;
+    if (cntLowered.safe !== "true") {
+      pendingSafetyVcs.push({
+        name: "vc_fold_" + String(i) + "_count_div_zero",
+        asserts: preAsserts.slice(),
+        includeFolds: true,
+        goal: cntLowered.safe,
+      });
     }
     const ptr2Name = f.ptr2 ?? null;
     const ptr2Term = ptr2Name !== null ? readParamTerm(entry.st, spec, paramBindings, ptr2Name) : null;
@@ -6366,6 +6495,13 @@ export function emitArm64ProofVcs(
       return { ok: false, code: "prove-binding-error", message: `fold '${f.name}' missing secondary pointer '${ptr2Name}' binding` };
     }
     preAsserts.push("(bvult " + cntTerm + " #xffffffffffffffff)");
+    if (foldMemKind(f) === "post") {
+      postFolds.push({ index: i, fold: f, cntTerm, ptrTerm, ptr2Term });
+      continue;
+    }
+    const fnName = "fold_" + String(i);
+    foldFnNames.set(f.name, fnName);
+    baseHeader.push("(declare-fun " + fnName + " ((_ BitVec 64)) " + smtSortOf(f.sort) + ")");
     const initLowered = lowerExprChecked(f.init, ctxBase);
     if (initLowered === null) {
       return termBudget.remaining < 0
@@ -6383,18 +6519,20 @@ export function emitArm64ProofVcs(
     const baseAssert = "(= (" + fnName + " " + bvZero(64) + ") " + initLowered.term + ")";
     foldAxioms.push(baseAssert);
     foldNonVacuityAxioms.push(baseAssert);
-    const elemWidth = f.elem === "u8" ? 1 : 8;
+    const elemWidth = foldElemWidth(f.elem);
     const stepIdx = "fn_" + String(i);
-    const stepOff = elemWidth === 1 ? stepIdx : "(bvmul " + stepIdx + " " + bv64Int(8) + ")";
+    const stepOff = elemWidth === 1 ? stepIdx : "(bvmul " + stepIdx + " " + bv64Int(elemWidth) + ")";
     ctxBase.accTerm = "(" + fnName + " " + stepIdx + ")";
     ctxBase.elemTerm = loadMem(entry.st.mem, "(bvadd " + ptrTerm + " " + stepOff + ")", elemWidth);
     ctxBase.elem2Term = ptr2Term !== null ? loadMem(entry.st.mem, "(bvadd " + ptr2Term + " " + stepOff + ")", elemWidth) : null;
+    ctxBase.idxTerm = stepIdx;
     ctxBase.accSort = f.sort;
-    ctxBase.elemSort = f.elem === "u8" ? "u8" : "u64";
+    ctxBase.elemSort = foldElemSort(f.elem);
     const stepLowered = lowerExprChecked(f.step, ctxBase);
     ctxBase.accTerm = null;
     ctxBase.elemTerm = null;
     ctxBase.elem2Term = null;
+    ctxBase.idxTerm = null;
     ctxBase.accSort = null;
     ctxBase.elemSort = null;
     if (stepLowered === null) {
@@ -6504,8 +6642,44 @@ export function emitArm64ProofVcs(
   }
 
   function lowerPost(curState: Arm64SymState, strideOverride: number | null = null): string | null {
-    const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
+    const postFoldNames = postFolds.length > 0 ? new Map<string, string>(ctxBase.foldFnNames) : ctxBase.foldFnNames;
+    const ctx: LowerCtx = { ...ctxBase, curState, foldFnNames: postFoldNames, vars: new Map<string, string>() };
     const clauses: string[] = [];
+    for (let pf = 0; pf < postFolds.length; pf++) {
+      const entryPf = postFolds[pf]!;
+      const f = entryPf.fold;
+      const fnName = "fold_post_" + String(entryPf.index) + "_" + String(curState.nextSym.n);
+      curState.nextSym.n += 1;
+      postFoldNames.set(f.name, fnName);
+      curState.decls.push("(declare-fun " + fnName + " ((_ BitVec 64)) " + smtSortOf(f.sort) + ")");
+      const initLowered = lowerExprChecked(f.init, ctx);
+      if (initLowered === null) return null;
+      if (initLowered.safe !== "true") clauses.push(initLowered.safe);
+      curState.path.push("(= (" + fnName + " " + bvZero(64) + ") " + initLowered.term + ")");
+      const elemWidth = foldElemWidth(f.elem);
+      const stepIdx = "pfn_" + String(entryPf.index);
+      const stepOff = elemWidth === 1 ? stepIdx : "(bvmul " + stepIdx + " " + bv64Int(elemWidth) + ")";
+      ctx.accTerm = "(" + fnName + " " + stepIdx + ")";
+      ctx.elemTerm = loadMem(curState.mem, "(bvadd " + entryPf.ptrTerm + " " + stepOff + ")", elemWidth);
+      ctx.elem2Term = entryPf.ptr2Term !== null ? loadMem(curState.mem, "(bvadd " + entryPf.ptr2Term + " " + stepOff + ")", elemWidth) : null;
+      ctx.idxTerm = stepIdx;
+      ctx.accSort = f.sort;
+      ctx.elemSort = foldElemSort(f.elem);
+      const stepLowered = lowerExprChecked(f.step, ctx);
+      ctx.accTerm = null;
+      ctx.elemTerm = null;
+      ctx.elem2Term = null;
+      ctx.idxTerm = null;
+      ctx.accSort = null;
+      ctx.elemSort = null;
+      if (stepLowered === null) return null;
+      if (stepLowered.safe !== "true") {
+        clauses.push("(forall ((" + stepIdx + " (_ BitVec 64))) (=> (bvult " + stepIdx + " " + entryPf.cntTerm + ") " + stepLowered.safe + "))");
+      }
+      curState.path.push(
+        "(forall ((" + stepIdx + " (_ BitVec 64))) (=> (bvult " + stepIdx + " " + entryPf.cntTerm + ") (= (" + fnName + " (bvadd " + stepIdx + " " + bv64Int(1) + ")) " + stepLowered.term + ")))",
+      );
+    }
     const postStride =
       strideOverride !== null
         ? strideOverride

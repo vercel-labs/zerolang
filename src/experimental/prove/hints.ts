@@ -164,6 +164,7 @@ const VALID_X64_REGS: readonly string[] = [
   "eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp",
   "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d",
   "ax", "bx", "cx", "dx", "si", "di", "bp", "sp",
+  "r8w", "r9w", "r10w", "r11w", "r12w", "r13w", "r14w", "r15w",
   "al", "bl", "cl", "dl", "sil", "dil", "bpl", "spl",
   "ah", "bh", "ch", "dh",
   "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b",
@@ -362,6 +363,17 @@ export function subRegForSort(base64: string, sort: SpecSort): string {
     if (base64 === "rsp") return "spl";
     return base64 + "b";
   }
+  if (sort === "u16") {
+    if (base64 === "rax") return "ax";
+    if (base64 === "rbx") return "bx";
+    if (base64 === "rcx") return "cx";
+    if (base64 === "rdx") return "dx";
+    if (base64 === "rsi") return "si";
+    if (base64 === "rdi") return "di";
+    if (base64 === "rbp") return "bp";
+    if (base64 === "rsp") return "sp";
+    return base64 + "w";
+  }
   if (sort === "u32") {
     if (base64 === "rax") return "eax";
     if (base64 === "rbx") return "ebx";
@@ -396,7 +408,7 @@ export function validateX64LocForSort(
         : `sort 'bool' cannot bind to register '${loc}'`,
     };
   }
-  if (sort === "f32" || sort === "f64" || sort === "vec4f") {
+  if (sort === "f32" || sort === "f64" || sort === "vec4f" || sort === "vec2d" || sort === "v128") {
     const fpBase = canonicalX64FpRegBase(loc);
     if (fpBase === null) {
       return { ok: false, message: `sort '${sort}' requires an x86-64 XMM register (xmm0..xmm15), got '${loc}'` };
@@ -407,12 +419,12 @@ export function validateX64LocForSort(
     if (sort === "f64" && loc.endsWith("_d0")) {
       return { ok: false, message: `register '${loc}' does not match sort 'f64' (expected '${fpBase}' or '${fpBase}_q0')` };
     }
-    if (sort === "vec4f" && (loc.endsWith("_d0") || loc.endsWith("_q0"))) {
-      return { ok: false, message: `register '${loc}' does not match sort 'vec4f' (expected '${fpBase}')` };
+    if ((sort === "vec4f" || sort === "vec2d" || sort === "v128") && (loc.endsWith("_d0") || loc.endsWith("_q0"))) {
+      return { ok: false, message: `register '${loc}' does not match sort '${sort}' (expected '${fpBase}')` };
     }
     return { ok: true, key: "reg:" + fpBase };
   }
-  if (sort !== "u8" && sort !== "u32" && sort !== "u64") {
+  if (sort !== "u8" && sort !== "u16" && sort !== "u32" && sort !== "u64") {
     return { ok: false, message: `unsupported x86-64 binding sort '${sort}'` };
   }
   if (isValidX64Flag(loc)) {
@@ -491,9 +503,9 @@ export function isValidArm64Reg(name: string): boolean {
   return canonicalArm64RegBase(name) !== null;
 }
 
-/** Exact AAPCS64 register spelling of a 64-bit architectural base for a given spec sort (`u64` -> `xN`/`sp`, `u32`/`u8` -> `wN`). */
+/** Exact AAPCS64 register spelling of a 64-bit architectural base for a given spec sort (`u64` -> `xN`/`sp`, `u32`/`u16`/`u8` -> `wN`). */
 export function arm64SubRegForSort(base64: string, sort: SpecSort): string {
-  if (sort === "u32" || sort === "u8") {
+  if (sort === "u32" || sort === "u16" || sort === "u8") {
     const idx = ARM64_REG64.indexOf(base64);
     if (idx >= 0) return ARM64_REG32[idx] as string;
   }
@@ -502,7 +514,7 @@ export function arm64SubRegForSort(base64: string, sort: SpecSort): string {
 
 /**
  * Validate that an AArch64 register or NZCV flag location matches a spec sort exactly.
- * Flags are allowed only for `bool` when `allowFlags` is true; `u8` and `u32` bind `w0`..`w30`
+ * Flags are allowed only for `bool` when `allowFlags` is true; `u8`, `u16`, and `u32` bind `w0`..`w30`
  * (and `wsp` for `u32`); `u64` binds `x0`..`x30` or `sp`. Forbidden `x18`/`w18` are refused.
  */
 export function validateArm64LocForSort(
@@ -522,7 +534,7 @@ export function validateArm64LocForSort(
         : `sort 'bool' cannot bind to register '${loc}'`,
     };
   }
-  if (sort === "f32" || sort === "f64" || sort === "vec4f") {
+  if (sort === "f32" || sort === "f64" || sort === "vec4f" || sort === "vec2d" || sort === "v128") {
     const fpBase = canonicalArm64FpRegBase(loc);
     if (fpBase === null) {
       return { ok: false, message: `sort '${sort}' requires an AArch64 FP/SIMD register (s0..s31, d0..d31, or v0..v31), got '${loc}'` };
@@ -533,12 +545,12 @@ export function validateArm64LocForSort(
     if (sort === "f64" && loc.startsWith("s")) {
       return { ok: false, message: `register '${loc}' does not match sort 'f64' (expected 'd${fpBase.slice(1)}' or '${fpBase}')` };
     }
-    if (sort === "vec4f" && !loc.startsWith("v")) {
-      return { ok: false, message: `register '${loc}' does not match sort 'vec4f' (expected '${fpBase}')` };
+    if ((sort === "vec4f" || sort === "vec2d" || sort === "v128") && !loc.startsWith("v")) {
+      return { ok: false, message: `register '${loc}' does not match sort '${sort}' (expected '${fpBase}')` };
     }
     return { ok: true, key: "reg:" + fpBase };
   }
-  if (sort !== "u8" && sort !== "u32" && sort !== "u64") {
+  if (sort !== "u8" && sort !== "u16" && sort !== "u32" && sort !== "u64") {
     return { ok: false, message: `unsupported AArch64 binding sort '${sort}'` };
   }
   if (isValidArm64Flag(loc)) {
@@ -548,8 +560,8 @@ export function validateArm64LocForSort(
   if (base === null) {
     return { ok: false, message: `'${loc}' is not a valid allowed AArch64 GPR` };
   }
-  if (sort === "u8" && base === "sp") {
-    return { ok: false, message: `register '${loc}' cannot bind sort 'u8'` };
+  if ((sort === "u8" || sort === "u16") && base === "sp") {
+    return { ok: false, message: `register '${loc}' cannot bind sort '${sort}'` };
   }
   const expected = arm64SubRegForSort(base, sort);
   if (loc !== expected) {
@@ -612,6 +624,7 @@ export function validateRetExprObservation(expr: SpecExpr): RetExprObservationCh
       case "fp_pred":
       case "fp_cast":
       case "vec4f_lane":
+      case "vec2d_lane":
         return check(e.x);
       case "fp_fma":
         return check(e.a) ?? check(e.b) ?? check(e.c);
@@ -630,12 +643,14 @@ export function validateRetExprObservation(expr: SpecExpr): RetExprObservationCh
         return `fold '${e.name}' is forbidden in ret_exprs`;
       case "mem_unchanged_all":
       case "frame_outside":
+      case "frame_outside_many":
       case "result":
       case "var":
       case "let":
       case "acc":
       case "elem":
       case "elem2":
+      case "idx":
         return `spec operator '${e.op}' is forbidden in ret_exprs`;
     }
   };
@@ -667,6 +682,7 @@ function canonicalSpecExprJson(e: SpecExpr): string {
     case "acc":
     case "elem":
     case "elem2":
+    case "idx":
     case "mem_unchanged_all":
       return '{"op":' + q(e.op) + "}";
     case "lit":
@@ -694,13 +710,32 @@ function canonicalSpecExprJson(e: SpecExpr): string {
     case "ite":
       return '{"op":"ite","cond":' + canonicalSpecExprJson(e.cond) + ',"then":' + canonicalSpecExprJson(e.thenExpr) + ',"else":' + canonicalSpecExprJson(e.elseExpr) + "}";
     case "load":
-      return '{"op":"load","width":' + String(e.width) + ',"mem":' + q(e.mem) + ',"ptr":' + q(e.ptr) + ',"off":' + canonicalSpecExprJson(e.off) + "}";
+      return (
+        '{"op":"load","width":' +
+        String(e.width) +
+        (e.sort !== undefined ? ',"sort":' + q(e.sort) : "") +
+        ',"mem":' +
+        q(e.mem) +
+        ',"ptr":' +
+        q(e.ptr) +
+        ',"off":' +
+        canonicalSpecExprJson(e.off) +
+        "}"
+      );
     case "quant":
       return '{"op":"quant","quant":' + q(e.quant) + ',"var":' + q(e.varName) + ',"lo":' + canonicalSpecExprJson(e.lo) + ',"hi":' + canonicalSpecExprJson(e.hi) + ',"body":' + canonicalSpecExprJson(e.body) + "}";
     case "fold_at":
       return '{"op":"fold_at","name":' + q(e.name) + ',"index":' + canonicalSpecExprJson(e.index) + "}";
     case "frame_outside":
       return '{"op":"frame_outside","ptr":' + q(e.ptr) + ',"off":' + canonicalSpecExprJson(e.off) + ',"len":' + canonicalSpecExprJson(e.len) + "}";
+    case "frame_outside_many": {
+      const rParts: string[] = [];
+      for (let i = 0; i < e.regions.length; i++) {
+        const reg = e.regions[i]!;
+        rParts.push('{"ptr":' + q(reg.ptr) + ',"off":' + canonicalSpecExprJson(reg.off) + ',"len":' + canonicalSpecExprJson(reg.len) + "}");
+      }
+      return '{"op":"frame_outside_many","regions":[' + rParts.join(",") + "]}";
+    }
     case "vec_broadcast_eq":
       return '{"op":"vec_broadcast_eq","reg":' + q(e.reg) + ',"value":' + canonicalSpecExprJson(e.value) + "}";
     case "vec_eq":
@@ -723,6 +758,8 @@ function canonicalSpecExprJson(e: SpecExpr): string {
       return '{"op":"fp_cast","kind":' + q(e.kind) + ',"fromSort":' + q(e.fromSort) + ',"toSort":' + q(e.toSort) + ',"rm":' + q(e.rm) + ',"x":' + canonicalSpecExprJson(e.x) + "}";
     case "vec4f_lane":
       return '{"op":"vec4f_lane","lane":' + String(e.lane) + ',"x":' + canonicalSpecExprJson(e.x) + "}";
+    case "vec2d_lane":
+      return '{"op":"vec2d_lane","lane":' + String(e.lane) + ',"x":' + canonicalSpecExprJson(e.x) + "}";
   }
 }
 
@@ -946,6 +983,17 @@ export function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget)
   if (expr.op === "frame_outside") {
     return validateHintExprMachineRefs(expr.off, target) ?? validateHintExprMachineRefs(expr.len, target);
   }
+  if (expr.op === "frame_outside_many") {
+    for (let i = 0; i < expr.regions.length; i++) {
+      const reg = expr.regions[i]!;
+      const errR = validateHintExprMachineRefs(reg.off, target) ?? validateHintExprMachineRefs(reg.len, target);
+      if (errR !== null) return errR;
+    }
+    return null;
+  }
+  if (expr.op === "vec4f_lane" || expr.op === "vec2d_lane") {
+    return validateHintExprMachineRefs(expr.x, target);
+  }
   return null;
 }
 
@@ -1154,7 +1202,13 @@ function inlineHintLetsWithBudget(
     case "load": {
       const off = inlineHintLetsWithBudget(expr.off, letMap, budget);
       if (!off.ok) return off;
-      return { ok: true, expr: { op: "load", width: expr.width, mem: expr.mem, ptr: expr.ptr, off: off.expr } };
+      return {
+        ok: true,
+        expr:
+          expr.sort !== undefined
+            ? { op: "load", width: expr.width, sort: expr.sort, mem: expr.mem, ptr: expr.ptr, off: off.expr }
+            : { op: "load", width: expr.width, mem: expr.mem, ptr: expr.ptr, off: off.expr },
+      };
     }
     case "quant": {
       const lo = inlineHintLetsWithBudget(expr.lo, letMap, budget);
@@ -1176,6 +1230,18 @@ function inlineHintLetsWithBudget(
       const len = inlineHintLetsWithBudget(expr.len, letMap, budget);
       if (!len.ok) return len;
       return { ok: true, expr: { op: "frame_outside", ptr: expr.ptr, off: off.expr, len: len.expr } };
+    }
+    case "frame_outside_many": {
+      const regions: { ptr: string; off: SpecExpr; len: SpecExpr }[] = [];
+      for (let i = 0; i < expr.regions.length; i++) {
+        const reg = expr.regions[i]!;
+        const off = inlineHintLetsWithBudget(reg.off, letMap, budget);
+        if (!off.ok) return off;
+        const len = inlineHintLetsWithBudget(reg.len, letMap, budget);
+        if (!len.ok) return len;
+        regions.push({ ptr: reg.ptr, off: off.expr, len: len.expr });
+      }
+      return { ok: true, expr: { op: "frame_outside_many", regions } };
     }
     case "vec_broadcast_eq": {
       const value = inlineHintLetsWithBudget(expr.value, letMap, budget);
@@ -1225,6 +1291,13 @@ function inlineHintLetsWithBudget(
       if (!x.ok) return x;
       return { ok: true, expr: { op: "vec4f_lane", x: x.expr, lane: expr.lane } };
     }
+    case "vec2d_lane": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "vec2d_lane", x: x.expr, lane: expr.lane } };
+    }
+    case "idx":
+      return { ok: true, expr };
   }
 }
 
