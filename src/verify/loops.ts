@@ -12,11 +12,26 @@ import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescri
 import type { DecodedInsn } from "../arch/insn.ts";
 import { callWritesRegs, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type NaturalLoop, type Violation } from "./cfg.ts";
-import { MAX_TRACKED, effectiveNonZeroWidth, isInt, isSInt, sintMax, sintMin, type FlowState, type RegVal } from "./domain.ts";
+import {
+  MAX_TRACKED,
+  effectiveNonZeroWidth,
+  findRegDiff,
+  isInt,
+  isPtr,
+  isSInt,
+  ptrIsAmbiguous,
+  sintMax,
+  sintMin,
+  type FlowState,
+  type PtrVal,
+  type RegVal,
+} from "./domain.ts";
 import { applyArm64Modifier, applyInsn, refineOnInsnBranch } from "./transfer.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 
-export type LoopVerdict = { ok: true; loops: number } | { ok: false; violation: Violation };
+export type LoopVerdict =
+  | { ok: true; loops: number; osBlockingCallees: string[] }
+  | { ok: false; violation: Violation };
 
 export type LoopBoundsVerdict =
   | { ok: true; headerBounds: Map<number, number> }
@@ -30,10 +45,17 @@ type Step = {
   bitmaskWidth?: 32 | 64;
   shiftDrainWidth?: 32 | 64;
   shiftDrainEff?: number;
+  udivWidth?: 32 | 64;
+  udivMinDivisor?: number;
   minAbsDelta?: number;
   lslShift?: number;
   constTarget?: number;
+  ptrBase?: string;
 };
+
+function isSingleBasePtr(value: RegVal): value is PtrVal {
+  return isPtr(value) && !value.nullable && !ptrIsAmbiguous(value);
+}
 
 type Refusal = { code: string; offset: number; bytesHex: string; message: string };
 
@@ -62,10 +84,94 @@ function arm64DirectStep(
   expectedDstIdx: number,
   arch: ArchDescriptor,
 ): Step | null {
+  const value = state.regs[regIdx] as RegVal;
+  // Pre/post-indexed load/store writeback on a single-provenance pointer (`ldr/str/ldp/stp`).
+  if (
+    expectedDstIdx === regIdx &&
+    (insn.writeback === "pre" || insn.writeback === "post") &&
+    insn.memAccess.length > 0 &&
+    insn.immediate !== null &&
+    insn.immediate !== 0 &&
+    Math.abs(insn.immediate) <= 4096
+  ) {
+    const first = insn.memAccess[0]!;
+    if (
+      first.base !== null &&
+      archGprIndex(arch, first.base) === regIdx &&
+      (insn.dstReg === null || archGprIndex(arch, insn.dstReg) !== regIdx) &&
+      isSingleBasePtr(value)
+    ) {
+      const d = insn.immediate;
+      if (d > 0 && value.offHi + d <= MAX_TRACKED) {
+        return { sign: 1, delta: d, checkedBounds: true, minAbsDelta: d, ptrBase: value.base };
+      }
+      if (d < 0 && value.offLo + d >= 0) {
+        return { sign: -1, delta: d, checkedBounds: true, minAbsDelta: -d, ptrBase: value.base };
+      }
+    }
+    return null;
+  }
   if (insn.memAccess.length > 0 || insn.dstReg === null || archGprIndex(arch, insn.dstReg) !== expectedDstIdx) {
     return null;
   }
-  const value = state.regs[regIdx] as RegVal;
+  if (isSingleBasePtr(value)) {
+    if (insn.opWidth !== 64) {
+      return null;
+    }
+    const imm = insn.immediate;
+    if (
+      insn.srcReg !== null &&
+      archGprIndex(arch, insn.srcReg) === regIdx &&
+      insn.srcReg2 === null &&
+      !insn.operandModifier &&
+      imm !== null &&
+      imm !== 0 &&
+      Math.abs(imm) <= 4096
+    ) {
+      const d =
+        insn.opName === "add" || insn.opName === "adds"
+          ? imm
+          : insn.opName === "sub" || insn.opName === "subs"
+            ? -imm
+            : 0;
+      if (d > 0 && value.offHi + d <= MAX_TRACKED) {
+        return { sign: 1, delta: d, checkedBounds: true, minAbsDelta: d, ptrBase: value.base };
+      }
+      if (d < 0 && value.offLo + d >= 0) {
+        return { sign: -1, delta: d, checkedBounds: true, minAbsDelta: -d, ptrBase: value.base };
+      }
+      return null;
+    }
+    if (insn.srcReg !== null && insn.srcReg2 !== null) {
+      if (archGprIndex(arch, insn.srcReg) === regIdx) {
+        if (insn.operandModifier && (insn.src2Modifier === undefined || insn.src2Modifier === null)) {
+          return null;
+        }
+        const rhs = applyArm64Modifier(readRegForLoop(state, insn.srcReg2, arch), insn.src2Modifier, 64);
+        if (!isInt(rhs) || rhs.lo < 1) {
+          return null;
+        }
+        if ((insn.opName === "add" || insn.opName === "adds") && value.offHi + rhs.hi <= MAX_TRACKED) {
+          return { sign: 1, delta: null, checkedBounds: true, minAbsDelta: rhs.lo, ptrBase: value.base };
+        }
+        if ((insn.opName === "sub" || insn.opName === "subs") && value.offLo - rhs.hi >= 0) {
+          return { sign: -1, delta: null, checkedBounds: true, minAbsDelta: rhs.lo, ptrBase: value.base };
+        }
+        return null;
+      }
+      if (
+        !insn.operandModifier &&
+        (insn.opName === "add" || insn.opName === "adds") &&
+        archGprIndex(arch, insn.srcReg2) === regIdx
+      ) {
+        const rhs = readRegForLoop(state, insn.srcReg, arch);
+        if (isInt(rhs) && rhs.lo >= 1 && value.offHi + rhs.hi <= MAX_TRACKED) {
+          return { sign: 1, delta: null, checkedBounds: true, minAbsDelta: rhs.lo, ptrBase: value.base };
+        }
+      }
+    }
+    return null;
+  }
   if (isSInt(value)) {
     if (insn.opWidth !== value.width || insn.srcReg === null || archGprIndex(arch, insn.srcReg) !== regIdx) {
       return null;
@@ -80,6 +186,64 @@ function arm64DirectStep(
       }
     }
     return null;
+  }
+  // Bitmask drain (`and`/`ands dst, reg, tmp` or `and`/`ands dst, tmp, reg` where
+  // `findRegDiff(state, tmpIdx, regIdx) === -1`): clears the lowest set bit of any non-zero
+  // unsigned 32-bit or 64-bit value (`0 <= (x & (x - 1)) < x`).
+  if (
+    (insn.opName === "and" || insn.opName === "ands") &&
+    (insn.opWidth === 32 || insn.opWidth === 64) &&
+    !insn.operandModifier &&
+    insn.srcReg !== null &&
+    insn.srcReg2 !== null
+  ) {
+    const s1 = archGprIndex(arch, insn.srcReg);
+    const s2 = archGprIndex(arch, insn.srcReg2);
+    const tmpIdx = s1 === regIdx && s2 !== regIdx ? s2 : s2 === regIdx && s1 !== regIdx ? s1 : -1;
+    if (tmpIdx >= 0 && findRegDiff(state, tmpIdx, regIdx) === -1) {
+      const w: 32 | 64 = insn.opWidth === 32 ? 32 : 64;
+      const nz = effectiveNonZeroWidth(value);
+      if (
+        (isInt(value) && value.lo >= 1 && value.hi <= (w === 32 ? 0xffffffff : MAX_TRACKED)) ||
+        (nz !== undefined && nz <= w)
+      ) {
+        return {
+          sign: -1,
+          delta: null,
+          checkedBounds: true,
+          bitmaskDrain: true,
+          bitmaskWidth: w,
+        };
+      }
+    }
+  }
+  // Unsigned division drain (`udiv dst, reg, divisor` with `divisor.lo >= 2`): for any non-zero
+  // unsigned 32-bit or 64-bit dividend, `0 <= floor(x / d) <= floor(x / 2) < x`.
+  if (
+    insn.opName === "udiv" &&
+    (insn.opWidth === 32 || insn.opWidth === 64) &&
+    !insn.operandModifier &&
+    insn.srcReg !== null &&
+    archGprIndex(arch, insn.srcReg) === regIdx &&
+    insn.srcReg2 !== null
+  ) {
+    const rhs = readRegForLoop(state, insn.srcReg2, arch);
+    const w: 32 | 64 = insn.opWidth === 32 ? 32 : 64;
+    const nz = effectiveNonZeroWidth(value);
+    if (
+      isInt(rhs) &&
+      rhs.lo >= 2 &&
+      ((isInt(value) && value.lo >= 1 && value.hi <= (w === 32 ? 0xffffffff : MAX_TRACKED)) ||
+        (nz !== undefined && nz <= w))
+    ) {
+      return {
+        sign: -1,
+        delta: null,
+        checkedBounds: true,
+        udivWidth: w,
+        udivMinDivisor: rhs.lo,
+      };
+    }
   }
   // Full-u64 / u32 constant logical right-shift drain (`lsr xD, xD, #k`, effective k > 0) on
   // any non-zero value strictly drains `maxBitWidth` by `eff >= 1` per iteration without wrap.
@@ -110,11 +274,11 @@ function arm64DirectStep(
   if (!isInt(value)) {
     return null;
   }
-  const isWide = insn.opWidth === 64 || (insn.opWidth === 32 && value.hi <= 0x7fffffff);
+  const isWide = insn.opWidth === 64 || (insn.opWidth === 32 && value.hi <= 0xffffffff);
   if (!isWide) {
     return null;
   }
-  const maxBound = insn.opWidth === 32 ? 0x7fffffff : MAX_TRACKED;
+  const maxBound = insn.opWidth === 32 ? 0xffffffff : MAX_TRACKED;
   const imm = insn.immediate;
 
   // Constant state transition (`movz`/`mov` immediate): strictly advances when `before` is
@@ -133,6 +297,22 @@ function arm64DirectStep(
     }
     if (value.lo > imm) {
       return { sign: -1, delta: null, checkedBounds: true, constTarget: imm };
+    }
+    return null;
+  }
+
+  // Commutative register-step `add`/`adds dst, rhs, reg` when `srcReg2 === reg`.
+  if (
+    (insn.opName === "add" || insn.opName === "adds") &&
+    !insn.operandModifier &&
+    insn.srcReg !== null &&
+    insn.srcReg2 !== null &&
+    archGprIndex(arch, insn.srcReg2) === regIdx &&
+    archGprIndex(arch, insn.srcReg) !== regIdx
+  ) {
+    const rhs = readRegForLoop(state, insn.srcReg, arch);
+    if (isInt(rhs) && rhs.lo >= 1 && value.hi + rhs.hi <= maxBound) {
+      return { sign: 1, delta: null, checkedBounds: true, minAbsDelta: rhs.lo };
     }
     return null;
   }
@@ -209,6 +389,347 @@ function arm64DirectStep(
   return null;
 }
 
+function x64DirectStep(
+  insn: DecodedInsn,
+  state: FlowState,
+  regIdx: number,
+  expectedDstIdx: number,
+  reg: string,
+  arch: ArchDescriptor,
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  unionBody: readonly number[],
+  updateIdx: number,
+): Step | null {
+  if (insn.dstReg === null || archGprIndex(arch, insn.dstReg) !== expectedDstIdx) {
+    return null;
+  }
+  const reqSub = insn.opWidth === 32 ? "low32" : insn.opWidth === 64 ? "full64" : null;
+  if (reqSub === null || insn.dstSubReg !== reqSub) {
+    return null;
+  }
+  const w: 32 | 64 = insn.opWidth === 32 ? 32 : 64;
+  const value = state.regs[regIdx] as RegVal;
+  const nz = effectiveNonZeroWidth(value);
+
+  // Single-instruction BMI1 bitmask drain (`blsr dst, reg`): for any non-zero unsigned integer
+  // in width `w`, `0 <= (reg & (reg - 1)) < reg`, so the counter strictly decreases without wrap.
+  if (
+    insn.opName === "blsr" &&
+    insn.memAccess.length === 0 &&
+    insn.srcReg !== null &&
+    archGprIndex(arch, insn.srcReg) === regIdx &&
+    insn.srcSubReg === reqSub &&
+    ((isInt(value) && value.lo >= 1 && value.hi <= (w === 32 ? 0xffffffff : MAX_TRACKED)) ||
+      (nz !== undefined && nz <= w))
+  ) {
+    return {
+      sign: -1,
+      delta: null,
+      checkedBounds: true,
+      bitmaskDrain: true,
+      bitmaskWidth: w,
+    };
+  }
+
+  // Bitmask drain (`and reg, tmp` where `v(tmp) == v(reg) - 1`, proven via `regDiffs` or an
+  // immediately preceding `lea tmp, [reg - 1]`): clears the lowest set bit of any non-zero
+  // unsigned 32-bit or 64-bit value (`0 <= (x & (x - 1)) < x`).
+  if (
+    expectedDstIdx === regIdx &&
+    insn.opName === "and" &&
+    insn.memAccess.length === 0 &&
+    insn.srcReg !== null &&
+    insn.srcSubReg === reqSub &&
+    ((isInt(value) && value.lo >= 1 && value.hi <= (w === 32 ? 0xffffffff : MAX_TRACKED)) ||
+      (nz !== undefined && nz <= w))
+  ) {
+    const tmpIdx = archGprIndex(arch, insn.srcReg);
+    if (tmpIdx >= 0 && tmpIdx !== regIdx && findRegDiff(state, tmpIdx, regIdx) === -1) {
+      return {
+        sign: -1,
+        delta: null,
+        checkedBounds: true,
+        bitmaskDrain: true,
+        bitmaskWidth: w,
+      };
+    }
+    if (
+      isInt(value) &&
+      updateIdx > 0 &&
+      unionBody.indexOf(updateIdx - 1) >= 0 &&
+      (cfg.pred[updateIdx]?.length ?? 0) === 1 &&
+      cfg.pred[updateIdx]?.[0] === updateIdx - 1
+    ) {
+      const prev = insns[updateIdx - 1] as DecodedInsn;
+      const tmpReg = archNormalizeReg(arch, insn.srcReg);
+      if (
+        tmpReg !== reg &&
+        prev.opName === "lea" &&
+        prev.opWidth === insn.opWidth &&
+        prev.dstSubReg === reqSub &&
+        prev.addr32 !== true &&
+        prev.dstReg !== null &&
+        archNormalizeReg(arch, prev.dstReg) === tmpReg &&
+        prev.memAccess.length > 0
+      ) {
+        const access = prev.memAccess[0]!;
+        if (access.index === null && access.base !== null && archNormalizeReg(arch, access.base) === reg && access.disp === -1) {
+          return {
+            sign: -1,
+            delta: null,
+            checkedBounds: true,
+            bitmaskDrain: true,
+            bitmaskWidth: w,
+          };
+        }
+      }
+    }
+  }
+
+  // Full-u64 / u32 constant logical right-shift drain (`shr reg, imm`, effective imm > 0):
+  // strictly reduces active bit width by `eff >= 1` per iteration on any proven non-zero value.
+  if (
+    expectedDstIdx === regIdx &&
+    insn.opName === "shr" &&
+    insn.memAccess.length === 0 &&
+    insn.srcReg === null &&
+    insn.immediate !== null
+  ) {
+    const eff = w === 32 ? insn.immediate & 31 : insn.immediate & 63;
+    if (eff > 0 && ((isInt(value) && value.lo >= 1) || (nz !== undefined && nz <= w))) {
+      return {
+        sign: -1,
+        delta: null,
+        checkedBounds: true,
+        bitmaskDrain: true,
+        shiftDrainWidth: w,
+        shiftDrainEff: eff,
+      };
+    }
+  }
+
+  // Single-provenance pointer offset stepping (`inc`, `dec`, `add`/`sub` imm/reg, `lea`).
+  if (isSingleBasePtr(value)) {
+    if (w !== 64) {
+      return null;
+    }
+    const imm = insn.immediate;
+    if (expectedDstIdx === regIdx && insn.memAccess.length === 0) {
+      if (insn.opName === "inc") {
+        if (value.offHi + 1 <= MAX_TRACKED) {
+          return { sign: 1, delta: 1, checkedBounds: true, minAbsDelta: 1, ptrBase: value.base };
+        }
+        return null;
+      }
+      if (insn.opName === "dec") {
+        if (value.offLo - 1 >= 0) {
+          return { sign: -1, delta: -1, checkedBounds: true, minAbsDelta: 1, ptrBase: value.base };
+        }
+        return null;
+      }
+      if (insn.opName === "add" && insn.srcReg === null && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
+        if (imm > 0 && value.offHi + imm <= MAX_TRACKED) {
+          return { sign: 1, delta: imm, checkedBounds: true, minAbsDelta: imm, ptrBase: value.base };
+        }
+        if (imm < 0 && value.offLo + imm >= 0) {
+          return { sign: -1, delta: imm, checkedBounds: true, minAbsDelta: -imm, ptrBase: value.base };
+        }
+        return null;
+      }
+      if (insn.opName === "sub" && insn.srcReg === null && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
+        const d = -imm;
+        if (d > 0 && value.offHi + d <= MAX_TRACKED) {
+          return { sign: 1, delta: d, checkedBounds: true, minAbsDelta: d, ptrBase: value.base };
+        }
+        if (d < 0 && value.offLo + d >= 0) {
+          return { sign: -1, delta: d, checkedBounds: true, minAbsDelta: -d, ptrBase: value.base };
+        }
+        return null;
+      }
+      if ((insn.opName === "add" || insn.opName === "sub") && insn.srcReg !== null && insn.srcSubReg === "full64") {
+        const rhs = readRegForLoop(state, insn.srcReg, arch);
+        if (!isInt(rhs) || rhs.lo < 1) {
+          return null;
+        }
+        if (insn.opName === "add" && value.offHi + rhs.hi <= MAX_TRACKED) {
+          return { sign: 1, delta: null, checkedBounds: true, minAbsDelta: rhs.lo, ptrBase: value.base };
+        }
+        if (insn.opName === "sub" && value.offLo - rhs.hi >= 0) {
+          return { sign: -1, delta: null, checkedBounds: true, minAbsDelta: rhs.lo, ptrBase: value.base };
+        }
+        return null;
+      }
+    }
+    if (insn.opName === "lea" && insn.addr32 !== true && insn.memAccess.length === 1) {
+      const access = insn.memAccess[0]!;
+      if (!access.ripRelative && access.base !== null && archGprIndex(arch, access.base) === regIdx) {
+        if (access.index === null && access.disp !== 0 && Math.abs(access.disp) <= 4096) {
+          const d = access.disp;
+          if (d > 0 && value.offHi + d <= MAX_TRACKED) {
+            return { sign: 1, delta: d, checkedBounds: true, minAbsDelta: d, ptrBase: value.base };
+          }
+          if (d < 0 && value.offLo + d >= 0) {
+            return { sign: -1, delta: d, checkedBounds: true, minAbsDelta: -d, ptrBase: value.base };
+          }
+          return null;
+        }
+        if (access.index !== null && access.disp >= 0 && access.disp <= 4096) {
+          const idxVal = readRegForLoop(state, access.index, arch);
+          if (isInt(idxVal)) {
+            const minStep = idxVal.lo * access.scale + access.disp;
+            const maxStep = idxVal.hi * access.scale + access.disp;
+            if (minStep >= 1 && value.offHi + maxStep <= MAX_TRACKED) {
+              return { sign: 1, delta: null, checkedBounds: true, minAbsDelta: minStep, ptrBase: value.base };
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  // Signed integer constant-step updates (`inc`, `dec`, `add`/`sub` imm, `lea`).
+  if (isSInt(value)) {
+    if (insn.opWidth !== value.width) {
+      return null;
+    }
+    const imm = insn.immediate;
+    let d: number | null = null;
+    if (expectedDstIdx === regIdx && insn.memAccess.length === 0) {
+      if (insn.opName === "inc") d = 1;
+      else if (insn.opName === "dec") d = -1;
+      else if (insn.opName === "add" && insn.srcReg === null && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) d = imm;
+      else if (insn.opName === "sub" && insn.srcReg === null && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) d = -imm;
+    }
+    if (d === null && insn.opName === "lea" && insn.addr32 !== true && insn.memAccess.length === 1) {
+      const access = insn.memAccess[0]!;
+      if (
+        !access.ripRelative &&
+        access.index === null &&
+        access.base !== null &&
+        archGprIndex(arch, access.base) === regIdx &&
+        access.disp !== 0 &&
+        Math.abs(access.disp) <= 4096
+      ) {
+        d = access.disp;
+      }
+    }
+    if (d !== null && d !== 0) {
+      if (d > 0 && value.hi + d > sintMax(value.width)) return null;
+      if (d < 0 && value.lo + d < sintMin(value.width)) return null;
+      return { sign: d > 0 ? 1 : -1, delta: d, checkedBounds: true };
+    }
+    return null;
+  }
+
+  if (!isInt(value) || value.hi > (w === 32 ? 0xffffffff : MAX_TRACKED)) {
+    return null;
+  }
+  const maxBound = w === 32 ? 0xffffffff : MAX_TRACKED;
+  const imm = insn.immediate;
+
+  // Constant state transition (`mov reg, imm` or `xor reg, reg`): strictly advances when `before`
+  // is strictly below (increasing) or strictly above (decreasing) the constant target.
+  if (expectedDstIdx === regIdx && insn.memAccess.length === 0) {
+    if (insn.opName === "mov" && insn.srcReg === null) {
+      const targetImm = insn.immediateU32 !== null ? insn.immediateU32 : imm;
+      if (targetImm !== null && targetImm >= 0 && targetImm <= maxBound) {
+        if (value.hi < targetImm) {
+          return { sign: 1, delta: null, checkedBounds: true, constTarget: targetImm };
+        }
+        if (value.lo > targetImm) {
+          return { sign: -1, delta: null, checkedBounds: true, constTarget: targetImm };
+        }
+      }
+      return null;
+    }
+    if (insn.opName === "xor" && insn.srcReg !== null && archGprIndex(arch, insn.srcReg) === regIdx && insn.srcSubReg === reqSub) {
+      if (value.lo > 0) {
+        return { sign: -1, delta: null, checkedBounds: true, constTarget: 0 };
+      }
+      return null;
+    }
+  }
+
+  // Constant left-shift step (`shl reg, imm`): strictly increases positive integers without wrap.
+  if (
+    expectedDstIdx === regIdx &&
+    insn.opName === "shl" &&
+    insn.memAccess.length === 0 &&
+    insn.srcReg === null &&
+    imm !== null
+  ) {
+    const eff = w === 32 ? imm & 31 : imm & 63;
+    if (eff >= 1 && eff <= 31 && value.lo >= 1) {
+      const factor = Math.pow(2, eff);
+      if (value.hi <= Math.floor(maxBound / factor)) {
+        return { sign: 1, delta: null, checkedBounds: true, lslShift: eff };
+      }
+    }
+    return null;
+  }
+
+  if (expectedDstIdx === regIdx && insn.memAccess.length === 0) {
+    if (insn.opName === "inc") {
+      if (value.hi + 1 <= maxBound) return { sign: 1, delta: 1, checkedBounds: true, minAbsDelta: 1 };
+      return null;
+    }
+    if (insn.opName === "dec") {
+      if (value.lo - 1 >= 0) return { sign: -1, delta: -1, checkedBounds: true, minAbsDelta: 1 };
+      return null;
+    }
+    if (insn.opName === "add" && insn.srcReg === null && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
+      if (imm > 0 && value.hi + imm <= maxBound) return { sign: 1, delta: imm, checkedBounds: true, minAbsDelta: imm };
+      if (imm < 0 && value.lo + imm >= 0) return { sign: -1, delta: imm, checkedBounds: true, minAbsDelta: -imm };
+      return null;
+    }
+    if (insn.opName === "sub" && insn.srcReg === null && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
+      const d = -imm;
+      if (d > 0 && value.hi + d <= maxBound) return { sign: 1, delta: d, checkedBounds: true, minAbsDelta: d };
+      if (d < 0 && value.lo + d >= 0) return { sign: -1, delta: d, checkedBounds: true, minAbsDelta: -d };
+      return null;
+    }
+    // Register-step `add reg, rhs` / `sub reg, rhs` (parity with ARM64).
+    if ((insn.opName === "add" || insn.opName === "sub") && insn.srcReg !== null && insn.srcSubReg === reqSub) {
+      const rhs = readRegForLoop(state, insn.srcReg, arch);
+      if (!isInt(rhs) || rhs.lo < 1) {
+        return null;
+      }
+      if (insn.opName === "add" && value.hi + rhs.hi <= maxBound) {
+        return { sign: 1, delta: null, checkedBounds: true, minAbsDelta: rhs.lo };
+      }
+      if (insn.opName === "sub" && value.lo - rhs.hi >= 0) {
+        return { sign: -1, delta: null, checkedBounds: true, minAbsDelta: rhs.lo };
+      }
+      return null;
+    }
+  }
+
+  if (insn.opName === "lea" && insn.addr32 !== true && insn.memAccess.length === 1) {
+    const access = insn.memAccess[0]!;
+    if (!access.ripRelative && access.base !== null && archGprIndex(arch, access.base) === regIdx) {
+      if (access.index === null && access.disp !== 0 && Math.abs(access.disp) <= 4096) {
+        const d = access.disp;
+        if (d > 0 && value.hi + d <= maxBound) return { sign: 1, delta: d, checkedBounds: true, minAbsDelta: d };
+        if (d < 0 && value.lo + d >= 0) return { sign: -1, delta: d, checkedBounds: true, minAbsDelta: -d };
+        return null;
+      }
+      if (access.index !== null && access.disp >= 0 && access.disp <= 4096) {
+        const idxVal = readRegForLoop(state, access.index, arch);
+        if (isInt(idxVal)) {
+          const minStep = idxVal.lo * access.scale + access.disp;
+          const maxStep = idxVal.hi * access.scale + access.disp;
+          if (minStep >= 1 && value.hi + maxStep <= maxBound) {
+            return { sign: 1, delta: null, checkedBounds: true, minAbsDelta: minStep };
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
 function stepOf(
   insn: DecodedInsn,
   state: FlowState,
@@ -268,124 +789,46 @@ function stepOf(
     }
     return null;
   }
-  const value = state.regs[regIdx] as RegVal;
-  // Single-instruction BMI1 bitmask drain (`blsr reg, reg`): for any unsigned integer
-  // `1 <= reg <= 2^width - 1` (including bit-31 masks from 256-bit `vpmovmskb`),
-  // `0 <= (reg & (reg - 1)) < reg`, so the counter strictly decreases and cannot wrap/underflow.
+  const direct = x64DirectStep(insn, state, regIdx, regIdx, reg, arch, insns, cfg, unionBody, updateIdx);
+  if (direct !== null) {
+    return direct;
+  }
+  // Single-hop temporary update on x86-64: `tmp = step(reg); ...; mov reg, tmp` (parity with ARM64).
   if (
-    insn.opName === "blsr" &&
-    (insn.opWidth === 32 || insn.opWidth === 64) &&
+    insn.opName === "mov" &&
     insn.memAccess.length === 0 &&
+    insn.dstReg !== null &&
     insn.srcReg !== null &&
-    archNormalizeReg(arch, insn.srcReg) === reg &&
-    isInt(value) &&
-    value.lo >= 1 &&
-    value.hi <= (insn.opWidth === 32 ? 0xffffffff : MAX_TRACKED)
+    archGprIndex(arch, insn.dstReg) === regIdx &&
+    (insn.opWidth === 32 || insn.opWidth === 64)
   ) {
     const reqSub = insn.opWidth === 32 ? "low32" : "full64";
     if (insn.dstSubReg === reqSub && insn.srcSubReg === reqSub) {
-      return {
-        sign: -1,
-        delta: null,
-        checkedBounds: true,
-        bitmaskDrain: true,
-        bitmaskWidth: insn.opWidth === 32 ? 32 : 64,
-      };
-    }
-  }
-  // Bitmask drain (`lea tmp, [reg - 1]; and reg, tmp`): for any unsigned integer
-  // `1 <= reg <= 2^width - 1`, `0 <= (reg & (reg - 1)) < reg`, so the counter strictly
-  // decreases and cannot wrap/underflow. Both `lea` and `and` must write the full 32-bit
-  // or 64-bit register with matching widths (a 16-bit `lea` preserves upper bits of `tmp`
-  // and can leave a positive counter unchanged).
-  if (
-    insn.opName === "and" &&
-    (insn.opWidth === 32 || insn.opWidth === 64) &&
-    insn.memAccess.length === 0 &&
-    insn.srcReg !== null &&
-    isInt(value) &&
-    value.lo >= 1 &&
-    value.hi <= (insn.opWidth === 32 ? 0xffffffff : MAX_TRACKED) &&
-    updateIdx > 0 &&
-    unionBody.indexOf(updateIdx - 1) >= 0 &&
-    (cfg.pred[updateIdx]?.length ?? 0) === 1 &&
-    cfg.pred[updateIdx]?.[0] === updateIdx - 1
-  ) {
-    const reqSub = insn.opWidth === 32 ? "low32" : "full64";
-    const prev = insns[updateIdx - 1] as DecodedInsn;
-    const tmpReg = archNormalizeReg(arch, insn.srcReg);
-    if (
-      tmpReg !== reg &&
-      insn.dstSubReg === reqSub &&
-      insn.srcSubReg === reqSub &&
-      prev.opName === "lea" &&
-      prev.opWidth === insn.opWidth &&
-      prev.dstSubReg === reqSub &&
-      prev.addr32 !== true &&
-      prev.dstReg !== null &&
-      archNormalizeReg(arch, prev.dstReg) === tmpReg &&
-      prev.memAccess.length > 0
-    ) {
-      const access = prev.memAccess[0]!;
-      if (access.index === null && access.base !== null && archNormalizeReg(arch, access.base) === reg && access.disp === -1) {
-        return {
-          sign: -1,
-          delta: null,
-          checkedBounds: true,
-          bitmaskDrain: true,
-          bitmaskWidth: insn.opWidth === 32 ? 32 : 64,
-        };
+      const tmpIdx = archGprIndex(arch, insn.srcReg);
+      if (tmpIdx >= 0 && tmpIdx !== regIdx) {
+        let defIdx = -1;
+        let tmpWrites = 0;
+        let regWrites = 0;
+        for (const bi of unionBody) {
+          const bodyInsn = insns[bi] as DecodedInsn;
+          for (const written of insnWrites(bodyInsn, callTargets)) {
+            const wIdx = archGprIndex(arch, written);
+            if (wIdx === tmpIdx) {
+              tmpWrites += 1;
+              defIdx = bi;
+            }
+            if (wIdx === regIdx) {
+              regWrites += 1;
+            }
+          }
+        }
+        if (tmpWrites === 1 && regWrites === 1 && defIdx >= 0 && dominates(cfg, defIdx, updateIdx)) {
+          const defInsn = insns[defIdx] as DecodedInsn;
+          if (defInsn.opWidth <= insn.opWidth) {
+            return x64DirectStep(defInsn, states[defIdx] as FlowState, regIdx, tmpIdx, reg, arch, insns, cfg, unionBody, defIdx);
+          }
+        }
       }
-    }
-  }
-  // Full-u64 / u32 constant logical right-shift drain (`shr reg, imm`, effective imm > 0):
-  // strictly reduces active bit width by `eff >= 1` per iteration on any proven non-zero value.
-  if (
-    insn.opName === "shr" &&
-    (insn.opWidth === 32 || insn.opWidth === 64) &&
-    insn.memAccess.length === 0 &&
-    insn.srcReg === null &&
-    insn.immediate !== null
-  ) {
-    const w: 32 | 64 = insn.opWidth === 32 ? 32 : 64;
-    const reqSub = w === 32 ? "low32" : "full64";
-    const eff = w === 32 ? insn.immediate & 31 : insn.immediate & 63;
-    const nz = effectiveNonZeroWidth(value);
-    if (insn.dstSubReg === reqSub && eff > 0 && ((isInt(value) && value.lo >= 1) || (nz !== undefined && nz <= w))) {
-      return {
-        sign: -1,
-        delta: null,
-        checkedBounds: true,
-        bitmaskDrain: true,
-        shiftDrainWidth: w,
-        shiftDrainEff: eff,
-      };
-    }
-  }
-  const isWide =
-    (isSInt(value) && insn.opWidth === value.width) ||
-    (!isSInt(value) && (insn.opWidth === 64 || (insn.opWidth === 32 && isInt(value) && value.hi <= 0x7fffffff)));
-  if (!isWide) {
-    return null;
-  }
-  const imm = insn.immediate;
-  if (insn.opName === "inc") {
-    return { sign: 1, delta: 1, checkedBounds: false };
-  }
-  if (insn.opName === "dec") {
-    return { sign: -1, delta: -1, checkedBounds: false };
-  }
-  if (insn.opName === "add" && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
-    return { sign: imm > 0 ? 1 : -1, delta: imm, checkedBounds: false };
-  }
-  if (insn.opName === "sub" && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
-    const d = -imm;
-    return { sign: d > 0 ? 1 : -1, delta: d, checkedBounds: false };
-  }
-  if (insn.opName === "lea" && insn.memAccess.length > 0) {
-    const access = insn.memAccess[0]!;
-    if (access.index === null && access.base === reg && access.disp !== 0 && Math.abs(access.disp) <= 4096) {
-      return { sign: access.disp > 0 ? 1 : -1, delta: access.disp, checkedBounds: false };
     }
   }
   return null;
@@ -425,11 +868,16 @@ function certifyHeaderWith(
   arch: ArchDescriptor,
 ): HeaderCertResult {
   let commonSign = 0;
+  let commonPtrBase: string | null = null;
+  let sawNonPtr = false;
   let allBitmaskDrain = true;
   let maxBitmaskWidth = 0;
   let shiftDrainWidth: 32 | 64 | null = null;
   let allShiftDrain = true;
   let minShiftEff = Number.POSITIVE_INFINITY;
+  let allUdiv = true;
+  let udivWidth: 32 | 64 | null = null;
+  let minUdivDivisor = Number.POSITIVE_INFINITY;
   let allLsl = true;
   let minLslShift = Number.POSITIVE_INFINITY;
   let allConstTransition = true;
@@ -469,6 +917,21 @@ function certifyHeaderWith(
     if (step === null) {
       return { ok: false, refusal: refuse(insn, "the counter update is not inc, dec, add, sub, or lea with a nonzero constant step") };
     }
+    if (step.ptrBase !== undefined) {
+      if (sawNonPtr) {
+        return { ok: false, refusal: refuse(insn, "the induction register mixes pointer and integer updates") };
+      }
+      if (commonPtrBase === null) {
+        commonPtrBase = step.ptrBase;
+      } else if (commonPtrBase !== step.ptrBase) {
+        return { ok: false, refusal: refuse(insn, "the pointer counter changes base allocation inside the loop") };
+      }
+    } else {
+      if (commonPtrBase !== null) {
+        return { ok: false, refusal: refuse(insn, "the induction register mixes pointer and integer updates") };
+      }
+      sawNonPtr = true;
+    }
     if (step.bitmaskDrain !== true) {
       allBitmaskDrain = false;
     } else if (step.bitmaskWidth !== undefined && step.bitmaskWidth > maxBitmaskWidth) {
@@ -484,6 +947,18 @@ function certifyHeaderWith(
       }
       if (step.shiftDrainEff < minShiftEff) {
         minShiftEff = step.shiftDrainEff;
+      }
+    }
+    if (step.udivWidth === undefined || step.udivMinDivisor === undefined || step.udivMinDivisor < 2) {
+      allUdiv = false;
+    } else {
+      if (udivWidth === null) {
+        udivWidth = step.udivWidth;
+      } else if (udivWidth !== step.udivWidth) {
+        allUdiv = false;
+      }
+      if (step.udivMinDivisor < minUdivDivisor) {
+        minUdivDivisor = step.udivMinDivisor;
       }
     }
     if (step.lslShift === undefined || step.lslShift < 1) {
@@ -517,6 +992,49 @@ function certifyHeaderWith(
       const nz = effectiveNonZeroWidth(beforeValue);
       if (!(isInt(beforeValue) && beforeValue.lo >= 1) && !(nz !== undefined && nz <= step.shiftDrainWidth)) {
         return { ok: false, refusal: refuse(insn, "the shift-drain counter is not proven nonzero at its update") };
+      }
+      continue;
+    }
+    if (step.bitmaskDrain === true && step.bitmaskWidth !== undefined) {
+      const nz = effectiveNonZeroWidth(beforeValue);
+      if (
+        !(isInt(beforeValue) && beforeValue.lo >= 1 && beforeValue.hi <= (step.bitmaskWidth === 32 ? 0xffffffff : MAX_TRACKED)) &&
+        !(nz !== undefined && nz <= step.bitmaskWidth)
+      ) {
+        return { ok: false, refusal: refuse(insn, "the bitmask-drain counter is not proven nonzero at its update") };
+      }
+      continue;
+    }
+    if (step.udivWidth !== undefined) {
+      const nz = effectiveNonZeroWidth(beforeValue);
+      if (isInt(beforeValue) && beforeValue.lo >= 1 && beforeValue.hi <= (step.udivWidth === 32 ? 0xffffffff : MAX_TRACKED)) {
+        if (beforeValue.lo < updateMinLo) updateMinLo = beforeValue.lo;
+        if (beforeValue.hi > updateMaxHi) updateMaxHi = beforeValue.hi;
+        continue;
+      }
+      if (nz !== undefined && nz <= step.udivWidth) {
+        continue;
+      }
+      return { ok: false, refusal: refuse(insn, "the udiv counter is not proven nonzero at its update") };
+    }
+    if (commonPtrBase !== null) {
+      if (
+        !isSingleBasePtr(beforeValue) ||
+        beforeValue.base !== commonPtrBase ||
+        beforeValue.offLo < 0 ||
+        beforeValue.offHi > MAX_TRACKED
+      ) {
+        return { ok: false, refusal: refuse(insn, "the pointer counter lacks a single-provenance bounded offset at its update") };
+      }
+      if (beforeValue.offLo < updateMinLo) updateMinLo = beforeValue.offLo;
+      if (beforeValue.offHi > updateMaxHi) updateMaxHi = beforeValue.offHi;
+      if (!step.checkedBounds && step.delta !== null) {
+        if (step.delta > 0 && beforeValue.offHi + step.delta > MAX_TRACKED) {
+          return { ok: false, refusal: refuse(insn, "the pointer counter offset can wrap at its update") };
+        }
+        if (step.delta < 0 && beforeValue.offLo + step.delta < 0) {
+          return { ok: false, refusal: refuse(insn, "the pointer counter offset can underflow at its update") };
+        }
       }
       continue;
     }
@@ -603,6 +1121,74 @@ function certifyHeaderWith(
         ),
       };
     }
+    if (allBitmaskDrain && maxBitmaskWidth > 0 && backValue !== null) {
+      const maxMask = maxBitmaskWidth === 32 ? 0xffffffff : MAX_TRACKED;
+      if (isInt(backValue) && backValue.lo >= 0 && backValue.hi <= maxMask) {
+        continue;
+      }
+      if (backValue.tag === "top" && (maxBitmaskWidth === 64 || (effectiveNonZeroWidth(backValue) ?? 65) <= maxBitmaskWidth)) {
+        continue;
+      }
+      return {
+        ok: false,
+        refusal: refuse(
+          backInsn,
+          "the bitmask-drain counter is not bounded on the back edge, so termination cannot be established",
+        ),
+      };
+    }
+    if (allUdiv && udivWidth !== null && backValue !== null) {
+      const maxDiv = udivWidth === 32 ? 0xffffffff : MAX_TRACKED;
+      if (isInt(backValue) && backValue.lo >= 0 && backValue.hi <= maxDiv) {
+        continue;
+      }
+      if (backValue.tag === "top" && (udivWidth === 64 || (effectiveNonZeroWidth(backValue) ?? 65) <= udivWidth)) {
+        continue;
+      }
+      return {
+        ok: false,
+        refusal: refuse(
+          backInsn,
+          "the udiv counter is not bounded on the back edge, so termination cannot be established",
+        ),
+      };
+    }
+    if (commonPtrBase !== null) {
+      if (
+        backValue === null ||
+        !isSingleBasePtr(backValue) ||
+        backValue.base !== commonPtrBase ||
+        backValue.offLo < 0 ||
+        backValue.offHi > MAX_TRACKED
+      ) {
+        return {
+          ok: false,
+          refusal: refuse(
+            backInsn,
+            "the pointer counter lacks a single-provenance bounded offset on the back edge, so the loop need not terminate",
+          ),
+        };
+      }
+      if (commonSign > 0 && backValue.offHi > profile.widenCap) {
+        return {
+          ok: false,
+          refusal: refuse(
+            backInsn,
+            "the pointer counter offset is not bounded by a guard on the path to the back edge, so the loop need not terminate",
+          ),
+        };
+      }
+      if (commonSign < 0 && (backValue.offLo < 0 || backValue.offHi > profile.widenCap)) {
+        return {
+          ok: false,
+          refusal: refuse(
+            backInsn,
+            "the decreasing pointer counter offset is not bounded on the back edge, so the loop need not terminate",
+          ),
+        };
+      }
+      continue;
+    }
     if (backValue !== null && isSInt(backValue)) {
       if (backValue.lo < -profile.widenCap || backValue.hi > profile.widenCap) {
         return {
@@ -644,6 +1230,20 @@ function certifyHeaderWith(
     bound = Math.ceil(shiftDrainWidth / minShiftEff);
   } else if (allBitmaskDrain && maxBitmaskWidth > 0) {
     bound = maxBitmaskWidth;
+  } else if (allUdiv && udivWidth !== null && Number.isFinite(minUdivDivisor) && minUdivDivisor >= 2) {
+    if (Number.isFinite(updateMaxHi) && updateMaxHi >= 1 && updateMaxHi <= MAX_TRACKED) {
+      let p = 1;
+      let trips = 0;
+      const lim = Math.floor(updateMaxHi / minUdivDivisor);
+      while (p <= updateMaxHi) {
+        trips += 1;
+        if (p > lim) break;
+        p *= minUdivDivisor;
+      }
+      bound = trips;
+    } else {
+      bound = udivWidth;
+    }
   } else if (allConstTransition && constTargets.size >= 1) {
     // Every strictly monotone constant transition in `commonSign` direction lands on a
     // distinct target constant in `constTargets`, so at most `constTargets.size` back-edge
@@ -858,6 +1458,7 @@ export function certifyLoops(
     list.push(loop);
   }
 
+  const osBlockingSet = new Set<string>();
   for (const header of headers) {
     const headerLoops = byHeader.get(header) as NaturalLoop[];
     const unionBody: number[] = [];
@@ -875,17 +1476,7 @@ export function certifyLoops(
         if (insn.opClass === "call") {
           const target = callTargets.get(insn.offset);
           if (target !== undefined && target.contract.termination.kind === "os_blocking") {
-            return {
-              ok: false,
-              violation: {
-                ok: false,
-                code: "non-monotone-back-edge",
-                offset: insn.offset,
-                bytesHex: insn.bytesHex,
-                violatedInvariant: "bounded loop",
-                message: `call to os_blocking routine ${target.contract.id}@${target.contract.version} is not allowed inside a verified leaf loop`,
-              },
-            };
+            osBlockingSet.add(`${target.contract.id}@${target.contract.version}`);
           }
         }
       }
@@ -1000,7 +1591,7 @@ export function certifyLoops(
     }
   }
 
-  return { ok: true, loops: cfg.loops.length };
+  return { ok: true, loops: cfg.loops.length, osBlockingCallees: Array.from(osBlockingSet).sort() };
 }
 
 /**

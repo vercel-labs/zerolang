@@ -506,7 +506,7 @@ function cmpOperandFromIrExpr(expr: IrExpr, tmpSrc: Map<number, IrExpr>, arch: A
   }
   if (e.kind === "const") {
     const v = u64ToSafeSigned(e.value);
-    if (v !== null && v >= 0 && v <= MAX_TRACKED) return { kind: "imm", val: v, signedVal: v };
+    if (v !== null && v >= SINT32_MIN && v <= MAX_TRACKED) return { kind: "imm", val: v, signedVal: v };
   }
   return null;
 }
@@ -1303,7 +1303,12 @@ function evalArm64IrExpr(
         case "mul":
           return mulIntVals(av, bv);
         case "udiv":
-          if (isInt(av) && isInt(bv) && bv.lo >= 1) return intVal(0, Math.floor(av.hi / bv.lo), null, null);
+          if (isInt(av)) {
+            if (isInt(bv) && bv.lo >= 1) {
+              return intVal(Math.floor(av.lo / bv.hi), Math.floor(av.hi / bv.lo), null, null);
+            }
+            return intVal(0, av.hi, null, null);
+          }
           return topVal();
         default:
           return topVal();
@@ -1412,7 +1417,7 @@ function cmpOpArm64(expr: Arm64Expr, tmpSrc: Map<number, Arm64Expr>, arch: ArchD
   }
   if (e.kind === "const") {
     const v = u64ToSafeSigned(e.value);
-    if (v !== null && v >= 0 && v <= MAX_TRACKED) return { kind: "imm", val: v, signedVal: v };
+    if (v !== null && v >= SINT32_MIN && v <= MAX_TRACKED) return { kind: "imm", val: v, signedVal: v };
   }
   return null;
 }

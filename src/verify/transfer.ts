@@ -2609,7 +2609,12 @@ function transferInsnArm64(
   // Unsigned division (`udiv`): 0 / 0 = 0 on AArch64, and `a / b <= a` for all non-negative integers.
   if (op === "udiv" && insn.dstReg !== null && insn.srcReg !== null) {
     const left = readSub(state, insn.srcReg, insn.srcSubReg, arch);
-    const value = isInt(left) ? intVal(0, left.hi, null, null) : topVal();
+    const right = insn.srcReg2 !== null ? readSub(state, insn.srcReg2, arm64RegSub(insn.srcReg2), arch) : topVal();
+    const value = isInt(left)
+      ? (isInt(right) && right.lo >= 1
+          ? intVal(Math.floor(left.lo / right.hi), Math.floor(left.hi / right.lo), null, null)
+          : intVal(0, left.hi, null, null))
+      : topVal();
     writeReg(state, insn.dstReg, insn.dstSubReg, value, arch);
     return null;
   }
@@ -3374,7 +3379,7 @@ export type WalkHintTable = readonly (readonly WalkHint[])[];
 
 const MAX_WALK_HINTS_PER_REG = 8;
 const MAX_TOTAL_WALK_HINTS = 64;
-const MAX_THRESHOLDS_PER_REG = 8;
+const MAX_THRESHOLDS_PER_REG = 64;
 
 /** Constant pointer step an instruction applies to `regIdx`, or null if not a constant step. */
 function ptrConstantStep(insn: DecodedInsn, regIdx: number, arch: ArchDescriptor): number | null {
@@ -3503,24 +3508,22 @@ function collectWalkHints(
 
 /**
  * Collects sorted constant comparison and mask thresholds per register for each loop header.
- * Each `(header, reg)` is capped at `MAX_THRESHOLDS_PER_REG`; if a crafted loop compares a
- * register against more distinct constants than the cap, thresholds for that register are
- * dropped so widening jumps directly to `widenCap` in O(1) iterations.
+ * Each `(header, reg)` retains up to `MAX_THRESHOLDS_PER_REG` distinct thresholds without
+ * wiping previously collected entries on overflow, keeping widening chains finite while
+ * preserving guards in loops with multiple comparisons.
  */
 function collectLoopThresholds(
   insns: readonly DecodedInsn[],
   cfg: Cfg,
   arch: ArchDescriptor,
+  widenCap: number,
 ): Map<number, Map<number, WidenThresholds>> {
   const result = new Map<number, Map<number, WidenThresholds>>();
-  const overflowedByHeader = new Map<number, Set<number>>();
-  const pushBounded = (arr: number[], val: number, overflowed: Set<number>, reg: number): void => {
-    if (val < 0 || val > MAX_TRACKED || overflowed.has(reg)) return;
+  const minThreshold = -widenCap;
+  const pushBounded = (arr: number[], val: number): void => {
+    if (val < minThreshold || val > MAX_TRACKED) return;
     if (arr.indexOf(val) >= 0) return;
-    if (arr.length >= MAX_THRESHOLDS_PER_REG) {
-      overflowed.add(reg);
-      return;
-    }
+    if (arr.length >= MAX_THRESHOLDS_PER_REG) return;
     arr.push(val);
   };
   for (const loop of cfg.loops) {
@@ -3528,11 +3531,6 @@ function collectLoopThresholds(
     if (headerMap === undefined) {
       headerMap = new Map<number, WidenThresholds>();
       result.set(loop.header, headerMap);
-    }
-    let overflowed = overflowedByHeader.get(loop.header);
-    if (overflowed === undefined) {
-      overflowed = new Set<number>();
-      overflowedByHeader.set(loop.header, overflowed);
     }
     const loBuckets = new Map<number, number[]>();
     const hiBuckets = new Map<number, number[]>();
@@ -3552,45 +3550,41 @@ function collectLoopThresholds(
         const regName = arch.id === "linux-aarch64" ? insn.srcReg : insn.dstReg;
         const imm =
           insn.srcReg2 === null
-            ? (immediateValue(insn) ?? (insn.immediate !== null && insn.immediate >= -WIDEN_CAP && insn.immediate < 0 ? insn.immediate : null))
+            ? (immediateValue(insn) ?? (insn.immediate !== null && insn.immediate >= minThreshold && insn.immediate < 0 ? insn.immediate : null))
             : null;
-        if (regName !== null && imm !== null && imm >= -WIDEN_CAP && imm <= MAX_TRACKED) {
+        if (regName !== null && imm !== null && imm >= minThreshold && imm <= MAX_TRACKED) {
           const r = archGprIndex(arch, regName);
-          if (r >= 0 && !overflowed.has(r)) {
+          if (r >= 0) {
             ensure(r);
             const loArr = loBuckets.get(r) as number[];
             const hiArr = hiBuckets.get(r) as number[];
-            if (imm > -WIDEN_CAP) pushBounded(hiArr, imm - 1, overflowed, r);
-            pushBounded(hiArr, imm, overflowed, r);
-            if (imm < MAX_TRACKED) pushBounded(hiArr, imm + 1, overflowed, r);
-            pushBounded(loArr, imm, overflowed, r);
-            if (imm < MAX_TRACKED) pushBounded(loArr, imm + 1, overflowed, r);
+            if (imm > minThreshold) pushBounded(hiArr, imm - 1);
+            pushBounded(hiArr, imm);
+            if (imm < MAX_TRACKED) pushBounded(hiArr, imm + 1);
+            pushBounded(loArr, imm);
+            if (imm < MAX_TRACKED) pushBounded(loArr, imm + 1);
           }
         }
       } else if (arch.id === "linux-aarch64" && insn.dstReg !== null) {
         const r = archGprIndex(arch, insn.dstReg);
-        if (r >= 0 && !overflowed.has(r)) {
+        if (r >= 0) {
           if (insn.opName === "uxtb") {
             ensure(r);
-            pushBounded(hiBuckets.get(r) as number[], 255, overflowed, r);
+            pushBounded(hiBuckets.get(r) as number[], 255);
           } else if (insn.opName === "uxth") {
             ensure(r);
-            pushBounded(hiBuckets.get(r) as number[], 65535, overflowed, r);
+            pushBounded(hiBuckets.get(r) as number[], 65535);
           } else if (insn.opName === "ubfx" && insn.bitfieldWidth !== undefined && insn.bitfieldWidth >= 1 && insn.bitfieldWidth <= 31) {
             ensure(r);
-            pushBounded(hiBuckets.get(r) as number[], Math.pow(2, insn.bitfieldWidth) - 1, overflowed, r);
+            pushBounded(hiBuckets.get(r) as number[], Math.pow(2, insn.bitfieldWidth) - 1);
           } else if ((insn.opName === "and" || insn.opName === "ands") && insn.srcReg2 === null && insn.immediate !== null && insn.immediate > 0 && insn.immediate <= MAX_TRACKED) {
             ensure(r);
-            pushBounded(hiBuckets.get(r) as number[], insn.immediate, overflowed, r);
+            pushBounded(hiBuckets.get(r) as number[], insn.immediate);
           }
         }
       }
     }
     for (const [r, loArr] of loBuckets.entries()) {
-      if (overflowed.has(r)) {
-        headerMap.delete(r);
-        continue;
-      }
       const hiArr = hiBuckets.get(r) as number[];
       loArr.sort((a, b) => a - b);
       hiArr.sort((a, b) => a - b);
@@ -4312,6 +4306,15 @@ export function syncRegRelations(
           if (after.lenModMasks === undefined) after.lenModMasks = new Map<number, number>();
           after.lenModMasks.set(dstIdx, prevMod);
         }
+      } else if (insn.opWidth === 64 && !isPtr(dstAfter) && !isSInt(dstAfter)) {
+        addRegDiff(after, dstIdx, srcIdx, 0);
+        if (prevDiffs !== undefined) {
+          for (let i = 0; i < prevDiffs.length; i++) {
+            const e = prevDiffs[i]!;
+            if (e.a === srcIdx && e.b !== dstIdx) addRegDiff(after, dstIdx, e.b, e.delta);
+            else if (e.b === srcIdx && e.a !== dstIdx) addRegDiff(after, e.a, dstIdx, e.delta);
+          }
+        }
       }
       return;
     }
@@ -4333,16 +4336,30 @@ export function syncRegRelations(
     return;
   }
 
-  // 4. Constant-step update (`add`/`sub`/`inc`/`dec` or `lea dst, [base + disp]`) without wrap.
+  // 4. Constant-step update (`add`/`adds`/`sub`/`subs`/`inc`/`dec` or `lea dst, [base + disp]`) without wrap.
   let stepBase = -1;
   let stepDelta: number | null = null;
-  if (insn.opWidth === 64 && isInt(dstAfter)) {
+  const stepWidthOk =
+    (insn.opWidth === 64 && (arch.id === "linux-aarch64" || insn.dstSubReg === "full64")) ||
+    (insn.opWidth === 32 && (arch.id === "linux-aarch64" || insn.dstSubReg === "low32"));
+  if (stepWidthOk && !isPtr(dstAfter) && !isSInt(dstAfter)) {
     if (insn.opName === "inc") {
       stepBase = dstIdx;
       stepDelta = 1;
     } else if (insn.opName === "dec") {
       stepBase = dstIdx;
       stepDelta = -1;
+    } else if (
+      arch.id === "linux-aarch64" &&
+      (insn.opName === "add" || insn.opName === "adds" || insn.opName === "sub" || insn.opName === "subs") &&
+      insn.srcReg !== null &&
+      insn.srcReg2 === null &&
+      !insn.operandModifier &&
+      insn.immediate !== null &&
+      Math.abs(insn.immediate) <= 4096
+    ) {
+      stepBase = archGprIndex(arch, insn.srcReg);
+      stepDelta = insn.opName === "add" || insn.opName === "adds" ? insn.immediate : -insn.immediate;
     } else if (insn.opName === "add" && insn.srcReg === null && insn.immediate !== null && Math.abs(insn.immediate) <= 4096) {
       stepBase = dstIdx;
       stepDelta = insn.immediate;
@@ -4360,6 +4377,7 @@ export function syncRegRelations(
   if (stepBase >= 0 && stepDelta !== null && stepDelta !== 0) {
     const baseBefore = before.regs[stepBase]!;
     const noWrap =
+      isInt(dstAfter) &&
       isInt(baseBefore) &&
       baseBefore.lo + stepDelta >= 0 &&
       baseBefore.hi + stepDelta <= MAX_TRACKED;
@@ -4477,6 +4495,31 @@ export function syncRegRelations(
         }
       }
       return;
+    }
+    if (
+      insn.opWidth === 64 &&
+      stepDelta === -1 &&
+      !isInt(baseBefore) &&
+      !isPtr(baseBefore) &&
+      !isSInt(baseBefore)
+    ) {
+      const baseNz = effectiveNonZeroWidth(baseBefore);
+      if (baseNz !== undefined && baseNz <= 64) {
+        const prevDiffs = before.regDiffs;
+        clearRegRelationsFor(after, dstIdx);
+        if (stepBase === dstIdx) {
+          if (prevDiffs !== undefined) {
+            for (let i = 0; i < prevDiffs.length; i++) {
+              const e = prevDiffs[i]!;
+              if (e.a === dstIdx) addRegDiff(after, dstIdx, e.b, e.delta - 1);
+              else if (e.b === dstIdx) addRegDiff(after, e.a, dstIdx, e.delta + 1);
+            }
+          }
+        } else {
+          addRegDiff(after, dstIdx, stepBase, -1);
+        }
+        return;
+      }
     }
   }
 
@@ -5720,7 +5763,7 @@ export function solveFlow(
     initial.regs[archGprIndex(arch, profile.inputLengthReg)] = intVal(0, profile.maxInputBytes, 0, 0);
   }
   const walkHints = cfg.loops.length > 0 ? collectWalkHints(insns, cfg, profile, arch) : null;
-  const loopThresholds = cfg.loops.length > 0 ? collectLoopThresholds(insns, cfg, arch) : null;
+  const loopThresholds = cfg.loops.length > 0 ? collectLoopThresholds(insns, cfg, arch, profile.widenCap) : null;
   establishWalks(initial, profile, arch, walkHints);
   states[0] = normalizeState(initial);
 
@@ -5796,7 +5839,7 @@ export function solveFlow(
     }
   }
   let steps = 0;
-  const limit = cfg.n * 64 + 64;
+  const limit = cfg.n * 128 + 128;
 
   const isHeader = new Uint8Array(cfg.n);
   const backEdgeSet: Set<number> = new Set<number>();

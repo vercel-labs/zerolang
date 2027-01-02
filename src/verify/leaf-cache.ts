@@ -923,6 +923,24 @@ export function parseCachedLeafPayload(raw: string): CachedLeafPayload | null {
     }
     facts.jumpTableTargets = targets;
   }
+  const termPremiseV = objGet(factsObj, "terminationPremise");
+  if (termPremiseV !== null && termPremiseV.kind !== "null") {
+    const s = asString(termPremiseV);
+    if (s !== "os_blocking") return null;
+    facts.terminationPremise = "os_blocking";
+  }
+  const osBlockV = objGet(factsObj, "osBlockingCallees");
+  if (osBlockV !== null && osBlockV.kind !== "null") {
+    const arr = asArr(osBlockV);
+    if (arr === null) return null;
+    const callees: string[] = [];
+    for (let i = 0; i < arr.length; i++) {
+      const s = asString(arr[i]!);
+      if (s === null) return null;
+      callees.push(s);
+    }
+    facts.osBlockingCallees = callees;
+  }
 
   const oracleNameV = objGet(root, "oracleName");
   let oracleName: string | null = null;

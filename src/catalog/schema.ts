@@ -21,6 +21,7 @@ import {
   profileAllowsKmask,
   profileAllowsVector,
   profileTracksVectorPartition,
+  sideEffectsForProfileFeatures,
 } from "../verify/isa-policy.ts";
 import {
   LIBRARY_STATUS_MAX,
@@ -1373,10 +1374,14 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
     } else {
       sideEffect = se as SideEffectClass;
       if (mode === "self_verified" && isSyscallClass(sideEffect)) {
-        errors.push({
-          path: "memory.side_effect_class",
-          message: "self_verified routines cannot declare a syscall side_effect_class",
-        });
+        const parsedProf = isaProfile !== null ? parseProfileSpec(isaProfile) : null;
+        const granted = parsedProf !== null ? sideEffectsForProfileFeatures([], parsedProf.features) : [];
+        if (granted.indexOf(sideEffect) < 0) {
+          errors.push({
+            path: "memory.side_effect_class",
+            message: "self_verified routines cannot declare a syscall side_effect_class",
+          });
+        }
       }
       if (mode === "audited_syscall_primitive" && !isSyscallClass(sideEffect)) {
         errors.push({
