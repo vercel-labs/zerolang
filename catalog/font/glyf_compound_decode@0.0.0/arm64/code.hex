@@ -1,0 +1,117 @@
+; font/glyf_compound_decode@0.0.0 — linux-aarch64 (zerolang-neon-arm64-v1, ZERO STACK!)
+; x0=glyf, x1=glyf_len(16..4096), x2=out_comps(256B) -> x0 (comp_count 1..16, -1 err, -2 ovf)
+; Regs: x3=pos, x4=cnt, x5=flags, x6=gid, x7=arg1, x8=arg2, x9=a, x10=b, x11=c, x12=d, x13..x15=scratch
+0000: 3f 40 00 f1 ; cmp x1, #16
+0004: c3 0c 00 54 ; b.lo ret_err ; -> 0x19c
+0008: 3f 04 40 f1 ; cmp x1, #1, lsl #12 ; 4096
+000c: 88 0c 00 54 ; b.hi ret_err ; -> 0x19c
+; Check numberOfContours == -1 (0xffff)
+0010: 0d 00 40 79 ; ldrh w13, [x0]
+0014: ee ff 9f 52 ; movz w14, #0xffff
+0018: bf 01 0e 6b ; cmp w13, w14
+001c: 01 0c 00 54 ; b.ne ret_err ; -> 0x19c
+; === COMPONENT LOOP: x3=pos=10, x4=cnt=0 ===
+0020: 43 01 80 d2 ; movz x3, #10
+0024: 04 00 80 d2 ; movz x4, #0
+0028: 6d 2c 40 92 ; cmp_lp: and x13, x3, #0xfff ; tag="int" [0..4095] (don't mutate x3!)
+002c: 2e 10 00 d1 ; sub x14, x1, #4
+0030: bf 01 0e eb ; cmp x13, x14
+0034: 48 0b 00 54 ; b.hi ret_err ; -> 0x19c
+0038: 0f 00 0d 8b ; add x15, x0, x13
+003c: e5 01 40 79 ; ldrh w5, [x15]
+0040: a5 04 c0 5a ; rev16 w5, w5 ; flags
+0044: e6 05 40 79 ; ldrh w6, [x15, #2]
+0048: c6 04 c0 5a ; rev16 w6, w6 ; gid
+004c: 63 10 00 91 ; add x3, x3, #4
+; Read arg1(w7), arg2(w8)
+0050: 85 01 00 36 ; tbz w5, #0, arg_bytes ; -> 0x080
+0054: 6d 2c 40 92 ; and x13, x3, #0xfff
+0058: 2e 10 00 d1 ; sub x14, x1, #4
+005c: bf 01 0e eb ; cmp x13, x14
+0060: e8 09 00 54 ; b.hi ret_err ; -> 0x19c
+0064: 0f 00 0d 8b ; add x15, x0, x13
+0068: e7 01 40 79 ; ldrh w7, [x15]
+006c: e7 04 c0 5a ; rev16 w7, w7 ; arg1
+0070: e8 05 40 79 ; ldrh w8, [x15, #2]
+0074: 08 05 c0 5a ; rev16 w8, w8 ; arg2
+0078: 63 10 00 91 ; add x3, x3, #4
+007c: 0d 00 00 14 ; b arg_dn ; -> 0x0b0
+0080: 6d 2c 40 92 ; arg_bytes: and x13, x3, #0xfff
+0084: 2e 08 00 d1 ; sub x14, x1, #2
+0088: bf 01 0e eb ; cmp x13, x14
+008c: 88 08 00 54 ; b.hi ret_err ; -> 0x19c
+0090: 0f 00 0d 8b ; add x15, x0, x13
+0094: 85 00 08 36 ; tbz w5, #1, arg_u8 ; -> 0x0a4
+0098: e7 01 c0 39 ; ldrsb w7, [x15]
+009c: e8 05 c0 39 ; ldrsb w8, [x15, #1]
+00a0: 03 00 00 14 ; b arg_b_adv ; -> 0x0ac
+00a4: e7 01 40 39 ; arg_u8: ldrb w7, [x15]
+00a8: e8 05 40 39 ; ldrb w8, [x15, #1]
+00ac: 63 08 00 91 ; arg_b_adv: add x3, x3, #2
+; Default identity matrix: a=16384(x9), b=0(x10), c=0(x11), d=16384(x12)
+00b0: 09 00 88 d2 ; arg_dn: movz x9, #16384
+00b4: 0a 00 80 d2 ; movz x10, #0
+00b8: 0b 00 80 d2 ; movz x11, #0
+00bc: 0c 00 88 d2 ; movz x12, #16384
+; Transform flags: bit 3 (0x08) scale, bit 6 (0x40) xy_scale, bit 7 (0x80) 2x2
+00c0: 65 01 18 36 ; tbz w5, #3, chk_xy_sc ; -> 0x0ec
+00c4: 6d 2c 40 92 ; and x13, x3, #0xfff
+00c8: 2e 08 00 d1 ; sub x14, x1, #2
+00cc: bf 01 0e eb ; cmp x13, x14
+00d0: 68 06 00 54 ; b.hi ret_err ; -> 0x19c
+00d4: 0f 00 0d 8b ; add x15, x0, x13
+00d8: e9 01 40 79 ; ldrh w9, [x15]
+00dc: 29 05 c0 5a ; rev16 w9, w9 ; a = d = scale
+00e0: ec 03 09 aa ; mov x12, x9
+00e4: 63 08 00 91 ; add x3, x3, #2
+00e8: 1c 00 00 14 ; b mat_dn ; -> 0x158
+00ec: 85 01 30 36 ; chk_xy_sc: tbz w5, #6, chk_2x2 ; -> 0x11c
+00f0: 6d 2c 40 92 ; and x13, x3, #0xfff
+00f4: 2e 10 00 d1 ; sub x14, x1, #4
+00f8: bf 01 0e eb ; cmp x13, x14
+00fc: 08 05 00 54 ; b.hi ret_err ; -> 0x19c
+0100: 0f 00 0d 8b ; add x15, x0, x13
+0104: e9 01 40 79 ; ldrh w9, [x15]
+0108: 29 05 c0 5a ; rev16 w9, w9 ; sx
+010c: ec 05 40 79 ; ldrh w12, [x15, #2]
+0110: 8c 05 c0 5a ; rev16 w12, w12 ; sy
+0114: 63 10 00 91 ; add x3, x3, #4
+0118: 10 00 00 14 ; b mat_dn ; -> 0x158
+011c: e5 01 38 36 ; chk_2x2: tbz w5, #7, mat_dn ; -> 0x158
+0120: 6d 2c 40 92 ; and x13, x3, #0xfff
+0124: 2e 20 00 d1 ; sub x14, x1, #8
+0128: bf 01 0e eb ; cmp x13, x14
+012c: 88 03 00 54 ; b.hi ret_err ; -> 0x19c
+0130: 0f 00 0d 8b ; add x15, x0, x13
+0134: e9 01 40 79 ; ldrh w9, [x15]
+0138: 29 05 c0 5a ; rev16 w9, w9 ; a
+013c: ea 05 40 79 ; ldrh w10, [x15, #2]
+0140: 4a 05 c0 5a ; rev16 w10, w10 ; b
+0144: eb 09 40 79 ; ldrh w11, [x15, #4]
+0148: 6b 05 c0 5a ; rev16 w11, w11 ; c
+014c: ec 0d 40 79 ; ldrh w12, [x15, #6]
+0150: 8c 05 c0 5a ; rev16 w12, w12 ; d
+0154: 63 20 00 91 ; add x3, x3, #8
+; Write 16-byte record to out_comps + (cnt & 15) * 16
+0158: 8d 0c 40 92 ; mat_dn: and x13, x4, #15 ; tag="int" [0..15]
+015c: 4f 10 0d 8b ; add x15, x2, x13, lsl #4
+0160: e6 01 00 79 ; strh w6, [x15]
+0164: e5 05 00 79 ; strh w5, [x15, #2]
+0168: e7 09 00 79 ; strh w7, [x15, #4]
+016c: e8 0d 00 79 ; strh w8, [x15, #6]
+0170: e9 11 00 79 ; strh w9, [x15, #8]
+0174: ea 15 00 79 ; strh w10, [x15, #10]
+0178: eb 19 00 79 ; strh w11, [x15, #12]
+017c: ec 1d 00 79 ; strh w12, [x15, #14]
+0180: 84 04 00 91 ; add x4, x4, #1 ; cnt++
+; If !(flags & 0x20) (bit 5) -> ret_ok! Else if cnt >= 16 -> ret_ovf!
+0184: 85 00 28 36 ; tbz w5, #5, ret_ok ; -> 0x194
+0188: 9f 40 00 f1 ; cmp x4, #16
+018c: c2 00 00 54 ; b.hs ret_ovf ; -> 0x1a4
+0190: a6 ff ff 17 ; b cmp_lp ; -> 0x028
+0194: e0 03 04 aa ; ret_ok: mov x0, x4
+0198: c0 03 5f d6 ; ret
+019c: 00 00 80 92 ; ret_err: movn x0, #0 ; -1
+01a0: c0 03 5f d6 ; ret
+01a4: 20 00 80 92 ; ret_ovf: movn x0, #1 ; -2
+01a8: c0 03 5f d6 ; ret

@@ -1331,6 +1331,11 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "video/vp8_frame_hdr_write", code: "capacity-overflow" },
   { id: "video/vp8_rc_qp_step", code: "capacity-overflow" },
   { id: "video/webm_mux_write", code: "capacity-overflow" },
+  { id: "font/glyf_compound_decode", code: "capacity-overflow" },
+  { id: "font/cff_charstring_eval", code: "capacity-overflow" },
+  { id: "font-arm64/cff_charstring_eval", code: "illegal-memory-access" },
+  { id: "font/subpixel_lcd_filter_rgb8", code: "capacity-overflow" },
+  { id: "font/glyph_msdf_gen", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
