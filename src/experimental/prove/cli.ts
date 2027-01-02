@@ -82,6 +82,7 @@ import {
 import type { DeployablePolicyId } from "../../verify/assurance-policy.ts";
 import { isDeployablePolicyId, verifyCalleeReceiptForComposition, verifyProofReceiptFile } from "./verify-receipt.ts";
 import { evaluateCasesJson } from "./eval.ts";
+import { defaultFpEnvForTarget } from "./fp-smt.ts";
 import { formatSpecInfix } from "./format.ts";
 import {
   buildProveDag,
@@ -619,12 +620,93 @@ type CalleeReceiptPolicyContext = {
   receiptDigestsSink: string[];
 };
 
+function exprUsesFp(expr: SpecExpr): boolean {
+  switch (expr.op) {
+    case "fp_bin":
+    case "fp_fma":
+    case "fp_un":
+    case "fp_cmp":
+    case "fp_pred":
+    case "fp_cast":
+    case "vec4f_lane":
+      return true;
+    case "bitnot":
+    case "not":
+    case "zext":
+    case "sext":
+    case "trunc":
+      return exprUsesFp(expr.x);
+    case "bin":
+    case "cmp":
+      return exprUsesFp(expr.a) || exprUsesFp(expr.b);
+    case "and":
+    case "or":
+      return expr.args.some((a) => exprUsesFp(a));
+    case "ite":
+      return exprUsesFp(expr.cond) || exprUsesFp(expr.thenExpr) || exprUsesFp(expr.elseExpr);
+    case "load":
+      return exprUsesFp(expr.off);
+    case "quant":
+      return exprUsesFp(expr.lo) || exprUsesFp(expr.hi) || exprUsesFp(expr.body);
+    case "frame_outside":
+      return exprUsesFp(expr.off) || exprUsesFp(expr.len);
+    case "fold_at":
+      return exprUsesFp(expr.index);
+    case "vec_broadcast_eq":
+      return exprUsesFp(expr.value);
+    default:
+      return false;
+  }
+}
+
 function specUsesFp(spec: RoutineSpec): boolean {
   return (
     (spec.fpEnv !== undefined && spec.fpEnv !== null) ||
     spec.params.some((p) => p.kind === "float") ||
-    spec.returns.some((r) => r.sort === "f32" || r.sort === "f64" || r.sort === "vec4f")
+    spec.returns.some((r) => r.sort === "f32" || r.sort === "f64" || r.sort === "vec4f") ||
+    spec.lets.some((l) => l.sort === "f32" || l.sort === "f64" || l.sort === "vec4f" || exprUsesFp(l.expr)) ||
+    spec.requires.some((r) => exprUsesFp(r)) ||
+    spec.ensures.some((e) => exprUsesFp(e))
   );
+}
+
+/**
+ * Returns true if `bytes` contains any PC-relative data/address reference (`ripRelative`,
+ * ARM64 `adr`/`adrp`/`ldr_lit`), indirect control flow, or external branch/call escaping
+ * `[0, bytes.length)` (or fails to decode cleanly). Position-dependent callees cannot be
+ * safely composed via `receipt:` at a different virtual address or inside a different image.
+ */
+function nativeCalleeIsPositionDependent(bytes: readonly number[], arch: CalleeTargetArch): boolean {
+  const dec = arch === "linux-aarch64" ? decodeArm64Leaf(bytes) : decodeReachableX64(bytes);
+  if (!dec.ok) return true;
+  for (let i = 0; i < dec.insns.length; i++) {
+    const ins = dec.insns[i]!;
+    if (ins.memAccess.some((m) => m.ripRelative)) return true;
+    if (arch === "linux-aarch64") {
+      if (
+        ins.opName === "adr" ||
+        ins.opName === "adrp" ||
+        ins.opClass === "adr" ||
+        ins.opClass === "ldr_lit" ||
+        ins.opName === "br" ||
+        ins.opName === "blr" ||
+        ins.opName === "bl"
+      ) {
+        return true;
+      }
+    } else {
+      if (
+        ins.opName === "call" ||
+        (ins.opName === "jmp" && ins.branchTarget === null)
+      ) {
+        return true;
+      }
+    }
+    if (ins.branchTarget !== null && (ins.branchTarget < 0 || ins.branchTarget >= bytes.length)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function exprReferencesX64Sp(expr: SpecExpr): boolean {
@@ -1163,7 +1245,8 @@ function proveVerifiedCallee(
   const nativeFpModel: "refuse" | "ieee" = rawFpModel === "ieee" ? "ieee" : "refuse";
   const effectiveNativeFpModel: "refuse" | "ieee" =
     nativeFpModel === "ieee" || specUsesFp(callerSpec) ? "ieee" : "refuse";
-  if (effectiveNativeFpModel === "refuse" && specUsesFp(cParsedSpec.spec)) {
+  const calleeHasFpSpec = specUsesFp(cParsedSpec.spec);
+  if (effectiveNativeFpModel === "refuse" && calleeHasFpSpec) {
     return {
       ok: false,
       result: jsonOut(
@@ -1177,6 +1260,29 @@ function proveVerifiedCallee(
       ),
     };
   }
+  if (calleeHasFpSpec) {
+    const callerFpEnv = callerSpec.fpEnv ?? defaultFpEnvForTarget(calleeTargetArch);
+    const calleeFpEnv = cParsedSpec.spec.fpEnv ?? defaultFpEnvForTarget(calleeTargetArch);
+    if (
+      callerFpEnv.rounding_mode !== calleeFpEnv.rounding_mode ||
+      callerFpEnv.flush_to_zero !== calleeFpEnv.flush_to_zero ||
+      callerFpEnv.denormals_are_zero !== calleeFpEnv.denormals_are_zero ||
+      callerFpEnv.exceptions_masked !== calleeFpEnv.exceptions_masked
+    ) {
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-fp-env-mismatch",
+            message: `callee at ${String(target)} FP environment (${calleeFpEnv.rounding_mode}, ftz=${String(calleeFpEnv.flush_to_zero)}, daz=${String(calleeFpEnv.denormals_are_zero)}, masked=${String(calleeFpEnv.exceptions_masked)}) does not match caller FP environment (${callerFpEnv.rounding_mode}, ftz=${String(callerFpEnv.flush_to_zero)}, daz=${String(callerFpEnv.denormals_are_zero)}, masked=${String(callerFpEnv.exceptions_masked)})`,
+          }),
+        ),
+      };
+    }
+  }
 
   let cBytes: readonly number[];
   const nestedCallees: CalleeSummaryHint[] = [];
@@ -1185,6 +1291,7 @@ function proveVerifiedCallee(
   if (receiptPath !== null) {
     const expectedLowering = calleeTargetArch === "linux-aarch64" ? "arm64-v1" : "x64-ir-v1";
     const expectedIrSchema = calleeTargetArch === "linux-aarch64" ? null : "zerolang-ir-x64-v1";
+    let resolvedNativeSliceOffset = absCalleeOff;
     const vRes = verifyCalleeReceiptForComposition({
       receiptPath,
       keyPath: receiptPolicy !== null ? receiptPolicy.keyPath : null,
@@ -1208,6 +1315,7 @@ function proveVerifiedCallee(
               message: `callee target ${String(target)} (va 0x${Math.max(0, absCalleeOff).toString(16)}, ${String(sliceLength)} B): ${mapped.message}`,
             };
           }
+          resolvedNativeSliceOffset = mapped.fileOffset;
           return { ok: true, bytes: Array.from(mapped.bytes) };
         }
         if (absCalleeOff < 0 || absCalleeOff + sliceLength > imageBytes.length) {
@@ -1217,13 +1325,14 @@ function proveVerifiedCallee(
             message: `callee target ${String(target)} (abs 0x${absCalleeOff.toString(16)}, ${String(sliceLength)} B) is outside linked image [0, 0x${imageBytes.length.toString(16)})`,
           };
         }
+        resolvedNativeSliceOffset = absCalleeOff;
         return { ok: true, bytes: imageBytes.slice(absCalleeOff, absCalleeOff + sliceLength) };
       },
       callerIsConditional: receiptPolicy !== null ? receiptPolicy.callerIsConditional : false,
       requireTrustedSolver: receiptPolicy !== null ? receiptPolicy.requireTrustedSolver : false,
       crosscheckSolver: receiptPolicy !== null ? receiptPolicy.crosscheckSolver : false,
       expectedFpModel: effectiveNativeFpModel,
-      calleeSpecUsesFp: specUsesFp(cParsedSpec.spec),
+      calleeSpecUsesFp: calleeHasFpSpec,
     });
     if (!vRes.ok) {
       return {
@@ -1246,6 +1355,28 @@ function proveVerifiedCallee(
       };
     }
     cBytes = vRes.liveBytes;
+    // Position-dependent callees (PC-relative data/address refs, indirect jumps, or external calls/branches)
+    // depend on their exact enclosing image and virtual address/offset, not just `code_sha256`.
+    if (nativeCalleeIsPositionDependent(cBytes, calleeTargetArch)) {
+      const expectedImgSha =
+        elfCtx !== null ? sha256BytesHex(Array.from(elfCtx.bytes)) : sha256BytesHex(imageBytes);
+      const vaddrMismatch =
+        elfCtx !== null && vRes.elfSymbolVaddr !== null && vRes.elfSymbolVaddr !== absCalleeOff;
+      if (vRes.imageSha256 !== expectedImgSha || vRes.sliceOffset !== resolvedNativeSliceOffset || vaddrMismatch) {
+        return {
+          ok: false,
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "ERROR",
+              code: "prove-callee-receipt-address-mismatch",
+              message: `position-dependent callee at target ${String(target)} cannot reuse a receipt proved for a different image or virtual address/offset (receipt image=${vRes.imageSha256} off=${String(vRes.sliceOffset)}, live image=${expectedImgSha} off=${String(resolvedNativeSliceOffset)})`,
+            }),
+          ),
+        };
+      }
+    }
     if (receiptPolicy !== null) {
       for (let i = 0; i < vRes.assumptionLedger.length; i++) {
         receiptPolicy.ledgerSink.push(vRes.assumptionLedger[i] as ProofAssumptionEntry);

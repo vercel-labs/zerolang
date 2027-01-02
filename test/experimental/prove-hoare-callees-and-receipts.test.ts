@@ -22,6 +22,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 import { ROOT } from "../harness.ts";
+import { computeProofReceiptSeal, type ProofSealPayload } from "../../src/experimental/prove/attestation.ts";
 import { verifyCalleeReceiptForComposition, verifyProofReceiptFile } from "../../src/experimental/prove/verify-receipt.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
@@ -1956,6 +1957,340 @@ test("Security Review finding 2: x86-64 Hoare callee rejects stack params overla
     ]);
     assert.equal(okRes.status, 0, okRes.stdout + okRes.stderr);
     assert.equal((JSON.parse(okRes.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Review regressions: Wasm callee FP lets/requires NaN decls, native FP rounding-mode mismatch, and PC-relative receipt VA binding", (t) => {
+  if (!HAS_Z3 && !REQUIRE_Z3) {
+    t.skip("z3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zl-rev-reg-"));
+  try {
+    // 1. Wasm callee with FP arithmetic in `lets` and `requires` must declare `spec_fpnan_*` in precond VCs!
+    const modFp = buildWasmModule([
+      { params: [VT_F32, VT_F32], results: [VT_F32], exportName: "fadd", body: [0x20, 0x00, 0x20, 0x01, 0x92] },
+      { params: [VT_F32, VT_F32], results: [VT_F32], exportName: "caller_fadd", body: [0x20, 0x00, 0x20, 0x01, 0x10, 0x00] },
+    ]);
+    const fpWasm = join(dir, "fp-precond.wasm");
+    writeFileSync(fpWasm, modFp);
+    const calleeFpLetSpec = join(dir, "fadd-let.spec.json");
+    writeFileSync(
+      calleeFpLetSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "a", kind: "float", sort: "f32" },
+          { name: "b", kind: "float", sort: "f32" },
+        ],
+        returns: [{ name: "r", sort: "f32" }],
+        lets: {
+          s: { op: "fp_add", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+        },
+        requires: [
+          { op: "fp_is_finite", x: { op: "let", name: "s" } },
+        ],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "let", name: "s" } },
+        ],
+      }),
+      "utf8",
+    );
+    const wasmFpRes = runZeroProve([
+      "--target", "wasm32",
+      "--wasm", fpWasm,
+      "--func", "caller_fadd",
+      "--spec", calleeFpLetSpec,
+      "--callee", `fadd:${calleeFpLetSpec}`,
+      "--fp-model", "ieee",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(wasmFpRes.status, 0, wasmFpRes.stdout + wasmFpRes.stderr);
+    assert.equal((JSON.parse(wasmFpRes.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // 2. Native Hoare composition must refuse callees proved under a different FP rounding mode from caller!
+    const fpCalleeHex = join(dir, "addss.hex");
+    writeFileSync(fpCalleeHex, "f3 0f 58 c1 c3\n", "utf8");
+    const fpCallerHex = join(dir, "addss-caller.hex");
+    writeFileSync(fpCallerHex, "e8 01 00 00 00 c3 f3 0f 58 c1 c3\n", "utf8");
+
+    const makeNativeFpSpec = (rm: "RNE" | "RTZ", stackBytes: number) =>
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: stackBytes,
+        fp_env: {
+          register: "MXCSR",
+          rounding_mode: rm,
+          flush_to_zero: false,
+          denormals_are_zero: false,
+          exceptions_masked: true,
+        },
+        params: [
+          { name: "a", kind: "float", sort: "f32" },
+          { name: "b", kind: "float", sort: "f32" },
+        ],
+        returns: [{ name: "r", sort: "f32" }],
+        requires: [
+          { op: "fp_is_finite", x: { op: "param", name: "a" } },
+          { op: "fp_is_finite", x: { op: "param", name: "b" } },
+        ],
+        ensures: [
+          ...(stackBytes === 0 ? [{ op: "mem_unchanged_all" }] : []),
+          {
+            op: "fp_eq",
+            a: { op: "result", name: "r" },
+            b: { op: "fp_add", rm, a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+          },
+        ],
+      });
+    const calleeRtzSpec = join(dir, "callee-rtz.spec.json");
+    const callerRneSpec = join(dir, "caller-rne.spec.json");
+    const callerRtzSpec = join(dir, "caller-rtz.spec.json");
+    writeFileSync(calleeRtzSpec, makeNativeFpSpec("RTZ", 0), "utf8");
+    writeFileSync(callerRneSpec, makeNativeFpSpec("RNE", 16), "utf8");
+    writeFileSync(callerRtzSpec, makeNativeFpSpec("RTZ", 16), "utf8");
+
+    // Mismatched rounding mode (RNE caller vs RTZ callee) -> prove-fp-env-mismatch!
+    const mismatchRm = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", fpCallerHex,
+      "--offset", "0",
+      "--length", "6",
+      "--spec", callerRneSpec,
+      "--callee", `6:${fpCalleeHex}:${calleeRtzSpec}`,
+      "--fp-model", "ieee",
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(mismatchRm.status, 1, "mismatched FP rounding mode between caller and callee must fail closed");
+    assert.equal((JSON.parse(mismatchRm.stdout) as { code: string }).code, "prove-fp-env-mismatch");
+
+    // Matching rounding mode (RTZ caller vs RTZ callee) -> PROVED!
+    const matchRm = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", fpCallerHex,
+      "--offset", "0",
+      "--length", "6",
+      "--spec", callerRtzSpec,
+      "--callee", `6:${fpCalleeHex}:${calleeRtzSpec}`,
+      "--fp-model", "ieee",
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(matchRm.status, 0, matchRm.stdout + matchRm.stderr);
+    assert.equal((JSON.parse(matchRm.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // 3. Native `receipt:` composition must refuse PC-relative callees moved to a different image or offset!
+    // Callee (13 bytes): lea rax, [rip + 0x10]; mov eax, 1; ret  (48 8d 05 10 00 00 00 b8 01 00 00 00 c3)
+    const pcrelBytes = [0x48, 0x8d, 0x05, 0x10, 0x00, 0x00, 0x00, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3];
+    // Caller (6 bytes): call +1 (target=6); ret  (e8 01 00 00 00 c3) followed by pcrelBytes at offset 6
+    const pcrelCallerHex = join(dir, "pcrel-caller.hex");
+    const pcrelLinkedBytes = [0xe8, 0x01, 0x00, 0x00, 0x00, 0xc3, ...pcrelBytes];
+    writeFileSync(
+      pcrelCallerHex,
+      pcrelLinkedBytes.map((b) => b.toString(16).padStart(2, "0")).join(" ") + "\n",
+      "utf8",
+    );
+    const pcrelCalleeSpecText = JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 1 } },
+      ],
+    });
+    const pcrelCalleeSpec = join(dir, "pcrel-callee.spec.json");
+    writeFileSync(pcrelCalleeSpec, pcrelCalleeSpecText, "utf8");
+    const pcrelCallerSpec = join(dir, "pcrel-caller.spec.json");
+    writeFileSync(
+      pcrelCallerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 1 } }],
+      }),
+      "utf8",
+    );
+    const keyHex = "0123456789abcdef".repeat(4);
+    const keyPath = join(dir, "pcrel.key");
+    writeFileSync(keyPath, keyHex + "\n", "utf8");
+    const shaHex = (buf: Uint8Array | string) => "sha256:" + createHash("sha256").update(buf).digest("hex");
+    const codeSha = shaHex(Uint8Array.from(pcrelBytes));
+    const specSha = shaHex(pcrelCalleeSpecText);
+    const vcSha = "sha256:" + "a".repeat(64);
+    const qSha = "sha256:" + "b".repeat(64);
+    const makeSealedPcrelReceipt = (imageSha: string, sliceOffset: number) => {
+      const ledger = [
+        {
+          id: "speculation_unmodeled",
+          category: "model_exclusion" as const,
+          attested: false,
+          summary: "Transient and speculative microarchitectural execution is outside the ISA proof model.",
+        },
+      ];
+      const subject = {
+        image_sha256: imageSha,
+        slice_offset: sliceOffset,
+        slice_length: pcrelBytes.length,
+        wasm_func_index: null,
+        fragment_exits: [] as number[],
+      };
+      const pathCoverage = {
+        mode: "routine-only" as const,
+        feasible_insns: [] as number[],
+        feasible_arms: [],
+        infeasible_arms: [],
+        unknown_arms: [],
+      };
+      const sealPayload: ProofSealPayload = {
+        schema: "zerolang-proof-receipt-v2",
+        lowering: "x64-ir-v1",
+        ir_schema: "zerolang-ir-x64-v1",
+        ok: true,
+        verdict: "PROVED",
+        target: "linux-x86_64",
+        proof_mode: "full",
+        profile: "zerolang-func-v2",
+        code_sha256: codeSha,
+        rodata_sha256: null,
+        contract_sha256: null,
+        spec_sha256: specSha,
+        hints_sha256: null,
+        vc_set_sha256: vcSha,
+        solved_query_set_sha256: qSha,
+        solver: "z3",
+        solver_version: "5.4.1",
+        solver_mode: "single",
+        solver_binary_sha256: null,
+        solver_trusted: false,
+        rlimit: null,
+        side_channel: { checked: false },
+        subject,
+        path_coverage: pathCoverage,
+        threads: null,
+        assumed_callees: null,
+        assumption_ledger: ledger,
+        solver_provenance: "unpinned_path",
+      };
+      const { threads: _t, assumed_callees: _a, ...receiptBase } = sealPayload;
+      void _t;
+      void _a;
+      return JSON.stringify({
+        ...receiptBase,
+        code: "ok",
+        code_bytes: pcrelBytes.length,
+        insn_count: 3,
+        code_va: null,
+        rodata_va: null,
+        rodata_offset: null,
+        rodata_bytes: null,
+        elf_segment_align: null,
+        secondary_solver: null,
+        secondary_solver_version: null,
+        crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 },
+        cache: { enabled: false, hit: false, key: null },
+        counterexample: null,
+        vcs: [
+          {
+            name: "vc_non_vacuity",
+            kind: "non_vacuity",
+            status: "sat",
+            ms: 1,
+            sha256: vcSha,
+            reduction_checked: false,
+            reduction_status: "none",
+            solved_query_digests: [vcSha],
+          },
+          {
+            name: "vc_entry_0_ret",
+            kind: "proof",
+            status: "unsat",
+            ms: 1,
+            sha256: qSha,
+            reduction_checked: false,
+            reduction_status: "none",
+            solved_query_digests: [qSha],
+          },
+        ],
+        solved_queries: [
+          {
+            vc_name: "vc_non_vacuity",
+            role: "non_vacuity",
+            part_index: null,
+            query_sha256: vcSha,
+            solver: "z3",
+            status: "sat",
+            ms: 1,
+            reduction_checked: false,
+            callee_target: null,
+          },
+          {
+            vc_name: "vc_entry_0_ret",
+            role: "original",
+            part_index: null,
+            query_sha256: qSha,
+            solver: "z3",
+            status: "unsat",
+            ms: 1,
+            reduction_checked: false,
+            callee_target: null,
+          },
+        ],
+        seal: computeProofReceiptSeal(sealPayload, keyHex),
+      });
+    };
+
+    // Receipt sealed for standalone image at offset 0 -> refused when composed at offset 6 in linked image!
+    const movedRcpt = join(dir, "pcrel-moved.receipt.json");
+    writeFileSync(movedRcpt, makeSealedPcrelReceipt(codeSha, 0), "utf8");
+    const movedRes = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", pcrelCallerHex,
+      "--offset", "0",
+      "--length", "6",
+      "--spec", pcrelCallerSpec,
+      "--callee", `receipt:6:${movedRcpt}:${pcrelCalleeSpec}`,
+      "--callee-key", keyPath,
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(movedRes.status, 1, "PC-relative callee receipt at different image/offset must be refused");
+    assert.equal(
+      (JSON.parse(movedRes.stdout) as { code: string }).code,
+      "prove-callee-receipt-address-mismatch",
+      movedRes.stdout,
+    );
+
+    // Receipt sealed for the EXACT SAME linked image and offset 6 -> accepted & PROVED!
+    const sameImgSha = shaHex(Uint8Array.from(pcrelLinkedBytes));
+    const exactRcpt = join(dir, "pcrel-exact.receipt.json");
+    writeFileSync(exactRcpt, makeSealedPcrelReceipt(sameImgSha, 6), "utf8");
+    const exactRes = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", pcrelCallerHex,
+      "--offset", "0",
+      "--length", "6",
+      "--spec", pcrelCallerSpec,
+      "--callee", `receipt:6:${exactRcpt}:${pcrelCalleeSpec}`,
+      "--callee-key", keyPath,
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(exactRes.status, 0, exactRes.stdout + exactRes.stderr);
+    assert.equal((JSON.parse(exactRes.stdout) as { verdict: string }).verdict, "PROVED");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

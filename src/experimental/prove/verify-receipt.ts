@@ -1092,6 +1092,9 @@ export type CalleeReceiptCompositionResult =
       ok: true;
       verdict: string;
       codeSha256: string;
+      imageSha256: string;
+      sliceOffset: number;
+      elfSymbolVaddr: number | null;
       receiptSha256: string;
       sliceLength: number;
       liveBytes: readonly number[] | null;
@@ -1518,10 +1521,16 @@ export function verifyCalleeReceiptForComposition(
     liveBytes = resolved.bytes;
   }
 
+  const elfSymObj = asObj(objGet(root, "elf_symbol"));
+  const elfSymbolVaddr = elfSymObj !== null ? asNum(objGet(elfSymObj, "vaddr")) : null;
+
   return {
     ok: true,
     verdict,
     codeSha256: codeSha,
+    imageSha256: subject.image_sha256,
+    sliceOffset: subject.slice_offset,
+    elfSymbolVaddr,
     receiptSha256: recRead.sha256,
     sliceLength: subject.slice_length,
     liveBytes,

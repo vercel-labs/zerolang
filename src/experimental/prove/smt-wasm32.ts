@@ -3024,8 +3024,8 @@ function stepWasmInsn(
       if (s.callPrecondChecks === undefined) s.callPrecondChecks = [];
       s.callPrecondChecks.push({
         tag: "call" + String(callSeq) + "_f" + String(targetIdx),
-        decls: s.extraDecls.concat(callSpanDecls),
-        asserts: s.extraAsserts.concat(callSpanAsserts),
+        decls: s.extraDecls.concat(callSpanDecls, calleeFrameState.extraDecls),
+        asserts: s.extraAsserts.concat(callSpanAsserts, calleeFrameState.extraAsserts),
         path: s.path.slice(),
         reqs: allPreReqs,
       });
