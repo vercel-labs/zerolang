@@ -2283,6 +2283,39 @@ test("expanded Darwin syscall/import catalogs: x86-64 & ARM64 parity, anti-evasi
   });
   assert.equal(verifyForeignMachOContainer(preadEvade, { allowedSyscalls: ["pread_nocancel"] }).ok, false);
 
+  // Security regression: `getopt` / `getopt_long` / `getopt_long_only` write diagnostics to stderr
+  // (`write(2)`), and `mktime`/`strftime`/`gmtime*`/`memset_s`/`strcoll`/`CCCrypt` perform hidden
+  // libc I/O or allocation syscalls -> MUST NOT pass an empty allowlist!
+  for (const getoptSym of ["_getopt", "_getopt_long", "_getopt_long_only"]) {
+    const getoptMacho = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [{ name: "_entry", bytes: [0x31, 0xc0, 0xc3] }],
+      undefSymbols: [getoptSym],
+      includeDylib: true,
+    });
+    const invG = buildForeignMachOSyscallInventory(getoptMacho);
+    assert.equal(invG.ok, true);
+    assert.equal(invG.conditional_syscalls.includes("write"), true, `${getoptSym} must imply write(2)`);
+    const denyEmpty = verifyForeignMachOContainer(getoptMacho, { allowedSyscalls: [] });
+    assert.equal(denyEmpty.ok, false, `${getoptSym} must fail an empty --allow-syscalls policy`);
+    assert.equal(denyEmpty.code, "macho-syscall-refused");
+    const allowWrite = verifyForeignMachOContainer(getoptMacho, { allowedSyscalls: ["write"] });
+    assert.equal(allowWrite.ok, true, `${getoptSym} should pass when write is allowed`);
+  }
+  for (const tzSym of ["_mktime", "_strftime", "_gmtime", "_gmtime_r", "_timegm"]) {
+    assert.deepEqual(impliedDarwinSyscallsForSymbol(tzSym), ["open", "read", "close"]);
+    const tzMacho = buildSyntheticMachO64({
+      cputype: CPU_TYPE_ARM64,
+      textSymbols: [{ name: "_entry", bytes: [0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6] }],
+      undefSymbols: [tzSym],
+      includeDylib: true,
+    });
+    assert.equal(verifyForeignMachOContainer(tzMacho, { allowedSyscalls: [] }).ok, false, `${tzSym} must fail empty allowlist`);
+  }
+  assert.deepEqual(impliedDarwinSyscallsForSymbol("_memset_s"), ["write", "kill"]);
+  assert.deepEqual(impliedDarwinSyscallsForSymbol("_strcoll"), ["mmap", "munmap"]);
+  assert.deepEqual(impliedDarwinSyscallsForSymbol("_CCCrypt"), ["mmap", "munmap"]);
+
   // Security regression: zlib `z_stream` APIs hold caller-supplied `zalloc`/`zfree` function-pointer
   // callbacks! Even in a NO-RETURN x86-64 image (zero `ret` instructions, zero memory stores), calling
   // any `z_stream` API MUST disable embedded `0f 05` exemptions and fail closed in `verify-macho`!
