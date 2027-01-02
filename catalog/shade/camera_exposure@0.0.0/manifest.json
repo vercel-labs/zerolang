@@ -335,10 +335,12 @@
       "files": {
         "intent.md": "sha256:76bfff0a5774944dff7d5393d8b9000cf3e775168c8552c2b20bb603aba63ffa",
         "wasm32/code.hex": "sha256:346da285aa24780a4714f1686e93df0298ed3da800a833fed75e55ace2367c17",
+        "wasm32/spec.json": "sha256:e59216a8eefaa0f23cb0584f2db24bed8d5fa9b0f22e2d318d771c2b775c37fc",
         "wasm32/tests/public.json": "sha256:58c69df982272a3db1178120a14dcc86774cbc30bb3b8fc592be5c7f432762c4"
       },
-      "bundle_digest": "sha256:17f2083b9013d180fb5cc30e7b33e48c13ea87ceb30da643565c4c2bb4777408",
-      "tests_digest": "sha256:5857a3eac5078a4fa4233016f58609fa8200a4aaffe4fd70b51b87c0237d7d39"
+      "bundle_digest": "sha256:2d9d73b9332cc9ff057776d94796fb2cf746cac946f3b7f0f1cd0cc49ec1ca10",
+      "tests_digest": "sha256:5857a3eac5078a4fa4233016f58609fa8200a4aaffe4fd70b51b87c0237d7d39",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact IEEE-754 f32 exposure witnesses (N=1,t=1,S=120,K=1 -> [1.0f, 1.0f]; N=2,t=1,S=120,K=1 -> [0.25f, 4.0f]; 0 loops)."
     }
   }
 }
