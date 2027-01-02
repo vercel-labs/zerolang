@@ -1036,7 +1036,7 @@ export function verifySideChannelArm64(
   }
 
   // Statically discharge PSTATE.DIT preservation and CFG closure before taint fixpoint (`P3.2`).
-  const ditCheck = checkDecodedArm64DitPreserved(insns);
+  const ditCheck = checkDecodedArm64DitPreserved(insns, { flowStates });
   if (!ditCheck.ok) {
     const badInsn = insns.find((ins) => ins.offset === ditCheck.offset) ?? insns[0] ?? null;
     return fail("ct-dit-not-preserved", badInsn, ditCheck.code, "dit", ditCheck.message);
