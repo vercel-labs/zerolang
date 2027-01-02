@@ -32,6 +32,12 @@ export const MAX_VC_CHARS = 8_388_608;
 /** Unified aggregate SMT-LIB2 character limit across x86-64, AArch64, and WebAssembly (`local engineering choice`, 64 MiB). */
 export const MAX_TOTAL_SMT_CHARS = 67_108_864;
 
+/** Maximum cumulative character budget for shared `preAsserts` premises per proof (`local engineering choice`, 4 MiB). */
+export const MAX_PRE_ASSERTS_CHARS = 4_194_304;
+
+/** Maximum cumulative premise character work across pre-obligation / safety VCs (`local engineering choice`, 16 MiB). */
+export const MAX_PREMISE_OBL_WORK_CHARS = 16_777_216;
+
 /** Maximum unique target arms per certified jump-table dispatch site (`local engineering choice`, covers 256-entry byte DFAs). */
 export const MAX_JT_ARMS = 256;
 

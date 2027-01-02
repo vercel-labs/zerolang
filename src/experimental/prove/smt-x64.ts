@@ -42,6 +42,8 @@ import {
   MAX_JT_ARMS,
   MAX_MERGED_FRONTIER_STATES,
   MAX_PATH_STATES,
+  MAX_PREMISE_OBL_WORK_CHARS,
+  MAX_PRE_ASSERTS_CHARS,
   MAX_TOTAL_SMT_CHARS,
   MAX_VC_CHARS,
   RO_TABLE_BYTE_PIN_THRESHOLD,
@@ -60,6 +62,7 @@ import { buildUnrolledFoldChainParts } from "./unrolled-fold-split.ts";
 import {
   MAX_CUTPOINTS,
   canonicalX64RegBase,
+  collectFoldsReferencedByPremiseStage,
   collectUsedFoldNames,
   computeFoldEarliestRequiresUse,
   extendedStackLocSort,
@@ -80,7 +83,6 @@ import type { ProofPathArm } from "./attestation.ts";
 import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
 import type { RelaxedDivergencePlan } from "./relaxed-divergence.ts";
 import {
-  collectReferencedFoldsInExpr,
   foldCountSpecExpr,
   foldElemSort,
   foldElemWidth,
@@ -12097,11 +12099,12 @@ export function emitX64ProofVcs(
     hasInvariants: hints !== null && hints.invariants.length > 0,
   };
   const foldAxioms: string[] = [];
+  const foldAxiomsByName = new Map<string, string[]>();
   const foldNonVacuityAxioms: string[] = [];
   const foldInfos: FoldAxiomInfo[] = [];
   const postFolds: { index: number; fold: SpecFold; cntTerm: string; ptrTerm: string; ptr2Term: string | null }[] = [];
-  const pendingSafetyVcs: { name: string; asserts: string[] | null; includeFolds: boolean; goal: string }[] = [];
-  const foldSafetyVcs: { name: string; reqStage: number | null; includeFolds: boolean; goal: string }[] = [];
+  const pendingSafetyVcs: { name: string; premiseCount: number | null; includeFoldNames: ReadonlySet<string> | "all"; goal: string }[] = [];
+  const foldSafetyVcs: { name: string; reqStage: number | null; includeFoldNames: ReadonlySet<string> | "all"; goal: string }[] = [];
   const usedFolds = collectUsedFoldNames(spec, hints);
   const foldEarliestReq = computeFoldEarliestRequiresUse(spec);
   for (let i = 0; i < spec.folds.length; i++) {
@@ -12116,14 +12119,12 @@ export function emitX64ProofVcs(
     }
     const cntSort = exprSort(cntExpr, ctxBase);
     const cntTerm = cntSort === "u64" ? cntLowered.term : "((_ zero_extend " + String(64 - sortWidth(cntSort)) + ") " + cntLowered.term + ")";
-    const cntFoldRefs = new Set<string>();
-    collectReferencedFoldsInExpr(cntExpr, cntFoldRefs);
-    const cntNeedsFolds = cntFoldRefs.size > 0;
+    const cntFoldNames = collectFoldsReferencedByPremiseStage(spec, cntExpr, reqStage);
     if (cntLowered.safe !== "true") {
       foldSafetyVcs.push({
         name: "vc_fold_" + String(i) + "_count_div_zero",
         reqStage,
-        includeFolds: cntNeedsFolds,
+        includeFoldNames: cntFoldNames,
         goal: cntLowered.safe,
       });
     }
@@ -12137,7 +12138,7 @@ export function emitX64ProofVcs(
     foldSafetyVcs.push({
       name: "vc_fold_" + String(i) + "_count_bound",
       reqStage,
-      includeFolds: cntNeedsFolds,
+      includeFoldNames: cntFoldNames,
       goal: "(bvult " + cntTerm + " #xffffffffffffffff)",
     });
     if (foldMemKind(f) === "post") {
@@ -12158,7 +12159,7 @@ export function emitX64ProofVcs(
       foldSafetyVcs.push({
         name: "vc_fold_" + String(i) + "_init_div_zero",
         reqStage,
-        includeFolds: true,
+        includeFoldNames: "all",
         goal: initLowered.safe,
       });
     }
@@ -12190,15 +12191,28 @@ export function emitX64ProofVcs(
       foldSafetyVcs.push({
         name: "vc_fold_" + String(i) + "_step_div_zero",
         reqStage,
-        includeFolds: true,
+        includeFoldNames: "all",
         goal: "(forall ((" + stepIdx + " (_ BitVec 64))) (=> (bvult " + stepIdx + " " + cntTerm + ") " + stepLowered.safe + "))",
       });
     }
     const stepBody = "(=> (bvult " + stepIdx + " " + cntTerm + ") (= (" + fnName + " (bvadd " + stepIdx + " " + bv64Int(1) + ")) " + stepLowered.term + "))";
-    foldAxioms.push("(forall ((" + stepIdx + " (_ BitVec 64))) " + stepBody + ")");
+    const stepAxiom = "(forall ((" + stepIdx + " (_ BitVec 64))) " + stepBody + ")";
+    foldAxioms.push(stepAxiom);
+    foldAxiomsByName.set(f.name, [baseAssert, stepAxiom]);
     foldNonVacuityAxioms.push("(forall ((" + stepIdx + " (_ BitVec 64))) (! " + stepBody + " :pattern ((" + fnName + " " + stepIdx + "))))");
     foldInfos.push({ fnName, stepIdx, baseAssert, stepBody });
   }
+
+  let preAssertChars = 0;
+  for (let i = 0; i < preAsserts.length; i++) preAssertChars += (preAsserts[i] as string).length + 10;
+  const pushPreAssertBounded = (term: string, label: string): { ok: true } | { ok: false; code: string; message: string } => {
+    preAssertChars += term.length + 10;
+    if (preAssertChars > MAX_PRE_ASSERTS_CHARS) {
+      return { ok: false, code: "prove-term-budget", message: `shared premise budget (${String(MAX_PRE_ASSERTS_CHARS)} chars) exceeded at ${label}` };
+    }
+    preAsserts.push(term);
+    return { ok: true };
+  };
 
   // Share `lets` as declared SMT constants (`let_I`) so chained lets stay O(N) instead of O(2^N).
   for (let i = 0; i < spec.lets.length; i++) {
@@ -12214,22 +12228,28 @@ export function emitX64ProofVcs(
       // given only parameter bounds and prior lets (never assuming `requires` or the let itself).
       pendingSafetyVcs.push({
         name: "vc_let_" + String(i) + "_div_zero",
-        asserts: preAsserts.slice(),
-        includeFolds: true,
+        premiseCount: preAsserts.length,
+        includeFoldNames: "all",
         goal: lowered.safe,
       });
     }
     const letSym = "let_" + String(i);
     baseHeader.push("(declare-const " + letSym + " " + smtSortOf(l.sort) + ")");
-    preAsserts.push("(= " + letSym + " " + lowered.term + ")");
+    const pushedLet = pushPreAssertBounded("(= " + letSym + " " + lowered.term + ")", `let '${l.name}'`);
+    if (!pushedLet.ok) return pushedLet;
     ctxBase.letTerms.set(l.name, letSym);
   }
 
-  // Lower requires
-  const preAssertsBeforeRequires = preAsserts.slice();
-  const reqSnapshots: string[][] = [];
+  // Lower requires using O(1) shared prefix lengths (never copying `preAsserts` per clause).
+  const preAssertsBeforeRequiresCount = preAsserts.length;
+  const neededReqStages = new Set<number>();
+  for (let i = 0; i < foldSafetyVcs.length; i++) {
+    const stg = foldSafetyVcs[i]!.reqStage;
+    if (stg !== null && stg >= 0) neededReqStages.add(stg);
+  }
+  const reqPrefixLens = new Map<number, number>();
   for (let i = 0; i < spec.requires.length; i++) {
-    reqSnapshots.push(preAsserts.slice());
+    if (neededReqStages.has(i)) reqPrefixLens.set(i, preAsserts.length);
     const req = lowerExprChecked(spec.requires[i] as SpecExpr, ctxBase);
     if (req === null) {
       return termBudget.remaining < 0
@@ -12239,25 +12259,26 @@ export function emitX64ProofVcs(
     if (req.safe !== "true") {
       pendingSafetyVcs.push({
         name: "vc_requires_" + String(i) + "_div_zero",
-        asserts: preAsserts.slice(),
-        includeFolds: true,
+        premiseCount: preAsserts.length,
+        includeFoldNames: "all",
         goal: req.safe,
       });
     }
-    preAsserts.push(req.term);
+    const pushedReq = pushPreAssertBounded(req.term, `requires[${String(i)}]`);
+    if (!pushedReq.ok) return pushedReq;
   }
   for (let i = 0; i < foldSafetyVcs.length; i++) {
     const fv = foldSafetyVcs[i]!;
-    const asserts =
+    const premiseCount =
       fv.reqStage === null
         ? null
         : fv.reqStage < 0
-          ? preAssertsBeforeRequires
-          : (reqSnapshots[fv.reqStage] ?? preAssertsBeforeRequires);
+          ? preAssertsBeforeRequiresCount
+          : (reqPrefixLens.get(fv.reqStage) ?? preAssertsBeforeRequiresCount);
     pendingSafetyVcs.push({
       name: fv.name,
-      asserts,
-      includeFolds: fv.includeFolds,
+      premiseCount,
+      includeFoldNames: fv.includeFoldNames,
       goal: fv.goal,
     });
   }
@@ -12292,19 +12313,42 @@ export function emitX64ProofVcs(
   const nvPush = pushVc("vc_non_vacuity", "non_vacuity", nvLines);
   if (!nvPush.ok) return nvPush;
 
-  // Div/rem-by-zero safety VCs for `folds`, `lets`, and `requires`.
-  for (let i = 0; i < pendingSafetyVcs.length; i++) {
-    const sv = pendingSafetyVcs[i]!;
-    const asserts = sv.asserts !== null ? sv.asserts : preAsserts;
-    const lines: string[] = [...baseHeader];
-    for (let k = 0; k < asserts.length; k++) lines.push("(assert " + (asserts[k] as string) + ")");
-    if (sv.includeFolds) {
-      for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
+  // Div/rem-by-zero and fold-bound safety VCs for `folds`, `lets`, and `requires`.
+  if (pendingSafetyVcs.length > 0) {
+    const preAssertPrefixChars: number[] = new Array<number>(preAsserts.length + 1);
+    preAssertPrefixChars[0] = 0;
+    for (let k = 0; k < preAsserts.length; k++) {
+      preAssertPrefixChars[k + 1] = (preAssertPrefixChars[k] as number) + (preAsserts[k] as string).length + 10;
     }
-    lines.push("(assert (not " + sv.goal + "))");
-    lines.push("(check-sat)");
-    const pushed = pushVc(sv.name, "proof", lines);
-    if (!pushed.ok) return pushed;
+    let totalPremiseOblChars = 0;
+    for (let i = 0; i < pendingSafetyVcs.length; i++) {
+      const sv = pendingSafetyVcs[i]!;
+      const limit = sv.premiseCount !== null ? sv.premiseCount : preAsserts.length;
+      totalPremiseOblChars += (preAssertPrefixChars[limit] as number) + sv.goal.length + 32;
+      if (totalPremiseOblChars > MAX_PREMISE_OBL_WORK_CHARS) {
+        return {
+          ok: false,
+          code: "prove-term-budget",
+          message: `cumulative premise obligation budget (${String(MAX_PREMISE_OBL_WORK_CHARS)} chars) exceeded at VC '${sv.name}'`,
+        };
+      }
+      const lines: string[] = [...baseHeader];
+      for (let k = 0; k < limit; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
+      if (sv.includeFoldNames === "all") {
+        for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
+      } else if (sv.includeFoldNames.size > 0) {
+        for (const fname of sv.includeFoldNames) {
+          const axs = foldAxiomsByName.get(fname);
+          if (axs !== undefined) {
+            for (let k = 0; k < axs.length; k++) lines.push("(assert " + (axs[k] as string) + ")");
+          }
+        }
+      }
+      lines.push("(assert (not " + sv.goal + "))");
+      lines.push("(check-sat)");
+      const pushed = pushVc(sv.name, "proof", lines);
+      if (!pushed.ok) return pushed;
+    }
   }
 
   function lowerPostClauses(curState: SymState): string[] | null {

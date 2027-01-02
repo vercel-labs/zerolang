@@ -42,7 +42,7 @@ import {
   type WasmValType,
 } from "../../wasm/types.ts";
 import type { ProofPathArm } from "./attestation.ts";
-import { MAX_CUTPOINTS, collectUsedFoldNames, computeFoldEarliestRequiresUse, type HintInvariant, type ProofHints, type WasmCalleeSummaryHint } from "./hints.ts";
+import { MAX_CUTPOINTS, collectFoldsReferencedByPremiseStage, collectUsedFoldNames, computeFoldEarliestRequiresUse, type HintInvariant, type ProofHints, type WasmCalleeSummaryHint } from "./hints.ts";
 import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
 import {
   extractDeclaredConstNames,
@@ -61,6 +61,8 @@ import {
   MAX_EXEC_TERM_CHARS,
   MAX_MERGED_FRONTIER_STATES,
   MAX_PATH_STATES,
+  MAX_PREMISE_OBL_WORK_CHARS,
+  MAX_PRE_ASSERTS_CHARS,
   MAX_TOTAL_SMT_CHARS,
   MAX_VC_CHARS,
   analyzeAcyclicCfg,
@@ -75,7 +77,6 @@ import { stepWasmSimd128IntegerInsn } from "./smt-wasm32-simd.ts";
 import { packBytesLeCompact, stepWasmFpInsn } from "./smt-wasm32-fp.ts";
 import { fpBitsToSmtLit, fpFromBvSmt, fpNanBvConstraint, fpToBvSmt, lowerFpSpecExprToSmt, splitSmtTopAndClauses } from "./fp-smt.ts";
 import {
-  collectReferencedFoldsInExpr,
   foldCountSpecExpr,
   foldElemSort,
   foldElemWidth,
@@ -7070,9 +7071,9 @@ function emitWasmProofVcsImpl(
     }
   };
   flushBaseSpanTerms();
-  const preOblVcs: { name: string; premises: string[] | null; includeFolds?: boolean; goal: string }[] = [];
-  const foldOblVcs: { name: string; reqStage: number | null; includeFolds: boolean; goal: string }[] = [];
-  const foldAxiomAssertIndices = new Set<number>();
+  const preOblVcs: { name: string; premiseCount: number | null; includeFoldNames?: ReadonlySet<string> | "all"; goal: string }[] = [];
+  const foldOblVcs: { name: string; reqStage: number | null; includeFoldNames: ReadonlySet<string> | "all"; goal: string }[] = [];
+  const foldAxiomAssertNameByIndex = new Map<number, string>();
   const usedFolds = collectUsedFoldNames(spec, hints);
   const foldEarliestReq = computeFoldEarliestRequiresUse(spec);
   const wasmPostFolds: { index: number; fold: SpecFold; cntTerm: string; baseTerm: string; ptrParam: SpecParam | null; base2Term: string | null; ptr2Param: SpecParam | null }[] = [];
@@ -7137,16 +7138,14 @@ function emitWasmProofVcsImpl(
     }
     const cntSort = exprSort(cntExpr, spec, ctxBase);
     const cntTerm = coerceBv(cntRaw, sortWidth(cntSort), 64);
-    const cntFoldRefs = new Set<string>();
-    collectReferencedFoldsInExpr(cntExpr, cntFoldRefs);
-    const cntNeedsFolds = cntFoldRefs.size > 0;
+    const cntFoldNames = collectFoldsReferencedByPremiseStage(spec, cntExpr, reqStage);
     flushBaseSpanTerms();
     if (ctxBase.divNonZeroObligations.length > cntOblBefore) {
       const added = ctxBase.divNonZeroObligations.slice(cntOblBefore);
       foldOblVcs.push({
         name: "vc_fold_count_defined_" + String(i),
         reqStage,
-        includeFolds: cntNeedsFolds,
+        includeFoldNames: cntFoldNames,
         goal: added.length === 1 ? (added[0] as string) : "(and " + added.join(" ") + ")",
       });
     }
@@ -7155,7 +7154,7 @@ function emitWasmProofVcsImpl(
     foldOblVcs.push({
       name: "vc_fold_count_bound_" + String(i),
       reqStage,
-      includeFolds: cntNeedsFolds,
+      includeFoldNames: cntFoldNames,
       goal: "(bvult " + cntTerm + " #xffffffffffffffff)",
     });
     if (foldMemKind(f) === "post") {
@@ -7178,11 +7177,11 @@ function emitWasmProofVcsImpl(
       foldOblVcs.push({
         name: "vc_fold_init_defined_" + String(i),
         reqStage,
-        includeFolds: true,
+        includeFoldNames: "all",
         goal: added.length === 1 ? (added[0] as string) : "(and " + added.join(" ") + ")",
       });
     }
-    foldAxiomAssertIndices.add(preAsserts.length);
+    foldAxiomAssertNameByIndex.set(preAsserts.length, f.name);
     preAsserts.push("(= (" + fnName + " " + bv64Int(0) + ") " + initTerm + ")");
     const elemWidth = foldElemWidth(f.elem);
     const stepIdx = "wfn_" + String(i);
@@ -7193,14 +7192,14 @@ function emitWasmProofVcsImpl(
       return { ok: false, code: "prove-term-budget", message: `term size budget exceeded while checking fold '${f.name}' bounds` };
     }
     flushBaseSpanTerms();
-    foldOblVcs.push({ name: "vc_fold_bounds_" + String(i), reqStage, includeFolds: cntNeedsFolds, goal: memCheck1 });
+    foldOblVcs.push({ name: "vc_fold_bounds_" + String(i), reqStage, includeFoldNames: cntFoldNames, goal: memCheck1 });
     if (base2Term !== null) {
       const memCheck2 = emitWasmFoldMemCheck(ptr2Param, base2Term, cntTerm, elemWidth, ctxBase);
       if (memCheck2 === null) {
         return { ok: false, code: "prove-term-budget", message: `term size budget exceeded while checking fold '${f.name}' ptr2 bounds` };
       }
       flushBaseSpanTerms();
-      foldOblVcs.push({ name: "vc_fold_bounds2_" + String(i), reqStage, includeFolds: cntNeedsFolds, goal: memCheck2 });
+      foldOblVcs.push({ name: "vc_fold_bounds2_" + String(i), reqStage, includeFoldNames: cntFoldNames, goal: memCheck2 });
     }
     ctxBase.accTerm = "(" + fnName + " " + stepIdx + ")";
     ctxBase.elemTerm = loadMem("w0_mem", "(bvadd " + baseTerm + " " + stepOffAddr + ")", elemWidth, isMemory64);
@@ -7229,15 +7228,25 @@ function emitWasmProofVcsImpl(
       foldOblVcs.push({
         name: "vc_fold_step_defined_" + String(i),
         reqStage,
-        includeFolds: true,
+        includeFoldNames: "all",
         goal: added.length === 1 ? (added[0] as string) : "(and " + added.join(" ") + ")",
       });
     }
-    foldAxiomAssertIndices.add(preAsserts.length);
+    foldAxiomAssertNameByIndex.set(preAsserts.length, f.name);
     preAsserts.push(
       "(forall ((" + stepIdx + " (_ BitVec 64))) (=> (bvult " + stepIdx + " " + cntTerm + ") (= (" + fnName + " (bvadd " + stepIdx + " " + bv64Int(1) + ")) " + stepTerm + ")))",
     );
   }
+  let preAssertChars = 0;
+  for (let i = 0; i < preAsserts.length; i++) preAssertChars += (preAsserts[i] as string).length + 10;
+  const pushPreAssertBounded = (term: string, label: string): { ok: true } | { ok: false; code: string; message: string } => {
+    preAssertChars += term.length + 10;
+    if (preAssertChars > MAX_PRE_ASSERTS_CHARS) {
+      return { ok: false, code: "prove-term-budget", message: `shared premise budget (${String(MAX_PRE_ASSERTS_CHARS)} chars) exceeded at ${label}` };
+    }
+    preAsserts.push(term);
+    return { ok: true };
+  };
   // Security Review Finding 2: share `spec.lets` as declared SMT constants (`let_i`) so chained lets stay O(N).
   for (let i = 0; i < spec.lets.length; i++) {
     const l = spec.lets[i] as (typeof spec.lets)[number];
@@ -7253,19 +7262,25 @@ function emitWasmProofVcsImpl(
       const added = ctxBase.divNonZeroObligations.slice(oblsBefore);
       preOblVcs.push({
         name: "vc_let_defined_" + String(i),
-        premises: preAsserts.slice(),
+        premiseCount: preAsserts.length,
         goal: added.length === 1 ? (added[0] as string) : "(and " + added.join(" ") + ")",
       });
     }
     const letSym = "let_" + String(i);
     baseHeader.push("(declare-const " + letSym + " " + smtSortOf(l.sort) + ")");
-    preAsserts.push("(= " + letSym + " " + t + ")");
+    const pushedLet = pushPreAssertBounded("(= " + letSym + " " + t + ")", `let '${l.name}'`);
+    if (!pushedLet.ok) return pushedLet;
     ctxBase.letTerms.set(l.name, letSym);
   }
-  const preAssertsBeforeRequires = preAsserts.slice();
-  const reqSnapshots: string[][] = [];
+  const preAssertsBeforeRequiresCount = preAsserts.length;
+  const neededReqStages = new Set<number>();
+  for (let i = 0; i < foldOblVcs.length; i++) {
+    const stg = foldOblVcs[i]!.reqStage;
+    if (stg !== null && stg >= 0) neededReqStages.add(stg);
+  }
+  const reqPrefixLens = new Map<number, number>();
   for (let i = 0; i < spec.requires.length; i++) {
-    reqSnapshots.push(preAsserts.slice());
+    if (neededReqStages.has(i)) reqPrefixLens.set(i, preAsserts.length);
     const oblsBefore = ctxBase.divNonZeroObligations.length;
     const req = lowerWasmExpr(spec.requires[i] as SpecExpr, ctxBase);
     if (req === null) {
@@ -7278,24 +7293,25 @@ function emitWasmProofVcsImpl(
       const added = ctxBase.divNonZeroObligations.slice(oblsBefore);
       preOblVcs.push({
         name: "vc_requires_defined_" + String(i),
-        premises: preAsserts.slice(),
+        premiseCount: preAsserts.length,
         goal: added.length === 1 ? (added[0] as string) : "(and " + added.join(" ") + ")",
       });
     }
-    preAsserts.push(req);
+    const pushedReq = pushPreAssertBounded(req, `requires[${String(i)}]`);
+    if (!pushedReq.ok) return pushedReq;
   }
   for (let i = 0; i < foldOblVcs.length; i++) {
     const fv = foldOblVcs[i]!;
-    const premises =
+    const premiseCount =
       fv.reqStage === null
         ? null
         : fv.reqStage < 0
-          ? preAssertsBeforeRequires
-          : (reqSnapshots[fv.reqStage] ?? preAssertsBeforeRequires);
+          ? preAssertsBeforeRequiresCount
+          : (reqPrefixLens.get(fv.reqStage) ?? preAssertsBeforeRequiresCount);
     preOblVcs.push({
       name: fv.name,
-      premises,
-      includeFolds: fv.includeFolds,
+      premiseCount,
+      includeFoldNames: fv.includeFoldNames,
       goal: fv.goal,
     });
   }
@@ -7327,7 +7343,7 @@ function emitWasmProofVcsImpl(
       const added = ctxBase.divNonZeroObligations.slice(oblsBefore);
       preOblVcs.push({
         name: "vc_recursion_ranking_defined",
-        premises: preAsserts.slice(),
+        premiseCount: preAsserts.length,
         goal: added.length === 1 ? (added[0] as string) : "(and " + added.join(" ") + ")",
       });
     }
@@ -7564,19 +7580,38 @@ function emitWasmProofVcsImpl(
 
   // Security Review Findings 1, 3 & 5: prove every udiv/urem divisor, load offset/span, and frame_outside
   // appearing in spec.lets / spec.requires is defined under ONLY the prior premises (never assuming itself).
-  for (let i = 0; i < preOblVcs.length; i++) {
-    const po = preOblVcs[i] as { name: string; premises: string[] | null; includeFolds?: boolean; goal: string };
-    const pLines: string[] = [...baseHeader];
-    const prem = po.premises ?? preAsserts;
-    const omitFolds = po.includeFolds === false;
-    for (let j = 0; j < prem.length; j++) {
-      if (omitFolds && foldAxiomAssertIndices.has(j)) continue;
-      pLines.push("(assert " + (prem[j] as string) + ")");
+  if (preOblVcs.length > 0) {
+    const preAssertPrefixChars: number[] = new Array<number>(preAsserts.length + 1);
+    preAssertPrefixChars[0] = 0;
+    for (let k = 0; k < preAsserts.length; k++) {
+      preAssertPrefixChars[k + 1] = (preAssertPrefixChars[k] as number) + (preAsserts[k] as string).length + 10;
     }
-    pLines.push("(assert (not " + po.goal + "))");
-    pLines.push("(check-sat)");
-    const pPush = pushVc(po.name, "proof", pLines);
-    if (!pPush.ok) return pPush;
+    let totalPremiseOblChars = 0;
+    for (let i = 0; i < preOblVcs.length; i++) {
+      const po = preOblVcs[i]!;
+      const limit = po.premiseCount !== null ? po.premiseCount : preAsserts.length;
+      totalPremiseOblChars += (preAssertPrefixChars[limit] as number) + po.goal.length + 32;
+      if (totalPremiseOblChars > MAX_PREMISE_OBL_WORK_CHARS) {
+        return {
+          ok: false,
+          code: "prove-term-budget",
+          message: `cumulative premise obligation budget (${String(MAX_PREMISE_OBL_WORK_CHARS)} chars) exceeded at VC '${po.name}'`,
+        };
+      }
+      const pLines: string[] = [...baseHeader];
+      const includeFolds = po.includeFoldNames;
+      for (let j = 0; j < limit; j++) {
+        if (includeFolds !== undefined && includeFolds !== "all") {
+          const fname = foldAxiomAssertNameByIndex.get(j);
+          if (fname !== undefined && !includeFolds.has(fname)) continue;
+        }
+        pLines.push("(assert " + (preAsserts[j] as string) + ")");
+      }
+      pLines.push("(assert (not " + po.goal + "))");
+      pLines.push("(check-sat)");
+      const pPush = pushVc(po.name, "proof", pLines);
+      if (!pPush.ok) return pPush;
+    }
   }
 
   type LoweredVcTerm = { expr: string; decls: string[]; asserts: string[] };

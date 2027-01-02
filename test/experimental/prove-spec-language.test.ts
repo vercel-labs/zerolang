@@ -27,6 +27,9 @@ import {
   validateProveReportV2,
 } from "../../src/experimental/prove/index.ts";
 import { evaluateProofReceiptPolicy } from "../../src/experimental/prove/policy-adapter.ts";
+import { emitArm64ProofVcs } from "../../src/experimental/prove/smt-arm64.ts";
+import { emitWasm32ProofVcs } from "../../src/experimental/prove/smt-wasm32.ts";
+import { emitX64ProofVcs } from "../../src/experimental/prove/smt-x64.ts";
 import { evaluateSpecStrength } from "../../src/experimental/prove/spec-strength.ts";
 import { verifyProofReceiptFile } from "../../src/experimental/prove/verify-receipt.ts";
 import { runCli } from "../harness.ts";
@@ -1352,7 +1355,150 @@ test("security regression: fold count cannot silently exclude failing inputs (x8
     const rWasmDivBad = runZeroBin(["prove", "--target", "wasm32", "--wasm", wasmDivOk, "--func", "f", "--spec", wasmDivSpecBad, "--solver", "z3", "--no-cache"]);
     assert.notEqual(rWasmDivBad.status, 0);
     assert.equal((JSON.parse(rWasmDivBad.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // --- 5. Fold-dependent spec.requires preserves referenced fold axioms in count-safety VCs (x86-64, AArch64, Wasm32) ---
+    // `stride` is only guaranteed non-zero because `spec.requires` equates it to `fold_at("guard_fold", 0)` (= 1),
+    // while `div_fold`'s own count expression `udiv(len, stride)` contains NO `fold_at`.
+    const depFoldBase = {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "len", kind: "int", sort: "u64" },
+        { name: "stride", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "r", sort: "u64" }],
+      folds: [
+        {
+          name: "guard_fold",
+          ptr: "p",
+          count: { op: "lit", sort: "u64", v: 0 },
+          elem: "u8",
+          init: { op: "lit", sort: "u64", v: 1 },
+          step: { op: "acc" },
+        },
+        {
+          name: "div_fold",
+          ptr: "p",
+          count: { op: "udiv", a: { op: "param", name: "len" }, b: { op: "param", name: "stride" } },
+          elem: "u8",
+          init: { op: "lit", sort: "u64", v: 0 },
+          step: { op: "acc" },
+        },
+      ],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "eq", a: { op: "result", name: "r" }, b: { op: "fold_at", name: "div_fold", index: { op: "lit", sort: "u64", v: 0 } } },
+      ],
+    };
+    const depFoldSpecNative = join(tmpDir, "dep-fold-native.spec.json");
+    writeFileSync(depFoldSpecNative, JSON.stringify({
+      ...depFoldBase,
+      requires: [
+        { op: "ule", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 16 } },
+        { op: "eq", a: { op: "param", name: "stride" }, b: { op: "fold_at", name: "guard_fold", index: { op: "lit", sort: "u64", v: 0 } } },
+      ],
+    }));
+    const rX64Dep = runZeroBin(["prove", "--hex", x64OkHex, "--spec", depFoldSpecNative, "--solver", "z3", "--no-cache"]);
+    assert.equal(rX64Dep.status, 0, rX64Dep.stdout + rX64Dep.stderr);
+    assert.equal((JSON.parse(rX64Dep.stdout) as { verdict: string }).verdict, "PROVED");
+
+    const rArmDep = runZeroBin(["prove", "--target", "linux-aarch64", "--hex", armOkHex, "--spec", depFoldSpecNative, "--solver", "z3", "--no-cache"]);
+    assert.equal(rArmDep.status, 0, rArmDep.stdout + rArmDep.stderr);
+    assert.equal((JSON.parse(rArmDep.stdout) as { verdict: string }).verdict, "PROVED");
+
+    const depFoldSpecWasm = join(tmpDir, "dep-fold-wasm.spec.json");
+    writeFileSync(depFoldSpecWasm, JSON.stringify({
+      ...depFoldBase,
+      requires: [
+        { op: "ule", a: { op: "param", name: "p" }, b: { op: "lit", sort: "u64", v: 65500 } },
+        { op: "ule", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 16 } },
+        { op: "eq", a: { op: "param", name: "stride" }, b: { op: "fold_at", name: "guard_fold", index: { op: "lit", sort: "u64", v: 0 } } },
+      ],
+    }));
+    const rWasmDep = runZeroBin(["prove", "--target", "wasm32", "--wasm", wasmDivOk, "--func", "f", "--spec", depFoldSpecWasm, "--solver", "z3", "--no-cache"]);
+    assert.equal(rWasmDep.status, 0, rWasmDep.stdout + rWasmDep.stderr);
+    assert.equal((JSON.parse(rWasmDep.stdout) as { verdict: string }).verdict, "PROVED");
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("security regression: large many-requires spec stays within linear memory bound and adversarial div-requires fails closed on budget (x86-64, AArch64, Wasm32)", () => {
+  // 1. Safe many-requires spec under the 1 MiB spec cap (no folds): must stay O(R) without quadratic slice copies.
+  const safeRequires: unknown[] = [];
+  for (let i = 0; i < 2000; i++) {
+    safeRequires.push({
+      op: "uge",
+      a: { op: "param", name: "x" },
+      b: { op: "lit", sort: "u64", v: i % 17 },
+    });
+  }
+  const safeSpecText = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [{ name: "x", kind: "int", sort: "u64" }],
+    returns: [{ name: "r", sort: "u64" }],
+    requires: safeRequires,
+    ensures: [
+      { op: "mem_unchanged_all" },
+      { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } },
+    ],
+  });
+  assert.ok(safeSpecText.length < 1_048_576, `expected spec < 1 MiB, got ${String(safeSpecText.length)}`);
+  const parsedSafe = parseAndValidateSpec(safeSpecText, null);
+  assert.equal(parsedSafe.ok, true, parsedSafe.ok ? "" : parsedSafe.message);
+
+  const x64RetZero = [0x31, 0xc0, 0xc3]; // xor eax, eax; ret
+  const armRetZero = [0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6]; // mov x0, #0; ret
+  const wasmRetZero = Array.from(buildWasmModule([0x7e], [0x7e], [0x42, 0x00], false));
+
+  const heapBefore = process.memoryUsage().heapUsed;
+  const rX64 = emitX64ProofVcs(x64RetZero, parsedSafe.spec, null);
+  assert.equal(rX64.ok, true, rX64.ok ? "" : rX64.message);
+  const rArm = emitArm64ProofVcs(armRetZero, parsedSafe.spec, null);
+  assert.equal(rArm.ok, true, rArm.ok ? "" : rArm.message);
+  const rWasm = emitWasm32ProofVcs(wasmRetZero, "f", parsedSafe.spec, null);
+  assert.equal(rWasm.ok, true, rWasm.ok ? "" : rWasm.message);
+  const heapAfter = process.memoryUsage().heapUsed;
+  const heapDeltaBytes = heapAfter - heapBefore;
+  // Linear emission of 3 targets x 2000 requires (~200 KiB of SMT text each) stays well below 64 MiB.
+  assert.ok(
+    heapDeltaBytes < 64 * 1024 * 1024,
+    `expected heap delta < 64 MiB for 2000-requires emission across 3 targets, got ${String(heapDeltaBytes)} bytes`,
+  );
+
+  // 2. Adversarial many-requires spec where every clause contains a division (triggering O(R) safety VCs
+  // whose cumulative premise text would grow quadratically): must fail closed with `prove-term-budget`.
+  const divRequires: unknown[] = [];
+  for (let i = 0; i < 1500; i++) {
+    divRequires.push({
+      op: "uge",
+      a: { op: "udiv", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: (i % 7) + 1 } },
+      b: { op: "lit", sort: "u64", v: 0 },
+    });
+  }
+  const divSpecText = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [{ name: "x", kind: "int", sort: "u64" }],
+    returns: [{ name: "r", sort: "u64" }],
+    requires: divRequires,
+    ensures: [
+      { op: "mem_unchanged_all" },
+      { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } },
+    ],
+  });
+  assert.ok(divSpecText.length < 1_048_576, `expected adversarial spec < 1 MiB, got ${String(divSpecText.length)}`);
+  const parsedDiv = parseAndValidateSpec(divSpecText, null);
+  assert.equal(parsedDiv.ok, true, parsedDiv.ok ? "" : parsedDiv.message);
+
+  const dX64 = emitX64ProofVcs(x64RetZero, parsedDiv.spec, null);
+  assert.equal(dX64.ok, false);
+  assert.equal(dX64.code, "prove-term-budget");
+
+  const dArm = emitArm64ProofVcs(armRetZero, parsedDiv.spec, null);
+  assert.equal(dArm.ok, false);
+  assert.equal(dArm.code, "prove-term-budget");
+
+  const dWasm = emitWasm32ProofVcs(wasmRetZero, "f", parsedDiv.spec, null);
+  assert.equal(dWasm.ok, false);
+  assert.equal(dWasm.code, "prove-term-budget");
 });

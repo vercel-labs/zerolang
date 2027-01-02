@@ -2289,3 +2289,48 @@ export function computeFoldEarliestRequiresUse(spec: RoutineSpec): Map<string, n
   }
   return earliest;
 }
+
+/**
+ * Computes the transitive set of fold names referenced by `extraExpr`, `spec.lets`,
+ * and active `spec.requires[0 .. reqLimit - 1]` (where `reqStage === null` means all
+ * `spec.requires`, and `reqStage < 0` means none). Used to include only the fold axioms
+ * genuinely needed by a count-safety / count-bound VC (preserving fold-dependent
+ * `spec.requires` while omitting an unrelated fold's own quantified step axiom).
+ */
+export function collectFoldsReferencedByPremiseStage(
+  spec: RoutineSpec,
+  extraExpr: SpecExpr | null,
+  reqStage: number | null,
+): Set<string> {
+  const needed = new Set<string>();
+  if (extraExpr !== null) {
+    collectReferencedFoldsInExpr(extraExpr, needed);
+  }
+  for (let i = 0; i < spec.lets.length; i++) {
+    collectReferencedFoldsInExpr(spec.lets[i]!.expr, needed);
+  }
+  const reqLimit = reqStage === null ? spec.requires.length : Math.max(0, Math.min(reqStage, spec.requires.length));
+  for (let i = 0; i < reqLimit; i++) {
+    collectReferencedFoldsInExpr(spec.requires[i]!, needed);
+  }
+  if (needed.size === 0) return needed;
+  const foldByName = new Map<string, SpecFold>();
+  for (let i = 0; i < spec.folds.length; i++) {
+    const f = spec.folds[i]!;
+    foldByName.set(f.name, f);
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const name of [...needed]) {
+      const f = foldByName.get(name);
+      if (f === undefined) continue;
+      const before = needed.size;
+      collectReferencedFoldsInExpr(foldCountSpecExpr(f), needed);
+      collectReferencedFoldsInExpr(f.init, needed);
+      collectReferencedFoldsInExpr(f.step, needed);
+      if (needed.size > before) changed = true;
+    }
+  }
+  return needed;
+}
