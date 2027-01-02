@@ -311,10 +311,13 @@
       "files": {
         "intent.md": "sha256:efb11750a473ee665ca6b4e51f45df7478463620d99476567ec761345f0a010c",
         "wasm32/code.hex": "sha256:8a258764a05da72bae7231248dbb35c6a480a4a086766ae7b8cf2b3d63a9a3d3",
+        "wasm32/proof.json": "sha256:28936f1f6eb06c091340551961c893434f5546b23fd0bc83c185620669f4d44b",
+        "wasm32/spec.json": "sha256:0a97ecda43e9334ee25ef79052a47cbb8e42af782ec11a2b5684f5e790aebd5e",
         "wasm32/tests/public.json": "sha256:4dfa7e8eff79747023f63a84247b99dafd929a1b63ca438ebeeebcee723c071c"
       },
-      "bundle_digest": "sha256:67f34335781cf5f6f761cbbbd91db5b8ae6ebf9a24da4a00e4b13ac321c2a786",
-      "tests_digest": "sha256:60fdf95a2e6390991139a6eda7ecaba23d4e75ff7fdd58c86da4c3f5ddf0b753"
+      "bundle_digest": "sha256:bc6a55fe3883c35bb831163990e540a99bec01b20569a63b6c0d05ce49d59748",
+      "tests_digest": "sha256:60fdf95a2e6390991139a6eda7ecaba23d4e75ff7fdd58c86da4c3f5ddf0b753",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, overlapping-safe): OOB -> 0 + mem_unchanged_all, valid -> returns dst, len==0 or dst==src -> mem_unchanged_all, exact overlapping forward (dst+1==src) and backward (src+1==dst) 2-byte memmove witnesses, and termination of both loops; arbitrary-length copies are additionally verified by the concrete test suite."
     }
   }
 }
