@@ -845,6 +845,31 @@ test("restateDisplacementComment updates displacements and target offsets in aut
   const ripNeg: RelocatedField = { ...ripField, new_disp: -3, target_after: 4, new_hex: "fd ff ff ff" };
   assert.equal(restateDisplacementComment("lea rsi, [rip + 0x06]", ripNeg, 0, 0), "lea rsi, [rip - 0x03]");
 
+  // Implicit zero RIP-relative displacement (`[rip]` / `(%rip)`) restated when an insertion makes it nonzero.
+  const ripZeroToPos: RelocatedField = {
+    ...ripField,
+    old_disp: 0,
+    new_disp: 2,
+    target: 7,
+    target_after: 9,
+    old_hex: "00 00 00 00",
+    new_hex: "02 00 00 00",
+  };
+  assert.equal(restateDisplacementComment("mov rax, [rip]", ripZeroToPos, 0, 0), "mov rax, [rip+0x02]");
+  assert.equal(restateDisplacementComment("mov dword [rip], 0x2a", ripZeroToPos, 0, 0), "mov dword [rip+0x02], 0x2a");
+  assert.equal(restateDisplacementComment("movq (%rip), %rax", ripZeroToPos, 0, 0), "movq 0x02(%rip), %rax");
+  // Symbol-prefixed `sym(%rip)` and stale `[rip]` when old_disp !== 0 are preserved untouched.
+  assert.equal(restateDisplacementComment("movq sym(%rip), %rax", ripZeroToPos, 0, 0), "movq sym(%rip), %rax");
+  assert.equal(restateDisplacementComment("mov rax, [rip]", ripField, 0, 0), "mov rax, [rip]");
+  const ripZeroToNeg: RelocatedField = {
+    ...ripZeroToPos,
+    new_disp: -3,
+    target_after: 4,
+    new_hex: "fd ff ff ff",
+  };
+  assert.equal(restateDisplacementComment("lea rsi, [rip]", ripZeroToNeg, 0, 0), "lea rsi, [rip-0x03]");
+  assert.equal(restateDisplacementComment("leaq (%rip), %rsi", ripZeroToNeg, 0, 0), "leaq -0x03(%rip), %rsi");
+
   // AArch64 branches and PC-relative operands.
   const armCbz: RelocatedField = {
     insn_offset: 4,
@@ -880,6 +905,8 @@ test("restateDisplacementComment updates displacements and target offsets in aut
   assert.equal(restateDisplacementComment("adr x0, +0x08", armPcRel, 0, 0, AARCH64_ARCH), "adr x0, +0x0c");
   assert.equal(restateDisplacementComment("adr x0, 0008", armPcRel, 0, 0, AARCH64_ARCH), "adr x0, 000c");
   assert.equal(restateDisplacementComment("ldr x0, [pc, #0x08]", armPcRel, 0, 0, AARCH64_ARCH), "ldr x0, [pc, #0x0c]");
+  const armPcZero: RelocatedField = { ...armPcRel, old_disp: 0, new_disp: 4, target: 0, target_after: 4 };
+  assert.equal(restateDisplacementComment("ldr x0, [pc]", armPcZero, 0, 0, AARCH64_ARCH), "ldr x0, [pc, #0x04]");
 });
 
 test("formatRelocatedSourceLines aligns multiple relocated lines, preserves word-order, and handles packed lines", () => {
@@ -1107,4 +1134,23 @@ test("offset propose --file quotes metacharacters, passes --target to zero fmt, 
   assert.equal(withoutFmt.out.includes("zero fmt"), false);
   assert.match(withoutFmt.out, /^0003: 74 02 ; jz \+0x02$/m);
   assert.match(withoutFmt.out, /proposed bytes: 48 85 f6 74 02 31 c0 c3/);
+
+  // Implicit zero RIP-relative displacement (`[rip]`) is restated when an insertion moves its target.
+  const ripFile = join(base, "rip-zero.hex");
+  writeFileSync(ripFile, [
+    "0000: 48 8b 05 00 00 00 00 ; mov rax, [rip]",
+    "0007: c3                   ; ret",
+    "; data:",
+    "0008: 2a 00 00 00 00 00 00 00",
+    "",
+  ].join("\n"));
+  const ripRes = runCli([
+    "offset", "propose",
+    "--file", ripFile,
+    "--at", "7",
+    "--expected", "",
+    "--new", "90 90",
+  ]);
+  assert.equal(ripRes.status, 0, ripRes.stdout + ripRes.stderr);
+  assert.match(ripRes.stdout, /^0000: 48 8b 05 02 00 00 00 ; mov rax, \[rip\+0x02\]$/m);
 });

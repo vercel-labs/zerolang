@@ -775,6 +775,77 @@ function restateTargetToken(
   return null;
 }
 
+/** Finds an AT&T `%rip`-relative operand (`0x06(%rip)` or bare `(%rip)`) in linear time. */
+function findAttRipEdit(primary: string, oldDisp: number, newDisp: number): TextEdit | null {
+  const lower = primary.toLowerCase();
+  const pct = lower.indexOf("%rip");
+  if (pct < 0) return null;
+  let open = pct - 1;
+  while (open >= 0 && isSpace(primary.charAt(open))) open -= 1;
+  if (open < 0 || primary.charAt(open) !== "(") return null;
+  let close = pct + 4;
+  while (close < primary.length && isSpace(primary.charAt(close))) close += 1;
+  if (close >= primary.length || primary.charAt(close) !== ")") return null;
+  const suffix = primary.slice(open, close + 1);
+
+  let numEnd = open;
+  let numStart = numEnd;
+  while (numStart > 0 && /[0-9a-fA-FxX]/.test(primary.charAt(numStart - 1))) {
+    numStart -= 1;
+  }
+  if (numStart < numEnd) {
+    let signStart = numStart;
+    if (signStart > 0 && (primary.charAt(signStart - 1) === "+" || primary.charAt(signStart - 1) === "-")) {
+      signStart -= 1;
+    }
+    const sign = signStart < numStart ? primary.charAt(signStart) : "";
+    const numTok = primary.slice(numStart, numEnd);
+    const mag = parseUnsignedMagnitude(numTok);
+    if (mag !== null && (signStart === 0 || isTokenStop(primary.charAt(signStart - 1)))) {
+      const val = sign === "-" ? -mag : mag;
+      if (val === oldDisp) {
+        const newSign = newDisp < 0 ? "-" : (sign === "+" ? "+" : "");
+        const newNum = formatMagnitudeLike(Math.abs(newDisp), numTok);
+        return { start: signStart, end: close + 1, text: newSign + newNum + suffix };
+      }
+    }
+    return null;
+  }
+  if (oldDisp === 0 && newDisp !== 0 && (open === 0 || isTokenStop(primary.charAt(open - 1)))) {
+    const newDispText = (newDisp < 0 ? "-" : "") + "0x" + Math.abs(newDisp).toString(16).padStart(2, "0");
+    return { start: open, end: close + 1, text: newDispText + suffix };
+  }
+  return null;
+}
+
+/** Finds the target token inside an explicit `(-> <target>)` note in linear time. */
+function findArrowTargetSpan(primary: string): TokenSpan | null {
+  let searchFrom = 0;
+  while (searchFrom < primary.length) {
+    const arrowPos = primary.indexOf("->", searchFrom);
+    if (arrowPos < 0) return null;
+    let open = arrowPos - 1;
+    while (open >= 0 && isSpace(primary.charAt(open))) open -= 1;
+    if (open >= 0 && primary.charAt(open) === "(") {
+      let tokStart = arrowPos + 2;
+      while (tokStart < primary.length && isSpace(primary.charAt(tokStart))) tokStart += 1;
+      let tokEnd = tokStart;
+      while (tokEnd < primary.length && !isSpace(primary.charAt(tokEnd)) && primary.charAt(tokEnd) !== ")") {
+        tokEnd += 1;
+      }
+      if (tokEnd > tokStart) {
+        let close = tokEnd;
+        while (close < primary.length && isSpace(primary.charAt(close))) close += 1;
+        if (close < primary.length && primary.charAt(close) === ")") {
+          return { start: tokStart, end: tokEnd, text: primary.slice(tokStart, tokEnd) };
+        }
+      }
+    }
+    searchFrom = arrowPos + 2;
+  }
+  return null;
+}
+
 /**
  * Restates the displacement or target offset in an author's comment for one relocated
  * field, keeping the author's own label prefix, prose, sub-comment, spacing, and number
@@ -839,19 +910,17 @@ export function restateDisplacementComment(
         }
       }
     } else {
-      const ripAtt = /([+-]?)(0[xX][0-9a-fA-F]+|[0-9]+)(\(\s*%rip\s*\))/i.exec(primary);
-      if (ripAtt !== null) {
-        const sign = ripAtt[1] as string;
-        const numTok = ripAtt[2] as string;
-        const mag = parseUnsignedMagnitude(numTok);
-        if (mag !== null) {
-          const val = sign === "-" ? -mag : mag;
-          if (val === oldDisp) {
-            const newSign = newDisp < 0 ? "-" : (sign === "+" ? "+" : "");
-            const newNum = formatMagnitudeLike(Math.abs(newDisp), numTok);
-            const replaced = newSign + newNum + (ripAtt[3] as string);
-            edits.push({ start: ripAtt.index, end: ripAtt.index + ripAtt[0].length, text: replaced });
-          }
+      const ripBare = /(\[\s*rip)(\s*\])/i.exec(primary);
+      if (ripBare !== null) {
+        if (oldDisp === 0 && newDisp !== 0) {
+          const signedHex = (newDisp < 0 ? "-" : "+") + "0x" + Math.abs(newDisp).toString(16).padStart(2, "0");
+          const replaced = (ripBare[1] as string) + signedHex + (ripBare[2] as string);
+          edits.push({ start: ripBare.index, end: ripBare.index + ripBare[0].length, text: replaced });
+        }
+      } else {
+        const attEdit = findAttRipEdit(primary, oldDisp, newDisp);
+        if (attEdit !== null) {
+          edits.push(attEdit);
         }
       }
     }
@@ -871,18 +940,27 @@ export function restateDisplacementComment(
         }
       }
     } else {
-      const first = nextTokenSpan(primary, 0);
-      if (first !== null) {
-        const m = first.text.toLowerCase();
-        if (m === "adr" || m === "ldr" || m === "ldrsw" || m === "prfm") {
-          const op = operandAfterCommas(primary, first.end, 1);
-          if (op !== null) {
-            const rawOp = op.text.startsWith("#")
-              ? { start: op.start + 1, end: op.end, text: op.text.slice(1) }
-              : op;
-            const edit = restateTargetToken(rawOp, oldDisp, newDisp, oldTarget, newTarget);
-            if (edit !== null) {
-              edits.push(edit);
+      const pcBare = /(\[\s*pc)(\s*\])/i.exec(primary);
+      if (pcBare !== null) {
+        if (oldDisp === 0 && newDisp !== 0) {
+          const dispHex = (newDisp < 0 ? "-" : "") + "0x" + Math.abs(newDisp).toString(16).padStart(2, "0");
+          const replaced = (pcBare[1] as string) + ", #" + dispHex + (pcBare[2] as string);
+          edits.push({ start: pcBare.index, end: pcBare.index + pcBare[0].length, text: replaced });
+        }
+      } else {
+        const first = nextTokenSpan(primary, 0);
+        if (first !== null) {
+          const m = first.text.toLowerCase();
+          if (m === "adr" || m === "ldr" || m === "ldrsw" || m === "prfm") {
+            const op = operandAfterCommas(primary, first.end, 1);
+            if (op !== null) {
+              const rawOp = op.text.startsWith("#")
+                ? { start: op.start + 1, end: op.end, text: op.text.slice(1) }
+                : op;
+              const edit = restateTargetToken(rawOp, oldDisp, newDisp, oldTarget, newTarget);
+              if (edit !== null) {
+                edits.push(edit);
+              }
             }
           }
         }
@@ -912,22 +990,11 @@ export function restateDisplacementComment(
     }
   }
 
-  const arrow = /\(\s*->\s*([^\s)]+)\s*\)/.exec(primary);
-  if (arrow !== null) {
-    const tokenText = arrow[1] as string;
-    const arrowPos = primary.indexOf("->", arrow.index);
-    const tokStart = primary.indexOf(tokenText, arrowPos + 2);
-    if (tokStart >= 0) {
-      const edit = restateTargetToken(
-        { start: tokStart, end: tokStart + tokenText.length, text: tokenText },
-        oldDisp,
-        newDisp,
-        oldTarget,
-        newTarget,
-      );
-      if (edit !== null) {
-        edits.push(edit);
-      }
+  const arrowSpan = findArrowTargetSpan(primary);
+  if (arrowSpan !== null) {
+    const edit = restateTargetToken(arrowSpan, oldDisp, newDisp, oldTarget, newTarget);
+    if (edit !== null) {
+      edits.push(edit);
     }
   }
 
