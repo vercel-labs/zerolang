@@ -1,0 +1,118 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "below_threshold_zeroed",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "cdcc4c3e9a99993ecdcccc3e0000803f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:16",
+            "f32:1.0",
+            "f32:0.5"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "00000000000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "above_threshold_bright_pass",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000000400000803f0000003f0000803f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:16",
+            "f32:1.0",
+            "f32:0.5"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "0000803f0000003f0000803e00000000"
+        }
+      ]
+    },
+    {
+      "name": "soft_knee_midpoint",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000803f0000003f0000803e0000803f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0",
+            "f32:1.0",
+            "f32:0.5"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "0000003e0000803d0000003d00000000"
+        }
+      ]
+    },
+    {
+      "name": "rejects_oob_without_writing",
+      "mem_writes": [
+        {
+          "offset": 65520,
+          "hex": "deadbeefdeadbeefdeadbeefdeadbeef"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65521",
+            "i32:0",
+            "f32:1.0",
+            "f32:0.5"
+          ],
+          "expected": "i32:1"
+        },
+        {
+          "args": [
+            "i32:0",
+            "i32:65521",
+            "f32:1.0",
+            "f32:0.5"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 65520,
+          "hex": "deadbeefdeadbeefdeadbeefdeadbeef"
+        }
+      ]
+    }
+  ]
+}

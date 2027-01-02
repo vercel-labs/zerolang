@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "shade-wasm/sdf_aa_coverage",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-simd-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:c6f4019133758b67c685fbbf551df0b6e772f12a9cd9e3a233d1b2a317a9871c",
+  "code_bytes": 92,
+  "export": "sdf_aa_coverage",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "d",
+        "type": "f32"
+      },
+      {
+        "index": 1,
+        "name": "aa_w",
+        "type": "f32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "coverage",
+        "type": "f32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "straight_line"
+  }
+}

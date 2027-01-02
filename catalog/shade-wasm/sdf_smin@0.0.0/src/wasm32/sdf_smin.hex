@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                      ; magic \0asm
+0004: 01 00 00 00                      ; version 1
+0008: 01 08                            ; type section (8 B)
+000a: 01 60 03 7d 7d 7d 01 7d          ; (f32, f32, f32) -> f32
+0012: 03 02                            ; function section
+0014: 01 00                            ; 1 func: type 0
+0016: 05 04                            ; memory section
+0018: 01 01 01 01                      ; 1 mem: min=1 max=1
+001c: 07 15                            ; export section (21 B)
+001e: 02                               ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00       ; export "memory" mem 0
+0028: 08 73 64 66 5f 73 6d 69 6e 00 00 ; export "sdf_smin" func 0
+0033: 0a 38                            ; code section (56 B)
+0035: 01                               ; 1 body
+0036: 36                               ; body size (54 B)
+0037: 01 02 7d                         ; locals: 3=kk, 4=h
+003a: 20 02 43 bd 37 86 35 97 21 03    ; kk = f32.max(k, 1e-6)
+0044: 20 03 20 00 20 01 93 8b 93       ; kk - f32.abs(a - b)
+004d: 43 00 00 00 00 97 20 03 95 21 04 ; h = f32.max(..., 0.0) / kk
+0058: 20 00 20 01 96                   ; f32.min(a, b)
+005d: 20 04 20 04 94 20 03 94          ; h * h * kk
+0065: 43 00 00 80 3e 94 93 0b          ; - (... * 0.25); end

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "img-wasm/bloom_thresh_vec4",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:a6f796f33e0e4b33db8d6cb3d8e322066308df9f358c8bffc1880197f2255ae5",
+    "intent.md": "sha256:61b9898b8512cf677662cfcbf255bd56d99d1b7301eaf35c305543849275d81d",
+    "src/wasm32/bloom_thresh_vec4.hex": "sha256:4434f00ee78a95f0c8a276721c6181f125efed823b45ec27cd11b466cafc7782",
+    "tests/public.json": "sha256:91e96b619e28419fcf3d3cc66a1d795a1fb94ca1f0bab2d50195a246fdca6cf9",
+    "wasm32/convention.md": "sha256:b1f78dc27de9abc6666f121ae07ba69e894921bf12ab08cc8b54d0a08efaa5d0",
+    "wasm32/proof-card.md": "sha256:21d89ece2bd9bdba1319f0061a61ae128de56058af818bf7402e6fa435239ae9"
+  },
+  "bundle_digest": "sha256:142a4455f396dc8e67681d564b1ea81e5a13d52dfa0dd7d160e5c93e785affbe",
+  "tests_digest": "sha256:31c23d56fa572beae4564dea5a282b1a726fa78c42ff9406be5f6ed84200372f"
+}

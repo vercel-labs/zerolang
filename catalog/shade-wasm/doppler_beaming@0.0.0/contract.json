@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "shade-wasm/doppler_beaming",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-simd-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:ec5c5f28599b90a84f6b7148a63c62bf7435d2adccc38cf11968e28151c61d9a",
+  "code_bytes": 104,
+  "export": "doppler_beaming",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "cos_angle",
+        "type": "f32"
+      },
+      {
+        "index": 1,
+        "name": "strength",
+        "type": "f32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "factor",
+        "type": "f32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "straight_line"
+  }
+}

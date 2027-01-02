@@ -1,0 +1,46 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "gfx2d-wasm/fb_blend_u32",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:ca8372e8b497a4e61fa90b60f020c7a6a13ec886b5b6a1ea4a3b17482ed688e8",
+  "code_bytes": 192,
+  "export": "fb_blend_u32",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "dst",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "src",
+        "type": "i32"
+      },
+      {
+        "index": 2,
+        "name": "alpha",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "blended",
+        "type": "i32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "straight_line"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "shade-wasm/sdf_smin",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:41c0bfeb1e807c78bd82dfffe3f3e5edf05a3b00b42a0d9e56b65b8aaaefe3ad",
+    "intent.md": "sha256:27a869a3a12f739aa30baa952ec4b946d96f0a488534d28db0dda5402e2c0e90",
+    "src/wasm32/sdf_smin.hex": "sha256:1058696f4a22c8e0ce532af292847abfba8f48cf20bdf58dfe7b1333c1f1b9fe",
+    "tests/public.json": "sha256:d12b393f8f4836267533d42fe04018c80db4c09e9fa22c81313f7f84135fbe6f",
+    "wasm32/convention.md": "sha256:9e8f4bd1fa5d7d33a6b6af212bac2709671d47a4e58b27759e3fe99f4fdc073c",
+    "wasm32/proof-card.md": "sha256:8af2e53b40228ec82dcb7f00040f5b6ce56209288cc18247b8dd44f49be331e9"
+  },
+  "bundle_digest": "sha256:190f76e0c64a2da19b920b86563d957f7d8614b654ecd89bfd561e93105b6206",
+  "tests_digest": "sha256:afd26ecd549c91ee893e6b042b04068ddc7edfe21e553e9331ff81202e6e1546"
+}

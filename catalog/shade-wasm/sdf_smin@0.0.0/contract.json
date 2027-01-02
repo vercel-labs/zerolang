@@ -1,0 +1,46 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "shade-wasm/sdf_smin",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-simd-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:23c59f522584afde7fa4dd1ad0eed729a29d914d8c225449210e7d2266a05b2d",
+  "code_bytes": 109,
+  "export": "sdf_smin",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "a",
+        "type": "f32"
+      },
+      {
+        "index": 1,
+        "name": "b",
+        "type": "f32"
+      },
+      {
+        "index": 2,
+        "name": "k",
+        "type": "f32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "d",
+        "type": "f32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "straight_line"
+  }
+}

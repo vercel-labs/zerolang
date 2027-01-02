@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section (7 B)
+000a: 01 60 02 7d 7d 01 7d                                  ; (f32, f32) -> f32
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001b: 07 1c                                                 ; export section (28 B)
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0027: 0f 73 64 66 5f 61 61 5f 63 6f 76 65 72 61 67 65 00 00 ; export "sdf_aa_coverage" func 0
+0039: 0a 21                                                 ; code section (33 B)
+003b: 01                                                    ; 1 body
+003c: 1f                                                    ; body size (31 B)
+003d: 00                                                    ; 0 locals
+003e: 43 00 00 00 3f                                        ; 0.5
+0043: 20 00 20 01 43 bd 37 86 35 97 95                      ; d / f32.max(aa_w, 1e-6)
+004e: 93                                                    ; 0.5 - ...
+004f: 43 00 00 00 00 97                                     ; f32.max(..., 0.0)
+0055: 43 00 00 80 3f 96                                     ; f32.min(..., 1.0)
+005b: 0b                                                    ; end

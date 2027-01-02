@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "gfx2d-wasm/fb_blend_u32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:ba4ee0bc69733c93684e37d6b688f606f9743ef86edfa792efc7578d60e76c4a",
+    "intent.md": "sha256:0c8dbaced6368cae5e9c72f69fe0495cb863f17d2d56a79e35f8beaed31406dd",
+    "src/wasm32/fb_blend_u32.hex": "sha256:06867eb5b39ce11b8e3d762ea328eb57a4a2557ff8300d667df346595455588b",
+    "tests/public.json": "sha256:b27c84f6faab8a4a542fdf354d2542c092347a357311b87f2cab2cf5e59cc641",
+    "wasm32/convention.md": "sha256:f85c3f562cfd8f311874cd923d98ff186bb96f4bc216c3507c54953e84aee9c5",
+    "wasm32/proof-card.md": "sha256:dd75eb6ac149b1b0aa305792f4ddbafb21302e856618431dd3b448bb428c87f7"
+  },
+  "bundle_digest": "sha256:d9ef57362b8f8d02b9650f8acf699682c5ca15cf0f21886a27ec6c1f41a492c3",
+  "tests_digest": "sha256:c82afb755a1cc0d75cb62eea0b5ed011d0558db2dbfe3d836a52f0fde2bc5f60"
+}
