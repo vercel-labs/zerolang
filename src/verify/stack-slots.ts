@@ -31,7 +31,7 @@ export type StackByteInterval = {
 
 /** Structural minimum shape for a frame slot stored in a depth-keyed slot map. */
 export type StackSlotEntry = {
-  readonly kind: "savedReg" | "spill" | "local";
+  readonly kind: "savedReg" | "savedSimd" | "spill" | "local";
   readonly width?: number;
 };
 
@@ -86,7 +86,7 @@ export function joinFrameAllocHighWater(a: number, b: number): number {
   return a > b ? a : b;
 }
 
-/** Deletes every `spill` slot in `slots` whose byte interval overlaps `[lo, hi]`. */
+/** Deletes every `spill` and `savedSimd` slot in `slots` whose byte interval overlaps `[lo, hi]`. */
 export function invalidateOverlappingSpillSlots<S extends StackSlotEntry>(
   slots: Map<number, S>,
   lo: number,
@@ -95,7 +95,7 @@ export function invalidateOverlappingSpillSlots<S extends StackSlotEntry>(
   if (slots.size === 0) return;
   const toDelete: number[] = [];
   for (const [depthHi, slot] of slots.entries()) {
-    if (slot.kind !== "spill") continue;
+    if (slot.kind !== "spill" && slot.kind !== "savedSimd") continue;
     const slotLo = depthHi - (slot.width ?? 8) + 1;
     if (stackIntervalsOverlap(slotLo, depthHi, lo, hi)) {
       toDelete.push(depthHi);
@@ -108,7 +108,7 @@ export function invalidateOverlappingSpillSlots<S extends StackSlotEntry>(
 
 /**
  * Deletes every slot extending deeper than `rspOffset` (red-zone and released frame bytes).
- * Soundly clears red-zone spills across calls and frame releases (`add rsp` / `pop`).
+ * Soundly clears red-zone spills and saved SIMD slots across calls and frame releases (`add rsp` / `pop`).
  */
 export function clobberSpillSlotsBelowRsp<S extends StackSlotEntry>(
   slots: Map<number, S>,
@@ -127,7 +127,7 @@ export function clobberSpillSlotsBelowRsp<S extends StackSlotEntry>(
 }
 
 /**
- * Deletes any `spill` slot that straddles the live-frame / red-zone boundary `rspOffset`
+ * Deletes any `spill` or `savedSimd` slot that straddles the live-frame / red-zone boundary `rspOffset`
  * after downward stack allocation (`sub rsp, imm`).
  */
 export function clobberStraddlingSpillSlots<S extends StackSlotEntry>(
@@ -137,7 +137,7 @@ export function clobberStraddlingSpillSlots<S extends StackSlotEntry>(
   if (slots.size === 0) return;
   const toDelete: number[] = [];
   for (const [depthHi, slot] of slots.entries()) {
-    if (slot.kind !== "spill") continue;
+    if (slot.kind !== "spill" && slot.kind !== "savedSimd") continue;
     const slotLo = depthHi - (slot.width ?? 8) + 1;
     if (slotLo <= rspOffset && depthHi > rspOffset) {
       toDelete.push(depthHi);
@@ -148,12 +148,12 @@ export function clobberStraddlingSpillSlots<S extends StackSlotEntry>(
   }
 }
 
-/** Deletes every `spill` slot while preserving all `savedReg` slots. */
+/** Deletes every `spill` and `savedSimd` slot while preserving all `savedReg` slots. */
 export function clobberAllSpillSlots<S extends StackSlotEntry>(slots: Map<number, S>): void {
   if (slots.size === 0) return;
   const toDelete: number[] = [];
   for (const [depthHi, slot] of slots.entries()) {
-    if (slot.kind === "spill") {
+    if (slot.kind === "spill" || slot.kind === "savedSimd") {
       toDelete.push(depthHi);
     }
   }
@@ -190,6 +190,20 @@ export function readExactSpillSlot<S extends StackSlotEntry>(
   if (slot === undefined || slot.kind !== "spill") return null;
   const width = hi - lo + 1;
   if ((slot.width ?? 8) !== width) return null;
+  return slot;
+}
+
+/** Reads the `savedSimd` slot matching exact byte interval `[lo, hi]`, or null on any width/depth mismatch. */
+export function readExactSavedSimdSlot<S extends StackSlotEntry>(
+  slots: ReadonlyMap<number, S>,
+  lo: number,
+  hi: number,
+): S | null {
+  if (hi < lo) return null;
+  const slot = slots.get(hi);
+  if (slot === undefined || slot.kind !== "savedSimd") return null;
+  const width = hi - lo + 1;
+  if ((slot.width ?? 0) !== width) return null;
   return slot;
 }
 
