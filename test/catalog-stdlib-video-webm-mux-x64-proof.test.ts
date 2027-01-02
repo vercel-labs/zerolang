@@ -65,14 +65,14 @@ function buildExpectedWebm(frame: Uint8Array, w: number, h: number, ts: number, 
 }
 
 describe("catalog/video/webm_mux_write x86_64 full-functional proof", () => {
-  it("validates sealed bundle with x86_64 spec and 3-cutpoint proof hints", () => {
+  it("validates sealed bundle with x86_64 spec and 5-cutpoint proof hints", () => {
     const res = validateBundleDir(BUNDLE_DIR);
     assert.equal(res.ok, true, res.ok ? "" : JSON.stringify(res));
     assert.equal(existsSync(join(BUNDLE_DIR, "x86_64", "spec.json")), true);
     assert.equal(existsSync(join(BUNDLE_DIR, "x86_64", "proof.json")), true);
     const hints = JSON.parse(readFileSync(join(BUNDLE_DIR, "x86_64", "proof.json"), "utf8"));
     assert.equal(hints.target, "linux-x86_64");
-    assert.ok(Array.isArray(hints.invariants) && hints.invariants.length === 3);
+    assert.ok(Array.isArray(hints.invariants) && hints.invariants.length === 5);
   });
 
   it("classifies x86_64 obligation as strong memory-coupled and non-safety-only", () => {
@@ -129,5 +129,36 @@ describe("catalog/video/webm_mux_write x86_64 full-functional proof", () => {
     const evalRes = evaluateCasesJson(loaded.spec, JSON.stringify({ cases }));
     assert.equal(evalRes.ok, true, evalRes.ok ? "" : JSON.stringify(evalRes));
     assert.equal(evalRes.passed, cases.length);
+
+    // Negative controls: corruption in any header byte, past payload byte 2, or in untouched tail MUST fail spec!
+    const frame4 = Uint8Array.from([0x11, 0x22, 0x33, 0x44]);
+    const valid4Hex = buildExpectedWebm(frame4, 320, 240, 1000, 1);
+    const flipByte = (hex: string, byteOff: number): string => {
+      const b = Buffer.from(hex, "hex");
+      b[byteOff] = ((b[byteOff] ?? 0) ^ 0xff) & 0xff;
+      return b.toString("hex");
+    };
+    const corruptCases = [
+      { name: "corrupt_ebml_byte20", out: flipByte(valid4Hex, 20) },
+      { name: "corrupt_info_byte50", out: flipByte(valid4Hex, 50) },
+      { name: "corrupt_simpleblock_byte110", out: flipByte(valid4Hex, 110) },
+      { name: "corrupt_payload_byte3", out: flipByte(valid4Hex, 115) },
+      { name: "corrupt_untouched_tail", out: flipByte(valid4Hex, 117) },
+    ];
+    for (const cc of corruptCases) {
+      const neg = evaluateCasesJson(
+        loaded.spec,
+        JSON.stringify({
+          cases: [
+            {
+              name: cc.name,
+              inputs: { frame_hex: "11223344", frame_len: 4, meta_hex: metaHex(320, 240, 1000, 1), out_buf_hex: zero4k, out_cap: 256 },
+              expected: { status: "117", out_buf_post_hex: cc.out },
+            },
+          ],
+        }),
+      );
+      assert.equal(neg.ok, false, `${cc.name} must be rejected by spec`);
+    }
   });
 });
