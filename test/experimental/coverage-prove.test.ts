@@ -12,24 +12,28 @@
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { buildCovRawFile, computeCovRawRunId, serializeCovRawFile } from "../../src/coverage/covraw.ts";
 import { buildProjectCoverageMap, buildWasmCoverageMap } from "../../src/coverage/map.ts";
+import type { CoverageMap, MappedInsn } from "../../src/coverage/types.ts";
 import {
   buildEntryWitnessPathCoverage,
   buildProofAssumptionLedger,
   buildProofSubject,
   computeProofReceiptSeal,
   routineOnlyPathCoverage,
+  verifyReceiptRodataBinding,
   type ProofAssumptionEntry,
   type ProofPathCoverage,
   type ProofSealPayload,
 } from "../../src/experimental/prove/attestation.ts";
 import { buildProofCoverageOverlay } from "../../src/experimental/prove/coverage-bridge.ts";
+import { evaluateProofReceiptPolicy } from "../../src/experimental/prove/policy-adapter.ts";
+import { computeQuerySetDigest, type SolvedQueryRecord } from "../../src/experimental/prove/solver.ts";
 import { PROOF_RECEIPT_SCHEMA } from "../../src/experimental/prove/types.ts";
 import { loadProject, testsDigest } from "../../src/project/project.ts";
 import { KEY_PATH_ENV, openEvaluatorKey } from "../../src/receipt/key.ts";
@@ -86,6 +90,11 @@ function makeSignedReceipt(opts: {
   solverTrusted?: boolean;
   cacheHit?: boolean;
   assumptionLedger?: readonly ProofAssumptionEntry[];
+  codeVa?: number | null;
+  rodataVa?: number | null;
+  rodataBytes?: number | null;
+  rodataPie?: boolean | null;
+  rodataSha256?: string | null;
 }): string {
   const lowering =
     opts.target === "linux-x86_64"
@@ -142,7 +151,11 @@ function makeSignedReceipt(opts: {
     proof_mode: proofMode,
     profile,
     code_sha256: opts.imageSha256,
-    rodata_sha256: null,
+    code_va: opts.codeVa ?? null,
+    rodata_va: opts.rodataVa ?? null,
+    rodata_bytes: opts.rodataBytes ?? null,
+    ...(opts.rodataPie !== undefined ? { rodata_pie: opts.rodataPie } : {}),
+    rodata_sha256: opts.rodataSha256 ?? null,
     contract_sha256: null,
     spec_sha256: opts.specSha256,
     hints_sha256: null,
@@ -173,11 +186,12 @@ function makeSignedReceipt(opts: {
     code_bytes: opts.sliceLength,
     insn_count: 1,
     code_sha256: opts.imageSha256,
-    code_va: null,
-    rodata_va: null,
+    code_va: opts.codeVa ?? null,
+    rodata_va: opts.rodataVa ?? null,
     rodata_offset: null,
-    rodata_bytes: null,
-    rodata_sha256: null,
+    rodata_bytes: opts.rodataBytes ?? null,
+    ...(opts.rodataPie !== undefined ? { rodata_pie: opts.rodataPie } : {}),
+    rodata_sha256: opts.rodataSha256 ?? null,
     elf_segment_align: null,
     contract_sha256: null,
     spec_sha256: opts.specSha256,
@@ -1038,5 +1052,487 @@ test("regression: coverage bridge accepts sealed receipts carrying assumption_le
     assert.equal(badMerged.overlay.audits[0]?.status, "claimed");
     assert.equal(badMerged.overlay.audits[0]?.reason, "unsealed-or-invalid-seal");
     assert.equal(badMerged.overlay.routines.get(r0.range_id)?.routine_spec_proved, false);
+  });
+});
+
+function buildMinimalElf64WithRodata(
+  codeBytes: readonly number[],
+  rodataBytes: readonly number[],
+  eType: 2 | 3 = 2,
+  codeFlags: number = 5,
+): Uint8Array {
+  // Minimal ELF64 LE x86-64 image (`eType = 2` ET_EXEC, `eType = 3` ET_DYN/PIE) with 2 PT_LOAD segments:
+  //   seg 0 (R-X): file offset 0x1000, vaddr 0x401000, filesz = codeBytes.length
+  //   seg 1 (R--): file offset 0x2000, vaddr 0x402000, filesz = rodataBytes.length
+  const totalSize = 0x2000 + Math.max(rodataBytes.length, 16);
+  const buf = new Uint8Array(totalSize);
+  const dv = new DataView(buf.buffer);
+  // e_ident: \x7fELF, ELFCLASS64, ELFDATA2LSB, EV_CURRENT
+  buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+  buf[4] = 2; buf[5] = 1; buf[6] = 1;
+  dv.setUint16(16, eType, true); // ET_EXEC (2) or ET_DYN (3)
+  dv.setUint16(18, 62, true); // EM_X86_64
+  dv.setUint32(20, 1, true); // EV_CURRENT
+  dv.setBigUint64(24, 0x401000n, true); // e_entry
+  dv.setBigUint64(32, 64n, true); // e_phoff
+  dv.setUint16(52, 64, true); // e_ehsize
+  dv.setUint16(54, 56, true); // e_phentsize
+  dv.setUint16(56, 3, true); // e_phnum
+
+  const writePhdr = (idx: number, type: number, flags: number, off: bigint, va: bigint, sz: bigint, align: bigint): void => {
+    const base = 64 + idx * 56;
+    dv.setUint32(base + 0, type, true);
+    dv.setUint32(base + 4, flags, true);
+    dv.setBigUint64(base + 8, off, true);
+    dv.setBigUint64(base + 16, va, true);
+    dv.setBigUint64(base + 24, va, true);
+    dv.setBigUint64(base + 32, sz, true);
+    dv.setBigUint64(base + 40, sz, true);
+    dv.setBigUint64(base + 48, align, true);
+  };
+  writePhdr(0, 1, codeFlags, 0x1000n, 0x401000n, BigInt(codeBytes.length), 0x1000n); // PT_LOAD exec (R-X or --X)
+  writePhdr(1, 1, 4, 0x2000n, 0x402000n, BigInt(rodataBytes.length), 0x1000n); // PT_LOAD PF_R only
+  writePhdr(2, 0x6474e551, 6, 0n, 0n, 0n, 16n); // PT_GNU_STACK PF_R | PF_W (NX)
+  for (let i = 0; i < codeBytes.length; i++) buf[0x1000 + i] = codeBytes[i] as number;
+  for (let i = 0; i < rodataBytes.length; i++) buf[0x2000 + i] = rodataBytes[i] as number;
+  return buf;
+}
+
+test("Security regression: proof coverage and policy adapter verify standalone rodata bytes and layout fail-closed", () => {
+  withTempKey((work, key) => {
+    const codeBytes = [0x0f, 0xb6, 0x05, 0xf9, 0x0f, 0x00, 0x00, 0xc3]; // movzx eax, byte ptr [rip+0xff9]; ret
+    const goodRo = [0x2a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    const modifiedRo = [0x2b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    const goodRoSha = "sha256:" + createHash("sha256").update(Uint8Array.from(goodRo)).digest("hex");
+
+    const elfGood = buildMinimalElf64WithRodata(codeBytes, goodRo);
+    const elfModified = buildMinimalElf64WithRodata(codeBytes, modifiedRo);
+    const goodImgSha = "sha256:" + createHash("sha256").update(elfGood).digest("hex");
+    const modImgSha = "sha256:" + createHash("sha256").update(elfModified).digest("hex");
+
+    const makeProjMap = (elfBytes: Uint8Array): CoverageMap => {
+      const imgSha = "sha256:" + createHash("sha256").update(elfBytes).digest("hex");
+      const insns: MappedInsn[] = [
+        {
+          image_offset: 0x1000,
+          range_id: "r_const",
+          offset: 0,
+          length: 7,
+          bytes_hex: "0fb605f90f0000",
+          mnemonic: "movzx",
+          block_id: 0,
+          line: 1,
+          split_lines: [],
+        },
+        {
+          image_offset: 0x1007,
+          range_id: "r_const",
+          offset: 7,
+          length: 1,
+          bytes_hex: "c3",
+          mnemonic: "ret",
+          block_id: 0,
+          line: 2,
+          split_lines: [],
+        },
+      ];
+      const insnByOff = new Map<number, MappedInsn>();
+      for (const ins of insns) insnByOff.set(ins.image_offset, ins);
+      return {
+        schema: "zerolang-covmap-v1",
+        target: "linux-x86_64",
+        project: work,
+        image_sha256: imgSha,
+        map_digest: imgSha,
+        selector_mode: "distinct-arcs",
+        routines: [
+          {
+            range_id: "r_const",
+            scope: "authored",
+            file_offset: 0x1000,
+            used_length: codeBytes.length,
+            capacity: 16,
+            entry_image_offset: 0x1000,
+            wasm_func_index: null,
+            start_line: 1,
+            end_line: 2,
+            catalog_pin: null,
+            insns,
+            branches: [],
+            lines: [
+              { file: "const.hex", line: 1, range_id: "r_const", executable: true, insn_offsets: [0x1000], text: "movzx" },
+              { file: "const.hex", line: 2, range_id: "r_const", executable: true, insn_offsets: [0x1007], text: "ret" },
+            ],
+          },
+        ],
+        insn_by_offset: insnByOff,
+        branch_by_offset: new Map(),
+      };
+    };
+
+    const mapGood = makeProjMap(elfGood);
+    const mapMod = makeProjMap(elfModified);
+    const r0 = mapGood.routines[0]!;
+
+    const specPath = join(work, "ro.spec.json");
+    writeFileSync(specPath, JSON.stringify({ schema: "zerolang-spec-v1", params: [], returns: [{ name: "out", sort: "u64" }], requires: [], ensures: [] }));
+    const specSha = "sha256:" + createHash("sha256").update(readFileSync(specPath)).digest("hex");
+
+    const pathCov = buildEntryWitnessPathCoverage({
+      feasibleInsns: r0.insns.map((x) => x.image_offset),
+      feasibleArms: [],
+      infeasibleArms: [],
+      unknownArms: [],
+    });
+
+    // Receipt sealed for goodImgSha + standalone rodata at VA 0x402000 (code_va 0x401000)
+    const rcptGoodPath = join(work, "ro-good.receipt.json");
+    const rcptGoodJson = makeSignedReceipt({
+      target: "linux-x86_64",
+      imageSha256: goodImgSha,
+      sliceOffset: 0x1000,
+      sliceLength: codeBytes.length,
+      wasmFuncIndex: null,
+      specSha256: specSha,
+      pathCoverage: pathCov,
+      key,
+      codeVa: 0x401000,
+      rodataVa: 0x402000,
+      rodataBytes: goodRo.length,
+      rodataSha256: goodRoSha,
+    });
+    writeFileSync(rcptGoodPath, rcptGoodJson, "utf8");
+
+    // 1. Missing project image / standalone rodata MUST NOT earn coverage credit!
+    const noImageRes = buildProofCoverageOverlay(mapGood, {
+      proofPaths: [rcptGoodPath],
+      specPath,
+      evaluatorKey: key,
+    });
+    assert.equal(noImageRes.ok, true);
+    if (!noImageRes.ok) throw new Error("unreachable");
+    assert.equal(noImageRes.overlay.routines.get(r0.range_id)?.routine_spec_proved, false, "omitted image/rodata must not earn coverage credit");
+    assert.equal(noImageRes.overlay.audits[0]?.status, "claimed");
+
+    // 2. Modified rodata in project ELF (even if receipt image_sha256 matched the modified image, e.g. stale standalone rodata)
+    //    MUST NOT earn coverage credit!
+    const rcptStaleRoPath = join(work, "ro-stale.receipt.json");
+    const rcptStaleRoJson = makeSignedReceipt({
+      target: "linux-x86_64",
+      imageSha256: modImgSha,
+      sliceOffset: 0x1000,
+      sliceLength: codeBytes.length,
+      wasmFuncIndex: null,
+      specSha256: specSha,
+      pathCoverage: pathCov,
+      key,
+      codeVa: 0x401000,
+      rodataVa: 0x402000,
+      rodataBytes: goodRo.length,
+      rodataSha256: goodRoSha, // does NOT match modifiedRo in elfModified!
+    });
+    writeFileSync(rcptStaleRoPath, rcptStaleRoJson, "utf8");
+
+    const modRes = buildProofCoverageOverlay(mapMod, {
+      proofPaths: [rcptStaleRoPath],
+      specPath,
+      evaluatorKey: key,
+      imageBytes: elfModified,
+    });
+    assert.equal(modRes.ok, true);
+    if (!modRes.ok) throw new Error("unreachable");
+    assert.equal(modRes.overlay.routines.get(r0.range_id)?.routine_spec_proved, false, "modified project rodata must not earn coverage credit");
+    assert.equal(modRes.overlay.audits[0]?.status, "claimed");
+    assert.equal(modRes.overlay.audits[0]?.reason, "verify-receipt-rodata-mismatch");
+
+    // 3. Matching project ELF rodata at exact code_va + rodata_va + length + sha256 EARNS gate-grade coverage credit!
+    const matchRes = buildProofCoverageOverlay(mapGood, {
+      proofPaths: [rcptGoodPath],
+      specPath,
+      evaluatorKey: key,
+      imageBytes: elfGood,
+    });
+    assert.equal(matchRes.ok, true);
+    if (!matchRes.ok) throw new Error("unreachable");
+    assert.equal(matchRes.overlay.audits[0]?.status, "proved", `expected proved, got ${JSON.stringify(matchRes.overlay.audits[0])}`);
+    assert.equal(matchRes.overlay.routines.get(r0.range_id)?.routine_spec_proved, true);
+
+    // 4. Direct policy adapter call without verified standalone rodata MUST fail closed; with matching standalone rodata MUST pass!
+    const polQueries: SolvedQueryRecord[] = [
+      {
+        vc_name: "vc_non_vacuity",
+        role: "non_vacuity",
+        part_index: null,
+        query_sha256: SHA_VC,
+        solver: "z3",
+        status: "sat",
+        ms: 1,
+        reduction_checked: false,
+        callee_target: null,
+      },
+      {
+        vc_name: "vc_entry_0_ret",
+        role: "original",
+        part_index: null,
+        query_sha256: SHA_VC,
+        solver: "z3",
+        status: "unsat",
+        ms: 2,
+        reduction_checked: false,
+        callee_target: null,
+      },
+    ];
+    const polQuerySetSha = computeQuerySetDigest(polQueries);
+    const polRcptObj = JSON.parse(rcptGoodJson) as Record<string, unknown>;
+    polRcptObj["solved_queries"] = polQueries;
+    polRcptObj["solved_query_set_sha256"] = polQuerySetSha;
+    polRcptObj["vcs"] = [
+      {
+        name: "vc_non_vacuity",
+        kind: "non_vacuity",
+        status: "sat",
+        ms: 1,
+        sha256: SHA_VC,
+        reduction_checked: false,
+        reduction_status: "none",
+        solved_query_digests: [SHA_VC],
+      },
+      {
+        name: "vc_entry_0_ret",
+        kind: "proof",
+        status: "unsat",
+        ms: 2,
+        sha256: SHA_VC,
+        reduction_checked: false,
+        reduction_status: "none",
+        solved_query_digests: [SHA_VC],
+      },
+    ];
+    polRcptObj["seal"] = computeProofReceiptSeal(
+      {
+        schema: PROOF_RECEIPT_SCHEMA,
+        lowering: "x64-ir-v1",
+        ir_schema: "zerolang-ir-x64-v1",
+        ok: true,
+        verdict: "PROVED",
+        target: "linux-x86_64",
+        proof_mode: "functional",
+        profile: "zerolang-leaf-v1",
+        code_sha256: goodImgSha,
+        code_va: 0x401000,
+        rodata_va: 0x402000,
+        rodata_bytes: goodRo.length,
+        rodata_sha256: goodRoSha,
+        contract_sha256: null,
+        spec_sha256: specSha,
+        hints_sha256: null,
+        vc_set_sha256: SHA_VC,
+        solved_query_set_sha256: polQuerySetSha,
+        solver: "z3",
+        solver_version: "4.13.0",
+        solver_mode: "single",
+        solver_binary_sha256: SHA_SOLVER,
+        solver_trusted: true,
+        rlimit: 5000000,
+        side_channel: { checked: false, skipped_by_mode: true },
+        subject: buildProofSubject({
+          codeSha256: goodImgSha,
+          linkedImageSha256: goodImgSha,
+          sliceOffset: 0x1000,
+          sliceLength: codeBytes.length,
+          wasmFuncIndex: null,
+          fragmentExits: [],
+        }),
+        path_coverage: pathCov,
+      },
+      key,
+    );
+    const polRcptJson = JSON.stringify(polRcptObj);
+
+    const polMissing = evaluateProofReceiptPolicy("local-replay", polRcptJson, {
+      evaluatorKey: key,
+      requireFunctional: true,
+    });
+    assert.equal(polMissing.ok, false, "policy adapter must reject standalone-rodata receipt when rodata is not verified");
+    const polModified = evaluateProofReceiptPolicy("local-replay", polRcptJson, {
+      evaluatorKey: key,
+      requireFunctional: true,
+      standaloneRodata: { bytes: modifiedRo, rodataVa: 0x402000, codeVa: 0x401000 },
+    });
+    assert.equal(polModified.ok, false, "policy adapter must reject modified standalone rodata");
+    const polGood = evaluateProofReceiptPolicy("local-replay", polRcptJson, {
+      evaluatorKey: key,
+      requireFunctional: true,
+      standaloneRodata: { bytes: goodRo, rodataVa: 0x402000, codeVa: 0x401000 },
+    });
+    assert.equal(polGood.ok, true, `policy adapter should accept matching standalone rodata: ${JSON.stringify(polGood)}`);
+
+    // 5. PIE (ET_DYN) vs fixed-base binding: fixed-base receipt MUST NOT earn coverage or policy credit on an ET_DYN image!
+    const elfPie = buildMinimalElf64WithRodata(codeBytes, goodRo, 3); // ET_DYN (PIE)
+    const pieImgSha = "sha256:" + createHash("sha256").update(elfPie).digest("hex");
+    const mapPie = makeProjMap(elfPie);
+    const rcptFixedOnPiePath = join(work, "ro-fixed-on-pie.receipt.json");
+    const rcptFixedOnPieJson = makeSignedReceipt({
+      target: "linux-x86_64",
+      imageSha256: pieImgSha,
+      sliceOffset: 0x1000,
+      sliceLength: codeBytes.length,
+      wasmFuncIndex: null,
+      specSha256: specSha,
+      pathCoverage: pathCov,
+      key,
+      codeVa: 0x401000,
+      rodataVa: 0x402000,
+      rodataBytes: goodRo.length,
+      rodataSha256: goodRoSha,
+    });
+    writeFileSync(rcptFixedOnPiePath, rcptFixedOnPieJson, "utf8");
+
+    const fixedOnPieRes = buildProofCoverageOverlay(mapPie, {
+      proofPaths: [rcptFixedOnPiePath],
+      specPath,
+      evaluatorKey: key,
+      imageBytes: elfPie,
+    });
+    assert.equal(fixedOnPieRes.ok, true);
+    if (!fixedOnPieRes.ok) throw new Error("unreachable");
+    assert.equal(
+      fixedOnPieRes.overlay.routines.get(r0.range_id)?.routine_spec_proved,
+      false,
+      "fixed-base receipt must not earn coverage credit on ET_DYN/PIE ELF image",
+    );
+    assert.equal(fixedOnPieRes.overlay.audits[0]?.status, "claimed");
+    assert.equal(fixedOnPieRes.overlay.audits[0]?.reason, "verify-receipt-rodata-pie-mismatch");
+
+    // Tampering `rodata_pie: false -> true` without re-sealing MUST break HMAC seal!
+    const tamperedPieObj = JSON.parse(rcptFixedOnPieJson) as Record<string, unknown>;
+    tamperedPieObj["rodata_pie"] = true;
+    const tamperedPiePath = join(work, "ro-tampered-pie.receipt.json");
+    writeFileSync(tamperedPiePath, JSON.stringify(tamperedPieObj), "utf8");
+    const tamperedPieRes = buildProofCoverageOverlay(mapPie, {
+      proofPaths: [tamperedPiePath],
+      specPath,
+      evaluatorKey: key,
+      imageBytes: elfPie,
+    });
+    assert.equal(tamperedPieRes.ok, true);
+    if (!tamperedPieRes.ok) throw new Error("unreachable");
+    assert.equal(tamperedPieRes.overlay.routines.get(r0.range_id)?.routine_spec_proved, false);
+    assert.equal(tamperedPieRes.overlay.audits[0]?.reason, "unsealed-or-invalid-seal");
+
+    // Matching PIE receipt (`rodata_pie: true`, properly sealed) + ET_DYN/PIE ELF image EARNS gate-grade coverage credit!
+    const rcptPieOnPiePath = join(work, "ro-pie-on-pie.receipt.json");
+    const rcptPieOnPieJson = makeSignedReceipt({
+      target: "linux-x86_64",
+      imageSha256: pieImgSha,
+      sliceOffset: 0x1000,
+      sliceLength: codeBytes.length,
+      wasmFuncIndex: null,
+      specSha256: specSha,
+      pathCoverage: pathCov,
+      key,
+      codeVa: 0x401000,
+      rodataVa: 0x402000,
+      rodataBytes: goodRo.length,
+      rodataPie: true,
+      rodataSha256: goodRoSha,
+    });
+    writeFileSync(rcptPieOnPiePath, rcptPieOnPieJson, "utf8");
+    const pieOnPieRes = buildProofCoverageOverlay(mapPie, {
+      proofPaths: [rcptPieOnPiePath],
+      specPath,
+      evaluatorKey: key,
+      imageBytes: elfPie,
+    });
+    assert.equal(pieOnPieRes.ok, true);
+    if (!pieOnPieRes.ok) throw new Error("unreachable");
+    assert.equal(pieOnPieRes.overlay.audits[0]?.status, "proved", `expected proved, got ${JSON.stringify(pieOnPieRes.overlay.audits[0])}`);
+    assert.equal(pieOnPieRes.overlay.routines.get(r0.range_id)?.routine_spec_proved, true);
+
+    // Policy adapter also rejects fixed-base receipt on ET_DYN/PIE image and accepts matching PIE mode!
+    const polFixedOnPie = evaluateProofReceiptPolicy("local-replay", polRcptJson, {
+      evaluatorKey: key,
+      requireFunctional: true,
+      standaloneRodata: { bytes: goodRo, rodataVa: 0x402000, codeVa: 0x401000 },
+      imageIsPie: true,
+    });
+    assert.equal(polFixedOnPie.ok, false, "policy adapter must reject fixed-base receipt against ET_DYN/PIE image");
+    const polFixedOnExec = evaluateProofReceiptPolicy("local-replay", polRcptJson, {
+      evaluatorKey: key,
+      requireFunctional: true,
+      imageBytes: elfGood,
+    });
+    assert.equal(polFixedOnExec.ok, true, `policy adapter should accept fixed-base receipt against ET_EXEC image: ${JSON.stringify(polFixedOnExec)}`);
+
+    // 6. Execute-only (`PF_X` = 1, no `PF_R`) ELF segment with mismatched `code_va` MUST fail closed!
+    const elfExecOnly = buildMinimalElf64WithRodata(codeBytes, goodRo, 2, 1); // ET_EXEC, execute-only text at 0x401000
+    const execOnlyImgSha = "sha256:" + createHash("sha256").update(elfExecOnly).digest("hex");
+    const mapExecOnly = makeProjMap(elfExecOnly);
+    const rcptWrongCodeVaPath = join(work, "ro-wrong-code-va.receipt.json");
+    const rcptWrongCodeVaJson = makeSignedReceipt({
+      target: "linux-x86_64",
+      imageSha256: execOnlyImgSha,
+      sliceOffset: 0x1000,
+      sliceLength: codeBytes.length,
+      wasmFuncIndex: null,
+      specSha256: specSha,
+      pathCoverage: pathCov,
+      key,
+      codeVa: 0x400800, // disagrees with execute-only segment VA 0x401000!
+      rodataVa: 0x402000,
+      rodataBytes: goodRo.length,
+      rodataSha256: goodRoSha,
+    });
+    writeFileSync(rcptWrongCodeVaPath, rcptWrongCodeVaJson, "utf8");
+    const execOnlyBadRes = buildProofCoverageOverlay(mapExecOnly, {
+      proofPaths: [rcptWrongCodeVaPath],
+      specPath,
+      evaluatorKey: key,
+      imageBytes: elfExecOnly,
+    });
+    assert.equal(execOnlyBadRes.ok, true);
+    if (!execOnlyBadRes.ok) throw new Error("unreachable");
+    assert.equal(
+      execOnlyBadRes.overlay.routines.get(r0.range_id)?.routine_spec_proved,
+      false,
+      "execute-only ELF segment with mismatched receipt code_va must not earn coverage credit",
+    );
+    assert.equal(execOnlyBadRes.overlay.audits[0]?.reason, "verify-receipt-rodata-mismatch");
+
+    // 7. Supplying matching standalone rodata alongside an ELF image whose actual rodata disagrees MUST fail closed!
+    const staleCallerPlusElfRes = buildProofCoverageOverlay(mapMod, {
+      proofPaths: [rcptStaleRoPath],
+      specPath,
+      evaluatorKey: key,
+      imageBytes: elfModified,
+      rodataHex: goodRo.map((b) => b.toString(16).padStart(2, "0")).join(" "),
+      rodataVa: 0x402000,
+      codeVa: 0x401000,
+    });
+    assert.equal(staleCallerPlusElfRes.ok, true);
+    if (!staleCallerPlusElfRes.ok) throw new Error("unreachable");
+    assert.equal(
+      staleCallerPlusElfRes.overlay.routines.get(r0.range_id)?.routine_spec_proved,
+      false,
+      "callerStandalone matching stale receipt must not bypass ELF image rodata verification",
+    );
+    assert.equal(staleCallerPlusElfRes.overlay.audits[0]?.reason, "verify-receipt-rodata-mismatch");
+
+    // 8. Missing `imageCodeVa: null` on ELF fallback MUST NEVER be treated as a match!
+    const nullCodeVaCheck = verifyReceiptRodataBinding({
+      codeVa: 0x401000,
+      rodataVa: 0x402000,
+      rodataBytes: goodRo.length,
+      rodataSha256: goodRoSha,
+      codeSliceLength: codeBytes.length,
+      receiptIsPie: false,
+      imageRoRegions: [{ va: 0x402000, bytes: Uint8Array.from(goodRo) }],
+      imageCodeVa: null,
+      imageIsPie: false,
+    });
+    assert.equal(nullCodeVaCheck.ok, false, "imageCodeVa: null must never be treated as a match");
+    if (!nullCodeVaCheck.ok) {
+      assert.equal(nullCodeVaCheck.code, "verify-receipt-rodata-mismatch");
+    }
   });
 });

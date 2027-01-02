@@ -77,10 +77,10 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
     "prove",
     [
       "abi", "arch", "blocking-context", "cache-dir", "cache-max-mb", "callee", "callee-key", "callee-tail",
-      "caller-stack-bytes", "clear-cache", "concurrency-model", "contract", "crosscheck-solver",
+      "caller-stack-bytes", "clear-cache", "code-va", "concurrency-model", "contract", "crosscheck-solver",
       "ct-model", "dir", "elf", "emit-smt2", "equiv-orig", "fp-model", "fragment-exit", "func", "hex", "hints",
       "jobs", "length", "macho", "manifest", "mode", "no-cache", "no-persistent-z3", "offset", "out", "ownership", "pe", "profile",
-      "rely-guarantee", "require-trusted-solver", "rlimit", "routine", "seed", "signature", "smt-only",
+      "rely-guarantee", "require-trusted-solver", "rlimit", "rodata-hex", "rodata-va", "routine", "seed", "signature", "smt-only",
       "solver", "spec", "symbol", "symbol-va", "target", "timeout-ms", "wasm", "wasm-features",
     ],
   ],
@@ -95,11 +95,11 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   [
     "verify-receipt",
     [
-      "allow-conditional", "arch", "contract", "dir", "expected-statement-id", "hex", "hints",
+      "allow-conditional", "arch", "code-va", "contract", "dir", "expected-statement-id", "hex", "hints",
       "hw-attestation", "hw-attestation-clock-utc", "hw-attestation-keyring", "key", "no-cache-hit",
       "policy", "receipt", "require-bti", "require-ct",
       "require-dit", "require-functional", "require-ibt", "require-secret-erasure",
-      "require-shstk", "require-trusted-solver", "routine", "spec", "wasm",
+      "require-shstk", "require-trusted-solver", "rodata-hex", "rodata-va", "routine", "spec", "wasm",
     ],
   ],
 ]);
