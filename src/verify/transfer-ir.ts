@@ -20,27 +20,29 @@ import { applyCallContract, type CallSiteVerifyEnv, type CallTarget } from "./ca
 import type { Violation } from "./cfg.ts";
 import { andMaskRounding, pow2AlignOfConst } from "./align.ts";
 import {
+  restoreX64StringPreservedWalks,
+  stepDirectionFlagZero,
+  stepX64StringFlow,
+} from "./x64-string-bounds.ts";
+import {
   MAX_ALIGN,
+  MAX_STACK_SLOTS,
   MAX_TRACKED,
   SINT32_MIN,
   SINT64_MIN,
   addSignedVals,
   assertNever,
-  clobberAllSpillSlots,
   clobberBelowRsp,
-  clobberStraddlingSpillSlots,
   copyState,
   effectiveNonZeroWidth,
   flagsMention,
   frameAccessRange,
+  frameSlotDepth,
   gcdAlign,
   intVal,
-  invalidateOverlappingSpillSlots,
   isInt,
   isPtr,
   isSInt,
-  isTrackableStackInterval,
-  joinFrameAllocHighWater,
   joinVal,
   markWritten,
   negSignedVal,
@@ -48,11 +50,8 @@ import {
   ptrAbsAlign,
   ptrOffAlign,
   ptrWalking,
-  readFrameSpillInterval,
   restoreEntry,
-  sanitizeSpillValue,
-  setFrameSavedRegSlot,
-  setFrameSpillInterval,
+  setFrameSpillSlot,
   sext32To64Val,
   shiftSIntVal,
   shiftWalks,
@@ -220,25 +219,36 @@ function readX64SubVal(state: FlowState, reg: string, sub: SubRegKind | null, ar
 }
 
 function clobberAllSpills(frame: FlowState["frame"]): void {
-  clobberAllSpillSlots(frame.slots);
+  for (const [d, existing] of Array.from(frame.slots.entries())) {
+    if (existing.kind === "spill") frame.slots.delete(d);
+  }
 }
 
 function clobberOverlappingSpills(frame: FlowState["frame"], lo: number, hi: number): void {
-  invalidateOverlappingSpillSlots(frame.slots, lo, hi);
+  for (const [d, existing] of Array.from(frame.slots.entries())) {
+    if (existing.kind !== "spill") continue;
+    const slotLo = d - 7;
+    const slotHi = d;
+    if (slotLo <= hi && slotHi >= lo) {
+      frame.slots.delete(d);
+    }
+  }
+}
+
+function isExact8ByteSlot(range: { lo: number; hi: number }, width: number): boolean {
+  return width === 8 && range.hi % 8 === 0 && range.lo === range.hi - 7;
 }
 
 function readFrameSlotX64(state: FlowState, addr: IrAddr, width: number, profile: LeafProfile): RegVal | null {
-  if (addr.ripRelative || addr.base !== profile.stackReg || addr.index !== null) return null;
-  if (width !== 8 && width !== 4 && width !== 2 && width !== 1) return null;
+  if (addr.ripRelative || addr.base !== profile.stackReg || addr.index !== null || width !== 8) return null;
   const range = frameAccessRange(state.frame, addr.disp, width);
-  if (!isTrackableStackInterval(range.lo, range.hi, state.frame.rspOffset, profile.redZoneBytes)) return null;
-  if (width === 8) {
-    const rawSlot = state.frame.slots.get(range.hi);
-    if (rawSlot !== undefined && rawSlot.kind === "savedReg") {
-      return { tag: "saved", origReg: rawSlot.origReg };
-    }
-  }
-  return readFrameSpillInterval(state.frame, range.lo, range.hi);
+  if (range.lo < 1 || range.hi > state.frame.rspOffset) return null;
+  if (!isExact8ByteSlot(range, width)) return null;
+  const slot = state.frame.slots.get(range.hi);
+  if (slot === undefined) return null;
+  if (slot.kind === "savedReg") return { tag: "saved", origReg: slot.origReg };
+  if (slot.kind === "spill") return slot.value;
+  return null;
 }
 
 function evalX64IrExpr(
@@ -362,12 +372,11 @@ function evalX64IrExpr(
           return topVal();
         }
         case "shr": {
-          const srcB = expr.b.kind === "tmp" ? (tmpSrc.get(expr.b.id) ?? expr.b) : expr.b;
           if (
             (expr.width === 32 || expr.width === 64) &&
             isInt(bv) &&
             bv.lo === bv.hi &&
-            srcB.kind === "const"
+            expr.b.kind === "const"
           ) {
             return shrConstVal(av, bv.lo, expr.width === 32 ? 32 : 64);
           }
@@ -629,6 +638,32 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
     }
 
     const next = copyState(state);
+    const nextDfZero = stepDirectionFlagZero(state.dfUnknown !== true, insn);
+    if (nextDfZero) {
+      delete next.dfUnknown;
+    } else {
+      next.dfUnknown = true;
+    }
+    if (insn.opClass === "string") {
+      const step = stepX64StringFlow(state, next, insn, arch);
+      if (step.clobbersFlags) {
+        next.flags = null;
+      } else if (next.flags !== null) {
+        for (let wi = 0; wi < step.writtenRegs.length; wi++) {
+          const idx = archGprIndex(arch, step.writtenRegs[wi]!);
+          if (idx >= 0 && flagsMention(next.flags, idx)) {
+            next.flags = null;
+            break;
+          }
+        }
+      }
+      const wMask = regMask(step.writtenRegs, arch);
+      syncWalks(state, next, insn, wMask, arch);
+      syncRegRelations(state, next, insn, wMask, arch);
+      restoreX64StringPreservedWalks(next, step.preservedWalks);
+      establishWalks(next, profile, arch, walkHints);
+      return { ok: true, state: normalizeState(next) };
+    }
     const tmps = new Map<number, RegVal>();
     const tmpSrc = new Map<number, IrExpr>();
     let flagsUpdated = false;
@@ -727,12 +762,8 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
               };
             }
             next.frame.rspOffset = nextOffset;
-            next.frame.frameAlloc = joinFrameAllocHighWater(next.frame.frameAlloc, nextOffset);
-            if (!isSub) {
-              clobberBelowRsp(next.frame);
-            } else {
-              clobberStraddlingSpillSlots(next.frame.slots, nextOffset);
-            }
+            if (nextOffset > next.frame.frameAlloc) next.frame.frameAlloc = nextOffset;
+            if (!isSub) clobberBelowRsp(next.frame);
             break;
           }
           if (stmt.value.kind === "bitscan") {
@@ -791,15 +822,9 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
             } else {
               const range = frameAccessRange(next.frame, stmt.addr.disp, stmt.width);
               clobberOverlappingSpills(next.frame, range.lo, range.hi);
-              if (
-                insn.opName === "mov" &&
-                isTrackableStackInterval(range.lo, range.hi, next.frame.rspOffset, profile.redZoneBytes)
-              ) {
-                const raw = evalX64IrExpr(next, tmps, tmpSrc, stmt.value, profile, arch);
-                const sv = sanitizeSpillValue(raw, stmt.width);
-                if (sv !== null) {
-                  setFrameSpillInterval(next.frame, range.lo, range.hi, sv);
-                }
+              if (range.lo >= 1 && range.hi <= next.frame.rspOffset && isExact8ByteSlot(range, stmt.width)) {
+                const sv = evalX64IrExpr(next, tmps, tmpSrc, stmt.value, profile, arch);
+                setFrameSpillSlot(next.frame, range.hi, sv);
               }
             }
           }
@@ -808,7 +833,7 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
         case "push": {
           const nextOffset = next.frame.rspOffset + 8;
           const pushes = next.frame.pushes + 1;
-          if (nextOffset > profile.maxFrameBytes) {
+          if (next.frame.pushes >= MAX_STACK_SLOTS || nextOffset > profile.maxFrameBytes) {
             return { ok: false, violation: bad("stack-imbalance", insn, "stack frame", "stack push exceeds the profile's stack budget") };
           }
           if (nextOffset - pushes * 8 > profile.maxLocalBytes) {
@@ -816,14 +841,14 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
           }
           const v = evalX64IrExpr(next, tmps, tmpSrc, stmt.value, profile, arch);
           if (v.tag === "saved") {
-            setFrameSavedRegSlot(next.frame, nextOffset, v.origReg);
+            next.frame.slots.set(nextOffset, { kind: "savedReg", origReg: v.origReg });
           } else {
-            setFrameSpillInterval(next.frame, nextOffset - 7, nextOffset, v);
+            next.frame.slots.set(nextOffset, { kind: "spill", value: v });
           }
           next.frame.rspOffset = nextOffset;
           next.frame.pushes = pushes;
           next.frame.pushedDepths.push(nextOffset);
-          next.frame.frameAlloc = joinFrameAllocHighWater(next.frame.frameAlloc, nextOffset);
+          if (nextOffset > next.frame.frameAlloc) next.frame.frameAlloc = nextOffset;
           break;
         }
         case "pop": {
@@ -840,7 +865,6 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
           next.frame.pushedDepths.pop();
           next.frame.rspOffset = depth - 8;
           next.frame.pushes -= 1;
-          clobberBelowRsp(next.frame);
           const reg = stmt.dst.reg;
           writtenRegs.push(reg);
           const idx = archGprIndex(arch, reg);
@@ -848,7 +872,7 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
             if (idx >= 0) next.regs[idx] = { tag: "saved", origReg: slot.origReg };
             if (idx === slot.origReg) restoreEntry(next, idx);
             else markWritten(next, idx);
-          } else if (slot !== undefined && slot.kind === "spill" && (slot.width ?? 8) === 8) {
+          } else if (slot !== undefined && slot.kind === "spill") {
             if (idx >= 0) next.regs[idx] = slot.value;
             markWritten(next, idx);
           } else {
@@ -1088,24 +1112,15 @@ function evalArm64IrExpr(
     case "tmp":
       return tmps.get(expr.id) ?? topVal();
     case "load": {
-      if (
-        !expr.addr.pcRelative &&
-        expr.addr.base === profile.stackReg &&
-        expr.addr.index === null &&
-        !expr.signed &&
-        (expr.width === 8 || expr.width === 4 || expr.width === 2 || expr.width === 1)
-      ) {
+      if (!expr.addr.pcRelative && expr.addr.base === profile.stackReg && expr.addr.index === null && expr.width === 8) {
         const disp = insn.writeback === "pre" ? expr.addr.disp - insn.stackDelta : expr.addr.disp;
         const range = frameAccessRange(state.frame, disp, expr.width);
-        if (isTrackableStackInterval(range.lo, range.hi, state.frame.rspOffset, profile.redZoneBytes)) {
-          if (expr.width === 8) {
-            const rawSlot = state.frame.slots.get(range.hi);
-            if (rawSlot !== undefined && rawSlot.kind === "savedReg") {
-              return { tag: "saved", origReg: rawSlot.origReg };
-            }
+        if (range.lo >= 1 && range.hi <= state.frame.rspOffset && isExact8ByteSlot(range, expr.width)) {
+          const slot = state.frame.slots.get(range.hi);
+          if (slot !== undefined) {
+            if (slot.kind === "savedReg") return { tag: "saved", origReg: slot.origReg };
+            if (slot.kind === "spill") return slot.value;
           }
-          const spilled = readFrameSpillInterval(state.frame, range.lo, range.hi);
-          if (spilled !== null) return spilled;
         }
       }
       if (!expr.signed) {
@@ -1182,13 +1197,12 @@ function evalArm64IrExpr(
             return shiftLeftInt(av, bv.lo & (expr.width === 64 ? 63 : 31), expr.width);
           }
           return topVal();
-        case "lsr": {
-          const srcB = expr.b.kind === "tmp" ? (tmpSrc.get(expr.b.id) ?? expr.b) : expr.b;
+        case "lsr":
           if (
             (expr.width === 32 || expr.width === 64) &&
             isInt(bv) &&
             bv.lo === bv.hi &&
-            srcB.kind === "const"
+            expr.b.kind === "const"
           ) {
             return shrConstVal(av, bv.lo, expr.width === 32 ? 32 : 64);
           }
@@ -1197,7 +1211,6 @@ function evalArm64IrExpr(
             return intVal(Math.floor(av.lo / d), Math.floor(av.hi / d), null, null);
           }
           return topVal();
-        }
         case "asr": {
           const signMax = expr.width === 32 ? 0x7fffffff : MAX_TRACKED;
           if (isInt(av) && av.lo >= 0 && av.hi <= signMax && isInt(bv) && bv.lo === bv.hi && bv.lo >= 0 && bv.lo < expr.width) {
@@ -1440,12 +1453,8 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
         return bad("stack-imbalance", insn, "stack frame", "stack frame exceeds budget");
       }
       next.frame.rspOffset = nextOffset;
-      next.frame.frameAlloc = joinFrameAllocHighWater(next.frame.frameAlloc, nextOffset);
-      if (delta > 0) {
-        clobberBelowRsp(next.frame);
-      } else if (delta < 0) {
-        clobberStraddlingSpillSlots(next.frame.slots, nextOffset);
-      }
+      if (nextOffset > next.frame.frameAlloc) next.frame.frameAlloc = nextOffset;
+      if (delta > 0) clobberBelowRsp(next.frame);
       return null;
     };
 
@@ -1507,12 +1516,9 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
               const disp = insn.writeback === "pre" ? stmt.addr.disp - insn.stackDelta : stmt.addr.disp;
               const range = frameAccessRange(next.frame, disp, stmt.width);
               clobberOverlappingSpills(next.frame, range.lo, range.hi);
-              if (isTrackableStackInterval(range.lo, range.hi, next.frame.rspOffset, profile.redZoneBytes)) {
-                const raw = evalArm64IrExpr(next, tmps, tmpSrc, stmt.value, insn, profile, arch);
-                const sv = sanitizeSpillValue(raw, stmt.width);
-                if (sv !== null) {
-                  setFrameSpillInterval(next.frame, range.lo, range.hi, sv);
-                }
+              if (range.lo >= 1 && range.hi <= next.frame.rspOffset && isExact8ByteSlot(range, stmt.width)) {
+                const sv = evalArm64IrExpr(next, tmps, tmpSrc, stmt.value, insn, profile, arch);
+                setFrameSpillSlot(next.frame, range.hi, sv);
               }
             }
           }
