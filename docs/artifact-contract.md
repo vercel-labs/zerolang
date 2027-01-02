@@ -1774,6 +1774,17 @@ refused as `cov-empty-target`.
     imports (`tier: "non-wasi-unmodeled"`, `permanently_forbidden: false`) and unknown WASI Preview 1
     names (`tier: "unknown"`, `permanently_forbidden: false`), both surfaced in `unmodeled_imports`
     and `unmodeled_import_count` with `non_wasi_import_count == forbidden_import_count + unmodeled_import_count`.
+  - WebAssembly Component Model (`zero syscalls-inventory --wasm <path> --component`, schema
+    `zerolang-foreign-wasm-component-inventory-v1`, and `zero validate-wasm --component`, schema
+    `zerolang-wasm-component-validate-v1`): decodes the Component binary preamble
+    (`00 61 73 6d 0d 00 01 00`) and sections `0..11` fail-closed under bounded safety limits
+    (16 MiB input, max nesting depth 32, max 4096 sections, max 256 core modules, max 65536 items),
+    validates nested components, core/component types, export/core-export/outer aliases,
+    instantiation graphs, canonical lift/lower/resource definitions, imports, and exports, extracts
+    each embedded Core WebAssembly module verbatim, and validates or inventories each core module.
+    Without `--component`, `validate-wasm` and `syscalls-inventory --wasm` remain core-module-only
+    and refuse component binaries with `wasm-bad-version`. WASI Preview 2 Canonical ABI capability
+    grant verification is not claimed by binary-layer validation or inventory.
 - Opt-in unverified foreign ELF64 coverage collection (`zero coverage --elf <path> --unverified`):
   - Without `--unverified`, `zero coverage --elf` keeps its strict verified-symbol contract
     (requiring `--symbol <name>`, passing `verifyLeaf`, sealing `verification_subject_digest`,
