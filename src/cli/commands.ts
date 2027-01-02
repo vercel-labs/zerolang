@@ -196,10 +196,12 @@ import {
   resolvePeSymbol,
 } from "../foreign/pe-symbols.ts";
 import {
-  MAX_FOREIGN_MACHO_BYTES,
+  MAX_FOREIGN_FAT_MACHO_BYTES,
+  normalizeMachOArchSelector,
   parseForeignMachO,
   readForeignMachOFileBounded,
   resolveMachOSymbol,
+  type ForeignMachOArchSelector,
 } from "../foreign/macho-symbols.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { CallDiagnostic } from "../verify/cfg.ts";
@@ -2551,6 +2553,7 @@ function disassembleCommand(args: Args): number {
   const elfArg = flagValue(args, "elf");
   const peArg = flagValue(args, "pe");
   const machoArg = flagValue(args, "macho");
+  const archArg = flagValue(args, "arch");
   const wasmArg = flagValue(args, "wasm");
   const symbolArg = flagValue(args, "symbol");
   const symbolVaRaw = flagValue(args, "symbol-va");
@@ -2576,6 +2579,9 @@ function disassembleCommand(args: Args): number {
   }
   if (wasmArg === null && funcArg !== null) {
     return usageError("--func requires --wasm <path>");
+  }
+  if (archArg !== null && machoArg === null) {
+    return usageError("--arch is only supported with --macho");
   }
 
   if (wasmArg !== null) {
@@ -2788,20 +2794,26 @@ function disassembleCommand(args: Args): number {
       }
       symbolVa = parsedVa;
     }
-    const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_MACHO_BYTES);
+    let machoArch: ForeignMachOArchSelector | null = null;
+    if (archArg !== null) {
+      const norm = normalizeMachOArchSelector(archArg);
+      if (norm === null) return usageError(`invalid --arch "${archArg}" (expected x86_64 or arm64)`);
+      machoArch = norm;
+    }
+    const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_FAT_MACHO_BYTES);
     if (read.ok === false) {
       if (read.kind === "too-large") {
         const obj = {
           ok: false,
           code: "macho-too-large",
-          message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_MACHO_BYTES)}-byte limit`,
+          message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_FAT_MACHO_BYTES)}-byte limit`,
         };
         emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
         return EXIT_REJECTED;
       }
       return usageError(read.detail);
     }
-    const parsedMachO = parseForeignMachO(read.bytes);
+    const parsedMachO = parseForeignMachO(read.bytes, { arch: machoArch });
     if (parsedMachO.ok === false) {
       const obj = { ok: false, code: parsedMachO.code, message: parsedMachO.message };
       emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));

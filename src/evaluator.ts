@@ -191,12 +191,14 @@ import {
   verifyForeignPeContainer,
 } from "./foreign/pe-syscall-inventory.ts";
 import {
-  MAX_FOREIGN_MACHO_BYTES,
+  MAX_FOREIGN_FAT_MACHO_BYTES,
   checkAndApplyMachOSymbolPatch,
   checkMachOSymbolFixupFree,
+  normalizeMachOArchSelector,
   parseForeignMachO,
   readForeignMachOFileBounded,
   resolveMachOSymbol,
+  type ForeignMachOArchSelector,
   type ParsedForeignMachO,
   type ResolvedMachOSymbol,
 } from "./foreign/macho-symbols.ts";
@@ -891,6 +893,7 @@ function symbolsCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const peArg = flagValue(args, "--pe");
   const machoArg = flagValue(args, "--macho");
+  const archArg = flagValue(args, "--arch");
   const wasmArg = flagValue(args, "--wasm");
   const matchArg = flagValue(args, "--match");
   const extractArg = flagValue(args, "--extract");
@@ -911,24 +914,33 @@ function symbolsCommand(args: readonly string[]): number {
   if (srcCount > 1) {
     return usageError("symbols: pass only one of --elf, --pe, --macho, or --wasm");
   }
+  if (archArg !== null && machoArg === null) {
+    return usageError("--arch is only supported with --macho");
+  }
   if (machoArg !== null) {
     if (machoArg.length === 0) {
       return usageError("symbols needs --macho <path>");
     }
-    const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_MACHO_BYTES);
+    let machoArch: ForeignMachOArchSelector | null = null;
+    if (archArg !== null) {
+      const norm = normalizeMachOArchSelector(archArg);
+      if (norm === null) return usageError(`invalid --arch "${archArg}" (expected x86_64 or arm64)`);
+      machoArch = norm;
+    }
+    const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_FAT_MACHO_BYTES);
     if (read.ok === false) {
       if (read.kind === "too-large") {
         const obj = {
           ok: false,
           code: "macho-too-large",
-          message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_MACHO_BYTES)}-byte limit`,
+          message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_FAT_MACHO_BYTES)}-byte limit`,
         };
         process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
         return EXIT_REJECTED;
       }
       return usageError(read.detail);
     }
-    const parsed = parseForeignMachO(read.bytes);
+    const parsed = parseForeignMachO(read.bytes, { arch: machoArch });
     if (parsed.ok === false) {
       process.stdout.write((compact ? JSON.stringify(parsed) : JSON.stringify(parsed, null, 2)) + "\n");
       return EXIT_REJECTED;
@@ -971,6 +983,7 @@ function symbolsCommand(args: readonly string[]): number {
         size: res.symbol.size,
         code_sha256: res.code_sha256,
         hex: hexPairs.join(" "),
+        ...(macho.fat_slice !== undefined ? { fat_slice: macho.fat_slice } : {}),
         ...(outArg !== null ? { out: outArg } : {}),
       };
       process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
@@ -989,6 +1002,7 @@ function symbolsCommand(args: readonly string[]): number {
       macho_sha256: macho.macho_sha256,
       function_starts_present: macho.function_starts_present,
       code_signature: macho.code_signature,
+      ...(macho.fat_slice !== undefined ? { fat_slice: macho.fat_slice } : {}),
       wx_violations: macho.wx_violations,
       dylibs: macho.dylibs,
       segment_count: macho.segments.length,
@@ -1463,6 +1477,7 @@ function syscallsInventoryCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const peArg = flagValue(args, "--pe");
   const machoArg = flagValue(args, "--macho");
+  const archArg = flagValue(args, "--arch");
   const wasmArg = flagValue(args, "--wasm");
   const matchArg = flagValue(args, "--match");
   const mode = resolveOutputMode(args);
@@ -1479,24 +1494,33 @@ function syscallsInventoryCommand(args: readonly string[]): number {
   if (inputCount > 1) {
     return usageError("syscalls-inventory: pass only one of --elf, --pe, --macho, or --wasm");
   }
+  if (archArg !== null && machoArg === null) {
+    return usageError("--arch is only supported with --macho");
+  }
   if (machoArg !== null) {
     if (machoArg.length === 0) {
       return usageError("syscalls-inventory needs --macho <path>");
     }
-    const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_MACHO_BYTES);
+    let machoArch: ForeignMachOArchSelector | null = null;
+    if (archArg !== null) {
+      const norm = normalizeMachOArchSelector(archArg);
+      if (norm === null) return usageError(`invalid --arch "${archArg}" (expected x86_64 or arm64)`);
+      machoArch = norm;
+    }
+    const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_FAT_MACHO_BYTES);
     if (read.ok === false) {
       if (read.kind === "too-large") {
         const obj = {
           ok: false,
           code: "macho-too-large",
-          message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_MACHO_BYTES)}-byte limit`,
+          message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_FAT_MACHO_BYTES)}-byte limit`,
         };
         process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
         return EXIT_REJECTED;
       }
       return usageError(read.detail);
     }
-    const report = buildForeignMachOSyscallInventory(read.bytes, matchArg);
+    const report = buildForeignMachOSyscallInventory(read.bytes, matchArg, machoArch);
     process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
     return report.ok ? EXIT_OK : EXIT_REJECTED;
   }
@@ -1920,6 +1944,7 @@ function pePatchCheckCommand(args: readonly string[]): number {
 
 function verifyMachOCommand(args: readonly string[]): number {
   const machoArg = flagValue(args, "--macho");
+  const archArg = flagValue(args, "--arch");
   const allowSyscallsArg = flagValue(args, "--allow-syscalls");
   const requireCodeSignature = args.indexOf("--require-code-signature") >= 0;
   let allowFrameworks: boolean | readonly string[] | undefined = undefined;
@@ -1968,13 +1993,19 @@ function verifyMachOCommand(args: readonly string[]): number {
   if (machoArg === null || machoArg.length === 0) {
     return usageError("verify-macho needs --macho <path>");
   }
-  const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_MACHO_BYTES);
+  let machoArch: ForeignMachOArchSelector | null = null;
+  if (archArg !== null) {
+    const norm = normalizeMachOArchSelector(archArg);
+    if (norm === null) return usageError(`invalid --arch "${archArg}" (expected x86_64 or arm64)`);
+    machoArch = norm;
+  }
+  const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_FAT_MACHO_BYTES);
   if (read.ok === false) {
     if (read.kind === "too-large") {
       const obj = {
         ok: false,
         code: "macho-too-large",
-        message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_MACHO_BYTES)}-byte limit`,
+        message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_FAT_MACHO_BYTES)}-byte limit`,
       };
       process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
       return EXIT_REJECTED;
@@ -1992,6 +2023,7 @@ function verifyMachOCommand(args: readonly string[]): number {
     ...(allowedSyscalls !== undefined ? { allowedSyscalls } : {}),
     ...(allowFrameworks !== undefined ? { allowFrameworks } : {}),
     requireCodeSignature,
+    arch: machoArch,
   });
   process.stdout.write((compact ? JSON.stringify(res) : JSON.stringify(res, null, 2)) + "\n");
   return res.ok ? EXIT_OK : EXIT_REJECTED;
@@ -1999,12 +2031,14 @@ function verifyMachOCommand(args: readonly string[]): number {
 
 function machoPatchCheckCommand(args: readonly string[]): number {
   const machoArg = flagValue(args, "--macho");
+  const archArg = flagValue(args, "--arch");
   const symbolArg = flagValue(args, "--symbol");
   const symbolVaArg = flagValue(args, "--symbol-va");
   const replHexArg = flagValue(args, "--replacement-hex");
   const abiArg = flagValue(args, "--abi");
   const signatureArg = flagValue(args, "--signature");
   const callerStackBytesArg = flagValue(args, "--caller-stack-bytes");
+  const adHocResign = args.indexOf("--ad-hoc-resign") >= 0;
   const outArg = flagValue(args, "--out");
   const mode = resolveOutputMode(args);
   if (mode.ok === false) return usageError(mode.detail);
@@ -2012,6 +2046,12 @@ function machoPatchCheckCommand(args: readonly string[]): number {
 
   if (machoArg === null || machoArg.length === 0) {
     return usageError("macho-patch-check needs --macho <path>");
+  }
+  let machoArch: ForeignMachOArchSelector | null = null;
+  if (archArg !== null) {
+    const norm = normalizeMachOArchSelector(archArg);
+    if (norm === null) return usageError(`invalid --arch "${archArg}" (expected x86_64 or arm64)`);
+    machoArch = norm;
   }
   if (symbolArg === null || symbolArg.length === 0) {
     return usageError("macho-patch-check needs --symbol <name>");
@@ -2047,20 +2087,20 @@ function machoPatchCheckCommand(args: readonly string[]): number {
     process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
     return EXIT_REJECTED;
   }
-  const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_MACHO_BYTES);
+  const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_FAT_MACHO_BYTES);
   if (read.ok === false) {
     if (read.kind === "too-large") {
       const obj = {
         ok: false,
         code: "macho-too-large",
-        message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_MACHO_BYTES)}-byte limit`,
+        message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_FAT_MACHO_BYTES)}-byte limit`,
       };
       process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
       return EXIT_REJECTED;
     }
     return usageError(read.detail);
   }
-  const parsed = parseForeignMachO(read.bytes);
+  const parsed = parseForeignMachO(read.bytes, { arch: machoArch });
   if (parsed.ok === false) {
     process.stdout.write((compact ? JSON.stringify(parsed) : JSON.stringify(parsed, null, 2)) + "\n");
     return EXIT_REJECTED;
@@ -2119,6 +2159,7 @@ function machoPatchCheckCommand(args: readonly string[]): number {
     symbolArg,
     parsedHex.bytes,
     symbolVa,
+    { adHocResign },
   );
   if (patchRes.ok === false) {
     process.stdout.write((compact ? JSON.stringify(patchRes) : JSON.stringify(patchRes, null, 2)) + "\n");
@@ -2144,6 +2185,20 @@ function machoPatchCheckCommand(args: readonly string[]): number {
     original_sha256: patchRes.original_sha256,
     patched_sha256: patchRes.patched_sha256,
     outside_span_mutations: patchRes.outside_span_mutations,
+    ...(patchRes.ad_hoc_resigned === true
+      ? {
+          ad_hoc_resigned: true,
+          ad_hoc_resigned_identity_stripped: patchRes.ad_hoc_resigned_identity_stripped === true,
+          previous_code_signature: patchRes.previous_code_signature,
+          code_signature: patchRes.code_signature,
+        }
+      : {}),
+    ...(patchRes.extracted_from_fat === true
+      ? {
+          extracted_from_fat: true,
+          fat_container_sha256: patchRes.fat_container_sha256,
+        }
+      : {}),
     ...(outArg !== null ? { out: outArg } : {}),
   };
   process.stdout.write((compact ? JSON.stringify(outObj) : JSON.stringify(outObj, null, 2)) + "\n");
@@ -2156,6 +2211,7 @@ function verifyCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const peArg = flagValue(args, "--pe");
   const machoArg = flagValue(args, "--macho");
+  const archArg = flagValue(args, "--arch");
   const symbolArg = flagValue(args, "--symbol");
   const symbolVaArg = flagValue(args, "--symbol-va");
   const abiArg = flagValue(args, "--abi");
@@ -2187,6 +2243,9 @@ function verifyCommand(args: readonly string[]): number {
   if (elfArg === null && peArg === null && machoArg === null && (symbolArg !== null || symbolVaArg !== null)) {
     return usageError("--symbol and --symbol-va require --elf <path>, --pe <path>, or --macho <path>");
   }
+  if (archArg !== null && machoArg === null) {
+    return usageError("--arch is only supported with --macho");
+  }
   if (elfCallsArg !== null) {
     if (elfArg === null) {
       return usageError("--elf-calls requires --elf <path> --symbol <name>");
@@ -2213,27 +2272,33 @@ function verifyCommand(args: readonly string[]): number {
     if (symbolArg === null || symbolArg.length === 0) {
       return usageError("verify-leaf --macho requires --symbol <name>");
     }
+    let machoArch: ForeignMachOArchSelector | null = null;
+    if (archArg !== null) {
+      const norm = normalizeMachOArchSelector(archArg);
+      if (norm === null) return usageError(`invalid --arch "${archArg}" (expected x86_64 or arm64)`);
+      machoArch = norm;
+    }
     let symbolVa: number | null = null;
     if (symbolVaArg !== null) {
       const n = parseNonNegativeInt(symbolVaArg);
       if (n === null) return usageError(`invalid --symbol-va value: ${symbolVaArg}`);
       symbolVa = n;
     }
-    const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_MACHO_BYTES);
+    const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_FAT_MACHO_BYTES);
     if (read.ok === false) {
       if (read.kind === "too-large") {
         process.stdout.write(
           JSON.stringify({
             ok: false,
             code: "macho-too-large",
-            message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_MACHO_BYTES)}-byte limit`,
+            message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_FAT_MACHO_BYTES)}-byte limit`,
           }) + "\n",
         );
         return EXIT_REJECTED;
       }
       return usageError(read.detail);
     }
-    const parsedM = parseForeignMachO(read.bytes);
+    const parsedM = parseForeignMachO(read.bytes, { arch: machoArch });
     if (parsedM.ok === false) {
       process.stdout.write(JSON.stringify(parsedM, null, 2) + "\n");
       return EXIT_REJECTED;
@@ -2887,6 +2952,7 @@ function inferContractCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const peArg = flagValue(args, "--pe");
   const machoArg = flagValue(args, "--macho");
+  const archArg = flagValue(args, "--arch");
   const symbolArg = flagValue(args, "--symbol");
   const symbolVaArg = flagValue(args, "--symbol-va");
   const abiArg = flagValue(args, "--abi");
@@ -2915,6 +2981,9 @@ function inferContractCommand(args: readonly string[]): number {
   }
   if (elfArg === null && peArg === null && machoArg === null && (symbolArg !== null || symbolVaArg !== null)) {
     return usageError("--symbol and --symbol-va require --elf <path>, --pe <path>, or --macho <path>");
+  }
+  if (archArg !== null && machoArg === null) {
+    return usageError("--arch is only supported with --macho");
   }
 
   let resolvedSymbol: ResolvedElfSymbol | null = null;
@@ -2974,27 +3043,33 @@ function inferContractCommand(args: readonly string[]): number {
     if (symbolArg === null || symbolArg.length === 0) {
       return usageError("infer-contract --macho requires --symbol <name>");
     }
+    let machoArch: ForeignMachOArchSelector | null = null;
+    if (archArg !== null) {
+      const norm = normalizeMachOArchSelector(archArg);
+      if (norm === null) return usageError(`invalid --arch "${archArg}" (expected x86_64 or arm64)`);
+      machoArch = norm;
+    }
     let symbolVa: number | null = null;
     if (symbolVaArg !== null) {
       const n = parseNonNegativeInt(symbolVaArg);
       if (n === null) return usageError(`invalid --symbol-va value: ${symbolVaArg}`);
       symbolVa = n;
     }
-    const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_MACHO_BYTES);
+    const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_FAT_MACHO_BYTES);
     if (read.ok === false) {
       if (read.kind === "too-large") {
         process.stdout.write(
           JSON.stringify({
             ok: false,
             code: "macho-too-large",
-            message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_MACHO_BYTES)}-byte limit`,
+            message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_FAT_MACHO_BYTES)}-byte limit`,
           }) + "\n",
         );
         return EXIT_REJECTED;
       }
       return usageError(read.detail);
     }
-    const parsedM = parseForeignMachO(read.bytes);
+    const parsedM = parseForeignMachO(read.bytes, { arch: machoArch });
     if (parsedM.ok === false) {
       process.stdout.write(JSON.stringify(parsedM, null, 2) + "\n");
       return EXIT_REJECTED;

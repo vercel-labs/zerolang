@@ -35,10 +35,14 @@ import {
 } from "../verify/darwin-syscalls.ts";
 import type { SyscallTier } from "../verify/syscall-catalog.ts";
 import {
+  extractMachOSlice,
   parseForeignMachO,
+  verifyMachOCodeDirectoryHashes,
+  type ForeignMachOArchSelector,
   type ForeignMachOFileType,
   type ForeignMachOTargetId,
   type MachOCodeSignatureInfo,
+  type MachOFatSliceSummary,
   type MachOSegment64,
   type MachOSymbolEntry,
   type ParsedForeignMachO,
@@ -1642,14 +1646,17 @@ function buildInventoryFromParsed(
   };
 }
 
-/** Builds a conditional syscall + dylib import inventory for a Mach-O 64-bit binary. */
+/** Builds a conditional syscall + dylib import inventory for a Mach-O 64-bit binary (or Fat slice via `arch`). */
 export function buildForeignMachOSyscallInventory(
   bytes: Uint8Array,
   matchFilter: string | null = null,
+  arch: ForeignMachOArchSelector | null = null,
 ): ForeignMachOSyscallInventoryResult {
-  const parsed = parseForeignMachO(bytes);
+  const sliceRes = extractMachOSlice(bytes, arch);
+  if (sliceRes.ok === false) return sliceRes;
+  const parsed = parseForeignMachO(sliceRes.bytes);
   if (parsed.ok === false) return parsed;
-  return buildInventoryFromParsed(bytes, parsed.macho, matchFilter);
+  return buildInventoryFromParsed(sliceRes.bytes, parsed.macho, matchFilter);
 }
 
 export type VerifyForeignMachOOptions = {
@@ -1661,6 +1668,7 @@ export type VerifyForeignMachOOptions = {
    * install paths). Unknown, private, or non-system frameworks fail closed.
    */
   readonly allowFrameworks?: boolean | readonly string[];
+  readonly arch?: ForeignMachOArchSelector | null;
 };
 
 export type VerifyForeignMachOResult =
@@ -1679,6 +1687,7 @@ export type VerifyForeignMachOResult =
       readonly syscalls: readonly string[];
       readonly site_count: number;
       readonly false_positive_bytes_filtered: number;
+      readonly fat_slice?: MachOFatSliceSummary;
     }
   | {
       readonly ok: false;
@@ -1690,15 +1699,26 @@ export type VerifyForeignMachOResult =
 
 /**
  * Fail-closed structural, W^X, code-signature, and macOS syscall-policy verifier for a
- * Mach-O 64-bit (`darwin-x86_64` or `darwin-aarch64`) executable/dylib/object.
+ * Mach-O 64-bit (`darwin-x86_64` or `darwin-aarch64`) executable/dylib/object (or Fat slice via `opts.arch`).
  */
 export function verifyForeignMachOContainer(
   bytes: Uint8Array,
   opts: VerifyForeignMachOOptions = {},
 ): VerifyForeignMachOResult {
-  const parsed = parseForeignMachO(bytes);
+  const sliceRes = extractMachOSlice(bytes, opts.arch ?? null);
+  if (sliceRes.ok === false) return sliceRes;
+  const sliceBytes = sliceRes.bytes;
+  const parsed = parseForeignMachO(sliceBytes);
   if (parsed.ok === false) return parsed;
   const macho = parsed.macho;
+  const fatSliceSummary: MachOFatSliceSummary | undefined = sliceRes.is_fat && sliceRes.fat_sha256 !== null
+    ? {
+        container_sha256: sliceRes.fat_sha256,
+        slice_offset: sliceRes.slice_offset,
+        slice_size: sliceRes.slice_size,
+        available_arches: sliceRes.available_slices.map((s) => s.arch),
+      }
+    : undefined;
 
   if (macho.wx_violations.length > 0) {
     return {
@@ -1724,6 +1744,15 @@ export function verifyForeignMachOContainer(
         ok: false,
         code: "macho-missing-code-signature",
         message: "Mach-O image lacks a valid LC_CODE_SIGNATURE SuperBlob",
+        target: macho.target,
+      };
+    }
+    const cdCheck = verifyMachOCodeDirectoryHashes(sliceBytes);
+    if (cdCheck.ok === false) {
+      return {
+        ok: false,
+        code: cdCheck.code,
+        message: cdCheck.message,
         target: macho.target,
       };
     }
@@ -1759,7 +1788,7 @@ export function verifyForeignMachOContainer(
     };
   }
 
-  const inv = buildInventoryFromParsed(bytes, macho, null, fwPolicy.allowedNames);
+  const inv = buildInventoryFromParsed(sliceBytes, macho, null, fwPolicy.allowedNames);
   if (inv.truncated) {
     return {
       ok: false,
@@ -1876,5 +1905,6 @@ export function verifyForeignMachOContainer(
     syscalls: inv.conditional_syscalls,
     site_count: inv.site_count,
     false_positive_bytes_filtered: inv.false_positive_bytes_filtered,
+    ...(fatSliceSummary !== undefined ? { fat_slice: fatSliceSummary } : {}),
   };
 }

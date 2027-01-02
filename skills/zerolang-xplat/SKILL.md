@@ -32,6 +32,16 @@ Pass `--help` to any `xplat-*` command for its full flag list.
 6. **macOS & Windows safety boundary:** Native execution runs **only** verified cores (`write_safety: "proved-in-bounds"`). `--unverified` is refused natively on macOS and Windows; use `--mode emu` for unverified AArch64 exploration. Darwin `--codesig-id` accepts reverse-DNS identifiers up to 255 UTF-8 bytes with dynamically sized `LC_CODE_SIGNATURE`.
 7. **Same bytes across OSes:** Use the exact same `core.hex` (`core_sha256`) and rodata (`rodata_sha256`) for `linux-x86_64` + `darwin-x86_64` + `win32-x86_64`, and for `linux-aarch64` + `darwin-aarch64` + `win32-aarch64`.
 
+## Foreign Mach-O inspection and patching (macOS)
+
+For existing thin or Universal/Fat Mach-O 64-bit binaries (`darwin-x86_64`, `darwin-aarch64`), pass `--arch arm64|x86_64` to select a Fat slice and explicit `--ad-hoc-resign` on `macho-patch-check` to strip any prior signature and emit a fresh `CS_ADHOC` SuperBlob:
+
+```sh
+zero verify-macho --macho path/to/binary [--arch arm64|x86_64] [--allow-syscalls write] [--require-code-signature]
+zero symbols --macho path/to/binary [--arch arm64|x86_64] [--match <substring>]
+zero macho-patch-check --macho path/to/binary [--arch arm64|x86_64] --symbol <name> --abi aapcs64 --signature u64-to-u64 --replacement-hex "..." [--ad-hoc-resign] --out patched.bin
+```
+
 ## Reference
 
 Read [references/host-abi.md](references/host-abi.md) (or run `zero xplat-abi`) for the full 33-slot table, `HostContext` byte offsets, pinned `host_open` flags, `HostStat`/`HostPollEvent` wire layouts, and canonical negated errno values.
