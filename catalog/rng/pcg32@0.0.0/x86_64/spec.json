@@ -1,0 +1,239 @@
+{
+  "schema": "zerolang-spec-v1",
+  "fp_env": {
+    "register": "MXCSR",
+    "rounding_mode": "RNE",
+    "flush_to_zero": false,
+    "denormals_are_zero": false,
+    "exceptions_masked": true
+  },
+  "lets": {
+    "old": {
+      "op": "load_u64",
+      "mem": "pre",
+      "ptr": "state",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      }
+    },
+    "inc": {
+      "op": "load_u64",
+      "mem": "pre",
+      "ptr": "state",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 8
+      }
+    },
+    "xsh": {
+      "op": "trunc",
+      "target": "u32",
+      "x": {
+        "op": "lshr",
+        "a": {
+          "op": "bitxor",
+          "a": {
+            "op": "lshr",
+            "a": {
+              "op": "let",
+              "name": "old"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 18
+            }
+          },
+          "b": {
+            "op": "let",
+            "name": "old"
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 27
+        }
+      }
+    },
+    "rot": {
+      "op": "trunc",
+      "target": "u32",
+      "x": {
+        "op": "lshr",
+        "a": {
+          "op": "let",
+          "name": "old"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 59
+        }
+      }
+    },
+    "bits": {
+      "op": "bitor",
+      "a": {
+        "op": "lshr",
+        "a": {
+          "op": "let",
+          "name": "xsh"
+        },
+        "b": {
+          "op": "let",
+          "name": "rot"
+        }
+      },
+      "b": {
+        "op": "shl",
+        "a": {
+          "op": "let",
+          "name": "xsh"
+        },
+        "b": {
+          "op": "bitand",
+          "a": {
+            "op": "sub",
+            "a": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 0
+            },
+            "b": {
+              "op": "let",
+              "name": "rot"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 31
+          }
+        }
+      }
+    }
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "state",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "mul",
+          "a": {
+            "op": "let",
+            "name": "old"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x5851f42d4c957f2d"
+          }
+        },
+        "b": {
+          "op": "bitor",
+          "a": {
+            "op": "let",
+            "name": "inc"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          }
+        }
+      }
+    },
+    {
+      "op": "frame_outside",
+      "ptr": "state",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 8
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "bits"
+      },
+      "b": {
+        "op": "let",
+        "name": "bits"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "fp_to_bv",
+        "to": "u32",
+        "x": {
+          "op": "result",
+          "name": "unit_f32"
+        }
+      },
+      "b": {
+        "op": "fp_to_bv",
+        "to": "u32",
+        "x": {
+          "op": "fp_sub",
+          "a": {
+            "op": "fp_from_bv",
+            "to": "f32",
+            "x": {
+              "op": "bitor",
+              "a": {
+                "op": "lshr",
+                "a": {
+                  "op": "let",
+                  "name": "bits"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 9
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": "0x3f800000"
+              }
+            }
+          },
+          "b": {
+            "op": "fp_from_bv",
+            "to": "f32",
+            "x": {
+              "op": "lit",
+              "sort": "u32",
+              "v": "0x3f800000"
+            }
+          }
+        }
+      }
+    }
+  ]
+}
