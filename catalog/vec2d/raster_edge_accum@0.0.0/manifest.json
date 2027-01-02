@@ -367,10 +367,13 @@
       "files": {
         "intent.md": "sha256:d8c0e388f4864749baa9a8d1a4097f554cfb6b077db026d96a7ee8bc553a7f15",
         "wasm32/code.hex": "sha256:6bacb2e2b894b58d0043b3e338a3177aeb1e97284ad6a0b240e380638f7646a3",
+        "wasm32/proof.json": "sha256:1390345ebac790ea8857d4d961bb5ca83920c63b3c192b8c26bf66ee2361bc97",
+        "wasm32/spec.json": "sha256:3a6fcfbd7d728e5d5246406c1be569597f525c9526aa44691bf8d7eae9967b1f",
         "wasm32/tests/public.json": "sha256:0b036b449d6945d81130aa46d63af1bcd446b599a4e43f4c70ccf401abe57128"
       },
-      "bundle_digest": "sha256:c9acb95732c1e0ae3b51e73eb775444d8494ac9b5b79af2678f8cf54a3395d82",
-      "tests_digest": "sha256:43925d765efc29dcf5c9866bc544f6e2ebf45cd6b609918eb0cf1278767a85a9"
+      "bundle_digest": "sha256:7c1e1a79c7100ae9238c9e736ae0d7c93a6327283fbc1781f0da56a2236f64df",
+      "tests_digest": "sha256:43925d765efc29dcf5c9866bc544f6e2ebf45cd6b609918eb0cf1278767a85a9",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): rc in {-1, 0}, invalid bounds -> -1 + mem_unchanged_all, dy==0 -> 0 + mem_unchanged_all, exact vertical pixel-midpoint edge witness (x=128, dy=256 -> cov_deltas[0..1]=[32768,32768], rc=0), and clip/column/div loop termination."
     }
   }
 }

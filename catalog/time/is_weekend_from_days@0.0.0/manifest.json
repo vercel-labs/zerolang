@@ -226,10 +226,12 @@
       "files": {
         "intent.md": "sha256:a817510d15fdbff297c1e73459642e36d95ab6192c1546f4c00de46499669ac3",
         "wasm32/code.hex": "sha256:a42de20100e2648300cd101a292f3c1f85b352ccdf5e0fda547b60d4dd68975f",
+        "wasm32/spec.json": "sha256:869a16075702a66bdbfdf0c2094ed362cf7f6f4530b322c974e7b4bc35826c2e",
         "wasm32/tests/public.json": "sha256:6ea12a18f90927fa96e867c37b7672b33ea3e68825505422753e80650f466f72"
       },
-      "bundle_digest": "sha256:dbc03c87bc657936e46a618ef18c5099dedcc22198f6744940bb0efd2afd11e6",
-      "tests_digest": "sha256:300ee82b48ed3d8e7471c50fb28a269717a9dab4303cb3df60bf9e5f2b24fabf"
+      "bundle_digest": "sha256:69006bf7507ee79c88f771b5f33b689872a417d468b66b20517d798e13b825af",
+      "tests_digest": "sha256:300ee82b48ed3d8e7471c50fb28a269717a9dab4303cb3df60bf9e5f2b24fabf",
+      "proof_notes": "Proved live in Z3 5.4.1 (BV, wasm32): mem_unchanged_all, universal boolean is_weekend in {0, 1}, and exact weekday/Saturday/Sunday witnesses (0->0 Thu, 2->1 Sat, 3->1 Sun, 4->0 Mon; 0 loops)."
     }
   }
 }

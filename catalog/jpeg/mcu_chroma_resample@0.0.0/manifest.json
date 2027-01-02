@@ -438,10 +438,13 @@
       "files": {
         "intent.md": "sha256:f12bc12004ea4e5996202c8d4f9249d9a2de27b1ec1b6510dd54236686875ecb",
         "wasm32/code.hex": "sha256:5ae294c6404c733b994042806fbc27494afd4b7288f3cefbe4f5e2016ac02624",
+        "wasm32/proof.json": "sha256:4f02f743669101a2e4fcbf1891cb99e8b737acd132b11c1932259c280118c385",
+        "wasm32/spec.json": "sha256:d35331d84ca4c0571d87d2ee0dd6e602c781da7fb278023b933c9119235a7533",
         "wasm32/tests/public.json": "sha256:5838cb1a6d446ae56c2abb3ea5f5b1d408d1f637358058ead4efb00c08bc8847"
       },
-      "bundle_digest": "sha256:b216247b3231c8d71ea3da618eedf518ff05c870831cd6d876dccf9c02b37065",
-      "tests_digest": "sha256:75b1a93a45dab8c19735f3f15bcca28166ef5e7aa5c71269a5190cad598e691c"
+      "bundle_digest": "sha256:5022f6a802169489f4014b660565d33c21420cff4ff1687d2c5f542be1f632fc",
+      "tests_digest": "sha256:75b1a93a45dab8c19735f3f15bcca28166ef5e7aa5c71269a5190cad598e691c",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint dst_rgba/y_blocks/cb_block/cr_block/cfg): pixels_written in {-1, 0..256}, invalid bounds -> -1 + mem_unchanged_all, exact 1x1 4:4:4 JFIF neutral-chroma witness (Y=100, Cb=128, Cr=128 -> RGBA=0xff646464, pixels_written=1), and nested MCU loop termination."
     }
   }
 }

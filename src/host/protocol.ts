@@ -185,8 +185,15 @@ export type GuestCoverage = {
 export type GuestRun = {
   ok: boolean;
   outcome: GuestOutcome;
-  /** rax on return, as a 64-bit hex string. */
+  /** rax (x86-64) or x0 (AArch64) on return, as a 64-bit hex string. */
   result: string;
+  /**
+   * Final architectural general-purpose registers captured at leaf return (`outcome === "returned"`),
+   * keyed by target register name (`r8..r15, rdi, rsi, rbp, rbx, rdx, rax, rcx, rsp` on x86-64;
+   * `x0..x30, sp` on AArch64). Present on returned leaf runs so callers can inspect secondary GPRs
+   * without single-step tracing.
+   */
+  registers?: Record<string, string> | null;
   /** The 16 vector registers as 32-hex strings when the caller asked for them, else null. */
   vectors?: string[] | null;
   /**
@@ -194,6 +201,11 @@ export type GuestRun = {
    * Present only when the run asked for more than one call.
    */
   calls?: string[] | null;
+  /**
+   * One final-GPR snapshot per call of a re-entrant (`--calls`) run, in order.
+   * Present only when the run asked for more than one call.
+   */
+  callRegisters?: Record<string, string>[] | null;
   /** What the routine wrote to the pipe it was given at fd 4, as hex, when asked for it. */
   pipeOut?: string | null;
   /** Set when the routine wrote more than a case can capture, so the kept bytes are a prefix. */
@@ -326,6 +338,16 @@ function isOutcome(value: string): boolean {
   return false;
 }
 
+function isHexRegMap(map: Record<string, string>): boolean {
+  if (map === null || typeof map !== "object" || Array.isArray(map)) return false;
+  const keys: string[] = Object.keys(map);
+  for (let i = 0; i < keys.length; i++) {
+    const val: string = map[keys[i] as string] as string;
+    if (typeof val !== "string" || !/^0x[0-9a-fA-F]{1,16}$/.test(val)) return false;
+  }
+  return true;
+}
+
 /** Parse one successful helper reply, or null when it is not one. */
 export function parseGuestRun(text: string): GuestRun | null {
   const trimmed: string = text.trim();
@@ -339,8 +361,18 @@ export function parseGuestRun(text: string): GuestRun | null {
   if (typeof raw.outcome !== "string" || !isOutcome(raw.outcome)) return null;
   if (typeof raw.ok !== "boolean" || typeof raw.result !== "string") return null;
   if (typeof raw.stdout !== "string" || typeof raw.exit !== "number") return null;
+  if (raw.registers !== undefined && raw.registers !== null) {
+    if (!isHexRegMap(raw.registers)) return null;
+  }
   if (raw.calls !== undefined && raw.calls !== null) {
     if (!Array.isArray(raw.calls) || raw.calls.some((item: unknown) => typeof item !== "string")) return null;
+  }
+  if (raw.callRegisters !== undefined && raw.callRegisters !== null) {
+    if (!Array.isArray(raw.callRegisters)) return null;
+    for (let i = 0; i < raw.callRegisters.length; i++) {
+      const entry = raw.callRegisters[i] as Record<string, string>;
+      if (!isHexRegMap(entry)) return null;
+    }
   }
   if (raw.output === undefined) raw.output = null;
   if (

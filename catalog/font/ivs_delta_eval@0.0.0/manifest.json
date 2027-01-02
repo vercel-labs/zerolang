@@ -379,10 +379,13 @@
       "files": {
         "intent.md": "sha256:1373bdd8005b010b3fe8ee4c51abf4a04c9aa11921dbd2d13f691ebaba5e1006",
         "wasm32/code.hex": "sha256:becde4512f7fbeb8d5edd45543eb399030c06c734dca4ec8e91098ba1d56f3a5",
+        "wasm32/proof.json": "sha256:505082cddd7264242bcc70e54281620cc5de2ffec1735ca50f0da81a95607714",
+        "wasm32/spec.json": "sha256:910720fb0b84c49994bf7419bb6e7019bae1cf18d395553484aaac154ec26380",
         "wasm32/tests/public.json": "sha256:b5a25dfd6b148e2fc1dc3fe28845c8cff1b99033a3ceaf04270779e01bdc01b3"
       },
-      "bundle_digest": "sha256:5f525eabf5946aa9de76a4c8a29ae011436533df1653d2c60e7fb575734b504f",
-      "tests_digest": "sha256:e232b4bdb2cc7b98f4b1da691ca9170d53a73db4f1c62fb7ce7e258d4f793993"
+      "bundle_digest": "sha256:01736068b9efb13ab9f72573f31744652a9691404dbcaa9da00cbb3fce5b81b6",
+      "tests_digest": "sha256:e232b4bdb2cc7b98f4b1da691ca9170d53a73db4f1c62fb7ce7e258d4f793993",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): mem_unchanged_all, invalid bounds -> -2147483649, exact null-subtable ItemVariationStore witness (fmt=1, axis_count=1, coords[0]=0, data_off=0 -> delta=0), and coord-validation/region/axis loop termination."
     }
   }
 }

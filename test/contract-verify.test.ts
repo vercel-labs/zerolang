@@ -1320,6 +1320,12 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "shade/sh9_irradiance_eval", code: "capacity-overflow" },
   { id: "rast/tri_raster_depth_only", code: "capacity-overflow" },
   { id: "rast/clip_tri_frustum_6plane", code: "capacity-overflow" },
+  // Phase 4a PR-20 (Complete VP8 Inter-Frame & WebM Pipeline: all 5 arm64 bundles prove directly under v1!)
+  { id: "video/vp8_frame_hdr_parse", code: "capacity-overflow" },
+  { id: "video/webm_cluster_demux_step", code: "capacity-overflow" },
+  { id: "video/vp8_mc_sixtap_luma_chroma", code: "capacity-overflow" },
+  { id: "video/vp8_mb_mode_mv_decode", code: "capacity-overflow" },
+  { id: "video/yuv420_planar_to_rgba8", code: "capacity-overflow" },
   { id: "font/avar_axis_map", code: "capacity-overflow" },
   { id: "font/fvar_table_parse", code: "capacity-overflow" },
   { id: "font/gvar_packed_deltas_decode", code: "capacity-overflow" },
