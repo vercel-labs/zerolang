@@ -398,10 +398,13 @@
       "files": {
         "intent.md": "sha256:ca08bd54dd0c6c97f266a8f867bc3787d67a5a585ecb8f832f041f93e682f2f8",
         "wasm32/code.hex": "sha256:11f2a02a88cc3f9852e52f6b06c0b5061745ad6fee3608b7efbade1f2a7f7936",
+        "wasm32/proof.json": "sha256:0afe1ead240221909621aa8d468af1dcebb5198860915807f9165d240e7b5a0a",
+        "wasm32/spec.json": "sha256:1216fcc825e65241cd13cbbfe2fc798f5cbc7d82738518ad96981c1baa3150a3",
         "wasm32/tests/public.json": "sha256:6e682af1b88d39c9c71930021c2c2b04d56aa7c8a1e82ecc54df22406d5f4c45"
       },
-      "bundle_digest": "sha256:b844fe70e02f0510f6b2b29faa097a76c4dadf56650dc70906431ec97c756052",
-      "tests_digest": "sha256:67a5edbe67d241188b787244ed1ea6362fbe093e420138d3994d6ada589c7093"
+      "bundle_digest": "sha256:9bd9654b403a477525fc72d833dd4328b95153f4a33dcc487aa2af471e033eb4",
+      "tests_digest": "sha256:67a5edbe67d241188b787244ed1ea6362fbe093e420138d3994d6ada589c7093",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): bytes_written in {-1} U [0..dst_cap], universal bit-exact 1x1 flat height-to-normal witness over all 256 heights and all strength_q8 (exact 13-step bit-by-bit isqrt(65536)=256 -> normal=[128,128,255,h0], bytes_written=4), and 2-loop termination."
     }
   }
 }

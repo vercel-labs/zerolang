@@ -398,10 +398,13 @@
       "files": {
         "intent.md": "sha256:5cd653984118f86a94f36d578afc81665a22ea85958aaca60a9e3ed7fb8a737c",
         "wasm32/code.hex": "sha256:6de02cfa97d58ee513a4df909eddf8dc7cdd1cfcd21bb20b7d62dd9f82466b68",
+        "wasm32/proof.json": "sha256:823bb17df46d925412940f2007f626961bedbc58333877ca464bc7f8fe0f4d5c",
+        "wasm32/spec.json": "sha256:92f31909e0794a0d743a81901556201414d764e0840303aa8e32cbca8c6e52e3",
         "wasm32/tests/public.json": "sha256:68ddc7d8678eb489c08e1c81703bdf765184cbb56ce9faecddc58eae32918281"
       },
-      "bundle_digest": "sha256:ed484ea923b0a439d017d26547cef12c3b047d86f96f04f25b8e4d156d1e3bb5",
-      "tests_digest": "sha256:d3b6df11883f830ab33e6c474182e5a835f94224933149a87878af26d10bddc2"
+      "bundle_digest": "sha256:63cfd04f6e4ff9198eebbf2b34799ffad7e051790e84b4f03f5fc5fa1a49e88f",
+      "tests_digest": "sha256:d3b6df11883f830ab33e6c474182e5a835f94224933149a87878af26d10bddc2",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): bytes_written in {-1} U [0..dst_cap], universal bit-exact 1x1 box-2x identity witness over all 2^32 RGBA pixels (4-tap clamped SWAR rounded average = exact src[0..3], bytes_written=4), and pixel loop termination."
     }
   }
 }
