@@ -1,0 +1,70 @@
+; video/vp8_frame_hdr_write@0.0.0 — linux-x86_64 (zerolang-simd-v1, ZERO STACK!)
+; rdi=params(32B), rsi=out_buf(16B) -> rax (10, 3, or -1)
+0000: 8b 07                         ; mov eax, dword [rdi] ; ftype
+0002: 83 f8 01                      ; cmp eax, 1
+0005: 0f 87 e4 00 00 00             ; ja ret_err ; -> 0x0ef
+000b: 8b 4f 04                      ; mov ecx, dword [rdi+4] ; ver
+000e: 83 f9 03                      ; cmp ecx, 3
+0011: 0f 87 d8 00 00 00             ; ja ret_err ; -> 0x0ef
+0017: 8b 57 08                      ; mov edx, dword [rdi+8] ; show
+001a: 83 fa 01                      ; cmp edx, 1
+001d: 0f 87 cc 00 00 00             ; ja ret_err ; -> 0x0ef
+0023: 44 8b 47 0c                   ; mov r8d, dword [rdi+12] ; fpsz
+0027: 45 85 c0                      ; test r8d, r8d
+002a: 0f 84 bf 00 00 00             ; jz ret_err ; -> 0x0ef
+0030: 41 81 f8 ff ff 07 00          ; cmp r8d, 524287
+0037: 0f 87 b2 00 00 00             ; ja ret_err ; -> 0x0ef
+; tag(r9d) = ftype | (ver << 1) | (show << 4) | (fpsz << 5)
+003d: 41 89 c1                      ; mov r9d, eax
+0040: d1 e1                         ; shl ecx, 1
+0042: 41 09 c9                      ; or r9d, ecx
+0045: c1 e2 04                      ; shl edx, 4
+0048: 41 09 d1                      ; or r9d, edx
+004b: 41 c1 e0 05                   ; shl r8d, 5
+004f: 45 09 c1                      ; or r9d, r8d
+0052: 85 c0                         ; test eax, eax
+0054: 74 19                         ; jz is_kf ; -> 0x06f
+; Interframe: write 3 bytes & return 3
+0056: 44 88 0e                      ; mov byte [rsi], r9b
+0059: 41 c1 e9 08                   ; shr r9d, 8
+005d: 44 88 4e 01                   ; mov byte [rsi+1], r9b
+0061: 41 c1 e9 08                   ; shr r9d, 8
+0065: 44 88 4e 02                   ; mov byte [rsi+2], r9b
+0069: b8 03 00 00 00                ; mov eax, 3
+006e: c3                            ; ret
+; Keyframe: validate w,h in [1..16383], hs,vs in [0..3]
+006f: 8b 47 10                      ; is_kf: mov eax, dword [rdi+16] ; w
+0072: 85 c0                         ; test eax, eax
+0074: 0f 84 75 00 00 00             ; jz ret_err ; -> 0x0ef
+007a: 3d ff 3f 00 00                ; cmp eax, 16383
+007f: 0f 87 6a 00 00 00             ; ja ret_err ; -> 0x0ef
+0085: 8b 4f 14                      ; mov ecx, dword [rdi+20] ; h
+0088: 85 c9                         ; test ecx, ecx
+008a: 0f 84 5f 00 00 00             ; jz ret_err ; -> 0x0ef
+0090: 81 f9 ff 3f 00 00             ; cmp ecx, 16383
+0096: 0f 87 53 00 00 00             ; ja ret_err ; -> 0x0ef
+009c: 8b 57 18                      ; mov edx, dword [rdi+24] ; hs
+009f: 83 fa 03                      ; cmp edx, 3
+00a2: 0f 87 47 00 00 00             ; ja ret_err ; -> 0x0ef
+00a8: 44 8b 47 1c                   ; mov r8d, dword [rdi+28] ; vs
+00ac: 41 83 f8 03                   ; cmp r8d, 3
+00b0: 0f 87 39 00 00 00             ; ja ret_err ; -> 0x0ef
+; Write 10 bytes: tag[0..2], 0x9d 0x01 0x2a, w|(hs<<14), h|(vs<<14)
+00b6: 44 88 0e                      ; mov byte [rsi], r9b
+00b9: 41 c1 e9 08                   ; shr r9d, 8
+00bd: 44 88 4e 01                   ; mov byte [rsi+1], r9b
+00c1: 41 c1 e9 08                   ; shr r9d, 8
+00c5: 44 88 4e 02                   ; mov byte [rsi+2], r9b
+00c9: c6 46 03 9d                   ; mov byte [rsi+3], 0x9d
+00cd: c6 46 04 01                   ; mov byte [rsi+4], 0x01
+00d1: c6 46 05 2a                   ; mov byte [rsi+5], 0x2a
+00d5: c1 e2 0e                      ; shl edx, 14
+00d8: 09 d0                         ; or eax, edx
+00da: 66 89 46 06                   ; mov word [rsi+6], ax
+00de: 41 c1 e0 0e                   ; shl r8d, 14
+00e2: 44 09 c1                      ; or ecx, r8d
+00e5: 66 89 4e 08                   ; mov word [rsi+8], cx
+00e9: b8 0a 00 00 00                ; mov eax, 10
+00ee: c3                            ; ret
+00ef: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
+00f6: c3                            ; ret
