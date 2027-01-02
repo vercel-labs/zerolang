@@ -141,7 +141,45 @@ export type ExtendedParamLoc =
   | { kind: "vec_splat8"; vecIdx: number; minBits: 128 | 256 | 512; key: string }
   | { kind: "vec_lut16"; vecIdx: number; minBits: 512; key: string }
   | { kind: "stack_u8"; disp: number; key: string }
-  | { kind: "stack_u64"; disp: number; key: string };
+  | { kind: "stack_u32"; disp: number; key: string }
+  | { kind: "stack_u64"; disp: number; key: string }
+  | { kind: "stack_f32"; disp: number; key: string }
+  | { kind: "stack_f64"; disp: number; key: string };
+
+export function extendedStackLocWidth(loc: ExtendedParamLoc): 1 | 4 | 8 | null {
+  if (loc.kind === "stack_u8") return 1;
+  if (loc.kind === "stack_u32" || loc.kind === "stack_f32") return 4;
+  if (loc.kind === "stack_u64" || loc.kind === "stack_f64") return 8;
+  return null;
+}
+
+export function extendedStackLocSort(loc: ExtendedParamLoc): SpecSort | null {
+  if (loc.kind === "stack_u8") return "u8";
+  if (loc.kind === "stack_u32") return "u32";
+  if (loc.kind === "stack_u64") return "u64";
+  if (loc.kind === "stack_f32") return "f32";
+  if (loc.kind === "stack_f64") return "f64";
+  return null;
+}
+
+export function isStackParamLoc(loc: ExtendedParamLoc | null): loc is Extract<
+  ExtendedParamLoc,
+  { kind: "stack_u8" | "stack_u32" | "stack_u64" | "stack_f32" | "stack_f64" }
+> {
+  return loc !== null && extendedStackLocWidth(loc) !== null;
+}
+
+export function findOverlappingStackSpan(
+  spans: readonly { lo: number; hi: number; name: string }[],
+  lo: number,
+  hi: number,
+): string | null {
+  for (let i = 0; i < spans.length; i++) {
+    const s = spans[i]!;
+    if (lo < s.hi && s.lo < hi) return s.name;
+  }
+  return null;
+}
 
 function parseVecRegInfo(raw: string): { idx: number; minBits: 128 | 256 | 512 } | null {
   let minBits: 128 | 256 | 512;
@@ -173,12 +211,33 @@ export function parseExtendedParamLoc(raw: string): ExtendedParamLoc | null {
     if (!Number.isInteger(disp) || disp < 0 || disp > 4096) return null;
     return { kind: "stack_u8", disp, key: "stack:" + String(disp) };
   }
+  if (raw.startsWith("stack_u32:+")) {
+    const numStr = raw.slice(11);
+    if (numStr.length === 0 || !/^\d+$/.test(numStr)) return null;
+    const disp = Number(numStr);
+    if (!Number.isInteger(disp) || disp < 0 || disp > 4096 || disp % 4 !== 0) return null;
+    return { kind: "stack_u32", disp, key: "stack_u32:" + String(disp) };
+  }
   if (raw.startsWith("stack_u64:+")) {
     const numStr = raw.slice(11);
     if (numStr.length === 0 || !/^\d+$/.test(numStr)) return null;
     const disp = Number(numStr);
     if (!Number.isInteger(disp) || disp < 0 || disp > 4096 || disp % 8 !== 0) return null;
     return { kind: "stack_u64", disp, key: "stack_u64:" + String(disp) };
+  }
+  if (raw.startsWith("stack_f32:+")) {
+    const numStr = raw.slice(11);
+    if (numStr.length === 0 || !/^\d+$/.test(numStr)) return null;
+    const disp = Number(numStr);
+    if (!Number.isInteger(disp) || disp < 0 || disp > 4096 || disp % 4 !== 0) return null;
+    return { kind: "stack_f32", disp, key: "stack_f32:" + String(disp) };
+  }
+  if (raw.startsWith("stack_f64:+")) {
+    const numStr = raw.slice(11);
+    if (numStr.length === 0 || !/^\d+$/.test(numStr)) return null;
+    const disp = Number(numStr);
+    if (!Number.isInteger(disp) || disp < 0 || disp > 4096 || disp % 8 !== 0) return null;
+    return { kind: "stack_f64", disp, key: "stack_f64:" + String(disp) };
   }
   const colon = raw.indexOf(":");
   if (colon <= 0) return null;
@@ -196,6 +255,32 @@ export function parseExtendedParamLoc(raw: string): ExtendedParamLoc | null {
     return { kind: "vec_lut16", vecIdx: vInfo.idx, minBits: 512, key: "vec:" + String(vInfo.idx) };
   }
   return null;
+}
+
+/** Canonicalizes an x86-64 XMM FP register (`xmm0..xmm15`, with optional `_d0`/`_q0` lane tag) to `xmmN`. */
+export function canonicalX64FpRegBase(name: string): string | null {
+  const m = name.match(/^xmm(\d+)(?:_[dq]0)?$/);
+  if (m === null) return null;
+  const idx = Number(m[1]);
+  if (!Number.isInteger(idx) || idx < 0 || idx > 15) return null;
+  return "xmm" + String(idx);
+}
+
+export function isValidX64FpReg(name: string): boolean {
+  return canonicalX64FpRegBase(name) !== null;
+}
+
+/** Canonicalizes an AArch64 FP/SIMD register (`s0..s31`, `d0..d31`, `v0..v31`) to `vN`. */
+export function canonicalArm64FpRegBase(name: string): string | null {
+  const m = name.match(/^[sdv](\d+)$/);
+  if (m === null) return null;
+  const idx = Number(m[1]);
+  if (!Number.isInteger(idx) || idx < 0 || idx > 31) return null;
+  return "v" + String(idx);
+}
+
+export function isValidArm64FpReg(name: string): boolean {
+  return canonicalArm64FpRegBase(name) !== null;
 }
 
 export function isValidX64Reg(name: string): boolean {
@@ -275,6 +360,22 @@ export function validateX64LocForSort(
         ? `sort 'bool' requires an x86-64 flag (cf, zf, sf, of), got '${loc}'`
         : `sort 'bool' cannot bind to register '${loc}'`,
     };
+  }
+  if (sort === "f32" || sort === "f64" || sort === "vec4f") {
+    const fpBase = canonicalX64FpRegBase(loc);
+    if (fpBase === null) {
+      return { ok: false, message: `sort '${sort}' requires an x86-64 XMM register (xmm0..xmm15), got '${loc}'` };
+    }
+    if (sort === "f32" && loc.endsWith("_q0")) {
+      return { ok: false, message: `register '${loc}' does not match sort 'f32' (expected '${fpBase}' or '${fpBase}_d0')` };
+    }
+    if (sort === "f64" && loc.endsWith("_d0")) {
+      return { ok: false, message: `register '${loc}' does not match sort 'f64' (expected '${fpBase}' or '${fpBase}_q0')` };
+    }
+    if (sort === "vec4f" && (loc.endsWith("_d0") || loc.endsWith("_q0"))) {
+      return { ok: false, message: `register '${loc}' does not match sort 'vec4f' (expected '${fpBase}')` };
+    }
+    return { ok: true, key: "reg:" + fpBase };
   }
   if (sort !== "u8" && sort !== "u32" && sort !== "u64") {
     return { ok: false, message: `unsupported x86-64 binding sort '${sort}'` };
@@ -386,6 +487,22 @@ export function validateArm64LocForSort(
         : `sort 'bool' cannot bind to register '${loc}'`,
     };
   }
+  if (sort === "f32" || sort === "f64" || sort === "vec4f") {
+    const fpBase = canonicalArm64FpRegBase(loc);
+    if (fpBase === null) {
+      return { ok: false, message: `sort '${sort}' requires an AArch64 FP/SIMD register (s0..s31, d0..d31, or v0..v31), got '${loc}'` };
+    }
+    if (sort === "f32" && loc.startsWith("d")) {
+      return { ok: false, message: `register '${loc}' does not match sort 'f32' (expected 's${fpBase.slice(1)}' or '${fpBase}')` };
+    }
+    if (sort === "f64" && loc.startsWith("s")) {
+      return { ok: false, message: `register '${loc}' does not match sort 'f64' (expected 'd${fpBase.slice(1)}' or '${fpBase}')` };
+    }
+    if (sort === "vec4f" && !loc.startsWith("v")) {
+      return { ok: false, message: `register '${loc}' does not match sort 'vec4f' (expected '${fpBase}')` };
+    }
+    return { ok: true, key: "reg:" + fpBase };
+  }
   if (sort !== "u8" && sort !== "u32" && sort !== "u64") {
     return { ok: false, message: `unsupported AArch64 binding sort '${sort}'` };
   }
@@ -487,7 +604,7 @@ export function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget)
       const validX64 =
         canonicalX64RegBase(expr.name) !== null ||
         /^k[0-7]$/.test(expr.name) ||
-        /^[xyz]mm([0-9]|[12][0-9]|3[01])(_[bq]\d+)?$/.test(expr.name);
+        /^[xyz]mm([0-9]|[12][0-9]|3[01])(_[bdq]\d+)?$/.test(expr.name);
       if (!validX64) {
         return `register '${expr.name}' is not a valid linux-x86_64 register`;
       }
@@ -914,6 +1031,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       return { ok: false, code: "hints-invalid", message: "reg_bindings must be an object" };
     }
     const seenParamBase = new Map<string, string>();
+    const seenStackSpans: { lo: number; hi: number; name: string }[] = [];
     const deltaEdges = new Map<string, string>();
     for (let i = 0; i < rb.keys.length; i++) {
       const pname = rb.keys[i] as string;
@@ -957,13 +1075,16 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       const isWasmHintTarget =
         target === "wasm32" || target === "wasm64" || target === "wasm32-threads" || target === "wasm64-threads";
       const isWasm64HintTarget = target === "wasm64" || target === "wasm64-threads";
+      const parsedExt = rval !== null ? parseExtendedParamLoc(rval) : null;
       const validLoc =
         rval !== null &&
         (isWasmHintTarget
           ? isValidWasmLocal(rval) || isValidWasmHexAddr(rval, isWasm64HintTarget)
           : target === "linux-aarch64"
-            ? isValidArm64Reg(rval) || (parsed.minus === null && parseExtendedParamLoc(rval)?.kind === "stack_u64")
-            : isValidX64Reg(rval) || (parsed.minus === null && parseExtendedParamLoc(rval) !== null));
+            ? isValidArm64Reg(rval) ||
+              (parsed.minus === null && (isValidArm64FpReg(rval) || isStackParamLoc(parsedExt)))
+            : isValidX64Reg(rval) ||
+              (parsed.minus === null && (isValidX64FpReg(rval) || parsedExt !== null)));
       if (!validLoc || rval === null) {
         return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid ${target} binding` };
       }
@@ -983,36 +1104,47 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         }
         seenParamBase.set(key, pname);
       } else if (target === "linux-aarch64") {
-        const extLocArm = parseExtendedParamLoc(rval);
-        if (extLocArm !== null && extLocArm.kind === "stack_u64") {
-          const prev = seenParamBase.get(extLocArm.key);
-          if (prev !== undefined) {
+        if (isStackParamLoc(parsedExt)) {
+          const sw = extendedStackLocWidth(parsedExt) as 1 | 4 | 8;
+          const overlap = findOverlappingStackSpan(seenStackSpans, parsedExt.disp, parsedExt.disp + sw);
+          if (overlap !== null) {
             return {
               ok: false,
               code: "hints-duplicate-reg",
-              message: `reg_bindings maps both '${prev}' and '${pname}' to location '${extLocArm.key}'`,
+              message: `reg_bindings maps both '${overlap}' and '${pname}' to overlapping stack location '${rval}'`,
             };
           }
+          const reqSort = extendedStackLocSort(parsedExt) as SpecSort;
           for (let j = 0; j < spec.params.length; j++) {
             const sp = spec.params[j] as RoutineSpec["params"][number];
             if (sp.name !== pname) continue;
-            const pSort: SpecSort = sp.kind === "int" ? sp.sort : "u64";
-            if (pSort !== "u64") {
+            if (sp.abiReg !== undefined) {
+              return {
+                ok: false,
+                code: "hints-contract-mismatch",
+                message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${sp.abiReg}'`,
+              };
+            }
+            const pSort: SpecSort = sp.kind === "ptr" ? "u64" : sp.sort;
+            if (pSort !== reqSort) {
               return {
                 ok: false,
                 code: "hints-reg-sort-mismatch",
-                message: `reg_bindings['${pname}']: '${rval}' requires a u64 or ptr parameter`,
+                message: `reg_bindings['${pname}']: '${rval}' requires a ${reqSort} parameter`,
               };
             }
             break;
           }
-          seenParamBase.set(extLocArm.key, pname);
+          seenStackSpans.push({ lo: parsedExt.disp, hi: parsedExt.disp + sw, name: pname });
+          seenParamBase.set(parsedExt.key, pname);
           regBindings.push({ param: pname, reg: rval });
           continue;
         }
-        const base = canonicalArm64RegBase(rval);
+        const fpBase = canonicalArm64FpRegBase(rval);
+        const gprBase = canonicalArm64RegBase(rval);
+        const base = fpBase ?? gprBase;
         if (base === null) {
-          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid AArch64 GPR` };
+          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid AArch64 GPR or FP register` };
         }
         const prev = seenParamBase.get(base);
         if (prev !== undefined) {
@@ -1025,7 +1157,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         for (let j = 0; j < spec.params.length; j++) {
           const sp = spec.params[j] as RoutineSpec["params"][number];
           if (sp.name !== pname) continue;
-          const pSort: SpecSort = sp.kind === "int" ? sp.sort : "u64";
+          const pSort: SpecSort = sp.kind === "ptr" ? "u64" : sp.sort;
           if (sp.abiReg !== undefined && parsed.minus !== null) {
             return {
               ok: false,
@@ -1034,14 +1166,25 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
             };
           }
           if (sp.abiReg !== undefined) {
-            const cBase = canonicalArm64RegBase(sp.abiReg);
-            const expectedReg = cBase !== null ? arm64SubRegForSort(cBase, pSort) : null;
-            if (expectedReg !== null && rval !== expectedReg) {
-              return {
-                ok: false,
-                code: "hints-contract-mismatch",
-                message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${expectedReg}' (from '${sp.abiReg}')`,
-              };
+            if (pSort === "f32" || pSort === "f64" || pSort === "vec4f") {
+              const cFp = canonicalArm64FpRegBase(sp.abiReg);
+              if (cFp !== null && fpBase !== cFp) {
+                return {
+                  ok: false,
+                  code: "hints-contract-mismatch",
+                  message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${sp.abiReg}'`,
+                };
+              }
+            } else {
+              const cBase = canonicalArm64RegBase(sp.abiReg);
+              const expectedReg = cBase !== null ? arm64SubRegForSort(cBase, pSort) : null;
+              if (expectedReg !== null && rval !== expectedReg) {
+                return {
+                  ok: false,
+                  code: "hints-contract-mismatch",
+                  message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${expectedReg}' (from '${sp.abiReg}')`,
+                };
+              }
             }
           }
           const sortCheck = validateArm64LocForSort(rval, pSort, false);
@@ -1059,15 +1202,26 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
           deltaEdges.set(base, canonicalArm64RegBase(parsed.minus) as string);
         }
       } else {
-        const extLoc = parseExtendedParamLoc(rval);
-        if (extLoc !== null) {
-          const prev = seenParamBase.get(extLoc.key);
-          if (prev !== undefined) {
-            return {
-              ok: false,
-              code: "hints-duplicate-reg",
-              message: `reg_bindings maps both '${prev}' and '${pname}' to location '${extLoc.key}'`,
-            };
+        if (parsedExt !== null) {
+          const sw = extendedStackLocWidth(parsedExt);
+          if (sw !== null && isStackParamLoc(parsedExt)) {
+            const overlap = findOverlappingStackSpan(seenStackSpans, parsedExt.disp, parsedExt.disp + sw);
+            if (overlap !== null) {
+              return {
+                ok: false,
+                code: "hints-duplicate-reg",
+                message: `reg_bindings maps both '${overlap}' and '${pname}' to overlapping stack location '${rval}'`,
+              };
+            }
+          } else {
+            const prev = seenParamBase.get(parsedExt.key);
+            if (prev !== undefined) {
+              return {
+                ok: false,
+                code: "hints-duplicate-reg",
+                message: `reg_bindings maps both '${prev}' and '${pname}' to location '${parsedExt.key}'`,
+              };
+            }
           }
           for (let j = 0; j < spec.params.length; j++) {
             const sp = spec.params[j] as RoutineSpec["params"][number];
@@ -1079,7 +1233,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
                 message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${sp.abiReg}'`,
               };
             }
-            if (extLoc.kind === "vec_lut16") {
+            if (parsedExt.kind === "vec_lut16") {
               if (sp.kind !== "ptr" || sp.fixedSpan !== 16) {
                 return {
                   ok: false,
@@ -1087,13 +1241,14 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
                   message: `reg_bindings['${pname}']: '${rval}' requires a pointer parameter with fixed_span 16`,
                 };
               }
-            } else if (extLoc.kind === "stack_u64") {
-              const pSort: SpecSort = sp.kind === "int" ? sp.sort : "u64";
-              if (pSort !== "u64") {
+            } else if (isStackParamLoc(parsedExt)) {
+              const reqSort = extendedStackLocSort(parsedExt) as SpecSort;
+              const pSort: SpecSort = sp.kind === "ptr" ? "u64" : sp.sort;
+              if (pSort !== reqSort) {
                 return {
                   ok: false,
                   code: "hints-reg-sort-mismatch",
-                  message: `reg_bindings['${pname}']: '${rval}' requires a u64 or ptr parameter`,
+                  message: `reg_bindings['${pname}']: '${rval}' requires a ${reqSort} parameter`,
                 };
               }
             } else {
@@ -1107,11 +1262,16 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
             }
             break;
           }
-          seenParamBase.set(extLoc.key, pname);
+          if (sw !== null && isStackParamLoc(parsedExt)) {
+            seenStackSpans.push({ lo: parsedExt.disp, hi: parsedExt.disp + sw, name: pname });
+          }
+          seenParamBase.set(parsedExt.key, pname);
         } else {
-          const base = canonicalX64RegBase(rval);
+          const fpBase = canonicalX64FpRegBase(rval);
+          const gprBase = canonicalX64RegBase(rval);
+          const base = fpBase ?? gprBase;
           if (base === null) {
-            return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid x86-64 GPR` };
+            return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid x86-64 GPR or XMM register` };
           }
           const prev = seenParamBase.get(base);
           if (prev !== undefined) {
@@ -1124,7 +1284,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
           for (let j = 0; j < spec.params.length; j++) {
             const sp = spec.params[j] as RoutineSpec["params"][number];
             if (sp.name !== pname) continue;
-            const pSort: SpecSort = sp.kind === "int" ? sp.sort : "u64";
+            const pSort: SpecSort = sp.kind === "ptr" ? "u64" : sp.sort;
             if (sp.abiReg !== undefined && parsed.minus !== null) {
               return {
                 ok: false,
@@ -1133,14 +1293,25 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
               };
             }
             if (sp.abiReg !== undefined) {
-              const cBase = canonicalX64RegBase(sp.abiReg);
-              const expectedReg = cBase !== null ? subRegForSort(cBase, pSort) : null;
-              if (expectedReg !== null && rval !== expectedReg) {
-                return {
-                  ok: false,
-                  code: "hints-contract-mismatch",
-                  message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${expectedReg}' (from '${sp.abiReg}')`,
-                };
+              if (pSort === "f32" || pSort === "f64" || pSort === "vec4f") {
+                const cFp = canonicalX64FpRegBase(sp.abiReg);
+                if (cFp !== null && fpBase !== cFp) {
+                  return {
+                    ok: false,
+                    code: "hints-contract-mismatch",
+                    message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${sp.abiReg}'`,
+                  };
+                }
+              } else {
+                const cBase = canonicalX64RegBase(sp.abiReg);
+                const expectedReg = cBase !== null ? subRegForSort(cBase, pSort) : null;
+                if (expectedReg !== null && rval !== expectedReg) {
+                  return {
+                    ok: false,
+                    code: "hints-contract-mismatch",
+                    message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${expectedReg}' (from '${sp.abiReg}')`,
+                  };
+                }
               }
             }
             const sortCheck = validateX64LocForSort(rval, pSort, false);
@@ -1179,6 +1350,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       return { ok: false, code: "hints-invalid", message: "ret_bindings must be an object" };
     }
     const seenRetLoc = new Map<string, string>();
+    const seenRetStackSpans: { lo: number; hi: number; name: string }[] = [];
     for (let i = 0; i < retObj.keys.length; i++) {
       const rname = retObj.keys[i] as string;
       const parsedRet = parseBindingValue(retObj.values[i] as JsonValue, "minus_param", "reg");
@@ -1216,27 +1388,41 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         target === "wasm32" || target === "wasm64" || target === "wasm32-threads" || target === "wasm64-threads";
       const retStackLoc =
         lval !== null && parsedRet.minus === null ? parseExtendedParamLoc(lval) : null;
-      const isRetStackU64 = retStackLoc !== null && retStackLoc.kind === "stack_u64";
+      const isRetStack = isStackParamLoc(retStackLoc);
       const validRet =
         lval !== null &&
         (isWasmRetTarget
           ? isValidWasmLocal(lval)
           : target === "linux-aarch64"
-            ? isValidArm64Reg(lval) || isValidArm64Flag(lval) || isRetStackU64
-            : isValidX64Reg(lval) || isValidX64Flag(lval) || isRetStackU64);
+            ? isValidArm64Reg(lval) || isValidArm64FpReg(lval) || isValidArm64Flag(lval) || isRetStack
+            : isValidX64Reg(lval) || isValidX64FpReg(lval) || isValidX64Flag(lval) || isRetStack);
       if (!validRet || lval === null) {
         return { ok: false, code: "hints-invalid-reg", message: `ret_bindings['${rname}'] must be a valid ${target} result binding` };
       }
       let locKey: string;
-      if (isRetStackU64 && retStackLoc !== null) {
+      if (isRetStack && retStackLoc !== null) {
+        const sw = extendedStackLocWidth(retStackLoc) as 1 | 4 | 8;
+        const overlap = findOverlappingStackSpan(seenRetStackSpans, retStackLoc.disp, retStackLoc.disp + sw);
+        if (overlap !== null) {
+          return {
+            ok: false,
+            code: "hints-duplicate-reg",
+            message: `ret_bindings maps both '${overlap}' and '${rname}' to overlapping stack location '${lval}'`,
+          };
+        }
         locKey = retStackLoc.key;
       } else if (isWasmRetTarget) {
         locKey = lval.startsWith("local") ? "wasm:local" + String(Number(lval.slice(5))) : "wasm:" + lval;
       } else if (target === "linux-aarch64") {
         const cf = canonicalArm64Flag(lval);
-        locKey = cf !== null ? "flag:" + cf : "reg:" + (canonicalArm64RegBase(lval) ?? lval);
+        locKey =
+          cf !== null
+            ? "flag:" + cf
+            : "reg:" + (canonicalArm64FpRegBase(lval) ?? canonicalArm64RegBase(lval) ?? lval);
       } else {
-        locKey = isValidX64Flag(lval) ? "flag:" + lval : "reg:" + (canonicalX64RegBase(lval) ?? lval);
+        locKey = isValidX64Flag(lval)
+          ? "flag:" + lval
+          : "reg:" + (canonicalX64FpRegBase(lval) ?? canonicalX64RegBase(lval) ?? lval);
       }
       const prevRet = seenRetLoc.get(locKey);
       if (prevRet !== undefined) {
@@ -1260,21 +1446,41 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
             };
           }
           if (sr.abiReg !== undefined) {
-            const cBase = canonicalX64RegBase(sr.abiReg);
-            const expectedLoc = cBase !== null ? subRegForSort(cBase, sr.sort) : null;
-            if (expectedLoc !== null && lval !== expectedLoc) {
+            if (isRetStack) {
               return {
                 ok: false,
                 code: "hints-contract-mismatch",
-                message: `ret_bindings['${rname}'] = '${lval}' conflicts with contract register '${expectedLoc}' (from '${sr.abiReg}')`,
+                message: `ret_bindings['${rname}'] = '${lval}' conflicts with contract register '${sr.abiReg}'`,
               };
             }
+            if (sr.sort === "f32" || sr.sort === "f64" || sr.sort === "vec4f") {
+              const cFp = canonicalX64FpRegBase(sr.abiReg);
+              if (cFp !== null && canonicalX64FpRegBase(lval) !== cFp) {
+                return {
+                  ok: false,
+                  code: "hints-contract-mismatch",
+                  message: `ret_bindings['${rname}'] = '${lval}' conflicts with contract register '${sr.abiReg}'`,
+                };
+              }
+            } else {
+              const cBase = canonicalX64RegBase(sr.abiReg);
+              const expectedLoc = cBase !== null ? subRegForSort(cBase, sr.sort) : null;
+              if (expectedLoc !== null && lval !== expectedLoc) {
+                return {
+                  ok: false,
+                  code: "hints-contract-mismatch",
+                  message: `ret_bindings['${rname}'] = '${lval}' conflicts with contract register '${expectedLoc}' (from '${sr.abiReg}')`,
+                };
+              }
+            }
           }
-          const sortCheck = isRetStackU64
-            ? sr.sort === "u64"
-              ? { ok: true as const, key: locKey }
-              : { ok: false as const, message: `'${lval}' requires a u64 result` }
-            : validateX64LocForSort(lval, sr.sort, true);
+          const reqStackSort = isRetStack && retStackLoc !== null ? extendedStackLocSort(retStackLoc) : null;
+          const sortCheck =
+            reqStackSort !== null
+              ? sr.sort === reqStackSort
+                ? { ok: true as const, key: locKey }
+                : { ok: false as const, message: `'${lval}' requires a ${reqStackSort} result` }
+              : validateX64LocForSort(lval, sr.sort, true);
           if (!sortCheck.ok) {
             return {
               ok: false,
@@ -1296,21 +1502,41 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
             };
           }
           if (sr.abiReg !== undefined) {
-            const cBase = canonicalArm64RegBase(sr.abiReg);
-            const expectedLoc = cBase !== null ? arm64SubRegForSort(cBase, sr.sort) : null;
-            if (expectedLoc !== null && lval !== expectedLoc) {
+            if (isRetStack) {
               return {
                 ok: false,
                 code: "hints-contract-mismatch",
-                message: `ret_bindings['${rname}'] = '${lval}' conflicts with contract register '${expectedLoc}' (from '${sr.abiReg}')`,
+                message: `ret_bindings['${rname}'] = '${lval}' conflicts with contract register '${sr.abiReg}'`,
               };
             }
+            if (sr.sort === "f32" || sr.sort === "f64" || sr.sort === "vec4f") {
+              const cFp = canonicalArm64FpRegBase(sr.abiReg);
+              if (cFp !== null && canonicalArm64FpRegBase(lval) !== cFp) {
+                return {
+                  ok: false,
+                  code: "hints-contract-mismatch",
+                  message: `ret_bindings['${rname}'] = '${lval}' conflicts with contract register '${sr.abiReg}'`,
+                };
+              }
+            } else {
+              const cBase = canonicalArm64RegBase(sr.abiReg);
+              const expectedLoc = cBase !== null ? arm64SubRegForSort(cBase, sr.sort) : null;
+              if (expectedLoc !== null && lval !== expectedLoc) {
+                return {
+                  ok: false,
+                  code: "hints-contract-mismatch",
+                  message: `ret_bindings['${rname}'] = '${lval}' conflicts with contract register '${expectedLoc}' (from '${sr.abiReg}')`,
+                };
+              }
+            }
           }
-          const sortCheck = isRetStackU64
-            ? sr.sort === "u64"
-              ? { ok: true as const, key: locKey }
-              : { ok: false as const, message: `'${lval}' requires a u64 result` }
-            : validateArm64LocForSort(lval, sr.sort, true);
+          const reqStackSort = isRetStack && retStackLoc !== null ? extendedStackLocSort(retStackLoc) : null;
+          const sortCheck =
+            reqStackSort !== null
+              ? sr.sort === reqStackSort
+                ? { ok: true as const, key: locKey }
+                : { ok: false as const, message: `'${lval}' requires a ${reqStackSort} result` }
+              : validateArm64LocForSort(lval, sr.sort, true);
           if (!sortCheck.ok) {
             return {
               ok: false,
@@ -1320,6 +1546,10 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
           }
           break;
         }
+      }
+      if (isRetStack && retStackLoc !== null) {
+        const sw = extendedStackLocWidth(retStackLoc) as 1 | 4 | 8;
+        seenRetStackSpans.push({ lo: retStackLoc.disp, hi: retStackLoc.disp + sw, name: rname });
       }
       seenRetLoc.set(locKey, rname);
       retBindings.push(

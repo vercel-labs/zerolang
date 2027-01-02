@@ -2461,6 +2461,9 @@ function prepareProve(
   const abiFlag = flagValue(flags, "abi");
   const signatureFlag = flagValue(flags, "signature");
   const callerStackBytesFlag = flagValue(flags, "caller-stack-bytes");
+  const rodataHexFlag = flagValue(flags, "rodata-hex");
+  const rodataVaFlag = flagValue(flags, "rodata-va");
+  const codeVaFlag = flagValue(flags, "code-va");
   const explicitTargetFlag = flagValue(flags, "target");
 
   const hasElf = elfPath !== null && elfPath.length > 0;
@@ -3326,6 +3329,44 @@ function prepareProve(
     }
   }
 
+  let standaloneRodata: { codeVa: number; roVa: number; bytes: readonly number[]; sha256: string } | null = null;
+  if (rodataHexFlag !== null || rodataVaFlag !== null || codeVaFlag !== null) {
+    if (isWasmTarget) {
+      return donePrep(usageError("--rodata-hex, --rodata-va, and --code-va require linux-x86_64 or linux-aarch64"));
+    }
+    if (resolvedElfSymbol !== null || resolvedPeSymbol !== null || resolvedMachOSymbol !== null) {
+      return donePrep(usageError("--rodata-hex, --rodata-va, and --code-va cannot be used with --elf/--pe/--macho; read-only regions come from the container"));
+    }
+    if (rodataHexFlag === null || rodataVaFlag === null) {
+      return donePrep(usageError("standalone rodata requires both --rodata-hex and --rodata-va"));
+    }
+    const roParsed = parseHexSource(rodataHexFlag);
+    if (!roParsed.ok) {
+      return donePrep(usageError(`invalid --rodata-hex: ${roParsed.error.message}`));
+    }
+    const parseVa = (raw: string): number | null => {
+      const s = raw.trim();
+      let n = NaN;
+      if (/^0x[0-9a-fA-F]+$/.test(s)) n = parseInt(s.slice(2), 16);
+      else if (/^[0-9]+$/.test(s)) n = Number(s);
+      return Number.isSafeInteger(n) && n >= 0 ? n : null;
+    };
+    const roVa = parseVa(rodataVaFlag);
+    if (roVa === null) {
+      return donePrep(usageError(`invalid --rodata-va value: ${rodataVaFlag}`));
+    }
+    const cVa = codeVaFlag !== null ? parseVa(codeVaFlag) : 0;
+    if (cVa === null) {
+      return donePrep(usageError(`invalid --code-va value: ${codeVaFlag}`));
+    }
+    standaloneRodata = {
+      codeVa: cVa,
+      roVa,
+      bytes: roParsed.source.bytes,
+      sha256: sha256BytesHex(roParsed.source.bytes),
+    };
+  }
+
   const elfJumpTableCtx: JumpTableContext | null =
     resolvedElfSymbol !== null
       ? {
@@ -3333,7 +3374,13 @@ function prepareProve(
           roRegions: resolvedElfSymbol.roRegions,
           isPie: resolvedElfSymbol.elfType === "ET_DYN",
         }
-      : null;
+      : standaloneRodata !== null
+        ? {
+            codeVa: standaloneRodata.codeVa,
+            roRegions: [{ va: standaloneRodata.roVa, bytes: standaloneRodata.bytes }],
+            isPie: false,
+          }
+        : null;
 
   let sideChannelOk: SideChannelSuccess | null = null;
   if (isWasmTarget) {
@@ -4239,8 +4286,8 @@ function prepareProve(
 
   const rodataObj = parsedContract !== null ? parsedContract.rodata : null;
   const rodataOffset: number | null = rodataObj !== null ? Math.ceil(routineBytes.length / Math.max(1, rodataObj.align)) * Math.max(1, rodataObj.align) : null;
-  const rodataBytes: number | null = rodataObj !== null ? rodataObj.bytes : null;
-  const rodataSha256: string | null = rodataObj !== null ? rodataObj.sha256 : null;
+  const rodataBytes: number | null = rodataObj !== null ? rodataObj.bytes : (standaloneRodata !== null ? standaloneRodata.bytes.length : null);
+  const rodataSha256: string | null = rodataObj !== null ? rodataObj.sha256 : (standaloneRodata !== null ? standaloneRodata.sha256 : null);
   const elfSegmentAlign: number | null = rodataObj !== null ? Math.max(16, rodataObj.align) : null;
 
   const effectiveProfileId = smtOnlyGate ? "smt-only" : profile.id;

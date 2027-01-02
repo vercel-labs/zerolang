@@ -1,0 +1,1022 @@
+/**
+ * Focused positive and negative tests for native `zero prove` extensions:
+ *  - x86-64 VEX AVX/AVX2 & EVEX AVX-512 FP, FMA3 `(fp.fma rm ...)`, rounding (`vround*`),
+ *    and packed/scalar `cvt*` (while preserving fail-closed `--fp-model refuse` default)
+ *  - AArch64 NEON `cmode=15` (`fmov #imm`) and scalar `fmov #imm` per Arm DDI 0487 `AdvSIMDExpandImm`
+ *  - Standalone ARM64 `adr`/`adrp` and x86-64 RIP-relative `.rodata` loads without jump tables
+ *    (API + CLI `--rodata-hex`/`--rodata-va`/`--code-va`), with read-only & bounds enforcement
+ *  - Float XMM/V `reg_bindings`/`ret_bindings` + `stack_u32`/`stack_f32`/`stack_f64`
+ *  - Standard SysV AMD64 (>= 7 GPR / >= 9 XMM) and AAPCS64 (>= 9 GPR / >= 9 FP) positional
+ *    stack-arg fallback, with return-address protection and read-only stack-arg enforcement
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { parseProofHints } from "../../src/experimental/prove/hints.ts";
+import { parseAndValidateSpec } from "../../src/experimental/prove/schema.ts";
+import { emitArm64ProofVcs } from "../../src/experimental/prove/smt-arm64.ts";
+import { expandArm64FpImm32, expandArm64FpImm64Hi } from "../../src/experimental/prove/smt-fp-native.ts";
+import { emitX64ProofVcs } from "../../src/experimental/prove/smt-x64.ts";
+import { resolveSolver, runSmt2 } from "../../src/experimental/prove/solver.ts";
+import type { JumpTableContext } from "../../src/verify/jump-tables.ts";
+
+const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+const ZERO_BIN = process.env.ZERO_BIN;
+
+function runZero(args: string[]): { status: number; stdout: string; stderr: string } {
+  const cmd = ZERO_BIN !== undefined && ZERO_BIN.length > 0 ? ZERO_BIN : process.execPath;
+  const argv = ZERO_BIN !== undefined && ZERO_BIN.length > 0 ? args : [join(ROOT, "src/cli.ts"), ...args];
+  const r = spawnSync(cmd, argv, { encoding: "utf8" });
+  return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+}
+
+function arm64Words(words: readonly number[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = (words[i] as number) >>> 0;
+    out.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  }
+  return out;
+}
+
+function arm64NeonModImmWord(q: number, op: number, cmode: number, imm8: number, rd: number): number {
+  return (
+    ((q & 1) << 30) |
+    ((op & 1) << 29) |
+    (0x0f << 24) |
+    (((imm8 >>> 5) & 7) << 16) |
+    ((cmode & 0xf) << 12) |
+    (1 << 10) |
+    ((imm8 & 0x1f) << 5) |
+    (rd & 31)
+  ) >>> 0;
+}
+
+function arm64AdrpWord(rd: number, pageDelta: number): number {
+  const imm21 = pageDelta & 0x1fffff;
+  const immlo = imm21 & 3;
+  const immhi = (imm21 >>> 2) & 0x7ffff;
+  return (0x90000000 | (immlo << 29) | (immhi << 5) | (rd & 31)) >>> 0;
+}
+
+function arm64AddImmWord(rd: number, rn: number, imm12: number): number {
+  return (0x91000000 | ((imm12 & 0xfff) << 10) | ((rn & 31) << 5) | (rd & 31)) >>> 0;
+}
+
+function f64BytesLe(v: number): number[] {
+  const buf = new ArrayBuffer(8);
+  new DataView(buf).setFloat64(0, v, true);
+  return Array.from(new Uint8Array(buf));
+}
+
+function solveAllVcs(vcs: readonly { name: string; kind: "non_vacuity" | "proof"; smt2: string }[]): {
+  allUnsat: boolean;
+  firstSat: string | null;
+} {
+  const avail = resolveSolver("z3");
+  assert.equal(avail.ok, true, "Z3 must be installed for prove tests");
+  if (!avail.ok) return { allUnsat: false, firstSat: "no-solver" };
+  for (let i = 0; i < vcs.length; i++) {
+    const vc = vcs[i]!;
+    const res = runSmt2(avail.solver, vc.smt2, 25_000);
+    if (vc.kind === "non_vacuity") {
+      assert.equal(res.status, "sat", `non_vacuity VC ${vc.name} must be sat, got ${res.status}: ${res.detail}`);
+      continue;
+    }
+    if (res.status === "sat") return { allUnsat: false, firstSat: vc.name };
+    assert.equal(res.status, "unsat", `VC ${vc.name} returned ${res.status}: ${res.detail}`);
+  }
+  return { allUnsat: true, firstSat: null };
+}
+
+test("x86-64 FMA3 single-round semantics (vfmadd/vfmsub/vfnmadd/vfnmsub), double-rounding refutation, and --fp-model refuse default", () => {
+  // 1. Positive (full symbolic f32): vfmadd231ss xmm0, xmm1, xmm2; ret -> xmm0 = fma(xmm1, xmm2, xmm0)
+  const vfmadd231ss = [0xc4, 0xe2, 0x71, 0xb9, 0xc2, 0xc3];
+  const finiteThree = [
+    { op: "fp_is_finite", x: { op: "param", name: "acc" } },
+    { op: "fp_is_finite", x: { op: "param", name: "a" } },
+    { op: "fp_is_finite", x: { op: "param", name: "b" } },
+  ];
+  const fmaSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "acc", kind: "float", sort: "f32" },
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "out", sort: "f32" }],
+      requires: finiteThree,
+      ensures: [
+        {
+          op: "fp_eq",
+          a: { op: "result", name: "out" },
+          b: { op: "fp_fma", rm: "RNE", a: { op: "param", name: "a" }, b: { op: "param", name: "b" }, c: { op: "param", name: "acc" } },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(fmaSpec.ok, true, fmaSpec.ok ? "" : fmaSpec.message);
+  if (fmaSpec.ok) {
+    const em = emitX64ProofVcs(vfmadd231ss, fmaSpec.spec, null, false, true);
+    assert.equal(em.ok, true, em.ok ? "" : `${em.code}: ${em.message}`);
+    if (em.ok) {
+      const s = solveAllVcs(em.vcs);
+      assert.equal(s.allUnsat, true, `vfmadd231ss should prove single-round FMA (sat: ${String(s.firstSat)})`);
+    }
+  }
+
+  // 2. Negative: claiming vfmadd231ss equals double-rounded (a*b)+acc MUST be refuted!
+  const unfusedSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "acc", kind: "float", sort: "f32" },
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "out", sort: "f32" }],
+      requires: finiteThree,
+      ensures: [
+        {
+          op: "fp_eq",
+          a: { op: "result", name: "out" },
+          b: {
+            op: "fp_add",
+            rm: "RNE",
+            a: { op: "fp_mul", rm: "RNE", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+            b: { op: "param", name: "acc" },
+          },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(unfusedSpec.ok, true, unfusedSpec.ok ? "" : unfusedSpec.message);
+  if (unfusedSpec.ok) {
+    const em = emitX64ProofVcs(vfmadd231ss, unfusedSpec.spec, null, false, true);
+    assert.equal(em.ok, true);
+    if (em.ok) {
+      const s = solveAllVcs(em.vcs);
+      assert.equal(s.allUnsat, false, "vfmadd231ss must NOT prove double-rounded mul+add");
+    }
+  }
+
+  // 3. Positive: vfmsub231ss xmm0, xmm1, xmm2 -> fma(a, b, -acc)
+  const vfmsub231ss = [0xc4, 0xe2, 0x71, 0xbb, 0xc2, 0xc3];
+  const fmsubSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "acc", kind: "float", sort: "f32" },
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "out", sort: "f32" }],
+      requires: finiteThree,
+      ensures: [
+        {
+          op: "fp_eq",
+          a: { op: "result", name: "out" },
+          b: {
+            op: "fp_fma",
+            rm: "RNE",
+            a: { op: "param", name: "a" },
+            b: { op: "param", name: "b" },
+            c: { op: "fp_neg", x: { op: "param", name: "acc" } },
+          },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(fmsubSpec.ok, true, fmsubSpec.ok ? "" : fmsubSpec.message);
+  if (fmsubSpec.ok) {
+    const em = emitX64ProofVcs(vfmsub231ss, fmsubSpec.spec, null, false, true);
+    assert.equal(em.ok, true, em.ok ? "" : `${em.code}: ${em.message}`);
+    if (em.ok) assert.equal(solveAllVcs(em.vcs).allUnsat, true);
+  }
+
+  // 4. Positive: vfnmadd231ss xmm0, xmm1, xmm2 -> fma(-a, b, acc) & f64 vfmadd231sd exact single-round check
+  const vfnmadd231ss = [0xc4, 0xe2, 0x71, 0xbd, 0xc2, 0xc3];
+  const fnmaddSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "acc", kind: "float", sort: "f32" },
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "out", sort: "f32" }],
+      requires: finiteThree,
+      ensures: [
+        {
+          op: "fp_eq",
+          a: { op: "result", name: "out" },
+          b: {
+            op: "fp_fma",
+            rm: "RNE",
+            a: { op: "fp_neg", x: { op: "param", name: "a" } },
+            b: { op: "param", name: "b" },
+            c: { op: "param", name: "acc" },
+          },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(fnmaddSpec.ok, true, fnmaddSpec.ok ? "" : fnmaddSpec.message);
+  if (fnmaddSpec.ok) {
+    const em = emitX64ProofVcs(vfnmadd231ss, fnmaddSpec.spec, null, false, true);
+    assert.equal(em.ok, true, em.ok ? "" : `${em.code}: ${em.message}`);
+    if (em.ok) assert.equal(solveAllVcs(em.vcs).allUnsat, true);
+  }
+
+  // f64 vfmadd231sd exact single-round cancellation witness: (1 + 2^-27)*(1 + 2^-27) + (-1 - 2^-26) == 2^-54
+  // (double-rounding would round (1+2^-27)^2 to 1+2^-26 and cancel to 0.0!)
+  const vfmadd231sd = [0xc4, 0xe2, 0xf1, 0xb9, 0xc2, 0xc3];
+  const f64FmaWitnessSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "acc", kind: "float", sort: "f64" },
+        { name: "a", kind: "float", sort: "f64" },
+        { name: "b", kind: "float", sort: "f64" },
+      ],
+      returns: [{ name: "out", sort: "f64" }],
+      requires: [
+        { op: "fp_bit_eq", a: { op: "param", name: "a" }, b: { op: "lit", sort: "f64", v: "0x3ff0000002000000" } },   // 1 + 2^-27
+        { op: "fp_bit_eq", a: { op: "param", name: "b" }, b: { op: "lit", sort: "f64", v: "0x3ff0000002000000" } },   // 1 + 2^-27
+        { op: "fp_bit_eq", a: { op: "param", name: "acc" }, b: { op: "lit", sort: "f64", v: "0xbff0000004000000" } }, // -(1 + 2^-26)
+      ],
+      ensures: [
+        { op: "fp_bit_eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "f64", v: "0x3c90000000000000" } }, // 2^-54
+      ],
+    }),
+    null,
+  );
+  assert.equal(f64FmaWitnessSpec.ok, true, f64FmaWitnessSpec.ok ? "" : f64FmaWitnessSpec.message);
+  if (f64FmaWitnessSpec.ok) {
+    const em = emitX64ProofVcs(vfmadd231sd, f64FmaWitnessSpec.spec, null, false, true);
+    assert.equal(em.ok, true, em.ok ? "" : `${em.code}: ${em.message}`);
+    if (em.ok) assert.equal(solveAllVcs(em.vcs).allUnsat, true, "f64 vfmadd231sd must preserve exact 2^-54 cancellation term");
+  }
+
+  // 5. Negative (SAFETY invariant): integer-signature routine containing FMA3 under default fpModel="refuse" MUST still fail closed!
+  const intOnlySpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "out", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "x" } }],
+    }),
+    null,
+  );
+  assert.equal(intOnlySpec.ok, true, intOnlySpec.ok ? "" : intOnlySpec.message);
+  if (intOnlySpec.ok) {
+    // vfmadd231sd xmm0, xmm1, xmm2; mov rax, rdi; ret
+    const code = [0xc4, 0xe2, 0xf1, 0xb9, 0xc2, 0x48, 0x89, 0xf8, 0xc3];
+    const refused = emitX64ProofVcs(code, intOnlySpec.spec, null, false, true, [], null, null, "refuse");
+    assert.equal(refused.ok, false, "integer-signature routine using FMA3 must fail closed under default --fp-model refuse");
+    if (!refused.ok) assert.equal(refused.code, "prove-unmodeled-insn");
+    // Explicitly opting into --fp-model ieee lowers the FMA3 and proves cleanly.
+    const optedIn = emitX64ProofVcs(code, intOnlySpec.spec, null, false, true, [], null, null, "ieee");
+    assert.equal(optedIn.ok, true, optedIn.ok ? "" : `${optedIn.code}: ${optedIn.message}`);
+    if (optedIn.ok) assert.equal(solveAllVcs(optedIn.vcs).allUnsat, true);
+  }
+});
+
+test("x86-64 AVX2 256-bit FP, EVEX AVX-512 masked FP, vround*, and packed/scalar cvt*", () => {
+  // 1. AVX2 256-bit vbroadcastss ymm0, xmm0; vaddps ymm0, ymm0, ymm0; vextractf128 xmm0, ymm0, 1; vzeroupper; ret
+  const avx2Code = [
+    0xc4, 0xe2, 0x7d, 0x18, 0xc0, // vbroadcastss ymm0, xmm0
+    0xc5, 0xfc, 0x58, 0xc0,       // vaddps ymm0, ymm0, ymm0
+    0xc4, 0xe3, 0x7d, 0x19, 0xc0, 0x01, // vextractf128 xmm0, ymm0, 1
+    0xc5, 0xf8, 0x77,             // vzeroupper
+    0xc3,                         // ret
+  ];
+  const f32DoubleSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "float", sort: "f32" }],
+      returns: [{ name: "out", sort: "f32" }],
+      requires: [{ op: "fp_is_finite", x: { op: "param", name: "x" } }],
+      ensures: [
+        {
+          op: "fp_eq",
+          a: { op: "result", name: "out" },
+          b: { op: "fp_add", rm: "RNE", a: { op: "param", name: "x" }, b: { op: "param", name: "x" } },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(f32DoubleSpec.ok, true, f32DoubleSpec.ok ? "" : f32DoubleSpec.message);
+  if (f32DoubleSpec.ok) {
+    const em = emitX64ProofVcs(avx2Code, f32DoubleSpec.spec, null, false, true);
+    assert.equal(em.ok, true, em.ok ? "" : `${em.code}: ${em.message}`);
+    if (em.ok) assert.equal(solveAllVcs(em.vcs).allUnsat, true, "AVX2 256-bit vaddps + vextractf128 must prove");
+  }
+
+  // 2. EVEX AVX-512 zero-masked vfmadd231ps zmm0{k1}{z}, zmm1, zmm2 with k1=1 (lane 0 active: 2*3+1=7, lane 1 zeroed)
+  //    plus negative control (claiming lane 0 == 6.0 is refuted) and EVEX 512-bit vmulps{k1}{z} symbolic proof!
+  const evexCode = [0xc5, 0xf8, 0x92, 0xcf, 0x62, 0xf2, 0x75, 0xc9, 0xb8, 0xc2, 0xc3];
+  const evexSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "mask", kind: "int", sort: "u32" },
+        { name: "acc", kind: "float", sort: "vec4f" },
+        { name: "a", kind: "float", sort: "vec4f" },
+        { name: "b", kind: "float", sort: "vec4f" },
+      ],
+      returns: [{ name: "out", sort: "vec4f" }],
+      requires: [
+        { op: "eq", a: { op: "param", name: "mask" }, b: { op: "lit", sort: "u32", v: "1" } },
+        { op: "fp_bit_eq", a: { op: "vec4f_lane", x: { op: "param", name: "a" }, lane: 0 }, b: { op: "lit", sort: "f32", v: "0x40000000" } },   // 2.0f
+        { op: "fp_bit_eq", a: { op: "vec4f_lane", x: { op: "param", name: "b" }, lane: 0 }, b: { op: "lit", sort: "f32", v: "0x40400000" } },   // 3.0f
+        { op: "fp_bit_eq", a: { op: "vec4f_lane", x: { op: "param", name: "acc" }, lane: 0 }, b: { op: "lit", sort: "f32", v: "0x3f800000" } }, // 1.0f
+      ],
+      ensures: [
+        {
+          op: "fp_bit_eq",
+          a: { op: "vec4f_lane", x: { op: "result", name: "out" }, lane: 0 },
+          b: { op: "lit", sort: "f32", v: "0x40e00000" }, // 7.0f
+        },
+        {
+          op: "fp_bit_eq",
+          a: { op: "vec4f_lane", x: { op: "result", name: "out" }, lane: 1 },
+          b: { op: "lit", sort: "f32", v: "0x00000000" },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(evexSpec.ok, true, evexSpec.ok ? "" : evexSpec.message);
+  if (evexSpec.ok) {
+    const em = emitX64ProofVcs(evexCode, evexSpec.spec, null, false, true);
+    assert.equal(em.ok, true, em.ok ? "" : `${em.code}: ${em.message}`);
+    if (em.ok) assert.equal(solveAllVcs(em.vcs).allUnsat, true, "EVEX zero-masked vfmadd231ps must prove lane 0 FMA and lane 1 zeroing");
+  }
+  // Full-symbolic EVEX 512-bit vmulps zmm0{k1}{z}, zmm0, zmm1 (62 f1 7c c9 59 c1)
+  const evexMulCode = [0xc5, 0xf8, 0x92, 0xcf, 0x62, 0xf1, 0x7c, 0xc9, 0x59, 0xc1, 0xc3];
+  const evexMulSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "mask", kind: "int", sort: "u32" },
+        { name: "a", kind: "float", sort: "vec4f" },
+        { name: "b", kind: "float", sort: "vec4f" },
+      ],
+      returns: [{ name: "out", sort: "vec4f" }],
+      requires: [
+        { op: "eq", a: { op: "param", name: "mask" }, b: { op: "lit", sort: "u32", v: "1" } },
+        { op: "fp_is_finite", x: { op: "vec4f_lane", x: { op: "param", name: "a" }, lane: 0 } },
+        { op: "fp_is_finite", x: { op: "vec4f_lane", x: { op: "param", name: "b" }, lane: 0 } },
+      ],
+      ensures: [
+        {
+          op: "fp_eq",
+          a: { op: "vec4f_lane", x: { op: "result", name: "out" }, lane: 0 },
+          b: {
+            op: "fp_mul",
+            rm: "RNE",
+            a: { op: "vec4f_lane", x: { op: "param", name: "a" }, lane: 0 },
+            b: { op: "vec4f_lane", x: { op: "param", name: "b" }, lane: 0 },
+          },
+        },
+        {
+          op: "fp_bit_eq",
+          a: { op: "vec4f_lane", x: { op: "result", name: "out" }, lane: 1 },
+          b: { op: "lit", sort: "f32", v: "0x00000000" },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(evexMulSpec.ok, true, evexMulSpec.ok ? "" : evexMulSpec.message);
+  if (evexMulSpec.ok) {
+    const em = emitX64ProofVcs(evexMulCode, evexMulSpec.spec, null, false, true);
+    assert.equal(em.ok, true, em.ok ? "" : `${em.code}: ${em.message}`);
+    if (em.ok) assert.equal(solveAllVcs(em.vcs).allUnsat, true, "EVEX zero-masked vmulps must prove symbolic lane 0 mul and lane 1 zeroing");
+  }
+
+  // 3. vroundsd imm8=1 (floor / RTN) over symbolic interval [-2.0 < x <= -1.0] -> -2.0 (while ceil would be -1.0!)
+  const vroundFloor = [0xc4, 0xe3, 0x79, 0x0b, 0xc0, 0x01, 0xc3];
+  const floorSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "float", sort: "f64" }],
+      returns: [{ name: "out", sort: "f64" }],
+      requires: [
+        { op: "fp_ge", a: { op: "param", name: "x" }, b: { op: "lit", sort: "f64", v: "0xc000000000000000" } }, // >= -2.0
+        { op: "fp_lt", a: { op: "param", name: "x" }, b: { op: "lit", sort: "f64", v: "0xbff0000000000000" } }, // < -1.0
+      ],
+      ensures: [
+        { op: "fp_bit_eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "f64", v: "0xc000000000000000" } }, // == -2.0
+      ],
+    }),
+    null,
+  );
+  const wrongCeilSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "float", sort: "f64" }],
+      returns: [{ name: "out", sort: "f64" }],
+      requires: [
+        { op: "fp_gt", a: { op: "param", name: "x" }, b: { op: "lit", sort: "f64", v: "0xc000000000000000" } }, // > -2.0
+        { op: "fp_lt", a: { op: "param", name: "x" }, b: { op: "lit", sort: "f64", v: "0xbff0000000000000" } }, // < -1.0
+      ],
+      ensures: [
+        { op: "fp_bit_eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "f64", v: "0xbff0000000000000" } }, // == -1.0 (false for floor!)
+      ],
+    }),
+    null,
+  );
+  assert.equal(floorSpec.ok, true, floorSpec.ok ? "" : floorSpec.message);
+  assert.equal(wrongCeilSpec.ok, true, wrongCeilSpec.ok ? "" : wrongCeilSpec.message);
+  if (floorSpec.ok && wrongCeilSpec.ok) {
+    const emOk = emitX64ProofVcs(vroundFloor, floorSpec.spec, null, false, true);
+    assert.equal(emOk.ok, true, emOk.ok ? "" : `${emOk.code}: ${emOk.message}`);
+    if (emOk.ok) assert.equal(solveAllVcs(emOk.vcs).allUnsat, true, "vroundsd imm8=1 must prove floor(-2 <= x < -1) == -2");
+
+    const emBad = emitX64ProofVcs(vroundFloor, wrongCeilSpec.spec, null, false, true);
+    assert.equal(emBad.ok, true);
+    if (emBad.ok) assert.equal(solveAllVcs(emBad.vcs).allUnsat, false, "vroundsd floor must NOT prove ceil");
+  }
+
+  // 4. Packed cvtdq2ps + cvttps2dq round-trip on small non-negative integers + NaN -> 0x80000000 indefinite check
+  const packedCvtCode = [
+    0xc5, 0xf9, 0x6e, 0xc7, // vmovd xmm0, edi
+    0x0f, 0x5b, 0xc0,       // cvtdq2ps xmm0, xmm0
+    0xf3, 0x0f, 0x5b, 0xc0, // cvttps2dq xmm0, xmm0
+    0xc5, 0xf9, 0x7e, 0xc0, // vmovd eax, xmm0
+    0xc3,                   // ret
+  ];
+  const packedCvtSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "out", sort: "u32" }],
+      requires: [{ op: "ule", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: "1000000" } }],
+      ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "x" } }],
+    }),
+    null,
+  );
+  assert.equal(packedCvtSpec.ok, true, packedCvtSpec.ok ? "" : packedCvtSpec.message);
+  if (packedCvtSpec.ok) {
+    const em = emitX64ProofVcs(packedCvtCode, packedCvtSpec.spec, null, false, true, [], null, null, "ieee");
+    assert.equal(em.ok, true, em.ok ? "" : `${em.code}: ${em.message}`);
+    if (em.ok) assert.equal(solveAllVcs(em.vcs).allUnsat, true, "packed cvtdq2ps + cvttps2dq exact round-trip must prove");
+  }
+
+  // Negative: cvttps2dq on NaN returns 0x80000000 (claiming 0 must be refuted!)
+  const cvtNanCode = [0xf3, 0x0f, 0x5b, 0xc0, 0xc5, 0xf9, 0x7e, 0xc0, 0xc3];
+  const cvtNanWrongSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "float", sort: "f32" }],
+      returns: [{ name: "out", sort: "u32" }],
+      requires: [{ op: "fp_is_nan", x: { op: "param", name: "x" } }],
+      ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u32", v: "0" } }],
+    }),
+    null,
+  );
+  assert.equal(cvtNanWrongSpec.ok, true, cvtNanWrongSpec.ok ? "" : cvtNanWrongSpec.message);
+  if (cvtNanWrongSpec.ok) {
+    const em = emitX64ProofVcs(cvtNanCode, cvtNanWrongSpec.spec, null, false, true, [], null, null, "ieee");
+    assert.equal(em.ok, true);
+    if (em.ok) assert.equal(solveAllVcs(em.vcs).allUnsat, false, "cvttps2dq(NaN) == 0 must be refuted (Intel SDM indefinite 0x80000000)");
+  }
+});
+
+test("AArch64 NEON cmode=15 (AdvSIMDExpandImm) and scalar fmov #imm: positive proofs and UNDEFINED Q=0 refusal", () => {
+  // Unit-check exact Arm DDI 0487 VFPExpandImm bit patterns
+  assert.equal(expandArm64FpImm32(0x70), 0x3f800000); // +1.0f
+  assert.equal(expandArm64FpImm32(0x00), 0x40000000); // +2.0f
+  assert.equal(expandArm64FpImm32(0xf0), 0xbf800000); // -1.0f
+  assert.equal(expandArm64FpImm32(0xe0), 0xbf000000); // -0.5f
+  assert.equal(expandArm64FpImm64Hi(0x70), 0x3ff00000); // +1.0
+  assert.equal(expandArm64FpImm64Hi(0x78), 0x3ff80000); // +1.5
+  assert.equal(expandArm64FpImm64Hi(0xe0), 0xbfe00000); // -0.5
+
+  // 1. Positive: fmov v1.4s, #1.0 (cmode=15, op=0, Q=1, imm8=0x70); fadd v0.4s, v0.4s, v1.4s; ret
+  const neonFmov4s = arm64Words([
+    arm64NeonModImmWord(1, 0, 15, 0x70, 1), // fmov v1.4s, #1.0
+    0x4e21d400,                             // fadd v0.4s, v0.4s, v1.4s
+    0xd65f03c0,                             // ret
+  ]);
+  const addOneVecSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "float", sort: "vec4f" }],
+      returns: [{ name: "out", sort: "vec4f" }],
+      requires: [0, 1, 2, 3].map((lane) => ({
+        op: "fp_is_finite",
+        x: { op: "vec4f_lane", x: { op: "param", name: "x" }, lane },
+      })),
+      ensures: [0, 1, 2, 3].map((lane) => ({
+        op: "fp_eq",
+        a: { op: "vec4f_lane", x: { op: "result", name: "out" }, lane },
+        b: {
+          op: "fp_add",
+          rm: "RNE",
+          a: { op: "vec4f_lane", x: { op: "param", name: "x" }, lane },
+          b: { op: "lit", sort: "f32", v: "0x3f800000" },
+        },
+      })),
+    }),
+    null,
+  );
+  assert.equal(addOneVecSpec.ok, true, addOneVecSpec.ok ? "" : addOneVecSpec.message);
+  if (addOneVecSpec.ok) {
+    const em = emitArm64ProofVcs(neonFmov4s, addOneVecSpec.spec, null, false, true);
+    assert.equal(em.ok, true, em.ok ? "" : `${em.code}: ${em.message}`);
+    if (em.ok) assert.equal(solveAllVcs(em.vcs).allUnsat, true, "NEON fmov v1.4s, #1.0 + fadd.4s must prove");
+  }
+
+  // 2. Positive: fmov v0.2d, #1.5 (cmode=15, op=1, Q=1, imm8=0x78); ret
+  const neonFmov2d = arm64Words([
+    arm64NeonModImmWord(1, 1, 15, 0x78, 0),
+    0xd65f03c0,
+  ]);
+  const f64ConstSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [],
+      returns: [{ name: "out", sort: "f64" }],
+      requires: [],
+      ensures: [
+        { op: "fp_bit_eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "f64", v: "0x3ff8000000000000" } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(f64ConstSpec.ok, true, f64ConstSpec.ok ? "" : f64ConstSpec.message);
+  if (f64ConstSpec.ok) {
+    const em = emitArm64ProofVcs(neonFmov2d, f64ConstSpec.spec, null, false, true);
+    assert.equal(em.ok, true, em.ok ? "" : `${em.code}: ${em.message}`);
+    if (em.ok) assert.equal(solveAllVcs(em.vcs).allUnsat, true, "NEON fmov v0.2d, #1.5 must prove");
+  }
+
+  // 3. Positive: scalar fmov s0, #2.0 (0x1e201000); ret
+  const scalarFmov = arm64Words([0x1e201000, 0xd65f03c0]);
+  const f32TwoSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [],
+      returns: [{ name: "out", sort: "f32" }],
+      requires: [],
+      ensures: [
+        { op: "fp_bit_eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "f32", v: "0x40000000" } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(f32TwoSpec.ok, true, f32TwoSpec.ok ? "" : f32TwoSpec.message);
+  if (f32TwoSpec.ok) {
+    const em = emitArm64ProofVcs(scalarFmov, f32TwoSpec.spec, null, false, true);
+    assert.equal(em.ok, true, em.ok ? "" : `${em.code}: ${em.message}`);
+    if (em.ok) assert.equal(solveAllVcs(em.vcs).allUnsat, true, "scalar fmov s0, #2.0 must prove");
+  }
+
+  // 4. Negative: UNDEFINED encoding cmode=15, op=1, Q=0 MUST fail closed!
+  const undefFmov = arm64Words([arm64NeonModImmWord(0, 1, 15, 0x70, 0), 0xd65f03c0]);
+  if (f64ConstSpec.ok) {
+    const em = emitArm64ProofVcs(undefFmov, f64ConstSpec.spec, null, false, true);
+    assert.equal(em.ok, false, "cmode=15, op=1, Q=0 is UNDEFINED per Arm DDI 0487 and must fail closed");
+  }
+
+  // 5. Negative: wrong constant (1.5 != 2.0) must be refuted!
+  const f64WrongSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [],
+      returns: [{ name: "out", sort: "f64" }],
+      requires: [],
+      ensures: [
+        { op: "fp_bit_eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "f64", v: "0x4000000000000000" } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(f64WrongSpec.ok, true, f64WrongSpec.ok ? "" : f64WrongSpec.message);
+  if (f64WrongSpec.ok) {
+    const em = emitArm64ProofVcs(neonFmov2d, f64WrongSpec.spec, null, false, true);
+    assert.equal(em.ok, true);
+    if (em.ok) assert.equal(solveAllVcs(em.vcs).allUnsat, false, "fmov #1.5 claiming #2.0 must be refuted");
+  }
+});
+
+test("Standalone ARM64 adrp rodata and x86-64 RIP-relative rodata without jump tables (positive + negative)", () => {
+  const roBytes = f64BytesLe(3.5); // 0x400c000000000000
+  const codeVa = 0x1000;
+  const roVa = 0x2000;
+  const roCtx: JumpTableContext = { codeVa, roRegions: [{ va: roVa, bytes: roBytes }], isPie: false };
+
+  const addConstSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "float", sort: "f64" }],
+      returns: [{ name: "out", sort: "f64" }],
+      requires: [{ op: "fp_is_finite", x: { op: "param", name: "x" } }],
+      ensures: [
+        {
+          op: "fp_eq",
+          a: { op: "result", name: "out" },
+          b: { op: "fp_add", rm: "RNE", a: { op: "param", name: "x" }, b: { op: "lit", sort: "f64", v: "0x400c000000000000" } },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(addConstSpec.ok, true, addConstSpec.ok ? "" : addConstSpec.message);
+  if (!addConstSpec.ok) return;
+
+  // 1. Positive ARM64: adrp x1, #1; add x1, x1, #0; ldr d1, [x1]; fadd d0, d0, d1; ret
+  const arm64RoCode = arm64Words([
+    arm64AdrpWord(1, 1),      // adrp x1, #0x2000
+    arm64AddImmWord(1, 1, 0), // add x1, x1, #0
+    0xfd400021,               // ldr d1, [x1]
+    0x1e612800,               // fadd d0, d0, d1
+    0xd65f03c0,               // ret
+  ]);
+  const armEm = emitArm64ProofVcs(arm64RoCode, addConstSpec.spec, null, false, true, [], null, roCtx);
+  assert.equal(armEm.ok, true, armEm.ok ? "" : `${armEm.code}: ${armEm.message}`);
+  if (armEm.ok) assert.equal(solveAllVcs(armEm.vcs).allUnsat, true, "ARM64 standalone adrp rodata load must prove");
+
+  // 2. Positive x86-64 parity: vaddsd xmm0, xmm0, [rip + 0x0ff8]; ret
+  const x64RoCode = [0xc5, 0xfb, 0x58, 0x05, 0xf8, 0x0f, 0x00, 0x00, 0xc3];
+  const x64Em = emitX64ProofVcs(x64RoCode, addConstSpec.spec, null, false, true, [], null, roCtx);
+  assert.equal(x64Em.ok, true, x64Em.ok ? "" : `${x64Em.code}: ${x64Em.message}`);
+  if (x64Em.ok) assert.equal(solveAllVcs(x64Em.vcs).allUnsat, true, "x86-64 standalone RIP-relative FP rodata load must prove");
+
+  // 3. Negative: without rodata context, ARM64 adrp MUST still fail closed!
+  const armNoCtx = emitArm64ProofVcs(arm64RoCode, addConstSpec.spec, null, false, true);
+  assert.equal(armNoCtx.ok, false);
+  if (!armNoCtx.ok) assert.equal(armNoCtx.code, "prove-unmodeled-insn");
+
+  // 4. Negative: writing into standalone rodata via adrp MUST fail memory-safety VC!
+  const armWriteRo = arm64Words([
+    arm64AdrpWord(1, 1),
+    arm64AddImmWord(1, 1, 0),
+    0xf9000020, // str x0, [x1] -> illegal write to read-only rodata!
+    0xd65f03c0,
+  ]);
+  const writeRoSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "out", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "x" } }],
+    }),
+    null,
+  );
+  assert.equal(writeRoSpec.ok, true);
+  if (writeRoSpec.ok) {
+    const emW = emitArm64ProofVcs(armWriteRo, writeRoSpec.spec, null, false, true, [], null, roCtx);
+    assert.equal(emW.ok, true);
+    if (emW.ok) assert.equal(solveAllVcs(emW.vcs).allUnsat, false, "writing to standalone rodata must be refuted");
+  }
+
+  // 5. Negative: OOB read past 8-byte rodata (`ldr d1, [x1, #8]`) MUST fail memory-safety VC!
+  const armOobRo = arm64Words([
+    arm64AdrpWord(1, 1),
+    arm64AddImmWord(1, 1, 0),
+    0xfd400421, // ldr d1, [x1, #8] -> OOB past 8-byte rodata!
+    0x1e612800,
+    0xd65f03c0,
+  ]);
+  const emOob = emitArm64ProofVcs(armOobRo, addConstSpec.spec, null, false, true, [], null, roCtx);
+  assert.equal(emOob.ok, true);
+  if (emOob.ok) assert.equal(solveAllVcs(emOob.vcs).allUnsat, false, "OOB read past standalone rodata must be refuted");
+
+  // 6. CLI end-to-end check: `zero prove --target linux-aarch64 --rodata-hex ... --rodata-va 0x2000 --code-va 0x1000`
+  const tmp = mkdtempSync(join(tmpdir(), "zl-prove-rodata-"));
+  try {
+    const hexFile = join(tmp, "ro.hex");
+    const specFile = join(tmp, "ro.spec.json");
+    writeFileSync(hexFile, arm64RoCode.map((b) => b.toString(16).padStart(2, "0")).join(" ") + "\n");
+    writeFileSync(
+      specFile,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "float", sort: "f64" }],
+        returns: [{ name: "out", sort: "f64" }],
+        requires: [{ op: "fp_is_finite", x: { op: "param", name: "x" } }],
+        ensures: [
+          {
+            op: "fp_eq",
+            a: { op: "result", name: "out" },
+            b: { op: "fp_add", rm: "RNE", a: { op: "param", name: "x" }, b: { op: "lit", sort: "f64", v: "0x400c000000000000" } },
+          },
+        ],
+      }),
+    );
+    const roHex = roBytes.map((b) => b.toString(16).padStart(2, "0")).join(" ");
+    const cliRes = runZero([
+      "prove",
+      "--target",
+      "linux-aarch64",
+      "--hex",
+      hexFile,
+      "--spec",
+      specFile,
+      "--smt-only",
+      "--fp-model",
+      "ieee",
+      "--rodata-hex",
+      roHex,
+      "--rodata-va",
+      "0x2000",
+      "--code-va",
+      "0x1000",
+      "--no-cache",
+      "--solver",
+      "z3",
+      "--json",
+    ]);
+    assert.equal(cliRes.status, 0, `CLI standalone rodata prove failed: ${cliRes.stdout}${cliRes.stderr}`);
+    const parsed = JSON.parse(cliRes.stdout) as { ok: boolean; verdict: string; rodata_bytes: number; rodata_sha256: string };
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.verdict, "PROVED");
+    assert.equal(parsed.rodata_bytes, 8);
+    assert.ok(parsed.rodata_sha256.startsWith("sha256:"));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("Float hint reg_bindings/ret_bindings (XMM/V) and stack_u32/f32/f64 (positive + negative)", () => {
+  const twoF64Spec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f64" },
+        { name: "b", kind: "float", sort: "f64" },
+      ],
+      returns: [{ name: "out", sort: "f64" }],
+      requires: [
+        { op: "fp_is_finite", x: { op: "param", name: "a" } },
+        { op: "fp_is_finite", x: { op: "param", name: "b" } },
+      ],
+      ensures: [
+        { op: "fp_eq", a: { op: "result", name: "out" }, b: { op: "fp_add", rm: "RNE", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(twoF64Spec.ok, true, twoF64Spec.ok ? "" : twoF64Spec.message);
+  if (!twoF64Spec.ok) return;
+
+  // 1. Positive x64: a -> xmm2, b -> stack_f64:+8, out -> xmm1
+  const x64Hints = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      reg_bindings: { a: "xmm2", b: "stack_f64:+8" },
+      ret_bindings: { out: "xmm1" },
+    }),
+    twoF64Spec.spec,
+  );
+  assert.equal(x64Hints.ok, true, x64Hints.ok ? "" : `${x64Hints.code}: ${x64Hints.message}`);
+  if (x64Hints.ok) {
+    // vaddsd xmm1, xmm2, [rsp + 8]; ret
+    const code = [0xc5, 0xeb, 0x58, 0x4c, 0x24, 0x08, 0xc3];
+    const em = emitX64ProofVcs(code, twoF64Spec.spec, x64Hints.hints, false, true);
+    assert.equal(em.ok, true, em.ok ? "" : `${em.code}: ${em.message}`);
+    if (em.ok) assert.equal(solveAllVcs(em.vcs).allUnsat, true);
+  }
+
+  // 2. Positive ARM64: a -> d2, b -> stack_f64:+0, out -> d1
+  const armHints = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-aarch64",
+      reg_bindings: { a: "d2", b: "stack_f64:+0" },
+      ret_bindings: { out: "d1" },
+    }),
+    twoF64Spec.spec,
+  );
+  assert.equal(armHints.ok, true, armHints.ok ? "" : `${armHints.code}: ${armHints.message}`);
+  if (armHints.ok) {
+    // ldr d3, [sp]; fadd d1, d2, d3; ret
+    const code = arm64Words([0xfd4003e3, 0x1e632841, 0xd65f03c0]);
+    const em = emitArm64ProofVcs(code, twoF64Spec.spec, armHints.hints, false, true);
+    assert.equal(em.ok, true, em.ok ? "" : `${em.code}: ${em.message}`);
+    if (em.ok) assert.equal(solveAllVcs(em.vcs).allUnsat, true);
+  }
+
+  // 3. Negative: sort mismatches (stack_f32 for f64, s0 for f64, xmm0_d0 for f64) MUST fail closed!
+  const badSort1 = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      reg_bindings: { a: "xmm0_d0", b: "stack_f64:+8" },
+    }),
+    twoF64Spec.spec,
+  );
+  assert.equal(badSort1.ok, false);
+  if (!badSort1.ok) assert.equal(badSort1.code, "hints-reg-sort-mismatch");
+
+  const badSort2 = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-aarch64",
+      reg_bindings: { a: "s0", b: "stack_f64:+0" },
+    }),
+    twoF64Spec.spec,
+  );
+  assert.equal(badSort2.ok, false);
+  if (!badSort2.ok) assert.equal(badSort2.code, "hints-reg-sort-mismatch");
+
+  const badStackSort = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      reg_bindings: { a: "xmm0", b: "stack_f32:+8" },
+    }),
+    twoF64Spec.spec,
+  );
+  assert.equal(badStackSort.ok, false);
+  if (!badStackSort.ok) assert.equal(badStackSort.code, "hints-reg-sort-mismatch");
+
+  // 4. Negative: overlapping stack spans (stack_u64:+8 and stack_u32:+12) MUST fail closed!
+  const mixedSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "x", kind: "int", sort: "u64" },
+        { name: "y", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "out", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "x" } }],
+    }),
+    null,
+  );
+  assert.equal(mixedSpec.ok, true);
+  if (mixedSpec.ok) {
+    const overlapX64 = parseProofHints(
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { x: "stack_u64:+8", y: "stack_u32:+12" },
+      }),
+      mixedSpec.spec,
+    );
+    assert.equal(overlapX64.ok, false);
+    if (!overlapX64.ok) assert.equal(overlapX64.code, "hints-duplicate-reg");
+
+    const overlapArm = parseProofHints(
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-aarch64",
+        reg_bindings: { x: "stack_u64:+0", y: "stack_u32:+4" },
+      }),
+      mixedSpec.spec,
+    );
+    assert.equal(overlapArm.ok, false);
+    if (!overlapArm.ok) assert.equal(overlapArm.code, "hints-duplicate-reg");
+
+    // Misaligned stack_u32:+2 fails closed!
+    const misalign = parseProofHints(
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { x: "rdi", y: "stack_u32:+2" },
+      }),
+      mixedSpec.spec,
+    );
+    assert.equal(misalign.ok, false);
+    if (!misalign.ok) assert.equal(misalign.code, "hints-invalid-reg");
+  }
+});
+
+test("SysV AMD64 and AAPCS64 positional stack-arg fallback (positive + safety negatives)", () => {
+  // 1. Positive x64 & ARM64: 9 float args (xmm0..xmm7/d0..d7 + 9th f64 on stack) with NO hints
+  const nineFloatSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "f0", kind: "float", sort: "f64" },
+        { name: "f1", kind: "float", sort: "f64" },
+        { name: "f2", kind: "float", sort: "f64" },
+        { name: "f3", kind: "float", sort: "f64" },
+        { name: "f4", kind: "float", sort: "f64" },
+        { name: "f5", kind: "float", sort: "f64" },
+        { name: "f6", kind: "float", sort: "f64" },
+        { name: "f7", kind: "float", sort: "f64" },
+        { name: "f8", kind: "float", sort: "f64" },
+      ],
+      returns: [{ name: "out", sort: "f64" }],
+      requires: [
+        { op: "fp_is_finite", x: { op: "param", name: "f0" } },
+        { op: "fp_is_finite", x: { op: "param", name: "f8" } },
+      ],
+      ensures: [
+        { op: "fp_eq", a: { op: "result", name: "out" }, b: { op: "fp_add", rm: "RNE", a: { op: "param", name: "f0" }, b: { op: "param", name: "f8" } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(nineFloatSpec.ok, true, nineFloatSpec.ok ? "" : nineFloatSpec.message);
+  if (nineFloatSpec.ok) {
+    // x64: vaddsd xmm0, xmm0, [rsp + 8]; ret
+    const x64Nine = [0xc5, 0xfb, 0x58, 0x44, 0x24, 0x08, 0xc3];
+    const emX = emitX64ProofVcs(x64Nine, nineFloatSpec.spec, null, false, true);
+    assert.equal(emX.ok, true, emX.ok ? "" : `${emX.code}: ${emX.message}`);
+    if (emX.ok) assert.equal(solveAllVcs(emX.vcs).allUnsat, true, "x64 9th float arg at [rsp+8] must prove");
+
+    // Negative x64: reading return address [rsp + 0] instead of [rsp + 8] MUST fail memory safety!
+    const x64ReadRetAddr = [0xc5, 0xfb, 0x58, 0x04, 0x24, 0xc3]; // vaddsd xmm0, xmm0, [rsp]
+    const emRet = emitX64ProofVcs(x64ReadRetAddr, nineFloatSpec.spec, null, false, true);
+    assert.equal(emRet.ok, true);
+    if (emRet.ok) assert.equal(solveAllVcs(emRet.vcs).allUnsat, false, "reading [rsp+0] return address must fail safety");
+
+    // ARM64: ldr d8, [sp]; fadd d0, d0, d8; ret (9th float arg at [sp+0] per AAPCS64 §6.8.2)
+    const armNine = arm64Words([0xfd4003e8, 0x1e682800, 0xd65f03c0]);
+    const emA = emitArm64ProofVcs(armNine, nineFloatSpec.spec, null, false, true);
+    assert.equal(emA.ok, true, emA.ok ? "" : `${emA.code}: ${emA.message}`);
+    if (emA.ok) assert.equal(solveAllVcs(emA.vcs).allUnsat, true, "ARM64 9th float arg at [sp+0] must prove");
+  }
+
+  // 2. Positive ARM64: 10 integer args (x0..x7 + 9th u64 at [sp+0] + 10th u32 at [sp+8]) with NO hints
+  const tenIntSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p0", kind: "int", sort: "u64" },
+        { name: "p1", kind: "int", sort: "u64" },
+        { name: "p2", kind: "int", sort: "u64" },
+        { name: "p3", kind: "int", sort: "u64" },
+        { name: "p4", kind: "int", sort: "u64" },
+        { name: "p5", kind: "int", sort: "u64" },
+        { name: "p6", kind: "int", sort: "u64" },
+        { name: "p7", kind: "int", sort: "u64" },
+        { name: "p8", kind: "int", sort: "u64" },
+        { name: "p9", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "out", sort: "u64" }],
+      requires: [],
+      ensures: [
+        {
+          op: "eq",
+          a: { op: "result", name: "out" },
+          b: { op: "add", a: { op: "param", name: "p8" }, b: { op: "zext", target: "u64", x: { op: "param", name: "p9" } } },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(tenIntSpec.ok, true, tenIntSpec.ok ? "" : tenIntSpec.message);
+  if (tenIntSpec.ok) {
+    // ldr x8, [sp]; ldr w9, [sp, #8]; add x0, x8, x9; ret
+    const arm10 = arm64Words([0xf94003e8, 0xb9400be9, 0x8b090100, 0xd65f03c0]);
+    const em = emitArm64ProofVcs(arm10, tenIntSpec.spec, null, false, true);
+    assert.equal(em.ok, true, em.ok ? "" : `${em.code}: ${em.message}`);
+    if (em.ok) assert.equal(solveAllVcs(em.vcs).allUnsat, true, "ARM64 9th u64 + 10th u32 stack args must prove");
+
+    // Negative ARM64: overwriting caller stack arg slot [sp+0] MUST fail write-bounds!
+    const armOverwrite = arm64Words([0xf94003e8, 0xb9400be9, 0x8b090100, 0xf90003e0, 0xd65f03c0]);
+    const emW = emitArm64ProofVcs(armOverwrite, tenIntSpec.spec, null, false, true);
+    assert.equal(emW.ok, true);
+    if (emW.ok) assert.equal(solveAllVcs(emW.vcs).allUnsat, false, "overwriting caller stack arg [sp+0] must fail safety");
+  }
+
+  // 3. Negative x64: overwriting caller stack arg slot [rsp+8] MUST fail write-bounds!
+  const sevenU64Spec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p0", kind: "int", sort: "u64" },
+        { name: "p1", kind: "int", sort: "u64" },
+        { name: "p2", kind: "int", sort: "u64" },
+        { name: "p3", kind: "int", sort: "u64" },
+        { name: "p4", kind: "int", sort: "u64" },
+        { name: "p5", kind: "int", sort: "u64" },
+        { name: "p6", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "out", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "p6" } }],
+    }),
+    null,
+  );
+  assert.equal(sevenU64Spec.ok, true);
+  if (sevenU64Spec.ok) {
+    // mov rax, [rsp+8]; mov [rsp+8], rdi; ret
+    const x64Overwrite = [0x48, 0x8b, 0x44, 0x24, 0x08, 0x48, 0x89, 0x7c, 0x24, 0x08, 0xc3];
+    const emW = emitX64ProofVcs(x64Overwrite, sevenU64Spec.spec, null, false, true);
+    assert.equal(emW.ok, true);
+    if (emW.ok) assert.equal(solveAllVcs(emW.vcs).allUnsat, false, "overwriting caller stack arg [rsp+8] must fail safety");
+  }
+});

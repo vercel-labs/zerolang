@@ -72,7 +72,10 @@ zero coverage       (report|show|export) --project <dir> --with-proofs --proof <
 | `--ct-model <id>` | target default | Constant-time latency model: `x86_64-doitm-v1` and `x86_64-no-mul-v1` on `linux-x86_64`, `aarch64-dit-v1` on `linux-aarch64`, `wasm32-ct-v1` or `wasm32-ct-strict-v1` on `wasm32`, `wasm64-ct-v1` or `wasm64-ct-strict-v1` on `wasm64`, `wasm32-threads-ct-v1` on `wasm32-threads`, and `wasm64-threads-ct-v1` on `wasm64-threads` |
 | `--blocking-context <main\|worker>` | `main` | Threads lowering receipt and cache-key context (`main` or `worker`) |
 | `--concurrency-model <mode>` | `single-thread-atomics` | Threads lowering model: `single-thread-atomics` (unshared memory only) or `interference-havoc` (opt-in shared-memory trap-safety only) |
-| `--fp-model <refuse\|opaque-bv>` | `refuse` | WebAssembly floating-point lowering: `refuse` (fail closed on FP types/ops) or `opaque-bv` (opt-in sound bit-vector over-approximation of non-trapping FP ops with exact `f32`/`f64` memory bounds for trap-freedom and `frame_outside` span proofs; disables entry-witness path coverage (`mode: "routine-only"`) and keeps trapping scalar `trunc_f*` refused) |
+| `--fp-model <refuse\|opaque-bv\|ieee>` | `refuse` | Floating-point lowering: `refuse` (fail-closed default on native targets), `ieee` (exact IEEE-754 `QF_FPBV`/`QF_ABVFP` lowering for x86-64 SSE/AVX/FMA3/EVEX, AArch64 scalar/NEON, and Wasm), or `opaque-bv` (Wasm-only sound bit-vector over-approximation of non-trapping FP ops) |
+| `--rodata-hex "<hex>"` | none | Standalone read-only constant bytes for native PC-relative (`adr`/`adrp`, RIP-relative) loads without `--elf` (requires `--rodata-va`) |
+| `--rodata-va <int\|0xhex>` | none | Virtual address of `--rodata-hex` |
+| `--code-va <int\|0xhex>` | `0` | Virtual address of routine byte 0 when using `--rodata-hex` / `--rodata-va` |
 | `--solver <choice>` | `auto` | Solver plan: `auto`, `none`, `z3`, `bitwuzla`, or `portfolio` |
 | `--crosscheck-solver` | off | Run both `z3` and `bitwuzla` on every bitwuzla-eligible query and fail closed on disagreement |
 | `--timeout-ms <n>` | <Num>15000</Num> | Cumulative per-VC wall timeout in milliseconds (`100` to `60000`) |
@@ -114,9 +117,9 @@ A per-architecture hints file (`schema: "zerolang-proof-hints-v1"`) binds portab
 concrete machine locations and supplies loop cutpoints:
 
 - `target`: `"linux-x86_64"`, `"linux-aarch64"`, `"wasm32"`, or `"wasm64"`.
-- `reg_bindings`: maps each spec parameter name to a width-matched ABI register, or to a typed caller-stack slot (`stack:+<disp>` for `u8`, `stack_u64:+<disp>` for `u64` or pointer parameters on `linux-x86_64` and `linux-aarch64`).
-- `ret_bindings`: maps each spec return name to a width-matched ABI register, a status flag (for
-  `bool`), or `stack_u64:+<disp>` for 64-bit stack return slots (such as Go `ABI0`).
+- `reg_bindings`: maps each spec parameter name to a width-matched ABI register (GPRs, x86-64 `xmm0`..`xmm15`, AArch64 `s0`..`s31`/`d0`..`d31`/`v0`..`v31`), or to a typed caller-stack slot (`stack:+<disp>` for `u8`, `stack_u32:+<disp>` for `u32`, `stack_u64:+<disp>` for `u64`/pointer, `stack_f32:+<disp>` for `f32`, `stack_f64:+<disp>` for `f64` on `linux-x86_64` and `linux-aarch64`). Without explicit bindings, scalar arguments past 6 GPRs / 8 XMMs on SysV AMD64 fall back to 8-byte stack slots starting at `[rsp + 8]`, and past 8 GPRs / 8 FP registers on AAPCS64 fall back to 8-byte stack slots starting at `[sp + 0]`.
+- `ret_bindings`: maps each spec return name to a width-matched ABI register (GPR or FP/SIMD), a status flag (for
+  `bool`), or a typed stack return slot (`stack:+<disp>`, `stack_u32:+<disp>`, `stack_u64:+<disp>`, `stack_f32:+<disp>`, `stack_f64:+<disp>`, such as Go `ABI0`).
 - Opt-in `--abi <id>`, `--signature <id>`, and `--caller-stack-bytes <n>` flags work on `prove` to select foreign ABI verification and caller-stack windows (`sysv`, `aapcs64`, `go-internal`, `go-abi0`), binding `abi_id`, `signature_id`, and `caller_stack_bytes` into `elf_symbol.verification_subject_digest`.
 - `invariants`: list of cutpoint entries (`label`, `offset`, `expr`, `ranking`) for loops. Every
   loop requires both an inductive invariant (`expr`) and a strictly decreasing termination measure
