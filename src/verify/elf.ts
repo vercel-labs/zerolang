@@ -80,7 +80,13 @@ import {
 } from "./syscalls.ts";
 import { decodeArm64Leaf } from "./decode-arm64.ts";
 import { decodeLeaf } from "./decode-x64.ts";
-import { verifyNativeCloneCallSites, type NativeCloneSpanRange } from "./native-thread-entry.ts";
+import {
+  computeProvedCalleePreservedRegs,
+  verifyNativeCloneCallSites,
+  type CertifiedNativeJumpTable,
+  type NativeCloneSpanRange,
+  type NativeCloneSpanSummaryInput,
+} from "./native-thread-entry.ts";
 
 export {
   ENVELOPE_PROVED_SYSCALLS,
@@ -3210,6 +3216,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   const certifiedJumpTableSpans = new Set<string>();
   const certifiedIndirectJumpOffsets = new Set<number>();
   const certifiedJumpTableTargetVas = new Set<number>();
+  const certifiedJumpsBySpan = new Map<string, readonly CertifiedNativeJumpTable[]>();
 
   /* Every declared indirect target is looked up per decoded `endbr64`, so the list is held
    * as a set, and a list longer than the image's byte count (the most distinct addresses an
@@ -3287,6 +3294,35 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       const insn = srcDec.insns[i]!;
       if (insn.branchTarget === null) continue;
       const targetVa = srcSpan.vaddr + insn.branchTarget;
+      // Refuse any direct branch/call landing in an executable segment's Linux page-rounded
+      // prefix `[floor(p_vaddr, page), p_vaddr)` or suffix `[p_vaddr + p_filesz, ceil(..., page))`.
+      for (let ei = 0; ei < executable.length; ei++) {
+        const seg = executable[ei]!;
+        const segPageVaStart = Math.floor(seg.vaddr / arch.pageBytes) * arch.pageBytes;
+        const segPageVaEnd = Math.ceil((seg.vaddr + seg.fileSize) / arch.pageBytes) * arch.pageBytes;
+        if (targetVa >= segPageVaStart && targetVa < seg.vaddr) {
+          return refuse(
+            "edge-into-trap",
+            "range " + srcSpan.id + " at offset +" + String(insn.offset) +
+              " branches to 0x" + targetVa.toString(16) +
+              " inside executable segment " + String(seg.index) + " rounded-down page prefix [0x" +
+              segPageVaStart.toString(16) + ", 0x" + seg.vaddr.toString(16) + ")",
+            srcSpan.offset + insn.offset,
+            "executable coverage",
+          );
+        }
+        if (targetVa >= seg.vaddr + seg.fileSize && targetVa < segPageVaEnd) {
+          return refuse(
+            "edge-into-trap",
+            "range " + srcSpan.id + " at offset +" + String(insn.offset) +
+              " branches to 0x" + targetVa.toString(16) +
+              " inside executable segment " + String(seg.index) + " rounded-up page tail [0x" +
+              (seg.vaddr + seg.fileSize).toString(16) + ", 0x" + segPageVaEnd.toString(16) + ")",
+            srcSpan.offset + insn.offset,
+            "executable coverage",
+          );
+        }
+      }
       const dstSpan = findSpanContainingVa(targetVa);
       if (dstSpan !== null && dstSpan.id !== srcSpan.id && targetVa > dstSpan.vaddr) {
         addInteriorEntry(dstSpan.id, targetVa - dstSpan.vaddr);
@@ -3340,6 +3376,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       );
       if (cert.ok && cert.jumpTables > 0) {
         certifiedJumpTableSpans.add(span.id);
+        certifiedJumpsBySpan.set(span.id, cert.certifiedJumps);
         for (let k = 0; k < indirectOffsets.length; k++) {
           certifiedIndirectJumpOffsets.add(indirectOffsets[k] as number);
         }
@@ -3414,8 +3451,11 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     const readExecByteAtVa = (va: number): { byte: number; fileOffset: number } | null => {
       for (let s = 0; s < execByVa.length; s++) {
         const seg = execByVa[s] as LoadSegment;
-        if (va >= seg.vaddr && va < seg.vaddr + seg.fileSize) {
-          const fileOffset = seg.fileOffset + (va - seg.vaddr);
+        const segPageFileStart = Math.floor(seg.fileOffset / arch.pageBytes) * arch.pageBytes;
+        const segPageVaStart = Math.floor(seg.vaddr / arch.pageBytes) * arch.pageBytes;
+        const segVaEnd = seg.vaddr + seg.fileSize;
+        if (va >= segPageVaStart && va < segVaEnd) {
+          const fileOffset = segPageFileStart + (va - segPageVaStart);
           return { byte: image[fileOffset] as number, fileOffset };
         }
       }
@@ -3423,13 +3463,14 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     };
     for (let s = 0; s < execByVa.length; s++) {
       const seg = execByVa[s] as LoadSegment;
-      const segStart = seg.fileOffset;
+      const segStart = Math.floor(seg.fileOffset / arch.pageBytes) * arch.pageBytes;
       const segEnd = seg.fileOffset + seg.fileSize;
+      const segVaStart = Math.floor(seg.vaddr / arch.pageBytes) * arch.pageBytes;
       for (let at = segStart; at + 4 <= segEnd; at++) {
         if (hasEndbr64At(image, at) === false) {
           continue;
         }
-        const landingVa = seg.vaddr + (at - segStart);
+        const landingVa = segVaStart + (at - segStart);
         if (declaredLanding.has(landingVa)) {
           continue;
         }
@@ -3442,7 +3483,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         );
       }
       const segVaEnd = seg.vaddr + seg.fileSize;
-      const tailStartVa = segVaEnd - 3 > seg.vaddr ? segVaEnd - 3 : seg.vaddr;
+      const tailStartVa = segVaEnd - 3 > segVaStart ? segVaEnd - 3 : segVaStart;
       for (let va = tailStartVa; va < segVaEnd; va++) {
         if (va + 4 <= segVaEnd) {
           continue;
@@ -3537,11 +3578,12 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       }
     }
     for (const seg of executable) {
-      const segStart = seg.fileOffset;
+      const segStart = Math.floor(seg.fileOffset / arch.pageBytes) * arch.pageBytes;
       const segEnd = seg.fileOffset + seg.fileSize;
+      const segVaStart = Math.floor(seg.vaddr / arch.pageBytes) * arch.pageBytes;
       for (let at = segStart; at + 4 <= segEnd; at += 4) {
         if (!hasArm64LandingPadAt(image, at)) continue;
-        const landingVa = seg.vaddr + (at - segStart);
+        const landingVa = segVaStart + (at - segStart);
         const allowedMask = allowedPadMaskByVa.get(landingVa) ?? 0;
         if (allowedMask === 0) {
           return refuse(
@@ -3660,8 +3702,24 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   }
 
   for (const seg of executable) {
+    // Under Linux `load_elf_binary`, an executable PT_LOAD maps starting at
+    // `floor(p_offset, page)` with `PROT_EXEC`. Enforce strict trap padding on any rounded-down
+    // prefix `[segPageStart, seg.fileOffset)` so neither ELF headers nor hidden gadgets before
+    // `p_offset` can ever become executable through page rounding.
+    const segPageStart = Math.floor(seg.fileOffset / arch.pageBytes) * arch.pageBytes;
     const segStart = seg.fileOffset;
     const segEnd = seg.fileOffset + seg.fileSize;
+    for (let off = segPageStart; off < segStart; off++) {
+      if ((image[off] as number) !== trapByteAt(arch, off - segPageStart)) {
+        return refuse(
+          "elf-coverage",
+          "executable mapped page prefix at image offset " + String(off) + " belongs to no envelope, range, or " +
+            arch.trapPatternHex + " padding",
+          off,
+          "executable coverage",
+        );
+      }
+    }
     const covered = new Uint8Array(seg.fileSize);
     for (const span of spans) {
       if (span.seg !== seg) {
@@ -3675,7 +3733,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       if (covered[i] === 1) {
         continue;
       }
-      if ((image[segStart + i] as number) === trapByteAt(arch, i)) {
+      if ((image[segStart + i] as number) === trapByteAt(arch, (segStart - segPageStart) + i)) {
         continue;
       }
       return refuse(
@@ -3805,6 +3863,29 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       allowed_edges: spanEdges.length > 0 ? spanEdges : undefined,
     });
   }
+  // Include any non-empty Linux page-rounded executable prefix as a padding span so raw
+  // syscall-smuggling checks cover the entire rounded-down executable prefix and its boundary.
+  for (let ei = 0; ei < executable.length; ei++) {
+    const seg = executable[ei]!;
+    const segPageStart = Math.floor(seg.fileOffset / arch.pageBytes) * arch.pageBytes;
+    const segPageVaStart = Math.floor(seg.vaddr / arch.pageBytes) * arch.pageBytes;
+    if (seg.fileOffset > segPageStart) {
+      const prefixBytes: number[] = [];
+      for (let off = segPageStart; off < seg.fileOffset; off++) {
+        prefixBytes.push(image[off] as number);
+      }
+      syscallSpans.push({
+        span_id: "page_prefix_" + String(seg.index),
+        kind: "padding",
+        file_offset: segPageStart,
+        vaddr: segPageVaStart,
+        bytes: prefixBytes,
+        audited: false,
+        pinned: false,
+        side_effect_class: null,
+      });
+    }
+  }
   // When opt-in `checkNativeThreadEntry: true` is set on an image linking audited `syscall:clone`
   // primitives, statically prove every non-clone executable span's worker entry VA and stack size
   // BEFORE `syscallPolicy` so verified clone spans have their controlled worker target proved
@@ -3913,9 +3994,36 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
           addExtEntry(sp.span_id, relOff);
         }
       }
+      const ownJtTargetVas = new Set<number>();
+      const ownJumps = certifiedJumpsBySpan.get(sp.span_id);
+      if (ownJumps !== undefined) {
+        for (let j = 0; j < ownJumps.length; j++) {
+          const targets = ownJumps[j]!.targetOffsets;
+          for (let t = 0; t < targets.length; t++) {
+            ownJtTargetVas.add(sp.vaddr + targets[t]!);
+          }
+        }
+      }
       for (const jtVa of certifiedJumpTableTargetVas) {
-        if (jtVa > sp.vaddr && jtVa < sp.vaddr + sp.bytes.length) {
+        if (jtVa > sp.vaddr && jtVa < sp.vaddr + sp.bytes.length && !ownJtTargetVas.has(jtVa)) {
           addExtEntry(sp.span_id, jtVa - sp.vaddr);
+        }
+      }
+    }
+    const spanSummaries: NativeCloneSpanSummaryInput[] = [];
+    for (let i = 0; i < syscallSpans.length; i++) {
+      const sp = syscallSpans[i]!;
+      if (sp.kind === "padding" || sp.bytes.length === 0) continue;
+      if (sp.kind === "catalog" && sp.side_effect_class === "syscall:clone") {
+        const dec = decodeSpanMemoized(decodeMemo, arch, sp.file_offset, sp.bytes);
+        if (dec.ok) {
+          spanSummaries.push({
+            vaddr: sp.vaddr,
+            insns: dec.insns,
+            byteLength: sp.bytes.length,
+            auditedSyscallPrimitive: sp.audited === true,
+            certifiedJumpTables: certifiedJumpsBySpan.get(sp.span_id),
+          });
         }
       }
     }
@@ -3932,10 +4040,21 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
           violatedInvariant: "native thread entry",
         };
       }
+      spanSummaries.push({
+        vaddr: sp.vaddr,
+        insns: dec.insns,
+        byteLength: sp.bytes.length,
+        auditedSyscallPrimitive: sp.kind === "catalog" && sp.audited === true,
+        certifiedJumpTables: certifiedJumpsBySpan.get(sp.span_id),
+      });
       const spEndVa = sp.vaddr + sp.bytes.length;
       const last = dec.insns.length > 0 ? dec.insns[dec.insns.length - 1]! : null;
       const stopsFallthrough =
-        last !== null && (last.terminates || last.branchKind === "jmp" || last.opClass === "ret");
+        last !== null &&
+        (last.terminates ||
+          last.branchKind === "jmp" ||
+          last.opClass === "ret" ||
+          (last.opClass === "jmp_indirect" && certifiedJumpTableSpans.has(sp.span_id)));
       if (!stopsFallthrough) {
         for (let sr = 0; sr < spawnWorkerRanges.length; sr++) {
           const range = spawnWorkerRanges[sr]!;
@@ -3969,6 +4088,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       }
     }
 
+    const calleePreservedRegsByVa = computeProvedCalleePreservedRegs(arch.id, spanSummaries);
     for (let i = 0; i < nonCloneExecSpans.length; i++) {
       const sp = nonCloneExecSpans[i]!;
       const cloneRes = verifyNativeCloneCallSites({
@@ -3979,6 +4099,8 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         verifiedWorkerEntryVas,
         spawnWorkerRanges,
         externalEntryOffsets: externalEntriesBySpan.get(sp.span_id),
+        certifiedJumpTables: certifiedJumpsBySpan.get(sp.span_id),
+        calleePreservedRegsByVa,
         requirePcRelativeWorkerVa: type === ET_DYN,
       });
       if (!cloneRes.ok) {

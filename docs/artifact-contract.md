@@ -131,7 +131,11 @@ There is no parallel source tree, no per-module hex directory, and no build step
   p_vaddr % page`) and have strictly disjoint rounded virtual pages (`[floor(vaddr/page)*page,
   ceil((vaddr+memsz)/page)*page)`) so no two segments share a mapped page or weaken `W^X` (a
   shared rounded page with both `PF_W` and `PF_X` is refused as `elf-wx`; other shared rounded
-  pages are refused as `elf-segment-overlap`). `e_ident[EI_OSABI]` accepts `0` (`ELFOSABI_NONE`)
+  pages are refused as `elf-segment-overlap`). For executable (`PF_X`) `PT_LOAD` segments,
+  every byte in any Linux kernel-mapped rounded-down prefix `[floor(p_offset/page)*page, p_offset)`
+  must be architecture trap padding (`0xCC` on x86-64, `brk #0` on AArch64), raw-byte syscall and
+  CET/BTI scans cover `[floor(p_offset/page)*page, p_offset+p_filesz)`, and any direct branch or
+  call landing in the rounded-down prefix or rounded-up page tail is refused as `edge-into-trap`. `e_ident[EI_OSABI]` accepts `0` (`ELFOSABI_NONE`)
   and `3` (`ELFOSABI_GNU`) in both `verifyElf` and `inspectImageEnvelope`, and `e_shnum` is
   bounded by `MAX_SECTION_HEADERS = 4096`. On any non-executable `PT_LOAD` segment (both
   BSS-only and combined `.data` + `.bss` segments), `--max-bss-bytes` bounds the zero-filled

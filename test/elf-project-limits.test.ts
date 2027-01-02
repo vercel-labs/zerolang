@@ -62,8 +62,9 @@ import {
   LEAF_PROFILE,
   SIMD_PROFILE,
 } from "../src/verify/isa-profile.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
-import { runCli } from "./harness.ts";
+import { ROOT, runCli } from "./harness.ts";
 
 const scratchDirs: string[] = [];
 
@@ -226,17 +227,23 @@ function buildStandaloneFixture(opts: {
   const shBytes = shnum * 64;
   const rwEnd = opts.rwData !== undefined ? opts.rwData.off + opts.rwData.filesz : 0;
   const roFilesz = opts.rodataFilesz ?? (hasNote ? Math.max(0x500, noteOff + noteBytes.length) : 0x200);
+  const codePageStart = Math.floor(codeOff / 0x1000) * 0x1000;
+  const codePageEnd = Math.ceil((codeOff + codeCap) / 0x1000) * 0x1000;
   const minEnd = Math.max(roFilesz, codeOff + codeCap, rwEnd);
-  const shoff = shnum > 0 ? Math.ceil(minEnd / 8) * 8 : 0;
+  // Keep section headers on a separate 4 KiB page so they never share an executable file page.
+  const shoff = shnum > 0 ? Math.max(codePageEnd, Math.ceil(minEnd / 0x1000) * 0x1000) : 0;
   const totalSize = Math.max(opts.totalSize ?? 0, shoff + shBytes, minEnd);
 
   const img = new Array<number>(totalSize).fill(0);
   for (let i = 0; i < noteBytes.length; i++) {
     img[noteOff + i] = noteBytes[i]!;
   }
-  // Fill code segment with trap padding first, then write authored code bytes.
-  for (let i = 0; i < codeCap; i++) {
-    img[codeOff + i] = trapPat[i % trapPat.length]!;
+  // Fill the full mapped executable page range (when not overlapping page 0 header) with trap
+  // padding, then write authored code bytes.
+  const trapFillStart = codePageStart >= 0x1000 ? codePageStart : codeOff;
+  const trapFillEnd = Math.min(totalSize, codePageEnd);
+  for (let off = trapFillStart; off < trapFillEnd; off++) {
+    img[off] = trapPat[(off - codePageStart) % trapPat.length]!;
   }
   for (let i = 0; i < opts.code.length; i++) {
     img[codeOff + i] = opts.code[i]!;
@@ -586,15 +593,42 @@ test("inspectImageEnvelope accepts EI_OSABI 0 and 3 (ELFOSABI_GNU) on x86-64 and
 
 /* ---- 5. ELF page-congruence with disjoint rounded pages ------------------ */
 
-test("verifyElf accepts page-congruent compact single-page ELFs on x86-64 and AArch64 and refuses shared rounded pages", () => {
+test("verifyElf accepts page-congruent segments with trap-padded executable page prefixes and rejects header/unverified prefixes and branches into prefixes", () => {
   const x64Exit0 = [0x31, 0xff, 0xb8, 0xe7, 0x00, 0x00, 0x00, 0x0f, 0x05];
   const arm64Exit0 = [0x00, 0x00, 0x80, 0xd2, 0xc8, 0x0b, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4];
 
-  // Positive 1 (x86-64 compact < 512 B file):
-  // PT_LOAD 0 (RO headers): off=0x000, va=0x400000, size=0x100 -> rounded page [0x400000, 0x401000)
-  // PT_LOAD 1 (RX code):    off=0x100, va=0x401100, size=0x10  -> congruent (0x100%4096 == 0x401100%4096),
-  //                                                               rounded page [0x401000, 0x402000) — DISJOINT!
-  const compactX64 = buildStandaloneFixture({
+  // Positive 1 (x86-64): page-congruent executable segment at off=0x1100, va=0x401100 with
+  // trap-padded rounded-down prefix [0x1000, 0x1100) and non-executable page-congruent RW data
+  // segment sharing file page 0 at off=0x200, va=0x402200 (disjoint virtual page [0x402000, 0x403000)).
+  const congruentX64 = buildStandaloneFixture({
+    arch: "x64",
+    code: x64Exit0,
+    rodataFilesz: 0x200,
+    codeOff: 0x1100,
+    codeVa: 0x401100,
+    codeCap: 0x10,
+    rwData: { off: 0x200, va: 0x402200, filesz: 0x40, memsz: 0x40 },
+  });
+  const congruentX64Res = verifyStandaloneElf(congruentX64, { allowSyscalls: "exit_group" });
+  assert.equal(congruentX64Res.status, "ok", congruentX64Res.status === "refused" ? congruentX64Res.report.message : "");
+
+  // Positive 2 (AArch64 parity): page-congruent executable segment at off=0x1100, va=0x401100 with
+  // `brk #0`-padded prefix [0x1000, 0x1100) and non-exec RW data segment at off=0x200, va=0x402200.
+  const congruentArm64 = buildStandaloneFixture({
+    arch: "arm64",
+    code: arm64Exit0,
+    rodataFilesz: 0x200,
+    codeOff: 0x1100,
+    codeVa: 0x401100,
+    codeCap: 0x10,
+    rwData: { off: 0x200, va: 0x402200, filesz: 0x40, memsz: 0x40 },
+  });
+  const congruentArmRes = verifyStandaloneElf(congruentArm64, { allowSyscalls: "exit_group" });
+  assert.equal(congruentArmRes.status, "ok", congruentArmRes.status === "refused" ? congruentArmRes.report.message : "");
+
+  // Negative 1 (Security Review Finding 1 — HIGH): executable segment at off=0x100, va=0x401100
+  // would map ELF header bytes [0x000, 0x100) as PROT_EXEC under Linux page rounding -> MUST fail closed (`elf-coverage`)!
+  const execMapsHeader = buildStandaloneFixture({
     arch: "x64",
     code: x64Exit0,
     rodataFilesz: 0x100,
@@ -602,29 +636,68 @@ test("verifyElf accepts page-congruent compact single-page ELFs on x86-64 and AA
     codeVa: 0x401100,
     codeCap: 0x10,
   });
-  assert.equal(compactX64.length < 512, true);
-  const compactX64Res = verifyStandaloneElf(compactX64, { allowSyscalls: "exit_group" });
-  assert.equal(compactX64Res.status, "ok", compactX64Res.status === "refused" ? compactX64Res.report.message : "");
+  const execMapsHeaderRes = verifyStandaloneElf(execMapsHeader, { allowSyscalls: "exit_group" });
+  assert.equal(execMapsHeaderRes.status, "refused");
+  if (execMapsHeaderRes.status === "refused") assert.equal(execMapsHeaderRes.report.code, "elf-coverage");
 
-  // Positive 2 (AArch64 compact < 512 B file — x86-64/arm64 parity!):
-  const compactArm64 = buildStandaloneFixture({
-    arch: "arm64",
-    code: arm64Exit0,
-    rodataFilesz: 0x100,
-    codeOff: 0x100,
+  // Negative 2 (Security Review Finding 1 — HIGH): non-trap bytes (hidden `0f 05` syscall!)
+  // inside the rounded-down executable prefix [0x1000, 0x1100) -> MUST fail closed (`elf-coverage`)!
+  const hiddenPrefixSyscall = congruentX64.slice();
+  hiddenPrefixSyscall[0x1020] = 0x0f;
+  hiddenPrefixSyscall[0x1021] = 0x05;
+  const hiddenPrefixRes = verifyStandaloneElf(hiddenPrefixSyscall, { allowSyscalls: "exit_group" });
+  assert.equal(hiddenPrefixRes.status, "refused");
+  if (hiddenPrefixRes.status === "refused") assert.equal(hiddenPrefixRes.report.code, "elf-coverage");
+
+  // Negative 3 (Security Review Finding 1 — HIGH): direct branch from authored code into the
+  // rounded-down executable page prefix [0x401000, 0x401100) MUST be rejected (`edge-into-trap`)
+  // on BOTH x86-64 and AArch64!
+  // x86-64: `jmp 0x401000` from 0x401100 => e9 fb fe ff ff (rel32 = -0x105 = 0xfffffefb)
+  const x64BranchPrefix = buildStandaloneFixture({
+    arch: "x64",
+    code: [0xe9, 0xfb, 0xfe, 0xff, 0xff],
+    rodataFilesz: 0x200,
+    codeOff: 0x1100,
     codeVa: 0x401100,
     codeCap: 0x10,
   });
-  assert.equal(compactArm64.length < 512, true);
-  const compactArmRes = verifyStandaloneElf(compactArm64, { allowSyscalls: "exit_group" });
-  assert.equal(compactArmRes.status, "ok", compactArmRes.status === "refused" ? compactArmRes.report.message : "");
+  const x64BranchPrefixRes = verifyStandaloneElf(x64BranchPrefix, { allowSyscalls: "exit_group" });
+  assert.equal(x64BranchPrefixRes.status, "refused");
+  if (x64BranchPrefixRes.status === "refused") assert.equal(x64BranchPrefixRes.report.code, "edge-into-trap");
 
-  // Negative 1: non-congruent segment (p_offset % 4096 != p_vaddr % 4096) -> elf-segment-unaligned.
+  // AArch64: `b 0x401000` from 0x401100 => imm26 = -64 (0x3ffffc0) => 0x17ffffc0 -> c0 ff ff 17
+  const armBranchPrefix = buildStandaloneFixture({
+    arch: "arm64",
+    code: [0xc0, 0xff, 0xff, 0x17],
+    rodataFilesz: 0x200,
+    codeOff: 0x1100,
+    codeVa: 0x401100,
+    codeCap: 0x10,
+  });
+  const armBranchPrefixRes = verifyStandaloneElf(armBranchPrefix, { allowSyscalls: "exit_group" });
+  assert.equal(armBranchPrefixRes.status, "refused");
+  if (armBranchPrefixRes.status === "refused") assert.equal(armBranchPrefixRes.report.code, "edge-into-trap");
+
+  // Negative 4 (Security Review Finding 1): direct branch into rounded-up page tail [0x401110, 0x402000) -> edge-into-trap.
+  // x86-64: `jmp 0x401200` from 0x401100 => e9 fb 00 00 00 (rel32 = +0xfb)
+  const x64BranchTail = buildStandaloneFixture({
+    arch: "x64",
+    code: [0xe9, 0xfb, 0x00, 0x00, 0x00],
+    rodataFilesz: 0x200,
+    codeOff: 0x1100,
+    codeVa: 0x401100,
+    codeCap: 0x10,
+  });
+  const x64BranchTailRes = verifyStandaloneElf(x64BranchTail, { allowSyscalls: "exit_group" });
+  assert.equal(x64BranchTailRes.status, "refused");
+  if (x64BranchTailRes.status === "refused") assert.equal(x64BranchTailRes.report.code, "edge-into-trap");
+
+  // Negative 5: non-congruent segment (p_offset % 4096 != p_vaddr % 4096) -> elf-segment-unaligned.
   const badCongruence = buildStandaloneFixture({
     arch: "x64",
     code: x64Exit0,
     rodataFilesz: 0x100,
-    codeOff: 0x104,
+    codeOff: 0x1104,
     codeVa: 0x401100,
     codeCap: 0x10,
   });
@@ -632,22 +705,22 @@ test("verifyElf accepts page-congruent compact single-page ELFs on x86-64 and AA
   assert.equal(badCongRes.status, "refused");
   if (badCongRes.status === "refused") assert.equal(badCongRes.report.code, "elf-segment-unaligned");
 
-  // Negative 2 (W^X safety!): RX [0x401100, 0x401110) and RW [0x401200, 0x401220) are raw-disjoint
+  // Negative 6 (W^X safety!): RX [0x401100, 0x401110) and RW [0x401200, 0x401220) are raw-disjoint
   // and page-congruent, YET share mapped page [0x401000, 0x402000) -> MUST fail with elf-wx!
   const wxSharePage = buildStandaloneFixture({
     arch: "x64",
     code: x64Exit0,
     rodataFilesz: 0x100,
-    codeOff: 0x100,
+    codeOff: 0x1100,
     codeVa: 0x401100,
     codeCap: 0x10,
-    rwData: { off: 0x200, va: 0x401200, filesz: 0x20, memsz: 0x20 },
+    rwData: { off: 0x2200, va: 0x401200, filesz: 0x20, memsz: 0x20 },
   });
   const wxRes = verifyStandaloneElf(wxSharePage, { allowSyscalls: "exit_group" });
   assert.equal(wxRes.status, "refused");
   if (wxRes.status === "refused") assert.equal(wxRes.report.code, "elf-wx");
 
-  // Negative 3: RO [0x400000, 0x400100) and RX [0x400100, 0x400110) share mapped page [0x400000, 0x401000)
+  // Negative 7: RO [0x400000, 0x400100) and RX [0x400100, 0x400110) share mapped page [0x400000, 0x401000)
   // -> MUST fail with elf-segment-overlap!
   const samePageRoRx = buildStandaloneFixture({
     arch: "x64",
@@ -661,7 +734,7 @@ test("verifyElf accepts page-congruent compact single-page ELFs on x86-64 and AA
   assert.equal(overlapRes.status, "refused");
   if (overlapRes.status === "refused") assert.equal(overlapRes.report.code, "elf-segment-overlap");
 
-  // Negative 4: ET_EXEC null-page mapping at vaddr 0x100 -> elf-layout.
+  // Negative 8: ET_EXEC null-page mapping at vaddr 0x100 -> elf-layout.
   const nullPage = buildStandaloneFixture({
     arch: "x64",
     code: x64Exit0,
@@ -1159,4 +1232,120 @@ test("intent.md and tests/public.json are optional for non-evaluator verify comm
   if (absentCheck.ok === false) {
     assert.equal(absentCheck.code, "envelope-mismatch");
   }
+});
+
+/* ---- 9. Security Review Finding 2: proved callee-preservation in clone validation ---- */
+
+test("verifyElf checkNativeThreadEntry enforces proved callee-saved summaries and rejects a helper that clobbers the worker-pointer register", () => {
+  const spawnHex = parseHexInput(
+    readFileSync(join(ROOT, "catalog", "sys", "spawn_worker@0.0.0", "x86_64", "code.hex"), "utf8"),
+  );
+  const exitHex = parseHexInput(
+    readFileSync(join(ROOT, "catalog", "sys", "exit@0.0.0", "x86_64", "code.hex"), "utf8"),
+  );
+  assert.equal(spawnHex.ok, true);
+  assert.equal(exitHex.ok, true);
+  if (!spawnHex.ok || !exitHex.ok) return;
+
+  const rel32 = (fromVa: number, insnLen: number, targetVa: number): number[] => {
+    const d = (targetVa - (fromVa + insnLen)) | 0;
+    return [d & 0xff, (d >>> 8) & 0xff, (d >>> 16) & 0xff, (d >>> 24) & 0xff];
+  };
+
+  const MAIN_VA = 0x2000;
+  const WORKER_VA = 0x2100;
+  const HELPER_VA = 0x2200;
+  const SPAWN_VA = 0x2300;
+  const EXIT_VA = 0x2500;
+
+  // main:
+  //   lea rbx, [rip + worker]      ; save verified worker entry VA in rbx (SysV callee-saved)
+  //   call helper                  ; helper MUST be proved to preserve rbx!
+  //   mov rdi, rbx                 ; worker entry VA
+  //   xor esi, esi                 ; arg = 0
+  //   mov edx, 16384               ; stack_bytes = 16384
+  //   call spawn_worker
+  //   xor edi, edi
+  //   jmp exit
+  const mainCode: number[] = [];
+  mainCode.push(0x48, 0x8d, 0x1d, ...rel32(MAIN_VA + mainCode.length, 7, WORKER_VA));
+  mainCode.push(0xe8, ...rel32(MAIN_VA + mainCode.length, 5, HELPER_VA));
+  mainCode.push(0x48, 0x89, 0xdf); // mov rdi, rbx
+  mainCode.push(0x31, 0xf6); // xor esi, esi
+  mainCode.push(0xba, 0x00, 0x40, 0x00, 0x00); // mov edx, 16384
+  mainCode.push(0xe8, ...rel32(MAIN_VA + mainCode.length, 5, SPAWN_VA));
+  mainCode.push(0x31, 0xff); // xor edi, edi
+  mainCode.push(0xe9, ...rel32(MAIN_VA + mainCode.length, 5, EXIT_VA));
+
+  const workerCode = [0x31, 0xc0, 0xc3]; // xor eax, eax; ret
+  const cleanHelper = [0x31, 0xc0, 0xc3]; // xor eax, eax; ret (preserves rbx)
+  const clobberingHelper = [0x48, 0xc7, 0xc3, 0xef, 0xbe, 0xad, 0xde, 0xc3]; // mov rbx, -0x21524111; ret (clobbers rbx!)
+
+  const buildClonePie = (helperCode: readonly number[]) => {
+    const img = new Array<number>(0x2000).fill(0);
+    for (let i = 0x1000; i < 0x1600; i++) img[i] = 0xcc;
+    for (let i = 0; i < mainCode.length; i++) img[0x1000 + i] = mainCode[i]!;
+    for (let i = 0; i < workerCode.length; i++) img[0x1100 + i] = workerCode[i]!;
+    for (let i = 0; i < helperCode.length; i++) img[0x1200 + i] = helperCode[i]!;
+    for (let i = 0; i < spawnHex.bytes.length; i++) img[0x1300 + i] = spawnHex.bytes[i]!;
+    for (let i = 0; i < exitHex.bytes.length; i++) img[0x1500 + i] = exitHex.bytes[i]!;
+
+    const phs: PhSpec[] = [
+      { type: 1, flags: 4, off: 0, va: 0, filesz: 64 + 4 * 56, memsz: 64 + 4 * 56, align: 0x1000 },
+      { type: 1, flags: 5, off: 0x1000, va: MAIN_VA, filesz: 0x600, memsz: 0x600, align: 0x1000 },
+      { type: 1, flags: 6, off: 0x2000, va: 0x4000, filesz: 0, memsz: 0x1000, align: 0x1000 },
+      { type: 0x6474e551, flags: 6, off: 0, va: 0, filesz: 0, memsz: 0, align: 16 },
+    ];
+    writeElfHeader(img, { type: 3, machine: 62, entry: MAIN_VA, phoff: 64, phnum: phs.length });
+    writePhdrs(img, 64, phs);
+    return {
+      image: img,
+      ranges: [
+        { range_id: "main", file_offset: 0x1000, capacity: 0x100, used_length: mainCode.length, allowed_edges: [] },
+        { range_id: "worker", file_offset: 0x1100, capacity: 0x100, used_length: workerCode.length, allowed_edges: [] },
+        { range_id: "helper", file_offset: 0x1200, capacity: 0x100, used_length: helperCode.length, allowed_edges: [] },
+      ],
+      catalog: [
+        {
+          range_id: "cat_spawn_worker",
+          file_offset: 0x1300,
+          capacity: 0x200,
+          used_length: spawnHex.bytes.length,
+          verification_mode: "audited_syscall_primitive",
+          side_effect_class: "syscall:clone",
+        },
+        {
+          range_id: "cat_exit",
+          file_offset: 0x1500,
+          capacity: 0x100,
+          used_length: exitHex.bytes.length,
+          verification_mode: "audited_syscall_primitive",
+          side_effect_class: "syscall:exit",
+        },
+      ],
+    };
+  };
+
+  // Positive: helper proved to preserve rbx passes checkNativeThreadEntry.
+  const good = buildClonePie(cleanHelper);
+  const goodRes = verifyElf(good.image, {
+    layout: "standalone",
+    ranges: good.ranges,
+    catalog: good.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(goodRes.ok, true, `${goodRes.code}: ${goodRes.message}`);
+
+  // Negative: helper clobbers rbx before spawn_worker -> MUST fail closed (`clone-unproved-worker-entry`)!
+  const bad = buildClonePie(clobberingHelper);
+  const badRes = verifyElf(bad.image, {
+    layout: "standalone",
+    ranges: bad.ranges,
+    catalog: bad.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(badRes.ok, false, "helper clobbering worker-pointer register rbx must be refused");
+  assert.equal(badRes.code, "clone-unproved-worker-entry");
 });
