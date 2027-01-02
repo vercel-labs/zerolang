@@ -3939,6 +3939,14 @@ function verifyFunctionBody(
       invalidateAllStructs();
     };
 
+    const mayAliasMem0 = (memIdx: number): boolean => {
+      if (memIdx === 0) return true;
+      const m0 = memories[0];
+      const m = memories[memIdx];
+      // Two imported linear memories can be linked to the exact same host WebAssembly.Memory instance.
+      return m0 !== undefined && m !== undefined && m0.isImported === true && m.isImported === true;
+    };
+
     const isStructFieldTrusted = (
       loadAddr: AbsVal,
       st: WasmStructTypeSpec,
@@ -3947,6 +3955,13 @@ function verifyFunctionBody(
       insn: WasmInsn,
     ): boolean => {
       if (memories[0]?.isShared === true || profile.threads === true) return false;
+      if (memories[0]?.isImported === true) {
+        for (let mi = 1; mi < memories.length; mi++) {
+          if (memories[mi]!.isImported === true && memories[mi]!.isShared === true) {
+            return false;
+          }
+        }
+      }
       if (allStructsInvalidated) return false;
       if (activeStructStores.length > 0) {
         bodyWorkBudget.remaining -= activeStructStores.length;
@@ -5779,8 +5794,12 @@ const MAX_LOOP_BACK_EDGES = 256;
           break;
         }
         memOpCount += 1;
-        if (spec.isStore && memIdx === 0) {
-          recordStructStore(addrVal, insn.imm.offset, insn.imm.offsetHi, spec.width);
+        if (spec.isStore) {
+          if (memIdx === 0) {
+            recordStructStore(addrVal, insn.imm.offset, insn.imm.offsetHi, spec.width);
+          } else if (mayAliasMem0(memIdx)) {
+            invalidateAllStructs();
+          }
         }
         if (!spec.isStore) {
           let loaded: AbsVal | null = null;
@@ -5888,7 +5907,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         const thisMemAddrType = thisMemIs64 ? VAL_I64 : VAL_I32;
         const thisMemAddrWidth: 32 | 64 = thisMemIs64 ? 64 : 32;
         writesMemory = true;
-        if (memIdx === 0) {
+        if (mayAliasMem0(memIdx)) {
           invalidateAllStructs();
           dropAllStructPtrs();
         }
@@ -6477,7 +6496,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           const dstVal = popExpect(dstIs64 ? VAL_I64 : VAL_I32, insn);
           if (failure !== null) break;
           writesMemory = true;
-          if (dstMemIdx === 0) {
+          if (mayAliasMem0(dstMemIdx)) {
             invalidateAllWritableStructs();
           }
           memOpCount += 1;
@@ -6513,7 +6532,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           const dstVal = popExpect(thisMemAddrType, insn);
           if (failure !== null) break;
           writesMemory = true;
-          if (memIdx === 0) {
+          if (mayAliasMem0(memIdx)) {
             invalidateAllWritableStructs();
           }
           memOpCount += 1;
@@ -6606,8 +6625,12 @@ const MAX_LOOP_BACK_EDGES = 256;
             if (memInfo.isStore) writesMemory = true;
             popExpect(VAL_V128, insn);
             addrVal = popExpect(thisMemAddrType, insn);
-            if (memInfo.isStore && memIdx === 0 && failure === null) {
-              recordStructStore(addrVal, memOffset, memOffsetHi, memInfo.width);
+            if (memInfo.isStore && failure === null) {
+              if (memIdx === 0) {
+                recordStructStore(addrVal, memOffset, memOffsetHi, memInfo.width);
+              } else if (mayAliasMem0(memIdx)) {
+                invalidateAllStructs();
+              }
             }
           } else {
             addrVal = popExpect(thisMemAddrType, insn);
@@ -6899,7 +6922,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           }
           if (!isLoad) {
             writesMemory = true;
-            if (memIdx === 0) {
+            if (mayAliasMem0(memIdx)) {
               invalidateAllStructs();
             }
           }

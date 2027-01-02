@@ -12,8 +12,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import {
+  EMPTY_WASM_FEATURES,
   WASM32_BROWSER_PROFILE,
   WASM32_BROWSER_THREADS_PROFILE,
+  WASM32_KERNEL_PROFILE,
   WASM32_LEAF_PROFILE,
   WASM32_SIMD_PROFILE,
   WASM32_THREADS_PROFILE,
@@ -32,8 +34,11 @@ import {
   verifyDecodedWasmReadOnlyMemory1,
   verifyWasmModuleLeaf,
   verifyWasmReadOnlyMemory1,
+  type WasmStructBoundsSpec,
 } from "../src/wasm/index.ts";
+import { createVerifyCacheCapability } from "../src/verify/cache.ts";
 import { verifyWasmThreadsOwnership } from "../src/wasm/ownership.ts";
+import { buildWasmModuleCacheKey } from "../src/wasm/wasm-cache.ts";
 import { decodeWasmModule as decodeInterpWasmModule } from "../src/wasm/interp/index.ts";
 import { runCli } from "./harness.ts";
 
@@ -717,6 +722,172 @@ test("single-memory consumers (interpreter, ownership) fail closed on non-zero m
     const verJson = JSON.parse(verRes.stdout) as { ok: boolean; code: string };
     assert.equal(verJson.ok, true);
     assert.equal(verJson.code, "verified");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("security regressions: aliasing imported memories invalidate mem0 struct pointer-field facts, and verify cache key includes sub-region memIdx", () => {
+  // Finding 1: Two imported memories (e.g. duplicate `env.memory` imports) may alias the same
+  // host WebAssembly.Memory instance, so any store/bulk/SIMD write via imported mem1 MUST
+  // invalidate mem0 struct pointer-field facts; whereas a store to a module-owned (private)
+  // mem1 cannot alias mem0 and preserves the struct fact.
+  const structSpec: WasmStructBoundsSpec = {
+    params: [{ param: 0, struct: "Node" }],
+    structs: [
+      {
+        name: "Node",
+        size: 8,
+        access: "read_write",
+        pointerFields: [{ offset: 0, target: "Node" }],
+        intFields: [{ offset: 4, width: 4, lo: 0, hi: 100 }],
+      },
+    ],
+  };
+
+  // Helper builds: func(p: i32) -> i32 { <writeMem1Insns>; load p->next (mem0 off=0); load (p->next)->val (mem0 off=4) }
+  const makeStructAliasMod = (mem1Imported: boolean, writeMem1Insns: readonly number[]): number[] => {
+    const impSec = mem1Imported
+      ? sec(2, [
+          0x02,
+          ...utf8("env"), ...utf8("memory"), 0x02, 0x01, 0x01, 0x01,
+          ...utf8("env"), ...utf8("memory"), 0x02, 0x01, 0x01, 0x01,
+        ])
+      : sec(2, [0x01, ...utf8("env"), ...utf8("memory"), 0x02, 0x01, 0x01, 0x01]);
+    const memSec = mem1Imported ? [] : sec(5, [0x01, 0x01, 0x01, 0x01]);
+    const derefNext = [
+      // Load p->next from mem0 offset 0, then dereference next->val from mem0 offset 4.
+      0x20, 0x00, 0x28, 0x02, 0x00,
+      0x28, 0x02, 0x04,
+    ];
+    return mod(
+      sec(1, [0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f]),
+      impSec,
+      sec(3, [0x01, 0x00]),
+      memSec,
+      sec(7, [0x01, ...utf8("f"), 0x00, 0x00]),
+      sec(10, [0x01, ...body([...writeMem1Insns, ...derefNext])]),
+    );
+  };
+
+  const writeVariants: readonly { name: string; insns: number[] }[] = [
+    { name: "i32.store mem1", insns: [0x41, 0x00, 0x41, 0x7f, 0x36, 0x42, 0x01, 0x00] },
+    { name: "memory.fill mem1", insns: [0x41, 0x00, 0x41, 0xff, 0x00, 0x41, 0x08, 0xfc, 0x0b, 0x01] },
+    { name: "memory.copy dst=1 src=0", insns: [0x41, 0x00, 0x41, 0x00, 0x41, 0x08, 0xfc, 0x0a, 0x01, 0x00] },
+    {
+      name: "v128.store mem1",
+      insns: [
+        0x41, 0x00,
+        0xfd, 0x0c, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0xfd, 0x0b, 0x44, 0x01, 0x00,
+      ],
+    },
+  ];
+
+  for (const variant of writeVariants) {
+    // Positive control: private module-owned mem1 CANNOT alias imported mem0 -> struct deref verifies!
+    const privateOk = verifyWasmModuleLeaf(makeStructAliasMod(false, variant.insns), {
+      profile: WASM32_KERNEL_PROFILE,
+      structBounds: structSpec,
+    });
+    assert.equal(privateOk.ok, true, `${variant.name} on private mem1 must preserve mem0 struct facts: ${privateOk.message}`);
+
+    // Negative: imported mem1 MAY alias imported mem0 -> struct pointer-field fact invalidated -> MUST FAIL CLOSED!
+    const aliasedBad = verifyWasmModuleLeaf(makeStructAliasMod(true, variant.insns), {
+      profile: WASM32_KERNEL_PROFILE,
+      structBounds: structSpec,
+    });
+    assert.equal(aliasedBad.ok, false, `${variant.name} on imported mem1 must invalidate mem0 struct facts`);
+    assert.equal(aliasedBad.code, "memory-out-of-bounds", `${variant.name}: expected memory-out-of-bounds`);
+  }
+
+  // Also verify rodata-memory refuses duplicate `(module, name)` imported memory aliasing mem1 even when attested.
+  const dupImpMem1 = mod(
+    sec(1, [0x01, 0x60, 0x00, 0x00]),
+    sec(2, [
+      0x02,
+      ...utf8("env"), ...utf8("memory"), 0x02, 0x01, 0x01, 0x01,
+      ...utf8("env"), ...utf8("memory"), 0x02, 0x01, 0x01, 0x01,
+    ]),
+    sec(3, [0x01, 0x00]),
+    sec(10, [0x01, ...body([])]),
+  );
+  const dupImpRo = verifyWasmReadOnlyMemory1(dupImpMem1, { attestedImmutableMem1: true });
+  assert.equal(dupImpRo.ok, false, "duplicate env.memory import aliasing mem1 must fail rodata proof");
+  if (!dupImpRo.ok) assert.equal(dupImpRo.code, "wasm-rodata-mem1-imported");
+
+  // Finding 2: Authenticated `wasm-mod-v1` verify cache key MUST include `memorySubRegions[].memIdx`
+  // so an approval cached under `memIdx: 1` can NEVER be reused under `memIdx: 0`.
+  const dir = mkdtempSync(join(tmpdir(), "zl-wasm-mm-cache-"));
+  try {
+    const cacheDir = join(dir, "cache");
+    const keyPath = join(dir, "cache-key");
+    const fp = "sha256:test-wasm-mm-cache-fp";
+    const env = { ZERO_NO_CACHE: "0" };
+
+    const cap = createVerifyCacheCapability({
+      command: "verify-wasm-leaf",
+      cacheDir,
+      keyPathOverride: keyPath,
+      fingerprintOverride: fp,
+      platform: "linux",
+      env,
+    });
+    assert.ok(cap !== null, "expected VerifyCacheCapability");
+
+    const keyMem0 = buildWasmModuleCacheKey(
+      cap,
+      WASM32_SIMD_PROFILE,
+      "sha256:" + "a".repeat(64),
+      { memorySubRegions: [{ name: "buf", base: 0, size: 64, access: "read_write", memIdx: 0 }] },
+      EMPTY_WASM_FEATURES,
+    );
+    const keyMem1 = buildWasmModuleCacheKey(
+      cap,
+      WASM32_SIMD_PROFILE,
+      "sha256:" + "a".repeat(64),
+      { memorySubRegions: [{ name: "buf", base: 0, size: 64, access: "read_write", memIdx: 1 }] },
+      EMPTY_WASM_FEATURES,
+    );
+    assert.ok(keyMem0 !== null && keyMem1 !== null);
+    assert.notEqual(keyMem0, keyMem1, "sub-regions differing only in memIdx must produce distinct cache keys");
+
+    // End-to-end cache isolation: module writes ONLY to mem1[0..4].
+    const writeMem1Only = mod(
+      sec(1, [0x01, 0x60, 0x00, 0x00]),
+      sec(3, [0x01, 0x00]),
+      sec(5, [0x02, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01]),
+      sec(7, [0x01, ...utf8("w1"), 0x00, 0x00]),
+      sec(10, [0x01, ...body([0x41, 0x00, 0x41, 0x2a, 0x36, 0x42, 0x01, 0x00])]),
+    );
+
+    const passMem1 = verifyWasmModuleLeaf(writeMem1Only, {
+      profile: WASM32_SIMD_PROFILE,
+      memorySubRegions: [{ name: "buf", base: 0, size: 64, access: "read_write", memIdx: 1 }],
+      verifyCache: cap,
+    });
+    assert.equal(passMem1.ok, true, passMem1.message);
+    assert.equal(cap.stats.writes, 1);
+    assert.equal(cap.flush(), true);
+
+    // Reload cache and re-verify the EXACT SAME module bytes with `memIdx: 0`: MUST miss and FAIL CLOSED!
+    const capReload = createVerifyCacheCapability({
+      command: "verify-wasm-leaf",
+      cacheDir,
+      keyPathOverride: keyPath,
+      fingerprintOverride: fp,
+      platform: "linux",
+      env,
+    });
+    assert.ok(capReload !== null);
+    const failMem0 = verifyWasmModuleLeaf(writeMem1Only, {
+      profile: WASM32_SIMD_PROFILE,
+      memorySubRegions: [{ name: "buf", base: 0, size: 64, access: "read_write", memIdx: 0 }],
+      verifyCache: capReload,
+    });
+    assert.equal(failMem0.ok, false, "cached memIdx=1 approval must not be reused for memIdx=0 policy");
+    assert.equal(failMem0.code, "memory-region-violation");
+    assert.equal(capReload.stats.hits, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -126,12 +126,14 @@ export function verifyDecodedWasmReadOnlyMemory1(
   let importedMemories = 0;
   let importedTables = 0;
   const allMemories: WasmLimits[] = [];
+  const importedMemKeys: string[] = [];
 
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
     if (imp.desc.kind === "memory") {
       importedMemories += 1;
       allMemories.push(imp.desc.memoryType.limits);
+      importedMemKeys.push(imp.module + "\0" + imp.name);
     } else if (imp.desc.kind === "table") {
       importedTables += 1;
     }
@@ -152,6 +154,18 @@ export function verifyDecodedWasmReadOnlyMemory1(
   const mem1IsImported = importedMemories >= 2;
   if (mem1IsImported && !attestedImmutableMem1) {
     return fail("wasm-rodata-mem1-imported", 0, "read-only memory #1 must be module-owned, not imported");
+  }
+  if (mem1IsImported) {
+    const mem1Key = importedMemKeys[1]!;
+    for (let mi = 0; mi < importedMemKeys.length; mi++) {
+      if (mi !== 1 && importedMemKeys[mi] === mem1Key) {
+        return fail(
+          "wasm-rodata-mem1-imported",
+          0,
+          `read-only memory #1 shares import tuple with memory #${String(mi)} and aliases the same host memory`,
+        );
+      }
+    }
   }
 
   const mem1 = allMemories[1]!;

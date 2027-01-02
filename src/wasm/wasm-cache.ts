@@ -100,7 +100,16 @@ function serializeSubRegions(regions: readonly WasmMemorySubRegion[] | undefined
   for (let i = 0; i < regions.length; i++) {
     const r = regions[i] as WasmMemorySubRegion;
     parts.push(
-      "n=" + encodeStr(r.name) + ";b=" + String(r.base) + ";s=" + String(r.size) + ";a=" + encodeStr(r.access),
+      "n=" +
+        encodeStr(r.name) +
+        ";b=" +
+        String(r.base) +
+        ";s=" +
+        String(r.size) +
+        ";a=" +
+        encodeStr(r.access) +
+        ";m=" +
+        String(r.memIdx ?? 0),
     );
   }
   return encodeStrList(parts);
