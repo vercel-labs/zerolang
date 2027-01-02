@@ -335,10 +335,12 @@
       "files": {
         "intent.md": "sha256:96d9a704eced15eb452dee783e9e56f4c9c1b8f1564bc45fd537a4448421b630",
         "wasm32/code.hex": "sha256:e1b139275bebe494c37dce7b190c25988895550f829cc7861e64be59a96f18a7",
+        "wasm32/spec.json": "sha256:164c2eb4a3d938f0db7ab521ea3b1f0c6e2fde0e86f5d77c3ba789688f0c3b9d",
         "wasm32/tests/public.json": "sha256:66e392f48d66cee95e7693fb2d4d5f22fda5a0169ac8af72c0c58f8874b8171b"
       },
-      "bundle_digest": "sha256:d3b7443cc345ddc83aba7c3eaacdccf717d709829ef3aa009c09ab0aa1fd9969",
-      "tests_digest": "sha256:190321e121f22825064959dc21b115e51cf42698d0a7bc5ca358976116c1d10f"
+      "bundle_digest": "sha256:ffee9825f8c457d51a683d164e2ae5aa875ffcd32ef5246515562c633a490caa",
+      "tests_digest": "sha256:190321e121f22825064959dc21b115e51cf42698d0a7bc5ca358976116c1d10f",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact IEEE-754 f32 directional light witnesses (aligned N=L=(0,0,1) -> color*(1.0) & ndotl=1.0; backfacing N=-L -> [0,0,0,0]; 0 loops)."
     }
   }
 }

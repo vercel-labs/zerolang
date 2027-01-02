@@ -335,10 +335,12 @@
       "files": {
         "intent.md": "sha256:4c88075b6126828d5adf84f0ff034546e1ecbb0c7d61764b07a285c226f7eb92",
         "wasm32/code.hex": "sha256:01a7234cdaf1c75094947d2dd3c103e9bf0f583948c9d55cdc6cb4001c0ae2ac",
+        "wasm32/spec.json": "sha256:060ad04f1e51ce6b95ac67a3bf378896b6590e04299d8c907ac9f6eab2145d01",
         "wasm32/tests/public.json": "sha256:aac9196daa74e67b7a6a4dc6890ed4e40f1ce4a5a77616f87e87a5e85b939b58"
       },
-      "bundle_digest": "sha256:d0b5b9b8e40fee768ed54961fe41f6909c56959f788b230cfe5e990427630465",
-      "tests_digest": "sha256:37fbb3eac98bf90416bca21899ca6f4328719d39bc5361b40896b3c132ef35ab"
+      "bundle_digest": "sha256:d906dd38118c436bbc674be036f01a2ed3cd6c25d8c3ae28513f7743d1095493",
+      "tests_digest": "sha256:37fbb3eac98bf90416bca21899ca6f4328719d39bc5361b40896b3c132ef35ab",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact IEEE-754 f32 thin-lens CoC witnesses (in-focus S2=S1=2 -> [0, 0]; far S2=4 -> [+0.5f, +0.5f]; near S2=1 -> [-1.0f, +1.0f]; 0 loops)."
     }
   }
 }
