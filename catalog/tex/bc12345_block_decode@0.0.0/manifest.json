@@ -352,10 +352,13 @@
       "files": {
         "intent.md": "sha256:f86822f60405a22f7811b0cb125e7b583146bdb89e21da985d91750acd286241",
         "wasm32/code.hex": "sha256:c2fa35694abb566b2d2c8e2caf7a1ad4e832dbdb4cac6fb8ec84d6d95ddda119",
+        "wasm32/proof.json": "sha256:9cad1dcf2c2503071c00b237da289b66592cda15b7ad940d0153c0c6b0ae3213",
+        "wasm32/spec.json": "sha256:5c87f3a0870004ebd7ee0eb5f7272072a21b00ea5277fd9dea9ceec8f6cf8404",
         "wasm32/tests/public.json": "sha256:253be1dbc462d2566919c8aecba13ea5ee46e640f31f1f8fe1783d6fd125cdf4"
       },
-      "bundle_digest": "sha256:8d14e276127c84ae9bf6c52b78f59c616fcadacf68c8da4a1a86ab61c3782973",
-      "tests_digest": "sha256:ea0c5dad0a144c9b9f48bfabe27c3f2e6ff54438c78bcbe0a14ba2dbc27cc8f0"
+      "bundle_digest": "sha256:521a406eb2399fa39de2bda3d62cd04715e79454fc073fbd741768627f972870",
+      "tests_digest": "sha256:ea0c5dad0a144c9b9f48bfabe27c3f2e6ff54438c78bcbe0a14ba2dbc27cc8f0",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): bytes_written in {-1, 64}, exact BC1 opaque-white (c0=0xffff, c1=0, idx=0 -> dst[0..3]=[255,255,255,255], bytes_written=64) and opaque-black (c0=c1=idx=0 -> dst[0..3]=[0,0,0,255], bytes_written=64) witnesses, and 3-loop termination across BC1-BC5."
     }
   }
 }

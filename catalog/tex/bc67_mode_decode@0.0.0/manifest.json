@@ -352,10 +352,13 @@
       "files": {
         "intent.md": "sha256:44c717fca5c80d6361f026116e8460fb94b3b4a0e6d58cbdbeb8149f5c7b7009",
         "wasm32/code.hex": "sha256:f81a9660a76bc870ee0bcebb8feabfe453fbf682bf2ad55093f645eb0cfda6ab",
+        "wasm32/proof.json": "sha256:cb49ab5c4d0ede53828183d40e1cf04737ae951eae6773d23e558f4cce663931",
+        "wasm32/spec.json": "sha256:64caeed273411005e1bc4ecd203c1dc807ca5bda5a37c83e74cd2394da64d240",
         "wasm32/tests/public.json": "sha256:682f6983191c4f7b85f80bd3db8f276b61b7469dfa39ab21a8136bc9e235274a"
       },
-      "bundle_digest": "sha256:1dbd286dda96ea1382a3ca8024014ef44432943230c2a06f2fdba53b20b64de5",
-      "tests_digest": "sha256:d39300f73c62df34390d73619de6aa6aa23c6940b411480957450a56c5cae1f5"
+      "bundle_digest": "sha256:084eaf00919e6efae5a0ed491744946c5f1f60f9b154220ba96a910524df0b12",
+      "tests_digest": "sha256:d39300f73c62df34390d73619de6aa6aa23c6940b411480957450a56c5cae1f5",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): bytes_written in {-2, -1, 64}, exact BC7 mode 6 zero-endpoint witness (src=[0x40, 0..0] -> dst[0..3]=[0,0,0,0], bytes_written=64), and 3-loop termination across BC6H/BC7."
     }
   }
 }
