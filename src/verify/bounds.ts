@@ -1446,8 +1446,18 @@ export function checkArm64PacPairing(
   return null;
 }
 
+export type CertifiedJumpSite = {
+  readonly jmpOffset: number;
+  readonly targetOffsets: readonly number[];
+};
+
 export type SelfContainedJumpTableCert =
-  | { ok: true; jumpTables: number; jumpTableTargets: number[] }
+  | {
+      ok: true;
+      jumpTables: number;
+      jumpTableTargets: number[];
+      certifiedJumps: readonly CertifiedJumpSite[];
+    }
   | Violation;
 
 /**
@@ -1668,15 +1678,25 @@ export function certifyJumpTablesSelfContained(
   }
 
   const allTargets: number[] = [];
+  const certifiedJumps: CertifiedJumpSite[] = [];
   for (let t = 0; t < discoveredJt.tables.length; t++) {
     const tbl = discoveredJt.tables[t] as CertifiedJumpTable;
+    const siteTargets: number[] = [];
     for (let j = 0; j < tbl.targetOffsets.length; j++) {
       const off = tbl.targetOffsets[j] as number;
       if (allTargets.indexOf(off) < 0) allTargets.push(off);
+      if (siteTargets.indexOf(off) < 0) siteTargets.push(off);
     }
+    siteTargets.sort((a, b) => a - b);
+    certifiedJumps.push({ jmpOffset: tbl.jmpOffset, targetOffsets: siteTargets });
   }
   allTargets.sort((a, b) => a - b);
-  return { ok: true, jumpTables: discoveredJt.tables.length, jumpTableTargets: allTargets };
+  return {
+    ok: true,
+    jumpTables: discoveredJt.tables.length,
+    jumpTableTargets: allTargets,
+    certifiedJumps,
+  };
 }
 
 export function verifyStructure(
