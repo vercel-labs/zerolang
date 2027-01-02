@@ -15,6 +15,8 @@ import { crossCheckArm64 } from "../src/verify/cross-check-arm64.ts";
 import { decodeArm64Leaf, type DecodedInsn } from "../src/verify/decode-arm64.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { arm64ProfileById, arm64ProfileVerdictFor, NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
+import { liftAndCheckArm64 } from "../src/verify/lift-arm64.ts";
+import { verifyLeafIr } from "../src/verify/shadow-ir.ts";
 import {
   ARM64_FEAT_BF16,
   ARM64_FEAT_DOTPROD,
@@ -362,18 +364,50 @@ test("invalid and unallocated encodings fail closed in both primary and oracle d
   }
 });
 
-test("verifyLeaf enforces bounds, x18 ban, and feature opt-ins on ld2..4, indexed FMA, dotprod, fp16, bf16, and i8mm", () => {
-  // Positive bounded ld2 leaf: if (x1 >= 32) { ld2 {v0.16b, v1.16b}, [x0], #32 } return 0
-  // cmp x1, #32 (f100803f); b.lo +8 (54000043); ld2 {v0.16b,v1.16b}, [x0], #32 (4cdf8000); mov x0, #0 (d2800000); ret (d65f03c0)
+test("verifyLeaf and verifyLeafIr enforce bounds, x18 ban, and feature opt-ins on ld2..4, ld2r..4r, indexed FMA, dotprod, fp16, bf16, and i8mm", () => {
+  // Positive bounded ld2..ld4 and ld2r..ld4r leaves (immediate post-index & base) must verify in both transfer and IR paths.
+  // 1. ld2 {v0.16b, v1.16b}, [x0], #32 (requires 32 bytes)
   const ld2Bytes = wordsBytes([0xf100803f, 0x54000043, 0x4cdf8000, 0xd2800000, 0xd65f03c0]);
   const ld2Ok = verifyLeaf(ld2Bytes, NEON_ARM64_PROFILE);
   assert.equal(ld2Ok.ok, true, `bounded ld2 must verify (${ld2Ok.ok ? "" : ld2Ok.message})`);
+  const ld2IrOk = verifyLeafIr(ld2Bytes, NEON_ARM64_PROFILE);
+  assert.equal(ld2IrOk.ok, true, `bounded ld2 IR must verify (${ld2IrOk.ok ? "" : ld2IrOk.message})`);
+
+  // 2. ld3 {v0.8b, v1.8b, v2.8b}, [x0] (requires 24 bytes: cmp x1, #24 = f100603f)
+  const ld3Bytes = wordsBytes([0xf100603f, 0x54000043, 0x0c404000, 0xd2800000, 0xd65f03c0]);
+  assert.equal(verifyLeaf(ld3Bytes, NEON_ARM64_PROFILE).ok, true, "bounded ld3 must verify");
+  assert.equal(verifyLeafIr(ld3Bytes, NEON_ARM64_PROFILE).ok, true, "bounded ld3 IR must verify");
+
+  // 3. ld4 {v0.4s..v3.4s}, [x0] (requires 64 bytes: cmp x1, #64 = f101003f; ld4 = 4c400800)
+  const ld4Bytes = wordsBytes([0xf101003f, 0x54000043, 0x4c400800, 0xd2800000, 0xd65f03c0]);
+  assert.equal(verifyLeaf(ld4Bytes, NEON_ARM64_PROFILE).ok, true, "bounded ld4 must verify");
+  assert.equal(verifyLeafIr(ld4Bytes, NEON_ARM64_PROFILE).ok, true, "bounded ld4 IR must verify");
+
+  // 4. ld3r {v0.4s, v1.4s, v2.4s}, [x0], #12 (requires 12 bytes: cmp x1, #12 = f100303f)
+  const ld3rBytes = wordsBytes([0xf100303f, 0x54000043, 0x4ddfe800, 0xd2800000, 0xd65f03c0]);
+  assert.equal(verifyLeaf(ld3rBytes, NEON_ARM64_PROFILE).ok, true, "bounded ld3r must verify");
+  assert.equal(verifyLeafIr(ld3rBytes, NEON_ARM64_PROFILE).ok, true, "bounded ld3r IR must verify");
+
+  // 5. st2 {v0.16b, v1.16b}, [sp] inside a 32-byte stack frame (positive) vs 16-byte frame (negative OOB)
+  const st2OkBytes = wordsBytes([0xd10083ff, 0x4c0083e0, 0x910083ff, 0xd2800000, 0xd65f03c0]);
+  assert.equal(verifyLeaf(st2OkBytes, NEON_ARM64_PROFILE).ok, true, "bounded st2 must verify");
+  assert.equal(verifyLeafIr(st2OkBytes, NEON_ARM64_PROFILE).ok, true, "bounded st2 IR must verify");
+  const st2OobBytes = wordsBytes([0xd10043ff, 0x4c0083e0, 0x910043ff, 0xd2800000, 0xd65f03c0]);
+  const st2Oob = verifyLeaf(st2OobBytes, NEON_ARM64_PROFILE);
+  assert.equal(st2Oob.ok, false, "OOB st2 must fail closed");
+  if (!st2Oob.ok) assert.equal(st2Oob.code, "illegal-memory-access");
+  const st2OobIr = verifyLeafIr(st2OobBytes, NEON_ARM64_PROFILE);
+  assert.equal(st2OobIr.ok, false, "OOB st2 IR must fail closed");
+  if (!st2OobIr.ok) assert.equal(st2OobIr.code, "illegal-memory-access");
 
   // Negative OOB ld2 leaf: checks only 16 bytes but ld2 reads 32 bytes -> illegal-memory-access
   const ld2OobBytes = wordsBytes([0xf100403f, 0x54000043, 0x4c408000, 0xd2800000, 0xd65f03c0]);
   const ld2Oob = verifyLeaf(ld2OobBytes, NEON_ARM64_PROFILE);
   assert.equal(ld2Oob.ok, false);
   if (!ld2Oob.ok) assert.equal(ld2Oob.code, "illegal-memory-access");
+  const ld2OobIr = verifyLeafIr(ld2OobBytes, NEON_ARM64_PROFILE);
+  assert.equal(ld2OobIr.ok, false);
+  if (!ld2OobIr.ok) assert.equal(ld2OobIr.code, "illegal-memory-access");
 
   // Negative x18 base register on ld2 -> opcode-not-allowed
   // ld2 {v0.16b, v1.16b}, [x18] -> Rn=18 -> 0x4c408240
@@ -381,7 +415,7 @@ test("verifyLeaf enforces bounds, x18 ban, and feature opt-ins on ld2..4, indexe
   assert.equal(ld2X18.ok, false);
   if (!ld2X18.ok) assert.equal(ld2X18.code, "opcode-not-allowed");
 
-  // Positive + negative verifyLeaf for opt-in extensions (+dotprod indexed, +fp16, +bf16, +i8mm)
+  // Positive + negative verifyLeaf + verifyLeafIr for opt-in extensions (+dotprod indexed, +fp16, +bf16, +i8mm)
   const extCases: readonly { feat: string; word: number }[] = [
     { feat: "dotprod", word: 0x4fb4e820 }, // sdot v0.4s, v1.16b, v20.4b[3]
     { feat: "fp16", word: 0x4e421420 },    // fadd v0.8h, v1.8h, v2.8h
@@ -399,6 +433,27 @@ test("verifyLeaf enforces bounds, x18 ban, and feature opt-ins on ld2..4, indexe
     assert.ok(prof !== null, `missing profile zerolang-neon-arm64-v1+${c.feat}`);
     const accepted = verifyLeaf(seq, prof);
     assert.equal(accepted.ok, true, `${c.feat}: must verify with +${c.feat} (${accepted.ok ? "" : accepted.message})`);
+    const acceptedIr = verifyLeafIr(seq, prof);
+    assert.equal(acceptedIr.ok, true, `${c.feat}: IR must verify with +${c.feat} (${acceptedIr.ok ? "" : acceptedIr.message})`);
+  }
+
+  // Every single newly decoded fixture must pass liftAndCheckArm64 with zero decoder/IR mismatches.
+  const allFixtures = [
+    ...BASELINE_NEON_FIXTURES,
+    ...DOTPROD_INDEXED_FIXTURES,
+    ...FP16_SCALAR_FIXTURES,
+    ...FP16_VECTOR_FIXTURES,
+    ...BF16_FIXTURES,
+    ...I8MM_FIXTURES,
+  ];
+  for (const fx of allFixtures) {
+    const insn = decodeAndCrossCheck(fx.word, fx.label);
+    const lifted = liftAndCheckArm64([insn]);
+    assert.equal(
+      lifted.ok,
+      true,
+      `${fx.label}: liftAndCheckArm64 failed (${lifted.ok ? "" : lifted.mismatches.join("; ")})`,
+    );
   }
 });
 
