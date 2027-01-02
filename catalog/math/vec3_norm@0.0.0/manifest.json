@@ -265,10 +265,12 @@
       "files": {
         "intent.md": "sha256:29c463be23ae128e0824813f88d3a66a9d50720256d3e8af8dcbb40969a57cb4",
         "wasm32/code.hex": "sha256:23db8c22fdf1420baabbbadc34f3a802ef3666ca3d144ce2b2f9cf33b5edf582",
+        "wasm32/spec.json": "sha256:0acbd0d38e781000281f9eca4ebc1913c06697e8a3aa6a03eef6e6436a48774d",
         "wasm32/tests/public.json": "sha256:fa1cc3d68fa3ba75c843270e5c8b19ebb52388ff3e8f190f88ed8b0ed798ee0a"
       },
-      "bundle_digest": "sha256:5de967696cd27bfe786ba42b90fc9d11f7dd0e3383e66ae2865d640b6e9acfac",
-      "tests_digest": "sha256:96d2672b7d3febd7616de6d22c232a8c94164f0e3eac0f7f39d69be8ca4d3b5b"
+      "bundle_digest": "sha256:5824bbf932ba24020e27dc9ad4459e096bbae32ec32b9fc96a4f0c0518917550",
+      "tests_digest": "sha256:96d2672b7d3febd7616de6d22c232a8c94164f0e3eac0f7f39d69be8ca4d3b5b",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact IEEE-754 f32 normalization witnesses (zero-vector guard -> [0,0,0,0]; (0,4,0,8) -> (0,1,0,2) via f32.sqrt; 0 loops)."
     }
   }
 }
