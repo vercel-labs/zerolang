@@ -311,11 +311,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:28d6ef604f8a728e4d7973d79b95a408d0620f7718775cee84d36ac6a4579e5b",
+        "arm64/spec.json": "sha256:57270677a6fd4f6827810a30446c65d1ec3233f4c93eaf468b08936a373d9478",
         "intent.md": "sha256:6fcac055c7328cd333f42f07ca3da2eab22884927244723d89ec7c8caa532b8b",
         "tests/public.json": "sha256:09933042cdeb5e05d4635f1fc49b98ab373f3e9a641ee5f4aafb433da9271938"
       },
-      "bundle_digest": "sha256:02eec5db4f01dd687112aaef72029e4359bb45033e0e90e2e2985e6fde36c2cb",
-      "tests_digest": "sha256:6f364c0b6dafaf8b50b3039296ef78e9dd5181c60d5f0699dce4a7fe22920dfc"
+      "bundle_digest": "sha256:8b95c1173d4b11f391022f0b675cf0a04ae18e440df3090cbe23218cb6e6bb8a",
+      "tests_digest": "sha256:6f364c0b6dafaf8b50b3039296ef78e9dd5181c60d5f0699dce4a7fe22920dfc",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): strict bit-exact IEEE-754 f32 softbody_deform_eval_f32 witnesses via load_u64/load_u8 (0 loops)."
     },
     "wasm32": {
       "id": "phys-wasm/softbody_deform_eval_f32",
