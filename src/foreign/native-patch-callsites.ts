@@ -931,25 +931,6 @@ export function auditTargetAddressTaken(
               message: `SHT_DYNSYM #${String(i)} [0x${shOff.toString(16)}, +${String(shSize)}) disagrees with PT_DYNAMIC DT_SYMTAB [0x${loaderDynsym.fileOffset.toString(16)}, +${String(loaderDynsym.bytes)})`,
             };
           }
-          // When GNU-hash buckets are empty (`isLowerBound`), any trailing entries past `symoffset`
-          // must be undefined (`SHN_UNDEF`); Step 2 still scans the full SHT_DYNSYM.
-          if (loaderDynsym.isLowerBound && shSize > loaderDynsym.bytes) {
-            const extraCount = Math.floor(shSize / 24);
-            if (extraCount > MAX_RELOC_ENTRIES) {
-              return { ok: false, code: "call-site-scan-limit", message: `dynsym audit exceeded ${String(MAX_RELOC_ENTRIES)} entries` };
-            }
-            for (let k = loaderDynsym.count; k < extraCount; k++) {
-              const sOff = shOff + k * 24;
-              const stShndx = readU16LE(elfBytes, sOff + 6);
-              if (stShndx !== 0) {
-                return {
-                  ok: false,
-                  code: "elf-malformed",
-                  message: `SHT_DYNSYM #${String(i)} entry #${String(k)} past empty-bucket DT_GNU_HASH symoffset is defined (shndx=${String(stShndx)})`,
-                };
-              }
-            }
-          }
         } else if (hasPtDynamic) {
           return {
             ok: false,
@@ -976,6 +957,21 @@ export function auditTargetAddressTaken(
         totalDynsym += count;
         if (totalDynsym > MAX_RELOC_ENTRIES) {
           return { ok: false, code: "call-site-scan-limit", message: `dynsym audit exceeded ${String(MAX_RELOC_ENTRIES)} entries` };
+        }
+        // When GNU-hash buckets are empty (`isLowerBound`), any trailing entries past `symoffset`
+        // must be undefined (`SHN_UNDEF`); run once per distinct deduplicated dynsym table.
+        if (loaderDynsym !== null && loaderDynsym.isLowerBound && shSize > loaderDynsym.bytes) {
+          for (let k = loaderDynsym.count; k < count; k++) {
+            const sOff = shOff + k * 24;
+            const stShndx = readU16LE(elfBytes, sOff + 6);
+            if (stShndx !== 0) {
+              return {
+                ok: false,
+                code: "elf-malformed",
+                message: `SHT_DYNSYM #${String(i)} entry #${String(k)} past empty-bucket DT_GNU_HASH symoffset is defined (shndx=${String(stShndx)})`,
+              };
+            }
+          }
         }
         scanElf64SymExports(shOff, count, `.dynsym #${String(i)}`);
       }

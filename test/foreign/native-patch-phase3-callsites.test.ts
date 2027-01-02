@@ -3076,4 +3076,22 @@ test("Security regression: PT_DYNAMIC loader export audit (DT_SYMTAB + DT_HASH/D
   const rForgedChain = checkNativePatch(forgedChainElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
   assert.equal(rForgedChain.ok, false, "forged DT_HASH chain[1] >= nchain hiding exported sym #2 must fail closed");
   if (!rForgedChain.ok) assert.equal(rForgedChain.code, "elf-malformed");
+
+  // Case 18 (DoS regression on be56052): 2,000 duplicate SHT_DYNSYM section headers aliasing an
+  //         empty-bucket DT_GNU_HASH trailing-SHN_UNDEF table must deduplicate BEFORE the tail scan
+  //         so the table is scanned only once and completes rapidly.
+  const dupShtList: { off: number; size: number; entsize: number }[] = [];
+  for (let i = 0; i < 2000; i++) {
+    dupShtList.push({ off: 0x2000, size: 72, entsize: 24 });
+  }
+  const manyDupDynsymElf = buildDynPie({
+    exportTargetAtSym2: false,
+    includeGnuHash: true,
+    gnuEmptyBuckets: true,
+    gnuTrailingUndef: true,
+    gnuSymOffset: 1,
+    shtDynsyms: dupShtList,
+  });
+  const rManyDup = checkNativePatch(manyDupDynsymElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rManyDup.ok, true, rManyDup.ok ? "" : `${rManyDup.code}: ${rManyDup.message}`);
 });
