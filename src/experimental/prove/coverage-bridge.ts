@@ -1066,6 +1066,7 @@ export function buildProofCoverageOverlay(
       code_va: asNum(objGet(root, "code_va")),
       rodata_va: asNum(objGet(root, "rodata_va")),
       rodata_bytes: asNum(objGet(root, "rodata_bytes")),
+      rodata_pie: asBool(objGet(root, "rodata_pie")),
       rodata_sha256: asString(objGet(root, "rodata_sha256")),
       contract_sha256: asString(objGet(root, "contract_sha256")),
       spec_sha256: recSpecSha ?? "",
@@ -1103,9 +1104,11 @@ export function buildProofCoverageOverlay(
       rodataBytes: sealPayload.rodata_bytes ?? null,
       rodataSha256: sealPayload.rodata_sha256,
       codeSliceLength: subject.slice_length,
+      receiptIsPie: sealPayload.rodata_pie ?? null,
       callerStandalone,
       imageRoRegions: elfRoLayout !== null ? elfRoLayout.roRegions : null,
       imageCodeVa: elfRoLayout !== null ? elfRoLayout.codeVa : null,
+      imageIsPie: elfRoLayout !== null ? elfRoLayout.isPie : null,
       contractRodata: expectedContractRodata,
     });
     if (!roCheck.ok) {

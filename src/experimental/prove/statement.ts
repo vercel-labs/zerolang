@@ -27,6 +27,7 @@ export type ProofStatementInput = {
   readonly code_va?: number | null;
   readonly rodata_va?: number | null;
   readonly rodata_bytes?: number | null;
+  readonly rodata_pie?: boolean | null;
   readonly rodata_sha256: string | null;
   readonly contract_sha256: string | null;
   readonly spec_sha256: string;
@@ -112,7 +113,9 @@ export function canonicalStatementPayload(input: ProofStatementInput): string {
         ',"rodata_va":' +
         nn(input.rodata_va, "rodata_va") +
         ',"rodata_bytes":' +
-        nn(input.rodata_bytes, "rodata_bytes")
+        nn(input.rodata_bytes, "rodata_bytes") +
+        ',"rodata_pie":' +
+        (input.rodata_pie === true ? "true" : "false")
       : "";
 
   return (

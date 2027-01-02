@@ -92,6 +92,7 @@ function makeSignedReceipt(opts: {
   codeVa?: number | null;
   rodataVa?: number | null;
   rodataBytes?: number | null;
+  rodataPie?: boolean | null;
   rodataSha256?: string | null;
 }): string {
   const lowering =
@@ -152,6 +153,7 @@ function makeSignedReceipt(opts: {
     code_va: opts.codeVa ?? null,
     rodata_va: opts.rodataVa ?? null,
     rodata_bytes: opts.rodataBytes ?? null,
+    ...(opts.rodataPie !== undefined ? { rodata_pie: opts.rodataPie } : {}),
     rodata_sha256: opts.rodataSha256 ?? null,
     contract_sha256: null,
     spec_sha256: opts.specSha256,
@@ -187,6 +189,7 @@ function makeSignedReceipt(opts: {
     rodata_va: opts.rodataVa ?? null,
     rodata_offset: null,
     rodata_bytes: opts.rodataBytes ?? null,
+    ...(opts.rodataPie !== undefined ? { rodata_pie: opts.rodataPie } : {}),
     rodata_sha256: opts.rodataSha256 ?? null,
     elf_segment_align: null,
     contract_sha256: null,
@@ -1051,8 +1054,12 @@ test("regression: coverage bridge accepts sealed receipts carrying assumption_le
   });
 });
 
-function buildMinimalElf64WithRodata(codeBytes: readonly number[], rodataBytes: readonly number[]): Uint8Array {
-  // Minimal ELF64 LE x86-64 image with 2 PT_LOAD segments:
+function buildMinimalElf64WithRodata(
+  codeBytes: readonly number[],
+  rodataBytes: readonly number[],
+  eType: 2 | 3 = 2,
+): Uint8Array {
+  // Minimal ELF64 LE x86-64 image (`eType = 2` ET_EXEC, `eType = 3` ET_DYN/PIE) with 2 PT_LOAD segments:
   //   seg 0 (R-X): file offset 0x1000, vaddr 0x401000, filesz = codeBytes.length
   //   seg 1 (R--): file offset 0x2000, vaddr 0x402000, filesz = rodataBytes.length
   const totalSize = 0x2000 + Math.max(rodataBytes.length, 16);
@@ -1061,7 +1068,7 @@ function buildMinimalElf64WithRodata(codeBytes: readonly number[], rodataBytes: 
   // e_ident: \x7fELF, ELFCLASS64, ELFDATA2LSB, EV_CURRENT
   buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
   buf[4] = 2; buf[5] = 1; buf[6] = 1;
-  dv.setUint16(16, 2, true); // ET_EXEC
+  dv.setUint16(16, eType, true); // ET_EXEC (2) or ET_DYN (3)
   dv.setUint16(18, 62, true); // EM_X86_64
   dv.setUint32(20, 1, true); // EV_CURRENT
   dv.setBigUint64(24, 0x401000n, true); // e_entry
@@ -1357,5 +1364,102 @@ test("Security regression: proof coverage and policy adapter verify standalone r
       standaloneRodata: { bytes: goodRo, rodataVa: 0x402000, codeVa: 0x401000 },
     });
     assert.equal(polGood.ok, true, `policy adapter should accept matching standalone rodata: ${JSON.stringify(polGood)}`);
+
+    // 5. PIE (ET_DYN) vs fixed-base binding: fixed-base receipt MUST NOT earn coverage or policy credit on an ET_DYN image!
+    const elfPie = buildMinimalElf64WithRodata(codeBytes, goodRo, 3); // ET_DYN (PIE)
+    const pieImgSha = "sha256:" + createHash("sha256").update(elfPie).digest("hex");
+    const mapPie = makeProjMap(elfPie);
+    const rcptFixedOnPiePath = join(work, "ro-fixed-on-pie.receipt.json");
+    const rcptFixedOnPieJson = makeSignedReceipt({
+      target: "linux-x86_64",
+      imageSha256: pieImgSha,
+      sliceOffset: 0x1000,
+      sliceLength: codeBytes.length,
+      wasmFuncIndex: null,
+      specSha256: specSha,
+      pathCoverage: pathCov,
+      key,
+      codeVa: 0x401000,
+      rodataVa: 0x402000,
+      rodataBytes: goodRo.length,
+      rodataSha256: goodRoSha,
+    });
+    writeFileSync(rcptFixedOnPiePath, rcptFixedOnPieJson, "utf8");
+
+    const fixedOnPieRes = buildProofCoverageOverlay(mapPie, {
+      proofPaths: [rcptFixedOnPiePath],
+      specPath,
+      evaluatorKey: key,
+      imageBytes: elfPie,
+    });
+    assert.equal(fixedOnPieRes.ok, true);
+    if (!fixedOnPieRes.ok) throw new Error("unreachable");
+    assert.equal(
+      fixedOnPieRes.overlay.routines.get(r0.range_id)?.routine_spec_proved,
+      false,
+      "fixed-base receipt must not earn coverage credit on ET_DYN/PIE ELF image",
+    );
+    assert.equal(fixedOnPieRes.overlay.audits[0]?.status, "claimed");
+    assert.equal(fixedOnPieRes.overlay.audits[0]?.reason, "verify-receipt-rodata-pie-mismatch");
+
+    // Tampering `rodata_pie: false -> true` without re-sealing MUST break HMAC seal!
+    const tamperedPieObj = JSON.parse(rcptFixedOnPieJson) as Record<string, unknown>;
+    tamperedPieObj["rodata_pie"] = true;
+    const tamperedPiePath = join(work, "ro-tampered-pie.receipt.json");
+    writeFileSync(tamperedPiePath, JSON.stringify(tamperedPieObj), "utf8");
+    const tamperedPieRes = buildProofCoverageOverlay(mapPie, {
+      proofPaths: [tamperedPiePath],
+      specPath,
+      evaluatorKey: key,
+      imageBytes: elfPie,
+    });
+    assert.equal(tamperedPieRes.ok, true);
+    if (!tamperedPieRes.ok) throw new Error("unreachable");
+    assert.equal(tamperedPieRes.overlay.routines.get(r0.range_id)?.routine_spec_proved, false);
+    assert.equal(tamperedPieRes.overlay.audits[0]?.reason, "unsealed-or-invalid-seal");
+
+    // Matching PIE receipt (`rodata_pie: true`, properly sealed) + ET_DYN/PIE ELF image EARNS gate-grade coverage credit!
+    const rcptPieOnPiePath = join(work, "ro-pie-on-pie.receipt.json");
+    const rcptPieOnPieJson = makeSignedReceipt({
+      target: "linux-x86_64",
+      imageSha256: pieImgSha,
+      sliceOffset: 0x1000,
+      sliceLength: codeBytes.length,
+      wasmFuncIndex: null,
+      specSha256: specSha,
+      pathCoverage: pathCov,
+      key,
+      codeVa: 0x401000,
+      rodataVa: 0x402000,
+      rodataBytes: goodRo.length,
+      rodataPie: true,
+      rodataSha256: goodRoSha,
+    });
+    writeFileSync(rcptPieOnPiePath, rcptPieOnPieJson, "utf8");
+    const pieOnPieRes = buildProofCoverageOverlay(mapPie, {
+      proofPaths: [rcptPieOnPiePath],
+      specPath,
+      evaluatorKey: key,
+      imageBytes: elfPie,
+    });
+    assert.equal(pieOnPieRes.ok, true);
+    if (!pieOnPieRes.ok) throw new Error("unreachable");
+    assert.equal(pieOnPieRes.overlay.audits[0]?.status, "proved", `expected proved, got ${JSON.stringify(pieOnPieRes.overlay.audits[0])}`);
+    assert.equal(pieOnPieRes.overlay.routines.get(r0.range_id)?.routine_spec_proved, true);
+
+    // Policy adapter also rejects fixed-base receipt on ET_DYN/PIE image and accepts matching PIE mode!
+    const polFixedOnPie = evaluateProofReceiptPolicy("local-replay", polRcptJson, {
+      evaluatorKey: key,
+      requireFunctional: true,
+      standaloneRodata: { bytes: goodRo, rodataVa: 0x402000, codeVa: 0x401000 },
+      imageIsPie: true,
+    });
+    assert.equal(polFixedOnPie.ok, false, "policy adapter must reject fixed-base receipt against ET_DYN/PIE image");
+    const polFixedOnExec = evaluateProofReceiptPolicy("local-replay", polRcptJson, {
+      evaluatorKey: key,
+      requireFunctional: true,
+      imageBytes: elfGood,
+    });
+    assert.equal(polFixedOnExec.ok, true, `policy adapter should accept fixed-base receipt against ET_EXEC image: ${JSON.stringify(polFixedOnExec)}`);
   });
 });

@@ -32,6 +32,7 @@ import {
   type ProofAssumedCalleeSeal,
   type ProofAssumptionEntry,
   type ProofCallerStackWindowSeal,
+  extractElf64RoLayoutForSlice,
   type ProofFpEnvSeal,
   type ProofResolvedBindings,
   type ProofSealPayload,
@@ -672,6 +673,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   const receiptCodeVa = asNum(objGet(root, "code_va"));
   const receiptRodataVa = asNum(objGet(root, "rodata_va"));
   const receiptRodataBytes = asNum(objGet(root, "rodata_bytes"));
+  const receiptRodataPie = asBool(objGet(root, "rodata_pie"));
   const receiptRodataSha = asString(objGet(root, "rodata_sha256"));
 
   const parsedLedger = parseAssumptionLedgerFromReceipt(root);
@@ -710,6 +712,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     code_va: receiptCodeVa,
     rodata_va: receiptRodataVa,
     rodata_bytes: receiptRodataBytes,
+    rodata_pie: receiptRodataPie,
     rodata_sha256: receiptRodataSha,
     contract_sha256: contractSha,
     spec_sha256: specSha,
@@ -742,12 +745,14 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   if (opts.hexPath !== null && opts.wasmPath !== null) {
     return fail("verify-receipt-usage", "pass either --hex or --wasm, not both");
   }
+  let hexImageBytes: readonly number[] | null = null;
   if (opts.hexPath !== null) {
     const hexRead = readBoundedRegularFile(opts.hexPath, "hex");
     if (!hexRead.ok) return fail(hexRead.code, hexRead.message);
     const parsedHex = parseHexWithGaps(hexRead.text, opts.hexPath, MAX_VERIFY_RECEIPT_HEX_EXPANDED_BYTES);
     if (!parsedHex.ok) return fail("verify-receipt-hex-invalid", parsedHex.error.message);
     const imageBytes = parsedHex.map.bytes;
+    hexImageBytes = imageBytes;
     const actualImageSha = sha256ByteArray(imageBytes);
     if (actualImageSha !== subject.image_sha256) {
       return fail(
@@ -903,13 +908,18 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
           bytes: asNum(objGet(contractRodataObj, "bytes")),
         }
       : null;
+  const hexElfLayout = extractElf64RoLayoutForSlice(hexImageBytes, subject.slice_offset, subject.slice_length);
   const roCheck = verifyReceiptRodataBinding({
     codeVa: receiptCodeVa,
     rodataVa: receiptRodataVa,
     rodataBytes: receiptRodataBytes,
     rodataSha256: receiptRodataSha,
     codeSliceLength: subject.slice_length,
+    receiptIsPie: receiptRodataPie,
     callerStandalone,
+    imageRoRegions: hexElfLayout !== null ? hexElfLayout.roRegions : null,
+    imageCodeVa: hexElfLayout !== null ? hexElfLayout.codeVa : null,
+    imageIsPie: hexElfLayout !== null ? hexElfLayout.isPie : null,
     contractRodata,
   });
   if (!roCheck.ok) {
@@ -924,6 +934,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     code_va: receiptCodeVa,
     rodata_va: receiptRodataVa,
     rodata_bytes: receiptRodataBytes,
+    rodata_pie: receiptRodataPie,
     rodata_sha256: receiptRodataSha,
     contract_sha256: contractSha,
     spec_sha256: specSha,
@@ -1490,6 +1501,7 @@ export function verifyCalleeReceiptForComposition(
     code_va: asNum(objGet(root, "code_va")),
     rodata_va: asNum(objGet(root, "rodata_va")),
     rodata_bytes: asNum(objGet(root, "rodata_bytes")),
+    rodata_pie: asBool(objGet(root, "rodata_pie")),
     rodata_sha256: rodataSha,
     contract_sha256: contractSha,
     spec_sha256: specSha,

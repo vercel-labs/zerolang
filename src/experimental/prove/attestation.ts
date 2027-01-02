@@ -289,6 +289,7 @@ export type ProofSealPayload = {
   code_va?: number | null;
   rodata_va?: number | null;
   rodata_bytes?: number | null;
+  rodata_pie?: boolean | null;
   rodata_sha256: string | null;
   contract_sha256: string | null;
   spec_sha256: string;
@@ -1057,7 +1058,9 @@ function canonicalSealInput(p: ProofSealPayload): string {
       ',"rodata_va":' +
       (p.rodata_va === undefined || p.rodata_va === null ? "null" : String(p.rodata_va)) +
       ',"rodata_bytes":' +
-      (p.rodata_bytes === undefined || p.rodata_bytes === null ? "null" : String(p.rodata_bytes))
+      (p.rodata_bytes === undefined || p.rodata_bytes === null ? "null" : String(p.rodata_bytes)) +
+      ',"rodata_pie":' +
+      (p.rodata_pie === true ? "true" : "false")
     : "";
   return (
     "{" +
@@ -1161,9 +1164,13 @@ export type ReceiptRodataCheckInput = {
   readonly rodataBytes: number | null;
   readonly rodataSha256: string | null;
   readonly codeSliceLength: number;
+  /** True iff the proof receipt was proved under position-independent (`isPie: true`) semantics. */
+  readonly receiptIsPie?: boolean | null;
   readonly callerStandalone?: StandaloneRodataInput | null;
   readonly imageRoRegions?: readonly ImageRoRegion[] | null;
   readonly imageCodeVa?: number | null;
+  /** True iff the target ELF image is position-independent (`ET_DYN` / PIE), false for `ET_EXEC`. */
+  readonly imageIsPie?: boolean | null;
   readonly contractRodata?: { readonly sha256: string | null; readonly bytes: number | null } | null;
 };
 
@@ -1175,7 +1182,8 @@ export type ReceiptRodataCheckResult =
         | "verify-receipt-rodata-invalid"
         | "verify-receipt-missing-rodata"
         | "verify-receipt-rodata-mismatch"
-        | "verify-receipt-rodata-code-overlap";
+        | "verify-receipt-rodata-code-overlap"
+        | "verify-receipt-rodata-pie-mismatch";
       readonly message: string;
     };
 
@@ -1206,20 +1214,24 @@ function readU64LeSafe(buf: Uint8Array, off: number): number | null {
 }
 
 /**
- * Extracts pure read-only (`PF_R` only, non-writable, non-executable) `PT_LOAD` segments and the
- * executable virtual address of `[sliceOffset, sliceOffset + sliceLength)` from an ELF64 LE image.
- * Returns `null` if the bytes are not a valid bounded ELF64 LE binary.
+ * Extracts pure read-only (`PF_R` only, non-writable, non-executable) `PT_LOAD` segments, the
+ * executable virtual address of `[sliceOffset, sliceOffset + sliceLength)`, and the ELF PIE mode
+ * (`e_type === ET_DYN`) from an ELF64 LE image.
+ * Returns `null` if the bytes are not a valid bounded `ET_EXEC` or `ET_DYN` ELF64 LE binary.
  */
 export function extractElf64RoLayoutForSlice(
   imageBytes: readonly number[] | Uint8Array | null | undefined,
   sliceOffset: number,
   sliceLength: number,
-): { readonly codeVa: number | null; readonly roRegions: ImageRoRegion[] } | null {
+): { readonly codeVa: number | null; readonly roRegions: ImageRoRegion[]; readonly isPie: boolean } | null {
   if (imageBytes === undefined || imageBytes === null) return null;
   const buf = imageBytes instanceof Uint8Array ? imageBytes : Uint8Array.from(imageBytes);
   if (buf.length < 64) return null;
   if (buf[0] !== 0x7f || buf[1] !== 0x45 || buf[2] !== 0x4c || buf[3] !== 0x46) return null;
   if (buf[4] !== 2 || buf[5] !== 1) return null; // ELFCLASS64, ELFDATA2LSB
+  const eType = readU16Le(buf, 16);
+  if (eType !== 2 && eType !== 3) return null; // Only ET_EXEC (2) or ET_DYN (3)
+  const isPie = eType === 3;
   const phoff = readU64LeSafe(buf, 32);
   const phentsize = readU16Le(buf, 54);
   const phnum = readU16Le(buf, 56);
@@ -1249,7 +1261,7 @@ export function extractElf64RoLayoutForSlice(
       roRegions.push({ va: pVaddr, bytes: buf.subarray(pOffset, pOffset + pFilesz) });
     }
   }
-  return { codeVa, roRegions };
+  return { codeVa, roRegions, isPie };
 }
 
 /**
@@ -1295,6 +1307,20 @@ export function verifyReceiptRodataBinding(input: ReceiptRodataCheckInput): Rece
         ok: false,
         code: "verify-receipt-rodata-code-overlap",
         message: `rodata range [0x${roLo.toString(16)}, 0x${roHi.toString(16)}) overlaps routine code [0x${codeLo.toString(16)}, 0x${codeHi.toString(16)})`,
+      };
+    }
+
+    // Bind receipt PIE mode (`isPie`) to the target ELF image (`ET_DYN` vs `ET_EXEC`).
+    // A fixed-base (`isPie: false`) receipt assumes concrete link-time VAs and is unsound under
+    // ASLR on `ET_DYN` (PIE) images.
+    const receiptPie = input.receiptIsPie === true;
+    if (input.imageIsPie !== undefined && input.imageIsPie !== null && input.imageIsPie !== receiptPie) {
+      return {
+        ok: false,
+        code: "verify-receipt-rodata-pie-mismatch",
+        message: input.imageIsPie
+          ? "fixed-base (non-PIE) rodata proof receipt cannot be applied to a position-independent (ET_DYN/PIE) ELF image"
+          : "position-independent (PIE) rodata proof receipt does not match fixed-base (ET_EXEC) ELF image",
       };
     }
 
