@@ -357,16 +357,18 @@ as a catalog range, and refuses a disagreement between the two as `elf-region`.
   envelope, in a catalog range whose contract mode is `audited_syscall_primitive` with a
   `syscall:*` side effect, or in an authored range when `project.json` declares `allowed_syscalls`.
   With `allowed_syscalls`, every authored site must start a decoded syscall instruction, no
-  non-padding span may contain an indirect jump, indirect call, or uncontrolled return (`ret` is
-  allowed only in a call-only pure leaf that preserves its return address), and the syscall-number
-  register (`rax` on x86-64, `x8` on AArch64) must
-  be statically proved to hold a constant in `allowed_syscalls` at the call site. An `rt_sigaction`
-  call also needs its `sa_handler` proved to be `SIG_DFL` or `SIG_IGN`, or its act argument proved
-  null, because a code address would enter a site with the interrupted registers instead of the
-  proved constant. The handler value is read from one full-width store at the start of the field in
-  the same basic block as the call, and the frame base may not change in that block. A
-  read-modify-write, a partial or overlapping store, or a rewrite through an indexed frame address,
-  the stack pointer, or an unknown base register is refused. An authored `rt_sigreturn` is refused
+  non-padding span may contain an uncertified indirect jump, indirect call, or uncontrolled
+  return (`ret`/`retaa`/`retab` is allowed only in a call-only span with statically proved stack
+  balance and return-slot disjointness; certified read-only jump tables contribute their closed
+  targets to CFG leaders and edges), and the syscall-number register (`rax` on x86-64, `x8` on
+  AArch64) must be statically proved to hold a single constant in `allowed_syscalls` across all
+  intra-span CFG paths to the call site. An `rt_sigaction` call also needs its `sa_handler`
+  proved to be `SIG_DFL` (0) or `SIG_IGN` (1) (from a verified `.rodata` struct or one
+  full-width constant store into an `rbp`/`rsp`/`sp`/`x29` slot in the same basic block with an
+  unchanged base register), or its `act` argument proved null, because a code address would
+  enter a site with the interrupted registers instead of the proved constant. A
+  read-modify-write, a partial or overlapping store, or a rewrite through an indexed address,
+  another stack/frame register, or an unknown base register is refused. An authored `rt_sigreturn` is refused
   too, because it restores a register context the verifier cannot model. Any unproved,
   partial-register, branch-bypassed, return-hijackable, clobbered, hidden-immediate, or undeclared
   site fails closed with `elf-syscall`. Independently of `allowed_syscalls`, every direct branch or

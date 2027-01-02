@@ -56,20 +56,26 @@ There is no parallel source tree, no per-module hex directory, and no build step
   `verify-elf` still scans every executable byte literally for `0f 05`, `0f 34`, `svc`,
   `hvc`, and `smc` across span boundaries, and permits an authored `syscall` / `svc #0` site
   only when it starts a decoded syscall instruction, no non-padding span contains an
-  indirect jump, indirect call, or uncontrolled return (a `ret` is allowed only inside a
-  span entered solely via direct `call`/`bl` at offset 0 that issues no `syscall` or
-  nested `call` and never writes memory or `rsp` on x86-64, or `x30` on AArch64), every
-  direct branch or call target from any envelope, catalog, or authored span lands on an
-  instruction boundary and starts a new basic block, the syscall-number register (`rax`
-  on x86-64 via full 32-bit or 64-bit constant load or self-zeroing, `x8` on AArch64) is
-  statically proved constant along straight-line basic blocks to the site, and that
-  constant resolves to a name in `allowed_syscalls`. An `rt_sigaction` call also needs its
-  `sa_handler` proved to be `SIG_DFL` or `SIG_IGN`, or an act argument proved null, because a
-  code address would enter a site with the interrupted registers instead of the proved
-  constant. The handler value must come from one full-width store at the start of the field in the
-  call's basic block, the frame base must not change in that block, and a read-modify-write, a
-  partial or overlapping store, or a rewrite through an indexed frame address, the stack pointer,
-  or an unknown base register is refused. An authored `rt_sigreturn` is refused as `elf-syscall`,
+  uncertified indirect jump, indirect call, or uncontrolled return (a `ret`/`retaa`/`retab` is
+  allowed only inside a span entered solely via direct `call`/`bl` at offset 0 that issues no
+  `syscall` and has statically proved stack balance, return-slot disjointness from
+  `[entry_sp, entry_sp + 8)` on x86-64 or saved `x30` + PAC pairing on AArch64, and calls only
+  return-slot-safe callees; certified read-only jump tables are allowed with their closed
+  intra-span targets added to block leaders and CFG edges), every direct branch or call target
+  from any envelope, catalog, or authored span lands on an instruction boundary and starts a
+  new basic block, the syscall-number register (`rax` on x86-64 via full 32-bit or 64-bit
+  constant load or self-zeroing, `x8` on AArch64) is statically proved constant along every
+  intra-span CFG path via 3-level Kildall constant propagation, and that constant resolves to a
+  name in `allowed_syscalls`. An `rt_sigaction` call also needs its `sa_handler` proved to be
+  `SIG_DFL` (0) or `SIG_IGN` (1), or its `act` argument proved null, because a code address
+  would enter a site with the interrupted registers instead of the proved constant. The `act`
+  pointer may be null, point into a verified read-only `.rodata` struct whose 8-byte
+  `sa_handler` is `0` or `1`, or name a stack/frame slot (`rbp`/`rsp` on x86-64, `sp`/`x29` on
+  AArch64) written by one full-width store of constant `0` or `1` (immediate or tracked constant
+  register) at the start of the field in the call's basic block without moving the base register
+  between the store, `act` formation, and the syscall; a read-modify-write, a partial or
+  overlapping store, or a rewrite through an indexed address, another stack/frame register, or
+  an unknown base register is refused. An authored `rt_sigreturn` is refused as `elf-syscall`,
   because it restores a register context the verifier cannot model. A direct branch or call from
   outside a trusted span must land on that span's first byte, because any later entry runs its
   audited path with registers the audit did not describe. Any unproved,
