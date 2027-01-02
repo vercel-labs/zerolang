@@ -325,10 +325,13 @@
       "files": {
         "intent.md": "sha256:9230a6c59681ff6db45994a6319ef137931409769a60bd61310e184d0c76bd00",
         "wasm32/code.hex": "sha256:5d71d6ed1b46f141038a7dd6a62c2971be6b44dad311fff4314da9e4ce30f919",
+        "wasm32/proof.json": "sha256:4edb98ce723c4ba526244bc0ab41d433dd9f4c3287195dd8b8d39694c6f53e12",
+        "wasm32/spec.json": "sha256:60a9acd3f3eb223ba507ef1e2701c89b6da65607138ba4cd10cb54f1deca83d6",
         "wasm32/tests/public.json": "sha256:4b7789dafef72edd592fbac37380d8c7bc901871d4002f96547244e39ff117a3"
       },
-      "bundle_digest": "sha256:d5146bc4082f2af95de73b2f79634eec2e21fdef1cbe89bdb444f3f603c32533",
-      "tests_digest": "sha256:dd3d0061c7875421b4d2042e3abea38689d66b1874064acdef13ebc0807e27d8"
+      "bundle_digest": "sha256:db1fec16c255f2b795d3681320fdbf6242ee95934b1495615613dc4ac2b3c99b",
+      "tests_digest": "sha256:dd3d0061c7875421b4d2042e3abea38689d66b1874064acdef13ebc0807e27d8",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out/buf): hdr_bytes in {-1, 6..len}, invalid bounds -> -1 + mem_unchanged_all, exact 6-byte RFC 9639 FLAC frame header + bit-exact CRC-8 (poly 0x07) witness ([0xff,0xf8,0x10,0x00,0x00,0x28] -> out={blk:0,bs:1,sr:0,ch:0,ss:0,hdr_bytes:6}, returns 6), and UTF-8/CRC-8 loop termination."
     }
   }
 }

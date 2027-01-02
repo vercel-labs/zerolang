@@ -473,10 +473,13 @@
       "files": {
         "intent.md": "sha256:aeb2ff9cfe1c78630f0741a48b83483393494da7be24c5a8711dae987b739c62",
         "wasm32/code.hex": "sha256:35841e8240990331a7c1fb82c00c0f033540e6f7c0b0753c354ef2860b960274",
+        "wasm32/proof.json": "sha256:12f26d37fa5cfe86f0bc7db4b22c8b84a8ec85bcce44a2f4be5e85298c8fc8f0",
+        "wasm32/spec.json": "sha256:440fec0f09251cda3af2a415bc5edc53bbc7fd383d083895e0a17dd577a476d1",
         "wasm32/tests/public.json": "sha256:a49307d83f1cc1e60befd0ae363c0eb5547a83cfca5e18e15f34f732fc994d05"
       },
-      "bundle_digest": "sha256:ea5957d6f28f0ccd6eafc940fee9089c6837005f4cd887baa5ed6f218c500170",
-      "tests_digest": "sha256:419563b7281c299c7e9f39af265713482776c6ab60e674f92a7a2bf09c20ba32"
+      "bundle_digest": "sha256:3ba87de26a17f16c2f71a745b7ec18b873bb28b488dfc7f88ca7b44e2ba1ed97",
+      "tests_digest": "sha256:419563b7281c299c7e9f39af265713482776c6ab60e674f92a7a2bf09c20ba32",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint dst/src/disp/params): rc in {-1, 0}, npixels>1024 -> -1 + mem_unchanged_all, npixels==0 -> 0 + mem_unchanged_all, universal 1x1 zero-scale RGB8 displacement witness (dst[0..2]==src[0..2] over all 2^24 RGB triples with disp[0..1]==0), and loop termination."
     }
   }
 }

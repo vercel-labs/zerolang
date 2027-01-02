@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import { evaluateProfilePromotion } from "../src/verify/profile-promotion.ts";
 import {
+  checkProofHintsRetExprSoundness,
   isNonVacuousStrongSpec,
   measureStrongSpecCatalogCoverage,
   toPromotionArchCoverage,
@@ -109,4 +110,113 @@ test("isNonVacuousStrongSpec and measureStrongSpecCatalogCoverage negative contr
   }
 
   assert.throws(() => measureStrongSpecCatalogCoverage(join(tmp, "does-not-exist")));
+});
+
+test("checkProofHintsRetExprSoundness memoizes shared hint lets in O(|V|+|E|) and enforces depth/node budgets fail-closed", () => {
+  // 1. 28-level doubling let DAG rooted at forbidden load_u8(pre): would take 2^28 (~268M) visits without memoization.
+  const badDagLets: Record<string, unknown> = {
+    d0: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: 0 } },
+  };
+  for (let i = 1; i <= 28; i++) {
+    const prev = `d${String(i - 1)}`;
+    badDagLets[`d${String(i)}`] = { op: "add", a: { op: "let", name: prev }, b: { op: "let", name: prev } };
+  }
+  const badDagHints = JSON.stringify({
+    schema: "zerolang-proof-hints-v1",
+    target: "linux-x86_64",
+    lets: badDagLets,
+    ret_exprs: { out: { op: "let", name: "d28" } },
+  });
+  const t0 = Date.now();
+  const badDagRes = checkProofHintsRetExprSoundness(badDagHints, "x86_64");
+  const badDagMs = Date.now() - t0;
+  assert.equal(badDagRes.ok, false, "doubling let DAG rooted at pre-load must be rejected");
+  assert.equal(badDagRes.code, "raw-ret-expr-disallowed-op");
+  assert.ok(badDagMs < 500, `expected linear memoized DAG check, took ${String(badDagMs)}ms`);
+
+  // 2. 28-level doubling let DAG rooted at valid exit register: finishes fast and is accepted.
+  const okDagLets: Record<string, unknown> = {
+    d0: { op: "reg", name: "rax", sort: "u64" },
+  };
+  for (let i = 1; i <= 28; i++) {
+    const prev = `d${String(i - 1)}`;
+    okDagLets[`d${String(i)}`] = { op: "add", a: { op: "let", name: prev }, b: { op: "let", name: prev } };
+  }
+  const okDagHints = JSON.stringify({
+    schema: "zerolang-proof-hints-v1",
+    target: "linux-x86_64",
+    lets: okDagLets,
+    ret_exprs: { out: { op: "let", name: "d28" } },
+  });
+  const t1 = Date.now();
+  const okDagRes = checkProofHintsRetExprSoundness(okDagHints, "x86_64");
+  const okDagMs = Date.now() - t1;
+  assert.equal(okDagRes.ok, true, okDagRes.message);
+  assert.ok(okDagMs < 500, `expected linear memoized valid DAG check, took ${String(okDagMs)}ms`);
+
+  // 3. Deep alias chain exceeding max depth (80 chained lets): fails closed quickly.
+  const deepLets: Record<string, unknown> = {
+    c0: { op: "reg", name: "rax", sort: "u64" },
+  };
+  for (let i = 1; i <= 80; i++) {
+    deepLets[`c${String(i)}`] = { op: "let", name: `c${String(i - 1)}` };
+  }
+  const deepHints = JSON.stringify({
+    schema: "zerolang-proof-hints-v1",
+    target: "linux-x86_64",
+    lets: deepLets,
+    ret_exprs: { out: { op: "let", name: "c80" } },
+  });
+  const t2 = Date.now();
+  const deepRes = checkProofHintsRetExprSoundness(deepHints, "x86_64");
+  const deepMs = Date.now() - t2;
+  assert.equal(deepRes.ok, false, "deep alias chain > max depth must fail closed");
+  assert.equal(deepRes.code, "raw-ret-expr-depth-exceeded");
+  assert.ok(deepMs < 500, `expected fast depth-cap rejection, took ${String(deepMs)}ms`);
+
+  // 4. Cyclic hint let (`a -> b -> a`): fails closed immediately.
+  const cyclicHints = JSON.stringify({
+    schema: "zerolang-proof-hints-v1",
+    target: "linux-x86_64",
+    lets: { a: { op: "let", name: "b" }, b: { op: "let", name: "a" } },
+    ret_exprs: { out: { op: "let", name: "a" } },
+  });
+  const cycRes = checkProofHintsRetExprSoundness(cyclicHints, "x86_64");
+  assert.equal(cycRes.ok, false);
+  assert.equal(cycRes.code, "raw-ret-expr-cyclic-let");
+
+  // 5. Aggregate node/work budget overflow: fails closed with raw-ret-expr-budget-exceeded.
+  const wideArgs: unknown[] = [{ op: "reg", name: "rax", sort: "u64" }];
+  for (let i = 0; i < 60; i++) {
+    wideArgs.push({ op: "lit", sort: "u64", v: i });
+  }
+  const wideHints = JSON.stringify({
+    schema: "zerolang-proof-hints-v1",
+    target: "linux-x86_64",
+    ret_exprs: { out: { op: "and", args: wideArgs } },
+  });
+  const budgetRes = checkProofHintsRetExprSoundness(wideHints, "x86_64", 32);
+  assert.equal(budgetRes.ok, false);
+  assert.equal(budgetRes.code, "raw-ret-expr-budget-exceeded");
+
+  // 6. End-to-end catalog coverage scan must reject the doubling let DAG and finish fast.
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-spec-cov-dos-"));
+  try {
+    const bdir = join(tmp, "demo/dos_hints@0.0.0");
+    mkdirSync(join(bdir, "x86_64"), { recursive: true });
+    mkdirSync(join(bdir, "proof/x86_64"), { recursive: true });
+    writeFileSync(join(bdir, "contract.json"), '{"id":"demo/dos_hints","version":"0.0.0"}\n', "utf8");
+    writeFileSync(join(bdir, "spec.json"), '{"schema":"zerolang-spec-v1","ensures":[{"op":"eq","a":{"op":"ret"},"b":{"op":"lit","v":0}}]}\n', "utf8");
+    writeFileSync(join(bdir, "x86_64/code.hex"), "c3\n", "utf8");
+    writeFileSync(join(bdir, "proof/x86_64/proof.json"), badDagHints, "utf8");
+    const t3 = Date.now();
+    const cov = measureStrongSpecCatalogCoverage(tmp);
+    const covMs = Date.now() - t3;
+    const x64 = cov.per_arch.find((r) => r.arch === "x86_64")!;
+    assert.equal(x64.strong_spec_bundles, 1);
+    assert.equal(x64.strong_spec_with_proof_bundles, 0, "malicious doubling let DAG must not count toward proof coverage");
+    assert.ok(covMs < 1000, `expected fast catalog scan on doubling DAG, took ${String(covMs)}ms`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

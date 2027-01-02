@@ -2030,11 +2030,13 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "rodata_va",
   "rodata_offset",
   "rodata_bytes",
+  "rodata_pie",
   "rodata_sha256",
   "elf_segment_align",
   "contract_sha256",
   "spec_sha256",
   "hints_sha256",
+  "bindings_sha256",
   "vc_set_sha256",
   "solved_query_set_sha256",
   "solver",
@@ -2231,10 +2233,15 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   ) {
     return { ok: false, code: "receipt-invalid", message: "missing or invalid nullable layout integer field (code_va, rodata_va, rodata_offset, rodata_bytes, elf_segment_align)" };
   }
+  const rodataPieVal = objGet(root, "rodata_pie");
+  if (rodataPieVal !== null && rodataPieVal.kind !== "null" && rodataPieVal.kind !== "bool") {
+    return { ok: false, code: "receipt-invalid", message: "rodata_pie must be boolean or null when present" };
+  }
   if (
     !isNullableSha256(objGet(root, "rodata_sha256")) ||
     !isNullableSha256(objGet(root, "contract_sha256")) ||
     !isNullableSha256(objGet(root, "hints_sha256")) ||
+    (objGet(root, "bindings_sha256") !== null && !isNullableSha256(objGet(root, "bindings_sha256"))) ||
     !isNullableSha256(objGet(root, "solved_query_set_sha256"))
   ) {
     return { ok: false, code: "receipt-invalid", message: "missing or invalid nullable digest field" };

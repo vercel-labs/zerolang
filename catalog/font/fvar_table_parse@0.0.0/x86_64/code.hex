@@ -1,0 +1,96 @@
+; font/fvar_table_parse@0.0.0 — linux-x86_64 (zerolang-simd-v1)
+; rdi=fvar, rsi=fvar_len(16..4096), rdx=out_axes(384B) -> rax (axisCount 1..16 or -1)
+0000: 53                            ; push rbx
+0001: 55                            ; push rbp
+0002: 48 83 fe 24                   ; cmp rsi, 36
+0006: 0f 82 82 01 00 00             ; jb ret_err ; -> 0x18e
+000c: 48 81 fe 00 10 00 00          ; cmp rsi, 4096
+0013: 0f 87 75 01 00 00             ; ja ret_err ; -> 0x18e
+0019: 0f b7 07                      ; movzx eax, word [rdi]
+001c: 66 c1 c0 08                   ; rol ax, 8 ; majorVersion
+0020: 83 f8 01                      ; cmp eax, 1
+0023: 0f 85 65 01 00 00             ; jne ret_err ; -> 0x18e
+0029: 0f b7 47 02                   ; movzx eax, word [rdi+2] ; minorVersion == 0
+002d: 85 c0                         ; test eax, eax
+002f: 0f 85 59 01 00 00             ; jne ret_err ; -> 0x18e
+0035: 44 0f b7 47 04                ; movzx r8d, word [rdi+4]
+003a: 66 41 c1 c0 08                ; rol r8w, 8 ; axes_off
+003f: 49 83 f8 10                   ; cmp r8, 16
+0043: 0f 82 45 01 00 00             ; jb ret_err ; -> 0x18e
+0049: 0f b7 47 06                   ; movzx eax, word [rdi+6]
+004d: 66 c1 c0 08                   ; rol ax, 8 ; reserved == 2
+0051: 83 f8 02                      ; cmp eax, 2
+0054: 0f 85 34 01 00 00             ; jne ret_err ; -> 0x18e
+005a: 44 0f b7 4f 08                ; movzx r9d, word [rdi+8]
+005f: 66 41 c1 c1 08                ; rol r9w, 8 ; axis_cnt
+0064: 49 83 f9 01                   ; cmp r9, 1
+0068: 0f 82 20 01 00 00             ; jb ret_err ; -> 0x18e
+006e: 49 83 f9 10                   ; cmp r9, 16
+0072: 0f 87 16 01 00 00             ; ja ret_err ; -> 0x18e
+0078: 0f b7 47 0a                   ; movzx eax, word [rdi+10]
+007c: 66 c1 c0 08                   ; rol ax, 8 ; axisSize == 20
+0080: 83 f8 14                      ; cmp eax, 20
+0083: 0f 85 05 01 00 00             ; jne ret_err ; -> 0x18e
+0089: 49 6b c1 14                   ; imul rax, r9, 20
+008d: 4c 01 c0                      ; add rax, r8
+0090: 48 39 f0                      ; cmp rax, rsi
+0093: 0f 87 f5 00 00 00             ; ja ret_err ; -> 0x18e
+0099: b8 00 00 80 37                ; mov eax, 0x37800000 ; 1/65536
+009e: 66 0f 6e c0                   ; movd xmm0, eax
+00a2: 45 31 d2                      ; xor r10d, r10d
+00a5: 4d 39 ca                      ; ax_lp: cmp r10, r9
+00a8: 0f 83 da 00 00 00             ; jae ret_ok ; -> 0x188
+00ae: 49 83 fa 10                   ; cmp r10, 16
+00b2: 0f 83 d0 00 00 00             ; jae ret_ok ; -> 0x188
+00b8: 4d 6b da 14                   ; imul r11, r10, 20
+00bc: 4d 01 c3                      ; add r11, r8
+00bf: 41 81 e3 ff 0f 00 00          ; and r11d, 0xfff ; tag="int" [0..4095]
+00c6: 48 8d 5e ec                   ; lea rbx, [rsi-20]
+00ca: 49 39 db                      ; cmp r11, rbx
+00cd: 0f 87 bb 00 00 00             ; ja ret_err ; -> 0x18e
+00d3: 42 8b 04 1f                   ; mov eax, dword [rdi+r11]
+00d7: 66 c1 c0 08                   ; rol ax, 8
+00db: c1 c0 10                      ; rol eax, 16
+00de: 66 c1 c0 08                   ; rol ax, 8 ; tag
+00e2: 42 8b 5c 1f 04                ; mov ebx, dword [rdi+r11+4]
+00e7: 66 c1 c3 08                   ; rol bx, 8
+00eb: c1 c3 10                      ; rol ebx, 16
+00ee: 66 c1 c3 08                   ; rol bx, 8 ; min_fx
+00f2: 42 8b 4c 1f 08                ; mov ecx, dword [rdi+r11+8]
+00f7: 66 c1 c1 08                   ; rol cx, 8
+00fb: c1 c1 10                      ; rol ecx, 16
+00fe: 66 c1 c1 08                   ; rol cx, 8 ; def_fx
+0102: 42 8b 6c 1f 0c                ; mov ebp, dword [rdi+r11+12]
+0107: 66 c1 c5 08                   ; rol bp, 8
+010b: c1 c5 10                      ; rol ebp, 16
+010e: 66 c1 c5 08                   ; rol bp, 8 ; max_fx
+0112: 39 cb                         ; cmp ebx, ecx
+0114: 0f 8f 74 00 00 00             ; jg ret_err ; -> 0x18e
+011a: 39 e9                         ; cmp ecx, ebp
+011c: 0f 8f 6c 00 00 00             ; jg ret_err ; -> 0x18e
+0122: f3 0f 2a cb                   ; cvtsi2ss xmm1, ebx
+0126: f3 0f 59 c8                   ; mulss xmm1, xmm0 ; min_val
+012a: f3 0f 2a d1                   ; cvtsi2ss xmm2, ecx
+012e: f3 0f 59 d0                   ; mulss xmm2, xmm0 ; def_val
+0132: f3 0f 2a dd                   ; cvtsi2ss xmm3, ebp
+0136: f3 0f 59 d8                   ; mulss xmm3, xmm0 ; max_val
+013a: 42 0f b7 5c 1f 10             ; movzx ebx, word [rdi+r11+16]
+0140: 66 c1 c3 08                   ; rol bx, 8 ; flags
+0144: 42 0f b7 4c 1f 12             ; movzx ecx, word [rdi+r11+18]
+014a: 66 c1 c1 08                   ; rol cx, 8 ; name_id
+014e: 4d 6b da 18                   ; imul r11, r10, 24
+0152: 42 89 04 1a                   ; mov dword [rdx+r11], eax ; tag
+0156: f3 42 0f 11 4c 1a 04          ; movss dword [rdx+r11+4], xmm1
+015d: f3 42 0f 11 54 1a 08          ; movss dword [rdx+r11+8], xmm2
+0164: f3 42 0f 11 5c 1a 0c          ; movss dword [rdx+r11+12], xmm3
+016b: 66 42 89 5c 1a 10             ; mov word [rdx+r11+16], bx
+0171: 66 42 89 4c 1a 12             ; mov word [rdx+r11+18], cx
+0177: 42 c7 44 1a 14 00 00 00 00    ; mov dword [rdx+r11+20], 0
+0180: 49 ff c2                      ; inc r10
+0183: e9 1d ff ff ff                ; jmp ax_lp ; -> 0x0a5
+0188: 4c 89 c8                      ; ret_ok: mov rax, r9
+018b: 5d                            ; ret_cmn: pop rbp
+018c: 5b                            ; pop rbx
+018d: c3                            ; ret
+018e: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
+0195: eb f4                         ; jmp ret_cmn ; -> 0x18b

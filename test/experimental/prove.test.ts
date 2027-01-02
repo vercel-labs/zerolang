@@ -1441,7 +1441,8 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
       }
     }
 
-    // (2) 7th parameter without explicit reg binding must fail closed (no silent fallback to rdi)
+    // (2) 7th parameter without explicit reg binding maps to SysV AMD64 stack slot `[rsp + 8]`
+    // (NOT silent fallback to `rdi`): `mov rax, rdi; ret` must be refuted, while `mov rax, [rsp+8]; ret` proves.
     const sevenParamSpecRes = parseAndValidateSpec(
       JSON.stringify({
         schema: "zerolang-spec-v1",
@@ -1462,9 +1463,20 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
     );
     assert.equal(sevenParamSpecRes.ok, true);
     if (sevenParamSpecRes.ok) {
-      const em = emitX64ProofVcs(movRaxRdiRet, sevenParamSpecRes.spec, null);
-      assert.equal(em.ok, false);
-      if (!em.ok) assert.equal(em.code, "prove-abi-overflow");
+      const emWrong = emitX64ProofVcs(movRaxRdiRet, sevenParamSpecRes.spec, null);
+      assert.equal(emWrong.ok, true);
+      const movRaxRsp8Ret = [0x48, 0x8b, 0x44, 0x24, 0x08, 0xc3]; // mov rax, [rsp+8]; ret
+      const emRight = emitX64ProofVcs(movRaxRsp8Ret, sevenParamSpecRes.spec, null, false, true);
+      assert.equal(emRight.ok, true);
+      const avail = resolveSolver("z3");
+      if (avail.ok && emWrong.ok && emRight.ok) {
+        const wrongPost = emWrong.vcs.filter((v) => v.kind === "proof");
+        assert.ok(wrongPost.some((v) => runSmt2(avail.solver, v.smt2, 10_000).status === "sat"), "mov rax, rdi must NOT prove out == p6");
+        for (const v of emRight.vcs) {
+          const st = runSmt2(avail.solver, v.smt2, 10_000);
+          assert.equal(st.status, v.kind === "non_vacuity" ? "sat" : "unsat", `SysV 7th arg VC ${v.name}`);
+        }
+      }
     }
 
     // 3rd return without explicit ret binding must also fail closed (no silent aliasing to rdx)

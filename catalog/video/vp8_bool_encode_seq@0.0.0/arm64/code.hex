@@ -1,0 +1,89 @@
+; video/vp8_bool_encode_seq@0.0.0 — linux-aarch64 (zerolang-neon-arm64-v1, ZERO STACK!)
+; x0=syms(512B), x1=n_syms(0..256), x2=out_buf(512B), x3=out_cap(8..512) -> x0 (n_bytes or -1)
+; Registers: x4=low(u64), x5=range, x6=count(i64), x7=pos, x8=i, x9=total, x10=bit, x11=prob, x12=rn, x13=x
+0000: 3f 00 04 f1 ; cmp x1, #256
+0004: 88 09 00 54 ; b.hi ret_err ; -> 0x134
+0008: 7f 20 00 f1 ; cmp x3, #8
+000c: 43 09 00 54 ; b.lo ret_err ; -> 0x134
+0010: 7f 00 08 f1 ; cmp x3, #512
+0014: 08 09 00 54 ; b.hi ret_err ; -> 0x134
+; Init: low=0, range=255, count=-24, pos=0, total=n_syms+32, i=0
+0018: 04 00 80 d2 ; movz x4, #0
+001c: e5 1f 80 d2 ; movz x5, #255
+0020: e6 02 80 92 ; movn x6, #23 ; -24
+0024: 07 00 80 d2 ; movz x7, #0
+0028: 29 80 00 91 ; add x9, x1, #32
+002c: 08 00 80 d2 ; movz x8, #0
+0030: 1f 01 09 eb ; s_lp: cmp x8, x9
+0034: 82 07 00 54 ; b.hs s_dn ; -> 0x124
+0038: 1f 81 04 f1 ; cmp x8, #288
+003c: 42 07 00 54 ; b.hs s_dn ; -> 0x124
+; If i < n_syms: load (bit, prob) from syms[i*2]; else bit=0, prob=128
+0040: 1f 01 01 eb ; cmp x8, x1
+0044: 22 01 00 54 ; b.hs fl_sym ; -> 0x068
+0048: 0e 1d 40 92 ; and x14, x8, #255
+004c: 0e 04 0e 8b ; add x14, x0, x14, lsl #1
+0050: ca 01 40 39 ; ldrb w10, [x14] ; bit
+0054: cb 05 40 39 ; ldrb w11, [x14, #1] ; prob
+0058: 5f 05 00 f1 ; cmp x10, #1
+005c: c8 06 00 54 ; b.hi ret_err ; -> 0x134
+0060: ab 06 00 b4 ; cbz x11, ret_err ; -> 0x134
+0064: 03 00 00 14 ; b do_enc ; -> 0x070
+0068: 0a 00 80 d2 ; fl_sym: movz x10, #0
+006c: 0b 10 80 d2 ; movz x11, #128
+; split(x14) = 1 + (((range - 1) * prob) >> 8)
+0070: ae 04 00 d1 ; do_enc: sub x14, x5, #1
+0074: ce 7d 0b 9b ; mul x14, x14, x11
+0078: ce fd 48 d3 ; lsr x14, x14, #8
+007c: ce 05 00 91 ; add x14, x14, #1
+0080: 8a 00 00 b4 ; cbz x10, enc_0 ; -> 0x090
+0084: 84 00 0e 8b ; add x4, x4, x14 ; low += split
+0088: a5 00 0e cb ; sub x5, x5, x14 ; range -= split
+008c: 02 00 00 14 ; b rn_init ; -> 0x094
+0090: e5 03 0e aa ; enc_0: mov x5, x14
+; Renormalize 1-bit-at-a-time (rn = x12 = 0..7)
+0094: 0c 00 80 d2 ; rn_init: movz x12, #0
+0098: bf 00 02 f1 ; rn_lp: cmp x5, #128
+009c: 02 04 00 54 ; b.hs rn_dn ; -> 0x11c
+00a0: 9f 21 00 f1 ; cmp x12, #8
+00a4: c2 03 00 54 ; b.hs rn_dn ; -> 0x11c
+00a8: a5 f8 7f d3 ; lsl x5, x5, #1 ; range <<= 1
+00ac: 84 f8 7f d3 ; lsl x4, x4, #1 ; low <<= 1
+00b0: c6 04 00 91 ; add x6, x6, #1 ; ++count
+00b4: 06 03 00 b5 ; cbnz x6, rn_nx ; -> 0x114
+; Carry check: (low >> 32) != 0?
+00b8: 8e fc 60 d3 ; lsr x14, x4, #32
+00bc: ae 01 00 b4 ; cbz x14, no_cry ; -> 0x0f0
+; Carry propagate backward: x(x13) = pos..1, accessing out_buf[x-1]
+00c0: ed 03 07 aa ; mov x13, x7
+00c4: 6d 01 00 b4 ; cry_lp: cbz x13, no_cry ; -> 0x0f0
+00c8: ad 05 00 d1 ; sub x13, x13, #1
+00cc: ae 21 40 92 ; and x14, x13, #511
+00d0: 4e 00 0e 8b ; add x14, x2, x14
+00d4: cf 01 40 39 ; ldrb w15, [x14]
+00d8: ff fd 03 f1 ; cmp x15, #255
+00dc: 61 00 00 54 ; b.ne cry_inc ; -> 0x0e8
+00e0: df 01 00 39 ; strb wzr, [x14]
+00e4: f8 ff ff 17 ; b cry_lp ; -> 0x0c4
+00e8: ef 05 00 91 ; cry_inc: add x15, x15, #1
+00ec: cf 01 00 39 ; strb w15, [x14]
+; Emit byte: if pos >= out_cap -> ret_err; out_buf[pos++] = (low >> 24) & 0xff
+00f0: ff 00 03 eb ; no_cry: cmp x7, x3
+00f4: 02 02 00 54 ; b.hs ret_err ; -> 0x134
+00f8: 8e fc 58 d3 ; lsr x14, x4, #24
+00fc: ef 20 40 92 ; and x15, x7, #511
+0100: 4f 00 0f 8b ; add x15, x2, x15
+0104: ee 01 00 39 ; strb w14, [x15]
+0108: e7 04 00 91 ; add x7, x7, #1
+010c: 84 5c 40 92 ; and x4, x4, #0xffffff
+0110: e6 00 80 92 ; movn x6, #7 ; -8
+0114: 8c 05 00 91 ; rn_nx: add x12, x12, #1
+0118: e0 ff ff 17 ; b rn_lp ; -> 0x098
+011c: 08 05 00 91 ; rn_dn: add x8, x8, #1
+0120: c4 ff ff 17 ; b s_lp ; -> 0x030
+0124: ff 00 08 f1 ; s_dn: cmp x7, #512
+0128: 68 00 00 54 ; b.hi ret_err ; -> 0x134
+012c: e0 03 07 aa ; mov x0, x7
+0130: c0 03 5f d6 ; ret
+0134: 00 00 80 92 ; ret_err: movn x0, #0
+0138: c0 03 5f d6 ; ret

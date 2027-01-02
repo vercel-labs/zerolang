@@ -132,6 +132,7 @@ function sealFunctionalFixture(
     contract_sha256: rec.contract_sha256 as string | null,
     spec_sha256: rec.spec_sha256 as string,
     hints_sha256: rec.hints_sha256 as string | null,
+    bindings_sha256: (rec.bindings_sha256 as string | null) ?? null,
     vc_set_sha256: rec.vc_set_sha256 as string,
     solved_query_set_sha256: rec.solved_query_set_sha256 as string | null,
     solver: rec.solver as string,
@@ -782,6 +783,7 @@ test("policy adapter wires live Ed25519 CI attestation graduation and LRAT repla
     contract_sha256: (rec.contract_sha256 as string | null) ?? null,
     spec_sha256: rec.spec_sha256 as string,
     hints_sha256: (rec.hints_sha256 as string | null) ?? null,
+    bindings_sha256: (rec.bindings_sha256 as string | null) ?? null,
     wasm_func_index: subj.wasm_func_index,
     fragment_exits: subj.fragment_exits,
     image_sha256: subj.image_sha256,
@@ -947,4 +949,82 @@ test("policy adapter wires live Ed25519 CI attestation graduation and LRAT repla
     },
   });
   assert.equal(wrongImgRes.ok, false, "CI attestation for different image_sha256 must fail closed");
+
+  // 5. Explicit non-null `bindings_sha256` receipt: policy-adapter statement_id MUST include
+  // `bindings_sha256` (matching `verify-receipt.ts`) so valid CI attestations graduate cleanly
+  // and attestations signed without `bindings_sha256` fail closed.
+  const syntheticBindingsSha = "sha256:" + "d".repeat(64);
+  const boundReceiptJson = sealFunctionalFixture(
+    base,
+    {
+      bindings_sha256: syntheticBindingsSha,
+      crosscheck: { enabled: true, agreed: 1, disagreed: 0, ineligible: 0 },
+    },
+    TEST_KEY,
+    true,
+  );
+  const boundRec = JSON.parse(boundReceiptJson) as Record<string, unknown>;
+  const boundSubj = boundRec.subject as ProofSubject;
+  const boundSc = boundRec.side_channel as { checked: boolean; model?: string | null };
+  const boundStmtId = computeStatementId({
+    target: boundRec.target as string,
+    profile: boundRec.profile as string,
+    proof_mode: boundRec.proof_mode as string,
+    code_sha256: boundRec.code_sha256 as string,
+    rodata_sha256: (boundRec.rodata_sha256 as string | null) ?? null,
+    contract_sha256: (boundRec.contract_sha256 as string | null) ?? null,
+    spec_sha256: boundRec.spec_sha256 as string,
+    hints_sha256: (boundRec.hints_sha256 as string | null) ?? null,
+    bindings_sha256: syntheticBindingsSha,
+    wasm_func_index: boundSubj.wasm_func_index,
+    fragment_exits: boundSubj.fragment_exits,
+    image_sha256: boundSubj.image_sha256,
+    slice_offset: boundSubj.slice_offset,
+    slice_length: boundSubj.slice_length,
+    side_channel_model: boundSc.checked ? (boundSc.model ?? null) : null,
+    concurrency_model: null,
+    blocking_context: null,
+    ownership_partition_sha256: null,
+    rely_guarantee_sha256: null,
+    assumed_callees: null,
+  });
+  const boundStmtHex = boundStmtId.replace(/^sha256:/, "");
+  const boundBundle = createEvidenceCacheBundle({
+    statement_id: boundStmtHex,
+    verifier_build_fingerprint: buildFp,
+    tools_lock_sha256: toolsLock,
+    vc_digests: [vcDigest],
+    certificate_kind: "lrat",
+    certificate_payload: encodeLratCertificatePayload(new Map([[vcDigest, goodLrat]])),
+  });
+  const boundAtt = signCiAttestation(
+    {
+      schema: CI_ATTESTATION_SCHEMA,
+      provenance: CI_ATTESTATION_PROVENANCE,
+      signer_key_id: kp.keyId,
+      image_sha256: boundSubj.image_sha256,
+      evidence_sha256: `sha256:${boundBundle.bundle_sha256}`,
+      statement_id: boundStmtId,
+      signed_at_utc: "2026-12-30T00:00:00Z",
+    },
+    kp.privateKeyPem,
+  );
+  const boundGrad = receiptToAssuranceInput(boundReceiptJson, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    compiledSolverPinVerified: true,
+    ciAttestationReplay: {
+      attestation: boundAtt,
+      publicKeyPem: kp.publicKeyPem,
+      bundle: boundBundle,
+      expected_verifier_build_fingerprint: buildFp,
+      expected_tools_lock_sha256: toolsLock,
+      expected_vc_digests: [vcDigest],
+      replayer,
+    },
+  });
+  assert.equal(boundGrad.ok, true, boundGrad.ok ? "" : boundGrad.message);
+  if (boundGrad.ok) {
+    assert.ok(boundGrad.input.axes.functional.includes("proof_replayed"));
+  }
 });

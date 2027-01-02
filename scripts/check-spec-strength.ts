@@ -104,7 +104,11 @@ export function scanCatalogSpecStrength(catalogRoot: string): CatalogSpecStrengt
         hintBypassErrors.push(`${obligationId}: failed to parse spec for hint-bypass check: ${parsedSpec.message}`);
       } else {
         const parsedHints = parseProofHints(readFileSync(proofPath, "utf8"), parsedSpec.spec);
-        if (parsedHints.ok) {
+        if (!parsedHints.ok) {
+          if (parsedHints.code === "hints-ret-expr-disallowed-op") {
+            hintBypassErrors.push(`${obligationId}: ${parsedHints.message}`);
+          }
+        } else {
           const errs = checkHintRetExprSoundness(parsedHints.hints, parsedSpec.spec);
           for (const e of errs) {
             hintBypassErrors.push(`${obligationId}: ${e}`);

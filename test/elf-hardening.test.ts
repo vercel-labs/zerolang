@@ -328,9 +328,13 @@ test("CLI: zero verify-elf --layout hardening audits dynamic >1 MiB PIE while de
     assert.equal(tightCap.status, 1);
     assert.equal((JSON.parse(tightCap.stdout) as ElfVerifyResult).code, "elf-layout");
 
-    // Invalid flag combinations fail closed with exit 2.
-    assert.equal(runCli(["verify-elf", "--elf", smallPath, "--max-image-bytes", "2097152"]).status, 2);
+    // --max-image-bytes is accepted on all layouts (smallPath still fails with elf-interpreter, exit 1);
+    // out-of-range bounds fail closed with exit 2.
+    const defaultWithCap = runCli(["verify-elf", "--elf", smallPath, "--max-image-bytes", "2097152"]);
+    assert.equal(defaultWithCap.status, 1);
+    assert.equal((JSON.parse(defaultWithCap.stdout) as ElfVerifyResult).code, "elf-interpreter");
     assert.equal(runCli(["verify-elf", "--elf", smallPath, "--layout", "hardening", "--max-image-bytes", "100"]).status, 2);
+    assert.equal(runCli(["verify-elf", "--elf", smallPath, "--max-image-bytes", "100"]).status, 2);
 
     // Negative 9 (Security Review #3): --file hardening honors `# word-order: le32` identically to canonical parseHexInput.
     const rawSmall = buildDynamicPieElf({ totalSize: 0x6000 });

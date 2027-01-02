@@ -1146,6 +1146,18 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "PR-13a AArch64 SVG/Canvas polyline dash splitter tracks two independent dynamic buffer spans (pts_bytes and out_bytes)",
   },
+  {
+    id: "font/cff_charstring_eval",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (cs[rsi], out_edges[r9]) proved by catalog verifier",
+  },
+  {
+    id: "font-arm64/cff_charstring_eval",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (cs[x1], out_edges[x5]) proved by catalog verifier",
+  },
   // Phase 1 PR-12 (Spectral DSP & 2D filtering; fft_radix2_inplace_f32, sinc_kaiser_taps_f32, fft2d_f32 are 6/6 shadow-IR clean!)
   {
     id: "audio/rfft_f32",

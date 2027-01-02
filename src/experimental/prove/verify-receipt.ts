@@ -24,6 +24,7 @@ import {
   type AssurancePolicyDecision,
   type DeployablePolicyId,
 } from "../../verify/assurance-policy.ts";
+import { parseHexSource } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import {
   canonicalizeResolvedBindingsJson,
@@ -31,9 +32,12 @@ import {
   type ProofAssumedCalleeSeal,
   type ProofAssumptionEntry,
   type ProofCallerStackWindowSeal,
+  extractElf64RoLayoutForSlice,
   type ProofFpEnvSeal,
   type ProofResolvedBindings,
   type ProofSealPayload,
+  type StandaloneRodataInput,
+  verifyReceiptRodataBinding,
 } from "./attestation.ts";
 import { profileById } from "../../verify/index.ts";
 import { arm64ProfileById } from "../../verify/isa-arm64.ts";
@@ -48,7 +52,9 @@ import {
   type RuntimeHwAttestation,
   type SignedRuntimeHwAttestation,
 } from "../../verify/hw-attestation.ts";
+import { computeBindingsSha256, parseProofHints } from "./hints.ts";
 import { evaluateProofReceiptPolicy } from "./policy-adapter.ts";
+import { parseAndValidateSpec } from "./schema.ts";
 import {
   checkCompleteVcs,
   extractPathCoverage,
@@ -141,6 +147,12 @@ export type VerifyReceiptOptions = {
   requireIbt?: boolean;
   requireBti?: boolean;
   requireDit?: boolean;
+  /** Standalone rodata hex bytes when verifying a receipt bound to `--rodata-hex` / `--rodata-va`. */
+  rodataHex?: string | null;
+  /** Virtual address of `--rodata-hex` when verifying standalone rodata receipts. */
+  rodataVa?: number | null;
+  /** Virtual address of routine byte 0 when verifying standalone rodata receipts (default 0). */
+  codeVa?: number | null;
 };
 
 export type VerifyReceiptResult =
@@ -159,6 +171,7 @@ export type VerifyReceiptResult =
       spec_sha256: string;
       contract_sha256: string | null;
       hints_sha256: string | null;
+      bindings_sha256?: string | null;
       vc_set_sha256: string;
       solved_query_set_sha256: string | null;
       statement_id: string;
@@ -660,6 +673,11 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   const hintsSha = asString(objGet(root, "hints_sha256"));
   const solvedQuerySetSha = asString(objGet(root, "solved_query_set_sha256"));
   const solverVersion = asString(objGet(root, "solver_version"));
+  const receiptCodeVa = asNum(objGet(root, "code_va"));
+  const receiptRodataVa = asNum(objGet(root, "rodata_va"));
+  const receiptRodataBytes = asNum(objGet(root, "rodata_bytes"));
+  const receiptRodataPie = asBool(objGet(root, "rodata_pie"));
+  const receiptRodataSha = asString(objGet(root, "rodata_sha256"));
 
   const parsedLedger = parseAssumptionLedgerFromReceipt(root);
   if (!parsedLedger.ok) {
@@ -680,6 +698,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail("verify-receipt-invalid-abi", parsedAbi.message);
   }
 
+  const bindingsSha = asString(objGet(root, "bindings_sha256"));
   const sealPayload: ProofSealPayload = {
     schema,
     lowering,
@@ -694,10 +713,15 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     fp_env: parsedAbi.fpEnv,
     caller_stack_window: parsedAbi.callerStackWindow,
     code_sha256: codeSha,
-    rodata_sha256: asString(objGet(root, "rodata_sha256")),
+    code_va: receiptCodeVa,
+    rodata_va: receiptRodataVa,
+    rodata_bytes: receiptRodataBytes,
+    rodata_pie: receiptRodataPie,
+    rodata_sha256: receiptRodataSha,
     contract_sha256: contractSha,
     spec_sha256: specSha,
     hints_sha256: hintsSha,
+    bindings_sha256: bindingsSha,
     vc_set_sha256: vcSetSha,
     solved_query_set_sha256: solvedQuerySetSha,
     solver,
@@ -726,12 +750,14 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   if (opts.hexPath !== null && opts.wasmPath !== null) {
     return fail("verify-receipt-usage", "pass either --hex or --wasm, not both");
   }
+  let hexImageBytes: readonly number[] | null = null;
   if (opts.hexPath !== null) {
     const hexRead = readBoundedRegularFile(opts.hexPath, "hex");
     if (!hexRead.ok) return fail(hexRead.code, hexRead.message);
     const parsedHex = parseHexWithGaps(hexRead.text, opts.hexPath, MAX_VERIFY_RECEIPT_HEX_EXPANDED_BYTES);
     if (!parsedHex.ok) return fail("verify-receipt-hex-invalid", parsedHex.error.message);
     const imageBytes = parsedHex.map.bytes;
+    hexImageBytes = imageBytes;
     const actualImageSha = sha256ByteArray(imageBytes);
     if (actualImageSha !== subject.image_sha256) {
       return fail(
@@ -777,6 +803,8 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail("verify-receipt-spec-mismatch", `spec digest mismatch: expected ${specSha}, got ${specRead.sha256}`);
   }
 
+  let verifiedContractObj: JsonObject | null = null;
+  let verifiedContractText: string | null = null;
   if (contractSha !== null) {
     if (opts.contractPath === null) {
       return fail("verify-receipt-missing-contract", "receipt binds contract_sha256; pass --contract <path> to verify it");
@@ -794,13 +822,17 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
       if (contractVal === null) {
         return fail("verify-receipt-io", `manifest '${v3Ctx.manifestPath}' missing arches.${v3Ctx.archKey}.contract`);
       }
-      actualContractSha = sha256Buf(Buffer.from(canonicalJsonValue(contractVal), "utf8"));
+      verifiedContractObj = asObj(contractVal);
+      verifiedContractText = canonicalJsonValue(contractVal);
+      actualContractSha = sha256Buf(Buffer.from(verifiedContractText, "utf8"));
     } else {
       const cRead = readBoundedRegularFile(opts.contractPath, "contract");
       if (!cRead.ok) return fail(cRead.code, cRead.message);
       actualContractSha = cRead.sha256;
+      verifiedContractText = cRead.text;
       const cp = parseJson(cRead.text);
       const cObj = cp.ok ? asObj(cp.value) : null;
+      verifiedContractObj = cObj;
       if (cObj !== null && asString(objGet(cObj, "schema")) === "zerolang-manifest-v3") {
         const arches = asObj(objGet(cObj, "arches"));
         if (arches === null || arches.keys.length === 0) {
@@ -831,7 +863,9 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
         if (contractVal === null) {
           return fail("verify-receipt-io", `manifest '${opts.contractPath}' missing arches.${chosenKey}.contract`);
         }
-        actualContractSha = sha256Buf(Buffer.from(canonicalJsonValue(contractVal), "utf8"));
+        verifiedContractObj = asObj(contractVal);
+        verifiedContractText = canonicalJsonValue(contractVal);
+        actualContractSha = sha256Buf(Buffer.from(verifiedContractText, "utf8"));
       }
     }
     if (actualContractSha !== contractSha) {
@@ -841,6 +875,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail("verify-receipt-contract-mismatch", "caller supplied --contract but receipt does not bind contract_sha256");
   }
 
+  let verifiedBindingsSha: string | null = bindingsSha;
   if (hintsSha !== null) {
     if (opts.hintsPath === null) {
       return fail("verify-receipt-missing-hints", "receipt binds hints_sha256; pass --hints <path> to verify it");
@@ -850,8 +885,79 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     if (hRead.sha256 !== hintsSha) {
       return fail("verify-receipt-hints-mismatch", `hints digest mismatch: expected ${hintsSha}, got ${hRead.sha256}`);
     }
+    // Soundness defense-in-depth (`ZL-P0-1`): re-validate bound hints against the verified spec
+    // so pre-fix forged receipts with disallowed `ret_exprs` fail closed, and verify `bindings_sha256`.
+    const parsedSpec = parseAndValidateSpec(specRead.text, verifiedContractText);
+    if (!parsedSpec.ok) {
+      return fail("verify-receipt-spec-invalid", `bound spec failed validation (${parsedSpec.code}): ${parsedSpec.message}`);
+    }
+    const parsedHints = parseProofHints(hRead.text, parsedSpec.spec);
+    if (!parsedHints.ok) {
+      const code =
+        parsedHints.code === "hints-ret-expr-disallowed-op"
+          ? "verify-receipt-hints-ret-expr-disallowed"
+          : "verify-receipt-hints-invalid";
+      return fail(code, `bound hints failed validation (${parsedHints.code}): ${parsedHints.message}`);
+    }
+    const actualBindingsSha = computeBindingsSha256(parsedHints.hints);
+    if (bindingsSha !== null && bindingsSha !== actualBindingsSha) {
+      return fail(
+        "verify-receipt-bindings-mismatch",
+        `bindings_sha256 mismatch: expected ${bindingsSha}, computed ${String(actualBindingsSha)}`,
+      );
+    }
+    verifiedBindingsSha = bindingsSha !== null ? bindingsSha : actualBindingsSha;
   } else if (opts.hintsPath !== null) {
     return fail("verify-receipt-hints-mismatch", "caller supplied --hints but receipt does not bind hints_sha256");
+  } else if (bindingsSha !== null) {
+    return fail("verify-receipt-bindings-mismatch", "receipt binds bindings_sha256 without hints_sha256");
+  }
+
+  // Rodata binding check via shared helper (fail closed — never exempt on contract_sha256 alone!).
+  let callerStandalone: StandaloneRodataInput | null = null;
+  if (
+    (opts.rodataHex !== undefined && opts.rodataHex !== null) ||
+    (opts.rodataVa !== undefined && opts.rodataVa !== null) ||
+    (opts.codeVa !== undefined && opts.codeVa !== null)
+  ) {
+    let parsedRoBytes: readonly number[] | null = null;
+    if (opts.rodataHex !== undefined && opts.rodataHex !== null) {
+      const roParsed = parseHexSource(opts.rodataHex);
+      if (!roParsed.ok) {
+        return fail("verify-receipt-rodata-invalid", `invalid --rodata-hex: ${roParsed.error.message}`);
+      }
+      parsedRoBytes = roParsed.source.bytes;
+    }
+    callerStandalone = {
+      bytes: parsedRoBytes,
+      rodataVa: opts.rodataVa ?? null,
+      codeVa: opts.codeVa ?? null,
+    };
+  }
+  const contractRodataObj = verifiedContractObj !== null ? asObj(objGet(verifiedContractObj, "rodata")) : null;
+  const contractRodata =
+    contractRodataObj !== null
+      ? {
+          sha256: asString(objGet(contractRodataObj, "sha256")),
+          bytes: asNum(objGet(contractRodataObj, "bytes")),
+        }
+      : null;
+  const hexElfLayout = extractElf64RoLayoutForSlice(hexImageBytes, subject.slice_offset, subject.slice_length);
+  const roCheck = verifyReceiptRodataBinding({
+    codeVa: receiptCodeVa,
+    rodataVa: receiptRodataVa,
+    rodataBytes: receiptRodataBytes,
+    rodataSha256: receiptRodataSha,
+    codeSliceLength: subject.slice_length,
+    receiptIsPie: receiptRodataPie,
+    callerStandalone,
+    imageRoRegions: hexElfLayout !== null ? hexElfLayout.roRegions : null,
+    imageCodeVa: hexElfLayout !== null ? hexElfLayout.codeVa : null,
+    imageIsPie: hexElfLayout !== null ? hexElfLayout.isPie : null,
+    contractRodata,
+  });
+  if (!roCheck.ok) {
+    return fail(roCheck.code, roCheck.message);
   }
 
   const statementId = computeStatementId({
@@ -859,10 +965,15 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     profile,
     proof_mode: proofMode,
     code_sha256: codeSha,
-    rodata_sha256: asString(objGet(root, "rodata_sha256")),
+    code_va: receiptCodeVa,
+    rodata_va: receiptRodataVa,
+    rodata_bytes: receiptRodataBytes,
+    rodata_pie: receiptRodataPie,
+    rodata_sha256: receiptRodataSha,
     contract_sha256: contractSha,
     spec_sha256: specSha,
     hints_sha256: hintsSha,
+    bindings_sha256: bindingsSha,
     wasm_func_index: subject.wasm_func_index,
     fragment_exits: subject.fragment_exits,
     image_sha256: subject.image_sha256,
@@ -1039,6 +1150,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     const decision = evaluateProofReceiptPolicy(opts.policy, recRead.text, {
       evaluatorKey,
       compiledSolverPinVerified,
+      rodataVerified: true,
       requireFunctional: opts.requireFunctional === true,
       requireConstantTime: opts.requireConstantTime === true,
       requireSecretErasure: opts.requireSecretErasure === true,
@@ -1081,6 +1193,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     spec_sha256: specSha,
     contract_sha256: contractSha,
     hints_sha256: hintsSha,
+    bindings_sha256: verifiedBindingsSha,
     vc_set_sha256: vcSetSha,
     solved_query_set_sha256: solvedQuerySetSha,
     statement_id: statementId,
@@ -1421,6 +1534,10 @@ export function verifyCalleeReceiptForComposition(
     fp_env: parsedAbi.fpEnv,
     caller_stack_window: parsedAbi.callerStackWindow,
     code_sha256: codeSha,
+    code_va: asNum(objGet(root, "code_va")),
+    rodata_va: asNum(objGet(root, "rodata_va")),
+    rodata_bytes: asNum(objGet(root, "rodata_bytes")),
+    rodata_pie: asBool(objGet(root, "rodata_pie")),
     rodata_sha256: rodataSha,
     contract_sha256: contractSha,
     spec_sha256: specSha,

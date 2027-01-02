@@ -150,8 +150,10 @@ export type SideChannelCallOptions = {
  */
 export type WasmCalleeSideChannelSummary = {
   funcIndex: number;
-  /** `"sha256:..."` of the callee's raw code body bytes (`moduleBytes[bodyOffset..bodyOffset+bodySize)`). */
+  /** `"sha256:..."` of the callee's transitive direct-call closure (type signatures + code bodies). */
   bodySha256: string;
+  /** Optional explicit transitive-closure digest alias (checked against the same closure hash when set). */
+  closureSha256?: string;
   model: WasmCtModelId;
   latencyTableSha256: string;
   transferTablesSha256: string;

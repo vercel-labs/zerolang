@@ -2402,6 +2402,19 @@ export function verifyReturnSlotSafety(
       if (exitErr !== null) return exitErr;
     }
 
+    if (insn.segPrefix !== undefined && insn.opName !== "lea") {
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const access = insn.memAccess[m]!;
+        if (access.kind !== "read") {
+          return {
+            ok: false,
+            reason: "segment-prefixed memory write cannot be proved disjoint from return slot",
+            offset: insn.offset,
+          };
+        }
+      }
+    }
+
     if (
       insn.memAccess.length > 0 &&
       insn.opName !== "push" &&
@@ -2412,6 +2425,7 @@ export function verifyReturnSlotSafety(
         const access = insn.memAccess[m]!;
         if (access.kind === "read") continue;
         if (
+          insn.segPrefix === undefined &&
           !access.ripRelative &&
           access.base !== null &&
           archNormalizeReg(arch, access.base) === returnSlotProfile.stackReg

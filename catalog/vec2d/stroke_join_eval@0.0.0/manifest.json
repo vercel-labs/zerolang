@@ -371,10 +371,13 @@
       "files": {
         "intent.md": "sha256:f31b369388b817534ea16e1155a15cf9a7bf508626cc7a94e1873b1c80076ede",
         "wasm32/code.hex": "sha256:cf2deb5abbc881062500b1ac55a026ed149aca185ec88a5c240d1210243e9a5c",
+        "wasm32/proof.json": "sha256:b12cc26ce995fbd5f9a3181189b757c5019ffba07e033b06abb7f9b41a44af40",
+        "wasm32/spec.json": "sha256:bd48a7815df567f79ffe31ca5588e88abb58cbca7168c39465d7a35d8b37313d",
         "wasm32/tests/public.json": "sha256:b3383fc6279addce3604cc9461a5ce59d827e9adddc545fbb8af2db98135e18f"
       },
-      "bundle_digest": "sha256:c41add7f31bc505557b4bce45729c30ef35d1904c9bc3dc31153a6d000e6563a",
-      "tests_digest": "sha256:9c70a6eff64626e2af3f64359c30970b5da029635f2d791fd2dcbe2cb15f7521"
+      "bundle_digest": "sha256:d32698facf9fc1d4e4410352372d8732b13d227cc167a00027d21b8168c0782a",
+      "tests_digest": "sha256:9c70a6eff64626e2af3f64359c30970b5da029635f2d791fd2dcbe2cb15f7521",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out/pts): nverts in {-1, 0, 3, 4}, invalid bounds -> -1 + mem_unchanged_all, exact 90-degree bevel join witness ([(0,0),(1,0),(1,1)], half_w=1, join=1 -> V0=(1,0), V1=(1,-1), V2=(2,0), nverts=3), and termination across all 7 loops."
     }
   }
 }
