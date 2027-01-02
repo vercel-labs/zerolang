@@ -713,6 +713,13 @@ export type ElfVerifyOptions = {
    * still refused unless covered by digest-audited `spawn_worker` verification.
    */
   checkNativeThreadEntry?: boolean;
+  /**
+   * Optional set of authored span IDs whose stack balance and return-slot disjointness were
+   * already statically proved by `verifyLeaf`/`bounds.ts` with zero waivers and stack-disjoint
+   * callers. Forwarded to `syscallPolicy` so returning spans writing to verified non-stack
+   * buffers do not require re-proving region disjointness from unconstrained caller GPRs.
+   */
+  verifiedReturnSafeSpans?: ReadonlySet<string>;
 };
 
 export type SegmentFacts = {
@@ -2854,6 +2861,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   let elfRoRegions: RoDataRegion[] | null = null;
   const certifiedJumpTableSpans = new Set<string>();
   const certifiedIndirectJumpOffsets = new Set<number>();
+  const certifiedIndirectJumpTargets = new Map<number, readonly number[]>();
   const certifiedJumpTableTargetVas = new Set<number>();
   const certifiedJumpsBySpan = new Map<string, readonly CertifiedNativeJumpTable[]>();
 
@@ -2983,12 +2991,17 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         activeProfile,
         jtCtx,
         extraEntriesForSpan(span.id),
+        options.allowedSyscalls !== undefined && options.allowedSyscalls.length > 0,
       );
       if (cert.ok && cert.jumpTables > 0) {
         certifiedJumpTableSpans.add(span.id);
         certifiedJumpsBySpan.set(span.id, cert.certifiedJumps);
         for (let k = 0; k < indirectOffsets.length; k++) {
           certifiedIndirectJumpOffsets.add(indirectOffsets[k] as number);
+        }
+        for (let t = 0; t < cert.certifiedJumps.length; t++) {
+          const site = cert.certifiedJumps[t]!;
+          certifiedIndirectJumpTargets.set(span.offset + site.jmpOffset, site.targetOffsets);
         }
         for (let t = 0; t < cert.jumpTableTargets.length; t++) {
           certifiedJumpTableTargetVas.add(span.vaddr + (cert.jumpTableTargets[t] as number));
@@ -3695,6 +3708,9 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
 
   // A caller may supply its own policy over the same verified spans, so a layer such as a
   // derived seccomp filter reads the spans without parsing the image again.
+  if (elfRoRegions === null) {
+    elfRoRegions = extractElfRoRegions(image, segments);
+  }
   const customPolicy: SyscallPolicyEvaluator | undefined = options.syscallPolicy;
   const policy: SyscallPolicyResult =
     customPolicy === undefined
@@ -3708,6 +3724,13 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
           layout === "standalone",
           verifiedCloneCallSites,
           spawnedWorkerVas.size > 0 ? spawnedWorkerVas : undefined,
+          {
+            certifiedIndirectJumpTargets:
+              certifiedIndirectJumpTargets.size > 0 ? certifiedIndirectJumpTargets : undefined,
+            roRegions: elfRoRegions.length > 0 ? elfRoRegions : undefined,
+            profile: activeProfile ?? undefined,
+            verifiedReturnSafeSpans: options.verifiedReturnSafeSpans,
+          },
         )
       : customPolicy(syscallSpans);
   base.syscalls = policy.sites;
@@ -3935,6 +3958,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         activeProfile,
         jtCtx,
         extraEntriesForSpan(span.id),
+        options.allowedSyscalls !== undefined && options.allowedSyscalls.length > 0,
       );
       if (cert.ok === false) {
         return refuse(

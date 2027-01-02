@@ -3058,3 +3058,220 @@ test("Security Review 72300bb finding 2: native receipt seals writable caller_st
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Security Review 206dfe7 finding: read-only caller_stack_window records reads and proves pointer disjointness on composition", (t) => {
+  if (!HAS_Z3 && !REQUIRE_Z3) {
+    t.skip("z3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zl-sec-206dfe7-rocsw-"));
+  const homeDir = join(dir, "home");
+  try {
+    // SysV callee (21 B) with READ-ONLY caller stack window (`--abi sysv --caller-stack-bytes 8`, writable=false):
+    //   movzx eax, byte ptr [rsp + 8] : 0f b6 44 24 08   (reads caller's stack slot)
+    //   mov byte ptr [rdi], 0         : c6 07 00         (writes 1 B through writable pointer `dst`)
+    //   movzx edx, byte ptr [rsp + 8] : 0f b6 54 24 08   (re-reads caller's stack slot)
+    //   sub eax, edx                  : 29 d0            (0 ONLY if `dst` is disjoint from [rsp+8, rsp+16)!)
+    //   and eax, 0xff                 : 25 ff 00 00 00   (bounds static verifier interval to [0, 255])
+    //   ret                           : c3
+    const calleeBytes = "0f b6 44 24 08 c6 07 00 0f b6 54 24 08 29 d0 25 ff 00 00 00 c3";
+    const calleeHex = join(dir, "ro-csw-callee.hex");
+    writeFileSync(calleeHex, calleeBytes + "\n", "utf8");
+
+    const calleeContract = join(dir, "ro-csw-callee.contract.json");
+    writeFileSync(
+      calleeContract,
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/ro_csw_callee",
+        version: "0.0.0",
+        target: "linux-x86_64",
+        isa_profile: "zerolang-func-v2",
+        verification_mode: "self_verified",
+        code_sha256: "sha256:" + "0".repeat(64),
+        code_bytes: 21,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [
+            { reg: "rdi", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 1 }, align: 1, nullable: false },
+          ],
+          returns: [{ reg: "rax", name: "r", kind: "int", width: 64, signed: false, min: 0, max: 255 }],
+          clobbers: ["rax", "rdx", "flags"],
+          preserves: ["rbx", "rbp", "rcx", "rdi", "rsi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rsp"],
+          stack_bytes: 0,
+          stack_align: 8,
+        },
+        memory: {
+          side_effect_class: "mem_write",
+          disjoint_pairs: [],
+          writes_only_declared_params: true,
+        },
+        termination: { kind: "straight_line", max_iterations: null },
+      }),
+      "utf8",
+    );
+    const calleeSpec = join(dir, "ro-csw-callee.spec.json");
+    writeFileSync(
+      calleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        requires: [],
+        ensures: [
+          { op: "frame_outside", ptr: "dst", off: { op: "lit", sort: "u64", v: 0 }, len: { op: "lit", sort: "u64", v: 1 } },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } },
+        ],
+      }),
+      "utf8",
+    );
+
+    const keyHex = "aabbccddeeff0011".repeat(4);
+    const keyPath = join(dir, "rocsw.key");
+    writeFileSync(keyPath, keyHex + "\n", "utf8");
+    const envWithKey = { ...process.env, HOME: homeDir, ZEROLANG_KEY_FILE: keyPath };
+
+    // 1. Prove the SysV callee with a READ-ONLY 8-byte caller stack window.
+    const calleeProve = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", calleeHex,
+        "--contract", calleeContract,
+        "--spec", calleeSpec,
+        "--abi", "sysv",
+        "--caller-stack-bytes", "8",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(calleeProve.status, 0, calleeProve.stdout + calleeProve.stderr);
+    const calleeRcpt = JSON.parse(calleeProve.stdout) as Record<string, unknown>;
+    assert.equal(calleeRcpt["verdict"], "PROVED");
+    assert.deepEqual(calleeRcpt["caller_stack_window"], {
+      forbidden_prefix_bytes: 8,
+      window_bytes: 8,
+      writable: false,
+    });
+    const calleeRcptPath = join(dir, "ro-csw-callee.receipt.json");
+    writeFileSync(calleeRcptPath, calleeProve.stdout, "utf8");
+
+    // 2. Aliasing caller (25 B): allocates 16 B stack, writes 99 at [rsp+0], passes rdi = rsp (ALIASING the read-only
+    //    caller stack window [callee_rsp+8, callee_rsp+16)!), calls callee, returns rax.
+    //    At runtime callee returns 99, NOT 0! Caller MUST NOT prove `r == 0`!
+    const aliasCallerHex = join(dir, "alias-caller.hex");
+    writeFileSync(
+      aliasCallerHex,
+      "48 83 ec 10 48 c7 04 24 63 00 00 00 48 89 e7 e8 05 00 00 00 48 83 c4 10 c3 " + calleeBytes + "\n",
+      "utf8",
+    );
+    const callerSpec = join(dir, "caller.spec.json");
+    writeFileSync(
+      callerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 160,
+        params: [],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } }],
+      }),
+      "utf8",
+    );
+    const aliasRes = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", aliasCallerHex,
+        "--offset", "0",
+        "--length", "25",
+        "--spec", callerSpec,
+        "--abi", "sysv",
+        "--callee", `receipt:25:${calleeRcptPath}:${calleeSpec}::${calleeContract}`,
+        "--callee-key", keyPath,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(aliasRes.status, 1, "caller passing writable pointer aliasing read-only caller_stack_window MUST NOT prove");
+    assert.equal((JSON.parse(aliasRes.stdout) as { verdict: string }).verdict, "REFUTED", aliasRes.stdout);
+
+    // 3. Positive control: caller allocates 16 B stack, writes 99 at [rsp+0] (read-only window), passes rdi = rsp+8
+    //    (DISJOINT from [rsp+0, rsp+8)!), calls callee, adds [rsp+0] to rax -> returns 0 + 99 == 99!
+    const disjointCallerHex = join(dir, "disjoint-caller.hex");
+    writeFileSync(
+      disjointCallerHex,
+      "48 83 ec 10 48 c7 04 24 63 00 00 00 48 8d 7c 24 08 e8 09 00 00 00 48 03 04 24 48 83 c4 10 c3 " + calleeBytes + "\n",
+      "utf8",
+    );
+    const disjointCallerSpec = join(dir, "disjoint-caller.spec.json");
+    writeFileSync(
+      disjointCallerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 160,
+        params: [],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 99 } }],
+      }),
+      "utf8",
+    );
+    const okDisjoint = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", disjointCallerHex,
+        "--offset", "0",
+        "--length", "31",
+        "--spec", disjointCallerSpec,
+        "--abi", "sysv",
+        "--callee", `receipt:31:${calleeRcptPath}:${calleeSpec}::${calleeContract}`,
+        "--callee-key", keyPath,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(okDisjoint.status, 0, okDisjoint.stdout + okDisjoint.stderr);
+    assert.equal((JSON.parse(okDisjoint.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // 4. Read-footprint check: caller does NOT allocate stack (`call +1; ret`, so `[callee_rsp+8, callee_rsp+16)` reads
+    //    `[s0_rsp, s0_rsp+8)` outside caller's private stack frame!) -> MUST be REFUTED on memory bounds!
+    const oobReadCallerHex = join(dir, "oob-read-caller.hex");
+    writeFileSync(oobReadCallerHex, "e8 01 00 00 00 c3 " + calleeBytes + "\n", "utf8");
+    const oobReadCallerSpec = join(dir, "oob-read-caller.spec.json");
+    writeFileSync(
+      oobReadCallerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 160,
+        params: [{ name: "dst", kind: "ptr", access: "write", nullable: false, fixed_span: 1 }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } }],
+      }),
+      "utf8",
+    );
+    const oobReadRes = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", oobReadCallerHex,
+        "--offset", "0",
+        "--length", "6",
+        "--spec", oobReadCallerSpec,
+        "--abi", "sysv",
+        "--callee", `receipt:6:${calleeRcptPath}:${calleeSpec}::${calleeContract}`,
+        "--callee-key", keyPath,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(oobReadRes.status, 1, "caller whose stack lacks callee's read-only caller_stack_window must fail memory bounds");
+    assert.equal((JSON.parse(oobReadRes.stdout) as { verdict: string }).verdict, "REFUTED", oobReadRes.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  addDiffUpperFact,
+  evalI64Sub,
+  makeInt64,
+  makeRelState,
+} from "../src/wasm/transfer.ts";
+import {
   WASM32_KERNEL_PROFILE,
   WASM32_KERNEL_THREADS_PROFILE,
   WASM32_SIMD_PROFILE,
@@ -1053,4 +1059,53 @@ test("multi-value block and if/else result joins preserve bounds and fail closed
   const loopParamBadRes = verifyWasmModuleLeaf(loopParamBad);
   assert.equal(loopParamBadRes.ok, false);
   assert.equal(loopParamBadRes.code, "memory-out-of-bounds");
+});
+
+test("evalI32Sub and evalI64Sub preserve maxMinusLen across non-underflowing range subtractions", () => {
+  // Positive 1: direct non-underflowing range subtraction (a.lo >= b.hi) with non-constant b in [1, 8]
+  const aDirect = makeInt(8, 4095, -1, 5, 0, 1);
+  const bRange = makeInt(1, 8, null, 3, 0, 1);
+  const subDirect = evalI32Sub(aDirect, bRange);
+  assert.equal(subDirect.kind, "int");
+  if (subDirect.kind === "int") {
+    assert.equal(subDirect.lo, 0);
+    assert.equal(subDirect.hi, 4094);
+    assert.equal(subDirect.maxMinusLen, -2);
+  }
+
+  // Positive 2: relational non-underflowing subtraction (i >=u bpp, i.lo=1 < bpp.hi=8, i.maxMinusLen=-1)
+  const localVersions = [0, 0, 0, 1, 0, 1];
+  const rel = makeRelState();
+  addDiffUpperFact(rel, 3, 5, 0, localVersions); // local[3] (bpp) - local[5] (i) <= 0 => i >= bpp
+  const iVal = makeInt(1, 4095, -1, 5, 0, 1);
+  const subRel = evalI32Sub(iVal, bRange, rel, localVersions);
+  assert.equal(subRel.kind, "int");
+  if (subRel.kind === "int") {
+    assert.equal(subRel.lo, 0);
+    assert.equal(subRel.hi, 4094);
+    assert.equal(subRel.maxMinusLen, -2);
+  }
+
+  // Positive 3: 64-bit direct non-underflowing range subtraction preserves maxMinusLen
+  const a64 = makeInt64(8, 4095, -1, 5, 0, 1);
+  const b64 = makeInt64(1, 8, null, 3, 0, 1);
+  const sub64 = evalI64Sub(a64, b64);
+  assert.equal(sub64.kind, "int");
+  if (sub64.kind === "int") {
+    assert.equal(sub64.lo, 0);
+    assert.equal(sub64.hi, 4094);
+    assert.equal(sub64.maxMinusLen, -2);
+  }
+
+  // Negative: without relational i >= bpp when a.lo < b.hi, subtraction may underflow and must fail closed to top
+  const subUnguarded = evalI32Sub(iVal, bRange, makeRelState(), localVersions);
+  assert.equal(subUnguarded.kind, "top");
+
+  // Negative: when a.maxMinusLen is null, result maxMinusLen must stay null
+  const aNoRel = makeInt(8, 4095, null, 5, 0, 1);
+  const subNoRel = evalI32Sub(aNoRel, bRange);
+  assert.equal(subNoRel.kind, "int");
+  if (subNoRel.kind === "int") {
+    assert.equal(subNoRel.maxMinusLen, null);
+  }
 });

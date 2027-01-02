@@ -257,15 +257,53 @@ test("CLI: --target linux-aarch64 rejects x86-64 --ct-model and missing --contra
       requires: [],
       ensures: [{ op: "lit", sort: "bool", v: true }],
     }));
-    const rNoContract = runZero([
+    const rNoContractLeak = runZero([
       "--experimental=prove", "prove",
       "--target", "linux-aarch64",
       "--hex", join(FIXTURES, "ct_memeq-arm64.hex"),
       "--spec", standaloneSpec,
       "--mode", "side-channel",
     ]);
-    assert.equal(rNoContract.status, 1);
-    assert.equal(JSON.parse(rNoContract.stdout).code, "prove-contract-required");
+    assert.equal(rNoContractLeak.status, 1);
+    assert.equal(JSON.parse(rNoContractLeak.stdout).code, "ct-secret-return-leak");
+
+    // With explicit declassification of `equal`, standalone AArch64 CT passes as CONDITIONAL_PROVED
+    // with mandatory `caller_disjointness_assumed` premise.
+    const standaloneDeclassSpec = join(dir, "standalone-declass.spec.json");
+    writeFileSync(standaloneDeclassSpec, JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "b", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "len", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "equal", sort: "u64" }],
+      secrets: {
+        params: [{ name: "a", scope: "pointee" }],
+        returns: [{ name: "equal", classification: "declassified", reason: "constant-time memeq boolean" }],
+        erase: {},
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }));
+    const rStandaloneOk = runZero([
+      "--experimental=prove", "prove",
+      "--target", "linux-aarch64",
+      "--hex", join(FIXTURES, "ct_memeq-arm64.hex"),
+      "--spec", standaloneDeclassSpec,
+      "--mode", "side-channel",
+    ]);
+    assert.equal(rStandaloneOk.status, 0, rStandaloneOk.stdout + rStandaloneOk.stderr);
+    const armStandaloneObj = JSON.parse(rStandaloneOk.stdout) as {
+      ok: boolean;
+      verdict: string;
+      contract_sha256: string | null;
+      assumption_ledger: { id: string; attested: boolean }[];
+    };
+    assert.equal(armStandaloneObj.ok, true);
+    assert.equal(armStandaloneObj.verdict, "CONDITIONAL_PROVED");
+    assert.equal(armStandaloneObj.contract_sha256, null);
+    assert.ok(armStandaloneObj.assumption_ledger.some((e) => e.id === "caller_disjointness_assumed" && e.attested === false));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

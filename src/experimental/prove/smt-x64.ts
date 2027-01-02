@@ -2663,6 +2663,9 @@ function applyX64HoareCalleeSummary(
       calleeCw.forbiddenPrefixBytes === 0
         ? calleeRsp
         : "(bvadd " + calleeRsp + " " + bv64Int(calleeCw.forbiddenPrefixBytes) + ")";
+    const cwHi = "(bvadd " + calleeRsp + " " + bv64Int(calleeCwHiOff) + ")";
+    preGoals.push("(bvuge " + cwLo + " " + calleeRsp + ")");
+    preGoals.push("(bvuge " + cwHi + " " + cwLo + ")");
     st.memAccesses.push({
       addr: cwLo,
       width: calleeCw.windowBytes,

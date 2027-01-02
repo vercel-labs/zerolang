@@ -398,10 +398,13 @@
       "files": {
         "intent.md": "sha256:20272f59c622831fd89563582006bfcbc5ebce964024d1ce4710cdb44e8443a2",
         "wasm32/code.hex": "sha256:1fac246ff46bb135438c8904ce09945d1ffca80562e8e6d71befcb8355f5e0d2",
+        "wasm32/proof.json": "sha256:fa116a1628b66f79406b6eeb9d1ac0bf79cde5f184c9de4357dae0d947bf802b",
+        "wasm32/spec.json": "sha256:ee2aaf5dbce2acd8b4f047340e8a4b9566e1f47ad066facc2f96223857cb75d5",
         "wasm32/tests/public.json": "sha256:82b974adcb2b572bc58ef80d1b2def74e40b82a4470c9a03392caa23e4f6020e"
       },
-      "bundle_digest": "sha256:7830a797bea53a53df499a0834538e495ffe69601221fe7f42632a432ec52f36",
-      "tests_digest": "sha256:fb43d870900dfba026d1332eabfe970dcd8182518c7075fde78758b43242c7e3"
+      "bundle_digest": "sha256:31b2d8b86fbea72c664bf4b0c6ea14e3063cbfcd1780d58f5038157c8d63cb0e",
+      "tests_digest": "sha256:fb43d870900dfba026d1332eabfe970dcd8182518c7075fde78758b43242c7e3",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint dst/above/left in 16MiB): rc in {0, -1}, invalid top_left/OOB/N/mode -> -1 + mem_unchanged_all, exact 4x4 B_HE_PRED (mode 3, left+top_left=40 -> all 16 dst bytes=40) and B_VE_PRED (mode 2, above+top_left=80 -> all 16 dst bytes=80) witnesses coupling all pointer params, and termination of all 17 prediction loops; all 10 4x4 and 4 8x8/16x16 VP8 intra modes are additionally verified by the concrete test suite."
     }
   }
 }

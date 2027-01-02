@@ -1944,7 +1944,7 @@ export function parseAndValidateProofReceipt(jsonText: string): ProofReceiptVali
   const pmForLowering = asString(objGet(root, "proof_mode"));
   const isStaticTaintLowering =
     lowering === "static-taint-v1" &&
-    vForLowering === "SIDE_CHANNEL_PROVED" &&
+    (vForLowering === "SIDE_CHANNEL_PROVED" || vForLowering === "CONDITIONAL_PROVED") &&
     pmForLowering === "side-channel";
   if (
     !isStaticTaintLowering &&
@@ -2183,11 +2183,13 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   }
   const isStaticTaintReceipt =
     proofMode === "side-channel" &&
-    verdict === "SIDE_CHANNEL_PROVED" &&
+    (verdict === "SIDE_CHANNEL_PROVED" || verdict === "CONDITIONAL_PROVED") &&
+    asString(objGet(root, "lowering")) === "static-taint-v1" &&
     solver === "not_applicable" &&
     solverMode === "not_applicable";
   if (
     okVal &&
+    !isStaticTaintReceipt &&
     (verdict === "PROVED" || verdict === "FUNCTIONAL_PROVED" || verdict === "CONDITIONAL_PROVED") &&
     (solver === "none" || solverMode === "none" || solver === "not_applicable" || solverMode === "not_applicable")
   ) {
@@ -2719,6 +2721,17 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
       }
       hasAssumedCallees = true;
     }
+    let hasCallerDisjointnessAssumed = false;
+    const rawLedgerForCond = asArr(objGet(root, "assumption_ledger"));
+    if (rawLedgerForCond !== null) {
+      for (let i = 0; i < rawLedgerForCond.length; i++) {
+        const le = asObj(rawLedgerForCond[i] ?? null);
+        if (le !== null && asString(objGet(le, "id")) === "caller_disjointness_assumed" && asBool(objGet(le, "attested")) === false) {
+          hasCallerDisjointnessAssumed = true;
+          break;
+        }
+      }
+    }
     if (hasAssumedCallees && okVal && verdict !== "CONDITIONAL_PROVED") {
       return {
         ok: false,
@@ -2726,11 +2739,31 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
         message: `receipt with assumed_callees and ok=true requires verdict 'CONDITIONAL_PROVED', got '${verdict}'`,
       };
     }
-    if (verdict === "CONDITIONAL_PROVED" && !hasAssumedCallees) {
+    if (hasCallerDisjointnessAssumed && okVal && verdict !== "CONDITIONAL_PROVED") {
       return {
         ok: false,
         code: "receipt-invalid",
-        message: "verdict 'CONDITIONAL_PROVED' on non-threads lowering requires non-empty assumed_callees",
+        message: `receipt with caller_disjointness_assumed and ok=true requires verdict 'CONDITIONAL_PROVED', got '${verdict}'`,
+      };
+    }
+    if (verdict === "CONDITIONAL_PROVED" && !hasAssumedCallees && !hasCallerDisjointnessAssumed) {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: "verdict 'CONDITIONAL_PROVED' on non-threads lowering requires non-empty assumed_callees or caller_disjointness_assumed",
+      };
+    }
+    if (
+      okVal &&
+      (target === "linux-x86_64" || target === "linux-aarch64") &&
+      scChecked === true &&
+      asString(objGet(root, "contract_sha256")) === null &&
+      (!hasCallerDisjointnessAssumed || verdict !== "CONDITIONAL_PROVED")
+    ) {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: "standalone native side-channel receipt without contract_sha256 requires verdict 'CONDITIONAL_PROVED' and caller_disjointness_assumed",
       };
     }
     for (let i = 0; i < THREADS_ONLY_RECEIPT_KEYS.length; i++) {

@@ -1517,6 +1517,9 @@ function applyArm64HoareCalleeSummary(
       calleeCw.forbiddenPrefixBytes === 0
         ? curSp
         : "(bvadd " + curSp + " " + bv64Int(calleeCw.forbiddenPrefixBytes) + ")";
+    const cwHi = "(bvadd " + curSp + " " + bv64Int(calleeCwHiOff) + ")";
+    preGoals.push("(bvuge " + cwLo + " " + curSp + ")");
+    preGoals.push("(bvuge " + cwHi + " " + cwLo + ")");
     st.memAccesses.push({
       addr: cwLo,
       width: calleeCw.windowBytes,
