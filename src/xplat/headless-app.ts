@@ -1855,39 +1855,33 @@ function runHeadlessAppInternal(
           result = GPU_ERR.EBADF;
         } else if (descBytes === null) {
           result = GPU_ERR.EFAULT;
+        } else if (activeGpuSlots.length >= 1) {
+          result = HOST_ERRNO.EMFILE;
         } else {
-          let winHasGpu = activeGpuSlots.length >= maxWindows;
-          for (let gi = 0; gi < activeGpuSlots.length && !winHasGpu; gi++) {
-            if (activeGpuSlots[gi]!.gpuOwnerWindow === winS) winHasGpu = true;
+          const dv = new DataView(descBytes.buffer, descBytes.byteOffset, descBytes.byteLength);
+          const reqMem = dv.getUint32(0, true);
+          const flags = dv.getUint32(4, true);
+          let badReserved = flags !== 0;
+          for (let ri = 8; ri < GPU_WIRE_SIZES.INIT_DESC; ri += 4) {
+            if (dv.getUint32(ri, true) !== 0) badReserved = true;
           }
-          if (winHasGpu) {
-            result = HOST_ERRNO.EMFILE;
+          const swW = Math.min(winS.winW, GPU_LIMITS.MAX_TEX_DIM);
+          const swH = Math.min(winS.winH, GPU_LIMITS.MAX_TEX_DIM);
+          if (badReserved || swW === 0 || swH === 0 || reqMem > GPU_LIMITS.DEFAULT_MEM_BUDGET_BYTES) {
+            result = GPU_ERR.EINVAL;
           } else {
-            const dv = new DataView(descBytes.buffer, descBytes.byteOffset, descBytes.byteLength);
-            const reqMem = dv.getUint32(0, true);
-            const flags = dv.getUint32(4, true);
-            let badReserved = flags !== 0;
-            for (let ri = 8; ri < GPU_WIRE_SIZES.INIT_DESC; ri += 4) {
-              if (dv.getUint32(ri, true) !== 0) badReserved = true;
-            }
-            const swW = Math.min(winS.winW, GPU_LIMITS.MAX_TEX_DIM);
-            const swH = Math.min(winS.winH, GPU_LIMITS.MAX_TEX_DIM);
-            if (badReserved || swW === 0 || swH === 0 || reqMem > GPU_LIMITS.DEFAULT_MEM_BUDGET_BYTES) {
-              result = GPU_ERR.EINVAL;
+            const alloc = allocSlot("gpu");
+            if (alloc === null) {
+              result = HOST_ERRNO.EMFILE;
             } else {
-              const alloc = allocSlot("gpu");
-              if (alloc === null) {
-                result = HOST_ERRNO.EMFILE;
-              } else {
-                const memBudget = reqMem === 0 ? GPU_LIMITS.DEFAULT_MEM_BUDGET_BYTES : reqMem;
-                alloc.slot.gpuBackend = new GpuNullBackend(swW, swH, {
-                  maxMemBytes: memBudget,
-                  allowUnverifiedShaders,
-                });
-                alloc.slot.gpuOwnerWindow = winS;
-                activeGpuSlots.push(alloc.slot);
-                result = alloc.handle;
-              }
+              const memBudget = reqMem === 0 ? GPU_LIMITS.DEFAULT_MEM_BUDGET_BYTES : reqMem;
+              alloc.slot.gpuBackend = new GpuNullBackend(swW, swH, {
+                maxMemBytes: memBudget,
+                allowUnverifiedShaders,
+              });
+              alloc.slot.gpuOwnerWindow = winS;
+              activeGpuSlots.push(alloc.slot);
+              result = alloc.handle;
             }
           }
         }

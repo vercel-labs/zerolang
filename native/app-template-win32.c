@@ -480,6 +480,7 @@ typedef struct {
     size_t   stage_cap;
     WINDOWPLACEMENT saved_wp;
     DWORD saved_style;
+    int cursor_locked;
 } ZLWinSlot;
 
 static ZLWinSlot g_windows[ZL_APP_V2_MAX_WINDOWS];
@@ -814,6 +815,7 @@ static LRESULT CALLBACK zl_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     case WM_SETFOCUS:
     case WM_KILLFOCUS: {
         uint32_t focused = (msg == WM_SETFOCUS) ? 1U : 0U;
+        int release_clip = 0;
         EnterCriticalSection(&g_lock);
         ZLWinSlot *ws = find_win_by_hwnd_locked(hwnd);
         if (ws) {
@@ -822,10 +824,15 @@ static LRESULT CALLBACK zl_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             } else {
                 ws->state_flags &= ~ZL_STATE_FOCUSED;
                 memset(ws->key_bitmap, 0, sizeof(ws->key_bitmap));
+                if (ws->cursor_locked) {
+                    ws->cursor_locked = 0;
+                    release_clip = 1;
+                }
             }
             push_input_locked(ws, ZL_INPUT_WIN_FOCUS, 0U, focused, NULL, 0U);
         }
         LeaveCriticalSection(&g_lock);
+        if (release_clip) ClipCursor(NULL);
         return 0;
     }
     case WM_KEYDOWN:
@@ -928,8 +935,9 @@ static LRESULT CALLBACK zl_ctrl_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     }
     case WM_ZL_DESTROY_WIN: {
         HWND target = (HWND)(uintptr_t)lParam;
+        int was_locked = (wParam != 0);
         if (target) {
-            ClipCursor(NULL);
+            if (was_locked) ClipCursor(NULL);
             DestroyWindow(target);
         }
         return 0;
@@ -990,9 +998,18 @@ static LRESULT CALLBACK zl_ctrl_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 GetClientRect(target, &cr);
                 ClientToScreen(target, (POINT *)&cr.left);
                 ClientToScreen(target, (POINT *)&cr.right);
+                EnterCriticalSection(&g_lock);
+                for (uint32_t wi = 0; wi < ZL_APP_V2_MAX_WINDOWS; wi++) g_windows[wi].cursor_locked = 0;
+                ws->cursor_locked = 1;
+                LeaveCriticalSection(&g_lock);
                 ClipCursor(&cr);
             } else {
-                ClipCursor(NULL);
+                int was_locked = 0;
+                EnterCriticalSection(&g_lock);
+                was_locked = ws->cursor_locked;
+                ws->cursor_locked = 0;
+                LeaveCriticalSection(&g_lock);
+                if (was_locked) ClipCursor(NULL);
             }
         } else if (req->op == 4U) { /* CLOSE_ACK */
             EnterCriticalSection(&g_lock);
@@ -1294,6 +1311,8 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             return ZL_ERR_EBADF;
         }
         HWND destroy_hwnd = ws->hwnd;
+        int was_locked = ws->cursor_locked;
+        ws->cursor_locked = 0;
         ws->hwnd = NULL;
         ws->stage_w = 0;
         ws->stage_h = 0;
@@ -1312,7 +1331,7 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         s->win_slot = -1;
         retire_handle_slot(s);
         LeaveCriticalSection(&g_lock);
-        if (g_ui_ctrl_hwnd && destroy_hwnd) SendMessageW(g_ui_ctrl_hwnd, WM_ZL_DESTROY_WIN, 0, (LPARAM)(uintptr_t)destroy_hwnd);
+        if (g_ui_ctrl_hwnd && destroy_hwnd) SendMessageW(g_ui_ctrl_hwnd, WM_ZL_DESTROY_WIN, (WPARAM)was_locked, (LPARAM)(uintptr_t)destroy_hwnd);
         return 0;
     }
     case 35: { /* host_win_info(win_h, out[96]) */

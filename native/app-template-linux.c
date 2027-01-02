@@ -923,6 +923,13 @@ static int x11_apply_cursor_lock(ZLWinSlot *ws, int enable) {
             return -EPERM;
         }
         if (!g_x_dpy || !ws->x_win) {
+            for (uint32_t wi = 0; wi < ZL_APP_V2_MAX_WINDOWS; wi++) {
+                if (&g_windows[wi] != ws) {
+                    g_windows[wi].cursor_locked = 0;
+                    g_windows[wi].cursor_warp_pending = 0;
+                    g_windows[wi].cursor_warp_serial = 0UL;
+                }
+            }
             ws->cursor_locked = 1;
             return 0;
         }
@@ -943,6 +950,13 @@ static int x11_apply_cursor_lock(ZLWinSlot *ws, int enable) {
         int rc = g_x11.XGrabPointer(g_x_dpy, ws->x_win, 1, mask, 1 /* GrabModeAsync */, 1,
                                     ws->x_win, blank, 0UL /* CurrentTime */);
         if (rc != 0 /* GrabSuccess */) return -EBUSY;
+        for (uint32_t wi = 0; wi < ZL_APP_V2_MAX_WINDOWS; wi++) {
+            if (&g_windows[wi] != ws) {
+                g_windows[wi].cursor_locked = 0;
+                g_windows[wi].cursor_warp_pending = 0;
+                g_windows[wi].cursor_warp_serial = 0UL;
+            }
+        }
         ws->cursor_locked = 1;
         int cx = (int)(ws->fb_w / 2U);
         int cy = (int)(ws->fb_h / 2U);
@@ -951,10 +965,11 @@ static int x11_apply_cursor_lock(ZLWinSlot *ws, int enable) {
         x11_issue_cursor_warp(ws, cx, cy);
         return 0;
     } else {
+        int was_locked = ws->cursor_locked;
         ws->cursor_locked = 0;
         ws->cursor_warp_pending = 0;
         ws->cursor_warp_serial = 0UL;
-        if (g_x_dpy && ws->x_win) {
+        if (was_locked && g_x_dpy && ws->x_win) {
             g_x11.XUngrabPointer(g_x_dpy, 0UL);
             x11_apply_cursor_shape(ws, ws->cursor_shape);
             g_x11.XFlush(g_x_dpy);

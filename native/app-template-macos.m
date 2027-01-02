@@ -294,6 +294,7 @@ typedef struct {
 static ZLWinSlot    g_windows[ZL_APP_V2_MAX_WINDOWS];
 static uint32_t     g_win_open_count = 0;
 static int          g_cursor_locked = 0;
+static int          g_cursor_lock_win_slot = -1;
 static int          g_cursor_hidden = 0;
 static uint32_t     g_cursor_shape = 0;
 
@@ -618,11 +619,14 @@ static int zl_any_audio_ready_locked(void) {
     return 0;
 }
 
-static void zl_release_cursor_lock_main(void) {
+static int zl_release_cursor_lock_main(int wslot) {
     int was_locked = 0;
     pthread_mutex_lock(&g_lock);
-    was_locked = g_cursor_locked;
-    g_cursor_locked = 0;
+    if (g_cursor_locked && (wslot < 0 || g_cursor_lock_win_slot == wslot)) {
+        was_locked = 1;
+        g_cursor_locked = 0;
+        g_cursor_lock_win_slot = -1;
+    }
     pthread_mutex_unlock(&g_lock);
     if (was_locked) {
         CGAssociateMouseAndMouseCursorPosition(true);
@@ -631,6 +635,7 @@ static void zl_release_cursor_lock_main(void) {
             g_cursor_hidden = 0;
         }
     }
+    return was_locked;
 }
 
 /* ---- Cocoa Window Delegate & Interactive Metal View ---- */
@@ -746,7 +751,7 @@ static void zl_release_cursor_lock_main(void) {
         memset(&ev, 0, sizeof(ev));
         ev.mods = zl_nsmods_to_mods(event.modifierFlags);
         ev.timestamp_ns = zl_mono_ns();
-        if (g_cursor_locked) {
+        if (g_cursor_locked && g_cursor_lock_win_slot == wslot) {
             ev.kind = ZL_INPUT_MOUSE_MOVE_REL;
             int32_t dxy[2] = { dx, dy };
             memcpy(ev.payload, dxy, sizeof(dxy));
@@ -862,8 +867,8 @@ static void zl_release_cursor_lock_main(void) {
 
 - (void)windowDidResignKey:(NSNotification *)notification {
     (void)notification;
-    zl_release_cursor_lock_main();
     int wslot = self.winSlot;
+    (void)zl_release_cursor_lock_main(wslot);
     pthread_mutex_lock(&g_lock);
     ZLWinSlot *ws = zl_win_slot_by_idx_locked(wslot);
     if (ws) {
@@ -1281,8 +1286,11 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             ws->refresh_mhz = 60000;
             ws->state_flags = ZL_STATE_FOCUSED | ((d.flags & ZL_WIN_FLAG_FULLSCREEN) ? ZL_STATE_FULLSCREEN : 0u);
             g_win_open_count++;
-            g_cursor_locked = 0;
-            g_cursor_shape = 0;
+            if (g_win_open_count == 1u) {
+                g_cursor_locked = 0;
+                g_cursor_lock_win_slot = -1;
+                g_cursor_shape = 0;
+            }
             pthread_mutex_unlock(&g_lock);
 
             uint32_t w = d.w, ht = d.h, wflags = d.flags;
@@ -1365,16 +1373,19 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                     if (g_handles[gi].active && g_handles[gi].kind == HK_GPU) zl_retire_handle(&g_handles[gi]);
                 }
             }
+            int remaining_wins = (int)g_win_open_count;
             zl_retire_handle(s);
             pthread_mutex_unlock(&g_lock);
             dispatch_sync(dispatch_get_main_queue(), ^{
-                zl_release_cursor_lock_main();
-                if (g_cursor_hidden) {
-                    [NSCursor unhide];
-                    g_cursor_hidden = 0;
+                int released_lock = zl_release_cursor_lock_main(wslot);
+                if (remaining_wins == 0 || released_lock) {
+                    if (g_cursor_hidden) {
+                        [NSCursor unhide];
+                        g_cursor_hidden = 0;
+                    }
+                    g_cursor_shape = 0;
+                    [[NSCursor arrowCursor] set];
                 }
-                g_cursor_shape = 0;
-                [[NSCursor arrowCursor] set];
                 if (g_ns_windows[wslot] != nil) {
                     [g_ns_windows[wslot] setDelegate:nil];
                     [g_ns_windows[wslot] orderOut:nil];
@@ -1544,12 +1555,13 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                         if (!g_cursor_hidden) { [NSCursor hide]; g_cursor_hidden = 1; }
                         pthread_mutex_lock(&g_lock);
                         g_cursor_locked = 1;
+                        g_cursor_lock_win_slot = wslot;
                         pthread_mutex_unlock(&g_lock);
                     });
                     return lock_rc;
                 } else {
                     dispatch_sync(dispatch_get_main_queue(), ^{
-                        zl_release_cursor_lock_main();
+                        (void)zl_release_cursor_lock_main(wslot);
                     });
                     return 0;
                 }

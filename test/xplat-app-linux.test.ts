@@ -727,6 +727,18 @@ int main(int argc, char **argv) {
 
     if (x11_apply_cursor_lock(ws, 1) != 0 || g_mock_grab_calls != 1 || !ws->cursor_locked) return 20;
 
+    /* Disabling CURSOR_LOCK on an unlocked second window must NOT ungrab ws's active pointer grab! */
+    ZLWinSlot *ws2 = &g_windows[1];
+    memset(ws2, 0, sizeof(*ws2));
+    ws2->active = 1;
+    ws2->x_win = 0x5678UL;
+    ws2->fb_w = 320U;
+    ws2->fb_h = 240U;
+    g_win_open_count = 2U;
+    if (x11_apply_cursor_lock(ws2, 0) != 0 || g_mock_ungrab_calls != 0 || !ws->cursor_locked || ws2->cursor_locked) return 24;
+    ws2->active = 0;
+    g_win_open_count = 1U;
+
     /* Deliver FocusOut -> releases grab and clears ZL_STATE_FOCUSED */
     memset(&g_mock_ev, 0, sizeof(g_mock_ev));
     g_mock_ev.type = ZL_X_FocusOut;

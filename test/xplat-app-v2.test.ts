@@ -942,6 +942,98 @@ test("Headless Replay v2 executes multi-window and multi-audio app-v2 core, enfo
   if (!badOpt2.ok) assert.equal(badOpt2.code, "app-v2-invalid-caps");
 });
 
+test("Headless Replay v2 matches native runtimes by refusing a second simultaneous GPU context across multiple app-v2 windows (-EMFILE)", () => {
+  // Hand-authored AArch64 core: creates win1 + win2, initializes gpu1 on win1, attempts gpu2 on win2
+  // (expects -EMFILE = -24), destroys win2 (leaving gpu1 alive), destroys win1 (retiring gpu1),
+  // creates win3, initializes gpu3 (succeeds >= 0), writes [gpu1_h, gpu2_rc, gpu3_h] to stdout.
+  const out: number[] = [];
+  const push = (w: number[]): void => {
+    for (let i = 0; i < w.length; i++) out.push(w[i]!);
+  };
+  push(armMovReg(26, 0)); // x26 = ctx
+  push(armLdr64(19, 26, 40)); // x19 = scratch
+  push(armAddImm(27, 19, 0x400)); // x27 = telemetry out
+
+  // win1 (64x64)
+  push(armMovZ(1, 64));
+  push(armStr32(1, 19, 0));
+  push(armStr32(1, 19, 4));
+  push(armMovReg(0, 19));
+  push(armMovReg(1, 19));
+  push(armMovZ(2, 0));
+  push(armBl(out.length, slotOffset(33)));
+  push(armMovReg(20, 0)); // x20 = win1
+
+  // win2 (64x64)
+  push(armMovReg(0, 19));
+  push(armMovReg(1, 19));
+  push(armMovZ(2, 0));
+  push(armBl(out.length, slotOffset(33)));
+  push(armMovReg(21, 0)); // x21 = win2
+
+  // gpu_desc at scratch + 0x100 (all zeros -> default budget)
+  // host_gpu_init(win1, scratch + 0x100) -> gpu1
+  push(armMovReg(0, 20));
+  push(armAddImm(1, 19, 0x100));
+  push(armBl(out.length, slotOffset(47)));
+  push(armMovReg(22, 0));
+  push(armStr32(0, 27, 0)); // telemetry[0] = gpu1_h (> 0)
+
+  // host_gpu_init(win2, scratch + 0x100) -> MUST return -EMFILE (-24)!
+  push(armMovReg(0, 21));
+  push(armAddImm(1, 19, 0x100));
+  push(armBl(out.length, slotOffset(47)));
+  push(armStr32(0, 27, 4)); // telemetry[1] = -24
+
+  // Destroy win2 (gpu1 owned by win1 stays alive, so another gpu_init on win1 still returns -EMFILE)
+  push(armMovReg(0, 21));
+  push(armBl(out.length, slotOffset(34)));
+  push(armMovReg(0, 20));
+  push(armAddImm(1, 19, 0x100));
+  push(armBl(out.length, slotOffset(47)));
+  push(armStr32(0, 27, 8)); // telemetry[2] = -24
+
+  // Destroy win1 (retires gpu1), create win3, host_gpu_init(win3) MUST succeed (> 0)!
+  push(armMovReg(0, 20));
+  push(armBl(out.length, slotOffset(34)));
+  push(armMovReg(0, 19));
+  push(armMovReg(1, 19));
+  push(armMovZ(2, 0));
+  push(armBl(out.length, slotOffset(33)));
+  push(armMovReg(23, 0)); // win3
+  push(armMovReg(0, 23));
+  push(armAddImm(1, 19, 0x100));
+  push(armBl(out.length, slotOffset(47)));
+  push(armStr32(0, 27, 12)); // telemetry[3] = gpu3_h (> 0)
+
+  // host_write(1, scratch + 0x400, 16) + host_exit(0)
+  push(armMovZ(0, 1));
+  push(armMovReg(1, 27));
+  push(armMovZ(2, 16));
+  push(armBl(out.length, slotOffset(2)));
+  push(armMovZ(0, 0));
+  push(armBl(out.length, slotOffset(0)));
+
+  const res = runHeadlessAppV2({
+    coreBytes: out,
+    allowedHostSlots: ["host_exit", "host_write", "host_win_create", "host_win_destroy", "host_gpu_init"],
+    enableAppV2: true,
+    maxWindows: 2,
+    maxAudioStreams: 2,
+    enableGpuV1: true,
+  });
+  assert.equal(res.ok, true, res.ok ? "" : res.message);
+  if (!res.ok) return;
+  assert.equal(res.outcome, "exited", res.detail);
+  assert.equal(res.exitCode, 0);
+  assert.equal(res.stdout.length, 16);
+  const dv = new DataView(res.stdout.buffer, res.stdout.byteOffset, res.stdout.byteLength);
+  assert.ok(dv.getInt32(0, true) > 0, "first GPU context must succeed");
+  assert.equal(dv.getInt32(4, true), HOST_ERRNO.EMFILE, "second simultaneous GPU context on win2 must return -EMFILE");
+  assert.equal(dv.getInt32(8, true), HOST_ERRNO.EMFILE, "destroying unrelated win2 must keep win1 GPU context active");
+  assert.ok(dv.getInt32(12, true) > 0, "destroying GPU-owning win1 must release the single GPU slot for win3");
+});
+
 test("CLI xplat-app-pack, xplat-app-verify-image, and xplat-app-run support --app-v2 caps end-to-end (headless + native Linux) and fail closed on invalid flags", () => {
   const dir = mkdtempSync(join(tmpdir(), "zl-app-v2-cli-"));
   try {
