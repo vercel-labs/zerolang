@@ -318,6 +318,7 @@ inside the result, as `ok` false with `code`, `message`, and `offset`, and again
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `memory-multiple-disallowed` | <Num>1</Num> | A WebAssembly module declares more linear memories than the active profile (`maxMemories`) or unprofiled ceiling allows |
+| `memory-import-alias-disallowed` | <Num>1</Num> | A WebAssembly module imports more than one linear memory (including duplicate `(module, name)` imports), which could alias the same host memory and bypass per-memory region or struct isolation |
 | `wasm-unknown-memory` | <Num>1</Num> | A memory instruction, bulk memory op, host import span, or active data segment references an undeclared linear memory index |
 | `wasm-invalid-memarg` | <Num>1</Num> | A `memarg` alignment-flags field sets an invalid bit (`>= 128`) outside the WebAssembly 3.0 multi-memory encoding |
 | `wasm-rodata-mem1-missing`, `wasm-rodata-mem1-imported`, `wasm-rodata-mem1-exported`, `wasm-rodata-mem1-invalid-flags`, `wasm-rodata-mem1-limit` | <Num>1</Num> | Read-only memory `#1` proof refused because memory `#1` is absent, imported without immutability attestation, exported without read-only attestation, shared or disallowed address width, or lacks a bounded `max` within the page cap |

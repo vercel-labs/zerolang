@@ -792,14 +792,87 @@ test("security regressions: aliasing imported memories invalidate mem0 struct po
     });
     assert.equal(privateOk.ok, true, `${variant.name} on private mem1 must preserve mem0 struct facts: ${privateOk.message}`);
 
-    // Negative: imported mem1 MAY alias imported mem0 -> struct pointer-field fact invalidated -> MUST FAIL CLOSED!
+    // Negative: duplicate/multiple imported memories may alias host memory -> MUST FAIL CLOSED!
     const aliasedBad = verifyWasmModuleLeaf(makeStructAliasMod(true, variant.insns), {
       profile: WASM32_KERNEL_PROFILE,
       structBounds: structSpec,
     });
-    assert.equal(aliasedBad.ok, false, `${variant.name} on imported mem1 must invalidate mem0 struct facts`);
-    assert.equal(aliasedBad.code, "memory-out-of-bounds", `${variant.name}: expected memory-out-of-bounds`);
+    assert.equal(aliasedBad.ok, false, `${variant.name} on duplicate imported mem1 must fail closed`);
+    assert.equal(aliasedBad.code, "memory-import-alias-disallowed", `${variant.name}: expected memory-import-alias-disallowed`);
   }
+
+  // Finding 1b (read-only sub-region bypass via duplicate `env.memory` import):
+  // A module importing `env.memory` twice (mem0 and mem1) and attempting to write mem0's
+  // read-only bytes through a writable sub-region on mem1 MUST fail closed in both
+  // `verifyWasmModuleLeaf` and profiled `validateWasmModuleBytes`; whereas importing ONE
+  // `env.memory` (mem0, read-only) plus a module-owned local mem1 (read-write) is disjoint
+  // and verifies cleanly.
+  const dupEnvMemSubRegionBypass = mod(
+    sec(1, [0x01, 0x60, 0x00, 0x00]),
+    sec(2, [
+      0x02,
+      ...utf8("env"), ...utf8("memory"), 0x02, 0x01, 0x01, 0x01,
+      ...utf8("env"), ...utf8("memory"), 0x02, 0x01, 0x01, 0x01,
+    ]),
+    sec(3, [0x01, 0x00]),
+    sec(7, [0x01, ...utf8("clobber"), 0x00, 0x00]),
+    sec(10, [0x01, ...body([0x41, 0x00, 0x41, 0x2a, 0x36, 0x42, 0x01, 0x00])]),
+  );
+  const bypassSubRegions = [
+    { name: "ro0", base: 0, size: 64, access: "read" as const, memIdx: 0 },
+    { name: "rw1", base: 0, size: 64, access: "read_write" as const, memIdx: 1 },
+  ];
+  const bypassVerify = verifyWasmModuleLeaf(dupEnvMemSubRegionBypass, {
+    profile: WASM32_KERNEL_PROFILE,
+    memorySubRegions: bypassSubRegions,
+  });
+  assert.equal(bypassVerify.ok, false, "duplicate env.memory import writing through mem1 alias must be rejected");
+  assert.equal(bypassVerify.code, "memory-import-alias-disallowed");
+
+  const bypassValidate = validateWasmModuleBytes(dupEnvMemSubRegionBypass, {
+    profile: WASM32_KERNEL_PROFILE,
+  });
+  assert.equal(bypassValidate.ok, false, "profiled validate-wasm must reject duplicate env.memory imports");
+  assert.equal(bypassValidate.code, "memory-import-alias-disallowed");
+
+  // Patch-mode negative: two differently-named imported memories (`env.m0` + `env.m1`) can STILL
+  // be bound to the same host WebAssembly.Memory instance and MUST also fail closed!
+  const distinctTwoImportedMems = mod(
+    sec(1, [0x01, 0x60, 0x00, 0x00]),
+    sec(2, [
+      0x02,
+      ...utf8("env"), ...utf8("m0"), 0x02, 0x01, 0x01, 0x01,
+      ...utf8("env"), ...utf8("m1"), 0x02, 0x01, 0x01, 0x01,
+    ]),
+    sec(3, [0x01, 0x00]),
+    sec(7, [0x01, ...utf8("clobber"), 0x00, 0x00]),
+    sec(10, [0x01, ...body([0x41, 0x00, 0x41, 0x2a, 0x36, 0x42, 0x01, 0x00])]),
+  );
+  const patchAliasRes = verifyWasmModuleLeaf(distinctTwoImportedMems, {
+    profile: WASM32_SIMD_PROFILE,
+    patchMode: true,
+    funcSelector: "clobber",
+    allowedImports: ["env.m0", "env.m1"],
+    memorySubRegions: bypassSubRegions,
+  });
+  assert.equal(patchAliasRes.ok, false, "multiple imported memories in patchMode must fail closed");
+  assert.equal(patchAliasRes.code, "memory-import-alias-disallowed");
+
+  // Positive control: 1 imported `env.memory` (mem0, read-only) + 1 locally declared mem1 (read-write)
+  // are guaranteed disjoint by WebAssembly instantiation semantics and verify cleanly.
+  const disjointImpPlusLocal = mod(
+    sec(1, [0x01, 0x60, 0x00, 0x00]),
+    sec(2, [0x01, ...utf8("env"), ...utf8("memory"), 0x02, 0x01, 0x01, 0x01]),
+    sec(3, [0x01, 0x00]),
+    sec(5, [0x01, 0x01, 0x01, 0x01]),
+    sec(7, [0x01, ...utf8("write_local"), 0x00, 0x00]),
+    sec(10, [0x01, ...body([0x41, 0x00, 0x41, 0x2a, 0x36, 0x42, 0x01, 0x00])]),
+  );
+  const disjointOk = verifyWasmModuleLeaf(disjointImpPlusLocal, {
+    profile: WASM32_KERNEL_PROFILE,
+    memorySubRegions: bypassSubRegions,
+  });
+  assert.equal(disjointOk.ok, true, `imported mem0 + local mem1 must verify cleanly: ${disjointOk.message}`);
 
   // Also verify rodata-memory refuses duplicate `(module, name)` imported memory aliasing mem1 even when attested.
   const dupImpMem1 = mod(

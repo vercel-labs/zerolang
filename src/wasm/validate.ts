@@ -2251,6 +2251,16 @@ export function validateDecodedWasmModule(
         });
       }
       if (profile !== null) {
+        if (memories.length > 0) {
+          return failRes({
+            code: "memory-import-alias-disallowed",
+            message: `import ${imp.module}.${imp.name}: multiple imported linear memories are disallowed because host memory imports can alias; declare additional memories locally`,
+            section: "import",
+            funcIndex: null,
+            offset: null,
+            bytesHex: null,
+          });
+        }
         const memCheck = validateWasmMemoryLimits(lim, profile, false, memories.length);
         if (memCheck.ok === false) {
           const minPages64 = safeU64Pages(lim.min, lim.minHi ?? 0);

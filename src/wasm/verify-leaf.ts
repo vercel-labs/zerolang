@@ -8355,6 +8355,15 @@ export function verifyWasmModuleLeaf(
         isLocal: false,
       });
     } else if (imp.desc.kind === "memory") {
+      if (memories.length > 0) {
+        return {
+          ...base,
+          code: "memory-import-alias-disallowed",
+          message: `import ${imp.module}.${imp.name}: multiple imported linear memories are disallowed because host memory imports can alias; declare additional memories locally`,
+          violatedInvariant: "memory-regions",
+          oracle: oracleInfo,
+        };
+      }
       const lim = imp.desc.memoryType.limits;
       const minPages64 = safeU64Pages(lim.min, lim.minHi ?? 0);
       const maxPages64 = lim.max !== null ? safeU64Pages(lim.max, lim.maxHi ?? 0) : null;
