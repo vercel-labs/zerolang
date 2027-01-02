@@ -844,11 +844,30 @@ test("negative: profile refusals for leaf-v1, func-v2, func-v3, simd-v1 (phminpo
   for (const [formKey, hex] of kernelDenied) {
     assert.equal(isFormDeniedByProfile("zerolang-kernel-avx512-v1", formKey), true, `v1 must deny ${formKey}`);
     assert.equal(isFormDeniedByProfile("zerolang-kernel-avx512-v2", formKey), true, `v2 must deny ${formKey}`);
+    const memFormKey = formKey.replace(/:reg$/, ":mem");
+    assert.equal(isFormDeniedByProfile("zerolang-kernel-avx512-v1", memFormKey), true, `v1 must deny ${memFormKey}`);
+    assert.equal(isFormDeniedByProfile("zerolang-kernel-avx512-v2", memFormKey), true, `v2 must deny ${memFormKey}`);
     for (const kp of [KERNEL_AVX512_PROFILE, KERNEL_AVX512_V2_PROFILE]) {
-      const res = verifyLeaf(hexBytes(hex), kp);
+      const bytes = hexBytes(hex);
+      const res = verifyLeaf(bytes, kp);
       assert.equal(res.ok, false, `${kp.id} must refuse ${formKey}`);
       assert.equal(res.code, "opcode-not-allowed", `${kp.id} ${formKey}: expected opcode-not-allowed`);
+      const resIr = verifyLeafIr(bytes, kp);
+      assert.equal(resIr.ok, false, `${kp.id} (IR) must refuse ${formKey}`);
+      assert.equal(resIr.code, "opcode-not-allowed", `${kp.id} (IR) ${formKey}: expected opcode-not-allowed`);
     }
+  }
+
+  // Explicit memory-operand `divpd xmm0, [rdi]` refusal under both kernel-avx512 profiles (main + IR)
+  const divpdMemBytes = hexBytes("66 0f 5e 07 31 c0 c3");
+  for (const kp of [KERNEL_AVX512_PROFILE, KERNEL_AVX512_V2_PROFILE]) {
+    const { contract } = makeBufContract({ bytes: divpdMemBytes, profile: kp.id, spanBytes: 32, align: 16 });
+    const res = verifyLeaf(divpdMemBytes, kp, null, contract);
+    assert.equal(res.ok, false, `${kp.id} must refuse sse:divpd:mem`);
+    assert.equal(res.code, "opcode-not-allowed", `${kp.id} sse:divpd:mem: expected opcode-not-allowed`);
+    const resIr = verifyLeafIr(divpdMemBytes, kp, null, contract);
+    assert.equal(resIr.ok, false, `${kp.id} (IR) must refuse sse:divpd:mem`);
+    assert.equal(resIr.code, "opcode-not-allowed", `${kp.id} (IR) sse:divpd:mem: expected opcode-not-allowed`);
   }
 });
 

@@ -769,11 +769,12 @@ function hasArm64MemOperand(operands: string): boolean {
 function arm64ShapeFromDecoded(insn: PolicyInsnShape): string {
   const op = normalizeArm64MnemonicForKey(insn.opName);
   if (insn.opClass === "ldr_lit") return "lit";
+  if (insn.opClass === "prefetch") return insn.readsRegs.length > 0 ? "mem" : "lit";
   if (insn.opClass === "jmp" || insn.opClass === "call" || insn.opClass === "jcc") return "rel";
   if (op === "ret" || op === "retaa" || op === "retab" || op === "nop" || op === "yield" ||
       op === "bti" || op === "paciasp" || op === "autiasp" || op === "pacibsp" || op === "autibsp" ||
       op === "xpaclri" || op === "svc" || op === "dmb" || op === "dsb" || op === "isb" ||
-      op === "ssbb" || op === "pssbb" || op === "dfb") {
+      op === "ssbb" || op === "pssbb" || op === "dfb" || op === "clrex") {
     return "none";
   }
   const mems = insn.memAccess ?? [];
@@ -803,11 +804,12 @@ export function deriveArm64FormKeyFromOracle(oracle: OracleInsn, opClass: string
   const op = normalizeArm64MnemonicForKey(oracle.mnemonic);
   let shape = "reg";
   if (opClass === "ldr_lit") shape = "lit";
+  else if (opClass === "prefetch") shape = hasArm64MemOperand(oracle.operands) ? "mem" : "lit";
   else if (opClass === "jmp" || opClass === "call" || opClass === "jcc") shape = "rel";
   else if (op === "ret" || op === "retaa" || op === "retab" || op === "nop" || op === "yield" ||
            op === "bti" || op === "paciasp" || op === "autiasp" || op === "pacibsp" || op === "autibsp" ||
            op === "xpaclri" || op === "svc" || op === "dmb" || op === "dsb" || op === "isb" ||
-           op === "ssbb" || op === "pssbb" || op === "dfb") {
+           op === "ssbb" || op === "pssbb" || op === "dfb" || op === "clrex") {
     shape = "none";
   } else if (hasArm64MemOperand(oracle.operands)) {
     shape = "mem";
