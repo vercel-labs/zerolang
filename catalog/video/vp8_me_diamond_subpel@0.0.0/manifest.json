@@ -395,10 +395,13 @@
       "files": {
         "intent.md": "sha256:a62c1209f7ae82b073c4342339a556cb7bc568e3421d5cd0e59239e742459a69",
         "wasm32/code.hex": "sha256:ee4e5486bf5242e5372011d86a9219c9729db989f45398ca4004fc9ec3755024",
+        "wasm32/proof.json": "sha256:ac8c7f68b14c7f6c9a8e6bb0ccd5a41b8ea90cfcbfe292b71ae1ef758c0faab9",
+        "wasm32/spec.json": "sha256:cc3d26d10ef2fca005f327e6ecdf17be8074cdd14b2566e47435271df2fa6937",
         "wasm32/tests/public.json": "sha256:92c0f04ced3ac7fa21e0e8213f82499afe737098343aa931c9f59f93f9d03535"
       },
-      "bundle_digest": "sha256:5073225bc7faa1cef76aa63a92d74de0109a55d05be737ef6d4e184fce1d1406",
-      "tests_digest": "sha256:8a126365d5662d6cbc2ccf1fa3133de9a7cf43a624f44ab21dc721dfdb3f1f4f"
+      "bundle_digest": "sha256:150c65f4ab6c8c7608025591c42cc2e1d303198f797bdddfa7f886b3beed9a19",
+      "tests_digest": "sha256:8a126365d5662d6cbc2ccf1fa3133de9a7cf43a624f44ab21dc721dfdb3f1f4f",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_res/src_mb/ref_plane/cfg): best_sad in {-1, 0..65536}, OOB -> -1 + mem_unchanged_all, exact 16x16 minimal-reference SAD witness (src_mb[0]=0, ref_plane[0]=10 -> best_sad >= 10, out_res=[0, 0, best_sad, 0]), and termination of all 9 SAD/diamond/halfpel loops; multi-step diamond search and half-pel refinement are additionally verified by the concrete test suite."
     }
   }
 }
