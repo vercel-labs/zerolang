@@ -2020,6 +2020,7 @@ export function placeInto(
     used_length: bundle.bytes.length,
     allowed_edges: range.allowed_edges.slice(),
     catalog: recordOf(bundle),
+    ...(range.secret_interface !== undefined ? { secret_interface: range.secret_interface } : {}),
   };
   return { ok: true, app: nextApp, range: placed };
 }

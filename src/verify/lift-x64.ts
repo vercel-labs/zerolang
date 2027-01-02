@@ -1695,8 +1695,8 @@ export function liftX64Insn(insn: DecodedInsn): LiftedInsn {
   const sw: RegisterWidth = insn.srcWidth;
   const mem = insn.memAccess.length === 1 ? (insn.memAccess[0] as MemAccess) : null;
 
-  // No-ops and CET landing pad
-  if (insn.opClass === "nop" || insn.opClass === "pause" || insn.opClass === "cet_endbr") {
+  // No-ops, memory fences, and CET landing pad
+  if (insn.opClass === "nop" || insn.opClass === "pause" || insn.opClass === "cet_endbr" || insn.opClass === "barrier") {
     return makeExact(insn, [{ kind: "nop" }]);
   }
 
@@ -1748,6 +1748,11 @@ export function liftX64Insn(insn: DecodedInsn): LiftedInsn {
     const srcReg = insn.readsRegs[0] as string;
     return makeExact(insn, [
       { kind: "push", value: { kind: "reg", place: makePlace(srcReg, 64, "full64") }, width: 8 },
+    ]);
+  }
+  if (insn.opClass === "push" && insn.immediate !== null && insn.readsRegs.length === 0 && mem !== null) {
+    return makeExact(insn, [
+      { kind: "push", value: { kind: "const", width: 64, value: u64FromSignedInt(insn.immediate) }, width: 8 },
     ]);
   }
   if (insn.opClass === "pop" && insn.dstReg !== null && mem !== null) {
@@ -2862,6 +2867,9 @@ export const EXACT_X64_FORM_IDS: readonly string[] = [
   "nop",
   "pause",
   "cet_endbr",
+  "barrier/lfence",
+  "barrier/sfence",
+  "barrier/mfence",
   "flags/clc",
   "flags/stc",
   "flags/cld",
@@ -3036,6 +3044,7 @@ export const EXACT_X64_FORM_IDS: readonly string[] = [
   "setcc/r8",
   "setcc/m8",
   "push/r64",
+  "push/imm",
   "pop/r64",
   "jmp/rel",
   "jcc/rel",
@@ -3420,13 +3429,14 @@ export function classifyExactFormId(insn: DecodedInsn, lifted: LiftedInsn): stri
   const hasSrc = insn.srcReg !== null;
 
   if (insn.opClass === "nop" || insn.opClass === "pause" || insn.opClass === "cet_endbr") return insn.opClass;
+  if (insn.opClass === "barrier") return `barrier/${insn.opName}`;
   if (insn.opClass === "flags") return `flags/${insn.opName}`;
   if (insn.opClass === "ret") return "ret";
   if (insn.opClass === "jmp") return "jmp/rel";
   if (insn.opClass === "jcc") return "jcc/rel";
   if (insn.opClass === "call") return "call/rel";
   if (insn.opClass === "jmp_indirect") return hasMem ? "jmp_indirect/m64" : "jmp_indirect/r64";
-  if (insn.opClass === "push") return "push/r64";
+  if (insn.opClass === "push") return insn.immediate !== null ? "push/imm" : "push/r64";
   if (insn.opClass === "pop") return "pop/r64";
   if (insn.opClass === "bswap") return `bswap/r${String(w)}`;
   if (insn.opClass === "cdq") return `cdq/${insn.opName}`;

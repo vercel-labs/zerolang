@@ -73,7 +73,11 @@ import {
   type RegionState,
 } from "./domain.ts";
 import { certifyLoops } from "./loops.ts";
-import { recursiveCycleParticipants, verifyBoundedRecursion } from "./recursion.ts";
+import {
+  recursiveCycleParticipants,
+  verifyBoundedRecursion,
+  type ProvedRecursionEdgeWitness,
+} from "./recursion.ts";
 import {
   discoverJumpTables,
   findArm64RoDataTargetForSpans,
@@ -102,6 +106,9 @@ export type LeafFacts = {
   maxRecursionDepth?: number;
   jumpTables?: number;
   jumpTableTargets?: number[];
+  /** Single-activation own frame high-water mark (set when calls > 0 to separate own frame from cumulative callee stack). */
+  ownFrameBytes?: number;
+  recursionEdgeWitnesses?: readonly ProvedRecursionEdgeWitness[];
 };
 
 export type StructureOk = {
@@ -267,7 +274,7 @@ function walkBounds(
 }
 
 /** The pinned constant segment's address span `[base, end)` relative to code offset 0. */
-function rodataSegment(
+export function rodataSegment(
   contract: RoutineContract | null,
   byteLength: number,
 ): { base: number; end: number; bytes: number; align: number } | null {
@@ -687,7 +694,7 @@ function frameAccessProblem(
 }
 
 /** Validates that every memory access carries valid `requiredAlign` metadata (fail-closed). */
-function checkRequiredAlignMeta(insn: DecodedInsn): string | null {
+export function checkRequiredAlignMeta(insn: DecodedInsn): string | null {
   for (const access of insn.memAccess) {
     if (!isValidRequiredAlign(access.requiredAlign)) {
       return `decoded memory access at offset ${String(insn.offset)} is missing valid requiredAlign metadata`;
@@ -745,7 +752,7 @@ function normalizeMemBaseIndex(
  * Checks architectural alignment requirements (`requiredAlign > 1`) across stack, RIP-relative
  * `rodata`, and pointer memory accesses. Never waived by `mem-bounds` exceptions.
  */
-function checkAccessAlignment(
+export function checkAccessAlignment(
   insn: DecodedInsn,
   state: FlowState,
   profile: LeafProfile,
@@ -878,7 +885,7 @@ function checkAccessAlignment(
   return null;
 }
 
-function checkAccessWithCode(
+export function checkAccessWithCode(
   insn: DecodedInsn,
   state: FlowState,
   profile: LeafProfile,
@@ -1190,6 +1197,7 @@ export type StructureFlow = {
   maxRecursionDepth: number;
   recursiveStackBytes: number;
   recursiveTargetIds: ReadonlySet<string>;
+  recursionEdgeWitnesses: readonly ProvedRecursionEdgeWitness[];
   jumpTables: CertifiedJumpTable[];
   certifiedLeaOffsets: ReadonlySet<number>;
   certifiedLoadOffsets: ReadonlySet<number>;
@@ -1303,7 +1311,7 @@ function buildForeignAbiEntryState(
  * `"stack"`, never nullable, never unknown, never out-of-bounds). Fails closed on any store that
  * could possibly alias the stack frame.
  */
-function isProvablyNonStackDisjointWrite(
+export function isProvablyNonStackDisjointWrite(
   insn: DecodedInsn,
   state: FlowState,
   profile: LeafProfile,
@@ -1635,6 +1643,7 @@ export function structureStates(
   let maxRecursionDepth = 0;
   let recursiveStackBytes = 0;
   let recursiveTargetIds = new Set<string>();
+  let recursionEdgeWitnesses: readonly ProvedRecursionEdgeWitness[] = [];
   if (callCtx !== null && callerCallees.length > 0) {
     const cycleIds = recursiveCycleParticipants(callCtx.callerRangeId, callerCallees, callCtx.targets);
     if (cycleIds.size > 0) {
@@ -1669,6 +1678,7 @@ export function structureStates(
       }
       maxRecursionDepth = recCheck.maxDepth;
       recursiveStackBytes = recCheck.totalStackBytes;
+      recursionEdgeWitnesses = recCheck.edgeWitnesses;
     }
   }
 
@@ -1683,6 +1693,7 @@ export function structureStates(
     maxRecursionDepth,
     recursiveStackBytes,
     recursiveTargetIds,
+    recursionEdgeWitnesses,
     jumpTables: discoveredJt.tables,
     certifiedLeaOffsets,
     certifiedLoadOffsets: discoveredJt.certifiedLoadOffsets,
@@ -1798,17 +1809,29 @@ export type CertifiedJumpSite = {
   readonly targetOffsets: readonly number[];
 };
 
+export type CertifyJumpTablesOptions = {
+  /** Direct `call` / `bl` offsets that never return (e.g. `host_exit`). */
+  readonly noreturnCallOffsets?: ReadonlySet<number> | null;
+  /** Direct `jmp` offsets that are tail calls to another function (treated as terminating). */
+  readonly tailCallOffsets?: ReadonlySet<number> | null;
+  /** When true, direct `call` / `bl` instructions are modeled conservatively as opaque (havoc non-saved GPRs, flags, spills). */
+  readonly allowOpaqueCalls?: boolean;
+  /** When true, unreachable pure NOP alignment padding inside the slice is permitted. */
+  readonly allowUnreachableNopPadding?: boolean;
+};
+
 export type SelfContainedJumpTableCert =
   | {
       ok: true;
       jumpTables: number;
       jumpTableTargets: number[];
       certifiedJumps: readonly CertifiedJumpSite[];
+      certifiedLoadOffsets: readonly number[];
     }
   | Violation;
 
 /**
- * Self-contained post-flow jump-table certification for whole-image ELF verification.
+ * Self-contained post-flow jump-table certification for whole-image ELF and portable core verification.
  *
  * Unlike `verifyStructure(..., contract = null)` — which initializes the leaf ABI's input
  * length register (`rsi` on x86-64, `x1` on AArch64) to `[0, profile.maxInputBytes]` —
@@ -1825,6 +1848,7 @@ export function certifyJumpTablesSelfContained(
   jumpTableCtx: JumpTableContext | null,
   extraEntryOffsets: readonly number[] | null = null,
   allowSyscalls: boolean = false,
+  opts?: CertifyJumpTablesOptions,
 ): SelfContainedJumpTableCert {
   const indexOf = new Map<number, number>();
   for (let i = 0; i < insns.length; i++) {
@@ -1852,7 +1876,17 @@ export function certifyJumpTablesSelfContained(
     }
   }
 
-  const built = buildCfg(insns, indexOf, byteLength, null, jtMap, null);
+  const built = buildCfg(
+    insns,
+    indexOf,
+    byteLength,
+    opts?.tailCallOffsets ?? null,
+    jtMap,
+    null,
+    opts?.allowUnreachableNopPadding ?? true,
+    false,
+    opts?.noreturnCallOffsets ?? null,
+  );
   if (built.ok === false) {
     return built.violation;
   }
@@ -1961,11 +1995,13 @@ export function certifyJumpTablesSelfContained(
     walkHints,
     allowedSyscalls,
   ) => {
-    if (allowSyscalls && insn.opClass === "syscall") {
-      // When the ELF carries `allowed_syscalls`, `syscallPolicy` proves and enforces every
-      // syscall site right after jump-table certification. Conservatively havoc every non-stack
-      // GPR value, flags, relational facts, and all frame spill slots across `syscall`/`svc #0`
-      // so no stale index bound or spilled register can ever survive a syscall.
+    if (
+      (allowSyscalls && insn.opClass === "syscall") ||
+      (opts?.allowOpaqueCalls === true && insn.opClass === "call")
+    ) {
+      // Conservatively havoc every non-stack non-saved GPR value, flags, relational facts, and all
+      // frame spill slots across `syscall`/`svc #0` or opaque direct `call`/`bl` so no stale index
+      // bound or spilled register can ever survive the call.
       const next = copyState(state);
       next.flags = null;
       next.regLeq = undefined;
@@ -2076,6 +2112,7 @@ export function certifyJumpTablesSelfContained(
 
   const allTargets: number[] = [];
   const certifiedJumps: CertifiedJumpSite[] = [];
+  const certifiedLoadOffsets: number[] = [];
   for (let t = 0; t < discoveredJt.tables.length; t++) {
     const tbl = discoveredJt.tables[t] as CertifiedJumpTable;
     const siteTargets: number[] = [];
@@ -2086,13 +2123,16 @@ export function certifyJumpTablesSelfContained(
     }
     siteTargets.sort((a, b) => a - b);
     certifiedJumps.push({ jmpOffset: tbl.jmpOffset, targetOffsets: siteTargets });
+    if (certifiedLoadOffsets.indexOf(tbl.loadOffset) < 0) certifiedLoadOffsets.push(tbl.loadOffset);
   }
   allTargets.sort((a, b) => a - b);
+  certifiedLoadOffsets.sort((a, b) => a - b);
   return {
     ok: true,
     jumpTables: discoveredJt.tables.length,
     jumpTableTargets: allTargets,
     certifiedJumps,
+    certifiedLoadOffsets,
   };
 }
 
@@ -2718,7 +2758,7 @@ export function verifyStructure(
  */
 export const OS_STACK_GUARD_PAGE_BYTES = 4096;
 
-function checkStackProbes(
+export function checkStackProbes(
   insns: readonly DecodedInsn[],
   cfg: Cfg,
   states: readonly FlowState[],
@@ -2905,6 +2945,7 @@ function verifyStructureCore(
     };
   }
   let maxStackBytes = 0;
+  let maxOwnFrameBytes = 0;
   let branches = 0;
   let calls = 0;
   const calleeSavedUsed = new Set<string>();
@@ -2922,9 +2963,16 @@ function verifyStructureCore(
     if (frameBytes > maxStackBytes) {
       maxStackBytes = frameBytes;
     }
+    if (frameBytes > maxOwnFrameBytes) {
+      maxOwnFrameBytes = frameBytes;
+    }
     const tailTarget = tailCallTargets.get(insn.offset);
     if (insn.opClass === "call") {
       calls += 1;
+      const ownAtCall = frameBytes + arch.callReturnPushBytes;
+      if (ownAtCall > maxOwnFrameBytes) {
+        maxOwnFrameBytes = ownAtCall;
+      }
       const target = callTargets.get(insn.offset);
       if (target !== undefined && !solved.recursiveTargetIds.has(target.rangeId)) {
         const calleeStack = cumulativeCalleeStackBytes(target, callCtx, calleeStackMemo);
@@ -3131,6 +3179,12 @@ function verifyStructureCore(
     }
     allTargets.sort((a, b) => a - b);
     facts.jumpTableTargets = allTargets;
+  }
+  if (calls > 0) {
+    facts.ownFrameBytes = maxOwnFrameBytes;
+  }
+  if (solved.recursionEdgeWitnesses.length > 0) {
+    facts.recursionEdgeWitnesses = solved.recursionEdgeWitnesses;
   }
   return { ok: true, facts, states, tailCallOffsets: tailSet ?? undefined };
 }

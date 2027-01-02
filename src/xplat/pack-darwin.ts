@@ -667,6 +667,7 @@ export function packDarwinArm64PortableMachO(opts: PackDarwinArm64Options): Pack
     maxStackBytes,
     cpuLevel: cpuRes.portableLevel,
     layout: layoutRes.id,
+    ...(opts.rodataBytes !== undefined && opts.rodataBytes.length > 0 ? { rodataBytes: opts.rodataBytes } : {}),
     deferCalleeSpillCheck: true,
   };
   const coreRes = verifyCore(verifyOpts);

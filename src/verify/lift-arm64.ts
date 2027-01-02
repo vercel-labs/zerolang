@@ -388,7 +388,11 @@ function liftArm64Neon(insn: DecodedInsn, word: number): LiftedArm64Insn | null 
   }
 
   // SIMD Load/Store single register (`ldr`/`str`/`ldur`/`stur` b/h/s/d/q)
-  if (insn.opClass === "neon_mov" && insn.memAccess.length === 1) {
+  if (
+    insn.opClass === "neon_mov" &&
+    (insn.opName === "ldr" || insn.opName === "str" || insn.opName === "ldur" || insn.opName === "stur") &&
+    insn.memAccess.length === 1
+  ) {
     const m = insn.memAccess[0] as MemAccess;
     const bytes = m.width as 1 | 2 | 4 | 8 | 16;
     const rt = wBits(word, 4, 0);

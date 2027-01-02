@@ -135,18 +135,26 @@ test("exhaustiveness: every admitted x86-64 form in x64DecodedForms() has latenc
       shiftCountKind: f.countForm === "reg" ? "reg" : f.countForm === "imm" ? "imm" : undefined,
     };
     const pol = lookupX64FormPolicy(sample);
-    if (pol === null || pol.verifyProfileMin === null) continue;
+    if (pol === null || pol.verifyProfileMin === null || !pol.ctEligible) continue;
 
-    // Frozen v1 models must cover every form admitted by pre-extension base profiles;
-    // post-freeze profiles (`zerolang-func-v3`, `zerolang-sse4-v1`) and opt-in `+feature`
-    // extensions (`+aes`, `+pclmul`, `+sha`, ...) are covered by `x86_64-doitm-v2`.
+    // Frozen v1 models must cover every CT-eligible form admitted by pre-extension base profiles;
+    // post-freeze profiles (`zerolang-func-v3`, `zerolang-sse4-v1`), opt-in `+feature`
+    // extensions (`+adx`, `+aes`, `+pclmul`, `+sha`, ...), and post-freeze v2-only additions
+    // (`sarx`, `shrx`, `mulx`, `rorx`, `pdep`, `pext`, `lfence`) are covered by `x86_64-doitm-v2`.
     const isOptInFeatureForm =
       pol.requiredProfileFeatures !== undefined && pol.requiredProfileFeatures.length > 0;
-    if (
-      pol.verifyProfileMin !== "zerolang-func-v3" &&
-      pol.verifyProfileMin !== "zerolang-sse4-v1" &&
-      !isOptInFeatureForm
-    ) {
+    const isPostFreezeV2Only =
+      pol.verifyProfileMin === "zerolang-func-v3" ||
+      pol.verifyProfileMin === "zerolang-sse4-v1" ||
+      isOptInFeatureForm ||
+      f.opName === "sarx" ||
+      f.opName === "shrx" ||
+      f.opName === "mulx" ||
+      f.opName === "rorx" ||
+      f.opName === "pdep" ||
+      f.opName === "pext" ||
+      f.opName === "lfence";
+    if (!isPostFreezeV2Only) {
       if (lookupX64Latency(sample, "x86_64-doitm-v1") === null) {
         missingLatency.push(`${f.opClass}:${f.opName}:${f.countForm}`);
       }

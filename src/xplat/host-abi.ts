@@ -82,6 +82,17 @@ export const HOST_OPEN_FLAGS = {
   ALL_MASK: 0x01f3,
 } as const;
 
+/**
+ * True iff a constant portable `host_open` flags word is strictly read-only (`RDONLY`, optionally
+ * combined with `NOFOLLOW`), with no write, create, truncate, append, or unknown bits set.
+ */
+export function isReadOnlyHostOpenFlags(flags: number): boolean {
+  if (!Number.isInteger(flags) || flags < 0 || flags > 0xffff_ffff) return false;
+  const allowedRoMask = HOST_OPEN_FLAGS.RDONLY | HOST_OPEN_FLAGS.NOFOLLOW;
+  if ((flags & ~allowedRoMask) !== 0) return false;
+  return (flags & HOST_OPEN_FLAGS.ACCESS_MASK) === HOST_OPEN_FLAGS.RDONLY;
+}
+
 export const HOST_SEEK_WHENCE = {
   SET: 0,
   CUR: 1,

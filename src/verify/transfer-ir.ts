@@ -57,6 +57,7 @@ import {
   ptrWalking,
   readFrameSpillInterval,
   restoreEntry,
+  sanitizeMultiBasePtr,
   sanitizeSpillValue,
   setFrameSavedRegSlot,
   setFrameSpillInterval,
@@ -101,6 +102,7 @@ import {
   regMask,
   shiftLeftInt,
   subBoundedIntVals,
+  subPtrs,
   syncRegRelations,
   syncWalks,
   updateFpAnchorForInsn,
@@ -351,6 +353,7 @@ function evalX64IrExpr(
         }
         case "sub": {
           if (expr.width === 64 && isPtr(av) && isInt(bv) && bv.lo === bv.hi) return shiftRegVal(av, -bv.lo);
+          if (expr.width === 64 && isPtr(av) && isPtr(bv)) return subPtrs(state, av, bv, arch);
           if (isInt(av) && isInt(bv) && av.lo === av.hi && bv.lo === bv.hi && av.lo === bv.lo) {
             return intVal(0, 0, null, null, MAX_ALIGN);
           }
@@ -467,7 +470,7 @@ function evalX64IrExpr(
       const falseExpr = expr.ifFalse.kind === "tmp" ? (tmpSrc.get(expr.ifFalse.id) ?? expr.ifFalse) : expr.ifFalse;
       const tv = trueState === null ? null : evalX64IrExpr(trueState, tmps, tmpSrc, trueExpr, profile, arch);
       const fv = falseState === null ? null : evalX64IrExpr(falseState, tmps, tmpSrc, falseExpr, profile, arch);
-      if (tv !== null && fv !== null) return joinVal(fv, tv);
+      if (tv !== null && fv !== null) return sanitizeMultiBasePtr(state, joinVal(fv, tv), arch);
       if (tv !== null) return tv;
       if (fv !== null) return fv;
       return topVal();
@@ -1291,6 +1294,7 @@ function evalArm64IrExpr(
           return addIntVals(av, bv, false, bw);
         case "sub": {
           if (expr.width === 64 && isPtr(av) && isInt(bv) && bv.lo === bv.hi) return shiftRegVal(av, -bv.lo);
+          if (expr.width === 64 && isPtr(av) && isPtr(bv)) return subPtrs(state, av, bv, arch);
           const srcA = expr.a.kind === "tmp" ? (tmpSrc.get(expr.a.id) ?? expr.a) : expr.a;
           const srcB = expr.b.kind === "tmp" ? (tmpSrc.get(expr.b.id) ?? expr.b) : expr.b;
           const regOk =
@@ -1432,7 +1436,7 @@ function evalArm64IrExpr(
         const falseState = state.flags !== null ? refineOnBranch(state, negateCondition(expr.cc), true) : state;
         const tv = trueState === null ? null : evalArm64IrExpr(trueState, tmps, tmpSrc, expr.ifTrue, insn, profile, arch);
         const fv = falseState === null ? null : evalArm64IrExpr(falseState, tmps, tmpSrc, expr.ifFalse, insn, profile, arch);
-        if (tv !== null && fv !== null) return joinVal(tv, fv);
+        if (tv !== null && fv !== null) return sanitizeMultiBasePtr(state, joinVal(tv, fv), arch);
         if (tv !== null) return tv;
         if (fv !== null) return fv;
         return topVal();
@@ -1445,7 +1449,7 @@ function evalArm64IrExpr(
           falseState === null
             ? null
             : shiftRegVal(evalArm64IrExpr(falseState, tmps, tmpSrc, expr.ifFalse, insn, profile, arch), 1);
-        if (tv !== null && fv !== null) return joinVal(tv, fv);
+        if (tv !== null && fv !== null) return sanitizeMultiBasePtr(state, joinVal(tv, fv), arch);
         if (tv !== null) return tv;
         if (fv !== null) return fv;
         return topVal();

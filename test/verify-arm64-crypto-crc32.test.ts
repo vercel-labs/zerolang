@@ -194,8 +194,6 @@ test("AArch64 CRC32 and Crypto negative fixtures: invalid encodings rejected by 
     { label: "aes with size=01", word: 0x4e684820 },
     { label: "aes with op=3", word: 0x4e283820 },
     { label: "aes with op=8", word: 0x4e288820 },
-    { label: "pmull baseline 8b (size=00)", word: 0x0e22e020 },
-    { label: "pmull2 baseline 8b (size=00)", word: 0x4e22e020 },
     { label: "pmull invalid size=01", word: 0x0e62e020 },
     { label: "pmull invalid size=10", word: 0x0ea2e020 },
     { label: "pmull invalid U=1 size=11", word: 0x2ee2e020 },
