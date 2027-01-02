@@ -269,11 +269,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:8ba56f74f75cc0e59a47fc27d419eafb966b881e3e3573981c0cea6b956d5c0e",
+        "arm64/proof.json": "sha256:d0dff8d67ae6f7e244e644f6860419c9a264897be16a80e10006029f93156936",
+        "arm64/spec.json": "sha256:2daec2a256c7de01d2d7f57112e3e1b2b62dd5cae9e1157942b39e7e45ef565c",
         "intent.md": "sha256:16953384a3572f508d7eaad0977529dc43328956fed256ebcca91061d6bed65e",
         "tests/public.json": "sha256:d0af78d9b9412336460255f5d29704d2b7618b9612caaed0dde35cf6fa472140"
       },
-      "bundle_digest": "sha256:2e28214d41eebf23a079c19b319628461645cd3bce38c5ea4ea4ac9e223071da",
-      "tests_digest": "sha256:947628af733d93f4f0c40fb1a32cd6e6fc71c1594693ef2cd0dfbbd65f812f07"
+      "bundle_digest": "sha256:d47593eefbab831944c86339178e2f48c4e787371578a59c7239820943879028",
+      "tests_digest": "sha256:947628af733d93f4f0c40fb1a32cd6e6fc71c1594693ef2cd0dfbbd65f812f07",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, arm64): fail-closed bounds guard (pat_len==0 || >64 -> -1 & mem_unchanged_all), bit-exact Myers PEQ table witnesses ('A' -> bitmask 1, 'AA' -> bitmask 3), and 2-loop termination (3/3 = 100% 3-arch parity)."
     },
     "wasm32": {
       "id": "regex-wasm/myers_peq_init",
