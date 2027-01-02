@@ -62,22 +62,22 @@ test("Stdlib Area (png-wasm32-100pct-closure): final 3 catalog/png wasm32 proofs
       const dir = join(ROOT, "catalog", "png", `${name}@0.0.0`);
       const wp = join(tmp, `${name}.wasm`);
       writeFileSync(wp, hexToBytes(readFileSync(join(dir, "wasm32/code.hex"), "utf8")));
-      const out = execFileSync(
-        "node",
-        [
-          join(ROOT, "src/cli.ts"), "prove",
-          "--target", "wasm32",
-          "--wasm", wp,
-          "--func", name,
-          "--spec", join(dir, "wasm32/spec.json"),
-          "--hints", join(dir, "wasm32/proof.json"),
-          "--solver", "z3",
-          "--rlimit", "100000000",
-          "--timeout-ms", "60000",
-          "--json",
-        ],
-        { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-      );
+      const args = [
+        "prove",
+        "--target", "wasm32",
+        "--wasm", wp,
+        "--func", name,
+        "--spec", join(dir, "wasm32/spec.json"),
+        "--hints", join(dir, "wasm32/proof.json"),
+        "--solver", "z3",
+        "--rlimit", "100000000",
+        "--timeout-ms", "60000",
+        "--json",
+      ];
+      const zeroBin = process.env.ZERO_BIN;
+      const cmd = zeroBin && zeroBin.length > 0 ? resolve(ROOT, zeroBin) : process.execPath;
+      const argv = zeroBin && zeroBin.length > 0 ? args : [join(ROOT, "src/cli.ts"), ...args];
+      const out = execFileSync(cmd, argv, { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
       const receipt = JSON.parse(out) as { ok?: boolean; verdict?: string };
       assert.equal(receipt.ok, true, `png/${name}/wasm32 receipt.ok !== true`);
       assert.equal(receipt.verdict, "PROVED", `png/${name}/wasm32 verdict !== PROVED`);
