@@ -676,6 +676,7 @@ export function serializeCallContext(callCtx: CallContext | null): string {
         encodeIntList(t.allowedOffsets) +
         ";callees=" +
         encodeStrList(t.callees) +
+        (t.verifiedFormKeys !== undefined ? ";fks=" + encodeStrList(t.verifiedFormKeys) : "") +
         ";c=" +
         cStr,
     );

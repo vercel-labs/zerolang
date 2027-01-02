@@ -26,11 +26,16 @@ import type { CallContext, CallTarget } from "./calls.ts";
 import type { Disagreement } from "./cross-check.ts";
 import type { JumpTableContext } from "./jump-tables.ts";
 import {
+  AVX2_V2_PROFILE,
+  AVX512_V2_PROFILE,
   FUNC_V2_PROFILE,
   FUNC_V3_PROFILE,
+  KERNEL_AVX512_V2_PROFILE,
   LEAF_PROFILE,
   SIMD_PROFILE,
+  SIMD_V2_PROFILE,
   SSE4_PROFILE,
+  SSE4_V2_PROFILE,
   STREAM_PROFILE,
   profileById,
   type LeafProfile,
@@ -652,6 +657,19 @@ export function verifyLeaf(
   ).result;
 }
 
-export { LEAF_PROFILE, FUNC_V2_PROFILE, FUNC_V3_PROFILE, STREAM_PROFILE, SIMD_PROFILE, SSE4_PROFILE, profileById };
+export {
+  LEAF_PROFILE,
+  FUNC_V2_PROFILE,
+  FUNC_V3_PROFILE,
+  STREAM_PROFILE,
+  SIMD_PROFILE,
+  SIMD_V2_PROFILE,
+  SSE4_PROFILE,
+  SSE4_V2_PROFILE,
+  AVX2_V2_PROFILE,
+  AVX512_V2_PROFILE,
+  KERNEL_AVX512_V2_PROFILE,
+  profileById,
+};
 export { contractEntryState, spanInterval, limitValue, MAX_LENGTH_VARS } from "./contract-check.ts";
 export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement, CallContext, CallTarget, HexLine, SourceTargets };
