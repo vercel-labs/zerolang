@@ -595,7 +595,7 @@ test("generated argv runs cleanly against the live zero CLI for read-only fixtur
   assert.equal(hostileRes.stderr.includes("Usage:"), false);
 });
 
-test("MCP tool registry accepts every CLI wasm64 target, arch, and ct-model while refusing wasm64-wasi", () => {
+test("MCP tool registry accepts every CLI wasm64 target, arch, and ct-model while refusing unknown targets", () => {
   const zeroProve = requireTool("zero_prove");
   const zeroSearch = requireTool("zero_hex_index_search");
   const zeroSlice = requireTool("zero_hex_index_slice");
@@ -619,11 +619,12 @@ test("MCP tool registry accepts every CLI wasm64 target, arch, and ct-model whil
   assert.deepEqual(optionEnum(zeroLint, "target"), [...CLI_TARGET_VALUES]);
   assert.deepEqual(optionEnum(zeroOffset, "target"), [...CLI_TARGET_VALUES]);
 
-  // Every hex-index target enum value resolves in the CLI; wasm64-wasi stays refused.
+  // Every hex-index target enum value resolves in the CLI; unknown targets stay refused.
   for (const target of optionEnum(zeroSearch, "target")) {
     assert.notEqual(resolveHexIndexTarget(target), null, "CLI must accept " + target);
   }
-  assert.equal(resolveHexIndexTarget("wasm64-wasi"), null);
+  assert.equal(resolveHexIndexTarget("wasm64-wasi"), "wasm64");
+  assert.equal(resolveHexIndexTarget("wasm64-wasi-threads"), null);
 
   // toolArgv accepts wasm64 options on zero_prove, zero_hex_index_search, and zero_hex_index_slice.
   for (const ctModel of ["wasm64-ct-v1", "wasm64-ct-strict-v1"]) {
@@ -650,7 +651,7 @@ test("MCP tool registry accepts every CLI wasm64 target, arch, and ct-model whil
     );
   }
 
-  for (const target of ["wasm64", "wasm64-core", "wasm64-browser"]) {
+  for (const target of ["wasm64", "wasm64-core", "wasm64-wasi", "wasm64-browser"]) {
     assert.deepEqual(
       toolArgv(zeroSearch, { file: "m64.hex", target, mnemonic: "i64.const" }),
       ["search", "--file=m64.hex", "--target=" + target, "--mnemonic=i64.const"],
@@ -661,16 +662,16 @@ test("MCP tool registry accepts every CLI wasm64 target, arch, and ct-model whil
     );
   }
 
-  // Negative: wasm64-wasi is refused everywhere; concrete wasm64-* targets stay refused by zero_prove --target.
+  // Negative: unknown targets are refused everywhere; concrete wasm64-* targets stay refused by zero_prove --target.
   assert.throws(() => toolArgv(zeroProve, { target: "wasm64-wasi" }), /target must be one of/);
   assert.throws(() => toolArgv(zeroProve, { target: "wasm64-core" }), /target must be one of/);
   assert.throws(() => toolArgv(zeroProve, { target: "wasm64-browser" }), /target must be one of/);
   assert.throws(() => toolArgv(zeroProve, { arch: "wasm64-wasi" }), /arch must be one of/);
-  assert.throws(() => toolArgv(zeroSearch, { file: "m64.hex", target: "wasm64-wasi" }), /target must be one of/);
-  assert.throws(() => toolArgv(zeroSlice, { file: "m64.hex", target: "wasm64-wasi" }), /target must be one of/);
-  assert.throws(() => toolArgv(zeroLint, { file: "m64.hex", target: "wasm64-wasi" }), /target must be one of/);
+  assert.throws(() => toolArgv(zeroSearch, { file: "m64.hex", target: "wasm64-wasi-threads" }), /target must be one of/);
+  assert.throws(() => toolArgv(zeroSlice, { file: "m64.hex", target: "wasm64-wasi-threads" }), /target must be one of/);
+  assert.throws(() => toolArgv(zeroLint, { file: "m64.hex", target: "wasm64-wasi-threads" }), /target must be one of/);
   assert.throws(
-    () => toolArgv(zeroOffset, { file: "m64.hex", target: "wasm64-wasi", at: "0", expected: "01", new: "01" }),
+    () => toolArgv(zeroOffset, { file: "m64.hex", target: "wasm64-wasi-threads", at: "0", expected: "01", new: "01" }),
     /target must be one of/,
   );
 

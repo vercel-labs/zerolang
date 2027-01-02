@@ -861,14 +861,17 @@ export function buildScopedVerifyWasmLeafPayload(
       ...makeScopeMeta(scope, false),
       failureInScope: false,
     };
-    if (result.hostImportAssumptions !== undefined) {
+    if (result.hostImportAssumptions !== undefined || result.wasiGrants !== undefined) {
       return JSON.stringify({
         ok: true,
         code: result.code,
         message: result.message,
         profile: result.profile,
         target: result.target,
-        hostImportAssumptions: result.hostImportAssumptions,
+        ...(result.hostImportAssumptions !== undefined
+          ? { hostImportAssumptions: result.hostImportAssumptions }
+          : {}),
+        ...(result.wasiGrants !== undefined ? { wasiGrants: result.wasiGrants } : {}),
         scope: scopeMeta,
       });
     }

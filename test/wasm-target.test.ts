@@ -39,6 +39,8 @@ import {
   WASM64_CORE_TARGET,
   WASM64_LEAF_PROFILE,
   WASM64_SIMD_PROFILE,
+  WASM64_WASI_PROFILE,
+  WASM64_WASI_TARGET,
   WASM_ARCH_ENTRIES,
   WASM_CORE_LEAF_MAX_BYTES,
   WASM_CORE_SIMD_MAX_BYTES,
@@ -88,14 +90,15 @@ test("wasm32 and wasm64 target descriptors, profiles, and ArchDescriptor plug-in
     "wasm32-wasi",
     "wasm32-browser",
     "wasm64-core",
+    "wasm64-wasi",
     "wasm64-browser",
     "wasm32-core-threads",
     "wasm32-browser-threads",
     "wasm64-core-threads",
     "wasm64-browser-threads",
   ]);
-  assert.equal(WASM_PROFILES.length, 13);
-  assert.equal(WASM_ARCH_ENTRIES.length, 9);
+  assert.equal(WASM_PROFILES.length, 14);
+  assert.equal(WASM_ARCH_ENTRIES.length, 10);
 
   assert.equal(WASM32_CORE_TARGET.defaultAbi, "zerolang-wasm32-leaf-v1");
   assert.equal(WASM32_CORE_TARGET.runtime, "ts-interpreter");
@@ -133,14 +136,17 @@ test("wasm32 and wasm64 target descriptors, profiles, and ArchDescriptor plug-in
   assert.equal(wasmProfilesForTarget("wasm32-browser").length, 2);
   assert.equal(wasmProfilesForTarget("wasm32-browser-threads").length, 2);
   assert.equal(wasmProfilesForTarget("wasm64-core").length, 2);
+  assert.equal(wasmProfilesForTarget("wasm64-wasi").length, 1);
   assert.equal(wasmProfilesForTarget("wasm64-browser").length, 1);
   assert.equal(wasmTargetById("wasm32-core"), WASM32_CORE_TARGET);
   assert.equal(wasmTargetById("wasm64-core"), WASM64_CORE_TARGET);
+  assert.equal(wasmTargetById("wasm64-wasi"), WASM64_WASI_TARGET);
   assert.equal(wasmTargetById("wasm64-browser"), WASM64_BROWSER_TARGET);
   assert.equal(wasmTargetById("linux-x86_64"), null);
   assert.equal(wasmProfileById("zerolang-wasm32-simd-v1"), WASM32_SIMD_PROFILE);
   assert.equal(wasmProfileById("zerolang-wasm64-leaf-v1"), WASM64_LEAF_PROFILE);
   assert.equal(wasmProfileById("zerolang-wasm64-simd-v1"), WASM64_SIMD_PROFILE);
+  assert.equal(wasmProfileById("zerolang-wasm64-wasi-v1"), WASM64_WASI_PROFILE);
   assert.equal(wasmProfileById("zerolang-wasm64-browser-v1"), WASM64_BROWSER_PROFILE);
   assert.equal(wasmProfileById("zerolang-leaf-v1"), null);
 
@@ -172,12 +178,12 @@ test("wasm32 binary value type and section ID helpers round-trip and fail closed
   assert.equal(sectionName(-1), null);
 });
 
-test("WASI preview1 allowlist holds exactly 18 unique functions and enforces exact signatures", () => {
-  assert.equal(WASI_PREVIEW1_ALLOWLIST.length, 18);
-  assert.equal(WASI_PREVIEW1_ALLOWED_NAMES.length, 18);
-  assert.equal(new Set(WASI_PREVIEW1_ALLOWED_NAMES).size, 18);
+test("WASI preview1 allowlist holds exactly 22 unique functions and enforces exact signatures", () => {
+  assert.equal(WASI_PREVIEW1_ALLOWLIST.length, 22);
+  assert.equal(WASI_PREVIEW1_ALLOWED_NAMES.length, 22);
+  assert.equal(new Set(WASI_PREVIEW1_ALLOWED_NAMES).size, 22);
 
-  // Every allowlisted function passes with its exact signature.
+  // Every allowlisted function passes with its exact signature on both wasm32-wasi and wasm64-wasi.
   for (const spec of WASI_PREVIEW1_ALLOWLIST) {
     assert.equal(spec.module, WASI_PREVIEW1_MODULE);
     assert.equal(findWasiImport(spec.name), spec);
@@ -192,12 +198,18 @@ test("WASI preview1 allowlist holds exactly 18 unique functions and enforces exa
       name: spec.name,
       desc: { kind: "func", typeIndex: 0 },
     };
-    const policy = validateWasmImportForProfile(
+    const policy32 = validateWasmImportForProfile(
       imp,
       { params: spec.params, results: spec.results },
       WASM32_WASI_PROFILE,
     );
-    assert.equal(policy.ok, true, spec.name);
+    assert.equal(policy32.ok, true, `wasm32-wasi ${spec.name}`);
+    const policy64 = validateWasmImportForProfile(
+      imp,
+      { params: spec.params, results: spec.results },
+      WASM64_WASI_PROFILE,
+    );
+    assert.equal(policy64.ok, true, `wasm64-wasi ${spec.name}`);
   }
 
   // Negative: signature mismatch is refused.
@@ -210,7 +222,7 @@ test("WASI preview1 allowlist holds exactly 18 unique functions and enforces exa
     assert.equal(wrongSig.code, "import-signature-mismatch");
   }
 
-  // Negative: mutating, socket, and signal WASI functions are refused.
+  // Negative: mutating, socket, poll, and signal WASI functions are refused without grants.
   const refusedNames = [
     "path_create_directory",
     "path_unlink_file",
@@ -227,7 +239,6 @@ test("WASI preview1 allowlist holds exactly 18 unique functions and enforces exa
     "sock_send",
     "proc_raise",
     "poll_oneoff",
-    "sched_yield",
   ];
   const dummyType: WasmFuncType = { params: ["i32"], results: ["i32"] };
   for (const name of refusedNames) {
@@ -506,6 +517,7 @@ test("project target parameterization resolves bounds, defaults, trap bytes, and
     "wasm32-wasi",
     "wasm32-browser",
     "wasm64-core",
+    "wasm64-wasi",
     "wasm64-browser",
     "wasm32-core-threads",
     "wasm32-browser-threads",
@@ -517,11 +529,13 @@ test("project target parameterization resolves bounds, defaults, trap bytes, and
   assert.equal(isKnownTarget("wasm32-wasi"), true);
   assert.equal(isKnownTarget("wasm32-browser"), true);
   assert.equal(isKnownTarget("wasm64-core"), true);
+  assert.equal(isKnownTarget("wasm64-wasi"), true);
   assert.equal(isKnownTarget("wasm64-browser"), true);
-  assert.equal(isKnownTarget("wasm64-wasi"), false);
+  assert.equal(isKnownTarget("wasm64-wasi-threads"), false);
   assert.equal(isKnownTarget("mips-linux"), false);
   assert.equal(isWasmTarget("linux-x86_64"), false);
   assert.equal(isWasmTarget("wasm32-browser"), true);
+  assert.equal(isWasmTarget("wasm64-wasi"), true);
   assert.equal(isWasmTarget("wasm64-browser"), true);
 
   assert.equal(defaultAbiForTarget("linux-x86_64"), "zerolang-leaf-v1");
@@ -529,6 +543,7 @@ test("project target parameterization resolves bounds, defaults, trap bytes, and
   assert.equal(defaultAbiForTarget("wasm32-wasi"), "zerolang-wasm32-wasi-v1");
   assert.equal(defaultAbiForTarget("wasm32-browser"), "zerolang-wasm32-browser-v1");
   assert.equal(defaultAbiForTarget("wasm64-core"), "zerolang-wasm64-leaf-v1");
+  assert.equal(defaultAbiForTarget("wasm64-wasi"), "zerolang-wasm64-wasi-v1");
   assert.equal(defaultAbiForTarget("wasm64-browser"), "zerolang-wasm64-browser-v1");
   assert.equal(defaultAbiForTarget("unknown"), null);
 
@@ -537,6 +552,7 @@ test("project target parameterization resolves bounds, defaults, trap bytes, and
   assert.equal(trapByteForTarget("wasm32-wasi"), 0x00);
   assert.equal(trapByteForTarget("wasm32-browser"), 0x00);
   assert.equal(trapByteForTarget("wasm64-core"), 0x00);
+  assert.equal(trapByteForTarget("wasm64-wasi"), 0x00);
   assert.equal(trapByteForTarget("wasm64-browser"), 0x00);
 
   // Range bounds for wasm32-core leaf (256 B) and SIMD (8192 B).
