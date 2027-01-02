@@ -2467,3 +2467,179 @@ test("Wasm callee precondition let-DAG keeps sharing and fails closed within bou
   );
   assert.equal(rSmallOk.ok, true, rSmallOk.ok ? "" : `${rSmallOk.code}: ${rSmallOk.message}`);
 });
+
+test("Wasm transitive closure summary digest binds immutable global initializers (direct, transitive callee, chained init, and mutability)", () => {
+  // Module helper:
+  //   global 0: immutable i32 initialized to `g0Init` (1 = wipe enabled, 0 = wipe disabled)
+  //   func 0 `leaf_wipe(buf: i32) -> i32`: if (global.get 0) { memory.fill(buf, 0, 16) }; return 0
+  //   func 1 `mid_wipe(buf: i32) -> i32`: call leaf_wipe(buf)
+  //   func 2 `caller(buf: i32) -> i32`: call mid_wipe(buf)
+  const buildMod = (globals: number[][], leafBody?: number[]) =>
+    buildMultiFuncWasm({
+      types: [{ params: [0x7f], results: [0x7f] }],
+      funcTypes: [0, 0, 0],
+      globals,
+      exports: [
+        { name: "leaf_wipe", funcIdx: 0 },
+        { name: "mid_wipe", funcIdx: 1 },
+        { name: "caller", funcIdx: 2 },
+      ],
+      bodies: [
+        {
+          // if (global.get 0) { memory.fill(local.get 0, 0, 16) }; i32.const 0
+          insns: leafBody ?? [
+            0x23, 0x00,                   // global.get 0
+            0x04, 0x40,                   // if (void)
+            0x20, 0x00,                   //   local.get 0
+            0x41, 0x00,                   //   i32.const 0
+            0x41, 0x10,                   //   i32.const 16
+            0xfc, 0x0b, 0x00,             //   memory.fill 0
+            0x0b,                         // end
+            0x41, 0x00,                   // i32.const 0
+          ],
+        },
+        { insns: [0x20, 0x00, 0x10, 0x00] }, // mid_wipe: call leaf_wipe
+        { insns: [0x20, 0x00, 0x10, 0x01] }, // caller: call mid_wipe
+      ],
+    });
+
+  const wipeSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "buf", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 }],
+      returns: [{ name: "ok", sort: "u32" }],
+      secrets: {
+        params: [{ name: "buf", scope: "pointee" }],
+        returns: [{ name: "ok", classification: "public" }],
+        erase: { memory: [{ ptr: "buf", off_bytes: 0, len_bytes: 16 }] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  const callerSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "buf", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 }],
+      returns: [{ name: "ok", sort: "u32" }],
+      secrets: {
+        params: [{ name: "buf", scope: "pointee" }],
+        returns: [{ name: "ok", classification: "public" }],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  assert.equal(wipeSpecRes.ok && callerSpecRes.ok, true);
+  if (!wipeSpecRes.ok || !callerSpecRes.ok) return;
+
+  // global 0: i32, immutable (0x00), i32.const 1, end
+  const modWipeEnabled = buildMod([[0x7f, 0x00, 0x41, 0x01, 0x0b]]);
+  // global 0: i32, immutable (0x00), i32.const 0, end (disables conditional wipe; ALL function bodies identical!)
+  const modWipeDisabled = buildMod([[0x7f, 0x00, 0x41, 0x00, 0x0b]]);
+  // global 0: i32, MUTABLE (0x01), i32.const 1, end
+  const modWipeMutable = buildMod([[0x7f, 0x01, 0x41, 0x01, 0x0b]]);
+
+  const enabledLeafSha = wasmFuncBodySha256(modWipeEnabled, "leaf_wipe")!;
+  const disabledLeafSha = wasmFuncBodySha256(modWipeDisabled, "leaf_wipe")!;
+  const mutableLeafSha = wasmFuncBodySha256(modWipeMutable, "leaf_wipe")!;
+  assert.notEqual(enabledLeafSha, disabledLeafSha, "changing immutable global initializer must change direct closure digest");
+  assert.notEqual(enabledLeafSha, mutableLeafSha, "changing global mutability must change direct closure digest");
+
+  const enabledMidSha = wasmFuncBodySha256(modWipeEnabled, "mid_wipe")!;
+  const disabledMidSha = wasmFuncBodySha256(modWipeDisabled, "mid_wipe")!;
+  assert.notEqual(enabledMidSha, disabledMidSha, "changing immutable global read by transitive callee must change closure digest");
+
+  const midSummary: WasmCalleeSideChannelSummary = {
+    funcIndex: 1,
+    bodySha256: enabledMidSha,
+    model: "wasm32-ct-v1",
+    latencyTableSha256: latencyTableWasm32Sha256("wasm32-ct-v1"),
+    transferTablesSha256: transferTablesWasm32Sha256("wasm32-ct-v1"),
+    spec: wipeSpecRes.spec,
+    constantTime: true,
+    secretErasure: "proved",
+    declassified: [],
+  };
+
+  // Positive: caller in modWipeEnabled accepts midSummary and clears taint.
+  const rOk = verifySideChannelWasm32(
+    modWipeEnabled,
+    "caller",
+    callerSpecRes.spec,
+    null,
+    "wasm32-ct-v1",
+    undefined,
+    { calleeSummaries: [midSummary] },
+  );
+  assert.equal(rOk.ok, true, rOk.ok ? "" : `${rOk.code}: ${rOk.message}`);
+
+  // Negative: caller in modWipeDisabled reusing midSummary MUST fail closed (ct-callee-unverified)!
+  const rMutatedGlobal = verifySideChannelWasm32(
+    modWipeDisabled,
+    "caller",
+    callerSpecRes.spec,
+    null,
+    "wasm32-ct-v1",
+    undefined,
+    { calleeSummaries: [midSummary] },
+  );
+  assert.equal(rMutatedGlobal.ok, false, "mutating immutable global initializer must reject reused summary");
+  if (!rMutatedGlobal.ok) assert.equal(rMutatedGlobal.code, "ct-callee-unverified");
+
+  // Negative: changing global 0 from immutable to mutable must also reject reused summary!
+  const rMutable = verifySideChannelWasm32(
+    modWipeMutable,
+    "caller",
+    callerSpecRes.spec,
+    null,
+    "wasm32-ct-v1",
+    undefined,
+    { calleeSummaries: [midSummary] },
+  );
+  assert.equal(rMutable.ok, false, "changing global mutability must reject reused summary");
+  if (!rMutable.ok) assert.equal(rMutable.code, "ct-callee-unverified");
+
+  // Transitive immutable global init dependency: global 1 init reads global 0 (`global.get 0; end`)
+  // and `leaf_wipe` reads only `global.get 1`. Mutating global 0 must change the digest!
+  const leafReadsG1 = [
+    0x23, 0x01,                   // global.get 1
+    0x04, 0x40,                   // if (void)
+    0x20, 0x00, 0x41, 0x00, 0x41, 0x10, 0xfc, 0x0b, 0x00,
+    0x0b,
+    0x41, 0x00,
+  ];
+  const modChain1 = buildMod(
+    [
+      [0x7f, 0x00, 0x41, 0x01, 0x0b], // global 0 = i32.const 1
+      [0x7f, 0x00, 0x23, 0x00, 0x0b], // global 1 = global.get 0
+    ],
+    leafReadsG1,
+  );
+  const modChain0 = buildMod(
+    [
+      [0x7f, 0x00, 0x41, 0x00, 0x0b], // global 0 = i32.const 0
+      [0x7f, 0x00, 0x23, 0x00, 0x0b], // global 1 = global.get 0 (unchanged bytes!)
+    ],
+    leafReadsG1,
+  );
+  const chain1Sha = wasmFuncBodySha256(modChain1, "mid_wipe")!;
+  const chain0Sha = wasmFuncBodySha256(modChain0, "mid_wipe")!;
+  assert.notEqual(chain1Sha, chain0Sha, "mutating global 0 transitively referenced by global 1 init must change digest");
+
+  // Negative: legacy v1 summary digest (without globals section, v1 domain tag) must be rejected.
+  const rLegacy = verifySideChannelWasm32(
+    modWipeEnabled,
+    "caller",
+    callerSpecRes.spec,
+    null,
+    "wasm32-ct-v1",
+    undefined,
+    { calleeSummaries: [{ ...midSummary, bodySha256: "sha256:" + "1".repeat(64) }] },
+  );
+  assert.equal(rLegacy.ok, false);
+  if (!rLegacy.ok) assert.equal(rLegacy.code, "ct-callee-unverified");
+});

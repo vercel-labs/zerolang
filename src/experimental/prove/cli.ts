@@ -206,6 +206,7 @@ import { IR_X64_SCHEMA } from "../../verify/ir-x64.ts";
 import {
   MAX_FOREIGN_ELF_BYTES,
   buildSymbolSubjectAndProvenance,
+  deriveUniqueElfExecutableVaForSlice,
   parseForeignElf,
   readForeignElfFileBounded,
   resolveElfExecutableRange,
@@ -1475,8 +1476,18 @@ function proveVerifiedCallee(
     if (nativeCalleeIsPositionDependent(cBytes, calleeTargetArch)) {
       const expectedImgSha =
         elfCtx !== null ? sha256BytesHex(Array.from(elfCtx.bytes)) : sha256BytesHex(imageBytes);
-      const vaddrMismatch =
-        elfCtx !== null && vRes.elfSymbolVaddr !== null && vRes.elfSymbolVaddr !== absCalleeOff;
+      let vaddrMismatch = false;
+      if (vRes.sealedCodeVa !== null) {
+        if (vRes.sealedCodeVa !== absCalleeOff) vaddrMismatch = true;
+      } else if (elfCtx !== null) {
+        // Derive the executable VA strictly from the authenticated ELF's PT_LOAD program headers
+        // for the sealed file slice (never trusting unsealed `elf_symbol.vaddr`), and fail closed
+        // when the file slice is ambiguously mapped by multiple executable segments.
+        const derivedVa = deriveUniqueElfExecutableVaForSlice(elfCtx.elf, vRes.sliceOffset, vRes.sliceLength);
+        if (derivedVa === null || derivedVa !== absCalleeOff) {
+          vaddrMismatch = true;
+        }
+      }
       if (vRes.imageSha256 !== expectedImgSha || vRes.sliceOffset !== resolvedNativeSliceOffset || vaddrMismatch) {
         return {
           ok: false,

@@ -1348,8 +1348,21 @@ function readU64LeSafe(buf: Uint8Array, off: number): number | null {
   return Number.isSafeInteger(v) ? v : null;
 }
 
+const ELF64_PAGE_BYTES = 4096;
+
+function elf64AlignDownPage(va: number): number {
+  return Math.floor(va / ELF64_PAGE_BYTES) * ELF64_PAGE_BYTES;
+}
+
+function elf64AlignUpPage(va: number): number | null {
+  const padded = va + (ELF64_PAGE_BYTES - 1);
+  if (!Number.isSafeInteger(padded)) return null;
+  return Math.floor(padded / ELF64_PAGE_BYTES) * ELF64_PAGE_BYTES;
+}
+
 /**
- * Extracts pure read-only (`PF_R` only, non-writable, non-executable) `PT_LOAD` segments, the
+ * Extracts pure read-only (`PF_R` only, non-writable, non-executable) `PT_LOAD` segments whose
+ * page-rounded virtual range does not overlap any other `PT_LOAD` segment, the unambiguous
  * executable virtual address of `[sliceOffset, sliceOffset + sliceLength)`, and the ELF PIE mode
  * (`e_type === ET_DYN`) from an ELF64 LE image.
  * Returns `null` if the bytes are not a valid bounded `ET_EXEC` or `ET_DYN` ELF64 LE binary.
@@ -1374,8 +1387,16 @@ export function extractElf64RoLayoutForSlice(
   const phEnd = phoff + phentsize * phnum;
   if (!Number.isSafeInteger(phEnd) || phEnd > buf.length) return null;
 
-  let codeVa: number | null = null;
-  const roRegions: ImageRoRegion[] = [];
+  type ParsedLoad = {
+    readonly flags: number;
+    readonly offset: number;
+    readonly vaddr: number;
+    readonly filesz: number;
+    readonly memsz: number;
+    readonly pageStart: number;
+    readonly pageEnd: number;
+  };
+  const loads: ParsedLoad[] = [];
   for (let i = 0; i < phnum; i++) {
     const base = phoff + i * phentsize;
     const pType = readU32Le(buf, base);
@@ -1384,19 +1405,71 @@ export function extractElf64RoLayoutForSlice(
     const pOffset = readU64LeSafe(buf, base + 8);
     const pVaddr = readU64LeSafe(buf, base + 16);
     const pFilesz = readU64LeSafe(buf, base + 32);
-    if (pOffset === null || pVaddr === null || pFilesz === null) return null;
-    if (pOffset + pFilesz > buf.length || !Number.isSafeInteger(pVaddr + pFilesz)) return null;
-    const isR = (pFlags & 4) !== 0;
-    const isW = (pFlags & 2) !== 0;
-    const isX = (pFlags & 1) !== 0;
-    if (!isW && isX && sliceOffset >= pOffset && sliceOffset + sliceLength <= pOffset + pFilesz) {
-      const va = pVaddr + (sliceOffset - pOffset);
-      if (Number.isSafeInteger(va)) codeVa = va;
-    } else if (isR && !isW && !isX && pFilesz > 0) {
-      roRegions.push({ va: pVaddr, bytes: buf.subarray(pOffset, pOffset + pFilesz) });
+    const pMemsz = readU64LeSafe(buf, base + 40);
+    if (pOffset === null || pVaddr === null || pFilesz === null || pMemsz === null) {
+      return { codeVa: null, roRegions: [], isPie };
+    }
+    if (pFilesz > pMemsz || pOffset + pFilesz > buf.length) {
+      return { codeVa: null, roRegions: [], isPie };
+    }
+    const vaEnd = pVaddr + pMemsz;
+    if (!Number.isSafeInteger(vaEnd)) {
+      return { codeVa: null, roRegions: [], isPie };
+    }
+    if (pMemsz === 0) continue;
+    if (pFilesz > 0 && (pVaddr % ELF64_PAGE_BYTES) !== (pOffset % ELF64_PAGE_BYTES)) {
+      return { codeVa: null, roRegions: [], isPie };
+    }
+    const pageStart = elf64AlignDownPage(pVaddr);
+    const pageEnd = elf64AlignUpPage(vaEnd);
+    if (pageEnd === null || pageEnd <= pageStart) {
+      return { codeVa: null, roRegions: [], isPie };
+    }
+    loads.push({ flags: pFlags, offset: pOffset, vaddr: pVaddr, filesz: pFilesz, memsz: pMemsz, pageStart, pageEnd });
+  }
+
+  const hasPageOverlap = (idx: number): boolean => {
+    const a = loads[idx]!;
+    for (let j = 0; j < loads.length; j++) {
+      if (j === idx) continue;
+      const b = loads[j]!;
+      if (a.pageStart < b.pageEnd && b.pageStart < a.pageEnd) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  let codeVa: number | null = null;
+  let codeVaAmbiguous = false;
+  const roRegions: ImageRoRegion[] = [];
+  for (let i = 0; i < loads.length; i++) {
+    const seg = loads[i]!;
+    const isR = (seg.flags & 4) !== 0;
+    const isW = (seg.flags & 2) !== 0;
+    const isX = (seg.flags & 1) !== 0;
+    if (!isW && isX && sliceOffset >= seg.offset && sliceOffset + sliceLength <= seg.offset + seg.filesz) {
+      if (hasPageOverlap(i)) {
+        codeVaAmbiguous = true;
+      } else {
+        const va = seg.vaddr + (sliceOffset - seg.offset);
+        if (!Number.isSafeInteger(va)) {
+          codeVaAmbiguous = true;
+        } else if (codeVa !== null && codeVa !== va) {
+          codeVaAmbiguous = true;
+        } else {
+          codeVa = va;
+        }
+      }
+    } else if (isR && !isW && !isX && seg.filesz > 0) {
+      // Reject any PF_R rodata segment whose page-rounded virtual range overlaps any other
+      // PT_LOAD mapping (earlier or later, writable, executable, read-only, or BSS).
+      if (!hasPageOverlap(i)) {
+        roRegions.push({ va: seg.vaddr, bytes: buf.subarray(seg.offset, seg.offset + seg.filesz) });
+      }
     }
   }
-  return { codeVa, roRegions, isPie };
+  return { codeVa: codeVaAmbiguous ? null : codeVa, roRegions, isPie };
 }
 
 /**

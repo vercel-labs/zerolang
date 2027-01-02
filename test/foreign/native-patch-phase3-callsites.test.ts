@@ -13,7 +13,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { applyNativePatch, revertNativePatch } from "../../src/foreign/native-patch-apply.ts";
-import { readElf64LayoutForNewSegment } from "../../src/foreign/native-patch-callsites.ts";
+import { auditTargetAddressTaken, readElf64LayoutForNewSegment } from "../../src/foreign/native-patch-callsites.ts";
+import { checkNativePatch } from "../../src/foreign/native-patch-check.ts";
+import { parseForeignElf } from "../../src/foreign/elf-symbols.ts";
+import { archById } from "../../src/arch/descriptor.ts";
 import {
   bytesToHexLower,
   computeExpectedOutputDigest,
@@ -93,7 +96,7 @@ function buildPhase3SyntheticPie(opts: {
   const codeOff = 0x1000;
   const codeLen = opts.codeBytes.length;
   const rwVa = isArm ? 0x20000 : 0x2000;
-  const rwOff = 0x2000;
+  const rwOff = codeLen <= 0x1000 ? 0x2000 : Math.ceil((codeOff + codeLen) / 0x1000) * 0x1000;
   const rwFilesz = 0x100;
   const rwMemsz = opts.bssMemsz ?? 0x4500; // `.bss` extends past rwVa + rwFilesz!
 
@@ -1572,7 +1575,7 @@ test("AArch64 call-site retargeting skips inline literal pools inside STT_FUNC s
   }
 });
 
-test("AArch64 call-site discovery excludes known LDR literal words even when aliased by STT_FUNC", () => {
+test("AArch64 call-site discovery fails closed on LDR literal words aliased by STT_FUNC (never rewrites constants or silently drops callers)", () => {
   const dir = fresh("arm64-sttfunc-lit-alias");
   try {
     const encodeArmWord = (word: number): number[] => [
@@ -1629,16 +1632,8 @@ test("AArch64 call-site discovery excludes known LDR literal words even when ali
       "native-patch-check", "--elf", elfPath, "--symbol", "fn_target",
       "--placement", "new-segment", "--hex", "0004008bc0035fd6",
     ]);
-    assert.equal(res.status, 0, res.stdout + res.stderr);
-    const obj = JSON.parse(res.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
-    assert.equal(obj.direct_call_sites, 2, "only the 2 real call sites (0x10014, 0x10020) may be registered, NOT aliased LDR literals");
-    const app = applyNativePatch(elf, obj.proposed_manifest);
-    assert.equal(app.ok, true, app.ok ? "" : app.message);
-    if (app.ok) {
-      // Confirm both aliased LDR literal words (file offsets 0x1008 and 0x101c) remain untouched!
-      assert.deepEqual(app.outputBytes.subarray(0x1008, 0x100c), elf.subarray(0x1008, 0x100c));
-      assert.deepEqual(app.outputBytes.subarray(0x101c, 0x1020), elf.subarray(0x101c, 0x1020));
-    }
+    assert.equal(res.status, 1, "STT_FUNC aliasing an LDR literal must fail closed rather than approving a splice or silently excluding a symbol");
+    assert.equal((JSON.parse(res.stdout) as { code: string }).code, "call-site-ambiguous-data-exec");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1764,4 +1759,1339 @@ test("AArch64 call-site discovery never trusts $x to approve unvisited words (co
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("AArch64 call-site discovery fails closed on STT_FUNC aliases overlapping computed-pointer or LDR literal pools", () => {
+  const encodeArmWord = (word: number): number[] => [
+    word & 0xff,
+    (word >>> 8) & 0xff,
+    (word >>> 16) & 0xff,
+    (word >>> 24) & 0xff,
+  ];
+  const encBl = (fromVa: number, toVa: number): number[] =>
+    encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+  const encAdr = (rd: number, deltaBytes: number): number[] =>
+    encodeArmWord(
+      (0x10000000 | (((deltaBytes & 3) << 29) >>> 0) | ((((deltaBytes >> 2) & 0x7ffff) << 5) >>> 0) | (rd & 31)) >>> 0,
+    );
+  const encAdrp = (rd: number, deltaPages: number): number[] =>
+    encodeArmWord(
+      (0x90000000 | (((deltaPages & 3) << 29) >>> 0) | ((((deltaPages >> 2) & 0x7ffff) << 5) >>> 0) | (rd & 31)) >>> 0,
+    );
+  const encAddImm64 = (rd: number, rn: number, imm12: number): number[] =>
+    encodeArmWord((0x91000000 | ((imm12 & 0xfff) << 10) | ((rn & 31) << 5) | (rd & 31)) >>> 0);
+  const encLdrWImm = (rt: number, rn: number, byteOff: number): number[] =>
+    encodeArmWord((0xb9400000 | ((((byteOff >>> 2) & 0xfff) << 10)) | ((rn & 31) << 5) | (rt & 31)) >>> 0);
+  const encLdrWtLit = (rt: number, deltaBytes: number): number[] =>
+    encodeArmWord((0x18000000 | ((((deltaBytes / 4) | 0) & 0x7ffff) << 5) | (rt & 31)) >>> 0);
+  const replBytes = [0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6];
+
+  // 1. Overlapping STT_FUNC alias on `adr + ldr` computed-pointer literal pool must fail closed
+  //    (never approve a call-site splice on constants and never silently drop a symbol).
+  const adrAliasElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encAdr(1, 16),                               // 0x10008: adr x1, #16 (-> 0x10018)
+      ...encLdrWImm(0, 1, 0),                         // 0x1000c: ldr w0, [x1]
+      ...encBl(0x10010, 0x10000),                     // 0x10010: bl 0x10000
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10014: ret
+      ...encBl(0x10018, 0x10000),                     // 0x10018: computed-pointer pool word aliased by STT_FUNC
+      ...encBl(0x1001c, 0x10000),
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "caller_adr", off: 0x08, size: 24, binding: "global" },
+      { name: "adr_pool_alias", off: 0x18, size: 8, binding: "local" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rAdrAlias = checkNativePatch(adrAliasElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rAdrAlias.ok, false, "STT_FUNC alias on adr+ldr literal pool must fail closed");
+  if (!rAdrAlias.ok) assert.equal(rAdrAlias.code, "call-site-ambiguous-data-exec");
+
+  // 2. Overlapping STT_FUNC alias on `adrp + add + ldr` literal pool must fail closed.
+  const adrpAddAliasElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encAdrp(2, 0),                               // 0x10008: adrp x2, 0x10000
+      ...encAddImm64(2, 2, 0x1c),                     // 0x1000c: add x2, x2, #0x1c (-> 0x1001c)
+      ...encLdrWImm(0, 2, 0),                         // 0x10010: ldr w0, [x2]
+      ...encBl(0x10014, 0x10000),                     // 0x10014: bl 0x10000
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10018: ret
+      ...encBl(0x1001c, 0x10000),                     // 0x1001c: adrp+add pool word aliased by STT_FUNC
+      ...encodeArmWord(0xdeadbeef),
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "caller_adrp", off: 0x08, size: 28, binding: "global" },
+      { name: "adrp_pool_alias", off: 0x1c, size: 8, binding: "local" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rAdrpAddAlias = checkNativePatch(adrpAddAliasElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rAdrpAddAlias.ok, false, "STT_FUNC alias on adrp+add+ldr literal pool must fail closed");
+  if (!rAdrpAddAlias.ok) assert.equal(rAdrpAddAlias.code, "call-site-ambiguous-data-exec");
+
+  // 3. Overlapping STT_FUNC alias on `adrp + ldr` literal pool must fail closed.
+  const adrpDirectAliasElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encAdrp(3, 0),                               // 0x10008: adrp x3, 0x10000
+      ...encLdrWImm(0, 3, 0x18),                      // 0x1000c: ldr w0, [x3, #0x18]
+      ...encBl(0x10010, 0x10000),                     // 0x10010: bl 0x10000
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10014: ret
+      ...encBl(0x10018, 0x10000),                     // 0x10018: adrp+ldr pool word aliased by STT_FUNC
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "caller_adrp_direct", off: 0x08, size: 20, binding: "global" },
+      { name: "adrp_direct_alias", off: 0x18, size: 4, binding: "local" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rAdrpDirect = checkNativePatch(adrpDirectAliasElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rAdrpDirect.ok, false, "STT_FUNC alias on adrp+ldr literal pool must fail closed");
+  if (!rAdrpDirect.ok) assert.equal(rAdrpDirect.code, "call-site-ambiguous-data-exec");
+
+  // 4. Overlapping STT_FUNC alias whose entry is NOT itself read (read is at +4) must fail closed.
+  const nonEntryElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encLdrWtLit(0, 20),                          // 0x10008: ldr w0, [pc, #20] -> 0x1001c
+      ...encBl(0x1000c, 0x10000),                     // 0x1000c: bl 0x10000
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10010: ret
+      ...encodeArmWord(0xd503201f),                   // 0x10014: nop
+      ...encBl(0x10018, 0x10000),                     // 0x10018: non-entry alias start mimicking bl
+      ...encodeArmWord(0x11223344),                   // 0x1001c: ldr literal target at +4
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "caller_ldr_span", off: 0x08, size: 24, binding: "global" },
+      { name: "ldr_span_alias", off: 0x18, size: 8, binding: "local" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rNonEntry = checkNativePatch(nonEntryElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rNonEntry.ok, false, "non-entry literal alias falling through into data must fail closed");
+  if (!rNonEntry.ok) assert.equal(rNonEntry.code, "call-site-ambiguous-data-exec");
+});
+
+test("AArch64 call-site discovery preserves real calls in a function whose trailing literal pool is read only by a separate function", () => {
+  const dir = fresh("arm64-cross-func-trailing-pool");
+  try {
+    const encodeArmWord = (word: number): number[] => [
+      word & 0xff,
+      (word >>> 8) & 0xff,
+      (word >>> 16) & 0xff,
+      (word >>> 24) & 0xff,
+    ];
+    const encBl = (fromVa: number, toVa: number): number[] =>
+      encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+    const encAdr = (rd: number, deltaBytes: number): number[] =>
+      encodeArmWord(
+        (0x10000000 | (((deltaBytes & 3) << 29) >>> 0) | ((((deltaBytes >> 2) & 0x7ffff) << 5) >>> 0) | (rd & 31)) >>> 0,
+      );
+    const encLdrWImm = (rt: number, rn: number, byteOff: number): number[] =>
+      encodeArmWord((0xb9400000 | ((((byteOff >>> 2) & 0xfff) << 10)) | ((rn & 31) << 5) | (rt & 31)) >>> 0);
+    const encLdrWtLit = (rt: number, deltaBytes: number): number[] =>
+      encodeArmWord((0x18000000 | ((((deltaBytes / 4) | 0) & 0x7ffff) << 5) | (rt & 31)) >>> 0);
+
+    // Layout inside .text at VA 0x10000:
+    //   0x10000..0x10008: fn_target (`add x0, x0, x0, lsl #1; ret`)
+    //   0x10008..0x10018: funcA (16 B, non-overlapping with funcB):
+    //     0x10008: bl 0x10000            (REAL call site #1 — MUST be retargeted!)
+    //     0x1000c: ret
+    //     0x10010: .word <bl 0x10000>    (trailing pool word read ONLY by funcB via ldr literal)
+    //     0x10014: .word 0xdeadbeef      (trailing pool word read ONLY by funcB via adr+ldr)
+    //   0x10018..0x1002c: funcB (20 B, separate non-overlapping function):
+    //     0x10018: ldr w0, [pc, #-8]     (reads 0x10010 inside funcA!)
+    //     0x1001c: adr x1, #-8           (-> 0x10014 inside funcA!)
+    //     0x10020: ldr w2, [x1]          (reads 0x10014 inside funcA!)
+    //     0x10024: bl 0x10000            (REAL call site #2 — MUST be retargeted!)
+    //     0x10028: ret
+    const code: number[] = [
+      // 0x10000: fn_target
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6,
+      // 0x10008: funcA
+      ...encBl(0x10008, 0x10000),
+      0xc0, 0x03, 0x5f, 0xd6,
+      ...encBl(0x10010, 0x10000),
+      ...encodeArmWord(0xdeadbeef),
+      // 0x10018: funcB
+      ...encLdrWtLit(0, -8),
+      ...encAdr(1, -8),
+      ...encLdrWImm(2, 1, 0),
+      ...encBl(0x10024, 0x10000),
+      0xc0, 0x03, 0x5f, 0xd6,
+    ];
+
+    const elf = buildPhase3SyntheticPie({
+      machine: 183,
+      codeBytes: code,
+      symbols: [
+        { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+        { name: "funcA", off: 0x08, size: 16, binding: "global" },
+        { name: "funcB", off: 0x18, size: 20, binding: "global" },
+      ],
+      bssMemsz: 0x12000,
+    });
+    const elfPath = join(dir, "arm-cross-func-pool.elf");
+    writeFileSync(elfPath, elf);
+    const res = runCli([
+      "native-patch-check", "--elf", elfPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", "0004008bc0035fd6",
+    ]);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    const obj = JSON.parse(res.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
+    assert.equal(
+      obj.direct_call_sites,
+      2,
+      `both funcA (0x10008) and funcB (0x10024) real call sites must be retargeted while trailing pool stays untouched; got ${res.stdout}`,
+    );
+    const app = applyNativePatch(elf, obj.proposed_manifest);
+    assert.equal(app.ok, true, app.ok ? "" : app.message);
+    if (app.ok) {
+      // Confirm BOTH real call sites (0x1008 and 0x1024) were rewritten to target fast_va!
+      assert.notDeepEqual(app.outputBytes.subarray(0x1008, 0x100c), elf.subarray(0x1008, 0x100c), "funcA call site at 0x10008 must be retargeted");
+      assert.notDeepEqual(app.outputBytes.subarray(0x1024, 0x1028), elf.subarray(0x1024, 0x1028), "funcB call site at 0x10024 must be retargeted");
+      // Confirm funcA's trailing pool (0x1010..0x1018) remains byte-for-byte untouched!
+      assert.deepEqual(app.outputBytes.subarray(0x1010, 0x1018), elf.subarray(0x1010, 0x1018), "funcA trailing pool bytes must stay untouched");
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AArch64 data reads (self-read or external entry-read) never silently exclude a real caller (fail closed instead of incomplete patch)", () => {
+  const encodeArmWord = (word: number): number[] => [
+    word & 0xff,
+    (word >>> 8) & 0xff,
+    (word >>> 16) & 0xff,
+    (word >>> 24) & 0xff,
+  ];
+  const encBl = (fromVa: number, toVa: number): number[] =>
+    encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+  const encAdr = (rd: number, deltaBytes: number): number[] =>
+    encodeArmWord(
+      (0x10000000 | (((deltaBytes & 3) << 29) >>> 0) | ((((deltaBytes >> 2) & 0x7ffff) << 5) >>> 0) | (rd & 31)) >>> 0,
+    );
+  const encLdrWImm = (rt: number, rn: number, byteOff: number): number[] =>
+    encodeArmWord((0xb9400000 | ((((byteOff >>> 2) & 0xfff) << 10)) | ((rn & 31) << 5) | (rt & 31)) >>> 0);
+  const encLdrWtLit = (rt: number, deltaBytes: number): number[] =>
+    encodeArmWord((0x18000000 | ((((deltaBytes / 4) | 0) & 0x7ffff) << 5) | (rt & 31)) >>> 0);
+
+  const replBytes = [0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6];
+
+  // Variant 1 (self-read via ldr literal): `self_reader` reads its own earlier non-entry instruction
+  //           and also makes an unrelated direct `bl fn_target`, alongside `ordinary_caller`.
+  const ldrSelfElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+      ...encodeArmWord(0xd503201f),                   // 0x10010: self_reader entry: nop
+      ...encodeArmWord(0xd503201f),                   // 0x10014: non-entry instruction: nop
+      ...encLdrWtLit(0, -4),                          // 0x10018: ldr w0, [pc, #-4] -> reads 0x10014!
+      ...encBl(0x1001c, 0x10000),                     // 0x1001c: REAL direct call to fn_target!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10020: ret
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
+      { name: "self_reader", off: 0x10, size: 20, binding: "global" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rLdrSelf = checkNativePatch(ldrSelfElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rLdrSelf.ok, false, "function reading its own non-entry instruction must not be silently excluded to produce an incomplete patch");
+  if (!rLdrSelf.ok) assert.equal(rLdrSelf.code, "call-site-ambiguous-data-exec");
+
+  // Variant 2 (self-read via computed pointer `adr + ldr`) of non-entry instruction + `bl fn_target`.
+  const adrSelfElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+      ...encodeArmWord(0xd503201f),                   // 0x10010: self_reader entry: nop
+      ...encodeArmWord(0xd503201f),                   // 0x10014: non-entry instruction: nop
+      ...encAdr(1, -4),                               // 0x10018: adr x1, #-4 -> 0x10014
+      ...encLdrWImm(0, 1, 0),                         // 0x1001c: ldr w0, [x1] -> reads 0x10014!
+      ...encBl(0x10020, 0x10000),                     // 0x10020: REAL direct call to fn_target!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10024: ret
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
+      { name: "self_reader", off: 0x10, size: 24, binding: "global" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rAdrSelf = checkNativePatch(adrSelfElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rAdrSelf.ok, false, "computed-pointer self-read of non-entry instruction must fail closed");
+  if (!rAdrSelf.ok) assert.equal(rAdrSelf.code, "call-site-ambiguous-data-exec");
+
+  // Variant 3 (self-read of own entry word): `bl fn_target; ldr w0, [pc, #-4]; ret` must fail closed.
+  const entrySelfElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+      ...encBl(0x10010, 0x10000),                     // 0x10010: self_entry_reader entry: bl fn_target
+      ...encLdrWtLit(0, -4),                          // 0x10014: ldr w0, [pc, #-4] -> reads its own entry 0x10010!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10018: ret
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
+      { name: "self_entry_reader", off: 0x10, size: 12, binding: "global" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rEntrySelf = checkNativePatch(entrySelfElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rEntrySelf.ok, false, "function reading its own entry word must fail closed instead of dropping its call");
+  if (!rEntrySelf.ok) assert.equal(rEntrySelf.code, "call-site-ambiguous-data-exec");
+
+  // Variant 4 (external-entry-read via ldr literal): `inspector` reads `real_caller`'s entry word
+  //           as data while `real_caller` makes an unrelated direct `bl fn_target` (alongside
+  //           `ordinary_caller`). Must NEVER silently exclude `real_caller` into an incomplete patch!
+  const extEntryLdrElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+      ...encodeArmWord(0xd503201f),                   // 0x10010: real_caller entry: nop (read by inspector!)
+      ...encBl(0x10014, 0x10000),                     // 0x10014: real_caller: REAL direct call to fn_target!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10018: ret
+      ...encLdrWtLit(0, -12),                         // 0x1001c: inspector: ldr w0, [pc, #-12] -> reads 0x10010!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10020: ret
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
+      { name: "real_caller", off: 0x10, size: 12, binding: "global" },
+      { name: "inspector", off: 0x1c, size: 8, binding: "global" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rExtEntryLdr = checkNativePatch(extEntryLdrElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rExtEntryLdr.ok, false, "external ldr read of real_caller entry must fail closed instead of silently excluding real_caller");
+  if (!rExtEntryLdr.ok) assert.equal(rExtEntryLdr.code, "call-site-ambiguous-data-exec");
+
+  // Variant 5 (external-entry-read via computed pointer `adr + ldr`): `inspector` reads `real_caller`'s
+  //           entry word via `adr + ldr` while `real_caller` calls `fn_target`. Must fail closed!
+  const extEntryAdrElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+      ...encodeArmWord(0xd503201f),                   // 0x10010: real_caller entry: nop (read by inspector!)
+      ...encBl(0x10014, 0x10000),                     // 0x10014: real_caller: REAL direct call to fn_target!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10018: ret
+      ...encAdr(1, -12),                              // 0x1001c: inspector: adr x1, #-12 -> 0x10010
+      ...encLdrWImm(0, 1, 0),                         // 0x10020: ldr w0, [x1] -> reads 0x10010!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10024: ret
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
+      { name: "real_caller", off: 0x10, size: 12, binding: "global" },
+      { name: "inspector", off: 0x1c, size: 12, binding: "global" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rExtEntryAdr = checkNativePatch(extEntryAdrElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rExtEntryAdr.ok, false, "external adr+ldr read of real_caller entry must fail closed instead of silently excluding real_caller");
+  if (!rExtEntryAdr.ok) assert.equal(rExtEntryAdr.code, "call-site-ambiguous-data-exec");
+});
+
+test("AArch64 literal-alias exclusion indexes literals in O((N+L) log L) and fails closed on work-budget overflow", () => {
+  const encodeArmWord = (word: number): number[] => [
+    word & 0xff,
+    (word >>> 8) & 0xff,
+    (word >>> 16) & 0xff,
+    (word >>> 24) & 0xff,
+  ];
+  const encBl = (fromVa: number, toVa: number): number[] =>
+    encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+  const encLdrWtLit = (rt: number, deltaBytes: number): number[] =>
+    encodeArmWord((0x18000000 | ((((deltaBytes / 4) | 0) & 0x7ffff) << 5) | (rt & 31)) >>> 0);
+
+  // 1. Positive scalability: 2,000 non-overlapping functions each with its own literal pool
+  //    (4,000,000 (func, literal) pairs if unindexed) must resolve rapidly via binary search.
+  const manyCode: number[] = [
+    0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+    ...encBl(0x10008, 0x10000),                     // 0x10008: caller
+    0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+  ];
+  const manySyms: { name: string; off: number; size: number; binding: "local" | "global" }[] = [
+    { name: "fn_target", off: 0, size: 8, binding: "local" },
+    { name: "caller", off: 8, size: 8, binding: "global" },
+  ];
+  const numLitFuncs = 2000;
+  for (let k = 0; k < numLitFuncs; k++) {
+    const off = manyCode.length;
+    manyCode.push(
+      ...encLdrWtLit(0, 8),           // ldr w0, [pc, #8] -> off + 8
+      0xc0, 0x03, 0x5f, 0xd6,         // ret
+      ...encodeArmWord(0x11223344),   // literal word
+    );
+    manySyms.push({ name: `f_${String(k)}`, off, size: 12, binding: "local" });
+  }
+  const manyElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: manyCode,
+    symbols: manySyms,
+    bssMemsz: 0x12000,
+  });
+  const rMany = checkNativePatch(manyElf, {
+    symbol: "fn_target",
+    replacementBytes: [0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6],
+    placement: "new-segment",
+  });
+  assert.equal(rMany.ok, true, rMany.ok ? "" : `${rMany.code}: ${rMany.message}`);
+  if (rMany.ok) {
+    assert.equal(rMany.direct_call_sites, 1, "only caller's bl must be retargeted across 2,000 literal-pool functions");
+  }
+
+  // 2. Negative fail-closed work budget: compact ELF within MAX_SIBLING_SCAN_BYTES where 500
+  //    co-entry symbols all share a single `ret` entry at 0x10008 and span 1,200 externally-read
+  //    literals (500 * 1,200 = 600k base -> with 2,000 literals & 1,100 symbols -> > 2M audit steps)
+  //    must fail closed with `call-site-scan-limit` instead of hanging.
+  const numCoEntrySyms = 1100;
+  const numLits = 2000;
+  const overlapCode: number[] = [
+    0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+    0xc0, 0x03, 0x5f, 0xd6,                         // 0x10008: shared ret entry (0x08)
+  ];
+  const overlapSyms: { name: string; off: number; size: number; binding: "local" | "global" }[] = [
+    { name: "fn_target", off: 0, size: 8, binding: "local" },
+  ];
+  const litsBase = overlapCode.length; // 0x0c
+  for (let l = 0; l < numLits; l++) {
+    overlapCode.push(...encodeArmWord(0xdeadbeef));
+  }
+  // Distinct span sizes [0x08, litsBase + (numLits + k) * 4) so seenArmSpan keeps all 1,100 symbols
+  // while keeping total scannedBytes well below MAX_SIBLING_SCAN_BYTES.
+  for (let k = 0; k < numCoEntrySyms; k++) {
+    overlapCode.push(...encodeArmWord(0x00000000));
+    overlapSyms.push({ name: `ov_${String(k)}`, off: 0x08, size: overlapCode.length - 0x08, binding: "local" });
+  }
+  const readerOff = overlapCode.length;
+  for (let l = 0; l < numLits; l++) {
+    const curOff = overlapCode.length;
+    overlapCode.push(...encLdrWtLit(0, (litsBase + l * 4) - curOff));
+  }
+  overlapCode.push(...encBl(0x10000 + overlapCode.length, 0x10000), 0xc0, 0x03, 0x5f, 0xd6);
+  overlapSyms.push({ name: "ext_reader", off: readerOff, size: overlapCode.length - readerOff, binding: "global" });
+
+  const overlapElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: overlapCode,
+    symbols: overlapSyms,
+    bssMemsz: 0x12000,
+  });
+  const rBudget = checkNativePatch(overlapElf, {
+    symbol: "fn_target",
+    replacementBytes: [0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6],
+    placement: "new-segment",
+  });
+  assert.equal(rBudget.ok, false, "adversarial overlapping symbol/literal fanout must fail closed on work budget");
+  if (!rBudget.ok) {
+    assert.equal(rBudget.code, "call-site-scan-limit", rBudget.message);
+  }
+});
+
+test("AArch64 unsymbolized executable gap tail-call cannot be hidden by a literal-pool read (traverses direct gap branches and fails closed)", () => {
+  const encodeArmWord = (word: number): number[] => [
+    word & 0xff,
+    (word >>> 8) & 0xff,
+    (word >>> 16) & 0xff,
+    (word >>> 24) & 0xff,
+  ];
+  const encB = (fromVa: number, toVa: number): number[] =>
+    encodeArmWord((0x14000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+  const encBl = (fromVa: number, toVa: number): number[] =>
+    encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+  const encAdr = (rd: number, deltaBytes: number): number[] =>
+    encodeArmWord(
+      (0x10000000 | (((deltaBytes & 3) << 29) >>> 0) | ((((deltaBytes >> 2) & 0x7ffff) << 5) >>> 0) | (rd & 31)) >>> 0,
+    );
+  const encLdrWImm = (rt: number, rn: number, byteOff: number): number[] =>
+    encodeArmWord((0xb9400000 | ((((byteOff >>> 2) & 0xfff) << 10)) | ((rn & 31) << 5) | (rt & 31)) >>> 0);
+  const encLdrWtLit = (rt: number, deltaBytes: number): number[] =>
+    encodeArmWord((0x18000000 | ((((deltaBytes / 4) | 0) & 0x7ffff) << 5) | (rt & 31)) >>> 0);
+  const replBytes = [0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6];
+
+  // 1. Direct branch from symbolized `caller_via_gap` into unsymbolized gap `0x10018: b fn_target`,
+  //    where `0x10018` is ALSO read as an `ldr (literal)` by `lit_reader`, alongside `ordinary_caller`.
+  const directGapLitElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+      ...encB(0x10010, 0x10018),                      // 0x10010: caller_via_gap: b 0x10018 (into unsymbolized gap!)
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10014: ret
+      ...encB(0x10018, 0x10000),                      // 0x10018: UNSYMBOLIZED GAP tail-call `b fn_target`!
+      ...encLdrWtLit(0, -4),                          // 0x1001c: lit_reader: ldr w0, [pc, #-4] -> reads 0x10018!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10020: ret
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
+      { name: "caller_via_gap", off: 0x10, size: 8, binding: "global" },
+      // 0x10018..0x1001c is an UNSYMBOLIZED executable gap!
+      { name: "lit_reader", off: 0x1c, size: 8, binding: "global" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rDirectGap = checkNativePatch(directGapLitElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rDirectGap.ok, false, "unsymbolized gap tail-call read as literal must fail closed");
+  if (!rDirectGap.ok) assert.equal(rDirectGap.code, "call-site-unsymbolized-caller");
+
+  // 2. Unsymbolized gap tail-call `0x10010: b fn_target` with NO direct branch from symbolized callers,
+  //    read via BOTH `ldr (literal)` and computed pointer (`adr + ldr`), alongside `ordinary_caller`.
+  const hiddenGapLitElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+      ...encB(0x10010, 0x10000),                      // 0x10010: UNSYMBOLIZED GAP tail-call `b fn_target`!
+      ...encLdrWtLit(0, -4),                          // 0x10014: lit_reader: ldr w0, [pc, #-4] -> reads 0x10010!
+      ...encAdr(1, -8),                               // 0x10018: adr x1, #-8 -> 0x10010
+      ...encLdrWImm(2, 1, 0),                         // 0x1001c: ldr w2, [x1] -> reads 0x10010!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10020: ret
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
+      // 0x10010..0x10014 is an UNSYMBOLIZED executable gap!
+      { name: "lit_reader", off: 0x14, size: 16, binding: "global" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rHiddenGap = checkNativePatch(hiddenGapLitElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rHiddenGap.ok, false, "unsymbolized gap tail-call read by ldr/adr must not be skipped by gap scanner");
+  if (!rHiddenGap.ok) assert.equal(rHiddenGap.code, "call-site-unsymbolized-caller");
+
+  // 3. Positive control: symbolized caller branches to a clean unsymbolized gap stub (`nop; ret`)
+  //    that neither targets `fn_target` nor overlaps any literal read -> still succeeds cleanly!
+  const cleanGapStubElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+      ...encB(0x1000c, 0x10010),                      // 0x1000c: b 0x10010 (clean unsymbolized stub)
+      ...encodeArmWord(0xd503201f),                   // 0x10010: nop (unsymbolized gap stub)
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10014: ret
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rCleanStub = checkNativePatch(cleanGapStubElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rCleanStub.ok, true, rCleanStub.ok ? "" : `${rCleanStub.code}: ${rCleanStub.message}`);
+  if (rCleanStub.ok) {
+    assert.equal(rCleanStub.direct_call_sites, 1);
+  }
+});
+
+test("AArch64 gap traversal indexes executable sections with binary search + caching and charges section lookups to the fail-closed budget", () => {
+  const encodeArmWord = (word: number): number[] => [
+    word & 0xff,
+    (word >>> 8) & 0xff,
+    (word >>> 16) & 0xff,
+    (word >>> 24) & 0xff,
+  ];
+  const encB = (fromVa: number, toVa: number): number[] =>
+    encodeArmWord((0x14000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+  const encBl = (fromVa: number, toVa: number): number[] =>
+    encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+  const replBytes = [0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6];
+
+  const buildManyExecSecArmElf = (
+    codeBytes: readonly number[],
+    symbols: readonly { name: string; off: number; size: number; binding: "local" | "global" }[],
+    execSecs: readonly { off: number; size: number }[],
+  ): Uint8Array => {
+    const baseVa = 0x10000;
+    const codeOff = 0x1000;
+    const codeLen = codeBytes.length;
+    const rwVa = 0x20000;
+    const rwOff = Math.ceil((codeOff + codeLen) / 0x1000) * 0x1000;
+    const rwFilesz = 0x100;
+    const rwMemsz = 0x12000;
+
+    const strtab: number[] = [0];
+    const symNameOffs: number[] = [];
+    for (let i = 0; i < symbols.length; i++) {
+      symNameOffs.push(strtab.length);
+      const n = symbols[i]!.name;
+      for (let j = 0; j < n.length; j++) strtab.push(n.charCodeAt(j));
+      strtab.push(0);
+    }
+    const shstrtab: number[] = [0];
+    const addSh = (s: string): number => {
+      const o = shstrtab.length;
+      for (let i = 0; i < s.length; i++) shstrtab.push(s.charCodeAt(i));
+      shstrtab.push(0);
+      return o;
+    };
+    const shText = addSh(".text");
+    const shSym = addSh(".symtab");
+    const shStr = addSh(".strtab");
+    const shShstr = addSh(".shstrtab");
+
+    const align16 = (x: number): number => (x + 15) & ~15;
+    let cursor = align16(rwOff + rwFilesz);
+    const symtabOff = cursor;
+    const symtabSize = (1 + symbols.length) * 24;
+    cursor = align16(symtabOff + symtabSize);
+    const strtabOff = cursor;
+    cursor = align16(strtabOff + strtab.length);
+    const shstrtabOff = cursor;
+    cursor = align16(shstrtabOff + shstrtab.length);
+    const shoff = cursor;
+    const shnum = 1 + execSecs.length + 3; // null + execSecs + symtab + strtab + shstrtab
+    const totalSize = shoff + shnum * 64;
+
+    const buf = new Uint8Array(totalSize);
+    buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+    buf[4] = 2; buf[5] = 1; buf[6] = 1;
+    w16(buf, 16, 3); // ET_DYN
+    w16(buf, 18, 183); // EM_AARCH64
+    w32(buf, 20, 1);
+    w64(buf, 24, baseVa);
+    w64(buf, 32, 64);
+    w64(buf, 40, shoff);
+    w16(buf, 52, 64);
+    w16(buf, 54, 56);
+    w16(buf, 56, 3);
+    w16(buf, 58, 64);
+    w16(buf, 60, shnum);
+    w16(buf, 62, shnum - 1);
+
+    // PT_LOAD #0 RX
+    w32(buf, 64, 1); w32(buf, 68, 5);
+    w64(buf, 72, codeOff); w64(buf, 80, baseVa); w64(buf, 88, baseVa);
+    w64(buf, 96, codeLen); w64(buf, 104, codeLen); w64(buf, 112, 0x10000);
+    // PT_LOAD #1 RW + .bss
+    w32(buf, 120, 1); w32(buf, 124, 6);
+    w64(buf, 128, rwOff); w64(buf, 136, rwVa); w64(buf, 144, rwVa);
+    w64(buf, 152, rwFilesz); w64(buf, 160, rwMemsz); w64(buf, 168, 0x10000);
+    // PT_GNU_STACK RW (NX)
+    w32(buf, 176, 0x6474e551); w32(buf, 180, 6); w64(buf, 224, 16);
+
+    for (let i = 0; i < codeLen; i++) buf[codeOff + i] = codeBytes[i] as number;
+    for (let i = 0; i < strtab.length; i++) buf[strtabOff + i] = strtab[i] as number;
+    for (let i = 0; i < shstrtab.length; i++) buf[shstrtabOff + i] = shstrtab[i] as number;
+
+    const orderedSyms = [
+      ...symbols.map((s, idx) => ({ s, nameOff: symNameOffs[idx]! })).filter((x) => x.s.binding === "local"),
+      ...symbols.map((s, idx) => ({ s, nameOff: symNameOffs[idx]! })).filter((x) => x.s.binding === "global"),
+    ];
+    let firstGlobal = 1;
+    for (let i = 0; i < orderedSyms.length; i++) {
+      const p = symtabOff + (1 + i) * 24;
+      const item = orderedSyms[i]!;
+      w32(buf, p, item.nameOff);
+      buf[p + 4] = item.s.binding === "local" ? 0x02 : 0x12;
+      w16(buf, p + 6, 1);
+      w64(buf, p + 8, baseVa + item.s.off);
+      w64(buf, p + 16, item.s.size);
+      if (item.s.binding === "local") firstGlobal = 2 + i;
+    }
+
+    const writeSh = (
+      idx: number,
+      name: number,
+      type: number,
+      flags: number,
+      addr: number,
+      off: number,
+      size: number,
+      link: number,
+      info: number,
+      entsize: number,
+    ): void => {
+      const p = shoff + idx * 64;
+      w32(buf, p, name);
+      w32(buf, p + 4, type);
+      w64(buf, p + 8, flags);
+      w64(buf, p + 16, addr);
+      w64(buf, p + 24, off);
+      w64(buf, p + 32, size);
+      w32(buf, p + 40, link);
+      w32(buf, p + 44, info);
+      w64(buf, p + 48, 8);
+      w64(buf, p + 56, entsize);
+    };
+
+    for (let i = 0; i < execSecs.length; i++) {
+      const es = execSecs[i]!;
+      writeSh(1 + i, shText, 1, 6, baseVa + es.off, codeOff + es.off, es.size, 0, 0, 0);
+    }
+    const symIdx = 1 + execSecs.length;
+    writeSh(symIdx, shSym, 2, 0, 0, symtabOff, symtabSize, symIdx + 1, firstGlobal, 24);
+    writeSh(symIdx + 1, shStr, 3, 0, 0, strtabOff, strtab.length, 0, 0, 0);
+    writeSh(symIdx + 2, shShstr, 3, 0, 0, shstrtabOff, shstrtab.length, 0, 0, 0);
+    return buf;
+  };
+
+  // 1. Positive scalability: 2,000 executable sections + a 4,000-instruction reachable unsymbolized gap
+  //    (16,000,000 comparisons if linear; resolves rapidly via sorted binary search + cached section).
+  const code1: number[] = [
+    0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+    ...encBl(0x10008, 0x10000),                     // 0x10008: caller: bl fn_target
+    ...encB(0x1000c, 0x10010),                      // 0x1000c: b 0x10010 (into 4,000-word unsymbolized gap)
+  ];
+  for (let i = 0; i < 3999; i++) {
+    code1.push(...encodeArmWord(0xd503201f)); // nop
+  }
+  code1.push(0xc0, 0x03, 0x5f, 0xd6); // ret at end of 4,000-word gap
+  const padSecsStart = code1.length;
+  const execSecs1: { off: number; size: number }[] = [{ off: 0, size: padSecsStart }];
+  for (let i = 0; i < 1999; i++) {
+    const off = code1.length;
+    code1.push(...encodeArmWord(0xd503201f));
+    execSecs1.push({ off, size: 4 });
+  }
+  const elf1 = buildManyExecSecArmElf(
+    code1,
+    [
+      { name: "fn_target", off: 0, size: 8, binding: "local" },
+      { name: "caller", off: 8, size: 8, binding: "global" },
+    ],
+    execSecs1,
+  );
+  const r1 = checkNativePatch(elf1, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(r1.ok, true, r1.ok ? "" : `${r1.code}: ${r1.message}`);
+  if (r1.ok) {
+    assert.equal(r1.direct_call_sites, 1);
+  }
+
+  // 2. Negative fail-closed budget: 1,500 overlapping 2-byte executable section headers at `gapBOff`
+  //    plus 1,500 distinct symbols starting at `gapBOff` forces > MAX_ARM64_LITERAL_AUDIT_WORK
+  //    metered `inExecCodeRange` comparisons and must fail closed rapidly with `call-site-scan-limit`.
+  const gapBOff = 0x10;
+  const code2: number[] = [
+    0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+    ...encBl(0x10008, 0x10000),                     // 0x10008: caller: bl fn_target
+    0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+  ];
+  for (let k = 0; k < 1500; k++) {
+    code2.push(0xc0, 0x03, 0x5f, 0xd6); // ret words starting at gapBOff
+  }
+  const execSecs2: { off: number; size: number }[] = [{ off: 0, size: gapBOff }];
+  for (let k = 0; k < 1500; k++) {
+    // 2-byte overlapping sections at gapBOff: fail `va + size <= er.vaddr + er.size` for 4-byte+ lookups
+    execSecs2.push({ off: gapBOff, size: 2 });
+  }
+  execSecs2.push({ off: gapBOff, size: 1500 * 4 });
+  const syms2: { name: string; off: number; size: number; binding: "local" | "global" }[] = [
+    { name: "fn_target", off: 0, size: 8, binding: "local" },
+    { name: "caller", off: 8, size: 8, binding: "global" },
+  ];
+  for (let k = 0; k < 1500; k++) {
+    syms2.push({ name: `s_${String(k)}`, off: gapBOff, size: (k + 1) * 4, binding: "local" });
+  }
+
+  const elf2 = buildManyExecSecArmElf(code2, syms2, execSecs2);
+  const r2 = checkNativePatch(elf2, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(r2.ok, false, "adversarial overlapping executable sections must fail closed on metered section-lookup budget");
+  if (!r2.ok) {
+    assert.equal(r2.code, "call-site-scan-limit", r2.message);
+  }
+
+  // 3. Linear gap-coverage sweep: 4,000 disjoint executable sections paired with 4,000 tiny 4-byte
+  //    function symbols (16,000,000 comparisons if quadratic) must resolve rapidly via the merged
+  //    moving-cursor sweep AND still detect an unsymbolized gap caller after all 4,000 sections.
+  const numTiny = 4000;
+  const code3: number[] = [
+    0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+    ...encBl(0x10008, 0x10000),                     // 0x10008: caller: bl fn_target
+    0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+  ];
+  const execSecs3: { off: number; size: number }[] = [{ off: 0, size: 16 }];
+  const syms3: { name: string; off: number; size: number; binding: "local" | "global" }[] = [
+    { name: "fn_target", off: 0, size: 8, binding: "local" },
+    { name: "caller", off: 8, size: 8, binding: "global" },
+  ];
+  for (let k = 0; k < numTiny; k++) {
+    const off = code3.length;
+    code3.push(0xc0, 0x03, 0x5f, 0xd6); // 4-byte `ret` function in its own section
+    execSecs3.push({ off, size: 4 });
+    syms3.push({ name: `t_${String(k)}`, off, size: 4, binding: "local" });
+  }
+  const elf3Clean = buildManyExecSecArmElf(code3, syms3, execSecs3);
+  const r3Clean = checkNativePatch(elf3Clean, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(r3Clean.ok, true, r3Clean.ok ? "" : `${r3Clean.code}: ${r3Clean.message}`);
+  if (r3Clean.ok) {
+    assert.equal(r3Clean.direct_call_sites, 1);
+  }
+
+  // Append one trailing unsymbolized executable section containing `b fn_target` -> MUST be caught!
+  const tailGapOff = code3.length;
+  code3.push(...encB(0x10000 + tailGapOff, 0x10000));
+  execSecs3.push({ off: tailGapOff, size: 4 });
+  const elf3Bad = buildManyExecSecArmElf(code3, syms3, execSecs3);
+  const r3Bad = checkNativePatch(elf3Bad, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(r3Bad.ok, false, "unsymbolized gap caller after 4,000 tiny sections must still fail closed");
+  if (!r3Bad.ok) {
+    assert.equal(r3Bad.code, "call-site-unsymbolized-caller", r3Bad.message);
+  }
+});
+
+test("Security regression: decoy larger-stride .dynsym/.rela.dyn or DT_SYMTAB disagreement fails closed instead of bypassing export check", () => {
+  // Base x86-64 PIE with an exported target in `.dynsym` (2 entries = 48 B: entry 0 null, entry 1 = fn_target @ 0x1000)
+  // and a valid `.symtab` + direct caller at 0x1008.
+  const baseCode = [
+    0x48, 0x8d, 0x04, 0x3f, 0xc3, 0x90, 0x90, 0x90, // 0x1000: fn_target (8 B)
+    0xe8, 0xf3, 0xff, 0xff, 0xff, 0xc3,             // 0x1008: caller (`call 0x1000; ret`)
+  ];
+  const replBytes = [0x48, 0x8d, 0x04, 0x3f, 0xc3];
+
+  const baseElf = buildPhase3SyntheticPie({
+    machine: 62,
+    codeBytes: baseCode,
+    symbols: [
+      { name: "fn_target", off: 0, size: 8, binding: "local" },
+      { name: "caller", off: 8, size: 6, binding: "global" },
+    ],
+    dynsymExportTarget: true,
+    relaAddendVa: 0x1000,
+  });
+
+  // Confirm baseline refuses with target-address-taken (dynsym export + rela.dyn).
+  const rBase = checkNativePatch(baseElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rBase.ok, false);
+  if (!rBase.ok) assert.equal(rBase.code, "target-address-taken");
+
+  // Helper to prepend a decoy section header BEFORE the real .dynsym or .rela.dyn (aliasing the
+  // exact same sh_offset + sh_size with a larger sh_entsize = 48 so entry #1 at +24 would be skipped!).
+  const insertDecoySectionBefore = (
+    srcElf: Uint8Array,
+    targetShType: number,
+    decoyEntsize: number,
+  ): Uint8Array => {
+    const dv = new DataView(srcElf.buffer, srcElf.byteOffset, srcElf.byteLength);
+    const shoff = Number(dv.getBigUint64(40, true));
+    const shnum = dv.getUint16(60, true);
+    const shstrndx = dv.getUint16(62, true);
+    const newShnum = shnum + 1;
+    const out = new Uint8Array(srcElf.length + 64);
+    out.set(srcElf.subarray(0, shoff), 0);
+    const outDv = new DataView(out.buffer);
+    outDv.setUint16(60, newShnum, true);
+    let inserted = false;
+    let dstIdx = 0;
+    let newShstrndx = shstrndx;
+    for (let i = 0; i < shnum; i++) {
+      const srcPos = shoff + i * 64;
+      const shType = dv.getUint32(srcPos + 4, true);
+      if (!inserted && shType === targetShType) {
+        // Write decoy section header FIRST with larger sh_entsize, aliasing the exact same (sh_offset, sh_size)!
+        const decoyPos = shoff + dstIdx * 64;
+        out.set(srcElf.subarray(srcPos, srcPos + 64), decoyPos);
+        outDv.setBigUint64(decoyPos + 56, BigInt(decoyEntsize), true);
+        dstIdx++;
+        inserted = true;
+      }
+      if (i === shstrndx) newShstrndx = dstIdx;
+      out.set(srcElf.subarray(srcPos, srcPos + 64), shoff + dstIdx * 64);
+      dstIdx++;
+    }
+    assert.equal(inserted, true, `target section type ${String(targetShType)} not found`);
+    outDv.setUint16(62, newShstrndx, true);
+    return out;
+  };
+
+  // 1. Decoy SHT_DYNSYM (type 11) with sh_entsize = 48 before real .dynsym (sh_entsize = 24) MUST fail closed!
+  const dynsymOnlyElf = buildPhase3SyntheticPie({
+    machine: 62,
+    codeBytes: baseCode,
+    symbols: [
+      { name: "fn_target", off: 0, size: 8, binding: "local" },
+      { name: "caller", off: 8, size: 6, binding: "global" },
+    ],
+    dynsymExportTarget: true,
+  });
+  const decoyDynsymElf = insertDecoySectionBefore(dynsymOnlyElf, 11, 48);
+  const rDecoyDyn = checkNativePatch(decoyDynsymElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rDecoyDyn.ok, false, "decoy larger-stride .dynsym must fail closed, never bypass export check");
+  if (!rDecoyDyn.ok) assert.equal(rDecoyDyn.code, "elf-malformed");
+
+  // 2. Decoy non-SHF_ALLOC SHT_RELA (type 4) with sh_entsize = 48 before real .rela.dyn MUST fail closed!
+  const relaOnlyElf = buildPhase3SyntheticPie({
+    machine: 62,
+    codeBytes: baseCode,
+    symbols: [
+      { name: "fn_target", off: 0, size: 8, binding: "local" },
+      { name: "caller", off: 8, size: 6, binding: "global" },
+    ],
+    relaAddendVa: 0x1000,
+  });
+  const decoyRelaElf = insertDecoySectionBefore(relaOnlyElf, 4, 48);
+  // Clear SHF_ALLOC on the decoy SHT_RELA so it passes parseForeignElf and exercises auditTargetAddressTaken directly.
+  {
+    const dv = new DataView(decoyRelaElf.buffer, decoyRelaElf.byteOffset, decoyRelaElf.byteLength);
+    const shoff = Number(dv.getBigUint64(40, true));
+    const shnum = dv.getUint16(60, true);
+    for (let i = 0; i < shnum; i++) {
+      const p = shoff + i * 64;
+      if (dv.getUint32(p + 4, true) === 4 && Number(dv.getBigUint64(p + 56, true)) === 48) {
+        dv.setBigUint64(p + 8, 0n, true);
+        break;
+      }
+    }
+  }
+  const rDecoyRela = checkNativePatch(decoyRelaElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rDecoyRela.ok, false, "decoy larger-stride .rela.dyn must fail closed");
+  if (!rDecoyRela.ok) assert.equal(rDecoyRela.code, "elf-malformed");
+
+  // 3. Duplicate valid SHT_DYNSYM (both sh_entsize = 24) still detects exported target (`target-address-taken`).
+  const dupValidDynsymElf = insertDecoySectionBefore(dynsymOnlyElf, 11, 24);
+  const rDupValid = checkNativePatch(dupValidDynsymElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rDupValid.ok, false);
+  if (!rDupValid.ok) assert.equal(rDupValid.code, "target-address-taken");
+
+  // 4. Disagreement between PT_DYNAMIC DT_SYMTAB and SHT_DYNSYM MUST fail closed (`elf-malformed`).
+  //    Add a PT_DYNAMIC phdr in `dynsymOnlyElf` pointing DT_SYMTAB at 0x2000 (RW segment) while
+  //    SHT_DYNSYM sits at `dynsymOff` (> 0x2100).
+  const withBadDtSymtab = (() => {
+    const out = new Uint8Array(dynsymOnlyElf.length);
+    out.set(dynsymOnlyElf);
+    const dv = new DataView(out.buffer);
+    // Replace phdr #2 (PT_GNU_STACK) -> wait, keep PT_GNU_STACK so hardening passes! Append PT_DYNAMIC as phdr #3
+    // (free zero space right after phdr #2 at 64 + 3*56 = 232, well before codeOff = 0x1000!).
+    const dynOff = 0x2040; // inside RW PT_LOAD [0x2000, 0x2100)
+    // Dynamic entries: DT_SYMTAB (6) = 0x2000, DT_SYMENT (11) = 24, DT_NULL (0) = 0
+    dv.setBigUint64(dynOff + 0, 6n, true);
+    dv.setBigUint64(dynOff + 8, 0x2000n, true);
+    dv.setBigUint64(dynOff + 16, 11n, true);
+    dv.setBigUint64(dynOff + 24, 24n, true);
+    dv.setBigUint64(dynOff + 32, 0n, true);
+    dv.setBigUint64(dynOff + 40, 0n, true);
+    const ph3 = 64 + 3 * 56;
+    dv.setUint32(ph3 + 0, 2, true); // PT_DYNAMIC
+    dv.setUint32(ph3 + 4, 6, true); // PF_R | PF_W
+    dv.setBigUint64(ph3 + 8, BigInt(dynOff), true);
+    dv.setBigUint64(ph3 + 16, BigInt(dynOff), true);
+    dv.setBigUint64(ph3 + 24, BigInt(dynOff), true);
+    dv.setBigUint64(ph3 + 32, 48n, true);
+    dv.setBigUint64(ph3 + 40, 48n, true);
+    dv.setBigUint64(ph3 + 48, 8n, true);
+    dv.setUint16(56, 4, true); // e_phnum = 4
+    return out;
+  })();
+  const rBadDtSym = checkNativePatch(withBadDtSymtab, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rBadDtSym.ok, false, "SHT_DYNSYM disagreeing with PT_DYNAMIC DT_SYMTAB must fail closed");
+  if (!rBadDtSym.ok) assert.equal(rBadDtSym.code, "elf-malformed");
+});
+
+test("Security regression: PT_DYNAMIC loader export audit (DT_SYMTAB + DT_HASH/DT_GNU_HASH) cannot be shrunk by section headers", () => {
+  const baseCode = [
+    0x48, 0x8d, 0x04, 0x3f, 0xc3, 0x90, 0x90, 0x90, // 0x1000: fn_target (8 B)
+    0xe8, 0xf3, 0xff, 0xff, 0xff, 0xc3,             // 0x1008: caller (`call 0x1000; ret`)
+  ];
+  const replBytes = [0x48, 0x8d, 0x04, 0x3f, 0xc3];
+
+  // Builds a self-contained ELF64 x86-64 PIE with PT_LOAD #0 RX (0x1000), PT_LOAD #1 RW (0x2000,
+  // holding the loader's dynsym table at 0x2000, DT_HASH at 0x2080, DT_GNU_HASH at 0x20c0, and
+  // PT_DYNAMIC at 0x2120), PT_GNU_STACK (NX), plus configurable SHT_DYNSYM section headers.
+  const buildDynPie = (opts: {
+    exportTargetAtSym2: boolean;
+    includeSysvHash?: boolean;
+    sysvNchain?: number;
+    sysvBucket0?: number;
+    sysvChain1?: number;
+    includeGnuHash?: boolean;
+    gnuEmptyBuckets?: boolean;
+    gnuTrailingUndef?: boolean;
+    gnuSymOffset?: number;
+    gnuChainLastIdx?: number;
+    dtSyment?: number;
+    dupConflictingDtSymtab?: boolean;
+    secondPtDynamic?: boolean;
+    shtDynsyms?: readonly { off: number; size: number; entsize: number }[];
+  }): Uint8Array => {
+    const codeOff = 0x1000;
+    const rwOff = 0x2000;
+    const rwVa = 0x2000;
+    const rwFilesz = 0x200;
+    const dynsymOff = rwOff + 0x00;   // 0x2000: 3 Elf64_Sym entries = 72 B (0=null, 1=caller, 2=fn_target or local)
+    const hashOff = rwOff + 0x80;     // 0x2080: SysV DT_HASH
+    const gnuHashOff = rwOff + 0xc0;  // 0x20c0: GNU DT_GNU_HASH
+    const dynOff = rwOff + 0x120;     // 0x2120: PT_DYNAMIC
+
+    const strtab = "\0fn_target\0caller\0";
+    const shstr = "\0.text\0.symtab\0.strtab\0.shstrtab\0.dynsym\0";
+    const symtabOff = 0x2400;
+    const strtabOff = 0x2500;
+    const shstrOff = 0x2580;
+    const shoff = 0x2600;
+    const shtDynsyms = opts.shtDynsyms ?? [];
+    const shnum = 5 + shtDynsyms.length; // null, .text, .symtab, .strtab, .shstrtab, + dynsyms
+    const phnum = opts.secondPtDynamic ? 5 : 4; // RX, RW, GNU_STACK, PT_DYNAMIC (+ optional 2nd PT_DYNAMIC)
+    const buf = new Uint8Array(shoff + shnum * 64);
+
+    buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+    buf[4] = 2; buf[5] = 1; buf[6] = 1;
+    w16(buf, 16, 3); w16(buf, 18, 62); w32(buf, 20, 1);
+    w64(buf, 24, 0x1000); w64(buf, 32, 64); w64(buf, 40, shoff);
+    w16(buf, 52, 64); w16(buf, 54, 56); w16(buf, 56, phnum);
+    w16(buf, 58, 64); w16(buf, 60, shnum); w16(buf, 62, 4);
+
+    // PT_LOAD #0 RX
+    w32(buf, 64, 1); w32(buf, 68, 5);
+    w64(buf, 72, codeOff); w64(buf, 80, 0x1000); w64(buf, 88, 0x1000);
+    w64(buf, 96, baseCode.length); w64(buf, 104, baseCode.length); w64(buf, 112, 0x1000);
+    // PT_LOAD #1 RW + .bss
+    w32(buf, 120, 1); w32(buf, 124, 6);
+    w64(buf, 128, rwOff); w64(buf, 136, rwVa); w64(buf, 144, rwVa);
+    w64(buf, 152, rwFilesz); w64(buf, 160, 0x4500); w64(buf, 168, 0x1000);
+    // PT_GNU_STACK RW (NX)
+    w32(buf, 176, 0x6474e551); w32(buf, 180, 6); w64(buf, 224, 16);
+
+    // Populate code + loader dynsym (3 entries: 0=UND, 1=caller or UND, 2=fn_target or UND)
+    buf.set(baseCode, codeOff);
+    if (opts.gnuTrailingUndef) {
+      // sym 1 & sym 2: SHN_UNDEF (st_shndx = 0) imported symbols (valid trailing undefined dynamic symbols!)
+      w32(buf, dynsymOff + 24 + 0, 11);
+      buf[dynsymOff + 24 + 4] = 0x12; // STB_GLOBAL, STT_FUNC, SHN_UNDEF
+      w16(buf, dynsymOff + 24 + 6, 0);
+      w32(buf, dynsymOff + 48 + 0, 1);
+      buf[dynsymOff + 48 + 4] = 0x12; // STB_GLOBAL, STT_FUNC, SHN_UNDEF
+      w16(buf, dynsymOff + 48 + 6, 0);
+    } else {
+      // sym 1: caller @ 0x1008 (STB_GLOBAL)
+      w32(buf, dynsymOff + 24 + 0, 11);
+      buf[dynsymOff + 24 + 4] = 0x12;
+      w16(buf, dynsymOff + 24 + 6, 1);
+      w64(buf, dynsymOff + 24 + 8, 0x1008);
+      w64(buf, dynsymOff + 24 + 16, 6);
+      // sym 2: fn_target @ 0x1000 (STB_GLOBAL if exportTargetAtSym2, else STB_LOCAL)
+      w32(buf, dynsymOff + 48 + 0, 1);
+      buf[dynsymOff + 48 + 4] = opts.exportTargetAtSym2 ? 0x12 : 0x02;
+      w16(buf, dynsymOff + 48 + 6, 1);
+      w64(buf, dynsymOff + 48 + 8, 0x1000);
+      w64(buf, dynsymOff + 48 + 16, 8);
+    }
+
+    // Populate SysV DT_HASH: nbucket=1, nchain=sysvNchain (default 3)
+    const nchain = opts.sysvNchain ?? 3;
+    w32(buf, hashOff + 0, 1);
+    w32(buf, hashOff + 4, nchain);
+    w32(buf, hashOff + 8, opts.sysvBucket0 ?? 1); // bucket[0]
+    if (opts.sysvChain1 !== undefined && nchain > 1) {
+      w32(buf, hashOff + 12 + 4, opts.sysvChain1); // chain[1]
+    }
+
+    // Populate GNU DT_GNU_HASH: nbuckets=1, symoffset=1 (or override), bloom_size=1, bloom_shift=6
+    const symoffset = opts.gnuSymOffset ?? 1;
+    const lastIdx = opts.gnuChainLastIdx ?? 2;
+    w32(buf, gnuHashOff + 0, 1); // nbuckets
+    w32(buf, gnuHashOff + 4, symoffset);
+    w32(buf, gnuHashOff + 8, 1); // bloom_size
+    w32(buf, gnuHashOff + 12, 6); // bloom_shift
+    w64(buf, gnuHashOff + 16, 1); // bloom[0]
+    if (opts.gnuEmptyBuckets) {
+      w32(buf, gnuHashOff + 24, 0); // empty bucket[0] = 0
+    } else {
+      w32(buf, gnuHashOff + 24, symoffset); // bucket[0] = symoffset
+      for (let idx = symoffset; idx <= lastIdx; idx++) {
+        w32(buf, gnuHashOff + 28 + (idx - symoffset) * 4, idx === lastIdx ? 1 : 0);
+      }
+    }
+
+    // Build PT_DYNAMIC entries
+    const dynEntries: [number, number][] = [
+      [6, rwVa + (dynsymOff - rwOff)], // DT_SYMTAB
+      [11, opts.dtSyment ?? 24],       // DT_SYMENT
+    ];
+    if (opts.dupConflictingDtSymtab) {
+      dynEntries.push([6, rwVa + (dynsymOff - rwOff) + 24]);
+    }
+    if (opts.includeSysvHash) {
+      dynEntries.push([4, rwVa + (hashOff - rwOff)]); // DT_HASH
+    }
+    if (opts.includeGnuHash) {
+      dynEntries.push([0x6ffffef5, rwVa + (gnuHashOff - rwOff)]); // DT_GNU_HASH
+    }
+    dynEntries.push([0, 0]);
+    for (let i = 0; i < dynEntries.length; i++) {
+      w64(buf, dynOff + i * 16, dynEntries[i]![0]);
+      w64(buf, dynOff + i * 16 + 8, dynEntries[i]![1]);
+    }
+    const dynBytes = dynEntries.length * 16;
+    // PT_DYNAMIC phdr #3
+    w32(buf, 232, 2); w32(buf, 236, 6);
+    w64(buf, 240, dynOff); w64(buf, 248, dynOff); w64(buf, 256, dynOff);
+    w64(buf, 264, dynBytes); w64(buf, 272, dynBytes); w64(buf, 280, 8);
+    if (opts.secondPtDynamic) {
+      w32(buf, 288, 2); w32(buf, 292, 6);
+      w64(buf, 296, dynOff); w64(buf, 304, dynOff); w64(buf, 312, dynOff);
+      w64(buf, 320, dynBytes); w64(buf, 328, dynBytes); w64(buf, 336, 8);
+    }
+
+    // Populate .symtab (fn_target local, caller global) + .strtab + .shstrtab
+    for (let i = 0; i < strtab.length; i++) buf[strtabOff + i] = strtab.charCodeAt(i);
+    for (let i = 0; i < shstr.length; i++) buf[shstrOff + i] = shstr.charCodeAt(i);
+    // sym 1: fn_target (local)
+    w32(buf, symtabOff + 24, 1); buf[symtabOff + 28] = 0x02; w16(buf, symtabOff + 30, 1);
+    w64(buf, symtabOff + 32, 0x1000); w64(buf, symtabOff + 40, 8);
+    // sym 2: caller (global)
+    w32(buf, symtabOff + 48, 11); buf[symtabOff + 52] = 0x12; w16(buf, symtabOff + 54, 1);
+    w64(buf, symtabOff + 56, 0x1008); w64(buf, symtabOff + 64, 6);
+
+    const putSh = (idx: number, name: number, type: number, flags: number, addr: number, off: number, size: number, link: number, info: number, ent: number): void => {
+      const p = shoff + idx * 64;
+      w32(buf, p, name); w32(buf, p + 4, type); w64(buf, p + 8, flags);
+      w64(buf, p + 16, addr); w64(buf, p + 24, off); w64(buf, p + 32, size);
+      w32(buf, p + 40, link); w32(buf, p + 44, info); w64(buf, p + 48, 8); w64(buf, p + 56, ent);
+    };
+    putSh(1, 1, 1, 6, 0x1000, codeOff, baseCode.length, 0, 0, 0);
+    putSh(2, 7, 2, 0, 0, symtabOff, 72, 3, 2, 24);
+    putSh(3, 15, 3, 0, 0, strtabOff, strtab.length, 0, 0, 0);
+    putSh(4, 23, 3, 0, 0, shstrOff, shstr.length, 0, 0, 0);
+    for (let i = 0; i < shtDynsyms.length; i++) {
+      const ds = shtDynsyms[i]!;
+      putSh(5 + i, 33, 11, 2, ds.off, ds.off, ds.size, 3, 1, ds.entsize);
+    }
+    return buf;
+  };
+
+  // Case 1 (Finding 6): Truncated SHT_DYNSYM (sh_size=24) placed at DT_SYMTAB offset while loader
+  //         exports fn_target at sym #2 (sized by DT_HASH=3) MUST fail closed (`elf-malformed`)!
+  const truncDynSysv = buildDynPie({
+    exportTargetAtSym2: true,
+    includeSysvHash: true,
+    shtDynsyms: [{ off: 0x2000, size: 24, entsize: 24 }],
+  });
+  const rTruncSysv = checkNativePatch(truncDynSysv, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rTruncSysv.ok, false, "truncated SHT_DYNSYM at DT_SYMTAB offset must fail closed");
+  if (!rTruncSysv.ok) assert.equal(rTruncSysv.code, "elf-malformed");
+
+  // Case 2: Truncated SHT_DYNSYM (sh_size=24) with DT_GNU_HASH ONLY (no DT_HASH) MUST fail closed!
+  const truncDynGnu = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    shtDynsyms: [{ off: 0x2000, size: 24, entsize: 24 }],
+  });
+  const rTruncGnu = checkNativePatch(truncDynGnu, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rTruncGnu.ok, false, "truncated SHT_DYNSYM against DT_GNU_HASH must fail closed");
+  if (!rTruncGnu.ok) assert.equal(rTruncGnu.code, "elf-malformed");
+
+  // Case 3: DT_GNU_HASH ONLY with NO SHT_DYNSYM section header at all (section-stripped dynsym)
+  //         exporting fn_target at sym #2 MUST refuse with `target-address-taken`!
+  const gnuOnlyExport = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    shtDynsyms: [],
+  });
+  const rGnuExport = checkNativePatch(gnuOnlyExport, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rGnuExport.ok, false, "DT_GNU_HASH-only binary exporting target must refuse with target-address-taken");
+  if (!rGnuExport.ok) assert.equal(rGnuExport.code, "target-address-taken");
+
+  // Case 4 (Positive control): DT_GNU_HASH ONLY with matching SHT_DYNSYM (72 B) and local fn_target -> PASSES!
+  const gnuOnlyClean = buildDynPie({
+    exportTargetAtSym2: false,
+    includeGnuHash: true,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rGnuClean = checkNativePatch(gnuOnlyClean, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rGnuClean.ok, true, rGnuClean.ok ? "" : `${rGnuClean.code}: ${rGnuClean.message}`);
+
+  // Case 5: Missing hash tables (DT_SYMTAB present, NEITHER DT_HASH nor DT_GNU_HASH) -> FAIL CLOSED (`elf-malformed`)!
+  const missingHash = buildDynPie({
+    exportTargetAtSym2: true,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rMissingHash = checkNativePatch(missingHash, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rMissingHash.ok, false, "DT_SYMTAB without DT_HASH or DT_GNU_HASH must fail closed");
+  if (!rMissingHash.ok) assert.equal(rMissingHash.code, "elf-malformed");
+
+  // Case 6: DT_HASH vs DT_GNU_HASH symbol-count disagreement (nchain=2 vs gnu=3) -> FAIL CLOSED (`elf-malformed`)!
+  const hashDisagree = buildDynPie({
+    exportTargetAtSym2: true,
+    includeSysvHash: true,
+    sysvNchain: 2,
+    includeGnuHash: true,
+    gnuChainLastIdx: 2,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rHashDisagree = checkNativePatch(hashDisagree, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rHashDisagree.ok, false, "disagreeing DT_HASH and DT_GNU_HASH counts must fail closed");
+  if (!rHashDisagree.ok) assert.equal(rHashDisagree.code, "elf-malformed");
+
+  // Case 7: Zero sh_size SHT_DYNSYM (sh_size=0, sh_entsize=24) alongside non-empty DT_SYMTAB -> FAIL CLOSED (`elf-malformed`)!
+  const zeroSizeDynsym = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    shtDynsyms: [{ off: 0x2000, size: 0, entsize: 24 }],
+  });
+  const rZeroSize = checkNativePatch(zeroSizeDynsym, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rZeroSize.ok, false, "zero sh_size SHT_DYNSYM must fail closed");
+  if (!rZeroSize.ok) assert.equal(rZeroSize.code, "elf-malformed");
+
+  // Case 8: Non-multiple-of-24 sh_size SHT_DYNSYM (sh_size=36) -> FAIL CLOSED (`elf-malformed`)!
+  const oddSizeDynsym = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    shtDynsyms: [{ off: 0x2000, size: 36, entsize: 24 }],
+  });
+  const rOddSize = checkNativePatch(oddSizeDynsym, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rOddSize.ok, false, "non-multiple-of-24 SHT_DYNSYM size must fail closed");
+  if (!rOddSize.ok) assert.equal(rOddSize.code, "elf-malformed");
+
+  // Case 9: Overlapping / aliased conflicting SHT_DYNSYM sections (one 72 B, one 24 B) -> FAIL CLOSED (`elf-malformed`)!
+  const aliasedDynsyms = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    shtDynsyms: [
+      { off: 0x2000, size: 72, entsize: 24 },
+      { off: 0x2000, size: 24, entsize: 24 },
+    ],
+  });
+  const rAliased = checkNativePatch(aliasedDynsyms, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rAliased.ok, false, "conflicting aliased SHT_DYNSYM headers must fail closed");
+  if (!rAliased.ok) assert.equal(rAliased.code, "elf-malformed");
+
+  // Case 10: Invalid DT_SYMENT (48 != 24) -> FAIL CLOSED (`elf-malformed`)!
+  const badDtSyment = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    dtSyment: 48,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rBadSyment = checkNativePatch(badDtSyment, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rBadSyment.ok, false, "DT_SYMENT != 24 must fail closed");
+  if (!rBadSyment.ok) assert.equal(rBadSyment.code, "elf-malformed");
+
+  // Case 11: Conflicting duplicate DT_SYMTAB tags inside one PT_DYNAMIC -> FAIL CLOSED (`elf-malformed`)!
+  const dupDtSymtab = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    dupConflictingDtSymtab: true,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rDupDtSym = checkNativePatch(dupDtSymtab, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rDupDtSym.ok, false, "conflicting duplicate DT_SYMTAB tags must fail closed");
+  if (!rDupDtSym.ok) assert.equal(rDupDtSym.code, "elf-malformed");
+
+  // Case 12: Multiple PT_DYNAMIC program headers -> FAIL CLOSED in BOTH checkNativePatch AND direct auditTargetAddressTaken!
+  const multiPtDyn = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    secondPtDynamic: true,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rMultiDyn = checkNativePatch(multiPtDyn, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rMultiDyn.ok, false, "multiple PT_DYNAMIC headers must fail closed");
+  const parsedClean = parseForeignElf(gnuOnlyClean);
+  assert.equal(parsedClean.ok, true);
+  if (parsedClean.ok) {
+    const directRes = auditTargetAddressTaken(multiPtDyn, parsedClean.elf, archById("linux-x86_64")!, 0x1000, 0x1008);
+    assert.equal(directRes.ok, false, "auditTargetAddressTaken must fail closed directly on multiple PT_DYNAMIC headers");
+    if (!directRes.ok) assert.equal(directRes.code, "elf-malformed");
+  }
+
+  // Case 13 (Review PRRT_kwDOSejWrM7LVXs7): Valid PIE with empty GNU-hash buckets (`buckets=[0]`,
+  //         `symoffset=1`) and trailing SHN_UNDEF dynamic symbols (`sh_size=72`, 3 entries) MUST be accepted!
+  const emptyBucketsValidPie = buildDynPie({
+    exportTargetAtSym2: false,
+    includeGnuHash: true,
+    gnuEmptyBuckets: true,
+    gnuTrailingUndef: true,
+    gnuSymOffset: 1,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rEmptyBucketsValid = checkNativePatch(emptyBucketsValidPie, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rEmptyBucketsValid.ok, true, rEmptyBucketsValid.ok ? "" : `${rEmptyBucketsValid.code}: ${rEmptyBucketsValid.message}`);
+
+  // Case 14: Valid PIE with BOTH DT_HASH (`nchain=3`) and empty-bucket DT_GNU_HASH (`symoffset=1`)
+  //          and trailing SHN_UNDEF dynamic symbols MUST also be accepted!
+  const emptyBucketsBothHashes = buildDynPie({
+    exportTargetAtSym2: false,
+    includeSysvHash: true,
+    sysvNchain: 3,
+    includeGnuHash: true,
+    gnuEmptyBuckets: true,
+    gnuTrailingUndef: true,
+    gnuSymOffset: 1,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rEmptyBucketsBoth = checkNativePatch(emptyBucketsBothHashes, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rEmptyBucketsBoth.ok, true, rEmptyBucketsBoth.ok ? "" : `${rEmptyBucketsBoth.code}: ${rEmptyBucketsBoth.message}`);
+
+  // Case 15: Empty GNU-hash buckets with a DEFINED trailing symbol past `symoffset` MUST still fail closed (`elf-malformed`)!
+  const emptyBucketsDefinedTail = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    gnuEmptyBuckets: true,
+    gnuTrailingUndef: false,
+    gnuSymOffset: 1,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rEmptyBucketsDef = checkNativePatch(emptyBucketsDefinedTail, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rEmptyBucketsDef.ok, false, "defined trailing symbol past empty-bucket DT_GNU_HASH symoffset must fail closed");
+  if (!rEmptyBucketsDef.ok) assert.equal(rEmptyBucketsDef.code, "elf-malformed");
+
+  // Case 16 (Security Review on 545f348): Forged lowered SysV DT_HASH nchain=2 (with matching shrunk
+  //         SHT_DYNSYM sh_size=48) where bucket[0]=2 still points past nchain to exported fn_target
+  //         at sym #2 MUST fail closed (`elf-malformed`)!
+  const forgedBucketElf = buildDynPie({
+    exportTargetAtSym2: true,
+    includeSysvHash: true,
+    sysvNchain: 2,
+    sysvBucket0: 2,
+    shtDynsyms: [{ off: 0x2000, size: 48, entsize: 24 }],
+  });
+  const rForgedBucket = checkNativePatch(forgedBucketElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rForgedBucket.ok, false, "forged DT_HASH bucket[0] >= nchain hiding exported sym #2 must fail closed");
+  if (!rForgedBucket.ok) assert.equal(rForgedBucket.code, "elf-malformed");
+
+  // Case 17: Forged lowered SysV DT_HASH nchain=2 (with matching shrunk SHT_DYNSYM sh_size=48) where
+  //         bucket[0]=1 is in bounds but chain[1]=2 points past nchain to exported sym #2 MUST fail closed!
+  const forgedChainElf = buildDynPie({
+    exportTargetAtSym2: true,
+    includeSysvHash: true,
+    sysvNchain: 2,
+    sysvBucket0: 1,
+    sysvChain1: 2,
+    shtDynsyms: [{ off: 0x2000, size: 48, entsize: 24 }],
+  });
+  const rForgedChain = checkNativePatch(forgedChainElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rForgedChain.ok, false, "forged DT_HASH chain[1] >= nchain hiding exported sym #2 must fail closed");
+  if (!rForgedChain.ok) assert.equal(rForgedChain.code, "elf-malformed");
+
+  // Case 18 (DoS regression on be56052): 2,000 duplicate SHT_DYNSYM section headers aliasing an
+  //         empty-bucket DT_GNU_HASH trailing-SHN_UNDEF table must deduplicate BEFORE the tail scan
+  //         so the table is scanned only once and completes rapidly.
+  const dupShtList: { off: number; size: number; entsize: number }[] = [];
+  for (let i = 0; i < 2000; i++) {
+    dupShtList.push({ off: 0x2000, size: 72, entsize: 24 });
+  }
+  const manyDupDynsymElf = buildDynPie({
+    exportTargetAtSym2: false,
+    includeGnuHash: true,
+    gnuEmptyBuckets: true,
+    gnuTrailingUndef: true,
+    gnuSymOffset: 1,
+    shtDynsyms: dupShtList,
+  });
+  const rManyDup = checkNativePatch(manyDupDynsymElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rManyDup.ok, true, rManyDup.ok ? "" : `${rManyDup.code}: ${rManyDup.message}`);
 });

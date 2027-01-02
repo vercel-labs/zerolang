@@ -522,8 +522,9 @@ type WasmCalleeClosureAnalysis = {
  * Traverses the transitive direct-call closure (`call` / `return_call`) starting at `rootFuncIdx`,
  * detecting bytecode call cycles (including cycles back to `callerFuncIndex` when >= 0) and
  * computing a canonical SHA-256 digest over `importedFuncCount`, `rootFuncIdx`, every reachable
- * defined function's index, type signature, and raw code body bytes, plus any external/indirect
- * call references.
+ * defined function's index, type signature, and raw code body bytes, every global read by the
+ * closure (including immutable global initializers and any globals transitively read by those
+ * init expressions), plus any external/indirect call references.
  */
 function analyzeWasmCalleeClosure(
   moduleBytes: readonly number[],
@@ -600,9 +601,32 @@ function analyzeWasmCalleeClosure(
     }
   }
 
+  const importedGlobals: { readonly module: string; readonly name: string; readonly valType: string; readonly mutable: boolean }[] = [];
+  for (let i = 0; i < mod.imports.length; i++) {
+    const im = mod.imports[i] as (typeof mod.imports)[number];
+    if (im.desc.kind === "global") {
+      importedGlobals.push({
+        module: im.module,
+        name: im.name,
+        valType: String(im.desc.globalType.valType),
+        mutable: im.desc.globalType.mutable,
+      });
+    }
+  }
+  const importedGlobalCount = importedGlobals.length;
+
+  const readGlobalsSet = new Set<number>();
+  const globalWorklist: number[] = [];
+  const enqueueGlobal = (gIdx: number): void => {
+    if (!readGlobalsSet.has(gIdx)) {
+      readGlobalsSet.add(gIdx);
+      globalWorklist.push(gIdx);
+    }
+  };
+
   reachable.sort((a, b) => a - b);
   const h = createHash("sha256");
-  h.update("zerolang-wasm-callee-closure-v1\0");
+  h.update("zerolang-wasm-callee-closure-v2\0");
   hashU32Le(h, importedFuncCount);
   hashU32Le(h, rootFuncIdx);
   hashU32Le(h, reachable.length);
@@ -630,6 +654,72 @@ function analyzeWasmCalleeClosure(
       buf[k] = (moduleBytes[body.bodyOffset + k] as number) & 0xff;
     }
     h.update(buf);
+    for (let j = 0; j < body.insns.length; j++) {
+      const ins = body.insns[j] as WasmInsn;
+      if (ins.mnemonic === "global.get" && ins.imm.kind === "u32") {
+        enqueueGlobal(ins.imm.value);
+      }
+    }
+  }
+  // Follow any `global.get` inside immutable defined global initializers (extended const exprs).
+  let gHead = 0;
+  while (gHead < globalWorklist.length) {
+    const gIdx = globalWorklist[gHead] as number;
+    gHead += 1;
+    const defGIdx = gIdx - importedGlobalCount;
+    if (defGIdx >= 0 && defGIdx < mod.globals.length) {
+      const g = mod.globals[defGIdx] as (typeof mod.globals)[number];
+      if (!g.globalType.mutable) {
+        for (let k = 0; k < g.init.length; k++) {
+          const initIns = g.init[k] as WasmInsn;
+          if (initIns.mnemonic === "global.get" && initIns.imm.kind === "u32") {
+            enqueueGlobal(initIns.imm.value);
+          }
+        }
+      }
+    }
+  }
+  const readGlobalsSorted = Array.from(readGlobalsSet).sort((a, b) => a - b);
+  hashU32Le(h, readGlobalsSorted.length);
+  for (let i = 0; i < readGlobalsSorted.length; i++) {
+    const gIdx = readGlobalsSorted[i] as number;
+    hashU32Le(h, gIdx);
+    if (gIdx >= 0 && gIdx < importedGlobalCount) {
+      const ig = importedGlobals[gIdx]!;
+      h.update((ig.mutable ? "imp-mut" : "imp-imm") + "\0");
+      h.update(ig.module + "\0");
+      h.update(ig.name + "\0");
+      h.update(ig.valType + "\0");
+    } else {
+      const defGIdx = gIdx - importedGlobalCount;
+      if (defGIdx >= 0 && defGIdx < mod.globals.length) {
+        const g = mod.globals[defGIdx] as (typeof mod.globals)[number];
+        if (!g.globalType.mutable) {
+          h.update("def-imm\0");
+          h.update(String(g.globalType.valType) + "\0");
+          hashU32Le(h, g.init.length);
+          for (let k = 0; k < g.init.length; k++) {
+            const initIns = g.init[k] as WasmInsn;
+            const len = initIns.length;
+            const off = initIns.offset;
+            const safeLen = off >= 0 && len >= 0 && off + len <= moduleBytes.length ? len : 0;
+            hashU32Le(h, safeLen);
+            if (safeLen > 0) {
+              const initBuf = Buffer.alloc(safeLen);
+              for (let b = 0; b < safeLen; b++) {
+                initBuf[b] = (moduleBytes[off + b] as number) & 0xff;
+              }
+              h.update(initBuf);
+            }
+          }
+        } else {
+          h.update("def-mut\0");
+          h.update(String(g.globalType.valType) + "\0");
+        }
+      } else {
+        h.update("oob\0");
+      }
+    }
   }
   const extSorted = Array.from(externalRefs).sort();
   hashU32Le(h, extSorted.length);

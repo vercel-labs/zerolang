@@ -522,6 +522,48 @@ test("ET_EXEC native patching: x86-64 & AArch64 in-place + new-segment positive 
   assert.equal(rAddr.ok, false);
   assert.equal(rAddr.code, "target-address-taken");
 
+  // 5b. Negative: ET_EXEC UNALIGNED static 64-bit function pointer (packed struct field at +1/+3/+5/+7)
+  //     must ALSO trigger target-address-taken in both check and apply unless allowDirectCallersOnly is set!
+  for (const unalignedOff of [1, 3, 5, 7]) {
+    const packedBuf = new Uint8Array(24);
+    packedBuf[0] = 0x55; // 1-byte tag field before packed function pointer
+    w64(packedBuf, unalignedOff, 0x401000);
+    const execUnaligned = buildSyntheticElf64({
+      machine: 62,
+      elfType: 2,
+      symbols: [
+        { name: "dbl_x64", bytes: x64Orig, binding: "local" },
+        { name: "caller_x64", bytes: callerX64, binding: "global" },
+      ],
+      extraRoData: Array.from(packedBuf),
+    });
+    const rUnaligned = checkNativePatch(execUnaligned, {
+      symbol: "dbl_x64",
+      replacementBytes: x64New,
+      placement: "new-segment",
+    });
+    assert.equal(rUnaligned.ok, false, `unaligned ET_EXEC pointer at offset +${String(unalignedOff)} must be refused`);
+    assert.equal(rUnaligned.code, "target-address-taken");
+
+    // With explicit allowDirectCallersOnly acknowledgment, check succeeds; stripping it before apply MUST fail closed!
+    const rAck = checkNativePatch(execUnaligned, {
+      symbol: "dbl_x64",
+      replacementBytes: x64New,
+      placement: "new-segment",
+      allowDirectCallersOnly: true,
+    });
+    assert.equal(rAck.ok, true, rAck.ok ? "" : `${rAck.code}: ${rAck.message}`);
+    if (rAck.ok) {
+      const strippedManifest = { ...rAck.proposed_manifest, direct_callers_only: false };
+      const rApplyNoAck = applyNativePatch(execUnaligned, strippedManifest);
+      assert.equal(rApplyNoAck.ok, false, `apply must refuse unaligned ET_EXEC pointer at +${String(unalignedOff)} without partial-patch ack`);
+      if (!rApplyNoAck.ok) assert.equal(rApplyNoAck.code, "target-address-taken");
+
+      const rApplyAck = applyNativePatch(execUnaligned, rAck.proposed_manifest);
+      assert.equal(rApplyAck.ok, true, rApplyAck.ok ? "" : `${rApplyAck.code}: ${rApplyAck.message}`);
+    }
+  }
+
   // 6. Negative: ET_EXEC absolute `mov eax, 0x401000` triggers target-address-taken (`abs-imm-addr`)
   const immCaller = [0xb8, 0x00, 0x10, 0x40, 0x00, 0xc3]; // mov eax, 0x401000; ret
   const execImmTaken = buildSyntheticElf64({

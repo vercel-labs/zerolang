@@ -1211,7 +1211,7 @@ export function stepX64FpInsn(ins: X64DecodedInsn, ctx: X64FpStepContext): Nativ
     const toSort: FpSort = baseOp === "cvtsi2ss" ? "f32" : "f64";
     const dstBits = toSort === "f32" ? 32 : 64;
     const merge128 = readVecSlice(mergeReg, 128, ctx);
-    const gprBw: 4 | 8 = (isVex ? ins.srcWidth : ins.opWidth) === 64 ? 8 : 4;
+    const gprBw: 4 | 8 = ins.srcWidth === 64 ? 8 : 4;
     const gv = hasMem ? ctx.loadMemOperand(ins, gprBw) : ctx.readGpr(gprSrc as string);
     if (merge128 === null || gv === null) return { handled: true, ok: false, code: "prove-unmodeled-insn", message: `cannot read ${op} operands` };
     const eb = toSort === "f32" ? "8 24" : "11 53";

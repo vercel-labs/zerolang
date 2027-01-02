@@ -64,6 +64,7 @@ const MAX_ADDRESS_TAKEN_REFS = 32;
 const MAX_RELOC_ENTRIES = 262_144;
 const MAX_ARM64_MAPPING_SYMS_SCAN = 262_144;
 const MAX_ARM64_MAPPING_SYMS_TOTAL = 65_536;
+const MAX_CALLSITE_AUDIT_WORK = 2_000_000;
 
 export type Elf64NewSegmentLayout = {
   pageSize: number;
@@ -391,6 +392,7 @@ export function collectRelocTargetVaRanges(
   const ranges: { start: number; end: number }[] = [];
   const meta = readSectionTableMeta(elfBytes);
   if (meta === null) return { ok: true, ranges };
+  const seenTables = new Set<string>();
   let totalEntries = 0;
   for (let i = 0; i < meta.shnum; i++) {
     const p = meta.shoff + i * 64;
@@ -399,8 +401,19 @@ export function collectRelocTargetVaRanges(
     const shOff = readU64SafeLE(elfBytes, p + 24);
     const shSize = readU64SafeLE(elfBytes, p + 32);
     const shEntsize = readU64SafeLE(elfBytes, p + 56);
-    const ent = shEntsize !== null && shEntsize > 0 ? shEntsize : shType === SHT_RELA ? 24 : 16;
-    if (shOff === null || shSize === null || shOff + shSize > elfBytes.length || ent < 16) continue;
+    if (shOff === null || shSize === null || shOff + shSize > elfBytes.length) continue;
+    const expectedEnt = shType === SHT_RELA ? 24 : 16;
+    if (shSize > 0 && shEntsize !== expectedEnt) {
+      return {
+        ok: false,
+        code: "elf-malformed",
+        message: `relocation section #${String(i)} has sh_entsize ${String(shEntsize ?? -1)}, expected ${String(expectedEnt)}`,
+      };
+    }
+    const ent = expectedEnt;
+    const tableKey = `${String(shType)}:${String(shOff)}:${String(shSize)}:${String(ent)}`;
+    if (seenTables.has(tableKey)) continue;
+    seenTables.add(tableKey);
     const count = Math.floor(shSize / ent);
     totalEntries += count;
     if (totalEntries > MAX_RELOC_ENTRIES) {
@@ -442,9 +455,431 @@ export function auditTargetAddressTaken(
     if (refs.length < MAX_ADDRESS_TAKEN_REFS) refs.push(ref);
   };
 
+  const isExportedSymBind = (bind: number): boolean => bind === 1 || bind === 2 || bind === 10;
+
+  // Helper to scan a validated `[symFoff, symFoff + symCount * 24)` Elf64_Sym table for exports.
+  const scanElf64SymExports = (
+    symFoff: number,
+    symCount: number,
+    sourceLabel: string,
+  ): void => {
+    for (let k = 0; k < symCount; k++) {
+      const sOff = symFoff + k * 24;
+      const stInfo = elfBytes[sOff + 4] as number;
+      const bind = stInfo >>> 4;
+      const stShndx = readU16LE(elfBytes, sOff + 6);
+      const stVal = readU64SafeLE(elfBytes, sOff + 8);
+      if (stShndx !== 0 && stVal === targetVa && isExportedSymBind(bind)) {
+        pushRef({
+          kind: "dynsym-export",
+          vaddr: formatHexVa(targetVa),
+          detail: `exported in ${sourceLabel} entry #${String(k)}`,
+        });
+        break;
+      }
+    }
+  };
+
+  // Helper to derive Elf64 dynamic symbol count from a DT_GNU_HASH table.
+  // When all buckets are empty (`maxBucketSym === 0`), `symoffset` is only a lower bound because
+  // valid PIEs can carry trailing undefined dynamic symbols (`SHN_UNDEF`) past `symoffset`.
+  const deriveGnuHashSymCount = (
+    gnuHashVa: number,
+  ): { ok: true; count: number; isLowerBound: boolean } | { ok: false; code: string; message: string } => {
+    const hdrFoff = vaToFileOffsetInLoads(parsed.loadSegments, gnuHashVa, 16);
+    if (hdrFoff === null || hdrFoff + 16 > elfBytes.length) {
+      return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC DT_GNU_HASH ${formatHexVa(gnuHashVa)} header is outside mapped PT_LOAD` };
+    }
+    const nbuckets = readU32LE(elfBytes, hdrFoff + 0);
+    const symoffset = readU32LE(elfBytes, hdrFoff + 4);
+    const bloomSize = readU32LE(elfBytes, hdrFoff + 8);
+    if (bloomSize === 0) {
+      return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC DT_GNU_HASH bloom_size must be >= 1" };
+    }
+    if (nbuckets > MAX_RELOC_ENTRIES || bloomSize > MAX_RELOC_ENTRIES || symoffset > MAX_RELOC_ENTRIES) {
+      return { ok: false, code: "call-site-scan-limit", message: "PT_DYNAMIC DT_GNU_HASH header dimensions exceed scan limit" };
+    }
+    const fixedBytes = 16 + bloomSize * 8 + nbuckets * 4;
+    if (vaToFileOffsetInLoads(parsed.loadSegments, gnuHashVa, fixedBytes) === null || hdrFoff + fixedBytes > elfBytes.length) {
+      return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC DT_GNU_HASH bloom/buckets extend outside mapped PT_LOAD" };
+    }
+    const bucketsOff = hdrFoff + 16 + bloomSize * 8;
+    const chainsOff = bucketsOff + nbuckets * 4;
+    let maxBucketSym = 0;
+    for (let b = 0; b < nbuckets; b++) {
+      const idx = readU32LE(elfBytes, bucketsOff + b * 4);
+      if (idx === 0) continue;
+      if (idx < symoffset) {
+        return {
+          ok: false,
+          code: "elf-malformed",
+          message: `PT_DYNAMIC DT_GNU_HASH bucket[${String(b)}] index ${String(idx)} < symoffset ${String(symoffset)}`,
+        };
+      }
+      if (idx > MAX_RELOC_ENTRIES) {
+        return { ok: false, code: "call-site-scan-limit", message: `PT_DYNAMIC DT_GNU_HASH bucket index ${String(idx)} exceeds limit` };
+      }
+      if (idx > maxBucketSym) maxBucketSym = idx;
+    }
+    if (maxBucketSym === 0) {
+      return { ok: true, count: symoffset, isLowerBound: true };
+    }
+    let curIdx = maxBucketSym;
+    while (curIdx < MAX_RELOC_ENTRIES) {
+      const chainOffsetFromTable = 16 + bloomSize * 8 + nbuckets * 4 + (curIdx - symoffset) * 4;
+      const chainPos = chainsOff + (curIdx - symoffset) * 4;
+      if (
+        vaToFileOffsetInLoads(parsed.loadSegments, gnuHashVa + chainOffsetFromTable, 4) === null ||
+        chainPos + 4 > elfBytes.length
+      ) {
+        return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC DT_GNU_HASH chain extends outside mapped PT_LOAD without terminator" };
+      }
+      const chainVal = readU32LE(elfBytes, chainPos);
+      if ((chainVal & 1) !== 0) {
+        return { ok: true, count: curIdx + 1, isLowerBound: false };
+      }
+      curIdx += 1;
+    }
+    return { ok: false, code: "call-site-scan-limit", message: `PT_DYNAMIC DT_GNU_HASH symbol count exceeds ${String(MAX_RELOC_ENTRIES)}` };
+  };
+
+  // Step 1: Always derive the loader's dynamic view FIRST from PT_DYNAMIC, completely independent
+  // of section headers, so truncated/missing/aliased SHT_DYNSYM headers can never shrink the audit.
+  let hasPtDynamic = false;
+  let loaderDynsym: { readonly fileOffset: number; readonly count: number; readonly bytes: number; readonly isLowerBound: boolean } | null = null;
+  const ePhoffDyn = readU64SafeLE(elfBytes, 32);
+  const ePhnumDyn = readU16LE(elfBytes, 56);
+  if (ePhoffDyn !== null && ePhnumDyn > 0 && ePhoffDyn + ePhnumDyn * 56 <= elfBytes.length) {
+    let ptDynCount = 0;
+    for (let pi = 0; pi < ePhnumDyn; pi++) {
+      const phOff = ePhoffDyn + pi * 56;
+      if (readU32LE(elfBytes, phOff) !== 2) continue; // PT_DYNAMIC = 2
+      ptDynCount += 1;
+      if (ptDynCount > 1) {
+        return {
+          ok: false,
+          code: "elf-malformed",
+          message: "multiple PT_DYNAMIC program headers are not permitted",
+        };
+      }
+      hasPtDynamic = true;
+      const dOff = readU64SafeLE(elfBytes, phOff + 8);
+      const dVaddr = readU64SafeLE(elfBytes, phOff + 16);
+      const dSize = readU64SafeLE(elfBytes, phOff + 32);
+      if (dOff === null || dVaddr === null || dSize === null || dSize === 0 || dOff + dSize > elfBytes.length) {
+        return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC program header is truncated or out of file bounds" };
+      }
+      const mappedDynOff = vaToFileOffsetInLoads(parsed.loadSegments, dVaddr, dSize);
+      if (mappedDynOff === null || mappedDynOff !== dOff) {
+        return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC program header does not match mapped PT_LOAD bytes" };
+      }
+      const seenDynTags = new Map<number, number>();
+      const recordUniqueTag = (tag: number, val: number): { ok: true } | { ok: false; code: string; message: string } => {
+        const prev = seenDynTags.get(tag);
+        if (prev !== undefined && prev !== val) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `PT_DYNAMIC contains conflicting duplicate tag ${String(tag)}`,
+          };
+        }
+        seenDynTags.set(tag, val);
+        return { ok: true };
+      };
+
+      let dtHash: number | null = null;
+      let dtGnuHash: number | null = null;
+      let dtSymtab: number | null = null;
+      let dtSyment: number | null = null;
+      let dtRela: number | null = null;
+      let dtRelaSz: number | null = null;
+      let dtRelaEnt: number | null = null;
+      let dtJmpRel: number | null = null;
+      let dtPltRelSz: number | null = null;
+      let dtPltRel: number | null = null;
+      let dtRelr: number | null = null;
+      let dtRelrSz: number | null = null;
+      let dtRelrEnt: number | null = null;
+      let dtInitArr: number | null = null;
+      let dtInitArrSz: number | null = null;
+      let dtFiniArr: number | null = null;
+      let dtFiniArrSz: number | null = null;
+      let dtPreInitArr: number | null = null;
+      let dtPreInitArrSz: number | null = null;
+      const uniqueTags = new Set([2, 4, 6, 7, 8, 9, 11, 20, 23, 25, 26, 27, 28, 32, 33, 35, 36, 37, 0x6ffffef5]);
+
+      for (let off = dOff; off + 16 <= dOff + dSize; off += 16) {
+        const tag = readU64SafeLE(elfBytes, off);
+        const val = readU64SafeLE(elfBytes, off + 8);
+        if (tag === null || tag === 0) break;
+        if (val === null) {
+          if (uniqueTags.has(tag)) {
+            return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC tag ${String(tag)} value exceeds safe integer range` };
+          }
+          continue;
+        }
+        if (uniqueTags.has(tag)) {
+          const uniq = recordUniqueTag(tag, val);
+          if (uniq.ok === false) return uniq;
+        }
+        if (tag === 4) dtHash = val;
+        else if (tag === 0x6ffffef5) dtGnuHash = val;
+        else if (tag === 6) dtSymtab = val;
+        else if (tag === 11) dtSyment = val;
+        else if (tag === 7) dtRela = val;
+        else if (tag === 8) dtRelaSz = val;
+        else if (tag === 9) dtRelaEnt = val;
+        else if (tag === 23) dtJmpRel = val;
+        else if (tag === 2) dtPltRelSz = val;
+        else if (tag === 20) dtPltRel = val;
+        else if (tag === 36) dtRelr = val;
+        else if (tag === 35) dtRelrSz = val;
+        else if (tag === 37) dtRelrEnt = val;
+        else if (tag === 25) dtInitArr = val;
+        else if (tag === 27) dtInitArrSz = val;
+        else if (tag === 26) dtFiniArr = val;
+        else if (tag === 28) dtFiniArrSz = val;
+        else if (tag === 32) dtPreInitArr = val;
+        else if (tag === 33) dtPreInitArrSz = val;
+      }
+
+      if (dtSyment !== null && dtSyment !== 24) {
+        return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC DT_SYMENT is ${String(dtSyment)}, expected 24` };
+      }
+      if (dtRelaEnt !== null && dtRelaEnt !== 24) {
+        return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC DT_RELAENT is ${String(dtRelaEnt)}, expected 24` };
+      }
+      if (dtRelrEnt !== null && dtRelrEnt !== 8) {
+        return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC DT_RELRENT is ${String(dtRelrEnt)}, expected 8` };
+      }
+      if (dtPltRel !== null && dtPltRel !== 7) {
+        return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC DT_PLTREL is ${String(dtPltRel)}, expected 7 (DT_RELA)` };
+      }
+      if (
+        (dtRela !== null && dtRelaSz === null) ||
+        (dtJmpRel !== null && dtPltRelSz === null) ||
+        (dtRelr !== null && dtRelrSz === null) ||
+        (dtInitArr !== null && dtInitArrSz === null) ||
+        (dtFiniArr !== null && dtFiniArrSz === null) ||
+        (dtPreInitArr !== null && dtPreInitArrSz === null)
+      ) {
+        return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC declares a relocation or init/fini table without its matching size tag" };
+      }
+
+      if (dtSymtab !== null) {
+        let sysvCount: number | null = null;
+        if (dtHash !== null) {
+          const hashFoff = vaToFileOffsetInLoads(parsed.loadSegments, dtHash, 8);
+          if (hashFoff === null || hashFoff + 8 > elfBytes.length) {
+            return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC DT_HASH ${formatHexVa(dtHash)} is outside mapped PT_LOAD` };
+          }
+          const nbucket = readU32LE(elfBytes, hashFoff + 0);
+          const nchain = readU32LE(elfBytes, hashFoff + 4);
+          if (nbucket === 0 || nchain === 0) {
+            return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC DT_HASH nbucket and nchain must be non-zero" };
+          }
+          if (nbucket > MAX_RELOC_ENTRIES || nchain > MAX_RELOC_ENTRIES) {
+            return { ok: false, code: "call-site-scan-limit", message: `PT_DYNAMIC DT_HASH dimensions exceed ${String(MAX_RELOC_ENTRIES)}` };
+          }
+          const hashBytes = 8 + (nbucket + nchain) * 4;
+          if (vaToFileOffsetInLoads(parsed.loadSegments, dtHash, hashBytes) === null || hashFoff + hashBytes > elfBytes.length) {
+            return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC DT_HASH table extends outside mapped PT_LOAD" };
+          }
+          // Validate every SysV DT_HASH bucket and chain entry stays strictly < nchain so a forged
+          // lowered nchain (with a shrunk SHT_DYNSYM) cannot hide reachable exports past nchain.
+          const sysvBucketsOff = hashFoff + 8;
+          const sysvChainsOff = sysvBucketsOff + nbucket * 4;
+          for (let b = 0; b < nbucket; b++) {
+            const symIdx = readU32LE(elfBytes, sysvBucketsOff + b * 4);
+            if (symIdx >= nchain) {
+              return {
+                ok: false,
+                code: "elf-malformed",
+                message: `PT_DYNAMIC DT_HASH bucket[${String(b)}] index ${String(symIdx)} >= nchain (${String(nchain)})`,
+              };
+            }
+          }
+          for (let c = 0; c < nchain; c++) {
+            const nextIdx = readU32LE(elfBytes, sysvChainsOff + c * 4);
+            if (nextIdx >= nchain) {
+              return {
+                ok: false,
+                code: "elf-malformed",
+                message: `PT_DYNAMIC DT_HASH chain[${String(c)}] index ${String(nextIdx)} >= nchain (${String(nchain)})`,
+              };
+            }
+          }
+          sysvCount = nchain;
+        }
+        let gnuCount: number | null = null;
+        let gnuIsLowerBound = false;
+        if (dtGnuHash !== null) {
+          const gRes = deriveGnuHashSymCount(dtGnuHash);
+          if (gRes.ok === false) return gRes;
+          gnuCount = gRes.count;
+          gnuIsLowerBound = gRes.isLowerBound;
+        }
+        if (sysvCount === null && gnuCount === null) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: "PT_DYNAMIC declares DT_SYMTAB without a valid DT_HASH or DT_GNU_HASH table to bound exported symbols",
+          };
+        }
+        if (sysvCount !== null && gnuCount !== null) {
+          if (gnuIsLowerBound ? sysvCount < gnuCount : sysvCount !== gnuCount) {
+            return {
+              ok: false,
+              code: "elf-malformed",
+              message: `PT_DYNAMIC DT_HASH symbol count (${String(sysvCount)}) disagrees with DT_GNU_HASH (${String(gnuCount)})`,
+            };
+          }
+        }
+        const loaderCount = sysvCount !== null ? sysvCount : (gnuCount as number);
+        const loaderIsLowerBound = sysvCount === null && gnuIsLowerBound;
+        if (loaderCount === 0) {
+          return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC DT_SYMTAB derived symbol count must be >= 1" };
+        }
+        const loaderBytes = loaderCount * 24;
+        const dtSymFoff = vaToFileOffsetInLoads(parsed.loadSegments, dtSymtab, loaderBytes);
+        if (dtSymFoff === null || dtSymFoff + loaderBytes > elfBytes.length) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `PT_DYNAMIC DT_SYMTAB (${String(loaderCount)} entries at ${formatHexVa(dtSymtab)}) extends outside mapped PT_LOAD`,
+          };
+        }
+        loaderDynsym = { fileOffset: dtSymFoff, count: loaderCount, bytes: loaderBytes, isLowerBound: loaderIsLowerBound };
+        // ALWAYS audit the full loader symbol table regardless of section headers.
+        scanElf64SymExports(dtSymFoff, loaderCount, "PT_DYNAMIC DT_SYMTAB");
+      }
+
+      const scanDynRelaTable = (va: number | null, sz: number | null, label: string): { ok: true } | { ok: false; code: string; message: string } => {
+        if (va === null || sz === null || sz === 0) return { ok: true };
+        if (sz % 24 !== 0) {
+          return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC ${label} size (${String(sz)}) is not a multiple of 24` };
+        }
+        const count = Math.floor(sz / 24);
+        if (count > MAX_RELOC_ENTRIES) {
+          return { ok: false, code: "reloc-scan-limit", message: `PT_DYNAMIC ${label} exceeds ${String(MAX_RELOC_ENTRIES)} entries` };
+        }
+        const foff = vaToFileOffsetInLoads(parsed.loadSegments, va, sz);
+        if (foff === null || foff + sz > elfBytes.length) {
+          return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC ${label} extends outside mapped PT_LOAD` };
+        }
+        for (let k = 0; k < count; k++) {
+          const rPos = foff + k * 24;
+          const rOffset = readU64SafeLE(elfBytes, rPos);
+          const rSym = readU32LE(elfBytes, rPos + 12);
+          const rAddend = readU64SafeLE(elfBytes, rPos + 16);
+          if (rSym === 0 && rAddend === targetVa) {
+            pushRef({
+              kind: "reloc-rela",
+              vaddr: rOffset !== null ? formatHexVa(rOffset) : "0x0",
+              detail: `PT_DYNAMIC ${label} addend equals target ${formatHexVa(targetVa)}`,
+            });
+          } else if (rSym > 0 && loaderDynsym !== null && rSym < loaderDynsym.count) {
+            const sp = loaderDynsym.fileOffset + rSym * 24;
+            const stShndx = readU16LE(elfBytes, sp + 6);
+            const stVal = readU64SafeLE(elfBytes, sp + 8);
+            if (stShndx !== 0 && stVal === targetVa) {
+              pushRef({
+                kind: "reloc-rela",
+                vaddr: rOffset !== null ? formatHexVa(rOffset) : "0x0",
+                detail: `PT_DYNAMIC ${label} references DT_SYMTAB #${String(rSym)} at ${formatHexVa(targetVa)}`,
+              });
+            }
+          }
+        }
+        return { ok: true };
+      };
+      const relaDynRes = scanDynRelaTable(dtRela, dtRelaSz, "DT_RELA");
+      if (relaDynRes.ok === false) return relaDynRes;
+      if (dtJmpRel !== null && dtPltRelSz !== null && dtPltRelSz > 0 && (dtPltRel === null || dtPltRel === 7)) {
+        const jmpRes = scanDynRelaTable(dtJmpRel, dtPltRelSz, "DT_JMPREL");
+        if (jmpRes.ok === false) return jmpRes;
+      }
+
+      if (dtRelr !== null && dtRelrSz !== null && dtRelrSz > 0) {
+        if (dtRelrSz % 8 !== 0) {
+          return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC DT_RELR size (${String(dtRelrSz)}) is not a multiple of 8` };
+        }
+        const count = Math.floor(dtRelrSz / 8);
+        if (count > MAX_RELOC_ENTRIES) {
+          return { ok: false, code: "reloc-scan-limit", message: `PT_DYNAMIC DT_RELR exceeds ${String(MAX_RELOC_ENTRIES)} entries` };
+        }
+        const foff = vaToFileOffsetInLoads(parsed.loadSegments, dtRelr, dtRelrSz);
+        if (foff === null || foff + dtRelrSz > elfBytes.length) {
+          return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC DT_RELR extends outside mapped PT_LOAD" };
+        }
+        let where = 0;
+        const checkSlot = (slotVa: number): void => {
+          const sfo = vaToFileOffsetInLoads(parsed.loadSegments, slotVa, 8);
+          if (sfo !== null && sfo + 8 <= elfBytes.length && readU64SafeLE(elfBytes, sfo) === targetVa) {
+            pushRef({ kind: "reloc-relr", vaddr: formatHexVa(slotVa), detail: `PT_DYNAMIC DT_RELR pointer equals ${formatHexVa(targetVa)}` });
+          }
+        };
+        for (let k = 0; k < count; k++) {
+          const lo = readU32LE(elfBytes, foff + k * 8);
+          const hi = readU32LE(elfBytes, foff + k * 8 + 4);
+          if ((lo & 1) === 0) {
+            const addr = readU64SafeLE(elfBytes, foff + k * 8);
+            if (addr !== null) { checkSlot(addr); where = addr + 8; }
+          } else {
+            for (let bit = 1; bit < 32; bit++) if (((lo >>> bit) & 1) !== 0) checkSlot(where + (bit - 1) * 8);
+            for (let bit = 0; bit < 32; bit++) if (((hi >>> bit) & 1) !== 0) checkSlot(where + (31 + bit) * 8);
+            where += 63 * 8;
+          }
+        }
+      }
+
+      const scanDynPtrArray = (va: number | null, sz: number | null, label: string): { ok: true } | { ok: false; code: string; message: string } => {
+        if (va === null || sz === null || sz === 0) return { ok: true };
+        if (sz % 8 !== 0) {
+          return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC ${label} size (${String(sz)}) is not a multiple of 8` };
+        }
+        const count = Math.floor(sz / 8);
+        if (count > MAX_RELOC_ENTRIES) {
+          return { ok: false, code: "call-site-scan-limit", message: `PT_DYNAMIC ${label} exceeds ${String(MAX_RELOC_ENTRIES)} entries` };
+        }
+        const foff = vaToFileOffsetInLoads(parsed.loadSegments, va, sz);
+        if (foff === null || foff + sz > elfBytes.length) {
+          return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC ${label} extends outside mapped PT_LOAD` };
+        }
+        for (let k = 0; k < count; k++) {
+          if (readU64SafeLE(elfBytes, foff + k * 8) === targetVa) {
+            pushRef({ kind: "init-fini-array", vaddr: formatHexVa(va + k * 8), detail: `PT_DYNAMIC ${label} entry points to ${formatHexVa(targetVa)}` });
+          }
+        }
+        return { ok: true };
+      };
+      const initArrRes = scanDynPtrArray(dtInitArr, dtInitArrSz, "DT_INIT_ARRAY");
+      if (initArrRes.ok === false) return initArrRes;
+      const finiArrRes = scanDynPtrArray(dtFiniArr, dtFiniArrSz, "DT_FINI_ARRAY");
+      if (finiArrRes.ok === false) return finiArrRes;
+      const preInitArrRes = scanDynPtrArray(dtPreInitArr, dtPreInitArrSz, "DT_PREINIT_ARRAY");
+      if (preInitArrRes.ok === false) return preInitArrRes;
+    }
+  }
+
+  // Step 2: Also audit EVERY section header (SHT_DYNSYM, SHT_RELA, SHT_RELR, init/fini arrays),
+  // taking the union with the loader view and failing closed whenever section headers disagree
+  // with the loader view or with each other in offset, extent, or entry size.
+  const eShoffAudit = readU64SafeLE(elfBytes, 40);
   const meta = readSectionTableMeta(elfBytes);
+  if (eShoffAudit !== null && eShoffAudit !== 0 && meta === null) {
+    return {
+      ok: false,
+      code: "elf-malformed",
+      message: "ELF declares e_shoff != 0 with an unreadable or truncated section header table",
+    };
+  }
   if (meta !== null) {
+    const seenAuditSecs = new Set<string>();
+    let firstDynsymSpan: { readonly off: number; readonly size: number } | null = null;
     let totalRelocs = 0;
+    let totalDynsym = 0;
+    let totalInitArr = 0;
     for (let i = 0; i < meta.shnum; i++) {
       const p = meta.shoff + i * 64;
       const shType = readU32LE(elfBytes, p + 4);
@@ -452,32 +887,115 @@ export function auditTargetAddressTaken(
       const shSize = readU64SafeLE(elfBytes, p + 32);
       const shLink = readU32LE(elfBytes, p + 40);
       const shEntsize = readU64SafeLE(elfBytes, p + 56);
-      if (shOff === null || shSize === null || shOff + shSize > elfBytes.length) continue;
+      const isAuditSec =
+        shType === SHT_DYNSYM ||
+        shType === SHT_RELA ||
+        shType === SHT_RELR ||
+        shType === SHT_INIT_ARRAY ||
+        shType === SHT_FINI_ARRAY ||
+        shType === SHT_PREINIT_ARRAY;
+      if (!isAuditSec) continue;
+      if (shOff === null || shSize === null || shOff + shSize > elfBytes.length) {
+        return {
+          ok: false,
+          code: "elf-malformed",
+          message: `audit section #${String(i)} (type ${String(shType)}) extends outside file bounds`,
+        };
+      }
 
-      // 1. `.dynsym` exports
+      // 1. `.dynsym` exports: validate sh_entsize === 24 and exact multiple of 24 (even if sh_size === 0),
+      //    cross-check offset & extent against PT_DYNAMIC DT_SYMTAB and all other SHT_DYNSYM headers.
       if (shType === SHT_DYNSYM) {
-        const ent = shEntsize !== null && shEntsize >= 24 ? shEntsize : 24;
+        if (shEntsize !== 24) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `.dynsym section #${String(i)} has sh_entsize ${String(shEntsize ?? -1)}, expected 24`,
+          };
+        }
+        if (shSize % 24 !== 0) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `.dynsym section #${String(i)} sh_size (${String(shSize)}) is not a multiple of 24`,
+          };
+        }
+        if (loaderDynsym !== null) {
+          const sizeDisagrees = loaderDynsym.isLowerBound
+            ? shSize < loaderDynsym.bytes
+            : shSize !== loaderDynsym.bytes;
+          if (shOff !== loaderDynsym.fileOffset || sizeDisagrees) {
+            return {
+              ok: false,
+              code: "elf-malformed",
+              message: `SHT_DYNSYM #${String(i)} [0x${shOff.toString(16)}, +${String(shSize)}) disagrees with PT_DYNAMIC DT_SYMTAB [0x${loaderDynsym.fileOffset.toString(16)}, +${String(loaderDynsym.bytes)})`,
+            };
+          }
+        } else if (hasPtDynamic) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `SHT_DYNSYM #${String(i)} is present but PT_DYNAMIC declares no DT_SYMTAB`,
+          };
+        }
+        if (firstDynsymSpan !== null) {
+          if (shOff !== firstDynsymSpan.off || shSize !== firstDynsymSpan.size) {
+            return {
+              ok: false,
+              code: "elf-malformed",
+              message: `conflicting SHT_DYNSYM #${String(i)} [0x${shOff.toString(16)}, +${String(shSize)}) disagrees with earlier SHT_DYNSYM [0x${firstDynsymSpan.off.toString(16)}, +${String(firstDynsymSpan.size)})`,
+            };
+          }
+        } else {
+          firstDynsymSpan = { off: shOff, size: shSize };
+        }
+        const ent = 24;
+        const secKey = `dynsym:${String(shOff)}:${String(shSize)}:${String(ent)}`;
+        if (seenAuditSecs.has(secKey)) continue;
+        seenAuditSecs.add(secKey);
         const count = Math.floor(shSize / ent);
-        for (let k = 0; k < count; k++) {
-          const sOff = shOff + k * ent;
-          const stInfo = elfBytes[sOff + 4] as number;
-          const bind = stInfo >>> 4;
-          const stShndx = readU16LE(elfBytes, sOff + 6);
-          const stVal = readU64SafeLE(elfBytes, sOff + 8);
-          if (stShndx !== 0 && stVal === targetVa && (bind === 1 || bind === 2)) {
-            pushRef({
-              kind: "dynsym-export",
-              vaddr: formatHexVa(targetVa),
-              detail: `exported in .dynsym entry #${String(k)}`,
-            });
-            break;
+        totalDynsym += count;
+        if (totalDynsym > MAX_RELOC_ENTRIES) {
+          return { ok: false, code: "call-site-scan-limit", message: `dynsym audit exceeded ${String(MAX_RELOC_ENTRIES)} entries` };
+        }
+        // When GNU-hash buckets are empty (`isLowerBound`), any trailing entries past `symoffset`
+        // must be undefined (`SHN_UNDEF`); run once per distinct deduplicated dynsym table.
+        if (loaderDynsym !== null && loaderDynsym.isLowerBound && shSize > loaderDynsym.bytes) {
+          for (let k = loaderDynsym.count; k < count; k++) {
+            const sOff = shOff + k * 24;
+            const stShndx = readU16LE(elfBytes, sOff + 6);
+            if (stShndx !== 0) {
+              return {
+                ok: false,
+                code: "elf-malformed",
+                message: `SHT_DYNSYM #${String(i)} entry #${String(k)} past empty-bucket DT_GNU_HASH symoffset is defined (shndx=${String(stShndx)})`,
+              };
+            }
           }
         }
+        scanElf64SymExports(shOff, count, `.dynsym #${String(i)}`);
       }
 
       // 2. `.rela.*` relocations referencing `targetVa` via addend or linked symbol
       if (shType === SHT_RELA) {
-        const ent = shEntsize !== null && shEntsize >= 24 ? shEntsize : 24;
+        if (shSize > 0 && shEntsize !== 24) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `SHT_RELA section #${String(i)} has sh_entsize ${String(shEntsize ?? -1)}, expected 24`,
+          };
+        }
+        if (shSize % 24 !== 0) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `SHT_RELA section #${String(i)} sh_size (${String(shSize)}) is not a multiple of 24`,
+          };
+        }
+        const ent = 24;
+        const secKey = `rela:${String(shOff)}:${String(shSize)}:${String(shLink)}:${String(ent)}`;
+        if (seenAuditSecs.has(secKey)) continue;
+        seenAuditSecs.add(secKey);
         const count = Math.floor(shSize / ent);
         totalRelocs += count;
         if (totalRelocs > MAX_RELOC_ENTRIES) {
@@ -485,16 +1003,22 @@ export function auditTargetAddressTaken(
         }
         let symOff: number | null = null;
         let symSize = 0;
-        let symEnt = 24;
+        const symEnt = 24;
         if (shLink > 0 && shLink < meta.shnum) {
           const lp = meta.shoff + shLink * 64;
           const lOff = readU64SafeLE(elfBytes, lp + 24);
           const lSize = readU64SafeLE(elfBytes, lp + 32);
           const lEnt = readU64SafeLE(elfBytes, lp + 56);
           if (lOff !== null && lSize !== null && lOff + lSize <= elfBytes.length) {
+            if (lSize > 0 && lEnt !== 24) {
+              return {
+                ok: false,
+                code: "elf-malformed",
+                message: `symbol table #${String(shLink)} linked by SHT_RELA #${String(i)} has sh_entsize ${String(lEnt ?? -1)}, expected 24`,
+              };
+            }
             symOff = lOff;
             symSize = lSize;
-            if (lEnt !== null && lEnt >= 24) symEnt = lEnt;
           }
         }
         for (let k = 0; k < count; k++) {
@@ -525,6 +1049,23 @@ export function auditTargetAddressTaken(
 
       // 2b. `.relr.dyn` compact relative relocations
       if (shType === SHT_RELR) {
+        if (shSize > 0 && shEntsize !== 0 && shEntsize !== 8) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `SHT_RELR section #${String(i)} has sh_entsize ${String(shEntsize ?? -1)}, expected 8`,
+          };
+        }
+        if (shSize % 8 !== 0) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `SHT_RELR section #${String(i)} sh_size (${String(shSize)}) is not a multiple of 8`,
+          };
+        }
+        const secKey = `relr:${String(shOff)}:${String(shSize)}:8`;
+        if (seenAuditSecs.has(secKey)) continue;
+        seenAuditSecs.add(secKey);
         const count = Math.floor(shSize / 8);
         totalRelocs += count;
         if (totalRelocs > MAX_RELOC_ENTRIES) {
@@ -567,7 +1108,28 @@ export function auditTargetAddressTaken(
 
       // 3. `.init_array` / `.fini_array` / `.preinit_array`
       if (shType === SHT_INIT_ARRAY || shType === SHT_FINI_ARRAY || shType === SHT_PREINIT_ARRAY) {
+        if (shSize > 0 && shEntsize !== 0 && shEntsize !== 8) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `init/fini array section #${String(i)} has sh_entsize ${String(shEntsize ?? -1)}, expected 8`,
+          };
+        }
+        if (shSize % 8 !== 0) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `init/fini array section #${String(i)} sh_size (${String(shSize)}) is not a multiple of 8`,
+          };
+        }
+        const secKey = `arr:${String(shType)}:${String(shOff)}:${String(shSize)}:8`;
+        if (seenAuditSecs.has(secKey)) continue;
+        seenAuditSecs.add(secKey);
         const count = Math.floor(shSize / 8);
+        totalInitArr += count;
+        if (totalInitArr > MAX_RELOC_ENTRIES) {
+          return { ok: false, code: "call-site-scan-limit", message: `init/fini array audit exceeded ${String(MAX_RELOC_ENTRIES)} entries` };
+        }
         for (let k = 0; k < count; k++) {
           const ptr = readU64SafeLE(elfBytes, shOff + k * 8);
           if (ptr === targetVa) {
@@ -579,99 +1141,6 @@ export function auditTargetAddressTaken(
           }
         }
       }
-    }
-  }
-
-  // 3b. Also scan PT_DYNAMIC directly (DT_RELA, DT_JMPREL, DT_RELR, DT_INIT_ARRAY, DT_FINI_ARRAY)
-  //     so section-stripped PIEs (`e_shoff === 0`) cannot bypass the address-taken audit.
-  const ePhoffDyn = readU64SafeLE(elfBytes, 32);
-  const ePhnumDyn = readU16LE(elfBytes, 56);
-  if (ePhoffDyn !== null && ePhnumDyn > 0 && ePhoffDyn + ePhnumDyn * 56 <= elfBytes.length) {
-    for (let pi = 0; pi < ePhnumDyn; pi++) {
-      const phOff = ePhoffDyn + pi * 56;
-      if (readU32LE(elfBytes, phOff) !== 2) continue; // PT_DYNAMIC = 2
-      const dOff = readU64SafeLE(elfBytes, phOff + 8);
-      const dSize = readU64SafeLE(elfBytes, phOff + 32);
-      if (dOff === null || dSize === null || dOff + dSize > elfBytes.length) continue;
-      let dtRela: number | null = null;
-      let dtRelaSz = 0;
-      let dtRelr: number | null = null;
-      let dtRelrSz = 0;
-      let dtInitArr: number | null = null;
-      let dtInitArrSz = 0;
-      let dtFiniArr: number | null = null;
-      let dtFiniArrSz = 0;
-      for (let off = dOff; off + 16 <= dOff + dSize; off += 16) {
-        const tag = readU64SafeLE(elfBytes, off);
-        const val = readU64SafeLE(elfBytes, off + 8);
-        if (tag === null || tag === 0) break;
-        if (val === null) continue;
-        if (tag === 7) dtRela = val;
-        else if (tag === 8) dtRelaSz = val;
-        else if (tag === 36) dtRelr = val;
-        else if (tag === 35) dtRelrSz = val;
-        else if (tag === 25) dtInitArr = val;
-        else if (tag === 27) dtInitArrSz = val;
-        else if (tag === 26) dtFiniArr = val;
-        else if (tag === 28) dtFiniArrSz = val;
-      }
-      if (dtRela !== null && dtRelaSz >= 24 && dtRelaSz <= MAX_RELOC_ENTRIES * 24) {
-        const foff = vaToFileOffsetInLoads(parsed.loadSegments, dtRela, dtRelaSz);
-        if (foff !== null && foff + dtRelaSz <= elfBytes.length) {
-          const count = Math.floor(dtRelaSz / 24);
-          for (let k = 0; k < count; k++) {
-            const rPos = foff + k * 24;
-            const rOffset = readU64SafeLE(elfBytes, rPos);
-            const rSym = readU32LE(elfBytes, rPos + 12);
-            const rAddend = readU64SafeLE(elfBytes, rPos + 16);
-            if (rSym === 0 && rAddend === targetVa) {
-              pushRef({
-                kind: "reloc-rela",
-                vaddr: rOffset !== null ? formatHexVa(rOffset) : "0x0",
-                detail: `PT_DYNAMIC DT_RELA addend equals target ${formatHexVa(targetVa)}`,
-              });
-            }
-          }
-        }
-      }
-      if (dtRelr !== null && dtRelrSz >= 8 && dtRelrSz <= MAX_RELOC_ENTRIES * 8) {
-        const foff = vaToFileOffsetInLoads(parsed.loadSegments, dtRelr, dtRelrSz);
-        if (foff !== null && foff + dtRelrSz <= elfBytes.length) {
-          const count = Math.floor(dtRelrSz / 8);
-          let where = 0;
-          const checkSlot = (slotVa: number): void => {
-            const sfo = vaToFileOffsetInLoads(parsed.loadSegments, slotVa, 8);
-            if (sfo !== null && sfo + 8 <= elfBytes.length && readU64SafeLE(elfBytes, sfo) === targetVa) {
-              pushRef({ kind: "reloc-relr", vaddr: formatHexVa(slotVa), detail: `PT_DYNAMIC DT_RELR pointer equals ${formatHexVa(targetVa)}` });
-            }
-          };
-          for (let k = 0; k < count; k++) {
-            const lo = readU32LE(elfBytes, foff + k * 8);
-            const hi = readU32LE(elfBytes, foff + k * 8 + 4);
-            if ((lo & 1) === 0) {
-              const addr = readU64SafeLE(elfBytes, foff + k * 8);
-              if (addr !== null) { checkSlot(addr); where = addr + 8; }
-            } else {
-              for (let bit = 1; bit < 32; bit++) if (((lo >>> bit) & 1) !== 0) checkSlot(where + (bit - 1) * 8);
-              for (let bit = 0; bit < 32; bit++) if (((hi >>> bit) & 1) !== 0) checkSlot(where + (31 + bit) * 8);
-              where += 63 * 8;
-            }
-          }
-        }
-      }
-      const scanDynPtrArray = (va: number | null, sz: number): void => {
-        if (va === null || sz < 8 || sz > MAX_RELOC_ENTRIES * 8) return;
-        const foff = vaToFileOffsetInLoads(parsed.loadSegments, va, sz);
-        if (foff === null || foff + sz > elfBytes.length) return;
-        const count = Math.floor(sz / 8);
-        for (let k = 0; k < count; k++) {
-          if (readU64SafeLE(elfBytes, foff + k * 8) === targetVa) {
-            pushRef({ kind: "init-fini-array", vaddr: formatHexVa(va + k * 8), detail: `PT_DYNAMIC init/fini entry points to ${formatHexVa(targetVa)}` });
-          }
-        }
-      };
-      scanDynPtrArray(dtInitArr, dtInitArrSz);
-      scanDynPtrArray(dtFiniArr, dtFiniArrSz);
     }
   }
 
@@ -791,12 +1260,17 @@ export function auditTargetAddressTaken(
     }
   }
 
-  // 5. In ET_EXEC fixed-address binaries, static function-pointer tables in non-executable
-  //    PT_LOAD segments (.rodata/.data) hold raw 64-bit VAs with no dynamic relocations.
+  // 5. In ET_EXEC fixed-address binaries, static function-pointer tables (including unaligned
+  //    packed struct fields) in non-executable PT_LOAD segments (.rodata/.data) hold raw 64-bit
+  //    VAs with no dynamic relocations. Scan every byte offset bounded by MAX_SIBLING_SCAN_BYTES.
   if (parsed.elfType === "ET_EXEC") {
     const ePhoffHdr = readU64SafeLE(elfBytes, 32) ?? 0;
     const ePhnumHdr = readU16LE(elfBytes, 56);
     const phtEnd = ePhoffHdr + ePhnumHdr * 56;
+    const targetLo = targetVa >>> 0;
+    const targetHi = Math.floor(targetVa / 4294967296) >>> 0;
+    const tb0 = targetLo & 0xff;
+    const tb1 = (targetLo >>> 8) & 0xff;
     let dataScanned = 0;
     for (let si = 0; si < parsed.loadSegments.length; si++) {
       const seg = parsed.loadSegments[si] as LoadSegment;
@@ -810,19 +1284,24 @@ export function auditTargetAddressTaken(
           message: `ET_EXEC data-pointer audit exceeded ${String(MAX_SIBLING_SCAN_BYTES)} bytes`,
         };
       }
-      for (let off = 0; off + 8 <= seg.fileSize; off += 8) {
+      for (let off = 0; off + 8 <= seg.fileSize; off++) {
         const foff = seg.fileOffset + off;
         // Skip ELF header and program header table bytes when mapped by a PF_R segment at offset 0.
         if (foff < 64 || (foff >= ePhoffHdr && foff < phtEnd)) continue;
-        const val = readU64SafeLE(elfBytes, foff);
-        if (val === targetVa) {
+        if (elfBytes[foff] !== tb0 || elfBytes[foff + 1] !== tb1) continue;
+        if (readU32LE(elfBytes, foff) === targetLo && readU32LE(elfBytes, foff + 4) === targetHi) {
+          const aligned = ((seg.vaddr + off) & 7) === 0;
           pushRef({
             kind: "abs-data-ptr",
             vaddr: formatHexVa(seg.vaddr + off),
-            detail: `ET_EXEC static 64-bit data slot holds target address ${formatHexVa(targetVa)}`,
+            detail: aligned
+              ? `ET_EXEC static 64-bit data slot holds target address ${formatHexVa(targetVa)}`
+              : `ET_EXEC unaligned static 64-bit data slot holds target address ${formatHexVa(targetVa)}`,
           });
+          if (refs.length >= MAX_ADDRESS_TAKEN_REFS) break;
         }
       }
+      if (refs.length >= MAX_ADDRESS_TAKEN_REFS) break;
     }
   }
 
@@ -938,6 +1417,80 @@ export function enumerateDirectCallSites(
     return { ok: true };
   };
 
+  let auditWork = 0;
+  const chargeAuditWork = (steps: number = 1): boolean => {
+    auditWork += steps;
+    return auditWork <= MAX_CALLSITE_AUDIT_WORK;
+  };
+  const auditBudgetErr = (): { ok: false; code: string; message: string } => ({
+    ok: false,
+    code: "call-site-scan-limit",
+    message: `call-site audit exceeded ${String(MAX_CALLSITE_AUDIT_WORK)} work steps`,
+  });
+
+  const execLoads: LoadSegment[] = [];
+  for (let si = 0; si < parsed.loadSegments.length; si++) {
+    const seg = parsed.loadSegments[si] as LoadSegment;
+    if ((seg.flags & 1) !== 0 && seg.fileSize > 0) {
+      execLoads.push(seg);
+    }
+  }
+  execLoads.sort((a, b) => a.vaddr - b.vaddr);
+
+  const findExecLoadContaining = (va: number, size: number): LoadSegment | null => {
+    let lo = 0;
+    let hi = execLoads.length - 1;
+    while (lo <= hi) {
+      if (!chargeAuditWork(1)) return null;
+      const mid = (lo + hi) >>> 1;
+      const seg = execLoads[mid]!;
+      if (va < seg.vaddr) {
+        hi = mid - 1;
+      } else if (va >= seg.vaddr + seg.fileSize) {
+        lo = mid + 1;
+      } else {
+        return va + size <= seg.vaddr + seg.fileSize ? seg : null;
+      }
+    }
+    return null;
+  };
+
+  const mergeSortedIntervals = (
+    raw: { start: number; end: number }[],
+  ): { start: number; end: number }[] => {
+    if (raw.length === 0) return [];
+    raw.sort((a, b) => a.start - b.start || a.end - b.end);
+    const merged: { start: number; end: number }[] = [{ start: raw[0]!.start, end: raw[0]!.end }];
+    for (let i = 1; i < raw.length; i++) {
+      const cur = raw[i]!;
+      const last = merged[merged.length - 1]!;
+      if (cur.start <= last.end) {
+        if (cur.end > last.end) last.end = cur.end;
+      } else {
+        merged.push({ start: cur.start, end: cur.end });
+      }
+    }
+    return merged;
+  };
+
+  const firstMergedIntervalEndingAfter = (
+    merged: readonly { start: number; end: number }[],
+    va: number,
+  ): number => {
+    let lo = 0;
+    let hi = merged.length;
+    while (lo < hi) {
+      if (!chargeAuditWork(1)) return -2;
+      const mid = (lo + hi) >>> 1;
+      if (merged[mid]!.end <= va) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  };
+
   if (arch.id === "linux-aarch64") {
     type Arm64MappingSym = { readonly va: number; readonly kind: "x" | "d" };
     type Arm64MappingReadResult =
@@ -983,15 +1536,22 @@ export function enumerateDirectCallSites(
         const strOff = readU64SafeLE(elfBytes, sp + 24);
         const strSize = readU64SafeLE(elfBytes, sp + 32);
         if (strOff === null || strSize === null || strOff < 0 || strSize < 0 || strOff + strSize > elfBytes.length) continue;
-        // Dedupe SHT_SYMTAB tables by (offset, size) so many section headers aliasing one
-        // symbol table cannot multiply CPU or heap work.
-        const tableKey = `${String(symOff)}:${String(symSize)}`;
-        if (seenSymtabs.has(tableKey)) continue;
-        seenSymtabs.add(tableKey);
+        // Validate sh_entsize and dedupe SHT_SYMTAB tables by every semantic field
+        // (offset, size, entsize, linked strtab, extended shndx) so decoy headers cannot shadow real tables.
+        if (symSize > 0 && symEnt !== 24) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `SHT_SYMTAB section #${String(i)} has sh_entsize ${String(symEnt ?? -1)}, expected 24`,
+          };
+        }
         const xndx = shndxBySymtab.get(i) ?? null;
         const xndxOff = xndx !== null ? xndx.off : null;
         const xndxSize = xndx !== null ? xndx.size : 0;
-        const ent = symEnt !== null && symEnt >= 24 ? symEnt : 24;
+        const ent = 24;
+        const tableKey = `${String(symOff)}:${String(symSize)}:${String(ent)}:${String(strOff)}:${String(strSize)}:${String(xndxOff ?? -1)}:${String(xndxSize)}`;
+        if (seenSymtabs.has(tableKey)) continue;
+        seenSymtabs.add(tableKey);
         const count = Math.floor(symSize / ent);
         totalScannedEntries += count;
         if (totalScannedEntries > MAX_ARM64_MAPPING_SYMS_SCAN) {
@@ -1107,16 +1667,290 @@ export function enumerateDirectCallSites(
       return { kind: "other", target: null, fallsThrough: true };
     };
 
-    const recordArm64LiteralTargets = (w: number, pc: number, outSet: Set<number>): void => {
-      if (((w & 0x3b000000) >>> 0) !== 0x18000000) return;
-      const v = (w >>> 26) & 1;
-      const opc = (w >>> 30) & 3;
-      const words = v === 1 && opc === 2 ? 4 : opc === 1 ? 2 : v === 0 && opc === 3 ? 0 : 1;
-      if (words === 0) return;
-      const base = pc + signExtendBits((w >>> 5) & 0x7ffff, 19) * 4;
-      for (let wi = 0; wi < words; wi++) {
-        outSet.add(base + wi * 4);
+    type Arm64PtrBinding = {
+      readonly reg: number;
+      readonly va: number;
+      readonly isPageOnly: boolean;
+    };
+
+    const arm64SingleLoadBytes = (size: number, v: number, opc: number): number => {
+      if (v === 0) {
+        if (opc === 1) return 1 << size;
+        if (opc === 2) return size === 3 ? 0 : (1 << size); // size=3, opc=2 is PRFM
+        if (opc === 3) return size === 3 ? 0 : (1 << size);
+        return 0;
       }
+      if (opc === 1) return 1 << size;
+      if (opc === 3 && size === 0) return 16;
+      return 0;
+    };
+
+    const arm64PtrGet = (state: readonly Arm64PtrBinding[], reg: number): Arm64PtrBinding | null => {
+      for (let i = 0; i < state.length; i++) {
+        if (state[i]!.reg === reg) return state[i]!;
+      }
+      return null;
+    };
+
+    const arm64PtrSet = (
+      state: readonly Arm64PtrBinding[],
+      reg: number,
+      va: number,
+      isPageOnly: boolean,
+    ): readonly Arm64PtrBinding[] => {
+      if (reg < 0 || reg >= 31) return state;
+      const out: Arm64PtrBinding[] = [];
+      for (let i = 0; i < state.length; i++) {
+        if (state[i]!.reg !== reg) out.push(state[i]!);
+      }
+      out.push({ reg, va, isPageOnly });
+      return out;
+    };
+
+    const arm64PtrKill = (state: readonly Arm64PtrBinding[], reg: number): readonly Arm64PtrBinding[] => {
+      if (state.length === 0 || reg < 0 || reg >= 31) return state;
+      let found = false;
+      for (let i = 0; i < state.length; i++) {
+        if (state[i]!.reg === reg) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) return state;
+      const out: Arm64PtrBinding[] = [];
+      for (let i = 0; i < state.length; i++) {
+        if (state[i]!.reg !== reg) out.push(state[i]!);
+      }
+      return out;
+    };
+
+    const arm64PtrKillCallerSaved = (state: readonly Arm64PtrBinding[]): readonly Arm64PtrBinding[] => {
+      if (state.length === 0) return state;
+      const out: Arm64PtrBinding[] = [];
+      for (let i = 0; i < state.length; i++) {
+        const e = state[i]!;
+        if (e.reg >= 19 && e.reg <= 28) out.push(e);
+      }
+      return out;
+    };
+
+    const stepArm64PtrAndRecordData = (
+      w: number,
+      pc: number,
+      state: readonly Arm64PtrBinding[],
+      markDataRange: (addr: number, byteLen: number, readerPc: number) => void,
+    ): readonly Arm64PtrBinding[] => {
+      // 1. LDR (literal): record PC-relative literal pool word(s) and kill scalar Rt.
+      if (((w & 0x3b000000) >>> 0) === 0x18000000) {
+        const v = (w >>> 26) & 1;
+        const opc = (w >>> 30) & 3;
+        const words = v === 1 && opc === 2 ? 4 : opc === 1 ? 2 : v === 0 && opc === 3 ? 0 : 1;
+        if (words > 0) {
+          const base = pc + signExtendBits((w >>> 5) & 0x7ffff, 19) * 4;
+          markDataRange(base, words * 4, pc);
+        }
+        return v === 0 ? arm64PtrKill(state, w & 31) : state;
+      }
+
+      // 2. ADR Xd, #imm21
+      if (((w & 0x9f000000) >>> 0) === 0x10000000) {
+        const rd = w & 31;
+        const immlo = (w >>> 29) & 3;
+        const immhi = (w >>> 5) & 0x7ffff;
+        const imm21 = signExtendBits((immhi << 2) | immlo, 21);
+        return arm64PtrSet(state, rd, pc + imm21, false);
+      }
+
+      // 3. ADRP Xd, #page
+      if (((w & 0x9f000000) >>> 0) === 0x90000000) {
+        const rd = w & 31;
+        const immlo = (w >>> 29) & 3;
+        const immhi = (w >>> 5) & 0x7ffff;
+        const imm21 = signExtendBits((immhi << 2) | immlo, 21);
+        const pageBase = Math.floor(pc / 4096) * 4096 + imm21 * 4096;
+        return arm64PtrSet(state, rd, pageBase, true);
+      }
+
+      if (state.length === 0) return state;
+
+      // 4. ADD/SUB (64-bit immediate)
+      if (((w & 0xdf800000) >>> 0) === 0x91000000 || ((w & 0xdf800000) >>> 0) === 0xd1000000) {
+        const isSub = ((w >>> 30) & 1) === 1;
+        const sh = (w >>> 22) & 1;
+        const imm12 = (w >>> 10) & 0xfff;
+        const delta = (sh === 1 ? imm12 * 4096 : imm12) * (isSub ? -1 : 1);
+        const rn = (w >>> 5) & 31;
+        const rd = w & 31;
+        const src = arm64PtrGet(state, rn);
+        if (src !== null) {
+          return arm64PtrSet(state, rd, src.va + delta, false);
+        }
+        return arm64PtrKill(state, rd);
+      }
+
+      // 5. MOV Xd, Xm (`ORR Xd, XZR, Xm`)
+      if (((w & 0xffe0ffe0) >>> 0) === 0xaa0003e0) {
+        const rm = (w >>> 16) & 31;
+        const rd = w & 31;
+        const src = arm64PtrGet(state, rm);
+        if (src !== null) {
+          return arm64PtrSet(state, rd, src.va, src.isPageOnly);
+        }
+        return arm64PtrKill(state, rd);
+      }
+
+      // 6. ADD (64-bit shifted/extended register): preserve non-page-only pool base pointer
+      if (((w & 0xdf000000) >>> 0) === 0x8b000000) {
+        const rn = (w >>> 5) & 31;
+        const rm = (w >>> 16) & 31;
+        const rd = w & 31;
+        const srcN = arm64PtrGet(state, rn);
+        const srcM = arm64PtrGet(state, rm);
+        if (srcN !== null && !srcN.isPageOnly) {
+          return arm64PtrSet(state, rd, srcN.va, false);
+        }
+        if (srcM !== null && !srcM.isPageOnly) {
+          return arm64PtrSet(state, rd, srcM.va, false);
+        }
+        return arm64PtrKill(state, rd);
+      }
+
+      // 7. Unsigned-offset load/store: LDR/STR [Xn, #uimm]
+      if (((w & 0x3b000000) >>> 0) === 0x39000000) {
+        const size = (w >>> 30) & 3;
+        const v = (w >>> 26) & 1;
+        const opc = (w >>> 22) & 3;
+        const width = arm64SingleLoadBytes(size, v, opc);
+        const rn = (w >>> 5) & 31;
+        const rt = w & 31;
+        if (width > 0) {
+          const base = arm64PtrGet(state, rn);
+          if (base !== null) {
+            const imm12 = (w >>> 10) & 0xfff;
+            markDataRange(base.va + imm12 * width, width, pc);
+          }
+          return v === 0 ? arm64PtrKill(state, rt) : state;
+        }
+        return state;
+      }
+
+      // 8. Unscaled / pre-index / post-index load/store: LDUR / LDR [Xn, #simm9]! / LDR [Xn], #simm9
+      if (((w & 0x3b200000) >>> 0) === 0x38000000) {
+        const size = (w >>> 30) & 3;
+        const v = (w >>> 26) & 1;
+        const opc = (w >>> 22) & 3;
+        const mode = (w >>> 10) & 3;
+        const simm9 = signExtendBits((w >>> 12) & 0x1ff, 9);
+        const rn = (w >>> 5) & 31;
+        const rt = w & 31;
+        const width = arm64SingleLoadBytes(size, v, opc);
+        const base = arm64PtrGet(state, rn);
+        let next = state;
+        if (width > 0 && base !== null) {
+          const addr = mode === 1 ? base.va : base.va + simm9;
+          markDataRange(addr, width, pc);
+        }
+        if ((mode === 1 || mode === 3) && base !== null) {
+          next = arm64PtrSet(next, rn, base.va + simm9, false);
+        }
+        if (width > 0 && v === 0) {
+          next = arm64PtrKill(next, rt);
+        }
+        return next;
+      }
+
+      // 9. Register-offset load/store: LDR/STR Rt, [Xn, Xm/Wm, ...]
+      if (((w & 0x3b200c00) >>> 0) === 0x38200800) {
+        const size = (w >>> 30) & 3;
+        const v = (w >>> 26) & 1;
+        const opc = (w >>> 22) & 3;
+        const width = arm64SingleLoadBytes(size, v, opc);
+        const rn = (w >>> 5) & 31;
+        const rm = (w >>> 16) & 31;
+        const rt = w & 31;
+        if (width > 0) {
+          const baseN = arm64PtrGet(state, rn);
+          const baseM = arm64PtrGet(state, rm);
+          if (baseN !== null && !baseN.isPageOnly) {
+            markDataRange(baseN.va, width, pc);
+          } else if (baseM !== null && !baseM.isPageOnly) {
+            markDataRange(baseM.va, width, pc);
+          }
+          return v === 0 ? arm64PtrKill(state, rt) : state;
+        }
+        return state;
+      }
+
+      // 10. Load/store pair: LDP / LDPSW / LDNP / STP / STNP
+      if (((w & 0x3a000000) >>> 0) === 0x28000000) {
+        const isLoad = ((w >>> 22) & 1) === 1;
+        const opc = (w >>> 30) & 3;
+        const v = (w >>> 26) & 1;
+        const mode = (w >>> 23) & 3;
+        const simm7 = signExtendBits((w >>> 15) & 0x7f, 7);
+        const rn = (w >>> 5) & 31;
+        const rt = w & 31;
+        const rt2 = (w >>> 10) & 31;
+        const elemBytes = v === 0 ? (opc === 2 ? 8 : opc <= 1 ? 4 : 0) : (opc <= 2 ? (4 << opc) : 0);
+        const base = arm64PtrGet(state, rn);
+        let next = state;
+        if (elemBytes > 0) {
+          const delta = simm7 * elemBytes;
+          if (isLoad && base !== null) {
+            const addr = mode === 1 ? base.va : base.va + delta;
+            markDataRange(addr, elemBytes * 2, pc);
+          }
+          if ((mode === 1 || mode === 3) && base !== null) {
+            next = arm64PtrSet(next, rn, base.va + delta, false);
+          }
+        }
+        if (isLoad && v === 0) {
+          next = arm64PtrKill(arm64PtrKill(next, rt), rt2);
+        }
+        return next;
+      }
+
+      // 11. Load-acquire / load-exclusive: LDAR / LDXR / LDAXR / LDAXP
+      if (((w & 0x3f400000) >>> 0) === 0x08400000) {
+        const size = (w >>> 30) & 3;
+        const isPair = ((w >>> 21) & 1) === 1 && ((w >>> 23) & 1) === 0;
+        const width = (1 << size) * (isPair ? 2 : 1);
+        const rn = (w >>> 5) & 31;
+        const rt = w & 31;
+        const rt2 = (w >>> 10) & 31;
+        const base = arm64PtrGet(state, rn);
+        if (base !== null && !base.isPageOnly) {
+          markDataRange(base.va, width, pc);
+        }
+        let next = arm64PtrKill(state, rt);
+        if (isPair) next = arm64PtrKill(next, rt2);
+        return next;
+      }
+
+      // 12. Advanced SIMD structure loads (`LD1`/`LD1R`/`LD2`/`LD3`/`LD4`)
+      if (((w & 0xbf400000) >>> 0) === 0x0c400000 || ((w & 0xbf400000) >>> 0) === 0x0d400000) {
+        const rn = (w >>> 5) & 31;
+        const base = arm64PtrGet(state, rn);
+        if (base !== null && !base.isPageOnly) {
+          const width = ((w >>> 30) & 1) === 1 ? 16 : 8;
+          markDataRange(base.va, width, pc);
+        }
+        return state;
+      }
+
+      // 13. BL clobbers caller-saved registers x0..x18; other branches & hints preserve pointers.
+      if (((w & 0xfc000000) >>> 0) === 0x94000000) {
+        return arm64PtrKillCallerSaved(state);
+      }
+      if (
+        ((w & 0x1c000000) >>> 0) === 0x14000000 || // B / B.cond / CBZ / CBNZ / TBZ / TBNZ / RET / BR
+        ((w & 0xffc00000) >>> 0) === 0xd5000000    // NOP / BTI / hints / barriers
+      ) {
+        return state;
+      }
+
+      // Conservative fallback: clobber Rd (bits 4:0) if it is a tracked GPR.
+      return arm64PtrKill(state, w & 31);
     };
 
     // Only scan verified executable code ranges (SHF_ALLOC | SHF_EXECINSTR sections inside
@@ -1136,6 +1970,7 @@ export function enumerateDirectCallSites(
     const mappingBySection = mappingRes.bySection;
     if (secMeta !== null) {
       for (let i = 0; i < secMeta.shnum; i++) {
+        if (!chargeAuditWork(1)) return auditBudgetErr();
         const p = secMeta.shoff + i * 64;
         const shType = readU32LE(elfBytes, p + 4);
         const shFlags = readU64SafeLE(elfBytes, p + 8);
@@ -1148,22 +1983,18 @@ export function enumerateDirectCallSites(
           return { ok: false, code: "call-site-scan-truncated", message: `executable section #${String(i)} exceeds file size` };
         }
         // Confirm section lies inside an executable PT_LOAD segment at matching fileOffset.
-        for (let si = 0; si < parsed.loadSegments.length; si++) {
-          const seg = parsed.loadSegments[si] as LoadSegment;
-          if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
-          if (shAddr >= seg.vaddr && shAddr + shSize <= seg.vaddr + seg.fileSize) {
-            const mappedOff = seg.fileOffset + (shAddr - seg.vaddr);
-            if (mappedOff === shOff) {
-              execCodeRanges.push({ vaddr: shAddr, fileOffset: shOff, size: shSize, shndx: i });
-            }
-            break;
+        const seg = findExecLoadContaining(shAddr, shSize);
+        if (auditWork > MAX_CALLSITE_AUDIT_WORK) return auditBudgetErr();
+        if (seg !== null) {
+          const mappedOff = seg.fileOffset + (shAddr - seg.vaddr);
+          if (mappedOff === shOff) {
+            execCodeRanges.push({ vaddr: shAddr, fileOffset: shOff, size: shSize, shndx: i });
           }
         }
       }
     } else {
-      for (let si = 0; si < parsed.loadSegments.length; si++) {
-        const seg = parsed.loadSegments[si] as LoadSegment;
-        if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
+      for (let si = 0; si < execLoads.length; si++) {
+        const seg = execLoads[si]!;
         if (seg.fileOffset < 0 || seg.fileOffset + seg.fileSize > elfBytes.length) {
           return { ok: false, code: "call-site-scan-truncated", message: `executable PT_LOAD #${String(si)} exceeds file size` };
         }
@@ -1171,17 +2002,62 @@ export function enumerateDirectCallSites(
       }
     }
 
+    execCodeRanges.sort((a, b) => a.vaddr - b.vaddr);
+    const execRangePrefixMaxEnd = new Array<number>(execCodeRanges.length);
+    let runningExecMaxEnd = 0;
+    for (let r = 0; r < execCodeRanges.length; r++) {
+      const er = execCodeRanges[r]!;
+      const end = er.vaddr + er.size;
+      if (end > runningExecMaxEnd) runningExecMaxEnd = end;
+      execRangePrefixMaxEnd[r] = runningExecMaxEnd;
+    }
+
+    const firstExecRangeEndingAfter = (va: number): number => {
+      let lo = 0;
+      let hi = execRangePrefixMaxEnd.length;
+      while (lo < hi) {
+        if (!chargeAuditWork(1)) return -2;
+        const mid = (lo + hi) >>> 1;
+        if ((execRangePrefixMaxEnd[mid] as number) <= va) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      return lo;
+    };
+
     const inExecCodeRange = (
       va: number,
       size: number,
-    ): { readonly fileOffset: number; readonly shndx: number | null } | null => {
-      for (let r = 0; r < execCodeRanges.length; r++) {
-        const er = execCodeRanges[r]!;
+      hintRangeIdx: number = -1,
+    ):
+      | { readonly ok: true; readonly match: { readonly rangeIdx: number; readonly fileOffset: number; readonly shndx: number | null } | null }
+      | { readonly ok: false; readonly code: string; readonly message: string } => {
+      if (hintRangeIdx >= 0 && hintRangeIdx < execCodeRanges.length) {
+        if (!chargeAuditWork(1)) return auditBudgetErr();
+        const er = execCodeRanges[hintRangeIdx]!;
         if (va >= er.vaddr && va + size <= er.vaddr + er.size) {
-          return { fileOffset: er.fileOffset + (va - er.vaddr), shndx: er.shndx };
+          return {
+            ok: true,
+            match: { rangeIdx: hintRangeIdx, fileOffset: er.fileOffset + (va - er.vaddr), shndx: er.shndx },
+          };
         }
       }
-      return null;
+      const startIdx = firstExecRangeEndingAfter(va);
+      if (startIdx === -2) return auditBudgetErr();
+      for (let r = startIdx; r < execCodeRanges.length; r++) {
+        if (!chargeAuditWork(1)) return auditBudgetErr();
+        const er = execCodeRanges[r]!;
+        if (va < er.vaddr) break; // execCodeRanges is sorted ascending by vaddr
+        if (va + size <= er.vaddr + er.size) {
+          return {
+            ok: true,
+            match: { rangeIdx: r, fileOffset: er.fileOffset + (va - er.vaddr), shndx: er.shndx },
+          };
+        }
+      }
+      return { ok: true, match: null };
     };
 
     const rawArmExecSyms: {
@@ -1192,9 +2068,10 @@ export function enumerateDirectCallSites(
     for (let i = 0; i < parsed.symbols.length; i++) {
       const s = parsed.symbols[i] as ElfSymbolEntry;
       if (s.vaddr === targetVa || s.size <= 0) continue;
-      const mapped = inExecCodeRange(s.vaddr, s.size);
-      if (mapped !== null) {
-        rawArmExecSyms.push({ sym: s, fileOffset: mapped.fileOffset, shndx: mapped.shndx });
+      const mappedRes = inExecCodeRange(s.vaddr, s.size);
+      if (mappedRes.ok === false) return mappedRes;
+      if (mappedRes.match !== null) {
+        rawArmExecSyms.push({ sym: s, fileOffset: mappedRes.match.fileOffset, shndx: mappedRes.match.shndx });
       }
     }
     rawArmExecSyms.sort((a, b) => a.sym.vaddr - b.sym.vaddr);
@@ -1211,7 +2088,7 @@ export function enumerateDirectCallSites(
     for (let i = 0; i < rawArmExecSyms.length; i++) {
       const e = rawArmExecSyms[i]!;
       const s = e.sym;
-      const key = String(s.vaddr) + ":" + String(e.fileOffset) + ":" + String(s.size);
+      const key = String(s.vaddr) + ":" + String(e.fileOffset) + ":" + String(s.size) + ":" + String(e.shndx ?? -1);
       if (seenArmSpan.has(key)) continue;
       seenArmSpan.add(key);
       if ((s.vaddr & 3) !== 0) {
@@ -1233,26 +2110,66 @@ export function enumerateDirectCallSites(
     // ELF `$x`/`$d` mapping symbols when present) so inline literal pools inside `STT_FUNC`
     // spans are skipped as data and never rewritten as branch/call sites!
     const visitedPerSym: Uint8Array[] = [];
+    const ptrVisitCountPerSym: Uint8Array[] = [];
     const sawIndirectBr = new Uint8Array(armExecSyms.length);
     const literalDataVas = new Set<number>();
 
+    const markDataRange = (addr: number, byteLen: number, _readerPc: number): void => {
+      if (byteLen <= 0 || !Number.isSafeInteger(addr) || addr < 0) return;
+      const startWord = Math.floor(addr / 4) * 4;
+      const endWord = Math.floor((addr + byteLen - 1) / 4) * 4;
+      for (let wVa = startWord; wVa <= endWord; wVa += 4) {
+        if (!chargeAuditWork(1)) return;
+        literalDataVas.add(wVa);
+      }
+    };
+
+    const symPrefixMaxEnd = new Array<number>(armExecSyms.length);
+    let runningMaxEnd = 0;
     for (let i = 0; i < armExecSyms.length; i++) {
-      visitedPerSym.push(new Uint8Array(Math.floor(armExecSyms[i]!.sym.size / 4)));
+      const s = armExecSyms[i]!.sym;
+      const nWords = Math.floor(s.size / 4);
+      visitedPerSym.push(new Uint8Array(nWords));
+      ptrVisitCountPerSym.push(new Uint8Array(nWords));
+      const end = s.vaddr + s.size;
+      if (end > runningMaxEnd) runningMaxEnd = end;
+      symPrefixMaxEnd[i] = runningMaxEnd;
     }
 
-    const findSymContaining = (va: number): number => {
+    const firstSymEndingAfter = (va: number): number => {
       let lo = 0;
-      let hi = armExecSyms.length - 1;
-      while (lo <= hi) {
+      let hi = symPrefixMaxEnd.length;
+      while (lo < hi) {
         const mid = (lo + hi) >>> 1;
-        const s = armExecSyms[mid]!.sym;
-        if (va < s.vaddr) {
-          hi = mid - 1;
-        } else if (va >= s.vaddr + s.size) {
+        if ((symPrefixMaxEnd[mid] as number) <= va) {
           lo = mid + 1;
         } else {
-          return mid;
+          hi = mid;
         }
+      }
+      return lo;
+    };
+
+    const lowerBoundNum = (arr: readonly number[], target: number): number => {
+      let lo = 0;
+      let hi = arr.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if ((arr[mid] as number) < target) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      return lo;
+    };
+
+    const findSymContaining = (va: number): number => {
+      for (let i = firstSymEndingAfter(va); i < armExecSyms.length; i++) {
+        if (!chargeAuditWork(1)) return -2;
+        const s = armExecSyms[i]!.sym;
+        if (va < s.vaddr) break; // armExecSyms is sorted ascending by vaddr
+        if (va < s.vaddr + s.size) return i;
       }
       return -1;
     };
@@ -1263,74 +2180,182 @@ export function enumerateDirectCallSites(
       readonly foff: number;
       readonly exp: number[];
     };
-    let pendingDirectSites: PendingArmDirectSite[] = [];
-    let pendingCondSiteVas: number[] = [];
+    const pendingDirectSites: PendingArmDirectSite[] = [];
+    const pendingCondSiteVas: number[] = [];
 
-    const runArmBfs = (
-      excludedSeedSyms: ReadonlySet<number>,
+    // Seed and traverse EVERY executable STT_FUNC symbol without ever silently excluding a symbol
+    // due to literal/data reads. Any code/data overlap discovered at entry or on a reachable path
+    // fails closed below with `call-site-ambiguous-data-exec` so real direct calls can never be
+    // silently dropped into an incomplete patch and literal-pool constants can never be rewritten.
+    const seenDirectPc = new Set<number>();
+    const seenCondPc = new Set<number>();
+    const visitedGapVas = new Set<number>();
+    const gapPtrVisitCount = new Map<number, number>();
+    const workSym: number[] = [];
+    const workOff: number[] = [];
+    const workGapRangeIdx: number[] = [];
+    const workPtrs: (readonly Arm64PtrBinding[])[] = [];
+    const emptyPtrs: readonly Arm64PtrBinding[] = [];
+
+    const enqueueGapWord = (
+      va: number,
+      ptrs: readonly Arm64PtrBinding[],
+      hintRangeIdx: number = -1,
     ): { ok: true } | { ok: false; code: string; message: string } => {
-      for (let i = 0; i < visitedPerSym.length; i++) {
-        visitedPerSym[i]!.fill(0);
-      }
-      sawIndirectBr.fill(0);
-      pendingDirectSites = [];
-      pendingCondSiteVas = [];
-      const workSym: number[] = [];
-      const workOff: number[] = [];
-
-      const enqueueWord = (
-        symIdx: number,
-        off: number,
-        isEntry: boolean,
-      ): { ok: true } | { ok: false; code: string; message: string } => {
-        const e = armExecSyms[symIdx]!;
-        const s = e.sym;
-        if (off < 0 || off + 4 > s.size || (off & 3) !== 0) return { ok: true };
-        const pc = s.vaddr + off;
-        if (pc >= targetVa && pc < targetEnd) return { ok: true };
-        if (literalDataVas.has(pc)) return { ok: true };
-        const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
-        const mapKind = arm64MappingKindAt(secMaps, pc);
-        if (mapKind === "d") {
-          if (isEntry) return { ok: true };
-          return {
-            ok: false,
-            code: "call-site-ambiguous-data-exec",
-            message: `reachable AArch64 control flow inside "${s.name}" enters $d data region at ${formatHexVa(pc)}`,
-          };
-        }
-        const vis = visitedPerSym[symIdx]!;
-        const wordIdx = off >>> 2;
-        if (vis[wordIdx] === 0) {
-          vis[wordIdx] = 1;
-          workSym.push(symIdx);
-          workOff.push(off);
-        }
+      if ((va & 3) !== 0) return { ok: true };
+      if (va >= targetVa && va < targetEnd) return { ok: true };
+      const alreadyVisited = visitedGapVas.has(va);
+      if (alreadyVisited && (ptrs.length === 0 || (gapPtrVisitCount.get(va) ?? 0) >= 4)) {
         return { ok: true };
-      };
-
-      for (let i = 0; i < armExecSyms.length; i++) {
-        if (excludedSeedSyms.has(i)) continue;
-        const enq = enqueueWord(i, 0, true);
-        if (enq.ok === false) return enq;
       }
+      const mappedRes = inExecCodeRange(va, 4, hintRangeIdx);
+      if (mappedRes.ok === false) return mappedRes;
+      const mapped = mappedRes.match;
+      if (mapped === null) return { ok: true };
+      const secMaps = mapped.shndx !== null ? (mappingBySection.get(mapped.shndx) ?? null) : null;
+      if (arm64MappingKindAt(secMaps, va) === "d") {
+        return {
+          ok: false,
+          code: "call-site-ambiguous-data-exec",
+          message: `reachable AArch64 control flow enters $d data region in unsymbolized gap at ${formatHexVa(va)}`,
+        };
+      }
+      if (!alreadyVisited) {
+        if (!chargeAuditWork(1)) return auditBudgetErr();
+        visitedGapVas.add(va);
+        if (ptrs.length > 0) gapPtrVisitCount.set(va, 1);
+        workSym.push(-1);
+        workOff.push(va);
+        workGapRangeIdx.push(mapped.rangeIdx);
+        workPtrs.push(ptrs);
+      } else {
+        if (!chargeAuditWork(1)) return auditBudgetErr();
+        gapPtrVisitCount.set(va, (gapPtrVisitCount.get(va) ?? 0) + 1);
+        workSym.push(-1);
+        workOff.push(va);
+        workGapRangeIdx.push(mapped.rangeIdx);
+        workPtrs.push(ptrs);
+      }
+      return { ok: true };
+    };
 
-      let head = 0;
-      while (head < workSym.length) {
-        const symIdx = workSym[head]!;
-        const off = workOff[head]!;
-        head++;
-        const e = armExecSyms[symIdx]!;
-        const s = e.sym;
-        const pc = s.vaddr + off;
+    const enqueueWord = (
+      symIdx: number,
+      off: number,
+      ptrs: readonly Arm64PtrBinding[],
+    ): { ok: true } | { ok: false; code: string; message: string } => {
+      const e = armExecSyms[symIdx]!;
+      const s = e.sym;
+      if (off < 0 || off + 4 > s.size || (off & 3) !== 0) return { ok: true };
+      const pc = s.vaddr + off;
+      if (pc >= targetVa && pc < targetEnd) return { ok: true };
+      const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
+      const mapKind = arm64MappingKindAt(secMaps, pc);
+      if (mapKind === "d") {
+        return {
+          ok: false,
+          code: "call-site-ambiguous-data-exec",
+          message: `reachable AArch64 control flow inside "${s.name}" enters $d data region at ${formatHexVa(pc)}`,
+        };
+      }
+      const vis = visitedPerSym[symIdx]!;
+      const ptrVis = ptrVisitCountPerSym[symIdx]!;
+      const wordIdx = off >>> 2;
+      if (vis[wordIdx] === 0) {
+        vis[wordIdx] = 1;
+        if (ptrs.length > 0) ptrVis[wordIdx] = 1;
+        workSym.push(symIdx);
+        workOff.push(off);
+        workGapRangeIdx.push(-1);
+        workPtrs.push(ptrs);
+      } else if (ptrs.length > 0 && ptrVis[wordIdx]! < 4) {
+        ptrVis[wordIdx] = (ptrVis[wordIdx] as number) + 1;
+        workSym.push(symIdx);
+        workOff.push(off);
+        workGapRangeIdx.push(-1);
+        workPtrs.push(ptrs);
+      }
+      return { ok: true };
+    };
+
+    for (let i = 0; i < armExecSyms.length; i++) {
+      const enq = enqueueWord(i, 0, emptyPtrs);
+      if (enq.ok === false) return enq;
+    }
+
+    let head = 0;
+    while (head < workSym.length) {
+      if (!chargeAuditWork(1)) return auditBudgetErr();
+      const symIdx = workSym[head]!;
+      const off = workOff[head]!;
+      const gapRangeIdx = workGapRangeIdx[head]!;
+      const ptrs = workPtrs[head]!;
+      head++;
+      if (symIdx < 0) {
+        // Reachable instruction inside an unsymbolized executable gap (cached section range).
+        const pc = off;
         if (pc >= targetVa && pc < targetEnd) continue;
-        if (literalDataVas.has(pc)) continue;
-        const foff = e.fileOffset + off;
-        const w = readU32LE(elfBytes, foff);
-        recordArm64LiteralTargets(w, pc, literalDataVas);
+        const er = execCodeRanges[gapRangeIdx];
+        if (er === undefined) continue;
+        const w = readU32LE(elfBytes, er.fileOffset + (pc - er.vaddr));
+        const nextPtrs = stepArm64PtrAndRecordData(w, pc, ptrs, markDataRange);
+        if (auditWork > MAX_CALLSITE_AUDIT_WORK) return auditBudgetErr();
         const cls = classifyArm64Word(w, pc);
-        if (cls.kind === "b" || cls.kind === "bl") {
+        if (cls.kind === "b" || cls.kind === "bl" || cls.kind === "cond") {
           if (cls.target === targetVa) {
+            return {
+              ok: false,
+              code: "call-site-unsymbolized-caller",
+              message: `reachable unsymbolized executable gap at ${formatHexVa(pc)} contains an AArch64 branch/call to ${formatHexVa(targetVa)}; refusing ambiguous retarget`,
+            };
+          }
+          if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
+            const dstIdx = findSymContaining(cls.target);
+            if (dstIdx === -2) return auditBudgetErr();
+            if (dstIdx >= 0) {
+              const enq = enqueueWord(
+                dstIdx,
+                cls.target - armExecSyms[dstIdx]!.sym.vaddr,
+                cls.kind === "cond" ? emptyPtrs : ptrs,
+              );
+              if (enq.ok === false) return enq;
+            } else {
+              const enq = enqueueGapWord(
+                cls.target,
+                cls.kind === "b" ? nextPtrs : cls.kind === "cond" ? nextPtrs : ptrs,
+                gapRangeIdx,
+              );
+              if (enq.ok === false) return enq;
+            }
+          }
+        }
+        if (cls.fallsThrough) {
+          const nextVa = pc + 4;
+          const nextSymIdx = findSymContaining(nextVa);
+          if (nextSymIdx === -2) return auditBudgetErr();
+          if (nextSymIdx >= 0) {
+            const enq = enqueueWord(nextSymIdx, nextVa - armExecSyms[nextSymIdx]!.sym.vaddr, nextPtrs);
+            if (enq.ok === false) return enq;
+          } else {
+            const enq = enqueueGapWord(nextVa, nextPtrs, gapRangeIdx);
+            if (enq.ok === false) return enq;
+          }
+        }
+        continue;
+      }
+      const e = armExecSyms[symIdx]!;
+      const s = e.sym;
+      const pc = s.vaddr + off;
+      if (pc >= targetVa && pc < targetEnd) continue;
+      const foff = e.fileOffset + off;
+      const w = readU32LE(elfBytes, foff);
+      const nextPtrs = stepArm64PtrAndRecordData(w, pc, ptrs, markDataRange);
+      if (auditWork > MAX_CALLSITE_AUDIT_WORK) return auditBudgetErr();
+      const cls = classifyArm64Word(w, pc);
+      if (cls.kind === "b" || cls.kind === "bl") {
+        if (cls.target === targetVa) {
+          if (!seenDirectPc.has(pc)) {
+            seenDirectPc.add(pc);
             const exp = [
               elfBytes[foff] as number,
               elfBytes[foff + 1] as number,
@@ -1338,60 +2363,135 @@ export function enumerateDirectCallSites(
               elfBytes[foff + 3] as number,
             ];
             pendingDirectSites.push({ kind: cls.kind, pc, foff, exp });
-          } else if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
+          }
+        } else if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
+          if (cls.target >= s.vaddr && cls.target < s.vaddr + s.size) {
+            const enq = enqueueWord(symIdx, cls.target - s.vaddr, cls.kind === "b" ? nextPtrs : ptrs);
+            if (enq.ok === false) return enq;
+          } else {
             const dstIdx = findSymContaining(cls.target);
+            if (dstIdx === -2) return auditBudgetErr();
             if (dstIdx >= 0) {
-              const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, false);
+              const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, ptrs);
+              if (enq.ok === false) return enq;
+            } else {
+              const enq = enqueueGapWord(cls.target, cls.kind === "b" ? nextPtrs : ptrs);
               if (enq.ok === false) return enq;
             }
           }
-        } else if (cls.kind === "cond") {
-          if (cls.target === targetVa) {
+        }
+      } else if (cls.kind === "cond") {
+        if (cls.target === targetVa) {
+          if (!seenCondPc.has(pc)) {
+            seenCondPc.add(pc);
             pendingCondSiteVas.push(pc);
-          } else if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
+          }
+        } else if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
+          if (cls.target >= s.vaddr && cls.target < s.vaddr + s.size) {
+            const enq = enqueueWord(symIdx, cls.target - s.vaddr, nextPtrs);
+            if (enq.ok === false) return enq;
+          } else {
             const dstIdx = findSymContaining(cls.target);
+            if (dstIdx === -2) return auditBudgetErr();
             if (dstIdx >= 0) {
-              const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, false);
+              const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, emptyPtrs);
+              if (enq.ok === false) return enq;
+            } else {
+              const enq = enqueueGapWord(cls.target, nextPtrs);
               if (enq.ok === false) return enq;
             }
           }
-        } else if (cls.kind === "indirect-br") {
-          sawIndirectBr[symIdx] = 1;
         }
-        if (cls.fallsThrough && off + 8 <= s.size) {
-          const enq = enqueueWord(symIdx, off + 4, false);
-          if (enq.ok === false) return enq;
-        }
+      } else if (cls.kind === "indirect-br") {
+        sawIndirectBr[symIdx] = 1;
       }
-      return { ok: true };
-    };
+      if (cls.fallsThrough && off + 8 <= s.size) {
+        const enq = enqueueWord(symIdx, off + 4, nextPtrs);
+        if (enq.ok === false) return enq;
+      }
+    }
 
-    const excludedSeedSyms = new Set<number>();
-    const firstBfs = runArmBfs(excludedSeedSyms);
-    if (firstBfs.ok === false) return firstBfs;
-    // If any STT_FUNC symbol entry aliases a word discovered as an `ldr (literal)` target,
-    // exclude those literal-alias seeds and rerun reachability so data words never seed edges
-    // or call sites.
+    // Fail closed if ANY executable STT_FUNC symbol's reachable control flow (at entry or any
+    // non-entry offset) or any reachable unsymbolized executable gap instruction visits a word
+    // targeted by a literal/computed-pointer data read, OR if an overlapping sub-symbol sits on
+    // unvisited literal-pool bytes inside another symbol. Data reads never silently exclude a
+    // symbol or gap or drop direct calls.
+    for (const gapVa of visitedGapVas) {
+      if (!chargeAuditWork(1)) return auditBudgetErr();
+      if (literalDataVas.has(gapVa)) {
+        return {
+          ok: false,
+          code: "call-site-ambiguous-data-exec",
+          message: `reachable AArch64 control flow in unsymbolized gap executes literal-read word at ${formatHexVa(gapVa)}`,
+        };
+      }
+    }
+    const sortedLiteralVas = Array.from(literalDataVas).sort((a, b) => a - b);
     for (let i = 0; i < armExecSyms.length; i++) {
-      if (literalDataVas.has(armExecSyms[i]!.sym.vaddr)) {
-        excludedSeedSyms.add(i);
+      if (!chargeAuditWork(1)) return auditBudgetErr();
+      if (sortedLiteralVas.length === 0) break;
+      const s = armExecSyms[i]!.sym;
+      const symLo = s.vaddr;
+      const symHi = s.vaddr + s.size;
+      const vis = visitedPerSym[i]!;
+      let litIdx = lowerBoundNum(sortedLiteralVas, symLo);
+      let overlapStart = -1;
+      while (litIdx < sortedLiteralVas.length) {
+        const dataVa = sortedLiteralVas[litIdx] as number;
+        if (dataVa >= symHi) break;
+        litIdx++;
+        if (!chargeAuditWork(1)) return auditBudgetErr();
+        const dataWordIdx = (dataVa - symLo) >>> 2;
+        if (dataWordIdx < vis.length && vis[dataWordIdx] !== 0) {
+          return {
+            ok: false,
+            code: "call-site-ambiguous-data-exec",
+            message: `reachable AArch64 control flow inside "${s.name}" executes literal-read word at ${formatHexVa(dataVa)}`,
+          };
+        }
+        if (overlapStart < 0) overlapStart = firstSymEndingAfter(symLo);
+        for (let j = overlapStart; j < armExecSyms.length; j++) {
+          const os = armExecSyms[j]!.sym;
+          if (os.vaddr >= symLo) break;
+          if (!chargeAuditWork(1)) return auditBudgetErr();
+          if (j === i) continue;
+          if (symLo < os.vaddr + os.size) {
+            const oVis = visitedPerSym[j]!;
+            const relWordIdx = (symLo - os.vaddr) >>> 2;
+            if (relWordIdx < oVis.length && oVis[relWordIdx] === 0) {
+              return {
+                ok: false,
+                code: "call-site-ambiguous-data-exec",
+                message: `overlapping AArch64 symbol "${s.name}" at ${formatHexVa(symLo)} sits on unvisited literal-pool bytes inside "${os.name}"`,
+              };
+            }
+          }
+        }
       }
     }
-    if (excludedSeedSyms.size > 0) {
-      const rerunBfs = runArmBfs(excludedSeedSyms);
-      if (rerunBfs.ok === false) return rerunBfs;
-    }
 
-    // Register reachable call sites, excluding any word known to be an `ldr (literal)` target.
+    // Register every reachable call site (never silently skipping any discovered call site).
     for (let i = 0; i < pendingDirectSites.length; i++) {
       const ps = pendingDirectSites[i]!;
-      if (literalDataVas.has(ps.pc)) continue;
+      if (literalDataVas.has(ps.pc)) {
+        return {
+          ok: false,
+          code: "call-site-ambiguous-data-exec",
+          message: `AArch64 call site at ${formatHexVa(ps.pc)} overlaps literal-read data`,
+        };
+      }
       const reg = registerSite(ps.kind, ps.pc, ps.foff, 4, ps.exp);
       if (reg.ok === false) return reg;
     }
     for (let i = 0; i < pendingCondSiteVas.length; i++) {
       const pc = pendingCondSiteVas[i] as number;
-      if (literalDataVas.has(pc)) continue;
+      if (literalDataVas.has(pc)) {
+        return {
+          ok: false,
+          code: "call-site-ambiguous-data-exec",
+          message: `AArch64 conditional branch at ${formatHexVa(pc)} overlaps literal-read data`,
+        };
+      }
       return {
         ok: false,
         code: "call-site-short-branch-unsupported",
@@ -1401,19 +2501,21 @@ export function enumerateDirectCallSites(
 
     // Never trust `$x` mapping symbols to approve unvisited words as call sites: only instructions
     // proved reachable by the CFG traversal above may be registered. If a function executed an
-    // indirect `br`, fail closed whenever any unvisited word not proven to be data (`$d` mapping
-    // symbol or reachable `ldr (literal)` target) encodes a branch to `targetVa`.
+    // indirect `br`, fail closed whenever any unvisited word not explicitly marked `$d` encodes a
+    // branch to `targetVa` (never letting heuristic literal reads skip potential branch targets).
     for (let i = 0; i < armExecSyms.length; i++) {
+      if (!chargeAuditWork(1)) return auditBudgetErr();
       if (sawIndirectBr[i] === 0) continue;
       const e = armExecSyms[i]!;
       const s = e.sym;
       const vis = visitedPerSym[i]!;
       const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
       for (let off = 0; off + 4 <= s.size; off += 4) {
+        if (!chargeAuditWork(1)) return auditBudgetErr();
         if (vis[off >>> 2] !== 0) continue;
         const pc = s.vaddr + off;
         if (pc >= targetVa && pc < targetEnd) continue;
-        if (arm64MappingKindAt(secMaps, pc) === "d" || literalDataVas.has(pc)) continue;
+        if (arm64MappingKindAt(secMaps, pc) === "d") continue;
         const foff = e.fileOffset + off;
         const w = readU32LE(elfBytes, foff);
         const cls = classifyArm64Word(w, pc);
@@ -1428,14 +2530,25 @@ export function enumerateDirectCallSites(
     }
 
     // Fail closed if any unsymbolized gap inside executable code sections contains a branch/call
-    // targeting `targetVa` (skipping words explicitly proven to be data by `$d` mapping symbols
-    // or reachable `ldr (literal)` targets).
-    armCovered.sort((a, b) => a.start - b.start);
+    // targeting `targetVa` (skipping ONLY words explicitly marked `$d` by AAELF64 mapping symbols;
+    // never letting a literal/data read classify an unsymbolized executable gap as data-only).
+    // Merge covered symbol intervals once and sweep `execCodeRanges` (sorted by vaddr) together
+    // with a moving cursor (binary-searching only on overlapping sections), metering every step.
+    const mergedArmCovered = mergeSortedIntervals(armCovered);
+    let covIdx = 0;
+    let prevErEnd = -1;
     for (let r = 0; r < execCodeRanges.length; r++) {
+      if (!chargeAuditWork(1)) return auditBudgetErr();
       const er = execCodeRanges[r]!;
       const erEnd = er.vaddr + er.size;
       const erMaps = er.shndx !== null ? (mappingBySection.get(er.shndx) ?? null) : null;
       let cursor = er.vaddr;
+      if (er.vaddr < prevErEnd) {
+        covIdx = firstMergedIntervalEndingAfter(mergedArmCovered, cursor);
+        if (covIdx === -2) return auditBudgetErr();
+      }
+      prevErEnd = Math.max(prevErEnd, erEnd);
+
       const scanArmGap = (gStart: number, gEnd: number): { ok: true } | { ok: false; code: string; message: string } => {
         const gSize = gEnd - gStart;
         if (gSize < 4) return { ok: true };
@@ -1447,8 +2560,9 @@ export function enumerateDirectCallSites(
         const firstOff = mis === 0 ? 0 : 4 - mis;
         const baseFoff = er.fileOffset + (gStart - er.vaddr);
         for (let k = firstOff; k + 4 <= gSize; k += 4) {
+          if (!chargeAuditWork(1)) return auditBudgetErr();
           const pc = gStart + k;
-          if (arm64MappingKindAt(erMaps, pc) === "d" || literalDataVas.has(pc)) continue;
+          if (arm64MappingKindAt(erMaps, pc) === "d") continue;
           const w = readU32LE(elfBytes, baseFoff + k);
           const cls = classifyArm64Word(w, pc);
           if ((cls.kind === "b" || cls.kind === "bl" || cls.kind === "cond") && cls.target === targetVa) {
@@ -1461,15 +2575,25 @@ export function enumerateDirectCallSites(
         }
         return { ok: true };
       };
-      for (let c = 0; c < armCovered.length; c++) {
-        const iv = armCovered[c]!;
-        if (iv.end <= cursor) continue;
+
+      while (covIdx < mergedArmCovered.length) {
+        if (!chargeAuditWork(1)) return auditBudgetErr();
+        const iv = mergedArmCovered[covIdx]!;
+        if (iv.end <= cursor) {
+          covIdx++;
+          continue;
+        }
         if (iv.start >= erEnd) break;
         if (iv.start > cursor) {
           const gRes = scanArmGap(cursor, Math.min(iv.start, erEnd));
           if (gRes.ok === false) return gRes;
         }
         if (iv.end > cursor) cursor = Math.min(iv.end, erEnd);
+        if (iv.end <= erEnd) {
+          covIdx++;
+        } else {
+          break;
+        }
       }
       if (cursor < erEnd) {
         const gRes = scanArmGap(cursor, erEnd);
@@ -1481,15 +2605,13 @@ export function enumerateDirectCallSites(
     // mistake an immediate/displacement byte `0xe8`/`0xe9` for a real instruction.
     const execSyms: { sym: ElfSymbolEntry; fileOffset: number; seg: LoadSegment }[] = [];
     for (let i = 0; i < parsed.symbols.length; i++) {
+      if (!chargeAuditWork(1)) return auditBudgetErr();
       const s = parsed.symbols[i] as ElfSymbolEntry;
       if (s.vaddr === targetVa || s.size <= 0) continue;
-      for (let si = 0; si < parsed.loadSegments.length; si++) {
-        const seg = parsed.loadSegments[si] as LoadSegment;
-        if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
-        if (s.vaddr >= seg.vaddr && s.vaddr + s.size <= seg.vaddr + seg.fileSize) {
-          execSyms.push({ sym: s, fileOffset: seg.fileOffset + (s.vaddr - seg.vaddr), seg });
-          break;
-        }
+      const seg = findExecLoadContaining(s.vaddr, s.size);
+      if (auditWork > MAX_CALLSITE_AUDIT_WORK) return auditBudgetErr();
+      if (seg !== null) {
+        execSyms.push({ sym: s, fileOffset: seg.fileOffset + (s.vaddr - seg.vaddr), seg });
       }
     }
     execSyms.sort((a, b) => a.sym.vaddr - b.sym.vaddr);
@@ -1606,16 +2728,22 @@ export function enumerateDirectCallSites(
 
     // Also audit unsymbolized executable gaps: if a raw `e8`/`e9` targets `targetVa`, fail closed
     // (`call-site-unsymbolized-caller`) so stripped callers are never silently missed.
-    covered.sort((a, b) => a.start - b.start || a.end - b.end);
-    for (let si = 0; si < parsed.loadSegments.length; si++) {
-      const seg = parsed.loadSegments[si] as LoadSegment;
-      if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
+    // Merge covered symbol intervals once and sweep sorted executable `PT_LOAD` segments linearly.
+    const mergedCovered = mergeSortedIntervals(covered);
+    let covIdx = 0;
+    for (let si = 0; si < execLoads.length; si++) {
+      if (!chargeAuditWork(1)) return auditBudgetErr();
+      const seg = execLoads[si]!;
       let cursor = seg.vaddr;
       const segEnd = seg.vaddr + seg.fileSize;
       const segFileEnd = Math.min(elfBytes.length, seg.fileOffset + seg.fileSize);
       const checkGap = (gStart: number, gEnd: number): { ok: true } | { ok: false; code: string; message: string } => {
         const gSize = gEnd - gStart;
         if (gSize <= 0) return { ok: true };
+        scannedBytes += gSize;
+        if (scannedBytes > MAX_SIBLING_SCAN_BYTES) {
+          return { ok: false, code: "call-site-scan-limit", message: `call-site scan exceeded ${String(MAX_SIBLING_SCAN_BYTES)} bytes` };
+        }
         const gOff = seg.fileOffset + (gStart - seg.vaddr);
         for (let k = 0; k < gSize; k++) {
           const pos = gOff + k;
@@ -1655,15 +2783,24 @@ export function enumerateDirectCallSites(
         }
         return { ok: true };
       };
-      for (let ci = 0; ci < covered.length; ci++) {
-        const iv = covered[ci]!;
-        if (iv.end <= cursor) continue;
+      while (covIdx < mergedCovered.length) {
+        if (!chargeAuditWork(1)) return auditBudgetErr();
+        const iv = mergedCovered[covIdx]!;
+        if (iv.end <= cursor) {
+          covIdx++;
+          continue;
+        }
         if (iv.start >= segEnd) break;
         if (iv.start > cursor) {
           const r = checkGap(cursor, Math.min(iv.start, segEnd));
           if (r.ok === false) return r;
         }
         if (iv.end > cursor) cursor = Math.min(iv.end, segEnd);
+        if (iv.end <= segEnd) {
+          covIdx++;
+        } else {
+          break;
+        }
       }
       if (cursor < segEnd) {
         const r = checkGap(cursor, segEnd);
