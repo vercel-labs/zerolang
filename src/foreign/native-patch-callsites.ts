@@ -62,6 +62,8 @@ const SHN_XINDEX = 0xffff;
 const MAX_CALL_SITES = 240;
 const MAX_ADDRESS_TAKEN_REFS = 32;
 const MAX_RELOC_ENTRIES = 262_144;
+const MAX_ARM64_MAPPING_SYMS_SCAN = 262_144;
+const MAX_ARM64_MAPPING_SYMS_TOTAL = 65_536;
 
 export type Elf64NewSegmentLayout = {
   pageSize: number;
@@ -866,15 +868,35 @@ export function enumerateDirectCallSites(
 
   if (arch.id === "linux-aarch64") {
     type Arm64MappingSym = { readonly va: number; readonly kind: "x" | "d" };
+    type Arm64MappingReadResult =
+      | { readonly ok: true; readonly bySection: Map<number, Arm64MappingSym[]> }
+      | { readonly ok: false; readonly code: string; readonly message: string };
     const readArm64MappingSymbols = (
       meta: { shoff: number; shnum: number; shentsize: number } | null,
-    ): Map<number, Arm64MappingSym[]> => {
+    ): Arm64MappingReadResult => {
       const bySection = new Map<number, Arm64MappingSym[]>();
-      if (meta === null) return bySection;
+      if (meta === null) return { ok: true, bySection };
       const SHT_SYMTAB = 2;
       const SHT_STRTAB = 3;
       const SHT_SYMTAB_SHNDX = 18;
-      const MAX_MAPPING_SYMS_SCAN = 262_144;
+      // Pre-index SHT_SYMTAB_SHNDX sections in one O(shnum) pass so many SHT_SYMTAB
+      // headers never trigger quadratic section-header scans.
+      const shndxBySymtab = new Map<number, { readonly off: number; readonly size: number }>();
+      for (let j = 0; j < meta.shnum; j++) {
+        const xp = meta.shoff + j * 64;
+        if (readU32LE(elfBytes, xp + 4) !== SHT_SYMTAB_SHNDX) continue;
+        const link = readU32LE(elfBytes, xp + 40);
+        if (shndxBySymtab.has(link)) continue;
+        const xo = readU64SafeLE(elfBytes, xp + 24);
+        const xs = readU64SafeLE(elfBytes, xp + 32);
+        if (xo !== null && xs !== null && xo >= 0 && xs >= 0 && xo + xs <= elfBytes.length) {
+          shndxBySymtab.set(link, { off: xo, size: xs });
+        }
+      }
+      const seenSymtabs = new Set<string>();
+      const bySectionVa = new Map<number, Map<number, "x" | "d">>();
+      let totalScannedEntries = 0;
+      let totalMappingSyms = 0;
       for (let i = 0; i < meta.shnum; i++) {
         const p = meta.shoff + i * 64;
         if (readU32LE(elfBytes, p + 4) !== SHT_SYMTAB) continue;
@@ -882,29 +904,31 @@ export function enumerateDirectCallSites(
         const symSize = readU64SafeLE(elfBytes, p + 32);
         const strLink = readU32LE(elfBytes, p + 40);
         const symEnt = readU64SafeLE(elfBytes, p + 56);
-        if (symOff === null || symSize === null || symOff + symSize > elfBytes.length) continue;
+        if (symOff === null || symSize === null || symOff < 0 || symSize < 0 || symOff + symSize > elfBytes.length) continue;
         if (strLink === 0 || strLink >= meta.shnum) continue;
         const sp = meta.shoff + strLink * 64;
         if (readU32LE(elfBytes, sp + 4) !== SHT_STRTAB) continue;
         const strOff = readU64SafeLE(elfBytes, sp + 24);
         const strSize = readU64SafeLE(elfBytes, sp + 32);
-        if (strOff === null || strSize === null || strOff + strSize > elfBytes.length) continue;
-        let xndxOff: number | null = null;
-        let xndxSize = 0;
-        for (let j = 0; j < meta.shnum; j++) {
-          const xp = meta.shoff + j * 64;
-          if (readU32LE(elfBytes, xp + 4) === SHT_SYMTAB_SHNDX && readU32LE(elfBytes, xp + 40) === i) {
-            const xo = readU64SafeLE(elfBytes, xp + 24);
-            const xs = readU64SafeLE(elfBytes, xp + 32);
-            if (xo !== null && xs !== null && xo + xs <= elfBytes.length) {
-              xndxOff = xo;
-              xndxSize = xs;
-            }
-            break;
-          }
-        }
+        if (strOff === null || strSize === null || strOff < 0 || strSize < 0 || strOff + strSize > elfBytes.length) continue;
+        // Dedupe SHT_SYMTAB tables by (offset, size) so many section headers aliasing one
+        // symbol table cannot multiply CPU or heap work.
+        const tableKey = `${String(symOff)}:${String(symSize)}`;
+        if (seenSymtabs.has(tableKey)) continue;
+        seenSymtabs.add(tableKey);
+        const xndx = shndxBySymtab.get(i) ?? null;
+        const xndxOff = xndx !== null ? xndx.off : null;
+        const xndxSize = xndx !== null ? xndx.size : 0;
         const ent = symEnt !== null && symEnt >= 24 ? symEnt : 24;
-        const count = Math.min(Math.floor(symSize / ent), MAX_MAPPING_SYMS_SCAN);
+        const count = Math.floor(symSize / ent);
+        totalScannedEntries += count;
+        if (totalScannedEntries > MAX_ARM64_MAPPING_SYMS_SCAN) {
+          return {
+            ok: false,
+            code: "call-site-scan-limit",
+            message: `AArch64 mapping-symbol scan exceeded ${String(MAX_ARM64_MAPPING_SYMS_SCAN)} symbol entries across SHT_SYMTAB sections`,
+          };
+        }
         for (let k = 0; k < count; k++) {
           const pos = symOff + k * ent;
           const stInfo = elfBytes[pos + 4] as number;
@@ -927,30 +951,32 @@ export function enumerateDirectCallSites(
           }
           const stVal = readU64SafeLE(elfBytes, pos + 8);
           if (stVal === null) continue;
-          let list = bySection.get(shndx);
-          if (list === undefined) {
-            list = [];
-            bySection.set(shndx, list);
+          totalMappingSyms += 1;
+          if (totalMappingSyms > MAX_ARM64_MAPPING_SYMS_TOTAL) {
+            return {
+              ok: false,
+              code: "call-site-scan-limit",
+              message: `AArch64 mapping-symbol count exceeded ${String(MAX_ARM64_MAPPING_SYMS_TOTAL)} across SHT_SYMTAB sections`,
+            };
           }
-          list.push({ va: stVal, kind: b1 === 0x78 ? "x" : "d" });
+          let secMap = bySectionVa.get(shndx);
+          if (secMap === undefined) {
+            secMap = new Map<number, "x" | "d">();
+            bySectionVa.set(shndx, secMap);
+          }
+          // If multiple mapping symbols share the exact same VA, keep the last.
+          secMap.set(stVal, b1 === 0x78 ? "x" : "d");
         }
       }
-      for (const [shndx, list] of bySection) {
-        // Stable sort by VA; if multiple mapping symbols share the exact same VA, keep the last.
-        const indexed = list.map((item, idx) => ({ item, idx }));
-        indexed.sort((a, b) => (a.item.va !== b.item.va ? a.item.va - b.item.va : a.idx - b.idx));
-        const dedup: Arm64MappingSym[] = [];
-        for (let i = 0; i < indexed.length; i++) {
-          const cur = indexed[i]!.item;
-          if (dedup.length > 0 && dedup[dedup.length - 1]!.va === cur.va) {
-            dedup[dedup.length - 1] = cur;
-          } else {
-            dedup.push(cur);
-          }
+      for (const [shndx, secMap] of bySectionVa) {
+        const sorted: Arm64MappingSym[] = [];
+        for (const [va, kind] of secMap) {
+          sorted.push({ va, kind });
         }
-        bySection.set(shndx, dedup);
+        sorted.sort((a, b) => a.va - b.va);
+        bySection.set(shndx, sorted);
       }
-      return bySection;
+      return { ok: true, bySection };
     };
 
     const arm64MappingKindAt = (maps: readonly Arm64MappingSym[] | null, va: number): "x" | "d" | null => {
@@ -1031,7 +1057,11 @@ export function enumerateDirectCallSites(
       readonly shndx: number | null;
     }[] = [];
     const secMeta = readSectionTableMeta(elfBytes);
-    const mappingBySection = readArm64MappingSymbols(secMeta);
+    const mappingRes = readArm64MappingSymbols(secMeta);
+    if (mappingRes.ok === false) {
+      return { ok: false, code: mappingRes.code, message: mappingRes.message };
+    }
+    const mappingBySection = mappingRes.bySection;
     if (secMeta !== null) {
       for (let i = 0; i < secMeta.shnum; i++) {
         const p = secMeta.shoff + i * 64;
