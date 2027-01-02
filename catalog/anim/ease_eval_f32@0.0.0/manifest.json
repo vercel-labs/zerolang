@@ -241,11 +241,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:8074d05a20513b6f2aa0465987646eff993fdc082a065173009b8517f0c8af77",
+        "arm64/spec.json": "sha256:501c5b172db9ee85ba9795ded79e9c9e45454de9ddca361fa8e9281d2ad6c208",
         "intent.md": "sha256:3c89d2ea06336e46319e804fe961cc99860caa9336dc24d730acdc67b31905df",
         "tests/public.json": "sha256:b4e47fd232984d0c82eaab2a84c2837a3fbb1dca17538e690f85dccc2d870a06"
       },
-      "bundle_digest": "sha256:7ece3ba55404cc3294d2624f04f67b7f8fad199677f0fc5d7694831c7b927233",
-      "tests_digest": "sha256:03c9169cb562157f55d9a5cd083b6a4dce6e0703f6edb6011a492bec1a7e44ea"
+      "bundle_digest": "sha256:fd17fe29d298c273e7b0d0337d3c4bec28fcd62922c3e3b3eab60c0f3c11d185",
+      "tests_digest": "sha256:03c9169cb562157f55d9a5cd083b6a4dce6e0703f6edb6011a492bec1a7e44ea",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): mem_unchanged_all and strict bit-exact IEEE-754 f32 easing-curve bit-pattern witnesses across modes (0 loops)."
     },
     "wasm32": {
       "id": "anim-wasm/ease_eval_f32",

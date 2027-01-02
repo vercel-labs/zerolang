@@ -13,11 +13,12 @@ type MathSpec = {
   dir: string;
   expectedBytes: number;
   hasRodata: boolean;
+  hasSpec?: boolean;
 };
 
 const PR4_ROUTINES: readonly MathSpec[] = [
   { id: "math/vec3_dot", dir: "catalog/math/vec3_dot@0.0.0/x86_64", expectedBytes: 22, hasRodata: false },
-  { id: "math/vec3_cross", dir: "catalog/math/vec3_cross@0.0.0/x86_64", expectedBytes: 28, hasRodata: false },
+  { id: "math/vec3_cross", dir: "catalog/math/vec3_cross@0.0.0/x86_64", expectedBytes: 28, hasRodata: false, hasSpec: true },
   { id: "math/vec3_norm", dir: "catalog/math/vec3_norm@0.0.0/x86_64", expectedBytes: 54, hasRodata: false },
   { id: "math/vec3_reflect", dir: "catalog/math/vec3_reflect@0.0.0/x86_64", expectedBytes: 39, hasRodata: false },
   { id: "math/onb_frisvad", dir: "catalog/math/onb_frisvad@0.0.0/x86_64", expectedBytes: 153, hasRodata: false },
@@ -37,7 +38,7 @@ test("PR 4: all 11 math/ bundles pass catalog validate and catalog verify", () =
     const vRep = JSON.parse(valRes.stdout) as { ok: boolean; code: string; codeBytes: number; checkedFiles: number };
     assert.equal(vRep.ok, true, spec.id);
     assert.equal(vRep.codeBytes, spec.expectedBytes, spec.id);
-    assert.equal(vRep.checkedFiles, spec.hasRodata ? 4 : 3, spec.id);
+    assert.equal(vRep.checkedFiles, 3 + (spec.hasRodata ? 1 : 0) + (spec.hasSpec ? 1 : 0), spec.id);
 
     const verRep = verifyCatalogBundle(abs);
     assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);

@@ -234,11 +234,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:ab072f163ee2e3e471f31c5d68fdc1a7ce0887f6441edd33f0aeab06f2081000",
+        "arm64/spec.json": "sha256:17305bf07a895f241b4b5a567e18948e7edb4a4ad9f86898aa0ae64899329360",
         "intent.md": "sha256:417db0e639cdae56d8490d290ce8db815db2ee08cbcae50a4df6dda6db51760a",
         "tests/public.json": "sha256:9900765ed77085ce093d0969f5496227794decbcb4440bd0ea4b53eb9884007a"
       },
-      "bundle_digest": "sha256:368084a52e00bcd4f5130bbe331ad5ed3a8475ec696b524c554bb86db4a0b614",
-      "tests_digest": "sha256:5f89d21a3aefdbc72307fef87fbfda7367668e8fbf0ca49c91bebf23ac18bea9"
+      "bundle_digest": "sha256:9146c7b9cd5b6a85705e8b985f69b500afde85cd3d74708f779a0aecf39862c8",
+      "tests_digest": "sha256:5f89d21a3aefdbc72307fef87fbfda7367668e8fbf0ca49c91bebf23ac18bea9",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): mem_unchanged_all and IEEE-754 f32 vec4f Lambertian 1/pi BRDF (front-facing & back-facing clamped) witnesses via vec4f_lane (0 loops)."
     },
     "wasm32": {
       "id": "shade-wasm/brdf_lambert",

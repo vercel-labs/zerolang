@@ -35,8 +35,8 @@
 ```sh
 zero fmt --target wasm32-core --file add.hex --check
 zero lint --target wasm32-core --file add.hex
-zero disassemble --target wasm32-core --file add.hex --raw
 zero pack --file add.hex --out add.wasm
+zero disassemble --wasm add.wasm --raw
 zero validate-wasm --wasm add.wasm --target wasm32-core
 zero verify-wasm-leaf --wasm add.wasm --target wasm32-core
 zero trace --wasm add.wasm --invoke add --arg i32:2 --arg i32:40
@@ -63,7 +63,7 @@ zero trace --wasm add.wasm --invoke add --arg i32:2 --arg i32:40
 
 ```sh
 zero fmt --target wasm64-core --file add64.hex --check
-zero disassemble --target wasm64-core --file add64.hex --raw
+zero slice --target wasm64-core --file add64.hex --routine add --with-disasm
 zero pack --file add64.hex --out add64.wasm
 zero validate-wasm --wasm add64.wasm --target wasm64-core
 zero verify-wasm-leaf --wasm add64.wasm --target wasm64-core
