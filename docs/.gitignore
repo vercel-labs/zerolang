@@ -3,6 +3,7 @@ node_modules
 
 # generated content
 .source
+.catalog
 
 # test and build output
 coverage

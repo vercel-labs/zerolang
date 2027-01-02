@@ -40,8 +40,12 @@ on the built-in interpreter.
 | `zero lint-offsets` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Checks rulers and branch comments against the bytes, read-only |
 | `zero fmt` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Rewrites a hex source in canonical form, or checks that it already is |
 | `zero lint` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Checks rulers, branch comments, instruction comments, and encodings, read-only |
+| `zero disassemble` | | [Verifier and catalog](/docs/cli/verifier-and-catalog#zero-disassemble) | Disassembles hex bytes, an ELF64, PE/COFF, or Mach-O function symbol, or a WebAssembly module with dual-decoder cross-check |
+| `zero index` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Indexes routines, spans, call edges, registers, stack frames, memory accesses, and syscalls in a `.hex` file |
+| `zero search` | | [MCP server](/docs/cli/mcp) | Searches a `.hex` file by label, mnemonic, bytes, register, syscall, call edge, or comment without loading the full file |
+| `zero slice` | | [MCP server](/docs/cli/mcp) | Extracts one routine, label block, line range, or byte range from a `.hex` file, with optional disassembly |
 | `zero lsp` | | [Language server](/docs/cli/lsp) | Serves diagnostics, hover, definitions, references, and offset previews over stdio (default is buffer-only, `--with-proofs` enables read-only proof status) |
-| `zero mcp` | | [MCP server](/docs/cli/mcp) | Serves verify, prove, test, lint, offset propose, and hex-index search and slice as MCP tools over stdio |
+| `zero mcp` | | [MCP server](/docs/cli/mcp) | Serves eleven read-only `zero` commands (verify, prove, test, lint, offset propose, hex-index search and slice, coverage report and show, and catalog search and show) as MCP tools over stdio |
 | `zero run-leaf` | | [Host execution](/docs/cli/host-execution) | Verifies one leaf and runs it in the isolated guest |
 | `zero trace-leaf` | | [Host execution](/docs/cli/host-execution) | Runs one leaf and records the registers before every instruction |
 | `zero run-elf` | | [Host execution](/docs/cli/host-execution) | Verifies a static ELF64 program against its project, then runs it at the addresses its headers name |
@@ -350,11 +354,11 @@ printing nothing. `zero skills get <name>` for a name the directory does not hol
 
 - [Language server](/docs/cli/lsp): `lsp`, its methods, the hover it answers, and the offset
   previews it offers.
-- [MCP server](/docs/cli/mcp): `mcp`, client configuration, the seven read-only tools, output
+- [MCP server](/docs/cli/mcp): `mcp`, client configuration, the eleven read-only tools, output
   limits, and safety boundaries.
 - [Verifier and catalog commands](/docs/cli/verifier-and-catalog): `verify`, `audit`, `verify-leaf`,
   `infer-contract`, `verify-elf`, `symbols`, `inspect-elf`, `catalog validate`, `catalog verify`,
-  `catalog place`, `lint-offsets`, `fmt`, `lint`, `offset propose`.
+  `catalog place`, `lint-offsets`, `fmt`, `lint`, `disassemble`, `offset propose`.
 - [Host execution commands](/docs/cli/host-execution): `run-leaf`, `trace-leaf`, `run-elf`, `profile`.
 - [Fuzzing](/docs/cli/fuzzing): `fuzz` (`--elf`, `--project`, `--wasm`).
 - [Coverage (experimental)](/docs/cli/coverage): `coverage` (`report`, `show`, `export`, `merge`, `--project`).

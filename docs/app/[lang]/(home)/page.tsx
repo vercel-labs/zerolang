@@ -1,5 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { getCatalogStats } from "@/lib/catalog";
+import {
+  CATALOG_ARCH_LABELS,
+  formatByteRange,
+  formatSideEffect,
+} from "@/lib/catalog-types";
 import { config } from "@/lib/geistdocs/config";
 import { getLocalizedPath } from "@/lib/geistdocs/public-path";
 import { versionedOgImage } from "@/lib/og-version";
@@ -43,6 +49,11 @@ export const generateMetadata = async ({
 export default async function HomePage({ params }: PageProps<"/[lang]">) {
   const { lang } = await params;
   const path = (href: string) => getLocalizedPath(lang, href);
+  const catalog = getCatalogStats();
+  const remainingDomains = Math.max(
+    0,
+    catalog.totalDomains - catalog.topDomains.length,
+  );
 
   return (
     <>
@@ -123,6 +134,91 @@ export default async function HomePage({ params }: PageProps<"/[lang]">) {
             <span>Cut allowed</span>
           </div>
         </figure>
+      </section>
+      <section className={`${s.wrap} ${s.grid} ${s.catalog}`} id="catalog">
+        <div className={s.catalogCopy}>
+          <h2>Reuse verified machine code.</h2>
+          <p>
+            When a routine's contract fits <code>intent.md</code>, your agent
+            places its machine code bytes unchanged instead of writing them from
+            scratch. Every bundle is sealed by SHA-256 digests and verified
+            against its ABI, memory bounds, and termination rules.
+          </p>
+          <p>
+            Call sites check the callee contract without re-analyzing the
+            routine body. The catalog holds{" "}
+            {catalog.totalRoutines.toLocaleString("en-US")} routines across{" "}
+            {catalog.totalDomains} domains for x86-64, AArch64, and WebAssembly.
+          </p>
+          <Link className={s.textLink} href={path("/catalog")}>
+            Browse all {catalog.totalRoutines.toLocaleString("en-US")} routines
+            {" "}→
+          </Link>
+        </div>
+        <div className={s.catalogPanel}>
+          <div className={s.catalogStats}>
+            <div>
+              <strong>{catalog.totalRoutines.toLocaleString("en-US")}</strong>
+              <span>Verified routines</span>
+            </div>
+            <div>
+              <strong>{catalog.totalDomains.toLocaleString("en-US")}</strong>
+              <span>Domains</span>
+            </div>
+            <div>
+              <strong>{catalog.totalBuilds.toLocaleString("en-US")}</strong>
+              <span>Target builds</span>
+            </div>
+          </div>
+          <div className={s.catalogDomains}>
+            <div className={s.catalogLabel}>Top domains</div>
+            <div className={s.domainChips}>
+              {catalog.topDomains.map((item) => (
+                <Link
+                  key={item.domain}
+                  className={s.domainChip}
+                  href={path(`/catalog?domain=${encodeURIComponent(item.domain)}`)}
+                >
+                  <span>{item.domain}</span>
+                  <small>{item.count}</small>
+                </Link>
+              ))}
+              {remainingDomains > 0 ? (
+                <Link className={s.domainMore} href={path("/catalog")}>
+                  +{remainingDomains} more
+                </Link>
+              ) : null}
+            </div>
+          </div>
+          <div className={s.catalogSample}>
+            <div className={s.catalogLabel}>Sample verified bundles</div>
+            <ul>
+              {catalog.featured.map((routine) => (
+                <li key={routine.id}>
+                  <Link
+                    className={s.sampleRow}
+                    href={path(`/catalog?q=${encodeURIComponent(routine.id)}`)}
+                  >
+                    <code className={s.sampleId}>{routine.id}</code>
+                    <span className={s.sampleMeta}>
+                      <span>
+                        {routine.arches
+                          .map((a) => CATALOG_ARCH_LABELS[a.arch])
+                          .join(" · ")}
+                      </span>
+                      {routine.arches[0]?.sideEffect ? (
+                        <span>
+                          · {formatSideEffect(routine.arches[0].sideEffect)}
+                        </span>
+                      ) : null}
+                      <span>· {formatByteRange(routine.arches)}</span>
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
       </section>
       <section className={`${s.wrap} ${s.grid} ${s.start}`}>
         <h2>Get started with zerolang.</h2>

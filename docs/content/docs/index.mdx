@@ -80,7 +80,8 @@ project/
 ```
 
 No tool in `zero` compiles, assembles, synthesizes, relocates, or rewrites instructions. Machine
-code bytes are authored directly in instruction-framed `.hex` files.
+code bytes are authored directly in instruction-framed `.hex` files or reused unchanged from the
+[verified routine catalog](/catalog).
 
 To inspect bytes directly, run `zero observe` for read-only disassembly, read `#` comments in `.hex`
 files, run `zero trace-leaf --predict` to find the first divergent instruction or register, or pass
@@ -95,6 +96,9 @@ files, run `zero trace-leaf --predict` to find the first divergent instruction o
   `verify-receipt`, `index`, `search`, `slice`, `--scope`, `--compact`, `zero mcp` (stdio MCP
   server), and `zero lsp` (with opt-in `--with-proofs`), plus experimental `coverage` and
   `--experimental=clobbers`.
+- **Routine catalog:** verified machine code bundles sealed by SHA-256 digests across x86-64,
+  AArch64, and WebAssembly that agents can place unchanged into a project. Search available
+  bundles in the [routine catalog](/catalog) or read the [catalog specification](/docs/catalog).
 - **Prebuilt releases:** seven platforms (Linux x64 and arm64 glibc and musl, macOS arm64 and x64,
   Windows x64) with `CHECKSUMS.txt`.
 
@@ -119,6 +123,7 @@ files, run `zero trace-leaf --predict` to find the first divergent instruction o
 - [Verifier](/docs/verifier): dual decoders, ISA profiles, CFG, loop, and memory checks, and call contracts.
 - [Proving routines](/docs/prove): `zerolang-spec-v1` specs, concrete evaluation, scaffolding, SMT functional-correctness and side-channel proofs, DAG batch proving, and receipt verification.
 - [Runtime](/docs/runtime): `guest-exec` isolation, built-in AArch64 emulator, tracing, whole-program execution, and crash triage.
+- [Routine catalog](/catalog): search verified routines by domain, target, and contract, or read the [catalog specification](/docs/catalog).
 - [WebAssembly](/docs/wasm): `wasm32` and `wasm64` (Memory64) targets, validation, verification, tracing, fuzzing, and profiling.
 - [CLI reference](/docs/cli): every `zero` command, flag, exit code, and JSON report.
 - [Examples](/docs/examples): pack and run standalone Linux tools.
