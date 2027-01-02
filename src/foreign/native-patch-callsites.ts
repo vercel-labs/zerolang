@@ -1509,6 +1509,7 @@ export function enumerateDirectCallSites(
     const visitedPerSym: Uint8Array[] = [];
     const ptrVisitCountPerSym: Uint8Array[] = [];
     const sawIndirectBr = new Uint8Array(armExecSyms.length);
+    const symEnteredLiteralData = new Uint8Array(armExecSyms.length);
     const literalDataVas = new Set<number>();
     const literalDataReaders = new Map<number, Set<number>>();
 
@@ -1561,6 +1562,7 @@ export function enumerateDirectCallSites(
         ptrVisitCountPerSym[i]!.fill(0);
       }
       sawIndirectBr.fill(0);
+      symEnteredLiteralData.fill(0);
       pendingDirectSites = [];
       pendingCondSiteVas = [];
       const seenDirectPc = new Set<number>();
@@ -1582,7 +1584,10 @@ export function enumerateDirectCallSites(
         if (off < 0 || off + 4 > s.size || (off & 3) !== 0) return { ok: true };
         const pc = s.vaddr + off;
         if (pc >= targetVa && pc < targetEnd) return { ok: true };
-        if (literalDataVas.has(pc)) return { ok: true };
+        if (literalDataVas.has(pc)) {
+          if (!isEntry) symEnteredLiteralData[symIdx] = 1;
+          return { ok: true };
+        }
         const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
         const mapKind = arm64MappingKindAt(secMaps, pc);
         if (mapKind === "d") {
@@ -1711,18 +1716,23 @@ export function enumerateDirectCallSites(
         const s = armExecSyms[i]!.sym;
         const symLo = s.vaddr;
         const symHi = s.vaddr + s.size;
-        let overlapsForeignData = literalDataVas.has(symLo);
-        if (!overlapsForeignData) {
+        const vis = visitedPerSym[i]!;
+        let isDataAlias = literalDataVas.has(symLo) || symEnteredLiteralData[i] !== 0;
+        if (!isDataAlias) {
           for (const [dataVa, readers] of literalDataReaders) {
             if (dataVa < symLo || dataVa >= symHi) continue;
+            // If reachable control flow from this symbol's entry actually visited a discovered
+            // literal-pool word, this symbol is bogus code executing into data — exclude it.
+            const dataWordIdx = (dataVa - symLo) >>> 2;
+            if (dataWordIdx < vis.length && vis[dataWordIdx] !== 0) {
+              isDataAlias = true;
+              break;
+            }
             let hasExternalReader = false;
-            let hasInternalReader = false;
-            let externalReaderInOverlappingSym = false;
+            let overlapsReaderOrEnclosingSym = false;
             for (const rPc of readers) {
               if (literalDataVas.has(rPc)) continue;
-              if (rPc >= symLo && rPc < symHi) {
-                hasInternalReader = true;
-              } else {
+              if (rPc < symLo || rPc >= symHi) {
                 hasExternalReader = true;
                 for (let j = 0; j < armExecSyms.length; j++) {
                   if (j === i || excludedSeedSyms.has(j)) continue;
@@ -1733,19 +1743,36 @@ export function enumerateDirectCallSites(
                     os.vaddr < symHi &&
                     symLo < os.vaddr + os.size
                   ) {
-                    externalReaderInOverlappingSym = true;
+                    overlapsReaderOrEnclosingSym = true;
+                    break;
+                  }
+                }
+                if (overlapsReaderOrEnclosingSym) break;
+              }
+            }
+            if (hasExternalReader && !overlapsReaderOrEnclosingSym) {
+              // Also exclude an overlapping sub-symbol placed on another symbol's unvisited
+              // trailing literal pool, even when the reader is in a third function.
+              for (let j = 0; j < armExecSyms.length; j++) {
+                if (j === i || excludedSeedSyms.has(j)) continue;
+                const os = armExecSyms[j]!.sym;
+                if (os.vaddr < symLo && symLo < os.vaddr + os.size) {
+                  const oVis = visitedPerSym[j]!;
+                  const relWordIdx = (symLo - os.vaddr) >>> 2;
+                  if (relWordIdx < oVis.length && oVis[relWordIdx] === 0) {
+                    overlapsReaderOrEnclosingSym = true;
                     break;
                   }
                 }
               }
             }
-            if (hasExternalReader && (!hasInternalReader || externalReaderInOverlappingSym)) {
-              overlapsForeignData = true;
+            if (hasExternalReader && overlapsReaderOrEnclosingSym) {
+              isDataAlias = true;
               break;
             }
           }
         }
-        if (overlapsForeignData) {
+        if (isDataAlias) {
           excludedSeedSyms.add(i);
           addedExcluded = true;
         }

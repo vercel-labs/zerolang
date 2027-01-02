@@ -1905,3 +1905,100 @@ test("AArch64 call-site discovery excludes STT_FUNC aliases overlapping computed
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("AArch64 call-site discovery preserves real calls in a function whose trailing literal pool is read only by a separate function", () => {
+  const dir = fresh("arm64-cross-func-trailing-pool");
+  try {
+    const encodeArmWord = (word: number): number[] => [
+      word & 0xff,
+      (word >>> 8) & 0xff,
+      (word >>> 16) & 0xff,
+      (word >>> 24) & 0xff,
+    ];
+    const encBl = (fromVa: number, toVa: number): number[] =>
+      encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+    const encAdr = (rd: number, deltaBytes: number): number[] =>
+      encodeArmWord(
+        (0x10000000 | (((deltaBytes & 3) << 29) >>> 0) | ((((deltaBytes >> 2) & 0x7ffff) << 5) >>> 0) | (rd & 31)) >>> 0,
+      );
+    const encLdrWImm = (rt: number, rn: number, byteOff: number): number[] =>
+      encodeArmWord((0xb9400000 | ((((byteOff >>> 2) & 0xfff) << 10)) | ((rn & 31) << 5) | (rt & 31)) >>> 0);
+    const encLdrWtLit = (rt: number, deltaBytes: number): number[] =>
+      encodeArmWord((0x18000000 | ((((deltaBytes / 4) | 0) & 0x7ffff) << 5) | (rt & 31)) >>> 0);
+
+    // Layout inside .text at VA 0x10000:
+    //   0x10000..0x10008: fn_target (`add x0, x0, x0, lsl #1; ret`)
+    //   0x10008..0x10018: funcA (16 B, non-overlapping with funcB):
+    //     0x10008: bl 0x10000            (REAL call site #1 — MUST be retargeted!)
+    //     0x1000c: ret
+    //     0x10010: .word <bl 0x10000>    (trailing pool word read ONLY by funcB via ldr literal)
+    //     0x10014: .word 0xdeadbeef      (trailing pool word read ONLY by funcB via adr+ldr)
+    //   0x10018..0x10030: funcB (24 B, separate non-overlapping function):
+    //     0x10018: ldr w0, [pc, #-8]     (reads 0x10010 inside funcA!)
+    //     0x1001c: adr x1, #-8           (-> 0x10014 inside funcA!)
+    //     0x10020: ldr w2, [x1]          (reads 0x10014 inside funcA!)
+    //     0x10024: ldr w3, [pc, #16]     (reads 0x10034 inside bogus_pool_sym!)
+    //     0x10028: bl 0x10000            (REAL call site #2 — MUST be retargeted!)
+    //     0x1002c: ret
+    //   0x10030..0x10038: bogus_pool_sym (8 B, non-overlapping STT_FUNC whose entry falls through into data 0x10034):
+    //     0x10030: .word <bl 0x10000>    (falls through into 0x10034 -> MUST be excluded!)
+    //     0x10034: .word 0xfeedface      (read by funcB at 0x10024)
+    const code: number[] = [
+      // 0x10000: fn_target
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6,
+      // 0x10008: funcA
+      ...encBl(0x10008, 0x10000),
+      0xc0, 0x03, 0x5f, 0xd6,
+      ...encBl(0x10010, 0x10000),
+      ...encodeArmWord(0xdeadbeef),
+      // 0x10018: funcB
+      ...encLdrWtLit(0, -8),
+      ...encAdr(1, -8),
+      ...encLdrWImm(2, 1, 0),
+      ...encLdrWtLit(3, 16),
+      ...encBl(0x10028, 0x10000),
+      0xc0, 0x03, 0x5f, 0xd6,
+      // 0x10030: bogus_pool_sym
+      ...encBl(0x10030, 0x10000),
+      ...encodeArmWord(0xfeedface),
+    ];
+
+    const elf = buildPhase3SyntheticPie({
+      machine: 183,
+      codeBytes: code,
+      symbols: [
+        { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+        { name: "funcA", off: 0x08, size: 16, binding: "global" },
+        { name: "funcA_pool_alias", off: 0x10, size: 8, binding: "local" },
+        { name: "funcB", off: 0x18, size: 24, binding: "global" },
+        { name: "bogus_pool_sym", off: 0x30, size: 8, binding: "local" },
+      ],
+      bssMemsz: 0x12000,
+    });
+    const elfPath = join(dir, "arm-cross-func-pool.elf");
+    writeFileSync(elfPath, elf);
+    const res = runCli([
+      "native-patch-check", "--elf", elfPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", "0004008bc0035fd6",
+    ]);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    const obj = JSON.parse(res.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
+    assert.equal(
+      obj.direct_call_sites,
+      2,
+      `both funcA (0x10008) and funcB (0x10028) real call sites must be retargeted while pool aliases stay excluded; got ${res.stdout}`,
+    );
+    const app = applyNativePatch(elf, obj.proposed_manifest);
+    assert.equal(app.ok, true, app.ok ? "" : app.message);
+    if (app.ok) {
+      // Confirm BOTH real call sites (0x1008 and 0x1028) were rewritten to target fast_va!
+      assert.notDeepEqual(app.outputBytes.subarray(0x1008, 0x100c), elf.subarray(0x1008, 0x100c), "funcA call site at 0x10008 must be retargeted");
+      assert.notDeepEqual(app.outputBytes.subarray(0x1028, 0x102c), elf.subarray(0x1028, 0x102c), "funcB call site at 0x10028 must be retargeted");
+      // Confirm funcA's trailing pool (0x1010..0x1018) and bogus_pool_sym (0x1030..0x1038) remain byte-for-byte untouched!
+      assert.deepEqual(app.outputBytes.subarray(0x1010, 0x1018), elf.subarray(0x1010, 0x1018), "funcA trailing pool bytes must stay untouched");
+      assert.deepEqual(app.outputBytes.subarray(0x1030, 0x1038), elf.subarray(0x1030, 0x1038), "bogus_pool_sym bytes must stay untouched");
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
