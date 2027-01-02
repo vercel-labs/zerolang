@@ -253,8 +253,8 @@ export function structuredArm64Case(rng: Arm64Rng): number[] {
       word = ((useSf << 31) | (0x1b << 24) | (op31 << 21) | (rm << 16) | (o0 << 15) | (ra << 10) | (rn << 5) | rd) >>> 0;
     }
   } else {
-    // Scalar FP, NEON, and Cryptographic Extensions (op0 = x111)
-    const sub = rng() % 8;
+    // Scalar FP, NEON, Cryptographic Extensions (op0 = x111), and SIMD structure loads/stores
+    const sub = rng() % 14;
     const qBit = rng() & 1;
     const uBit = rng() & 1;
     const size = rng() & 3;
@@ -263,30 +263,30 @@ export function structuredArm64Case(rng: Arm64Rng): number[] {
       const opc = rng() & 0x1f;
       word = ((qBit << 30) | (uBit << 29) | (0x0e << 24) | (size << 22) | (1 << 21) | (rm << 16) | (opc << 11) | (1 << 10) | (rn << 5) | rd) >>> 0;
     } else if (sub === 1) {
-      // Scalar FP 2-source
-      const ftype = rng() & 1;
+      // Scalar FP 2-source (including FP16 ftype=3)
+      const ftype = pick(rng, [0, 1, 3]);
       const opc = rng() % 9;
       word = ((0x1e << 24) | (ftype << 22) | (1 << 21) | (rm << 16) | (opc << 12) | (2 << 10) | (rn << 5) | rd) >>> 0;
     } else if (sub === 2) {
-      // Scalar FP 1-source
-      const ftype = rng() & 1;
-      const opc = pick(rng, [0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 14, 15]);
+      // Scalar FP 1-source (including FP16 ftype=3, fcvt H<->S/D, bfcvt)
+      const ftype = pick(rng, [0, 1, 3]);
+      const opc = pick(rng, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15]);
       word = ((0x1e << 24) | (ftype << 22) | (1 << 21) | (opc << 15) | (0x10 << 10) | (rn << 5) | rd) >>> 0;
     } else if (sub === 3) {
-      // Scalar FP 3-source (fmadd/fmsub/fnmadd/fnmsub)
-      const ftype = rng() & 1;
+      // Scalar FP 3-source (fmadd/fmsub/fnmadd/fnmsub, including FP16 ftype=3)
+      const ftype = pick(rng, [0, 1, 3]);
       const o1 = rng() & 1;
       const o0 = rng() & 1;
       word = ((0x1f << 24) | (ftype << 22) | (o1 << 21) | (rm << 16) | (o0 << 15) | (ra << 10) | (rn << 5) | rd) >>> 0;
     } else if (sub === 4) {
-      // SIMD two-reg misc (abs, neg, cnt, rev, addlp, xtn, etc.)
+      // SIMD two-reg misc (abs, neg, cnt, rev, addlp, xtn, rbit, clz, frint*, fcvt*, bfcvtn, etc.)
       const opc = rng() & 0x1f;
       word = ((qBit << 30) | (uBit << 29) | (0x0e << 24) | (size << 22) | (1 << 21) | (opc << 12) | (2 << 10) | (rn << 5) | rd) >>> 0;
     } else if (sub === 5) {
-      // SIMD shift by immediate / permute / ld1
+      // SIMD shift by immediate (including rshrn, srshr, sqshl, sqshrn, etc.)
       const immh = pick(rng, [1, 2, 4, 8]);
       const immb = rng() & 7;
-      const opc = pick(rng, [0, 2, 8, 10, 16]);
+      const opc = pick(rng, [0, 2, 4, 6, 8, 10, 12, 14, 16, 17, 18, 19, 20]);
       word = ((qBit << 30) | (uBit << 29) | (0x0f << 24) | (immh << 19) | (immb << 16) | (opc << 11) | (1 << 10) | (rn << 5) | rd) >>> 0;
     } else if (sub === 6) {
       // Cryptographic AES, two-register SHA, and three-register SHA (plus invalid boundary opcodes)
@@ -304,10 +304,68 @@ export function structuredArm64Case(rng: Arm64Rng): number[] {
         const op = rng() & 7;
         word = (0x5e000000 | (rm << 16) | (op << 12) | (rn << 5) | rd) >>> 0;
       }
-    } else {
-      // SIMD three-different including FEAT_PMULL (`pmull` / `pmull2` size=3, opcode=14, plus size=0..2 boundaries)
-      const opc = pick(rng, [0, 1, 8, 10, 12, 14]);
+    } else if (sub === 7) {
+      // SIMD three-different including baseline ops and FEAT_PMULL (`pmull`/`pmull2` size=3, opcode=14)
+      const opc = rng() & 0xf;
       word = ((qBit << 30) | (uBit << 29) | (0x0e << 24) | (size << 22) | (1 << 21) | (rm << 16) | (opc << 12) | (rn << 5) | rd) >>> 0;
+    } else if (sub === 8) {
+      // SIMD vector by indexed element (fmla, mul, mla, smull, sdot/udot, bfdot/bfmlal, usdot/sudot, FP16)
+      const lBit = rng() & 1;
+      const opc = rng() & 0xf;
+      const hBit = rng() & 1;
+      word = ((qBit << 30) | (uBit << 29) | (0x0f << 24) | (size << 22) | (lBit << 21) | (rm << 16) | (opc << 12) | (hBit << 11) | (rn << 5) | rd) >>> 0;
+    } else if (sub === 9) {
+      // SIMD LD1..4 / ST1..4 multiple structures & LD1R..4R replicate
+      const isRep = (rng() & 1) === 1;
+      const isPost = (rng() & 1) === 1;
+      if (isRep) {
+        const rBit = rng() & 1;
+        const opcBit = rng() & 1;
+        const postRm = isPost ? pick(rng, [31, rm]) : 0;
+        word = ((qBit << 30) | (0x0d << 24) | ((isPost ? 1 : 0) << 23) | (1 << 22) | (rBit << 21) | (postRm << 16) | (3 << 14) | (opcBit << 13) | (size << 10) | (rn << 5) | rd) >>> 0;
+      } else {
+        const isLoad = rng() & 1;
+        const opc = pick(rng, [0, 2, 4, 6, 7, 8, 10, 1]);
+        const postRm = isPost ? pick(rng, [31, rm]) : 0;
+        word = ((qBit << 30) | (0x0c << 24) | ((isPost ? 1 : 0) << 23) | (isLoad << 22) | (postRm << 16) | (opc << 12) | (size << 10) | (rn << 5) | rd) >>> 0;
+      }
+    } else if (sub === 10) {
+      // SIMD three-same FP16 & two-reg misc FP16
+      const aBit = rng() & 1;
+      if ((rng() & 1) === 0) {
+        const opc = rng() & 7;
+        word = ((qBit << 30) | (uBit << 29) | (0x0e << 24) | (aBit << 23) | (2 << 21) | (rm << 16) | (opc << 11) | (1 << 10) | (rn << 5) | rd) >>> 0;
+      } else {
+        const opc = rng() & 0x1f;
+        word = ((qBit << 30) | (uBit << 29) | (0x0e << 24) | (aBit << 23) | (0x3c << 17) | (opc << 12) | (2 << 10) | (rn << 5) | rd) >>> 0;
+      }
+    } else if (sub === 11) {
+      // BF16 & I8MM vector forms (`bfdot`/`bfmmla`/`bfmlalb`/`bfmlalt`/`smmla`/`ummla`/`usmmla`/`usdot`)
+      const base = pick(rng, [0x0e809400, 0x2e809400, 0x4e809400, 0x6e809400, 0x4e80a400, 0x6e80a400, 0x4e80ac00, 0x0e809c00, 0x4e809c00, 0x2e40fc00, 0x6e40fc00, 0x6e40ec00, 0x2ec0fc00, 0x6ec0fc00]);
+      word = (base | (rm << 16) | (rn << 5) | rd) >>> 0;
+    } else if (sub === 12) {
+      // Scalar FP-int conversion / fmov GPR<->FP (including FP16 ftype=3)
+      const ftype = pick(rng, [0, 1, 3]);
+      const rmode = rng() & 3;
+      const opc = rng() & 7;
+      word = ((sf << 31) | (0x1e << 24) | (ftype << 22) | (1 << 21) | (rmode << 19) | (opc << 16) | (rn << 5) | rd) >>> 0;
+    } else {
+      // Scalar pairwise FP, scalar FP16 2-misc, FP16 across-lanes, FP16 modimm
+      const pickKind = rng() % 4;
+      const aBit = rng() & 1;
+      if (pickKind === 0) {
+        const opc = pick(rng, [12, 13, 15]);
+        word = ((1 << 30) | (uBit << 29) | (0x1e << 24) | (aBit << 23) | ((size & 1) << 22) | (0x18 << 17) | (opc << 12) | (2 << 10) | (rn << 5) | rd) >>> 0;
+      } else if (pickKind === 1) {
+        const opc = rng() & 0x1f;
+        word = ((1 << 30) | (uBit << 29) | (0x1e << 24) | (aBit << 23) | (0x3c << 17) | (opc << 12) | (2 << 10) | (rn << 5) | rd) >>> 0;
+      } else if (pickKind === 2) {
+        const opc = pick(rng, [12, 15]);
+        word = ((qBit << 30) | (uBit << 29) | (0x0e << 24) | (aBit << 23) | (0x18 << 17) | (opc << 12) | (2 << 10) | (rn << 5) | rd) >>> 0;
+      } else {
+        const abc = rng() & 7;
+        word = ((qBit << 30) | (0x0f << 24) | (abc << 16) | (0x3f << 10) | (rn << 5) | rd) >>> 0;
+      }
     }
   }
 

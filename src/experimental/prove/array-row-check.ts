@@ -1,28 +1,43 @@
 /**
  * Standalone, fail-closed array read-over-write (`select`/`store`) expansion and
- * Ackermannization certificate checker (`P1.1` / `A2-14`, `FB2-11`).
+ * Ackermannization certificate checker.
  *
  * Every reduction step is strictly equivalence-preserving under McCarthy's theory of arrays
  * (zero dropped branches, zero unproved side-conditions smuggled into axioms):
  * - `row_ite`: `(select (store A i v) j)` -> `(ite (= i j) v (select A j))` (unconditional).
  * - `row_eq`: `(select (store A i v) j)` -> `v` ONLY when `i` and `j` are syntactically
  *   identical or equal concrete BV/numeral literals.
- * - `row_neq`: `(select (store A i v) j)` -> `(select A j)` ONLY when `i` and `j` are
- *   distinct concrete same-width BV literals or distinct decimal integer numerals.
+ * - `row_neq`: `(select (store A i v) j)` -> `(select A j)` when `i` and `j` are:
+ *   (a) distinct concrete same-width BV literals or distinct decimal integer numerals, OR
+ *   (b) symbolic indices whose explicit `(not (= i j))` side-obligation lemma is claimed in
+ *       the certificate AND independently discharged (`unsat` for `(= i j)`) under the exact
+ *       same SMT-LIB2 VC context containing `originalSmt2` (and referencing zero fresh
+ *       Ackermann symbols).
  * - `ackermann`: `(select A i)` -> fresh uninterpreted scalar `freshSymbol` (never an
  *   SMT-LIB interpreted constant/operator/keyword, and not previously used) emitting ONLY
  *   valid functional-congruence axioms `(=> (= i_p i_q) (= sym_p sym_q))`.
  *
  * Fails closed on binders (including quoted aliases), malformed S-expressions, unsound
- * symbolic `row_eq`/`row_neq`, reserved/interpreted or non-fresh Ackermann symbols,
- * missing congruence axioms, residual `select`/`store`/`const`, or AST node/depth/step
- * budget overflow (preventing exponential `row_ite` duplication blowup).
+ * symbolic `row_eq`, undischarged or unverified symbolic `row_neq`, VC context mismatch,
+ * reserved/interpreted or non-fresh Ackermann symbols, missing congruence or side-obligation
+ * claims, residual `select`/`store`/`const`, or AST node/depth/step budget overflow.
  *
- * Plain erasable TypeScript for `scriptc --strict`.
+ * Zero `BigInt` and plain erasable TypeScript for Node 24 and `scriptc --strict`.
  */
 import { createHash } from "node:crypto";
 
 import { formatSExpr, parseStrictSExpr, type SExpr } from "./ground-instances.ts";
+import {
+  runCvc5CarcaraCheck,
+  type AletheGranularity,
+} from "./independent-check.ts";
+import { parseSmtScript, type SExpr as ReductionSExpr } from "./reduction-check.ts";
+import {
+  resolveSolverExecutable,
+  runSmt2,
+  runSmt2Trusted,
+  type ActiveSolver,
+} from "./solver.ts";
 
 const MAX_FORMULA_BYTES = 1024 * 1024;
 const MAX_STEPS = 512;
@@ -48,11 +63,91 @@ export type ArrayReductionCertificate = {
   readonly claimedObligations: readonly string[];
 };
 
+export type RowNeqObligationRequest = {
+  readonly stepIndex: number;
+  readonly storeIndex: string;
+  readonly readIndex: string;
+  readonly lemmaSmt2: string;
+  readonly querySmt2: string;
+  readonly querySha256: string;
+  readonly vcContextSha256: string;
+};
+
+export type RowNeqSideObligation = RowNeqObligationRequest & {
+  readonly dischargedBy: string;
+  readonly proofSha256?: string;
+};
+
+export type RowNeqDischargeResult =
+  | {
+      readonly ok: true;
+      readonly dischargedBy: string;
+      readonly proofSha256?: string;
+    }
+  | {
+      readonly ok: false;
+      readonly code:
+        | "row-neq-sat"
+        | "row-neq-unknown"
+        | "row-neq-timeout"
+        | "row-neq-holey"
+        | "row-neq-invalid"
+        | "row-neq-unavailable"
+        | "row-neq-error";
+      readonly message: string;
+    };
+
+export type RowNeqObligationDischarger = (req: RowNeqObligationRequest) => RowNeqDischargeResult;
+
+export type VerifyArrayReductionOptions = {
+  /** Exact SMT-LIB2 VC context script containing `cert.originalSmt2`. Required for symbolic `row_neq` steps. */
+  readonly vcContextSmt2?: string;
+  /** Independent discharger proving each symbolic `row_neq` lemma `(not (= i j))` under `vcContextSmt2`. */
+  readonly dischargeRowNeq?: RowNeqObligationDischarger;
+};
+
+export type IndependentRowNeqDischargerOptions = {
+  readonly mode?: "cvc5-carcara" | "dual-solver" | "solver";
+  readonly solver?: ActiveSolver;
+  readonly secondarySolver?: ActiveSolver;
+  readonly timeoutMs?: number;
+  readonly rlimit?: number | null;
+  readonly seed?: number;
+  readonly requireTrusted?: boolean;
+  readonly granularity?: AletheGranularity;
+  readonly rareFile?: string | null;
+  readonly cvc5Path?: string | null;
+  readonly carcaraPath?: string | null;
+  readonly carcaraSha256?: string | null;
+};
+
+export type RowNeqQueryBuildResult =
+  | {
+      readonly ok: true;
+      readonly lemmaSmt2: string;
+      readonly querySmt2: string;
+      readonly querySha256: string;
+      readonly vcContextSha256: string;
+    }
+  | {
+      readonly ok: false;
+      readonly code:
+        | "array-budget-exceeded"
+        | "array-parse-error"
+        | "array-unsupported-binder"
+        | "array-context-invalid"
+        | "array-context-mismatch";
+      readonly message: string;
+    };
+
 export type ArrayReductionCheckResult =
   | {
       readonly ok: true;
       readonly stepsVerified: number;
       readonly requiredObligations: readonly string[];
+      readonly rowNeqObligations: readonly string[];
+      readonly rowNeqSideObligations: readonly RowNeqSideObligation[];
+      readonly vcContextSha256: string | null;
       readonly certificateSha256: string;
     }
   | {
@@ -64,6 +159,9 @@ export type ArrayReductionCheckResult =
         | "array-invalid-step"
         | "array-unsound-row-eq"
         | "array-unsound-row-neq"
+        | "array-context-invalid"
+        | "array-context-mismatch"
+        | "array-row-neq-not-discharged"
         | "array-target-not-found"
         | "array-symbol-not-fresh"
         | "array-residual-op"
@@ -324,23 +422,48 @@ function exprEqual(a: SExpr, b: SExpr): boolean {
   return false;
 }
 
+const HEX_NIBBLE_TO_BITS: Readonly<Record<string, string>> = {
+  "0": "0000",
+  "1": "0001",
+  "2": "0010",
+  "3": "0011",
+  "4": "0100",
+  "5": "0101",
+  "6": "0110",
+  "7": "0111",
+  "8": "1000",
+  "9": "1001",
+  a: "1010",
+  b: "1011",
+  c: "1100",
+  d: "1101",
+  e: "1110",
+  f: "1111",
+};
+
 type ConcreteLiteral =
-  | { readonly kind: "bv"; readonly width: number; readonly value: bigint }
-  | { readonly kind: "int"; readonly value: bigint };
+  | { readonly kind: "bv"; readonly width: number; readonly bits: string }
+  | { readonly kind: "int"; readonly decimal: string };
 
 function parseConcreteLiteral(expr: SExpr): ConcreteLiteral | null {
   if (expr.kind !== "atom") return null;
   const s = expr.value;
   if (/^#x[0-9a-fA-F]+$/.test(s)) {
-    const hex = s.slice(2);
-    return { kind: "bv", width: hex.length * 4, value: BigInt("0x" + hex) };
+    const hex = s.slice(2).toLowerCase();
+    let bits = "";
+    for (let i = 0; i < hex.length; i++) {
+      const n = HEX_NIBBLE_TO_BITS[hex.charAt(i)];
+      if (n === undefined) return null;
+      bits += n;
+    }
+    return { kind: "bv", width: bits.length, bits };
   }
   if (/^#b[01]+$/.test(s)) {
-    const bin = s.slice(2);
-    return { kind: "bv", width: bin.length, value: BigInt("0b" + bin) };
+    const bits = s.slice(2);
+    return { kind: "bv", width: bits.length, bits };
   }
   if (/^(?:0|[1-9][0-9]*)$/.test(s)) {
-    return { kind: "int", value: BigInt(s) };
+    return { kind: "int", decimal: s };
   }
   return null;
 }
@@ -351,9 +474,12 @@ function areProvablyEqualIndices(a: SExpr, b: SExpr): boolean {
   const lb = parseConcreteLiteral(b);
   if (la === null || lb === null || la.kind !== lb.kind) return false;
   if (la.kind === "bv" && lb.kind === "bv") {
-    return la.width === lb.width && la.value === lb.value;
+    return la.width === lb.width && la.bits === lb.bits;
   }
-  return la.value === lb.value;
+  if (la.kind === "int" && lb.kind === "int") {
+    return la.decimal === lb.decimal;
+  }
+  return false;
 }
 
 function areProvablyDistinctIndices(a: SExpr, b: SExpr): boolean {
@@ -361,9 +487,420 @@ function areProvablyDistinctIndices(a: SExpr, b: SExpr): boolean {
   const lb = parseConcreteLiteral(b);
   if (la === null || lb === null || la.kind !== lb.kind) return false;
   if (la.kind === "bv" && lb.kind === "bv") {
-    return la.width === lb.width && la.value !== lb.value;
+    return la.width === lb.width && la.bits !== lb.bits;
   }
-  return la.value !== lb.value;
+  if (la.kind === "int" && lb.kind === "int") {
+    return la.decimal !== lb.decimal;
+  }
+  return false;
+}
+
+const ALLOWED_VC_CONTEXT_COMMANDS: ReadonlySet<string> = new Set([
+  "set-logic",
+  "set-option",
+  "declare-const",
+  "declare-fun",
+  "define-fun",
+  "assert",
+  "check-sat",
+  "exit",
+]);
+
+function sha256Prefixed(text: string): string {
+  return "sha256:" + createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+function formatReductionExpr(expr: ReductionSExpr): string {
+  if (expr.kind === "atom") return expr.text;
+  const out: string[] = [];
+  for (let i = 0; i < expr.items.length; i++) {
+    out.push(formatReductionExpr(expr.items[i]!));
+  }
+  return "(" + out.join(" ") + ")";
+}
+
+function reductionMatchesGround(r: ReductionSExpr, g: SExpr): boolean {
+  if (r.kind === "atom" && g.kind === "atom") {
+    return r.text === g.value;
+  }
+  if (r.kind === "list" && g.kind === "list") {
+    if (r.items.length !== g.items.length) return false;
+    for (let i = 0; i < r.items.length; i++) {
+      if (!reductionMatchesGround(r.items[i]!, g.items[i]!)) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function reductionContainsGround(haystack: ReductionSExpr, needle: SExpr, depth: number = 0): boolean {
+  if (depth > MAX_AST_DEPTH) return false;
+  if (reductionMatchesGround(haystack, needle)) return true;
+  if (haystack.kind === "atom") return false;
+  for (let i = 0; i < haystack.items.length; i++) {
+    if (reductionContainsGround(haystack.items[i]!, needle, depth + 1)) return true;
+  }
+  return false;
+}
+
+function exprContainsAnyAtom(expr: SExpr, forbidden: ReadonlySet<string>): boolean {
+  if (expr.kind === "atom") {
+    return forbidden.has(expr.value) || forbidden.has(unquoteSymbol(expr.value));
+  }
+  for (let i = 0; i < expr.items.length; i++) {
+    if (exprContainsAnyAtom(expr.items[i]!, forbidden)) return true;
+  }
+  return false;
+}
+
+function findUndeclaredUserSymbol(expr: SExpr, declared: ReadonlySet<string>): string | null {
+  if (expr.kind === "atom") {
+    const v = expr.value;
+    if (isReservedOrInterpretedSymbol(v) || parseConcreteLiteral(expr) !== null || v.startsWith(":")) {
+      return null;
+    }
+    return declared.has(v) ? null : v;
+  }
+  for (let i = 0; i < expr.items.length; i++) {
+    const missing = findUndeclaredUserSymbol(expr.items[i]!, declared);
+    if (missing !== null) return missing;
+  }
+  return null;
+}
+
+type ParsedVcContext = {
+  readonly vcContextSha256: string;
+  readonly prefixLines: readonly string[];
+  readonly declaredSymbols: ReadonlySet<string>;
+  readonly assertionForms: readonly ReductionSExpr[];
+};
+
+function parseAndValidateVcContext(
+  vcContextSmt2: string,
+  origAst: SExpr,
+):
+  | { readonly ok: true; readonly context: ParsedVcContext }
+  | {
+      readonly ok: false;
+      readonly code: "array-budget-exceeded" | "array-context-invalid" | "array-context-mismatch";
+      readonly message: string;
+    } {
+  if (Buffer.byteLength(vcContextSmt2, "utf8") > MAX_FORMULA_BYTES) {
+    return {
+      ok: false,
+      code: "array-budget-exceeded",
+      message: "vcContextSmt2 exceeds formula byte cap",
+    };
+  }
+  const parsed = parseSmtScript(vcContextSmt2);
+  if (parsed.ok === false) {
+    return {
+      ok: false,
+      code: "array-context-invalid",
+      message: `failed to parse vcContextSmt2: ${parsed.message}`,
+    };
+  }
+  if (parsed.forms.length === 0) {
+    return {
+      ok: false,
+      code: "array-context-invalid",
+      message: "vcContextSmt2 is empty",
+    };
+  }
+
+  const declaredSymbols = new Set<string>();
+  const assertionForms: ReductionSExpr[] = [];
+  const prefixLines: string[] = [];
+  let seenCheckSat = false;
+
+  for (let i = 0; i < parsed.forms.length; i++) {
+    const cmd = parsed.forms[i]!;
+    if (cmd.kind !== "list" || cmd.items.length === 0 || cmd.items[0]!.kind !== "atom") {
+      return {
+        ok: false,
+        code: "array-context-invalid",
+        message: `vcContextSmt2 form[${String(i)}] is not a valid SMT-LIB2 command`,
+      };
+    }
+    const head = cmd.items[0]!.text;
+    if (!ALLOWED_VC_CONTEXT_COMMANDS.has(head)) {
+      return {
+        ok: false,
+        code: "array-context-invalid",
+        message: `disallowed command '${head}' in vcContextSmt2`,
+      };
+    }
+    if (seenCheckSat && head !== "exit") {
+      return {
+        ok: false,
+        code: "array-context-invalid",
+        message: `unexpected command '${head}' after (check-sat) in vcContextSmt2`,
+      };
+    }
+    if (head === "check-sat") {
+      if (cmd.items.length !== 1) {
+        return { ok: false, code: "array-context-invalid", message: "malformed (check-sat) in vcContextSmt2" };
+      }
+      seenCheckSat = true;
+      continue;
+    }
+    if (head === "exit") {
+      if (cmd.items.length !== 1) {
+        return { ok: false, code: "array-context-invalid", message: "malformed (exit) in vcContextSmt2" };
+      }
+      continue;
+    }
+    if (head === "declare-const") {
+      if (cmd.items.length !== 3 || cmd.items[1]!.kind !== "atom") {
+        return { ok: false, code: "array-context-invalid", message: "malformed (declare-const ...) in vcContextSmt2" };
+      }
+      declaredSymbols.add(cmd.items[1]!.text);
+    } else if (head === "declare-fun") {
+      if (cmd.items.length !== 4 || cmd.items[1]!.kind !== "atom" || cmd.items[2]!.kind !== "list") {
+        return { ok: false, code: "array-context-invalid", message: "malformed (declare-fun ...) in vcContextSmt2" };
+      }
+      declaredSymbols.add(cmd.items[1]!.text);
+    } else if (head === "define-fun") {
+      if (cmd.items.length !== 5 || cmd.items[1]!.kind !== "atom" || cmd.items[2]!.kind !== "list") {
+        return { ok: false, code: "array-context-invalid", message: "malformed (define-fun ...) in vcContextSmt2" };
+      }
+      declaredSymbols.add(cmd.items[1]!.text);
+    } else if (head === "assert") {
+      if (cmd.items.length !== 2) {
+        return { ok: false, code: "array-context-invalid", message: "malformed (assert ...) in vcContextSmt2" };
+      }
+      assertionForms.push(cmd.items[1]!);
+    }
+    prefixLines.push(formatReductionExpr(cmd));
+  }
+
+  if (assertionForms.length === 0) {
+    return {
+      ok: false,
+      code: "array-context-invalid",
+      message: "vcContextSmt2 contains no assertions",
+    };
+  }
+
+  let foundOriginal = false;
+  for (let i = 0; i < assertionForms.length; i++) {
+    if (reductionContainsGround(assertionForms[i]!, origAst, 0)) {
+      foundOriginal = true;
+      break;
+    }
+  }
+  if (!foundOriginal) {
+    return {
+      ok: false,
+      code: "array-context-mismatch",
+      message: "originalSmt2 does not appear in any assertion of vcContextSmt2",
+    };
+  }
+
+  return {
+    ok: true,
+    context: {
+      vcContextSha256: sha256Prefixed(vcContextSmt2),
+      prefixLines,
+      declaredSymbols,
+      assertionForms,
+    },
+  };
+}
+
+function buildRowNeqQueryFromContext(
+  ctx: ParsedVcContext,
+  storeIdx: SExpr,
+  readIdx: SExpr,
+): { readonly lemmaSmt2: string; readonly querySmt2: string; readonly querySha256: string } {
+  const eqExpr: SExpr = {
+    kind: "list",
+    items: [{ kind: "atom", value: "=" }, storeIdx, readIdx],
+  };
+  const lemmaExpr: SExpr = {
+    kind: "list",
+    items: [{ kind: "atom", value: "not" }, eqExpr],
+  };
+  const lemmaSmt2 = formatSExpr(lemmaExpr);
+  const querySmt2 = [...ctx.prefixLines, `(assert ${formatSExpr(eqExpr)})`, "(check-sat)"].join("\n") + "\n";
+  return {
+    lemmaSmt2,
+    querySmt2,
+    querySha256: sha256Prefixed(querySmt2),
+  };
+}
+
+/**
+ * Builds the exact `(not (= i j))` side-obligation lemma and refutation SMT-LIB2 query
+ * (`vcContextSmt2` assertions + `(assert (= i j))` + `(check-sat)`) bound to `vcContextSmt2`.
+ * Fails closed on malformed input, binders, undeclared symbols, or VC context mismatch.
+ */
+export function buildRowNeqSideObligationQuery(
+  vcContextSmt2: string,
+  originalFormulaSmt2: string,
+  storeIndexSmt2: string,
+  readIndexSmt2: string,
+): RowNeqQueryBuildResult {
+  const origAst = parseStrictSExpr(originalFormulaSmt2);
+  if (origAst === null) {
+    return { ok: false, code: "array-parse-error", message: "failed to parse originalFormulaSmt2" };
+  }
+  const storeAst = parseStrictSExpr(storeIndexSmt2);
+  const readAst = parseStrictSExpr(readIndexSmt2);
+  if (storeAst === null || readAst === null) {
+    return { ok: false, code: "array-parse-error", message: "failed to parse storeIndexSmt2 or readIndexSmt2" };
+  }
+  if (!astWithinLimits(origAst) || !astWithinLimits(storeAst) || !astWithinLimits(readAst)) {
+    return { ok: false, code: "array-budget-exceeded", message: "index or formula AST exceeds depth/node cap" };
+  }
+  if (containsBinder(origAst) || containsBinder(storeAst) || containsBinder(readAst)) {
+    return { ok: false, code: "array-unsupported-binder", message: "row_neq side-obligation indices must be binder-free" };
+  }
+
+  const ctxRes = parseAndValidateVcContext(vcContextSmt2, origAst);
+  if (ctxRes.ok === false) return ctxRes;
+
+  const missingStore = findUndeclaredUserSymbol(storeAst, ctxRes.context.declaredSymbols);
+  if (missingStore !== null) {
+    return {
+      ok: false,
+      code: "array-context-mismatch",
+      message: `row_neq store index symbol '${missingStore}' is not declared in vcContextSmt2`,
+    };
+  }
+  const missingRead = findUndeclaredUserSymbol(readAst, ctxRes.context.declaredSymbols);
+  if (missingRead !== null) {
+    return {
+      ok: false,
+      code: "array-context-mismatch",
+      message: `row_neq read index symbol '${missingRead}' is not declared in vcContextSmt2`,
+    };
+  }
+
+  const built = buildRowNeqQueryFromContext(ctxRes.context, storeAst, readAst);
+  return {
+    ok: true,
+    lemmaSmt2: built.lemmaSmt2,
+    querySmt2: built.querySmt2,
+    querySha256: built.querySha256,
+    vcContextSha256: ctxRes.context.vcContextSha256,
+  };
+}
+
+/**
+ * Creates a fail-closed independent discharger for symbolic `row_neq` side-obligation lemmas
+ * `(not (= i j))` under the exact VC context:
+ * - `"cvc5-carcara"` (default): hole-free `cvc5` Alethe proof generation + Carcara replay bound
+ *   to the exact obligation query.
+ * - `"dual-solver"`: requires two distinct independent SMT solvers (`z3`, `cvc5`, or `bitwuzla`)
+ *   to both return `unsat` (never falls back to one solver).
+ * - `"solver"`: single specified `ActiveSolver` (`"z3" | "bitwuzla" | "cvc5"`), respecting
+ *   `requireTrusted` for attested solver pins under `deployed-execution`.
+ */
+export function createIndependentRowNeqDischarger(
+  options: IndependentRowNeqDischargerOptions = {},
+): RowNeqObligationDischarger {
+  const mode = options.mode ?? "cvc5-carcara";
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const rlimit = options.rlimit ?? null;
+  const requireTrusted = options.requireTrusted === true;
+
+  return (req: RowNeqObligationRequest): RowNeqDischargeResult => {
+    if (mode === "cvc5-carcara") {
+      const res = runCvc5CarcaraCheck(req.querySmt2, {
+        granularity: options.granularity ?? "theory-rewrite",
+        rareFile: options.rareFile ?? null,
+        timeoutMs,
+        rlimit,
+        seed: options.seed,
+        requireTrusted,
+        cvc5Path: options.cvc5Path,
+        carcaraPath: options.carcaraPath,
+        carcaraSha256: options.carcaraSha256,
+      });
+      if (
+        res.ok &&
+        res.holeFree &&
+        res.cvc5Status === "unsat" &&
+        res.carcaraVerdict === "valid" &&
+        res.bindingVerified
+      ) {
+        return {
+          ok: true,
+          dischargedBy: "cvc5+carcara",
+          ...(res.proofSha256 !== null ? { proofSha256: res.proofSha256 } : {}),
+        };
+      }
+      if (res.cvc5Status === "sat") {
+        return { ok: false, code: "row-neq-sat", message: `side-obligation ${req.lemmaSmt2} refuted (sat): ${res.detail}` };
+      }
+      if (res.cvc5Status === "timeout" || res.carcaraVerdict === "timeout") {
+        return { ok: false, code: "row-neq-timeout", message: `side-obligation ${req.lemmaSmt2} timed out: ${res.detail}` };
+      }
+      if (res.carcaraVerdict === "holey") {
+        return { ok: false, code: "row-neq-holey", message: `side-obligation ${req.lemmaSmt2} proof was holey: ${res.detail}` };
+      }
+      if (res.cvc5Status === "unavailable" || res.carcaraVerdict === "unavailable") {
+        return { ok: false, code: "row-neq-unavailable", message: `independent replay tool unavailable: ${res.detail}` };
+      }
+      if (res.carcaraVerdict === "invalid") {
+        return { ok: false, code: "row-neq-invalid", message: `side-obligation ${req.lemmaSmt2} proof invalid: ${res.detail}` };
+      }
+      if (res.cvc5Status === "unknown") {
+        return { ok: false, code: "row-neq-unknown", message: `side-obligation ${req.lemmaSmt2} returned unknown: ${res.detail}` };
+      }
+      return { ok: false, code: "row-neq-error", message: `side-obligation ${req.lemmaSmt2} check failed: ${res.detail}` };
+    }
+
+    const runOne = (solver: ActiveSolver): { ok: true } | { ok: false; code: RowNeqDischargeResult extends infer R ? R extends { ok: false; code: infer C } ? C : never : never; message: string } => {
+      const bin = resolveSolverExecutable(solver, { requireTrusted });
+      if (bin === null) {
+        return {
+          ok: false,
+          code: "row-neq-unavailable",
+          message: requireTrusted
+            ? `no attested/pinned ${solver} binary available under requireTrusted`
+            : `${solver} is not installed on PATH`,
+        };
+      }
+      const res = requireTrusted
+        ? runSmt2Trusted(solver, req.querySmt2, timeoutMs, rlimit)
+        : runSmt2(solver, req.querySmt2, timeoutMs, rlimit);
+      if (res.status === "unsat") return { ok: true };
+      if (res.status === "sat") {
+        return { ok: false, code: "row-neq-sat", message: `${solver} refuted ${req.lemmaSmt2} (indices may be equal)` };
+      }
+      if (res.status === "timeout") {
+        return { ok: false, code: "row-neq-timeout", message: `${solver} timed out discharging ${req.lemmaSmt2}` };
+      }
+      if (res.status === "unknown") {
+        return { ok: false, code: "row-neq-unknown", message: `${solver} returned unknown discharging ${req.lemmaSmt2}` };
+      }
+      return { ok: false, code: "row-neq-error", message: `${solver} failed discharging ${req.lemmaSmt2}: ${res.detail ?? res.status}` };
+    };
+
+    if (mode === "dual-solver") {
+      const primary: ActiveSolver = options.solver ?? "z3";
+      const secondary: ActiveSolver = options.secondarySolver ?? (primary === "cvc5" ? "z3" : "cvc5");
+      if (primary === secondary) {
+        return {
+          ok: false,
+          code: "row-neq-error",
+          message: "dual-solver row_neq discharger requires two distinct solvers",
+        };
+      }
+      const r1 = runOne(primary);
+      if (r1.ok === false) return r1;
+      const r2 = runOne(secondary);
+      if (r2.ok === false) return r2;
+      return { ok: true, dischargedBy: `dual-solver:${primary}+${secondary}` };
+    }
+
+    const single: ActiveSolver = options.solver ?? "cvc5";
+    const r = runOne(single);
+    if (r.ok === false) return r;
+    return { ok: true, dischargedBy: `solver:${single}` };
+  };
 }
 
 function replaceExprBounded(
@@ -435,9 +972,17 @@ function compareCodeUnits(a: string, b: string): number {
 
 /**
  * Verifies a complete equivalence-preserving read-over-write + Ackermannization certificate.
+ *
+ * Concrete `row_neq` steps (distinct same-width BV literals or distinct decimal numerals) require
+ * no external context. Symbolic `row_neq` steps require BOTH:
+ *  - `options.vcContextSmt2`: the exact SMT-LIB2 VC context script containing `cert.originalSmt2`,
+ *  - `options.dischargeRowNeq`: an independent discharger proving `(not (= i j))` (`(= i j)` unsat)
+ *    under that exact VC context, AND
+ *  - the explicit lemma `(not (= i j))` listed in `cert.claimedObligations`.
  */
 export function verifyArrayReductionCertificate(
   cert: ArrayReductionCertificate,
+  options?: VerifyArrayReductionOptions,
 ): ArrayReductionCheckResult {
   if (
     Buffer.byteLength(cert.originalSmt2, "utf8") > MAX_FORMULA_BYTES ||
@@ -477,9 +1022,13 @@ export function verifyArrayReductionCertificate(
 
   const usedAtoms = new Set<string>();
   collectAtoms(origAst, usedAtoms);
+  const freshAckSymbols = new Set<string>();
 
   let current: SExpr = origAst;
   const requiredObligationSet = new Set<string>();
+  const rowNeqObligationSet = new Set<string>();
+  const pendingRowNeqRequests: RowNeqObligationRequest[] = [];
+  let validatedVcContext: ParsedVcContext | null = null;
   const ackByArray = new Map<string, Array<{ readonly index: SExpr; readonly symbol: string }>>();
 
   for (let i = 0; i < cert.steps.length; i++) {
@@ -549,11 +1098,62 @@ export function verifyArrayReductionCertificate(
         expectedResult = decomposed.storeVal;
       } else {
         if (!areProvablyDistinctIndices(decomposed.storeIdx, decomposed.readIdx)) {
-          return {
-            ok: false,
-            code: "array-unsound-row-neq",
-            message: `step[${String(i)}] row_neq requires distinct concrete literals; use row_ite for symbolic indices`,
-          };
+          if (options?.vcContextSmt2 === undefined || options?.dischargeRowNeq === undefined) {
+            return {
+              ok: false,
+              code: "array-unsound-row-neq",
+              message: `step[${String(i)}] symbolic row_neq requires vcContextSmt2 and an independent dischargeRowNeq verifier`,
+            };
+          }
+          if (
+            exprContainsAnyAtom(decomposed.storeIdx, freshAckSymbols) ||
+            exprContainsAnyAtom(decomposed.readIdx, freshAckSymbols)
+          ) {
+            return {
+              ok: false,
+              code: "array-unsound-row-neq",
+              message: `step[${String(i)}] symbolic row_neq indices must not reference reduction-introduced Ackermann symbols`,
+            };
+          }
+          if (validatedVcContext === null) {
+            const ctxRes = parseAndValidateVcContext(options.vcContextSmt2, origAst);
+            if (ctxRes.ok === false) return ctxRes;
+            validatedVcContext = ctxRes.context;
+          }
+          const missingStore = findUndeclaredUserSymbol(decomposed.storeIdx, validatedVcContext.declaredSymbols);
+          if (missingStore !== null) {
+            return {
+              ok: false,
+              code: "array-context-mismatch",
+              message: `step[${String(i)}] row_neq store index symbol '${missingStore}' is not declared in vcContextSmt2`,
+            };
+          }
+          const missingRead = findUndeclaredUserSymbol(decomposed.readIdx, validatedVcContext.declaredSymbols);
+          if (missingRead !== null) {
+            return {
+              ok: false,
+              code: "array-context-mismatch",
+              message: `step[${String(i)}] row_neq read index symbol '${missingRead}' is not declared in vcContextSmt2`,
+            };
+          }
+          if (pendingRowNeqRequests.length >= MAX_OBLIGATIONS) {
+            return {
+              ok: false,
+              code: "array-budget-exceeded",
+              message: `symbolic row_neq side-obligations exceed cap ${String(MAX_OBLIGATIONS)}`,
+            };
+          }
+          const built = buildRowNeqQueryFromContext(validatedVcContext, decomposed.storeIdx, decomposed.readIdx);
+          rowNeqObligationSet.add(built.lemmaSmt2);
+          pendingRowNeqRequests.push({
+            stepIndex: i,
+            storeIndex: formatSExpr(decomposed.storeIdx),
+            readIndex: formatSExpr(decomposed.readIdx),
+            lemmaSmt2: built.lemmaSmt2,
+            querySmt2: built.querySmt2,
+            querySha256: built.querySha256,
+            vcContextSha256: validatedVcContext.vcContextSha256,
+          });
         }
         expectedResult = {
           kind: "list",
@@ -655,6 +1255,7 @@ export function verifyArrayReductionCertificate(
       }
       current = rep.expr;
       usedAtoms.add(step.freshSymbol);
+      freshAckSymbols.add(step.freshSymbol);
       let list = ackByArray.get(arrAst.value);
       if (list === undefined) {
         list = [];
@@ -730,17 +1331,92 @@ export function verifyArrayReductionCertificate(
     }
   }
 
-  const digestPayload = JSON.stringify({
-    original: formatSExpr(origAst),
-    reduced: formatSExpr(current),
-    obligations: requiredObligations,
-  });
+  const rowNeqObligations = [...rowNeqObligationSet].sort(compareCodeUnits);
+  for (let i = 0; i < rowNeqObligations.length; i++) {
+    const req = rowNeqObligations[i]!;
+    if (!claimedSet.has(req)) {
+      return {
+        ok: false,
+        code: "array-missing-obligation",
+        message: `missing mandatory row_neq side-obligation lemma: ${req}`,
+      };
+    }
+  }
+
+  // Independently discharge every symbolic row_neq side-obligation under the exact same VC context.
+  const rowNeqSideObligations: RowNeqSideObligation[] = [];
+  if (pendingRowNeqRequests.length > 0) {
+    const discharger = options?.dischargeRowNeq;
+    if (discharger === undefined || validatedVcContext === null) {
+      return {
+        ok: false,
+        code: "array-unsound-row-neq",
+        message: "symbolic row_neq side-obligations require vcContextSmt2 and dischargeRowNeq",
+      };
+    }
+    const cache = new Map<string, { readonly dischargedBy: string; readonly proofSha256?: string }>();
+    for (let i = 0; i < pendingRowNeqRequests.length; i++) {
+      const req = pendingRowNeqRequests[i]!;
+      let resolved = cache.get(req.querySha256);
+      if (resolved === undefined) {
+        const res = discharger(req);
+        if (res.ok === false) {
+          return {
+            ok: false,
+            code: "array-row-neq-not-discharged",
+            message: `step[${String(req.stepIndex)}] row_neq side-obligation ${req.lemmaSmt2} not discharged (${res.code}): ${res.message}`,
+          };
+        }
+        if (typeof res.dischargedBy !== "string" || res.dischargedBy.trim().length === 0) {
+          return {
+            ok: false,
+            code: "array-row-neq-not-discharged",
+            message: `step[${String(req.stepIndex)}] discharger returned empty dischargedBy identifier`,
+          };
+        }
+        resolved = {
+          dischargedBy: res.dischargedBy,
+          ...(res.proofSha256 !== undefined ? { proofSha256: res.proofSha256 } : {}),
+        };
+        cache.set(req.querySha256, resolved);
+      }
+      rowNeqSideObligations.push({
+        ...req,
+        dischargedBy: resolved.dischargedBy,
+        ...(resolved.proofSha256 !== undefined ? { proofSha256: resolved.proofSha256 } : {}),
+      });
+    }
+  }
+
+  const vcContextSha256 = validatedVcContext !== null ? validatedVcContext.vcContextSha256 : null;
+  const digestPayload =
+    rowNeqSideObligations.length === 0
+      ? JSON.stringify({
+          original: formatSExpr(origAst),
+          reduced: formatSExpr(current),
+          obligations: requiredObligations,
+        })
+      : JSON.stringify({
+          original: formatSExpr(origAst),
+          reduced: formatSExpr(current),
+          obligations: requiredObligations,
+          vcContextSha256,
+          rowNeqObligations: rowNeqSideObligations.map((o) => ({
+            lemma: o.lemmaSmt2,
+            querySha256: o.querySha256,
+            dischargedBy: o.dischargedBy,
+            ...(o.proofSha256 !== undefined ? { proofSha256: o.proofSha256 } : {}),
+          })),
+        });
   const certificateSha256 = "sha256:" + createHash("sha256").update(digestPayload, "utf8").digest("hex");
 
   return {
     ok: true,
     stepsVerified: cert.steps.length,
     requiredObligations,
+    rowNeqObligations,
+    rowNeqSideObligations,
+    vcContextSha256,
     certificateSha256,
   };
 }
