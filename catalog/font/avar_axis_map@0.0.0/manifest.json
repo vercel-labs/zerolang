@@ -359,10 +359,13 @@
       "files": {
         "intent.md": "sha256:181bb7e2f5cafec5a374f6cd6d2c4cdb3e71eabdfedc9b8632ca18171cc9119f",
         "wasm32/code.hex": "sha256:d7d011058e2d8f440ac7a44cb5c0c5d79a0b53704d45078a188755abe8d0232e",
+        "wasm32/proof.json": "sha256:ea6c8df3fdd47c31e6b12e86cf2d79824979812a34f863000e1215e60ec6d83c",
+        "wasm32/spec.json": "sha256:bbc20a33bf6235552c33c04e7e29763df03215cb01aa38ebf03d8fd8acf550e0",
         "wasm32/tests/public.json": "sha256:b018b1e32461932e8b45b750a4d5762a086e5f47bc3e8bc65256e0f4527edf11"
       },
-      "bundle_digest": "sha256:95e5397923b92280d569784d1e1e44bc405b2b7a413a3f8bcf30859618978617",
-      "tests_digest": "sha256:14bc4c0964555d20dc5919b36a17f63241466b7efa70ef58575939349496694c"
+      "bundle_digest": "sha256:975c73840a9079acad9452229cf8f24978e9c895ec7263bb9232af3f75abefe4",
+      "tests_digest": "sha256:14bc4c0964555d20dc5919b36a17f63241466b7efa70ef58575939349496694c",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): mem_unchanged_all, status in {-32768} U [-16384..+16384], universal identity witness for 0-pair axis map over all 32,769 normalized coordinates (coord_biased in 0..32768 -> coord_biased - 16384), exact 1-pair F2Dot14 mapping witness ((0 -> +0.5) at coord=0 -> 0x2000), and 2-loop termination."
     }
   }
 }
