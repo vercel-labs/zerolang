@@ -51,9 +51,11 @@ import {
   HOST_STAT_LAYOUT,
   HOST_UNLINK_FLAGS,
   XPLAT_112K_LAYOUT,
+  XPLAT_LARGE_V1_LAYOUT,
   computeHostAbiSummaryDigest,
   hostSlotByIndex,
   hostSlotByName,
+  resolvePortableLayout,
   slotOffset,
 } from "./host-abi.ts";
 import {
@@ -445,6 +447,7 @@ export function runXplatAbiCommand(args: readonly string[]): XplatCliOutcome {
     sealed: HOST_ABI_SEALED,
     summary_digest: summaryDigest,
     layout_112k: XPLAT_112K_LAYOUT,
+    layout_large_v1: XPLAT_LARGE_V1_LAYOUT,
     host_context: HOST_CONTEXT_LAYOUT,
     host_stat: HOST_STAT_LAYOUT,
     open_flags: HOST_OPEN_FLAGS,
@@ -458,19 +461,36 @@ export function runXplatAbiCommand(args: readonly string[]): XplatCliOutcome {
   }));
 }
 
+function parseOptionalMaxStackFlag(
+  parsed: ParsedXplatFlags,
+): { readonly ok: true; readonly value: number | undefined } | { readonly ok: false; readonly message: string } {
+  const raw = lastFlag(parsed, "--max-stack-bytes");
+  if (raw === null) return { ok: true, value: undefined };
+  if (!/^(?:0|[1-9][0-9]*)$/.test(raw)) {
+    return { ok: false, message: `invalid --max-stack-bytes '${raw}' (expected non-negative integer)` };
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n)) {
+    return { ok: false, message: `invalid --max-stack-bytes '${raw}'` };
+  }
+  return { ok: true, value: n };
+}
+
 /** `xplat-verify`: verifies an OS-free portable `.hex` core (`verifyCore` + `verifyWriteSafety`). */
 export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome {
   if (hasHelpFlag(args)) {
     return helpOutcome(
-      "Usage: zero xplat-verify --isa x86_64|aarch64 --file <core.hex> [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--entry core-program|leaf] [--cpu-level <level>] [--compact]",
+      "Usage: zero xplat-verify --isa x86_64|aarch64 --file <core.hex> [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--entry core-program|leaf] [--layout xplat-112k-v1|xplat-large-v1] [--cpu-level <level>] [--max-stack-bytes <n>] [--compact]",
       [
         "--isa x86_64|aarch64      Target ISA",
         "--file <core.hex>         OS-free portable hex core file",
         "--slots <csv>             Comma-separated allowed host slot names (e.g. host_exit,host_read,host_write)",
-        "--rodata <file>           Optional raw binary rodata file (mapped at core_base + 0x14000, <= 16 KiB)",
+        "--rodata <file>           Optional raw binary rodata file (<= 16 KiB in xplat-112k-v1, <= 1 MiB in xplat-large-v1)",
         "--rodata-hex <hex>        Optional inline hex rodata bytes",
         "--entry core-program|leaf Entry mode (default: core-program)",
-        "--cpu-level <level>       Declared CPU level (x86-64-v1..v4 on x86_64, armv8.0-a on aarch64)",
+        "--layout <id>             Portable layout (xplat-112k-v1 default, or xplat-large-v1)",
+        "--cpu-level <level>       Declared CPU level (x86-64-v1..v4 on x86_64, armv8.0-a|armv8.2-a on aarch64)",
+        "--max-stack-bytes <n>     Optional stack ceiling (default 196608; >196608 requires 4 KiB stack probes)",
         "--strict-reads            Fail closed on all explicit/implicit memory reads & uninitialized stack reads",
         "--compact / --no-compact  Toggle compact JSON",
         "--help, -h                Show this help",
@@ -482,7 +502,9 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
     "--file",
     "--slots",
     "--entry",
+    "--layout",
     "--cpu-level",
+    "--max-stack-bytes",
     "--strict-reads",
     "--rodata",
     "--rodata-hex",
@@ -502,6 +524,19 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
     return usageErr("--entry must be 'core-program' or 'leaf'");
   }
   const entryMode: CoreEntryMode = entryRaw;
+  const layoutFlag = lastFlag(p.parsed, "--layout");
+  const layoutRes = resolvePortableLayout(layoutFlag ?? undefined);
+  if (!layoutRes.ok) {
+    return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
+      ok: false,
+      isa,
+      entry_mode: entryMode,
+      code: layoutRes.code,
+      message: layoutRes.message,
+    }));
+  }
+  const maxStackFlag = parseOptionalMaxStackFlag(p.parsed);
+  if (!maxStackFlag.ok) return usageErr(maxStackFlag.message);
   const slots = parseSlotsList(lastFlag(p.parsed, "--slots"));
   const coreParsed = parseCoreFile(filePath, isa);
   if (!coreParsed.ok) {
@@ -528,6 +563,7 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
     bytes: coreParsed.bytes,
     allowedHostSlots: slots,
     entryMode,
+    maxStackBytes: maxStackFlag.value,
     cpuLevel: cpuLevelRaw !== null ? cpuLevelRaw : (isa === "x86_64" ? "x86-64-v1" : "armv8.0-a"),
     deferCalleeSpillCheck: entryMode === "core-program",
   });
@@ -548,11 +584,13 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
       isa,
       bytes: coreParsed.bytes,
       allowedHostSlots: slots,
+      maxStackBytes: maxStackFlag.value,
       cpuLevel: coreRes.cpuLevel,
+      layout: layoutRes.id,
       strictReadSafety: strictReads,
       actualRodataBytes: strictReads
         ? rodataRes.bytes.length
-        : (rodataRes.bytes.length > 0 ? rodataRes.bytes.length : XPLAT_112K_LAYOUT.rodataBytes),
+        : (rodataRes.bytes.length > 0 ? rodataRes.bytes.length : layoutRes.rodataMaxBytes),
     });
     if (!ws.ok) {
       return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
@@ -575,9 +613,9 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
     entry_mode: entryMode,
     core_sha256: coreSha,
     rodata_sha256: rodataSha,
-    relative_layout_id: entryMode === "leaf" ? "portable-leaf-v1" : PORTABLE_LAYOUT_112K_V1,
+    relative_layout_id: entryMode === "leaf" ? "portable-leaf-v1" : layoutRes.id,
     allowed_host_slots: slots,
-    max_stack_bytes: MAX_PORTABLE_STACK_BYTES,
+    max_stack_bytes: maxStackFlag.value ?? MAX_PORTABLE_STACK_BYTES,
     host_abi_summary_digest: computeHostAbiSummaryDigest(),
     verifier_version: XPLAT_VERIFIER_VERSION,
   });
@@ -647,11 +685,19 @@ type PackedImageResult =
     }
   | { readonly ok: false; readonly code: string; readonly message: string };
 
+type PackExtraOptions = {
+  readonly layout?: string;
+  readonly cpuLevel?: string;
+  readonly maxStackBytes?: number;
+  readonly codeSigIdentifier?: string;
+};
+
 function packForNativeTarget(
   target: NativeXplatTargetId,
   coreBytes: readonly number[],
   rodataBytes: Uint8Array,
   slots: readonly string[],
+  extra?: PackExtraOptions,
 ): PackedImageResult {
   const coreSha = sha256Prefixed(Uint8Array.from(coreBytes));
   const rodataSha = sha256Prefixed(rodataBytes);
@@ -661,6 +707,9 @@ function packForNativeTarget(
       coreBytes,
       rodataBytes: rodataArr,
       allowedHostSlots: slots,
+      layout: extra?.layout,
+      cpuLevel: extra?.cpuLevel,
+      maxStackBytes: extra?.maxStackBytes,
     });
     if (!res.ok) return { ok: false, code: res.code, message: res.message };
     return {
@@ -676,6 +725,9 @@ function packForNativeTarget(
       coreBytes,
       rodataBytes: rodataArr,
       allowedHostSlots: slots,
+      layout: extra?.layout,
+      cpuLevel: extra?.cpuLevel,
+      maxStackBytes: extra?.maxStackBytes,
     });
     if (!res.ok) return { ok: false, code: res.code, message: res.message };
     return {
@@ -691,6 +743,10 @@ function packForNativeTarget(
       coreBytes,
       rodataBytes: rodataArr,
       allowedHostSlots: slots,
+      layout: extra?.layout,
+      cpuLevel: extra?.cpuLevel,
+      maxStackBytes: extra?.maxStackBytes,
+      codeSigIdentifier: extra?.codeSigIdentifier,
     });
     if (!res.ok) return { ok: false, code: res.code, message: res.message };
     return {
@@ -706,6 +762,10 @@ function packForNativeTarget(
       coreBytes,
       rodataBytes: rodataArr,
       allowedHostSlots: slots,
+      layout: extra?.layout,
+      cpuLevel: extra?.cpuLevel,
+      maxStackBytes: extra?.maxStackBytes,
+      codeSigIdentifier: extra?.codeSigIdentifier,
     });
     if (!res.ok) return { ok: false, code: res.code, message: res.message };
     return {
@@ -721,6 +781,9 @@ function packForNativeTarget(
       coreBytes,
       rodataBytes,
       allowedHostSlots: slots,
+      layout: extra?.layout,
+      cpuLevel: extra?.cpuLevel,
+      maxStackBytes: extra?.maxStackBytes,
     });
     if (!res.ok) return { ok: false, code: res.code, message: res.message };
     return {
@@ -736,6 +799,9 @@ function packForNativeTarget(
       coreBytes,
       rodataBytes,
       allowedHostSlots: slots,
+      layout: extra?.layout,
+      cpuLevel: extra?.cpuLevel,
+      maxStackBytes: extra?.maxStackBytes,
     });
     if (!res.ok) return { ok: false, code: res.code, message: res.message };
     return {
@@ -757,14 +823,18 @@ function packForNativeTarget(
 export function runXplatPackCommand(args: readonly string[]): XplatCliOutcome {
   if (hasHelpFlag(args)) {
     return helpOutcome(
-      "Usage: zero xplat-pack --target <id> --file <core.hex> --out <path> [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--receipt <path>] [--compact]",
+      "Usage: zero xplat-pack --target <id> --file <core.hex> --out <path> [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--layout xplat-112k-v1|xplat-large-v1] [--cpu-level <level>] [--max-stack-bytes <n>] [--codesig-id <ident>] [--receipt <path>] [--compact]",
       [
         "--target <id>             linux-x86_64 | linux-aarch64 | darwin-aarch64 | darwin-x86_64 | win32-x86_64 | win32-aarch64",
         "--file <core.hex>         OS-free portable hex core file",
         "--out <path>              Output executable path (written atomically)",
         "--slots <csv>             Comma-separated allowed host slot names",
-        "--rodata <file>           Optional raw binary rodata file (mapped at core_base + 0x14000, <= 16 KiB)",
+        "--rodata <file>           Optional raw binary rodata file (<= 16 KiB in xplat-112k-v1, <= 1 MiB in xplat-large-v1)",
         "--rodata-hex <hex>        Optional inline hex rodata bytes",
+        "--layout <id>             Portable layout (xplat-112k-v1 default, or xplat-large-v1)",
+        "--cpu-level <level>       Declared CPU level (x86-64-v1..v4 on x86_64, armv8.0-a|armv8.2-a on aarch64)",
+        "--max-stack-bytes <n>     Optional stack ceiling (default 196608; >196608 requires 4 KiB stack probes)",
+        "--codesig-id <ident>      Optional Mach-O CodeDirectory identifier (1..255 UTF-8 bytes, darwin-* only)",
         "--receipt <path>          Optional output path for portable JSON receipt",
         "--compact / --no-compact  Toggle compact JSON",
         "--help, -h                Show this help",
@@ -778,6 +848,10 @@ export function runXplatPackCommand(args: readonly string[]): XplatCliOutcome {
     "--slots",
     "--rodata",
     "--rodata-hex",
+    "--layout",
+    "--cpu-level",
+    "--max-stack-bytes",
+    "--codesig-id",
     "--receipt",
     "--compact",
     "--no-compact",
@@ -796,6 +870,8 @@ export function runXplatPackCommand(args: readonly string[]): XplatCliOutcome {
   }
   const targetDesc = targetById(targetRaw);
   if (targetDesc === null) return usageErr(`unknown native xplat target '${targetRaw}'`);
+  const maxStackFlag = parseOptionalMaxStackFlag(p.parsed);
+  if (!maxStackFlag.ok) return usageErr(maxStackFlag.message);
   const slots = parseSlotsList(lastFlag(p.parsed, "--slots"));
   const coreParsed = parseCoreFile(filePath, targetDesc.isa);
   if (!coreParsed.ok) {
@@ -815,7 +891,12 @@ export function runXplatPackCommand(args: readonly string[]): XplatCliOutcome {
     }));
   }
 
-  const packed = packForNativeTarget(targetRaw, coreParsed.bytes, rodataRes.bytes, slots);
+  const packed = packForNativeTarget(targetRaw, coreParsed.bytes, rodataRes.bytes, slots, {
+    layout: lastFlag(p.parsed, "--layout") ?? undefined,
+    cpuLevel: lastFlag(p.parsed, "--cpu-level") ?? undefined,
+    maxStackBytes: maxStackFlag.value,
+    codeSigIdentifier: lastFlag(p.parsed, "--codesig-id") ?? undefined,
+  });
   if (!packed.ok) {
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
       ok: false,
@@ -871,7 +952,7 @@ export function runXplatPackCommand(args: readonly string[]): XplatCliOutcome {
 export function runXplatVerifyImageCommand(args: readonly string[]): XplatCliOutcome {
   if (hasHelpFlag(args)) {
     return helpOutcome(
-      "Usage: zero xplat-verify-image --target <id> --file <core.hex> --image <path> [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--compact]",
+      "Usage: zero xplat-verify-image --target <id> --file <core.hex> --image <path> [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--layout xplat-112k-v1|xplat-large-v1] [--cpu-level <level>] [--max-stack-bytes <n>] [--codesig-id <ident>] [--compact]",
       [
         "--target <id>             linux-x86_64 | linux-aarch64 | darwin-aarch64 | darwin-x86_64 | win32-x86_64 | win32-aarch64",
         "--file <core.hex>         OS-free portable hex core file",
@@ -879,6 +960,10 @@ export function runXplatVerifyImageCommand(args: readonly string[]): XplatCliOut
         "--slots <csv>             Comma-separated allowed host slot names",
         "--rodata <file>           Optional raw binary rodata file",
         "--rodata-hex <hex>        Optional inline hex rodata bytes",
+        "--layout <id>             Portable layout (xplat-112k-v1 default, or xplat-large-v1)",
+        "--cpu-level <level>       Declared CPU level",
+        "--max-stack-bytes <n>     Optional stack ceiling",
+        "--codesig-id <ident>      Optional Mach-O CodeDirectory identifier (darwin-* only)",
         "--compact / --no-compact  Toggle compact JSON",
         "--help, -h                Show this help",
       ],
@@ -891,6 +976,10 @@ export function runXplatVerifyImageCommand(args: readonly string[]): XplatCliOut
     "--slots",
     "--rodata",
     "--rodata-hex",
+    "--layout",
+    "--cpu-level",
+    "--max-stack-bytes",
+    "--codesig-id",
     "--compact",
     "--no-compact",
     "--json",
@@ -915,6 +1004,11 @@ export function runXplatVerifyImageCommand(args: readonly string[]): XplatCliOut
   }
   const targetDesc = targetById(targetRaw);
   if (targetDesc === null) return usageErr(`unknown native xplat target '${targetRaw}'`);
+  const maxStackFlag = parseOptionalMaxStackFlag(p.parsed);
+  if (!maxStackFlag.ok) return usageErr(maxStackFlag.message);
+  const layoutFlag = lastFlag(p.parsed, "--layout") ?? undefined;
+  const cpuLevelFlag = lastFlag(p.parsed, "--cpu-level") ?? undefined;
+  const codeSigIdFlag = lastFlag(p.parsed, "--codesig-id") ?? undefined;
   const slots = parseSlotsList(lastFlag(p.parsed, "--slots"));
   const coreParsed = parseCoreFile(filePath, targetDesc.isa);
   if (!coreParsed.ok) {
@@ -946,6 +1040,9 @@ export function runXplatVerifyImageCommand(args: readonly string[]): XplatCliOut
       coreBytes: coreParsed.bytes,
       rodataBytes: rodataArr,
       allowedHostSlots: slots,
+      layout: layoutFlag,
+      cpuLevel: cpuLevelFlag,
+      maxStackBytes: maxStackFlag.value,
     });
     ok = r.ok;
     if (!r.ok) {
@@ -958,6 +1055,9 @@ export function runXplatVerifyImageCommand(args: readonly string[]): XplatCliOut
       coreBytes: coreParsed.bytes,
       rodataBytes: rodataArr,
       allowedHostSlots: slots,
+      layout: layoutFlag,
+      cpuLevel: cpuLevelFlag,
+      maxStackBytes: maxStackFlag.value,
     });
     ok = r.ok;
     if (!r.ok) {
@@ -970,6 +1070,10 @@ export function runXplatVerifyImageCommand(args: readonly string[]): XplatCliOut
       coreBytes: coreParsed.bytes,
       rodataBytes: rodataArr,
       allowedHostSlots: slots,
+      layout: layoutFlag,
+      cpuLevel: cpuLevelFlag,
+      maxStackBytes: maxStackFlag.value,
+      codeSigIdentifier: codeSigIdFlag,
     });
     ok = r.ok;
     if (!r.ok) {
@@ -982,6 +1086,10 @@ export function runXplatVerifyImageCommand(args: readonly string[]): XplatCliOut
       coreBytes: coreParsed.bytes,
       rodataBytes: rodataArr,
       allowedHostSlots: slots,
+      layout: layoutFlag,
+      cpuLevel: cpuLevelFlag,
+      maxStackBytes: maxStackFlag.value,
+      codeSigIdentifier: codeSigIdFlag,
     });
     ok = r.ok;
     if (!r.ok) {
@@ -990,7 +1098,11 @@ export function runXplatVerifyImageCommand(args: readonly string[]): XplatCliOut
       mismatchOffset = r.mismatchOffset ?? null;
     }
   } else if (targetRaw === "win32-x86_64") {
-    const r = verifyWin32X64PeRederivation(imageBytes, coreParsed.bytes, slots, rodataRes.bytes);
+    const r = verifyWin32X64PeRederivation(imageBytes, coreParsed.bytes, slots, rodataRes.bytes, {
+      layout: layoutFlag,
+      cpuLevel: cpuLevelFlag,
+      maxStackBytes: maxStackFlag.value,
+    });
     ok = r.ok;
     if (!r.ok) {
       code = r.code;
@@ -998,7 +1110,11 @@ export function runXplatVerifyImageCommand(args: readonly string[]): XplatCliOut
       mismatchOffset = r.offset;
     }
   } else if (targetRaw === "win32-aarch64") {
-    const r = verifyWin32Arm64PeRederivation(imageBytes, coreParsed.bytes, slots, rodataRes.bytes);
+    const r = verifyWin32Arm64PeRederivation(imageBytes, coreParsed.bytes, slots, rodataRes.bytes, {
+      layout: layoutFlag,
+      cpuLevel: cpuLevelFlag,
+      maxStackBytes: maxStackFlag.value,
+    });
     ok = r.ok;
     if (!r.ok) {
       code = r.code;

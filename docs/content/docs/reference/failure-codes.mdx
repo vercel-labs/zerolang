@@ -345,6 +345,13 @@ also carries the names that exist in `available`.
 | `skills-not-found` | <Num>1</Num> | No skills directory holds a `SKILL.md`, `ZEROLANG_SKILLS_DIR` included |
 | `skill-unknown` | <Num>1</Num> | `skills get` or `skills path` names a skill the directory does not hold |
 
+## Cross-platform (`xplat`)
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `xplat-unknown-layout` | <Num>1</Num> | `--layout` or `layout` names an unsupported portable layout (expected `xplat-112k-v1` or `xplat-large-v1`) |
+| `core-stack-probe-missing` | <Num>1</Num> | An opt-in stack ceiling above 192 KiB (or `requireStackProbe: true`) allocates or accesses more than 4 KiB of stack without sequential 4 KiB page-touching probes |
+
 ## Usage
 
 | Code | Exit | Condition |

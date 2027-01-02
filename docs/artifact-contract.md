@@ -1542,6 +1542,21 @@ refused as `cov-empty-target`.
     and JSON/`--compact` surface across Linux, macOS, and Windows (promoted out of `--experimental=xplat`).
   - `xplat-pack` enforces `verifyCore` + `verifyWriteSafety` (`proved-in-bounds`), writes packed
     containers atomically (temp file + rename), and binds receipts to `verified_subject_digest`.
+    `xplat-verify`, `xplat-pack`, and `xplat-verify-image` accept optional `--layout xplat-112k-v1|xplat-large-v1`
+    (default `xplat-112k-v1` with 80 KiB code / 16 KiB rodata at `+0x14000`; opt-in `xplat-large-v1`
+    with 256 KiB code / 1 MiB rodata at `+0x40000`, keeping the sealed `host-abi-v1` summary digest
+    bit-identical and adding `layout_large_v1` to `xplat-abi`), `--cpu-level` (`x86-64-v1..v4` on
+    `x86_64`, `armv8.0-a|armv8.2-a` on `aarch64`, stamping pinned verbatim startup CPUID/XGETBV,
+    Linux `AT_HWCAP`, or Win32 `IsProcessorFeaturePresent` gates that exit `126` on missing hardware
+    features; Apple Silicon `darwin-aarch64` relies on the `minos 14.0` hardware floor),
+    `--max-stack-bytes` (default `196608` B = 192 KiB; opt-in up to `2097152` B = 2 MiB requiring OS
+    stack reservation via `PT_GNU_STACK.p_memsz` / `LC_MAIN.stacksize` / PE32+ `SizeOfStackReserve ==
+    SizeOfStackCommit` and statically proved 4 KiB page-touching stack-probe prologues, failing closed
+    with `core-stack-probe-missing`), and `--codesig-id` (1..255 UTF-8 byte Mach-O CodeDirectory
+    identifier on `darwin-*` with dynamically derived `codeSigBytes`). Win32 ARM64 `.xdata` emission
+    supports `alloc_l` (`0xE0`), `save_fregp`/`save_fregp_x`/`save_freg`/`save_freg_x` (`d8..d15`),
+    and `save_reg`/`save_reg_x`/`save_regp_x`, and Win32 x86-64 `.xdata` supports `UWOP_ALLOC_LARGE`
+    `info=1`. Unknown layouts fail closed with `xplat-unknown-layout`.
   - `xplat-run --unverified` refuses native execution (`unverified-native-forbidden`) on macOS
     and Windows targets and directs callers to `--mode emu` (virtual host emulator).
   - `xplat-qualify` (`schema: "zerolang-xplat-catalog-qualification-v1"`) qualifies existing
