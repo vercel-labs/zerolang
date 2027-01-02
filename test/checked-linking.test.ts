@@ -1318,7 +1318,8 @@ test("evaluateCheckedImageLinking verifies shared-measure ranked cycles with non
   assert.equal(allTailRelay.sccs[0]!.all_tail, true);
   assert.equal(allTailRelay.worst_case_stack_bytes, 48);
 
-  // 5. Direct self-recursion with rank_decrease = 2 over max_depth = 3 (at most 1 decrease + base activation).
+  // 5. Direct self-recursion with source-measure rank_decrease = 2 over max_depth = 3 nested calls:
+  //    `max_depth` is in call steps (not source-measure units), so worst-case stack is 3 * 32 + 32 = 128 B.
   const stepTwo = evaluateCheckedImageLinking({
     entry_range_id: "f",
     root_abi: "sysv-x86_64",
@@ -1328,7 +1329,21 @@ test("evaluateCheckedImageLinking verifies shared-measure ranked cycles with non
     ],
   });
   assert.equal(stepTwo.ok, true, JSON.stringify(stepTwo.violations));
-  assert.equal(stepTwo.worst_case_stack_bytes, 64);
+  assert.equal(stepTwo.worst_case_stack_bytes, 128);
+
+  // Negative: source-measure rank_decrease >= 2 must NEVER under-count stack and approve an unsafe budget.
+  const stepTwoUnsafeBudget = evaluateCheckedImageLinking({
+    entry_range_id: "f",
+    root_abi: "sysv-x86_64",
+    max_stack_bytes: 64,
+    ranges: [fullRange("f", { frame_bytes: 32, max_depth: 3, stack_budget_bytes: 96 })],
+    edges: [
+      { from_range: "f", to_range: "f", kind: "call", passes_secret: false, measure_id: "n", rank_decrease: 2 },
+    ],
+  });
+  assert.equal(stepTwoUnsafeBudget.ok, false);
+  assert.equal(stepTwoUnsafeBudget.worst_case_stack_bytes, 128);
+  assert.ok(stepTwoUnsafeBudget.violations.some((v) => v.code === "stack-budget-exceeded"));
 });
 
 test("evaluateCheckedImageLinking negative controls reject missing/mismatched measure_id, absent rank_decrease, zero-decrease cycles, stack budget overflow, and linking budget exhaustion", () => {
@@ -1975,4 +1990,142 @@ test("trustLocalReceipt never defaults cached ranges to zero stack under maxLink
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("recursion edge witness with measure decrement >= 2 never under-counts stack in checked linking", () => {
+  // Hand-authored direct-recursive x86-64 routine decrementing `rdi` by 2 per call:
+  //   00: 48 83 ff 02       cmp rdi, 2
+  //   04: 72 12             jb +0x12 (0x18: base)
+  //   06: 53                push rbx
+  //   07: 48 89 fb          mov rbx, rdi
+  //   0a: 48 83 ef 02       sub rdi, 2
+  //   0e: e8 ed ff ff ff    call 0x00 (rel32 = -19)
+  //   13: 48 01 d8          add rax, rbx
+  //   16: 5b                pop rbx
+  //   17: c3                ret
+  //   18: 31 c0             xor eax, eax
+  //   1a: c3                ret
+  const sumStep2: number[] = [
+    0x48, 0x83, 0xff, 0x02,
+    0x72, 0x12,
+    0x53,
+    0x48, 0x89, 0xfb,
+    0x48, 0x83, 0xef, 0x02,
+    0xe8, 0xed, 0xff, 0xff, 0xff,
+    0x48, 0x01, 0xd8,
+    0x5b,
+    0xc3,
+    0x31, 0xc0,
+    0xc3,
+  ];
+  const rawContract = {
+    schema: "zerolang-contract-v1",
+    id: "test/sum_step2",
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-func-v2",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "0".repeat(64),
+    code_bytes: sumStep2.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [{ reg: "rdi", name: "n", kind: "int", width: 64, signed: false, min: 0, max: 5 }],
+      returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+      clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
+      stack_bytes: 80,
+      stack_align: 8,
+      recursion: { measure_reg: "rdi", max_depth: 4 },
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "bounded_recursion" },
+  };
+  const parsed = parseJson(JSON.stringify(rawContract));
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) throw new Error("unreachable");
+  const validated = validateContract(parsed.value);
+  assert.equal(validated.ok, true);
+  if (!validated.ok) throw new Error("unreachable");
+  const contract = validated.value;
+
+  const callCtx = {
+    callerRangeId: "sum_step2",
+    callerVa: 0x401000,
+    targets: [
+      {
+        rangeId: "sum_step2",
+        entryVa: 0x401000,
+        allowedOffsets: [0],
+        contract,
+        callees: ["sum_step2"],
+      },
+    ],
+  };
+
+  const leafRes = verifyLeaf(sumStep2, FUNC_V2_PROFILE, callCtx, contract);
+  assert.equal(leafRes.ok, true, leafRes.message);
+  assert.ok(leafRes.facts !== null);
+  assert.equal(leafRes.facts.maxRecursionDepth, 4);
+  assert.equal(leafRes.facts.stackBytes, 72); // 4 nested calls * 16 B + 8 B base frame
+  assert.ok(leafRes.facts.recursionEdgeWitnesses !== undefined && leafRes.facts.recursionEdgeWitnesses.length === 1);
+  const w = leafRes.facts.recursionEdgeWitnesses[0]!;
+  assert.equal(w.rankDecrease, 2, "expected raw source-measure decrement of 2");
+  assert.equal(w.callStackBytes, 16);
+
+  // Negative: an unsafe 64-byte stack budget MUST be rejected even though rankDecrease is 2
+  // (mixing call-depth max_depth=4 with rank_decrease=2 would erroneously compute 2*16+16 = 48 B <= 64 B).
+  const unsafeBudget = evaluateCheckedImageLinking({
+    entry_range_id: "sum_step2",
+    root_abi: "sysv-x86_64",
+    max_stack_bytes: 64,
+    ranges: [
+      fullRange("sum_step2", {
+        frame_bytes: leafRes.facts.ownFrameBytes,
+        stack_budget_bytes: 64,
+        max_depth: leafRes.facts.maxRecursionDepth,
+      }),
+    ],
+    edges: [
+      {
+        from_range: "sum_step2",
+        to_range: w.targetRangeId,
+        kind: w.kind,
+        passes_secret: false,
+        measure_id: w.measureId,
+        rank_decrease: w.rankDecrease,
+        call_stack_bytes: w.callStackBytes,
+      },
+    ],
+  });
+  assert.equal(unsafeBudget.ok, false, "decrement >= 2 must not under-count stack and approve an unsafe budget");
+  assert.equal(unsafeBudget.worst_case_stack_bytes, 80);
+  assert.ok(unsafeBudget.violations.some((v) => v.code === "stack-budget-exceeded"));
+
+  // Positive: exact 80-byte budget matches verifyLeaf's worst-case stack and passes.
+  const safeBudget = evaluateCheckedImageLinking({
+    entry_range_id: "sum_step2",
+    root_abi: "sysv-x86_64",
+    max_stack_bytes: 80,
+    ranges: [
+      fullRange("sum_step2", {
+        frame_bytes: leafRes.facts.ownFrameBytes,
+        stack_budget_bytes: contract.abi.stack_bytes,
+        max_depth: leafRes.facts.maxRecursionDepth,
+      }),
+    ],
+    edges: [
+      {
+        from_range: "sum_step2",
+        to_range: w.targetRangeId,
+        kind: w.kind,
+        passes_secret: false,
+        measure_id: w.measureId,
+        rank_decrease: w.rankDecrease,
+        call_stack_bytes: w.callStackBytes,
+      },
+    ],
+  });
+  assert.equal(safeBudget.ok, true, JSON.stringify(safeBudget.violations));
+  assert.equal(safeBudget.worst_case_stack_bytes, 80);
 });

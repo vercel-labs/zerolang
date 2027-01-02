@@ -76,9 +76,10 @@ export type LinkedRangeSummary = {
   /** Optional per-range worst-case stack budget in bytes (non-negative safe integer). */
   readonly stack_budget_bytes?: number;
   /**
-   * Optional recursion measure upper bound (`M_0 <= max_depth`, safe integer in
-   * `[0, MAX_LINKING_RECURSION_DEPTH]`). Required (and must match across all members) on any
-   * cyclic SCC containing at least one non-tail `call` edge.
+   * Optional nested-call depth upper bound (maximum strictly-decreasing call steps in the SCC,
+   * safe integer in `[0, MAX_LINKING_RECURSION_DEPTH]`). Required (and must match across all
+   * members) on any cyclic SCC containing at least one non-tail `call` edge. Kept strictly in
+   * call-depth units, separate from each edge's source-measure `rank_decrease`.
    */
   readonly max_depth?: number;
   /** When true, checked linking fails closed unless `ct_timing` remains in this range's effective axes. */
@@ -93,9 +94,10 @@ export type LinkedCallEdge = {
   readonly kind: "call" | "tail_call";
   readonly passes_secret: boolean;
   /**
-   * Explicit non-negative integer rank decrease along `measure_id` (`0` = proved non-increasing
-   * relay edge, `>= 1` = strictly decreasing edge). `undefined` means unproved and fails closed
-   * inside any cyclic SCC.
+   * Explicit non-negative integer source-measure decrement along `measure_id` (`0` = proved
+   * non-increasing relay edge, `>= 1` = strictly decreasing edge). Used for termination ranking;
+   * stack DP consumes 1 unit of `max_depth` per strictly-decreasing edge (`>= 1`) regardless of
+   * source-measure magnitude. `undefined` means unproved and fails closed inside any cyclic SCC.
    */
   readonly rank_decrease?: number;
   /**
@@ -897,7 +899,11 @@ export function evaluateCheckedImageLinking(input: CheckedLinkingInput): Checked
       }
       sccWorstStack = null;
     } else {
-      // Exact finite-horizon DP over measure levels m = 0..D and reverse topological order of G_0.
+      // Exact finite-horizon DP over nested strict call-depth levels m = 0..D and reverse
+      // topological order of G_0. `rank_decrease` is the source measure's termination decrement
+      // (0 = non-increasing relay edge, >= 1 = strictly decreasing edge), while `max_depth` is
+      // the nested call-depth bound: every strictly-decreasing edge consumes exactly 1 call-depth
+      // step (`prevRow`) so source-measure decrements > 1 can never under-count call-stack depth.
       const D = declaredMaxDepth;
       const stepCost = (D + 1) * (compLen + intraEdges.length);
       if (dpWorkUsed + stepCost > effectiveMaxDpWork) {
@@ -912,7 +918,7 @@ export function evaluateCheckedImageLinking(input: CheckedLinkingInput): Checked
         sccWorstStack = null;
       } else {
         dpWorkUsed += stepCost;
-        const dp: number[][] = [];
+        let prevRow: number[] | null = null;
         let overflowed = false;
         for (let m = 0; m <= D && !overflowed; m++) {
           const row: number[] = new Array<number>(compLen).fill(0);
@@ -929,8 +935,8 @@ export function evaluateCheckedImageLinking(input: CheckedLinkingInput): Checked
               let nextStack: number;
               if (dec === 0) {
                 nextStack = row[item.lv]!;
-              } else if (dec <= m) {
-                nextStack = dp[m - dec]![item.lv]!;
+              } else if (prevRow !== null) {
+                nextStack = prevRow[item.lv]!;
               } else {
                 continue;
               }
@@ -948,18 +954,17 @@ export function evaluateCheckedImageLinking(input: CheckedLinkingInput): Checked
             }
             row[lu] = best;
           }
-          dp.push(row);
+          prevRow = row;
         }
-        if (overflowed) {
+        if (overflowed || prevRow === null) {
           for (let lu = 0; lu < compLen; lu++) {
             worstStack[comp[lu]!] = null;
           }
           sccWorstStack = null;
         } else {
-          const topRow = dp[D]!;
           let maxScc = 0;
           for (let lu = 0; lu < compLen; lu++) {
-            const v = topRow[lu]!;
+            const v = prevRow[lu]!;
             worstStack[comp[lu]!] = v;
             if (v > maxScc) maxScc = v;
           }

@@ -42,6 +42,7 @@ export type ProvedRecursionEdgeWitness = {
   readonly targetRangeId: string;
   readonly kind: "call" | "tail_call";
   readonly measureId: string;
+  /** Proved source-measure decrement (`>= 1` on `measureId`); checked linking uses `max_depth` call steps for stack budgeting. */
   readonly rankDecrease: number;
   readonly callStackBytes: number;
 };
