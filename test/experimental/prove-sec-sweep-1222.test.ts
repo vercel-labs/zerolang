@@ -655,3 +655,79 @@ test("narrow xmm0:splat8 binding constrains only lower 128 bits in a 256-bit YMM
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("x64 exit-state merge preserves exitedViaCall per branch so CALL rsp-8 rule never leaks to RET arm", () => {
+  const hasZ3 = resolveSolver("z3").ok;
+  if (!hasZ3 && process.env.ZERO_REQUIRE_Z3 !== "1") return;
+  assert.equal(hasZ3, true, "ZERO_REQUIRE_Z3=1 requires z3 on PATH");
+
+  const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-x64-exit-merge-"));
+  try {
+    // 7 diamonds (2^7 = 128 > MAX_PATH_STATES=64) to trigger topological DAG merging,
+    // followed by branch between CALL fragment exit (0x100) and RET arm:
+    //   0x00..0x22: 7x (85 ff 74 01 90) = test edi, edi; jz +1; nop
+    //   0x23:       f7 c7 01 00 00 00  = test edi, 1
+    //   0x29:       75 07              = jnz +7 (-> 0x32)
+    //   0x2b:       31 c0              = xor eax, eax
+    //   0x2d:       e8 ce 00 00 00     = call 0x100 (next=0x32, 0x32+0xce=0x100)
+    const prefix =
+      "85 ff 74 01 90 ".repeat(7) +
+      "f7 c7 01 00 00 00 75 07 31 c0 e8 ce 00 00 00 ";
+
+    const specPath = join(tmpDir, "spec.json");
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [{ name: "flag", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 0 } }],
+      }),
+      "utf8",
+    );
+    const hintsPath = join(tmpDir, "hints.json");
+    writeFileSync(
+      hintsPath,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { flag: "edi" },
+        ret_bindings: { r: "eax" },
+      }),
+      "utf8",
+    );
+
+    // Bad case: RET arm at 0x32 leaves rsp = s0_rsp - 8 (`xor eax, eax; sub rsp, 8; ret`).
+    // Must be REFUTED even though the CALL arm precedes it in topological merge order.
+    const badHex = join(tmpDir, "bad.hex");
+    writeFileSync(badHex, prefix + "31 c0 48 83 ec 08 c3\n", "utf8");
+    const badRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", badHex, "--spec", specPath, "--hints", hintsPath,
+      "--fragment-exit", "0x100",
+      "--smt-only", "--no-cache", "--solver", "z3", "--timeout-ms", "15000", "--json",
+    ]);
+    assert.equal(badRes.status, 1, `unbalanced RET arm merged with CALL exit must refute: ${badRes.stdout} ${badRes.stderr}`);
+    const badJ = JSON.parse(badRes.stdout) as { ok: boolean; verdict: string };
+    assert.equal(badJ.ok, false);
+    assert.equal(badJ.verdict, "REFUTED");
+
+    // Good case: RET arm at 0x32 restores rsp == s0_rsp (`xor eax, eax; ret`), while CALL arm has rsp == s0_rsp - 8.
+    const goodHex = join(tmpDir, "good.hex");
+    writeFileSync(goodHex, prefix + "31 c0 c3\n", "utf8");
+    const goodRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", goodHex, "--spec", specPath, "--hints", hintsPath,
+      "--fragment-exit", "0x100",
+      "--smt-only", "--no-cache", "--solver", "z3", "--timeout-ms", "15000", "--json",
+    ]);
+    assert.equal(goodRes.status, 0, `balanced RET arm + CALL fragment exit must prove: ${goodRes.stdout} ${goodRes.stderr}`);
+    const goodJ = JSON.parse(goodRes.stdout) as { ok: boolean; verdict: string };
+    assert.equal(goodJ.ok, true);
+    assert.equal(goodJ.verdict, "PROVED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

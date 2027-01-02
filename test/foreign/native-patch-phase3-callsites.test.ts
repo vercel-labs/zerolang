@@ -1338,9 +1338,10 @@ test("AArch64 call-site retargeting skips inline literal pools inside STT_FUNC s
     }
 
     // 3. Function with indirect `br x1` (switch jump table):
-    //    - With `$x`/`$d` mapping symbols: `$d` word mimicking `bl 0x10000` is skipped, while `$x`
-    //      switch-case `bl 0x10000` IS retargeted!
-    //    - Without `$x`/`$d` mapping symbols: fails closed (`call-site-ambiguous-indirect-cfg`)!
+    //    - Unvisited `$x` words after `br x1` are NEVER trusted as call sites (fails closed with
+    //      `call-site-ambiguous-indirect-cfg`), both with and without `$x`/`$d` mapping symbols.
+    //    - When all call sites are reachable before `br x1` and unvisited branch-like words are
+    //      explicitly marked `$d` data, patching succeeds while leaving `$d` untouched.
     const buildIndirectBrArmElf = (includeMappingSyms: boolean): Uint8Array => {
       const buf = new Uint8Array(0x4000);
       const shstr = "\0.text\0.symtab\0.strtab\0.shstrtab\0";
@@ -1418,14 +1419,8 @@ test("AArch64 call-site retargeting skips inline literal pools inside STT_FUNC s
       "native-patch-check", "--elf", mappedBrPath, "--symbol", "fn_target",
       "--placement", "new-segment", "--hex", "0004008bc0035fd6",
     ]);
-    assert.equal(rMappedBr.status, 0, rMappedBr.stdout + rMappedBr.stderr);
-    const mappedBrObj = JSON.parse(rMappedBr.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
-    assert.equal(mappedBrObj.direct_call_sites, 1, "only $x switch-case bl at 0x10010 may be retargeted, NOT $d word at 0x1000c");
-    const appMappedBr = applyNativePatch(mappedBrElf, mappedBrObj.proposed_manifest);
-    assert.equal(appMappedBr.ok, true);
-    if (appMappedBr.ok) {
-      assert.deepEqual(appMappedBr.outputBytes.subarray(0x100c, 0x1010), mappedBrElf.subarray(0x100c, 0x1010));
-    }
+    assert.equal(rMappedBr.status, 1, "indirect br with unvisited $x word must fail closed");
+    assert.equal((JSON.parse(rMappedBr.stdout) as { code: string }).code, "call-site-ambiguous-indirect-cfg");
 
     const unmappedBrElf = buildIndirectBrArmElf(false);
     const unmappedBrPath = join(dir, "arm-br-unmapped.elf");
@@ -1479,10 +1474,10 @@ test("AArch64 call-site retargeting skips inline literal pools inside STT_FUNC s
 
       buf.set([
         0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
-        0x20, 0x00, 0x1f, 0xd6,                         // 0x10008: br x1 (indirect branch!)
-        ...encBl(0x1000c, 0x10000),                     // 0x1000c: $d data word mimicking `bl 0x10000`
-        ...encBl(0x10010, 0x10000),                     // 0x10010: $x switch-case real `bl 0x10000`
-        0xc0, 0x03, 0x5f, 0xd6,                         // 0x10014: ret
+        ...encBl(0x10008, 0x10000),                     // 0x10008: reachable `bl 0x10000`
+        0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+        ...encBl(0x10010, 0x10000),                     // 0x10010: $d data word mimicking `bl 0x10000`
+        0x1f, 0x20, 0x03, 0xd5,                         // 0x10014: nop
       ], textOff);
 
       const putSym = (idx: number, nameOff: number, info: number, shndx: number, val: number, size: number): void => {
@@ -1496,8 +1491,8 @@ test("AArch64 call-site retargeting skips inline literal pools inside STT_FUNC s
       }
       const baseIdx = 1 + padMappingCount;
       putSym(baseIdx + 0, 18, 0x00, 1, 0x10000, 0); // $x @ 0x10000
-      putSym(baseIdx + 1, 21, 0x00, 1, 0x1000c, 0); // $d @ 0x1000c
-      putSym(baseIdx + 2, 18, 0x00, 1, 0x10010, 0); // $x @ 0x10010
+      putSym(baseIdx + 1, 21, 0x00, 1, 0x10010, 0); // $d @ 0x10010
+      putSym(baseIdx + 2, 18, 0x00, 1, 0x10014, 0); // $x @ 0x10014
       putSym(baseIdx + 3, 1, 0x02, 1, 0x10000, 8);  // local STT_FUNC fn_target
       putSym(baseIdx + 4, 11, 0x12, 1, 0x10008, 16); // global STT_FUNC caller
 
@@ -1535,7 +1530,7 @@ test("AArch64 call-site retargeting skips inline literal pools inside STT_FUNC s
     const appAliased = applyNativePatch(aliasedElf, aliasedObj.proposed_manifest);
     assert.equal(appAliased.ok, true);
     if (appAliased.ok) {
-      assert.deepEqual(appAliased.outputBytes.subarray(0x100c, 0x1010), aliasedElf.subarray(0x100c, 0x1010));
+      assert.deepEqual(appAliased.outputBytes.subarray(0x1010, 0x1014), aliasedElf.subarray(0x1010, 0x1014));
     }
 
     // (b) 40 distinct shifted (offset, size) slices exceeding global 65,536 mapping-symbol cap: fails closed!
@@ -1558,12 +1553,11 @@ test("AArch64 call-site retargeting skips inline literal pools inside STT_FUNC s
     assert.equal(rCapApply.ok, false);
     if (rCapApply.ok === false) assert.equal(rCapApply.code, "call-site-scan-limit");
 
-    // 5. Function WITHOUT any indirect `br` that has a `$d` inline literal pool AND a `$x`-marked
-    //    exception landing pad after `ret` calling `fn_target`: the `$x` landing pad call MUST be
-    //    retargeted while the `$d` literal pool word stays untouched!
+    // 5. Function WITHOUT any indirect `br` that has an unvisited `$d` literal pool AND an
+    //    unvisited `$x` word after `ret`: neither unvisited word may be approved as a call site,
+    //    so with no reachable call sites left, `native-patch-check` refuses with `no-direct-call-sites`.
     const ehLandingElf = buildIndirectBrArmElf(true);
-    // Replace `br x1` at 0x1008 (`0x10008`) with plain `ret` (`c0 03 5f d6`) so there is NO `br`,
-    // leaving 0x1000c (`$d`, fake `bl`) as data and 0x10010 (`$x`, real `bl` in EH landing pad) as code!
+    // Replace `br x1` at 0x1008 (`0x10008`) with plain `ret` (`c0 03 5f d6`).
     ehLandingElf.set([0xc0, 0x03, 0x5f, 0xd6], 0x1008);
     const ehLandingPath = join(dir, "arm-eh-landing-mapped.elf");
     writeFileSync(ehLandingPath, ehLandingElf);
@@ -1571,14 +1565,202 @@ test("AArch64 call-site retargeting skips inline literal pools inside STT_FUNC s
       "native-patch-check", "--elf", ehLandingPath, "--symbol", "fn_target",
       "--placement", "new-segment", "--hex", "0004008bc0035fd6",
     ]);
-    assert.equal(rEhLanding.status, 0, rEhLanding.stdout + rEhLanding.stderr);
-    const ehLandingObj = JSON.parse(rEhLanding.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
-    assert.equal(ehLandingObj.direct_call_sites, 1, "$x-marked EH landing pad bl at 0x10010 must be retargeted even without an indirect br");
-    const appEhLanding = applyNativePatch(ehLandingElf, ehLandingObj.proposed_manifest);
-    assert.equal(appEhLanding.ok, true);
-    if (appEhLanding.ok) {
-      assert.deepEqual(appEhLanding.outputBytes.subarray(0x100c, 0x1010), ehLandingElf.subarray(0x100c, 0x1010));
+    assert.equal(rEhLanding.status, 1, "unvisited $x word after ret must not be approved as a call site");
+    assert.equal((JSON.parse(rEhLanding.stdout) as { code: string }).code, "no-direct-call-sites");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AArch64 call-site discovery excludes known LDR literal words even when aliased by STT_FUNC", () => {
+  const dir = fresh("arm64-sttfunc-lit-alias");
+  try {
+    const encodeArmWord = (word: number): number[] => [
+      word & 0xff,
+      (word >>> 8) & 0xff,
+      (word >>> 16) & 0xff,
+      (word >>> 24) & 0xff,
+    ];
+    const encBl = (fromVa: number, toVa: number): number[] =>
+      encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+    // LDR Wt, [pc, #imm19*4]: opcode 0x18000000 | ((imm19 & 0x7ffff) << 5) | rt
+    const encLdrWtLit = (rt: number, deltaBytes: number): number[] =>
+      encodeArmWord((0x18000000 | ((((deltaBytes / 4) | 0) & 0x7ffff) << 5) | (rt & 31)) >>> 0);
+
+    // Layout:
+    //   0x10000..0x10008: fn_target (`add x0, x0, x0, lsl #1; ret`)
+    //   0x10008..0x1000c: backward literal word `<bl 0x10000>`, ALIASED by STT_FUNC `lit_alias_lo` (sorted BEFORE caller!)
+    //   0x1000c..0x10020: caller (20 bytes):
+    //     0x1000c: ldr w0, [pc, #-4]  (reads backward literal at 0x10008)
+    //     0x10010: ldr w1, [pc, #12]  (reads forward literal at 0x1001c)
+    //     0x10014: bl 0x10000         (REAL call site #1)
+    //     0x10018: ret
+    //     0x1001c: .word <bl 0x10000> (forward literal, ALIASED by STT_FUNC `lit_alias_hi`)
+    //   0x10020..0x10028: caller2 (legitimate STT_FUNC, NOT a literal):
+    //     0x10020: bl 0x10000         (REAL call site #2)
+    //     0x10024: ret
+    const code: number[] = [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: backward LDR literal aliased by STT_FUNC
+      ...encLdrWtLit(0, -4),                          // 0x1000c: ldr w0, [pc, #-4] -> 0x10008
+      ...encLdrWtLit(1, 12),                          // 0x10010: ldr w1, [pc, #12] -> 0x1001c
+      ...encBl(0x10014, 0x10000),                     // 0x10014: real bl 0x10000 (#1)
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10018: ret
+      ...encBl(0x1001c, 0x10000),                     // 0x1001c: forward LDR literal aliased by STT_FUNC
+      ...encBl(0x10020, 0x10000),                     // 0x10020: real bl 0x10000 (#2 in caller2)
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10024: ret
+    ];
+
+    const elf = buildPhase3SyntheticPie({
+      machine: 183,
+      codeBytes: code,
+      symbols: [
+        { name: "fn_target", off: 0, size: 8, binding: "local" },
+        { name: "lit_alias_lo", off: 0x08, size: 4, binding: "local" },
+        { name: "caller", off: 0x0c, size: 20, binding: "global" },
+        { name: "lit_alias_hi", off: 0x1c, size: 4, binding: "local" },
+        { name: "caller2", off: 0x20, size: 8, binding: "global" },
+      ],
+      bssMemsz: 0x12000,
+    });
+    const elfPath = join(dir, "arm-lit-alias.elf");
+    writeFileSync(elfPath, elf);
+    const res = runCli([
+      "native-patch-check", "--elf", elfPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", "0004008bc0035fd6",
+    ]);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    const obj = JSON.parse(res.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
+    assert.equal(obj.direct_call_sites, 2, "only the 2 real call sites (0x10014, 0x10020) may be registered, NOT aliased LDR literals");
+    const app = applyNativePatch(elf, obj.proposed_manifest);
+    assert.equal(app.ok, true, app.ok ? "" : app.message);
+    if (app.ok) {
+      // Confirm both aliased LDR literal words (file offsets 0x1008 and 0x101c) remain untouched!
+      assert.deepEqual(app.outputBytes.subarray(0x1008, 0x100c), elf.subarray(0x1008, 0x100c));
+      assert.deepEqual(app.outputBytes.subarray(0x101c, 0x1020), elf.subarray(0x101c, 0x1020));
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AArch64 call-site discovery never trusts $x to approve unvisited words (computed-pointer pool & indirect br)", () => {
+  const dir = fresh("arm64-dollar-x-unvisited");
+  try {
+    const encodeArmWord = (word: number): number[] => [
+      word & 0xff,
+      (word >>> 8) & 0xff,
+      (word >>> 16) & 0xff,
+      (word >>> 24) & 0xff,
+    ];
+    const encBl = (fromVa: number, toVa: number): number[] =>
+      encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+    // ADR Xd, #imm: 0x10000000 | ((imm & 3) << 29) | (((imm >> 2) & 0x7ffff) << 5) | rd
+    const encAdr = (rd: number, deltaBytes: number): number[] =>
+      encodeArmWord(
+        (0x10000000 | (((deltaBytes & 3) << 29) >>> 0) | ((((deltaBytes >> 2) & 0x7ffff) << 5) >>> 0) | (rd & 31)) >>> 0,
+      );
+
+    const buildMappedArmElf = (codeBytes: readonly number[], callerSize: number, mapSyms: readonly { name: "$x" | "$d"; va: number }[]): Uint8Array => {
+      const buf = new Uint8Array(0x4000);
+      const shstr = "\0.text\0.symtab\0.strtab\0.shstrtab\0";
+      const strtab = "\0fn_target\0caller\0$x\0$d\0";
+      const textOff = 0x1000;
+      const rwOff = 0x2000;
+      const symOff = 0x2200;
+      const strOff = 0x2400;
+      const shstrOff = 0x2480;
+      const shdrOff = 0x2500;
+      buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+      buf[4] = 2; buf[5] = 1; buf[6] = 1;
+      w16(buf, 16, 3); w16(buf, 18, 183); w32(buf, 20, 1);
+      w64(buf, 24, 0x10000); w64(buf, 32, 64); w64(buf, 40, shdrOff);
+      w16(buf, 52, 64); w16(buf, 54, 56); w16(buf, 56, 3);
+      w16(buf, 58, 64); w16(buf, 60, 5); w16(buf, 62, 4);
+      w32(buf, 64, 1); w32(buf, 68, 5);
+      w64(buf, 72, textOff); w64(buf, 80, 0x10000); w64(buf, 88, 0x10000);
+      w64(buf, 96, codeBytes.length); w64(buf, 104, codeBytes.length); w64(buf, 112, 0x10000);
+      w32(buf, 120, 1); w32(buf, 124, 6);
+      w64(buf, 128, rwOff); w64(buf, 136, 0x20000); w64(buf, 144, 0x20000);
+      w64(buf, 152, 0x100); w64(buf, 160, 0x12000); w64(buf, 168, 0x10000);
+      w32(buf, 176, 0x6474e551); w32(buf, 180, 6); w64(buf, 224, 16);
+
+      buf.set(codeBytes, textOff);
+      const putSym = (idx: number, nameOff: number, info: number, shndx: number, val: number, size: number): void => {
+        const p = symOff + idx * 24;
+        w32(buf, p, nameOff); buf[p + 4] = info; w16(buf, p + 6, shndx);
+        w64(buf, p + 8, val); w64(buf, p + 16, size);
+      };
+      // strtab: "\0fn_target\0caller\0$x\0$d\0" -> fn_target=1, caller=11, $x=18, $d=21
+      let idx = 1;
+      for (const ms of mapSyms) {
+        putSym(idx++, ms.name === "$x" ? 18 : 21, 0x00, 1, ms.va, 0);
+      }
+      putSym(idx++, 1, 0x02, 1, 0x10000, 8);          // local STT_FUNC fn_target
+      putSym(idx++, 11, 0x12, 1, 0x10008, callerSize); // global STT_FUNC caller
+      const symCount = idx;
+      for (let i = 0; i < strtab.length; i++) buf[strOff + i] = strtab.charCodeAt(i);
+      for (let i = 0; i < shstr.length; i++) buf[shstrOff + i] = shstr.charCodeAt(i);
+      const putSh = (sidx: number, nameOff: number, type: number, flags: number, addr: number, off: number, size: number, link: number, info: number, align: number, ent: number): void => {
+        const p = shdrOff + sidx * 64;
+        w32(buf, p, nameOff); w32(buf, p + 4, type); w64(buf, p + 8, flags);
+        w64(buf, p + 16, addr); w64(buf, p + 24, off); w64(buf, p + 32, size);
+        w32(buf, p + 40, link); w32(buf, p + 44, info); w64(buf, p + 48, align); w64(buf, p + 56, ent);
+      };
+      putSh(1, 1, 1, 6, 0x10000, textOff, codeBytes.length, 0, 0, 4, 0);
+      putSh(2, 7, 2, 0, 0, symOff, symCount * 24, 3, symCount - 1, 8, 24);
+      putSh(3, 15, 3, 0, 0, strOff, strtab.length, 0, 0, 1, 0);
+      putSh(4, 23, 3, 0, 0, shstrOff, shstr.length, 0, 0, 1, 0);
+      return buf;
+    };
+
+    // Case 1: Inline pool accessed via computed pointer (`adr x1, #16; ldr w0, [x1]`) under `$x` with NO `$d`.
+    // Only the reachable `bl 0x10000` at 0x10010 may be approved; the unvisited pool word at 0x10018 must stay untouched!
+    const poolCode = [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encAdr(1, 16),                               // 0x10008: adr x1, #16 (-> 0x10018)
+      0x20, 0x00, 0x40, 0xb9,                         // 0x1000c: ldr w0, [x1]
+      ...encBl(0x10010, 0x10000),                     // 0x10010: reachable bl 0x10000
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10014: ret
+      ...encBl(0x10018, 0x10000),                     // 0x10018: unvisited computed-pointer pool word under $x!
+    ];
+    const poolElf = buildMappedArmElf(poolCode, 20, [{ name: "$x", va: 0x10000 }]);
+    const poolPath = join(dir, "arm-computed-pool-dollar-x.elf");
+    writeFileSync(poolPath, poolElf);
+    const rPool = runCli([
+      "native-patch-check", "--elf", poolPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", "0004008bc0035fd6",
+    ]);
+    assert.equal(rPool.status, 0, rPool.stdout + rPool.stderr);
+    const poolObj = JSON.parse(rPool.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
+    assert.equal(poolObj.direct_call_sites, 1, "unvisited $x computed-pointer pool word at 0x10018 must not be approved as a call site");
+    const appPool = applyNativePatch(poolElf, poolObj.proposed_manifest);
+    assert.equal(appPool.ok, true, appPool.ok ? "" : appPool.message);
+    if (appPool.ok) {
+      assert.deepEqual(appPool.outputBytes.subarray(0x1018, 0x101c), poolElf.subarray(0x1018, 0x101c));
+    }
+
+    // Case 2: Indirect `br x1` with an unvisited `$x` word mimicking `bl 0x10000` must fail closed!
+    const brCode = [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      0x20, 0x00, 0x1f, 0xd6,                         // 0x10008: br x1
+      ...encBl(0x1000c, 0x10000),                     // 0x1000c: $d data word
+      ...encBl(0x10010, 0x10000),                     // 0x10010: unvisited $x word mimicking bl 0x10000
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10014: ret
+    ];
+    const brElf = buildMappedArmElf(brCode, 16, [
+      { name: "$x", va: 0x10000 },
+      { name: "$d", va: 0x1000c },
+      { name: "$x", va: 0x10010 },
+    ]);
+    const brPath = join(dir, "arm-br-dollar-x-unvisited.elf");
+    writeFileSync(brPath, brElf);
+    const rBr = runCli([
+      "native-patch-check", "--elf", brPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", "0004008bc0035fd6",
+    ]);
+    assert.equal(rBr.status, 1, "indirect br with unvisited $x word must fail closed rather than approving via $x");
+    assert.equal((JSON.parse(rBr.stdout) as { code: string }).code, "call-site-ambiguous-indirect-cfg");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

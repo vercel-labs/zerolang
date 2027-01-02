@@ -2025,3 +2025,265 @@ test("security regression: constant-address secret store to dynamic-span region 
     assert.equal(rOk.ok, true, rOk.ok ? "" : `${rOk.code}: ${rOk.message}`);
   }
 });
+
+test("Wasm callee erase.memory requires preconditions proved at call site (else taint is preserved)", () => {
+  // func 0 ("cond_wipe"): (i32 buf, i32 flag) -> i32
+  //   memory.fill(buf, 0, flag * 16); return 0
+  //   Under `requires: [flag == 1]`, Tier-2 proves `buf[0..16)` zeroed.
+  // func 1 ("call_zero"): (i32 buf) -> i32: calls cond_wipe(buf, 0) -> MUST keep taint!
+  // func 2 ("call_unconstrained"): (i32 buf, i32 mode) -> i32: calls cond_wipe(buf, mode) ->
+  //   MUST keep taint when caller lacks `requires: [mode == 1]`, MUST pass when caller has `requires: [mode == 1]`.
+  // func 3 ("call_one"): (i32 buf) -> i32: calls cond_wipe(buf, 1) -> MUST clear taint and pass!
+  const mod = buildMultiFuncWasm({
+    types: [
+      { params: [0x7f, 0x7f], results: [0x7f] }, // 0: (i32, i32) -> i32
+      { params: [0x7f], results: [0x7f] },       // 1: (i32) -> i32
+    ],
+    funcTypes: [0, 1, 0, 1],
+    exports: [
+      { name: "cond_wipe", funcIdx: 0 },
+      { name: "call_zero", funcIdx: 1 },
+      { name: "call_unconstrained", funcIdx: 2 },
+      { name: "call_one", funcIdx: 3 },
+    ],
+    bodies: [
+      // func 0: cond_wipe(buf, flag): memory.fill(buf, 0, flag * 16); i32.const 0
+      {
+        insns: [
+          0x20, 0x00,             // local.get 0 (buf)
+          0x41, 0x00,             // i32.const 0
+          0x20, 0x01,             // local.get 1 (flag)
+          0x41, 0x10,             // i32.const 16
+          0x6c,                   // i32.mul
+          0xfc, 0x0b, 0x00,       // memory.fill 0
+          0x41, 0x00,             // i32.const 0
+        ],
+      },
+      // func 1: call_zero(buf): call cond_wipe(buf, 0)
+      { insns: [0x20, 0x00, 0x41, 0x00, 0x10, 0x00] },
+      // func 2: call_unconstrained(buf, mode): call cond_wipe(buf, mode)
+      { insns: [0x20, 0x00, 0x20, 0x01, 0x10, 0x00] },
+      // func 3: call_one(buf): call cond_wipe(buf, 1)
+      { insns: [0x20, 0x00, 0x41, 0x01, 0x10, 0x00] },
+    ],
+  });
+
+  const condWipeSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "buf", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 },
+        { name: "flag", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "ok", sort: "u32" }],
+      secrets: {
+        params: [{ name: "buf", scope: "pointee" }],
+        returns: [{ name: "ok", classification: "public" }],
+        erase: { memory: [{ ptr: "buf", off_bytes: 0, len_bytes: 16 }] },
+      },
+      requires: [
+        {
+          op: "eq",
+          a: { op: "param", name: "flag" },
+          b: { op: "lit", sort: "u32", v: 1 },
+        },
+      ],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  assert.equal(condWipeSpecRes.ok, true, condWipeSpecRes.ok ? "" : condWipeSpecRes.message);
+  if (!condWipeSpecRes.ok) return;
+
+  const condWipeSummary: WasmCalleeSideChannelSummary = {
+    funcIndex: 0,
+    bodySha256: wasmFuncBodySha256(mod, "cond_wipe")!,
+    model: "wasm32-ct-v1",
+    latencyTableSha256: latencyTableWasm32Sha256("wasm32-ct-v1"),
+    transferTablesSha256: transferTablesWasm32Sha256("wasm32-ct-v1"),
+    spec: condWipeSpecRes.spec,
+    constantTime: true,
+    secretErasure: "proved",
+    declassified: [],
+  };
+
+  const singleBufSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "buf", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 }],
+      returns: [{ name: "ok", sort: "u32" }],
+      secrets: {
+        params: [{ name: "buf", scope: "pointee" }],
+        returns: [{ name: "ok", classification: "public" }],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  const callerUnconstrainedSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "buf", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 },
+        { name: "mode", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "ok", sort: "u32" }],
+      secrets: {
+        params: [{ name: "buf", scope: "pointee" }],
+        returns: [{ name: "ok", classification: "public" }],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  const callerGuardedSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "buf", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 },
+        { name: "mode", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "ok", sort: "u32" }],
+      secrets: {
+        params: [{ name: "buf", scope: "pointee" }],
+        returns: [{ name: "ok", classification: "public" }],
+        erase: { memory: [] },
+      },
+      requires: [
+        {
+          op: "eq",
+          a: { op: "param", name: "mode" },
+          b: { op: "lit", sort: "u32", v: 1 },
+        },
+      ],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  assert.equal(singleBufSpec.ok && callerUnconstrainedSpec.ok && callerGuardedSpec.ok, true);
+  if (!singleBufSpec.ok || !callerUnconstrainedSpec.ok || !callerGuardedSpec.ok) return;
+
+  // Bad case 1: passes flag=0 (violates callee requires `flag == 1`) -> taint kept -> ct-secret-mem-not-erased
+  const rZero = verifySideChannelWasm32(
+    mod, "call_zero", singleBufSpec.spec, null, "wasm32-ct-v1", undefined, { calleeSummaries: [condWipeSummary] },
+  );
+  assert.equal(rZero.ok, false, "conditional wipe called with flag=0 must keep secret taint");
+  if (!rZero.ok) assert.equal(rZero.code, "ct-secret-mem-not-erased");
+
+  // Bad case 2: passes unconstrained param `mode` (callee requires `flag == 1` unproved) -> taint kept -> ct-secret-mem-not-erased
+  const rUnconstrained = verifySideChannelWasm32(
+    mod, "call_unconstrained", callerUnconstrainedSpec.spec, null, "wasm32-ct-v1", undefined, { calleeSummaries: [condWipeSummary] },
+  );
+  assert.equal(rUnconstrained.ok, false, "conditional wipe called with unconstrained mode must keep secret taint");
+  if (!rUnconstrained.ok) assert.equal(rUnconstrained.code, "ct-secret-mem-not-erased");
+
+  // Good case 1: passes constant flag=1 (proves callee requires `flag == 1`) -> taint erased -> PASSES
+  const rOne = verifySideChannelWasm32(
+    mod, "call_one", singleBufSpec.spec, null, "wasm32-ct-v1", undefined, { calleeSummaries: [condWipeSummary] },
+  );
+  assert.equal(rOne.ok, true, rOne.ok ? "" : `${rOne.code}: ${rOne.message}`);
+
+  // Good case 2: passes param `mode` with caller `requires: [mode == 1]` -> taint erased -> PASSES
+  const rGuarded = verifySideChannelWasm32(
+    mod, "call_unconstrained", callerGuardedSpec.spec, null, "wasm32-ct-v1", undefined, { calleeSummaries: [condWipeSummary] },
+  );
+  assert.equal(rGuarded.ok, true, rGuarded.ok ? "" : `${rGuarded.code}: ${rGuarded.message}`);
+});
+
+test("Wasm interprocedural CT summary pins transitive callee closure, not only immediate body", () => {
+  // Module 1: leaf(x) = x ^ 1 (CT); mid(x) = call leaf(x); top(x) = call mid(x)
+  const modGood = buildMultiFuncWasm({
+    types: [{ params: [0x7f], results: [0x7f] }],
+    funcTypes: [0, 0, 0],
+    exports: [
+      { name: "leaf", funcIdx: 0 },
+      { name: "mid", funcIdx: 1 },
+      { name: "top", funcIdx: 2 },
+    ],
+    bodies: [
+      { insns: [0x20, 0x00, 0x41, 0x01, 0x73] }, // leaf: local.get 0; i32.const 1; i32.xor
+      { insns: [0x20, 0x00, 0x10, 0x00, 0x41, 0x00, 0x21, 0x00] }, // mid: call 0; local.set 0 = 0
+      { insns: [0x20, 0x00, 0x10, 0x01, 0x41, 0x00, 0x21, 0x00] }, // top: call 1; local.set 0 = 0
+    ],
+  });
+
+  // Module 2: IDENTICAL mid and top bodies, ONLY leaf (func 0) replaced by a secret-branching body!
+  const modMutatedLeaf = buildMultiFuncWasm({
+    types: [{ params: [0x7f], results: [0x7f] }],
+    funcTypes: [0, 0, 0],
+    exports: [
+      { name: "leaf", funcIdx: 0 },
+      { name: "mid", funcIdx: 1 },
+      { name: "top", funcIdx: 2 },
+    ],
+    bodies: [
+      { insns: [0x20, 0x00, 0x04, 0x7f, 0x41, 0x01, 0x05, 0x41, 0x02, 0x0b] }, // leaf: if (x) 1 else 2 (LEAKS!)
+      { insns: [0x20, 0x00, 0x10, 0x00, 0x41, 0x00, 0x21, 0x00] }, // mid: UNCHANGED!
+      { insns: [0x20, 0x00, 0x10, 0x01, 0x41, 0x00, 0x21, 0x00] }, // top: UNCHANGED!
+    ],
+  });
+
+  const fnSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      secrets: {
+        params: [{ name: "x", scope: "value" }],
+        returns: [{ name: "r", classification: "secret" }],
+        erase: {},
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  assert.equal(fnSpecRes.ok, true);
+  if (!fnSpecRes.ok) return;
+
+  // Verify mid in modGood using leaf's summary, then construct mid's summary pinned from modGood.
+  const leafSummary: WasmCalleeSideChannelSummary = {
+    funcIndex: 0,
+    bodySha256: wasmFuncBodySha256(modGood, "leaf")!,
+    model: "wasm32-ct-v1",
+    latencyTableSha256: latencyTableWasm32Sha256("wasm32-ct-v1"),
+    transferTablesSha256: transferTablesWasm32Sha256("wasm32-ct-v1"),
+    spec: fnSpecRes.spec,
+    constantTime: true,
+    secretErasure: "proved",
+    declassified: [],
+  };
+  const midCheck = verifySideChannelWasm32(
+    modGood, "mid", fnSpecRes.spec, null, "wasm32-ct-v1", undefined, { calleeSummaries: [leafSummary] },
+  );
+  assert.equal(midCheck.ok, true, midCheck.ok ? "" : `${midCheck.code}: ${midCheck.message}`);
+
+  const midSummaryFromGood: WasmCalleeSideChannelSummary = {
+    funcIndex: 1,
+    bodySha256: wasmFuncBodySha256(modGood, "mid")!,
+    model: "wasm32-ct-v1",
+    latencyTableSha256: latencyTableWasm32Sha256("wasm32-ct-v1"),
+    transferTablesSha256: transferTablesWasm32Sha256("wasm32-ct-v1"),
+    spec: fnSpecRes.spec,
+    constantTime: true,
+    secretErasure: "proved",
+    declassified: [],
+  };
+
+  // Good case: top in modGood with midSummaryFromGood passes.
+  const rGood = verifySideChannelWasm32(
+    modGood, "top", fnSpecRes.spec, null, "wasm32-ct-v1", undefined, { calleeSummaries: [midSummaryFromGood] },
+  );
+  assert.equal(rGood.ok, true, rGood.ok ? "" : `${rGood.code}: ${rGood.message}`);
+
+  // Bad case: top in modMutatedLeaf reusing midSummaryFromGood MUST be rejected!
+  const rBad = verifySideChannelWasm32(
+    modMutatedLeaf, "top", fnSpecRes.spec, null, "wasm32-ct-v1", undefined, { calleeSummaries: [midSummaryFromGood] },
+  );
+  assert.equal(rBad.ok, false, "mutating transitive callee leaf must invalidate mid's summary");
+  if (!rBad.ok) assert.equal(rBad.code, "ct-callee-unverified");
+});

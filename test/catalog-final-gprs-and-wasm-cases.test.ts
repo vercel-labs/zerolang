@@ -975,3 +975,115 @@ test("shared-memory multi-step cases reuse one WasmInstance so active data segme
   assert.equal(staleReset.ok, false);
   assert.match(staleReset.ok ? "" : staleReset.message, /step 1 expected i32:17, got i32:29/);
 });
+
+test("expected_trap rejects shared-memory worker start-function traps and accepts export traps after start succeeds", () => {
+  // Bad module: shared memory import, start func 0 executes `unreachable` (0x00),
+  // export "run" (func 1) returns i32 42 (never traps!).
+  const WASM_SHARED_START_TRAPS: readonly number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    // Type section: type 0 = () -> (), type 1 = () -> (i32)
+    0x01, 0x08, 0x02,
+    0x60, 0x00, 0x00,
+    0x60, 0x00, 0x01, 0x7f,
+    // Import section: "env"."memory" shared min=1 max=1
+    0x02, 0x10, 0x01,
+    0x03, 0x65, 0x6e, 0x76,
+    0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79,
+    0x02, 0x03, 0x01, 0x01,
+    // Function section: func 0 -> type 0 (start), func 1 -> type 1 (export "run")
+    0x03, 0x03, 0x02, 0x00, 0x01,
+    // Export section: "run" -> func 1
+    0x07, 0x07, 0x01, 0x03, 0x72, 0x75, 0x6e, 0x00, 0x01,
+    // Start section: func 0
+    0x08, 0x01, 0x00,
+    // Code section: func 0 = unreachable; end; func 1 = i32.const 42; end
+    0x0a, 0x0a, 0x02,
+    0x03, 0x00, 0x00, 0x0b,
+    0x04, 0x00, 0x41, 0x2a, 0x0b,
+  ];
+
+  // Good module: shared memory import, start func 0 succeeds (nop),
+  // export "run" (func 1) executes `unreachable` (0x00).
+  const WASM_SHARED_EXPORT_TRAPS: readonly number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x08, 0x02,
+    0x60, 0x00, 0x00,
+    0x60, 0x00, 0x01, 0x7f,
+    0x02, 0x10, 0x01,
+    0x03, 0x65, 0x6e, 0x76,
+    0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79,
+    0x02, 0x03, 0x01, 0x01,
+    0x03, 0x03, 0x02, 0x00, 0x01,
+    0x07, 0x07, 0x01, 0x03, 0x72, 0x75, 0x6e, 0x00, 0x01,
+    0x08, 0x01, 0x00,
+    0x0a, 0x09, 0x02,
+    0x03, 0x00, 0x01, 0x0b, // func 0 (start): nop; end
+    0x03, 0x00, 0x00, 0x0b, // func 1 (run): unreachable; end
+  ];
+
+  const badContract = makeWasmContract({
+    id: "wasm/shared_start_trap",
+    exportName: "run",
+    target: "wasm32-core-threads",
+    profile: "zerolang-wasm32-threads-v1",
+    shared: true,
+    sideEffect: "atomic_wait",
+    params: [],
+    results: [{ index: 0, name: "out", type: "i32" }],
+    codeBytes: WASM_SHARED_START_TRAPS.length,
+  });
+
+  // Bad case 1: single-worker shared-memory case expecting "unreachable" must NOT accept start-function trap.
+  const badSingle = runWasmSuite(badContract, WASM_SHARED_START_TRAPS, {
+    schema: WASM_CASES_SCHEMA,
+    cases: [{ name: "start_trap_single", args: [], expected_trap: "unreachable" }],
+  });
+  assert.equal(badSingle.ok, false, "start-function trap must not satisfy single-worker expected_trap");
+
+  // Bad case 2: multi-thread case expecting "unreachable" must NOT accept start-function trap.
+  const badThreads = runWasmSuite(badContract, WASM_SHARED_START_TRAPS, {
+    schema: WASM_CASES_SCHEMA,
+    cases: [
+      {
+        name: "start_trap_threads",
+        threads: [
+          { args: [], expected_trap: "unreachable" },
+          { args: [], expected_trap: "unreachable" },
+        ],
+      },
+    ],
+  });
+  assert.equal(badThreads.ok, false, "start-function trap must not satisfy multi-thread expected_trap");
+
+  // Good cases: start succeeds and export itself traps -> PASSES in both single-worker and multi-thread modes.
+  const goodContract = makeWasmContract({
+    id: "wasm/shared_export_trap",
+    exportName: "run",
+    target: "wasm32-core-threads",
+    profile: "zerolang-wasm32-threads-v1",
+    shared: true,
+    sideEffect: "atomic_wait",
+    params: [],
+    results: [{ index: 0, name: "out", type: "i32" }],
+    codeBytes: WASM_SHARED_EXPORT_TRAPS.length,
+  });
+  const goodSingle = runWasmSuite(goodContract, WASM_SHARED_EXPORT_TRAPS, {
+    schema: WASM_CASES_SCHEMA,
+    cases: [{ name: "export_trap_single", args: [], expected_trap: "unreachable" }],
+  });
+  assert.equal(goodSingle.ok, true, goodSingle.ok ? "" : goodSingle.message);
+
+  const goodThreads = runWasmSuite(goodContract, WASM_SHARED_EXPORT_TRAPS, {
+    schema: WASM_CASES_SCHEMA,
+    cases: [
+      {
+        name: "export_trap_threads",
+        threads: [
+          { args: [], expected_trap: "unreachable" },
+          { args: [], expected_trap: "unreachable" },
+        ],
+      },
+    ],
+  });
+  assert.equal(goodThreads.ok, true, goodThreads.ok ? "" : goodThreads.message);
+});
