@@ -11,4 +11,4 @@
 0026: 01                                     ; 1 body
 0027: 08                                     ; body size (8)
 0028: 00                                     ; 0 locals
-0029: 20 00 20 01 56 ad 0b                   ; i64.extend_i32_u(i64.gt_u(a, b)); end
+0029: 20 00 20 01 56 ad 0b

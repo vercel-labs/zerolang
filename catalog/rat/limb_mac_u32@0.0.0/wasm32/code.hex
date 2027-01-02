@@ -14,7 +14,7 @@
 003a: 01                                           ; 1 body
 003b: 11                                           ; body size (17)
 003c: 00                                           ; 0 locals
-003d: 20 00 ad 20 01 ad 7e                         ; u64(a) * u64(m)
-0044: 20 02 ad 7c                                  ; + u64(acc)
-0048: 20 03 ad 7c                                  ; + u64(cin)
-004c: 0b                                           ; end
+003d: 20 00 ad 20 01 ad 7e
+0044: 20 02 ad 7c
+0048: 20 03 ad 7c
+004c: 0b

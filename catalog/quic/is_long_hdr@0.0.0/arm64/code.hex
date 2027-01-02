@@ -1,8 +1,8 @@
 ; quic-arm64/is_long_hdr (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = b0 (0..255) -> x0 = 1 if RFC 9000 §17.2 QUIC Long Header ((b0 & 0xc0) == 0xc0), else 0
-0000: 1f 00 03 71  ; cmp w0, #0xc0
-0004: 63 00 00 54  ; b.lo ret0
-0008: 20 00 80 d2  ; movz x0, #1
-000c: c0 03 5f d6  ; ret
-0010: 00 00 80 d2  ; ret0: movz x0, #0
-0014: c0 03 5f d6  ; ret
+0000: 1f 00 03 71
+0004: 63 00 00 54
+0008: 20 00 80 d2
+000c: c0 03 5f d6
+0010: 00 00 80 d2
+0014: c0 03 5f d6

@@ -14,4 +14,4 @@
 0035: 01                                           ; 1 body
 0036: 07                                           ; body size (7)
 0037: 00                                           ; 0 locals
-0038: 20 00 41 1f 71 0b                            ; return tag & 0x1f; end
+0038: 20 00 41 1f 71 0b

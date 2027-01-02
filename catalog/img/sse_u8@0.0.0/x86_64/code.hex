@@ -1,12 +1,12 @@
-0000: 31 c0                 ; xor eax, eax
-0002: 45 31 c0              ; xor r8d, r8d
-0005: 49 39 d0              ; loop: cmp r8, rdx
-0008: 73 19                 ; jae done
-000a: 46 0f b6 0c 07        ; movzx r9d, byte [rdi+r8]
-000f: 46 0f b6 14 06        ; movzx r10d, byte [rsi+r8]
-0014: 45 29 d1              ; sub r9d, r10d
-0017: 45 0f af c9           ; imul r9d, r9d
-001b: 4c 01 c8              ; add rax, r9
-001e: 49 ff c0              ; inc r8
-0021: eb e2                 ; jmp loop
-0023: c3                    ; done: ret
+0000: 31 c0
+0002: 45 31 c0
+0005: 49 39 d0
+0008: 73 19
+000a: 46 0f b6 0c 07
+000f: 46 0f b6 14 06
+0014: 45 29 d1
+0017: 45 0f af c9
+001b: 4c 01 c8
+001e: 49 ff c0
+0021: eb e2
+0023: c3

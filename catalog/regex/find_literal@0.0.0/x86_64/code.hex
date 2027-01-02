@@ -1,30 +1,30 @@
 ; regex/find_literal (linux-x86_64, zerolang-leaf-v1)
 ; rdi = hay (span rsi), rsi = hay_len, rdx = needle (span rcx), rcx = needle_len -> rax = offset | -1
-0000: 31 c0             ; xor eax, eax
-0002: 48 85 c9          ; test rcx, rcx
-0005: 74 3d             ; jz done (0x44)
-0007: 48 39 f1          ; cmp rcx, rsi
-000a: 77 39             ; ja fail (0x45)
-000c: 49 89 f0          ; mov r8, rsi
-000f: 49 29 c8          ; sub r8, rcx
-0012: 49 ff c0          ; inc r8
-0015: 4c 39 c0          ; outer: cmp rax, r8
-0018: 73 2b             ; jae fail (0x45)
-001a: 45 31 c9          ; xor r9d, r9d
-001d: 49 39 c9          ; inner: cmp r9, rcx
-0020: 73 22             ; jae done (0x44)
-0022: 4e 8d 14 08       ; lea r10, [rax + r9]
-0026: 49 39 f2          ; cmp r10, rsi
-0029: 73 1a             ; jae fail (0x45)
-002b: 46 0f b6 14 17    ; movzx r10d, byte ptr [rdi + r10]
-0030: 46 0f b6 1c 0a    ; movzx r11d, byte ptr [rdx + r9]
-0035: 45 39 da          ; cmp r10d, r11d
-0038: 75 05             ; jne next_i (0x3f)
-003a: 49 ff c1          ; inc r9
-003d: eb de             ; jmp inner (0x1d)
-003f: 48 ff c0          ; next_i: inc rax
-0042: eb d1             ; jmp outer (0x15)
-0044: c3                ; done: ret
-0045: 31 c0             ; fail: xor eax, eax
-0047: 48 ff c8          ; dec rax
-004a: c3                ; ret
+0000: 31 c0
+0002: 48 85 c9
+0005: 74 3d
+0007: 48 39 f1
+000a: 77 39
+000c: 49 89 f0
+000f: 49 29 c8
+0012: 49 ff c0
+0015: 4c 39 c0
+0018: 73 2b
+001a: 45 31 c9
+001d: 49 39 c9
+0020: 73 22
+0022: 4e 8d 14 08
+0026: 49 39 f2
+0029: 73 1a
+002b: 46 0f b6 14 17
+0030: 46 0f b6 1c 0a
+0035: 45 39 da
+0038: 75 05
+003a: 49 ff c1
+003d: eb de
+003f: 48 ff c0
+0042: eb d1
+0044: c3
+0045: 31 c0
+0047: 48 ff c8
+004a: c3

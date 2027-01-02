@@ -1,65 +1,65 @@
-0000: 45 31 c0              ; xor r8d, r8d
-0003: 49 39 d0              ; loop: cmp r8, rdx
-0006: 0f 83 d3 00 00 00     ; jae ok
-000c: 44 0f b6 4e 03        ; movzx r9d, byte [rsi+3]
-0011: 45 85 c9              ; test r9d, r9d
-0014: 0f 84 b5 00 00 00     ; jz next
-001a: 44 8b 56 04           ; mov r10d, dword [rsi+4]
-001e: 44 3b 57 04           ; cmp r10d, dword [rdi+4]
-0022: 0f 87 a7 00 00 00     ; ja next
-0028: 41 81 f9 ff 00 00 00  ; cmp r9d, 255
-002f: 75 0b                 ; jne blend
-0031: 48 8b 06              ; mov rax, qword [rsi]
-0034: 48 89 07              ; mov qword [rdi], rax
-0037: e9 93 00 00 00        ; jmp next
-003c: 41 bb ff 00 00 00     ; blend: mov r11d, 255
-0042: 45 29 cb              ; sub r11d, r9d
-0045: 0f b6 06              ; movzx eax, byte [rsi]
-0048: 41 0f af c1           ; imul eax, r9d
-004c: 0f b6 0f              ; movzx ecx, byte [rdi]
-004f: 41 0f af cb           ; imul ecx, r11d
-0053: 01 c8                 ; add eax, ecx
-0055: 05 80 00 00 00        ; add eax, 128
-005a: 89 c1                 ; mov ecx, eax
-005c: c1 e9 08              ; shr ecx, 8
-005f: 01 c8                 ; add eax, ecx
-0061: c1 e8 08              ; shr eax, 8
-0064: 88 07                 ; mov byte [rdi], al
-0066: 0f b6 46 01           ; movzx eax, byte [rsi+1]
-006a: 41 0f af c1           ; imul eax, r9d
-006e: 0f b6 4f 01           ; movzx ecx, byte [rdi+1]
-0072: 41 0f af cb           ; imul ecx, r11d
-0076: 01 c8                 ; add eax, ecx
-0078: 05 80 00 00 00        ; add eax, 128
-007d: 89 c1                 ; mov ecx, eax
-007f: c1 e9 08              ; shr ecx, 8
-0082: 01 c8                 ; add eax, ecx
-0084: c1 e8 08              ; shr eax, 8
-0087: 88 47 01              ; mov byte [rdi+1], al
-008a: 0f b6 46 02           ; movzx eax, byte [rsi+2]
-008e: 41 0f af c1           ; imul eax, r9d
-0092: 0f b6 4f 02           ; movzx ecx, byte [rdi+2]
-0096: 41 0f af cb           ; imul ecx, r11d
-009a: 01 c8                 ; add eax, ecx
-009c: 05 80 00 00 00        ; add eax, 128
-00a1: 89 c1                 ; mov ecx, eax
-00a3: c1 e9 08              ; shr ecx, 8
-00a6: 01 c8                 ; add eax, ecx
-00a8: c1 e8 08              ; shr eax, 8
-00ab: 88 47 02              ; mov byte [rdi+2], al
-00ae: 0f b6 47 03           ; movzx eax, byte [rdi+3]
-00b2: 41 0f af c3           ; imul eax, r11d
-00b6: 05 80 00 00 00        ; add eax, 128
-00bb: 89 c1                 ; mov ecx, eax
-00bd: c1 e9 08              ; shr ecx, 8
-00c0: 01 c8                 ; add eax, ecx
-00c2: c1 e8 08              ; shr eax, 8
-00c5: 44 01 c8              ; add eax, r9d
-00c8: 88 47 03              ; mov byte [rdi+3], al
-00cb: 44 89 57 04           ; mov dword [rdi+4], r10d
-00cf: 48 83 c6 08           ; next: add rsi, 8
-00d3: 48 83 c7 08           ; add rdi, 8
-00d7: 49 ff c0              ; inc r8
-00da: e9 24 ff ff ff        ; jmp loop
-00df: 31 c0                 ; ok: xor eax, eax
-00e1: c3                    ; ret
+0000: 45 31 c0
+0003: 49 39 d0
+0006: 0f 83 d3 00 00 00
+000c: 44 0f b6 4e 03
+0011: 45 85 c9
+0014: 0f 84 b5 00 00 00
+001a: 44 8b 56 04
+001e: 44 3b 57 04
+0022: 0f 87 a7 00 00 00
+0028: 41 81 f9 ff 00 00 00
+002f: 75 0b
+0031: 48 8b 06
+0034: 48 89 07
+0037: e9 93 00 00 00
+003c: 41 bb ff 00 00 00
+0042: 45 29 cb
+0045: 0f b6 06
+0048: 41 0f af c1
+004c: 0f b6 0f
+004f: 41 0f af cb
+0053: 01 c8
+0055: 05 80 00 00 00
+005a: 89 c1
+005c: c1 e9 08
+005f: 01 c8
+0061: c1 e8 08
+0064: 88 07
+0066: 0f b6 46 01
+006a: 41 0f af c1
+006e: 0f b6 4f 01
+0072: 41 0f af cb
+0076: 01 c8
+0078: 05 80 00 00 00
+007d: 89 c1
+007f: c1 e9 08
+0082: 01 c8
+0084: c1 e8 08
+0087: 88 47 01
+008a: 0f b6 46 02
+008e: 41 0f af c1
+0092: 0f b6 4f 02
+0096: 41 0f af cb
+009a: 01 c8
+009c: 05 80 00 00 00
+00a1: 89 c1
+00a3: c1 e9 08
+00a6: 01 c8
+00a8: c1 e8 08
+00ab: 88 47 02
+00ae: 0f b6 47 03
+00b2: 41 0f af c3
+00b6: 05 80 00 00 00
+00bb: 89 c1
+00bd: c1 e9 08
+00c0: 01 c8
+00c2: c1 e8 08
+00c5: 44 01 c8
+00c8: 88 47 03
+00cb: 44 89 57 04
+00cf: 48 83 c6 08
+00d3: 48 83 c7 08
+00d7: 49 ff c0
+00da: e9 24 ff ff ff
+00df: 31 c0
+00e1: c3

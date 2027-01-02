@@ -14,6 +14,6 @@
 0041: 01                                                                      ; 1 body
 0042: 24                                                                      ; body size (36)
 0043: 00                                                                      ; 0 locals
-0044: 20 00 41 fe ff 03 4b 04 40 41 00 0f 0b                                  ; if buf >u 65534: return 0
-0051: 20 01 41 02 49 04 40 41 00 0f 0b                                        ; if len <u 2: return 0
-005c: 20 00 2f 00 00 41 ad da 00 46 0b                                        ; return u16le(buf) == 0x2d2d; end
+0044: 20 00 41 fe ff 03 4b 04 40 41 00 0f 0b
+0051: 20 01 41 02 49 04 40 41 00 0f 0b
+005c: 20 00 2f 00 00 41 ad da 00 46 0b

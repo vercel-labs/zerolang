@@ -14,18 +14,18 @@
 0041: 01                                                                      ; 1 body
 0042: af 01                                                                   ; body size
 0044: 01 03 7f                                                                ; 3 i32 locals (5=i, 6=saddr, 7=daddr)
-0047: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                                  ; if cap >u 65536 return -1
-0054: 20 00 41 80 80 04 4b 04 40 41 7f 0f 0b                                  ; if buf >u 65536 return -1
-0061: 20 00 20 01 6a 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if buf + cap >u 65536 return -1
-0071: 20 03 45 20 03 20 02 4b 72 04 40 41 7f 0f 0b                            ; if dist == 0 || dist >u out_pos return -1
-0080: 20 04 41 82 02 4b 04 40 41 7f 0f 0b                                     ; if match_len >u 258 return -1
-008c: 20 02 20 01 4b 20 02 20 04 6a 20 01 4b 72 04 40 41 7f 0f 0b             ; if out_pos >u cap || out_pos+match_len >u cap return -1
-00a0: 02 40 03 40                                                             ; block $done; loop $L
-00a4: 20 05 20 04 4f 0d 01                                                    ; br_if $done (i >=u match_len)
-00ab: 20 00 20 02 20 03 6b 6a 20 05 6a 22 06 41 80 80 04 4f 04 40 41 7f 0f 0b ; saddr = buf+out_pos-dist+i; guard < 65536
-00c3: 20 00 20 02 6a 20 05 6a 22 07 41 80 80 04 4f 04 40 41 7f 0f 0b          ; daddr = buf+out_pos+i; guard < 65536
-00d8: 20 07 20 06 2d 00 00 3a 00 00                                           ; mem[daddr] = mem[saddr]
-00e2: 20 05 41 01 6a 21 05 0c 00                                              ; i++; br $L
-00eb: 0b 0b                                                                   ; end loop; end block
-00ed: 20 02 20 04 6a                                                          ; result out_pos + match_len
-00f2: 0b                                                                      ; end
+0047: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b
+0054: 20 00 41 80 80 04 4b 04 40 41 7f 0f 0b
+0061: 20 00 20 01 6a 41 80 80 04 4b 04 40 41 7f 0f 0b
+0071: 20 03 45 20 03 20 02 4b 72 04 40 41 7f 0f 0b
+0080: 20 04 41 82 02 4b 04 40 41 7f 0f 0b
+008c: 20 02 20 01 4b 20 02 20 04 6a 20 01 4b 72 04 40 41 7f 0f 0b
+00a0: 02 40 03 40
+00a4: 20 05 20 04 4f 0d 01
+00ab: 20 00 20 02 20 03 6b 6a 20 05 6a 22 06 41 80 80 04 4f 04 40 41 7f 0f 0b
+00c3: 20 00 20 02 6a 20 05 6a 22 07 41 80 80 04 4f 04 40 41 7f 0f 0b
+00d8: 20 07 20 06 2d 00 00 3a 00 00
+00e2: 20 05 41 01 6a 21 05 0c 00
+00eb: 0b 0b
+00ed: 20 02 20 04 6a
+00f2: 0b

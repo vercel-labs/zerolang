@@ -13,4 +13,4 @@
 003d: 0a 0e                                                                ; code section (14 bytes)
 003f: 01 0c                                                                ; 1 body (12 bytes)
 0041: 00                                                                   ; 0 locals (1B)
-0042: 20 00 42 ff bf 00 83 42 03 86 0b                                     ; (flags_frag & 0x1fff) << 3 (11B)
+0042: 20 00 42 ff bf 00 83 42 03 86 0b

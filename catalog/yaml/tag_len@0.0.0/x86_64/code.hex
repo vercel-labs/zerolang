@@ -1,49 +1,49 @@
 ; yaml/tag_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = length of YAML tag (!<...> or !shorthand), or 0
-0000: 48 85 f6       ; test rsi, rsi
-0003: 74 74          ; jz ret_zero
-0005: 0f b6 0f       ; movzx ecx, byte ptr [rdi]
-0008: 83 f9 21       ; cmp ecx, 0x21
-000b: 75 6c          ; jne ret_zero
-000d: b8 01 00 00 00 ; mov eax, 1
-0012: 48 39 f0       ; cmp rax, rsi
-0015: 73 61          ; jae done
-0017: 0f b6 4f 01    ; movzx ecx, byte ptr [rdi + 1]
-001b: 83 f9 3c       ; cmp ecx, 0x3c
-001e: 75 2c          ; jne short_loop
-0020: b8 02 00 00 00 ; mov eax, 2
-0025: 48 39 f0       ; verb_loop: cmp rax, rsi
-0028: 73 4f          ; jae ret_zero
-002a: 0f b6 0c 07    ; movzx ecx, byte ptr [rdi + rax]
-002e: 83 f9 3e       ; cmp ecx, 0x3e
-0031: 74 0f          ; je verb_end
-0033: 83 f9 20       ; cmp ecx, 0x20
-0036: 76 41          ; jbe ret_zero
-0038: 83 f9 3c       ; cmp ecx, 0x3c
-003b: 74 3c          ; je ret_zero
-003d: 48 ff c0       ; inc rax
-0040: eb e3          ; jmp verb_loop
-0042: 48 83 f8 02    ; verb_end: cmp rax, 2
-0046: 76 31          ; jbe ret_zero
-0048: 48 ff c0       ; inc rax
-004b: c3             ; ret
-004c: 48 39 f0       ; short_loop: cmp rax, rsi
-004f: 73 27          ; jae done
-0051: 0f b6 0c 07    ; movzx ecx, byte ptr [rdi + rax]
-0055: 83 f9 20       ; cmp ecx, 0x20
-0058: 76 1e          ; jbe done
-005a: 83 f9 2c       ; cmp ecx, 0x2c
-005d: 74 19          ; je done
-005f: 83 f9 5b       ; cmp ecx, 0x5b
-0062: 74 14          ; je done
-0064: 83 f9 5d       ; cmp ecx, 0x5d
-0067: 74 0f          ; je done
-0069: 83 f9 7b       ; cmp ecx, 0x7b
-006c: 74 0a          ; je done
-006e: 83 f9 7d       ; cmp ecx, 0x7d
-0071: 74 05          ; je done
-0073: 48 ff c0       ; inc rax
-0076: eb d4          ; jmp short_loop
-0078: c3             ; done: ret
-0079: 31 c0          ; ret_zero: xor eax, eax
-007b: c3             ; ret
+0000: 48 85 f6
+0003: 74 74
+0005: 0f b6 0f
+0008: 83 f9 21
+000b: 75 6c
+000d: b8 01 00 00 00
+0012: 48 39 f0
+0015: 73 61
+0017: 0f b6 4f 01
+001b: 83 f9 3c
+001e: 75 2c
+0020: b8 02 00 00 00
+0025: 48 39 f0
+0028: 73 4f
+002a: 0f b6 0c 07
+002e: 83 f9 3e
+0031: 74 0f
+0033: 83 f9 20
+0036: 76 41
+0038: 83 f9 3c
+003b: 74 3c
+003d: 48 ff c0
+0040: eb e3
+0042: 48 83 f8 02
+0046: 76 31
+0048: 48 ff c0
+004b: c3
+004c: 48 39 f0
+004f: 73 27
+0051: 0f b6 0c 07
+0055: 83 f9 20
+0058: 76 1e
+005a: 83 f9 2c
+005d: 74 19
+005f: 83 f9 5b
+0062: 74 14
+0064: 83 f9 5d
+0067: 74 0f
+0069: 83 f9 7b
+006c: 74 0a
+006e: 83 f9 7d
+0071: 74 05
+0073: 48 ff c0
+0076: eb d4
+0078: c3
+0079: 31 c0
+007b: c3

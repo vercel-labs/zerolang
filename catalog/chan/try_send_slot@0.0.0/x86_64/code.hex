@@ -1,21 +1,21 @@
 ; chan/try_send_slot (linux-x86_64, zerolang-leaf-v1)
 ; rdi = head, rsi = tail, rdx = cap, rcx = closed (u32) -> rax = tail & (cap - 1) if sendable, else -1
-0000: 85 c9          ; test ecx, ecx
-0002: 75 22          ; jne fail
-0004: 85 d2          ; test edx, edx
-0006: 74 1e          ; je fail
-0008: 8d 42 ff       ; lea eax, [rdx - 1]
-000b: a9 00 00 00 80 ; test eax, 0x80000000
-0010: 75 14          ; jne fail
-0012: 85 d0          ; test eax, edx
-0014: 75 10          ; jne fail
-0016: 89 f1          ; mov ecx, esi
-0018: 29 f9          ; sub ecx, edi
-001a: 39 d1          ; cmp ecx, edx
-001c: 73 08          ; jae fail
-001e: 21 f0          ; and eax, esi
-0020: 25 ff ff ff 7f ; and eax, 0x7fffffff
-0025: c3             ; ret
-0026: 31 c0          ; fail: xor eax, eax
-0028: 48 ff c8       ; dec rax
-002b: c3             ; ret
+0000: 85 c9
+0002: 75 22
+0004: 85 d2
+0006: 74 1e
+0008: 8d 42 ff
+000b: a9 00 00 00 80
+0010: 75 14
+0012: 85 d0
+0014: 75 10
+0016: 89 f1
+0018: 29 f9
+001a: 39 d1
+001c: 73 08
+001e: 21 f0
+0020: 25 ff ff ff 7f
+0025: c3
+0026: 31 c0
+0028: 48 ff c8
+002b: c3

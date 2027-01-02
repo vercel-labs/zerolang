@@ -1,11 +1,11 @@
 ; timer-arm64/wheel_slot_at_level (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = tick (u64), x1 = level (0..255) -> x0 = (tick >> (6 * level)) & 63 for level in 0..3, else -1
-0000: 3f 0c 00 f1 ; cmp x1, #3
-0004: 69 00 00 54 ; b.ls ok
-0008: 00 00 80 92 ; movn x0, #0
-000c: c0 03 5f d6 ; ret
-0010: 21 04 01 8b ; ok: add x1, x1, x1, lsl #1
-0014: 21 f8 7f d3 ; lsl x1, x1, #1
-0018: 00 24 c1 9a ; lsrv x0, x0, x1
-001c: 00 14 40 92 ; and x0, x0, #63
-0020: c0 03 5f d6 ; ret
+0000: 3f 0c 00 f1
+0004: 69 00 00 54
+0008: 00 00 80 92
+000c: c0 03 5f d6
+0010: 21 04 01 8b
+0014: 21 f8 7f d3
+0018: 00 24 c1 9a
+001c: 00 14 40 92
+0020: c0 03 5f d6

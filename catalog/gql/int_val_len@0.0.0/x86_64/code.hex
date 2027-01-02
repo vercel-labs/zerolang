@@ -1,38 +1,38 @@
 ; gql/int_val_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = byte length of leading GraphQL §2.9.1 IntValue (-?(0|[1-9][0-9]*)), or 0
-0000: 48 85 f6    ; test rsi, rsi
-0003: 74 4e       ; jz ret0 (0x53)
-0005: 31 c9       ; xor ecx, ecx
-0007: 0f b6 07    ; movzx eax, byte ptr [rdi]
-000a: 3c 2d       ; cmp al, 0x2d
-000c: 75 0c       ; jne chk_first (0x1a)
-000e: 48 ff c1    ; inc rcx
-0011: 48 39 f1    ; cmp rcx, rsi
-0014: 73 3d       ; jae ret0 (0x53)
-0016: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
-001a: 3c 30       ; chk_first: cmp al, 0x30
-001c: 75 14       ; jne chk_nz (0x32)
-001e: 48 ff c1    ; inc rcx
-0021: 48 39 f1    ; cmp rcx, rsi
-0024: 73 29       ; jae done (0x4f)
-0026: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
-002a: 2c 30       ; sub al, 0x30
-002c: 3c 09       ; cmp al, 9
-002e: 76 23       ; jbe ret0 (0x53)
-0030: eb 1d       ; jmp done (0x4f)
-0032: 2c 31       ; chk_nz: sub al, 0x31
-0034: 3c 08       ; cmp al, 8
-0036: 77 1b       ; ja ret0 (0x53)
-0038: 48 ff c1    ; inc rcx
-003b: 48 39 f1    ; loop: cmp rcx, rsi
-003e: 73 0f       ; jae done (0x4f)
-0040: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
-0044: 2c 30       ; sub al, 0x30
-0046: 3c 09       ; cmp al, 9
-0048: 77 05       ; ja done (0x4f)
-004a: 48 ff c1    ; inc rcx
-004d: eb ec       ; jmp loop (0x3b)
-004f: 48 89 c8    ; done: mov rax, rcx
-0052: c3          ; ret
-0053: 31 c0       ; ret0: xor eax, eax
-0055: c3          ; ret
+0000: 48 85 f6
+0003: 74 4e
+0005: 31 c9
+0007: 0f b6 07
+000a: 3c 2d
+000c: 75 0c
+000e: 48 ff c1
+0011: 48 39 f1
+0014: 73 3d
+0016: 0f b6 04 0f
+001a: 3c 30
+001c: 75 14
+001e: 48 ff c1
+0021: 48 39 f1
+0024: 73 29
+0026: 0f b6 04 0f
+002a: 2c 30
+002c: 3c 09
+002e: 76 23
+0030: eb 1d
+0032: 2c 31
+0034: 3c 08
+0036: 77 1b
+0038: 48 ff c1
+003b: 48 39 f1
+003e: 73 0f
+0040: 0f b6 04 0f
+0044: 2c 30
+0046: 3c 09
+0048: 77 05
+004a: 48 ff c1
+004d: eb ec
+004f: 48 89 c8
+0052: c3
+0053: 31 c0
+0055: c3

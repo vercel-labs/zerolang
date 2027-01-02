@@ -1,8 +1,8 @@
 ; chan/batch_clamp (linux-x86_64, zerolang-leaf-v1)
 ; rdi = avail, rsi = want, rdx = limit (u32) -> rax = min(avail, min(want, limit))
-0000: 89 f8    ; mov eax, edi
-0002: 39 f0    ; cmp eax, esi
-0004: 0f 47 c6 ; cmova eax, esi
-0007: 39 d0    ; cmp eax, edx
-0009: 0f 47 c2 ; cmova eax, edx
-000c: c3       ; ret
+0000: 89 f8
+0002: 39 f0
+0004: 0f 47 c6
+0007: 39 d0
+0009: 0f 47 c2
+000c: c3

@@ -1,14 +1,14 @@
 ; xml/is_ws (linux-x86_64, zerolang-leaf-v1)
 ; rdi = ch (0..255) -> rax = 1 if XML 1.0 S (0x20, 0x09, 0x0a, 0x0d), else 0
-0000: 83 ff 20       ; cmp edi, 0x20
-0003: 74 12          ; je ret_one
-0005: 83 ff 09       ; cmp edi, 0x09
-0008: 74 0d          ; je ret_one
-000a: 83 ff 0a       ; cmp edi, 0x0a
-000d: 74 08          ; je ret_one
-000f: 83 ff 0d       ; cmp edi, 0x0d
-0012: 74 03          ; je ret_one
-0014: 31 c0          ; xor eax, eax
-0016: c3             ; ret
-0017: b8 01 00 00 00 ; ret_one: mov eax, 1
-001c: c3             ; ret
+0000: 83 ff 20
+0003: 74 12
+0005: 83 ff 09
+0008: 74 0d
+000a: 83 ff 0a
+000d: 74 08
+000f: 83 ff 0d
+0012: 74 03
+0014: 31 c0
+0016: c3
+0017: b8 01 00 00 00
+001c: c3

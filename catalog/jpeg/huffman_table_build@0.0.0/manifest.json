@@ -139,9 +139,9 @@
       "files": {
         "intent.md": "sha256:ff6da5c4a9931fe279ddd925146e48fa5bd7aab72012b50a8b55a6da64e8c09d",
         "tests/public.json": "sha256:5d86e8c43ec1fa0da29b34d623d234fea0b31c9a2762e10e95acc659b9d22740",
-        "x86_64/code.hex": "sha256:0e068d3c5cd45ea9cf0f4d16401390dba432264216aaed06e6251327b668d070"
+        "x86_64/code.hex": "sha256:34f17dda11db04878e5835af6dfb8b17db75a7ba347be1cdd2a9ff9b57b8bb1f"
       },
-      "bundle_digest": "sha256:df2d6a03175da78a4b0b84f5c73b792ab4ff8b54fde5a9a79f14fc0b1e5b7cc8",
+      "bundle_digest": "sha256:0228f17a01de06a7ff94a2ddd81240a259b27251a33e4159ee7539b95a49b26f",
       "tests_digest": "sha256:4a3eb01ed66f2e018b23e2e595d79e81df2c7564036017b843d7aa798355f242"
     },
     "arm64": {
@@ -292,11 +292,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:c3f975c55b21ada4ed1ceb6428cf01ae5f020509001146e01c38eae123563fe2",
+        "arm64/code.hex": "sha256:6a6494418ffbee8fdd4eb49c47ced7dac5646b7d7c0ee622930986d8ea603666",
         "intent.md": "sha256:ff6da5c4a9931fe279ddd925146e48fa5bd7aab72012b50a8b55a6da64e8c09d",
         "tests/public.json": "sha256:5d86e8c43ec1fa0da29b34d623d234fea0b31c9a2762e10e95acc659b9d22740"
       },
-      "bundle_digest": "sha256:cf922c2962b42042432fe69b9cf07d2225bf82a5257fe77e7dc7c58f6caaca62",
+      "bundle_digest": "sha256:62b1db00b0c2979cf2227b715edb7a35ff31e5b1fc5a85e823982133b59ea68b",
       "tests_digest": "sha256:4a3eb01ed66f2e018b23e2e595d79e81df2c7564036017b843d7aa798355f242"
     },
     "wasm32": {
@@ -355,12 +355,12 @@
       },
       "files": {
         "intent.md": "sha256:ff6da5c4a9931fe279ddd925146e48fa5bd7aab72012b50a8b55a6da64e8c09d",
-        "wasm32/code.hex": "sha256:4db62f16dd2e1f486f3d07023b8eac5327105c532046d84c4cfe9d616e766830",
+        "wasm32/code.hex": "sha256:370ece29320165998615f38997b3c5975a6d02f88c5f4d7c18edb0258a49076b",
         "wasm32/proof.json": "sha256:d6e8f3e63a7a65a05aa656c75e5a2f5b65098c2602f8df6d8a7596d9dabab07e",
         "wasm32/spec.json": "sha256:47654ba7ed1b070ae35c37b1cc43d6509db90bde9972b88ffeebdd1dac88f92c",
         "wasm32/tests/public.json": "sha256:29f2026f17cb147129db385d9ad10b5fbf8e0bc381c8d6499ac353c2e7d8a37c"
       },
-      "bundle_digest": "sha256:db0fb6adb755a8aa9b9feb69516f99ba654b4a44ebb348b264f42def02b8c2ba",
+      "bundle_digest": "sha256:27db0f741cc927539cc826ed0c2d2e10973e322b6539e6ba58954278f60b771e",
       "tests_digest": "sha256:7458102a051d0b14622ac4be96db4f7a0921c889e277ce0a1118d729f81c7668",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint tbl_out/bits_in/vals_in): total_syms in {-1, 0..vals_len}, OOB -> -1 + mem_unchanged_all, exact 1-symbol 1-bit canonical Huffman table witness (bits_in=[1,0..0], vals_in=[0x42] -> count[1]=1, total_syms=1, huffval[0]=0x42), and termination of zero/code-length/symbol-copy loops; full 16-bit Huffman trees and Kraft overflow are additionally verified by the concrete test suite."
     }

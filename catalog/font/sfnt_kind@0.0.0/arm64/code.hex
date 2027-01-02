@@ -1,23 +1,23 @@
 ; font-arm64/sfnt_kind (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = buf, x1 = len -> x0 = SFNT outline class (len >= 12): 1=TrueType(00 01 00 00), 2=OpenType/CFF("OTTO"), 3=Apple("true"), else 0
-0000: 3f 30 00 f1  ; cmp x1, #12
-0004: 83 01 00 54  ; b.lo ret0
-0008: 02 00 40 b9  ; ldr w2, [x0, #0]
-000c: 5f 00 04 71  ; cmp w2, #0x100
-0010: 60 01 00 54  ; b.eq ret1
-0014: e3 89 8a 52  ; movz w3, #0x544f
-0018: 83 ea a9 72  ; movk w3, #0x4f54, lsl #16
-001c: 5f 00 03 6b  ; cmp w2, w3
-0020: 20 01 00 54  ; b.eq ret2
-0024: 83 4e 8e 52  ; movz w3, #0x7274
-0028: a3 ae ac 72  ; movk w3, #0x6575, lsl #16
-002c: 5f 00 03 6b  ; cmp w2, w3
-0030: e0 00 00 54  ; b.eq ret3
-0034: 00 00 80 d2  ; ret0: movz x0, #0
-0038: c0 03 5f d6  ; ret
-003c: 20 00 80 d2  ; ret1: movz x0, #1
-0040: c0 03 5f d6  ; ret
-0044: 40 00 80 d2  ; ret2: movz x0, #2
-0048: c0 03 5f d6  ; ret
-004c: 60 00 80 d2  ; ret3: movz x0, #3
-0050: c0 03 5f d6  ; ret
+0000: 3f 30 00 f1
+0004: 83 01 00 54
+0008: 02 00 40 b9
+000c: 5f 00 04 71
+0010: 60 01 00 54
+0014: e3 89 8a 52
+0018: 83 ea a9 72
+001c: 5f 00 03 6b
+0020: 20 01 00 54
+0024: 83 4e 8e 52
+0028: a3 ae ac 72
+002c: 5f 00 03 6b
+0030: e0 00 00 54
+0034: 00 00 80 d2
+0038: c0 03 5f d6
+003c: 20 00 80 d2
+0040: c0 03 5f d6
+0044: 40 00 80 d2
+0048: c0 03 5f d6
+004c: 60 00 80 d2
+0050: c0 03 5f d6

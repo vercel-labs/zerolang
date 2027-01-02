@@ -1,20 +1,20 @@
-0000: 48 85 f6             ; test rsi, rsi
-0003: 74 2e                ; jz einval (-> 0033)
-0005: 48 81 fe 00 02 00 00 ; cmp rsi, 512
-000c: 77 25                ; ja einval (-> 0033)
-000e: 48 3b 77 10          ; cmp rsi, [rdi+16]
-0012: 75 1f                ; jne einval (-> 0033)
-0014: 48 8b 0f             ; mov rcx, [rdi]
-0017: 48 8b 57 08          ; mov rdx, [rdi+8]
-001b: 48 39 f1             ; cmp rcx, rsi
-001e: 73 13                ; jae einval (-> 0033)
-0020: 48 39 f2             ; cmp rdx, rsi
-0023: 77 0e                ; ja einval (-> 0033)
-0025: 48 85 d2             ; test rdx, rdx
-0028: 74 03                ; jz ret1 (-> 002d)
-002a: 31 c0                ; xor eax, eax
-002c: c3                   ; ret
-002d: b8 01 00 00 00       ; ret1: mov eax, 1
-0032: c3                   ; ret
-0033: 48 c7 c0 ea ff ff ff ; einval: mov rax, -22
-003a: c3                   ; ret
+0000: 48 85 f6
+0003: 74 2e
+0005: 48 81 fe 00 02 00 00
+000c: 77 25
+000e: 48 3b 77 10
+0012: 75 1f
+0014: 48 8b 0f
+0017: 48 8b 57 08
+001b: 48 39 f1
+001e: 73 13
+0020: 48 39 f2
+0023: 77 0e
+0025: 48 85 d2
+0028: 74 03
+002a: 31 c0
+002c: c3
+002d: b8 01 00 00 00
+0032: c3
+0033: 48 c7 c0 ea ff ff ff
+003a: c3

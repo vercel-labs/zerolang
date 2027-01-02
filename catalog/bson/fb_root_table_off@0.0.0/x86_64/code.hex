@@ -1,16 +1,16 @@
 ; bson/fb_root_table_off (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = FlatBuffers root table LE u32 offset (4..0x7fffffff) if len >= 8 and off + 4 <= len, else 0
-0000: 48 83 fe 08    ; cmp rsi, 8
-0004: 72 1d          ; jb ret0
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 83 f8 04       ; cmp eax, 4
-000b: 72 16          ; jb ret0
-000d: 3d ff ff ff 7f ; cmp eax, 0x7fffffff
-0012: 77 0f          ; ja ret0
-0014: 48 8d 48 04    ; lea rcx, [rax + 4]
-0018: 48 39 f1       ; cmp rcx, rsi
-001b: 77 06          ; ja ret0
-001d: 25 ff ff ff 7f ; and eax, 0x7fffffff
-0022: c3             ; ret
-0023: 31 c0          ; ret0: xor eax, eax
-0025: c3             ; ret
+0000: 48 83 fe 08
+0004: 72 1d
+0006: 8b 07
+0008: 83 f8 04
+000b: 72 16
+000d: 3d ff ff ff 7f
+0012: 77 0f
+0014: 48 8d 48 04
+0018: 48 39 f1
+001b: 77 06
+001d: 25 ff ff ff 7f
+0022: c3
+0023: 31 c0
+0025: c3

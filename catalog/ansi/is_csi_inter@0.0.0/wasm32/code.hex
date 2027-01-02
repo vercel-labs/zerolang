@@ -13,4 +13,4 @@
 0035: 0a 0d                                              ; code section (13 bytes)
 0037: 01 0b                                              ; 1 body (11 bytes)
 0039: 00                                                 ; 0 locals (1B)
-003a: 20 00 42 20 7d 42 0f 58 ad 0b                      ; zext((ch - 0x20) <=u 0x0f) (10B)
+003a: 20 00 42 20 7d 42 0f 58 ad 0b

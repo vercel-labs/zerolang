@@ -1,42 +1,42 @@
-0000: 48 81 ff ff 01 00 00  ; cmp rdi, 511
-0007: 77 69                 ; ja fail
-0009: 45 31 c0              ; xor r8d, r8d
-000c: 48 89 fa              ; mov rdx, rdi
-000f: 45 31 c9              ; xor r9d, r9d
-0012: 41 83 f9 09           ; loop: cmp r9d, 9
-0016: 73 12                 ; jae classify
-0018: 45 01 c0              ; add r8d, r8d
-001b: 89 d1                 ; mov ecx, edx
-001d: 83 e1 01              ; and ecx, 1
-0020: 41 09 c8              ; or r8d, ecx
-0023: d1 ea                 ; shr edx, 1
-0025: 41 ff c1              ; inc r9d
-0028: eb e8                 ; jmp loop
-002a: 44 89 c0              ; classify: mov eax, r8d
-002d: 83 f8 5f              ; cmp eax, 95
-0030: 77 0c                 ; ja check_lit
-0032: c1 e8 02              ; shr eax, 2
-0035: 05 00 01 00 00        ; add eax, 256
-003a: b1 07                 ; mov cl, 7
-003c: eb 2e                 ; jmp pack
-003e: 3d 7f 01 00 00        ; check_lit: cmp eax, 383
-0043: 77 09                 ; ja check_280
-0045: d1 e8                 ; shr eax, 1
-0047: 83 e8 30              ; sub eax, 48
-004a: b1 08                 ; mov cl, 8
-004c: eb 1e                 ; jmp pack
-004e: 3d 8b 01 00 00        ; check_280: cmp eax, 395
-0053: 77 09                 ; ja check_inv
-0055: d1 e8                 ; shr eax, 1
-0057: 83 c0 58              ; add eax, 88
-005a: b1 08                 ; mov cl, 8
-005c: eb 0e                 ; jmp pack
-005e: 3d 8f 01 00 00        ; check_inv: cmp eax, 399
-0063: 76 0d                 ; jbe fail
-0065: 2d 00 01 00 00        ; sub eax, 256
-006a: b1 09                 ; mov cl, 9
-006c: c1 e0 08              ; pack: shl eax, 8
-006f: 08 c8                 ; or al, cl
-0071: c3                    ; ret
-0072: 48 c7 c0 ff ff ff ff  ; fail: mov rax, -1
-0079: c3                    ; ret
+0000: 48 81 ff ff 01 00 00
+0007: 77 69
+0009: 45 31 c0
+000c: 48 89 fa
+000f: 45 31 c9
+0012: 41 83 f9 09
+0016: 73 12
+0018: 45 01 c0
+001b: 89 d1
+001d: 83 e1 01
+0020: 41 09 c8
+0023: d1 ea
+0025: 41 ff c1
+0028: eb e8
+002a: 44 89 c0
+002d: 83 f8 5f
+0030: 77 0c
+0032: c1 e8 02
+0035: 05 00 01 00 00
+003a: b1 07
+003c: eb 2e
+003e: 3d 7f 01 00 00
+0043: 77 09
+0045: d1 e8
+0047: 83 e8 30
+004a: b1 08
+004c: eb 1e
+004e: 3d 8b 01 00 00
+0053: 77 09
+0055: d1 e8
+0057: 83 c0 58
+005a: b1 08
+005c: eb 0e
+005e: 3d 8f 01 00 00
+0063: 76 0d
+0065: 2d 00 01 00 00
+006a: b1 09
+006c: c1 e0 08
+006f: 08 c8
+0071: c3
+0072: 48 c7 c0 ff ff ff ff
+0079: c3

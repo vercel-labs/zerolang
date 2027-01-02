@@ -1,14 +1,14 @@
 ; mqtt-arm64/sub_opts_valid (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = opt (0..255) -> x0 = 1 if valid MQTT v5.0 §3.8.3.1 Subscription Options, else 0
-0000: 1f 04 7a f2 ; tst x0, #0xc0
-0004: 21 01 00 54 ; b.ne ret0
-0008: 01 04 40 92 ; and x1, x0, #3
-000c: 3f 0c 00 f1 ; cmp x1, #3
-0010: c0 00 00 54 ; b.eq ret0
-0014: 01 04 7c 92 ; and x1, x0, #0x30
-0018: 3f c0 00 f1 ; cmp x1, #0x30
-001c: 60 00 00 54 ; b.eq ret0
-0020: 20 00 80 d2 ; ret1: mov x0, #1
-0024: c0 03 5f d6 ; ret
-0028: 00 00 80 d2 ; ret0: mov x0, #0
-002c: c0 03 5f d6 ; ret
+0000: 1f 04 7a f2
+0004: 21 01 00 54
+0008: 01 04 40 92
+000c: 3f 0c 00 f1
+0010: c0 00 00 54
+0014: 01 04 7c 92
+0018: 3f c0 00 f1
+001c: 60 00 00 54
+0020: 20 00 80 d2
+0024: c0 03 5f d6
+0028: 00 00 80 d2
+002c: c0 03 5f d6

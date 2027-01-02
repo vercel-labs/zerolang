@@ -13,4 +13,4 @@
 0036: 0a 09                                                 ; code section (9 bytes)
 0038: 01 07                                                 ; 1 body (7 bytes)
 003a: 00                                                    ; 0 locals (1B)
-003b: 20 00 42 01 83 0b                                     ; hdr & 1 (6B)
+003b: 20 00 42 01 83 0b

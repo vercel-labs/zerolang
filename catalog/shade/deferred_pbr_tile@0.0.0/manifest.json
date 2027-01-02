@@ -219,36 +219,36 @@
           {
             "id": "shade/brdf_ggx_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:39b017a85119f85c0871758a8c43aee0a3610f53894abf80c82343b9f5f8cfc7"
+            "bundle_digest": "sha256:7c174d4bba2b0a70df9848406f1c9a763fe0ca297fc3f61a5775b5e7701f86c1"
           },
           {
             "id": "shade/fresnel_schlick",
             "version": "0.0.0",
-            "bundle_digest": "sha256:3063092a82bf87f8a2e405479625df199ff72674d2530bd253a47fd5cf7f4aed"
+            "bundle_digest": "sha256:372f5e6435f88b8473b297b79ce357f9a542874b51a1d99b88afe7738448751d"
           },
           {
             "id": "shade/light_dir_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:fb516bb2241ac972504f57bb026be07b26429d409a6c67a1d0b05daf90aa71c5"
+            "bundle_digest": "sha256:a18edc087fb809960ca8c807e7d31f51e0134128053e1e14a8b39dff919a9279"
           },
           {
             "id": "shade/light_point_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:ac4d74c030764ed5e56bf17c817dfdf9fea7e1778c97a4f30df52ef55f082b7f"
+            "bundle_digest": "sha256:14bc842c4a41cb825cc7a98c2b7a0718204c45614f93469d3ff5a97110f11010"
           },
           {
             "id": "shade/light_spot_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:d0131e7f5a8fab5c06746f957b5f91192e33e84e7408bbfaf8229eaba8f529be"
+            "bundle_digest": "sha256:5b4d94e3872871a8c3db62b788daf3544c766e6b5ac17aba55d13bb9a2b1e814"
           }
         ]
       },
       "files": {
         "intent.md": "sha256:1b70471e901570675025838fb84d2ed7c219018480113f03852e2628a2e4dfd5",
         "tests/public.json": "sha256:2950ac22743a973a579171f2937cc221bf738ff91d6cdd768b87ba47d1807e94",
-        "x86_64/code.hex": "sha256:4c2753950ebbbb1881a7fb9337e791f5681010d121ed60ec42fd572137df8dfd"
+        "x86_64/code.hex": "sha256:816ed4ce56a168d39a1fd88b4ecddbe5041261fc38b2c9f0220df8202de3ece5"
       },
-      "bundle_digest": "sha256:98914483f860c96fb6f1621ed431388082340bd6a7417f9f5b94cd01c5667c74",
+      "bundle_digest": "sha256:b7df9945ae51d26acbc12381ba85d032597d66eacbb5c5f66af93d77256366c1",
       "tests_digest": "sha256:0940b29a8ee8908324e9582f014170024861d8636080e0bfd12e514deca1f25c"
     },
     "arm64": {
@@ -497,36 +497,36 @@
           {
             "id": "shade-arm64/brdf_ggx_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:86d007afe50c27e1d4195f9d807b26709486321ef1586897c33d095885a5e04e"
+            "bundle_digest": "sha256:a2954540305222e1b885512d83057c6006a7ecfd027905e323007c3d502ab593"
           },
           {
             "id": "shade-arm64/fresnel_schlick",
             "version": "0.0.0",
-            "bundle_digest": "sha256:6ef7cebceca3f8717b135f00f2aee6ba9b9f875cb20a47dc9feb8e79f6ece1bf"
+            "bundle_digest": "sha256:b5122ebb7047ebdb90d3e05ed91430ef80b53b6013cde07b952be76229362640"
           },
           {
             "id": "shade-arm64/light_dir_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:529cebea404cebe60254ed8f0a5ec3c22e0371d965edc4010da32fee7257946b"
+            "bundle_digest": "sha256:245353f5ce767ec3e6fe7addc70acdacc21c123ec6901d7eb6ac75d975776227"
           },
           {
             "id": "shade-arm64/light_point_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:23a3d4ffa93b5055bcdd468c4425f69c335e4cd9c57f5753722ab84dcc62fabe"
+            "bundle_digest": "sha256:d4fcb7e6a4233f3732442ab45ab439962da8c06f8e1ac59a658c9bd77f20f343"
           },
           {
             "id": "shade-arm64/light_spot_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:a461d20c41d4448d959f5389f05a96241d7287d5ad6f36c45f22c33f262e56c2"
+            "bundle_digest": "sha256:92444ac7e5eae7ba40c805cd4a089649b988ebc90b69d9610215621643385aa1"
           }
         ]
       },
       "files": {
-        "arm64/code.hex": "sha256:db124586af7e830d185baac4513e84acb94803cb6a2b4bbfe873b578524571a9",
+        "arm64/code.hex": "sha256:3318308230f1670eb25f7dda24b055b9ebad869483aa2b694810562dc8ab93d1",
         "intent.md": "sha256:1b70471e901570675025838fb84d2ed7c219018480113f03852e2628a2e4dfd5",
         "tests/public.json": "sha256:2950ac22743a973a579171f2937cc221bf738ff91d6cdd768b87ba47d1807e94"
       },
-      "bundle_digest": "sha256:bb4ef53fc9a3c0c77599a73de8b15b3f3ba66c067f90a6f74d355d351d629b05",
+      "bundle_digest": "sha256:cf113fdb185472ac19bfdd40407536c354e36184d370a47d7c78408b797f78d7",
       "tests_digest": "sha256:0940b29a8ee8908324e9582f014170024861d8636080e0bfd12e514deca1f25c"
     },
     "wasm32": {
@@ -600,36 +600,36 @@
           {
             "id": "shade-wasm/brdf_ggx_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:358ed67485e1031f17ac511d1f80d9dea097900ea59b7768c581355701cb935e"
+            "bundle_digest": "sha256:c989aa66457178554d3e3b505e15893c50f85d8a76870cb26f4403d3a1434899"
           },
           {
             "id": "shade-wasm/fresnel_schlick",
             "version": "0.0.0",
-            "bundle_digest": "sha256:5ab338efaadfa0cd9b90a3df715a922ae5a100b4f9e20c94a170ccc725b2d3a8"
+            "bundle_digest": "sha256:9af77bdf569cb07e61313053de6536377a02eed17875b718f900cb1f599b84b9"
           },
           {
             "id": "shade-wasm/light_dir_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:d3b7443cc345ddc83aba7c3eaacdccf717d709829ef3aa009c09ab0aa1fd9969"
+            "bundle_digest": "sha256:7983c0f0e0d8ae92487c064a382e69c30c54674d5678910e0deb103cab4d389d"
           },
           {
             "id": "shade-wasm/light_point_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:570bac7fcac546e25a978d3c7222d81a469e0ea56b9df9b3246f5768a704ee5b"
+            "bundle_digest": "sha256:924dd18bca8e7943881ab05f69683e1b4de119c5d54b512651f354ca246c701f"
           },
           {
             "id": "shade-wasm/light_spot_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:fdc3e9d2ad5fc93faee3c66f6342aaa289a1c4fd92a6fdcca21209f36683909f"
+            "bundle_digest": "sha256:2a1d1b3d8619cbc99205ac4d41053d088334db10cbbf7af145e9eba355e3ffa2"
           }
         ]
       },
       "files": {
         "intent.md": "sha256:1b70471e901570675025838fb84d2ed7c219018480113f03852e2628a2e4dfd5",
-        "wasm32/code.hex": "sha256:a5690d93185dd3307aac8cab6028ffdcdff41381a7b29fbcdd4a13d176c86f83",
+        "wasm32/code.hex": "sha256:0b06937c5c7fc0bd9c96d68d35de3b301cbb19d929111fda116cbf00d7e4c670",
         "wasm32/tests/public.json": "sha256:897363ec22d324e090373385eb0ee5359c8722b144d68a0d5d3453bb4c5277cb"
       },
-      "bundle_digest": "sha256:eebad6bc71df63fcc6f535a688a186d0ed318443bfe57ecb8c2c874d35bb704e",
+      "bundle_digest": "sha256:e0318eaac879a73bbec12cda715422ead4a2f6077365bc5b19d065c087fc042f",
       "tests_digest": "sha256:703e38b7e90e068bc72b135a996dd8f07e4e695df089efbb2fc92fe3925fc2f3"
     }
   }

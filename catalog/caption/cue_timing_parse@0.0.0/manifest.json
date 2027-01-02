@@ -125,11 +125,11 @@
       "files": {
         "intent.md": "sha256:df8239d9d2e75ab6d74616b03593beec7383fb85037e72835adc55134a0674d8",
         "tests/public.json": "sha256:fdcddfdca2af6b6c011ef6ec22c538f2531b94ba28051d249a35920f8e3da482",
-        "x86_64/code.hex": "sha256:3eacb869a6ba74dad2b1a947c88234a6f416c6a6c72b33fd7bdfef0560cac134",
+        "x86_64/code.hex": "sha256:2a5e41b6a64618d93f9d069081349730ee916c29f151d5f936c4c0e0dc87043b",
         "x86_64/proof.json": "sha256:8de13e15d72b34dc7f517ca20651554a85d29ba6f81d5a26634ad5e8b6afdf86",
         "x86_64/spec.json": "sha256:25346bd95e51177a4cc08e21cb3e73cd2891817281e35f32276ded63dc135a92"
       },
-      "bundle_digest": "sha256:cd2f99914a0e3fe70f086480b1326e8fa7de8fceeebba3915bb60a9d5abab009",
+      "bundle_digest": "sha256:e19ea3ee7d9c2a7aba07b27305ea46967cbb417378d4dbd2ae0e0721acb7fba0",
       "tests_digest": "sha256:d8852ec30a4cee35588b71eba4bdc17f62aea1a8d3fb92749b57bf1f6e7ad758"
     },
     "arm64": {
@@ -266,13 +266,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:50c695d6bf59a586143a2f8df50e67d249daa3104b74e33807357b6cab4ba75b",
+        "arm64/code.hex": "sha256:6db49945fdaed29a01a40ebc5f60165389e21daef630b5646809329f669b3ae2",
         "arm64/proof.json": "sha256:b2850c458769f4f99082b8f33b6b04af4528aacfb1e67e4eb62f696cd5950e1a",
         "arm64/spec.json": "sha256:fd79d6f3d55d065f259c64ea91781d039286ad905c84e66d4b2a0fa9cfa7cf1b",
         "intent.md": "sha256:df8239d9d2e75ab6d74616b03593beec7383fb85037e72835adc55134a0674d8",
         "tests/public.json": "sha256:fdcddfdca2af6b6c011ef6ec22c538f2531b94ba28051d249a35920f8e3da482"
       },
-      "bundle_digest": "sha256:925be0b9fe2ebc78b5418a1a64c61bd81655bafdca90c59bbb120dd63f1bb828",
+      "bundle_digest": "sha256:03f24cb2161e32c930801353665c14f7d4c0e5b78bc5be487b58ff6e6ec61ff4",
       "tests_digest": "sha256:d8852ec30a4cee35588b71eba4bdc17f62aea1a8d3fb92749b57bf1f6e7ad758",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): bit-exact SRT/WebVTT cue timing parser matching x86_64/spec.json (29-byte header, delimiter/terminator validation, start<=end<=359999999ms, frame_outside(out,0,16), mem_unchanged_all on -1)."
     },
@@ -327,12 +327,12 @@
       },
       "files": {
         "intent.md": "sha256:df8239d9d2e75ab6d74616b03593beec7383fb85037e72835adc55134a0674d8",
-        "wasm32/code.hex": "sha256:ee33d51e0259bea827f6ad7760a6a4d699702e87e42cf0dcf50cd7f0a0ce5dbf",
+        "wasm32/code.hex": "sha256:bbb479e4dbfc4459cfa7c274c2ef048d77ee4d16c9d1bcd7ecb0367731bc55f1",
         "wasm32/proof.json": "sha256:292ad5085ab80c7df28dd921423bf08f92cec1a2b8030be0cc48c4907e4432f1",
         "wasm32/spec.json": "sha256:af188a6290f6140c1cd212e175b7690f94efdd8bb79c5be70bf699f61a4a6704",
         "wasm32/tests/public.json": "sha256:e5a7155c238e3d66aa2caa313b8b457cc56438d794386dbf41ff9c32c44f4277"
       },
-      "bundle_digest": "sha256:e5f34060a95711cdac2603de515bb1aff1a9edcebc910ed1d14b4917f2e970f9",
+      "bundle_digest": "sha256:96ff0fdd4cf1eeb62dbbca832529e005cb8d40740018b16b94a6bc9c9dc12ba7",
       "tests_digest": "sha256:bd87a9ecdafe7cb0e20ce90590caabdbfe1688ce0dd4c822dbdea133a858b0a0"
     }
   }

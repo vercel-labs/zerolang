@@ -1,50 +1,50 @@
-0000: 02 06 00 b4 ; cbz  x2, ret_dst             ; w == 0 -> 0xc0 (+48 insns)
-0004: e3 05 00 b4 ; cbz  x3, ret_dst             ; h == 0 -> 0xc0 (+47 insns)
-0008: c4 05 00 b4 ; cbz  x4, ret_dst             ; scale == 0 -> 0xc0 (+46 insns)
-000c: 5f 04 40 f1 ; cmp  x2, #4096               ; w > 4096?
-0010: 88 05 00 54 ; b.hi ret_dst                 ; -> 0xc0 (+44 insns)
-0014: 7f 04 40 f1 ; cmp  x3, #4096               ; h > 4096?
-0018: 48 05 00 54 ; b.hi ret_dst                 ; -> 0xc0 (+42 insns)
-001c: 9f 20 00 f1 ; cmp  x4, #8                  ; scale > 8?
-0020: 08 05 00 54 ; b.hi ret_dst                 ; -> 0xc0 (+40 insns)
-0024: 45 7c 04 9b ; mul  x5, x2, x4              ; hi_w = w * scale
-0028: 86 7c 04 1b ; mul  w6, w4, w4              ; s2 = scale * scale
-002c: c2 00 23 1e ; ucvtf s2, w6                 ; f32(s2)
-0030: 01 10 2e 1e ; fmov s1, #1.0                ; 1.0f
-0034: 21 18 22 1e ; fdiv s1, s1, s2              ; inv_s2 = 1.0f / s2
-0038: 21 04 04 4e ; dup  v1.4s, v1.s[0]          ; broadcast inv_s2
-003c: 07 00 80 d2 ; movz x7, #0                  ; y = 0
-0040: ff 00 03 eb ; yloop: cmp x7, x3            ; y >= h?
-0044: e2 03 00 54 ; b.hs ret_dst                 ; -> 0xc0 (+31 insns)
-0048: 08 00 80 d2 ; movz x8, #0                  ; x = 0
-004c: 1f 01 02 eb ; xloop: cmp x8, x2            ; x >= w?
-0050: 42 03 00 54 ; b.hs ynext                   ; -> 0xb8 (+26 insns)
-0054: 00 04 00 4f ; movi v0.4s, #0               ; acc = 0
-0058: 09 00 80 d2 ; movz x9, #0                  ; sy = 0
-005c: 3f 01 04 eb ; syloop: cmp x9, x4           ; sy >= scale?
-0060: 02 02 00 54 ; b.hs store_px                ; -> 0xa0 (+16 insns)
-0064: eb 7c 04 9b ; mul  x11, x7, x4             ; y * scale
-0068: 6b 01 09 8b ; add  x11, x11, x9            ; ry = y*scale + sy
-006c: 6b 7d 05 9b ; mul  x11, x11, x5            ; ry * hi_w
-0070: 0d 7d 04 9b ; mul  x13, x8, x4             ; x * scale
-0074: 6b 01 0d 8b ; add  x11, x11, x13           ; row_base = ry*hi_w + x*scale
-0078: 0a 00 80 d2 ; movz x10, #0                 ; sx = 0
-007c: 5f 01 04 eb ; sxloop: cmp x10, x4          ; sx >= scale?
-0080: c2 00 00 54 ; b.hs synext                  ; -> 0x98 (+6 insns)
-0084: 6c 01 0a 8b ; add  x12, x11, x10           ; idx = row_base + sx
-0088: 02 78 ec 3c ; ldr  q2, [x0, x12, lsl #4]   ; load src_hi[idx]
-008c: 00 d4 22 4e ; fadd v0.4s, v0.4s, v2.4s     ; acc += src_hi[idx]
-0090: 4a 05 00 91 ; add  x10, x10, #1            ; sx++
-0094: fa ff ff 17 ; b    sxloop                  ; -> 0x7c (-6 insns)
-0098: 29 05 00 91 ; synext: add x9, x9, #1       ; sy++
-009c: f0 ff ff 17 ; b    syloop                  ; -> 0x5c (-16 insns)
-00a0: 00 dc 21 6e ; store_px: fmul v0.4s, v0.4s, v1.4s ; acc *= inv_s2
-00a4: ec 7c 02 9b ; mul  x12, x7, x2             ; y * w
-00a8: 8c 01 08 8b ; add  x12, x12, x8            ; dst_idx = y*w + x
-00ac: 20 78 ac 3c ; str  q0, [x1, x12, lsl #4]   ; dst_lo[dst_idx] = acc
-00b0: 08 05 00 91 ; add  x8, x8, #1              ; x++
-00b4: e6 ff ff 17 ; b    xloop                   ; -> 0x4c (-26 insns)
-00b8: e7 04 00 91 ; ynext: add x7, x7, #1        ; y++
-00bc: e1 ff ff 17 ; b    yloop                   ; -> 0x40 (-31 insns)
-00c0: e0 03 01 aa ; ret_dst: mov x0, x1          ; return dst_lo
-00c4: c0 03 5f d6 ; ret
+0000: 02 06 00 b4
+0004: e3 05 00 b4
+0008: c4 05 00 b4
+000c: 5f 04 40 f1
+0010: 88 05 00 54
+0014: 7f 04 40 f1
+0018: 48 05 00 54
+001c: 9f 20 00 f1
+0020: 08 05 00 54
+0024: 45 7c 04 9b
+0028: 86 7c 04 1b
+002c: c2 00 23 1e
+0030: 01 10 2e 1e
+0034: 21 18 22 1e
+0038: 21 04 04 4e
+003c: 07 00 80 d2
+0040: ff 00 03 eb
+0044: e2 03 00 54
+0048: 08 00 80 d2
+004c: 1f 01 02 eb
+0050: 42 03 00 54
+0054: 00 04 00 4f
+0058: 09 00 80 d2
+005c: 3f 01 04 eb
+0060: 02 02 00 54
+0064: eb 7c 04 9b
+0068: 6b 01 09 8b
+006c: 6b 7d 05 9b
+0070: 0d 7d 04 9b
+0074: 6b 01 0d 8b
+0078: 0a 00 80 d2
+007c: 5f 01 04 eb
+0080: c2 00 00 54
+0084: 6c 01 0a 8b
+0088: 02 78 ec 3c
+008c: 00 d4 22 4e
+0090: 4a 05 00 91
+0094: fa ff ff 17
+0098: 29 05 00 91
+009c: f0 ff ff 17
+00a0: 00 dc 21 6e
+00a4: ec 7c 02 9b
+00a8: 8c 01 08 8b
+00ac: 20 78 ac 3c
+00b0: 08 05 00 91
+00b4: e6 ff ff 17
+00b8: e7 04 00 91
+00bc: e1 ff ff 17
+00c0: e0 03 01 aa
+00c4: c0 03 5f d6

@@ -1,41 +1,41 @@
 ; sqlite/hdr_usable_size (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = SQLite 3 usable page size (480..65536) or -1
-0000: 48 83 fe 64    ; cmp rsi, 100
-0004: 72 6a          ; jb fail (0070)
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d 53 51 4c 69 ; cmp eax, 0x694c5153
-000d: 75 61          ; jne fail
-000f: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
-0012: 3d 74 65 20 66 ; cmp eax, 0x66206574
-0017: 75 57          ; jne fail
-0019: 8b 47 08       ; mov eax, dword ptr [rdi + 8]
-001c: 3d 6f 72 6d 61 ; cmp eax, 0x616d726f
-0021: 75 4d          ; jne fail
-0023: 8b 47 0c       ; mov eax, dword ptr [rdi + 12]
-0026: 3d 74 20 33 00 ; cmp eax, 0x00332074
-002b: 75 43          ; jne fail
-002d: 0f b6 47 10    ; movzx eax, byte ptr [rdi + 16]
-0031: c1 e0 08       ; shl eax, 8
-0034: 0f b6 57 11    ; movzx edx, byte ptr [rdi + 17]
-0038: 09 d0          ; or eax, edx
-003a: 83 f8 01       ; cmp eax, 1
-003d: 75 07          ; jne chk_ps (0046)
-003f: b8 00 00 01 00 ; mov eax, 65536
-0044: eb 15          ; jmp sub_res (005b)
-0046: 3d 00 02 00 00 ; chk_ps: cmp eax, 512
-004b: 72 23          ; jb fail (0070)
-004d: 3d 00 80 00 00 ; cmp eax, 32768
-0052: 77 1c          ; ja fail (0070)
-0054: 8d 50 ff       ; lea edx, [rax - 1]
-0057: 85 c2          ; test edx, eax
-0059: 75 15          ; jnz fail (0070)
-005b: 0f b6 57 14    ; sub_res: movzx edx, byte ptr [rdi + 20]
-005f: 29 d0          ; sub eax, edx
-0061: 3d e0 01 00 00 ; cmp eax, 480
-0066: 72 08          ; jb fail (0070)
-0068: 3d 00 00 01 00 ; cmp eax, 65536
-006d: 77 01          ; ja fail (0070)
-006f: c3             ; ret
-0070: 31 c0          ; fail: xor eax, eax
-0072: 48 ff c8       ; dec rax
-0075: c3             ; ret
+0000: 48 83 fe 64
+0004: 72 6a
+0006: 8b 07
+0008: 3d 53 51 4c 69
+000d: 75 61
+000f: 8b 47 04
+0012: 3d 74 65 20 66
+0017: 75 57
+0019: 8b 47 08
+001c: 3d 6f 72 6d 61
+0021: 75 4d
+0023: 8b 47 0c
+0026: 3d 74 20 33 00
+002b: 75 43
+002d: 0f b6 47 10
+0031: c1 e0 08
+0034: 0f b6 57 11
+0038: 09 d0
+003a: 83 f8 01
+003d: 75 07
+003f: b8 00 00 01 00
+0044: eb 15
+0046: 3d 00 02 00 00
+004b: 72 23
+004d: 3d 00 80 00 00
+0052: 77 1c
+0054: 8d 50 ff
+0057: 85 c2
+0059: 75 15
+005b: 0f b6 57 14
+005f: 29 d0
+0061: 3d e0 01 00 00
+0066: 72 08
+0068: 3d 00 00 01 00
+006d: 77 01
+006f: c3
+0070: 31 c0
+0072: 48 ff c8
+0075: c3

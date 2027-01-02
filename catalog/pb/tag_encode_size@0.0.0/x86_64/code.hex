@@ -1,29 +1,29 @@
 ; pb/tag_encode_size (linux-x86_64, zerolang-leaf-v1)
 ; rdi = field_num (u32) -> rax = encoded tag varint size (1..5), or 0 if invalid/reserved
-0000: 48 85 ff             ; test rdi, rdi
-0003: 74 57                ; jz ret0
-0005: 48 81 ff ff ff ff 1f ; cmp rdi, 0x1fffffff
-000c: 77 4e                ; ja ret0
-000e: 48 8d 87 c8 b5 ff ff ; lea rax, [rdi - 19000]
-0015: 48 3d e7 03 00 00    ; cmp rax, 999
-001b: 76 3f                ; jbe ret0
-001d: 48 83 ff 0f          ; cmp rdi, 15
-0021: 77 06                ; ja c2
-0023: b8 01 00 00 00       ; mov eax, 1
-0028: c3                   ; ret
-0029: 48 81 ff ff 07 00 00 ; c2: cmp rdi, 0x7ff
-0030: 77 06                ; ja c3
-0032: b8 02 00 00 00       ; mov eax, 2
-0037: c3                   ; ret
-0038: 48 81 ff ff ff 03 00 ; c3: cmp rdi, 0x3ffff
-003f: 77 06                ; ja c4
-0041: b8 03 00 00 00       ; mov eax, 3
-0046: c3                   ; ret
-0047: 48 81 ff ff ff ff 01 ; c4: cmp rdi, 0x1ffffff
-004e: 77 06                ; ja c5
-0050: b8 04 00 00 00       ; mov eax, 4
-0055: c3                   ; ret
-0056: b8 05 00 00 00       ; c5: mov eax, 5
-005b: c3                   ; ret
-005c: 31 c0                ; ret0: xor eax, eax
-005e: c3                   ; ret
+0000: 48 85 ff
+0003: 74 57
+0005: 48 81 ff ff ff ff 1f
+000c: 77 4e
+000e: 48 8d 87 c8 b5 ff ff
+0015: 48 3d e7 03 00 00
+001b: 76 3f
+001d: 48 83 ff 0f
+0021: 77 06
+0023: b8 01 00 00 00
+0028: c3
+0029: 48 81 ff ff 07 00 00
+0030: 77 06
+0032: b8 02 00 00 00
+0037: c3
+0038: 48 81 ff ff ff 03 00
+003f: 77 06
+0041: b8 03 00 00 00
+0046: c3
+0047: 48 81 ff ff ff ff 01
+004e: 77 06
+0050: b8 04 00 00 00
+0055: c3
+0056: b8 05 00 00 00
+005b: c3
+005c: 31 c0
+005e: c3

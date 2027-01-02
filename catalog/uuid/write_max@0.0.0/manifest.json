@@ -90,10 +90,10 @@
         "intent.md": "sha256:b3ec3f3236afd00bab1a60efd1e93a08792f6d2b6b167cb4c21c40c95f64d192",
         "spec.json": "sha256:39fa2a0c7582ba34193eb84eeee5c9ba3188a08beb3d038c28500edf91373e55",
         "tests/public.json": "sha256:f959332b31a97b8489d08b3231d5700bc8a1177c6a09238c5430240752ff45db",
-        "x86_64/code.hex": "sha256:23438105700456bb85e35753ba3dd6bb01c4993cab1380f227f28bb3f25e9bf2",
+        "x86_64/code.hex": "sha256:a106fee6f8dc408e9b5c65569fd71a4390933cbccfc75fc7d468cb15864d3d86",
         "x86_64/proof.json": "sha256:05c4baf7e2b7513d921f97d4ce168534779a8d4c6d3ce9f31ad58a6e9f6a59ca"
       },
-      "bundle_digest": "sha256:8c4e81c028af20d674834e68586bfa668d29217c87e78197d7daaafa88485041",
+      "bundle_digest": "sha256:36b335df382b3d961df112e7d3c26a91e3554e86fa8838e23029bad3d5421e4f",
       "tests_digest": "sha256:06be78f06000f7def7c0393bfdece686b400c880834940def9c487d602972c54"
     },
     "arm64": {
@@ -194,13 +194,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:aed05c0ca22f8a3087e735e4fdd12040d5c77ec22a6a7c3061fa678b9f2a0eff",
+        "arm64/code.hex": "sha256:0c6ed7663c18b43bc67ab163b95cf4c914a528410ee03ee47fbed9385610f7d8",
         "arm64/proof.json": "sha256:6f10ee0a84cb01a759d75a2eb09f3f78dbabe59e6586900e47b4dd20e8ff8752",
         "intent.md": "sha256:b3ec3f3236afd00bab1a60efd1e93a08792f6d2b6b167cb4c21c40c95f64d192",
         "spec.json": "sha256:39fa2a0c7582ba34193eb84eeee5c9ba3188a08beb3d038c28500edf91373e55",
         "tests/public.json": "sha256:f959332b31a97b8489d08b3231d5700bc8a1177c6a09238c5430240752ff45db"
       },
-      "bundle_digest": "sha256:fce6653280e0578167e65f7d52c150c63faacd1fc9da57f9174c23b8a4219323",
+      "bundle_digest": "sha256:249c022dd9f91b72f91d896f08eb62e70c343ab13b1f832f795099138c3993c0",
       "tests_digest": "sha256:06be78f06000f7def7c0393bfdece686b400c880834940def9c487d602972c54"
     },
     "wasm32": {
@@ -244,12 +244,12 @@
       },
       "files": {
         "intent.md": "sha256:b3ec3f3236afd00bab1a60efd1e93a08792f6d2b6b167cb4c21c40c95f64d192",
-        "wasm32/code.hex": "sha256:ce58a484e5f761ee76313c8ca512be013d8d9d85694d29e2032b49ab448b077e",
+        "wasm32/code.hex": "sha256:0d3cb0795595b0c9739b3d5d20844bf6f58cd0f9fde031d13d19e08818f7e339",
         "wasm32/proof.json": "sha256:60301940818b29818eceb80d6a240dd818ba4d757552508a7328bb0f9aa5c543",
         "wasm32/spec.json": "sha256:fbb99c8d3051717e785b52b639477d62539297fbe83c1d7ff9110c3d72c125c0",
         "wasm32/tests/public.json": "sha256:c420f0bf4b94baf81cf134c9a907c77795f130aa11852bedae56f71911142ff3"
       },
-      "bundle_digest": "sha256:1db4c754025b84d6de24937989bc4cd86da42903c4a008be7fd5680f5f7e0d7a",
+      "bundle_digest": "sha256:1ba9f4ca1067acc989081dfafbe7d54eefcadd40af8c93b7e01bd9a2274b71a2",
       "tests_digest": "sha256:64b46d25019bf91fcc97b14eb7d03deaa309242a39720be17683d337954f04c5"
     }
   }

@@ -1,11 +1,11 @@
 ; grpc-arm64/status_is_client_err (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = code (u32) -> x0 = 1 if client-originated gRPC error (1,3,5,6,7,9,10,11,16; mask 0x10eea), else 0
-0000: 1f 40 00 71 ; cmp w0, #16
-0004: c8 00 00 54 ; b.hi ret0 (001c)
-0008: 41 dd 81 52 ; movz w1, #0x0eea
-000c: 21 00 a0 72 ; movk w1, #0x0001, lsl #16
-0010: 20 24 c0 1a ; lsr w0, w1, w0
-0014: 00 00 00 12 ; and w0, w0, #1
-0018: c0 03 5f d6 ; ret
-001c: 00 00 80 d2 ; ret0: movz x0, #0
-0020: c0 03 5f d6 ; ret
+0000: 1f 40 00 71
+0004: c8 00 00 54
+0008: 41 dd 81 52
+000c: 21 00 a0 72
+0010: 20 24 c0 1a
+0014: 00 00 00 12
+0018: c0 03 5f d6
+001c: 00 00 80 d2
+0020: c0 03 5f d6

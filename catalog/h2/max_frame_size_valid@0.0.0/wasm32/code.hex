@@ -14,4 +14,4 @@
 003f: 01                                                                   ; 1 body
 0040: 0f                                                                   ; body size
 0041: 00                                                                   ; 0 locals
-0042: 20 00 41 80 80 01 6b 41 ff ff fe 07 4d 0b                            ; return (size - 16384) <=u 16760831; end
+0042: 20 00 41 80 80 01 6b 41 ff ff fe 07 4d 0b

@@ -1,55 +1,55 @@
 ; xml/ns_split_qname (linux-x86_64, zerolang-func-v2)
 ; rdi = buf, rsi = len -> rax = colon offset (1..len-2), len (unprefixed), or -1 (invalid)
 ; rcx=i, r8=colon_off (init -1), r9d=need_start (init 1)
-0000: 48 85 f6             ; test rsi, rsi
-0003: 0f 84 86 00 00 00    ; jz fail
-0009: 31 c9                ; xor ecx, ecx
-000b: 49 c7 c0 ff ff ff ff ; mov r8, -1
-0012: 41 b9 01 00 00 00    ; mov r9d, 1
-0018: 48 39 f1             ; loop: cmp rcx, rsi
-001b: 73 5f                ; jae done
-001d: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
-0021: 45 85 c9             ; test r9d, r9d
-0024: 74 17                ; je nc_char
-0026: 89 c2                ; mov edx, eax
-0028: 83 ca 20             ; or edx, 0x20
-002b: 83 ea 61             ; sub edx, 0x61
-002e: 83 fa 19             ; cmp edx, 25
-0031: 76 05                ; jbe start_ok
-0033: 83 f8 5f             ; cmp eax, 0x5f
-0036: 75 57                ; jne fail
-0038: 45 31 c9             ; start_ok: xor r9d, r9d
-003b: eb 3a                ; jmp next
-003d: 83 f8 3a             ; nc_char: cmp eax, 0x3a
-0040: 75 11                ; jne chk_nc
-0042: 49 83 f8 ff          ; cmp r8, -1
-0046: 75 47                ; jne fail
-0048: 49 89 c8             ; mov r8, rcx
-004b: 41 b9 01 00 00 00    ; mov r9d, 1
-0051: eb 24                ; jmp next
-0053: 89 c2                ; chk_nc: mov edx, eax
-0055: 83 ca 20             ; or edx, 0x20
-0058: 83 ea 61             ; sub edx, 0x61
-005b: 83 fa 19             ; cmp edx, 25
-005e: 76 17                ; jbe next
-0060: 8d 50 d0             ; lea edx, [rax - 0x30]
-0063: 83 fa 09             ; cmp edx, 9
-0066: 76 0f                ; jbe next
-0068: 83 f8 2d             ; cmp eax, 0x2d
-006b: 74 0a                ; je next
-006d: 83 f8 2e             ; cmp eax, 0x2e
-0070: 74 05                ; je next
-0072: 83 f8 5f             ; cmp eax, 0x5f
-0075: 75 18                ; jne fail
-0077: 48 ff c1             ; next: inc rcx
-007a: eb 9c                ; jmp loop
-007c: 45 85 c9             ; done: test r9d, r9d
-007f: 75 0e                ; jne fail
-0081: 49 83 f8 ff          ; cmp r8, -1
-0085: 74 04                ; je ret_len
-0087: 4c 89 c0             ; mov rax, r8
-008a: c3                   ; ret
-008b: 48 89 f0             ; ret_len: mov rax, rsi
-008e: c3                   ; ret
-008f: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-0096: c3                   ; ret
+0000: 48 85 f6
+0003: 0f 84 86 00 00 00
+0009: 31 c9
+000b: 49 c7 c0 ff ff ff ff
+0012: 41 b9 01 00 00 00
+0018: 48 39 f1
+001b: 73 5f
+001d: 0f b6 04 0f
+0021: 45 85 c9
+0024: 74 17
+0026: 89 c2
+0028: 83 ca 20
+002b: 83 ea 61
+002e: 83 fa 19
+0031: 76 05
+0033: 83 f8 5f
+0036: 75 57
+0038: 45 31 c9
+003b: eb 3a
+003d: 83 f8 3a
+0040: 75 11
+0042: 49 83 f8 ff
+0046: 75 47
+0048: 49 89 c8
+004b: 41 b9 01 00 00 00
+0051: eb 24
+0053: 89 c2
+0055: 83 ca 20
+0058: 83 ea 61
+005b: 83 fa 19
+005e: 76 17
+0060: 8d 50 d0
+0063: 83 fa 09
+0066: 76 0f
+0068: 83 f8 2d
+006b: 74 0a
+006d: 83 f8 2e
+0070: 74 05
+0072: 83 f8 5f
+0075: 75 18
+0077: 48 ff c1
+007a: eb 9c
+007c: 45 85 c9
+007f: 75 0e
+0081: 49 83 f8 ff
+0085: 74 04
+0087: 4c 89 c0
+008a: c3
+008b: 48 89 f0
+008e: c3
+008f: 48 c7 c0 ff ff ff ff
+0096: c3

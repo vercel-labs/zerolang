@@ -1,14 +1,14 @@
 ; url/has_authority_prefix (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 2 && buf[0]=='/' && buf[1]=='/', else 0
-0000: 48 83 fe 02    ; cmp rsi, 2
-0004: 72 17          ; jb ret0
-0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
-0009: 83 f8 2f       ; cmp eax, 0x2f
-000c: 75 0f          ; jne ret0
-000e: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
-0012: 83 f8 2f       ; cmp eax, 0x2f
-0015: 75 06          ; jne ret0
-0017: b8 01 00 00 00 ; mov eax, 1
-001c: c3             ; ret
-001d: 31 c0          ; ret0: xor eax, eax
-001f: c3             ; ret
+0000: 48 83 fe 02
+0004: 72 17
+0006: 0f b6 07
+0009: 83 f8 2f
+000c: 75 0f
+000e: 0f b6 47 01
+0012: 83 f8 2f
+0015: 75 06
+0017: b8 01 00 00 00
+001c: c3
+001d: 31 c0
+001f: c3

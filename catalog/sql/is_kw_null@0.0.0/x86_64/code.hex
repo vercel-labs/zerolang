@@ -1,27 +1,27 @@
 ; sql/is_kw_null (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len>=4 && ci(buf[0..4])=="null" && (len==4 || !is_ident_cont(buf[4])), else 0
-0000: 48 83 fe 04    ; cmp rsi, 4
-0004: 72 3d          ; jb ret0
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 0d 20 20 20 20 ; or eax, 0x20202020
-000d: 3d 6e 75 6c 6c ; cmp eax, 0x6c6c756e
-0012: 75 2f          ; jne ret0
-0014: 48 83 fe 04    ; cmp rsi, 4
-0018: 74 23          ; je ret1
-001a: 0f b6 4f 04    ; movzx ecx, byte ptr [rdi + 4]
-001e: 89 ca          ; mov edx, ecx
-0020: 83 ca 20       ; or edx, 0x20
-0023: 83 ea 61       ; sub edx, 0x61
-0026: 83 fa 19       ; cmp edx, 25
-0029: 76 18          ; jbe ret0
-002b: 8d 51 d0       ; lea edx, [rcx - 0x30]
-002e: 83 fa 09       ; cmp edx, 9
-0031: 76 10          ; jbe ret0
-0033: 83 f9 5f       ; cmp ecx, 0x5f
-0036: 74 0b          ; je ret0
-0038: 83 f9 24       ; cmp ecx, 0x24
-003b: 74 06          ; je ret0
-003d: b8 01 00 00 00 ; ret1: mov eax, 1
-0042: c3             ; ret
-0043: 31 c0          ; ret0: xor eax, eax
-0045: c3             ; ret
+0000: 48 83 fe 04
+0004: 72 3d
+0006: 8b 07
+0008: 0d 20 20 20 20
+000d: 3d 6e 75 6c 6c
+0012: 75 2f
+0014: 48 83 fe 04
+0018: 74 23
+001a: 0f b6 4f 04
+001e: 89 ca
+0020: 83 ca 20
+0023: 83 ea 61
+0026: 83 fa 19
+0029: 76 18
+002b: 8d 51 d0
+002e: 83 fa 09
+0031: 76 10
+0033: 83 f9 5f
+0036: 74 0b
+0038: 83 f9 24
+003b: 74 06
+003d: b8 01 00 00 00
+0042: c3
+0043: 31 c0
+0045: c3

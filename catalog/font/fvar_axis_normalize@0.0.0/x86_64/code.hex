@@ -1,36 +1,36 @@
 ; font/fvar_axis_normalize (linux-x86_64, zerolang-func-v2)
 ; rdi=val, rsi=min_val, rdx=def_val, rcx=max_val (16.16 signed i32) -> rax=F2DOT14 (-16384..16384) or -32769
-0000: 48 63 c7                ; movsxd rax, edi
-0003: 4c 63 d6                ; movsxd r10, esi
-0006: 4c 63 ca                ; movsxd r9, edx
-0009: 4c 63 d9                ; movsxd r11, ecx
-000c: 4d 39 ca                ; cmp r10, r9
-000f: 7f 45                   ; jg bad
-0011: 4d 39 cb                ; cmp r11, r9
-0014: 7c 40                   ; jl bad
-0016: 4c 39 d0                ; cmp rax, r10
-0019: 49 0f 4c c2             ; cmovl rax, r10
-001d: 4c 39 d8                ; cmp rax, r11
-0020: 49 0f 4f c3             ; cmovg rax, r11
-0024: 4c 29 c8                ; sub rax, r9
-0027: 74 2c                   ; jz done
-0029: 7c 15                   ; jl neg_side
-002b: 4d 89 d8                ; mov r8, r11
-002e: 4d 29 c8                ; sub r8, r9
-0031: 4d 85 c0                ; test r8, r8
-0034: 7e 20                   ; jle bad
-0036: 48 c1 e0 0e             ; shl rax, 14
-003a: 48 99                   ; cqo
-003c: 49 f7 f8                ; idiv r8
-003f: c3                      ; ret
-0040: 4d 89 c8                ; neg_side: mov r8, r9
-0043: 4d 29 d0                ; sub r8, r10
-0046: 4d 85 c0                ; test r8, r8
-0049: 7e 0b                   ; jle bad
-004b: 48 c1 e0 0e             ; shl rax, 14
-004f: 48 99                   ; cqo
-0051: 49 f7 f8                ; idiv r8
-0054: c3                      ; ret
-0055: c3                      ; done: ret
-0056: 48 c7 c0 ff 7f ff ff    ; bad: mov rax, -32769
-005d: c3                      ; ret
+0000: 48 63 c7
+0003: 4c 63 d6
+0006: 4c 63 ca
+0009: 4c 63 d9
+000c: 4d 39 ca
+000f: 7f 45
+0011: 4d 39 cb
+0014: 7c 40
+0016: 4c 39 d0
+0019: 49 0f 4c c2
+001d: 4c 39 d8
+0020: 49 0f 4f c3
+0024: 4c 29 c8
+0027: 74 2c
+0029: 7c 15
+002b: 4d 89 d8
+002e: 4d 29 c8
+0031: 4d 85 c0
+0034: 7e 20
+0036: 48 c1 e0 0e
+003a: 48 99
+003c: 49 f7 f8
+003f: c3
+0040: 4d 89 c8
+0043: 4d 29 d0
+0046: 4d 85 c0
+0049: 7e 0b
+004b: 48 c1 e0 0e
+004f: 48 99
+0051: 49 f7 f8
+0054: c3
+0055: c3
+0056: 48 c7 c0 ff 7f ff ff
+005d: c3

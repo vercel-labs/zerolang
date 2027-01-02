@@ -13,4 +13,4 @@
 0039: 0a 09                                                       ; code section (9 bytes)
 003b: 01 07                                                       ; 1 body (7 bytes)
 003d: 00                                                          ; 0 locals (1B)
-003e: 20 00 42 06 7e 0b                                           ; id_len * 6 (6B)
+003e: 20 00 42 06 7e 0b

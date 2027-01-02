@@ -1,87 +1,84 @@
-0000: 48 81 fe ff 03 00 00       ; cmp rsi, 0x3ff
-0007: 0f 87 1c 01 00 00          ; ja .fail
-000d: 44 8b 07                   ; mov r8d, [rdi]             ; last
-0010: 44 8b 4f 04                ; mov r9d, [rdi+4]           ; golden
-0014: 44 8b 57 08                ; mov r10d, [rdi+8]          ; altref
-0018: 44 8b 5f 0c                ; mov r11d, [rdi+12]         ; cur
-001c: 44 89 c0                   ; mov eax, r8d
-001f: 44 09 c8                   ; or eax, r9d
-0022: 44 09 d0                   ; or eax, r10d
-0025: 44 09 d8                   ; or eax, r11d
-0028: 83 f8 03                   ; cmp eax, 3
-002b: 0f 87 f8 00 00 00          ; ja .fail
-0031: 89 f0                      ; mov eax, esi
-0033: f7 c0 01 00 00 00          ; test eax, 1                ; is_keyframe?
-0039: 74 0b                      ; jz .inter
-003b: 45 89 d8                   ; mov r8d, r11d              ; last = cur
-003e: 45 89 d9                   ; mov r9d, r11d              ; golden = cur
-0041: 45 89 da                   ; mov r10d, r11d             ; altref = cur
-0044: eb 5c                      ; jmp .alloc_cur
-; .inter:
-0046: 89 c1                      ; mov ecx, eax
-0048: c1 e9 04                   ; shr ecx, 4
-004b: 83 e1 03                   ; and ecx, 3                 ; copy_to_gf
-004e: 83 f9 03                   ; cmp ecx, 3
-0051: 0f 84 d2 00 00 00          ; je .fail
-0057: 89 c2                      ; mov edx, eax
-0059: c1 ea 06                   ; shr edx, 6
-005c: 83 e2 03                   ; and edx, 3                 ; copy_to_arf
-005f: 83 fa 03                   ; cmp edx, 3
-0062: 0f 84 c1 00 00 00          ; je .fail
-0068: 83 fa 01                   ; cmp edx, 1                 ; copy_arf == 1 -> alt = last
-006b: 45 0f 44 d0                ; cmove r10d, r8d
-006f: 83 fa 02                   ; cmp edx, 2                 ; copy_arf == 2 -> alt = golden
-0072: 45 0f 44 d1                ; cmove r10d, r9d
-0076: 83 f9 01                   ; cmp ecx, 1                 ; copy_gf == 1 -> gld = last
-0079: 45 0f 44 c8                ; cmove r9d, r8d
-007d: 83 f9 02                   ; cmp ecx, 2                 ; copy_gf == 2 -> gld = alt (updated)
-0080: 45 0f 44 ca                ; cmove r9d, r10d
-0084: f7 c0 04 00 00 00          ; test eax, 4                ; refresh_golden
-008a: 45 0f 45 cb                ; cmovne r9d, r11d
-008e: f7 c0 08 00 00 00          ; test eax, 8                ; refresh_altref
-0094: 45 0f 45 d3                ; cmovne r10d, r11d
-0098: f7 c0 02 00 00 00          ; test eax, 2                ; refresh_last
-009e: 45 0f 45 c3                ; cmovne r8d, r11d
-; .alloc_cur:
-00a2: 31 d2                      ; xor edx, edx
-00a4: 41 bb 03 00 00 00          ; mov r11d, 3
-00aa: b8 01 00 00 00             ; mov eax, 1
-00af: 41 83 f8 02                ; cmp r8d, 2
-00b3: 0f 44 c2                   ; cmove eax, edx
-00b6: 41 83 f9 02                ; cmp r9d, 2
-00ba: 0f 44 c2                   ; cmove eax, edx
-00bd: 41 83 fa 02                ; cmp r10d, 2
-00c1: 0f 44 c2                   ; cmove eax, edx
-00c4: 85 c0                      ; test eax, eax
-00c6: b9 02 00 00 00             ; mov ecx, 2
-00cb: 44 0f 45 d9                ; cmovne r11d, ecx
-00cf: b8 01 00 00 00             ; mov eax, 1
-00d4: 41 83 f8 01                ; cmp r8d, 1
-00d8: 0f 44 c2                   ; cmove eax, edx
-00db: 41 83 f9 01                ; cmp r9d, 1
-00df: 0f 44 c2                   ; cmove eax, edx
-00e2: 41 83 fa 01                ; cmp r10d, 1
-00e6: 0f 44 c2                   ; cmove eax, edx
-00e9: 85 c0                      ; test eax, eax
-00eb: b9 01 00 00 00             ; mov ecx, 1
-00f0: 44 0f 45 d9                ; cmovne r11d, ecx
-00f4: b8 01 00 00 00             ; mov eax, 1
-00f9: 45 85 c0                   ; test r8d, r8d
-00fc: 0f 44 c2                   ; cmove eax, edx
-00ff: 45 85 c9                   ; test r9d, r9d
-0102: 0f 44 c2                   ; cmove eax, edx
-0105: 45 85 d2                   ; test r10d, r10d
-0108: 0f 44 c2                   ; cmove eax, edx
-010b: 85 c0                      ; test eax, eax
-010d: 44 0f 45 da                ; cmovne r11d, edx
-0111: 49 c1 e1 20                ; shl r9, 32
-0115: 4d 09 c8                   ; or r8, r9
-0118: 4c 89 07                   ; mov [rdi], r8
-011b: 49 c1 e3 20                ; shl r11, 32
-011f: 4d 09 da                   ; or r10, r11
-0122: 4c 89 57 08                ; mov [rdi+8], r10
-0126: 31 c0                      ; xor eax, eax
-0128: c3                         ; ret
-; .fail:
-0129: 48 c7 c0 ff ff ff ff       ; mov rax, -1
-0130: c3                         ; ret
+0000: 48 81 fe ff 03 00 00
+0007: 0f 87 1c 01 00 00
+000d: 44 8b 07
+0010: 44 8b 4f 04
+0014: 44 8b 57 08
+0018: 44 8b 5f 0c
+001c: 44 89 c0
+001f: 44 09 c8
+0022: 44 09 d0
+0025: 44 09 d8
+0028: 83 f8 03
+002b: 0f 87 f8 00 00 00
+0031: 89 f0
+0033: f7 c0 01 00 00 00
+0039: 74 0b
+003b: 45 89 d8
+003e: 45 89 d9
+0041: 45 89 da
+0044: eb 5c
+0046: 89 c1
+0048: c1 e9 04
+004b: 83 e1 03
+004e: 83 f9 03
+0051: 0f 84 d2 00 00 00
+0057: 89 c2
+0059: c1 ea 06
+005c: 83 e2 03
+005f: 83 fa 03
+0062: 0f 84 c1 00 00 00
+0068: 83 fa 01
+006b: 45 0f 44 d0
+006f: 83 fa 02
+0072: 45 0f 44 d1
+0076: 83 f9 01
+0079: 45 0f 44 c8
+007d: 83 f9 02
+0080: 45 0f 44 ca
+0084: f7 c0 04 00 00 00
+008a: 45 0f 45 cb
+008e: f7 c0 08 00 00 00
+0094: 45 0f 45 d3
+0098: f7 c0 02 00 00 00
+009e: 45 0f 45 c3
+00a2: 31 d2
+00a4: 41 bb 03 00 00 00
+00aa: b8 01 00 00 00
+00af: 41 83 f8 02
+00b3: 0f 44 c2
+00b6: 41 83 f9 02
+00ba: 0f 44 c2
+00bd: 41 83 fa 02
+00c1: 0f 44 c2
+00c4: 85 c0
+00c6: b9 02 00 00 00
+00cb: 44 0f 45 d9
+00cf: b8 01 00 00 00
+00d4: 41 83 f8 01
+00d8: 0f 44 c2
+00db: 41 83 f9 01
+00df: 0f 44 c2
+00e2: 41 83 fa 01
+00e6: 0f 44 c2
+00e9: 85 c0
+00eb: b9 01 00 00 00
+00f0: 44 0f 45 d9
+00f4: b8 01 00 00 00
+00f9: 45 85 c0
+00fc: 0f 44 c2
+00ff: 45 85 c9
+0102: 0f 44 c2
+0105: 45 85 d2
+0108: 0f 44 c2
+010b: 85 c0
+010d: 44 0f 45 da
+0111: 49 c1 e1 20
+0115: 4d 09 c8
+0118: 4c 89 07
+011b: 49 c1 e3 20
+011f: 4d 09 da
+0122: 4c 89 57 08
+0126: 31 c0
+0128: c3
+0129: 48 c7 c0 ff ff ff ff
+0130: c3

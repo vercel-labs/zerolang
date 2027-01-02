@@ -1,14 +1,14 @@
 ; pgwire/is_cancel_request (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 16, buf[0..4] == 00 00 00 10, and buf[4..8] == 04 d2 16 2e (PostgreSQL CancelRequest), else 0
-0000: 48 83 fe 10    ; cmp rsi, 16
-0004: 72 19          ; jb ret0
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d 00 00 00 10 ; cmp eax, 0x10000000
-000d: 75 10          ; jne ret0
-000f: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
-0012: 3d 04 d2 16 2e ; cmp eax, 0x2e16d204
-0017: 75 06          ; jne ret0
-0019: b8 01 00 00 00 ; mov eax, 1
-001e: c3             ; ret
-001f: 31 c0          ; ret0: xor eax, eax
-0021: c3             ; ret
+0000: 48 83 fe 10
+0004: 72 19
+0006: 8b 07
+0008: 3d 00 00 00 10
+000d: 75 10
+000f: 8b 47 04
+0012: 3d 04 d2 16 2e
+0017: 75 06
+0019: b8 01 00 00 00
+001e: c3
+001f: 31 c0
+0021: c3

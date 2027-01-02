@@ -1,34 +1,34 @@
 ; mpack/int_encoded_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = val (i64 in u64 reg) -> rax = minimal MessagePack signed integer encoded length (1, 2, 3, 5, or 9)
-0000: 48 85 ff             ; test rdi, rdi
-0003: 78 41                ; js neg
-0005: b8 01 00 00 00       ; mov eax, 1
-000a: 48 81 ff 80 00 00 00 ; cmp rdi, 128
-0011: 72 32                ; jb done_pos
-0013: b8 02 00 00 00       ; mov eax, 2
-0018: 48 81 ff 00 01 00 00 ; cmp rdi, 256
-001f: 72 24                ; jb done_pos
-0021: b8 03 00 00 00       ; mov eax, 3
-0026: 48 81 ff 00 00 01 00 ; cmp rdi, 65536
-002d: 72 16                ; jb done_pos
-002f: b8 05 00 00 00       ; mov eax, 5
-0034: 48 89 f9             ; mov rcx, rdi
-0037: 48 c1 e9 20          ; shr rcx, 32
-003b: 48 85 c9             ; test rcx, rcx
-003e: 74 05                ; jz done_pos
-0040: b8 09 00 00 00       ; mov eax, 9
-0045: c3                   ; done_pos: ret
-0046: b8 01 00 00 00       ; neg: mov eax, 1
-004b: 48 83 ff e0          ; cmp rdi, -32
-004f: 7d 2c                ; jge done_neg
-0051: b8 02 00 00 00       ; mov eax, 2
-0056: 48 83 ff 80          ; cmp rdi, -128
-005a: 7d 21                ; jge done_neg
-005c: b8 03 00 00 00       ; mov eax, 3
-0061: 48 81 ff 00 80 ff ff ; cmp rdi, -32768
-0068: 7d 13                ; jge done_neg
-006a: b8 05 00 00 00       ; mov eax, 5
-006f: 48 81 ff 00 00 00 80 ; cmp rdi, -2147483648
-0076: 7d 05                ; jge done_neg
-0078: b8 09 00 00 00       ; mov eax, 9
-007d: c3                   ; done_neg: ret
+0000: 48 85 ff
+0003: 78 41
+0005: b8 01 00 00 00
+000a: 48 81 ff 80 00 00 00
+0011: 72 32
+0013: b8 02 00 00 00
+0018: 48 81 ff 00 01 00 00
+001f: 72 24
+0021: b8 03 00 00 00
+0026: 48 81 ff 00 00 01 00
+002d: 72 16
+002f: b8 05 00 00 00
+0034: 48 89 f9
+0037: 48 c1 e9 20
+003b: 48 85 c9
+003e: 74 05
+0040: b8 09 00 00 00
+0045: c3
+0046: b8 01 00 00 00
+004b: 48 83 ff e0
+004f: 7d 2c
+0051: b8 02 00 00 00
+0056: 48 83 ff 80
+005a: 7d 21
+005c: b8 03 00 00 00
+0061: 48 81 ff 00 80 ff ff
+0068: 7d 13
+006a: b8 05 00 00 00
+006f: 48 81 ff 00 00 00 80
+0076: 7d 05
+0078: b8 09 00 00 00
+007d: c3

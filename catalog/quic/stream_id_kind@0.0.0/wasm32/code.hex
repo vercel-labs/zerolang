@@ -14,4 +14,4 @@
 0039: 01                                                             ; 1 body
 003a: 07                                                             ; body size
 003b: 00                                                             ; 0 locals
-003c: 20 00 41 03 71 0b                                              ; return sid & 3; end
+003c: 20 00 41 03 71 0b

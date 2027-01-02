@@ -1,32 +1,32 @@
 ; xml/comment_end_off (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = offset after "-->" (7..len), or -1
-0000: 48 83 fe 07          ; cmp rsi, 7
-0004: 72 45                ; jb fail
-0006: 80 3f 3c             ; cmp byte ptr [rdi], 0x3c
-0009: 75 40                ; jne fail
-000b: 80 7f 01 21          ; cmp byte ptr [rdi + 1], 0x21
-000f: 75 3a                ; jne fail
-0011: 80 7f 02 2d          ; cmp byte ptr [rdi + 2], 0x2d
-0015: 75 34                ; jne fail
-0017: 80 7f 03 2d          ; cmp byte ptr [rdi + 3], 0x2d
-001b: 75 2e                ; jne fail
-001d: b8 04 00 00 00       ; mov eax, 4
-0022: 31 d2                ; xor edx, edx
-0024: 48 39 f0             ; loop: cmp rax, rsi
-0027: 73 22                ; jae fail
-0029: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
-002d: 83 fa 02             ; cmp edx, 2
-0030: 75 09                ; jne not_two
-0032: 83 f9 3e             ; cmp ecx, 0x3e
-0035: 75 14                ; jne fail
-0037: 48 ff c0             ; inc rax
-003a: c3                   ; ret
-003b: 83 f9 2d             ; not_two: cmp ecx, 0x2d
-003e: 75 04                ; jne clr_d
-0040: ff c2                ; inc edx
-0042: eb 02                ; jmp next
-0044: 31 d2                ; clr_d: xor edx, edx
-0046: 48 ff c0             ; next: inc rax
-0049: eb d9                ; jmp loop
-004b: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-0052: c3                   ; ret
+0000: 48 83 fe 07
+0004: 72 45
+0006: 80 3f 3c
+0009: 75 40
+000b: 80 7f 01 21
+000f: 75 3a
+0011: 80 7f 02 2d
+0015: 75 34
+0017: 80 7f 03 2d
+001b: 75 2e
+001d: b8 04 00 00 00
+0022: 31 d2
+0024: 48 39 f0
+0027: 73 22
+0029: 0f b6 0c 07
+002d: 83 fa 02
+0030: 75 09
+0032: 83 f9 3e
+0035: 75 14
+0037: 48 ff c0
+003a: c3
+003b: 83 f9 2d
+003e: 75 04
+0040: ff c2
+0042: eb 02
+0044: 31 d2
+0046: 48 ff c0
+0049: eb d9
+004b: 48 c7 c0 ff ff ff ff
+0052: c3

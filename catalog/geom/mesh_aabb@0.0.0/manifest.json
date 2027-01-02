@@ -148,10 +148,10 @@
       "proof_notes": "- Oracle verification: matches scalar min/max bounding box bit-for-bit across empty, single-vertex, 5-vertex (4-wide SSE2 + scalar tail), and 65,536-vertex meshes. - Measured speed (Linux x86-64 Xeon, 65,536 vertices, 40 randomized interleaved pairs, A/A calibration `1.0029×`, 95% CI `[0.9915, 1.0145]`): 3.46× faster than `clang -O3 -fno-math-errno` SSE2 C (95% CI `[3.37, 3.55]`) and 8.54× faster than `rustc -C opt-level=3` safe Rust (95% CI `[8.20, 8.89]`).",
       "files": {
         "intent.md": "sha256:806249c466d8cd4846bc43edcf178fe4d9f1f17c77c001a4a21e0379cc98e102",
-        "x86_64/code.hex": "sha256:f2d42e1865c29957705db5a7422926d15a38864ec64a851aec92e3986e17658f",
+        "x86_64/code.hex": "sha256:51e1bcebc758b0444da141de340338e3e3de340ac9b4c405828e4b9df72e496c",
         "x86_64/tests/public.json": "sha256:c100f10f90987c3085cbd3fd7c8fc988c8977727880c07bfb3997911d7b3c393"
       },
-      "bundle_digest": "sha256:17991cf3b2f3ec7d41b8a17d51ed0b11f7eba2ecf4dcd03fd188e9b954271d23",
+      "bundle_digest": "sha256:9cff7d10ad2f96ffa9b4ba724fe45488a6298b029fb407e4cad0e943874ac8a7",
       "tests_digest": "sha256:d5d36644a8b80e19fa443b52f50227c51b68275f0f9d7505c7936dd8e60e7155"
     },
     "arm64": {
@@ -321,11 +321,11 @@
       },
       "proof_notes": "- Oracle verification: matches scalar min/max bounding box bit-for-bit across empty, single-vertex, 5-vertex (4-wide NEON + scalar tail), truncated-span refusal, and 65,536-vertex meshes. - Measured speed (Apple Silicon M1 arm64, quiet window, 65,536 vertices, 40 randomized interleaved pairs, A/A calibration `1.0006×`, 95% CI `[0.9918, 1.0095]`): 1.27× faster than `clang -O3 -fno-math-errno` NEON `vld3q_f32` C (95% CI `[1.27, 1.28]`) and 2.50× faster than `rustc -C opt-level=3` safe Rust (95% CI `[2.49, 2.52]`).",
       "files": {
-        "arm64/code.hex": "sha256:7927d29e40e7d0010fe15e430ac481a9d64dcfa185cc194245f7a1a2f36df4ec",
+        "arm64/code.hex": "sha256:8d8e32a476bd944628b9dd21a6b7ee9375bb249f30b200dcc45c6ecdff8c56ae",
         "arm64/tests/public.json": "sha256:7cb4caeee506ad9eb9f8eff6375987969b5ab83026664aeeb25784a059dffe97",
         "intent.md": "sha256:806249c466d8cd4846bc43edcf178fe4d9f1f17c77c001a4a21e0379cc98e102"
       },
-      "bundle_digest": "sha256:ad26dafa91a3a14f71827a2027e24b2ea7db5f542b5a958e2040c7de642cf4f0",
+      "bundle_digest": "sha256:f0a7f5a7635c76daf3df93d0101e983ac35f82e9c4e92c790c653ba208da43da",
       "tests_digest": "sha256:6261b10a9309ccaf8be0f766bd56d91825a590d5b599b15a53e1c8c6ae74435d"
     },
     "wasm32": {
@@ -379,12 +379,12 @@
       },
       "files": {
         "intent.md": "sha256:806249c466d8cd4846bc43edcf178fe4d9f1f17c77c001a4a21e0379cc98e102",
-        "wasm32/code.hex": "sha256:b4de47ce0e62dbd1dc31b5e0a67de974d6cf24867188331982c542a3259447ea",
+        "wasm32/code.hex": "sha256:afc8c5b018b1e80fed53cd104d158537d23fadd95a0c388afaf56ab28014716b",
         "wasm32/proof.json": "sha256:73eedcd7e706d62a361d1a1b0ee7eb0083435b279745561a8e021f22b2e0866a",
         "wasm32/spec.json": "sha256:a5558511c3ce5f3327037d0e80c2a4e3685f7e232b000f2155a607309cb60292",
         "wasm32/tests/public.json": "sha256:9f015aaa0fb6f2dc36a01ad94fceb4dfbcd020311067a131d7320275fb9d2912"
       },
-      "bundle_digest": "sha256:4d482dff677c4ce35185e3b08746768598d4bc923462157cf58ecf998f2033a6",
+      "bundle_digest": "sha256:ded57fecc2e00540f6af86cb64260f73bb9dcb6b278fc97c5ff761c2fb3d778d",
       "tests_digest": "sha256:d48d0ef2b4f7a8bb6b95d7d78a0b5f3436a454513e400b1cf8e041d1f14adb33"
     }
   }

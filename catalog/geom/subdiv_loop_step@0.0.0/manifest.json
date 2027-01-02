@@ -181,9 +181,9 @@
       "files": {
         "intent.md": "sha256:00c43d35a5f18348899b0d52bbb7f96d97aa3b6a9ba9e0cc30db0258dc968498",
         "tests/public.json": "sha256:f1e644269f36624611b7ac30b63325f28a9ba964f44d84cb483a2325785c79f1",
-        "x86_64/code.hex": "sha256:7d36adfb777d178dedf4073b47e159eb104849174f61934fb8e22af4e005250e"
+        "x86_64/code.hex": "sha256:e9e72cb09acd983c1f2980f71e089a1dd4b18fb7f64eef9ee63dd0ce74267c49"
       },
-      "bundle_digest": "sha256:ca3c494836d91899254bf859184258481a4db365e79413e9beaf539394982f2a",
+      "bundle_digest": "sha256:03f2dcc9e37549c99cca64ecae95ae0bf46bad80e4f364e41309126354361861",
       "tests_digest": "sha256:d40b08ccf2f1b3b71892f287347f57f2f433f36ad9bc3a0812d6863188cfd2bf"
     },
     "arm64": {
@@ -392,13 +392,13 @@
       },
       "proof_notes": "Verified arm64 implementation of geom/subdiv_loop_step@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
-        "arm64/code.hex": "sha256:62d54abd10c31f61a8d78b1095b80d68ee2649b84e1ba0785d1ca89b52f4ad79",
+        "arm64/code.hex": "sha256:211e5f32f19ba0e557dd5f64fb2c929885756b7fec6561a1c603c2046e60a100",
         "arm64/proof.json": "sha256:10ea9443a503b1890c08536e96317a363b03eea8a28f2076e3ac4c8f29a7f535",
         "arm64/spec.json": "sha256:eb73b318980faf4c050b8d2c53ea890a5e64499ef143e988bbc321381e057f82",
         "intent.md": "sha256:00c43d35a5f18348899b0d52bbb7f96d97aa3b6a9ba9e0cc30db0258dc968498",
         "tests/public.json": "sha256:f1e644269f36624611b7ac30b63325f28a9ba964f44d84cb483a2325785c79f1"
       },
-      "bundle_digest": "sha256:251961c4a99eeeb875af69a4c3ab3f5e7deb3a17fb81c3c5da745823d93bf11e",
+      "bundle_digest": "sha256:14a6fbd81b547192fde8f4cba55a118a149b4be94c2f421d6cd1bb167d7f3f85",
       "tests_digest": "sha256:d40b08ccf2f1b3b71892f287347f57f2f433f36ad9bc3a0812d6863188cfd2bf"
     },
     "wasm32": {
@@ -464,12 +464,12 @@
       "proof_notes": "Verified wasm32 implementation of geom/subdiv_loop_step@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
         "intent.md": "sha256:00c43d35a5f18348899b0d52bbb7f96d97aa3b6a9ba9e0cc30db0258dc968498",
-        "wasm32/code.hex": "sha256:6f72dc9e490ea29d164053cda2648317054fbb03348ecc6a0bf71578439a2d9e",
+        "wasm32/code.hex": "sha256:672217f457edef7ebde5edd2cfd5ab6d756e6e5a28bb0dcff2482d5f91f48da2",
         "wasm32/proof.json": "sha256:4afa345d3c492a12d009a8f278b036f3e0a2d1c40d6c77c2f75a52039cf66ea9",
         "wasm32/spec.json": "sha256:c30dfad68f91d3630c2a84812eda68521c077e79307536d6561031234db7bbd9",
         "wasm32/tests/public.json": "sha256:15966f8a56fa58f2ef080d83e4d69dc5c929e2edaf23009687ddb9b866b7ebe5"
       },
-      "bundle_digest": "sha256:5991e15d576012b52667f3d1dfb1f2ad7782c9f765a569aa098cfa9f2feeb33d",
+      "bundle_digest": "sha256:b8426630235b7b3b0c1ba4996a7423ec8118e301792f04250ebba5aefd66ba6b",
       "tests_digest": "sha256:df3be0db057bb333f33ad938cb25db65567cc112e506674dc327fa865db70314"
     }
   }

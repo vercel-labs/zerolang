@@ -1,34 +1,34 @@
 ; tls/ext_find (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len, rdx = target_type -> rax = TLV offset (0..len-4) if found, else -1
-0000: 48 83 fe 04       ; cmp rsi, 4
-0004: 72 52             ; jb fail
-0006: 4c 8d 5e fc       ; lea r11, [rsi - 4] (limit = len - 4)
-000a: 31 c9             ; xor ecx, ecx (i = 0)
-000c: 31 c0             ; xor eax, eax (next_pos = 0)
-000e: 48 39 f1          ; loop: cmp rcx, rsi
-0011: 73 45             ; jae fail
-0013: 48 39 c1          ; cmp rcx, rax
-0016: 75 3b             ; jne next
-0018: 4c 39 d9          ; cmp rcx, r11
-001b: 77 3b             ; ja fail
-001d: 44 0f b6 04 0f    ; movzx r8d, byte ptr [rdi + rcx]
-0022: 41 c1 e0 08       ; shl r8d, 8
-0026: 44 0f b6 4c 0f 01 ; movzx r9d, byte ptr [rdi + rcx + 1]
-002c: 45 09 c8          ; or r8d, r9d
-002f: 44 0f b6 4c 0f 02 ; movzx r9d, byte ptr [rdi + rcx + 2]
-0035: 41 c1 e1 08       ; shl r9d, 8
-0039: 44 0f b6 54 0f 03 ; movzx r10d, byte ptr [rdi + rcx + 3]
-003f: 45 09 d1          ; or r9d, r10d
-0042: 48 8d 41 04       ; lea rax, [rcx + 4]
-0046: 4c 01 c8          ; add rax, r9 (next_pos = i + 4 + dlen)
-0049: 48 39 f0          ; cmp rax, rsi
-004c: 77 0a             ; ja fail
-004e: 4c 39 c2          ; cmp rdx, r8
-0051: 74 0b             ; je found
-0053: 48 ff c1          ; next: inc rcx
-0056: eb b6             ; jmp loop
-0058: 31 c0             ; fail: xor eax, eax
-005a: 48 ff c8          ; dec rax
-005d: c3                ; ret
-005e: 48 89 c8          ; found: mov rax, rcx
-0061: c3                ; ret
+0000: 48 83 fe 04
+0004: 72 52
+0006: 4c 8d 5e fc
+000a: 31 c9
+000c: 31 c0
+000e: 48 39 f1
+0011: 73 45
+0013: 48 39 c1
+0016: 75 3b
+0018: 4c 39 d9
+001b: 77 3b
+001d: 44 0f b6 04 0f
+0022: 41 c1 e0 08
+0026: 44 0f b6 4c 0f 01
+002c: 45 09 c8
+002f: 44 0f b6 4c 0f 02
+0035: 41 c1 e1 08
+0039: 44 0f b6 54 0f 03
+003f: 45 09 d1
+0042: 48 8d 41 04
+0046: 4c 01 c8
+0049: 48 39 f0
+004c: 77 0a
+004e: 4c 39 c2
+0051: 74 0b
+0053: 48 ff c1
+0056: eb b6
+0058: 31 c0
+005a: 48 ff c8
+005d: c3
+005e: 48 89 c8
+0061: c3

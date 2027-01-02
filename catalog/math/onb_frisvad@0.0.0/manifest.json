@@ -96,9 +96,9 @@
       "files": {
         "intent.md": "sha256:58a6198688d99a3cf583d7e4b3d54a97fd7ed54665cd2cf33171f5c3f5232c67",
         "tests/public.json": "sha256:422473a49abfc54a86e8a4ead5b7f9293ffe5db3e3340515695570c35e3a1ffc",
-        "x86_64/code.hex": "sha256:d81fbfcc3cae6a566596c0701f3157a4573b807bb6bab1fd612379d80fca0362"
+        "x86_64/code.hex": "sha256:c3fb60e82a4e45423107f7e2c9611197935de8ceca9fc7272f2ca61bfcdbc82e"
       },
-      "bundle_digest": "sha256:55067f7b1aa12a5dc5487ce74c6a9f92faf066978ac2026fcdaea14156ffd9ca",
+      "bundle_digest": "sha256:3c9b453cd9cbf4b1095af628a18e382e526eb8e32427059e9b045fdf67edb1a9",
       "tests_digest": "sha256:965667346e72319ad2aa015469d0b876d587897cc9384eba63da4dae36a22e7e"
     },
     "wasm32": {
@@ -147,11 +147,11 @@
       },
       "files": {
         "intent.md": "sha256:58a6198688d99a3cf583d7e4b3d54a97fd7ed54665cd2cf33171f5c3f5232c67",
-        "wasm32/code.hex": "sha256:218be2dd6fa65982b4c46983520c4d9e2cc641978d4b012aa0ee165540af6073",
+        "wasm32/code.hex": "sha256:fc8117d2db251eaf3dcbe6255824b2ecc8c3a08d4e42fa65c4c4ac17fc4f75f1",
         "wasm32/spec.json": "sha256:a23789c5db59cc1fc3a5e13261b27059263e1fe2a0a96a79610a9c9284e0bd6e",
         "wasm32/tests/public.json": "sha256:01d36063316bf953a199cde3626c635c9657aeb55bcdfe940f4dd57ae26476c9"
       },
-      "bundle_digest": "sha256:7ce66c52998bee7f82428fee4fdc1a71be87dea2ebddf3b7971c577dc9804c84",
+      "bundle_digest": "sha256:5e7bd14506de8f67c3c85d77b225a6d1670fa4c2ccd298ca71b3bcfedd1f3593",
       "tests_digest": "sha256:c3986b08a482f80f29c0ec95025b4ce57ecfcbe926f5986de12fe059cac5848f",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact 256-bit IEEE-754 f32 Duff-Frisvad ONB witnesses via load_u64 (exact signed-zero bit patterns for +Z and -Z; 0 loops)."
     }

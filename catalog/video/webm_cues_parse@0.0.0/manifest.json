@@ -130,7 +130,7 @@
           {
             "id": "video/ebml_elem_hdr_parse",
             "version": "0.0.0",
-            "bundle_digest": "sha256:79d9dd98a05702c34b093e7bc572f2d2b12f39e0f50dfcc38ded57d129b0c8c2",
+            "bundle_digest": "sha256:2b20254bf06da151727e80c8aa9e306ed36217eeeebd0099a4094ef622917e53",
             "slot_index": 0
           }
         ]
@@ -138,9 +138,9 @@
       "files": {
         "intent.md": "sha256:8db99afde52a34de19086eee818397c2762c1d16b070e0ccb713a893bc6d8285",
         "tests/public.json": "sha256:99beafd92e5645b5dc25b2d110ed6f99de0bafa1dc7a061d11c90594e81b1cca",
-        "x86_64/code.hex": "sha256:68dc01eabb41170dd7a3ca9c902173a3b5c5a906f707e58399ac59fadb34b2f0"
+        "x86_64/code.hex": "sha256:ad53b57acc41e29eaaa5d507c49f07599ea041a68041559e26017c79dec5df22"
       },
-      "bundle_digest": "sha256:b641ab007792558cbec29be8c0a82643d2eb8e514e11eb2eb04f0373e9d6f107",
+      "bundle_digest": "sha256:4ba52177f60732432a9f5dcab946227a796a08bcab17761b5c86c82ba2bd04c3",
       "tests_digest": "sha256:6758bb2498f3b03526f92df17d37e8db988e40f31f1b4634b42cb0187a610159"
     },
     "arm64": {
@@ -284,17 +284,17 @@
           {
             "id": "video-arm64/ebml_elem_hdr_parse",
             "version": "0.0.0",
-            "bundle_digest": "sha256:ac504996f39ab95ed100a221865c30d5cce1c893413007d086d9554fb68fe88b",
+            "bundle_digest": "sha256:89ec8c35e4bf4f5517db1945a47b54a08fddeafb40f31fd500dc6b2e3a4f0c6e",
             "slot_index": 0
           }
         ]
       },
       "files": {
-        "arm64/code.hex": "sha256:539fb18cf7505e90c15dceb0fb7360bcad9e69a8d09120fec07f2c30da4f8bd9",
+        "arm64/code.hex": "sha256:22b9ff7918ac9ef63527cec1d2367a804db1c15c7797ff5e116daa5b6b98c8b2",
         "intent.md": "sha256:8db99afde52a34de19086eee818397c2762c1d16b070e0ccb713a893bc6d8285",
         "tests/public.json": "sha256:99beafd92e5645b5dc25b2d110ed6f99de0bafa1dc7a061d11c90594e81b1cca"
       },
-      "bundle_digest": "sha256:a3bf2ce14c0cbec43e9fdc454ed1a37ae9457407aad972f1ba5a2b18154785e0",
+      "bundle_digest": "sha256:baafa83da0c53f5780e4fd36f60b0b7675d7b47d4d9898b71b29904455571241",
       "tests_digest": "sha256:6758bb2498f3b03526f92df17d37e8db988e40f31f1b4634b42cb0187a610159"
     },
     "wasm32": {
@@ -357,19 +357,19 @@
           {
             "id": "video-wasm/ebml_elem_hdr_parse",
             "version": "0.0.0",
-            "bundle_digest": "sha256:17605a192f35c437fc45555cc02298cecabbcf63927af19c33b6ca4e873d3dc6",
+            "bundle_digest": "sha256:eec841ffc35456c844c955cc2897f7b72ac3a056d8f10163f3e1744641719ed9",
             "slot_index": 0
           }
         ]
       },
       "files": {
         "intent.md": "sha256:8db99afde52a34de19086eee818397c2762c1d16b070e0ccb713a893bc6d8285",
-        "wasm32/code.hex": "sha256:a904a87c2729621920ee7ac796044a797878f37a5381960189753426bc48d49a",
+        "wasm32/code.hex": "sha256:c3f71de6a213d33aeea0bc34729573933af53b57a4c7cfda09f98dabb58c56c2",
         "wasm32/proof.json": "sha256:1a93b77323d0a6bd7fae8827fe996c40ef0ab36bb1274283abbe2bc00301af56",
         "wasm32/spec.json": "sha256:14479aff96143fcd4988ff579fa22def9eeaae6c8891544147d5d1a69277cb81",
         "wasm32/tests/public.json": "sha256:52d8088bbc5a56b8848623ac3803910e2ec6b763bc484e1e762820ca3bc7f11a"
       },
-      "bundle_digest": "sha256:adf155a048bd8f07c330159286e1ce646dc56e9d1e8f9dd010fb2e4fd8efb4e4",
+      "bundle_digest": "sha256:bcd8f600dd119ba5bd29ee0110f2c38b0a73ef66b3e4d3b1719244764a60b200",
       "tests_digest": "sha256:d92a9a2ef2c1c88ea7c5e6d5fc98ee7cd50494da7a900caeff7cc5094d8453ec",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint src/cues_out): cue_cnt in {-1, 0..2048}, OOB -> -1 + mem_unchanged_all, len == 0 -> 0 + mem_unchanged_all, exact 13-byte CuePoint decode witness (CueTime=5, CueTrack=1, CueClusterPosition=42 -> cue_cnt=1, cues_out[0..31]=(5, 42, 0, 1, 0)), and termination of the monotone EBML loop and all 4 VINT/BE-uint inner loops; multi-cue tables and unknown elements are additionally verified by the concrete test suite."
     }

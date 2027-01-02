@@ -1,46 +1,46 @@
 ; x86_64 SysV leaf: img/ripple_normal_disp_q8(rdi=x, rsi=dy, rdx=phase, rcx=amp_shift) -> rax
-0000: 6b c6 03                ; imul eax, esi, 3
-0003: 01 f8                   ; add eax, edi
-0005: 01 d0                   ; add eax, edx
-0007: 41 89 c0                ; mov r8d, eax
-000a: 01 d7                   ; add edi, edx
-000c: 01 ff                   ; add edi, edi
-000e: 83 e0 1f                ; and eax, 31
-0011: 8d 50 e0                ; lea edx, [rax - 32]
-0014: f7 da                   ; neg edx
-0016: 0f af d0                ; imul edx, eax
-0019: d1 ea                   ; shr edx, 1
-001b: 89 d0                   ; mov eax, edx
-001d: f7 d8                   ; neg eax
-001f: 41 83 e0 20             ; and r8d, 32
-0023: 0f 45 d0                ; cmovnz edx, eax
-0026: 41 89 d1                ; mov r9d, edx
-0029: 6b c6 05                ; imul eax, esi, 5
-002c: 01 f8                   ; add eax, edi
-002e: 41 89 c0                ; mov r8d, eax
-0031: 83 e0 1f                ; and eax, 31
-0034: 8d 78 e0                ; lea edi, [rax - 32]
-0037: f7 df                   ; neg edi
-0039: 0f af f8                ; imul edi, eax
-003c: c1 ef 02                ; shr edi, 2
-003f: 89 f8                   ; mov eax, edi
-0041: f7 d8                   ; neg eax
-0043: 41 83 e0 20             ; and r8d, 32
-0047: 0f 45 f8                ; cmovnz edi, eax
-004a: 44 01 cf                ; add edi, r9d
-004d: b8 c0 00 00 00          ; mov eax, 192
-0052: 01 c7                   ; add edi, eax
-0054: 83 c1 04                ; add ecx, 4
-0057: d3 ef                   ; shr edi, cl
-0059: d3 e8                   ; shr eax, cl
-005b: 29 c7                   ; sub edi, eax
-005d: 0f b7 c7                ; movzx eax, di
-0060: d1 ee                   ; shr esi, 1
-0062: ba f0 00 00 00          ; mov edx, 240
-0067: 29 f2                   ; sub edx, esi
-0069: b9 10 00 00 00          ; mov ecx, 16
-006e: 83 fa 10                ; cmp edx, 16
-0071: 0f 4c d1                ; cmovl edx, ecx
-0074: c1 e2 10                ; shl edx, 16
-0077: 09 d0                   ; or eax, edx
-0079: c3                      ; ret
+0000: 6b c6 03
+0003: 01 f8
+0005: 01 d0
+0007: 41 89 c0
+000a: 01 d7
+000c: 01 ff
+000e: 83 e0 1f
+0011: 8d 50 e0
+0014: f7 da
+0016: 0f af d0
+0019: d1 ea
+001b: 89 d0
+001d: f7 d8
+001f: 41 83 e0 20
+0023: 0f 45 d0
+0026: 41 89 d1
+0029: 6b c6 05
+002c: 01 f8
+002e: 41 89 c0
+0031: 83 e0 1f
+0034: 8d 78 e0
+0037: f7 df
+0039: 0f af f8
+003c: c1 ef 02
+003f: 89 f8
+0041: f7 d8
+0043: 41 83 e0 20
+0047: 0f 45 f8
+004a: 44 01 cf
+004d: b8 c0 00 00 00
+0052: 01 c7
+0054: 83 c1 04
+0057: d3 ef
+0059: d3 e8
+005b: 29 c7
+005d: 0f b7 c7
+0060: d1 ee
+0062: ba f0 00 00 00
+0067: 29 f2
+0069: b9 10 00 00 00
+006e: 83 fa 10
+0071: 0f 4c d1
+0074: c1 e2 10
+0077: 09 d0
+0079: c3

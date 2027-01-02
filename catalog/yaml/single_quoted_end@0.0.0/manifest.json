@@ -103,11 +103,11 @@
       "files": {
         "intent.md": "sha256:065485e980560157835cb1c852abed10f5ae54804f0298cf1eeed714b437ca65",
         "tests/public.json": "sha256:9ff1ad989e6f2db26acb26e902bd9b4223fde6f7ea1850376113674d6805a920",
-        "x86_64/code.hex": "sha256:38a8b1fb929e701df6fec03456eec8332ffe6afc5b5dbeebf0cef1d9f8a85666",
+        "x86_64/code.hex": "sha256:ab4afde3b55e54e3372a85e3094d36a88464b3828961f60e341d11b4433818ec",
         "x86_64/proof.json": "sha256:f538da537f2902ccfa14c7f3c7e2a5f4a91ae359b7421978c0178dc8422bc2e2",
         "x86_64/spec.json": "sha256:195ec393b7730a7c960020b3ff5ef9eb7d74457cce8e725ab250313db5649ab7"
       },
-      "bundle_digest": "sha256:edeb88710e30af71267c290a6589ac1a52b47ac57ed3d0304f7b88648001c13e",
+      "bundle_digest": "sha256:a7f24db4c6910b43202b2e82692034871bd635c75bea7ec8840b985b91d1b0d1",
       "tests_digest": "sha256:8cb2c675767d3953d552c8257dcf60637d7e80991d181f74b6d971f44c222e67",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, x86_64): mem_unchanged_all, off == -1 or (2 <= off <= len && buf[0] == '\\'' && buf[off-1] == '\\''), short/non-quote rejection, exact witnesses for '', 'x, 'x', and escaped '''', and loop termination; longer escaped strings are additionally verified by the concrete test suite."
     },
@@ -223,13 +223,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:6deb098a938e147413108efe009f91582712dab8cdd62edd8de3237915554d58",
+        "arm64/code.hex": "sha256:866e426a2b4a2aba63e428c012da26865d10d586e24e1466a41f5a352703c62c",
         "arm64/proof.json": "sha256:5b8e5a70a5cfebbb7cf1f322ed01daa7fd6e6d011c635482240d1a5d0198605e",
         "arm64/spec.json": "sha256:195ec393b7730a7c960020b3ff5ef9eb7d74457cce8e725ab250313db5649ab7",
         "intent.md": "sha256:065485e980560157835cb1c852abed10f5ae54804f0298cf1eeed714b437ca65",
         "tests/public.json": "sha256:9ff1ad989e6f2db26acb26e902bd9b4223fde6f7ea1850376113674d6805a920"
       },
-      "bundle_digest": "sha256:aa224e0a1235577103fe55a4f146e0d6b171515028525a508516c0a2143518b4",
+      "bundle_digest": "sha256:bd43920ef1a1212462de92873eb066e722f5366760c0f47724c394641011eb27",
       "tests_digest": "sha256:8cb2c675767d3953d552c8257dcf60637d7e80991d181f74b6d971f44c222e67",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, arm64): mem_unchanged_all, off == -1 or (2 <= off <= len && buf[0] == '\\'' && buf[off-1] == '\\''), short/non-quote rejection, exact witnesses for '', 'x, 'x', and escaped '''', and loop termination; longer escaped strings are additionally verified by the concrete test suite."
     },
@@ -285,12 +285,12 @@
       },
       "files": {
         "intent.md": "sha256:065485e980560157835cb1c852abed10f5ae54804f0298cf1eeed714b437ca65",
-        "wasm32/code.hex": "sha256:941cd0073467a05518ccca794f87addafe966a920c8545c91b0a3ce91b2a4e6e",
+        "wasm32/code.hex": "sha256:6fc1e0906da220eb9e8f413378860851bceff433ceba95bbf0f4069de7422960",
         "wasm32/proof.json": "sha256:db3ed0995f1da56b5b50eb9e69f87cf409381a0ba3073fdd476e21b485d6e078",
         "wasm32/spec.json": "sha256:f4a9dec554086cfa44be231d249eca4cbd0b450c9777ee7274c9dc29be25a2fe",
         "wasm32/tests/public.json": "sha256:49eaa27f07ad42310fe68fc32d34bec0de00b243914826bbe25ac723aa5d6a58"
       },
-      "bundle_digest": "sha256:672e2fabe6cd6e4782b901ae128011194f36dc36ede4f07896d3f7c56d427e09",
+      "bundle_digest": "sha256:4438dee0c4e7f7b31f68a284dabfdf252a6b6f474d2c13e00b92e15696c5f3cc",
       "tests_digest": "sha256:46e8c156c154c2d141a7117c47157ff9acf3171ac121f10f81cbdb3b91f30067",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32): mem_unchanged_all, OOB -> -1, off == -1 or (2 <= off <= len && buf[0] == '\\'' && buf[off-1] == '\\''), short/non-quote rejection, exact witnesses for '', 'x, 'x', and escaped '''', and loop termination; longer escaped strings are additionally verified by the concrete test suite."
     }

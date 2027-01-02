@@ -14,4 +14,4 @@
 003b: 01                                                       ; 1 body
 003c: 14                                                       ; body size
 003d: 00                                                       ; 0 locals
-003e: 20 00 41 ff ff ff ff 07 71 41 01 6b 41 fe ff ff 03 4d 0b ; ((bits & 0x7fffffff) - 1) <=u 0x007ffffe, end
+003e: 20 00 41 ff ff ff ff 07 71 41 01 6b 41 fe ff ff 03 4d 0b

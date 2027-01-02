@@ -1,18 +1,18 @@
 ; hash-arm64/fnv1a_64 (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = buf, x1 = len -> x0 = 64-bit FNV-1a hash
-0000: a2 64 84 d2 ; movz x2, #0x2325
-0004: 42 84 b0 f2 ; movk x2, #0x8422, lsl #16
-0008: 82 9c d3 f2 ; movk x2, #0x9ce4, lsl #32
-000c: 42 7e f9 f2 ; movk x2, #0xcbf2, lsl #48
-0010: 63 36 80 d2 ; movz x3, #0x01b3
-0014: 03 20 c0 f2 ; movk x3, #0x0100, lsl #32
-0018: 04 00 80 d2 ; movz x4, #0
-001c: 9f 00 01 eb ; loop: cmp x4, x1
-0020: c2 00 00 54 ; b.hs done
-0024: 05 68 64 38 ; ldrb w5, [x0, x4]
-0028: 42 00 05 ca ; eor x2, x2, x5
-002c: 42 7c 03 9b ; mul x2, x2, x3
-0030: 84 04 00 91 ; add x4, x4, #1
-0034: fa ff ff 17 ; b loop
-0038: e0 03 02 aa ; done: mov x0, x2
-003c: c0 03 5f d6 ; ret
+0000: a2 64 84 d2
+0004: 42 84 b0 f2
+0008: 82 9c d3 f2
+000c: 42 7e f9 f2
+0010: 63 36 80 d2
+0014: 03 20 c0 f2
+0018: 04 00 80 d2
+001c: 9f 00 01 eb
+0020: c2 00 00 54
+0024: 05 68 64 38
+0028: 42 00 05 ca
+002c: 42 7c 03 9b
+0030: 84 04 00 91
+0034: fa ff ff 17
+0038: e0 03 02 aa
+003c: c0 03 5f d6

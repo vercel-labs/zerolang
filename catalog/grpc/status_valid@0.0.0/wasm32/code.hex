@@ -14,4 +14,4 @@
 0037: 01                                                             ; 1 body
 0038: 07                                                             ; body size
 0039: 00                                                             ; 0 locals
-003a: 20 00 41 10 4d 0b                                              ; return code <=u 16; end
+003a: 20 00 41 10 4d 0b

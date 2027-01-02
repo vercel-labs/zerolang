@@ -1,23 +1,23 @@
 ; http/content_length_parse (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = decimal Content-Length (0..9999999999999999) or -1
 ; rcx=i, rax=acc, edx=d
-0000: 48 85 f6             ; test rsi, rsi
-0003: 74 2b                ; je err
-0005: 48 83 fe 0f          ; cmp rsi, 15
-0009: 77 25                ; ja err
-000b: 31 c0                ; xor eax, eax
-000d: 31 c9                ; xor ecx, ecx
-000f: 48 39 f1             ; loop: cmp rcx, rsi
-0012: 73 1b                ; jae done
-0014: 0f b6 14 0f          ; movzx edx, byte ptr [rdi + rcx]
-0018: 83 ea 30             ; sub edx, 0x30
-001b: 83 fa 09             ; cmp edx, 9
-001e: 77 10                ; ja err
-0020: 48 8d 04 80          ; lea rax, [rax + rax*4]
-0024: 48 01 c0             ; add rax, rax
-0027: 48 01 d0             ; add rax, rdx
-002a: 48 ff c1             ; inc rcx
-002d: eb e0                ; jmp loop
-002f: c3                   ; done: ret
-0030: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
-0037: c3                   ; ret
+0000: 48 85 f6
+0003: 74 2b
+0005: 48 83 fe 0f
+0009: 77 25
+000b: 31 c0
+000d: 31 c9
+000f: 48 39 f1
+0012: 73 1b
+0014: 0f b6 14 0f
+0018: 83 ea 30
+001b: 83 fa 09
+001e: 77 10
+0020: 48 8d 04 80
+0024: 48 01 c0
+0027: 48 01 d0
+002a: 48 ff c1
+002d: eb e0
+002f: c3
+0030: 48 c7 c0 ff ff ff ff
+0037: c3

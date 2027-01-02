@@ -1,29 +1,29 @@
 ; html/tag_end_off (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = offset of closing '>' (1..len-1), or -1
-0000: 48 83 fe 02          ; cmp rsi, 2
-0004: 72 3a                ; jb err (0x40)
-0006: 0f b6 07             ; movzx eax, byte ptr [rdi]
-0009: 83 f8 3c             ; cmp eax, 60
-000c: 75 32                ; jne err (0x40)
-000e: b8 01 00 00 00       ; mov eax, 1
-0013: 31 c9                ; xor ecx, ecx
-0015: 48 39 f0             ; loop: cmp rax, rsi
-0018: 73 26                ; jae err (0x40)
-001a: 0f b6 14 07          ; movzx edx, byte ptr [rdi + rax]
-001e: 85 c9                ; test ecx, ecx
-0020: 75 13                ; jne in_quote (0x35)
-0022: 83 fa 3e             ; cmp edx, 62
-0025: 74 20                ; je done (0x47)
-0027: 83 fa 22             ; cmp edx, 34
-002a: 74 05                ; je set_q (0x31)
-002c: 83 fa 27             ; cmp edx, 39
-002f: 75 0a                ; jne next (0x3b)
-0031: 89 d1                ; set_q: mov ecx, edx
-0033: eb 06                ; jmp next (0x3b)
-0035: 39 ca                ; in_quote: cmp edx, ecx
-0037: 75 02                ; jne next (0x3b)
-0039: 31 c9                ; xor ecx, ecx
-003b: 48 ff c0             ; next: inc rax
-003e: eb d5                ; jmp loop (0x15)
-0040: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
-0047: c3                   ; done: ret
+0000: 48 83 fe 02
+0004: 72 3a
+0006: 0f b6 07
+0009: 83 f8 3c
+000c: 75 32
+000e: b8 01 00 00 00
+0013: 31 c9
+0015: 48 39 f0
+0018: 73 26
+001a: 0f b6 14 07
+001e: 85 c9
+0020: 75 13
+0022: 83 fa 3e
+0025: 74 20
+0027: 83 fa 22
+002a: 74 05
+002c: 83 fa 27
+002f: 75 0a
+0031: 89 d1
+0033: eb 06
+0035: 39 ca
+0037: 75 02
+0039: 31 c9
+003b: 48 ff c0
+003e: eb d5
+0040: 48 c7 c0 ff ff ff ff
+0047: c3

@@ -1,42 +1,42 @@
 ; grpc/timeout_parse_val (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = parsed 1..8 digit gRPC timeout value (0..99999999) if valid trailing unit, else -1
-0000: 48 83 fe 02       ; cmp rsi, 2
-0004: 72 5b             ; jb fail (0061)
-0006: 48 83 fe 09       ; cmp rsi, 9
-000a: 77 55             ; ja fail (0061)
-000c: 48 8d 4e ff       ; lea rcx, [rsi - 1]
-0010: 48 39 f1          ; cmp rcx, rsi
-0013: 73 4c             ; jae fail (0061)
-0015: 0f b6 04 0f       ; movzx eax, byte ptr [rdi + rcx]
-0019: 3c 48             ; cmp al, 0x48
-001b: 74 14             ; je unit_ok (0031)
-001d: 3c 4d             ; cmp al, 0x4d
-001f: 74 10             ; je unit_ok (0031)
-0021: 3c 53             ; cmp al, 0x53
-0023: 74 0c             ; je unit_ok (0031)
-0025: 3c 6d             ; cmp al, 0x6d
-0027: 74 08             ; je unit_ok (0031)
-0029: 3c 75             ; cmp al, 0x75
-002b: 74 04             ; je unit_ok (0031)
-002d: 3c 6e             ; cmp al, 0x6e
-002f: 75 30             ; jne fail (0061)
-0031: 31 c0             ; unit_ok: xor eax, eax
-0033: 31 d2             ; xor edx, edx
-0035: 48 39 ca          ; loop: cmp rdx, rcx
-0038: 73 1f             ; jae done (0059)
-003a: 48 39 f2          ; cmp rdx, rsi
-003d: 73 22             ; jae fail (0061)
-003f: 44 0f b6 04 17    ; movzx r8d, byte ptr [rdi + rdx]
-0044: 41 83 e8 30       ; sub r8d, 0x30
-0048: 41 83 f8 09       ; cmp r8d, 9
-004c: 77 13             ; ja fail (0061)
-004e: 6b c0 0a          ; imul eax, eax, 10
-0051: 44 01 c0          ; add eax, r8d
-0054: 48 ff c2          ; inc rdx
-0057: eb dc             ; jmp loop (0035)
-0059: 3d ff e0 f5 05    ; done: cmp eax, 99999999
-005e: 77 01             ; ja fail (0061)
-0060: c3                ; ret
-0061: 31 c0             ; fail: xor eax, eax
-0063: 48 ff c8          ; dec rax
-0066: c3                ; ret
+0000: 48 83 fe 02
+0004: 72 5b
+0006: 48 83 fe 09
+000a: 77 55
+000c: 48 8d 4e ff
+0010: 48 39 f1
+0013: 73 4c
+0015: 0f b6 04 0f
+0019: 3c 48
+001b: 74 14
+001d: 3c 4d
+001f: 74 10
+0021: 3c 53
+0023: 74 0c
+0025: 3c 6d
+0027: 74 08
+0029: 3c 75
+002b: 74 04
+002d: 3c 6e
+002f: 75 30
+0031: 31 c0
+0033: 31 d2
+0035: 48 39 ca
+0038: 73 1f
+003a: 48 39 f2
+003d: 73 22
+003f: 44 0f b6 04 17
+0044: 41 83 e8 30
+0048: 41 83 f8 09
+004c: 77 13
+004e: 6b c0 0a
+0051: 44 01 c0
+0054: 48 ff c2
+0057: eb dc
+0059: 3d ff e0 f5 05
+005e: 77 01
+0060: c3
+0061: 31 c0
+0063: 48 ff c8
+0066: c3

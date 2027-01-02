@@ -1,48 +1,48 @@
 ; gzip/header_end_off (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = byte offset of DEFLATE payload after RFC 1952 §2.3.1 header (10..len), or -1
 ; rcx=off, edx=flg, eax=tmp
-0000: 48 83 fe 0a    ; cmp rsi, 10
-0004: 72 71          ; jb fail
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 89 c2          ; mov edx, eax
-000a: c1 ea 18       ; shr edx, 24
-000d: 25 ff ff ff 00 ; and eax, 0xffffff
-0012: 3d 1f 8b 08 00 ; cmp eax, 0x088b1f
-0017: 75 5e          ; jne fail
-0019: 83 fa 1f       ; cmp edx, 0x1f
-001c: 77 59          ; ja fail
-001e: b9 0a 00 00 00 ; mov ecx, 10
-0023: f6 c2 04       ; test dl, 4
-0026: 74 13          ; jz chk_fname
-0028: 48 83 fe 0c    ; cmp rsi, 12
-002c: 72 49          ; jb fail
-002e: 0f b7 47 0a    ; movzx eax, word ptr [rdi + 10]
-0032: 48 8d 48 0c    ; lea rcx, [rax + 12]
-0036: 48 39 f1       ; cmp rcx, rsi
-0039: 77 3c          ; ja fail
-003b: f6 c2 08       ; chk_fname: test dl, 8
-003e: 74 10          ; jz chk_fcmt
-0040: 48 39 f1       ; fn_loop: cmp rcx, rsi
-0043: 73 32          ; jae fail
-0045: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-0049: 48 ff c1       ; inc rcx
-004c: 85 c0          ; test eax, eax
-004e: 75 f0          ; jnz fn_loop
-0050: f6 c2 10       ; chk_fcmt: test dl, 0x10
-0053: 74 10          ; jz chk_hcrc
-0055: 48 39 f1       ; fc_loop: cmp rcx, rsi
-0058: 73 1d          ; jae fail
-005a: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-005e: 48 ff c1       ; inc rcx
-0061: 85 c0          ; test eax, eax
-0063: 75 f0          ; jnz fc_loop
-0065: f6 c2 02       ; chk_hcrc: test dl, 2
-0068: 74 09          ; jz ok
-006a: 48 83 c1 02    ; add rcx, 2
-006e: 48 39 f1       ; cmp rcx, rsi
-0071: 77 04          ; ja fail
-0073: 48 89 c8       ; ok: mov rax, rcx
-0076: c3             ; ret
-0077: 31 c0          ; fail: xor eax, eax
-0079: 48 ff c8       ; dec rax
-007c: c3             ; ret
+0000: 48 83 fe 0a
+0004: 72 71
+0006: 8b 07
+0008: 89 c2
+000a: c1 ea 18
+000d: 25 ff ff ff 00
+0012: 3d 1f 8b 08 00
+0017: 75 5e
+0019: 83 fa 1f
+001c: 77 59
+001e: b9 0a 00 00 00
+0023: f6 c2 04
+0026: 74 13
+0028: 48 83 fe 0c
+002c: 72 49
+002e: 0f b7 47 0a
+0032: 48 8d 48 0c
+0036: 48 39 f1
+0039: 77 3c
+003b: f6 c2 08
+003e: 74 10
+0040: 48 39 f1
+0043: 73 32
+0045: 0f b6 04 0f
+0049: 48 ff c1
+004c: 85 c0
+004e: 75 f0
+0050: f6 c2 10
+0053: 74 10
+0055: 48 39 f1
+0058: 73 1d
+005a: 0f b6 04 0f
+005e: 48 ff c1
+0061: 85 c0
+0063: 75 f0
+0065: f6 c2 02
+0068: 74 09
+006a: 48 83 c1 02
+006e: 48 39 f1
+0071: 77 04
+0073: 48 89 c8
+0076: c3
+0077: 31 c0
+0079: 48 ff c8
+007c: c3

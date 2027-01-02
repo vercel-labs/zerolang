@@ -1,21 +1,21 @@
 ; rat/dec_round_half_even_u64 (linux-x86_64, zerolang-leaf-v1)
 ; rdi=q, rsi=rem, rdx=div -> rax = 1 if round up (half-to-even), 0 if stay, -1 if div==0 or rem>=div
-0000: 48 85 d2       ; test rdx, rdx
-0003: 74 21          ; jz fail
-0005: 48 39 d6       ; cmp rsi, rdx
-0008: 73 1c          ; jae fail
-000a: 48 89 d0       ; mov rax, rdx
-000d: 48 29 f0       ; sub rax, rsi
-0010: 48 39 c6       ; cmp rsi, rax
-0013: 77 0b          ; ja ret1
-0015: 72 06          ; jb ret0
-0017: 89 f8          ; mov eax, edi
-0019: a8 01          ; test al, 1
-001b: 75 03          ; jnz ret1
-001d: 31 c0          ; ret0: xor eax, eax
-001f: c3             ; ret
-0020: b8 01 00 00 00 ; ret1: mov eax, 1
-0025: c3             ; ret
-0026: 31 c0          ; fail: xor eax, eax
-0028: 48 ff c8       ; dec rax
-002b: c3             ; ret
+0000: 48 85 d2
+0003: 74 21
+0005: 48 39 d6
+0008: 73 1c
+000a: 48 89 d0
+000d: 48 29 f0
+0010: 48 39 c6
+0013: 77 0b
+0015: 72 06
+0017: 89 f8
+0019: a8 01
+001b: 75 03
+001d: 31 c0
+001f: c3
+0020: b8 01 00 00 00
+0025: c3
+0026: 31 c0
+0028: 48 ff c8
+002b: c3

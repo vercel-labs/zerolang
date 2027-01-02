@@ -1,20 +1,20 @@
 ; md/is_blank_line (linux-x86_64, zerolang-leaf-v1)
 ; rdi = line, rsi = len -> rax = 1 if every byte is SP/HTAB/CR/LF, else 0
-0000: 31 c9          ; xor ecx, ecx
-0002: 48 39 f1       ; loop: cmp rcx, rsi
-0005: 73 19          ; jae ret_one
-0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-000b: 3c 20          ; cmp al, 0x20
-000d: 74 0c          ; je next
-000f: 3c 09          ; cmp al, 0x09
-0011: 74 08          ; je next
-0013: 3c 0a          ; cmp al, 0x0a
-0015: 74 04          ; je next
-0017: 3c 0d          ; cmp al, 0x0d
-0019: 75 0b          ; jne ret_zero
-001b: 48 ff c1       ; next: inc rcx
-001e: eb e2          ; jmp loop
-0020: b8 01 00 00 00 ; ret_one: mov eax, 1
-0025: c3             ; ret
-0026: 31 c0          ; ret_zero: xor eax, eax
-0028: c3             ; ret
+0000: 31 c9
+0002: 48 39 f1
+0005: 73 19
+0007: 0f b6 04 0f
+000b: 3c 20
+000d: 74 0c
+000f: 3c 09
+0011: 74 08
+0013: 3c 0a
+0015: 74 04
+0017: 3c 0d
+0019: 75 0b
+001b: 48 ff c1
+001e: eb e2
+0020: b8 01 00 00 00
+0025: c3
+0026: 31 c0
+0028: c3

@@ -1,18 +1,18 @@
 ; bmp/gif_version_kind (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 6 and buf[0..6] == "GIF87a", 2 if "GIF89a", else 0
-0000: 48 83 fe 06    ; cmp rsi, 6
-0004: 72 1b          ; jb ret0
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d 47 49 46 38 ; cmp eax, 0x38464947
-000d: 75 12          ; jne ret0
-000f: 0f b7 47 04    ; movzx eax, word ptr [rdi + 4]
-0013: 3d 37 61 00 00 ; cmp eax, 0x6137
-0018: 74 0a          ; je ret1
-001a: 3d 39 61 00 00 ; cmp eax, 0x6139
-001f: 74 09          ; je ret2
-0021: 31 c0          ; ret0: xor eax, eax
-0023: c3             ; ret
-0024: b8 01 00 00 00 ; ret1: mov eax, 1
-0029: c3             ; ret
-002a: b8 02 00 00 00 ; ret2: mov eax, 2
-002f: c3             ; ret
+0000: 48 83 fe 06
+0004: 72 1b
+0006: 8b 07
+0008: 3d 47 49 46 38
+000d: 75 12
+000f: 0f b7 47 04
+0013: 3d 37 61 00 00
+0018: 74 0a
+001a: 3d 39 61 00 00
+001f: 74 09
+0021: 31 c0
+0023: c3
+0024: b8 01 00 00 00
+0029: c3
+002a: b8 02 00 00 00
+002f: c3

@@ -1,26 +1,26 @@
 ; pb/len_delim_total (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len (<= 4096) -> rax = prefix_len + payload_len (1..len) if complete, else -1
-0000: 48 85 f6    ; test rsi, rsi
-0003: 74 31       ; jz fail
-0005: 0f b6 07    ; movzx eax, byte ptr [rdi]
-0008: 3c 7f       ; cmp al, 0x7f
-000a: 77 09       ; ja two
-000c: 48 ff c0    ; inc rax
-000f: 48 39 f0    ; cmp rax, rsi
-0012: 77 22       ; ja fail
-0014: c3          ; ret
-0015: 48 83 fe 02 ; two: cmp rsi, 2
-0019: 72 1b       ; jb fail
-001b: 0f b6 4f 01 ; movzx ecx, byte ptr [rdi + 1]
-001f: 83 f9 1f    ; cmp ecx, 0x1f
-0022: 77 12       ; ja fail
-0024: 83 e0 7f    ; and eax, 0x7f
-0027: c1 e1 07    ; shl ecx, 7
-002a: 09 c8       ; or eax, ecx
-002c: 48 83 c0 02 ; add rax, 2
-0030: 48 39 f0    ; cmp rax, rsi
-0033: 77 01       ; ja fail
-0035: c3          ; ret
-0036: 31 c0       ; fail: xor eax, eax
-0038: 48 ff c8    ; dec rax
-003b: c3          ; ret
+0000: 48 85 f6
+0003: 74 31
+0005: 0f b6 07
+0008: 3c 7f
+000a: 77 09
+000c: 48 ff c0
+000f: 48 39 f0
+0012: 77 22
+0014: c3
+0015: 48 83 fe 02
+0019: 72 1b
+001b: 0f b6 4f 01
+001f: 83 f9 1f
+0022: 77 12
+0024: 83 e0 7f
+0027: c1 e1 07
+002a: 09 c8
+002c: 48 83 c0 02
+0030: 48 39 f0
+0033: 77 01
+0035: c3
+0036: 31 c0
+0038: 48 ff c8
+003b: c3

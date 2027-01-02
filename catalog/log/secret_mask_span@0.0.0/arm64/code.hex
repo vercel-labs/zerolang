@@ -1,24 +1,24 @@
 ; log-arm64/secret_mask_span (linux-aarch64, zerolang-func-arm64-v2)
 ; x0 = src, x1 = src_len, x2 = keep_tail, x3 = out, x4 = out_cap -> x0 = src_len or -1
-0000: 9f 00 01 eb  ; cmp x4, x1
-0004: 63 02 00 54  ; b.lo fail (0050)
-0008: e5 03 01 aa  ; mov x5, x1
-000c: 3f 00 02 eb  ; cmp x1, x2
-0010: 49 00 00 54  ; b.ls start (0018)
-0014: 25 00 02 cb  ; sub x5, x1, x2
-0018: 06 00 80 d2  ; start: movz x6, #0
-001c: df 00 01 eb  ; loop: cmp x6, x1
-0020: 42 01 00 54  ; b.hs done (0048)
-0024: 07 68 66 38  ; ldrb w7, [x0, x6]
-0028: df 00 05 eb  ; cmp x6, x5
-002c: 42 00 00 54  ; b.hs write_out (0034)
-0030: 47 05 80 52  ; movz w7, #0x2a
-0034: df 00 04 eb  ; write_out: cmp x6, x4
-0038: 82 00 00 54  ; b.hs done (0048)
-003c: 67 68 26 38  ; strb w7, [x3, x6]
-0040: c6 04 00 91  ; add x6, x6, #1
-0044: f6 ff ff 17  ; b loop (001c)
-0048: e0 03 01 aa  ; done: mov x0, x1
-004c: c0 03 5f d6  ; ret
-0050: 00 00 80 92  ; fail: movn x0, #0
-0054: c0 03 5f d6  ; ret
+0000: 9f 00 01 eb
+0004: 63 02 00 54
+0008: e5 03 01 aa
+000c: 3f 00 02 eb
+0010: 49 00 00 54
+0014: 25 00 02 cb
+0018: 06 00 80 d2
+001c: df 00 01 eb
+0020: 42 01 00 54
+0024: 07 68 66 38
+0028: df 00 05 eb
+002c: 42 00 00 54
+0030: 47 05 80 52
+0034: df 00 04 eb
+0038: 82 00 00 54
+003c: 67 68 26 38
+0040: c6 04 00 91
+0044: f6 ff ff 17
+0048: e0 03 01 aa
+004c: c0 03 5f d6
+0050: 00 00 80 92
+0054: c0 03 5f d6

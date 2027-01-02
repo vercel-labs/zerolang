@@ -125,9 +125,9 @@
       "files": {
         "intent.md": "sha256:fe9e514bf9f7fafd866ce44c17c515f6fe1e34aed10e46a4d0d92b7e62d06a14",
         "tests/public.json": "sha256:d469db758576b80520d5452691da83830406fe78529666b31ce9f31b89ff26ca",
-        "x86_64/code.hex": "sha256:bafe323966a95837377f52e4ae98b5844cccadddb31f737b280b24706738367b"
+        "x86_64/code.hex": "sha256:892d137ba55feaa925579586e445f0e24b1917109f9f7a5857906f62779d3790"
       },
-      "bundle_digest": "sha256:45cc45c933fc45da110e73c03a6d75fe0955ffbf923297a5cdd81910fd3ff6fe",
+      "bundle_digest": "sha256:9ffd10b8e8164270f6a99f92a0abe7d4738a37adeb769d9937ee5474f580ceca",
       "tests_digest": "sha256:62f75a50b5666b3ec54bcd251e39f70d35843abe1d5474de157a377aa730b50a"
     },
     "arm64": {
@@ -280,11 +280,11 @@
       },
       "proof_notes": "Verified arm64 implementation of geom/halfedge_build_twins@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
-        "arm64/code.hex": "sha256:5e05226b5f2e8d1cae995fd2de9b1ae71764ec46b1fa9b9e3276a78418d42ff6",
+        "arm64/code.hex": "sha256:de8d7a1a3c1f30bdbbc1011bac43d732e939d9026181af7875e67cbe1321db8c",
         "intent.md": "sha256:fe9e514bf9f7fafd866ce44c17c515f6fe1e34aed10e46a4d0d92b7e62d06a14",
         "tests/public.json": "sha256:d469db758576b80520d5452691da83830406fe78529666b31ce9f31b89ff26ca"
       },
-      "bundle_digest": "sha256:02529ee48576525ca38040ef4103141d94fe93c4dc217daa42045296206a13ea",
+      "bundle_digest": "sha256:d37a9236edee05071a2522a40da2c00ec9f652c47d5b20d3359ff6b0a79167be",
       "tests_digest": "sha256:62f75a50b5666b3ec54bcd251e39f70d35843abe1d5474de157a377aa730b50a"
     },
     "wasm32": {
@@ -335,12 +335,12 @@
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): matched in {-1, 0..n_he}, n_he == 0 -> 0 + mem_unchanged_all, OOB -> -1 + mem_unchanged_all, exact 2-halfedge twin matching witness (he[0].twin=1, he[1].twin=0, matched=1), and termination of init/outer/inner loops; larger meshes are additionally verified by the concrete test suite.",
       "files": {
         "intent.md": "sha256:fe9e514bf9f7fafd866ce44c17c515f6fe1e34aed10e46a4d0d92b7e62d06a14",
-        "wasm32/code.hex": "sha256:ddbfc72a4d0548bae818f6c52cb30ea1738cf60955f4d23696e902d578290024",
+        "wasm32/code.hex": "sha256:9c4be24fa51820c8da25e99ab8af9752f6ee10d1c8d515b7154c5009f9516d07",
         "wasm32/proof.json": "sha256:da3c9a9770c5d8fa149b45c4257cdd10037aaf213d840d86b77c4d2f1e9735c4",
         "wasm32/spec.json": "sha256:02c4d930669736cd534e0380c13abb79311ec1c6405bf2b49be6ef0d9bb57322",
         "wasm32/tests/public.json": "sha256:24b8f5895890ed1ebdda47ac084d8d29000963849abc1a04beb8711bd6680ac6"
       },
-      "bundle_digest": "sha256:60a409a3b2973c12e7c47a0b286e30784f8402212ffd3932322eade5fabdc193",
+      "bundle_digest": "sha256:b3c9e1e83383032e86fee693a3b5adad6864158fc502f7e3cfc9519fcd22185c",
       "tests_digest": "sha256:a172d382ce84e3193af9f6b7971e1c3c049c9cd15c2315b80f9282f3be05306d"
     }
   }

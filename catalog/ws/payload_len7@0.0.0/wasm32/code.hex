@@ -14,4 +14,4 @@
 0037: 01                                                             ; 1 body
 0038: 08                                                             ; body size
 0039: 00                                                             ; 0 locals
-003a: 20 00 41 ff 00 71 0b                                           ; return b1 & 0x7f; end
+003a: 20 00 41 ff 00 71 0b

@@ -322,12 +322,12 @@
       },
       "files": {
         "intent.md": "sha256:e2ced0a261c2f7ab20ae97c9e9c5e8edfde47001d702a20d44f865af0ad96322",
-        "wasm32/code.hex": "sha256:a0fb2e4d941d776e6fe5ab77758062327abf4c9f45fbe2433c93c7b50faeca6c",
+        "wasm32/code.hex": "sha256:f1c5b666f1e9e5486631d435118b5162c4f79e0407067467c390ed59d3304546",
         "wasm32/proof.json": "sha256:3dcdfee4bdfaaf685b8e3da531c1693cadb93e1f584ff9e6056b6ad3f833750a",
         "wasm32/spec.json": "sha256:9ee879e2418f423fd854843170e515107e38e835ae9b6431fc5c8e766bd28742",
         "wasm32/tests/public.json": "sha256:67386c473b67c3120fc9dd0456e5db9cc7c1be99c6a63bf3b5f4aeb1598c0857"
       },
-      "bundle_digest": "sha256:bf69a84b90ebaa34b954db832286f3808e534bef6343a8fd9c18a1d5df467009",
+      "bundle_digest": "sha256:e89cf4f7ab72dafa275b2dffeb633a474384c9042ae6107d81a0e9e814bb3b27",
       "tests_digest": "sha256:1123bd42e2d1444e24084e2619e9fca4cc55249067d82a735ea748817dac93eb",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free): bit-exact ASCII case-insensitive equality (OOB 0, empty 1, first-byte mismatch 0, 1- and 2-byte exact witnesses, first/last byte soundness on eq==1) and mem_unchanged_all."
     }

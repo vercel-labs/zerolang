@@ -1,2 +1,2 @@
-0000: 00 7c 01 1b          ; mul w0, w0, w1        ; 0x1B017C00: 32-bit mul, zero-ext to x0!
-0004: c0 03 5f d6          ; ret
+0000: 00 7c 01 1b
+0004: c0 03 5f d6

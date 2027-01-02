@@ -1,42 +1,42 @@
 ; font/glyf_header_parse (linux-x86_64, zerolang-func-v2)
 ; rdi=out (i32[5]), rsi=buf, rdx=len -> rax=numContours (i16 sign-extended) or -32769
-0000: 48 83 fa 0a             ; cmp rdx, 10
-0004: 0f 82 7f 00 00 00       ; jb fail
-000a: 44 0f b6 06             ; movzx r8d, byte [rsi]
-000e: 41 c1 e0 08             ; shl r8d, 8
-0012: 0f b6 46 01             ; movzx eax, byte [rsi+1]
-0016: 41 09 c0                ; or r8d, eax
-0019: 45 0f bf c0             ; movsx r8d, r8w      ; numContours
-001d: 44 0f b6 4e 02          ; movzx r9d, byte [rsi+2]
-0022: 41 c1 e1 08             ; shl r9d, 8
-0026: 0f b6 46 03             ; movzx eax, byte [rsi+3]
-002a: 41 09 c1                ; or r9d, eax
-002d: 45 0f bf c9             ; movsx r9d, r9w      ; xMin
-0031: 44 0f b6 56 04          ; movzx r10d, byte [rsi+4]
-0036: 41 c1 e2 08             ; shl r10d, 8
-003a: 0f b6 46 05             ; movzx eax, byte [rsi+5]
-003e: 41 09 c2                ; or r10d, eax
-0041: 45 0f bf d2             ; movsx r10d, r10w    ; yMin
-0045: 44 0f b6 5e 06          ; movzx r11d, byte [rsi+6]
-004a: 41 c1 e3 08             ; shl r11d, 8
-004e: 0f b6 46 07             ; movzx eax, byte [rsi+7]
-0052: 41 09 c3                ; or r11d, eax
-0055: 45 0f bf db             ; movsx r11d, r11w    ; xMax
-0059: 0f b6 4e 08             ; movzx ecx, byte [rsi+8]
-005d: c1 e1 08                ; shl ecx, 8
-0060: 0f b6 46 09             ; movzx eax, byte [rsi+9]
-0064: 09 c1                   ; or ecx, eax
-0066: 0f bf c9                ; movsx ecx, cx       ; yMax
-0069: 45 39 d9                ; cmp r9d, r11d       ; xMin > xMax?
-006c: 7f 1b                   ; jg fail
-006e: 41 39 ca                ; cmp r10d, ecx       ; yMin > yMax?
-0071: 7f 16                   ; jg fail
-0073: 44 89 07                ; mov [rdi], r8d
-0076: 44 89 4f 04             ; mov [rdi+4], r9d
-007a: 44 89 57 08             ; mov [rdi+8], r10d
-007e: 44 89 5f 0c             ; mov [rdi+12], r11d
-0082: 89 4f 10                ; mov [rdi+16], ecx
-0085: 49 63 c0                ; movsxd rax, r8d
-0088: c3                      ; ret
-0089: 48 c7 c0 ff 7f ff ff    ; fail: mov rax, -32769
-0090: c3                      ; ret
+0000: 48 83 fa 0a
+0004: 0f 82 7f 00 00 00
+000a: 44 0f b6 06
+000e: 41 c1 e0 08
+0012: 0f b6 46 01
+0016: 41 09 c0
+0019: 45 0f bf c0
+001d: 44 0f b6 4e 02
+0022: 41 c1 e1 08
+0026: 0f b6 46 03
+002a: 41 09 c1
+002d: 45 0f bf c9
+0031: 44 0f b6 56 04
+0036: 41 c1 e2 08
+003a: 0f b6 46 05
+003e: 41 09 c2
+0041: 45 0f bf d2
+0045: 44 0f b6 5e 06
+004a: 41 c1 e3 08
+004e: 0f b6 46 07
+0052: 41 09 c3
+0055: 45 0f bf db
+0059: 0f b6 4e 08
+005d: c1 e1 08
+0060: 0f b6 46 09
+0064: 09 c1
+0066: 0f bf c9
+0069: 45 39 d9
+006c: 7f 1b
+006e: 41 39 ca
+0071: 7f 16
+0073: 44 89 07
+0076: 44 89 4f 04
+007a: 44 89 57 08
+007e: 44 89 5f 0c
+0082: 89 4f 10
+0085: 49 63 c0
+0088: c3
+0089: 48 c7 c0 ff 7f ff ff
+0090: c3

@@ -1,26 +1,26 @@
 ; mpack/fixext_payload_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b (0..255) -> rax = fixext payload length (1, 2, 4, 8, 16) for 0xd4..0xd8, else -1
-0000: 89 f8          ; mov eax, edi
-0002: 3c d4          ; cmp al, 0xd4
-0004: 74 16          ; je ret1
-0006: 3c d5          ; cmp al, 0xd5
-0008: 74 18          ; je ret2
-000a: 3c d6          ; cmp al, 0xd6
-000c: 74 1a          ; je ret4
-000e: 3c d7          ; cmp al, 0xd7
-0010: 74 1c          ; je ret8
-0012: 3c d8          ; cmp al, 0xd8
-0014: 74 1e          ; je ret16
-0016: 31 c0          ; xor eax, eax
-0018: 48 ff c8       ; dec rax
-001b: c3             ; ret
-001c: b8 01 00 00 00 ; ret1: mov eax, 1
-0021: c3             ; ret
-0022: b8 02 00 00 00 ; ret2: mov eax, 2
-0027: c3             ; ret
-0028: b8 04 00 00 00 ; ret4: mov eax, 4
-002d: c3             ; ret
-002e: b8 08 00 00 00 ; ret8: mov eax, 8
-0033: c3             ; ret
-0034: b8 10 00 00 00 ; ret16: mov eax, 16
-0039: c3             ; ret
+0000: 89 f8
+0002: 3c d4
+0004: 74 16
+0006: 3c d5
+0008: 74 18
+000a: 3c d6
+000c: 74 1a
+000e: 3c d7
+0010: 74 1c
+0012: 3c d8
+0014: 74 1e
+0016: 31 c0
+0018: 48 ff c8
+001b: c3
+001c: b8 01 00 00 00
+0021: c3
+0022: b8 02 00 00 00
+0027: c3
+0028: b8 04 00 00 00
+002d: c3
+002e: b8 08 00 00 00
+0033: c3
+0034: b8 10 00 00 00
+0039: c3

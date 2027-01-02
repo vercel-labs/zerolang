@@ -1,16 +1,16 @@
-0000: f3 0f 10 07                      ; movss xmm0, [rdi]       ; px
-0004: f3 0f 10 4f 04                   ; movss xmm1, [rdi+0x04]  ; py
-0009: f3 0f 10 57 08                   ; movss xmm2, [rdi+0x08]  ; pz
-000e: f3 0f 59 c0                      ; mulss xmm0, xmm0        ; px^2
-0012: f3 0f 59 d2                      ; mulss xmm2, xmm2        ; pz^2
-0016: f3 0f 58 c2                      ; addss xmm0, xmm2        ; px^2 + pz^2
-001a: f3 0f 51 c0                      ; sqrtss xmm0, xmm0
-001e: f3 0f 5c 47 0c                   ; subss xmm0, [rdi+0x0c]  ; qx = len(px,pz) - major_r
-0023: f3 0f 59 c0                      ; mulss xmm0, xmm0        ; qx^2
-0027: f3 0f 59 c9                      ; mulss xmm1, xmm1        ; py^2
-002b: f3 0f 58 c1                      ; addss xmm0, xmm1        ; qx^2 + py^2
-002f: f3 0f 51 c0                      ; sqrtss xmm0, xmm0
-0033: f3 0f 5c 47 10                   ; subss xmm0, [rdi+0x10]  ; - minor_r
-0038: f3 0f 11 06                      ; movss [rsi], xmm0
-003c: 31 c0                            ; xor eax, eax
-003e: c3                               ; ret
+0000: f3 0f 10 07
+0004: f3 0f 10 4f 04
+0009: f3 0f 10 57 08
+000e: f3 0f 59 c0
+0012: f3 0f 59 d2
+0016: f3 0f 58 c2
+001a: f3 0f 51 c0
+001e: f3 0f 5c 47 0c
+0023: f3 0f 59 c0
+0027: f3 0f 59 c9
+002b: f3 0f 58 c1
+002f: f3 0f 51 c0
+0033: f3 0f 5c 47 10
+0038: f3 0f 11 06
+003c: 31 c0
+003e: c3

@@ -125,9 +125,9 @@
       "files": {
         "intent.md": "sha256:4c88075b6126828d5adf84f0ff034546e1ecbb0c7d61764b07a285c226f7eb92",
         "tests/public.json": "sha256:9599cca3fdecf99e6951e90ab0ced07a379169f59784a1c05eec1f695442b142",
-        "x86_64/code.hex": "sha256:f35badeb99956f7c9cdef09553a07d4a57c6cb10c7029691fa45e0450f8a95f9"
+        "x86_64/code.hex": "sha256:c9cb5e67751e0fa6edfe976facaebd01c1b8a7bc360f16f17a526ddd9c8721a3"
       },
-      "bundle_digest": "sha256:73fb386c00cb2b2d695fa63e98c6d94bebd47097e1f58df09c7764fd69878209",
+      "bundle_digest": "sha256:7c6e7daffc276ea359abfcd63f9a625d18aee8ecdcfadb6f8355f0ac300a852c",
       "tests_digest": "sha256:a26b36a00c40db1ea2b5010cdbafc5fdcd72b3db977ee27c990c2fb7d96b62db"
     },
     "arm64": {
@@ -280,11 +280,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:13cb6942184f23d2cd72fc63cc36d6808016d8692c09f20bc1b38abe6b77c196",
+        "arm64/code.hex": "sha256:17176112723d49f76f55f76bf543282add7080d764aa63ae9a885637b6d152c2",
         "intent.md": "sha256:4c88075b6126828d5adf84f0ff034546e1ecbb0c7d61764b07a285c226f7eb92",
         "tests/public.json": "sha256:9599cca3fdecf99e6951e90ab0ced07a379169f59784a1c05eec1f695442b142"
       },
-      "bundle_digest": "sha256:2036e266a3ad5e36551e3794d04ccce0d9b47622d3b3dd589306a109755c5c1d",
+      "bundle_digest": "sha256:61a7a141ddcd8304962eba0da9d70ab5bda4b56e91758bfc639f04809a1e609d",
       "tests_digest": "sha256:a26b36a00c40db1ea2b5010cdbafc5fdcd72b3db977ee27c990c2fb7d96b62db"
     },
     "wasm32": {
@@ -334,11 +334,11 @@
       },
       "files": {
         "intent.md": "sha256:4c88075b6126828d5adf84f0ff034546e1ecbb0c7d61764b07a285c226f7eb92",
-        "wasm32/code.hex": "sha256:01a7234cdaf1c75094947d2dd3c103e9bf0f583948c9d55cdc6cb4001c0ae2ac",
+        "wasm32/code.hex": "sha256:6f73dad67446fd3d8aee2b12510c85a3144daa63ad98090059ed0c266ea82102",
         "wasm32/spec.json": "sha256:060ad04f1e51ce6b95ac67a3bf378896b6590e04299d8c907ac9f6eab2145d01",
         "wasm32/tests/public.json": "sha256:aac9196daa74e67b7a6a4dc6890ed4e40f1ce4a5a77616f87e87a5e85b939b58"
       },
-      "bundle_digest": "sha256:d906dd38118c436bbc674be036f01a2ed3cd6c25d8c3ae28513f7743d1095493",
+      "bundle_digest": "sha256:92fee6904ff781060f1c00dfd383f01263a54e89bb7a2b86be14bcd5f1cde690",
       "tests_digest": "sha256:37fbb3eac98bf90416bca21899ca6f4328719d39bc5361b40896b3c132ef35ab",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact IEEE-754 f32 thin-lens CoC witnesses (in-focus S2=S1=2 -> [0, 0]; far S2=4 -> [+0.5f, +0.5f]; near S2=1 -> [-1.0f, +1.0f]; 0 loops)."
     }

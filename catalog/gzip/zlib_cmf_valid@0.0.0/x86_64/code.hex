@@ -1,13 +1,13 @@
 ; gzip/zlib_cmf_valid (linux-x86_64, zerolang-leaf-v1)
 ; rdi = cmf (0..255) -> rax = 1 if RFC 1950 §2.2 ZLIB CMF has CM=8 (DEFLATE) and CINFO<=7 (window <= 32 KiB), else 0
-0000: 89 f8          ; mov eax, edi
-0002: 25 ff 00 00 00 ; and eax, 0xff
-0007: 83 f8 7f       ; cmp eax, 0x7f
-000a: 77 0e          ; ja ret0
-000c: 83 e0 0f       ; and eax, 0x0f
-000f: 83 f8 08       ; cmp eax, 8
-0012: 75 06          ; jne ret0
-0014: b8 01 00 00 00 ; mov eax, 1
-0019: c3             ; ret
-001a: 31 c0          ; ret0: xor eax, eax
-001c: c3             ; ret
+0000: 89 f8
+0002: 25 ff 00 00 00
+0007: 83 f8 7f
+000a: 77 0e
+000c: 83 e0 0f
+000f: 83 f8 08
+0012: 75 06
+0014: b8 01 00 00 00
+0019: c3
+001a: 31 c0
+001c: c3

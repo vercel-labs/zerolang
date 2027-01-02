@@ -1,28 +1,28 @@
 ; font-arm64/fvar_axis_normalize (linux-aarch64, zerolang-func-arm64-v2)
 ; x0=val, x1=min_val, x2=def_val, x3=max_val (16.16 signed i32) -> x0=F2DOT14 (-16384..16384) or -32769
-0000: 00 7c 40 93  ; sxtw x0, w0
-0004: 21 7c 40 93  ; sxtw x1, w1
-0008: 42 7c 40 93  ; sxtw x2, w2
-000c: 63 7c 40 93  ; sxtw x3, w3
-0010: 3f 00 02 eb  ; cmp x1, x2
-0014: 4c 02 00 54  ; b.gt bad
-0018: 7f 00 02 eb  ; cmp x3, x2
-001c: 0b 02 00 54  ; b.lt bad
-0020: 1f 00 01 eb  ; cmp x0, x1
-0024: 20 b0 80 9a  ; csel x0, x1, x0, lt
-0028: 1f 00 03 eb  ; cmp x0, x3
-002c: 60 c0 80 9a  ; csel x0, x3, x0, gt
-0030: 00 00 02 eb  ; subs x0, x0, x2
-0034: 80 01 00 54  ; b.eq done
-0038: ab 00 00 54  ; b.lt neg_side
-003c: 64 00 02 cb  ; sub x4, x3, x2
-0040: 00 c4 72 d3  ; lsl x0, x0, #14
-0044: 00 0c c4 9a  ; sdiv x0, x0, x4
-0048: c0 03 5f d6  ; ret
-004c: 44 00 01 cb  ; neg_side: sub x4, x2, x1
-0050: 00 c4 72 d3  ; lsl x0, x0, #14
-0054: 00 0c c4 9a  ; sdiv x0, x0, x4
-0058: c0 03 5f d6  ; ret
-005c: 00 00 90 92  ; bad: movn x0, #0x8000
-0060: c0 03 5f d6  ; ret
-0064: c0 03 5f d6  ; done: ret
+0000: 00 7c 40 93
+0004: 21 7c 40 93
+0008: 42 7c 40 93
+000c: 63 7c 40 93
+0010: 3f 00 02 eb
+0014: 4c 02 00 54
+0018: 7f 00 02 eb
+001c: 0b 02 00 54
+0020: 1f 00 01 eb
+0024: 20 b0 80 9a
+0028: 1f 00 03 eb
+002c: 60 c0 80 9a
+0030: 00 00 02 eb
+0034: 80 01 00 54
+0038: ab 00 00 54
+003c: 64 00 02 cb
+0040: 00 c4 72 d3
+0044: 00 0c c4 9a
+0048: c0 03 5f d6
+004c: 44 00 01 cb
+0050: 00 c4 72 d3
+0054: 00 0c c4 9a
+0058: c0 03 5f d6
+005c: 00 00 90 92
+0060: c0 03 5f d6
+0064: c0 03 5f d6

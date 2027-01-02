@@ -126,11 +126,11 @@
       "files": {
         "intent.md": "sha256:16953384a3572f508d7eaad0977529dc43328956fed256ebcca91061d6bed65e",
         "tests/public.json": "sha256:d0af78d9b9412336460255f5d29704d2b7618b9612caaed0dde35cf6fa472140",
-        "x86_64/code.hex": "sha256:3383f417a9ea4231a6f3f2cbaf08108bf3304dcecf9772825fafcc81839b8d27",
+        "x86_64/code.hex": "sha256:397e435961d5f04c1ca8a2efedb88fc9a193a4a4554881e90ada05260e2d774d",
         "x86_64/proof.json": "sha256:3bf2b96f8baa86a97e1e5b627a87065d937ab751f10aad83fd955c500b74b391",
         "x86_64/spec.json": "sha256:d3478830a05fff56d9dd1e6163eb3bfdb592fc3a136eb5f64dd68f13617cde2c"
       },
-      "bundle_digest": "sha256:1989eb3ccfa41870988a29edafa1b19805e9bdc84e1eb824e89346a76455fade",
+      "bundle_digest": "sha256:55de26744bb565191bf943a763dd8c8a155dc20aea9a1375fd7077088e22da20",
       "tests_digest": "sha256:947628af733d93f4f0c40fb1a32cd6e6fc71c1594693ef2cd0dfbbd65f812f07"
     },
     "arm64": {
@@ -268,13 +268,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:8ba56f74f75cc0e59a47fc27d419eafb966b881e3e3573981c0cea6b956d5c0e",
+        "arm64/code.hex": "sha256:5f8aeea6f844b1a29f25a760700aa6e36c6b8df55542cc116eeb7e85fa4e6cfb",
         "arm64/proof.json": "sha256:d0dff8d67ae6f7e244e644f6860419c9a264897be16a80e10006029f93156936",
         "arm64/spec.json": "sha256:2daec2a256c7de01d2d7f57112e3e1b2b62dd5cae9e1157942b39e7e45ef565c",
         "intent.md": "sha256:16953384a3572f508d7eaad0977529dc43328956fed256ebcca91061d6bed65e",
         "tests/public.json": "sha256:d0af78d9b9412336460255f5d29704d2b7618b9612caaed0dde35cf6fa472140"
       },
-      "bundle_digest": "sha256:d47593eefbab831944c86339178e2f48c4e787371578a59c7239820943879028",
+      "bundle_digest": "sha256:858e4e1291f9b94386155f0063edbf2b51651bebdb1bb2421c5782ec22622415",
       "tests_digest": "sha256:947628af733d93f4f0c40fb1a32cd6e6fc71c1594693ef2cd0dfbbd65f812f07",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, arm64): fail-closed bounds guard (pat_len==0 || >64 -> -1 & mem_unchanged_all), bit-exact Myers PEQ table witnesses ('A' -> bitmask 1, 'AA' -> bitmask 3), and 2-loop termination (3/3 = 100% 3-arch parity)."
     },
@@ -329,12 +329,12 @@
       },
       "files": {
         "intent.md": "sha256:16953384a3572f508d7eaad0977529dc43328956fed256ebcca91061d6bed65e",
-        "wasm32/code.hex": "sha256:0fd924bfd9dc6620aa7fc0a7c9ee01cd924c66bc4d8e5bb37a65e88855fff300",
+        "wasm32/code.hex": "sha256:89c6021288433f2592991bb1282a93377a4f1b150d830239440e12a811df76cc",
         "wasm32/proof.json": "sha256:a5d6acbad21746c8828b84c6c78abf2f7ec8afd7915e1315121915c11cebbf5f",
         "wasm32/spec.json": "sha256:fc2255619b6e9b40f4f92329a9d655748d3716083f5dce74c46dcc86a703bf84",
         "wasm32/tests/public.json": "sha256:d688a874007edeb0bc9d8c577e8439611ba0e49df8d809bef3913f52875ba775"
       },
-      "bundle_digest": "sha256:7bbd3cbb3ef3e0fa026c4f59050adfebf72dfa54ae2a2dff566530048d6de20f",
+      "bundle_digest": "sha256:6bd8dc519c44c52c18e1da7ce21aee75e9d41cc616b873ef7dfbc35d1025a15e",
       "tests_digest": "sha256:8d508f75b0b248be19088fadeff37fc310708ff6e7e61f0fdff2ae80904c9f8e"
     }
   }

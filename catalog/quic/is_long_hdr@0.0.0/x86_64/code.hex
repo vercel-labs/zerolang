@@ -1,8 +1,8 @@
 ; quic/is_long_hdr (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b0 (0..255) -> rax = 1 if RFC 9000 §17.2 QUIC Long Header ((b0 & 0xc0) == 0xc0), else 0
-0000: 81 ff c0 00 00 00 ; cmp edi, 0xc0
-0006: 72 06             ; jb ret0
-0008: b8 01 00 00 00    ; mov eax, 1
-000d: c3                ; ret
-000e: 31 c0             ; ret0: xor eax, eax
-0010: c3                ; ret
+0000: 81 ff c0 00 00 00
+0006: 72 06
+0008: b8 01 00 00 00
+000d: c3
+000e: 31 c0
+0010: c3

@@ -11,4 +11,4 @@
 002e: 01                                                             ; 1 body
 002f: 0c                                                             ; body size (12)
 0030: 00                                                             ; 0 locals
-0031: 20 00 41 10 76 41 fe d3 02 46 0b                               ; return (ipv4 >>u 16) == 0xa9fe; end
+0031: 20 00 41 10 76 41 fe d3 02 46 0b

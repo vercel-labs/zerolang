@@ -1,22 +1,22 @@
 ; rat/limb_sbb_u64 (linux-x86_64, zerolang-leaf-v1)
 ; rdi=a, rsi=b, rdx=bin, rcx=out, r8=out_len -> rax=bout (0|1) or -1, writes u64le diff to out[0..8)
-0000: 48 83 fa 01    ; cmp rdx, 1
-0004: 77 29          ; ja fail
-0006: 49 83 f8 08    ; cmp r8, 8
-000a: 72 23          ; jb fail
-000c: 49 89 f9       ; mov r9, rdi
-000f: 49 29 f1       ; sub r9, rsi
-0012: 31 c0          ; xor eax, eax
-0014: 48 39 f7       ; cmp rdi, rsi
-0017: 73 02          ; jae no_b1
-0019: ff c0          ; inc eax
-001b: 4d 89 ca       ; no_b1: mov r10, r9
-001e: 49 29 d2       ; sub r10, rdx
-0021: 49 39 d1       ; cmp r9, rdx
-0024: 73 05          ; jae store
-0026: b8 01 00 00 00 ; mov eax, 1
-002b: 4c 89 11       ; store: mov qword ptr [rcx], r10
-002e: c3             ; ret
-002f: 31 c0          ; fail: xor eax, eax
-0031: 48 ff c8       ; dec rax
-0034: c3             ; ret
+0000: 48 83 fa 01
+0004: 77 29
+0006: 49 83 f8 08
+000a: 72 23
+000c: 49 89 f9
+000f: 49 29 f1
+0012: 31 c0
+0014: 48 39 f7
+0017: 73 02
+0019: ff c0
+001b: 4d 89 ca
+001e: 49 29 d2
+0021: 49 39 d1
+0024: 73 05
+0026: b8 01 00 00 00
+002b: 4c 89 11
+002e: c3
+002f: 31 c0
+0031: 48 ff c8
+0034: c3

@@ -1,63 +1,63 @@
-0000: 48 85 f6                    ; test rsi, rsi               ; n_pieces == 0?
-0003: 0f 84 f7 00 00 00           ; jz ret_zero                 ; -> 0x0100
-0009: 48 81 fe 00 10 00 00        ; cmp rsi, 4096               ; n_pieces > 4096?
-0010: 0f 87 ea 00 00 00           ; ja ret_zero                 ; -> 0x0100
-0016: f3 44 0f 10 02              ; movss xmm8, [rdx]           ; dt
-001b: 45 0f c6 c0 00              ; shufps xmm8, xmm8, 0        ; dt vec
-0020: f3 44 0f 10 4a 04           ; movss xmm9, [rdx+4]         ; grav_y
-0026: f3 44 0f 10 52 08           ; movss xmm10, [rdx+8]        ; vol_coupling
-002c: 45 0f 57 db                 ; xorps xmm11, xmm11          ; 0.0f vec
-0030: 49 89 f8                    ; mov r8, rdi                 ; ptr = pieces_state
-0033: 45 31 c9                    ; xor r9d, r9d                ; i = 0
-0036: 49 39 f1                    ; loop: cmp r9, rsi           ; i >= n_pieces?
-0039: 0f 83 bd 00 00 00           ; jae done                    ; -> 0x00fc
-003f: 41 0f 10 00                 ; movups xmm0, [r8]           ; q
-0043: 41 0f 10 48 10              ; movups xmm1, [r8+16]        ; v
-0048: 41 0f 10 50 20              ; movups xmm2, [r8+32]        ; imp
-004d: f3 45 0f 10 60 30           ; movss xmm12, [r8+48]        ; k
-0053: 45 0f c6 e4 00              ; shufps xmm12, xmm12, 0
-0058: f3 45 0f 10 68 34           ; movss xmm13, [r8+52]        ; c
-005e: 45 0f c6 ed 00              ; shufps xmm13, xmm13, 0
-0063: f3 45 0f 10 70 38           ; movss xmm14, [r8+56]        ; inv_mass
-0069: 45 0f c6 f6 00              ; shufps xmm14, xmm14, 0
-006e: f3 45 0f 10 78 3c           ; movss xmm15, [r8+60]        ; max_amp
-0074: 45 0f c6 ff 00              ; shufps xmm15, xmm15, 0
-0079: 41 0f 59 d6                 ; mulps xmm2, xmm14           ; imp * inv_mass
-007d: 0f 58 ca                    ; addps xmm1, xmm2            ; v += imp * inv_mass
-0080: 45 0f 11 58 20              ; movups [r8+32], xmm11       ; imp = 0
-0085: 0f 28 d0                    ; movaps xmm2, xmm0
-0088: 41 0f 59 d4                 ; mulps xmm2, xmm12           ; k * q
-008c: 0f 28 d9                    ; movaps xmm3, xmm1
-008f: 41 0f 59 dd                 ; mulps xmm3, xmm13           ; c * v
-0093: 0f 58 d3                    ; addps xmm2, xmm3            ; k*q + c*v
-0096: 41 0f 28 db                 ; movaps xmm3, xmm11
-009a: 0f 5c da                    ; subps xmm3, xmm2            ; a = -(k*q + c*v)
-009d: 0f 28 e0                    ; movaps xmm4, xmm0
-00a0: 0f c6 e4 55                 ; shufps xmm4, xmm4, 0x55     ; qy
-00a4: f3 41 0f 59 e2              ; mulss xmm4, xmm10           ; vol_coupling * qy
-00a9: 41 0f 28 eb                 ; movaps xmm5, xmm11
-00ad: f3 0f 5c ec                 ; subss xmm5, xmm4            ; -vol_coupling * qy
-00b1: 41 0f 28 e3                 ; movaps xmm4, xmm11          ; extra_lo
-00b5: 41 0f 14 e1                 ; unpcklps xmm4, xmm9         ; [0, grav_y, 0, grav_y]
-00b9: 41 0f 28 f3                 ; movaps xmm6, xmm11
-00bd: 0f 14 f5                    ; unpcklps xmm6, xmm5         ; [0, -vol*qy, 0, -vol*qy]
-00c0: 0f c6 e6 44                 ; shufps xmm4, xmm6, 0x44     ; [0, grav_y, 0, -vol*qy]
-00c4: 0f 58 dc                    ; addps xmm3, xmm4            ; a += extra
-00c7: 41 0f 59 d8                 ; mulps xmm3, xmm8            ; a * dt
-00cb: 0f 58 cb                    ; addps xmm1, xmm3            ; v_new = v + a*dt
-00ce: 0f 28 d1                    ; movaps xmm2, xmm1
-00d1: 41 0f 59 d0                 ; mulps xmm2, xmm8            ; v_new * dt
-00d5: 0f 58 c2                    ; addps xmm0, xmm2            ; q_new = q + v_new*dt
-00d8: 41 0f 28 e3                 ; movaps xmm4, xmm11
-00dc: 41 0f 5c e7                 ; subps xmm4, xmm15           ; -max_amp
-00e0: 0f 5f c4                    ; maxps xmm0, xmm4            ; clamp >= -max_amp
-00e3: 41 0f 5d c7                 ; minps xmm0, xmm15           ; clamp <= +max_amp
-00e7: 41 0f 11 00                 ; movups [r8], xmm0           ; store q_new
-00eb: 41 0f 11 48 10              ; movups [r8+16], xmm1        ; store v_new
-00f0: 49 83 c0 40                 ; add r8, 64                  ; ptr += 64
-00f4: 49 ff c1                    ; inc r9                      ; i++
-00f7: e9 3a ff ff ff              ; jmp loop                    ; -> 0x0036
-00fc: 48 89 f0                    ; done: mov rax, rsi          ; return n_pieces
-00ff: c3                          ; ret
-0100: 31 c0                       ; ret_zero: xor eax, eax      ; return 0
-0102: c3                          ; ret
+0000: 48 85 f6
+0003: 0f 84 f7 00 00 00
+0009: 48 81 fe 00 10 00 00
+0010: 0f 87 ea 00 00 00
+0016: f3 44 0f 10 02
+001b: 45 0f c6 c0 00
+0020: f3 44 0f 10 4a 04
+0026: f3 44 0f 10 52 08
+002c: 45 0f 57 db
+0030: 49 89 f8
+0033: 45 31 c9
+0036: 49 39 f1
+0039: 0f 83 bd 00 00 00
+003f: 41 0f 10 00
+0043: 41 0f 10 48 10
+0048: 41 0f 10 50 20
+004d: f3 45 0f 10 60 30
+0053: 45 0f c6 e4 00
+0058: f3 45 0f 10 68 34
+005e: 45 0f c6 ed 00
+0063: f3 45 0f 10 70 38
+0069: 45 0f c6 f6 00
+006e: f3 45 0f 10 78 3c
+0074: 45 0f c6 ff 00
+0079: 41 0f 59 d6
+007d: 0f 58 ca
+0080: 45 0f 11 58 20
+0085: 0f 28 d0
+0088: 41 0f 59 d4
+008c: 0f 28 d9
+008f: 41 0f 59 dd
+0093: 0f 58 d3
+0096: 41 0f 28 db
+009a: 0f 5c da
+009d: 0f 28 e0
+00a0: 0f c6 e4 55
+00a4: f3 41 0f 59 e2
+00a9: 41 0f 28 eb
+00ad: f3 0f 5c ec
+00b1: 41 0f 28 e3
+00b5: 41 0f 14 e1
+00b9: 41 0f 28 f3
+00bd: 0f 14 f5
+00c0: 0f c6 e6 44
+00c4: 0f 58 dc
+00c7: 41 0f 59 d8
+00cb: 0f 58 cb
+00ce: 0f 28 d1
+00d1: 41 0f 59 d0
+00d5: 0f 58 c2
+00d8: 41 0f 28 e3
+00dc: 41 0f 5c e7
+00e0: 0f 5f c4
+00e3: 41 0f 5d c7
+00e7: 41 0f 11 00
+00eb: 41 0f 11 48 10
+00f0: 49 83 c0 40
+00f4: 49 ff c1
+00f7: e9 3a ff ff ff
+00fc: 48 89 f0
+00ff: c3
+0100: 31 c0
+0102: c3

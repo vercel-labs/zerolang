@@ -1,14 +1,14 @@
 ; der/null_check (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 2 and buf[0..2] == {0x05, 0x00}, else 0
-0000: 48 83 fe 02    ; cmp rsi, 2
-0004: 72 15          ; jb ret0
-0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
-0009: 3c 05          ; cmp al, 5
-000b: 75 0e          ; jne ret0
-000d: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
-0011: 85 c0          ; test eax, eax
-0013: 75 06          ; jnz ret0
-0015: b8 01 00 00 00 ; mov eax, 1
-001a: c3             ; ret
-001b: 31 c0          ; ret0: xor eax, eax
-001d: c3             ; ret
+0000: 48 83 fe 02
+0004: 72 15
+0006: 0f b6 07
+0009: 3c 05
+000b: 75 0e
+000d: 0f b6 47 01
+0011: 85 c0
+0013: 75 06
+0015: b8 01 00 00 00
+001a: c3
+001b: 31 c0
+001d: c3

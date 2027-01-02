@@ -1,15 +1,15 @@
-0000: 45 31 db                   ; xor r11d, r11d            ; retries = 0
-0003: 48 8b 07                   ; retry: mov rax, [rdi]     ; expected = state[0]
-0006: 48 39 f0                   ; cmp rax, rsi              ; s < max_readers?
-0009: 73 19                      ; jae busy
-000b: 48 8d 48 01                ; lea rcx, [rax + 1]        ; desired = s + 1
-000f: f0 48 0f b1 0f             ; lock cmpxchg [rdi], rcx   ; atomic acquire CAS(s -> s+1)
-0014: 74 11                      ; je ok
-0016: f3 90                      ; pause
-0018: 49 ff c3                   ; inc r11
-001b: 49 81 fb 00 20 00 00       ; cmp r11, 8192
-0022: 72 df                      ; jb retry
-0024: 31 c0                      ; busy: xor eax, eax
-0026: c3                         ; ret
-0027: b8 01 00 00 00             ; ok: mov eax, 1
-002c: c3                         ; ret
+0000: 45 31 db
+0003: 48 8b 07
+0006: 48 39 f0
+0009: 73 19
+000b: 48 8d 48 01
+000f: f0 48 0f b1 0f
+0014: 74 11
+0016: f3 90
+0018: 49 ff c3
+001b: 49 81 fb 00 20 00 00
+0022: 72 df
+0024: 31 c0
+0026: c3
+0027: b8 01 00 00 00
+002c: c3

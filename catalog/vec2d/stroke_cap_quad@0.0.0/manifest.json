@@ -135,9 +135,9 @@
       "files": {
         "intent.md": "sha256:31f4390f21f6eb6b79f7e0320176148097c187716960ecb4648f3c8b8708ad13",
         "tests/public.json": "sha256:9c836bf5a36faf1375997a486c82f7554c3e2f3fd9a277ae9f6ee1606956c851",
-        "x86_64/code.hex": "sha256:b75d287ef5204a628a0fc8c0ed061e2544be9f5952063ccb05098115004ee3e4"
+        "x86_64/code.hex": "sha256:9028a539d4dc3f8ea4b8e811acdad5c8f473585de3ca9cab96d872c9ab6f6053"
       },
-      "bundle_digest": "sha256:c26f09b5a6f25c7619c4be60f0da4bea86bf1e164bf7334d3d43af44b321a30f",
+      "bundle_digest": "sha256:e754263a5fe259c84a343ffd7470ecde3bd7310c412765a67261ec3aaba01408",
       "tests_digest": "sha256:a6d8f993f8219340f51875eeac78ae888ac4797a265114f9aeab24bc16e3bf2a"
     },
     "arm64": {
@@ -284,11 +284,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:de56674608ceb9a99f3dbe40c60536a0e16d936a0c66785e358f3eb4aab6a7f9",
+        "arm64/code.hex": "sha256:fa45bea837c13c5012e1c05c212cfe22af41f9ea01fcf8d37336ee348f05862a",
         "intent.md": "sha256:31f4390f21f6eb6b79f7e0320176148097c187716960ecb4648f3c8b8708ad13",
         "tests/public.json": "sha256:9c836bf5a36faf1375997a486c82f7554c3e2f3fd9a277ae9f6ee1606956c851"
       },
-      "bundle_digest": "sha256:8824d576f1d10a22ff11fdf3c2d2885c31be87257f2721f1b6b5e9d091f3780e",
+      "bundle_digest": "sha256:21007b25c6729d1c9512f683ade418cbc8449ebad45c9938adb8b5733e91ef12",
       "tests_digest": "sha256:a6d8f993f8219340f51875eeac78ae888ac4797a265114f9aeab24bc16e3bf2a"
     },
     "wasm32": {
@@ -347,12 +347,12 @@
       },
       "files": {
         "intent.md": "sha256:31f4390f21f6eb6b79f7e0320176148097c187716960ecb4648f3c8b8708ad13",
-        "wasm32/code.hex": "sha256:23407c8499131614db19f7f7d462b2a65721db8ed506aa092569df58b883a633",
+        "wasm32/code.hex": "sha256:de17ec2eeb1da7a9ed4985f6b63c952dac95b780029b2fa836c24eed2abf7be2",
         "wasm32/proof.json": "sha256:8ee1593551502dd349ec0b7d27c632ac0f72cd3922646e88a4326328a640848b",
         "wasm32/spec.json": "sha256:091b99d0228d907cc02fd4e109c15c5c824f2ae8c678acb8d1429038a606096c",
         "wasm32/tests/public.json": "sha256:3daefb9bcb00e29663aae14877a6cde97a19091c63fcd58720eb5d3dd4a5e76d"
       },
-      "bundle_digest": "sha256:523c4f3f38226eeb663e50e1e5b4961fe1dfc6812ad0bd5aa95f19e5cdce6872",
+      "bundle_digest": "sha256:23cc538503bf5aca0096f5db536bd3b96671a45b270e1455a85c34b5656b3601",
       "tests_digest": "sha256:36103825c82782c27303c26dbe4b396e237bd9e983c7cfc79e15c4792cfafa2a",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out/seg): nverts in {-1, 0, 4, 6}, invalid bounds -> -1 + mem_unchanged_all, exact unit horizontal butt-cap quad witness ((0,0)->(1,0), half_w=1, cap=0 -> V0=(0,-1), V1=(1,-1), V2=(1,1), V3=(0,1), nverts=4), and isqrt64/axis/div loop termination."
     }

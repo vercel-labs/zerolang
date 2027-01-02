@@ -1,15 +1,15 @@
 ; coap/is_response_code (linux-x86_64, zerolang-leaf-v1)
 ; rdi = code (0..255) -> rax = 1 if RFC 7252 §12.1.2 CoAP response code (class 2, 4, or 5), else 0
-0000: 89 f8          ; mov eax, edi
-0002: c1 e8 05       ; shr eax, 5
-0005: 83 e0 07       ; and eax, 7
-0008: 83 f8 02       ; cmp eax, 2
-000b: 74 0d          ; je ret1
-000d: 83 f8 04       ; cmp eax, 4
-0010: 74 08          ; je ret1
-0012: 83 f8 05       ; cmp eax, 5
-0015: 74 03          ; je ret1
-0017: 31 c0          ; xor eax, eax
-0019: c3             ; ret
-001a: b8 01 00 00 00 ; ret1: mov eax, 1
-001f: c3             ; ret
+0000: 89 f8
+0002: c1 e8 05
+0005: 83 e0 07
+0008: 83 f8 02
+000b: 74 0d
+000d: 83 f8 04
+0010: 74 08
+0012: 83 f8 05
+0015: 74 03
+0017: 31 c0
+0019: c3
+001a: b8 01 00 00 00
+001f: c3

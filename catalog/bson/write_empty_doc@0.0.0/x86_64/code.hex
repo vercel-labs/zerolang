@@ -1,13 +1,13 @@
 ; bson/write_empty_doc (linux-x86_64, zerolang-leaf-v1)
 ; rdi = dst, rsi = cap -> rax = 5 if cap >= 5 (writes canonical empty BSON doc 05 00 00 00 00), else 0
-0000: 48 83 fe 05    ; cmp rsi, 5
-0004: 72 19          ; jb ret0
-0006: c6 07 05       ; mov byte ptr [rdi], 5
-0009: c6 47 01 00    ; mov byte ptr [rdi + 1], 0
-000d: c6 47 02 00    ; mov byte ptr [rdi + 2], 0
-0011: c6 47 03 00    ; mov byte ptr [rdi + 3], 0
-0015: c6 47 04 00    ; mov byte ptr [rdi + 4], 0
-0019: b8 05 00 00 00 ; mov eax, 5
-001e: c3             ; ret
-001f: 31 c0          ; ret0: xor eax, eax
-0021: c3             ; ret
+0000: 48 83 fe 05
+0004: 72 19
+0006: c6 07 05
+0009: c6 47 01 00
+000d: c6 47 02 00
+0011: c6 47 03 00
+0015: c6 47 04 00
+0019: b8 05 00 00 00
+001e: c3
+001f: 31 c0
+0021: c3

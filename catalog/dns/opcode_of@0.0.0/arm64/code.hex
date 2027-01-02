@@ -1,5 +1,5 @@
 ; dns-arm64/opcode_of (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = flags (0..65535) -> x0 = 4-bit RFC 1035 §4.1.1 OPCODE ((flags >> 11) & 15)
-0000: 00 7c 0b 53 ; lsr w0, w0, #11
-0004: 00 0c 00 12 ; and w0, w0, #15
-0008: c0 03 5f d6 ; ret
+0000: 00 7c 0b 53
+0004: 00 0c 00 12
+0008: c0 03 5f d6

@@ -1,13 +1,13 @@
 ; sql/is_ident_start (linux-x86_64, zerolang-leaf-v1)
 ; rdi = c (0..255) -> rax = 1 if [A-Za-z_], else 0
-0000: 89 f9          ; mov ecx, edi
-0002: 83 c9 20       ; or ecx, 0x20
-0005: 83 e9 61       ; sub ecx, 0x61
-0008: 83 f9 19       ; cmp ecx, 25
-000b: 76 09          ; jbe ret1
-000d: 31 c0          ; xor eax, eax
-000f: 83 ff 5f       ; cmp edi, 0x5f
-0012: 0f 94 c0       ; sete al
-0015: c3             ; ret
-0016: b8 01 00 00 00 ; ret1: mov eax, 1
-001b: c3             ; ret
+0000: 89 f9
+0002: 83 c9 20
+0005: 83 e9 61
+0008: 83 f9 19
+000b: 76 09
+000d: 31 c0
+000f: 83 ff 5f
+0012: 0f 94 c0
+0015: c3
+0016: b8 01 00 00 00
+001b: c3

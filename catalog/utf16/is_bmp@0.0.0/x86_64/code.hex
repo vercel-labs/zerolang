@@ -1,11 +1,11 @@
 ; utf16/is_bmp (linux-x86_64, zerolang-leaf-v1)
 ; rdi = cp (u32) -> rax = 1 if valid BMP scalar (0..0xd7ff or 0xe000..0xffff), else 0
-0000: 81 ff ff ff 00 00 ; cmp edi, 0xffff
-0006: 77 13             ; ja ret0
-0008: 8d 87 00 28 ff ff ; lea eax, [rdi - 0xd800]
-000e: 3d ff 07 00 00    ; cmp eax, 0x07ff
-0013: 76 06             ; jbe ret0
-0015: b8 01 00 00 00    ; mov eax, 1
-001a: c3                ; ret
-001b: 31 c0             ; ret0: xor eax, eax
-001d: c3                ; ret
+0000: 81 ff ff ff 00 00
+0006: 77 13
+0008: 8d 87 00 28 ff ff
+000e: 3d ff 07 00 00
+0013: 76 06
+0015: b8 01 00 00 00
+001a: c3
+001b: 31 c0
+001d: c3

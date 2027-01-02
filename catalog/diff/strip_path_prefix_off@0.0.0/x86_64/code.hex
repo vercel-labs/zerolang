@@ -1,24 +1,24 @@
 ; diff/strip_path_prefix_off (linux-x86_64, zerolang-leaf-v1)
 ; rdi = path, rsi = len, rdx = p -> rax = offset after p-th '/' (0..len-1), or -1
-0000: 48 85 f6       ; test rsi, rsi
-0003: 74 28          ; jz fail
-0005: 48 85 d2       ; test rdx, rdx
-0008: 74 20          ; jz ret0
-000a: 31 c9          ; xor ecx, ecx
-000c: 48 39 f1       ; loop: cmp rcx, rsi
-000f: 73 1c          ; jae fail
-0011: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-0015: 48 ff c1       ; inc rcx
-0018: 3c 2f          ; cmp al, 0x2f
-001a: 75 f0          ; jne loop
-001c: 48 ff ca       ; dec rdx
-001f: 75 eb          ; jnz loop
-0021: 48 39 f1       ; cmp rcx, rsi
-0024: 73 07          ; jae fail
-0026: 48 89 c8       ; mov rax, rcx
-0029: c3             ; ret
-002a: 31 c0          ; ret0: xor eax, eax
-002c: c3             ; ret
-002d: 31 c0          ; fail: xor eax, eax
-002f: 48 ff c8       ; dec rax
-0032: c3             ; ret
+0000: 48 85 f6
+0003: 74 28
+0005: 48 85 d2
+0008: 74 20
+000a: 31 c9
+000c: 48 39 f1
+000f: 73 1c
+0011: 0f b6 04 0f
+0015: 48 ff c1
+0018: 3c 2f
+001a: 75 f0
+001c: 48 ff ca
+001f: 75 eb
+0021: 48 39 f1
+0024: 73 07
+0026: 48 89 c8
+0029: c3
+002a: 31 c0
+002c: c3
+002d: 31 c0
+002f: 48 ff c8
+0032: c3

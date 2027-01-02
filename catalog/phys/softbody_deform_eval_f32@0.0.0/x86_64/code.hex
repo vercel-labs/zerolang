@@ -1,60 +1,60 @@
-0000: f3 0f 10 07                 ; movss xmm0, [rdi]           ; px
-0004: f3 0f 10 4f 04              ; movss xmm1, [rdi+4]         ; py
-0009: f3 0f 10 57 08              ; movss xmm2, [rdi+8]         ; pz
-000e: f3 0f 10 5f 0c              ; movss xmm3, [rdi+12]        ; half_h
-0013: f3 0f 10 26                 ; movss xmm4, [rsi]           ; qx
-0017: f3 0f 10 6e 04              ; movss xmm5, [rsi+4]         ; qy
-001c: f3 0f 10 76 08              ; movss xmm6, [rsi+8]         ; qz
-0021: f3 0f 10 7e 0c              ; movss xmm7, [rsi+12]        ; q_squash
-0026: b8 6f 12 83 3a              ; mov eax, 0x3a83126f         ; 0.001f
-002b: 66 44 0f 6e c0              ; movd xmm8, eax
-0030: b8 00 00 80 3f              ; mov eax, 0x3f800000         ; 1.0f
-0035: 66 44 0f 6e c8              ; movd xmm9, eax
-003a: b8 00 00 00 3f              ; mov eax, 0x3f000000         ; 0.5f
-003f: 66 44 0f 6e d0              ; movd xmm10, eax
-0044: b8 00 00 00 40              ; mov eax, 0x40000000         ; 2.0f
-0049: 66 44 0f 6e d8              ; movd xmm11, eax
-004e: 45 0f 57 e4                 ; xorps xmm12, xmm12          ; 0.0f
-0052: f3 41 0f 5f d8              ; maxss xmm3, xmm8            ; hh = max(half_h, 0.001)
-0057: 44 0f 28 c3                 ; movaps xmm8, xmm3
-005b: f3 44 0f 58 c3              ; addss xmm8, xmm3            ; full_h = 2.0 * hh
-0060: 44 0f 28 e9                 ; movaps xmm13, xmm1          ; py
-0064: f3 44 0f 5e eb              ; divss xmm13, xmm3           ; py / hh
-0069: f3 45 0f 58 e9              ; addss xmm13, xmm9           ; + 1.0
-006e: f3 45 0f 5f ec              ; maxss xmm13, xmm12          ; max(..., 0.0)
-0073: f3 45 0f 5d eb              ; minss xmm13, xmm11          ; min(..., 2.0)
-0078: f3 45 0f 59 ea              ; mulss xmm13, xmm10          ; h_norm in [0, 1]
-007d: f3 41 0f 58 e9              ; addss xmm5, xmm9            ; 1.0 + qy
-0082: f3 41 0f 5f ea              ; maxss xmm5, xmm10           ; >= 0.5
-0087: f3 41 0f 5d eb              ; minss xmm5, xmm11           ; sy in [0.5, 2.0]
-008c: f3 44 0f 51 f5              ; sqrtss xmm14, xmm5          ; sqrt(sy)
-0091: 45 0f 28 f9                 ; movaps xmm15, xmm9          ; 1.0
-0095: f3 45 0f 5e fe              ; divss xmm15, xmm14          ; 1.0 / sqrt(sy)
-009a: f3 41 0f 59 fa              ; mulss xmm7, xmm10           ; 0.5 * q_squash
-009f: f3 44 0f 58 ff              ; addss xmm15, xmm7           ; + 0.5*q_squash
-00a4: f3 45 0f 5f fa              ; maxss xmm15, xmm10          ; >= 0.5
-00a9: f3 45 0f 5d fb              ; minss xmm15, xmm11          ; sr in [0.5, 2.0]
-00ae: 44 0f 28 f4                 ; movaps xmm14, xmm4          ; qx
-00b2: f3 45 0f 59 f6              ; mulss xmm14, xmm14          ; qx^2
-00b7: 0f 28 fe                    ; movaps xmm7, xmm6           ; qz
-00ba: f3 0f 59 ff                 ; mulss xmm7, xmm7            ; qz^2
-00be: f3 44 0f 58 f7              ; addss xmm14, xmm7           ; qx^2 + qz^2
-00c3: f3 45 0f 51 f6              ; sqrtss xmm14, xmm14         ; sqrt(qx^2 + qz^2)
-00c8: f3 45 0f 5e f0              ; divss xmm14, xmm8           ; shear_slope = |q_xz| / (2*hh)
-00cd: f3 45 0f 58 f1              ; addss xmm14, xmm9           ; 1.0 + shear_slope
-00d2: f3 41 0f 59 e5              ; mulss xmm4, xmm13           ; qx * h_norm
-00d7: f3 0f 5c c4                 ; subss xmm0, xmm4            ; px - qx*h_norm
-00db: f3 41 0f 5e c7              ; divss xmm0, xmm15           ; rx
-00e0: f3 0f 5e cd                 ; divss xmm1, xmm5            ; ry = py / sy
-00e4: f3 41 0f 59 f5              ; mulss xmm6, xmm13           ; qz * h_norm
-00e9: f3 0f 5c d6                 ; subss xmm2, xmm6            ; pz - qz*h_norm
-00ed: f3 41 0f 5e d7              ; divss xmm2, xmm15           ; rz
-00f2: 0f 28 dd                    ; movaps xmm3, xmm5           ; sy
-00f5: f3 41 0f 5d df              ; minss xmm3, xmm15           ; min(sy, sr)
-00fa: f3 41 0f 5e de              ; divss xmm3, xmm14           ; lip_scale = min(sy, sr) / (1 + shear_slope)
-00ff: f3 0f 11 02                 ; movss [rdx], xmm0           ; store rx
-0103: f3 0f 11 4a 04              ; movss [rdx+4], xmm1         ; store ry
-0108: f3 0f 11 52 08              ; movss [rdx+8], xmm2         ; store rz
-010d: f3 0f 11 5a 0c              ; movss [rdx+12], xmm3        ; store lip_scale
-0112: 31 c0                       ; xor eax, eax                ; status = 0
-0114: c3                          ; ret
+0000: f3 0f 10 07
+0004: f3 0f 10 4f 04
+0009: f3 0f 10 57 08
+000e: f3 0f 10 5f 0c
+0013: f3 0f 10 26
+0017: f3 0f 10 6e 04
+001c: f3 0f 10 76 08
+0021: f3 0f 10 7e 0c
+0026: b8 6f 12 83 3a
+002b: 66 44 0f 6e c0
+0030: b8 00 00 80 3f
+0035: 66 44 0f 6e c8
+003a: b8 00 00 00 3f
+003f: 66 44 0f 6e d0
+0044: b8 00 00 00 40
+0049: 66 44 0f 6e d8
+004e: 45 0f 57 e4
+0052: f3 41 0f 5f d8
+0057: 44 0f 28 c3
+005b: f3 44 0f 58 c3
+0060: 44 0f 28 e9
+0064: f3 44 0f 5e eb
+0069: f3 45 0f 58 e9
+006e: f3 45 0f 5f ec
+0073: f3 45 0f 5d eb
+0078: f3 45 0f 59 ea
+007d: f3 41 0f 58 e9
+0082: f3 41 0f 5f ea
+0087: f3 41 0f 5d eb
+008c: f3 44 0f 51 f5
+0091: 45 0f 28 f9
+0095: f3 45 0f 5e fe
+009a: f3 41 0f 59 fa
+009f: f3 44 0f 58 ff
+00a4: f3 45 0f 5f fa
+00a9: f3 45 0f 5d fb
+00ae: 44 0f 28 f4
+00b2: f3 45 0f 59 f6
+00b7: 0f 28 fe
+00ba: f3 0f 59 ff
+00be: f3 44 0f 58 f7
+00c3: f3 45 0f 51 f6
+00c8: f3 45 0f 5e f0
+00cd: f3 45 0f 58 f1
+00d2: f3 41 0f 59 e5
+00d7: f3 0f 5c c4
+00db: f3 41 0f 5e c7
+00e0: f3 0f 5e cd
+00e4: f3 41 0f 59 f5
+00e9: f3 0f 5c d6
+00ed: f3 41 0f 5e d7
+00f2: 0f 28 dd
+00f5: f3 41 0f 5d df
+00fa: f3 41 0f 5e de
+00ff: f3 0f 11 02
+0103: f3 0f 11 4a 04
+0108: f3 0f 11 52 08
+010d: f3 0f 11 5a 0c
+0112: 31 c0
+0114: c3

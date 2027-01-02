@@ -1,15 +1,15 @@
 ; imap/resp_kind (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = RFC 9051 §7 IMAP server line prefix: 1="* " (untagged), 2="+ " (continuation), else 0
-0000: 48 83 fe 02    ; cmp rsi, 2
-0004: 72 11          ; jb ret0
-0006: 0f b7 07       ; movzx eax, word ptr [rdi]
-0009: 3d 2a 20 00 00 ; cmp eax, 0x202a
-000e: 74 0a          ; je ret1
-0010: 3d 2b 20 00 00 ; cmp eax, 0x202b
-0015: 74 09          ; je ret2
-0017: 31 c0          ; ret0: xor eax, eax
-0019: c3             ; ret
-001a: b8 01 00 00 00 ; ret1: mov eax, 1
-001f: c3             ; ret
-0020: b8 02 00 00 00 ; ret2: mov eax, 2
-0025: c3             ; ret
+0000: 48 83 fe 02
+0004: 72 11
+0006: 0f b7 07
+0009: 3d 2a 20 00 00
+000e: 74 0a
+0010: 3d 2b 20 00 00
+0015: 74 09
+0017: 31 c0
+0019: c3
+001a: b8 01 00 00 00
+001f: c3
+0020: b8 02 00 00 00
+0025: c3

@@ -118,11 +118,11 @@
       "files": {
         "intent.md": "sha256:80b897afc4221c535d8b181916035aabbe9b7019bcc2f5d031e104627d3cb054",
         "tests/public.json": "sha256:7671c4ec6c55bb84ff40754537ab883f780864d2f56da9ed27eca2dcb933d2c7",
-        "x86_64/code.hex": "sha256:095941dcaa9d537ba44756e172def2b0069e31a23d4574a21d573d79f20f6a9b",
+        "x86_64/code.hex": "sha256:5224cc62d9a9387a090833a38631839e606ebdb32e1b0ff8e899212c2e04cb69",
         "x86_64/proof.json": "sha256:885bf095146cb3d55eb881115477cf0e17270de49b4be72630bb6d3b3d292087",
         "x86_64/spec.json": "sha256:d61285452b656a443fa8363fa36ee73d011cc88ad8e9977cc16c6a8fe28f3837"
       },
-      "bundle_digest": "sha256:1a5f8e9555d4c838687a706e68a61ab6c75e3f038df5151bb9a7333a7beddddd",
+      "bundle_digest": "sha256:73c24106185523f546926a91490ff2f2db2fd86ab599ad0b7ab492d857004ef6",
       "tests_digest": "sha256:cce3361993156b2a993aaf5c1e489a7170e82b05cf81a1c1e8eea4fb9adc08ee",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free linux-x86_64, zero stack, contracted disjointness): invalid n_pixels -> -1 + mem_unchanged_all, valid -> returns n_pixels, exact 4-channel 4x MSAA resolve witness (samples -> [25,55,2,255]), and termination of pixel/channel loops; multi-pixel buffers are additionally verified by the concrete test suite."
     },
@@ -253,13 +253,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:66560f6630d45f45e3bfa7379fe3a4b70ad52caa040450e4a8c06ef783bf01f7",
+        "arm64/code.hex": "sha256:530bb14f49e9de9375dc427ea7b0ebbe084a8f4283055f67b5da9f54fa0777ca",
         "arm64/proof.json": "sha256:60f96bc655e3e5006f63386f4a7e29fe907579189c8915194276ba8130b159a1",
         "arm64/spec.json": "sha256:d61285452b656a443fa8363fa36ee73d011cc88ad8e9977cc16c6a8fe28f3837",
         "intent.md": "sha256:80b897afc4221c535d8b181916035aabbe9b7019bcc2f5d031e104627d3cb054",
         "tests/public.json": "sha256:7671c4ec6c55bb84ff40754537ab883f780864d2f56da9ed27eca2dcb933d2c7"
       },
-      "bundle_digest": "sha256:f561ac25fa457cb5094534c76b1c9979e8d251df138685f270264ea46ecb3688",
+      "bundle_digest": "sha256:136a60758367481aee33a306d090c3eda3ebf6c9db90141055cd40acf53f276d",
       "tests_digest": "sha256:cce3361993156b2a993aaf5c1e489a7170e82b05cf81a1c1e8eea4fb9adc08ee",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free linux-aarch64, zero stack, contracted disjointness): invalid n_pixels -> -1 + mem_unchanged_all, valid -> returns n_pixels, exact 4-channel 4x MSAA resolve witness (samples -> [25,55,2,255]), and termination of pixel/channel loops; multi-pixel buffers are additionally verified by the concrete test suite."
     },

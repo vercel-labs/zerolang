@@ -1,12 +1,12 @@
 ; eth/frame_min_len_ok (linux-x86_64, zerolang-leaf-v1)
 ; rdi = frame_len (0..65535), rsi = tagged (0|1) -> rax = 1 if 60 <= frame_len <= (tagged ? 1518 : 1514), else 0
-0000: 31 c0          ; xor eax, eax
-0002: 83 ff 3c       ; cmp edi, 60
-0005: 72 14          ; jb done
-0007: b9 ea 05 00 00 ; mov ecx, 1514
-000c: ba ee 05 00 00 ; mov edx, 1518
-0011: 85 f6          ; test esi, esi
-0013: 0f 45 ca       ; cmovne ecx, edx
-0016: 39 cf          ; cmp edi, ecx
-0018: 0f 96 c0       ; setbe al
-001b: c3             ; done: ret
+0000: 31 c0
+0002: 83 ff 3c
+0005: 72 14
+0007: b9 ea 05 00 00
+000c: ba ee 05 00 00
+0011: 85 f6
+0013: 0f 45 ca
+0016: 39 cf
+0018: 0f 96 c0
+001b: c3

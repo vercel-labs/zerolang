@@ -1,23 +1,23 @@
 ; log/logfmt_val_needs_quote (linux-x86_64, zerolang-leaf-v1)
 ; rdi = val, rsi = len -> rax = 1 if empty or contains '=', '"', '\\', or byte outside 0x21..0x7e, else 0
-0000: 48 85 f6       ; test rsi, rsi
-0003: 74 2a          ; jz yes (002f)
-0005: 31 c9          ; xor ecx, ecx
-0007: 48 39 f1       ; loop: cmp rcx, rsi
-000a: 73 20          ; jae no (002c)
-000c: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-0010: 83 f8 3d       ; cmp eax, 0x3d ('=')
-0013: 74 1a          ; je yes (002f)
-0015: 83 f8 22       ; cmp eax, 0x22 ('"')
-0018: 74 15          ; je yes (002f)
-001a: 83 f8 5c       ; cmp eax, 0x5c ('\\')
-001d: 74 10          ; je yes (002f)
-001f: 83 e8 21       ; sub eax, 0x21
-0022: 83 f8 5d       ; cmp eax, 0x5d
-0025: 77 08          ; ja yes (002f)
-0027: 48 ff c1       ; inc rcx
-002a: eb db          ; jmp loop (0007)
-002c: 31 c0          ; no: xor eax, eax
-002e: c3             ; ret
-002f: b8 01 00 00 00 ; yes: mov eax, 1
-0034: c3             ; ret
+0000: 48 85 f6
+0003: 74 2a
+0005: 31 c9
+0007: 48 39 f1
+000a: 73 20
+000c: 0f b6 04 0f
+0010: 83 f8 3d
+0013: 74 1a
+0015: 83 f8 22
+0018: 74 15
+001a: 83 f8 5c
+001d: 74 10
+001f: 83 e8 21
+0022: 83 f8 5d
+0025: 77 08
+0027: 48 ff c1
+002a: eb db
+002c: 31 c0
+002e: c3
+002f: b8 01 00 00 00
+0034: c3

@@ -1,20 +1,20 @@
 ; url/is_scheme_char (linux-x86_64, zerolang-leaf-v1)
 ; rdi = ch (0..255) -> rax = 1 if RFC 3986 §3.1 scheme char [A-Za-z0-9+.-], else 0
-0000: 89 f8          ; mov eax, edi
-0002: 83 c8 20       ; or eax, 0x20
-0005: 83 e8 61       ; sub eax, 0x61
-0008: 83 f8 19       ; cmp eax, 25
-000b: 76 1a          ; jbe ret_one
-000d: 8d 47 d0       ; lea eax, [rdi - 0x30]
-0010: 83 f8 09       ; cmp eax, 9
-0013: 76 12          ; jbe ret_one
-0015: 83 ff 2b       ; cmp edi, 0x2b
-0018: 74 0d          ; je ret_one
-001a: 83 ff 2d       ; cmp edi, 0x2d
-001d: 74 08          ; je ret_one
-001f: 83 ff 2e       ; cmp edi, 0x2e
-0022: 74 03          ; je ret_one
-0024: 31 c0          ; xor eax, eax
-0026: c3             ; ret
-0027: b8 01 00 00 00 ; ret_one: mov eax, 1
-002c: c3             ; ret
+0000: 89 f8
+0002: 83 c8 20
+0005: 83 e8 61
+0008: 83 f8 19
+000b: 76 1a
+000d: 8d 47 d0
+0010: 83 f8 09
+0013: 76 12
+0015: 83 ff 2b
+0018: 74 0d
+001a: 83 ff 2d
+001d: 74 08
+001f: 83 ff 2e
+0022: 74 03
+0024: 31 c0
+0026: c3
+0027: b8 01 00 00 00
+002c: c3

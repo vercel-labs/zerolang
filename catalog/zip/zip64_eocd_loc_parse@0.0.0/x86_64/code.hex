@@ -1,17 +1,17 @@
 ; zip/zip64_eocd_loc_parse (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = u64le(buf[8..16]) if valid ZIP64 EOCD locator, else UINT64_MAX
-0000: 48 83 fe 14    ; cmp rsi, 20
-0004: 72 16          ; jb fail
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d 50 4b 06 07 ; cmp eax, 0x07064b50
-000d: 75 0d          ; jne fail
-000f: 0f b6 47 0f    ; movzx eax, byte ptr [rdi + 15]
-0013: 3c 7f          ; cmp al, 0x7f
-0015: 77 05          ; ja fail
-0017: 48 8b 47 08    ; mov rax, qword ptr [rdi + 8]
-001b: c3             ; ret
-001c: b8 ff ff ff ff ; fail: mov eax, 0xffffffff
-0021: 48 c1 e0 20    ; shl rax, 32
-0025: ba ff ff ff ff ; mov edx, 0xffffffff
-002a: 48 09 d0       ; or rax, rdx
-002d: c3             ; ret
+0000: 48 83 fe 14
+0004: 72 16
+0006: 8b 07
+0008: 3d 50 4b 06 07
+000d: 75 0d
+000f: 0f b6 47 0f
+0013: 3c 7f
+0015: 77 05
+0017: 48 8b 47 08
+001b: c3
+001c: b8 ff ff ff ff
+0021: 48 c1 e0 20
+0025: ba ff ff ff ff
+002a: 48 09 d0
+002d: c3

@@ -1,35 +1,35 @@
 ; arm64 leaf: phys/curl_noise2d_q8(x0=x, x1=y, x2=scale_shift, x3=seed) -> x0
-0000: 00 24 c2 1a ; lsrv w0, w0, w2 (gx)
-0004: 21 24 c2 1a ; lsrv w1, w1, w2 (gy)
+0000: 00 24 c2 1a
+0004: 21 24 c2 1a
 ; base = (gx*31 + gy*127) + seed -> w4
-0008: e5 03 80 52 ; movz w5, #31
-000c: 04 7c 05 1b ; mul w4, w0, w5 (gx*31)
-0010: e5 0f 80 52 ; movz w5, #127
-0014: 24 10 05 1b ; madd w4, w1, w5, w4 (gx*31 + gy*127)
-0018: 84 00 03 0b ; add w4, w4, w3 (base)
+0008: e5 03 80 52
+000c: 04 7c 05 1b
+0010: e5 0f 80 52
+0014: 24 10 05 1b
+0018: 84 00 03 0b
 ; p_yp = ((h ^ (h>>7)) + (h>>3)) & 255 for h = base + 127 -> w5
-001c: 86 fc 01 11 ; add w6, w4, #127
-0020: c7 1c 46 4a ; eor w7, w6, w6, lsr #7
-0024: e5 0c 46 0b ; add w5, w7, w6, lsr #3
-0028: a5 1c 00 12 ; and w5, w5, #255 (p_yp)
+001c: 86 fc 01 11
+0020: c7 1c 46 4a
+0024: e5 0c 46 0b
+0028: a5 1c 00 12
 ; vx = p_yp - mix(base - 127) -> w5
-002c: 86 fc 01 51 ; sub w6, w4, #127
-0030: c7 1c 46 4a ; eor w7, w6, w6, lsr #7
-0034: e7 0c 46 0b ; add w7, w7, w6, lsr #3
-0038: e7 1c 00 12 ; and w7, w7, #255 (p_ym)
-003c: a5 00 07 4b ; sub w5, w5, w7 (vx)
+002c: 86 fc 01 51
+0030: c7 1c 46 4a
+0034: e7 0c 46 0b
+0038: e7 1c 00 12
+003c: a5 00 07 4b
 ; p_xm = mix(base - 31) -> w0
-0040: 86 7c 00 51 ; sub w6, w4, #31
-0044: c7 1c 46 4a ; eor w7, w6, w6, lsr #7
-0048: e0 0c 46 0b ; add w0, w7, w6, lsr #3
-004c: 00 1c 00 12 ; and w0, w0, #255 (p_xm)
+0040: 86 7c 00 51
+0044: c7 1c 46 4a
+0048: e0 0c 46 0b
+004c: 00 1c 00 12
 ; vy = p_xm - mix(base + 31) -> w0
-0050: 86 7c 00 11 ; add w6, w4, #31
-0054: c7 1c 46 4a ; eor w7, w6, w6, lsr #7
-0058: e7 0c 46 0b ; add w7, w7, w6, lsr #3
-005c: e7 1c 00 12 ; and w7, w7, #255 (p_xp)
-0060: 00 00 07 4b ; sub w0, w0, w7 (vy)
+0050: 86 7c 00 11
+0054: c7 1c 46 4a
+0058: e7 0c 46 0b
+005c: e7 1c 00 12
+0060: 00 00 07 4b
 ; Pack (vx & 0xffff) | ((vy & 0xffff) << 16) -> w0
-0064: a5 3c 00 12 ; and w5, w5, #0xffff
-0068: a0 40 00 2a ; orr w0, w5, w0, lsl #16
-006c: c0 03 5f d6 ; ret
+0064: a5 3c 00 12
+0068: a0 40 00 2a
+006c: c0 03 5f d6

@@ -1,11 +1,11 @@
 ; smtp/is_crlf_terminated (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 2 and buf[len-2..len] == "\r\n", else 0
-0000: 48 83 fe 02       ; cmp rsi, 2
-0004: 72 12             ; jb ret0
-0006: 0f b7 44 37 fe    ; movzx eax, word ptr [rdi + rsi - 2]
-000b: 3d 0d 0a 00 00    ; cmp eax, 0x0a0d
-0010: 75 06             ; jne ret0
-0012: b8 01 00 00 00    ; mov eax, 1
-0017: c3                ; ret
-0018: 31 c0             ; ret0: xor eax, eax
-001a: c3                ; ret
+0000: 48 83 fe 02
+0004: 72 12
+0006: 0f b7 44 37 fe
+000b: 3d 0d 0a 00 00
+0010: 75 06
+0012: b8 01 00 00 00
+0017: c3
+0018: 31 c0
+001a: c3

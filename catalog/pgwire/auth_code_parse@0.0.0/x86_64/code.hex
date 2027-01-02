@@ -1,33 +1,33 @@
 ; pgwire/auth_code_parse (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = BE u32 auth code at buf[5..9) if len >= 9, buf[0] == 'R', msg_len >= 8, else -1
-0000: 48 83 fe 09 ; cmp rsi, 9
-0004: 72 4b       ; jb fail (0051)
-0006: 0f b6 07    ; movzx eax, byte ptr [rdi]
-0009: 3c 52       ; cmp al, 0x52
-000b: 75 44       ; jne fail (0051)
-000d: 0f b6 47 01 ; movzx eax, byte ptr [rdi + 1]
-0011: c1 e0 18    ; shl eax, 24
-0014: 0f b6 4f 02 ; movzx ecx, byte ptr [rdi + 2]
-0018: c1 e1 10    ; shl ecx, 16
-001b: 09 c8       ; or eax, ecx
-001d: 0f b6 4f 03 ; movzx ecx, byte ptr [rdi + 3]
-0021: c1 e1 08    ; shl ecx, 8
-0024: 09 c8       ; or eax, ecx
-0026: 0f b6 4f 04 ; movzx ecx, byte ptr [rdi + 4]
-002a: 09 c8       ; or eax, ecx
-002c: 83 f8 08    ; cmp eax, 8
-002f: 72 20       ; jb fail (0051)
-0031: 0f b6 47 05 ; movzx eax, byte ptr [rdi + 5]
-0035: c1 e0 18    ; shl eax, 24
-0038: 0f b6 4f 06 ; movzx ecx, byte ptr [rdi + 6]
-003c: c1 e1 10    ; shl ecx, 16
-003f: 09 c8       ; or eax, ecx
-0041: 0f b6 4f 07 ; movzx ecx, byte ptr [rdi + 7]
-0045: c1 e1 08    ; shl ecx, 8
-0048: 09 c8       ; or eax, ecx
-004a: 0f b6 4f 08 ; movzx ecx, byte ptr [rdi + 8]
-004e: 09 c8       ; or eax, ecx
-0050: c3          ; ret
-0051: 31 c0       ; fail: xor eax, eax
-0053: 48 ff c8    ; dec rax
-0056: c3          ; ret
+0000: 48 83 fe 09
+0004: 72 4b
+0006: 0f b6 07
+0009: 3c 52
+000b: 75 44
+000d: 0f b6 47 01
+0011: c1 e0 18
+0014: 0f b6 4f 02
+0018: c1 e1 10
+001b: 09 c8
+001d: 0f b6 4f 03
+0021: c1 e1 08
+0024: 09 c8
+0026: 0f b6 4f 04
+002a: 09 c8
+002c: 83 f8 08
+002f: 72 20
+0031: 0f b6 47 05
+0035: c1 e0 18
+0038: 0f b6 4f 06
+003c: c1 e1 10
+003f: 09 c8
+0041: 0f b6 4f 07
+0045: c1 e1 08
+0048: 09 c8
+004a: 0f b6 4f 08
+004e: 09 c8
+0050: c3
+0051: 31 c0
+0053: 48 ff c8
+0056: c3

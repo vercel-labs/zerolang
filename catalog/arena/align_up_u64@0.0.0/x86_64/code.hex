@@ -1,14 +1,14 @@
-0000: 48 85 f6             ; test rsi, rsi
-0003: 74 1c                ; jz err (-> 0021)
-0005: 48 89 f1             ; mov rcx, rsi
-0008: 48 83 e9 01          ; sub rcx, 1
-000c: 48 85 f1             ; test rcx, rsi
-000f: 75 10                ; jnz err (-> 0021)
-0011: 48 89 f8             ; mov rax, rdi
-0014: 48 01 c8             ; add rax, rcx
-0017: 72 08                ; jb err (-> 0021)
-0019: 48 f7 d1             ; not rcx
-001c: 48 21 c8             ; and rax, rcx
-001f: eb 07                ; jmp done (-> 0028)
-0021: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
-0028: c3                   ; done: ret
+0000: 48 85 f6
+0003: 74 1c
+0005: 48 89 f1
+0008: 48 83 e9 01
+000c: 48 85 f1
+000f: 75 10
+0011: 48 89 f8
+0014: 48 01 c8
+0017: 72 08
+0019: 48 f7 d1
+001c: 48 21 c8
+001f: eb 07
+0021: 48 c7 c0 ff ff ff ff
+0028: c3

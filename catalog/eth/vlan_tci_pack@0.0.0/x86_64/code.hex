@@ -1,17 +1,17 @@
 ; eth/vlan_tci_pack (linux-x86_64, zerolang-leaf-v1)
 ; rdi = pcp, rsi = dei, rdx = vid -> rax = (pcp<<13)|(dei<<12)|vid if pcp<=7 && dei<=1 && vid<=4095, else -1
-0000: 83 ff 07             ; cmp edi, 7
-0003: 77 1f                ; ja fail
-0005: 83 fe 01             ; cmp esi, 1
-0008: 77 1a                ; ja fail
-000a: 81 fa ff 0f 00 00    ; cmp edx, 0x0fff
-0010: 77 12                ; ja fail
-0012: 89 f8                ; mov eax, edi
-0014: c1 e0 0d             ; shl eax, 13
-0017: c1 e6 0c             ; shl esi, 12
-001a: 09 f0                ; or eax, esi
-001c: 09 d0                ; or eax, edx
-001e: 25 ff ff 00 00       ; and eax, 0xffff
-0023: c3                   ; ret
-0024: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-002b: c3                   ; ret
+0000: 83 ff 07
+0003: 77 1f
+0005: 83 fe 01
+0008: 77 1a
+000a: 81 fa ff 0f 00 00
+0010: 77 12
+0012: 89 f8
+0014: c1 e0 0d
+0017: c1 e6 0c
+001a: 09 f0
+001c: 09 d0
+001e: 25 ff ff 00 00
+0023: c3
+0024: 48 c7 c0 ff ff ff ff
+002b: c3

@@ -1,16 +1,16 @@
 ; utf16-arm64/encode_surrogate_pair (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = cp (u32) -> x0 = (lo << 16) | hi if 0x10000 <= cp <= 0x10ffff, else 0
-0000: 01 40 40 d1 ; sub x1, x0, #0x10000
-0004: 22 fc 54 d3 ; lsr x2, x1, #20
-0008: 62 00 00 b4 ; cbz x2, ok
-000c: 00 00 80 d2 ; mov x0, #0
-0010: c0 03 5f d6 ; ret
-0014: 22 fc 4a d3 ; ok: lsr x2, x1, #10
-0018: 03 00 9b d2 ; movz x3, #0xd800
-001c: 42 00 03 8b ; add x2, x2, x3
-0020: 21 24 40 92 ; and x1, x1, #0x3ff
-0024: 03 80 9b d2 ; movz x3, #0xdc00
-0028: 21 00 03 8b ; add x1, x1, x3
-002c: 40 40 01 aa ; orr x0, x2, x1, lsl #16
-0030: 00 7c 40 92 ; and x0, x0, #0xffffffff
-0034: c0 03 5f d6 ; ret
+0000: 01 40 40 d1
+0004: 22 fc 54 d3
+0008: 62 00 00 b4
+000c: 00 00 80 d2
+0010: c0 03 5f d6
+0014: 22 fc 4a d3
+0018: 03 00 9b d2
+001c: 42 00 03 8b
+0020: 21 24 40 92
+0024: 03 80 9b d2
+0028: 21 00 03 8b
+002c: 40 40 01 aa
+0030: 00 7c 40 92
+0034: c0 03 5f d6

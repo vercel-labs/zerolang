@@ -158,7 +158,7 @@
           {
             "id": "geom/nurbs_curve_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:53d0c16fbf1420d61249ded7704871bbfd96718850bddd6b0ae826f092245f31"
+            "bundle_digest": "sha256:300b064c14f5031b027b3cd850b0dfe42f53230c785a5173dd5d616e11d181e6"
           }
         ]
       },
@@ -166,9 +166,9 @@
       "files": {
         "intent.md": "sha256:37fab66b2afb0bac5e6da169a47df8f72c8bfa11beb7e5a9f373141851d7f817",
         "tests/public.json": "sha256:32cbc2366ad47c99fccd0953d3806f5967e8f538c635bfcdb0ad2cd4e86dee73",
-        "x86_64/code.hex": "sha256:788eb2e03fb1d7a4b55f3d1e8f6707e9c6d103c75025a5e6f17f0c03391e7d6a"
+        "x86_64/code.hex": "sha256:8b7ecd8f9d096783a0160d27254bcc90ab2dc7a018c87035983cc86f0ef77f2d"
       },
-      "bundle_digest": "sha256:347e0b295b520f89b2d576569af5a261b4d7fb0fd24657ff5c8bed609fe4e533",
+      "bundle_digest": "sha256:449e96458a653a2dc29973aab920c0b40ad2802e5ca02020c8a2d72da7fdafba",
       "tests_digest": "sha256:9a9bc0983d9804574c4050040564b864c62c51612b336c7aa3286d56b5f6e7ce"
     },
     "arm64": {
@@ -356,17 +356,17 @@
           {
             "id": "geom-arm64/nurbs_curve_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:1529b71e02dbe721e296b509d7a5e3ce16e0f7a7ebd63d53d07248193fe64bcc"
+            "bundle_digest": "sha256:5365057e6dea18ea873d77daf1ea351b45b1725d524dd1b3c0b4d715537401fa"
           }
         ]
       },
       "proof_notes": "Verified arm64 implementation of geom/nurbs_surface_eval@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
-        "arm64/code.hex": "sha256:a07a0128bc19b006cf98dbaa786dfe6d07c271c55bea5560cf46bcb4d6e64121",
+        "arm64/code.hex": "sha256:5334ffee3989868cc7ad5b3bbcc39edb6810b85898d3d999ec760ba875b1487e",
         "intent.md": "sha256:37fab66b2afb0bac5e6da169a47df8f72c8bfa11beb7e5a9f373141851d7f817",
         "tests/public.json": "sha256:32cbc2366ad47c99fccd0953d3806f5967e8f538c635bfcdb0ad2cd4e86dee73"
       },
-      "bundle_digest": "sha256:308394313a65726cd2b193f00bae442b0eb990c39bbcc25b11825c41ceec905b",
+      "bundle_digest": "sha256:b1485b708212459dff46469b075ff0fd407bccd5ab1b1b3a2b1a0e8b7d99086d",
       "tests_digest": "sha256:9a9bc0983d9804574c4050040564b864c62c51612b336c7aa3286d56b5f6e7ce"
     },
     "wasm32": {
@@ -425,17 +425,17 @@
           {
             "id": "geom-wasm/nurbs_curve_eval",
             "version": "0.0.0",
-            "bundle_digest": "sha256:cfdc0dab933590eaf575ff7d0b61e157f79cc380335ea1f4e24e25c21613f000"
+            "bundle_digest": "sha256:0e3cccfffa7dfee40f008d2deaeb9ea6e3d3bafc1e44af5e9a6a8f5a9ef0149e"
           }
         ]
       },
       "proof_notes": "Verified wasm32 implementation of geom/nurbs_surface_eval@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
         "intent.md": "sha256:37fab66b2afb0bac5e6da169a47df8f72c8bfa11beb7e5a9f373141851d7f817",
-        "wasm32/code.hex": "sha256:4bdcac4a421d5e2ac38edd6a30c5a0c3711936d8ba776ad942c48856c5f1c39a",
+        "wasm32/code.hex": "sha256:1a8c7aa144d50db226ae27f2d3ef8790cd73d8e04ac9a3e9f75b7a3073a6f4b8",
         "wasm32/tests/public.json": "sha256:e48af370f8c2bb3c7118179587bbfb89079581f8f71133fe2d82328cc112b4da"
       },
-      "bundle_digest": "sha256:b4eeaa3cb99077a29f1a196389f320c52d4cd2df1e90068afa6f0e20af333414",
+      "bundle_digest": "sha256:42a09b3b6cec5b7919a560b04c4340db7149f4c0de3c2083d2bfef76a2be6717",
       "tests_digest": "sha256:eafea3029826f6dd428c82655b24e4ade08b9539144c68fc9a81497351ed2165"
     }
   }

@@ -1,14 +1,14 @@
-0000: 24 00 40 f9                ; ldr x4, [x1]          ; top = hdr[0]
-0004: 25 04 40 f9                ; ldr x5, [x1, #8]      ; bot = hdr[1]
-0008: a6 00 04 cb                ; sub x6, x5, x4        ; used = bot - top
-000c: df 00 02 eb                ; cmp x6, x2            ; used <= cap_mask?
-0010: 08 01 00 54                ; b.hi full
-0014: a6 00 02 8a                ; and x6, x5, x2        ; slot = bot & cap_mask
-0018: c6 24 40 92                ; and x6, x6, #0x3ff    ; prove slot <= 1023
-001c: 03 78 26 b8                ; str w3, [x0, x6, lsl #2] ; ring[slot] = task_id
-0020: a5 04 00 91                ; add x5, x5, #1
-0024: 25 04 00 f9                ; str x5, [x1, #8]      ; hdr[1] = bot + 1
-0028: 20 00 80 d2                ; mov x0, #1
-002c: c0 03 5f d6                ; ret
-0030: 00 00 80 d2                ; full: mov x0, #0
-0034: c0 03 5f d6                ; ret
+0000: 24 00 40 f9
+0004: 25 04 40 f9
+0008: a6 00 04 cb
+000c: df 00 02 eb
+0010: 08 01 00 54
+0014: a6 00 02 8a
+0018: c6 24 40 92
+001c: 03 78 26 b8
+0020: a5 04 00 91
+0024: 25 04 00 f9
+0028: 20 00 80 d2
+002c: c0 03 5f d6
+0030: 00 00 80 d2
+0034: c0 03 5f d6

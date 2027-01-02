@@ -14,7 +14,7 @@
 003f: 01                                                          ; 1 body
 0040: 24                                                          ; body size (36 bytes)
 0041: 01 02 7f                                                    ; 2 i32 locals: 4=sum, 5=avail
-0044: 20 00 20 02 6a 21 04                                        ; sum = tokens + refill
-004b: 20 04 20 01 20 04 20 01 49 1b 21 05                         ; avail = select(sum, cap, sum <u cap)
-0057: 20 05 20 03 6b 41 7f 20 05 20 03 4f 1b                      ; select(avail - cost, -1, avail >=u cost)
-0064: 0b                                                          ; end
+0044: 20 00 20 02 6a 21 04
+004b: 20 04 20 01 20 04 20 01 49 1b 21 05
+0057: 20 05 20 03 6b 41 7f 20 05 20 03 4f 1b
+0064: 0b

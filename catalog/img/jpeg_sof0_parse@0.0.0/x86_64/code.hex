@@ -1,42 +1,42 @@
-0000: 48 c7 c0 ff ff ff ff  ; mov rax, -1
-0007: 48 83 fe 0d           ; cmp rsi, 13
-000b: 72 7c                 ; jb fail
-000d: 80 3f ff              ; cmp byte [rdi], 0xff
-0010: 75 77                 ; jne fail
-0012: 80 7f 01 c0           ; cmp byte [rdi+1], 0xc0
-0016: 75 71                 ; jne fail
-0018: 0f b6 4f 02           ; movzx ecx, byte [rdi+2]
-001c: c1 e1 08              ; shl ecx, 8
-001f: 0f b6 57 03           ; movzx edx, byte [rdi+3]
-0023: 09 d1                 ; or ecx, edx
-0025: 80 7f 04 08           ; cmp byte [rdi+4], 8
-0029: 75 5e                 ; jne fail
-002b: 44 0f b6 47 09        ; movzx r8d, byte [rdi+9]
-0030: 41 83 f8 01           ; cmp r8d, 1
-0034: 74 06                 ; je chk_len
-0036: 41 83 f8 03           ; cmp r8d, 3
-003a: 75 4d                 ; jne fail
-003c: 43 8d 54 40 08        ; chk_len: lea edx, [r8+r8*2+8]
-0041: 39 d1                 ; cmp ecx, edx
-0043: 75 44                 ; jne fail
-0045: 48 83 c1 02           ; add rcx, 2
-0049: 48 39 f1              ; cmp rcx, rsi
-004c: 77 3b                 ; ja fail
-004e: 44 0f b6 4f 05        ; movzx r9d, byte [rdi+5]
-0053: 41 c1 e1 08           ; shl r9d, 8
-0057: 0f b6 57 06           ; movzx edx, byte [rdi+6]
-005b: 41 09 d1              ; or r9d, edx
-005e: 45 85 c9              ; test r9d, r9d
-0061: 74 26                 ; jz fail
-0063: 44 0f b6 57 07        ; movzx r10d, byte [rdi+7]
-0068: 41 c1 e2 08           ; shl r10d, 8
-006c: 0f b6 57 08           ; movzx edx, byte [rdi+8]
-0070: 41 09 d2              ; or r10d, edx
-0073: 45 85 d2              ; test r10d, r10d
-0076: 74 11                 ; jz fail
-0078: 4c 89 c0              ; mov rax, r8
-007b: 48 c1 e0 10           ; shl rax, 16
-007f: 4c 09 c8              ; or rax, r9
-0082: 48 c1 e0 10           ; shl rax, 16
-0086: 4c 09 d0              ; or rax, r10
-0089: c3                    ; fail: ret
+0000: 48 c7 c0 ff ff ff ff
+0007: 48 83 fe 0d
+000b: 72 7c
+000d: 80 3f ff
+0010: 75 77
+0012: 80 7f 01 c0
+0016: 75 71
+0018: 0f b6 4f 02
+001c: c1 e1 08
+001f: 0f b6 57 03
+0023: 09 d1
+0025: 80 7f 04 08
+0029: 75 5e
+002b: 44 0f b6 47 09
+0030: 41 83 f8 01
+0034: 74 06
+0036: 41 83 f8 03
+003a: 75 4d
+003c: 43 8d 54 40 08
+0041: 39 d1
+0043: 75 44
+0045: 48 83 c1 02
+0049: 48 39 f1
+004c: 77 3b
+004e: 44 0f b6 4f 05
+0053: 41 c1 e1 08
+0057: 0f b6 57 06
+005b: 41 09 d1
+005e: 45 85 c9
+0061: 74 26
+0063: 44 0f b6 57 07
+0068: 41 c1 e2 08
+006c: 0f b6 57 08
+0070: 41 09 d2
+0073: 45 85 d2
+0076: 74 11
+0078: 4c 89 c0
+007b: 48 c1 e0 10
+007f: 4c 09 c8
+0082: 48 c1 e0 10
+0086: 4c 09 d0
+0089: c3

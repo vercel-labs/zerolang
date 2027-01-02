@@ -1,104 +1,104 @@
 ; time/tzif_hdr_parse (linux-x86_64, zerolang-func-v2)
 ; rdi = buf (span rsi), rsi = len, rdx = out_hdr (24 B, align 4) -> rax = 1|2|3 | -1
 ; stack_bytes: 16 (push rbx, r12)
-0000: 53                         ; push rbx
-0001: 41 54                      ; push r12
-0003: 48 83 fe 2c                ; cmp rsi, 44
-0007: 0f 82 43 01 00 00          ; jb fail
-000d: 8b 07                      ; mov eax, dword ptr [rdi]
-000f: 3d 54 5a 69 66             ; cmp eax, 0x66695a54
-0014: 0f 85 36 01 00 00          ; jne fail
-001a: 0f b6 4f 04                ; movzx ecx, byte ptr [rdi + 4]
-001e: 85 c9                      ; test ecx, ecx
-0020: 75 07                      ; jne chk_v2
-0022: b8 01 00 00 00             ; mov eax, 1
-0027: eb 1a                      ; jmp read_cnts
-0029: 83 f9 32                   ; chk_v2: cmp ecx, 0x32
-002c: 75 07                      ; jne chk_v3
-002e: b8 02 00 00 00             ; mov eax, 2
-0033: eb 0e                      ; jmp read_cnts
-0035: 83 f9 33                   ; chk_v3: cmp ecx, 0x33
-0038: 0f 85 12 01 00 00          ; jne fail
-003e: b8 03 00 00 00             ; mov eax, 3
-0043: 44 0f b6 47 14             ; read_cnts: movzx r8d, byte ptr [rdi + 20]
-0048: 41 c1 e0 08                ; shl r8d, 8
-004c: 0f b6 4f 15                ; movzx ecx, byte ptr [rdi + 21]
-0050: 41 09 c8                   ; or r8d, ecx
-0053: 41 c1 e0 08                ; shl r8d, 8
-0057: 0f b6 4f 16                ; movzx ecx, byte ptr [rdi + 22]
-005b: 41 09 c8                   ; or r8d, ecx
-005e: 41 c1 e0 08                ; shl r8d, 8
-0062: 0f b6 4f 17                ; movzx ecx, byte ptr [rdi + 23]
-0066: 41 09 c8                   ; or r8d, ecx
-0069: 44 0f b6 4f 18             ; movzx r9d, byte ptr [rdi + 24]
-006e: 41 c1 e1 08                ; shl r9d, 8
-0072: 0f b6 4f 19                ; movzx ecx, byte ptr [rdi + 25]
-0076: 41 09 c9                   ; or r9d, ecx
-0079: 41 c1 e1 08                ; shl r9d, 8
-007d: 0f b6 4f 1a                ; movzx ecx, byte ptr [rdi + 26]
-0081: 41 09 c9                   ; or r9d, ecx
-0084: 41 c1 e1 08                ; shl r9d, 8
-0088: 0f b6 4f 1b                ; movzx ecx, byte ptr [rdi + 27]
-008c: 41 09 c9                   ; or r9d, ecx
-008f: 44 0f b6 57 1c             ; movzx r10d, byte ptr [rdi + 28]
-0094: 41 c1 e2 08                ; shl r10d, 8
-0098: 0f b6 4f 1d                ; movzx ecx, byte ptr [rdi + 29]
-009c: 41 09 ca                   ; or r10d, ecx
-009f: 41 c1 e2 08                ; shl r10d, 8
-00a3: 0f b6 4f 1e                ; movzx ecx, byte ptr [rdi + 30]
-00a7: 41 09 ca                   ; or r10d, ecx
-00aa: 41 c1 e2 08                ; shl r10d, 8
-00ae: 0f b6 4f 1f                ; movzx ecx, byte ptr [rdi + 31]
-00b2: 41 09 ca                   ; or r10d, ecx
-00b5: 44 0f b6 5f 20             ; movzx r11d, byte ptr [rdi + 32]
-00ba: 41 c1 e3 08                ; shl r11d, 8
-00be: 0f b6 4f 21                ; movzx ecx, byte ptr [rdi + 33]
-00c2: 41 09 cb                   ; or r11d, ecx
-00c5: 41 c1 e3 08                ; shl r11d, 8
-00c9: 0f b6 4f 22                ; movzx ecx, byte ptr [rdi + 34]
-00cd: 41 09 cb                   ; or r11d, ecx
-00d0: 41 c1 e3 08                ; shl r11d, 8
-00d4: 0f b6 4f 23                ; movzx ecx, byte ptr [rdi + 35]
-00d8: 41 09 cb                   ; or r11d, ecx
-00db: 0f b6 5f 24                ; movzx ebx, byte ptr [rdi + 36]
-00df: c1 e3 08                   ; shl ebx, 8
-00e2: 0f b6 4f 25                ; movzx ecx, byte ptr [rdi + 37]
-00e6: 09 cb                      ; or ebx, ecx
-00e8: c1 e3 08                   ; shl ebx, 8
-00eb: 0f b6 4f 26                ; movzx ecx, byte ptr [rdi + 38]
-00ef: 09 cb                      ; or ebx, ecx
-00f1: c1 e3 08                   ; shl ebx, 8
-00f4: 0f b6 4f 27                ; movzx ecx, byte ptr [rdi + 39]
-00f8: 09 cb                      ; or ebx, ecx
-00fa: 44 0f b6 67 28             ; movzx r12d, byte ptr [rdi + 40]
-00ff: 41 c1 e4 08                ; shl r12d, 8
-0103: 0f b6 4f 29                ; movzx ecx, byte ptr [rdi + 41]
-0107: 41 09 cc                   ; or r12d, ecx
-010a: 41 c1 e4 08                ; shl r12d, 8
-010e: 0f b6 4f 2a                ; movzx ecx, byte ptr [rdi + 42]
-0112: 41 09 cc                   ; or r12d, ecx
-0115: 41 c1 e4 08                ; shl r12d, 8
-0119: 0f b6 4f 2b                ; movzx ecx, byte ptr [rdi + 43]
-011d: 41 09 cc                   ; or r12d, ecx
-0120: 85 db                      ; test ebx, ebx
-0122: 74 2c                      ; jz fail
-0124: 45 85 c0                   ; test r8d, r8d
-0127: 74 05                      ; jz chk_std
-0129: 41 39 d8                   ; cmp r8d, ebx
-012c: 75 22                      ; jne fail
-012e: 45 85 c9                   ; chk_std: test r9d, r9d
-0131: 74 05                      ; jz write_out
-0133: 41 39 d9                   ; cmp r9d, ebx
-0136: 75 18                      ; jne fail
-0138: 44 89 02                   ; write_out: mov dword ptr [rdx], r8d
-013b: 44 89 4a 04                ; mov dword ptr [rdx + 4], r9d
-013f: 44 89 52 08                ; mov dword ptr [rdx + 8], r10d
-0143: 44 89 5a 0c                ; mov dword ptr [rdx + 12], r11d
-0147: 89 5a 10                   ; mov dword ptr [rdx + 16], ebx
-014a: 44 89 62 14                ; mov dword ptr [rdx + 20], r12d
-014e: eb 05                      ; jmp epilogue
-0150: 31 c0                      ; fail: xor eax, eax
-0152: 48 ff c8                   ; dec rax
-0155: 41 5c                      ; epilogue: pop r12
-0157: 5b                         ; pop rbx
-0158: c3                         ; ret
+0000: 53
+0001: 41 54
+0003: 48 83 fe 2c
+0007: 0f 82 43 01 00 00
+000d: 8b 07
+000f: 3d 54 5a 69 66
+0014: 0f 85 36 01 00 00
+001a: 0f b6 4f 04
+001e: 85 c9
+0020: 75 07
+0022: b8 01 00 00 00
+0027: eb 1a
+0029: 83 f9 32
+002c: 75 07
+002e: b8 02 00 00 00
+0033: eb 0e
+0035: 83 f9 33
+0038: 0f 85 12 01 00 00
+003e: b8 03 00 00 00
+0043: 44 0f b6 47 14
+0048: 41 c1 e0 08
+004c: 0f b6 4f 15
+0050: 41 09 c8
+0053: 41 c1 e0 08
+0057: 0f b6 4f 16
+005b: 41 09 c8
+005e: 41 c1 e0 08
+0062: 0f b6 4f 17
+0066: 41 09 c8
+0069: 44 0f b6 4f 18
+006e: 41 c1 e1 08
+0072: 0f b6 4f 19
+0076: 41 09 c9
+0079: 41 c1 e1 08
+007d: 0f b6 4f 1a
+0081: 41 09 c9
+0084: 41 c1 e1 08
+0088: 0f b6 4f 1b
+008c: 41 09 c9
+008f: 44 0f b6 57 1c
+0094: 41 c1 e2 08
+0098: 0f b6 4f 1d
+009c: 41 09 ca
+009f: 41 c1 e2 08
+00a3: 0f b6 4f 1e
+00a7: 41 09 ca
+00aa: 41 c1 e2 08
+00ae: 0f b6 4f 1f
+00b2: 41 09 ca
+00b5: 44 0f b6 5f 20
+00ba: 41 c1 e3 08
+00be: 0f b6 4f 21
+00c2: 41 09 cb
+00c5: 41 c1 e3 08
+00c9: 0f b6 4f 22
+00cd: 41 09 cb
+00d0: 41 c1 e3 08
+00d4: 0f b6 4f 23
+00d8: 41 09 cb
+00db: 0f b6 5f 24
+00df: c1 e3 08
+00e2: 0f b6 4f 25
+00e6: 09 cb
+00e8: c1 e3 08
+00eb: 0f b6 4f 26
+00ef: 09 cb
+00f1: c1 e3 08
+00f4: 0f b6 4f 27
+00f8: 09 cb
+00fa: 44 0f b6 67 28
+00ff: 41 c1 e4 08
+0103: 0f b6 4f 29
+0107: 41 09 cc
+010a: 41 c1 e4 08
+010e: 0f b6 4f 2a
+0112: 41 09 cc
+0115: 41 c1 e4 08
+0119: 0f b6 4f 2b
+011d: 41 09 cc
+0120: 85 db
+0122: 74 2c
+0124: 45 85 c0
+0127: 74 05
+0129: 41 39 d8
+012c: 75 22
+012e: 45 85 c9
+0131: 74 05
+0133: 41 39 d9
+0136: 75 18
+0138: 44 89 02
+013b: 44 89 4a 04
+013f: 44 89 52 08
+0143: 44 89 5a 0c
+0147: 89 5a 10
+014a: 44 89 62 14
+014e: eb 05
+0150: 31 c0
+0152: 48 ff c8
+0155: 41 5c
+0157: 5b
+0158: c3

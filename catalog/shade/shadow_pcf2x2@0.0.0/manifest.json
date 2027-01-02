@@ -182,9 +182,9 @@
       "files": {
         "intent.md": "sha256:351eef437ccbda1aa26f22c38c7f6fee6855a8f4c01cecca791c8744908f2da3",
         "tests/public.json": "sha256:a83463157392e94542b0340ffe517cd7bdc55d71539da097bea5d59c628ba7fd",
-        "x86_64/code.hex": "sha256:7d16444369890108ca57dfb5436eac26c68cbc0e404980f6cae25bba142fd788"
+        "x86_64/code.hex": "sha256:a61bcd67cef3ac04b03d92962c7d42fe16d84fac56c4c7807f351a6f9a9e2b46"
       },
-      "bundle_digest": "sha256:c9e669f199bfad3ec9ac99418bc1b4b7172871a602cac49ada2585b7578e3928",
+      "bundle_digest": "sha256:875cae750ae9ab25ad85a3f00c7e58e5ed6bf78076be32c04305767c677bc42d",
       "tests_digest": "sha256:f4ccf7e2ba1c17fe7db38fbd8b102f0792afd7a4326fd8bddcd6b370142cea42"
     },
     "arm64": {
@@ -394,11 +394,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:5da6b1ccedbd5f088d37392dbd39d784949cdeb2193dc695da46a9be2c588a0e",
+        "arm64/code.hex": "sha256:3ebaa203ba32e85e93dd8a879332a495c3f75b0004bd791e51c28242f72ba96b",
         "intent.md": "sha256:351eef437ccbda1aa26f22c38c7f6fee6855a8f4c01cecca791c8744908f2da3",
         "tests/public.json": "sha256:a83463157392e94542b0340ffe517cd7bdc55d71539da097bea5d59c628ba7fd"
       },
-      "bundle_digest": "sha256:cadd9a4878637c3384a52a9e88832adacd7bf60675679715699606191ca5d3af",
+      "bundle_digest": "sha256:b178067a6de0b235a46c6e5e5aab0c0b6eb61507ae157dcddbd324512ae5845a",
       "tests_digest": "sha256:f4ccf7e2ba1c17fe7db38fbd8b102f0792afd7a4326fd8bddcd6b370142cea42"
     },
     "wasm32": {
@@ -468,11 +468,11 @@
       },
       "files": {
         "intent.md": "sha256:351eef437ccbda1aa26f22c38c7f6fee6855a8f4c01cecca791c8744908f2da3",
-        "wasm32/code.hex": "sha256:462a943cb1427369c6976e1c326c3d88073b63ac6c21afd8856c00946f3737bb",
+        "wasm32/code.hex": "sha256:431ac21b794ac80e5a9401a8055a18802d13dafe592433555939cf0a853b1d70",
         "wasm32/spec.json": "sha256:bd337af918e781461ea7cb7350a053aa771267a5939c24adadfb55e808ba5a67",
         "wasm32/tests/public.json": "sha256:f9876ec6ebffaa8415ed31a1982ac9cb1f299a93ed937d3428eb6b8b5f20bb3a"
       },
-      "bundle_digest": "sha256:5ec68de11f15dbc5c6fc1b1eda5fe86474bdb39b4955ea033c65d72cac9cf792",
+      "bundle_digest": "sha256:22a51836563cb03f5b91cb18e3d3d53c9ad983de0c80d00341ee0c531d7f9cfd",
       "tests_digest": "sha256:112d0cf7d8314cf9deff97d105a5f9e2ceee9e6fc5d9492fff7bad65ff8db186",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact 32-bit IEEE-754 f32 2x2 PCF shadow-map visibility witnesses via load_u8 (2x2 shadow map, fully lit & second public witness; 0 loops)."
     }

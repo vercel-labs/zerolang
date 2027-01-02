@@ -14,6 +14,6 @@
 003b: 01                                                    ; 1 body
 003c: 19                                                    ; body size (25 bytes)
 003d: 01 01 7e                                              ; 1 i64 local: 2=child
-0040: 20 00 ad 42 01 86 42 01 7c 22 02                      ; child = ((u64)idx << 1) + 1
-004b: a7 41 7f 20 02 20 01 ad 54 1b                         ; select((i32)child, -1, child <u (u64)count)
-0055: 0b                                                    ; end
+0040: 20 00 ad 42 01 86 42 01 7c 22 02
+004b: a7 41 7f 20 02 20 01 ad 54 1b
+0055: 0b

@@ -1,36 +1,36 @@
 ; pb/varint_encode_u32 (linux-x86_64, zerolang-leaf-v1)
 ; rdi = val (u32), rsi = out, rdx = out_len -> rax = 1..5 written on success, -1 if short
-0000: b9 01 00 00 00       ; mov ecx, 1
-0005: 48 83 ff 7f          ; cmp rdi, 0x7f
-0009: 76 2f                ; jbe sized
-000b: b9 02 00 00 00       ; mov ecx, 2
-0010: 48 81 ff ff 3f 00 00 ; cmp rdi, 0x3fff
-0017: 76 21                ; jbe sized
-0019: b9 03 00 00 00       ; mov ecx, 3
-001e: 48 81 ff ff ff 1f 00 ; cmp rdi, 0x1fffff
-0025: 76 13                ; jbe sized
-0027: b9 04 00 00 00       ; mov ecx, 4
-002c: 48 81 ff ff ff ff 0f ; cmp rdi, 0x0fffffff
-0033: 76 05                ; jbe sized
-0035: b9 05 00 00 00       ; mov ecx, 5
-003a: 48 39 ca             ; sized: cmp rdx, rcx
-003d: 72 2c                ; jb fail
-003f: 45 31 c0             ; xor r8d, r8d (i = 0)
-0042: 89 f8                ; mov eax, edi (v = val)
-0044: 49 39 d0             ; loop: cmp r8, rdx
-0047: 73 22                ; jae fail
-0049: 41 89 c1             ; mov r9d, eax
-004c: 41 83 e1 7f          ; and r9d, 0x7f
-0050: c1 e8 07             ; shr eax, 7
-0053: 85 c0                ; test eax, eax
-0055: 74 04                ; jz last
-0057: 41 83 c9 80          ; or r9d, 0x80
-005b: 46 88 0c 06          ; last: mov byte ptr [rsi + r8], r9b
-005f: 49 ff c0             ; inc r8
-0062: 4c 39 c1             ; cmp rcx, r8
-0065: 77 dd                ; ja loop
-0067: 48 89 c8             ; mov rax, rcx
-006a: c3                   ; ret
-006b: 31 c0                ; fail: xor eax, eax
-006d: 48 ff c8             ; dec rax
-0070: c3                   ; ret
+0000: b9 01 00 00 00
+0005: 48 83 ff 7f
+0009: 76 2f
+000b: b9 02 00 00 00
+0010: 48 81 ff ff 3f 00 00
+0017: 76 21
+0019: b9 03 00 00 00
+001e: 48 81 ff ff ff 1f 00
+0025: 76 13
+0027: b9 04 00 00 00
+002c: 48 81 ff ff ff ff 0f
+0033: 76 05
+0035: b9 05 00 00 00
+003a: 48 39 ca
+003d: 72 2c
+003f: 45 31 c0
+0042: 89 f8
+0044: 49 39 d0
+0047: 73 22
+0049: 41 89 c1
+004c: 41 83 e1 7f
+0050: c1 e8 07
+0053: 85 c0
+0055: 74 04
+0057: 41 83 c9 80
+005b: 46 88 0c 06
+005f: 49 ff c0
+0062: 4c 39 c1
+0065: 77 dd
+0067: 48 89 c8
+006a: c3
+006b: 31 c0
+006d: 48 ff c8
+0070: c3

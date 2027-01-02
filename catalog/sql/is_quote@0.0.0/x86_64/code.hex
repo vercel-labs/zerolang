@@ -1,12 +1,12 @@
 ; sql/is_quote (linux-x86_64, zerolang-leaf-v1)
 ; rdi = c (0..255) -> rax = 1 if c in {'\'', '"', '`'}, else 0
-0000: 83 ff 27       ; cmp edi, 0x27
-0003: 74 0e          ; je ret1
-0005: 83 ff 22       ; cmp edi, 0x22
-0008: 74 09          ; je ret1
-000a: 31 c0          ; xor eax, eax
-000c: 83 ff 60       ; cmp edi, 0x60
-000f: 0f 94 c0       ; sete al
-0012: c3             ; ret
-0013: b8 01 00 00 00 ; ret1: mov eax, 1
-0018: c3             ; ret
+0000: 83 ff 27
+0003: 74 0e
+0005: 83 ff 22
+0008: 74 09
+000a: 31 c0
+000c: 83 ff 60
+000f: 0f 94 c0
+0012: c3
+0013: b8 01 00 00 00
+0018: c3

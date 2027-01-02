@@ -1,47 +1,47 @@
-0000: 48 83 fe 01          ; cmp rsi, 1
-0004: 72 6f                ; jb err (-> 0075)
-0006: 0f b6 07             ; movzx eax, byte ptr [rdi]
-0009: 83 f8 7f             ; cmp eax, 0x7f
-000c: 77 01                ; ja b1 (-> 000f)
-000e: c3                   ; ret
-000f: 83 e0 7f             ; b1: and eax, 0x7f
-0012: 48 83 fe 02          ; cmp rsi, 2
-0016: 72 5d                ; jb err (-> 0075)
-0018: 0f b6 4f 01          ; movzx ecx, byte ptr [rdi+1]
-001c: 89 ca                ; mov edx, ecx
-001e: 83 e2 7f             ; and edx, 0x7f
-0021: c1 e2 07             ; shl edx, 7
-0024: 09 d0                ; or eax, edx
-0026: 83 f9 7f             ; cmp ecx, 0x7f
-0029: 77 01                ; ja b2 (-> 002c)
-002b: c3                   ; ret
-002c: 48 83 fe 03          ; b2: cmp rsi, 3
-0030: 72 43                ; jb err (-> 0075)
-0032: 0f b6 4f 02          ; movzx ecx, byte ptr [rdi+2]
-0036: 89 ca                ; mov edx, ecx
-0038: 83 e2 7f             ; and edx, 0x7f
-003b: c1 e2 0e             ; shl edx, 14
-003e: 09 d0                ; or eax, edx
-0040: 83 f9 7f             ; cmp ecx, 0x7f
-0043: 77 01                ; ja b3 (-> 0046)
-0045: c3                   ; ret
-0046: 48 83 fe 04          ; b3: cmp rsi, 4
-004a: 72 29                ; jb err (-> 0075)
-004c: 0f b6 4f 03          ; movzx ecx, byte ptr [rdi+3]
-0050: 89 ca                ; mov edx, ecx
-0052: 83 e2 7f             ; and edx, 0x7f
-0055: c1 e2 15             ; shl edx, 21
-0058: 09 d0                ; or eax, edx
-005a: 83 f9 7f             ; cmp ecx, 0x7f
-005d: 77 01                ; ja b4 (-> 0060)
-005f: c3                   ; ret
-0060: 48 83 fe 05          ; b4: cmp rsi, 5
-0064: 72 0f                ; jb err (-> 0075)
-0066: 0f b6 4f 04          ; movzx ecx, byte ptr [rdi+4]
-006a: 83 f9 0f             ; cmp ecx, 0x0f
-006d: 77 06                ; ja err (-> 0075)
-006f: c1 e1 1c             ; shl ecx, 28
-0072: 09 c8                ; or eax, ecx
-0074: c3                   ; ret
-0075: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
-007c: c3                   ; ret
+0000: 48 83 fe 01
+0004: 72 6f
+0006: 0f b6 07
+0009: 83 f8 7f
+000c: 77 01
+000e: c3
+000f: 83 e0 7f
+0012: 48 83 fe 02
+0016: 72 5d
+0018: 0f b6 4f 01
+001c: 89 ca
+001e: 83 e2 7f
+0021: c1 e2 07
+0024: 09 d0
+0026: 83 f9 7f
+0029: 77 01
+002b: c3
+002c: 48 83 fe 03
+0030: 72 43
+0032: 0f b6 4f 02
+0036: 89 ca
+0038: 83 e2 7f
+003b: c1 e2 0e
+003e: 09 d0
+0040: 83 f9 7f
+0043: 77 01
+0045: c3
+0046: 48 83 fe 04
+004a: 72 29
+004c: 0f b6 4f 03
+0050: 89 ca
+0052: 83 e2 7f
+0055: c1 e2 15
+0058: 09 d0
+005a: 83 f9 7f
+005d: 77 01
+005f: c3
+0060: 48 83 fe 05
+0064: 72 0f
+0066: 0f b6 4f 04
+006a: 83 f9 0f
+006d: 77 06
+006f: c1 e1 1c
+0072: 09 c8
+0074: c3
+0075: 48 c7 c0 ff ff ff ff
+007c: c3

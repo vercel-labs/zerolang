@@ -1,5 +1,5 @@
-0000: e0 03 00 2a          ; mov w0, w0            ; zero-ext rand_u32
-0004: e1 03 01 2a          ; mov w1, w1            ; zero-ext bound
-0008: 00 7c 01 9b          ; mul x0, x0, x1        ; 0x9B017C00: madd x0, x0, x1, xzr
-000c: 00 fc 60 d3          ; lsr x0, x0, #32
-0010: c0 03 5f d6          ; ret
+0000: e0 03 00 2a
+0004: e1 03 01 2a
+0008: 00 7c 01 9b
+000c: 00 fc 60 d3
+0010: c0 03 5f d6

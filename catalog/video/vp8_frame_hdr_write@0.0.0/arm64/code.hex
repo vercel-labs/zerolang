@@ -1,66 +1,66 @@
 ; video/vp8_frame_hdr_write@0.0.0 — linux-aarch64 (zerolang-neon-arm64-v1, ZERO STACK!)
 ; x0=params(32B), x1=out_buf(16B) -> x0 (10, 3, or -1)
-0000: 02 00 40 b9 ; ldr w2, [x0] ; ftype
-0004: 5f 04 00 f1 ; cmp x2, #1
-0008: 08 07 00 54 ; b.hi ret_err ; -> 0x0e8
-000c: 03 04 40 b9 ; ldr w3, [x0, #4] ; ver
-0010: 7f 0c 00 f1 ; cmp x3, #3
-0014: a8 06 00 54 ; b.hi ret_err ; -> 0x0e8
-0018: 04 08 40 b9 ; ldr w4, [x0, #8] ; show
-001c: 9f 04 00 f1 ; cmp x4, #1
-0020: 48 06 00 54 ; b.hi ret_err ; -> 0x0e8
-0024: 05 0c 40 b9 ; ldr w5, [x0, #12] ; fpsz
-0028: 05 06 00 b4 ; cbz x5, ret_err ; -> 0x0e8
-002c: ea ff 9f d2 ; movz x10, #0xffff
-0030: ea 00 a0 f2 ; movk x10, #7, lsl #16 ; 524287
-0034: bf 00 0a eb ; cmp x5, x10
-0038: 88 05 00 54 ; b.hi ret_err ; -> 0x0e8
+0000: 02 00 40 b9
+0004: 5f 04 00 f1
+0008: 08 07 00 54
+000c: 03 04 40 b9
+0010: 7f 0c 00 f1
+0014: a8 06 00 54
+0018: 04 08 40 b9
+001c: 9f 04 00 f1
+0020: 48 06 00 54
+0024: 05 0c 40 b9
+0028: 05 06 00 b4
+002c: ea ff 9f d2
+0030: ea 00 a0 f2
+0034: bf 00 0a eb
+0038: 88 05 00 54
 ; tag(x6) = ftype | (ver << 1) | (show << 4) | (fpsz << 5)
-003c: 46 04 03 aa ; orr x6, x2, x3, lsl #1
-0040: c6 10 04 aa ; orr x6, x6, x4, lsl #4
-0044: c6 14 05 aa ; orr x6, x6, x5, lsl #5
-0048: 02 01 00 b4 ; cbz x2, is_kf ; -> 0x068
+003c: 46 04 03 aa
+0040: c6 10 04 aa
+0044: c6 14 05 aa
+0048: 02 01 00 b4
 ; Interframe: write 3 bytes & return 3
-004c: 26 00 00 39 ; strb w6, [x1]
-0050: c7 fc 48 d3 ; lsr x7, x6, #8
-0054: 27 04 00 39 ; strb w7, [x1, #1]
-0058: c7 fc 50 d3 ; lsr x7, x6, #16
-005c: 27 08 00 39 ; strb w7, [x1, #2]
-0060: 60 00 80 d2 ; movz x0, #3
-0064: c0 03 5f d6 ; ret
+004c: 26 00 00 39
+0050: c7 fc 48 d3
+0054: 27 04 00 39
+0058: c7 fc 50 d3
+005c: 27 08 00 39
+0060: 60 00 80 d2
+0064: c0 03 5f d6
 ; Keyframe: validate w,h in [1..16383], hs,vs in [0..3]
-0068: 02 10 40 b9 ; is_kf: ldr w2, [x0, #16] ; w
-006c: e2 03 00 b4 ; cbz x2, ret_err ; -> 0x0e8
-0070: ea ff 87 d2 ; movz x10, #16383
-0074: 5f 00 0a eb ; cmp x2, x10
-0078: 88 03 00 54 ; b.hi ret_err ; -> 0x0e8
-007c: 03 14 40 b9 ; ldr w3, [x0, #20] ; h
-0080: 43 03 00 b4 ; cbz x3, ret_err ; -> 0x0e8
-0084: 7f 00 0a eb ; cmp x3, x10
-0088: 08 03 00 54 ; b.hi ret_err ; -> 0x0e8
-008c: 04 18 40 b9 ; ldr w4, [x0, #24] ; hs
-0090: 9f 0c 00 f1 ; cmp x4, #3
-0094: a8 02 00 54 ; b.hi ret_err ; -> 0x0e8
-0098: 05 1c 40 b9 ; ldr w5, [x0, #28] ; vs
-009c: bf 0c 00 f1 ; cmp x5, #3
-00a0: 48 02 00 54 ; b.hi ret_err ; -> 0x0e8
+0068: 02 10 40 b9
+006c: e2 03 00 b4
+0070: ea ff 87 d2
+0074: 5f 00 0a eb
+0078: 88 03 00 54
+007c: 03 14 40 b9
+0080: 43 03 00 b4
+0084: 7f 00 0a eb
+0088: 08 03 00 54
+008c: 04 18 40 b9
+0090: 9f 0c 00 f1
+0094: a8 02 00 54
+0098: 05 1c 40 b9
+009c: bf 0c 00 f1
+00a0: 48 02 00 54
 ; Write 10 bytes
-00a4: 26 00 00 39 ; strb w6, [x1]
-00a8: c7 fc 48 d3 ; lsr x7, x6, #8
-00ac: 27 04 00 39 ; strb w7, [x1, #1]
-00b0: c7 fc 50 d3 ; lsr x7, x6, #16
-00b4: 27 08 00 39 ; strb w7, [x1, #2]
-00b8: a7 13 80 d2 ; movz x7, #0x9d
-00bc: 27 0c 00 39 ; strb w7, [x1, #3]
-00c0: 27 00 80 d2 ; movz x7, #0x01
-00c4: 27 10 00 39 ; strb w7, [x1, #4]
-00c8: 47 05 80 d2 ; movz x7, #0x2a
-00cc: 27 14 00 39 ; strb w7, [x1, #5]
-00d0: 47 38 04 aa ; orr x7, x2, x4, lsl #14
-00d4: 27 0c 00 79 ; strh w7, [x1, #6]
-00d8: 67 38 05 aa ; orr x7, x3, x5, lsl #14
-00dc: 27 10 00 79 ; strh w7, [x1, #8]
-00e0: 40 01 80 d2 ; movz x0, #10
-00e4: c0 03 5f d6 ; ret
-00e8: 00 00 80 92 ; ret_err: movn x0, #0
-00ec: c0 03 5f d6 ; ret
+00a4: 26 00 00 39
+00a8: c7 fc 48 d3
+00ac: 27 04 00 39
+00b0: c7 fc 50 d3
+00b4: 27 08 00 39
+00b8: a7 13 80 d2
+00bc: 27 0c 00 39
+00c0: 27 00 80 d2
+00c4: 27 10 00 39
+00c8: 47 05 80 d2
+00cc: 27 14 00 39
+00d0: 47 38 04 aa
+00d4: 27 0c 00 79
+00d8: 67 38 05 aa
+00dc: 27 10 00 79
+00e0: 40 01 80 d2
+00e4: c0 03 5f d6
+00e8: 00 00 80 92
+00ec: c0 03 5f d6

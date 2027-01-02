@@ -107,10 +107,10 @@
       "files": {
         "intent.md": "sha256:3ad5f628f83acc187c5d42d30c85e415439ee1ea31e7a65d91795c8bd8607ab2",
         "tests/public.json": "sha256:bd89589691d69779fb7c5685feb16db1ef5e2c704c94537b9a4702266577c976",
-        "x86_64/code.hex": "sha256:be8120827aabb98317f9393356a4d43898d2be400df0c8ca8ef90cebdb4dc9a0",
+        "x86_64/code.hex": "sha256:9b117ae9f177291bcc9a98e5ae0eec39e05612d1c536607a3436d6544f75cf38",
         "x86_64/spec.json": "sha256:a55bd6bd5a61b2f5ab5271e3f4a6a440dbca544464f037697cff4f4017d9a67e"
       },
-      "bundle_digest": "sha256:25b2750b9218fe0e153de50487e6d3a3e7f248f2908a791e5d3ddc4cce0418d5",
+      "bundle_digest": "sha256:d57e19376aaf19d1e6ee09244a65f3e96fb21e16189f187c9837b2d8c8a26b83",
       "tests_digest": "sha256:e45785195148c3cc40890baeeb5312efba220b733e1724598b478b80442be895"
     },
     "arm64": {
@@ -245,12 +245,12 @@
       },
       "proof_notes": "Verified arm64 implementation of geom/orient3d_exact@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
-        "arm64/code.hex": "sha256:201d08543f54eb4da0af7d21b0dc7ff58654d6464e41691ee587bf060ec5aecd",
+        "arm64/code.hex": "sha256:2aa5274981b884fcf90e57c55ee493247692c50e8193f7b37b8a4e3bc7f4f788",
         "arm64/spec.json": "sha256:36d059db70174d49cdce9321174cdbc5b94431966d909fb57b2547f218add0f3",
         "intent.md": "sha256:3ad5f628f83acc187c5d42d30c85e415439ee1ea31e7a65d91795c8bd8607ab2",
         "tests/public.json": "sha256:bd89589691d69779fb7c5685feb16db1ef5e2c704c94537b9a4702266577c976"
       },
-      "bundle_digest": "sha256:b1ff163a8c2d6c8b6eb78e03d7a1940cdc4a23e923e2deffafc282e332f9d8bf",
+      "bundle_digest": "sha256:64dd3a531641aabe1a2e1bb2ac77302570d5de9cf0484d68f8ced69e05be1064",
       "tests_digest": "sha256:e45785195148c3cc40890baeeb5312efba220b733e1724598b478b80442be895"
     },
     "wasm32": {
@@ -296,11 +296,11 @@
       "proof_notes": "Verified wasm32 implementation of geom/orient3d_exact@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
         "intent.md": "sha256:3ad5f628f83acc187c5d42d30c85e415439ee1ea31e7a65d91795c8bd8607ab2",
-        "wasm32/code.hex": "sha256:ff4fd69f688eed804f89082dd4bc26e26d6d731b349f0bd9570e038deb024ea0",
+        "wasm32/code.hex": "sha256:fd6cd4fc2f681d88f72709d15bd96dcc32f2834de91aa40061e4da4672297b98",
         "wasm32/spec.json": "sha256:1daf0cad0113e9dec7a6b1f9302ec6d64dbdc305ab0d065c439af15ad14acb46",
         "wasm32/tests/public.json": "sha256:c8cbfe659561a91745afbaf41a3a5bcb0a7dbb4fe209922509104a6a99ea3b65"
       },
-      "bundle_digest": "sha256:a4e2eeda886a22fef008a7b4ee8503ab68eab5d1387a15a0f95682ab95b612f0",
+      "bundle_digest": "sha256:622586a875afa024052287a7a9a83cf576d4bc856c0e24e403fa990dabab3324",
       "tests_digest": "sha256:d6f03f1c393538372ca9506c768e189bc30c7dc1d92fe028f9e036817ba84684"
     }
   }

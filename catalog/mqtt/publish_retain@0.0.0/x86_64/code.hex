@@ -1,12 +1,12 @@
 ; mqtt/publish_retain (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b0 (0..255) -> rax = PUBLISH RETAIN bit (b0 & 1) if packet type == 3, else -1
-0000: 89 f8    ; mov eax, edi
-0002: c1 e8 04 ; shr eax, 4
-0005: 83 f8 03 ; cmp eax, 3
-0008: 75 06    ; jne fail
-000a: 89 f8    ; mov eax, edi
-000c: 83 e0 01 ; and eax, 1
-000f: c3       ; ret
-0010: 31 c0    ; fail: xor eax, eax
-0012: 48 ff c8 ; dec rax
-0015: c3       ; ret
+0000: 89 f8
+0002: c1 e8 04
+0005: 83 f8 03
+0008: 75 06
+000a: 89 f8
+000c: 83 e0 01
+000f: c3
+0010: 31 c0
+0012: 48 ff c8
+0015: c3

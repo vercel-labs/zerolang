@@ -1,9 +1,9 @@
 ; json/is_key_sep (linux-x86_64, zerolang-leaf-v1)
 ; rdi = byte (0..255) -> rax = 1 if byte == 0x3A (':'), else 0
-0000: 40 0f b6 c7    ; movzx eax, dil
-0004: 83 f8 3a       ; cmp eax, 0x3a
-0007: 74 03          ; je ret_one
-0009: 31 c0          ; xor eax, eax
-000b: c3             ; ret
-000c: b8 01 00 00 00 ; ret_one: mov eax, 1
-0011: c3             ; ret
+0000: 40 0f b6 c7
+0004: 83 f8 3a
+0007: 74 03
+0009: 31 c0
+000b: c3
+000c: b8 01 00 00 00
+0011: c3

@@ -1,47 +1,47 @@
 ; ini/bool_parse (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 (true/yes/on/1), 0 (false/no/off/0), or -1 (invalid)
-0000: 48 83 fe 01                   ; cmp rsi, 1
-0004: 72 73                         ; jb fail
-0006: 77 0c                         ; ja chk_word
-0008: 0f b6 07                      ; movzx eax, byte ptr [rdi]
-000b: 83 e8 30                      ; sub eax, 0x30
-000e: 83 f8 01                      ; cmp eax, 1
-0011: 77 66                         ; ja fail
-0013: c3                            ; ret
-0014: 48 83 fe 05                   ; chk_word: cmp rsi, 5
-0018: 77 5f                         ; ja fail
-001a: 31 c9                         ; xor ecx, ecx
-001c: 31 d2                         ; xor edx, edx
-001e: 48 39 f1                      ; loop: cmp rcx, rsi
-0021: 73 12                         ; jae match
-0023: 0f b6 04 0f                   ; movzx eax, byte ptr [rdi + rcx]
-0027: 0c 20                         ; or al, 0x20
-0029: 48 c1 e2 08                   ; shl rdx, 8
-002d: 48 09 c2                      ; or rdx, rax
-0030: 48 ff c1                      ; inc rcx
-0033: eb e9                         ; jmp loop
-0035: 48 83 fe 05                   ; match: cmp rsi, 5
-0039: 75 11                         ; jne match234
-003b: 49 b8 65 73 6c 61 66 00 00 00 ; mov r8, 0x66616c7365
-0045: 4c 39 c2                      ; cmp rdx, r8
-0048: 74 27                         ; je ret0
-004a: eb 2d                         ; jmp fail
-004c: 89 d0                         ; match234: mov eax, edx
-004e: 3d 6e 6f 00 00                ; cmp eax, 0x6f6e
-0053: 74 1f                         ; je ret1
-0055: 3d 73 65 79 00                ; cmp eax, 0x796573
-005a: 74 18                         ; je ret1
-005c: 3d 65 75 72 74                ; cmp eax, 0x74727565
-0061: 74 11                         ; je ret1
-0063: 3d 6f 6e 00 00                ; cmp eax, 0x6e6f
-0068: 74 07                         ; je ret0
-006a: 3d 66 66 6f 00                ; cmp eax, 0x6f6666
-006f: 75 08                         ; jne fail
-0071: 31 c0                         ; ret0: xor eax, eax
-0073: c3                            ; ret
-0074: 31 c0                         ; ret1: xor eax, eax
-0076: ff c0                         ; inc eax
-0078: c3                            ; ret
-0079: 31 c0                         ; fail: xor eax, eax
-007b: 48 ff c8                      ; dec rax
-007e: c3                            ; ret
+0000: 48 83 fe 01
+0004: 72 73
+0006: 77 0c
+0008: 0f b6 07
+000b: 83 e8 30
+000e: 83 f8 01
+0011: 77 66
+0013: c3
+0014: 48 83 fe 05
+0018: 77 5f
+001a: 31 c9
+001c: 31 d2
+001e: 48 39 f1
+0021: 73 12
+0023: 0f b6 04 0f
+0027: 0c 20
+0029: 48 c1 e2 08
+002d: 48 09 c2
+0030: 48 ff c1
+0033: eb e9
+0035: 48 83 fe 05
+0039: 75 11
+003b: 49 b8 65 73 6c 61 66 00 00 00
+0045: 4c 39 c2
+0048: 74 27
+004a: eb 2d
+004c: 89 d0
+004e: 3d 6e 6f 00 00
+0053: 74 1f
+0055: 3d 73 65 79 00
+005a: 74 18
+005c: 3d 65 75 72 74
+0061: 74 11
+0063: 3d 6f 6e 00 00
+0068: 74 07
+006a: 3d 66 66 6f 00
+006f: 75 08
+0071: 31 c0
+0073: c3
+0074: 31 c0
+0076: ff c0
+0078: c3
+0079: 31 c0
+007b: 48 ff c8
+007e: c3

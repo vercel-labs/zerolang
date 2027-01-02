@@ -104,10 +104,10 @@
         "intent.md": "sha256:98213f71ba48478f5ba3fd844da030483a05aa32a8b1ff3dd108377d358b2862",
         "spec.json": "sha256:85d093f63f49139e627e6d5f930988401e19f0eebb1a6e94c28bc83bff2800ba",
         "tests/public.json": "sha256:8e731542541e14b72f2304104c4c2861dc6cf1423686a5422f696a260dcd4eac",
-        "x86_64/code.hex": "sha256:c29334c00fe284e133cb2533ab10e10557a2be9a1510d1731a6dbad37db4e7ed",
+        "x86_64/code.hex": "sha256:8c367976bbe67cfe4778644e3b9fd79eb653ce9c5b90f62f803bd2366a0d9223",
         "x86_64/proof.json": "sha256:9a9516529f4ef0fbec16c26fed95094d31a028bb4ee0fbcab0cd8dbf9b5e34ec"
       },
-      "bundle_digest": "sha256:fc60089eb2cfb65009e0acfed1a80f084f5c88fa1ba27f6067ff341f5dd93b56",
+      "bundle_digest": "sha256:19d822f337cf9665e814b7b154dd460d9bfc2a1806fb5b2fef9a6b6be4075d73",
       "tests_digest": "sha256:c2f03b0baf53514fe8ed848119a79fcb0b18e93713ba486fa541f11299cdf9c2"
     },
     "arm64": {
@@ -222,13 +222,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:d822382d92e3ee021c76e3f8adc7a7c1a734578a71e97bf1a35a87ebb2ea1f2c",
+        "arm64/code.hex": "sha256:1fcce6a3dcfec42b5615adedfd75d921c2e6f1c599987fcd45228c4ee57f5420",
         "arm64/proof.json": "sha256:a7a29afbc91d953e4866ee0596f808d950f5e80321348371832dfc964dce0d8c",
         "intent.md": "sha256:98213f71ba48478f5ba3fd844da030483a05aa32a8b1ff3dd108377d358b2862",
         "spec.json": "sha256:85d093f63f49139e627e6d5f930988401e19f0eebb1a6e94c28bc83bff2800ba",
         "tests/public.json": "sha256:8e731542541e14b72f2304104c4c2861dc6cf1423686a5422f696a260dcd4eac"
       },
-      "bundle_digest": "sha256:3c4ad6793fbcc4b851331cbeef5fd3ad416cdbb1263e71051b50b06b5e3c24fb",
+      "bundle_digest": "sha256:2dc5ead024f4b9df4f03394931e9f46f3dc81998400f0cc129c3c9ebc65e2267",
       "tests_digest": "sha256:c2f03b0baf53514fe8ed848119a79fcb0b18e93713ba486fa541f11299cdf9c2"
     },
     "wasm32": {
@@ -283,12 +283,12 @@
       },
       "files": {
         "intent.md": "sha256:98213f71ba48478f5ba3fd844da030483a05aa32a8b1ff3dd108377d358b2862",
-        "wasm32/code.hex": "sha256:abba48dae3fa92bea163acaf26240d5c3ed7e525db04c57d84a0175d716b5d51",
+        "wasm32/code.hex": "sha256:ce71c6f32ed66b27301c7cd5b565114d087df8877d1537ff64a4eeb7cddecdf3",
         "wasm32/proof.json": "sha256:521cd97e06d6dca975710e19835443f10be97d6f325085e22ce2fcc348775d97",
         "wasm32/spec.json": "sha256:cf95e57011b436d954a2c562756c065a1deb827f438bc17f93c2a4187e24a8c3",
         "wasm32/tests/public.json": "sha256:c138305accff97af7eed9fb66aa8509925eb3b28719087f78eb1756a3071beab"
       },
-      "bundle_digest": "sha256:7891fe894fb12dec1364b27db801fb95ae33bf276184aa93c803c343f028b5f0",
+      "bundle_digest": "sha256:bfd042cdef12d2487e3e64d68c8b490eed381eae1993ef820453a8e8d63c1a8e",
       "tests_digest": "sha256:f955b7c678dcefb9ce0b0eacad4f53987c1717c1faef91ab92d5a63d67e8c520",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free): bit-exact ASCII identifier validation ([A-Za-z_][A-Za-z0-9_]* — empty/bad-start rejection, 1- and 2-byte exact witnesses, start/end char soundness on ok==1) and mem_unchanged_all."
     }

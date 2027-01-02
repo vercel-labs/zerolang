@@ -1,20 +1,20 @@
-0000: 48 89 c8             ; mov rax,rcx
-0003: 48 85 c9             ; test rcx,rcx
-0006: 74 3f                ; je 0x47
-0008: f3 0f 10 06          ; movss xmm0,DWORD PTR [rsi]
-000c: f3 0f 10 0a          ; movss xmm1,DWORD PTR [rdx]
-0010: f3 0f 10 52 04       ; movss xmm2,DWORD PTR [rdx+0x4]
-0015: 45 31 c0             ; xor r8d,r8d
-0018: f3 42 0f 10 1c 87    ; movss xmm3,DWORD PTR [rdi+r8*4]
-001e: 0f 28 e3             ; movaps xmm4,xmm3
-0021: f3 0f 5c e1          ; subss xmm4,xmm1
-0025: f3 0f 59 d0          ; mulss xmm2,xmm0
-0029: f3 0f 58 d4          ; addss xmm2,xmm4
-002d: 0f 28 cb             ; movaps xmm1,xmm3
-0030: f3 42 0f 11 14 87    ; movss DWORD PTR [rdi+r8*4],xmm2
-0036: 49 ff c0             ; inc r8
-0039: 49 39 c8             ; cmp r8,rcx
-003c: 72 da                ; jb 0x18
-003e: f3 0f 11 0a          ; movss DWORD PTR [rdx],xmm1
-0042: f3 0f 11 52 04       ; movss DWORD PTR [rdx+0x4],xmm2
-0047: c3                   ; ret
+0000: 48 89 c8
+0003: 48 85 c9
+0006: 74 3f
+0008: f3 0f 10 06
+000c: f3 0f 10 0a
+0010: f3 0f 10 52 04
+0015: 45 31 c0
+0018: f3 42 0f 10 1c 87
+001e: 0f 28 e3
+0021: f3 0f 5c e1
+0025: f3 0f 59 d0
+0029: f3 0f 58 d4
+002d: 0f 28 cb
+0030: f3 42 0f 11 14 87
+0036: 49 ff c0
+0039: 49 39 c8
+003c: 72 da
+003e: f3 0f 11 0a
+0042: f3 0f 11 52 04
+0047: c3

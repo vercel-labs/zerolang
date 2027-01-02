@@ -1,32 +1,32 @@
-0000: 89 d2                 ; mov edx, edx                ; width
-0002: 45 31 c0              ; xor r8d, r8d                ; x = 0
-0005: 45 31 c9              ; xor r9d, r9d                ; acc = 0 (64-bit)
-0008: 49 39 d0              ; loop: cmp r8, rdx
-000b: 73 5e                 ; jae done                    ; -> 0x6b
-000d: 4a 63 04 86           ; movsxd rax, dword [rsi+r8*4] ; cov_deltas[x]
-0011: 49 01 c1              ; add r9, rax                 ; acc += delta
-0014: 4c 89 c8              ; mov rax, r9
-0017: 49 89 c2              ; mov r10, rax
-001a: 49 c1 fa 3f           ; sar r10, 63
-001e: 4c 31 d0              ; xor rax, r10
-0021: 4c 29 d0              ; sub rax, r10                ; rax = |acc|
-0024: 85 c9                 ; test ecx, ecx               ; rule == 0?
-0026: 75 0f                 ; jnz evenodd                 ; -> 0x37
-0028: 41 ba 00 00 01 00     ; mov r10d, 65536
-002e: 4c 39 d0              ; cmp rax, r10
-0031: 49 0f 47 c2           ; cmova rax, r10              ; v = min(65536, |acc|)
-0035: eb 1a                 ; jmp quant                   ; -> 0x51
-0037: 48 25 ff ff 01 00     ; evenodd: and rax, 131071
-003d: 48 3d 00 00 01 00     ; cmp rax, 65536
-0043: 76 0c                 ; jbe quant                   ; -> 0x51
-0045: 41 ba 00 00 02 00     ; mov r10d, 131072
-004b: 49 29 c2              ; sub r10, rax
-004e: 4c 89 d0              ; mov rax, r10                ; (quant at 0x51! fix jumps below!)
-0051: 48 69 c0 ff 00 00 00  ; quant: imul rax, rax, 255
-0058: 48 05 00 80 00 00     ; add rax, 32768
-005e: 48 c1 e8 10           ; shr rax, 16
-0062: 42 88 04 07           ; mov byte [rdi+r8], al
-0066: 49 ff c0              ; inc r8
-0069: eb 9d                 ; jmp loop                    ; 0x08 - 0x6b = -0x63 = 0x9d
-006b: 31 c0                 ; done: xor eax, eax
-006d: c3                    ; ret
+0000: 89 d2
+0002: 45 31 c0
+0005: 45 31 c9
+0008: 49 39 d0
+000b: 73 5e
+000d: 4a 63 04 86
+0011: 49 01 c1
+0014: 4c 89 c8
+0017: 49 89 c2
+001a: 49 c1 fa 3f
+001e: 4c 31 d0
+0021: 4c 29 d0
+0024: 85 c9
+0026: 75 0f
+0028: 41 ba 00 00 01 00
+002e: 4c 39 d0
+0031: 49 0f 47 c2
+0035: eb 1a
+0037: 48 25 ff ff 01 00
+003d: 48 3d 00 00 01 00
+0043: 76 0c
+0045: 41 ba 00 00 02 00
+004b: 49 29 c2
+004e: 4c 89 d0
+0051: 48 69 c0 ff 00 00 00
+0058: 48 05 00 80 00 00
+005e: 48 c1 e8 10
+0062: 42 88 04 07
+0066: 49 ff c0
+0069: eb 9d
+006b: 31 c0
+006d: c3

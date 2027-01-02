@@ -1,15 +1,15 @@
 ; csv/tsv_field_end (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = offset of first HT (0x09), LF (0x0a), or CR (0x0d) in [buf, buf + len), else len
-0000: 31 c0       ; xor eax, eax
-0002: 48 39 f0    ; loop: cmp rax, rsi
-0005: 73 18       ; jae done (001f)
-0007: 0f b6 0c 07 ; movzx ecx, byte ptr [rdi + rax]
-000b: 80 f9 09    ; cmp cl, 0x09
-000e: 74 0f       ; je done (001f)
-0010: 80 f9 0a    ; cmp cl, 0x0a
-0013: 74 0a       ; je done (001f)
-0015: 80 f9 0d    ; cmp cl, 0x0d
-0018: 74 05       ; je done (001f)
-001a: 48 ff c0    ; inc rax
-001d: eb e3       ; jmp loop (0002)
-001f: c3          ; done: ret
+0000: 31 c0
+0002: 48 39 f0
+0005: 73 18
+0007: 0f b6 0c 07
+000b: 80 f9 09
+000e: 74 0f
+0010: 80 f9 0a
+0013: 74 0a
+0015: 80 f9 0d
+0018: 74 05
+001a: 48 ff c0
+001d: eb e3
+001f: c3

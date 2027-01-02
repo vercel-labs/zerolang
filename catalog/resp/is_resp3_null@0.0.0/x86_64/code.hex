@@ -1,17 +1,17 @@
 ; resp/is_resp3_null (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if [buf, buf + len) starts with RESP3 null "_\r\n", else 0
-0000: 48 83 fe 03    ; cmp rsi, 3
-0004: 72 1d          ; jb ret0 (0023)
-0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
-0009: 3c 5f          ; cmp al, 0x5f
-000b: 75 16          ; jne ret0 (0023)
-000d: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
-0011: 3c 0d          ; cmp al, 0x0d
-0013: 75 0e          ; jne ret0 (0023)
-0015: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
-0019: 3c 0a          ; cmp al, 0x0a
-001b: 75 06          ; jne ret0 (0023)
-001d: b8 01 00 00 00 ; mov eax, 1
-0022: c3             ; ret
-0023: 31 c0          ; ret0: xor eax, eax
-0025: c3             ; ret
+0000: 48 83 fe 03
+0004: 72 1d
+0006: 0f b6 07
+0009: 3c 5f
+000b: 75 16
+000d: 0f b6 47 01
+0011: 3c 0d
+0013: 75 0e
+0015: 0f b6 47 02
+0019: 3c 0a
+001b: 75 06
+001d: b8 01 00 00 00
+0022: c3
+0023: 31 c0
+0025: c3

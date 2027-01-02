@@ -4,185 +4,185 @@
 ; x3=x0, x4=y0, x5=x1, x6=y1, x7=x2, x8=y2 (loaded once & kept in x3..x8!),
 ; x9=area2, x10=biases packed (bit0: b0==-1, bit1: b1==-1, bit2: b2==-1) | (tx<<8) | (ty<<20) | (cnt<<32)!
 ; x11=ly, x12=lx, x13=px, x14=py, x15..x17=scratch! (z0/z1/z2 loaded from [x0+8/+24/+40] ONLY on inside pixels!)
-0000: 2f 3c 40 92 ; and x15, x1, #0xffff ; tx
-0004: ff fd 1f f1 ; cmp x15, #2047
-0008: 48 14 00 54 ; b.hi ret_err ; -> 0x290
-000c: 30 fc 50 d3 ; lsr x16, x1, #16 ; ty
-0010: 1f fe 1f f1 ; cmp x16, #2047
-0014: e8 13 00 54 ; b.hi ret_err ; -> 0x290
+0000: 2f 3c 40 92
+0004: ff fd 1f f1
+0008: 48 14 00 54
+000c: 30 fc 50 d3
+0010: 1f fe 1f f1
+0014: e8 13 00 54
 ; Pack tx<<8 | ty<<20 into x10 (bits 0..2 = biases, bits 32..47 = cnt)
-0018: ea 23 0f aa ; orr x10, xzr, x15, lsl #8
-001c: 4a 51 10 aa ; orr x10, x10, x16, lsl #20
+0018: ea 23 0f aa
+001c: 4a 51 10 aa
 ; Load & validate x0..y2 in [-32768..+32767] and z0..z2 in [0..65535]
-0020: 0f 00 90 d2 ; movz x15, #32768
-0024: f0 ff 9f d2 ; movz x16, #65535
-0028: 03 00 80 b9 ; ldrsw x3, [x0] ; x0
-002c: 71 00 0f 8b ; add x17, x3, x15
-0030: 3f 02 10 eb ; cmp x17, x16
-0034: e8 12 00 54 ; b.hi ret_err ; -> 0x290
-0038: 04 04 80 b9 ; ldrsw x4, [x0, #4] ; y0
-003c: 91 00 0f 8b ; add x17, x4, x15
-0040: 3f 02 10 eb ; cmp x17, x16
-0044: 68 12 00 54 ; b.hi ret_err ; -> 0x290
-0048: 11 08 40 b9 ; ldr w17, [x0, #8] ; z0
-004c: 3f 02 10 eb ; cmp x17, x16
-0050: 08 12 00 54 ; b.hi ret_err ; -> 0x290
-0054: 05 10 80 b9 ; ldrsw x5, [x0, #16] ; x1
-0058: b1 00 0f 8b ; add x17, x5, x15
-005c: 3f 02 10 eb ; cmp x17, x16
-0060: 88 11 00 54 ; b.hi ret_err ; -> 0x290
-0064: 06 14 80 b9 ; ldrsw x6, [x0, #20] ; y1
-0068: d1 00 0f 8b ; add x17, x6, x15
-006c: 3f 02 10 eb ; cmp x17, x16
-0070: 08 11 00 54 ; b.hi ret_err ; -> 0x290
-0074: 11 18 40 b9 ; ldr w17, [x0, #24] ; z1
-0078: 3f 02 10 eb ; cmp x17, x16
-007c: a8 10 00 54 ; b.hi ret_err ; -> 0x290
-0080: 07 20 80 b9 ; ldrsw x7, [x0, #32] ; x2
-0084: f1 00 0f 8b ; add x17, x7, x15
-0088: 3f 02 10 eb ; cmp x17, x16
-008c: 28 10 00 54 ; b.hi ret_err ; -> 0x290
-0090: 08 24 80 b9 ; ldrsw x8, [x0, #36] ; y2
-0094: 11 01 0f 8b ; add x17, x8, x15
-0098: 3f 02 10 eb ; cmp x17, x16
-009c: a8 0f 00 54 ; b.hi ret_err ; -> 0x290
-00a0: 11 28 40 b9 ; ldr w17, [x0, #40] ; z2
-00a4: 3f 02 10 eb ; cmp x17, x16
-00a8: 48 0f 00 54 ; b.hi ret_err ; -> 0x290
+0020: 0f 00 90 d2
+0024: f0 ff 9f d2
+0028: 03 00 80 b9
+002c: 71 00 0f 8b
+0030: 3f 02 10 eb
+0034: e8 12 00 54
+0038: 04 04 80 b9
+003c: 91 00 0f 8b
+0040: 3f 02 10 eb
+0044: 68 12 00 54
+0048: 11 08 40 b9
+004c: 3f 02 10 eb
+0050: 08 12 00 54
+0054: 05 10 80 b9
+0058: b1 00 0f 8b
+005c: 3f 02 10 eb
+0060: 88 11 00 54
+0064: 06 14 80 b9
+0068: d1 00 0f 8b
+006c: 3f 02 10 eb
+0070: 08 11 00 54
+0074: 11 18 40 b9
+0078: 3f 02 10 eb
+007c: a8 10 00 54
+0080: 07 20 80 b9
+0084: f1 00 0f 8b
+0088: 3f 02 10 eb
+008c: 28 10 00 54
+0090: 08 24 80 b9
+0094: 11 01 0f 8b
+0098: 3f 02 10 eb
+009c: a8 0f 00 54
+00a0: 11 28 40 b9
+00a4: 3f 02 10 eb
+00a8: 48 0f 00 54
 ; area2(x9) = (x1-x0)*(y2-y0) - (y1-y0)*(x2-x0); if area2 <= 0 return 0
-00ac: af 00 03 cb ; sub x15, x5, x3
-00b0: 10 01 04 cb ; sub x16, x8, x4
-00b4: e9 7d 10 9b ; mul x9, x15, x16
-00b8: cf 00 04 cb ; sub x15, x6, x4
-00bc: f0 00 03 cb ; sub x16, x7, x3
-00c0: ef 7d 10 9b ; mul x15, x15, x16
-00c4: 29 01 0f cb ; sub x9, x9, x15
-00c8: 3f 01 00 f1 ; cmp x9, #0
-00cc: ed 0d 00 54 ; b.le ret_zero ; -> 0x288
+00ac: af 00 03 cb
+00b0: 10 01 04 cb
+00b4: e9 7d 10 9b
+00b8: cf 00 04 cb
+00bc: f0 00 03 cb
+00c0: ef 7d 10 9b
+00c4: 29 01 0f cb
+00c8: 3f 01 00 f1
+00cc: ed 0d 00 54
 ; Top-left flags into x10[0..2]: bit=1 means NOT top-left (bias = -1)!
 ; e0 (v1->v2): dx=x2-x1, dy=y2-y1
-00d0: ef 00 05 cb ; sub x15, x7, x5
-00d4: 10 01 06 cb ; sub x16, x8, x6
-00d8: 1f 02 00 f1 ; cmp x16, #0
-00dc: ab 00 00 54 ; b.lt b0_dn ; -> 0x0f0
-00e0: 61 00 00 54 ; b.ne b0_set ; -> 0x0ec
-00e4: ff 01 00 f1 ; cmp x15, #0
-00e8: 4c 00 00 54 ; b.gt b0_dn ; -> 0x0f0
-00ec: 4a 01 40 b2 ; b0_set: orr x10, x10, #1
+00d0: ef 00 05 cb
+00d4: 10 01 06 cb
+00d8: 1f 02 00 f1
+00dc: ab 00 00 54
+00e0: 61 00 00 54
+00e4: ff 01 00 f1
+00e8: 4c 00 00 54
+00ec: 4a 01 40 b2
 ; e1 (v2->v0): dx=x0-x2, dy=y0-y2
-00f0: 6f 00 07 cb ; b0_dn: sub x15, x3, x7
-00f4: 90 00 08 cb ; sub x16, x4, x8
-00f8: 1f 02 00 f1 ; cmp x16, #0
-00fc: ab 00 00 54 ; b.lt b1_dn ; -> 0x110
-0100: 61 00 00 54 ; b.ne b1_set ; -> 0x10c
-0104: ff 01 00 f1 ; cmp x15, #0
-0108: 4c 00 00 54 ; b.gt b1_dn ; -> 0x110
-010c: 4a 01 7f b2 ; b1_set: orr x10, x10, #2
+00f0: 6f 00 07 cb
+00f4: 90 00 08 cb
+00f8: 1f 02 00 f1
+00fc: ab 00 00 54
+0100: 61 00 00 54
+0104: ff 01 00 f1
+0108: 4c 00 00 54
+010c: 4a 01 7f b2
 ; e2 (v0->v1): dx=x1-x0, dy=y1-y0
-0110: af 00 03 cb ; b1_dn: sub x15, x5, x3
-0114: d0 00 04 cb ; sub x16, x6, x4
-0118: 1f 02 00 f1 ; cmp x16, #0
-011c: ab 00 00 54 ; b.lt b2_dn ; -> 0x130
-0120: 61 00 00 54 ; b.ne b2_set ; -> 0x12c
-0124: ff 01 00 f1 ; cmp x15, #0
-0128: 4c 00 00 54 ; b.gt b2_dn ; -> 0x130
-012c: 4a 01 7e b2 ; b2_set: orr x10, x10, #4
+0110: af 00 03 cb
+0114: d0 00 04 cb
+0118: 1f 02 00 f1
+011c: ab 00 00 54
+0120: 61 00 00 54
+0124: ff 01 00 f1
+0128: 4c 00 00 54
+012c: 4a 01 7e b2
 ; === 16x16 TILE LOOP: ly(x11)=0..15, lx(x12)=0..15 (x1 is FREE -> use x1 for num/rem!) ===
-0130: 0b 00 80 d2 ; b2_dn: movz x11, #0
-0134: 7f 41 00 f1 ; ly_lp: cmp x11, #16
-0138: 02 0a 00 54 ; b.hs ly_dn ; -> 0x278
+0130: 0b 00 80 d2
+0134: 7f 41 00 f1
+0138: 02 0a 00 54
 ; py(x14) = (((x10>>20)&2047) + ly)<<4 + 8
-013c: 4e fd 54 d3 ; lsr x14, x10, #20
-0140: ce 29 40 92 ; and x14, x14, #2047
-0144: ce 01 0b 8b ; add x14, x14, x11
-0148: ce ed 7c d3 ; lsl x14, x14, #4
-014c: ce 21 00 91 ; add x14, x14, #8 ; py
-0150: 0c 00 80 d2 ; movz x12, #0
-0154: 9f 41 00 f1 ; lx_lp: cmp x12, #16
-0158: c2 08 00 54 ; b.hs lx_dn ; -> 0x270
+013c: 4e fd 54 d3
+0140: ce 29 40 92
+0144: ce 01 0b 8b
+0148: ce ed 7c d3
+014c: ce 21 00 91
+0150: 0c 00 80 d2
+0154: 9f 41 00 f1
+0158: c2 08 00 54
 ; px(x13) = (((x10>>8)&2047) + lx)<<4 + 8
-015c: 4d fd 48 d3 ; lsr x13, x10, #8
-0160: ad 29 40 92 ; and x13, x13, #2047
-0164: ad 01 0c 8b ; add x13, x13, x12
-0168: ad ed 7c d3 ; lsl x13, x13, #4
-016c: ad 21 00 91 ; add x13, x13, #8 ; px
+015c: 4d fd 48 d3
+0160: ad 29 40 92
+0164: ad 01 0c 8b
+0168: ad ed 7c d3
+016c: ad 21 00 91
 ; w0(x15) = (x2-x1)*(py-y1) - (y2-y1)*(px-x1); check w0 - (x10&1) >= 0; accumulate x1 = w0*z0!
-0170: ef 00 05 cb ; sub x15, x7, x5
-0174: d0 01 06 cb ; sub x16, x14, x6
-0178: ef 7d 10 9b ; mul x15, x15, x16
-017c: 10 01 06 cb ; sub x16, x8, x6
-0180: b1 01 05 cb ; sub x17, x13, x5
-0184: 10 7e 11 9b ; mul x16, x16, x17
-0188: ef 01 10 cb ; sub x15, x15, x16 ; w0
-018c: 50 01 40 92 ; and x16, x10, #1
-0190: ff 01 10 eb ; cmp x15, x16
-0194: ab 06 00 54 ; b.lt lx_nx ; -> 0x268
-0198: 10 08 40 b9 ; ldr w16, [x0, #8] ; z0
-019c: e1 7d 10 9b ; mul x1, x15, x16 ; acc = w0 * z0
+0170: ef 00 05 cb
+0174: d0 01 06 cb
+0178: ef 7d 10 9b
+017c: 10 01 06 cb
+0180: b1 01 05 cb
+0184: 10 7e 11 9b
+0188: ef 01 10 cb
+018c: 50 01 40 92
+0190: ff 01 10 eb
+0194: ab 06 00 54
+0198: 10 08 40 b9
+019c: e1 7d 10 9b
 ; w1(x15) = (x0-x2)*(py-y2) - (y0-y2)*(px-x2)
-01a0: 6f 00 07 cb ; sub x15, x3, x7
-01a4: d0 01 08 cb ; sub x16, x14, x8
-01a8: ef 7d 10 9b ; mul x15, x15, x16
-01ac: 90 00 08 cb ; sub x16, x4, x8
-01b0: b1 01 07 cb ; sub x17, x13, x7
-01b4: 10 7e 11 9b ; mul x16, x16, x17
-01b8: ef 01 10 cb ; sub x15, x15, x16 ; w1
-01bc: 50 fd 41 d3 ; lsr x16, x10, #1
-01c0: 10 02 40 92 ; and x16, x16, #1
-01c4: ff 01 10 eb ; cmp x15, x16
-01c8: 0b 05 00 54 ; b.lt lx_nx ; -> 0x268
-01cc: 10 18 40 b9 ; ldr w16, [x0, #24] ; z1
-01d0: ef 7d 10 9b ; mul x15, x15, x16
-01d4: 21 00 0f 8b ; add x1, x1, x15 ; acc += w1 * z1
+01a0: 6f 00 07 cb
+01a4: d0 01 08 cb
+01a8: ef 7d 10 9b
+01ac: 90 00 08 cb
+01b0: b1 01 07 cb
+01b4: 10 7e 11 9b
+01b8: ef 01 10 cb
+01bc: 50 fd 41 d3
+01c0: 10 02 40 92
+01c4: ff 01 10 eb
+01c8: 0b 05 00 54
+01cc: 10 18 40 b9
+01d0: ef 7d 10 9b
+01d4: 21 00 0f 8b
 ; w2(x15) = (x1-x0)*(py-y0) - (y1-y0)*(px-x0)
-01d8: af 00 03 cb ; sub x15, x5, x3
-01dc: d0 01 04 cb ; sub x16, x14, x4
-01e0: ef 7d 10 9b ; mul x15, x15, x16
-01e4: d0 00 04 cb ; sub x16, x6, x4
-01e8: b1 01 03 cb ; sub x17, x13, x3
-01ec: 10 7e 11 9b ; mul x16, x16, x17
-01f0: ef 01 10 cb ; sub x15, x15, x16 ; w2
-01f4: 50 fd 42 d3 ; lsr x16, x10, #2
-01f8: 10 02 40 92 ; and x16, x16, #1
-01fc: ff 01 10 eb ; cmp x15, x16
-0200: 4b 03 00 54 ; b.lt lx_nx ; -> 0x268
-0204: 10 28 40 b9 ; ldr w16, [x0, #40] ; z2
-0208: ef 7d 10 9b ; mul x15, x15, x16
-020c: 21 00 0f 8b ; add x1, x1, x15 ; rem = w0*z0 + w1*z1 + w2*z2
+01d8: af 00 03 cb
+01dc: d0 01 04 cb
+01e0: ef 7d 10 9b
+01e4: d0 00 04 cb
+01e8: b1 01 03 cb
+01ec: 10 7e 11 9b
+01f0: ef 01 10 cb
+01f4: 50 fd 42 d3
+01f8: 10 02 40 92
+01fc: ff 01 10 eb
+0200: 4b 03 00 54
+0204: 10 28 40 b9
+0208: ef 7d 10 9b
+020c: 21 00 0f 8b
 ; 16-bit binary long division: rem(x1) / area2(x9) -> q(x15), b(x16)=16..1
-0210: 0f 00 80 d2 ; movz x15, #0 ; q = 0
-0214: 10 02 80 d2 ; movz x16, #16 ; b = 16
-0218: 50 01 00 b4 ; dv_lp: cbz x16, dv_dn ; -> 0x240
-021c: 10 06 00 d1 ; sub x16, x16, #1
-0220: 31 21 d0 9a ; lsl x17, x9, x16 ; area2 << b
-0224: 3f 00 11 eb ; cmp x1, x17
-0228: 83 ff ff 54 ; b.lo dv_lp ; -> 0x218
-022c: 21 00 11 cb ; sub x1, x1, x17
-0230: 31 00 80 d2 ; movz x17, #1
-0234: 31 22 d0 9a ; lsl x17, x17, x16
-0238: ef 01 11 aa ; orr x15, x15, x17
-023c: f7 ff ff 17 ; b dv_lp ; -> 0x218
+0210: 0f 00 80 d2
+0214: 10 02 80 d2
+0218: 50 01 00 b4
+021c: 10 06 00 d1
+0220: 31 21 d0 9a
+0224: 3f 00 11 eb
+0228: 83 ff ff 54
+022c: 21 00 11 cb
+0230: 31 00 80 d2
+0234: 31 22 d0 9a
+0238: ef 01 11 aa
+023c: f7 ff ff 17
 ; Depth test: off(x16) = (((ly & 15) << 4) | (lx & 15)) << 1
-0240: 70 0d 40 92 ; dv_dn: and x16, x11, #15
-0244: 91 0d 40 92 ; and x17, x12, #15
-0248: 30 12 10 8b ; add x16, x17, x16, lsl #4
-024c: 50 04 10 8b ; add x16, x2, x16, lsl #1 ; &zbuf[off]
-0250: 11 02 40 79 ; ldrh w17, [x16]
-0254: ff 01 11 eb ; cmp x15, x17
-0258: 82 00 00 54 ; b.hs lx_nx ; -> 0x268
-025c: 0f 02 00 79 ; strh w15, [x16]
+0240: 70 0d 40 92
+0244: 91 0d 40 92
+0248: 30 12 10 8b
+024c: 50 04 10 8b
+0250: 11 02 40 79
+0254: ff 01 11 eb
+0258: 82 00 00 54
+025c: 0f 02 00 79
 ; cnt++ in x10[32..47] -> add (1ULL << 32)
-0260: 31 00 c0 d2 ; movz x17, #1, lsl #32
-0264: 4a 01 11 8b ; add x10, x10, x17
-0268: 8c 05 00 91 ; lx_nx: add x12, x12, #1
-026c: ba ff ff 17 ; b lx_lp ; -> 0x154
-0270: 6b 05 00 91 ; lx_dn: add x11, x11, #1
-0274: b0 ff ff 17 ; b ly_lp ; -> 0x134
-0278: 40 fd 60 d3 ; ly_dn: lsr x0, x10, #32
-027c: 1f 00 04 f1 ; cmp x0, #256
-0280: 88 00 00 54 ; b.hi ret_err ; -> 0x290
-0284: c0 03 5f d6 ; ret
-0288: 00 00 80 d2 ; ret_zero: movz x0, #0
-028c: c0 03 5f d6 ; ret
-0290: 00 00 80 92 ; ret_err: movn x0, #0
-0294: c0 03 5f d6 ; ret
+0260: 31 00 c0 d2
+0264: 4a 01 11 8b
+0268: 8c 05 00 91
+026c: ba ff ff 17
+0270: 6b 05 00 91
+0274: b0 ff ff 17
+0278: 40 fd 60 d3
+027c: 1f 00 04 f1
+0280: 88 00 00 54
+0284: c0 03 5f d6
+0288: 00 00 80 d2
+028c: c0 03 5f d6
+0290: 00 00 80 92
+0294: c0 03 5f d6

@@ -219,16 +219,16 @@
           {
             "id": "rast/tri_edge_setup",
             "version": "0.0.0",
-            "bundle_digest": "sha256:26ebb735397d57741a9fbb2f7f5d74220e5102ccf2bb696148dade7b00fd2baf"
+            "bundle_digest": "sha256:4cce734670c28b56f86f4406a2a078ad25b01591fd441513fe38f187322555ee"
           }
         ]
       },
       "files": {
         "intent.md": "sha256:0d4e23a54fffac08a42ef700ae11a270d9ffec67b0834f2164ba28fa5b597aef",
         "tests/public.json": "sha256:51f08b489b7824fc58e95642382861943faa515a7c80f9518905e72f98c217ed",
-        "x86_64/code.hex": "sha256:a3e71041e796264b94a8927d7ea4658aa7b514a5697cc0ba2afe21d6d65080a1"
+        "x86_64/code.hex": "sha256:40ba70f7634356b4b811150e5c13673ca7f71203babcfdd47d6b268b2a5a2db1"
       },
-      "bundle_digest": "sha256:61ae394ec527576a5a6044fe334b13b94b2533d75e52728a4e927fee93b4afc3",
+      "bundle_digest": "sha256:ef00b2a40806be63af0f1790d7c45637fdf77b26885477354246a357c04c74f5",
       "tests_digest": "sha256:1a0fbf7ad61d33f13f9432fc7aa830ce36effcba5c5137503ad2ec37ab024b32"
     },
     "arm64": {
@@ -477,16 +477,16 @@
           {
             "id": "rast-arm64/tri_edge_setup",
             "version": "0.0.0",
-            "bundle_digest": "sha256:1e0d4ae6b37ba1a73306bb5c04e8e23989ce234524fb5a9b2e4df07fdc30ccc9"
+            "bundle_digest": "sha256:e7f2e386917d8c83d60a824b553b484aa5c76caf22801ae2ff12509642258168"
           }
         ]
       },
       "files": {
-        "arm64/code.hex": "sha256:c2f24fa412efc9f10c69683ae96916e337b0d4e694b5d04e1456284f90e112b6",
+        "arm64/code.hex": "sha256:fc22d8753f66dfc704f6adc96429c2f866c052f6748c46fafcfad3f7bee7b861",
         "intent.md": "sha256:0d4e23a54fffac08a42ef700ae11a270d9ffec67b0834f2164ba28fa5b597aef",
         "tests/public.json": "sha256:51f08b489b7824fc58e95642382861943faa515a7c80f9518905e72f98c217ed"
       },
-      "bundle_digest": "sha256:35c08f8379bd489fcf3078ab3c2af0625c86d15ea9aa69cbf45a271a5f099a54",
+      "bundle_digest": "sha256:e1c59496ae4c60ec936b1de69e3d33d3a7f7ecb28b589668baee9ff5bc8dc29c",
       "tests_digest": "sha256:1a0fbf7ad61d33f13f9432fc7aa830ce36effcba5c5137503ad2ec37ab024b32"
     },
     "wasm32": {
@@ -560,16 +560,16 @@
           {
             "id": "rast-wasm/tri_edge_setup",
             "version": "0.0.0",
-            "bundle_digest": "sha256:3c51fe16cc5f283b6bc6aeff795016abaf63a59d72108fd3f49b4c3262477880"
+            "bundle_digest": "sha256:d0d40e2c5d0ba616b976550b8f1c21016fe3a84af43128745b25061de8db1ceb"
           }
         ]
       },
       "files": {
         "intent.md": "sha256:0d4e23a54fffac08a42ef700ae11a270d9ffec67b0834f2164ba28fa5b597aef",
-        "wasm32/code.hex": "sha256:c71747fdab885d646a46d96e5c8e548fd30769c1de378d9ed778c61bf49a446d",
+        "wasm32/code.hex": "sha256:164c2d6cbca1e98862999397d3ebaa9cc7ad27d4361a06f177c367612e2d1f43",
         "wasm32/tests/public.json": "sha256:5eef64b185100f3777f982e7c6336269fde5624e8858a902c2760b57c5d82440"
       },
-      "bundle_digest": "sha256:a4568756ebbbcab4ee8b09cfc3ee83307571244486a6ab4ec10b1b9034ae1b83",
+      "bundle_digest": "sha256:d9235a7f776032fae4f93b92c4d7289f45e5756bfd2b125bc5fcb4c09c8a6f06",
       "tests_digest": "sha256:b4f05689d485171c2cb03af2ae5ace4b59cc7a0756e89c307b0248770f68eda9"
     }
   }

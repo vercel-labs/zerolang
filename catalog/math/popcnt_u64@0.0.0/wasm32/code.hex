@@ -14,9 +14,9 @@
 0035: 01                                           ; 1 body
 0036: 2c                                           ; body size
 0037: 01 02 7f                                     ; 2 i32 locals (i, cnt)
-003a: 02 40                                        ; block $done
-003c: 03 40                                        ; loop $scan
-003e: 20 01 41 c0 00 4f 0d 01                      ; if i >=u 64 br $done
-0046: 20 02 20 00 20 01 ad 88 a7 41 01 71 6a 21 02 ; cnt += i32(x >>u i) & 1
-0055: 20 01 41 01 6a 21 01 0c 00                   ; i += 1; br $scan
-005e: 0b 0b 20 02 0b                               ; end loop, end block, local.get cnt, end
+003a: 02 40
+003c: 03 40
+003e: 20 01 41 c0 00 4f 0d 01
+0046: 20 02 20 00 20 01 ad 88 a7 41 01 71 6a 21 02
+0055: 20 01 41 01 6a 21 01 0c 00
+005e: 0b 0b 20 02 0b

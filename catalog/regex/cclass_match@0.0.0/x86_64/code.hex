@@ -1,13 +1,13 @@
 ; regex/cclass_match (linux-x86_64, zerolang-leaf-v1)
 ; rdi = bitmap (32 bytes), rsi = ch (0..255) -> rax = (bitmap[ch >> 3] >> (ch & 7)) & 1
-0000: 31 c0                   ; xor eax, eax
-0002: 48 81 fe ff 00 00 00    ; cmp rsi, 255
-0009: 77 13                   ; ja done (0x1e)
-000b: 89 f2                   ; mov edx, esi
-000d: c1 ea 03                ; shr edx, 3
-0010: 0f b6 04 17             ; movzx eax, byte ptr [rdi + rdx]
-0014: 89 f1                   ; mov ecx, esi
-0016: 83 e1 07                ; and ecx, 7
-0019: d3 e8                   ; shr eax, cl
-001b: 83 e0 01                ; and eax, 1
-001e: c3                      ; done: ret
+0000: 31 c0
+0002: 48 81 fe ff 00 00 00
+0009: 77 13
+000b: 89 f2
+000d: c1 ea 03
+0010: 0f b6 04 17
+0014: 89 f1
+0016: 83 e1 07
+0019: d3 e8
+001b: 83 e0 01
+001e: c3

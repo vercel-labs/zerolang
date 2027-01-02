@@ -1,25 +1,25 @@
 ; sqlite/varint_decode_u64 (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = decoded SQLite 3 big-endian 1..9-byte varint (u64), or 0 if truncated
-0000: 31 c0          ; xor eax, eax
-0002: 31 c9          ; xor ecx, ecx
-0004: 48 83 f9 08    ; loop: cmp rcx, 8
-0008: 73 21          ; jae ninth (002b)
-000a: 48 39 f1       ; cmp rcx, rsi
-000d: 73 2e          ; jae ret0 (003d)
-000f: 0f b6 14 0f    ; movzx edx, byte ptr [rdi + rcx]
-0013: 48 c1 e0 07    ; shl rax, 7
-0017: 41 89 d0       ; mov r8d, edx
-001a: 41 83 e0 7f    ; and r8d, 0x7f
-001e: 4c 09 c0       ; or rax, r8
-0021: f6 c2 80       ; test dl, 0x80
-0024: 74 16          ; jz done (003c)
-0026: 48 ff c1       ; inc rcx
-0029: eb d9          ; jmp loop (0004)
-002b: 48 83 fe 09    ; ninth: cmp rsi, 9
-002f: 72 0c          ; jb ret0 (003d)
-0031: 48 c1 e0 08    ; shl rax, 8
-0035: 0f b6 57 08    ; movzx edx, byte ptr [rdi + 8]
-0039: 48 09 d0       ; or rax, rdx
-003c: c3             ; done: ret
-003d: 31 c0          ; ret0: xor eax, eax
-003f: c3             ; ret
+0000: 31 c0
+0002: 31 c9
+0004: 48 83 f9 08
+0008: 73 21
+000a: 48 39 f1
+000d: 73 2e
+000f: 0f b6 14 0f
+0013: 48 c1 e0 07
+0017: 41 89 d0
+001a: 41 83 e0 7f
+001e: 4c 09 c0
+0021: f6 c2 80
+0024: 74 16
+0026: 48 ff c1
+0029: eb d9
+002b: 48 83 fe 09
+002f: 72 0c
+0031: 48 c1 e0 08
+0035: 0f b6 57 08
+0039: 48 09 d0
+003c: c3
+003d: 31 c0
+003f: c3

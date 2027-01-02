@@ -1,11 +1,11 @@
 ; ssh-arm64/bool_read (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = buf, x1 = len -> x0 = 0 if buf[0]==0, 1 if buf[0]!=0 (len>=1), else -1
-0000: e1 00 00 b4 ; cbz x1, fail
-0004: 02 00 40 39 ; ldrb w2, [x0, #0]
-0008: 62 00 00 34 ; cbz w2, ret0
-000c: 20 00 80 d2 ; movz x0, #1
-0010: c0 03 5f d6 ; ret
-0014: 00 00 80 d2 ; ret0: movz x0, #0
-0018: c0 03 5f d6 ; ret
-001c: 00 00 80 92 ; fail: movn x0, #0
-0020: c0 03 5f d6 ; ret
+0000: e1 00 00 b4
+0004: 02 00 40 39
+0008: 62 00 00 34
+000c: 20 00 80 d2
+0010: c0 03 5f d6
+0014: 00 00 80 d2
+0018: c0 03 5f d6
+001c: 00 00 80 92
+0020: c0 03 5f d6

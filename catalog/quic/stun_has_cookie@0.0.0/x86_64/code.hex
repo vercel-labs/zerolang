@@ -1,14 +1,14 @@
 ; quic/stun_has_cookie (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 20, buf[0] <= 0x3f, and buf[4..8] == 21 12 a4 42 (RFC 5389 §6 STUN cookie), else 0
-0000: 48 83 fe 14    ; cmp rsi, 20
-0004: 72 18          ; jb ret0
-0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
-0009: 83 f8 3f       ; cmp eax, 0x3f
-000c: 77 10          ; ja ret0
-000e: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
-0011: 3d 21 12 a4 42 ; cmp eax, 0x42a41221
-0016: 75 06          ; jne ret0
-0018: b8 01 00 00 00 ; mov eax, 1
-001d: c3             ; ret
-001e: 31 c0          ; ret0: xor eax, eax
-0020: c3             ; ret
+0000: 48 83 fe 14
+0004: 72 18
+0006: 0f b6 07
+0009: 83 f8 3f
+000c: 77 10
+000e: 8b 47 04
+0011: 3d 21 12 a4 42
+0016: 75 06
+0018: b8 01 00 00 00
+001d: c3
+001e: 31 c0
+0020: c3

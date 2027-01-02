@@ -1,15 +1,15 @@
 ; bmp/tiff_endian_kind (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 8 and buf[0..4] == "II*\0" (LE TIFF), 2 if "MM\0*" (BE TIFF), else 0
-0000: 48 83 fe 08    ; cmp rsi, 8
-0004: 72 10          ; jb ret0
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d 49 49 2a 00 ; cmp eax, 0x002a4949
-000d: 74 0a          ; je ret1
-000f: 3d 4d 4d 00 2a ; cmp eax, 0x2a004d4d
-0014: 74 09          ; je ret2
-0016: 31 c0          ; ret0: xor eax, eax
-0018: c3             ; ret
-0019: b8 01 00 00 00 ; ret1: mov eax, 1
-001e: c3             ; ret
-001f: b8 02 00 00 00 ; ret2: mov eax, 2
-0024: c3             ; ret
+0000: 48 83 fe 08
+0004: 72 10
+0006: 8b 07
+0008: 3d 49 49 2a 00
+000d: 74 0a
+000f: 3d 4d 4d 00 2a
+0014: 74 09
+0016: 31 c0
+0018: c3
+0019: b8 01 00 00 00
+001e: c3
+001f: b8 02 00 00 00
+0024: c3

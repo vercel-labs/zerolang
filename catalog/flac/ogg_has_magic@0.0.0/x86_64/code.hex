@@ -1,14 +1,14 @@
 ; flac/ogg_has_magic (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 27, buf[0..4] == "OggS", and buf[4] == 0 (RFC 3533 §6 Ogg page v0), else 0
-0000: 48 83 fe 1b    ; cmp rsi, 27
-0004: 72 18          ; jb ret0
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d 4f 67 67 53 ; cmp eax, 0x5367674f
-000d: 75 0f          ; jne ret0
-000f: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
-0013: 83 f8 00       ; cmp eax, 0
-0016: 75 06          ; jne ret0
-0018: b8 01 00 00 00 ; mov eax, 1
-001d: c3             ; ret
-001e: 31 c0          ; ret0: xor eax, eax
-0020: c3             ; ret
+0000: 48 83 fe 1b
+0004: 72 18
+0006: 8b 07
+0008: 3d 4f 67 67 53
+000d: 75 0f
+000f: 0f b6 47 04
+0013: 83 f8 00
+0016: 75 06
+0018: b8 01 00 00 00
+001d: c3
+001e: 31 c0
+0020: c3

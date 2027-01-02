@@ -1,6 +1,6 @@
 ; bson-arm64/avro_zigzag_enc_u32 (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = n (u32 bit pattern of i32) -> x0 = ((n << 1) ^ (n >>s 31)) & 0xffffffff
-0000: 01 78 1f 53 ; lsl w1, w0, #1
-0004: 02 7c 1f 13 ; asr w2, w0, #31
-0008: 20 00 02 4a ; eor w0, w1, w2
-000c: c0 03 5f d6 ; ret
+0000: 01 78 1f 53
+0004: 02 7c 1f 13
+0008: 20 00 02 4a
+000c: c0 03 5f d6

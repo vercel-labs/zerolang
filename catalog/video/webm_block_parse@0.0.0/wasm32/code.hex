@@ -14,125 +14,125 @@
 0042: 01                                                                                           ; 1 body
 0043: bf 08                                                                                        ; body size (fixed by zero fmt)
 0045: 02 0e 7f 03 7e                                                                               ; locals: 5..18 i32; 19..21 i64
-004a: 20 01 41 80 80 c0 00 4b 04 40 41 7f 0f 0b                                                    ; if len >u 1048576 return -1
-0058: 20 04 41 80 10 4b 04 40 41 7f 0f 0b                                                          ; if frames_cap >u 2048 return -1
-0064: 20 00 41 80 80 c0 07 4b 04 40 41 7f 0f 0b                                                    ; if src >u 15728640 return -1
-0072: 20 02 41 80 80 c0 07 4b 04 40 41 7f 0f 0b                                                    ; if hdr_out >u 15728640 return -1
-0080: 20 03 41 80 80 c0 07 4b 04 40 41 7f 0f 0b                                                    ; if frames_out >u 15728640 return -1
-008e: 20 01 41 04 49 04 40 41 7f 0f 0b                                                             ; if len <u 4 return -1
+004a: 20 01 41 80 80 c0 00 4b 04 40 41 7f 0f 0b
+0058: 20 04 41 80 10 4b 04 40 41 7f 0f 0b
+0064: 20 00 41 80 80 c0 07 4b 04 40 41 7f 0f 0b
+0072: 20 02 41 80 80 c0 07 4b 04 40 41 7f 0f 0b
+0080: 20 03 41 80 80 c0 07 4b 04 40 41 7f 0f 0b
+008e: 20 01 41 04 49 04 40 41 7f 0f 0b
 ; --- parse track_number VINT at src[0..] ---
-0099: 20 00 2d 00 00 22 06 45 04 40 41 7f 0f 0b                                                    ; b0 = src[0]; if b0 == 0 return -1
-00a7: 20 06 67 41 17 6b 22 07 41 08 4b 04 40 41 7f 0f 0b                                           ; vlen = clz(b0) - 23; if vlen >u 8 return -1
-00b8: 20 07 41 03 6a 20 01 4b 04 40 41 7f 0f 0b                                                    ; if vlen + 3 >u len return -1
-00c6: 20 06 41 80 01 20 07 41 01 6b 76 41 01 6b 71 ad 21 13                                        ; v64 = zext64(b0 & ((0x80 >>u (vlen-1)) - 1))
-00d8: 41 01 21 08                                                                                  ; j = 1
-00dc: 02 40 03 40                                                                                  ; block; loop (track vint)
-00e0: 20 08 20 07 4f 0d 01                                                                         ; if j >=u vlen br 1
-00e7: 20 08 41 08 4f 0d 01                                                                         ; if j >=u 8 br 1
-00ee: 20 13 42 08 86 20 00 20 08 6a 2d 00 00 ad 84 21 13                                           ; v64 = (v64 << 8) | src[j]
-00ff: 20 08 41 01 6a 21 08 0c 00 0b 0b                                                             ; j++; br 0; end loop; end block
-010a: 20 13 50 04 40 41 7f 0f 0b                                                                   ; if v64 == 0 return -1
-0113: 20 13 42 01 20 07 41 07 6c ad 86 42 01 7d 51 04 40 41 7f 0f 0b                               ; if v64 == (1<<(7*vlen))-1 return -1
-0128: 20 13 42 ff ff ff ff 0f 56 04 40 41 7f 0f 0b                                                 ; if v64 >u 0xFFFFFFFF return -1
-0137: 20 02 20 13 a7 36 02 00                                                                      ; hdr_out[0] = i32.wrap(v64)
+0099: 20 00 2d 00 00 22 06 45 04 40 41 7f 0f 0b
+00a7: 20 06 67 41 17 6b 22 07 41 08 4b 04 40 41 7f 0f 0b
+00b8: 20 07 41 03 6a 20 01 4b 04 40 41 7f 0f 0b
+00c6: 20 06 41 80 01 20 07 41 01 6b 76 41 01 6b 71 ad 21 13
+00d8: 41 01 21 08
+00dc: 02 40 03 40
+00e0: 20 08 20 07 4f 0d 01
+00e7: 20 08 41 08 4f 0d 01
+00ee: 20 13 42 08 86 20 00 20 08 6a 2d 00 00 ad 84 21 13
+00ff: 20 08 41 01 6a 21 08 0c 00 0b 0b
+010a: 20 13 50 04 40 41 7f 0f 0b
+0113: 20 13 42 01 20 07 41 07 6c ad 86 42 01 7d 51 04 40 41 7f 0f 0b
+0128: 20 13 42 ff ff ff ff 0f 56 04 40 41 7f 0f 0b
+0137: 20 02 20 13 a7 36 02 00
 ; --- rel_timestamp (BE i16 -> i32) & flags ---
-013f: 20 07 21 05                                                                                  ; pos = vlen
-0143: 20 02 20 00 20 05 6a 2d 00 00 41 08 74 20 00 20 05 6a 2d 00 01 72 41 10 74 41 10 75 36 02 04 ; hdr_out[4] = sext16(BE16(src+pos))
-0162: 20 00 20 05 6a 2d 00 02 21 09                                                                ; flags = src[pos + 2]
-016c: 20 02 20 09 36 02 08                                                                         ; hdr_out[8] = flags
-0173: 20 09 41 01 76 41 03 71 21 0a                                                                ; lacing = (flags >>u 1) & 3
-017d: 20 02 20 0a 36 02 0c                                                                         ; hdr_out[12] = lacing
-0184: 20 05 41 03 6a 22 05 21 12                                                                   ; pos += 3; hdr_bytes = pos
-018d: 20 02 20 12 36 02 1c                                                                         ; hdr_out[28] = hdr_bytes
+013f: 20 07 21 05
+0143: 20 02 20 00 20 05 6a 2d 00 00 41 08 74 20 00 20 05 6a 2d 00 01 72 41 10 74 41 10 75 36 02 04
+0162: 20 00 20 05 6a 2d 00 02 21 09
+016c: 20 02 20 09 36 02 08
+0173: 20 09 41 01 76 41 03 71 21 0a
+017d: 20 02 20 0a 36 02 0c
+0184: 20 05 41 03 6a 22 05 21 12
+018d: 20 02 20 12 36 02 1c
 ; --- dispatch lacing ---
-0194: 20 0a 45 04 40                                                                               ; if lacing == 0 (None)
-0199: 20 04 41 08 49 04 40 41 7f 0f 0b                                                             ; if frames_cap <u 8 return -1
-01a4: 41 01 21 0b                                                                                  ; nframes = 1
-01a8: 20 05 21 11                                                                                  ; data_off = pos
-01ac: 20 03 20 05 36 02 00                                                                         ; frames_out[0] = pos
-01b3: 20 03 20 01 20 05 6b 36 02 04                                                                ; frames_out[4] = len - pos
-01bd: 05                                                                                           ; else (lacing 1..3)
-01be: 20 05 20 01 4f 04 40 41 7f 0f 0b                                                             ; if pos >=u len return -1
-01c9: 20 00 20 05 6a 2d 00 00 21 0c                                                                ; num_m1 = src[pos]
-01d3: 20 05 41 01 6a 21 05                                                                         ; pos += 1
-01da: 20 0c 41 01 6a 21 0b                                                                         ; nframes = num_m1 + 1
-01e1: 20 0b 41 03 74 20 04 4b 04 40 41 7f 0f 0b                                                    ; if (nframes << 3) >u frames_cap return -1
-01ef: 20 0a 41 02 46 04 40                                                                         ; if lacing == 2 (Fixed-size)
-01f6: 20 05 21 11                                                                                  ; data_off = pos
-01fa: 20 01 20 05 6b 21 0e                                                                         ; sum = len - pos
-0201: 20 0e 20 0b 70 04 40 41 7f 0f 0b                                                             ; if (sum %u nframes) != 0 return -1
-020c: 20 0e 20 0b 6e 21 0f                                                                         ; cur_sz = sum /u nframes
-0213: 41 00 21 0d                                                                                  ; i = 0
-0217: 02 40 03 40                                                                                  ; block; loop (fixed frames)
-021b: 20 0d 20 0b 4f 0d 01                                                                         ; if i >=u nframes br 1
-0222: 20 03 20 0d 41 03 74 6a 20 11 20 0d 20 0f 6c 6a 36 02 00                                     ; frames_out[i*8] = data_off + i * cur_sz
-0235: 20 03 20 0d 41 03 74 6a 20 0f 36 02 04                                                       ; frames_out[i*8+4] = cur_sz
-0242: 20 0d 41 01 6a 21 0d 0c 00 0b 0b                                                             ; i++; br 0; end loop; end block
-024d: 05                                                                                           ; else (Xiph or EBML)
-024e: 41 00 21 0e                                                                                  ; sum = 0
-0252: 41 00 21 0d                                                                                  ; i = 0
-0256: 20 0a 41 01 46 04 40                                                                         ; if lacing == 1 (Xiph)
-025d: 02 40 03 40                                                                                  ; block; loop (xiph outer)
-0261: 20 0d 20 0c 4f 0d 01                                                                         ; if i >=u num_m1 br 1
-0268: 41 00 21 0f 41 ff 01 21 06                                                                   ; cur_sz = 0; b0 = 255
-0271: 02 40 03 40                                                                                  ; block; loop (xiph byte)
-0275: 20 05 20 01 4f 0d 01                                                                         ; if pos >=u len br 1
-027c: 20 00 20 05 6a 2d 00 00 21 06                                                                ; b0 = src[pos]
-0286: 20 05 41 01 6a 21 05                                                                         ; pos += 1
-028d: 20 0f 20 06 6a 22 0f 20 01 4b 04 40 41 7f 0f 0b                                              ; cur_sz += b0; if cur_sz >u len return -1
-029d: 20 06 41 ff 01 49 0d 01                                                                      ; if b0 <u 255 br 1
-02a5: 0c 00 0b 0b                                                                                  ; br 0; end loop; end block
-02a9: 20 06 41 ff 01 46 04 40 41 7f 0f 0b                                                          ; if b0 == 255 return -1
-02b5: 20 0e 20 0f 6a 22 0e 20 01 4b 04 40 41 7f 0f 0b                                              ; sum += cur_sz; if sum >u len return -1
-02c5: 20 03 20 0d 41 03 74 6a 20 0f 36 02 04                                                       ; frames_out[i*8+4] = cur_sz
-02d2: 20 0d 41 01 6a 21 0d 0c 00 0b 0b                                                             ; i++; br 0; end loop; end block
-02dd: 05                                                                                           ; else (lacing == 3, EBML)
-02de: 41 00 21 10                                                                                  ; prev_sz = 0
-02e2: 02 40 03 40                                                                                  ; block; loop (ebml outer)
-02e6: 20 0d 20 0c 4f 0d 01                                                                         ; if i >=u num_m1 br 1
-02ed: 20 05 20 01 4f 04 40 41 7f 0f 0b                                                             ; if pos >=u len return -1
-02f8: 20 00 20 05 6a 2d 00 00 22 06 45 04 40 41 7f 0f 0b                                           ; b0 = src[pos]; if b0 == 0 return -1
-0309: 20 06 67 41 17 6b 22 07 41 08 4b 04 40 41 7f 0f 0b                                           ; vlen = clz(b0) - 23; if vlen >u 8 return -1
-031a: 20 05 20 07 6a 20 01 4b 04 40 41 7f 0f 0b                                                    ; if pos + vlen >u len return -1
-0328: 20 06 41 80 01 20 07 41 01 6b 76 41 01 6b 71 ad 21 13                                        ; v64 = zext64(b0 & mask)
-033a: 20 05 41 01 6a 21 05                                                                         ; pos += 1
-0341: 41 01 21 08                                                                                  ; j = 1
-0345: 02 40 03 40                                                                                  ; block; loop (ebml vint)
-0349: 20 08 20 07 4f 0d 01                                                                         ; if j >=u vlen br 1
-0350: 20 08 41 08 4f 0d 01                                                                         ; if j >=u 8 br 1
-0357: 20 05 20 01 4f 04 40 41 7f 0f 0b                                                             ; if pos >=u len return -1
-0362: 20 13 42 08 86 20 00 20 05 6a 2d 00 00 ad 84 21 13                                           ; v64 = (v64 << 8) | src[pos]
-0373: 20 05 41 01 6a 21 05                                                                         ; pos += 1
-037a: 20 08 41 01 6a 21 08 0c 00 0b 0b                                                             ; j++; br 0; end loop; end block
-0385: 20 13 42 01 20 07 41 07 6c ad 86 42 01 7d 51 04 40 41 7f 0f 0b                               ; if v64 == (1<<(7*vlen))-1 return -1
-039a: 20 0d 45 04 40                                                                               ; if i == 0 (first frame size unsigned)
-039f: 20 13 20 01 ad 56 04 40 41 7f 0f 0b                                                          ; if v64 >u len return -1
-03ab: 20 13 a7 21 10                                                                               ; prev_sz = i32.wrap(v64)
-03b0: 05                                                                                           ; else (i >= 1, signed delta)
-03b1: 42 01 20 07 41 07 6c 41 01 6b ad 86 42 01 7d 21 14                                           ; bias64 = (1 << (7*vlen - 1)) - 1
-03c2: 20 10 ad 20 13 7c 20 14 7d 22 15                                                             ; tmp64 = zext64(prev_sz) + v64 - bias64
-03cd: 20 01 ad 56 04 40 41 7f 0f 0b                                                                ; if tmp64 >u zext64(len) return -1
-03d7: 20 15 a7 21 10                                                                               ; prev_sz = i32.wrap(tmp64)
-03dc: 0b                                                                                           ; end if i == 0
-03dd: 20 0e 20 10 6a 22 0e 20 01 4b 04 40 41 7f 0f 0b                                              ; sum += prev_sz; if sum >u len return -1
-03ed: 20 03 20 0d 41 03 74 6a 20 10 36 02 04                                                       ; frames_out[i*8+4] = prev_sz
-03fa: 20 0d 41 01 6a 21 0d 0c 00 0b 0b                                                             ; i++; br 0; end loop; end block
-0405: 0b                                                                                           ; end if lacing == 1
+0194: 20 0a 45 04 40
+0199: 20 04 41 08 49 04 40 41 7f 0f 0b
+01a4: 41 01 21 0b
+01a8: 20 05 21 11
+01ac: 20 03 20 05 36 02 00
+01b3: 20 03 20 01 20 05 6b 36 02 04
+01bd: 05
+01be: 20 05 20 01 4f 04 40 41 7f 0f 0b
+01c9: 20 00 20 05 6a 2d 00 00 21 0c
+01d3: 20 05 41 01 6a 21 05
+01da: 20 0c 41 01 6a 21 0b
+01e1: 20 0b 41 03 74 20 04 4b 04 40 41 7f 0f 0b
+01ef: 20 0a 41 02 46 04 40
+01f6: 20 05 21 11
+01fa: 20 01 20 05 6b 21 0e
+0201: 20 0e 20 0b 70 04 40 41 7f 0f 0b
+020c: 20 0e 20 0b 6e 21 0f
+0213: 41 00 21 0d
+0217: 02 40 03 40
+021b: 20 0d 20 0b 4f 0d 01
+0222: 20 03 20 0d 41 03 74 6a 20 11 20 0d 20 0f 6c 6a 36 02 00
+0235: 20 03 20 0d 41 03 74 6a 20 0f 36 02 04
+0242: 20 0d 41 01 6a 21 0d 0c 00 0b 0b
+024d: 05
+024e: 41 00 21 0e
+0252: 41 00 21 0d
+0256: 20 0a 41 01 46 04 40
+025d: 02 40 03 40
+0261: 20 0d 20 0c 4f 0d 01
+0268: 41 00 21 0f 41 ff 01 21 06
+0271: 02 40 03 40
+0275: 20 05 20 01 4f 0d 01
+027c: 20 00 20 05 6a 2d 00 00 21 06
+0286: 20 05 41 01 6a 21 05
+028d: 20 0f 20 06 6a 22 0f 20 01 4b 04 40 41 7f 0f 0b
+029d: 20 06 41 ff 01 49 0d 01
+02a5: 0c 00 0b 0b
+02a9: 20 06 41 ff 01 46 04 40 41 7f 0f 0b
+02b5: 20 0e 20 0f 6a 22 0e 20 01 4b 04 40 41 7f 0f 0b
+02c5: 20 03 20 0d 41 03 74 6a 20 0f 36 02 04
+02d2: 20 0d 41 01 6a 21 0d 0c 00 0b 0b
+02dd: 05
+02de: 41 00 21 10
+02e2: 02 40 03 40
+02e6: 20 0d 20 0c 4f 0d 01
+02ed: 20 05 20 01 4f 04 40 41 7f 0f 0b
+02f8: 20 00 20 05 6a 2d 00 00 22 06 45 04 40 41 7f 0f 0b
+0309: 20 06 67 41 17 6b 22 07 41 08 4b 04 40 41 7f 0f 0b
+031a: 20 05 20 07 6a 20 01 4b 04 40 41 7f 0f 0b
+0328: 20 06 41 80 01 20 07 41 01 6b 76 41 01 6b 71 ad 21 13
+033a: 20 05 41 01 6a 21 05
+0341: 41 01 21 08
+0345: 02 40 03 40
+0349: 20 08 20 07 4f 0d 01
+0350: 20 08 41 08 4f 0d 01
+0357: 20 05 20 01 4f 04 40 41 7f 0f 0b
+0362: 20 13 42 08 86 20 00 20 05 6a 2d 00 00 ad 84 21 13
+0373: 20 05 41 01 6a 21 05
+037a: 20 08 41 01 6a 21 08 0c 00 0b 0b
+0385: 20 13 42 01 20 07 41 07 6c ad 86 42 01 7d 51 04 40 41 7f 0f 0b
+039a: 20 0d 45 04 40
+039f: 20 13 20 01 ad 56 04 40 41 7f 0f 0b
+03ab: 20 13 a7 21 10
+03b0: 05
+03b1: 42 01 20 07 41 07 6c 41 01 6b ad 86 42 01 7d 21 14
+03c2: 20 10 ad 20 13 7c 20 14 7d 22 15
+03cd: 20 01 ad 56 04 40 41 7f 0f 0b
+03d7: 20 15 a7 21 10
+03dc: 0b
+03dd: 20 0e 20 10 6a 22 0e 20 01 4b 04 40 41 7f 0f 0b
+03ed: 20 03 20 0d 41 03 74 6a 20 10 36 02 04
+03fa: 20 0d 41 01 6a 21 0d 0c 00 0b 0b
+0405: 0b
 ; --- finalize Xiph & EBML: last frame + offsets ---
-0406: 20 05 21 11                                                                                  ; data_off = pos
-040a: 20 0e 20 01 20 11 6b 4b 04 40 41 7f 0f 0b                                                    ; if sum >u (len - data_off) return -1
-0418: 20 03 20 0c 41 03 74 6a 20 01 20 11 6b 20 0e 6b 36 02 04                                     ; frames_out[num_m1*8+4] = (len - data_off) - sum
-042b: 20 11 21 0f                                                                                  ; cur_off = data_off
-042f: 41 00 21 0d                                                                                  ; i = 0
-0433: 02 40 03 40                                                                                  ; block; loop (fill offsets)
-0437: 20 0d 20 0b 4f 0d 01                                                                         ; if i >=u nframes br 1
-043e: 20 03 20 0d 41 03 74 6a 20 0f 36 02 00                                                       ; frames_out[i*8] = cur_off
-044b: 20 0f 20 03 20 0d 41 03 74 6a 28 02 04 6a 21 0f                                              ; cur_off += frames_out[i*8+4]
-045b: 20 0d 41 01 6a 21 0d 0c 00 0b 0b                                                             ; i++; br 0; end loop; end block
-0466: 0b                                                                                           ; end if lacing == 2
-0467: 0b                                                                                           ; end if lacing == 0
+0406: 20 05 21 11
+040a: 20 0e 20 01 20 11 6b 4b 04 40 41 7f 0f 0b
+0418: 20 03 20 0c 41 03 74 6a 20 01 20 11 6b 20 0e 6b 36 02 04
+042b: 20 11 21 0f
+042f: 41 00 21 0d
+0433: 02 40 03 40
+0437: 20 0d 20 0b 4f 0d 01
+043e: 20 03 20 0d 41 03 74 6a 20 0f 36 02 00
+044b: 20 0f 20 03 20 0d 41 03 74 6a 28 02 04 6a 21 0f
+045b: 20 0d 41 01 6a 21 0d 0c 00 0b 0b
+0466: 0b
+0467: 0b
 ; --- write remaining hdr_out fields & return nframes ---
-0468: 20 02 20 0b 36 02 10                                                                         ; hdr_out[16] = nframes
-046f: 20 02 20 11 36 02 14                                                                         ; hdr_out[20] = data_off
-0476: 20 02 20 01 20 11 6b 36 02 18                                                                ; hdr_out[24] = len - data_off
-0480: 20 0b 0f 0b                                                                                  ; return nframes; end
+0468: 20 02 20 0b 36 02 10
+046f: 20 02 20 11 36 02 14
+0476: 20 02 20 01 20 11 6b 36 02 18
+0480: 20 0b 0f 0b

@@ -14,9 +14,9 @@
 003d: 01                                                             ; 1 body
 003e: 0a                                                             ; body size (10 bytes)
 003f: 00                                                             ; 0 locals
-0040: 20 00                                                          ; local.get 0 (facility)
-0042: 42 03                                                          ; i64.const 3
-0044: 86                                                             ; i64.shl
-0045: 20 01                                                          ; local.get 1 (severity)
-0047: 7c                                                             ; i64.add
-0048: 0b                                                             ; end
+0040: 20 00
+0042: 42 03
+0044: 86
+0045: 20 01
+0047: 7c
+0048: 0b

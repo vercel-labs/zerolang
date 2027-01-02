@@ -1,19 +1,19 @@
 ; yaml/next_line_off (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = offset after first CRLF/LF/CR, or len
-0000: 31 c0          ; xor eax, eax
-0002: 48 39 f0       ; loop: cmp rax, rsi
-0005: 73 24          ; jae done
-0007: 0f b6 0c 07    ; movzx ecx, byte ptr [rdi + rax]
-000b: 83 f9 0a       ; cmp ecx, 0x0a
-000e: 74 18          ; je adv1
-0010: 83 f9 0d       ; cmp ecx, 0x0d
-0013: 74 05          ; je got_cr
-0015: 48 ff c0       ; inc rax
-0018: eb e8          ; jmp loop
-001a: 48 ff c0       ; got_cr: inc rax
-001d: 48 39 f0       ; cmp rax, rsi
-0020: 73 09          ; jae done
-0022: 80 3c 07 0a    ; cmp byte ptr [rdi + rax], 0x0a
-0026: 75 03          ; jne done
-0028: 48 ff c0       ; adv1: inc rax
-002b: c3             ; done: ret
+0000: 31 c0
+0002: 48 39 f0
+0005: 73 24
+0007: 0f b6 0c 07
+000b: 83 f9 0a
+000e: 74 18
+0010: 83 f9 0d
+0013: 74 05
+0015: 48 ff c0
+0018: eb e8
+001a: 48 ff c0
+001d: 48 39 f0
+0020: 73 09
+0022: 80 3c 07 0a
+0026: 75 03
+0028: 48 ff c0
+002b: c3

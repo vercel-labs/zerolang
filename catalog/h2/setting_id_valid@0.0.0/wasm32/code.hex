@@ -14,4 +14,4 @@
 003b: 01                                                             ; 1 body
 003c: 0a                                                             ; body size
 003d: 00                                                             ; 0 locals
-003e: 20 00 41 01 6b 41 05 4d 0b                                     ; return (id - 1) <=u 5; end
+003e: 20 00 41 01 6b 41 05 4d 0b

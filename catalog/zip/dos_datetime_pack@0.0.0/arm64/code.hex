@@ -1,25 +1,25 @@
 ; zip-arm64/dos_datetime_pack (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0=y_off, x1=m, x2=d, x3=h, x4=min, x5=sec -> x0 = packed u32 (date<<16)|time, or -1
-0000: 1f fc 01 f1 ; cmp x0, #127
-0004: 88 02 00 54 ; b.hi fail
-0008: 26 04 00 d1 ; sub x6, x1, #1
-000c: df 2c 00 f1 ; cmp x6, #11
-0010: 28 02 00 54 ; b.hi fail
-0014: 46 04 00 d1 ; sub x6, x2, #1
-0018: df 78 00 f1 ; cmp x6, #30
-001c: c8 01 00 54 ; b.hi fail
-0020: 7f 5c 00 f1 ; cmp x3, #23
-0024: 88 01 00 54 ; b.hi fail
-0028: 9f ec 00 f1 ; cmp x4, #59
-002c: 48 01 00 54 ; b.hi fail
-0030: bf ec 00 f1 ; cmp x5, #59
-0034: 08 01 00 54 ; b.hi fail
-0038: 46 14 01 2a ; orr w6, w2, w1, lsl #5
-003c: c6 24 00 2a ; orr w6, w6, w0, lsl #9
-0040: e6 43 06 2a ; orr w6, wzr, w6, lsl #16
-0044: c6 2c 03 2a ; orr w6, w6, w3, lsl #11
-0048: c6 14 04 2a ; orr w6, w6, w4, lsl #5
-004c: c0 04 45 2a ; orr w0, w6, w5, lsr #1
-0050: c0 03 5f d6 ; ret
-0054: 00 00 80 92 ; fail: movn x0, #0
-0058: c0 03 5f d6 ; ret
+0000: 1f fc 01 f1
+0004: 88 02 00 54
+0008: 26 04 00 d1
+000c: df 2c 00 f1
+0010: 28 02 00 54
+0014: 46 04 00 d1
+0018: df 78 00 f1
+001c: c8 01 00 54
+0020: 7f 5c 00 f1
+0024: 88 01 00 54
+0028: 9f ec 00 f1
+002c: 48 01 00 54
+0030: bf ec 00 f1
+0034: 08 01 00 54
+0038: 46 14 01 2a
+003c: c6 24 00 2a
+0040: e6 43 06 2a
+0044: c6 2c 03 2a
+0048: c6 14 04 2a
+004c: c0 04 45 2a
+0050: c0 03 5f d6
+0054: 00 00 80 92
+0058: c0 03 5f d6

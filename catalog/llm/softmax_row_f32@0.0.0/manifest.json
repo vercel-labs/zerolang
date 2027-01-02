@@ -157,11 +157,11 @@
       "files": {
         "intent.md": "sha256:b38e91ba665ddb3cf57a8a8a1cc548928908da045a8d5cd169411957fe100e56",
         "tests/public.json": "sha256:3324aa73e7a4abaae2082ba8b284658a32c8c424b4cc570260eae45dc0f2c627",
-        "x86_64/code.hex": "sha256:44cfb3429f559e211c565c77711b44bcb196e9bad5b014f91492ba36fb06afaa",
+        "x86_64/code.hex": "sha256:ccb7e7e764ee9f331b7490deae7d5c7ed2fad8904d98eab554c1b4e9f365cf77",
         "x86_64/proof.json": "sha256:e7802c61a22756f7be6156996e5f5b3fc1e24f421ab5798a538ce0a11d7cb580",
         "x86_64/spec.json": "sha256:d5d97b449bb66359d7165c76cce62ffa37829fe76b94184e87db0885e2cf1f04"
       },
-      "bundle_digest": "sha256:e87576b595c1e7dfe01e20882855de43731f6d362a9ca567f12f0eca42ce147e",
+      "bundle_digest": "sha256:73a837a8f8c4d121213bf3980f08a5e3c4d1ade18db63ed070383fc61cf13c7f",
       "tests_digest": "sha256:1593303552762b8911fc40979f3e5a961096acd777de31a2d86978225abf399e"
     },
     "arm64": {
@@ -346,13 +346,13 @@
       },
       "proof_notes": "Proved live in Z3 5.4.1 (FPCR RNE, stack_bytes=0): frame_outside(out, 0, 4*n), n=0 preservation, and exact 3-pass softmax outputs across n=1 and n=2 including overflow-free max subtraction.",
       "files": {
-        "arm64/code.hex": "sha256:c63ad770fa1dcd8d9a95f646de2e1254fad885305bb60989c14f64afdad22adb",
+        "arm64/code.hex": "sha256:5ff2be8fd52e032d512563142bffd7534a7e866f595ca9d841f254ae6f6bad23",
         "arm64/proof.json": "sha256:788ffa147d6655c59b517c15ce03c7f074b378d6bbfe690b3575d62c9d703360",
         "arm64/spec.json": "sha256:93b19264af83fca7e3a458dc9deca22bc040ada2a85f1cac54f282d5e834d4a1",
         "intent.md": "sha256:b38e91ba665ddb3cf57a8a8a1cc548928908da045a8d5cd169411957fe100e56",
         "tests/public.json": "sha256:3324aa73e7a4abaae2082ba8b284658a32c8c424b4cc570260eae45dc0f2c627"
       },
-      "bundle_digest": "sha256:d160cc616b74c59d107f1f3209b2548ecb5a25e3907d950e69b3a3fd1cbbdb10",
+      "bundle_digest": "sha256:aa755535349f6d7e98e72d38a64dbd978e8431e53fbdf87f99d1fcdc1f4333fa",
       "tests_digest": "sha256:1593303552762b8911fc40979f3e5a961096acd777de31a2d86978225abf399e"
     },
     "wasm32": {
@@ -406,12 +406,12 @@
       "proof_notes": "Proved live in Z3 5.4.1 (wasm-canonical RNE): frame_outside(out, 0, 4*n), n=0 preservation, and exact 3-pass softmax outputs across n=1 and n=2 including overflow-free max subtraction.",
       "files": {
         "intent.md": "sha256:b38e91ba665ddb3cf57a8a8a1cc548928908da045a8d5cd169411957fe100e56",
-        "wasm32/code.hex": "sha256:f5909c860d5b982be09e656a41d420eb0d5476242423a38f61cccb1518d06af5",
+        "wasm32/code.hex": "sha256:b11a61fd236fbfde662ade7304a365054b96b821ad1b90f72d325a490164cffe",
         "wasm32/proof.json": "sha256:6e3fb7a41f34d54ebb7b62ba0b06fe97ce9142a005fdc5403be95dfc50bdffe3",
         "wasm32/spec.json": "sha256:937a49c07e4836e639d9e93106a4b235d878976a14bf307b6a7b630f54983923",
         "wasm32/tests/public.json": "sha256:90e9efacca8fef642c5fbe996f195ce7c2769a28e6679e113f48b38e2b575f28"
       },
-      "bundle_digest": "sha256:72a39667cea30d9485199b5c128c9c7ee1bf4e3c6949c98a37e69587ddc95281",
+      "bundle_digest": "sha256:ba221de7ef80c9a979b9d54ba673210287e94ba32a43cdf0d4737b33e8b9df9a",
       "tests_digest": "sha256:dd742243ec733d1af698f88c2623abf70c46d0a56979d6ab622d0c714a1757f7"
     }
   }

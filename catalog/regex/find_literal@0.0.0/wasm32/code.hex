@@ -14,30 +14,30 @@
 003b: 01                                                             ; 1 body
 003c: ba 01                                                          ; body size
 003e: 01 06 7f                                                       ; 6 i32 locals: 4=i, 5=limit, 6=j, 7=a1, 8=a2, 9=k
-0041: 20 03 45 04 40 41 00 0f 0b                                     ; if needle_len == 0 return 0
-004a: 20 03 20 01 4b 04 40 41 7f 0f 0b                               ; if needle_len >u hay_len return -1
-0055: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if hay_len >u 65536 return -1
-0062: 20 03 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if needle_len >u 65536 return -1
-006f: 20 01 20 03 6b 41 01 6a 21 05                                  ; limit = hay_len - needle_len + 1
-0079: 02 40                                                          ; block $outer_done
-007b: 03 40                                                          ; loop $outer
-007d: 20 04 20 05 4f 0d 01                                           ; if i >=u limit br $outer_done
-0084: 41 00 21 06                                                    ; j = 0
-0088: 02 40                                                          ; block $inner_done
-008a: 03 40                                                          ; loop $inner
-008c: 20 06 20 03 4f 0d 01                                           ; if j >=u needle_len br $inner_done
-0093: 20 04 20 06 6a 22 09 20 01 4f 04 40 41 7f 0f 0b                ; k = i + j; if k >=u hay_len return -1
-00a3: 20 00 20 09 6a 22 07 41 80 80 04 4f 04 40 41 7f 0f 0b          ; a1 = hay + k; if a1 >=u 65536 return -1
-00b5: 20 02 20 06 6a 22 08 41 80 80 04 4f 04 40 41 7f 0f 0b          ; a2 = needle + j; if a2 >=u 65536 return -1
-00c7: 20 07 2d 00 00 20 08 2d 00 00 47 0d 01                         ; if mem[a1] != mem[a2] br $inner_done
-00d4: 20 06 41 01 6a 21 06                                           ; j += 1
-00db: 0c 00                                                          ; br $inner
-00dd: 0b                                                             ; end loop $inner
-00de: 0b                                                             ; end block $inner_done
-00df: 20 06 20 03 46 04 40 20 04 0f 0b                               ; if j == needle_len return i
-00ea: 20 04 41 01 6a 21 04                                           ; i += 1
-00f1: 0c 00                                                          ; br $outer
-00f3: 0b                                                             ; end loop $outer
-00f4: 0b                                                             ; end block $outer_done
-00f5: 41 7f                                                          ; result -1
-00f7: 0b                                                             ; end
+0041: 20 03 45 04 40 41 00 0f 0b
+004a: 20 03 20 01 4b 04 40 41 7f 0f 0b
+0055: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b
+0062: 20 03 41 80 80 04 4b 04 40 41 7f 0f 0b
+006f: 20 01 20 03 6b 41 01 6a 21 05
+0079: 02 40
+007b: 03 40
+007d: 20 04 20 05 4f 0d 01
+0084: 41 00 21 06
+0088: 02 40
+008a: 03 40
+008c: 20 06 20 03 4f 0d 01
+0093: 20 04 20 06 6a 22 09 20 01 4f 04 40 41 7f 0f 0b
+00a3: 20 00 20 09 6a 22 07 41 80 80 04 4f 04 40 41 7f 0f 0b
+00b5: 20 02 20 06 6a 22 08 41 80 80 04 4f 04 40 41 7f 0f 0b
+00c7: 20 07 2d 00 00 20 08 2d 00 00 47 0d 01
+00d4: 20 06 41 01 6a 21 06
+00db: 0c 00
+00dd: 0b
+00de: 0b
+00df: 20 06 20 03 46 04 40 20 04 0f 0b
+00ea: 20 04 41 01 6a 21 04
+00f1: 0c 00
+00f3: 0b
+00f4: 0b
+00f5: 41 7f
+00f7: 0b

@@ -1,25 +1,25 @@
 ; font-arm64/coverage_to_alpha_u8 (linux-aarch64, zerolang-func-arm64-v2)
 ; x0=out_alpha (u8*), x1=cov (i32*), x2=width (0..1024) -> x0=width or -1
-0000: 5f 00 10 f1  ; cmp x2, #1024
-0004: 88 02 00 54  ; b.hi fail
-0008: 03 00 80 d2  ; movz x3, #0
-000c: 04 00 80 d2  ; movz x4, #0
-0010: e7 1f 80 d2  ; movz x7, #255
-0014: 7f 00 02 eb  ; loop: cmp x3, x2
-0018: a2 01 00 54  ; b.hs done
-001c: 25 78 a3 b8  ; ldrsw x5, [x1, x3, lsl #2]
-0020: 84 00 05 8b  ; add x4, x4, x5
-0024: e6 03 04 cb  ; neg x6, x4
-0028: 9f 00 00 f1  ; cmp x4, #0
-002c: 85 a0 86 9a  ; csel x5, x4, x6, ge  ; mag = |acc|
-0030: a5 00 02 91  ; add x5, x5, #128
-0034: a5 fc 48 d3  ; lsr x5, x5, #8
-0038: bf fc 03 f1  ; cmp x5, #255
-003c: e5 80 85 9a  ; csel x5, x7, x5, hi  ; min(255, a)
-0040: 05 68 23 38  ; strb w5, [x0, x3]
-0044: 63 04 00 91  ; add x3, x3, #1
-0048: f3 ff ff 17  ; b loop
-004c: e0 03 02 aa  ; done: mov x0, x2
-0050: c0 03 5f d6  ; ret
-0054: 00 00 80 92  ; fail: movn x0, #0
-0058: c0 03 5f d6  ; ret
+0000: 5f 00 10 f1
+0004: 88 02 00 54
+0008: 03 00 80 d2
+000c: 04 00 80 d2
+0010: e7 1f 80 d2
+0014: 7f 00 02 eb
+0018: a2 01 00 54
+001c: 25 78 a3 b8
+0020: 84 00 05 8b
+0024: e6 03 04 cb
+0028: 9f 00 00 f1
+002c: 85 a0 86 9a
+0030: a5 00 02 91
+0034: a5 fc 48 d3
+0038: bf fc 03 f1
+003c: e5 80 85 9a
+0040: 05 68 23 38
+0044: 63 04 00 91
+0048: f3 ff ff 17
+004c: e0 03 02 aa
+0050: c0 03 5f d6
+0054: 00 00 80 92
+0058: c0 03 5f d6

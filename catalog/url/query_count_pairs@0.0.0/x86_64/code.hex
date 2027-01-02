@@ -1,16 +1,16 @@
 ; url/query_count_pairs (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = (len == 0 ? 0 : 1 + count('&'))
-0000: 31 c0          ; xor eax, eax
-0002: 48 85 f6       ; test rsi, rsi
-0005: 74 1d          ; je done (0x24)
-0007: b8 01 00 00 00 ; mov eax, 1
-000c: 31 c9          ; xor ecx, ecx
-000e: 48 39 f1       ; loop: cmp rcx, rsi
-0011: 73 11          ; jae done (0x24)
-0013: 0f b6 14 0f    ; movzx edx, byte ptr [rdi + rcx]
-0017: 83 fa 26       ; cmp edx, 0x26
-001a: 75 03          ; jne next (0x1f)
-001c: 48 ff c0       ; inc rax
-001f: 48 ff c1       ; next: inc rcx
-0022: eb ea          ; jmp loop (0x0e)
-0024: c3             ; done: ret
+0000: 31 c0
+0002: 48 85 f6
+0005: 74 1d
+0007: b8 01 00 00 00
+000c: 31 c9
+000e: 48 39 f1
+0011: 73 11
+0013: 0f b6 14 0f
+0017: 83 fa 26
+001a: 75 03
+001c: 48 ff c0
+001f: 48 ff c1
+0022: eb ea
+0024: c3

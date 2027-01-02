@@ -1,10 +1,10 @@
 ; fpbits/f32_is_finite (linux-x86_64, zerolang-leaf-v1)
 ; rdi = bits (u32) -> rax = 1 if IEEE 754 binary32 bits represent a finite number ((bits & 0x7fffffff) < 0x7f800000), else 0
-0000: 89 f8          ; mov eax, edi
-0002: 25 ff ff ff 7f ; and eax, 0x7fffffff
-0007: 3d 00 00 80 7f ; cmp eax, 0x7f800000
-000c: 73 06          ; jae ret0
-000e: b8 01 00 00 00 ; mov eax, 1
-0013: c3             ; ret
-0014: 31 c0          ; ret0: xor eax, eax
-0016: c3             ; ret
+0000: 89 f8
+0002: 25 ff ff ff 7f
+0007: 3d 00 00 80 7f
+000c: 73 06
+000e: b8 01 00 00 00
+0013: c3
+0014: 31 c0
+0016: c3

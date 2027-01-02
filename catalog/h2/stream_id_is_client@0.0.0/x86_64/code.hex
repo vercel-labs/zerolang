@@ -1,5 +1,5 @@
 ; h2/stream_id_is_client (linux-x86_64, zerolang-leaf-v1)
 ; rdi = sid (u32) -> rax = 1 if client-initiated HTTP/2 stream ID (non-zero odd 31-bit), else 0
-0000: 89 f8    ; mov eax, edi
-0002: 83 e0 01 ; and eax, 1
-0005: c3       ; ret
+0000: 89 f8
+0002: 83 e0 01
+0005: c3

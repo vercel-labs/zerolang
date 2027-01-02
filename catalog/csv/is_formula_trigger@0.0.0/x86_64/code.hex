@@ -1,18 +1,18 @@
 ; csv/is_formula_trigger (linux-x86_64, zerolang-leaf-v1)
 ; rdi = ch (0..255) -> rax = 1 if OWASP CSV formula trigger ('=', '+', '-', '@', HTAB, CR), else 0
-0000: 83 ff 3d       ; cmp edi, 0x3d
-0003: 74 1c          ; je ret1 (0021)
-0005: 83 ff 2b       ; cmp edi, 0x2b
-0008: 74 17          ; je ret1 (0021)
-000a: 83 ff 2d       ; cmp edi, 0x2d
-000d: 74 12          ; je ret1 (0021)
-000f: 83 ff 40       ; cmp edi, 0x40
-0012: 74 0d          ; je ret1 (0021)
-0014: 83 ff 09       ; cmp edi, 0x09
-0017: 74 08          ; je ret1 (0021)
-0019: 83 ff 0d       ; cmp edi, 0x0d
-001c: 74 03          ; je ret1 (0021)
-001e: 31 c0          ; xor eax, eax
-0020: c3             ; ret
-0021: b8 01 00 00 00 ; ret1: mov eax, 1
-0026: c3             ; ret
+0000: 83 ff 3d
+0003: 74 1c
+0005: 83 ff 2b
+0008: 74 17
+000a: 83 ff 2d
+000d: 74 12
+000f: 83 ff 40
+0012: 74 0d
+0014: 83 ff 09
+0017: 74 08
+0019: 83 ff 0d
+001c: 74 03
+001e: 31 c0
+0020: c3
+0021: b8 01 00 00 00
+0026: c3

@@ -1,6 +1,6 @@
-0000: 48 39 f7             ; cmp rdi, rsi
-0003: 77 06                ; ja ret_zero (-> 000b)
-0005: b8 01 00 00 00       ; mov eax, 1
-000a: c3                   ; ret
-000b: 31 c0                ; ret_zero: xor eax, eax
-000d: c3                   ; ret
+0000: 48 39 f7
+0003: 77 06
+0005: b8 01 00 00 00
+000a: c3
+000b: 31 c0
+000d: c3

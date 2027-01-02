@@ -1,15 +1,15 @@
 ; imap/is_crlf_end (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 2 and buf[len-2..len] == "\r\n", else 0
-0000: 48 83 fe 02    ; cmp rsi, 2
-0004: 72 1d          ; jb ret0
-0006: 48 8d 56 fe    ; lea rdx, [rsi - 2]
-000a: 0f b6 04 17    ; movzx eax, byte ptr [rdi + rdx]
-000e: 83 f8 0d       ; cmp eax, 0x0d
-0011: 75 10          ; jne ret0
-0013: 0f b6 44 17 01 ; movzx eax, byte ptr [rdi + rdx + 1]
-0018: 83 f8 0a       ; cmp eax, 0x0a
-001b: 75 06          ; jne ret0
-001d: b8 01 00 00 00 ; mov eax, 1
-0022: c3             ; ret
-0023: 31 c0          ; ret0: xor eax, eax
-0025: c3             ; ret
+0000: 48 83 fe 02
+0004: 72 1d
+0006: 48 8d 56 fe
+000a: 0f b6 04 17
+000e: 83 f8 0d
+0011: 75 10
+0013: 0f b6 44 17 01
+0018: 83 f8 0a
+001b: 75 06
+001d: b8 01 00 00 00
+0022: c3
+0023: 31 c0
+0025: c3

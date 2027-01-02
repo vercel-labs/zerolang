@@ -14,5 +14,5 @@
 0034: 01                               ; 1 body
 0035: 08                               ; body size
 0036: 00                               ; 0 locals
-0037: 20 00 20 01 8a 0f                ; return i64.rotr(x, k)
-003d: 0b                               ; end
+0037: 20 00 20 01 8a 0f
+003d: 0b

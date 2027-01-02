@@ -1,15 +1,15 @@
-0000: 48 89 f8                      ; mov rax, rdi
-0003: 48 89 c1                      ; mov rcx, rax
-0006: 48 c1 e9 1e                   ; shr rcx, 30
-000a: 48 31 c8                      ; xor rax, rcx
-000d: 48 ba b9 e5 e4 1c 6d 47 58 bf ; mov rdx, 0xbf58476d1ce4e5b9
-0017: 48 0f af c2                   ; imul rax, rdx
-001b: 48 89 c1                      ; mov rcx, rax
-001e: 48 c1 e9 1b                   ; shr rcx, 27
-0022: 48 31 c8                      ; xor rax, rcx
-0025: 48 ba eb 11 31 13 bb 49 d0 94 ; mov rdx, 0x94d049bb133111eb
-002f: 48 0f af c2                   ; imul rax, rdx
-0033: 48 89 c1                      ; mov rcx, rax
-0036: 48 c1 e9 1f                   ; shr rcx, 31
-003a: 48 31 c8                      ; xor rax, rcx
-003d: c3                            ; ret
+0000: 48 89 f8
+0003: 48 89 c1
+0006: 48 c1 e9 1e
+000a: 48 31 c8
+000d: 48 ba b9 e5 e4 1c 6d 47 58 bf
+0017: 48 0f af c2
+001b: 48 89 c1
+001e: 48 c1 e9 1b
+0022: 48 31 c8
+0025: 48 ba eb 11 31 13 bb 49 d0 94
+002f: 48 0f af c2
+0033: 48 89 c1
+0036: 48 c1 e9 1f
+003a: 48 31 c8
+003d: c3

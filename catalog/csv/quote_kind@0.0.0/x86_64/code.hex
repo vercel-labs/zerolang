@@ -1,16 +1,16 @@
 ; csv/quote_kind (linux-x86_64, zerolang-leaf-v1)
 ; rdi = ch (0..255) -> rax = 1 if '"', 2 if '\'', 3 if '\\', else 0
-0000: 83 ff 22       ; cmp edi, 0x22
-0003: 74 0d          ; je ret1 (0012)
-0005: 83 ff 27       ; cmp edi, 0x27
-0008: 74 0e          ; je ret2 (0018)
-000a: 83 ff 5c       ; cmp edi, 0x5c
-000d: 74 0f          ; je ret3 (001e)
-000f: 31 c0          ; xor eax, eax
-0011: c3             ; ret
-0012: b8 01 00 00 00 ; ret1: mov eax, 1
-0017: c3             ; ret
-0018: b8 02 00 00 00 ; ret2: mov eax, 2
-001d: c3             ; ret
-001e: b8 03 00 00 00 ; ret3: mov eax, 3
-0023: c3             ; ret
+0000: 83 ff 22
+0003: 74 0d
+0005: 83 ff 27
+0008: 74 0e
+000a: 83 ff 5c
+000d: 74 0f
+000f: 31 c0
+0011: c3
+0012: b8 01 00 00 00
+0017: c3
+0018: b8 02 00 00 00
+001d: c3
+001e: b8 03 00 00 00
+0023: c3

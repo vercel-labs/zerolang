@@ -1,154 +1,154 @@
-0000: e5 03 05 2a ; mov  w5, w5 ; zero-extend n_pixels -> x5
-0004: 05 13 00 b4 ; cbz  x5, ret_done            ; -> 0x264
-0008: 0f 00 80 52 ; movz w15, #0 ; 0x01000000 = 16M
-000c: 0f 20 a0 72 ; movk w15, #0x0100, lsl #16
-0010: bf 00 0f eb ; cmp  x5, x15
-0014: 88 12 00 54 ; b.hi ret_done                ; -> 0x264
-0018: 86 00 40 b9 ; ldr  w6, [x4, #0] ; x6 = w
-001c: 87 04 40 b9 ; ldr  w7, [x4, #4] ; x7 = h
-0020: 88 08 40 b9 ; ldr  w8, [x4, #8] ; x8 = step_size
-0024: 06 12 00 b4 ; cbz  x6, ret_done            ; -> 0x264
-0028: e7 11 00 b4 ; cbz  x7, ret_done            ; -> 0x264
-002c: c8 11 00 b4 ; cbz  x8, ret_done            ; -> 0x264
-0030: 1f 05 40 f1 ; cmp  x8, #4096 ; step_size <= 4096?
-0034: 88 11 00 54 ; b.hi ret_done                ; -> 0x264
-0038: df 00 05 eb ; cmp  x6, x5
-003c: 48 11 00 54 ; b.hi ret_done                ; -> 0x264
-0040: ff 00 05 eb ; cmp  x7, x5
-0044: 08 11 00 54 ; b.hi ret_done                ; -> 0x264
-0048: cf 7c 07 9b ; mul  x15, x6, x7 ; w * h
-004c: ff 01 05 eb ; cmp  x15, x5
-0050: a8 10 00 54 ; b.hi ret_done                ; -> 0x264
-0054: 98 10 40 bd ; ldr  s24, [x4, #16] ; inv_sigma_c
-0058: 99 14 40 bd ; ldr  s25, [x4, #20] ; inv_sigma_n
-005c: 9a 18 40 bd ; ldr  s26, [x4, #24] ; inv_sigma_d
-0060: 15 10 2e 1e ; fmov s21, #1.0
-0064: 16 10 2c 1e ; fmov s22, #0.5
-0068: 0f 00 80 52 ; movz w15, #0 ; 3/8 = 0x3ec00000
-006c: 0f d8 a7 72 ; movk w15, #0x3ec0, lsl #16
-0070: fb 01 27 1e ; fmov s27, w15 ; s27 = 3/8
-0074: 1c 10 2a 1e ; fmov s28, #0.25 ; s28 = 1/4
-0078: 0f 00 80 52 ; movz w15, #0 ; 1/16 = 0x3d800000
-007c: 0f b0 a7 72 ; movk w15, #0x3d80, lsl #16
-0080: fd 01 27 1e ; fmov s29, w15 ; s29 = 1/16
-0084: 09 00 80 d2 ; movz x9, #0 ; y = 0
-0088: 3f 01 07 eb ; y_loop: cmp x9, x7 ; y < h?
-008c: c2 0e 00 54 ; b.hs ret_done                ; -> 0x264
-0090: 0a 00 80 d2 ; movz x10, #0 ; x = 0
-0094: 5f 01 06 eb ; x_loop: cmp x10, x6 ; x < w?
-0098: 22 0e 00 54 ; b.hs next_y                  ; -> 0x25c
-009c: 2b 7d 06 9b ; mul  x11, x9, x6 ; y * w
-00a0: 6b 01 0a 8b ; add  x11, x11, x10 ; pix_idx = y*w + x
-00a4: eb 03 0b 2a ; mov  w11, w11 ; zero-extend pix_idx -> [0, u32max]
-00a8: 7f 01 05 eb ; cmp  x11, x5 ; prove pix_idx < n_pixels
-00ac: c2 0d 00 54 ; b.hs ret_done                ; -> 0x264
-00b0: 30 78 eb 3c ; ldr  q16, [x1, x11, lsl #4] ; v16 = c0
-00b4: 51 78 eb 3c ; ldr  q17, [x2, x11, lsl #4] ; v17 = n0
-00b8: 72 78 eb 3c ; ldr  q18, [x3, x11, lsl #4] ; v18 = d0
-00bc: 13 04 00 4f ; movi v19.4s, #0 ; v19 = sum_c
-00c0: 14 04 00 4f ; movi v20.4s, #0 ; s20 = sum_w
-00c4: 0c 00 80 d2 ; movz x12, #0 ; ky = 0..4
-00c8: 9f 15 00 f1 ; ky_loop: cmp x12, #5
-00cc: c2 0b 00 54 ; b.hs ky_done                 ; -> 0x244
-00d0: 8f 09 00 51 ; sub  w15, w12, #2 ; dy = ky - 2
-00d4: ef 7d 08 1b ; mul  w15, w15, w8 ; dy * step_size
-00d8: ef 01 09 0b ; add  w15, w15, w9 ; ny = y + dy*step_size
-00dc: ff 01 00 71 ; cmp  w15, #0
-00e0: 4a 00 00 54 ; b.ge ny_ge0                  ; -> 0x0e8
-00e4: 0f 00 80 52 ; movz w15, #0
-00e8: f0 04 00 51 ; ny_ge0: sub w16, w7, #1
-00ec: ff 01 10 6b ; cmp  w15, w16
-00f0: 4d 00 00 54 ; b.le ny_ok                   ; -> 0x0f8
-00f4: ef 03 10 2a ; mov  w15, w16 ; wait: Rd=w15 -> ef 03 10 2a!
-00f8: ee 7d 06 1b ; ny_ok: mul w14, w15, w6 ; w14 = ny * w (Rd=14 -> ee 7d 06 1b!)
-00fc: 8f 09 00 51 ; sub  w15, w12, #2 ; |ky - 2|
-0100: ff 01 00 71 ; cmp  w15, #0
-0104: 4a 00 00 54 ; b.ge wy_abs                  ; -> 0x10c
-0108: ef 03 0f 4b ; neg  w15, w15
-010c: 6f 00 00 35 ; wy_abs: cbnz w15, wy_nz      ; -> 0x118
-0110: 77 43 20 1e ; fmov s23, s27 ; 3/8
-0114: 06 00 00 14 ; b    wy_done                 ; -> 0x12c
-0118: ff 05 00 71 ; wy_nz: cmp w15, #1
-011c: 61 00 00 54 ; b.ne wy_two                  ; -> 0x128
-0120: 97 43 20 1e ; fmov s23, s28 ; 1/4
-0124: 02 00 00 14 ; b    wy_done                 ; -> 0x12c
-0128: b7 43 20 1e ; wy_two: fmov s23, s29 ; 1/16
-012c: 0d 00 80 d2 ; wy_done: movz x13, #0 ; kx = 0..4
-0130: bf 15 00 f1 ; kx_loop: cmp x13, #5
-0134: 42 08 00 54 ; b.hs next_ky                 ; -> 0x23c
-0138: af 09 00 51 ; sub  w15, w13, #2 ; dx = kx - 2
-013c: ef 7d 08 1b ; mul  w15, w15, w8
-0140: ef 01 0a 0b ; add  w15, w15, w10 ; nx = x + dx*step_size
-0144: ff 01 00 71 ; cmp  w15, #0
-0148: 4a 00 00 54 ; b.ge nx_ge0                  ; -> 0x150
-014c: 0f 00 80 52 ; movz w15, #0
-0150: d0 04 00 51 ; nx_ge0: sub w16, w6, #1
-0154: ff 01 10 6b ; cmp  w15, w16
-0158: 4d 00 00 54 ; b.le nx_ok                   ; -> 0x160
-015c: ef 03 10 2a ; mov  w15, w16
-0160: ef 01 0e 0b ; nx_ok: add w15, w15, w14 ; sample_idx (zero-ext to x15)
-0164: ff 01 05 eb ; cmp  x15, x5 ; prove sample_idx < n_pixels
-0168: 62 06 00 54 ; b.hs next_kx                 ; -> 0x234
-016c: b0 09 00 51 ; sub  w16, w13, #2 ; |kx - 2|
-0170: 1f 02 00 71 ; cmp  w16, #0
-0174: 4a 00 00 54 ; b.ge wx_abs                  ; -> 0x17c
-0178: f0 03 10 4b ; neg  w16, w16
-017c: 70 00 00 35 ; wx_abs: cbnz w16, wx_nz      ; -> 0x188
-0180: 67 43 20 1e ; fmov s7, s27 ; 3/8
-0184: 06 00 00 14 ; b    wx_done                 ; -> 0x19c
-0188: 1f 06 00 71 ; wx_nz: cmp w16, #1
-018c: 61 00 00 54 ; b.ne wx_two                  ; -> 0x198
-0190: 87 43 20 1e ; fmov s7, s28 ; 1/4
-0194: 02 00 00 14 ; b    wx_done                 ; -> 0x19c
-0198: a7 43 20 1e ; wx_two: fmov s7, s29 ; 1/16
-019c: e7 08 37 1e ; wx_done: fmul s7, s7, s23 ; s7 = w_spatial = wx * wy
-01a0: 20 78 ef 3c ; ldr  q0, [x1, x15, lsl #4] ; v0 = color[s]
-01a4: 01 d6 a0 4e ; fsub v1.4s, v16.4s, v0.4s ; c0 - c
-01a8: 21 dc 21 6e ; fmul v1.4s, v1.4s, v1.4s
-01ac: 22 04 0c 4e ; dup  v2.4s, v1.s[1]
-01b0: 23 04 14 4e ; dup  v3.4s, v1.s[2]
-01b4: 21 28 22 1e ; fadd s1, s1, s2
-01b8: 21 28 23 1e ; fadd s1, s1, s3
-01bc: 26 08 38 1e ; fmul s6, s1, s24 ; d2_c * inv_sigma_c
-01c0: 42 78 ef 3c ; ldr  q2, [x2, x15, lsl #4] ; normal[s]
-01c4: 21 d6 a2 4e ; fsub v1.4s, v17.4s, v2.4s ; n0 - n
-01c8: 21 dc 21 6e ; fmul v1.4s, v1.4s, v1.4s
-01cc: 22 04 0c 4e ; dup  v2.4s, v1.s[1]
-01d0: 23 04 14 4e ; dup  v3.4s, v1.s[2]
-01d4: 21 28 22 1e ; fadd s1, s1, s2
-01d8: 21 28 23 1e ; fadd s1, s1, s3
-01dc: 21 08 39 1e ; fmul s1, s1, s25 ; d2_n * inv_sigma_n
-01e0: c6 28 21 1e ; fadd s6, s6, s1
-01e4: 62 78 ef 3c ; ldr  q2, [x3, x15, lsl #4] ; depth/albedo[s]
-01e8: 41 d6 a2 4e ; fsub v1.4s, v18.4s, v2.4s ; d0 - d
-01ec: 21 dc 21 6e ; fmul v1.4s, v1.4s, v1.4s
-01f0: 22 04 0c 4e ; dup  v2.4s, v1.s[1]
-01f4: 23 04 14 4e ; dup  v3.4s, v1.s[2]
-01f8: 21 28 22 1e ; fadd s1, s1, s2
-01fc: 21 28 23 1e ; fadd s1, s1, s3
-0200: 21 08 3a 1e ; fmul s1, s1, s26 ; d2_d * inv_sigma_d
-0204: c6 28 21 1e ; fadd s6, s6, s1 ; s6 = e
-0208: c1 08 26 1e ; fmul s1, s6, s6 ; e^2
-020c: 21 08 36 1e ; fmul s1, s1, s22 ; 0.5*e^2
-0210: 21 28 26 1e ; fadd s1, s1, s6 ; e + 0.5*e^2
-0214: 21 28 35 1e ; fadd s1, s1, s21 ; 1 + e + 0.5*e^2
-0218: a2 1a 21 1e ; fdiv s2, s21, s1 ; edge_w
-021c: e7 08 22 1e ; fmul s7, s7, s2 ; w = w_spatial * edge_w
-0220: 94 2a 27 1e ; fadd s20, s20, s7 ; sum_w += w
-0224: f0 00 26 1e ; fmov w16, s7
-0228: 07 0e 04 4e ; dup  v7.4s, w16
-022c: 00 dc 27 6e ; fmul v0.4s, v0.4s, v7.4s ; w * color[s]
-0230: 73 d6 20 4e ; fadd v19.4s, v19.4s, v0.4s ; sum_c += w * color[s]
-0234: ad 05 00 91 ; next_kx: add x13, x13, #1
-0238: be ff ff 17 ; b    kx_loop                 ; -> 0x130
-023c: 8c 05 00 91 ; next_ky: add x12, x12, #1
-0240: a2 ff ff 17 ; b    ky_loop                 ; -> 0x0c8
-0244: 90 02 26 1e ; ky_done: fmov w16, s20 ; broadcast sum_w
-0248: 14 0e 04 4e ; dup  v20.4s, w16
-024c: 73 fe 34 6e ; fdiv v19.4s, v19.4s, v20.4s ; sum_c / sum_w
-0250: 13 78 ab 3c ; str  q19, [x0, x11, lsl #4] ; dst[pix_idx]
-0254: 4a 05 00 91 ; add  x10, x10, #1
-0258: 8f ff ff 17 ; b    x_loop                  ; -> 0x094
-025c: 29 05 00 91 ; next_y: add x9, x9, #1
-0260: 8a ff ff 17 ; b    y_loop                  ; -> 0x088
-0264: c0 03 5f d6 ; ret_done: ret
+0000: e5 03 05 2a
+0004: 05 13 00 b4
+0008: 0f 00 80 52
+000c: 0f 20 a0 72
+0010: bf 00 0f eb
+0014: 88 12 00 54
+0018: 86 00 40 b9
+001c: 87 04 40 b9
+0020: 88 08 40 b9
+0024: 06 12 00 b4
+0028: e7 11 00 b4
+002c: c8 11 00 b4
+0030: 1f 05 40 f1
+0034: 88 11 00 54
+0038: df 00 05 eb
+003c: 48 11 00 54
+0040: ff 00 05 eb
+0044: 08 11 00 54
+0048: cf 7c 07 9b
+004c: ff 01 05 eb
+0050: a8 10 00 54
+0054: 98 10 40 bd
+0058: 99 14 40 bd
+005c: 9a 18 40 bd
+0060: 15 10 2e 1e
+0064: 16 10 2c 1e
+0068: 0f 00 80 52
+006c: 0f d8 a7 72
+0070: fb 01 27 1e
+0074: 1c 10 2a 1e
+0078: 0f 00 80 52
+007c: 0f b0 a7 72
+0080: fd 01 27 1e
+0084: 09 00 80 d2
+0088: 3f 01 07 eb
+008c: c2 0e 00 54
+0090: 0a 00 80 d2
+0094: 5f 01 06 eb
+0098: 22 0e 00 54
+009c: 2b 7d 06 9b
+00a0: 6b 01 0a 8b
+00a4: eb 03 0b 2a
+00a8: 7f 01 05 eb
+00ac: c2 0d 00 54
+00b0: 30 78 eb 3c
+00b4: 51 78 eb 3c
+00b8: 72 78 eb 3c
+00bc: 13 04 00 4f
+00c0: 14 04 00 4f
+00c4: 0c 00 80 d2
+00c8: 9f 15 00 f1
+00cc: c2 0b 00 54
+00d0: 8f 09 00 51
+00d4: ef 7d 08 1b
+00d8: ef 01 09 0b
+00dc: ff 01 00 71
+00e0: 4a 00 00 54
+00e4: 0f 00 80 52
+00e8: f0 04 00 51
+00ec: ff 01 10 6b
+00f0: 4d 00 00 54
+00f4: ef 03 10 2a
+00f8: ee 7d 06 1b
+00fc: 8f 09 00 51
+0100: ff 01 00 71
+0104: 4a 00 00 54
+0108: ef 03 0f 4b
+010c: 6f 00 00 35
+0110: 77 43 20 1e
+0114: 06 00 00 14
+0118: ff 05 00 71
+011c: 61 00 00 54
+0120: 97 43 20 1e
+0124: 02 00 00 14
+0128: b7 43 20 1e
+012c: 0d 00 80 d2
+0130: bf 15 00 f1
+0134: 42 08 00 54
+0138: af 09 00 51
+013c: ef 7d 08 1b
+0140: ef 01 0a 0b
+0144: ff 01 00 71
+0148: 4a 00 00 54
+014c: 0f 00 80 52
+0150: d0 04 00 51
+0154: ff 01 10 6b
+0158: 4d 00 00 54
+015c: ef 03 10 2a
+0160: ef 01 0e 0b
+0164: ff 01 05 eb
+0168: 62 06 00 54
+016c: b0 09 00 51
+0170: 1f 02 00 71
+0174: 4a 00 00 54
+0178: f0 03 10 4b
+017c: 70 00 00 35
+0180: 67 43 20 1e
+0184: 06 00 00 14
+0188: 1f 06 00 71
+018c: 61 00 00 54
+0190: 87 43 20 1e
+0194: 02 00 00 14
+0198: a7 43 20 1e
+019c: e7 08 37 1e
+01a0: 20 78 ef 3c
+01a4: 01 d6 a0 4e
+01a8: 21 dc 21 6e
+01ac: 22 04 0c 4e
+01b0: 23 04 14 4e
+01b4: 21 28 22 1e
+01b8: 21 28 23 1e
+01bc: 26 08 38 1e
+01c0: 42 78 ef 3c
+01c4: 21 d6 a2 4e
+01c8: 21 dc 21 6e
+01cc: 22 04 0c 4e
+01d0: 23 04 14 4e
+01d4: 21 28 22 1e
+01d8: 21 28 23 1e
+01dc: 21 08 39 1e
+01e0: c6 28 21 1e
+01e4: 62 78 ef 3c
+01e8: 41 d6 a2 4e
+01ec: 21 dc 21 6e
+01f0: 22 04 0c 4e
+01f4: 23 04 14 4e
+01f8: 21 28 22 1e
+01fc: 21 28 23 1e
+0200: 21 08 3a 1e
+0204: c6 28 21 1e
+0208: c1 08 26 1e
+020c: 21 08 36 1e
+0210: 21 28 26 1e
+0214: 21 28 35 1e
+0218: a2 1a 21 1e
+021c: e7 08 22 1e
+0220: 94 2a 27 1e
+0224: f0 00 26 1e
+0228: 07 0e 04 4e
+022c: 00 dc 27 6e
+0230: 73 d6 20 4e
+0234: ad 05 00 91
+0238: be ff ff 17
+023c: 8c 05 00 91
+0240: a2 ff ff 17
+0244: 90 02 26 1e
+0248: 14 0e 04 4e
+024c: 73 fe 34 6e
+0250: 13 78 ab 3c
+0254: 4a 05 00 91
+0258: 8f ff ff 17
+025c: 29 05 00 91
+0260: 8a ff ff 17
+0264: c0 03 5f d6

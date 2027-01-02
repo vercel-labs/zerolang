@@ -1,10 +1,10 @@
 ; cose/pgp_is_pkt_hdr (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b0 (0..255) -> rax = 1 if valid RFC 4880 §4.2 OpenPGP packet header byte (bit 7 set and tag != 0: b0 >= 0x84 && b0 != 0xc0), else 0
-0000: 81 ff 84 00 00 00 ; cmp edi, 0x84
-0006: 72 0e             ; jb ret0
-0008: 81 ff c0 00 00 00 ; cmp edi, 0xc0
-000e: 74 06             ; je ret0
-0010: b8 01 00 00 00    ; mov eax, 1
-0015: c3                ; ret
-0016: 31 c0             ; ret0: xor eax, eax
-0018: c3                ; ret
+0000: 81 ff 84 00 00 00
+0006: 72 0e
+0008: 81 ff c0 00 00 00
+000e: 74 06
+0010: b8 01 00 00 00
+0015: c3
+0016: 31 c0
+0018: c3

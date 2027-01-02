@@ -1,11 +1,11 @@
 ; h2-arm64/max_frame_size_valid (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = size (u32) -> x0 = 1 if RFC 9113 §6.5.2 SETTINGS_MAX_FRAME_SIZE in [16384, 16777215], else 0
-0000: 00 10 40 51 ; sub w0, w0, #4, lsl #12
-0004: e1 ff 97 52 ; movz w1, #0xbfff
-0008: e1 1f a0 72 ; movk w1, #0x00ff, lsl #16
-000c: 1f 00 01 6b ; cmp w0, w1
-0010: 69 00 00 54 ; b.ls ret1 (001c)
-0014: 00 00 80 d2 ; movz x0, #0
-0018: c0 03 5f d6 ; ret
-001c: 20 00 80 d2 ; ret1: movz x0, #1
-0020: c0 03 5f d6 ; ret
+0000: 00 10 40 51
+0004: e1 ff 97 52
+0008: e1 1f a0 72
+000c: 1f 00 01 6b
+0010: 69 00 00 54
+0014: 00 00 80 d2
+0018: c0 03 5f d6
+001c: 20 00 80 d2
+0020: c0 03 5f d6

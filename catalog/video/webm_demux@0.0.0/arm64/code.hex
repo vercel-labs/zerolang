@@ -12,1149 +12,1149 @@
 ; x13..x17 = 5 scratch regs
 
 ; --- Zero info_out[0..64) and tracks_out[0..512) ---
-0000: 0d 00 80 d2 ; movz x13, #0
-0004: bf 01 01 f1 ; zi_lp: cmp x13, #64
-0008: 82 00 00 54 ; b.hs zi_dn
-000c: 5f 68 2d f8 ; str xzr, [x2, x13]
-0010: ad 21 00 91 ; add x13, x13, #8
-0014: fc ff ff 17 ; b zi_lp
+0000: 0d 00 80 d2
+0004: bf 01 01 f1
+0008: 82 00 00 54
+000c: 5f 68 2d f8
+0010: ad 21 00 91
+0014: fc ff ff 17
 ; default TimestampScale = 1000000 (0x000f4240)
-0018: 0d 48 88 d2 ; zi_dn: movz x13, #0x4240
-001c: ed 01 a0 f2 ; movk x13, #0x000f, lsl #16
-0020: 4d 00 00 f9 ; str x13, [x2, #0]
-0024: 41 3c 00 b9 ; str w1, [x2, #60] (seg_end = src_len)
-0028: 0d 00 80 d2 ; movz x13, #0
-002c: bf 01 08 f1 ; zt_lp: cmp x13, #512
-0030: 82 00 00 54 ; b.hs zt_dn
-0034: 7f 68 2d f8 ; str xzr, [x3, x13]
-0038: ad 21 00 91 ; add x13, x13, #8
-003c: fc ff ff 17 ; b zt_lp
-0040: 06 00 80 d2 ; zt_dn: movz x6, #0 (pos=0)
-0044: 07 00 80 d2 ; movz x7, #0 (step=0)
-0048: 08 00 80 d2 ; movz x8, #0
-004c: 09 00 80 d2 ; movz x9, #0
-0050: 0a 00 80 d2 ; movz x10, #0
-0054: 0b 00 80 d2 ; movz x11, #0
-0058: 0c 00 80 d2 ; movz x12, #0
+0018: 0d 48 88 d2
+001c: ed 01 a0 f2
+0020: 4d 00 00 f9
+0024: 41 3c 00 b9
+0028: 0d 00 80 d2
+002c: bf 01 08 f1
+0030: 82 00 00 54
+0034: 7f 68 2d f8
+0038: ad 21 00 91
+003c: fc ff ff 17
+0040: 06 00 80 d2
+0044: 07 00 80 d2
+0048: 08 00 80 d2
+004c: 09 00 80 d2
+0050: 0a 00 80 d2
+0054: 0b 00 80 d2
+0058: 0c 00 80 d2
 
 ; === MAIN LOOP lp (005c): x1 (src_len <= 2MiB) is loop-invariant! ===
-005c: ff 00 01 eb ; lp: cmp x7, x1
-0060: 88 7c 00 54 ; b.hi fail
+005c: ff 00 01 eb
+0060: 88 7c 00 54
 
 ; --- 1a. Close leaf_state (bits 4..5 of x9: te_sub 1..2 when sub=2, or in_ctp=1 when sub=4) ---
-0064: 2d fd 44 d3 ; lsr x13, x9, #4
-0068: ad 05 40 92 ; and x13, x13, #3 (leaf_state)
-006c: ad 06 00 b4 ; cbz x13, chk_inner
-0070: 0e f9 6a d3 ; lsr x14, x8, #42
-0074: ce 51 40 92 ; and x14, x14, #0x1fffff (leaf_end)
-0078: df 00 0e eb ; cmp x6, x14
-007c: 23 06 00 54 ; b.lo chk_inner
+0064: 2d fd 44 d3
+0068: ad 05 40 92
+006c: ad 06 00 b4
+0070: 0e f9 6a d3
+0074: ce 51 40 92
+0078: df 00 0e eb
+007c: 23 06 00 54
 ; clear leaf_state (bits 4..5 of x9: bic x9, x9, #0x30 -> mov x15, #0x30; bic x9, x9, x15)
-0080: 0f 06 80 d2 ; movz x15, #0x30
-0084: 29 01 2f 8a ; bic x9, x9, x15
+0080: 0f 06 80 d2
+0084: 29 01 2f 8a
 ; check if sub_state == 4 (Cues -> CueTrackPositions close!)
-0088: 2f 09 40 92 ; and x15, x9, #7
-008c: ff 11 00 f1 ; cmp x15, #4
-0090: 81 05 00 54 ; b.ne chk_inner
-0094: df 00 0e eb ; cmp x6, x14 (pos == ctp_end?)
-0098: c1 7a 00 54 ; b.ne fail
+0088: 2f 09 40 92
+008c: ff 11 00 f1
+0090: 81 05 00 54
+0094: df 00 0e eb
+0098: c1 7a 00 54
 ; check cue_flags (bits 7..9 of x9) == 7
-009c: 2f fd 47 d3 ; lsr x15, x9, #7
-00a0: ef 09 40 92 ; and x15, x15, #7
-00a4: ff 1d 00 f1 ; cmp x15, #7
-00a8: c1 04 00 54 ; b.ne chk_inner
+009c: 2f fd 47 d3
+00a0: ef 09 40 92
+00a4: ff 1d 00 f1
+00a8: c1 04 00 54
 ; emit 32-byte Cue record: rec_cnt in [x2, #52]
-00ac: 4d 34 40 b9 ; ldr w13, [x2, #52] (rec_cnt)
-00b0: 0f 00 88 d2 ; movz x15, #16384
-00b4: bf 01 0f eb ; cmp x13, x15
-00b8: c2 79 00 54 ; b.hs fail
-00bc: ad 35 40 92 ; and x13, x13, #0x3fff (rec_cnt [0..16383])
+00ac: 4d 34 40 b9
+00b0: 0f 00 88 d2
+00b4: bf 01 0f eb
+00b8: c2 79 00 54
+00bc: ad 35 40 92
 ; q loop: x14 = 0..3
-00c0: 0e 00 80 d2 ; movz x14, #0
-00c4: df 11 00 f1 ; ce_q: cmp x14, #4
-00c8: 22 03 00 54 ; b.hs ce_dn
+00c0: 0e 00 80 d2
+00c4: df 11 00 f1
+00c8: 22 03 00 54
 ; select qword -> x15
-00cc: 2f fd 4d d3 ; lsr x15, x9, #13 (cue_trk in bits 13..44)
-00d0: ef 7d 40 92 ; and x15, x15, #0xffffffff
-00d4: ef 7d 60 d3 ; lsl x15, x15, #32
-00d8: ef 01 7f b2 ; orr x15, x15, #2 (type=2 | cue_trk<<32)
-00dc: df 05 00 f1 ; cmp x14, #1
-00e0: 4f 01 8f 9a ; csel x15, x10, x15, eq (cue_time)
-00e4: df 09 00 f1 ; cmp x14, #2
-00e8: 6f 01 8f 9a ; csel x15, x11, x15, eq (cue_cpos)
-00ec: df 0d 00 f1 ; cmp x14, #3
-00f0: 8f 01 8f 9a ; csel x15, x12, x15, eq (cue_rpos|bnum)
+00cc: 2f fd 4d d3
+00d0: ef 7d 40 92
+00d4: ef 7d 60 d3
+00d8: ef 01 7f b2
+00dc: df 05 00 f1
+00e0: 4f 01 8f 9a
+00e4: df 09 00 f1
+00e8: 6f 01 8f 9a
+00ec: df 0d 00 f1
+00f0: 8f 01 8f 9a
 ; byte loop: x16 = 0..7; offset = (x13 << 5) + (x14 << 3) + x16
-00f4: 10 00 80 d2 ; ce_b: movz x16, #0
-00f8: 1f 22 00 f1 ; ce_bl: cmp x16, #8
-00fc: 42 01 00 54 ; b.hs ce_bn
-0100: b1 e9 7b d3 ; lsl x17, x13, #5
-0104: 31 0e 0e 8b ; add x17, x17, x14, lsl #3
-0108: 31 02 10 8b ; add x17, x17, x16
-010c: 3f 02 05 eb ; cmp x17, x5
-0110: 02 77 00 54 ; b.hs fail
-0114: 8f 68 31 38 ; strb w15, [x4, x17]
-0118: ef fd 48 d3 ; lsr x15, x15, #8
-011c: 10 06 00 91 ; add x16, x16, #1
-0120: f6 ff ff 17 ; b ce_bl
-0124: ce 05 00 91 ; ce_bn: add x14, x14, #1
-0128: e7 ff ff 17 ; b ce_q
-012c: ad 05 00 91 ; ce_dn: add x13, x13, #1
-0130: 4d 34 00 b9 ; str w13, [x2, #52] (rec_cnt++)
-0134: 4d 30 40 b9 ; ldr w13, [x2, #48]
-0138: ad 05 00 91 ; add x13, x13, #1
-013c: 4d 30 00 b9 ; str w13, [x2, #48] (cue_cnt++)
+00f4: 10 00 80 d2
+00f8: 1f 22 00 f1
+00fc: 42 01 00 54
+0100: b1 e9 7b d3
+0104: 31 0e 0e 8b
+0108: 31 02 10 8b
+010c: 3f 02 05 eb
+0110: 02 77 00 54
+0114: 8f 68 31 38
+0118: ef fd 48 d3
+011c: 10 06 00 91
+0120: f6 ff ff 17
+0124: ce 05 00 91
+0128: e7 ff ff 17
+012c: ad 05 00 91
+0130: 4d 34 00 b9
+0134: 4d 30 40 b9
+0138: ad 05 00 91
+013c: 4d 30 00 b9
 
 ; --- 1b. Close inner_on (bit 3 of x9: TrackEntry when sub=2, BlockGroup when sub=3, CuePoint when sub=4) ---
-0140: 2d fd 43 d3 ; chk_inner: lsr x13, x9, #3
-0144: ad 01 40 92 ; and x13, x13, #1
-0148: 6d 03 00 b4 ; cbz x13, chk_sub
-014c: 0e fd 55 d3 ; lsr x14, x8, #21
-0150: ce 51 40 92 ; and x14, x14, #0x1fffff (inner_end)
-0154: df 00 0e eb ; cmp x6, x14
-0158: e3 02 00 54 ; b.lo chk_sub
+0140: 2d fd 43 d3
+0144: ad 01 40 92
+0148: 6d 03 00 b4
+014c: 0e fd 55 d3
+0150: ce 51 40 92
+0154: df 00 0e eb
+0158: e3 02 00 54
 ; clear inner_on (bit 3 of x9)
-015c: 0f 01 80 d2 ; movz x15, #8
-0160: 29 01 2f 8a ; bic x9, x9, x15
-0164: 2f 09 40 92 ; and x15, x9, #7 (sub_state)
-0168: ff 0d 00 f1 ; cmp x15, #3 (BlockGroup?)
-016c: 81 01 00 54 ; b.ne chk_cp_cl
-0170: df 00 0e eb ; cmp x6, x14 (pos == bg_end?)
-0174: e1 73 00 54 ; b.ne fail
+015c: 0f 01 80 d2
+0160: 29 01 2f 8a
+0164: 2f 09 40 92
+0168: ff 0d 00 f1
+016c: 81 01 00 54
+0170: df 00 0e eb
+0174: e1 73 00 54
 ; test bg_flags bit 0 (bit 7 of x9 = has_blk?)
-0178: 2f fd 47 d3 ; lsr x15, x9, #7
-017c: ef 09 40 92 ; and x15, x15, #7 (bg_flags)
-0180: af 01 00 36 ; tbz w15, #0, chk_sub
+0178: 2f fd 47 d3
+017c: ef 09 40 92
+0180: af 01 00 36
 ; setup decode_block for BlockGroup: x13=blk_pos, x14=blk_end, x15=bg_flags(1..7), x11 lo32 already has bg_dur!
-0184: 2d fd 4d d3 ; lsr x13, x9, #13
-0188: ad 51 40 92 ; and x13, x13, #0x1fffff (bg_blk_off)
-018c: 2e fd 62 d3 ; lsr x14, x9, #34
-0190: ce 51 40 92 ; and x14, x14, #0x1fffff (bg_blk_len)
-0194: ce 01 0d 8b ; add x14, x14, x13 (blk_end)
-0198: 51 02 00 14 ; b decode_block
-019c: ff 11 00 f1 ; chk_cp_cl: cmp x15, #4 (CuePoint?)
-01a0: a1 00 00 54 ; b.ne chk_sub
-01a4: df 00 0e eb ; cmp x6, x14
-01a8: 41 72 00 54 ; b.ne fail
+0184: 2d fd 4d d3
+0188: ad 51 40 92
+018c: 2e fd 62 d3
+0190: ce 51 40 92
+0194: ce 01 0d 8b
+0198: 51 02 00 14
+019c: ff 11 00 f1
+01a0: a1 00 00 54
+01a4: df 00 0e eb
+01a8: 41 72 00 54
 ; clear cue_flags (bits 7..9 of x9 -> #0x380)
-01ac: 0f 70 80 d2 ; movz x15, #0x380
-01b0: 29 01 2f 8a ; bic x9, x9, x15
+01ac: 0f 70 80 d2
+01b0: 29 01 2f 8a
 
 ; --- 1c. Close sub_state (bits 0..2 of x9: 1..4 Segment child, 5 EBML header) ---
-01b4: 2d 09 40 92 ; chk_sub: and x13, x9, #7
-01b8: cd 00 00 b4 ; cbz x13, chk_end
-01bc: 0e 51 40 92 ; and x14, x8, #0x1fffff (sub_end / ebml_end)
-01c0: df 00 0e eb ; cmp x6, x14
-01c4: 63 00 00 54 ; b.lo chk_end
+01b4: 2d 09 40 92
+01b8: cd 00 00 b4
+01bc: 0e 51 40 92
+01c0: df 00 0e eb
+01c4: 63 00 00 54
 ; clear sub_state(0..2) + cl_unk(6) = 0x47
-01c8: ef 08 80 d2 ; movz x15, #0x47
-01cc: 29 01 2f 8a ; bic x9, x9, x15
+01c8: ef 08 80 d2
+01cc: 29 01 2f 8a
 
 ; --- 2. Loop exit check ---
-01d0: 4d 3c 40 b9 ; chk_end: ldr w13, [x2, #60] (seg_end)
-01d4: df 00 0d eb ; cmp x6, x13
-01d8: 02 70 00 54 ; b.hs done
-01dc: df 00 01 eb ; cmp x6, x1
-01e0: c2 6f 00 54 ; b.hs done
+01d0: 4d 3c 40 b9
+01d4: df 00 0d eb
+01d8: 02 70 00 54
+01dc: df 00 01 eb
+01e0: c2 6f 00 54
 
 ; --- 3. Parse EBML Element ID (1..4B -> x13) + Size VINT (1..8B -> x14, or -1 if unknown; elem_end -> x15) ---
-01e4: 0d 68 66 38 ; ldrb w13, [x0, x6]
-01e8: 0e 1e 80 d2 ; movz x14, #0xf0
-01ec: bf 01 0e ea ; tst x13, x14
-01f0: 00 70 00 54 ; b.eq fail
-01f4: 2f 00 80 d2 ; movz x15, #1
-01f8: cd 00 38 37 ; tbnz w13, #7, id_ok
-01fc: 4f 00 80 d2 ; movz x15, #2
-0200: 8d 00 30 37 ; tbnz w13, #6, id_ok
-0204: 6f 00 80 d2 ; movz x15, #3
-0208: 4d 00 28 37 ; tbnz w13, #5, id_ok
-020c: 8f 00 80 d2 ; movz x15, #4
-0210: c6 04 00 91 ; id_ok: add x6, x6, #1
-0214: 30 00 80 d2 ; movz x16, #1
-0218: 1f 02 0f eb ; id_a: cmp x16, x15
-021c: 22 01 00 54 ; b.hs id_d
-0220: df 00 01 eb ; cmp x6, x1
-0224: 62 6e 00 54 ; b.hs fail
-0228: 11 68 66 38 ; ldrb w17, [x0, x6]
-022c: ad dd 78 d3 ; lsl x13, x13, #8
-0230: ad 01 11 aa ; orr x13, x13, x17
-0234: c6 04 00 91 ; add x6, x6, #1
-0238: 10 06 00 91 ; add x16, x16, #1
-023c: f7 ff ff 17 ; b id_a
+01e4: 0d 68 66 38
+01e8: 0e 1e 80 d2
+01ec: bf 01 0e ea
+01f0: 00 70 00 54
+01f4: 2f 00 80 d2
+01f8: cd 00 38 37
+01fc: 4f 00 80 d2
+0200: 8d 00 30 37
+0204: 6f 00 80 d2
+0208: 4d 00 28 37
+020c: 8f 00 80 d2
+0210: c6 04 00 91
+0214: 30 00 80 d2
+0218: 1f 02 0f eb
+021c: 22 01 00 54
+0220: df 00 01 eb
+0224: 62 6e 00 54
+0228: 11 68 66 38
+022c: ad dd 78 d3
+0230: ad 01 11 aa
+0234: c6 04 00 91
+0238: 10 06 00 91
+023c: f7 ff ff 17
 ; Size VINT -> x14 (preserve eid in x13!)
-0240: df 00 01 eb ; id_d: cmp x6, x1
-0244: 62 6d 00 54 ; b.hs fail
-0248: 0e 68 66 38 ; ldrb w14, [x0, x6]
-024c: 2e 6d 00 b4 ; cbz x14, fail
-0250: 2f 00 80 d2 ; movz x15, #1 (vlen)
-0254: 10 10 80 d2 ; movz x16, #0x80 (mask)
-0258: df 01 10 ea ; sz_l: tst x14, x16
-025c: c1 00 00 54 ; b.ne sz_g
-0260: ff 21 00 f1 ; cmp x15, #8
-0264: 62 6c 00 54 ; b.hs fail
-0268: 10 fe 41 d3 ; lsr x16, x16, #1
-026c: ef 05 00 91 ; add x15, x15, #1
-0270: fa ff ff 17 ; b sz_l
-0274: 10 06 00 d1 ; sz_g: sub x16, x16, #1
-0278: ce 01 10 8a ; and x14, x14, x16
-027c: c6 04 00 91 ; add x6, x6, #1
-0280: 30 00 80 d2 ; movz x16, #1
-0284: 1f 02 0f eb ; sz_a: cmp x16, x15
-0288: 22 01 00 54 ; b.hs sz_d
-028c: df 00 01 eb ; cmp x6, x1
-0290: 02 6b 00 54 ; b.hs fail
-0294: 11 68 66 38 ; ldrb w17, [x0, x6]
-0298: ce dd 78 d3 ; lsl x14, x14, #8
-029c: ce 01 11 aa ; orr x14, x14, x17
-02a0: c6 04 00 91 ; add x6, x6, #1
-02a4: 10 06 00 91 ; add x16, x16, #1
-02a8: f7 ff ff 17 ; b sz_a
+0240: df 00 01 eb
+0244: 62 6d 00 54
+0248: 0e 68 66 38
+024c: 2e 6d 00 b4
+0250: 2f 00 80 d2
+0254: 10 10 80 d2
+0258: df 01 10 ea
+025c: c1 00 00 54
+0260: ff 21 00 f1
+0264: 62 6c 00 54
+0268: 10 fe 41 d3
+026c: ef 05 00 91
+0270: fa ff ff 17
+0274: 10 06 00 d1
+0278: ce 01 10 8a
+027c: c6 04 00 91
+0280: 30 00 80 d2
+0284: 1f 02 0f eb
+0288: 22 01 00 54
+028c: df 00 01 eb
+0290: 02 6b 00 54
+0294: 11 68 66 38
+0298: ce dd 78 d3
+029c: ce 01 11 aa
+02a0: c6 04 00 91
+02a4: 10 06 00 91
+02a8: f7 ff ff 17
 ; all-ones check: x16 = (1 << (7*vlen)) - 1 (7*vlen = (vlen<<3) - vlen!)
-02ac: f0 f1 7d d3 ; sz_d: lsl x16, x15, #3
-02b0: 10 02 0f cb ; sub x16, x16, x15 (7*vlen)
-02b4: 31 00 80 d2 ; movz x17, #1
-02b8: 31 22 d0 9a ; lsl x17, x17, x16
-02bc: 31 06 00 d1 ; sub x17, x17, #1
-02c0: df 01 11 eb ; cmp x14, x17
-02c4: 81 00 00 54 ; b.ne sz_kn
-02c8: 0e 00 80 92 ; movn x14, #0 (esz = -1 unknown)
-02cc: ef 03 01 aa ; mov x15, x1 (elem_end = src_len)
-02d0: 07 00 00 14 ; b sz_rdy
-02d4: 50 3c 40 b9 ; sz_kn: ldr w16, [x2, #60] (seg_end)
-02d8: 10 02 06 cb ; sub x16, x16, x6
-02dc: df 01 10 eb ; cmp x14, x16
-02e0: 88 68 00 54 ; b.hi fail
-02e4: ce 55 40 92 ; and x14, x14, #0x3fffff
-02e8: cf 00 0e 8b ; add x15, x6, x14 (elem_end = pos + esz)
+02ac: f0 f1 7d d3
+02b0: 10 02 0f cb
+02b4: 31 00 80 d2
+02b8: 31 22 d0 9a
+02bc: 31 06 00 d1
+02c0: df 01 11 eb
+02c4: 81 00 00 54
+02c8: 0e 00 80 92
+02cc: ef 03 01 aa
+02d0: 07 00 00 14
+02d4: 50 3c 40 b9
+02d8: 10 02 06 cb
+02dc: df 01 10 eb
+02e0: 88 68 00 54
+02e4: ce 55 40 92
+02e8: cf 00 0e 8b
 
 ; --- Close unknown-size Cluster if next ID is a 4-byte top-level Segment child (>= 0x10000000) ---
 ; x13=eid, x14=esz/-1, x15=elem_end
-02ec: 30 09 40 92 ; sz_rdy: and x16, x9, #7
-02f0: 1f 0e 00 f1 ; cmp x16, #3
-02f4: c1 00 00 54 ; b.ne disp_start
-02f8: a9 00 30 36 ; tbz w9, #6, disp_start (cl_unk?)
-02fc: b0 fd 5c d3 ; lsr x16, x13, #28 (4-byte Class-D ID?)
-0300: 70 00 00 b4 ; cbz x16, disp_start
-0304: f0 08 80 d2 ; close_cl: movz x16, #0x47
-0308: 29 01 30 8a ; bic x9, x9, x16
+02ec: 30 09 40 92
+02f0: 1f 0e 00 f1
+02f4: c1 00 00 54
+02f8: a9 00 30 36
+02fc: b0 fd 5c d3
+0300: 70 00 00 b4
+0304: f0 08 80 d2
+0308: 29 01 30 8a
 
 ; === 4. DISPATCH (x13=eid, x14=esz/-1, x15=elem_end) ===
-030c: 30 09 40 92 ; disp_start: and x16, x9, #7 (sub_state)
-0310: 1f 16 00 f1 ; cmp x16, #5 (EBML header?)
-0314: a0 03 00 54 ; b.eq disp_ebml
-0318: 48 05 f8 b7 ; tbnz x8, #63, disp_seg (in_seg?)
+030c: 30 09 40 92
+0310: 1f 16 00 f1
+0314: a0 03 00 54
+0318: 48 05 f8 b7
 ; 4a. Top-level: EBML (0x1A45DFA3) or Segment (0x18538067)
-031c: 70 f4 9b d2 ; movz x16, #0xdfa3
-0320: b0 48 a3 f2 ; movk x16, #0x1a45, lsl #16
-0324: bf 01 10 eb ; cmp x13, x16
-0328: 01 01 00 54 ; b.ne chk_seg
-032c: df 05 00 b1 ; cmn x14, #1
-0330: 00 66 00 54 ; b.eq fail
+031c: 70 f4 9b d2
+0320: b0 48 a3 f2
+0324: bf 01 10 eb
+0328: 01 01 00 54
+032c: df 05 00 b1
+0330: 00 66 00 54
 ; set sub_state = 5 (bits 0..2 were 0!), x8[0..20] = elem_end (x8[0..20] cleared via bic #0x1fffff -> and x8, x8, ~0x1fffff!)
-0334: 29 15 00 91 ; add x9, x9, #5 (sub_state=5)
-0338: 08 a9 6b 92 ; and x8, x8, #~0x1fffff
-033c: ef 51 40 92 ; and x15, x15, #0x1fffff
-0340: 08 01 0f aa ; orr x8, x8, x15 (ebml_end)
-0344: 22 03 00 14 ; b lp_nx
+0334: 29 15 00 91
+0338: 08 a9 6b 92
+033c: ef 51 40 92
+0340: 08 01 0f aa
+0344: 22 03 00 14
 ; chk_seg - 0x18538067
-0348: f0 0c 90 d2 ; chk_seg: movz x16, #0x8067
-034c: 70 0a a3 f2 ; movk x16, #0x1853, lsl #16
-0350: bf 01 10 eb ; cmp x13, x16
-0354: 61 63 00 54 ; b.ne skip_known
-0358: 08 01 41 b2 ; orr x8, x8, #0x8000000000000000 (in_seg=1)
-035c: 46 08 00 f9 ; str x6, [x2, #16] (segment_data_off)
-0360: df 05 00 b1 ; cmn x14, #1
-0364: c1 00 00 54 ; b.ne seg_kn
-0368: 41 3c 00 b9 ; str w1, [x2, #60] (seg_end = src_len)
-036c: 50 38 40 b9 ; ldr w16, [x2, #56]
-0370: 10 02 1d 32 ; orr w16, w16, #8
-0374: 50 38 00 b9 ; str w16, [x2, #56]
-0378: 02 00 00 14 ; b seg_st
-037c: 4f 3c 00 b9 ; seg_kn: str w15, [x2, #60] (seg_end = elem_end)
-0380: 4e 0c 00 f9 ; seg_st: str x14, [x2, #24] (segment_data_size)
-0384: 12 03 00 14 ; b lp_nx
+0348: f0 0c 90 d2
+034c: 70 0a a3 f2
+0350: bf 01 10 eb
+0354: 61 63 00 54
+0358: 08 01 41 b2
+035c: 46 08 00 f9
+0360: df 05 00 b1
+0364: c1 00 00 54
+0368: 41 3c 00 b9
+036c: 50 38 40 b9
+0370: 10 02 1d 32
+0374: 50 38 00 b9
+0378: 02 00 00 14
+037c: 4f 3c 00 b9
+0380: 4e 0c 00 f9
+0384: 12 03 00 14
 
 ; 4b. Inside EBML header (disp_ebml)
-0388: df 05 00 b1 ; disp_ebml: cmn x14, #1
-038c: 20 63 00 54 ; b.eq fail
-0390: 10 51 40 92 ; and x16, x8, #0x1fffff (ebml_end)
-0394: ff 01 10 eb ; cmp x15, x16
-0398: c8 62 00 54 ; b.hi fail
-039c: 50 50 88 d2 ; movz x16, #0x4282 (DocType)
-03a0: bf 01 10 eb ; cmp x13, x16
-03a4: 21 61 00 54 ; b.ne skip_elem
-03a8: df 11 00 f1 ; cmp x14, #4
-03ac: 60 00 00 54 ; b.eq dt_rd
-03b0: df 21 00 f1 ; cmp x14, #8
-03b4: a1 60 00 54 ; b.ne skip_elem
-03b8: 0d 02 80 d2 ; dt_rd: movz x13, #16 (read_uint kind 16 = DocType)
-03bc: 1b 01 00 14 ; b read_uint
+0388: df 05 00 b1
+038c: 20 63 00 54
+0390: 10 51 40 92
+0394: ff 01 10 eb
+0398: c8 62 00 54
+039c: 50 50 88 d2
+03a0: bf 01 10 eb
+03a4: 21 61 00 54
+03a8: df 11 00 f1
+03ac: 60 00 00 54
+03b0: df 21 00 f1
+03b4: a1 60 00 54
+03b8: 0d 02 80 d2
+03bc: 1b 01 00 14
 
 ; 4c. Inside Segment (disp_seg: x16 = sub_state 0..4)
-03c0: 10 06 00 b5 ; disp_seg: cbnz x16, disp_sub
+03c0: 10 06 00 b5
 ; Segment child dispatch: Info(1), Tracks(2), Cluster(3), Cues(4)
-03c4: d0 2c 95 d2 ; movz x16, #0xa966
-03c8: 30 a9 a2 f2 ; movk x16, #0x1549, lsl #16 (Info)
-03cc: bf 01 10 eb ; cmp x13, x16
-03d0: c1 00 00 54 ; b.ne seg_trk
-03d4: df 05 00 b1 ; cmn x14, #1
-03d8: c0 60 00 54 ; b.eq fail
-03dc: 29 05 00 91 ; add x9, x9, #1 (sub_state=1)
-03e0: 30 00 80 d2 ; movz x16, #1
-03e4: 20 00 00 14 ; b set_sub_flag
-03e8: 70 cd 95 d2 ; seg_trk: movz x16, #0xae6b
-03ec: 90 ca a2 f2 ; movk x16, #0x1654, lsl #16 (Tracks)
-03f0: bf 01 10 eb ; cmp x13, x16
-03f4: c1 00 00 54 ; b.ne seg_cl
-03f8: df 05 00 b1 ; cmn x14, #1
-03fc: a0 5f 00 54 ; b.eq fail
-0400: 29 09 00 91 ; add x9, x9, #2 (sub_state=2)
-0404: 50 00 80 d2 ; movz x16, #2
-0408: 17 00 00 14 ; b set_sub_flag
-040c: b0 ce 96 d2 ; seg_cl: movz x16, #0xb675
-0410: 70 e8 a3 f2 ; movk x16, #0x1f43, lsl #16 (Cluster)
-0414: bf 01 10 eb ; cmp x13, x16
-0418: 61 01 00 54 ; b.ne seg_cue
-041c: 29 0d 00 91 ; add x9, x9, #3 (sub_state=3)
-0420: 0a 00 80 d2 ; movz x10, #0 (cl_ts=0)
-0424: 50 28 40 b9 ; ldr w16, [x2, #40]
-0428: 10 06 00 91 ; add x16, x16, #1
-042c: 50 28 00 b9 ; str w16, [x2, #40] (cl_cnt++)
-0430: df 05 00 b1 ; cmn x14, #1
-0434: e1 01 00 54 ; b.ne set_sub_end
-0438: 29 01 7a b2 ; orr x9, x9, #0x40 (cl_unk=1)
-043c: 4f 3c 40 b9 ; ldr w15, [x2, #60] (seg_end)
-0440: 0c 00 00 14 ; b set_sub_end
-0444: 70 6d 97 d2 ; seg_cue: movz x16, #0xbb6b
-0448: 70 8a a3 f2 ; movk x16, #0x1c53, lsl #16 (Cues)
-044c: bf 01 10 eb ; cmp x13, x16
-0450: 81 5b 00 54 ; b.ne skip_known
-0454: df 05 00 b1 ; cmn x14, #1
-0458: c0 5c 00 54 ; b.eq fail
-045c: 29 11 00 91 ; add x9, x9, #4 (sub_state=4)
-0460: 90 00 80 d2 ; movz x16, #4
-0464: 51 38 40 b9 ; set_sub_flag: ldr w17, [x2, #56]
-0468: 31 02 10 2a ; orr w17, w17, w16
-046c: 51 38 00 b9 ; str w17, [x2, #56]
-0470: 08 a9 6b 92 ; set_sub_end: and x8, x8, #~0x1fffff
-0474: ef 51 40 92 ; and x15, x15, #0x1fffff
-0478: 08 01 0f aa ; orr x8, x8, x15
-047c: d4 02 00 14 ; b lp_nx
+03c4: d0 2c 95 d2
+03c8: 30 a9 a2 f2
+03cc: bf 01 10 eb
+03d0: c1 00 00 54
+03d4: df 05 00 b1
+03d8: c0 60 00 54
+03dc: 29 05 00 91
+03e0: 30 00 80 d2
+03e4: 20 00 00 14
+03e8: 70 cd 95 d2
+03ec: 90 ca a2 f2
+03f0: bf 01 10 eb
+03f4: c1 00 00 54
+03f8: df 05 00 b1
+03fc: a0 5f 00 54
+0400: 29 09 00 91
+0404: 50 00 80 d2
+0408: 17 00 00 14
+040c: b0 ce 96 d2
+0410: 70 e8 a3 f2
+0414: bf 01 10 eb
+0418: 61 01 00 54
+041c: 29 0d 00 91
+0420: 0a 00 80 d2
+0424: 50 28 40 b9
+0428: 10 06 00 91
+042c: 50 28 00 b9
+0430: df 05 00 b1
+0434: e1 01 00 54
+0438: 29 01 7a b2
+043c: 4f 3c 40 b9
+0440: 0c 00 00 14
+0444: 70 6d 97 d2
+0448: 70 8a a3 f2
+044c: bf 01 10 eb
+0450: 81 5b 00 54
+0454: df 05 00 b1
+0458: c0 5c 00 54
+045c: 29 11 00 91
+0460: 90 00 80 d2
+0464: 51 38 40 b9
+0468: 31 02 10 2a
+046c: 51 38 00 b9
+0470: 08 a9 6b 92
+0474: ef 51 40 92
+0478: 08 01 0f aa
+047c: d4 02 00 14
 
 ; === 4d..4g. disp_sub (x16 = sub_state 1..4) ===
-0480: df 05 00 b1 ; disp_sub: cmn x14, #1
-0484: 60 5b 00 54 ; b.eq fail
-0488: 11 51 40 92 ; and x17, x8, #0x1fffff (sub_end)
-048c: ff 01 11 eb ; cmp x15, x17
-0490: 08 5b 00 54 ; b.hi fail
-0494: 1f 06 00 f1 ; cmp x16, #1 (Info?)
-0498: 81 01 00 54 ; b.ne disp_s2
+0480: df 05 00 b1
+0484: 60 5b 00 54
+0488: 11 51 40 92
+048c: ff 01 11 eb
+0490: 08 5b 00 54
+0494: 1f 06 00 f1
+0498: 81 01 00 54
 ; Info - 0x2AD7B1 (kind 0), 0x4489 (kind 18 -> read_f64)
-049c: 30 f6 9a d2 ; movz x16, #0xd7b1
-04a0: 50 05 a0 f2 ; movk x16, #0x002a, lsl #16
-04a4: bf 01 10 eb ; cmp x13, x16
-04a8: 61 00 00 54 ; b.ne info_dur
-04ac: 0d 00 80 d2 ; movz x13, #0
-04b0: de 00 00 14 ; b read_uint
-04b4: 30 91 88 d2 ; info_dur: movz x16, #0x4489
-04b8: bf 01 10 eb ; cmp x13, x16
-04bc: 61 58 00 54 ; b.ne skip_elem
-04c0: 4d 02 80 d2 ; movz x13, #18 (Duration f64)
-04c4: d3 00 00 14 ; b read_f64
+049c: 30 f6 9a d2
+04a0: 50 05 a0 f2
+04a4: bf 01 10 eb
+04a8: 61 00 00 54
+04ac: 0d 00 80 d2
+04b0: de 00 00 14
+04b4: 30 91 88 d2
+04b8: bf 01 10 eb
+04bc: 61 58 00 54
+04c0: 4d 02 80 d2
+04c4: d3 00 00 14
 
 ; --- sub_state == 2 (Tracks) ---
-04c8: 1f 0a 00 f1 ; disp_s2: cmp x16, #2
-04cc: 21 0f 00 54 ; b.ne disp_s3
-04d0: 49 02 18 37 ; tbnz w9, #3, in_te_disp
-04d4: bf b9 02 f1 ; cmp x13, #0xae (TrackEntry)
-04d8: 81 57 00 54 ; b.ne skip_elem
-04dc: 50 24 40 b9 ; ldr w16, [x2, #36] (trk_cnt)
-04e0: 1f 22 00 f1 ; cmp x16, #8
-04e4: 22 57 00 54 ; b.hs skip_elem
+04c8: 1f 0a 00 f1
+04cc: 21 0f 00 54
+04d0: 49 02 18 37
+04d4: bf b9 02 f1
+04d8: 81 57 00 54
+04dc: 50 24 40 b9
+04e0: 1f 22 00 f1
+04e4: 22 57 00 54
 ; set inner_on=1(bit3), clear leaf_state(4..5) & te_idx(10..12) = 0x1c30, set te_idx = trk_cnt<<10, x8[21..41]=elem_end
-04e8: 11 86 83 d2 ; movz x17, #0x1c30
-04ec: 29 01 31 8a ; bic x9, x9, x17
-04f0: 29 01 7d b2 ; orr x9, x9, #8 (inner_on=1)
-04f4: 11 0a 40 92 ; and x17, x16, #7
-04f8: 31 d6 76 d3 ; lsl x17, x17, #10
-04fc: 29 01 11 aa ; orr x9, x9, x17 (te_idx)
-0500: 10 06 00 91 ; add x16, x16, #1
-0504: 50 24 00 b9 ; str w16, [x2, #36] (trk_cnt++)
+04e8: 11 86 83 d2
+04ec: 29 01 31 8a
+04f0: 29 01 7d b2
+04f4: 11 0a 40 92
+04f8: 31 d6 76 d3
+04fc: 29 01 11 aa
+0500: 10 06 00 91
+0504: 50 24 00 b9
 ; shared set_inner_end: x8[21..41] = elem_end
-0508: 08 a9 56 92 ; set_inner_end: and x8, x8, #~(0x1fffff<<21)
-050c: ef 51 40 92 ; and x15, x15, #0x1fffff
-0510: 08 55 0f aa ; orr x8, x8, x15, lsl #21
-0514: ae 02 00 14 ; b lp_nx
+0508: 08 a9 56 92
+050c: ef 51 40 92
+0510: 08 55 0f aa
+0514: ae 02 00 14
 
 ; in_te_disp - inside TrackEntry (x13=eid, x14=esz, x15=elem_end)
-0518: 10 fd 55 d3 ; in_te_disp: lsr x16, x8, #21
-051c: 10 52 40 92 ; and x16, x16, #0x1fffff (te_end)
-0520: ff 01 10 eb ; cmp x15, x16
-0524: 68 56 00 54 ; b.hi fail
-0528: 30 fd 44 d3 ; lsr x16, x9, #4
-052c: 10 06 40 92 ; and x16, x16, #3 (te_sub 0..2)
-0530: 70 08 00 b5 ; cbnz x16, te_sub_disp
+0518: 10 fd 55 d3
+051c: 10 52 40 92
+0520: ff 01 10 eb
+0524: 68 56 00 54
+0528: 30 fd 44 d3
+052c: 10 06 40 92
+0530: 70 08 00 b5
 ; direct TrackEntry children: E0(Video), E1(Audio), 86(CodecID), 63A2(CodecPrivate), uints(D7,83,88,9C,23E383,56AA)
-0534: bf 81 03 f1 ; cmp x13, #0xe0 (Video)
-0538: 61 00 00 54 ; b.ne te_aud
-053c: 29 01 7c b2 ; orr x9, x9, #0x10 (te_sub=1)
-0540: 04 00 00 14 ; b set_leaf_end
-0544: bf 85 03 f1 ; te_aud: cmp x13, #0xe1 (Audio)
-0548: c1 00 00 54 ; b.ne te_cid
-054c: 29 01 7b b2 ; orr x9, x9, #0x20 (te_sub=2)
+0534: bf 81 03 f1
+0538: 61 00 00 54
+053c: 29 01 7c b2
+0540: 04 00 00 14
+0544: bf 85 03 f1
+0548: c1 00 00 54
+054c: 29 01 7b b2
 ; shared set_leaf_end: x8[42..62] = elem_end
-0550: 08 a9 41 92 ; set_leaf_end: and x8, x8, #~(0x1fffff<<42)
-0554: ef 51 40 92 ; and x15, x15, #0x1fffff
-0558: 08 a9 0f aa ; orr x8, x8, x15, lsl #42
-055c: 9c 02 00 14 ; b lp_nx
+0550: 08 a9 41 92
+0554: ef 51 40 92
+0558: 08 a9 0f aa
+055c: 9c 02 00 14
 ; te_cid (0x86): store codec_id_off/len, if esz<=8 read_uint kind 17
-0560: bf 19 02 f1 ; te_cid: cmp x13, #0x86
-0564: 81 01 00 54 ; b.ne te_cpriv
-0568: 30 fd 4a d3 ; lsr x16, x9, #10
-056c: 10 0a 40 92 ; and x16, x16, #7
-0570: 10 e6 7a d3 ; lsl x16, x16, #6 (te_off 0..448)
-0574: 11 62 00 91 ; add x17, x16, #24
-0578: 66 68 31 b8 ; str w6, [x3, x17] (codec_id_off)
-057c: 11 72 00 91 ; add x17, x16, #28
-0580: 6e 68 31 b8 ; str w14, [x3, x17] (codec_id_len)
-0584: df 21 00 f1 ; cmp x14, #8
-0588: 08 52 00 54 ; b.hi skip_elem
-058c: 2d 02 80 d2 ; movz x13, #17 (CodecID classify)
-0590: a6 00 00 14 ; b read_uint
+0560: bf 19 02 f1
+0564: 81 01 00 54
+0568: 30 fd 4a d3
+056c: 10 0a 40 92
+0570: 10 e6 7a d3
+0574: 11 62 00 91
+0578: 66 68 31 b8
+057c: 11 72 00 91
+0580: 6e 68 31 b8
+0584: df 21 00 f1
+0588: 08 52 00 54
+058c: 2d 02 80 d2
+0590: a6 00 00 14
 ; te_cpriv (0x63a2)
-0594: 50 74 8c d2 ; te_cpriv: movz x16, #0x63a2
-0598: bf 01 10 eb ; cmp x13, x16
-059c: a1 01 00 54 ; b.ne te_uints
-05a0: 30 fd 4a d3 ; lsr x16, x9, #10
-05a4: 10 0a 40 92 ; and x16, x16, #7
-05a8: 10 e6 7a d3 ; lsl x16, x16, #6
-05ac: 11 82 00 91 ; add x17, x16, #32
-05b0: 66 68 31 b8 ; str w6, [x3, x17] (codec_priv_off)
-05b4: 11 92 00 91 ; add x17, x16, #36
-05b8: 6e 68 31 b8 ; str w14, [x3, x17] (codec_priv_len)
-05bc: 11 32 00 91 ; add x17, x16, #12
-05c0: 70 68 71 b8 ; ldr w16, [x3, x17]
-05c4: 10 02 1e 32 ; orr w16, w16, #4
-05c8: 70 68 31 b8 ; str w16, [x3, x17]
-05cc: 7f 02 00 14 ; b skip_elem
+0594: 50 74 8c d2
+0598: bf 01 10 eb
+059c: a1 01 00 54
+05a0: 30 fd 4a d3
+05a4: 10 0a 40 92
+05a8: 10 e6 7a d3
+05ac: 11 82 00 91
+05b0: 66 68 31 b8
+05b4: 11 92 00 91
+05b8: 6e 68 31 b8
+05bc: 11 32 00 91
+05c0: 70 68 71 b8
+05c4: 10 02 1e 32
+05c8: 70 68 31 b8
+05cc: 7f 02 00 14
 ; te_uints - D7(1), 83(2), 88(3), 9C(4), 23E383(5), 56AA(6) (reg-cmp avoids threshold bloat)
-05d0: 30 00 80 d2 ; te_uints: movz x16, #1
-05d4: f1 1a 80 d2 ; movz x17, #0xd7
-05d8: bf 01 11 eb ; cmp x13, x17
-05dc: c0 02 00 54 ; b.eq ru_go
-05e0: 50 00 80 d2 ; movz x16, #2
-05e4: 71 10 80 d2 ; movz x17, #0x83
-05e8: bf 01 11 eb ; cmp x13, x17
-05ec: 40 02 00 54 ; b.eq ru_go
-05f0: 70 00 80 d2 ; movz x16, #3
-05f4: 11 11 80 d2 ; movz x17, #0x88
-05f8: bf 01 11 eb ; cmp x13, x17
-05fc: c0 01 00 54 ; b.eq ru_go
-0600: 90 00 80 d2 ; movz x16, #4
-0604: 91 13 80 d2 ; movz x17, #0x9c
-0608: bf 01 11 eb ; cmp x13, x17
-060c: 40 01 00 54 ; b.eq ru_go
-0610: 71 70 9c d2 ; movz x17, #0xe383
-0614: 71 04 a0 f2 ; movk x17, #0x0023, lsl #16
-0618: b0 00 80 d2 ; movz x16, #5
-061c: bf 01 11 eb ; cmp x13, x17
-0620: a0 00 00 54 ; b.eq ru_go
-0624: 51 d5 8a d2 ; movz x17, #0x56aa
-0628: d0 00 80 d2 ; movz x16, #6
-062c: bf 01 11 eb ; cmp x13, x17
-0630: c1 4c 00 54 ; b.ne skip_elem
-0634: ed 03 10 aa ; ru_go: mov x13, x16
-0638: 7c 00 00 14 ; b read_uint
+05d0: 30 00 80 d2
+05d4: f1 1a 80 d2
+05d8: bf 01 11 eb
+05dc: c0 02 00 54
+05e0: 50 00 80 d2
+05e4: 71 10 80 d2
+05e8: bf 01 11 eb
+05ec: 40 02 00 54
+05f0: 70 00 80 d2
+05f4: 11 11 80 d2
+05f8: bf 01 11 eb
+05fc: c0 01 00 54
+0600: 90 00 80 d2
+0604: 91 13 80 d2
+0608: bf 01 11 eb
+060c: 40 01 00 54
+0610: 71 70 9c d2
+0614: 71 04 a0 f2
+0618: b0 00 80 d2
+061c: bf 01 11 eb
+0620: a0 00 00 54
+0624: 51 d5 8a d2
+0628: d0 00 80 d2
+062c: bf 01 11 eb
+0630: c1 4c 00 54
+0634: ed 03 10 aa
+0638: 7c 00 00 14
 
 ; te_sub_disp (x16 = 1 Video, 2 Audio)
-063c: 11 f9 6a d3 ; te_sub_disp: lsr x17, x8, #42
-0640: 31 52 40 92 ; and x17, x17, #0x1fffff (leaf_end)
-0644: ff 01 11 eb ; cmp x15, x17
-0648: 48 4d 00 54 ; b.hi fail
-064c: 1f 06 00 f1 ; cmp x16, #1
-0650: 41 01 00 54 ; b.ne te_sub_aud
-0654: f0 00 80 d2 ; movz x16, #7
-0658: 11 16 80 d2 ; movz x17, #0xb0
-065c: bf 01 11 eb ; cmp x13, x17
-0660: a0 fe ff 54 ; b.eq ru_go
-0664: 10 01 80 d2 ; movz x16, #8
-0668: 51 17 80 d2 ; movz x17, #0xba
-066c: bf 01 11 eb ; cmp x13, x17
-0670: 20 fe ff 54 ; b.eq ru_go
-0674: 55 02 00 14 ; b skip_elem
-0678: b1 16 80 d2 ; te_sub_aud: movz x17, #0xb5
-067c: bf 01 11 eb ; cmp x13, x17
-0680: 61 00 00 54 ; b.ne ta_ch
-0684: 6d 02 80 d2 ; movz x13, #19 (SampleRate f64)
-0688: 62 00 00 14 ; b read_f64
-068c: f0 00 80 d2 ; ta_ch: movz x16, #7
-0690: f1 13 80 d2 ; movz x17, #0x9f
-0694: bf 01 11 eb ; cmp x13, x17
-0698: e0 fc ff 54 ; b.eq ru_go
-069c: 91 4c 8c d2 ; movz x17, #0x6264 (BitDepth)
-06a0: 10 01 80 d2 ; movz x16, #8
-06a4: bf 01 11 eb ; cmp x13, x17
-06a8: 60 fc ff 54 ; b.eq ru_go
-06ac: 47 02 00 14 ; b skip_elem
+063c: 11 f9 6a d3
+0640: 31 52 40 92
+0644: ff 01 11 eb
+0648: 48 4d 00 54
+064c: 1f 06 00 f1
+0650: 41 01 00 54
+0654: f0 00 80 d2
+0658: 11 16 80 d2
+065c: bf 01 11 eb
+0660: a0 fe ff 54
+0664: 10 01 80 d2
+0668: 51 17 80 d2
+066c: bf 01 11 eb
+0670: 20 fe ff 54
+0674: 55 02 00 14
+0678: b1 16 80 d2
+067c: bf 01 11 eb
+0680: 61 00 00 54
+0684: 6d 02 80 d2
+0688: 62 00 00 14
+068c: f0 00 80 d2
+0690: f1 13 80 d2
+0694: bf 01 11 eb
+0698: e0 fc ff 54
+069c: 91 4c 8c d2
+06a0: 10 01 80 d2
+06a4: bf 01 11 eb
+06a8: 60 fc ff 54
+06ac: 47 02 00 14
 
 ; --- sub_state == 3 (Cluster) ---
-06b0: 1f 0e 00 f1 ; disp_s3: cmp x16, #3
-06b4: 41 05 00 54 ; b.ne disp_s4
-06b8: 89 02 18 37 ; tbnz w9, #3, in_bg_disp
-06bc: bf 9d 03 f1 ; cmp x13, #0xe7 (Timestamp)
-06c0: 61 00 00 54 ; b.ne cl_bg
-06c4: 2d 01 80 d2 ; movz x13, #9 (cl_ts)
-06c8: 58 00 00 14 ; b read_uint
-06cc: bf 81 02 f1 ; cl_bg: cmp x13, #0xa0 (BlockGroup)
-06d0: c1 00 00 54 ; b.ne cl_sb
+06b0: 1f 0e 00 f1
+06b4: 41 05 00 54
+06b8: 89 02 18 37
+06bc: bf 9d 03 f1
+06c0: 61 00 00 54
+06c4: 2d 01 80 d2
+06c8: 58 00 00 14
+06cc: bf 81 02 f1
+06d0: c1 00 00 54
 ; clear bg_flags(7..9)=0x380, set inner_on=1(bit3), bg_dur(x11)=0, set_inner_end!
-06d4: 10 70 80 d2 ; movz x16, #0x380
-06d8: 29 01 30 8a ; bic x9, x9, x16
-06dc: 29 01 7d b2 ; orr x9, x9, #8
-06e0: 0b 00 80 d2 ; movz x11, #0 (bg_dur=0)
-06e4: 89 ff ff 17 ; b set_inner_end
+06d4: 10 70 80 d2
+06d8: 29 01 30 8a
+06dc: 29 01 7d b2
+06e0: 0b 00 80 d2
+06e4: 89 ff ff 17
 ; cl_sb (0xA3 SimpleBlock): x13=blk_pos(x6), x14=blk_end(x15), x6=elem_end(x15), x15=0(mode), x11=0(dur)
-06e8: bf 8d 02 f1 ; cl_sb: cmp x13, #0xa3
-06ec: e1 46 00 54 ; b.ne skip_elem
-06f0: ed 03 06 aa ; mov x13, x6 (blk_pos)
-06f4: ee 03 0f aa ; mov x14, x15 (blk_end)
-06f8: e6 03 0f aa ; mov x6, x15 (outer pos = elem_end)
-06fc: 0f 00 80 d2 ; movz x15, #0 (blk_mode=0 SimpleBlock)
-0700: 0b 00 80 d2 ; movz x11, #0 (blk_dur=0)
-0704: f6 00 00 14 ; b decode_block
+06e8: bf 8d 02 f1
+06ec: e1 46 00 54
+06f0: ed 03 06 aa
+06f4: ee 03 0f aa
+06f8: e6 03 0f aa
+06fc: 0f 00 80 d2
+0700: 0b 00 80 d2
+0704: f6 00 00 14
 
 ; in_bg_disp (BlockGroup children: A1 Block, FB Ref, 9B Dur)
-0708: 10 fd 55 d3 ; in_bg_disp: lsr x16, x8, #21
-070c: 10 52 40 92 ; and x16, x16, #0x1fffff
-0710: ff 01 10 eb ; cmp x15, x16
-0714: e8 46 00 54 ; b.hi fail
-0718: bf 85 02 f1 ; cmp x13, #0xa1 (Block)
-071c: 01 01 00 54 ; b.ne bg_ref
+0708: 10 fd 55 d3
+070c: 10 52 40 92
+0710: ff 01 10 eb
+0714: e8 46 00 54
+0718: bf 85 02 f1
+071c: 01 01 00 54
 ; store bg_blk_off (x6) into x9[13..33] and bg_blk_len (x14) into x9[34..54], set bit7 (has_blk=0x80)
 ; clear bits 13..54 of x9: 0xffe0000000001fff (22 ones starting at bit 55 wrapping to bit 12: N=1, immr=9, imms=21!)
-0720: 29 55 49 92 ; and x9, x9, #0xffe0000000001fff
-0724: d0 50 40 92 ; and x16, x6, #0x1fffff
-0728: 29 35 10 aa ; orr x9, x9, x16, lsl #13
-072c: d0 51 40 92 ; and x16, x14, #0x1fffff
-0730: 29 89 10 aa ; orr x9, x9, x16, lsl #34
-0734: 29 01 79 b2 ; orr x9, x9, #0x80 (has_blk)
-0738: 24 02 00 14 ; b skip_elem
-073c: bf ed 03 f1 ; bg_ref: cmp x13, #0xfb (ReferenceBlock)
-0740: 61 00 00 54 ; b.ne bg_dur
-0744: 29 01 78 b2 ; orr x9, x9, #0x100 (has_ref)
-0748: 20 02 00 14 ; b skip_elem
-074c: bf 6d 02 f1 ; bg_dur: cmp x13, #0x9b (BlockDuration -> shares kind 13!)
-0750: c1 43 00 54 ; b.ne skip_elem
-0754: ad 01 80 d2 ; movz x13, #13 (bg_dur)
-0758: 34 00 00 14 ; b read_uint
+0720: 29 55 49 92
+0724: d0 50 40 92
+0728: 29 35 10 aa
+072c: d0 51 40 92
+0730: 29 89 10 aa
+0734: 29 01 79 b2
+0738: 24 02 00 14
+073c: bf ed 03 f1
+0740: 61 00 00 54
+0744: 29 01 78 b2
+0748: 20 02 00 14
+074c: bf 6d 02 f1
+0750: c1 43 00 54
+0754: ad 01 80 d2
+0758: 34 00 00 14
 
 ; --- sub_state == 4 (Cues) ---
-075c: 09 01 18 37 ; disp_s4: tbnz w9, #3, s4_cp (in_cp?)
-0760: bf ed 02 f1 ; cmp x13, #0xbb (CuePoint)
-0764: 21 43 00 54 ; b.ne skip_elem
-0768: 10 76 80 d2 ; movz x16, #0x3b0 (clear leaf_state(4..5) + cue_flags(7..9))
-076c: 29 01 30 8a ; bic x9, x9, x16
-0770: 29 01 7d b2 ; orr x9, x9, #8 (in_cp=1)
-0774: 0a 00 80 d2 ; movz x10, #0 (cue_time=0)
-0778: 64 ff ff 17 ; b set_inner_end
-077c: 49 02 20 37 ; s4_cp: tbnz w9, #4, s4_ctp (in_ctp?)
-0780: 10 fd 55 d3 ; lsr x16, x8, #21
-0784: 10 52 40 92 ; and x16, x16, #0x1fffff
-0788: ff 01 10 eb ; cmp x15, x16
-078c: 28 43 00 54 ; b.hi fail
-0790: bf dd 02 f1 ; cmp x13, #0xb7 (CueTrackPositions)
-0794: 01 01 00 54 ; b.ne s4_b3
+075c: 09 01 18 37
+0760: bf ed 02 f1
+0764: 21 43 00 54
+0768: 10 76 80 d2
+076c: 29 01 30 8a
+0770: 29 01 7d b2
+0774: 0a 00 80 d2
+0778: 64 ff ff 17
+077c: 49 02 20 37
+0780: 10 fd 55 d3
+0784: 10 52 40 92
+0788: ff 01 10 eb
+078c: 28 43 00 54
+0790: bf dd 02 f1
+0794: 01 01 00 54
 ; clear cue_flags bits 8..9 (0x300) + cue_trk bits 13..44 -> clear 0x300 then clear bits 13..44!
-0798: 10 60 80 d2 ; movz x16, #0x300
-079c: 29 01 30 8a ; bic x9, x9, x16
-07a0: 29 7d 53 92 ; and x9, x9, #0xffffe00000001fff (32 ones starting bit 45 wrapping to bit 12: N=1, immr=19, imms=31!)
-07a4: 29 01 7c b2 ; orr x9, x9, #0x10 (in_ctp=1)
-07a8: 0b 00 80 d2 ; movz x11, #0 (cue_cpos=0)
-07ac: 0c 00 80 d2 ; movz x12, #0 (cue_rpos|cue_bnum=0)
-07b0: 68 ff ff 17 ; b set_leaf_end
-07b4: bf cd 02 f1 ; s4_b3: cmp x13, #0xb3 (CueTime)
-07b8: 81 40 00 54 ; b.ne skip_elem
-07bc: 6d 01 80 d2 ; movz x13, #11
-07c0: 1a 00 00 14 ; b read_uint
+0798: 10 60 80 d2
+079c: 29 01 30 8a
+07a0: 29 7d 53 92
+07a4: 29 01 7c b2
+07a8: 0b 00 80 d2
+07ac: 0c 00 80 d2
+07b0: 68 ff ff 17
+07b4: bf cd 02 f1
+07b8: 81 40 00 54
+07bc: 6d 01 80 d2
+07c0: 1a 00 00 14
 ; s4_ctp - F7(12), F1(13), F0(14), 5378(15)
-07c4: 10 f9 6a d3 ; s4_ctp: lsr x16, x8, #42
-07c8: 10 52 40 92 ; and x16, x16, #0x1fffff
-07cc: ff 01 10 eb ; cmp x15, x16
-07d0: 08 41 00 54 ; b.hi fail
-07d4: 90 01 80 d2 ; movz x16, #12
-07d8: bf dd 03 f1 ; cmp x13, #0xf7
-07dc: c0 f2 ff 54 ; b.eq ru_go
-07e0: b0 01 80 d2 ; movz x16, #13
-07e4: bf c5 03 f1 ; cmp x13, #0xf1
-07e8: 60 f2 ff 54 ; b.eq ru_go
-07ec: d0 01 80 d2 ; movz x16, #14
-07f0: bf c1 03 f1 ; cmp x13, #0xf0
-07f4: 00 f2 ff 54 ; b.eq ru_go
-07f8: 11 6f 8a d2 ; movz x17, #0x5378
-07fc: f0 01 80 d2 ; movz x16, #15
-0800: bf 01 11 eb ; cmp x13, x17
-0804: 21 3e 00 54 ; b.ne skip_elem
-0808: ed 03 10 aa ; mov x13, x16
+07c4: 10 f9 6a d3
+07c8: 10 52 40 92
+07cc: ff 01 10 eb
+07d0: 08 41 00 54
+07d4: 90 01 80 d2
+07d8: bf dd 03 f1
+07dc: c0 f2 ff 54
+07e0: b0 01 80 d2
+07e4: bf c5 03 f1
+07e8: 60 f2 ff 54
+07ec: d0 01 80 d2
+07f0: bf c1 03 f1
+07f4: 00 f2 ff 54
+07f8: 11 6f 8a d2
+07fc: f0 01 80 d2
+0800: bf 01 11 eb
+0804: 21 3e 00 54
+0808: ed 03 10 aa
 
 ; === SHARED read_f64 (x13=18/19) & read_uint (x13=kind 0..19, x14=esz 0..8) ===
-080c: 07 00 00 14 ; b read_uint
-0810: df 21 00 f1 ; read_f64: cmp x14, #8
-0814: a0 00 00 54 ; b.eq read_uint
-0818: df 11 00 f1 ; cmp x14, #4
-081c: 60 00 00 54 ; b.eq read_uint
-0820: 0f 00 80 d2 ; movz x15, #0 (0-byte float)
-0824: a4 00 00 14 ; b rf_st
+080c: 07 00 00 14
+0810: df 21 00 f1
+0814: a0 00 00 54
+0818: df 11 00 f1
+081c: 60 00 00 54
+0820: 0f 00 80 d2
+0824: a4 00 00 14
 ; read_uint - x14=esz(0..8), x13=kind(0..19) -> value in x15
-0828: df 21 00 f1 ; read_uint: cmp x14, #8
-082c: 28 3e 00 54 ; b.hi fail
-0830: 0f 00 80 d2 ; movz x15, #0 (val=0)
-0834: 10 00 80 d2 ; movz x16, #0 (i=0)
-0838: 1f 02 0e eb ; ru_l: cmp x16, x14
-083c: 22 01 00 54 ; b.hs ru_d
-0840: df 00 01 eb ; cmp x6, x1
-0844: 62 3d 00 54 ; b.hs fail
-0848: 11 68 66 38 ; ldrb w17, [x0, x6]
-084c: ef dd 78 d3 ; lsl x15, x15, #8
-0850: ef 01 11 aa ; orr x15, x15, x17
-0854: c6 04 00 91 ; add x6, x6, #1
-0858: 10 06 00 91 ; add x16, x16, #1
-085c: f7 ff ff 17 ; b ru_l
+0828: df 21 00 f1
+082c: 28 3e 00 54
+0830: 0f 00 80 d2
+0834: 10 00 80 d2
+0838: 1f 02 0e eb
+083c: 22 01 00 54
+0840: df 00 01 eb
+0844: 62 3d 00 54
+0848: 11 68 66 38
+084c: ef dd 78 d3
+0850: ef 01 11 aa
+0854: c6 04 00 91
+0858: 10 06 00 91
+085c: f7 ff ff 17
 ; ru_d - store x15 by kind x13 (0..19)
-0860: 6d 00 00 b5 ; ru_d: cbnz x13, ru_1
-0864: 4f 00 00 f9 ; str x15, [x2, #0] (TimestampScale)
-0868: d9 01 00 14 ; b lp_nx
-086c: bf 21 00 f1 ; ru_1: cmp x13, #8 (kinds 1..8 = TrackEntry!)
-0870: c8 04 00 54 ; b.hi ru_9
-0874: 30 fd 4a d3 ; lsr x16, x9, #10
-0878: 10 0a 40 92 ; and x16, x16, #7
-087c: 10 e6 7a d3 ; lsl x16, x16, #6 (te_off 0..448)
-0880: bf 05 00 f1 ; cmp x13, #1 (TrackNumber)
-0884: e0 03 00 54 ; b.eq ru_stw
-0888: bf 09 00 f1 ; cmp x13, #2 (TrackType)
-088c: 61 00 00 54 ; b.ne ru_3
-0890: 10 12 00 91 ; add x16, x16, #4
-0894: 1b 00 00 14 ; b ru_stw
-0898: bf 0d 00 f1 ; ru_3: cmp x13, #3 (FlagDefault)
-089c: 61 00 00 54 ; b.ne ru_4
-08a0: 31 00 80 d2 ; movz x17, #1
-08a4: 04 00 00 14 ; b ru_stf
-08a8: bf 11 00 f1 ; ru_4: cmp x13, #4 (FlagLacing)
-08ac: e1 00 00 54 ; b.ne ru_5
-08b0: 51 00 80 d2 ; movz x17, #2
-08b4: cf 38 00 b4 ; ru_stf: cbz x15, lp_nx
-08b8: 10 32 00 91 ; add x16, x16, #12
-08bc: 6f 68 70 b8 ; ldr w15, [x3, x16]
-08c0: ef 01 11 2a ; orr w15, w15, w17
-08c4: 0f 00 00 14 ; b ru_stw
-08c8: bf 15 00 f1 ; ru_5: cmp x13, #5 (DefaultDuration)
-08cc: 61 00 00 54 ; b.ne ru_6
-08d0: 10 a2 00 91 ; add x16, x16, #40
-08d4: 04 00 00 14 ; b ru_stx
-08d8: bf 19 00 f1 ; ru_6: cmp x13, #6 (CodecDelay)
-08dc: 81 00 00 54 ; b.ne ru_7
-08e0: 10 e2 00 91 ; add x16, x16, #56
-08e4: 6f 68 30 f8 ; ru_stx: str x15, [x3, x16]
-08e8: b9 01 00 14 ; b lp_nx
-08ec: bf 1d 00 f1 ; ru_7: cmp x13, #7 (Width/Channels)
-08f0: 61 00 00 54 ; b.ne ru_8
-08f4: 10 42 00 91 ; add x16, x16, #16
-08f8: 02 00 00 14 ; b ru_stw
-08fc: 10 52 00 91 ; ru_8: add x16, x16, #20 (Height/BitDepth)
-0900: 6f 68 30 b8 ; ru_stw: str w15, [x3, x16]
-0904: b2 01 00 14 ; b lp_nx
+0860: 6d 00 00 b5
+0864: 4f 00 00 f9
+0868: d9 01 00 14
+086c: bf 21 00 f1
+0870: c8 04 00 54
+0874: 30 fd 4a d3
+0878: 10 0a 40 92
+087c: 10 e6 7a d3
+0880: bf 05 00 f1
+0884: e0 03 00 54
+0888: bf 09 00 f1
+088c: 61 00 00 54
+0890: 10 12 00 91
+0894: 1b 00 00 14
+0898: bf 0d 00 f1
+089c: 61 00 00 54
+08a0: 31 00 80 d2
+08a4: 04 00 00 14
+08a8: bf 11 00 f1
+08ac: e1 00 00 54
+08b0: 51 00 80 d2
+08b4: cf 38 00 b4
+08b8: 10 32 00 91
+08bc: 6f 68 70 b8
+08c0: ef 01 11 2a
+08c4: 0f 00 00 14
+08c8: bf 15 00 f1
+08cc: 61 00 00 54
+08d0: 10 a2 00 91
+08d4: 04 00 00 14
+08d8: bf 19 00 f1
+08dc: 81 00 00 54
+08e0: 10 e2 00 91
+08e4: 6f 68 30 f8
+08e8: b9 01 00 14
+08ec: bf 1d 00 f1
+08f0: 61 00 00 54
+08f4: 10 42 00 91
+08f8: 02 00 00 14
+08fc: 10 52 00 91
+0900: 6f 68 30 b8
+0904: b2 01 00 14
 ; kinds 9, 11..15 (10 merged with 13!)
-0908: bf 25 00 f1 ; ru_9: cmp x13, #9 (cl_ts)
-090c: 61 00 00 54 ; b.ne ru_11
-0910: ea 03 0f aa ; ru_m10: mov x10, x15
-0914: ae 01 00 14 ; b lp_nx
-0918: bf 2d 00 f1 ; ru_11: cmp x13, #11 (cue_time)
-091c: 61 00 00 54 ; b.ne ru_12
-0920: 29 01 79 b2 ; orr x9, x9, #0x80 (cue_flags|=1)
-0924: fb ff ff 17 ; b ru_m10
-0928: bf 31 00 f1 ; ru_12: cmp x13, #12 (cue_trk)
-092c: c1 00 00 54 ; b.ne ru_13
-0930: 29 7d 53 92 ; and x9, x9, #0xffffe00000001fff
-0934: ef 7d 40 92 ; and x15, x15, #0xffffffff
-0938: 29 35 0f aa ; orr x9, x9, x15, lsl #13
-093c: 29 01 78 b2 ; orr x9, x9, #0x100 (cue_flags|=2)
-0940: a3 01 00 14 ; b lp_nx
-0944: bf 35 00 f1 ; ru_13: cmp x13, #13 (bg_dur / cue_cpos)
-0948: 81 00 00 54 ; b.ne ru_14
-094c: eb 03 0f aa ; mov x11, x15
-0950: 29 01 77 b2 ; orr x9, x9, #0x200 (has_dur / cue_flags|=4)
-0954: 9e 01 00 14 ; b lp_nx
-0958: bf 39 00 f1 ; ru_14: cmp x13, #14 (cue_rpos)
-095c: a1 00 00 54 ; b.ne ru_15
-0960: 8c 7d 60 92 ; and x12, x12, #0xffffffff00000000
-0964: ef 7d 40 92 ; and x15, x15, #0xffffffff
-0968: 8c 01 0f aa ; orr x12, x12, x15
-096c: 98 01 00 14 ; b lp_nx
-0970: bf 3d 00 f1 ; ru_15: cmp x13, #15 (cue_bnum)
-0974: 81 00 00 54 ; b.ne ru_16
-0978: 8c 7d 40 92 ; and x12, x12, #0xffffffff
-097c: 8c 81 0f aa ; orr x12, x12, x15, lsl #32
-0980: 93 01 00 14 ; b lp_nx
+0908: bf 25 00 f1
+090c: 61 00 00 54
+0910: ea 03 0f aa
+0914: ae 01 00 14
+0918: bf 2d 00 f1
+091c: 61 00 00 54
+0920: 29 01 79 b2
+0924: fb ff ff 17
+0928: bf 31 00 f1
+092c: c1 00 00 54
+0930: 29 7d 53 92
+0934: ef 7d 40 92
+0938: 29 35 0f aa
+093c: 29 01 78 b2
+0940: a3 01 00 14
+0944: bf 35 00 f1
+0948: 81 00 00 54
+094c: eb 03 0f aa
+0950: 29 01 77 b2
+0954: 9e 01 00 14
+0958: bf 39 00 f1
+095c: a1 00 00 54
+0960: 8c 7d 60 92
+0964: ef 7d 40 92
+0968: 8c 01 0f aa
+096c: 98 01 00 14
+0970: bf 3d 00 f1
+0974: 81 00 00 54
+0978: 8c 7d 40 92
+097c: 8c 81 0f aa
+0980: 93 01 00 14
 ; kind 16: DocType ("webm"=0x7765626d -> 1, "matroska"=0x6d6174726f736b61 -> 2)
-0984: bf 41 00 f1 ; ru_16: cmp x13, #16
-0988: 41 02 00 54 ; b.ne ru_17
-098c: df 11 00 f1 ; cmp x14, #4
-0990: e1 00 00 54 ; b.ne dt_mkv
-0994: b0 4d 8c d2 ; movz x16, #0x626d
-0998: b0 ec ae f2 ; movk x16, #0x7765, lsl #16
-099c: ff 01 10 eb ; cmp x15, x16
-09a0: 61 31 00 54 ; b.ne lp_nx
-09a4: 30 00 80 d2 ; movz x16, #1
-09a8: 08 00 00 14 ; b dt_st
-09ac: 30 6c 8d d2 ; dt_mkv: movz x16, #0x6b61
-09b0: 70 ee ad f2 ; movk x16, #0x6f73, lsl #16
-09b4: 50 8e ce f2 ; movk x16, #0x7472, lsl #32
-09b8: 30 ac ed f2 ; movk x16, #0x6d61, lsl #48
-09bc: ff 01 10 eb ; cmp x15, x16
-09c0: 61 30 00 54 ; b.ne lp_nx
-09c4: 50 00 80 d2 ; movz x16, #2
-09c8: 50 20 00 b9 ; dt_st: str w16, [x2, #32]
-09cc: 80 01 00 14 ; b lp_nx
+0984: bf 41 00 f1
+0988: 41 02 00 54
+098c: df 11 00 f1
+0990: e1 00 00 54
+0994: b0 4d 8c d2
+0998: b0 ec ae f2
+099c: ff 01 10 eb
+09a0: 61 31 00 54
+09a4: 30 00 80 d2
+09a8: 08 00 00 14
+09ac: 30 6c 8d d2
+09b0: 70 ee ad f2
+09b4: 50 8e ce f2
+09b8: 30 ac ed f2
+09bc: ff 01 10 eb
+09c0: 61 30 00 54
+09c4: 50 00 80 d2
+09c8: 50 20 00 b9
+09cc: 80 01 00 14
 ; kind 17: CodecID classify (or >=18 -> rf_cv!)
-09d0: bf 45 00 f1 ; ru_17: cmp x13, #17
-09d4: a8 04 00 54 ; b.hi rf_cv
-09d8: 11 00 80 d2 ; movz x17, #0 (code=0)
-09dc: 10 07 8a d2 ; movz x16, #0x5038 ("P8")
-09e0: d0 ea ab f2 ; movk x16, #0x5f56, lsl #16 ("_V")
-09e4: d0 0a c0 f2 ; movk x16, #0x0056, lsl #32 ("V")
-09e8: ff 01 10 eb ; cmp x15, x16
-09ec: 41 00 00 54 ; b.ne c_vp9
-09f0: 31 00 80 d2 ; movz x17, #1
-09f4: 10 06 00 91 ; c_vp9: add x16, x16, #1 ("V_VP9" = "V_VP8"+1!)
-09f8: ff 01 10 eb ; cmp x15, x16
-09fc: 41 00 00 54 ; b.ne c_av1
-0a00: 51 00 80 d2 ; movz x17, #2
-0a04: 30 c6 8a d2 ; c_av1: movz x16, #0x5631 (av1_lo)
-0a08: 30 e8 ab f2 ; movk x16, #0x5f41, lsl #16 ("_A")
-0a0c: d0 0a c0 f2 ; movk x16, #0x0056, lsl #32 ("V")
-0a10: ff 01 10 eb ; cmp x15, x16
-0a14: 41 00 00 54 ; b.ne c_opus
-0a18: 71 00 80 d2 ; movz x17, #3
-0a1c: 70 aa 8a d2 ; c_opus: movz x16, #0x5553 ("US")
-0a20: 10 ea a9 f2 ; movk x16, #0x4f50, lsl #16 ("OP")
-0a24: f0 2b c8 f2 ; movk x16, #0x415f, lsl #32 ("A_")
-0a28: ff 01 10 eb ; cmp x15, x16
-0a2c: 41 00 00 54 ; b.ne c_vorb
-0a30: b1 00 80 d2 ; movz x17, #5
-0a34: 70 2a 89 d2 ; c_vorb: movz x16, #0x4953 ("IS")
-0a38: 50 48 aa f2 ; movk x16, #0x5242, lsl #16 ("RB")
-0a3c: f0 c9 ca f2 ; movk x16, #0x564f, lsl #32 ("VO")
-0a40: f0 2b e8 f2 ; movk x16, #0x415f, lsl #48 ("A_")
-0a44: ff 01 10 eb ; cmp x15, x16
-0a48: 41 00 00 54 ; b.ne c_st
-0a4c: 91 00 80 d2 ; movz x17, #4
-0a50: 30 fd 4a d3 ; c_st: lsr x16, x9, #10
-0a54: 10 0a 40 92 ; and x16, x16, #7
-0a58: 10 e6 7a d3 ; lsl x16, x16, #6
-0a5c: 10 22 00 91 ; add x16, x16, #8
-0a60: 71 68 30 b8 ; str w17, [x3, x16]
-0a64: 5a 01 00 14 ; b lp_nx
+09d0: bf 45 00 f1
+09d4: a8 04 00 54
+09d8: 11 00 80 d2
+09dc: 10 07 8a d2
+09e0: d0 ea ab f2
+09e4: d0 0a c0 f2
+09e8: ff 01 10 eb
+09ec: 41 00 00 54
+09f0: 31 00 80 d2
+09f4: 10 06 00 91
+09f8: ff 01 10 eb
+09fc: 41 00 00 54
+0a00: 51 00 80 d2
+0a04: 30 c6 8a d2
+0a08: 30 e8 ab f2
+0a0c: d0 0a c0 f2
+0a10: ff 01 10 eb
+0a14: 41 00 00 54
+0a18: 71 00 80 d2
+0a1c: 70 aa 8a d2
+0a20: 10 ea a9 f2
+0a24: f0 2b c8 f2
+0a28: ff 01 10 eb
+0a2c: 41 00 00 54
+0a30: b1 00 80 d2
+0a34: 70 2a 89 d2
+0a38: 50 48 aa f2
+0a3c: f0 c9 ca f2
+0a40: f0 2b e8 f2
+0a44: ff 01 10 eb
+0a48: 41 00 00 54
+0a4c: 91 00 80 d2
+0a50: 30 fd 4a d3
+0a54: 10 0a 40 92
+0a58: 10 e6 7a d3
+0a5c: 10 22 00 91
+0a60: 71 68 30 b8
+0a64: 5a 01 00 14
 
 ; rf_cv - f32->f64 (x13=18 Duration, x13=19 SampleRate, x14=4/8, x15=bits)
-0a68: df 21 00 f1 ; rf_cv: cmp x14, #8
-0a6c: 40 02 00 54 ; b.eq rf_st
-0a70: f0 fd 5f d3 ; lsr x16, x15, #31 (sign)
-0a74: 10 02 41 d3 ; lsl x16, x16, #63 (sign<<63)
-0a78: f1 fd 57 d3 ; lsr x17, x15, #23
-0a7c: 31 1e 40 92 ; and x17, x17, #0xff (exp)
-0a80: ef 59 40 92 ; and x15, x15, #0x7fffff (frac)
-0a84: ef 89 63 d3 ; lsl x15, x15, #29 (frac<<29)
-0a88: 71 00 00 b5 ; cbnz x17, rf_nz
-0a8c: ef 03 10 aa ; mov x15, x16 (signed zero)
-0a90: 09 00 00 14 ; b rf_st
-0a94: 3f fe 03 f1 ; rf_nz: cmp x17, #255
-0a98: 61 00 00 54 ; b.ne rf_nm
-0a9c: f1 ff 80 d2 ; movz x17, #0x7ff
-0aa0: 02 00 00 14 ; b rf_pk
-0aa4: 31 02 0e 91 ; rf_nm: add x17, x17, #896
-0aa8: 31 2e 4c d3 ; rf_pk: lsl x17, x17, #52
-0aac: ef 01 11 aa ; orr x15, x15, x17
-0ab0: ef 01 10 aa ; orr x15, x15, x16
-0ab4: bf 49 00 f1 ; rf_st: cmp x13, #18
-0ab8: 61 00 00 54 ; b.ne rf_sr
-0abc: 4f 04 00 f9 ; str x15, [x2, #8] (Duration)
-0ac0: 43 01 00 14 ; b lp_nx
-0ac4: 30 fd 4a d3 ; rf_sr: lsr x16, x9, #10
-0ac8: 10 0a 40 92 ; and x16, x16, #7
-0acc: 10 e6 7a d3 ; lsl x16, x16, #6
-0ad0: 10 c2 00 91 ; add x16, x16, #48
-0ad4: 6f 68 30 f8 ; str x15, [x3, x16] (SamplingFrequency)
-0ad8: 3d 01 00 14 ; b lp_nx
+0a68: df 21 00 f1
+0a6c: 40 02 00 54
+0a70: f0 fd 5f d3
+0a74: 10 02 41 d3
+0a78: f1 fd 57 d3
+0a7c: 31 1e 40 92
+0a80: ef 59 40 92
+0a84: ef 89 63 d3
+0a88: 71 00 00 b5
+0a8c: ef 03 10 aa
+0a90: 09 00 00 14
+0a94: 3f fe 03 f1
+0a98: 61 00 00 54
+0a9c: f1 ff 80 d2
+0aa0: 02 00 00 14
+0aa4: 31 02 0e 91
+0aa8: 31 2e 4c d3
+0aac: ef 01 11 aa
+0ab0: ef 01 10 aa
+0ab4: bf 49 00 f1
+0ab8: 61 00 00 54
+0abc: 4f 04 00 f9
+0ac0: 43 01 00 14
+0ac4: 30 fd 4a d3
+0ac8: 10 0a 40 92
+0acc: 10 e6 7a d3
+0ad0: 10 c2 00 91
+0ad4: 6f 68 30 f8
+0ad8: 3d 01 00 14
 
 ; === SHARED decode_block (SimpleBlock & BlockGroup + None/Xiph/Fixed/EBML lacing) ===
 ; Entry - x13=blk_pos, x14=blk_end, x15=blk_mode(0=SB, 1..7=BG), x11 lo32=blk_dur, x6=outer_pos, x10=cl_ts
 ; Pack into x9[13..63]: [13..33]=outer_pos, [34..54]=blk_end, [55..61]=blk_flags (clearing bits 13..63 via and #0x1fff!)
-0adc: 29 31 40 92 ; decode_block: and x9, x9, #0x1fff (clear bits 13..63: N=1,immr=0,imms=12!)
-0ae0: d0 50 40 92 ; and x16, x6, #0x1fffff
-0ae4: 29 35 10 aa ; orr x9, x9, x16, lsl #13 (outer_pos)
-0ae8: d0 51 40 92 ; and x16, x14, #0x1fffff
-0aec: 29 89 10 aa ; orr x9, x9, x16, lsl #34 (blk_end)
-0af0: a6 55 40 92 ; and x6, x13, #0x3fffff (x6 = blk_pos)
-0af4: ce 55 40 92 ; and x14, x14, #0x3fffff (x14 = blk_end)
-0af8: d0 10 00 91 ; add x16, x6, #4
-0afc: 1f 02 0e eb ; cmp x16, x14
-0b00: 88 27 00 54 ; b.hi fail
-0b04: df 00 01 eb ; cmp x6, x1
-0b08: 42 27 00 54 ; b.hs fail
+0adc: 29 31 40 92
+0ae0: d0 50 40 92
+0ae4: 29 35 10 aa
+0ae8: d0 51 40 92
+0aec: 29 89 10 aa
+0af0: a6 55 40 92
+0af4: ce 55 40 92
+0af8: d0 10 00 91
+0afc: 1f 02 0e eb
+0b00: 88 27 00 54
+0b04: df 00 01 eb
+0b08: 42 27 00 54
 ; Track VINT -> x13 (preserve x15=blk_mode!)
-0b0c: 0d 68 66 38 ; ldrb w13, [x0, x6]
-0b10: 0d 27 00 b4 ; cbz x13, fail
-0b14: 30 00 80 d2 ; movz x16, #1 (vlen)
-0b18: 11 10 80 d2 ; movz x17, #0x80 (mask)
-0b1c: bf 01 11 ea ; bt_l: tst x13, x17
-0b20: c1 00 00 54 ; b.ne bt_g
-0b24: 1f 22 00 f1 ; cmp x16, #8
-0b28: 42 26 00 54 ; b.hs fail
-0b2c: 31 fe 41 d3 ; lsr x17, x17, #1
-0b30: 10 06 00 91 ; add x16, x16, #1
-0b34: fa ff ff 17 ; b bt_l
-0b38: 31 06 00 d1 ; bt_g: sub x17, x17, #1
-0b3c: ad 01 11 8a ; and x13, x13, x17
-0b40: c6 04 00 91 ; add x6, x6, #1
-0b44: 31 00 80 d2 ; movz x17, #1
-0b48: 3f 02 10 eb ; bt_a: cmp x17, x16
-0b4c: 62 01 00 54 ; b.hs bt_d
-0b50: df 00 0e eb ; cmp x6, x14
-0b54: e2 24 00 54 ; b.hs fail
-0b58: df 00 01 eb ; cmp x6, x1
-0b5c: a2 24 00 54 ; b.hs fail
-0b60: 0c 68 66 38 ; ldrb w12, [x0, x6]
-0b64: ad dd 78 d3 ; lsl x13, x13, #8
-0b68: ad 01 0c aa ; orr x13, x13, x12
-0b6c: c6 04 00 91 ; add x6, x6, #1
-0b70: 31 06 00 91 ; add x17, x17, #1
-0b74: f5 ff ff 17 ; b bt_a
+0b0c: 0d 68 66 38
+0b10: 0d 27 00 b4
+0b14: 30 00 80 d2
+0b18: 11 10 80 d2
+0b1c: bf 01 11 ea
+0b20: c1 00 00 54
+0b24: 1f 22 00 f1
+0b28: 42 26 00 54
+0b2c: 31 fe 41 d3
+0b30: 10 06 00 91
+0b34: fa ff ff 17
+0b38: 31 06 00 d1
+0b3c: ad 01 11 8a
+0b40: c6 04 00 91
+0b44: 31 00 80 d2
+0b48: 3f 02 10 eb
+0b4c: 62 01 00 54
+0b50: df 00 0e eb
+0b54: e2 24 00 54
+0b58: df 00 01 eb
+0b5c: a2 24 00 54
+0b60: 0c 68 66 38
+0b64: ad dd 78 d3
+0b68: ad 01 0c aa
+0b6c: c6 04 00 91
+0b70: 31 06 00 91
+0b74: f5 ff ff 17
 ; bt_d - validate track_num 1..0xffffffff, pack into x11 hi32 (lo32 = blk_dur)
-0b78: cd 23 00 b4 ; bt_d: cbz x13, fail
-0b7c: b0 fd 60 d3 ; lsr x16, x13, #32
-0b80: 90 23 00 b5 ; cbnz x16, fail
-0b84: 6b 7d 40 92 ; and x11, x11, #0xffffffff
-0b88: 6b 81 0d aa ; orr x11, x11, x13, lsl #32
+0b78: cd 23 00 b4
+0b7c: b0 fd 60 d3
+0b80: 90 23 00 b5
+0b84: 6b 7d 40 92
+0b88: 6b 81 0d aa
 ; read BE i16 rel_ts + flags byte (3 bytes)
-0b8c: d0 0c 00 91 ; add x16, x6, #3
-0b90: 1f 02 0e eb ; cmp x16, x14
-0b94: e8 22 00 54 ; b.hi fail
-0b98: df 00 01 eb ; cmp x6, x1
-0b9c: a2 22 00 54 ; b.hs fail
-0ba0: 0c 68 66 38 ; ldrb w12, [x0, x6]
-0ba4: c6 04 00 91 ; add x6, x6, #1
-0ba8: df 00 01 eb ; cmp x6, x1
-0bac: 22 22 00 54 ; b.hs fail
-0bb0: 10 68 66 38 ; ldrb w16, [x0, x6]
-0bb4: 0c 22 0c aa ; orr x12, x16, x12, lsl #8
-0bb8: 8c 3d 40 93 ; sxth x12, w12 (sext16 -> i64!)
-0bbc: 8c 01 0a 8b ; add x12, x12, x10 (blk_pts = cl_ts + rel_ts!)
-0bc0: c6 04 00 91 ; add x6, x6, #1
-0bc4: df 00 01 eb ; cmp x6, x1
-0bc8: 42 21 00 54 ; b.hs fail
-0bcc: 10 68 66 38 ; ldrb w16, [x0, x6] (raw flags)
-0bd0: c6 04 00 91 ; add x6, x6, #1
+0b8c: d0 0c 00 91
+0b90: 1f 02 0e eb
+0b94: e8 22 00 54
+0b98: df 00 01 eb
+0b9c: a2 22 00 54
+0ba0: 0c 68 66 38
+0ba4: c6 04 00 91
+0ba8: df 00 01 eb
+0bac: 22 22 00 54
+0bb0: 10 68 66 38
+0bb4: 0c 22 0c aa
+0bb8: 8c 3d 40 93
+0bbc: 8c 01 0a 8b
+0bc0: c6 04 00 91
+0bc4: df 00 01 eb
+0bc8: 42 21 00 54
+0bcc: 10 68 66 38
+0bd0: c6 04 00 91
 ; build rec_flags in x17 (bits: 0=key, 1=inv, 2=disc, 3..4=lac, 5=is_bg, 6=has_dur), lacing in x13
-0bd4: 0d fe 41 d3 ; lsr x13, x16, #1
-0bd8: ad 05 40 92 ; and x13, x13, #3 (lacing 0..3)
-0bdc: 11 fe 43 d3 ; lsr x17, x16, #3
-0be0: 31 02 40 92 ; and x17, x17, #1
-0be4: 31 fa 7f d3 ; lsl x17, x17, #1 (inv<<1)
-0be8: 31 0e 0d aa ; orr x17, x17, x13, lsl #3 (lac<<3)
-0bec: 50 00 00 36 ; tbz w16, #0, bf_nd
-0bf0: 31 02 7e b2 ; orr x17, x17, #4 (disc<<2)
-0bf4: 8f 00 00 37 ; bf_nd: tbnz w15, #0, bf_bg
-0bf8: 10 01 38 36 ; tbz w16, #7, bf_st
-0bfc: 31 02 40 b2 ; orr x17, x17, #1 (SB key)
-0c00: 06 00 00 14 ; b bf_st
-0c04: 31 02 7b b2 ; bf_bg: orr x17, x17, #0x20 (is_bg)
-0c08: 4f 00 08 37 ; tbnz w15, #1, bf_nr
-0c0c: 31 02 40 b2 ; orr x17, x17, #1 (BG key)
-0c10: 4f 00 10 36 ; bf_nr: tbz w15, #2, bf_st
-0c14: 31 02 7a b2 ; orr x17, x17, #0x40 (has_dur)
-0c18: 29 dd 11 aa ; bf_st: orr x9, x9, x17, lsl #55 (store blk_flags in x9[55..61]!)
+0bd4: 0d fe 41 d3
+0bd8: ad 05 40 92
+0bdc: 11 fe 43 d3
+0be0: 31 02 40 92
+0be4: 31 fa 7f d3
+0be8: 31 0e 0d aa
+0bec: 50 00 00 36
+0bf0: 31 02 7e b2
+0bf4: 8f 00 00 37
+0bf8: 10 01 38 36
+0bfc: 31 02 40 b2
+0c00: 06 00 00 14
+0c04: 31 02 7b b2
+0c08: 4f 00 08 37
+0c0c: 31 02 40 b2
+0c10: 4f 00 10 36
+0c14: 31 02 7a b2
+0c18: 29 dd 11 aa
 ; --- dispatch lacing x13 (0=none, 1=xiph, 2=fixed, 3=ebml) ---
-0c1c: 2d 01 00 b5 ; cbnz x13, blk_laced
+0c1c: 2d 01 00 b5
 ; Lacing 0 (None): check rec_cnt < 16384, pack nframes=1 | (len<<32) into x13, b bxe_p2_init!
-0c20: 4f 34 40 b9 ; ldr w15, [x2, #52] (rec_cnt)
-0c24: 10 00 88 d2 ; movz x16, #16384
-0c28: ff 01 10 eb ; cmp x15, x16
-0c2c: 22 1e 00 54 ; b.hs fail
-0c30: cf 01 06 cb ; sub x15, x14, x6 (len)
-0c34: 2d 00 80 d2 ; movz x13, #1 (nframes=1)
-0c38: ad 81 0f aa ; orr x13, x13, x15, lsl #32 (nframes=1 | len<<32)
-0c3c: 92 00 00 14 ; b bxe_p2_init
+0c20: 4f 34 40 b9
+0c24: 10 00 88 d2
+0c28: ff 01 10 eb
+0c2c: 22 1e 00 54
+0c30: cf 01 06 cb
+0c34: 2d 00 80 d2
+0c38: ad 81 0f aa
+0c3c: 92 00 00 14
 ; Lacing 1..3: read num_m1 -> nframes = num_m1 + 1 (1..256), check rec_cnt + nframes <= 16384 & <= cap/32
-0c40: df 00 0e eb ; blk_laced: cmp x6, x14
-0c44: 62 1d 00 54 ; b.hs fail
-0c48: df 00 01 eb ; cmp x6, x1
-0c4c: 22 1d 00 54 ; b.hs fail
-0c50: 0f 68 66 38 ; ldrb w15, [x0, x6] (num_m1)
-0c54: c6 04 00 91 ; add x6, x6, #1
-0c58: ef 05 00 91 ; add x15, x15, #1 (nframes 1..256)
-0c5c: 50 34 40 b9 ; ldr w16, [x2, #52] (rec_cnt)
-0c60: 10 02 0f 8b ; add x16, x16, x15 (rec_cnt + nframes)
-0c64: 11 00 88 d2 ; movz x17, #16384
-0c68: 1f 02 11 eb ; cmp x16, x17
-0c6c: 28 1c 00 54 ; b.hi fail
-0c70: 10 ea 7b d3 ; lsl x16, x16, #5
-0c74: 1f 02 05 eb ; cmp x16, x5
-0c78: c8 1b 00 54 ; b.hi fail
-0c7c: bf 09 00 f1 ; cmp x13, #2 (Fixed?)
-0c80: 01 01 00 54 ; b.ne bl_xe
+0c40: df 00 0e eb
+0c44: 62 1d 00 54
+0c48: df 00 01 eb
+0c4c: 22 1d 00 54
+0c50: 0f 68 66 38
+0c54: c6 04 00 91
+0c58: ef 05 00 91
+0c5c: 50 34 40 b9
+0c60: 10 02 0f 8b
+0c64: 11 00 88 d2
+0c68: 1f 02 11 eb
+0c6c: 28 1c 00 54
+0c70: 10 ea 7b d3
+0c74: 1f 02 05 eb
+0c78: c8 1b 00 54
+0c7c: bf 09 00 f1
+0c80: 01 01 00 54
 ; Fixed-size lacing: q = udiv(rem, nframes), pack nframes | q<<32 into x13, b bxe_p2_init!
-0c84: d0 01 06 cb ; sub x16, x14, x6 (rem)
-0c88: 11 0a cf 9a ; udiv x17, x16, x15 (q)
-0c8c: 2e 7e 0f 9b ; mul x14, x17, x15
-0c90: 1f 02 0e eb ; cmp x16, x14
-0c94: e1 1a 00 54 ; b.ne fail
-0c98: ed 81 11 aa ; orr x13, x15, x17, lsl #32 (nframes | q<<32)
-0c9c: 7a 00 00 14 ; b bxe_p2_init
+0c84: d0 01 06 cb
+0c88: 11 0a cf 9a
+0c8c: 2e 7e 0f 9b
+0c90: 1f 02 0e eb
+0c94: e1 1a 00 54
+0c98: ed 81 11 aa
+0c9c: 7a 00 00 14
 
 ; --- Xiph (1) & EBML (3) lacing: ONE reducible outer loop bxe_lp! ---
 ; x13 = nframes[0..9] | sum[10..31] | prev_sz[32..53] | vlen[54..57]
-0ca0: ed 03 0f aa ; bl_xe: mov x13, x15 (nframes; sum=0, prev_sz=0)
-0ca4: 0e 00 80 d2 ; movz x14, #0 (i = 0)
-0ca8: df fd 03 f1 ; bxe_lp: cmp x14, #255 (explicit constant bound!)
-0cac: 82 0d 00 54 ; b.hs bxe_fin
-0cb0: af 25 40 92 ; and x15, x13, #0x3ff (nframes)
-0cb4: ef 05 00 d1 ; sub x15, x15, #1 (num_m1)
-0cb8: df 01 0f eb ; cmp x14, x15
-0cbc: 02 0d 00 54 ; b.hs bxe_fin
+0ca0: ed 03 0f aa
+0ca4: 0e 00 80 d2
+0ca8: df fd 03 f1
+0cac: 82 0d 00 54
+0cb0: af 25 40 92
+0cb4: ef 05 00 d1
+0cb8: df 01 0f eb
+0cbc: 02 0d 00 54
 ; Xiph/EBML: hoist blk_end -> x16
-0cc0: 30 fd 62 d3 ; lsr x16, x9, #34
-0cc4: 10 52 40 92 ; and x16, x16, #0x1fffff (blk_end)
-0cc8: c9 01 d8 b7 ; tbnz x9, #59, bxe_eb (bit59: 0=Xiph, 1=EBML)
+0cc0: 30 fd 62 d3
+0cc4: 10 52 40 92
+0cc8: c9 01 d8 b7
 ; Xiph cur_sz -> x15
-0ccc: 0f 00 80 d2 ; movz x15, #0 (cur_sz=0)
-0cd0: df 00 10 eb ; bx_i: cmp x6, x16
-0cd4: e2 18 00 54 ; b.hs fail
-0cd8: df 00 01 eb ; cmp x6, x1
-0cdc: a2 18 00 54 ; b.hs fail
-0ce0: 11 68 66 38 ; ldrb w17, [x0, x6]
-0ce4: c6 04 00 91 ; add x6, x6, #1
-0ce8: ef 01 11 8b ; add x15, x15, x17
-0cec: ff 01 10 eb ; cmp x15, x16
-0cf0: 08 18 00 54 ; b.hi fail
-0cf4: 3f fe 03 f1 ; cmp x17, #255
-0cf8: c0 fe ff 54 ; b.eq bx_i
-0cfc: 3e 00 00 14 ; b bxe_st
+0ccc: 0f 00 80 d2
+0cd0: df 00 10 eb
+0cd4: e2 18 00 54
+0cd8: df 00 01 eb
+0cdc: a2 18 00 54
+0ce0: 11 68 66 38
+0ce4: c6 04 00 91
+0ce8: ef 01 11 8b
+0cec: ff 01 10 eb
+0cf0: 08 18 00 54
+0cf4: 3f fe 03 f1
+0cf8: c0 fe ff 54
+0cfc: 3e 00 00 14
 
 ; EBML lacing cur_sz -> x15 (x16 already has blk_end!)
-0d00: df 00 10 eb ; bxe_eb: cmp x6, x16
-0d04: 62 17 00 54 ; b.hs fail
-0d08: df 00 01 eb ; cmp x6, x1
-0d0c: 22 17 00 54 ; b.hs fail
-0d10: 0f 68 66 38 ; ldrb w15, [x0, x6]
-0d14: ef 16 00 b4 ; cbz x15, fail
-0d18: 30 00 80 d2 ; movz x16, #1 (vlen)
-0d1c: 11 10 80 d2 ; movz x17, #0x80 (mask)
-0d20: ff 01 11 ea ; be_l: tst x15, x17
-0d24: c1 00 00 54 ; b.ne be_g
-0d28: 1f 22 00 f1 ; cmp x16, #8
-0d2c: 22 16 00 54 ; b.hs fail
-0d30: 31 fe 41 d3 ; lsr x17, x17, #1
-0d34: 10 06 00 91 ; add x16, x16, #1
-0d38: fa ff ff 17 ; b be_l
-0d3c: 31 06 00 d1 ; be_g: sub x17, x17, #1
-0d40: ef 01 11 8a ; and x15, x15, x17
-0d44: c6 04 00 91 ; add x6, x6, #1
+0d00: df 00 10 eb
+0d04: 62 17 00 54
+0d08: df 00 01 eb
+0d0c: 22 17 00 54
+0d10: 0f 68 66 38
+0d14: ef 16 00 b4
+0d18: 30 00 80 d2
+0d1c: 11 10 80 d2
+0d20: ff 01 11 ea
+0d24: c1 00 00 54
+0d28: 1f 22 00 f1
+0d2c: 22 16 00 54
+0d30: 31 fe 41 d3
+0d34: 10 06 00 91
+0d38: fa ff ff 17
+0d3c: 31 06 00 d1
+0d40: ef 01 11 8a
+0d44: c6 04 00 91
 ; stash vlen (1..8) in x13[54..57] (clear 54..63 via and x13, x13, #0x3fffffffffffff = N=1,immr=0,imms=53!)
-0d48: ad d5 40 92 ; and x13, x13, #0x3fffffffffffff
-0d4c: ad d9 10 aa ; orr x13, x13, x16, lsl #54
-0d50: 30 00 80 d2 ; movz x16, #1 (j=1)
-0d54: 1f 22 00 f1 ; be_a: cmp x16, #8 (explicit bound!)
-0d58: 82 01 00 54 ; b.hs be_d
-0d5c: b1 fd 76 d3 ; lsr x17, x13, #54 (vlen)
-0d60: 1f 02 11 eb ; cmp x16, x17
-0d64: 22 01 00 54 ; b.hs be_d
-0d68: df 00 01 eb ; cmp x6, x1
-0d6c: 22 14 00 54 ; b.hs fail
-0d70: 11 68 66 38 ; ldrb w17, [x0, x6]
-0d74: ef dd 78 d3 ; lsl x15, x15, #8
-0d78: ef 01 11 aa ; orr x15, x15, x17
-0d7c: c6 04 00 91 ; add x6, x6, #1
-0d80: 10 06 00 91 ; add x16, x16, #1
-0d84: f4 ff ff 17 ; b be_a
+0d48: ad d5 40 92
+0d4c: ad d9 10 aa
+0d50: 30 00 80 d2
+0d54: 1f 22 00 f1
+0d58: 82 01 00 54
+0d5c: b1 fd 76 d3
+0d60: 1f 02 11 eb
+0d64: 22 01 00 54
+0d68: df 00 01 eb
+0d6c: 22 14 00 54
+0d70: 11 68 66 38
+0d74: ef dd 78 d3
+0d78: ef 01 11 aa
+0d7c: c6 04 00 91
+0d80: 10 06 00 91
+0d84: f4 ff ff 17
 ; be_d - verify x6 <= blk_end, check all-ones, apply signed bias if i > 0
-0d88: 30 fd 62 d3 ; be_d: lsr x16, x9, #34
-0d8c: 10 52 40 92 ; and x16, x16, #0x1fffff (blk_end)
-0d90: df 00 10 eb ; cmp x6, x16
-0d94: e8 12 00 54 ; b.hi fail
-0d98: b0 fd 76 d3 ; lsr x16, x13, #54 (vlen)
-0d9c: 11 f2 7d d3 ; lsl x17, x16, #3
-0da0: 31 02 10 cb ; sub x17, x17, x16 (7*vlen)
-0da4: 30 00 80 d2 ; movz x16, #1
-0da8: 10 22 d1 9a ; lsl x16, x16, x17
-0dac: 10 06 00 d1 ; sub x16, x16, #1 (all-ones)
-0db0: ff 01 10 eb ; cmp x15, x16
-0db4: e0 11 00 54 ; b.eq fail
-0db8: 2e 01 00 b4 ; cbz x14, be_i0
+0d88: 30 fd 62 d3
+0d8c: 10 52 40 92
+0d90: df 00 10 eb
+0d94: e8 12 00 54
+0d98: b0 fd 76 d3
+0d9c: 11 f2 7d d3
+0da0: 31 02 10 cb
+0da4: 30 00 80 d2
+0da8: 10 22 d1 9a
+0dac: 10 06 00 d1
+0db0: ff 01 10 eb
+0db4: e0 11 00 54
+0db8: 2e 01 00 b4
 ; i > 0: bias = (1 << (7*vlen - 1)) - 1; cur_sz = prev_sz + vint - bias
-0dbc: 31 06 00 d1 ; sub x17, x17, #1
-0dc0: 30 00 80 d2 ; movz x16, #1
-0dc4: 10 22 d1 9a ; lsl x16, x16, x17
-0dc8: 10 06 00 d1 ; sub x16, x16, #1 (bias)
-0dcc: b1 fd 60 d3 ; lsr x17, x13, #32
-0dd0: 31 56 40 92 ; and x17, x17, #0x3fffff (prev_sz)
-0dd4: ef 01 11 8b ; add x15, x15, x17
-0dd8: ef 01 10 cb ; sub x15, x15, x16 (cur_sz)
-0ddc: 30 fd 62 d3 ; be_i0: lsr x16, x9, #34
-0de0: 10 52 40 92 ; and x16, x16, #0x1fffff (blk_end)
-0de4: ff 01 10 eb ; cmp x15, x16
-0de8: 48 10 00 54 ; b.hi fail
+0dbc: 31 06 00 d1
+0dc0: 30 00 80 d2
+0dc4: 10 22 d1 9a
+0dc8: 10 06 00 d1
+0dcc: b1 fd 60 d3
+0dd0: 31 56 40 92
+0dd4: ef 01 11 8b
+0dd8: ef 01 10 cb
+0ddc: 30 fd 62 d3
+0de0: 10 52 40 92
+0de4: ff 01 10 eb
+0de8: 48 10 00 54
 ; store prev_sz (x15) into x13[32..53] (clear bits 32..63 via and #0xffffffff!)
-0dec: ad 7d 40 92 ; and x13, x13, #0xffffffff
-0df0: ad 81 0f aa ; orr x13, x13, x15, lsl #32
+0dec: ad 7d 40 92
+0df0: ad 81 0f aa
 ; Shared tail of bxe_lp (cur_sz in x15): sum += cur_sz, check <= blk_end, store 4B LE cur_sz into rec[(rec_cnt+i)*32+20]
-0df4: b0 fd 4a d3 ; bxe_st: lsr x16, x13, #10
-0df8: 10 56 40 92 ; and x16, x16, #0x3fffff (sum)
-0dfc: 10 02 0f 8b ; add x16, x16, x15 (new sum)
-0e00: 31 fd 62 d3 ; lsr x17, x9, #34
-0e04: 31 52 40 92 ; and x17, x17, #0x1fffff (blk_end)
-0e08: 1f 02 11 eb ; cmp x16, x17
-0e0c: 28 0f 00 54 ; b.hi fail
+0df4: b0 fd 4a d3
+0df8: 10 56 40 92
+0dfc: 10 02 0f 8b
+0e00: 31 fd 62 d3
+0e04: 31 52 40 92
+0e08: 1f 02 11 eb
+0e0c: 28 0f 00 54
 ; write new sum (x16) back into x13[10..31] (clear bits 10..31: N=1, immr=32, imms=41 -> 0xffffffff000003ff!)
-0e10: ad a5 60 92 ; and x13, x13, #0xffffffff000003ff
-0e14: ad 29 10 aa ; orr x13, x13, x16, lsl #10
+0e10: ad a5 60 92
+0e14: ad 29 10 aa
 ; write 4-byte LE x15 into rec[(rec_cnt + x14)*32 + 20..23] using ONLY x15..x17 (preserves x14!)
-0e18: 10 00 80 d2 ; movz x16, #0 (b = 0..3)
-0e1c: 1f 12 00 f1 ; st_w4: cmp x16, #4
-0e20: a2 01 00 54 ; b.hs st_w4d
-0e24: 51 34 40 b9 ; ldr w17, [x2, #52]
-0e28: 31 02 0e 8b ; add x17, x17, x14
-0e2c: 31 36 40 92 ; and x17, x17, #0x3fff
-0e30: 31 ea 7b d3 ; lsl x17, x17, #5
-0e34: 31 52 00 91 ; add x17, x17, #20
-0e38: 31 02 10 8b ; add x17, x17, x16
-0e3c: 3f 02 05 eb ; cmp x17, x5
-0e40: 82 0d 00 54 ; b.hs fail
-0e44: 8f 68 31 38 ; strb w15, [x4, x17]
-0e48: ef fd 48 d3 ; lsr x15, x15, #8
-0e4c: 10 06 00 91 ; add x16, x16, #1
-0e50: f3 ff ff 17 ; b st_w4
-0e54: ce 05 00 91 ; st_w4d: add x14, x14, #1
-0e58: 94 ff ff 17 ; b bxe_lp
+0e18: 10 00 80 d2
+0e1c: 1f 12 00 f1
+0e20: a2 01 00 54
+0e24: 51 34 40 b9
+0e28: 31 02 0e 8b
+0e2c: 31 36 40 92
+0e30: 31 ea 7b d3
+0e34: 31 52 00 91
+0e38: 31 02 10 8b
+0e3c: 3f 02 05 eb
+0e40: 82 0d 00 54
+0e44: 8f 68 31 38
+0e48: ef fd 48 d3
+0e4c: 10 06 00 91
+0e50: f3 ff ff 17
+0e54: ce 05 00 91
+0e58: 94 ff ff 17
 
 ; bxe_fin - last_sz = (blk_end - x6) - sum -> stash last_sz in x13[32..53]!! (NO NEED TO WRITE LAST_SZ TO MEMORY!!)
 ; WAIT A SECOND!! CHECK THAT!!
 ; In bxe_p2, for i == nframes - 1 (last frame), OR even simpler: write last_sz to memory? NO, stashing last_sz in x13[32..53] means bxe_fin is ONLY 9 INSTRUCTIONS (saves 18 instructions = 72 BYTES!!)!
-0e5c: 30 fd 62 d3 ; bxe_fin: lsr x16, x9, #34
-0e60: 10 52 40 92 ; and x16, x16, #0x1fffff (blk_end)
-0e64: 10 02 06 cb ; sub x16, x16, x6 (rem)
-0e68: b1 fd 4a d3 ; lsr x17, x13, #10
-0e6c: 31 56 40 92 ; and x17, x17, #0x3fffff (sum)
-0e70: 3f 02 10 eb ; cmp x17, x16
-0e74: e8 0b 00 54 ; b.hi fail
-0e78: 10 02 11 cb ; sub x16, x16, x17 (last_sz)
-0e7c: ad 25 40 92 ; and x13, x13, #0x3ff (keep nframes)
-0e80: ad 81 10 aa ; orr x13, x13, x16, lsl #32 (nframes | last_sz<<32!)
+0e5c: 30 fd 62 d3
+0e60: 10 52 40 92
+0e64: 10 02 06 cb
+0e68: b1 fd 4a d3
+0e6c: 31 56 40 92
+0e70: 3f 02 10 eb
+0e74: e8 0b 00 54
+0e78: 10 02 11 cb
+0e7c: ad 25 40 92
+0e80: ad 81 10 aa
 
 ; === Unified Packet Emitter Pass 2 (ALL 4 lacing modes!) ===
 ; x13 = nframes[0..9] | fixed_or_last_sz[32..63]; x14 = i (0..nframes-1, NEVER clobbered!)
-0e84: 0e 00 80 d2 ; bxe_p2_init: movz x14, #0 (i = 0)
-0e88: df 01 04 f1 ; bxe_p2: cmp x14, #256 (explicit constant bound!)
-0e8c: 42 09 00 54 ; b.hs blk_done
-0e90: af 25 40 92 ; and x15, x13, #0x3ff (nframes)
-0e94: df 01 0f eb ; cmp x14, x15
-0e98: e2 08 00 54 ; b.hs blk_done
-0e9c: ef 05 00 d1 ; sub x15, x15, #1 (nframes - 1)
-0ea0: df 01 0f eb ; cmp x14, x15
-0ea4: 40 02 00 54 ; b.eq p2_sz_hi
-0ea8: 29 02 d0 b6 ; tbz x9, #58, p2_sz_hi
+0e84: 0e 00 80 d2
+0e88: df 01 04 f1
+0e8c: 42 09 00 54
+0e90: af 25 40 92
+0e94: df 01 0f eb
+0e98: e2 08 00 54
+0e9c: ef 05 00 d1
+0ea0: df 01 0f eb
+0ea4: 40 02 00 54
+0ea8: 29 02 d0 b6
 ; read 4B LE sz from records_out[rec_cnt*32 + 23..20] using ONLY x15..x17 (preserves x14!)
-0eac: 0f 00 80 d2 ; movz x15, #0 (sz=0)
-0eb0: 10 00 80 d2 ; movz x16, #0 (b=0..3)
-0eb4: 1f 12 00 f1 ; p2_r4: cmp x16, #4
-0eb8: c2 01 00 54 ; b.hs p2_emit
-0ebc: 51 34 40 b9 ; ldr w17, [x2, #52] (rec_cnt)
-0ec0: 31 36 40 92 ; and x17, x17, #0x3fff
-0ec4: 31 ea 7b d3 ; lsl x17, x17, #5
-0ec8: 31 5e 00 91 ; add x17, x17, #23
-0ecc: 31 02 10 cb ; sub x17, x17, x16 (base + 23 - b >= 20!)
-0ed0: 3f 02 05 eb ; cmp x17, x5
-0ed4: e2 08 00 54 ; b.hs fail
-0ed8: 91 68 71 38 ; ldrb w17, [x4, x17]
-0edc: ef dd 78 d3 ; lsl x15, x15, #8
-0ee0: ef 01 11 aa ; orr x15, x15, x17
-0ee4: 10 06 00 91 ; add x16, x16, #1
-0ee8: f3 ff ff 17 ; b p2_r4
-0eec: af fd 60 d3 ; p2_sz_hi: lsr x15, x13, #32 (sz)
+0eac: 0f 00 80 d2
+0eb0: 10 00 80 d2
+0eb4: 1f 12 00 f1
+0eb8: c2 01 00 54
+0ebc: 51 34 40 b9
+0ec0: 31 36 40 92
+0ec4: 31 ea 7b d3
+0ec8: 31 5e 00 91
+0ecc: 31 02 10 cb
+0ed0: 3f 02 05 eb
+0ed4: e2 08 00 54
+0ed8: 91 68 71 38
+0edc: ef dd 78 d3
+0ee0: ef 01 11 aa
+0ee4: 10 06 00 91
+0ee8: f3 ff ff 17
+0eec: af fd 60 d3
 ; p2_emit - stash sz (x15) in x9[34..54], emit 32B Packet record via ONE 32-byte loop x16 = 0..31 (preserves x14!)
-0ef0: 29 a9 49 92 ; p2_emit: and x9, x9, #~(0x1fffff<<34)
-0ef4: ef 51 40 92 ; and x15, x15, #0x1fffff
-0ef8: 29 89 0f aa ; orr x9, x9, x15, lsl #34 (sz)
-0efc: 10 00 80 d2 ; movz x16, #0 (byte 0..31)
-0f00: 1f 82 00 f1 ; pe_bl: cmp x16, #32
-0f04: 22 04 00 54 ; b.hs pe_dn
-0f08: 90 00 00 b5 ; cbnz x16, pe_c8
-0f0c: 6f 7d 60 92 ; and x15, x11, #0xffffffff00000000
-0f10: ef 01 40 b2 ; orr x15, x15, #1 (word0)
-0f14: 13 00 00 14 ; b pe_st
-0f18: 1f 22 00 f1 ; pe_c8: cmp x16, #8
-0f1c: 61 00 00 54 ; b.ne pe_c16
-0f20: ef 03 0c aa ; mov x15, x12 (word1)
-0f24: 0f 00 00 14 ; b pe_st
-0f28: 1f 42 00 f1 ; pe_c16: cmp x16, #16
-0f2c: c1 00 00 54 ; b.ne pe_c24
-0f30: 2f fd 62 d3 ; lsr x15, x9, #34
-0f34: ef 51 40 92 ; and x15, x15, #0x1fffff (sz)
-0f38: ef 7d 60 d3 ; lsl x15, x15, #32
-0f3c: ef 01 06 aa ; orr x15, x15, x6 (word2)
-0f40: 08 00 00 14 ; b pe_st
-0f44: 1f 62 00 f1 ; pe_c24: cmp x16, #24
-0f48: c1 00 00 54 ; b.ne pe_st
-0f4c: 2f fd 77 d3 ; lsr x15, x9, #55
-0f50: ef 19 40 92 ; and x15, x15, #0x7f (blk_flags)
-0f54: 4e 00 00 b4 ; cbz x14, pe_st_w3
-0f58: ef 01 78 b2 ; orr x15, x15, #0x100
-0f5c: ef 81 0b aa ; pe_st_w3: orr x15, x15, x11, lsl #32 (word3)
-0f60: 51 34 40 b9 ; pe_st: ldr w17, [x2, #52] (rec_cnt)
-0f64: 31 36 40 92 ; and x17, x17, #0x3fff
-0f68: 31 ea 7b d3 ; lsl x17, x17, #5
-0f6c: 31 02 10 8b ; add x17, x17, x16
-0f70: 3f 02 05 eb ; cmp x17, x5
-0f74: e2 03 00 54 ; b.hs fail
-0f78: 8f 68 31 38 ; strb w15, [x4, x17]
-0f7c: ef fd 48 d3 ; lsr x15, x15, #8
-0f80: 10 06 00 91 ; add x16, x16, #1
-0f84: df ff ff 17 ; b pe_bl
+0ef0: 29 a9 49 92
+0ef4: ef 51 40 92
+0ef8: 29 89 0f aa
+0efc: 10 00 80 d2
+0f00: 1f 82 00 f1
+0f04: 22 04 00 54
+0f08: 90 00 00 b5
+0f0c: 6f 7d 60 92
+0f10: ef 01 40 b2
+0f14: 13 00 00 14
+0f18: 1f 22 00 f1
+0f1c: 61 00 00 54
+0f20: ef 03 0c aa
+0f24: 0f 00 00 14
+0f28: 1f 42 00 f1
+0f2c: c1 00 00 54
+0f30: 2f fd 62 d3
+0f34: ef 51 40 92
+0f38: ef 7d 60 d3
+0f3c: ef 01 06 aa
+0f40: 08 00 00 14
+0f44: 1f 62 00 f1
+0f48: c1 00 00 54
+0f4c: 2f fd 77 d3
+0f50: ef 19 40 92
+0f54: 4e 00 00 b4
+0f58: ef 01 78 b2
+0f5c: ef 81 0b aa
+0f60: 51 34 40 b9
+0f64: 31 36 40 92
+0f68: 31 ea 7b d3
+0f6c: 31 02 10 8b
+0f70: 3f 02 05 eb
+0f74: e2 03 00 54
+0f78: 8f 68 31 38
+0f7c: ef fd 48 d3
+0f80: 10 06 00 91
+0f84: df ff ff 17
 ; pe_dn - advance x6 += sz, rec_cnt++, pkt_cnt++, x14++, b bxe_p2
-0f88: 2f fd 62 d3 ; pe_dn: lsr x15, x9, #34
-0f8c: ef 51 40 92 ; and x15, x15, #0x1fffff (sz)
-0f90: c6 00 0f 8b ; add x6, x6, x15 (blk_pos += sz)
-0f94: 4f 34 40 b9 ; ldr w15, [x2, #52]
-0f98: ef 05 00 91 ; add x15, x15, #1
-0f9c: 4f 34 00 b9 ; str w15, [x2, #52] (rec_cnt++)
-0fa0: 4f 2c 40 b9 ; ldr w15, [x2, #44]
-0fa4: ef 05 00 91 ; add x15, x15, #1
-0fa8: 4f 2c 00 b9 ; str w15, [x2, #44] (pkt_cnt++)
-0fac: ce 05 00 91 ; add x14, x14, #1
-0fb0: b6 ff ff 17 ; b bxe_p2
+0f88: 2f fd 62 d3
+0f8c: ef 51 40 92
+0f90: c6 00 0f 8b
+0f94: 4f 34 40 b9
+0f98: ef 05 00 91
+0f9c: 4f 34 00 b9
+0fa0: 4f 2c 40 b9
+0fa4: ef 05 00 91
+0fa8: 4f 2c 00 b9
+0fac: ce 05 00 91
+0fb0: b6 ff ff 17
 
 ; blk_done - restore outer x6 from x9[13..33]
-0fb4: 26 fd 4d d3 ; blk_done: lsr x6, x9, #13
-0fb8: c6 50 40 92 ; and x6, x6, #0x1fffff
-0fbc: 04 00 00 14 ; b lp_nx
+0fb4: 26 fd 4d d3
+0fb8: c6 50 40 92
+0fbc: 04 00 00 14
 
 ; === skip_known, skip_elem, lp_nx, done, fail ===
-0fc0: df 05 00 b1 ; skip_known: cmn x14, #1
-0fc4: 60 01 00 54 ; b.eq fail
-0fc8: c6 00 0e 8b ; skip_elem: add x6, x6, x14
-0fcc: c6 54 40 92 ; lp_nx: and x6, x6, #0x3fffff (keep x6 bounded int!)
-0fd0: e7 04 00 91 ; add x7, x7, #1
-0fd4: 22 fc ff 17 ; b lp
+0fc0: df 05 00 b1
+0fc4: 60 01 00 54
+0fc8: c6 00 0e 8b
+0fcc: c6 54 40 92
+0fd0: e7 04 00 91
+0fd4: 22 fc ff 17
 
 ; done - verify in_seg (x8 bit63) && doctype != 0, clear temp info_out[60], return rec_cnt
-0fd8: c8 00 f8 b6 ; done: tbz x8, #63, fail
-0fdc: 4d 20 40 b9 ; ldr w13, [x2, #32] (doctype)
-0fe0: 8d 00 00 b4 ; cbz x13, fail
-0fe4: 5f 3c 00 b9 ; str wzr, [x2, #60] (clear temp seg_end!)
-0fe8: 40 34 40 b9 ; ldr w0, [x2, #52] (return rec_cnt)
-0fec: c0 03 5f d6 ; ret
+0fd8: c8 00 f8 b6
+0fdc: 4d 20 40 b9
+0fe0: 8d 00 00 b4
+0fe4: 5f 3c 00 b9
+0fe8: 40 34 40 b9
+0fec: c0 03 5f d6
 
 ; fail
-0ff0: 00 00 80 92 ; fail: movn x0, #0 (-1)
-0ff4: c0 03 5f d6 ; ret
+0ff0: 00 00 80 92
+0ff4: c0 03 5f d6
 
 
 

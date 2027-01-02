@@ -1,6 +1,6 @@
 ; quic/long_pkt_type (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b0 (0..255) -> rax = 2-bit RFC 9000 §17.2 Long Packet Type ((b0 >> 4) & 3: 0=Initial, 1=0-RTT, 2=Handshake, 3=Retry)
-0000: 89 f8    ; mov eax, edi
-0002: c1 e8 04 ; shr eax, 4
-0005: 83 e0 03 ; and eax, 3
-0008: c3       ; ret
+0000: 89 f8
+0002: c1 e8 04
+0005: 83 e0 03
+0008: c3

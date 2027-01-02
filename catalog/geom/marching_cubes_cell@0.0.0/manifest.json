@@ -135,7 +135,7 @@
           {
             "id": "geom/mc_edge_interp",
             "version": "0.0.0",
-            "bundle_digest": "sha256:b5e5fcf5f32915bd0baeb2c43f80c0f55841ae9adcc89e347961047302618543"
+            "bundle_digest": "sha256:b3bbbc5fca2c9f178679ea5bca1a63cf004f0edc264a9202ca3d969536785547"
           }
         ]
       },
@@ -143,9 +143,9 @@
       "files": {
         "intent.md": "sha256:d1feb27ae6e61da70f2f030dd56d5c8649b121b123ece9bfcd68c01bc5c94099",
         "tests/public.json": "sha256:667b9c35f4eff512e14d41603c41241a36477a437174ece31eec28162ae57830",
-        "x86_64/code.hex": "sha256:837ad8df867566f3a9ca1a99901b75ad17063a6e7ed529145bde09a660d0f5a6"
+        "x86_64/code.hex": "sha256:f88fab916d270d0404fc8926103b869a224d433c7df1cbcf92fb366c8c68c5c6"
       },
-      "bundle_digest": "sha256:149e8cd2779eb88fb848ad47aa50e21c6cd91ec0f7a16711706f37762143e8b2",
+      "bundle_digest": "sha256:2d94f314edb9f74165846eb67b46535e875b89c67714656e7b593d055848b2ac",
       "tests_digest": "sha256:b567212948d663e9e4fd3c2b82af53d8db5d945fee15ec719ab8251985d7e6a5"
     },
     "arm64": {
@@ -310,17 +310,17 @@
           {
             "id": "geom-arm64/mc_edge_interp",
             "version": "0.0.0",
-            "bundle_digest": "sha256:05d22af48ef3d3cd7b70c49cfbb692ebc6ddda181de37fea9807f8191c8f48a7"
+            "bundle_digest": "sha256:dc869ca9074648421810db88fdeda6a1defb0ef2eb2b5a18d79a557097fb061c"
           }
         ]
       },
       "proof_notes": "Verified arm64 watertight 6-Kuhn-tetrahedra voxel isosurface polygonizer (Tier 2, 1e-5).",
       "files": {
-        "arm64/code.hex": "sha256:4cf5652b156ebaa102819fa3aadffd0ff1ce457f40dca36c04af238fdc7b420c",
+        "arm64/code.hex": "sha256:283c26314b23f26ce6a474fe9451db76cc9ac4ecd894e0923bcca4ba1ab53d76",
         "intent.md": "sha256:d1feb27ae6e61da70f2f030dd56d5c8649b121b123ece9bfcd68c01bc5c94099",
         "tests/public.json": "sha256:667b9c35f4eff512e14d41603c41241a36477a437174ece31eec28162ae57830"
       },
-      "bundle_digest": "sha256:eb62eaca1f5f17bc9027a5c2ae8f96e8bf714b65a7c0a55593149a1fd0882ba7",
+      "bundle_digest": "sha256:1d144017aafee5d9344af98b6ad2da3fb2c23573fd4ed7fad4d7c6d3cf6cbbd8",
       "tests_digest": "sha256:b567212948d663e9e4fd3c2b82af53d8db5d945fee15ec719ab8251985d7e6a5"
     },
     "wasm32": {
@@ -374,17 +374,17 @@
           {
             "id": "geom-wasm/mc_edge_interp",
             "version": "0.0.0",
-            "bundle_digest": "sha256:0fe3dc2894c83f0d4a7e6000777830f28cf8b82fdf7d666f918a8d5671aee0c7"
+            "bundle_digest": "sha256:09182dad88eee4e0ece5aa6925d5ec1a0552fa1fb0df4e2851bc823b33f3b8b5"
           }
         ]
       },
       "proof_notes": "Verified wasm32 watertight 6-Kuhn-tetrahedra voxel isosurface polygonizer (Tier 2, 1e-5).",
       "files": {
         "intent.md": "sha256:d1feb27ae6e61da70f2f030dd56d5c8649b121b123ece9bfcd68c01bc5c94099",
-        "wasm32/code.hex": "sha256:7f29de45135ecafd9618314d9f13da6c0863a71bd6d1bbe3347749dad84fab3c",
+        "wasm32/code.hex": "sha256:8113a00f2cf5d44a0589217781d995ad6a66409d8462164e89c7acba5573d4c0",
         "wasm32/tests/public.json": "sha256:ee555a1d648bc014c79ec40f2240364f60f89982d2e43cfa627995ad6bc567af"
       },
-      "bundle_digest": "sha256:0b2d9a6d89281143efb30f57fd51b7d63549034fe955a3525c523527c7cc9e63",
+      "bundle_digest": "sha256:9355211b7052370656d393cc2d54453780b2a49335d3f387755f0247c0f968a0",
       "tests_digest": "sha256:a4350da7d9161f7463921e207c030ea75606d4353a8cd122b25a06c4a3fac5a6"
     }
   }

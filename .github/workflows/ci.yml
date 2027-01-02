@@ -170,11 +170,10 @@ jobs:
             write_output catalog_changed "false"
           fi
           catalog_json="$(emit_catalog_paths_json)"
-          if [ "${#catalog_json}" -gt 524288 ]; then
-            # One step output is limited to 1 MiB. Failing here is deliberate: a truncated list
-            # would verify a subset of the bundles while the gate reported a pass.
-            echo "the changed catalog path list is too large for one step output (${#catalog_json} bytes); split the change" >&2
-            exit 1
+          if [ "${#catalog_json}" -gt 65536 ]; then
+            # Linux execve caps a single environment variable at 128 KiB, so large catalog-wide
+            # diffs verify every catalog bundle instead of passing the path list through env.
+            catalog_json="all"
           fi
           if [ "$seen_any" != "true" ]; then
             write_output run_ci "true"
@@ -1303,10 +1302,15 @@ jobs:
             echo "the changed-path list is missing from the classification" >&2
             exit 1
           fi
-          # The list is JSON, so it is decoded here and never split, joined, or echoed as text.
-          printf '%s' "$CATALOG_PATHS_JSON" > "$paths_file"
-          echo "catalog_changed=$CATALOG_CHANGED; $(node -e 'process.stdout.write(String(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).length))' "$paths_file") changed catalog path(s)"
-          node scripts/catalog-verify-shard.ts --no-cache --paths-json "$paths_file" --json > /tmp/catalog-verify-changed.json
+          if [ "$CATALOG_PATHS_JSON" = "all" ]; then
+            echo "catalog_changed=$CATALOG_CHANGED (path list exceeded env limit, verifying all catalog bundles)"
+            node scripts/catalog-verify-shard.ts --no-cache --json > /tmp/catalog-verify-changed.json
+          else
+            # The list is JSON, so it is decoded here and never split, joined, or echoed as text.
+            printf '%s' "$CATALOG_PATHS_JSON" > "$paths_file"
+            echo "catalog_changed=$CATALOG_CHANGED; $(node -e 'process.stdout.write(String(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).length))' "$paths_file") changed catalog path(s)"
+            node scripts/catalog-verify-shard.ts --no-cache --paths-json "$paths_file" --json > /tmp/catalog-verify-changed.json
+          fi
           node -e '
             const fs = require("node:fs");
             const r = JSON.parse(fs.readFileSync("/tmp/catalog-verify-changed.json", "utf8"));

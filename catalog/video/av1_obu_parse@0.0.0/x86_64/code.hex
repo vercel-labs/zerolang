@@ -2,219 +2,219 @@
 ; rdi=buf(buf_len), rsi=buf_len(1..65536), rdx=pos(0..buf_len-1), rcx=out_obu(48B) -> rax (next_pos or -1)
 ; Stack (16B): [0]=wbits, [8]=hbits
 ; Registers - r8=p, r9=obu_type, r10=pay_off, r11=pay_sz, r12=next_pos, r13=bit_pos, r14=stage, r15=acc
-0000: 53                            ; push rbx
-0001: 55                            ; push rbp
-0002: 41 54                         ; push r12
-0004: 41 55                         ; push r13
-0006: 41 56                         ; push r14
-0008: 41 57                         ; push r15
-000a: 48 83 ec 10                   ; sub rsp, 16
-000e: 48 83 fe 01                   ; cmp rsi, 1
-0012: 0f 82 da 02 00 00             ; jb ret_err ; -> 0x2f2
-0018: 48 81 fe 00 00 01 00          ; cmp rsi, 65536
-001f: 0f 87 cd 02 00 00             ; ja ret_err ; -> 0x2f2
-0025: 48 39 f2                      ; cmp rdx, rsi
-0028: 0f 83 c4 02 00 00             ; jae ret_err ; -> 0x2f2
-002e: 31 c0                         ; xor eax, eax
-0030: 48 89 01                      ; mov qword [rcx], rax
-0033: 48 89 41 08                   ; mov qword [rcx+8], rax
-0037: 48 89 41 10                   ; mov qword [rcx+16], rax
-003b: 48 89 41 18                   ; mov qword [rcx+24], rax
-003f: 48 89 41 20                   ; mov qword [rcx+32], rax
-0043: 48 89 41 28                   ; mov qword [rcx+40], rax
-0047: 49 89 d0                      ; mov r8, rdx ; p = pos
-004a: 49 39 f0                      ; cmp r8, rsi ; full-width EOF check
-004d: 0f 83 9f 02 00 00             ; jae ret_err ; -> 0x2f2
-0053: 4c 89 c0                      ; mov rax, r8
-0056: 25 ff ff 00 00                ; and eax, 0xffff ; tag="int" [0..65535]
-005b: 48 39 f0                      ; cmp rax, rsi
-005e: 0f 83 8e 02 00 00             ; jae ret_err ; -> 0x2f2
-0064: 0f b6 1c 07                   ; movzx ebx, byte [rdi+rax] ; b0
-0068: 49 ff c0                      ; inc r8
-006b: f6 c3 80                      ; test bl, 0x80
-006e: 0f 85 7e 02 00 00             ; jnz ret_err ; -> 0x2f2
-0074: 89 d8                         ; mov eax, ebx
-0076: c1 e8 03                      ; shr eax, 3
-0079: 83 e0 0f                      ; and eax, 15
-007c: 49 89 c1                      ; mov r9, rax ; obu_type
-007f: 48 85 c0                      ; test rax, rax
-0082: 0f 84 6a 02 00 00             ; jz ret_err ; -> 0x2f2
-0088: 48 83 f8 09                   ; cmp rax, 9
-008c: 72 0a                         ; jb ot_ok ; -> 0x098
-008e: 48 83 f8 0e                   ; cmp rax, 14
-0092: 0f 86 5a 02 00 00             ; jbe ret_err ; -> 0x2f2
-0098: 44 89 09                      ; ot_ok: mov dword [rcx], r9d
-009b: 89 d8                         ; mov eax, ebx
-009d: c1 e8 02                      ; shr eax, 2
-00a0: 83 e0 01                      ; and eax, 1
-00a3: 89 41 04                      ; mov dword [rcx+4], eax
-00a6: 89 dd                         ; mov ebp, ebx
-00a8: c1 ed 01                      ; shr ebp, 1
-00ab: 83 e5 01                      ; and ebp, 1
-00ae: 89 69 08                      ; mov dword [rcx+8], ebp
-00b1: 85 c0                         ; test eax, eax
-00b3: 0f 84 40 00 00 00             ; jz ext_dn ; -> 0x0f9
-00b9: 49 39 f0                      ; cmp r8, rsi ; full-width EOF check before ext byte
-00bc: 0f 83 30 02 00 00             ; jae ret_err ; -> 0x2f2
-00c2: 4c 89 c0                      ; mov rax, r8
-00c5: 25 ff ff 00 00                ; and eax, 0xffff
-00ca: 48 39 f0                      ; cmp rax, rsi
-00cd: 0f 83 1f 02 00 00             ; jae ret_err ; -> 0x2f2
-00d3: 0f b6 1c 07                   ; movzx ebx, byte [rdi+rax] ; b1
-00d7: 49 ff c0                      ; inc r8
-00da: f6 c3 07                      ; test bl, 7
-00dd: 0f 85 0f 02 00 00             ; jnz ret_err ; -> 0x2f2
-00e3: 89 d8                         ; mov eax, ebx
-00e5: c1 e8 05                      ; shr eax, 5
-00e8: 83 e0 07                      ; and eax, 7
-00eb: 89 41 0c                      ; mov dword [rcx+12], eax
-00ee: 89 d8                         ; mov eax, ebx
-00f0: c1 e8 03                      ; shr eax, 3
-00f3: 83 e0 03                      ; and eax, 3
-00f6: 89 41 10                      ; mov dword [rcx+16], eax
-00f9: 85 ed                         ; ext_dn: test ebp, ebp
-00fb: 0f 84 8b 00 00 00             ; jz no_sz ; -> 0x18c
-0101: 45 31 db                      ; xor r11d, r11d ; pay_sz = 0
-0104: 45 31 f6                      ; xor r14d, r14d ; i = 0
-0107: 45 31 ff                      ; xor r15d, r15d ; done = 0
-010a: 49 83 fe 08                   ; lb_lp: cmp r14, 8
-010e: 0f 83 6d 00 00 00             ; jae lb_dn ; -> 0x181
-0114: 49 39 f0                      ; cmp r8, rsi ; full-width EOF check before leb128 byte
-0117: 0f 83 d5 01 00 00             ; jae ret_err ; -> 0x2f2
-011d: 4c 89 c0                      ; mov rax, r8
-0120: 25 ff ff 00 00                ; and eax, 0xffff
-0125: 48 39 f0                      ; cmp rax, rsi
-0128: 0f 83 c4 01 00 00             ; jae ret_err ; -> 0x2f2
-012e: 0f b6 1c 07                   ; movzx ebx, byte [rdi+rax]
-0132: 49 ff c0                      ; inc r8
-0135: 49 83 fe 04                   ; cmp r14, 4
-0139: 75 09                         ; jne lb_c5 ; -> 0x144
-013b: f6 c3 70                      ; test bl, 0x70
-013e: 0f 85 ae 01 00 00             ; jnz ret_err ; -> 0x2f2
-0144: 49 83 fe 05                   ; lb_c5: cmp r14, 5
-0148: 72 0b                         ; jb lb_acc ; -> 0x155
-014a: f6 c3 7f                      ; test bl, 0x7f
-014d: 0f 85 9f 01 00 00             ; jnz ret_err ; -> 0x2f2
-0153: eb 17                         ; jmp lb_end ; -> 0x16c
-0155: 89 d8                         ; lb_acc: mov eax, ebx
-0157: 83 e0 7f                      ; and eax, 0x7f
-015a: 48 89 0c 24                   ; mov qword [rsp], rcx
-015e: 49 6b ce 07                   ; imul rcx, r14, 7
-0162: 48 d3 e0                      ; shl rax, cl
-0165: 48 8b 0c 24                   ; mov rcx, qword [rsp]
-0169: 49 09 c3                      ; or r11, rax
-016c: f6 c3 80                      ; lb_end: test bl, 0x80
-016f: 75 08                         ; jnz lb_nx ; -> 0x179
-0171: 41 bf 01 00 00 00             ; mov r15d, 1
-0177: eb 08                         ; jmp lb_dn ; -> 0x181
-0179: 49 ff c6                      ; lb_nx: inc r14
-017c: e9 89 ff ff ff                ; jmp lb_lp ; -> 0x10a
-0181: 4d 85 ff                      ; lb_dn: test r15, r15
-0184: 0f 84 68 01 00 00             ; jz ret_err ; -> 0x2f2
-018a: eb 0f                         ; jmp sz_ok ; -> 0x19b
-018c: 49 39 f0                      ; no_sz: cmp r8, rsi ; full-width no-underflow guard
-018f: 0f 87 5d 01 00 00             ; ja ret_err ; -> 0x2f2
-0195: 49 89 f3                      ; mov r11, rsi
-0198: 4d 29 c3                      ; sub r11, r8
-019b: 4d 89 c2                      ; sz_ok: mov r10, r8 ; pay_off
-019e: 49 39 f2                      ; cmp r10, rsi ; full-width no-underflow guard
-01a1: 0f 87 4b 01 00 00             ; ja ret_err ; -> 0x2f2
-01a7: 48 89 f0                      ; mov rax, rsi
-01aa: 4c 29 d0                      ; sub rax, r10
-01ad: 49 39 c3                      ; cmp r11, rax
-01b0: 0f 87 3c 01 00 00             ; ja ret_err ; -> 0x2f2
-01b6: 4f 8d 24 1a                   ; lea r12, [r10+r11] ; next_pos
-01ba: 44 89 51 14                   ; mov dword [rcx+20], r10d
-01be: 44 89 59 18                   ; mov dword [rcx+24], r11d
-01c2: 44 89 61 1c                   ; mov dword [rcx+28], r12d
-01c6: 49 83 f9 01                   ; cmp r9, 1
-01ca: 0f 85 10 01 00 00             ; jne ret_ok ; -> 0x2e0
-01d0: 49 83 fb 04                   ; cmp r11, 4
-01d4: 0f 82 18 01 00 00             ; jb ret_err ; truncated seq hdr (<4B) -> error ; -> 0x2f2
-01da: 49 39 f2                      ; cmp r10, rsi ; full-width EOF check before seq hdr b0
-01dd: 0f 83 0f 01 00 00             ; jae ret_err ; -> 0x2f2
-01e3: 4c 89 d0                      ; mov rax, r10
-01e6: 25 ff ff 00 00                ; and eax, 0xffff
-01eb: 48 39 f0                      ; cmp rax, rsi
-01ee: 0f 83 fe 00 00 00             ; jae ret_err ; -> 0x2f2
-01f4: 0f b6 1c 07                   ; movzx ebx, byte [rdi+rax]
-01f8: 89 d8                         ; mov eax, ebx
-01fa: c1 e8 05                      ; shr eax, 5
-01fd: 48 83 f8 02                   ; cmp rax, 2
-0201: 0f 87 eb 00 00 00             ; ja ret_err ; -> 0x2f2
-0207: 89 41 20                      ; mov dword [rcx+32], eax
-020a: 89 d8                         ; mov eax, ebx
-020c: c1 e8 03                      ; shr eax, 3
-020f: 83 e0 01                      ; and eax, 1
-0212: 89 41 24                      ; mov dword [rcx+36], eax
-0215: 85 c0                         ; test eax, eax
-0217: 0f 84 c3 00 00 00             ; jz ret_ok ; -> 0x2e0
-021d: 41 bd 0a 00 00 00             ; mov r13d, 10
-0223: 45 31 f6                      ; xor r14d, r14d
-0226: 49 83 fe 04                   ; sg_lp: cmp r14, 4
-022a: 0f 83 b0 00 00 00             ; jae ret_ok ; -> 0x2e0
-0230: bd 04 00 00 00                ; mov ebp, 4
-0235: 49 83 fe 02                   ; cmp r14, 2
-0239: 72 0d                         ; jb sg_rd ; -> 0x248
-023b: 75 06                         ; jne sg_hb ; -> 0x243
-023d: 48 8b 2c 24                   ; mov rbp, qword [rsp]
-0241: eb 05                         ; jmp sg_rd ; -> 0x248
-0243: 48 8b 6c 24 08                ; sg_hb: mov rbp, qword [rsp+8]
-0248: 45 31 ff                      ; sg_rd: xor r15d, r15d
-024b: 45 31 c0                      ; xor r8d, r8d ; bi = 0
-024e: 49 39 e8                      ; bi_lp: cmp r8, rbp
-0251: 73 5a                         ; jae bi_dn ; -> 0x2ad
-0253: 49 83 f8 10                   ; cmp r8, 16
-0257: 73 54                         ; jae bi_dn ; -> 0x2ad
-0259: 4c 89 e8                      ; mov rax, r13
-025c: 48 c1 e8 03                   ; shr rax, 3 ; byte_off
-0260: 4c 39 d8                      ; cmp rax, r11 ; byte_off < pay_sz
-0263: 0f 83 89 00 00 00             ; jae ret_err ; -> 0x2f2
-0269: 4c 01 d0                      ; add rax, r10
-026c: 48 39 f0                      ; cmp rax, rsi ; full-width EOF check before bit-reader byte
-026f: 0f 83 7d 00 00 00             ; jae ret_err ; -> 0x2f2
-0275: 25 ff ff 00 00                ; and eax, 0xffff
-027a: 48 39 f0                      ; cmp rax, rsi
-027d: 0f 83 6f 00 00 00             ; jae ret_err ; -> 0x2f2
-0283: 0f b6 04 07                   ; movzx eax, byte [rdi+rax]
+0000: 53
+0001: 55
+0002: 41 54
+0004: 41 55
+0006: 41 56
+0008: 41 57
+000a: 48 83 ec 10
+000e: 48 83 fe 01
+0012: 0f 82 da 02 00 00
+0018: 48 81 fe 00 00 01 00
+001f: 0f 87 cd 02 00 00
+0025: 48 39 f2
+0028: 0f 83 c4 02 00 00
+002e: 31 c0
+0030: 48 89 01
+0033: 48 89 41 08
+0037: 48 89 41 10
+003b: 48 89 41 18
+003f: 48 89 41 20
+0043: 48 89 41 28
+0047: 49 89 d0
+004a: 49 39 f0
+004d: 0f 83 9f 02 00 00
+0053: 4c 89 c0
+0056: 25 ff ff 00 00
+005b: 48 39 f0
+005e: 0f 83 8e 02 00 00
+0064: 0f b6 1c 07
+0068: 49 ff c0
+006b: f6 c3 80
+006e: 0f 85 7e 02 00 00
+0074: 89 d8
+0076: c1 e8 03
+0079: 83 e0 0f
+007c: 49 89 c1
+007f: 48 85 c0
+0082: 0f 84 6a 02 00 00
+0088: 48 83 f8 09
+008c: 72 0a
+008e: 48 83 f8 0e
+0092: 0f 86 5a 02 00 00
+0098: 44 89 09
+009b: 89 d8
+009d: c1 e8 02
+00a0: 83 e0 01
+00a3: 89 41 04
+00a6: 89 dd
+00a8: c1 ed 01
+00ab: 83 e5 01
+00ae: 89 69 08
+00b1: 85 c0
+00b3: 0f 84 40 00 00 00
+00b9: 49 39 f0
+00bc: 0f 83 30 02 00 00
+00c2: 4c 89 c0
+00c5: 25 ff ff 00 00
+00ca: 48 39 f0
+00cd: 0f 83 1f 02 00 00
+00d3: 0f b6 1c 07
+00d7: 49 ff c0
+00da: f6 c3 07
+00dd: 0f 85 0f 02 00 00
+00e3: 89 d8
+00e5: c1 e8 05
+00e8: 83 e0 07
+00eb: 89 41 0c
+00ee: 89 d8
+00f0: c1 e8 03
+00f3: 83 e0 03
+00f6: 89 41 10
+00f9: 85 ed
+00fb: 0f 84 8b 00 00 00
+0101: 45 31 db
+0104: 45 31 f6
+0107: 45 31 ff
+010a: 49 83 fe 08
+010e: 0f 83 6d 00 00 00
+0114: 49 39 f0
+0117: 0f 83 d5 01 00 00
+011d: 4c 89 c0
+0120: 25 ff ff 00 00
+0125: 48 39 f0
+0128: 0f 83 c4 01 00 00
+012e: 0f b6 1c 07
+0132: 49 ff c0
+0135: 49 83 fe 04
+0139: 75 09
+013b: f6 c3 70
+013e: 0f 85 ae 01 00 00
+0144: 49 83 fe 05
+0148: 72 0b
+014a: f6 c3 7f
+014d: 0f 85 9f 01 00 00
+0153: eb 17
+0155: 89 d8
+0157: 83 e0 7f
+015a: 48 89 0c 24
+015e: 49 6b ce 07
+0162: 48 d3 e0
+0165: 48 8b 0c 24
+0169: 49 09 c3
+016c: f6 c3 80
+016f: 75 08
+0171: 41 bf 01 00 00 00
+0177: eb 08
+0179: 49 ff c6
+017c: e9 89 ff ff ff
+0181: 4d 85 ff
+0184: 0f 84 68 01 00 00
+018a: eb 0f
+018c: 49 39 f0
+018f: 0f 87 5d 01 00 00
+0195: 49 89 f3
+0198: 4d 29 c3
+019b: 4d 89 c2
+019e: 49 39 f2
+01a1: 0f 87 4b 01 00 00
+01a7: 48 89 f0
+01aa: 4c 29 d0
+01ad: 49 39 c3
+01b0: 0f 87 3c 01 00 00
+01b6: 4f 8d 24 1a
+01ba: 44 89 51 14
+01be: 44 89 59 18
+01c2: 44 89 61 1c
+01c6: 49 83 f9 01
+01ca: 0f 85 10 01 00 00
+01d0: 49 83 fb 04
+01d4: 0f 82 18 01 00 00
+01da: 49 39 f2
+01dd: 0f 83 0f 01 00 00
+01e3: 4c 89 d0
+01e6: 25 ff ff 00 00
+01eb: 48 39 f0
+01ee: 0f 83 fe 00 00 00
+01f4: 0f b6 1c 07
+01f8: 89 d8
+01fa: c1 e8 05
+01fd: 48 83 f8 02
+0201: 0f 87 eb 00 00 00
+0207: 89 41 20
+020a: 89 d8
+020c: c1 e8 03
+020f: 83 e0 01
+0212: 89 41 24
+0215: 85 c0
+0217: 0f 84 c3 00 00 00
+021d: 41 bd 0a 00 00 00
+0223: 45 31 f6
+0226: 49 83 fe 04
+022a: 0f 83 b0 00 00 00
+0230: bd 04 00 00 00
+0235: 49 83 fe 02
+0239: 72 0d
+023b: 75 06
+023d: 48 8b 2c 24
+0241: eb 05
+0243: 48 8b 6c 24 08
+0248: 45 31 ff
+024b: 45 31 c0
+024e: 49 39 e8
+0251: 73 5a
+0253: 49 83 f8 10
+0257: 73 54
+0259: 4c 89 e8
+025c: 48 c1 e8 03
+0260: 4c 39 d8
+0263: 0f 83 89 00 00 00
+0269: 4c 01 d0
+026c: 48 39 f0
+026f: 0f 83 7d 00 00 00
+0275: 25 ff ff 00 00
+027a: 48 39 f0
+027d: 0f 83 6f 00 00 00
+0283: 0f b6 04 07
 ; bit = (byte >> (7 - (r13 & 7))) & 1 (save rcx in rbx!)
-0287: 48 89 cb                      ; mov rbx, rcx
-028a: b9 07 00 00 00                ; mov ecx, 7
-028f: 44 89 ea                      ; mov edx, r13d
-0292: 83 e2 07                      ; and edx, 7
-0295: 29 d1                         ; sub ecx, edx
-0297: d3 e8                         ; shr eax, cl
-0299: 83 e0 01                      ; and eax, 1
-029c: 48 89 d9                      ; mov rcx, rbx
-029f: 49 d1 e7                      ; shl r15, 1
-02a2: 49 09 c7                      ; or r15, rax
-02a5: 49 ff c5                      ; inc r13
-02a8: 49 ff c0                      ; inc r8
-02ab: eb a1                         ; jmp bi_lp ; -> 0x24e
-02ad: 49 ff c7                      ; bi_dn: inc r15
-02b0: 4d 85 f6                      ; test r14, r14
-02b3: 75 06                         ; jnz sg_1 ; -> 0x2bb
-02b5: 4c 89 3c 24                   ; mov qword [rsp], r15
-02b9: eb 1d                         ; jmp sg_nx ; -> 0x2d8
-02bb: 49 83 fe 01                   ; sg_1: cmp r14, 1
-02bf: 75 07                         ; jne sg_2 ; -> 0x2c8
-02c1: 4c 89 7c 24 08                ; mov qword [rsp+8], r15
-02c6: eb 10                         ; jmp sg_nx ; -> 0x2d8
-02c8: 49 83 fe 02                   ; sg_2: cmp r14, 2
-02cc: 75 06                         ; jne sg_3 ; -> 0x2d4
-02ce: 44 89 79 28                   ; mov dword [rcx+40], r15d
-02d2: eb 04                         ; jmp sg_nx ; -> 0x2d8
-02d4: 44 89 79 2c                   ; sg_3: mov dword [rcx+44], r15d
-02d8: 49 ff c6                      ; sg_nx: inc r14
-02db: e9 46 ff ff ff                ; jmp sg_lp ; -> 0x226
-02e0: 4c 89 e0                      ; ret_ok: mov rax, r12
-02e3: 48 83 c4 10                   ; ret_cmn: add rsp, 16
-02e7: 41 5f                         ; pop r15
-02e9: 41 5e                         ; pop r14
-02eb: 41 5d                         ; pop r13
-02ed: 41 5c                         ; pop r12
-02ef: 5d                            ; pop rbp
-02f0: 5b                            ; pop rbx
-02f1: c3                            ; ret
-02f2: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
-02f9: eb e8                         ; jmp ret_cmn ; -> 0x2e3
+0287: 48 89 cb
+028a: b9 07 00 00 00
+028f: 44 89 ea
+0292: 83 e2 07
+0295: 29 d1
+0297: d3 e8
+0299: 83 e0 01
+029c: 48 89 d9
+029f: 49 d1 e7
+02a2: 49 09 c7
+02a5: 49 ff c5
+02a8: 49 ff c0
+02ab: eb a1
+02ad: 49 ff c7
+02b0: 4d 85 f6
+02b3: 75 06
+02b5: 4c 89 3c 24
+02b9: eb 1d
+02bb: 49 83 fe 01
+02bf: 75 07
+02c1: 4c 89 7c 24 08
+02c6: eb 10
+02c8: 49 83 fe 02
+02cc: 75 06
+02ce: 44 89 79 28
+02d2: eb 04
+02d4: 44 89 79 2c
+02d8: 49 ff c6
+02db: e9 46 ff ff ff
+02e0: 4c 89 e0
+02e3: 48 83 c4 10
+02e7: 41 5f
+02e9: 41 5e
+02eb: 41 5d
+02ed: 41 5c
+02ef: 5d
+02f0: 5b
+02f1: c3
+02f2: 48 c7 c0 ff ff ff ff
+02f9: eb e8

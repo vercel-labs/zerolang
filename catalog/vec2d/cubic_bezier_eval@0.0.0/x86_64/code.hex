@@ -1,30 +1,30 @@
-0000: 48 63 ff                      ; movsxd rdi, edi
-0003: 48 63 f6                      ; movsxd rsi, esi
-0006: 48 63 d2                      ; movsxd rdx, edx
-0009: 48 63 c9                      ; movsxd rcx, ecx
-000c: 45 89 c0                      ; mov r8d, r8d
-000f: b8 00 10 00 00                ; mov eax, 4096
-0014: 4c 29 c0                      ; sub rax, r8            ; u = 4096 - t
-0017: 49 89 c1                      ; mov r9, rax            ; r9 = u
-001a: 4c 0f af c8                   ; imul r9, rax           ; r9 = u^2
-001e: 4d 89 ca                      ; mov r10, r9            ; r10 = u^2
-0021: 4c 0f af d0                   ; imul r10, rax          ; r10 = u^3
-0025: 4c 0f af d7                   ; imul r10, rdi          ; r10 = u^3 * p0
-0029: 4d 0f af c8                   ; imul r9, r8            ; r9 = u^2 * t
-002d: 4d 6b c9 03                   ; imul r9, r9, 3         ; r9 = 3*u^2*t
-0031: 4c 0f af ce                   ; imul r9, rsi           ; r9 = 3*u^2*t*p1
-0035: 4d 01 ca                      ; add r10, r9            ; acc += 3*u^2*t*p1
-0038: 4d 89 c1                      ; mov r9, r8             ; r9 = t
-003b: 4d 0f af c8                   ; imul r9, r8            ; r9 = t^2
-003f: 4d 89 cb                      ; mov r11, r9            ; r11 = t^2
-0042: 4c 0f af d8                   ; imul r11, rax          ; r11 = u*t^2
-0046: 4d 6b db 03                   ; imul r11, r11, 3       ; r11 = 3*u*t^2
-004a: 4c 0f af da                   ; imul r11, rdx          ; r11 = 3*u*t^2*p2
-004e: 4d 01 da                      ; add r10, r11           ; acc += 3*u*t^2*p2
-0051: 4d 0f af c8                   ; imul r9, r8            ; r9 = t^3
-0055: 4c 0f af c9                   ; imul r9, rcx           ; r9 = t^3 * p3
-0059: 4d 01 ca                      ; add r10, r9            ; acc += t^3 * p3
-005c: 48 b8 00 00 00 00 08 00 00 00 ; mov rax, 0x800000000 ; 1 << 35
-0066: 4c 01 d0                      ; add rax, r10           ; acc + 2^35
-0069: 48 c1 f8 24                   ; sar rax, 36            ; >> 36
-006d: c3                            ; ret
+0000: 48 63 ff
+0003: 48 63 f6
+0006: 48 63 d2
+0009: 48 63 c9
+000c: 45 89 c0
+000f: b8 00 10 00 00
+0014: 4c 29 c0
+0017: 49 89 c1
+001a: 4c 0f af c8
+001e: 4d 89 ca
+0021: 4c 0f af d0
+0025: 4c 0f af d7
+0029: 4d 0f af c8
+002d: 4d 6b c9 03
+0031: 4c 0f af ce
+0035: 4d 01 ca
+0038: 4d 89 c1
+003b: 4d 0f af c8
+003f: 4d 89 cb
+0042: 4c 0f af d8
+0046: 4d 6b db 03
+004a: 4c 0f af da
+004e: 4d 01 da
+0051: 4d 0f af c8
+0055: 4c 0f af c9
+0059: 4d 01 ca
+005c: 48 b8 00 00 00 00 08 00 00 00
+0066: 4c 01 d0
+0069: 48 c1 f8 24
+006d: c3

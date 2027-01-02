@@ -1,12 +1,12 @@
 ; quic/wg_msg_type_valid (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 32, buf[0] in 1..4 (WireGuard §5.4 msg type), and reserved buf[1..4] == 0, else 0
-0000: 48 83 fe 20    ; cmp rsi, 32
-0004: 72 10          ; jb ret0
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 83 e8 01       ; sub eax, 1
-000b: 83 f8 03       ; cmp eax, 3
-000e: 77 06          ; ja ret0
-0010: b8 01 00 00 00 ; mov eax, 1
-0015: c3             ; ret
-0016: 31 c0          ; ret0: xor eax, eax
-0018: c3             ; ret
+0000: 48 83 fe 20
+0004: 72 10
+0006: 8b 07
+0008: 83 e8 01
+000b: 83 f8 03
+000e: 77 06
+0010: b8 01 00 00 00
+0015: c3
+0016: 31 c0
+0018: c3

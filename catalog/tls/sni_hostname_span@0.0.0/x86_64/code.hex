@@ -1,27 +1,27 @@
 ; tls/sni_hostname_span (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = SNI hostname length (1..len-5) at offset 5, or -1
-0000: 48 83 fe 06 ; cmp rsi, 6
-0004: 72 38       ; jb fail
-0006: 0f b6 07    ; movzx eax, byte ptr [rdi]
-0009: c1 e0 08    ; shl eax, 8
-000c: 0f b6 4f 01 ; movzx ecx, byte ptr [rdi + 1]
-0010: 09 c8       ; or eax, ecx
-0012: 48 8d 56 fe ; lea rdx, [rsi - 2]
-0016: 48 39 d0    ; cmp rax, rdx
-0019: 75 23       ; jne fail
-001b: 0f b6 47 02 ; movzx eax, byte ptr [rdi + 2]
-001f: 85 c0       ; test eax, eax
-0021: 75 1b       ; jne fail
-0023: 0f b6 47 03 ; movzx eax, byte ptr [rdi + 3]
-0027: c1 e0 08    ; shl eax, 8
-002a: 0f b6 4f 04 ; movzx ecx, byte ptr [rdi + 4]
-002e: 09 c8       ; or eax, ecx
-0030: 85 c0       ; test eax, eax
-0032: 74 0a       ; jz fail
-0034: 48 8d 56 fb ; lea rdx, [rsi - 5]
-0038: 48 39 d0    ; cmp rax, rdx
-003b: 77 01       ; ja fail
-003d: c3          ; ret
-003e: 31 c0       ; fail: xor eax, eax
-0040: 48 ff c8    ; dec rax
-0043: c3          ; ret
+0000: 48 83 fe 06
+0004: 72 38
+0006: 0f b6 07
+0009: c1 e0 08
+000c: 0f b6 4f 01
+0010: 09 c8
+0012: 48 8d 56 fe
+0016: 48 39 d0
+0019: 75 23
+001b: 0f b6 47 02
+001f: 85 c0
+0021: 75 1b
+0023: 0f b6 47 03
+0027: c1 e0 08
+002a: 0f b6 4f 04
+002e: 09 c8
+0030: 85 c0
+0032: 74 0a
+0034: 48 8d 56 fb
+0038: 48 39 d0
+003b: 77 01
+003d: c3
+003e: 31 c0
+0040: 48 ff c8
+0043: c3

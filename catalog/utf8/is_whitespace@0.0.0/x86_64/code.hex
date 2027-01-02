@@ -1,29 +1,29 @@
 ; utf8/is_whitespace (linux-x86_64, zerolang-leaf-v1)
 ; rdi = cp (u32) -> rax = 1 if Unicode White_Space, else 0
-0000: 8d 47 f7          ; lea eax, [rdi - 9]
-0003: 83 f8 04          ; cmp eax, 4
-0006: 76 4e             ; jbe ret1
-0008: 83 ff 20          ; cmp edi, 0x20
-000b: 74 49             ; je ret1
-000d: 81 ff 85 00 00 00 ; cmp edi, 0x85
-0013: 74 41             ; je ret1
-0015: 81 ff a0 00 00 00 ; cmp edi, 0xa0
-001b: 74 39             ; je ret1
-001d: 81 ff 80 16 00 00 ; cmp edi, 0x1680
-0023: 74 31             ; je ret1
-0025: 8d 87 00 e0 ff ff ; lea eax, [rdi - 0x2000]
-002b: 83 f8 0a          ; cmp eax, 0x0a
-002e: 76 26             ; jbe ret1
-0030: 8d 87 d8 df ff ff ; lea eax, [rdi - 0x2028]
-0036: 83 f8 01          ; cmp eax, 1
-0039: 76 1b             ; jbe ret1
-003b: 81 ff 2f 20 00 00 ; cmp edi, 0x202f
-0041: 74 13             ; je ret1
-0043: 81 ff 5f 20 00 00 ; cmp edi, 0x205f
-0049: 74 0b             ; je ret1
-004b: 81 ff 00 30 00 00 ; cmp edi, 0x3000
-0051: 74 03             ; je ret1
-0053: 31 c0             ; xor eax, eax
-0055: c3                ; ret
-0056: b8 01 00 00 00    ; ret1: mov eax, 1
-005b: c3                ; ret
+0000: 8d 47 f7
+0003: 83 f8 04
+0006: 76 4e
+0008: 83 ff 20
+000b: 74 49
+000d: 81 ff 85 00 00 00
+0013: 74 41
+0015: 81 ff a0 00 00 00
+001b: 74 39
+001d: 81 ff 80 16 00 00
+0023: 74 31
+0025: 8d 87 00 e0 ff ff
+002b: 83 f8 0a
+002e: 76 26
+0030: 8d 87 d8 df ff ff
+0036: 83 f8 01
+0039: 76 1b
+003b: 81 ff 2f 20 00 00
+0041: 74 13
+0043: 81 ff 5f 20 00 00
+0049: 74 0b
+004b: 81 ff 00 30 00 00
+0051: 74 03
+0053: 31 c0
+0055: c3
+0056: b8 01 00 00 00
+005b: c3

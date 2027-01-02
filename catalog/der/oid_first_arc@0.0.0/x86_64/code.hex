@@ -1,12 +1,12 @@
 ; der/oid_first_arc (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b (0..255) -> rax = (arc0 << 8) | arc1 per X.690 §8.19.4
-0000: 83 ff 28          ; cmp edi, 40
-0003: 73 03             ; jae a1
-0005: 89 f8             ; mov eax, edi
-0007: c3                ; ret
-0008: 83 ff 50          ; a1: cmp edi, 80
-000b: 73 07             ; jae a2
-000d: 8d 87 d8 00 00 00 ; lea eax, [rdi + 216] (256 + b - 40)
-0013: c3                ; ret
-0014: 8d 87 b0 01 00 00 ; a2: lea eax, [rdi + 432] (512 + b - 80)
-001a: c3                ; ret
+0000: 83 ff 28
+0003: 73 03
+0005: 89 f8
+0007: c3
+0008: 83 ff 50
+000b: 73 07
+000d: 8d 87 d8 00 00 00
+0013: c3
+0014: 8d 87 b0 01 00 00
+001a: c3

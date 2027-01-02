@@ -1,11 +1,11 @@
 ; gzip/lz4_has_magic (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 7 and buf[0..4] == 04 22 4d 18 (LZ4 Frame Format magic 0x184d2204), else 0
-0000: 48 83 fe 07    ; cmp rsi, 7
-0004: 72 0f          ; jb ret0
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d 04 22 4d 18 ; cmp eax, 0x184d2204
-000d: 75 06          ; jne ret0
-000f: b8 01 00 00 00 ; mov eax, 1
-0014: c3             ; ret
-0015: 31 c0          ; ret0: xor eax, eax
-0017: c3             ; ret
+0000: 48 83 fe 07
+0004: 72 0f
+0006: 8b 07
+0008: 3d 04 22 4d 18
+000d: 75 06
+000f: b8 01 00 00 00
+0014: c3
+0015: 31 c0
+0017: c3

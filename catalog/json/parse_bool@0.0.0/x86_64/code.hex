@@ -1,41 +1,41 @@
 ; json/parse_bool (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len, rdx = out_val (1B) -> rax = 4/5 on success, -1 on fail
-0000: 48 83 fe 04          ; cmp rsi, 4
-0004: 72 62                ; jb fail
-0006: 8b 07                ; mov eax, dword ptr [rdi]
-0008: 3d 74 72 75 65       ; cmp eax, 0x65757274
-000d: 75 0d                ; jne chk_false
-000f: b8 04 00 00 00       ; mov eax, 4
-0014: 41 b8 01 00 00 00    ; mov r8d, 1
-001a: eb 1b                ; jmp chk_delim
-001c: 48 83 fe 05          ; chk_false: cmp rsi, 5
-0020: 72 46                ; jb fail
-0022: 3d 66 61 6c 73       ; cmp eax, 0x736c6166
-0027: 75 3f                ; jne fail
-0029: 80 7f 04 65          ; cmp byte ptr [rdi + 4], 0x65
-002d: 75 39                ; jne fail
-002f: b8 05 00 00 00       ; mov eax, 5
-0034: 45 31 c0             ; xor r8d, r8d
-0037: 48 39 f0             ; chk_delim: cmp rax, rsi
-003a: 73 34                ; jae ok
-003c: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
-0040: 83 f9 20             ; cmp ecx, 0x20
-0043: 74 2b                ; je ok
-0045: 83 f9 09             ; cmp ecx, 0x09
-0048: 74 26                ; je ok
-004a: 83 f9 0a             ; cmp ecx, 0x0a
-004d: 74 21                ; je ok
-004f: 83 f9 0d             ; cmp ecx, 0x0d
-0052: 74 1c                ; je ok
-0054: 83 f9 2c             ; cmp ecx, 0x2c
-0057: 74 17                ; je ok
-0059: 83 f9 7d             ; cmp ecx, 0x7d
-005c: 74 12                ; je ok
-005e: 83 f9 5d             ; cmp ecx, 0x5d
-0061: 74 0d                ; je ok
-0063: 83 f9 3a             ; cmp ecx, 0x3a
-0066: 74 08                ; je ok
-0068: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-006f: c3                   ; ret
-0070: 44 88 02             ; ok: mov byte ptr [rdx], r8b
-0073: c3                   ; ret
+0000: 48 83 fe 04
+0004: 72 62
+0006: 8b 07
+0008: 3d 74 72 75 65
+000d: 75 0d
+000f: b8 04 00 00 00
+0014: 41 b8 01 00 00 00
+001a: eb 1b
+001c: 48 83 fe 05
+0020: 72 46
+0022: 3d 66 61 6c 73
+0027: 75 3f
+0029: 80 7f 04 65
+002d: 75 39
+002f: b8 05 00 00 00
+0034: 45 31 c0
+0037: 48 39 f0
+003a: 73 34
+003c: 0f b6 0c 07
+0040: 83 f9 20
+0043: 74 2b
+0045: 83 f9 09
+0048: 74 26
+004a: 83 f9 0a
+004d: 74 21
+004f: 83 f9 0d
+0052: 74 1c
+0054: 83 f9 2c
+0057: 74 17
+0059: 83 f9 7d
+005c: 74 12
+005e: 83 f9 5d
+0061: 74 0d
+0063: 83 f9 3a
+0066: 74 08
+0068: 48 c7 c0 ff ff ff ff
+006f: c3
+0070: 44 88 02
+0073: c3

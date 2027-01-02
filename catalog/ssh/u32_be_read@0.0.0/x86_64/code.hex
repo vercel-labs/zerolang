@@ -1,17 +1,17 @@
 ; ssh/u32_be_read (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = big-endian u32 at buf[0..4] if len >= 4, else -1
-0000: 48 83 fe 04          ; cmp rsi, 4
-0004: 72 1f                ; jb fail
-0006: 0f b6 07             ; movzx eax, byte ptr [rdi]
-0009: c1 e0 08             ; shl eax, 8
-000c: 0f b6 57 01          ; movzx edx, byte ptr [rdi + 1]
-0010: 09 d0                ; or eax, edx
-0012: c1 e0 08             ; shl eax, 8
-0015: 0f b6 57 02          ; movzx edx, byte ptr [rdi + 2]
-0019: 09 d0                ; or eax, edx
-001b: c1 e0 08             ; shl eax, 8
-001e: 0f b6 57 03          ; movzx edx, byte ptr [rdi + 3]
-0022: 09 d0                ; or eax, edx
-0024: c3                   ; ret
-0025: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-002c: c3                   ; ret
+0000: 48 83 fe 04
+0004: 72 1f
+0006: 0f b6 07
+0009: c1 e0 08
+000c: 0f b6 57 01
+0010: 09 d0
+0012: c1 e0 08
+0015: 0f b6 57 02
+0019: 09 d0
+001b: c1 e0 08
+001e: 0f b6 57 03
+0022: 09 d0
+0024: c3
+0025: 48 c7 c0 ff ff ff ff
+002c: c3

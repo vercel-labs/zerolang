@@ -1,17 +1,17 @@
 ; zstd/bzip2_has_magic (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 4 and buf[0..3] == "BZh" (42 5a 68) and buf[3] in '1'..'9', else 0
-0000: 48 83 fe 04    ; cmp rsi, 4
-0004: 72 21          ; jb ret0
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 89 c2          ; mov edx, eax
-000a: 25 ff ff ff 00 ; and eax, 0x00ffffff
-000f: 3d 42 5a 68 00 ; cmp eax, 0x00685a42
-0014: 75 11          ; jne ret0
-0016: c1 ea 18       ; shr edx, 24
-0019: 83 ea 31       ; sub edx, 0x31
-001c: 83 fa 08       ; cmp edx, 8
-001f: 77 06          ; ja ret0
-0021: b8 01 00 00 00 ; mov eax, 1
-0026: c3             ; ret
-0027: 31 c0          ; ret0: xor eax, eax
-0029: c3             ; ret
+0000: 48 83 fe 04
+0004: 72 21
+0006: 8b 07
+0008: 89 c2
+000a: 25 ff ff ff 00
+000f: 3d 42 5a 68 00
+0014: 75 11
+0016: c1 ea 18
+0019: 83 ea 31
+001c: 83 fa 08
+001f: 77 06
+0021: b8 01 00 00 00
+0026: c3
+0027: 31 c0
+0029: c3

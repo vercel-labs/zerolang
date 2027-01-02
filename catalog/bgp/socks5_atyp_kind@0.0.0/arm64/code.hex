@@ -1,16 +1,16 @@
 ; bgp-arm64/socks5_atyp_kind (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = atyp (0..255) -> x0 = RFC 1928 §5 SOCKS5 ATYP class: 1=IPv4(0x01), 2=Domain(0x03), 3=IPv6(0x04), else 0
-0000: 1f 04 00 71  ; cmp w0, #1
-0004: e0 00 00 54  ; b.eq ret1
-0008: 1f 0c 00 71  ; cmp w0, #3
-000c: e0 00 00 54  ; b.eq ret2
-0010: 1f 10 00 71  ; cmp w0, #4
-0014: e0 00 00 54  ; b.eq ret3
-0018: 00 00 80 d2  ; ret0: movz x0, #0
-001c: c0 03 5f d6  ; ret
-0020: 20 00 80 d2  ; ret1: movz x0, #1
-0024: c0 03 5f d6  ; ret
-0028: 40 00 80 d2  ; ret2: movz x0, #2
-002c: c0 03 5f d6  ; ret
-0030: 60 00 80 d2  ; ret3: movz x0, #3
-0034: c0 03 5f d6  ; ret
+0000: 1f 04 00 71
+0004: e0 00 00 54
+0008: 1f 0c 00 71
+000c: e0 00 00 54
+0010: 1f 10 00 71
+0014: e0 00 00 54
+0018: 00 00 80 d2
+001c: c0 03 5f d6
+0020: 20 00 80 d2
+0024: c0 03 5f d6
+0028: 40 00 80 d2
+002c: c0 03 5f d6
+0030: 60 00 80 d2
+0034: c0 03 5f d6

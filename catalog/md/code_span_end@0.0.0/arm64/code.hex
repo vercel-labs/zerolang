@@ -1,31 +1,31 @@
 ; md-arm64/code_span_end (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = buf, x1 = len -> x0 = byte offset immediately after matching closing backtick run, or -1
-0000: 02 00 80 d2 ; movz x2, #0
-0004: 5f 00 01 eb ; open_loop: cmp x2, x1
-0008: c2 00 00 54 ; b.hs open_done
-000c: 03 68 62 38 ; ldrb w3, [x0, x2]
-0010: 7f 80 01 71 ; cmp w3, #0x60
-0014: 61 00 00 54 ; b.ne open_done
-0018: 42 04 00 91 ; add x2, x2, #1
-001c: fa ff ff 17 ; b open_loop
-0020: 22 02 00 b4 ; open_done: cbz x2, fail
-0024: e4 03 02 aa ; mov x4, x2
-0028: 05 00 80 d2 ; movz x5, #0
-002c: 5f 00 01 eb ; scan_loop: cmp x2, x1
-0030: 62 01 00 54 ; b.hs end_chk
-0034: 03 68 62 38 ; ldrb w3, [x0, x2]
-0038: 7f 80 01 71 ; cmp w3, #0x60
-003c: 61 00 00 54 ; b.ne not_bt
-0040: a5 04 00 91 ; add x5, x5, #1
-0044: 04 00 00 14 ; b scan_next
-0048: bf 00 04 eb ; not_bt: cmp x5, x4
-004c: 00 01 00 54 ; b.eq ok
-0050: 05 00 80 d2 ; movz x5, #0
-0054: 42 04 00 91 ; scan_next: add x2, x2, #1
-0058: f5 ff ff 17 ; b scan_loop
-005c: bf 00 04 eb ; end_chk: cmp x5, x4
-0060: 60 00 00 54 ; b.eq ok
-0064: 00 00 80 92 ; fail: movn x0, #0
-0068: c0 03 5f d6 ; ret
-006c: e0 03 02 aa ; ok: mov x0, x2
-0070: c0 03 5f d6 ; ret
+0000: 02 00 80 d2
+0004: 5f 00 01 eb
+0008: c2 00 00 54
+000c: 03 68 62 38
+0010: 7f 80 01 71
+0014: 61 00 00 54
+0018: 42 04 00 91
+001c: fa ff ff 17
+0020: 22 02 00 b4
+0024: e4 03 02 aa
+0028: 05 00 80 d2
+002c: 5f 00 01 eb
+0030: 62 01 00 54
+0034: 03 68 62 38
+0038: 7f 80 01 71
+003c: 61 00 00 54
+0040: a5 04 00 91
+0044: 04 00 00 14
+0048: bf 00 04 eb
+004c: 00 01 00 54
+0050: 05 00 80 d2
+0054: 42 04 00 91
+0058: f5 ff ff 17
+005c: bf 00 04 eb
+0060: 60 00 00 54
+0064: 00 00 80 92
+0068: c0 03 5f d6
+006c: e0 03 02 aa
+0070: c0 03 5f d6

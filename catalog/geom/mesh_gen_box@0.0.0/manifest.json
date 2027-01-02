@@ -159,11 +159,11 @@
       "files": {
         "intent.md": "sha256:bc85861f133bb90742f28f14d369f3f55154d73e8bc40adcd9ecb5a1ad2210d8",
         "tests/public.json": "sha256:e9aef8ef34f3043fbfe74ced5be65893432d8102faa8163376e4f4b8b1342428",
-        "x86_64/code.hex": "sha256:fc01f3a304fc32a46d5d0061bef25402b7a54f0781291a2dc8133753ddc00abf",
+        "x86_64/code.hex": "sha256:19c74035214ddc09290b0ebb91f7781eb50519f754862acc0c801107c1a05aca",
         "x86_64/proof.json": "sha256:abbc595dbef2815b4c8415878c005a69dc4c2a75924ee04a25402a556877b6c6",
         "x86_64/spec.json": "sha256:e9f6147a5dd89cdb23c9bd224be68b99a144f74073e34eeff8a80bb9c35095b5"
       },
-      "bundle_digest": "sha256:50f9d7ac9b08421ecdd190e1fb4ba3721c9edf4e2439eaad36e3c2070776c8d7",
+      "bundle_digest": "sha256:8bc15faeb57fe0ac1f2893b2bc99ac93d444f7fc2db77d3542d39238d64e554f",
       "tests_digest": "sha256:004a7bc4acded74abc79ec52d059477a14b9fc6da88b9aea14f8470ffd337440"
     },
     "arm64": {
@@ -350,13 +350,13 @@
       },
       "proof_notes": "Verified arm64 implementation of geom/mesh_gen_box@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
-        "arm64/code.hex": "sha256:1636205fda0713f29dc9d4c20b4f6c93dd341d2d2057ce9dc5a288cecd1c19d4",
+        "arm64/code.hex": "sha256:fa121992fc3a8f806d0f8141b30f1168977014ca735b902e47033abbae2a935d",
         "arm64/proof.json": "sha256:ff38da46c343cc1bb0d6255bc8a5e13e8149c2a12435d81337383c8518f85e65",
         "arm64/spec.json": "sha256:e9f6147a5dd89cdb23c9bd224be68b99a144f74073e34eeff8a80bb9c35095b5",
         "intent.md": "sha256:bc85861f133bb90742f28f14d369f3f55154d73e8bc40adcd9ecb5a1ad2210d8",
         "tests/public.json": "sha256:e9aef8ef34f3043fbfe74ced5be65893432d8102faa8163376e4f4b8b1342428"
       },
-      "bundle_digest": "sha256:662f9ab094661ddc9c4b331de4ea72cdbe2dc68f3648cec6638e46a272021c70",
+      "bundle_digest": "sha256:99967c6793977eb78008c5d24e717dcb436407cd9cde919afc29a94cc66b0f22",
       "tests_digest": "sha256:004a7bc4acded74abc79ec52d059477a14b9fc6da88b9aea14f8470ffd337440"
     },
     "wasm32": {
@@ -412,12 +412,12 @@
       "proof_notes": "Verified wasm32 implementation of geom/mesh_gen_box@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
         "intent.md": "sha256:bc85861f133bb90742f28f14d369f3f55154d73e8bc40adcd9ecb5a1ad2210d8",
-        "wasm32/code.hex": "sha256:9ffd3bc0fcf3fba5da22d6c2a3f5ff2082fb82fca748db8436f0ef60b19e82d8",
+        "wasm32/code.hex": "sha256:f5b189ec85edbdfde6eacec86da1f285e363651efca52cec64f57c8224c97a20",
         "wasm32/proof.json": "sha256:7e43f01766ef19cd3f81d96c4e7ffd0c0157f56126cc95839dbc52d310655cb1",
         "wasm32/spec.json": "sha256:36ccb23894e0a05fceae1e73f23a586b25f0efee35b7541dc54e8abf447f02c1",
         "wasm32/tests/public.json": "sha256:024a45c286be171b8e9319471d410ce4e46417f38a792f92469e6612821fd29e"
       },
-      "bundle_digest": "sha256:36638d6321d3ed37ef8ca88ee685f014811cc32b6da16f450dcedb372ea64e5b",
+      "bundle_digest": "sha256:7bc0f4d457dacfede3d02e5a6679100e9abb813a5bd4c278223c7b49691d6b28",
       "tests_digest": "sha256:ec85db6401936e0a2c781bf7c98e2b31a78976d6d310d74612ae827e7380e9c1"
     }
   }

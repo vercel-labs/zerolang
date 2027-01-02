@@ -133,10 +133,10 @@
       "files": {
         "intent.md": "sha256:2349c36a4ae20ef5fa9480e4418c5d6117212667d929383fe19bf7fe151fcc53",
         "tests/public.json": "sha256:f92e1a5dffae2833bf7d72a7c297cb35cd5ae516cf50ba66d2fbe39d311b95f8",
-        "x86_64/code.hex": "sha256:14852eaf3be68ac85a3d717fa3d8480cd7d628791ebb9d85ff2845946ba74019",
+        "x86_64/code.hex": "sha256:edfa024caf785223263718536a6270997b279427785b23dd674a7322f796f70b",
         "x86_64/spec.json": "sha256:07d08572549d46923e5ea8478bd1794f9638972e7a9a1d87a740cba65ea5e3d6"
       },
-      "bundle_digest": "sha256:c8f38b864309f9fbc9ff465a522a402e23591cded92d18c00de0887135141e76",
+      "bundle_digest": "sha256:d61dbd44d61262e54d1ed8b4dc35cad851472c94c567f9a913ee7d959ce15598",
       "tests_digest": "sha256:4944d48f7c0733c3dbeb93c3a59448d17e8a359de0e7f8edbdba2758921a9edf"
     },
     "arm64": {
@@ -281,12 +281,12 @@
       },
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, stack_bytes=0): memory-coupled functional postconditions matching arm64/spec.json across all contract inputs.",
       "files": {
-        "arm64/code.hex": "sha256:269f81ced29b42b9b7493eb1b851b85db35817f9054341881afaa997ebc5e299",
+        "arm64/code.hex": "sha256:d471bf1ca16f70c838e1d85b70fda9fbb8663ef8384d36275f53f569fa75e76d",
         "arm64/spec.json": "sha256:07d08572549d46923e5ea8478bd1794f9638972e7a9a1d87a740cba65ea5e3d6",
         "intent.md": "sha256:2349c36a4ae20ef5fa9480e4418c5d6117212667d929383fe19bf7fe151fcc53",
         "tests/public.json": "sha256:f92e1a5dffae2833bf7d72a7c297cb35cd5ae516cf50ba66d2fbe39d311b95f8"
       },
-      "bundle_digest": "sha256:7abe5f708d75971b38e5e133961065a7a89fb1d941791c17ed2be749da811e81",
+      "bundle_digest": "sha256:0cdd5552297bf0bbe1a6f1c18b8facac3a9645b1d1a3c1d7848be9be3b16a9f0",
       "tests_digest": "sha256:4944d48f7c0733c3dbeb93c3a59448d17e8a359de0e7f8edbdba2758921a9edf"
     },
     "wasm32": {
@@ -345,11 +345,11 @@
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32 linear memory): memory-coupled functional postconditions and bounds guard matching wasm32/spec.json across all contract inputs.",
       "files": {
         "intent.md": "sha256:2349c36a4ae20ef5fa9480e4418c5d6117212667d929383fe19bf7fe151fcc53",
-        "wasm32/code.hex": "sha256:6b64556ac1d6329d7be138bff029d68221abeb73f6a1b4388717e1171228b146",
+        "wasm32/code.hex": "sha256:7ec00d3eb3c7ddc4fb16f73b053452d783ebc6a2b0aa898759769b5b94b1aa96",
         "wasm32/spec.json": "sha256:9677137142f01491a53b3a632bb30a2ff3c2f09720363507be2a2fc21109fe03",
         "wasm32/tests/public.json": "sha256:9aaca15f1728d78878cf1262da0699b8b60de37ba72838cf6ced680a17da8c5e"
       },
-      "bundle_digest": "sha256:68e07a8b189882aa24e270714aeb91c0a6e1161fac203d8e038981c93112e2ae",
+      "bundle_digest": "sha256:3be8e1da269bda7b14604cc9280a8520105430647cece42e3aab68fb1d33c1a8",
       "tests_digest": "sha256:d8aecd8aa9f16035c1bb3bd4f0781604c5d56420a6326e20c84b122e0dfd94a9"
     }
   }

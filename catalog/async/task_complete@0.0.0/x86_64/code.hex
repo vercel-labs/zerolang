@@ -1,12 +1,12 @@
-0000: 31 c0                      ; xor eax, eax          ; default 0
-0002: 48 39 f2                   ; cmp rdx, rsi          ; idx < n?
-0005: 73 1a                      ; jae fail
-0007: 48 83 f9 03                ; cmp rcx, 3            ; next_state >= 3?
-000b: 72 14                      ; jb fail
-000d: 48 83 f9 05                ; cmp rcx, 5            ; next_state <= 5?
-0011: 77 0e                      ; ja fail
-0013: 80 3c 17 02                ; cmp byte ptr [rdi + rdx], 2 ; RUNNING (2)?
-0017: 75 08                      ; jne fail
-0019: 88 0c 17                   ; mov byte ptr [rdi + rdx], cl
-001c: b8 01 00 00 00             ; mov eax, 1
-0021: c3                         ; fail: ret
+0000: 31 c0
+0002: 48 39 f2
+0005: 73 1a
+0007: 48 83 f9 03
+000b: 72 14
+000d: 48 83 f9 05
+0011: 77 0e
+0013: 80 3c 17 02
+0017: 75 08
+0019: 88 0c 17
+001c: b8 01 00 00 00
+0021: c3

@@ -14,8 +14,8 @@
 003b: 01                                                       ; 1 body
 003c: 36                                                       ; body size (54 bytes)
 003d: 00                                                       ; 0 locals
-003e: 20 00 41 ff af 03 4d 04 40 41 01 0f 0b                   ; if cp <=u 0xd7ff return 1
-004b: 20 00 41 ff bf 03 4d 04 40 41 00 0f 0b                   ; if cp <=u 0xdfff return 0
-0058: 20 00 41 ff ff 03 4d 04 40 41 01 0f 0b                   ; if cp <=u 0xffff return 1
-0065: 41 02 41 00 20 00 41 ff ff c3 00 4d 1b                   ; select(2, 0, cp <=u 0x10ffff)
-0072: 0b                                                       ; end
+003e: 20 00 41 ff af 03 4d 04 40 41 01 0f 0b
+004b: 20 00 41 ff bf 03 4d 04 40 41 00 0f 0b
+0058: 20 00 41 ff ff 03 4d 04 40 41 01 0f 0b
+0065: 41 02 41 00 20 00 41 ff ff c3 00 4d 1b
+0072: 0b

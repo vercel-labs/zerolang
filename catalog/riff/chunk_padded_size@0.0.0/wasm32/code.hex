@@ -14,6 +14,6 @@
 003c: 01                                                             ; 1 body
 003d: 1d                                                             ; body size (29 bytes)
 003e: 00                                                             ; 0 locals
-003f: 20 00 41 f0 ff ff ff 07 4b 04 40 41 7f 0f 0b                   ; if dlen >u 0x7ffffff0 -> -1
-004e: 20 00 41 09 6a 41 fe ff ff ff 07 71                            ; (dlen + 9) & 0x7ffffffe
-005a: 0b                                                             ; end
+003f: 20 00 41 f0 ff ff ff 07 4b 04 40 41 7f 0f 0b
+004e: 20 00 41 09 6a 41 fe ff ff ff 07 71
+005a: 0b

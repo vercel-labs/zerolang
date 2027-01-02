@@ -1,33 +1,33 @@
 ; grpc/encoding_kind (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1="identity", 2="gzip", 3="deflate", 4="snappy", else 0
-0000: 48 83 fe 08                   ; cmp rsi, 8
-0004: 74 2c                         ; je chk_id (0032)
-0006: 48 83 fe 04                   ; cmp rsi, 4
-000a: 74 3b                         ; je chk_gz (0047)
-000c: 48 83 fe 07                   ; cmp rsi, 7
-0010: 74 43                         ; je chk_df (0055)
-0012: 48 83 fe 06                   ; cmp rsi, 6
-0016: 75 17                         ; jne ret0 (002f)
-0018: 81 3f 73 6e 61 70             ; cmp dword ptr [rdi], 0x70616e73
-001e: 75 0f                         ; jne ret0 (002f)
-0020: 81 7f 02 61 70 70 79          ; cmp dword ptr [rdi + 2], 0x79707061
-0027: 75 06                         ; jne ret0 (002f)
-0029: b8 04 00 00 00                ; mov eax, 4
-002e: c3                            ; ret
-002f: 31 c0                         ; ret0: xor eax, eax
-0031: c3                            ; ret
-0032: 48 b8 69 64 65 6e 74 69 74 79 ; chk_id: movabs rax, 0x797469746e656469
-003c: 48 39 07                      ; cmp qword ptr [rdi], rax
-003f: 75 ee                         ; jne ret0 (002f)
-0041: b8 01 00 00 00                ; mov eax, 1
-0046: c3                            ; ret
-0047: 81 3f 67 7a 69 70             ; chk_gz: cmp dword ptr [rdi], 0x70697a67
-004d: 75 e0                         ; jne ret0 (002f)
-004f: b8 02 00 00 00                ; mov eax, 2
-0054: c3                            ; ret
-0055: 81 3f 64 65 66 6c             ; chk_df: cmp dword ptr [rdi], 0x6c666564
-005b: 75 d2                         ; jne ret0 (002f)
-005d: 81 7f 03 6c 61 74 65          ; cmp dword ptr [rdi + 3], 0x6574616c
-0064: 75 c9                         ; jne ret0 (002f)
-0066: b8 03 00 00 00                ; mov eax, 3
-006b: c3                            ; ret
+0000: 48 83 fe 08
+0004: 74 2c
+0006: 48 83 fe 04
+000a: 74 3b
+000c: 48 83 fe 07
+0010: 74 43
+0012: 48 83 fe 06
+0016: 75 17
+0018: 81 3f 73 6e 61 70
+001e: 75 0f
+0020: 81 7f 02 61 70 70 79
+0027: 75 06
+0029: b8 04 00 00 00
+002e: c3
+002f: 31 c0
+0031: c3
+0032: 48 b8 69 64 65 6e 74 69 74 79
+003c: 48 39 07
+003f: 75 ee
+0041: b8 01 00 00 00
+0046: c3
+0047: 81 3f 67 7a 69 70
+004d: 75 e0
+004f: b8 02 00 00 00
+0054: c3
+0055: 81 3f 64 65 66 6c
+005b: 75 d2
+005d: 81 7f 03 6c 61 74 65
+0064: 75 c9
+0066: b8 03 00 00 00
+006b: c3

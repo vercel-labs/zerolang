@@ -1,10 +1,10 @@
 ; mem/fill_byte (linux-x86_64, zerolang-leaf-v1)
 ; rdi = dst (write span = rsi), rsi = len, rdx = val (u8) -> rax = len
-0000: 31 c9          ; xor ecx, ecx
-0002: 48 39 f1       ; loop: cmp rcx, rsi
-0005: 73 08          ; jae done
-0007: 88 14 0f       ; mov byte ptr [rdi + rcx], dl
-000a: 48 ff c1       ; inc rcx
-000d: eb f3          ; jmp loop
-000f: 48 89 f0       ; done: mov rax, rsi
-0012: c3             ; ret
+0000: 31 c9
+0002: 48 39 f1
+0005: 73 08
+0007: 88 14 0f
+000a: 48 ff c1
+000d: eb f3
+000f: 48 89 f0
+0012: c3

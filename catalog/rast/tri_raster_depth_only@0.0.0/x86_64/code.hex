@@ -2,236 +2,236 @@
 ; rdi=tri(48B), rsi=tile_xy(packed u32), rdx=zbuf(512B) -> rax (written_pixels 0..256 or -1)
 ; Stack (128B): [0]=x0, [8]=y0, [16]=z0, [24]=x1, [32]=y1, [40]=z1, [48]=x2, [56]=y2, [64]=z2,
 ; [72]=area2, [80]=b0, [88]=b1, [96]=b2, [104]=tx, [112]=ty, [120]=cnt
-0000: 53                            ; push rbx
-0001: 55                            ; push rbp
-0002: 41 54                         ; push r12
-0004: 41 55                         ; push r13
-0006: 41 56                         ; push r14
-0008: 41 57                         ; push r15
-000a: 48 81 ec 80 00 00 00          ; sub rsp, 128
+0000: 53
+0001: 55
+0002: 41 54
+0004: 41 55
+0006: 41 56
+0008: 41 57
+000a: 48 81 ec 80 00 00 00
 ; Validate tile_x, tile_y <= 2047
-0011: 48 89 f0                      ; mov rax, rsi
-0014: 25 ff ff 00 00                ; and eax, 65535
-0019: 48 3d ff 07 00 00             ; cmp rax, 2047
-001f: 0f 87 61 03 00 00             ; ja ret_err ; -> 0x386
-0025: 48 89 44 24 68                ; mov qword [rsp+104], rax ; tx
-002a: 48 89 f0                      ; mov rax, rsi
-002d: 48 c1 e8 10                   ; shr rax, 16
-0031: 48 3d ff 07 00 00             ; cmp rax, 2047
-0037: 0f 87 49 03 00 00             ; ja ret_err ; -> 0x386
-003d: 48 89 44 24 70                ; mov qword [rsp+112], rax ; ty
+0011: 48 89 f0
+0014: 25 ff ff 00 00
+0019: 48 3d ff 07 00 00
+001f: 0f 87 61 03 00 00
+0025: 48 89 44 24 68
+002a: 48 89 f0
+002d: 48 c1 e8 10
+0031: 48 3d ff 07 00 00
+0037: 0f 87 49 03 00 00
+003d: 48 89 44 24 70
 ; Load & validate 3 vertices directly to constant [rsp+0..64] (no indexed stack addressing!)
-0042: 48 63 07                      ; movsxd rax, dword [rdi]
-0045: 48 8d a8 00 80 00 00          ; lea rbp, [rax+32768]
-004c: 48 81 fd ff ff 00 00          ; cmp rbp, 65535
-0053: 0f 87 2d 03 00 00             ; ja ret_err ; -> 0x386
-0059: 48 89 04 24                   ; mov qword [rsp], rax
-005d: 48 63 47 04                   ; movsxd rax, dword [rdi+4]
-0061: 48 8d a8 00 80 00 00          ; lea rbp, [rax+32768]
-0068: 48 81 fd ff ff 00 00          ; cmp rbp, 65535
-006f: 0f 87 11 03 00 00             ; ja ret_err ; -> 0x386
-0075: 48 89 44 24 08                ; mov qword [rsp+8], rax
-007a: 8b 47 08                      ; mov eax, dword [rdi+8]
-007d: 48 3d ff ff 00 00             ; cmp rax, 65535
-0083: 0f 87 fd 02 00 00             ; ja ret_err ; -> 0x386
-0089: 48 89 44 24 10                ; mov qword [rsp+16], rax
-008e: 48 63 47 10                   ; movsxd rax, dword [rdi+16]
-0092: 48 8d a8 00 80 00 00          ; lea rbp, [rax+32768]
-0099: 48 81 fd ff ff 00 00          ; cmp rbp, 65535
-00a0: 0f 87 e0 02 00 00             ; ja ret_err ; -> 0x386
-00a6: 48 89 44 24 18                ; mov qword [rsp+24], rax
-00ab: 48 63 47 14                   ; movsxd rax, dword [rdi+20]
-00af: 48 8d a8 00 80 00 00          ; lea rbp, [rax+32768]
-00b6: 48 81 fd ff ff 00 00          ; cmp rbp, 65535
-00bd: 0f 87 c3 02 00 00             ; ja ret_err ; -> 0x386
-00c3: 48 89 44 24 20                ; mov qword [rsp+32], rax
-00c8: 8b 47 18                      ; mov eax, dword [rdi+24]
-00cb: 48 3d ff ff 00 00             ; cmp rax, 65535
-00d1: 0f 87 af 02 00 00             ; ja ret_err ; -> 0x386
-00d7: 48 89 44 24 28                ; mov qword [rsp+40], rax
-00dc: 48 63 47 20                   ; movsxd rax, dword [rdi+32]
-00e0: 48 8d a8 00 80 00 00          ; lea rbp, [rax+32768]
-00e7: 48 81 fd ff ff 00 00          ; cmp rbp, 65535
-00ee: 0f 87 92 02 00 00             ; ja ret_err ; -> 0x386
-00f4: 48 89 44 24 30                ; mov qword [rsp+48], rax
-00f9: 48 63 47 24                   ; movsxd rax, dword [rdi+36]
-00fd: 48 8d a8 00 80 00 00          ; lea rbp, [rax+32768]
-0104: 48 81 fd ff ff 00 00          ; cmp rbp, 65535
-010b: 0f 87 75 02 00 00             ; ja ret_err ; -> 0x386
-0111: 48 89 44 24 38                ; mov qword [rsp+56], rax
-0116: 8b 47 28                      ; mov eax, dword [rdi+40]
-0119: 48 3d ff ff 00 00             ; cmp rax, 65535
-011f: 0f 87 61 02 00 00             ; ja ret_err ; -> 0x386
-0125: 48 89 44 24 40                ; mov qword [rsp+64], rax
+0042: 48 63 07
+0045: 48 8d a8 00 80 00 00
+004c: 48 81 fd ff ff 00 00
+0053: 0f 87 2d 03 00 00
+0059: 48 89 04 24
+005d: 48 63 47 04
+0061: 48 8d a8 00 80 00 00
+0068: 48 81 fd ff ff 00 00
+006f: 0f 87 11 03 00 00
+0075: 48 89 44 24 08
+007a: 8b 47 08
+007d: 48 3d ff ff 00 00
+0083: 0f 87 fd 02 00 00
+0089: 48 89 44 24 10
+008e: 48 63 47 10
+0092: 48 8d a8 00 80 00 00
+0099: 48 81 fd ff ff 00 00
+00a0: 0f 87 e0 02 00 00
+00a6: 48 89 44 24 18
+00ab: 48 63 47 14
+00af: 48 8d a8 00 80 00 00
+00b6: 48 81 fd ff ff 00 00
+00bd: 0f 87 c3 02 00 00
+00c3: 48 89 44 24 20
+00c8: 8b 47 18
+00cb: 48 3d ff ff 00 00
+00d1: 0f 87 af 02 00 00
+00d7: 48 89 44 24 28
+00dc: 48 63 47 20
+00e0: 48 8d a8 00 80 00 00
+00e7: 48 81 fd ff ff 00 00
+00ee: 0f 87 92 02 00 00
+00f4: 48 89 44 24 30
+00f9: 48 63 47 24
+00fd: 48 8d a8 00 80 00 00
+0104: 48 81 fd ff ff 00 00
+010b: 0f 87 75 02 00 00
+0111: 48 89 44 24 38
+0116: 8b 47 28
+0119: 48 3d ff ff 00 00
+011f: 0f 87 61 02 00 00
+0125: 48 89 44 24 40
 ; area2(r10) = (x1-x0)*(y2-y0) - (y1-y0)*(x2-x0); if area2 <= 0 return 0
-012a: 48 8b 44 24 18                ; lv_dn: mov rax, qword [rsp+24] ; x1
-012f: 48 2b 04 24                   ; sub rax, qword [rsp] ; x1-x0
-0133: 48 8b 5c 24 38                ; mov rbx, qword [rsp+56] ; y2
-0138: 48 2b 5c 24 08                ; sub rbx, qword [rsp+8] ; y2-y0
-013d: 48 0f af c3                   ; imul rax, rbx
-0141: 48 8b 6c 24 20                ; mov rbp, qword [rsp+32] ; y1
-0146: 48 2b 6c 24 08                ; sub rbp, qword [rsp+8] ; y1-y0
-014b: 48 8b 5c 24 30                ; mov rbx, qword [rsp+48] ; x2
-0150: 48 2b 1c 24                   ; sub rbx, qword [rsp] ; x2-x0
-0154: 48 0f af eb                   ; imul rbp, rbx
-0158: 48 29 e8                      ; sub rax, rbp ; area2
-015b: 48 85 c0                      ; test rax, rax
-015e: 0f 8e 1e 02 00 00             ; jle ret_zero ; -> 0x382
-0164: 48 89 44 24 48                ; mov qword [rsp+72], rax ; area2
+012a: 48 8b 44 24 18
+012f: 48 2b 04 24
+0133: 48 8b 5c 24 38
+0138: 48 2b 5c 24 08
+013d: 48 0f af c3
+0141: 48 8b 6c 24 20
+0146: 48 2b 6c 24 08
+014b: 48 8b 5c 24 30
+0150: 48 2b 1c 24
+0154: 48 0f af eb
+0158: 48 29 e8
+015b: 48 85 c0
+015e: 0f 8e 1e 02 00 00
+0164: 48 89 44 24 48
 ; Top-left biases: b0(v1->v2), b1(v2->v0), b2(v0->v1)
 ; b0: dx=x2-x1, dy=y2-y1
-0169: 48 8b 44 24 30                ; mov rax, qword [rsp+48]
-016e: 48 2b 44 24 18                ; sub rax, qword [rsp+24]
-0173: 48 8b 5c 24 38                ; mov rbx, qword [rsp+56]
-0178: 48 2b 5c 24 20                ; sub rbx, qword [rsp+32]
-017d: 48 c7 c5 ff ff ff ff          ; mov rbp, -1
-0184: 48 85 db                      ; test rbx, rbx
-0187: 78 07                         ; js b0_tl ; -> 0x190
-0189: 75 07                         ; jnz b0_st ; -> 0x192
-018b: 48 85 c0                      ; test rax, rax
-018e: 7e 02                         ; jle b0_st ; -> 0x192
-0190: 31 ed                         ; b0_tl: xor ebp, ebp
-0192: 48 89 6c 24 50                ; b0_st: mov qword [rsp+80], rbp
+0169: 48 8b 44 24 30
+016e: 48 2b 44 24 18
+0173: 48 8b 5c 24 38
+0178: 48 2b 5c 24 20
+017d: 48 c7 c5 ff ff ff ff
+0184: 48 85 db
+0187: 78 07
+0189: 75 07
+018b: 48 85 c0
+018e: 7e 02
+0190: 31 ed
+0192: 48 89 6c 24 50
 ; b1: dx=x0-x2, dy=y0-y2
-0197: 48 8b 04 24                   ; mov rax, qword [rsp]
-019b: 48 2b 44 24 30                ; sub rax, qword [rsp+48]
-01a0: 48 8b 5c 24 08                ; mov rbx, qword [rsp+8]
-01a5: 48 2b 5c 24 38                ; sub rbx, qword [rsp+56]
-01aa: 48 c7 c5 ff ff ff ff          ; mov rbp, -1
-01b1: 48 85 db                      ; test rbx, rbx
-01b4: 78 07                         ; js b1_tl ; -> 0x1bd
-01b6: 75 07                         ; jnz b1_st ; -> 0x1bf
-01b8: 48 85 c0                      ; test rax, rax
-01bb: 7e 02                         ; jle b1_st ; -> 0x1bf
-01bd: 31 ed                         ; b1_tl: xor ebp, ebp
-01bf: 48 89 6c 24 58                ; b1_st: mov qword [rsp+88], rbp
+0197: 48 8b 04 24
+019b: 48 2b 44 24 30
+01a0: 48 8b 5c 24 08
+01a5: 48 2b 5c 24 38
+01aa: 48 c7 c5 ff ff ff ff
+01b1: 48 85 db
+01b4: 78 07
+01b6: 75 07
+01b8: 48 85 c0
+01bb: 7e 02
+01bd: 31 ed
+01bf: 48 89 6c 24 58
 ; b2: dx=x1-x0, dy=y1-y0
-01c4: 48 8b 44 24 18                ; mov rax, qword [rsp+24]
-01c9: 48 2b 04 24                   ; sub rax, qword [rsp]
-01cd: 48 8b 5c 24 20                ; mov rbx, qword [rsp+32]
-01d2: 48 2b 5c 24 08                ; sub rbx, qword [rsp+8]
-01d7: 48 c7 c5 ff ff ff ff          ; mov rbp, -1
-01de: 48 85 db                      ; test rbx, rbx
-01e1: 78 07                         ; js b2_tl ; -> 0x1ea
-01e3: 75 07                         ; jnz b2_st ; -> 0x1ec
-01e5: 48 85 c0                      ; test rax, rax
-01e8: 7e 02                         ; jle b2_st ; -> 0x1ec
-01ea: 31 ed                         ; b2_tl: xor ebp, ebp
-01ec: 48 89 6c 24 60                ; b2_st: mov qword [rsp+96], rbp
+01c4: 48 8b 44 24 18
+01c9: 48 2b 04 24
+01cd: 48 8b 5c 24 20
+01d2: 48 2b 5c 24 08
+01d7: 48 c7 c5 ff ff ff ff
+01de: 48 85 db
+01e1: 78 07
+01e3: 75 07
+01e5: 48 85 c0
+01e8: 7e 02
+01ea: 31 ed
+01ec: 48 89 6c 24 60
 ; === 16x16 TILE LOOP: ly(r12)=0..15, lx(r13)=0..15, cnt(r14)=0 ===
-01f1: 45 31 f6                      ; xor r14d, r14d ; cnt = 0
-01f4: 45 31 e4                      ; xor r12d, r12d ; ly = 0
-01f7: 49 83 fc 10                   ; ly_lp: cmp r12, 16
-01fb: 0f 83 6c 01 00 00             ; jae ly_dn ; -> 0x36d
-0201: 45 31 ed                      ; xor r13d, r13d ; lx = 0
-0204: 49 83 fd 10                   ; lx_lp: cmp r13, 16
-0208: 0f 83 57 01 00 00             ; jae lx_dn ; -> 0x365
+01f1: 45 31 f6
+01f4: 45 31 e4
+01f7: 49 83 fc 10
+01fb: 0f 83 6c 01 00 00
+0201: 45 31 ed
+0204: 49 83 fd 10
+0208: 0f 83 57 01 00 00
 ; px(rdi — tri no longer needed!) = ((tx+lx)<<4)+8, py(rsi — tile_xy no longer needed!) = ((ty+ly)<<4)+8
-020e: 48 8b 7c 24 68                ; mov rdi, qword [rsp+104]
-0213: 4c 01 ef                      ; add rdi, r13
-0216: 48 c1 e7 04                   ; shl rdi, 4
-021a: 48 83 c7 08                   ; add rdi, 8 ; px
-021e: 48 8b 74 24 70                ; mov rsi, qword [rsp+112]
-0223: 4c 01 e6                      ; add rsi, r12
-0226: 48 c1 e6 04                   ; shl rsi, 4
-022a: 48 83 c6 08                   ; add rsi, 8 ; py
+020e: 48 8b 7c 24 68
+0213: 4c 01 ef
+0216: 48 c1 e7 04
+021a: 48 83 c7 08
+021e: 48 8b 74 24 70
+0223: 4c 01 e6
+0226: 48 c1 e6 04
+022a: 48 83 c6 08
 ; w0(r8) = (x2-x1)*(py-y1) - (y2-y1)*(px-x1)
-022e: 4c 8b 44 24 30                ; mov r8, qword [rsp+48]
-0233: 4c 2b 44 24 18                ; sub r8, qword [rsp+24]
-0238: 48 89 f0                      ; mov rax, rsi
-023b: 48 2b 44 24 20                ; sub rax, qword [rsp+32]
-0240: 49 0f af c0                   ; imul rax, r8
-0244: 4c 8b 44 24 38                ; mov r8, qword [rsp+56]
-0249: 4c 2b 44 24 20                ; sub r8, qword [rsp+32]
-024e: 48 89 fb                      ; mov rbx, rdi
-0251: 48 2b 5c 24 18                ; sub rbx, qword [rsp+24]
-0256: 49 0f af d8                   ; imul rbx, r8
-025a: 48 29 d8                      ; sub rax, rbx
-025d: 49 89 c0                      ; mov r8, rax ; w0
-0260: 48 03 44 24 50                ; add rax, qword [rsp+80] ; w0 + b0
-0265: 48 85 c0                      ; test rax, rax
-0268: 0f 88 ef 00 00 00             ; js lx_nx ; -> 0x35d
+022e: 4c 8b 44 24 30
+0233: 4c 2b 44 24 18
+0238: 48 89 f0
+023b: 48 2b 44 24 20
+0240: 49 0f af c0
+0244: 4c 8b 44 24 38
+0249: 4c 2b 44 24 20
+024e: 48 89 fb
+0251: 48 2b 5c 24 18
+0256: 49 0f af d8
+025a: 48 29 d8
+025d: 49 89 c0
+0260: 48 03 44 24 50
+0265: 48 85 c0
+0268: 0f 88 ef 00 00 00
 ; w1(r9) = (x0-x2)*(py-y2) - (y0-y2)*(px-x2)
-026e: 4c 8b 4c 24 00                ; mov r9, qword [rsp]
-0273: 4c 2b 4c 24 30                ; sub r9, qword [rsp+48]
-0278: 48 89 f0                      ; mov rax, rsi
-027b: 48 2b 44 24 38                ; sub rax, qword [rsp+56]
-0280: 49 0f af c1                   ; imul rax, r9
-0284: 4c 8b 4c 24 08                ; mov r9, qword [rsp+8]
-0289: 4c 2b 4c 24 38                ; sub r9, qword [rsp+56]
-028e: 48 89 fb                      ; mov rbx, rdi
-0291: 48 2b 5c 24 30                ; sub rbx, qword [rsp+48]
-0296: 49 0f af d9                   ; imul rbx, r9
-029a: 48 29 d8                      ; sub rax, rbx
-029d: 49 89 c1                      ; mov r9, rax ; w1
-02a0: 48 03 44 24 58                ; add rax, qword [rsp+88] ; w1 + b1
-02a5: 48 85 c0                      ; test rax, rax
-02a8: 0f 88 af 00 00 00             ; js lx_nx ; -> 0x35d
+026e: 4c 8b 4c 24 00
+0273: 4c 2b 4c 24 30
+0278: 48 89 f0
+027b: 48 2b 44 24 38
+0280: 49 0f af c1
+0284: 4c 8b 4c 24 08
+0289: 4c 2b 4c 24 38
+028e: 48 89 fb
+0291: 48 2b 5c 24 30
+0296: 49 0f af d9
+029a: 48 29 d8
+029d: 49 89 c1
+02a0: 48 03 44 24 58
+02a5: 48 85 c0
+02a8: 0f 88 af 00 00 00
 ; w2(r10) = (x1-x0)*(py-y0) - (y1-y0)*(px-x0)
-02ae: 4c 8b 54 24 18                ; mov r10, qword [rsp+24]
-02b3: 4c 2b 14 24                   ; sub r10, qword [rsp]
-02b7: 48 89 f0                      ; mov rax, rsi
-02ba: 48 2b 44 24 08                ; sub rax, qword [rsp+8]
-02bf: 49 0f af c2                   ; imul rax, r10
-02c3: 4c 8b 54 24 20                ; mov r10, qword [rsp+32]
-02c8: 4c 2b 54 24 08                ; sub r10, qword [rsp+8]
-02cd: 48 89 fb                      ; mov rbx, rdi
-02d0: 48 2b 1c 24                   ; sub rbx, qword [rsp]
-02d4: 49 0f af da                   ; imul rbx, r10
-02d8: 48 29 d8                      ; sub rax, rbx
-02db: 49 89 c2                      ; mov r10, rax ; w2
-02de: 48 03 44 24 60                ; add rax, qword [rsp+96] ; w2 + b2
-02e3: 48 85 c0                      ; test rax, rax
-02e6: 0f 88 71 00 00 00             ; js lx_nx ; -> 0x35d
+02ae: 4c 8b 54 24 18
+02b3: 4c 2b 14 24
+02b7: 48 89 f0
+02ba: 48 2b 44 24 08
+02bf: 49 0f af c2
+02c3: 4c 8b 54 24 20
+02c8: 4c 2b 54 24 08
+02cd: 48 89 fb
+02d0: 48 2b 1c 24
+02d4: 49 0f af da
+02d8: 48 29 d8
+02db: 49 89 c2
+02de: 48 03 44 24 60
+02e3: 48 85 c0
+02e6: 0f 88 71 00 00 00
 ; Exact depth: rem(rax) = w0*z0 + w1*z1 + w2*z2; 16-bit binary long division by area2(r11)!
-02ec: 4c 0f af 44 24 10             ; imul r8, qword [rsp+16]
-02f2: 4c 0f af 4c 24 28             ; imul r9, qword [rsp+40]
-02f8: 4c 0f af 54 24 40             ; imul r10, qword [rsp+64]
-02fe: 4c 89 c0                      ; mov rax, r8
-0301: 4c 01 c8                      ; add rax, r9
-0304: 4c 01 d0                      ; add rax, r10 ; rem
-0307: 4c 8b 5c 24 48                ; mov r11, qword [rsp+72] ; area2
-030c: 31 ed                         ; xor ebp, ebp ; q = 0
-030e: b9 10 00 00 00                ; mov ecx, 16 ; b = 16 down to 1
-0313: 48 85 c9                      ; dv_lp: test rcx, rcx
-0316: 74 1f                         ; jz dv_dn ; -> 0x337
-0318: 48 ff c9                      ; dec rcx
-031b: 4c 89 db                      ; mov rbx, r11
-031e: 48 d3 e3                      ; shl rbx, cl ; area2 << b
-0321: 48 39 d8                      ; cmp rax, rbx
-0324: 72 ed                         ; jb dv_lp ; -> 0x313
-0326: 48 29 d8                      ; sub rax, rbx
-0329: 41 bf 01 00 00 00             ; mov r15d, 1
-032f: 49 d3 e7                      ; shl r15, cl
-0332: 4c 09 fd                      ; or rbp, r15
-0335: eb dc                         ; jmp dv_lp ; -> 0x313
+02ec: 4c 0f af 44 24 10
+02f2: 4c 0f af 4c 24 28
+02f8: 4c 0f af 54 24 40
+02fe: 4c 89 c0
+0301: 4c 01 c8
+0304: 4c 01 d0
+0307: 4c 8b 5c 24 48
+030c: 31 ed
+030e: b9 10 00 00 00
+0313: 48 85 c9
+0316: 74 1f
+0318: 48 ff c9
+031b: 4c 89 db
+031e: 48 d3 e3
+0321: 48 39 d8
+0324: 72 ed
+0326: 48 29 d8
+0329: 41 bf 01 00 00 00
+032f: 49 d3 e7
+0332: 4c 09 fd
+0335: eb dc
 ; Depth test: off(rax) = ((ly & 15) << 4 | (lx & 15)) << 1
-0337: 4c 89 e0                      ; dv_dn: mov rax, r12
-033a: 83 e0 0f                      ; and eax, 15
-033d: 48 c1 e0 04                   ; shl rax, 4
-0341: 4c 89 eb                      ; mov rbx, r13
-0344: 83 e3 0f                      ; and ebx, 15
-0347: 48 01 d8                      ; add rax, rbx
-034a: 48 d1 e0                      ; shl rax, 1
-034d: 0f b7 1c 02                   ; movzx ebx, word [rdx+rax]
-0351: 48 39 dd                      ; cmp rbp, rbx
-0354: 73 07                         ; jae lx_nx ; -> 0x35d
-0356: 66 89 2c 02                   ; mov word [rdx+rax], bp
-035a: 49 ff c6                      ; inc r14 ; cnt++
-035d: 49 ff c5                      ; lx_nx: inc r13
-0360: e9 9f fe ff ff                ; jmp lx_lp ; -> 0x204
-0365: 49 ff c4                      ; lx_dn: inc r12
-0368: e9 8a fe ff ff                ; jmp ly_lp ; -> 0x1f7
-036d: 4c 89 f0                      ; ly_dn: mov rax, r14 ; cnt
-0370: 48 81 c4 80 00 00 00          ; ret_cmn: add rsp, 128
-0377: 41 5f                         ; pop r15
-0379: 41 5e                         ; pop r14
-037b: 41 5d                         ; pop r13
-037d: 41 5c                         ; pop r12
-037f: 5d                            ; pop rbp
-0380: 5b                            ; pop rbx
-0381: c3                            ; ret
-0382: 31 c0                         ; ret_zero: xor eax, eax
-0384: eb ea                         ; jmp ret_cmn ; -> 0x370
-0386: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
-038d: eb e1                         ; jmp ret_cmn ; -> 0x370
+0337: 4c 89 e0
+033a: 83 e0 0f
+033d: 48 c1 e0 04
+0341: 4c 89 eb
+0344: 83 e3 0f
+0347: 48 01 d8
+034a: 48 d1 e0
+034d: 0f b7 1c 02
+0351: 48 39 dd
+0354: 73 07
+0356: 66 89 2c 02
+035a: 49 ff c6
+035d: 49 ff c5
+0360: e9 9f fe ff ff
+0365: 49 ff c4
+0368: e9 8a fe ff ff
+036d: 4c 89 f0
+0370: 48 81 c4 80 00 00 00
+0377: 41 5f
+0379: 41 5e
+037b: 41 5d
+037d: 41 5c
+037f: 5d
+0380: 5b
+0381: c3
+0382: 31 c0
+0384: eb ea
+0386: 48 c7 c0 ff ff ff ff
+038d: eb e1

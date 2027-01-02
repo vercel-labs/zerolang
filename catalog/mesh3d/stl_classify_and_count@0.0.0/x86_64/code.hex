@@ -1,43 +1,43 @@
-0000: 48 81 fe 00 10 00 00     ; cmp rsi, 4096
-0007: 0f 87 7d 00 00 00        ; ja fail
-000d: 48 83 fe 54              ; cmp rsi, 84
-0011: 72 24                    ; jb check_ascii
-0013: 48 83 fa 54              ; cmp rdx, 84
-0017: 72 1e                    ; jb check_ascii
-0019: 44 8b 47 50              ; mov r8d, dword [rdi+80] (tri_count)
-001d: 41 81 f8 00 2d 31 01     ; cmp r8d, 20000000
-0024: 77 11                    ; ja check_ascii
-0026: 4d 6b c8 32              ; imul r9, r8, 50
-002a: 49 83 c1 54              ; add r9, 84
-002e: 49 39 d1                 ; cmp r9, rdx
-0031: 75 04                    ; jne check_ascii
-0033: 4c 89 c0                 ; mov rax, r8
-0036: c3                       ; ret
-0037: 48 83 fe 06              ; check_ascii: cmp rsi, 6
-003b: 72 4d                    ; jb fail
-003d: 81 3f 73 6f 6c 69        ; cmp dword [rdi], 0x696c6f73 ("soli")
-0043: 75 45                    ; jne fail
-0045: 80 7f 04 64              ; cmp byte [rdi+4], 0x64 ('d')
-0049: 75 3f                    ; jne fail
-004b: 44 0f b6 47 05           ; movzx r8d, byte [rdi+5]
-0050: 41 83 f8 20              ; cmp r8d, 0x20 (' ')
-0054: 74 12                    ; je delim_ok
-0056: 41 83 f8 09              ; cmp r8d, 0x09 ('\t')
-005a: 74 0c                    ; je delim_ok
-005c: 41 83 f8 0a              ; cmp r8d, 0x0a ('\n')
-0060: 74 06                    ; je delim_ok
-0062: 41 83 f8 0d              ; cmp r8d, 0x0d ('\r')
-0066: 75 22                    ; jne fail
-0068: 45 31 c0                 ; delim_ok: xor r8d, r8d
-006b: 49 39 f0                 ; scan_loop: cmp r8, rsi
-006e: 73 12                    ; jae ok_ascii
-0070: 49 83 f8 50              ; cmp r8, 80
-0074: 73 0c                    ; jae ok_ascii
-0076: 42 80 3c 07 00           ; cmp byte [rdi+r8], 0
-007b: 74 0d                    ; je fail
-007d: 49 ff c0                 ; inc r8
-0080: eb e9                    ; jmp scan_loop
-0082: 48 c7 c0 fe ff ff ff     ; ok_ascii: mov rax, -2
-0089: c3                       ; ret
-008a: 48 c7 c0 ff ff ff ff     ; fail: mov rax, -1
-0091: c3                       ; ret
+0000: 48 81 fe 00 10 00 00
+0007: 0f 87 7d 00 00 00
+000d: 48 83 fe 54
+0011: 72 24
+0013: 48 83 fa 54
+0017: 72 1e
+0019: 44 8b 47 50
+001d: 41 81 f8 00 2d 31 01
+0024: 77 11
+0026: 4d 6b c8 32
+002a: 49 83 c1 54
+002e: 49 39 d1
+0031: 75 04
+0033: 4c 89 c0
+0036: c3
+0037: 48 83 fe 06
+003b: 72 4d
+003d: 81 3f 73 6f 6c 69
+0043: 75 45
+0045: 80 7f 04 64
+0049: 75 3f
+004b: 44 0f b6 47 05
+0050: 41 83 f8 20
+0054: 74 12
+0056: 41 83 f8 09
+005a: 74 0c
+005c: 41 83 f8 0a
+0060: 74 06
+0062: 41 83 f8 0d
+0066: 75 22
+0068: 45 31 c0
+006b: 49 39 f0
+006e: 73 12
+0070: 49 83 f8 50
+0074: 73 0c
+0076: 42 80 3c 07 00
+007b: 74 0d
+007d: 49 ff c0
+0080: eb e9
+0082: 48 c7 c0 fe ff ff ff
+0089: c3
+008a: 48 c7 c0 ff ff ff ff
+0091: c3

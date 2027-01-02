@@ -11,4 +11,4 @@
 0027: 01                                        ; 1 body
 0028: 08                                        ; body size (8)
 0029: 00                                        ; 0 locals
-002a: 20 00 41 ff 1f 71 0b                      ; tci & 0x0fff; end
+002a: 20 00 41 ff 1f 71 0b

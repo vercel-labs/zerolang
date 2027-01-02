@@ -147,9 +147,9 @@
       "files": {
         "intent.md": "sha256:505faeeb701770a825a106a9d597aca3d378a5319eadab2823bfb6667d963f18",
         "tests/public.json": "sha256:173a0250b75be3a0d14cb77f9bcd924793fcf63dfcdfb429c6d7800bcfe72f37",
-        "x86_64/code.hex": "sha256:b2cfd4f8bb0c5feb6c1926066f393abd122d6bc2e1aae448cf4d55e9387bb077"
+        "x86_64/code.hex": "sha256:4d52ae2d44e64909b2adc4a92d228e2b6d9beee5a9cbb9dab59deb8636dc6cbe"
       },
-      "bundle_digest": "sha256:071ea834da9e5b908f76a4dc8976fec9dd0d8fd2b288585b0b383423f4fafa50",
+      "bundle_digest": "sha256:45a1fbc21078e1e9f8bcae8ec11426ad03832f8e5fd7e5d2fb80a06f13f964c3",
       "tests_digest": "sha256:b64e6be8db951f46721f41d42e3f9711871f7f83572043a4c40691e70a3def61"
     },
     "arm64": {
@@ -308,13 +308,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:b99ee94cd120edf3330e6e5180884e97a29ba5f8605aca5d7c124ebbdcc57c93",
+        "arm64/code.hex": "sha256:b2ea7452e7ada0464cbbfa2803f763cf5e1ded7d0a2ac609bb746b1afbbb3b81",
         "arm64/proof.json": "sha256:4ec8fd8f00f942d36db0e337f24b4da10284e3beb165b663c7e01426a7129523",
         "arm64/spec.json": "sha256:c104146ab9af6a62c9abfcac61d6c0745cef693839a7619c1a07d409bd437e0c",
         "intent.md": "sha256:505faeeb701770a825a106a9d597aca3d378a5319eadab2823bfb6667d963f18",
         "tests/public.json": "sha256:173a0250b75be3a0d14cb77f9bcd924793fcf63dfcdfb429c6d7800bcfe72f37"
       },
-      "bundle_digest": "sha256:d4aba2060d2d41aa6767d5299c5ac750a2dc2b709d4c2b596a8e8fa48e8a8991",
+      "bundle_digest": "sha256:09f3612cedd375dc02be387659d8c1e285f52b1560fffde2edbb0e8b0f0a9086",
       "tests_digest": "sha256:b64e6be8db951f46721f41d42e3f9711871f7f83572043a4c40691e70a3def61",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, arm64): frame_outside(out_tick, 0, status==0 ? 8 : 0), status in {0, -1}, invalid count/ppqn/entries[0] rejection, single-entry acceptance + exact 120 BPM witnesses (ppqn=480, uspq=500000: target_us=0 -> 0, 500000 -> 480, 1000000 -> 960), and validation/search loop termination; arbitrary tempo values and multi-segment maps are additionally verified by the concrete test suite."
     },
@@ -379,12 +379,12 @@
       },
       "files": {
         "intent.md": "sha256:505faeeb701770a825a106a9d597aca3d378a5319eadab2823bfb6667d963f18",
-        "wasm32/code.hex": "sha256:e8618abb5caba50fb5465d62da1d25d53e2b01a4756fa69155b2b78c46516d95",
+        "wasm32/code.hex": "sha256:bc50351a7e039f630d08b881ef9522cd9ec0155a852f63f552cc2dc9516e93a8",
         "wasm32/proof.json": "sha256:109926677d34cac05a750b65e18cc07ca877ae9f58c70ba6add28c14e978608a",
         "wasm32/spec.json": "sha256:df236c6c8996eba5c1e48adb503bba150579c840ef4e7f87a6ee4df7f5967a4a",
         "wasm32/tests/public.json": "sha256:1972ecc2b1dd32ec2c0f5e97bf0c1c0cfde9e58b006fda013603f184ab2dc588"
       },
-      "bundle_digest": "sha256:e390dbf9aed9ca214274ea8edf533508f863f89447d6cefb236d3616e59e0738",
+      "bundle_digest": "sha256:2a4a64ed9d7bb48d52a8db227672fb8154090b6b77e11dd561c605708dc609c3",
       "tests_digest": "sha256:309279cedcd33d2370c02445c24504b83d3d82c77743305c126296dc4d9e86ac",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32): frame_outside(out_tick, 0, status==0 ? 8 : 0), status in {0, -1}, invalid count/ppqn/entries[0] rejection, single-entry acceptance + exact 120 BPM witnesses (ppqn=480, uspq=500000: target_us=0 -> 0, 500000 -> 480, 1000000 -> 960), and validation/search loop termination; arbitrary tempo values and multi-segment maps are additionally verified by the concrete test suite."
     }

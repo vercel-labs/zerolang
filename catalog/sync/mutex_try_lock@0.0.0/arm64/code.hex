@@ -1,15 +1,15 @@
-0000: 04 00 80 d2                ; mov x4, #0                ; retries = 0
-0004: 25 00 a0 d2                ; movz x5, #1, lsl #16             ; limit
-0008: 01 fc 5f c8                ; retry: ldaxr x1, [x0]     ; load-acquire exclusive
-000c: 01 01 00 b5                ; cbnz x1, busy             ; s != 0?
-0010: 22 00 80 d2                ; mov x2, #1                ; LOCKED_NO_WAITERS
-0014: 02 fc 03 c8                ; stlxr w3, x2, [x0]        ; store-release exclusive
-0018: e3 00 00 34                ; cbz w3, ok                ; committed?
-001c: 3f 20 03 d5                ; yield
-0020: 84 04 00 91                ; add x4, x4, #1
-0024: 9f 00 05 eb                ; cmp x4, x5
-0028: 03 ff ff 54                ; b.lo retry
-002c: 00 00 80 d2                ; busy: mov x0, #0
-0030: c0 03 5f d6                ; ret
-0034: 20 00 80 d2                ; ok: mov x0, #1
-0038: c0 03 5f d6                ; ret
+0000: 04 00 80 d2
+0004: 25 00 a0 d2
+0008: 01 fc 5f c8
+000c: 01 01 00 b5
+0010: 22 00 80 d2
+0014: 02 fc 03 c8
+0018: e3 00 00 34
+001c: 3f 20 03 d5
+0020: 84 04 00 91
+0024: 9f 00 05 eb
+0028: 03 ff ff 54
+002c: 00 00 80 d2
+0030: c0 03 5f d6
+0034: 20 00 80 d2
+0038: c0 03 5f d6

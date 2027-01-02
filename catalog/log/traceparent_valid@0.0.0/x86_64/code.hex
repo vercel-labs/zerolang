@@ -1,53 +1,53 @@
 ; log/traceparent_valid (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if valid 55-byte W3C traceparent else 0
-0000: 48 83 fe 37    ; cmp rsi, 55
-0004: 75 77          ; jne fail (007d)
-0006: 80 7f 02 2d    ; cmp byte ptr [rdi + 2], '-'
-000a: 75 71          ; jne fail
-000c: 80 7f 23 2d    ; cmp byte ptr [rdi + 35], '-'
-0010: 75 6b          ; jne fail
-0012: 80 7f 34 2d    ; cmp byte ptr [rdi + 52], '-'
-0016: 75 65          ; jne fail
-0018: 80 3f 66       ; cmp byte ptr [rdi], 'f'
-001b: 75 06          ; jne ver_ok (0023)
-001d: 80 7f 01 66    ; cmp byte ptr [rdi + 1], 'f'
-0021: 74 5a          ; je fail (007d)
-0023: 31 c9          ; ver_ok: xor ecx, ecx
-0025: 31 d2          ; xor edx, edx (nz_t)
-0027: 45 31 c0       ; xor r8d, r8d (nz_p)
-002a: 48 39 f1       ; loop: cmp rcx, rsi
-002d: 73 40          ; jae check_nz (006f)
-002f: 83 f9 02       ; cmp ecx, 2
-0032: 74 36          ; je next (006a)
-0034: 83 f9 23       ; cmp ecx, 35
-0037: 74 31          ; je next (006a)
-0039: 83 f9 34       ; cmp ecx, 52
-003c: 74 2c          ; je next (006a)
-003e: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-0042: 83 e8 30       ; sub eax, 0x30
-0045: 74 23          ; jz next (006a)
-0047: 83 f8 09       ; cmp eax, 9
-004a: 76 08          ; jbe hex_nz (0054)
-004c: 83 e8 31       ; sub eax, 0x31
-004f: 83 f8 05       ; cmp eax, 5
-0052: 77 29          ; ja fail (007d)
-0054: 83 f9 03       ; hex_nz: cmp ecx, 3
-0057: 72 11          ; jb next (006a)
-0059: 83 f9 23       ; cmp ecx, 35
-005c: 72 0a          ; jb set_t (0068)
-005e: 83 f9 34       ; cmp ecx, 52
-0061: 73 07          ; jae next (006a)
-0063: 41 ff c0       ; inc r8d
-0066: eb 02          ; jmp next (006a)
-0068: ff c2          ; set_t: inc edx
-006a: 48 ff c1       ; next: inc rcx
-006d: eb bb          ; jmp loop (002a)
-006f: 85 d2          ; check_nz: test edx, edx
-0071: 74 0a          ; jz fail (007d)
-0073: 45 85 c0       ; test r8d, r8d
-0076: 74 05          ; jz fail (007d)
-0078: 31 c0          ; xor eax, eax
-007a: ff c0          ; inc eax
-007c: c3             ; ret
-007d: 31 c0          ; fail: xor eax, eax
-007f: c3             ; ret
+0000: 48 83 fe 37
+0004: 75 77
+0006: 80 7f 02 2d
+000a: 75 71
+000c: 80 7f 23 2d
+0010: 75 6b
+0012: 80 7f 34 2d
+0016: 75 65
+0018: 80 3f 66
+001b: 75 06
+001d: 80 7f 01 66
+0021: 74 5a
+0023: 31 c9
+0025: 31 d2
+0027: 45 31 c0
+002a: 48 39 f1
+002d: 73 40
+002f: 83 f9 02
+0032: 74 36
+0034: 83 f9 23
+0037: 74 31
+0039: 83 f9 34
+003c: 74 2c
+003e: 0f b6 04 0f
+0042: 83 e8 30
+0045: 74 23
+0047: 83 f8 09
+004a: 76 08
+004c: 83 e8 31
+004f: 83 f8 05
+0052: 77 29
+0054: 83 f9 03
+0057: 72 11
+0059: 83 f9 23
+005c: 72 0a
+005e: 83 f9 34
+0061: 73 07
+0063: 41 ff c0
+0066: eb 02
+0068: ff c2
+006a: 48 ff c1
+006d: eb bb
+006f: 85 d2
+0071: 74 0a
+0073: 45 85 c0
+0076: 74 05
+0078: 31 c0
+007a: ff c0
+007c: c3
+007d: 31 c0
+007f: c3

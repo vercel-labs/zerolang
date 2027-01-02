@@ -1,19 +1,19 @@
 ; fmt/i64_dec_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = v (i64 in u64 reg) -> rax = exact decimal char count (1..20, including '-' if negative)
-0000: 31 d2          ; xor edx, edx
-0002: 48 85 ff       ; test rdi, rdi
-0005: 79 06          ; jns pos
-0007: 48 f7 df       ; neg rdi
-000a: 83 c2 01       ; add edx, 1
-000d: b8 01 00 00 00 ; pos: mov eax, 1
-0012: b9 0a 00 00 00 ; mov ecx, 10
-0017: 48 39 cf       ; loop: cmp rdi, rcx
-001a: 72 11          ; jb done
-001c: 83 c0 01       ; add eax, 1
-001f: 83 f8 13       ; cmp eax, 19
-0022: 74 09          ; je done
-0024: 48 8d 0c 89    ; lea rcx, [rcx + rcx*4]
-0028: 48 01 c9       ; add rcx, rcx
-002b: eb ea          ; jmp loop
-002d: 01 d0          ; done: add eax, edx
-002f: c3             ; ret
+0000: 31 d2
+0002: 48 85 ff
+0005: 79 06
+0007: 48 f7 df
+000a: 83 c2 01
+000d: b8 01 00 00 00
+0012: b9 0a 00 00 00
+0017: 48 39 cf
+001a: 72 11
+001c: 83 c0 01
+001f: 83 f8 13
+0022: 74 09
+0024: 48 8d 0c 89
+0028: 48 01 c9
+002b: eb ea
+002d: 01 d0
+002f: c3

@@ -14,15 +14,15 @@
 003f: 01                                                             ; 1 body
 0040: 7c                                                             ; body size (124 bytes)
 0041: 01 02 7f                                                       ; locals: mask_end (5), i (6)
-0044: 20 04 20 01 49 04 40 41 7f 0f 0b                               ; if out_cap <u src_len return -1
-004f: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                            ; if src_len >u 4096 return -1
-005b: 20 00 41 80 e0 03 4b 04 40 41 7f 0f 0b                         ; if src >u 61440 return -1
-0068: 20 03 41 80 e0 03 4b 04 40 41 7f 0f 0b                         ; if out >u 61440 return -1
-0075: 20 01 20 02 4d 04 40 20 01 21 05 05 20 01 20 02 6b 21 05 0b    ; mask_end = (src_len <=u keep_tail) ? src_len : src_len - keep_tail
-0089: 02 40 03 40                                                    ; block $done; loop $loop
-008d: 20 06 20 01 4f 0d 01                                           ; if i >=u src_len br $done
-0094: 20 03 20 06 6a                                                 ; out + i
-0099: 20 06 20 05 49 04 7f 41 2a 05 20 00 20 06 6a 2d 00 00 0b       ; (i <u mask_end) ? '*' : src[i]
-00ac: 3a 00 00                                                       ; i32.store8
-00af: 20 06 41 01 6a 21 06 0c 00 0b 0b                               ; i += 1; br $loop; end; end
-00ba: 20 01 0b                                                       ; return src_len; end
+0044: 20 04 20 01 49 04 40 41 7f 0f 0b
+004f: 20 01 41 80 20 4b 04 40 41 7f 0f 0b
+005b: 20 00 41 80 e0 03 4b 04 40 41 7f 0f 0b
+0068: 20 03 41 80 e0 03 4b 04 40 41 7f 0f 0b
+0075: 20 01 20 02 4d 04 40 20 01 21 05 05 20 01 20 02 6b 21 05 0b
+0089: 02 40 03 40
+008d: 20 06 20 01 4f 0d 01
+0094: 20 03 20 06 6a
+0099: 20 06 20 05 49 04 7f 41 2a 05 20 00 20 06 6a 2d 00 00 0b
+00ac: 3a 00 00
+00af: 20 06 41 01 6a 21 06 0c 00 0b 0b
+00ba: 20 01 0b

@@ -96,9 +96,9 @@
       "files": {
         "intent.md": "sha256:af994bac2ac0b4ba836481eed64c510a4a9c7ae5a2570716723f43c1062db40a",
         "tests/public.json": "sha256:6f21363261e9f08f3458bd56e5640f802338066ef9a034c490e13ec02aa2d11c",
-        "x86_64/code.hex": "sha256:437bfecc628ec2203f6e7937f6f26f22c15051c8ff0b574cb0e13c726573695b"
+        "x86_64/code.hex": "sha256:dbaf8bb8ee1a9dd64749a7e44e1ec70f0657ba12baf9237a2e6210aa199d73ce"
       },
-      "bundle_digest": "sha256:fa053332c2374ff8e77ba3186b79e647b97508550c052dfa5f19ba3a7b604c9b",
+      "bundle_digest": "sha256:f5694d55073f004444f354c71d59ca2cdb69244ec88370d9958bea0b4f81864f",
       "tests_digest": "sha256:5a874f32195c9e4a4a3fbdac9e0dd20c9edac935672d28eae6585a0ca8722d50"
     },
     "arm64": {
@@ -221,11 +221,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:4e653263023a1a895bfb12c8755ad1e0492b4e08487777c9c9f5e14670b3a124",
+        "arm64/code.hex": "sha256:7c7ca3a8c75668a10c74c821e6b05b2da4172186ec05ba7e29085f1513bbdf9f",
         "intent.md": "sha256:af994bac2ac0b4ba836481eed64c510a4a9c7ae5a2570716723f43c1062db40a",
         "tests/public.json": "sha256:6f21363261e9f08f3458bd56e5640f802338066ef9a034c490e13ec02aa2d11c"
       },
-      "bundle_digest": "sha256:f687589702d8ecd4e942dd3b36a9a956d2128cc20b3bdf5b1a9efa04638af029",
+      "bundle_digest": "sha256:a76becb024d4986fd257885a08ff57ac098a64a243c3ae9f1e183f9e1ec5b84f",
       "tests_digest": "sha256:5a874f32195c9e4a4a3fbdac9e0dd20c9edac935672d28eae6585a0ca8722d50"
     },
     "wasm32": {
@@ -275,11 +275,11 @@
       },
       "files": {
         "intent.md": "sha256:af994bac2ac0b4ba836481eed64c510a4a9c7ae5a2570716723f43c1062db40a",
-        "wasm32/code.hex": "sha256:c32a58b8f6ad943bf6078f81602959e1dc87663951a2f71b6c282482a9b7d5d6",
+        "wasm32/code.hex": "sha256:e685092b0007470f47b66a0a7a1a73fff090ec0fe2a970448a682bf919275a38",
         "wasm32/spec.json": "sha256:df8ecfbac2de077f08bf878b394de2c279791a79fad3de44cedf508b00775ed9",
         "wasm32/tests/public.json": "sha256:1c97fab4216acf0fabab55b1d3a05951cfa33e28847b3c28d098c0a0f44b7077"
       },
-      "bundle_digest": "sha256:23d3783eca73d8d311a9781d2abeb5bdde46efd9fcc39dbddafb2d245f7cdea4",
+      "bundle_digest": "sha256:8df352a1b2c487330485e9a5b8adf7dbdfb5fb14e8cb2a9adee9fe4a9acfdff5",
       "tests_digest": "sha256:68bc050caf786abc3be9b16585ea7cd574fa11ab5fb059f579630c0a674fa53d",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): mem_unchanged_all and bit-exact IEEE-754 f32 Veach power-heuristic (beta=2) witnesses ((0,0)->0, (1,1)->0.5, (1,0)->1, (0,1)->0; 0 loops)."
     }

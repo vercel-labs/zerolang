@@ -110,11 +110,11 @@
       },
       "files": {
         "intent.md": "sha256:98fded53c70f28fd72a1ddca5c8cf468f4e3ce767b77ae657c8b01fcd2756c80",
-        "x86_64/code.hex": "sha256:39127115562538e55deb36531bf57bd1565e3becf418c53f8ac095d190ec5e6c",
+        "x86_64/code.hex": "sha256:40100a5d5e26467428fdbc5b963f424c2b818e4fcc645bb1751c36f49be8c177",
         "x86_64/spec.json": "sha256:bdcfcf5778d589cf30012ebcf663b164d2fc04c2bb234f96946b25c40d50f782",
         "x86_64/tests/public.json": "sha256:a679085010e5e1589d38bf90fc340daecb05541cef15606485fd3a542b7e73b4"
       },
-      "bundle_digest": "sha256:60b26553f6fe47121545ec46a732cc450412fb8cc358d6c65e2302a26509282e",
+      "bundle_digest": "sha256:7a81db3f29235368c297a3b3041f7c24110a1d54d0dfc5cf744cac8a1c9692d9",
       "tests_digest": "sha256:bc69e03fe47fa68040606f9421457278139c57ef1d8ca63a1ea9c03be04e13b5"
     },
     "arm64": {
@@ -256,12 +256,12 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:72721fe2a069b21463f84731a80e009945872955b3655e6c76ecd06789ad5f10",
+        "arm64/code.hex": "sha256:868090a1058127cbbd3a303e4def9d549b7b0bd5ca267c07425236fe42345527",
         "arm64/spec.json": "sha256:1c7f244291c7969af310e37d0ce7c90a0430c2cf9b8aa4a94c60372fe51cd381",
         "arm64/tests/public.json": "sha256:59c98f856e9ac9f2965916c57c1613552b3774ddcafe4a6e58c7a186b18a03bd",
         "intent.md": "sha256:98fded53c70f28fd72a1ddca5c8cf468f4e3ce767b77ae657c8b01fcd2756c80"
       },
-      "bundle_digest": "sha256:3516a35e355ffa506f076cf1279b9113a6dee4eb0e1de492ca459cd8fef7ba54",
+      "bundle_digest": "sha256:dc42d50dff793a36d50664f70ef698103b350ec3af80b9ce856c7e69e933a90b",
       "tests_digest": "sha256:464f7bed0790647cc6b4a54ae5f79602d17f7e9a0f0ab7884c4202b041b7b9ff"
     },
     "wasm32": {
@@ -305,11 +305,11 @@
       },
       "files": {
         "intent.md": "sha256:98fded53c70f28fd72a1ddca5c8cf468f4e3ce767b77ae657c8b01fcd2756c80",
-        "wasm32/code.hex": "sha256:14eaae4a0474f55a915e6a4b68dcdcdf731c049b7773510f9346b2a481dd0495",
+        "wasm32/code.hex": "sha256:169c9fe54fba99e3ffc845b0d2746fa12f6131b50d4035684a6dd7e1c038b8cb",
         "wasm32/spec.json": "sha256:a997c3a715eb4b1314c77ca8dcd0bbccf70275e5a304be707ee28fa9d73da477",
         "wasm32/tests/public.json": "sha256:d03955726e1b91c92401ec00fcd964d40fc771140b218b3c9f956bc266dc2c3e"
       },
-      "bundle_digest": "sha256:9bac79da423b316098b6fe5ef1958a3785f597368d0bebff5246364cb77a5fe1",
+      "bundle_digest": "sha256:9075853a3d52f2208c961922648d84b6252014bfa79825e16e95ef60183df34c",
       "tests_digest": "sha256:bfec9ed214754e785cd9a9391ece4697ac444c680988c755b32f722af122e9c4",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): inc preserved, universal oldstate==0 witness over all 2^64 stream increments (state'=inc|1, packed=0), and exact nonzero oldstate=2^44 witness (u32=0x20000, unit f32=2^-15=0x38000000 via i32.rotr + f32.reinterpret_i32; 0 loops)."
     }

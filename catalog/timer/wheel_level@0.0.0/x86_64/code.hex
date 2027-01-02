@@ -1,13 +1,13 @@
 ; timer/wheel_level (linux-x86_64, zerolang-leaf-v1)
 ; rdi = delta (u64) -> rax = hierarchical 64-slot wheel level (0..3)
-0000: 31 c0                ; xor eax, eax
-0002: 48 83 ff 40          ; cmp rdi, 64
-0006: 72 1b                ; jb done
-0008: 83 c0 01             ; add eax, 1
-000b: 48 81 ff 00 10 00 00 ; cmp rdi, 4096
-0012: 72 0f                ; jb done
-0014: 83 c0 01             ; add eax, 1
-0017: 48 81 ff 00 00 04 00 ; cmp rdi, 262144
-001e: 72 03                ; jb done
-0020: 83 c0 01             ; add eax, 1
-0023: c3                   ; done: ret
+0000: 31 c0
+0002: 48 83 ff 40
+0006: 72 1b
+0008: 83 c0 01
+000b: 48 81 ff 00 10 00 00
+0012: 72 0f
+0014: 83 c0 01
+0017: 48 81 ff 00 00 04 00
+001e: 72 03
+0020: 83 c0 01
+0023: c3

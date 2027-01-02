@@ -98,11 +98,11 @@
       "files": {
         "intent.md": "sha256:d34233a9a5e0af84cb8bc1ddffff78253d5acf62ab467b6db1f549ec2bb64870",
         "tests/public.json": "sha256:a2ef37061e4aa063393101a2dcdafb94cad60b2ee259ba96f1c7e354b9e14386",
-        "x86_64/code.hex": "sha256:7f15cb44c37e4bfbca46d341ff04f1b2a533f930ec5514305bfd7ad19cf97b22",
+        "x86_64/code.hex": "sha256:4c49f0dc00d7a3bb2faba53690af853c9b2401e4587b8dcb4f95b85630c055c2",
         "x86_64/proof.json": "sha256:bf39914d18c1facf86e55e78a3e31ec9c678b0b508cf60bff1b0f73fe612b1b8",
         "x86_64/spec.json": "sha256:ece86e59012e94879dc552e7039157d3346631b5ebc0f9eeb72227e62b4273b1"
       },
-      "bundle_digest": "sha256:40bae8b293f1a81e3c7a22cde889aa095b03d1ca8e1fb451aa4aa795f3c6d4f5",
+      "bundle_digest": "sha256:ba2613f595851585c95c4b42a7c958930008b2649d783644af3b1095ab8f9735",
       "tests_digest": "sha256:8720f3d3ad0e4a204d7ce1b549d82a43edaf1a1d23d6d60eb6b52c9021c5f7da"
     },
     "arm64": {
@@ -212,13 +212,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:0e225ca6499d7824268650ae4612020c9f686ec409fbbe252e2def74860293cb",
+        "arm64/code.hex": "sha256:c0149f304a13951ae1fe61b90a75e514e7e46bdc6956c71668d75439a41a6859",
         "arm64/proof.json": "sha256:cf0cf4365c7775d504b4427c359e6ae418fdbdfd8793c302d4ae0b51ca78b89b",
         "arm64/spec.json": "sha256:ece86e59012e94879dc552e7039157d3346631b5ebc0f9eeb72227e62b4273b1",
         "intent.md": "sha256:d34233a9a5e0af84cb8bc1ddffff78253d5acf62ab467b6db1f549ec2bb64870",
         "tests/public.json": "sha256:a2ef37061e4aa063393101a2dcdafb94cad60b2ee259ba96f1c7e354b9e14386"
       },
-      "bundle_digest": "sha256:3a4e1a8b80410c6de207cbfd16e8335fa6ba0bc6051847c11af1ca2c67a96716",
+      "bundle_digest": "sha256:12705b935250e59027f49c16558b9555d95db871c4bcc3f944df78d43e869f02",
       "tests_digest": "sha256:8720f3d3ad0e4a204d7ce1b549d82a43edaf1a1d23d6d60eb6b52c9021c5f7da"
     },
     "wasm32": {
@@ -271,11 +271,11 @@
       },
       "files": {
         "intent.md": "sha256:d34233a9a5e0af84cb8bc1ddffff78253d5acf62ab467b6db1f549ec2bb64870",
-        "wasm32/code.hex": "sha256:fee5a327b5c5504602c870168e3142ed9e033dbb3cd973cdf2c0419e0cbd7858",
+        "wasm32/code.hex": "sha256:de2147a3e506a088afa7a027854285048953d95914f23a83801b420253df063d",
         "wasm32/spec.json": "sha256:6be8b0b83d63d3c8d881edaa761db2bfd7b25ef6e9ed25a879d678eecdeee47c",
         "wasm32/tests/public.json": "sha256:63cc5c6236956ef60c858b27b5433852f6b590cfdbf8caf53c817f62e2506672"
       },
-      "bundle_digest": "sha256:ec1fef0ca1bc7c0664213854f31ee0ec9d8d18063d7f063209ef0fe923d63751",
+      "bundle_digest": "sha256:760c1c76f6115365158fb9cbcc11f2607f869b59d221bda77b88f5e1b3e01a9d",
       "tests_digest": "sha256:0e770ffe61f6f37cceb86ecc51f9a8db42231325813b3dede7b3968e6f9b0a7c",
       "proof_notes": "Proved live in Z3 5.4.1 (BV, wasm32): mem_unchanged_all and exact Howard Hinnant civil-to-days witnesses (1970-01-01->0, 1970-01-02->1, 2000-01-01->10957, 2000-02-29->11016, 1969-12-31->-1; 0 loops)."
     }

@@ -13,5 +13,5 @@
 0032: 0a 1a                                        ; code section (26 bytes)
 0034: 01 18                                        ; 1 body (24 bytes)
 0036: 00                                           ; 0 locals (1B)
-0037: 20 00 41 f4 ff 03 4b 04 40 42 00 0f 0b       ; if ver >u 65524 return 0 (13B)
-0044: 20 00 28 00 00 41 00 47 ad 0b                ; return zext([ver+0] != 0) (10B)
+0037: 20 00 41 f4 ff 03 4b 04 40 42 00 0f 0b
+0044: 20 00 28 00 00 41 00 47 ad 0b

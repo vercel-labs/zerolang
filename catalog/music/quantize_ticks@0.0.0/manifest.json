@@ -134,9 +134,9 @@
       "files": {
         "intent.md": "sha256:d2843b2e2a2c9e12f7658f8e625ec4b26017dda944cfe12599aa8ae7e89ae07f",
         "tests/public.json": "sha256:0b9db3a730c7f5a7c4c74e97c9bb221baf6b6fe24521aa30a66715c64dc9400e",
-        "x86_64/code.hex": "sha256:11a2d029be622f212648622ecbb67211c1c57554210c5bf4af0e2be07f3127f1"
+        "x86_64/code.hex": "sha256:77b63856bb0ea9b851fcfa5a48de52a2ff88e6755674e2ffea11a3930c3a4c1e"
       },
-      "bundle_digest": "sha256:cc4a806cc8f014cf0552516ece44d4930dab1b2b123bb0395167b662e0622207",
+      "bundle_digest": "sha256:7f1d204cf61b6f41f55abdd87d57a4c4e00a13a974bbeb13e7f31faef8a4fc56",
       "tests_digest": "sha256:1dea850af767bbda77d477e325dc7724956817612a400f14f9ea45e794839068"
     },
     "arm64": {
@@ -282,11 +282,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:27a898833ce7a16527b9b1e64f1caf07ad30ac072d1c9b7a32603c4be65d3b9b",
+        "arm64/code.hex": "sha256:5cf85ef4cb749eaf514f1ad6798e4ee0970a6d76e1246600f6643ffbb0c40430",
         "intent.md": "sha256:d2843b2e2a2c9e12f7658f8e625ec4b26017dda944cfe12599aa8ae7e89ae07f",
         "tests/public.json": "sha256:0b9db3a730c7f5a7c4c74e97c9bb221baf6b6fe24521aa30a66715c64dc9400e"
       },
-      "bundle_digest": "sha256:c6f654eba6c798c6bb3c5015a97bd2447ecaaf712cfe3a3e903daa241380ce08",
+      "bundle_digest": "sha256:fe12a1a80ec023242bbd3e8a78c57b35f8d32cf6d76d196c96768b22389952b1",
       "tests_digest": "sha256:1dea850af767bbda77d477e325dc7724956817612a400f14f9ea45e794839068"
     },
     "wasm32": {
@@ -350,12 +350,12 @@
       },
       "files": {
         "intent.md": "sha256:d2843b2e2a2c9e12f7658f8e625ec4b26017dda944cfe12599aa8ae7e89ae07f",
-        "wasm32/code.hex": "sha256:8f0ba9644836ee4a589b7138afddf2e43e60c9372e5c8f888f1c382251d994a0",
+        "wasm32/code.hex": "sha256:2f2b052185b6beb79c9152b2bf1e9e79212a49cf6b39d538dec37b8889230568",
         "wasm32/proof.json": "sha256:9c31fdf890d7e74c4d046f372616c5c760d1c462ba869b63c099114e24b7609f",
         "wasm32/spec.json": "sha256:ecaaf033aae5d7f791d35ef6c4431e3429b4253f69cf9e67de6cfefa9448e4cf",
         "wasm32/tests/public.json": "sha256:7c2f755e1ec63e53e751c57ba5cc8513a495391e7bf1dca152475e7ba8b3fbb5"
       },
-      "bundle_digest": "sha256:1a741c326661bf4cb0edee61f6bbb45dca96ea6fe07661926bf3929e7a61c88e",
+      "bundle_digest": "sha256:8ab95a4cc0f22d88a11237de461e853c32848bacf7565e2fa2423a3c3e8d547a",
       "tests_digest": "sha256:68db6d9f0fcc02857b285dfdba29f998f632868f4ac0b779c3370f3f67d6a3c3",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): parameter validation (count <= 2048, 1 <= grid <= 65536, 50 <= swing <= 75, strength <= 256 -> -1 + unchanged memory), rc == count + frame_outside(ticks, 0, count*4) on valid inputs, strength == 0 identity at grid=480 on ticks[0], exact half-grid rounding witnesses at grid=480/swing=50/strength=256 (240 -> 480, 239 -> 0), and loop termination; arbitrary grids, swing offsets, and multi-note arrays are additionally verified by the concrete test suite."
     }

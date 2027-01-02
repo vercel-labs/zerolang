@@ -59,11 +59,11 @@
       "files": {
         "intent.md": "sha256:d5790f951f1b11757ecc7c522d1d7ea79b571afc5f2f8a951edd2dd27bcf6fb4",
         "tests/public.json": "sha256:c93383625fde698db74043faf3a579fd0a10cef2b738f9b5d4276db96e0ac032",
-        "wasm32/code.hex": "sha256:b87d47f4cac1494553e97b1f7659415b58e03ec66c695fb79eefcdc90a228bd3",
+        "wasm32/code.hex": "sha256:1b86c440b684ea2919244549d589836f2fd4ea3d0c53ca04a70919fc852a082d",
         "wasm32/proof.json": "sha256:56262b18335c853c63c1400b49f8fd72ac0967fa5d66edd86be40b20a1b081e2",
         "wasm32/spec.json": "sha256:93110489bb7ff04f8c9c5eda97e8ae930be14cc5935118f2da6701c107facbe4"
       },
-      "bundle_digest": "sha256:68bf030820b2ebc1f7827934e0c43cb914c96bcfe1ccb7f211e4cfddf8eb4c01",
+      "bundle_digest": "sha256:7e639e9e07c284b1be1222688dd7b583c3f1890f2fcd1b665b9963f1bceacc11",
       "tests_digest": "sha256:295b47408797078300add3c84993a75bc91c11a43de443e2520e85bc46febae6",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, quantifier-free wasm32): mem_unchanged_all, ok in {0, 1}, odd len -> 0, len == 0 -> 1, exact biconditional over all 2^16 2-byte inputs (len == 2 => ok == (isHex(buf[0]) && isHex(buf[1]))), and loop termination; longer hex strings are additionally verified by the concrete test suite."
     }

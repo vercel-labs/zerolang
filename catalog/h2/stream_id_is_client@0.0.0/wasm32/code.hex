@@ -14,4 +14,4 @@
 003e: 01                                                                ; 1 body
 003f: 07                                                                ; body size
 0040: 00                                                                ; 0 locals
-0041: 20 00 41 01 71 0b                                                 ; return sid & 1; end
+0041: 20 00 41 01 71 0b

@@ -420,10 +420,10 @@
       },
       "files": {
         "intent.md": "sha256:f52db4daa48a74dc99f62abd72e57b10b97fabd5f72fed56009456a628c1e040",
-        "wasm32/code.hex": "sha256:17b77cfe312553390cece7d2eabe53e72af2a54a9b39b8ff4702deb9feb041a9",
+        "wasm32/code.hex": "sha256:9f715bf6dd5b259ce538d0a81720f8be8acc42891ecd932d9742e33ee5aff884",
         "wasm32/tests/public.json": "sha256:e82be3249a88e944cb9d9ca8af72f57503501cbdc4312190e7cdde6bbb20475e"
       },
-      "bundle_digest": "sha256:34c48fe1e203e622bfb4a22ea5aa0075b1c0603599e1ec415c69d8193f3e6081",
+      "bundle_digest": "sha256:63eca83a1286318e5eddca39fc7e6fd6a2878998f75597f6a666911683f05cd3",
       "tests_digest": "sha256:e2eda7d55d720eccc32f30f66611f6a4bc93afb02eea38af8c92a70c142f6c50"
     }
   }

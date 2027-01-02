@@ -1,7 +1,7 @@
-0000: 31 c0                      ; xor eax, eax          ; i = 0
-0002: 48 39 f0                   ; loop: cmp rax, rsi    ; i < n?
-0005: 73 0a                      ; jae done
-0007: c6 04 07 00                ; mov byte ptr [rdi + rax], 0 ; states[i] = FREE (0)
-000b: 48 83 c0 01                ; add rax, 1
-000f: eb f1                      ; jmp loop
-0011: c3                         ; done: ret             ; returns n
+0000: 31 c0
+0002: 48 39 f0
+0005: 73 0a
+0007: c6 04 07 00
+000b: 48 83 c0 01
+000f: eb f1
+0011: c3

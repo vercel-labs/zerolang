@@ -11,5 +11,5 @@
 0029: 01                                              ; 1 body
 002a: 0a                                              ; body size
 002b: 00                                              ; 0 locals
-002c: 41 c0 00 20 00 79 a7 6b                         ; result 64 - i32(i64.clz(x))
-0034: 0b                                              ; end
+002c: 41 c0 00 20 00 79 a7 6b
+0034: 0b

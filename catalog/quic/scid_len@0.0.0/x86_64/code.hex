@@ -1,23 +1,23 @@
 ; quic/scid_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = RFC 9000 §17.2 Long Header SCID len (0..20) if valid & within len, else -1
-0000: 48 83 fe 07    ; cmp rsi, 7
-0004: 72 2d          ; jb fail (0033)
-0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
-0009: a8 80          ; test al, 0x80
-000b: 74 26          ; jz fail (0033)
-000d: 0f b6 4f 05    ; movzx ecx, byte ptr [rdi + 5]
-0011: 83 f9 14       ; cmp ecx, 20
-0014: 77 1d          ; ja fail (0033)
-0016: 48 83 c1 06    ; add rcx, 6
-001a: 48 39 f1       ; cmp rcx, rsi
-001d: 73 14          ; jae fail (0033)
-001f: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-0023: 83 f8 14       ; cmp eax, 20
-0026: 77 0b          ; ja fail (0033)
-0028: 48 8d 54 01 01 ; lea rdx, [rcx + rax + 1]
-002d: 48 39 d6       ; cmp rsi, rdx
-0030: 72 01          ; jb fail (0033)
-0032: c3             ; ret
-0033: 31 c0          ; fail: xor eax, eax
-0035: 48 ff c8       ; dec rax
-0038: c3             ; ret
+0000: 48 83 fe 07
+0004: 72 2d
+0006: 0f b6 07
+0009: a8 80
+000b: 74 26
+000d: 0f b6 4f 05
+0011: 83 f9 14
+0014: 77 1d
+0016: 48 83 c1 06
+001a: 48 39 f1
+001d: 73 14
+001f: 0f b6 04 0f
+0023: 83 f8 14
+0026: 77 0b
+0028: 48 8d 54 01 01
+002d: 48 39 d6
+0030: 72 01
+0032: c3
+0033: 31 c0
+0035: 48 ff c8
+0038: c3

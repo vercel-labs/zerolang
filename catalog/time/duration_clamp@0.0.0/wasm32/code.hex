@@ -14,7 +14,7 @@
 003b: 01                                                          ; 1 body
 003c: 1a                                                          ; body size
 003d: 00                                                          ; 0 locals
-003e: 20 00 20 01 54 04 40 20 01 0f 0b                            ; if val <u lo return lo
-0049: 20 00 20 02 56 04 40 20 02 0f 0b                            ; if val >u hi return hi
-0054: 20 00                                                       ; result val
-0056: 0b                                                          ; end
+003e: 20 00 20 01 54 04 40 20 01 0f 0b
+0049: 20 00 20 02 56 04 40 20 02 0f 0b
+0054: 20 00
+0056: 0b

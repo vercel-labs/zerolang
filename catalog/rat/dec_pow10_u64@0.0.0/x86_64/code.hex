@@ -1,15 +1,15 @@
 ; rat/dec_pow10_u64 (linux-x86_64, zerolang-leaf-v1)
 ; rdi = exp (u32) -> rax = exact 10^exp (u64) for exp in 0..19, else 0
-0000: 48 83 ff 13    ; cmp rdi, 19
-0004: 77 19          ; ja ret0
-0006: b8 01 00 00 00 ; mov eax, 1
-000b: 31 c9          ; xor ecx, ecx
-000d: 48 39 f9       ; loop: cmp rcx, rdi
-0010: 73 0c          ; jae done
-0012: 48 8d 04 80    ; lea rax, [rax + rax*4]
-0016: 48 01 c0       ; add rax, rax
-0019: 48 ff c1       ; inc rcx
-001c: eb ef          ; jmp loop
-001e: c3             ; done: ret
-001f: 31 c0          ; ret0: xor eax, eax
-0021: c3             ; ret
+0000: 48 83 ff 13
+0004: 77 19
+0006: b8 01 00 00 00
+000b: 31 c9
+000d: 48 39 f9
+0010: 73 0c
+0012: 48 8d 04 80
+0016: 48 01 c0
+0019: 48 ff c1
+001c: eb ef
+001e: c3
+001f: 31 c0
+0021: c3

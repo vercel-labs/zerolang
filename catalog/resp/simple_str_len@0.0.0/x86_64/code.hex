@@ -1,28 +1,28 @@
 ; resp/simple_str_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = payload length of "+<payload>\r\n" (rejecting bare CR/LF), or -1
-0000: 48 83 fe 03    ; cmp rsi, 3
-0004: 72 37          ; jb fail (003d)
-0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
-0009: 3c 2b          ; cmp al, 0x2b
-000b: 75 30          ; jne fail (003d)
-000d: b9 01 00 00 00 ; mov ecx, 1
-0012: 48 39 f1       ; loop: cmp rcx, rsi
-0015: 73 26          ; jae fail (003d)
-0017: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-001b: 3c 0d          ; cmp al, 0x0d
-001d: 74 09          ; je chk_lf (0028)
-001f: 3c 0a          ; cmp al, 0x0a
-0021: 74 1a          ; je fail (003d)
-0023: 48 ff c1       ; inc rcx
-0026: eb ea          ; jmp loop (0012)
-0028: 48 ff c1       ; chk_lf: inc rcx
-002b: 48 39 f1       ; cmp rcx, rsi
-002e: 73 0d          ; jae fail (003d)
-0030: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-0034: 3c 0a          ; cmp al, 0x0a
-0036: 75 05          ; jne fail (003d)
-0038: 48 8d 41 fe    ; lea rax, [rcx - 2]
-003c: c3             ; ret
-003d: 31 c0          ; fail: xor eax, eax
-003f: 48 ff c8       ; dec rax
-0042: c3             ; ret
+0000: 48 83 fe 03
+0004: 72 37
+0006: 0f b6 07
+0009: 3c 2b
+000b: 75 30
+000d: b9 01 00 00 00
+0012: 48 39 f1
+0015: 73 26
+0017: 0f b6 04 0f
+001b: 3c 0d
+001d: 74 09
+001f: 3c 0a
+0021: 74 1a
+0023: 48 ff c1
+0026: eb ea
+0028: 48 ff c1
+002b: 48 39 f1
+002e: 73 0d
+0030: 0f b6 04 0f
+0034: 3c 0a
+0036: 75 05
+0038: 48 8d 41 fe
+003c: c3
+003d: 31 c0
+003f: 48 ff c8
+0042: c3

@@ -1,60 +1,60 @@
 ; font-arm64/line_wrap_greedy (linux-aarch64, zerolang-func-arm64-v2)
 ; x0=classes (u8*), x1=advances (u32*), x2=len (0..1024), x3=max_width -> x0=break_idx (0..len) or -1
-0000: 5f 00 10 f1  ; cmp x2, #1024
-0004: e8 06 00 54  ; b.hi fail
-0008: 04 00 80 d2  ; movz x4, #0
-000c: 05 00 80 d2  ; movz x5, #0
-0010: 06 00 80 d2  ; movz x6, #0
-0014: 9f 00 02 eb  ; loop: cmp x4, x2
-0018: 02 06 00 54  ; b.hs ret_len
-001c: 07 68 64 38  ; ldrb w7, [x0, x4]
-0020: ff 08 00 71  ; cmp w7, #2
-0024: e0 04 00 54  ; b.eq ret_i1
-0028: 28 78 64 b8  ; ldr w8, [x1, x4, lsl #2]
-002c: a5 00 08 8b  ; add x5, x5, x8
-0030: bf 00 03 eb  ; cmp x5, x3
-0034: e9 00 00 54  ; b.ls chk_opp
-0038: ff 04 00 71  ; cmp w7, #1
-003c: a0 00 00 54  ; b.eq chk_opp
-0040: 46 04 00 b5  ; cbnz x6, ret_lb
-0044: 64 04 00 b5  ; cbnz x4, ret_i
-0048: 20 00 80 d2  ; movz x0, #1
-004c: c0 03 5f d6  ; ret
-0050: 84 04 00 91  ; chk_opp: add x4, x4, #1
-0054: 9f 00 02 eb  ; cmp x4, x2
-0058: 02 04 00 54  ; b.hs ret_len
-005c: ff 1c 00 71  ; cmp w7, #7
-0060: a0 fd ff 54  ; b.eq loop
-0064: ff 10 00 71  ; cmp w7, #4
-0068: 60 fd ff 54  ; b.eq loop
-006c: 08 68 64 38  ; ldrb w8, [x0, x4]
-0070: 1f 05 00 71  ; cmp w8, #1
-0074: 00 fd ff 54  ; b.eq loop
-0078: 1f 09 00 71  ; cmp w8, #2
-007c: c0 fc ff 54  ; b.eq loop
-0080: 1f 15 00 71  ; cmp w8, #5
-0084: 80 fc ff 54  ; b.eq loop
-0088: 1f 19 00 71  ; cmp w8, #6
-008c: 40 fc ff 54  ; b.eq loop
-0090: 1f 1d 00 71  ; cmp w8, #7
-0094: 00 fc ff 54  ; b.eq loop
-0098: ff 04 00 71  ; cmp w7, #1
-009c: e0 00 00 54  ; b.eq set_lb
-00a0: ff 0c 00 71  ; cmp w7, #3
-00a4: a0 00 00 54  ; b.eq set_lb
-00a8: ff 20 00 71  ; cmp w7, #8
-00ac: 60 00 00 54  ; b.eq set_lb
-00b0: 1f 21 00 71  ; cmp w8, #8
-00b4: 01 fb ff 54  ; b.ne loop
-00b8: e6 03 04 aa  ; set_lb: mov x6, x4
-00bc: d6 ff ff 17  ; b loop
-00c0: 80 04 00 91  ; ret_i1: add x0, x4, #1
-00c4: c0 03 5f d6  ; ret
-00c8: e0 03 06 aa  ; ret_lb: mov x0, x6
-00cc: c0 03 5f d6  ; ret
-00d0: e0 03 04 aa  ; ret_i: mov x0, x4
-00d4: c0 03 5f d6  ; ret
-00d8: e0 03 02 aa  ; ret_len: mov x0, x2
-00dc: c0 03 5f d6  ; ret
-00e0: 00 00 80 92  ; fail: movn x0, #0
-00e4: c0 03 5f d6  ; ret
+0000: 5f 00 10 f1
+0004: e8 06 00 54
+0008: 04 00 80 d2
+000c: 05 00 80 d2
+0010: 06 00 80 d2
+0014: 9f 00 02 eb
+0018: 02 06 00 54
+001c: 07 68 64 38
+0020: ff 08 00 71
+0024: e0 04 00 54
+0028: 28 78 64 b8
+002c: a5 00 08 8b
+0030: bf 00 03 eb
+0034: e9 00 00 54
+0038: ff 04 00 71
+003c: a0 00 00 54
+0040: 46 04 00 b5
+0044: 64 04 00 b5
+0048: 20 00 80 d2
+004c: c0 03 5f d6
+0050: 84 04 00 91
+0054: 9f 00 02 eb
+0058: 02 04 00 54
+005c: ff 1c 00 71
+0060: a0 fd ff 54
+0064: ff 10 00 71
+0068: 60 fd ff 54
+006c: 08 68 64 38
+0070: 1f 05 00 71
+0074: 00 fd ff 54
+0078: 1f 09 00 71
+007c: c0 fc ff 54
+0080: 1f 15 00 71
+0084: 80 fc ff 54
+0088: 1f 19 00 71
+008c: 40 fc ff 54
+0090: 1f 1d 00 71
+0094: 00 fc ff 54
+0098: ff 04 00 71
+009c: e0 00 00 54
+00a0: ff 0c 00 71
+00a4: a0 00 00 54
+00a8: ff 20 00 71
+00ac: 60 00 00 54
+00b0: 1f 21 00 71
+00b4: 01 fb ff 54
+00b8: e6 03 04 aa
+00bc: d6 ff ff 17
+00c0: 80 04 00 91
+00c4: c0 03 5f d6
+00c8: e0 03 06 aa
+00cc: c0 03 5f d6
+00d0: e0 03 04 aa
+00d4: c0 03 5f d6
+00d8: e0 03 02 aa
+00dc: c0 03 5f d6
+00e0: 00 00 80 92
+00e4: c0 03 5f d6

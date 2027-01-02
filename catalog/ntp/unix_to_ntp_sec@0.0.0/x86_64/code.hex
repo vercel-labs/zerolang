@@ -1,5 +1,5 @@
 ; ntp/unix_to_ntp_sec (linux-x86_64, zerolang-leaf-v1)
 ; rdi = unix_sec (u64) -> rax = (unix_sec + 2208988800) mod 2^64 (RFC 5905 epoch 1900 -> 1970 offset)
-0000: b8 80 7e aa 83 ; mov eax, 0x83aa7e80
-0005: 48 01 f8       ; add rax, rdi
-0008: c3             ; ret
+0000: b8 80 7e aa 83
+0005: 48 01 f8
+0008: c3

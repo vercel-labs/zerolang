@@ -1,15 +1,15 @@
 ; h2/is_padded (linux-x86_64, zerolang-leaf-v1)
 ; rdi = hdr, rsi = len -> rax = 1 if len >= 9 and hdr[3] in {0, 1, 5} and (hdr[4] & 0x08), else 0
-0000: 48 83 fe 09 ; cmp rsi, 9
-0004: 72 19       ; jb ret0 (001f)
-0006: 0f b6 47 03 ; movzx eax, byte ptr [rdi + 3]
-000a: 83 f8 01    ; cmp eax, 1
-000d: 76 05       ; jbe chk_flag (0014)
-000f: 83 f8 05    ; cmp eax, 5
-0012: 75 0b       ; jne ret0 (001f)
-0014: 0f b6 47 04 ; chk_flag: movzx eax, byte ptr [rdi + 4]
-0018: c1 e8 03    ; shr eax, 3
-001b: 83 e0 01    ; and eax, 1
-001e: c3          ; ret
-001f: 31 c0       ; ret0: xor eax, eax
-0021: c3          ; ret
+0000: 48 83 fe 09
+0004: 72 19
+0006: 0f b6 47 03
+000a: 83 f8 01
+000d: 76 05
+000f: 83 f8 05
+0012: 75 0b
+0014: 0f b6 47 04
+0018: c1 e8 03
+001b: 83 e0 01
+001e: c3
+001f: 31 c0
+0021: c3

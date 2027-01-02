@@ -14,7 +14,7 @@
 0037: 01                                           ; 1 body
 0038: 17                                           ; body size (23 bytes)
 0039: 00                                           ; 0 locals
-003a: 42 7f                                        ; i64.const -1 (u64::MAX)
-003c: 20 00 42 c0 84 3d 7e                         ; ms * 1000000
-0043: 20 00 42 ed eb 82 bd ef 98 04 56             ; ms >u 18446744073709
-004e: 1b 0b                                        ; select; end
+003a: 42 7f
+003c: 20 00 42 c0 84 3d 7e
+0043: 20 00 42 ed eb 82 bd ef 98 04 56
+004e: 1b 0b

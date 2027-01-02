@@ -1,10 +1,10 @@
 ; quic/is_short_hdr (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b0 (0..255) -> rax = 1 if RFC 9000 §17.3 QUIC Short 1-RTT Header ((b0 & 0xc0) == 0x40), else 0
-0000: 89 f8          ; mov eax, edi
-0002: 25 c0 00 00 00 ; and eax, 0xc0
-0007: 83 f8 40       ; cmp eax, 0x40
-000a: 75 06          ; jne ret0
-000c: b8 01 00 00 00 ; mov eax, 1
-0011: c3             ; ret
-0012: 31 c0          ; ret0: xor eax, eax
-0014: c3             ; ret
+0000: 89 f8
+0002: 25 c0 00 00 00
+0007: 83 f8 40
+000a: 75 06
+000c: b8 01 00 00 00
+0011: c3
+0012: 31 c0
+0014: c3

@@ -132,11 +132,11 @@
       "files": {
         "intent.md": "sha256:6b583cfb84bdbcfd89de88a4be49cd6fc7295207600f40e0de6781cc269f2675",
         "tests/public.json": "sha256:616bac97efac65788569e361e61d66850a00897b8f2e2aafab5ce6f94f2a9045",
-        "x86_64/code.hex": "sha256:01e8ccd3141d68c4fc8e338d1d5caa5077775fe955869f28d7d2fdd569476994",
+        "x86_64/code.hex": "sha256:b519d0b039571279ecb77fc87e5421aad8ddef7dfb8ec3e1fcdf8a91f1d9a085",
         "x86_64/proof.json": "sha256:c2e39808c57006fddaf0465acd94307b2c6ce3fee714fb09b00084454a3991a8",
         "x86_64/spec.json": "sha256:2140e1d0f79af87289bf40561603310a4759d0b7572c1275a5838f9df599af5d"
       },
-      "bundle_digest": "sha256:01294d5a6024c9a842db57bbc730d4eb32c8c79fc85d2ba8eebb9842fab2ab43",
+      "bundle_digest": "sha256:58326a985a40acf8c4d06a777f0becbf247dd47cf0d71014a4d3016bfc9b010f",
       "tests_digest": "sha256:442501e6b263dcab64e96011b3c33fcf561b62e079e27aabdf5ea16812144c15",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): mem_unchanged_all, equal in {0, 1}, length-mismatch rejection, empty-span equality, exact 1-byte and 8-byte QWORD iff witnesses, first-byte mismatch rejection, and first/last byte soundness on equal == 1; arbitrary interior-byte positions are additionally verified by the concrete test suite."
     },
@@ -281,13 +281,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:35c2ed45aa34b29b3458fd4ec4e57087284c1269a770d9fd26819edeabcc23f0",
+        "arm64/code.hex": "sha256:f1fc3f0c6789134aff9e6d9844a8150a46d41d85fc72c4e34248b630044927d4",
         "arm64/proof.json": "sha256:e677452860d54f557a6168aa27ff0dd9ef5479d686227fc014a11ee0f6623c49",
         "arm64/spec.json": "sha256:1c14def6a2fa1287c819b114f3a0d17437f2d045f5a475c8e0a1401263fed03b",
         "intent.md": "sha256:6b583cfb84bdbcfd89de88a4be49cd6fc7295207600f40e0de6781cc269f2675",
         "tests/public.json": "sha256:616bac97efac65788569e361e61d66850a00897b8f2e2aafab5ce6f94f2a9045"
       },
-      "bundle_digest": "sha256:76f1b6af026dd26b0adccd199937e51e8c60f187937caeece3d94f62dc09a8d2",
+      "bundle_digest": "sha256:dc92fdfd095129c3aac0579c0dccc6614f61881d0189084b2886bd7ec7c6ae21",
       "tests_digest": "sha256:442501e6b263dcab64e96011b3c33fcf561b62e079e27aabdf5ea16812144c15"
     },
     "wasm32": {
@@ -346,12 +346,12 @@
       },
       "files": {
         "intent.md": "sha256:6b583cfb84bdbcfd89de88a4be49cd6fc7295207600f40e0de6781cc269f2675",
-        "wasm32/code.hex": "sha256:3eb193588a6b669749d8aa5d8ea0efe5858e940535d4ddfc99fa1ea21d5226b8",
+        "wasm32/code.hex": "sha256:8b12a13d2b8ee69b746929af49530028316361902b1c01a733dcee6af3affcff",
         "wasm32/proof.json": "sha256:0b43c1b2aaac23cebe776d28f275f9904740ddce7f632d0add91a976b4eec0de",
         "wasm32/spec.json": "sha256:cbf271fd4f0c18a4743834af5d132d0819b9a0d68801dd63b68f8175d33748db",
         "wasm32/tests/public.json": "sha256:ed4a81aae156e49507260f55a0e4f29f6f980dfb8a0eaa47bddf27b538915641"
       },
-      "bundle_digest": "sha256:565d70dc919a849cd63123f655619b7a216fb90dff45c15c3918ed1faa14cc08",
+      "bundle_digest": "sha256:f4344d9616703f4f93d9e8eacfa1978bd8c2435efca8e8cad9c6dc584f6a935b",
       "tests_digest": "sha256:f94ba99f1e6e1191afe38622e74f8161ab504b9dd0d3fa5626098f2b110f9a2b"
     }
   }

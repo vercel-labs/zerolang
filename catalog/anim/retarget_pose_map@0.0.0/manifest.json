@@ -485,10 +485,10 @@
       },
       "files": {
         "intent.md": "sha256:b0010f33e22e45fc2569db09e05f5752ba3d3056e3bbadb0a514726c79b6fa78",
-        "wasm32/code.hex": "sha256:b6ce1db780e6029fecacbb53100063bdb7772db0c62e2f59bdbe72664f9d2647",
+        "wasm32/code.hex": "sha256:c7f1496b40e2c4f2225a297c120326e6d56bc140b08a9310420a2081a13cd701",
         "wasm32/tests/public.json": "sha256:e76db38740769700a9400a4b1af0c1fe7edaa9e97dd303365fabb10a92995878"
       },
-      "bundle_digest": "sha256:31a871b1d3e0c26d160ea057a077446124f122e55eeb0c023b39d99c996fcdb2",
+      "bundle_digest": "sha256:011775b5b7533ba995d0cd56e1180593306cecb7221e4a681029a7c07c640f47",
       "tests_digest": "sha256:079c4b46321e971e14ae78e9bb82a7c5c1669b85a7e331aa3ece583271256c01"
     }
   }

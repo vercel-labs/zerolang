@@ -1,17 +1,17 @@
 ; smtp/is_rset_cmd (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len>=4 && ci(buf[0..4])=="rset" && (len==4 || buf[4]=='\r'), else 0
-0000: 48 83 fe 04    ; cmp rsi, 4
-0004: 72 22          ; jb ret0
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 0d 20 20 20 20 ; or eax, 0x20202020
-000d: 3d 72 73 65 74 ; cmp eax, 0x74657372
-0012: 75 14          ; jne ret0
-0014: 48 83 fe 04    ; cmp rsi, 4
-0018: 74 08          ; je ret1
-001a: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
-001e: 3c 0d          ; cmp al, 0x0d
-0020: 75 06          ; jne ret0
-0022: b8 01 00 00 00 ; ret1: mov eax, 1
-0027: c3             ; ret
-0028: 31 c0          ; ret0: xor eax, eax
-002a: c3             ; ret
+0000: 48 83 fe 04
+0004: 72 22
+0006: 8b 07
+0008: 0d 20 20 20 20
+000d: 3d 72 73 65 74
+0012: 75 14
+0014: 48 83 fe 04
+0018: 74 08
+001a: 0f b6 47 04
+001e: 3c 0d
+0020: 75 06
+0022: b8 01 00 00 00
+0027: c3
+0028: 31 c0
+002a: c3

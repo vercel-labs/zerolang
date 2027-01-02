@@ -1,11 +1,11 @@
-0000: 48 8d 47 d0          ; lea rax, [rdi - 0x30]
-0004: 48 83 f8 09          ; cmp rax, 9
-0008: 76 0c                ; jbe ret_one (-> 0016)
-000a: 48 8d 4f 9f          ; lea rcx, [rdi - 0x61]
-000e: 48 83 f9 05          ; cmp rcx, 5
-0012: 76 02                ; jbe ret_one (-> 0016)
-0014: eb 06                ; jmp ret_zero (-> 001c)
-0016: b8 01 00 00 00       ; ret_one: mov eax, 1
-001b: c3                   ; ret
-001c: 31 c0                ; ret_zero: xor eax, eax
-001e: c3                   ; ret
+0000: 48 8d 47 d0
+0004: 48 83 f8 09
+0008: 76 0c
+000a: 48 8d 4f 9f
+000e: 48 83 f9 05
+0012: 76 02
+0014: eb 06
+0016: b8 01 00 00 00
+001b: c3
+001c: 31 c0
+001e: c3

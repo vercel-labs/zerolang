@@ -1,59 +1,59 @@
-0000: 48 83 fe 14              ; cmp rsi, 20
-0004: 0f 82 f1 00 00 00        ; jb fail
-000a: 48 81 fe 00 10 00 00     ; cmp rsi, 4096
-0011: 0f 87 e4 00 00 00        ; ja fail
-0017: 81 3f 67 6c 54 46        ; cmp dword [rdi], 0x46546c67 ("glTF")
-001d: 0f 85 d8 00 00 00        ; jne fail
-0023: 83 7f 04 02              ; cmp dword [rdi+4], 2
-0027: 0f 85 ce 00 00 00        ; jne fail
-002d: 8b 4f 08                 ; mov ecx, dword [rdi+8] (total_len)
-0030: 48 83 f9 14              ; cmp rcx, 20
-0034: 0f 82 c1 00 00 00        ; jb fail
-003a: 48 39 f1                 ; cmp rcx, rsi
-003d: 0f 87 b8 00 00 00        ; ja fail
-0043: f6 c1 03                 ; test cl, 3
-0046: 0f 85 af 00 00 00        ; jnz fail
-004c: 81 7f 10 4a 53 4f 4e     ; cmp dword [rdi+16], 0x4e4f534a ("JSON")
-0053: 0f 85 a2 00 00 00        ; jne fail
-0059: 44 8b 47 0c              ; mov r8d, dword [rdi+12] (json_len)
-005d: 4d 85 c0                 ; test r8, r8
-0060: 0f 84 95 00 00 00        ; jz fail
-0066: 49 81 f8 00 10 00 00     ; cmp r8, 4096
-006d: 0f 87 88 00 00 00        ; ja fail
-0073: 41 f6 c0 03              ; test r8b, 3
-0077: 0f 85 7e 00 00 00        ; jnz fail
-007d: 4d 8d 48 14              ; lea r9, [r8+20] (c0_end)
-0081: 49 39 c9                 ; cmp r9, rcx
-0084: 0f 87 71 00 00 00        ; ja fail
-008a: 75 21                    ; jne has_bin
-008c: 89 0a                    ; mov [rdx], ecx
-008e: c7 42 04 14 00 00 00     ; mov dword [rdx+4], 20
-0095: 44 89 42 08              ; mov [rdx+8], r8d
-0099: c7 42 0c 00 00 00 00     ; mov dword [rdx+12], 0
-00a0: c7 42 10 00 00 00 00     ; mov dword [rdx+16], 0
-00a7: b8 01 00 00 00           ; mov eax, 1
-00ac: c3                       ; ret
-00ad: 4d 8d 51 08              ; has_bin: lea r10, [r9+8]
-00b1: 49 39 ca                 ; cmp r10, rcx
-00b4: 77 45                    ; ja fail
-00b6: 48 8d 46 f8              ; lea rax, [rsi-8]
-00ba: 49 39 c1                 ; cmp r9, rax
-00bd: 77 3c                    ; ja fail
-00bf: 46 8b 5c 0f 04           ; mov r11d, dword [rdi+r9+4] (bin_type)
-00c4: 41 81 fb 42 49 4e 00     ; cmp r11d, 0x004e4942 ("BIN\0")
-00cb: 75 2e                    ; jne fail
-00cd: 46 8b 1c 0f              ; mov r11d, dword [rdi+r9] (bin_len)
-00d1: 41 f6 c3 03              ; test r11b, 3
-00d5: 75 24                    ; jnz fail
-00d7: 4b 8d 04 1a              ; lea rax, [r10+r11]
-00db: 48 39 c8                 ; cmp rax, rcx
-00de: 75 1b                    ; jne fail
-00e0: 89 0a                    ; mov [rdx], ecx
-00e2: c7 42 04 14 00 00 00     ; mov dword [rdx+4], 20
-00e9: 44 89 42 08              ; mov [rdx+8], r8d
-00ed: 44 89 52 0c              ; mov [rdx+12], r10d
-00f1: 44 89 5a 10              ; mov [rdx+16], r11d
-00f5: b8 02 00 00 00           ; mov eax, 2
-00fa: c3                       ; ret
-00fb: 48 c7 c0 ff ff ff ff     ; fail: mov rax, -1
-0102: c3                       ; ret
+0000: 48 83 fe 14
+0004: 0f 82 f1 00 00 00
+000a: 48 81 fe 00 10 00 00
+0011: 0f 87 e4 00 00 00
+0017: 81 3f 67 6c 54 46
+001d: 0f 85 d8 00 00 00
+0023: 83 7f 04 02
+0027: 0f 85 ce 00 00 00
+002d: 8b 4f 08
+0030: 48 83 f9 14
+0034: 0f 82 c1 00 00 00
+003a: 48 39 f1
+003d: 0f 87 b8 00 00 00
+0043: f6 c1 03
+0046: 0f 85 af 00 00 00
+004c: 81 7f 10 4a 53 4f 4e
+0053: 0f 85 a2 00 00 00
+0059: 44 8b 47 0c
+005d: 4d 85 c0
+0060: 0f 84 95 00 00 00
+0066: 49 81 f8 00 10 00 00
+006d: 0f 87 88 00 00 00
+0073: 41 f6 c0 03
+0077: 0f 85 7e 00 00 00
+007d: 4d 8d 48 14
+0081: 49 39 c9
+0084: 0f 87 71 00 00 00
+008a: 75 21
+008c: 89 0a
+008e: c7 42 04 14 00 00 00
+0095: 44 89 42 08
+0099: c7 42 0c 00 00 00 00
+00a0: c7 42 10 00 00 00 00
+00a7: b8 01 00 00 00
+00ac: c3
+00ad: 4d 8d 51 08
+00b1: 49 39 ca
+00b4: 77 45
+00b6: 48 8d 46 f8
+00ba: 49 39 c1
+00bd: 77 3c
+00bf: 46 8b 5c 0f 04
+00c4: 41 81 fb 42 49 4e 00
+00cb: 75 2e
+00cd: 46 8b 1c 0f
+00d1: 41 f6 c3 03
+00d5: 75 24
+00d7: 4b 8d 04 1a
+00db: 48 39 c8
+00de: 75 1b
+00e0: 89 0a
+00e2: c7 42 04 14 00 00 00
+00e9: 44 89 42 08
+00ed: 44 89 52 0c
+00f1: 44 89 5a 10
+00f5: b8 02 00 00 00
+00fa: c3
+00fb: 48 c7 c0 ff ff ff ff
+0102: c3

@@ -1,10 +1,10 @@
 ; cose/kty_valid (linux-x86_64, zerolang-leaf-v1)
 ; rdi = kty (0..255) -> rax = 1 if RFC 9053 §7 COSE key type (1=OKP, 2=EC2, 3=RSA, 4=Symmetric, 5=HSS-LMS), else 0
-0000: 89 f8          ; mov eax, edi
-0002: 83 e8 01       ; sub eax, 1
-0005: 83 f8 04       ; cmp eax, 4
-0008: 77 06          ; ja ret0
-000a: b8 01 00 00 00 ; mov eax, 1
-000f: c3             ; ret
-0010: 31 c0          ; ret0: xor eax, eax
-0012: c3             ; ret
+0000: 89 f8
+0002: 83 e8 01
+0005: 83 f8 04
+0008: 77 06
+000a: b8 01 00 00 00
+000f: c3
+0010: 31 c0
+0012: c3

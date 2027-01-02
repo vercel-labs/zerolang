@@ -181,7 +181,7 @@
           {
             "id": "geom/qem_quadric_accum",
             "version": "0.0.0",
-            "bundle_digest": "sha256:28aba064a3774c47ad35045c87e0cd9598db00364c24010a8953bf4766f3444f"
+            "bundle_digest": "sha256:acccd865dd551e0cbed4ca843613697d607b7225d7b17763a7f9c05892885a15"
           }
         ]
       },
@@ -189,9 +189,9 @@
       "files": {
         "intent.md": "sha256:612d1bc8c77f2e8ae3c064def0bd052f5bdfd6b33f12e69b63593cdcd9b39386",
         "tests/public.json": "sha256:4b61b5df0ab407567793bb14296cadb179135c57502b861acab567b3a62aadfa",
-        "x86_64/code.hex": "sha256:a317b3e3608aebb1881a66c038ca4479dff8c7600a5a0bea8cb9cd94187742ab"
+        "x86_64/code.hex": "sha256:17980a8fd75f1e94cc5e689b539deaeada47e7d50418fc00ed22450e26f9882e"
       },
-      "bundle_digest": "sha256:8d5330bb8d54bba4ff971f2f956e75f868c6452b0e8923074ceda9ed0ffe6afb",
+      "bundle_digest": "sha256:bec0d3c764143d2ce207bce9b6ab4884bf1635099ff43abc076ef2d064f14ff9",
       "tests_digest": "sha256:77a7c26e384f90573f661b2fa703266394d78065154e53f34bedc6c157cb78bc"
     },
     "arm64": {
@@ -402,17 +402,17 @@
           {
             "id": "geom-arm64/qem_quadric_accum",
             "version": "0.0.0",
-            "bundle_digest": "sha256:3968dacc4b468b00f90adee760730dd727b142096178b1cad53dbaee80ba2b64"
+            "bundle_digest": "sha256:5bbd37b1c5b363b125d6fbd972e3c8b451cb3410b29f6217f646f20faff3133f"
           }
         ]
       },
       "proof_notes": "Verified arm64 Garland-Heckbert optimal contraction target & quadric error evaluator (Tier 2, 1e-5).",
       "files": {
-        "arm64/code.hex": "sha256:c84936584cc008edadcf3b0a1acc0371bc953f7a1a86f6a77225742398fe0e03",
+        "arm64/code.hex": "sha256:ae47fe2e80c5c8da6c8aca044231e0ac65187a223099e37719cde508e32e861c",
         "intent.md": "sha256:612d1bc8c77f2e8ae3c064def0bd052f5bdfd6b33f12e69b63593cdcd9b39386",
         "tests/public.json": "sha256:4b61b5df0ab407567793bb14296cadb179135c57502b861acab567b3a62aadfa"
       },
-      "bundle_digest": "sha256:06ea22de2a55b755236154fb5e0ec72c5a12f9701d7f24dbdd389174d940a55e",
+      "bundle_digest": "sha256:9503b3b8472d204370b4fd78ff07171e8537b26e6353deeaee1a5b1502a1e3f0",
       "tests_digest": "sha256:77a7c26e384f90573f661b2fa703266394d78065154e53f34bedc6c157cb78bc"
     },
     "wasm32": {
@@ -476,17 +476,17 @@
           {
             "id": "geom-wasm/qem_quadric_accum",
             "version": "0.0.0",
-            "bundle_digest": "sha256:2a548cef0844fd1950ce4c9704de5e1b4ec5c54783ead4ff272b4d27e3abc4e8"
+            "bundle_digest": "sha256:014018761fb7c7bc35b9e4425f1e636a0c031a71e900b1e5a5439d2ff883d10a"
           }
         ]
       },
       "proof_notes": "Verified wasm32 Garland-Heckbert optimal contraction target & quadric error evaluator (Tier 2, 1e-5).",
       "files": {
         "intent.md": "sha256:612d1bc8c77f2e8ae3c064def0bd052f5bdfd6b33f12e69b63593cdcd9b39386",
-        "wasm32/code.hex": "sha256:b6c33695f69760e5c12887c49b4c35045ed81e1b29b2c8436a51b962b36a1fd3",
+        "wasm32/code.hex": "sha256:56cec0b244a0ca23dc758793423f3b469c92985ce758768da71ba233fcc57be0",
         "wasm32/tests/public.json": "sha256:37e96301755c0a9fb794f15aa5d71302069e8df0de7907bb024c969bc543ca3d"
       },
-      "bundle_digest": "sha256:eb79b9ef669b1a09269d5f6aefada71b5fde567b85690d3a988e4f495786adac",
+      "bundle_digest": "sha256:a10bd3d27f1c5e7bcbf91ecb7244b50186a3b1169579c6e052becc6c0a77ed34",
       "tests_digest": "sha256:dc534eee2b31c07812980060416cc86272e5d0621ed2e972a9a2371c4f9e621e"
     }
   }

@@ -1,17 +1,17 @@
 ; imap-arm64/resp_kind (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = buf, x1 = len -> x0 = RFC 9051 §7 IMAP server line prefix: 1="* " (untagged), 2="+ " (continuation), else 0
-0000: 3f 08 00 f1  ; cmp x1, #2
-0004: 03 01 00 54  ; b.lo ret0
-0008: 02 00 40 79  ; ldrh w2, [x0, #0]
-000c: 43 05 84 52  ; movz w3, #0x202a
-0010: 5f 00 03 6b  ; cmp w2, w3
-0014: c0 00 00 54  ; b.eq ret1
-0018: 63 05 84 52  ; movz w3, #0x202b
-001c: 5f 00 03 6b  ; cmp w2, w3
-0020: a0 00 00 54  ; b.eq ret2
-0024: 00 00 80 d2  ; ret0: movz x0, #0
-0028: c0 03 5f d6  ; ret
-002c: 20 00 80 d2  ; ret1: movz x0, #1
-0030: c0 03 5f d6  ; ret
-0034: 40 00 80 d2  ; ret2: movz x0, #2
-0038: c0 03 5f d6  ; ret
+0000: 3f 08 00 f1
+0004: 03 01 00 54
+0008: 02 00 40 79
+000c: 43 05 84 52
+0010: 5f 00 03 6b
+0014: c0 00 00 54
+0018: 63 05 84 52
+001c: 5f 00 03 6b
+0020: a0 00 00 54
+0024: 00 00 80 d2
+0028: c0 03 5f d6
+002c: 20 00 80 d2
+0030: c0 03 5f d6
+0034: 40 00 80 d2
+0038: c0 03 5f d6

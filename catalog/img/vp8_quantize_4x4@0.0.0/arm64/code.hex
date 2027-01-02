@@ -1,66 +1,66 @@
-0000: 24 00 40 b9 ; ldr  w4, [x1, #0] ; dc_q (1..2048)
-0004: e4 07 00 b4 ; cbz  x4, ret_err             ; -> 0x100
-0008: 9f 00 20 f1 ; cmp  x4, #2048
-000c: a8 07 00 54 ; b.hi ret_err                 ; -> 0x100
-0010: 25 08 40 b9 ; ldr  w5, [x1, #8] ; dc_bias < dc_q
-0014: bf 00 04 eb ; cmp  x5, x4
-0018: 42 07 00 54 ; b.hs ret_err                 ; -> 0x100
-001c: 26 04 40 b9 ; ldr  w6, [x1, #4] ; ac_q (1..2048)
-0020: 06 07 00 b4 ; cbz  x6, ret_err             ; -> 0x100
-0024: df 00 20 f1 ; cmp  x6, #2048
-0028: c8 06 00 54 ; b.hi ret_err                 ; -> 0x100
-002c: 27 0c 40 b9 ; ldr  w7, [x1, #12] ; ac_bias < ac_q
-0030: ff 00 06 eb ; cmp  x7, x6
-0034: 62 06 00 54 ; b.hs ret_err                 ; -> 0x100
-0038: 28 10 40 b9 ; ldr  w8, [x1, #16] ; first_coeff (0..1)
-003c: 1f 05 00 f1 ; cmp  x8, #1
-0040: 08 06 00 54 ; b.hi ret_err                 ; -> 0x100
-0044: 09 00 80 d2 ; movz x9, #0 ; nz_count = 0
-0048: 0a 00 80 d2 ; movz x10, #0 ; i = 0..15
-004c: 5f 41 00 f1 ; lp: cmp x10, #16
-0050: 42 05 00 54 ; b.hs done                    ; -> 0x0f8
-0054: 5f 01 08 eb ; cmp  x10, x8 ; i < first_coeff?
-0058: 82 00 00 54 ; b.hs do_q                    ; -> 0x068
-005c: 5f 78 2a 78 ; strh wzr, [x2, x10, lsl #1]
-0060: 7f 78 2a 78 ; strh wzr, [x3, x10, lsl #1]
-0064: 23 00 00 14 ; b    nx_i                    ; -> 0x0f0
-0068: 8a 00 00 b5 ; do_q: cbnz x10, use_ac       ; -> 0x078
-006c: eb 03 04 aa ; mov  x11, x4 ; q = dc_q
-0070: ec 03 05 aa ; mov  x12, x5 ; bias = dc_bias
-0074: 03 00 00 14 ; b    have_q                  ; -> 0x080
-0078: eb 03 06 aa ; use_ac: mov x11, x6 ; q = ac_q
-007c: ec 03 07 aa ; mov  x12, x7 ; bias = ac_bias
-0080: 0d 78 aa 78 ; have_q: ldrsh x13, [x0, x10, lsl #1] ; v
-0084: 0e 00 80 d2 ; movz x14, #0 ; neg = 0
-0088: bf 01 00 f1 ; cmp  x13, #0
-008c: 6a 00 00 54 ; b.ge is_pos                  ; -> 0x098
-0090: ed 03 0d cb ; neg  x13, x13
-0094: 2e 00 80 d2 ; movz x14, #1
-0098: ad 01 0c 8b ; is_pos: add x13, x13, x12 ; abs_v + bias
-009c: ad 09 cb 9a ; udiv x13, x13, x11 ; mag
-00a0: ef ff 80 d2 ; movz x15, #2047
-00a4: bf 01 0f eb ; cmp  x13, x15
-00a8: 49 00 00 54 ; b.ls mag_ok                  ; -> 0x0b0
-00ac: ed 03 0f aa ; mov  x13, x15
-00b0: 4d 00 00 b4 ; mag_ok: cbz x13, zero_q      ; -> 0x0b8
-00b4: 29 05 00 91 ; add  x9, x9, #1
-00b8: 4e 00 00 b4 ; zero_q: cbz x14, pos_q       ; -> 0x0c0
-00bc: ed 03 0d cb ; neg  x13, x13
-00c0: 4d 78 2a 78 ; pos_q: strh w13, [x2, x10, lsl #1]
-00c4: ad 7d 0b 9b ; mul  x13, x13, x11 ; dq = qval * q
-00c8: ef ff 8f d2 ; movz x15, #32767
-00cc: bf 01 0f eb ; cmp  x13, x15
-00d0: 6d 00 00 54 ; b.le chk_lo                  ; -> 0x0dc
-00d4: ed 03 0f aa ; mov  x13, x15
-00d8: 05 00 00 14 ; b    st_dq                   ; -> 0x0ec
-00dc: ef ff 8f 92 ; chk_lo: movn x15, #0x7fff ; -32768
-00e0: bf 01 0f eb ; cmp  x13, x15
-00e4: 4a 00 00 54 ; b.ge st_dq                   ; -> 0x0ec
-00e8: ed 03 0f aa ; mov  x13, x15
-00ec: 6d 78 2a 78 ; st_dq: strh w13, [x3, x10, lsl #1]
-00f0: 4a 05 00 91 ; nx_i: add x10, x10, #1
-00f4: d6 ff ff 17 ; b    lp                      ; -> 0x04c
-00f8: e0 03 09 aa ; done: mov x0, x9
-00fc: c0 03 5f d6 ; ret
-0100: 00 00 80 92 ; ret_err: movn x0, #0
-0104: c0 03 5f d6 ; ret
+0000: 24 00 40 b9
+0004: e4 07 00 b4
+0008: 9f 00 20 f1
+000c: a8 07 00 54
+0010: 25 08 40 b9
+0014: bf 00 04 eb
+0018: 42 07 00 54
+001c: 26 04 40 b9
+0020: 06 07 00 b4
+0024: df 00 20 f1
+0028: c8 06 00 54
+002c: 27 0c 40 b9
+0030: ff 00 06 eb
+0034: 62 06 00 54
+0038: 28 10 40 b9
+003c: 1f 05 00 f1
+0040: 08 06 00 54
+0044: 09 00 80 d2
+0048: 0a 00 80 d2
+004c: 5f 41 00 f1
+0050: 42 05 00 54
+0054: 5f 01 08 eb
+0058: 82 00 00 54
+005c: 5f 78 2a 78
+0060: 7f 78 2a 78
+0064: 23 00 00 14
+0068: 8a 00 00 b5
+006c: eb 03 04 aa
+0070: ec 03 05 aa
+0074: 03 00 00 14
+0078: eb 03 06 aa
+007c: ec 03 07 aa
+0080: 0d 78 aa 78
+0084: 0e 00 80 d2
+0088: bf 01 00 f1
+008c: 6a 00 00 54
+0090: ed 03 0d cb
+0094: 2e 00 80 d2
+0098: ad 01 0c 8b
+009c: ad 09 cb 9a
+00a0: ef ff 80 d2
+00a4: bf 01 0f eb
+00a8: 49 00 00 54
+00ac: ed 03 0f aa
+00b0: 4d 00 00 b4
+00b4: 29 05 00 91
+00b8: 4e 00 00 b4
+00bc: ed 03 0d cb
+00c0: 4d 78 2a 78
+00c4: ad 7d 0b 9b
+00c8: ef ff 8f d2
+00cc: bf 01 0f eb
+00d0: 6d 00 00 54
+00d4: ed 03 0f aa
+00d8: 05 00 00 14
+00dc: ef ff 8f 92
+00e0: bf 01 0f eb
+00e4: 4a 00 00 54
+00e8: ed 03 0f aa
+00ec: 6d 78 2a 78
+00f0: 4a 05 00 91
+00f4: d6 ff ff 17
+00f8: e0 03 09 aa
+00fc: c0 03 5f d6
+0100: 00 00 80 92
+0104: c0 03 5f d6

@@ -1,25 +1,25 @@
 ; cose/pgp_old_len_bytes (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b0 (0..255) -> rax = RFC 4880 §4.2.1 old-format length octets (1, 2, 4, 0=indet) if 0x84 <= b0 <= 0xbf, else -1
-0000: 81 ff 84 00 00 00 ; cmp edi, 0x84
-0006: 72 22             ; jb fail
-0008: 81 ff bf 00 00 00 ; cmp edi, 0xbf
-000e: 77 1a             ; ja fail
-0010: 89 f8             ; mov eax, edi
-0012: 83 e0 03          ; and eax, 3
-0015: 83 f8 03          ; cmp eax, 3
-0018: 74 16             ; je ret0
-001a: 83 f8 00          ; cmp eax, 0
-001d: 74 14             ; je ret1
-001f: 83 f8 01          ; cmp eax, 1
-0022: 74 15             ; je ret2
-0024: b8 04 00 00 00    ; mov eax, 4
-0029: c3                ; ret
-002a: 31 c0             ; fail: xor eax, eax
-002c: 48 ff c8          ; dec rax
-002f: c3                ; ret
-0030: 31 c0             ; ret0: xor eax, eax
-0032: c3                ; ret
-0033: b8 01 00 00 00    ; ret1: mov eax, 1
-0038: c3                ; ret
-0039: b8 02 00 00 00    ; ret2: mov eax, 2
-003e: c3                ; ret
+0000: 81 ff 84 00 00 00
+0006: 72 22
+0008: 81 ff bf 00 00 00
+000e: 77 1a
+0010: 89 f8
+0012: 83 e0 03
+0015: 83 f8 03
+0018: 74 16
+001a: 83 f8 00
+001d: 74 14
+001f: 83 f8 01
+0022: 74 15
+0024: b8 04 00 00 00
+0029: c3
+002a: 31 c0
+002c: 48 ff c8
+002f: c3
+0030: 31 c0
+0032: c3
+0033: b8 01 00 00 00
+0038: c3
+0039: b8 02 00 00 00
+003e: c3

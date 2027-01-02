@@ -1,4 +1,4 @@
 ; bson-arm64/capnp_ptr_kind (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = b0 (0..255) -> x0 = 2-bit Cap'n Proto pointer kind (b0 & 3: 0=Struct, 1=List, 2=Far, 3=Other)
-0000: 00 04 00 12  ; and w0, w0, #3
-0004: c0 03 5f d6  ; ret
+0000: 00 04 00 12
+0004: c0 03 5f d6

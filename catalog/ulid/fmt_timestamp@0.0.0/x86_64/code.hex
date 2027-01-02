@@ -1,31 +1,31 @@
 ; ulid/fmt_timestamp (linux-x86_64, zerolang-leaf-v1)
 ; rdi = dst (10B), rsi = ts_ms (u64, low 48b) -> rax = 0
-0000: 48 c1 e6 10    ; shl rsi, 16
-0004: 48 c1 ee 10    ; shr rsi, 16
-0008: b9 0a 00 00 00 ; mov ecx, 10
-000d: ff c9          ; loop: dec ecx
-000f: 89 f0          ; mov eax, esi
-0011: 83 e0 1f       ; and eax, 31
-0014: 48 c1 ee 05    ; shr rsi, 5
-0018: 3c 0a          ; cmp al, 10
-001a: 73 04          ; jae is_alpha
-001c: 04 30          ; add al, 0x30
-001e: eb 1a          ; jmp store
-0020: 04 37          ; is_alpha: add al, 0x37
-0022: 3c 49          ; cmp al, 0x49
-0024: 72 14          ; jb store
-0026: fe c0          ; inc al
-0028: 3c 4c          ; cmp al, 0x4c
-002a: 72 0e          ; jb store
-002c: fe c0          ; inc al
-002e: 3c 4f          ; cmp al, 0x4f
-0030: 72 08          ; jb store
-0032: fe c0          ; inc al
-0034: 3c 55          ; cmp al, 0x55
-0036: 72 02          ; jb store
-0038: fe c0          ; inc al
-003a: 88 04 0f       ; store: mov byte ptr [rdi + rcx], al
-003d: 85 c9          ; test ecx, ecx
-003f: 75 cc          ; jnz loop
-0041: 31 c0          ; xor eax, eax
-0043: c3             ; ret
+0000: 48 c1 e6 10
+0004: 48 c1 ee 10
+0008: b9 0a 00 00 00
+000d: ff c9
+000f: 89 f0
+0011: 83 e0 1f
+0014: 48 c1 ee 05
+0018: 3c 0a
+001a: 73 04
+001c: 04 30
+001e: eb 1a
+0020: 04 37
+0022: 3c 49
+0024: 72 14
+0026: fe c0
+0028: 3c 4c
+002a: 72 0e
+002c: fe c0
+002e: 3c 4f
+0030: 72 08
+0032: fe c0
+0034: 3c 55
+0036: 72 02
+0038: fe c0
+003a: 88 04 0f
+003d: 85 c9
+003f: 75 cc
+0041: 31 c0
+0043: c3

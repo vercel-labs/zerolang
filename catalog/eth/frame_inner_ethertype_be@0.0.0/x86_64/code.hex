@@ -1,26 +1,26 @@
 ; eth/frame_inner_ethertype_be (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = inner big-endian u16 EtherType (>= 0x0600) skipping 0..1 VLAN tag, else -1
-0000: 48 83 fe 0e          ; cmp rsi, 14
-0004: 72 3e                ; jb fail
-0006: 0f b6 47 0c          ; movzx eax, byte ptr [rdi + 12]
-000a: c1 e0 08             ; shl eax, 8
-000d: 0f b6 57 0d          ; movzx edx, byte ptr [rdi + 13]
-0011: 01 d0                ; add eax, edx
-0013: 3d 00 81 00 00       ; cmp eax, 0x8100
-0018: 74 0f                ; je tag1
-001a: 3d a8 88 00 00       ; cmp eax, 0x88a8
-001f: 74 08                ; je tag1
-0021: 3d 00 06 00 00       ; cmp eax, 0x0600
-0026: 72 1c                ; jb fail
-0028: c3                   ; ret
-0029: 48 83 fe 12          ; tag1: cmp rsi, 18
-002d: 72 15                ; jb fail
-002f: 0f b6 47 10          ; movzx eax, byte ptr [rdi + 16]
-0033: c1 e0 08             ; shl eax, 8
-0036: 0f b6 57 11          ; movzx edx, byte ptr [rdi + 17]
-003a: 01 d0                ; add eax, edx
-003c: 3d 00 06 00 00       ; cmp eax, 0x0600
-0041: 72 01                ; jb fail
-0043: c3                   ; ret
-0044: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-004b: c3                   ; ret
+0000: 48 83 fe 0e
+0004: 72 3e
+0006: 0f b6 47 0c
+000a: c1 e0 08
+000d: 0f b6 57 0d
+0011: 01 d0
+0013: 3d 00 81 00 00
+0018: 74 0f
+001a: 3d a8 88 00 00
+001f: 74 08
+0021: 3d 00 06 00 00
+0026: 72 1c
+0028: c3
+0029: 48 83 fe 12
+002d: 72 15
+002f: 0f b6 47 10
+0033: c1 e0 08
+0036: 0f b6 57 11
+003a: 01 d0
+003c: 3d 00 06 00 00
+0041: 72 01
+0043: c3
+0044: 48 c7 c0 ff ff ff ff
+004b: c3

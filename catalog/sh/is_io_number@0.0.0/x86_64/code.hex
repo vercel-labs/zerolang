@@ -1,19 +1,19 @@
 ; sh/is_io_number (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if POSIX §2.10.2 IO_NUMBER (1..9 ASCII decimal digits), else 0
-0000: 48 85 f6       ; test rsi, rsi
-0003: 74 24          ; jz ret0 (0029)
-0005: 48 83 fe 09    ; cmp rsi, 9
-0009: 77 1e          ; ja ret0 (0029)
-000b: 31 c9          ; xor ecx, ecx
-000d: 48 39 f1       ; loop: cmp rcx, rsi
-0010: 73 11          ; jae ret1 (0023)
-0012: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-0016: 83 e8 30       ; sub eax, 0x30
-0019: 83 f8 09       ; cmp eax, 9
-001c: 77 0b          ; ja ret0 (0029)
-001e: 48 ff c1       ; inc rcx
-0021: eb ea          ; jmp loop (000d)
-0023: b8 01 00 00 00 ; ret1: mov eax, 1
-0028: c3             ; ret
-0029: 31 c0          ; ret0: xor eax, eax
-002b: c3             ; ret
+0000: 48 85 f6
+0003: 74 24
+0005: 48 83 fe 09
+0009: 77 1e
+000b: 31 c9
+000d: 48 39 f1
+0010: 73 11
+0012: 0f b6 04 0f
+0016: 83 e8 30
+0019: 83 f8 09
+001c: 77 0b
+001e: 48 ff c1
+0021: eb ea
+0023: b8 01 00 00 00
+0028: c3
+0029: 31 c0
+002b: c3

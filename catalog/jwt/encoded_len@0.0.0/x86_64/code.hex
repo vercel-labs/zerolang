@@ -1,9 +1,9 @@
 ; jwt/encoded_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = raw_len (0..max_input_bytes) -> rax = floor((raw_len * 4 + 2) / 3)
-0000: 48 89 f8       ; mov rax, rdi
-0003: 48 c1 e0 02    ; shl rax, 2
-0007: 48 83 c0 02    ; add rax, 2
-000b: b9 56 55 55 55 ; mov ecx, 0x55555556
-0010: 48 0f af c1    ; imul rax, rcx
-0014: 48 c1 e8 20    ; shr rax, 32
-0018: c3             ; ret
+0000: 48 89 f8
+0003: 48 c1 e0 02
+0007: 48 83 c0 02
+000b: b9 56 55 55 55
+0010: 48 0f af c1
+0014: 48 c1 e8 20
+0018: c3

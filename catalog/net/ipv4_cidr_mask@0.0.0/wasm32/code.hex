@@ -11,5 +11,5 @@
 002a: 01                                                 ; 1 body
 002b: 13                                                 ; body size (19)
 002c: 00                                                 ; 0 locals
-002d: 20 00 45 04 40 41 00 0f 0b                         ; if prefix_len == 0: return 0
-0036: 41 7f 41 20 20 00 6b 74 0b                         ; return (-1) << (32 - prefix_len); end
+002d: 20 00 45 04 40 41 00 0f 0b
+0036: 41 7f 41 20 20 00 6b 74 0b

@@ -14,5 +14,5 @@
 0036: 01                                           ; 1 body
 0037: 07                                           ; body size (7 bytes)
 0038: 00                                           ; 0 locals
-0039: 20 00 20 01 5a                               ; now >=u deadline
-003e: 0b                                           ; end
+0039: 20 00 20 01 5a
+003e: 0b

@@ -1,23 +1,23 @@
 ; rat/bigint_mul_u8 (linux-x86_64, zerolang-leaf-v1)
 ; rdi=a, rsi=dst, rdx=len, rcx=m, r8=cin -> rax = carry-out (0..255) or -1
-0000: 48 81 f9 ff 00 00 00 ; cmp rcx, 255
-0007: 77 35                ; ja fail
-0009: 49 81 f8 ff 00 00 00 ; cmp r8, 255
-0010: 77 2c                ; ja fail
-0012: 45 31 c9             ; xor r9d, r9d
-0015: 4c 89 c0             ; mov rax, r8
-0018: 49 39 d1             ; loop: cmp r9, rdx
-001b: 73 20                ; jae done
-001d: 46 0f b6 14 0f       ; movzx r10d, byte ptr [rdi + r9]
-0022: 44 0f af d1          ; imul r10d, ecx
-0026: 41 01 c2             ; add r10d, eax
-0029: 46 88 14 0e          ; mov byte ptr [rsi + r9], r10b
-002d: 44 89 d0             ; mov eax, r10d
-0030: c1 e8 08             ; shr eax, 8
-0033: 25 ff 00 00 00       ; and eax, 255
-0038: 49 ff c1             ; inc r9
-003b: eb db                ; jmp loop
-003d: c3                   ; done: ret
-003e: 31 c0                ; fail: xor eax, eax
-0040: 48 ff c8             ; dec rax
-0043: c3                   ; ret
+0000: 48 81 f9 ff 00 00 00
+0007: 77 35
+0009: 49 81 f8 ff 00 00 00
+0010: 77 2c
+0012: 45 31 c9
+0015: 4c 89 c0
+0018: 49 39 d1
+001b: 73 20
+001d: 46 0f b6 14 0f
+0022: 44 0f af d1
+0026: 41 01 c2
+0029: 46 88 14 0e
+002d: 44 89 d0
+0030: c1 e8 08
+0033: 25 ff 00 00 00
+0038: 49 ff c1
+003b: eb db
+003d: c3
+003e: 31 c0
+0040: 48 ff c8
+0043: c3

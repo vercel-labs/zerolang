@@ -1,21 +1,21 @@
 ; der/integer_canonical (linux-x86_64, zerolang-leaf-v1)
 ; rdi = val, rsi = len -> rax = 1 if minimal X.690 §8.3.2 two's-complement DER INTEGER bytes, else 0
-0000: 48 85 f6       ; test rsi, rsi
-0003: 74 2a          ; jz ret0
-0005: 48 83 fe 01    ; cmp rsi, 1
-0009: 74 1e          ; je ret1
-000b: 0f b6 07       ; movzx eax, byte ptr [rdi]
-000e: 0f b6 4f 01    ; movzx ecx, byte ptr [rdi + 1]
-0012: 85 c0          ; test eax, eax
-0014: 75 07          ; jne chk_ff
-0016: f6 c1 80       ; test cl, 0x80
-0019: 74 14          ; jz ret0
-001b: eb 0c          ; jmp ret1
-001d: 3d ff 00 00 00 ; chk_ff: cmp eax, 0xff
-0022: 75 05          ; jne ret1
-0024: f6 c1 80       ; test cl, 0x80
-0027: 75 06          ; jnz ret0
-0029: b8 01 00 00 00 ; ret1: mov eax, 1
-002e: c3             ; ret
-002f: 31 c0          ; ret0: xor eax, eax
-0031: c3             ; ret
+0000: 48 85 f6
+0003: 74 2a
+0005: 48 83 fe 01
+0009: 74 1e
+000b: 0f b6 07
+000e: 0f b6 4f 01
+0012: 85 c0
+0014: 75 07
+0016: f6 c1 80
+0019: 74 14
+001b: eb 0c
+001d: 3d ff 00 00 00
+0022: 75 05
+0024: f6 c1 80
+0027: 75 06
+0029: b8 01 00 00 00
+002e: c3
+002f: 31 c0
+0031: c3

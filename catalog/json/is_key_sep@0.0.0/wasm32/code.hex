@@ -9,4 +9,4 @@
 0024: 0a 09                                     ; code section
 0026: 01 07                                     ; 1 body, 7 bytes
 0028: 00                                        ; 0 locals
-0029: 20 00 41 3a 46 0b                         ; (byte == 0x3a), end
+0029: 20 00 41 3a 46 0b

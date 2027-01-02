@@ -1,31 +1,31 @@
 ; sqlite/hdr_schema_version (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = schema format number (1..4) from buf[44..48], or -1
-0000: 48 83 fe 64    ; cmp rsi, 100
-0004: 72 48          ; jb fail (004e)
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d 53 51 4c 69 ; cmp eax, 0x694c5153
-000d: 75 3f          ; jne fail
-000f: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
-0012: 3d 74 65 20 66 ; cmp eax, 0x66206574
-0017: 75 35          ; jne fail
-0019: 8b 47 08       ; mov eax, dword ptr [rdi + 8]
-001c: 3d 6f 72 6d 61 ; cmp eax, 0x616d726f
-0021: 75 2b          ; jne fail
-0023: 8b 47 0c       ; mov eax, dword ptr [rdi + 12]
-0026: 3d 74 20 33 00 ; cmp eax, 0x00332074
-002b: 75 21          ; jne fail
-002d: 80 7f 2c 00    ; cmp byte ptr [rdi + 44], 0
-0031: 75 1b          ; jne fail
-0033: 80 7f 2d 00    ; cmp byte ptr [rdi + 45], 0
-0037: 75 15          ; jne fail
-0039: 80 7f 2e 00    ; cmp byte ptr [rdi + 46], 0
-003d: 75 0f          ; jne fail
-003f: 0f b6 47 2f    ; movzx eax, byte ptr [rdi + 47]
-0043: 83 f8 01       ; cmp eax, 1
-0046: 72 06          ; jb fail (004e)
-0048: 83 f8 04       ; cmp eax, 4
-004b: 77 01          ; ja fail (004e)
-004d: c3             ; ret
-004e: 31 c0          ; fail: xor eax, eax
-0050: 48 ff c8       ; dec rax
-0053: c3             ; ret
+0000: 48 83 fe 64
+0004: 72 48
+0006: 8b 07
+0008: 3d 53 51 4c 69
+000d: 75 3f
+000f: 8b 47 04
+0012: 3d 74 65 20 66
+0017: 75 35
+0019: 8b 47 08
+001c: 3d 6f 72 6d 61
+0021: 75 2b
+0023: 8b 47 0c
+0026: 3d 74 20 33 00
+002b: 75 21
+002d: 80 7f 2c 00
+0031: 75 1b
+0033: 80 7f 2d 00
+0037: 75 15
+0039: 80 7f 2e 00
+003d: 75 0f
+003f: 0f b6 47 2f
+0043: 83 f8 01
+0046: 72 06
+0048: 83 f8 04
+004b: 77 01
+004d: c3
+004e: 31 c0
+0050: 48 ff c8
+0053: c3

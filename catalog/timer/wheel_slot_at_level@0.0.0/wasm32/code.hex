@@ -14,6 +14,6 @@
 003f: 01                                                                ; 1 body
 0040: 1a                                                                ; body size (26 bytes)
 0041: 00                                                                ; 0 locals
-0042: 20 01 41 03 4b 04 40 41 7f 0f 0b                                  ; if level >u 3 return -1
-004d: 20 00 20 01 41 06 6c ad 88 a7 41 3f 71                            ; (i32)(tick >> (level * 6)) & 63
-005a: 0b                                                                ; end
+0042: 20 01 41 03 4b 04 40 41 7f 0f 0b
+004d: 20 00 20 01 41 06 6c ad 88 a7 41 3f 71
+005a: 0b

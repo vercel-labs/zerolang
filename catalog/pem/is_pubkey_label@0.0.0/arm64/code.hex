@@ -1,19 +1,19 @@
 ; pem-arm64/is_pubkey_label (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = buf, x1 = len -> x0 = 1 if [buf, buf + len) == "PUBLIC KEY" (len == 10), else 0
-0000: 3f 28 00 f1 ; cmp x1, #10
-0004: c1 01 00 54 ; b.ne ret0 (003c)
-0008: 02 00 40 f9 ; ldr x2, [x0]
-000c: 03 aa 8a d2 ; movz x3, #0x5550
-0010: 43 88 a9 f2 ; movk x3, #0x4c42, lsl #16
-0014: 23 69 c8 f2 ; movk x3, #0x4349, lsl #32
-0018: 03 64 e9 f2 ; movk x3, #0x4b20, lsl #48
-001c: 5f 00 03 eb ; cmp x2, x3
-0020: e1 00 00 54 ; b.ne ret0 (003c)
-0024: 02 10 40 79 ; ldrh w2, [x0, #8]
-0028: a3 28 8b 52 ; movz w3, #0x5945
-002c: 5f 00 03 6b ; cmp w2, w3
-0030: 61 00 00 54 ; b.ne ret0 (003c)
-0034: 20 00 80 d2 ; movz x0, #1
-0038: c0 03 5f d6 ; ret
-003c: 00 00 80 d2 ; ret0: movz x0, #0
-0040: c0 03 5f d6 ; ret
+0000: 3f 28 00 f1
+0004: c1 01 00 54
+0008: 02 00 40 f9
+000c: 03 aa 8a d2
+0010: 43 88 a9 f2
+0014: 23 69 c8 f2
+0018: 03 64 e9 f2
+001c: 5f 00 03 eb
+0020: e1 00 00 54
+0024: 02 10 40 79
+0028: a3 28 8b 52
+002c: 5f 00 03 6b
+0030: 61 00 00 54
+0034: 20 00 80 d2
+0038: c0 03 5f d6
+003c: 00 00 80 d2
+0040: c0 03 5f d6

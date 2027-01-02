@@ -1,38 +1,38 @@
 ; yaml/anchor_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = length of &anchor / *alias token (0 or 2..len)
-0000: 48 83 fe 02    ; cmp rsi, 2
-0004: 72 54          ; jb ret_zero
-0006: 0f b6 0f       ; movzx ecx, byte ptr [rdi]
-0009: 83 f9 26       ; cmp ecx, 0x26
-000c: 74 05          ; je start
-000e: 83 f9 2a       ; cmp ecx, 0x2a
-0011: 75 47          ; jne ret_zero
-0013: b8 01 00 00 00 ; start: mov eax, 1
-0018: 48 39 f0       ; loop: cmp rax, rsi
-001b: 73 36          ; jae end_chk
-001d: 0f b6 0c 07    ; movzx ecx, byte ptr [rdi + rax]
-0021: 83 f9 20       ; cmp ecx, 0x20
-0024: 74 2d          ; je end_chk
-0026: 83 f9 09       ; cmp ecx, 0x09
-0029: 74 28          ; je end_chk
-002b: 83 f9 0a       ; cmp ecx, 0x0a
-002e: 74 23          ; je end_chk
-0030: 83 f9 0d       ; cmp ecx, 0x0d
-0033: 74 1e          ; je end_chk
-0035: 83 f9 2c       ; cmp ecx, 0x2c
-0038: 74 19          ; je end_chk
-003a: 83 f9 5b       ; cmp ecx, 0x5b
-003d: 74 14          ; je end_chk
-003f: 83 f9 5d       ; cmp ecx, 0x5d
-0042: 74 0f          ; je end_chk
-0044: 83 f9 7b       ; cmp ecx, 0x7b
-0047: 74 0a          ; je end_chk
-0049: 83 f9 7d       ; cmp ecx, 0x7d
-004c: 74 05          ; je end_chk
-004e: 48 ff c0       ; inc rax
-0051: eb c5          ; jmp loop
-0053: 48 83 f8 01    ; end_chk: cmp rax, 1
-0057: 76 01          ; jbe ret_zero
-0059: c3             ; ret
-005a: 31 c0          ; ret_zero: xor eax, eax
-005c: c3             ; ret
+0000: 48 83 fe 02
+0004: 72 54
+0006: 0f b6 0f
+0009: 83 f9 26
+000c: 74 05
+000e: 83 f9 2a
+0011: 75 47
+0013: b8 01 00 00 00
+0018: 48 39 f0
+001b: 73 36
+001d: 0f b6 0c 07
+0021: 83 f9 20
+0024: 74 2d
+0026: 83 f9 09
+0029: 74 28
+002b: 83 f9 0a
+002e: 74 23
+0030: 83 f9 0d
+0033: 74 1e
+0035: 83 f9 2c
+0038: 74 19
+003a: 83 f9 5b
+003d: 74 14
+003f: 83 f9 5d
+0042: 74 0f
+0044: 83 f9 7b
+0047: 74 0a
+0049: 83 f9 7d
+004c: 74 05
+004e: 48 ff c0
+0051: eb c5
+0053: 48 83 f8 01
+0057: 76 01
+0059: c3
+005a: 31 c0
+005c: c3

@@ -1,14 +1,14 @@
 ; dns/qclass_valid (linux-x86_64, zerolang-leaf-v1)
 ; rdi = qclass (0..65535) -> rax = 1 if standard DNS QCLASS (1=IN, 3=CH, 4=HS, 254=NONE, 255=ANY), else 0
-0000: 83 ff 01          ; cmp edi, 1
-0003: 74 16             ; je ret_1 (001b)
-0005: 8d 47 fd          ; lea eax, [rdi - 3]
-0008: 83 f8 01          ; cmp eax, 1
-000b: 76 0e             ; jbe ret_1 (001b)
-000d: 8d 87 02 ff ff ff ; lea eax, [rdi - 254]
-0013: 83 f8 01          ; cmp eax, 1
-0016: 76 03             ; jbe ret_1 (001b)
-0018: 31 c0             ; xor eax, eax
-001a: c3                ; ret
-001b: b8 01 00 00 00    ; ret_1: mov eax, 1
-0020: c3                ; ret
+0000: 83 ff 01
+0003: 74 16
+0005: 8d 47 fd
+0008: 83 f8 01
+000b: 76 0e
+000d: 8d 87 02 ff ff ff
+0013: 83 f8 01
+0016: 76 03
+0018: 31 c0
+001a: c3
+001b: b8 01 00 00 00
+0020: c3

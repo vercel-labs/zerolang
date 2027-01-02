@@ -103,11 +103,11 @@
       "files": {
         "intent.md": "sha256:b41ff270bb3f6a02d477a4389c106a1cd5b0619ba3bee905925a91d935b9b0c8",
         "tests/public.json": "sha256:5b08501f5c3c63baea09bc5aed8138d7cae020a2b73fee0be0aafaecbea59f20",
-        "x86_64/code.hex": "sha256:c04c131b2a8e944a53ccba87f984447e6c3ae840a855a8214099d7baaa0952d6",
+        "x86_64/code.hex": "sha256:adf09a789763d408cc334d79da27a5b959e1826f01e3450fdff880937d529748",
         "x86_64/proof.json": "sha256:0e787cd5e685f83d131cc8fda11c747af7831d39dd498c58c0d88a380caafd98",
         "x86_64/spec.json": "sha256:a83b2ff7b76a2a5f681b103ae6f94f1469e1ac4016df6d59cfcb69da0e678e84"
       },
-      "bundle_digest": "sha256:4e9acc366cb9fb0bd554c171f9e79edf6acac7172666df80912ff4e9faeedc42",
+      "bundle_digest": "sha256:af6dd2b516d673c80603c9263b2cc2e3394329beb47c095298dd5050ee4f8a64",
       "tests_digest": "sha256:d5f33b2aa6c2af4f62de8851f89257c3e5fee83289f95153f5d61128acb49dac",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, x86_64): mem_unchanged_all, 0 <= off <= len, universal forall k < off: buf[k] in {' ', '\\t'}, off < len => buf[off] not in {' ', '\\t'}, and loop termination."
     },
@@ -223,13 +223,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:217f74ab55f7040e78bc1d614c90f336478a98a462eb3abab484ccce2c2e5518",
+        "arm64/code.hex": "sha256:9784af61c99fb666fbdb05f476d875fda71e46e3db83d7dc53ce6a54ff868a59",
         "arm64/proof.json": "sha256:fa1ab55abf05228f5c0d851023a114f15289acbff5b5b1b6ebd797370e6d932a",
         "arm64/spec.json": "sha256:a83b2ff7b76a2a5f681b103ae6f94f1469e1ac4016df6d59cfcb69da0e678e84",
         "intent.md": "sha256:b41ff270bb3f6a02d477a4389c106a1cd5b0619ba3bee905925a91d935b9b0c8",
         "tests/public.json": "sha256:5b08501f5c3c63baea09bc5aed8138d7cae020a2b73fee0be0aafaecbea59f20"
       },
-      "bundle_digest": "sha256:67b7762fd22d62413347fce301098fd51b0c77af9ccda3e23c02bf534f73ca1b",
+      "bundle_digest": "sha256:417c32f29eb98b081c73174d1642200f93c42e5517b33892f10ff0510b027bdd",
       "tests_digest": "sha256:d5f33b2aa6c2af4f62de8851f89257c3e5fee83289f95153f5d61128acb49dac",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, arm64): mem_unchanged_all, 0 <= off <= len, universal forall k < off: buf[k] in {' ', '\\t'}, off < len => buf[off] not in {' ', '\\t'}, and loop termination."
     },
@@ -285,12 +285,12 @@
       },
       "files": {
         "intent.md": "sha256:b41ff270bb3f6a02d477a4389c106a1cd5b0619ba3bee905925a91d935b9b0c8",
-        "wasm32/code.hex": "sha256:923526a5dde7487f403de089b631ff5e6a457e8f66fd994cae83a4702f0ec1f6",
+        "wasm32/code.hex": "sha256:7e9bbfb16826b25ab3ed3213e42cc613dbd4270fb323e357137d2026debcc100",
         "wasm32/proof.json": "sha256:0dccee4aec3304415d4fd56636864e200e37d70979de80194bc4b789fe7b7036",
         "wasm32/spec.json": "sha256:3ce90f8072a1dda792088f1c000d7364a70fa7ef1c0696d0cdfb7171f4e0b135",
         "wasm32/tests/public.json": "sha256:cd6db1b6ac94454dd1cdddb1049918e314b736c00c511edfc394dfb7a29fbbca"
       },
-      "bundle_digest": "sha256:acc4cff995ffe1b3715dfa26b03e61d01a9d6c4d2e8e4279b3e572a42305d08f",
+      "bundle_digest": "sha256:4572890fe9f1a293d7f208ff819fcc7b9642ee06f14d7e837b19583e3b22d831",
       "tests_digest": "sha256:dc6ea40a65408e0326b2e7bf0ea208facbb1941dcb1d5c1fdd43245348182f96",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32): mem_unchanged_all, OOB -> 0, 0 <= off <= len, universal forall k < off: buf[k] in {' ', '\\t'}, off < len => buf[off] not in {' ', '\\t'}, and loop termination."
     }

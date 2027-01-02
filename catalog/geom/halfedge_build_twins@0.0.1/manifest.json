@@ -125,9 +125,9 @@
       "files": {
         "intent.md": "sha256:3765cbe659899b4145b072671246d1fb9f6726524bd7c1ab304e1e5c7898d279",
         "tests/public.json": "sha256:053fe4a56d8d8abe0c258274e774d08ccbab29f021945fa5cb6b6f2b5859353b",
-        "x86_64/code.hex": "sha256:e614d2978b19999b83f00385fe6f2ec03fddad95946090b9ee187d1988c1fb21"
+        "x86_64/code.hex": "sha256:55a7c66c1a31335cd30f10f95797f169c6ed5ffec436f4a2d50bd480c0208c57"
       },
-      "bundle_digest": "sha256:45ffcffdabee4b8729fae8015338e1a9c46ae025438756652f776c2567ed8754",
+      "bundle_digest": "sha256:37e01f358b21d71d6d56cfc01fd1bae9283497ca51ddce4d6045e843bf27c4df",
       "tests_digest": "sha256:e83d57923c4ff1bfbafbbcf0f239b935a41fa1e3560c2fc5ee1d23596cbeae2e"
     },
     "arm64": {
@@ -280,11 +280,11 @@
       },
       "proof_notes": "Verified arm64 implementation of geom/halfedge_build_twins@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
-        "arm64/code.hex": "sha256:85f784b50a46539d1657ba460237724259ba591f8ff590eed2a4d325b585299e",
+        "arm64/code.hex": "sha256:c1e8fbcb356462a417c119b60ca7fe77dffc9e54d162ccd589e287d52831b7d3",
         "intent.md": "sha256:3765cbe659899b4145b072671246d1fb9f6726524bd7c1ab304e1e5c7898d279",
         "tests/public.json": "sha256:053fe4a56d8d8abe0c258274e774d08ccbab29f021945fa5cb6b6f2b5859353b"
       },
-      "bundle_digest": "sha256:ca0683d2987d34828ba24658146765c0ca056043f87716fb212327eee31f79ac",
+      "bundle_digest": "sha256:96132a734c968d997c3bc0ed0e8ab89c8fb7ab1fe0e2bcdb6b877fbb9d671b95",
       "tests_digest": "sha256:e83d57923c4ff1bfbafbbcf0f239b935a41fa1e3560c2fc5ee1d23596cbeae2e"
     },
     "wasm32": {

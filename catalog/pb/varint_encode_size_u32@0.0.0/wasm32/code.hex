@@ -14,8 +14,8 @@
 0041: 01                                                                         ; 1 body
 0042: 3a                                                                         ; body size (58)
 0043: 00                                                                         ; 0 locals
-0044: 20 00 41 ff 00 4d 04 40 41 01 0f 0b                                        ; if v <=u 0x7f: return 1
-0050: 20 00 41 ff ff 00 4d 04 40 41 02 0f 0b                                     ; if v <=u 0x3fff: return 2
-005d: 20 00 41 ff ff ff 00 4d 04 40 41 03 0f 0b                                  ; if v <=u 0x1fffff: return 3
-006b: 20 00 41 ff ff ff ff 00 4d 04 40 41 04 0f 0b                               ; if v <=u 0x0fffffff: return 4
-007a: 41 05 0b                                                                   ; return 5; end
+0044: 20 00 41 ff 00 4d 04 40 41 01 0f 0b
+0050: 20 00 41 ff ff 00 4d 04 40 41 02 0f 0b
+005d: 20 00 41 ff ff ff 00 4d 04 40 41 03 0f 0b
+006b: 20 00 41 ff ff ff ff 00 4d 04 40 41 04 0f 0b
+007a: 41 05 0b

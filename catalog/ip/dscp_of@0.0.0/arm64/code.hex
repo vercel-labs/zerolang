@@ -1,5 +1,5 @@
 ; ip-arm64/dscp_of (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = tos (0..255) -> x0 = 6-bit RFC 2474 DSCP ((tos >> 2) & 0x3f, 0..63)
-0000: 00 7c 02 53  ; lsr w0, w0, #2
-0004: 00 14 00 12  ; and w0, w0, #0x3f
-0008: c0 03 5f d6  ; ret
+0000: 00 7c 02 53
+0004: 00 14 00 12
+0008: c0 03 5f d6

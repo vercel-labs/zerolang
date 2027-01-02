@@ -125,9 +125,9 @@
       "files": {
         "intent.md": "sha256:f77be72f4d7dda89c6a2c489d104788da41f26f2155a9cb1480a80e8c95efdfe",
         "tests/public.json": "sha256:1473db49e371f42f3b3a1718860e7e4d3ff8710da6bbd4789e048cd9f72911a5",
-        "x86_64/code.hex": "sha256:aa9d82e5bd84714244e07b9b29bd3ac2ff2422b9d320df80814b204185a4f209"
+        "x86_64/code.hex": "sha256:05d5997d766ce7215043b5a13e9f674f072f4fae7c211de72ca8f7212305a5d8"
       },
-      "bundle_digest": "sha256:20ee3d4c9d77a52338f51a7dc8a01221ad3d1f7cdeb9226be62a5d65b78baeef",
+      "bundle_digest": "sha256:ed7290c84c32bc4b02df939d9853c9630f3b554e697495c4c4c4db4e37661716",
       "tests_digest": "sha256:ffd91daa3a01c87cb4e502d41c63d1e57d4474223930756043779da3d88933b4"
     },
     "arm64": {
@@ -280,12 +280,12 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:144614dd3fc8b30d8ecedb494ccabf2c4336ac339a832d617cf464befe7d7202",
+        "arm64/code.hex": "sha256:e54eb8dd836e05ca01e0cd96795ecbbecd5315e63c1dfb6d9a82df07309ea7bc",
         "arm64/spec.json": "sha256:180b3433a9827150da149d88da68181e6a8dee6905154ca94a6d12542793b74f",
         "intent.md": "sha256:f77be72f4d7dda89c6a2c489d104788da41f26f2155a9cb1480a80e8c95efdfe",
         "tests/public.json": "sha256:1473db49e371f42f3b3a1718860e7e4d3ff8710da6bbd4789e048cd9f72911a5"
       },
-      "bundle_digest": "sha256:2f0553de7b747550da2a1d9cb6b467753daab59a204c23aae42eb8f512b5d6cd",
+      "bundle_digest": "sha256:1027827a9a0428e11adeada60bdcff0d4f393b53a19311b0bddfdb243265e806",
       "tests_digest": "sha256:ffd91daa3a01c87cb4e502d41c63d1e57d4474223930756043779da3d88933b4",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): strict bit-exact IEEE-754 f32 brdf_disney_diffuse witnesses via load_u64/load_u8 (0 loops)."
     },
@@ -336,11 +336,11 @@
       },
       "files": {
         "intent.md": "sha256:f77be72f4d7dda89c6a2c489d104788da41f26f2155a9cb1480a80e8c95efdfe",
-        "wasm32/code.hex": "sha256:2f7a698b1002247c2cbaecbd4e35bacd4d2ae3485eb0749736369375a77f8305",
+        "wasm32/code.hex": "sha256:cc9f0bd339146042bc5375653aada83db6e45a9597739b543486f286e86c28d6",
         "wasm32/spec.json": "sha256:4c3fc6af5387297c037214e51c88d76f5a9b7d84b851ebd4f9070555bda40193",
         "wasm32/tests/public.json": "sha256:dae5977044d1d6732e7c1d66319b823998aed08459dd592828f42c081b2e8fac"
       },
-      "bundle_digest": "sha256:67bf3533c4b410c2a4a9fcf9ae06160f996600d5c350db68c8f9a0180187740d",
+      "bundle_digest": "sha256:4f51b30d547e766708dd5b48e5616140734ca1709bca6539083e9f7f5f69392b",
       "tests_digest": "sha256:baba30b8e4418b78d78581411e459fbb692189d628be1010b21879ba3ff5308c",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact 128-bit IEEE-754 f32 Disney Burley diffuse BRDF witnesses via load_u64 (normal incidence and grazing angle; 0 loops)."
     }

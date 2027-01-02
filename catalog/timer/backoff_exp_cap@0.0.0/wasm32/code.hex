@@ -14,11 +14,11 @@
 003c: 01                                                    ; 1 body
 003d: 3b                                                    ; body size (59 bytes)
 003e: 01 02 7e                                              ; 2 i64 locals: 3=prod, 4=cap64
-0041: 20 00 45 04 40 41 00 0f 0b                            ; if base == 0 return 0
-004a: 20 00 20 02 4f 04 40 20 02 0f 0b                      ; if base >=u cap return cap
-0055: 20 01 41 20 4f 04 40 20 02 0f 0b                      ; if attempt >=u 32 return cap
-0060: 20 00 ad 20 01 ad 86 22 03                            ; prod = (u64)base << (u64)attempt
-0069: 20 02 ad 22 04                                        ; cap64 = (u64)cap
-006e: 56 04 40 20 02 0f 0b                                  ; if prod >u cap64 return cap
-0075: 20 03 a7                                              ; (i32)prod
-0078: 0b                                                    ; end
+0041: 20 00 45 04 40 41 00 0f 0b
+004a: 20 00 20 02 4f 04 40 20 02 0f 0b
+0055: 20 01 41 20 4f 04 40 20 02 0f 0b
+0060: 20 00 ad 20 01 ad 86 22 03
+0069: 20 02 ad 22 04
+006e: 56 04 40 20 02 0f 0b
+0075: 20 03 a7
+0078: 0b

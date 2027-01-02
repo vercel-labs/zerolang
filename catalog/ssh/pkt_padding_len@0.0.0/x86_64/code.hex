@@ -1,20 +1,20 @@
 ; ssh/pkt_padding_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = payload_len (0..32768), rsi = block_size (8|16) -> rax = RFC 4253 §6 pad_len (4..19), or -1
-0000: 48 81 ff 00 80 00 00 ; cmp rdi, 32768
-0007: 77 23                ; ja fail
-0009: 48 83 fe 08          ; cmp rsi, 8
-000d: 74 06                ; je bs_ok
-000f: 48 83 fe 10          ; cmp rsi, 16
-0013: 75 17                ; jne fail
-0015: 8d 4f 05             ; bs_ok: lea ecx, [rdi + 5]
-0018: 8d 56 ff             ; lea edx, [rsi - 1]
-001b: 21 d1                ; and ecx, edx
-001d: 89 f0                ; mov eax, esi
-001f: 29 c8                ; sub eax, ecx
-0021: 83 f8 04             ; cmp eax, 4
-0024: 73 02                ; jae ok
-0026: 01 f0                ; add eax, esi
-0028: 83 e0 1f             ; ok: and eax, 31
-002b: c3                   ; ret
-002c: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-0033: c3                   ; ret
+0000: 48 81 ff 00 80 00 00
+0007: 77 23
+0009: 48 83 fe 08
+000d: 74 06
+000f: 48 83 fe 10
+0013: 75 17
+0015: 8d 4f 05
+0018: 8d 56 ff
+001b: 21 d1
+001d: 89 f0
+001f: 29 c8
+0021: 83 f8 04
+0024: 73 02
+0026: 01 f0
+0028: 83 e0 1f
+002b: c3
+002c: 48 c7 c0 ff ff ff ff
+0033: c3

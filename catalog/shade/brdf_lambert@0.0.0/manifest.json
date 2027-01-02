@@ -102,9 +102,9 @@
       "files": {
         "intent.md": "sha256:417db0e639cdae56d8490d290ce8db815db2ee08cbcae50a4df6dda6db51760a",
         "tests/public.json": "sha256:9900765ed77085ce093d0969f5496227794decbcb4440bd0ea4b53eb9884007a",
-        "x86_64/code.hex": "sha256:7f687da23aec18683047b5078507a37aa8992842afe7c83109a137b1955eb3f8"
+        "x86_64/code.hex": "sha256:68fcea0ff2adbc5804f6b280e58bc3552872759c5d3f3959bcedcf6a57185ebb"
       },
-      "bundle_digest": "sha256:e79d979438927bdcb1951f9ec906939a67d60bd32aaf5853967ae5ea5d990402",
+      "bundle_digest": "sha256:d02232de856511077b56068bc5e04f8a35e617091f9c649f897ed804b507dcf2",
       "tests_digest": "sha256:5f89d21a3aefdbc72307fef87fbfda7367668e8fbf0ca49c91bebf23ac18bea9"
     },
     "arm64": {
@@ -233,12 +233,12 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:ab072f163ee2e3e471f31c5d68fdc1a7ce0887f6441edd33f0aeab06f2081000",
+        "arm64/code.hex": "sha256:66ade01aacb3d1aaf6f9106e04292455f5a5ffeaf025bf7bbc4d8d0c4e725cf0",
         "arm64/spec.json": "sha256:17305bf07a895f241b4b5a567e18948e7edb4a4ad9f86898aa0ae64899329360",
         "intent.md": "sha256:417db0e639cdae56d8490d290ce8db815db2ee08cbcae50a4df6dda6db51760a",
         "tests/public.json": "sha256:9900765ed77085ce093d0969f5496227794decbcb4440bd0ea4b53eb9884007a"
       },
-      "bundle_digest": "sha256:9146c7b9cd5b6a85705e8b985f69b500afde85cd3d74708f779a0aecf39862c8",
+      "bundle_digest": "sha256:41f1e929ba1b43952836c1e4fe1a3d83925564b947b8571f9b16bc5e86705b5d",
       "tests_digest": "sha256:5f89d21a3aefdbc72307fef87fbfda7367668e8fbf0ca49c91bebf23ac18bea9",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): mem_unchanged_all and IEEE-754 f32 vec4f Lambertian 1/pi BRDF (front-facing & back-facing clamped) witnesses via vec4f_lane (0 loops)."
     },
@@ -299,11 +299,11 @@
       },
       "files": {
         "intent.md": "sha256:417db0e639cdae56d8490d290ce8db815db2ee08cbcae50a4df6dda6db51760a",
-        "wasm32/code.hex": "sha256:0d96ca1d12aea20f4794731e96ba14ce3b2ed87b156bfceb0b02aa13c8bde6c2",
+        "wasm32/code.hex": "sha256:ee0e90e9a706f686b6055c70bbcf138af2a270f0bf0c6a120a212057b2520b5e",
         "wasm32/spec.json": "sha256:c7357fa18d04d24356713c091d4acf0868db1775b29ebd2a5026d2f1ba3a7a2f",
         "wasm32/tests/public.json": "sha256:9f3990eb71f116c70b1cd4b5b6eaf7915a47122d6d46c53f697b656adeadca2b"
       },
-      "bundle_digest": "sha256:ddf38d6ba58f29944b0aea775d3aeacdee08cef8224889c2a2c7b2c7ab5b2e26",
+      "bundle_digest": "sha256:a50f97f09ed2c54845ffe86d90c809d86a730b9a196b5d64edbb4b4492dcfa6f",
       "tests_digest": "sha256:ebc11be5174a7a75ac6f59e8cfa5ef2410cb184757c76cc6d77a6d7779b3dee9",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact IEEE-754 f32 Lambertian BRDF witnesses (aligned N=L=(0,0,1), albedo=(1,2,0,1) -> [1/pi, 2/pi, 0, 1/pi]; backfacing -> [0,0,0,0]; 0 loops)."
     }

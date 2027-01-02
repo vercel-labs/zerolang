@@ -1,23 +1,23 @@
 ; tls/handshake_hdr_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 24-bit big-endian handshake body length (0..16777215), or -1
-0000: 48 83 fe 04    ; cmp rsi, 4
-0004: 72 2f          ; jb fail
-0006: 0f b6 0f       ; movzx ecx, byte ptr [rdi]
-0009: 83 f9 18       ; cmp ecx, 24
-000c: 77 27          ; ja fail
-000e: b8 16 f9 11 01 ; mov eax, 0x0111f916
-0013: d3 e8          ; shr eax, cl
-0015: a8 01          ; test al, 1
-0017: 74 1c          ; jz fail
-0019: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
-001d: c1 e0 10       ; shl eax, 16
-0020: 0f b6 57 02    ; movzx edx, byte ptr [rdi + 2]
-0024: c1 e2 08       ; shl edx, 8
-0027: 09 d0          ; or eax, edx
-0029: 0f b6 57 03    ; movzx edx, byte ptr [rdi + 3]
-002d: 09 d0          ; or eax, edx
-002f: 25 ff ff ff 00 ; and eax, 0xffffff
-0034: c3             ; ret
-0035: 31 c0          ; fail: xor eax, eax
-0037: 48 ff c8       ; dec rax
-003a: c3             ; ret
+0000: 48 83 fe 04
+0004: 72 2f
+0006: 0f b6 0f
+0009: 83 f9 18
+000c: 77 27
+000e: b8 16 f9 11 01
+0013: d3 e8
+0015: a8 01
+0017: 74 1c
+0019: 0f b6 47 01
+001d: c1 e0 10
+0020: 0f b6 57 02
+0024: c1 e2 08
+0027: 09 d0
+0029: 0f b6 57 03
+002d: 09 d0
+002f: 25 ff ff ff 00
+0034: c3
+0035: 31 c0
+0037: 48 ff c8
+003a: c3

@@ -1,40 +1,40 @@
-0000: 48 83 fe 1e          ; cmp rsi, 30
-0004: 77 5c                ; ja err (-> 0062)
-0006: b8 00 00 00 40       ; mov eax, 0x40000000      ; 1 << 30
-000b: 48 39 c7             ; cmp rdi, rax
-000e: 77 52                ; ja err (-> 0062)
-0010: 48 83 ff 01          ; cmp rdi, 1
-0014: 77 04                ; ja gt1 (-> 001a)
-0016: 31 c0                ; xor eax, eax
-0018: eb 40                ; jmp clamp (-> 005a)
-001a: 89 f9                ; gt1: mov ecx, edi
-001c: ff c9                ; dec ecx                  ; v = size - 1
-001e: b8 01 00 00 00       ; mov eax, 1               ; ord = 1
-0023: 89 ca                ; mov edx, ecx
-0025: c1 ea 10             ; shr edx, 16
-0028: 74 05                ; jz s8 (-> 002f)
-002a: 83 c0 10             ; add eax, 16
-002d: 89 d1                ; mov ecx, edx
-002f: 89 ca                ; s8: mov edx, ecx
-0031: c1 ea 08             ; shr edx, 8
-0034: 74 05                ; jz s4 (-> 003b)
-0036: 83 c0 08             ; add eax, 8
-0039: 89 d1                ; mov ecx, edx
-003b: 89 ca                ; s4: mov edx, ecx
-003d: c1 ea 04             ; shr edx, 4
-0040: 74 05                ; jz s2 (-> 0047)
-0042: 83 c0 04             ; add eax, 4
-0045: 89 d1                ; mov ecx, edx
-0047: 89 ca                ; s2: mov edx, ecx
-0049: c1 ea 02             ; shr edx, 2
-004c: 74 05                ; jz s1 (-> 0053)
-004e: 83 c0 02             ; add eax, 2
-0051: 89 d1                ; mov ecx, edx
-0053: c1 e9 01             ; s1: shr ecx, 1
-0056: 74 02                ; jz clamp (-> 005a)
-0058: ff c0                ; inc eax
-005a: 48 39 f0             ; clamp: cmp rax, rsi
-005d: 48 0f 42 c6          ; cmovb rax, rsi
-0061: c3                   ; ret
-0062: 48 c7 c0 ea ff ff ff ; err: mov rax, -22
-0069: c3                   ; ret
+0000: 48 83 fe 1e
+0004: 77 5c
+0006: b8 00 00 00 40
+000b: 48 39 c7
+000e: 77 52
+0010: 48 83 ff 01
+0014: 77 04
+0016: 31 c0
+0018: eb 40
+001a: 89 f9
+001c: ff c9
+001e: b8 01 00 00 00
+0023: 89 ca
+0025: c1 ea 10
+0028: 74 05
+002a: 83 c0 10
+002d: 89 d1
+002f: 89 ca
+0031: c1 ea 08
+0034: 74 05
+0036: 83 c0 08
+0039: 89 d1
+003b: 89 ca
+003d: c1 ea 04
+0040: 74 05
+0042: 83 c0 04
+0045: 89 d1
+0047: 89 ca
+0049: c1 ea 02
+004c: 74 05
+004e: 83 c0 02
+0051: 89 d1
+0053: c1 e9 01
+0056: 74 02
+0058: ff c0
+005a: 48 39 f0
+005d: 48 0f 42 c6
+0061: c3
+0062: 48 c7 c0 ea ff ff ff
+0069: c3

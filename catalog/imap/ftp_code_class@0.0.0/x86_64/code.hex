@@ -1,27 +1,27 @@
 ; imap/ftp_code_class (linux-x86_64, zerolang-leaf-v1)
 ; rdi = code (u32) -> rax = RFC 959 §4.2 FTP reply class: 1=1xx, 2=2xx, 3=3xx, 4=4xx, 5=5xx, else 0
-0000: 31 d2             ; xor edx, edx
-0002: 83 ff 64          ; cmp edi, 100
-0005: 72 28             ; jb ret0
-0007: 81 ff c8 00 00 00 ; cmp edi, 200
-000d: 72 23             ; jb ret1
-000f: 81 ff 2c 01 00 00 ; cmp edi, 300
-0015: 72 1f             ; jb ret2
-0017: 81 ff 90 01 00 00 ; cmp edi, 400
-001d: 72 1b             ; jb ret3
-001f: 81 ff f4 01 00 00 ; cmp edi, 500
-0025: 72 17             ; jb ret4
-0027: 81 ff 58 02 00 00 ; cmp edi, 600
-002d: 72 13             ; jb ret5
-002f: 31 c0             ; ret0: xor eax, eax
-0031: c3                ; ret
-0032: 8d 42 01          ; ret1: lea eax, [rdx + 1]
-0035: c3                ; ret
-0036: 8d 42 02          ; ret2: lea eax, [rdx + 2]
-0039: c3                ; ret
-003a: 8d 42 03          ; ret3: lea eax, [rdx + 3]
-003d: c3                ; ret
-003e: 8d 42 04          ; ret4: lea eax, [rdx + 4]
-0041: c3                ; ret
-0042: 8d 42 05          ; ret5: lea eax, [rdx + 5]
-0045: c3                ; ret
+0000: 31 d2
+0002: 83 ff 64
+0005: 72 28
+0007: 81 ff c8 00 00 00
+000d: 72 23
+000f: 81 ff 2c 01 00 00
+0015: 72 1f
+0017: 81 ff 90 01 00 00
+001d: 72 1b
+001f: 81 ff f4 01 00 00
+0025: 72 17
+0027: 81 ff 58 02 00 00
+002d: 72 13
+002f: 31 c0
+0031: c3
+0032: 8d 42 01
+0035: c3
+0036: 8d 42 02
+0039: c3
+003a: 8d 42 03
+003d: c3
+003e: 8d 42 04
+0041: c3
+0042: 8d 42 05
+0045: c3

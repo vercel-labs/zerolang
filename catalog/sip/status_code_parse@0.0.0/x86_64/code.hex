@@ -1,25 +1,25 @@
 ; sip/status_code_parse (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = parsed 3-digit ASCII SIP/RTSP status code (100..699), else -1
-0000: 48 83 fe 03 ; cmp rsi, 3
-0004: 72 30       ; jb fail
-0006: 0f b6 07    ; movzx eax, byte ptr [rdi]
-0009: 83 e8 31    ; sub eax, 49
-000c: 83 f8 05    ; cmp eax, 5
-000f: 77 25       ; ja fail
-0011: ff c0       ; inc eax
-0013: 0f b6 4f 01 ; movzx ecx, byte ptr [rdi + 1]
-0017: 83 e9 30    ; sub ecx, 48
-001a: 83 f9 09    ; cmp ecx, 9
-001d: 77 17       ; ja fail
-001f: 0f b6 57 02 ; movzx edx, byte ptr [rdi + 2]
-0023: 83 ea 30    ; sub edx, 48
-0026: 83 fa 09    ; cmp edx, 9
-0029: 77 0b       ; ja fail
-002b: 6b c0 64    ; imul eax, eax, 100
-002e: 6b c9 0a    ; imul ecx, ecx, 10
-0031: 01 c8       ; add eax, ecx
-0033: 01 d0       ; add eax, edx
-0035: c3          ; ret
-0036: 31 c0       ; fail: xor eax, eax
-0038: 48 ff c8    ; dec rax
-003b: c3          ; ret
+0000: 48 83 fe 03
+0004: 72 30
+0006: 0f b6 07
+0009: 83 e8 31
+000c: 83 f8 05
+000f: 77 25
+0011: ff c0
+0013: 0f b6 4f 01
+0017: 83 e9 30
+001a: 83 f9 09
+001d: 77 17
+001f: 0f b6 57 02
+0023: 83 ea 30
+0026: 83 fa 09
+0029: 77 0b
+002b: 6b c0 64
+002e: 6b c9 0a
+0031: 01 c8
+0033: 01 d0
+0035: c3
+0036: 31 c0
+0038: 48 ff c8
+003b: c3

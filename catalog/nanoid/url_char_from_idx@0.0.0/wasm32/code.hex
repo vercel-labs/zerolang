@@ -13,8 +13,8 @@
 003a: 0a 3e                                                          ; code section (62 bytes)
 003c: 01 3c                                                          ; 1 body (60 bytes)
 003e: 00                                                             ; 0 locals (1B)
-003f: 20 00 42 1a 54 04 40 20 00 42 c1 00 7c 0f 0b                   ; if idx <u 26 return idx + 65 (15B)
-004e: 20 00 42 34 54 04 40 20 00 42 c7 00 7c 0f 0b                   ; if idx <u 52 return idx + 71 (15B)
-005d: 20 00 42 3e 54 04 40 20 00 42 04 7d 0f 0b                      ; if idx <u 62 return idx - 4 (14B)
-006b: 20 00 42 3e 51 04 40 42 2d 0f 0b                               ; if idx == 62 return '-' (11B)
-0076: 42 df 00 0b                                                    ; return '_' (4B -> body=60 0x3c, code=62 0x3e! Exact!)
+003f: 20 00 42 1a 54 04 40 20 00 42 c1 00 7c 0f 0b
+004e: 20 00 42 34 54 04 40 20 00 42 c7 00 7c 0f 0b
+005d: 20 00 42 3e 54 04 40 20 00 42 04 7d 0f 0b
+006b: 20 00 42 3e 51 04 40 42 2d 0f 0b
+0076: 42 df 00 0b

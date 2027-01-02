@@ -1,25 +1,25 @@
 ; smtp/is_final_reply (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 4 and buf[0..4] is valid RFC 5321 final reply prefix (200..559 + SP|CR), else 0
-0000: 48 83 fe 04    ; cmp rsi, 4
-0004: 72 2f          ; jb ret0
-0006: 0f b6 47 03    ; movzx eax, byte ptr [rdi + 3]
-000a: 3c 20          ; cmp al, 0x20
-000c: 74 04          ; je sep_ok
-000e: 3c 0d          ; cmp al, 0x0d
-0010: 75 23          ; jne ret0
-0012: 0f b6 07       ; sep_ok: movzx eax, byte ptr [rdi]
-0015: 2c 32          ; sub al, 0x32
-0017: 3c 03          ; cmp al, 3
-0019: 77 1a          ; ja ret0
-001b: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
-001f: 2c 30          ; sub al, 0x30
-0021: 3c 05          ; cmp al, 5
-0023: 77 10          ; ja ret0
-0025: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
-0029: 2c 30          ; sub al, 0x30
-002b: 3c 09          ; cmp al, 9
-002d: 77 06          ; ja ret0
-002f: b8 01 00 00 00 ; mov eax, 1
-0034: c3             ; ret
-0035: 31 c0          ; ret0: xor eax, eax
-0037: c3             ; ret
+0000: 48 83 fe 04
+0004: 72 2f
+0006: 0f b6 47 03
+000a: 3c 20
+000c: 74 04
+000e: 3c 0d
+0010: 75 23
+0012: 0f b6 07
+0015: 2c 32
+0017: 3c 03
+0019: 77 1a
+001b: 0f b6 47 01
+001f: 2c 30
+0021: 3c 05
+0023: 77 10
+0025: 0f b6 47 02
+0029: 2c 30
+002b: 3c 09
+002d: 77 06
+002f: b8 01 00 00 00
+0034: c3
+0035: 31 c0
+0037: c3

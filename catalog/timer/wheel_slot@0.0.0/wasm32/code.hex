@@ -14,5 +14,5 @@
 0036: 01                                           ; 1 body
 0037: 0d                                           ; body size (13 bytes)
 0038: 00                                           ; 0 locals
-0039: 20 00 a7 20 01 71 41 ff ff 03 71             ; ((i32)tick & mask) & 0xffff
-0044: 0b                                           ; end
+0039: 20 00 a7 20 01 71 41 ff ff 03 71
+0044: 0b

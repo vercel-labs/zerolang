@@ -1,111 +1,111 @@
-0000: 53                    ; push rbx
-0001: 55                    ; push rbp
-0002: 41 54                 ; push r12
-0004: 41 55                 ; push r13
-0006: 41 56                 ; push r14
-0008: 41 57                 ; push r15
-000a: 89 c9                 ; mov ecx, ecx                ; pos (rcx)
-000c: 45 31 c0              ; xor r8d, r8d                ; seen_comma = 0
-000f: 48 39 d1              ; ws_loop: cmp rcx, rdx       ; pos < len?
-0012: 0f 83 1b 01 00 00     ; jae fail                    ; (fixed after disasm)
-0018: 0f b6 04 0e           ; movzx eax, byte [rsi+rcx]
-001c: 3c 20                 ; cmp al, 0x20
-001e: 74 1f                 ; je ws_next
-0020: 3c 09                 ; cmp al, 0x09
-0022: 74 1b                 ; je ws_next
-0024: 3c 0a                 ; cmp al, 0x0a
-0026: 74 17                 ; je ws_next
-0028: 3c 0d                 ; cmp al, 0x0d
-002a: 74 13                 ; je ws_next
-002c: 3c 2c                 ; cmp al, 0x2c
-002e: 75 14                 ; jne parse_sign
-0030: 45 85 c0              ; test r8d, r8d
-0033: 0f 85 fa 00 00 00     ; jnz fail
-0039: 41 b8 01 00 00 00     ; mov r8d, 1
-003f: 48 ff c1              ; ws_next: inc rcx            ; (at 0x3f!)
-0042: eb cb                 ; jmp ws_loop                 ; 0x0f - 0x44 = -0x35 = 0xcb
-0044: 45 31 c0              ; parse_sign: xor r8d, r8d    ; r8d = neg (at 0x44!)
-0047: 3c 2d                 ; cmp al, 0x2d                ; '-'
-0049: 75 0b                 ; jne chk_plus
-004b: 41 b8 01 00 00 00     ; mov r8d, 1
-0051: 48 ff c1              ; inc rcx
-0054: eb 07                 ; jmp start_int
-0056: 3c 2b                 ; chk_plus: cmp al, 0x2b      ; '+'
-0058: 75 03                 ; jne start_int
-005a: 48 ff c1              ; inc rcx
-005d: 45 31 c9              ; start_int: xor r9d, r9d     ; r9 = int_val = 0
-0060: 45 31 d2              ; xor r10d, r10d              ; r10d = seen_digit = 0
-0063: 48 39 d1              ; int_loop: cmp rcx, rdx
-0066: 73 2c                 ; jae chk_frac                ; -> 0x92
-0068: 0f b6 04 0e           ; movzx eax, byte [rsi+rcx]
-006c: 2c 30                 ; sub al, 0x30
-006e: 3c 09                 ; cmp al, 9
-0070: 77 22                 ; ja chk_frac                 ; -> 0x92
-0072: 41 ba 01 00 00 00     ; mov r10d, 1                 ; seen_digit = 1
-0078: 4d 6b c9 0a           ; imul r9, r9, 10
-007c: 0f b6 c0              ; movzx eax, al
-007f: 49 01 c1              ; add r9, rax
-0082: 49 81 f9 ff 7f 00 00  ; cmp r9, 32767
-0089: 0f 87 a4 00 00 00     ; ja fail
-008f: 48 ff c1              ; inc rcx
-0092: eb cf                 ; jmp int_loop                ; 0x63 - 0x94 = -0x31 = 0xcf
-0094: 45 31 db              ; chk_frac: xor r11d, r11d    ; frac_val = 0 (at 0x94!)
-0097: 41 bc 01 00 00 00     ; mov r12d, 1                 ; frac_scale = 1
-009d: 45 31 ed              ; xor r13d, r13d              ; frac_digits = 0
-00a0: 48 39 d1              ; cmp rcx, rdx
-00a3: 73 3c                 ; jae finish_num
-00a5: 0f b6 04 0e           ; movzx eax, byte [rsi+rcx]
-00a9: 3c 2e                 ; cmp al, 0x2e                ; '.'
-00ab: 75 34                 ; jne finish_num
-00ad: 48 ff c1              ; inc rcx                     ; consume '.'
-00b0: 48 39 d1              ; frac_loop: cmp rcx, rdx
-00b3: 73 2c                 ; jae finish_num
-00b5: 0f b6 04 0e           ; movzx eax, byte [rsi+rcx]
-00b9: 2c 30                 ; sub al, 0x30
-00bb: 3c 09                 ; cmp al, 9
-00bd: 77 22                 ; ja finish_num
-00bf: 41 ba 01 00 00 00     ; mov r10d, 1                 ; seen_digit = 1
-00c5: 41 83 fd 06           ; cmp r13d, 6                 ; < 6 frac digits?
-00c9: 73 11                 ; jae frac_next
-00cb: 4d 6b db 0a           ; imul r11, r11, 10
-00cf: 0f b6 c0              ; movzx eax, al
-00d2: 49 01 c3              ; add r11, rax
-00d5: 4d 6b e4 0a           ; imul r12, r12, 10
-00d9: 41 ff c5              ; inc r13d
-00dc: 48 ff c1              ; frac_next: inc rcx          ; (at 0xdc!)
-00df: eb cf                 ; jmp frac_loop               ; 0xb0 - 0xe1 = -0x31 = 0xcf
-00e1: 45 85 d2              ; finish_num: test r10d, r10d ; seen_digit? (at 0xe1!)
-00e4: 74 4d                 ; jz fail
-00e6: 49 c1 e3 08           ; shl r11, 8                  ; frac_val * 256
-00ea: 4c 89 e0              ; mov rax, r12
-00ed: 48 d1 e8              ; shr rax, 1                  ; frac_scale >> 1
-00f0: 4c 01 d8              ; add rax, r11                ; num = frac_val*256 + frac_scale/2
-00f3: 4c 89 e3              ; mov rbx, r12
-00f6: 48 c1 e3 08           ; shl rbx, 8                  ; d = frac_scale << 8
-00fa: 45 31 f6              ; xor r14d, r14d              ; q = 0
-00fd: 41 bf 09 00 00 00     ; mov r15d, 9                 ; k = 9
-0103: 4d 01 f6              ; fdiv: add r14, r14
-0106: 48 39 d8              ; cmp rax, rbx
-0109: 72 07                 ; jb fdiv_skip
-010b: 48 29 d8              ; sub rax, rbx
-010e: 49 83 ce 01           ; or r14, 1
-0112: 48 d1 eb              ; fdiv_skip: shr rbx, 1
-0115: 41 ff cf              ; dec r15d
-0118: 75 e9                 ; jnz fdiv                    ; -> 0x103
-011a: 49 c1 e1 08           ; shl r9, 8                   ; int_val << 8
-011e: 4d 01 f1              ; add r9, r14                 ; + frac_q8
-0121: 45 85 c0              ; test r8d, r8d               ; neg?
-0124: 74 03                 ; jz store_res
-0126: 49 f7 d9              ; neg r9
-0129: 44 89 0f              ; store_res: mov dword [rdi], r9d
-012c: 89 4f 04              ; mov dword [rdi+4], ecx
-012f: 31 c0                 ; xor eax, eax
-0131: eb 07                 ; jmp epilogue
-0133: 48 c7 c0 ff ff ff ff  ; fail: mov rax, -1           ; (at 0x133!)
-013a: 41 5f                 ; epilogue: pop r15
-013c: 41 5e                 ; pop r14
-013e: 41 5d                 ; pop r13
-0140: 41 5c                 ; pop r12
-0142: 5d                    ; pop rbp
-0143: 5b                    ; pop rbx
-0144: c3                    ; ret
+0000: 53
+0001: 55
+0002: 41 54
+0004: 41 55
+0006: 41 56
+0008: 41 57
+000a: 89 c9
+000c: 45 31 c0
+000f: 48 39 d1
+0012: 0f 83 1b 01 00 00
+0018: 0f b6 04 0e
+001c: 3c 20
+001e: 74 1f
+0020: 3c 09
+0022: 74 1b
+0024: 3c 0a
+0026: 74 17
+0028: 3c 0d
+002a: 74 13
+002c: 3c 2c
+002e: 75 14
+0030: 45 85 c0
+0033: 0f 85 fa 00 00 00
+0039: 41 b8 01 00 00 00
+003f: 48 ff c1
+0042: eb cb
+0044: 45 31 c0
+0047: 3c 2d
+0049: 75 0b
+004b: 41 b8 01 00 00 00
+0051: 48 ff c1
+0054: eb 07
+0056: 3c 2b
+0058: 75 03
+005a: 48 ff c1
+005d: 45 31 c9
+0060: 45 31 d2
+0063: 48 39 d1
+0066: 73 2c
+0068: 0f b6 04 0e
+006c: 2c 30
+006e: 3c 09
+0070: 77 22
+0072: 41 ba 01 00 00 00
+0078: 4d 6b c9 0a
+007c: 0f b6 c0
+007f: 49 01 c1
+0082: 49 81 f9 ff 7f 00 00
+0089: 0f 87 a4 00 00 00
+008f: 48 ff c1
+0092: eb cf
+0094: 45 31 db
+0097: 41 bc 01 00 00 00
+009d: 45 31 ed
+00a0: 48 39 d1
+00a3: 73 3c
+00a5: 0f b6 04 0e
+00a9: 3c 2e
+00ab: 75 34
+00ad: 48 ff c1
+00b0: 48 39 d1
+00b3: 73 2c
+00b5: 0f b6 04 0e
+00b9: 2c 30
+00bb: 3c 09
+00bd: 77 22
+00bf: 41 ba 01 00 00 00
+00c5: 41 83 fd 06
+00c9: 73 11
+00cb: 4d 6b db 0a
+00cf: 0f b6 c0
+00d2: 49 01 c3
+00d5: 4d 6b e4 0a
+00d9: 41 ff c5
+00dc: 48 ff c1
+00df: eb cf
+00e1: 45 85 d2
+00e4: 74 4d
+00e6: 49 c1 e3 08
+00ea: 4c 89 e0
+00ed: 48 d1 e8
+00f0: 4c 01 d8
+00f3: 4c 89 e3
+00f6: 48 c1 e3 08
+00fa: 45 31 f6
+00fd: 41 bf 09 00 00 00
+0103: 4d 01 f6
+0106: 48 39 d8
+0109: 72 07
+010b: 48 29 d8
+010e: 49 83 ce 01
+0112: 48 d1 eb
+0115: 41 ff cf
+0118: 75 e9
+011a: 49 c1 e1 08
+011e: 4d 01 f1
+0121: 45 85 c0
+0124: 74 03
+0126: 49 f7 d9
+0129: 44 89 0f
+012c: 89 4f 04
+012f: 31 c0
+0131: eb 07
+0133: 48 c7 c0 ff ff ff ff
+013a: 41 5f
+013c: 41 5e
+013e: 41 5d
+0140: 41 5c
+0142: 5d
+0143: 5b
+0144: c3

@@ -14,6 +14,6 @@
 0038: 01                                           ; 1 body
 0039: 20                                           ; body size (32)
 003a: 00                                           ; 0 locals
-003b: 20 01 41 04 49 04 40 42 7f 0f 0b             ; if len <u 4: return -1
-0046: 20 00 41 fc ff 03 4b 04 40 42 7f 0f 0b       ; if buf >u 65532: return -1
-0053: 20 00 28 00 00 ad 0b                         ; return u64(mem32[buf]); end
+003b: 20 01 41 04 49 04 40 42 7f 0f 0b
+0046: 20 00 41 fc ff 03 4b 04 40 42 7f 0f 0b
+0053: 20 00 28 00 00 ad 0b

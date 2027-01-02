@@ -1,18 +1,18 @@
 ; cbor/arg_encoded_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = val (u64) -> rax = deterministic RFC 8949 §4.2.1 head length (1, 2, 3, 5, or 9)
-0000: b8 01 00 00 00       ; mov eax, 1
-0005: 48 83 ff 18          ; cmp rdi, 24
-0009: 72 32                ; jb done
-000b: b8 02 00 00 00       ; mov eax, 2
-0010: 48 81 ff 00 01 00 00 ; cmp rdi, 256
-0017: 72 24                ; jb done
-0019: b8 03 00 00 00       ; mov eax, 3
-001e: 48 81 ff 00 00 01 00 ; cmp rdi, 65536
-0025: 72 16                ; jb done
-0027: b8 05 00 00 00       ; mov eax, 5
-002c: 48 89 f9             ; mov rcx, rdi
-002f: 48 c1 e9 20          ; shr rcx, 32
-0033: 48 85 c9             ; test rcx, rcx
-0036: 74 05                ; jz done
-0038: b8 09 00 00 00       ; mov eax, 9
-003d: c3                   ; done: ret
+0000: b8 01 00 00 00
+0005: 48 83 ff 18
+0009: 72 32
+000b: b8 02 00 00 00
+0010: 48 81 ff 00 01 00 00
+0017: 72 24
+0019: b8 03 00 00 00
+001e: 48 81 ff 00 00 01 00
+0025: 72 16
+0027: b8 05 00 00 00
+002c: 48 89 f9
+002f: 48 c1 e9 20
+0033: 48 85 c9
+0036: 74 05
+0038: b8 09 00 00 00
+003d: c3

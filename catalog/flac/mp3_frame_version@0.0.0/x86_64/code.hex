@@ -1,21 +1,21 @@
 ; flac/mp3_frame_version (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b1 (u8) -> rax = 1 (MPEG1), 2 (MPEG2), 3 (MPEG2.5), 0 (reserved or bad sync)
-0000: 89 f8          ; mov eax, edi
-0002: 25 e0 00 00 00 ; and eax, 0xe0
-0007: 3d e0 00 00 00 ; cmp eax, 0xe0
-000c: 75 16          ; jne ret0
-000e: 89 f8          ; mov eax, edi
-0010: c1 e8 03       ; shr eax, 3
-0013: 83 e0 03       ; and eax, 3
-0016: 83 f8 03       ; cmp eax, 3
-0019: 74 0c          ; je ret1
-001b: 83 f8 02       ; cmp eax, 2
-001e: 74 06          ; je done
-0020: 85 c0          ; test eax, eax
-0022: 74 09          ; jz ret3
-0024: 31 c0          ; ret0: xor eax, eax
-0026: c3             ; done: ret
-0027: b8 01 00 00 00 ; ret1: mov eax, 1
-002c: c3             ; ret
-002d: b8 03 00 00 00 ; ret3: mov eax, 3
-0032: c3             ; ret
+0000: 89 f8
+0002: 25 e0 00 00 00
+0007: 3d e0 00 00 00
+000c: 75 16
+000e: 89 f8
+0010: c1 e8 03
+0013: 83 e0 03
+0016: 83 f8 03
+0019: 74 0c
+001b: 83 f8 02
+001e: 74 06
+0020: 85 c0
+0022: 74 09
+0024: 31 c0
+0026: c3
+0027: b8 01 00 00 00
+002c: c3
+002d: b8 03 00 00 00
+0032: c3

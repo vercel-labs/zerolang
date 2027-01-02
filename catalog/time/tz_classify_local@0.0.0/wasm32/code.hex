@@ -14,15 +14,15 @@
 003f: 01                                                             ; 1 body
 0040: 59                                                             ; body size
 0041: 01 02 7e                                                       ; 2 i64 locals: 4=wb, 5=wa
-0044: 20 01 20 02 7c 21 04                                           ; wb = trans_utc + old_off
-004b: 20 01 20 03 7c 21 05                                           ; wa = trans_utc + new_off
-0052: 20 03 20 02 55 04 40                                           ; if new_off >s old_off (spring forward)
-0059: 20 00 20 04 53 04 40 41 00 0f 0b                               ; if local <s wb return 0
-0064: 20 00 20 05 59 04 40 41 01 0f 0b                               ; if local >=s wa return 1
-006f: 41 02 0f 0b                                                    ; return 2 (GAP)
-0073: 20 03 20 02 53 04 40                                           ; if new_off <s old_off (fall back)
-007a: 20 00 20 05 53 04 40 41 00 0f 0b                               ; if local <s wa return 0
-0085: 20 00 20 04 59 04 40 41 01 0f 0b                               ; if local >=s wb return 1
-0090: 41 03 0f 0b                                                    ; return 3 (FOLD)
-0094: 20 00 20 04 59                                                 ; result (local >=s wb)
-0099: 0b                                                             ; end
+0044: 20 01 20 02 7c 21 04
+004b: 20 01 20 03 7c 21 05
+0052: 20 03 20 02 55 04 40
+0059: 20 00 20 04 53 04 40 41 00 0f 0b
+0064: 20 00 20 05 59 04 40 41 01 0f 0b
+006f: 41 02 0f 0b
+0073: 20 03 20 02 53 04 40
+007a: 20 00 20 05 53 04 40 41 00 0f 0b
+0085: 20 00 20 04 59 04 40 41 01 0f 0b
+0090: 41 03 0f 0b
+0094: 20 00 20 04 59
+0099: 0b

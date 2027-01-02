@@ -101,9 +101,9 @@
         "intent.md": "sha256:97f0a925bc83781fb800a4ec610e2c27c5e7a4a38efab6dfd8d41d4d6a6cb2de",
         "spec.json": "sha256:8cd4e12e1af39c84904d65fab69e18d4f49d8491e5e2d26b9597e8053d6f7fa0",
         "tests/public.json": "sha256:f43faa482f70b50749fce24e8c0dbb39943f94783e41636127e89c60fb5a5a9c",
-        "x86_64/code.hex": "sha256:ff38c0995a47c5f5358d027a8677057d7dc131cffc87f8869a3dddd5bd56314f"
+        "x86_64/code.hex": "sha256:2e538eff97bd1cf4681f3167fc61ce5b7dc8133cdaac33fa550e79d8ee4d9c26"
       },
-      "bundle_digest": "sha256:71b6559d9e68383edc80eda5e9508109f25a174b0ecf7a897d5c4a84498e36fb",
+      "bundle_digest": "sha256:af19c0b91bd54e5d86950d4ea24312fc2890c367adc1c933206fc794602e8e28",
       "tests_digest": "sha256:23c4e4423ff20f7c274b22c46a05167da6b5cba001c0cf41e8954f4d26f4ffc5"
     },
     "arm64": {
@@ -215,19 +215,19 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:ce9c4d500b4ec68fad5bac2838d91b31a96f95dfca98518e54f40ef7ab2c8217",
+        "arm64/code.hex": "sha256:4707feb55ad2015906a978d50aee847b8deba9199a896005986b983455996225",
         "intent.md": "sha256:97f0a925bc83781fb800a4ec610e2c27c5e7a4a38efab6dfd8d41d4d6a6cb2de",
         "spec.json": "sha256:8cd4e12e1af39c84904d65fab69e18d4f49d8491e5e2d26b9597e8053d6f7fa0",
         "tests/public.json": "sha256:f43faa482f70b50749fce24e8c0dbb39943f94783e41636127e89c60fb5a5a9c"
       },
-      "bundle_digest": "sha256:d7a212cbc0e015f4057f23ab33ba244f2d1d241bf7cedd8277db9b17b0b736e0",
+      "bundle_digest": "sha256:fc139cd354085925a639575d5c4c474d3963d84edb0d4b0368f0d6756327093c",
       "tests_digest": "sha256:23c4e4423ff20f7c274b22c46a05167da6b5cba001c0cf41e8954f4d26f4ffc5"
     },
     "wasm32": {
       "id": "yaml-wasm/is_bool_scalar",
       "files": {
         "intent.md": "sha256:97f0a925bc83781fb800a4ec610e2c27c5e7a4a38efab6dfd8d41d4d6a6cb2de",
-        "wasm32/code.hex": "sha256:7ddb3de1dd114694a884eba2c4659137e0f25d4563915db937878ad6e45a360b",
+        "wasm32/code.hex": "sha256:d9ebb9cb662f57da10ae19c788946755e4a86728c7102029974a5664ceff2289",
         "wasm32/proof.json": "sha256:60301940818b29818eceb80d6a240dd818ba4d757552508a7328bb0f9aa5c543",
         "wasm32/spec.json": "sha256:181931b8629e2e3b8e39e19538d0b640885736427b01e61bf4ff4aaa5eaa21b2",
         "wasm32/tests/public.json": "sha256:e83ade434cee47b3964e86ba5635e33aa65b4096f80351da911ac801bab915f3"
@@ -273,7 +273,7 @@
           "kind": "straight_line"
         }
       },
-      "bundle_digest": "sha256:91fba5a852e83d8f8b93b4a41d16cc4b52b405072f8e26b62879375283692504",
+      "bundle_digest": "sha256:ac0f6f2befd07202fc74f17016f500a06bf7f9280213e3f19d9729dca737712a",
       "tests_digest": "sha256:076c65fd936ce1e9cc02a2dd6a77b61cfa829e213624b7501c54c2c8e9c0f6a4",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, straight-line wasm32): mem_unchanged_all, exact YAML 1.2 Core boolean classification ('true'|'True'|'TRUE' -> 1, 'false'|'False'|'FALSE' -> 0, all other/OOB inputs -> -1)."
     }

@@ -1,15 +1,15 @@
 ; timer-arm64/task_transition_valid (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = from (0..255), x1 = to (0..255) -> x0 = 1 if legal task-state transition, else 0
-0000: 1f 14 00 f1 ; cmp x0, #5
-0004: 48 01 00 54 ; b.hi ret0
-0008: 3f 14 00 f1 ; cmp x1, #5
-000c: 08 01 00 54 ; b.hi ret0
-0010: 02 04 00 8b ; add x2, x0, x0, lsl #1
-0014: 22 04 02 8b ; add x2, x1, x2, lsl #1
-0018: 40 a0 94 d2 ; movz x0, #0xa502
-001c: 60 09 ac f2 ; movk x0, #0x604b, lsl #16
-0020: 00 24 c2 9a ; lsrv x0, x0, x2
-0024: 00 00 40 92 ; and x0, x0, #1
-0028: c0 03 5f d6 ; ret
-002c: 00 00 80 d2 ; ret0: mov x0, #0
-0030: c0 03 5f d6 ; ret
+0000: 1f 14 00 f1
+0004: 48 01 00 54
+0008: 3f 14 00 f1
+000c: 08 01 00 54
+0010: 02 04 00 8b
+0014: 22 04 02 8b
+0018: 40 a0 94 d2
+001c: 60 09 ac f2
+0020: 00 24 c2 9a
+0024: 00 00 40 92
+0028: c0 03 5f d6
+002c: 00 00 80 d2
+0030: c0 03 5f d6

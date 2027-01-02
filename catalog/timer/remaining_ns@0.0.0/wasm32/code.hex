@@ -14,5 +14,5 @@
 0038: 01                                           ; 1 body
 0039: 0f                                           ; body size (15 bytes)
 003a: 00                                           ; 0 locals
-003b: 20 01 20 00 7d 42 00 20 01 20 00 56 1b       ; select(deadline - now, 0, deadline >u now)
-0048: 0b                                           ; end
+003b: 20 01 20 00 7d 42 00 20 01 20 00 56 1b
+0048: 0b

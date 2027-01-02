@@ -1,5 +1,5 @@
 ; quic/stream_id_kind (linux-x86_64, zerolang-leaf-v1)
 ; rdi = sid (u32) -> rax = RFC 9000 §2.1 stream kind (sid & 3: 0=CliBidi, 1=SrvBidi, 2=CliUni, 3=SrvUni)
-0000: 89 f8    ; mov eax, edi
-0002: 83 e0 03 ; and eax, 3
-0005: c3       ; ret
+0000: 89 f8
+0002: 83 e0 03
+0005: c3

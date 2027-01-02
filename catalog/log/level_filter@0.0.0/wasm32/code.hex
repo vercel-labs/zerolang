@@ -14,5 +14,5 @@
 0038: 01                                                 ; 1 body
 0039: 08                                                 ; body size (8 bytes)
 003a: 00                                                 ; 0 locals
-003b: 20 00 20 01 5a ad                                  ; i64.extend_i32_u(event_level >=u min_level)
-0041: 0b                                                 ; end
+003b: 20 00 20 01 5a ad
+0041: 0b

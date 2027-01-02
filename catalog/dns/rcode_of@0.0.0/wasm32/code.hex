@@ -14,4 +14,4 @@
 0033: 01                                                             ; 1 body
 0034: 07                                                             ; body size
 0035: 00                                                             ; 0 locals
-0036: 20 00 41 0f 71 0b                                              ; return flags & 15; end
+0036: 20 00 41 0f 71 0b

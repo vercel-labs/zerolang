@@ -1,9 +1,9 @@
 ; h2/frame_type_of (linux-x86_64, zerolang-leaf-v1)
 ; rdi = hdr, rsi = len -> rax = hdr[3] (0..255), or -1 if len < 9
-0000: 48 83 fe 09 ; cmp rsi, 9
-0004: 72 05       ; jb fail (000b)
-0006: 0f b6 47 03 ; movzx eax, byte ptr [rdi + 3]
-000a: c3          ; ret
-000b: 31 c0       ; fail: xor eax, eax
-000d: 48 ff c8    ; dec rax
-0010: c3          ; ret
+0000: 48 83 fe 09
+0004: 72 05
+0006: 0f b6 47 03
+000a: c3
+000b: 31 c0
+000d: 48 ff c8
+0010: c3

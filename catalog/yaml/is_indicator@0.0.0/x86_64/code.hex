@@ -1,18 +1,18 @@
 ; yaml/is_indicator (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b (u8) -> rax = 1 if YAML 1.2 c-indicator, else 0
-0000: 8d 4f e0                      ; lea ecx, [rdi - 0x20]
-0003: 83 f9 3f                      ; cmp ecx, 0x3f
-0006: 77 11                         ; ja chk_hi
-0008: 48 b8 ee 34 00 c4 01 00 00 28 ; movabs rax, 0x28000001c40034ee
-0012: 48 d3 e8                      ; shr rax, cl
-0015: 83 e0 01                      ; and eax, 1
-0018: c3                            ; ret
-0019: 83 ff 60                      ; chk_hi: cmp edi, 0x60
-001c: 74 0b                         ; je yes
-001e: 8d 4f 85                      ; lea ecx, [rdi - 0x7b]
-0021: 83 f9 02                      ; cmp ecx, 2
-0024: 76 03                         ; jbe yes
-0026: 31 c0                         ; xor eax, eax
-0028: c3                            ; ret
-0029: b8 01 00 00 00                ; yes: mov eax, 1
-002e: c3                            ; ret
+0000: 8d 4f e0
+0003: 83 f9 3f
+0006: 77 11
+0008: 48 b8 ee 34 00 c4 01 00 00 28
+0012: 48 d3 e8
+0015: 83 e0 01
+0018: c3
+0019: 83 ff 60
+001c: 74 0b
+001e: 8d 4f 85
+0021: 83 f9 02
+0024: 76 03
+0026: 31 c0
+0028: c3
+0029: b8 01 00 00 00
+002e: c3

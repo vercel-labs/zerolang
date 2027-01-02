@@ -13,4 +13,4 @@
 0037: 0a 13                                              ; code section
 0039: 01 11                                              ; 1 body
 003b: 00                                                 ; 0 locals
-003c: 20 00 41 ff 00 4d 20 00 41 0f 71 41 08 46 71 0b    ; return cmf<=0x7f && (cmf&0xf)==8; end
+003c: 20 00 41 ff 00 4d 20 00 41 0f 71 41 08 46 71 0b

@@ -1,11 +1,11 @@
 ; html/is_attr_name_char (linux-x86_64, zerolang-leaf-v1)
 ; rdi = ch (0..255) -> rax = 1 if valid HTML5 attribute name byte, else 0
-0000: b8 01 00 00 00                ; mov eax, 1
-0005: 48 83 ff 3f                   ; cmp rdi, 63
-0009: 77 15                         ; ja done (0x20)
-000b: 48 b8 01 36 00 00 85 80 00 70 ; mov rax, 0x7000808500003601
-0015: 89 f9                         ; mov ecx, edi
-0017: 48 d3 e8                      ; shr rax, cl
-001a: 83 f0 01                      ; xor eax, 1
-001d: 83 e0 01                      ; and eax, 1
-0020: c3                            ; done: ret
+0000: b8 01 00 00 00
+0005: 48 83 ff 3f
+0009: 77 15
+000b: 48 b8 01 36 00 00 85 80 00 70
+0015: 89 f9
+0017: 48 d3 e8
+001a: 83 f0 01
+001d: 83 e0 01
+0020: c3

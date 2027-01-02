@@ -1,39 +1,39 @@
-0000: 89 d2                 ; mov edx, edx                ; n
-0002: 45 31 c0              ; xor r8d, r8d                ; i = 0
-0005: 49 39 d0              ; loop: cmp r8, rdx
-0008: 73 6d                 ; jae done                    ; -> 0x77
-000a: 42 0f b6 04 07        ; movzx eax, byte [rdi+r8]    ; d
-000f: 46 0f b6 0c 06        ; movzx r9d, byte [rsi+r8]    ; s
-0014: 83 f9 03              ; cmp ecx, 3
-0017: 75 05                 ; jne not_rep                 ; -> 0x1e
-0019: 44 89 c8              ; mov eax, r9d
-001c: eb 50                 ; jmp store                   ; -> 0x6e
-001e: 83 f9 02              ; not_rep: cmp ecx, 2
-0021: 75 21                 ; jne op_0_1                  ; -> 0x44
-0023: 41 ba ff 00 00 00     ; mov r10d, 255               ; op 2: d*(255-s)/255
-0029: 45 29 ca              ; sub r10d, r9d
-002c: 41 0f af c2           ; imul eax, r10d
-0030: 83 c0 7f              ; add eax, 127
-0033: 41 89 c3              ; mov r11d, eax
-0036: 41 c1 eb 08           ; shr r11d, 8
-003a: 42 8d 44 18 01        ; lea eax, [rax+r11+1]
-003f: c1 e8 08              ; shr eax, 8
-0042: eb 2a                 ; jmp store                   ; -> 0x6e
-0044: 45 89 ca              ; op_0_1: mov r10d, r9d       ; (at 0x44! fix jne above: 0x44 - 0x23 = 0x21!)
-0047: 44 0f af d0           ; imul r10d, eax              ; d*s
-004b: 41 83 c2 7f           ; add r10d, 127
-004f: 45 89 d3              ; mov r11d, r10d
-0052: 41 c1 eb 08           ; shr r11d, 8
-0056: 47 8d 54 1a 01        ; lea r10d, [r10+r11+1]
-005b: 41 c1 ea 08           ; shr r10d, 8                 ; r10d = div255(d*s+127)
-005f: 85 c9                 ; test ecx, ecx
-0061: 75 05                 ; jnz op_1                    ; -> 0x68
-0063: 44 89 d0              ; mov eax, r10d
-0066: eb 06                 ; jmp store                   ; -> 0x6e
-0068: 44 01 c8              ; op_1: add eax, r9d          ; d + s
-006b: 44 29 d0              ; sub eax, r10d               ; - d*s/255
-006e: 42 88 04 07           ; store: mov byte [rdi+r8], al
-0072: 49 ff c0              ; inc r8
-0075: eb 8e                 ; jmp loop                    ; 0x05 - 0x77 = -0x72 = 0x8e
-0077: 31 c0                 ; done: xor eax, eax
-0079: c3                    ; ret
+0000: 89 d2
+0002: 45 31 c0
+0005: 49 39 d0
+0008: 73 6d
+000a: 42 0f b6 04 07
+000f: 46 0f b6 0c 06
+0014: 83 f9 03
+0017: 75 05
+0019: 44 89 c8
+001c: eb 50
+001e: 83 f9 02
+0021: 75 21
+0023: 41 ba ff 00 00 00
+0029: 45 29 ca
+002c: 41 0f af c2
+0030: 83 c0 7f
+0033: 41 89 c3
+0036: 41 c1 eb 08
+003a: 42 8d 44 18 01
+003f: c1 e8 08
+0042: eb 2a
+0044: 45 89 ca
+0047: 44 0f af d0
+004b: 41 83 c2 7f
+004f: 45 89 d3
+0052: 41 c1 eb 08
+0056: 47 8d 54 1a 01
+005b: 41 c1 ea 08
+005f: 85 c9
+0061: 75 05
+0063: 44 89 d0
+0066: eb 06
+0068: 44 01 c8
+006b: 44 29 d0
+006e: 42 88 04 07
+0072: 49 ff c0
+0075: eb 8e
+0077: 31 c0
+0079: c3

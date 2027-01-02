@@ -134,9 +134,9 @@
       "files": {
         "intent.md": "sha256:f9b15d0755f5445f321fddaf281035e8596dd94097795e52f26dcb81703b7c65",
         "tests/public.json": "sha256:7fffb54c816137b4bc79e5f8e90a692da33fda644f22a86403c546d71c063172",
-        "x86_64/code.hex": "sha256:d43c85cbdf7e06a2ffa1ebe73c4e8ad0f63cf8c449b148542adb88220a0f1ed7"
+        "x86_64/code.hex": "sha256:ce9091b0f7970f27205a402f3a57c8f08bc958fe72e97584baf0891bf19a652b"
       },
-      "bundle_digest": "sha256:35ecdbfc34432c72959a5ff744f884a4a2ac2aee976e73be1d6c7e0211f78310",
+      "bundle_digest": "sha256:3f27931afcc95a3f9845d3cda223169cdcc2b06904c6e30a80b0e03f3c8450e2",
       "tests_digest": "sha256:2ee26954f603933f640b00ac9b18ad88c4578a56867961643412be074b477a18"
     },
     "arm64": {
@@ -298,13 +298,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:87439352c75a5ffdf69d5cfa06bbb752a5a1036082f187f46a4c414038397312",
+        "arm64/code.hex": "sha256:56a9b080fbb85d8d3838158f44dca882bb993c47e9d31a43a47402487be48da7",
         "arm64/proof.json": "sha256:f7ea7bb0f85aebe96896f0fa1f3c179479ee9b549b3231552b0073bcdd9ef34e",
         "arm64/spec.json": "sha256:f10ef6029e1b34f2800ddd6b2957ca3539576571c69b0b62301bb5095aa894c6",
         "intent.md": "sha256:f9b15d0755f5445f321fddaf281035e8596dd94097795e52f26dcb81703b7c65",
         "tests/public.json": "sha256:7fffb54c816137b4bc79e5f8e90a692da33fda644f22a86403c546d71c063172"
       },
-      "bundle_digest": "sha256:bd4ac7c3fada068c1905c045988d8ffe230e16980327eac362d3d77dcf1b85d1",
+      "bundle_digest": "sha256:a31337c4f46600c0514bf8fbdfc6e482a1eb9dd4e18639fb5e2d3c46e5ebfcc6",
       "tests_digest": "sha256:2ee26954f603933f640b00ac9b18ad88c4578a56867961643412be074b477a18",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): status in {-2, -1, 1..64}, icc_len outside [132..16384] -> -1 + mem_unchanged_all, exact 1-tag ICC profile parse witness (148B 'acsp' profile with 'desc' tag at offset 144 size 4 -> out_tags[0]=[0x64657363, 144, 4], status=1), and loop termination; multi-tag profiles and overflow (-2) are additionally verified by the concrete test suite."
     },

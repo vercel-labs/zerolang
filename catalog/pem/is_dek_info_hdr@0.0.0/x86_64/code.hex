@@ -1,14 +1,14 @@
 ; pem/is_dek_info_hdr (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 9 and buf starts with "DEK-Info:", else 0
-0000: 48 83 fe 09                   ; cmp rsi, 9
-0004: 72 1d                         ; jb ret0 (0023)
-0006: 48 b8 44 45 4b 2d 49 6e 66 6f ; movabs rax, 0x6f666e492d4b4544
-0010: 48 39 07                      ; cmp qword ptr [rdi], rax
-0013: 75 0e                         ; jne ret0 (0023)
-0015: 0f b6 47 08                   ; movzx eax, byte ptr [rdi + 8]
-0019: 3c 3a                         ; cmp al, 0x3a
-001b: 75 06                         ; jne ret0 (0023)
-001d: b8 01 00 00 00                ; mov eax, 1
-0022: c3                            ; ret
-0023: 31 c0                         ; ret0: xor eax, eax
-0025: c3                            ; ret
+0000: 48 83 fe 09
+0004: 72 1d
+0006: 48 b8 44 45 4b 2d 49 6e 66 6f
+0010: 48 39 07
+0013: 75 0e
+0015: 0f b6 47 08
+0019: 3c 3a
+001b: 75 06
+001d: b8 01 00 00 00
+0022: c3
+0023: 31 c0
+0025: c3

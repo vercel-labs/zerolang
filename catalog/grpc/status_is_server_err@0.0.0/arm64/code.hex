@@ -1,10 +1,10 @@
 ; grpc-arm64/status_is_server_err (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = code (u32) -> x0 = 1 if server-originated gRPC error (2,4,8,12,13,14,15; mask 0xf114), else 0
-0000: 1f 40 00 71 ; cmp w0, #16
-0004: a8 00 00 54 ; b.hi ret0 (0018)
-0008: 81 22 9e 52 ; movz w1, #0xf114
-000c: 20 24 c0 1a ; lsr w0, w1, w0
-0010: 00 00 00 12 ; and w0, w0, #1
-0014: c0 03 5f d6 ; ret
-0018: 00 00 80 d2 ; ret0: movz x0, #0
-001c: c0 03 5f d6 ; ret
+0000: 1f 40 00 71
+0004: a8 00 00 54
+0008: 81 22 9e 52
+000c: 20 24 c0 1a
+0010: 00 00 00 12
+0014: c0 03 5f d6
+0018: 00 00 80 d2
+001c: c0 03 5f d6

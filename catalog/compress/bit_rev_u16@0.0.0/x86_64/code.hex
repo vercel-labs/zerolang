@@ -1,18 +1,18 @@
-0000: 48 c7 c0 ff ff ff ff  ; mov rax, -1
-0007: 48 85 f6              ; test rsi, rsi
-000a: 74 27                 ; jz done
-000c: 48 83 fe 0f           ; cmp rsi, 15
-0010: 77 21                 ; ja done
-0012: 31 c0                 ; xor eax, eax
-0014: 49 89 f8              ; mov r8, rdi
-0017: 45 31 c9              ; xor r9d, r9d
-001a: 49 39 f1              ; loop: cmp r9, rsi
-001d: 73 14                 ; jae done
-001f: 48 01 c0              ; add rax, rax
-0022: 4c 89 c2              ; mov rdx, r8
-0025: 83 e2 01              ; and edx, 1
-0028: 48 09 d0              ; or rax, rdx
-002b: 49 d1 e8              ; shr r8, 1
-002e: 49 ff c1              ; inc r9
-0031: eb e7                 ; jmp loop
-0033: c3                    ; done: ret
+0000: 48 c7 c0 ff ff ff ff
+0007: 48 85 f6
+000a: 74 27
+000c: 48 83 fe 0f
+0010: 77 21
+0012: 31 c0
+0014: 49 89 f8
+0017: 45 31 c9
+001a: 49 39 f1
+001d: 73 14
+001f: 48 01 c0
+0022: 4c 89 c2
+0025: 83 e2 01
+0028: 48 09 d0
+002b: 49 d1 e8
+002e: 49 ff c1
+0031: eb e7
+0033: c3

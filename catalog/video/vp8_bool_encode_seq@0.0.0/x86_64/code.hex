@@ -1,111 +1,111 @@
 ; video/vp8_bool_encode_seq@0.0.0 — linux-x86_64 (zerolang-simd-v1)
 ; rdi=syms(512B), rsi=n_syms(0..256), rdx=out_buf(512B), rcx=out_cap(8..512) -> rax (n_bytes or -1)
 ; Registers: r8=low(u64), r9=range, r10=count(i64), r11=pos, r12=i, r13=total(n_syms+32), r14=rn, r15=x
-0000: 53                            ; push rbx
-0001: 55                            ; push rbp
-0002: 41 54                         ; push r12
-0004: 41 55                         ; push r13
-0006: 41 56                         ; push r14
-0008: 41 57                         ; push r15
+0000: 53
+0001: 55
+0002: 41 54
+0004: 41 55
+0006: 41 56
+0008: 41 57
 ; Validate n_syms <= 256, out_cap in [8..512]
-000a: 48 81 fe 00 01 00 00          ; cmp rsi, 256
-0011: 0f 87 51 01 00 00             ; ja ret_err ; -> 0x168
-0017: 48 83 f9 08                   ; cmp rcx, 8
-001b: 0f 82 47 01 00 00             ; jb ret_err ; -> 0x168
-0021: 48 81 f9 00 02 00 00          ; cmp rcx, 512
-0028: 0f 87 3a 01 00 00             ; ja ret_err ; -> 0x168
+000a: 48 81 fe 00 01 00 00
+0011: 0f 87 51 01 00 00
+0017: 48 83 f9 08
+001b: 0f 82 47 01 00 00
+0021: 48 81 f9 00 02 00 00
+0028: 0f 87 3a 01 00 00
 ; Init: low(r8)=0, range(r9)=255, count(r10)=-24, pos(r11)=0, total(r13)=n_syms+32, i(r12)=0
-002e: 45 31 c0                      ; xor r8d, r8d
-0031: 41 b9 ff 00 00 00             ; mov r9d, 255
-0037: 49 c7 c2 e8 ff ff ff          ; mov r10, -24
-003e: 45 31 db                      ; xor r11d, r11d
-0041: 4c 8d 6e 20                   ; lea r13, [rsi+32]
-0045: 45 31 e4                      ; xor r12d, r12d
-0048: 4d 39 ec                      ; s_lp: cmp r12, r13
-004b: 0f 83 09 01 00 00             ; jae s_dn ; -> 0x15a
-0051: 49 81 fc 20 01 00 00          ; cmp r12, 288
-0058: 0f 83 fc 00 00 00             ; jae s_dn ; -> 0x15a
+002e: 45 31 c0
+0031: 41 b9 ff 00 00 00
+0037: 49 c7 c2 e8 ff ff ff
+003e: 45 31 db
+0041: 4c 8d 6e 20
+0045: 45 31 e4
+0048: 4d 39 ec
+004b: 0f 83 09 01 00 00
+0051: 49 81 fc 20 01 00 00
+0058: 0f 83 fc 00 00 00
 ; If i < n_syms: load (bit=ebx, prob=ebp) from syms[i*2]; else bit=0, prob=128
-005e: 49 39 f4                      ; cmp r12, rsi
-0061: 73 26                         ; jae fl_sym ; -> 0x089
-0063: 4c 89 e0                      ; mov rax, r12
-0066: 25 ff 00 00 00                ; and eax, 255
-006b: 0f b6 1c 47                   ; movzx ebx, byte [rdi+rax*2] ; bit
-006f: 0f b6 6c 47 01                ; movzx ebp, byte [rdi+rax*2+1] ; prob
-0074: 48 83 fb 01                   ; cmp rbx, 1
-0078: 0f 87 ea 00 00 00             ; ja ret_err ; -> 0x168
-007e: 48 85 ed                      ; test rbp, rbp
-0081: 0f 84 e1 00 00 00             ; jz ret_err ; -> 0x168
-0087: eb 07                         ; jmp do_enc ; -> 0x090
-0089: 31 db                         ; fl_sym: xor ebx, ebx
-008b: bd 80 00 00 00                ; mov ebp, 128
+005e: 49 39 f4
+0061: 73 26
+0063: 4c 89 e0
+0066: 25 ff 00 00 00
+006b: 0f b6 1c 47
+006f: 0f b6 6c 47 01
+0074: 48 83 fb 01
+0078: 0f 87 ea 00 00 00
+007e: 48 85 ed
+0081: 0f 84 e1 00 00 00
+0087: eb 07
+0089: 31 db
+008b: bd 80 00 00 00
 ; split(rax) = 1 + (((range - 1) * prob) >> 8)
-0090: 49 8d 41 ff                   ; do_enc: lea rax, [r9-1]
-0094: 48 0f af c5                   ; imul rax, rbp
-0098: 48 c1 e8 08                   ; shr rax, 8
-009c: 48 ff c0                      ; inc rax
-009f: 48 85 db                      ; test rbx, rbx
-00a2: 74 08                         ; jz enc_0 ; -> 0x0ac
-00a4: 49 01 c0                      ; add r8, rax ; low += split
-00a7: 49 29 c1                      ; sub r9, rax ; range -= split
-00aa: eb 03                         ; jmp rn_init ; -> 0x0af
-00ac: 49 89 c1                      ; enc_0: mov r9, rax ; range = split
+0090: 49 8d 41 ff
+0094: 48 0f af c5
+0098: 48 c1 e8 08
+009c: 48 ff c0
+009f: 48 85 db
+00a2: 74 08
+00a4: 49 01 c0
+00a7: 49 29 c1
+00aa: eb 03
+00ac: 49 89 c1
 ; Renormalize 1-bit-at-a-time (rn = r14 = 0..7)
-00af: 45 31 f6                      ; rn_init: xor r14d, r14d
-00b2: 49 81 f9 80 00 00 00          ; rn_lp: cmp r9, 128
-00b9: 0f 83 93 00 00 00             ; jae rn_dn ; -> 0x152
-00bf: 49 83 fe 08                   ; cmp r14, 8
-00c3: 0f 83 89 00 00 00             ; jae rn_dn ; -> 0x152
-00c9: 49 d1 e1                      ; shl r9, 1 ; range <<= 1
-00cc: 49 d1 e0                      ; shl r8, 1 ; low <<= 1
-00cf: 49 ff c2                      ; inc r10 ; ++count
-00d2: 4d 85 d2                      ; test r10, r10
-00d5: 75 73                         ; jnz rn_nx ; -> 0x14a
+00af: 45 31 f6
+00b2: 49 81 f9 80 00 00 00
+00b9: 0f 83 93 00 00 00
+00bf: 49 83 fe 08
+00c3: 0f 83 89 00 00 00
+00c9: 49 d1 e1
+00cc: 49 d1 e0
+00cf: 49 ff c2
+00d2: 4d 85 d2
+00d5: 75 73
 ; Carry check: (low >> 32) != 0?
-00d7: 4c 89 c0                      ; mov rax, r8
-00da: 48 c1 e8 20                   ; shr rax, 32
-00de: 48 85 c0                      ; test rax, rax
-00e1: 74 3a                         ; jz no_cry ; -> 0x11d
+00d7: 4c 89 c0
+00da: 48 c1 e8 20
+00de: 48 85 c0
+00e1: 74 3a
 ; Carry propagate backward via monotone-increasing k(r15) = 0..pos-1 (idx = pos - 1 - k)
-00e3: 45 31 ff                      ; xor r15d, r15d
-00e6: 4d 39 df                      ; cry_lp: cmp r15, r11
-00e9: 73 32                         ; jae no_cry ; -> 0x11d
-00eb: 49 81 ff 00 02 00 00          ; cmp r15, 512
-00f2: 73 29                         ; jae no_cry ; -> 0x11d
-00f4: 4c 89 d8                      ; mov rax, r11
-00f7: 48 ff c8                      ; dec rax
-00fa: 4c 29 f8                      ; sub rax, r15
-00fd: 25 ff 01 00 00                ; and eax, 511
-0102: 0f b6 1c 02                   ; movzx ebx, byte [rdx+rax]
-0106: 48 81 fb ff 00 00 00          ; cmp rbx, 255
-010d: 75 09                         ; jne cry_inc ; -> 0x118
-010f: c6 04 02 00                   ; mov byte [rdx+rax], 0
-0113: 49 ff c7                      ; inc r15
-0116: eb ce                         ; jmp cry_lp ; -> 0x0e6
-0118: fe c3                         ; cry_inc: inc bl
-011a: 88 1c 02                      ; mov byte [rdx+rax], bl
+00e3: 45 31 ff
+00e6: 4d 39 df
+00e9: 73 32
+00eb: 49 81 ff 00 02 00 00
+00f2: 73 29
+00f4: 4c 89 d8
+00f7: 48 ff c8
+00fa: 4c 29 f8
+00fd: 25 ff 01 00 00
+0102: 0f b6 1c 02
+0106: 48 81 fb ff 00 00 00
+010d: 75 09
+010f: c6 04 02 00
+0113: 49 ff c7
+0116: eb ce
+0118: fe c3
+011a: 88 1c 02
 ; Emit byte: if pos >= out_cap -> ret_err; out_buf[pos++] = (low >> 24) & 0xff
-011d: 49 39 cb                      ; no_cry: cmp r11, rcx
-0120: 0f 83 42 00 00 00             ; jae ret_err ; -> 0x168
-0126: 4c 89 c0                      ; mov rax, r8
-0129: 48 c1 e8 18                   ; shr rax, 24
-012d: 4c 89 db                      ; mov rbx, r11
-0130: 81 e3 ff 01 00 00             ; and ebx, 511
-0136: 88 04 1a                      ; mov byte [rdx+rbx], al
-0139: 49 ff c3                      ; inc r11
-013c: 49 81 e0 ff ff ff 00          ; and r8, 0xffffff
-0143: 49 c7 c2 f8 ff ff ff          ; mov r10, -8
-014a: 49 ff c6                      ; rn_nx: inc r14
-014d: e9 60 ff ff ff                ; jmp rn_lp ; -> 0x0b2
-0152: 49 ff c4                      ; rn_dn: inc r12
-0155: e9 ee fe ff ff                ; jmp s_lp ; -> 0x048
-015a: 4c 89 d8                      ; s_dn: mov rax, r11 ; pos
-015d: 41 5f                         ; ret_cmn: pop r15
-015f: 41 5e                         ; pop r14
-0161: 41 5d                         ; pop r13
-0163: 41 5c                         ; pop r12
-0165: 5d                            ; pop rbp
-0166: 5b                            ; pop rbx
-0167: c3                            ; ret
-0168: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
-016f: eb ec                         ; jmp ret_cmn ; -> 0x15d
+011d: 49 39 cb
+0120: 0f 83 42 00 00 00
+0126: 4c 89 c0
+0129: 48 c1 e8 18
+012d: 4c 89 db
+0130: 81 e3 ff 01 00 00
+0136: 88 04 1a
+0139: 49 ff c3
+013c: 49 81 e0 ff ff ff 00
+0143: 49 c7 c2 f8 ff ff ff
+014a: 49 ff c6
+014d: e9 60 ff ff ff
+0152: 49 ff c4
+0155: e9 ee fe ff ff
+015a: 4c 89 d8
+015d: 41 5f
+015f: 41 5e
+0161: 41 5d
+0163: 41 5c
+0165: 5d
+0166: 5b
+0167: c3
+0168: 48 c7 c0 ff ff ff ff
+016f: eb ec

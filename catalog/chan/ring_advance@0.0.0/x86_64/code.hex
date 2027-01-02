@@ -1,5 +1,5 @@
 ; chan/ring_advance (linux-x86_64, zerolang-leaf-v1)
 ; rdi = idx (u32), rsi = delta (u32), rdx = mask (u32) -> rax = (idx + delta) & mask (u32)
-0000: 8d 04 37 ; lea eax, [rdi + rsi]
-0003: 21 d0    ; and eax, edx
-0005: c3       ; ret
+0000: 8d 04 37
+0003: 21 d0
+0005: c3

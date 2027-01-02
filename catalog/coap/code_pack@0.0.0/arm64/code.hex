@@ -1,6 +1,6 @@
 ; coap-arm64/code_pack (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = cls (0..7), x1 = detail (0..31) -> x0 = packed 8-bit RFC 7252 §12.1 CoAP code ((cls & 7) << 5) | (detail & 31)
-0000: 00 08 00 12 ; and w0, w0, #7
-0004: 21 10 00 12 ; and w1, w1, #31
-0008: 20 14 00 0b ; add w0, w1, w0, lsl #5
-000c: c0 03 5f d6 ; ret
+0000: 00 08 00 12
+0004: 21 10 00 12
+0008: 20 14 00 0b
+000c: c0 03 5f d6

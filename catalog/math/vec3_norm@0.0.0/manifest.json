@@ -90,9 +90,9 @@
       "files": {
         "intent.md": "sha256:29c463be23ae128e0824813f88d3a66a9d50720256d3e8af8dcbb40969a57cb4",
         "tests/public.json": "sha256:d2b95b4241523f231285468435536391756218a7ca54b9a8e1ad2ebd1354f79c",
-        "x86_64/code.hex": "sha256:d93c02e3f6bd35bb9091941a45a7476ba6168bc0eed70d468e1572d531e714b7"
+        "x86_64/code.hex": "sha256:8ce4727bf24ba69bc4a810c3bfacaf6472a80a3f3aaaba40977d4401278509f1"
       },
-      "bundle_digest": "sha256:4df989fa8877817cc99e1ba0ab46a449de560dc8a36030f13618431fd69d8c9a",
+      "bundle_digest": "sha256:ee9a36453fc51f7a4f7596798f46df615aefe77a92eda76b8d50d43ae66fe378",
       "tests_digest": "sha256:b8eaa2294ac6d5bcefa5d8b7aea355a0b1f5a79035746bf42189305bb80cf758"
     },
     "arm64": {
@@ -210,12 +210,12 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:30aed48c6fee9f788ea8b7635949845e2854e0f0fa6f3a81e02145e561fa399e",
+        "arm64/code.hex": "sha256:9867c4c2cac48f2f3f748788cb2e932c85155d0ff8f7aab5b784aa9c108baff9",
         "arm64/spec.json": "sha256:aa4809aec1de5d27deb3db20962c6ea9de7242b0ebb024ce737d6ac6efc1c8ba",
         "intent.md": "sha256:29c463be23ae128e0824813f88d3a66a9d50720256d3e8af8dcbb40969a57cb4",
         "tests/public.json": "sha256:d2b95b4241523f231285468435536391756218a7ca54b9a8e1ad2ebd1354f79c"
       },
-      "bundle_digest": "sha256:56b42f17695710135913c96d95da4f47cfb5afc4d16478197a22473222c8e45c",
+      "bundle_digest": "sha256:79a1d989de19ed59ac9bb77b239d358e54c56fc8898679280086acbbb79a896b",
       "tests_digest": "sha256:b8eaa2294ac6d5bcefa5d8b7aea355a0b1f5a79035746bf42189305bb80cf758",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): mem_unchanged_all and IEEE-754 f32 vec4f 3D normalization ((3,4,0)->(0.6,0.8,0) & zero-vector guard) witnesses via vec4f_lane (0 loops)."
     },
@@ -266,11 +266,11 @@
       },
       "files": {
         "intent.md": "sha256:29c463be23ae128e0824813f88d3a66a9d50720256d3e8af8dcbb40969a57cb4",
-        "wasm32/code.hex": "sha256:23db8c22fdf1420baabbbadc34f3a802ef3666ca3d144ce2b2f9cf33b5edf582",
+        "wasm32/code.hex": "sha256:e09f3f7eb7ecafdfc756e04a72e11d75e94dc7f6c606dec254b70497c8441129",
         "wasm32/spec.json": "sha256:0acbd0d38e781000281f9eca4ebc1913c06697e8a3aa6a03eef6e6436a48774d",
         "wasm32/tests/public.json": "sha256:fa1cc3d68fa3ba75c843270e5c8b19ebb52388ff3e8f190f88ed8b0ed798ee0a"
       },
-      "bundle_digest": "sha256:5824bbf932ba24020e27dc9ad4459e096bbae32ec32b9fc96a4f0c0518917550",
+      "bundle_digest": "sha256:4d3f2cc84fd8708a7e2192c41c807e7351b6f2822c48ddd96a68046ec3a80514",
       "tests_digest": "sha256:96d2672b7d3febd7616de6d22c232a8c94164f0e3eac0f7f39d69be8ca4d3b5b",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact IEEE-754 f32 normalization witnesses (zero-vector guard -> [0,0,0,0]; (0,4,0,8) -> (0,1,0,2) via f32.sqrt; 0 loops)."
     }

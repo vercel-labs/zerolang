@@ -1,17 +1,17 @@
-0000: 31 c0                      ; xor eax, eax          ; default 0
-0002: 48 89 d1                   ; mov rcx, rdx          ; rcx = task_id
-0005: 48 c1 e9 06                ; shr rcx, 6            ; word = task_id >> 6
-0009: 48 39 f1                   ; cmp rcx, rsi          ; word < n_words?
-000c: 73 28                      ; jae done
-000e: 49 89 c8                   ; mov r8, rcx           ; r8 = word
-0011: 49 c1 e0 03                ; shl r8, 3             ; r8 = word * 8
-0015: 48 89 d1                   ; mov rcx, rdx          ; cl = task_id & 63
-0018: 41 b9 01 00 00 00          ; mov r9d, 1
-001e: 49 d3 e1                   ; shl r9, cl            ; mask = 1 << (task_id & 63)
-0021: 4a 8b 14 07                ; mov rdx, [rdi + r8]   ; old = bits[word]
-0025: 4c 85 ca                   ; test rdx, r9          ; already set?
-0028: 75 0c                      ; jnz done
-002a: 4c 09 ca                   ; or rdx, r9
-002d: 4a 89 14 07                ; mov [rdi + r8], rdx   ; bits[word] = old | mask
-0031: b8 01 00 00 00             ; mov eax, 1
-0036: c3                         ; done: ret
+0000: 31 c0
+0002: 48 89 d1
+0005: 48 c1 e9 06
+0009: 48 39 f1
+000c: 73 28
+000e: 49 89 c8
+0011: 49 c1 e0 03
+0015: 48 89 d1
+0018: 41 b9 01 00 00 00
+001e: 49 d3 e1
+0021: 4a 8b 14 07
+0025: 4c 85 ca
+0028: 75 0c
+002a: 4c 09 ca
+002d: 4a 89 14 07
+0031: b8 01 00 00 00
+0036: c3

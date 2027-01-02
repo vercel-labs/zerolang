@@ -1,9 +1,9 @@
 ; varint/zigzag_decode_u32 (linux-x86_64, zerolang-leaf-v1)
 ; rdi = z (u32) -> rax = ZigZag32 decoded i32 bit pattern as u32 ((z >>> 1) ^ -(z & 1))
-0000: 89 f8    ; mov eax, edi
-0002: c1 e8 01 ; shr eax, 1
-0005: 83 e7 01 ; and edi, 1
-0008: 31 d2    ; xor edx, edx
-000a: 29 fa    ; sub edx, edi
-000c: 31 d0    ; xor eax, edx
-000e: c3       ; ret
+0000: 89 f8
+0002: c1 e8 01
+0005: 83 e7 01
+0008: 31 d2
+000a: 29 fa
+000c: 31 d0
+000e: c3

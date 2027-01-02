@@ -13,4 +13,4 @@
 003b: 0a 0d                                                          ; code section (13 bytes)
 003d: 01 0b                                                          ; 1 body (11 bytes)
 003f: 00                                                             ; 0 locals (1B)
-0040: 20 00 42 06 7d 42 01 58 ad 0b                                  ; zext((t - 6) <=u 1) (10B)
+0040: 20 00 42 06 7d 42 01 58 ad 0b

@@ -1,17 +1,17 @@
-0000: 01 fc 5e d3          ; lsr x1, x0, #30
-0004: 00 00 01 ca          ; eor x0, x0, x1
-0008: 22 b7 9c d2          ; movz x2, #0xe5b9
-000c: 82 9c a3 f2          ; movk x2, #0x1ce4, lsl #16
-0010: a2 ed c8 f2          ; movk x2, #0x476d, lsl #32
-0014: 02 eb f7 f2          ; movk x2, #0xbf58, lsl #48
-0018: 00 7c 02 9b          ; mul x0, x0, x2
-001c: 01 fc 5b d3          ; lsr x1, x0, #27
-0020: 00 00 01 ca          ; eor x0, x0, x1
-0024: 62 3d 82 d2          ; movz x2, #0x11eb
-0028: 22 66 a2 f2          ; movk x2, #0x1331, lsl #16
-002c: 62 37 c9 f2          ; movk x2, #0x49bb, lsl #32
-0030: 02 9a f2 f2          ; movk x2, #0x94d0, lsl #48
-0034: 00 7c 02 9b          ; mul x0, x0, x2
-0038: 01 fc 5f d3          ; lsr x1, x0, #31
-003c: 00 00 01 ca          ; eor x0, x0, x1
-0040: c0 03 5f d6          ; ret
+0000: 01 fc 5e d3
+0004: 00 00 01 ca
+0008: 22 b7 9c d2
+000c: 82 9c a3 f2
+0010: a2 ed c8 f2
+0014: 02 eb f7 f2
+0018: 00 7c 02 9b
+001c: 01 fc 5b d3
+0020: 00 00 01 ca
+0024: 62 3d 82 d2
+0028: 22 66 a2 f2
+002c: 62 37 c9 f2
+0030: 02 9a f2 f2
+0034: 00 7c 02 9b
+0038: 01 fc 5f d3
+003c: 00 00 01 ca
+0040: c0 03 5f d6

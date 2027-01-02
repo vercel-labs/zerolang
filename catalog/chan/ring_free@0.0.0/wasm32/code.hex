@@ -14,8 +14,8 @@
 0036: 01                                     ; 1 body
 0037: 24                                     ; body size (36 bytes)
 0038: 01 01 7f                               ; 1 i32 local: 3=used
-003b: 20 02 41 00 48 04 40 41 7f 0f 0b       ; if cap <s 0 return -1
-0046: 20 01 20 00 6b 22 03                   ; used = tail - head
-004d: 20 02 4b 04 40 41 7f 0f 0b             ; if used >u cap return -1
-0056: 20 02 20 03 6b                         ; cap - used
-005b: 0b                                     ; end
+003b: 20 02 41 00 48 04 40 41 7f 0f 0b
+0046: 20 01 20 00 6b 22 03
+004d: 20 02 4b 04 40 41 7f 0f 0b
+0056: 20 02 20 03 6b
+005b: 0b

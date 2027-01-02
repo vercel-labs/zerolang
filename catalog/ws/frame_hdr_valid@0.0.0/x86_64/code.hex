@@ -1,43 +1,43 @@
 ; ws/frame_hdr_valid (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if valid RFC 6455 §5.2/§5.5 unextended frame header within len, else 0
-0000: 48 83 fe 02    ; cmp rsi, 2
-0004: 72 65          ; jb ret0 (006b)
-0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
-0009: a8 70          ; test al, 0x70
-000b: 75 5e          ; jnz ret0 (006b)
-000d: 89 c1          ; mov ecx, eax
-000f: 83 e1 0f       ; and ecx, 0x0f
-0012: 83 f9 02       ; cmp ecx, 2
-0015: 76 18          ; jbe op_ok (002f)
-0017: 8d 51 f8       ; lea edx, [rcx - 8]
-001a: 83 fa 02       ; cmp edx, 2
-001d: 77 4c          ; ja ret0 (006b)
-001f: a8 80          ; test al, 0x80
-0021: 74 48          ; jz ret0 (006b)
-0023: 0f b6 4f 01    ; movzx ecx, byte ptr [rdi + 1]
-0027: 83 e1 7f       ; and ecx, 0x7f
-002a: 83 f9 7d       ; cmp ecx, 125
-002d: 77 3c          ; ja ret0 (006b)
-002f: 0f b6 4f 01    ; op_ok: movzx ecx, byte ptr [rdi + 1]
-0033: b8 02 00 00 00 ; mov eax, 2
-0038: 83 f9 7f       ; cmp ecx, 0x7f
-003b: 76 03          ; jbe chk_ext (0040)
-003d: 83 c0 04       ; add eax, 4
-0040: 83 e1 7f       ; chk_ext: and ecx, 0x7f
-0043: 83 f9 7e       ; cmp ecx, 126
-0046: 75 05          ; jne chk127 (004d)
-0048: 83 c0 02       ; add eax, 2
-004b: eb 13          ; jmp chk_len (0060)
-004d: 83 f9 7f       ; chk127: cmp ecx, 127
-0050: 75 0e          ; jne chk_len (0060)
-0052: 83 c0 08       ; add eax, 8
-0055: 48 39 f0       ; cmp rax, rsi
-0058: 77 11          ; ja ret0 (006b)
-005a: f6 47 02 80    ; test byte ptr [rdi + 2], 0x80
-005e: 75 0b          ; jnz ret0 (006b)
-0060: 48 39 f0       ; chk_len: cmp rax, rsi
-0063: 77 06          ; ja ret0 (006b)
-0065: b8 01 00 00 00 ; mov eax, 1
-006a: c3             ; ret
-006b: 31 c0          ; ret0: xor eax, eax
-006d: c3             ; ret
+0000: 48 83 fe 02
+0004: 72 65
+0006: 0f b6 07
+0009: a8 70
+000b: 75 5e
+000d: 89 c1
+000f: 83 e1 0f
+0012: 83 f9 02
+0015: 76 18
+0017: 8d 51 f8
+001a: 83 fa 02
+001d: 77 4c
+001f: a8 80
+0021: 74 48
+0023: 0f b6 4f 01
+0027: 83 e1 7f
+002a: 83 f9 7d
+002d: 77 3c
+002f: 0f b6 4f 01
+0033: b8 02 00 00 00
+0038: 83 f9 7f
+003b: 76 03
+003d: 83 c0 04
+0040: 83 e1 7f
+0043: 83 f9 7e
+0046: 75 05
+0048: 83 c0 02
+004b: eb 13
+004d: 83 f9 7f
+0050: 75 0e
+0052: 83 c0 08
+0055: 48 39 f0
+0058: 77 11
+005a: f6 47 02 80
+005e: 75 0b
+0060: 48 39 f0
+0063: 77 06
+0065: b8 01 00 00 00
+006a: c3
+006b: 31 c0
+006d: c3

@@ -1,99 +1,99 @@
 ; shade/sh9_irradiance_eval@0.0.0 — linux-aarch64 (zerolang-neon-arm64-v1, ZERO STACK!)
 ; x0=normal_q15(12B), x1=coeffs_rgb(108B), x2=out_rgb(12B) -> x0 (0 or -1)
 ; Registers: x3=nx, x4=ny, x5=nz, x6=y4, x7=y5, x8=y6, x9=y7, x10=y8, x11=ch, x12=acc, x13..x16=scratch
-0000: 03 00 80 b9 ; ldrsw x3, [x0]
-0004: 04 04 80 b9 ; ldrsw x4, [x0, #4]
-0008: 05 08 80 b9 ; ldrsw x5, [x0, #8]
-000c: 0d 00 90 d2 ; movz x13, #32768
-0010: 2e 00 a0 d2 ; movz x14, #1, lsl #16 ; 65536
-0014: 6f 00 0d 8b ; add x15, x3, x13
-0018: ff 01 0e eb ; cmp x15, x14
-001c: 68 0a 00 54 ; b.hi ret_err ; -> 0x168
-0020: 8f 00 0d 8b ; add x15, x4, x13
-0024: ff 01 0e eb ; cmp x15, x14
-0028: 08 0a 00 54 ; b.hi ret_err ; -> 0x168
-002c: af 00 0d 8b ; add x15, x5, x13
-0030: ff 01 0e eb ; cmp x15, x14
-0034: a8 09 00 54 ; b.hi ret_err ; -> 0x168
+0000: 03 00 80 b9
+0004: 04 04 80 b9
+0008: 05 08 80 b9
+000c: 0d 00 90 d2
+0010: 2e 00 a0 d2
+0014: 6f 00 0d 8b
+0018: ff 01 0e eb
+001c: 68 0a 00 54
+0020: 8f 00 0d 8b
+0024: ff 01 0e eb
+0028: 08 0a 00 54
+002c: af 00 0d 8b
+0030: ff 01 0e eb
+0034: a8 09 00 54
 ; Validate all 27 coeffs in [-1048576..+1048576]
-0038: 0d 02 a0 d2 ; movz x13, #16, lsl #16 ; 1048576
-003c: 0e 04 a0 d2 ; movz x14, #32, lsl #16 ; 2097152
-0040: 0b 00 80 d2 ; movz x11, #0
-0044: 7f 6d 00 f1 ; vc_lp: cmp x11, #27
-0048: 02 01 00 54 ; b.hs vc_dn ; -> 0x068
-004c: 2f 08 0b 8b ; add x15, x1, x11, lsl #2
-0050: ef 01 80 b9 ; ldrsw x15, [x15]
-0054: ef 01 0d 8b ; add x15, x15, x13
-0058: ff 01 0e eb ; cmp x15, x14
-005c: 68 08 00 54 ; b.hi ret_err ; -> 0x168
-0060: 6b 05 00 91 ; add x11, x11, #1
-0064: f8 ff ff 17 ; b vc_lp ; -> 0x044
+0038: 0d 02 a0 d2
+003c: 0e 04 a0 d2
+0040: 0b 00 80 d2
+0044: 7f 6d 00 f1
+0048: 02 01 00 54
+004c: 2f 08 0b 8b
+0050: ef 01 80 b9
+0054: ef 01 0d 8b
+0058: ff 01 0e eb
+005c: 68 08 00 54
+0060: 6b 05 00 91
+0064: f8 ff ff 17
 ; Compute L2 basis in Q15
-0068: 66 7c 04 9b ; vc_dn: mul x6, x3, x4
-006c: c6 fc 4f 93 ; asr x6, x6, #15 ; y4
-0070: 87 7c 05 9b ; mul x7, x4, x5
-0074: e7 fc 4f 93 ; asr x7, x7, #15 ; y5
-0078: a8 7c 05 9b ; mul x8, x5, x5
-007c: 08 fd 4f 93 ; asr x8, x8, #15 ; z2
-0080: 08 05 08 8b ; add x8, x8, x8, lsl #1 ; 3*z2
-0084: 0d 00 90 d2 ; movz x13, #32768
-0088: 08 01 0d cb ; sub x8, x8, x13
-008c: 08 fd 41 93 ; asr x8, x8, #1 ; y6
-0090: a9 7c 03 9b ; mul x9, x5, x3
-0094: 29 fd 4f 93 ; asr x9, x9, #15 ; y7
-0098: 6a 7c 03 9b ; mul x10, x3, x3
-009c: 4a fd 4f 93 ; asr x10, x10, #15 ; x2
-00a0: 8f 7c 04 9b ; mul x15, x4, x4
-00a4: ef fd 4f 93 ; asr x15, x15, #15 ; y2
-00a8: 4a 01 0f cb ; sub x10, x10, x15
-00ac: 4a fd 41 93 ; asr x10, x10, #1 ; y8
+0068: 66 7c 04 9b
+006c: c6 fc 4f 93
+0070: 87 7c 05 9b
+0074: e7 fc 4f 93
+0078: a8 7c 05 9b
+007c: 08 fd 4f 93
+0080: 08 05 08 8b
+0084: 0d 00 90 d2
+0088: 08 01 0d cb
+008c: 08 fd 41 93
+0090: a9 7c 03 9b
+0094: 29 fd 4f 93
+0098: 6a 7c 03 9b
+009c: 4a fd 4f 93
+00a0: 8f 7c 04 9b
+00a4: ef fd 4f 93
+00a8: 4a 01 0f cb
+00ac: 4a fd 41 93
 ; Evaluate ch(x11) = 0..2
-00b0: 0b 00 80 d2 ; movz x11, #0
-00b4: 7f 0d 00 f1 ; ch_lp: cmp x11, #3
-00b8: 42 05 00 54 ; b.hs ch_dn ; -> 0x160
-00bc: 2e 08 0b 8b ; add x14, x1, x11, lsl #2 ; &coeffs[ch]
-00c0: cc 01 80 b9 ; ldrsw x12, [x14]
-00c4: 8c c1 71 d3 ; lsl x12, x12, #15 ; Y0 = 32768
-00c8: cf 0d 80 b9 ; ldrsw x15, [x14, #12]
-00cc: ef 7d 04 9b ; mul x15, x15, x4 ; Y1 = ny
-00d0: 8c 01 0f 8b ; add x12, x12, x15
-00d4: cf 19 80 b9 ; ldrsw x15, [x14, #24]
-00d8: ef 7d 05 9b ; mul x15, x15, x5 ; Y2 = nz
-00dc: 8c 01 0f 8b ; add x12, x12, x15
-00e0: cf 25 80 b9 ; ldrsw x15, [x14, #36]
-00e4: ef 7d 03 9b ; mul x15, x15, x3 ; Y3 = nx
-00e8: 8c 01 0f 8b ; add x12, x12, x15
-00ec: cf 31 80 b9 ; ldrsw x15, [x14, #48]
-00f0: ef 7d 06 9b ; mul x15, x15, x6 ; Y4
-00f4: 8c 01 0f 8b ; add x12, x12, x15
-00f8: cf 3d 80 b9 ; ldrsw x15, [x14, #60]
-00fc: ef 7d 07 9b ; mul x15, x15, x7 ; Y5
-0100: 8c 01 0f 8b ; add x12, x12, x15
-0104: cf 49 80 b9 ; ldrsw x15, [x14, #72]
-0108: ef 7d 08 9b ; mul x15, x15, x8 ; Y6
-010c: 8c 01 0f 8b ; add x12, x12, x15
-0110: cf 55 80 b9 ; ldrsw x15, [x14, #84]
-0114: ef 7d 09 9b ; mul x15, x15, x9 ; Y7
-0118: 8c 01 0f 8b ; add x12, x12, x15
-011c: cf 61 80 b9 ; ldrsw x15, [x14, #96]
-0120: ef 7d 0a 9b ; mul x15, x15, x10 ; Y8
-0124: 8c 01 0f 8b ; add x12, x12, x15
+00b0: 0b 00 80 d2
+00b4: 7f 0d 00 f1
+00b8: 42 05 00 54
+00bc: 2e 08 0b 8b
+00c0: cc 01 80 b9
+00c4: 8c c1 71 d3
+00c8: cf 0d 80 b9
+00cc: ef 7d 04 9b
+00d0: 8c 01 0f 8b
+00d4: cf 19 80 b9
+00d8: ef 7d 05 9b
+00dc: 8c 01 0f 8b
+00e0: cf 25 80 b9
+00e4: ef 7d 03 9b
+00e8: 8c 01 0f 8b
+00ec: cf 31 80 b9
+00f0: ef 7d 06 9b
+00f4: 8c 01 0f 8b
+00f8: cf 3d 80 b9
+00fc: ef 7d 07 9b
+0100: 8c 01 0f 8b
+0104: cf 49 80 b9
+0108: ef 7d 08 9b
+010c: 8c 01 0f 8b
+0110: cf 55 80 b9
+0114: ef 7d 09 9b
+0118: 8c 01 0f 8b
+011c: cf 61 80 b9
+0120: ef 7d 0a 9b
+0124: 8c 01 0f 8b
 ; Clamp ((acc + 16384) >> 15) to [0..65535]
-0128: 0f 00 88 d2 ; movz x15, #16384
-012c: 8c 01 0f 8b ; add x12, x12, x15
-0130: 8c fd 4f 93 ; asr x12, x12, #15
-0134: 9f 01 00 f1 ; cmp x12, #0
-0138: 4a 00 00 54 ; b.ge cl_hi ; -> 0x140
-013c: 0c 00 80 d2 ; movz x12, #0
-0140: ef ff 9f d2 ; cl_hi: movz x15, #65535
-0144: 9f 01 0f eb ; cmp x12, x15
-0148: 49 00 00 54 ; b.ls cl_st ; -> 0x150
-014c: ec 03 0f aa ; mov x12, x15
-0150: 4e 08 0b 8b ; cl_st: add x14, x2, x11, lsl #2
-0154: cc 01 00 b9 ; str w12, [x14]
-0158: 6b 05 00 91 ; add x11, x11, #1
-015c: d6 ff ff 17 ; b ch_lp ; -> 0x0b4
-0160: 00 00 80 d2 ; ch_dn: movz x0, #0
-0164: c0 03 5f d6 ; ret
-0168: 00 00 80 92 ; ret_err: movn x0, #0
-016c: c0 03 5f d6 ; ret
+0128: 0f 00 88 d2
+012c: 8c 01 0f 8b
+0130: 8c fd 4f 93
+0134: 9f 01 00 f1
+0138: 4a 00 00 54
+013c: 0c 00 80 d2
+0140: ef ff 9f d2
+0144: 9f 01 0f eb
+0148: 49 00 00 54
+014c: ec 03 0f aa
+0150: 4e 08 0b 8b
+0154: cc 01 00 b9
+0158: 6b 05 00 91
+015c: d6 ff ff 17
+0160: 00 00 80 d2
+0164: c0 03 5f d6
+0168: 00 00 80 92
+016c: c0 03 5f d6

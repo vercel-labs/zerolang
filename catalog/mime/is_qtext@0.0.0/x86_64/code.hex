@@ -1,13 +1,13 @@
 ; mime/is_qtext (linux-x86_64, zerolang-leaf-v1)
 ; rdi = ch (0..255) -> rax = 1 if RFC 5322 §3.2.4 qtext, else 0
-0000: 8d 47 df       ; lea eax, [rdi - 0x21]
-0003: 83 f8 5d       ; cmp eax, 93
-0006: 77 10          ; ja ret0 (0x18)
-0008: 83 ff 22       ; cmp edi, 0x22
-000b: 74 0b          ; je ret0 (0x18)
-000d: 83 ff 5c       ; cmp edi, 0x5c
-0010: 74 06          ; je ret0 (0x18)
-0012: b8 01 00 00 00 ; mov eax, 1
-0017: c3             ; ret
-0018: 31 c0          ; ret0: xor eax, eax
-001a: c3             ; ret
+0000: 8d 47 df
+0003: 83 f8 5d
+0006: 77 10
+0008: 83 ff 22
+000b: 74 0b
+000d: 83 ff 5c
+0010: 74 06
+0012: b8 01 00 00 00
+0017: c3
+0018: 31 c0
+001a: c3

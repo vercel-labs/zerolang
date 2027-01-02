@@ -1,66 +1,66 @@
-0000: 49 89 fa                 ; mov r10, rdi (component_type)
-0003: 49 81 ea 00 14 00 00     ; sub r10, 5120
-000a: 49 83 fa 06              ; cmp r10, 6
-000e: 0f 87 d3 00 00 00        ; ja fail
-0014: 49 83 fa 04              ; cmp r10, 4
-0018: 0f 84 c9 00 00 00        ; je fail
-001e: 41 bb 04 00 00 00        ; mov r11d, 4
-0024: 41 83 fa 05              ; cmp r10d, 5
-0028: 73 12                    ; jae got_cs
-002a: 41 bb 02 00 00 00        ; mov r11d, 2
-0030: 41 83 fa 02              ; cmp r10d, 2
-0034: 73 06                    ; jae got_cs
-0036: 41 bb 01 00 00 00        ; mov r11d, 1
-003c: 48 83 fe 06              ; got_cs: cmp rsi, 6
-0040: 0f 87 a1 00 00 00        ; ja fail
-0046: 48 83 fe 03              ; cmp rsi, 3
-004a: 77 0a                    ; ja mats
-004c: 4c 8d 56 01              ; lea r10, [rsi+1]
-0050: 4d 0f af d3              ; imul r10, r11
-0054: eb 30                    ; jmp got_elem
-0056: 48 83 fe 04              ; mats: cmp rsi, 4
-005a: 75 0e                    ; jne chk_mat3
-005c: 47 8d 54 1b 03           ; lea r10d, [r11+r11+3]
-0061: 41 83 e2 fc              ; and r10d, -4
-0065: 41 d1 e2                 ; shl r10d, 1
-0068: eb 1c                    ; jmp got_elem
-006a: 48 83 fe 05              ; chk_mat3: cmp rsi, 5
-006e: 75 0f                    ; jne mat4
-0070: 47 8d 54 5b 03           ; lea r10d, [r11+r11*2+3]
-0075: 41 83 e2 fc              ; and r10d, -4
-0079: 47 8d 14 52              ; lea r10d, [r10+r10*2]
-007d: eb 07                    ; jmp got_elem
-007f: 4d 89 da                 ; mat4: mov r10, r11
-0082: 49 c1 e2 04              ; shl r10, 4
-0086: 48 85 d2                 ; got_elem: test rdx, rdx
-0089: 74 5c                    ; jz fail
-008b: 48 81 fa 00 00 01 00     ; cmp rdx, 65536
-0092: 77 53                    ; ja fail
-0094: 48 81 f9 00 00 10 00     ; cmp rcx, 1048576
-009b: 77 4a                    ; ja fail
-009d: 49 8d 43 ff              ; lea rax, [r11-1]
-00a1: 48 85 c8                 ; test rax, rcx
-00a4: 75 41                    ; jnz fail
-00a6: 4d 85 c0                 ; test r8, r8
-00a9: 74 19                    ; jz use_elem
-00ab: 49 81 f8 fc 00 00 00     ; cmp r8, 252
-00b2: 77 33                    ; ja fail
-00b4: 41 f6 c0 03              ; test r8b, 3
-00b8: 75 2d                    ; jnz fail
-00ba: 4d 39 d0                 ; cmp r8, r10
-00bd: 72 28                    ; jb fail
-00bf: 4d 89 c3                 ; mov r11, r8
-00c2: eb 03                    ; jmp stride_ok
-00c4: 4d 89 d3                 ; use_elem: mov r11, r10
-00c7: 49 81 f9 00 00 00 01     ; stride_ok: cmp r9, 16777216
-00ce: 77 17                    ; ja fail
-00d0: 48 8d 42 ff              ; lea rax, [rdx-1]
-00d4: 49 0f af c3              ; imul rax, r11
-00d8: 4c 01 d0                 ; add rax, r10
-00db: 48 01 c8                 ; add rax, rcx
-00de: 4c 39 c8                 ; cmp rax, r9
-00e1: 77 04                    ; ja fail
-00e3: 4c 89 d8                 ; mov rax, r11
-00e6: c3                       ; ret
-00e7: 48 c7 c0 ff ff ff ff     ; fail: mov rax, -1
-00ee: c3                       ; ret
+0000: 49 89 fa
+0003: 49 81 ea 00 14 00 00
+000a: 49 83 fa 06
+000e: 0f 87 d3 00 00 00
+0014: 49 83 fa 04
+0018: 0f 84 c9 00 00 00
+001e: 41 bb 04 00 00 00
+0024: 41 83 fa 05
+0028: 73 12
+002a: 41 bb 02 00 00 00
+0030: 41 83 fa 02
+0034: 73 06
+0036: 41 bb 01 00 00 00
+003c: 48 83 fe 06
+0040: 0f 87 a1 00 00 00
+0046: 48 83 fe 03
+004a: 77 0a
+004c: 4c 8d 56 01
+0050: 4d 0f af d3
+0054: eb 30
+0056: 48 83 fe 04
+005a: 75 0e
+005c: 47 8d 54 1b 03
+0061: 41 83 e2 fc
+0065: 41 d1 e2
+0068: eb 1c
+006a: 48 83 fe 05
+006e: 75 0f
+0070: 47 8d 54 5b 03
+0075: 41 83 e2 fc
+0079: 47 8d 14 52
+007d: eb 07
+007f: 4d 89 da
+0082: 49 c1 e2 04
+0086: 48 85 d2
+0089: 74 5c
+008b: 48 81 fa 00 00 01 00
+0092: 77 53
+0094: 48 81 f9 00 00 10 00
+009b: 77 4a
+009d: 49 8d 43 ff
+00a1: 48 85 c8
+00a4: 75 41
+00a6: 4d 85 c0
+00a9: 74 19
+00ab: 49 81 f8 fc 00 00 00
+00b2: 77 33
+00b4: 41 f6 c0 03
+00b8: 75 2d
+00ba: 4d 39 d0
+00bd: 72 28
+00bf: 4d 89 c3
+00c2: eb 03
+00c4: 4d 89 d3
+00c7: 49 81 f9 00 00 00 01
+00ce: 77 17
+00d0: 48 8d 42 ff
+00d4: 49 0f af c3
+00d8: 4c 01 d0
+00db: 48 01 c8
+00de: 4c 39 c8
+00e1: 77 04
+00e3: 4c 89 d8
+00e6: c3
+00e7: 48 c7 c0 ff ff ff ff
+00ee: c3

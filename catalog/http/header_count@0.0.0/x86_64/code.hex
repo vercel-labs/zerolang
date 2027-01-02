@@ -1,65 +1,65 @@
 ; http/header_count (linux-x86_64, zerolang-func-v2)
 ; rdi = buf, rsi = len -> rax = header count (0..len) or -1
 ; rax=i, ecx=c, r8=mask_lo, r9=mask_hi, r10d=st (0=line_start, 1=name, 2=val, 3=line_cr, 4=eoh_cr), r11=count
-0000: 48 83 fe 02                   ; cmp rsi, 2
-0004: 0f 82 aa 00 00 00             ; jb fail
-000a: 31 c0                         ; xor eax, eax
-000c: 45 31 d2                      ; xor r10d, r10d
-000f: 45 31 db                      ; xor r11d, r11d
-0012: 49 b8 00 00 00 00 fa 6c ff 03 ; mov r8, 0x03ff6cfa00000000
-001c: 49 b9 fe ff ff c7 ff ff ff 57 ; mov r9, 0x57ffffffc7fffffe
-0026: 48 39 f0                      ; loop: cmp rax, rsi
-0029: 0f 83 85 00 00 00             ; jae fail
-002f: 0f b6 0c 07                   ; movzx ecx, byte ptr [rdi + rax]
-0033: 41 83 fa 02                   ; cmp r10d, 2
-0037: 74 4a                         ; je st_val
-0039: 41 83 fa 03                   ; cmp r10d, 3
-003d: 74 62                         ; je st_lcr
-003f: 41 83 fa 04                   ; cmp r10d, 4
-0043: 74 66                         ; je st_ecr
-0045: 45 85 d2                      ; test r10d, r10d
-0048: 75 0a                         ; jne st_name
-004a: 83 f9 0d                      ; cmp ecx, 0x0d
-004d: 75 0f                         ; jne chk_tchar0
-004f: 41 b2 04                      ; mov r10b, 4
-0052: eb 48                         ; jmp next
-0054: 83 f9 3a                      ; st_name: cmp ecx, 0x3a
-0057: 75 05                         ; jne chk_tchar0
-0059: 41 b2 02                      ; mov r10b, 2
-005c: eb 3e                         ; jmp next
-005e: 83 f9 7f                      ; chk_tchar0: cmp ecx, 0x7f
-0061: 73 51                         ; jae fail
-0063: 4c 89 c2                      ; mov rdx, r8
-0066: 83 f9 40                      ; cmp ecx, 0x40
-0069: 72 03                         ; jb sh_t
-006b: 4c 89 ca                      ; mov rdx, r9
-006e: 48 d3 ea                      ; sh_t: shr rdx, cl
-0071: 83 e2 01                      ; and edx, 1
-0074: 74 3e                         ; je fail
-0076: 45 85 d2                      ; test r10d, r10d
-0079: 75 21                         ; jne next
-007b: 49 ff c3                      ; inc r11
-007e: 41 b2 01                      ; mov r10b, 1
-0081: eb 19                         ; jmp next
-0083: 83 f9 0d                      ; st_val: cmp ecx, 0x0d
-0086: 75 05                         ; jne chk_vc
-0088: 41 b2 03                      ; mov r10b, 3
-008b: eb 0f                         ; jmp next
-008d: 83 f9 7f                      ; chk_vc: cmp ecx, 0x7f
-0090: 74 22                         ; je fail
-0092: 83 f9 20                      ; cmp ecx, 0x20
-0095: 73 05                         ; jae next
-0097: 83 f9 09                      ; cmp ecx, 0x09
-009a: 75 18                         ; jne fail
-009c: 48 ff c0                      ; next: inc rax
-009f: eb 85                         ; jmp loop
-00a1: 83 f9 0a                      ; st_lcr: cmp ecx, 0x0a
-00a4: 75 0e                         ; jne fail
-00a6: 45 31 d2                      ; xor r10d, r10d
-00a9: eb f1                         ; jmp next
-00ab: 83 f9 0a                      ; st_ecr: cmp ecx, 0x0a
-00ae: 75 04                         ; jne fail
-00b0: 4c 89 d8                      ; mov rax, r11
-00b3: c3                            ; ret
-00b4: 48 c7 c0 ff ff ff ff          ; fail: mov rax, -1
-00bb: c3                            ; ret
+0000: 48 83 fe 02
+0004: 0f 82 aa 00 00 00
+000a: 31 c0
+000c: 45 31 d2
+000f: 45 31 db
+0012: 49 b8 00 00 00 00 fa 6c ff 03
+001c: 49 b9 fe ff ff c7 ff ff ff 57
+0026: 48 39 f0
+0029: 0f 83 85 00 00 00
+002f: 0f b6 0c 07
+0033: 41 83 fa 02
+0037: 74 4a
+0039: 41 83 fa 03
+003d: 74 62
+003f: 41 83 fa 04
+0043: 74 66
+0045: 45 85 d2
+0048: 75 0a
+004a: 83 f9 0d
+004d: 75 0f
+004f: 41 b2 04
+0052: eb 48
+0054: 83 f9 3a
+0057: 75 05
+0059: 41 b2 02
+005c: eb 3e
+005e: 83 f9 7f
+0061: 73 51
+0063: 4c 89 c2
+0066: 83 f9 40
+0069: 72 03
+006b: 4c 89 ca
+006e: 48 d3 ea
+0071: 83 e2 01
+0074: 74 3e
+0076: 45 85 d2
+0079: 75 21
+007b: 49 ff c3
+007e: 41 b2 01
+0081: eb 19
+0083: 83 f9 0d
+0086: 75 05
+0088: 41 b2 03
+008b: eb 0f
+008d: 83 f9 7f
+0090: 74 22
+0092: 83 f9 20
+0095: 73 05
+0097: 83 f9 09
+009a: 75 18
+009c: 48 ff c0
+009f: eb 85
+00a1: 83 f9 0a
+00a4: 75 0e
+00a6: 45 31 d2
+00a9: eb f1
+00ab: 83 f9 0a
+00ae: 75 04
+00b0: 4c 89 d8
+00b3: c3
+00b4: 48 c7 c0 ff ff ff ff
+00bb: c3

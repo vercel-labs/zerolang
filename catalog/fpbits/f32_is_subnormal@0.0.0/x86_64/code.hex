@@ -1,11 +1,11 @@
 ; fpbits/f32_is_subnormal (linux-x86_64, zerolang-leaf-v1)
 ; rdi = bits (u32) -> rax = 1 if IEEE 754 binary32 bits represent a subnormal (1 <= (bits & 0x7fffffff) <= 0x007fffff), else 0
-0000: 89 f8          ; mov eax, edi
-0002: 25 ff ff ff 7f ; and eax, 0x7fffffff
-0007: 83 e8 01       ; sub eax, 1
-000a: 3d fe ff 7f 00 ; cmp eax, 0x007ffffe
-000f: 77 06          ; ja ret0
-0011: b8 01 00 00 00 ; mov eax, 1
-0016: c3             ; ret
-0017: 31 c0          ; ret0: xor eax, eax
-0019: c3             ; ret
+0000: 89 f8
+0002: 25 ff ff ff 7f
+0007: 83 e8 01
+000a: 3d fe ff 7f 00
+000f: 77 06
+0011: b8 01 00 00 00
+0016: c3
+0017: 31 c0
+0019: c3

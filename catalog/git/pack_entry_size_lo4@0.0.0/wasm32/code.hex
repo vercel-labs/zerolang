@@ -13,4 +13,4 @@
 003c: 0a 09                                                             ; code section (9 bytes)
 003e: 01 07                                                             ; 1 body (7 bytes)
 0040: 00                                                                ; 0 locals (1B)
-0041: 20 00 42 0f 83 0b                                                 ; b0 & 0x0f (6B)
+0041: 20 00 42 0f 83 0b

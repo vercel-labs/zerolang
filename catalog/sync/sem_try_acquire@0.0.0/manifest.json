@@ -103,9 +103,9 @@
       "files": {
         "intent.md": "sha256:ada317404f331ca92785645f24803a45a34b954b58a5db900227dbcd09e397db",
         "tests/public.json": "sha256:0629ef195499e9d91577ed52f3d23b7b92a378fc698035d5384d317ea8e432a3",
-        "x86_64/code.hex": "sha256:a95f4d5d61436bb955d0c59bd93f13d93dabd293e539e1ac8bb621518a744635"
+        "x86_64/code.hex": "sha256:91b7d95dc84b6d2ece1387c1a2c625514ffe7baed849c065aafec4473fd1892e"
       },
-      "bundle_digest": "sha256:aef0ac6d25203a75c5e546437d0dac8593e46597b90ca9a82f6207a5e6f95ba7",
+      "bundle_digest": "sha256:eb2c1fb4a4c9425254984d9ab8d72a4650d25b1953c17b2a4fc299ef31df53cf",
       "tests_digest": "sha256:4bf34f83360c01e6c16464477040dc8253b1a9921586acb64efb39327eb69817"
     },
     "arm64": {
@@ -220,11 +220,11 @@
       },
       "proof_notes": "Atomic arm64 (zerolang-func-arm64-v2+atomic, align=8, stack_bytes=0): verified by verifyLeaf + verifyLeafIr (natural 8-byte alignment, bounded ldaxr/stlxr + yield LL/SC loop, acquire-load / release-store ordering) and multithreaded native pthreads stress tests.",
       "files": {
-        "arm64/code.hex": "sha256:1c651beb71d7398859fbdbd7a145eb5729fb03a5012b1257efa476cb07dd4d59",
+        "arm64/code.hex": "sha256:a9d0daa0d84947b0e4e45906ae03c5325e7574ee68dcf3ee3874418e20635da6",
         "intent.md": "sha256:ada317404f331ca92785645f24803a45a34b954b58a5db900227dbcd09e397db",
         "tests/public.json": "sha256:0629ef195499e9d91577ed52f3d23b7b92a378fc698035d5384d317ea8e432a3"
       },
-      "bundle_digest": "sha256:8b89706912370488fbeb3ed4bf8c3aa4b2a1c640d576f1a9ee5791655a4a041e",
+      "bundle_digest": "sha256:16dfbad40e37dcbfd233e849e3a2f33f90dea0ec18377b96c7c33f14bfb4a91b",
       "tests_digest": "sha256:4bf34f83360c01e6c16464477040dc8253b1a9921586acb64efb39327eb69817"
     },
     "wasm32": {
@@ -273,11 +273,11 @@
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, straight-line, unshared wasm32 linear memory): bit-exact memory-coupled state transition, bounds guard, and frame_outside safety matching wasm32/spec.json across all inputs.",
       "files": {
         "intent.md": "sha256:ada317404f331ca92785645f24803a45a34b954b58a5db900227dbcd09e397db",
-        "wasm32/code.hex": "sha256:a35a6243f192a39b863d44c96015119ecb28918078f6a69a3dd50864f8728fd3",
+        "wasm32/code.hex": "sha256:e625c8988a1ba583808477fb42310e51a6c67aa9304a7d2653eb3a44346291a8",
         "wasm32/spec.json": "sha256:4cc6b44a9116994be65999b7a9f48738d4ef1e4768f44492f903fef7164c1b68",
         "wasm32/tests/public.json": "sha256:7c5bf7282fb61547ee9309b0b3b065ffab46cdba90477aebbe2ae8f5c6c096e6"
       },
-      "bundle_digest": "sha256:e70d4797064f5da60c5abf004622e7a8a1cdee9bcec2c291ddca61eb0be15cb0",
+      "bundle_digest": "sha256:8d315780ac2ebf915ac158173ed9df358c13260d19ce2eca4f3d518137444857",
       "tests_digest": "sha256:e54d4f25ad0b22fb0c2a3f9bfb22ef1db1932e94313f00007bdc180e4b6efbfd"
     }
   }

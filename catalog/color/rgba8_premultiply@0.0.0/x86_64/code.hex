@@ -1,35 +1,35 @@
-0000: 45 31 c0              ; xor r8d, r8d
-0003: 49 39 d0              ; loop: cmp r8, rdx
-0006: 73 62                 ; jae ok
-0008: 44 0f b6 4e 03        ; movzx r9d, byte [rsi+3]
-000d: 44 88 4f 03           ; mov byte [rdi+3], r9b
-0011: 0f b6 06              ; movzx eax, byte [rsi]
-0014: 41 0f af c1           ; imul eax, r9d
-0018: 83 c0 7f              ; add eax, 127
-001b: 89 c1                 ; mov ecx, eax
-001d: c1 e9 08              ; shr ecx, 8
-0020: 8d 44 08 01           ; lea eax, [rax+rcx+1]
-0024: c1 e8 08              ; shr eax, 8
-0027: 88 07                 ; mov byte [rdi], al
-0029: 0f b6 46 01           ; movzx eax, byte [rsi+1]
-002d: 41 0f af c1           ; imul eax, r9d
-0031: 83 c0 7f              ; add eax, 127
-0034: 89 c1                 ; mov ecx, eax
-0036: c1 e9 08              ; shr ecx, 8
-0039: 8d 44 08 01           ; lea eax, [rax+rcx+1]
-003d: c1 e8 08              ; shr eax, 8
-0040: 88 47 01              ; mov byte [rdi+1], al
-0043: 0f b6 46 02           ; movzx eax, byte [rsi+2]
-0047: 41 0f af c1           ; imul eax, r9d
-004b: 83 c0 7f              ; add eax, 127
-004e: 89 c1                 ; mov ecx, eax
-0050: c1 e9 08              ; shr ecx, 8
-0053: 8d 44 08 01           ; lea eax, [rax+rcx+1]
-0057: c1 e8 08              ; shr eax, 8
-005a: 88 47 02              ; mov byte [rdi+2], al
-005d: 48 83 c6 04           ; add rsi, 4
-0061: 48 83 c7 04           ; add rdi, 4
-0065: 49 ff c0              ; inc r8
-0068: eb 99                 ; jmp loop
-006a: 31 c0                 ; ok: xor eax, eax
-006c: c3                    ; ret
+0000: 45 31 c0
+0003: 49 39 d0
+0006: 73 62
+0008: 44 0f b6 4e 03
+000d: 44 88 4f 03
+0011: 0f b6 06
+0014: 41 0f af c1
+0018: 83 c0 7f
+001b: 89 c1
+001d: c1 e9 08
+0020: 8d 44 08 01
+0024: c1 e8 08
+0027: 88 07
+0029: 0f b6 46 01
+002d: 41 0f af c1
+0031: 83 c0 7f
+0034: 89 c1
+0036: c1 e9 08
+0039: 8d 44 08 01
+003d: c1 e8 08
+0040: 88 47 01
+0043: 0f b6 46 02
+0047: 41 0f af c1
+004b: 83 c0 7f
+004e: 89 c1
+0050: c1 e9 08
+0053: 8d 44 08 01
+0057: c1 e8 08
+005a: 88 47 02
+005d: 48 83 c6 04
+0061: 48 83 c7 04
+0065: 49 ff c0
+0068: eb 99
+006a: 31 c0
+006c: c3

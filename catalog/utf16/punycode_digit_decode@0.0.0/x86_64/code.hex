@@ -1,15 +1,15 @@
 ; utf16/punycode_digit_decode (linux-x86_64, zerolang-leaf-v1)
 ; rdi = ch (0..255) -> rax = RFC 3492 base-36 digit ('a'..'z'/'A'..'Z' -> 0..25, '0'..'9' -> 26..35), else -1
-0000: 89 f8    ; mov eax, edi
-0002: 83 c8 20 ; or eax, 0x20
-0005: 83 e8 61 ; sub eax, 0x61
-0008: 83 f8 19 ; cmp eax, 25
-000b: 76 11    ; jbe done
-000d: 8d 47 d0 ; lea eax, [rdi - 0x30]
-0010: 83 f8 09 ; cmp eax, 9
-0013: 77 04    ; ja fail
-0015: 83 c0 1a ; add eax, 26
-0018: c3       ; ret
-0019: 31 c0    ; fail: xor eax, eax
-001b: 48 ff c8 ; dec rax
-001e: c3       ; done: ret
+0000: 89 f8
+0002: 83 c8 20
+0005: 83 e8 61
+0008: 83 f8 19
+000b: 76 11
+000d: 8d 47 d0
+0010: 83 f8 09
+0013: 77 04
+0015: 83 c0 1a
+0018: c3
+0019: 31 c0
+001b: 48 ff c8
+001e: c3

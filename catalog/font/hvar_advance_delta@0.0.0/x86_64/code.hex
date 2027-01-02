@@ -3,574 +3,574 @@
 ; -> rax=rounded advance delta (i32 range) or -2147483649 (-0x80000001)
 ; Stack: 6 pushes (48B) + sub rsp, 56 = 104B:
 ; [rsp+0]=regAbs, [rsp+8]=reg_cnt, [rsp+16]=ridx_base, [rsp+24]=wdc, [rsp+32]=total_q14, [rsp+40]=row_ptr, [rsp+48]=ivsOff
-0000: 53                            ; push rbx
-0001: 55                            ; push rbp
-0002: 41 54                         ; push r12
-0004: 41 55                         ; push r13
-0006: 41 56                         ; push r14
-0008: 41 57                         ; push r15
-000a: 48 83 ec 38                   ; sub rsp, 56
-000e: 49 89 cc                      ; mov r12, rcx
-0011: 4d 89 c5                      ; mov r13, r8
-0014: 48 83 fe 14                   ; cmp rsi, 20
-0018: 0f 82 2e 08 00 00             ; jb bad (0x84c)
-001e: 48 81 fa ff ff 00 00          ; cmp rdx, 65535
-0025: 0f 87 21 08 00 00             ; ja bad (0x84c)
-002b: 49 83 fd 40                   ; cmp r13, 64
-002f: 0f 87 17 08 00 00             ; ja bad (0x84c)
+0000: 53
+0001: 55
+0002: 41 54
+0004: 41 55
+0006: 41 56
+0008: 41 57
+000a: 48 83 ec 38
+000e: 49 89 cc
+0011: 4d 89 c5
+0014: 48 83 fe 14
+0018: 0f 82 2e 08 00 00
+001e: 48 81 fa ff ff 00 00
+0025: 0f 87 21 08 00 00
+002b: 49 83 fd 40
+002f: 0f 87 17 08 00 00
 ; validate coords[0..axis_count] in [-16384, +16384]
-0035: 4d 85 ed                      ; test r13, r13
-0038: 74 28                         ; jz coords_ok (0x62)
-003a: 45 31 c9                      ; xor r9d, r9d
-003d: 4b 0f bf 04 4c                ; cv_loop: movsx rax, word [r12 + r9*2]
-0042: 48 3d 00 c0 ff ff             ; cmp rax, -16384
-0048: 0f 8c fe 07 00 00             ; jl bad (0x84c)
-004e: 48 3d 00 40 00 00             ; cmp rax, 16384
-0054: 0f 8f f2 07 00 00             ; jg bad (0x84c)
-005a: 49 ff c1                      ; inc r9
-005d: 4d 39 e9                      ; cmp r9, r13
-0060: 72 db                         ; jb cv_loop (0x3d)
+0035: 4d 85 ed
+0038: 74 28
+003a: 45 31 c9
+003d: 4b 0f bf 04 4c
+0042: 48 3d 00 c0 ff ff
+0048: 0f 8c fe 07 00 00
+004e: 48 3d 00 40 00 00
+0054: 0f 8f f2 07 00 00
+005a: 49 ff c1
+005d: 4d 39 e9
+0060: 72 db
 ; coords_ok: (0x0062) check HVAR major==1, minor==0
-0062: 0f b6 07                      ; movzx eax, byte [rdi]
-0065: c1 e0 08                      ; shl eax, 8
-0068: 44 0f b6 47 01                ; movzx r8d, byte [rdi + 1]
-006d: 44 09 c0                      ; or eax, r8d
-0070: 83 f8 01                      ; cmp eax, 1
-0073: 0f 85 d3 07 00 00             ; jne bad (0x84c)
-0079: 0f b6 47 02                   ; movzx eax, byte [rdi + 2]
-007d: c1 e0 08                      ; shl eax, 8
-0080: 44 0f b6 47 03                ; movzx r8d, byte [rdi + 3]
-0085: 44 09 c0                      ; or eax, r8d
-0088: 85 c0                         ; test eax, eax
-008a: 0f 85 bc 07 00 00             ; jnz bad (0x84c)
+0062: 0f b6 07
+0065: c1 e0 08
+0068: 44 0f b6 47 01
+006d: 44 09 c0
+0070: 83 f8 01
+0073: 0f 85 d3 07 00 00
+0079: 0f b6 47 02
+007d: c1 e0 08
+0080: 44 0f b6 47 03
+0085: 44 09 c0
+0088: 85 c0
+008a: 0f 85 bc 07 00 00
 ; ivsOff = u32be(buf+4) -> rbx; check 20 <= ivsOff <= len && ivsOff + 8 <= len
-0090: 0f b6 5f 04                   ; movzx ebx, byte [rdi + 4]
-0094: c1 e3 08                      ; shl ebx, 8
-0097: 0f b6 47 05                   ; movzx eax, byte [rdi + 5]
-009b: 09 c3                         ; or ebx, eax
-009d: c1 e3 08                      ; shl ebx, 8
-00a0: 0f b6 47 06                   ; movzx eax, byte [rdi + 6]
-00a4: 09 c3                         ; or ebx, eax
-00a6: c1 e3 08                      ; shl ebx, 8
-00a9: 0f b6 47 07                   ; movzx eax, byte [rdi + 7]
-00ad: 09 c3                         ; or ebx, eax
-00af: 48 83 fb 14                   ; cmp rbx, 20
-00b3: 0f 82 93 07 00 00             ; jb bad (0x84c)
-00b9: 48 39 f3                      ; cmp rbx, rsi
-00bc: 0f 87 8a 07 00 00             ; ja bad (0x84c)
-00c2: 48 8d 43 08                   ; lea rax, [rbx + 8]
-00c6: 48 39 f0                      ; cmp rax, rsi
-00c9: 0f 87 7d 07 00 00             ; ja bad (0x84c)
-00cf: 48 89 5c 24 30                ; mov [rsp + 48], rbx
+0090: 0f b6 5f 04
+0094: c1 e3 08
+0097: 0f b6 47 05
+009b: 09 c3
+009d: c1 e3 08
+00a0: 0f b6 47 06
+00a4: 09 c3
+00a6: c1 e3 08
+00a9: 0f b6 47 07
+00ad: 09 c3
+00af: 48 83 fb 14
+00b3: 0f 82 93 07 00 00
+00b9: 48 39 f3
+00bc: 0f 87 8a 07 00 00
+00c2: 48 8d 43 08
+00c6: 48 39 f0
+00c9: 0f 87 7d 07 00 00
+00cf: 48 89 5c 24 30
 ; advOff = u32be(buf+8) -> rbx
-00d4: 0f b6 5f 08                   ; movzx ebx, byte [rdi + 8]
-00d8: c1 e3 08                      ; shl ebx, 8
-00db: 0f b6 47 09                   ; movzx eax, byte [rdi + 9]
-00df: 09 c3                         ; or ebx, eax
-00e1: c1 e3 08                      ; shl ebx, 8
-00e4: 0f b6 47 0a                   ; movzx eax, byte [rdi + 10]
-00e8: 09 c3                         ; or ebx, eax
-00ea: c1 e3 08                      ; shl ebx, 8
-00ed: 0f b6 47 0b                   ; movzx eax, byte [rdi + 11]
-00f1: 09 c3                         ; or ebx, eax
-00f3: 48 85 db                      ; test rbx, rbx
-00f6: 75 0b                         ; jnz parse_dsim (0x103)
-00f8: 45 31 f6                      ; xor r14d, r14d
-00fb: 49 89 d7                      ; mov r15, rdx
-00fe: e9 c9 01 00 00                ; jmp ivs_start (0x2cc)
+00d4: 0f b6 5f 08
+00d8: c1 e3 08
+00db: 0f b6 47 09
+00df: 09 c3
+00e1: c1 e3 08
+00e4: 0f b6 47 0a
+00e8: 09 c3
+00ea: c1 e3 08
+00ed: 0f b6 47 0b
+00f1: 09 c3
+00f3: 48 85 db
+00f6: 75 0b
+00f8: 45 31 f6
+00fb: 49 89 d7
+00fe: e9 c9 01 00 00
 ; parse_dsim: (0x0103)
-0103: 48 39 f3                      ; cmp rbx, rsi
-0106: 0f 87 40 07 00 00             ; ja bad (0x84c)
-010c: 48 8d 43 04                   ; lea rax, [rbx + 4]
-0110: 48 39 f0                      ; cmp rax, rsi
-0113: 0f 87 33 07 00 00             ; ja bad (0x84c)
-0119: 49 89 d8                      ; mov r8, rbx
-011c: 49 39 f0                      ; cmp r8, rsi
-011f: 0f 83 27 07 00 00             ; jae bad (0x84c)
-0125: 42 0f b6 2c 07                ; movzx ebp, byte [rdi + r8]  ; fmt
-012a: 49 ff c0                      ; inc r8
-012d: 49 39 f0                      ; cmp r8, rsi
-0130: 0f 83 16 07 00 00             ; jae bad (0x84c)
-0136: 46 0f b6 0c 07                ; movzx r9d, byte [rdi + r8]  ; ef
-013b: 41 f7 c1 c0 00 00 00          ; test r9d, 0xc0
-0142: 0f 85 04 07 00 00             ; jnz bad (0x84c)
-0148: 44 89 c9                      ; mov ecx, r9d
-014b: 83 e1 0f                      ; and ecx, 15
-014e: ff c1                         ; inc ecx                     ; ib (1..16)
-0150: 41 c1 e9 04                   ; shr r9d, 4
-0154: 41 83 e1 03                   ; and r9d, 3
-0158: 41 ff c1                      ; inc r9d                     ; es (1..4)
-015b: 49 ff c0                      ; inc r8                      ; r8 = advOff + 2
-015e: 85 ed                         ; test ebp, ebp
-0160: 75 2e                         ; jnz dsim_f1 (0x190)
+0103: 48 39 f3
+0106: 0f 87 40 07 00 00
+010c: 48 8d 43 04
+0110: 48 39 f0
+0113: 0f 87 33 07 00 00
+0119: 49 89 d8
+011c: 49 39 f0
+011f: 0f 83 27 07 00 00
+0125: 42 0f b6 2c 07
+012a: 49 ff c0
+012d: 49 39 f0
+0130: 0f 83 16 07 00 00
+0136: 46 0f b6 0c 07
+013b: 41 f7 c1 c0 00 00 00
+0142: 0f 85 04 07 00 00
+0148: 44 89 c9
+014b: 83 e1 0f
+014e: ff c1
+0150: 41 c1 e9 04
+0154: 41 83 e1 03
+0158: 41 ff c1
+015b: 49 ff c0
+015e: 85 ed
+0160: 75 2e
 ; fmt == 0: hdr(r11)=4, mc(r10)=u16be(advOff+2)
-0162: 41 bb 04 00 00 00             ; mov r11d, 4
-0168: 49 39 f0                      ; cmp r8, rsi
-016b: 0f 83 db 06 00 00             ; jae bad (0x84c)
-0171: 46 0f b6 14 07                ; movzx r10d, byte [rdi + r8]
-0176: 49 ff c0                      ; inc r8
-0179: 49 39 f0                      ; cmp r8, rsi
-017c: 0f 83 ca 06 00 00             ; jae bad (0x84c)
-0182: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-0187: 41 c1 e2 08                   ; shl r10d, 8
-018b: 41 09 c2                      ; or r10d, eax
-018e: eb 72                         ; jmp dsim_have_mc (0x202)
+0162: 41 bb 04 00 00 00
+0168: 49 39 f0
+016b: 0f 83 db 06 00 00
+0171: 46 0f b6 14 07
+0176: 49 ff c0
+0179: 49 39 f0
+017c: 0f 83 ca 06 00 00
+0182: 42 0f b6 04 07
+0187: 41 c1 e2 08
+018b: 41 09 c2
+018e: eb 72
 ; dsim_f1: (0x0190) -- note 0160 jnz: 0x190 - 0x162 = 0x2e!
-0190: 83 fd 01                      ; cmp ebp, 1
-0193: 0f 85 b3 06 00 00             ; jne bad (0x84c)
-0199: 48 8d 43 06                   ; lea rax, [rbx + 6]
-019d: 48 39 f0                      ; cmp rax, rsi
-01a0: 0f 87 a6 06 00 00             ; ja bad (0x84c)
-01a6: 41 bb 06 00 00 00             ; mov r11d, 6
-01ac: 49 39 f0                      ; cmp r8, rsi
-01af: 0f 83 97 06 00 00             ; jae bad (0x84c)
-01b5: 46 0f b6 14 07                ; movzx r10d, byte [rdi + r8]
-01ba: 49 ff c0                      ; inc r8
-01bd: 49 39 f0                      ; cmp r8, rsi
-01c0: 0f 83 86 06 00 00             ; jae bad (0x84c)
-01c6: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-01cb: 41 c1 e2 08                   ; shl r10d, 8
-01cf: 41 09 c2                      ; or r10d, eax
-01d2: 49 ff c0                      ; inc r8
-01d5: 49 39 f0                      ; cmp r8, rsi
-01d8: 0f 83 6e 06 00 00             ; jae bad (0x84c)
-01de: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-01e3: 41 c1 e2 08                   ; shl r10d, 8
-01e7: 41 09 c2                      ; or r10d, eax
-01ea: 49 ff c0                      ; inc r8
-01ed: 49 39 f0                      ; cmp r8, rsi
-01f0: 0f 83 56 06 00 00             ; jae bad (0x84c)
-01f6: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-01fb: 41 c1 e2 08                   ; shl r10d, 8
-01ff: 41 09 c2                      ; or r10d, eax
+0190: 83 fd 01
+0193: 0f 85 b3 06 00 00
+0199: 48 8d 43 06
+019d: 48 39 f0
+01a0: 0f 87 a6 06 00 00
+01a6: 41 bb 06 00 00 00
+01ac: 49 39 f0
+01af: 0f 83 97 06 00 00
+01b5: 46 0f b6 14 07
+01ba: 49 ff c0
+01bd: 49 39 f0
+01c0: 0f 83 86 06 00 00
+01c6: 42 0f b6 04 07
+01cb: 41 c1 e2 08
+01cf: 41 09 c2
+01d2: 49 ff c0
+01d5: 49 39 f0
+01d8: 0f 83 6e 06 00 00
+01de: 42 0f b6 04 07
+01e3: 41 c1 e2 08
+01e7: 41 09 c2
+01ea: 49 ff c0
+01ed: 49 39 f0
+01f0: 0f 83 56 06 00 00
+01f6: 42 0f b6 04 07
+01fb: 41 c1 e2 08
+01ff: 41 09 c2
 ; dsim_have_mc: (0x0202) -- note 018e jmp: 0x202 - 0x190 = 0x72!
-0202: 4d 85 d2                      ; test r10, r10
-0205: 0f 84 41 06 00 00             ; jz bad (0x84c)
-020b: 49 39 f2                      ; cmp r10, rsi
-020e: 0f 87 38 06 00 00             ; ja bad (0x84c)
-0214: 4d 89 d0                      ; mov r8, r10
-0217: 4d 0f af c1                   ; imul r8, r9
-021b: 4d 01 d8                      ; add r8, r11
-021e: 49 01 d8                      ; add r8, rbx
-0221: 49 39 f0                      ; cmp r8, rsi
-0224: 0f 87 22 06 00 00             ; ja bad (0x84c)
+0202: 4d 85 d2
+0205: 0f 84 41 06 00 00
+020b: 49 39 f2
+020e: 0f 87 38 06 00 00
+0214: 4d 89 d0
+0217: 4d 0f af c1
+021b: 4d 01 d8
+021e: 49 01 d8
+0221: 49 39 f0
+0224: 0f 87 22 06 00 00
 ; eff = min(gid, mc-1); off = advOff + hdr + eff * es -> r8
-022a: 4d 8d 42 ff                   ; lea r8, [r10 - 1]
-022e: 4c 39 c2                      ; cmp rdx, r8
-0231: 4c 0f 42 c2                   ; cmovb r8, rdx
-0235: 4d 0f af c1                   ; imul r8, r9
-0239: 4d 01 d8                      ; add r8, r11
-023c: 49 01 d8                      ; add r8, rbx
+022a: 4d 8d 42 ff
+022e: 4c 39 c2
+0231: 4c 0f 42 c2
+0235: 4d 0f af c1
+0239: 4d 01 d8
+023c: 49 01 d8
 ; read es bytes big-endian into r10d
-023f: 49 39 f0                      ; cmp r8, rsi
-0242: 0f 83 04 06 00 00             ; jae bad (0x84c)
-0248: 46 0f b6 14 07                ; movzx r10d, byte [rdi + r8]
-024d: 41 83 f9 02                   ; cmp r9d, 2
-0251: 72 54                         ; jb dsim_split (0x2a7)
-0253: 49 ff c0                      ; inc r8
-0256: 49 39 f0                      ; cmp r8, rsi
-0259: 0f 83 ed 05 00 00             ; jae bad (0x84c)
-025f: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-0264: 41 c1 e2 08                   ; shl r10d, 8
-0268: 41 09 c2                      ; or r10d, eax
-026b: 41 83 f9 03                   ; cmp r9d, 3
-026f: 72 36                         ; jb dsim_split (0x2a7)
-0271: 49 ff c0                      ; inc r8
-0274: 49 39 f0                      ; cmp r8, rsi
-0277: 0f 83 cf 05 00 00             ; jae bad (0x84c)
-027d: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-0282: 41 c1 e2 08                   ; shl r10d, 8
-0286: 41 09 c2                      ; or r10d, eax
-0289: 41 83 f9 04                   ; cmp r9d, 4
-028d: 72 18                         ; jb dsim_split (0x2a7)
-028f: 49 ff c0                      ; inc r8
-0292: 49 39 f0                      ; cmp r8, rsi
-0295: 0f 83 b1 05 00 00             ; jae bad (0x84c)
-029b: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-02a0: 41 c1 e2 08                   ; shl r10d, 8
-02a4: 41 09 c2                      ; or r10d, eax
+023f: 49 39 f0
+0242: 0f 83 04 06 00 00
+0248: 46 0f b6 14 07
+024d: 41 83 f9 02
+0251: 72 54
+0253: 49 ff c0
+0256: 49 39 f0
+0259: 0f 83 ed 05 00 00
+025f: 42 0f b6 04 07
+0264: 41 c1 e2 08
+0268: 41 09 c2
+026b: 41 83 f9 03
+026f: 72 36
+0271: 49 ff c0
+0274: 49 39 f0
+0277: 0f 83 cf 05 00 00
+027d: 42 0f b6 04 07
+0282: 41 c1 e2 08
+0286: 41 09 c2
+0289: 41 83 f9 04
+028d: 72 18
+028f: 49 ff c0
+0292: 49 39 f0
+0295: 0f 83 b1 05 00 00
+029b: 42 0f b6 04 07
+02a0: 41 c1 e2 08
+02a4: 41 09 c2
 ; dsim_split: (0x02a7) -- adjust jb targets above to 0x2a7!
-02a7: 4d 89 d6                      ; mov r14, r10
-02aa: 49 d3 ee                      ; shr r14, cl                 ; outer
-02ad: 49 81 fe ff ff 00 00          ; cmp r14, 65535
-02b4: 0f 87 92 05 00 00             ; ja bad (0x84c)
-02ba: 41 b8 01 00 00 00             ; mov r8d, 1
-02c0: 49 d3 e0                      ; shl r8, cl
-02c3: 49 ff c8                      ; dec r8
-02c6: 4d 89 d7                      ; mov r15, r10
-02c9: 4d 21 c7                      ; and r15, r8                 ; inner
+02a7: 4d 89 d6
+02aa: 49 d3 ee
+02ad: 49 81 fe ff ff 00 00
+02b4: 0f 87 92 05 00 00
+02ba: 41 b8 01 00 00 00
+02c0: 49 d3 e0
+02c3: 49 ff c8
+02c6: 4d 89 d7
+02c9: 4d 21 c7
 ; ivs_start: (0x02cc) -- adjust 00fe jmp target to 0x2cc!
 ; read IVS header at r8 = [rsp + 48]: fmt==1, regRel->rbx, dataCnt->rax
-02cc: 4c 8b 44 24 30                ; mov r8, [rsp + 48]
-02d1: 49 39 f0                      ; cmp r8, rsi
-02d4: 0f 83 72 05 00 00             ; jae bad (0x84c)
-02da: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-02df: 49 ff c0                      ; inc r8
-02e2: 49 39 f0                      ; cmp r8, rsi
-02e5: 0f 83 61 05 00 00             ; jae bad (0x84c)
-02eb: 46 0f b6 0c 07                ; movzx r9d, byte [rdi + r8]
-02f0: c1 e0 08                      ; shl eax, 8
-02f3: 44 09 c8                      ; or eax, r9d
-02f6: 83 f8 01                      ; cmp eax, 1
-02f9: 0f 85 4d 05 00 00             ; jne bad (0x84c)
+02cc: 4c 8b 44 24 30
+02d1: 49 39 f0
+02d4: 0f 83 72 05 00 00
+02da: 42 0f b6 04 07
+02df: 49 ff c0
+02e2: 49 39 f0
+02e5: 0f 83 61 05 00 00
+02eb: 46 0f b6 0c 07
+02f0: c1 e0 08
+02f3: 44 09 c8
+02f6: 83 f8 01
+02f9: 0f 85 4d 05 00 00
 ; regRel = u32be(ivsOff + 2) -> rbx
-02ff: 49 ff c0                      ; inc r8
-0302: 49 39 f0                      ; cmp r8, rsi
-0305: 0f 83 41 05 00 00             ; jae bad (0x84c)
-030b: 42 0f b6 1c 07                ; movzx ebx, byte [rdi + r8]
-0310: 49 ff c0                      ; inc r8
-0313: 49 39 f0                      ; cmp r8, rsi
-0316: 0f 83 30 05 00 00             ; jae bad (0x84c)
-031c: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-0321: c1 e3 08                      ; shl ebx, 8
-0324: 09 c3                         ; or ebx, eax
-0326: 49 ff c0                      ; inc r8
-0329: 49 39 f0                      ; cmp r8, rsi
-032c: 0f 83 1a 05 00 00             ; jae bad (0x84c)
-0332: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-0337: c1 e3 08                      ; shl ebx, 8
-033a: 09 c3                         ; or ebx, eax
-033c: 49 ff c0                      ; inc r8
-033f: 49 39 f0                      ; cmp r8, rsi
-0342: 0f 83 04 05 00 00             ; jae bad (0x84c)
-0348: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-034d: c1 e3 08                      ; shl ebx, 8
-0350: 09 c3                         ; or ebx, eax
-0352: 48 39 f3                      ; cmp rbx, rsi
-0355: 0f 87 f1 04 00 00             ; ja bad (0x84c)
-035b: 48 03 5c 24 30                ; add rbx, [rsp + 48]         ; regAbs = ivsOff + regRel
-0360: 48 39 f3                      ; cmp rbx, rsi
-0363: 0f 87 e3 04 00 00             ; ja bad (0x84c)
-0369: 48 8d 43 04                   ; lea rax, [rbx + 4]
-036d: 48 39 f0                      ; cmp rax, rsi
-0370: 0f 87 d6 04 00 00             ; ja bad (0x84c)
-0376: 48 89 1c 24                   ; mov [rsp], rbx
+02ff: 49 ff c0
+0302: 49 39 f0
+0305: 0f 83 41 05 00 00
+030b: 42 0f b6 1c 07
+0310: 49 ff c0
+0313: 49 39 f0
+0316: 0f 83 30 05 00 00
+031c: 42 0f b6 04 07
+0321: c1 e3 08
+0324: 09 c3
+0326: 49 ff c0
+0329: 49 39 f0
+032c: 0f 83 1a 05 00 00
+0332: 42 0f b6 04 07
+0337: c1 e3 08
+033a: 09 c3
+033c: 49 ff c0
+033f: 49 39 f0
+0342: 0f 83 04 05 00 00
+0348: 42 0f b6 04 07
+034d: c1 e3 08
+0350: 09 c3
+0352: 48 39 f3
+0355: 0f 87 f1 04 00 00
+035b: 48 03 5c 24 30
+0360: 48 39 f3
+0363: 0f 87 e3 04 00 00
+0369: 48 8d 43 04
+036d: 48 39 f0
+0370: 0f 87 d6 04 00 00
+0376: 48 89 1c 24
 ; dataCnt = u16be(ivsOff + 6) -> eax
-037a: 49 ff c0                      ; inc r8
-037d: 49 39 f0                      ; cmp r8, rsi
-0380: 0f 83 c6 04 00 00             ; jae bad (0x84c)
-0386: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-038b: 49 ff c0                      ; inc r8
-038e: 49 39 f0                      ; cmp r8, rsi
-0391: 0f 83 b5 04 00 00             ; jae bad (0x84c)
-0397: 46 0f b6 0c 07                ; movzx r9d, byte [rdi + r8]
-039c: c1 e0 08                      ; shl eax, 8
-039f: 44 09 c8                      ; or eax, r9d
-03a2: 49 39 c6                      ; cmp r14, rax
-03a5: 0f 83 a1 04 00 00             ; jae bad (0x84c)
-03ab: 48 c1 e0 02                   ; shl rax, 2
-03af: 48 03 44 24 30                ; add rax, [rsp + 48]
-03b4: 48 83 c0 08                   ; add rax, 8
-03b8: 48 39 f0                      ; cmp rax, rsi
-03bb: 0f 87 8b 04 00 00             ; ja bad (0x84c)
+037a: 49 ff c0
+037d: 49 39 f0
+0380: 0f 83 c6 04 00 00
+0386: 42 0f b6 04 07
+038b: 49 ff c0
+038e: 49 39 f0
+0391: 0f 83 b5 04 00 00
+0397: 46 0f b6 0c 07
+039c: c1 e0 08
+039f: 44 09 c8
+03a2: 49 39 c6
+03a5: 0f 83 a1 04 00 00
+03ab: 48 c1 e0 02
+03af: 48 03 44 24 30
+03b4: 48 83 c0 08
+03b8: 48 39 f0
+03bb: 0f 87 8b 04 00 00
 ; dataRel = u32be(ivsOff + 8 + outer*4) -> rbp
-03c1: 4d 89 f0                      ; mov r8, r14
-03c4: 49 c1 e0 02                   ; shl r8, 2
-03c8: 4c 03 44 24 30                ; add r8, [rsp + 48]
-03cd: 49 83 c0 08                   ; add r8, 8
-03d1: 49 39 f0                      ; cmp r8, rsi
-03d4: 0f 83 72 04 00 00             ; jae bad (0x84c)
-03da: 42 0f b6 2c 07                ; movzx ebp, byte [rdi + r8]
-03df: 49 ff c0                      ; inc r8
-03e2: 49 39 f0                      ; cmp r8, rsi
-03e5: 0f 83 61 04 00 00             ; jae bad (0x84c)
-03eb: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-03f0: c1 e5 08                      ; shl ebp, 8
-03f3: 09 c5                         ; or ebp, eax
-03f5: 49 ff c0                      ; inc r8
-03f8: 49 39 f0                      ; cmp r8, rsi
-03fb: 0f 83 4b 04 00 00             ; jae bad (0x84c)
-0401: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-0406: c1 e5 08                      ; shl ebp, 8
-0409: 09 c5                         ; or ebp, eax
-040b: 49 ff c0                      ; inc r8
-040e: 49 39 f0                      ; cmp r8, rsi
-0411: 0f 83 35 04 00 00             ; jae bad (0x84c)
-0417: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-041c: c1 e5 08                      ; shl ebp, 8
-041f: 09 c5                         ; or ebp, eax
-0421: 48 85 ed                      ; test rbp, rbp
-0424: 0f 84 1e 04 00 00             ; jz ret_zero (0x848)
-042a: 48 39 f5                      ; cmp rbp, rsi
-042d: 0f 87 19 04 00 00             ; ja bad (0x84c)
-0433: 48 03 6c 24 30                ; add rbp, [rsp + 48]         ; dataAbs = ivsOff + dataRel
-0438: 48 39 f5                      ; cmp rbp, rsi
-043b: 0f 87 0b 04 00 00             ; ja bad (0x84c)
-0441: 48 8d 45 06                   ; lea rax, [rbp + 6]
-0445: 48 39 f0                      ; cmp rax, rsi
-0448: 0f 87 fe 03 00 00             ; ja bad (0x84c)
-044e: 48 89 44 24 10                ; mov [rsp + 16], rax
+03c1: 4d 89 f0
+03c4: 49 c1 e0 02
+03c8: 4c 03 44 24 30
+03cd: 49 83 c0 08
+03d1: 49 39 f0
+03d4: 0f 83 72 04 00 00
+03da: 42 0f b6 2c 07
+03df: 49 ff c0
+03e2: 49 39 f0
+03e5: 0f 83 61 04 00 00
+03eb: 42 0f b6 04 07
+03f0: c1 e5 08
+03f3: 09 c5
+03f5: 49 ff c0
+03f8: 49 39 f0
+03fb: 0f 83 4b 04 00 00
+0401: 42 0f b6 04 07
+0406: c1 e5 08
+0409: 09 c5
+040b: 49 ff c0
+040e: 49 39 f0
+0411: 0f 83 35 04 00 00
+0417: 42 0f b6 04 07
+041c: c1 e5 08
+041f: 09 c5
+0421: 48 85 ed
+0424: 0f 84 1e 04 00 00
+042a: 48 39 f5
+042d: 0f 87 19 04 00 00
+0433: 48 03 6c 24 30
+0438: 48 39 f5
+043b: 0f 87 0b 04 00 00
+0441: 48 8d 45 06
+0445: 48 39 f0
+0448: 0f 87 fe 03 00 00
+044e: 48 89 44 24 10
 ; === Below is 100% identical to ivs_delta_eval/x86_64 (shifted by +0x2ee from 0x165 -> 0x453)! ===
-0453: 49 89 d8                      ; mov r8, rbx
-0456: 49 39 f0                      ; cmp r8, rsi
-0459: 0f 83 ed 03 00 00             ; jae bad (0x84c)
-045f: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-0464: 49 ff c0                      ; inc r8
-0467: 49 39 f0                      ; cmp r8, rsi
-046a: 0f 83 dc 03 00 00             ; jae bad (0x84c)
-0470: 46 0f b6 0c 07                ; movzx r9d, byte [rdi + r8]
-0475: c1 e0 08                      ; shl eax, 8
-0478: 44 09 c8                      ; or eax, r9d
-047b: 4c 39 e8                      ; cmp rax, r13
-047e: 0f 85 c8 03 00 00             ; jne bad (0x84c)
-0484: 49 ff c0                      ; inc r8
-0487: 49 39 f0                      ; cmp r8, rsi
-048a: 0f 83 bc 03 00 00             ; jae bad (0x84c)
-0490: 46 0f b6 0c 07                ; movzx r9d, byte [rdi + r8]
-0495: 49 ff c0                      ; inc r8
-0498: 49 39 f0                      ; cmp r8, rsi
-049b: 0f 83 ab 03 00 00             ; jae bad (0x84c)
-04a1: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-04a6: 41 c1 e1 08                   ; shl r9d, 8
-04aa: 41 09 c1                      ; or r9d, eax
-04ad: 41 81 e1 ff ff 00 00          ; and r9d, 65535
-04b4: 4c 89 4c 24 08                ; mov [rsp + 8], r9
-04b9: 4c 89 c8                      ; mov rax, r9
-04bc: 49 0f af c5                   ; imul rax, r13
-04c0: 49 89 c2                      ; mov r10, rax
-04c3: 48 d1 e0                      ; shl rax, 1
-04c6: 4c 01 d0                      ; add rax, r10
-04c9: 48 d1 e0                      ; shl rax, 1
-04cc: 48 01 d8                      ; add rax, rbx
-04cf: 48 83 c0 04                   ; add rax, 4
-04d3: 48 39 f0                      ; cmp rax, rsi
-04d6: 0f 87 70 03 00 00             ; ja bad (0x84c)
-04dc: 49 89 e8                      ; mov r8, rbp
-04df: 49 39 f0                      ; cmp r8, rsi
-04e2: 0f 83 64 03 00 00             ; jae bad (0x84c)
-04e8: 42 0f b6 1c 07                ; movzx ebx, byte [rdi + r8]
-04ed: 49 ff c0                      ; inc r8
-04f0: 49 39 f0                      ; cmp r8, rsi
-04f3: 0f 83 53 03 00 00             ; jae bad (0x84c)
-04f9: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-04fe: c1 e3 08                      ; shl ebx, 8
-0501: 09 c3                         ; or ebx, eax
-0503: 81 e3 ff ff 00 00             ; and ebx, 65535
-0509: 49 39 df                      ; cmp r15, rbx
-050c: 0f 83 3a 03 00 00             ; jae bad (0x84c)
-0512: 49 ff c0                      ; inc r8
-0515: 49 39 f0                      ; cmp r8, rsi
-0518: 0f 83 2e 03 00 00             ; jae bad (0x84c)
-051e: 46 0f b6 0c 07                ; movzx r9d, byte [rdi + r8]
-0523: 49 ff c0                      ; inc r8
-0526: 49 39 f0                      ; cmp r8, rsi
-0529: 0f 83 1d 03 00 00             ; jae bad (0x84c)
-052f: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-0534: 41 c1 e1 08                   ; shl r9d, 8
-0538: 41 09 c1                      ; or r9d, eax
-053b: 41 81 e1 ff ff 00 00          ; and r9d, 65535
-0542: 4c 89 4c 24 18                ; mov [rsp + 24], r9
-0547: 49 ff c0                      ; inc r8
-054a: 49 39 f0                      ; cmp r8, rsi
-054d: 0f 83 f9 02 00 00             ; jae bad (0x84c)
-0553: 46 0f b6 14 07                ; movzx r10d, byte [rdi + r8]
-0558: 49 ff c0                      ; inc r8
-055b: 49 39 f0                      ; cmp r8, rsi
-055e: 0f 83 e8 02 00 00             ; jae bad (0x84c)
-0564: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-0569: 41 c1 e2 08                   ; shl r10d, 8
-056d: 41 09 c2                      ; or r10d, eax
-0570: 41 81 e2 ff ff 00 00          ; and r10d, 65535
-0577: 49 81 fa 00 01 00 00          ; cmp r10, 256
-057e: 0f 87 c8 02 00 00             ; ja bad (0x84c)
-0584: 44 89 c8                      ; mov eax, r9d
-0587: 25 ff 7f 00 00                ; and eax, 32767
-058c: 4c 39 d0                      ; cmp rax, r10
-058f: 0f 87 b7 02 00 00             ; ja bad (0x84c)
-0595: 4c 01 d0                      ; add rax, r10
-0598: 66 41 85 c9                   ; test r9w, r9w
-059c: 79 03                         ; jns +3 (0x5a1)
-059e: 48 d1 e0                      ; shl rax, 1
-05a1: 4c 8b 44 24 10                ; mov r8, [rsp + 16]
-05a6: 4d 89 d1                      ; mov r9, r10
-05a9: 49 d1 e1                      ; shl r9, 1
-05ac: 4d 01 c8                      ; add r8, r9
-05af: 48 0f af d8                   ; imul rbx, rax
-05b3: 4c 01 c3                      ; add rbx, r8
-05b6: 48 39 f3                      ; cmp rbx, rsi
-05b9: 0f 87 8d 02 00 00             ; ja bad (0x84c)
-05bf: 4c 0f af f8                   ; imul r15, rax
-05c3: 4d 01 f8                      ; add r8, r15
-05c6: 4c 89 44 24 28                ; mov [rsp + 40], r8
-05cb: 4d 89 d7                      ; mov r15, r10
-05ce: 4d 85 ff                      ; test r15, r15
-05d1: 0f 84 71 02 00 00             ; jz ret_zero (0x848)
-05d7: 48 c7 44 24 20 00 00 00 00    ; mov qword [rsp + 32], 0
-05e0: 45 31 f6                      ; xor r14d, r14d
-05e3: 4c 8b 44 24 28                ; outer_loop: mov r8, [rsp + 40]
-05e8: 4c 8b 4c 24 18                ; mov r9, [rsp + 24]
-05ed: 44 89 c8                      ; mov eax, r9d
-05f0: c1 e8 0f                      ; shr eax, 15
-05f3: 41 81 e1 ff 7f 00 00          ; and r9d, 32767
-05fa: 85 c0                         ; test eax, eax
-05fc: 75 1b                         ; jnz lw1_branch (0x619)
-05fe: 4d 39 ce                      ; cmp r14, r9
-0601: 72 1b                         ; jb read_i16 (0x61e)
-0603: 49 39 f0                      ; read_i8: cmp r8, rsi
-0606: 0f 83 40 02 00 00             ; jae bad (0x84c)
-060c: 4a 0f be 1c 07                ; movsx rbx, byte [rdi + r8]
-0611: 49 ff c0                      ; inc r8
-0614: e9 88 00 00 00                ; jmp have_delta (0x6a1)
-0619: 4d 39 ce                      ; lw1_branch: cmp r14, r9
-061c: 72 2d                         ; jb read_i32 (0x64b)
-061e: 49 39 f0                      ; read_i16: cmp r8, rsi
-0621: 0f 83 25 02 00 00             ; jae bad (0x84c)
-0627: 42 0f b6 1c 07                ; movzx ebx, byte [rdi + r8]
-062c: 49 ff c0                      ; inc r8
-062f: 49 39 f0                      ; cmp r8, rsi
-0632: 0f 83 14 02 00 00             ; jae bad (0x84c)
-0638: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-063d: c1 e3 08                      ; shl ebx, 8
-0640: 09 c3                         ; or ebx, eax
-0642: 48 0f bf db                   ; movsx rbx, bx
-0646: 49 ff c0                      ; inc r8
-0649: eb 56                         ; jmp have_delta (0x6a1)
-064b: 49 39 f0                      ; read_i32: cmp r8, rsi
-064e: 0f 83 f8 01 00 00             ; jae bad (0x84c)
-0654: 42 0f b6 1c 07                ; movzx ebx, byte [rdi + r8]
-0659: 49 ff c0                      ; inc r8
-065c: 49 39 f0                      ; cmp r8, rsi
-065f: 0f 83 e7 01 00 00             ; jae bad (0x84c)
-0665: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-066a: c1 e3 08                      ; shl ebx, 8
-066d: 09 c3                         ; or ebx, eax
-066f: 49 ff c0                      ; inc r8
-0672: 49 39 f0                      ; cmp r8, rsi
-0675: 0f 83 d1 01 00 00             ; jae bad (0x84c)
-067b: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-0680: c1 e3 08                      ; shl ebx, 8
-0683: 09 c3                         ; or ebx, eax
-0685: 49 ff c0                      ; inc r8
-0688: 49 39 f0                      ; cmp r8, rsi
-068b: 0f 83 bb 01 00 00             ; jae bad (0x84c)
-0691: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-0696: c1 e3 08                      ; shl ebx, 8
-0699: 09 c3                         ; or ebx, eax
-069b: 48 63 db                      ; movsxd rbx, ebx
-069e: 49 ff c0                      ; inc r8
-06a1: 4c 89 44 24 28                ; have_delta: mov [rsp + 40], r8
-06a6: 4c 8b 44 24 10                ; mov r8, [rsp + 16]
-06ab: 4c 89 f0                      ; mov rax, r14
-06ae: 48 d1 e0                      ; shl rax, 1
-06b1: 49 01 c0                      ; add r8, rax
-06b4: 49 39 f0                      ; cmp r8, rsi
-06b7: 0f 83 8f 01 00 00             ; jae bad (0x84c)
-06bd: 46 0f b6 14 07                ; movzx r10d, byte [rdi + r8]
-06c2: 49 ff c0                      ; inc r8
-06c5: 49 39 f0                      ; cmp r8, rsi
-06c8: 0f 83 7e 01 00 00             ; jae bad (0x84c)
-06ce: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-06d3: 41 c1 e2 08                   ; shl r10d, 8
-06d7: 41 09 c2                      ; or r10d, eax
-06da: 41 81 e2 ff ff 00 00          ; and r10d, 65535
-06e1: 4c 3b 54 24 08                ; cmp r10, [rsp + 8]
-06e6: 0f 83 60 01 00 00             ; jae bad (0x84c)
-06ec: bd 00 40 00 00                ; mov ebp, 16384
-06f1: 4d 85 ed                      ; test r13, r13
-06f4: 0f 84 20 01 00 00             ; jz after_inner (0x81a)
-06fa: 4d 0f af d5                   ; imul r10, r13
-06fe: 4d 89 d0                      ; mov r8, r10
-0701: 49 d1 e0                      ; shl r8, 1
-0704: 4d 01 d0                      ; add r8, r10
-0707: 49 d1 e0                      ; shl r8, 1
-070a: 4c 03 04 24                   ; add r8, [rsp]
-070e: 49 83 c0 04                   ; add r8, 4
-0712: 45 31 c9                      ; xor r9d, r9d
-0715: 48 85 ed                      ; inner_loop: test rbp, rbp
-0718: 0f 84 f0 00 00 00             ; jz inner_next (0x80e)
-071e: 49 39 f0                      ; cmp r8, rsi
-0721: 0f 83 25 01 00 00             ; jae bad (0x84c)
-0727: 46 0f b6 14 07                ; movzx r10d, byte [rdi + r8]
-072c: 49 ff c0                      ; inc r8
-072f: 49 39 f0                      ; cmp r8, rsi
-0732: 0f 83 14 01 00 00             ; jae bad (0x84c)
-0738: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-073d: 41 c1 e2 08                   ; shl r10d, 8
-0741: 41 09 c2                      ; or r10d, eax
-0744: 4d 0f bf d2                   ; movsx r10, r10w
-0748: 49 ff c0                      ; inc r8
-074b: 49 39 f0                      ; cmp r8, rsi
-074e: 0f 83 f8 00 00 00             ; jae bad (0x84c)
-0754: 46 0f b6 1c 07                ; movzx r11d, byte [rdi + r8]
-0759: 49 ff c0                      ; inc r8
-075c: 49 39 f0                      ; cmp r8, rsi
-075f: 0f 83 e7 00 00 00             ; jae bad (0x84c)
-0765: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-076a: 41 c1 e3 08                   ; shl r11d, 8
-076e: 41 09 c3                      ; or r11d, eax
-0771: 4d 0f bf db                   ; movsx r11, r11w
-0775: 49 ff c0                      ; inc r8
-0778: 49 39 f0                      ; cmp r8, rsi
-077b: 0f 83 cb 00 00 00             ; jae bad (0x84c)
-0781: 42 0f b6 0c 07                ; movzx ecx, byte [rdi + r8]
-0786: 49 ff c0                      ; inc r8
-0789: 49 39 f0                      ; cmp r8, rsi
-078c: 0f 83 ba 00 00 00             ; jae bad (0x84c)
-0792: 42 0f b6 04 07                ; movzx eax, byte [rdi + r8]
-0797: c1 e1 08                      ; shl ecx, 8
-079a: 09 c1                         ; or ecx, eax
-079c: 48 0f bf c9                   ; movsx rcx, cx
-07a0: 49 ff c0                      ; inc r8
-07a3: 4b 0f bf 04 4c                ; movsx rax, word [r12 + r9*2]
-07a8: 4d 85 db                      ; test r11, r11
-07ab: 74 61                         ; jz inner_next (0x80e)
-07ad: 4c 39 d8                      ; cmp rax, r11
-07b0: 74 5c                         ; je inner_next (0x80e)
-07b2: 4d 39 da                      ; cmp r10, r11
-07b5: 7f 57                         ; jg inner_next (0x80e)
-07b7: 49 39 cb                      ; cmp r11, rcx
-07ba: 7f 52                         ; jg inner_next (0x80e)
-07bc: 4d 85 d2                      ; test r10, r10
-07bf: 7d 05                         ; jge chk_range (0x7c6)
-07c1: 48 85 c9                      ; test rcx, rcx
-07c4: 7f 48                         ; jg inner_next (0x80e)
-07c6: 4c 39 d0                      ; chk_range: cmp rax, r10
-07c9: 7c 41                         ; jl zero_scalar (0x80c)
-07cb: 48 39 c8                      ; cmp rax, rcx
-07ce: 7f 3c                         ; jg zero_scalar (0x80c)
-07d0: 4c 39 d8                      ; cmp rax, r11
-07d3: 7d 11                         ; jge hi_side (0x7e6)
-07d5: 4c 29 d0                      ; sub rax, r10
-07d8: 48 c1 e0 0e                   ; shl rax, 14
-07dc: 4d 29 d3                      ; sub r11, r10
-07df: 48 99                         ; cqo
-07e1: 49 f7 fb                      ; idiv r11
-07e4: eb 15                         ; jmp mul_scalar (0x7fb)
-07e6: 48 89 ca                      ; hi_side: mov rdx, rcx
-07e9: 48 29 c2                      ; sub rdx, rax
-07ec: 48 89 d0                      ; mov rax, rdx
-07ef: 48 c1 e0 0e                   ; shl rax, 14
-07f3: 4c 29 d9                      ; sub rcx, r11
-07f6: 48 99                         ; cqo
-07f8: 48 f7 f9                      ; idiv rcx
-07fb: 48 0f af e8                   ; mul_scalar: imul rbp, rax
-07ff: 48 81 c5 00 20 00 00          ; add rbp, 8192
-0806: 48 c1 fd 0e                   ; sar rbp, 14
-080a: eb 02                         ; jmp inner_next (0x80e)
-080c: 31 ed                         ; zero_scalar: xor ebp, ebp
-080e: 49 ff c1                      ; inner_next: inc r9
-0811: 4d 39 e9                      ; cmp r9, r13
-0814: 0f 82 fb fe ff ff             ; jb inner_loop (0x715)
-081a: 48 0f af dd                   ; after_inner: imul rbx, rbp
-081e: 48 01 5c 24 20                ; add [rsp + 32], rbx
-0823: 49 ff c6                      ; inc r14
-0826: 4d 39 fe                      ; cmp r14, r15
-0829: 0f 82 b4 fd ff ff             ; jb outer_loop (0x5e3)
-082f: 48 8b 44 24 20                ; done: mov rax, [rsp + 32]
-0834: 48 05 00 20 00 00             ; add rax, 8192
-083a: 48 c1 f8 0e                   ; sar rax, 14
-083e: 48 63 d0                      ; movsxd rdx, eax
-0841: 48 39 d0                      ; cmp rax, rdx
-0844: 75 06                         ; jne bad (0x84c)
-0846: eb 0e                         ; jmp epilogue (0x856)
-0848: 31 c0                         ; ret_zero: xor eax, eax
-084a: eb 0a                         ; jmp epilogue (0x856)
-084c: 48 b8 ff ff ff 7f ff ff ff ff ; bad: mov rax, -2147483649
-0856: 48 83 c4 38                   ; epilogue: add rsp, 56
-085a: 41 5f                         ; pop r15
-085c: 41 5e                         ; pop r14
-085e: 41 5d                         ; pop r13
-0860: 41 5c                         ; pop r12
-0862: 5d                            ; pop rbp
-0863: 5b                            ; pop rbx
-0864: c3                            ; ret
+0453: 49 89 d8
+0456: 49 39 f0
+0459: 0f 83 ed 03 00 00
+045f: 42 0f b6 04 07
+0464: 49 ff c0
+0467: 49 39 f0
+046a: 0f 83 dc 03 00 00
+0470: 46 0f b6 0c 07
+0475: c1 e0 08
+0478: 44 09 c8
+047b: 4c 39 e8
+047e: 0f 85 c8 03 00 00
+0484: 49 ff c0
+0487: 49 39 f0
+048a: 0f 83 bc 03 00 00
+0490: 46 0f b6 0c 07
+0495: 49 ff c0
+0498: 49 39 f0
+049b: 0f 83 ab 03 00 00
+04a1: 42 0f b6 04 07
+04a6: 41 c1 e1 08
+04aa: 41 09 c1
+04ad: 41 81 e1 ff ff 00 00
+04b4: 4c 89 4c 24 08
+04b9: 4c 89 c8
+04bc: 49 0f af c5
+04c0: 49 89 c2
+04c3: 48 d1 e0
+04c6: 4c 01 d0
+04c9: 48 d1 e0
+04cc: 48 01 d8
+04cf: 48 83 c0 04
+04d3: 48 39 f0
+04d6: 0f 87 70 03 00 00
+04dc: 49 89 e8
+04df: 49 39 f0
+04e2: 0f 83 64 03 00 00
+04e8: 42 0f b6 1c 07
+04ed: 49 ff c0
+04f0: 49 39 f0
+04f3: 0f 83 53 03 00 00
+04f9: 42 0f b6 04 07
+04fe: c1 e3 08
+0501: 09 c3
+0503: 81 e3 ff ff 00 00
+0509: 49 39 df
+050c: 0f 83 3a 03 00 00
+0512: 49 ff c0
+0515: 49 39 f0
+0518: 0f 83 2e 03 00 00
+051e: 46 0f b6 0c 07
+0523: 49 ff c0
+0526: 49 39 f0
+0529: 0f 83 1d 03 00 00
+052f: 42 0f b6 04 07
+0534: 41 c1 e1 08
+0538: 41 09 c1
+053b: 41 81 e1 ff ff 00 00
+0542: 4c 89 4c 24 18
+0547: 49 ff c0
+054a: 49 39 f0
+054d: 0f 83 f9 02 00 00
+0553: 46 0f b6 14 07
+0558: 49 ff c0
+055b: 49 39 f0
+055e: 0f 83 e8 02 00 00
+0564: 42 0f b6 04 07
+0569: 41 c1 e2 08
+056d: 41 09 c2
+0570: 41 81 e2 ff ff 00 00
+0577: 49 81 fa 00 01 00 00
+057e: 0f 87 c8 02 00 00
+0584: 44 89 c8
+0587: 25 ff 7f 00 00
+058c: 4c 39 d0
+058f: 0f 87 b7 02 00 00
+0595: 4c 01 d0
+0598: 66 41 85 c9
+059c: 79 03
+059e: 48 d1 e0
+05a1: 4c 8b 44 24 10
+05a6: 4d 89 d1
+05a9: 49 d1 e1
+05ac: 4d 01 c8
+05af: 48 0f af d8
+05b3: 4c 01 c3
+05b6: 48 39 f3
+05b9: 0f 87 8d 02 00 00
+05bf: 4c 0f af f8
+05c3: 4d 01 f8
+05c6: 4c 89 44 24 28
+05cb: 4d 89 d7
+05ce: 4d 85 ff
+05d1: 0f 84 71 02 00 00
+05d7: 48 c7 44 24 20 00 00 00 00
+05e0: 45 31 f6
+05e3: 4c 8b 44 24 28
+05e8: 4c 8b 4c 24 18
+05ed: 44 89 c8
+05f0: c1 e8 0f
+05f3: 41 81 e1 ff 7f 00 00
+05fa: 85 c0
+05fc: 75 1b
+05fe: 4d 39 ce
+0601: 72 1b
+0603: 49 39 f0
+0606: 0f 83 40 02 00 00
+060c: 4a 0f be 1c 07
+0611: 49 ff c0
+0614: e9 88 00 00 00
+0619: 4d 39 ce
+061c: 72 2d
+061e: 49 39 f0
+0621: 0f 83 25 02 00 00
+0627: 42 0f b6 1c 07
+062c: 49 ff c0
+062f: 49 39 f0
+0632: 0f 83 14 02 00 00
+0638: 42 0f b6 04 07
+063d: c1 e3 08
+0640: 09 c3
+0642: 48 0f bf db
+0646: 49 ff c0
+0649: eb 56
+064b: 49 39 f0
+064e: 0f 83 f8 01 00 00
+0654: 42 0f b6 1c 07
+0659: 49 ff c0
+065c: 49 39 f0
+065f: 0f 83 e7 01 00 00
+0665: 42 0f b6 04 07
+066a: c1 e3 08
+066d: 09 c3
+066f: 49 ff c0
+0672: 49 39 f0
+0675: 0f 83 d1 01 00 00
+067b: 42 0f b6 04 07
+0680: c1 e3 08
+0683: 09 c3
+0685: 49 ff c0
+0688: 49 39 f0
+068b: 0f 83 bb 01 00 00
+0691: 42 0f b6 04 07
+0696: c1 e3 08
+0699: 09 c3
+069b: 48 63 db
+069e: 49 ff c0
+06a1: 4c 89 44 24 28
+06a6: 4c 8b 44 24 10
+06ab: 4c 89 f0
+06ae: 48 d1 e0
+06b1: 49 01 c0
+06b4: 49 39 f0
+06b7: 0f 83 8f 01 00 00
+06bd: 46 0f b6 14 07
+06c2: 49 ff c0
+06c5: 49 39 f0
+06c8: 0f 83 7e 01 00 00
+06ce: 42 0f b6 04 07
+06d3: 41 c1 e2 08
+06d7: 41 09 c2
+06da: 41 81 e2 ff ff 00 00
+06e1: 4c 3b 54 24 08
+06e6: 0f 83 60 01 00 00
+06ec: bd 00 40 00 00
+06f1: 4d 85 ed
+06f4: 0f 84 20 01 00 00
+06fa: 4d 0f af d5
+06fe: 4d 89 d0
+0701: 49 d1 e0
+0704: 4d 01 d0
+0707: 49 d1 e0
+070a: 4c 03 04 24
+070e: 49 83 c0 04
+0712: 45 31 c9
+0715: 48 85 ed
+0718: 0f 84 f0 00 00 00
+071e: 49 39 f0
+0721: 0f 83 25 01 00 00
+0727: 46 0f b6 14 07
+072c: 49 ff c0
+072f: 49 39 f0
+0732: 0f 83 14 01 00 00
+0738: 42 0f b6 04 07
+073d: 41 c1 e2 08
+0741: 41 09 c2
+0744: 4d 0f bf d2
+0748: 49 ff c0
+074b: 49 39 f0
+074e: 0f 83 f8 00 00 00
+0754: 46 0f b6 1c 07
+0759: 49 ff c0
+075c: 49 39 f0
+075f: 0f 83 e7 00 00 00
+0765: 42 0f b6 04 07
+076a: 41 c1 e3 08
+076e: 41 09 c3
+0771: 4d 0f bf db
+0775: 49 ff c0
+0778: 49 39 f0
+077b: 0f 83 cb 00 00 00
+0781: 42 0f b6 0c 07
+0786: 49 ff c0
+0789: 49 39 f0
+078c: 0f 83 ba 00 00 00
+0792: 42 0f b6 04 07
+0797: c1 e1 08
+079a: 09 c1
+079c: 48 0f bf c9
+07a0: 49 ff c0
+07a3: 4b 0f bf 04 4c
+07a8: 4d 85 db
+07ab: 74 61
+07ad: 4c 39 d8
+07b0: 74 5c
+07b2: 4d 39 da
+07b5: 7f 57
+07b7: 49 39 cb
+07ba: 7f 52
+07bc: 4d 85 d2
+07bf: 7d 05
+07c1: 48 85 c9
+07c4: 7f 48
+07c6: 4c 39 d0
+07c9: 7c 41
+07cb: 48 39 c8
+07ce: 7f 3c
+07d0: 4c 39 d8
+07d3: 7d 11
+07d5: 4c 29 d0
+07d8: 48 c1 e0 0e
+07dc: 4d 29 d3
+07df: 48 99
+07e1: 49 f7 fb
+07e4: eb 15
+07e6: 48 89 ca
+07e9: 48 29 c2
+07ec: 48 89 d0
+07ef: 48 c1 e0 0e
+07f3: 4c 29 d9
+07f6: 48 99
+07f8: 48 f7 f9
+07fb: 48 0f af e8
+07ff: 48 81 c5 00 20 00 00
+0806: 48 c1 fd 0e
+080a: eb 02
+080c: 31 ed
+080e: 49 ff c1
+0811: 4d 39 e9
+0814: 0f 82 fb fe ff ff
+081a: 48 0f af dd
+081e: 48 01 5c 24 20
+0823: 49 ff c6
+0826: 4d 39 fe
+0829: 0f 82 b4 fd ff ff
+082f: 48 8b 44 24 20
+0834: 48 05 00 20 00 00
+083a: 48 c1 f8 0e
+083e: 48 63 d0
+0841: 48 39 d0
+0844: 75 06
+0846: eb 0e
+0848: 31 c0
+084a: eb 0a
+084c: 48 b8 ff ff ff 7f ff ff ff ff
+0856: 48 83 c4 38
+085a: 41 5f
+085c: 41 5e
+085e: 41 5d
+0860: 41 5c
+0862: 5d
+0863: 5b
+0864: c3

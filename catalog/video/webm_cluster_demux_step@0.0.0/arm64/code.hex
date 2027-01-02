@@ -1,222 +1,222 @@
 ; video/webm_cluster_demux_step@0.0.0 — linux-aarch64 (zerolang-neon-arm64-v1, ZERO STACK!)
 ; x0=buf(buf_len), x1=buf_len(2..65536), x2=pos(0..buf_len-1), x3=out_ev(32B) -> x0 (next_pos or -1)
 ; Regs: x4=p, x5=eid, x6=sz, x7=unk_mask, x8=d_off, x9=next_p, x10=len, x11=k, x12..x15=scratch
-0000: 3f 08 00 f1 ; cmp x1, #2
-0004: 83 19 00 54 ; b.lo ret_err ; -> 0x334
-0008: 3f 40 40 f1 ; cmp x1, #16, lsl #12 ; 65536
-000c: 48 19 00 54 ; b.hi ret_err ; -> 0x334
-0010: 5f 00 01 eb ; cmp x2, x1
-0014: 02 19 00 54 ; b.hs ret_err ; -> 0x334
+0000: 3f 08 00 f1
+0004: 83 19 00 54
+0008: 3f 40 40 f1
+000c: 48 19 00 54
+0010: 5f 00 01 eb
+0014: 02 19 00 54
 ; Zero out_ev[0..31]
-0018: 7f 00 00 f9 ; str xzr, [x3]
-001c: 7f 04 00 f9 ; str xzr, [x3, #8]
-0020: 7f 08 00 f9 ; str xzr, [x3, #16]
-0024: 7f 0c 00 f9 ; str xzr, [x3, #24]
+0018: 7f 00 00 f9
+001c: 7f 04 00 f9
+0020: 7f 08 00 f9
+0024: 7f 0c 00 f9
 ; === READ EBML ELEMENT ID (1..4B) ===
-0028: e4 03 02 aa ; mov x4, x2 ; p = pos
-002c: 9f 00 01 eb ; cmp x4, x1 ; full-width bounds check BEFORE any read/mask!
-0030: 22 18 00 54 ; b.hs ret_err ; -> 0x334
-0034: 8c 3c 40 92 ; and x12, x4, #0xffff ; post-check no-op tag (x4 < x1 <= 65536)
-0038: 9f 01 01 eb ; cmp x12, x1 ; ties x12 < x1 for legacy span verifier
-003c: c2 17 00 54 ; b.hs ret_err ; -> 0x334
-0040: 0d 00 0c 8b ; add x13, x0, x12
-0044: a5 01 40 39 ; ldrb w5, [x13] ; b0 = eid
-0048: bf 40 00 f1 ; cmp x5, #0x10
-004c: 43 17 00 54 ; b.lo ret_err ; -> 0x334
-0050: 2a 00 80 d2 ; movz x10, #1
-0054: c5 00 38 37 ; tbnz w5, #7, id_len_ok ; -> 0x06c
-0058: 4a 00 80 d2 ; movz x10, #2
-005c: 85 00 30 37 ; tbnz w5, #6, id_len_ok ; -> 0x06c
-0060: 6a 00 80 d2 ; movz x10, #3
-0064: 45 00 28 37 ; tbnz w5, #5, id_len_ok ; -> 0x06c
-0068: 8a 00 80 d2 ; movz x10, #4
-006c: 8c 00 0a 8b ; id_len_ok: add x12, x4, x10
-0070: 9f 01 01 eb ; cmp x12, x1
-0074: 08 16 00 54 ; b.hi ret_err ; -> 0x334
-0078: 84 04 00 91 ; add x4, x4, #1
-007c: 2b 00 80 d2 ; movz x11, #1 ; k = 1
-0080: 7f 01 0a eb ; id_lp: cmp x11, x10
-0084: e2 01 00 54 ; b.hs id_dn ; -> 0x0c0
-0088: 7f 11 00 f1 ; cmp x11, #4
-008c: a2 01 00 54 ; b.hs id_dn ; -> 0x0c0
-0090: 9f 00 01 eb ; cmp x4, x1 ; full-width bounds check!
-0094: 02 15 00 54 ; b.hs ret_err ; -> 0x334
-0098: 8c 3c 40 92 ; and x12, x4, #0xffff ; post-check no-op tag
-009c: 9f 01 01 eb ; cmp x12, x1
-00a0: a2 14 00 54 ; b.hs ret_err ; -> 0x334
-00a4: 0d 00 0c 8b ; add x13, x0, x12
-00a8: ad 01 40 39 ; ldrb w13, [x13]
-00ac: a5 dc 78 d3 ; lsl x5, x5, #8
-00b0: a5 00 0d aa ; orr x5, x5, x13
-00b4: 84 04 00 91 ; add x4, x4, #1
-00b8: 6b 05 00 91 ; add x11, x11, #1
-00bc: f1 ff ff 17 ; b id_lp ; -> 0x080
+0028: e4 03 02 aa
+002c: 9f 00 01 eb
+0030: 22 18 00 54
+0034: 8c 3c 40 92
+0038: 9f 01 01 eb
+003c: c2 17 00 54
+0040: 0d 00 0c 8b
+0044: a5 01 40 39
+0048: bf 40 00 f1
+004c: 43 17 00 54
+0050: 2a 00 80 d2
+0054: c5 00 38 37
+0058: 4a 00 80 d2
+005c: 85 00 30 37
+0060: 6a 00 80 d2
+0064: 45 00 28 37
+0068: 8a 00 80 d2
+006c: 8c 00 0a 8b
+0070: 9f 01 01 eb
+0074: 08 16 00 54
+0078: 84 04 00 91
+007c: 2b 00 80 d2
+0080: 7f 01 0a eb
+0084: e2 01 00 54
+0088: 7f 11 00 f1
+008c: a2 01 00 54
+0090: 9f 00 01 eb
+0094: 02 15 00 54
+0098: 8c 3c 40 92
+009c: 9f 01 01 eb
+00a0: a2 14 00 54
+00a4: 0d 00 0c 8b
+00a8: ad 01 40 39
+00ac: a5 dc 78 d3
+00b0: a5 00 0d aa
+00b4: 84 04 00 91
+00b8: 6b 05 00 91
+00bc: f1 ff ff 17
 ; === READ EBML DATA SIZE VINT (1..4B) ===
-00c0: 9f 00 01 eb ; id_dn: cmp x4, x1 ; full-width bounds check BEFORE reading size byte!
-00c4: 82 13 00 54 ; b.hs ret_err ; -> 0x334
-00c8: 8c 3c 40 92 ; and x12, x4, #0xffff ; post-check no-op tag
-00cc: 9f 01 01 eb ; cmp x12, x1
-00d0: 22 13 00 54 ; b.hs ret_err ; -> 0x334
-00d4: 0d 00 0c 8b ; add x13, x0, x12
-00d8: a6 01 40 39 ; ldrb w6, [x13] ; b0
-00dc: df 40 00 f1 ; cmp x6, #0x10
-00e0: a3 12 00 54 ; b.lo ret_err ; -> 0x334
-00e4: a6 00 38 36 ; tbz w6, #7, sz_2 ; -> 0x0f8
-00e8: 2a 00 80 d2 ; movz x10, #1
-00ec: c6 18 40 92 ; and x6, x6, #0x7f
-00f0: e7 0f 80 d2 ; movz x7, #0x7f
-00f4: 10 00 00 14 ; b sz_go ; -> 0x134
-00f8: a6 00 30 36 ; sz_2: tbz w6, #6, sz_3 ; -> 0x10c
-00fc: 4a 00 80 d2 ; movz x10, #2
-0100: c6 14 40 92 ; and x6, x6, #0x3f
-0104: e7 ff 87 d2 ; movz x7, #0x3fff
-0108: 0b 00 00 14 ; b sz_go ; -> 0x134
-010c: c6 00 28 36 ; sz_3: tbz w6, #5, sz_4 ; -> 0x124
-0110: 6a 00 80 d2 ; movz x10, #3
-0114: c6 10 40 92 ; and x6, x6, #0x1f
-0118: e7 ff 9f d2 ; movz x7, #0xffff
-011c: e7 03 a0 f2 ; movk x7, #0x1f, lsl #16 ; 0x1fffff
-0120: 05 00 00 14 ; b sz_go ; -> 0x134
-0124: 8a 00 80 d2 ; sz_4: movz x10, #4
-0128: c6 0c 40 92 ; and x6, x6, #0x0f
-012c: e7 ff 9f d2 ; movz x7, #0xffff
-0130: e7 ff a1 f2 ; movk x7, #0x0fff, lsl #16 ; 0x0fffffff
-0134: 8c 00 0a 8b ; sz_go: add x12, x4, x10
-0138: 9f 01 01 eb ; cmp x12, x1
-013c: c8 0f 00 54 ; b.hi ret_err ; -> 0x334
-0140: 84 04 00 91 ; add x4, x4, #1
-0144: 2b 00 80 d2 ; movz x11, #1
-0148: 7f 01 0a eb ; sz_lp: cmp x11, x10
-014c: e2 01 00 54 ; b.hs sz_dn ; -> 0x188
-0150: 7f 11 00 f1 ; cmp x11, #4
-0154: a2 01 00 54 ; b.hs sz_dn ; -> 0x188
-0158: 9f 00 01 eb ; cmp x4, x1 ; full-width bounds check!
-015c: c2 0e 00 54 ; b.hs ret_err ; -> 0x334
-0160: 8c 3c 40 92 ; and x12, x4, #0xffff ; post-check no-op tag
-0164: 9f 01 01 eb ; cmp x12, x1
-0168: 62 0e 00 54 ; b.hs ret_err ; -> 0x334
-016c: 0d 00 0c 8b ; add x13, x0, x12
-0170: ad 01 40 39 ; ldrb w13, [x13]
-0174: c6 dc 78 d3 ; lsl x6, x6, #8
-0178: c6 00 0d aa ; orr x6, x6, x13
-017c: 84 04 00 91 ; add x4, x4, #1
-0180: 6b 05 00 91 ; add x11, x11, #1
-0184: f1 ff ff 17 ; b sz_lp ; -> 0x148
+00c0: 9f 00 01 eb
+00c4: 82 13 00 54
+00c8: 8c 3c 40 92
+00cc: 9f 01 01 eb
+00d0: 22 13 00 54
+00d4: 0d 00 0c 8b
+00d8: a6 01 40 39
+00dc: df 40 00 f1
+00e0: a3 12 00 54
+00e4: a6 00 38 36
+00e8: 2a 00 80 d2
+00ec: c6 18 40 92
+00f0: e7 0f 80 d2
+00f4: 10 00 00 14
+00f8: a6 00 30 36
+00fc: 4a 00 80 d2
+0100: c6 14 40 92
+0104: e7 ff 87 d2
+0108: 0b 00 00 14
+010c: c6 00 28 36
+0110: 6a 00 80 d2
+0114: c6 10 40 92
+0118: e7 ff 9f d2
+011c: e7 03 a0 f2
+0120: 05 00 00 14
+0124: 8a 00 80 d2
+0128: c6 0c 40 92
+012c: e7 ff 9f d2
+0130: e7 ff a1 f2
+0134: 8c 00 0a 8b
+0138: 9f 01 01 eb
+013c: c8 0f 00 54
+0140: 84 04 00 91
+0144: 2b 00 80 d2
+0148: 7f 01 0a eb
+014c: e2 01 00 54
+0150: 7f 11 00 f1
+0154: a2 01 00 54
+0158: 9f 00 01 eb
+015c: c2 0e 00 54
+0160: 8c 3c 40 92
+0164: 9f 01 01 eb
+0168: 62 0e 00 54
+016c: 0d 00 0c 8b
+0170: ad 01 40 39
+0174: c6 dc 78 d3
+0178: c6 00 0d aa
+017c: 84 04 00 91
+0180: 6b 05 00 91
+0184: f1 ff ff 17
 ; d_off(x8)=p; store eid, default payload_off=d_off, payload_len=sz
-0188: e8 03 04 aa ; sz_dn: mov x8, x4
-018c: 65 00 00 b9 ; str w5, [x3]
-0190: 68 14 00 b9 ; str w8, [x3, #20]
-0194: 66 18 00 b9 ; str w6, [x3, #24]
+0188: e8 03 04 aa
+018c: 65 00 00 b9
+0190: 68 14 00 b9
+0194: 66 18 00 b9
 ; === CLASSIFY ===
 ; Cluster = 0x1F43B675
-0198: ac ce 96 52 ; movz w12, #0xb675
-019c: 6c e8 a3 72 ; movk w12, #0x1f43, lsl #16
-01a0: bf 00 0c 6b ; cmp w5, w12
-01a4: a1 00 00 54 ; b.ne chk_bg ; -> 0x1b8
-01a8: 2c 00 80 d2 ; movz x12, #1
-01ac: 6c 04 00 b9 ; str w12, [x3, #4]
-01b0: e9 03 08 aa ; mov x9, x8 ; next_p = d_off
-01b4: 59 00 00 14 ; b ret_ok ; -> 0x318
+0198: ac ce 96 52
+019c: 6c e8 a3 72
+01a0: bf 00 0c 6b
+01a4: a1 00 00 54
+01a8: 2c 00 80 d2
+01ac: 6c 04 00 b9
+01b0: e9 03 08 aa
+01b4: 59 00 00 14
 ; BlockGroup = 0xA0
-01b8: bf 80 02 f1 ; chk_bg: cmp x5, #0xa0
-01bc: a1 00 00 54 ; b.ne do_leaf ; -> 0x1d0
-01c0: 8c 00 80 d2 ; movz x12, #4
-01c4: 6c 04 00 b9 ; str w12, [x3, #4]
-01c8: e9 03 08 aa ; mov x9, x8
-01cc: 53 00 00 14 ; b ret_ok ; -> 0x318
+01b8: bf 80 02 f1
+01bc: a1 00 00 54
+01c0: 8c 00 80 d2
+01c4: 6c 04 00 b9
+01c8: e9 03 08 aa
+01cc: 53 00 00 14
 ; Leaf: reject unknown size and check sz <= buf_len - d_off
-01d0: df 00 07 eb ; do_leaf: cmp x6, x7
-01d4: 00 0b 00 54 ; b.eq ret_err ; -> 0x334
-01d8: 2c 00 08 cb ; sub x12, x1, x8 ; buf_len - d_off
-01dc: df 00 0c eb ; cmp x6, x12
-01e0: a8 0a 00 54 ; b.hi ret_err ; -> 0x334
-01e4: 09 01 06 8b ; add x9, x8, x6 ; next_p = d_off + sz
+01d0: df 00 07 eb
+01d4: 00 0b 00 54
+01d8: 2c 00 08 cb
+01dc: df 00 0c eb
+01e0: a8 0a 00 54
+01e4: 09 01 06 8b
 ; Check Timestamp (0xE7)
-01e8: bf 9c 03 f1 ; cmp x5, #0xe7
-01ec: 61 03 00 54 ; b.ne chk_blk ; -> 0x258
-01f0: df 04 00 f1 ; cmp x6, #1
-01f4: 03 0a 00 54 ; b.lo ret_err ; -> 0x334
-01f8: df 10 00 f1 ; cmp x6, #4
-01fc: c8 09 00 54 ; b.hi ret_err ; -> 0x334
-0200: 4c 00 80 d2 ; movz x12, #2
-0204: 6c 04 00 b9 ; str w12, [x3, #4]
-0208: 0c 00 80 d2 ; movz x12, #0 ; ts = 0
-020c: 0b 00 80 d2 ; movz x11, #0 ; k = 0
-0210: 7f 01 06 eb ; ts_lp: cmp x11, x6
-0214: e2 01 00 54 ; b.hs ts_dn ; -> 0x250
-0218: 7f 11 00 f1 ; cmp x11, #4
-021c: a2 01 00 54 ; b.hs ts_dn ; -> 0x250
-0220: 0d 01 0b 8b ; add x13, x8, x11
-0224: bf 01 01 eb ; cmp x13, x1 ; full-width bounds check!
-0228: 62 08 00 54 ; b.hs ret_err ; -> 0x334
-022c: ad 3d 40 92 ; and x13, x13, #0xffff ; post-check no-op tag
-0230: bf 01 01 eb ; cmp x13, x1
-0234: 02 08 00 54 ; b.hs ret_err ; -> 0x334
-0238: 0e 00 0d 8b ; add x14, x0, x13
-023c: ce 01 40 39 ; ldrb w14, [x14]
-0240: 8c dd 78 d3 ; lsl x12, x12, #8
-0244: 8c 01 0e aa ; orr x12, x12, x14
-0248: 6b 05 00 91 ; add x11, x11, #1
-024c: f1 ff ff 17 ; b ts_lp ; -> 0x210
-0250: 6c 08 00 b9 ; ts_dn: str w12, [x3, #8]
-0254: 31 00 00 14 ; b ret_ok ; -> 0x318
+01e8: bf 9c 03 f1
+01ec: 61 03 00 54
+01f0: df 04 00 f1
+01f4: 03 0a 00 54
+01f8: df 10 00 f1
+01fc: c8 09 00 54
+0200: 4c 00 80 d2
+0204: 6c 04 00 b9
+0208: 0c 00 80 d2
+020c: 0b 00 80 d2
+0210: 7f 01 06 eb
+0214: e2 01 00 54
+0218: 7f 11 00 f1
+021c: a2 01 00 54
+0220: 0d 01 0b 8b
+0224: bf 01 01 eb
+0228: 62 08 00 54
+022c: ad 3d 40 92
+0230: bf 01 01 eb
+0234: 02 08 00 54
+0238: 0e 00 0d 8b
+023c: ce 01 40 39
+0240: 8c dd 78 d3
+0244: 8c 01 0e aa
+0248: 6b 05 00 91
+024c: f1 ff ff 17
+0250: 6c 08 00 b9
+0254: 31 00 00 14
 ; Check SimpleBlock (0xA3) or Block (0xA1)
-0258: bf 8c 02 f1 ; chk_blk: cmp x5, #0xa3
-025c: 60 00 00 54 ; b.eq do_blk ; -> 0x268
-0260: bf 84 02 f1 ; cmp x5, #0xa1
-0264: a1 05 00 54 ; b.ne ret_ok ; -> 0x318
-0268: 3f 10 00 f1 ; do_blk: cmp x1, #4
-026c: 43 06 00 54 ; b.lo ret_err ; -> 0x334
-0270: df 10 00 f1 ; cmp x6, #4
-0274: 03 06 00 54 ; b.lo ret_err ; -> 0x334
-0278: 6c 00 80 d2 ; movz x12, #3
-027c: 6c 04 00 b9 ; str w12, [x3, #4]
-0280: 2d 10 00 d1 ; sub x13, x1, #4
-0284: 1f 01 0d eb ; cmp x8, x13 ; full-width bounds check!
-0288: 68 05 00 54 ; b.hi ret_err ; -> 0x334
-028c: 0c 3d 40 92 ; and x12, x8, #0xffff ; post-check no-op tag
-0290: 9f 01 0d eb ; cmp x12, x13
-0294: 08 05 00 54 ; b.hi ret_err ; -> 0x334
-0298: 0e 00 0c 8b ; add x14, x0, x12
-029c: cf 01 40 39 ; ldrb w15, [x14] ; track b0
-02a0: af 00 38 36 ; tbz w15, #7, tr_2 ; -> 0x2b4
-02a4: ef 19 40 92 ; and x15, x15, #0x7f
-02a8: 6f 08 00 b9 ; str w15, [x3, #8]
-02ac: 04 05 00 91 ; add x4, x8, #1 ; p = d_off + 1
-02b0: 09 00 00 14 ; b blk_tc ; -> 0x2d4
-02b4: 0f 04 30 36 ; tr_2: tbz w15, #6, ret_err ; -> 0x334
-02b8: df 14 00 f1 ; cmp x6, #5
-02bc: c3 03 00 54 ; b.lo ret_err ; -> 0x334
-02c0: ef 15 40 92 ; and x15, x15, #0x3f
-02c4: cc 05 40 39 ; ldrb w12, [x14, #1]
-02c8: 8c 21 0f 2a ; orr w12, w12, w15, lsl #8
-02cc: 6c 08 00 b9 ; str w12, [x3, #8]
-02d0: 04 09 00 91 ; add x4, x8, #2
+0258: bf 8c 02 f1
+025c: 60 00 00 54
+0260: bf 84 02 f1
+0264: a1 05 00 54
+0268: 3f 10 00 f1
+026c: 43 06 00 54
+0270: df 10 00 f1
+0274: 03 06 00 54
+0278: 6c 00 80 d2
+027c: 6c 04 00 b9
+0280: 2d 10 00 d1
+0284: 1f 01 0d eb
+0288: 68 05 00 54
+028c: 0c 3d 40 92
+0290: 9f 01 0d eb
+0294: 08 05 00 54
+0298: 0e 00 0c 8b
+029c: cf 01 40 39
+02a0: af 00 38 36
+02a4: ef 19 40 92
+02a8: 6f 08 00 b9
+02ac: 04 05 00 91
+02b0: 09 00 00 14
+02b4: 0f 04 30 36
+02b8: df 14 00 f1
+02bc: c3 03 00 54
+02c0: ef 15 40 92
+02c4: cc 05 40 39
+02c8: 8c 21 0f 2a
+02cc: 6c 08 00 b9
+02d0: 04 09 00 91
 ; Read BE signed i16 rel_tc at p, u8 flags at p+2 -> payload at p+3
-02d4: 2d 0c 00 d1 ; blk_tc: sub x13, x1, #3
-02d8: 9f 00 0d eb ; cmp x4, x13 ; full-width bounds check!
-02dc: c8 02 00 54 ; b.hi ret_err ; -> 0x334
-02e0: 8c 3c 40 92 ; and x12, x4, #0xffff ; post-check no-op tag
-02e4: 9f 01 0d eb ; cmp x12, x13
-02e8: 68 02 00 54 ; b.hi ret_err ; -> 0x334
-02ec: 0e 00 0c 8b ; add x14, x0, x12
-02f0: cf 01 40 79 ; ldrh w15, [x14]
-02f4: ef 05 c0 5a ; rev16 w15, w15
-02f8: ef 3d 00 13 ; sxth w15, w15 ; rel_tc
-02fc: 6f 0c 00 b9 ; str w15, [x3, #12]
-0300: cf 09 40 39 ; ldrb w15, [x14, #2] ; flags
-0304: 6f 10 00 b9 ; str w15, [x3, #16]
-0308: 84 0c 00 91 ; add x4, x4, #3 ; payload_off
-030c: 64 14 00 b9 ; str w4, [x3, #20]
-0310: 2c 01 04 cb ; sub x12, x9, x4 ; payload_len
-0314: 6c 18 00 b9 ; str w12, [x3, #24]
+02d4: 2d 0c 00 d1
+02d8: 9f 00 0d eb
+02dc: c8 02 00 54
+02e0: 8c 3c 40 92
+02e4: 9f 01 0d eb
+02e8: 68 02 00 54
+02ec: 0e 00 0c 8b
+02f0: cf 01 40 79
+02f4: ef 05 c0 5a
+02f8: ef 3d 00 13
+02fc: 6f 0c 00 b9
+0300: cf 09 40 39
+0304: 6f 10 00 b9
+0308: 84 0c 00 91
+030c: 64 14 00 b9
+0310: 2c 01 04 cb
+0314: 6c 18 00 b9
 ; Strict monotonicity & bounds postcondition: guarantee pos < next_p <= buf_len!
-0318: 3f 01 02 eb ; ret_ok: cmp x9, x2
-031c: c9 00 00 54 ; b.ls ret_err ; -> 0x334
-0320: 3f 01 01 eb ; cmp x9, x1
-0324: 88 00 00 54 ; b.hi ret_err ; -> 0x334
-0328: 69 1c 00 b9 ; str w9, [x3, #28]
-032c: e0 03 09 aa ; mov x0, x9
-0330: c0 03 5f d6 ; ret
-0334: 00 00 80 92 ; ret_err: movn x0, #0
-0338: c0 03 5f d6 ; ret
+0318: 3f 01 02 eb
+031c: c9 00 00 54
+0320: 3f 01 01 eb
+0324: 88 00 00 54
+0328: 69 1c 00 b9
+032c: e0 03 09 aa
+0330: c0 03 5f d6
+0334: 00 00 80 92
+0338: c0 03 5f d6

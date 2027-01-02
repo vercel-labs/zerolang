@@ -1,15 +1,15 @@
 ; utf16/is_noncharacter (linux-x86_64, zerolang-leaf-v1)
 ; rdi = cp (u32) -> rax = 1 if Unicode noncharacter (U+FDD0..U+FDEF or U+nFFFE/U+nFFFF, cp <= 0x10ffff), else 0
-0000: 81 ff ff ff 10 00 ; cmp edi, 0x10ffff
-0006: 77 1f             ; ja ret0
-0008: 8d 87 30 02 ff ff ; lea eax, [rdi - 0xfdd0]
-000e: 83 f8 1f          ; cmp eax, 0x1f
-0011: 76 0e             ; jbe ret1
-0013: 89 f8             ; mov eax, edi
-0015: 25 fe ff 00 00    ; and eax, 0xfffe
-001a: 3d fe ff 00 00    ; cmp eax, 0xfffe
-001f: 75 06             ; jne ret0
-0021: b8 01 00 00 00    ; ret1: mov eax, 1
-0026: c3                ; ret
-0027: 31 c0             ; ret0: xor eax, eax
-0029: c3                ; ret
+0000: 81 ff ff ff 10 00
+0006: 77 1f
+0008: 8d 87 30 02 ff ff
+000e: 83 f8 1f
+0011: 76 0e
+0013: 89 f8
+0015: 25 fe ff 00 00
+001a: 3d fe ff 00 00
+001f: 75 06
+0021: b8 01 00 00 00
+0026: c3
+0027: 31 c0
+0029: c3

@@ -1,8 +1,8 @@
 ; eth/mac_is_multicast (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 6 and (buf[0] & 1) != 0, else 0
-0000: 31 c0       ; xor eax, eax
-0002: 48 83 fe 06 ; cmp rsi, 6
-0006: 72 06       ; jb done
-0008: 0f b6 07    ; movzx eax, byte ptr [rdi]
-000b: 83 e0 01    ; and eax, 1
-000e: c3          ; done: ret
+0000: 31 c0
+0002: 48 83 fe 06
+0006: 72 06
+0008: 0f b6 07
+000b: 83 e0 01
+000e: c3

@@ -145,11 +145,11 @@
       "files": {
         "intent.md": "sha256:30d6e28ce12711e52b0c0c9e11a2fd19b3142b58b4a2fe331127b9bd91c5538c",
         "tests/public.json": "sha256:bdd68b1d5cf18334afb84a539a8845e811868e3e6478365a06d5679f5652aa9e",
-        "x86_64/code.hex": "sha256:dd52c05c79bd12cd143ed9c24f5f1edf803021546f4ce55d1128e8abb2d1966d",
+        "x86_64/code.hex": "sha256:02e4760dd402d175509318da7af9ecb5af29417d7dbc2c5c089e5b01721d8fa0",
         "x86_64/proof.json": "sha256:5ae6614c921ddcd987017da9b072ddc3d66d2c11b63e0f69a2e0fccabce4b1bf",
         "x86_64/spec.json": "sha256:65a9097725cf2d301c27e8de8d6ec038ea28b6f9f19098d4af00b9aff638a505"
       },
-      "bundle_digest": "sha256:0fa9fc7d1eda06fc13971e58fb200e5958fcd8e3bf102dae4827b9010129a6b6",
+      "bundle_digest": "sha256:c8cd3a1c98a68986daec0a99e0af8d86aedc70aa2f20ef71d84bd5d7d8078104",
       "tests_digest": "sha256:204d5ba96f09ed43dd9d8cd609a168057969a4408e8f709b55090c9e427727a6",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, x86_64): bounds/mode fail-closed guard, mode==0 mem_unchanged_all, bit-exact RFC 9639 left-side (mode 1), right-side (mode 2), and mid-side (mode 3) decorrelation witnesses, and loop termination (3/3 = 100% 3-arch parity)."
     },
@@ -307,13 +307,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:6299d98a4b722115c5c15fd5f68363ae215be67298bff9cd26beb981ff2b6108",
+        "arm64/code.hex": "sha256:1f1810432be53b39cfe6cc16cfec97d4d7eeb851a7456ade0ae137552d0e6946",
         "arm64/proof.json": "sha256:f7c0aa01c25f6cecd85fb15a3a3a1551cd924a992c704b9f498092924e9463c9",
         "arm64/spec.json": "sha256:65a9097725cf2d301c27e8de8d6ec038ea28b6f9f19098d4af00b9aff638a505",
         "intent.md": "sha256:30d6e28ce12711e52b0c0c9e11a2fd19b3142b58b4a2fe331127b9bd91c5538c",
         "tests/public.json": "sha256:bdd68b1d5cf18334afb84a539a8845e811868e3e6478365a06d5679f5652aa9e"
       },
-      "bundle_digest": "sha256:f54920af8557775f3fc2ab091fc783413a702dc3b71c46db245d7e2aced71173",
+      "bundle_digest": "sha256:07cd3087dcbae5f256555341e0914c803f0e2397b726b795a48c5babeaa2a331",
       "tests_digest": "sha256:204d5ba96f09ed43dd9d8cd609a168057969a4408e8f709b55090c9e427727a6",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, arm64): bounds/mode fail-closed guard, mode==0 mem_unchanged_all, bit-exact RFC 9639 left-side (mode 1), right-side (mode 2), and mid-side (mode 3) decorrelation witnesses, and loop termination (3/3 = 100% 3-arch parity)."
     },
@@ -373,12 +373,12 @@
       },
       "files": {
         "intent.md": "sha256:30d6e28ce12711e52b0c0c9e11a2fd19b3142b58b4a2fe331127b9bd91c5538c",
-        "wasm32/code.hex": "sha256:72acfee99407eb3334732ac29f7dbc57faa7d53ceb8c986be83b92ca23ab2ccd",
+        "wasm32/code.hex": "sha256:d80dbf3b4d417e0b9eb10e473e418e22da5b1e52017df8c0ddedecf8b19498d3",
         "wasm32/proof.json": "sha256:056356f4b7bacaeb2ade036bb90eecb714be950073f4c9f3f5252b7228f4a472",
         "wasm32/spec.json": "sha256:3e0f78547ecc34889ce97a8e5e35017b557721b5458d3b2986cae96d7c2b8c01",
         "wasm32/tests/public.json": "sha256:3e0fdc0e45b53b1da2c200b10532b1f4420b5fdd9abe65c2232a10ea134dd148"
       },
-      "bundle_digest": "sha256:b3049514c27c7a70896c1a81a607f694461c2da0d3e75a7ed997a684eb8aa0fb",
+      "bundle_digest": "sha256:ef83ded606d900cc97115b21e8341ff9fb642cae1a687b9125c0c9f4d52533cf",
       "tests_digest": "sha256:43ac13d54574deba5b16dd73cf7d9e483d985e5b00d481153e90f57d5f844d4a"
     }
   }

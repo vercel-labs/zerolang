@@ -1,7 +1,7 @@
 ; eth-arm64/is_eth2_type (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = et (0..65535) -> x0 = 1 if et >= 0x0600, else 0
-0000: 1f 00 18 71 ; cmp w0, #0x600
-0004: 20 00 80 d2 ; movz x0, #1
-0008: 42 00 00 54 ; b.hs ok
-000c: 00 00 80 d2 ; movz x0, #0
-0010: c0 03 5f d6 ; ok: ret
+0000: 1f 00 18 71
+0004: 20 00 80 d2
+0008: 42 00 00 54
+000c: 00 00 80 d2
+0010: c0 03 5f d6

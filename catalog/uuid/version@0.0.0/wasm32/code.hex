@@ -13,5 +13,5 @@
 0030: 0a 1a                                        ; code section (26 bytes)
 0032: 01 18                                        ; 1 body (24 bytes)
 0034: 00                                           ; 0 locals
-0035: 20 00 41 f0 ff 03 4b 04 40 42 00 0f 0b       ; if buf >u 65520 return 0
-0042: 20 00 2d 00 06 41 04 76 ad 0b                ; zext([buf+6] >>u 4)
+0035: 20 00 41 f0 ff 03 4b 04 40 42 00 0f 0b
+0042: 20 00 2d 00 06 41 04 76 ad 0b

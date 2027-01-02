@@ -1,43 +1,43 @@
 ; diff/is_file_mode_line (linux-x86_64, zerolang-leaf-v1)
 ; rdi = line, rsi = len -> rax = 1 ("old mode "/"new mode "), 2 ("new file mode "), 3 ("deleted file mode "), else 0
-0000: 31 c9          ; xor ecx, ecx
-0002: 48 83 fe 09    ; cmp rsi, 9
-0006: 72 74          ; jb ret0
-0008: 8b 07          ; mov eax, dword ptr [rdi]
-000a: 3d 6f 6c 64 20 ; cmp eax, 0x20646c6f ; "old "
-000f: 74 4a          ; je set_k1
-0011: 3d 6e 65 77 20 ; cmp eax, 0x2077656e ; "new "
-0016: 75 19          ; jne chk_del
-0018: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
-001b: 3d 66 69 6c 65 ; cmp eax, 0x656c6966 ; "file"
-0020: 75 39          ; jne set_k1
-0022: 48 83 fe 0e    ; cmp rsi, 14
-0026: 72 54          ; jb ret0
-0028: 8d 51 08       ; lea edx, [rcx + 8]
-002b: 44 8d 41 02    ; lea r8d, [rcx + 2]
-002f: eb 31          ; jmp chk_tail
-0031: 48 83 fe 12    ; chk_del: cmp rsi, 18
-0035: 72 45          ; jb ret0
-0037: 3d 64 65 6c 65 ; cmp eax, 0x656c6564 ; "dele"
-003c: 75 3e          ; jne ret0
-003e: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
-0041: 3d 74 65 64 20 ; cmp eax, 0x20646574 ; "ted "
-0046: 75 34          ; jne ret0
-0048: 8b 47 08       ; mov eax, dword ptr [rdi + 8]
-004b: 3d 66 69 6c 65 ; cmp eax, 0x656c6966 ; "file"
-0050: 75 2a          ; jne ret0
-0052: 8d 51 0c       ; lea edx, [rcx + 12]
-0055: 44 8d 41 03    ; lea r8d, [rcx + 3]
-0059: eb 07          ; jmp chk_tail
-005b: 8d 51 03       ; set_k1: lea edx, [rcx + 3]
-005e: 44 8d 41 01    ; lea r8d, [rcx + 1]
-0062: 8b 04 17       ; chk_tail: mov eax, dword ptr [rdi + rdx]
-0065: 3d 20 6d 6f 64 ; cmp eax, 0x646f6d20 ; " mod"
-006a: 75 10          ; jne ret0
-006c: 0f b7 44 17 04 ; movzx eax, word ptr [rdi + rdx + 4]
-0071: 3d 65 20 00 00 ; cmp eax, 0x2065 ; "e "
-0076: 75 04          ; jne ret0
-0078: 44 89 c0       ; mov eax, r8d
-007b: c3             ; ret
-007c: 31 c0          ; ret0: xor eax, eax
-007e: c3             ; ret
+0000: 31 c9
+0002: 48 83 fe 09
+0006: 72 74
+0008: 8b 07
+000a: 3d 6f 6c 64 20
+000f: 74 4a
+0011: 3d 6e 65 77 20
+0016: 75 19
+0018: 8b 47 04
+001b: 3d 66 69 6c 65
+0020: 75 39
+0022: 48 83 fe 0e
+0026: 72 54
+0028: 8d 51 08
+002b: 44 8d 41 02
+002f: eb 31
+0031: 48 83 fe 12
+0035: 72 45
+0037: 3d 64 65 6c 65
+003c: 75 3e
+003e: 8b 47 04
+0041: 3d 74 65 64 20
+0046: 75 34
+0048: 8b 47 08
+004b: 3d 66 69 6c 65
+0050: 75 2a
+0052: 8d 51 0c
+0055: 44 8d 41 03
+0059: eb 07
+005b: 8d 51 03
+005e: 44 8d 41 01
+0062: 8b 04 17
+0065: 3d 20 6d 6f 64
+006a: 75 10
+006c: 0f b7 44 17 04
+0071: 3d 65 20 00 00
+0076: 75 04
+0078: 44 89 c0
+007b: c3
+007c: 31 c0
+007e: c3

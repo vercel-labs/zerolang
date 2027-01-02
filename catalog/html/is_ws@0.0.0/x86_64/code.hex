@@ -1,10 +1,10 @@
 ; html/is_ws (linux-x86_64, zerolang-leaf-v1)
 ; rdi = ch (0..255) -> rax = 1 if ch in {9, 10, 12, 13, 32}, else 0
-0000: 31 c0                         ; xor eax, eax
-0002: 48 83 ff 20                   ; cmp rdi, 32
-0006: 77 12                         ; ja done (0x1a)
-0008: 48 b8 00 36 00 00 01 00 00 00 ; mov rax, 0x0000000100003600
-0012: 89 f9                         ; mov ecx, edi
-0014: 48 d3 e8                      ; shr rax, cl
-0017: 83 e0 01                      ; and eax, 1
-001a: c3                            ; done: ret
+0000: 31 c0
+0002: 48 83 ff 20
+0006: 77 12
+0008: 48 b8 00 36 00 00 01 00 00 00
+0012: 89 f9
+0014: 48 d3 e8
+0017: 83 e0 01
+001a: c3

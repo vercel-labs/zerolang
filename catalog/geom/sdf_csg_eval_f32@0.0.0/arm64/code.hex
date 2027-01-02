@@ -1,105 +1,105 @@
-0000: 44 00 40 b9 ; ldr  w4, [x2] ; op
-0004: 9f 10 00 f1 ; cmp  x4, #4 ; op > 4?
-0008: a8 0c 00 54 ; b.hi invalid                 ; -> 0x19c
-000c: 00 00 40 bd ; ldr  s0, [x0] ; da
-0010: 01 04 40 bd ; ldr  s1, [x0, #4] ; mat_a
-0014: 22 00 40 bd ; ldr  s2, [x1] ; db
-0018: 23 04 40 bd ; ldr  s3, [x1, #4] ; mat_b
-001c: 50 04 40 bd ; ldr  s16, [x2, #4] ; smooth_k
-0020: 51 08 40 bd ; ldr  s17, [x2, #8] ; chamfer_r
-0024: 52 0c 40 bd ; ldr  s18, [x2, #12] ; slice_gap
-0028: 13 04 00 4f ; movi v19.4s, #0 ; 0.0f
-002c: 14 10 2c 1e ; fmov s20, #0.5 ; 0.5f
-0030: 15 10 2e 1e ; fmov s21, #1.0 ; 1.0f
-0034: 9f 0c 00 f1 ; cmp  x4, #3
-0038: 68 09 00 54 ; b.hi op_slice                ; -> 0x164
-003c: 60 07 00 54 ; b.eq op_chamfer              ; -> 0x128
-0040: 9f 04 00 f1 ; cmp  x4, #1
-0044: 41 00 00 54 ; b.ne chk_k                   ; -> 0x04c
-0048: 42 40 21 1e ; fneg s2, s2 ; op 1 (sub): db = -db
-004c: 00 22 33 1e ; chk_k: fcmp s16, s19 ; smooth_k > 0.0?
-0050: 6d 04 00 54 ; b.le hard_012                ; -> 0x0dc
-0054: 44 38 20 1e ; fsub s4, s2, s0 ; db - da
-0058: 84 08 34 1e ; fmul s4, s4, s20 ; 0.5 * (db - da)
-005c: 84 18 30 1e ; fdiv s4, s4, s16 ; / k
-0060: e4 01 00 b5 ; cbnz x4, smax_h              ; -> 0x09c
-0064: 84 2a 24 1e ; fadd s4, s20, s4 ; smin: h = 0.5 + 0.5*(db-da)/k
-0068: 84 48 33 1e ; fmax s4, s4, s19
-006c: 84 58 35 1e ; fmin s4, s4, s21 ; clamp [0, 1]
-0070: a5 3a 24 1e ; fsub s5, s21, s4 ; blend_h = 1 - h
-0074: 46 08 25 1e ; fmul s6, s2, s5 ; db*(1-h)
-0078: 07 08 24 1e ; fmul s7, s0, s4 ; da*h
-007c: c6 28 27 1e ; fadd s6, s6, s7
-0080: 07 0a 24 1e ; fmul s7, s16, s4 ; k*h
-0084: e7 08 25 1e ; fmul s7, s7, s5 ; k*h*(1-h)
-0088: c0 38 27 1e ; fsub s0, s6, s7 ; dist = mix - k*h*(1-h)
-008c: 21 08 24 1e ; fmul s1, s1, s4 ; mat_a * h
-0090: 66 08 25 1e ; fmul s6, s3, s5 ; mat_b * (1-h)
-0094: 21 28 26 1e ; fadd s1, s1, s6 ; mat_out
-0098: 3c 00 00 14 ; b    store_out               ; -> 0x188
-009c: 84 3a 24 1e ; smax_h: fsub s4, s20, s4 ; smax: h = 0.5 - 0.5*(db-da)/k
-00a0: 84 48 33 1e ; fmax s4, s4, s19
-00a4: 84 58 35 1e ; fmin s4, s4, s21 ; clamp [0, 1]
-00a8: a5 3a 24 1e ; fsub s5, s21, s4 ; blend_h = 1 - h
-00ac: 46 08 25 1e ; fmul s6, s2, s5
-00b0: 07 08 24 1e ; fmul s7, s0, s4
-00b4: c6 28 27 1e ; fadd s6, s6, s7
-00b8: 07 0a 24 1e ; fmul s7, s16, s4
-00bc: e7 08 25 1e ; fmul s7, s7, s5
-00c0: c0 28 27 1e ; fadd s0, s6, s7 ; dist = mix + k*h*(1-h)
-00c4: 9f 04 00 f1 ; cmp  x4, #1 ; op 1 (sub) keeps mat_a
-00c8: 00 06 00 54 ; b.eq store_out               ; -> 0x188
-00cc: 21 08 24 1e ; fmul s1, s1, s4
-00d0: 66 08 25 1e ; fmul s6, s3, s5
-00d4: 21 28 26 1e ; fadd s1, s1, s6 ; op 2 (int): mix mat
-00d8: 2c 00 00 14 ; b    store_out               ; -> 0x188
-00dc: 24 01 00 b5 ; hard_012: cbnz x4, hard_max  ; -> 0x100
-00e0: 40 20 20 1e ; fcmp s2, s0 ; db < da?
-00e4: 6b 00 00 54 ; b.lt pick_b_u                ; -> 0x0f0
-00e8: 65 42 20 1e ; fmov s5, s19 ; blend_h = 0.0 (A wins)
-00ec: 27 00 00 14 ; b    store_out               ; -> 0x188
-00f0: 40 40 20 1e ; pick_b_u: fmov s0, s2 ; dist = db
-00f4: a5 42 20 1e ; fmov s5, s21 ; blend_h = 1.0
-00f8: 61 40 20 1e ; fmov s1, s3 ; mat_out = mat_b
-00fc: 23 00 00 14 ; b    store_out               ; -> 0x188
-0100: 40 20 20 1e ; hard_max: fcmp s2, s0 ; db > da?
-0104: 6c 00 00 54 ; b.gt pick_b_m                ; -> 0x110
-0108: 65 42 20 1e ; fmov s5, s19 ; blend_h = 0.0
-010c: 1f 00 00 14 ; b    store_out               ; -> 0x188
-0110: 40 40 20 1e ; pick_b_m: fmov s0, s2 ; dist = db
-0114: a5 42 20 1e ; fmov s5, s21 ; blend_h = 1.0
-0118: 9f 04 00 f1 ; cmp  x4, #1
-011c: 60 03 00 54 ; b.eq store_out               ; -> 0x188
-0120: 61 40 20 1e ; fmov s1, s3 ; int uses mat_b
-0124: 19 00 00 14 ; b    store_out               ; -> 0x188
-0128: 04 28 22 1e ; op_chamfer: fadd s4, s0, s2 ; da + db
-012c: 84 38 31 1e ; fsub s4, s4, s17 ; da + db - chamfer_r
-0130: 65 9e 80 52 ; movz w5, #0x04f3 ; sqrt(0.5) = 0x3f3504f3
-0134: a5 e6 a7 72 ; movk w5, #0x3f35, lsl #16
-0138: a6 00 27 1e ; fmov s6, w5
-013c: 84 08 26 1e ; fmul s4, s4, s6 ; ch
-0140: 40 20 20 1e ; fcmp s2, s0 ; db < da?
-0144: 6b 00 00 54 ; b.lt ch_b                    ; -> 0x150
-0148: 65 42 20 1e ; fmov s5, s19 ; blend_h = 0
-014c: 04 00 00 14 ; b    ch_min                  ; -> 0x15c
-0150: 40 40 20 1e ; ch_b: fmov s0, s2
-0154: a5 42 20 1e ; fmov s5, s21
-0158: 61 40 20 1e ; fmov s1, s3
-015c: 00 58 24 1e ; ch_min: fmin s0, s0, s4 ; min(hard, ch)
-0160: 0a 00 00 14 ; b    store_out               ; -> 0x188
-0164: 44 0a 34 1e ; op_slice: fmul s4, s18, s20 ; slice_gap * 0.5
-0168: 42 c0 20 1e ; fabs s2, s2 ; abs(db)
-016c: 84 38 22 1e ; fsub s4, s4, s2 ; cut = gap*0.5 - abs(db)
-0170: 80 20 20 1e ; fcmp s4, s0 ; cut > da?
-0174: 6c 00 00 54 ; b.gt sl_cut                  ; -> 0x180
-0178: 65 42 20 1e ; fmov s5, s19 ; blend_h = 0
-017c: 03 00 00 14 ; b    store_out               ; -> 0x188
-0180: 80 40 20 1e ; sl_cut: fmov s0, s4 ; dist = cut
-0184: a5 42 20 1e ; fmov s5, s21 ; blend_h = 1 (cut face)
-0188: 60 00 00 bd ; store_out: str s0, [x3] ; dist
-018c: 65 04 00 bd ; str  s5, [x3, #4] ; blend_h
-0190: 61 08 00 bd ; str  s1, [x3, #8] ; mat_out
-0194: 00 00 80 d2 ; movz x0, #0 ; status = 0
-0198: c0 03 5f d6 ; ret
-019c: 20 00 80 d2 ; invalid: movz x0, #1 ; status = 1
-01a0: c0 03 5f d6 ; ret
+0000: 44 00 40 b9
+0004: 9f 10 00 f1
+0008: a8 0c 00 54
+000c: 00 00 40 bd
+0010: 01 04 40 bd
+0014: 22 00 40 bd
+0018: 23 04 40 bd
+001c: 50 04 40 bd
+0020: 51 08 40 bd
+0024: 52 0c 40 bd
+0028: 13 04 00 4f
+002c: 14 10 2c 1e
+0030: 15 10 2e 1e
+0034: 9f 0c 00 f1
+0038: 68 09 00 54
+003c: 60 07 00 54
+0040: 9f 04 00 f1
+0044: 41 00 00 54
+0048: 42 40 21 1e
+004c: 00 22 33 1e
+0050: 6d 04 00 54
+0054: 44 38 20 1e
+0058: 84 08 34 1e
+005c: 84 18 30 1e
+0060: e4 01 00 b5
+0064: 84 2a 24 1e
+0068: 84 48 33 1e
+006c: 84 58 35 1e
+0070: a5 3a 24 1e
+0074: 46 08 25 1e
+0078: 07 08 24 1e
+007c: c6 28 27 1e
+0080: 07 0a 24 1e
+0084: e7 08 25 1e
+0088: c0 38 27 1e
+008c: 21 08 24 1e
+0090: 66 08 25 1e
+0094: 21 28 26 1e
+0098: 3c 00 00 14
+009c: 84 3a 24 1e
+00a0: 84 48 33 1e
+00a4: 84 58 35 1e
+00a8: a5 3a 24 1e
+00ac: 46 08 25 1e
+00b0: 07 08 24 1e
+00b4: c6 28 27 1e
+00b8: 07 0a 24 1e
+00bc: e7 08 25 1e
+00c0: c0 28 27 1e
+00c4: 9f 04 00 f1
+00c8: 00 06 00 54
+00cc: 21 08 24 1e
+00d0: 66 08 25 1e
+00d4: 21 28 26 1e
+00d8: 2c 00 00 14
+00dc: 24 01 00 b5
+00e0: 40 20 20 1e
+00e4: 6b 00 00 54
+00e8: 65 42 20 1e
+00ec: 27 00 00 14
+00f0: 40 40 20 1e
+00f4: a5 42 20 1e
+00f8: 61 40 20 1e
+00fc: 23 00 00 14
+0100: 40 20 20 1e
+0104: 6c 00 00 54
+0108: 65 42 20 1e
+010c: 1f 00 00 14
+0110: 40 40 20 1e
+0114: a5 42 20 1e
+0118: 9f 04 00 f1
+011c: 60 03 00 54
+0120: 61 40 20 1e
+0124: 19 00 00 14
+0128: 04 28 22 1e
+012c: 84 38 31 1e
+0130: 65 9e 80 52
+0134: a5 e6 a7 72
+0138: a6 00 27 1e
+013c: 84 08 26 1e
+0140: 40 20 20 1e
+0144: 6b 00 00 54
+0148: 65 42 20 1e
+014c: 04 00 00 14
+0150: 40 40 20 1e
+0154: a5 42 20 1e
+0158: 61 40 20 1e
+015c: 00 58 24 1e
+0160: 0a 00 00 14
+0164: 44 0a 34 1e
+0168: 42 c0 20 1e
+016c: 84 38 22 1e
+0170: 80 20 20 1e
+0174: 6c 00 00 54
+0178: 65 42 20 1e
+017c: 03 00 00 14
+0180: 80 40 20 1e
+0184: a5 42 20 1e
+0188: 60 00 00 bd
+018c: 65 04 00 bd
+0190: 61 08 00 bd
+0194: 00 00 80 d2
+0198: c0 03 5f d6
+019c: 20 00 80 d2
+01a0: c0 03 5f d6

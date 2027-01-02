@@ -156,9 +156,9 @@
       "files": {
         "intent.md": "sha256:6067ef43fbfea91b7a06b299d862621c04850efc2f925e237e08345d7b12afb7",
         "tests/public.json": "sha256:b9348aae5338cc14461be9df54783c1f7d234d529dd7817951cff06b4e170bdd",
-        "x86_64/code.hex": "sha256:177f7fb39354adb91757e6dc1fb7958d2bdfeab98ff0edae4a5fbea1d55727b4"
+        "x86_64/code.hex": "sha256:c156cebc8fe98ca25fe4cbfbd314291b0c9adae58a3f70a6d1ea9b57652e2891"
       },
-      "bundle_digest": "sha256:6bb48242b9c2b5f565406a7e6e6d468d4fa4b40d520018f303a4fd82200722ca",
+      "bundle_digest": "sha256:386182b897ba885d7b44dd680a4340fe9544af83b7ffc1c78077f10a2054e01c",
       "tests_digest": "sha256:91de71664efdf7de27181a0b97d0c2f9abd84c62cebde5cebedd2e07625b1548"
     },
     "arm64": {
@@ -326,11 +326,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:395cf4cb0d789c9dacaca889996f30ac9e0dd64b588efd907d718626f043d419",
+        "arm64/code.hex": "sha256:1fe5eabd3da4209cccdbf23e849ceff458e3a4c55109eaec82c8059c4c3c135b",
         "intent.md": "sha256:6067ef43fbfea91b7a06b299d862621c04850efc2f925e237e08345d7b12afb7",
         "tests/public.json": "sha256:b9348aae5338cc14461be9df54783c1f7d234d529dd7817951cff06b4e170bdd"
       },
-      "bundle_digest": "sha256:3c5e2f71a9340ef9dbe0c9d322f9e5818a9e38a1d61685a490770a6a31ce3569",
+      "bundle_digest": "sha256:20ddb4300c7157e43d7a84dd4354718abc40ff082b22e8db6f34fe1ae04442c5",
       "tests_digest": "sha256:91de71664efdf7de27181a0b97d0c2f9abd84c62cebde5cebedd2e07625b1548"
     },
     "wasm32": {
@@ -389,12 +389,12 @@
       },
       "files": {
         "intent.md": "sha256:6067ef43fbfea91b7a06b299d862621c04850efc2f925e237e08345d7b12afb7",
-        "wasm32/code.hex": "sha256:c03a20fc226003dd79bec7dcfb566d28a89e67f28baee26937c054e0342d61e7",
+        "wasm32/code.hex": "sha256:7798fbeafcca2979d3cbf2f3d78d03898e155f201fd6149473159aeaace3c8f5",
         "wasm32/proof.json": "sha256:ebb60eb47be59f79214777c94f864483015e51e4225317f188c315ad031f534d",
         "wasm32/spec.json": "sha256:4b6b319a16d05ad21ab918cb1607849584069c93459a206b2b81cf0d7ff7df82",
         "wasm32/tests/public.json": "sha256:c8aa266a76a42ece81c78365996c4a4e9c48806f5eb7252545aca1df76d89a99"
       },
-      "bundle_digest": "sha256:ffa2b56f864557ec332086d141e1d5f67abc3d151ba2321d0b978df84cec7324",
+      "bundle_digest": "sha256:ecb0ee088fc0325edf0b63eb1bdc28f17458c752f0cac71119fdb16d60368cbc",
       "tests_digest": "sha256:fb345777c6cece42e8df284f70e5a1ea2792f1208747b36f7b515dc1a83b1f1b",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint dst/src): invalid bounds/mode -> -1 + mem_unchanged_all, valid -> 0, npixels == 0 -> mem_unchanged_all, exact 1-pixel opaque Add-blend witness (src=[10,20,30,255], dst=[1,2,3,255] -> dst=[11,22,33,255]), and termination of pixel/channel loops; all 7 Porter-Duff/blend modes and partial alpha are additionally verified by the concrete test suite."
     }

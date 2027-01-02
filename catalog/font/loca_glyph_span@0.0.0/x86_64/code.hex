@@ -1,90 +1,90 @@
 ; font/loca_glyph_span (linux-x86_64, zerolang-func-v2)
 ; rdi=buf, rsi=len, rdx=fmt (0=short,1=long), rcx=gid -> rax=(start<<32)|(end-start) or -1
-0000: 48 81 f9 ff ff 00 00    ; cmp rcx, 65535
-0007: 77 55                   ; ja fail
-0009: 48 85 d2                ; test rdx, rdx
-000c: 75 58                   ; jne chk_long
-000e: 49 89 c8                ; mov r8, rcx
-0011: 49 d1 e0                ; shl r8, 1
-0014: 49 39 f0                ; cmp r8, rsi
-0017: 73 45                   ; jae fail
-0019: 46 0f b6 14 07          ; movzx r10d, byte [rdi + r8]
-001e: 49 ff c0                ; inc r8
-0021: 49 39 f0                ; cmp r8, rsi
-0024: 73 38                   ; jae fail
-0026: 42 0f b6 04 07          ; movzx eax, byte [rdi + r8]
-002b: 41 c1 e2 08             ; shl r10d, 8
-002f: 41 09 c2                ; or r10d, eax
-0032: 41 d1 e2                ; shl r10d, 1
-0035: 49 ff c0                ; inc r8
-0038: 49 39 f0                ; cmp r8, rsi
-003b: 73 21                   ; jae fail
-003d: 46 0f b6 1c 07          ; movzx r11d, byte [rdi + r8]
-0042: 49 ff c0                ; inc r8
-0045: 49 39 f0                ; cmp r8, rsi
-0048: 73 14                   ; jae fail
-004a: 42 0f b6 04 07          ; movzx eax, byte [rdi + r8]
-004f: 41 c1 e3 08             ; shl r11d, 8
-0053: 41 09 c3                ; or r11d, eax
-0056: 41 d1 e3                ; shl r11d, 1
-0059: e9 a4 00 00 00          ; jmp pack
-005e: 48 c7 c0 ff ff ff ff    ; fail: mov rax, -1
-0065: c3                      ; ret
-0066: 48 83 fa 01             ; chk_long: cmp rdx, 1
-006a: 75 f2                   ; jne fail
-006c: 49 89 c8                ; mov r8, rcx
-006f: 49 c1 e0 02             ; shl r8, 2
-0073: 49 39 f0                ; cmp r8, rsi
-0076: 73 e6                   ; jae fail
-0078: 46 0f b6 14 07          ; movzx r10d, byte [rdi + r8]
-007d: 49 ff c0                ; inc r8
-0080: 49 39 f0                ; cmp r8, rsi
-0083: 73 d9                   ; jae fail
-0085: 42 0f b6 04 07          ; movzx eax, byte [rdi + r8]
-008a: 41 c1 e2 08             ; shl r10d, 8
-008e: 41 09 c2                ; or r10d, eax
-0091: 49 ff c0                ; inc r8
-0094: 49 39 f0                ; cmp r8, rsi
-0097: 73 c5                   ; jae fail
-0099: 42 0f b6 04 07          ; movzx eax, byte [rdi + r8]
-009e: 41 c1 e2 08             ; shl r10d, 8
-00a2: 41 09 c2                ; or r10d, eax
-00a5: 49 ff c0                ; inc r8
-00a8: 49 39 f0                ; cmp r8, rsi
-00ab: 73 b1                   ; jae fail
-00ad: 42 0f b6 04 07          ; movzx eax, byte [rdi + r8]
-00b2: 41 c1 e2 08             ; shl r10d, 8
-00b6: 41 09 c2                ; or r10d, eax
-00b9: 49 ff c0                ; inc r8
-00bc: 49 39 f0                ; cmp r8, rsi
-00bf: 73 9d                   ; jae fail
-00c1: 46 0f b6 1c 07          ; movzx r11d, byte [rdi + r8]
-00c6: 49 ff c0                ; inc r8
-00c9: 49 39 f0                ; cmp r8, rsi
-00cc: 73 90                   ; jae fail
-00ce: 42 0f b6 04 07          ; movzx eax, byte [rdi + r8]
-00d3: 41 c1 e3 08             ; shl r11d, 8
-00d7: 41 09 c3                ; or r11d, eax
-00da: 49 ff c0                ; inc r8
-00dd: 49 39 f0                ; cmp r8, rsi
-00e0: 73 3c                   ; jae fail2
-00e2: 42 0f b6 04 07          ; movzx eax, byte [rdi + r8]
-00e7: 41 c1 e3 08             ; shl r11d, 8
-00eb: 41 09 c3                ; or r11d, eax
-00ee: 49 ff c0                ; inc r8
-00f1: 49 39 f0                ; cmp r8, rsi
-00f4: 73 28                   ; jae fail2
-00f6: 42 0f b6 04 07          ; movzx eax, byte [rdi + r8]
-00fb: 41 c1 e3 08             ; shl r11d, 8
-00ff: 41 09 c3                ; or r11d, eax
-0102: 4d 39 d3                ; pack: cmp r11, r10
-0105: 72 17                   ; jb fail2
-0107: 49 81 fa ff ff ff 7f    ; cmp r10, 0x7fffffff
-010e: 77 0e                   ; ja fail2
-0110: 4d 29 d3                ; sub r11, r10
-0113: 4c 89 d0                ; mov rax, r10
-0116: 48 c1 e0 20             ; shl rax, 32
-011a: 4c 09 d8                ; or rax, r11
-011d: c3                      ; ret
-011e: 48 c7 c0 ff ff ff ff    ; fail2: mov rax, -1
-0125: c3                      ; ret
+0000: 48 81 f9 ff ff 00 00
+0007: 77 55
+0009: 48 85 d2
+000c: 75 58
+000e: 49 89 c8
+0011: 49 d1 e0
+0014: 49 39 f0
+0017: 73 45
+0019: 46 0f b6 14 07
+001e: 49 ff c0
+0021: 49 39 f0
+0024: 73 38
+0026: 42 0f b6 04 07
+002b: 41 c1 e2 08
+002f: 41 09 c2
+0032: 41 d1 e2
+0035: 49 ff c0
+0038: 49 39 f0
+003b: 73 21
+003d: 46 0f b6 1c 07
+0042: 49 ff c0
+0045: 49 39 f0
+0048: 73 14
+004a: 42 0f b6 04 07
+004f: 41 c1 e3 08
+0053: 41 09 c3
+0056: 41 d1 e3
+0059: e9 a4 00 00 00
+005e: 48 c7 c0 ff ff ff ff
+0065: c3
+0066: 48 83 fa 01
+006a: 75 f2
+006c: 49 89 c8
+006f: 49 c1 e0 02
+0073: 49 39 f0
+0076: 73 e6
+0078: 46 0f b6 14 07
+007d: 49 ff c0
+0080: 49 39 f0
+0083: 73 d9
+0085: 42 0f b6 04 07
+008a: 41 c1 e2 08
+008e: 41 09 c2
+0091: 49 ff c0
+0094: 49 39 f0
+0097: 73 c5
+0099: 42 0f b6 04 07
+009e: 41 c1 e2 08
+00a2: 41 09 c2
+00a5: 49 ff c0
+00a8: 49 39 f0
+00ab: 73 b1
+00ad: 42 0f b6 04 07
+00b2: 41 c1 e2 08
+00b6: 41 09 c2
+00b9: 49 ff c0
+00bc: 49 39 f0
+00bf: 73 9d
+00c1: 46 0f b6 1c 07
+00c6: 49 ff c0
+00c9: 49 39 f0
+00cc: 73 90
+00ce: 42 0f b6 04 07
+00d3: 41 c1 e3 08
+00d7: 41 09 c3
+00da: 49 ff c0
+00dd: 49 39 f0
+00e0: 73 3c
+00e2: 42 0f b6 04 07
+00e7: 41 c1 e3 08
+00eb: 41 09 c3
+00ee: 49 ff c0
+00f1: 49 39 f0
+00f4: 73 28
+00f6: 42 0f b6 04 07
+00fb: 41 c1 e3 08
+00ff: 41 09 c3
+0102: 4d 39 d3
+0105: 72 17
+0107: 49 81 fa ff ff ff 7f
+010e: 77 0e
+0110: 4d 29 d3
+0113: 4c 89 d0
+0116: 48 c1 e0 20
+011a: 4c 09 d8
+011d: c3
+011e: 48 c7 c0 ff ff ff ff
+0125: c3

@@ -14,21 +14,21 @@
 0041: 01                                                             ; 1 body
 0042: a6 01                                                          ; body size
 0044: 01 05 7f                                                       ; 5 i32 locals (4=total, 5=consumed, 6=b, 7=addr, 8=done)
-0047: 20 01 41 80 80 04 4b 04 40 42 7f 0f 0b                         ; if src_len >u 65536 return -1
-0054: 20 00 41 80 80 04 4b 04 40 42 7f 0f 0b                         ; if src >u 65536 return -1
-0061: 20 00 20 01 6a 41 80 80 04 4b 04 40 42 7f 0f 0b                ; if src + src_len >u 65536 return -1
-0071: 20 02 20 01 4b 04 40 42 7f 0f 0b                               ; if pos >u src_len return -1
-007c: 20 03 41 0f 49 04 40 20 03 ad 0f 0b                            ; if base <u 15 return u64(base)
-0088: 20 03 21 04                                                    ; total = base
-008c: 02 40 03 40                                                    ; block $done; loop $L
-0090: 20 02 20 01 4f 0d 01                                           ; br_if $done (pos >=u src_len)
-0097: 20 00 20 02 6a 22 07 41 80 80 04 4f 04 40 42 7f 0f 0b          ; addr = src + pos; if addr >=u 65536 return -1
-00a9: 20 07 2d 00 00 22 06 20 04 6a 21 04                            ; b = mem[addr]; total += b
-00b5: 20 02 41 01 6a 21 02                                           ; pos++
-00bc: 20 05 41 01 6a 21 05                                           ; consumed++
-00c3: 20 06 41 ff 01 47 04 40 41 01 21 08 0c 02 0b                   ; if b != 255 { done=1; br $done }
-00d2: 0c 00                                                          ; continue loop
-00d4: 0b 0b                                                          ; end loop; end block
-00d6: 20 08 45 04 40 42 7f 0f 0b                                     ; if done == 0 return -1 (truncated)
-00df: 20 05 ad 42 20 86 20 04 ad 84                                  ; result (u64(consumed) << 32) | u64(total)
-00e9: 0b                                                             ; end
+0047: 20 01 41 80 80 04 4b 04 40 42 7f 0f 0b
+0054: 20 00 41 80 80 04 4b 04 40 42 7f 0f 0b
+0061: 20 00 20 01 6a 41 80 80 04 4b 04 40 42 7f 0f 0b
+0071: 20 02 20 01 4b 04 40 42 7f 0f 0b
+007c: 20 03 41 0f 49 04 40 20 03 ad 0f 0b
+0088: 20 03 21 04
+008c: 02 40 03 40
+0090: 20 02 20 01 4f 0d 01
+0097: 20 00 20 02 6a 22 07 41 80 80 04 4f 04 40 42 7f 0f 0b
+00a9: 20 07 2d 00 00 22 06 20 04 6a 21 04
+00b5: 20 02 41 01 6a 21 02
+00bc: 20 05 41 01 6a 21 05
+00c3: 20 06 41 ff 01 47 04 40 41 01 21 08 0c 02 0b
+00d2: 0c 00
+00d4: 0b 0b
+00d6: 20 08 45 04 40 42 7f 0f 0b
+00df: 20 05 ad 42 20 86 20 04 ad 84
+00e9: 0b

@@ -1,5 +1,5 @@
 ; coap-arm64/opt_is_unsafe (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = num (u32) -> x0 = 1 if RFC 7252 §5.4.2 CoAP option is unsafe-to-forward ((num >> 1) & 1), else 0
-0000: 00 fc 41 d3 ; lsr x0, x0, #1
-0004: 00 00 40 92 ; and x0, x0, #1
-0008: c0 03 5f d6 ; ret
+0000: 00 fc 41 d3
+0004: 00 00 40 92
+0008: c0 03 5f d6

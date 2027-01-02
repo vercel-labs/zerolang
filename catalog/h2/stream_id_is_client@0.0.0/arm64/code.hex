@@ -1,4 +1,4 @@
 ; h2-arm64/stream_id_is_client (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = sid (u32) -> x0 = 1 if client-initiated HTTP/2 stream ID (non-zero odd 31-bit), else 0
-0000: 00 00 00 12 ; and w0, w0, #1
-0004: c0 03 5f d6 ; ret
+0000: 00 00 00 12
+0004: c0 03 5f d6

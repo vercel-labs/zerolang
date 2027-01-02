@@ -1,29 +1,29 @@
 ; sql/is_op_char (linux-x86_64, zerolang-leaf-v1)
 ; rdi = c (0..255) -> rax = 1 if c in {=,<,>,!,+,-,*,/,%,|,&,^,~}, else 0
-0000: 8d 4f c4       ; lea ecx, [rdi - 60]
-0003: 83 f9 02       ; cmp ecx, 2
-0006: 76 35          ; jbe ret1
-0008: 83 ff 21       ; cmp edi, 0x21
-000b: 74 30          ; je ret1
-000d: 83 ff 25       ; cmp edi, 0x25
-0010: 74 2b          ; je ret1
-0012: 83 ff 26       ; cmp edi, 0x26
-0015: 74 26          ; je ret1
-0017: 83 ff 2a       ; cmp edi, 0x2a
-001a: 74 21          ; je ret1
-001c: 83 ff 2b       ; cmp edi, 0x2b
-001f: 74 1c          ; je ret1
-0021: 83 ff 2d       ; cmp edi, 0x2d
-0024: 74 17          ; je ret1
-0026: 83 ff 2f       ; cmp edi, 0x2f
-0029: 74 12          ; je ret1
-002b: 83 ff 5e       ; cmp edi, 0x5e
-002e: 74 0d          ; je ret1
-0030: 83 ff 7c       ; cmp edi, 0x7c
-0033: 74 08          ; je ret1
-0035: 83 ff 7e       ; cmp edi, 0x7e
-0038: 74 03          ; je ret1
-003a: 31 c0          ; xor eax, eax
-003c: c3             ; ret
-003d: b8 01 00 00 00 ; ret1: mov eax, 1
-0042: c3             ; ret
+0000: 8d 4f c4
+0003: 83 f9 02
+0006: 76 35
+0008: 83 ff 21
+000b: 74 30
+000d: 83 ff 25
+0010: 74 2b
+0012: 83 ff 26
+0015: 74 26
+0017: 83 ff 2a
+001a: 74 21
+001c: 83 ff 2b
+001f: 74 1c
+0021: 83 ff 2d
+0024: 74 17
+0026: 83 ff 2f
+0029: 74 12
+002b: 83 ff 5e
+002e: 74 0d
+0030: 83 ff 7c
+0033: 74 08
+0035: 83 ff 7e
+0038: 74 03
+003a: 31 c0
+003c: c3
+003d: b8 01 00 00 00
+0042: c3

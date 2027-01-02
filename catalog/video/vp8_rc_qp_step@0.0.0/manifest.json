@@ -94,10 +94,10 @@
       "files": {
         "intent.md": "sha256:1ff3c86aa1af3f2fc5e67a0808061d51e5e51026c14f54cb3b1150221dff7462",
         "tests/public.json": "sha256:328c589dafd430ece7e3bbf743eeeb8efa361fb7268fb44edf3d8bd0ab63d1c3",
-        "x86_64/code.hex": "sha256:fbed4b545d3c830a0582bdc484b4180fa03daf178fcc37fddf8348768e726d23",
+        "x86_64/code.hex": "sha256:698b1743dd516d4eeec8caf05d93cb35d96ef48fc89e07a528763761ccd00705",
         "x86_64/spec.json": "sha256:918e93ea017c4fb8398b8f82282e50dc6bc2393f1364f074f1ba65ca4c26c3d6"
       },
-      "bundle_digest": "sha256:929932c6df99e01277a8f3fad26a43ffbc87017ff05cbcda4c16c3a6c65d10a2",
+      "bundle_digest": "sha256:7ffcb5f00701b9cae5c3fe4f17d89ac83fe797122ef2e2883e8bb282bdfb7ba2",
       "tests_digest": "sha256:ebf55374e0a9a47693632cb722728565869223118a3f2001681c756a3134dc24",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, linux-x86_64): status in {-1, 0..127}, frame_outside(state, 0, 32), and exact steady-state VBV CBR witness (target=actual=1000, fullness=2048/4096, prev_qp=60, [10..110] -> qp=60, fullness'=2048, frame_idx'=1; 0 loops)."
     },
@@ -204,12 +204,12 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:49eb97d99621c3e29da9ee48c6e25adab1e4a49bf4f1ebed6b3cbd02d1517081",
+        "arm64/code.hex": "sha256:67040eda86d78f7be9cf807a6f91cdcecd4b89deed5cf27b4205341a22a465e4",
         "arm64/spec.json": "sha256:918e93ea017c4fb8398b8f82282e50dc6bc2393f1364f074f1ba65ca4c26c3d6",
         "intent.md": "sha256:1ff3c86aa1af3f2fc5e67a0808061d51e5e51026c14f54cb3b1150221dff7462",
         "tests/public.json": "sha256:328c589dafd430ece7e3bbf743eeeb8efa361fb7268fb44edf3d8bd0ab63d1c3"
       },
-      "bundle_digest": "sha256:6b65e6517c3d81ecf0743c1ae3def4659cf3bb172135708fb28da4610ad9f979",
+      "bundle_digest": "sha256:7b4d7bc205b0171b1e36d152a7fb0208af81e40c60503db34343fd785c84b639",
       "tests_digest": "sha256:ebf55374e0a9a47693632cb722728565869223118a3f2001681c756a3134dc24",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, linux-aarch64): status in {-1, 0..127}, frame_outside(state, 0, 32), and exact steady-state VBV CBR witness (target=actual=1000, fullness=2048/4096, prev_qp=60, [10..110] -> qp=60, fullness'=2048, frame_idx'=1; 0 loops)."
     },

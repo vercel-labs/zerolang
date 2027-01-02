@@ -1,9 +1,9 @@
-0000: 8d 04 7f  ; lea eax, [rdi+rdi*2]
-0003: 8d 34 b6  ; lea esi, [rsi+rsi*4]
-0006: 01 f0     ; add eax, esi
-0008: 6b d2 07  ; imul edx, edx, 7
-000b: 01 d0     ; add eax, edx
-000d: 6b c9 0b  ; imul ecx, ecx, 11
-0010: 01 c8     ; add eax, ecx
-0012: 83 e0 3f  ; and eax, 63
-0015: c3        ; ret
+0000: 8d 04 7f
+0003: 8d 34 b6
+0006: 01 f0
+0008: 6b d2 07
+000b: 01 d0
+000d: 6b c9 0b
+0010: 01 c8
+0012: 83 e0 3f
+0015: c3

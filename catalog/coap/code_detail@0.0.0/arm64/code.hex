@@ -1,4 +1,4 @@
 ; coap-arm64/code_detail (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = code (0..255) -> x0 = 5-bit RFC 7252 §12.1 CoAP code detail (code & 31, 0..31)
-0000: 00 10 00 12 ; and w0, w0, #31
-0004: c0 03 5f d6 ; ret
+0000: 00 10 00 12
+0004: c0 03 5f d6

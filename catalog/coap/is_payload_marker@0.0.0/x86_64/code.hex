@@ -1,8 +1,8 @@
 ; coap/is_payload_marker (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b (0..255) -> rax = 1 if RFC 7252 §3 CoAP Payload Marker (0xff), else 0
-0000: 81 ff ff 00 00 00 ; cmp edi, 255
-0006: 75 06             ; jne ret0
-0008: b8 01 00 00 00    ; mov eax, 1
-000d: c3                ; ret
-000e: 31 c0             ; ret0: xor eax, eax
-0010: c3                ; ret
+0000: 81 ff ff 00 00 00
+0006: 75 06
+0008: b8 01 00 00 00
+000d: c3
+000e: 31 c0
+0010: c3

@@ -1,32 +1,32 @@
 ; md/inline_link_label_end (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = byte offset of closing ']' (2..len-1), or -1
-0000: 48 83 fe 03    ; cmp rsi, 3
-0004: 72 35          ; jb fail
-0006: 80 3f 5b       ; cmp byte ptr [rdi], 0x5b
-0009: 75 30          ; jne fail
-000b: b9 01 00 00 00 ; mov ecx, 1
-0010: 31 d2          ; xor edx, edx
-0012: 48 39 f1       ; loop: cmp rcx, rsi
-0015: 73 24          ; jae fail
-0017: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-001b: 85 d2          ; test edx, edx
-001d: 74 04          ; je no_esc
-001f: 31 d2          ; xor edx, edx
-0021: eb 13          ; jmp next
-0023: 3c 5c          ; no_esc: cmp al, 0x5c
-0025: 75 07          ; jne chk_br
-0027: ba 01 00 00 00 ; mov edx, 1
-002c: eb 08          ; jmp next
-002e: 3c 5b          ; chk_br: cmp al, 0x5b
-0030: 74 09          ; je fail
-0032: 3c 5d          ; cmp al, 0x5d
-0034: 74 0b          ; je done
-0036: 48 ff c1       ; next: inc rcx
-0039: eb d7          ; jmp loop
-003b: 31 c0          ; fail: xor eax, eax
-003d: 48 ff c8       ; dec rax
-0040: c3             ; ret
-0041: 48 83 f9 02    ; done: cmp rcx, 2
-0045: 72 f4          ; jb fail
-0047: 48 89 c8       ; mov rax, rcx
-004a: c3             ; ret
+0000: 48 83 fe 03
+0004: 72 35
+0006: 80 3f 5b
+0009: 75 30
+000b: b9 01 00 00 00
+0010: 31 d2
+0012: 48 39 f1
+0015: 73 24
+0017: 0f b6 04 0f
+001b: 85 d2
+001d: 74 04
+001f: 31 d2
+0021: eb 13
+0023: 3c 5c
+0025: 75 07
+0027: ba 01 00 00 00
+002c: eb 08
+002e: 3c 5b
+0030: 74 09
+0032: 3c 5d
+0034: 74 0b
+0036: 48 ff c1
+0039: eb d7
+003b: 31 c0
+003d: 48 ff c8
+0040: c3
+0041: 48 83 f9 02
+0045: 72 f4
+0047: 48 89 c8
+004a: c3

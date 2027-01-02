@@ -14,4 +14,4 @@
 003b: 01                                                             ; 1 body
 003c: 07                                                             ; body size
 003d: 00                                                             ; 0 locals
-003e: 20 00 41 09 4d 0b                                              ; return t <=u 9; end
+003e: 20 00 41 09 4d 0b

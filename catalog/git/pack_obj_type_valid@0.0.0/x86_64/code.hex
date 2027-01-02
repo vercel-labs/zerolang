@@ -1,12 +1,12 @@
 ; git/pack_obj_type_valid (linux-x86_64, zerolang-leaf-v1)
 ; rdi = t (0..255) -> rax = 1 if valid Git packfile object type (1=commit, 2=tree, 3=blob, 4=tag, 6=OFS_DELTA, 7=REF_DELTA), else 0
-0000: 83 ff 00       ; cmp edi, 0
-0003: 74 10          ; je ret0
-0005: 83 ff 07       ; cmp edi, 7
-0008: 77 0b          ; ja ret0
-000a: 83 ff 05       ; cmp edi, 5
-000d: 74 06          ; je ret0
-000f: b8 01 00 00 00 ; mov eax, 1
-0014: c3             ; ret
-0015: 31 c0          ; ret0: xor eax, eax
-0017: c3             ; ret
+0000: 83 ff 00
+0003: 74 10
+0005: 83 ff 07
+0008: 77 0b
+000a: 83 ff 05
+000d: 74 06
+000f: b8 01 00 00 00
+0014: c3
+0015: 31 c0
+0017: c3

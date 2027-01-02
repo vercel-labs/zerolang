@@ -1,9 +1,9 @@
 ; grpc/is_web_trailer_flag (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b0 (0..255) -> rax = 1 if gRPC-Web trailers flag (0x80 or 0x81), else 0
-0000: 8d 87 80 ff ff ff ; lea eax, [rdi - 0x80]
-0006: 83 f8 01          ; cmp eax, 1
-0009: 76 03             ; jbe ret1 (000e)
-000b: 31 c0             ; xor eax, eax
-000d: c3                ; ret
-000e: b8 01 00 00 00    ; ret1: mov eax, 1
-0013: c3                ; ret
+0000: 8d 87 80 ff ff ff
+0006: 83 f8 01
+0009: 76 03
+000b: 31 c0
+000d: c3
+000e: b8 01 00 00 00
+0013: c3

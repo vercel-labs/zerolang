@@ -1,9 +1,9 @@
 ; jwt-arm64/encoded_len (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = raw_len (0..max_input_bytes) -> x0 = floor((raw_len * 4 + 2) / 3)
-0000: 00 f4 7e d3 ; lsl x0, x0, #2
-0004: 00 08 00 91 ; add x0, x0, #2
-0008: c1 aa 8a d2 ; movz x1, #0x5556
-000c: a1 aa aa f2 ; movk x1, #0x5555, lsl #16
-0010: 00 7c 01 9b ; mul x0, x0, x1
-0014: 00 fc 60 d3 ; lsr x0, x0, #32
-0018: c0 03 5f d6 ; ret
+0000: 00 f4 7e d3
+0004: 00 08 00 91
+0008: c1 aa 8a d2
+000c: a1 aa aa f2
+0010: 00 7c 01 9b
+0014: 00 fc 60 d3
+0018: c0 03 5f d6
