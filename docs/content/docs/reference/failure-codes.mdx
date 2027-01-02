@@ -345,6 +345,7 @@ subcommand on [Proving routines](/docs/prove). The taint, solver, and independen
 | `ct-binding-mismatch` | <Num>1</Num> | A spec parameter, hint, or function selector does not resolve to a binding the contract and hints agree on |
 | `ct-analysis-budget` | <Num>1</Num> | The taint analysis reaches its work budget before it decides |
 | `lean-bad-ident`, `lean-bad-theorem-name` | <Num>1</Num> | The Lean check refuses a generated identifier or theorem name outside its identifier set |
+| `array-context-invalid`, `array-context-mismatch`, `array-row-neq-not-discharged` | <Num>1</Num> | Symbolic `row_neq` array reduction refused because the SMT-LIB2 VC context is malformed or uses disallowed commands, does not contain `originalSmt2` or index declarations, or the `(not (= i j))` side-obligation lemma was not independently discharged as `unsat` |
 
 ## Foreign Mach-O tools
 
