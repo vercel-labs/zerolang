@@ -17,9 +17,16 @@ the second returns. The second line starts at offset two because the first instr
 two bytes.
 
 ```text title="Return zero"
-0000: 31 c0 ; xor eax, eax
-0002: c3    ; ret
+; === return zero ===
+0000: 31 c0
+0002: c3
 ```
+
+## Comment style
+
+Write intent section headers (such as `; === ... ===`) that explain what a block does. Do not write
+per-instruction assembly comments on instruction lines. Run `zero disassemble --file <path> --raw`
+(or `zero slice --with-disasm`) to read decoded instructions directly from the bytes.
 
 ## Strict parse rule
 

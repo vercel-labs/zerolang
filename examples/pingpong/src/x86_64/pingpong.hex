@@ -1,6 +1,5 @@
 ; pingpong — standalone static PIE ELF64 HTTP/1.1 ping-pong server (Linux x86-64)
 ; Hand-authored x86-64 machine code, zero catalog items, W^X, NX stack, 4 KiB guard gap
-; Layout:
 ;   0x0000..0x00e7  (232 B): ELF64 header + 3 program headers (PT_LOAD R, PT_LOAD R|X, PT_GNU_STACK R|W)
 ;   0x00e8..0x0124   (61 B): Fixed HTTP/1.1 200 OK response in read-only PT_LOAD segment
 ;   0x0125..0x0fff         : Zero gap (page alignment for executable PT_LOAD segment)
@@ -67,625 +66,567 @@
 ;   +0x3800..0x47ff: uint32_t gen[1024] (per-fd connection generation tag matching ev.data hi32)
 ; Registers: rbx=lfd, r12=epfd, r13=active_clients, r14=last_sweep_ms, r15=now_ms
 
-1000: 48 81 ec 00 48 00 00              ; sub rsp, 0x4800
-1007: 48 89 e5                          ; mov rbp, rsp
-100a: 31 c0                             ; xor eax, eax
-100c: 31 c9                             ; xor ecx, ecx
-; zero_loop:
-100e: 48 89 84 cd 00 10 00 00           ; mov [rbp+rcx*8+0x1000], rax
-1016: ff c1                             ; inc ecx
-1018: 81 f9 00 04 00 00                 ; cmp ecx, 1024
-101e: 72 ee                             ; jb @zero_loop -> zero_loop (100e)
-1020: 45 31 ed                          ; xor r13d, r13d ; active_clients = 0
-1023: 48 89 85 58 07 00 00              ; mov [rbp+0x0758], rax ; lfd_paused = 0
-102a: 89 85 6c 07 00 00                 ; mov [rbp+0x076c], eax ; next_gen = 0
+1000: 48 81 ec 00 48 00 00
+1007: 48 89 e5
+100a: 31 c0
+100c: 31 c9
+100e: 48 89 84 cd 00 10 00 00
+1016: ff c1
+1018: 81 f9 00 04 00 00
+101e: 72 ee
+1020: 45 31 ed
+1023: 48 89 85 58 07 00 00
+102a: 89 85 6c 07 00 00
 
 ; rt_sigaction(SIGPIPE=13, &{sa_handler=SIG_IGN(1)}, NULL, 8)
-1030: 48 c7 85 00 07 00 00 01 00 00 00  ; mov qword [rbp+0x0700], 1 ; SIG_IGN
-103b: 48 89 85 08 07 00 00              ; mov [rbp+0x0708], rax ; sa_flags = 0
-1042: 48 89 85 10 07 00 00              ; mov [rbp+0x0710], rax ; sa_restorer = 0
-1049: 48 89 85 18 07 00 00              ; mov [rbp+0x0718], rax ; sa_mask = 0
-1050: b8 0d 00 00 00                    ; mov eax, 13 ; SYS_rt_sigaction
-1055: bf 0d 00 00 00                    ; mov edi, 13 ; SIGPIPE
-105a: 48 8d b5 00 07 00 00              ; lea rsi, [rbp+0x0700]
-1061: 31 d2                             ; xor edx, edx
-1063: 41 ba 08 00 00 00                 ; mov r10d, 8
-1069: 0f 05                             ; syscall
+1030: 48 c7 85 00 07 00 00 01 00 00 00
+103b: 48 89 85 08 07 00 00
+1042: 48 89 85 10 07 00 00
+1049: 48 89 85 18 07 00 00
+1050: b8 0d 00 00 00
+1055: bf 0d 00 00 00
+105a: 48 8d b5 00 07 00 00
+1061: 31 d2
+1063: 41 ba 08 00 00 00
+1069: 0f 05
 
 ; socket(AF_INET=2, SOCK_STREAM|SOCK_NONBLOCK=0x801, 0)
-106b: b8 29 00 00 00                    ; mov eax, 41 ; SYS_socket
-1070: bf 02 00 00 00                    ; mov edi, 2 ; AF_INET
-1075: be 01 08 00 00                    ; mov esi, 0x801 ; SOCK_STREAM | SOCK_NONBLOCK
-107a: 31 d2                             ; xor edx, edx
-107c: 0f 05                             ; syscall
-107e: 48 85 c0                          ; test rax, rax
-1081: 0f 88 18 06 00 00                 ; js @fail_exit -> fail_exit (169f)
-1087: 48 89 c3                          ; mov rbx, rax ; lfd
+106b: b8 29 00 00 00
+1070: bf 02 00 00 00
+1075: be 01 08 00 00
+107a: 31 d2
+107c: 0f 05
+107e: 48 85 c0
+1081: 0f 88 18 06 00 00
+1087: 48 89 c3
 
 ; setsockopt(lfd, SOL_SOCKET=1, SO_REUSEADDR=2, &one, 4)
-108a: c7 85 00 07 00 00 01 00 00 00     ; mov dword [rbp+0x0700], 1
-1094: b8 36 00 00 00                    ; mov eax, 54 ; SYS_setsockopt
-1099: 89 df                             ; mov edi, ebx
-109b: be 01 00 00 00                    ; mov esi, 1 ; SOL_SOCKET
-10a0: ba 02 00 00 00                    ; mov edx, 2 ; SO_REUSEADDR
-10a5: 4c 8d 95 00 07 00 00              ; lea r10, [rbp+0x0700]
-10ac: 41 b8 04 00 00 00                 ; mov r8d, 4
-10b2: 0f 05                             ; syscall
-10b4: 48 85 c0                          ; test rax, rax
-10b7: 0f 88 e2 05 00 00                 ; js @fail_exit -> fail_exit (169f)
+108a: c7 85 00 07 00 00 01 00 00 00
+1094: b8 36 00 00 00
+1099: 89 df
+109b: be 01 00 00 00
+10a0: ba 02 00 00 00
+10a5: 4c 8d 95 00 07 00 00
+10ac: 41 b8 04 00 00 00
+10b2: 0f 05
+10b4: 48 85 c0
+10b7: 0f 88 e2 05 00 00
 
 ; bind(lfd, 127.0.0.1:3000, 16)
-10bd: 48 b8 02 00 0b b8 7f 00 00 01     ; movabs rax, 0x0100007fb80b0002 ; AF_INET, htons(3000), 127.0.0.1
-10c7: 48 89 85 10 07 00 00              ; mov [rbp+0x0710], rax
-10ce: 48 c7 85 18 07 00 00 00 00 00 00  ; mov qword [rbp+0x0718], 0
-10d9: b8 31 00 00 00                    ; mov eax, 49 ; SYS_bind
-10de: 89 df                             ; mov edi, ebx
-10e0: 48 8d b5 10 07 00 00              ; lea rsi, [rbp+0x0710]
-10e7: ba 10 00 00 00                    ; mov edx, 16
-10ec: 0f 05                             ; syscall
-10ee: 48 85 c0                          ; test rax, rax
-10f1: 0f 88 a8 05 00 00                 ; js @fail_exit -> fail_exit (169f)
+10bd: 48 b8 02 00 0b b8 7f 00 00 01
+10c7: 48 89 85 10 07 00 00
+10ce: 48 c7 85 18 07 00 00 00 00 00 00
+10d9: b8 31 00 00 00
+10de: 89 df
+10e0: 48 8d b5 10 07 00 00
+10e7: ba 10 00 00 00
+10ec: 0f 05
+10ee: 48 85 c0
+10f1: 0f 88 a8 05 00 00
 
 ; listen(lfd, 4096)
-10f7: b8 32 00 00 00                    ; mov eax, 50 ; SYS_listen
-10fc: 89 df                             ; mov edi, ebx
-10fe: be 00 10 00 00                    ; mov esi, 4096
-1103: 0f 05                             ; syscall
-1105: 48 85 c0                          ; test rax, rax
-1108: 0f 88 91 05 00 00                 ; js @fail_exit -> fail_exit (169f)
+10f7: b8 32 00 00 00
+10fc: 89 df
+10fe: be 00 10 00 00
+1103: 0f 05
+1105: 48 85 c0
+1108: 0f 88 91 05 00 00
 
 ; epoll_create1(0) + epoll_ctl(epfd, EPOLL_CTL_ADD, lfd, {EPOLLIN, lfd})
-110e: b8 23 01 00 00                    ; mov eax, 291 ; SYS_epoll_create1
-1113: 31 ff                             ; xor edi, edi
-1115: 0f 05                             ; syscall
-1117: 48 85 c0                          ; test rax, rax
-111a: 0f 88 7f 05 00 00                 ; js @fail_exit -> fail_exit (169f)
-1120: 49 89 c4                          ; mov r12, rax ; epfd
-1123: c7 85 20 07 00 00 01 00 00 00     ; mov dword [rbp+0x0720], 1 ; EPOLLIN
-112d: 48 89 9d 24 07 00 00              ; mov [rbp+0x0724], rbx ; data.u64 = lfd
-1134: b8 e9 00 00 00                    ; mov eax, 233 ; SYS_epoll_ctl
-1139: 44 89 e7                          ; mov edi, r12d
-113c: be 01 00 00 00                    ; mov esi, 1 ; EPOLL_CTL_ADD
-1141: 89 da                             ; mov edx, ebx
-1143: 4c 8d 95 20 07 00 00              ; lea r10, [rbp+0x0720]
-114a: 0f 05                             ; syscall
-114c: 48 85 c0                          ; test rax, rax
-114f: 0f 88 4a 05 00 00                 ; js @fail_exit -> fail_exit (169f)
+110e: b8 23 01 00 00
+1113: 31 ff
+1115: 0f 05
+1117: 48 85 c0
+111a: 0f 88 7f 05 00 00
+1120: 49 89 c4
+1123: c7 85 20 07 00 00 01 00 00 00
+112d: 48 89 9d 24 07 00 00
+1134: b8 e9 00 00 00
+1139: 44 89 e7
+113c: be 01 00 00 00
+1141: 89 da
+1143: 4c 8d 95 20 07 00 00
+114a: 0f 05
+114c: 48 85 c0
+114f: 0f 88 4a 05 00 00
 
 ; Initial monotonic millisecond timestamp
-1155: c6 85 70 07 00 00 00              ; mov byte [rbp+0x0770], 0
-115c: e9 4a 05 00 00                    ; jmp @get_now_ms -> get_now_ms (16ab)
-; after_init_now:
-1161: 4d 89 fe                          ; mov r14, r15 ; last_sweep_ms = now_ms
+1155: c6 85 70 07 00 00 00
+115c: e9 4a 05 00 00
+1161: 4d 89 fe
 
-; main_loop:
-1164: 48 83 bd 58 07 00 00 00           ; cmp qword [rbp+0x0758], 0 ; lfd_paused?
-116c: 74 57                             ; je @choose_timeout -> choose_timeout (11c5)
-116e: 4c 3b bd 60 07 00 00              ; cmp r15, [rbp+0x0760] ; now_ms < lfd_resume_ms?
-1175: 72 46                             ; jb @timeout_paused -> timeout_paused (11bd)
-1177: c7 85 20 07 00 00 01 00 00 00     ; mov dword [rbp+0x0720], 1 ; EPOLLIN
-1181: 48 89 9d 24 07 00 00              ; mov [rbp+0x0724], rbx
-1188: b8 e9 00 00 00                    ; mov eax, 233 ; SYS_epoll_ctl
-118d: 44 89 e7                          ; mov edi, r12d
-1190: be 01 00 00 00                    ; mov esi, 1 ; EPOLL_CTL_ADD
-1195: 89 da                             ; mov edx, ebx
-1197: 4c 8d 95 20 07 00 00              ; lea r10, [rbp+0x0720]
-119e: 0f 05                             ; syscall
-11a0: 48 85 c0                          ; test rax, rax
-11a3: 78 0d                             ; js @postpone_resume -> postpone_resume (11b2)
-11a5: 48 c7 85 58 07 00 00 00 00 00 00  ; mov qword [rbp+0x0758], 0 ; lfd_paused = 0
-11b0: eb 13                             ; jmp @choose_timeout -> choose_timeout (11c5)
-; postpone_resume:
-11b2: 49 8d 47 32                       ; lea rax, [r15+50]
-11b6: 48 89 85 60 07 00 00              ; mov [rbp+0x0760], rax
-; timeout_paused:
-11bd: 41 ba 32 00 00 00                 ; mov r10d, 50 ; 50 ms EMFILE backoff
-11c3: eb 11                             ; jmp @do_epoll_wait -> do_epoll_wait (11d6)
-; choose_timeout:
-11c5: 41 ba e8 03 00 00                 ; mov r10d, 1000 ; 1000 ms idle timeout
-11cb: 4d 85 ed                          ; test r13, r13
-11ce: 74 06                             ; jz @do_epoll_wait -> do_epoll_wait (11d6)
-11d0: 41 ba fa 00 00 00                 ; mov r10d, 250 ; 250 ms sweep resolution
-; do_epoll_wait:
-11d6: b8 e8 00 00 00                    ; mov eax, 232 ; SYS_epoll_wait
-11db: 44 89 e7                          ; mov edi, r12d
-11de: 48 8d b5 00 04 00 00              ; lea rsi, [rbp+0x0400] ; events[64]
-11e5: ba 40 00 00 00                    ; mov edx, 64
-11ea: 0f 05                             ; syscall
-11ec: 48 89 85 40 07 00 00              ; mov [rbp+0x0740], rax ; nev
-11f3: c6 85 70 07 00 00 01              ; mov byte [rbp+0x0770], 1
-11fa: e9 ac 04 00 00                    ; jmp @get_now_ms -> get_now_ms (16ab)
-; after_wait_now:
-11ff: 48 8b 85 40 07 00 00              ; mov rax, [rbp+0x0740]
-1206: 48 85 c0                          ; test rax, rax
-1209: 0f 8e 00 04 00 00                 ; jle @after_events -> after_events (160f)
-120f: 48 c7 85 48 07 00 00 00 00 00 00  ; mov qword [rbp+0x0748], 0 ; ev_idx = 0
+1164: 48 83 bd 58 07 00 00 00
+116c: 74 57
+116e: 4c 3b bd 60 07 00 00
+1175: 72 46
+1177: c7 85 20 07 00 00 01 00 00 00
+1181: 48 89 9d 24 07 00 00
+1188: b8 e9 00 00 00
+118d: 44 89 e7
+1190: be 01 00 00 00
+1195: 89 da
+1197: 4c 8d 95 20 07 00 00
+119e: 0f 05
+11a0: 48 85 c0
+11a3: 78 0d
+11a5: 48 c7 85 58 07 00 00 00 00 00 00
+11b0: eb 13
+11b2: 49 8d 47 32
+11b6: 48 89 85 60 07 00 00
+11bd: 41 ba 32 00 00 00
+11c3: eb 11
+11c5: 41 ba e8 03 00 00
+11cb: 4d 85 ed
+11ce: 74 06
+11d0: 41 ba fa 00 00 00
+11d6: b8 e8 00 00 00
+11db: 44 89 e7
+11de: 48 8d b5 00 04 00 00
+11e5: ba 40 00 00 00
+11ea: 0f 05
+11ec: 48 89 85 40 07 00 00
+11f3: c6 85 70 07 00 00 01
+11fa: e9 ac 04 00 00
+11ff: 48 8b 85 40 07 00 00
+1206: 48 85 c0
+1209: 0f 8e 00 04 00 00
+120f: 48 c7 85 48 07 00 00 00 00 00 00
 
-; ev_loop:
-121a: 48 8b 85 48 07 00 00              ; mov rax, [rbp+0x0748]
-1221: 48 3b 85 40 07 00 00              ; cmp rax, [rbp+0x0740]
-1228: 0f 83 e1 03 00 00                 ; jae @after_events -> after_events (160f)
-122e: 48 8d 0c 40                       ; lea rcx, [rax+rax*2] ; idx * 3
-1232: 48 c1 e1 02                       ; shl rcx, 2 ; idx * 12
-1236: 48 ff c0                          ; inc rax
-1239: 48 89 85 48 07 00 00              ; mov [rbp+0x0748], rax
-1240: 44 8b 84 0d 04 04 00 00           ; mov r8d, [rbp+rcx+0x0404] ; fd
-1248: 8b 94 0d 08 04 00 00              ; mov edx, [rbp+rcx+0x0408] ; ev_gen
-124f: 41 39 d8                          ; cmp r8d, ebx ; fd == lfd?
-1252: 0f 84 a2 01 00 00                 ; je @accept_begin -> accept_begin (13fa)
+121a: 48 8b 85 48 07 00 00
+1221: 48 3b 85 40 07 00 00
+1228: 0f 83 e1 03 00 00
+122e: 48 8d 0c 40
+1232: 48 c1 e1 02
+1236: 48 ff c0
+1239: 48 89 85 48 07 00 00
+1240: 44 8b 84 0d 04 04 00 00
+1248: 8b 94 0d 08 04 00 00
+124f: 41 39 d8
+1252: 0f 84 a2 01 00 00
 ; Drop stale events for evicted/closed or reused fds in this batch:
-1258: 49 81 f8 00 04 00 00              ; cmp r8, 1024
-125f: 73 b9                             ; jae @ev_loop -> ev_loop (121a)
-1261: 4a 83 bc c5 00 10 00 00 00        ; cmp qword [rbp+r8*8+0x1000], 0 ; slot inactive?
-126a: 74 ae                             ; je @ev_loop -> ev_loop (121a)
-126c: 42 3b 94 85 00 38 00 00           ; cmp edx, [rbp+r8*4+0x3800] ; generation mismatch?
-1274: 75 a4                             ; jne @ev_loop -> ev_loop (121a)
+1258: 49 81 f8 00 04 00 00
+125f: 73 b9
+1261: 4a 83 bc c5 00 10 00 00 00
+126a: 74 ae
+126c: 42 3b 94 85 00 38 00 00
+1274: 75 a4
 
 ; client_event (r8d = cfd, guaranteed tracked & matching generation):
-1276: 42 80 bc 05 00 08 00 00 04        ; cmp byte [rbp+r8+0x0800], 4 ; writing?
-127f: 74 72                             ; je @client_resume_write -> client_resume_write (12f3)
-; client_read_retry:
-1281: 31 c0                             ; xor eax, eax ; SYS_read
-1283: 44 89 c7                          ; mov edi, r8d
-1286: 48 89 ee                          ; mov rsi, rbp ; buf
-1289: ba 00 04 00 00                    ; mov edx, 1024
-128e: 0f 05                             ; syscall
-1290: 48 89 c7                          ; mov rdi, rax ; ret (preserved by classify_read)
-1293: 42 0f b7 b4 45 00 30 00 00        ; movzx esi, word [rbp+r8*2+0x3000] ; cur_rbytes
-129c: e8 8e 05 00 00                    ; call @classify_read -> classify_read (182f)
-12a1: 83 f8 03                          ; cmp eax, 3 ; ACTION_PROCESS
-12a4: 74 13                             ; je @client_got_data -> client_got_data (12b9)
-12a6: 83 f8 01                          ; cmp eax, 1 ; ACTION_RETRY (-EINTR)
-12a9: 74 d6                             ; je @client_read_retry -> client_read_retry (1281)
-12ab: 83 f8 02                          ; cmp eax, 2 ; ACTION_WAIT (-EAGAIN)
-12ae: 0f 84 66 ff ff ff                 ; je @ev_loop -> ev_loop (121a)
-12b4: e9 db 00 00 00                    ; jmp @close_tracked_abrupt -> close_tracked_abrupt (1394)
+1276: 42 80 bc 05 00 08 00 00 04
+127f: 74 72
+1281: 31 c0
+1283: 44 89 c7
+1286: 48 89 ee
+1289: ba 00 04 00 00
+128e: 0f 05
+1290: 48 89 c7
+1293: 42 0f b7 b4 45 00 30 00 00
+129c: e8 8e 05 00 00
+12a1: 83 f8 03
+12a4: 74 13
+12a6: 83 f8 01
+12a9: 74 d6
+12ab: 83 f8 02
+12ae: 0f 84 66 ff ff ff
+12b4: e9 db 00 00 00
 ; client_got_data (rdi = n, rsi = old rbytes, proved rdi + rsi <= 8192):
-12b9: 8d 0c 37                          ; lea ecx, [rdi+rsi]
-12bc: 66 42 89 8c 45 00 30 00 00        ; mov [rbp+r8*2+0x3000], cx
-12c5: 48 89 fe                          ; mov rsi, rdi ; len = n
-12c8: 48 89 ef                          ; mov rdi, rbp ; buf
-12cb: 42 0f b6 94 05 00 08 00 00        ; movzx edx, byte [rbp+r8+0x0800]
-12d4: e8 01 05 00 00                    ; call @http_eoh_scan -> http_eoh_scan (17da)
-12d9: 42 88 84 05 00 08 00 00           ; mov [rbp+r8+0x0800], al
-12e1: 83 f8 04                          ; cmp eax, 4
-12e4: 0f 85 30 ff ff ff                 ; jne @ev_loop -> ev_loop (121a)
-12ea: 42 c6 84 05 00 0c 00 00 00        ; mov byte [rbp+r8+0x0c00], 0 ; wpos[cfd] = 0
-; client_resume_write:
-12f3: 46 0f b6 94 05 00 0c 00 00        ; movzx r10d, byte [rbp+r8+0x0c00]
-; client_write_loop:
-12fc: b8 01 00 00 00                    ; mov eax, 1 ; SYS_write
-1301: 44 89 c7                          ; mov edi, r8d
-1304: 48 8d 35 dd dd ff ff              ; lea rsi, [rip-0x2223] ; HTTP_RESP (vaddr 0x00e8)
-130b: 4c 01 d6                          ; add rsi, r10
-130e: ba 3d 00 00 00                    ; mov edx, 61
-1313: 44 29 d2                          ; sub edx, r10d
-1316: 0f 05                             ; syscall
-1318: 48 89 c7                          ; mov rdi, rax ; ret (preserved by classify_write)
-131b: 4c 89 d6                          ; mov rsi, r10 ; wpos
-131e: e8 47 05 00 00                    ; call @classify_write -> classify_write (186a)
-1323: 83 f8 04                          ; cmp eax, 4 ; ACTION_DONE
-1326: 74 16                             ; je @client_write_done -> client_write_done (133e)
-1328: 83 f8 03                          ; cmp eax, 3 ; ACTION_MORE
-132b: 74 0c                             ; je @client_write_more -> client_write_more (1339)
-132d: 83 f8 01                          ; cmp eax, 1 ; ACTION_RETRY (-EINTR)
-1330: 74 ca                             ; je @client_write_loop -> client_write_loop (12fc)
-1332: 83 f8 02                          ; cmp eax, 2 ; ACTION_WAIT_OUT (-EAGAIN)
-1335: 74 13                             ; je @client_arm_epollout -> client_arm_epollout (134a)
-1337: eb 5b                             ; jmp @close_tracked_abrupt -> close_tracked_abrupt (1394)
-; client_write_more:
-1339: 49 01 fa                          ; add r10, rdi
-133c: eb be                             ; jmp @client_write_loop -> client_write_loop (12fc)
-; client_write_done:
-133e: c6 85 70 07 00 00 00              ; mov byte [rbp+0x0770], 0
-1345: e9 3e 04 00 00                    ; jmp @graceful_close_r8 -> graceful_close_r8 (1788)
-; client_arm_epollout:
-134a: 46 88 94 05 00 0c 00 00           ; mov [rbp+r8+0x0c00], r10b
-1352: c7 85 20 07 00 00 04 00 00 00     ; mov dword [rbp+0x0720], 4 ; EPOLLOUT
-135c: 44 89 85 24 07 00 00              ; mov [rbp+0x0724], r8d ; data.lo = cfd
-1363: 42 8b 84 85 00 38 00 00           ; mov eax, [rbp+r8*4+0x3800] ; gen[cfd]
-136b: 89 85 28 07 00 00                 ; mov [rbp+0x0728], eax ; data.hi = gen[cfd]
-1371: b8 e9 00 00 00                    ; mov eax, 233 ; SYS_epoll_ctl
-1376: 44 89 e7                          ; mov edi, r12d
-1379: be 03 00 00 00                    ; mov esi, 3 ; EPOLL_CTL_MOD
-137e: 44 89 c2                          ; mov edx, r8d
-1381: 4c 8d 95 20 07 00 00              ; lea r10, [rbp+0x0720]
-1388: 0f 05                             ; syscall
-138a: 48 85 c0                          ; test rax, rax
-138d: 78 05                             ; js @close_tracked_abrupt -> close_tracked_abrupt (1394)
-138f: e9 86 fe ff ff                    ; jmp @ev_loop -> ev_loop (121a)
-; close_tracked_abrupt:
-1394: 4a 83 bc c5 00 10 00 00 00        ; cmp qword [rbp+r8*8+0x1000], 0 ; guard double-close
-139d: 0f 84 77 fe ff ff                 ; je @ev_loop -> ev_loop (121a)
-13a3: b8 03 00 00 00                    ; mov eax, 3 ; SYS_close
-13a8: 44 89 c7                          ; mov edi, r8d
-13ab: 0f 05                             ; syscall
-; clear_tracked_slot:
-13ad: 4a 8b b4 c5 00 10 00 00           ; mov rsi, [rbp+r8*8+0x1000] ; old deadline_ms
-13b5: 4a c7 84 c5 00 10 00 00 00 00 00 00 ; mov qword [rbp+r8*8+0x1000], 0
-13c1: 42 c6 84 05 00 08 00 00 00        ; mov byte [rbp+r8+0x0800], 0
-13ca: 42 c6 84 05 00 0c 00 00 00        ; mov byte [rbp+r8+0x0c00], 0
-13d3: 66 42 c7 84 45 00 30 00 00 00 00  ; mov word [rbp+r8*2+0x3000], 0
-13de: 42 c7 84 85 00 38 00 00 00 00 00 00 ; mov dword [rbp+r8*4+0x3800], 0
-13ea: 4c 89 ef                          ; mov rdi, r13 ; active_clients
-13ed: e8 ca 04 00 00                    ; call @release_tracked_count -> release_tracked_count (18bc)
-13f2: 49 89 c5                          ; mov r13, rax
-13f5: e9 20 fe ff ff                    ; jmp @ev_loop -> ev_loop (121a)
+12b9: 8d 0c 37
+12bc: 66 42 89 8c 45 00 30 00 00
+12c5: 48 89 fe
+12c8: 48 89 ef
+12cb: 42 0f b6 94 05 00 08 00 00
+12d4: e8 01 05 00 00
+12d9: 42 88 84 05 00 08 00 00
+12e1: 83 f8 04
+12e4: 0f 85 30 ff ff ff
+12ea: 42 c6 84 05 00 0c 00 00 00
+12f3: 46 0f b6 94 05 00 0c 00 00
+12fc: b8 01 00 00 00
+1301: 44 89 c7
+1304: 48 8d 35 dd dd ff ff
+130b: 4c 01 d6
+130e: ba 3d 00 00 00
+1313: 44 29 d2
+1316: 0f 05
+1318: 48 89 c7
+131b: 4c 89 d6
+131e: e8 47 05 00 00
+1323: 83 f8 04
+1326: 74 16
+1328: 83 f8 03
+132b: 74 0c
+132d: 83 f8 01
+1330: 74 ca
+1332: 83 f8 02
+1335: 74 13
+1337: eb 5b
+1339: 49 01 fa
+133c: eb be
+133e: c6 85 70 07 00 00 00
+1345: e9 3e 04 00 00
+134a: 46 88 94 05 00 0c 00 00
+1352: c7 85 20 07 00 00 04 00 00 00
+135c: 44 89 85 24 07 00 00
+1363: 42 8b 84 85 00 38 00 00
+136b: 89 85 28 07 00 00
+1371: b8 e9 00 00 00
+1376: 44 89 e7
+1379: be 03 00 00 00
+137e: 44 89 c2
+1381: 4c 8d 95 20 07 00 00
+1388: 0f 05
+138a: 48 85 c0
+138d: 78 05
+138f: e9 86 fe ff ff
+1394: 4a 83 bc c5 00 10 00 00 00
+139d: 0f 84 77 fe ff ff
+13a3: b8 03 00 00 00
+13a8: 44 89 c7
+13ab: 0f 05
+13ad: 4a 8b b4 c5 00 10 00 00
+13b5: 4a c7 84 c5 00 10 00 00 00 00 00 00
+13c1: 42 c6 84 05 00 08 00 00 00
+13ca: 42 c6 84 05 00 0c 00 00 00
+13d3: 66 42 c7 84 45 00 30 00 00 00 00
+13de: 42 c7 84 85 00 38 00 00 00 00 00 00
+13ea: 4c 89 ef
+13ed: e8 ca 04 00 00
+13f2: 49 89 c5
+13f5: e9 20 fe ff ff
 
 ; accept_begin (budgeted at 64 accepts per epoll wakeup):
-13fa: 48 c7 85 50 07 00 00 40 00 00 00  ; mov qword [rbp+0x0750], 64
-; accept_loop:
-1405: 48 83 bd 50 07 00 00 00           ; cmp qword [rbp+0x0750], 0
-140d: 0f 84 07 fe ff ff                 ; je @ev_loop -> ev_loop (121a)
-1413: 48 ff 8d 50 07 00 00              ; dec qword [rbp+0x0750]
-; accept_retry:
-141a: b8 20 01 00 00                    ; mov eax, 288 ; SYS_accept4
-141f: 89 df                             ; mov edi, ebx
-1421: 31 f6                             ; xor esi, esi
-1423: 31 d2                             ; xor edx, edx
-1425: 41 ba 00 08 00 00                 ; mov r10d, 0x800 ; SOCK_NONBLOCK
-142b: 0f 05                             ; syscall
-142d: 48 85 c0                          ; test rax, rax
-1430: 79 57                             ; jns @accept_ok -> accept_ok (1489)
-1432: 48 83 f8 fc                       ; cmp rax, -4 ; -EINTR
-1436: 74 e2                             ; je @accept_retry -> accept_retry (141a)
-1438: 48 83 f8 e8                       ; cmp rax, -24 ; -EMFILE
-143c: 74 0b                             ; je @accept_emfile -> accept_emfile (1449)
-143e: 48 83 f8 e9                       ; cmp rax, -23 ; -ENFILE
-1442: 74 05                             ; je @accept_emfile -> accept_emfile (1449)
-1444: e9 d1 fd ff ff                    ; jmp @ev_loop -> ev_loop (121a)
-; accept_emfile:
-1449: 4d 85 ed                          ; test r13, r13
-144c: 74 0c                             ; jz @accept_pause_lfd -> accept_pause_lfd (145a)
-144e: c6 85 70 07 00 00 00              ; mov byte [rbp+0x0770], 0
-1455: e9 98 02 00 00                    ; jmp @evict_oldest -> evict_oldest (16f2)
-; accept_pause_lfd:
-145a: b8 e9 00 00 00                    ; mov eax, 233 ; SYS_epoll_ctl
-145f: 44 89 e7                          ; mov edi, r12d
-1462: be 02 00 00 00                    ; mov esi, 2 ; EPOLL_CTL_DEL
-1467: 89 da                             ; mov edx, ebx
-1469: 45 31 d2                          ; xor r10d, r10d
-146c: 0f 05                             ; syscall
-146e: 48 c7 85 58 07 00 00 01 00 00 00  ; mov qword [rbp+0x0758], 1 ; lfd_paused = 1
-1479: 49 8d 47 32                       ; lea rax, [r15+50]
-147d: 48 89 85 60 07 00 00              ; mov [rbp+0x0760], rax
-1484: e9 91 fd ff ff                    ; jmp @ev_loop -> ev_loop (121a)
-; accept_ok:
-1489: 49 89 c0                          ; mov r8, rax ; cfd
-; accept_read_retry:
-148c: 31 c0                             ; xor eax, eax ; SYS_read (fast path)
-148e: 44 89 c7                          ; mov edi, r8d
-1491: 48 89 ee                          ; mov rsi, rbp
-1494: ba 00 04 00 00                    ; mov edx, 1024
-1499: 0f 05                             ; syscall
-149b: 48 89 c7                          ; mov rdi, rax ; ret
-149e: 31 f6                             ; xor esi, esi ; cur_rbytes = 0
-14a0: e8 8a 03 00 00                    ; call @classify_read -> classify_read (182f)
-14a5: 83 f8 03                          ; cmp eax, 3 ; ACTION_PROCESS
-14a8: 74 19                             ; je @accept_got_data -> accept_got_data (14c3)
-14aa: 83 f8 01                          ; cmp eax, 1 ; ACTION_RETRY (-EINTR)
-14ad: 74 dd                             ; je @accept_read_retry -> accept_read_retry (148c)
-14af: 83 f8 02                          ; cmp eax, 2 ; ACTION_WAIT (-EAGAIN)
-14b2: 74 75                             ; je @accept_reg_zero -> accept_reg_zero (1529)
-; accept_close_untracked:
-14b4: b8 03 00 00 00                    ; mov eax, 3 ; SYS_close
-14b9: 44 89 c7                          ; mov edi, r8d
-14bc: 0f 05                             ; syscall
-14be: e9 42 ff ff ff                    ; jmp @accept_loop -> accept_loop (1405)
+13fa: 48 c7 85 50 07 00 00 40 00 00 00
+1405: 48 83 bd 50 07 00 00 00
+140d: 0f 84 07 fe ff ff
+1413: 48 ff 8d 50 07 00 00
+141a: b8 20 01 00 00
+141f: 89 df
+1421: 31 f6
+1423: 31 d2
+1425: 41 ba 00 08 00 00
+142b: 0f 05
+142d: 48 85 c0
+1430: 79 57
+1432: 48 83 f8 fc
+1436: 74 e2
+1438: 48 83 f8 e8
+143c: 74 0b
+143e: 48 83 f8 e9
+1442: 74 05
+1444: e9 d1 fd ff ff
+1449: 4d 85 ed
+144c: 74 0c
+144e: c6 85 70 07 00 00 00
+1455: e9 98 02 00 00
+145a: b8 e9 00 00 00
+145f: 44 89 e7
+1462: be 02 00 00 00
+1467: 89 da
+1469: 45 31 d2
+146c: 0f 05
+146e: 48 c7 85 58 07 00 00 01 00 00 00
+1479: 49 8d 47 32
+147d: 48 89 85 60 07 00 00
+1484: e9 91 fd ff ff
+1489: 49 89 c0
+148c: 31 c0
+148e: 44 89 c7
+1491: 48 89 ee
+1494: ba 00 04 00 00
+1499: 0f 05
+149b: 48 89 c7
+149e: 31 f6
+14a0: e8 8a 03 00 00
+14a5: 83 f8 03
+14a8: 74 19
+14aa: 83 f8 01
+14ad: 74 dd
+14af: 83 f8 02
+14b2: 74 75
+14b4: b8 03 00 00 00
+14b9: 44 89 c7
+14bc: 0f 05
+14be: e9 42 ff ff ff
 ; accept_got_data (rdi = n, 1..1024):
-14c3: 49 89 f9                          ; mov r9, rdi ; save n
-14c6: 48 89 fe                          ; mov rsi, rdi ; len = n
-14c9: 48 89 ef                          ; mov rdi, rbp ; buf
-14cc: 31 d2                             ; xor edx, edx ; state = 0
-14ce: e8 07 03 00 00                    ; call @http_eoh_scan -> http_eoh_scan (17da)
-14d3: 83 f8 04                          ; cmp eax, 4
-14d6: 75 56                             ; jne @accept_reg_partial -> accept_reg_partial (152e)
-14d8: 45 31 d2                          ; xor r10d, r10d ; wpos = 0
-; accept_write_loop:
-14db: b8 01 00 00 00                    ; mov eax, 1 ; SYS_write
-14e0: 44 89 c7                          ; mov edi, r8d
-14e3: 48 8d 35 fe db ff ff              ; lea rsi, [rip-0x2402] ; HTTP_RESP (vaddr 0x00e8)
-14ea: 4c 01 d6                          ; add rsi, r10
-14ed: ba 3d 00 00 00                    ; mov edx, 61
-14f2: 44 29 d2                          ; sub edx, r10d
-14f5: 0f 05                             ; syscall
-14f7: 48 89 c7                          ; mov rdi, rax ; ret
-14fa: 4c 89 d6                          ; mov rsi, r10 ; wpos
-14fd: e8 68 03 00 00                    ; call @classify_write -> classify_write (186a)
-1502: 83 f8 04                          ; cmp eax, 4 ; ACTION_DONE
-1505: 74 16                             ; je @accept_write_done -> accept_write_done (151d)
-1507: 83 f8 03                          ; cmp eax, 3 ; ACTION_MORE
-150a: 74 0c                             ; je @accept_write_more -> accept_write_more (1518)
-150c: 83 f8 01                          ; cmp eax, 1 ; ACTION_RETRY (-EINTR)
-150f: 74 ca                             ; je @accept_write_loop -> accept_write_loop (14db)
-1511: 83 f8 02                          ; cmp eax, 2 ; ACTION_WAIT_OUT (-EAGAIN)
-1514: 74 27                             ; je @accept_reg_epollout -> accept_reg_epollout (153d)
-1516: eb 9c                             ; jmp @accept_close_untracked -> accept_close_untracked (14b4)
-; accept_write_more:
-1518: 49 01 fa                          ; add r10, rdi
-151b: eb be                             ; jmp @accept_write_loop -> accept_write_loop (14db)
-; accept_write_done:
-151d: c6 85 70 07 00 00 01              ; mov byte [rbp+0x0770], 1
-1524: e9 5f 02 00 00                    ; jmp @graceful_close_r8 -> graceful_close_r8 (1788)
-; accept_reg_zero:
-1529: 31 c0                             ; xor eax, eax ; state = 0
-152b: 45 31 c9                          ; xor r9d, r9d ; rbytes = 0
-; accept_reg_partial:
-152e: c7 85 20 07 00 00 01 00 00 00     ; mov dword [rbp+0x0720], 1 ; EPOLLIN
-1538: 45 31 d2                          ; xor r10d, r10d ; wpos = 0
-153b: eb 12                             ; jmp @accept_reg_common -> accept_reg_common (154f)
-; accept_reg_epollout:
-153d: b8 04 00 00 00                    ; mov eax, 4 ; state = 4 (writing)
-1542: 45 31 c9                          ; xor r9d, r9d ; rbytes = 0
-1545: c7 85 20 07 00 00 04 00 00 00     ; mov dword [rbp+0x0720], 4 ; EPOLLOUT
-; accept_reg_common:
-154f: 88 85 68 07 00 00                 ; mov [rbp+0x0768], al ; save state
-1555: 44 88 95 69 07 00 00              ; mov [rbp+0x0769], r10b ; save wpos
-155c: 66 44 89 8d 6a 07 00 00           ; mov [rbp+0x076a], r9w ; save rbytes
-1564: 49 81 fd e8 03 00 00              ; cmp r13, 1000 ; slot cap -> evict oldest
-156b: 72 0c                             ; jb @accept_chk_fd -> accept_chk_fd (1579)
-156d: c6 85 70 07 00 00 01              ; mov byte [rbp+0x0770], 1
-1574: e9 79 01 00 00                    ; jmp @evict_oldest -> evict_oldest (16f2)
-; accept_chk_fd:
-1579: 49 81 f8 00 04 00 00              ; cmp r8, 1024 ; bounds guard
-1580: 0f 83 2e ff ff ff                 ; jae @accept_close_untracked -> accept_close_untracked (14b4)
-1586: 8a 85 68 07 00 00                 ; mov al, [rbp+0x0768]
-158c: 42 88 84 05 00 08 00 00           ; mov [rbp+r8+0x0800], al
-1594: 8a 85 69 07 00 00                 ; mov al, [rbp+0x0769]
-159a: 42 88 84 05 00 0c 00 00           ; mov [rbp+r8+0x0c00], al
-15a2: 66 8b 85 6a 07 00 00              ; mov ax, [rbp+0x076a]
-15a9: 66 42 89 84 45 00 30 00 00        ; mov [rbp+r8*2+0x3000], ax
-15b2: 8b 85 6c 07 00 00                 ; mov eax, [rbp+0x076c] ; next_gen
-15b8: ff c0                             ; inc eax
-15ba: 89 85 6c 07 00 00                 ; mov [rbp+0x076c], eax
-15c0: 42 89 84 85 00 38 00 00           ; mov [rbp+r8*4+0x3800], eax ; gen[cfd] = gen
-15c8: 44 89 85 24 07 00 00              ; mov [rbp+0x0724], r8d ; ev.data.lo = cfd
-15cf: 89 85 28 07 00 00                 ; mov [rbp+0x0728], eax ; ev.data.hi = gen
-15d5: b8 e9 00 00 00                    ; mov eax, 233 ; SYS_epoll_ctl
-15da: 44 89 e7                          ; mov edi, r12d
-15dd: be 01 00 00 00                    ; mov esi, 1 ; EPOLL_CTL_ADD
-15e2: 44 89 c2                          ; mov edx, r8d
-15e5: 4c 8d 95 20 07 00 00              ; lea r10, [rbp+0x0720]
-15ec: 0f 05                             ; syscall
-15ee: 48 85 c0                          ; test rax, rax
-15f1: 0f 88 bd fe ff ff                 ; js @accept_close_untracked -> accept_close_untracked (14b4)
-15f7: 4c 89 ff                          ; mov rdi, r15 ; now_ms
-15fa: e8 a7 02 00 00                    ; call @calc_deadline_ms -> calc_deadline_ms (18a6)
-15ff: 4a 89 84 c5 00 10 00 00           ; mov [rbp+r8*8+0x1000], rax
-1607: 49 ff c5                          ; inc r13
-160a: e9 f6 fd ff ff                    ; jmp @accept_loop -> accept_loop (1405)
+14c3: 49 89 f9
+14c6: 48 89 fe
+14c9: 48 89 ef
+14cc: 31 d2
+14ce: e8 07 03 00 00
+14d3: 83 f8 04
+14d6: 75 56
+14d8: 45 31 d2
+14db: b8 01 00 00 00
+14e0: 44 89 c7
+14e3: 48 8d 35 fe db ff ff
+14ea: 4c 01 d6
+14ed: ba 3d 00 00 00
+14f2: 44 29 d2
+14f5: 0f 05
+14f7: 48 89 c7
+14fa: 4c 89 d6
+14fd: e8 68 03 00 00
+1502: 83 f8 04
+1505: 74 16
+1507: 83 f8 03
+150a: 74 0c
+150c: 83 f8 01
+150f: 74 ca
+1511: 83 f8 02
+1514: 74 27
+1516: eb 9c
+1518: 49 01 fa
+151b: eb be
+151d: c6 85 70 07 00 00 01
+1524: e9 5f 02 00 00
+1529: 31 c0
+152b: 45 31 c9
+152e: c7 85 20 07 00 00 01 00 00 00
+1538: 45 31 d2
+153b: eb 12
+153d: b8 04 00 00 00
+1542: 45 31 c9
+1545: c7 85 20 07 00 00 04 00 00 00
+154f: 88 85 68 07 00 00
+1555: 44 88 95 69 07 00 00
+155c: 66 44 89 8d 6a 07 00 00
+1564: 49 81 fd e8 03 00 00
+156b: 72 0c
+156d: c6 85 70 07 00 00 01
+1574: e9 79 01 00 00
+1579: 49 81 f8 00 04 00 00
+1580: 0f 83 2e ff ff ff
+1586: 8a 85 68 07 00 00
+158c: 42 88 84 05 00 08 00 00
+1594: 8a 85 69 07 00 00
+159a: 42 88 84 05 00 0c 00 00
+15a2: 66 8b 85 6a 07 00 00
+15a9: 66 42 89 84 45 00 30 00 00
+15b2: 8b 85 6c 07 00 00
+15b8: ff c0
+15ba: 89 85 6c 07 00 00
+15c0: 42 89 84 85 00 38 00 00
+15c8: 44 89 85 24 07 00 00
+15cf: 89 85 28 07 00 00
+15d5: b8 e9 00 00 00
+15da: 44 89 e7
+15dd: be 01 00 00 00
+15e2: 44 89 c2
+15e5: 4c 8d 95 20 07 00 00
+15ec: 0f 05
+15ee: 48 85 c0
+15f1: 0f 88 bd fe ff ff
+15f7: 4c 89 ff
+15fa: e8 a7 02 00 00
+15ff: 4a 89 84 c5 00 10 00 00
+1607: 49 ff c5
+160a: e9 f6 fd ff ff
 
 ; after_events (250 ms sweep of expired connections):
-160f: 4d 85 ed                          ; test r13, r13
-1612: 0f 84 4c fb ff ff                 ; jz @main_loop -> main_loop (1164)
-1618: 4c 89 f8                          ; mov rax, r15
-161b: 4c 29 f0                          ; sub rax, r14 ; elapsed_ms
-161e: 48 3d fa 00 00 00                 ; cmp rax, 250
-1624: 0f 82 3a fb ff ff                 ; jb @main_loop -> main_loop (1164)
-162a: 4d 89 fe                          ; mov r14, r15 ; last_sweep_ms = now_ms
-162d: 45 31 c9                          ; xor r9d, r9d ; fd = 0
-; sweep_loop:
-1630: 4a 8b b4 cd 00 10 00 00           ; mov rsi, [rbp+r9*8+0x1000] ; deadline_ms[fd]
-1638: 4c 89 ff                          ; mov rdi, r15 ; now_ms
-163b: e8 6e 02 00 00                    ; call @check_timeout -> check_timeout (18ae)
-1640: 85 c0                             ; test eax, eax
-1642: 74 4a                             ; jz @sweep_next -> sweep_next (168e)
-1644: b8 03 00 00 00                    ; mov eax, 3 ; SYS_close
-1649: 44 89 cf                          ; mov edi, r9d
-164c: 0f 05                             ; syscall
-164e: 4a c7 84 cd 00 10 00 00 00 00 00 00 ; mov qword [rbp+r9*8+0x1000], 0
-165a: 42 c6 84 0d 00 08 00 00 00        ; mov byte [rbp+r9+0x0800], 0
-1663: 42 c6 84 0d 00 0c 00 00 00        ; mov byte [rbp+r9+0x0c00], 0
-166c: 66 42 c7 84 4d 00 30 00 00 00 00  ; mov word [rbp+r9*2+0x3000], 0
-1677: 42 c7 84 8d 00 38 00 00 00 00 00 00 ; mov dword [rbp+r9*4+0x3800], 0
-1683: 4c 89 ef                          ; mov rdi, r13
-1686: e8 31 02 00 00                    ; call @release_tracked_count -> release_tracked_count (18bc)
-168b: 49 89 c5                          ; mov r13, rax
-; sweep_next:
-168e: 41 ff c1                          ; inc r9d
-1691: 41 81 f9 00 04 00 00              ; cmp r9d, 1024
-1698: 72 96                             ; jb @sweep_loop -> sweep_loop (1630)
-169a: e9 c5 fa ff ff                    ; jmp @main_loop -> main_loop (1164)
+160f: 4d 85 ed
+1612: 0f 84 4c fb ff ff
+1618: 4c 89 f8
+161b: 4c 29 f0
+161e: 48 3d fa 00 00 00
+1624: 0f 82 3a fb ff ff
+162a: 4d 89 fe
+162d: 45 31 c9
+1630: 4a 8b b4 cd 00 10 00 00
+1638: 4c 89 ff
+163b: e8 6e 02 00 00
+1640: 85 c0
+1642: 74 4a
+1644: b8 03 00 00 00
+1649: 44 89 cf
+164c: 0f 05
+164e: 4a c7 84 cd 00 10 00 00 00 00 00 00
+165a: 42 c6 84 0d 00 08 00 00 00
+1663: 42 c6 84 0d 00 0c 00 00 00
+166c: 66 42 c7 84 4d 00 30 00 00 00 00
+1677: 42 c7 84 8d 00 38 00 00 00 00 00 00
+1683: 4c 89 ef
+1686: e8 31 02 00 00
+168b: 49 89 c5
+168e: 41 ff c1
+1691: 41 81 f9 00 04 00 00
+1698: 72 96
+169a: e9 c5 fa ff ff
 
-; fail_exit:
-169f: bf 01 00 00 00                    ; mov edi, 1
-16a4: b8 e7 00 00 00                    ; mov eax, 231 ; SYS_exit_group
-16a9: 0f 05                             ; syscall
+169f: bf 01 00 00 00
+16a4: b8 e7 00 00 00
+16a9: 0f 05
 
 ; get_now_ms (returns monotonic ms in r15, dispatches back via [rbp+0x0770]):
-16ab: b8 e4 00 00 00                    ; mov eax, 228 ; SYS_clock_gettime
-16b0: bf 01 00 00 00                    ; mov edi, 1 ; CLOCK_MONOTONIC
-16b5: 48 8d b5 30 07 00 00              ; lea rsi, [rbp+0x0730]
-16bc: 0f 05                             ; syscall
-16be: 48 8b 85 38 07 00 00              ; mov rax, [rbp+0x0738] ; tv_nsec
-16c5: 31 d2                             ; xor edx, edx
-16c7: b9 40 42 0f 00                    ; mov ecx, 1000000
-16cc: 48 f7 f1                          ; div rcx ; tv_nsec / 1e6
-16cf: 4c 8b bd 30 07 00 00              ; mov r15, [rbp+0x0730] ; tv_sec
-16d6: 4d 69 ff e8 03 00 00              ; imul r15, r15, 1000
-16dd: 49 01 c7                          ; add r15, rax
-16e0: 80 bd 70 07 00 00 00              ; cmp byte [rbp+0x0770], 0
-16e7: 0f 84 74 fa ff ff                 ; je @after_init_now -> after_init_now (1161)
-16ed: e9 0d fb ff ff                    ; jmp @after_wait_now -> after_wait_now (11ff)
+16ab: b8 e4 00 00 00
+16b0: bf 01 00 00 00
+16b5: 48 8d b5 30 07 00 00
+16bc: 0f 05
+16be: 48 8b 85 38 07 00 00
+16c5: 31 d2
+16c7: b9 40 42 0f 00
+16cc: 48 f7 f1
+16cf: 4c 8b bd 30 07 00 00
+16d6: 4d 69 ff e8 03 00 00
+16dd: 49 01 c7
+16e0: 80 bd 70 07 00 00 00
+16e7: 0f 84 74 fa ff ff
+16ed: e9 0d fb ff ff
 
 ; evict_oldest (closes tracked fd with minimum deadline_ms, preserves r8, dispatches back via [rbp+0x0770]):
-16f2: 49 c7 c1 ff ff ff ff              ; mov r9, -1 ; best_fd
-16f9: 49 c7 c2 ff ff ff ff              ; mov r10, -1 ; best_dl (UINT64_MAX)
-1700: 31 c9                             ; xor ecx, ecx ; fd = 0
-; evict_scan:
-1702: 48 8b 84 cd 00 10 00 00           ; mov rax, [rbp+rcx*8+0x1000]
-170a: 48 85 c0                          ; test rax, rax
-170d: 74 0b                             ; jz @evict_next -> evict_next (171a)
-170f: 4c 39 d0                          ; cmp rax, r10
-1712: 73 06                             ; jae @evict_next -> evict_next (171a)
-1714: 49 89 c2                          ; mov r10, rax
-1717: 49 89 c9                          ; mov r9, rcx
-; evict_next:
-171a: ff c1                             ; inc ecx
-171c: 81 f9 00 04 00 00                 ; cmp ecx, 1024
-1722: 72 de                             ; jb @evict_scan -> evict_scan (1702)
-1724: 4d 85 c9                          ; test r9, r9
-1727: 78 4d                             ; js @evict_ret -> evict_ret (1776)
-1729: b8 03 00 00 00                    ; mov eax, 3 ; SYS_close
-172e: 44 89 cf                          ; mov edi, r9d
-1731: 0f 05                             ; syscall
-1733: 4a c7 84 cd 00 10 00 00 00 00 00 00 ; mov qword [rbp+r9*8+0x1000], 0
-173f: 42 c6 84 0d 00 08 00 00 00        ; mov byte [rbp+r9+0x0800], 0
-1748: 42 c6 84 0d 00 0c 00 00 00        ; mov byte [rbp+r9+0x0c00], 0
-1751: 66 42 c7 84 4d 00 30 00 00 00 00  ; mov word [rbp+r9*2+0x3000], 0
-175c: 42 c7 84 8d 00 38 00 00 00 00 00 00 ; mov dword [rbp+r9*4+0x3800], 0
-1768: 4c 89 ef                          ; mov rdi, r13
-176b: 4c 89 d6                          ; mov rsi, r10 ; best_dl
-176e: e8 49 01 00 00                    ; call @release_tracked_count -> release_tracked_count (18bc)
-1773: 49 89 c5                          ; mov r13, rax
-; evict_ret:
-1776: 80 bd 70 07 00 00 00              ; cmp byte [rbp+0x0770], 0
-177d: 0f 84 97 fa ff ff                 ; je @ev_loop -> ev_loop (121a)
-1783: e9 f1 fd ff ff                    ; jmp @accept_chk_fd -> accept_chk_fd (1579)
+16f2: 49 c7 c1 ff ff ff ff
+16f9: 49 c7 c2 ff ff ff ff
+1700: 31 c9
+1702: 48 8b 84 cd 00 10 00 00
+170a: 48 85 c0
+170d: 74 0b
+170f: 4c 39 d0
+1712: 73 06
+1714: 49 89 c2
+1717: 49 89 c9
+171a: ff c1
+171c: 81 f9 00 04 00 00
+1722: 72 de
+1724: 4d 85 c9
+1727: 78 4d
+1729: b8 03 00 00 00
+172e: 44 89 cf
+1731: 0f 05
+1733: 4a c7 84 cd 00 10 00 00 00 00 00 00
+173f: 42 c6 84 0d 00 08 00 00 00
+1748: 42 c6 84 0d 00 0c 00 00 00
+1751: 66 42 c7 84 4d 00 30 00 00 00 00
+175c: 42 c7 84 8d 00 38 00 00 00 00 00 00
+1768: 4c 89 ef
+176b: 4c 89 d6
+176e: e8 49 01 00 00
+1773: 49 89 c5
+1776: 80 bd 70 07 00 00 00
+177d: 0f 84 97 fa ff ff
+1783: e9 f1 fd ff ff
 
 ; graceful_close_r8 (shutdown(SHUT_WR), bounded drain up to 16 KiB with EINTR retry, close, dispatches back via [rbp+0x0770]):
-1788: b8 30 00 00 00                    ; mov eax, 48 ; SYS_shutdown
-178d: 44 89 c7                          ; mov edi, r8d
-1790: be 01 00 00 00                    ; mov esi, 1 ; SHUT_WR
-1795: 0f 05                             ; syscall
-1797: 41 b9 10 00 00 00                 ; mov r9d, 16 ; max 16 drain reads
-; drain_loop:
-179d: 31 c0                             ; xor eax, eax ; SYS_read
-179f: 44 89 c7                          ; mov edi, r8d
-17a2: 48 89 ee                          ; mov rsi, rbp
-17a5: ba 00 04 00 00                    ; mov edx, 1024
-17aa: 0f 05                             ; syscall
-17ac: 48 85 c0                          ; test rax, rax
-17af: 7f 08                             ; jg @drain_dec -> drain_dec (17b9)
-17b1: 48 83 f8 fc                       ; cmp rax, -4 ; -EINTR
-17b5: 74 e6                             ; je @drain_loop -> drain_loop (179d)
-17b7: eb 05                             ; jmp @drain_close -> drain_close (17be)
-; drain_dec:
-17b9: 41 ff c9                          ; dec r9d
-17bc: 75 df                             ; jnz @drain_loop -> drain_loop (179d)
-; drain_close:
-17be: b8 03 00 00 00                    ; mov eax, 3 ; SYS_close
-17c3: 44 89 c7                          ; mov edi, r8d
-17c6: 0f 05                             ; syscall
-17c8: 80 bd 70 07 00 00 00              ; cmp byte [rbp+0x0770], 0
-17cf: 0f 84 d8 fb ff ff                 ; je @clear_tracked_slot -> clear_tracked_slot (13ad)
-17d5: e9 2b fc ff ff                    ; jmp @accept_loop -> accept_loop (1405)
+1788: b8 30 00 00 00
+178d: 44 89 c7
+1790: be 01 00 00 00
+1795: 0f 05
+1797: 41 b9 10 00 00 00
+179d: 31 c0
+179f: 44 89 c7
+17a2: 48 89 ee
+17a5: ba 00 04 00 00
+17aa: 0f 05
+17ac: 48 85 c0
+17af: 7f 08
+17b1: 48 83 f8 fc
+17b5: 74 e6
+17b7: eb 05
+17b9: 41 ff c9
+17bc: 75 df
+17be: b8 03 00 00 00
+17c3: 44 89 c7
+17c6: 0f 05
+17c8: 80 bd 70 07 00 00 00
+17cf: 0f 84 d8 fb ff ff
+17d5: e9 2b fc ff ff
 
 ; === Range 1: http_eoh_scan (85 bytes, file 0x17da..0x182e, vaddr 0x27da..0x282e) ===
 ; Z3-proved \r\n\r\n DFA leaf: (rdi=buf, rsi=len, rdx=state) -> rax=new_state (0..4)
-17da: 48 89 d0                          ; mov rax, rdx
-17dd: 48 85 f6                          ; test rsi, rsi
-17e0: 74 4c                             ; jz @eoh_done -> eoh_done (182e)
-17e2: 31 d2                             ; xor edx, edx
-; eoh_loop:
-17e4: 48 83 f8 04                       ; cmp rax, 4
-17e8: 74 3c                             ; je @eoh_next -> eoh_next (1826)
-17ea: 0f b6 0c 17                       ; movzx ecx, byte [rdi+rdx]
-17ee: 83 f9 0d                          ; cmp ecx, 0x0d
-17f1: 75 12                             ; jne @eoh_check_lf -> eoh_check_lf (1805)
-; eoh_is_cr:
-17f3: 48 83 f8 02                       ; cmp rax, 2
-17f7: b8 01 00 00 00                    ; mov eax, 1
-17fc: 75 28                             ; jne @eoh_next -> eoh_next (1826)
-17fe: b8 03 00 00 00                    ; mov eax, 3
-1803: eb 21                             ; jmp @eoh_next -> eoh_next (1826)
-; eoh_check_lf:
-1805: 83 f9 0a                          ; cmp ecx, 0x0a
-1808: 75 1a                             ; jne @eoh_set0 -> eoh_set0 (1824)
-; eoh_is_lf:
-180a: 48 83 f8 01                       ; cmp rax, 1
-180e: 75 07                             ; jne @eoh_lf_chk3 -> eoh_lf_chk3 (1817)
-1810: b8 02 00 00 00                    ; mov eax, 2
-1815: eb 0f                             ; jmp @eoh_next -> eoh_next (1826)
-; eoh_lf_chk3:
-1817: 48 83 f8 03                       ; cmp rax, 3
-181b: 75 07                             ; jne @eoh_set0 -> eoh_set0 (1824)
-181d: b8 04 00 00 00                    ; mov eax, 4
-1822: eb 02                             ; jmp @eoh_next -> eoh_next (1826)
-; eoh_set0:
-1824: 31 c0                             ; xor eax, eax
-; eoh_next:
-1826: 48 ff c2                          ; inc rdx
-1829: 48 39 f2                          ; cmp rdx, rsi
-182c: 72 b6                             ; jb @eoh_loop -> eoh_loop (17e4)
-; eoh_done:
-182e: c3                                ; ret
+17da: 48 89 d0
+17dd: 48 85 f6
+17e0: 74 4c
+17e2: 31 d2
+17e4: 48 83 f8 04
+17e8: 74 3c
+17ea: 0f b6 0c 17
+17ee: 83 f9 0d
+17f1: 75 12
+17f3: 48 83 f8 02
+17f7: b8 01 00 00 00
+17fc: 75 28
+17fe: b8 03 00 00 00
+1803: eb 21
+1805: 83 f9 0a
+1808: 75 1a
+180a: 48 83 f8 01
+180e: 75 07
+1810: b8 02 00 00 00
+1815: eb 0f
+1817: 48 83 f8 03
+181b: 75 07
+181d: b8 04 00 00 00
+1822: eb 02
+1824: 31 c0
+1826: 48 ff c2
+1829: 48 39 f2
+182c: 72 b6
+182e: c3
 
 ; === Range 2: classify_read (59 bytes, file 0x182f..0x1869, vaddr 0x282f..0x2869) ===
 ; Z3-proved read() classifier: (rdi=ret, rsi=cur_rbytes) -> rax (0=close/oversized, 1=retry EINTR, 2=wait EAGAIN, 3=process)
-182f: 48 85 ff                          ; test rdi, rdi
-1832: 7e 1b                             ; jle @cr_neg_zero -> cr_neg_zero (184f)
-1834: 48 81 ff 00 04 00 00              ; cmp rdi, 1024
-183b: 77 2a                             ; ja @cr_close -> cr_close (1867)
-183d: 48 8d 04 37                       ; lea rax, [rdi+rsi]
-1841: 48 3d 00 20 00 00                 ; cmp rax, 8192
-1847: 77 1e                             ; ja @cr_close -> cr_close (1867)
-1849: b8 03 00 00 00                    ; mov eax, 3
-184e: c3                                ; ret
-; cr_neg_zero:
-184f: 48 83 ff fc                       ; cmp rdi, -4 ; -EINTR
-1853: 75 06                             ; jne @cr_eagain -> cr_eagain (185b)
-1855: b8 01 00 00 00                    ; mov eax, 1
-185a: c3                                ; ret
-; cr_eagain:
-185b: 48 83 ff f5                       ; cmp rdi, -11 ; -EAGAIN
-185f: 75 06                             ; jne @cr_close -> cr_close (1867)
-1861: b8 02 00 00 00                    ; mov eax, 2
-1866: c3                                ; ret
-; cr_close:
-1867: 31 c0                             ; xor eax, eax
-1869: c3                                ; ret
+182f: 48 85 ff
+1832: 7e 1b
+1834: 48 81 ff 00 04 00 00
+183b: 77 2a
+183d: 48 8d 04 37
+1841: 48 3d 00 20 00 00
+1847: 77 1e
+1849: b8 03 00 00 00
+184e: c3
+184f: 48 83 ff fc
+1853: 75 06
+1855: b8 01 00 00 00
+185a: c3
+185b: 48 83 ff f5
+185f: 75 06
+1861: b8 02 00 00 00
+1866: c3
+1867: 31 c0
+1869: c3
 
 ; === Range 3: classify_write (60 bytes, file 0x186a..0x18a5, vaddr 0x286a..0x28a5) ===
 ; Z3-proved write() classifier: (rdi=ret, rsi=wpos) -> rax (0=close, 1=retry EINTR, 2=wait EPOLLOUT, 3=more, 4=done)
-186a: 48 85 ff                          ; test rdi, rdi
-186d: 7e 1c                             ; jle @cw_neg_zero -> cw_neg_zero (188b)
-186f: 48 83 ff 3d                       ; cmp rdi, 61
-1873: 77 2e                             ; ja @cw_close -> cw_close (18a3)
-1875: 48 8d 04 37                       ; lea rax, [rdi+rsi]
-1879: 48 83 f8 3d                       ; cmp rax, 61
-187d: 72 06                             ; jb @cw_more -> cw_more (1885)
-187f: b8 04 00 00 00                    ; mov eax, 4
-1884: c3                                ; ret
-; cw_more:
-1885: b8 03 00 00 00                    ; mov eax, 3
-188a: c3                                ; ret
-; cw_neg_zero:
-188b: 48 83 ff fc                       ; cmp rdi, -4 ; -EINTR
-188f: 75 06                             ; jne @cw_eagain -> cw_eagain (1897)
-1891: b8 01 00 00 00                    ; mov eax, 1
-1896: c3                                ; ret
-; cw_eagain:
-1897: 48 83 ff f5                       ; cmp rdi, -11 ; -EAGAIN
-189b: 75 06                             ; jne @cw_close -> cw_close (18a3)
-189d: b8 02 00 00 00                    ; mov eax, 2
-18a2: c3                                ; ret
-; cw_close:
-18a3: 31 c0                             ; xor eax, eax
-18a5: c3                                ; ret
+186a: 48 85 ff
+186d: 7e 1c
+186f: 48 83 ff 3d
+1873: 77 2e
+1875: 48 8d 04 37
+1879: 48 83 f8 3d
+187d: 72 06
+187f: b8 04 00 00 00
+1884: c3
+1885: b8 03 00 00 00
+188a: c3
+188b: 48 83 ff fc
+188f: 75 06
+1891: b8 01 00 00 00
+1896: c3
+1897: 48 83 ff f5
+189b: 75 06
+189d: b8 02 00 00 00
+18a2: c3
+18a3: 31 c0
+18a5: c3
 
 ; === Range 4: calc_deadline_ms (8 bytes, file 0x18a6..0x18ad, vaddr 0x28a6..0x28ad) ===
 ; Z3-proved deadline lower bound: (rdi=now_ms) -> rax = now_ms + 3000 (>= 3000)
-18a6: 48 8d 87 b8 0b 00 00              ; lea rax, [rdi+3000]
-18ad: c3                                ; ret
+18a6: 48 8d 87 b8 0b 00 00
+18ad: c3
 
 ; === Range 5: check_timeout (14 bytes, file 0x18ae..0x18bb, vaddr 0x28ae..0x28bb) ===
 ; Z3-proved non-early expiry check: (rdi=now_ms, rsi=deadline_ms) -> rax (1 iff deadline != 0 && now_ms >= deadline)
-18ae: 31 c0                             ; xor eax, eax
-18b0: 48 85 f6                          ; test rsi, rsi
-18b3: 74 06                             ; jz @ct_done -> ct_done (18bb)
-18b5: 48 39 f7                          ; cmp rdi, rsi
-18b8: 0f 93 c0                          ; setae al
-; ct_done:
-18bb: c3                                ; ret
+18ae: 31 c0
+18b0: 48 85 f6
+18b3: 74 06
+18b5: 48 39 f7
+18b8: 0f 93 c0
+18bb: c3
 
 ; === Range 6: release_tracked_count (17 bytes, file 0x18bc..0x18cc, vaddr 0x28bc..0x28cc) ===
 ; Z3-proved underflow-free active_clients decrement: (rdi=active, rsi=slot_deadline) -> rax (active-1 iff slot_deadline!=0 && active>0)
-18bc: 48 89 f8                          ; mov rax, rdi
-18bf: 48 85 f6                          ; test rsi, rsi
-18c2: 74 08                             ; jz @rtc_done -> rtc_done (18cc)
-18c4: 48 85 c0                          ; test rax, rax
-18c7: 74 03                             ; jz @rtc_done -> rtc_done (18cc)
-18c9: 48 ff c8                          ; dec rax
-; rtc_done:
-18cc: c3                                ; ret
+18bc: 48 89 f8
+18bf: 48 85 f6
+18c2: 74 08
+18c4: 48 85 c0
+18c7: 74 03
+18c9: 48 ff c8
+18cc: c3
