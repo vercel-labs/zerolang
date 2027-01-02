@@ -12,7 +12,16 @@ import {
   wasmProfileById,
 } from "../wasm/targets.ts";
 import type { WasmDecodedModule } from "../wasm/decode.ts";
-import type { WasmEntryAbiPrecondition, WasmLeafFacts } from "../wasm/verify-leaf.ts";
+import { verifyPureActiveDataImmutability } from "../wasm/rodata-memory.ts";
+import {
+  MAX_WASM_ENTRY_BUFFERS,
+  validateSubRegionsStructure,
+  type WasmEntryAbiPrecondition,
+  type WasmEntryBufferPrecondition,
+  type WasmEntryPreconditionByExport,
+  type WasmLeafFacts,
+  type WasmMemorySubRegion,
+} from "../wasm/verify-leaf.ts";
 import {
   EMPTY_WASM_FEATURES,
   WASM_FEATURE_NAMES,
@@ -50,11 +59,33 @@ export type WasmContractParam = {
   type: WasmContractValType;
 };
 
+export type WasmContractPtrAlign = 1 | 2 | 4 | 8 | 16;
+
 export type WasmContractEntryPreconditions = {
   ptr_param: number;
   len_param: number;
   max_len: number;
-  ptr_align: 1 | 2 | 4 | 8;
+  ptr_align: WasmContractPtrAlign;
+  ptr_region?: string;
+};
+
+export type WasmContractAbi = {
+  params: WasmContractParam[];
+  results: WasmContractParam[];
+  entry_preconditions?: WasmContractEntryPreconditions | WasmContractEntryPreconditions[];
+  disjoint_pairs?: [number, number][];
+};
+
+export type WasmContractExportEntry = {
+  name: string;
+  abi: WasmContractAbi;
+};
+
+export type WasmContractSubRegion = {
+  name: string;
+  base: number;
+  size: number;
+  access: "read" | "read_write" | "atomic_only";
 };
 
 export type WasmRoutineContract = {
@@ -70,16 +101,17 @@ export type WasmRoutineContract = {
   code_sha256: string;
   code_bytes: number;
   export: string;
-  abi: {
-    params: WasmContractParam[];
-    results: WasmContractParam[];
-    entry_preconditions?: WasmContractEntryPreconditions;
-  };
+  /** Optional multi-export list; when provided, every declared export and its ABI are checked. */
+  exports?: WasmContractExportEntry[];
+  abi: WasmContractAbi;
   memory: {
     shared: boolean;
     min_pages: number;
     max_pages: number;
     side_effect_class: WasmSideEffectClass;
+    sub_regions?: WasmContractSubRegion[];
+    attested_ro_export?: boolean;
+    attested_immutable_import?: boolean;
   };
   termination: {
     kind: WasmTerminationKind;
@@ -182,6 +214,283 @@ function parseParamList(
   return out;
 }
 
+const MAX_WASM_CONTRACT_EXPORTS = 64;
+
+function parseOneBufferPrecondition(
+  epObj: JsonObject,
+  basePath: string,
+  params: readonly WasmContractParam[],
+  addrType: WasmContractValType,
+  minPages: number,
+  upperLen: number,
+  subRegionsByName: ReadonlyMap<string, WasmContractSubRegion>,
+  errors: SchemaIssue[],
+): WasmContractEntryPreconditions | null {
+  checkAllowedKeys(epObj, ["ptr_param", "len_param", "max_len", "ptr_align", "ptr_region"], basePath, errors);
+  const ptrParam = asSafeInt(objGet(epObj, "ptr_param"));
+  const lenParam = asSafeInt(objGet(epObj, "len_param"));
+  const maxLen = asSafeInt(objGet(epObj, "max_len"));
+  const rawAlign = objGet(epObj, "ptr_align");
+  const ptrAlign = rawAlign === null ? 1 : asSafeInt(rawAlign);
+  const rawRegion = objGet(epObj, "ptr_region");
+
+  if (ptrParam === null || ptrParam < 0 || ptrParam >= params.length) {
+    errors.push({ path: basePath + ".ptr_param", message: "ptr_param must be a valid parameter index" });
+  } else if (params[ptrParam]!.type !== addrType) {
+    errors.push({
+      path: basePath + ".ptr_param",
+      message: `ptr_param must reference an ${addrType} parameter`,
+    });
+  }
+  if (lenParam === null || lenParam < 0 || lenParam >= params.length) {
+    errors.push({ path: basePath + ".len_param", message: "len_param must be a valid parameter index" });
+  } else if (params[lenParam]!.type !== addrType) {
+    errors.push({
+      path: basePath + ".len_param",
+      message: `len_param must reference an ${addrType} parameter`,
+    });
+  } else if (ptrParam !== null && lenParam === ptrParam) {
+    errors.push({
+      path: basePath + ".len_param",
+      message: "len_param must differ from ptr_param",
+    });
+  }
+  if (minPages < 1) {
+    errors.push({
+      path: basePath,
+      message: "entry_preconditions requires memory.min_pages >= 1",
+    });
+  }
+  if (maxLen === null || maxLen < 0 || maxLen > upperLen) {
+    errors.push({
+      path: basePath + ".max_len",
+      message: `max_len must be an integer in [0, ${String(upperLen)}]`,
+    });
+  }
+  if (ptrAlign !== 1 && ptrAlign !== 2 && ptrAlign !== 4 && ptrAlign !== 8 && ptrAlign !== 16) {
+    errors.push({
+      path: basePath + ".ptr_align",
+      message: "ptr_align must be 1, 2, 4, 8, or 16",
+    });
+  }
+  let ptrRegion: string | undefined = undefined;
+  let regionValid = true;
+  if (rawRegion !== null && rawRegion.kind !== "null") {
+    const rName = asString(rawRegion);
+    if (rName === null || rName.length === 0) {
+      errors.push({ path: basePath + ".ptr_region", message: "ptr_region must be a non-empty string" });
+      regionValid = false;
+    } else {
+      const targetRegion = subRegionsByName.get(rName);
+      if (targetRegion === undefined) {
+        errors.push({
+          path: basePath + ".ptr_region",
+          message: `ptr_region "${rName}" must reference a declared entry in memory.sub_regions`,
+        });
+        regionValid = false;
+      } else if (maxLen !== null && maxLen > targetRegion.size) {
+        errors.push({
+          path: basePath + ".max_len",
+          message: `max_len (${String(maxLen)}) cannot exceed ptr_region "${rName}" size (${String(targetRegion.size)})`,
+        });
+        regionValid = false;
+      } else {
+        ptrRegion = rName;
+      }
+    }
+  }
+  if (
+    ptrParam !== null &&
+    lenParam !== null &&
+    ptrParam >= 0 &&
+    ptrParam < params.length &&
+    lenParam >= 0 &&
+    lenParam < params.length &&
+    ptrParam !== lenParam &&
+    params[ptrParam]!.type === addrType &&
+    params[lenParam]!.type === addrType &&
+    minPages >= 1 &&
+    maxLen !== null &&
+    maxLen >= 0 &&
+    maxLen <= upperLen &&
+    (ptrAlign === 1 || ptrAlign === 2 || ptrAlign === 4 || ptrAlign === 8 || ptrAlign === 16) &&
+    regionValid
+  ) {
+    const outBuf: WasmContractEntryPreconditions = {
+      ptr_param: ptrParam,
+      len_param: lenParam,
+      max_len: maxLen,
+      ptr_align: ptrAlign,
+    };
+    if (ptrRegion !== undefined) outBuf.ptr_region = ptrRegion;
+    return outBuf;
+  }
+  return null;
+}
+
+function parseAbiObject(
+  abiObj: JsonObject,
+  basePath: string,
+  validTarget: WasmTargetId,
+  validProfile: WasmProfileId,
+  minPages: number,
+  subRegionsByName: ReadonlyMap<string, WasmContractSubRegion>,
+  errors: SchemaIssue[],
+): WasmContractAbi {
+  checkAllowedKeys(abiObj, ["params", "results", "entry_preconditions", "disjoint_pairs"], basePath, errors);
+  const params = parseParamList(objGet(abiObj, "params"), basePath + ".params", errors);
+  const results = parseParamList(objGet(abiObj, "results"), basePath + ".results", errors);
+  const rawEntryPreconditions = objGet(abiObj, "entry_preconditions");
+  const rawDisjointPairs = objGet(abiObj, "disjoint_pairs");
+
+  const addrType: WasmContractValType = isWasm64Target(validTarget) ? "i64" : "i32";
+  const profileObj = wasmProfileById(validProfile);
+  const maxProfileInput = profileObj !== null ? profileObj.maxInputBytes : 4096;
+  const memMinBytes = minPages * WASM_PAGE_BYTES;
+  const upperLen = maxProfileInput < memMinBytes ? maxProfileInput : memMinBytes;
+
+  let entryPreconditions: WasmContractEntryPreconditions | WasmContractEntryPreconditions[] | undefined = undefined;
+  const declaredPtrParams = new Set<number>();
+  const declaredLenParams = new Set<number>();
+
+  if (rawEntryPreconditions !== null && rawEntryPreconditions.kind !== "null") {
+    const epArr = asArr(rawEntryPreconditions);
+    if (epArr !== null) {
+      if (epArr.length === 0) {
+        errors.push({ path: basePath + ".entry_preconditions", message: "entry_preconditions array must be non-empty" });
+      } else if (epArr.length > MAX_WASM_ENTRY_BUFFERS) {
+        errors.push({
+          path: basePath + ".entry_preconditions",
+          message: `entry_preconditions exceeds cap of ${String(MAX_WASM_ENTRY_BUFFERS)} buffers`,
+        });
+      } else {
+        const list: WasmContractEntryPreconditions[] = [];
+        for (let i = 0; i < epArr.length; i++) {
+          const itemPath = `${basePath}.entry_preconditions[${String(i)}]`;
+          const itemObj = asObj(epArr[i] ?? null);
+          if (itemObj === null) {
+            errors.push({ path: itemPath, message: "buffer precondition must be an object" });
+            continue;
+          }
+          const parsedBuf = parseOneBufferPrecondition(
+            itemObj,
+            itemPath,
+            params,
+            addrType,
+            minPages,
+            upperLen,
+            subRegionsByName,
+            errors,
+          );
+          if (parsedBuf !== null) {
+            if (declaredPtrParams.has(parsedBuf.ptr_param)) {
+              errors.push({
+                path: itemPath + ".ptr_param",
+                message: `duplicate ptr_param ${String(parsedBuf.ptr_param)} in entry_preconditions`,
+              });
+            } else {
+              declaredPtrParams.add(parsedBuf.ptr_param);
+              declaredLenParams.add(parsedBuf.len_param);
+              list.push(parsedBuf);
+            }
+          }
+        }
+        for (const lp of declaredLenParams) {
+          if (declaredPtrParams.has(lp)) {
+            errors.push({
+              path: basePath + ".entry_preconditions",
+              message: `parameter ${String(lp)} cannot be both ptr_param and len_param`,
+            });
+          }
+        }
+        if (list.length > 0) {
+          entryPreconditions = list;
+        }
+      }
+    } else {
+      const epObj = asObj(rawEntryPreconditions);
+      if (epObj === null) {
+        errors.push({
+          path: basePath + ".entry_preconditions",
+          message: "entry_preconditions must be an object, non-empty array, or null",
+        });
+      } else {
+        const parsedBuf = parseOneBufferPrecondition(
+          epObj,
+          basePath + ".entry_preconditions",
+          params,
+          addrType,
+          minPages,
+          upperLen,
+          subRegionsByName,
+          errors,
+        );
+        if (parsedBuf !== null) {
+          declaredPtrParams.add(parsedBuf.ptr_param);
+          declaredLenParams.add(parsedBuf.len_param);
+          entryPreconditions = parsedBuf;
+        }
+      }
+    }
+  }
+
+  let disjointPairs: [number, number][] | undefined = undefined;
+  if (rawDisjointPairs !== null && rawDisjointPairs.kind !== "null") {
+    const dpArr = asArr(rawDisjointPairs);
+    if (dpArr === null) {
+      errors.push({ path: basePath + ".disjoint_pairs", message: "disjoint_pairs must be an array" });
+    } else {
+      const seenPairs = new Set<string>();
+      const outPairs: [number, number][] = [];
+      for (let i = 0; i < dpArr.length; i++) {
+        const pPath = `${basePath}.disjoint_pairs[${String(i)}]`;
+        const pair = asArr(dpArr[i] ?? null);
+        if (pair === null || pair.length !== 2) {
+          errors.push({ path: pPath, message: "each disjoint_pairs entry must be a 2-element parameter-index array" });
+          continue;
+        }
+        const a = asSafeInt(pair[0] ?? null);
+        const b = asSafeInt(pair[1] ?? null);
+        if (a === null || b === null || !declaredPtrParams.has(a) || !declaredPtrParams.has(b)) {
+          errors.push({
+            path: pPath,
+            message: "disjoint_pairs must reference declared ptr_param indices from entry_preconditions",
+          });
+          continue;
+        }
+        if (a === b) {
+          errors.push({ path: pPath, message: "disjoint pair cannot reference the same ptr_param twice" });
+          continue;
+        }
+        const key = a < b ? `${String(a)}:${String(b)}` : `${String(b)}:${String(a)}`;
+        if (seenPairs.has(key)) {
+          errors.push({ path: pPath, message: `duplicate disjoint pair [${String(a)}, ${String(b)}]` });
+          continue;
+        }
+        seenPairs.add(key);
+        outPairs.push([a, b]);
+      }
+      if (outPairs.length > 0) disjointPairs = outPairs;
+    }
+  }
+
+  const abiOut: WasmContractAbi = { params, results };
+  if (entryPreconditions !== undefined) abiOut.entry_preconditions = entryPreconditions;
+  if (disjointPairs !== undefined) abiOut.disjoint_pairs = disjointPairs;
+  return abiOut;
+}
+
+function abiSignaturesMatch(a: WasmContractAbi, b: WasmContractAbi): boolean {
+  if (a.params.length !== b.params.length || a.results.length !== b.results.length) return false;
+  for (let i = 0; i < a.params.length; i++) {
+    if (a.params[i]!.type !== b.params[i]!.type) return false;
+  }
+  for (let i = 0; i < a.results.length; i++) {
+    if (a.results[i]!.type !== b.results[i]!.type) return false;
+  }
+  return true;
+}
+
 export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRoutineContract> {
   const errors: SchemaIssue[] = [];
   const root = asObj(raw);
@@ -203,6 +512,7 @@ export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRouti
       "code_sha256",
       "code_bytes",
       "export",
+      "exports",
       "abi",
       "memory",
       "termination",
@@ -292,33 +602,46 @@ export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRouti
   if (codeBytes === null || codeBytes < 8 || codeBytes > 1_048_576) {
     errors.push({ path: "code_bytes", message: "code_bytes must be an integer in [8, 1048576]" });
   }
-  const exportName = asString(objGet(root, "export"));
-  if (exportName === null || !IDENT_RE.test(exportName)) {
-    errors.push({ path: "export", message: "export must be a lowercase identifier" });
-  }
-
-  let params: WasmContractParam[] = [];
-  let results: WasmContractParam[] = [];
-  let rawEntryPreconditions: JsonValue | null = null;
-  const abiObj = asObj(objGet(root, "abi"));
-  if (abiObj === null) {
-    errors.push({ path: "abi", message: "abi must be an object" });
-  } else {
-    checkAllowedKeys(abiObj, ["params", "results", "entry_preconditions"], "abi", errors);
-    params = parseParamList(objGet(abiObj, "params"), "abi.params", errors);
-    results = parseParamList(objGet(abiObj, "results"), "abi.results", errors);
-    rawEntryPreconditions = objGet(abiObj, "entry_preconditions");
+  const rawExport = objGet(root, "export");
+  const rawExports = objGet(root, "exports");
+  const hasExportsList = rawExports !== null && rawExports.kind !== "null";
+  let exportName = asString(rawExport);
+  if (!hasExportsList) {
+    if (exportName === null || !IDENT_RE.test(exportName)) {
+      errors.push({ path: "export", message: "export must be a lowercase identifier" });
+    }
+  } else if (rawExport !== null && rawExport.kind !== "null") {
+    if (exportName === null || !IDENT_RE.test(exportName)) {
+      errors.push({ path: "export", message: "export must be a lowercase identifier" });
+    }
   }
 
   let shared = false;
   let minPages = 0;
   let maxPages = 0;
   let sideEffect: WasmSideEffectClass = "pure";
+  let subRegions: WasmContractSubRegion[] | undefined = undefined;
+  const subRegionsByName = new Map<string, WasmContractSubRegion>();
+  let attestedRoExport = false;
+  let attestedImmutableImport = false;
   const memObj = asObj(objGet(root, "memory"));
   if (memObj === null) {
     errors.push({ path: "memory", message: "memory must be an object" });
   } else {
-    checkAllowedKeys(memObj, ["shared", "min_pages", "max_pages", "side_effect_class"], "memory", errors);
+    checkAllowedKeys(
+      memObj,
+      [
+        "shared",
+        "min_pages",
+        "max_pages",
+        "side_effect_class",
+        "sub_regions",
+        "attested_ro_export",
+        "attested_immutable_import",
+      ],
+      "memory",
+      errors,
+    );
     const sharedVal = asBool(objGet(memObj, "shared"));
     if (sharedVal === null) {
       errors.push({ path: "memory.shared", message: "memory.shared must be a boolean" });
@@ -376,6 +699,98 @@ export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRouti
         }
       }
     }
+    const rawRoAttest = objGet(memObj, "attested_ro_export");
+    if (rawRoAttest !== null) {
+      const b = asBool(rawRoAttest);
+      if (b === null) {
+        errors.push({ path: "memory.attested_ro_export", message: "attested_ro_export must be a boolean" });
+      } else {
+        attestedRoExport = b;
+      }
+    }
+    const rawImmAttest = objGet(memObj, "attested_immutable_import");
+    if (rawImmAttest !== null) {
+      const b = asBool(rawImmAttest);
+      if (b === null) {
+        errors.push({ path: "memory.attested_immutable_import", message: "attested_immutable_import must be a boolean" });
+      } else {
+        attestedImmutableImport = b;
+      }
+    }
+    const rawSubRegions = objGet(memObj, "sub_regions");
+    if (rawSubRegions !== null && rawSubRegions.kind !== "null") {
+      const srArr = asArr(rawSubRegions);
+      if (srArr === null || srArr.length === 0) {
+        errors.push({ path: "memory.sub_regions", message: "sub_regions must be a non-empty array" });
+      } else {
+        const parsedList: WasmMemorySubRegion[] = [];
+        for (let i = 0; i < srArr.length; i++) {
+          const itemPath = `memory.sub_regions[${String(i)}]`;
+          const itemObj = asObj(srArr[i] ?? null);
+          if (itemObj === null) {
+            errors.push({ path: itemPath, message: "sub_region entry must be an object" });
+            continue;
+          }
+          checkAllowedKeys(itemObj, ["name", "base", "size", "access"], itemPath, errors);
+          const rName = asString(objGet(itemObj, "name"));
+          const rBase = asSafeInt(objGet(itemObj, "base"));
+          const rSize = asSafeInt(objGet(itemObj, "size"));
+          const rAccess = asString(objGet(itemObj, "access"));
+          if (rName === null || rName.length === 0) {
+            errors.push({ path: itemPath + ".name", message: "name must be a non-empty string" });
+          }
+          if (rBase === null || rBase < 0) {
+            errors.push({ path: itemPath + ".base", message: "base must be a non-negative integer" });
+          }
+          if (rSize === null || rSize <= 0) {
+            errors.push({ path: itemPath + ".size", message: "size must be a positive integer" });
+          }
+          if (rAccess !== "read" && rAccess !== "read_write" && rAccess !== "atomic_only") {
+            errors.push({ path: itemPath + ".access", message: 'access must be "read", "read_write", or "atomic_only"' });
+          }
+          if (
+            rName !== null &&
+            rName.length > 0 &&
+            rBase !== null &&
+            rBase >= 0 &&
+            rSize !== null &&
+            rSize > 0 &&
+            (rAccess === "read" || rAccess === "read_write" || rAccess === "atomic_only")
+          ) {
+            parsedList.push({ name: rName, base: rBase, size: rSize, access: rAccess });
+          }
+        }
+        if (parsedList.length === srArr.length) {
+          const structCheck = validateSubRegionsStructure(parsedList, isWasm64Target(validTarget));
+          if (structCheck.ok === false) {
+            errors.push({ path: "memory.sub_regions", message: structCheck.message });
+          } else {
+            const memMinBytes = minPages * WASM_PAGE_BYTES;
+            let boundsOk = true;
+            for (let i = 0; i < structCheck.regions.length; i++) {
+              const r = structCheck.regions[i]!;
+              if (r.size > memMinBytes || r.base > memMinBytes - r.size) {
+                errors.push({
+                  path: "memory.sub_regions",
+                  message: `sub-region "${r.name}" [${String(r.base)}, +${String(r.size)}) exceeds memory.min_pages (${String(memMinBytes)} bytes)`,
+                });
+                boundsOk = false;
+              }
+            }
+            if (boundsOk) {
+              const out: WasmContractSubRegion[] = [];
+              for (let i = 0; i < structCheck.regions.length; i++) {
+                const r = structCheck.regions[i]!;
+                const entry: WasmContractSubRegion = { name: r.name, base: r.base, size: r.size, access: r.access };
+                out.push(entry);
+                subRegionsByName.set(entry.name, entry);
+              }
+              subRegions = out;
+            }
+          }
+        }
+      }
+    }
   }
 
   let termKind: WasmTerminationKind = "straight_line";
@@ -403,86 +818,108 @@ export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRouti
     }
   }
 
-  let entryPreconditions: WasmContractEntryPreconditions | undefined = undefined;
-  if (rawEntryPreconditions !== null && rawEntryPreconditions.kind !== "null") {
-    const epObj = asObj(rawEntryPreconditions);
-    if (epObj === null) {
-      errors.push({ path: "abi.entry_preconditions", message: "entry_preconditions must be an object or null" });
-    } else {
-      checkAllowedKeys(epObj, ["ptr_param", "len_param", "max_len", "ptr_align"], "abi.entry_preconditions", errors);
-      const addrType: WasmContractValType = isWasm64Target(validTarget) ? "i64" : "i32";
-      const profileObj = wasmProfileById(validProfile);
-      const maxProfileInput = profileObj !== null ? profileObj.maxInputBytes : 4096;
-      const ptrParam = asSafeInt(objGet(epObj, "ptr_param"));
-      const lenParam = asSafeInt(objGet(epObj, "len_param"));
-      const maxLen = asSafeInt(objGet(epObj, "max_len"));
-      const rawAlign = objGet(epObj, "ptr_align");
-      const ptrAlign = rawAlign === null ? 1 : asSafeInt(rawAlign);
+  let exportsList: WasmContractExportEntry[] | undefined = undefined;
+  let primaryAbi: WasmContractAbi = { params: [], results: [] };
+  const rawAbi = objGet(root, "abi");
 
-      if (ptrParam === null || ptrParam < 0 || ptrParam >= params.length) {
-        errors.push({ path: "abi.entry_preconditions.ptr_param", message: "ptr_param must be a valid parameter index" });
-      } else if (params[ptrParam]!.type !== addrType) {
-        errors.push({
-          path: "abi.entry_preconditions.ptr_param",
-          message: `ptr_param must reference an ${addrType} parameter`,
-        });
+  if (hasExportsList) {
+    const expArr = asArr(rawExports);
+    if (expArr === null || expArr.length === 0) {
+      errors.push({ path: "exports", message: "exports must be a non-empty array" });
+    } else if (expArr.length > MAX_WASM_CONTRACT_EXPORTS) {
+      errors.push({
+        path: "exports",
+        message: `exports exceeds cap of ${String(MAX_WASM_CONTRACT_EXPORTS)} entries`,
+      });
+    } else {
+      const seenExpNames = new Set<string>();
+      const outExports: WasmContractExportEntry[] = [];
+      for (let i = 0; i < expArr.length; i++) {
+        const itemPath = `exports[${String(i)}]`;
+        const itemObj = asObj(expArr[i] ?? null);
+        if (itemObj === null) {
+          errors.push({ path: itemPath, message: "export entry must be an object" });
+          continue;
+        }
+        checkAllowedKeys(itemObj, ["name", "abi"], itemPath, errors);
+        const eName = asString(objGet(itemObj, "name"));
+        if (eName === null || !IDENT_RE.test(eName)) {
+          errors.push({ path: itemPath + ".name", message: "name must be a lowercase identifier" });
+        } else if (seenExpNames.has(eName)) {
+          errors.push({ path: itemPath + ".name", message: `duplicate export name "${eName}"` });
+        } else {
+          seenExpNames.add(eName);
+        }
+        const eAbiObj = asObj(objGet(itemObj, "abi"));
+        if (eAbiObj === null) {
+          errors.push({ path: itemPath + ".abi", message: "abi must be an object" });
+        } else if (eName !== null && IDENT_RE.test(eName)) {
+          const parsedAbi = parseAbiObject(
+            eAbiObj,
+            itemPath + ".abi",
+            validTarget,
+            validProfile,
+            minPages,
+            subRegionsByName,
+            errors,
+          );
+          outExports.push({ name: eName, abi: parsedAbi });
+        }
       }
-      if (lenParam === null || lenParam < 0 || lenParam >= params.length) {
-        errors.push({ path: "abi.entry_preconditions.len_param", message: "len_param must be a valid parameter index" });
-      } else if (params[lenParam]!.type !== addrType) {
-        errors.push({
-          path: "abi.entry_preconditions.len_param",
-          message: `len_param must reference an ${addrType} parameter`,
-        });
-      } else if (ptrParam !== null && lenParam === ptrParam) {
-        errors.push({
-          path: "abi.entry_preconditions.len_param",
-          message: "len_param must differ from ptr_param",
-        });
+      if (outExports.length > 0) {
+        exportsList = outExports;
+        if (exportName === null) {
+          exportName = outExports[0]!.name;
+          primaryAbi = outExports[0]!.abi;
+        } else {
+          let foundPrimary: WasmContractExportEntry | null = null;
+          for (let i = 0; i < outExports.length; i++) {
+            if (outExports[i]!.name === exportName) {
+              foundPrimary = outExports[i]!;
+              break;
+            }
+          }
+          if (foundPrimary === null) {
+            errors.push({ path: "export", message: `export "${exportName}" must appear in exports[]` });
+          } else {
+            primaryAbi = foundPrimary.abi;
+          }
+        }
       }
-      if (minPages < 1) {
-        errors.push({
-          path: "abi.entry_preconditions",
-          message: "entry_preconditions requires memory.min_pages >= 1",
-        });
+    }
+    if (rawAbi !== null && rawAbi.kind !== "null") {
+      const abiObj = asObj(rawAbi);
+      if (abiObj === null) {
+        errors.push({ path: "abi", message: "abi must be an object" });
+      } else {
+        const parsedTopAbi = parseAbiObject(
+          abiObj,
+          "abi",
+          validTarget,
+          validProfile,
+          minPages,
+          subRegionsByName,
+          errors,
+        );
+        if (exportsList !== undefined && !abiSignaturesMatch(parsedTopAbi, primaryAbi)) {
+          errors.push({ path: "abi", message: `top-level abi disagrees with primary export "${exportName ?? ""}" in exports[]` });
+        }
       }
-      const memMinBytes = minPages * WASM_PAGE_BYTES;
-      const upperLen = maxProfileInput < memMinBytes ? maxProfileInput : memMinBytes;
-      if (maxLen === null || maxLen < 0 || maxLen > upperLen) {
-        errors.push({
-          path: "abi.entry_preconditions.max_len",
-          message: `max_len must be an integer in [0, ${String(upperLen)}]`,
-        });
-      }
-      if (ptrAlign !== 1 && ptrAlign !== 2 && ptrAlign !== 4 && ptrAlign !== 8) {
-        errors.push({
-          path: "abi.entry_preconditions.ptr_align",
-          message: "ptr_align must be 1, 2, 4, or 8",
-        });
-      }
-      if (
-        ptrParam !== null &&
-        lenParam !== null &&
-        ptrParam >= 0 &&
-        ptrParam < params.length &&
-        lenParam >= 0 &&
-        lenParam < params.length &&
-        ptrParam !== lenParam &&
-        params[ptrParam]!.type === addrType &&
-        params[lenParam]!.type === addrType &&
-        minPages >= 1 &&
-        maxLen !== null &&
-        maxLen >= 0 &&
-        maxLen <= upperLen &&
-        (ptrAlign === 1 || ptrAlign === 2 || ptrAlign === 4 || ptrAlign === 8)
-      ) {
-        entryPreconditions = {
-          ptr_param: ptrParam,
-          len_param: lenParam,
-          max_len: maxLen,
-          ptr_align: ptrAlign,
-        };
-      }
+    }
+  } else {
+    const abiObj = asObj(rawAbi);
+    if (abiObj === null) {
+      errors.push({ path: "abi", message: "abi must be an object" });
+    } else {
+      primaryAbi = parseAbiObject(
+        abiObj,
+        "abi",
+        validTarget,
+        validProfile,
+        minPages,
+        subRegionsByName,
+        errors,
+      );
     }
   }
 
@@ -490,36 +927,38 @@ export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRouti
     return { ok: false, errors };
   }
 
-  return {
-    ok: true,
-    value: {
-      schema: WASM_CONTRACT_SCHEMA,
-      id: id as string,
-      version: version as string,
-      target: validTarget,
-      isa_profile: validProfile,
-      verification_mode: "self_verified",
-      worker_only: workerOnly === true,
-      ...(wasmFeatures !== undefined ? { wasm_features: wasmFeatures } : {}),
-      code_sha256: codeSha as string,
-      code_bytes: codeBytes as number,
-      export: exportName as string,
-      abi:
-        entryPreconditions !== undefined
-          ? { params, results, entry_preconditions: entryPreconditions }
-          : { params, results },
-      memory: {
-        shared,
-        min_pages: minPages,
-        max_pages: maxPages,
-        side_effect_class: sideEffect,
-      },
-      termination: {
-        kind: termKind,
-        max_iterations: maxIter,
-      },
+  const memOut: WasmRoutineContract["memory"] = {
+    shared,
+    min_pages: minPages,
+    max_pages: maxPages,
+    side_effect_class: sideEffect,
+  };
+  if (subRegions !== undefined) memOut.sub_regions = subRegions;
+  if (attestedRoExport) memOut.attested_ro_export = true;
+  if (attestedImmutableImport) memOut.attested_immutable_import = true;
+
+  const contractOut: WasmRoutineContract = {
+    schema: WASM_CONTRACT_SCHEMA,
+    id: id as string,
+    version: version as string,
+    target: validTarget,
+    isa_profile: validProfile,
+    verification_mode: "self_verified",
+    worker_only: workerOnly === true,
+    code_sha256: codeSha as string,
+    code_bytes: codeBytes as number,
+    export: exportName as string,
+    abi: primaryAbi,
+    memory: memOut,
+    termination: {
+      kind: termKind,
+      max_iterations: maxIter,
     },
   };
+  if (wasmFeatures !== undefined) contractOut.wasm_features = wasmFeatures;
+  if (exportsList !== undefined) contractOut.exports = exportsList;
+
+  return { ok: true, value: contractOut };
 }
 
 /**
@@ -539,30 +978,80 @@ export function contractWasmFeatures(contract: WasmRoutineContract): WasmFeature
   });
 }
 
-export function deriveWasmEntryPrecondition(contract: WasmRoutineContract): WasmEntryAbiPrecondition {
-  const ep = contract.abi.entry_preconditions;
+function derivePreconditionFromAbi(abi: WasmContractAbi): WasmEntryAbiPrecondition {
+  const ep = abi.entry_preconditions;
   if (ep === undefined) {
     return { kind: "none" };
   }
-  return {
-    kind: "ptr_len",
-    ptrParam: ep.ptr_param,
-    lenParam: ep.len_param,
-    maxLen: ep.max_len,
-    ptrAlign: ep.ptr_align,
+  const hasDisjoint = abi.disjoint_pairs !== undefined && abi.disjoint_pairs.length > 0;
+  if (!Array.isArray(ep) && !hasDisjoint) {
+    const single: WasmEntryAbiPrecondition = {
+      kind: "ptr_len",
+      ptrParam: ep.ptr_param,
+      lenParam: ep.len_param,
+      maxLen: ep.max_len,
+      ptrAlign: ep.ptr_align,
+    };
+    if (ep.ptr_region !== undefined) single.ptrRegion = ep.ptr_region;
+    return single;
+  }
+  const list = Array.isArray(ep) ? ep : [ep];
+  const buffers: WasmEntryBufferPrecondition[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i]!;
+    const b: WasmEntryBufferPrecondition = {
+      ptrParam: item.ptr_param,
+      lenParam: item.len_param,
+      maxLen: item.max_len,
+      ptrAlign: item.ptr_align,
+    };
+    if (item.ptr_region !== undefined) b.ptrRegion = item.ptr_region;
+    buffers.push(b);
+  }
+  const multi: WasmEntryAbiPrecondition = {
+    kind: "multi_ptr_len",
+    buffers,
   };
+  if (hasDisjoint) multi.disjointPairs = abi.disjoint_pairs;
+  return multi;
+}
+
+export function deriveWasmEntryPrecondition(contract: WasmRoutineContract): WasmEntryAbiPrecondition {
+  return derivePreconditionFromAbi(contract.abi);
+}
+
+export function deriveWasmEntryPreconditionsByExport(
+  contract: WasmRoutineContract,
+): WasmEntryPreconditionByExport[] | null {
+  if (contract.exports === undefined || contract.exports.length === 0) {
+    return null;
+  }
+  const out: WasmEntryPreconditionByExport[] = [];
+  for (let i = 0; i < contract.exports.length; i++) {
+    const exp = contract.exports[i]!;
+    out.push({
+      exportName: exp.name,
+      precondition: derivePreconditionFromAbi(exp.abi),
+    });
+  }
+  return out;
 }
 
 function stripHostFunctionImports(profile: WasmProfile): WasmProfile {
+  const importsPolicy: WasmProfile["imports"] = {
+    kind: profile.imports.kind === "browser-none" ? "browser-none" : "none",
+    allowWasi: false,
+    allowedModules: [],
+  };
+  if (profile.imports.allowUnsharedMemoryImport === true) {
+    importsPolicy.allowUnsharedMemoryImport = true;
+  }
+  if (profile.imports.allowSharedMemoryImport === true) {
+    importsPolicy.allowSharedMemoryImport = true;
+  }
   return {
     ...profile,
-    imports: {
-      kind: profile.imports.kind === "browser-none" ? "browser-none" : "none",
-      allowWasi: false,
-      allowedModules: [],
-      ...(profile.imports.allowUnsharedMemoryImport === true ? { allowUnsharedMemoryImport: true } : {}),
-      ...(profile.imports.allowSharedMemoryImport === true ? { allowSharedMemoryImport: true } : {}),
-    },
+    imports: importsPolicy,
   };
 }
 
@@ -702,42 +1191,49 @@ export function checkWasmModuleMatchesContract(
   contract: WasmRoutineContract,
   facts: WasmLeafFacts | null,
 ): { ok: true } | { ok: false; message: string } {
-  // 1. Exported function must be locally defined (never a re-exported import) and match declared ABI
-  const definedExp = resolveDefinedExportFunc(mod, contract.export);
-  if (definedExp.ok === false) {
-    return { ok: false, message: definedExp.message };
-  }
-  const funcType = definedExp.funcType;
-  if (funcType.params.length !== contract.abi.params.length) {
-    return {
-      ok: false,
-      message: `export "${contract.export}" takes ${String(funcType.params.length)} param(s), contract declares ${String(contract.abi.params.length)}`,
-    };
-  }
-  for (let i = 0; i < contract.abi.params.length; i++) {
-    const want = contract.abi.params[i]!.type;
-    const got = funcType.params[i];
-    if (got !== want) {
+  // 1. Every declared exported function must be locally defined (never a re-exported import) and match its declared ABI
+  const exportSpecs: readonly WasmContractExportEntry[] =
+    contract.exports !== undefined && contract.exports.length > 0
+      ? contract.exports
+      : [{ name: contract.export, abi: contract.abi }];
+  for (let ei = 0; ei < exportSpecs.length; ei++) {
+    const spec = exportSpecs[ei]!;
+    const definedExp = resolveDefinedExportFunc(mod, spec.name);
+    if (definedExp.ok === false) {
+      return { ok: false, message: definedExp.message };
+    }
+    const funcType = definedExp.funcType;
+    if (funcType.params.length !== spec.abi.params.length) {
       return {
         ok: false,
-        message: `export "${contract.export}" param ${String(i)} (${contract.abi.params[i]!.name}) has type ${String(got)}, contract declares ${want}`,
+        message: `export "${spec.name}" takes ${String(funcType.params.length)} param(s), contract declares ${String(spec.abi.params.length)}`,
       };
     }
-  }
-  if (funcType.results.length !== contract.abi.results.length) {
-    return {
-      ok: false,
-      message: `export "${contract.export}" returns ${String(funcType.results.length)} result(s), contract declares ${String(contract.abi.results.length)}`,
-    };
-  }
-  for (let i = 0; i < contract.abi.results.length; i++) {
-    const want = contract.abi.results[i]!.type;
-    const got = funcType.results[i];
-    if (got !== want) {
+    for (let i = 0; i < spec.abi.params.length; i++) {
+      const want = spec.abi.params[i]!.type;
+      const got = funcType.params[i];
+      if (got !== want) {
+        return {
+          ok: false,
+          message: `export "${spec.name}" param ${String(i)} (${spec.abi.params[i]!.name}) has type ${String(got)}, contract declares ${want}`,
+        };
+      }
+    }
+    if (funcType.results.length !== spec.abi.results.length) {
       return {
         ok: false,
-        message: `export "${contract.export}" result ${String(i)} (${contract.abi.results[i]!.name}) has type ${String(got)}, contract declares ${want}`,
+        message: `export "${spec.name}" returns ${String(funcType.results.length)} result(s), contract declares ${String(spec.abi.results.length)}`,
       };
+    }
+    for (let i = 0; i < spec.abi.results.length; i++) {
+      const want = spec.abi.results[i]!.type;
+      const got = funcType.results[i];
+      if (got !== want) {
+        return {
+          ok: false,
+          message: `export "${spec.name}" result ${String(i)} (${spec.abi.results[i]!.name}) has type ${String(got)}, contract declares ${want}`,
+        };
+      }
     }
   }
 
@@ -802,10 +1298,12 @@ export function checkWasmModuleMatchesContract(
     }
   }
   if (se === "pure") {
-    for (let i = 0; i < mod.data.length; i++) {
-      if (mod.data[i]!.mode === "active") {
-        return { ok: false, message: `side_effect_class "pure" forbids active data segments` };
-      }
+    const activeDataCheck = verifyPureActiveDataImmutability(mod, {
+      attestedReadOnlyExport: contract.memory.attested_ro_export === true,
+      attestedImmutableImport: contract.memory.attested_immutable_import === true,
+    });
+    if (activeDataCheck.ok === false) {
+      return { ok: false, message: activeDataCheck.message };
     }
     if (facts !== null && facts.writesMemory) {
       return { ok: false, message: `side_effect_class "pure" forbids writing linear memory` };

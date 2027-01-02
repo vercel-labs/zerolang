@@ -353,19 +353,42 @@ export function needsRootAndHasNone(one: CatalogCase, reply: RunReply): boolean 
   return reply.run.isolation === null || reply.run.isolation === undefined || reply.run.isolation.root !== true;
 }
 
+const CATALOG_CASE_CODE_VA = 0x1_0000_0000;
+
+function guestRodataLayout(
+  contract: RoutineContract | null,
+  rodataBytes: readonly number[] | null,
+): { readonly codeVa: number | undefined; readonly roRegions: readonly { readonly va: number; readonly bytes: Uint8Array }[] | undefined } {
+  if (
+    contract !== null &&
+    contract.rodata !== null &&
+    contract.rodata.pc_rel_offset !== undefined &&
+    rodataBytes !== null &&
+    rodataBytes.length > 0
+  ) {
+    return {
+      codeVa: CATALOG_CASE_CODE_VA,
+      roRegions: [{ va: CATALOG_CASE_CODE_VA + contract.rodata.pc_rel_offset, bytes: Uint8Array.from(rodataBytes) }],
+    };
+  }
+  return { codeVa: undefined, roRegions: undefined };
+}
+
 export function runPublicCases(
   id: string,
   bytes: readonly number[],
   raw: JsonValue,
   targetArch: string = DEFAULT_ARCH.id,
   contract: RoutineContract | null = null,
+  rodataBytes: readonly number[] | null = null,
 ): CaseReport {
   if (contract !== null) {
     const root = asObj(raw);
     if (root !== null && asString(objGet(root, "schema")) === CASES_SCHEMA_V2) {
-      return runV2Cases(contract, bytes, raw, targetArch);
+      return runV2Cases(contract, bytes, raw, targetArch, rodataBytes);
     }
   }
+  const roLayout = guestRodataLayout(contract, rodataBytes);
   const report = emptyReport();
   const adapter = adapterFor(id);
   const root = asObj(raw);
@@ -407,9 +430,11 @@ export function runPublicCases(
       limits: DEFAULT_LIMITS,
       trace: planned.trace,
       maxSteps: planned.trace ? MAX_TRACE_STEPS : 0,
-      unverified: false,
+      unverified: roLayout.roRegions !== undefined,
       requireNamespaces: true,
       targetArch,
+      codeVa: roLayout.codeVa,
+      roRegions: roLayout.roRegions,
     });
     if (reply.error !== "") {
       if (hostProblem(reply.error)) {
@@ -716,7 +741,9 @@ function runV2Cases(
   bytes: readonly number[],
   raw: JsonValue,
   targetArch: string,
+  rodataBytes: readonly number[] | null = null,
 ): CaseReport {
+  const roLayout = guestRodataLayout(contract, rodataBytes);
   const report = emptyReport();
   const parsed = parseCases(raw, contract);
   if (!parsed.ok) {
@@ -805,6 +832,8 @@ function runV2Cases(
         unverified: true,
         requireNamespaces: true,
         targetArch,
+        codeVa: roLayout.codeVa,
+        roRegions: roLayout.roRegions,
         calls: calls.map((regs) => (Object.keys(regs).length === 0 ? {} : regs)),
         inputAddr: last.inputAddr,
         leafSyscalls: last.syscalls,
@@ -932,6 +961,8 @@ function runV2Cases(
         unverified: true,
         requireNamespaces: true,
         targetArch,
+        codeVa: roLayout.codeVa,
+        roRegions: roLayout.roRegions,
         regs: Object.keys(regs).length === 0 ? undefined : regs,
         vecs: Object.keys(vecValues).length === 0 ? undefined : vecValues,
         readVecs: needsVecs,

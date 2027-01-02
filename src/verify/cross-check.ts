@@ -36,6 +36,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "alu", prefixes: ["add", "sub", "and", "or", "xor"] },
   { opClass: "adc", prefixes: ["adc"] },
   { opClass: "sbb", prefixes: ["sbb"] },
+  { opClass: "adx", prefixes: ["adcx", "adox"] },
   { opClass: "cmp", prefixes: ["cmp"] },
   { opClass: "test", prefixes: ["test"] },
   { opClass: "imul", prefixes: ["imul"] },
@@ -128,7 +129,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
     ],
   },
   { opClass: "crc32", prefixes: ["crc32"] },
-  { opClass: "rotate", prefixes: ["rol", "ror"] },
+  { opClass: "rotate", prefixes: ["rol", "ror", "rcl", "rcr"] },
   { opClass: "bitscan", prefixes: ["bsf", "bsr", "tzcnt", "lzcnt"] },
   { opClass: "popcnt", prefixes: ["popcnt"] },
   { opClass: "bittest", prefixes: ["bt", "bts", "btr", "btc"] },
@@ -136,6 +137,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "flags", prefixes: ["clc", "stc", "cld", "std", "cmc", "pushf", "popf"] },
   { opClass: "string", prefixes: ["movs", "cmps", "stos", "lods", "scas"] },
   { opClass: "pause", prefixes: ["pause"] },
+  { opClass: "barrier", prefixes: ["lfence", "sfence", "mfence"] },
   { opClass: "cet_endbr", prefixes: ["endbr64"] },
   { opClass: "cpuid", prefixes: ["cpuid"] },
   { opClass: "xgetbv", prefixes: ["xgetbv"] },
@@ -233,7 +235,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "avx_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastw", "vpbroadcastd", "vpbroadcastq", "vbroadcasti128"] },
   { opClass: "avx_extract", prefixes: ["vextracti128", "vpextrd", "vpextrq"] },
   { opClass: "avx_vzero", prefixes: ["vzeroupper"] },
-  { opClass: "bmi", prefixes: ["andn", "bzhi", "bextr", "blsr", "blsmsk", "blsi", "shlx", "shrx", "sarx", "mulx", "rorx"] },
+  { opClass: "bmi", prefixes: ["andn", "bzhi", "bextr", "blsr", "blsmsk", "blsi", "shlx", "shrx", "sarx", "mulx", "rorx", "pdep", "pext"] },
   { opClass: "kmask", prefixes: ["kmov", "kortest", "kor", "kandn", "kand", "kxnor", "kxor", "knot", "kshiftl", "kshiftr"] },
   {
     opClass: "evex_bitwise",
@@ -482,7 +484,7 @@ function pushSpelling(list: RegSpelling[], spelling: RegSpelling): void {
  *   stack access (retaining explicit memory operands on `push [mem]` / `pop [mem]` and
  *   the pushed register in `readsRegs` on `push reg`).
  * - Fixed implicit registers on `syscall`, `cdq`/`cqo`/`cwd`/`cbw`/`cwde`/`cdqe`, `cpuid`,
- *   `xgetbv`, one-operand `mul`/`imul`/`div`/`idiv`, `cmpxchg`, `sha256rnds2` (`xmm0`), and
+ *   `xgetbv`, one-operand `mul`/`imul`/`div`/`idiv`, `cmpxchg`, `cmpxchg16b`, `sha256rnds2` (`xmm0`), and
  *   `string` ops live only in `readsRegs`/`writesRegs` and are not printed by the oracle.
  * - Variable `cl`-counted shifts/rotates (`shiftCountKind === "reg"`), BMI/VEX control
  *   registers (`ctrlReg`), and EVEX opmasks (`evexMask` 1..7) ARE printed by the oracle

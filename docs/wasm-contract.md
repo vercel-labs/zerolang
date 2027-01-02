@@ -164,7 +164,12 @@ This build implements:
   second independent decoder with any disagreement refused. `zero validate-wasm` reports the module
   facts (including `usesSharedMemory` and `usesAtomics`) and the first refusal, including
   `--require-padded` and a target or profile (Memory64 and Threads each require an explicit target
-  or profile). `zero coverage` currently refuses threads targets fail-closed
+  or profile). With opt-in `--component`, `zero validate-wasm --component` decodes and validates a
+  WebAssembly Component Model binary (`00 61 73 6d 0d 00 01 00`, sections `0..11`, nested components,
+  aliases, instantiation graphs, canonical lift/lower/resource definitions, imports, and exports)
+  and extracts and validates every embedded core module (`zerolang-wasm-component-validate-v1`).
+  Core-module commands without `--component` refuse component preambles fail-closed. `zero coverage`
+  currently refuses threads targets fail-closed
   (`cov-target-unsupported`). Raw standalone `verify-wasm-leaf` (`--hex` / `--file` without a
   module header and `hex-index --scope verify-wasm-leaf`) also refuses threads profiles because
   raw bodies carry no memory/sharedness/import context.
@@ -180,11 +185,13 @@ This build implements:
   64-bit memory sub-regions (`read`, `read_write`, `atomic_only`), active data segments, WASI
   memory effects (`wasm32-wasi`), bounded `memory.grow` with flow-sensitive `prev != -1` page
   credit joined by `min`, overflow-free address bounds, 2-pass sound `alignMod` atomic
-  alignment (`1 | 2 | 4 | 8`) + dominating alignment guards, unshared/browser/timeout `wait`
+  alignment (`1 | 2 | 4 | 8 | 16`) + dominating alignment guards, unshared/browser/timeout `wait`
   refusals (`--worker-only`), unconditional imported-shared active-data and non-atomic `start`
-  refusals, and entry-only leaf ABI preconditions (defaulting to `grantEntryAbi = false` under
-  threads unless `--assume-leaf-abi` and optional `--ptr-align 1|2|4|8` are passed. Threads
-  results report `assumptions` and `race_freedom: "not-checked"`). Hand-authored padded-slot
+  refusals, multi-buffer `(ptr_k, len_k)` pointer provenance with optional `ptr_region` sub-region
+  binding and `disjoint_pairs`, and entry-only leaf ABI preconditions (defaulting to
+  `grantEntryAbi = false` under threads unless `--assume-leaf-abi` and optional
+  `--ptr-align 1|2|4|8|16` are passed. Threads results report `assumptions` and
+  `race_freedom: "not-checked"`). Hand-authored padded-slot
   templates ship for `wasm32-core`, `wasm32-core-simd`, `wasm32-wasi`, `wasm32-browser`,
   `wasm64-core`, `wasm64-core-simd`, `wasm64-browser`, `wasm32-core-threads`,
   `wasm32-browser-threads`, `wasm64-core-threads`, and `wasm64-browser-threads`.

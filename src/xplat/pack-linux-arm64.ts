@@ -63,7 +63,7 @@ import {
 import { resolvePortableCpuLevel, verifyCore } from "./verify-core.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
 
-export const LINUX_ARM64_VERIFIER_VERSION = "0.21.3-xplat-arm64";
+export const LINUX_ARM64_VERIFIER_VERSION = "0.22.0-xplat-arm64";
 
 export type PackLinuxArm64PortableOptions = {
   readonly coreBytes: readonly number[];
@@ -345,6 +345,7 @@ export function packLinuxArm64PortableElf(
     maxStackBytes,
     cpuLevel: requestedCpuLevel,
     layout: layoutRes.id,
+    ...(opts.rodataBytes !== undefined && opts.rodataBytes.length > 0 ? { rodataBytes: opts.rodataBytes } : {}),
     deferCalleeSpillCheck: (opts.entryMode ?? "core-program") !== "leaf",
   };
 

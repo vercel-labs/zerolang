@@ -499,7 +499,7 @@ const NEGATIVE_FIXTURES: readonly NegativeFixture[] = [
   { group: "fp:2src", label: "fp2src unallocated opcode=9", word: 0x1e229820, code: "undecodable" },
   { group: "fp:1src", label: "fcvt s->s (opcode=4, ftype=0)", word: 0x1e224020, code: "undecodable" },
   { group: "fp:cmp", label: "fcmp #0.0 with Rm=1", word: 0x1e212008, code: "undecodable" },
-  { group: "fp:csel", label: "fcsel ftype=11", word: 0x1ee2bc20, code: "undecodable" },
+  { group: "fp:csel", label: "fcsel ftype=10", word: 0x1ea2bc20, code: "undecodable" },
   { group: "fp:cvt", label: "fmov x0, s1 width mismatch", word: 0x9e260020, code: "undecodable" },
   { group: "fp:imm", label: "fp_imm Rn != 0", word: 0x1e2e1020, code: "undecodable" },
   { group: "neon:3same", label: "add v0.1d (size=3, Q=0)", word: 0x0ee28420, code: "undecodable" },
@@ -533,7 +533,7 @@ const NEGATIVE_FIXTURES: readonly NegativeFixture[] = [
   { group: "neon:widen", label: "saddw reserved size=3, Q=0", word: 0x0ee21020, code: "undecodable" },
   { group: "neon:widen", label: "uaddw2 reserved size=3, Q=1", word: 0x6ee21020, code: "undecodable" },
   { group: "neon:widen", label: "three-diff unallocated opcode=15", word: 0x0e22f020, code: "undecodable" },
-  { group: "neon:widen", label: "three-diff valid but unsupported ssubl", word: 0x0e222020, code: "undecodable" },
+  { group: "neon:widen", label: "three-diff unallocated pmull size=1", word: 0x0e62e020, code: "undecodable" },
   { group: "neon:widen", label: "smull reserved size=3, Q=0", word: 0x0ee2c020, code: "undecodable" },
   { group: "neon:widen", label: "umull2 reserved size=3, Q=1", word: 0x6ee2c020, code: "undecodable" },
   { group: "neon:widen", label: "smlal reserved size=3, Q=0", word: 0x0ee28020, code: "undecodable" },
@@ -670,12 +670,9 @@ test("movz and movn with shift 48 decode exact safe integers and preserve (immed
   assert.equal(movk48.immediateLo, null);
   assert.equal(movk48.immediateHi, null);
 
-  // Three-different diagnostics distinguish unsupported ARMv8.0 ops from unallocated encodings.
-  const unsupported = decodeArm64Leaf(wordToBytes(0x0e222020)); // ssubl v0.8h, v1.8b, v2.8b
-  assert.equal(unsupported.ok, false);
-  if (!unsupported.ok) {
-    assert.match(unsupported.message, /not supported/);
-  }
+  // Three-different decoding accepts ssubl and refuses unallocated size=3 encodings.
+  const ssublInsn = decodeValid(0x0e222020); // ssubl v0.8h, v1.8b, v2.8b
+  assert.equal(ssublInsn.opName, "ssubl");
   const unalloc = decodeArm64Leaf(wordToBytes(0x0ee20020)); // saddl size=3
   assert.equal(unalloc.ok, false);
   if (!unalloc.ok) {

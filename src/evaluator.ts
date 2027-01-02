@@ -114,6 +114,10 @@ import {
   parseBrowserHostImportsJson,
   type BrowserHostImportSpec,
 } from "./wasm/host-imports.ts";
+import {
+  WASM_COMPONENT_MAX_BYTES,
+  validateWasmComponentBytes,
+} from "./wasm/component.ts";
 import { validateWasmModuleBytes } from "./wasm/validate.ts";
 import { isWasiCapabilityGrant, parseWasiGrantFlags, type WasiCapabilityGrant } from "./wasm/wasi.ts";
 import {
@@ -149,6 +153,7 @@ import {
 import { buildForeignSyscallInventory } from "./foreign/syscall-inventory.ts";
 import {
   MAX_WASM_INVENTORY_BYTES,
+  buildForeignWasmComponentSyscallInventory,
   buildForeignWasmSyscallInventory,
 } from "./foreign/wasm-syscall-inventory.ts";
 import { checkNativePatch } from "./foreign/native-patch-check.ts";
@@ -212,7 +217,7 @@ import { arm64ProfileById } from "./verify/isa-arm64.ts";
 import { sha256TextHex, type ForeignTargetId } from "./foreign/subject.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.21.3";
+const VERSION: string = "0.22.0";
 const TARGET: string = DEFAULT_ARCH_ID;
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
@@ -243,7 +248,7 @@ const USAGE: string = [
   `  ${NAME} run-elf    --elf <path> [--project <dir>] [--json]  run a verified static ELF64 program in the guest`,
   `                                          verified against its project first, and --unverified skips that`,
   `  ${NAME} verify-elf --elf <path> --project <dir> [--json]  verify a whole static ELF64 image`,
-  `  ${NAME} validate-wasm (--wasm <path> | --hex "<hex>" | --file <path>) [--target <id>] [--profile <id>] [--require-padded] [--no-simd] [--json]`,
+  `  ${NAME} validate-wasm (--wasm <path> | --hex "<hex>" | --file <path>) [--component] [--target <id>] [--profile <id>] [--require-padded] [--no-simd] [--json]`,
   `  ${NAME} wasm-patch-check --wasm <path> --fingerprint <path> [--replacement <path> --fallback-call-placeholder <idx>] [--target <id>] [--json]`,
   `                                          validate a WebAssembly Core + SIMD module`,
   `  ${NAME} fuzz       --elf <path> [--source <path>] [--iterations N] [--seed N] [--json]`,
@@ -1494,6 +1499,10 @@ function syscallsInventoryCommand(args: readonly string[]): number {
   if (inputCount > 1) {
     return usageError("syscalls-inventory: pass only one of --elf, --pe, --macho, or --wasm");
   }
+  const componentMode = args.includes("--component");
+  if (componentMode && wasmArg === null) {
+    return usageError("--component is only supported with --wasm");
+  }
   if (archArg !== null && machoArg === null) {
     return usageError("--arch is only supported with --macho");
   }
@@ -1570,10 +1579,15 @@ function syscallsInventoryCommand(args: readonly string[]): number {
       }
       return usageError(read.detail);
     }
-    const report = buildForeignWasmSyscallInventory(read.bytes, {
-      matchFilter: matchArg,
-      features: parsedFeatures.features,
-    });
+    const report = componentMode
+      ? buildForeignWasmComponentSyscallInventory(read.bytes, {
+          matchFilter: matchArg,
+          features: parsedFeatures.features,
+        })
+      : buildForeignWasmSyscallInventory(read.bytes, {
+          matchFilter: matchArg,
+          features: parsedFeatures.features,
+        });
     process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
     return report.ok ? EXIT_OK : EXIT_REJECTED;
   }
@@ -4861,6 +4875,7 @@ function validateWasmCommand(args: readonly string[]): number {
   const wasmArg = flagValue(args, "--wasm");
   const hexArg = flagValue(args, "--hex");
   const fileArg = flagValue(args, "--file");
+  const componentMode = args.includes("--component");
   const targetArg = flagValue(args, "--target");
   const profileArg = flagValue(args, "--profile");
   const requirePadded = args.includes("--require-padded");
@@ -4879,6 +4894,22 @@ function validateWasmCommand(args: readonly string[]): number {
   const parsedFeatures = parseWasmFeaturesFromArgv(args);
   if (parsedFeatures.ok === false) return usageError(parsedFeatures.message);
   const wasmFeatures = parsedFeatures.features;
+
+  if (componentMode) {
+    if (
+      targetArg !== null ||
+      profileArg !== null ||
+      requirePadded ||
+      allowBoundedMemoryGrow ||
+      allowUnboundedMemory ||
+      hostImportsFile !== null ||
+      wasiGrants !== undefined
+    ) {
+      return usageError(
+        "validate-wasm --component validates Component Model binary structure and embedded core modules only; omit core/profile flags (--target, --profile, --require-padded, --host-imports-file, --wasi-grant, --allow-bounded-memory-grow, --allow-unbounded-memory)",
+      );
+    }
+  }
 
   let sources = 0;
   if (wasmArg !== null) sources += 1;
@@ -4907,7 +4938,11 @@ function validateWasmCommand(args: readonly string[]): number {
     profile = resolved;
   }
 
-  let maxModuleBytes = profile !== null ? profile.maxModuleBytes : WASM_MAX_MODULE_BYTES;
+  let maxModuleBytes = componentMode
+    ? WASM_COMPONENT_MAX_BYTES
+    : profile !== null
+      ? profile.maxModuleBytes
+      : WASM_MAX_MODULE_BYTES;
   if (maxModuleBytesArg !== null) {
     const parsedMaxMod = parseNonNegativeInt(maxModuleBytesArg);
     if (parsedMaxMod === null || parsedMaxMod < 1 || parsedMaxMod > WASM_HARD_MAX_MODULE_BYTES) {
@@ -4989,6 +5024,16 @@ function validateWasmCommand(args: readonly string[]): number {
     const parsedHi = parseBrowserHostImportsJson(read.text, profile !== null && profile.memory.addressType === "i64");
     if (parsedHi.ok === false) return usageError(`${hostImportsFile}: ${parsedHi.message}`);
     hostImports = parsedHi.imports;
+  }
+
+  if (componentMode) {
+    const compResult = validateWasmComponentBytes(rawBytes, {
+      maxBytes: maxModuleBytes,
+      simd: !noSimd,
+      features: wasmFeatures,
+    });
+    process.stdout.write(JSON.stringify(compResult, null, 2) + "\n");
+    return compResult.ok ? EXIT_OK : EXIT_REJECTED;
   }
 
   const simd = noSimd ? false : (profile !== null ? profile.simd : true);

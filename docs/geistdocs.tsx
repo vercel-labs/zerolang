@@ -30,6 +30,10 @@ export const nav = [
     href: "/docs",
   },
   {
+    label: "Catalog",
+    href: "/catalog",
+  },
+  {
     label: "Source",
     href: `https://github.com/${github.owner}/${github.repo}/`,
   },

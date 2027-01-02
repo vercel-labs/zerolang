@@ -5403,9 +5403,35 @@ static int scan_x64_required_isa(
       mask |= ARM64_FEAT_LSE; continue;
     }
     if ((w & 0x9fa0fc00u) == 0x0e809400u || (w & 0x9f80f400u) == 0x0f80e000u) { mask |= ARM64_FEAT_DOTPROD; continue; }
-    if ((w & 0xdfa0f400u) == 0x4e80a400u || (w & 0xbfa0fc00u) == 0x0e809c00u) { mask |= ARM64_FEAT_I8MM; continue; }
-    if ((w & 0xbf60fc00u) == 0x2e40fc00u || (w & 0xbf60fc00u) == 0x2e40ec00u) { mask |= ARM64_FEAT_BF16; continue; }
-    if ((w & 0x5fe0fc00u) == 0x1ee02800u || (w & 0xbf60fc00u) == 0x0e401400u) { mask |= ARM64_FEAT_FP16; continue; }
+    if ((w & 0xdfe0fc00u) == 0x4e80a400u || (w & 0xffe0fc00u) == 0x4e80ac00u ||
+        (w & 0xbfe0fc00u) == 0x0e809c00u || (w & 0xbf40f400u) == 0x0f00f000u) {
+      mask |= ARM64_FEAT_I8MM; continue;
+    }
+    if ((w & 0xbf60fc00u) == 0x2e40fc00u || (w & 0xffe0fc00u) == 0x6e40ec00u ||
+        (w & 0xbf40f400u) == 0x0f40f000u || (w & 0xfffffc00u) == 0x1e634000u ||
+        (w & 0xbffffc00u) == 0x0ea16800u) {
+      mask |= ARM64_FEAT_BF16; continue;
+    }
+    uint32_t fp1_opc = (w >> 15) & 0x3fu;
+    uint32_t across_opc = (w >> 12) & 0x1fu;
+    uint32_t idx_opc = (w >> 12) & 0xfu;
+    if ((w & 0xffc00000u) == 0x1fc00000u ||
+        (w & 0x7fe0fc00u) == 0x1ee00000u ||
+        (w & 0xffe00800u) == 0x1ee00800u ||
+        ((w & 0xffe07c00u) == 0x1ee04000u && fp1_opc != 4u && fp1_opc != 5u) ||
+        (w & 0xffe0fc07u) == 0x1ee02000u ||
+        (w & 0xffe01fe0u) == 0x1ee01000u ||
+        (w & 0x9f60c400u) == 0x0e400400u ||
+        (w & 0x9f7e0c00u) == 0x0e780800u ||
+        ((w & 0xbf7e0c00u) == 0x0e300800u && (across_opc == 12u || across_opc == 15u)) ||
+        (w & 0xbff8fc00u) == 0x0f00fc00u ||
+        ((w & 0x9fc00400u) == 0x0f000000u &&
+          (((idx_opc == 1u || idx_opc == 5u) && ((w >> 29) & 1u) == 0u) || idx_opc == 9u)) ||
+        (w & 0xff7e0c00u) == 0x5e300800u ||
+        (w & 0xdf7e0c00u) == 0x5e780800u ||
+        (w & 0xff60fc00u) == 0x5e403c00u) {
+      mask |= ARM64_FEAT_FP16; continue;
+    }
   }
   *out_level = ISA_LEVEL_V1;
   if (out_feat_mask != NULL) *out_feat_mask = mask;

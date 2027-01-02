@@ -797,6 +797,14 @@ function resolveCallParamVal(
   };
 }
 
+function spanAlignUp(value: number, align: number): number | null {
+  if (value < 0 || align < 1 || (align & (align - 1)) !== 0) return null;
+  const shifted = value + (align - 1);
+  if (!Number.isSafeInteger(shifted)) return null;
+  const res = Math.floor(shifted / align) * align;
+  return Number.isSafeInteger(res) ? res : null;
+}
+
 function evalSpan(
   expr: SpanExpr,
   state: FlowState,
@@ -815,10 +823,59 @@ function evalSpan(
     }
     return { lo: val.lo, hi: val.hi, maxMinusLen: val.maxMinusLen };
   }
+  if (expr.op === "div_const") {
+    if (expr.divisor < 1) return null;
+    const a = evalSpan(expr.a, state, arch, isTailCall);
+    if (a === null) return null;
+    return {
+      lo: Math.floor(a.lo / expr.divisor),
+      hi: Math.floor(a.hi / expr.divisor),
+      maxMinusLen: a.maxMinusLen,
+    };
+  }
+  if (expr.op === "shr_const") {
+    if (expr.shift < 0 || expr.shift > 52) return null;
+    const a = evalSpan(expr.a, state, arch, isTailCall);
+    if (a === null) return null;
+    const div = Math.pow(2, expr.shift);
+    return {
+      lo: Math.floor(a.lo / div),
+      hi: Math.floor(a.hi / div),
+      maxMinusLen: a.maxMinusLen,
+    };
+  }
+  if (expr.op === "align_up") {
+    const a = evalSpan(expr.a, state, arch, isTailCall);
+    if (a === null) return null;
+    const lo = spanAlignUp(a.lo, expr.align);
+    const hi = spanAlignUp(a.hi, expr.align);
+    if (lo === null || hi === null || hi > MAX_TRACKED) return null;
+    const rel =
+      a.maxMinusLen !== null && Number.isSafeInteger(a.maxMinusLen + (expr.align - 1))
+        ? a.maxMinusLen + (expr.align - 1)
+        : null;
+    return { lo, hi, maxMinusLen: rel };
+  }
   const a = evalSpan(expr.a, state, arch, isTailCall);
   const b = evalSpan(expr.b, state, arch, isTailCall);
   if (a === null || b === null) {
     return null;
+  }
+  if (expr.op === "min") {
+    const rel =
+      a.maxMinusLen !== null && b.maxMinusLen !== null
+        ? Math.min(a.maxMinusLen, b.maxMinusLen)
+        : a.maxMinusLen !== null
+          ? a.maxMinusLen
+          : b.maxMinusLen;
+    return { lo: Math.min(a.lo, b.lo), hi: Math.min(a.hi, b.hi), maxMinusLen: rel };
+  }
+  if (expr.op === "max") {
+    const rel =
+      a.maxMinusLen !== null && b.maxMinusLen !== null
+        ? Math.max(a.maxMinusLen, b.maxMinusLen)
+        : null;
+    return { lo: Math.max(a.lo, b.lo), hi: Math.max(a.hi, b.hi), maxMinusLen: rel };
   }
   if (expr.op === "add") {
     const hi = a.hi + b.hi;
@@ -857,10 +914,37 @@ function evalConstSpan(expr: SpanExpr): SpanBounds | null {
   if (expr.op === "param") {
     return null;
   }
+  if (expr.op === "div_const") {
+    if (expr.divisor < 1) return null;
+    const a = evalConstSpan(expr.a);
+    if (a === null) return null;
+    return { lo: Math.floor(a.lo / expr.divisor), hi: Math.floor(a.hi / expr.divisor), maxMinusLen: null };
+  }
+  if (expr.op === "shr_const") {
+    if (expr.shift < 0 || expr.shift > 52) return null;
+    const a = evalConstSpan(expr.a);
+    if (a === null) return null;
+    const div = Math.pow(2, expr.shift);
+    return { lo: Math.floor(a.lo / div), hi: Math.floor(a.hi / div), maxMinusLen: null };
+  }
+  if (expr.op === "align_up") {
+    const a = evalConstSpan(expr.a);
+    if (a === null) return null;
+    const lo = spanAlignUp(a.lo, expr.align);
+    const hi = spanAlignUp(a.hi, expr.align);
+    if (lo === null || hi === null || hi > MAX_TRACKED) return null;
+    return { lo, hi, maxMinusLen: null };
+  }
   const a = evalConstSpan(expr.a);
   const b = evalConstSpan(expr.b);
   if (a === null || b === null) {
     return null;
+  }
+  if (expr.op === "min") {
+    return { lo: Math.min(a.lo, b.lo), hi: Math.min(a.hi, b.hi), maxMinusLen: null };
+  }
+  if (expr.op === "max") {
+    return { lo: Math.max(a.lo, b.lo), hi: Math.max(a.hi, b.hi), maxMinusLen: null };
   }
   if (expr.op === "add") {
     const hi = a.hi + b.hi;
@@ -2274,7 +2358,7 @@ function applyContractCall(
         }
       }
       let syntheticCapExceeded = false;
-      if (isStaticRoReturn && span !== null && span.lo >= 0 && !ret.nullable) {
+      if (isStaticRoReturn && span !== null && span.lo >= 0) {
         // Dedupe synthetic static read-only regions by proven byte length rather than per call
         // site so repeated `rodata`-returning calls do not grow `state.regions` quadratically
         // across flow states. Unreferenced / excess regions are pruned and capped at 16.
@@ -2330,7 +2414,6 @@ function applyContractCall(
         !syntheticCapExceeded &&
         retBase !== null &&
         validBounds &&
-        !ret.nullable &&
         span !== null &&
         span.lo >= 0 &&
         span.lo <= lenHi

@@ -111,6 +111,7 @@ caller runs with a contract attached.
 | `aliasing-unproven` | <Num>1</Num> | The caller cannot show that two pointers the contract says are disjoint are disjoint |
 | `contract-violation` | <Num>1</Num> | A call table, or a `contract.json`, fails the closed schema check |
 | `catalog-digest-mismatch` | <Num>1</Num> | A bundle file, a manifest entry, or `bundle_digest` does not match the digest that was recomputed, or a placed range's bytes or length no longer match the bundle it pins |
+| `catalog-rodata-mismatch` | <Num>1</Num> | A placed catalog bundle or closure slot declaring fixed-offset PC-relative `rodata` does not map to an aligned, non-writable, non-executable (`PF_R`) segment at the declared virtual address |
 
 ## The catalog root
 
@@ -324,6 +325,20 @@ inside the result, as `ok` false with `code`, `message`, and `offset`, and again
 | `wasm-rodata-mem1-missing`, `wasm-rodata-mem1-imported`, `wasm-rodata-mem1-exported`, `wasm-rodata-mem1-invalid-flags`, `wasm-rodata-mem1-limit` | <Num>1</Num> | Read-only memory `#1` proof refused because memory `#1` is absent, imported without immutability attestation, exported without read-only attestation, shared or disallowed address width, or lacks a bounded `max` within the page cap |
 | `wasm-rodata-mem1-store`, `wasm-rodata-mem1-grow`, `wasm-rodata-mem1-bulk-write`, `wasm-rodata-mem1-atomic-write`, `wasm-rodata-mem1-host-write`, `wasm-rodata-mem-oob`, `wasm-rodata-unsupported-op` | <Num>1</Num> | Read-only memory `#1` proof found a scalar/SIMD store, `memory.grow`, bulk write (`memory.fill`/`memory.init`/`memory.copy` destination), atomic write/wait/notify, host or imported-table write path, out-of-range memory index, or unmodeled memory op |
 
+## WebAssembly Component Model binary layer
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `wasm-component-bad-version`, `wasm-component-bad-layer` | <Num>1</Num> | Component preamble does not carry version `0x0d 0x00` and layer `0x01 0x00` (including passing a core module `01 00 00 00` to `--component`) |
+| `wasm-component-limit` | <Num>1</Num> | Component input size, nesting depth, section count, core module count, item count, type depth, or UTF-8 name length exceeds the bounded safety cap |
+| `wasm-component-unknown-section`, `wasm-component-unsupported-section` | <Num>1</Num> | Component contains an unrecognized section ID (`> 12`) or an unsupported gated section (such as value section `12`) |
+| `wasm-component-invalid-encoding`, `wasm-component-invalid-name`, `wasm-component-duplicate-name`, `wasm-component-duplicate-attribute` | <Num>1</Num> | Malformed component binary tag, invalid extern/kebab name, duplicate import/export/field/case/arg name, or repeated name attribute kind |
+| `wasm-component-invalid-core-module` | <Num>1</Num> | An embedded core module in section `1` failed Core WebAssembly decoding or validation (`nestedCode` carries the core error code) |
+| `wasm-component-index-oob`, `wasm-component-missing-import-arg`, `wasm-component-missing-export`, `wasm-component-sort-mismatch`, `wasm-component-type-mismatch` | <Num>1</Num> | Out-of-bounds index, missing instantiation argument or instance export, sort mismatch, or non-matching type index |
+| `wasm-component-invalid-alias`, `wasm-component-resource-escape`, `wasm-component-invalid-export`, `wasm-component-invalid-type` | <Num>1</Num> | Disallowed alias sort/scope/target, outer alias leaking a resource type across a component boundary, non-exportable core sort, or invalid type definition (empty record/variant/tuple/enum, >32 flags, borrow in result, resource inside type decl) |
+| `wasm-component-invalid-canon`, `wasm-component-unsupported-canon`, `wasm-component-unsupported-feature` | <Num>1</Num> | Duplicate/invalid canonical option, `resource.new`/`resource.rep` on non-local resource, or gated async/concurrency canon or type opcode outside the MVP subset |
+| `wasm-component-duplicate-start`, `wasm-component-value-consumed`, `wasm-component-value-unconsumed` | <Num>1</Num> | More than one start section in a component, double use of a value index, or an unconsumed component value |
+
 ## Experimental prove
 
 `zero prove` and the related proof commands report their verdict codes, exit codes, and the refusals of each
@@ -345,6 +360,7 @@ subcommand on [Proving routines](/docs/prove). The taint, solver, and independen
 | `ct-binding-mismatch` | <Num>1</Num> | A spec parameter, hint, or function selector does not resolve to a binding the contract and hints agree on |
 | `ct-analysis-budget` | <Num>1</Num> | The taint analysis reaches its work budget before it decides |
 | `lean-bad-ident`, `lean-bad-theorem-name` | <Num>1</Num> | The Lean check refuses a generated identifier or theorem name outside its identifier set |
+| `array-context-invalid`, `array-context-mismatch`, `array-row-neq-not-discharged` | <Num>1</Num> | Symbolic `row_neq` array reduction refused because the SMT-LIB2 VC context is malformed or uses disallowed commands, does not contain `originalSmt2` or index declarations, or the `(not (= i j))` side-obligation lemma was not independently discharged as `unsat` |
 
 ## Foreign Mach-O tools
 
@@ -373,12 +389,26 @@ also carries the names that exist in `available`.
 | `skills-not-found` | <Num>1</Num> | No skills directory holds a `SKILL.md`, `ZEROLANG_SKILLS_DIR` included |
 | `skill-unknown` | <Num>1</Num> | `skills get` or `skills path` names a skill the directory does not hold |
 
+## Whole-image checked linking
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `checked-linking-failed` | <Num>1</Num> | Whole-image checked linking refused the call graph (dangling target, missing entry, unranked call cycle, cross-boundary secret leak, or stack budget violation); `checked_linking.violations` names each violation |
+| `linking-budget-exceeded` | <Num>1</Num> | Whole-image checked linking exceeded its deterministic range, edge, table-target, recursion-depth, or SCC stack DP work budget |
+| `stack-budget-exceeded` | <Num>1</Num> | A non-tail recursive SCC lacks a shared `max_depth`, declares mismatched `max_depth`, overflows safe integer stack arithmetic, or exceeds a range `stack_budget_bytes` or image `max_stack_bytes` cap |
+
 ## Cross-platform (`xplat`)
 
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `xplat-unknown-layout` | <Num>1</Num> | `--layout` or `layout` names an unsupported portable layout (expected `xplat-112k-v1` or `xplat-large-v1`) |
 | `core-stack-probe-missing` | <Num>1</Num> | An opt-in stack ceiling above 192 KiB (or `requireStackProbe: true`) allocates or accesses more than 4 KiB of stack without sequential 4 KiB page-touching probes |
+| `core-unaligned-atomic` | <Num>1</Num> | A sequential atomic memory operation in a portable core targets an address not statically proved naturally aligned to its operand width |
+| `gpu-stream-version-unsupported` | <Num>1</Num> | A `ZLGPU2` command stream was submitted when `allowV2` is explicitly disabled |
+| `gpu-work-budget-invalid` | <Num>1</Num> | A `maxPixelWork` validation option is non-positive, non-integer, or exceeds the backend hard cap |
+| `gpu-index-binding-invalid`, `gpu-no-index-buffer-bound`, `gpu-index-oob`, `gpu-index-data-unavailable`, `gpu-index-budget-exceeded`, `gpu-index-budget-invalid` | <Num>1</Num> | A `ZLGPU2` index-buffer binding or `DRAW_INDEXED` command has an invalid format, unaligned offset, missing binding, out-of-bounds index range, unprovable index bytes when backing data is absent, or exceeds the caller's index-scan budget |
+| `gpu-uniform-binding-invalid` | <Num>1</Num> | A `ZLGPU2` `BIND_UNIFORM_BUFFER` command has an invalid slot (`>= 8`), unaligned offset (not `16 B`-aligned), invalid size (`0` or `> 64 KiB`), non-`UNIFORM` buffer, or out-of-bounds slice |
+| `gpu-texture-oob`, `gpu-texture-binding-invalid`, `gpu-texture-target-hazard` | <Num>1</Num> | A `ZLGPU2` `UPLOAD_TEXTURE_2D` or `BIND_TEXTURE_2D` command exceeds texture dimensions, uses an invalid slot/sampler mask/resource, or samples the active render pass color target |
 
 ## Usage
 

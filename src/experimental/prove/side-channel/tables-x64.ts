@@ -426,6 +426,8 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "avx_shuffle", opName: "vpblendvb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_shuffle", opName: "vperm2i128", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_shuffle", opName: "vinserti128", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpinsrd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpinsrq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_cvt", opName: "vpmovsxbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_cvt", opName: "vpmovsxbd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_cvt", opName: "vpmovsxbq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -441,13 +443,162 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "avx_cvt", opName: "vcvtph2ps", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "avx_cvt", opName: "vcvtps2ph", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "avx_bitmask", opName: "vpmovmskb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_bitmask", opName: "vmovmskps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_bitmask", opName: "vmovmskpd", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "avx_broadcast", opName: "vpbroadcastb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_broadcast", opName: "vpbroadcastw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_broadcast", opName: "vpbroadcastd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_broadcast", opName: "vpbroadcastq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_broadcast", opName: "vbroadcasti128", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_extract", opName: "vextracti128", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_extract", opName: "vpextrd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_extract", opName: "vpextrq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "avx_vzero", opName: "vzeroupper", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  // VEX floating-point data-movement, broadcast, lane-insert/extract, permute, and blend forms
+  // listed in Intel DOIT (Document ID 768547, rev 2026-02-23)
+  { opClass: "avx_fp", opName: "vmovsd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_fp", opName: "vmovsldup", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_fp", opName: "vmovddup", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_fp", opName: "vmovshdup", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_fp", opName: "vbroadcastss", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_fp", opName: "vbroadcastsd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_fp", opName: "vbroadcastf128", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_fp", opName: "vpermilps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_fp", opName: "vpermilpd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_fp", opName: "vpermpd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_fp", opName: "vperm2f128", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_fp", opName: "vinsertf128", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_fp", opName: "vextractf128", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_fp", opName: "vpblendd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  // VEX floating-point forms not listed in Intel DOIT (ID 768547 rev 2026-02-23): fail closed on Secret operands
+  { opClass: "avx_fp", opName: "vmovups", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vmovupd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vmovss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vmovaps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vmovapd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vunpcklps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vunpcklpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vunpckhps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vunpckhpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vucomiss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vucomisd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcomiss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcomisd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vsqrtps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vsqrtpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vsqrtss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vsqrtsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vandps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vandpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vandnps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vandnpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vorps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vorpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vxorps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vxorpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vaddps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vaddpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vaddss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vaddsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vmulps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vmulpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vmulss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vmulsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vsubps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vsubpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vsubss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vsubsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vminps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vminpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vminss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vminsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vdivps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vdivpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vdivss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vdivsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vmaxps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vmaxpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vmaxss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vmaxsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcvtsi2ss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcvtsi2sd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcvttss2si", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcvttsd2si", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcvtss2si", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcvtsd2si", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcvtps2pd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcvtpd2ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcvtss2sd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcvtsd2ss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcvtdq2ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcvtps2dq", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcvttps2dq", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcvttpd2dq", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcvtdq2pd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcvtpd2dq", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcmpps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcmppd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcmpss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vcmpsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vshufps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vshufpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vblendps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vblendpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vblendvps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vblendvpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vroundps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vroundpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vroundss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fp", opName: "vroundsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  // VEX FMA3 fused multiply-add/sub (variable latency: FP ops are not DOIT)
+  { opClass: "avx_fma", opName: "vfmadd132ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmadd132pd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmadd132ss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmadd132sd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmadd213ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmadd213pd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmadd213ss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmadd213sd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmadd231ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmadd231pd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmadd231ss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmadd231sd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmsub132ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmsub132pd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmsub132ss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmsub132sd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmsub213ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmsub213pd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmsub213ss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmsub213sd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmsub231ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmsub231pd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmsub231ss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfmsub231sd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmadd132ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmadd132pd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmadd132ss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmadd132sd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmadd213ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmadd213pd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmadd213ss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmadd213sd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmadd231ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmadd231pd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmadd231ss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmadd231sd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmsub132ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmsub132pd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmsub132ss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmsub132sd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmsub213ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmsub213pd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmsub213ss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmsub213sd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmsub231ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmsub231pd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmsub231ss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "avx_fma", opName: "vfnmsub231sd", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "evex_mov", opName: "vmovdqa32", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_mov", opName: "vmovdqa64", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_mov", opName: "vmovdqu8", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -754,6 +905,15 @@ export const X64_DOITM_V2_EXTENSIONS: readonly X64V2LatencyRow[] = [
   // ADX multi-precision carry arithmetic (Intel ID 768547: ADCX 0xf6, ADOX 0xf6)
   { opClass: "adx", opName: "adcx", countForm: "any", doitmV2: "fixed_all" },
   { opClass: "adx", opName: "adox", countForm: "any", doitmV2: "fixed_all" },
+
+  // Memory fences (no data operands) and rotate-through-carry (`rcl`/`rcr` are non-DOIT -> variable)
+  { opClass: "barrier", opName: "lfence", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "barrier", opName: "sfence", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "barrier", opName: "mfence", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "rotate", opName: "rcl", countForm: "imm", doitmV2: "variable" },
+  { opClass: "rotate", opName: "rcr", countForm: "imm", doitmV2: "variable" },
+  { opClass: "rotate", opName: "rcl", countForm: "reg", doitmV2: "variable" },
+  { opClass: "rotate", opName: "rcr", countForm: "reg", doitmV2: "variable" },
 
   // BMI2: MULX/RORX/SHRX are in Intel ID 768547; SARX/PDEP/PEXT are NOT in Intel ID 768547.
   { opClass: "bmi", opName: "mulx", countForm: "any", doitmV2: "fixed_all" },
@@ -1079,7 +1239,7 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
 
   if (
     cls === "mov" || cls === "movzx" || cls === "movsx" || cls === "lea" ||
-    cls === "push" || cls === "pop" || cls === "nop" || cls === "pause" || cls === "cet_endbr" ||
+    cls === "push" || cls === "pop" || cls === "nop" || cls === "pause" || cls === "barrier" || cls === "cet_endbr" ||
     cls === "xchg" || cls === "cdq" || cls === "jmp" || cls === "ret" ||
     cls === "bswap" || cls === "crypto" || cls === "crc32" ||
     cls === "sse_mov" || cls === "sse_bitwise" || cls === "sse_arith" ||
@@ -1088,12 +1248,17 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
     cls === "avx_mov" || cls === "avx_bitwise" || cls === "avx_arith" ||
     cls === "avx_cvt" || cls === "avx_shift" || cls === "avx_shuffle" ||
     cls === "avx_bitmask" || cls === "avx_broadcast" || cls === "avx_extract" ||
-    cls === "avx_vzero" ||
+    cls === "avx_vzero" || cls === "avx_fma" ||
     cls === "evex_mov" || cls === "evex_bitwise" || cls === "evex_arith" ||
     cls === "evex_cvt" || cls === "evex_fp_arith" ||
     cls === "evex_cmp" || cls === "evex_shift" || cls === "evex_shuffle" ||
     cls === "evex_broadcast" || cls === "evex_movmask"
   ) {
+    return FLAGS_NONE;
+  }
+
+  if (cls === "avx_fp") {
+    if (op === "vucomiss" || op === "vcomiss" || op === "vucomisd" || op === "vcomisd") return FLAGS_ARITH_ALL;
     return FLAGS_NONE;
   }
 
@@ -1138,6 +1303,42 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
     if (cnt === 0) return FLAGS_NONE;
     if (cnt === 1) return FLAGS_ROTATE_1;
     return FLAGS_ROTATE_GT1;
+  }
+
+  if (op === "rcl" || op === "rcr") {
+    if (insn.shiftCountKind === "one") {
+      return {
+        readMask: FLAG_BIT_CF,
+        definedMask: FLAG_BIT_CF | FLAG_BIT_OF,
+        undefinedMask: 0,
+        preservedMask: FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_PF | FLAG_BIT_AF,
+      };
+    }
+    if (insn.shiftCountKind === "reg" || insn.immediate === null) {
+      return {
+        readMask: FLAG_BIT_CF,
+        definedMask: 0,
+        undefinedMask: FLAG_BIT_ALL,
+        preservedMask: 0,
+      };
+    }
+    const mask = insn.opWidth === 64 ? 63 : 31;
+    const masked = insn.immediate & mask;
+    if (masked === 0) return FLAGS_NONE;
+    if (masked === 1) {
+      return {
+        readMask: FLAG_BIT_CF,
+        definedMask: FLAG_BIT_CF | FLAG_BIT_OF,
+        undefinedMask: 0,
+        preservedMask: FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_PF | FLAG_BIT_AF,
+      };
+    }
+    return {
+      readMask: FLAG_BIT_CF,
+      definedMask: FLAG_BIT_CF,
+      undefinedMask: FLAG_BIT_OF,
+      preservedMask: FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_PF | FLAG_BIT_AF,
+    };
   }
 
   if (op === "imul" || op === "mul") return FLAGS_MUL;

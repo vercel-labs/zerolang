@@ -1163,6 +1163,120 @@ export function resolveProjectRangeVa(
   return { ok: true, vaddr: matched.vaddr + (fileOffset - matched.fileOffset) };
 }
 
+export type ElfRoDataSliceResult =
+  | { readonly ok: true; readonly bytes: number[] }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+/**
+ * Resolves a fixed-VA read-only byte span `[targetVa, targetVa + byteLength)` inside `image`.
+ * - For ELF64 images, requires the span to be uniquely covered by a readable, non-writable,
+ *   non-executable (`PF_R && !PF_W && !PF_X`) `PT_LOAD` segment's file-backed bytes and
+ *   disjoint from every writable or executable `PT_LOAD` segment.
+ * - For non-ELF raw images, slices `[targetVa, targetVa + byteLength)` directly if in bounds.
+ */
+export function resolveProjectRoDataSlice(
+  image: readonly number[],
+  targetVa: number,
+  byteLength: number,
+): ElfRoDataSliceResult {
+  if (byteLength <= 0) {
+    return { ok: false, code: "catalog-rodata-mismatch", message: "rodata byteLength must be positive" };
+  }
+  if (!hasElfMagic(image)) {
+    if (targetVa < 0 || targetVa + byteLength > image.length) {
+      return {
+        ok: false,
+        code: "catalog-rodata-mismatch",
+        message: `rodata span [0x${targetVa.toString(16)}, 0x${(targetVa + byteLength).toString(16)}) lies outside the ${String(image.length)}-byte raw image`,
+      };
+    }
+    const out: number[] = [];
+    for (let i = 0; i < byteLength; i++) {
+      out.push(image[targetVa + i] as number);
+    }
+    return { ok: true, bytes: out };
+  }
+  if (image.length < ELF_HEADER_BYTES || image[4] !== 2 || image[5] !== 1) {
+    return { ok: false, code: "elf-malformed", message: "invalid ELF64 header while resolving rodata virtual address" };
+  }
+  const phoff = readU64(image, 32);
+  const ehsize = readU16(image, 52);
+  const phentsize = readU16(image, 54);
+  const phnum = readU16(image, 56);
+  if (
+    phoff === null ||
+    ehsize !== ELF_HEADER_BYTES ||
+    phentsize !== PROGRAM_HEADER_BYTES ||
+    phnum < 1 ||
+    phnum > MAX_PROGRAM_HEADERS ||
+    phoff < ELF_HEADER_BYTES ||
+    phoff + phnum * PROGRAM_HEADER_BYTES > image.length
+  ) {
+    return { ok: false, code: "elf-malformed", message: "invalid ELF64 program header table while resolving rodata" };
+  }
+
+  const targetEnd = targetVa + byteLength;
+  let matchedOffset: number | null = null;
+  for (let i = 0; i < phnum; i++) {
+    const at = phoff + i * PROGRAM_HEADER_BYTES;
+    const pType = readU32(image, at);
+    if (pType !== PT_LOAD) continue;
+    const pFlags = readU32(image, at + 4);
+    const pOffset = readU64(image, at + 8);
+    const pVaddr = readU64(image, at + 16);
+    const pFilesz = readU64(image, at + 32);
+    const pMemsz = readU64(image, at + 40);
+    if (
+      pOffset === null ||
+      pVaddr === null ||
+      pFilesz === null ||
+      pMemsz === null ||
+      pOffset + pFilesz > image.length
+    ) {
+      return { ok: false, code: "elf-malformed", message: `PT_LOAD segment ${String(i)} has invalid bounds` };
+    }
+    const segMemEnd = pVaddr + pMemsz;
+    const overlaps = targetVa < segMemEnd && targetEnd > pVaddr;
+    if (!overlaps) continue;
+    const isStrictRo = (pFlags & PF_R) !== 0 && (pFlags & PF_W) === 0 && (pFlags & PF_X) === 0;
+    if (!isStrictRo) {
+      return {
+        ok: false,
+        code: "catalog-rodata-mismatch",
+        message: `rodata span [0x${targetVa.toString(16)}, 0x${targetEnd.toString(16)}) overlaps non-read-only PT_LOAD segment ${String(i)} (flags 0x${pFlags.toString(16)})`,
+      };
+    }
+    const segFileEnd = pVaddr + pFilesz;
+    if (targetVa < pVaddr || targetEnd > segFileEnd) {
+      return {
+        ok: false,
+        code: "catalog-rodata-mismatch",
+        message: `rodata span [0x${targetVa.toString(16)}, 0x${targetEnd.toString(16)}) is not fully file-backed in read-only PT_LOAD segment ${String(i)}`,
+      };
+    }
+    if (matchedOffset !== null) {
+      return {
+        ok: false,
+        code: "elf-range-ambiguous",
+        message: `rodata span [0x${targetVa.toString(16)}, 0x${targetEnd.toString(16)}) maps ambiguously across multiple read-only PT_LOAD segments`,
+      };
+    }
+    matchedOffset = pOffset + (targetVa - pVaddr);
+  }
+  if (matchedOffset === null) {
+    return {
+      ok: false,
+      code: "catalog-rodata-mismatch",
+      message: `rodata span [0x${targetVa.toString(16)}, 0x${targetEnd.toString(16)}) is not contained in any read-only (PF_R, non-W, non-X) PT_LOAD segment`,
+    };
+  }
+  const out: number[] = [];
+  for (let i = 0; i < byteLength; i++) {
+    out.push(image[matchedOffset + i] as number);
+  }
+  return { ok: true, bytes: out };
+}
+
 export function hasElfMagic(bytes: readonly number[]): boolean {
   return (
     bytes.length >= 4 &&

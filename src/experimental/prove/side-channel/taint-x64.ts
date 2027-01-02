@@ -1430,10 +1430,10 @@ function stepTaintInsn(
   // Stack push / pop using shared `frameAccessRange` depth mapping
   if (insn.opName === "push") {
     const reg = insn.readsRegs[0];
-    if (reg === undefined) {
+    if (reg === undefined && insn.immediate === null) {
       return fail("ct-unmodeled-insn", insn, "taint-transfer", "push", `push missing source register at 0x${insn.offset.toString(16)}`);
     }
-    const t = readAnyRegTaint(pre, reg);
+    const t = reg !== undefined ? readAnyRegTaint(pre, reg) : 0;
     const newRspOffset = flowState.frame.rspOffset + 8;
     const lo = Math.max(1, newRspOffset - 7);
     const hi = Math.min(maxStack, newRspOffset);
@@ -1703,7 +1703,8 @@ function stepTaintInsn(
         insn.opName === "bt" || insn.opName === "bts" || insn.opName === "btr" ||
         insn.opName === "btc" || insn.opName === "shl" ||
         insn.opName === "shr" || insn.opName === "sar" || insn.opName === "rol" ||
-        insn.opName === "ror" || insn.opName === "bsf" || insn.opName === "bsr" ||
+        insn.opName === "ror" || insn.opName === "rcl" || insn.opName === "rcr" ||
+        insn.opName === "bsf" || insn.opName === "bsr" ||
         (insn.opName === "imul" && insn.immediate === null) ||
         ((insn.opClass.startsWith("sse_") || insn.opClass === "crypto") &&
           insn.dstReg !== null &&
@@ -1762,6 +1763,10 @@ function stepTaintInsn(
     insn.opName !== "comiss" &&
     insn.opName !== "ucomisd" &&
     insn.opName !== "comisd" &&
+    insn.opName !== "vucomiss" &&
+    insn.opName !== "vcomiss" &&
+    insn.opName !== "vucomisd" &&
+    insn.opName !== "vcomisd" &&
     !insn.opName.startsWith("kortest")
   ) {
     if (insn.dstReg !== null) {

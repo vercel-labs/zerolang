@@ -175,7 +175,18 @@ export function parseAuthoredRangeWorkerOutput(
     if (bytes !== expected.usedLength) {
       return { ok: false, fallbackReason: "worker-bytes-mismatch" };
     }
-    outcomes.set(rangeId, { rangeId, ok, code, offset, message, bytes });
+    const stackBytesVal = objGet(item, "stackBytes");
+    const stackBytes =
+      stackBytesVal === null || stackBytesVal.kind === "null" ? undefined : asSafeInt(stackBytesVal);
+    if (stackBytes === null || (stackBytes !== undefined && stackBytes < 0)) {
+      return { ok: false, fallbackReason: "worker-malformed-item" };
+    }
+    outcomes.set(
+      rangeId,
+      stackBytes !== undefined
+        ? { rangeId, ok, code, offset, message, bytes, stackBytes }
+        : { rangeId, ok, code, offset, message, bytes },
+    );
   }
 
   if (outcomes.size !== expectedById.size) {
@@ -206,6 +217,7 @@ export type ParallelRangeOutcome = {
   readonly offset: number | null;
   readonly message: string;
   readonly bytes: number;
+  readonly stackBytes?: number;
 };
 
 export type ParallelAuthoredResult =

@@ -138,12 +138,21 @@ export type RecursionSpec = {
   frame_bytes?: number;
 };
 
+export const MAX_SPAN_ALIGN_UP = 65536;
+export const MAX_SPAN_SHIFT = 52;
+export const MAX_RODATA_PC_REL_OFFSET = 0x7fff0000;
+
 export type SpanExpr =
   | { op: "const"; value: number }
   | { op: "param"; reg: string }
   | { op: "add"; a: SpanExpr; b: SpanExpr }
   | { op: "sub"; a: SpanExpr; b: SpanExpr }
-  | { op: "mul"; a: SpanExpr; b: SpanExpr };
+  | { op: "mul"; a: SpanExpr; b: SpanExpr }
+  | { op: "div_const"; a: SpanExpr; divisor: number }
+  | { op: "shr_const"; a: SpanExpr; shift: number }
+  | { op: "min"; a: SpanExpr; b: SpanExpr }
+  | { op: "max"; a: SpanExpr; b: SpanExpr }
+  | { op: "align_up"; a: SpanExpr; align: number };
 
 /**
  * An upper bound on a declared integer parameter or return.
@@ -194,6 +203,23 @@ export type StructPtrParam = {
   nullable: boolean;
 };
 
+/**
+ * Struct descriptor types whose fields carry embedded runtime pointers modeled specially by
+ * `verifyContractBytes` (currently only `arena_v1`). Every other `struct_ptr` parameter is
+ * verified as a flat, pure-scalar byte span bounded strictly by `span_bytes` and `regions`.
+ */
+export const POINTER_BEARING_STRUCT_TYPES: ReadonlySet<string> = new Set([
+  "arena_v1",
+]);
+
+/**
+ * True iff a `struct_ptr` parameter denotes a pure-scalar struct with no embedded runtime
+ * pointer semantics (i.e. not in `POINTER_BEARING_STRUCT_TYPES`).
+ */
+export function isPureScalarStructParam(param: StructPtrParam): boolean {
+  return !POINTER_BEARING_STRUCT_TYPES.has(param.struct_type);
+}
+
 export type FloatParam = {
   reg: string;
   name: string;
@@ -243,6 +269,8 @@ export type RodataSpec = {
   sha256: string;
   bytes: number;
   align: 1 | 2 | 4 | 8 | 16 | 32 | 64;
+  /** Optional signed fixed byte offset (`rodata_va - code_va`) for sealed PC-relative rodata and jump tables. */
+  pc_rel_offset?: number;
 };
 
 export type StepContract = {
@@ -543,7 +571,7 @@ function parseSpanExpr(
     }
     return { op: "param", reg };
   }
-  if (op === "add" || op === "sub" || op === "mul") {
+  if (op === "add" || op === "sub" || op === "mul" || op === "min" || op === "max") {
     checkAllowedKeys(obj, ["op", "a", "b"], path, errors);
     const a = parseSpanExpr(objGet(obj, "a"), path + ".a", intParamRegs, depth + 1, errors);
     const b = parseSpanExpr(objGet(obj, "b"), path + ".b", intParamRegs, depth + 1, errors);
@@ -552,7 +580,55 @@ function parseSpanExpr(
     }
     return { op, a, b };
   }
-  errors.push({ path: path + ".op", message: "unsupported span operator (expected const, param, add, sub, or mul)" });
+  if (op === "div_const") {
+    checkAllowedKeys(obj, ["op", "a", "divisor"], path, errors);
+    const a = parseSpanExpr(objGet(obj, "a"), path + ".a", intParamRegs, depth + 1, errors);
+    const divisor = asSafeInt(objGet(obj, "divisor"));
+    if (divisor === null || divisor < 1 || divisor > 0xffffffff) {
+      errors.push({ path: path + ".divisor", message: "div_const divisor must be an integer in [1, 0xffffffff]" });
+      return null;
+    }
+    if (a === null) {
+      return null;
+    }
+    return { op: "div_const", a, divisor };
+  }
+  if (op === "shr_const") {
+    checkAllowedKeys(obj, ["op", "a", "shift"], path, errors);
+    const a = parseSpanExpr(objGet(obj, "a"), path + ".a", intParamRegs, depth + 1, errors);
+    const shift = asSafeInt(objGet(obj, "shift"));
+    if (shift === null || shift < 0 || shift > MAX_SPAN_SHIFT) {
+      errors.push({
+        path: path + ".shift",
+        message: `shr_const shift must be an integer in [0, ${String(MAX_SPAN_SHIFT)}]`,
+      });
+      return null;
+    }
+    if (a === null) {
+      return null;
+    }
+    return { op: "shr_const", a, shift };
+  }
+  if (op === "align_up") {
+    checkAllowedKeys(obj, ["op", "a", "align"], path, errors);
+    const a = parseSpanExpr(objGet(obj, "a"), path + ".a", intParamRegs, depth + 1, errors);
+    const align = asSafeInt(objGet(obj, "align"));
+    if (align === null || align < 1 || align > MAX_SPAN_ALIGN_UP || (align & (align - 1)) !== 0) {
+      errors.push({
+        path: path + ".align",
+        message: `align_up align must be a power of two in [1, ${String(MAX_SPAN_ALIGN_UP)}]`,
+      });
+      return null;
+    }
+    if (a === null) {
+      return null;
+    }
+    return { op: "align_up", a, align };
+  }
+  errors.push({
+    path: path + ".op",
+    message: "unsupported span operator (expected const, param, add, sub, mul, div_const, shr_const, min, max, or align_up)",
+  });
   return null;
 }
 
@@ -686,10 +762,12 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
     if (rd === null) {
       errors.push({ path: "rodata", message: "rodata must be null or an object" });
     } else {
-      checkAllowedKeys(rd, ["sha256", "bytes", "align"], "rodata", errors);
+      checkAllowedKeys(rd, ["sha256", "bytes", "align", "pc_rel_offset"], "rodata", errors);
       const rSha = asString(objGet(rd, "sha256"));
       const rBytes = asSafeInt(objGet(rd, "bytes"));
       const rAlign = asSafeInt(objGet(rd, "align"));
+      const rawPcRel = objGet(rd, "pc_rel_offset");
+      let pcRelOffset: number | undefined = undefined;
       if (rSha === null || !SHA256_RE.test(rSha)) {
         errors.push({ path: "rodata.sha256", message: "rodata.sha256 must be sha256:<64 lowercase hex>" });
       }
@@ -699,8 +777,37 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
       if (rAlign === null || VALID_ALIGN.indexOf(rAlign) < 0) {
         errors.push({ path: "rodata.align", message: "rodata.align must be a power of two in [1..64]" });
       }
+      if (rawPcRel !== null && rawPcRel.kind !== "null") {
+        const off = asSafeInt(rawPcRel);
+        if (off === null || off < -MAX_RODATA_PC_REL_OFFSET || off > MAX_RODATA_PC_REL_OFFSET) {
+          errors.push({
+            path: "rodata.pc_rel_offset",
+            message: `rodata.pc_rel_offset must be an integer in [-${String(MAX_RODATA_PC_REL_OFFSET)}, ${String(MAX_RODATA_PC_REL_OFFSET)}]`,
+          });
+        } else if (rAlign !== null && VALID_ALIGN.indexOf(rAlign) >= 0 && off % rAlign !== 0) {
+          errors.push({
+            path: "rodata.pc_rel_offset",
+            message: `rodata.pc_rel_offset (${String(off)}) must be a multiple of rodata.align (${String(rAlign)})`,
+          });
+        } else if (
+          codeBytes !== null &&
+          rBytes !== null &&
+          !(off + rBytes <= 0 || off >= codeBytes)
+        ) {
+          errors.push({
+            path: "rodata.pc_rel_offset",
+            message: `rodata range [${String(off)}, ${String(off + rBytes)}) must not overlap code range [0, ${String(codeBytes)})`,
+          });
+        } else {
+          pcRelOffset = off;
+        }
+      }
       if (rSha !== null && rBytes !== null && rAlign !== null && VALID_ALIGN.indexOf(rAlign) >= 0) {
-        rodata = { sha256: rSha, bytes: rBytes, align: rAlign as 1 | 2 | 4 | 8 | 16 | 32 | 64 };
+        if (pcRelOffset !== undefined) {
+          rodata = { sha256: rSha, bytes: rBytes, align: rAlign as 1 | 2 | 4 | 8 | 16 | 32 | 64, pc_rel_offset: pcRelOffset };
+        } else {
+          rodata = { sha256: rSha, bytes: rBytes, align: rAlign as 1 | 2 | 4 | 8 | 16 | 32 | 64 };
+        }
       }
     }
   }

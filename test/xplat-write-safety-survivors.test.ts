@@ -168,5 +168,5 @@ test("write-safety: host_mem_alloc/free enforces base pointer, exact size, and r
     allowedHostSlots: ["host_mem_alloc", "host_mem_free", "host_exit"],
   });
   assert.equal(uaf.ok, false);
-  if (!uaf.ok) assert.equal(uaf.code, "core-unproved-read");
+  if (!uaf.ok) assert.equal(uaf.code, "core-unproved-store");
 });

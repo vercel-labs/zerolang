@@ -41,14 +41,14 @@ const SEMVER_RE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const SHA256_RE = /^sha256:[0-9a-f]{64}$/;
 const TABLE_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const DATA_PATH_RE = /^data\/[a-z0-9][a-z0-9._-]{0,127}$/;
-const VALID_ALIGN: readonly number[] = [1, 2, 4, 8, 16, 32, 64];
+const VALID_ALIGN: readonly number[] = [1, 2, 4, 8, 16, 32, 64, 4096];
 
 export type DataPackTableSpec = {
   readonly name: string;
   readonly path: string;
   readonly sha256: string;
   readonly bytes: number;
-  readonly align: 1 | 2 | 4 | 8 | 16 | 32 | 64;
+  readonly align: 1 | 2 | 4 | 8 | 16 | 32 | 64 | 4096;
   readonly record_bytes?: number;
 };
 
@@ -191,7 +191,7 @@ export function validateDataPack(raw: JsonValue): ValidationResult<DataPackManif
         totalBytes += bytes;
       }
       if (align === null || VALID_ALIGN.indexOf(align) < 0) {
-        errors.push({ path: p + ".align", message: "align must be a power of two in [1..64]" });
+        errors.push({ path: p + ".align", message: "align must be a power of two in [1..64] or 4096" });
       }
       let recordBytes: number | undefined = undefined;
       if (rawRec !== null && rawRec.kind !== "null") {
@@ -214,7 +214,7 @@ export function validateDataPack(raw: JsonValue): ValidationResult<DataPackManif
         align !== null &&
         VALID_ALIGN.indexOf(align) >= 0
       ) {
-        const typedAlign = align as 1 | 2 | 4 | 8 | 16 | 32 | 64;
+        const typedAlign = align as 1 | 2 | 4 | 8 | 16 | 32 | 64 | 4096;
         if (recordBytes !== undefined) {
           tables.push({ name, path: tPath, sha256: sha, bytes, align: typedAlign, record_bytes: recordBytes });
         } else {

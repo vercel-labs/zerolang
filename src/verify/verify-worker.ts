@@ -240,13 +240,18 @@ function runAuthoredRangesTask(data: VerifyWorkerData): void {
       allowedSyscalls,
       null,
     );
+    const stackBytesPart =
+      scan.facts !== undefined && scan.facts !== null
+        ? ',"stackBytes":' + String(scan.facts.ownFrameBytes !== undefined ? scan.facts.ownFrameBytes : scan.facts.stackBytes)
+        : "";
     parts.push(
       '{"rangeId":' + JSON.stringify(rangeId) +
       ',"ok":' + (scan.ok ? "true" : "false") +
       ',"code":' + JSON.stringify(scan.verdict.code) +
       ',"offset":' + (scan.verdict.offset === null ? "null" : String(scan.verdict.offset)) +
       ',"message":' + JSON.stringify(scan.verdict.message) +
-      ',"bytes":' + String(bytes.length) + "}",
+      ',"bytes":' + String(bytes.length) +
+      stackBytesPart + "}",
     );
   }
 

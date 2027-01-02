@@ -327,13 +327,16 @@ function lowerContractSpan(
     }
     return { ok: true, span: { op: "param", name } };
   }
-  const a = lowerContractSpan(expr.a, params);
-  if (!a.ok) return a;
-  const b = lowerContractSpan(expr.b, params);
-  if (!b.ok) return b;
-  if (expr.op === "add") return { ok: true, span: { op: "add", a: a.span, b: b.span } };
-  if (expr.op === "sub") return { ok: true, span: { op: "sub", a: a.span, b: b.span } };
-  return { ok: true, span: { op: "mul", a: a.span, b: b.span } };
+  if (expr.op === "add" || expr.op === "sub" || expr.op === "mul") {
+    const a = lowerContractSpan(expr.a, params);
+    if (!a.ok) return a;
+    const b = lowerContractSpan(expr.b, params);
+    if (!b.ok) return b;
+    if (expr.op === "add") return { ok: true, span: { op: "add", a: a.span, b: b.span } };
+    if (expr.op === "sub") return { ok: true, span: { op: "sub", a: a.span, b: b.span } };
+    return { ok: true, span: { op: "mul", a: a.span, b: b.span } };
+  }
+  return { ok: false, message: `span_bytes operator '${expr.op}' is not supported in zerolang-spec-v1` };
 }
 
 function importContractSignature(
@@ -2975,8 +2978,8 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
     if (ea === null) {
       return { ok: false, code: "receipt-invalid", message: "threads lowering requires boolean entry_abi_granted" };
     }
-    if (pa === null || pa.kind !== "num" || (pa.value !== 1 && pa.value !== 2 && pa.value !== 4 && pa.value !== 8)) {
-      return { ok: false, code: "receipt-invalid", message: "threads lowering requires ptr_align in {1, 2, 4, 8}" };
+    if (pa === null || pa.kind !== "num" || (pa.value !== 1 && pa.value !== 2 && pa.value !== 4 && pa.value !== 8 && pa.value !== 16)) {
+      return { ok: false, code: "receipt-invalid", message: "threads lowering requires ptr_align in {1, 2, 4, 8, 16}" };
     }
     if (hm !== true) {
       return { ok: false, code: "receipt-invalid", message: "threads lowering requires host_memory_model_unverified: true" };

@@ -1825,21 +1825,31 @@ function runHeadlessAppInternal(
           if (streamBytes === null) {
             result = GPU_ERR.EFAULT;
           } else {
-            // Pre-validate stream and meter all pixel rendering + swapchain hashing work against
-            // `maxPayloadBytes` BEFORE executing clear/draw loops or hashing the framebuffer.
-            const preview = s.gpuBackend.validateStream(streamBytes);
+            // Pre-validate stream and meter all pixel rendering, indexed-draw validation scans, and
+            // swapchain hashing work against `maxPayloadBytes` BEFORE executing clear/draw loops.
+            const remainingBudgetBytes = Math.max(0, maxPayloadBytes - processedPayloadBytes);
+            const maxIndexScanCount = Math.floor(remainingBudgetBytes / 4);
+            const preview = s.gpuBackend.validateStream(streamBytes, { maxIndexScanCount });
             if (!preview.ok) {
+              const scannedBytes = (preview.indexedVerticesScanned ?? 0) * 4;
+              if (preview.code === "gpu-index-budget-exceeded" || processedPayloadBytes + scannedBytes > maxPayloadBytes) {
+                outcome = "transcript-cap-exceeded";
+                detail = `GPU index validation exceeded maxPayloadBytes (${String(processedPayloadBytes + scannedBytes)}/${String(maxPayloadBytes)} bytes)`;
+                return finalize();
+              }
+              processedPayloadBytes += scannedBytes;
               if (preview.code === "gpu-shader-unverified-disallowed") result = GPU_ERR.EPERM;
               else if (preview.code === "gpu-mem-quota-exceeded" || preview.code === "gpu-resource-quota-exceeded") result = GPU_ERR.ENOMEM;
               else if (preview.code === "gpu-device-lost") result = GPU_ERR.DEVICE_LOST;
               else result = GPU_ERR.EINVAL;
             } else {
               const pixelBytes = preview.summary.pixelWork * 4;
+              const indexScanBytes = preview.summary.indexedVerticesScanned * 4;
               const hashBytes = preview.summary.presentCount > 0 ? s.gpuBackend.getSwapchainByteLength() : 0;
-              const gpuWorkBytes = pixelBytes + hashBytes;
+              const gpuWorkBytes = pixelBytes + indexScanBytes + hashBytes;
               if (processedPayloadBytes + gpuWorkBytes > maxPayloadBytes) {
                 outcome = "transcript-cap-exceeded";
-                detail = `GPU rendering/hashing exceeded maxPayloadBytes (${String(processedPayloadBytes + gpuWorkBytes)}/${String(maxPayloadBytes)} bytes)`;
+                detail = `GPU rendering/index-validation/hashing exceeded maxPayloadBytes (${String(processedPayloadBytes + gpuWorkBytes)}/${String(maxPayloadBytes)} bytes)`;
                 return finalize();
               }
               processedPayloadBytes += gpuWorkBytes;
