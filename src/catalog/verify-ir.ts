@@ -1146,6 +1146,19 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "PR-13a AArch64 SVG/Canvas polyline dash splitter tracks two independent dynamic buffer spans (pts_bytes and out_bytes)",
   },
+  // Phase 2 PR-13b (2D tessellation, boolean clip, analytic AA coverage, radial/conic gradient: 6/8 IR CLEAN; scanline_aa has 2 dynamic spans edges_bytes & width)
+  {
+    id: "vec2d/scanline_aa_coverage_span",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-13b analytic AA scanline coverage rasterizer tracks two independent dynamic buffer spans (edges_bytes and width)",
+  },
+  {
+    id: "vec2d-arm64/scanline_aa_coverage_span",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-13b AArch64 analytic AA scanline coverage rasterizer tracks two independent dynamic buffer spans (edges_bytes and width)",
+  },
 ];
 
 const KNOWN_GAP_BY_ID = new Map<string, CatalogCutoverGap>(
