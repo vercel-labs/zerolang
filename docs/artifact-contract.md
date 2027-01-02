@@ -1619,8 +1619,22 @@ refused as `cov-empty-target`.
   `host-abi-gpu-v1` (slots `47..50`):
   - Native templates live in `native/app-template-linux.c` (`linux-x86_64`, ELF64),
     `native/app-template-win32.c` (`win32-x86_64`, PE32+), and `native/app-template-macos.m`
-    (`darwin-aarch64`, Mach-O 64-bit), sharing the atomic `ZLGPU1` validator and deterministic
-    built-in renderer in `native/zl-gpu-v1.h`.
+    (`darwin-aarch64`, Mach-O 64-bit), sharing the atomic `ZLGPU1` and additive `ZLGPU2`
+    validator and deterministic built-in renderer in `native/zl-gpu-v1.h`.
+  - Opt-in additive `ZLGPU2` command streams (`"ZLGPU2\0\0"` header, `src/xplat/gpu-v1.ts` and
+    `native/zl-gpu-v1.h`) keep `ZLGPU1` (`"ZLGPU1\0\0"`, opcodes `1..11`, fixed `16,777,216`
+    pixel-work budget, and `computeGpuV1ExtensionDigest()`) unchanged while adding opcodes
+    `12=BIND_INDEX_BUFFER` (`U16`/`U32`, aligned byte offset, `INDEX` usage),
+    `13=DRAW_INDEXED` (bounds-checked against both the index buffer and every bound vertex
+    buffer, `<= 1,000,000` indices per draw, `<= 4,000,000` indices per submit),
+    `14=BIND_UNIFORM_BUFFER` (`slot` in `0..7`, `16 B`-aligned offset, `1..65536 B`, `UNIFORM`
+    usage), `15=UPLOAD_TEXTURE_2D` (outside render pass, sub-rect bounds-checked), and
+    `16=BIND_TEXTURE_2D` (`slot` in `0..7`, sampler flags mask `0x3`, refusing active render
+    target feedback hazards with `gpu-texture-target-hazard`), plus a backend-scaled per-submit
+    pixel-work budget (`"null"` backend scales `8×` target pixels up to `128 Mi` pixels,
+    supporting multi-pass 4K framebuffers; `"hardware"` backend scales `64×` target pixels from
+    `256 Mi` up to `512 Mi` pixels; `ZLGPU1` remains capped at `16 Mi` pixels). All validation
+    remains atomic before any state mutation.
   - Guest program bytes (`core_code`, `core_rodata`, and placed catalog routines) remain
     100% zero generated code, verified by SHA-256 inside the 72-byte-header `ZLAPPV1` payload
     (`src/xplat/app-payload.ts`) before the host template maps code pages `PROT_READ|PROT_EXEC`.

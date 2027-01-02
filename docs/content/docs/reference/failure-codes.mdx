@@ -395,6 +395,11 @@ also carries the names that exist in `available`.
 | `xplat-unknown-layout` | <Num>1</Num> | `--layout` or `layout` names an unsupported portable layout (expected `xplat-112k-v1` or `xplat-large-v1`) |
 | `core-stack-probe-missing` | <Num>1</Num> | An opt-in stack ceiling above 192 KiB (or `requireStackProbe: true`) allocates or accesses more than 4 KiB of stack without sequential 4 KiB page-touching probes |
 | `core-unaligned-atomic` | <Num>1</Num> | A sequential atomic memory operation in a portable core targets an address not statically proved naturally aligned to its operand width |
+| `gpu-stream-version-unsupported` | <Num>1</Num> | A `ZLGPU2` command stream was submitted when `allowV2` is explicitly disabled |
+| `gpu-work-budget-invalid` | <Num>1</Num> | A `maxPixelWork` validation option is non-positive, non-integer, or exceeds the backend hard cap |
+| `gpu-index-binding-invalid`, `gpu-no-index-buffer-bound`, `gpu-index-oob`, `gpu-index-data-unavailable`, `gpu-index-budget-exceeded`, `gpu-index-budget-invalid` | <Num>1</Num> | A `ZLGPU2` index-buffer binding or `DRAW_INDEXED` command has an invalid format, unaligned offset, missing binding, out-of-bounds index range, unprovable index bytes when backing data is absent, or exceeds the caller's index-scan budget |
+| `gpu-uniform-binding-invalid` | <Num>1</Num> | A `ZLGPU2` `BIND_UNIFORM_BUFFER` command has an invalid slot (`>= 8`), unaligned offset (not `16 B`-aligned), invalid size (`0` or `> 64 KiB`), non-`UNIFORM` buffer, or out-of-bounds slice |
+| `gpu-texture-oob`, `gpu-texture-binding-invalid`, `gpu-texture-target-hazard` | <Num>1</Num> | A `ZLGPU2` `UPLOAD_TEXTURE_2D` or `BIND_TEXTURE_2D` command exceeds texture dimensions, uses an invalid slot/sampler mask/resource, or samples the active render pass color target |
 
 ## Usage
 
