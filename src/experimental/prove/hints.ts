@@ -12,7 +12,7 @@ import { parseJson, type JsonValue } from "../../catalog/json.ts";
 import { ARM64_FORBIDDEN_REGS, ARM64_REG32, ARM64_REG64 } from "../../verify/isa-arm64.ts";
 import { parseExprForHints, parseExprForHintsAnySort } from "./schema.ts";
 import type { FpEnvAssumption } from "./fp-smt.ts";
-import type { RoutineSpec, SpecExpr, SpecLet, SpecSort, U65 } from "./types.ts";
+import { collectReferencedFoldsInExpr, foldCountSpecExpr, type RoutineSpec, type SpecExpr, type SpecFold, type SpecLet, type SpecSort, type U65 } from "./types.ts";
 
 export const HINTS_SCHEMA = "zerolang-proof-hints-v1";
 export const MAX_CUTPOINTS = 64;
@@ -2177,4 +2177,115 @@ function validateRecursionRankingExpr(expr: SpecExpr): string | null {
     default:
       return `unsupported expression op '${expr.op}' in recursion_ranking`;
   }
+}
+
+/**
+ * Computes the transitive set of `spec.folds` names referenced via `fold_at` from
+ * `spec.requires`, `spec.ensures`, `spec.lets`, or `hints` (`invariants`, `retExprs`,
+ * `recursionRanking`, `calleeSummaries`). Unused folds are omitted completely from SMT
+ * emission so they cannot inject assumptions, declarations, or obligations.
+ */
+export function collectUsedFoldNames(spec: RoutineSpec, hints: ProofHints | null): Set<string> {
+  const used = new Set<string>();
+  for (let i = 0; i < spec.requires.length; i++) {
+    collectReferencedFoldsInExpr(spec.requires[i]!, used);
+  }
+  for (let i = 0; i < spec.ensures.length; i++) {
+    collectReferencedFoldsInExpr(spec.ensures[i]!, used);
+  }
+  for (let i = 0; i < spec.lets.length; i++) {
+    collectReferencedFoldsInExpr(spec.lets[i]!.expr, used);
+  }
+  if (hints !== null) {
+    for (let i = 0; i < hints.invariants.length; i++) {
+      const inv = hints.invariants[i]!;
+      collectReferencedFoldsInExpr(inv.expr, used);
+      if (inv.ranking !== null) collectReferencedFoldsInExpr(inv.ranking, used);
+    }
+    if (hints.retExprs !== undefined) {
+      for (let i = 0; i < hints.retExprs.length; i++) {
+        collectReferencedFoldsInExpr(hints.retExprs[i]!.expr, used);
+      }
+    }
+    if (hints.recursionRanking !== undefined && hints.recursionRanking !== null) {
+      collectReferencedFoldsInExpr(hints.recursionRanking, used);
+    }
+    if (hints.calleeSummaries !== undefined) {
+      for (let i = 0; i < hints.calleeSummaries.length; i++) {
+        const cs = hints.calleeSummaries[i]!;
+        for (let j = 0; j < cs.requires.length; j++) collectReferencedFoldsInExpr(cs.requires[j]!, used);
+        for (let j = 0; j < cs.ensures.length; j++) collectReferencedFoldsInExpr(cs.ensures[j]!, used);
+      }
+    }
+  }
+  // Fixed-point closure across fold count/init/step expressions.
+  const foldByName = new Map<string, SpecFold>();
+  for (let i = 0; i < spec.folds.length; i++) {
+    const f = spec.folds[i]!;
+    foldByName.set(f.name, f);
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const name of [...used]) {
+      const f = foldByName.get(name);
+      if (f === undefined) continue;
+      const before = used.size;
+      collectReferencedFoldsInExpr(foldCountSpecExpr(f), used);
+      collectReferencedFoldsInExpr(f.init, used);
+      collectReferencedFoldsInExpr(f.step, used);
+      if (used.size > before) changed = true;
+    }
+  }
+  return used;
+}
+
+/**
+ * Maps each fold referenced before postconditions to the earliest premise stage at which
+ * it is evaluated: `-1` if referenced by `spec.lets` (evaluated before `spec.requires`),
+ * or `k >= 0` if first referenced by `spec.requires[k]`. Folds absent from the map are
+ * referenced only in postconditions / invariants, so their count-bound and definedness
+ * obligations may soundly use all `spec.requires`.
+ */
+export function computeFoldEarliestRequiresUse(spec: RoutineSpec): Map<string, number> {
+  const earliest = new Map<string, number>();
+  const record = (name: string, stage: number): boolean => {
+    const prev = earliest.get(name);
+    if (prev === undefined || stage < prev) {
+      earliest.set(name, stage);
+      return true;
+    }
+    return false;
+  };
+  const letRefs = new Set<string>();
+  for (let i = 0; i < spec.lets.length; i++) {
+    collectReferencedFoldsInExpr(spec.lets[i]!.expr, letRefs);
+  }
+  for (const name of letRefs) record(name, -1);
+  for (let i = 0; i < spec.requires.length; i++) {
+    const reqRefs = new Set<string>();
+    collectReferencedFoldsInExpr(spec.requires[i]!, reqRefs);
+    for (const name of reqRefs) record(name, i);
+  }
+  const foldByName = new Map<string, SpecFold>();
+  for (let i = 0; i < spec.folds.length; i++) {
+    const f = spec.folds[i]!;
+    foldByName.set(f.name, f);
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [name, stage] of [...earliest.entries()]) {
+      const f = foldByName.get(name);
+      if (f === undefined) continue;
+      const deps = new Set<string>();
+      collectReferencedFoldsInExpr(foldCountSpecExpr(f), deps);
+      collectReferencedFoldsInExpr(f.init, deps);
+      collectReferencedFoldsInExpr(f.step, deps);
+      for (const d of deps) {
+        if (record(d, stage)) changed = true;
+      }
+    }
+  }
+  return earliest;
 }

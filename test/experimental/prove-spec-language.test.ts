@@ -1139,3 +1139,220 @@ test("live Z3 Wasm32 parity: u16, load_u16/u32, u32 fold count with u32le+idx, a
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("security regression: fold count cannot silently exclude failing inputs (x86-64, AArch64, Wasm32) and fold count div sees spec.requires", (t) => {
+  if (!hasZ3()) {
+    t.skip("z3 not installed on PATH");
+    return;
+  }
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-fold-count-sec-"));
+  try {
+    const craftedCount = {
+      op: "ite",
+      cond: { op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 0 } },
+      then: { op: "lit", sort: "u64", v: "0xffffffffffffffff" },
+      else: { op: "lit", sort: "u64", v: 0 },
+    };
+
+    // --- 1. x86-64: buggy routine returns (x == 0 ? 1 : 0); crafted fold count must NOT exclude x == 0 ---
+    // test rsi, rsi (48 85 f6); sete al (0f 94 c0); movzx eax, al (0f b6 c0); ret (c3)
+    const x64BugHex = join(tmpDir, "x64-bug.hex");
+    const x64OkHex = join(tmpDir, "x64-ok.hex");
+    const x64UnusedSpec = join(tmpDir, "x64-unused.spec.json");
+    const x64UsedSpec = join(tmpDir, "x64-used.spec.json");
+    writeFileSync(x64BugHex, "48 85 f6 0f 94 c0 0f b6 c0 c3\n");
+    writeFileSync(x64OkHex, "31 c0 c3\n");
+    const x64CraftedBase = {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 1 },
+        { name: "x", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      folds: [
+        {
+          name: "trap_fold",
+          ptr: "p",
+          count: craftedCount,
+          elem: "u8",
+          init: { op: "lit", sort: "u64", v: 0 },
+          step: { op: "acc" },
+        },
+      ],
+    };
+    writeFileSync(x64UnusedSpec, JSON.stringify({
+      ...x64CraftedBase,
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } },
+      ],
+    }));
+    const rX64Unused = runZeroBin(["prove", "--hex", x64BugHex, "--spec", x64UnusedSpec, "--solver", "z3", "--no-cache"]);
+    assert.notEqual(rX64Unused.status, 0);
+    assert.equal((JSON.parse(rX64Unused.stdout) as { verdict: string }).verdict, "REFUTED", rX64Unused.stdout + rX64Unused.stderr);
+
+    writeFileSync(x64UsedSpec, JSON.stringify({
+      ...x64CraftedBase,
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "eq", a: { op: "result", name: "r" }, b: { op: "fold_at", name: "trap_fold", index: { op: "lit", sort: "u64", v: 0 } } },
+      ],
+    }));
+    // Even on a valid constant-0 routine, a used fold whose count can reach UINT64_MAX MUST fail vc_fold_0_count_bound
+    const rX64Used = runZeroBin(["prove", "--hex", x64OkHex, "--spec", x64UsedSpec, "--solver", "z3", "--no-cache"]);
+    assert.notEqual(rX64Used.status, 0);
+    const jX64Used = JSON.parse(rX64Used.stdout) as { verdict: string; vcs: { name: string; status: string }[] };
+    assert.equal(jX64Used.verdict, "REFUTED");
+    assert.ok(jX64Used.vcs.some((v) => v.name === "vc_fold_0_count_bound" && v.status === "sat"));
+
+    // --- 2. AArch64: buggy routine returns (x == 0 ? 1 : 0); crafted fold count must NOT exclude x == 0 ---
+    // cmp x1, #0 (3f 00 00 f1); cset x0, eq (e0 17 9f 9a); ret (c0 03 5f d6)
+    const armBugHex = join(tmpDir, "arm-bug.hex");
+    const armOkHex = join(tmpDir, "arm-ok.hex");
+    writeFileSync(armBugHex, "3f 00 00 f1 e0 17 9f 9a c0 03 5f d6\n");
+    writeFileSync(armOkHex, "00 00 80 d2 c0 03 5f d6\n");
+    const rArmUnused = runZeroBin(["prove", "--target", "linux-aarch64", "--hex", armBugHex, "--spec", x64UnusedSpec, "--solver", "z3", "--no-cache"]);
+    assert.notEqual(rArmUnused.status, 0);
+    assert.equal((JSON.parse(rArmUnused.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    const rArmUsed = runZeroBin(["prove", "--target", "linux-aarch64", "--hex", armOkHex, "--spec", x64UsedSpec, "--solver", "z3", "--no-cache"]);
+    assert.notEqual(rArmUsed.status, 0);
+    const jArmUsed = JSON.parse(rArmUsed.stdout) as { verdict: string; vcs: { name: string; status: string }[] };
+    assert.equal(jArmUsed.verdict, "REFUTED");
+    assert.ok(jArmUsed.vcs.some((v) => v.name === "vc_fold_0_count_bound" && v.status === "sat"));
+
+    // --- 3. Wasm32: buggy routine returns (x == 0 ? 1 : 0); crafted fold count must NOT exclude x == 0 ---
+    // (func (param i32 i64) (result i32) (i64.eqz (local.get 1))) => 20 01 50 0b
+    const wasmBug = join(tmpDir, "wasm-bug.wasm");
+    const wasmOk = join(tmpDir, "wasm-ok.wasm");
+    const wasmUnusedSpec = join(tmpDir, "wasm-unused.spec.json");
+    const wasmUsedSpec = join(tmpDir, "wasm-used.spec.json");
+    writeFileSync(wasmBug, buildWasmModule([0x7f, 0x7e], [0x7f], [0x20, 0x01, 0x50], true));
+    writeFileSync(wasmOk, buildWasmModule([0x7f, 0x7e], [0x7f], [0x41, 0x00], true));
+    const wasmCraftedBase = {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 1 },
+        { name: "x", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [{ op: "ule", a: { op: "param", name: "p" }, b: { op: "lit", sort: "u64", v: 65535 } }],
+      folds: [
+        {
+          name: "trap_fold",
+          ptr: "p",
+          count: craftedCount,
+          elem: "u8",
+          init: { op: "lit", sort: "u32", v: 0 },
+          step: { op: "acc" },
+        },
+      ],
+    };
+    writeFileSync(wasmUnusedSpec, JSON.stringify({
+      ...wasmCraftedBase,
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 0 } },
+      ],
+    }));
+    const rWasmUnused = runZeroBin(["prove", "--target", "wasm32", "--wasm", wasmBug, "--func", "f", "--spec", wasmUnusedSpec, "--solver", "z3", "--no-cache"]);
+    assert.notEqual(rWasmUnused.status, 0);
+    assert.equal((JSON.parse(rWasmUnused.stdout) as { verdict: string }).verdict, "REFUTED", rWasmUnused.stdout + rWasmUnused.stderr);
+
+    writeFileSync(wasmUsedSpec, JSON.stringify({
+      ...wasmCraftedBase,
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "eq", a: { op: "result", name: "r" }, b: { op: "fold_at", name: "trap_fold", index: { op: "lit", sort: "u64", v: 0 } } },
+      ],
+    }));
+    const rWasmUsed = runZeroBin(["prove", "--target", "wasm32", "--wasm", wasmOk, "--func", "f", "--spec", wasmUsedSpec, "--solver", "z3", "--no-cache"]);
+    assert.notEqual(rWasmUsed.status, 0);
+    const jWasmUsed = JSON.parse(rWasmUsed.stdout) as { verdict: string; vcs: { name: string; status: string }[] };
+    assert.equal(jWasmUsed.verdict, "REFUTED");
+    assert.ok(jWasmUsed.vcs.some((v) => v.name === "vc_fold_count_bound_0" && v.status === "sat"));
+
+    // --- 4. Fold count division guarded by spec.requires proves on x86-64, AArch64, and Wasm32 (and refutes without requires) ---
+    const divSpecOk = join(tmpDir, "div-count-ok.spec.json");
+    const divSpecBad = join(tmpDir, "div-count-bad.spec.json");
+    const divBase = {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "len", kind: "int", sort: "u64" },
+        { name: "stride", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "r", sort: "u64" }],
+      folds: [
+        {
+          name: "div_fold",
+          ptr: "p",
+          count: { op: "udiv", a: { op: "param", name: "len" }, b: { op: "param", name: "stride" } },
+          elem: "u8",
+          init: { op: "lit", sort: "u64", v: 0 },
+          step: { op: "acc" },
+        },
+      ],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "eq", a: { op: "result", name: "r" }, b: { op: "fold_at", name: "div_fold", index: { op: "lit", sort: "u64", v: 0 } } },
+      ],
+    };
+    writeFileSync(divSpecOk, JSON.stringify({
+      ...divBase,
+      requires: [
+        { op: "uge", a: { op: "param", name: "stride" }, b: { op: "lit", sort: "u64", v: 1 } },
+        { op: "ule", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 16 } },
+      ],
+    }));
+    writeFileSync(divSpecBad, JSON.stringify({
+      ...divBase,
+      requires: [
+        { op: "ule", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 16 } },
+      ],
+    }));
+
+    const rX64DivOk = runZeroBin(["prove", "--hex", x64OkHex, "--spec", divSpecOk, "--solver", "z3", "--no-cache"]);
+    assert.equal(rX64DivOk.status, 0, rX64DivOk.stdout + rX64DivOk.stderr);
+    assert.equal((JSON.parse(rX64DivOk.stdout) as { verdict: string }).verdict, "PROVED");
+    const rX64DivBad = runZeroBin(["prove", "--hex", x64OkHex, "--spec", divSpecBad, "--solver", "z3", "--no-cache"]);
+    assert.notEqual(rX64DivBad.status, 0);
+    assert.equal((JSON.parse(rX64DivBad.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    const rArmDivOk = runZeroBin(["prove", "--target", "linux-aarch64", "--hex", armOkHex, "--spec", divSpecOk, "--solver", "z3", "--no-cache"]);
+    assert.equal(rArmDivOk.status, 0, rArmDivOk.stdout + rArmDivOk.stderr);
+    assert.equal((JSON.parse(rArmDivOk.stdout) as { verdict: string }).verdict, "PROVED");
+    const rArmDivBad = runZeroBin(["prove", "--target", "linux-aarch64", "--hex", armOkHex, "--spec", divSpecBad, "--solver", "z3", "--no-cache"]);
+    assert.notEqual(rArmDivBad.status, 0);
+    assert.equal((JSON.parse(rArmDivBad.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    const wasmDivOk = join(tmpDir, "wasm-div-ok.wasm");
+    const wasmDivSpecOk = join(tmpDir, "wasm-div-ok.spec.json");
+    const wasmDivSpecBad = join(tmpDir, "wasm-div-bad.spec.json");
+    writeFileSync(wasmDivOk, buildWasmModule([0x7f, 0x7e, 0x7e], [0x7e], [0x42, 0x00], true));
+    writeFileSync(wasmDivSpecOk, JSON.stringify({
+      ...divBase,
+      requires: [
+        { op: "ule", a: { op: "param", name: "p" }, b: { op: "lit", sort: "u64", v: 65500 } },
+        { op: "uge", a: { op: "param", name: "stride" }, b: { op: "lit", sort: "u64", v: 1 } },
+        { op: "ule", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 16 } },
+      ],
+    }));
+    writeFileSync(wasmDivSpecBad, JSON.stringify({
+      ...divBase,
+      requires: [
+        { op: "ule", a: { op: "param", name: "p" }, b: { op: "lit", sort: "u64", v: 65500 } },
+        { op: "ule", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 16 } },
+      ],
+    }));
+    const rWasmDivOk = runZeroBin(["prove", "--target", "wasm32", "--wasm", wasmDivOk, "--func", "f", "--spec", wasmDivSpecOk, "--solver", "z3", "--no-cache"]);
+    assert.equal(rWasmDivOk.status, 0, rWasmDivOk.stdout + rWasmDivOk.stderr);
+    assert.equal((JSON.parse(rWasmDivOk.stdout) as { verdict: string }).verdict, "PROVED");
+    const rWasmDivBad = runZeroBin(["prove", "--target", "wasm32", "--wasm", wasmDivOk, "--func", "f", "--spec", wasmDivSpecBad, "--solver", "z3", "--no-cache"]);
+    assert.notEqual(rWasmDivBad.status, 0);
+    assert.equal((JSON.parse(rWasmDivBad.stdout) as { verdict: string }).verdict, "REFUTED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

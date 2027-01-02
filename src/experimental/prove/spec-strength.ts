@@ -24,7 +24,7 @@
  */
 import { createHash } from "node:crypto";
 
-import type { ProofHints } from "./hints.ts";
+import { collectUsedFoldNames, type ProofHints } from "./hints.ts";
 import {
   resolveSolver,
   runSmt2,
@@ -1393,9 +1393,11 @@ function buildBasePreamble(
     }
   }
 
-  // Fold declarations & guarded axioms for pre-state folds (shared by entry mem_pre)
+  // Fold declarations & guarded axioms for pre-state folds (shared by entry mem_pre); skip unused folds.
+  const usedFoldsPre = collectUsedFoldNames(spec, null);
   for (let i = 0; i < spec.folds.length; i++) {
     const f = spec.folds[i]!;
+    if (!usedFoldsPre.has(f.name)) continue;
     if (foldMemKind(f) === "post") continue;
     lines.push(`(declare-fun fold_${f.name} ((_ BitVec 64)) ${smtSortOf(f.sort)})`);
     const initTerm = lowerSpecExprToSmt(f.init, ctx);
@@ -1560,8 +1562,10 @@ export function buildSpecStrengthQueries(
       postMemName: memName,
       foldPrefixByName,
     };
+    const usedFoldsCopy = collectUsedFoldNames(spec, null);
     for (let i = 0; i < spec.folds.length; i++) {
       const f = spec.folds[i]!;
+      if (!usedFoldsCopy.has(f.name)) continue;
       if (foldMemKind(f) !== "post") continue;
       const fnSym = `fold_${prefix}${f.name}`;
       out.push(`(declare-fun ${fnSym} ((_ BitVec 64)) ${smtSortOf(f.sort)})`);

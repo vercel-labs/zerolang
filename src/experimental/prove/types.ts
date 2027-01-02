@@ -220,6 +220,90 @@ export function foldCountSpecExpr(f: SpecFold): SpecExpr {
   return { op: "lit", sort: "u64", raw: "0", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: false };
 }
 
+/** Collects every `fold_at` fold name referenced anywhere in `expr`. */
+export function collectReferencedFoldsInExpr(expr: SpecExpr, out: Set<string>): void {
+  switch (expr.op) {
+    case "fold_at":
+      out.add(expr.name);
+      collectReferencedFoldsInExpr(expr.index, out);
+      return;
+    case "bin":
+    case "cmp":
+    case "fp_bin":
+    case "fp_cmp":
+      collectReferencedFoldsInExpr(expr.a, out);
+      collectReferencedFoldsInExpr(expr.b, out);
+      return;
+    case "fp_fma":
+      collectReferencedFoldsInExpr(expr.a, out);
+      collectReferencedFoldsInExpr(expr.b, out);
+      collectReferencedFoldsInExpr(expr.c, out);
+      return;
+    case "bitnot":
+    case "zext":
+    case "sext":
+    case "trunc":
+    case "not":
+    case "fp_un":
+    case "fp_pred":
+    case "fp_cast":
+    case "vec4f_lane":
+    case "vec2d_lane":
+      collectReferencedFoldsInExpr(expr.x, out);
+      return;
+    case "and":
+    case "or":
+      for (let i = 0; i < expr.args.length; i++) {
+        collectReferencedFoldsInExpr(expr.args[i]!, out);
+      }
+      return;
+    case "ite":
+      collectReferencedFoldsInExpr(expr.cond, out);
+      collectReferencedFoldsInExpr(expr.thenExpr, out);
+      collectReferencedFoldsInExpr(expr.elseExpr, out);
+      return;
+    case "load":
+      collectReferencedFoldsInExpr(expr.off, out);
+      return;
+    case "quant":
+      collectReferencedFoldsInExpr(expr.lo, out);
+      collectReferencedFoldsInExpr(expr.hi, out);
+      collectReferencedFoldsInExpr(expr.body, out);
+      return;
+    case "frame_outside":
+      collectReferencedFoldsInExpr(expr.off, out);
+      collectReferencedFoldsInExpr(expr.len, out);
+      return;
+    case "frame_outside_many":
+      for (let i = 0; i < expr.regions.length; i++) {
+        const r = expr.regions[i]!;
+        collectReferencedFoldsInExpr(r.off, out);
+        collectReferencedFoldsInExpr(r.len, out);
+      }
+      return;
+    case "vec_broadcast_eq":
+      collectReferencedFoldsInExpr(expr.value, out);
+      return;
+    case "param":
+    case "result":
+    case "var":
+    case "let":
+    case "acc":
+    case "elem":
+    case "elem2":
+    case "idx":
+    case "lit":
+    case "mem_unchanged_all":
+    case "reg":
+    case "entry_reg":
+    case "flag":
+    case "vec_eq":
+    case "vec_lane":
+    case "vec_lane_sum":
+      return;
+  }
+}
+
 export type SpecSecretScope = "value" | "pointee" | "both";
 
 export type SpecSecretClassification = "public" | "secret" | "declassified";

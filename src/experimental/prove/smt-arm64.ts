@@ -42,6 +42,8 @@ import {
   arm64SubRegForSort,
   canonicalArm64Flag,
   canonicalArm64RegBase,
+  collectUsedFoldNames,
+  computeFoldEarliestRequiresUse,
   extendedStackLocSort,
   extendedStackLocWidth,
   findDeltaRegCycle,
@@ -82,6 +84,7 @@ import {
   type VcEmitResult,
 } from "./smt-x64.ts";
 import {
+  collectReferencedFoldsInExpr,
   foldCountSpecExpr,
   foldElemSort,
   foldElemWidth,
@@ -1432,9 +1435,11 @@ function applyArm64HoareCalleeSummary(
 
   const preGoals: string[] = [];
 
-  // Declare callee-scoped fold UFs and axioms against pre-call memory.
+  // Declare callee-scoped fold UFs and axioms against pre-call memory (skip unused folds).
+  const cUsedFolds = collectUsedFoldNames(cSpec, null);
   for (let i = 0; i < cSpec.folds.length; i++) {
     const f = cSpec.folds[i] as SpecFold;
+    if (!cUsedFolds.has(f.name)) continue;
     if (foldMemKind(f) !== "pre") {
       return { ok: false, code: "prove-lower-error", message: `callee fold '${f.name}' over post-state memory is not supported in Hoare callee summaries` };
     }
@@ -6473,19 +6478,29 @@ export function emitArm64ProofVcs(
   const foldInfos: FoldAxiomInfo[] = [];
   const postFolds: { index: number; fold: SpecFold; cntTerm: string; ptrTerm: string; ptr2Term: string | null }[] = [];
   const pendingSafetyVcs: { name: string; asserts: string[] | null; includeFolds: boolean; goal: string }[] = [];
+  const foldSafetyVcs: { name: string; reqStage: number | null; includeFolds: boolean; goal: string }[] = [];
+  const usedFolds = collectUsedFoldNames(spec, hints);
+  const foldEarliestReq = computeFoldEarliestRequiresUse(spec);
   for (let i = 0; i < spec.folds.length; i++) {
     const f = spec.folds[i] as SpecFold;
-    const cntLowered = lowerExprChecked(foldCountSpecExpr(f), ctxBase);
+    if (!usedFolds.has(f.name)) continue;
+    const reqStage = foldEarliestReq.get(f.name) ?? null;
+    const cntExpr = foldCountSpecExpr(f);
+    const cntLowered = lowerExprChecked(cntExpr, ctxBase);
     const ptrTerm = readParamTerm(entry.st, spec, paramBindings, f.ptr);
     if (cntLowered === null || ptrTerm === null) {
       return { ok: false, code: "prove-binding-error", message: `fold '${f.name}' missing pointer or count binding` };
     }
-    const cntTerm = cntLowered.term;
+    const cntSort = exprSort(cntExpr, ctxBase);
+    const cntTerm = cntSort === "u64" ? cntLowered.term : "((_ zero_extend " + String(64 - sortWidth(cntSort)) + ") " + cntLowered.term + ")";
+    const cntFoldRefs = new Set<string>();
+    collectReferencedFoldsInExpr(cntExpr, cntFoldRefs);
+    const cntNeedsFolds = cntFoldRefs.size > 0;
     if (cntLowered.safe !== "true") {
-      pendingSafetyVcs.push({
+      foldSafetyVcs.push({
         name: "vc_fold_" + String(i) + "_count_div_zero",
-        asserts: preAsserts.slice(),
-        includeFolds: true,
+        reqStage,
+        includeFolds: cntNeedsFolds,
         goal: cntLowered.safe,
       });
     }
@@ -6494,7 +6509,14 @@ export function emitArm64ProofVcs(
     if (ptr2Name !== null && ptr2Term === null) {
       return { ok: false, code: "prove-binding-error", message: `fold '${f.name}' missing secondary pointer '${ptr2Name}' binding` };
     }
-    preAsserts.push("(bvult " + cntTerm + " #xffffffffffffffff)");
+    // Emit `count < UINT64_MAX` as a proof obligation (never an assumption in `preAsserts`)
+    // so expression-valued fold counts cannot silently exclude failing inputs from the proof domain.
+    foldSafetyVcs.push({
+      name: "vc_fold_" + String(i) + "_count_bound",
+      reqStage,
+      includeFolds: cntNeedsFolds,
+      goal: "(bvult " + cntTerm + " #xffffffffffffffff)",
+    });
     if (foldMemKind(f) === "post") {
       postFolds.push({ index: i, fold: f, cntTerm, ptrTerm, ptr2Term });
       continue;
@@ -6509,9 +6531,9 @@ export function emitArm64ProofVcs(
         : { ok: false, code: "prove-lower-error", message: `cannot lower fold '${f.name}' init` };
     }
     if (initLowered.safe !== "true") {
-      pendingSafetyVcs.push({
+      foldSafetyVcs.push({
         name: "vc_fold_" + String(i) + "_init_div_zero",
-        asserts: null,
+        reqStage,
         includeFolds: true,
         goal: initLowered.safe,
       });
@@ -6541,9 +6563,9 @@ export function emitArm64ProofVcs(
         : { ok: false, code: "prove-lower-error", message: `cannot lower fold '${f.name}' step` };
     }
     if (stepLowered.safe !== "true") {
-      pendingSafetyVcs.push({
+      foldSafetyVcs.push({
         name: "vc_fold_" + String(i) + "_step_div_zero",
-        asserts: null,
+        reqStage,
         includeFolds: true,
         goal: "(forall ((" + stepIdx + " (_ BitVec 64))) (=> (bvult " + stepIdx + " " + cntTerm + ") " + stepLowered.safe + "))",
       });
@@ -6578,7 +6600,10 @@ export function emitArm64ProofVcs(
   }
 
   // Lower requires
+  const preAssertsBeforeRequires = preAsserts.slice();
+  const reqSnapshots: string[][] = [];
   for (let i = 0; i < spec.requires.length; i++) {
+    reqSnapshots.push(preAsserts.slice());
     const req = lowerExprChecked(spec.requires[i] as SpecExpr, ctxBase);
     if (req === null) {
       return termBudget.remaining < 0
@@ -6594,6 +6619,21 @@ export function emitArm64ProofVcs(
       });
     }
     preAsserts.push(req.term);
+  }
+  for (let i = 0; i < foldSafetyVcs.length; i++) {
+    const fv = foldSafetyVcs[i]!;
+    const asserts =
+      fv.reqStage === null
+        ? null
+        : fv.reqStage < 0
+          ? preAssertsBeforeRequires
+          : (reqSnapshots[fv.reqStage] ?? preAssertsBeforeRequires);
+    pendingSafetyVcs.push({
+      name: fv.name,
+      asserts,
+      includeFolds: fv.includeFolds,
+      goal: fv.goal,
+    });
   }
 
   const vcs: SmtVc[] = [];
