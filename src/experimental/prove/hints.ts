@@ -463,6 +463,21 @@ export function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget)
           return `vec_lane index ${String(expr.index)} out of range for '${expr.reg}' (${String(maxLanes)} lanes of ${String(expr.laneBits)} bits)`;
         }
       }
+    } else if (
+      target === "wasm32" || target === "wasm64" || target === "wasm32-threads" || target === "wasm64-threads"
+    ) {
+      if (!isValidWasmLocalOnly(expr.reg)) {
+        return `vector local '${expr.reg}' is not a valid ${target} local0..local255 local`;
+      }
+      if (expr.op === "vec_eq" && expr.hex.length !== 32) {
+        return `vec_eq on '${expr.reg}' requires 32 hex chars (128 bits)`;
+      }
+      if (expr.op === "vec_lane") {
+        const maxLanes = 128 / expr.laneBits;
+        if (!Number.isInteger(expr.index) || expr.index < 0 || expr.index >= maxLanes) {
+          return `vec_lane index ${String(expr.index)} out of range for '${expr.reg}' (${String(maxLanes)} lanes of ${String(expr.laneBits)} bits)`;
+        }
+      }
     } else {
       return `vector hint op '${expr.op}' is not valid for target ${target}`;
     }
@@ -492,10 +507,15 @@ export function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget)
         return `register '${expr.name}' is not a valid linux-x86_64 register`;
       }
     } else if (
-      (target === "wasm32" || target === "wasm64" || target === "wasm32-threads" || target === "wasm64-threads") &&
-      expr.op === "entry_reg"
+      target === "wasm32" || target === "wasm64" || target === "wasm32-threads" || target === "wasm64-threads"
     ) {
-      return `entry_reg is not valid for target ${target}`;
+      if (expr.op === "entry_reg") {
+        if (!isValidWasmLocalOnly(expr.name)) {
+          return `entry_reg '${expr.name}' is not a valid ${target} local0..local255 local`;
+        }
+      } else if (!isValidWasmLocal(expr.name)) {
+        return `register '${expr.name}' is not a valid ${target} local0..local255 or ret0..ret255 binding`;
+      }
     }
     return null;
   }
@@ -547,18 +567,22 @@ export function isValidWasmHexAddr(raw: string, allow64: boolean = false): boole
   return digits.length <= (allow64 ? 16 : 8);
 }
 
+function isValidWasmLocalOnly(name: string): boolean {
+  if (!name.startsWith("local")) return false;
+  const rest = name.slice(5);
+  if (rest.length === 0 || !/^(?:0|[1-9][0-9]*)$/.test(rest)) return false;
+  const idx = Number(rest);
+  return Number.isInteger(idx) && idx >= 0 && idx < 256;
+}
+
 export function isValidWasmLocal(name: string): boolean {
   if (name.startsWith("ret")) {
     const rest = name.slice(3);
     if (rest.length === 0 || !/^(?:0|[1-9][0-9]*)$/.test(rest)) return false;
     const idx = Number(rest);
-    return Number.isInteger(idx) && idx >= 0 && idx < 64;
+    return Number.isInteger(idx) && idx >= 0 && idx < 256;
   }
-  if (!name.startsWith("local")) return false;
-  const rest = name.slice(5);
-  if (rest.length === 0 || !/^(?:0|[1-9][0-9]*)$/.test(rest)) return false;
-  const idx = Number(rest);
-  return Number.isInteger(idx) && idx >= 0 && idx < 64;
+  return isValidWasmLocalOnly(name);
 }
 
 type JsonObj = { kind: "obj"; keys: string[]; values: JsonValue[] };
@@ -1331,9 +1355,6 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
   const retExprs: RetExprBinding[] = [];
   const rawRetExprs = objGet(root, "ret_exprs");
   if (rawRetExprs !== null) {
-    if (target !== "linux-x86_64" && target !== "linux-aarch64") {
-      return { ok: false, code: "hints-invalid", message: "ret_exprs is only supported for linux-x86_64 and linux-aarch64" };
-    }
     if (spec.contractId !== null) {
       return { ok: false, code: "hints-contract-mismatch", message: "ret_exprs is forbidden on contract-backed routines" };
     }
@@ -1377,9 +1398,6 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
     const n = rawStride.kind === "num" ? rawStride.value : null;
     if (n === null || !Number.isInteger(n) || n < 1 || n > 256) {
       return { ok: false, code: "hints-invalid", message: "forall_stride must be an integer in [1, 256]" };
-    }
-    if (target !== "linux-x86_64" && target !== "linux-aarch64") {
-      return { ok: false, code: "hints-invalid", message: "forall_stride is only supported for linux-x86_64 and linux-aarch64" };
     }
     forallStride = n;
   }
@@ -1455,9 +1473,6 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         const n = rawUnroll.kind === "num" ? rawUnroll.value : null;
         if (n === null || !Number.isInteger(n) || n < 1 || n > 256) {
           return { ok: false, code: "hints-invalid", message: `invariants[${String(i)}].unroll must be an integer in [1, 256]` };
-        }
-        if (target !== "linux-x86_64" && target !== "linux-aarch64") {
-          return { ok: false, code: "hints-invalid", message: `invariants[${String(i)}].unroll is only supported for linux-x86_64 and linux-aarch64` };
         }
         unroll = n;
       }

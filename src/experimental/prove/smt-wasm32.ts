@@ -30,7 +30,6 @@ import {
 } from "./wasm-threads-rg.ts";
 import {
   EMPTY_WASM_FEATURES,
-  WASM_PAGE_BYTES,
   normalizeWasmFeatures,
   type WasmFeatureSet,
   type WasmFuncType,
@@ -68,7 +67,7 @@ import {
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 import { stepWasmSimd128IntegerInsn } from "./smt-wasm32-simd.ts";
 import { packBytesLeCompact, stepWasmFpInsn } from "./smt-wasm32-fp.ts";
-import { fpFromBvSmt, fpNanBvConstraint, fpToBvSmt, lowerFpSpecExprToSmt, splitSmtTopAndClauses } from "./fp-smt.ts";
+import { fpBitsToSmtLit, fpFromBvSmt, fpNanBvConstraint, fpToBvSmt, lowerFpSpecExprToSmt, splitSmtTopAndClauses } from "./fp-smt.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
 const MAX_LOCALS = 256;
@@ -183,6 +182,7 @@ type WasmInitialMemLoadRec = {
 type WasmSymState = {
   loc: WasmExecLoc;
   locals: StackVal[];
+  globals?: Map<number, StackVal>;
   stack: StackVal[];
   frames: CtrlFrame[];
   mem: string;
@@ -438,6 +438,7 @@ function cloneState(st: WasmSymState): WasmSymState {
   return {
     loc: st.loc,
     locals: st.locals.slice(),
+    ...(st.globals !== undefined ? { globals: new Map<number, StackVal>(st.globals) } : {}),
     stack: st.stack.slice(),
     frames: st.frames.slice(),
     mem: st.mem,
@@ -490,21 +491,56 @@ function storeMem(mem: string, addr: string, val: string, nb: number, isMemory64
   return cur;
 }
 
-function boundsCheck33(addr32: string, immOff: number, width: number, memBytes: number): string {
+/**
+ * Exact 65-bit unsigned byte count `(pagesHi * 2^32 + pagesLo) * 65536` with zero `BigInt`
+ * and zero IEEE-754 precision loss. Per W3C WebAssembly Memory64 spec, max legal linear memory
+ * size is `2^48` pages (`2^64` bytes -> `{ lo: 0, hi: 0, bit64: 1 }`). Returns `null` if above.
+ */
+export function wasmMemPagesToBytesU65(pagesLo: number, pagesHi: number): U65 | null {
+  const lo32 = pagesLo >>> 0;
+  const hi32 = pagesHi >>> 0;
+  if (hi32 > 0x00010000 || (hi32 === 0x00010000 && lo32 !== 0)) return null;
+  if (hi32 === 0x00010000 && lo32 === 0) {
+    return { lo: 0, hi: 0, bit64: 1 };
+  }
+  const byteLo = (lo32 << 16) >>> 0;
+  const byteHi = (((hi32 << 16) >>> 0) | (lo32 >>> 16)) >>> 0;
+  return { lo: byteLo, hi: byteHi, bit64: 0 };
+}
+
+function memBytesBv64(memBytes: U65): string {
+  return bv64Hex(memBytes.lo, memBytes.hi);
+}
+
+function memBytesBv65(memBytes: U65): string {
+  if (memBytes.bit64 !== 0) {
+    return "(concat #b1 " + bv64Hex(memBytes.lo, memBytes.hi) + ")";
+  }
+  return "((_ zero_extend 1) " + bv64Hex(memBytes.lo, memBytes.hi) + ")";
+}
+
+function memBytesBv66(memBytes: U65): string {
+  if (memBytes.bit64 !== 0) {
+    return "(concat #b01 " + bv64Hex(memBytes.lo, memBytes.hi) + ")";
+  }
+  return "((_ zero_extend 2) " + bv64Hex(memBytes.lo, memBytes.hi) + ")";
+}
+
+function boundsCheck33(addr32: string, immOff: number, width: number, memBytes: U65): string {
   // Security Review Finding 6: exact 64-bit unsigned non-overflow check:
   //   zero_ext32(addr32) + immOff + width <= memBytes.
   // Max possible sum is (2^32 - 1) + (2^32 - 1) + 16 < 2^34 << 2^64, so 64-bit addition never wraps.
   const sum = "(bvadd (bvadd ((_ zero_extend 32) " + addr32 + ") " + bv64Int(immOff) + ") " + bv64Int(width) + ")";
-  return "(bvule " + sum + " " + bv64Int(memBytes) + ")";
+  return "(bvule " + sum + " " + memBytesBv64(memBytes) + ")";
 }
 
-function boundsCheck66(addr64: string, immOffLo: number, immOffHi: number, width: number, memBytes: number): string {
+function boundsCheck66(addr64: string, immOffLo: number, immOffHi: number, width: number, memBytes: U65): string {
   // Exact 66-bit unsigned non-overflow check for wasm64:
   //   zero_ext2(addr64) + zero_ext2(offset64) + width <= memBytes.
   // Max possible 3-term sum is (2^64 - 1) + (2^64 - 1) + 16 = 2^65 + 14 < 2^66 (zero wraparound).
   const off64 = bv64Hex(immOffLo, immOffHi);
   const sum = "(bvadd (bvadd ((_ zero_extend 2) " + addr64 + ") ((_ zero_extend 2) " + off64 + ")) " + bv66Int(width) + ")";
-  return "(bvule " + sum + " " + bv66Int(memBytes) + ")";
+  return "(bvule " + sum + " " + memBytesBv66(memBytes) + ")";
 }
 
 function i8x16Splat(val32: string): string {
@@ -567,12 +603,136 @@ function i32Ctz(x: string): string {
   return acc;
 }
 
+function i64Clz(x: string): string {
+  let acc = bv64Int(64);
+  for (let i = 0; i <= 63; i++) {
+    acc = "(ite (= ((_ extract " + String(i) + " " + String(i) + ") " + x + ") #b1) " + bv64Int(63 - i) + " " + acc + ")";
+  }
+  return acc;
+}
+
 function i64Ctz(x: string): string {
   let acc = bv64Int(64);
   for (let i = 63; i >= 0; i--) {
     acc = "(ite (= ((_ extract " + String(i) + " " + String(i) + ") " + x + ") #b1) " + bv64Int(i) + " " + acc + ")";
   }
   return acc;
+}
+
+/**
+ * Narrow-width balanced binary adder tree for exact `i32.popcnt` / `i64.popcnt` in QF_BV
+ * (W3C Wasm 2.0 §4.3.2): widens by 1 bit per level (1 -> 2 -> 3 -> 4 -> 5 -> 6 [-> 7])
+ * and zero-extends to 32/64 bits once at the root so bit-blasting stays minimal.
+ */
+function wasmPopcnt(st: WasmSymState, type: "i32" | "i64", xExpr: string, prefix: string): string | null {
+  const x = shareWasmExpr(st, type, xExpr, prefix);
+  if (x === null) return null;
+  const w = type === "i32" ? 32 : 64;
+  let terms: string[] = [];
+  for (let i = 0; i < w; i++) {
+    terms.push("((_ extract " + String(i) + " " + String(i) + ") " + x + ")");
+  }
+  let curBits = 1;
+  while (terms.length > 1) {
+    const nextBits = curBits + 1;
+    const nextSort = "(_ BitVec " + String(nextBits) + ")";
+    const next: string[] = [];
+    for (let i = 0; i < terms.length; i += 2) {
+      if (i + 1 < terms.length) {
+        const aExt = "((_ zero_extend 1) " + (terms[i] as string) + ")";
+        const bExt = "((_ zero_extend 1) " + (terms[i + 1] as string) + ")";
+        const summed = shareBySort(st, nextSort, "(bvadd " + aExt + " " + bExt + ")", prefix);
+        if (summed === null) return null;
+        next.push(summed);
+      } else {
+        next.push("((_ zero_extend 1) " + (terms[i] as string) + ")");
+      }
+    }
+    terms = next;
+    curBits = nextBits;
+  }
+  const finalExpr = "((_ zero_extend " + String(w - curBits) + ") " + (terms[0] as string) + ")";
+  return shareWasmExpr(st, type, finalExpr, prefix);
+}
+
+type WasmGlobalEntry = {
+  readonly index: number;
+  readonly symType: WasmSymType | null;
+  readonly mutable: boolean;
+  /** Exact constant value ONLY for immutable module-defined globals with constant init exprs. */
+  readonly constVal: StackVal | null;
+};
+
+function evalConstGlobalInit(
+  init: readonly WasmInsn[],
+  prevGlobals: readonly WasmGlobalEntry[],
+  fpModel: WasmFpModel,
+): StackVal | null {
+  const stack: StackVal[] = [];
+  for (let i = 0; i < init.length; i++) {
+    const ins = init[i] as WasmInsn;
+    const m = ins.mnemonic;
+    if (m === "end") break;
+    if (m === "i32.const" && ins.imm.kind === "i32") {
+      stack.push({ type: "i32", expr: bv32(ins.imm.value) });
+    } else if (m === "i64.const" && ins.imm.kind === "i64") {
+      stack.push({ type: "i64", expr: bv64Hex(ins.imm.lo, ins.imm.hi) });
+    } else if (m === "f32.const" && ins.imm.kind === "f32" && (fpModel === "opaque-bv" || fpModel === "ieee")) {
+      stack.push({ type: "f32", expr: bv32(ins.imm.bits) });
+    } else if (m === "f64.const" && ins.imm.kind === "f64" && (fpModel === "opaque-bv" || fpModel === "ieee")) {
+      stack.push({ type: "f64", expr: bv64Hex(ins.imm.lo, ins.imm.hi) });
+    } else if (m === "v128.const" && ins.imm.kind === "v128") {
+      const lanes: string[] = [];
+      for (let k = 0; k < 16; k++) lanes.push(bv8(ins.imm.bytes[k] as number));
+      stack.push({ type: "v128", expr: packLanes(lanes), lanes });
+    } else if (m === "global.get" && ins.imm.kind === "u32") {
+      const g = prevGlobals[ins.imm.value];
+      if (g === undefined || g.mutable || g.constVal === null) return null;
+      stack.push(g.constVal);
+    } else if (m === "i32.add" || m === "i32.sub" || m === "i32.mul") {
+      const b = stack.pop();
+      const a = stack.pop();
+      if (!a || !b || a.type !== "i32" || b.type !== "i32") return null;
+      const op = m === "i32.add" ? "bvadd" : m === "i32.sub" ? "bvsub" : "bvmul";
+      stack.push({ type: "i32", expr: "(" + op + " " + a.expr + " " + b.expr + ")" });
+    } else if (m === "i64.add" || m === "i64.sub" || m === "i64.mul") {
+      const b = stack.pop();
+      const a = stack.pop();
+      if (!a || !b || a.type !== "i64" || b.type !== "i64") return null;
+      const op = m === "i64.add" ? "bvadd" : m === "i64.sub" ? "bvsub" : "bvmul";
+      stack.push({ type: "i64", expr: "(" + op + " " + a.expr + " " + b.expr + ")" });
+    } else {
+      return null;
+    }
+  }
+  return stack.length === 1 ? (stack[0] as StackVal) : null;
+}
+
+function resolveWasmGlobals(mod: WasmDecodedModule, fpModel: WasmFpModel): WasmGlobalEntry[] {
+  const entries: WasmGlobalEntry[] = [];
+  for (let i = 0; i < mod.imports.length; i++) {
+    const im = mod.imports[i] as (typeof mod.imports)[number];
+    if (im.desc.kind === "global") {
+      entries.push({
+        index: entries.length,
+        symType: wasmTypeToSym(im.desc.globalType.valType, fpModel),
+        mutable: im.desc.globalType.mutable,
+        constVal: null,
+      });
+    }
+  }
+  for (let i = 0; i < mod.globals.length; i++) {
+    const g = mod.globals[i] as (typeof mod.globals)[number];
+    const symType = wasmTypeToSym(g.globalType.valType, fpModel);
+    const constVal = !g.globalType.mutable && symType !== null ? evalConstGlobalInit(g.init, entries, fpModel) : null;
+    entries.push({
+      index: entries.length,
+      symType,
+      mutable: g.globalType.mutable,
+      constVal: constVal !== null && constVal.type === symType ? constVal : null,
+    });
+  }
+  return entries;
 }
 
 type CfgMap = {
@@ -1012,6 +1172,14 @@ function findSharedMemClauseViolation(spec: RoutineSpec, hints: ProofHints | nul
     return "spec.secrets.erase.memory is disallowed under interference-havoc";
   }
   if (hints !== null) {
+    if (hints.retExprs !== undefined) {
+      for (let i = 0; i < hints.retExprs.length; i++) {
+        const re = hints.retExprs[i] as { result: string; expr: SpecExpr };
+        if (exprReadsMemory(re.expr)) {
+          return `hints.ret_exprs['${re.result}'] reads linear memory, which is disallowed under interference-havoc`;
+        }
+      }
+    }
     for (let i = 0; i < hints.invariants.length; i++) {
       const inv = hints.invariants[i] as HintInvariant;
       if (exprReadsMemory(inv.expr)) {
@@ -1030,7 +1198,7 @@ function stepWasmInsn(
   curIdx: number,
   insns: readonly WasmInsn[],
   cfg: CfgMap,
-  memBytes: number,
+  memBytes: U65,
   funcResultCount: number,
   modTypes: readonly WasmFuncType[],
   prefix: string,
@@ -1043,6 +1211,7 @@ function stepWasmInsn(
   conditionalMode: boolean = false,
   relyGuarantee: WasmRelyGuaranteeSpec | null = null,
   wasmCallees: ReadonlyMap<number, WasmCalleeSummaryHint> | null = null,
+  modGlobals: readonly WasmGlobalEntry[] = [],
 ): WasmStepResult {
   const ins = insns[curIdx] as WasmInsn;
   const m = ins.mnemonic;
@@ -1218,6 +1387,58 @@ function stepWasmInsn(
     return { ok: true, next: [t, f] };
   }
 
+  if (m === "br_table") {
+    if (ins.imm.kind !== "br_table" || st.stack.length < 1) {
+      return { ok: false, code: "prove-decode-failed", message: "br_table malformed" };
+    }
+    const idxVal = st.stack[st.stack.length - 1] as StackVal;
+    const baseStack = st.stack.slice(0, st.stack.length - 1);
+    const targets = ins.imm.targets;
+    const defaultTarget = ins.imm.defaultTarget;
+    if (targets.length + 1 > MAX_PATH_STATES) {
+      return {
+        ok: false,
+        code: "prove-path-limit",
+        message: `br_table arm count (${String(targets.length + 1)}) exceeds path limit of ${String(MAX_PATH_STATES)}`,
+      };
+    }
+    const nextStates: WasmSymState[] = [];
+    for (let arm = 0; arm <= targets.length; arm++) {
+      const depth = arm < targets.length ? (targets[arm] as number) : defaultTarget;
+      const armSt = cloneState(st);
+      armSt.stack = baseStack.slice();
+      armSt.branchTrace.push({
+        image_offset: ins.offset,
+        insn_index: curIdx,
+        mnemonic: "br_table",
+        arm,
+        declCount: armSt.extraDecls.length,
+      });
+      if (arm < targets.length) {
+        armSt.path.push("(= " + idxVal.expr + " " + bv32(arm) + ")");
+      } else if (targets.length > 0) {
+        armSt.path.push("(bvuge " + idxVal.expr + " " + bv32(targets.length) + ")");
+      }
+      if (!armSt.overApproximated) {
+        armSt.takenArms.push({ image_offset: ins.offset, arm });
+        armSt.armPrefixes.push({
+          image_offset: ins.offset,
+          arm,
+          declCount: armSt.extraDecls.length,
+          assertCount: armSt.extraAsserts.length,
+          pathSnapshot: armSt.path.slice(),
+        });
+      } else {
+        armSt.approxArms.push({ image_offset: ins.offset, arm });
+      }
+      if (!applyBranch(armSt, depth, funcResultCount)) {
+        return { ok: false, code: "prove-decode-failed", message: `invalid br_table depth ${String(depth)}` };
+      }
+      nextStates.push(armSt);
+    }
+    return { ok: true, next: nextStates };
+  }
+
   const s = cloneState(st);
   s.loc = { kind: "at", idx: curIdx + 1 };
 
@@ -1279,6 +1500,26 @@ function stepWasmInsn(
     if (!v || ins.imm.value >= s.locals.length) return { ok: false, code: "prove-decode-failed", message: `${m} error` };
     s.locals[ins.imm.value] = v;
     if (m === "local.tee") s.stack.push(v);
+    return { ok: true, next: [s] };
+  }
+
+  if (m === "global.get" && ins.imm.kind === "u32") {
+    const g = modGlobals[ins.imm.value];
+    if (g === undefined) {
+      return { ok: false, code: "prove-decode-failed", message: `global.get out of range ${String(ins.imm.value)}` };
+    }
+    if (g.symType === null) {
+      return { ok: false, code: "prove-unmodeled-insn", message: `global.get ${String(ins.imm.value)} references unmodeled global value type` };
+    }
+    if (g.constVal !== null) {
+      s.stack.push(g.constVal);
+      return { ok: true, next: [s] };
+    }
+    const gv = s.globals !== undefined ? s.globals.get(ins.imm.value) : undefined;
+    if (gv === undefined) {
+      return { ok: false, code: "prove-unmodeled-insn", message: `global.get ${String(ins.imm.value)} has no symbolic binding` };
+    }
+    s.stack.push(gv);
     return { ok: true, next: [s] };
   }
 
@@ -1661,10 +1902,10 @@ function stepWasmInsn(
     if (!len || !val || !dst) return { ok: false, code: "prove-decode-failed", message: "memory.fill underflow" };
     if (isMemory64) {
       // Exact 65-bit unsigned bounds check for 2-term sum: dst64 + len64 <= memBytes (max 2^65 - 2 < 2^65).
-      s.trapChecks.push("(bvule (bvadd ((_ zero_extend 1) " + dst.expr + ") ((_ zero_extend 1) " + len.expr + ")) " + bv65Int(memBytes) + ")");
+      s.trapChecks.push("(bvule (bvadd ((_ zero_extend 1) " + dst.expr + ") ((_ zero_extend 1) " + len.expr + ")) " + memBytesBv65(memBytes) + ")");
     } else {
       // Security Review Finding 6: exact 64-bit unsigned bounds check: dst + len <= memBytes (zero wraparound)
-      s.trapChecks.push("(bvule (bvadd ((_ zero_extend 32) " + dst.expr + ") ((_ zero_extend 32) " + len.expr + ")) " + bv64Int(memBytes) + ")");
+      s.trapChecks.push("(bvule (bvadd ((_ zero_extend 32) " + dst.expr + ") ((_ zero_extend 32) " + len.expr + ")) " + memBytesBv64(memBytes) + ")");
     }
     const fillMem = prefix + "_mfill_" + String(s.nextFillId);
     s.nextFillId += 1;
@@ -1674,6 +1915,53 @@ function stepWasmInsn(
     const inRange = "(and (bvuge fa " + dst.expr + ") (bvult (bvsub fa " + dst.expr + ") " + len.expr + "))";
     s.extraAsserts.push("(forall ((fa " + addrSort + ")) (= (select " + fillMem + " fa) (ite " + inRange + " " + v8 + " (select " + s.mem + " fa))))");
     s.mem = fillMem;
+    return { ok: true, next: [s] };
+  }
+
+  // Bulk memory.copy(dst, src, len) — exact W3C Wasm 2.0 §4.4.7 memmove semantics:
+  // reading from pre-copy `s.mem` handles overlapping dst < src and dst > src identically to spec.
+  if (m === "memory.copy") {
+    const len = s.stack.pop(); const src = s.stack.pop(); const dst = s.stack.pop();
+    if (!len || !src || !dst) return { ok: false, code: "prove-decode-failed", message: "memory.copy underflow" };
+    const addrType: WasmSymType = isMemory64 ? "i64" : "i32";
+    const sDst = shareWasmExpr(s, addrType, dst.expr, prefix);
+    const sSrc = shareWasmExpr(s, addrType, src.expr, prefix);
+    const sLen = shareWasmExpr(s, addrType, len.expr, prefix);
+    if (sDst === null || sSrc === null || sLen === null) {
+      return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded" };
+    }
+    if (isMemory64) {
+      const lim65 = memBytesBv65(memBytes);
+      s.trapChecks.push("(bvule (bvadd ((_ zero_extend 1) " + sDst + ") ((_ zero_extend 1) " + sLen + ")) " + lim65 + ")");
+      s.trapChecks.push("(bvule (bvadd ((_ zero_extend 1) " + sSrc + ") ((_ zero_extend 1) " + sLen + ")) " + lim65 + ")");
+    } else {
+      const lim64 = memBytesBv64(memBytes);
+      s.trapChecks.push("(bvule (bvadd ((_ zero_extend 32) " + sDst + ") ((_ zero_extend 32) " + sLen + ")) " + lim64 + ")");
+      s.trapChecks.push("(bvule (bvadd ((_ zero_extend 32) " + sSrc + ") ((_ zero_extend 32) " + sLen + ")) " + lim64 + ")");
+    }
+    if (interferenceHavoc) {
+      if (havocMem(s, prefix, isMemory64) === null) {
+        return { ok: false, code: "prove-term-budget", message: "wasm havoc term size budget exceeded" };
+      }
+    }
+    const addrSort = isMemory64 ? "(_ BitVec 64)" : "(_ BitVec 32)";
+    const memArrSort = "(Array " + addrSort + " (_ BitVec 8))";
+    const preMem = shareBySort(s, memArrSort, s.mem, prefix);
+    if (preMem === null) {
+      return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded" };
+    }
+    const copyMem = prefix + "_mcopy_" + String(s.nextFillId);
+    s.nextFillId += 1;
+    const decl = "(declare-const " + copyMem + " " + memArrSort + ")";
+    const inRange = "(and (bvuge ca " + sDst + ") (bvult (bvsub ca " + sDst + ") " + sLen + "))";
+    const srcAddr = "(bvadd " + sSrc + " (bvsub ca " + sDst + "))";
+    const ax = "(forall ((ca " + addrSort + ")) (= (select " + copyMem + " ca) (ite " + inRange + " (select " + preMem + " " + srcAddr + ") (select " + preMem + " ca))))";
+    if (!chargeWasmChars(s.termBudget, decl.length + ax.length)) {
+      return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded" };
+    }
+    s.extraDecls.push(decl);
+    s.extraAsserts.push(ax);
+    s.mem = copyMem;
     return { ok: true, next: [s] };
   }
 
@@ -1702,9 +1990,44 @@ function stepWasmInsn(
     s.stack.push({ type: "i32", expr: i32Ctz(a.expr) });
     return { ok: true, next: [s] };
   }
+  if (m === "i64.clz") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i64.clz underflow" };
+    const sharedArg = shareWasmExpr(s, "i64", a.expr, prefix);
+    if (sharedArg === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded" };
+    const sharedRes = shareWasmExpr(s, "i64", i64Clz(sharedArg), prefix);
+    if (sharedRes === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded" };
+    s.stack.push({ type: "i64", expr: sharedRes });
+    return { ok: true, next: [s] };
+  }
   if (m === "i64.ctz") {
     const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i64.ctz underflow" };
     s.stack.push({ type: "i64", expr: i64Ctz(a.expr) });
+    return { ok: true, next: [s] };
+  }
+  if (m === "i32.popcnt" || m === "i64.popcnt") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const ty: "i32" | "i64" = m === "i32.popcnt" ? "i32" : "i64";
+    const pop = wasmPopcnt(s, ty, a.expr, prefix);
+    if (pop === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded" };
+    s.stack.push({ type: ty, expr: pop });
+    return { ok: true, next: [s] };
+  }
+  if (m === "i32.extend8_s" || m === "i32.extend16_s") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const hiBit = m === "i32.extend8_s" ? "7" : "15";
+    const extBits = m === "i32.extend8_s" ? "24" : "16";
+    const shared = shareWasmExpr(s, "i32", "((_ sign_extend " + extBits + ") ((_ extract " + hiBit + " 0) " + a.expr + "))", prefix);
+    if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded" };
+    s.stack.push({ type: "i32", expr: shared });
+    return { ok: true, next: [s] };
+  }
+  if (m === "i64.extend8_s" || m === "i64.extend16_s" || m === "i64.extend32_s") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const hiBit = m === "i64.extend8_s" ? "7" : m === "i64.extend16_s" ? "15" : "31";
+    const extBits = m === "i64.extend8_s" ? "56" : m === "i64.extend16_s" ? "48" : "32";
+    const shared = shareWasmExpr(s, "i64", "((_ sign_extend " + extBits + ") ((_ extract " + hiBit + " 0) " + a.expr + "))", prefix);
+    if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded" };
+    s.stack.push({ type: "i64", expr: shared });
     return { ok: true, next: [s] };
   }
   if (m === "i32.wrap_i64") {
@@ -1739,6 +2062,23 @@ function stepWasmInsn(
     return { ok: true, next: [s] };
   }
 
+  // i32 rotations (exact W3C Wasm 2.0 §4.3.2: k = b mod 32; k == 0 shifts opposite direction by 32 -> 0)
+  if (m === "i32.rotl" || m === "i32.rotr") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const sa = shareWasmExpr(s, "i32", a.expr, prefix);
+    const sk = shareWasmExpr(s, "i32", "(bvand " + b.expr + " #x0000001f)", prefix);
+    if (sa === null || sk === null) return { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded" };
+    const inv = "(bvsub #x00000020 " + sk + ")";
+    const rotExpr = m === "i32.rotl"
+      ? "(bvor (bvshl " + sa + " " + sk + ") (bvlshr " + sa + " " + inv + "))"
+      : "(bvor (bvlshr " + sa + " " + sk + ") (bvshl " + sa + " " + inv + "))";
+    const shared = shareWasmExpr(s, "i32", rotExpr, prefix);
+    if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded" };
+    s.stack.push({ type: "i32", expr: shared });
+    return { ok: true, next: [s] };
+  }
+
   // Guarded i32 unsigned division / remainder (exact trap check b != 0)
   if (m === "i32.div_u" || m === "i32.rem_u") {
     const b = s.stack.pop(); const a = s.stack.pop();
@@ -1746,6 +2086,27 @@ function stepWasmInsn(
     s.trapChecks.push("(not (= " + b.expr + " #x00000000))");
     const smtOp = m === "i32.div_u" ? "bvudiv" : "bvurem";
     const shared = shareWasmExpr(s, "i32", "(" + smtOp + " " + a.expr + " " + b.expr + ")", prefix);
+    if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded" };
+    s.stack.push({ type: "i32", expr: shared });
+    return { ok: true, next: [s] };
+  }
+
+  // Guarded i32 signed division / remainder (W3C Wasm 2.0 §4.3.2:
+  // i32.div_s traps on b == 0 OR (a == INT32_MIN && b == -1);
+  // i32.rem_s traps ONLY on b == 0, and INT32_MIN rem_s -1 == 0 without trapping!)
+  if (m === "i32.div_s" || m === "i32.rem_s") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const sa = shareWasmExpr(s, "i32", a.expr, prefix);
+    const sb = shareWasmExpr(s, "i32", b.expr, prefix);
+    if (sa === null || sb === null) return { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded" };
+    if (m === "i32.div_s") {
+      s.trapChecks.push("(and (not (= " + sb + " #x00000000)) (not (and (= " + sa + " #x80000000) (= " + sb + " #xffffffff))))");
+    } else {
+      s.trapChecks.push("(not (= " + sb + " #x00000000))");
+    }
+    const smtOp = m === "i32.div_s" ? "bvsdiv" : "bvsrem";
+    const shared = shareWasmExpr(s, "i32", "(" + smtOp + " " + sa + " " + sb + ")", prefix);
     if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded" };
     s.stack.push({ type: "i32", expr: shared });
     return { ok: true, next: [s] };
@@ -1841,6 +2202,23 @@ function stepWasmInsn(
     return { ok: true, next: [s] };
   }
 
+  // i64 rotations (exact W3C Wasm 2.0 §4.3.2: k = b mod 64; k == 0 shifts opposite direction by 64 -> 0)
+  if (m === "i64.rotl" || m === "i64.rotr") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const sa = shareWasmExpr(s, "i64", a.expr, prefix);
+    const sk = shareWasmExpr(s, "i64", "(bvand " + b.expr + " #x000000000000003f)", prefix);
+    if (sa === null || sk === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded" };
+    const inv = "(bvsub #x0000000000000040 " + sk + ")";
+    const rotExpr = m === "i64.rotl"
+      ? "(bvor (bvshl " + sa + " " + sk + ") (bvlshr " + sa + " " + inv + "))"
+      : "(bvor (bvlshr " + sa + " " + sk + ") (bvshl " + sa + " " + inv + "))";
+    const shared = shareWasmExpr(s, "i64", rotExpr, prefix);
+    if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded" };
+    s.stack.push({ type: "i64", expr: shared });
+    return { ok: true, next: [s] };
+  }
+
   // Guarded i64 unsigned division / remainder (exact trap check b != 0)
   if (m === "i64.div_u" || m === "i64.rem_u") {
     const b = s.stack.pop(); const a = s.stack.pop();
@@ -1848,6 +2226,27 @@ function stepWasmInsn(
     s.trapChecks.push("(not (= " + b.expr + " #x0000000000000000))");
     const smtOp = m === "i64.div_u" ? "bvudiv" : "bvurem";
     const shared = shareWasmExpr(s, "i64", "(" + smtOp + " " + a.expr + " " + b.expr + ")", prefix);
+    if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded" };
+    s.stack.push({ type: "i64", expr: shared });
+    return { ok: true, next: [s] };
+  }
+
+  // Guarded i64 signed division / remainder (W3C Wasm 2.0 §4.3.2:
+  // i64.div_s traps on b == 0 OR (a == INT64_MIN && b == -1);
+  // i64.rem_s traps ONLY on b == 0, and INT64_MIN rem_s -1 == 0 without trapping!)
+  if (m === "i64.div_s" || m === "i64.rem_s") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const sa = shareWasmExpr(s, "i64", a.expr, prefix);
+    const sb = shareWasmExpr(s, "i64", b.expr, prefix);
+    if (sa === null || sb === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded" };
+    if (m === "i64.div_s") {
+      s.trapChecks.push("(and (not (= " + sb + " #x0000000000000000)) (not (and (= " + sa + " #x8000000000000000) (= " + sb + " #xffffffffffffffff))))");
+    } else {
+      s.trapChecks.push("(not (= " + sb + " #x0000000000000000))");
+    }
+    const smtOp = m === "i64.div_s" ? "bvsdiv" : "bvsrem";
+    const shared = shareWasmExpr(s, "i64", "(" + smtOp + " " + sa + " " + sb + ")", prefix);
     if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded" };
     s.stack.push({ type: "i64", expr: shared });
     return { ok: true, next: [s] };
@@ -2682,11 +3081,141 @@ function stepWasmInsn(
         }
         return { ok: true, next: [s] };
       }
-      // `stepWasmFpInsn` and the parameterized relaxed madd/nmadd model above handle
+      // Parameterized FP model for Relaxed SIMD min/max (W3C Wasm Core 3.0 §4.3.5.10):
+      // Independent per-lane choice Booleans (`rOrder`, `rNan`) cover x86 minps/maxps (`a < b ? a : b`),
+      // Wasm pmin/pmax (`b < a ? b : a`), ARM fminnm/fmaxnm, and IEEE-754 min/max (independent signed-zero
+      // selection `-0.0`/`+0.0` and NaN propagation per lane), while agreeing bit-for-bit on all non-NaN,
+      // non-opposite-zero lanes.
+      if (
+        m === "f32x4.relaxed_min" || m === "f32x4.relaxed_max" ||
+        m === "f64x2.relaxed_min" || m === "f64x2.relaxed_max"
+      ) {
+        const b = s.stack.pop(); const a = s.stack.pop();
+        if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+        const is32 = m.startsWith("f32x4.");
+        const isMin = m.endsWith("_min");
+        const sort = is32 ? "f32" : "f64";
+        const laneBytes = is32 ? 4 : 8;
+        const laneCount = is32 ? 4 : 2;
+        const bvSort = is32 ? "(_ BitVec 32)" : "(_ BitVec 64)";
+        const cmpOp = isMin ? "fp.lt" : "fp.gt";
+        const la = is32 && a.lanes32 !== undefined && a.lanes32.length === 4 ? null : lanesOf(a);
+        const lb = is32 && b.lanes32 !== undefined && b.lanes32.length === 4 ? null : lanesOf(b);
+        const outLanes: string[] = [];
+        for (let i = 0; i < laneCount; i++) {
+          const rOrder = freshRelaxedChoice(s, prefix, m, ins.offset, curIdx, "fminmax");
+          const rNan = freshRelaxedChoice(s, prefix, m, ins.offset, curIdx, "fminmax_nan");
+          if (rOrder === null || rNan === null) {
+            return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+          }
+          const aBv = la === null ? (a.lanes32![i] as string) : packBytesLeCompact(la, i * laneBytes, laneBytes);
+          const bBv = lb === null ? (b.lanes32![i] as string) : packBytesLeCompact(lb, i * laneBytes, laneBytes);
+          const aFp = fpFromBvSmt(sort, aBv);
+          const bFp = fpFromBvSmt(sort, bBv);
+          const x86Order = "(ite (" + cmpOp + " " + aFp + " " + bFp + ") " + aBv + " " + bBv + ")";
+          const pOrder = "(ite (" + cmpOp + " " + bFp + " " + aFp + ") " + bBv + " " + aBv + ")";
+          const ordBv = "(ite " + rOrder + " " + x86Order + " " + pOrder + ")";
+          markWasmOverApproximated(s);
+          const nanDeclIdx = s.extraDecls.length;
+          const nanSym = freshOpaqueBv(s, prefix, bvSort);
+          if (nanSym === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+          s.sharedNanSyms.push({ symbol: nanSym, declIndex: nanDeclIdx });
+          const nanConstraint = fpNanBvConstraint(sort, nanSym);
+          if (!chargeWasmChars(s.termBudget, nanConstraint.length)) {
+            return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+          }
+          s.extraAsserts.push(nanConstraint);
+          const eitherNan = "(or (fp.isNaN " + aFp + ") (fp.isNaN " + bFp + "))";
+          const laneBv = "(ite (and " + rNan + " " + eitherNan + ") " + nanSym + " " + ordBv + ")";
+          const sh = shareBySort(s, bvSort, laneBv, prefix);
+          if (sh === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+          outLanes.push(sh);
+        }
+        if (is32) {
+          s.stack.push(makeV128FromLanes32(outLanes));
+        } else {
+          const outBytes: string[] = [];
+          for (let i = 0; i < 2; i++) {
+            const lv = outLanes[i] as string;
+            for (let bi = 0; bi < 8; bi++) {
+              outBytes.push("((_ extract " + String(8 * bi + 7) + " " + String(8 * bi) + ") " + lv + ")");
+            }
+          }
+          s.stack.push(makeV128FromLanes(outBytes));
+        }
+        return { ok: true, next: [s] };
+      }
+      // Parameterized FP model for Relaxed SIMD float-to-i32 truncations (W3C Wasm Core 3.0 §4.3.5.10):
+      // Independent per-lane choice Booleans choose saturating (`trunc_sat`, ARM fcvtzs/fcvtzu) vs x86
+      // indeterminate (`0x80000000` signed / `0xffffffff` unsigned) on NaN or out-of-range lanes; agrees
+      // bit-for-bit on all finite in-range lanes (and zeros lanes 2..3 for `f64x2_*_zero`).
+      if (
+        m === "i32x4.relaxed_trunc_f32x4_s" || m === "i32x4.relaxed_trunc_f32x4_u" ||
+        m === "i32x4.relaxed_trunc_f64x2_s_zero" || m === "i32x4.relaxed_trunc_f64x2_u_zero"
+      ) {
+        const a = s.stack.pop();
+        if (!a) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+        const isF32 = m.indexOf("_f32x4_") >= 0;
+        const signed = m.endsWith("_s") || m.endsWith("_s_zero");
+        const srcSort = isF32 ? "f32" : "f64";
+        const laneBytes = isF32 ? 4 : 8;
+        const laneCount = isF32 ? 4 : 2;
+        const la = isF32 && a.lanes32 !== undefined && a.lanes32.length === 4 ? null : lanesOf(a);
+        const outLanes32: string[] = [];
+        for (let i = 0; i < laneCount; i++) {
+          const rTrunc = freshRelaxedChoice(s, prefix, m, ins.offset, curIdx, "trunc");
+          if (rTrunc === null) {
+            return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+          }
+          const xBv = la === null ? (a.lanes32![i] as string) : packBytesLeCompact(la, i * laneBytes, laneBytes);
+          const xFp = fpFromBvSmt(srcSort, xBv);
+          let loCheck: string;
+          let hiCheck: string;
+          let loSat: string;
+          let hiSat: string;
+          if (isF32 && signed) {
+            loCheck = "(fp.lt " + xFp + " " + fpBitsToSmtLit("f32", 0xcf000000, 0) + ")";
+            hiCheck = "(fp.geq " + xFp + " " + fpBitsToSmtLit("f32", 0x4f000000, 0) + ")";
+            loSat = "#x80000000";
+            hiSat = "#x7fffffff";
+          } else if (isF32 && !signed) {
+            loCheck = "(fp.leq " + xFp + " " + fpBitsToSmtLit("f32", 0xbf800000, 0) + ")";
+            hiCheck = "(fp.geq " + xFp + " " + fpBitsToSmtLit("f32", 0x4f800000, 0) + ")";
+            loSat = "#x00000000";
+            hiSat = "#xffffffff";
+          } else if (!isF32 && signed) {
+            loCheck = "(fp.leq " + xFp + " " + fpBitsToSmtLit("f64", 0x00200000, 0xc1e00000) + ")";
+            hiCheck = "(fp.geq " + xFp + " " + fpBitsToSmtLit("f64", 0x00000000, 0x41e00000) + ")";
+            loSat = "#x80000000";
+            hiSat = "#x7fffffff";
+          } else {
+            loCheck = "(fp.leq " + xFp + " " + fpBitsToSmtLit("f64", 0x00000000, 0xbff00000) + ")";
+            hiCheck = "(fp.geq " + xFp + " " + fpBitsToSmtLit("f64", 0x00000000, 0x41f00000) + ")";
+            loSat = "#x00000000";
+            hiSat = "#xffffffff";
+          }
+          const conv = signed
+            ? "((_ fp.to_sbv 32) RTZ " + xFp + ")"
+            : "((_ fp.to_ubv 32) RTZ " + xFp + ")";
+          const satRes = "(ite (fp.isNaN " + xFp + ") #x00000000 (ite " + loCheck + " " + loSat + " (ite " + hiCheck + " " + hiSat + " " + conv + ")))";
+          const indetLit = signed ? "#x80000000" : "#xffffffff";
+          const indetRes = "(ite (or (fp.isNaN " + xFp + ") " + loCheck + " " + hiCheck + ") " + indetLit + " " + conv + ")";
+          const laneBv = "(ite " + rTrunc + " " + indetRes + " " + satRes + ")";
+          const sh = shareBySort(s, "(_ BitVec 32)", laneBv, prefix);
+          if (sh === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+          outLanes32.push(sh);
+        }
+        if (!isF32) {
+          outLanes32.push("#x00000000", "#x00000000");
+        }
+        s.stack.push(makeV128FromLanes32(outLanes32));
+        return { ok: true, next: [s] };
+      }
+      // `stepWasmFpInsn` and the parameterized relaxed madd/nmadd/min/max/trunc models above handle
       // every FP instruction ieee models, so `handled:false` means the opcode is either
       // (a) a non-FP instruction (call, integer, memory, control flow, ...) that must
       // fall through to the general dispatch below, or (b) an FP opcode ieee refuses
-      // to model (e.g. relaxed_min/max). Detect FP opcodes by their `f32`/`f64` name
+      // to model. Detect FP opcodes by their `f32`/`f64` name
       // prefix; only those get the "unsupported under ieee" error, so `call` still
       // reaches the callee-summary dispatch below.
       if (m.includes("f32") || m.includes("f64")) {
@@ -2924,6 +3453,7 @@ function stepWasmInsn(
       curState: calleeFrameState,
       paramBindings: cParamBindings,
       retBindings: cRetBindings,
+      retExprs: new Map<string, SpecExpr>(),
       letTerms: new Map<string, string>(),
       vars: new Map<string, string>(),
       quantAddrs: new Map<string, string>(),
@@ -3066,6 +3596,19 @@ function stepWasmInsn(
       const ea = ensAsserts[i] as string;
       s.extraAsserts.push(reqGuard !== null ? "(=> " + reqGuard + " " + ea + ")" : ea);
     }
+    // Soundness: a callee may mutate any mutable global; havoc tracked mutable globals post-call.
+    if (s.globals !== undefined && s.globals.size > 0) {
+      for (const [gIdx] of s.globals.entries()) {
+        const ge = modGlobals[gIdx];
+        if (ge !== undefined && ge.mutable && ge.symType !== null) {
+          const freshG = freshOpaqueBv(s, prefix + "_cg" + String(gIdx), smtSortOfWasm(ge.symType));
+          if (freshG === null) {
+            return { ok: false, code: "prove-term-budget", message: "wasm callee global havoc term budget exceeded" };
+          }
+          s.globals.set(gIdx, { type: ge.symType, expr: freshG });
+        }
+      }
+    }
     if (retVal !== null) s.stack.push(retVal);
     return { ok: true, next: [s] };
   }
@@ -3085,10 +3628,11 @@ type WasmLowerCtx = {
   isMemory64: boolean;
   entryLocals: StackVal[];
   entryMem: string;
-  memBytes: number;
+  memBytes: U65;
   curState: WasmSymState;
   paramBindings: Map<string, string>;
   retBindings: Map<string, string>;
+  retExprs: Map<string, SpecExpr>;
   letTerms: Map<string, string>;
   vars: Map<string, string>;
   quantAddrs: Map<string, string>;
@@ -3452,11 +3996,39 @@ function readLocalAs(
   return coerceBv(v.expr, fromW, sortWidth(targetSort));
 }
 
+function readV128Local(locals: readonly StackVal[], locName: string): string | null {
+  const idx = parseCanonicalWasmLocalIndex(locName);
+  if (idx === null) return null;
+  const v = locals[idx];
+  if (v === undefined || v.type !== "v128") return null;
+  if (v.expr.length > 0) return v.expr;
+  if (v.lanes32 !== undefined && v.lanes32.length === 4) {
+    return "(concat " + (v.lanes32[3] as string) + " (concat " + (v.lanes32[2] as string) + " (concat " + (v.lanes32[1] as string) + " " + (v.lanes32[0] as string) + ")))";
+  }
+  return packLanes(lanesOf(v));
+}
+
+function readWasmRetSlotAs(st: WasmSymState, locName: string, targetSort: SpecSort): string | null {
+  const retIdx = parseCanonicalWasmRetIndex(locName);
+  if (retIdx === null || st.loc.kind !== "returned") return null;
+  const rv =
+    st.returnedValues !== undefined && st.returnedValues !== null
+      ? (st.returnedValues[retIdx] ?? null)
+      : retIdx === 0
+        ? st.returned
+        : null;
+  if (rv === null) return null;
+  if (!wasmTypeMatchesSpecSort(rv.type, targetSort)) return null;
+  if (targetSort === "f32" || targetSort === "f64") return rv.expr;
+  const fromW = rv.type === "i32" ? 32 : 64;
+  if (targetSort === "bool") return "(not (= " + rv.expr + " " + (rv.type === "i32" ? bv32(0) : bv64Int(0)) + "))";
+  return coerceBv(rv.expr, fromW, sortWidth(targetSort));
+}
+
 function exprSort(expr: SpecExpr, spec: RoutineSpec): SpecSort {
   switch (expr.op) {
     case "entry_reg":
-      // `entry_reg` is an x86-64 hints-only reference; wasm hints never carry one.
-      return "u64";
+      return expr.sort;
     case "param": {
       const p = findParam(spec, expr.name);
       return p !== null && (p.kind === "int" || p.kind === "float") ? p.sort : "u64";
@@ -3580,8 +4152,7 @@ function lowerWasmExpr(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
 function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
   switch (expr.op) {
     case "entry_reg":
-      // Fail closed: only the x86-64 prover models entry-register references.
-      return null;
+      return readLocalAs(ctx.entryLocals, expr.name, expr.sort, ctx.isMemory64);
     case "param": {
       const p = findParam(ctx.spec, expr.name);
       const binding = ctx.paramBindings.get(expr.name);
@@ -3590,8 +4161,13 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
     }
     case "result": {
       const r = findResult(ctx.spec, expr.name);
+      if (r === null) return null;
+      const retExpr = ctx.retExprs.get(expr.name);
+      if (retExpr !== undefined) {
+        return lowerWasmExpr(retExpr, ctx);
+      }
       const retLoc = ctx.retBindings.get(expr.name);
-      if (r === null || retLoc === undefined) return null;
+      if (retLoc === undefined) return null;
       const retIdx = parseCanonicalWasmRetIndex(retLoc);
       if (retIdx !== null) {
         const rv =
@@ -3607,7 +4183,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
         if (r.sort === "bool") return "(not (= " + rv.expr + " " + bv32(0) + "))";
         return coerceBv(rv.expr, fromW, sortWidth(r.sort));
       }
-      return readLocalAs(ctx.curState.locals, retLoc, r.sort);
+      return readLocalAs(ctx.curState.locals, retLoc, r.sort, ctx.isMemory64);
     }
     case "var": return ctx.vars.get(expr.name) ?? null;
     case "let": return ctx.letTerms.get(expr.name) ?? null;
@@ -3736,7 +4312,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
           const base66 = "((_ zero_extend 2) " + base64 + ")";
           const endOff66 = "(bvadd " + off66 + " " + bv66Int(expr.width) + ")";
           const endAddr66 = "(bvadd " + base66 + " " + endOff66 + ")";
-          const memCheck = "(bvule " + endAddr66 + " " + bv66Int(ctx.memBytes) + ")";
+          const memCheck = "(bvule " + endAddr66 + " " + memBytesBv66(ctx.memBytes) + ")";
           if (!chargeWasmChars(ctx.termBudget, memCheck.length)) return false;
           const checks: string[] = [memCheck];
           const endOff128 = "((_ zero_extend 62) " + endOff66 + ")";
@@ -3783,7 +4359,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
         const base65 = "((_ zero_extend 33) " + base32 + ")";
         const endOff65 = "(bvadd " + off65 + " " + bv65Int(expr.width) + ")";
         const endAddr65 = "(bvadd " + base65 + " " + endOff65 + ")";
-        const memCheck = "(bvule " + endAddr65 + " " + bv65Int(ctx.memBytes) + ")";
+        const memCheck = "(bvule " + endAddr65 + " " + memBytesBv65(ctx.memBytes) + ")";
         if (!chargeWasmChars(ctx.termBudget, memCheck.length)) return false;
         const checks: string[] = [memCheck];
         const endOff128 = "((_ zero_extend 63) " + endOff65 + ")";
@@ -3967,7 +4543,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       const len66 = "((_ zero_extend 2) " + len64 + ")";
       const wLo66 = "(bvadd " + base66 + " " + off66 + ")";
       const wHi66 = "(bvadd " + wLo66 + " " + len66 + ")";
-      const memCheck = "(bvule " + wHi66 + " " + bv66Int(ctx.memBytes) + ")";
+      const memCheck = "(bvule " + wHi66 + " " + memBytesBv66(ctx.memBytes) + ")";
       if (!chargeWasmChars(ctx.termBudget, memCheck.length)) return null;
       const rangeChecks: string[] = [memCheck];
       const ptrParam = findParam(ctx.spec, expr.ptr);
@@ -3987,15 +4563,63 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       const postByte = selectPostByte(ctx.curState.mem, fa, ctx.isMemory64, ctx.conditionalPostHavoc);
       return "(forall ((" + fa + " " + faSort + ")) (=> (or (bvult " + fa66 + " " + wLo66 + ") (bvuge " + fa66 + " " + wHi66 + ")) (= " + postByte + " (select " + ctx.entryMem + " " + fa + "))))";
     }
-    case "reg":
-      return readLocalAs(ctx.curState.locals, expr.name, expr.sort);
+    case "reg": {
+      if (parseCanonicalWasmRetIndex(expr.name) !== null) {
+        return readWasmRetSlotAs(ctx.curState, expr.name, expr.sort);
+      }
+      return readLocalAs(ctx.curState.locals, expr.name, expr.sort, ctx.isMemory64);
+    }
     case "flag":
-    case "vec_broadcast_eq":
-    case "vec_eq":
-    case "vec_lane":
-    case "vec_lane_sum":
-    case "vec4f_lane":
       return null;
+    case "vec_broadcast_eq": {
+      const vecTerm = readV128Local(ctx.curState.locals, expr.reg);
+      if (vecTerm === null) return null;
+      const val = lowerWasmExpr(expr.value, ctx);
+      if (val === null) return null;
+      const valSort = exprSort(expr.value, ctx.spec);
+      const byteTerm = valSort === "u8" ? val : "((_ extract 7 0) " + val + ")";
+      const parts: string[] = [];
+      for (let i = 0; i < 16; i++) parts.push(byteTerm);
+      return "(= " + vecTerm + " " + packLanes(parts) + ")";
+    }
+    case "vec_eq": {
+      if (!/^[0-9a-fA-F]{32}$/.test(expr.hex)) return null;
+      const vecTerm = readV128Local(ctx.curState.locals, expr.reg);
+      if (vecTerm === null) return null;
+      return "(= " + vecTerm + " #x" + expr.hex.toLowerCase() + ")";
+    }
+    case "vec_lane": {
+      const vecTerm = readV128Local(ctx.curState.locals, expr.reg);
+      if (vecTerm === null) return null;
+      const maxLanes = 128 / expr.laneBits;
+      if (!Number.isInteger(expr.index) || expr.index < 0 || expr.index >= maxLanes) return null;
+      const loBit = expr.index * expr.laneBits;
+      const hiBit = loBit + expr.laneBits - 1;
+      const raw = "((_ extract " + String(hiBit) + " " + String(loBit) + ") " + vecTerm + ")";
+      if (expr.laneBits === 16) return "((_ zero_extend 16) " + raw + ")";
+      return raw;
+    }
+    case "vec_lane_sum": {
+      const vecTerm = readV128Local(ctx.curState.locals, expr.reg);
+      if (vecTerm === null) return null;
+      const nLanes = 128 / expr.laneBits;
+      let sum = bv64Int(0);
+      for (let i = 0; i < nLanes; i++) {
+        const loBit = i * expr.laneBits;
+        const hiBit = loBit + expr.laneBits - 1;
+        const lane = "((_ extract " + String(hiBit) + " " + String(loBit) + ") " + vecTerm + ")";
+        const ext = expr.laneBits === 64 ? lane : "((_ zero_extend " + String(64 - expr.laneBits) + ") " + lane + ")";
+        sum = i === 0 ? ext : "(bvadd " + sum + " " + ext + ")";
+      }
+      return sum;
+    }
+    case "vec4f_lane": {
+      const x = lowerWasmExpr(expr.x, ctx);
+      if (x === null) return null;
+      const loBit = expr.lane * 32;
+      const hiBit = loBit + 31;
+      return "((_ extract " + String(hiBit) + " " + String(loBit) + ") " + x + ")";
+    }
     case "fp_bin":
     case "fp_fma":
     case "fp_un":
@@ -4015,6 +4639,203 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
           return sym;
         },
       );
+  }
+}
+
+function u64LitWasm(n: number): SpecExpr {
+  const lo = n >>> 0;
+  const hi = Math.floor(n / 4_294_967_296) >>> 0;
+  return { op: "lit", sort: "u64", raw: String(n), value: { lo, hi, bit64: 0 }, boolValue: false };
+}
+
+function substVarWasm(expr: SpecExpr, name: string, replacement: SpecExpr): SpecExpr {
+  switch (expr.op) {
+    case "var":
+      return expr.name === name ? replacement : expr;
+    case "param":
+    case "result":
+    case "let":
+    case "acc":
+    case "elem":
+    case "elem2":
+    case "lit":
+    case "mem_unchanged_all":
+    case "reg":
+    case "entry_reg":
+    case "flag":
+    case "vec_eq":
+    case "vec_lane":
+    case "vec_lane_sum":
+      return expr;
+    case "bin":
+      return { op: "bin", binOp: expr.binOp, a: substVarWasm(expr.a, name, replacement), b: substVarWasm(expr.b, name, replacement) };
+    case "bitnot":
+      return { op: "bitnot", x: substVarWasm(expr.x, name, replacement) };
+    case "zext":
+      return { op: "zext", target: expr.target, x: substVarWasm(expr.x, name, replacement) };
+    case "sext":
+      return { op: "sext", target: expr.target, x: substVarWasm(expr.x, name, replacement) };
+    case "trunc":
+      return { op: "trunc", target: expr.target, x: substVarWasm(expr.x, name, replacement) };
+    case "cmp":
+      return { op: "cmp", cmpOp: expr.cmpOp, a: substVarWasm(expr.a, name, replacement), b: substVarWasm(expr.b, name, replacement) };
+    case "and":
+      return { op: "and", args: expr.args.map((a) => substVarWasm(a, name, replacement)) };
+    case "or":
+      return { op: "or", args: expr.args.map((a) => substVarWasm(a, name, replacement)) };
+    case "not":
+      return { op: "not", x: substVarWasm(expr.x, name, replacement) };
+    case "ite":
+      return {
+        op: "ite",
+        cond: substVarWasm(expr.cond, name, replacement),
+        thenExpr: substVarWasm(expr.thenExpr, name, replacement),
+        elseExpr: substVarWasm(expr.elseExpr, name, replacement),
+      };
+    case "load":
+      return { op: "load", width: expr.width, mem: expr.mem, ptr: expr.ptr, off: substVarWasm(expr.off, name, replacement) };
+    case "frame_outside":
+      return {
+        op: "frame_outside",
+        ptr: expr.ptr,
+        off: substVarWasm(expr.off, name, replacement),
+        len: substVarWasm(expr.len, name, replacement),
+      };
+    case "fold_at":
+      return { op: "fold_at", name: expr.name, index: substVarWasm(expr.index, name, replacement) };
+    case "vec_broadcast_eq":
+      return { op: "vec_broadcast_eq", reg: expr.reg, value: substVarWasm(expr.value, name, replacement) };
+    case "fp_bin":
+      return {
+        op: "fp_bin",
+        fpOp: expr.fpOp,
+        sort: expr.sort,
+        rm: expr.rm,
+        a: substVarWasm(expr.a, name, replacement),
+        b: substVarWasm(expr.b, name, replacement),
+      };
+    case "fp_fma":
+      return {
+        op: "fp_fma",
+        sort: expr.sort,
+        rm: expr.rm,
+        a: substVarWasm(expr.a, name, replacement),
+        b: substVarWasm(expr.b, name, replacement),
+        c: substVarWasm(expr.c, name, replacement),
+      };
+    case "fp_un":
+      return { op: "fp_un", fpOp: expr.fpOp, sort: expr.sort, rm: expr.rm, x: substVarWasm(expr.x, name, replacement) };
+    case "fp_cmp":
+      return { op: "fp_cmp", cmpOp: expr.cmpOp, sort: expr.sort, a: substVarWasm(expr.a, name, replacement), b: substVarWasm(expr.b, name, replacement) };
+    case "fp_pred":
+      return { op: "fp_pred", pred: expr.pred, sort: expr.sort, x: substVarWasm(expr.x, name, replacement) };
+    case "fp_cast":
+      return { op: "fp_cast", kind: expr.kind, fromSort: expr.fromSort, toSort: expr.toSort, rm: expr.rm, x: substVarWasm(expr.x, name, replacement) };
+    case "vec4f_lane":
+      return { op: "vec4f_lane", lane: expr.lane, x: substVarWasm(expr.x, name, replacement) };
+    case "quant": {
+      if (expr.varName === name) return expr;
+      return {
+        op: "quant",
+        quant: expr.quant,
+        varName: expr.varName,
+        lo: substVarWasm(expr.lo, name, replacement),
+        hi: substVarWasm(expr.hi, name, replacement),
+        body: substVarWasm(expr.body, name, replacement),
+      };
+    }
+  }
+}
+
+/**
+ * Sound goal-side quantifier unrolling (`forall_stride` / per-invariant `unroll`),
+ * matching `smt-x64.ts` and `smt-arm64.ts`: splits `[lo, hi)` into `[lo, max(lo, hi - stride))`
+ * plus `stride` guarded tail instances `[hi - stride, hi)`.
+ */
+function unrollForallGoalsWasm(expr: SpecExpr, stride: number): SpecExpr {
+  switch (expr.op) {
+    case "quant": {
+      const strideLit = u64LitWasm(stride);
+      const prefixHi: SpecExpr = {
+        op: "ite",
+        cond: { op: "cmp", cmpOp: "ule", a: strideLit, b: expr.hi },
+        thenExpr: { op: "bin", binOp: "sub", a: expr.hi, b: strideLit },
+        elseExpr: expr.lo,
+      };
+      if (expr.quant === "exists") {
+        const prefix: SpecExpr = {
+          op: "quant",
+          quant: "exists",
+          varName: expr.varName,
+          lo: expr.lo,
+          hi: prefixHi,
+          body: unrollForallGoalsWasm(expr.body, stride),
+        };
+        const parts: SpecExpr[] = [prefix];
+        for (let k = 0; k < stride; k++) {
+          const at: SpecExpr = {
+            op: "bin",
+            binOp: "sub",
+            a: { op: "bin", binOp: "add", a: expr.hi, b: u64LitWasm(k) },
+            b: strideLit,
+          };
+          const inRange: SpecExpr = {
+            op: "and",
+            args: [
+              { op: "cmp", cmpOp: "ule", a: expr.lo, b: at },
+              { op: "cmp", cmpOp: "ult", a: at, b: expr.hi },
+            ],
+          };
+          parts.push({ op: "and", args: [inRange, substVarWasm(expr.body, expr.varName, at)] });
+        }
+        return { op: "or", args: parts };
+      }
+      const prefix: SpecExpr = {
+        op: "quant",
+        quant: "forall",
+        varName: expr.varName,
+        lo: expr.lo,
+        hi: prefixHi,
+        body: unrollForallGoalsWasm(expr.body, stride),
+      };
+      const parts: SpecExpr[] = [prefix];
+      for (let k = 0; k < stride; k++) {
+        const at: SpecExpr = {
+          op: "bin",
+          binOp: "sub",
+          a: { op: "bin", binOp: "add", a: expr.hi, b: u64LitWasm(k) },
+          b: strideLit,
+        };
+        const inRange: SpecExpr = {
+          op: "and",
+          args: [
+            { op: "cmp", cmpOp: "ule", a: expr.lo, b: at },
+            { op: "cmp", cmpOp: "ult", a: at, b: expr.hi },
+          ],
+        };
+        parts.push({ op: "or", args: [{ op: "not", x: inRange }, substVarWasm(expr.body, expr.varName, at)] });
+      }
+      return { op: "and", args: parts };
+    }
+    case "and":
+      return { op: "and", args: expr.args.map((a) => unrollForallGoalsWasm(a, stride)) };
+    case "or":
+      return { op: "or", args: expr.args.map((a) => unrollForallGoalsWasm(a, stride)) };
+    case "not":
+      return { op: "not", x: unrollForallGoalsWasm(expr.x, stride) };
+    case "ite":
+      return {
+        op: "ite",
+        cond: unrollForallGoalsWasm(expr.cond, stride),
+        thenExpr: unrollForallGoalsWasm(expr.thenExpr, stride),
+        elseExpr: unrollForallGoalsWasm(expr.elseExpr, stride),
+      };
+    case "bin":
+      return { op: "bin", binOp: expr.binOp, a: unrollForallGoalsWasm(expr.a, stride), b: unrollForallGoalsWasm(expr.b, stride) };
+    case "cmp":
+      return { op: "cmp", cmpOp: expr.cmpOp, a: unrollForallGoalsWasm(expr.a, stride), b: unrollForallGoalsWasm(expr.b, stride) };
+    default:
+      return expr;
   }
 }
 
@@ -4106,7 +4927,7 @@ function tryMergePureWasmIfDiamond(
   insns: readonly WasmInsn[],
   cfg: CfgMap,
   stopIndices: Set<number>,
-  memBytes: number,
+  memBytes: U65,
   funcResultCount: number,
   modTypes: readonly WasmFuncType[],
   prefix: string,
@@ -4115,6 +4936,7 @@ function tryMergePureWasmIfDiamond(
   conditionalMode: boolean,
   relyGuarantee: WasmRelyGuaranteeSpec | null,
   wasmCallees: ReadonlyMap<number, WasmCalleeSummaryHint> | null,
+  modGlobals: readonly WasmGlobalEntry[] = [],
 ): { matched: false } | { matched: true; result: { ok: true; next: WasmSymState[] } | { ok: false; code: string; message: string } } {
   const ins = insns[curIdx] as WasmInsn;
   const endIdx = cfg.endOf.get(curIdx);
@@ -4158,7 +4980,7 @@ function tryMergePureWasmIfDiamond(
   for (let k = curIdx + 1; k < thenEnd; k++) {
     const r = stepWasmInsn(
       tSt, k, insns, cfg, memBytes, funcResultCount, modTypes, prefix, isMemory64,
-      false, false, "main", false, fpModel, conditionalMode, relyGuarantee, wasmCallees,
+      false, false, "main", false, fpModel, conditionalMode, relyGuarantee, wasmCallees, modGlobals,
     );
     if (!r.ok) return { matched: true, result: r };
     if (r.next.length !== 1) return { matched: false };
@@ -4182,7 +5004,7 @@ function tryMergePureWasmIfDiamond(
     for (let k = elseIdx + 1; k < endIdx; k++) {
       const r = stepWasmInsn(
         fSt, k, insns, cfg, memBytes, funcResultCount, modTypes, prefix, isMemory64,
-        false, false, "main", false, fpModel, conditionalMode, relyGuarantee, wasmCallees,
+        false, false, "main", false, fpModel, conditionalMode, relyGuarantee, wasmCallees, modGlobals,
       );
       if (!r.ok) return { matched: true, result: r };
       if (r.next.length !== 1) return { matched: false };
@@ -4370,7 +5192,7 @@ function buildWasmStaticSuccs(insns: readonly WasmInsn[], cfg: CfgMap): number[]
 }
 
 function isPureWasmTempAssert(a: string, prefix: string): boolean {
-  return a.startsWith("(= " + prefix + "_t") || a.startsWith("(forall ((fa ");
+  return a.startsWith("(= " + prefix + "_t") || a.startsWith("(forall ((fa ") || a.startsWith("(forall ((ca ");
 }
 
 function mergeWasmStackVals(
@@ -4563,6 +5385,24 @@ function mergeWasmStateGroup(
       }
     }
   }
+  if (first.globals !== undefined && first.globals.size > 0) {
+    const mergedGlobals = new Map<number, StackVal>();
+    for (const [gIdx] of first.globals.entries()) {
+      const vals: StackVal[] = [];
+      for (let i = 0; i < k; i++) {
+        const gs = (states[i] as WasmSymState).globals;
+        const gv = gs !== undefined ? gs.get(gIdx) : undefined;
+        if (gv === undefined) {
+          return { ok: false, code: "prove-lower-error", message: `inconsistent global ${String(gIdx)} across CFG merge` };
+        }
+        vals.push(gv);
+      }
+      const mv = mergeWasmStackVals(merged, guards, vals, prefix);
+      if (mv === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during CFG merge" };
+      mergedGlobals.set(gIdx, mv);
+    }
+    merged.globals = mergedGlobals;
+  }
   if (first.loc.kind === "returned") {
     if (funcResultCount === 1 && first.returned !== null) {
       const vals: StackVal[] = [];
@@ -4747,7 +5587,7 @@ function runWasmAcyclic(
   cfg: CfgMap,
   start: WasmSymState,
   stopIndices: Set<number>,
-  memBytes: number,
+  memBytes: U65,
   funcResultCount: number,
   modTypes: readonly WasmFuncType[],
   prefix: string,
@@ -4760,6 +5600,7 @@ function runWasmAcyclic(
   conditionalMode: boolean = false,
   relyGuarantee: WasmRelyGuaranteeSpec | null = null,
   wasmCallees: ReadonlyMap<number, WasmCalleeSummaryHint> | null = null,
+  modGlobals: readonly WasmGlobalEntry[] = [],
 ):
   | {
       ok: true;
@@ -4845,6 +5686,7 @@ function runWasmAcyclic(
               conditionalMode,
               relyGuarantee,
               wasmCallees,
+              modGlobals,
             );
             if (mergedIf.matched) {
               stepped = mergedIf.result;
@@ -4867,6 +5709,7 @@ function runWasmAcyclic(
                 conditionalMode,
                 relyGuarantee,
                 wasmCallees,
+                modGlobals,
               );
             }
           } else {
@@ -4888,6 +5731,7 @@ function runWasmAcyclic(
               conditionalMode,
               relyGuarantee,
               wasmCallees,
+              modGlobals,
             );
           }
           if (!stepped.ok) return stepped;
@@ -5024,6 +5868,7 @@ function runWasmAcyclic(
         conditionalMode,
         relyGuarantee,
         wasmCallees,
+        modGlobals,
       );
       if (mergedIf.matched) {
         stepped = mergedIf.result;
@@ -5046,6 +5891,7 @@ function runWasmAcyclic(
           conditionalMode,
           relyGuarantee,
           wasmCallees,
+          modGlobals,
         );
       }
     } else {
@@ -5067,6 +5913,7 @@ function runWasmAcyclic(
         conditionalMode,
         relyGuarantee,
         wasmCallees,
+        modGlobals,
       );
     }
     if (!stepped.ok) return stepped;
@@ -5109,10 +5956,11 @@ export function buildWasmBindings(
   resultTypes: readonly WasmSymType[],
   localTypes: readonly WasmSymType[],
   isMemory64: boolean = false,
-): { ok: true; paramBindings: Map<string, string>; retBindings: Map<string, string> } | { ok: false; code: string; message: string } {
+): { ok: true; paramBindings: Map<string, string>; retBindings: Map<string, string>; retExprs: Map<string, SpecExpr> } | { ok: false; code: string; message: string } {
   const resultCount = resultTypes.length;
   const hintParamMap = new Map<string, string>();
   const hintRetMap = new Map<string, string>();
+  const retExprs = new Map<string, SpecExpr>();
   if (hints !== null) {
     for (let i = 0; i < hints.regBindings.length; i++) {
       const rb = hints.regBindings[i] as ProofHints["regBindings"][number];
@@ -5135,6 +5983,19 @@ export function buildWasmBindings(
         };
       }
       hintRetMap.set(rb.result, rb.loc);
+    }
+    if (hints.retExprs !== undefined && hints.retExprs.length > 0) {
+      if (spec.contractId !== null) {
+        return {
+          ok: false,
+          code: "prove-invalid-bindings",
+          message: "ret_exprs is forbidden on contract-backed routines",
+        };
+      }
+      for (let i = 0; i < hints.retExprs.length; i++) {
+        const re = hints.retExprs[i] as (typeof hints.retExprs)[number];
+        retExprs.set(re.result, re.expr);
+      }
     }
   }
 
@@ -5204,6 +6065,16 @@ export function buildWasmBindings(
   const usedRets = new Map<string, string>();
   for (let i = 0; i < spec.returns.length; i++) {
     const r = spec.returns[i] as SpecResult;
+    if (retExprs.has(r.name)) {
+      if (hintRetMap.has(r.name)) {
+        return {
+          ok: false,
+          code: "prove-duplicate-reg-binding",
+          message: `result '${r.name}' cannot appear in both ret_bindings and ret_exprs`,
+        };
+      }
+      continue;
+    }
     const hintLoc = hintRetMap.get(r.name);
     let chosen: string;
     if (hintLoc !== undefined) {
@@ -5272,7 +6143,7 @@ export function buildWasmBindings(
     usedRets.set(chosen, r.name);
     retBindings.set(r.name, chosen);
   }
-  return { ok: true, paramBindings, retBindings };
+  return { ok: true, paramBindings, retBindings, retExprs };
 }
 
 function makeVc(name: string, kind: SmtVcKind, lines: string[], qfPartsLines?: string[][], exactConjunctSplit?: boolean): SmtVc {
@@ -5584,8 +6455,13 @@ function emitWasmProofVcsImpl(
   if (isMemory64 && hasMemory0 && !mem0Is64) {
     return { ok: false, code: "prove-unsupported-target", message: "wasm64 prover requires a memory64 linear memory (got memory32)" };
   }
-  if (isMemory64 && (memPagesHi !== 0 || memPages > 65536)) {
-    return { ok: false, code: "prove-invalid-module", message: `wasm64 memory initial size exceeds portable 65536-page (4 GiB) ceiling` };
+  const memBytes = wasmMemPagesToBytesU65(memPages >>> 0, memPagesHi >>> 0);
+  if (memBytes === null) {
+    return {
+      ok: false,
+      code: "prove-invalid-module",
+      message: "wasm64 memory initial size exceeds W3C Memory64 2^48-page (2^64-byte) architectural limit",
+    };
   }
   const body = resolved.body;
   const funcType = resolved.funcType;
@@ -5605,7 +6481,6 @@ function emitWasmProofVcsImpl(
     }
   }
 
-  const memBytes = memPages * WASM_PAGE_BYTES;
   const memSort = isMemory64 ? "(Array (_ BitVec 64) (_ BitVec 8))" : "(Array (_ BitVec 32) (_ BitVec 8))";
   const cfg = buildCfgMap(body.insns);
   if (cfg === null) {
@@ -5645,6 +6520,33 @@ function emitWasmProofVcsImpl(
     }
   }
   baseHeader.push("(declare-const w0_mem " + memSort + ")");
+  const modGlobals = resolveWasmGlobals(mod, fpModel);
+  const symGlobalIndices: number[] = [];
+  const seenSymGlobal = new Set<number>();
+  let bodyHasCall = false;
+  for (let i = 0; i < body.insns.length; i++) {
+    const ins = body.insns[i] as WasmInsn;
+    if (ins.mnemonic === "call" || ins.mnemonic === "call_indirect" || ins.mnemonic === "return_call" || ins.mnemonic === "return_call_indirect") {
+      bodyHasCall = true;
+    } else if (ins.mnemonic === "global.get" && ins.imm.kind === "u32") {
+      const gIdx = ins.imm.value;
+      const ge = modGlobals[gIdx];
+      if (ge !== undefined && ge.symType !== null && ge.constVal === null && !seenSymGlobal.has(gIdx)) {
+        seenSymGlobal.add(gIdx);
+        symGlobalIndices.push(gIdx);
+      }
+    }
+  }
+  const entryGlobals = symGlobalIndices.length > 0 ? new Map<number, StackVal>() : undefined;
+  if (entryGlobals !== undefined) {
+    for (let i = 0; i < symGlobalIndices.length; i++) {
+      const gIdx = symGlobalIndices[i] as number;
+      const ge = modGlobals[gIdx] as WasmGlobalEntry;
+      const sym = "w0_global_" + String(gIdx);
+      baseHeader.push("(declare-const " + sym + " " + smtSortOfWasm(ge.symType as WasmSymType) + ")");
+      entryGlobals.set(gIdx, { type: ge.symType as WasmSymType, expr: sym });
+    }
+  }
   let conditionalPostHavoc: WasmConditionalPostHavoc | null = null;
   if (conditionalMode && ownership !== null) {
     baseHeader.push("(declare-const w_other_mem " + memSort + ")");
@@ -5666,7 +6568,7 @@ function emitWasmProofVcsImpl(
 
   const bindings = buildWasmBindings(spec, hints, funcType.params.length, resultTypes, localTypes, isMemory64);
   if (!bindings.ok) return bindings;
-  const { paramBindings, retBindings } = bindings;
+  const { paramBindings, retBindings, retExprs } = bindings;
 
   // Resolve invariant offsets (accepts insn index OR byte offset inside body.insns!)
   const invByIdx = new Map<number, HintInvariant>();
@@ -5706,6 +6608,7 @@ function emitWasmProofVcsImpl(
   const entryState: WasmSymState = {
     loc: { kind: "at", idx: 0 },
     locals: entryLocals.slice(),
+    ...(entryGlobals !== undefined ? { globals: new Map<number, StackVal>(entryGlobals) } : {}),
     stack: [],
     frames: [{ kind: "func", startIdx: -1, elseIdx: -1, endIdx: funcEndIdx, stackHeight: 0, arity: funcType.results.length }],
     mem: "w0_mem",
@@ -5742,6 +6645,7 @@ function emitWasmProofVcsImpl(
     curState: entryState,
     paramBindings,
     retBindings,
+    retExprs,
     letTerms: new Map<string, string>(),
     vars: new Map<string, string>(),
     quantAddrs: new Map<string, string>(),
@@ -6042,9 +6946,15 @@ function emitWasmProofVcsImpl(
     };
     const clauses: string[] = [];
     for (let i = 0; i < st.trapChecks.length; i++) clauses.push(st.trapChecks[i] as string);
+    const postStride =
+      hints !== null && hints.forallStride !== undefined && hints.forallStride !== null
+        ? hints.forallStride
+        : null;
     if (!eraseOnly) {
       for (let i = 0; i < spec.ensures.length; i++) {
-        const c = lowerWasmExpr(spec.ensures[i] as SpecExpr, ctx);
+        const rawEnsure = spec.ensures[i] as SpecExpr;
+        const ensure = postStride === null ? rawEnsure : unrollForallGoalsWasm(rawEnsure, postStride);
+        const c = lowerWasmExpr(ensure, ctx);
         if (c === null) return null;
         clauses.push(c);
       }
@@ -6087,6 +6997,7 @@ function emitWasmProofVcsImpl(
     vcAsserts: string[],
     vcCache: Map<string, string>,
     vcSpanId: { n: number },
+    unrollGoals: boolean = false,
   ): string | null {
     const divObls: string[] = [];
     const ctx: WasmLowerCtx = {
@@ -6103,7 +7014,14 @@ function emitWasmProofVcsImpl(
       spanTermCache: vcCache,
       nextSpanId: vcSpanId,
     };
-    const e = lowerWasmExpr(inv.expr, ctx);
+    const invStride =
+      inv.unroll !== undefined && inv.unroll !== null
+        ? inv.unroll
+        : hints !== null && hints.forallStride !== undefined && hints.forallStride !== null
+          ? hints.forallStride
+          : null;
+    const exprToLower = unrollGoals && invStride !== null ? unrollForallGoalsWasm(inv.expr, invStride) : inv.expr;
+    const e = lowerWasmExpr(exprToLower, ctx);
     if (e === null) return null;
     if (divObls.length === 0) return e;
     return "(and " + e + " " + divObls.join(" ") + ")";
@@ -6167,6 +7085,7 @@ function emitWasmProofVcsImpl(
     conditionalMode,
     relyGuarantee,
     activeWasmCallees,
+    modGlobals,
   );
   if (!entryRun.ok) return entryRun;
 
@@ -6278,7 +7197,7 @@ function emitWasmProofVcsImpl(
       const dstIdx = ex.loc.idx;
       const inv = invByIdx.get(dstIdx);
       if (inv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at insn ${String(dstIdx)}` };
-      const invTerm = lowerInv(inv, ex, vcBudget, vcDecls, vcAsserts, new Map<string, string>(ctxBase.spanTermCache), { n: ctxBase.nextSpanId.n });
+      const invTerm = lowerInv(inv, ex, vcBudget, vcDecls, vcAsserts, new Map<string, string>(ctxBase.spanTermCache), { n: ctxBase.nextSpanId.n }, true);
       if (invTerm === null) {
         return vcBudget.remaining < 0
           ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering invariant at insn ${String(dstIdx)}` }
@@ -6424,10 +7343,23 @@ function emitWasmProofVcsImpl(
       }
       const lpMem = pfx + "_mem";
       lpDecls.push("(declare-const " + lpMem + " " + memSort + ")");
+      const lpGlobals = entryGlobals !== undefined ? new Map<number, StackVal>(entryGlobals) : undefined;
+      if (lpGlobals !== undefined && bodyHasCall) {
+        for (let gi = 0; gi < symGlobalIndices.length; gi++) {
+          const gIdx = symGlobalIndices[gi] as number;
+          const ge = modGlobals[gIdx] as WasmGlobalEntry;
+          if (ge.mutable && ge.symType !== null) {
+            const gSym = pfx + "_global_" + String(gIdx);
+            lpDecls.push("(declare-const " + gSym + " " + smtSortOfWasm(ge.symType) + ")");
+            lpGlobals.set(gIdx, { type: ge.symType, expr: gSym });
+          }
+        }
+      }
       const cutBudget = { remaining: MAX_TERM_CHARS };
       const lpState: WasmSymState = {
         loc: { kind: "at", idx: cutIdx },
         locals: lpLocals,
+        ...(lpGlobals !== undefined ? { globals: lpGlobals } : {}),
         stack: [],
         frames: cutFrames,
         mem: lpMem,
@@ -6490,6 +7422,7 @@ function emitWasmProofVcsImpl(
         conditionalMode,
         relyGuarantee,
         activeWasmCallees,
+        modGlobals,
       );
       if (!lpRun.ok) return lpRun;
       const targets = new Set<number>();
@@ -6560,7 +7493,7 @@ function emitWasmProofVcsImpl(
         const dstIdx = ex.loc.idx;
         const dstInv = invByIdx.get(dstIdx);
         if (dstInv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at insn ${String(dstIdx)}` };
-        const postInv = lowerInv(dstInv, ex, vcBudget, vcDecls, vcAsserts, vcSpanCache, vcSpanId);
+        const postInv = lowerInv(dstInv, ex, vcBudget, vcDecls, vcAsserts, vcSpanCache, vcSpanId, true);
         if (postInv === null) {
           return vcBudget.remaining < 0
             ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering invariant at insn ${String(dstIdx)}` }
