@@ -360,10 +360,13 @@
       "files": {
         "intent.md": "sha256:613dcec16397f8e11acc1b1d4bb2fa55c6504875e9bb1484cec2ee1e959d3f7d",
         "wasm32/code.hex": "sha256:b12635a539b4f967228f24713cf0d5414b9d6a7750bc865fe95ec9b84eeb7887",
+        "wasm32/proof.json": "sha256:7a7b3d365087a97d6072e187e156e27021d5cfe4e8dc06da697de748cdb5a35b",
+        "wasm32/spec.json": "sha256:bfa2fe02796f47c0e402a88130b21baee12f2667cd68a4d362e150707cff99e8",
         "wasm32/tests/public.json": "sha256:e37cd2d874946002b21a71b3dea3f1320ae5b034c5f0c44a228d5af0e2679f79"
       },
-      "bundle_digest": "sha256:87dead153fa15e744e5aa5b1f5c5f12af29b5f68891d32d868fa430c9927967e",
-      "tests_digest": "sha256:dd4b4b4b3a6a011a25059b4cc9ada7b3d7ff543d5ebdaa6f487531f49e415477"
+      "bundle_digest": "sha256:2027b27e197704dd3efe03909eee1e897d77727a92aead93d3062f19107bb197",
+      "tests_digest": "sha256:dd4b4b4b3a6a011a25059b4cc9ada7b3d7ff543d5ebdaa6f487531f49e415477",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires num_pts <= 64 and disjoint dst/pts): bins in {-1, n}, invalid bounds -> -1 + mem_unchanged_all, exact 2-point flat floor witness ((0,42)->(1,42), n=1 -> dst[0]=42, bins=1), and validation/segment/bin/step loop termination."
     }
   }
 }

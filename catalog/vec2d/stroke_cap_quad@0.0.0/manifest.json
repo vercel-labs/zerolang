@@ -348,10 +348,13 @@
       "files": {
         "intent.md": "sha256:31f4390f21f6eb6b79f7e0320176148097c187716960ecb4648f3c8b8708ad13",
         "wasm32/code.hex": "sha256:23407c8499131614db19f7f7d462b2a65721db8ed506aa092569df58b883a633",
+        "wasm32/proof.json": "sha256:8ee1593551502dd349ec0b7d27c632ac0f72cd3922646e88a4326328a640848b",
+        "wasm32/spec.json": "sha256:091b99d0228d907cc02fd4e109c15c5c824f2ae8c678acb8d1429038a606096c",
         "wasm32/tests/public.json": "sha256:3daefb9bcb00e29663aae14877a6cde97a19091c63fcd58720eb5d3dd4a5e76d"
       },
-      "bundle_digest": "sha256:3fce11bef23f1fe37d559c634fe5a0823f8e1e59bad6d609b05d816bdd1d8f77",
-      "tests_digest": "sha256:36103825c82782c27303c26dbe4b396e237bd9e983c7cfc79e15c4792cfafa2a"
+      "bundle_digest": "sha256:523c4f3f38226eeb663e50e1e5b4961fe1dfc6812ad0bd5aa95f19e5cdce6872",
+      "tests_digest": "sha256:36103825c82782c27303c26dbe4b396e237bd9e983c7cfc79e15c4792cfafa2a",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out/seg): nverts in {-1, 0, 4, 6}, invalid bounds -> -1 + mem_unchanged_all, exact unit horizontal butt-cap quad witness ((0,0)->(1,0), half_w=1, cap=0 -> V0=(0,-1), V1=(1,-1), V2=(1,1), V3=(0,1), nverts=4), and isqrt64/axis/div loop termination."
     }
   }
 }
