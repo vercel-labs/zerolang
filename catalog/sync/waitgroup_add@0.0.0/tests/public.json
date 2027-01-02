@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "add_three",
+      "buffers": {
+        "cnt": "0100000000000000"
+      },
+      "params": {
+        "cnt": {
+          "buffer": "cnt",
+          "offset": 0,
+          "len": 8
+        },
+        "delta": 3,
+        "is_done": 0
+      },
+      "returns": {
+        "new_count": 4
+      },
+      "post": {
+        "cnt": "0400000000000000"
+      }
+    },
+    {
+      "name": "done_to_zero",
+      "buffers": {
+        "cnt": "0200000000000000"
+      },
+      "params": {
+        "cnt": {
+          "buffer": "cnt",
+          "offset": 0,
+          "len": 8
+        },
+        "delta": 2,
+        "is_done": 1
+      },
+      "returns": {
+        "new_count": 0
+      },
+      "post": {
+        "cnt": "0000000000000000"
+      }
+    },
+    {
+      "name": "underflow_err",
+      "buffers": {
+        "cnt": "0100000000000000"
+      },
+      "params": {
+        "cnt": {
+          "buffer": "cnt",
+          "offset": 0,
+          "len": 8
+        },
+        "delta": 2,
+        "is_done": 1
+      },
+      "returns": {
+        "new_count": 2147483647
+      },
+      "post": {
+        "cnt": "0100000000000000"
+      }
+    },
+    {
+      "name": "overflow_err",
+      "buffers": {
+        "cnt": "fdffff7f00000000"
+      },
+      "params": {
+        "cnt": {
+          "buffer": "cnt",
+          "offset": 0,
+          "len": 8
+        },
+        "delta": 2,
+        "is_done": 0
+      },
+      "returns": {
+        "new_count": 2147483647
+      },
+      "post": {
+        "cnt": "fdffff7f00000000"
+      }
+    }
+  ]
+}

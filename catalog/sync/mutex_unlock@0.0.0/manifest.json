@@ -1,0 +1,261 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "sync",
+  "name": "mutex_unlock",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "sync/mutex_unlock",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "sync/mutex_unlock",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2+atomic",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0efe16163cff8b36a5a6966f9ead027f8387cfeef0534439f8f1690f75824678",
+        "code_bytes": 55,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "state",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 8
+              },
+              "align": 8,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 2
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 8192
+          }
+        }
+      },
+      "proof_notes": "Atomic x86_64 (zerolang-func-v2+atomic, align=8, stack_bytes=0): verified by verifyLeaf + verifyLeafIr (natural 8-byte alignment, bounded lock cmpxchg + pause CAS loop, full seq_cst/acq_rel barrier) and multithreaded native pthreads stress tests.",
+      "files": {
+        "intent.md": "sha256:5a7eef6c4676fe007b1366b233528aabc5606fb4f21e6ebdeaeff514b6fec86c",
+        "tests/public.json": "sha256:99bb1462abfa6a702837bcc532f2f7957e5e04daceca5e9781f102e2ed401e63",
+        "x86_64/code.hex": "sha256:697796ab7ae26dc7ce2448a31db3e6755d0362e79b9be9cbe6f0ccfe66f4263a"
+      },
+      "bundle_digest": "sha256:7d6f8c9a17401149527b1fa86958556c53e30a9001578fa12a78d70837ae2025",
+      "tests_digest": "sha256:ce19e6d69cf70e1908c9c5743b80bed690979189637a9445e7fbc531e29a38bd"
+    },
+    "arm64": {
+      "id": "sync-arm64/mutex_unlock",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "sync-arm64/mutex_unlock",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2+atomic",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:15cbba52813839938141931425a986da120e08fc6f0a0a18ec2fd8c0eb66e231",
+        "code_bytes": 72,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "state",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 8
+              },
+              "align": 8,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 2
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x4",
+            "x5",
+            "flags"
+          ],
+          "preserves": [
+            "x3",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 65536
+          }
+        }
+      },
+      "proof_notes": "Atomic arm64 (zerolang-func-arm64-v2+atomic, align=8, stack_bytes=0): verified by verifyLeaf + verifyLeafIr (natural 8-byte alignment, bounded ldaxr/stlxr + yield LL/SC loop, acquire-load / release-store ordering) and multithreaded native pthreads stress tests.",
+      "files": {
+        "arm64/code.hex": "sha256:c8687c8ff2bd92753203cc1d48357149f020952bf4dedb4fd9c96aea7baf0950",
+        "intent.md": "sha256:5a7eef6c4676fe007b1366b233528aabc5606fb4f21e6ebdeaeff514b6fec86c",
+        "tests/public.json": "sha256:99bb1462abfa6a702837bcc532f2f7957e5e04daceca5e9781f102e2ed401e63"
+      },
+      "bundle_digest": "sha256:e407fa144467cf8fd8b0c4f2cc7c70f0fe5502e214414828f72ad30fc4ed79ee",
+      "tests_digest": "sha256:ce19e6d69cf70e1908c9c5743b80bed690979189637a9445e7fbc531e29a38bd"
+    },
+    "wasm32": {
+      "id": "sync-wasm/mutex_unlock",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "sync-wasm/mutex_unlock",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:904df7bdb533529ac391d9d5a70a4bf405e50cc3fa04c572acd9137af7da3bf1",
+        "code_bytes": 110,
+        "export": "mutex_unlock",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "state",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, straight-line, unshared wasm32 linear memory): bit-exact memory-coupled state transition, bounds guard, and frame_outside safety matching wasm32/spec.json across all inputs.",
+      "files": {
+        "intent.md": "sha256:5a7eef6c4676fe007b1366b233528aabc5606fb4f21e6ebdeaeff514b6fec86c",
+        "wasm32/code.hex": "sha256:530d1838cf8c507bcb3551aacc5a8213f6d339a8b9257aa1e46801804fc59a35",
+        "wasm32/spec.json": "sha256:085885be87b29d72e8e5f7ccb7dd1b812c6aea6cd1f7e60b75f381d76ec5d8d5",
+        "wasm32/tests/public.json": "sha256:d09d17fca0293d0f271ce3775c245970bae51dae96230db2e32290e27fb0e0bb"
+      },
+      "bundle_digest": "sha256:9d9753c097cde299e817423c1100fb99e4869dd8226997fe0f1054b9a693e350",
+      "tests_digest": "sha256:3ad85d2b333ba228033f75ff6aadbd3a0c7f0d6c48e79e236234e4b53e9addd5"
+    }
+  }
+}

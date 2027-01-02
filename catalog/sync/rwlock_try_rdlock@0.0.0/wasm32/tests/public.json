@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "first_reader",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:64"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0100000000000000"
+        }
+      ]
+    },
+    {
+      "name": "second_reader",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0100000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:64"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0200000000000000"
+        }
+      ]
+    },
+    {
+      "name": "at_cap_refused",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "4000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:64"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "4000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "write_locked_refused",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0000004000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:64"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0000004000000000"
+        }
+      ]
+    }
+  ]
+}

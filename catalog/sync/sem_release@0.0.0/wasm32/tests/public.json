@@ -1,0 +1,105 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "release_within_cap",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0200000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i64:3",
+            "i64:8"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0500000000000000"
+        }
+      ]
+    },
+    {
+      "name": "release_exact_cap",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0500000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i64:3",
+            "i64:8"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0800000000000000"
+        }
+      ]
+    },
+    {
+      "name": "exceeds_cap",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0600000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i64:3",
+            "i64:8"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0600000000000000"
+        }
+      ]
+    },
+    {
+      "name": "already_above_cap",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0a00000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i64:1",
+            "i64:8"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0a00000000000000"
+        }
+      ]
+    }
+  ]
+}

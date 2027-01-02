@@ -1,0 +1,120 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "unlock_writer",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0000004000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "unlock_last_reader",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0100000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "unlock_nonlast_reader",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0400000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0300000000000000"
+        }
+      ]
+    },
+    {
+      "name": "unlock_zero_err",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "unlock_corrupt_err",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0100004000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0100004000000000"
+        }
+      ]
+    }
+  ]
+}

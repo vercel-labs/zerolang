@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "release_within_cap",
+      "buffers": {
+        "permits": "0200000000000000"
+      },
+      "params": {
+        "permits": {
+          "buffer": "permits",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 3,
+        "max_permits": 8
+      },
+      "returns": {
+        "released": 1
+      },
+      "post": {
+        "permits": "0500000000000000"
+      }
+    },
+    {
+      "name": "release_exact_cap",
+      "buffers": {
+        "permits": "0500000000000000"
+      },
+      "params": {
+        "permits": {
+          "buffer": "permits",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 3,
+        "max_permits": 8
+      },
+      "returns": {
+        "released": 1
+      },
+      "post": {
+        "permits": "0800000000000000"
+      }
+    },
+    {
+      "name": "exceeds_cap",
+      "buffers": {
+        "permits": "0600000000000000"
+      },
+      "params": {
+        "permits": {
+          "buffer": "permits",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 3,
+        "max_permits": 8
+      },
+      "returns": {
+        "released": 0
+      },
+      "post": {
+        "permits": "0600000000000000"
+      }
+    },
+    {
+      "name": "already_above_cap",
+      "buffers": {
+        "permits": "0a00000000000000"
+      },
+      "params": {
+        "permits": {
+          "buffer": "permits",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 1,
+        "max_permits": 8
+      },
+      "returns": {
+        "released": 0
+      },
+      "post": {
+        "permits": "0a00000000000000"
+      }
+    }
+  ]
+}

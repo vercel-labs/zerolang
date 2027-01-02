@@ -1,0 +1,74 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "not_locked_err",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "fast_unlock",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0100000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "contended_wake",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0200000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0000000000000000"
+        }
+      ]
+    }
+  ]
+}

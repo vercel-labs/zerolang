@@ -1,0 +1,16 @@
+0000: 05 00 80 d2                ; mov x5, #0                ; retries = 0
+0004: 26 00 a0 d2                ; movz x6, #1, lsl #16             ; limit
+0008: 02 fc 5f c8                ; retry: ldaxr x2, [x0]     ; load-acquire exclusive
+000c: 5f 00 01 eb                ; cmp x2, x1                ; s < max_readers?
+0010: 02 01 00 54                ; b.hs busy
+0014: 43 04 00 91                ; add x3, x2, #1            ; desired = s + 1
+0018: 03 fc 04 c8                ; stlxr w4, x3, [x0]        ; store-release exclusive
+001c: e4 00 00 34                ; cbz w4, ok
+0020: 3f 20 03 d5                ; yield
+0024: a5 04 00 91                ; add x5, x5, #1
+0028: bf 00 06 eb                ; cmp x5, x6
+002c: e3 fe ff 54                ; b.lo retry
+0030: 00 00 80 d2                ; busy: mov x0, #0
+0034: c0 03 5f d6                ; ret
+0038: 20 00 80 d2                ; ok: mov x0, #1
+003c: c0 03 5f d6                ; ret

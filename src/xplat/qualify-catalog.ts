@@ -94,6 +94,7 @@ type ParsedContract = {
   readonly id: string;
   readonly version: string;
   readonly target: string;
+  readonly isa_profile: string;
   readonly verification_mode: string;
   readonly code_sha256: string;
   readonly rodata: ParsedRodataSpec | null;
@@ -242,10 +243,12 @@ function readContractFromBundleDir(bundleDir: string, rootPath: string, rootReal
     rodata = { sha256: rSha, bytes: rBytes };
   }
 
+  const isa_profile = asString(objGet(raw, "isa_profile")) ?? "";
   return {
     id,
     version,
     target,
+    isa_profile,
     verification_mode,
     code_sha256,
     rodata,
@@ -510,6 +513,27 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
       max_stack_bytes: null,
       reason_code: "catalog-syscall-primitive",
       reason_message: `verification_mode '${contract.verification_mode}' is OS-bound and excluded from portable qualification`,
+    };
+  }
+
+  if (contract.isa_profile.includes("+atomic")) {
+    return {
+      id: contract.id,
+      version: contract.version,
+      bundle_dir: relDir,
+      legacy_target: contract.target,
+      verification_mode: contract.verification_mode,
+      status: "ineligible",
+      isa: null,
+      portable_targets: [],
+      code_bytes: 0,
+      code_sha256: contract.code_sha256.length > 0 ? contract.code_sha256 : null,
+      rodata_bytes: 0,
+      rodata_sha256: null,
+      verified_subject_digest: null,
+      max_stack_bytes: null,
+      reason_code: "catalog-atomic-profile",
+      reason_message: `isa_profile '${contract.isa_profile}' uses concurrent atomics outside single-threaded portable verify-core-v1`,
     };
   }
 

@@ -1,0 +1,18 @@
+0000: 48 85 f6                   ; test rsi, rsi             ; count == 0?
+0003: 74 26                      ; je fail
+0005: 45 31 db                   ; xor r11d, r11d            ; retries = 0
+0008: 48 8b 07                   ; retry: mov rax, [rdi]     ; expected = permits[0]
+000b: 48 39 f0                   ; cmp rax, rsi              ; p >= count?
+000e: 72 1b                      ; jb fail
+0010: 48 89 c1                   ; mov rcx, rax
+0013: 48 29 f1                   ; sub rcx, rsi              ; desired = p - count
+0016: f0 48 0f b1 0f             ; lock cmpxchg [rdi], rcx   ; atomic acquire CAS(p -> p - count)
+001b: 74 11                      ; je ok
+001d: f3 90                      ; pause
+001f: 49 ff c3                   ; inc r11
+0022: 49 81 fb 00 20 00 00       ; cmp r11, 8192
+0029: 72 dd                      ; jb retry
+002b: 31 c0                      ; fail: xor eax, eax
+002d: c3                         ; ret
+002e: b8 01 00 00 00             ; ok: mov eax, 1
+0033: c3                         ; ret

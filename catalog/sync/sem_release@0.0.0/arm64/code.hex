@@ -1,0 +1,19 @@
+0000: 06 00 80 d2                ; mov x6, #0                ; retries = 0
+0004: 27 00 a0 d2                ; movz x7, #1, lsl #16             ; limit
+0008: 03 fc 5f c8                ; retry: ldaxr x3, [x0]     ; load-acquire exclusive
+000c: 7f 00 02 eb                ; cmp x3, x2                ; p <= max_permits?
+0010: 68 01 00 54                ; b.hi fail
+0014: 44 00 03 cb                ; sub x4, x2, x3            ; avail = max_permits - p
+0018: 3f 00 04 eb                ; cmp x1, x4                ; count <= avail?
+001c: 08 01 00 54                ; b.hi fail
+0020: 64 00 01 8b                ; add x4, x3, x1            ; desired = p + count
+0024: 04 fc 05 c8                ; stlxr w5, x4, [x0]        ; store-release exclusive
+0028: e5 00 00 34                ; cbz w5, ok
+002c: 3f 20 03 d5                ; yield
+0030: c6 04 00 91                ; add x6, x6, #1
+0034: df 00 07 eb                ; cmp x6, x7
+0038: 83 fe ff 54                ; b.lo retry
+003c: 00 00 80 d2                ; fail: mov x0, #0
+0040: c0 03 5f d6                ; ret
+0044: 20 00 80 d2                ; ok: mov x0, #1
+0048: c0 03 5f d6                ; ret

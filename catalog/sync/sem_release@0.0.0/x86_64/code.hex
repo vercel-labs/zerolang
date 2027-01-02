@@ -1,0 +1,19 @@
+0000: 45 31 db                   ; xor r11d, r11d            ; retries = 0
+0003: 48 8b 07                   ; retry: mov rax, [rdi]     ; expected = permits[0]
+0006: 48 39 d0                   ; cmp rax, rdx              ; p <= max_permits?
+0009: 77 24                      ; ja fail
+000b: 49 89 d0                   ; mov r8, rdx
+000e: 49 29 c0                   ; sub r8, rax               ; avail = max_permits - p
+0011: 4c 39 c6                   ; cmp rsi, r8               ; count <= avail?
+0014: 77 19                      ; ja fail
+0016: 48 8d 0c 30                ; lea rcx, [rax + rsi]      ; desired = p + count
+001a: f0 48 0f b1 0f             ; lock cmpxchg [rdi], rcx   ; atomic release CAS(p -> p + count)
+001f: 74 11                      ; je ok
+0021: f3 90                      ; pause
+0023: 49 ff c3                   ; inc r11
+0026: 49 81 fb 00 20 00 00       ; cmp r11, 8192
+002d: 72 d4                      ; jb retry
+002f: 31 c0                      ; fail: xor eax, eax
+0031: c3                         ; ret
+0032: b8 01 00 00 00             ; ok: mov eax, 1
+0037: c3                         ; ret

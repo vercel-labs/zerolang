@@ -1,0 +1,307 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "sync",
+  "name": "waitgroup_add",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "sync/waitgroup_add",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "sync/waitgroup_add",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2+atomic",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:4bd6170c89b2c8963ff128d3ca26213e09546231431b0cf8d8ee4a3469c727f5",
+        "code_bytes": 81,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "cnt",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 8
+              },
+              "align": 8,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "delta",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 2147483646
+            },
+            {
+              "reg": "rdx",
+              "name": "is_done",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "new_count",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_u64"
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "r8",
+            "r9",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rdx",
+            "rsi",
+            "rdi",
+            "r10",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 8192
+          }
+        }
+      },
+      "proof_notes": "Atomic x86_64 (zerolang-func-v2+atomic, align=8, stack_bytes=0): verified by verifyLeaf + verifyLeafIr (natural 8-byte alignment, bounded lock cmpxchg + pause CAS loop, full seq_cst/acq_rel barrier) and multithreaded native pthreads stress tests.",
+      "files": {
+        "intent.md": "sha256:e801b69139066964b5499c48e04ee45e4d3c3888de723b0934c43e712b6180ee",
+        "tests/public.json": "sha256:5a7f419824b83da1a08ff56f098ee457a8937379cb4bef09adf41005b29c17ad",
+        "x86_64/code.hex": "sha256:8c64ebddf016536e00368232ce433f32fcf11552ef71662fb599e4c68387909f"
+      },
+      "bundle_digest": "sha256:f9de89f24c87da51f0622f0388c4d0bfa6576bc68b7783a48c9f2f3551f208fc",
+      "tests_digest": "sha256:70f6913d355c67ae09cad76c9d4be9c3f13d969bdc8abddb2efb6d662505811d"
+    },
+    "arm64": {
+      "id": "sync-arm64/waitgroup_add",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "sync-arm64/waitgroup_add",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2+atomic",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2621e2b49ca95f4d643991c23e6361492ec220c34fd20184ea153a3b3360bedd",
+        "code_bytes": 108,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "cnt",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 8
+              },
+              "align": 8,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "delta",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 2147483646
+            },
+            {
+              "reg": "x2",
+              "name": "is_done",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "new_count",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_u64"
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 65536
+          }
+        }
+      },
+      "proof_notes": "Atomic arm64 (zerolang-func-arm64-v2+atomic, align=8, stack_bytes=0): verified by verifyLeaf + verifyLeafIr (natural 8-byte alignment, bounded ldaxr/stlxr + yield LL/SC loop, acquire-load / release-store ordering) and multithreaded native pthreads stress tests.",
+      "files": {
+        "arm64/code.hex": "sha256:10f044c1fc6dce850ef8e274d02ae14e36042e9c4f5fb6b44d961d99fcd70786",
+        "intent.md": "sha256:e801b69139066964b5499c48e04ee45e4d3c3888de723b0934c43e712b6180ee",
+        "tests/public.json": "sha256:5a7f419824b83da1a08ff56f098ee457a8937379cb4bef09adf41005b29c17ad"
+      },
+      "bundle_digest": "sha256:d6d739a0c53f3a38088699bc020d4ade3b19f630103757eb17d48e21afc01e9d",
+      "tests_digest": "sha256:70f6913d355c67ae09cad76c9d4be9c3f13d969bdc8abddb2efb6d662505811d"
+    },
+    "wasm32": {
+      "id": "sync-wasm/waitgroup_add",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "sync-wasm/waitgroup_add",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:5f7474fbff003c5ffeaf6b090d9d777455b37e9935fc5fabef5bd938c444511a",
+        "code_bytes": 203,
+        "export": "waitgroup_add",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "cnt",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "delta",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "is_done",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "new_count",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, straight-line, unshared wasm32 linear memory): bit-exact memory-coupled state transition, bounds guard, and frame_outside safety matching wasm32/spec.json across all inputs.",
+      "files": {
+        "intent.md": "sha256:e801b69139066964b5499c48e04ee45e4d3c3888de723b0934c43e712b6180ee",
+        "wasm32/code.hex": "sha256:fae55d61064442ad4a80c88eaf8acf5ff034cd26f564094b532ba38854d4b11f",
+        "wasm32/spec.json": "sha256:04165cfbf8984fd832c905a1f7d5c0a8eb19bb41ac11cc9c53b7c7ace2e5ee24",
+        "wasm32/tests/public.json": "sha256:51a5416a1d8467440f4b86c5150fe5617264e1b1b0142b7cb4ecfbb72ce5b474"
+      },
+      "bundle_digest": "sha256:04e46bb623dbdcdc372d0306d787ad626aaa786030a1bc13c3d1f426fcf9469e",
+      "tests_digest": "sha256:34004d526edaec3f179c2d541dcfefb9df214b815e8061736d8dc4c7dda29988"
+    }
+  }
+}

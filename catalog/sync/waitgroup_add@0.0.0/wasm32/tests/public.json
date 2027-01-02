@@ -1,0 +1,105 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "add_three",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0100000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:3",
+            "i32:0"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0400000000000000"
+        }
+      ]
+    },
+    {
+      "name": "done_to_zero",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0200000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:2",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "underflow_err",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0100000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:2",
+            "i32:1"
+          ],
+          "expected": "i32:2147483647"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0100000000000000"
+        }
+      ]
+    },
+    {
+      "name": "overflow_err",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "fdffff7f00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:2",
+            "i32:0"
+          ],
+          "expected": "i32:2147483647"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "fdffff7f00000000"
+        }
+      ]
+    }
+  ]
+}

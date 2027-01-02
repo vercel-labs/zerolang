@@ -1,0 +1,27 @@
+0000: 07 00 80 d2                ; mov x7, #0                ; retries = 0
+0004: 28 00 a0 d2                ; movz x8, #1, lsl #16             ; limit
+0008: 02 fc 5f c8                ; retry: ldaxr x2, [x0]     ; load-acquire exclusive
+000c: 43 04 00 11                ; add w3, w2, #1            ; x3 = new_sq = (seq + 1) & 0xffffffff
+0010: 44 fc 60 d3                ; lsr x4, x2, #32           ; x4 = w = waiters
+0014: 84 00 00 b5                ; cbnz x4, has_waiters
+0018: e4 03 03 aa                ; mov x4, x3                ; desired = new_sq
+001c: 05 00 80 d2                ; mov x5, #0                ; woken = 0
+0020: 09 00 00 14                ; b do_sc
+0024: 81 00 00 b4                ; has_waiters: cbz x1, wake_one
+0028: e5 03 04 aa                ; mov x5, x4                ; woken = w
+002c: e4 03 03 aa                ; mov x4, x3                ; desired = new_sq
+0030: 05 00 00 14                ; b do_sc
+0034: 84 04 00 d1                ; wake_one: sub x4, x4, #1  ; w - 1
+0038: 84 7c 60 d3                ; lsl x4, x4, #32
+003c: 84 00 03 aa                ; orr x4, x4, x3            ; desired = ((w - 1) << 32) | new_sq
+0040: 25 00 80 d2                ; mov x5, #1                ; woken = 1
+0044: 04 fc 06 c8                ; do_sc: stlxr w6, x4, [x0] ; store-release exclusive
+0048: e6 00 00 34                ; cbz w6, ok
+004c: 3f 20 03 d5                ; yield
+0050: e7 04 00 91                ; add x7, x7, #1
+0054: ff 00 08 eb                ; cmp x7, x8
+0058: 83 fd ff 54                ; b.lo retry
+005c: 00 00 80 d2                ; mov x0, #0
+0060: c0 03 5f d6                ; ret
+0064: e0 03 05 aa                ; ok: mov x0, x5
+0068: c0 03 5f d6                ; ret

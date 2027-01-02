@@ -1,0 +1,26 @@
+0000: 45 31 db                   ; xor r11d, r11d            ; retries = 0
+0003: ba 00 00 00 40             ; mov edx, 0x40000000       ; WRITE_LOCKED
+0008: 48 8b 07                   ; retry: mov rax, [rdi]     ; expected = state[0]
+000b: 48 39 d0                   ; cmp rax, rdx              ; s == WRITE_LOCKED?
+000e: 75 0a                      ; jne check_rd
+0010: 31 c9                      ; xor ecx, ecx              ; desired = 0
+0012: 41 b8 02 00 00 00          ; mov r8d, 2                ; wake_all
+0018: eb 18                      ; jmp do_cas
+001a: 48 85 c0                   ; check_rd: test rax, rax   ; s == 0?
+001d: 74 28                      ; je invalid
+001f: 48 39 d0                   ; cmp rax, rdx              ; s < WRITE_LOCKED?
+0022: 73 23                      ; jae invalid
+0024: 48 8d 48 ff                ; lea rcx, [rax - 1]        ; desired = s - 1
+0028: 45 31 c0                   ; xor r8d, r8d
+002b: 48 85 c9                   ; test rcx, rcx             ; new == 0?
+002e: 41 0f 94 c0                ; sete r8b                  ; 1 = wake_writer, 0 = ok
+0032: f0 48 0f b1 0f             ; do_cas: lock cmpxchg [rdi], rcx
+0037: 74 14                      ; je ok
+0039: f3 90                      ; pause
+003b: 49 ff c3                   ; inc r11
+003e: 49 81 fb 00 20 00 00       ; cmp r11, 8192
+0045: 72 c1                      ; jb retry
+0047: b8 03 00 00 00             ; invalid: mov eax, 3       ; ERR_INVALID
+004c: c3                         ; ret
+004d: 4c 89 c0                   ; ok: mov rax, r8
+0050: c3                         ; ret

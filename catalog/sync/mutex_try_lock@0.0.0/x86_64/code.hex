@@ -1,0 +1,8 @@
+0000: 31 c0                      ; xor eax, eax              ; expected = 0 (UNLOCKED)
+0002: b9 01 00 00 00             ; mov ecx, 1                ; desired = 1 (LOCKED)
+0007: f0 48 0f b1 0f             ; lock cmpxchg [rdi], rcx   ; atomic acquire CAS(0 -> 1)
+000c: 74 03                      ; je ok
+000e: 31 c0                      ; xor eax, eax
+0010: c3                         ; ret
+0011: b8 01 00 00 00             ; ok: mov eax, 1
+0016: c3                         ; ret

@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 07                                              ; type section (7 bytes)
+000a: 01 60 02 7f 7f 01 7f                               ; type 0: (i32, i32) -> i32
+0011: 03 02                                              ; function section (2 bytes)
+0013: 01 00                                              ; func 0 -> type 0
+0015: 05 04                                              ; memory section (4 bytes)
+0017: 01 01 01 01                                        ; 1 memory, min 1 page, max 1 page
+001b: 07 1b                                              ; export section (27 bytes)
+001d: 02                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                         ; "memory" -> memory 0
+0027: 0e 62 61 72 72 69 65 72 5f 61 72 72 69 76 65 00 00 ; "barrier_arrive" -> func 0
+0038: 0a 61                                              ; code section
+003a: 01                                                 ; 1 function body
+003b: 5f                                                 ; body size
+003c: 01 03 7e                                           ; 3 locals (i64): w(2), a(3), ep(4)
+003f: 20 00 41 f8 ff 03 4b 04 40 41 00 0f 0b             ; if hdr > 65528 return 0
+004c: 20 01 45 04 40 41 00 0f 0b                         ; if parties == 0 return 0
+0055: 20 00 29 03 00 22 02 42 ff ff ff ff 0f 83 21 03    ; w=hdr[0]; a=w & 0xffffffff
+0065: 20 02 42 20 88 21 04                               ; ep = w >>u 32
+006c: 20 03 20 01 41 01 6b ad 5a 04 40                   ; if a >=u (parties - 1)
+0077: 20 00 20 04 42 01 7c 42 20 86 37 03 00             ; hdr[0] = (ep + 1) << 32
+0084: 41 02 0f 0b                                        ; return 2 (LEADER)
+0088: 20 00 20 04 42 20 86 20 03 42 01 7c 84 37 03 00    ; hdr[0] = (ep << 32) | (a + 1)
+0098: 41 01                                              ; i32.const 1 (FOLLOWER)
+009a: 0b                                                 ; end func

@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "no_waiters",
+      "buffers": {
+        "hdr": "0a00000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 8
+        },
+        "broadcast": 0
+      },
+      "returns": {
+        "woken": 0
+      },
+      "post": {
+        "hdr": "0b00000000000000"
+      }
+    },
+    {
+      "name": "signal_one",
+      "buffers": {
+        "hdr": "0a00000004000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 8
+        },
+        "broadcast": 0
+      },
+      "returns": {
+        "woken": 1
+      },
+      "post": {
+        "hdr": "0b00000003000000"
+      }
+    },
+    {
+      "name": "broadcast_all",
+      "buffers": {
+        "hdr": "0a00000004000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 8
+        },
+        "broadcast": 1
+      },
+      "returns": {
+        "woken": 4
+      },
+      "post": {
+        "hdr": "0b00000000000000"
+      }
+    }
+  ]
+}
