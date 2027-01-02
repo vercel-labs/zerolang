@@ -375,10 +375,13 @@
       "files": {
         "intent.md": "sha256:e9ab89eecfddd49641e98f61e714f8bb567c9d3ccb10538c8c9a8b87fc7c1670",
         "wasm32/code.hex": "sha256:73bea30f9cabe23faf538f0139fae33c4d7898a1dcc4d7605e91c046012a6f3c",
+        "wasm32/proof.json": "sha256:5a56ce46274238a8abfe16ce3623f00b7a3d95d2448fa768d0185bdb77c44aaf",
+        "wasm32/spec.json": "sha256:8b46278a91777197b9c34549f597ae4a058010674b8683d2d4f60930534ea1d8",
         "wasm32/tests/public.json": "sha256:e643f328803562e2ee567ef5722b20da2716c6fe77ee02ffd7ad25d118868d36"
       },
-      "bundle_digest": "sha256:c1c8ae27d37253831abe77a533e5c3c55f32b966a2575637ec37ad58c003eb23",
-      "tests_digest": "sha256:eb63d3a8ca5e16ff4268c05b09c7b4787a3373ec98c67f8b68ccf115c9e59d1f"
+      "bundle_digest": "sha256:84a7f2ad23a90b34d78d6f628e9ed57f1648d0b75ff45c04612c1c40887f89d2",
+      "tests_digest": "sha256:eb63d3a8ca5e16ff4268c05b09c7b4787a3373ec98c67f8b68ccf115c9e59d1f",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint dst/src/params): written in {-1, 0..65536}, OOB -> -1 + mem_unchanged_all, exact 1-pixel radius-0 box-blur witness (n=1, rad=0, invw=65536, src[0]=0x5a -> dst[0]=0x5a, written=1), and termination of init/sliding-window loops; larger radii and strides are additionally verified by the concrete test suite."
     }
   }
 }
