@@ -584,13 +584,43 @@ test("a one-process case refuses inputs and expectations it could not give one c
   assert.match(failed[0]?.detail ?? "", /case-same-process-vectors/);
 });
 
-test("a one-process case refuses a register expectation before its last call", () => {
-  /* One trace covers the whole run, so only the final call's other registers are observable. */
-  const raw = parseJson(
+test("a one-process case checks secondary GPR return expectations on every call without tracing", () => {
+  /* guest-exec captures a final GPR snapshot at each call's return trap (`callRegisters`), so
+   * every call in a same-process sequence can assert secondary return registers directly. */
+  const matching = parseJson(
     JSON.stringify(
       casesFile([
         {
-          name: "early_register",
+          name: "multi_call_gprs_ok",
+          same_process: true,
+          buffers: { buf: "313233" },
+          steps: [
+            {
+              params: { buf: { buffer: "buf", offset: 0, len: 3 }, len: 3 },
+              returns: { val: 123, status: 0, consumed: 3 },
+            },
+            {
+              params: { buf: { buffer: "buf", offset: 0, len: 2 }, len: 2 },
+              returns: { val: 12, status: 0, consumed: 2 },
+            },
+          ],
+        },
+      ]),
+    ),
+  );
+  assert.equal(matching.ok, true);
+  if (!matching.ok) return;
+  const contract = realContract("core/parse_u64_dec@0.0.0");
+  const okReport = runPublicCases(contract.id, catalogCode("core/parse_u64_dec@0.0.0"), matching.value, "linux-x86_64", contract);
+  if (okReport.host !== "") return;
+  assert.equal(okReport.failed, 0, JSON.stringify(okReport.cases));
+
+  /* Negative: a wrong secondary GPR on step 1 still fails closed even when step 2 matches. */
+  const badEarly = parseJson(
+    JSON.stringify(
+      casesFile([
+        {
+          name: "early_register_mismatch",
           same_process: true,
           buffers: { buf: "313233" },
           steps: [
@@ -600,21 +630,20 @@ test("a one-process case refuses a register expectation before its last call", (
             },
             {
               params: { buf: { buffer: "buf", offset: 0, len: 3 }, len: 3 },
-              returns: { val: 123, status: 1, consumed: 3 },
+              returns: { val: 123, status: 0, consumed: 3 },
             },
           ],
         },
       ]),
     ),
   );
-  assert.equal(raw.ok, true);
-  if (!raw.ok) return;
-  const contract = realContract("core/parse_u64_dec@0.0.0");
-  const report = runPublicCases(contract.id, catalogCode("core/parse_u64_dec@0.0.0"), raw.value, "linux-x86_64", contract);
-  if (report.host !== "") return;
-  const failed = report.cases.filter((item) => item.detail !== "matched");
-  assert.equal(failed.length, 1, JSON.stringify(report.cases));
-  assert.match(failed[0]?.detail ?? "", /case-same-process-register/);
+  assert.equal(badEarly.ok, true);
+  if (!badEarly.ok) return;
+  const badReport = runPublicCases(contract.id, catalogCode("core/parse_u64_dec@0.0.0"), badEarly.value, "linux-x86_64", contract);
+  if (badReport.host !== "") return;
+  const failed = badReport.cases.filter((item) => item.detail !== "matched");
+  assert.equal(failed.length, 1, JSON.stringify(badReport.cases));
+  assert.match(failed[0]?.detail ?? "", /step 1: status is 0x0, the case expects 0x0000000000000001/);
 });
 
 // mov rsi, rdi ; mov eax, 1 ; mov edi, 4 ; mov edx, 4 ; syscall ; ret -- writes four bytes to fd 4

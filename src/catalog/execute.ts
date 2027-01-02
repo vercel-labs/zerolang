@@ -222,13 +222,7 @@ function planCase(adapter: CaseAdapter, item: JsonValue, index: number): Planned
     }
     expects.push({ register: expectation.register, want: canonical });
   }
-  let trace = false;
-  for (const expectation of adapter.expects) {
-    if (expectation.register !== "rax") {
-      trace = true;
-    }
-  }
-  return { ok: true, name, input: Uint8Array.from(body), expects, trace };
+  return { ok: true, name, input: Uint8Array.from(body), expects, trace: false };
 }
 
 /** Host conditions that mean the guest never started, as opposed to a case that failed. */
@@ -247,7 +241,7 @@ function hostProblem(error: string): boolean {
   );
 }
 
-/** The registers a run left, as 16 hex digits: primary result from the verdict, secondary from the last trace step. */
+/** The registers a run left, as 16 hex digits: primary result from the verdict, secondary from final GPRs (or trace fallback). */
 function returnedRegisters(
   reply: RunReply,
 ): { rax: string; rcx: string | null; rdx: string | null; x0: string; x1: string | null; x2: string | null } {
@@ -256,13 +250,21 @@ function returnedRegisters(
   let rdx: string | null = null;
   let x1: string | null = null;
   let x2: string | null = null;
-  const steps = reply.run.trace;
-  if (steps.length > 0) {
-    const last = steps[steps.length - 1] as TraceStep;
-    if (last.rcx !== undefined) rcx = hex64(last.rcx, true);
-    if (last.rdx !== undefined) rdx = hex64(last.rdx, true);
-    if (last.x1 !== undefined) x1 = hex64(last.x1, true);
-    if (last.x2 !== undefined) x2 = hex64(last.x2, true);
+  const regs = reply.run.registers;
+  if (regs !== undefined && regs !== null) {
+    if (typeof regs["rcx"] === "string") rcx = hex64(regs["rcx"], true);
+    if (typeof regs["rdx"] === "string") rdx = hex64(regs["rdx"], true);
+    if (typeof regs["x1"] === "string") x1 = hex64(regs["x1"], true);
+    if (typeof regs["x2"] === "string") x2 = hex64(regs["x2"], true);
+  } else {
+    const steps = reply.run.trace;
+    if (steps.length > 0) {
+      const last = steps[steps.length - 1] as TraceStep;
+      if (last.rcx !== undefined) rcx = hex64(last.rcx, true);
+      if (last.rdx !== undefined) rdx = hex64(last.rdx, true);
+      if (last.x1 !== undefined) x1 = hex64(last.x1, true);
+      if (last.x2 !== undefined) x2 = hex64(last.x2, true);
+    }
   }
   const p = primary === null ? "" : primary;
   return { rax: p, rcx, rdx, x0: p, x1, x2 };
@@ -464,9 +466,14 @@ function addressOf(text: string): number | null {
   return Number.isSafeInteger(value) ? value : null;
 }
 
-/** The value a run reports for one register, from `result` or the last traced step. */
+/** The value a run reports for one register, from `result`, final GPRs (`registers`), or trace fallback. */
 function registerValue(reply: RunReply, reg: string): string | null {
   if (reg === "rax" || reg === "x0") return reply.run.result;
+  const regs = reply.run.registers;
+  if (regs !== undefined && regs !== null) {
+    const val = regs[reg];
+    return typeof val === "string" ? val : null;
+  }
   const steps = reply.run.trace;
   if (steps.length === 0) return null;
   const last = steps[steps.length - 1] as TraceStep;
@@ -481,6 +488,11 @@ function registerValue(reply: RunReply, reg: string): string | null {
     r11: last.r11,
     x1: last.x1,
     x2: last.x2,
+    x3: last.x3,
+    x4: last.x4,
+    x5: last.x5,
+    x6: last.x6,
+    x7: last.x7,
   };
   return named[reg] ?? null;
 }
@@ -760,20 +772,9 @@ function runV2Cases(
         for (const e of plan.returns) {
           if (broken !== "") break;
           const reg = plan.returnRegs[e.name];
-          if (reg !== undefined && reg.startsWith("xmm")) {
+          if (reg !== undefined && (reg.startsWith("xmm") || (reg.startsWith("v") && reg.length >= 2))) {
             broken = "step " + String(index + 1) + ": case-same-process-vectors: a vector return cannot be read per call";
             break;
-          }
-        }
-        /* One trace covers the whole run, so only the last call's other registers are
-         * observable. A step before the last may expect the value register and nothing else. */
-        if (broken === "" && index + 1 < planned.count) {
-          for (const e of plan.returns) {
-            const reg = plan.returnRegs[e.name];
-            if (reg !== undefined && reg !== "rax" && reg !== "x0") {
-              broken = "step " + String(index + 1) + ": case-same-process-register: only the last call can expect " + reg;
-              break;
-            }
           }
         }
         if (broken !== "") break;
@@ -791,13 +792,6 @@ function runV2Cases(
         report.cases.push({ name: one.name, executed: true, ok: false, detail: broken });
         continue;
       }
-      let needsTrace = false;
-      for (const plan of plans) {
-        for (const e of plan.returns) {
-          const reg = plan.returnRegs[e.name];
-          if (reg !== undefined && !reg.startsWith("xmm") && !reg.startsWith("v") && reg !== "rax" && reg !== "x0") needsTrace = true;
-        }
-      }
       const last = plans[plans.length - 1] as CasePlan;
       const fixtureDir = one.files === undefined ? undefined : writeFixtureDir(one.files);
       const reply = runGuest({
@@ -806,8 +800,8 @@ function runV2Cases(
         stdin: Uint8Array.from(last.image),
         limits: DEFAULT_LIMITS,
         maxInput: 1 << 20,
-        trace: needsTrace,
-        maxSteps: needsTrace ? 65536 : 0,
+        trace: false,
+        maxSteps: 0,
         unverified: true,
         requireNamespaces: true,
         targetArch,
@@ -862,11 +856,22 @@ function runV2Cases(
         });
         continue;
       }
+      const callRegs = reply.run.callRegisters;
       let mismatch = "";
       for (let index = 0; index < plans.length; index++) {
         const plan = plans[index] as CasePlan;
-        /* Each call's own return is compared against the value the reply reports for it. */
-        const perCall: RunReply = { ...reply, run: { ...reply.run, result: results[index] as string } };
+        const stepRegs =
+          callRegs !== undefined && callRegs !== null && index < callRegs.length
+            ? (callRegs[index] as Record<string, string>)
+            : index + 1 === plans.length
+              ? (reply.run.registers ?? null)
+              : null;
+        /* Each call's own return and final GPR snapshot are compared against the values the reply
+         * reports for it. Earlier steps never fall back to the final call's registers or trace. */
+        const perCall: RunReply = {
+          ...reply,
+          run: { ...reply.run, result: results[index] as string, registers: stepRegs, trace: [] },
+        };
         const found = comparePlan(plan, perCall);
         if (found !== "") {
           mismatch = "step " + String(index + 1) + ": " + found;
@@ -899,13 +904,11 @@ function runV2Cases(
         if (p.kind === "int") regs[p.reg] = u64Hex(p.lo, p.hi);
         else if (p.kind === "span") regs[p.reg] = "input+0x" + p.offset.toString(16);
       }
-      let needsTrace = false;
       let needsVecs = false;
       for (const e of plan.returns) {
         const reg = plan.returnRegs[e.name];
         if (reg === undefined) continue;
-        if (reg.startsWith("xmm") || reg.startsWith("v")) needsVecs = true;
-        else if (reg !== "rax" && reg !== "x0") needsTrace = true;
+        if (reg.startsWith("xmm") || (reg.startsWith("v") && reg.length >= 2)) needsVecs = true;
       }
       const vecValues: Record<string, string> = {};
       for (const [reg, bytes] of Object.entries(plan.vecs)) {
@@ -924,8 +927,8 @@ function runV2Cases(
         stdin: image === null ? Uint8Array.from(plan.image) : Uint8Array.from(image),
         limits: DEFAULT_LIMITS,
         maxInput: 1 << 20,
-        trace: needsTrace,
-        maxSteps: needsTrace ? 65536 : 0,
+        trace: false,
+        maxSteps: 0,
         unverified: true,
         requireNamespaces: true,
         targetArch,

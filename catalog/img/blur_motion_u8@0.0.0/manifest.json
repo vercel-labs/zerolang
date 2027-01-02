@@ -392,10 +392,13 @@
       "files": {
         "intent.md": "sha256:9546507f010391f92ad70a57d21c5b60e04730f74c1f8c5bc3b0f625c22b8747",
         "wasm32/code.hex": "sha256:ca4cea6d6f52a10f31f6499794168574d1a0894ead831358b7e269a55e3f8b1a",
+        "wasm32/proof.json": "sha256:920051045bd596f76864e250f26510747420183ffd75120e209c54f346a58cbe",
+        "wasm32/spec.json": "sha256:a00b259cab42d376bb6c7e2d67a9bb6e9452d0b9e7635831a56aebe189b827f1",
         "wasm32/tests/public.json": "sha256:b1078b7481beefeb552fbe57bfd6aabacec6ac7ca81d77b5f9c97252625dc0b8"
       },
-      "bundle_digest": "sha256:8a0d027d71eb1c252af329b4d3204fae14a4d68b05611f1452cdecabb3e6c361",
-      "tests_digest": "sha256:583cb8e251ed2728c88d8cd96338c498054865628ecc2402dd0760a395efc209"
+      "bundle_digest": "sha256:3107b064eb003be15e37a464e25e54abb1c2d10c3dafab8d7403c13272cc2a15",
+      "tests_digest": "sha256:583cb8e251ed2728c88d8cd96338c498054865628ecc2402dd0760a395efc209",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint dst/src/params): status in {-1, 0}, npixels == 0 -> 0 + mem_unchanged_all, OOB -> -1 + mem_unchanged_all, exact 1x1 5-tap motion-blur witness (w=h=1, vx=vy=0, src[0]=100 -> sum=500 -> (500*13107+32768)>>16 = 100), and termination of pixel/tap loops; arbitrary velocity vectors and image sizes are additionally verified by the concrete test suite."
     }
   }
 }
