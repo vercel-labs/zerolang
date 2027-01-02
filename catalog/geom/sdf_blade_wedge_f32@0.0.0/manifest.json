@@ -368,10 +368,12 @@
       "files": {
         "intent.md": "sha256:f10810a25b1c630e8c776f8eb4551e4dff10e6bdc1a73d469f2cbfccaff74c63",
         "wasm32/code.hex": "sha256:1d43d6d8ec0eca439f0b99cb6f1feba0b8f30832d8ac82009155b13877776596",
+        "wasm32/spec.json": "sha256:24dfc2374e72f236448fe7d7fe3c1450ef22fbbddfef34e49835795f76a54a75",
         "wasm32/tests/public.json": "sha256:5fe40611b827c1db4b27989086807a4874e45c5cf676aaf934176f2880ced35e"
       },
-      "bundle_digest": "sha256:a40b08f8836ff780f9c6541733f9bd8c3e71cbf9092ab5cde05206c9033eac00",
-      "tests_digest": "sha256:ad22cbd605ffee6154529b33020385fc543ffbca142fe32ad7091a1cad2973a4"
+      "bundle_digest": "sha256:655f3576d8ad763b4e2294ee02eb55fb36e28d7b232d28089067156d982df6d2",
+      "tests_digest": "sha256:ad22cbd605ffee6154529b33020385fc543ffbca142fe32ad7091a1cad2973a4",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): status==0 and bit-exact 32-bit IEEE-754 f32 tapered blade-wedge SDF witnesses via load_u8 (interior origin & exterior +X point; 0 loops)."
     }
   }
 }

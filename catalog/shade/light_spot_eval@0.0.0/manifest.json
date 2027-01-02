@@ -335,10 +335,12 @@
       "files": {
         "intent.md": "sha256:f085498756e4b036376e6cb1f678f48dd49add236c90d71e71d0eb48e63c741e",
         "wasm32/code.hex": "sha256:25ceabb582c8f39a297d49f7f20cb5a5a9dcda1c77c8c4bec493986ebac513b3",
+        "wasm32/spec.json": "sha256:8c8a94d2b241775e72c4e137ed45fcff3adca6462ecf7fe5a185c9ce9f0a4fa3",
         "wasm32/tests/public.json": "sha256:2bbde16452c06260e912783ececfde2e83a650722765d294a94f89a83606566d"
       },
-      "bundle_digest": "sha256:fdc3e9d2ad5fc93faee3c66f6342aaa289a1c4fd92a6fdcca21209f36683909f",
-      "tests_digest": "sha256:a54f2464b6a4040733b0dffaa9375308cd0ba564962cb20bccf9452cfde9b294"
+      "bundle_digest": "sha256:aff07c3125709e7184199f12709ec9e54c51d221e21951540179bd0087ad78be",
+      "tests_digest": "sha256:a54f2464b6a4040733b0dffaa9375308cd0ba564962cb20bccf9452cfde9b294",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact 128-bit IEEE-754 f32 spot-light evaluation witnesses via load_u64 (on-axis inside cone with spot_scale=1.0 -> nonzero [2.0, 1.0, 0.5, 2.0] & back-facing outside cone -> [0, 0, 0, 0]; 0 loops)."
     }
   }
 }

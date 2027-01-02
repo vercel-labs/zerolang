@@ -368,10 +368,12 @@
       "files": {
         "intent.md": "sha256:6fcac055c7328cd333f42f07ca3da2eab22884927244723d89ec7c8caa532b8b",
         "wasm32/code.hex": "sha256:fe138d11e31c775acf82e967d9ae0856005d11ad11cc7608a4350079d81b4fa1",
+        "wasm32/spec.json": "sha256:00b7c4dd453a370b0204b36316536bb671d4cc31d475679c4f5acb34789afa30",
         "wasm32/tests/public.json": "sha256:49c4642120068971eab4fc65374c123ec4b21ac3965eb9a08acea4b33d373996"
       },
-      "bundle_digest": "sha256:5df8eb438d08a6feec30dfd41d1f480a9b8cdb9a748ed75085fe8ee85d765aeb",
-      "tests_digest": "sha256:c660b128adc80a25078a1d40cd9cd4f896bad355bd01797e20c61c894bd517b9"
+      "bundle_digest": "sha256:32cd49f0236d765f83520ab438462828ce22568494b4bdd640f50cb9f6448461",
+      "tests_digest": "sha256:c660b128adc80a25078a1d40cd9cd4f896bad355bd01797e20c61c894bd517b9",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): status==0 and bit-exact 128-bit IEEE-754 f32 softbody inverse-deformation & Lipschitz-bound witnesses via load_u64 (rest state & radial bulge; 0 loops)."
     }
   }
 }
