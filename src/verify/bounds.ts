@@ -3556,6 +3556,27 @@ function verifyStructureCore(
   abiCtx: ForeignAbiVerifyContext | null = null,
   allowedSyscalls: AllowedRangeSyscalls | null = null,
 ): StructureResult {
+  if (contract !== null) {
+    let hasNoCapture = false;
+    for (let pi = 0; pi < contract.abi.params.length; pi++) {
+      const p = contract.abi.params[pi]!;
+      if ((p.kind === "ptr" || p.kind === "struct_ptr") && p.no_capture === true) {
+        hasNoCapture = true;
+        break;
+      }
+    }
+    if (
+      hasNoCapture &&
+      (contract.allowed_entry_offsets.length !== 1 || contract.allowed_entry_offsets[0] !== 0)
+    ) {
+      return violation(
+        "contract-violation",
+        insns[0] ?? null,
+        "non-escaping pointer",
+        "no_capture requires allowed_entry_offsets to be [0] (interior entry points are not supported)",
+      );
+    }
+  }
   const solved = structureStates(
     insns,
     byteLength,

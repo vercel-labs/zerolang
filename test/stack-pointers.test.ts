@@ -1131,3 +1131,99 @@ test("catalog verifier (verifyContractBytes) enforces no_capture on catalog bund
   const rOk = verifyContractBytes(mkCatalogContract("test/cat_nocap_ok", okBytes), okBytes);
   assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
 });
+
+test("no_capture refuses bundles and calls with interior allowed_entry_offsets", () => {
+  // 0x00: xor edi, edi (clears no_capture rdi on offset-0 path)
+  // 0x02: mov [rsi], rdi (stores 0 if entered at 0x00, captures rdi if entered at 0x02!)
+  // 0x05: ret
+  const INTERIOR_ESCAPE = "31 ff 48 89 3e c3";
+  const interiorBytes = bytesOf(INTERIOR_ESCAPE);
+  const sha = "sha256:" + createHash("sha256").update(Buffer.from(interiorBytes)).digest("hex");
+  const interiorContract = makeContract(
+    baseContractFields("test/cat_nocap_interior", "linux-x86_64", "zerolang-simd-v1", interiorBytes.length, {
+      code_bytes: interiorBytes.length,
+      code_sha256: sha,
+      allowed_entry_offsets: [0, 2],
+      abi: {
+        params: [
+          {
+            reg: "rdi",
+            name: "src",
+            kind: "ptr",
+            access: "read",
+            regions: ["buf", "stack"],
+            span_bytes: { op: "const", value: 16 },
+            align: 8,
+            nullable: false,
+            no_capture: true,
+          },
+          {
+            reg: "rsi",
+            name: "dst",
+            kind: "ptr",
+            access: "write",
+            regions: ["scratch"],
+            span_bytes: { op: "const", value: 16 },
+            align: 8,
+            nullable: false,
+          },
+        ],
+        returns: [],
+        clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+        preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
+        stack_bytes: 0,
+        stack_align: 16,
+      },
+      memory: { side_effect_class: "mem_write", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "straight_line", max_iterations: null },
+    }),
+  );
+
+  // 1. Catalog verifier must refuse interior entry on a no_capture contract
+  const rCat = verifyContractBytes(interiorContract, interiorBytes);
+  assert.equal(rCat.ok, false, "catalog verifier must reject no_capture contract with interior entry offset");
+
+  // 2. Direct verifyStructure / verifyLeaf with a no_capture contract must also refuse interior entry
+  const rLeaf = verifyBothEngines("nocap-interior-leaf", INTERIOR_ESCAPE, SIMD_PROFILE, null, interiorContract);
+  assert.equal(rLeaf.ok, false, "verifyLeaf must reject no_capture contract with interior entry offset");
+
+  // 3. Caller passing a local stack pointer to an interior entry of a no_capture callee must be refused
+  const callerContract = makeContract(
+    baseContractFields("test/call_interior_nocap", "linux-x86_64", "zerolang-simd-v1", 32, {
+      abi: {
+        params: [
+          {
+            reg: "rsi",
+            name: "dst",
+            kind: "ptr",
+            access: "write",
+            regions: ["scratch"],
+            span_bytes: { op: "const", value: 16 },
+            align: 8,
+            nullable: false,
+          },
+        ],
+        returns: [],
+        clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+        preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
+        stack_bytes: 24,
+        stack_align: 16,
+      },
+      memory: { side_effect_class: "mem_write", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "straight_line", max_iterations: null },
+    }),
+  );
+  // sub rsp, 24; lea rdi, [rsp]; call 0x1102 (interior offset +2!); add rsp, 24; ret
+  // 00: 48 83 ec 18 (4)
+  // 04: 48 8d 3c 24 (4)
+  // 08: e8 f5 00 00 00 (5 -> target 0x100d + 0xf5 = 0x1102)
+  // 0d: 48 83 c4 18 (4)
+  // 11: c3 (1)
+  const CALL_INTERIOR_X64 = "48 83 ec 18 48 8d 3c 24 e8 f5 00 00 00 48 83 c4 18 c3";
+  const ctxInterior = makeCallCtx(0x1000, [
+    { range_id: "cat_interior", entry_va: 0x1100, contract: interiorContract },
+  ]);
+  const rCall = verifyBothEngines("call-interior-nocap", CALL_INTERIOR_X64, SIMD_PROFILE, ctxInterior, callerContract);
+  assert.equal(rCall.ok, false, "caller must not pass local stack pointer to interior entry of no_capture callee");
+  assert.equal(rCall.code, "contract-precondition-failed");
+});

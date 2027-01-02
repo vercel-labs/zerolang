@@ -1531,20 +1531,37 @@ function applyContractCall(
         ),
       };
     }
-    if (ptrIsNonEscaping(state, val) && param.no_capture !== true) {
-      return {
-        ok: false,
-        violation: badCall(
-          "contract-precondition-failed",
-          insn,
-          "non-escaping pointer",
-          `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) receives a non-escaping stack or no_capture pointer, but callee contract does not declare no_capture: true on ${param.name}`,
-          target,
-          `${param.reg} (${param.name}): no_capture: true`,
-          `${param.reg}: ${describeRegVal(val)}; callee param no_capture=false`,
-          `declare "no_capture": true on parameter ${param.name} in ${contract.id}@${contract.version} (proving the callee neither stores it into non-stack memory nor returns it)`,
-        ),
-      };
+    if (ptrIsNonEscaping(state, val)) {
+      if (param.no_capture !== true) {
+        return {
+          ok: false,
+          violation: badCall(
+            "contract-precondition-failed",
+            insn,
+            "non-escaping pointer",
+            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) receives a non-escaping stack or no_capture pointer, but callee contract does not declare no_capture: true on ${param.name}`,
+            target,
+            `${param.reg} (${param.name}): no_capture: true`,
+            `${param.reg}: ${describeRegVal(val)}; callee param no_capture=false`,
+            `declare "no_capture": true on parameter ${param.name} in ${contract.id}@${contract.version} (proving the callee neither stores it into non-stack memory nor returns it)`,
+          ),
+        };
+      }
+      if (contract.allowed_entry_offsets.length !== 1 || contract.allowed_entry_offsets[0] !== 0) {
+        return {
+          ok: false,
+          violation: badCall(
+            "contract-precondition-failed",
+            insn,
+            "non-escaping pointer",
+            `${label} to ${contract.id}@${contract.version}: cannot pass a non-escaping stack or no_capture pointer to a callee declaring interior entry offsets`,
+            target,
+            `allowed_entry_offsets: [0]`,
+            `${param.reg}: ${describeRegVal(val)}; callee allowed_entry_offsets=[${contract.allowed_entry_offsets.join(", ")}]`,
+            `restrict ${contract.id}@${contract.version} to allowed_entry_offsets: [0] so no_capture is proved from every reachable entry`,
+          ),
+        };
+      }
     }
     const span = evalSpan(param.span_bytes, state, arch, isTailCall);
     if (span === null) {

@@ -9726,6 +9726,14 @@ export function verifyContractBytes(
 
   const profile = profileForContract(contract);
   if (contractHasNoCaptureParam(contract)) {
+    if (contract.allowed_entry_offsets.length !== 1 || contract.allowed_entry_offsets[0] !== 0) {
+      return fail(
+        "contract-violation",
+        "no_capture requires allowed_entry_offsets to be [0] (interior entry points are not supported)",
+        contract.id,
+        contract.version,
+      );
+    }
     if (part.helperOffsets.length > 0) {
       return fail(
         "contract-violation",

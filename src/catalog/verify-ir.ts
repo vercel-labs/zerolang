@@ -1916,6 +1916,22 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
       );
     }
   }
+  let irHasNoCapture = false;
+  for (let i = 0; i < contract.abi.params.length; i++) {
+    const p = contract.abi.params[i]!;
+    if ((p.kind === "ptr" || p.kind === "struct_ptr") && p.no_capture === true) {
+      irHasNoCapture = true;
+      break;
+    }
+  }
+  if (irHasNoCapture && (contract.allowed_entry_offsets.length !== 1 || contract.allowed_entry_offsets[0] !== 0)) {
+    return irFail(
+      "contract-violation",
+      "no_capture requires allowed_entry_offsets to be [0] (interior entry points are not supported)",
+      contract.id,
+      contract.version,
+    );
+  }
 
   // Two-tier IR lifting + decoder semantic-field cross-check on EVERY catalog bundle.
   let exactCount = 0;
