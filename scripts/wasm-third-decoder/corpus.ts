@@ -97,7 +97,7 @@ function walkWasmFiles(dir: string, out: WasmCorpusItem[]): void {
         bytes,
         validate: true,
         memory64: rel.endsWith("64.wasm") || rel.includes("-wasm64"),
-        threads: rel.endsWith("-threads.wasm") || rel.includes("-threads."),
+        threads: rel.endsWith("-threads.wasm") || rel.includes("-threads.") || rel.includes("/threads-") || rel.startsWith("threads-"),
       });
     }
   }
