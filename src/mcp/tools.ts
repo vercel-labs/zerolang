@@ -360,6 +360,12 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
         kind: "string",
         description: "Range id to enter for public test cases (defaults to the first range)",
       },
+      {
+        flag: "source",
+        prop: "source",
+        kind: "string",
+        description: "Optional .hex source file for the tested range to check bytes and branch target annotations",
+      },
     ],
   },
   {

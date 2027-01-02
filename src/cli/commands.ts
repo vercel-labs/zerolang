@@ -204,6 +204,11 @@ import {
   type ForeignMachOArchSelector,
 } from "../foreign/macho-symbols.ts";
 import { verifyLeaf } from "../verify/index.ts";
+import {
+  checkSourceTargets,
+  readSourceTargets,
+  type SourceCallTargetRange,
+} from "../verify/source-targets.ts";
 import type { CallDiagnostic } from "../verify/cfg.ts";
 import { leafFlow, type FlowSummary } from "../verify/flow.ts";
 import { parseHexInput, type HexLine, type WordOrder } from "../verify/parse-hex.ts";
@@ -348,26 +353,14 @@ export const USAGE = [
   NAME + " " + VERSION + ": build and change programs written as hex bytes",
   "",
   "Usage:",
-  "  zero new <dir> [--template <name>] [--leaf <hex>] [--intent-file <path>] [--tests-file <path>]",
+  "  zero new <dir> [--template <name>] [--leaf <hex> | --leaf-file <path>] [--intent-file <path>] [--tests-file <path>]",
   "                                          start from a verified skeleton and publish its",
   "                                          first revision, reporting the starter and the next",
   "                                          command to run",
-  "  zero create <dir> [--target <id>] [--abi <id>] --range id:offset:capacity --leaf <hex>",
+  "  zero create <dir> [--target <id>] [--abi <id>] --range id:offset:capacity (--leaf <hex> | --leaf-file <path>)",
   "                                          create a project and publish its first revision",
-  "  zero create <dir> --template <name> [--leaf <hex>]",
+  "  zero create <dir> --template <name> [--leaf <hex> | --leaf-file <path>]",
   "                                          create it from a starting image, such as elf64-pie",
-  "",
-  "Catalog:",
-  "  zero catalog search   [--q <query>] [--target <id>] [--profile <id>] [--domain <d>] [--limit N] [--json]",
-  "                                          search verified catalog bundles without dumping the full index",
-  "  zero catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--out <file>] [--json]",
-  "                                          inspect one catalog routine's ABI, summary, and optional verbatim hex copy",
-  "  zero catalog place    --project <dir> (--bundle <dir> | --id <domain/name[@ver]>) --range <id>",
-  "                                          pin a bundle's bytes into a project range and return its offset and ABI",
-  "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
-  "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
-  "",
-  "Commands:",
   "  zero observe --project <dir> [--range <id>] [--flow]",
   "                                          read a range, its capacity, and the receipt digest",
   "  zero edit --project <dir> --range <id> --offset <n> --expected <hex> --new <hex>",
@@ -377,7 +370,7 @@ export const USAGE = [
   "                                          refill its slack, verified before publication",
   "                                          (--intent-file and --tests-file replace the",
   "                                          criteria the revision is accepted against)",
-  "  zero test --project <dir> [--coverage [--coverage-dir <dir>]]",
+  "  zero test --project <dir> [--range <id>] [--source <path>] [--coverage [--coverage-dir <dir>]]",
   "                                          verify every range, run public cases, and optionally write counters",
   "  zero test (--wasm <path> | --hex <hex>) --threads <n1,n2,...> [--invoke <export>] [--mem-dump <off:len>]",
   "                                          run a shared-memory wasm test at each thread count and compare output bytes",
@@ -391,8 +384,6 @@ export const USAGE = [
   "                                          audit exceptions.json and inline @unsafe markers against app bytes",
   "  zero verify-leaf (--hex \"<hex>\" | --file <path> | --elf <path> --symbol <name>) [--calls <json>] [--json]",
   "                                          verify one leaf from hex bytes or an ELF64 function symbol",
-  "  zero infer-contract (--hex <hex> | --file <path> | --elf <path> --symbol <name>) [--target <id>] [--json]",
-  "                                          infer a draft routine contract from verified bytes",
   "  zero verify-elf --elf <path> --project <dir> [--json]",
   "                                          verify a whole static ELF64 image",
   "  zero lint-offsets --file <path> [--base <hex>] [--scope <spec>] [--json]",
@@ -411,7 +402,15 @@ export const USAGE = [
   "                                          extract one routine, label, line range, or byte range from a .hex file",
   "  zero lsp [--target <target>] [--with-proofs [--cache-dir <dir>] [--timeout-ms <ms>]]",
   "                                          serve diagnostics, hover, and labels over stdio (default is buffer-only, --with-proofs enables read-only proof status)",
-  "  zero mcp                                serve 11 read-only tools (verify, prove, test, lint, offset propose, hex-index, coverage, catalog) over stdio",
+  "  zero mcp                                serve verify, prove, test, lint, offset propose, and hex-index tools over stdio",
+  "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
+  "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
+  "  zero catalog search   [--q <query>] [--target <id>] [--profile <id>] [--domain <d>] [--limit N] [--json]",
+  "                                          search verified catalog bundles without dumping the full index",
+  "  zero catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--out <file>] [--json]",
+  "                                          inspect one catalog routine's ABI, summary, and optional verbatim hex copy",
+  "  zero catalog place --project <dir> (--bundle <dir> | --id <domain/name[@ver]>) --range <id>",
+  "                                          pin a bundle's bytes into a project range and return its offset and ABI",
   "  zero run-leaf    --code FILE [--json]   run a leaf in the isolated guest",
   "  zero trace-leaf  --code FILE [--json]   run a leaf and record its instruction trace",
   "  zero run-elf     --elf FILE [--project DIR] [--json]",
@@ -823,7 +822,7 @@ function buildReceipt(
   return receipt;
 }
 
-/** The refusal a range check reports: the fields the edit and test commands print. */
+/** The refusal a range check reports: the fields the edit, write, and test commands print. */
 type RangeRefusal = {
   code: string;
   message: string;
@@ -831,6 +830,10 @@ type RangeRefusal = {
   bytesHex: string | null;
   violatedInvariant: string | null;
   callDiagnostic?: CallDiagnostic;
+  sourceLine?: number | null;
+  intendedLabel?: string | null;
+  intendedOffset?: number | null;
+  actualTarget?: number | null;
 };
 
 type RangeRefusalPayload = {
@@ -840,6 +843,10 @@ type RangeRefusalPayload = {
   offset: number | null;
   violatedInvariant: string | null;
   callDiagnostic?: CallDiagnostic;
+  sourceLine?: number | null;
+  intendedLabel?: string | null;
+  intendedOffset?: number | null;
+  actualTarget?: number | null;
 };
 
 function formatRangeRefusal(refusal: RangeRefusal): string {
@@ -849,11 +856,65 @@ function formatRangeRefusal(refusal: RangeRefusal): string {
     message: refusal.message,
     offset: refusal.offset,
     violatedInvariant: refusal.violatedInvariant,
+    callDiagnostic: refusal.callDiagnostic,
+    sourceLine: refusal.sourceLine !== undefined ? refusal.sourceLine : undefined,
+    intendedLabel: refusal.sourceLine !== undefined ? (refusal.intendedLabel ?? null) : undefined,
+    intendedOffset: refusal.sourceLine !== undefined ? (refusal.intendedOffset ?? null) : undefined,
+    actualTarget: refusal.sourceLine !== undefined ? (refusal.actualTarget ?? null) : undefined,
   };
-  if (refusal.callDiagnostic !== undefined) {
-    payload.callDiagnostic = refusal.callDiagnostic;
-  }
   return JSON.stringify(payload, null, 2);
+}
+
+/** Source lines and word order supplied for one range so branch annotations are checked. */
+export type RangeSourceInput = {
+  readonly rangeId: string;
+  readonly lines: readonly HexLine[];
+  readonly wordOrder: WordOrder;
+};
+
+/**
+ * Compares the bytes parsed from `--source` with the live used bytes of `rangeId`.
+ * Fails closed on any differing byte (`source-image-mismatch`) or differing byte count
+ * (`source-length-mismatch`).
+ */
+function sourceRangeBytesProblem(
+  rangeId: string,
+  used: readonly number[],
+  parsedBytes: readonly number[],
+  lines: readonly HexLine[],
+): { code: "source-image-mismatch" | "source-length-mismatch"; message: string } | null {
+  const limit = parsedBytes.length < used.length ? parsedBytes.length : used.length;
+  for (let i = 0; i < limit; i++) {
+    const srcByte = parsedBytes[i] as number;
+    const imgByte = used[i] as number;
+    if (srcByte === imgByte) {
+      continue;
+    }
+    let lineText = "";
+    for (let j = 0; j < lines.length; j++) {
+      const rec = lines[j]!;
+      const count = rec.byteCount ?? 0;
+      if (count > 0 && i >= rec.offset && i < rec.offset + count) {
+        lineText = " (line " + String(rec.line) + ")";
+        break;
+      }
+    }
+    return {
+      code: "source-image-mismatch",
+      message:
+        "range " + rangeId + " offset " + String(i) + ": the source holds " +
+        toHex([srcByte]) + ", the image holds " + toHex([imgByte]) + lineText,
+    };
+  }
+  if (parsedBytes.length !== used.length) {
+    return {
+      code: "source-length-mismatch",
+      message:
+        "range " + rangeId + ": the source holds " + String(parsedBytes.length) +
+        " bytes, and the range holds " + String(used.length),
+    };
+  }
+  return null;
 }
 
 /**
@@ -962,6 +1023,7 @@ export function verifyRangesScoped(
   target: string = TARGET,
   allowedSyscallsByRange: ReadonlyMap<string, AllowedRangeSyscalls> | null = null,
   allowedSyscalls?: readonly string[],
+  sourceInput: RangeSourceInput | null = null,
 ): RangeVerifyOutcome {
   const verifiedRanges: string[] = [];
   if (isWasmTarget(target)) {
@@ -1203,7 +1265,89 @@ export function verifyRangesScoped(
     if (slack !== null) {
       return { refusal: slack, verifiedRanges };
     }
+    const hasSource = sourceInput !== null && sourceInput.rangeId === range.range_id;
     if (range.catalog !== undefined) {
+      if (hasSource) {
+        const used = usedBytes(app, range);
+        const callerVaRes = resolveProjectRangeVa(app, range.file_offset, used.length);
+        if (callerVaRes.ok === false) {
+          return {
+            refusal: {
+              code: callerVaRes.code,
+              message: callerVaRes.message,
+              offset: range.file_offset,
+              bytesHex: null,
+              violatedInvariant: "range layout",
+            },
+            verifiedRanges,
+          };
+        }
+        const arch = archById(target) ?? DEFAULT_ARCH;
+        const read = readSourceTargets(sourceInput.lines, arch);
+        if (read.ok === false) {
+          const bad = read.problem;
+          return {
+            refusal: {
+              code: bad.code,
+              message: bad.message,
+              offset: bad.offset,
+              bytesHex: null,
+              violatedInvariant: "source label",
+              sourceLine: bad.line,
+              intendedLabel: bad.intendedLabel,
+              intendedOffset: bad.intendedOffset,
+              actualTarget: bad.actualTarget,
+            },
+            verifiedRanges,
+          };
+        }
+        const decoded = decodeForArch(arch, used);
+        if (decoded.ok === false) {
+          return {
+            refusal: {
+              code: decoded.code,
+              message: decoded.message,
+              offset: decoded.offset,
+              bytesHex: decoded.bytesHex,
+              violatedInvariant: "decode",
+            },
+            verifiedRanges,
+          };
+        }
+        const targetRanges: SourceCallTargetRange[] = [];
+        for (let i = 0; i < placed.targets.length; i++) {
+          const placedTarget = placed.targets[i]!;
+          targetRanges.push({
+            entryVa: placedTarget.entryVa,
+            codeBytes: placedTarget.contract.code_bytes,
+            allowedOffsets: placedTarget.allowedOffsets,
+          });
+        }
+        const claim = checkSourceTargets(
+          read.claims,
+          decoded.insns,
+          callerVaRes.vaddr,
+          arch,
+          null,
+          targetRanges.length > 0 ? targetRanges : null,
+        );
+        if (claim !== null) {
+          return {
+            refusal: {
+              code: claim.code,
+              message: claim.message,
+              offset: claim.offset,
+              bytesHex: null,
+              violatedInvariant: "source target",
+              sourceLine: claim.line,
+              intendedLabel: claim.intendedLabel,
+              intendedOffset: claim.intendedOffset,
+              actualTarget: claim.actualTarget,
+            },
+            verifiedRanges,
+          };
+        }
+      }
       // The bundle's bytes were checked against its pin above, and re-verifying them as a
       // standalone leaf would judge them against the wrong ABI.
       continue;
@@ -1235,8 +1379,8 @@ export function verifyRangesScoped(
         targets: placed.targets,
       },
       null,
-      null,
-      "bytes",
+      hasSource ? sourceInput.lines : null,
+      hasSource ? sourceInput.wordOrder : "bytes",
       null,
       null,
       null,
@@ -1252,6 +1396,12 @@ export function verifyRangesScoped(
       };
       if (result.callDiagnostic !== undefined) {
         refusal.callDiagnostic = result.callDiagnostic;
+      }
+      if (result.sourceLine !== null) {
+        refusal.sourceLine = result.sourceLine;
+        refusal.intendedLabel = result.intendedLabel;
+        refusal.intendedOffset = result.intendedOffset;
+        refusal.actualTarget = result.actualTarget;
       }
       return {
         refusal,
@@ -1270,6 +1420,7 @@ function verifyRanges(
   target: string = TARGET,
   allowedSyscallsByRange: ReadonlyMap<string, AllowedRangeSyscalls> | null = null,
   allowedSyscalls?: readonly string[],
+  sourceInput: RangeSourceInput | null = null,
 ): RangeRefusal | null {
   return verifyRangesScoped(
     app,
@@ -1280,6 +1431,7 @@ function verifyRanges(
     target,
     allowedSyscallsByRange,
     allowedSyscalls,
+    sourceInput,
   ).refusal;
 }
 
@@ -1703,24 +1855,6 @@ function createCommand(args: Args): number {
   const shaped = start;
   const ranges = shaped.ranges;
 
-  const leafHex = flagValue(args, "leaf");
-  let leaf = shaped.leaf;
-  /* The leaf's own hex source, when it is written as instruction-framed lines: an
-   * annotation on a branch or call is checked against the bytes, so `create` passes the
-   * lines it was given rather than only the bytes it decoded. */
-  let leafSource: readonly HexLine[] | null = null;
-  let leafWordOrder: WordOrder = "bytes";
-  if (leafHex !== null) {
-    const parsedLeaf = parseHexInput(leafHex);
-    if (parsedLeaf.ok === false) {
-      return refuse("bad-hex", "the --leaf value is not hex bytes");
-    }
-    leaf = parsedLeaf.bytes;
-    leafSource = parsedLeaf.lines;
-    leafWordOrder = parsedLeaf.wordOrder;
-  } else if (leaf === null) {
-    return usageError("create needs --leaf \"<hex>\" for the first range");
-  }
   let firstCodeRange: RangeSpec | null = null;
   for (let i = 0; i < ranges.length; i++) {
     if (ranges[i]!.kind !== "data") {
@@ -1732,6 +1866,46 @@ function createCommand(args: Args): number {
     return refuse("project-invalid", "project must declare at least one executable code range");
   }
   const first = firstCodeRange;
+
+  const leafHex = flagValue(args, "leaf");
+  const leafFile = flagValue(args, "leaf-file");
+  if (leafHex !== null && leafFile !== null) {
+    return usageError("--leaf and --leaf-file both name the bytes; pass one");
+  }
+  let leaf = shaped.leaf;
+  /* The leaf's own hex source, when it is written as instruction-framed lines: an
+   * annotation on a branch or call is checked against the bytes, so `create` passes the
+   * lines it was given rather than only the bytes it decoded. */
+  let leafSource: readonly HexLine[] | null = null;
+  let leafWordOrder: WordOrder = "bytes";
+  let leafText: string | null = leafHex;
+  if (leafFile !== null) {
+    const read = readLeafFile(leafFile, first.capacity);
+    if (read.ok === false) {
+      if (read.status === "unreadable") {
+        return usageError(read.message);
+      }
+      if (read.status === "capacity") {
+        return refuse("capacity-overflow", read.message);
+      }
+      return refuse("leaf-file-too-large", read.message);
+    }
+    leafText = read.text;
+  }
+  if (leafText !== null) {
+    const parsedLeaf = parseHexInput(leafText);
+    if (parsedLeaf.ok === false) {
+      return refuse(
+        "bad-hex",
+        leafFile !== null ? "the --leaf-file value is not hex bytes" : "the --leaf value is not hex bytes",
+      );
+    }
+    leaf = parsedLeaf.bytes;
+    leafSource = parsedLeaf.lines;
+    leafWordOrder = parsedLeaf.wordOrder;
+  } else if (leaf === null) {
+    return usageError("create needs --leaf \"<hex>\" or --leaf-file <path> for the first range");
+  }
   if (leaf.length > first.capacity) {
     return refuse("capacity-overflow", "the leaf is larger than the first range's capacity");
   }
@@ -3367,10 +3541,13 @@ function writeCommand(args: Args): number {
   if (text === null) {
     return usageError("write needs --leaf-file <path> or --leaf-hex <hex>");
   }
-  const leaf = hexBytes(text);
-  if (leaf === null) {
+  const parsedLeaf = parseHexInput(text);
+  if (parsedLeaf.ok === false) {
     return refuse("bad-hex", "the leaf is not hex bytes");
   }
+  const leaf = parsedLeaf.bytes;
+  const leafSource = parsedLeaf.lines;
+  const leafWordOrder = parsedLeaf.wordOrder;
   if (leaf.length > range.capacity) {
     return refuse(
       "capacity-overflow",
@@ -3469,6 +3646,9 @@ function writeCommand(args: Args): number {
   }
 
   const scope = incrementalScopeFor(accepted.sealed.receipt, project, range);
+  const writeSource: RangeSourceInput | null = isDataWrite
+    ? null
+    : { rangeId: range.range_id, lines: leafSource, wordOrder: leafWordOrder };
   const verified = verifyRangesScoped(
     nextApp,
     nextRanges,
@@ -3478,6 +3658,7 @@ function writeCommand(args: Args): number {
     project.file.target,
     null,
     project.file.allowed_syscalls,
+    writeSource,
   );
   if (verified.refusal !== null) {
     emit(formatRangeRefusal(verified.refusal));
@@ -4334,14 +4515,19 @@ function testCommand(args: Args): number {
   const wantThreads = hasFlag(args, "threads");
   const wantScripts = hasFlag(args, "scripts");
   const wantDiff = hasFlag(args, "diff");
+  const hasSourceFlag = hasFlag(args, "source");
+  const sourceFlag = flagValue(args, "source");
+  if (hasSourceFlag && sourceFlag === null) {
+    return usageError("--source needs a hex file path");
+  }
   const wantCovFlag = hasFlag(args, "coverage") || flagValue(args, "coverage-dir") !== null;
   if (testMode.explicitCompact && (wantThreads || wantScripts || wantCovFlag)) {
     return usageError("--compact cannot be combined with --threads, --scripts, --coverage, or --coverage-dir");
   }
   const compact = testMode.compact && !wantThreads && !wantScripts && !wantCovFlag;
   if (wantDiff) {
-    if (wantThreads || wantScripts || wantCovFlag) {
-      return usageError("test --diff cannot be combined with --threads, --scripts, --coverage, or --coverage-dir");
+    if (wantThreads || wantScripts || wantCovFlag || hasSourceFlag) {
+      return usageError("test --diff cannot be combined with --threads, --scripts, --coverage, --coverage-dir, or --source");
     }
     return testDiffCommand(args, compact);
   }
@@ -4352,6 +4538,9 @@ function testCommand(args: Args): number {
     }
   }
   if (wantThreads) {
+    if (hasSourceFlag) {
+      return usageError("test --threads cannot be combined with --source");
+    }
     return testWasmThreadsCommand(args);
   }
   for (let i = 0; i < WASM_THREADS_TEST_ONLY_FLAGS.length; i++) {
@@ -4367,6 +4556,9 @@ function testCommand(args: Args): number {
   // Security Review Finding 1: author test scripts ONLY run with explicit `--scripts`,
   // never automatically from `--dir` alone.
   if (wantScripts) {
+    if (hasSourceFlag) {
+      return usageError("test --scripts cannot be combined with --source");
+    }
     const rawTimeout = flagValue(args, "timeout-ms");
     let timeoutMs = 30_000;
     if (rawTimeout !== null) {
@@ -4498,6 +4690,58 @@ function testCommand(args: Args): number {
     }
     allowedSyscallsByRange = allowedSyscallOffsetsByRange(syscallRanges, elfVerdict.report.syscalls);
   }
+  let testSourceInput: RangeSourceInput | null = null;
+  if (sourceFlag !== null) {
+    const sourceRangeWanted = flagValue(args, "range");
+    let sourceRange: RangeSpec | null = null;
+    if (sourceRangeWanted === null) {
+      for (const r of project.file.ranges) {
+        if (r.kind !== "data") {
+          sourceRange = r;
+          break;
+        }
+      }
+    } else {
+      sourceRange = findRange(project, sourceRangeWanted);
+      if (sourceRange === null) {
+        return refuse("range-unknown", "no range named " + sourceRangeWanted);
+      }
+    }
+    if (sourceRange === null) {
+      return refuse("range-unknown", "this project has no executable code ranges");
+    }
+    if (sourceRange.kind === "data") {
+      return refuse("range-not-executable", "cannot check --source on data range " + sourceRange.range_id);
+    }
+    const read = readLeafFile(sourceFlag, sourceRange.capacity);
+    if (read.ok === false) {
+      if (read.status === "unreadable") {
+        return usageError(read.message);
+      }
+      if (read.status === "capacity") {
+        return refuse("source-length-mismatch", read.message);
+      }
+      return refuse("leaf-file-too-large", read.message);
+    }
+    const parsedSource = parseHexInput(read.text);
+    if (parsedSource.ok === false) {
+      return refuse(parsedSource.error.code, parsedSource.error.message);
+    }
+    const bytesProblem = sourceRangeBytesProblem(
+      sourceRange.range_id,
+      usedBytes(project.app, sourceRange),
+      parsedSource.bytes,
+      parsedSource.lines,
+    );
+    if (bytesProblem !== null) {
+      return refuse(bytesProblem.code, bytesProblem.message);
+    }
+    testSourceInput = {
+      rangeId: sourceRange.range_id,
+      lines: parsedSource.lines,
+      wordOrder: parsedSource.wordOrder,
+    };
+  }
   const refusal = verifyRanges(
     project.app,
     project.file.ranges,
@@ -4506,9 +4750,14 @@ function testCommand(args: Args): number {
     project.file.target,
     allowedSyscallsByRange,
     project.file.allowed_syscalls,
+    testSourceInput,
   );
   if (refusal !== null) {
-    emit(JSON.stringify({ ok: false, code: refusal.code, message: refusal.message, offset: refusal.offset }, null, 2));
+    if (refusal.sourceLine !== undefined) {
+      emit(formatRangeRefusal(refusal));
+    } else {
+      emit(JSON.stringify({ ok: false, code: refusal.code, message: refusal.message, offset: refusal.offset }, null, 2));
+    }
     return EXIT_REJECTED;
   }
   // The ranges the project lists verify, and they are the ranges the authenticated revision

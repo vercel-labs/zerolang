@@ -19,8 +19,8 @@
 ## Commands
 
 ```sh
-zero new demo --template elf64-pie-arm64
-zero create multi --range caller:4096:64 --range helper:4160:64 --leaf "31 c0 c3"
+zero new demo --template elf64-pie-arm64 [--leaf-file leaf.hex]
+zero create multi --range caller:4096:64 --range helper:4160:64 (--leaf "31 c0 c3" | --leaf-file leaf.hex)
 zero project-abi --project multi --abi zerolang-simd-v1       # raw-range projects only
 zero observe --project demo --range leaf_main --flow
 # First write over template may replace intent.md and tests/public.json (criteria freeze after)
@@ -32,6 +32,7 @@ zero write --project demo --range leaf_main --leaf-file leaf.hex
 zero edit --project demo --range leaf_main --offset 13 --expected "48 01 c8" --new "48 01 d0"
 # Verify, audit, history, rollback, servers
 zero verify --project demo [--source leaf.hex] [--cet optional|required] [--require-guard-gaps] [--full]
+zero test --project demo [--range leaf_main] [--source leaf.hex]
 zero verify-elf --elf demo/app --project demo [--layout envelope|standalone]
 zero symbols --elf path/to/binary [--match <substring>]
 zero verify-leaf --elf path/to/binary --symbol <name> [--symbol-va <va>]
