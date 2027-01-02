@@ -406,10 +406,13 @@
       "files": {
         "intent.md": "sha256:0568e5ab77087bcea0d70bb646b4fc9bcd866b4f669ed835b6710133ef8d6c38",
         "wasm32/code.hex": "sha256:d575be9c4bd57064661e46a6695a09a6f51410658b5db016195ddb1594e85942",
+        "wasm32/proof.json": "sha256:3d3a7e9a16248186970ede915377e24bf67b7ba67dbb00540dee07568e521997",
+        "wasm32/spec.json": "sha256:c304c95586b37372390c6eee471f8e0b24231e465fa24b76a67169441a18d7ae",
         "wasm32/tests/public.json": "sha256:331cb92b806cbacaea398d2f2b9acadee3edb602827f2df13483056b829c63a5"
       },
-      "bundle_digest": "sha256:818fc8a2d7dcff37cafd833799a9577b46232b2fd76371221c7c646400d64e6f",
-      "tests_digest": "sha256:ae7826b6d3f3423bbea6949a28928d20748676986da48d2f4dfa20ef4603087f"
+      "bundle_digest": "sha256:2337d34313bb56392ea06e717322ce100a956d1273a9c7d111d760db5b5986b7",
+      "tests_digest": "sha256:ae7826b6d3f3423bbea6949a28928d20748676986da48d2f4dfa20ef4603087f",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint dst/src): next_bit_off in {-1, 0..src_len*8}, invalid bounds -> -1 + mem_unchanged_all, exact 1-sample Golomb-Rice witness (k=2, src[0]=0x70 -> q=1, r=3, u=7 -> signed -4, next_bit_off=4), and nested loop termination."
     }
   }
 }
