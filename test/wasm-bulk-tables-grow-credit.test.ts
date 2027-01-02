@@ -1139,3 +1139,85 @@ test("flow-sensitive memory.grow credit: credits curMinPages on prev != -1 (if/e
     "memory-out-of-bounds",
   );
 });
+
+// ============================================================================
+// 6. Security Review Regression: COW Dropped-Segment State & Budget Charging
+// ============================================================================
+
+test("dropped-segment state uses copy-on-write sharing and charges allocations to verifier budgets (prevents active-segment x nested-if OOM DoS)", () => {
+  // Helper: build N deeply nested void `if` blocks (`depth` <= 1000).
+  const nestedVoidIfs = (depth: number): number[] => {
+    const insns: number[] = [];
+    for (let i = 0; i < depth; i++) {
+      insns.push(0x20, 0x00, 0x04, 0x40); // local.get 0; if (void)
+    }
+    for (let i = 0; i < depth; i++) {
+      insns.push(0x0b); // end
+    }
+    return insns;
+  };
+
+  // 1. Exact DoS scenario: 10,000 empty active data segments + 1,000 nested void `if`s.
+  //    Active segments are checked via `seg.mode === "active"` and never cloned per frame.
+  const activeSegs: number[][] = [];
+  for (let i = 0; i < 10_000; i++) {
+    activeSegs.push([0x00, ...i32Const(0), 0x0b, 0x00]); // active, mem 0, offset 0, len 0
+  }
+  const activeDosMod = buildModule([
+    section(1, vec([funcType([I32], [])])),
+    section(3, [...uleb(1), 0]),
+    section(5, vec([[0x01, 1, 1]])),
+    section(7, vec([expItem("run", 0x00, 0)])),
+    section(10, vec([codeBody([], nestedVoidIfs(1000))])),
+    section(11, vec(activeSegs)),
+  ]);
+  const t0 = Date.now();
+  const rActive = verifyWasmModuleLeaf(activeDosMod, { profile: WASM32_SIMD_PROFILE, skipOracle: true });
+  const elapsedActive = Date.now() - t0;
+  assert.equal(rActive.ok, true, `${rActive.code}: ${rActive.message}`);
+  assert.ok(elapsedActive < 5000, `10k active segments x 1000 nested ifs took too long (${String(elapsedActive)}ms)`);
+
+  // 2. Shared immutable base set: 4,000 passive data segments dropped in another function + 1,000 nested void `if`s.
+  const passiveSegs: number[][] = [];
+  const dropAllBody: number[] = [];
+  for (let i = 0; i < 4000; i++) {
+    passiveSegs.push([0x01, 0x00]); // passive, len 0
+    dropAllBody.push(0xfc, 0x09, ...uleb(i)); // data.drop i
+  }
+  const sharedBaseMod = buildModule([
+    section(1, vec([funcType([I32], []), funcType([], [])])),
+    section(3, [...uleb(2), 0, 1]),
+    section(5, vec([[0x01, 1, 1]])),
+    section(7, vec([expItem("nested", 0x00, 0), expItem("drop_all", 0x00, 1)])),
+    section(12, [...uleb(4000)]),
+    section(10, vec([codeBody([], nestedVoidIfs(1000)), codeBody([], dropAllBody)])),
+    section(11, vec(passiveSegs)),
+  ]);
+  const t1 = Date.now();
+  const rShared = verifyWasmModuleLeaf(sharedBaseMod, { profile: WASM32_SIMD_PROFILE, skipOracle: true });
+  const elapsedShared = Date.now() - t1;
+  assert.equal(rShared.ok, true, `${rShared.code}: ${rShared.message}`);
+  assert.ok(elapsedShared < 5000, `4k dropped passive segments x 1000 nested ifs took too long (${String(elapsedShared)}ms)`);
+
+  // 3. Budget fail-closed: unique `start` dynamically dropping 800 distinct passive data segments
+  //    allocates COW sets totaling 800*801/2 = 320,400 slots (> MAX_LOCAL_SNAPSHOT_SLOTS) and fails closed.
+  const manyPassive: number[][] = [];
+  const startDrops: number[] = [];
+  for (let i = 0; i < 800; i++) {
+    manyPassive.push([0x01, 0x01, 0x00]); // passive, len 1
+    startDrops.push(0xfc, 0x09, ...uleb(i));
+  }
+  const budgetMod = buildModule([
+    section(1, vec([funcType([], [])])),
+    section(3, [...uleb(2), 0, 0]),
+    section(5, vec([[0x01, 1, 1]])),
+    section(7, vec([expItem("entry", 0x00, 1)])),
+    section(8, [0]), // start = func 0
+    section(12, [...uleb(800)]),
+    section(10, vec([codeBody([], startDrops), codeBody([], [])])),
+    section(11, vec(manyPassive)),
+  ]);
+  const rBudget = verifyWasmModuleLeaf(budgetMod, { profile: WASM32_SIMD_PROFILE, skipOracle: true });
+  assert.equal(rBudget.ok, false);
+  assert.equal(rBudget.code, "wasm-verify-budget");
+});

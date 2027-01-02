@@ -3294,21 +3294,21 @@ type FrameEntry = {
   preIfLocals: AbsVal[] | null;
   preIfVersions: number[] | null;
   preIfRel: RelState | null;
-  preIfMinPages: number[] | null;
-  preIfDroppedData: Set<number> | null;
-  preIfDroppedElem: Set<number> | null;
+  preIfMinPages: readonly number[] | null;
+  preIfDroppedData: ReadonlySet<number> | null;
+  preIfDroppedElem: ReadonlySet<number> | null;
   entryParamAbs: AbsVal[] | null;
   thenEndLocals: AbsVal[] | null;
   thenEndRel: RelState | null;
-  thenEndMinPages: number[] | null;
-  thenEndDroppedData: Set<number> | null;
-  thenEndDroppedElem: Set<number> | null;
+  thenEndMinPages: readonly number[] | null;
+  thenEndDroppedData: ReadonlySet<number> | null;
+  thenEndDroppedElem: ReadonlySet<number> | null;
   thenEndResults: AbsVal[] | null;
   blockExitLocals: AbsVal[] | null;
   blockExitRel: RelState | null;
-  blockExitMinPages: number[] | null;
-  blockExitDroppedData: Set<number> | null;
-  blockExitDroppedElem: Set<number> | null;
+  blockExitMinPages: readonly number[] | null;
+  blockExitDroppedData: ReadonlySet<number> | null;
+  blockExitDroppedElem: ReadonlySet<number> | null;
   blockExitResults: AbsVal[] | null;
   ifCondCmp: CmpMeta | null;
   ifCondCompoundOp: "and" | "or" | null;
@@ -3598,21 +3598,24 @@ function canIndirectIndexReachNullSlot(
   return "no";
 }
 
-function joinMinPagesArrays(a: readonly number[], b: readonly number[]): number[] {
+function joinMinPagesArrays(a: readonly number[], b: readonly number[]): readonly number[] {
+  if (a === b) return a;
+  let allA = true;
+  let allB = true;
+  for (let i = 0; i < a.length; i++) {
+    const va = a[i] as number;
+    const vb = b[i] as number;
+    if (va > vb) allA = false;
+    if (vb > va) allB = false;
+  }
+  if (allA) return a;
+  if (allB) return b;
   const out: number[] = new Array<number>(a.length);
   for (let i = 0; i < a.length; i++) {
     const va = a[i] as number;
     const vb = b[i] as number;
     out[i] = va < vb ? va : vb;
   }
-  return out;
-}
-
-function unionSegSets(a: ReadonlySet<number> | null, b: ReadonlySet<number> | null): Set<number> | null {
-  if (a === null || a.size === 0) return b === null || b.size === 0 ? null : new Set(b);
-  if (b === null || b.size === 0) return new Set(a);
-  const out = new Set<number>(a);
-  b.forEach((v) => out.add(v));
   return out;
 }
 
@@ -4195,39 +4198,113 @@ function verifyFunctionBody(
   };
   const loopStructStores: StructStoreEvent[][] = [];
   const loopInvalidatesAllStructs: boolean[] = [];
-  const loopDroppedDataByLoop: Set<number>[] = [];
-  const loopDroppedElemByLoop: Set<number>[] = [];
+  const loopDroppedDataByLoop: (Set<number> | null)[] = [];
+  const loopDroppedElemByLoop: (Set<number> | null)[] = [];
   for (let li = 0; li < loopRanges.length; li++) {
     loopStructStores.push([]);
     loopInvalidatesAllStructs.push(false);
-    const ld = new Set<number>();
-    const le = new Set<number>();
-    const lr = loopRanges[li]!;
-    for (let pi = lr.headerPc; pi <= lr.endPc && pi < insns.length; pi++) {
+    loopDroppedDataByLoop.push(null);
+    loopDroppedElemByLoop.push(null);
+  }
+  if (loopRanges.length > 0) {
+    // Single O(insns) pass to collect data.drop / elem.drop per enclosing loop, charged to bodyWorkBudget.
+    const openBlockLoops: number[] = [];
+    const activeLoops: number[] = [];
+    for (let pi = 0; pi < insns.length; pi++) {
       const insn = insns[pi]!;
-      if (insn.opcode === 0xfc && insn.subOpcode === 9 && insn.imm.kind === "u32") {
-        ld.add(insn.imm.value);
-      } else if (insn.opcode === 0xfc && insn.subOpcode === 13 && insn.imm.kind === "u32") {
-        le.add(insn.imm.value);
+      const op = insn.opcode;
+      if (op === 0x02 || op === 0x03 || op === 0x04) {
+        const lIdx = op === 0x03 ? (loopHeaderToIdx.get(pi) ?? -1) : -1;
+        openBlockLoops.push(lIdx);
+        if (lIdx >= 0) activeLoops.push(lIdx);
+      } else if (op === WASM_END_BYTE) {
+        const popped = openBlockLoops.pop();
+        if (popped !== undefined && popped >= 0) {
+          activeLoops.pop();
+        }
+      } else if (op === 0xfc && activeLoops.length > 0) {
+        if (insn.subOpcode === 9 && insn.imm.kind === "u32") {
+          const dIdx = insn.imm.value;
+          const isPassive =
+            moduleDataSegments !== null &&
+            dIdx < moduleDataSegments.length &&
+            moduleDataSegments[dIdx]!.mode === "passive";
+          if (isPassive && (initialDroppedDataSegs === null || !initialDroppedDataSegs.has(dIdx))) {
+            bodyWorkBudget.remaining -= activeLoops.length;
+            if (bodyWorkBudget.remaining < 0) {
+              return {
+                ok: false,
+                failure: {
+                  code: "wasm-verify-budget",
+                  message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+                  offset: insn.offset,
+                  bytesHex: insn.bytesHex,
+                  invariant: "capacity",
+                },
+              };
+            }
+            for (let ai = 0; ai < activeLoops.length; ai++) {
+              const li = activeLoops[ai] as number;
+              let s = loopDroppedDataByLoop[li]!;
+              if (s === null) {
+                s = new Set<number>();
+                loopDroppedDataByLoop[li] = s;
+              }
+              s.add(dIdx);
+            }
+          }
+        } else if (insn.subOpcode === 13 && insn.imm.kind === "u32") {
+          const eIdx = insn.imm.value;
+          const isPassive =
+            moduleElements !== null &&
+            eIdx < moduleElements.length &&
+            moduleElements[eIdx]!.mode === "passive";
+          if (isPassive && (initialDroppedElemSegs === null || !initialDroppedElemSegs.has(eIdx))) {
+            bodyWorkBudget.remaining -= activeLoops.length;
+            if (bodyWorkBudget.remaining < 0) {
+              return {
+                ok: false,
+                failure: {
+                  code: "wasm-verify-budget",
+                  message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+                  offset: insn.offset,
+                  bytesHex: insn.bytesHex,
+                  invariant: "capacity",
+                },
+              };
+            }
+            for (let ai = 0; ai < activeLoops.length; ai++) {
+              const li = activeLoops[ai] as number;
+              let s = loopDroppedElemByLoop[li]!;
+              if (s === null) {
+                s = new Set<number>();
+                loopDroppedElemByLoop[li] = s;
+              }
+              s.add(eIdx);
+            }
+          }
+        }
       }
     }
-    loopDroppedDataByLoop.push(ld);
-    loopDroppedElemByLoop.push(le);
   }
+
+  const baseDroppedData: ReadonlySet<number> | null = initialDroppedDataSegs;
+  const baseDroppedElem: ReadonlySet<number> | null = initialDroppedElemSegs;
 
   for (let pass = 0; pass < 2; pass++) {
     const activeAlignFacts = new Map<number, AlignFact>();
     const activeStructStores: StructStoreEvent[] = [];
     let allStructsInvalidated = false;
     let indirectNullTrapPossible = false;
-    let curMinPages: number[] = [];
+    const initMinPages: number[] = [];
     for (let mi = 0; mi < memories.length; mi++) {
-      curMinPages.push(Math.floor(memories[mi]!.minBytes / WASM_PAGE_BYTES));
+      initMinPages.push(Math.floor(memories[mi]!.minBytes / WASM_PAGE_BYTES));
     }
-    let droppedDataSegs: Set<number> =
-      initialDroppedDataSegs !== null ? new Set<number>(initialDroppedDataSegs) : new Set<number>();
-    let droppedElemSegs: Set<number> =
-      initialDroppedElemSegs !== null ? new Set<number>(initialDroppedElemSegs) : new Set<number>();
+    let curMinPages: readonly number[] = initMinPages;
+    // Copy-on-write sets holding ONLY passive segments dynamically dropped along the current path
+    // in this function (active/declarative segments and `baseDropped*` are shared read-only).
+    let droppedDataSegs: ReadonlySet<number> | null = null;
+    let droppedElemSegs: ReadonlySet<number> | null = null;
     bodyWorkBudget.remaining -= insns.length;
     if (bodyWorkBudget.remaining < 0) {
       return {
@@ -4313,17 +4390,20 @@ function verifyFunctionBody(
     const applyGrowGuard = (
       guard: GrowGuardMeta | null,
       branchTaken: boolean,
-      targetMinPages: number[],
+      targetMinPages: readonly number[],
       targetLocals: AbsVal[] | null,
       refVersions: readonly number[] | null,
-    ): void => {
-      if (guard === null) return;
-      if (branchTaken !== guard.onTrue) return;
+    ): readonly number[] => {
+      if (guard === null) return targetMinPages;
+      if (branchTaken !== guard.onTrue) return targetMinPages;
+      let nextMinPages: readonly number[] = targetMinPages;
       const mIdx = guard.memIdx;
       if (mIdx >= 0 && mIdx < targetMinPages.length) {
         const cur = targetMinPages[mIdx] as number;
         if (guard.newMinPages > cur) {
-          targetMinPages[mIdx] = guard.newMinPages;
+          const copy = targetMinPages.slice();
+          copy[mIdx] = guard.newMinPages;
+          nextMinPages = copy;
         }
       }
       if (
@@ -4344,6 +4424,7 @@ function verifyFunctionBody(
           targetLocals[guard.srcLocal] = refined;
         }
       }
+      return nextMinPages;
     };
 
     const bumpLocalVersion = (idx: number): void => {
@@ -4647,6 +4728,44 @@ function verifyFunctionBody(
       retainedSnapshotSlots = retainedSnapshotSlots > slots ? retainedSnapshotSlots - slots : 0;
     };
 
+    const cowAddDroppedSeg = (
+      cur: ReadonlySet<number> | null,
+      base: ReadonlySet<number> | null,
+      segIdx: number,
+      insn: WasmInsn | null,
+    ): ReadonlySet<number> | null => {
+      if ((base !== null && base.has(segIdx)) || (cur !== null && cur.has(segIdx))) {
+        return cur;
+      }
+      const nextSize = (cur !== null ? cur.size : 0) + 1;
+      if (!chargeSnapshotWork(nextSize, insn, true)) return cur;
+      const next = cur !== null ? new Set<number>(cur) : new Set<number>();
+      next.add(segIdx);
+      return next;
+    };
+
+    const cowUnionDroppedSegs = (
+      a: ReadonlySet<number> | null,
+      b: ReadonlySet<number> | null,
+      insn: WasmInsn | null,
+    ): ReadonlySet<number> | null => {
+      if (a === b) return a;
+      if (a === null || a.size === 0) return b !== null && b.size > 0 ? b : null;
+      if (b === null || b.size === 0) return a;
+      const small = a.size <= b.size ? a : b;
+      const large = a.size <= b.size ? b : a;
+      if (!chargeSnapshotWork(small.size, insn, false)) return large;
+      let allInLarge = true;
+      small.forEach((v) => {
+        if (!large.has(v)) allInLarge = false;
+      });
+      if (allInLarge) return large;
+      if (!chargeSnapshotWork(large.size + small.size, insn, true)) return large;
+      const out = new Set<number>(large);
+      small.forEach((v) => out.add(v));
+      return out;
+    };
+
     const joinIntoBlockExit = (
       target: FrameEntry,
       state: readonly AbsVal[],
@@ -4654,8 +4773,8 @@ function verifyFunctionBody(
       stateVersions: readonly number[],
       results: readonly AbsVal[] | null = null,
       stateMinPages: readonly number[] = curMinPages,
-      stateDroppedData: ReadonlySet<number> = droppedDataSegs,
-      stateDroppedElem: ReadonlySet<number> = droppedElemSegs,
+      stateDroppedData: ReadonlySet<number> | null = droppedDataSegs,
+      stateDroppedElem: ReadonlySet<number> | null = droppedElemSegs,
     ): void => {
       if (target.opcode === 0x03) return; // branching to a loop jumps to its header, not its exit
       const freshRel = cloneRelState(stateRel, stateVersions);
@@ -4663,9 +4782,9 @@ function verifyFunctionBody(
         if (!chargeSnapshotWork(state.length, null, true)) return;
         target.blockExitLocals = state.map(cloneAbs);
         target.blockExitRel = freshRel;
-        target.blockExitMinPages = stateMinPages.slice();
-        target.blockExitDroppedData = stateDroppedData.size > 0 ? new Set<number>(stateDroppedData) : null;
-        target.blockExitDroppedElem = stateDroppedElem.size > 0 ? new Set<number>(stateDroppedElem) : null;
+        target.blockExitMinPages = stateMinPages;
+        target.blockExitDroppedData = stateDroppedData;
+        target.blockExitDroppedElem = stateDroppedElem;
       } else {
         if (!chargeSnapshotWork(state.length, null, false)) return;
         for (let i = 0; i < state.length; i++) {
@@ -4676,9 +4795,9 @@ function verifyFunctionBody(
         target.blockExitMinPages =
           target.blockExitMinPages !== null
             ? joinMinPagesArrays(target.blockExitMinPages, stateMinPages)
-            : stateMinPages.slice();
-        target.blockExitDroppedData = unionSegSets(target.blockExitDroppedData, stateDroppedData);
-        target.blockExitDroppedElem = unionSegSets(target.blockExitDroppedElem, stateDroppedElem);
+            : stateMinPages;
+        target.blockExitDroppedData = cowUnionDroppedSegs(target.blockExitDroppedData, stateDroppedData, null);
+        target.blockExitDroppedElem = cowUnionDroppedSegs(target.blockExitDroppedElem, stateDroppedElem, null);
       }
       if (results !== null) {
         target.blockExitResults = joinResultsInto(target.blockExitResults, results);
@@ -5001,9 +5120,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
         let preIfLocals: AbsVal[] | null = null;
         let preIfVersions: number[] | null = null;
         let preIfRel: RelState | null = null;
-        let preIfMinPages: number[] | null = null;
-        let preIfDroppedData: Set<number> | null = null;
-        let preIfDroppedElem: Set<number> | null = null;
+        let preIfMinPages: readonly number[] | null = null;
+        let preIfDroppedData: ReadonlySet<number> | null = null;
+        let preIfDroppedElem: ReadonlySet<number> | null = null;
         let ifCondCmp: CmpMeta | null = null;
         let ifCondCompoundOp: "and" | "or" | null = null;
         let ifCondCompoundCmps: readonly CmpMeta[] | null = null;
@@ -5020,9 +5139,10 @@ const MAX_LOOP_BACK_EDGES = 1024;
             preIfLocals = locals.map(cloneAbs);
             preIfVersions = localVersions.slice();
             preIfRel = cloneRelState(relState, localVersions);
-            preIfMinPages = curMinPages.slice();
-            preIfDroppedData = droppedDataSegs.size > 0 ? new Set<number>(droppedDataSegs) : null;
-            preIfDroppedElem = droppedElemSegs.size > 0 ? new Set<number>(droppedElemSegs) : null;
+            // Copy-on-write: share immutable minPages & dropped-segment references in O(1).
+            preIfMinPages = curMinPages;
+            preIfDroppedData = droppedDataSegs;
+            preIfDroppedElem = droppedElemSegs;
             if (condVal.growGuard !== undefined && condVal.growGuard !== null) {
               ifCondGrowGuard = condVal.growGuard;
             }
@@ -5097,14 +5217,22 @@ const MAX_LOOP_BACK_EDGES = 1024;
               activeAlignFacts,
               localVersions,
             );
-            applyGrowGuard(ifCondGrowGuard, true, curMinPages, locals, localVersions);
+            curMinPages = applyGrowGuard(ifCondGrowGuard, true, curMinPages, locals, localVersions);
           } else if (op === 0x03) {
             activeAlignFacts.clear();
             loopIdx = loopHeaderToIdx.get(pc) ?? -1;
             if (loopIdx >= 0) {
               // Any data.drop / elem.drop executed inside the loop body may have run on a prior iteration.
-              loopDroppedDataByLoop[loopIdx]!.forEach((dIdx) => droppedDataSegs.add(dIdx));
-              loopDroppedElemByLoop[loopIdx]!.forEach((eIdx) => droppedElemSegs.add(eIdx));
+              const lDropData = loopDroppedDataByLoop[loopIdx]!;
+              if (lDropData !== null) {
+                droppedDataSegs = cowUnionDroppedSegs(droppedDataSegs, lDropData, insn);
+                if (failure !== null) break;
+              }
+              const lDropElem = loopDroppedElemByLoop[loopIdx]!;
+              if (lDropElem !== null) {
+                droppedElemSegs = cowUnionDroppedSegs(droppedElemSegs, lDropElem, insn);
+                if (failure !== null) break;
+              }
               if (pass === 1 && structByName.size > 0) {
                 if (loopInvalidatesAllStructs[loopIdx]) {
                   allStructsInvalidated = true;
@@ -5319,9 +5447,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
         if (!frame.unreachable && !chargeSnapshotWork(locals.length, insn, true)) break;
         const thenEndLocals = frame.unreachable ? null : locals.map(cloneAbs);
         const thenEndRel = frame.unreachable ? null : cloneRelState(relState, localVersions);
-        const thenEndMinPages = frame.unreachable ? null : curMinPages.slice();
-        const thenEndDroppedData = frame.unreachable || droppedDataSegs.size === 0 ? null : new Set<number>(droppedDataSegs);
-        const thenEndDroppedElem = frame.unreachable || droppedElemSegs.size === 0 ? null : new Set<number>(droppedElemSegs);
+        const thenEndMinPages = frame.unreachable ? null : curMinPages;
+        const thenEndDroppedData = frame.unreachable ? null : droppedDataSegs;
+        const thenEndDroppedElem = frame.unreachable ? null : droppedElemSegs;
         const thenEndResults = frame.unreachable ? null : thenRes.map(stripResultLocalMeta);
         ctrlStack.pop();
         if (!frame.entryUnreachable && frame.preIfLocals !== null && frame.preIfVersions !== null) {
@@ -5334,9 +5462,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
             frame.preIfRel !== null
               ? cloneRelState(frame.preIfRel, frame.preIfVersions, localVersions)
               : makeRelState();
-          curMinPages = frame.preIfMinPages !== null ? frame.preIfMinPages.slice() : curMinPages.slice();
-          droppedDataSegs = frame.preIfDroppedData !== null ? new Set<number>(frame.preIfDroppedData) : new Set<number>();
-          droppedElemSegs = frame.preIfDroppedElem !== null ? new Set<number>(frame.preIfDroppedElem) : new Set<number>();
+          curMinPages = frame.preIfMinPages !== null ? frame.preIfMinPages : curMinPages;
+          droppedDataSegs = frame.preIfDroppedData;
+          droppedElemSegs = frame.preIfDroppedElem;
           applyCondRefinement(
             locals,
             relState,
@@ -5348,7 +5476,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             activeAlignFacts,
             localVersions,
           );
-          applyGrowGuard(frame.ifCondGrowGuard, false, curMinPages, locals, frame.preIfVersions);
+          curMinPages = applyGrowGuard(frame.ifCondGrowGuard, false, curMinPages, locals, frame.preIfVersions);
           for (let i = 0; i < locals.length; i++) {
             const sm = locals[i]!.sumMeta;
             if (sm !== undefined && sm !== null) {
@@ -5453,9 +5581,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
         if (ctrlStack.length > 0 && !frame.entryUnreachable) {
           let merged: AbsVal[] | null = null;
           let mergedRel: RelState | null = null;
-          let mergedMinPages: number[] | null = null;
-          let mergedDroppedData: Set<number> | null = null;
-          let mergedDroppedElem: Set<number> | null = null;
+          let mergedMinPages: readonly number[] | null = null;
+          let mergedDroppedData: ReadonlySet<number> | null = null;
+          let mergedDroppedElem: ReadonlySet<number> | null = null;
           let singleFallthrough = false;
           const mergeArm = (
             arm: readonly AbsVal[] | null,
@@ -5469,9 +5597,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
             if (merged === null) {
               merged = arm.map(cloneAbs);
               mergedRel = armRel !== null ? armRel : makeRelState();
-              mergedMinPages = armMinPages !== null ? armMinPages.slice() : curMinPages.slice();
-              mergedDroppedData = armDroppedData !== null && armDroppedData.size > 0 ? new Set<number>(armDroppedData) : null;
-              mergedDroppedElem = armDroppedElem !== null && armDroppedElem.size > 0 ? new Set<number>(armDroppedElem) : null;
+              mergedMinPages = armMinPages !== null ? armMinPages : curMinPages;
+              mergedDroppedData = armDroppedData;
+              mergedDroppedElem = armDroppedElem;
             } else {
               for (let i = 0; i < arm.length; i++) {
                 merged[i] = joinAbs(merged[i]!, arm[i]!);
@@ -5480,10 +5608,10 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 mergedRel !== null && armRel !== null ? joinRelState(mergedRel, armRel) : makeRelState();
               if (armMinPages !== null) {
                 mergedMinPages =
-                  mergedMinPages !== null ? joinMinPagesArrays(mergedMinPages, armMinPages) : armMinPages.slice();
+                  mergedMinPages !== null ? joinMinPagesArrays(mergedMinPages, armMinPages) : armMinPages;
               }
-              mergedDroppedData = unionSegSets(mergedDroppedData, armDroppedData);
-              mergedDroppedElem = unionSegSets(mergedDroppedElem, armDroppedElem);
+              mergedDroppedData = cowUnionDroppedSegs(mergedDroppedData, armDroppedData, insn);
+              mergedDroppedElem = cowUnionDroppedSegs(mergedDroppedElem, armDroppedElem, insn);
             }
           };
 
@@ -5495,7 +5623,13 @@ const MAX_LOOP_BACK_EDGES = 1024;
               frame.preIfRel !== null
                 ? cloneRelState(frame.preIfRel, frame.preIfVersions)
                 : makeRelState();
-            const falseMinPages = frame.preIfMinPages !== null ? frame.preIfMinPages.slice() : curMinPages.slice();
+            const falseMinPages = applyGrowGuard(
+              frame.ifCondGrowGuard,
+              false,
+              frame.preIfMinPages !== null ? frame.preIfMinPages : curMinPages,
+              falseLocals,
+              frame.preIfVersions,
+            );
             applyCondRefinement(
               falseLocals,
               falseRel,
@@ -5507,7 +5641,6 @@ const MAX_LOOP_BACK_EDGES = 1024;
               null,
               frame.preIfVersions,
             );
-            applyGrowGuard(frame.ifCondGrowGuard, false, falseMinPages, falseLocals, frame.preIfVersions);
             mergeArm(falseLocals, falseRel, falseMinPages, frame.preIfDroppedData, frame.preIfDroppedElem);
             mergedResults = joinResultsInto(mergedResults, frame.entryParamAbs);
             if (!frame.unreachable) {
@@ -5579,8 +5712,8 @@ const MAX_LOOP_BACK_EDGES = 1024;
             if (mergedMinPages !== null) {
               curMinPages = mergedMinPages;
             }
-            droppedDataSegs = mergedDroppedData !== null ? mergedDroppedData : new Set<number>();
-            droppedElemSegs = mergedDroppedElem !== null ? mergedDroppedElem : new Set<number>();
+            droppedDataSegs = mergedDroppedData;
+            droppedElemSegs = mergedDroppedElem;
             const nextRel = makeRelState();
             if (mergedRel !== null) {
               (mergedRel as RelState).sumUpper.forEach((f, k) => {
@@ -5741,7 +5874,6 @@ const MAX_LOOP_BACK_EDGES = 1024;
           if (!chargeSnapshotWork(locals.length, insn, false)) break;
           const takenLocals = locals.map(cloneAbs);
           const takenRel = cloneRelState(relState, localVersions);
-          const takenMinPages = curMinPages.slice();
           applyCondRefinement(
             takenLocals,
             takenRel,
@@ -5753,7 +5885,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             null,
             localVersions,
           );
-          applyGrowGuard(freshGrowGuard, true, takenMinPages, takenLocals, localVersions);
+          const takenMinPages = applyGrowGuard(freshGrowGuard, true, curMinPages, takenLocals, localVersions);
           recordBranchToLoop(target, pc, "br_if", insn, condForGuard, takenLocals);
           // Taken branch exits into `target` with `freshCmp === true`.
           if (target.opcode !== 0x03) {
@@ -5813,7 +5945,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             activeAlignFacts,
             localVersions,
           );
-          applyGrowGuard(freshGrowGuard, false, curMinPages, locals, localVersions);
+          curMinPages = applyGrowGuard(freshGrowGuard, false, curMinPages, locals, localVersions);
         }
       } else if (op === 0x0e) {
         popExpect(VAL_I32, insn);
@@ -7367,7 +7499,10 @@ const MAX_LOOP_BACK_EDGES = 1024;
               failure = e1;
               break;
             }
-            const wasDropped = seg.mode === "active" || droppedDataSegs.has(dataIdx);
+            const wasDropped =
+              seg.mode === "active" ||
+              (baseDroppedData !== null && baseDroppedData.has(dataIdx)) ||
+              (droppedDataSegs !== null && droppedDataSegs.has(dataIdx));
             const effDataLen = wasDropped ? 0 : seg.dataLength;
             const e2 = checkDataSegmentBulkRange(srcVal, nVal, effDataLen, insn, dataIdx, wasDropped);
             if (e2 !== null) {
@@ -7393,8 +7528,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
             fail("wasm-unknown-data", `unknown data segment ${String(dataIdx)}`, insn, "memory-bounds");
             break;
           }
-          if (!topCtrl().unreachable) {
-            droppedDataSegs.add(dataIdx);
+          if (!topCtrl().unreachable && moduleDataSegments[dataIdx]!.mode === "passive") {
+            droppedDataSegs = cowAddDroppedSeg(droppedDataSegs, baseDroppedData, dataIdx, insn);
+            if (failure !== null) break;
           }
         } else if (sub === 10) {
           if (pureOnly) {
@@ -7507,7 +7643,10 @@ const MAX_LOOP_BACK_EDGES = 1024;
               failure = e1;
               break;
             }
-            const wasDropped = elem.mode !== "passive" || droppedElemSegs.has(elemIdx);
+            const wasDropped =
+              elem.mode !== "passive" ||
+              (baseDroppedElem !== null && baseDroppedElem.has(elemIdx)) ||
+              (droppedElemSegs !== null && droppedElemSegs.has(elemIdx));
             const effElemLen = wasDropped ? 0 : elem.length;
             const e2 = checkTableBulkRange(srcVal, nVal, effElemLen, insn, `element segment ${String(elemIdx)}`, wasDropped);
             if (e2 !== null) {
@@ -7529,8 +7668,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
             fail("wasm-unknown-elem", `unknown elem segment ${String(elemIdx)}`, insn, "type-safety");
             break;
           }
-          if (!topCtrl().unreachable) {
-            droppedElemSegs.add(elemIdx);
+          if (!topCtrl().unreachable && moduleElements[elemIdx]!.mode === "passive") {
+            droppedElemSegs = cowAddDroppedSeg(droppedElemSegs, baseDroppedElem, elemIdx, insn);
+            if (failure !== null) break;
           }
         } else if (sub === 14) {
           if (pureOnly) {
@@ -9877,6 +10017,10 @@ export function verifyWasmModuleLeaf(
       }
     }
   }
+  workBudget.remaining -= mod.data.length + mod.elements.length;
+  if (workBudget.remaining < 0) {
+    return budgetExceeded(null);
+  }
   const moduleDataBounds: WasmDataSegmentBound[] = [];
   for (let i = 0; i < mod.data.length; i++) {
     const seg = mod.data[i]!;
@@ -10125,21 +10269,25 @@ export function verifyWasmModuleLeaf(
       patchAssumptions.structBounds = structBoundAssumptions;
     }
     const patchDroppedData = new Set<number>();
-    for (let i = 0; i < moduleDataBounds.length; i++) {
-      if (moduleDataBounds[i]!.mode === "active") patchDroppedData.add(i);
-    }
     const patchDroppedElem = new Set<number>();
-    for (let i = 0; i < moduleElemBounds.length; i++) {
-      if (moduleElemBounds[i]!.mode !== "passive") patchDroppedElem.add(i);
-    }
     for (let ci = 0; ci < mod.codes.length; ci++) {
       const cb = mod.codes[ci]!;
+      workBudget.remaining -= cb.insns.length + 1;
+      if (workBudget.remaining < 0) {
+        return budgetExceeded(cb.bodyOffset);
+      }
       for (let ki = 0; ki < cb.insns.length; ki++) {
         const insn = cb.insns[ki]!;
         if (insn.opcode === 0xfc && insn.subOpcode === 9 && insn.imm.kind === "u32") {
-          patchDroppedData.add(insn.imm.value);
+          const dIdx = insn.imm.value;
+          if (dIdx < moduleDataBounds.length && moduleDataBounds[dIdx]!.mode === "passive") {
+            patchDroppedData.add(dIdx);
+          }
         } else if (insn.opcode === 0xfc && insn.subOpcode === 13 && insn.imm.kind === "u32") {
-          patchDroppedElem.add(insn.imm.value);
+          const eIdx = insn.imm.value;
+          if (eIdx < moduleElemBounds.length && moduleElemBounds[eIdx]!.mode === "passive") {
+            patchDroppedElem.add(eIdx);
+          }
         }
       }
     }
@@ -11045,31 +11193,31 @@ export function verifyWasmModuleLeaf(
     !internallyCalled.has(mod.start);
   const droppedDataForStart = new Set<number>();
   const droppedDataForOther = new Set<number>();
-  for (let i = 0; i < moduleDataBounds.length; i++) {
-    if (moduleDataBounds[i]!.mode === "active") {
-      droppedDataForStart.add(i);
-      droppedDataForOther.add(i);
-    }
-  }
   const droppedElemForStart = new Set<number>();
   const droppedElemForOther = new Set<number>();
-  for (let i = 0; i < moduleElemBounds.length; i++) {
-    if (moduleElemBounds[i]!.mode !== "passive") {
-      droppedElemForStart.add(i);
-      droppedElemForOther.add(i);
-    }
-  }
   for (let i = 0; i < mod.codes.length; i++) {
     const codeFnIdx = importedFuncs + i;
     const isStartCode = isUniqueStartFunc && codeFnIdx === mod.start;
-    dataDropByCode[i]!.forEach((dIdx) => {
-      droppedDataForOther.add(dIdx);
-      if (!isStartCode) droppedDataForStart.add(dIdx);
-    });
-    elemDropByCode[i]!.forEach((eIdx) => {
-      droppedElemForOther.add(eIdx);
-      if (!isStartCode) droppedElemForStart.add(eIdx);
-    });
+    const dSet = dataDropByCode[i]!;
+    const eSet = elemDropByCode[i]!;
+    if (dSet.size > 0 || eSet.size > 0) {
+      workBudget.remaining -= dSet.size + eSet.size;
+      if (workBudget.remaining < 0) {
+        return budgetExceeded(mod.codes[i]!.bodyOffset);
+      }
+      dSet.forEach((dIdx) => {
+        if (dIdx < moduleDataBounds.length && moduleDataBounds[dIdx]!.mode === "passive") {
+          droppedDataForOther.add(dIdx);
+          if (!isStartCode) droppedDataForStart.add(dIdx);
+        }
+      });
+      eSet.forEach((eIdx) => {
+        if (eIdx < moduleElemBounds.length && moduleElemBounds[eIdx]!.mode === "passive") {
+          droppedElemForOther.add(eIdx);
+          if (!isStartCode) droppedElemForStart.add(eIdx);
+        }
+      });
+    }
   }
   let anyIndirectNullTrapPossible = false;
 
