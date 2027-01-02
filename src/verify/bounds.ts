@@ -73,7 +73,11 @@ import {
   type RegionState,
 } from "./domain.ts";
 import { certifyLoops } from "./loops.ts";
-import { recursiveCycleParticipants, verifyBoundedRecursion } from "./recursion.ts";
+import {
+  recursiveCycleParticipants,
+  verifyBoundedRecursion,
+  type ProvedRecursionEdgeWitness,
+} from "./recursion.ts";
 import {
   discoverJumpTables,
   findArm64RoDataTargetForSpans,
@@ -102,6 +106,9 @@ export type LeafFacts = {
   maxRecursionDepth?: number;
   jumpTables?: number;
   jumpTableTargets?: number[];
+  /** Single-activation own frame high-water mark (set when calls > 0 to separate own frame from cumulative callee stack). */
+  ownFrameBytes?: number;
+  recursionEdgeWitnesses?: readonly ProvedRecursionEdgeWitness[];
 };
 
 export type StructureOk = {
@@ -1162,6 +1169,7 @@ export type StructureFlow = {
   maxRecursionDepth: number;
   recursiveStackBytes: number;
   recursiveTargetIds: ReadonlySet<string>;
+  recursionEdgeWitnesses: readonly ProvedRecursionEdgeWitness[];
   jumpTables: CertifiedJumpTable[];
   certifiedLeaOffsets: ReadonlySet<number>;
   certifiedLoadOffsets: ReadonlySet<number>;
@@ -1601,6 +1609,7 @@ export function structureStates(
   let maxRecursionDepth = 0;
   let recursiveStackBytes = 0;
   let recursiveTargetIds = new Set<string>();
+  let recursionEdgeWitnesses: readonly ProvedRecursionEdgeWitness[] = [];
   if (callCtx !== null && callerCallees.length > 0) {
     const cycleIds = recursiveCycleParticipants(callCtx.callerRangeId, callerCallees, callCtx.targets);
     if (cycleIds.size > 0) {
@@ -1635,6 +1644,7 @@ export function structureStates(
       }
       maxRecursionDepth = recCheck.maxDepth;
       recursiveStackBytes = recCheck.totalStackBytes;
+      recursionEdgeWitnesses = recCheck.edgeWitnesses;
     }
   }
 
@@ -1649,6 +1659,7 @@ export function structureStates(
     maxRecursionDepth,
     recursiveStackBytes,
     recursiveTargetIds,
+    recursionEdgeWitnesses,
     jumpTables: discoveredJt.tables,
     certifiedLeaOffsets,
     certifiedLoadOffsets: discoveredJt.certifiedLoadOffsets,
@@ -2870,6 +2881,7 @@ function verifyStructureCore(
     };
   }
   let maxStackBytes = 0;
+  let maxOwnFrameBytes = 0;
   let branches = 0;
   let calls = 0;
   const calleeSavedUsed = new Set<string>();
@@ -2887,9 +2899,16 @@ function verifyStructureCore(
     if (frameBytes > maxStackBytes) {
       maxStackBytes = frameBytes;
     }
+    if (frameBytes > maxOwnFrameBytes) {
+      maxOwnFrameBytes = frameBytes;
+    }
     const tailTarget = tailCallTargets.get(insn.offset);
     if (insn.opClass === "call") {
       calls += 1;
+      const ownAtCall = frameBytes + arch.callReturnPushBytes;
+      if (ownAtCall > maxOwnFrameBytes) {
+        maxOwnFrameBytes = ownAtCall;
+      }
       const target = callTargets.get(insn.offset);
       if (target !== undefined && !solved.recursiveTargetIds.has(target.rangeId)) {
         const calleeStack = cumulativeCalleeStackBytes(target, callCtx, calleeStackMemo);
@@ -3087,6 +3106,12 @@ function verifyStructureCore(
     }
     allTargets.sort((a, b) => a - b);
     facts.jumpTableTargets = allTargets;
+  }
+  if (calls > 0) {
+    facts.ownFrameBytes = maxOwnFrameBytes;
+  }
+  if (solved.recursionEdgeWitnesses.length > 0) {
+    facts.recursionEdgeWitnesses = solved.recursionEdgeWitnesses;
   }
   return { ok: true, facts, states, tailCallOffsets: tailSet ?? undefined };
 }

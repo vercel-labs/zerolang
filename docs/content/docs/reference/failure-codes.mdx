@@ -373,6 +373,14 @@ also carries the names that exist in `available`.
 | `skills-not-found` | <Num>1</Num> | No skills directory holds a `SKILL.md`, `ZEROLANG_SKILLS_DIR` included |
 | `skill-unknown` | <Num>1</Num> | `skills get` or `skills path` names a skill the directory does not hold |
 
+## Whole-image checked linking
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `checked-linking-failed` | <Num>1</Num> | Whole-image checked linking refused the call graph (dangling target, missing entry, unranked call cycle, cross-boundary secret leak, or stack budget violation); `checked_linking.violations` names each violation |
+| `linking-budget-exceeded` | <Num>1</Num> | Whole-image checked linking exceeded its deterministic range, edge, table-target, recursion-depth, or SCC stack DP work budget |
+| `stack-budget-exceeded` | <Num>1</Num> | A non-tail recursive SCC lacks a shared `max_depth`, declares mismatched `max_depth`, overflows safe integer stack arithmetic, or exceeds a range `stack_budget_bytes` or image `max_stack_bytes` cap |
+
 ## Cross-platform (`xplat`)
 
 | Code | Exit | Condition |

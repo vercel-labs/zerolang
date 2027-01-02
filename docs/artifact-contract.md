@@ -1305,7 +1305,8 @@ apply:
 `exception-budget-exceeded`, `exception-invalid`, `image-truncated`,
 `profile-verify-only`, `decoder-missing-align`, `unaligned-memory-access`,
 `elf-isa-profile-violation`, `elf-isa-note-missing`, `elf-missing-cpu-gate`,
-`cpu-feature-missing`, `cpu-scan-undecodable`.
+`cpu-feature-missing`, `cpu-scan-undecodable`,
+`checked-linking-failed`, `linking-budget-exceeded`, `stack-budget-exceeded`.
 
 ## 14. Proof receipt layout bindings (`zerolang-proof-receipt-v2`)
 
@@ -1919,6 +1920,12 @@ refused as `cov-empty-target`.
   - `LC_DYLD_CHAINED_FIXUPS` supports `DYLD_CHAINED_PTR_START_MULTI` (`0x8000`) overflow start lists terminated by `DYLD_CHAINED_PTR_START_LAST` (`0x8000`) per Apple `<mach-o/fixup-chains.h>`, walking every start offset through the same work cap, non-zero bind addend refusal (`macho-nonzero-bind-addend`), and executable-segment fixup refusal (`macho-exec-fixup-refused`) as single-start pages.
   - `zero verify-macho --require-code-signature` verifies every CodeDirectory SHA-256 or SHA-1 page hash over `0 .. codeLimit` (`macho-invalid-code-signature` on any mismatch).
   - `zero macho-patch-check` never mutates bytes outside the target symbol span (`outside_span_mutations: 0`) and never strips or replaces an existing code signature unless `--ad-hoc-resign` is explicitly passed. With `--ad-hoc-resign`, it strips any prior signature (including Developer ID CMS blobs, Team IDs, and entitlements), updates `__LINKEDIT` and `LC_CODE_SIGNATURE` before hashing, emits a fresh pure-TypeScript `CS_ADHOC` (`nSpecialSlots = 0`, 4 KiB SHA-256 page hashes, CodeDirectory `0x20400`) SuperBlob, self-verifies all page hashes, and records `ad_hoc_resigned: true`, `ad_hoc_resigned_identity_stripped: true`, `previous_code_signature`, `code_signature`, and the exact `outside_span_mutations` byte count.
+- Whole-image checked linking (`checked_linking`) and optional `secret_interface` range annotations:
+  - `project.json` code ranges (`kind !== "data"`) may declare an optional closed-key `secret_interface` object: `{ accepts_secret: boolean, passes_secret?: boolean, secret_callees?: string[], requires_ct?: boolean, requires_secret_erasure?: boolean }`. Unknown keys, non-code targets in `secret_callees`, or `secret_interface` on a `data` range are refused (`project-invalid`). `secret_interface` declares cross-boundary interface obligations and never grants `ct_timing` or `secret_erasure` proof axes on its own.
+  - Whole-image checked linking decomposes the call graph into strongly connected components in bottom-up condensation DAG order (callees before callers) and emits `sccs`, `per_range_worst_case_stack_bytes`, and `worst_case_stack_bytes` alongside `effective_image_axes`, `invalidated_axes`, and `per_range_effective_axes`.
+  - Every cyclic SCC must carry a single shared non-empty `measure_id` and explicit non-negative safe integer `rank_decrease >= 0` on every intra-SCC edge (`0` = proved non-increasing relay edge; `undefined` = unproved, refused as `unranked-call-cycle`), and its zero-decrease subgraph (`rank_decrease === 0`) must be acyclic.
+  - Worst-case SCC stack includes base activation, external callee SCCs, non-tail calls, and longest zero-decrease stretches across `0 .. max_depth`. Only all-tail cyclic SCCs qualify for constant stack without `max_depth`; any non-tail cyclic SCC requires a matching `max_depth` across all SCC members (`stack-budget-exceeded` when missing, mismatched, or exceeding a declared stack budget).
+  - Exceeding checked-linking graph range, edge, table-target, recursion-depth, or SCC DP work caps fails closed with `linking-budget-exceeded`.
 
 
 

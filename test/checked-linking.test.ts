@@ -7,10 +7,16 @@ import { test } from "node:test";
 
 import {
   ALL_LINKING_AXES,
+  MAX_LINKING_RECURSION_DEPTH,
   evaluateCheckedImageLinking,
   type LinkedRangeSummary,
 } from "../src/verify/checked-linking.ts";
+import { parseJson } from "../src/catalog/json.ts";
+import { validateContract } from "../src/catalog/schema.ts";
+import { loadProject } from "../src/project/project.ts";
 import { findTemplate, templateEnvelope, templateHeader } from "../src/templates/templates.ts";
+import { verifyLeaf } from "../src/verify/index.ts";
+import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
 import { decodeWasmModule } from "../src/wasm/decode.ts";
@@ -42,13 +48,18 @@ test("evaluateCheckedImageLinking accepts closed acyclic and ranked-recursive wh
   const ranked = evaluateCheckedImageLinking({
     entry_range_id: "a",
     root_abi: "sysv-x86_64",
-    ranges: [fullRange("a"), fullRange("b")],
+    ranges: [fullRange("a", { frame_bytes: 32 }), fullRange("b", { frame_bytes: 48 })],
     edges: [
-      { from_range: "a", to_range: "b", kind: "tail_call", passes_secret: false, rank_decrease: 1 },
-      { from_range: "b", to_range: "a", kind: "tail_call", passes_secret: false, rank_decrease: 1 },
+      { from_range: "a", to_range: "b", kind: "tail_call", passes_secret: false, measure_id: "n", rank_decrease: 1 },
+      { from_range: "b", to_range: "a", kind: "tail_call", passes_secret: false, measure_id: "n", rank_decrease: 1 },
     ],
   });
   assert.equal(ranked.ok, true, JSON.stringify(ranked.violations));
+  assert.equal(ranked.worst_case_stack_bytes, 48);
+  assert.equal(ranked.sccs.length, 1);
+  assert.equal(ranked.sccs[0]!.cyclic, true);
+  assert.equal(ranked.sccs[0]!.all_tail, true);
+  assert.equal(ranked.sccs[0]!.measure_id, "n");
 });
 
 test("evaluateCheckedImageLinking negative controls reject unranked tail cycles, secret leaks, dangling targets, and transitively invalidate waived callee dependencies", () => {
@@ -1198,4 +1209,575 @@ test("checked linking includes functions returned or escaping as funcref results
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("evaluateCheckedImageLinking verifies shared-measure ranked cycles with non-decreasing relay edges, condensation DAG order, and exact worst-case SCC stack", () => {
+  // 1. Classic recursive descent: expr --(0)--> term --(0)--> factor --(1)--> expr, plus external callee `leaf`.
+  const parser = evaluateCheckedImageLinking({
+    entry_range_id: "expr",
+    root_abi: "sysv-x86_64",
+    max_stack_bytes: 304,
+    ranges: [
+      fullRange("expr", { frame_bytes: 32, max_depth: 2 }),
+      fullRange("term", { frame_bytes: 32, max_depth: 2 }),
+      fullRange("factor", { frame_bytes: 32, max_depth: 2 }),
+      fullRange("leaf", { frame_bytes: 16 }),
+    ],
+    edges: [
+      { from_range: "expr", to_range: "term", kind: "call", passes_secret: false, measure_id: "ast_depth", rank_decrease: 0 },
+      { from_range: "term", to_range: "factor", kind: "call", passes_secret: false, measure_id: "ast_depth", rank_decrease: 0 },
+      { from_range: "factor", to_range: "expr", kind: "call", passes_secret: false, measure_id: "ast_depth", rank_decrease: 1 },
+      { from_range: "factor", to_range: "leaf", kind: "call", passes_secret: false },
+    ],
+  });
+  assert.equal(parser.ok, true, JSON.stringify(parser.violations));
+  assert.deepEqual(parser.effective_image_axes, ALL_LINKING_AXES);
+  // Bottom-up condensation DAG order: `leaf` SCC must appear strictly before `{expr, factor, term}` SCC.
+  assert.equal(parser.sccs.length, 2);
+  assert.deepEqual(parser.sccs[0]!.range_ids, ["leaf"]);
+  assert.equal(parser.sccs[0]!.cyclic, false);
+  assert.equal(parser.sccs[0]!.worst_case_stack_bytes, 16);
+  assert.deepEqual(parser.sccs[1]!.range_ids, ["expr", "factor", "term"]);
+  assert.equal(parser.sccs[1]!.cyclic, true);
+  assert.equal(parser.sccs[1]!.measure_id, "ast_depth");
+  assert.equal(parser.sccs[1]!.all_tail, false);
+  assert.equal(parser.sccs[1]!.max_zero_decrease_path, 2);
+  // Exact worst-case stack:
+  //   m=0: factor=32+16=48, term=32+48=80, expr=32+80=112
+  //   m=1: factor=32+112=144, term=176, expr=208
+  //   m=2: factor=32+208=240, term=272, expr=304
+  assert.equal(parser.per_range_worst_case_stack_bytes["leaf"], 16);
+  assert.equal(parser.per_range_worst_case_stack_bytes["factor"], 240);
+  assert.equal(parser.per_range_worst_case_stack_bytes["term"], 272);
+  assert.equal(parser.per_range_worst_case_stack_bytes["expr"], 304);
+  assert.equal(parser.worst_case_stack_bytes, 304);
+
+  // 2. Two independent cyclic SCCs with distinct measures connected by a cross-SCC call edge.
+  const nestedSccs = evaluateCheckedImageLinking({
+    entry_range_id: "expr",
+    root_abi: "sysv-x86_64",
+    ranges: [
+      fullRange("expr", { frame_bytes: 32, max_depth: 1 }),
+      fullRange("term", { frame_bytes: 32, max_depth: 1 }),
+      fullRange("gcd", { frame_bytes: 24, max_depth: 3 }),
+    ],
+    edges: [
+      { from_range: "expr", to_range: "term", kind: "call", passes_secret: false, measure_id: "ast", rank_decrease: 0 },
+      { from_range: "term", to_range: "expr", kind: "call", passes_secret: false, measure_id: "ast", rank_decrease: 1 },
+      { from_range: "term", to_range: "gcd", kind: "call", passes_secret: false },
+      { from_range: "gcd", to_range: "gcd", kind: "tail_call", passes_secret: false, measure_id: "euclid_b", rank_decrease: 1 },
+    ],
+  });
+  assert.equal(nestedSccs.ok, true, JSON.stringify(nestedSccs.violations));
+  assert.equal(nestedSccs.sccs.length, 2);
+  assert.deepEqual(nestedSccs.sccs[0]!.range_ids, ["gcd"]);
+  assert.equal(nestedSccs.sccs[0]!.measure_id, "euclid_b");
+  assert.equal(nestedSccs.sccs[0]!.all_tail, true);
+  assert.equal(nestedSccs.per_range_worst_case_stack_bytes["gcd"], 24);
+  assert.deepEqual(nestedSccs.sccs[1]!.range_ids, ["expr", "term"]);
+  assert.equal(nestedSccs.sccs[1]!.measure_id, "ast");
+  // base(term) = 32 + 24 = 56, dp[0][expr] = 32 + 56 = 88, dp[1][term] = 32 + 88 = 120, dp[1][expr] = 152.
+  assert.equal(nestedSccs.worst_case_stack_bytes, 152);
+
+  // 3. Mixed non-tail + tail cycle: only all-tail cycles qualify for constant stack.
+  const mixedTail = evaluateCheckedImageLinking({
+    entry_range_id: "a",
+    root_abi: "sysv-x86_64",
+    ranges: [
+      fullRange("a", { frame_bytes: 32, max_depth: 2 }),
+      fullRange("b", { frame_bytes: 48, max_depth: 2 }),
+    ],
+    edges: [
+      { from_range: "a", to_range: "b", kind: "call", passes_secret: false, measure_id: "m", rank_decrease: 0 },
+      { from_range: "b", to_range: "a", kind: "tail_call", passes_secret: false, measure_id: "m", rank_decrease: 1 },
+    ],
+  });
+  assert.equal(mixedTail.ok, true, JSON.stringify(mixedTail.violations));
+  assert.equal(mixedTail.sccs[0]!.all_tail, false);
+  assert.equal(mixedTail.per_range_worst_case_stack_bytes["a"], 144);
+  assert.equal(mixedTail.per_range_worst_case_stack_bytes["b"], 112);
+
+  // 4. All-tail relay cycle qualifies for constant stack without requiring max_depth.
+  const allTailRelay = evaluateCheckedImageLinking({
+    entry_range_id: "a",
+    root_abi: "sysv-x86_64",
+    ranges: [
+      fullRange("a", { frame_bytes: 32 }),
+      fullRange("b", { frame_bytes: 48 }),
+    ],
+    edges: [
+      { from_range: "a", to_range: "b", kind: "tail_call", passes_secret: false, measure_id: "m", rank_decrease: 0 },
+      { from_range: "b", to_range: "a", kind: "tail_call", passes_secret: false, measure_id: "m", rank_decrease: 1 },
+    ],
+  });
+  assert.equal(allTailRelay.ok, true, JSON.stringify(allTailRelay.violations));
+  assert.equal(allTailRelay.sccs[0]!.all_tail, true);
+  assert.equal(allTailRelay.worst_case_stack_bytes, 48);
+
+  // 5. Direct self-recursion with rank_decrease = 2 over max_depth = 3 (at most 1 decrease + base activation).
+  const stepTwo = evaluateCheckedImageLinking({
+    entry_range_id: "f",
+    root_abi: "sysv-x86_64",
+    ranges: [fullRange("f", { frame_bytes: 32, max_depth: 3 })],
+    edges: [
+      { from_range: "f", to_range: "f", kind: "call", passes_secret: false, measure_id: "n", rank_decrease: 2 },
+    ],
+  });
+  assert.equal(stepTwo.ok, true, JSON.stringify(stepTwo.violations));
+  assert.equal(stepTwo.worst_case_stack_bytes, 64);
+});
+
+test("evaluateCheckedImageLinking negative controls reject missing/mismatched measure_id, absent rank_decrease, zero-decrease cycles, stack budget overflow, and linking budget exhaustion", () => {
+  // 1. Missing measure_id even when rank_decrease > 0 must fail closed.
+  const noMeasure = evaluateCheckedImageLinking({
+    entry_range_id: "a",
+    root_abi: "sysv-x86_64",
+    ranges: [fullRange("a"), fullRange("b")],
+    edges: [
+      { from_range: "a", to_range: "b", kind: "tail_call", passes_secret: false, rank_decrease: 1 },
+      { from_range: "b", to_range: "a", kind: "tail_call", passes_secret: false, rank_decrease: 1 },
+    ],
+  });
+  assert.equal(noMeasure.ok, false);
+  assert.ok(noMeasure.violations.some((v) => v.code === "unranked-call-cycle" && v.message.includes("measure_id")));
+  assert.equal(noMeasure.worst_case_stack_bytes, null);
+
+  // 2. Mismatched measure_id inside the same cyclic SCC must fail closed (independent registers do not compose).
+  const mixedMeasure = evaluateCheckedImageLinking({
+    entry_range_id: "a",
+    root_abi: "sysv-x86_64",
+    ranges: [fullRange("a"), fullRange("b")],
+    edges: [
+      { from_range: "a", to_range: "b", kind: "tail_call", passes_secret: false, measure_id: "rdi", rank_decrease: 1 },
+      { from_range: "b", to_range: "a", kind: "tail_call", passes_secret: false, measure_id: "rsi", rank_decrease: 1 },
+    ],
+  });
+  assert.equal(mixedMeasure.ok, false);
+  assert.ok(mixedMeasure.violations.some((v) => v.code === "unranked-call-cycle" && v.message.includes("incompatible measures")));
+
+  // 3. Unknown rank_decrease (`undefined`) on a relay edge must fail closed (distinct from explicit `0`).
+  const unknownRelay = evaluateCheckedImageLinking({
+    entry_range_id: "expr",
+    root_abi: "sysv-x86_64",
+    ranges: [fullRange("expr"), fullRange("term")],
+    edges: [
+      { from_range: "expr", to_range: "term", kind: "tail_call", passes_secret: false, measure_id: "ast" },
+      { from_range: "term", to_range: "expr", kind: "tail_call", passes_secret: false, measure_id: "ast", rank_decrease: 1 },
+    ],
+  });
+  assert.equal(unknownRelay.ok, false);
+  assert.ok(unknownRelay.violations.some((v) => v.code === "unranked-call-cycle" && v.message.includes("unknown/absent")));
+
+  // 4. Zero-decrease sub-cycle (`a -> b -> a` all 0) inside an SCC that also has positive edges must fail closed.
+  const zeroSubCycle = evaluateCheckedImageLinking({
+    entry_range_id: "entry",
+    root_abi: "sysv-x86_64",
+    ranges: [fullRange("entry"), fullRange("a"), fullRange("b"), fullRange("c")],
+    edges: [
+      { from_range: "entry", to_range: "a", kind: "call", passes_secret: false },
+      { from_range: "a", to_range: "b", kind: "tail_call", passes_secret: false, measure_id: "m", rank_decrease: 0 },
+      { from_range: "b", to_range: "a", kind: "tail_call", passes_secret: false, measure_id: "m", rank_decrease: 0 },
+      { from_range: "b", to_range: "c", kind: "tail_call", passes_secret: false, measure_id: "m", rank_decrease: 1 },
+      { from_range: "c", to_range: "a", kind: "tail_call", passes_secret: false, measure_id: "m", rank_decrease: 1 },
+    ],
+  });
+  assert.equal(zeroSubCycle.ok, false);
+  assert.ok(zeroSubCycle.violations.some((v) => v.code === "unranked-call-cycle" && v.message.includes("zero-decrease cycle")));
+  // Unranked cycle must strip termination/functional_total transitively from caller `entry`.
+  assert.ok(!zeroSubCycle.per_range_effective_axes["entry"]!.includes("termination"));
+  assert.ok(!zeroSubCycle.per_range_effective_axes["entry"]!.includes("functional_total"));
+  assert.equal(zeroSubCycle.per_range_worst_case_stack_bytes["entry"], null);
+
+  // 5. Zero-decrease self-loop and parallel zero-decrease edge fail closed.
+  const zeroSelf = evaluateCheckedImageLinking({
+    entry_range_id: "a",
+    root_abi: "sysv-x86_64",
+    ranges: [fullRange("a")],
+    edges: [
+      { from_range: "a", to_range: "a", kind: "tail_call", passes_secret: false, measure_id: "m", rank_decrease: 1 },
+      { from_range: "a", to_range: "a", kind: "tail_call", passes_secret: false, measure_id: "m", rank_decrease: 0 },
+    ],
+  });
+  assert.equal(zeroSelf.ok, false);
+  assert.ok(zeroSelf.violations.some((v) => v.code === "unranked-call-cycle" && v.message.includes("zero-decrease cycle")));
+
+  // 6. Negative rank_decrease fails closed.
+  const negRank = evaluateCheckedImageLinking({
+    entry_range_id: "a",
+    root_abi: "sysv-x86_64",
+    ranges: [fullRange("a")],
+    edges: [
+      { from_range: "a", to_range: "a", kind: "tail_call", passes_secret: false, measure_id: "m", rank_decrease: -1 },
+    ],
+  });
+  assert.equal(negRank.ok, false);
+  assert.ok(negRank.violations.some((v) => v.code === "unranked-call-cycle" && v.message.includes("invalid rank_decrease")));
+
+  // 7. Non-tail cyclic SCC without max_depth fails closed with stack-budget-exceeded.
+  const nonTailNoDepth = evaluateCheckedImageLinking({
+    entry_range_id: "a",
+    root_abi: "sysv-x86_64",
+    ranges: [fullRange("a", { frame_bytes: 32 }), fullRange("b", { frame_bytes: 32 })],
+    edges: [
+      { from_range: "a", to_range: "b", kind: "call", passes_secret: false, measure_id: "m", rank_decrease: 0 },
+      { from_range: "b", to_range: "a", kind: "tail_call", passes_secret: false, measure_id: "m", rank_decrease: 1 },
+    ],
+  });
+  assert.equal(nonTailNoDepth.ok, false);
+  assert.ok(nonTailNoDepth.violations.some((v) => v.code === "stack-budget-exceeded"));
+
+  // 8. Mismatched max_depth across SCC members fails closed with stack-budget-exceeded.
+  const mismatchedDepth = evaluateCheckedImageLinking({
+    entry_range_id: "a",
+    root_abi: "sysv-x86_64",
+    ranges: [
+      fullRange("a", { frame_bytes: 32, max_depth: 2 }),
+      fullRange("b", { frame_bytes: 32, max_depth: 4 }),
+    ],
+    edges: [
+      { from_range: "a", to_range: "b", kind: "call", passes_secret: false, measure_id: "m", rank_decrease: 0 },
+      { from_range: "b", to_range: "a", kind: "call", passes_secret: false, measure_id: "m", rank_decrease: 1 },
+    ],
+  });
+  assert.equal(mismatchedDepth.ok, false);
+  assert.ok(mismatchedDepth.violations.some((v) => v.code === "stack-budget-exceeded" && v.message.includes("mismatched max_depth")));
+
+  // 9. Per-range stack_budget_bytes and whole-image max_stack_bytes enforcement.
+  const overBudget = evaluateCheckedImageLinking({
+    entry_range_id: "expr",
+    root_abi: "sysv-x86_64",
+    max_stack_bytes: 200,
+    ranges: [
+      fullRange("expr", { frame_bytes: 32, max_depth: 2, stack_budget_bytes: 256 }),
+      fullRange("term", { frame_bytes: 32, max_depth: 2 }),
+      fullRange("factor", { frame_bytes: 32, max_depth: 2 }),
+    ],
+    edges: [
+      { from_range: "expr", to_range: "term", kind: "call", passes_secret: false, measure_id: "m", rank_decrease: 0 },
+      { from_range: "term", to_range: "factor", kind: "call", passes_secret: false, measure_id: "m", rank_decrease: 0 },
+      { from_range: "factor", to_range: "expr", kind: "call", passes_secret: false, measure_id: "m", rank_decrease: 1 },
+    ],
+  });
+  assert.equal(overBudget.ok, false);
+  assert.equal(overBudget.worst_case_stack_bytes, 288);
+  assert.ok(overBudget.violations.some((v) => v.code === "stack-budget-exceeded" && v.message.includes("stack_budget_bytes")));
+  assert.ok(overBudget.violations.some((v) => v.code === "stack-budget-exceeded" && v.message.includes("max_stack_bytes")));
+
+  // 10. Dedicated `linking-budget-exceeded` for edge cap, DP work cap, and max_depth cap.
+  const edgeCap = evaluateCheckedImageLinking({
+    entry_range_id: "a",
+    root_abi: "sysv-x86_64",
+    max_edges: 1,
+    ranges: [fullRange("a"), fullRange("b"), fullRange("c")],
+    edges: [
+      { from_range: "a", to_range: "b", kind: "call", passes_secret: false },
+      { from_range: "b", to_range: "c", kind: "call", passes_secret: false },
+    ],
+  });
+  assert.equal(edgeCap.ok, false);
+  assert.equal(edgeCap.violations[0]!.code, "linking-budget-exceeded");
+
+  const dpCap = evaluateCheckedImageLinking({
+    entry_range_id: "a",
+    root_abi: "sysv-x86_64",
+    max_dp_work: 5,
+    ranges: [fullRange("a", { frame_bytes: 32, max_depth: 10 })],
+    edges: [
+      { from_range: "a", to_range: "a", kind: "call", passes_secret: false, measure_id: "m", rank_decrease: 1 },
+    ],
+  });
+  assert.equal(dpCap.ok, false);
+  assert.ok(dpCap.violations.some((v) => v.code === "linking-budget-exceeded"));
+
+  const depthCap = evaluateCheckedImageLinking({
+    entry_range_id: "a",
+    root_abi: "sysv-x86_64",
+    ranges: [fullRange("a", { frame_bytes: 32, max_depth: MAX_LINKING_RECURSION_DEPTH + 1 })],
+    edges: [
+      { from_range: "a", to_range: "a", kind: "call", passes_secret: false, measure_id: "m", rank_decrease: 1 },
+    ],
+  });
+  assert.equal(depthCap.ok, false);
+  assert.ok(depthCap.violations.some((v) => v.code === "linking-budget-exceeded"));
+});
+
+test("evaluateCheckedImageLinking enforces requires_ct and requires_secret_erasure across transitive invalidation", () => {
+  // Positive: both ranges prove ct_timing and secret_erasure.
+  const okCt = evaluateCheckedImageLinking({
+    entry_range_id: "main",
+    root_abi: "sysv-x86_64",
+    ranges: [
+      fullRange("main", { requires_ct: true, requires_secret_erasure: true }),
+      fullRange("crypto_helper", { accepts_secret: true, requires_ct: true }),
+    ],
+    edges: [{ from_range: "main", to_range: "crypto_helper", kind: "call", passes_secret: true }],
+  });
+  assert.equal(okCt.ok, true, JSON.stringify(okCt.violations));
+
+  // Negative: callee waives control_flow -> strips ct_timing transitively -> caller's requires_ct fails closed.
+  const badCt = evaluateCheckedImageLinking({
+    entry_range_id: "main",
+    root_abi: "sysv-x86_64",
+    ranges: [
+      fullRange("main", { requires_ct: true }),
+      fullRange("crypto_helper", { accepts_secret: true, waived_axes: ["control_flow"] }),
+    ],
+    edges: [{ from_range: "main", to_range: "crypto_helper", kind: "call", passes_secret: true }],
+  });
+  assert.equal(badCt.ok, false);
+  assert.ok(badCt.violations.some((v) => v.code === "cross-boundary-secret-leak" && v.message.includes("requires ct_timing")));
+
+  // Negative: callee waives memory_spatial -> strips secret_erasure transitively -> caller's requires_secret_erasure fails closed.
+  const badErasure = evaluateCheckedImageLinking({
+    entry_range_id: "main",
+    root_abi: "sysv-x86_64",
+    ranges: [
+      fullRange("main", { requires_secret_erasure: true }),
+      fullRange("crypto_helper", { accepts_secret: true, waived_axes: ["memory_spatial"] }),
+    ],
+    edges: [{ from_range: "main", to_range: "crypto_helper", kind: "call", passes_secret: true }],
+  });
+  assert.equal(badErasure.ok, false);
+  assert.ok(badErasure.violations.some((v) => v.code === "cross-boundary-secret-leak" && v.message.includes("requires secret_erasure")));
+});
+
+test("verifyProject wires secret_interface annotations, validates schema strictly, and emits dedicated linking-budget-exceeded", () => {
+  const lebU32 = (v: number): number[] => {
+    const out: number[] = [];
+    let x = v >>> 0;
+    do {
+      let b = x & 0x7f;
+      x >>>= 7;
+      if (x !== 0) b |= 0x80;
+      out.push(b);
+    } while (x !== 0);
+    return out;
+  };
+  const section = (id: number, payload: number[]): number[] => [id, ...lebU32(payload.length), ...payload];
+  const funcBody = (code: number[]): number[] => {
+    const inner = [0x00, ...code, 0x0b];
+    return [...lebU32(inner.length), ...inner];
+  };
+  const exportName = Array.from(Buffer.from("entry", "utf8"));
+
+  // 2-function Wasm module: func 0 ("entry") calls func 1 ("helper" = nop; end), with active table element.
+  const wasm = Buffer.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...section(1, [0x01, 0x60, 0x00, 0x00]),
+    ...section(3, [0x02, 0x00, 0x00]),
+    ...section(4, [0x01, 0x70, 0x00, 0x01]),
+    ...section(7, [0x01, ...lebU32(exportName.length), ...exportName, 0x00, 0x00]),
+    ...section(9, [0x01, 0x00, 0x41, 0x00, 0x0b, 0x01, 0x01]),
+    ...section(10, [0x02, ...funcBody([0x10, 0x01]), ...funcBody([0x01])]),
+  ]);
+  const dec = decodeWasmModule(wasm);
+  assert.equal(dec.ok, true);
+  if (!dec.ok) throw new Error("unreachable");
+  const c0 = dec.module.codes[0]!;
+  const c1 = dec.module.codes[1]!;
+
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-checked-linking-secret-"));
+  try {
+    const writeProj = (name: string, ranges: unknown[]): string => {
+      const pdir = join(tmp, name);
+      mkdirSync(join(pdir, "tests"), { recursive: true });
+      writeFileSync(join(pdir, "app"), wasm);
+      writeFileSync(join(pdir, "intent.md"), `# ${name}\n`);
+      writeFileSync(join(pdir, "tests", "public.json"), '{"cases":[]}\n');
+      writeFileSync(
+        join(pdir, "project.json"),
+        JSON.stringify({
+          schema: "zerolang-project-v1",
+          target: "wasm32-core",
+          abi: "zerolang-wasm32-leaf-v1",
+          ranges,
+        }),
+      );
+      return pdir;
+    };
+
+    const r0Base = {
+      range_id: "entry",
+      file_offset: c0.instructionsOffset,
+      capacity: c0.bodyOffset + c0.bodySize - c0.instructionsOffset,
+      used_length: c0.bodyOffset + c0.bodySize - c0.instructionsOffset,
+      allowed_edges: [],
+    };
+    const r1Base = {
+      range_id: "helper",
+      file_offset: c1.instructionsOffset,
+      capacity: c1.bodyOffset + c1.bodySize - c1.instructionsOffset,
+      used_length: c1.bodyOffset + c1.bodySize - c1.instructionsOffset,
+      allowed_edges: [],
+    };
+
+    // 1. Positive: entry passes secret to helper via secret_callees, and helper declares accepts_secret: true.
+    const okDir = writeProj("secret-ok", [
+      { ...r0Base, secret_interface: { accepts_secret: true, secret_callees: ["helper"] } },
+      { ...r1Base, secret_interface: { accepts_secret: true } },
+    ]);
+    const okRes = verifyProject({ projectDir: okDir, verifierVersion: "0.21.3", requireCheckedLinking: true });
+    assert.equal(okRes.ok, true, okRes.message);
+    assert.equal(okRes.checked_linking?.ok, true);
+
+    // 2. Negative: entry passes secret to helper, which is public-only (accepts_secret: false).
+    const leakDir = writeProj("secret-leak", [
+      { ...r0Base, secret_interface: { accepts_secret: true, passes_secret: true } },
+      { ...r1Base, secret_interface: { accepts_secret: false } },
+    ]);
+    const leakRes = verifyProject({ projectDir: leakDir, verifierVersion: "0.21.3", requireCheckedLinking: true });
+    assert.equal(leakRes.ok, false);
+    assert.equal(leakRes.code, "checked-linking-failed");
+    assert.ok(leakRes.checked_linking?.violations.some((v) => v.code === "cross-boundary-secret-leak"));
+
+    // 3. Negative: requires_ct: true fails closed when ct_timing is not proved (annotation never self-grants CT).
+    const ctDir = writeProj("secret-requires-ct", [
+      { ...r0Base, secret_interface: { accepts_secret: true, requires_ct: true } },
+      { ...r1Base, secret_interface: { accepts_secret: true } },
+    ]);
+    const ctRes = verifyProject({ projectDir: ctDir, verifierVersion: "0.21.3", requireCheckedLinking: true });
+    assert.equal(ctRes.ok, false);
+    assert.equal(ctRes.code, "checked-linking-failed");
+    assert.ok(ctRes.checked_linking?.violations.some((v) => v.code === "cross-boundary-secret-leak" && v.message.includes("requires ct_timing")));
+
+    // 4. Dedicated `linking-budget-exceeded` when graph edge budget or table target budget is exceeded.
+    const edgeBudgetRes = verifyProject({
+      projectDir: okDir,
+      verifierVersion: "0.21.3",
+      requireCheckedLinking: true,
+      maxLinkingGraphEdges: 0,
+    });
+    assert.equal(edgeBudgetRes.ok, false);
+    assert.equal(edgeBudgetRes.code, "linking-budget-exceeded");
+    assert.equal(edgeBudgetRes.checked_linking?.violations[0]!.code, "linking-budget-exceeded");
+
+    const tableBudgetRes = verifyProject({
+      projectDir: okDir,
+      verifierVersion: "0.21.3",
+      requireCheckedLinking: true,
+      maxLinkingTableTargets: 0,
+    });
+    assert.equal(tableBudgetRes.ok, false);
+    assert.equal(tableBudgetRes.code, "linking-budget-exceeded");
+    assert.equal(tableBudgetRes.checked_linking?.violations[0]!.code, "linking-budget-exceeded");
+
+    // 5. Negative schema validation in loadProject: unknown key, unknown callee, non-boolean flag.
+    const badKeyDir = writeProj("secret-bad-key", [
+      { ...r0Base, secret_interface: { accepts_secret: true, forged_axis: "ct_timing" } },
+      r1Base,
+    ]);
+    const badKeyLoaded = loadProject(badKeyDir);
+    assert.equal(badKeyLoaded.ok, false);
+    if (!badKeyLoaded.ok) assert.equal(badKeyLoaded.code, "project-invalid");
+
+    const badCalleeDir = writeProj("secret-bad-callee", [
+      { ...r0Base, secret_interface: { accepts_secret: true, secret_callees: ["nonexistent"] } },
+      r1Base,
+    ]);
+    const badCalleeLoaded = loadProject(badCalleeDir);
+    assert.equal(badCalleeLoaded.ok, false);
+    if (!badCalleeLoaded.ok) assert.equal(badCalleeLoaded.code, "project-invalid");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("verifyLeaf exports proved recursion edge witnesses compatible with evaluateCheckedImageLinking", () => {
+  // Hand-authored direct-recursive x86-64 sum_to_n(rdi):
+  //   00: test rdi, rdi ; jz +0x11 ; push rbx ; mov rbx, rdi ; dec rdi ; call -17 ; add rax, rbx ; pop rbx ; ret ; xor eax, eax ; ret
+  const sumToN: number[] = [
+    0x48, 0x85, 0xff,
+    0x74, 0x11,
+    0x53,
+    0x48, 0x89, 0xfb,
+    0x48, 0xff, 0xcf,
+    0xe8, 0xef, 0xff, 0xff, 0xff,
+    0x48, 0x01, 0xd8,
+    0x5b,
+    0xc3,
+    0x31, 0xc0,
+    0xc3,
+  ];
+  const rawContract = {
+    schema: "zerolang-contract-v1",
+    id: "test/sum_to_n",
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-func-v2",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "0".repeat(64),
+    code_bytes: sumToN.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [{ reg: "rdi", name: "n", kind: "int", width: 64, signed: false, min: 0, max: 8 }],
+      returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+      clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
+      stack_bytes: 256,
+      stack_align: 8,
+      recursion: { measure_reg: "rdi", max_depth: 8 },
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "bounded_recursion" },
+  };
+  const parsed = parseJson(JSON.stringify(rawContract));
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) throw new Error("unreachable");
+  const validated = validateContract(parsed.value);
+  assert.equal(validated.ok, true);
+  if (!validated.ok) throw new Error("unreachable");
+  const contract = validated.value;
+
+  const callCtx = {
+    callerRangeId: "sum_to_n",
+    callerVa: 0x401000,
+    targets: [
+      {
+        rangeId: "sum_to_n",
+        entryVa: 0x401000,
+        allowedOffsets: [0],
+        contract,
+        callees: ["sum_to_n"],
+      },
+    ],
+  };
+
+  const leafRes = verifyLeaf(sumToN, FUNC_V2_PROFILE, callCtx, contract);
+  assert.equal(leafRes.ok, true, leafRes.message);
+  assert.ok(leafRes.facts !== null);
+  assert.equal(leafRes.facts.maxRecursionDepth, 8);
+  assert.ok(leafRes.facts.recursionEdgeWitnesses !== undefined && leafRes.facts.recursionEdgeWitnesses.length === 1);
+  const w = leafRes.facts.recursionEdgeWitnesses[0]!;
+  assert.equal(w.targetRangeId, "sum_to_n");
+  assert.equal(w.kind, "call");
+  assert.equal(w.rankDecrease, 1);
+  assert.ok(w.measureId.length > 0);
+  assert.equal(w.callStackBytes, 16); // push rbx (8) + call return address (8)
+
+  const linked = evaluateCheckedImageLinking({
+    entry_range_id: "sum_to_n",
+    root_abi: "sysv-x86_64",
+    ranges: [
+      fullRange("sum_to_n", {
+        frame_bytes: leafRes.facts.ownFrameBytes,
+        stack_budget_bytes: contract.abi.stack_bytes,
+        max_depth: leafRes.facts.maxRecursionDepth,
+      }),
+    ],
+    edges: [
+      {
+        from_range: "sum_to_n",
+        to_range: w.targetRangeId,
+        kind: w.kind,
+        passes_secret: false,
+        measure_id: w.measureId,
+        rank_decrease: w.rankDecrease,
+        call_stack_bytes: w.callStackBytes,
+      },
+    ],
+  });
+  assert.equal(linked.ok, true, JSON.stringify(linked.violations));
+  // 8 recursive calls * 16B + base frame 16B = 144B <= 256B.
+  assert.equal(linked.worst_case_stack_bytes, 144);
 });
