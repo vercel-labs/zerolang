@@ -2331,7 +2331,7 @@ test("work-bounded tree recursion requires explicit maxWork, enforces W(B, D) an
     "recursion-work-exceeded",
   );
 
-  // Negative 3: Nested tree-recursive SCC A (W=15) calling tree-recursive SCC B (W=15) -> 15 * 15 = 225 > 100!
+  // Negative 3: Nested tree-recursive SCC A (W=15) calling tree-recursive SCC B (W=15) -> 15 + 15 * 15 = 240!
   const nestedTree = buildWasm({
     types: [{ params: [I32], results: [I32] }],
     funcs: [
@@ -2361,14 +2361,14 @@ test("work-bounded tree recursion requires explicit maxWork, enforces W(B, D) an
   assert.equal(
     verifyWasmModuleLeaf(nestedTree, {
       profile: WASM32_LEAF_PROFILE,
-      recursion: { measureParam: 0, maxDepth: 3, maxWork: 100 },
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 239 },
     }).code,
     "recursion-work-exceeded",
   );
   assert.equal(
     verifyWasmModuleLeaf(nestedTree, {
       profile: WASM32_LEAF_PROFILE,
-      recursion: { measureParam: 0, maxDepth: 3, maxWork: 225 },
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 240 },
     }).ok,
     true,
   );
@@ -2427,5 +2427,246 @@ test("work-bounded tree recursion requires explicit maxWork, enforces W(B, D) an
     assert.equal(cliBad.status, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("security review regressions (PR #2074): composed cross-SCC work sums/loops, full-u64 64-bit work bound, and i64.shr_u 32 termination", () => {
+  // Reusable child tree-recursive SCC (maxDepth=3, B=2 => W(2, 3) = 15 activations).
+  const makeChildTree = (selfIdx: number): FnDef => ({
+    typeIdx: 0,
+    body: [
+      0x20, 0x00, 0x41, 0x03, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+      0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x01, 0x0f, 0x0b,
+      0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, ...uleb(selfIdx),
+      0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, ...uleb(selfIdx),
+      0x6a,
+    ],
+  });
+
+  // Finding 1a: Repeated call sites to the SAME child SCC (`call inner(3); call inner(3)`).
+  // Outer ownW=15, crossWork = 15 + 15 = 30 => total = 15 + 15 * 30 = 465 (previously undercounted as 225!).
+  const repeatedChildCalls = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "outer_rep",
+        body: [
+          0x20, 0x00, 0x41, 0x03, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40,
+            0x41, 0x03, 0x10, 0x01, // 1st call to inner (W=15)
+            0x41, 0x03, 0x10, 0x01, // 2nd call to inner (W=15)
+            0x6a, 0x0f,
+          0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x6a,
+        ],
+      },
+      makeChildTree(1),
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(repeatedChildCalls, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 464 },
+    }).code,
+    "recursion-work-exceeded",
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(repeatedChildCalls, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 465 },
+    }).ok,
+    true,
+  );
+
+  // Finding 1b: Sum across TWO distinct child SCCs (`call childA(3) + call childB(3)`).
+  // Outer ownW=15, crossWork = 15 + 15 = 30 => total = 15 + 15 * 30 = 465 (previously took max=15!).
+  const twoDistinctChildren = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "outer_two",
+        body: [
+          0x20, 0x00, 0x41, 0x03, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40,
+            0x41, 0x03, 0x10, 0x01, // childA (W=15)
+            0x41, 0x03, 0x10, 0x02, // childB (W=15)
+            0x6a, 0x0f,
+          0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x6a,
+        ],
+      },
+      makeChildTree(1),
+      makeChildTree(2),
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(twoDistinctChildren, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 464 },
+    }).code,
+    "recursion-work-exceeded",
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(twoDistinctChildren, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 465 },
+    }).ok,
+    true,
+  );
+
+  // Finding 1c: Cross-SCC call to cyclic child INSIDE a loop MUST fail closed under maxWork!
+  const childCallInLoop = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "outer_loop_child",
+        locals: [{ count: 1, type: I32 }],
+        body: [
+          0x20, 0x00, 0x41, 0x03, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40,
+            0x03, 0x40, // loop calling inner_tree(3) repeatedly!
+              0x41, 0x03, 0x10, 0x01, 0x1a,
+              0x20, 0x01, 0x41, 0x01, 0x6a, 0x22, 0x01,
+              0x41, 0x20, 0x49, 0x0d, 0x00,
+            0x0b,
+            0x41, 0x00, 0x0f,
+          0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x6a,
+        ],
+      },
+      makeChildTree(1),
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(childCallInLoop, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 10_000 },
+    }).code,
+    "recursion-work-exceeded",
+  );
+
+  // Finding 1d: Intermediate acyclic helper calling child SCC 3 times (3 * 15 = 45 -> 15 + 15 * 45 = 690).
+  const helperAmplified = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "outer_via_helper",
+        body: [
+          0x20, 0x00, 0x41, 0x03, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x03, 0x10, 0x01, 0x0f, 0x0b, // calls acyclic helper 1
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x6a,
+        ],
+      },
+      {
+        typeIdx: 0,
+        body: [
+          0x41, 0x03, 0x10, 0x02,
+          0x41, 0x03, 0x10, 0x02, 0x6a,
+          0x41, 0x03, 0x10, 0x02, 0x6a,
+        ],
+      },
+      makeChildTree(2),
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(helperAmplified, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 689 },
+    }).code,
+    "recursion-work-exceeded",
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(helperAmplified, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 690 },
+    }).ok,
+    true,
+  );
+
+  // Finding 2: Full-u64 unguarded branching recursion with `i64.shr_u 8` (`d = 256`, `B = 2`, `maxDepth = 9`).
+  // Full 64-bit depth is ceil(64 / 8) = 8 steps => W(2, 8) = 511 (previously 53-bit truncation certified maxWork=255!).
+  const u64WideShiftBranch = buildWasm({
+    memory64: true,
+    types: [{ params: [I64], results: [I64] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "u64_branch",
+        body: [
+          0x20, 0x00, 0x50, 0x04, 0x40, 0x42, 0x01, 0x0f, 0x0b, // if (n == 0) return 1 (NO upper guard: admits u64::MAX!)
+          0x20, 0x00, 0x42, 0x08, 0x88, 0x10, 0x00,             // f(n >>> 8)
+          0x20, 0x00, 0x42, 0x08, 0x88, 0x10, 0x00,             // f(n >>> 8)
+          0x7c,                                                 // i64.add
+        ],
+      },
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(u64WideShiftBranch, {
+      profile: WASM64_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 9, maxWork: 255 },
+    }).code,
+    "recursion-work-exceeded",
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(u64WideShiftBranch, {
+      profile: WASM64_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 9, maxWork: 510 },
+    }).code,
+    "recursion-work-exceeded",
+  );
+  const rU64Ok = verifyWasmModuleLeaf(u64WideShiftBranch, {
+    profile: WASM64_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 9, maxWork: 511 },
+  });
+  assert.equal(rU64Ok.ok, true, `${rU64Ok.code}: ${rU64Ok.message}`);
+
+  // Finding 3: `i64.shr_u 32` (divisor = 2^32 = 4294967296) MUST terminate immediately (previously hung forever!).
+  for (const shift of [32, 33, 63]) {
+    const u64Shift32 = buildWasm({
+      memory64: true,
+      types: [{ params: [I64], results: [I64] }],
+      funcs: [
+        {
+          typeIdx: 0,
+          exportName: `shr_${String(shift)}`,
+          body: [
+            0x20, 0x00, 0x50, 0x04, 0x40, 0x42, 0x00, 0x0f, 0x0b, // if (n == 0) return 0
+            0x42, 0x01,
+            0x20, 0x00, 0x42, ...sleb(shift), 0x88, // i64.shr_u(n, shift)
+            0x10, 0x00,
+            0x7c,
+          ],
+        },
+      ],
+    });
+    const t0 = Date.now();
+    const resOk = verifyWasmModuleLeaf(u64Shift32, {
+      profile: WASM64_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3 },
+    });
+    const elapsedMs = Date.now() - t0;
+    assert.ok(elapsedMs < 1000, `i64.shr_u ${String(shift)} took too long (${String(elapsedMs)}ms)`);
+    assert.equal(resOk.ok, true, `i64.shr_u ${String(shift)}: ${resOk.code}: ${resOk.message}`);
+    // maxDepth: 2 misses the 3rd activation (u64::MAX -> u32::MAX -> 0) -> recursion-entry-unbounded!
+    assert.equal(
+      verifyWasmModuleLeaf(u64Shift32, {
+        profile: WASM64_LEAF_PROFILE,
+        recursion: { measureParam: 0, maxDepth: 2 },
+      }).code,
+      "recursion-entry-unbounded",
+    );
   }
 });

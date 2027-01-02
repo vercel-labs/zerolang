@@ -300,9 +300,10 @@ export function wasmPrefixedOpStackArity(op: number, sub: number | null): WasmOp
  * Total simultaneous activations (explicitly counting the base activation at `M = 0`) is `steps + 1`.
  */
 function maxLogRecursiveSteps(maxMeasure: number, divisor: number): number {
+  if (!Number.isSafeInteger(divisor) || divisor < 2) return 65;
   let steps = 0;
   let cur = maxMeasure;
-  while (cur >= 1) {
+  while (cur >= 1 && steps < 65) {
     cur = Math.floor(cur / divisor);
     steps += 1;
   }
@@ -312,16 +313,32 @@ function maxLogRecursiveSteps(maxMeasure: number, divisor: number): number {
 /**
  * Exact maximum number of recursive reduction edges from the full 64-bit unsigned range
  * `[0, 2^64 - 1]` with `divisor >= 2`, using exact `(hi32, lo32)` integer division (no BigInt).
- * Total simultaneous activations (counting the base activation) is `steps + 1`.
+ * Charges `workBudget` per iteration and is structurally bounded to <= 64 iterations so it
+ * can never hang even on wide shifts (`divisor >= 2^32`, e.g., `i64.shr_u 32`).
+ * Returns `null` if `workBudget` is exhausted or `divisor < 2`.
  */
-function maxLogRecursiveStepsU64Max(divisor: number): number {
+function maxLogRecursiveStepsU64Max(
+  divisor: number,
+  workBudget: { remaining: number } | null,
+): number | null {
+  if (!Number.isSafeInteger(divisor) || divisor < 2) return null;
   let hi = 0xffffffff;
   let lo = 0xffffffff;
   let steps = 0;
-  while (hi > 0 || lo > 0) {
-    if (divisor >= 4294967296) {
-      // One step divides 2^64 - 1 by divisor >= 2^32, producing a value < 2^32.
-      const q = Math.floor(4294967296 / (divisor / 4294967296));
+  while ((hi > 0 || lo > 0) && steps < 65) {
+    if (workBudget !== null) {
+      workBudget.remaining -= 1;
+      if (workBudget.remaining < 0) return null;
+    }
+    if (hi === 0) {
+      lo = Math.floor(lo / divisor);
+    } else if (divisor >= 4294967296) {
+      // Exact upper bound on floor((hi * 2^32 + lo) / divisor) for divisor >= 2^32:
+      // for divisor === 2^32, quotient is `hi` (<= 0xffffffff); for divisor > 2^32, strictly smaller.
+      const q =
+        divisor === 4294967296
+          ? hi
+          : Math.min(hi, Math.floor((hi + 1) / (divisor / 4294967296)));
       hi = 0;
       lo = q;
     } else if (divisor <= 0x200000) {
@@ -345,7 +362,321 @@ function maxLogRecursiveStepsU64Max(divisor: number): number {
     }
     steps += 1;
   }
-  return steps;
+  return hi === 0 && lo === 0 ? steps : null;
+}
+
+type CrossSccWorkResult =
+  | {
+      readonly ok: true;
+      /** Worst-case sum of cross-SCC cyclic invocations along any dynamic path in one activation. */
+      readonly maxCrossWork: number;
+      /** True if a non-tail cross-SCC cyclic call occurs inside a loop or the sum overflows `cap`. */
+      readonly unbounded: boolean;
+      readonly offenderInsn: WasmInsn | null;
+    }
+  | { readonly ok: false; readonly failure: WasmRecursionFailure };
+
+/**
+ * Statically computes the worst-case SUM of cross-SCC cyclic-callee work executed along any
+ * single dynamic path through `insns` (one activation of `fnIdx` in SCC `ownerSccId`).
+ *
+ * - Sequential cross-SCC calls (including repeated calls to the same child SCC and calls to
+ *   multiple distinct child SCCs) are SUMMED.
+ * - Mutually exclusive `if`/`else` arms and `br`/`br_if`/`br_table` exits take `max`.
+ * - Any non-tail cross-SCC call to a cyclic-reaching callee inside a `loop` (or any call to
+ *   a callee already marked `sccWorkUnbounded`) marks `unbounded: true` (fail closed).
+ * - Any sum exceeding `cap` marks `unbounded: true` without integer overflow.
+ */
+function computeMaxCrossSccChildWorkPerActivation(
+  fnIdx: number,
+  ownerSccId: number,
+  insns: WasmInsn[],
+  sccIdOf: Map<number, number>,
+  sccComposedWork: readonly number[],
+  sccWorkUnbounded: readonly boolean[],
+  allFuncTypes: WasmFuncType[],
+  modTypes: WasmFuncType[],
+  resolveIndirectTargets: (typeIndex: number, tableIndex: number) => readonly number[],
+  indirectCostMemo: Map<string, { cost: number; unbounded: boolean }>,
+  cap: number,
+  workBudget: { remaining: number } | null,
+): CrossSccWorkResult {
+  const chargeCrossBudget = (units: number, insn: WasmInsn | null): CrossSccWorkResult | null => {
+    if (workBudget === null) return null;
+    workBudget.remaining -= units;
+    if (workBudget.remaining < 0) {
+      return {
+        ok: false,
+        failure: {
+          code: "wasm-verify-budget",
+          message: `module verification work budget exceeded during cross-SCC work composition of function ${String(fnIdx)}`,
+          funcIndex: fnIdx,
+          offset: insn !== null ? insn.offset : null,
+          bytesHex: insn !== null ? insn.bytesHex : null,
+          invariant: "capacity",
+        },
+      };
+    }
+    return null;
+  };
+
+  type WorkFrame = {
+    kind: "func" | "block" | "loop" | "if";
+    curWork: number;
+    thenWork: number;
+    thenUnreachable: boolean;
+    hasElse: boolean;
+    entryUnreachable: boolean;
+    unreachable: boolean;
+    exitWork: number;
+    hasExitJump: boolean;
+    loopDepth: number;
+  };
+
+  const stack: WorkFrame[] = [
+    {
+      kind: "func",
+      curWork: 0,
+      thenWork: 0,
+      thenUnreachable: false,
+      hasElse: false,
+      entryUnreachable: false,
+      unreachable: false,
+      exitWork: 0,
+      hasExitJump: false,
+      loopDepth: 0,
+    },
+  ];
+  let maxPathWork = 0;
+  let unbounded = false;
+  let offenderInsn: WasmInsn | null = null;
+
+  const checkTotalWork = (insn: WasmInsn): CrossSccWorkResult | null => {
+    const stackErr = chargeCrossBudget(stack.length + 1, insn);
+    if (stackErr !== null) return stackErr;
+    let total = 0;
+    for (let si = 0; si < stack.length; si++) {
+      const w = stack[si]!.curWork;
+      if (w > cap - total) {
+        unbounded = true;
+        if (offenderInsn === null) offenderInsn = insn;
+        return null;
+      }
+      total += w;
+    }
+    if (total > maxPathWork) maxPathWork = total;
+    return null;
+  };
+
+  const recordCrossSite = (
+    siteCost: number,
+    siteUnbounded: boolean,
+    isTail: boolean,
+    insn: WasmInsn,
+  ): CrossSccWorkResult | null => {
+    const top = stack[stack.length - 1]!;
+    if (top.unreachable) return null;
+    if (siteCost === 0 && !siteUnbounded) return null;
+    if (siteUnbounded || (top.loopDepth > 0 && !isTail)) {
+      unbounded = true;
+      if (offenderInsn === null) offenderInsn = insn;
+      return null;
+    }
+    if (siteCost > cap - top.curWork) {
+      unbounded = true;
+      if (offenderInsn === null) offenderInsn = insn;
+      return null;
+    }
+    top.curWork += siteCost;
+    return checkTotalWork(insn);
+  };
+
+  const recordJumpToLabel = (depth: number, insn: WasmInsn): CrossSccWorkResult | null => {
+    const targetIdx = stack.length - 1 - depth;
+    if (targetIdx <= 0 || targetIdx >= stack.length) return null;
+    const target = stack[targetIdx]!;
+    if (target.kind === "loop") return null;
+    const jumpErr = chargeCrossBudget(stack.length - targetIdx + 1, insn);
+    if (jumpErr !== null) return jumpErr;
+    let workInside = 0;
+    for (let si = targetIdx; si < stack.length; si++) {
+      const w = stack[si]!.curWork;
+      if (w > cap - workInside) {
+        unbounded = true;
+        if (offenderInsn === null) offenderInsn = insn;
+        return null;
+      }
+      workInside += w;
+    }
+    if (!target.hasExitJump || workInside > target.exitWork) {
+      target.exitWork = workInside;
+      target.hasExitJump = true;
+    }
+    return null;
+  };
+
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i]!;
+    const stepErr = chargeCrossBudget(1, insn);
+    if (stepErr !== null) return stepErr;
+    const top = stack[stack.length - 1]!;
+    const op = insn.opcode;
+
+    if (op === 0x02 || op === 0x03 || op === 0x04) {
+      const kind = op === 0x02 ? "block" : op === 0x03 ? "loop" : "if";
+      stack.push({
+        kind,
+        curWork: 0,
+        thenWork: 0,
+        thenUnreachable: false,
+        hasElse: false,
+        entryUnreachable: top.unreachable,
+        unreachable: top.unreachable,
+        exitWork: 0,
+        hasExitJump: false,
+        loopDepth: top.loopDepth + (kind === "loop" ? 1 : 0),
+      });
+      continue;
+    }
+    if (op === 0x05) {
+      if (top.kind === "if") {
+        top.thenWork = top.curWork;
+        top.thenUnreachable = top.unreachable;
+        top.curWork = 0;
+        top.hasElse = true;
+        top.unreachable = top.entryUnreachable;
+      }
+      continue;
+    }
+    if (op === 0x0b) {
+      if (stack.length <= 1) break;
+      const fin = stack.pop()!;
+      const parent = stack[stack.length - 1]!;
+      let anyLive = false;
+      let maxOut = 0;
+      if (fin.kind === "if") {
+        if (fin.hasElse) {
+          if (!fin.thenUnreachable) {
+            anyLive = true;
+            if (fin.thenWork > maxOut) maxOut = fin.thenWork;
+          }
+          if (!fin.unreachable) {
+            anyLive = true;
+            if (fin.curWork > maxOut) maxOut = fin.curWork;
+          }
+        } else {
+          if (!fin.entryUnreachable) anyLive = true;
+          if (!fin.unreachable) {
+            anyLive = true;
+            if (fin.curWork > maxOut) maxOut = fin.curWork;
+          }
+        }
+      } else {
+        if (!fin.unreachable) {
+          anyLive = true;
+          if (fin.curWork > maxOut) maxOut = fin.curWork;
+        }
+      }
+      if (fin.hasExitJump) {
+        anyLive = true;
+        if (fin.exitWork > maxOut) maxOut = fin.exitWork;
+      }
+      if (!anyLive) {
+        parent.unreachable = true;
+      } else if (!parent.unreachable && maxOut > 0) {
+        if (maxOut > cap - parent.curWork) {
+          unbounded = true;
+          if (offenderInsn === null) offenderInsn = insn;
+        } else {
+          parent.curWork += maxOut;
+          const totalErr = checkTotalWork(insn);
+          if (totalErr !== null) return totalErr;
+        }
+      }
+      continue;
+    }
+    if (top.unreachable) continue;
+
+    if (op === 0x00 || op === 0x0f) {
+      top.unreachable = true;
+      continue;
+    }
+    if (op === 0x0c && insn.imm.kind === "u32") {
+      const jErr = recordJumpToLabel(insn.imm.value, insn);
+      if (jErr !== null) return jErr;
+      top.unreachable = true;
+      continue;
+    }
+    if (op === 0x0d && insn.imm.kind === "u32") {
+      const jErr = recordJumpToLabel(insn.imm.value, insn);
+      if (jErr !== null) return jErr;
+      continue;
+    }
+    if (op === 0x0e && insn.imm.kind === "br_table") {
+      const btErr = chargeCrossBudget(insn.imm.targets.length + 1, insn);
+      if (btErr !== null) return btErr;
+      const seenTargets = new Set<number>();
+      for (let ti = 0; ti < insn.imm.targets.length; ti++) {
+        const d = insn.imm.targets[ti] as number;
+        if (seenTargets.has(d)) continue;
+        seenTargets.add(d);
+        const jErr = recordJumpToLabel(d, insn);
+        if (jErr !== null) return jErr;
+      }
+      if (!seenTargets.has(insn.imm.defaultTarget)) {
+        const jErr = recordJumpToLabel(insn.imm.defaultTarget, insn);
+        if (jErr !== null) return jErr;
+      }
+      top.unreachable = true;
+      continue;
+    }
+    if ((op === 0x10 || op === 0x12) && insn.imm.kind === "u32") {
+      const calleeFt = allFuncTypes[insn.imm.value];
+      const callArity = calleeFt !== undefined ? calleeFt.params.length + calleeFt.results.length : 0;
+      const callErr = chargeCrossBudget(callArity + 1, insn);
+      if (callErr !== null) return callErr;
+      const targetScc = sccIdOf.get(insn.imm.value);
+      if (targetScc !== undefined && targetScc !== ownerSccId) {
+        const recErr = recordCrossSite(
+          sccComposedWork[targetScc] as number,
+          sccWorkUnbounded[targetScc] === true,
+          op === 0x12,
+          insn,
+        );
+        if (recErr !== null) return recErr;
+      }
+      if (op === 0x12) top.unreachable = true;
+      continue;
+    }
+    if ((op === 0x11 || op === 0x13) && insn.imm.kind === "call_indirect") {
+      const sigFt = modTypes[insn.imm.typeIndex];
+      const sigArity = sigFt !== undefined ? sigFt.params.length + sigFt.results.length : 0;
+      const sigErr = chargeCrossBudget(sigArity + 1, insn);
+      if (sigErr !== null) return sigErr;
+      const slotKey = String(ownerSccId) + ":" + String(insn.imm.typeIndex) + ":" + String(insn.imm.tableIndex);
+      let entry = indirectCostMemo.get(slotKey);
+      if (entry === undefined) {
+        const targets = resolveIndirectTargets(insn.imm.typeIndex, insn.imm.tableIndex);
+        const expErr = chargeCrossBudget(targets.length + 1, insn);
+        if (expErr !== null) return expErr;
+        let maxCost = 0;
+        let anyUnbounded = false;
+        for (let ti = 0; ti < targets.length; ti++) {
+          const targetScc = sccIdOf.get(targets[ti] as number);
+          if (targetScc === undefined || targetScc === ownerSccId) continue;
+          if (sccWorkUnbounded[targetScc]) anyUnbounded = true;
+          const cw = sccComposedWork[targetScc] as number;
+          if (cw > maxCost) maxCost = cw;
+        }
+        entry = { cost: maxCost, unbounded: anyUnbounded };
+        indirectCostMemo.set(slotKey, entry);
+      }
+      const recErr = recordCrossSite(entry.cost, entry.unbounded, op === 0x13, insn);
+      if (recErr !== null) return recErr;
+      if (op === 0x13) top.unreachable = true;
+    }
+  }
+  return { ok: true, maxCrossWork: maxPathWork, unbounded, offenderInsn };
 }
 
 /**
@@ -3878,6 +4209,8 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
   const sccComposedDepth: number[] = [];
   const sccOwnWork: number[] = [];
   const sccComposedWork: number[] = [];
+  const sccWorkUnbounded: boolean[] = [];
+  const sccHasBudgetedWork: boolean[] = [];
   for (let si = 0; si < sccs.length; si++) {
     sccIsCyclic.push(false);
     sccIsAllTail.push(false);
@@ -3888,8 +4221,10 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
     sccSetsByIdx.push(null);
     sccOwnDepth.push(0);
     sccComposedDepth.push(0);
-    sccOwnWork.push(1);
-    sccComposedWork.push(1);
+    sccOwnWork.push(0);
+    sccComposedWork.push(0);
+    sccWorkUnbounded.push(false);
+    sccHasBudgetedWork.push(false);
   }
   let cyclicSccCount = 0;
 
@@ -4409,12 +4744,35 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
 
     // Check entry guards for every SCC member (type-width bound suffices ONLY when every edge
     // proves logarithmic shrink `sccMinDivFactor >= 2` and full-width activations fit `maxDepth`).
+    let fullTypeSteps = 0;
+    if (sccMinDivFactor >= 2) {
+      if (isI32) {
+        fullTypeSteps = maxLogRecursiveSteps(0xffffffff, sccMinDivFactor);
+      } else {
+        const u64Steps = maxLogRecursiveStepsU64Max(sccMinDivFactor, workBudget);
+        if (u64Steps === null) {
+          return failRec(
+            "wasm-verify-budget",
+            `module verification work budget exceeded computing 64-bit logarithmic depth bound for SCC ${String(scc[0]!)}`,
+            scc[0]!,
+            null,
+            "capacity",
+          );
+        }
+        fullTypeSteps = u64Steps;
+      }
+    }
     const fullTypeFitsLogBound =
       sccMinDivFactor >= 2 &&
       (commonMaxMeasure === undefined || (isI32 && 0xffffffff <= commonMaxMeasure)) &&
-      ((isI32 ? maxLogRecursiveSteps(0xffffffff, sccMinDivFactor) : maxLogRecursiveStepsU64Max(sccMinDivFactor)) +
-        (isAllTail ? 0 : 1) <=
-        commonMaxDepth);
+      fullTypeSteps + (isAllTail ? 0 : 1) <= commonMaxDepth;
+
+    // When the full-width entry shortcut admits unguarded full 64-bit (or 32-bit) inputs,
+    // step and tree-work bounds MUST use the real full bit-width step count (`fullTypeSteps`),
+    // never the 53-bit JS safe-integer approximation.
+    if (fullTypeFitsLogBound && fullTypeSteps > sccMaxSteps) {
+      sccMaxSteps = fullTypeSteps;
+    }
 
     for (let mi = 0; mi < scc.length; mi++) {
       const fn = scc[mi]!;
@@ -4442,6 +4800,7 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
 
     // Certify total work for branching tree recursion (and any explicitly declared `maxWork`).
     const effectiveBranching = sccMaxBranching > 0 ? sccMaxBranching : 1;
+    if (commonMaxWork !== undefined) sccHasBudgetedWork[si] = true;
     if (effectiveBranching > 1 || commonMaxWork !== undefined) {
       const cap = commonMaxWork !== undefined ? commonMaxWork : MAX_RECURSION_WORK;
       const work = worstCaseTreeWork(effectiveBranching, sccMaxSteps, cap);
@@ -4460,13 +4819,14 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
     }
   }
 
-  // 5. Composed call-depth and work DP across the SCC DAG (callee-first condensation order).
+  // 5. Composed call-depth and exact call-site-summed work DP across the SCC DAG (callee-first).
   let composedMaxDepth = 0;
+  const crossWorkIndirectMemo = new Map<string, { cost: number; unbounded: boolean }>();
   for (let si = 0; si < sccs.length; si++) {
     const scc = sccs[si]!;
     let maxChildCross = 0;
-    let maxChildCyclicWork = 1;
     let hasCyclicChild = false;
+    let hasBudgetedChild = false;
     for (let mi = 0; mi < scc.length; mi++) {
       const fn = scc[mi]!;
       const edges = adjacency.get(fn);
@@ -4479,10 +4839,11 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
         if (nextScc === undefined || nextScc === si) continue;
         const cand = 1 + (sccComposedDepth[nextScc] as number);
         if (cand > maxChildCross) maxChildCross = cand;
-        if (sccIsCyclic[nextScc] || (sccComposedWork[nextScc] as number) > 1) {
+        if (sccIsCyclic[nextScc] || (sccComposedWork[nextScc] as number) > 0 || sccWorkUnbounded[nextScc]) {
           hasCyclicChild = true;
-          const cw = sccComposedWork[nextScc] as number;
-          if (cw > maxChildCyclicWork) maxChildCyclicWork = cw;
+        }
+        if (sccHasBudgetedWork[nextScc]) {
+          hasBudgetedChild = true;
         }
       }
     }
@@ -4499,22 +4860,81 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
       );
     }
 
+    const commonMaxWork = sccCommonMaxWork[si];
+    const workCap = commonMaxWork !== undefined ? commonMaxWork : MAX_RECURSION_WORK;
+    let sccCrossWork = 0;
+    let sccCrossUnbounded = false;
+    let sccCrossOffender: WasmInsn | null = null;
+    if (hasCyclicChild) {
+      for (let mi = 0; mi < scc.length; mi++) {
+        const fn = scc[mi]!;
+        const ci = fn - importedFuncs;
+        if (ci < 0 || ci >= codes.length) continue;
+        const body = codes[ci]!;
+        const crossRes = computeMaxCrossSccChildWorkPerActivation(
+          fn,
+          si,
+          body.insns,
+          sccIdOf,
+          sccComposedWork,
+          sccWorkUnbounded,
+          allFuncTypes,
+          mod.types,
+          memoizedResolveIndirectTargets,
+          crossWorkIndirectMemo,
+          workCap,
+          workBudget,
+        );
+        if (crossRes.ok === false) return { ok: false, failure: crossRes.failure };
+        if (crossRes.unbounded) {
+          sccCrossUnbounded = true;
+          if (sccCrossOffender === null) sccCrossOffender = crossRes.offenderInsn;
+        }
+        if (crossRes.maxCrossWork > sccCrossWork) sccCrossWork = crossRes.maxCrossWork;
+      }
+    }
+
     if (sccIsCyclic[si]) {
       const ownW = sccOwnWork[si] as number;
-      const commonMaxWork = sccCommonMaxWork[si];
-      const composedW = hasCyclicChild ? ownW * maxChildCyclicWork : ownW;
-      if (commonMaxWork !== undefined && (composedW > commonMaxWork || !Number.isSafeInteger(composedW))) {
-        return failRec(
-          "recursion-work-exceeded",
-          `composed recursive work (${String(composedW)}) across SCC DAG exceeds declared maxWork of ${String(commonMaxWork)}`,
-          scc[0]!,
-          null,
-          "bounded-recursion",
-        );
+      const requiresWorkCheck = commonMaxWork !== undefined || sccHasBudgetedWork[si] || hasBudgetedChild;
+      if (hasBudgetedChild) sccHasBudgetedWork[si] = true;
+      if (sccCrossUnbounded) {
+        if (requiresWorkCheck) {
+          return failRec(
+            "recursion-work-exceeded",
+            `recursive SCC ${String(scc[0]!)} invokes cyclic callee in a loop or exceeds declared maxWork of ${String(workCap)}`,
+            scc[0]!,
+            sccCrossOffender,
+            "bounded-recursion",
+          );
+        }
+        sccWorkUnbounded[si] = true;
+        sccComposedWork[si] = workCap;
+      } else {
+        // Total cyclic invocations across all `ownW` activations of this SCC:
+        // `ownW` own activations + `ownW * sccCrossWork` child activations, overflow-checked.
+        const overflows =
+          ownW > workCap || (sccCrossWork > 0 && sccCrossWork > Math.floor((workCap - ownW) / ownW));
+        if (overflows) {
+          if (requiresWorkCheck) {
+            return failRec(
+              "recursion-work-exceeded",
+              `composed recursive work across SCC DAG exceeds declared maxWork of ${String(workCap)}`,
+              scc[0]!,
+              sccCrossOffender,
+              "bounded-recursion",
+            );
+          }
+          sccWorkUnbounded[si] = true;
+          sccComposedWork[si] = workCap;
+        } else {
+          sccComposedWork[si] = ownW + ownW * sccCrossWork;
+        }
       }
-      sccComposedWork[si] = composedW;
     } else {
-      sccComposedWork[si] = hasCyclicChild ? maxChildCyclicWork : 1;
+      sccComposedWork[si] = sccCrossWork;
+      sccWorkUnbounded[si] = sccCrossUnbounded;
+      if (hasBudgetedChild) sccHasBudgetedWork[si] = true;
     }
   }
 
