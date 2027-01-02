@@ -272,10 +272,12 @@
       "files": {
         "intent.md": "sha256:d34233a9a5e0af84cb8bc1ddffff78253d5acf62ab467b6db1f549ec2bb64870",
         "wasm32/code.hex": "sha256:fee5a327b5c5504602c870168e3142ed9e033dbb3cd973cdf2c0419e0cbd7858",
+        "wasm32/spec.json": "sha256:6be8b0b83d63d3c8d881edaa761db2bfd7b25ef6e9ed25a879d678eecdeee47c",
         "wasm32/tests/public.json": "sha256:63cc5c6236956ef60c858b27b5433852f6b590cfdbf8caf53c817f62e2506672"
       },
-      "bundle_digest": "sha256:8f919df231f51b2ed6ceb23844c6824ce26619243967cf5daa0b2417f8b80e9b",
-      "tests_digest": "sha256:0e770ffe61f6f37cceb86ecc51f9a8db42231325813b3dede7b3968e6f9b0a7c"
+      "bundle_digest": "sha256:ec1fef0ca1bc7c0664213854f31ee0ec9d8d18063d7f063209ef0fe923d63751",
+      "tests_digest": "sha256:0e770ffe61f6f37cceb86ecc51f9a8db42231325813b3dede7b3968e6f9b0a7c",
+      "proof_notes": "Proved live in Z3 5.4.1 (BV, wasm32): mem_unchanged_all and exact Howard Hinnant civil-to-days witnesses (1970-01-01->0, 1970-01-02->1, 2000-01-01->10957, 2000-02-29->11016, 1969-12-31->-1; 0 loops)."
     }
   }
 }
