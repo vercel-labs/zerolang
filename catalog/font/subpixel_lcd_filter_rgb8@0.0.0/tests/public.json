@@ -1,0 +1,121 @@
+{
+  "schema": "zerolang-cases-v1",
+  "cases": [
+    {
+      "name": "impulse_center_3px",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "00000000ff00000000"
+        },
+        {
+          "name": "out_rgb",
+          "hex": "000000000000000000"
+        }
+      ],
+      "params": {
+        "src": "src",
+        "n_bytes": 9,
+        "out_rgb": "out_rgb"
+      },
+      "expected": {
+        "status": 3
+      },
+      "expected_buffers": {
+        "out_rgb": "0000084d564d080000"
+      }
+    },
+    {
+      "name": "solid_white_4px",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "ffffffffffffffffffffffff"
+        },
+        {
+          "name": "out_rgb",
+          "hex": "000000000000000000000000"
+        }
+      ],
+      "params": {
+        "src": "src",
+        "n_bytes": 12,
+        "out_rgb": "out_rgb"
+      },
+      "expected": {
+        "status": 4
+      },
+      "expected_buffers": {
+        "out_rgb": "aaf7fffffffffffffffff7aa"
+      }
+    },
+    {
+      "name": "thin_vertical_stem_3px",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "0000ffff0000000000"
+        },
+        {
+          "name": "out_rgb",
+          "hex": "000000000000000000"
+        }
+      ],
+      "params": {
+        "src": "src",
+        "n_bytes": 9,
+        "out_rgb": "out_rgb"
+      },
+      "expected": {
+        "status": 3
+      },
+      "expected_buffers": {
+        "out_rgb": "0855a2a25508000000"
+      }
+    },
+    {
+      "name": "err_not_mult_of_3",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "01020304"
+        },
+        {
+          "name": "out_rgb",
+          "hex": "00000000"
+        }
+      ],
+      "params": {
+        "src": "src",
+        "n_bytes": 4,
+        "out_rgb": "out_rgb"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_too_short",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "0102"
+        },
+        {
+          "name": "out_rgb",
+          "hex": "0000"
+        }
+      ],
+      "params": {
+        "src": "src",
+        "n_bytes": 2,
+        "out_rgb": "out_rgb"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    }
+  ]
+}
