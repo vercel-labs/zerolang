@@ -36,6 +36,23 @@ import {
   type U64Word,
 } from "../../verify/ir-x64.ts";
 import { liftAndCheckX64 } from "../../verify/lift-x64.ts";
+import {
+  MAX_ACYCLIC_STEPS,
+  MAX_EXEC_TERM_CHARS,
+  MAX_JT_ARMS,
+  MAX_MERGED_FRONTIER_STATES,
+  MAX_PATH_STATES,
+  MAX_TOTAL_SMT_CHARS,
+  MAX_VC_CHARS,
+  RO_TABLE_BYTE_PIN_THRESHOLD,
+  analyzeAcyclicCfg,
+  buildBalancedIteBvTable,
+  buildCompactIteFromGuards,
+  commonRefPrefixLen,
+  commonStringPrefixLen,
+  isTrivialTwoWayTautology,
+  tryHoistGuardedMemStore,
+} from "./cfg-merge.ts";
 import { fpNanBvConstraint, lowerFpSpecExprToSmt } from "./fp-smt.ts";
 import type { FpRoundingMode } from "./fp-ieee.ts";
 import { isX64FpMnemonic, stepX64FpInsn } from "./smt-fp-native.ts";
@@ -110,12 +127,8 @@ const REG64_LIST: readonly string[] = [
 
 const ABI_PARAM_REGS: readonly string[] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
 
-const MAX_ACYCLIC_STEPS = 256;
-const MAX_PATH_STATES = 64;
 const MAX_TERM_CHARS = 262_144;
 const MAX_TERM_CHARS_VEC = 8_388_608;
-const MAX_VC_CHARS = 8_388_608;
-const MAX_TOTAL_SMT_CHARS = 67_108_864;
 const MAX_SPLIT_PARTS = 128;
 const MAX_SPLIT_TOTAL_LINES = 65_536;
 const MAX_SPLIT_TOTAL_CHARS = 16_777_216;
@@ -279,9 +292,28 @@ type ExactPrefixSnapshot = {
   pathLen: number;
 };
 
-const MAX_X64_JT_ARMS = 64;
+const MAX_X64_JT_ARMS = MAX_JT_ARMS;
 const MAX_X64_JT_SITES = 64;
 const MAX_X64_JT_PINNED_BYTES = 4096;
+
+type X64RoTableLemmaSpec = {
+  va: number;
+  byteLen: number;
+  entrySize: number;
+  entryFnName: string | null;
+  byteFnName: string;
+  byteFnDef: string;
+  byteFnUsed: { used: boolean };
+};
+
+type X64MergedBranchWitness = {
+  insns: number[];
+  arms: ProofPathArm[];
+  decls: string[];
+  defs: string[];
+  rodataLemmas: string[];
+  path: string[];
+};
 
 type RecordedX64JumpTableCheck = {
   jmpOffset: number;
@@ -289,6 +321,7 @@ type RecordedX64JumpTableCheck = {
   allowedTargetVas: readonly string[];
   declCount: number;
   defCount: number;
+  roLemmaCount: number;
   pathSnapshot: string[];
 };
 
@@ -321,6 +354,8 @@ type SymState = {
   defs: string[];
   memAccesses: RecordedMemAccess[];
   jumpTableChecks: RecordedX64JumpTableCheck[];
+  roTableLemmas: readonly X64RoTableLemmaSpec[] | null;
+  rodataLemmas: string[];
   codeVa: number | null;
   isPie: boolean;
   safetyObligations: string[];
@@ -430,6 +465,8 @@ function cloneState(st: SymState): SymState {
     defs: st.defs.slice(),
     memAccesses: st.memAccesses.slice(),
     jumpTableChecks: st.jumpTableChecks.slice(),
+    roTableLemmas: st.roTableLemmas,
+    rodataLemmas: st.rodataLemmas.slice(),
     codeVa: st.codeVa,
     isPie: st.isPie,
     safetyObligations: st.safetyObligations.slice(),
@@ -509,6 +546,8 @@ function freshState(
       defs: [],
       memAccesses: [],
       jumpTableChecks: [],
+      roTableLemmas: null,
+      rodataLemmas: [],
       codeVa: null,
       isPie: false,
       safetyObligations: [],
@@ -596,6 +635,52 @@ function writeReg(st: SymState, name: string, val: string): boolean {
 
 function calcAddr(st: SymState, m: IrAddr): string | null {
   return calcIrAddr(st, m);
+}
+
+function attachX64RoTableLemmas(s: SymState, boundAddr: string, width: number): void {
+  const specs = s.roTableLemmas;
+  if (specs === null) return;
+  for (let i = 0; i < specs.length; i++) {
+    const tbl = specs[i] as X64RoTableLemmaSpec;
+    const tLo = x64RelocVaExpr(tbl.va, s.isPie);
+    const tHi = x64RelocVaExpr(tbl.va + tbl.byteLen, s.isPie);
+    const endAddr = "(bvadd " + boundAddr + " " + bv64Int(width) + ")";
+    const noWrap = "(bvuge " + endAddr + " " + boundAddr + ")";
+    const off = "(bvsub " + boundAddr + " " + tLo + ")";
+    if (tbl.entryFnName !== null && width === tbl.entrySize && (width === 4 || width === 8)) {
+      const shift = width === 4 ? 2 : 3;
+      const alignHi = width === 4 ? "1" : "2";
+      const alignZero = width === 4 ? "#b00" : "#b000";
+      const aligned = "(= ((_ extract " + alignHi + " 0) " + off + ") " + alignZero + ")";
+      const cond =
+        "(and " + noWrap + " (bvuge " + boundAddr + " " + tLo + ") (bvule " + endAddr + " " + tHi +
+        ") " + aligned + ")";
+      const idxExpr = "(bvlshr " + off + " " + bv64Int(shift) + ")";
+      const s0Load = loadMem("s0_mem", boundAddr, width);
+      const lemma = "(=> " + cond + " (= " + s0Load + " (" + tbl.entryFnName + " " + idxExpr + ")))";
+      s.rodataLemmas.push(lemma);
+      chargeChars(s.termBudget, lemma.length);
+      // Fallback byte lemmas for unaligned 4-/8-byte reads overlapping `[tLo, tHi)`.
+      tbl.byteFnUsed.used = true;
+      const notAligned = "(not " + aligned + ")";
+      for (let b = 0; b < width; b++) {
+        const ab = b === 0 ? boundAddr : "(bvadd " + boundAddr + " " + bv64Int(b) + ")";
+        const bCond = "(and " + notAligned + " (bvuge " + ab + " " + tLo + ") (bvult " + ab + " " + tHi + "))";
+        const bLemma = "(=> " + bCond + " (= (select s0_mem " + ab + ") (" + tbl.byteFnName + " (bvsub " + ab + " " + tLo + "))))";
+        s.rodataLemmas.push(bLemma);
+        chargeChars(s.termBudget, bLemma.length);
+      }
+    } else {
+      tbl.byteFnUsed.used = true;
+      for (let b = 0; b < width; b++) {
+        const ab = b === 0 ? boundAddr : "(bvadd " + boundAddr + " " + bv64Int(b) + ")";
+        const cond = "(and (bvuge " + ab + " " + tLo + ") (bvult " + ab + " " + tHi + "))";
+        const lemma = "(=> " + cond + " (= (select s0_mem " + ab + ") (" + tbl.byteFnName + " (bvsub " + ab + " " + tLo + "))))";
+        s.rodataLemmas.push(lemma);
+        chargeChars(s.termBudget, lemma.length);
+      }
+    }
+  }
 }
 
 function loadMem(mem: string, addr: string, nb: number): string {
@@ -1703,6 +1788,7 @@ function lowerIrExpr(
         defCount: s.defs.length,
         pathSnapshot: s.path.slice(),
       });
+      if (s.roTableLemmas !== null) attachX64RoTableLemmas(s, boundAddr, expr.width);
       return loadMem(s.mem, boundAddr, expr.width);
     }
     case "lea": {
@@ -3355,6 +3441,7 @@ function stepIrInsn(
           allowedTargetVas: allowedVas,
           declCount: s.decls.length,
           defCount: s.defs.length,
+          roLemmaCount: s.rodataLemmas.length,
           pathSnapshot: s.path.slice(),
         });
         const nextStates: SymState[] = [];
@@ -4571,6 +4658,336 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
   return { ok: true, paramBindings, paramDelta: hintParamMinus, retBindings, retDelta: hintRetMinus, retExprs };
 }
 
+function x64StaticSuccs(
+  off: number,
+  liftedMap: Map<number, LiftedInsn>,
+  codeLen: number,
+  fragmentExitSet: ReadonlySet<number> | null,
+  jtCtx: X64SmtJumpTableCtx | null,
+): number[] {
+  const ins = liftedMap.get(off);
+  if (ins === undefined) return [];
+  const succs: number[] = [];
+  let isTerm = false;
+  for (let i = 0; i < ins.stmts.length; i++) {
+    const stmt = ins.stmts[i] as IrStmt;
+    if (stmt.kind === "ret") {
+      isTerm = true;
+    } else if (stmt.kind === "branch") {
+      isTerm = true;
+      if (fragmentExitSet === null || !fragmentExitSet.has(stmt.target)) {
+        succs.push(stmt.target);
+      }
+    } else if (stmt.kind === "jcc") {
+      isTerm = true;
+      if (fragmentExitSet === null || !fragmentExitSet.has(stmt.target)) {
+        succs.push(stmt.target);
+      }
+      if (fragmentExitSet === null || !fragmentExitSet.has(stmt.fallthrough)) {
+        succs.push(stmt.fallthrough);
+      }
+    } else if (stmt.kind === "branchIndirect") {
+      isTerm = true;
+      const tbl = jtCtx?.tablesByJmpOffset.get(off);
+      if (tbl !== undefined) {
+        const seen = new Set<number>();
+        for (let k = 0; k < tbl.targetOffsets.length; k++) {
+          const tg = tbl.targetOffsets[k] as number;
+          if (!seen.has(tg)) {
+            seen.add(tg);
+            succs.push(tg);
+          }
+        }
+      }
+    } else if (stmt.kind === "call" && fragmentExitSet !== null && fragmentExitSet.has(stmt.target)) {
+      isTerm = true;
+    }
+  }
+  if (!isTerm) {
+    const nextOff = ins.offset + ins.length;
+    if (!(nextOff === codeLen && fragmentExitSet !== null && fragmentExitSet.has(codeLen))) {
+      succs.push(nextOff);
+    }
+  }
+  return succs;
+}
+
+function mergeX64StateGroup(
+  states: readonly SymState[],
+  witnessSink: X64MergedBranchWitness[],
+): { ok: true; state: SymState } | { ok: false; code: string; message: string } {
+  if (states.length === 1) return { ok: true, state: states[0] as SymState };
+  const k = states.length;
+  const first = states[0] as SymState;
+  const paths: (readonly string[])[] = [];
+  for (let i = 0; i < k; i++) paths.push((states[i] as SymState).path);
+  const commonPathLen = commonStringPrefixLen(paths);
+  const commonPath = first.path.slice(0, commonPathLen);
+
+  // Deduplicated union of SSA decls, pure definitions, and unconditional rodata lemmas.
+  const declSet = new Set<string>();
+  const mergedDecls: string[] = [];
+  const defSet = new Set<string>();
+  const mergedDefs: string[] = [];
+  const roSet = new Set<string>();
+  const mergedRo: string[] = [];
+  for (let i = 0; i < k; i++) {
+    const s = states[i] as SymState;
+    for (let j = 0; j < s.decls.length; j++) {
+      const d = s.decls[j] as string;
+      if (!declSet.has(d)) {
+        declSet.add(d);
+        mergedDecls.push(d);
+      }
+    }
+    for (let j = 0; j < s.defs.length; j++) {
+      const d = s.defs[j] as string;
+      if (!defSet.has(d)) {
+        defSet.add(d);
+        mergedDefs.push(d);
+      }
+    }
+    for (let j = 0; j < s.rodataLemmas.length; j++) {
+      const l = s.rodataLemmas[j] as string;
+      if (!roSet.has(l)) {
+        roSet.add(l);
+        mergedRo.push(l);
+      }
+    }
+  }
+
+  const merged = cloneState(first);
+  merged.decls = mergedDecls;
+  merged.defs = mergedDefs;
+  merged.rodataLemmas = mergedRo;
+  merged.path = commonPath.slice();
+
+  // Bind each incoming branch's remainder guard `g_i` and construct the exact merged path.
+  const guards: string[] = [];
+  const rems: (readonly string[])[] = [];
+  let anyEmptyRem = false;
+  for (let i = 0; i < k; i++) {
+    const rem = (states[i] as SymState).path.slice(commonPathLen);
+    rems.push(rem);
+    if (rem.length === 0) {
+      anyEmptyRem = true;
+      guards.push("true");
+    } else if (rem.length === 1) {
+      guards.push(bindBool(merged, rem[0] as string));
+    } else {
+      guards.push(bindBool(merged, "(and " + rem.join(" ") + ")"));
+    }
+  }
+  if (!anyEmptyRem) {
+    if (k === 2 && isTrivialTwoWayTautology(rems[0] as readonly string[], rems[1] as readonly string[])) {
+      // `c ∨ ¬c` simplifies to `true`; keep `commonPath` unchanged.
+    } else {
+      merged.path.push(bindBool(merged, "(or " + guards.join(" ") + ")"));
+    }
+  }
+
+  // Merge GPRs, vector regs, opmask regs, memory array, and flags using SSA `ite` bindings.
+  for (let r = 0; r < REG64_LIST.length; r++) {
+    const reg = REG64_LIST[r] as string;
+    const vals: string[] = [];
+    for (let i = 0; i < k; i++) vals.push((states[i] as SymState).regs.get(reg) as string);
+    const iteRes = buildCompactIteFromGuards(guards, vals);
+    merged.regs.set(reg, iteRes.allSame ? iteRes.value : bindBv(merged, 64, iteRes.expr));
+  }
+  if (merged.vecs !== null) {
+    const list = merged.vecBits === 512 ? VEC_REG_LIST_32 : VEC_REG_LIST;
+    for (let v = 0; v < list.length; v++) {
+      const vr = list[v] as string;
+      const vals: string[] = [];
+      for (let i = 0; i < k; i++) vals.push(((states[i] as SymState).vecs as Map<string, string>).get(vr) as string);
+      const iteRes = buildCompactIteFromGuards(guards, vals);
+      merged.vecs.set(vr, iteRes.allSame ? iteRes.value : bindBv(merged, merged.vecBits, iteRes.expr));
+    }
+  }
+  if (merged.kregs !== null) {
+    for (let ki = 0; ki < merged.kregs.length; ki++) {
+      const vals: string[] = [];
+      for (let i = 0; i < k; i++) vals.push(((states[i] as SymState).kregs as string[])[ki] as string);
+      const iteRes = buildCompactIteFromGuards(guards, vals);
+      merged.kregs[ki] = iteRes.allSame ? iteRes.value : bindBv(merged, 64, iteRes.expr);
+    }
+  }
+  {
+    const memVals: string[] = [];
+    for (let i = 0; i < k; i++) memVals.push((states[i] as SymState).mem);
+    const iteRes = buildCompactIteFromGuards(guards, memVals);
+    if (iteRes.allSame) {
+      merged.mem = iteRes.value;
+    } else {
+      let hoistedMem: string | null = null;
+      if (k === 2) {
+        const defMap = new Map<string, string>();
+        for (let di = 0; di < merged.defs.length; di++) {
+          const d = merged.defs[di] as string;
+          if (!d.startsWith("(= tm_") || !d.endsWith(")")) continue;
+          const sp = d.indexOf(" ", 3);
+          if (sp > 3) defMap.set(d.slice(3, sp), d.slice(sp + 1, d.length - 1));
+        }
+        const hoisted = tryHoistGuardedMemStore(
+          guards[0] as string,
+          memVals[0] as string,
+          memVals[1] as string,
+          (sym) => defMap.get(sym),
+          (expr) => bindMem(merged, expr),
+        );
+        if (hoisted.matched) hoistedMem = hoisted.mem;
+      }
+      merged.mem = hoistedMem !== null ? hoistedMem : bindMem(merged, iteRes.expr);
+    }
+  }
+  const mergeFlag = (pick: (s: SymState) => string): string => {
+    const vals: string[] = [];
+    for (let i = 0; i < k; i++) vals.push(pick(states[i] as SymState));
+    const iteRes = buildCompactIteFromGuards(guards, vals);
+    return iteRes.allSame ? iteRes.value : bindBool(merged, iteRes.expr);
+  };
+  merged.cf = mergeFlag((s) => s.cf);
+  merged.zf = mergeFlag((s) => s.zf);
+  merged.sf = mergeFlag((s) => s.sf);
+  merged.of = mergeFlag((s) => s.of);
+
+  // Guard branch-specific safety obligations (div-by-zero, overflow, rsp underflow) by `g_i`.
+  const obLists: (readonly string[])[] = [];
+  for (let i = 0; i < k; i++) obLists.push((states[i] as SymState).safetyObligations);
+  const commonObLen = commonStringPrefixLen(obLists);
+  merged.safetyObligations = first.safetyObligations.slice(0, commonObLen);
+  for (let i = 0; i < k; i++) {
+    const tail = (states[i] as SymState).safetyObligations.slice(commonObLen);
+    if (tail.length === 0) continue;
+    const conj = tail.length === 1 ? (tail[0] as string) : "(and " + tail.join(" ") + ")";
+    const g = guards[i] as string;
+    const guarded = g === "true" ? conj : "(=> " + g + " " + conj + ")";
+    merged.safetyObligations.push(guarded);
+    chargeChars(merged.termBudget, guarded.length);
+  }
+
+  // Merge recorded memory accesses, jump-table checks, and arm-prefix queries with updated decl/def counts.
+  const declEnd = merged.decls.length;
+  const defEnd = merged.defs.length;
+  const roEnd = merged.rodataLemmas.length;
+
+  const memLists: (readonly RecordedMemAccess[])[] = [];
+  for (let i = 0; i < k; i++) memLists.push((states[i] as SymState).memAccesses);
+  const commonMemLen = commonRefPrefixLen(memLists);
+  merged.memAccesses = first.memAccesses.slice(0, commonMemLen);
+  const seenMemAcc = new Set<RecordedMemAccess>(merged.memAccesses);
+  for (let i = 0; i < k; i++) {
+    const arr = (states[i] as SymState).memAccesses;
+    for (let j = commonMemLen; j < arr.length; j++) {
+      const acc = arr[j] as RecordedMemAccess;
+      if (seenMemAcc.has(acc)) continue;
+      seenMemAcc.add(acc);
+      merged.memAccesses.push({ ...acc, declCount: declEnd, defCount: defEnd });
+    }
+  }
+
+  const jtLists: (readonly RecordedX64JumpTableCheck[])[] = [];
+  for (let i = 0; i < k; i++) jtLists.push((states[i] as SymState).jumpTableChecks);
+  const commonJtLen = commonRefPrefixLen(jtLists);
+  merged.jumpTableChecks = first.jumpTableChecks.slice(0, commonJtLen);
+  const seenJt = new Set<RecordedX64JumpTableCheck>(merged.jumpTableChecks);
+  for (let i = 0; i < k; i++) {
+    const arr = (states[i] as SymState).jumpTableChecks;
+    for (let j = commonJtLen; j < arr.length; j++) {
+      const jc = arr[j] as RecordedX64JumpTableCheck;
+      if (seenJt.has(jc)) continue;
+      seenJt.add(jc);
+      merged.jumpTableChecks.push({ ...jc, declCount: declEnd, defCount: defEnd, roLemmaCount: roEnd });
+    }
+  }
+
+  const apLists: (readonly RecordedArmPrefix[])[] = [];
+  for (let i = 0; i < k; i++) apLists.push((states[i] as SymState).exactArmPrefixes);
+  const commonApLen = commonRefPrefixLen(apLists);
+  merged.exactArmPrefixes = first.exactArmPrefixes.slice(0, commonApLen);
+  const seenAp = new Set<RecordedArmPrefix>(merged.exactArmPrefixes);
+  for (let i = 0; i < k; i++) {
+    const arr = (states[i] as SymState).exactArmPrefixes;
+    for (let j = commonApLen; j < arr.length; j++) {
+      const ap = arr[j] as RecordedArmPrefix;
+      if (seenAp.has(ap)) continue;
+      seenAp.add(ap);
+      merged.exactArmPrefixes.push({ ...ap, declCount: declEnd, defCount: defEnd });
+    }
+  }
+
+  // Sound path coverage: keep only common-prefix insns/arms on the merged spine, and record
+  // each incoming branch's exact formula, body insns, and branch arms as its own witness query.
+  const insnLists: (readonly number[])[] = [];
+  const armLists: (readonly ProofPathArm[])[] = [];
+  for (let i = 0; i < k; i++) {
+    insnLists.push((states[i] as SymState).exactInsns);
+    armLists.push((states[i] as SymState).exactArms);
+  }
+  const commonInsnsLen = commonRefPrefixLen(insnLists);
+  const commonArmsLen = commonRefPrefixLen(armLists);
+  merged.exactInsns = first.exactInsns.slice(0, commonInsnsLen);
+  merged.exactArms = first.exactArms.slice(0, commonArmsLen);
+  for (let i = 0; i < k; i++) {
+    const s = states[i] as SymState;
+    const bInsns = s.exactInsns.slice(commonInsnsLen);
+    const bArms = s.exactArms.slice(commonArmsLen);
+    if (!s.overApproximated && (bInsns.length > 0 || bArms.length > 0)) {
+      witnessSink.push({
+        insns: bInsns,
+        arms: bArms,
+        decls: s.decls.slice(),
+        defs: s.defs.slice(),
+        rodataLemmas: s.rodataLemmas.slice(),
+        path: s.path.slice(),
+      });
+    } else if (s.overApproximated) {
+      for (let ai = 0; ai < bArms.length; ai++) merged.approxArms.push(bArms[ai]!);
+      for (let ai = 0; ai < s.approxArms.length; ai++) merged.approxArms.push(s.approxArms[ai]!);
+    }
+  }
+
+  if (merged.termBudget.remaining < 0) {
+    return {
+      ok: false,
+      code: "prove-term-budget",
+      message: `symbolic term size exceeded budget during CFG join-point merge`,
+    };
+  }
+  return { ok: true, state: merged };
+}
+
+function mergeX64Bucket(
+  states: readonly SymState[],
+  witnessSink: X64MergedBranchWitness[],
+): { ok: true; merged: SymState[] } | { ok: false; code: string; message: string } {
+  if (states.length <= 1) return { ok: true, merged: states.slice() };
+  const byKey = new Map<string, SymState[]>();
+  const keyOrder: string[] = [];
+  for (let i = 0; i < states.length; i++) {
+    const s = states[i] as SymState;
+    const key = s.overApproximated
+      ? "approx:" + String(i)
+      : String(s.vecBits) + ":" + (s.vecs !== null ? "1" : "0") + ":" + (s.kregs !== null ? "1" : "0") + ":" + (s.fpRoundingMode ?? "");
+    let grp = byKey.get(key);
+    if (grp === undefined) {
+      grp = [s];
+      byKey.set(key, grp);
+      keyOrder.push(key);
+    } else {
+      grp.push(s);
+    }
+  }
+  const out: SymState[] = [];
+  for (let i = 0; i < keyOrder.length; i++) {
+    const grp = byKey.get(keyOrder[i] as string) as SymState[];
+    const res = mergeX64StateGroup(grp, witnessSink);
+    if (!res.ok) return res;
+    out.push(res.state);
+  }
+  return { ok: true, merged: out };
+}
+
 function runAcyclic(
   liftedMap: Map<number, LiftedInsn>,
   codeLen: number,
@@ -4582,11 +4999,169 @@ function runAcyclic(
   jtCtx: X64SmtJumpTableCtx | null = null,
   decodedByOffset: ReadonlyMap<number, DecodedInsn> | null = null,
 ):
-  | { ok: true; exits: SymState[]; preCalls: PreCallObligation[]; unconditionalInsns: number[] }
+  | {
+      ok: true;
+      exits: SymState[];
+      preCalls: PreCallObligation[];
+      unconditionalInsns: number[];
+      mergedBranchWitnesses: X64MergedBranchWitness[];
+    }
   | { ok: false; code: string; message: string } {
   const preCalls: PreCallObligation[] = [];
   const unconditionalInsns: number[] = [];
+  const mergedBranchWitnesses: X64MergedBranchWitness[] = [];
   const activeCalleeCtx: CalleeExecCtx | null = calleeCtx !== null ? { ...calleeCtx, preCallSink: preCalls } : null;
+
+  // Veritesting-style selective SSA CFG join-point `ite` merging: when the reachable
+  // subgraph is an acyclic DAG whose static path count exceeds `MAX_PATH_STATES`, execute
+  // in topological order and merge states arriving at the same CFG join point or exit sink.
+  if (start.loc.kind === "at") {
+    const dag = analyzeAcyclicCfg(
+      start.loc.offset,
+      (off) => x64StaticSuccs(off, liftedMap, codeLen, fragmentExitSet, jtCtx),
+      (off) => stopOffsets.has(off) || (off === codeLen && fragmentExitSet !== null && fragmentExitSet.has(codeLen)),
+      MAX_PATH_STATES,
+    );
+    if (dag.isDag && dag.pathCount > MAX_PATH_STATES) {
+      const rankOf = dag.topoRank;
+      const buckets = new Map<number, { states: SymState[]; maxSteps: number }>();
+      const stopBuckets = new Map<number, SymState[]>();
+      const returnedBucket: SymState[] = [];
+      buckets.set(start.loc.offset, { states: [start], maxSteps: 0 });
+      let queuedStates = 1;
+
+      while (buckets.size > 0) {
+        let bestOff = -1;
+        let bestRank = Number.POSITIVE_INFINITY;
+        for (const off of buckets.keys()) {
+          const r = rankOf.get(off) ?? Number.POSITIVE_INFINITY;
+          if (r < bestRank) {
+            bestRank = r;
+            bestOff = off;
+          }
+        }
+        const entry = buckets.get(bestOff) as { states: SymState[]; maxSteps: number };
+        buckets.delete(bestOff);
+        queuedStates -= entry.states.length;
+
+        const mergedRes = mergeX64Bucket(entry.states, mergedBranchWitnesses);
+        if (!mergedRes.ok) return mergedRes;
+        const activeList = mergedRes.merged;
+
+        for (let ai = 0; ai < activeList.length; ai++) {
+          const st = activeList[ai] as SymState;
+          const off = bestOff;
+          if (off === codeLen && fragmentExitSet !== null && fragmentExitSet.has(codeLen)) {
+            const done = cloneState(st);
+            done.loc = { kind: "returned" };
+            returnedBucket.push(done);
+            continue;
+          }
+          if (off < 0 || off >= codeLen) {
+            return {
+              ok: false,
+              code: "prove-invalid-target",
+              message: `execution target ${String(off)} is outside routine slice [0, ${String(codeLen)})`,
+            };
+          }
+          if (entry.maxSteps >= MAX_ACYCLIC_STEPS) {
+            return {
+              ok: false,
+              code: "prove-step-limit",
+              message: `acyclic symbolic execution exceeded ${String(MAX_ACYCLIC_STEPS)} steps near offset 0x${off.toString(16)} (add an intermediate cutpoint in proof.json)`,
+            };
+          }
+          const lifted = liftedMap.get(off);
+          if (lifted === undefined) {
+            return {
+              ok: false,
+              code: "prove-invalid-target",
+              message: `branch target 0x${off.toString(16)} does not land on a decoded instruction`,
+            };
+          }
+          if (!st.overApproximated) {
+            st.exactInsns.push(off);
+            if (st.path.length === 0) unconditionalInsns.push(off);
+          }
+          const stepped = stepIrInsn(st, lifted, codeLen, reqAlignByOffset, fragmentExitSet, activeCalleeCtx, jtCtx, decodedByOffset);
+          if (!stepped.ok) return stepped;
+          if (st.termBudget.remaining < 0) {
+            return {
+              ok: false,
+              code: "prove-term-budget",
+              message: `symbolic term size exceeded budget near offset 0x${off.toString(16)}`,
+            };
+          }
+          const nextSteps = entry.maxSteps + 1;
+          for (let i = 0; i < stepped.next.length; i++) {
+            const ns = stepped.next[i] as SymState;
+            if (ns.loc.kind === "returned") {
+              returnedBucket.push(ns);
+              continue;
+            }
+            const nextOff = ns.loc.offset;
+            if (nextOff === codeLen && fragmentExitSet !== null && fragmentExitSet.has(codeLen)) {
+              const done = cloneState(ns);
+              done.loc = { kind: "returned" };
+              returnedBucket.push(done);
+              continue;
+            }
+            if (nextOff < 0 || nextOff >= codeLen) {
+              return {
+                ok: false,
+                code: "prove-invalid-target",
+                message: `execution target ${String(nextOff)} is outside routine slice [0, ${String(codeLen)})`,
+              };
+            }
+            if (stopOffsets.has(nextOff)) {
+              if (!ns.overApproximated) {
+                ns.exactInsns.push(nextOff);
+                if (ns.path.length === 0) unconditionalInsns.push(nextOff);
+              }
+              let sb = stopBuckets.get(nextOff);
+              if (sb === undefined) {
+                sb = [ns];
+                stopBuckets.set(nextOff, sb);
+              } else {
+                sb.push(ns);
+              }
+              continue;
+            }
+            let b = buckets.get(nextOff);
+            if (b === undefined) {
+              b = { states: [ns], maxSteps: nextSteps };
+              buckets.set(nextOff, b);
+            } else {
+              b.states.push(ns);
+              if (nextSteps > b.maxSteps) b.maxSteps = nextSteps;
+            }
+            queuedStates += 1;
+            if (queuedStates > MAX_MERGED_FRONTIER_STATES) {
+              return {
+                ok: false,
+                code: "prove-path-limit",
+                message: `merged symbolic frontier exceeded ${String(MAX_MERGED_FRONTIER_STATES)} states (add cutpoint hints in proof.json)`,
+              };
+            }
+          }
+        }
+      }
+
+      const exits: SymState[] = [];
+      if (returnedBucket.length > 0) {
+        const retMerged = mergeX64Bucket(returnedBucket, mergedBranchWitnesses);
+        if (!retMerged.ok) return retMerged;
+        for (let i = 0; i < retMerged.merged.length; i++) exits.push(retMerged.merged[i] as SymState);
+      }
+      for (const [, sb] of stopBuckets.entries()) {
+        const stopMerged = mergeX64Bucket(sb, mergedBranchWitnesses);
+        if (!stopMerged.ok) return stopMerged;
+        for (let i = 0; i < stopMerged.merged.length; i++) exits.push(stopMerged.merged[i] as SymState);
+      }
+      return { ok: true, exits, preCalls, unconditionalInsns, mergedBranchWitnesses };
+    }
+  }
+
   const work: { st: SymState; steps: number; seen: Set<number> }[] = [{ st: start, steps: 0, seen: new Set<number>() }];
   const exits: SymState[] = [];
   while (work.length > 0) {
@@ -4628,8 +5203,8 @@ function runAcyclic(
     if (item.steps >= MAX_ACYCLIC_STEPS) {
       return {
         ok: false,
-        code: "prove-missing-invariant",
-        message: `symbolic execution exceeded ${String(MAX_ACYCLIC_STEPS)} steps near offset 0x${off.toString(16)} (supply a loop invariant in proof.json)`,
+        code: "prove-step-limit",
+        message: `acyclic symbolic execution exceeded ${String(MAX_ACYCLIC_STEPS)} steps near offset 0x${off.toString(16)} (add an intermediate cutpoint in proof.json)`,
       };
     }
     const lifted = liftedMap.get(off);
@@ -4666,7 +5241,7 @@ function runAcyclic(
       }
     }
   }
-  return { ok: true, exits, preCalls, unconditionalInsns };
+  return { ok: true, exits, preCalls, unconditionalInsns, mergedBranchWitnesses };
 }
 
 function makeVc(name: string, kind: SmtVcKind, lines: string[], qfPartsLines?: string[][], exactConjunctSplit?: boolean): SmtVc | null {
@@ -9232,7 +9807,7 @@ export function emitX64ProofVcs(
     }
   }
   let smtJtCtx: X64SmtJumpTableCtx | null = null;
-  const roTables: { va: number; bytes: readonly number[] }[] = [];
+  const roTables: { va: number; entrySize: number; bytes: readonly number[] }[] = [];
   if (jumpTableCtx !== null) {
     const indexOf = new Map<number, number>();
     for (let i = 0; i < decoded.insns.length; i++) {
@@ -9278,7 +9853,7 @@ export function emitX64ProofVcs(
           const start = tbl.tableVa - reg.va;
           const slice: number[] = [];
           for (let b = 0; b < byteLen; b++) slice.push(reg.bytes[start + b] as number);
-          roTables.push({ va: tbl.tableVa, bytes: slice });
+          roTables.push({ va: tbl.tableVa, entrySize: tbl.entrySize, bytes: slice });
           break;
         }
       }
@@ -9547,8 +10122,10 @@ export function emitX64ProofVcs(
   }
   const nextSym = { n: 0 };
   const termBudgetLimit = effVecBits > 0 ? MAX_TERM_CHARS_VEC : MAX_TERM_CHARS;
+  const execTermBudgetLimit = effVecBits > 0 ? MAX_TERM_CHARS_VEC : MAX_EXEC_TERM_CHARS;
   const termBudget = { remaining: termBudgetLimit };
-  const entry = freshState("s0", 0, nextSym, termBudget, effVecBits, usesKmask);
+  const execTermBudget = { remaining: execTermBudgetLimit };
+  const entry = freshState("s0", 0, nextSym, execTermBudget, effVecBits, usesKmask);
   const foldFnNames = new Map<string, string>();
   const baseHeader: string[] = [
     "(set-option :produce-models false)",
@@ -9818,20 +10395,76 @@ export function emitX64ProofVcs(
     const runtimeHi = "(bvadd s0_pie_base " + bv64Int(maxImageVa) + ")";
     preAsserts.push("(bvuge " + runtimeHi + " " + runtimeLo + ")");
   }
-  // Pin each unique certified read-only jump-table byte once into `s0_mem`, register each table
+  // Pin each unique certified read-only jump-table into `s0_mem`: small tables (<= 64 B) emit
+  // per-byte `select` assertions; larger tables (> 64 B, e.g. 256-entry byte DFAs) emit compact
+  // balanced-`ite` `define-fun` rodata lemmas attached on symbolic loads. Register every table
   // in `readRegions` only (never `writeRegions`), and assert every non-empty writable region is disjoint.
   const emittedRoByteVas = new Set<number>();
+  const roNonVacuityAsserts: string[] = [];
+  const roTableLemmas: X64RoTableLemmaSpec[] = [];
+  const emittedByteFnNames = new Set<string>();
+  const flushUsedByteFns = (): void => {
+    for (let i = 0; i < roTableLemmas.length; i++) {
+      const sp = roTableLemmas[i] as X64RoTableLemmaSpec;
+      if (sp.byteFnUsed.used && !emittedByteFnNames.has(sp.byteFnName)) {
+        emittedByteFnNames.add(sp.byteFnName);
+        baseHeader.push(sp.byteFnDef);
+      }
+    }
+  };
   for (let rt = 0; rt < roTables.length; rt++) {
     const tbl = roTables[rt]!;
     if (tbl.bytes.length === 0) continue;
     const tLo = x64RelocVaExpr(tbl.va, jtIsPie);
     const tHi = x64RelocVaExpr(tbl.va + tbl.bytes.length, jtIsPie);
     readRegions.push({ lo: tLo, hi: tHi });
-    for (let b = 0; b < tbl.bytes.length; b++) {
-      const byteVa = tbl.va + b;
-      if (emittedRoByteVas.has(byteVa)) continue;
-      emittedRoByteVas.add(byteVa);
-      preAsserts.push("(= (select s0_mem " + x64RelocVaExpr(byteVa, jtIsPie) + ") " + bvLit(tbl.bytes[b] as number, 8) + ")");
+    if (tbl.bytes.length <= RO_TABLE_BYTE_PIN_THRESHOLD) {
+      for (let b = 0; b < tbl.bytes.length; b++) {
+        const byteVa = tbl.va + b;
+        if (emittedRoByteVas.has(byteVa)) continue;
+        emittedRoByteVas.add(byteVa);
+        preAsserts.push("(= (select s0_mem " + x64RelocVaExpr(byteVa, jtIsPie) + ") " + bvLit(tbl.bytes[b] as number, 8) + ")");
+      }
+    } else {
+      const tblIdx = roTableLemmas.length;
+      const es = tbl.entrySize;
+      let entryFnName: string | null = null;
+      if ((es === 4 || es === 8) && tbl.bytes.length % es === 0) {
+        const entryCount = tbl.bytes.length / es;
+        const entryLits: string[] = [];
+        for (let e = 0; e < entryCount; e++) {
+          let hex = "#x";
+          for (let b = es - 1; b >= 0; b--) {
+            const v = (tbl.bytes[e * es + b] as number) & 0xff;
+            hex += (v < 16 ? "0" : "") + v.toString(16);
+          }
+          entryLits.push(hex);
+        }
+        entryFnName = "ro_tbl_" + String(tblIdx);
+        const body = buildBalancedIteBvTable(entryLits, "idx", bv64Int);
+        baseHeader.push("(define-fun " + entryFnName + " ((idx (_ BitVec 64))) (_ BitVec " + String(es * 8) + ") " + body + ")");
+      }
+      const byteLits: string[] = [];
+      for (let b = 0; b < tbl.bytes.length; b++) {
+        byteLits.push(bvLit(tbl.bytes[b] as number, 8));
+        const byteVa = tbl.va + b;
+        if (!emittedRoByteVas.has(byteVa)) {
+          emittedRoByteVas.add(byteVa);
+          roNonVacuityAsserts.push("(= (select s0_mem " + x64RelocVaExpr(byteVa, jtIsPie) + ") " + bvLit(tbl.bytes[b] as number, 8) + ")");
+        }
+      }
+      const byteFnName = "ro_tbl_b_" + String(tblIdx);
+      const byteBody = buildBalancedIteBvTable(byteLits, "off", bv64Int);
+      const byteFnDef = "(define-fun " + byteFnName + " ((off (_ BitVec 64))) (_ BitVec 8) " + byteBody + ")";
+      roTableLemmas.push({
+        va: tbl.va,
+        byteLen: tbl.bytes.length,
+        entrySize: es,
+        entryFnName,
+        byteFnName,
+        byteFnDef,
+        byteFnUsed: { used: false },
+      });
     }
     for (let wr = 0; wr < writeRegions.length; wr++) {
       const wReg = writeRegions[wr] as { lo: string; hi: string };
@@ -10050,11 +10683,13 @@ export function emitX64ProofVcs(
         const goal = eqs.length === 1 ? (eqs[0] as string) : "(or " + eqs.join(" ") + ")";
         const jtDecls = ex.decls.slice(0, jc.declCount);
         const jtDefs = ex.defs.slice(0, jc.defCount);
+        const jtRoLemmas = ex.rodataLemmas.slice(0, jc.roLemmaCount);
         const lines: string[] = [...baseHeader, ...extraDecls, ...jtDecls];
         for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
         for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
         if (preInv !== null) lines.push("(assert " + preInv + ")");
         for (let k = 0; k < jtDefs.length; k++) lines.push("(assert " + (jtDefs[k] as string) + ")");
+        for (let k = 0; k < jtRoLemmas.length; k++) lines.push("(assert " + (jtRoLemmas[k] as string) + ")");
         for (let k = 0; k < jc.pathSnapshot.length; k++) lines.push("(assert " + (jc.pathSnapshot[k] as string) + ")");
         lines.push("(assert (not " + goal + "))");
         lines.push("(check-sat)");
@@ -10357,9 +10992,11 @@ export function emitX64ProofVcs(
   entry.st.decls.length = 0;
   entry.st.path.length = 0;
 
-  // VC 0: Non-vacuity check (MUST be `sat`; never constrains fold counts to a fixed value)
+  // VC 0: Non-vacuity check (MUST be `sat`; never constrains fold counts to a fixed value;
+  // includes certified bytes of large jump tables so preconditions contradicting them fail closed)
   const nvLines: string[] = [...baseHeader];
   for (let i = 0; i < preAsserts.length; i++) nvLines.push("(assert " + (preAsserts[i] as string) + ")");
+  for (let i = 0; i < roNonVacuityAsserts.length; i++) nvLines.push("(assert " + (roNonVacuityAsserts[i] as string) + ")");
   for (let i = 0; i < foldNonVacuityAxioms.length; i++) nvLines.push("(assert " + (foldNonVacuityAxioms[i] as string) + ")");
   nvLines.push("(check-sat)");
   const nvPush = pushVc("vc_non_vacuity", "non_vacuity", nvLines);
@@ -10495,10 +11132,12 @@ export function emitX64ProofVcs(
     entry.st.codeVa = smtJtCtx.codeVa;
     entry.st.isPie = smtJtCtx.isPie;
   }
+  if (roTableLemmas.length > 0) entry.st.roTableLemmas = roTableLemmas;
   const activeFpRm: FpRoundingMode = spec.fpEnv !== undefined && spec.fpEnv !== null ? spec.fpEnv.rounding_mode : "RNE";
   entry.st.fpRoundingMode = activeFpRm;
   const entryRun = runAcyclic(insnMap, bytes.length, entry.st, stopOffsets, reqAlignByOffset, fragmentExitSet, calleeCtx, smtJtCtx, fpDecodedByOffset);
   if (!entryRun.ok) return entryRun;
+  flushUsedByteFns();
   const entryPreRes = emitPreCallVcs("vc_entry", [], null, entryRun.preCalls);
   if (!entryPreRes.ok) return entryPreRes;
 
@@ -10903,6 +11542,7 @@ export function emitX64ProofVcs(
     for (let k = 0; k < preAsserts.length; k++) prefixLines.push("(assert " + (preAsserts[k] as string) + ")");
     for (let k = 0; k < foldAxioms.length; k++) prefixLines.push("(assert " + (foldAxioms[k] as string) + ")");
     for (let k = 0; k < ex.defs.length; k++) prefixLines.push("(assert " + (ex.defs[k] as string) + ")");
+    for (let k = 0; k < ex.rodataLemmas.length; k++) prefixLines.push("(assert " + (ex.rodataLemmas[k] as string) + ")");
     for (let k = 0; k < ex.path.length; k++) prefixLines.push("(assert " + (ex.path[k] as string) + ")");
     const lines: string[] = [...prefixLines, "(assert (not " + goal + "))", "(check-sat)"];
     const entryHdr = [...baseHeader, ...ex.decls];
@@ -11008,7 +11648,8 @@ export function emitX64ProofVcs(
 
     for (let h = 0; h < hints.invariants.length; h++) {
       const inv = hints.invariants[h] as HintInvariant;
-      const lp = freshState("sl_" + inv.offset.toString(16), inv.offset, nextSym, termBudget, effVecBits, usesKmask);
+      const lpExecBudget = { remaining: execTermBudgetLimit };
+      const lp = freshState("sl_" + inv.offset.toString(16), inv.offset, nextSym, lpExecBudget, effVecBits, usesKmask);
       if (!rspWritten) lp.st.regs.set("rsp", "s0_rsp");
       if (!memWritten) lp.st.mem = "s0_mem";
       const preInvLowered = lowerInv(inv, lp.st);
@@ -11027,9 +11668,11 @@ export function emitX64ProofVcs(
         lp.st.codeVa = smtJtCtx.codeVa;
         lp.st.isPie = smtJtCtx.isPie;
       }
+      if (roTableLemmas.length > 0) lp.st.roTableLemmas = roTableLemmas;
       lp.st.fpRoundingMode = activeFpRm;
       const lpRun = runAcyclic(insnMap, bytes.length, lp.st, stopOffsets, reqAlignByOffset, fragmentExitSet, calleeCtx, smtJtCtx, fpDecodedByOffset);
       if (!lpRun.ok) return lpRun;
+      flushUsedByteFns();
       const lpPreRes = emitPreCallVcs(`vc_loop_${inv.offset.toString(16)}`, lp.decls, preInvLowered.term, lpRun.preCalls);
       if (!lpPreRes.ok) return lpPreRes;
       const targets = new Set<number>();
@@ -11038,6 +11681,10 @@ export function emitX64ProofVcs(
         if (ex.loc.kind === "at") targets.add(ex.loc.offset);
         for (let ai = 0; ai < ex.exactArms.length; ai++) cutpointArms.push(ex.exactArms[ai]!);
         for (let ai = 0; ai < ex.approxArms.length; ai++) cutpointArms.push(ex.approxArms[ai]!);
+      }
+      for (let wi = 0; wi < lpRun.mergedBranchWitnesses.length; wi++) {
+        const w = lpRun.mergedBranchWitnesses[wi] as X64MergedBranchWitness;
+        for (let ai = 0; ai < w.arms.length; ai++) cutpointArms.push(w.arms[ai]!);
       }
       cutNodes.push(inv.offset);
       adj.set(inv.offset, targets);
@@ -11096,6 +11743,7 @@ export function emitX64ProofVcs(
         for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
         lines.push("(assert " + cr.preInv + ")");
         for (let k = 0; k < ex.defs.length; k++) lines.push("(assert " + (ex.defs[k] as string) + ")");
+        for (let k = 0; k < ex.rodataLemmas.length; k++) lines.push("(assert " + (ex.rodataLemmas[k] as string) + ")");
         for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
         lines.push("(assert (not " + goal + "))");
         lines.push("(check-sat)");
@@ -11168,11 +11816,13 @@ export function emitX64ProofVcs(
     decls: readonly string[],
     defs: readonly string[],
     path: readonly string[],
+    rodataLemmas: readonly string[] = [],
   ): { ok: true; smt2: string | null } | { ok: false; code: string; message: string } => {
     if (path.length === 0) return { ok: true, smt2: null };
     let queryChars = fixedWitnessChars;
     for (let k = 0; k < decls.length; k++) queryChars += (decls[k] as string).length + 1;
     for (let k = 0; k < defs.length; k++) queryChars += (defs[k] as string).length + 10;
+    for (let k = 0; k < rodataLemmas.length; k++) queryChars += (rodataLemmas[k] as string).length + 10;
     for (let k = 0; k < path.length; k++) queryChars += (path[k] as string).length + 10;
     if (queryChars > MAX_VC_CHARS) return { ok: true, smt2: null };
     if (totalSmtChars + queryChars > MAX_TOTAL_SMT_CHARS) {
@@ -11189,6 +11839,7 @@ export function emitX64ProofVcs(
       lines.push("(assert " + (foldNonVacuityAxioms[k] as string) + ")");
     }
     for (let k = 0; k < defs.length; k++) lines.push("(assert " + (defs[k] as string) + ")");
+    for (let k = 0; k < rodataLemmas.length; k++) lines.push("(assert " + (rodataLemmas[k] as string) + ")");
     for (let k = 0; k < path.length; k++) lines.push("(assert " + (path[k] as string) + ")");
     lines.push("(check-sat)");
     const smt2 = lines.join("\n") + "\n";
@@ -11207,7 +11858,7 @@ export function emitX64ProofVcs(
     const eDecls = snap !== null ? ex.decls.slice(0, snap.declCount) : ex.decls;
     const eDefs = snap !== null ? ex.defs.slice(0, snap.defCount) : ex.defs;
     const ePath = snap !== null ? ex.path.slice(0, snap.pathLen) : ex.path;
-    const qRes = buildX64EntryWitnessQuery(eDecls, eDefs, ePath);
+    const qRes = buildX64EntryWitnessQuery(eDecls, eDefs, ePath, ex.rodataLemmas);
     if (!qRes.ok) return qRes;
     const smt2 = qRes.smt2;
     if (ePath.length > 0 && smt2 === null) {
@@ -11229,6 +11880,7 @@ export function emitX64ProofVcs(
         ex.decls.slice(0, ap.declCount),
         ex.defs.slice(0, ap.defCount),
         ap.pathSnapshot,
+        ex.rodataLemmas,
       );
       if (!pqRes.ok) return pqRes;
       const pSmt2 = pqRes.smt2;
@@ -11240,6 +11892,21 @@ export function emitX64ProofVcs(
         }
       }
     }
+  }
+  for (let wi = 0; wi < entryRun.mergedBranchWitnesses.length; wi++) {
+    const w = entryRun.mergedBranchWitnesses[wi] as X64MergedBranchWitness;
+    const qRes = buildX64EntryWitnessQuery(w.decls, w.defs, w.path, w.rodataLemmas);
+    if (!qRes.ok) return qRes;
+    if (w.path.length > 0 && qRes.smt2 === null) {
+      for (let ai = 0; ai < w.arms.length; ai++) mayReachViaCutpointOrApprox.push(w.arms[ai]!);
+      continue;
+    }
+    entryPaths.push({
+      insns: w.insns,
+      arms: w.arms,
+      smt2: qRes.smt2,
+      truncatedByApprox: false,
+    });
   }
   const pathCoveragePlan: EntryWitnessPlan | null = preHasFpNanApprox
     ? null
