@@ -2018,6 +2018,31 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
 
       if (!is1Src) {
         const rm = bits(word, 20, 16);
+        // CRC32 / CRC32C (`FEAT_CRC32`): opcode = 010 C sz[1:0] (16..23).
+        // `crc32{b,h,w}` / `crc32c{b,h,w}` require sf=0 (32-bit Wd, Wn, Wm);
+        // `crc32x` / `crc32cx` require sf=1 (32-bit Wd, Wn; 64-bit Xm).
+        if (opcode >= 16 && opcode <= 23) {
+          const isCastagnoli = (opcode & 4) !== 0;
+          const sz = opcode & 3;
+          if (sz === 3 ? !sf : sf) {
+            return fail("undecodable", offset, bytes, `invalid sf=${sf ? 1 : 0} for crc32 opcode=${opcode}`);
+          }
+          const suffix = sz === 0 ? "b" : sz === 1 ? "h" : sz === 2 ? "w" : "x";
+          const crcName = (isCastagnoli ? "crc32c" : "crc32") + suffix;
+          const crcDst = arm64GprName(rd, false, false);
+          const crcSrc1 = arm64GprName(rn, false, false);
+          const crcSrc2 = arm64GprName(rm, sz === 3, false);
+          const crcSrcWidth: OperandWidth = sz === 0 ? 8 : sz === 1 ? 16 : sz === 2 ? 32 : 64;
+          return makeInsn(offset, bytes, "crc32", crcName, {
+            dstReg: crcDst,
+            srcReg: crcSrc1,
+            srcReg2: crcSrc2,
+            readsRegs: [crcSrc1, crcSrc2],
+            writesRegs: [crcDst],
+            opWidth: 32,
+            srcWidth: crcSrcWidth,
+          });
+        }
         const src2 = arm64GprName(rm, sf, false);
         let opClass = "";
         let opName = "";
@@ -2336,6 +2361,25 @@ function decodeNeonThreeDiff(word: number, offset: number, bytes: readonly numbe
       opWidth: 128,
       srcWidth,
       vecArrangements: opcode === 1 ? [dstArr, dstArr, narrowArr] : [dstArr, narrowArr, narrowArr],
+    });
+  }
+
+  // FEAT_PMULL 64x64->128 polynomial multiply (`pmull` / `pmull2`): U=0, size=11, opcode=1110.
+  if (uBit === 0 && size === 3 && opcode === 14) {
+    const dst = arm64VecName(rd, "v");
+    const src1 = arm64VecName(rn, "v");
+    const src2 = arm64VecName(rm, "v");
+    const name = qBit === 1 ? "pmull2" : "pmull";
+    const srcArr = qBit === 1 ? "2d" : "1d";
+    return makeInsn(offset, bytes, "neon_crypto", name, {
+      dstReg: dst,
+      srcReg: src1,
+      srcReg2: src2,
+      readsRegs: [src1, src2],
+      writesRegs: [dst],
+      opWidth: 128,
+      srcWidth: qBit === 1 ? 128 : 64,
+      vecArrangements: ["1q", srcArr, srcArr],
     });
   }
 
@@ -3057,6 +3101,33 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
         opWidth, srcWidth: opWidth,
       });
     }
+    // Cryptographic AES (`FEAT_AES`): 01001110 00101000 0 op[15:12] 10 Rn Rd (`aese`, `aesd`, `aesmc`, `aesimc`).
+    if (
+      bit(word, 30) === 1 &&
+      bit(word, 29) === 0 &&
+      bits(word, 23, 22) === 0 &&
+      bits(word, 21, 17) === 0x14 &&
+      bits(word, 11, 10) === 2
+    ) {
+      const op = bits(word, 16, 12);
+      const rn = bits(word, 9, 5);
+      const rd = bits(word, 4, 0);
+      if (op >= 4 && op <= 7) {
+        const dst = arm64VecName(rd, "v");
+        const src = arm64VecName(rn, "v");
+        const name = op === 4 ? "aese" : op === 5 ? "aesd" : op === 6 ? "aesmc" : "aesimc";
+        const readsDst = op === 4 || op === 5;
+        return makeInsn(offset, bytes, "neon_crypto", name, {
+          dstReg: dst,
+          srcReg: src,
+          readsRegs: readsDst ? [dst, src] : [src],
+          writesRegs: [dst],
+          opWidth: 128,
+          srcWidth: 128,
+        });
+      }
+      return fail("undecodable", offset, bytes, `unallocated cryptographic AES opcode=${op}`);
+    }
     // Two-register miscellaneous: bits[21:17] = 10000, bits[11:10] = 10.
     if (bits(word, 21, 17) === 0x10 && bits(word, 11, 10) === 2) {
       return decodeNeonTwoRegMisc(word, offset, bytes);
@@ -3065,6 +3136,108 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
     if (bits(word, 21, 17) === 0x18 && bits(word, 11, 10) === 2) {
       return decodeNeonAcrossLanes(word, offset, bytes);
     }
+  }
+
+  // Cryptographic two-register SHA (`FEAT_SHA1` / `FEAT_SHA256`):
+  // 01011110 00101000 0 op[15:12] 10 Rn Rd (`sha1h`, `sha1su1`, `sha256su0`).
+  if (
+    bit(word, 31) === 0 &&
+    bit(word, 30) === 1 &&
+    bit(word, 29) === 0 &&
+    bits(word, 28, 24) === 0x1e &&
+    bits(word, 23, 22) === 0 &&
+    bits(word, 21, 17) === 0x14 &&
+    bits(word, 11, 10) === 2
+  ) {
+    const op = bits(word, 16, 12);
+    const rn = bits(word, 9, 5);
+    const rd = bits(word, 4, 0);
+    if (op === 0) {
+      const dst = arm64VecName(rd, "s");
+      const src = arm64VecName(rn, "s");
+      return makeInsn(offset, bytes, "neon_crypto", "sha1h", {
+        dstReg: dst,
+        srcReg: src,
+        readsRegs: [src],
+        writesRegs: [dst],
+        opWidth: 32,
+        srcWidth: 32,
+      });
+    }
+    if (op === 1 || op === 2) {
+      const dst = arm64VecName(rd, "v");
+      const src = arm64VecName(rn, "v");
+      return makeInsn(offset, bytes, "neon_crypto", op === 1 ? "sha1su1" : "sha256su0", {
+        dstReg: dst,
+        srcReg: src,
+        readsRegs: [dst, src],
+        writesRegs: [dst],
+        opWidth: 128,
+        srcWidth: 128,
+      });
+    }
+    return fail("undecodable", offset, bytes, `unallocated cryptographic two-register SHA opcode=${op}`);
+  }
+
+  // Cryptographic three-register SHA (`FEAT_SHA1` / `FEAT_SHA256`):
+  // 01011110 000 Rm[20:16] 0 op[14:12] 00 Rn Rd (`sha1c`, `sha1p`, `sha1m`, `sha1su0`, `sha256h`, `sha256h2`, `sha256su1`).
+  if (
+    bit(word, 31) === 0 &&
+    bit(word, 30) === 1 &&
+    bit(word, 29) === 0 &&
+    bits(word, 28, 24) === 0x1e &&
+    bits(word, 23, 21) === 0 &&
+    bit(word, 15) === 0 &&
+    bits(word, 11, 10) === 0
+  ) {
+    const op = bits(word, 14, 12);
+    const rm = bits(word, 20, 16);
+    const rn = bits(word, 9, 5);
+    const rd = bits(word, 4, 0);
+    if (op <= 2) {
+      const dst = arm64VecName(rd, "q");
+      const src1 = arm64VecName(rn, "s");
+      const src2 = arm64VecName(rm, "v");
+      const name = op === 0 ? "sha1c" : op === 1 ? "sha1p" : "sha1m";
+      return makeInsn(offset, bytes, "neon_crypto", name, {
+        dstReg: dst,
+        srcReg: src1,
+        srcReg2: src2,
+        readsRegs: [dst, src1, src2],
+        writesRegs: [dst],
+        opWidth: 128,
+        srcWidth: 128,
+      });
+    }
+    if (op === 3 || op === 6) {
+      const dst = arm64VecName(rd, "v");
+      const src1 = arm64VecName(rn, "v");
+      const src2 = arm64VecName(rm, "v");
+      return makeInsn(offset, bytes, "neon_crypto", op === 3 ? "sha1su0" : "sha256su1", {
+        dstReg: dst,
+        srcReg: src1,
+        srcReg2: src2,
+        readsRegs: [dst, src1, src2],
+        writesRegs: [dst],
+        opWidth: 128,
+        srcWidth: 128,
+      });
+    }
+    if (op === 4 || op === 5) {
+      const dst = arm64VecName(rd, "q");
+      const src1 = arm64VecName(rn, "q");
+      const src2 = arm64VecName(rm, "v");
+      return makeInsn(offset, bytes, "neon_crypto", op === 4 ? "sha256h" : "sha256h2", {
+        dstReg: dst,
+        srcReg: src1,
+        srcReg2: src2,
+        readsRegs: [dst, src1, src2],
+        writesRegs: [dst],
+        opWidth: 128,
+        srcWidth: 128,
+      });
+    }
+    return fail("undecodable", offset, bytes, `unallocated cryptographic three-register SHA opcode=${op}`);
   }
 
   // Advanced SIMD scalar pairwise ADDP Dd, Vn.2D: 01011110 11110001 101110 Rn Rd.

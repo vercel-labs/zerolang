@@ -405,6 +405,11 @@ const ARM64_LINT_MNEMONICS: readonly string[] = [
   "tbl", "tbx", "cnt", "dup", "ins", "umov", "smov", "fmov", "ext",
   "uzp1", "uzp2", "zip1", "zip2", "trn1", "trn2",
   "ld1", "st1", "ld1r",
+  // ARMv8-A hardware CRC32 and Cryptographic extensions (`+crc32`, `+aes`, `+pmull`, `+sha1`, `+sha256`)
+  "crc32b", "crc32h", "crc32w", "crc32x", "crc32cb", "crc32ch", "crc32cw", "crc32cx",
+  "aese", "aesd", "aesmc", "aesimc", "pmull", "pmull2",
+  "sha1c", "sha1p", "sha1m", "sha1h", "sha1su0", "sha1su1",
+  "sha256h", "sha256h2", "sha256su0", "sha256su1",
 ];
 
 const ARM64_CONDITIONS: readonly string[] = [
