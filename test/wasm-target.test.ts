@@ -103,12 +103,12 @@ test("wasm32 and wasm64 target descriptors, profiles, and ArchDescriptor plug-in
   assert.equal(WASM32_CORE_TARGET.allowWasiImports, false);
   assert.equal(WASM32_CORE_TARGET.fixtureMountPath, null);
 
-  assert.equal(WASM32_LEAF_PROFILE.maxSlotBytes, 256);
+  assert.equal(WASM32_LEAF_PROFILE.maxSlotBytes, 4096);
   assert.equal(WASM32_LEAF_PROFILE.maxSlotBytes, WASM_CORE_LEAF_MAX_BYTES);
   assert.equal(WASM32_LEAF_PROFILE.simd, false);
   assert.equal(WASM32_LEAF_PROFILE.trapByte, 0x00);
 
-  assert.equal(WASM32_SIMD_PROFILE.maxSlotBytes, 8192);
+  assert.equal(WASM32_SIMD_PROFILE.maxSlotBytes, 65536);
   assert.equal(WASM32_SIMD_PROFILE.maxSlotBytes, WASM_CORE_SIMD_MAX_BYTES);
   assert.equal(WASM32_SIMD_PROFILE.simd, true);
   assert.equal(WASM32_SIMD_PROFILE.target, "wasm32-core");
@@ -117,7 +117,7 @@ test("wasm32 and wasm64 target descriptors, profiles, and ArchDescriptor plug-in
   assert.equal(WASM32_WASI_TARGET.allowWasiImports, true);
   assert.equal(WASM32_WASI_TARGET.fixtureMountPath, "/fixture");
   assert.equal(WASM32_WASI_TARGET.fixtureReadOnly, true);
-  assert.equal(WASM32_WASI_PROFILE.maxSlotBytes, 8192);
+  assert.equal(WASM32_WASI_PROFILE.maxSlotBytes, 65536);
   assert.equal(WASM32_WASI_PROFILE.fixtureMountPath, WASI_FIXTURE_PATH);
   assert.equal(WASI_FIXTURE_FD, 3);
 
@@ -539,16 +539,16 @@ test("project target parameterization resolves bounds, defaults, trap bytes, and
   assert.equal(trapByteForTarget("wasm64-core"), 0x00);
   assert.equal(trapByteForTarget("wasm64-browser"), 0x00);
 
-  // Range bounds for wasm32-core leaf (256 B) and SIMD (8192 B).
-  const leafOk = parseRanges(["fn0:0:256"], "zerolang-wasm32-leaf-v1", "wasm32-core");
+  // Range bounds for wasm32-core leaf (4096 B) and SIMD (65536 B).
+  const leafOk = parseRanges(["fn0:0:4096"], "zerolang-wasm32-leaf-v1", "wasm32-core");
   assert.equal(Array.isArray(leafOk), true);
-  const leafOver = parseRanges(["fn0:0:257"], "zerolang-wasm32-leaf-v1", "wasm32-core");
+  const leafOver = parseRanges(["fn0:0:4097"], "zerolang-wasm32-leaf-v1", "wasm32-core");
   assert.equal(Array.isArray(leafOver), false);
   if (Array.isArray(leafOver) === false) assert.equal(leafOver.code, "capacity-overflow");
 
-  const simdOk = parseRanges(["vec0:0:8192"], "zerolang-wasm32-simd-v1", "wasm32-core");
+  const simdOk = parseRanges(["vec0:0:65536"], "zerolang-wasm32-simd-v1", "wasm32-core");
   assert.equal(Array.isArray(simdOk), true);
-  const simdOver = parseRanges(["vec0:0:8193"], "zerolang-wasm32-simd-v1", "wasm32-core");
+  const simdOver = parseRanges(["vec0:0:65537"], "zerolang-wasm32-simd-v1", "wasm32-core");
   assert.equal(Array.isArray(simdOver), false);
   if (Array.isArray(simdOver) === false) assert.equal(simdOver.code, "capacity-overflow");
 
@@ -589,14 +589,14 @@ test("project target parameterization resolves bounds, defaults, trap bytes, and
   assert.equal(badTarget.ok, false);
   if (badTarget.ok === false) assert.equal(badTarget.code, "project-invalid");
 
-  // Capacity past 256 B in wasm32-core leaf project.json is refused as project-invalid.
+  // Capacity past 4096 B in wasm32-core leaf project.json is refused as project-invalid.
   writeFileSync(
     join(dir, "project.json"),
     JSON.stringify({
       schema: PROJECT_SCHEMA,
       target: "wasm32-core",
       abi: "zerolang-wasm32-leaf-v1",
-      ranges: [{ range_id: "fn0", file_offset: 0, capacity: 257, used_length: 0, allowed_edges: [] }],
+      ranges: [{ range_id: "fn0", file_offset: 0, capacity: 4097, used_length: 0, allowed_edges: [] }],
     }),
   );
   const badCap = loadProject(dir);
@@ -630,14 +630,14 @@ test("CLI --target parameterization enforces target/abi bounds and fails closed 
   ]);
   assert.equal(mismatch2.status, 2);
 
-  // wasm32-core leaf enforces 256 B cap before failing closed.
-  const over256 = runCli([
+  // wasm32-core leaf enforces 4096 B cap before failing closed.
+  const overLeafCap = runCli([
     "verify-leaf",
     "--target", "wasm32-core",
-    "--hex", "00 ".repeat(257).trim(),
+    "--hex", "00 ".repeat(4097).trim(),
   ]);
-  assert.equal(over256.status, 1);
-  assert.equal(json(over256).code, "capacity-overflow");
+  assert.equal(overLeafCap.status, 1);
+  assert.equal(json(overLeafCap).code, "capacity-overflow");
 
   // Valid size on wasm32 targets fails closed with target-not-implemented.
   for (const target of ["wasm32-core", "wasm32-wasi", "wasm32-browser"]) {
@@ -654,7 +654,7 @@ test("CLI --target parameterization enforces target/abi bounds and fails closed 
   const createOver = runCli([
     "create", dirOver,
     "--target", "wasm32-core",
-    "--range", "fn0:0:257",
+    "--range", "fn0:0:4097",
     "--leaf", "00 0f",
   ]);
   assert.equal(createOver.status, 1);
@@ -666,7 +666,7 @@ test("CLI --target parameterization enforces target/abi bounds and fails closed 
     "create", dirSimdOver,
     "--target", "wasm32-core",
     "--abi", "zerolang-wasm32-simd-v1",
-    "--range", "vec0:0:8193",
+    "--range", "vec0:0:65537",
     "--leaf", "00 0f",
   ]);
   assert.equal(createSimdOver.status, 1);

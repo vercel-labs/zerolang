@@ -1970,6 +1970,12 @@ export function evalI64Add(
 ): AbsVal {
   const t = tnumAdd64(absTnum64(a), absTnum64(b));
   const al = maxAlign(minAlign(a.alignMod, b.alignMod), tnumAlignMod64(t));
+  if (t.mLo === 0 && t.mHi === 0) {
+    if (t.vHi <= WASM_SAFE_U64_MAX_HI32) {
+      return makeConst64(t.vHi * 4294967296 + t.vLo);
+    }
+    return makeTop(64, al, undefined, t);
+  }
   if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
     if (a.lo <= WASM_SAFE_U64_MAX - b.lo) {
       return makeConst64(a.lo + b.lo);
@@ -2067,6 +2073,12 @@ export function evalI64Sub(
 ): AbsVal {
   const t = tnumSub64(absTnum64(a), absTnum64(b));
   const al = maxAlign(minAlign(a.alignMod, b.alignMod), tnumAlignMod64(t));
+  if (t.mLo === 0 && t.mHi === 0) {
+    if (t.vHi <= WASM_SAFE_U64_MAX_HI32) {
+      return makeConst64(t.vHi * 4294967296 + t.vLo);
+    }
+    return makeTop(64, al, undefined, t);
+  }
   const bFreshAnyOffset =
     b.localIdx >= 0 && b.localOffset >= 0 && (localVersions === null || b.localVersion === localVersions[b.localIdx]);
   if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len")) {
@@ -2246,10 +2258,18 @@ export function evalI64RemS(a: AbsVal, b: AbsVal): AbsVal {
 }
 
 export function evalI64ShrU(a: AbsVal, b: AbsVal): AbsVal {
-  if (b.kind === "int" && b.lo === b.hi) {
-    const shift = b.lo % 64;
+  const bt = absTnum64(b);
+  const shiftKnown = (b.kind === "int" && b.lo === b.hi) || (bt.mLo === 0 && bt.mHi === 0);
+  if (shiftKnown) {
+    const shift = b.kind === "int" && b.lo === b.hi ? b.lo % 64 : bt.vLo & 63;
     const t = tnumRshift64(absTnum64(a), shift);
     const al = tnumAlignMod64(t);
+    if (t.mLo === 0 && t.mHi === 0) {
+      if (t.vHi <= WASM_SAFE_U64_MAX_HI32) {
+        return makeConst64(t.vHi * 4294967296 + t.vLo);
+      }
+      return makeTop(64, al, undefined, t);
+    }
     if (a.kind === "int" || a.kind === "len") {
       if (shift >= 53) return makeConst64(0);
       const div = Math.pow(2, shift);
@@ -2281,10 +2301,18 @@ export function evalI64ShrS(a: AbsVal, b: AbsVal): AbsVal {
 }
 
 export function evalI64Shl(a: AbsVal, b: AbsVal): AbsVal {
-  if (b.kind === "int" && b.lo === b.hi) {
-    const shift = b.lo % 64;
+  const bt = absTnum64(b);
+  const shiftKnown = (b.kind === "int" && b.lo === b.hi) || (bt.mLo === 0 && bt.mHi === 0);
+  if (shiftKnown) {
+    const shift = b.kind === "int" && b.lo === b.hi ? b.lo % 64 : bt.vLo & 63;
     const t = tnumLshift64(absTnum64(a), shift);
     const al = maxAlign(shlAlign(a.alignMod, shift), tnumAlignMod64(t));
+    if (t.mLo === 0 && t.mHi === 0) {
+      if (t.vHi <= WASM_SAFE_U64_MAX_HI32) {
+        return makeConst64(t.vHi * 4294967296 + t.vLo);
+      }
+      return makeTop(64, al, undefined, t);
+    }
     if (a.kind === "int" || a.kind === "len") {
       if (a.hi === 0) return makeConst64(0);
       if (shift >= 53) return makeTop(64, al, undefined, t);
@@ -2303,6 +2331,12 @@ export function evalI64Shl(a: AbsVal, b: AbsVal): AbsVal {
 export function evalI64Mul(a: AbsVal, b: AbsVal): AbsVal {
   const t = tnumMul64(absTnum64(a), absTnum64(b));
   const al = maxAlign(mulAlign(a.alignMod, b.alignMod), tnumAlignMod64(t));
+  if (t.mLo === 0 && t.mHi === 0) {
+    if (t.vHi <= WASM_SAFE_U64_MAX_HI32) {
+      return makeConst64(t.vHi * 4294967296 + t.vLo);
+    }
+    return makeTop(64, al, undefined, t);
+  }
   if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len")) {
     if (a.hi === 0 || b.hi === 0) return makeConst64(0);
     if (a.hi > Math.floor(WASM_SAFE_U64_MAX / b.hi)) return makeTop(64, al, undefined, t);

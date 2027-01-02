@@ -39,7 +39,7 @@
  *      with `recursion-entry-unbounded`.
  */
 import type { WasmBlockType, WasmDecodedCodeBody, WasmDecodedModule, WasmInsn } from "./decode.ts";
-import type { WasmFuncType } from "./types.ts";
+import { WASM_MODULE_SLOT_MAX_BYTES, type WasmFuncType } from "./types.ts";
 
 /** Maximum deterministic step cap for all-tail O(1)-stack cyclic SCCs (local engineering choice). */
 export const MAX_TAIL_RECURSION_STEPS = 1_048_576;
@@ -100,6 +100,7 @@ export type WasmCallGraphCheckInput = {
   readonly maxLocals?: number;
   readonly maxSlotBytes?: number;
   readonly maxControlDepth?: number;
+  readonly maxStackDepth?: number;
   readonly importedFuncs: number;
   readonly mod: WasmDecodedModule;
   readonly allFuncTypes: WasmFuncType[];
@@ -128,7 +129,7 @@ export function parseWasmRecursionFlag(raw: string): WasmRecursionSpec | null {
   const measureParam = Number(pStr);
   const maxDepth = Number(dStr);
   if (!Number.isSafeInteger(measureParam) || !Number.isSafeInteger(maxDepth)) return null;
-  if (measureParam < 0 || measureParam > 255 || maxDepth < 1 || maxDepth > MAX_TAIL_RECURSION_STEPS) return null;
+  if (measureParam < 0 || measureParam > 999 || maxDepth < 1 || maxDepth > MAX_TAIL_RECURSION_STEPS) return null;
 
   let measureHiParam: number | undefined = undefined;
   let maxMeasure: number | undefined = undefined;
@@ -1552,6 +1553,7 @@ function verifySccMemberMeasure(
   sccIndirectTargetsMemo: Map<string, readonly number[]>,
   maxLocals: number,
   maxControlDepth: number,
+  maxStackDepth: number,
   workBudget: { remaining: number } | null,
 ): MemberMeasureResult {
   const failMeas = (
@@ -1868,10 +1870,10 @@ function verifySccMemberMeasure(
       const bt: WasmBlockType = insn.imm.kind === "blocktype" ? insn.imm.blockType : { kind: "empty" };
       const resCount = blockResultCount(bt, modTypes);
       const paramCount = blockParamCount(bt, modTypes);
-      if (paramCount > maxControlDepth || resCount > maxControlDepth) {
+      if (paramCount > maxStackDepth || resCount > maxStackDepth) {
         return failMeas(
           "stack-depth-exceeded",
-          `block signature arity (${String(paramCount)} params, ${String(resCount)} results) exceeds profile cap of ${String(maxControlDepth)} in function ${String(fnIdx)}`,
+          `block signature arity (${String(paramCount)} params, ${String(resCount)} results) exceeds profile cap of ${String(maxStackDepth)} in function ${String(fnIdx)}`,
           insn,
           "capacity",
         );
@@ -3053,6 +3055,7 @@ function verifyCrossSccCallerBounds(
   cyclicIndirectTargetsMemo: Map<string, readonly number[]>,
   maxLocals: number,
   maxControlDepth: number,
+  maxStackDepth: number,
   workBudget: { remaining: number } | null,
 ): WasmCallGraphCheckResult | null {
   const chargeExtBudget = (units: number, insn: WasmInsn | null): WasmCallGraphCheckResult | null => {
@@ -3338,10 +3341,10 @@ function verifyCrossSccCallerBounds(
       const bt: WasmBlockType = insn.imm.kind === "blocktype" ? insn.imm.blockType : { kind: "empty" };
       const resCount = blockResultCount(bt, modTypes);
       const paramCount = blockParamCount(bt, modTypes);
-      if (paramCount > maxControlDepth || resCount > maxControlDepth) {
+      if (paramCount > maxStackDepth || resCount > maxStackDepth) {
         return failRec(
           "stack-depth-exceeded",
-          `block signature arity (${String(paramCount)} params, ${String(resCount)} results) exceeds profile cap of ${String(maxControlDepth)} in function ${String(callerFn)}`,
+          `block signature arity (${String(paramCount)} params, ${String(resCount)} results) exceeds profile cap of ${String(maxStackDepth)} in function ${String(callerFn)}`,
           callerFn,
           insn,
           "capacity",
@@ -3966,9 +3969,10 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
     recursionByFunc,
     workBudget,
   } = input;
-  const maxLocals = input.maxLocals !== undefined ? input.maxLocals : 64;
-  const maxSlotBytes = input.maxSlotBytes !== undefined ? input.maxSlotBytes : 16_384;
-  const maxControlDepth = input.maxControlDepth !== undefined ? input.maxControlDepth : 128;
+  const maxLocals = input.maxLocals !== undefined ? input.maxLocals : 1024;
+  const maxSlotBytes = input.maxSlotBytes !== undefined ? input.maxSlotBytes : WASM_MODULE_SLOT_MAX_BYTES;
+  const maxControlDepth = input.maxControlDepth !== undefined ? input.maxControlDepth : 1024;
+  const maxStackDepth = input.maxStackDepth !== undefined ? input.maxStackDepth : maxControlDepth;
   const codes = mod.codes;
 
   const chargeGraphBudget = (units: number, fn: number, insn: WasmInsn | null): WasmCallGraphCheckResult | null => {
@@ -4129,10 +4133,10 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
         totalLocals += cnt;
       }
       if (ft !== undefined) {
-        if (hasAnyCyclicScc && (ft.params.length > maxControlDepth || ft.results.length > maxControlDepth)) {
+        if (hasAnyCyclicScc && (ft.params.length > maxStackDepth || ft.results.length > maxStackDepth)) {
           return failRec(
             "stack-depth-exceeded",
-            `function ${String(fn)} signature arity (${String(ft.params.length)} params, ${String(ft.results.length)} results) exceeds profile cap of ${String(maxControlDepth)}`,
+            `function ${String(fn)} signature arity (${String(ft.params.length)} params, ${String(ft.results.length)} results) exceeds profile cap of ${String(maxStackDepth)}`,
             fn,
             null,
             "capacity",
@@ -4157,10 +4161,10 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
         if ((iop === 0x02 || iop === 0x03 || iop === 0x04) && ins.imm.kind === "blocktype") {
           const pCnt = blockParamCount(ins.imm.blockType, mod.types);
           const rCnt = blockResultCount(ins.imm.blockType, mod.types);
-          if (hasAnyCyclicScc && (pCnt > maxControlDepth || rCnt > maxControlDepth)) {
+          if (hasAnyCyclicScc && (pCnt > maxStackDepth || rCnt > maxStackDepth)) {
             return failRec(
               "stack-depth-exceeded",
-              `block signature arity (${String(pCnt)} params, ${String(rCnt)} results) exceeds profile cap of ${String(maxControlDepth)} in function ${String(fn)}`,
+              `block signature arity (${String(pCnt)} params, ${String(rCnt)} results) exceeds profile cap of ${String(maxStackDepth)} in function ${String(fn)}`,
               fn,
               ins,
               "capacity",
@@ -4669,6 +4673,7 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
         sccIndirectTargetsMemo,
         maxLocals,
         maxControlDepth,
+        maxStackDepth,
         workBudget,
       );
       if (mRes.ok === false) return { ok: false, failure: mRes.failure };
@@ -4976,6 +4981,7 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
           cyclicIndirectTargetsMemo,
           maxLocals,
           maxControlDepth,
+          maxStackDepth,
           workBudget,
         );
         if (callerErr !== null) return callerErr;

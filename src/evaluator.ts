@@ -83,6 +83,7 @@ import {
 import { HARD_MAX_THREADS, type SchedulePolicy, type ThreadPlanEntry } from "./wasm/interp/index.ts";
 import {
   WASM_HARD_MAX_MODULE_BYTES,
+  WASM_HARD_MAX_SLOT_BYTES,
   WASM_MAX_MODULE_BYTES,
   parseWasmFeaturesFlags,
   parseWasmFeaturesFromArgv,
@@ -4546,9 +4547,9 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   }
   if (maxFuncBytesArg !== null) {
     const parsedMax = parseNonNegativeInt(maxFuncBytesArg);
-    if (parsedMax === null || parsedMax < 1 || parsedMax > MAX_FOREIGN_LEAF_BYTES) {
+    if (parsedMax === null || parsedMax < 1 || parsedMax > WASM_HARD_MAX_SLOT_BYTES) {
       return usageError(
-        `--max-func-bytes must be an integer between 1 and ${String(MAX_FOREIGN_LEAF_BYTES)}`,
+        `--max-func-bytes must be an integer between 1 and ${String(WASM_HARD_MAX_SLOT_BYTES)}`,
       );
     }
     profile = { ...profile, maxSlotBytes: parsedMax };

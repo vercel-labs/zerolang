@@ -125,8 +125,8 @@ test("wasm64 targets, profiles, and 64-bit memory limit policies enforce portabl
 
   assert.equal(WASM64_CORE_TARGET.arch, "wasm64");
   assert.equal(WASM64_BROWSER_TARGET.arch, "wasm64");
-  assert.equal(WASM64_BROWSER_MAX_MEMORY_PAGES, 65536);
-  assert.equal(WASM64_BROWSER_PROFILE.memory.maxPages, 65536);
+  assert.equal(WASM64_BROWSER_MAX_MEMORY_PAGES, 262144);
+  assert.equal(WASM64_BROWSER_PROFILE.memory.maxPages, 262144);
   assert.equal(WASM64_LEAF_PROFILE.memory.maxPages, 1);
   assert.equal(WASM64_SIMD_PROFILE.memory.maxPages, 16);
 
@@ -136,9 +136,10 @@ test("wasm64 targets, profiles, and 64-bit memory limit policies enforce portabl
   assert.equal(validateWasmTargetAndAbi("wasm64-core", "zerolang-wasm32-leaf-v1").ok, false);
   assert.equal(validateWasmTargetAndAbi("wasm64-wasi", "zerolang-wasm64-browser-v1").ok, false);
 
-  // Positive memory64 limits checks.
+  // Positive memory64 limits checks (including > 4 GiB up to 16 GiB browser Memory64 ceiling).
   assert.equal(validateWasmMemoryLimits({ min: 1, max: 1, minHi: 0, maxHi: 0, memory64: true }, WASM64_LEAF_PROFILE).ok, true);
   assert.equal(validateWasmMemoryLimits({ min: 1, max: 65536, minHi: 0, maxHi: 0, memory64: true }, WASM64_BROWSER_PROFILE).ok, true);
+  assert.equal(validateWasmMemoryLimits({ min: 65537, max: 262144, minHi: 0, maxHi: 0, memory64: true }, WASM64_BROWSER_PROFILE).ok, true);
 
   // Negative: wasm32 profile refuses memory64 with legacy wasm-invalid-limits.
   const m64On32 = validateWasmMemoryLimits({ min: 1, max: 1, minHi: 0, maxHi: 0, memory64: true }, WASM32_LEAF_PROFILE);
@@ -150,7 +151,7 @@ test("wasm64 targets, profiles, and 64-bit memory limit policies enforce portabl
   assert.equal(m32On64.ok, false);
   if (!m32On64.ok) assert.equal(m32On64.code, "memory-address-type-mismatch");
 
-  // Negative: unbounded, min > max across high limb, and > 65,536 ceiling.
+  // Negative: unbounded, min > max across high limb, and > 262,144 (16 GiB) browser ceiling.
   const unb = validateWasmMemoryLimits({ min: 1, max: null, minHi: 0, maxHi: null, memory64: true }, WASM64_BROWSER_PROFILE);
   assert.equal(unb.ok, false);
   if (!unb.ok) assert.equal(unb.code, "memory-unbounded");
@@ -159,7 +160,7 @@ test("wasm64 targets, profiles, and 64-bit memory limit policies enforce portabl
   assert.equal(hiMinGtMax.ok, false);
   if (!hiMinGtMax.ok) assert.equal(hiMinGtMax.code, "memory-limit-invalid");
 
-  const overCap = validateWasmMemoryLimits({ min: 1, max: 65537, minHi: 0, maxHi: 0, memory64: true }, WASM64_BROWSER_PROFILE);
+  const overCap = validateWasmMemoryLimits({ min: 1, max: 262145, minHi: 0, maxHi: 0, memory64: true }, WASM64_BROWSER_PROFILE);
   assert.equal(overCap.ok, false);
   if (!overCap.ok) assert.equal(overCap.code, "memory-limit-exceeded");
 

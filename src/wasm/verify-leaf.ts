@@ -252,11 +252,13 @@ export type { WasmRecursionSpec };
 export { parseWasmRecursionFlag };
 import { WASI_PREVIEW1_MODULE, findWasiImport, type WasiAllowedFunction } from "./wasi.ts";
 import {
+  WASM64_SAFE_MAX_PAGES,
   WASM_END_BYTE,
   WASM_HARD_MAX_MODULE_BYTES,
   WASM_MAX_MODULE_BYTES,
   WASM_PAGE_BYTES,
   normalizeWasmFeatures,
+  safeU64Pages,
   unsupportedWasmFeatureMessage,
   valTypeCode,
   valTypeFromCode,
@@ -275,16 +277,26 @@ const I32_MIN = -0x80000000;
 const SAFE_U64_MAX = Number.MAX_SAFE_INTEGER;
 const SAFE_U64_MAX_HI32 = 0x001fffff;
 const MAX_STEP_MAGNITUDE = 4096;
-export const MAX_MODULE_VERIFY_WORK = 250_000;
-const MAX_CTRL_DEPTH = 256;
+/**
+ * Aggregate work budget for static WebAssembly module verification.
+ * Precedent: aligned with `WASM_MAX_VALIDATION_WORK = 4,000,000` (`src/wasm/validate.ts:52`)
+ * and bounded linear verification complexity (cf. Linux eBPF `BPF_COMPLEXITY_LIMIT_INSNS`).
+ */
+export const MAX_MODULE_VERIFY_WORK = 4_000_000;
+/**
+ * Maximum structured control nesting depth in static WebAssembly verification.
+ * Precedent: WebAssembly JS API Implementation Limits / SpiderMonkey `MaxControlFlowDepth = 1,000`
+ * (aligned with `WASM_MAX_CONTROL_DEPTH = 1024` in `validate.ts`).
+ */
+const MAX_CTRL_DEPTH = 1024;
 const MAX_TABLE_ELEMENTS = 65536;
-export const MAX_WASM_SUB_REGIONS = 256;
-export const MAX_WASM_SUB_REGIONS_FILE_BYTES = 256 * 1024;
-export const MAX_WASM_STRUCT_TYPES = 64;
-export const MAX_WASM_STRUCT_FIELDS = 64;
-export const MAX_WASM_STRUCT_PARAMS = 64;
-export const MAX_WASM_STRUCT_BOUNDS_FILE_BYTES = 256 * 1024;
-export const MAX_WASM_ALLOWED_IMPORTS = 128;
+export const MAX_WASM_SUB_REGIONS = 1024;
+export const MAX_WASM_SUB_REGIONS_FILE_BYTES = 1024 * 1024;
+export const MAX_WASM_STRUCT_TYPES = 256;
+export const MAX_WASM_STRUCT_FIELDS = 256;
+export const MAX_WASM_STRUCT_PARAMS = 256;
+export const MAX_WASM_STRUCT_BOUNDS_FILE_BYTES = 1024 * 1024;
+export const MAX_WASM_ALLOWED_IMPORTS = 1024;
 
 const VAL_UNKNOWN = 0;
 const VAL_I32 = 0x7f;
@@ -1628,7 +1640,7 @@ function checkSubRegionRange(
 
 function maxPossibleMemBytes(mem0: WasmMemoryBound, allowMemoryGrow: boolean): number {
   if (!allowMemoryGrow && mem0.canGrowExternally !== true) return mem0.minBytes;
-  if (!mem0.hasExplicitMax) return Number.MAX_SAFE_INTEGER;
+  if (!mem0.hasExplicitMax || mem0.maxPages > WASM64_SAFE_MAX_PAGES) return Number.MAX_SAFE_INTEGER;
   const maxB = mem0.maxPages * WASM_PAGE_BYTES;
   return maxB > mem0.minBytes ? maxB : mem0.minBytes;
 }
@@ -1748,12 +1760,19 @@ function checkMemoryAccess(
     };
   }
   const offHi = memOffsetHi >>> 0;
-  if (offHi !== 0) {
-    // Any non-zero high 32-bit offset word is >= 2^32, which exceeds every valid profile's
-    // linear memory (<= 4 GiB) or wraps 64 bits.
+  if (!isMemory64 && offHi !== 0) {
     return {
-      code: !isMemory64 || offHi > SAFE_U64_MAX_HI32 ? "memory-wrap-unsafe" : "memory-out-of-bounds",
-      message: `memory offset (hi=0x${offHi.toString(16)}, lo=0x${(memOffset >>> 0).toString(16)}) at ${insn.mnemonic} exceeds linear memory (${String(memBytes)} bytes)`,
+      code: "memory-wrap-unsafe",
+      message: `memory offset (hi=0x${offHi.toString(16)}, lo=0x${(memOffset >>> 0).toString(16)}) at ${insn.mnemonic} exceeds 32-bit linear memory`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+  if (offHi > SAFE_U64_MAX_HI32) {
+    return {
+      code: "memory-wrap-unsafe",
+      message: `memory offset (hi=0x${offHi.toString(16)}, lo=0x${(memOffset >>> 0).toString(16)}) at ${insn.mnemonic} exceeds exact safe-u64 range`,
       offset: insn.offset,
       bytesHex: insn.bytesHex,
       invariant: "memory-bounds",
@@ -1768,29 +1787,39 @@ function checkMemoryAccess(
       invariant: "memory-bounds",
     };
   }
+  const effectiveOffset = isMemory64 ? offHi * 4294967296 + (memOffset >>> 0) : memOffset;
+  if (!Number.isSafeInteger(effectiveOffset) || effectiveOffset < 0) {
+    return {
+      code: "memory-wrap-unsafe",
+      message: `memory offset (hi=0x${offHi.toString(16)}, lo=0x${(memOffset >>> 0).toString(16)}) at ${insn.mnemonic} is outside exact safe integer range`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
   // Overflow-free subtraction check against `memBytes`.
   // In 32-bit linear memory (up to 65,536 pages = 2^32 bytes), the exclusive end `ea + width`
   // may equal `2^32` (`U32_MAX + 1`) while the final accessed byte remains `<= U32_MAX`.
   const maxEnd32 = U32_MAX + 1;
-  if (!isMemory64 && memOffset + width > maxEnd32) {
+  if (!isMemory64 && effectiveOffset + width > maxEnd32) {
     return {
       code: "memory-wrap-unsafe",
-      message: `memory offset ${String(memOffset)} + width ${String(width)} exceeds linear memory (${String(memBytes)} bytes) or wraps 32 bits`,
+      message: `memory offset ${String(effectiveOffset)} + width ${String(width)} exceeds linear memory (${String(memBytes)} bytes) or wraps 32 bits`,
       offset: insn.offset,
       bytesHex: insn.bytesHex,
       invariant: "memory-bounds",
     };
   }
-  if (width > memBytes || memOffset > memBytes - width) {
+  if (width > memBytes || effectiveOffset > memBytes - width) {
     return {
       code: isMemory64 ? "memory-out-of-bounds" : "memory-wrap-unsafe",
-      message: `memory offset ${String(memOffset)} + width ${String(width)} exceeds linear memory (${String(memBytes)} bytes)`,
+      message: `memory offset ${String(effectiveOffset)} + width ${String(width)} exceeds linear memory (${String(memBytes)} bytes)`,
       offset: insn.offset,
       bytesHex: insn.bytesHex,
       invariant: "memory-bounds",
     };
   }
-  const addrRoom = memBytes - width - memOffset;
+  const addrRoom = memBytes - width - effectiveOffset;
   const maxAddrBound = isMemory64 ? SAFE_U64_MAX : maxEnd32;
 
   if (addr.kind === "struct_ptr") {
@@ -1811,10 +1840,10 @@ function checkMemoryAccess(
         invariant: "memory-regions",
       };
     }
-    if (!isMemory64 && addr.hi + memOffset + width > U32_MAX) {
+    if (!isMemory64 && addr.hi + effectiveOffset + width > U32_MAX) {
       return {
         code: "memory-wrap-unsafe",
-        message: `struct "${structName}" access upper bound ${String(addr.hi)} + offset ${String(memOffset)} + width ${String(width)} can wrap 32 bits`,
+        message: `struct "${structName}" access upper bound ${String(addr.hi)} + offset ${String(effectiveOffset)} + width ${String(width)} can wrap 32 bits`,
         offset: insn.offset,
         bytesHex: insn.bytesHex,
         invariant: "memory-bounds",
@@ -1824,9 +1853,10 @@ function checkMemoryAccess(
       addr.lo >= 0 &&
       addr.hi >= addr.lo &&
       width <= structSize &&
-      memOffset <= structSize - width &&
-      addr.hi <= structSize - width - memOffset &&
-      addr.hi <= maxAddrBound - memOffset - width
+      effectiveOffset <= structSize - width &&
+      addr.hi <= structSize - width - effectiveOffset &&
+      effectiveOffset <= maxAddrBound - width &&
+      addr.hi <= maxAddrBound - width - effectiveOffset
     ) {
       if (subRegions.length > 0) {
         return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn);
@@ -1835,7 +1865,7 @@ function checkMemoryAccess(
     }
     return {
       code: "memory-out-of-bounds",
-      message: `memory access ${insn.mnemonic} (width ${String(width)}, offset ${String(memOffset)}, base upper ${String(addr.hi)}) exceeds assumed struct "${structName}" bounds (${String(structSize)} bytes)`,
+      message: `memory access ${insn.mnemonic} (width ${String(width)}, offset ${String(effectiveOffset)}, base upper ${String(addr.hi)}) exceeds assumed struct "${structName}" bounds (${String(structSize)} bytes)`,
       offset: insn.offset,
       bytesHex: insn.bytesHex,
       invariant: "memory-bounds",
@@ -1843,10 +1873,14 @@ function checkMemoryAccess(
   }
 
   if (addr.kind === "ptr") {
-    const withinByRel = addr.maxMinusLen !== null && addr.maxMinusLen + memOffset + width <= 0;
-    const withinByLenLo = lenLo >= memOffset + width && addr.hi <= lenLo - memOffset - width;
+    const withinByRel = addr.maxMinusLen !== null && addr.maxMinusLen <= -(effectiveOffset + width);
+    const withinByLenLo = lenLo >= effectiveOffset + width && addr.hi <= lenLo - effectiveOffset - width;
     if (withinByRel || withinByLenLo) {
-      if (addr.hi <= maxAddrBound - memOffset - width && maxInputBytes <= memBytes) {
+      if (
+        effectiveOffset <= maxAddrBound - width &&
+        addr.hi <= maxAddrBound - width - effectiveOffset &&
+        maxInputBytes <= memBytes
+      ) {
         if (subRegions.length > 0) {
           // An unpinned `(ptr, len)` parameter can start anywhere in `[0, subRegionMemBytes)`, so it is
           // only contained in a declared sub-region when one sub-region covers all of `[0, subRegionMemBytes)`.
@@ -1857,7 +1891,7 @@ function checkMemoryAccess(
     }
     return {
       code: "memory-out-of-bounds",
-      message: `memory access ${insn.mnemonic} (width ${String(width)}, offset ${String(memOffset)}) is not proven within [ptr, ptr + len)`,
+      message: `memory access ${insn.mnemonic} (width ${String(width)}, offset ${String(effectiveOffset)}) is not proven within [ptr, ptr + len)`,
       offset: insn.offset,
       bytesHex: insn.bytesHex,
       invariant: "memory-bounds",
@@ -1865,23 +1899,23 @@ function checkMemoryAccess(
   }
 
   if (addr.kind === "int" || addr.kind === "len") {
-    if (!isMemory64 && addr.hi + memOffset + width > maxEnd32) {
+    if (!isMemory64 && addr.hi + effectiveOffset + width > maxEnd32) {
       return {
         code: "memory-wrap-unsafe",
-        message: `address upper bound ${String(addr.hi)} + offset ${String(memOffset)} + width ${String(width)} can wrap 32 bits`,
+        message: `address upper bound ${String(addr.hi)} + offset ${String(effectiveOffset)} + width ${String(width)} can wrap 32 bits`,
         offset: insn.offset,
         bytesHex: insn.bytesHex,
         invariant: "memory-bounds",
       };
     }
     if (addr.hi <= addrRoom) {
-      const startAddr = addr.lo + memOffset;
-      const endAddr = addr.hi + memOffset + width;
+      const startAddr = addr.lo + effectiveOffset;
+      const endAddr = addr.hi + effectiveOffset + width;
       return checkSubRegionRange(startAddr, endAddr, accessKind, subRegions, insn);
     }
     return {
       code: "memory-out-of-bounds",
-      message: `memory access ${insn.mnemonic} upper bound ${String(addr.hi + memOffset + width)} exceeds linear memory (${String(memBytes)} bytes)`,
+      message: `memory access ${insn.mnemonic} (base upper ${String(addr.hi)}, offset ${String(effectiveOffset)}, width ${String(width)}) exceeds linear memory (${String(memBytes)} bytes)`,
       offset: insn.offset,
       bytesHex: insn.bytesHex,
       invariant: "memory-bounds",
@@ -3811,13 +3845,23 @@ function verifyFunctionBody(
         recordLoopStoreInvalidation(null, true);
         return;
       }
+      const offHi = memOffsetHi >>> 0;
+      const effOff =
+        isMemory64 && offHi <= SAFE_U64_MAX_HI32
+          ? offHi * 4294967296 + (memOffset >>> 0)
+          : offHi === 0
+            ? memOffset
+            : -1;
       if (
         addr.kind === "struct_ptr" &&
         addr.structName !== undefined &&
         addr.localIdx >= 0 &&
         addr.localVersion >= 0 &&
         addr.lo === addr.hi &&
-        memOffsetHi === 0
+        effOff >= 0 &&
+        Number.isSafeInteger(effOff) &&
+        effOff <= SAFE_U64_MAX - storeWidth &&
+        addr.lo <= SAFE_U64_MAX - storeWidth - effOff
       ) {
         const st = structByName.get(addr.structName);
         if (st !== undefined) {
@@ -3829,8 +3873,8 @@ function verifyFunctionBody(
             structName: st.name,
             baseLocalIdx: addr.localIdx,
             baseLocalVer: addr.localVersion,
-            wStart: addr.lo + memOffset,
-            wEnd: addr.lo + memOffset + storeWidth,
+            wStart: addr.lo + effOff,
+            wEnd: addr.lo + effOff + storeWidth,
           };
           activeStructStores.push(ev);
           recordLoopStoreInvalidation(ev, false);
@@ -4078,7 +4122,7 @@ function verifyFunctionBody(
       return { params, results };
     };
 
-const MAX_LOOP_BACK_EDGES = 256;
+const MAX_LOOP_BACK_EDGES = 1024;
 
     const recordBranchToLoop = (
       target: FrameEntry,
@@ -5690,15 +5734,24 @@ const MAX_LOOP_BACK_EDGES = 256;
         }
         if (!spec.isStore) {
           let loaded: AbsVal | null = null;
+          const loadOffHi = insn.imm.offsetHi >>> 0;
+          const loadEffOff =
+            isMemory64 && loadOffHi <= SAFE_U64_MAX_HI32
+              ? loadOffHi * 4294967296 + (insn.imm.offset >>> 0)
+              : loadOffHi === 0
+                ? insn.imm.offset
+                : -1;
           if (
             addrVal.kind === "struct_ptr" &&
             addrVal.lo === addrVal.hi &&
-            insn.imm.offsetHi === 0 &&
+            loadEffOff >= 0 &&
+            Number.isSafeInteger(loadEffOff) &&
+            addrVal.lo <= SAFE_U64_MAX - loadEffOff &&
             addrVal.structName !== undefined
           ) {
             const parentStruct = structByName.get(addrVal.structName);
             if (parentStruct !== undefined) {
-              const effOff = addrVal.lo + insn.imm.offset;
+              const effOff = addrVal.lo + loadEffOff;
               if (isStructFieldTrusted(addrVal, parentStruct, effOff, spec.width, insn)) {
                 const isPtrLoad = (!isMemory64 && op === 0x28) || (isMemory64 && op === 0x29);
                 if (isPtrLoad) {
@@ -6636,27 +6689,32 @@ const MAX_LOOP_BACK_EDGES = 256;
         const memOffsetHi = insn.imm.offsetHi;
         const checkAtomicAlign = (addrVal: AbsVal, width: 1 | 2 | 4 | 8): boolean => {
           if (width === 1) return true;
-          if (memOffsetHi === 0 && minAlign(addrVal.alignMod, gcd16(memOffset >>> 0)) >= width) {
+          const offHi = memOffsetHi >>> 0;
+          const offHiSafe = isMemory64 ? offHi <= SAFE_U64_MAX_HI32 : offHi === 0;
+          // 2^32 is divisible by 16, so `(offHi * 2^32 + offLo) mod width === offLo mod width` for width in {2, 4, 8}.
+          if (offHiSafe && minAlign(addrVal.alignMod, gcd16(memOffset >>> 0)) >= width) {
             return true;
           }
-          if (memOffsetHi === 0) {
+          if (offHiSafe) {
             if (addrVal.width === 64) {
-              const effTnum = tnumAdd64(absTnum64(addrVal), tnumConst64Parts(memOffset >>> 0, 0));
+              const effTnum = tnumAdd64(absTnum64(addrVal), tnumConst64Parts(memOffset >>> 0, offHi));
               if (tnumAlignMod64(effTnum) >= width) return true;
             } else {
               const effTnum = tnumAdd32(absTnum32(addrVal), tnumConst32(memOffset >>> 0));
               if (tnumAlignMod32(effTnum) >= width) return true;
             }
           }
-          if (memOffsetHi === 0 && addrVal.localIdx >= 0 && addrVal.localVersion === localVersions[addrVal.localIdx]) {
+          if (offHiSafe && addrVal.localIdx >= 0 && addrVal.localVersion === localVersions[addrVal.localIdx]) {
             const fact = activeAlignFacts.get(addrVal.localIdx);
             if (
               fact !== undefined &&
               fact.version === localVersions[addrVal.localIdx] &&
-              fact.align >= width &&
-              ((((addrVal.localOffset + memOffset) - fact.offset) & (width - 1)) === 0)
+              fact.align >= width
             ) {
-              return true;
+              const rem =
+                (((addrVal.localOffset % width) + ((memOffset >>> 0) % width) - (fact.offset % width)) % width + width) %
+                width;
+              if (rem === 0) return true;
             }
           }
           return false;
@@ -8027,6 +8085,8 @@ export function verifyWasmModuleLeaf(
       });
     } else if (imp.desc.kind === "memory") {
       const lim = imp.desc.memoryType.limits;
+      const minPages64 = safeU64Pages(lim.min, lim.minHi ?? 0);
+      const maxPages64 = lim.max !== null ? safeU64Pages(lim.max, lim.maxHi ?? 0) : null;
       const memCheck = validateWasmMemoryLimits(lim, profile);
       if (memCheck.ok === false) {
         const allowHostUnbounded =
@@ -8034,9 +8094,9 @@ export function verifyWasmModuleLeaf(
           lim.max === null &&
           lim.shared !== true &&
           (lim.memory64 === true) === isMemory64 &&
-          (lim.minHi ?? 0) === 0 &&
-          lim.min >= (patchMode && !allowUnboundedMemory ? 1 : 0) &&
-          lim.min <= profile.memory.maxPages;
+          minPages64 !== null &&
+          minPages64 >= (patchMode && !allowUnboundedMemory ? 1 : 0) &&
+          minPages64 <= profile.memory.maxPages;
         if (!allowHostUnbounded) {
           return {
             ...base,
@@ -8048,9 +8108,18 @@ export function verifyWasmModuleLeaf(
         }
         hostMemoryUnboundedMax = true;
       }
+      if (minPages64 === null || (lim.max !== null && maxPages64 === null)) {
+        return {
+          ...base,
+          code: "memory-limit-exceeded",
+          message: `imported memory page limit exceeds exact safe-u64 ceiling (${String(WASM64_SAFE_MAX_PAGES)} pages)`,
+          violatedInvariant: "memory-bounds",
+          oracle: oracleInfo,
+        };
+      }
       memories.push({
-        minBytes: lim.min * WASM_PAGE_BYTES,
-        maxPages: lim.max !== null ? lim.max : (isMemory64 ? SAFE_U64_MAX : 65536),
+        minBytes: minPages64 * WASM_PAGE_BYTES,
+        maxPages: maxPages64 !== null ? maxPages64 : (isMemory64 ? WASM64_SAFE_MAX_PAGES : 65536),
         hasExplicitMax: lim.max !== null,
         canGrowExternally: true,
         isShared: lim.shared === true,
@@ -8064,6 +8133,8 @@ export function verifyWasmModuleLeaf(
 
   for (let i = 0; i < mod.memories.length; i++) {
     const lim = mod.memories[i]!.limits;
+    const minPages64 = safeU64Pages(lim.min, lim.minHi ?? 0);
+    const maxPages64 = lim.max !== null ? safeU64Pages(lim.max, lim.maxHi ?? 0) : null;
     const memCheck = validateWasmMemoryLimits(lim, profile);
     if (memCheck.ok === false) {
       const allowHostUnbounded =
@@ -8071,9 +8142,9 @@ export function verifyWasmModuleLeaf(
         lim.max === null &&
         lim.shared !== true &&
         (lim.memory64 === true) === isMemory64 &&
-        (lim.minHi ?? 0) === 0 &&
-        lim.min >= (patchMode && !allowUnboundedMemory ? 1 : 0) &&
-        lim.min <= profile.memory.maxPages;
+        minPages64 !== null &&
+        minPages64 >= (patchMode && !allowUnboundedMemory ? 1 : 0) &&
+        minPages64 <= profile.memory.maxPages;
       if (!allowHostUnbounded) {
         return {
           ...base,
@@ -8085,9 +8156,18 @@ export function verifyWasmModuleLeaf(
       }
       hostMemoryUnboundedMax = true;
     }
+    if (minPages64 === null || (lim.max !== null && maxPages64 === null)) {
+      return {
+        ...base,
+        code: "memory-limit-exceeded",
+        message: `memory page limit exceeds exact safe-u64 ceiling (${String(WASM64_SAFE_MAX_PAGES)} pages)`,
+        violatedInvariant: "memory-bounds",
+        oracle: oracleInfo,
+      };
+    }
     memories.push({
-      minBytes: lim.min * WASM_PAGE_BYTES,
-      maxPages: lim.max !== null ? lim.max : (isMemory64 ? SAFE_U64_MAX : 65536),
+      minBytes: minPages64 * WASM_PAGE_BYTES,
+      maxPages: maxPages64 !== null ? maxPages64 : (isMemory64 ? WASM64_SAFE_MAX_PAGES : 65536),
       hasExplicitMax: lim.max !== null,
       canGrowExternally: lim.shared === true || lim.max === null || patchMode,
       isShared: lim.shared === true,
@@ -8504,11 +8584,12 @@ export function verifyWasmModuleLeaf(
       }
       const offHi = offInsn.imm.hi >>> 0;
       const offLo = offInsn.imm.lo >>> 0;
-      if (offHi !== 0 || seg.dataLength > mem0.minBytes || offLo > mem0.minBytes - seg.dataLength) {
+      const off64 = offHi <= SAFE_U64_MAX_HI32 ? offHi * 4294967296 + offLo : -1;
+      if (off64 < 0 || !Number.isSafeInteger(off64) || seg.dataLength > mem0.minBytes || off64 > mem0.minBytes - seg.dataLength) {
         return {
           ...base,
           code: "memory-out-of-bounds",
-          message: `data ${String(i)}: active data segment [${String(offLo)}, +${String(seg.dataLength)}) exceeds linear memory (${String(mem0.minBytes)} bytes)`,
+          message: `data ${String(i)}: active data segment [${off64 >= 0 ? String(off64) : `hi=0x${offHi.toString(16)},lo=0x${offLo.toString(16)}`}, +${String(seg.dataLength)}) exceeds linear memory (${String(mem0.minBytes)} bytes)`,
           offset: offInsn.offset,
           bytesHex: offInsn.bytesHex,
           violatedInvariant: "memory-bounds",
@@ -9374,7 +9455,8 @@ export function verifyWasmModuleLeaf(
     maxCallDepth: profile.maxCallDepth,
     maxLocals: profile.maxLocals,
     maxSlotBytes: profile.maxSlotBytes,
-    maxControlDepth: profile.maxStackDepth,
+    maxControlDepth: MAX_CTRL_DEPTH,
+    maxStackDepth: profile.maxStackDepth,
     importedFuncs,
     mod,
     allFuncTypes,
