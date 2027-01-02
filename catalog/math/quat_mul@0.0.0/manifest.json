@@ -327,11 +327,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:d17fdba23b48540f4eea07da152197fd3b4c3b970a6509f1cc941d0c40aaa25f",
+        "arm64/spec.json": "sha256:86f1f41464350a403c3ecf724743d2abc3b9f9a0e409b6220dccaa587797f848",
         "intent.md": "sha256:a68a17376d177b2218e618b3ef799742ea5140e63e4992b98bc6ad61f265dfa7",
         "tests/public.json": "sha256:5972b1786bfe811ce35a9c3519c815cd123e28ad5d7dbc7e719e212d5c27cc2e"
       },
-      "bundle_digest": "sha256:1ccf64e0b64b1e84f12fe5c89db22f09129e24ed3f59b564f3634888b74a6588",
-      "tests_digest": "sha256:df56123d2ba07761addd52277f40762c2802871a190580d1be21b3b417bd4c3d"
+      "bundle_digest": "sha256:fecb08d3be60dd742ba459b80fbfda21195cc7cddeba9d7a816876567210de4c",
+      "tests_digest": "sha256:df56123d2ba07761addd52277f40762c2802871a190580d1be21b3b417bd4c3d",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): dst_out==dst and bit-exact 128-bit Hamilton quaternion product (i*j=k, i*i=-1, q*1=q) witnesses via load_u64/load_u8 (0 loops)."
     },
     "wasm32": {
       "id": "math-wasm/quat_mul",
