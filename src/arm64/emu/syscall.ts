@@ -13,10 +13,14 @@ import {
   fstatSync,
   ftruncateSync,
   lstatSync,
+  mkdirSync,
   openSync,
   readSync,
   readdirSync,
   realpathSync,
+  renameSync,
+  rmdirSync,
+  unlinkSync,
   writeSync,
   type Stats,
 } from "node:fs";
@@ -46,6 +50,10 @@ const EAGAIN: number = 11;
 const ENOMEM: number = 12;
 const EACCES: number = 13;
 const EFAULT: number = 14;
+const EBUSY: number = 16;
+const EEXIST: number = 17;
+const ENOTDIR: number = 20;
+const EISDIR: number = 21;
 const EINVAL: number = 22;
 const EMFILE: number = 24;
 const ENOTTY: number = 25;
@@ -55,6 +63,8 @@ const EROFS: number = 30;
 const EPIPE: number = 32;
 const ERANGE: number = 34;
 const ENOSYS: number = 38;
+const ENOTEMPTY: number = 39;
+const ELOOP: number = 40;
 const ETIMEDOUT: number = 110;
 const ESPIPE: number = 29;
 
@@ -75,7 +85,26 @@ const F_GETFD: number = 1;
 const F_SETFD: number = 2;
 const F_GETFL: number = 3;
 const F_DUPFD_CLOEXEC: number = 1030;
+const AT_REMOVEDIR: number = 0x200;
 const AT_EMPTY_PATH: number = 0x1000;
+const RENAME_NOREPLACE: number = 1;
+const RENAME_EXCHANGE: number = 2;
+const EFD_SEMAPHORE: number = 1;
+const TFD_TIMER_ABSTIME: number = 1;
+const POLLIN: number = 0x0001;
+const POLLOUT: number = 0x0004;
+const POLLERR: number = 0x0008;
+const POLLHUP: number = 0x0010;
+const POLLNVAL: number = 0x0020;
+const POLLRDNORM: number = 0x0040;
+const POLLWRNORM: number = 0x0100;
+const EPOLL_CTL_ADD: number = 1;
+const EPOLL_CTL_DEL: number = 2;
+const EPOLL_CTL_MOD: number = 3;
+const EPOLLONESHOT: number = 0x40000000;
+const MAX_POLL_FDS: number = 1024;
+const MAX_EPOLL_EVENTS: number = 1024;
+const MAX_EPOLL_NEST_DEPTH: number = 4;
 
 const HOST_O_RDONLY: number = constants.O_RDONLY;
 const HOST_O_WRONLY: number = constants.O_WRONLY;
@@ -99,12 +128,21 @@ type SyscallEntry = { name: string; nr: number };
 
 const ARM64_SYSCALL_TABLE: readonly SyscallEntry[] = [
   { name: "getcwd", nr: 17 },
+  { name: "eventfd2", nr: 19 },
+  { name: "epoll_create1", nr: 20 },
+  { name: "epoll_ctl", nr: 21 },
+  { name: "epoll_pwait", nr: 22 },
   { name: "dup", nr: 23 },
   { name: "dup3", nr: 24 },
   { name: "fcntl", nr: 25 },
   { name: "ioctl", nr: 29 },
+  { name: "mkdirat", nr: 34 },
+  { name: "unlinkat", nr: 35 },
+  { name: "renameat", nr: 38 },
+  { name: "truncate", nr: 45 },
   { name: "ftruncate", nr: 46 },
   { name: "faccessat", nr: 48 },
+  { name: "chdir", nr: 49 },
   { name: "openat", nr: 56 },
   { name: "close", nr: 57 },
   { name: "pipe2", nr: 59 },
@@ -116,11 +154,15 @@ const ARM64_SYSCALL_TABLE: readonly SyscallEntry[] = [
   { name: "writev", nr: 66 },
   { name: "pread64", nr: 67 },
   { name: "pwrite64", nr: 68 },
+  { name: "ppoll", nr: 73 },
   { name: "readlinkat", nr: 78 },
   { name: "newfstatat", nr: 79 },
   { name: "fstat", nr: 80 },
   { name: "fsync", nr: 82 },
   { name: "fdatasync", nr: 83 },
+  { name: "timerfd_create", nr: 85 },
+  { name: "timerfd_settime", nr: 86 },
+  { name: "timerfd_gettime", nr: 87 },
   { name: "exit", nr: 93 },
   { name: "exit_group", nr: 94 },
   { name: "set_tid_address", nr: 96 },
@@ -137,7 +179,9 @@ const ARM64_SYSCALL_TABLE: readonly SyscallEntry[] = [
   { name: "rt_sigprocmask", nr: 135 },
   { name: "rt_sigreturn", nr: 139 },
   { name: "uname", nr: 160 },
+  { name: "umask", nr: 166 },
   { name: "prctl", nr: 167 },
+  { name: "gettimeofday", nr: 169 },
   { name: "getpid", nr: 172 },
   { name: "getppid", nr: 173 },
   { name: "getuid", nr: 174 },
@@ -155,11 +199,13 @@ const ARM64_SYSCALL_TABLE: readonly SyscallEntry[] = [
   { name: "mprotect", nr: 226 },
   { name: "madvise", nr: 233 },
   { name: "prlimit64", nr: 261 },
+  { name: "renameat2", nr: 276 },
   { name: "seccomp", nr: 277 },
   { name: "getrandom", nr: 278 },
   { name: "statx", nr: 291 },
   { name: "rseq", nr: 293 },
   { name: "faccessat2", nr: 439 },
+  { name: "epoll_pwait2", nr: 441 },
 ];
 
 /**
@@ -240,11 +286,19 @@ export function parseDeclaredArm64Syscalls(spec: string): DeclaredSyscallsResult
 
 type FdReadResult =
   | { ok: true; data: Uint8Array }
+  | { ok: false; errno: number; timedOut?: boolean };
+
+type ParsedTimespec =
+  | { ok: true; ms: number }
   | { ok: false; errno: number };
 
 function putU16Le(buf: Uint8Array, off: number, val: number): void {
   buf[off] = val & 0xff;
   buf[off + 1] = (val >>> 8) & 0xff;
+}
+
+function getU16Le(buf: Uint8Array, off: number): number {
+  return ((buf[off] as number) | ((buf[off + 1] as number) << 8)) & 0xffff;
 }
 
 function putU32Le(buf: Uint8Array, off: number, val: number): void {
@@ -262,6 +316,33 @@ function getU32Le(buf: Uint8Array, off: number): number {
       ((buf[off + 3] as number) << 24)) >>>
     0
   );
+}
+
+function writeTimespecMs(buf: Uint8Array, off: number, ms: number): void {
+  const clamped: number = ms > 0 ? ms : 0;
+  const sec: number = Math.floor(clamped / 1000);
+  const nsec: number = Math.floor((clamped - sec * 1000) * 1_000_000);
+  putU32Le(buf, off, sec >>> 0);
+  putU32Le(buf, off + 4, Math.floor(sec / 4294967296) >>> 0);
+  putU32Le(buf, off + 8, nsec >>> 0);
+  putU32Le(buf, off + 12, 0);
+}
+
+function mapFsErrorToErrno(err: unknown, fallback: number): number {
+  if (err instanceof Error) {
+    const msg: string = err.message;
+    if (msg.startsWith("EEXIST:")) return EEXIST;
+    if (msg.startsWith("ENOENT:")) return ENOENT;
+    if (msg.startsWith("ENOTDIR:")) return ENOTDIR;
+    if (msg.startsWith("EISDIR:")) return EISDIR;
+    if (msg.startsWith("ENOTEMPTY:")) return ENOTEMPTY;
+    if (msg.startsWith("EBUSY:")) return EBUSY;
+    if (msg.startsWith("EACCES:")) return EACCES;
+    if (msg.startsWith("EPERM:")) return EPERM;
+    if (msg.startsWith("EROFS:")) return EROFS;
+    if (msg.startsWith("ENOSPC:")) return ENOSPC;
+  }
+  return fallback;
 }
 
 function putFixedString(buf: Uint8Array, off: number, text: string): void {
@@ -294,6 +375,34 @@ type SharedDirState = {
   cursor: number;
 };
 
+type SharedEventFdState = {
+  lo: number;
+  hi: number;
+  semaphore: boolean;
+  nonBlock: boolean;
+};
+
+type SharedTimerFdState = {
+  clockId: number;
+  nonBlock: boolean;
+  armed: boolean;
+  nextExpireMs: number;
+  intervalMs: number;
+  expirations: number;
+};
+
+type EpollWatchEntry = {
+  fd: number;
+  events: number;
+  dataLo: number;
+  dataHi: number;
+  disabled: boolean;
+};
+
+type SharedEpollState = {
+  entries: Map<number, EpollWatchEntry>;
+};
+
 type GuestFd =
   | { kind: "stdin"; cloexec: boolean }
   | { kind: "stdout"; cloexec: boolean }
@@ -301,7 +410,10 @@ type GuestFd =
   | { kind: "file"; file: SharedFileState; cloexec: boolean }
   | { kind: "dir"; dir: SharedDirState; cloexec: boolean }
   | { kind: "pipe-read"; pipe: SharedPipeState; cloexec: boolean }
-  | { kind: "pipe-write"; pipe: SharedPipeState; cloexec: boolean };
+  | { kind: "pipe-write"; pipe: SharedPipeState; cloexec: boolean }
+  | { kind: "eventfd"; eventfd: SharedEventFdState; cloexec: boolean }
+  | { kind: "timerfd"; timerfd: SharedTimerFdState; cloexec: boolean }
+  | { kind: "epoll"; epoll: SharedEpollState; cloexec: boolean };
 
 export class Arm64SyscallEnv {
   private readonly allowed: Set<number>;
@@ -319,6 +431,9 @@ export class Arm64SyscallEnv {
   private totalOutputBytes: number = 0;
   private createdOutputFiles: number = 0;
   private lastMonotonicMs: number = 0;
+  private cwdVirtual: string = "/";
+  private umaskVal: number = 0o022;
+  private renameSeq: number = 0;
   public exitCode: number = 0;
   public killedSignal: number | null = null;
   public wallDeadlineMs: number = 0;
@@ -379,6 +494,11 @@ export class Arm64SyscallEnv {
     const entry = this.fds.get(fd);
     if (entry === undefined) return false;
     this.fds.delete(fd);
+    for (const other of this.fds.values()) {
+      if (other.kind === "epoll") {
+        other.epoll.entries.delete(fd);
+      }
+    }
     if (entry.kind === "file") {
       entry.file.refCount -= 1;
       if (entry.file.refCount <= 0 && !entry.file.closed) {
@@ -427,6 +547,12 @@ export class Arm64SyscallEnv {
         dir: entry.dir,
         cloexec,
       });
+    } else if (entry.kind === "eventfd") {
+      this.fds.set(newFd, { kind: "eventfd", eventfd: entry.eventfd, cloexec });
+    } else if (entry.kind === "timerfd") {
+      this.fds.set(newFd, { kind: "timerfd", timerfd: entry.timerfd, cloexec });
+    } else if (entry.kind === "epoll") {
+      this.fds.set(newFd, { kind: "epoll", epoll: entry.epoll, cloexec });
     } else if (entry.kind === "stdin") {
       this.fds.set(newFd, { kind: "stdin", cloexec });
     } else if (entry.kind === "stdout") {
@@ -467,11 +593,14 @@ export class Arm64SyscallEnv {
   private resolveGuestPath(
     dirfd: number,
     rawPath: string,
-  ): { ok: true; hostPath: string; writable: boolean } | { ok: false; errno: number } {
+  ): { ok: true; hostPath: string; virtualPath: string; writable: boolean } | { ok: false; errno: number } {
+    if (rawPath === "") {
+      return { ok: false, errno: ENOENT };
+    }
     let virtualPath: string = rawPath;
     if (!virtualPath.startsWith("/")) {
       if (dirfd === AT_FDCWD_32) {
-        virtualPath = "/" + virtualPath;
+        virtualPath = this.cwdVirtual === "/" ? "/" + virtualPath : this.cwdVirtual + "/" + virtualPath;
       } else {
         const base = this.fds.get(dirfd);
         if (base === undefined || base.kind !== "dir") {
@@ -498,7 +627,10 @@ export class Arm64SyscallEnv {
     }
 
     // Lexical normalization on the virtual root so `..` cannot escape `/fixture` or `/output`.
-    const norm: string = normalize(virtualPath).replace(/\\/g, "/");
+    let norm: string = normalize(virtualPath).replace(/\\/g, "/");
+    if (norm.length > 1 && norm.endsWith("/")) {
+      norm = norm.slice(0, norm.length - 1);
+    }
     let root: string | null = null;
     let rel: string = "";
     let writable: boolean = false;
@@ -547,9 +679,9 @@ export class Arm64SyscallEnv {
           }
         }
       }
-      return { ok: true, hostPath: cur, writable };
+      return { ok: true, hostPath: cur, virtualPath: norm, writable };
     }
-    return { ok: true, hostPath: root, writable };
+    return { ok: true, hostPath: root, virtualPath: norm, writable };
   }
 
   private writeStatStruct(mem: EmuMemory, bufAddr: number, st: Stats): boolean {
@@ -617,6 +749,25 @@ export class Arm64SyscallEnv {
       }
       return n;
     }
+    if (entry.kind === "eventfd") {
+      if (explicitOffset !== null) return -ESPIPE;
+      if (data.length < 8) return -EINVAL;
+      const addLo: number = getU32Le(data, 0);
+      const addHi: number = getU32Le(data, 4);
+      // Linux eventfd(2) rejects UINT64_MAX with -EINVAL.
+      if (addLo === 0xffffffff && addHi === 0xffffffff) return -EINVAL;
+      const ef = entry.eventfd;
+      const sumLoRaw: number = ef.lo + addLo;
+      const carry: number = sumLoRaw > 0xffffffff ? 1 : 0;
+      const sumLo: number = sumLoRaw >>> 0;
+      const sumHiRaw: number = ef.hi + addHi + carry;
+      if (sumHiRaw > 0xffffffff || (sumHiRaw === 0xffffffff && sumLo === 0xffffffff)) {
+        return -EAGAIN;
+      }
+      ef.lo = sumLo;
+      ef.hi = sumHiRaw >>> 0;
+      return 8;
+    }
     if (entry.kind === "file") {
       const f = entry.file;
       if (!f.writable) return -EBADF;
@@ -679,6 +830,59 @@ export class Arm64SyscallEnv {
       entry.pipe.buf.splice(0, n);
       return { ok: true, data: out };
     }
+    if (entry.kind === "eventfd") {
+      if (offset !== null) return { ok: false, errno: ESPIPE };
+      if (count < 8) return { ok: false, errno: EINVAL };
+      const ef = entry.eventfd;
+      if (ef.lo === 0 && ef.hi === 0) {
+        return { ok: false, errno: EAGAIN };
+      }
+      const out = new Uint8Array(8);
+      if (ef.semaphore) {
+        putU32Le(out, 0, 1);
+        putU32Le(out, 4, 0);
+        if (ef.lo === 0) {
+          ef.hi = (ef.hi - 1) >>> 0;
+          ef.lo = 0xffffffff;
+        } else {
+          ef.lo = (ef.lo - 1) >>> 0;
+        }
+      } else {
+        putU32Le(out, 0, ef.lo);
+        putU32Le(out, 4, ef.hi);
+        ef.lo = 0;
+        ef.hi = 0;
+      }
+      return { ok: true, data: out };
+    }
+    if (entry.kind === "timerfd") {
+      if (offset !== null) return { ok: false, errno: ESPIPE };
+      if (count < 8) return { ok: false, errno: EINVAL };
+      const tf = entry.timerfd;
+      const nowMs: number = this.refreshTimerFd(tf);
+      if (tf.expirations === 0) {
+        if (tf.nonBlock) {
+          return { ok: false, errno: EAGAIN };
+        }
+        if (!tf.armed) {
+          return { ok: false, errno: EAGAIN, timedOut: true };
+        }
+        const dtRaw: number = Math.ceil(tf.nextExpireMs - nowMs);
+        const waitMs: number = dtRaw > 0 ? dtRaw : 1;
+        const effectiveNowMs: number = Date.now() + this.blockedMs;
+        if (this.wallDeadlineMs > 0 && effectiveNowMs + waitMs >= this.wallDeadlineMs) {
+          return { ok: false, errno: ETIMEDOUT, timedOut: true };
+        }
+        this.blockedMs += waitMs;
+        this.refreshTimerFd(tf);
+      }
+      const ticks: number = tf.expirations;
+      tf.expirations = 0;
+      const out = new Uint8Array(8);
+      putU32Le(out, 0, ticks >>> 0);
+      putU32Le(out, 4, Math.floor(ticks / 4294967296) >>> 0);
+      return { ok: true, data: out };
+    }
     if (entry.kind === "file") {
       const f = entry.file;
       const cap: number = count > 4 * 1024 * 1024 ? 4 * 1024 * 1024 : count;
@@ -693,6 +897,151 @@ export class Arm64SyscallEnv {
       }
     }
     return { ok: false, errno: EBADF };
+  }
+
+  private clockNowMs(clockId: number): number {
+    if (clockId === 1) {
+      const rawMono: number = performance.now() + this.blockedMs;
+      const nowMs: number = rawMono > this.lastMonotonicMs ? rawMono : this.lastMonotonicMs;
+      this.lastMonotonicMs = nowMs;
+      return nowMs;
+    }
+    return Date.now() + this.blockedMs;
+  }
+
+  private parseTimespecMs(mem: EmuMemory, addr: number, allowLargeSec: boolean): ParsedTimespec {
+    const tsRaw = mem.readGuestBytes(addr, 16, 16);
+    if (tsRaw === null) return { ok: false, errno: EFAULT };
+    const tvSecLo: number = getU32Le(tsRaw, 0);
+    const tvSecHi: number = getU32Le(tsRaw, 4);
+    const tvNsecLo: number = getU32Le(tsRaw, 8);
+    const tvNsecHi: number = getU32Le(tsRaw, 12);
+    if (
+      (tvSecHi & 0x80000000) !== 0 ||
+      (tvNsecHi & 0x80000000) !== 0 ||
+      tvNsecHi !== 0 ||
+      tvNsecLo >= 1_000_000_000
+    ) {
+      return { ok: false, errno: EINVAL };
+    }
+    const secCap: number = allowLargeSec ? 0xffffffff : 86_400_000;
+    const ms: number =
+      tvSecHi !== 0 || tvSecLo > secCap
+        ? Number.MAX_SAFE_INTEGER
+        : tvSecLo * 1000 + Math.ceil(tvNsecLo / 1_000_000);
+    return { ok: true, ms };
+  }
+
+  private refreshTimerFd(tf: SharedTimerFdState): number {
+    const nowMs: number = this.clockNowMs(tf.clockId);
+    if (!tf.armed) return nowMs;
+    if (nowMs >= tf.nextExpireMs) {
+      if (tf.intervalMs > 0) {
+        const elapsed: number = nowMs - tf.nextExpireMs;
+        const ticks: number = Math.floor(elapsed / tf.intervalMs) + 1;
+        tf.expirations += ticks;
+        tf.nextExpireMs += ticks * tf.intervalMs;
+      } else {
+        tf.expirations += 1;
+        tf.armed = false;
+      }
+    }
+    return nowMs;
+  }
+
+  private epollContains(ep: SharedEpollState, targetFd: number, depth: number): boolean {
+    if (depth > MAX_EPOLL_NEST_DEPTH) return true;
+    for (const watchedFd of ep.entries.keys()) {
+      if (watchedFd === targetFd) return true;
+      const sub = this.fds.get(watchedFd);
+      if (sub !== undefined && sub.kind === "epoll") {
+        if (this.epollContains(sub.epoll, targetFd, depth + 1)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Computes current Linux poll/epoll readiness mask for one guest fd. */
+  private pollFdReadiness(fd: number, depth: number): number {
+    if (depth > MAX_EPOLL_NEST_DEPTH) return 0;
+    const entry = this.fds.get(fd);
+    if (entry === undefined) return POLLNVAL;
+    if (entry.kind === "stdin") {
+      return this.stdinPos < this.stdin.length
+        ? (POLLIN | POLLRDNORM)
+        : (POLLIN | POLLRDNORM | POLLHUP);
+    }
+    if (entry.kind === "stdout" || entry.kind === "stderr") {
+      return POLLOUT | POLLWRNORM;
+    }
+    if (entry.kind === "file") {
+      return entry.file.writable
+        ? (POLLIN | POLLRDNORM | POLLOUT | POLLWRNORM)
+        : (POLLIN | POLLRDNORM);
+    }
+    if (entry.kind === "dir") {
+      return POLLIN | POLLRDNORM;
+    }
+    if (entry.kind === "pipe-read") {
+      let mask: number = 0;
+      if (entry.pipe.buf.length > 0) mask |= POLLIN | POLLRDNORM;
+      if (entry.pipe.writers <= 0) mask |= POLLHUP;
+      return mask;
+    }
+    if (entry.kind === "pipe-write") {
+      if (entry.pipe.readers <= 0) return POLLERR;
+      if (entry.pipe.buf.length < MAX_PIPE_BYTES) return POLLOUT | POLLWRNORM;
+      return 0;
+    }
+    if (entry.kind === "eventfd") {
+      let mask: number = 0;
+      if (entry.eventfd.lo !== 0 || entry.eventfd.hi !== 0) mask |= POLLIN | POLLRDNORM;
+      if (!(entry.eventfd.hi === 0xffffffff && entry.eventfd.lo >= 0xfffffffe)) {
+        mask |= POLLOUT | POLLWRNORM;
+      }
+      return mask;
+    }
+    if (entry.kind === "timerfd") {
+      this.refreshTimerFd(entry.timerfd);
+      return entry.timerfd.expirations > 0 ? (POLLIN | POLLRDNORM) : 0;
+    }
+    // epoll fd is readable when at least one active watched fd has a matching ready event.
+    for (const watch of entry.epoll.entries.values()) {
+      if (watch.disabled) continue;
+      const raw: number = this.pollFdReadiness(watch.fd, depth + 1);
+      if ((raw & ((watch.events & 0xffff) | POLLERR | POLLHUP)) !== 0) {
+        return POLLIN | POLLRDNORM;
+      }
+    }
+    return 0;
+  }
+
+  /** Returns the earliest positive wait (ms) until an armed watched timerfd expires, or -1 if none. */
+  private earliestTimerWaitMs(fd: number, depth: number): number {
+    if (depth > MAX_EPOLL_NEST_DEPTH) return -1;
+    const entry = this.fds.get(fd);
+    if (entry === undefined) return -1;
+    if (entry.kind === "timerfd") {
+      const tf = entry.timerfd;
+      const nowMs: number = this.refreshTimerFd(tf);
+      if (tf.expirations > 0) return 0;
+      if (!tf.armed) return -1;
+      const dt: number = Math.ceil(tf.nextExpireMs - nowMs);
+      return dt > 0 ? dt : 1;
+    }
+    if (entry.kind === "epoll") {
+      let best: number = -1;
+      for (const watch of entry.epoll.entries.values()) {
+        if (watch.disabled) continue;
+        if ((watch.events & (POLLIN | POLLRDNORM)) === 0) continue;
+        const dt: number = this.earliestTimerWaitMs(watch.fd, depth + 1);
+        if (dt >= 0 && (best < 0 || dt < best)) {
+          best = dt;
+        }
+      }
+      return best;
+    }
+    return -1;
   }
 
   /** Dispatches one `svc` syscall using Linux AArch64 ABI (`x8`=nr, `x0..x5`=args, `x0`=ret). */
@@ -720,7 +1069,11 @@ export class Arm64SyscallEnv {
       const want: number = a2 > MAX_SYSCALL_IO_BYTES ? MAX_SYSCALL_IO_BYTES : a2;
       if (want > 0 && !mem.canWriteRange(a1, want)) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
       const r: FdReadResult = this.readFromFd(a0Signed, want, null);
-      if (r.ok === false) { this.setRet(cpu, -r.errno); return SYS_RESULT_CONTINUE; }
+      if (r.ok === false) {
+        if (r.timedOut === true) return SYS_RESULT_TIMEOUT;
+        this.setRet(cpu, -r.errno);
+        return SYS_RESULT_CONTINUE;
+      }
       if (r.data.length > 0 && !mem.writeGuestBytes(a1, r.data, r.data.length)) {
         this.setRet(cpu, -EFAULT);
         return SYS_RESULT_CONTINUE;
@@ -813,6 +1166,7 @@ export class Arm64SyscallEnv {
         const r: FdReadResult = this.readFromFd(a0Signed, want, null);
         if (r.ok === false) {
           if (total > 0) break;
+          if (r.timedOut === true) return SYS_RESULT_TIMEOUT;
           this.setRet(cpu, -r.errno);
           return SYS_RESULT_CONTINUE;
         }
@@ -902,7 +1256,8 @@ export class Arm64SyscallEnv {
       if ((flags & O_APPEND) !== 0) hostFlags |= HOST_O_APPEND;
       let hostFd: number = -1;
       try {
-        hostFd = openSync(resolved.hostPath, hostFlags, mode === 0 ? 0o644 : mode);
+        const effMode: number = ((mode === 0 ? 0o644 : mode) & ~this.umaskVal) | 0o600;
+        hostFd = openSync(resolved.hostPath, hostFlags, effMode);
         if ((flags & O_CREAT) !== 0 && !existedBefore) {
           this.createdOutputFiles += 1;
         }
@@ -1002,6 +1357,10 @@ export class Arm64SyscallEnv {
           fl = entry.pipe.nonBlock ? O_NONBLOCK_LINUX : 0;
         } else if (entry.kind === "pipe-write") {
           fl = O_WRONLY | (entry.pipe.nonBlock ? O_NONBLOCK_LINUX : 0);
+        } else if (entry.kind === "eventfd") {
+          fl = O_RDWR | (entry.eventfd.nonBlock ? O_NONBLOCK_LINUX : 0);
+        } else if (entry.kind === "timerfd") {
+          fl = entry.timerfd.nonBlock ? O_NONBLOCK_LINUX : 0;
         }
         this.setRet(cpu, fl);
         return SYS_RESULT_CONTINUE;
@@ -1288,12 +1647,14 @@ export class Arm64SyscallEnv {
 
     // getcwd (17)
     if (nr === 17) {
-      const cwd = new Uint8Array(2);
-      cwd[0] = 47;
-      cwd[1] = 0;
-      if (a1 < 2) { this.setRet(cpu, -ERANGE); return SYS_RESULT_CONTINUE; }
-      if (!mem.writeGuestBytes(a0, cwd, 2)) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
-      this.setRet(cpu, 2);
+      const encoded: Uint8Array = new TextEncoder().encode(this.cwdVirtual);
+      const needed: number = encoded.length + 1;
+      if (a1 < needed) { this.setRet(cpu, -ERANGE); return SYS_RESULT_CONTINUE; }
+      const cwd = new Uint8Array(needed);
+      for (let i = 0; i < encoded.length; i++) cwd[i] = encoded[i] as number;
+      cwd[encoded.length] = 0;
+      if (!mem.writeGuestBytes(a0, cwd, needed)) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
+      this.setRet(cpu, needed);
       return SYS_RESULT_CONTINUE;
     }
 
@@ -1651,6 +2012,685 @@ export class Arm64SyscallEnv {
     // readlinkat (78)
     if (nr === 78) {
       this.setRet(cpu, -ENOENT);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // umask (166): POSIX per-process file creation mask (precedent: Linux umask(2), native/guest-exec.c)
+    if (nr === 166) {
+      const prev: number = this.umaskVal;
+      this.umaskVal = cpu.getRegLo(0, false) & 0o777;
+      this.setRet(cpu, prev);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // gettimeofday (169): struct timeval + optional zeroed UTC timezone (precedent: Linux gettimeofday(2), native/guest-exec.c)
+    if (nr === 169) {
+      const nowMs: number = Date.now() + this.blockedMs;
+      if (a0 !== 0) {
+        const sec: number = Math.floor(nowMs / 1000);
+        let usec: number = Math.floor((nowMs - sec * 1000) * 1000);
+        if (usec < 0) usec = 0;
+        if (usec > 999999) usec = 999999;
+        const tv = new Uint8Array(16);
+        putU32Le(tv, 0, sec >>> 0);
+        putU32Le(tv, 4, Math.floor(sec / 4294967296) >>> 0);
+        putU32Le(tv, 8, usec >>> 0);
+        if (!mem.writeGuestBytes(a0, tv, 16)) {
+          this.setRet(cpu, -EFAULT);
+          return SYS_RESULT_CONTINUE;
+        }
+      }
+      if (a1 !== 0) {
+        const tz = new Uint8Array(8);
+        if (!mem.writeGuestBytes(a1, tz, 8)) {
+          this.setRet(cpu, -EFAULT);
+          return SYS_RESULT_CONTINUE;
+        }
+      }
+      this.setRet(cpu, 0);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // mkdirat (34): confined strictly to writable `/output` under inode cap (precedent: Linux mkdirat(2), native/guest-exec.c)
+    if (nr === 34) {
+      const rawPath = mem.readCString(a1);
+      if (rawPath === null) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
+      const resolved = this.resolveGuestPath(a0Signed, rawPath);
+      if (!resolved.ok) { this.setRet(cpu, -resolved.errno); return SYS_RESULT_CONTINUE; }
+      if (!resolved.writable) { this.setRet(cpu, -EROFS); return SYS_RESULT_CONTINUE; }
+      try {
+        const st = lstatSync(resolved.hostPath);
+        this.setRet(cpu, st.isSymbolicLink() ? -EACCES : -EEXIST);
+        return SYS_RESULT_CONTINUE;
+      } catch {
+        // Target does not exist yet; proceed to create.
+      }
+      if (this.createdOutputFiles >= OUTPUT_INODE_LIMIT) {
+        this.setRet(cpu, -ENOSPC);
+        return SYS_RESULT_CONTINUE;
+      }
+      const mode: number = ((cpu.getRegLo(2, false) & 0o777) & ~this.umaskVal) | 0o700;
+      try {
+        mkdirSync(resolved.hostPath, { recursive: false, mode });
+        this.createdOutputFiles += 1;
+        this.setRet(cpu, 0);
+      } catch (err) {
+        this.setRet(cpu, -mapFsErrorToErrno(err, EACCES));
+      }
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // unlinkat (35): confined strictly to writable `/output` (never `/output` root or symlinks; precedent: Linux unlinkat(2), native/guest-exec.c)
+    if (nr === 35) {
+      const flags: number = cpu.getRegLo(2, false);
+      if ((flags & ~AT_REMOVEDIR) !== 0) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      const rawPath = mem.readCString(a1);
+      if (rawPath === null) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
+      const resolved = this.resolveGuestPath(a0Signed, rawPath);
+      if (!resolved.ok) { this.setRet(cpu, -resolved.errno); return SYS_RESULT_CONTINUE; }
+      if (!resolved.writable) { this.setRet(cpu, -EROFS); return SYS_RESULT_CONTINUE; }
+      if (this.outputRoot === null || resolved.hostPath === this.outputRoot) {
+        this.setRet(cpu, -EBUSY);
+        return SYS_RESULT_CONTINUE;
+      }
+      let isDir: boolean = false;
+      try {
+        const st = lstatSync(resolved.hostPath);
+        if (st.isSymbolicLink()) {
+          this.setRet(cpu, -EACCES);
+          return SYS_RESULT_CONTINUE;
+        }
+        isDir = st.isDirectory();
+      } catch {
+        this.setRet(cpu, -ENOENT);
+        return SYS_RESULT_CONTINUE;
+      }
+      try {
+        if ((flags & AT_REMOVEDIR) !== 0) {
+          if (!isDir) { this.setRet(cpu, -ENOTDIR); return SYS_RESULT_CONTINUE; }
+          rmdirSync(resolved.hostPath);
+        } else {
+          if (isDir) { this.setRet(cpu, -EISDIR); return SYS_RESULT_CONTINUE; }
+          unlinkSync(resolved.hostPath);
+        }
+        this.setRet(cpu, 0);
+      } catch (err) {
+        this.setRet(cpu, -mapFsErrorToErrno(err, EACCES));
+      }
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // renameat (38) / renameat2 (276): confined strictly to `/output` -> `/output` (precedent: Linux renameat2(2), native/guest-exec.c)
+    if (nr === 38 || nr === 276) {
+      const flags: number = nr === 276 ? cpu.getRegLo(4, false) : 0;
+      if (
+        (flags & ~(RENAME_NOREPLACE | RENAME_EXCHANGE)) !== 0 ||
+        ((flags & RENAME_NOREPLACE) !== 0 && (flags & RENAME_EXCHANGE) !== 0)
+      ) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      const oldRaw = mem.readCString(a1);
+      const newRaw = mem.readCString(a3);
+      if (oldRaw === null || newRaw === null) {
+        this.setRet(cpu, -EFAULT);
+        return SYS_RESULT_CONTINUE;
+      }
+      const newDirFd: number = cpu.getRegLo(2, false) | 0;
+      const oldRes = this.resolveGuestPath(a0Signed, oldRaw);
+      if (!oldRes.ok) { this.setRet(cpu, -oldRes.errno); return SYS_RESULT_CONTINUE; }
+      const newRes = this.resolveGuestPath(newDirFd, newRaw);
+      if (!newRes.ok) { this.setRet(cpu, -newRes.errno); return SYS_RESULT_CONTINUE; }
+      if (!oldRes.writable || !newRes.writable) {
+        this.setRet(cpu, -EROFS);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (
+        this.outputRoot === null ||
+        oldRes.hostPath === this.outputRoot ||
+        newRes.hostPath === this.outputRoot
+      ) {
+        this.setRet(cpu, -EBUSY);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (newRes.hostPath.startsWith(oldRes.hostPath + sep)) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      let oldIsDir: boolean = false;
+      try {
+        const stOld = lstatSync(oldRes.hostPath);
+        if (stOld.isSymbolicLink()) { this.setRet(cpu, -EACCES); return SYS_RESULT_CONTINUE; }
+        oldIsDir = stOld.isDirectory();
+      } catch {
+        this.setRet(cpu, -ENOENT);
+        return SYS_RESULT_CONTINUE;
+      }
+      let newExists: boolean = false;
+      let newIsDir: boolean = false;
+      try {
+        const stNew = lstatSync(newRes.hostPath);
+        if (stNew.isSymbolicLink()) { this.setRet(cpu, -EACCES); return SYS_RESULT_CONTINUE; }
+        newExists = true;
+        newIsDir = stNew.isDirectory();
+      } catch {
+        newExists = false;
+      }
+      if ((flags & RENAME_NOREPLACE) !== 0 && newExists) {
+        this.setRet(cpu, -EEXIST);
+        return SYS_RESULT_CONTINUE;
+      }
+      if ((flags & RENAME_EXCHANGE) !== 0) {
+        if (!newExists) { this.setRet(cpu, -ENOENT); return SYS_RESULT_CONTINUE; }
+        if (oldRes.hostPath.startsWith(newRes.hostPath + sep)) {
+          this.setRet(cpu, -EINVAL);
+          return SYS_RESULT_CONTINUE;
+        }
+        if (oldRes.hostPath === newRes.hostPath) {
+          this.setRet(cpu, 0);
+          return SYS_RESULT_CONTINUE;
+        }
+        let tmpPath: string = "";
+        for (let attempt = 0; attempt < 64; attempt++) {
+          this.renameSeq += 1;
+          const cand: string = join(this.outputRoot, ".zero-xchg-" + String(this.renameSeq));
+          try {
+            lstatSync(cand);
+          } catch {
+            tmpPath = cand;
+            break;
+          }
+        }
+        if (tmpPath === "") {
+          this.setRet(cpu, -EEXIST);
+          return SYS_RESULT_CONTINUE;
+        }
+        try {
+          renameSync(oldRes.hostPath, tmpPath);
+        } catch (err) {
+          this.setRet(cpu, -mapFsErrorToErrno(err, EACCES));
+          return SYS_RESULT_CONTINUE;
+        }
+        try {
+          renameSync(newRes.hostPath, oldRes.hostPath);
+        } catch (err) {
+          try { renameSync(tmpPath, oldRes.hostPath); } catch { /* best-effort rollback */ }
+          this.setRet(cpu, -mapFsErrorToErrno(err, EACCES));
+          return SYS_RESULT_CONTINUE;
+        }
+        try {
+          renameSync(tmpPath, newRes.hostPath);
+        } catch (err) {
+          try { renameSync(oldRes.hostPath, newRes.hostPath); } catch { /* best-effort rollback */ }
+          try { renameSync(tmpPath, oldRes.hostPath); } catch { /* best-effort rollback */ }
+          this.setRet(cpu, -mapFsErrorToErrno(err, EACCES));
+          return SYS_RESULT_CONTINUE;
+        }
+        this.setRet(cpu, 0);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (oldRes.hostPath === newRes.hostPath) {
+        this.setRet(cpu, 0);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (newExists) {
+        if (oldIsDir && !newIsDir) { this.setRet(cpu, -ENOTDIR); return SYS_RESULT_CONTINUE; }
+        if (!oldIsDir && newIsDir) { this.setRet(cpu, -EISDIR); return SYS_RESULT_CONTINUE; }
+      }
+      try {
+        renameSync(oldRes.hostPath, newRes.hostPath);
+        this.setRet(cpu, 0);
+      } catch (err) {
+        this.setRet(cpu, -mapFsErrorToErrno(err, EACCES));
+      }
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // truncate (45): confined strictly to writable `/output` under 64 MiB caps (precedent: Linux truncate(2), ftruncate in this file)
+    if (nr === 45) {
+      const rawPath = mem.readCString(a0);
+      if (rawPath === null) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
+      const lenHi: number = cpu.getRegHi(1, false);
+      if ((lenHi & 0x80000000) !== 0 || a1 < 0) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      const resolved = this.resolveGuestPath(AT_FDCWD_32, rawPath);
+      if (!resolved.ok) { this.setRet(cpu, -resolved.errno); return SYS_RESULT_CONTINUE; }
+      if (!resolved.writable) { this.setRet(cpu, -EROFS); return SYS_RESULT_CONTINUE; }
+      if (lenHi !== 0 || a1 > OUTPUT_FSIZE_LIMIT) {
+        this.setRet(cpu, -EFBIG);
+        return SYS_RESULT_CONTINUE;
+      }
+      let hostFd: number = -1;
+      try {
+        hostFd = openSync(resolved.hostPath, HOST_O_RDWR | HOST_O_NOFOLLOW | HOST_O_NONBLOCK);
+        const st = fstatSync(hostFd);
+        if (!st.isFile()) {
+          closeSync(hostFd);
+          this.setRet(cpu, st.isDirectory() ? -EISDIR : -EINVAL);
+          return SYS_RESULT_CONTINUE;
+        }
+        const growth: number = a1 > st.size ? a1 - st.size : 0;
+        if (this.totalOutputBytes + growth > OUTPUT_TOTAL_LIMIT) {
+          closeSync(hostFd);
+          this.setRet(cpu, -EFBIG);
+          return SYS_RESULT_CONTINUE;
+        }
+        ftruncateSync(hostFd, a1);
+        this.totalOutputBytes += growth;
+        closeSync(hostFd);
+        this.setRet(cpu, 0);
+      } catch (err) {
+        if (hostFd >= 0) {
+          try { closeSync(hostFd); } catch { /* ignore */ }
+        }
+        this.setRet(cpu, -mapFsErrorToErrno(err, ENOENT));
+      }
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // chdir (49): virtual cwd strictly confined to `/`, `/fixture[...]`, or `/output[...]` (precedent: Linux chdir(2), native/guest-exec.c)
+    if (nr === 49) {
+      const rawPath = mem.readCString(a0);
+      if (rawPath === null) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
+      if (rawPath === "") { this.setRet(cpu, -ENOENT); return SYS_RESULT_CONTINUE; }
+      const joined: string = rawPath.startsWith("/")
+        ? rawPath
+        : (this.cwdVirtual === "/" ? "/" + rawPath : this.cwdVirtual + "/" + rawPath);
+      let norm: string = normalize(joined).replace(/\\/g, "/");
+      if (norm.length > 1 && norm.endsWith("/")) norm = norm.slice(0, norm.length - 1);
+      if (norm === "/") {
+        this.cwdVirtual = "/";
+        this.setRet(cpu, 0);
+        return SYS_RESULT_CONTINUE;
+      }
+      const resolved = this.resolveGuestPath(AT_FDCWD_32, rawPath);
+      if (!resolved.ok) { this.setRet(cpu, -resolved.errno); return SYS_RESULT_CONTINUE; }
+      try {
+        const st = lstatSync(resolved.hostPath);
+        if (st.isSymbolicLink()) { this.setRet(cpu, -EACCES); return SYS_RESULT_CONTINUE; }
+        if (!st.isDirectory()) { this.setRet(cpu, -ENOTDIR); return SYS_RESULT_CONTINUE; }
+        this.cwdVirtual = resolved.virtualPath;
+        this.setRet(cpu, 0);
+      } catch {
+        this.setRet(cpu, -ENOENT);
+      }
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // eventfd2 (19): in-memory 64-bit eventfd counter (precedent: Linux eventfd2(2), native/guest-exec.c)
+    if (nr === 19) {
+      const initVal: number = cpu.getRegLo(0, false);
+      const flags: number = cpu.getRegLo(1, false);
+      if ((flags & ~(EFD_SEMAPHORE | O_NONBLOCK_LINUX | O_CLOEXEC_LINUX)) !== 0) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      const fd: number = this.allocLowestFd(3);
+      if (fd < 0) { this.setRet(cpu, fd); return SYS_RESULT_CONTINUE; }
+      this.fds.set(fd, {
+        kind: "eventfd",
+        eventfd: {
+          lo: initVal >>> 0,
+          hi: 0,
+          semaphore: (flags & EFD_SEMAPHORE) !== 0,
+          nonBlock: (flags & O_NONBLOCK_LINUX) !== 0,
+        },
+        cloexec: (flags & O_CLOEXEC_LINUX) !== 0,
+      });
+      this.setRet(cpu, fd);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // timerfd_create (85): in-memory virtual timer fd (precedent: Linux timerfd_create(2), native/guest-exec.c)
+    if (nr === 85) {
+      const clkId: number = cpu.getRegLo(0, false) | 0;
+      const flags: number = cpu.getRegLo(1, false);
+      if (clkId !== 0 && clkId !== 1) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      if ((flags & ~(O_NONBLOCK_LINUX | O_CLOEXEC_LINUX)) !== 0) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      const fd: number = this.allocLowestFd(3);
+      if (fd < 0) { this.setRet(cpu, fd); return SYS_RESULT_CONTINUE; }
+      this.fds.set(fd, {
+        kind: "timerfd",
+        timerfd: {
+          clockId: clkId,
+          nonBlock: (flags & O_NONBLOCK_LINUX) !== 0,
+          armed: false,
+          nextExpireMs: 0,
+          intervalMs: 0,
+          expirations: 0,
+        },
+        cloexec: (flags & O_CLOEXEC_LINUX) !== 0,
+      });
+      this.setRet(cpu, fd);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // timerfd_settime (86) (precedent: Linux timerfd_settime(2), native/guest-exec.c)
+    if (nr === 86) {
+      const entry = this.fds.get(a0Signed);
+      if (entry === undefined) { this.setRet(cpu, -EBADF); return SYS_RESULT_CONTINUE; }
+      if (entry.kind !== "timerfd") { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+      const flags: number = cpu.getRegLo(1, false);
+      if ((flags & ~TFD_TIMER_ABSTIME) !== 0) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (a2 === 0) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
+      const intParsed: ParsedTimespec = this.parseTimespecMs(mem, a2, false);
+      if (!intParsed.ok) { this.setRet(cpu, -intParsed.errno); return SYS_RESULT_CONTINUE; }
+      const isAbs: boolean = (flags & TFD_TIMER_ABSTIME) !== 0;
+      const valParsed: ParsedTimespec = this.parseTimespecMs(mem, a2 + 16, isAbs);
+      if (!valParsed.ok) { this.setRet(cpu, -valParsed.errno); return SYS_RESULT_CONTINUE; }
+      const tf = entry.timerfd;
+      const nowMs: number = this.refreshTimerFd(tf);
+      if (a3 !== 0) {
+        const oldBuf = new Uint8Array(32);
+        writeTimespecMs(oldBuf, 0, tf.intervalMs);
+        const remMs: number = tf.armed ? (tf.nextExpireMs > nowMs ? tf.nextExpireMs - nowMs : 0) : 0;
+        writeTimespecMs(oldBuf, 16, remMs);
+        if (!mem.writeGuestBytes(a3, oldBuf, 32)) {
+          this.setRet(cpu, -EFAULT);
+          return SYS_RESULT_CONTINUE;
+        }
+      }
+      tf.expirations = 0;
+      if (valParsed.ms === 0) {
+        tf.armed = false;
+        tf.nextExpireMs = 0;
+        tf.intervalMs = 0;
+      } else {
+        tf.armed = true;
+        tf.intervalMs = intParsed.ms;
+        tf.nextExpireMs = isAbs ? valParsed.ms : nowMs + valParsed.ms;
+      }
+      this.setRet(cpu, 0);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // timerfd_gettime (87) (precedent: Linux timerfd_gettime(2), native/guest-exec.c)
+    if (nr === 87) {
+      const entry = this.fds.get(a0Signed);
+      if (entry === undefined) { this.setRet(cpu, -EBADF); return SYS_RESULT_CONTINUE; }
+      if (entry.kind !== "timerfd") { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+      const tf = entry.timerfd;
+      const nowMs: number = this.refreshTimerFd(tf);
+      const outBuf = new Uint8Array(32);
+      writeTimespecMs(outBuf, 0, tf.intervalMs);
+      const remMs: number = tf.armed ? (tf.nextExpireMs > nowMs ? tf.nextExpireMs - nowMs : 0) : 0;
+      writeTimespecMs(outBuf, 16, remMs);
+      this.setRet(cpu, mem.writeGuestBytes(a1, outBuf, 32) ? 0 : -EFAULT);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // ppoll (73): bounded in-memory fd polling with virtual timer/timeout integration (precedent: Linux ppoll(2), native/guest-exec.c)
+    if (nr === 73) {
+      if (cpu.getRegHi(1, false) !== 0 || a1 > MAX_POLL_FDS) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      const nfds: number = a1;
+      const sigsetsize: number = u64ToAddr(cpu.getRegLo(4, false), cpu.getRegHi(4, false));
+      if (a3 !== 0) {
+        if (sigsetsize !== 8) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+        if (mem.readGuestBytes(a3, 8, 8) === null) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
+      }
+      let waitMs: number = -1;
+      if (a2 !== 0) {
+        const parsedTmo: ParsedTimespec = this.parseTimespecMs(mem, a2, false);
+        if (!parsedTmo.ok) { this.setRet(cpu, -parsedTmo.errno); return SYS_RESULT_CONTINUE; }
+        waitMs = parsedTmo.ms;
+      }
+      const byteLen: number = nfds * 8;
+      let rawFds: Uint8Array = new Uint8Array(0);
+      if (nfds > 0) {
+        const readRes = mem.readGuestBytes(a0, byteLen, MAX_POLL_FDS * 8);
+        if (readRes === null || !mem.canWriteRange(a0, byteLen)) {
+          this.setRet(cpu, -EFAULT);
+          return SYS_RESULT_CONTINUE;
+        }
+        rawFds = readRes;
+      }
+      const outBuf = new Uint8Array(byteLen);
+      for (let i = 0; i < byteLen; i++) outBuf[i] = rawFds[i] as number;
+
+      const evalPoll = (): number => {
+        let ready: number = 0;
+        for (let i = 0; i < nfds; i++) {
+          const off: number = i * 8;
+          const pfd: number = getU32Le(rawFds, off) | 0;
+          const reqEvents: number = getU16Le(rawFds, off + 4);
+          let revents: number = 0;
+          if (pfd >= 0) {
+            if (!this.fds.has(pfd)) {
+              revents = POLLNVAL;
+            } else {
+              const mask: number = this.pollFdReadiness(pfd, 0);
+              revents = (mask & (reqEvents | POLLERR | POLLHUP | POLLNVAL)) & 0xffff;
+            }
+          }
+          putU16Le(outBuf, off + 6, revents);
+          if (revents !== 0) ready++;
+        }
+        return ready;
+      };
+
+      let readyCount: number = evalPoll();
+      if (readyCount === 0) {
+        let bestTimerMs: number = -1;
+        for (let i = 0; i < nfds; i++) {
+          const off: number = i * 8;
+          const pfd: number = getU32Le(rawFds, off) | 0;
+          const reqEvents: number = getU16Le(rawFds, off + 4);
+          if (pfd < 0 || (reqEvents & (POLLIN | POLLRDNORM)) === 0) continue;
+          const dt: number = this.earliestTimerWaitMs(pfd, 0);
+          if (dt >= 0 && (bestTimerMs < 0 || dt < bestTimerMs)) {
+            bestTimerMs = dt;
+          }
+        }
+        if (bestTimerMs >= 0 && (waitMs < 0 || bestTimerMs <= waitMs)) {
+          const effectiveNowMs: number = Date.now() + this.blockedMs;
+          if (bestTimerMs > 0 && this.wallDeadlineMs > 0 && effectiveNowMs + bestTimerMs >= this.wallDeadlineMs) {
+            return SYS_RESULT_TIMEOUT;
+          }
+          this.blockedMs += bestTimerMs;
+          readyCount = evalPoll();
+        } else if (waitMs < 0) {
+          return SYS_RESULT_TIMEOUT;
+        } else if (waitMs > 0) {
+          const effectiveNowMs: number = Date.now() + this.blockedMs;
+          if (this.wallDeadlineMs > 0 && effectiveNowMs + waitMs >= this.wallDeadlineMs) {
+            return SYS_RESULT_TIMEOUT;
+          }
+          this.blockedMs += waitMs;
+        }
+      }
+      if (byteLen > 0 && !mem.writeGuestBytes(a0, outBuf, byteLen)) {
+        this.setRet(cpu, -EFAULT);
+        return SYS_RESULT_CONTINUE;
+      }
+      this.setRet(cpu, readyCount);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // epoll_create1 (20): in-memory epoll instance (precedent: Linux epoll_create1(2), native/guest-exec.c)
+    if (nr === 20) {
+      const flags: number = cpu.getRegLo(0, false);
+      if ((flags & ~O_CLOEXEC_LINUX) !== 0) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      const fd: number = this.allocLowestFd(3);
+      if (fd < 0) { this.setRet(cpu, fd); return SYS_RESULT_CONTINUE; }
+      this.fds.set(fd, {
+        kind: "epoll",
+        epoll: { entries: new Map<number, EpollWatchEntry>() },
+        cloexec: (flags & O_CLOEXEC_LINUX) !== 0,
+      });
+      this.setRet(cpu, fd);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // epoll_ctl (21): AArch64 16-byte struct epoll_event { u32 events; u32 pad; u64 data; } (precedent: Linux epoll_ctl(2), src/xplat/linux-arm64-shim.ts)
+    if (nr === 21) {
+      const epEntry = this.fds.get(a0Signed);
+      if (epEntry === undefined) { this.setRet(cpu, -EBADF); return SYS_RESULT_CONTINUE; }
+      if (epEntry.kind !== "epoll") { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+      const op: number = cpu.getRegLo(1, false) | 0;
+      const targetFd: number = cpu.getRegLo(2, false) | 0;
+      const targetEntry = this.fds.get(targetFd);
+      if (targetEntry === undefined) { this.setRet(cpu, -EBADF); return SYS_RESULT_CONTINUE; }
+      if (targetFd === a0Signed) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+      if (targetEntry.kind === "file" || targetEntry.kind === "dir") {
+        this.setRet(cpu, -EPERM);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (op === EPOLL_CTL_DEL) {
+        if (!epEntry.epoll.entries.has(targetFd)) {
+          this.setRet(cpu, -ENOENT);
+          return SYS_RESULT_CONTINUE;
+        }
+        epEntry.epoll.entries.delete(targetFd);
+        this.setRet(cpu, 0);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (op !== EPOLL_CTL_ADD && op !== EPOLL_CTL_MOD) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      const evRaw = mem.readGuestBytes(a3, 16, 16);
+      if (evRaw === null) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
+      const events: number = getU32Le(evRaw, 0);
+      const dataLo: number = getU32Le(evRaw, 8);
+      const dataHi: number = getU32Le(evRaw, 12);
+      if (op === EPOLL_CTL_ADD) {
+        if (epEntry.epoll.entries.has(targetFd)) {
+          this.setRet(cpu, -EEXIST);
+          return SYS_RESULT_CONTINUE;
+        }
+        if (epEntry.epoll.entries.size >= MAX_GUEST_FDS) {
+          this.setRet(cpu, -ENOSPC);
+          return SYS_RESULT_CONTINUE;
+        }
+        if (targetEntry.kind === "epoll" && this.epollContains(targetEntry.epoll, a0Signed, 0)) {
+          this.setRet(cpu, -ELOOP);
+          return SYS_RESULT_CONTINUE;
+        }
+        epEntry.epoll.entries.set(targetFd, {
+          fd: targetFd,
+          events,
+          dataLo,
+          dataHi,
+          disabled: false,
+        });
+        this.setRet(cpu, 0);
+        return SYS_RESULT_CONTINUE;
+      }
+      // EPOLL_CTL_MOD
+      if (!epEntry.epoll.entries.has(targetFd)) {
+        this.setRet(cpu, -ENOENT);
+        return SYS_RESULT_CONTINUE;
+      }
+      epEntry.epoll.entries.set(targetFd, {
+        fd: targetFd,
+        events,
+        dataLo,
+        dataHi,
+        disabled: false,
+      });
+      this.setRet(cpu, 0);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // epoll_pwait (22) / epoll_pwait2 (441): AArch64 16-byte struct epoll_event (precedent: Linux epoll_pwait2(2), native/guest-exec.c)
+    if (nr === 22 || nr === 441) {
+      const epEntry = this.fds.get(a0Signed);
+      if (epEntry === undefined) { this.setRet(cpu, -EBADF); return SYS_RESULT_CONTINUE; }
+      if (epEntry.kind !== "epoll") { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+      const maxEvents: number = cpu.getRegLo(2, false) | 0;
+      if (maxEvents <= 0 || maxEvents > MAX_EPOLL_EVENTS) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      const sigmaskAddr: number = u64ToAddr(cpu.getRegLo(4, false), cpu.getRegHi(4, false));
+      const sigsetsize: number = u64ToAddr(cpu.getRegLo(5, false), cpu.getRegHi(5, false));
+      if (sigmaskAddr !== 0) {
+        if (sigsetsize !== 8) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+        if (mem.readGuestBytes(sigmaskAddr, 8, 8) === null) {
+          this.setRet(cpu, -EFAULT);
+          return SYS_RESULT_CONTINUE;
+        }
+      }
+      let timeoutMs: number = -1;
+      if (nr === 22) {
+        timeoutMs = cpu.getRegLo(3, false) | 0;
+      } else if (a3 !== 0) {
+        const parsedTmo: ParsedTimespec = this.parseTimespecMs(mem, a3, false);
+        if (!parsedTmo.ok) { this.setRet(cpu, -parsedTmo.errno); return SYS_RESULT_CONTINUE; }
+        timeoutMs = parsedTmo.ms;
+      }
+      if (!mem.canWriteRange(a1, maxEvents * 16)) {
+        this.setRet(cpu, -EFAULT);
+        return SYS_RESULT_CONTINUE;
+      }
+      const outBuf = new Uint8Array(maxEvents * 16);
+      const collectReady = (): number => {
+        let count: number = 0;
+        for (const watch of epEntry.epoll.entries.values()) {
+          if (count >= maxEvents) break;
+          if (watch.disabled) continue;
+          const rawMask: number = this.pollFdReadiness(watch.fd, 0);
+          const revents: number = (rawMask & ((watch.events & 0xffff) | POLLERR | POLLHUP)) >>> 0;
+          if (revents !== 0) {
+            const off: number = count * 16;
+            putU32Le(outBuf, off, revents);
+            putU32Le(outBuf, off + 4, 0);
+            putU32Le(outBuf, off + 8, watch.dataLo);
+            putU32Le(outBuf, off + 12, watch.dataHi);
+            if ((watch.events & EPOLLONESHOT) !== 0) {
+              watch.disabled = true;
+            }
+            count++;
+          }
+        }
+        return count;
+      };
+
+      let readyCount: number = collectReady();
+      if (readyCount === 0) {
+        const bestTimerMs: number = this.earliestTimerWaitMs(a0Signed, 0);
+        if (bestTimerMs >= 0 && (timeoutMs < 0 || bestTimerMs <= timeoutMs)) {
+          const effectiveNowMs: number = Date.now() + this.blockedMs;
+          if (bestTimerMs > 0 && this.wallDeadlineMs > 0 && effectiveNowMs + bestTimerMs >= this.wallDeadlineMs) {
+            return SYS_RESULT_TIMEOUT;
+          }
+          this.blockedMs += bestTimerMs;
+          readyCount = collectReady();
+        } else if (timeoutMs < 0) {
+          return SYS_RESULT_TIMEOUT;
+        } else if (timeoutMs > 0) {
+          const effectiveNowMs: number = Date.now() + this.blockedMs;
+          if (this.wallDeadlineMs > 0 && effectiveNowMs + timeoutMs >= this.wallDeadlineMs) {
+            return SYS_RESULT_TIMEOUT;
+          }
+          this.blockedMs += timeoutMs;
+        }
+      }
+      if (readyCount > 0 && !mem.writeGuestBytes(a1, outBuf, readyCount * 16)) {
+        this.setRet(cpu, -EFAULT);
+        return SYS_RESULT_CONTINUE;
+      }
+      this.setRet(cpu, readyCount);
       return SYS_RESULT_CONTINUE;
     }
 
