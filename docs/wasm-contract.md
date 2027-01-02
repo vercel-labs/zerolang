@@ -235,7 +235,16 @@ This build implements:
   tail-call edges participate in the unified call graph (`internallyCalled`, entry ABI eligibility,
   start-function reachability, cumulative `memory.grow` accounting, and acyclicity), so verified
   modules accept acyclic sibling/handoff tail calls while refusing cyclic tail recursion and
-  threaded dispatch loops (`call-cycle`). Functional proofs currently refuse tail calls with
+  threaded dispatch loops (`call-cycle`) by default. When `--recursion <paramIdx>:<maxDepth>[,hi=<idx>][,max-measure=<N>][,max-work=<N>]`
+  is explicitly supplied, `verify-wasm-leaf` certifies bounded recursion across direct and resolved
+  indirect calls (tracking caller locals and branch guards, preserving unrelated stack values across
+  `0xfc`/`0xfd`/`0xfe` opcodes via exact stack arity, supporting `hi - lo` interval measures and
+  `div_u`/`shr_u` logarithmic activation bounds counting the base activation, and permitting
+  branching tree recursion only under an explicit `max-work` invocation budget). Under
+  `--wasm-features tail-call`, an SCC whose every intra-SCC edge is `return_call` or
+  `return_call_indirect` qualifies for O(1) call-stack depth while still requiring full termination
+  and entry-bound proofs; any mixed `call`/`return_call` cycle remains subject to `profile.maxCallDepth`.
+  Functional proofs currently refuse tail calls with
   `prove-unmodeled-insn`, and constant-time proofs (`--mode side-channel` and `--mode full` with
   secrets) refuse tail calls with `ct-tail-call-unsupported`.
 - Opt-in WebAssembly Wide Arithmetic (`--wasm-features wide-arithmetic`): disabled by default across
