@@ -392,10 +392,13 @@
       "files": {
         "intent.md": "sha256:887da365b99cdeb0d749ed7c5fa99ee52cce2a956065ada57464bf51afe3fe8b",
         "wasm32/code.hex": "sha256:8866af9ba2bd6352fc3f2afbfa32bbbf12959583a630b1f75c1c7597056061ad",
+        "wasm32/proof.json": "sha256:33d4d0cdf211a51eae2929436390d0e91735cc636d2c78d8e1b7b6aac7dbe4dd",
+        "wasm32/spec.json": "sha256:dcf10cb8366ab0f9fb849a47b56c34f4fe997d118e31371525d71bdaa77fe87d",
         "wasm32/tests/public.json": "sha256:37cd67130b4f6c6dfaae6feed390b4512c8aac501d75190d117bd465949fafae"
       },
-      "bundle_digest": "sha256:cd76a69f1ba26cc0519a421c28289101777acc1195498f0282553d4b71f2f9ed",
-      "tests_digest": "sha256:9cea8065afc470285994493b6423290b9678263f96af5cc5a766149ce8427dea"
+      "bundle_digest": "sha256:68162aa6e6b575ac78dade8ab9d3bcbc19915ffd0a777673623ced3ee0034cd7",
+      "tests_digest": "sha256:9cea8065afc470285994493b6423290b9678263f96af5cc5a766149ce8427dea",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint dst/src/params): status in {-1, 0}, npixels == 0 -> 0 + mem_unchanged_all, OOB -> -1 + mem_unchanged_all, exact 1x1 5-tap radial-blur witness (w=h=1, cx=cy=str=0, src[0]=100 -> dst[0]=100), and termination of pixel/tap loops; arbitrary centers, strengths, and image sizes are additionally verified by the concrete test suite."
     }
   }
 }
