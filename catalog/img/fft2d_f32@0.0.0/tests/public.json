@@ -1,0 +1,197 @@
+{
+  "schema": "zerolang-cases-v1",
+  "cases": [
+    {
+      "name": "fwd_2x2_dc",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "0000803f000000000000803f000000000000803f000000000000803f00000000"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 32,
+        "width": 2,
+        "height": 2,
+        "inverse": 0
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "data": "0000804000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "inv_2x2_dc",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "0000804000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 32,
+        "width": 2,
+        "height": 2,
+        "inverse": 1
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "data": "0000803f000000000000803f000000000000803f000000000000803f00000000"
+      }
+    },
+    {
+      "name": "fwd_4x4_ramp",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "0000c0bf000000bf000080bf000080be000000bf00000000000000000000803e0000003f0000003f0000803f000000bf0000c03f000080be0000c0bf00000000000080bf0000803e000000bf0000003f00000000000000bf0000003f000080be0000803f000000000000c03f0000803e0000c0bf0000003f000080bf000000bf"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 128,
+        "width": 4,
+        "height": 4,
+        "inverse": 0
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "data": "000020c0000000bf00000000000020c0000000bf0000003f000080bf00006040000020c0000000c0000000000000604000000000000060c0000020400000803f0000b0c0000000bf000060c00000e040000060c0000020c0000060c00000e0c00000c0bf0000803f000020c00000c0c0000000000000604000000000000060c0"
+      }
+    },
+    {
+      "name": "inv_4x4_ramp",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "000020c0000000bf00000000000020c0000000bf0000003f000080bf00006040000020c0000000c0000000000000604000000000000060c0000020400000803f0000b0c0000000bf000060c00000e040000060c0000020c0000060c00000e0c00000c0bf0000803f000020c00000c0c0000000000000604000000000000060c0"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 128,
+        "width": 4,
+        "height": 4,
+        "inverse": 1
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "data": "0000c0bf000000bf000080bf000080be000000bf00000000000000000000803e0000003f0000003f0000803f000000bf0000c03f000080be0000c0bf00000000000080bf0000803e000000bf0000003f00000000000000bf0000003f000080be0000803f000000000000c03f0000803e0000c0bf0000003f000080bf000000bf"
+      }
+    },
+    {
+      "name": "fwd_8x4_rect",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "0000803f00000000a7ca6b3f6d4e973e5f5b323f698c103ff586b93e1d88483fd633efbc1d9a6e3f3311d5bed55b7f3fd6c53cbf144e793f7c3571bf4afb5c3f3f907fbf28eb2c3ff69165bf89d1da3e305527bfc381103ebc5a9dbe168821beab32b33d0a92e2be6be1ef3e711130bf7c8b463f971f5fbfb8cd753f6a3f7abf5e417e3fa5047fbfd5905e3f31026dbfe9bc1b3fe5d345bf21a5803ebaf90cbff6fd14be8c0f8fbe1af004bf4ebd893ccba34fbf59829f3e5a8f79bfa114143f81147cbfd12d4b3f64cd56bfc420703faa9c0fbf89a07f3f6bfe46beb34a783f82e04f3efec65a3f6e7b113f5ab8293fd006583f3201d33e19777c3ff6e1fe3d"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 256,
+        "width": 8,
+        "height": 4,
+        "inverse": 0
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "data": "aea9153f2ee6d44060ae513de8ce91bf40e4643d802e70be8030bc3c80d7c2bd00e421bc40a580bd809e51bda0adaabd20a201be58fa51bee00ae4bec05086bf030ae2c0b6d509411aea4e407c0801c055eea43f802850bed4224b3ffc5b443e0b6c053fbc9dc23e040a9c3e5cf4ff3ec875ae3d29300e3f407d5bbdc039643d0d96d53f2ad688bf42911dc0d7a57ec1ee62be3f7691ddc0973d3f401f068ac0acd18140a68625c05f1aa540ac125fbf5a97da40cc16d73f27474141926d2441a2b203417821ee40003decbe44c5bf3e68bb4cbeb0cf183f289bb5bed726033f67420cbfe431c93e465e50bfc838633e182eaabf3883f0bd038261c032fac7bf"
+      }
+    },
+    {
+      "name": "inv_8x4_rect",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "aea9153f2ee6d44060ae513de8ce91bf40e4643d802e70be8030bc3c80d7c2bd00e421bc40a580bd809e51bda0adaabd20a201be58fa51bee00ae4bec05086bf030ae2c0b6d509411aea4e407c0801c055eea43f802850bed4224b3ffc5b443e0b6c053fbc9dc23e040a9c3e5cf4ff3ec875ae3d29300e3f407d5bbdc039643d0d96d53f2ad688bf42911dc0d7a57ec1ee62be3f7691ddc0973d3f401f068ac0acd18140a68625c05f1aa540ac125fbf5a97da40cc16d73f27474141926d2441a2b203417821ee40003decbe44c5bf3e68bb4cbeb0cf183f289bb5bed726033f67420cbfe431c93e465e50bfc838633e182eaabf3883f0bd038261c032fac7bf"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 256,
+        "width": 8,
+        "height": 4,
+        "inverse": 1
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "data": "feff7f3f00000000a8ca6b3f704e973e5e5b323f698c103ff386b93e1e88483fd833efbc1e9a6e3f3311d5bed45b7f3fd8c53cbf144e793f7c3571bf4bfb5c3f3f907fbf28eb2c3ff69165bf8ad1da3e2f5527bfc681103ebd5a9dbe148821beaa32b33d0c92e2be6be1ef3e701130bf7c8b463f981f5fbfb8cd753f6a3f7abf5e417e3fa6047fbfd6905e3f30026dbfeabc1b3fe5d345bf23a5803ebaf90cbffbfd14be8c0f8fbe1cf004bf30bd893ccca34fbf5c829f3e588f79bfa114143f81147cbfd22d4b3f64cd56bfc320703fa99c0fbf88a07f3f6afe46beb34a783f85e04f3efec65a3f6e7b113f5ab8293fd006583f3001d33e18777c3ff0e1fe3d"
+      }
+    },
+    {
+      "name": "err_non_pow2_w6",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 192,
+        "width": 6,
+        "height": 4,
+        "inverse": 0
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_short_buf",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 32,
+        "width": 4,
+        "height": 4,
+        "inverse": 0
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_bad_inv",
+      "buffers": [
+        {
+          "name": "data",
+          "hex": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "data": "data",
+        "data_bytes": 32,
+        "width": 2,
+        "height": 2,
+        "inverse": 2
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    }
+  ]
+}

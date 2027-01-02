@@ -1,0 +1,202 @@
+; audio/sinc_kaiser_taps_f32@0.0.0 — linux-x86_64 (zerolang-simd-v1)
+; rdi=params (16 B: u32 num_taps, f32 fc, f32 beta, u32 flags), rsi=out_taps, rdx=out_bytes -> rax (0/-1)
+0000: 53                            ; push rbx
+0001: 55                            ; push rbp
+0002: 41 54                         ; push r12
+; Validate out_bytes <= 4096 && out_bytes >= 12
+0004: 48 81 fa 00 10 00 00          ; cmp rdx, 4096
+000b: 0f 87 3f 03 00 00             ; ja ret_err ; -> 0x350
+0011: 48 83 fa 0c                   ; cmp rdx, 12
+0015: 0f 82 35 03 00 00             ; jb ret_err ; -> 0x350
+; Load params: r8=num_taps, r9=flags, xmm8=f64(fc), xmm9=f64(beta)
+001b: 44 8b 07                      ; mov r8d, dword [rdi]
+001e: 44 8b 4f 0c                   ; mov r9d, dword [rdi+12]
+0022: f3 44 0f 5a 47 04             ; cvtss2sd xmm8, dword [rdi+4] ; fc
+0028: f3 44 0f 5a 4f 08             ; cvtss2sd xmm9, dword [rdi+8] ; beta
+; Check num_taps in [3..1023] odd, flags <= 1, num_taps*4 <= out_bytes
+002e: 49 83 f8 03                   ; cmp r8, 3
+0032: 0f 82 18 03 00 00             ; jb ret_err ; -> 0x350
+0038: 49 81 f8 ff 03 00 00          ; cmp r8, 1023
+003f: 0f 87 0b 03 00 00             ; ja ret_err ; -> 0x350
+0045: 41 f7 c0 01 00 00 00          ; test r8d, 1
+004c: 0f 84 fe 02 00 00             ; jz ret_err ; -> 0x350
+0052: 49 83 f9 01                   ; cmp r9, 1
+0056: 0f 87 f4 02 00 00             ; ja ret_err ; -> 0x350
+005c: 4c 89 c0                      ; mov rax, r8
+005f: 48 c1 e0 02                   ; shl rax, 2
+0063: 48 39 d0                      ; cmp rax, rdx
+0066: 0f 87 e4 02 00 00             ; ja ret_err ; -> 0x350
+; NaN-safe float checks: fc > 0.0, 0.5 > fc, beta >= 0.0, beta <= 14.0
+006c: 66 0f ef c0                   ; pxor xmm0, xmm0 ; 0.0
+0070: 66 44 0f 2e c0                ; ucomisd xmm8, xmm0 ; fc > 0.0?
+0075: 0f 86 d5 02 00 00             ; jbe ret_err ; -> 0x350
+007b: 48 b8 00 00 00 00 00 00 e0 3f ; mov rax, 0x3fe0000000000000 ; 0.5
+0085: 66 48 0f 6e c8                ; movq xmm1, rax
+008a: 66 41 0f 2e c8                ; ucomisd xmm1, xmm8 ; 0.5 > fc?
+008f: 0f 86 bb 02 00 00             ; jbe ret_err ; -> 0x350
+0095: 66 44 0f 2e c8                ; ucomisd xmm9, xmm0 ; beta >= 0.0?
+009a: 0f 82 b0 02 00 00             ; jb ret_err ; -> 0x350
+00a0: 0f 8a aa 02 00 00             ; jp ret_err ; -> 0x350
+00a6: 48 b8 00 00 00 00 00 00 2c 40 ; mov rax, 0x402c000000000000 ; 14.0
+00b0: 66 48 0f 6e c8                ; movq xmm1, rax
+00b5: 66 44 0f 2e c9                ; ucomisd xmm9, xmm1 ; beta <= 14.0?
+00ba: 0f 87 90 02 00 00             ; ja ret_err ; -> 0x350
+00c0: 0f 8a 8a 02 00 00             ; jp ret_err ; -> 0x350
+; xmm10 = beta*beta*0.25, xmm11 = 1.0, xmm12 = pi, xmm13 = inv_i0_beta, xmm14 = half_d, xmm15 = sum
+00c6: 48 b8 00 00 00 00 00 00 d0 3f ; mov rax, 0x3fd0000000000000 ; 0.25
+00d0: 66 4c 0f 6e d0                ; movq xmm10, rax
+00d5: f2 45 0f 59 d1                ; mulsd xmm10, xmm9
+00da: f2 45 0f 59 d1                ; mulsd xmm10, xmm9 ; xmm10 = beta*beta*0.25
+00df: 48 b8 00 00 00 00 00 00 f0 3f ; mov rax, 0x3ff0000000000000 ; 1.0
+00e9: 66 4c 0f 6e d8                ; movq xmm11, rax ; 1.0
+00ee: 48 b8 18 2d 44 54 fb 21 09 40 ; mov rax, 0x400921fb54442d18 ; pi
+00f8: 66 4c 0f 6e e0                ; movq xmm12, rax ; pi
+; Compute I0(beta): xmm2=acc=1.0, xmm3=term=1.0, rcx=k=1..30
+00fd: f2 41 0f 10 d3                ; movsd xmm2, xmm11
+0102: f2 41 0f 10 db                ; movsd xmm3, xmm11
+0107: b9 01 00 00 00                ; mov ecx, 1
+010c: 48 83 f9 1f                   ; i0b_lp: cmp rcx, 31
+0110: 73 1e                         ; jae i0b_dn ; -> 0x130
+0112: f2 41 0f 59 da                ; mulsd xmm3, xmm10
+0117: 48 89 c8                      ; mov rax, rcx
+011a: 48 0f af c0                   ; imul rax, rax ; k*k
+011e: f2 48 0f 2a c0                ; cvtsi2sd xmm0, rax
+0123: f2 0f 5e d8                   ; divsd xmm3, xmm0
+0127: f2 0f 58 d3                   ; addsd xmm2, xmm3
+012b: 48 ff c1                      ; inc rcx
+012e: eb dc                         ; jmp i0b_lp ; -> 0x10c
+0130: f2 45 0f 10 eb                ; i0b_dn: movsd xmm13, xmm11
+0135: f2 44 0f 5e ea                ; divsd xmm13, xmm2 ; xmm13 = inv_i0_beta
+; r10 = half = (num_taps - 1) >> 1, xmm14 = f64(half), xmm15 = sum = 0.0
+013a: 4d 8d 50 ff                   ; lea r10, [r8-1]
+013e: 49 d1 ea                      ; shr r10, 1
+0141: f2 4d 0f 2a f2                ; cvtsi2sd xmm14, r10
+0146: 66 45 0f ef ff                ; pxor xmm15, xmm15 ; sum = 0.0
+; === MAIN TAP LOOP r11 = i = 0 .. num_taps - 1 ===
+014b: 45 31 db                      ; xor r11d, r11d
+014e: 4d 39 c3                      ; tap_lp: cmp r11, r8
+0151: 0f 83 ab 01 00 00             ; jae tap_dn ; -> 0x302
+0157: 49 81 fb 00 04 00 00          ; cmp r11, 1024
+015e: 0f 83 9e 01 00 00             ; jae tap_dn ; -> 0x302
+0164: 4d 39 d3                      ; cmp r11, r10 ; i == half?
+0167: 0f 85 0f 00 00 00             ; jne tap_nz ; -> 0x17c
+016d: f2 41 0f 10 c0                ; movsd xmm0, xmm8 ; h = 2.0 * fc
+0172: f2 41 0f 58 c0                ; addsd xmm0, xmm8
+0177: e9 5c 01 00 00                ; jmp tap_st ; -> 0x2d8
+; d (xmm4) = f64(i) - half_d
+017c: f2 49 0f 2a e3                ; tap_nz: cvtsi2sd xmm4, r11
+0181: f2 41 0f 5c e6                ; subsd xmm4, xmm14 ; d
+; u = d / half_d; r2 = max(0.0, 1.0 - u*u); q_arg (xmm5) = beta*beta*0.25 * r2
+0186: f2 0f 10 c4                   ; movsd xmm0, xmm4
+018a: f2 41 0f 5e c6                ; divsd xmm0, xmm14 ; u
+018f: f2 0f 59 c0                   ; mulsd xmm0, xmm0 ; u*u
+0193: f2 41 0f 10 eb                ; movsd xmm5, xmm11 ; 1.0
+0198: f2 0f 5c e8                   ; subsd xmm5, xmm0 ; 1 - u*u
+019c: 66 0f ef c0                   ; pxor xmm0, xmm0
+01a0: f2 0f 5f e8                   ; maxsd xmm5, xmm0 ; max(0, 1-u^2)
+01a4: f2 41 0f 59 ea                ; mulsd xmm5, xmm10 ; q_arg = beta*beta*0.25 * max(0, 1-u^2)
+; I0(arg): xmm2=acc=1.0, xmm3=term=1.0, rcx=k=1..30
+01a9: f2 41 0f 10 d3                ; movsd xmm2, xmm11
+01ae: f2 41 0f 10 db                ; movsd xmm3, xmm11
+01b3: b9 01 00 00 00                ; mov ecx, 1
+01b8: 48 83 f9 1f                   ; i0t_lp: cmp rcx, 31
+01bc: 73 1d                         ; jae i0t_dn ; -> 0x1db
+01be: f2 0f 59 dd                   ; mulsd xmm3, xmm5
+01c2: 48 89 c8                      ; mov rax, rcx
+01c5: 48 0f af c0                   ; imul rax, rax
+01c9: f2 48 0f 2a c0                ; cvtsi2sd xmm0, rax
+01ce: f2 0f 5e d8                   ; divsd xmm3, xmm0
+01d2: f2 0f 58 d3                   ; addsd xmm2, xmm3
+01d6: 48 ff c1                      ; inc rcx
+01d9: eb dd                         ; jmp i0t_lp ; -> 0x1b8
+01db: f2 41 0f 59 d5                ; i0t_dn: mulsd xmm2, xmm13 ; xmm2 = win
+; x = 2*fc*d (xmm0); q (rbx) = nearest_even(x); r (xmm5) = (x - f64(q)) * pi
+01e0: f2 41 0f 10 c0                ; movsd xmm0, xmm8
+01e5: f2 41 0f 58 c0                ; addsd xmm0, xmm8 ; 2*fc
+01ea: f2 0f 59 c4                   ; mulsd xmm0, xmm4 ; x = 2*fc*d
+01ee: f2 48 0f 2d d8                ; cvtsd2si rbx, xmm0 ; q = round-to-nearest-even(x)
+01f3: f2 48 0f 2a cb                ; cvtsi2sd xmm1, rbx ; f64(q)
+01f8: f2 0f 10 e8                   ; movsd xmm5, xmm0
+01fc: f2 0f 5c e9                   ; subsd xmm5, xmm1 ; x - q
+0200: f2 41 0f 59 ec                ; mulsd xmm5, xmm12 ; r = (x - q) * pi
+0205: f2 0f 10 cd                   ; movsd xmm1, xmm5
+0209: f2 0f 59 c9                   ; mulsd xmm1, xmm1 ; r2
+; 8-term Horner sin(r) in xmm0 using xmm7
+020d: 48 b8 1f b8 33 e7 f3 e7 6a bd ; mov rax, 0xbd6ae7f3e733b81f ; -1/15!
+0217: 66 48 0f 6e c0                ; movq xmm0, rax
+021c: 48 b8 09 6d a8 13 46 12 e6 3d ; mov rax, 0x3de6124613a86d09 ; +1/13!
+0226: 66 48 0f 6e f8                ; movq xmm7, rax
+022b: f2 0f 59 c1                   ; mulsd xmm0, xmm1
+022f: f2 0f 58 c7                   ; addsd xmm0, xmm7
+0233: 48 b8 e4 44 f5 67 45 e6 5a be ; mov rax, 0xbe5ae64567f544e4 ; -1/11!
+023d: 66 48 0f 6e f8                ; movq xmm7, rax
+0242: f2 0f 59 c1                   ; mulsd xmm0, xmm1
+0246: f2 0f 58 c7                   ; addsd xmm0, xmm7
+024a: 48 b8 34 c7 56 a5 e3 1d c7 3e ; mov rax, 0x3ec71de3a556c734 ; +1/9!
+0254: 66 48 0f 6e f8                ; movq xmm7, rax
+0259: f2 0f 59 c1                   ; mulsd xmm0, xmm1
+025d: f2 0f 58 c7                   ; addsd xmm0, xmm7
+0261: 48 b8 1a a0 01 1a a0 01 2a bf ; mov rax, 0xbf2a01a01a01a01a ; -1/7!
+026b: 66 48 0f 6e f8                ; movq xmm7, rax
+0270: f2 0f 59 c1                   ; mulsd xmm0, xmm1
+0274: f2 0f 58 c7                   ; addsd xmm0, xmm7
+0278: 48 b8 11 11 11 11 11 11 81 3f ; mov rax, 0x3f81111111111111 ; +1/5!
+0282: 66 48 0f 6e f8                ; movq xmm7, rax
+0287: f2 0f 59 c1                   ; mulsd xmm0, xmm1
+028b: f2 0f 58 c7                   ; addsd xmm0, xmm7
+028f: 48 b8 55 55 55 55 55 55 c5 bf ; mov rax, 0xbfc5555555555555 ; -1/3!
+0299: 66 48 0f 6e f8                ; movq xmm7, rax
+029e: f2 0f 59 c1                   ; mulsd xmm0, xmm1
+02a2: f2 0f 58 c7                   ; addsd xmm0, xmm7
+02a6: f2 0f 59 c1                   ; mulsd xmm0, xmm1
+02aa: f2 41 0f 58 c3                ; addsd xmm0, xmm11 ; +1.0
+02af: f2 0f 59 c5                   ; mulsd xmm0, xmm5 ; sin(r)
+; If q & 1 != 0: negate xmm0
+02b3: f6 c3 01                      ; test bl, 1
+02b6: 74 13                         ; jz sin_pos ; -> 0x2cb
+02b8: 48 b8 00 00 00 00 00 00 00 80 ; mov rax, 0x8000000000000000
+02c2: 66 48 0f 6e c8                ; movq xmm1, rax
+02c7: 66 0f 57 c1                   ; xorpd xmm0, xmm1 ; IEEE-754 fneg
+; h (xmm0) = (sin(z) / (pi * d)) * win
+02cb: f2 41 0f 59 e4                ; sin_pos: mulsd xmm4, xmm12 ; pi * d
+02d0: f2 0f 5e c4                   ; divsd xmm0, xmm4
+02d4: f2 0f 59 c2                   ; mulsd xmm0, xmm2 ; h
+; sum += h; store f32(h) to out_taps[i]
+02d8: f2 44 0f 58 f8                ; tap_st: addsd xmm15, xmm0
+02dd: f2 0f 5a c0                   ; cvtsd2ss xmm0, xmm0
+02e1: 4c 89 d8                      ; mov rax, r11
+02e4: 48 c1 e0 02                   ; shl rax, 2
+02e8: 48 8d 6a fc                   ; lea rbp, [rdx-4]
+02ec: 48 39 e8                      ; cmp rax, rbp
+02ef: 0f 87 5b 00 00 00             ; ja ret_err ; -> 0x350
+02f5: f3 0f 11 04 06                ; movss dword [rsi+rax], xmm0
+02fa: 49 ff c3                      ; inc r11
+02fd: e9 4c fe ff ff                ; jmp tap_lp ; -> 0x14e
+; === NORMALIZATION PASS (if flags == 0) ===
+0302: 4d 85 c9                      ; tap_dn: test r9, r9
+0305: 75 42                         ; jnz ret_ok ; -> 0x349
+0307: f2 41 0f 10 c3                ; movsd xmm0, xmm11 ; 1.0
+030c: f2 41 0f 5e c7                ; divsd xmm0, xmm15 ; 1.0 / sum
+0311: f2 0f 5a c0                   ; cvtsd2ss xmm0, xmm0 ; inv_sum_f
+0315: 45 31 db                      ; xor r11d, r11d
+0318: 4d 39 c3                      ; nr_lp: cmp r11, r8
+031b: 73 2c                         ; jae ret_ok ; -> 0x349
+031d: 49 81 fb 00 04 00 00          ; cmp r11, 1024
+0324: 73 23                         ; jae ret_ok ; -> 0x349
+0326: 4c 89 d8                      ; mov rax, r11
+0329: 48 c1 e0 02                   ; shl rax, 2
+032d: 48 8d 6a fc                   ; lea rbp, [rdx-4]
+0331: 48 39 e8                      ; cmp rax, rbp
+0334: 77 1a                         ; ja ret_err ; -> 0x350
+0336: f3 0f 10 0c 06                ; movss xmm1, dword [rsi+rax]
+033b: f3 0f 59 c8                   ; mulss xmm1, xmm0
+033f: f3 0f 11 0c 06                ; movss dword [rsi+rax], xmm1
+0344: 49 ff c3                      ; inc r11
+0347: eb cf                         ; jmp nr_lp ; -> 0x318
+0349: 31 c0                         ; ret_ok: xor eax, eax
+034b: 41 5c                         ; ret_cmn: pop r12
+034d: 5d                            ; pop rbp
+034e: 5b                            ; pop rbx
+034f: c3                            ; ret
+0350: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
+0357: eb f2                         ; jmp ret_cmn ; -> 0x34b

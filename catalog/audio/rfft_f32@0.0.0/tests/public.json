@@ -1,0 +1,242 @@
+{
+  "schema": "zerolang-cases-v1",
+  "cases": [
+    {
+      "name": "fwd_n4_dc",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "0000803f0000803f0000803f0000803f"
+        },
+        {
+          "name": "dst",
+          "hex": "000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 16,
+        "dst": "dst",
+        "dst_bytes": 24,
+        "n": 4,
+        "inverse": 0
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "dst": "000080400000000000000000000000800000000000000000"
+      }
+    },
+    {
+      "name": "inv_n4_dc",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "000080400000000000000000000000800000000000000000"
+        },
+        {
+          "name": "dst",
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 24,
+        "dst": "dst",
+        "dst_bytes": 16,
+        "n": 4,
+        "inverse": 1
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "dst": "0000803f0000803f0000803f0000803f"
+      }
+    },
+    {
+      "name": "fwd_n8_ramp",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "0000803f000000bf000000400000803e0000c0bf0000403f0000003f000080bf"
+        },
+        {
+          "name": "dst",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 32,
+        "dst": "dst",
+        "dst_bytes": 40,
+        "n": 8,
+        "inverse": 0
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "dst": "0000c03f00000000a0733b3f0000c0bf000040c0000080bf8c9188400000c03f0000204000000000"
+      }
+    },
+    {
+      "name": "inv_n8_ramp",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "0000c03f00000000a0733b3f0000c0bf000040c0000080bf8c9188400000c03f0000204000000000"
+        },
+        {
+          "name": "dst",
+          "hex": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 40,
+        "dst": "dst",
+        "dst_bytes": 32,
+        "n": 8,
+        "inverse": 1
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "dst": "0000803f000000bf000000400000803e0000c0bf0000403f0000003f000080bf"
+      }
+    },
+    {
+      "name": "fwd_n16_tone",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "0000803f3a39583fb6c387bf92bf8ebf0000003f99873b3ff304b53e2551a23d000080bf3a3958bfb6c3873f92bf8e3f000000bf99873bbff304b5be2551a2bd"
+        },
+        {
+          "name": "dst",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 64,
+        "dst": "dst",
+        "dst_bytes": 72,
+        "n": 16,
+        "inverse": 0
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "dst": "0000000000000000ba9e13340b5d1db40000000000000000ffffff4000000034000000000000008000000000feff7fc00000000000000000d0f59cb2f5a262340000000000000000"
+      }
+    },
+    {
+      "name": "inv_n16_tone",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "0000000000000000ba9e13340b5d1db40000000000000000ffffff4000000034000000000000008000000000feff7fc00000000000000000d0f59cb2f5a262340000000000000000"
+        },
+        {
+          "name": "dst",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 72,
+        "dst": "dst",
+        "dst_bytes": 64,
+        "n": 16,
+        "inverse": 1
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "dst": "0000803f3839583fb5c387bf91bf8ebf0000003f98873b3ff304b53e2051a23d000080bf383958bfb5c3873f91bf8e3f000000bf98873bbff304b5be2051a2bd"
+      }
+    },
+    {
+      "name": "err_non_pow2_n6",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "dst",
+          "hex": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 24,
+        "dst": "dst",
+        "dst_bytes": 32,
+        "n": 6,
+        "inverse": 0
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_short_dst_fwd",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "name": "dst",
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 16,
+        "dst": "dst",
+        "dst_bytes": 16,
+        "n": 4,
+        "inverse": 0
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_short_src_inv",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "name": "dst",
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 16,
+        "dst": "dst",
+        "dst_bytes": 16,
+        "n": 4,
+        "inverse": 1
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    }
+  ]
+}

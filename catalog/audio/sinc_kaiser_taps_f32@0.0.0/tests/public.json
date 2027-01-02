@@ -1,0 +1,211 @@
+{
+  "schema": "zerolang-cases-v1",
+  "cases": [
+    {
+      "name": "taps15_fc025_beta5_norm",
+      "buffers": [
+        {
+          "name": "params",
+          "hex": "0f0000000000803e0000a04000000000"
+        },
+        {
+          "name": "out_taps",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "params": "params",
+        "out_taps": "out_taps",
+        "out_bytes": 60
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "out_taps": "b198daba00000000ad098d3c00000080cf7c8dbd0000000067889b3e94c1ff3e67889b3e00000080cf7c8dbd00000000ad098d3c00000080b198daba"
+      }
+    },
+    {
+      "name": "taps31_fc0125_beta8p6_norm",
+      "buffers": [
+        {
+          "name": "params",
+          "hex": "1f0000000000003e9a99094100000000"
+        },
+        {
+          "name": "out_taps",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "params": "params",
+        "out_taps": "out_taps",
+        "out_bytes": 124
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "out_taps": "52baa7b7da7c26b96df1afb90000000026fdd03a9903883b0cc3a43b00000080bfcc4fbc10c1ddbc007ae8bc000000001e84823d33a1173e985f623ef4ff7f3e985f623e33a1173e1e84823d00000080007ae8bc10c1ddbcbfcc4fbc000000000cc3a43b9903883b26fdd03a000000806df1afb9da7c26b952baa7b7"
+      }
+    },
+    {
+      "name": "taps63_fc04_beta12_raw",
+      "buffers": [
+        {
+          "name": "params",
+          "hex": "3f000000cdcccc3e0000404101000000"
+        },
+        {
+          "name": "out_taps",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "params": "params",
+        "out_taps": "out_taps",
+        "out_bytes": 252
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "out_taps": "8fffaa3410325c2cbf149fb6c41c95373dc817b831d62e38dad3fe2e5ddbfcb8e980a2393e2ef9b96b12e5396db35d300cd26abab1ae033b553833bb5d49143bbc0a4431bcb77ebb1da2043cdb0f29bc681b043c44cedd31c4c24fbc1d21d23cd8ae03bd1197cd3cfc3430321a0c2ebd02d1c33d205517be35723e3ecdcc4c3f35723e3e205517be02d1c33d1a0c2ebdfc3430321197cd3cd8ae03bd1d21d23cc4c24fbc44cedd31681b043cdb0f29bc1da2043cbcb77ebbbc0a44315d49143b553833bbb1ae033b0cd26aba6db35d306b12e5393e2ef9b9e980a2395ddbfcb8dad3fe2e31d62e383dc817b8c41c9537bf149fb610325c2c8fffaa34"
+      }
+    },
+    {
+      "name": "taps7_rect_beta0_norm",
+      "buffers": [
+        {
+          "name": "params",
+          "hex": "07000000cdcc4c3e0000000000000000"
+        },
+        {
+          "name": "out_taps",
+          "hex": "00000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "params": "params",
+        "out_taps": "out_taps",
+        "out_bytes": 28
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "out_taps": "98396fbd306bb33d1d27913e93cabf3e1d27913e306bb33d98396fbd"
+      }
+    },
+    {
+      "name": "err_even_taps",
+      "buffers": [
+        {
+          "name": "params",
+          "hex": "100000000000803e0000a04000000000"
+        },
+        {
+          "name": "out_taps",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "params": "params",
+        "out_taps": "out_taps",
+        "out_bytes": 64
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_fc_ge_half",
+      "buffers": [
+        {
+          "name": "params",
+          "hex": "0f0000000000003f0000a04000000000"
+        },
+        {
+          "name": "out_taps",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "params": "params",
+        "out_taps": "out_taps",
+        "out_bytes": 60
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_beta_gt_14",
+      "buffers": [
+        {
+          "name": "params",
+          "hex": "0f0000000000803e0000704100000000"
+        },
+        {
+          "name": "out_taps",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "params": "params",
+        "out_taps": "out_taps",
+        "out_bytes": 60
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_nan_fc",
+      "buffers": [
+        {
+          "name": "params",
+          "hex": "0f0000000000c07f0000a04000000000"
+        },
+        {
+          "name": "out_taps",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "params": "params",
+        "out_taps": "out_taps",
+        "out_bytes": 60
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_short_out",
+      "buffers": [
+        {
+          "name": "params",
+          "hex": "0f0000000000803e0000a04000000000"
+        },
+        {
+          "name": "out_taps",
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "params": "params",
+        "out_taps": "out_taps",
+        "out_bytes": 40
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    }
+  ]
+}
