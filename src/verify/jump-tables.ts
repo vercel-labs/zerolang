@@ -16,17 +16,33 @@ import type { DecodedInsn } from "../arch/insn.ts";
 import type { Cfg, Violation } from "./cfg.ts";
 import { dominates } from "./cfg.ts";
 import type { FlowState, RegVal } from "./domain.ts";
-import { isInt, regIndex } from "./domain.ts";
+import { isInt, isPtr, regIndex } from "./domain.ts";
 import type { SegmentFacts } from "./elf.ts";
 
-export const MAX_JUMP_TABLE_ENTRIES = 1024;
+export const MAX_JUMP_TABLE_ENTRIES = 8192;
 const MAX_BOUND_SCAN_STEPS = 64;
+const MAX_BASE_COPY_HOPS = 8;
+const MAX_FLAG_SCAN_STEPS = 8;
 
 export type RoDataRegion = {
   /** Base virtual address of this read-only constant region. */
   va: number;
   /** Immutable bytes starting at `va`. */
   bytes: readonly number[] | Uint8Array;
+};
+
+export type RoDataSpan = {
+  /** Base virtual address of this read-only constant span. */
+  va: number;
+  /** Length in bytes of this read-only constant span. */
+  byteLength: number;
+};
+
+export type RoDataSpanContext = {
+  /** Virtual address of byte offset 0 of the routine being verified. */
+  codeVa: number;
+  /** Read-only (non-writable) constant data spans available to the routine. */
+  roSpans: readonly RoDataSpan[];
 };
 
 export type JumpTableContext = {
@@ -42,14 +58,22 @@ export type JumpTableEncoding = "rel32s" | "rel32u" | "rel16u" | "rel8u" | "abs6
 
 export type CertifiedJumpTable = {
   leaIndex: number;
+  baseDefIndex: number;
   loadIndex: number;
   loadOffset: number;
+  addIndex: number | null;
   jmpIndex: number;
   jmpOffset: number;
   indexReg: string;
   baseReg: string;
+  tableBaseReg: string;
+  baseLeaIndex: number | null;
+  offShift: 0 | 2;
   maxIndex: number;
   tableVa: number;
+  tableBaseVa: number;
+  roRegionIndex: number;
+  tableBaseOffset: number;
   entryCount: number;
   entrySize: number;
   encoding: JumpTableEncoding;
@@ -126,12 +150,12 @@ function readRoBytes(
   roRegions: readonly RoDataRegion[],
   va: number,
   byteLength: number,
-): { region: RoDataRegion; start: number } | null {
+): { regionIndex: number; region: RoDataRegion; start: number } | null {
   if (!Number.isSafeInteger(va) || byteLength <= 0) return null;
   for (let i = 0; i < roRegions.length; i++) {
     const r = roRegions[i] as RoDataRegion;
     if (va >= r.va && va + byteLength <= r.va + r.bytes.length) {
-      return { region: r, start: va - r.va };
+      return { regionIndex: i, region: r, start: va - r.va };
     }
   }
   return null;
@@ -206,12 +230,60 @@ function isSimpleRegCopy(arch: ArchDescriptor, insn: DecodedInsn, dst: string): 
   return null;
 }
 
+function matchCmpImm(arch: ArchDescriptor, insn: DecodedInsn, reg: string): number | null {
+  const cmpReg = arch.id === "linux-aarch64" ? insn.srcReg : insn.dstReg;
+  const cmpFullOrLow32 =
+    arch.id === "linux-aarch64"
+      ? (insn.opWidth === 64 && insn.srcSubReg === "full64") || (insn.opWidth === 32 && insn.srcSubReg === "low32")
+      : isFullZeroExtDef(insn);
+  if (
+    insn.opName === "cmp" &&
+    cmpReg !== null &&
+    (arch.id === "linux-aarch64" ? insn.srcReg2 === null : insn.srcReg === null) &&
+    insn.memAccess.length === 0 &&
+    insn.immediate !== null &&
+    cmpFullOrLow32 &&
+    archNormalizeReg(arch, cmpReg) === reg
+  ) {
+    const imm = insn.immediateU32 !== null ? insn.immediateU32 : insn.immediate;
+    if (imm >= 0) return imm;
+  }
+  return null;
+}
+
+function findFlagSettingCmpBackwards(
+  arch: ArchDescriptor,
+  insns: readonly DecodedInsn[],
+  jccPos: number,
+  reg: string,
+): number | null {
+  const minScan = Math.max(0, jccPos - MAX_FLAG_SCAN_STEPS);
+  for (let p = jccPos - 1; p >= minScan; p--) {
+    const prev = insns[p] as DecodedInsn;
+    const imm = matchCmpImm(arch, prev, reg);
+    if (imm !== null) return imm;
+    if (
+      prev.flagEffect !== "none" ||
+      prev.opClass === "jcc" ||
+      prev.opClass === "jmp" ||
+      prev.opClass === "jmp_indirect" ||
+      prev.opClass === "call" ||
+      prev.opClass === "ret" ||
+      writesReg(arch, prev, reg)
+    ) {
+      return null;
+    }
+  }
+  return null;
+}
+
 /**
  * Iteratively finds the syntactic upper bound on `indexReg` from the nearest dominating
- * unsigned guard (`cmp idx, K; jae/ja ...` or `and idx, mask`) preceding `loadIndex`.
- * Uses a bounded iterative scan (never recursive) and fails closed if the scan budget is
- * exceeded. The candidate bound is verified against the converged abstract flow state after
- * CFG construction so no path can bypass it.
+ * unsigned guard (`cmp idx, K; jae/ja/b.hs/b.hi` fallthrough, `cmp idx, K; jb/jbe/b.lo/b.ls`
+ * taken-edge, `and idx, mask`, `shr`/`lsr` right shift, or AArch64 `ubfx`) preceding
+ * `loadIndex`. Uses a bounded iterative scan (never recursive) and fails closed if the scan
+ * budget is exceeded. The candidate bound is verified against the converged abstract flow
+ * state after CFG construction (`verifyJumpTablesPostFlow`), which is the soundness gate.
  */
 function findIndexUpperBound(
   arch: ArchDescriptor,
@@ -220,10 +292,25 @@ function findIndexUpperBound(
   indexReg: string,
 ): number | null {
   let tracked = indexReg;
+  let shiftDiv = 1;
   let pos = loadIndex - 1;
   let steps = 0;
   let implicitCap: number | null = null;
   let windowFloor = Math.max(0, loadIndex - 16);
+  const loadInsn = insns[loadIndex] as DecodedInsn;
+  const prefixTracked = new Map<number, { reg: string; shiftDiv: number }>();
+  prefixTracked.set(loadInsn.offset, { reg: tracked, shiftDiv });
+
+  const tightenCap = (rawMax: number): number | null => {
+    const scaled = Math.floor(rawMax / shiftDiv);
+    if (scaled >= 0 && scaled < MAX_JUMP_TABLE_ENTRIES) {
+      if (implicitCap === null || scaled < implicitCap) {
+        implicitCap = scaled;
+      }
+      return implicitCap;
+    }
+    return null;
+  };
 
   while (pos >= windowFloor) {
     steps += 1;
@@ -232,6 +319,12 @@ function findIndexUpperBound(
       return null;
     }
     const insn = insns[pos] as DecodedInsn;
+
+    // Stop the straight-line prefix at unconditional control-flow barriers; a taken-edge
+    // `jb`/`jbe`/`b.lo`/`b.ls` targeting this prefix is checked after the loop.
+    if (insn.opClass === "ret" || insn.opClass === "jmp" || insn.opClass === "jmp_indirect") {
+      break;
+    }
 
     // Direct unsigned bitmask: `and idx, mask` (x86-64 2-op or AArch64 3-op `and idx, src, #mask`).
     if (
@@ -244,73 +337,151 @@ function findIndexUpperBound(
       archNormalizeReg(arch, insn.dstReg) === tracked
     ) {
       const mask = insn.immediateU32 !== null ? insn.immediateU32 : insn.immediate;
-      if (mask >= 0 && mask < MAX_JUMP_TABLE_ENTRIES) {
-        return implicitCap !== null && implicitCap < mask ? implicitCap : mask;
+      if (mask >= 0) {
+        const capped = tightenCap(mask);
+        if (capped !== null) return capped;
       }
       return implicitCap;
     }
 
-    // Unsigned range check: `cmp idx, K` (32-bit or 64-bit) followed by `jae`/`ja` (x86-64) or `b.hs`/`b.hi` (AArch64).
+    // AArch64 unsigned bitfield extract: `ubfx idx, src, #lsb, #width` bounds result to `0..(2^width - 1)`.
+    if (
+      arch.id === "linux-aarch64" &&
+      insn.opName === "ubfx" &&
+      insn.dstReg !== null &&
+      insn.srcReg !== null &&
+      insn.memAccess.length === 0 &&
+      isFullZeroExtDef(insn) &&
+      archNormalizeReg(arch, insn.dstReg) === tracked &&
+      insn.bitfieldWidth !== undefined &&
+      insn.bitfieldWidth >= 1 &&
+      insn.bitfieldWidth <= 31
+    ) {
+      const maxUbfx = Math.pow(2, insn.bitfieldWidth) - 1;
+      const capped = tightenCap(maxUbfx);
+      if (capped !== null) return capped;
+      return implicitCap;
+    }
+
+    // Logical right shift by immediate: x86-64 `shr idx, #k` or AArch64 `lsr idx, src, #k`.
+    const isX64Shr =
+      arch.id === "linux-x86_64" &&
+      insn.opName === "shr" &&
+      insn.dstReg !== null &&
+      insn.srcReg === null &&
+      insn.memAccess.length === 0 &&
+      insn.immediate !== null &&
+      isFullZeroExtDef(insn) &&
+      archNormalizeReg(arch, insn.dstReg) === tracked;
+    const isArm64Lsr =
+      arch.id === "linux-aarch64" &&
+      insn.opName === "lsr" &&
+      insn.dstReg !== null &&
+      insn.srcReg !== null &&
+      insn.srcReg2 === null &&
+      insn.memAccess.length === 0 &&
+      insn.immediate !== null &&
+      isFullZeroExtDef(insn) &&
+      archNormalizeReg(arch, insn.dstReg) === tracked;
+    if (isX64Shr || isArm64Lsr) {
+      const w = insn.opWidth === 32 ? 32 : 64;
+      const rawK = insn.immediate as number;
+      const k = w === 32 ? (rawK & 31) : (rawK & 63);
+      if (k > 0) {
+        if (w - k <= 31) {
+          tightenCap(Math.pow(2, w - k) - 1);
+        }
+        const factor = Math.pow(2, k);
+        if (shiftDiv * factor > 0x100000000) {
+          break;
+        }
+        shiftDiv *= factor;
+      }
+      if (isArm64Lsr) {
+        tracked = archNormalizeReg(arch, insn.srcReg as string);
+      }
+      prefixTracked.set(insn.offset, { reg: tracked, shiftDiv });
+      windowFloor = Math.max(0, pos - 16);
+      pos -= 1;
+      continue;
+    }
+
+    // Fallthrough unsigned range check: `cmp idx, K` followed by `jae`/`ja` (x86-64) or `b.hs`/`b.hi` (AArch64).
     const isUnsignedGe = arch.id === "linux-aarch64" ? insn.condition === "hs" : insn.condition === "ae";
     const isUnsignedGt = arch.id === "linux-aarch64" ? insn.condition === "hi" : insn.condition === "a";
-    if (
-      insn.opClass === "jcc" &&
-      (isUnsignedGe || isUnsignedGt) &&
-      pos > 0
-    ) {
-      const prev = insns[pos - 1] as DecodedInsn;
-      const cmpReg = arch.id === "linux-aarch64" ? prev.srcReg : prev.dstReg;
-      const cmpFullOrLow32 =
-        arch.id === "linux-aarch64"
-          ? (prev.opWidth === 64 && prev.srcSubReg === "full64") || (prev.opWidth === 32 && prev.srcSubReg === "low32")
-          : isFullZeroExtDef(prev);
-      if (
-        prev.opName === "cmp" &&
-        cmpReg !== null &&
-        (arch.id === "linux-aarch64" ? prev.srcReg2 === null : prev.srcReg === null) &&
-        prev.memAccess.length === 0 &&
-        prev.immediate !== null &&
-        cmpFullOrLow32 &&
-        archNormalizeReg(arch, cmpReg) === tracked
-      ) {
-        const imm = prev.immediateU32 !== null ? prev.immediateU32 : prev.immediate;
-        if (imm >= 0) {
-          const maxIdx = isUnsignedGe ? imm - 1 : imm;
-          if (maxIdx >= 0 && maxIdx < MAX_JUMP_TABLE_ENTRIES) {
-            return implicitCap !== null && implicitCap < maxIdx ? implicitCap : maxIdx;
-          }
+    if (insn.opClass === "jcc" && (isUnsignedGe || isUnsignedGt) && pos > 0) {
+      const imm = findFlagSettingCmpBackwards(arch, insns, pos, tracked);
+      if (imm !== null) {
+        const rawMax = isUnsignedGe ? imm - 1 : imm;
+        if (rawMax >= 0) {
+          const capped = tightenCap(rawMax);
+          if (capped !== null) return capped;
         }
       }
     }
 
-    // Follow a full-width zero-extending register move backwards (`mov eax, edi`, `movzx eax, dil`, `uxtb x0, w1`).
+    // Follow a full-width zero-extending register move backwards (`mov eax, edi`, `movzx eax, dil`, `uxtb w0, w1`).
     if (writesReg(arch, insn, tracked)) {
       const src = isSimpleRegCopy(arch, insn, tracked);
       if (src !== null) {
         if ((insn.opName === "movzx" && insn.srcWidth === 8) || (arch.id === "linux-aarch64" && insn.opName === "uxtb")) {
           // Zero-extending byte copy bounds the register to 0..255.
-          if (implicitCap === null || 255 < implicitCap) {
-            implicitCap = 255;
-          }
+          tightenCap(255);
           windowFloor = Math.max(0, pos - 16);
         }
         tracked = src;
+        prefixTracked.set(insn.offset, { reg: tracked, shiftDiv });
         pos -= 1;
         continue;
       }
-      return implicitCap;
+      break;
     }
+
+    prefixTracked.set(insn.offset, { reg: tracked, shiftDiv });
     pos -= 1;
   }
+
+  // Taken-edge unsigned range check: `cmp idx, K; jb/jbe target` (x86-64) or `b.lo/b.ls target`
+  // (AArch64) jumping into the straight-line prefix leading to `loadIndex`.
+  let jbBound: number | null = null;
+  for (let j = 0; j < insns.length; j++) {
+    const br = insns[j] as DecodedInsn;
+    if (br.opClass !== "jcc" || br.branchTarget === null) continue;
+    const isUnsignedLt = arch.id === "linux-aarch64" ? br.condition === "lo" : br.condition === "b";
+    const isUnsignedLe = arch.id === "linux-aarch64" ? br.condition === "ls" : br.condition === "be";
+    if (!isUnsignedLt && !isUnsignedLe) continue;
+    const entry = prefixTracked.get(br.branchTarget);
+    if (entry === undefined) continue;
+    const imm = findFlagSettingCmpBackwards(arch, insns, j, entry.reg);
+    if (imm === null) continue;
+    const rawMax = isUnsignedLt ? imm - 1 : imm;
+    if (rawMax < 0) continue;
+    const scaled = Math.floor(rawMax / entry.shiftDiv);
+    if (scaled >= 0 && scaled < MAX_JUMP_TABLE_ENTRIES) {
+      if (jbBound === null || scaled > jbBound) {
+        jbBound = scaled;
+      }
+    }
+  }
+  if (jbBound !== null) {
+    return implicitCap !== null && implicitCap < jbBound ? implicitCap : jbBound;
+  }
+
   return implicitCap;
 }
 
 type MatchedDispatch = {
   leaIndex: number;
+  baseDefIndex: number;
   loadIndex: number;
+  addIndex: number | null;
   baseReg: string;
+  tableBaseReg: string;
+  baseLeaIndex: number | null;
+  offShift: 0 | 2;
   indexReg: string;
   baseVa: number;
+  tableBaseVa: number;
   tableVa: number;
   entrySize: number;
   encoding: JumpTableEncoding;
@@ -351,6 +522,34 @@ export function isArm64AdrpPageOffsetAdd(
   );
 }
 
+/**
+ * When `insn` is an AArch64 64-bit page-offset `add xDst, xSrc, #imm12`
+ * (`0 <= imm12 <= 0xfff`, no shift/extend modifier, `dst === dstReg`), returns normalized `xSrc`.
+ */
+function matchArm64PageOffsetAdd(
+  arch: ArchDescriptor,
+  insn: DecodedInsn,
+  dstReg: string,
+): { srcReg: string; imm12: number } | null {
+  if (
+    insn.opClass === "alu" &&
+    insn.opName === "add" &&
+    isFull64Def(insn) &&
+    insn.dstReg !== null &&
+    insn.srcReg !== null &&
+    insn.srcReg2 === null &&
+    insn.memAccess.length === 0 &&
+    insn.operandModifier === false &&
+    insn.immediate !== null &&
+    insn.immediate >= 0 &&
+    insn.immediate <= 0xfff &&
+    archNormalizeReg(arch, insn.dstReg) === dstReg
+  ) {
+    return { srcReg: archNormalizeReg(arch, insn.srcReg), imm12: insn.immediate };
+  }
+  return null;
+}
+
 export type Arm64RoDataTarget =
   | {
       ok: true;
@@ -368,15 +567,18 @@ export type Arm64RoDataTarget =
 
 /**
  * Resolves a standalone AArch64 `adr` or `adrp [+ add #imm12]` instruction against verified
- * read-only regions (`jumpTableCtx.roRegions`). For `adrp + add`, requires single-entry
+ * read-only spans (`ctx.roSpans`, either ELF `PT_LOAD` PF_R regions or a synthesized
+ * standalone `contract.rodata` span). For adjacent `adrp + add`, requires single-entry
  * control flow (`cfg.pred[index + 1]` is strictly `[index]`) so no branch can jump onto
- * the `add` bypassing `adrp`.
+ * the `add` bypassing `adrp`. For non-adjacent `adrp` + `add #lo12` or `adrp` + `ldr [r, #lo12]`,
+ * binds `r` to the 4 KiB page base (`offset = pageVa - span.va` in `(-4096, 0]` when mid-page);
+ * `bounds.ts` still rejects any dereference with `offLo < 0`.
  */
-export function findArm64RoDataTarget(
+export function findArm64RoDataTargetForSpans(
   insns: readonly DecodedInsn[],
   cfg: Cfg,
   index: number,
-  ctx: JumpTableContext | null,
+  ctx: RoDataSpanContext | null,
   arch: ArchDescriptor,
   extraEntryIndices: ReadonlySet<number> | null = null,
 ): Arm64RoDataTarget {
@@ -395,7 +597,7 @@ export function findArm64RoDataTarget(
       message: `${insn.opName}: invalid PC-relative address formation`,
     };
   }
-  if (ctx === null || ctx.roRegions.length === 0) {
+  if (ctx === null || ctx.roSpans.length === 0) {
     return {
       ok: false,
       reason: "no-rodata",
@@ -434,34 +636,34 @@ export function findArm64RoDataTarget(
     }
   }
 
-  for (let r = 0; r < ctx.roRegions.length; r++) {
-    const region = ctx.roRegions[r] as RoDataRegion;
-    if (targetVa >= region.va && targetVa <= region.va + region.bytes.length) {
+  for (let r = 0; r < ctx.roSpans.length; r++) {
+    const span = ctx.roSpans[r] as RoDataSpan;
+    if (targetVa >= span.va && targetVa <= span.va + span.byteLength) {
       return {
         ok: true,
         regionIndex: r,
-        offset: targetVa - region.va,
+        offset: targetVa - span.va,
         defOffset,
         targetVa,
         pairedAddOffset,
       };
     }
   }
-  // AArch64 `adrp` computes a 4 KiB-aligned page base (`pageVa = region.va & ~0xfff`). When a
+  // AArch64 `adrp` computes a 4 KiB-aligned page base (`pageVa = span.va & ~0xfff`). When a
   // read-only region starts mid-page and the compiler emits `adrp r, page; ldr dst, [r, #lo12]`
   // or a non-adjacent `adrp r, page; ...; add r, r, #lo12`, `pageVa` lies on the same 4 KiB page
-  // as `region.va` (negative offset in `(-4096, 0)`). Binding `r` to `ptrVal(pageVa - region.va)`
-  // keeps every access below `region.va` fail-closed (`offset + disp < 0`) while allowing proven
+  // as `span.va` (negative offset in `(-4096, 0)`). Binding `r` to `ptrVal(pageVa - span.va)`
+  // keeps every access below `span.va` fail-closed (`offset + disp < 0`) while allowing proven
   // in-bounds `[r, #lo12]` loads and delayed `add` offsets.
   if (insn.opName === "adrp" && pairedAddOffset === null) {
-    for (let r = 0; r < ctx.roRegions.length; r++) {
-      const region = ctx.roRegions[r] as RoDataRegion;
-      const regionPageVa = region.va - (region.va % 4096);
-      if (targetVa === regionPageVa && region.va > targetVa && region.va - targetVa < 4096) {
+    for (let r = 0; r < ctx.roSpans.length; r++) {
+      const span = ctx.roSpans[r] as RoDataSpan;
+      const regionPageVa = Math.floor(span.va / 4096) * 4096;
+      if (targetVa === regionPageVa && span.va > targetVa && span.va - targetVa < 4096) {
         return {
           ok: true,
           regionIndex: r,
-          offset: targetVa - region.va,
+          offset: targetVa - span.va,
           defOffset,
           targetVa,
           pairedAddOffset: null,
@@ -476,6 +678,115 @@ export function findArm64RoDataTarget(
   };
 }
 
+/**
+ * Resolves a standalone AArch64 `adr` or `adrp [+ add #imm12]` instruction against verified
+ * read-only regions (`jumpTableCtx.roRegions`).
+ */
+export function findArm64RoDataTarget(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  index: number,
+  ctx: JumpTableContext | null,
+  arch: ArchDescriptor,
+  extraEntryIndices: ReadonlySet<number> | null = null,
+): Arm64RoDataTarget {
+  if (ctx === null) {
+    return findArm64RoDataTargetForSpans(insns, cfg, index, null, arch, extraEntryIndices);
+  }
+  const roSpans: RoDataSpan[] = [];
+  for (let i = 0; i < ctx.roRegions.length; i++) {
+    const reg = ctx.roRegions[i] as RoDataRegion;
+    roSpans.push({ va: reg.va, byteLength: reg.bytes.length });
+  }
+  return findArm64RoDataTargetForSpans(
+    insns,
+    cfg,
+    index,
+    { codeVa: ctx.codeVa, roSpans },
+    arch,
+    extraEntryIndices,
+  );
+}
+
+function isFull64RegCopy(arch: ArchDescriptor, insn: DecodedInsn, dst: string): string | null {
+  if (
+    insn.opName === "mov" &&
+    insn.memAccess.length === 0 &&
+    insn.dstReg !== null &&
+    insn.srcReg !== null &&
+    isFull64Def(insn) &&
+    insn.srcSubReg === "full64" &&
+    archNormalizeReg(arch, insn.dstReg) === dst
+  ) {
+    return archNormalizeReg(arch, insn.srcReg);
+  }
+  return null;
+}
+
+function findArm64AdrpBackwards(
+  arch: ArchDescriptor,
+  insns: readonly DecodedInsn[],
+  beforeIndex: number,
+  reg: string,
+  codeVa: number,
+): { adrpIndex: number; pageVa: number } | null {
+  for (let i = beforeIndex - 1; i >= 0; i--) {
+    const insn = insns[i] as DecodedInsn;
+    if (
+      insn.opClass === "adr" &&
+      insn.opName === "adrp" &&
+      insn.dstReg !== null &&
+      isFull64Def(insn) &&
+      archNormalizeReg(arch, insn.dstReg) === reg &&
+      insn.immediate !== null
+    ) {
+      return { adrpIndex: i, pageVa: arm64AdrpPageVa(codeVa + insn.offset, insn.immediate) };
+    }
+    if (writesReg(arch, insn, reg)) {
+      return null;
+    }
+  }
+  return null;
+}
+
+function findArm64CodeAdrBackwards(
+  arch: ArchDescriptor,
+  insns: readonly DecodedInsn[],
+  beforeIndex: number,
+  reg: string,
+  codeVa: number,
+  byteLength: number,
+): { adrIndex: number; va: number } | null {
+  for (let i = beforeIndex - 1; i >= 0; i--) {
+    const insn = insns[i] as DecodedInsn;
+    if (
+      insn.opClass === "adr" &&
+      insn.opName === "adr" &&
+      insn.dstReg !== null &&
+      isFull64Def(insn) &&
+      archNormalizeReg(arch, insn.dstReg) === reg &&
+      insn.immediate !== null
+    ) {
+      const va = codeVa + insn.offset + insn.immediate;
+      if (va >= codeVa && va <= codeVa + byteLength) {
+        return { adrIndex: i, va };
+      }
+      return null;
+    }
+    if (writesReg(arch, insn, reg)) {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Finds the defining PC-relative base address formation (`lea [rip+disp]` on x86-64;
+ * `adr`, `adrp`, or adjacent/non-adjacent `adrp ... add #imm12` on AArch64) for `reg`
+ * preceding `beforeIndex`, allowing hoisting across loops and branches. Real CFG dominance
+ * and path-invariant `FlowState` rodata base-pointer equality are verified in
+ * `verifyJumpTablesPostFlow`.
+ */
 function findRipLeaBackwards(
   arch: ArchDescriptor,
   insns: readonly DecodedInsn[],
@@ -483,19 +794,17 @@ function findRipLeaBackwards(
   reg: string,
   codeVa: number,
 ): { leaIndex: number; baseDefIndex: number; va: number } | null {
-  const minScan = Math.max(0, beforeIndex - 12);
-  for (let i = beforeIndex - 1; i >= minScan; i--) {
+  let tracked = reg;
+  let copyHops = 0;
+  for (let i = beforeIndex - 1; i >= 0; i--) {
     const insn = insns[i] as DecodedInsn;
-    if (insn.opClass === "call" || insn.opClass === "ret" || insn.opClass === "jmp" || insn.opClass === "jmp_indirect") {
-      return null;
-    }
     if (arch.id === "linux-aarch64") {
       if (
         insn.opClass === "adr" &&
         insn.opName === "adr" &&
         insn.dstReg !== null &&
         isFull64Def(insn) &&
-        archNormalizeReg(arch, insn.dstReg) === reg &&
+        archNormalizeReg(arch, insn.dstReg) === tracked &&
         insn.immediate !== null
       ) {
         return { leaIndex: i, baseDefIndex: i, va: codeVa + insn.offset + insn.immediate };
@@ -505,28 +814,22 @@ function findRipLeaBackwards(
         insn.opName === "adrp" &&
         insn.dstReg !== null &&
         isFull64Def(insn) &&
-        archNormalizeReg(arch, insn.dstReg) === reg &&
+        archNormalizeReg(arch, insn.dstReg) === tracked &&
         insn.immediate !== null
       ) {
         return { leaIndex: i, baseDefIndex: i, va: arm64AdrpPageVa(codeVa + insn.offset, insn.immediate) };
       }
-      if (isArm64AdrpPageOffsetAdd(arch, insn, reg) && i > 0) {
-        const prev = insns[i - 1] as DecodedInsn;
-        if (
-          prev.opClass === "adr" &&
-          prev.opName === "adrp" &&
-          prev.dstReg !== null &&
-          isFull64Def(prev) &&
-          archNormalizeReg(arch, prev.dstReg) === reg &&
-          prev.immediate !== null
-        ) {
-          // Record `leaIndex = i - 1` (the `adrp` instruction) so `verifyJumpTablesPostFlow`
-          // enforces dominance and single-entry linear control flow across `[adrp, add, ..., jmp]`,
-          // while `baseDefIndex = i` marks where `reg` finishes being defined.
+      const addOff = matchArm64PageOffsetAdd(arch, insn, tracked);
+      if (addOff !== null && i > 0) {
+        const adrp = findArm64AdrpBackwards(arch, insns, i, addOff.srcReg, codeVa);
+        if (adrp !== null) {
+          // Record `leaIndex = adrp.adrpIndex` and `baseDefIndex = i` (the `add` instruction) so
+          // `verifyJumpTablesPostFlow` checks `leaIndex dom baseDefIndex dom loadIndex` plus
+          // `FlowState` rodata base-pointer equality (and single-entry for adjacent `adrp+add`).
           return {
-            leaIndex: i - 1,
+            leaIndex: adrp.adrpIndex,
             baseDefIndex: i,
-            va: arm64AdrpPageVa(codeVa + prev.offset, prev.immediate) + (insn.immediate as number),
+            va: adrp.pageVa + addOff.imm12,
           };
         }
         return null;
@@ -535,7 +838,7 @@ function findRipLeaBackwards(
       insn.opName === "lea" &&
       insn.dstReg !== null &&
       isFull64Def(insn) &&
-      archNormalizeReg(arch, insn.dstReg) === reg &&
+      archNormalizeReg(arch, insn.dstReg) === tracked &&
       insn.memAccess.length === 1
     ) {
       const m = insn.memAccess[0]!;
@@ -544,7 +847,13 @@ function findRipLeaBackwards(
       }
       return null;
     }
-    if (writesReg(arch, insn, reg)) {
+    if (writesReg(arch, insn, tracked)) {
+      const copySrc = isFull64RegCopy(arch, insn, tracked);
+      if (copySrc !== null && copyHops < MAX_BASE_COPY_HOPS) {
+        copyHops += 1;
+        tracked = copySrc;
+        continue;
+      }
       return null;
     }
   }
@@ -651,6 +960,7 @@ function matchDispatch(
   insns: readonly DecodedInsn[],
   jmpIndex: number,
   codeVa: number,
+  byteLength: number,
 ): MatchedDispatch | null {
   const jmpInsn = insns[jmpIndex] as DecodedInsn;
 
@@ -666,10 +976,16 @@ function matchDispatch(
     if (lea === null) return null;
     return {
       leaIndex: lea.leaIndex,
+      baseDefIndex: lea.baseDefIndex,
       loadIndex: jmpIndex,
+      addIndex: null,
       baseReg,
+      tableBaseReg: baseReg,
+      baseLeaIndex: null,
+      offShift: 0,
       indexReg,
       baseVa: lea.va,
+      tableBaseVa: lea.va,
       tableVa: lea.va + m.disp,
       entrySize: 8,
       encoding: "abs64",
@@ -701,10 +1017,16 @@ function matchDispatch(
       if (m !== null && m.encoding === "abs64") {
         return {
           leaIndex: m.leaIndex,
+          baseDefIndex: m.baseDefIndex,
           loadIndex: i,
+          addIndex: null,
           baseReg: m.baseReg,
+          tableBaseReg: m.baseReg,
+          baseLeaIndex: null,
+          offShift: 0,
           indexReg: m.indexReg,
           baseVa: m.baseVa,
+          tableBaseVa: m.baseVa,
           tableVa: m.tableVa,
           entrySize: 8,
           encoding: "abs64",
@@ -713,12 +1035,17 @@ function matchDispatch(
       return null;
     }
 
-    // Form C: `add targetReg, otherReg` (x86-64 2-op), plain AArch64 3-op `add Xd, Xn, Xm`
-    // (exact unshifted 64-bit register encoding, no shift/extend modifier, never xzr/sp), or
+    // Form C: `add targetReg, otherReg` (x86-64 2-op), AArch64 3-op `add Xd, Xn, Xm` or compact
+    // `add Xd, Xn, Xm, lsl #2` (exact 64-bit shifted-register encoding, never xzr/sp), or
     // x86-64 `lea targetReg, [regA + regB]` where one summand is `baseReg` and the other is `offReg`.
     let regA: string | null = null;
     let regB: string | null = null;
+    let offShift: 0 | 2 = 0;
+    let symmetric = true;
     if (arch.id === "linux-aarch64") {
+      const mod = insn.src2Modifier;
+      const isUnshifted = mod === null || mod === undefined;
+      const isLsl2 = mod !== null && mod !== undefined && mod.kind === "shift" && mod.shift === "lsl" && mod.amount === 2;
       if (
         insn.opName === "add" &&
         isFull64Def(insn) &&
@@ -727,7 +1054,7 @@ function matchDispatch(
         insn.srcReg2 !== null &&
         insn.srcSubReg === "full64" &&
         insn.memAccess.length === 0 &&
-        (insn.src2Modifier === null || insn.src2Modifier === undefined) &&
+        (isUnshifted || isLsl2) &&
         insn.immediate === null &&
         insn.length === 4 &&
         archNormalizeReg(arch, insn.dstReg) === targetReg
@@ -737,9 +1064,20 @@ function matchDispatch(
           const rd = word & 0x1f;
           const rn = (word >>> 5) & 0x1f;
           const rm = (word >>> 16) & 0x1f;
-          if (((word & 0xffe0fc00) >>> 0) === 0x8b000000 && rd !== 31 && rn !== 31 && rm !== 31) {
-            regA = archNormalizeReg(arch, insn.srcReg);
-            regB = archNormalizeReg(arch, insn.srcReg2);
+          const masked = (word & 0xffe0fc00) >>> 0;
+          if (rd !== 31 && rn !== 31 && rm !== 31) {
+            if (isUnshifted && masked === 0x8b000000) {
+              regA = archNormalizeReg(arch, insn.srcReg);
+              regB = archNormalizeReg(arch, insn.srcReg2);
+              offShift = 0;
+              symmetric = true;
+            } else if (isLsl2 && masked === 0x8b000800) {
+              // `add Xd, Xn, Xm, lsl #2`: non-symmetric — `Xn` MUST be base and `Xm` MUST be scaled offset.
+              regA = archNormalizeReg(arch, insn.srcReg);
+              regB = archNormalizeReg(arch, insn.srcReg2);
+              offShift = 2;
+              symmetric = false;
+            }
           }
         }
       }
@@ -769,15 +1107,18 @@ function matchDispatch(
     }
     if (regA === null || regB === null || regA === regB) return null;
 
-    // Try both assignments: `(base = regA, off = regB)` and `(base = regB, off = regA)`.
-    const pairs: readonly [string, string][] = [
-      [regA, regB],
-      [regB, regA],
-    ];
+    // For symmetric adds try both `(base = regA, off = regB)` and `(base = regB, off = regA)`;
+    // for AArch64 `add Xd, Xn, Xm, lsl #2` only `(base = Xn, off = Xm)` is valid.
+    const pairs: readonly [string, string][] = symmetric
+      ? [
+          [regA, regB],
+          [regB, regA],
+        ]
+      : [[regA, regB]];
     for (let p = 0; p < pairs.length; p++) {
       const baseCand = (pairs[p] as [string, string])[0];
       const offCand = (pairs[p] as [string, string])[1];
-      // Find the defining load of `offCand` before `i`, making sure `baseCand` is not clobbered in between.
+      // Find the defining load of `offCand` before `i`.
       let baseClobbered = false;
       const loadMin = Math.max(0, i - 8);
       for (let j = i - 1; j >= loadMin; j--) {
@@ -786,28 +1127,52 @@ function matchDispatch(
           break;
         }
         if (writesReg(arch, li, offCand)) {
-          if (baseClobbered) break;
-          const m = matchTableLoad(arch, insns, j, offCand, baseCand, codeVa);
-          if (m !== null && m.encoding !== "abs64") {
-            // Confirm `baseCand` was not overwritten between `m.baseDefIndex` and `i`.
-            let intact = true;
-            for (let k = m.baseDefIndex + 1; k < i; k++) {
-              if (writesReg(arch, insns[k] as DecodedInsn, baseCand)) {
-                intact = false;
-                break;
-              }
-            }
-            if (intact) {
+          // 1. Same-base dispatch (`tableBaseReg === baseCand`): `baseCand` must stay intact between `j` and `i`.
+          if (!baseClobbered) {
+            const m = matchTableLoad(arch, insns, j, offCand, baseCand, codeVa);
+            if (m !== null && m.encoding !== "abs64") {
               return {
                 leaIndex: m.leaIndex,
+                baseDefIndex: m.baseDefIndex,
                 loadIndex: j,
+                addIndex: i,
                 baseReg: m.baseReg,
+                tableBaseReg: m.baseReg,
+                baseLeaIndex: null,
+                offShift,
                 indexReg: m.indexReg,
                 baseVa: m.baseVa,
+                tableBaseVa: m.baseVa,
                 tableVa: m.tableVa,
                 entrySize: m.entrySize,
                 encoding: m.encoding,
               };
+            }
+          }
+          // 2. AArch64 compact table with separate code-label base (`ldrb/ldrh/ldr/ldrsw` from `.rodata`
+          //    table `tableBaseReg`, plus `adr baseCand, .Lbase` inside the routine, then `add xT, baseCand, offCand, lsl #2`).
+          if (arch.id === "linux-aarch64") {
+            const m = matchTableLoad(arch, insns, j, offCand, null, codeVa);
+            if (m !== null && m.encoding !== "abs64" && m.baseReg !== baseCand) {
+              const codeAdr = findArm64CodeAdrBackwards(arch, insns, i, baseCand, codeVa, byteLength);
+              if (codeAdr !== null) {
+                return {
+                  leaIndex: m.leaIndex,
+                  baseDefIndex: m.baseDefIndex,
+                  loadIndex: j,
+                  addIndex: i,
+                  baseReg: baseCand,
+                  tableBaseReg: m.baseReg,
+                  baseLeaIndex: codeAdr.adrIndex,
+                  offShift,
+                  indexReg: m.indexReg,
+                  baseVa: codeAdr.va,
+                  tableBaseVa: m.baseVa,
+                  tableVa: m.tableVa,
+                  entrySize: m.entrySize,
+                  encoding: m.encoding,
+                };
+              }
             }
           }
           break;
@@ -854,7 +1219,7 @@ export function discoverJumpTables(
       };
     }
 
-    const matched = matchDispatch(arch, insns, i, ctx.codeVa);
+    const matched = matchDispatch(arch, insns, i, ctx.codeVa, byteLength);
     if (matched === null) {
       return {
         ok: false,
@@ -914,18 +1279,19 @@ export function discoverJumpTables(
     const targetOffsets: number[] = [];
     const targetIndices: number[] = [];
     const uniqueIndices: number[] = [];
+    const entryScale = matched.offShift === 2 ? 4 : 1;
 
     for (let k = 0; k < entryCount; k++) {
       const at = slice.start + k * matched.entrySize;
       let targetVa: number | null = null;
       if (matched.encoding === "rel32s") {
-        targetVa = matched.baseVa + readI32LE(slice.region.bytes, at);
+        targetVa = matched.baseVa + readI32LE(slice.region.bytes, at) * entryScale;
       } else if (matched.encoding === "rel32u") {
-        targetVa = matched.baseVa + readU32LE(slice.region.bytes, at);
+        targetVa = matched.baseVa + readU32LE(slice.region.bytes, at) * entryScale;
       } else if (matched.encoding === "rel16u") {
-        targetVa = matched.baseVa + readU16LE(slice.region.bytes, at);
+        targetVa = matched.baseVa + readU16LE(slice.region.bytes, at) * entryScale;
       } else if (matched.encoding === "rel8u") {
-        targetVa = matched.baseVa + readU8(slice.region.bytes, at);
+        targetVa = matched.baseVa + readU8(slice.region.bytes, at) * entryScale;
       } else {
         targetVa = readU64LE(slice.region.bytes, at);
       }
@@ -988,14 +1354,22 @@ export function discoverJumpTables(
     const loadInsn = insns[matched.loadIndex] as DecodedInsn;
     tables.push({
       leaIndex: matched.leaIndex,
+      baseDefIndex: matched.baseDefIndex,
       loadIndex: matched.loadIndex,
       loadOffset: loadInsn.offset,
+      addIndex: matched.addIndex,
       jmpIndex: i,
       jmpOffset: insn.offset,
       indexReg: matched.indexReg,
       baseReg: matched.baseReg,
+      tableBaseReg: matched.tableBaseReg,
+      baseLeaIndex: matched.baseLeaIndex,
+      offShift: matched.offShift,
       maxIndex,
       tableVa: matched.tableVa,
+      tableBaseVa: matched.tableBaseVa,
+      roRegionIndex: slice.regionIndex,
+      tableBaseOffset: matched.tableBaseVa - slice.region.va,
       entryCount,
       entrySize: matched.entrySize,
       encoding: matched.encoding,
@@ -1009,12 +1383,6 @@ export function discoverJumpTables(
   return { ok: true, tables, targetsByJmpIndex, certifiedLoadOffsets };
 }
 
-/**
- * Phase B (post-CFG and post-flow): verifies that no path bypasses the dispatch setup
- * (`lea` dominates `load`, `load` dominates `jmp`, no intermediate jump targets) and that
- * the converged abstract state at `loadIndex` proves `0 <= indexReg <= maxIndex` along
- * EVERY path reaching the jump table.
- */
 /**
  * Computes reverse reachability to `target` in `cfg` without traversing `blocked` via a single
  * O(N) reverse-CFG BFS so any number of external entry indices can be tested in O(1) each.
@@ -1037,6 +1405,64 @@ function reverseReachableWithout(cfg: Cfg, target: number, blocked: number): Uin
   return canReach;
 }
 
+/**
+ * Given `dominates(cfg, defIndex, useIndex)`, verifies that NO instruction strictly between
+ * `defIndex` and `useIndex` on any reachable path (including loop back-edges) overwrites `reg`
+ * or performs a call/syscall that could clobber it.
+ */
+function isRegUnclobberedBetween(
+  arch: ArchDescriptor,
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  defIndex: number,
+  useIndex: number,
+  reg: string,
+): boolean {
+  const visited = new Uint8Array(cfg.n);
+  const q: number[] = [];
+  const startPreds = cfg.pred[useIndex] as number[];
+  for (let i = 0; i < startPreds.length; i++) {
+    const p = startPreds[i] as number;
+    if (p !== defIndex && visited[p] === 0) {
+      visited[p] = 1;
+      q.push(p);
+    }
+  }
+  for (let qi = 0; qi < q.length; qi++) {
+    const cur = q[qi] as number;
+    const curInsn = insns[cur] as DecodedInsn;
+    if (
+      writesReg(arch, curInsn, reg) ||
+      curInsn.opClass === "call" ||
+      curInsn.opClass === "call_indirect" ||
+      curInsn.opClass === "syscall"
+    ) {
+      return false;
+    }
+    const preds = cfg.pred[cur] as number[];
+    for (let pi = 0; pi < preds.length; pi++) {
+      const prev = preds[pi] as number;
+      if (prev === defIndex || visited[prev] !== 0) continue;
+      visited[prev] = 1;
+      q.push(prev);
+    }
+  }
+  return true;
+}
+
+/**
+ * Phase B (post-CFG and post-flow): verifies closed-world read-only CFI invariants for every
+ * discovered jump table:
+ * 1. Dominance (`lea` dominates `baseDef` dominates `load` dominates `jmp`, plus separate code
+ *    `adr` dominates `add` when present) and single-entry dispatch tail `[load+1 .. jmp]`
+ *    (plus adjacent `adrp+add`), while allowing `lea`/`adr`/`adrp+add` to be hoisted across
+ *    loops and branches.
+ * 2. Converged abstract flow state at `loadIndex` proves `tableBaseReg` holds the exact
+ *    non-null read-only pointer `rodata#seg<R> + tableBaseOffset` across every path (and
+ *    separate code `adr` base register is unclobbered on every path to `addIndex`).
+ * 3. Converged abstract flow state at `loadIndex` proves `0 <= indexReg <= maxIndex` along
+ *    every path reaching the jump table.
+ */
 export function verifyJumpTablesPostFlow(
   tables: readonly CertifiedJumpTable[],
   insns: readonly DecodedInsn[],
@@ -1050,9 +1476,13 @@ export function verifyJumpTablesPostFlow(
     const loadInsn = insns[t.loadIndex] as DecodedInsn;
     const jmpInsn = insns[t.jmpIndex] as DecodedInsn;
 
-    // 1. Dominance and single-entry dispatch sequence: no branch (internal or cross-span) may
-    //    land inside `[lea+1 .. jmp]` or bypass `lea` / `load`.
-    if (!dominates(cfg, t.leaIndex, t.loadIndex) || !dominates(cfg, t.loadIndex, t.jmpIndex)) {
+    // 1. Dominance: `lea -> baseDef -> load -> jmp`, plus separate code `adr -> add` if present.
+    if (
+      (t.baseDefIndex !== t.leaIndex && !dominates(cfg, t.leaIndex, t.baseDefIndex)) ||
+      !dominates(cfg, t.baseDefIndex, t.loadIndex) ||
+      !dominates(cfg, t.loadIndex, t.jmpIndex) ||
+      (t.baseLeaIndex !== null && t.addIndex !== null && !dominates(cfg, t.baseLeaIndex, t.addIndex))
+    ) {
       return bad(
         "unproven-indirect-jump",
         jmpInsn,
@@ -1060,7 +1490,20 @@ export function verifyJumpTablesPostFlow(
         "jump table dispatch sequence can be bypassed on a control-flow path",
       );
     }
-    for (let k = t.leaIndex + 1; k <= t.jmpIndex; k++) {
+
+    // 2. Single-entry dispatch tail `[load+1 .. jmp]` (and adjacent `adrp+add` pair).
+    if (t.baseDefIndex === t.leaIndex + 1) {
+      const addPreds = cfg.pred[t.baseDefIndex] as number[];
+      if (addPreds.length !== 1 || addPreds[0] !== t.leaIndex) {
+        return bad(
+          "unproven-indirect-jump",
+          insns[t.baseDefIndex] as DecodedInsn,
+          "constant jump table entry",
+          "control flow enters the middle of a jump table dispatch sequence",
+        );
+      }
+    }
+    for (let k = t.loadIndex + 1; k <= t.jmpIndex; k++) {
       const preds = cfg.pred[k] as number[];
       if (preds.length !== 1 || preds[0] !== k - 1) {
         return bad(
@@ -1071,12 +1514,23 @@ export function verifyJumpTablesPostFlow(
         );
       }
     }
+
+    // 3. External/cross-span interior entries must not land inside dispatch tail/pair or bypass setup.
     if (extraEntryIndices !== null && extraEntryIndices.length > 0) {
       const canReachLoadWithoutLea = reverseReachableWithout(cfg, t.loadIndex, t.leaIndex);
+      const canReachLoadWithoutBaseDef =
+        t.baseDefIndex !== t.leaIndex ? reverseReachableWithout(cfg, t.loadIndex, t.baseDefIndex) : null;
       const canReachJmpWithoutLoad = reverseReachableWithout(cfg, t.jmpIndex, t.loadIndex);
+      const canReachAddWithoutBaseLea =
+        t.baseLeaIndex !== null && t.addIndex !== null
+          ? reverseReachableWithout(cfg, t.addIndex, t.baseLeaIndex)
+          : null;
       for (let ei = 0; ei < extraEntryIndices.length; ei++) {
         const entryIdx = extraEntryIndices[ei] as number;
-        if (entryIdx > t.leaIndex && entryIdx <= t.jmpIndex) {
+        if (
+          (entryIdx > t.loadIndex && entryIdx <= t.jmpIndex) ||
+          (t.baseDefIndex === t.leaIndex + 1 && entryIdx === t.baseDefIndex)
+        ) {
           return bad(
             "unproven-indirect-jump",
             insns[entryIdx] as DecodedInsn,
@@ -1084,7 +1538,12 @@ export function verifyJumpTablesPostFlow(
             "external control flow enters the middle of a jump table dispatch sequence",
           );
         }
-        if (canReachLoadWithoutLea[entryIdx] === 1 || canReachJmpWithoutLoad[entryIdx] === 1) {
+        if (
+          canReachLoadWithoutLea[entryIdx] === 1 ||
+          (canReachLoadWithoutBaseDef !== null && canReachLoadWithoutBaseDef[entryIdx] === 1) ||
+          canReachJmpWithoutLoad[entryIdx] === 1 ||
+          (canReachAddWithoutBaseLea !== null && canReachAddWithoutBaseLea[entryIdx] === 1)
+        ) {
           return bad(
             "unproven-indirect-jump",
             jmpInsn,
@@ -1095,8 +1554,46 @@ export function verifyJumpTablesPostFlow(
       }
     }
 
-    // 2. Converged abstract flow state at `loadIndex` MUST prove `0 <= indexReg <= maxIndex`.
+    // 4. Converged abstract flow state at `loadIndex` MUST prove `tableBaseReg` holds the exact
+    //    verified read-only base pointer `rodata#seg<roRegionIndex> + tableBaseOffset`.
     const loadState = states[t.loadIndex] as FlowState;
+    const baseRegIdx = regIndex(t.tableBaseReg, arch);
+    const baseVal: RegVal = baseRegIdx >= 0 ? (loadState.regs[baseRegIdx] as RegVal) : { tag: "top" };
+    const expectedRegionId = "rodata#seg" + String(t.roRegionIndex);
+    if (
+      !isPtr(baseVal) ||
+      baseVal.nullable ||
+      baseVal.bases !== undefined ||
+      baseVal.base !== expectedRegionId ||
+      baseVal.offLo !== t.tableBaseOffset ||
+      baseVal.offHi !== t.tableBaseOffset
+    ) {
+      return bad(
+        "unproven-indirect-jump",
+        loadInsn,
+        "constant jump table base",
+        "jump table base register " +
+          t.tableBaseReg +
+          " is not proven to hold the exact read-only table base across all paths",
+      );
+    }
+
+    // 5. When a separate AArch64 code-label `adr` supplies the Form C add base, verify it is
+    //    never clobbered on any path from `baseLeaIndex` to `addIndex`.
+    if (
+      t.baseLeaIndex !== null &&
+      t.addIndex !== null &&
+      !isRegUnclobberedBetween(arch, insns, cfg, t.baseLeaIndex, t.addIndex, t.baseReg)
+    ) {
+      return bad(
+        "unproven-indirect-jump",
+        jmpInsn,
+        "constant jump table base",
+        "jump table code base register " + t.baseReg + " may be modified between adr and dispatch add",
+      );
+    }
+
+    // 6. Converged abstract flow state at `loadIndex` MUST prove `0 <= indexReg <= maxIndex`.
     const rIdx = regIndex(t.indexReg, arch);
     const idxVal: RegVal = rIdx >= 0 ? (loadState.regs[rIdx] as RegVal) : { tag: "top" };
     if (!isInt(idxVal) || idxVal.lo < 0 || idxVal.hi > t.maxIndex) {

@@ -176,10 +176,14 @@ Every memory operand is checked at its instruction's entry `FlowState` (`src/ver
 
 - **Constant jump tables (`src/verify/jump-tables.ts`):** when `--rodata-hex`, `--rodata-va`, and
   `--code-va` (or an ELF64 image with read-only segments) are supplied, the verifier checks bounded
-  indirect jumps through constant read-only tables on both `linux-x86_64` and `linux-aarch64` (on
-  AArch64: `adr` base loading, `uxtb`, bitmask, or `cmp` with `b.hs`/`b.hi` bounds, `ldrsw`/`ldr`
-  relative table entries, and plain `add` dispatch), proving the index range and verifying that
-  every table entry resolves to a valid instruction boundary inside the range.
+  indirect jumps through constant read-only tables (up to 8192 entries) on both `linux-x86_64` and
+  `linux-aarch64`, supporting hoisted `lea`/`adr`/`adrp+add` base setup verified via CFG dominance
+  and `FlowState` read-only base-pointer equality, unsigned bounds from `cmp` + `jae`/`ja`/`jb`/`jbe`
+  (`b.hs`/`b.hi`/`b.lo`/`b.ls`), bitmasks, `shr`/`lsr`, and `ubfx`/`uxtb`, and plain or AArch64
+  compact `lsl #2` dispatch (`add Xd, Xn, Xm, lsl #2`), proving the index range and verifying that
+  every table entry resolves to a valid instruction boundary inside the range. Standalone leaves
+  declaring `contract.rodata` may also read pinned read-only constants via `adr` or adjacent/non-adjacent
+  `adrp` + `add #lo12` (AArch64) and RIP-relative `lea` (x86-64).
 - **Declared bounded recursion (`src/verify/recursion.ts`):** a routine contract may declare
   `recursion: { max_depth: N }` together with a strictly decreasing recursive argument and a bounded
   per-frame stack budget so total stack depth stays within the profile limit.
