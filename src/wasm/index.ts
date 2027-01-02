@@ -498,6 +498,7 @@ export {
   negateCmpOp,
   refineLocalsFromCmp,
   shlAlign,
+  tightenLocalsFromDiffUpper,
   tightenLocalsFromSumUpper,
   tnumAdd32,
   tnumAdd64,
