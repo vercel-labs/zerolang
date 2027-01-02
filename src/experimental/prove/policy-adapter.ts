@@ -616,6 +616,7 @@ export function receiptToAssuranceInput(
       secondary_solver: parsedCc.secondarySolver,
       secondary_solver_version: parsedCc.secondarySolverVersion,
       crosscheck: parsedCc.crosscheck,
+      bindings_sha256: asString(objGet(root, "bindings_sha256")),
     };
     sealValid = verifyProofReceiptSeal(sealPayload, seal, key);
     if (sealValid && opts.rodataVerified !== true) {

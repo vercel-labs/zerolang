@@ -5,6 +5,7 @@
  * for human review and downward intent auditing, in the same spirit as the
  * read-only disassembly lens.
  */
+import { computeBindingsSha256, type ProofHints } from "./hints.ts";
 import type { RoutineSpec, SpecBinaryOp, SpecByteSpanRef, SpecCmpOp, SpecExpr, SpecParam, SpecResult, SpecSpanExpr, U65 } from "./types.ts";
 
 function formatU65(v: U65): string {
@@ -162,7 +163,7 @@ function formatByteSpanRef(ref: SpecByteSpanRef): string {
   return ref.kind === "const" ? String(ref.value) : ref.name;
 }
 
-export function formatSpecInfix(spec: RoutineSpec): string {
+export function formatSpecInfix(spec: RoutineSpec, hints?: ProofHints | null): string {
   const lines: string[] = [];
   const header = spec.contractId !== null ? "spec " + spec.contractId + " (" + spec.schema + ")" : "spec (" + spec.schema + ")";
   lines.push(header);
@@ -178,6 +179,29 @@ export function formatSpecInfix(spec: RoutineSpec): string {
   lines.push("  params:  " + pParts.join(", "));
   lines.push("  returns: " + rParts.join(", "));
   lines.push("  frame:   priv_stack = [rsp0 - " + String(spec.stackBytes + spec.redZoneBytes) + ", rsp0)");
+
+  if (hints !== undefined && hints !== null) {
+    const bSha = computeBindingsSha256(hints);
+    if (bSha !== null) {
+      lines.push("  bindings (" + hints.target + ", bindings_sha256=" + bSha + "):");
+      for (let i = 0; i < hints.regBindings.length; i++) {
+        const rb = hints.regBindings[i]!;
+        const rhs = rb.minusReg !== undefined && rb.minusReg !== null ? rb.reg + " - " + rb.minusReg : rb.reg;
+        lines.push("    param " + rb.param + " <- " + rhs);
+      }
+      for (let i = 0; i < hints.retBindings.length; i++) {
+        const rb = hints.retBindings[i]!;
+        const rhs = rb.minusParam !== undefined && rb.minusParam !== null ? rb.loc + " - " + rb.minusParam : rb.loc;
+        lines.push("    result " + rb.result + " := " + rhs);
+      }
+      if (hints.retExprs !== undefined) {
+        for (let i = 0; i < hints.retExprs.length; i++) {
+          const re = hints.retExprs[i]!;
+          lines.push("    result " + re.result + " := " + formatExpr(re.expr));
+        }
+      }
+    }
+  }
 
   if (spec.secrets !== undefined && spec.secrets !== null) {
     const sec = spec.secrets;

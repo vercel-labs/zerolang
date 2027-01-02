@@ -10,6 +10,7 @@ import {
   canonicalX64RegBase,
   subRegForSort,
   validateArm64LocForSort,
+  validateRetExprObservation,
   validateX64LocForSort,
   type ProofHints,
 } from "./hints.ts";
@@ -279,6 +280,7 @@ export function liftPureScalarCalleeExprToCaller(
         const hb = calleeHints !== null ? calleeHints.retBindings.find((x) => x.result === e.name) : undefined;
         if (re !== undefined) {
           if (r.abiReg !== undefined || hb !== undefined) return null;
+          if (!validateRetExprObservation(re.expr).ok) return null;
           return visit(re.expr, false);
         }
         if (r.abiReg !== undefined) {

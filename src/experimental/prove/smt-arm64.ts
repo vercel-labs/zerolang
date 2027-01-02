@@ -49,6 +49,7 @@ import {
   isStackParamLoc,
   parseExtendedParamLoc,
   validateArm64LocForSort,
+  validateRetExprObservation,
   type CalleeSummaryHint,
   type HintInvariant,
   type ProofHints,
@@ -4751,6 +4752,10 @@ function buildBindings(
       }
       for (let i = 0; i < hints.retExprs.length; i++) {
         const re = hints.retExprs[i] as (typeof hints.retExprs)[number];
+        const obsRes = validateRetExprObservation(re.expr);
+        if (!obsRes.ok) {
+          return { ok: false, code: obsRes.code, message: `ret_exprs['${re.result}']: ${obsRes.message}` };
+        }
         retExprs.set(re.result, re.expr);
       }
     }

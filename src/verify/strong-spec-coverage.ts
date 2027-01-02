@@ -372,6 +372,86 @@ function proofTargetMatchesArch(target: string, arch: CoverageArch): boolean {
   return target === "wasm64" || target.startsWith("wasm64-");
 }
 
+function checkRawRetExprJson(
+  val: JsonValue,
+  letsObj: ReturnType<typeof asObj>,
+  depth: number,
+): { readonly ok: boolean; readonly hasExit: boolean } {
+  if (depth > 64) return { ok: false, hasExit: false };
+  const obj = asObj(val);
+  if (obj === null) return { ok: false, hasExit: false };
+  const op = asString(objGet(obj, "op"));
+  if (op === null) return { ok: false, hasExit: false };
+  if (op === "let") {
+    const letName = asString(objGet(obj, "name"));
+    if (letName === null || letsObj === null) return { ok: false, hasExit: false };
+    const letBody = objGet(letsObj, letName);
+    if (letBody === null) return { ok: false, hasExit: false };
+    return checkRawRetExprJson(letBody, letsObj, depth + 1);
+  }
+  if (
+    op === "forall_u64" ||
+    op === "forall_u32" ||
+    op === "exists_u64" ||
+    op === "exists_u32" ||
+    op === "fold" ||
+    op === "fold_at" ||
+    op === "mem_unchanged_all" ||
+    op === "frame_outside" ||
+    op === "result" ||
+    op === "var"
+  ) {
+    return { ok: false, hasExit: false };
+  }
+  if (op === "load_u8" || op === "load_u64") {
+    const mem = asString(objGet(obj, "mem"));
+    if (mem !== "post") return { ok: false, hasExit: false };
+    const offVal = objGet(obj, "off");
+    if (offVal === null) return { ok: false, hasExit: false };
+    const sub = checkRawRetExprJson(offVal, letsObj, depth + 1);
+    return { ok: sub.ok, hasExit: true };
+  }
+  if (
+    op === "reg" ||
+    op === "flag" ||
+    op === "vec_eq" ||
+    op === "vec_lane" ||
+    op === "vec_lane_sum"
+  ) {
+    return { ok: true, hasExit: true };
+  }
+  if (op === "vec_broadcast_eq") {
+    const v = objGet(obj, "value");
+    if (v === null) return { ok: false, hasExit: false };
+    const sub = checkRawRetExprJson(v, letsObj, depth + 1);
+    return { ok: sub.ok, hasExit: true };
+  }
+  if (op === "lit" || op === "param" || op === "entry_reg") {
+    return { ok: true, hasExit: false };
+  }
+  let hasExit = false;
+  for (let i = 0; i < obj.keys.length; i++) {
+    const k = obj.keys[i]!;
+    if (k === "op" || k === "sort" || k === "name" || k === "v" || k === "reg" || k === "hex" || k === "rm" || k === "ptr" || k === "mem" || k === "target" || k === "laneBits" || k === "index") {
+      continue;
+    }
+    const child = obj.values[i]!;
+    const arr = asArr(child);
+    if (arr !== null) {
+      for (let j = 0; j < arr.length; j++) {
+        const sub = checkRawRetExprJson(arr[j]!, letsObj, depth + 1);
+        if (!sub.ok) return { ok: false, hasExit: false };
+        if (sub.hasExit) hasExit = true;
+      }
+    } else if (asObj(child) !== null) {
+      const sub = checkRawRetExprJson(child, letsObj, depth + 1);
+      if (!sub.ok) return { ok: false, hasExit: false };
+      if (sub.hasExit) hasExit = true;
+    }
+  }
+  return { ok: true, hasExit };
+}
+
 function isValidProofHints(proofJsonText: string, arch: CoverageArch): boolean {
   const jp = parseJson(proofJsonText);
   if (!jp.ok) return false;
@@ -379,7 +459,21 @@ function isValidProofHints(proofJsonText: string, arch: CoverageArch): boolean {
   if (root === null) return false;
   if (asString(objGet(root, "schema")) !== "zerolang-proof-hints-v1") return false;
   const target = asString(objGet(root, "target"));
-  return target !== null && proofTargetMatchesArch(target, arch);
+  if (target === null || !proofTargetMatchesArch(target, arch)) return false;
+  // Soundness check (`ZL-P0-1`): reject proof hints whose `ret_exprs` uses quantifiers/folds/pre-loads
+  // or omits an exit machine-state observation (expanding hint-local `lets` recursively).
+  const rawRetExprs = objGet(root, "ret_exprs");
+  if (rawRetExprs !== null) {
+    const reObj = asObj(rawRetExprs);
+    if (reObj === null) return false;
+    const letsVal = objGet(root, "lets");
+    const letsObj = letsVal !== null ? asObj(letsVal) : null;
+    for (let i = 0; i < reObj.values.length; i++) {
+      const checked = checkRawRetExprJson(reObj.values[i]!, letsObj, 0);
+      if (!checked.ok || !checked.hasExit) return false;
+    }
+  }
+  return true;
 }
 
 function findCodeHexForArch(bundleDir: string, arch: CoverageArch): string | null {

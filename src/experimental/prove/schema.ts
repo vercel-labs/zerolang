@@ -2036,6 +2036,7 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "contract_sha256",
   "spec_sha256",
   "hints_sha256",
+  "bindings_sha256",
   "vc_set_sha256",
   "solved_query_set_sha256",
   "solver",
@@ -2240,6 +2241,7 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
     !isNullableSha256(objGet(root, "rodata_sha256")) ||
     !isNullableSha256(objGet(root, "contract_sha256")) ||
     !isNullableSha256(objGet(root, "hints_sha256")) ||
+    (objGet(root, "bindings_sha256") !== null && !isNullableSha256(objGet(root, "bindings_sha256"))) ||
     !isNullableSha256(objGet(root, "solved_query_set_sha256"))
   ) {
     return { ok: false, code: "receipt-invalid", message: "missing or invalid nullable digest field" };

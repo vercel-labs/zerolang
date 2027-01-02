@@ -1089,6 +1089,7 @@ export function buildProofCoverageOverlay(
       secondary_solver: parsedCc.secondarySolver,
       secondary_solver_version: parsedCc.secondarySolverVersion,
       crosscheck: parsedCc.crosscheck,
+      bindings_sha256: asString(objGet(root, "bindings_sha256")),
     };
     if (!verifyProofReceiptSeal(sealPayload, sealVal, options.evaluatorKey)) {
       overlay.claimed_only = true;

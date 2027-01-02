@@ -6,6 +6,7 @@
  * Uses `src/catalog/json.ts` (strict duplicate-key rejection, zero `JSON.parse`).
  */
 
+import { createHash } from "node:crypto";
 import { isProofTarget, type ProofTarget } from "../../arch/targets.ts";
 import { parseJson, type JsonValue } from "../../catalog/json.ts";
 import { ARM64_FORBIDDEN_REGS, ARM64_REG32, ARM64_REG64 } from "../../verify/isa-arm64.ts";
@@ -558,6 +559,245 @@ export function validateArm64LocForSort(
     };
   }
   return { ok: true, key: "reg:" + base };
+}
+
+export type RetExprObservationCheckResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly code: "hints-ret-expr-disallowed-op"; readonly message: string };
+
+/**
+ * Soundness gate (`ZL-P0-1`): restricts `ret_exprs` strictly to exit machine-state
+ * observations (`reg`, `flag`, `vec_*`, `load_*(post)`) combined with scalar parameters,
+ * literals, or entry registers via pure scalar arithmetic/bitwise/comparison/boolean/`ite`/FP ops.
+ *
+ * Refuses `forall_*`, `exists_*`, `fold`/`fold_at`, `load_*(pre)`, frame/memory-unchanged
+ * assertions, and expressions that observe no exit machine state (pure constants, pure params,
+ * or entry-only expressions), preventing a hint from defining or replacing a spec's result.
+ */
+export function validateRetExprObservation(expr: SpecExpr): RetExprObservationCheckResult {
+  let hasExitObservation = false;
+  const check = (e: SpecExpr): string | null => {
+    switch (e.op) {
+      case "reg":
+      case "flag":
+      case "vec_eq":
+      case "vec_lane":
+      case "vec_lane_sum":
+        hasExitObservation = true;
+        return null;
+      case "vec_broadcast_eq":
+        hasExitObservation = true;
+        return check(e.value);
+      case "load":
+        if (e.mem === "pre") {
+          return "pre-state memory load (`load_*(pre)`) is forbidden in ret_exprs";
+        }
+        hasExitObservation = true;
+        return check(e.off);
+      case "lit":
+      case "param":
+      case "entry_reg":
+        return null;
+      case "bin":
+      case "cmp":
+      case "fp_bin":
+      case "fp_cmp":
+        return check(e.a) ?? check(e.b);
+      case "bitnot":
+      case "zext":
+      case "sext":
+      case "trunc":
+      case "not":
+      case "fp_un":
+      case "fp_pred":
+      case "fp_cast":
+      case "vec4f_lane":
+        return check(e.x);
+      case "fp_fma":
+        return check(e.a) ?? check(e.b) ?? check(e.c);
+      case "and":
+      case "or":
+        for (let i = 0; i < e.args.length; i++) {
+          const err = check(e.args[i]!);
+          if (err !== null) return err;
+        }
+        return null;
+      case "ite":
+        return check(e.cond) ?? check(e.thenExpr) ?? check(e.elseExpr);
+      case "quant":
+        return `quantifier '${e.quant}' is forbidden in ret_exprs`;
+      case "fold_at":
+        return `fold '${e.name}' is forbidden in ret_exprs`;
+      case "mem_unchanged_all":
+      case "frame_outside":
+      case "result":
+      case "var":
+      case "let":
+      case "acc":
+      case "elem":
+      case "elem2":
+        return `spec operator '${e.op}' is forbidden in ret_exprs`;
+    }
+  };
+  const err = check(expr);
+  if (err !== null) {
+    return { ok: false, code: "hints-ret-expr-disallowed-op", message: err };
+  }
+  if (!hasExitObservation) {
+    return {
+      ok: false,
+      code: "hints-ret-expr-disallowed-op",
+      message: "ret_exprs must observe at least one exit machine-state value (reg, flag, vec_*, or post-state load)",
+    };
+  }
+  return { ok: true };
+}
+
+export const PROOF_BINDINGS_SCHEMA = "zerolang-proof-bindings-v1";
+
+function canonicalSpecExprJson(e: SpecExpr): string {
+  const q = (s: string): string => JSON.stringify(s);
+  switch (e.op) {
+    case "param":
+    case "result":
+    case "var":
+    case "let":
+    case "flag":
+      return '{"op":' + q(e.op) + ',"name":' + q(e.name) + "}";
+    case "acc":
+    case "elem":
+    case "elem2":
+    case "mem_unchanged_all":
+      return '{"op":' + q(e.op) + "}";
+    case "lit":
+      return '{"op":"lit","sort":' + q(e.sort) + ',"raw":' + q(e.raw) + ',"bool":' + (e.boolValue ? "true" : "false") + "}";
+    case "reg":
+    case "entry_reg":
+      return '{"op":' + q(e.op) + ',"name":' + q(e.name) + ',"sort":' + q(e.sort) + "}";
+    case "bin":
+      return '{"op":"bin","binOp":' + q(e.binOp) + ',"a":' + canonicalSpecExprJson(e.a) + ',"b":' + canonicalSpecExprJson(e.b) + "}";
+    case "cmp":
+      return '{"op":"cmp","cmpOp":' + q(e.cmpOp) + ',"a":' + canonicalSpecExprJson(e.a) + ',"b":' + canonicalSpecExprJson(e.b) + "}";
+    case "bitnot":
+    case "not":
+      return '{"op":' + q(e.op) + ',"x":' + canonicalSpecExprJson(e.x) + "}";
+    case "zext":
+    case "sext":
+    case "trunc":
+      return '{"op":' + q(e.op) + ',"target":' + q(e.target) + ',"x":' + canonicalSpecExprJson(e.x) + "}";
+    case "and":
+    case "or": {
+      const parts: string[] = [];
+      for (let i = 0; i < e.args.length; i++) parts.push(canonicalSpecExprJson(e.args[i]!));
+      return '{"op":' + q(e.op) + ',"args":[' + parts.join(",") + "]}";
+    }
+    case "ite":
+      return '{"op":"ite","cond":' + canonicalSpecExprJson(e.cond) + ',"then":' + canonicalSpecExprJson(e.thenExpr) + ',"else":' + canonicalSpecExprJson(e.elseExpr) + "}";
+    case "load":
+      return '{"op":"load","width":' + String(e.width) + ',"mem":' + q(e.mem) + ',"ptr":' + q(e.ptr) + ',"off":' + canonicalSpecExprJson(e.off) + "}";
+    case "quant":
+      return '{"op":"quant","quant":' + q(e.quant) + ',"var":' + q(e.varName) + ',"lo":' + canonicalSpecExprJson(e.lo) + ',"hi":' + canonicalSpecExprJson(e.hi) + ',"body":' + canonicalSpecExprJson(e.body) + "}";
+    case "fold_at":
+      return '{"op":"fold_at","name":' + q(e.name) + ',"index":' + canonicalSpecExprJson(e.index) + "}";
+    case "frame_outside":
+      return '{"op":"frame_outside","ptr":' + q(e.ptr) + ',"off":' + canonicalSpecExprJson(e.off) + ',"len":' + canonicalSpecExprJson(e.len) + "}";
+    case "vec_broadcast_eq":
+      return '{"op":"vec_broadcast_eq","reg":' + q(e.reg) + ',"value":' + canonicalSpecExprJson(e.value) + "}";
+    case "vec_eq":
+      return '{"op":"vec_eq","reg":' + q(e.reg) + ',"hex":' + q(e.hex) + "}";
+    case "vec_lane":
+      return '{"op":"vec_lane","reg":' + q(e.reg) + ',"laneBits":' + String(e.laneBits) + ',"index":' + String(e.index) + ',"sort":' + q(e.sort) + "}";
+    case "vec_lane_sum":
+      return '{"op":"vec_lane_sum","reg":' + q(e.reg) + ',"laneBits":' + String(e.laneBits) + "}";
+    case "fp_bin":
+      return '{"op":"fp_bin","fpOp":' + q(e.fpOp) + ',"sort":' + q(e.sort) + ',"rm":' + q(e.rm) + ',"a":' + canonicalSpecExprJson(e.a) + ',"b":' + canonicalSpecExprJson(e.b) + "}";
+    case "fp_fma":
+      return '{"op":"fp_fma","sort":' + q(e.sort) + ',"rm":' + q(e.rm) + ',"a":' + canonicalSpecExprJson(e.a) + ',"b":' + canonicalSpecExprJson(e.b) + ',"c":' + canonicalSpecExprJson(e.c) + "}";
+    case "fp_un":
+      return '{"op":"fp_un","fpOp":' + q(e.fpOp) + ',"sort":' + q(e.sort) + ',"rm":' + q(e.rm) + ',"x":' + canonicalSpecExprJson(e.x) + "}";
+    case "fp_cmp":
+      return '{"op":"fp_cmp","cmpOp":' + q(e.cmpOp) + ',"sort":' + q(e.sort) + ',"a":' + canonicalSpecExprJson(e.a) + ',"b":' + canonicalSpecExprJson(e.b) + "}";
+    case "fp_pred":
+      return '{"op":"fp_pred","pred":' + q(e.pred) + ',"sort":' + q(e.sort) + ',"x":' + canonicalSpecExprJson(e.x) + "}";
+    case "fp_cast":
+      return '{"op":"fp_cast","kind":' + q(e.kind) + ',"fromSort":' + q(e.fromSort) + ',"toSort":' + q(e.toSort) + ',"rm":' + q(e.rm) + ',"x":' + canonicalSpecExprJson(e.x) + "}";
+    case "vec4f_lane":
+      return '{"op":"vec4f_lane","lane":' + String(e.lane) + ',"x":' + canonicalSpecExprJson(e.x) + "}";
+  }
+}
+
+/**
+ * Computes the canonical SHA-256 digest of the theorem-relevant bindings (`reg_bindings`,
+ * `ret_bindings`, `ret_exprs`) from parsed proof hints (`ZL-P0-1`).
+ * Returns `null` when no hints or no bindings are present.
+ */
+export function computeBindingsSha256(hints: ProofHints | null): string | null {
+  if (hints === null) return null;
+  const regB = [...hints.regBindings].sort((a, b) => (a.param < b.param ? -1 : a.param > b.param ? 1 : 0));
+  const retB = [...hints.retBindings].sort((a, b) => (a.result < b.result ? -1 : a.result > b.result ? 1 : 0));
+  const retE = hints.retExprs !== undefined
+    ? [...hints.retExprs].sort((a, b) => (a.result < b.result ? -1 : a.result > b.result ? 1 : 0))
+    : [];
+  if (regB.length === 0 && retB.length === 0 && retE.length === 0) return null;
+  const q = (s: string): string => JSON.stringify(s);
+  const regParts: string[] = [];
+  for (let i = 0; i < regB.length; i++) {
+    const rb = regB[i]!;
+    const mr = rb.minusReg !== undefined && rb.minusReg !== null ? q(rb.minusReg) : "null";
+    regParts.push('{"param":' + q(rb.param) + ',"reg":' + q(rb.reg) + ',"minus_reg":' + mr + "}");
+  }
+  const retParts: string[] = [];
+  for (let i = 0; i < retB.length; i++) {
+    const rb = retB[i]!;
+    const mp = rb.minusParam !== undefined && rb.minusParam !== null ? q(rb.minusParam) : "null";
+    retParts.push('{"result":' + q(rb.result) + ',"loc":' + q(rb.loc) + ',"minus_param":' + mp + "}");
+  }
+  const exprParts: string[] = [];
+  for (let i = 0; i < retE.length; i++) {
+    const re = retE[i]!;
+    exprParts.push('{"result":' + q(re.result) + ',"expr":' + canonicalSpecExprJson(re.expr) + "}");
+  }
+  const payload =
+    PROOF_BINDINGS_SCHEMA + "\n" +
+    '{"target":' + q(hints.target) +
+    ',"reg_bindings":[' + regParts.join(",") + "]" +
+    ',"ret_bindings":[' + retParts.join(",") + "]" +
+    ',"ret_exprs":[' + exprParts.join(",") + "]}";
+  return "sha256:" + createHash("sha256").update(payload, "utf8").digest("hex");
+}
+
+export type SpecAndBindingsStrengthResult = {
+  readonly ok: boolean;
+  readonly bindings_sha256: string | null;
+  readonly violations: readonly string[];
+};
+
+/**
+ * Evaluates spec + bindings soundness (`ZL-P0-1`): verifies non-empty ensures and enforces that
+ * every `ret_exprs` binding strictly observes exit machine state with zero quantifiers/folds/pre-loads.
+ */
+export function evaluateSpecAndBindingsStrength(
+  spec: RoutineSpec,
+  hints: ProofHints | null,
+): SpecAndBindingsStrengthResult {
+  const violations: string[] = [];
+  if (spec.ensures.length === 0) {
+    violations.push("spec has empty ensures");
+  }
+  if (hints !== null && hints.retExprs !== undefined) {
+    for (let i = 0; i < hints.retExprs.length; i++) {
+      const re = hints.retExprs[i]!;
+      const obs = validateRetExprObservation(re.expr);
+      if (!obs.ok) {
+        violations.push(`ret_exprs['${re.result}']: ${obs.message}`);
+      }
+    }
+  }
+  return {
+    ok: violations.length === 0,
+    bindings_sha256: computeBindingsSha256(hints),
+    violations,
+  };
 }
 
 export function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): string | null {
@@ -1648,6 +1888,10 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       if (!parsedExpr.ok) return parsedExpr;
       const expandedExpr = expandHintLets(parsedExpr.expr, hintLetMap, `ret_exprs['${rname}']`);
       if (!expandedExpr.ok) return expandedExpr;
+      const obsRes = validateRetExprObservation(expandedExpr.expr);
+      if (!obsRes.ok) {
+        return { ok: false, code: obsRes.code, message: `ret_exprs['${rname}']: ${obsRes.message}` };
+      }
       const exprRefErr = validateHintExprMachineRefs(expandedExpr.expr, target);
       if (exprRefErr !== null) {
         return { ok: false, code: "hints-invalid", message: `ret_exprs['${rname}']: ${exprRefErr}` };
