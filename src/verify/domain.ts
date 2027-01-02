@@ -20,6 +20,7 @@ import {
   isInStackRedZone,
   isTrackableStackInterval,
   joinFrameAllocHighWater,
+  readExactSavedSimdSlot,
   readExactSpillSlot,
   stackAccessRange,
   stackIntervalsOverlap,
@@ -243,8 +244,27 @@ export function assertNever(x: never): never {
  */
 export type FrameSlot =
   | { kind: "savedReg"; origReg: number; width?: number }
+  | { kind: "savedSimd"; simdReg: string; width: number }
   | { kind: "spill"; value: RegVal; width?: number }
   | { kind: "local"; width?: number };
+
+/**
+ * Dynamic frame-anchored stack alignment state (`and rsp, -A` on x86-64 or `and sp, x29, #-A`
+ * on AArch64, with `A in {16, 32, 64}` anchored to `rbp`/`x29`).
+ *
+ * While active, `[sp + disp]` accesses are confined strictly to `[0, alignedLocalOffset)` below
+ * the aligned base `rsp_aligned` (plus red zone below current `sp`), never reaching into the
+ * unknown alignment slack `[rsp_aligned, entry_sp - preAlignRspOffset)` or pre-alignment slots.
+ * Worst-case stack depth `preAlignRspOffset + slackBytes + alignedLocalOffset` (`slackBytes = align - 8`)
+ * is charged into `frameAlloc`.
+ */
+export type DynamicStackAlignState = {
+  align: 16 | 32 | 64;
+  slackBytes: number;
+  preAlignRspOffset: number;
+  alignedLocalOffset: number;
+  slots: Map<number, FrameSlot>;
+};
 
 export type CallerStackSlotAccess = "ro_init" | "rw_uninit" | "rw_init";
 
@@ -314,6 +334,12 @@ export type FrameState = {
   callerSlots?: Map<number, CallerSlotRuntimeState>;
   /** Opt-in Go `ABIInternal` x86-64 `xmm15` non-zero tracking (undefined for default `.hex` leaves). */
   xmm15Dirty?: boolean;
+  /** Depth below `entry_sp` anchored in `rbp`/`x29` via `mov rbp, rsp` / `mov x29, sp`. */
+  fpAnchorDepth?: number;
+  /** Active frame-anchored dynamic stack alignment (`and rsp, -16/-32/-64` / `and sp, x29, #-16/-32/-64`). */
+  dynamicAlign?: DynamicStackAlignState;
+  /** Sorted canonical names of callee-saved SIMD registers currently modified and not yet restored. */
+  dirtySimdRegs?: string[];
 };
 
 /**
@@ -520,17 +546,55 @@ function isSavedSpillSlot(slot: FrameSlot): boolean {
   return slot.kind === "spill" && slot.value.tag === "saved";
 }
 
+/** Live frame offset for `[sp + disp]` addressing: aligned local depth when dynamically aligned, else `rspOffset`. */
+export function activeFrameOffset(frame: FrameState): number {
+  return frame.dynamicAlign !== undefined ? frame.dynamicAlign.alignedLocalOffset : frame.rspOffset;
+}
+
+/** Live slot map for `[sp + disp]` spills and `savedSimd` slots. */
+export function activeFrameSlots(frame: FrameState): Map<number, FrameSlot> {
+  return frame.dynamicAlign !== undefined ? frame.dynamicAlign.slots : frame.slots;
+}
+
+/** True when canonical callee-saved SIMD register `simdReg` is currently dirty (not holding entry value). */
+export function isSimdRegDirty(frame: FrameState, simdReg: string): boolean {
+  return frame.dirtySimdRegs !== undefined && frame.dirtySimdRegs.indexOf(simdReg) >= 0;
+}
+
+/** Marks canonical callee-saved SIMD register `simdReg` dirty (modified from entry value). */
+export function markSimdRegDirty(frame: FrameState, simdReg: string): void {
+  if (frame.dirtySimdRegs === undefined) {
+    frame.dirtySimdRegs = [simdReg];
+    return;
+  }
+  if (frame.dirtySimdRegs.indexOf(simdReg) >= 0) return;
+  frame.dirtySimdRegs.push(simdReg);
+  frame.dirtySimdRegs.sort();
+}
+
+/** Clears `simdReg` from `dirtySimdRegs` once proven restored from a matching `savedSimd` slot. */
+export function clearSimdRegDirty(frame: FrameState, simdReg: string): void {
+  if (frame.dirtySimdRegs === undefined) return;
+  const idx = frame.dirtySimdRegs.indexOf(simdReg);
+  if (idx < 0) return;
+  frame.dirtySimdRegs.splice(idx, 1);
+  if (frame.dirtySimdRegs.length === 0) {
+    frame.dirtySimdRegs = undefined;
+  }
+}
+
 /**
- * Records a tracked spill covering exact byte interval `[lo, hi]` in `frame.slots`
- * (invalidating any partially or fully overlapping spills first). Drops excess non-saved
- * spill tracking soundly back to untyped `local` (absent) beyond `MAX_TRACKED_SPILL_SLOTS`.
- * Callee-saved `savedReg` slots are never overwritten or evicted.
+ * Records a tracked spill covering exact byte interval `[lo, hi]` in the active frame slot map
+ * (invalidating any partially or fully overlapping spills and `savedSimd` slots first). Drops
+ * excess non-saved spill tracking soundly back to untyped `local` (absent) beyond
+ * `MAX_TRACKED_SPILL_SLOTS`. Callee-saved `savedReg` slots are never overwritten or evicted.
  */
 export function setFrameSpillInterval(frame: FrameState, lo: number, hi: number, value: RegVal): void {
   if (lo < 1 || hi < lo) return;
   const width = hi - lo + 1;
-  invalidateOverlappingSpillSlots(frame.slots, lo, hi);
-  if (findOverlappingSavedRegSlot(frame.slots, lo, hi) !== null) {
+  const slots = activeFrameSlots(frame);
+  invalidateOverlappingSpillSlots(slots, lo, hi);
+  if (findOverlappingSavedRegSlot(slots, lo, hi) !== null) {
     return;
   }
   const sanitized = sanitizeSpillValue(value, width);
@@ -538,13 +602,39 @@ export function setFrameSpillInterval(frame: FrameState, lo: number, hi: number,
     return;
   }
   if (sanitized.tag === "saved") {
-    frame.slots.set(hi, makeSpillSlot(sanitized, width));
+    slots.set(hi, makeSpillSlot(sanitized, width));
     return;
   }
-  const spillCount = countTrackedSpillSlots(frame.slots, isSavedSpillSlot);
+  const spillCount = countTrackedSpillSlots(slots, isSavedSpillSlot);
   if (spillCount < MAX_TRACKED_SPILL_SLOTS) {
-    frame.slots.set(hi, makeSpillSlot(sanitized, width));
+    slots.set(hi, makeSpillSlot(sanitized, width));
   }
+}
+
+/**
+ * Records a callee-saved SIMD register save covering exact byte interval `[lo, hi]` in the
+ * active frame slot map (`d8..d15` 8/16B on AArch64, `xmm6..xmm15` 16/32/64B on Win64).
+ * Invalidates any overlapping spill or `savedSimd` slot first; never overwrites `savedReg`,
+ * and is exempt from `MAX_TRACKED_SPILL_SLOTS` eviction.
+ */
+export function setFrameSavedSimdInterval(frame: FrameState, lo: number, hi: number, simdReg: string): void {
+  if (lo < 1 || hi < lo) return;
+  const width = hi - lo + 1;
+  const slots = activeFrameSlots(frame);
+  invalidateOverlappingSpillSlots(slots, lo, hi);
+  if (findOverlappingSavedRegSlot(slots, lo, hi) !== null) {
+    return;
+  }
+  slots.set(hi, { kind: "savedSimd", simdReg, width });
+}
+
+/**
+ * Returns true iff the active frame slot map holds a `savedSimd` slot for `simdReg` matching
+ * the exact byte interval `[lo, hi]`.
+ */
+export function readFrameSavedSimdInterval(frame: FrameState, lo: number, hi: number, simdReg: string): boolean {
+  const slot = readExactSavedSimdSlot(activeFrameSlots(frame), lo, hi);
+  return slot !== null && slot.kind === "savedSimd" && slot.simdReg === simdReg;
 }
 
 /**
@@ -558,7 +648,7 @@ export function setFrameSavedRegSlot(frame: FrameState, depthHi: number, origReg
 
 /** Reads the spill value matching exact byte interval `[lo, hi]`, or null on mismatch/absence. */
 export function readFrameSpillInterval(frame: FrameState, lo: number, hi: number): RegVal | null {
-  const slot = readExactSpillSlot(frame.slots, lo, hi);
+  const slot = readExactSpillSlot(activeFrameSlots(frame), lo, hi);
   if (slot === null || slot.kind !== "spill") return null;
   return slot.value;
 }
@@ -600,21 +690,38 @@ export function copyFrame(frame: FrameState): FrameState {
   };
   if (callerSlots !== undefined) out.callerSlots = callerSlots;
   if (frame.xmm15Dirty !== undefined) out.xmm15Dirty = frame.xmm15Dirty;
+  if (frame.fpAnchorDepth !== undefined) out.fpAnchorDepth = frame.fpAnchorDepth;
+  if (frame.dynamicAlign !== undefined) {
+    const dynSlots = new Map<number, FrameSlot>();
+    for (const [depth, slot] of frame.dynamicAlign.slots.entries()) {
+      dynSlots.set(depth, slot);
+    }
+    out.dynamicAlign = {
+      align: frame.dynamicAlign.align,
+      slackBytes: frame.dynamicAlign.slackBytes,
+      preAlignRspOffset: frame.dynamicAlign.preAlignRspOffset,
+      alignedLocalOffset: frame.dynamicAlign.alignedLocalOffset,
+      slots: dynSlots,
+    };
+  }
+  if (frame.dirtySimdRegs !== undefined && frame.dirtySimdRegs.length > 0) {
+    out.dirtySimdRegs = frame.dirtySimdRegs.slice();
+  }
   return out;
 }
 
 /**
- * The depths an access covers, counting from the entry `rsp` down. The access at
- * `[rsp + disp]` starts `disp` bytes above the current `rsp`, so it covers depths
- * `rspOffset - disp` down to `rspOffset - disp - width + 1`. A depth of zero or less is
- * the return address or the caller's frame, which the routine does not own.
+ * The depths an access covers, counting from the entry `rsp` (or dynamically aligned base
+ * when `frame.dynamicAlign` is active) down. The access at `[rsp + disp]` starts `disp` bytes
+ * above the current `rsp`, so it covers depths `offset - disp` down to
+ * `offset - disp - width + 1`. A depth of zero or less reaches above the live frame.
  */
 export function frameAccessRange(
   frame: FrameState,
   disp: number,
   width: number,
 ): { lo: number; hi: number } {
-  return stackAccessRange(frame.rspOffset, disp, width);
+  return stackAccessRange(activeFrameOffset(frame), disp, width);
 }
 
 /** The slot a depth falls in: the shallowest eight-byte slot covering it. */
@@ -629,6 +736,10 @@ export function frameSlotDepth(depth: number): number {
  * bytes (`add rsp` / `pop`) clears everything below the new `rsp`.
  */
 export function clobberBelowRsp(frame: FrameState): void {
+  if (frame.dynamicAlign !== undefined) {
+    clobberSpillSlotsBelowRsp(frame.dynamicAlign.slots, frame.dynamicAlign.alignedLocalOffset);
+    return;
+  }
   clobberSpillSlotsBelowRsp(frame.slots, frame.rspOffset);
 }
 
@@ -640,20 +751,28 @@ function equalDepths(a: readonly number[], b: readonly number[]): boolean {
   return true;
 }
 
-/** Two frames agree when every slot holds the same thing at the same byte interval. */
-export function equalFrame(a: FrameState, b: FrameState): boolean {
-  if (
-    a.rspOffset !== b.rspOffset ||
-    a.frameAlloc !== b.frameAlloc ||
-    a.pushes !== b.pushes ||
-    !equalDepths(a.pushedDepths, b.pushedDepths)
-  ) {
-    return false;
+function equalStringList(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  const lenA = a === undefined ? 0 : a.length;
+  const lenB = b === undefined ? 0 : b.length;
+  if (lenA !== lenB) return false;
+  for (let i = 0; i < lenA; i++) {
+    if ((a as readonly string[])[i] !== (b as readonly string[])[i]) return false;
   }
-  for (const [depth, x] of a.slots.entries()) {
-    const y = b.slots.get(depth) ?? LOCAL_SLOT;
+  return true;
+}
+
+function equalSlotsMap(a: ReadonlyMap<number, FrameSlot>, b: ReadonlyMap<number, FrameSlot>): boolean {
+  for (const [depth, x] of a.entries()) {
+    const y = b.get(depth) ?? LOCAL_SLOT;
     if (x.kind !== y.kind) return false;
     if (x.kind === "savedReg" && y.kind === "savedReg" && x.origReg !== y.origReg) return false;
+    if (
+      x.kind === "savedSimd" &&
+      y.kind === "savedSimd" &&
+      (x.simdReg !== y.simdReg || x.width !== y.width)
+    ) {
+      return false;
+    }
     if (
       x.kind === "spill" &&
       y.kind === "spill" &&
@@ -662,9 +781,40 @@ export function equalFrame(a: FrameState, b: FrameState): boolean {
       return false;
     }
   }
-  for (const [depth, y] of b.slots.entries()) {
-    if (a.slots.has(depth)) continue;
+  for (const [depth, y] of b.entries()) {
+    if (a.has(depth)) continue;
     if (y.kind !== "local") return false;
+  }
+  return true;
+}
+
+/** Two frames agree when every slot holds the same thing at the same byte interval. */
+export function equalFrame(a: FrameState, b: FrameState): boolean {
+  if (
+    a.rspOffset !== b.rspOffset ||
+    a.frameAlloc !== b.frameAlloc ||
+    a.pushes !== b.pushes ||
+    !equalDepths(a.pushedDepths, b.pushedDepths) ||
+    a.fpAnchorDepth !== b.fpAnchorDepth ||
+    !equalStringList(a.dirtySimdRegs, b.dirtySimdRegs)
+  ) {
+    return false;
+  }
+  if (!equalSlotsMap(a.slots, b.slots)) return false;
+  if (a.dynamicAlign !== undefined || b.dynamicAlign !== undefined) {
+    const da = a.dynamicAlign;
+    const db = b.dynamicAlign;
+    if (
+      da === undefined ||
+      db === undefined ||
+      da.align !== db.align ||
+      da.slackBytes !== db.slackBytes ||
+      da.preAlignRspOffset !== db.preAlignRspOffset ||
+      da.alignedLocalOffset !== db.alignedLocalOffset ||
+      !equalSlotsMap(da.slots, db.slots)
+    ) {
+      return false;
+    }
   }
   if (Boolean(a.xmm15Dirty) !== Boolean(b.xmm15Dirty)) return false;
   if (a.callerSlots !== undefined || b.callerSlots !== undefined) {
@@ -2376,13 +2526,61 @@ function mergeXmm15Dirty(a: boolean | undefined, b: boolean | undefined): boolea
   return undefined;
 }
 
+function unionDirtySimdRegs(
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined,
+): string[] | undefined {
+  const lenA = a === undefined ? 0 : a.length;
+  const lenB = b === undefined ? 0 : b.length;
+  if (lenA === 0 && lenB === 0) return undefined;
+  const out: string[] = [];
+  if (a !== undefined) {
+    for (let i = 0; i < a.length; i++) {
+      const r = a[i] as string;
+      if (out.indexOf(r) < 0) out.push(r);
+    }
+  }
+  if (b !== undefined) {
+    for (let i = 0; i < b.length; i++) {
+      const r = b[i] as string;
+      if (out.indexOf(r) < 0) out.push(r);
+    }
+  }
+  out.sort();
+  return out;
+}
+
+function joinSlotsMap(
+  a: ReadonlyMap<number, FrameSlot>,
+  b: ReadonlyMap<number, FrameSlot>,
+): Map<number, FrameSlot> | null {
+  const slots = new Map<number, FrameSlot>();
+  for (const [depth, x] of a.entries()) {
+    const y = b.get(depth);
+    const joined = joinSlot(x, y === undefined ? null : y);
+    if (joined === "mismatch") {
+      return null;
+    }
+    if (joined.kind !== "local") {
+      slots.set(depth, joined);
+    }
+  }
+  for (const [depth, y] of b.entries()) {
+    if (a.has(depth)) continue;
+    if (y.kind === "savedReg") {
+      return null;
+    }
+  }
+  return slots;
+}
+
 /**
  * Joins the frames two paths deliver. A path's frame disagrees with the other's when
- * the two sit at a different live `rspOffset`, pushed a different set of registers, or
- * disagree on a live `savedReg` slot. High-water `frameAlloc` joins via `Math.max` for
- * stack-budget accounting ONLY (never for live frame extent or initializedness). A spill
- * slot keeps the join of the two stored values only when both paths agree on the exact
- * byte interval `[depthLo, depthHi]`.
+ * the two sit at a different live `rspOffset`, pushed a different set of registers,
+ * disagree on active dynamic stack alignment, or disagree on a live `savedReg` slot.
+ * High-water `frameAlloc` joins via `Math.max` for stack-budget accounting ONLY (never
+ * for live frame extent or initializedness). A spill or `savedSimd` slot keeps its fact
+ * only when both paths agree on the exact byte interval `[depthLo, depthHi]`.
  */
 export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
   if (
@@ -2392,23 +2590,38 @@ export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
   ) {
     return null;
   }
-  const slots = new Map<number, FrameSlot>();
-  for (const [depth, x] of a.slots.entries()) {
-    const y = b.slots.get(depth);
-    const joined = joinSlot(x, y === undefined ? null : y);
-    if (joined === "mismatch") {
+  const slots = joinSlotsMap(a.slots, b.slots);
+  if (slots === null) return null;
+
+  let dynamicAlign: DynamicStackAlignState | undefined = undefined;
+  if (a.dynamicAlign !== undefined || b.dynamicAlign !== undefined) {
+    const da = a.dynamicAlign;
+    const db = b.dynamicAlign;
+    if (
+      da === undefined ||
+      db === undefined ||
+      da.align !== db.align ||
+      da.slackBytes !== db.slackBytes ||
+      da.preAlignRspOffset !== db.preAlignRspOffset ||
+      da.alignedLocalOffset !== db.alignedLocalOffset
+    ) {
       return null;
     }
-    if (joined.kind !== "local") {
-      slots.set(depth, joined);
-    }
+    const dynSlots = joinSlotsMap(da.slots, db.slots);
+    if (dynSlots === null) return null;
+    dynamicAlign = {
+      align: da.align,
+      slackBytes: da.slackBytes,
+      preAlignRspOffset: da.preAlignRspOffset,
+      alignedLocalOffset: da.alignedLocalOffset,
+      slots: dynSlots,
+    };
   }
-  for (const [depth, y] of b.slots.entries()) {
-    if (a.slots.has(depth)) continue;
-    if (y.kind === "savedReg") {
-      return null;
-    }
+  const fpAnchorDepth = a.fpAnchorDepth === b.fpAnchorDepth ? a.fpAnchorDepth : undefined;
+  if (dynamicAlign !== undefined && fpAnchorDepth === undefined) {
+    return null;
   }
+
   let callerSlots: Map<number, CallerSlotRuntimeState> | undefined = undefined;
   if (a.callerSlots !== undefined && b.callerSlots !== undefined) {
     callerSlots = new Map<number, CallerSlotRuntimeState>();
@@ -2435,13 +2648,17 @@ export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
   if (mergedXmm15 !== undefined) {
     out.xmm15Dirty = mergedXmm15;
   }
+  if (fpAnchorDepth !== undefined) out.fpAnchorDepth = fpAnchorDepth;
+  if (dynamicAlign !== undefined) out.dynamicAlign = dynamicAlign;
+  const dirtySimd = unionDirtySimdRegs(a.dirtySimdRegs, b.dirtySimdRegs);
+  if (dirtySimd !== undefined) out.dirtySimdRegs = dirtySimd;
   return out;
 }
 
 /**
  * What one slot holds on both paths: `local` when the two paths disagree about a spill
- * interval or value, and `mismatch` when one path still holds a saved register there and
- * the other has written over it.
+ * or `savedSimd` interval/value, and `mismatch` when one path still holds a saved GPR
+ * there and the other has written over it.
  */
 function joinSlot(a: FrameSlot | null, b: FrameSlot | null): FrameSlot | "mismatch" {
   const left = a === null ? LOCAL_SLOT : a;
@@ -2451,6 +2668,12 @@ function joinSlot(a: FrameSlot | null, b: FrameSlot | null): FrameSlot | "mismat
       return { kind: "savedReg", origReg: left.origReg };
     }
     return "mismatch";
+  }
+  if (left.kind === "savedSimd" && right.kind === "savedSimd") {
+    if (left.simdReg === right.simdReg && left.width === right.width) {
+      return left;
+    }
+    return LOCAL_SLOT;
   }
   if (left.kind === "spill" && right.kind === "spill") {
     const lw = left.width ?? 8;
@@ -2957,29 +3180,26 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
   return newV;
 }
 
-/**
- * Widens two frames at a loop header. Live `rspOffset`, push count, live pushed depths,
- * and every saved-register slot must match; high-water `frameAlloc` joins via `Math.max`
- * (bounded above by `profile.maxFrameBytes`); matching byte-interval spill slots widen
- * with the register widening operator, and any mismatching or local slot stays local.
- */
-export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limit: number): FrameState | null {
-  if (
-    oldFrame.rspOffset !== incomingFrame.rspOffset ||
-    oldFrame.pushes !== incomingFrame.pushes ||
-    !equalDepths(oldFrame.pushedDepths, incomingFrame.pushedDepths)
-  ) {
-    return null;
-  }
+function widenSlotsMap(
+  oldSlots: ReadonlyMap<number, FrameSlot>,
+  incomingSlots: ReadonlyMap<number, FrameSlot>,
+  limit: number,
+): Map<number, FrameSlot> | null {
   const slots = new Map<number, FrameSlot>();
-  for (const [depth, left] of oldFrame.slots.entries()) {
-    const right = incomingFrame.slots.get(depth) ?? LOCAL_SLOT;
+  for (const [depth, left] of oldSlots.entries()) {
+    const right = incomingSlots.get(depth) ?? LOCAL_SLOT;
     if (left.kind === "savedReg" || right.kind === "savedReg") {
       if (left.kind === "savedReg" && right.kind === "savedReg" && left.origReg === right.origReg) {
         slots.set(depth, { kind: "savedReg", origReg: left.origReg });
         continue;
       }
       return null;
+    }
+    if (left.kind === "savedSimd" && right.kind === "savedSimd") {
+      if (left.simdReg === right.simdReg && left.width === right.width) {
+        slots.set(depth, left);
+      }
+      continue;
     }
     if (left.kind === "spill" && right.kind === "spill") {
       const lw = left.width ?? 8;
@@ -2991,12 +3211,63 @@ export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limi
       }
     }
   }
-  for (const [depth, right] of incomingFrame.slots.entries()) {
-    if (oldFrame.slots.has(depth)) continue;
+  for (const [depth, right] of incomingSlots.entries()) {
+    if (oldSlots.has(depth)) continue;
     if (right.kind === "savedReg") {
       return null;
     }
   }
+  return slots;
+}
+
+/**
+ * Widens two frames at a loop header. Live `rspOffset`, push count, live pushed depths,
+ * active dynamic alignment shape, and every saved-register slot must match; high-water
+ * `frameAlloc` joins via `Math.max` (bounded above by `profile.maxFrameBytes`); matching
+ * byte-interval spill slots widen with the register widening operator, matching `savedSimd`
+ * slots survive, and any mismatching or local slot stays local.
+ */
+export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limit: number): FrameState | null {
+  if (
+    oldFrame.rspOffset !== incomingFrame.rspOffset ||
+    oldFrame.pushes !== incomingFrame.pushes ||
+    !equalDepths(oldFrame.pushedDepths, incomingFrame.pushedDepths)
+  ) {
+    return null;
+  }
+  const slots = widenSlotsMap(oldFrame.slots, incomingFrame.slots, limit);
+  if (slots === null) return null;
+
+  let dynamicAlign: DynamicStackAlignState | undefined = undefined;
+  if (oldFrame.dynamicAlign !== undefined || incomingFrame.dynamicAlign !== undefined) {
+    const da = oldFrame.dynamicAlign;
+    const db = incomingFrame.dynamicAlign;
+    if (
+      da === undefined ||
+      db === undefined ||
+      da.align !== db.align ||
+      da.slackBytes !== db.slackBytes ||
+      da.preAlignRspOffset !== db.preAlignRspOffset ||
+      da.alignedLocalOffset !== db.alignedLocalOffset
+    ) {
+      return null;
+    }
+    const dynSlots = widenSlotsMap(da.slots, db.slots, limit);
+    if (dynSlots === null) return null;
+    dynamicAlign = {
+      align: da.align,
+      slackBytes: da.slackBytes,
+      preAlignRspOffset: da.preAlignRspOffset,
+      alignedLocalOffset: da.alignedLocalOffset,
+      slots: dynSlots,
+    };
+  }
+  const fpAnchorDepth =
+    oldFrame.fpAnchorDepth === incomingFrame.fpAnchorDepth ? oldFrame.fpAnchorDepth : undefined;
+  if (dynamicAlign !== undefined && fpAnchorDepth === undefined) {
+    return null;
+  }
+
   let callerSlots: Map<number, CallerSlotRuntimeState> | undefined = undefined;
   if (oldFrame.callerSlots !== undefined && incomingFrame.callerSlots !== undefined) {
     callerSlots = new Map<number, CallerSlotRuntimeState>();
@@ -3025,6 +3296,10 @@ export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limi
   if (widenedXmm15 !== undefined) {
     out.xmm15Dirty = widenedXmm15;
   }
+  if (fpAnchorDepth !== undefined) out.fpAnchorDepth = fpAnchorDepth;
+  if (dynamicAlign !== undefined) out.dynamicAlign = dynamicAlign;
+  const dirtySimd = unionDirtySimdRegs(oldFrame.dirtySimdRegs, incomingFrame.dirtySimdRegs);
+  if (dirtySimd !== undefined) out.dirtySimdRegs = dirtySimd;
   return out;
 }
 
@@ -3232,6 +3507,34 @@ export function valLeq(a: RegVal, b: RegVal): boolean {
   return false;
 }
 
+function slotsLeq(
+  a: ReadonlyMap<number, FrameSlot>,
+  b: ReadonlyMap<number, FrameSlot>,
+): boolean {
+  for (const [depth, x] of a.entries()) {
+    const y = b.get(depth) ?? LOCAL_SLOT;
+    if (y.kind === "local" && x.kind === "savedReg") {
+      return false;
+    }
+  }
+  for (const [depth, y] of b.entries()) {
+    if (y.kind === "local") continue;
+    const x = a.get(depth) ?? LOCAL_SLOT;
+    if (y.kind === "savedReg") {
+      if (x.kind !== "savedReg" || x.origReg !== y.origReg) return false;
+      continue;
+    }
+    if (y.kind === "savedSimd") {
+      if (x.kind !== "savedSimd" || x.simdReg !== y.simdReg || x.width !== y.width) return false;
+      continue;
+    }
+    if (x.kind !== "spill" || (x.width ?? 8) !== (y.width ?? 8) || !valLeq(x.value, y.value)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** True when frame `a` is contained in frame `b` (`a <= b`). */
 export function frameLeq(a: FrameState, b: FrameState): boolean {
   if (
@@ -3242,25 +3545,37 @@ export function frameLeq(a: FrameState, b: FrameState): boolean {
   ) {
     return false;
   }
+  if (b.fpAnchorDepth !== undefined && a.fpAnchorDepth !== b.fpAnchorDepth) {
+    return false;
+  }
+  if (a.dirtySimdRegs !== undefined) {
+    for (let i = 0; i < a.dirtySimdRegs.length; i++) {
+      const r = a.dirtySimdRegs[i] as string;
+      if (b.dirtySimdRegs === undefined || b.dirtySimdRegs.indexOf(r) < 0) {
+        return false;
+      }
+    }
+  }
   const resA = a.entryStackResidue ?? "mod16_8";
   const resB = b.entryStackResidue ?? "mod16_8";
   if (resB !== "mod8_any" && resA !== resB) {
     return false;
   }
-  for (const [depth, x] of a.slots.entries()) {
-    const y = b.slots.get(depth) ?? LOCAL_SLOT;
-    if (y.kind === "local" && x.kind === "savedReg") {
-      return false;
-    }
+  if (!slotsLeq(a.slots, b.slots)) {
+    return false;
   }
-  for (const [depth, y] of b.slots.entries()) {
-    if (y.kind === "local") continue;
-    const x = a.slots.get(depth) ?? LOCAL_SLOT;
-    if (y.kind === "savedReg") {
-      if (x.kind !== "savedReg" || x.origReg !== y.origReg) return false;
-      continue;
-    }
-    if (x.kind !== "spill" || (x.width ?? 8) !== (y.width ?? 8) || !valLeq(x.value, y.value)) {
+  if (a.dynamicAlign !== undefined || b.dynamicAlign !== undefined) {
+    const da = a.dynamicAlign;
+    const db = b.dynamicAlign;
+    if (
+      da === undefined ||
+      db === undefined ||
+      da.align !== db.align ||
+      da.slackBytes !== db.slackBytes ||
+      da.preAlignRspOffset !== db.preAlignRspOffset ||
+      da.alignedLocalOffset !== db.alignedLocalOffset ||
+      !slotsLeq(da.slots, db.slots)
+    ) {
       return false;
     }
   }

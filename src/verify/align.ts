@@ -3,13 +3,35 @@
  * helpers consumed by `domain.ts`, `transfer.ts`, `transfer-ir.ts`, and `catalog/verify.ts`.
  *
  * Every bit manipulation here avoids JavaScript 32-bit shift wraparound (`1 << tz` is
- * never evaluated for `tz > 6`) and guards against unsafe floats via `Number.isSafeInteger`.
+ * never evaluated for `tz > 12`) and guards against unsafe floats via `Number.isSafeInteger`.
  */
 
 import type { RequiredAlign } from "../arch/insn.ts";
 
-/** The widest alignment divisor tracked across abstract domains (64 bytes for 512-bit vectors). */
-export const MAX_ALIGN = 64;
+/** The widest alignment divisor tracked across abstract domains (4096 bytes / page alignment). */
+export const MAX_ALIGN = 4096;
+
+/** True when `n` is a tracked power-of-two alignment in `[2, MAX_ALIGN]`. */
+export function isPow2Align(n: number): boolean {
+  return Number.isSafeInteger(n) && n >= 2 && n <= MAX_ALIGN && (n & (n - 1)) === 0;
+}
+
+/**
+ * True when `mask` is a power-of-two alignment test mask `A - 1` (`A in [2, MAX_ALIGN]`)
+ * whose set bits all fall within the low `opWidth` bits tested by `test`/`tst`.
+ */
+export function isValidTestAlignMask(mask: number, opWidth: number): boolean {
+  if (!Number.isSafeInteger(mask) || mask < 1 || mask >= MAX_ALIGN) {
+    return false;
+  }
+  if (((mask + 1) & mask) !== 0) {
+    return false;
+  }
+  if (opWidth >= 32) return true;
+  if (opWidth === 16) return mask <= 0xffff;
+  if (opWidth === 8) return mask <= 0xff;
+  return false;
+}
 
 /** True when `n` is a valid architectural alignment requirement in `{1, 2, 4, 8, 16, 32, 64}`. */
 export function isValidRequiredAlign(n: number | undefined): n is RequiredAlign {
@@ -80,10 +102,10 @@ export type AndMaskOutcome = {
  * Sound transfer for `left & mask` on a non-negative tracked integer interval.
  *
  * - Guards `Number.isSafeInteger(mask)`.
- * - Counts trailing zero bits up to 6 (`align = tz >= 6 ? 64 : (1 << tz)`), never
- *   evaluating `1 << tz` for `tz > 6` so 32-bit JS shift overflow cannot happen.
+ * - Counts trailing zero bits up to 12 (`align = tz >= 12 ? MAX_ALIGN : (1 << tz)`), never
+ *   evaluating `1 << tz` for `tz > 12` so 32-bit JS shift overflow cannot happen.
  * - Tightens `lo = Math.max(0, left.lo - (align - 1))` ONLY when `mask < 0 && mask === -align`
- *   for `align` in `{2, 4, 8, 16, 32, 64}`. Otherwise sets `lo = 0` (except `mask === -1`,
+ *   for power-of-two `align` in `[2, MAX_ALIGN]`. Otherwise sets `lo = 0` (except `mask === -1`,
  *   which is an identity mask on non-negative integers).
  * - Always drops `minMinusLen` to `null` and signals `invalidateWalks: true` so callers
  *   drop exact pointer/counter `Walk` relations referencing the modified register.
@@ -117,11 +139,11 @@ export function andMaskRounding(
   if (mask < 0) {
     let tz = 0;
     let rest = -mask;
-    while (tz < 6 && rest % 2 === 0) {
+    while (tz < 12 && rest % 2 === 0) {
       rest = rest / 2;
       tz += 1;
     }
-    const align = tz >= 6 ? 64 : 1 << tz;
+    const align = tz >= 12 ? MAX_ALIGN : 1 << tz;
     if (align >= 2 && mask === -align) {
       return {
         lo: Math.max(0, left.lo - (align - 1)),
@@ -216,6 +238,25 @@ export function stackAccessAlign(
   if (mod8 % 4 === 0) return 4;
   if (mod8 % 2 === 0) return 2;
   return 1;
+}
+
+/**
+ * Proven byte alignment of a stack access at `[rsp + disp]` while frame-anchored dynamic
+ * alignment `dynamicAlign` (`16 | 32 | 64`) is active and `alignedLocalOffset` bytes have
+ * been allocated below the dynamically aligned base `rsp_aligned`.
+ *
+ * Since `rsp_aligned ≡ 0 (mod dynamicAlign)`, the runtime address `rsp_aligned - alignedLocalOffset + disp`
+ * is divisible by `gcdAlign(dynamicAlign, disp - alignedLocalOffset)`.
+ */
+export function alignedStackAccessAlign(
+  dynamicAlign: number,
+  alignedLocalOffset: number,
+  disp: number,
+): number {
+  if (!Number.isSafeInteger(alignedLocalOffset) || !Number.isSafeInteger(disp)) {
+    return 1;
+  }
+  return gcdAlign(dynamicAlign, disp - alignedLocalOffset);
 }
 
 /**

@@ -125,6 +125,8 @@ export type LeafProfile = {
   inputLengthReg: string;
   resultReg: string;
   calleeSaved: readonly string[];
+  /** Optional callee-saved SIMD registers (e.g. AAPCS64 `v8..v15`, Win64 `xmm6..xmm15`). */
+  calleeSavedSimd?: readonly string[];
   callerSaved: readonly string[];
 };
 

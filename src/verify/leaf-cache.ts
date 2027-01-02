@@ -130,6 +130,7 @@ export function computeLeafProfileDigest(profile: LeafProfile): string {
     "inputLengthReg=" + encodeStr(profile.inputLengthReg),
     "resultReg=" + encodeStr(profile.resultReg),
     "calleeSaved=" + encodeStrList(profile.calleeSaved),
+    ...(profile.calleeSavedSimd !== undefined ? ["calleeSavedSimd=" + encodeStrList(profile.calleeSavedSimd)] : []),
     "callerSaved=" + encodeStrList(profile.callerSaved),
   ];
   return sha256Text(parts.join(";"));

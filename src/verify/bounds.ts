@@ -6,7 +6,7 @@
  * This module is an orchestrator. It holds no syntax heuristics of its own.
  */
 import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, archRegName64, type ArchDescriptor } from "../arch/descriptor.ts";
-import type { DecodedInsn } from "../arch/insn.ts";
+import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
 import {
   applyTailCallContract,
   callStackAlignmentSlack,
@@ -21,6 +21,7 @@ import { buildCfg, type Cfg, type Violation } from "./cfg.ts";
 import { checkContractRegisters, checkContractReturns, contractEntryState } from "./contract-check.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import {
+  alignedStackAccessAlign,
   clampAlign,
   effectiveMemAlign,
   gcdAlign,
@@ -56,6 +57,7 @@ import {
   regionLogicalId,
   regionWritable,
   regIndex,
+  stackAccessRange,
   topVal,
   type CallerSlotRuntimeState,
   type CallerStackSlot,
@@ -456,6 +458,73 @@ function frameAccessProblem(
   arch: ArchDescriptor,
   abiCtx: ForeignAbiVerifyContext | null = null,
 ): AccessProblem | null {
+  if (frame.dynamicAlign !== undefined) {
+    const dyn = frame.dynamicAlign;
+    let effectiveAligned = dyn.alignedLocalOffset;
+    let effectiveDisp = disp;
+    if (insn.writeback === "pre" && insn.stackDelta !== 0) {
+      effectiveAligned = dyn.alignedLocalOffset - insn.stackDelta;
+      const worstDepth = dyn.preAlignRspOffset + dyn.slackBytes + effectiveAligned;
+      if (effectiveAligned < 0 || worstDepth > profile.maxFrameBytes) {
+        return {
+          code: "illegal-memory-access",
+          message:
+            "stack access at " +
+            stackOperand(profile.stackReg, disp) +
+            " leaves the " +
+            String(profile.maxFrameBytes) +
+            "-byte frame bound",
+        };
+      }
+      effectiveDisp = disp - insn.stackDelta;
+    }
+    const range = stackAccessRange(effectiveAligned, effectiveDisp, width);
+    const inFrame = isInLiveStackFrame(range.lo, range.hi, effectiveAligned);
+    const inRedZone = isInStackRedZone(range.lo, range.hi, effectiveAligned, profile.redZoneBytes);
+    if (!inFrame && !inRedZone) {
+      if (range.lo <= 0) {
+        return {
+          code: "illegal-memory-access",
+          message:
+            "stack access at " +
+            stackOperand(profile.stackReg, disp) +
+            " reaches at or above the dynamically aligned stack base (" +
+            String(effectiveAligned) +
+            " local byte(s) allocated)",
+        };
+      }
+      if (range.hi > effectiveAligned + profile.redZoneBytes) {
+        return {
+          code: "illegal-memory-access",
+          message: "stack access reaches below the " + String(profile.redZoneBytes) + "-byte red zone",
+        };
+      }
+      return {
+        code: "illegal-memory-access",
+        message:
+          "stack access at " +
+          stackOperand(profile.stackReg, disp) +
+          " leaves the " +
+          String(effectiveAligned) +
+          "-byte aligned local frame this routine allocated",
+      };
+    }
+    const overlappingSaved = findOverlappingSavedRegSlot(dyn.slots, range.lo, range.hi);
+    if (overlappingSaved !== null && overlappingSaved.slot.kind === "savedReg") {
+      return {
+        code: "illegal-memory-access",
+        message:
+          "stack access overlaps " +
+          archRegName64(arch, overlappingSaved.slot.origReg) +
+          ", which this routine saved at [" +
+          profile.stackReg +
+          " + " +
+          String(effectiveAligned - overlappingSaved.depthHi) +
+          "] and has not popped",
+      };
+    }
+    return null;
+  }
   let effectiveFrame = frame;
   let effectiveDisp = disp;
   if (insn.writeback === "pre" && insn.stackDelta !== 0) {
@@ -619,6 +688,51 @@ function checkRequiredAlignMeta(insn: DecodedInsn): string | null {
   return null;
 }
 
+type NormalizedMemBaseIndex = {
+  baseName: string;
+  indexName: string | null;
+  baseValue: RegVal;
+};
+
+/**
+ * Normalizes `[base + index]` when `scale === 1` and the syntactic index holds a proven
+ * whole-register pointer while the syntactic base holds an integer offset (e.g. `[rcx + rdi]`).
+ * Shared by both `checkAccess` and `checkAccessAlignment`.
+ */
+function normalizeMemBaseIndex(
+  access: MemAccess,
+  state: FlowState,
+  arch: ArchDescriptor,
+): NormalizedMemBaseIndex {
+  const rawBase = access.base as string;
+  let baseName = rawBase;
+  let indexName = access.index;
+  const rawBaseIdx = archGprIndex(arch, rawBase);
+  let baseValue: RegVal = rawBaseIdx >= 0 ? (state.regs[rawBaseIdx] as RegVal) : ({ tag: "top" } as RegVal);
+  // The swap below reads the index's *whole* register value, so it is only meaningful when the
+  // operand names that whole register. A W-register index (AArch64 `[xN, wM, uxtw]`, or any other
+  // narrowing/extending form) carries only the low 32 bits: swapping there would prove an access
+  // against the full X pointer the hardware never formed.
+  const indexIsWholeRegister =
+    access.index !== null && archNormalizeReg(arch, access.index) === access.index;
+  if (
+    !isPtr(baseValue) &&
+    access.scale === 1 &&
+    !access.indexSigned32 &&
+    access.index !== null &&
+    indexIsWholeRegister
+  ) {
+    const rawIdxIdx = archGprIndex(arch, access.index);
+    const rawIdxVal: RegVal = rawIdxIdx >= 0 ? (state.regs[rawIdxIdx] as RegVal) : ({ tag: "top" } as RegVal);
+    if (isPtr(rawIdxVal) && isInt(baseValue)) {
+      baseName = access.index;
+      indexName = rawBase;
+      baseValue = rawIdxVal;
+    }
+  }
+  return { baseName, indexName, baseValue };
+}
+
 /**
  * Checks architectural alignment requirements (`requiredAlign > 1`) across stack, RIP-relative
  * `rodata`, and pointer memory accesses. Never waived by `mem-bounds` exceptions.
@@ -672,7 +786,10 @@ function checkAccessAlignment(
     }
     if (access.base === profile.stackReg) {
       const residue = state.frame.entryStackResidue ?? defaultEntryStackResidue(arch.callReturnPushBytes);
-      let eff = stackAccessAlign(residue, state.frame.rspOffset, access.disp);
+      let eff =
+        state.frame.dynamicAlign !== undefined
+          ? alignedStackAccessAlign(state.frame.dynamicAlign.align, state.frame.dynamicAlign.alignedLocalOffset, access.disp)
+          : stackAccessAlign(residue, state.frame.rspOffset, access.disp);
       if (access.index !== null) {
         const idxReg = archGprIndex(arch, access.index);
         const idxVal = idxReg >= 0 ? (state.regs[idxReg] as RegVal) : ({ tag: "top" } as RegVal);
@@ -680,6 +797,13 @@ function checkAccessAlignment(
         eff = gcdAlign(eff, idxAlign * access.scale);
       }
       if (eff < req) {
+        if (state.frame.dynamicAlign !== undefined) {
+          return (
+            `stack access ${stackOperand(profile.stackReg, access.disp)} under dynamic ${String(state.frame.dynamicAlign.align)}-byte alignment ` +
+            `and alignedLocalOffset ${String(state.frame.dynamicAlign.alignedLocalOffset)} proves ${String(eff)}-byte alignment, ` +
+            `below required ${String(req)} bytes`
+          );
+        }
         return (
           `stack access ${stackOperand(profile.stackReg, access.disp)} under entry residue ${residue} ` +
           `and rspOffset ${String(state.frame.rspOffset)} proves ${String(eff)}-byte alignment, ` +
@@ -688,10 +812,12 @@ function checkAccessAlignment(
       }
       continue;
     }
-    const baseIdx = archGprIndex(arch, access.base);
-    const baseValue = baseIdx >= 0 ? (state.regs[baseIdx] as RegVal) : ({ tag: "top" } as RegVal);
+    const norm = normalizeMemBaseIndex(access, state, arch);
+    const effBaseName = norm.baseName;
+    const effIndexName = norm.indexName;
+    const baseValue = norm.baseValue;
     if (!isPtr(baseValue) || baseValue.nullable) {
-      return `aligned ${String(req)}-byte access through ${access.base} has no proven pointer alignment`;
+      return `aligned ${String(req)}-byte access through ${effBaseName} has no proven pointer alignment`;
     }
     const candidateBases = ptrBases(baseValue);
     let baseAlignMin = MAX_ALIGN;
@@ -704,12 +830,12 @@ function checkAccessAlignment(
       }
     }
     let indexAlign = 0;
-    if (access.index !== null) {
-      const zeroIndex = arch.id === "linux-aarch64" && (access.index === "xzr" || access.index === "wzr");
+    if (effIndexName !== null) {
+      const zeroIndex = arch.id === "linux-aarch64" && (effIndexName === "xzr" || effIndexName === "wzr");
       if (zeroIndex) {
         indexAlign = MAX_ALIGN;
       } else {
-        const idxReg = archGprIndex(arch, access.index);
+        const idxReg = archGprIndex(arch, effIndexName);
         const idxVal = idxReg >= 0 ? (state.regs[idxReg] as RegVal) : ({ tag: "top" } as RegVal);
         indexAlign = isInt(idxVal) ? idxVal.align : 1;
       }
@@ -725,7 +851,7 @@ function checkAccessAlignment(
     );
     if (eff < req) {
       return (
-        `memory access through ${access.base} proves ${String(eff)}-byte alignment ` +
+        `memory access through ${effBaseName} proves ${String(eff)}-byte alignment ` +
         `(baseAlign=${String(baseAlignMin)}, offAlign=${String(ptrOffAlign(baseValue))}, absAlign=${String(ptrAbsAlign(baseValue))}), ` +
         `below required ${String(req)} bytes`
       );
@@ -821,31 +947,10 @@ function checkAccess(
       continue;
     }
 
-    let effBaseName: string = access.base;
-    let effIndexName: string | null = access.index;
-    const rawBaseIdx = archGprIndex(arch, access.base);
-    let baseValue: RegVal = rawBaseIdx >= 0 ? (state.regs[rawBaseIdx] as RegVal) : ({ tag: "top" } as RegVal);
-    // The swap below reads the index's *whole* register value, so it is only meaningful when the
-    // operand names that whole register. A W-register index (AArch64 `[xN, wM, uxtw]`, or any other
-    // narrowing/extending form) carries only the low 32 bits: swapping there would prove an access
-    // against the full X pointer the hardware never formed.
-    const indexIsWholeRegister =
-      access.index !== null && archNormalizeReg(arch, access.index) === access.index;
-    if (
-      !isPtr(baseValue) &&
-      access.scale === 1 &&
-      !access.indexSigned32 &&
-      access.index !== null &&
-      indexIsWholeRegister
-    ) {
-      const rawIdxIdx = archGprIndex(arch, access.index);
-      const rawIdxVal: RegVal = rawIdxIdx >= 0 ? (state.regs[rawIdxIdx] as RegVal) : ({ tag: "top" } as RegVal);
-      if (isPtr(rawIdxVal) && isInt(baseValue)) {
-        effBaseName = access.index;
-        effIndexName = access.base;
-        baseValue = rawIdxVal;
-      }
-    }
+    const norm = normalizeMemBaseIndex(access, state, arch);
+    const effBaseName = norm.baseName;
+    const effIndexName = norm.indexName;
+    const baseValue = norm.baseValue;
     if (!isPtr(baseValue)) {
       return "memory access through " + effBaseName + ", which is not a proven pointer to a declared region";
     }
@@ -1324,6 +1429,7 @@ export function structureStates(
     profile = {
       ...profile,
       calleeSaved: mergeForeignPreservedRegs(profile, abiCtx, arch),
+      ...(abiCtx.preservedSimdRegs !== undefined ? { calleeSavedSimd: abiCtx.preservedSimdRegs } : {}),
       redZoneBytes: abiCtx.redZoneBytes !== undefined ? abiCtx.redZoneBytes : profile.redZoneBytes,
     };
   }
@@ -1383,7 +1489,7 @@ export function structureStates(
     tailSet,
     jtMap,
     allowedSyscalls !== null ? allowedSyscalls.terminatingOffsets : null,
-    abiCtx !== null,
+    true,
   );
   if (built.ok === false) {
     return built.violation;
@@ -2249,7 +2355,7 @@ export function verifyReturnSlotSafety(
     crossSpanJmpOffsets.size > 0 ? crossSpanJmpOffsets : null,
     jtMapByIndex.size > 0 ? jtMapByIndex : null,
     null,
-    false,
+    true,
     true,
   );
   if (built.ok === false) {
@@ -2742,6 +2848,7 @@ function verifyStructureCore(
     profile = {
       ...profile,
       calleeSaved: mergeForeignPreservedRegs(profile, abiCtx, arch),
+      ...(abiCtx.preservedSimdRegs !== undefined ? { calleeSavedSimd: abiCtx.preservedSimdRegs } : {}),
       redZoneBytes: abiCtx.redZoneBytes !== undefined ? abiCtx.redZoneBytes : profile.redZoneBytes,
     };
   }
@@ -2792,25 +2899,6 @@ function verifyStructureCore(
       const reg = archNormalizeReg(arch, written);
       if (profile.calleeSaved.indexOf(reg) >= 0) {
         calleeSavedUsed.add(reg);
-      }
-      if (
-        abiCtx !== null &&
-        abiCtx.preservedSimdRegs !== undefined &&
-        abiCtx.preservedSimdRegs.length > 0 &&
-        insn.opName !== "vzeroupper"
-      ) {
-        let normSimd = written.toLowerCase();
-        if (normSimd.startsWith("ymm") || normSimd.startsWith("zmm")) {
-          normSimd = "xmm" + normSimd.slice(3);
-        }
-        if (abiCtx.preservedSimdRegs.indexOf(normSimd) >= 0) {
-          return violation(
-            "abi-violation",
-            insn,
-            `callee-saved SIMD register ${normSimd}`,
-            `${abiCtx.abiId} requires ${normSimd} to be preserved across calls; unverified write to ${written} is refused`,
-          );
-        }
       }
     }
     const rodata = jumpTableCtx !== null ? null : rodataSegment(contract, byteLength);
