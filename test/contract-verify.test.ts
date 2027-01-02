@@ -1350,6 +1350,12 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "img-arm64/blur_gaussian_rgba8", code: "illegal-memory-access" },
   { id: "img/resize_lanczos3_2d_rgba8", code: "capacity-overflow" },
   { id: "img-arm64/resize_lanczos3_2d_rgba8", code: "illegal-memory-access" },
+  // Phase 2 PR-13b (2D tessellation, boolean clip, analytic AA, radial/conic grad: 3/4 arm64 bundles prove under v1!)
+  { id: "vec2d/scanline_aa_coverage_span", code: "capacity-overflow" },
+  { id: "vec2d-arm64/scanline_aa_coverage_span", code: "illegal-memory-access" },
+  { id: "vec2d/grad_radial_conic_span", code: "capacity-overflow" },
+  { id: "vec2d/polygon_tessellate_earclip", code: "capacity-overflow" },
+  { id: "vec2d/polygon_boolean_clip", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
