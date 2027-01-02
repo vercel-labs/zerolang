@@ -2551,3 +2551,150 @@ test("AArch64 gap traversal indexes executable sections with binary search + cac
     assert.equal(r3Bad.code, "call-site-unsymbolized-caller", r3Bad.message);
   }
 });
+
+test("Security regression: decoy larger-stride .dynsym/.rela.dyn or DT_SYMTAB disagreement fails closed instead of bypassing export check", () => {
+  // Base x86-64 PIE with an exported target in `.dynsym` (2 entries = 48 B: entry 0 null, entry 1 = fn_target @ 0x1000)
+  // and a valid `.symtab` + direct caller at 0x1008.
+  const baseCode = [
+    0x48, 0x8d, 0x04, 0x3f, 0xc3, 0x90, 0x90, 0x90, // 0x1000: fn_target (8 B)
+    0xe8, 0xf3, 0xff, 0xff, 0xff, 0xc3,             // 0x1008: caller (`call 0x1000; ret`)
+  ];
+  const replBytes = [0x48, 0x8d, 0x04, 0x3f, 0xc3];
+
+  const baseElf = buildPhase3SyntheticPie({
+    machine: 62,
+    codeBytes: baseCode,
+    symbols: [
+      { name: "fn_target", off: 0, size: 8, binding: "local" },
+      { name: "caller", off: 8, size: 6, binding: "global" },
+    ],
+    dynsymExportTarget: true,
+    relaAddendVa: 0x1000,
+  });
+
+  // Confirm baseline refuses with target-address-taken (dynsym export + rela.dyn).
+  const rBase = checkNativePatch(baseElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rBase.ok, false);
+  if (!rBase.ok) assert.equal(rBase.code, "target-address-taken");
+
+  // Helper to prepend a decoy section header BEFORE the real .dynsym or .rela.dyn (aliasing the
+  // exact same sh_offset + sh_size with a larger sh_entsize = 48 so entry #1 at +24 would be skipped!).
+  const insertDecoySectionBefore = (
+    srcElf: Uint8Array,
+    targetShType: number,
+    decoyEntsize: number,
+  ): Uint8Array => {
+    const dv = new DataView(srcElf.buffer, srcElf.byteOffset, srcElf.byteLength);
+    const shoff = Number(dv.getBigUint64(40, true));
+    const shnum = dv.getUint16(60, true);
+    const shstrndx = dv.getUint16(62, true);
+    const newShnum = shnum + 1;
+    const out = new Uint8Array(srcElf.length + 64);
+    out.set(srcElf.subarray(0, shoff), 0);
+    const outDv = new DataView(out.buffer);
+    outDv.setUint16(60, newShnum, true);
+    let inserted = false;
+    let dstIdx = 0;
+    let newShstrndx = shstrndx;
+    for (let i = 0; i < shnum; i++) {
+      const srcPos = shoff + i * 64;
+      const shType = dv.getUint32(srcPos + 4, true);
+      if (!inserted && shType === targetShType) {
+        // Write decoy section header FIRST with larger sh_entsize, aliasing the exact same (sh_offset, sh_size)!
+        const decoyPos = shoff + dstIdx * 64;
+        out.set(srcElf.subarray(srcPos, srcPos + 64), decoyPos);
+        outDv.setBigUint64(decoyPos + 56, BigInt(decoyEntsize), true);
+        dstIdx++;
+        inserted = true;
+      }
+      if (i === shstrndx) newShstrndx = dstIdx;
+      out.set(srcElf.subarray(srcPos, srcPos + 64), shoff + dstIdx * 64);
+      dstIdx++;
+    }
+    assert.equal(inserted, true, `target section type ${String(targetShType)} not found`);
+    outDv.setUint16(62, newShstrndx, true);
+    return out;
+  };
+
+  // 1. Decoy SHT_DYNSYM (type 11) with sh_entsize = 48 before real .dynsym (sh_entsize = 24) MUST fail closed!
+  const dynsymOnlyElf = buildPhase3SyntheticPie({
+    machine: 62,
+    codeBytes: baseCode,
+    symbols: [
+      { name: "fn_target", off: 0, size: 8, binding: "local" },
+      { name: "caller", off: 8, size: 6, binding: "global" },
+    ],
+    dynsymExportTarget: true,
+  });
+  const decoyDynsymElf = insertDecoySectionBefore(dynsymOnlyElf, 11, 48);
+  const rDecoyDyn = checkNativePatch(decoyDynsymElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rDecoyDyn.ok, false, "decoy larger-stride .dynsym must fail closed, never bypass export check");
+  if (!rDecoyDyn.ok) assert.equal(rDecoyDyn.code, "elf-malformed");
+
+  // 2. Decoy non-SHF_ALLOC SHT_RELA (type 4) with sh_entsize = 48 before real .rela.dyn MUST fail closed!
+  const relaOnlyElf = buildPhase3SyntheticPie({
+    machine: 62,
+    codeBytes: baseCode,
+    symbols: [
+      { name: "fn_target", off: 0, size: 8, binding: "local" },
+      { name: "caller", off: 8, size: 6, binding: "global" },
+    ],
+    relaAddendVa: 0x1000,
+  });
+  const decoyRelaElf = insertDecoySectionBefore(relaOnlyElf, 4, 48);
+  // Clear SHF_ALLOC on the decoy SHT_RELA so it passes parseForeignElf and exercises auditTargetAddressTaken directly.
+  {
+    const dv = new DataView(decoyRelaElf.buffer, decoyRelaElf.byteOffset, decoyRelaElf.byteLength);
+    const shoff = Number(dv.getBigUint64(40, true));
+    const shnum = dv.getUint16(60, true);
+    for (let i = 0; i < shnum; i++) {
+      const p = shoff + i * 64;
+      if (dv.getUint32(p + 4, true) === 4 && Number(dv.getBigUint64(p + 56, true)) === 48) {
+        dv.setBigUint64(p + 8, 0n, true);
+        break;
+      }
+    }
+  }
+  const rDecoyRela = checkNativePatch(decoyRelaElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rDecoyRela.ok, false, "decoy larger-stride .rela.dyn must fail closed");
+  if (!rDecoyRela.ok) assert.equal(rDecoyRela.code, "elf-malformed");
+
+  // 3. Duplicate valid SHT_DYNSYM (both sh_entsize = 24) still detects exported target (`target-address-taken`).
+  const dupValidDynsymElf = insertDecoySectionBefore(dynsymOnlyElf, 11, 24);
+  const rDupValid = checkNativePatch(dupValidDynsymElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rDupValid.ok, false);
+  if (!rDupValid.ok) assert.equal(rDupValid.code, "target-address-taken");
+
+  // 4. Disagreement between PT_DYNAMIC DT_SYMTAB and SHT_DYNSYM MUST fail closed (`elf-malformed`).
+  //    Add a PT_DYNAMIC phdr in `dynsymOnlyElf` pointing DT_SYMTAB at 0x2000 (RW segment) while
+  //    SHT_DYNSYM sits at `dynsymOff` (> 0x2100).
+  const withBadDtSymtab = (() => {
+    const out = new Uint8Array(dynsymOnlyElf.length);
+    out.set(dynsymOnlyElf);
+    const dv = new DataView(out.buffer);
+    // Replace phdr #2 (PT_GNU_STACK) -> wait, keep PT_GNU_STACK so hardening passes! Append PT_DYNAMIC as phdr #3
+    // (free zero space right after phdr #2 at 64 + 3*56 = 232, well before codeOff = 0x1000!).
+    const dynOff = 0x2040; // inside RW PT_LOAD [0x2000, 0x2100)
+    // Dynamic entries: DT_SYMTAB (6) = 0x2000, DT_SYMENT (11) = 24, DT_NULL (0) = 0
+    dv.setBigUint64(dynOff + 0, 6n, true);
+    dv.setBigUint64(dynOff + 8, 0x2000n, true);
+    dv.setBigUint64(dynOff + 16, 11n, true);
+    dv.setBigUint64(dynOff + 24, 24n, true);
+    dv.setBigUint64(dynOff + 32, 0n, true);
+    dv.setBigUint64(dynOff + 40, 0n, true);
+    const ph3 = 64 + 3 * 56;
+    dv.setUint32(ph3 + 0, 2, true); // PT_DYNAMIC
+    dv.setUint32(ph3 + 4, 6, true); // PF_R | PF_W
+    dv.setBigUint64(ph3 + 8, BigInt(dynOff), true);
+    dv.setBigUint64(ph3 + 16, BigInt(dynOff), true);
+    dv.setBigUint64(ph3 + 24, BigInt(dynOff), true);
+    dv.setBigUint64(ph3 + 32, 48n, true);
+    dv.setBigUint64(ph3 + 40, 48n, true);
+    dv.setBigUint64(ph3 + 48, 8n, true);
+    dv.setUint16(56, 4, true); // e_phnum = 4
+    return out;
+  })();
+  const rBadDtSym = checkNativePatch(withBadDtSymtab, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rBadDtSym.ok, false, "SHT_DYNSYM disagreeing with PT_DYNAMIC DT_SYMTAB must fail closed");
+  if (!rBadDtSym.ok) assert.equal(rBadDtSym.code, "elf-malformed");
+});

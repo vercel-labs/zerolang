@@ -401,8 +401,16 @@ export function collectRelocTargetVaRanges(
     const shOff = readU64SafeLE(elfBytes, p + 24);
     const shSize = readU64SafeLE(elfBytes, p + 32);
     const shEntsize = readU64SafeLE(elfBytes, p + 56);
-    const ent = shEntsize !== null && shEntsize > 0 ? shEntsize : shType === SHT_RELA ? 24 : 16;
-    if (shOff === null || shSize === null || shOff + shSize > elfBytes.length || ent < 16) continue;
+    if (shOff === null || shSize === null || shOff + shSize > elfBytes.length) continue;
+    const expectedEnt = shType === SHT_RELA ? 24 : 16;
+    if (shSize > 0 && shEntsize !== expectedEnt) {
+      return {
+        ok: false,
+        code: "elf-malformed",
+        message: `relocation section #${String(i)} has sh_entsize ${String(shEntsize ?? -1)}, expected ${String(expectedEnt)}`,
+      };
+    }
+    const ent = expectedEnt;
     const tableKey = `${String(shType)}:${String(shOff)}:${String(shSize)}:${String(ent)}`;
     if (seenTables.has(tableKey)) continue;
     seenTables.add(tableKey);
@@ -448,6 +456,7 @@ export function auditTargetAddressTaken(
   };
 
   const meta = readSectionTableMeta(elfBytes);
+  const dynsymFileOffsets = new Set<number>();
   if (meta !== null) {
     const seenAuditSecs = new Set<string>();
     let totalRelocs = 0;
@@ -462,12 +471,21 @@ export function auditTargetAddressTaken(
       const shEntsize = readU64SafeLE(elfBytes, p + 56);
       if (shOff === null || shSize === null || shOff + shSize > elfBytes.length) continue;
 
-      // 1. `.dynsym` exports
+      // 1. `.dynsym` exports (fail closed on non-standard sh_entsize != 24 so a decoy larger-stride
+      //    dynsym section can never shadow or hide real Elf64_Sym export entries).
       if (shType === SHT_DYNSYM) {
-        const secKey = `dynsym:${String(shOff)}:${String(shSize)}`;
+        if (shSize > 0 && shEntsize !== 24) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `.dynsym section #${String(i)} has sh_entsize ${String(shEntsize ?? -1)}, expected 24`,
+          };
+        }
+        const ent = 24;
+        if (shSize > 0) dynsymFileOffsets.add(shOff);
+        const secKey = `dynsym:${String(shOff)}:${String(shSize)}:${String(ent)}`;
         if (seenAuditSecs.has(secKey)) continue;
         seenAuditSecs.add(secKey);
-        const ent = shEntsize !== null && shEntsize >= 24 ? shEntsize : 24;
         const count = Math.floor(shSize / ent);
         totalDynsym += count;
         if (totalDynsym > MAX_RELOC_ENTRIES) {
@@ -492,10 +510,17 @@ export function auditTargetAddressTaken(
 
       // 2. `.rela.*` relocations referencing `targetVa` via addend or linked symbol
       if (shType === SHT_RELA) {
-        const secKey = `rela:${String(shOff)}:${String(shSize)}:${String(shLink)}`;
+        if (shSize > 0 && shEntsize !== 24) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `SHT_RELA section #${String(i)} has sh_entsize ${String(shEntsize ?? -1)}, expected 24`,
+          };
+        }
+        const ent = 24;
+        const secKey = `rela:${String(shOff)}:${String(shSize)}:${String(shLink)}:${String(ent)}`;
         if (seenAuditSecs.has(secKey)) continue;
         seenAuditSecs.add(secKey);
-        const ent = shEntsize !== null && shEntsize >= 24 ? shEntsize : 24;
         const count = Math.floor(shSize / ent);
         totalRelocs += count;
         if (totalRelocs > MAX_RELOC_ENTRIES) {
@@ -503,16 +528,22 @@ export function auditTargetAddressTaken(
         }
         let symOff: number | null = null;
         let symSize = 0;
-        let symEnt = 24;
+        const symEnt = 24;
         if (shLink > 0 && shLink < meta.shnum) {
           const lp = meta.shoff + shLink * 64;
           const lOff = readU64SafeLE(elfBytes, lp + 24);
           const lSize = readU64SafeLE(elfBytes, lp + 32);
           const lEnt = readU64SafeLE(elfBytes, lp + 56);
           if (lOff !== null && lSize !== null && lOff + lSize <= elfBytes.length) {
+            if (lSize > 0 && lEnt !== 24) {
+              return {
+                ok: false,
+                code: "elf-malformed",
+                message: `symbol table #${String(shLink)} linked by SHT_RELA #${String(i)} has sh_entsize ${String(lEnt ?? -1)}, expected 24`,
+              };
+            }
             symOff = lOff;
             symSize = lSize;
-            if (lEnt !== null && lEnt >= 24) symEnt = lEnt;
           }
         }
         for (let k = 0; k < count; k++) {
@@ -543,7 +574,14 @@ export function auditTargetAddressTaken(
 
       // 2b. `.relr.dyn` compact relative relocations
       if (shType === SHT_RELR) {
-        const secKey = `relr:${String(shOff)}:${String(shSize)}`;
+        if (shSize > 0 && shEntsize !== 0 && shEntsize !== 8) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `SHT_RELR section #${String(i)} has sh_entsize ${String(shEntsize ?? -1)}, expected 8`,
+          };
+        }
+        const secKey = `relr:${String(shOff)}:${String(shSize)}:8`;
         if (seenAuditSecs.has(secKey)) continue;
         seenAuditSecs.add(secKey);
         const count = Math.floor(shSize / 8);
@@ -588,7 +626,14 @@ export function auditTargetAddressTaken(
 
       // 3. `.init_array` / `.fini_array` / `.preinit_array`
       if (shType === SHT_INIT_ARRAY || shType === SHT_FINI_ARRAY || shType === SHT_PREINIT_ARRAY) {
-        const secKey = `arr:${String(shOff)}:${String(shSize)}`;
+        if (shSize > 0 && shEntsize !== 0 && shEntsize !== 8) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `init/fini array section #${String(i)} has sh_entsize ${String(shEntsize ?? -1)}, expected 8`,
+          };
+        }
+        const secKey = `arr:${String(shType)}:${String(shOff)}:${String(shSize)}:8`;
         if (seenAuditSecs.has(secKey)) continue;
         seenAuditSecs.add(secKey);
         const count = Math.floor(shSize / 8);
@@ -610,8 +655,8 @@ export function auditTargetAddressTaken(
     }
   }
 
-  // 3b. Also scan PT_DYNAMIC directly (DT_RELA, DT_JMPREL, DT_RELR, DT_INIT_ARRAY, DT_FINI_ARRAY)
-  //     so section-stripped PIEs (`e_shoff === 0`) cannot bypass the address-taken audit.
+  // 3b. Also scan PT_DYNAMIC directly (DT_SYMTAB/DT_SYMENT/DT_HASH, DT_RELA, DT_RELR, DT_INIT_ARRAY, DT_FINI_ARRAY)
+  //     so section-stripped PIEs (`e_shoff === 0`) or disagreeing SHT_DYNSYM headers cannot bypass the audit.
   const ePhoffDyn = readU64SafeLE(elfBytes, 32);
   const ePhnumDyn = readU16LE(elfBytes, 56);
   if (ePhoffDyn !== null && ePhnumDyn > 0 && ePhoffDyn + ePhnumDyn * 56 <= elfBytes.length) {
@@ -621,6 +666,9 @@ export function auditTargetAddressTaken(
       const dOff = readU64SafeLE(elfBytes, phOff + 8);
       const dSize = readU64SafeLE(elfBytes, phOff + 32);
       if (dOff === null || dSize === null || dOff + dSize > elfBytes.length) continue;
+      let dtHash: number | null = null;
+      let dtSymtab: number | null = null;
+      let dtSyment: number | null = null;
       let dtRela: number | null = null;
       let dtRelaSz = 0;
       let dtRelr: number | null = null;
@@ -634,7 +682,10 @@ export function auditTargetAddressTaken(
         const val = readU64SafeLE(elfBytes, off + 8);
         if (tag === null || tag === 0) break;
         if (val === null) continue;
-        if (tag === 7) dtRela = val;
+        if (tag === 4) dtHash = val;
+        else if (tag === 6) dtSymtab = val;
+        else if (tag === 11) dtSyment = val;
+        else if (tag === 7) dtRela = val;
         else if (tag === 8) dtRelaSz = val;
         else if (tag === 36) dtRelr = val;
         else if (tag === 35) dtRelrSz = val;
@@ -642,6 +693,60 @@ export function auditTargetAddressTaken(
         else if (tag === 27) dtInitArrSz = val;
         else if (tag === 26) dtFiniArr = val;
         else if (tag === 28) dtFiniArrSz = val;
+      }
+      if (dtSyment !== null && dtSyment !== 24) {
+        return {
+          ok: false,
+          code: "elf-malformed",
+          message: `PT_DYNAMIC DT_SYMENT is ${String(dtSyment)}, expected 24`,
+        };
+      }
+      if (dtSymtab !== null) {
+        const dtSymFoff = vaToFileOffsetInLoads(parsed.loadSegments, dtSymtab, 24);
+        if (dtSymFoff === null) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `PT_DYNAMIC DT_SYMTAB ${formatHexVa(dtSymtab)} is outside mapped PT_LOAD segments`,
+          };
+        }
+        if (dynsymFileOffsets.size > 0) {
+          for (const secOff of dynsymFileOffsets) {
+            if (secOff !== dtSymFoff) {
+              return {
+                ok: false,
+                code: "elf-malformed",
+                message: `SHT_DYNSYM file offset 0x${secOff.toString(16)} disagrees with PT_DYNAMIC DT_SYMTAB offset 0x${dtSymFoff.toString(16)}`,
+              };
+            }
+          }
+        } else if (dtHash !== null) {
+          const hashFoff = vaToFileOffsetInLoads(parsed.loadSegments, dtHash, 8);
+          if (hashFoff !== null && hashFoff + 8 <= elfBytes.length) {
+            const nchain = readU32LE(elfBytes, hashFoff + 4);
+            if (nchain > MAX_RELOC_ENTRIES) {
+              return { ok: false, code: "call-site-scan-limit", message: `DT_SYMTAB entry count (${String(nchain)}) exceeds ${String(MAX_RELOC_ENTRIES)}` };
+            }
+            const symBytes = nchain * 24;
+            if (dtSymFoff + symBytes <= elfBytes.length) {
+              for (let k = 0; k < nchain; k++) {
+                const sOff = dtSymFoff + k * 24;
+                const stInfo = elfBytes[sOff + 4] as number;
+                const bind = stInfo >>> 4;
+                const stShndx = readU16LE(elfBytes, sOff + 6);
+                const stVal = readU64SafeLE(elfBytes, sOff + 8);
+                if (stShndx !== 0 && stVal === targetVa && (bind === 1 || bind === 2)) {
+                  pushRef({
+                    kind: "dynsym-export",
+                    vaddr: formatHexVa(targetVa),
+                    detail: `exported in PT_DYNAMIC DT_SYMTAB entry #${String(k)}`,
+                  });
+                  break;
+                }
+              }
+            }
+          }
+        }
       }
       if (dtRela !== null && dtRelaSz >= 24 && dtRelaSz <= MAX_RELOC_ENTRIES * 24) {
         const foff = vaToFileOffsetInLoads(parsed.loadSegments, dtRela, dtRelaSz);
@@ -1095,15 +1200,22 @@ export function enumerateDirectCallSites(
         const strOff = readU64SafeLE(elfBytes, sp + 24);
         const strSize = readU64SafeLE(elfBytes, sp + 32);
         if (strOff === null || strSize === null || strOff < 0 || strSize < 0 || strOff + strSize > elfBytes.length) continue;
-        // Dedupe SHT_SYMTAB tables by (offset, size) so many section headers aliasing one
-        // symbol table cannot multiply CPU or heap work.
-        const tableKey = `${String(symOff)}:${String(symSize)}`;
-        if (seenSymtabs.has(tableKey)) continue;
-        seenSymtabs.add(tableKey);
+        // Validate sh_entsize and dedupe SHT_SYMTAB tables by every semantic field
+        // (offset, size, entsize, linked strtab, extended shndx) so decoy headers cannot shadow real tables.
+        if (symSize > 0 && symEnt !== 24) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `SHT_SYMTAB section #${String(i)} has sh_entsize ${String(symEnt ?? -1)}, expected 24`,
+          };
+        }
         const xndx = shndxBySymtab.get(i) ?? null;
         const xndxOff = xndx !== null ? xndx.off : null;
         const xndxSize = xndx !== null ? xndx.size : 0;
-        const ent = symEnt !== null && symEnt >= 24 ? symEnt : 24;
+        const ent = 24;
+        const tableKey = `${String(symOff)}:${String(symSize)}:${String(ent)}:${String(strOff)}:${String(strSize)}:${String(xndxOff ?? -1)}:${String(xndxSize)}`;
+        if (seenSymtabs.has(tableKey)) continue;
+        seenSymtabs.add(tableKey);
         const count = Math.floor(symSize / ent);
         totalScannedEntries += count;
         if (totalScannedEntries > MAX_ARM64_MAPPING_SYMS_SCAN) {
@@ -1640,7 +1752,7 @@ export function enumerateDirectCallSites(
     for (let i = 0; i < rawArmExecSyms.length; i++) {
       const e = rawArmExecSyms[i]!;
       const s = e.sym;
-      const key = String(s.vaddr) + ":" + String(e.fileOffset) + ":" + String(s.size);
+      const key = String(s.vaddr) + ":" + String(e.fileOffset) + ":" + String(s.size) + ":" + String(e.shndx ?? -1);
       if (seenArmSpan.has(key)) continue;
       seenArmSpan.add(key);
       if ((s.vaddr & 3) !== 0) {
