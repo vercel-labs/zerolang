@@ -88,6 +88,8 @@ import {
   type LinkingAxis,
 } from "./checked-linking.ts";
 import { createSpanDecodeMemo, decodeSpanMemoized, type SpanDecodeMemo } from "./span-decode-memo.ts";
+import { decodeForArch } from "../arch/dispatch.ts";
+import { deriveArm64FormKeyFromDecoded, deriveX64FormKeyFromDecoded } from "./isa-policy.ts";
 import type { VerifyCacheCapability } from "./cache.ts";
 import {
   allowedSyscallOffsetsByRange,
@@ -994,12 +996,28 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           if (firstCatalogError === null) firstCatalogError = { code: targetVaRes.code, message: msg };
           continue;
         }
+        const decodedTarget = decodeForArch(arch, resolved.bytes);
+        let verifiedFormKeys: string[] | undefined = undefined;
+        if (decodedTarget.ok) {
+          const fkSet = new Set<string>();
+          for (let j = 0; j < decodedTarget.insns.length; j++) {
+            const insn = decodedTarget.insns[j]!;
+            const fk =
+              insn.formKey ??
+              (arch.id === "linux-aarch64"
+                ? deriveArm64FormKeyFromDecoded(insn)
+                : deriveX64FormKeyFromDecoded(insn));
+            fkSet.add(fk);
+          }
+          verifiedFormKeys = Array.from(fkSet).sort();
+        }
         verifiedTargets.push({
           rangeId: range.range_id,
           entryVa: targetVaRes.vaddr,
           allowedOffsets,
           contract: resolved.contract,
           callees: [],
+          ...(verifiedFormKeys !== undefined ? { verifiedFormKeys } : {}),
         });
         candidateTargetOffsets.push(range.file_offset);
       }

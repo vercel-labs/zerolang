@@ -67,6 +67,7 @@ import {
 import {
   WASM32_LEAF_PROFILE,
   isBrowserHostImportsProfile,
+  isWasiProfile,
   resolveEffectiveAllowMemoryGrow,
   validateWasmImportForProfile,
   validateWasmMemoryLimits,
@@ -250,7 +251,14 @@ export {
 
 export type { WasmRecursionSpec };
 export { parseWasmRecursionFlag };
-import { WASI_PREVIEW1_MODULE, findWasiImport, type WasiAllowedFunction } from "./wasi.ts";
+import {
+  WASI_PREVIEW1_MODULE,
+  findWasiImport,
+  findWasiOptInImport,
+  normalizeWasiGrants,
+  type WasiCapabilityGrant,
+  type WasiKnownFunction,
+} from "./wasi.ts";
 import {
   WASM64_SAFE_MAX_PAGES,
   WASM_END_BYTE,
@@ -326,8 +334,8 @@ export type WasmCalleeSpec = {
   writesMemory?: boolean;
   /** True when this callee is an external host import rather than a locally verified function body. */
   isImport?: boolean;
-  /** Allowlisted WASI preview1 function name when this callee is a `wasi_snapshot_preview1` import. */
-  wasiImport?: WasiAllowedFunction;
+  /** Allowlisted or granted WASI preview1 function name when this callee is a `wasi_snapshot_preview1` import. */
+  wasiImport?: WasiKnownFunction;
   /** Operator-attested browser host import specification when `--host-imports-file` is active. */
   browserHostImport?: BrowserHostImportSpec;
   /** Statically proved worst-case cumulative `memory.grow` pages across this callee and its callees. */
@@ -548,6 +556,7 @@ export type WasmLeafVerifyResult = {
   waived?: WasmWaivedSite[];
   assumptions?: WasmLeafAssumptions;
   hostImportAssumptions?: readonly BrowserHostImportAssumption[];
+  wasiGrants?: readonly WasiCapabilityGrant[];
   race_freedom?: "not-checked" | "verified-static-conditional";
   ownership_partition?: WasmOwnershipSpec;
   race_freedom_assumptions?: readonly string[];
@@ -1711,7 +1720,18 @@ function calleeMayWriteMemory(callee: WasmCalleeSpec): boolean {
         callee.browserHostImport.reentry !== "none"
       );
     }
-    return callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close";
+    return (
+      callee.wasiImport !== "proc_exit" &&
+      callee.wasiImport !== "fd_close" &&
+      callee.wasiImport !== "sched_yield" &&
+      callee.wasiImport !== "fd_filestat_set_size" &&
+      callee.wasiImport !== "fd_sync" &&
+      callee.wasiImport !== "fd_datasync" &&
+      callee.wasiImport !== "path_create_directory" &&
+      callee.wasiImport !== "path_unlink_file" &&
+      callee.wasiImport !== "path_remove_directory" &&
+      callee.wasiImport !== "path_rename"
+    );
   }
   if (callee.writesMemory === undefined) {
     return !callee.pure;
@@ -2178,17 +2198,26 @@ function checkBulkMemoryRange(
 }
 
 function checkWasiMemoryAccess(
-  name: WasiAllowedFunction,
+  name: WasiKnownFunction,
   args: readonly AbsVal[],
   mem0: WasmMemoryBound | undefined,
   maxInputBytes: number,
   allowMemoryGrow: boolean,
   insn: WasmInsn,
   subRegions: readonly WasmMemorySubRegion[],
-  isMemory64: boolean = false,
+  _isMemory64: boolean = false,
 ): Failure | null {
   if (subRegions.length === 0) return null;
-  if (name === "proc_exit" || name === "fd_close") return null;
+  if (
+    name === "proc_exit" ||
+    name === "fd_close" ||
+    name === "sched_yield" ||
+    name === "fd_filestat_set_size" ||
+    name === "fd_sync" ||
+    name === "fd_datasync"
+  ) {
+    return null;
+  }
   if (mem0 === undefined) {
     return {
       code: "wasm-unknown-memory",
@@ -2198,6 +2227,8 @@ function checkWasiMemoryAccess(
       invariant: "memory-bounds",
     };
   }
+  // WASI preview1 (`wasi_snapshot_preview1`) pointers and sizes are 32-bit unsigned offsets
+  // even on `wasm64-wasi`, so enforce 32-bit non-wrapping bounds in addition to `mem0` size.
   const memBytes = mem0.minBytes;
   const maxMemBytes = maxPossibleMemBytes(mem0, allowMemoryGrow);
 
@@ -2213,7 +2244,7 @@ function checkWasiMemoryAccess(
       isWrite ? "write" : "read",
       subRegions,
       0,
-      isMemory64,
+      false,
       0,
       maxMemBytes,
     );
@@ -2230,7 +2261,7 @@ function checkWasiMemoryAccess(
       insn,
       isWrite ? "write" : "read",
       subRegions,
-      isMemory64,
+      false,
       maxMemBytes,
     );
   };
@@ -2299,7 +2330,7 @@ function checkWasiMemoryAccess(
       insn,
       "read",
       subRegions,
-      isMemory64,
+      false,
       maxMemBytes,
     );
     if (tableErr !== null) return tableErr;
@@ -2309,6 +2340,64 @@ function checkWasiMemoryAccess(
     return null;
   };
 
+  const checkPollOneoff = (): Failure | null => {
+    const inPtr = args[0] ?? makeTop();
+    const outPtr = args[1] ?? makeTop();
+    const nsubs = args[2] ?? makeTop();
+    if (nsubs.kind === "ref") {
+      return {
+        code: "opaque-ref-memory-access",
+        message: `WASI ${name} cannot use an opaque reference value as subscription count`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "type-safety",
+      };
+    }
+    if (nsubs.kind !== "int" && nsubs.kind !== "len") {
+      return {
+        code: "memory-out-of-bounds",
+        message: `WASI ${name} subscription count is unbounded`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
+    if (nsubs.hi * 48 > U32_MAX) {
+      return {
+        code: "memory-wrap-unsafe",
+        message: `WASI ${name} subscription table byte length can wrap 32 bits`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
+    const inErr = checkBulkMemoryRange(
+      inPtr,
+      makeInt(nsubs.lo * 48, nsubs.hi * 48),
+      memBytes,
+      maxInputBytes,
+      insn,
+      "read",
+      subRegions,
+      false,
+      maxMemBytes,
+    );
+    if (inErr !== null) return inErr;
+    const outErr = checkBulkMemoryRange(
+      outPtr,
+      makeInt(nsubs.lo * 32, nsubs.hi * 32),
+      memBytes,
+      maxInputBytes,
+      insn,
+      "write",
+      subRegions,
+      false,
+      maxMemBytes,
+    );
+    if (outErr !== null) return outErr;
+    return checkFixed(3, 4, true);
+  };
+
   switch (name) {
     case "args_sizes_get":
     case "environ_sizes_get":
@@ -2316,12 +2405,16 @@ function checkWasiMemoryAccess(
     case "args_get":
     case "environ_get":
       return checkUnboundedWrite(0) ?? checkUnboundedWrite(1);
+    case "clock_res_get":
+      return checkFixed(1, 8, true);
     case "clock_time_get":
       return checkFixed(2, 8, true);
     case "fd_fdstat_get":
       return checkFixed(1, 24, true);
     case "fd_filestat_get":
       return checkFixed(1, 64, true);
+    case "fd_pread":
+      return checkIovecs(1, 2, true) ?? checkFixed(4, 4, true);
     case "fd_prestat_get":
       return checkFixed(1, 8, true);
     case "fd_prestat_dir_name":
@@ -2332,6 +2425,8 @@ function checkWasiMemoryAccess(
       return checkRange(1, 2, true) ?? checkFixed(4, 4, true);
     case "fd_seek":
       return checkFixed(3, 8, true);
+    case "fd_tell":
+      return checkFixed(1, 8, true);
     case "fd_write":
       return checkIovecs(1, 2, false) ?? checkFixed(3, 4, true);
     case "path_filestat_get":
@@ -2340,6 +2435,14 @@ function checkWasiMemoryAccess(
       return checkRange(2, 3, false) ?? checkFixed(8, 4, true);
     case "random_get":
       return checkRange(0, 1, true);
+    case "path_create_directory":
+    case "path_unlink_file":
+    case "path_remove_directory":
+      return checkRange(1, 2, false);
+    case "path_rename":
+      return checkRange(1, 2, false) ?? checkRange(4, 5, false);
+    case "poll_oneoff":
+      return checkPollOneoff();
     default: {
       const _exhaustive: never = name;
       return {
@@ -7911,6 +8014,8 @@ export type WasmModuleVerifyOptions = {
   allowBoundedMemoryGrow?: boolean;
   /** Optional operator-attested browser host imports (`wasm32-browser` / `wasm64-browser` only). */
   hostImports?: readonly BrowserHostImportSpec[];
+  /** Optional explicit WASI preview1 capability grants (`fs-write`, `poll`; `wasm32-wasi` / `wasm64-wasi` only). */
+  wasiGrants?: readonly WasiCapabilityGrant[];
   /** Optional shared verification work budget (defaults to `{ remaining: MAX_MODULE_VERIFY_WORK }`). */
   workBudget?: { remaining: number };
   /** Optional out-parameter populated with the decoded module once `decodeWasmModule` succeeds. */
@@ -7946,6 +8051,7 @@ export type WasmModuleVerifyCliFlags = {
   allowBoundedMemoryGrow?: boolean;
   allowUnboundedMemory?: boolean;
   hostImports?: readonly BrowserHostImportSpec[];
+  wasiGrants?: readonly WasiCapabilityGrant[];
   features?: WasmFeatureSet;
   patchMode?: boolean;
   allowedImports?: readonly string[];
@@ -8019,6 +8125,7 @@ export function buildWasmModuleVerifyOptions(
     allowBoundedMemoryGrow: flags.allowBoundedMemoryGrow === true,
     allowUnboundedMemory: flags.allowUnboundedMemory === true,
     hostImports: flags.hostImports,
+    wasiGrants: flags.wasiGrants,
     features: flags.features,
   };
   if (patchMode) opts.patchMode = true;
@@ -8283,9 +8390,29 @@ export function verifyWasmModuleLeaf(
       oracle: oracleInfo,
     };
   }
+  const normWasiGrants = normalizeWasiGrants(options.wasiGrants);
+  if (normWasiGrants.ok === false) {
+    return {
+      ...base,
+      code: "wasi-grant-disallowed",
+      message: normWasiGrants.message,
+      violatedInvariant: "import-policy",
+      oracle: oracleInfo,
+    };
+  }
+  const wasiGrants = normWasiGrants.grants;
+  if (wasiGrants.length > 0 && !isWasiProfile(profile)) {
+    return {
+      ...base,
+      code: "wasi-grant-disallowed",
+      message: `profile ${profile.id} does not support --wasi-grant`,
+      violatedInvariant: "import-policy",
+      oracle: oracleInfo,
+    };
+  }
   const allFuncTypes: WasmFuncType[] = [];
   const allFuncTypeIndices: number[] = [];
-  const importedWasiNames: (WasiAllowedFunction | undefined)[] = [];
+  const importedWasiNames: (WasiKnownFunction | undefined)[] = [];
   const importedBrowserHosts: (BrowserHostImportSpec | undefined)[] = [];
   const usedBrowserHosts: BrowserHostImportSpec[] = [];
   let hasHostTableWriter = false;
@@ -8297,7 +8424,14 @@ export function verifyWasmModuleLeaf(
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
     const impFt = imp.desc.kind === "func" ? (mod.types[imp.desc.typeIndex] ?? null) : null;
-    const impCheck = validateWasmImportForProfile(imp, impFt, profile, hostImports, allowUnboundedMemory);
+    const impCheck = validateWasmImportForProfile(
+      imp,
+      impFt,
+      profile,
+      hostImports,
+      allowUnboundedMemory,
+      wasiGrants,
+    );
     const impKey = imp.module + "." + imp.name;
     let isAllowedForeign = false;
     if (impCheck.ok === false) {
@@ -8341,8 +8475,19 @@ export function verifyWasmModuleLeaf(
       }
       allFuncTypes.push(impFt);
       allFuncTypeIndices.push(imp.desc.typeIndex);
-      const wasiSpec = imp.module === WASI_PREVIEW1_MODULE ? findWasiImport(imp.name) : null;
-      importedWasiNames.push(wasiSpec !== null ? wasiSpec.name : undefined);
+      let wasiName: WasiKnownFunction | undefined = undefined;
+      if (imp.module === WASI_PREVIEW1_MODULE) {
+        const wasiSpec = findWasiImport(imp.name);
+        if (wasiSpec !== null) {
+          wasiName = wasiSpec.name;
+        } else {
+          const optSpec = findWasiOptInImport(imp.name);
+          if (optSpec !== null) {
+            wasiName = optSpec.name;
+          }
+        }
+      }
+      importedWasiNames.push(wasiName);
       importedBrowserHosts.push(hostSpec !== null ? hostSpec : undefined);
       importedForeignAllowed.push(isAllowedForeign);
       importedFuncs += 1;
@@ -9196,6 +9341,7 @@ export function verifyWasmModuleLeaf(
         allowBoundedMemoryGrow: options.allowBoundedMemoryGrow,
         allowUnboundedMemory: options.allowUnboundedMemory,
         hostImports: options.hostImports,
+        wasiGrants: wasiGrants.length > 0 ? wasiGrants : undefined,
         skipOracle,
       });
       if (!lcReport.ok) {
@@ -9250,7 +9396,7 @@ export function verifyWasmModuleLeaf(
       patchRoMem1Field = roRes;
     }
 
-    return {
+    const patchOut: WasmLeafVerifyResult = {
       ...base,
       ok: true,
       code: "verified",
@@ -9263,6 +9409,8 @@ export function verifyWasmModuleLeaf(
       lifecycle_gate: patchLifecycleField,
       rodata_memory1: patchRoMem1Field,
     };
+    if (wasiGrants.length > 0) patchOut.wasiGrants = wasiGrants;
+    return patchOut;
   }
 
   // Single budgeted pass over all function bodies to detect table mutations, collect direct
@@ -10271,6 +10419,7 @@ export function verifyWasmModuleLeaf(
       allowBoundedMemoryGrow: options.allowBoundedMemoryGrow,
       allowUnboundedMemory: options.allowUnboundedMemory,
       hostImports: options.hostImports,
+      wasiGrants: wasiGrants.length > 0 ? wasiGrants : undefined,
       skipOracle,
     });
     if (!lcReport.ok) {
@@ -10381,6 +10530,7 @@ export function verifyWasmModuleLeaf(
     lifecycle_gate: lifecycleGateField,
     rodata_memory1: roMem1Field,
   };
+  if (wasiGrants.length > 0) finalOut.wasiGrants = wasiGrants;
   if (finalAssumptions !== undefined) finalOut.assumptions = finalAssumptions;
   return finalOut;
 }

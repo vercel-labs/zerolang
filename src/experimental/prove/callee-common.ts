@@ -218,7 +218,7 @@ export function liftPureScalarCalleeExprToCaller(
   const abi = calleeAbiForTarget(target);
   const isForbiddenSpReg = (regName: string): boolean =>
     abi.retAddrSlotBytes > 0 && canonicalRegBaseForTarget(regName, target) === abi.spReg;
-  const preRegExpr = (regName: string, sort: "u8" | "u32" | "u64"): SpecExpr | null => {
+  const preRegExpr = (regName: string, sort: "u8" | "u16" | "u32" | "u64"): SpecExpr | null => {
     if (!validateGprLocForTarget(regName, sort, target)) return null;
     if (isForbiddenSpReg(regName)) return null;
     if (mode === "pre") {
@@ -232,7 +232,7 @@ export function liftPureScalarCalleeExprToCaller(
   const paramExpr = (name: string): SpecExpr | null => {
     const p = calleeSpec.params.find((x) => x.name === name);
     if (p === undefined || p.kind !== "int") return null;
-    if (p.sort !== "u8" && p.sort !== "u32" && p.sort !== "u64") return null;
+    if (p.sort !== "u8" && p.sort !== "u16" && p.sort !== "u32" && p.sort !== "u64") return null;
     const b = resolveParamRegBindingForTarget(calleeSpec, calleeHints, name, target);
     if (!b.ok) return null;
     const base = preRegExpr(b.reg, p.sort);
@@ -256,7 +256,7 @@ export function liftPureScalarCalleeExprToCaller(
         // Refuse stack-pointer registers on targets with a return-address slot (x86-64 `rsp`),
         // since callee pre-RET `rsp` differs from caller post-CALL `rsp` by `retAddrSlotBytes`.
         if (mode !== "post" || allowResult) return null;
-        if (e.sort !== "u8" && e.sort !== "u32" && e.sort !== "u64") return null;
+        if (e.sort !== "u8" && e.sort !== "u16" && e.sort !== "u32" && e.sort !== "u64") return null;
         if (!validateGprLocForTarget(e.name, e.sort, target)) return null;
         if (isForbiddenSpReg(e.name)) return null;
         return { op: "reg", name: e.name, sort: e.sort };
@@ -264,7 +264,7 @@ export function liftPureScalarCalleeExprToCaller(
       case "entry_reg": {
         // Appears inside `ret_exprs`: refers to the callee's entry register.
         if (mode !== "post" || allowResult) return null;
-        if (e.sort !== "u8" && e.sort !== "u32" && e.sort !== "u64") return null;
+        if (e.sort !== "u8" && e.sort !== "u16" && e.sort !== "u32" && e.sort !== "u64") return null;
         return preRegExpr(e.name, e.sort);
       }
       case "result": {
@@ -272,7 +272,7 @@ export function liftPureScalarCalleeExprToCaller(
         const rIdx = calleeSpec.returns.findIndex((x) => x.name === e.name);
         if (rIdx < 0) return null;
         const r = calleeSpec.returns[rIdx] as SpecResult;
-        if (r.sort !== "u8" && r.sort !== "u32" && r.sort !== "u64") return null;
+        if (r.sort !== "u8" && r.sort !== "u16" && r.sort !== "u32" && r.sort !== "u64") return null;
         const re =
           calleeHints !== null && calleeHints.retExprs !== undefined
             ? calleeHints.retExprs.find((x) => x.result === e.name)

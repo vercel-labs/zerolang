@@ -93,10 +93,15 @@ fix the numeric and ABI bounds enforced on standalone `verify-leaf` calls and pr
 | Callee-saved registers | `rbx`, `rbp`, `r12`–`r15` | `x19`–`x29`, `x30` (`lr`), `sp` (`x18` forbidden) |
 | Second decoder | `builtin-x64` (`oracle-x64.ts`) | `builtin-arm64` (`oracle-arm64.ts`) |
 
-Extended x86-64 profiles add explicit stack frames (`zerolang-func-v2`), SSE2 (`zerolang-simd-v1`),
-multi-routine modules (`zerolang-module-v1`), AVX2 (`zerolang-avx2-v1`), and AVX-512
-(`zerolang-avx512-v1`). On AArch64, `zerolang-neon-arm64-v1` adds NEON and scalar floating-point
-instructions for routines up to 4,096 bytes.
+Extended x86-64 profiles add explicit stack frames (`zerolang-func-v2`, `zerolang-func-v3`),
+streaming spans (`zerolang-stream-v1`), SSE2 (`zerolang-simd-v1`, `zerolang-simd-v2`),
+multi-routine modules (`zerolang-module-v1`), SSE4 (`zerolang-sse4-v1`, `zerolang-sse4-v2`),
+AVX2 (`zerolang-avx2-v1`, `zerolang-avx2-v2`), and AVX-512 (`zerolang-avx512-v1`,
+`zerolang-avx512-v2`, `zerolang-kernel-avx512-v1`, `zerolang-kernel-avx512-v2`). On AArch64,
+`zerolang-func-arm64-v2` and `zerolang-stream-arm64-v1` add carry arithmetic and scalar literal
+loads, `zerolang-neon-arm64-v1` adds NEON and scalar floating-point instructions for routines up to
+4,096 bytes, and `zerolang-neon-arm64-v2` / `zerolang-module-arm64-v1` expand code to 65,536 bytes
+and stack/frame budgets to 4,096 bytes.
 
 ## Static versus runtime proof boundary
 

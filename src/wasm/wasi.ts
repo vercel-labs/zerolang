@@ -1,9 +1,11 @@
 /**
- * WASI preview1 (`wasi_snapshot_preview1`) 18-function allowlist for `wasm32-wasi`.
+ * WASI preview1 (`wasi_snapshot_preview1`) 22-function baseline allowlist for `wasm32-wasi`
+ * and `wasm64-wasi`, plus explicit opt-in capability grants (`fs-write`, `poll`).
  *
- * The allowlist mirrors the read-only `/fixture` plus stdio, argv, empty environment,
- * clock, random, and process exit boundary of the Linux guest runner. Mutating file
- * operations, directory creation or removal, sockets, signals, and polling are refused.
+ * The baseline allowlist mirrors the read-only `/fixture` plus stdio, argv, empty environment,
+ * clock, random, cooperative yield, and process exit boundary of the Linux guest runner.
+ * Mutating file operations, directory creation or removal, and polling require explicit
+ * opt-in grants; sockets and signals remain refused.
  */
 import type { WasmFuncType, WasmValType } from "./types.ts";
 
@@ -42,20 +44,27 @@ export type WasiAllowedFunction =
   | "args_sizes_get"
   | "environ_get"
   | "environ_sizes_get"
+  | "clock_res_get"
   | "clock_time_get"
   | "fd_close"
   | "fd_fdstat_get"
   | "fd_filestat_get"
+  | "fd_pread"
   | "fd_prestat_get"
   | "fd_prestat_dir_name"
   | "fd_read"
   | "fd_readdir"
   | "fd_seek"
+  | "fd_tell"
   | "fd_write"
   | "path_filestat_get"
   | "path_open"
   | "proc_exit"
-  | "random_get";
+  | "random_get"
+  | "sched_yield";
+
+/** Union of baseline read-only and opt-in grant-gated `wasi_snapshot_preview1` function names. */
+export type WasiKnownFunction = WasiAllowedFunction | WasiOptInFunction;
 
 export type WasiImportSpec = {
   module: typeof WASI_PREVIEW1_MODULE;
@@ -67,8 +76,9 @@ export type WasiImportSpec = {
 };
 
 /**
- * The exact 18-function `wasi_snapshot_preview1` allowlist for `wasm32-wasi`.
- * Every function signature matches the WASI snapshot preview1 ABI.
+ * The exact 22-function `wasi_snapshot_preview1` baseline allowlist for `wasm32-wasi`
+ * and `wasm64-wasi`. Every function signature matches the WASI snapshot preview1 ABI
+ * (`phases/snapshot/witx/wasi_snapshot_preview1.witx`).
  */
 export const WASI_PREVIEW1_ALLOWLIST: readonly WasiImportSpec[] = [
   {
@@ -105,6 +115,14 @@ export const WASI_PREVIEW1_ALLOWLIST: readonly WasiImportSpec[] = [
   },
   {
     module: WASI_PREVIEW1_MODULE,
+    name: "clock_res_get",
+    params: ["i32", "i32"],
+    results: ["i32"],
+    category: "clock",
+    readOnlyFixture: false,
+  },
+  {
+    module: WASI_PREVIEW1_MODULE,
     name: "clock_time_get",
     params: ["i32", "i64", "i32"],
     results: ["i32"],
@@ -131,6 +149,14 @@ export const WASI_PREVIEW1_ALLOWLIST: readonly WasiImportSpec[] = [
     module: WASI_PREVIEW1_MODULE,
     name: "fd_filestat_get",
     params: ["i32", "i32"],
+    results: ["i32"],
+    category: "fd",
+    readOnlyFixture: true,
+  },
+  {
+    module: WASI_PREVIEW1_MODULE,
+    name: "fd_pread",
+    params: ["i32", "i32", "i32", "i64", "i32"],
     results: ["i32"],
     category: "fd",
     readOnlyFixture: true,
@@ -177,6 +203,14 @@ export const WASI_PREVIEW1_ALLOWLIST: readonly WasiImportSpec[] = [
   },
   {
     module: WASI_PREVIEW1_MODULE,
+    name: "fd_tell",
+    params: ["i32", "i32"],
+    results: ["i32"],
+    category: "fd",
+    readOnlyFixture: true,
+  },
+  {
+    module: WASI_PREVIEW1_MODULE,
     name: "fd_write",
     params: ["i32", "i32", "i32", "i32"],
     results: ["i32"],
@@ -213,6 +247,14 @@ export const WASI_PREVIEW1_ALLOWLIST: readonly WasiImportSpec[] = [
     params: ["i32", "i32"],
     results: ["i32"],
     category: "random",
+    readOnlyFixture: false,
+  },
+  {
+    module: WASI_PREVIEW1_MODULE,
+    name: "sched_yield",
+    params: [],
+    results: ["i32"],
+    category: "proc",
     readOnlyFixture: false,
   },
 ];
@@ -345,13 +387,87 @@ export function isWasiCapabilityGrant(value: string): value is WasiCapabilityGra
   return value === "fs-write" || value === "poll";
 }
 
+export type ParseWasiGrantsResult =
+  | { readonly ok: true; readonly grants: readonly WasiCapabilityGrant[] }
+  | { readonly ok: false; readonly message: string };
+
+/**
+ * Parses repeatable / comma-separated `--wasi-grant` flag values into a canonical
+ * deduplicated sorted list (`"fs-write"`, `"poll"`). Fails closed on empty or unknown grants.
+ */
+export function parseWasiGrantFlags(rawValues: readonly string[]): ParseWasiGrantsResult {
+  let hasFsWrite = false;
+  let hasPoll = false;
+  for (let i = 0; i < rawValues.length; i++) {
+    const raw = rawValues[i]!;
+    const parts = raw.split(",");
+    let sawToken = false;
+    for (let j = 0; j < parts.length; j++) {
+      const g = parts[j]!.trim();
+      if (g.length === 0) continue;
+      sawToken = true;
+      if (g === "fs-write") {
+        hasFsWrite = true;
+      } else if (g === "poll") {
+        hasPoll = true;
+      } else {
+        return {
+          ok: false,
+          message: `unknown --wasi-grant "${g}" (expected fs-write or poll)`,
+        };
+      }
+    }
+    if (!sawToken) {
+      return {
+        ok: false,
+        message: "--wasi-grant requires fs-write or poll",
+      };
+    }
+  }
+  const grants: WasiCapabilityGrant[] = [];
+  if (hasFsWrite) grants.push("fs-write");
+  if (hasPoll) grants.push("poll");
+  return { ok: true, grants };
+}
+
+/**
+ * Validates and canonicalizes a programmatic `wasiGrants` array (`fs-write`, `poll`).
+ * Fails closed on any unrecognized grant value.
+ */
+export function normalizeWasiGrants(
+  grants: readonly WasiCapabilityGrant[] | undefined,
+): ParseWasiGrantsResult {
+  if (grants === undefined || grants.length === 0) {
+    return { ok: true, grants: [] };
+  }
+  let hasFsWrite = false;
+  let hasPoll = false;
+  for (let i = 0; i < grants.length; i++) {
+    const g: string = grants[i] as string;
+    if (g === "fs-write") {
+      hasFsWrite = true;
+    } else if (g === "poll") {
+      hasPoll = true;
+    } else {
+      return {
+        ok: false,
+        message: `unknown WASI capability grant "${String(g)}" (expected fs-write or poll)`,
+      };
+    }
+  }
+  const out: WasiCapabilityGrant[] = [];
+  if (hasFsWrite) out.push("fs-write");
+  if (hasPoll) out.push("poll");
+  return { ok: true, grants: out };
+}
+
 export type WasiImportCheck =
   | { ok: true; spec: WasiImportSpec; optIn?: WasiOptInImportSpec }
   | { ok: false; code: string; message: string };
 
 /**
- * Validates one function import against the `wasm32-wasi` preview1 18-function baseline
- * allowlist, plus any explicitly granted opt-in capability tiers (`fs-write`, `poll`).
+ * Validates one function import against the WASI preview1 22-function baseline allowlist,
+ * plus any explicitly granted opt-in capability tiers (`fs-write`, `poll`).
  * Fails closed on any other module name, any unlisted or ungranted function, or any
  * signature mismatch.
  */
@@ -365,7 +481,7 @@ export function checkWasiImport(
     return {
       ok: false,
       code: "import-not-allowed",
-      message: `wasm32-wasi permits imports only from ${WASI_PREVIEW1_MODULE}, got ${moduleName}.${fieldName}`,
+      message: `wasi preview1 profile permits imports only from ${WASI_PREVIEW1_MODULE}, got ${moduleName}.${fieldName}`,
     };
   }
   const spec = findWasiImport(fieldName);
@@ -401,6 +517,9 @@ export function checkWasiImport(
   return {
     ok: false,
     code: "import-not-allowed",
-    message: `${moduleName}.${fieldName} is not in the 18-function wasm32-wasi preview1 allowlist`,
+    message:
+      optIn !== null
+        ? `${moduleName}.${fieldName} requires explicit --wasi-grant ${optIn.grant}`
+        : `${moduleName}.${fieldName} is not in the 22-function WASI preview1 allowlist`,
   };
 }

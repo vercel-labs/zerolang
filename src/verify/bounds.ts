@@ -9,7 +9,9 @@ import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, archRegName64, 
 import type { DecodedInsn } from "../arch/insn.ts";
 import {
   applyTailCallContract,
+  callStackAlignmentSlack,
   checkCallGraphAcyclic,
+  cumulativeCalleeStackBytes,
   resolveCallTarget,
   type CallContext,
   type CallSiteVerifyEnv,
@@ -641,7 +643,7 @@ function checkAccessAlignment(
     }
     if (access.ripRelative) {
       if (rodata !== null) {
-        const target = insn.offset + insn.length + access.disp;
+        const target = insn.opClass === "ldr_lit" ? access.disp : insn.offset + insn.length + access.disp;
         const eff = gcdAlign(clampAlign(rodata.align), target - rodata.base);
         if (eff < req) {
           return (
@@ -652,7 +654,8 @@ function checkAccessAlignment(
         continue;
       }
       if (jumpTableCtx !== null) {
-        const targetVa = jumpTableCtx.codeVa + insn.offset + insn.length + access.disp;
+        const targetVa =
+          jumpTableCtx.codeVa + (insn.opClass === "ldr_lit" ? access.disp : insn.offset + insn.length + access.disp);
         const eff = gcdAlign(MAX_ALIGN, targetVa);
         if (eff < req) {
           return (
@@ -770,7 +773,7 @@ function checkAccess(
         return "the pinned constant segment is read-only";
       }
       if (rodata !== null) {
-        const target = insn.offset + insn.length + access.disp;
+        const target = insn.opClass === "ldr_lit" ? access.disp : insn.offset + insn.length + access.disp;
         if (target < rodata.base) {
           return "this RIP-relative read addresses bytes before the pinned constant segment";
         }
@@ -786,7 +789,8 @@ function checkAccess(
         continue;
       }
       if (jumpTableCtx !== null) {
-        const targetVa = jumpTableCtx.codeVa + insn.offset + insn.length + access.disp;
+        const targetVa =
+          jumpTableCtx.codeVa + (insn.opClass === "ldr_lit" ? access.disp : insn.offset + insn.length + access.disp);
         let covered = false;
         for (let r = 0; r < jumpTableCtx.roRegions.length; r++) {
           const reg = jumpTableCtx.roRegions[r]!;
@@ -2554,6 +2558,153 @@ export function verifyStructure(
   return res;
 }
 
+/**
+ * Minimum OS stack guard page size across Linux x86-64, Linux AArch64 (4 KiB pages),
+ * Windows x64/ARM64, and macOS x64. Any stack access or call advancing more than one
+ * guard page below the last probed stack depth without probing each intermediate 4 KiB
+ * page fails closed with `stack-imbalance` (precedent: Qualys Stack Clash / GCC
+ * `-fstack-clash-protection` / LLVM `probe-stack` / Windows `__chkstk`).
+ */
+export const OS_STACK_GUARD_PAGE_BYTES = 4096;
+
+function checkStackProbes(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  states: readonly FlowState[],
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+  callTargets: ReadonlyMap<number, CallTarget>,
+  callCtx: CallContext | null,
+  calleeStackMemo: Map<string, number>,
+): Violation | null {
+  if (insns.length === 0) return null;
+
+  // Fast path: if no reachable memory access or call can exceed one OS guard page below
+  // entry SP, no guard-page skip is possible.
+  let needsProbeCheck = false;
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    const state = states[i] as FlowState;
+    if (insn.opName !== "lea" && insn.opClass !== "lea") {
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const access = insn.memAccess[m]!;
+        if (access.ripRelative || access.base !== profile.stackReg) continue;
+        // Both x86-64 (`push`: disp=-8) and AArch64 (`stp/str [sp, #-N]!`: disp=-N) encode
+        // `access.disp` relative to pre-instruction SP (`state.frame.rspOffset`).
+        const deepest = state.frame.rspOffset - access.disp;
+        if (deepest > OS_STACK_GUARD_PAGE_BYTES) {
+          needsProbeCheck = true;
+          break;
+        }
+      }
+      if (needsProbeCheck) break;
+    }
+    if (insn.opClass === "call") {
+      const target = callTargets.get(insn.offset);
+      const calleeStack = target !== undefined ? cumulativeCalleeStackBytes(target, callCtx, calleeStackMemo) : 0;
+      const callHorizon =
+        state.frame.rspOffset +
+        arch.callReturnPushBytes +
+        (arch.callReturnPushBytes === 0 ? Math.min(calleeStack, OS_STACK_GUARD_PAGE_BYTES) : 0);
+      if (callHorizon > OS_STACK_GUARD_PAGE_BYTES) {
+        needsProbeCheck = true;
+        break;
+      }
+    }
+  }
+  if (!needsProbeCheck) return null;
+
+  // Forward must-dataflow over the CFG (meet = Math.min) tracking the deepest stack offset
+  // below entry SP guaranteed to have been touched on EVERY path reaching each instruction.
+  const probedIn: (number | null)[] = new Array<number | null>(insns.length).fill(null);
+  probedIn[0] = 0;
+  const worklist: number[] = [0];
+  let steps = 0;
+  const stepCap = insns.length * 64 + 1024;
+
+  while (worklist.length > 0) {
+    steps += 1;
+    if (steps > stepCap) {
+      return violation(
+        "stack-imbalance",
+        insns[0] ?? null,
+        "stack guard-page probe",
+        "stack-probe verification exceeded its deterministic work budget",
+      );
+    }
+    const idx = worklist.pop() as number;
+    let curProbed = probedIn[idx] as number;
+    const insn = insns[idx] as DecodedInsn;
+    const state = states[idx] as FlowState;
+
+    // `lea` computes an address without touching memory and never probes a stack page.
+    // Masked EVEX accesses (`evexMask` 1..7) suppress faults when the mask is zero, so
+    // they must still satisfy the guard-page check when active but cannot advance `curProbed`.
+    if (insn.opName !== "lea" && insn.opClass !== "lea") {
+      const mayFaultSuppress = insn.evexMask !== undefined && insn.evexMask !== 0;
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const access = insn.memAccess[m]!;
+        if (access.ripRelative || access.base !== profile.stackReg) continue;
+        // `access.disp` is already relative to pre-instruction SP (`state.frame.rspOffset`)
+        // for all x86-64 (`push`: disp=-8) and AArch64 (`pre`/`post` writeback) encodings.
+        const deepest = state.frame.rspOffset - access.disp;
+        if (deepest > 0) {
+          if (deepest - curProbed > OS_STACK_GUARD_PAGE_BYTES) {
+            return violation(
+              "stack-imbalance",
+              insn,
+              "stack guard-page probe",
+              `stack access at depth ${String(deepest)} B skips past an unprobed ${String(OS_STACK_GUARD_PAGE_BYTES)}-byte OS stack guard page (last probed depth ${String(curProbed)} B); probe each ${String(OS_STACK_GUARD_PAGE_BYTES)}-byte page sequentially`,
+            );
+          }
+          if (!mayFaultSuppress && deepest > curProbed) {
+            curProbed = deepest;
+          }
+        }
+      }
+    }
+
+    if (insn.opClass === "call") {
+      const target = callTargets.get(insn.offset);
+      const calleeStack = target !== undefined ? cumulativeCalleeStackBytes(target, callCtx, calleeStackMemo) : 0;
+      const callReturnDepth = state.frame.rspOffset + arch.callReturnPushBytes;
+      if (callReturnDepth - curProbed > OS_STACK_GUARD_PAGE_BYTES) {
+        return violation(
+          "stack-imbalance",
+          insn,
+          "stack guard-page probe",
+          `call at stack depth ${String(callReturnDepth)} B skips past an unprobed ${String(OS_STACK_GUARD_PAGE_BYTES)}-byte OS stack guard page (last probed depth ${String(curProbed)} B); probe the local frame before calling`,
+        );
+      }
+      if (arch.callReturnPushBytes > 0 && callReturnDepth > curProbed) {
+        curProbed = callReturnDepth;
+      }
+      if (arch.callReturnPushBytes === 0 && calleeStack > 0) {
+        const calleeFirstStep = Math.min(calleeStack, OS_STACK_GUARD_PAGE_BYTES);
+        if (state.frame.rspOffset + calleeFirstStep - curProbed > OS_STACK_GUARD_PAGE_BYTES) {
+          return violation(
+            "stack-imbalance",
+            insn,
+            "stack guard-page probe",
+            `call at stack depth ${String(state.frame.rspOffset)} B into callee needing ${String(calleeStack)} B can skip past an unprobed ${String(OS_STACK_GUARD_PAGE_BYTES)}-byte OS stack guard page (last probed depth ${String(curProbed)} B); probe the local frame before calling`,
+          );
+        }
+      }
+    }
+
+    const succs = cfg.succ[idx] as readonly number[];
+    for (let s = 0; s < succs.length; s++) {
+      const succ = succs[s] as number;
+      const prev = probedIn[succ];
+      if (prev === undefined || prev === null || curProbed < prev) {
+        probedIn[succ] = curProbed;
+        worklist.push(succ);
+      }
+    }
+  }
+  return null;
+}
+
 function verifyStructureCore(
   insns: readonly DecodedInsn[],
   byteLength: number,
@@ -2604,6 +2755,7 @@ function verifyStructureCore(
     work: 4 * (insns.length + windows.length) + 64,
     exhausted: false,
   };
+  const calleeStackMemo = new Map<string, number>();
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
     const state = states[i] as FlowState;
@@ -2616,7 +2768,9 @@ function verifyStructureCore(
       calls += 1;
       const target = callTargets.get(insn.offset);
       if (target !== undefined && !solved.recursiveTargetIds.has(target.rangeId)) {
-        const callDepth = frameBytes + arch.callReturnPushBytes + target.contract.abi.stack_bytes;
+        const calleeStack = cumulativeCalleeStackBytes(target, callCtx, calleeStackMemo);
+        const alignSlack = callStackAlignmentSlack(frameBytes, arch.callReturnPushBytes, target.contract.abi.stack_align);
+        const callDepth = frameBytes + arch.callReturnPushBytes + alignSlack + calleeStack;
         if (callDepth > maxStackBytes) {
           maxStackBytes = callDepth;
         }
@@ -2627,8 +2781,9 @@ function verifyStructureCore(
       if (tailRes.ok === false) {
         return tailRes.violation;
       }
-      if (!solved.recursiveTargetIds.has(tailTarget.rangeId) && tailTarget.contract.abi.stack_bytes > maxStackBytes) {
-        maxStackBytes = tailTarget.contract.abi.stack_bytes;
+      const tailStack = cumulativeCalleeStackBytes(tailTarget, callCtx, calleeStackMemo);
+      if (!solved.recursiveTargetIds.has(tailTarget.rangeId) && tailStack > maxStackBytes) {
+        maxStackBytes = tailStack;
       }
     } else if (insn.branchTarget !== null || insn.opClass === "jmp_indirect") {
       branches += 1;
@@ -2792,6 +2947,11 @@ function verifyStructureCore(
     if (pacErr !== null) {
       return pacErr;
     }
+  }
+
+  const probeErr = checkStackProbes(insns, solved.cfg, states, profile, arch, callTargets, callCtx, calleeStackMemo);
+  if (probeErr !== null) {
+    return probeErr;
   }
 
   if (solved.recursiveStackBytes > maxStackBytes) {

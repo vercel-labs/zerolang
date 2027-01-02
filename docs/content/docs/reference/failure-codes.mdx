@@ -68,7 +68,7 @@ part of the binary that produces them.
 | `entry-into-interior` | <Num>1</Num> | A call targets an offset the callee does not allow as an entry |
 | `unreachable-instruction` | <Num>1</Num> | A decoded instruction cannot be reached from offset 0 |
 | `non-monotone-back-edge` | <Num>1</Num> | A loop cannot be shown to end: its counter has no bounded value, or the analysis does not converge |
-| `stack-imbalance` | <Num>1</Num> | `rsp` or a callee-saved register is not restored on return, a pop has no push, or the stack budget or alignment is broken |
+| `stack-imbalance` | <Num>1</Num> | `rsp` or a callee-saved register is not restored on return, a pop has no push, the cumulative stack budget or alignment is broken, or a stack access/call skips an unprobed 4,096-byte OS guard page |
 | `illegal-memory-access` | <Num>1</Num> | A load or store reaches outside the region its pointer was declared over or the bounded stack frame, uses absolute addressing, or names a region no declaration bounds |
 | `unaligned-memory-access` | <Num>1</Num> | A load or store requires 2 to 64 bytes of alignment that the verifier cannot prove for the stack frame, the pinned constant segment, or a declared region. `verify-elf` reports it for a RIP-relative access at the address the image loads at |
 | `decoder-missing-align` | <Num>1</Num> | A decoded memory access carries no alignment requirement, so the verifier cannot check the access. The check fails closed |

@@ -57,9 +57,8 @@ cap, and `max_exceptions` budget ratchet, flags stale or unapproved entries, and
 
 ## `zero infer-contract`
 
-Infers and verifies a `zerolang-contract-v1` (or `zerolang-contract-v2` when vector registers are
-used under a vector profile) signature from machine-code bytes (`linux-x86_64` or `linux-aarch64`),
-reporting the inferred `contract`, `facts`, and `oracle` verdict.
+Infers and verifies a `zerolang-contract-v1` signature from machine-code bytes (`linux-x86_64` or
+`linux-aarch64`), reporting the inferred `contract`, `facts`, and `oracle` verdict.
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
@@ -136,8 +135,12 @@ top-level `failed_checks` alongside the full four-tier report.
 
 Verifies one `linux-x86_64` or `linux-aarch64` leaf against its ISA profile (`zerolang-leaf-v1` by
 default for x86-64, `zerolang-leaf-arm64-v1` by default for AArch64). Extended profiles include
-`zerolang-func-v2`, `zerolang-simd-v1`, `zerolang-module-v1`, `zerolang-avx2-v1`, and
-`zerolang-avx512-v1` on x86-64, and `zerolang-neon-arm64-v1` on AArch64.
+`zerolang-func-v2`, `zerolang-func-v3`, `zerolang-stream-v1`, `zerolang-simd-v1`,
+`zerolang-simd-v2`, `zerolang-module-v1`, `zerolang-sse4-v1`, `zerolang-sse4-v2`,
+`zerolang-avx2-v1`, `zerolang-avx2-v2`, `zerolang-avx512-v1`, `zerolang-avx512-v2`,
+`zerolang-kernel-avx512-v1`, and `zerolang-kernel-avx512-v2` on x86-64, and
+`zerolang-func-arm64-v2`, `zerolang-stream-arm64-v1`, `zerolang-neon-arm64-v1`,
+`zerolang-neon-arm64-v2`, and `zerolang-module-arm64-v1` on AArch64.
 
 Decoding and the allowlist are separate steps. The decoder reads every form it knows, and the active
 profile then decides whether the leaf may contain what was decoded. A byte the decoder cannot account

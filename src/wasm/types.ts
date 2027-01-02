@@ -11,6 +11,7 @@ export type WasmTargetId =
   | "wasm32-wasi"
   | "wasm32-browser"
   | "wasm64-core"
+  | "wasm64-wasi"
   | "wasm64-browser"
   | "wasm32-core-threads"
   | "wasm32-browser-threads"
@@ -22,6 +23,7 @@ export const WASM_TARGETS: readonly WasmTargetId[] = [
   "wasm32-wasi",
   "wasm32-browser",
   "wasm64-core",
+  "wasm64-wasi",
   "wasm64-browser",
   "wasm32-core-threads",
   "wasm32-browser-threads",
@@ -39,6 +41,7 @@ export type WasmProfileId =
   | "zerolang-wasm32-kernel-v1"
   | "zerolang-wasm64-leaf-v1"
   | "zerolang-wasm64-simd-v1"
+  | "zerolang-wasm64-wasi-v1"
   | "zerolang-wasm64-browser-v1"
   | "zerolang-wasm32-threads-v1"
   | "zerolang-wasm32-browser-threads-v1"
@@ -54,6 +57,7 @@ export const WASM_PROFILE_IDS: readonly WasmProfileId[] = [
   "zerolang-wasm32-kernel-v1",
   "zerolang-wasm64-leaf-v1",
   "zerolang-wasm64-simd-v1",
+  "zerolang-wasm64-wasi-v1",
   "zerolang-wasm64-browser-v1",
   "zerolang-wasm32-threads-v1",
   "zerolang-wasm32-browser-threads-v1",
@@ -155,6 +159,9 @@ export function safeU64Pages(lo: number, hi: number = 0): number | null {
   if (!Number.isSafeInteger(pages) || pages > WASM64_SAFE_MAX_PAGES) return null;
   return pages;
 }
+
+/** Portable bounded linear memory ceiling in pages for wasm64 WASI modules (4 GiB, fitting 32-bit WASI preview1 pointers). */
+export const WASM64_WASI_MAX_MEMORY_PAGES = 65536;
 
 /** WebAssembly Memory64 spec ceiling in pages (2^48 = 0x1_0000_0000_0000 as u32 lo/hi). */
 export const WASM64_SPEC_MAX_PAGES_LO = 0;

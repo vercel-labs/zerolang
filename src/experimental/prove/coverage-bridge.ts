@@ -402,7 +402,8 @@ export function parseAssumptionLedgerFromReceipt(
       (ecat !== "platform" &&
         ecat !== "model_exclusion" &&
         ecat !== "hardware_timing" &&
-        ecat !== "fp_env") ||
+        ecat !== "fp_env" &&
+        ecat !== "caller_premise") ||
       eattested === null ||
       esum === null ||
       esum.length === 0
@@ -417,6 +418,31 @@ export function parseAssumptionLedgerFromReceipt(
     });
   }
   return { ok: true, ledger: out };
+}
+
+/**
+ * Extracts and validates `caller_premises` from a receipt object for seal verification
+ * and conditional-proof classification. Returns `{ ok: true, premises: null }` when absent,
+ * `{ ok: false }` when malformed or empty.
+ */
+export function parseCallerPremisesFromReceipt(
+  root: JsonObject,
+): { ok: true; premises: string[] | null } | { ok: false; message: string } {
+  const node = objGet(root, "caller_premises");
+  if (node === null) return { ok: true, premises: null };
+  const arr = asArr(node);
+  if (arr === null || arr.length === 0) {
+    return { ok: false, message: "caller_premises must be a non-empty array when present" };
+  }
+  const out: string[] = [];
+  for (let i = 0; i < arr.length; i++) {
+    const s = asString(arr[i] ?? null);
+    if (s === null || s.length === 0) {
+      return { ok: false, message: `caller_premises[${String(i)}] must be a non-empty string` };
+    }
+    out.push(s);
+  }
+  return { ok: true, premises: out };
 }
 
 /**
@@ -961,11 +987,18 @@ export function buildProofCoverageOverlay(
       audits.push({ path: pPath, status: "rejected", reason: "invalid-assumed-callees", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
       continue;
     }
+    const parsedCallerPremises = parseCallerPremisesFromReceipt(root);
+    if (!parsedCallerPremises.ok) {
+      audits.push({ path: pPath, status: "rejected", reason: "invalid-caller-premises", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
+      continue;
+    }
     const receiptAssumedCallees = parsedAssumed.callees;
+    const receiptCallerPremises = parsedCallerPremises.premises;
     if (
       verdict === "CONDITIONAL_PROVED" ||
       isConditionalConcurrencyModel(receiptConcurrencyModel) ||
-      (receiptAssumedCallees !== null && receiptAssumedCallees.length > 0)
+      (receiptAssumedCallees !== null && receiptAssumedCallees.length > 0) ||
+      (receiptCallerPremises !== null && receiptCallerPremises.length > 0)
     ) {
       audits.push({ path: pPath, status: "rejected", reason: "conditional-proof-refused", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
       continue;
@@ -1084,6 +1117,7 @@ export function buildProofCoverageOverlay(
       path_coverage: pathCoverage,
       threads: threadsSeal,
       assumed_callees: receiptAssumedCallees,
+      caller_premises: receiptCallerPremises,
       assumption_ledger: parsedLedger.ledger,
       solver_provenance: parsedProv.provenance,
       secondary_solver: parsedCc.secondarySolver,

@@ -61,6 +61,7 @@ import {
   extractProofSubject,
   parseAssumptionLedgerFromReceipt,
   parseAssumedCalleesFromReceipt,
+  parseCallerPremisesFromReceipt,
   parseCrosscheckFromReceipt,
   parseNativeAbiAndBindingsFromReceipt,
   parseSideChannelFromReceipt,
@@ -511,6 +512,11 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail("verify-receipt-conditional-incomplete", parsedAssumed.message);
   }
   const assumedCallees = parsedAssumed.callees;
+  const parsedCallerPremises = parseCallerPremisesFromReceipt(root);
+  if (!parsedCallerPremises.ok) {
+    return fail("verify-receipt-conditional-incomplete", parsedCallerPremises.message);
+  }
+  const callerPremises = parsedCallerPremises.premises;
   const hasAssumedCallees = assumedCallees !== null && assumedCallees.length > 0;
   let hasCallerDisjointnessAssumed = false;
   const rawLedgerCond = asArr(objGet(root, "assumption_ledger"));
@@ -523,27 +529,29 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
       }
     }
   }
+  const hasCallerPremises = callerPremises !== null && callerPremises.length > 0;
   const isConcurrencyConditional = isConditionalConcurrencyModel(concurrencyModel);
   const isConditional =
     verdict === "CONDITIONAL_PROVED" ||
     isConcurrencyConditional ||
     hasAssumedCallees ||
-    hasCallerDisjointnessAssumed;
+    hasCallerDisjointnessAssumed ||
+    hasCallerPremises;
   if (isConditional) {
     if (opts.allowConditional !== true) {
       return fail(
         "verify-receipt-conditional-refused",
-        `receipt is conditional (${verdict ?? "(missing)"}, concurrency_model=${concurrencyModel ?? "(none)"}, assumed_callees=${String(assumedCallees !== null ? assumedCallees.length : 0)}, caller_disjointness_assumed=${String(hasCallerDisjointnessAssumed)}); pass --allow-conditional to verify conditional proofs`,
+        `receipt is conditional (${verdict ?? "(missing)"}, concurrency_model=${concurrencyModel ?? "(none)"}, assumed_callees=${String(assumedCallees !== null ? assumedCallees.length : 0)}, caller_disjointness_assumed=${String(hasCallerDisjointnessAssumed)}, caller_premises=${String(callerPremises !== null ? callerPremises.length : 0)}); pass --allow-conditional to verify conditional proofs`,
       );
     }
     if (
       okVal !== true ||
       verdict !== "CONDITIONAL_PROVED" ||
-      (!isConcurrencyConditional && !hasAssumedCallees && !hasCallerDisjointnessAssumed)
+      (!isConcurrencyConditional && !hasAssumedCallees && !hasCallerDisjointnessAssumed && !hasCallerPremises)
     ) {
       return fail(
         "verify-receipt-conditional-mismatch",
-        `conditional receipt must have ok=true, verdict=CONDITIONAL_PROVED, and a conditional concurrency_model, assumed_callees, or caller_disjointness_assumed`,
+        `conditional receipt must have ok=true, verdict=CONDITIONAL_PROVED, and a conditional concurrency_model, assumed_callees, caller_disjointness_assumed, or caller_premises`,
       );
     }
   } else if (okVal !== true || (verdict !== "PROVED" && verdict !== "FUNCTIONAL_PROVED" && verdict !== "SIDE_CHANNEL_PROVED")) {
@@ -735,6 +743,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     path_coverage: pathCoverage,
     threads: threadsSeal,
     assumed_callees: assumedCallees,
+    caller_premises: callerPremises,
     assumption_ledger: assumptionLedger,
     solver_provenance: solverProvenance,
     secondary_solver: parsedCc.secondarySolver,

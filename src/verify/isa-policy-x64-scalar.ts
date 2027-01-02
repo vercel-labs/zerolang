@@ -1,0 +1,141 @@
+/**
+ * Partitioned x86-64 scalar, atomic, and hardware-crypto form policy tables.
+ *
+ * Kept separate from SSE/AVX2/AVX-512 tables (`isa-policy-x64-simd.ts`) so
+ * per-extension-family ISA updates touch only their own registrar.
+ */
+import { addForms, addLockedForms, type FormPolicyEntry } from "./isa-policy-types.ts";
+
+/** Registers x86-64 scalar integer forms (`leaf-v1`, `func-v2`, `func-v3`, bitscan, and permanently refused scalar forms). */
+export function registerX64ScalarForms(m: Map<string, FormPolicyEntry>): void {
+  // Core scalar leaf-v1 forms (x86-64-v1, exact tier, CT eligible)
+  const leafScalar: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-leaf-v1",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: true,
+    ctEligible: true,
+  };
+  addForms(
+    m,
+    "base",
+    [
+      "mov", "movzx", "movsx", "add", "sub", "and", "or", "xor", "cmp", "test",
+      "inc", "dec", "not", "neg", "shl", "shr", "sar", "setcc", "cmovcc",
+    ],
+    ["reg", "mem"],
+    leafScalar,
+  );
+  addForms(m, "base", ["lea"], ["mem"], leafScalar);
+  addForms(m, "base", ["imul"], ["reg", "mem"], leafScalar);
+  addForms(m, "base", ["push", "pop"], ["reg"], leafScalar);
+  addForms(m, "base", ["jmp", "jcc", "call"], ["rel"], leafScalar);
+  addForms(m, "base", ["jmp"], ["ind-reg", "ind-mem"], leafScalar);
+  addForms(m, "base", ["ret", "nop", "endbr64"], ["none"], leafScalar);
+
+  // func-v2 scalar integer extensions (x86-64-v1)
+  const funcScalarExact: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-v2",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: true,
+    ctEligible: true,
+  };
+  const funcScalarHavoc: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-v2",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: false,
+    ctEligible: true,
+  };
+  addForms(m, "base", ["clc", "stc"], ["none"], funcScalarExact);
+  addForms(m, "base", ["rol", "ror"], ["reg", "mem"], funcScalarExact);
+  addForms(m, "base", ["cdq", "cqo", "cwd"], ["none"], funcScalarExact);
+  addForms(m, "base", ["imul"], ["implicit"], funcScalarExact);
+  addForms(m, "base", ["mul", "div", "idiv"], ["reg", "mem"], funcScalarExact);
+  addForms(m, "base", ["xchg"], ["reg", "mem"], funcScalarHavoc);
+
+  // Scalar bitscan / popcnt / tzcnt / lzcnt / SSE4.2 GPR crc32
+  addForms(m, "base", ["bsf", "bsr"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-simd-v1",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: true,
+    ctEligible: true,
+  });
+  addForms(m, "base", ["popcnt"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-sse4-v1",
+    requiredCpuLevel: "x86-64-v2",
+    proveExact: true,
+    ctEligible: true,
+  });
+  addForms(m, "base", ["crc32"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-sse4-v1",
+    requiredCpuLevel: "x86-64-v2",
+    proveExact: true,
+    ctEligible: true,
+  });
+  addForms(m, "base", ["tzcnt", "lzcnt"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-avx2-v1",
+    requiredCpuLevel: "x86-64-v3",
+    proveExact: true,
+    ctEligible: true,
+  });
+
+  // Explicitly decoded but refused in every profile (verifyProfileMin: null)
+  const alwaysRefusedV1: FormPolicyEntry = {
+    verifyProfileMin: null,
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: false,
+    ctEligible: false,
+  };
+  addForms(m, "base", ["syscall", "cpuid", "xgetbv", "cld", "std", "cmc", "pushf", "popf"], ["none"], alwaysRefusedV1);
+  addForms(m, "base", ["movsb", "movsq", "stosb", "stosq", "cmpsb", "lodsb", "scasb"], ["none"], alwaysRefusedV1);
+  addForms(m, "base", ["xadd", "cmpxchg"], ["reg", "mem"], alwaysRefusedV1);
+  // Memory bit-test forms (`bt* m, r` / `bt* m, imm8`) are permanently refused: `bt m, r`
+  // indexes `base + floor(sext(r) / 8)` outside ModRM width.
+  addForms(m, "base", ["bt", "bts", "btr", "btc", "bswap"], ["mem"], alwaysRefusedV1);
+  addForms(m, "base", ["push", "pop"], ["imm", "mem"], alwaysRefusedV1);
+
+  // func-v3 scalar extensions (`bswap`, register-only `bt*`, `adc`, `sbb`): dominated by
+  // `func-v3`, `stream-v1`, and opt-in v2 SIMD/AVX/AVX-512 profiles without altering frozen v1 profiles.
+  const funcV3Exact: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-v3",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: true,
+    ctEligible: true,
+  };
+  addForms(m, "base", ["bswap", "bt", "bts", "btr", "btc"], ["reg"], funcV3Exact);
+  addForms(m, "base", ["adc", "sbb"], ["reg", "mem"], funcV3Exact);
+}
+
+/** Registers x86-64 `+atomic` locked RMW forms, `pause`, and permanently refused locked forms. */
+export function registerX64AtomicForms(m: Map<string, FormPolicyEntry>): void {
+  // Opt-in `+atomic` (`func-v2+atomic` and up; refused on pure v1 leaves): admits bounded,
+  // naturally aligned `lock`-prefixed RMW ops and spin-wait `pause`. Never `proveExact` or
+  // `ctEligible` (concurrency is outside single-threaded functional/CT proofs).
+  const lockedAtomicV1: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-v2",
+    requiredCpuLevel: "x86-64-v1",
+    requiredProfileFeatures: ["atomic"],
+    proveExact: false,
+    ctEligible: false,
+  };
+  addForms(m, "base", ["pause"], ["none"], lockedAtomicV1);
+  addLockedForms(
+    m,
+    ["add", "or", "and", "sub", "xor", "inc", "dec", "not", "neg", "xadd", "cmpxchg"],
+    lockedAtomicV1,
+  );
+  // Carry-flag locked ops (`adc`/`sbb`) and bit-string memory ops (`bts`/`btr`/`btc`) remain
+  // permanently refused (`verifyProfileMin: null`) even under `+atomic`.
+  const lockedRefusedV1: FormPolicyEntry = {
+    verifyProfileMin: null,
+    requiredCpuLevel: "x86-64-v1",
+    requiredProfileFeatures: ["atomic"],
+    proveExact: false,
+    ctEligible: false,
+  };
+  addLockedForms(m, ["adc", "sbb", "bts", "btr", "btc"], lockedRefusedV1);
+}
+
+/** Extension registrar for x86-64 hardware crypto (`+aes`, `+pclmul`, `+sha`). */
+export function registerX64CryptoForms(_m: Map<string, FormPolicyEntry>): void {
+  // Reserved for opt-in x86-64 hardware crypto forms gated on CPUID feature bits.
+}
