@@ -2261,7 +2261,7 @@ test("expanded Darwin syscall/import catalogs: x86-64 & ARM64 parity, anti-evasi
   for (const sc of ["pread_nocancel", "recvmsg", "fstatat", "statfs64", "getxattr", "sendfile", "mk_timer_cancel_trap"]) {
     assert.equal(isMemoryWritingDarwinSyscall(sc), true, `${sc} must be marked memory-writing`);
   }
-  for (const imp of ["_strlcpy", "_sscanf", "_modf", "_strerror_r", "_CC_SHA256", "_SecRandomCopyBytes", "_CFStringGetCString", "_vDSP_vadd"]) {
+  for (const imp of ["_strlcpy", "_sscanf", "_modf", "_strerror_r", "_CC_SHA256", "_SecRandomCopyBytes", "_vDSP_vadd"]) {
     assert.equal(isMemoryWritingDarwinImport(imp), true, `${imp} must be marked memory-writing`);
   }
   // Concrete x86-64 anti-evasion check: `_strlcpy` + embedded `0f 05` + `ret` MUST fail closed!
@@ -2283,6 +2283,37 @@ test("expanded Darwin syscall/import catalogs: x86-64 & ARM64 parity, anti-evasi
   });
   assert.equal(verifyForeignMachOContainer(preadEvade, { allowedSyscalls: ["pread_nocancel"] }).ok, false);
 
+  // Security regression: zlib `z_stream` APIs hold caller-supplied `zalloc`/`zfree` function-pointer
+  // callbacks! Even in a NO-RETURN x86-64 image (zero `ret` instructions, zero memory stores), calling
+  // any `z_stream` API MUST disable embedded `0f 05` exemptions and fail closed in `verify-macho`!
+  const zlibStreamSyms = [
+    "_deflateInit_",
+    "_deflateInit2_",
+    "_deflate",
+    "_deflateEnd",
+    "_inflateInit_",
+    "_inflateInit2_",
+    "_inflate",
+    "_inflateEnd",
+  ];
+  for (const zSym of zlibStreamSyms) {
+    assert.equal(isCallbackTakingDarwinImport(zSym), true, `${zSym} must be classified as callback-taking`);
+    // No-return x86-64 image: `mov eax, 0x050f9090; jmp -2` (infinite self-loop, ZERO `ret` instructions)
+    const noRetZlibMacho = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [{ name: "_no_ret_emb", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xeb, 0xfe] }],
+      undefSymbols: [zSym],
+      includeDylib: true,
+      dylibName: "/usr/lib/libz.1.dylib",
+    });
+    const invZ = buildForeignMachOSyscallInventory(noRetZlibMacho);
+    assert.equal(invZ.ok, true);
+    assert.equal(invZ.site_count >= 1, true, `${zSym} must disable embedded 0f 05 exemption in no-return image`);
+    const verZ = verifyForeignMachOContainer(noRetZlibMacho, { allowedSyscalls: [] });
+    assert.equal(verZ.ok, false, `${zSym} must be refused by verify-macho`);
+    assert.equal(verZ.code, "macho-syscall-refused");
+  }
+
   // 4. Opt-in `--allow-frameworks`: default-deny, audited opt-in, narrowed subset, CLI + x64/ARM64 parity,
   //    and negative tests for non-system/private/rpath/traversal/unmodeled/callback/forbidden imports!
   const dir = mkdtempSync(join(tmpdir(), "zerolang-macho-fw-"));
@@ -2298,7 +2329,7 @@ test("expanded Darwin syscall/import catalogs: x86-64 & ARM64 parity, anti-evasi
       const cfMacho = buildSyntheticMachO64({
         cputype,
         textSymbols: [{ name: "_entry", bytes: cleanCode }],
-        undefSymbols: ["_CFRetain", "_CFRelease", "_CFDataGetLength"],
+        undefSymbols: ["_CFStringGetTypeID", "_CFBooleanGetValue", "_kCFBooleanTrue"],
         includeDylib: true,
         dylibName: cfPath,
       });
@@ -2364,7 +2395,7 @@ test("expanded Darwin syscall/import catalogs: x86-64 & ARM64 parity, anti-evasi
       const badFwMacho = buildSyntheticMachO64({
         cputype: CPU_TYPE_X86_64,
         textSymbols: [{ name: "_entry", bytes: [0x31, 0xc0, 0xc3] }],
-        undefSymbols: ["_CFRetain"],
+        undefSymbols: ["_CFStringGetTypeID"],
         includeDylib: true,
         dylibName: badPath,
       });
@@ -2380,29 +2411,40 @@ test("expanded Darwin syscall/import catalogs: x86-64 & ARM64 parity, anti-evasi
       false,
     );
 
-    // Negative: callback-taking / unmodeled framework symbols & permanently forbidden/callback libSystem imports
+    // Negative: callback-taking / struct-callback / ObjC-bridged / unmodeled symbols & forbidden imports
     // STILL fail closed even with `allowFrameworks: true`!
     const allFwNames = new Set<string>(ALLOWED_DARWIN_SYSTEM_FRAMEWORKS.keys());
     assert.equal(classifyDarwinImport("_dlopen", allFwNames).kind, "forbidden");
     assert.equal(classifyDarwinImport("_posix_spawn", allFwNames).kind, "forbidden");
     assert.equal(classifyDarwinImport("_CFArrayApplyFunction", allFwNames).kind, "unmodeled");
+    assert.equal(classifyDarwinImport("_CFRelease", allFwNames).kind, "unmodeled");
+    assert.equal(classifyDarwinImport("_CFStringCreateWithCString", allFwNames).kind, "unmodeled");
+    assert.equal(classifyDarwinImport("_CFDataCreateWithBytesNoCopy", allFwNames).kind, "unmodeled");
+    assert.equal(classifyDarwinImport("_CFDictionaryGetValue", allFwNames).kind, "unmodeled");
+    assert.equal(classifyDarwinImport("_fputc", allFwNames).kind, "unmodeled");
+    assert.equal(classifyDarwinImport("_freopen", allFwNames).kind, "unmodeled");
     assert.equal(isCallbackTakingDarwinImport("_qsort"), true);
     assert.equal(isCallbackTakingDarwinImport("_pthread_create"), true);
+    assert.equal(isCallbackTakingDarwinImport("_at_quick_exit"), true);
 
-    const cbWithFw = buildSyntheticMachO64({
-      cputype: CPU_TYPE_X86_64,
-      textSymbols: [{ name: "_entry", bytes: [0x31, 0xc0, 0xc3] }],
-      undefSymbols: ["_CFRetain", "_CFArrayApplyFunction"],
-      includeDylib: true,
-      dylibName: cfPath,
-    });
-    assert.equal(verifyForeignMachOContainer(cbWithFw, { allowedSyscalls: [], allowFrameworks: true }).ok, false);
+    for (const badFwSym of ["_CFArrayApplyFunction", "_CFRelease", "_CFDataCreateWithBytesNoCopy"]) {
+      const cbWithFw = buildSyntheticMachO64({
+        cputype: CPU_TYPE_X86_64,
+        textSymbols: [{ name: "_no_ret", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xeb, 0xfe] }],
+        undefSymbols: ["_CFStringGetTypeID", badFwSym],
+        includeDylib: true,
+        dylibName: cfPath,
+      });
+      const r = verifyForeignMachOContainer(cbWithFw, { allowedSyscalls: [], allowFrameworks: true });
+      assert.equal(r.ok, false, `${badFwSym} must fail closed even with --allow-frameworks`);
+      assert.equal(r.code, "macho-syscall-refused");
+    }
 
     // Negative: flat-namespace (`MH_FORCE_FLAT`) Mach-O linking CoreFoundation STILL fails closed with --allow-frameworks!
     const flatFw = buildSyntheticMachO64({
       cputype: CPU_TYPE_X86_64,
       textSymbols: [{ name: "_entry", bytes: [0x31, 0xc0, 0xc3] }],
-      undefSymbols: ["_CFRetain"],
+      undefSymbols: ["_CFStringGetTypeID"],
       includeDylib: true,
       dylibName: cfPath,
       headerFlags: 0x200100, // MH_PIE | MH_FORCE_FLAT
@@ -2415,7 +2457,7 @@ test("expanded Darwin syscall/import catalogs: x86-64 & ARM64 parity, anti-evasi
     const cfBin = buildSyntheticMachO64({
       cputype: CPU_TYPE_ARM64,
       textSymbols: [{ name: "_entry", bytes: [0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6] }],
-      undefSymbols: ["_CFRetain", "_CFRelease"],
+      undefSymbols: ["_CFStringGetTypeID", "_CFBooleanGetValue"],
       includeDylib: true,
       dylibName: cfPath,
     });
@@ -2435,6 +2477,147 @@ test("expanded Darwin syscall/import catalogs: x86-64 & ARM64 parity, anti-evasi
 
     const emptyFwCli = runCli(["verify-macho", "--macho", cfBinPath, "--allow-frameworks="]);
     assert.equal(emptyFwCli.status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Mach-O patch isolation catches hidden two-hop mid-instruction branches inside decoded x64 symbols and verify-macho rejects decoy initializer section offsets", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-macho-reg-"));
+  try {
+    // 1. Mach-O x64 patch isolation: a linearly decodable retained symbol `_twohop` jumps
+    //    into the operand bytes of `mov eax, imm32`, where `eb f5` jumps directly into the
+    //    interior of `_target` (0x100001002 inside [0x100001000, 0x100001008)).
+    const hiddenBranchMacho = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [
+        { name: "_target", bytes: [0x8d, 0x04, 0x37, 0xc3, 0x90, 0x90, 0x90, 0x90] }, // 0x100001000..0x100001008
+        // 0x100001008: eb 01             -> jmp 0x10000100b (mid-instruction!)
+        // 0x10000100a: b8 eb f5 90 90    -> mov eax, 0x9090f5eb (bytes at 0x10000100b are `eb f5` -> jmp 0x100001002!)
+        // 0x10000100f: c3                -> ret
+        { name: "_twohop", bytes: [0xeb, 0x01, 0xb8, 0xeb, 0xf5, 0x90, 0x90, 0xc3] },
+      ],
+    });
+    const parsedHidden = parseForeignMachO(hiddenBranchMacho);
+    assert.equal(parsedHidden.ok, true);
+    if (parsedHidden.ok) {
+      const patchRes = checkAndApplyMachOSymbolPatch(hiddenBranchMacho, parsedHidden.macho, "_target", [0x89, 0xf8, 0xc3]);
+      assert.equal(patchRes.ok, false, "two-hop mid-instruction branch into target interior must be refused");
+      if (patchRes.ok === false) {
+        assert.equal(patchRes.code, "macho-patch-interior-target");
+      }
+    }
+
+    // Positive control: clean retained symbol without any interior branch passes.
+    const cleanMacho = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [
+        { name: "_target", bytes: [0x8d, 0x04, 0x37, 0xc3, 0x90, 0x90, 0x90, 0x90] },
+        { name: "_helper", bytes: [0x31, 0xc0, 0xc3] },
+      ],
+    });
+    const parsedClean = parseForeignMachO(cleanMacho);
+    assert.equal(parsedClean.ok, true);
+    if (parsedClean.ok) {
+      const okPatch = checkAndApplyMachOSymbolPatch(cleanMacho, parsedClean.macho, "_target", [0x89, 0xf8, 0xc3]);
+      assert.equal(okPatch.ok, true, "clean retained symbol should allow patching");
+    }
+
+    // 2. verify-macho initializer entrypoints: a dylib with __DATA_CONST,__mod_init_func (or
+    //    __init_offsets / __mod_term_func / __thread_init) whose section_64.offset points at a
+    //    benign decoy pointer while the segment VM mapping dyld uses holds a mid-instruction
+    //    syscall pointer MUST be rejected fail-closed (`macho-section-segment-mismatch`).
+    const buildDecoyInitDylib = (
+      mode: "mod-init" | "mod-term" | "thread-init" | "init-offsets",
+      tamperOffset: boolean,
+    ): Uint8Array => {
+      const out = new Uint8Array(0x4000);
+      const dv = new DataView(out.buffer);
+      const seg1Sz = 72 + 80;
+      const seg2Sz = 72 + 80;
+      const symSz = 24;
+      dv.setUint32(0, 0xfeedfacf, true);
+      dv.setUint32(4, CPU_TYPE_X86_64, true);
+      dv.setUint32(8, 3, true);
+      dv.setUint32(12, 6, true); // MH_DYLIB
+      dv.setUint32(16, 3, true);
+      dv.setUint32(20, seg1Sz + seg2Sz + symSz, true);
+      dv.setUint32(24, 0x200080, true);
+      let co = 32;
+      // __TEXT: VA 0x100000000..0x100002000, file 0x0..0x2000
+      dv.setUint32(co, 0x19, true); dv.setUint32(co + 4, seg1Sz, true);
+      writeFixedStr(out, co + 8, "__TEXT", 16);
+      dv.setBigUint64(co + 24, 0x100000000n, true); dv.setBigUint64(co + 32, 0x2000n, true);
+      dv.setBigUint64(co + 40, 0n, true); dv.setBigUint64(co + 48, 0x2000n, true);
+      dv.setUint32(co + 56, 5, true); dv.setUint32(co + 60, 5, true); dv.setUint32(co + 64, 1, true);
+      writeFixedStr(out, co + 72, "__text", 16); writeFixedStr(out, co + 88, "__TEXT", 16);
+      dv.setBigUint64(co + 104, 0x100001000n, true); dv.setBigUint64(co + 112, 6n, true);
+      dv.setUint32(co + 120, 0x1000, true); dv.setUint32(co + 136, 0x80000400, true);
+      // `_emb` @ 0x100001000: `mov eax, 0x050f9090; ret` -> +3 (0x100001003) is `0f 05` (`syscall`)!
+      out.set([0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3], 0x1000);
+      co += seg1Sz;
+      // __DATA_CONST: VA 0x100002000..0x100003000, file 0x2000..0x3000
+      dv.setUint32(co, 0x19, true); dv.setUint32(co + 4, seg2Sz, true);
+      writeFixedStr(out, co + 8, "__DATA_CONST", 16);
+      dv.setBigUint64(co + 24, 0x100002000n, true); dv.setBigUint64(co + 32, 0x1000n, true);
+      dv.setBigUint64(co + 40, 0x2000n, true); dv.setBigUint64(co + 48, 0x1000n, true);
+      dv.setUint32(co + 56, 3, true); dv.setUint32(co + 60, 3, true); dv.setUint32(co + 64, 1, true);
+      dv.setUint32(co + 68, 0x10, true);
+      const sName =
+        mode === "mod-init"
+          ? "__mod_init_func"
+          : mode === "mod-term"
+            ? "__mod_term_func"
+            : mode === "thread-init"
+              ? "__thread_init"
+              : "__init_offsets";
+      const sType = mode === "mod-init" ? 0x09 : mode === "mod-term" ? 0x0a : mode === "thread-init" ? 0x15 : 0x16;
+      const sSize = mode === "init-offsets" ? 4n : 8n;
+      writeFixedStr(out, co + 72, sName, 16); writeFixedStr(out, co + 88, "__DATA_CONST", 16);
+      dv.setBigUint64(co + 104, 0x100002000n, true); dv.setBigUint64(co + 112, sSize, true);
+      // When tampered, section_64.offset points to 0x2100 (still inside segment [0x2000, 0x3000)!)
+      // while dyld maps VA 0x100002000 from file offset 0x2000!
+      dv.setUint32(co + 120, tamperOffset ? 0x2100 : 0x2000, true);
+      dv.setUint32(co + 136, sType, true);
+      if (mode === "init-offsets") {
+        // Real segment-mapped slot (0x2000): mid-insn syscall target when tampered, benign entry otherwise
+        dv.setUint32(0x2000, tamperOffset ? 0x1003 : 0x1000, true);
+        // Decoy section-offset slot (0x2100): benign entry 0x1000
+        dv.setUint32(0x2100, 0x1000, true);
+      } else {
+        dv.setBigUint64(0x2000, tamperOffset ? 0x100001003n : 0x100001000n, true);
+        dv.setBigUint64(0x2100, 0x100001000n, true);
+      }
+      co += seg2Sz;
+      // LC_SYMTAB
+      dv.setUint32(co, 0x02, true); dv.setUint32(co + 4, symSz, true);
+      dv.setUint32(co + 8, 0x3000, true); dv.setUint32(co + 12, 1, true);
+      dv.setUint32(co + 16, 0x3100, true); dv.setUint32(co + 20, 16, true);
+      dv.setUint32(0x3000, 1, true); out[0x3004] = 0x0f; out[0x3005] = 1;
+      dv.setBigUint64(0x3008, 0x100001000n, true);
+      writeFixedStr(out, 0x3101, "_emb", 5);
+      return out;
+    };
+
+    for (const mode of ["mod-init", "mod-term", "thread-init", "init-offsets"] as const) {
+      const decoyDylib = buildDecoyInitDylib(mode, true);
+      const verBad = verifyForeignMachOContainer(decoyDylib, { allowedSyscalls: [] });
+      assert.equal(verBad.ok, false, `decoy ${mode} section offset must be rejected`);
+      assert.equal(verBad.code, "macho-section-segment-mismatch");
+
+      const decoyPath = join(dir, `decoy-${mode}.dylib`);
+      writeFileSync(decoyPath, decoyDylib);
+      const cliBad = runCli(["verify-macho", "--macho", decoyPath]);
+      assert.equal(cliBad.status, 1, `verify-macho CLI must reject decoy ${mode} dylib`);
+      assert.equal((JSON.parse(cliBad.stdout) as { code: string }).code, "macho-section-segment-mismatch");
+
+      const cleanDylib = buildDecoyInitDylib(mode, false);
+      assert.equal(
+        verifyForeignMachOContainer(cleanDylib, { allowedSyscalls: [] }).ok,
+        true,
+        `aligned ${mode} dylib pointing at valid function entry should pass`,
+      );
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

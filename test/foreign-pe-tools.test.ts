@@ -1729,6 +1729,24 @@ test("expanded Win32/UCRT/WS2_32 catalog: uniqueness, shim parity, tier classifi
     assert.equal(invUnk.imports[0]!.tier, "unknown");
     assert.equal(verifyForeignPeContainer(unknownPe, { allowedApis: ["ExitProcess"] }).ok, false);
 
+    // Negative: callback-taking / control-transfer Win32 APIs stay excluded from the catalog
+    for (const omittedApi of [
+      "FlsAlloc",
+      "CopyFileExA",
+      "CopyFileExW",
+      "WSASend",
+      "WSARecv",
+      "WSAAccept",
+      "WSAIoctl",
+      "RtlUnwindEx",
+      "_crt_at_quick_exit",
+      "DuplicateHandle",
+      "FlushInstructionCache",
+      "SetFileValidData",
+    ]) {
+      assert.equal(lookupWin32Api(omittedApi), null, `${omittedApi} must not be in WIN32_API_CATALOG`);
+    }
+
     // Negative: permanently forbidden Win32 APIs stay forbidden and refused even if passed to allowedApis!
     for (const forbidApi of [
       "CreateProcessW",
