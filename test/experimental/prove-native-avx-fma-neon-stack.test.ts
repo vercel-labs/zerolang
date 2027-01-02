@@ -1020,3 +1020,101 @@ test("SysV AMD64 and AAPCS64 positional stack-arg fallback (positive + safety ne
     if (emW.ok) assert.equal(solveAllVcs(emW.vcs).allUnsat, false, "overwriting caller stack arg [rsp+8] must fail safety");
   }
 });
+
+test("Security regression: writable pointer may alias caller stack-arg slot (store-then-reload refutes on x86-64 and AArch64)", () => {
+  // x86-64: (buf: write ptr len 8, p1..p5: u64, arg6: u64 at [rsp+8]) -> out == arg6
+  const x64AliasSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "buf", kind: "ptr", access: "write", fixed_span: 8 },
+        { name: "p1", kind: "int", sort: "u64" },
+        { name: "p2", kind: "int", sort: "u64" },
+        { name: "p3", kind: "int", sort: "u64" },
+        { name: "p4", kind: "int", sort: "u64" },
+        { name: "p5", kind: "int", sort: "u64" },
+        { name: "arg6", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "out", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "arg6" } }],
+    }),
+    null,
+  );
+  assert.equal(x64AliasSpec.ok, true, x64AliasSpec.ok ? "" : x64AliasSpec.message);
+  if (x64AliasSpec.ok) {
+    // Unsound store-then-reload: mov [rdi], sil; mov rax, [rsp+8]; ret
+    // When buf == rsp + 8 and low byte of p1 != low byte of arg6, reloading [rsp+8] differs from arg6 -> MUST refute!
+    const x64StoreThenReload = [0x40, 0x88, 0x37, 0x48, 0x8b, 0x44, 0x24, 0x08, 0xc3];
+    const emBad = emitX64ProofVcs(x64StoreThenReload, x64AliasSpec.spec, null, false, true);
+    assert.equal(emBad.ok, true, emBad.ok ? "" : `${emBad.code}: ${emBad.message}`);
+    if (emBad.ok) {
+      assert.equal(
+        solveAllVcs(emBad.vcs).allUnsat,
+        false,
+        "x86-64 store through writable ptr then reload [rsp+8] must be refuted when ptr may alias stack arg",
+      );
+    }
+
+    // Sound load-then-store: mov rax, [rsp+8]; mov [rdi], sil; ret -> MUST prove even under aliasing!
+    const x64LoadThenStore = [0x48, 0x8b, 0x44, 0x24, 0x08, 0x40, 0x88, 0x37, 0xc3];
+    const emGood = emitX64ProofVcs(x64LoadThenStore, x64AliasSpec.spec, null, false, true);
+    assert.equal(emGood.ok, true, emGood.ok ? "" : `${emGood.code}: ${emGood.message}`);
+    if (emGood.ok) {
+      assert.equal(
+        solveAllVcs(emGood.vcs).allUnsat,
+        true,
+        "x86-64 load [rsp+8] before store through writable ptr must still prove",
+      );
+    }
+  }
+
+  // AArch64: (buf: write ptr len 8, p1..p7: u64, arg8: u64 at [sp+0]) -> out == arg8
+  const arm64AliasSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "buf", kind: "ptr", access: "write", fixed_span: 8 },
+        { name: "p1", kind: "int", sort: "u64" },
+        { name: "p2", kind: "int", sort: "u64" },
+        { name: "p3", kind: "int", sort: "u64" },
+        { name: "p4", kind: "int", sort: "u64" },
+        { name: "p5", kind: "int", sort: "u64" },
+        { name: "p6", kind: "int", sort: "u64" },
+        { name: "p7", kind: "int", sort: "u64" },
+        { name: "arg8", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "out", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "arg8" } }],
+    }),
+    null,
+  );
+  assert.equal(arm64AliasSpec.ok, true, arm64AliasSpec.ok ? "" : arm64AliasSpec.message);
+  if (arm64AliasSpec.ok) {
+    // Unsound store-then-reload: strb w1, [x0]; ldr x0, [sp]; ret
+    // When buf == sp and low byte of p1 != low byte of arg8, reloading [sp] differs from arg8 -> MUST refute!
+    const arm64StoreThenReload = arm64Words([0x39000001, 0xf94003e0, 0xd65f03c0]);
+    const emBad = emitArm64ProofVcs(arm64StoreThenReload, arm64AliasSpec.spec, null, false, true);
+    assert.equal(emBad.ok, true, emBad.ok ? "" : `${emBad.code}: ${emBad.message}`);
+    if (emBad.ok) {
+      assert.equal(
+        solveAllVcs(emBad.vcs).allUnsat,
+        false,
+        "AArch64 store through writable ptr then reload [sp] must be refuted when ptr may alias stack arg",
+      );
+    }
+
+    // Sound load-then-store: ldr x8, [sp]; strb w1, [x0]; mov x0, x8; ret -> MUST prove even under aliasing!
+    const arm64LoadThenStore = arm64Words([0xf94003e8, 0x39000001, 0xaa0803e0, 0xd65f03c0]);
+    const emGood = emitArm64ProofVcs(arm64LoadThenStore, arm64AliasSpec.spec, null, false, true);
+    assert.equal(emGood.ok, true, emGood.ok ? "" : `${emGood.code}: ${emGood.message}`);
+    if (emGood.ok) {
+      assert.equal(
+        solveAllVcs(emGood.vcs).allUnsat,
+        true,
+        "AArch64 load [sp] before store through writable ptr must still prove",
+      );
+    }
+  }
+});

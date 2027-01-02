@@ -5061,7 +5061,6 @@ export function emitArm64ProofVcs(
   // touches no bytes and may sit at any address, including inside the private stack window.
   const privBytes = spec.stackBytes + spec.redZoneBytes;
   const extStackReadRegions: { lo: string; hi: string; nonEmpty: string }[] = [];
-  let maxExtStackTop = 0;
   for (let i = 0; i < spec.params.length; i++) {
     const p = spec.params[i] as SpecParam;
     const binding = paramBindings.get(p.name);
@@ -5072,19 +5071,22 @@ export function emitArm64ProofVcs(
       const addr = extLoc.disp === 0 ? "s0_sp" : "(bvadd s0_sp " + bv64Int(extLoc.disp) + ")";
       const addrHi = "(bvadd s0_sp " + bv64Int(extLoc.disp + sw) + ")";
       extStackReadRegions.push({ lo: addr, hi: addrHi, nonEmpty: "true" });
-      if (extLoc.disp + sw > maxExtStackTop) maxExtStackTop = extLoc.disp + sw;
     }
   }
   const callerWindowTop =
     callerStackWindow !== null && callerStackWindow.windowBytes > 0
       ? callerStackWindow.forbiddenPrefixBytes + callerStackWindow.windowBytes
       : 0;
-  const effectiveStackTop = Math.max(callerWindowTop, maxExtStackTop);
-  if (privBytes > 0 || effectiveStackTop > 0) {
+  if (privBytes > 0 || callerWindowTop > 0 || extStackReadRegions.length > 0) {
     preAsserts.push("(bvuge s0_sp " + bv64Int(privBytes + 16) + ")");
     preAsserts.push("(bvule s0_sp #xffffffffffff0000)");
+  }
+  // Do NOT assume pointer parameters are disjoint from AAPCS64 / hint caller stack-argument slots
+  // (`extStackReadRegions`): those slots live in the same `s0_mem` array as pointer spans, so
+  // aliasing stores through writable pointers are faithfully observed on subsequent reloads.
+  if (privBytes > 0 || callerWindowTop > 0) {
     const privLo = privBytes > 0 ? "(bvsub s0_sp " + bv64Int(privBytes) + ")" : "s0_sp";
-    const stackTop = effectiveStackTop > 0 ? "(bvadd s0_sp " + bv64Int(effectiveStackTop) + ")" : "s0_sp";
+    const stackTop = callerWindowTop > 0 ? "(bvadd s0_sp " + bv64Int(callerWindowTop) + ")" : "s0_sp";
     for (const [, info] of ptrSpanTerms) {
       preAsserts.push(
         "(or (= " + info.span + " " + bv64Int(0) + ") (bvule (bvadd " + info.base + " " + info.span + ") " + privLo + ") (bvuge " + info.base + " " + stackTop + "))",

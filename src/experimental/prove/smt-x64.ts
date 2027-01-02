@@ -9711,7 +9711,6 @@ export function emitX64ProofVcs(
   ];
   const preAsserts: string[] = [];
   const extStackReadRegions: { lo: string; hi: string }[] = [];
-  let maxExtStackTop = 0;
   const paramTerms = new Map<string, string>();
   for (let i = 0; i < spec.params.length; i++) {
     const p = spec.params[i] as SpecParam;
@@ -9756,7 +9755,6 @@ export function emitX64ProofVcs(
         const addr = extLoc.disp === 0 ? "s0_rsp" : "(bvadd s0_rsp " + bv64Int(extLoc.disp) + ")";
         const addrHi = "(bvadd s0_rsp " + bv64Int(extLoc.disp + sw) + ")";
         extStackReadRegions.push({ lo: addr, hi: addrHi });
-        if (extLoc.disp + sw > maxExtStackTop) maxExtStackTop = extLoc.disp + sw;
         pTerm = sw === 1 ? "(select s0_mem " + addr + ")" : loadMemBytesLe("s0_mem", addr, sw);
       }
     } else {
@@ -9886,8 +9884,10 @@ export function emitX64ProofVcs(
     callerStackWindow !== null && callerStackWindow.windowBytes > 0
       ? callerStackWindow.forbiddenPrefixBytes + callerStackWindow.windowBytes
       : 8;
-  const effectiveStackTop = Math.max(callerWindowTop, maxExtStackTop);
-  const retAddrHi = "(bvadd s0_rsp " + bv64Int(effectiveStackTop) + ")";
+  // Do NOT assume pointer parameters are disjoint from SysV / hint caller stack-argument slots
+  // (`extStackReadRegions`): those slots live in the same `s0_mem` array as pointer spans, so
+  // aliasing stores through writable pointers are faithfully observed on subsequent reloads.
+  const retAddrHi = "(bvadd s0_rsp " + bv64Int(callerWindowTop) + ")";
   // Every x86-64 function entry has an 8-byte caller return-address slot at `[s0_rsp, s0_rsp + 8)`
   // (plus any private stack / red-zone window `[s0_rsp - privBytes, s0_rsp)` and optional foreign ABI
   // caller stack window `[s0_rsp + forbiddenPrefixBytes, s0_rsp + callerWindowTop)`). Non-empty caller
