@@ -343,10 +343,13 @@
       "files": {
         "intent.md": "sha256:7b07e9136166a5c597b69bcc0283b1440ca342a86340ddf35e441824474e1564",
         "wasm32/code.hex": "sha256:e1ab9d6dc00b734eff5cb29cb86c45388871fbcb2c83e4890aeaeafc461dc2fb",
+        "wasm32/proof.json": "sha256:bb1e20dbda7a3d35fc3e9f4476bce61b135393d44e64d8f70428cabc3f5d3efd",
+        "wasm32/spec.json": "sha256:ed3e087b1d43e7d0d68e4bc0cae15fc4f840831ed292db2a0f4bf855f249bd9c",
         "wasm32/tests/public.json": "sha256:895014451beed6cd0978fa34f2337a961350adaf363475753cecaa8646dce139"
       },
-      "bundle_digest": "sha256:7960dfb230d8f0caf5bcfac13fd3a7b78862abe109ea12f84405b15cd5d2a9a3",
-      "tests_digest": "sha256:cd38559e84b78aa0fee29d83c857386a686aa4b3f0b27d0704252efd9cd744a0"
+      "bundle_digest": "sha256:e6f4443161af89fd438fc6946448b0a8c795891bc56e9cf32146629d07a80afb",
+      "tests_digest": "sha256:cd38559e84b78aa0fee29d83c857386a686aa4b3f0b27d0704252efd9cd744a0",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): mem_unchanged_all, rgba8 in {-1} U [0..0xffffffff], universal 1x1 clamp bilinear identity witness over all 2^32 RGBA pixels (exact tex[0..3] packed u32), and 2-loop termination."
     }
   }
 }
