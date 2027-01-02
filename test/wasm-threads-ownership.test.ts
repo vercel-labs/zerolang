@@ -12,7 +12,7 @@ import {
   verifyWasmThreadsOwnership,
   type WasmOwnershipSpec,
 } from "../src/wasm/ownership.ts";
-import { WASM32_LEAF_PROFILE, WASM32_THREADS_PROFILE } from "../src/wasm/targets.ts";
+import { WASM32_LEAF_PROFILE, WASM32_THREADS_PROFILE, WASM64_THREADS_PROFILE } from "../src/wasm/targets.ts";
 import { verifyWasmModuleLeaf } from "../src/wasm/verify-leaf.ts";
 import { runCli } from "./harness.ts";
 
@@ -292,8 +292,16 @@ test("P4.4 negative controls: fail closed on shared_ro writes/atomics, atomic_on
   assert.equal(rMutTid.ok, false);
   if (!rMutTid.ok) assert.match(rMutTid.message, /mutates immutable worker tid_param/);
 
-  // 7. Internal call NOT forwarding immutable tid (`i32.const 0; call 1`) -> refused
-  const rBadCall = check([0x41, 0x00, 0x10, 0x01], { extraBody: [0x41, 0x00] });
+  // 7. Internal call to a thread_private-accessing helper NOT forwarding immutable tid (`i32.const 0; call 1`) -> refused
+  const privHelperBody = [
+    0x20, 0x00,
+    0x41, ...lebS32(256),
+    0x6c,
+    0x41, ...lebS32(1024),
+    0x6a,
+    0x28, 0x02, 0x00,
+  ];
+  const rBadCall = check([0x41, 0x00, 0x10, 0x01], { extraBody: privHelperBody });
   assert.equal(rBadCall.ok, false);
   if (!rBadCall.ok) assert.match(rBadCall.message, /does not forward immutable worker tid/);
 
@@ -330,13 +338,13 @@ test("P4.4 negative controls: fail closed on shared_ro writes/atomics, atomic_on
   assert.equal(rBadStride.ok, false);
   if (!rBadStride.ok) assert.match(rBadStride.message, /matches no declared thread_private region/);
 
-  // 11. Tail call (`return_call`) not forwarding immutable tid -> refused
+  // 11. Tail call (`return_call`) to a thread_private-accessing helper not forwarding immutable tid -> refused
   const tailModBytes = buildSharedWasm({
     types: [{ params: [I32], results: [I32] }],
     funcTypes: [0, 0],
     bodies: [
       [0x41, 0x00, 0x12, 0x01],
-      [0x41, 0x00],
+      privHelperBody,
     ],
   });
   const tailDec = decodeWasmModule(Uint8Array.from(tailModBytes), { threads: true, features: { tailCall: true, relaxedSimd: false, wideArithmetic: false } });
@@ -744,7 +752,7 @@ test("dynamic base_param ownership regions: positive controls and fail-closed ne
     if (!r.ok) assert.equal(r.code, "ownership-violation");
   }
 
-  // Negative 5: call passing hdr+4 instead of verbatim hdr fails closed
+  // Negative 5: call passing hdr+4 instead of verbatim hdr to a dynamic-base helper fails closed
   const badCallMod = decodeWasmModule(
     Uint8Array.from(
       buildSharedWasm({
@@ -752,7 +760,7 @@ test("dynamic base_param ownership regions: positive controls and fail-closed ne
         funcTypes: [0, 0],
         bodies: [
           [0x20, 0x00, 0x41, 4, 0x6a, 0x20, 0x01, 0x10, 0x01],
-          [0x41, 0x00],
+          [0x20, 0x00, 0x28, 0x02, 0x00],
         ],
       }),
     ),
@@ -1028,5 +1036,730 @@ test("ownership verifier uses deterministic work counter instead of wall-clock t
     const rRacy = verifyWasmThreadsOwnership(racyBrDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
     assert.equal(rRacy.ok, false, "racy local joined across br_table with duplicate targets must still be refused");
     if (!rRacy.ok) assert.equal(rRacy.code, "ownership-violation");
+  }
+});
+
+const I64 = 0x7e;
+const F32 = 0x7d;
+
+function buildCustomSharedWasm(opts: {
+  types: { params: number[]; results: number[] }[];
+  funcTypes: number[];
+  bodies: { locals: { count: number; type: number }[]; insns: number[] }[];
+  tables?: { min: number; max?: number; exported?: boolean; exportName?: string }[];
+  elements?: { tableIdx: number; offset: number; funcIndices: number[] }[];
+  memory64?: boolean;
+  exports?: { name: string; kind: number; index: number }[];
+}): number[] {
+  const typeEntries = opts.types.map((t) => [
+    0x60,
+    ...lebU32(t.params.length),
+    ...t.params,
+    ...lebU32(t.results.length),
+    ...t.results,
+  ]);
+  const funcSec = section(3, [...lebU32(opts.funcTypes.length), ...opts.funcTypes.flatMap((t) => lebU32(t))]);
+  const tableSec =
+    opts.tables && opts.tables.length > 0
+      ? section(
+          4,
+          vec(
+            opts.tables.map((t) =>
+              t.max !== undefined
+                ? [0x70, 0x01, ...lebU32(t.min), ...lebU32(t.max)]
+                : [0x70, 0x00, ...lebU32(t.min)],
+            ),
+          ),
+        )
+      : [];
+  // Shared memory: 32-bit flags=3 (has_max | shared), 64-bit flags=7 (has_max | shared | memory64), min=1, max=1
+  const memSec = section(5, [0x01, opts.memory64 ? 0x07 : 0x03, 0x01, 0x01]);
+  const exportEntries: number[][] = [];
+  if (opts.exports !== undefined) {
+    for (const ex of opts.exports) {
+      exportEntries.push([...encodeStr(ex.name), ex.kind, ...lebU32(ex.index)]);
+    }
+  } else {
+    exportEntries.push([...encodeStr("worker"), 0x00, 0x00]);
+  }
+  if (opts.tables) {
+    for (let ti = 0; ti < opts.tables.length; ti++) {
+      const t = opts.tables[ti]!;
+      if (t.exported) {
+        exportEntries.push([...encodeStr(t.exportName ?? `tbl${String(ti)}`), 0x01, ...lebU32(ti)]);
+      }
+    }
+  }
+  const expSec = section(7, vec(exportEntries));
+  const elemSec =
+    opts.elements && opts.elements.length > 0
+      ? section(
+          9,
+          vec(
+            opts.elements.map((el) =>
+              el.tableIdx === 0
+                ? [0x00, 0x41, ...lebS32(el.offset), 0x0b, ...lebU32(el.funcIndices.length), ...el.funcIndices.flatMap((f) => lebU32(f))]
+                : [0x02, ...lebU32(el.tableIdx), 0x41, ...lebS32(el.offset), 0x0b, 0x00, ...lebU32(el.funcIndices.length), ...el.funcIndices.flatMap((f) => lebU32(f))],
+            ),
+          ),
+        )
+      : [];
+  const codeBodies = opts.bodies.map((b) => {
+    const locVec = [...lebU32(b.locals.length), ...b.locals.flatMap((g) => [...lebU32(g.count), g.type])];
+    const inner = [...locVec, ...b.insns, 0x0b];
+    return [...lebU32(inner.length), ...inner];
+  });
+  const codeSec = section(10, vec(codeBodies));
+  return [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...section(1, vec(typeEntries)),
+    ...funcSec,
+    ...tableSec,
+    ...memSec,
+    ...expSec,
+    ...elemSec,
+    ...codeSec,
+  ];
+}
+
+test("ownership loop and branch refinement proves thread_private worker loops without per-access masks and rejects OOB/unaligned loops", () => {
+  // Positive 1a: Bottom-tested ascending index loop over thread_private slice [0..256) in 64 x 4-byte steps (no `&` mask!)
+  //   worker(tid: i32) -> i32:
+  //     if (tid >= 4) return 0
+  //     base = 1024 + tid * 256; i = 0
+  //     loop: i32.store [base + (i << 2)] = i; i = i + 1; br_if (i <u 64) 0
+  //     return 0
+  const makeBottomLoopMod = (bound: number): number[] =>
+    buildCustomSharedWasm({
+      types: [{ params: [I32], results: [I32] }],
+      funcTypes: [0],
+      bodies: [
+        {
+          locals: [{ count: 2, type: I32 }], // local 1 = base, local 2 = i
+          insns: [
+            0x20, 0x00, 0x41, ...lebS32(4), 0x4f, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+            0x20, 0x00, 0x41, ...lebS32(256), 0x6c, 0x41, ...lebS32(1024), 0x6a, 0x21, 0x01,
+            0x41, 0x00, 0x21, 0x02,
+            0x03, 0x40,
+              0x20, 0x01,
+              0x20, 0x02, 0x41, 0x02, 0x74, 0x6a, // base + (i << 2)
+              0x20, 0x02,
+              0x36, 0x02, 0x00,
+              0x20, 0x02, 0x41, 0x01, 0x6a, 0x22, 0x02,
+              0x41, ...lebS32(bound), 0x49, // i <u bound
+              0x0d, 0x00,
+            0x0b,
+            0x41, 0x00,
+          ],
+        },
+      ],
+    });
+
+  const bottomOkBytes = makeBottomLoopMod(64);
+  const bottomOkLeaf = verifyWasmModuleLeaf(bottomOkBytes, {
+    profile: WASM32_THREADS_PROFILE,
+    checkRaceFreedom: true,
+    ownership: BASE_OWNERSHIP,
+  });
+  assert.equal(bottomOkLeaf.ok, true, bottomOkLeaf.message);
+  assert.equal(bottomOkLeaf.race_freedom, "verified-static-conditional");
+
+  // Negative 1a: Off-by-one loop bound (65 -> i=64 writes [256..260), spilling into tid+1!) -> refused
+  const bottomOobDec = decodeWasmModule(Uint8Array.from(makeBottomLoopMod(65)), { threads: true });
+  assert.equal(bottomOobDec.ok, true);
+  if (bottomOobDec.ok) {
+    const rOob = verifyWasmThreadsOwnership(bottomOobDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(rOob.ok, false, "off-by-one loop bound must fail closed");
+    if (!rOob.ok) assert.match(rOob.message, /thread_private slice bounds/);
+  }
+
+  // Positive 1b: Top-tested `while` byte-offset loop (`i = 0; while (i < 256) { store [base + i]; i += 4 }`) relying on tnum alignment mod 4
+  const makeTopByteLoopMod = (startByte: number): number[] =>
+    buildCustomSharedWasm({
+      types: [{ params: [I32], results: [I32] }],
+      funcTypes: [0],
+      bodies: [
+        {
+          locals: [{ count: 2, type: I32 }],
+          insns: [
+            0x20, 0x00, 0x41, ...lebS32(256), 0x6c, 0x41, ...lebS32(1024), 0x6a, 0x21, 0x01,
+            0x41, ...lebS32(startByte), 0x21, 0x02,
+            0x02, 0x40,
+              0x03, 0x40,
+                0x20, 0x02, 0x41, ...lebS32(256), 0x4f, 0x0d, 0x01, // if (i >=u 256) br $exit
+                0x20, 0x01, 0x20, 0x02, 0x6a, 0x41, 0x09, 0x36, 0x02, 0x00,
+                0x20, 0x02, 0x41, 0x04, 0x6a, 0x21, 0x02,
+                0x0c, 0x00,
+              0x0b,
+            0x0b,
+            0x41, 0x00,
+          ],
+        },
+      ],
+    });
+  const topAlignedDec = decodeWasmModule(Uint8Array.from(makeTopByteLoopMod(0)), { threads: true });
+  assert.equal(topAlignedDec.ok, true);
+  if (topAlignedDec.ok) {
+    const r = verifyWasmThreadsOwnership(topAlignedDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, true, r.ok ? "" : r.message);
+  }
+  // Negative 1b: Unaligned byte-offset start=1 (`i = 253` accesses `[253..257) > 256`!) -> refused
+  const topUnalignedDec = decodeWasmModule(Uint8Array.from(makeTopByteLoopMod(1)), { threads: true });
+  assert.equal(topUnalignedDec.ok, true);
+  if (topUnalignedDec.ok) {
+    const r = verifyWasmThreadsOwnership(topUnalignedDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false, "unaligned byte-step loop overflowing stride must fail closed");
+    if (!r.ok) assert.match(r.message, /thread_private slice bounds/);
+  }
+
+  // Positive 1c: Pointer-stepping loop (`p = 1024 + tid*256; end = p + 256; loop { store [p]; p += 4; br_if (p <u end) }`)
+  const makePtrStepMod = (endDelta: number): number[] =>
+    buildCustomSharedWasm({
+      types: [{ params: [I32], results: [I32] }],
+      funcTypes: [0],
+      bodies: [
+        {
+          locals: [{ count: 2, type: I32 }], // local 1 = p, local 2 = end
+          insns: [
+            0x20, 0x00, 0x41, ...lebS32(256), 0x6c, 0x41, ...lebS32(1024), 0x6a, 0x22, 0x01,
+            0x41, ...lebS32(endDelta), 0x6a, 0x21, 0x02,
+            0x03, 0x40,
+              0x20, 0x01, 0x41, 0x03, 0x36, 0x02, 0x00,
+              0x20, 0x01, 0x41, 0x04, 0x6a, 0x22, 0x01,
+              0x20, 0x02, 0x49, // p <u end
+              0x0d, 0x00,
+            0x0b,
+            0x41, 0x00,
+          ],
+        },
+      ],
+    });
+  const ptrOkDec = decodeWasmModule(Uint8Array.from(makePtrStepMod(256)), { threads: true });
+  assert.equal(ptrOkDec.ok, true);
+  if (ptrOkDec.ok) {
+    const r = verifyWasmThreadsOwnership(ptrOkDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, true, r.ok ? "" : r.message);
+  }
+  // Negative 1c: Pointer-stepping loop with `end = p + 260` -> refused
+  const ptrBadDec = decodeWasmModule(Uint8Array.from(makePtrStepMod(260)), { threads: true });
+  assert.equal(ptrBadDec.ok, true);
+  if (ptrBadDec.ok) {
+    const r = verifyWasmThreadsOwnership(ptrBadDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false, "pointer-stepping loop past stride must fail closed");
+    if (!r.ok) assert.match(r.message, /thread_private slice bounds/);
+  }
+
+  // Positive 1d: Descending loop (`i = 252; block $exit { loop { store [base + i]; if (i == 0) br $exit; i -= 4; br 0 } }`)
+  const descMod = buildCustomSharedWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcTypes: [0],
+    bodies: [
+      {
+        locals: [{ count: 2, type: I32 }],
+        insns: [
+          0x20, 0x00, 0x41, ...lebS32(256), 0x6c, 0x41, ...lebS32(1024), 0x6a, 0x21, 0x01,
+          0x41, ...lebS32(252), 0x21, 0x02,
+          0x02, 0x40,
+            0x03, 0x40,
+              0x20, 0x01, 0x20, 0x02, 0x6a, 0x41, 0x05, 0x36, 0x02, 0x00,
+              0x20, 0x02, 0x45, 0x0d, 0x01, // if (i == 0) br $exit
+              0x20, 0x02, 0x41, 0x04, 0x6b, 0x21, 0x02, // i -= 4
+              0x0c, 0x00,
+            0x0b,
+          0x0b,
+          0x41, 0x00,
+        ],
+      },
+    ],
+  });
+  const descDec = decodeWasmModule(Uint8Array.from(descMod), { threads: true });
+  assert.equal(descDec.ok, true);
+  if (descDec.ok) {
+    const r = verifyWasmThreadsOwnership(descDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, true, r.ok ? "" : r.message);
+  }
+
+  // Positive 1e: Branch guard refinement (`if (idx >=u 64) return 0;`) and condition-refined `select` clamp
+  const branchAndSelectMod = buildCustomSharedWasm({
+    types: [{ params: [I32, I32, I32], results: [I32] }], // (tid, idx1, idx2) -> i32
+    funcTypes: [0],
+    bodies: [
+      {
+        locals: [{ count: 1, type: I32 }], // local 3 = base
+        insns: [
+          0x20, 0x00, 0x41, ...lebS32(256), 0x6c, 0x41, ...lebS32(1024), 0x6a, 0x21, 0x03,
+          // if (idx1 >=u 64) return 0;
+          0x20, 0x01, 0x41, ...lebS32(64), 0x4f, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          // store [base + (idx1 << 2)] = 1
+          0x20, 0x03, 0x20, 0x01, 0x41, 0x02, 0x74, 0x6a, 0x41, 0x01, 0x36, 0x02, 0x00,
+          // branchless clamp: c = select(idx2, 63, idx2 <u 64)
+          0x20, 0x03,
+          0x20, 0x02, 0x41, ...lebS32(63), 0x20, 0x02, 0x41, ...lebS32(64), 0x49, 0x1b,
+          0x41, 0x02, 0x74, 0x6a, 0x41, 0x02, 0x36, 0x02, 0x00,
+          0x41, 0x00,
+        ],
+      },
+    ],
+  });
+  const branchDec = decodeWasmModule(Uint8Array.from(branchAndSelectMod), { threads: true });
+  assert.equal(branchDec.ok, true);
+  if (branchDec.ok) {
+    const r = verifyWasmThreadsOwnership(branchDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, true, r.ok ? "" : r.message);
+  }
+
+  // Positive 1f: wasm64-core-threads 64-bit loop over thread_private slice
+  const wasm64LoopMod = buildCustomSharedWasm({
+    types: [{ params: [I64], results: [I32] }],
+    funcTypes: [0],
+    memory64: true,
+    bodies: [
+      {
+        locals: [{ count: 2, type: I64 }], // local 1 = base, local 2 = i
+        insns: [
+          0x20, 0x00, 0x42, ...lebS32(256), 0x7e, 0x42, ...lebS32(1024), 0x7c, 0x21, 0x01,
+          0x42, 0x00, 0x21, 0x02,
+          0x03, 0x40,
+            0x20, 0x01, 0x20, 0x02, 0x42, 0x02, 0x86, 0x7c, // base + (i << 2)
+            0x41, 0x07,
+            0x36, 0x02, 0x00,
+            0x20, 0x02, 0x42, 0x01, 0x7c, 0x22, 0x02,
+            0x42, ...lebS32(64), 0x54, // i64.lt_u
+            0x0d, 0x00,
+          0x0b,
+          0x41, 0x00,
+        ],
+      },
+    ],
+  });
+  const wasm64Dec = decodeWasmModule(Uint8Array.from(wasm64LoopMod), { threads: true, memory64: true });
+  assert.equal(wasm64Dec.ok, true);
+  if (wasm64Dec.ok) {
+    const r64 = verifyWasmThreadsOwnership(wasm64Dec.module, BASE_OWNERSHIP, WASM64_THREADS_PROFILE);
+    assert.equal(r64.ok, true, r64.ok ? "" : r64.message);
+  }
+
+  // Negative 1d: Unguarded loop (`br 0` without upper bound on i) -> refused
+  const unguardedLoopMod = buildCustomSharedWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcTypes: [0],
+    bodies: [
+      {
+        locals: [{ count: 2, type: I32 }],
+        insns: [
+          0x20, 0x00, 0x41, ...lebS32(256), 0x6c, 0x41, ...lebS32(1024), 0x6a, 0x21, 0x01,
+          0x41, 0x00, 0x21, 0x02,
+          0x03, 0x40,
+            0x20, 0x01, 0x20, 0x02, 0x6a, 0x41, 0x01, 0x36, 0x02, 0x00,
+            0x20, 0x02, 0x41, 0x04, 0x6a, 0x21, 0x02,
+            0x0c, 0x00,
+          0x0b,
+          0x41, 0x00,
+        ],
+      },
+    ],
+  });
+  const ungDec = decodeWasmModule(Uint8Array.from(unguardedLoopMod), { threads: true });
+  assert.equal(ungDec.ok, true);
+  if (ungDec.ok) {
+    const rUng = verifyWasmThreadsOwnership(ungDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(rUng.ok, false, "unguarded loop advancing offset without bound must fail closed");
+    if (!rUng.ok) assert.equal(rUng.code, "ownership-violation");
+  }
+});
+
+test("ownership optional tidParam allows pure, shared_ro, and atomic_only helpers to omit tid while enforcing tid transitively on thread_private helpers", () => {
+  // Positive: worker(tid: i32) -> i32 calls:
+  //   func 1: zero_arg_atomic() -> i32              (0 params! atomic_only RMW at 64)
+  //   func 2: pure_add_mut(a: i32, b: i32) -> i32   (param 0 is NOT tid, mutates local 0!)
+  //   func 3: ro_lookup(idx: i32) -> i32            (reads shared_ro [0..64) with guard idx < 16)
+  //   func 4: f32_helper(x: f32) -> f32             (param 0 has type f32, not i32)
+  const modBytes = buildCustomSharedWasm({
+    types: [
+      { params: [I32], results: [I32] },         // type 0: (i32) -> (i32)
+      { params: [], results: [I32] },            // type 1: () -> (i32)
+      { params: [I32, I32], results: [I32] },    // type 2: (i32, i32) -> (i32)
+      { params: [F32], results: [F32] },         // type 3: (f32) -> (f32)
+    ],
+    funcTypes: [0, 1, 2, 0, 3],
+    bodies: [
+      // func 0 (worker)
+      {
+        locals: [],
+        insns: [
+          0x20, 0x00, 0x41, ...lebS32(4), 0x4f, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          // store into thread_private using result of pure_add_mut(zero_arg_atomic(), ro_lookup(3))
+          0x20, 0x00, 0x41, ...lebS32(256), 0x6c, 0x41, ...lebS32(1024), 0x6a,
+          0x10, 0x01,                               // call zero_arg_atomic()
+          0x41, 0x03, 0x10, 0x03,                   // call ro_lookup(3)
+          0x10, 0x02,                               // call pure_add_mut(a, b)
+          0x36, 0x02, 0x00,                         // i32.store into thread_private
+          0x43, 0x00, 0x00, 0x80, 0x3f, 0x10, 0x04, // f32.const 1.0; call f32_helper
+          0xbc,                                     // i32.reinterpret_f32
+        ],
+      },
+      // func 1 (zero_arg_atomic)
+      {
+        locals: [],
+        insns: [0x41, ...lebS32(64), 0x41, 0x01, 0xfe, 0x1e, 0x02, 0x00],
+      },
+      // func 2 (pure_add_mut): a = a + b; return a
+      {
+        locals: [],
+        insns: [0x20, 0x00, 0x20, 0x01, 0x6a, 0x22, 0x00],
+      },
+      // func 3 (ro_lookup): if (idx >=u 16) return 0; return i32.load [idx << 2]
+      {
+        locals: [],
+        insns: [
+          0x20, 0x00, 0x41, ...lebS32(16), 0x4f, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x02, 0x74, 0x28, 0x02, 0x00,
+        ],
+      },
+      // func 4 (f32_helper): return x
+      {
+        locals: [],
+        insns: [0x20, 0x00],
+      },
+    ],
+  });
+  const dec = decodeWasmModule(Uint8Array.from(modBytes), { threads: true });
+  assert.equal(dec.ok, true);
+  if (dec.ok) {
+    const r = verifyWasmThreadsOwnership(dec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, true, r.ok ? "" : r.message);
+    if (r.ok) assert.equal(r.checked_functions, 5);
+  }
+  const leafRes = verifyWasmModuleLeaf(modBytes, {
+    profile: WASM32_THREADS_PROFILE,
+    checkRaceFreedom: true,
+    ownership: BASE_OWNERSHIP,
+  });
+  assert.equal(leafRes.ok, true, leafRes.message);
+
+  // Negative 2a: 0-arg helper tries to write to thread_private at constant 1024 -> refused
+  const badZeroArg = buildCustomSharedWasm({
+    types: [
+      { params: [I32], results: [I32] },
+      { params: [], results: [I32] },
+    ],
+    funcTypes: [0, 1],
+    bodies: [
+      { locals: [], insns: [0x10, 0x01] },
+      { locals: [], insns: [0x41, ...lebS32(1024), 0x41, 0x01, 0x36, 0x02, 0x00, 0x41, 0x00] },
+    ],
+  });
+  const badZeroDec = decodeWasmModule(Uint8Array.from(badZeroArg), { threads: true });
+  assert.equal(badZeroDec.ok, true);
+  if (badZeroDec.ok) {
+    const r = verifyWasmThreadsOwnership(badZeroDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.match(r.message, /independent of tid/);
+  }
+
+  // Negative 2b: Transitive tid requirement: worker calls mid(0), mid(x) calls leaf(x) which writes thread_private -> refused!
+  const badTransitive = buildCustomSharedWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcTypes: [0, 0, 0],
+    bodies: [
+      { locals: [], insns: [0x41, 0x00, 0x10, 0x01] }, // worker passes 0 instead of tid!
+      { locals: [], insns: [0x20, 0x00, 0x10, 0x02] }, // mid forwards param 0 to leaf
+      {
+        locals: [],
+        insns: [
+          0x20, 0x00, 0x41, ...lebS32(256), 0x6c, 0x41, ...lebS32(1024), 0x6a,
+          0x41, 0x01, 0x36, 0x02, 0x00, 0x41, 0x00,
+        ],
+      },
+    ],
+  });
+  const badTransDec = decodeWasmModule(Uint8Array.from(badTransitive), { threads: true });
+  assert.equal(badTransDec.ok, true);
+  if (badTransDec.ok) {
+    const r = verifyWasmThreadsOwnership(badTransDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false, "transitive thread_private helper must require immutable tid from caller");
+    if (!r.ok) assert.match(r.message, /does not forward immutable worker tid/);
+  }
+});
+
+test("ownership bulk memory.copy and memory.fill allow proved shared_ro/thread_private ranges and refuse unsafe regions/lengths/memory.init", () => {
+  // Positive 3a: copy shared_ro[0..64) -> private[0..64), copy private[0..64) -> private[64..128), fill private[128..256)
+  //              plus dynamic bounded length copy (`if (n >u 64) return 0; memory.copy(slice, 0, n)`)
+  const bulkOkMod = buildCustomSharedWasm({
+    types: [{ params: [I32, I32], results: [I32] }], // (tid, n) -> i32
+    funcTypes: [0],
+    bodies: [
+      {
+        locals: [{ count: 1, type: I32 }], // local 2 = slice base
+        insns: [
+          0x20, 0x00, 0x41, ...lebS32(4), 0x4f, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x01, 0x41, ...lebS32(64), 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n >u 64) return 0
+          0x20, 0x00, 0x41, ...lebS32(256), 0x6c, 0x41, ...lebS32(1024), 0x6a, 0x21, 0x02,
+          // memory.copy(slice, 0, n)
+          0x20, 0x02, 0x41, 0x00, 0x20, 0x01, 0xfc, 0x0a, 0x00, 0x00,
+          // memory.copy(slice + 64, slice, 64)
+          0x20, 0x02, 0x41, ...lebS32(64), 0x6a, 0x20, 0x02, 0x41, ...lebS32(64), 0xfc, 0x0a, 0x00, 0x00,
+          // memory.fill(slice + 128, 0, 128)
+          0x20, 0x02, 0x41, ...lebS32(128), 0x6a, 0x41, 0x00, 0x41, ...lebS32(128), 0xfc, 0x0b, 0x00,
+          0x41, 0x00,
+        ],
+      },
+    ],
+  });
+  const bulkLeaf = verifyWasmModuleLeaf(bulkOkMod, {
+    profile: WASM32_THREADS_PROFILE,
+    checkRaceFreedom: true,
+    ownership: BASE_OWNERSHIP,
+  });
+  assert.equal(bulkLeaf.ok, true, bulkLeaf.message);
+  assert.equal(bulkLeaf.race_freedom, "verified-static-conditional");
+
+  const checkBulkNeg = (insns: number[], pattern: RegExp): void => {
+    const m = buildCustomSharedWasm({
+      types: [{ params: [I32, I32], results: [I32] }],
+      funcTypes: [0],
+      bodies: [{ locals: [{ count: 1, type: I32 }], insns }],
+    });
+    const d = decodeWasmModule(Uint8Array.from(m), { threads: true });
+    assert.equal(d.ok, true);
+    if (d.ok) {
+      const r = verifyWasmThreadsOwnership(d.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+      assert.equal(r.ok, false, `expected failure matching ${String(pattern)}`);
+      if (!r.ok) assert.match(r.message, pattern);
+    }
+  };
+  const setSlice = [0x20, 0x00, 0x41, ...lebS32(256), 0x6c, 0x41, ...lebS32(1024), 0x6a, 0x21, 0x02];
+
+  // Negative 3a: memory.copy writing to shared_ro
+  checkBulkNeg([...setSlice, 0x41, 0x00, 0x20, 0x02, 0x41, 0x04, 0xfc, 0x0a, 0x00, 0x00, 0x41, 0x00], /writes to shared_ro/);
+  // Negative 3b: memory.copy reading from atomic_only (non-atomic bulk read!)
+  checkBulkNeg([...setSlice, 0x20, 0x02, 0x41, ...lebS32(64), 0x41, 0x04, 0xfc, 0x0a, 0x00, 0x00, 0x41, 0x00], /non-atomic read on atomic_only/);
+  // Negative 3c: memory.fill writing to atomic_only
+  checkBulkNeg([...setSlice, 0x41, ...lebS32(64), 0x41, 0x00, 0x41, 0x04, 0xfc, 0x0b, 0x00, 0x41, 0x00], /non-atomic write on atomic_only/);
+  // Negative 3d: memory.fill overflowing thread_private stride (offset 200 + len 64 = 264 > 256)
+  checkBulkNeg([...setSlice, 0x20, 0x02, 0x41, ...lebS32(200), 0x6a, 0x41, 0x00, 0x41, ...lebS32(64), 0xfc, 0x0b, 0x00, 0x41, 0x00], /thread_private slice bounds/);
+  // Negative 3e: memory.copy with unbounded TOP length
+  checkBulkNeg([...setSlice, 0x20, 0x02, 0x41, 0x00, 0x20, 0x01, 0xfc, 0x0a, 0x00, 0x00, 0x41, 0x00], /length could not be statically proved/);
+  // Negative 3f: memory.fill writing to constant address in thread_private (independent of tid)
+  checkBulkNeg([0x41, ...lebS32(1024), 0x41, 0x00, 0x41, 0x04, 0xfc, 0x0b, 0x00, 0x41, 0x00], /independent of tid/);
+  // Negative 3g: memory.init remains refused fail-closed
+  checkBulkNeg([0x41, 0x00, 0x41, 0x00, 0x41, 0x00, 0xfc, 0x08, 0x00, 0x00, 0x41, 0x00], /memory\.init is disallowed/);
+});
+
+test("ownership immutable-table call_indirect and return_call_indirect resolve targets and fail closed on exported/mutated/racy/bad-tid tables", () => {
+  // Positive 4a: Non-exported immutable table 0 with 2 tid-taking thread_private helpers + 1 pure helper
+  //   worker(tid, sel) calls table[sel & 1](tid) (thread_private helpers) AND table[2](7, 8) (pure helper!)
+  const immGoodMod = buildCustomSharedWasm({
+    types: [
+      { params: [I32, I32], results: [I32] }, // type 0: (i32, i32) -> (i32)
+      { params: [I32], results: [I32] },      // type 1: (i32) -> (i32)
+    ],
+    funcTypes: [0, 1, 1, 0],
+    tables: [{ min: 3, max: 3 }],
+    elements: [{ tableIdx: 0, offset: 0, funcIndices: [1, 2, 3] }],
+    bodies: [
+      // func 0 (worker): call_indirect type 1 (tid, sel & 1) + call_indirect type 0 (7, 8, 2)
+      {
+        locals: [],
+        insns: [
+          0x20, 0x00, 0x41, ...lebS32(4), 0x4f, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00,
+          0x20, 0x01, 0x41, 0x01, 0x71, // sel & 1 in [0, 1]
+          0x11, 0x01, 0x00,             // call_indirect type=1 table=0
+          0x41, 0x07, 0x41, 0x08, 0x41, 0x02,
+          0x11, 0x00, 0x00,             // call_indirect type=0 table=0 (const slot 2 = pure func 3!)
+          0x6a,
+        ],
+      },
+      // func 1 (private helper A)
+      {
+        locals: [],
+        insns: [
+          0x20, 0x00, 0x41, ...lebS32(4), 0x4f, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, ...lebS32(256), 0x6c, 0x41, ...lebS32(1024), 0x6a,
+          0x41, 0x01, 0x36, 0x02, 0x00, 0x41, 0x01,
+        ],
+      },
+      // func 2 (private helper B)
+      {
+        locals: [],
+        insns: [
+          0x20, 0x00, 0x41, ...lebS32(4), 0x4f, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, ...lebS32(256), 0x6c, 0x41, ...lebS32(1024), 0x6a,
+          0x41, 0x02, 0x36, 0x02, 0x04, 0x41, 0x02,
+        ],
+      },
+      // func 3 (pure helper: a + b, omits tid!)
+      {
+        locals: [],
+        insns: [0x20, 0x00, 0x20, 0x01, 0x6a],
+      },
+    ],
+  });
+  const immLeaf = verifyWasmModuleLeaf(immGoodMod, {
+    profile: WASM32_THREADS_PROFILE,
+    checkRaceFreedom: true,
+    ownership: BASE_OWNERSHIP,
+  });
+  assert.equal(immLeaf.ok, true, immLeaf.message);
+
+  // Positive 4b: return_call_indirect through immutable table + per-table isolation (table 1 mutated does NOT poison table 0!)
+  const tailAndMultiTableMod = buildCustomSharedWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcTypes: [0, 0],
+    tables: [{ min: 1, max: 1 }, { min: 1, max: 1 }],
+    elements: [{ tableIdx: 0, offset: 0, funcIndices: [1] }],
+    bodies: [
+      {
+        locals: [],
+        insns: [
+          // mutate table 1 with table.set 1 (does NOT poison immutable table 0!)
+          0x41, 0x00, 0xd0, 0x70, 0x26, 0x01,
+          // return_call_indirect type=0 table=0 (forwarding tid)
+          0x20, 0x00, 0x41, 0x00, 0x13, 0x00, 0x00,
+        ],
+      },
+      {
+        locals: [],
+        insns: [
+          0x20, 0x00, 0x41, ...lebS32(256), 0x6c, 0x41, ...lebS32(1024), 0x6a,
+          0x41, 0x01, 0x36, 0x02, 0x00, 0x41, 0x00,
+        ],
+      },
+    ],
+  });
+  const tailTblDec = decodeWasmModule(Uint8Array.from(tailAndMultiTableMod), {
+    threads: true,
+    features: { tailCall: true, relaxedSimd: false, wideArithmetic: false },
+  });
+  assert.equal(tailTblDec.ok, true);
+  if (tailTblDec.ok) {
+    const r = verifyWasmThreadsOwnership(tailTblDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, true, r.ok ? "" : r.message);
+  }
+
+  // Negative 4a: call_indirect through exported table -> refused
+  const expTableMod = buildCustomSharedWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcTypes: [0, 0],
+    tables: [{ min: 1, max: 1, exported: true }],
+    elements: [{ tableIdx: 0, offset: 0, funcIndices: [1] }],
+    bodies: [
+      { locals: [], insns: [0x20, 0x00, 0x41, 0x00, 0x11, 0x00, 0x00] },
+      { locals: [], insns: [0x41, 0x00] },
+    ],
+  });
+  const expTblDec = decodeWasmModule(Uint8Array.from(expTableMod), { threads: true });
+  assert.equal(expTblDec.ok, true);
+  if (expTblDec.ok) {
+    const r = verifyWasmThreadsOwnership(expTblDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.match(r.message, /not a provably immutable local funcref table/);
+  }
+
+  // Negative 4b: call_indirect through table mutated by table.set -> refused
+  const mutTableMod = buildCustomSharedWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcTypes: [0, 0],
+    tables: [{ min: 1, max: 1 }],
+    elements: [{ tableIdx: 0, offset: 0, funcIndices: [1] }],
+    bodies: [
+      { locals: [], insns: [0x41, 0x00, 0xd0, 0x70, 0x26, 0x00, 0x20, 0x00, 0x41, 0x00, 0x11, 0x00, 0x00] },
+      { locals: [], insns: [0x41, 0x00] },
+    ],
+  });
+  const mutTblDec = decodeWasmModule(Uint8Array.from(mutTableMod), { threads: true });
+  assert.equal(mutTblDec.ok, true);
+  if (mutTblDec.ok) {
+    const r = verifyWasmThreadsOwnership(mutTblDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.match(r.message, /not a provably immutable local funcref table/);
+  }
+
+  // Negative 4c: call_indirect to immutable table containing thread_private helper WITHOUT forwarding tid -> refused
+  const badTidIndirectMod = buildCustomSharedWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcTypes: [0, 0],
+    tables: [{ min: 1, max: 1 }],
+    elements: [{ tableIdx: 0, offset: 0, funcIndices: [1] }],
+    bodies: [
+      { locals: [], insns: [0x41, 0x00, 0x41, 0x00, 0x11, 0x00, 0x00] }, // passes 0 instead of tid!
+      {
+        locals: [],
+        insns: [
+          0x20, 0x00, 0x41, ...lebS32(256), 0x6c, 0x41, ...lebS32(1024), 0x6a,
+          0x41, 0x01, 0x36, 0x02, 0x00, 0x41, 0x00,
+        ],
+      },
+    ],
+  });
+  const badTidIndDec = decodeWasmModule(Uint8Array.from(badTidIndirectMod), { threads: true });
+  assert.equal(badTidIndDec.ok, true);
+  if (badTidIndDec.ok) {
+    const r = verifyWasmThreadsOwnership(badTidIndDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.match(r.message, /does not forward immutable worker tid/);
+  }
+
+  // Negative 4d: call_indirect to immutable table where one target writes to shared_ro -> refused
+  const racyTargetMod = buildCustomSharedWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcTypes: [0, 0, 0],
+    tables: [{ min: 2, max: 2 }],
+    elements: [{ tableIdx: 0, offset: 0, funcIndices: [1, 2] }],
+    bodies: [
+      { locals: [], insns: [0x20, 0x00, 0x20, 0x00, 0x11, 0x00, 0x00] },
+      { locals: [], insns: [0x41, 0x00] },
+      { locals: [], insns: [0x41, 0x00, 0x41, 0x01, 0x36, 0x02, 0x00, 0x41, 0x00] }, // racy write to shared_ro!
+    ],
+  });
+  const racyTgtDec = decodeWasmModule(Uint8Array.from(racyTargetMod), { threads: true });
+  assert.equal(racyTgtDec.ok, true);
+  if (racyTgtDec.ok) {
+    const r = verifyWasmThreadsOwnership(racyTgtDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.match(r.message, /shared_ro/);
+  }
+});
+
+test("ownership exact stack arity preserves private_addr beneath unmodeled scalar/FP/SIMD ops and tracks SIMD extract_lane_u range", () => {
+  // Push private_addr onto vstack, then compute value via f32.const/f32.add/i32.reinterpret_f32 and i32.sub/or/xor/shr_u,
+  // then i32.store — previously the unmodeled op wiped vstack and lost private_addr!
+  // Also compute byte index via v128.const + i8x16.extract_lane_u 0 -> [0, 255] -> i32.store8 into 256-byte private slice!
+  const v128Zero = [0xfd, 0x0c, ...new Array<number>(16).fill(0)];
+  const arityMod = buildCustomSharedWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcTypes: [0],
+    bodies: [
+      {
+        locals: [],
+        insns: [
+          // private_addr on vstack underneath f32 arithmetic:
+          0x20, 0x00, 0x41, ...lebS32(256), 0x6c, 0x41, ...lebS32(1024), 0x6a,
+          0x43, 0x00, 0x00, 0x80, 0x3f, // f32.const 1.0
+          0x43, 0x00, 0x00, 0x00, 0x40, // f32.const 2.0
+          0x92,                         // f32.add (arity 2->1, MUST NOT wipe private_addr below!)
+          0xbc,                         // i32.reinterpret_f32 (arity 1->1)
+          0x41, 0x01, 0x76,             // i32.shr_u
+          0x41, 0x03, 0x72,             // i32.or
+          0x41, 0x01, 0x6b,             // i32.sub
+          0x36, 0x02, 0x00,             // i32.store [private_addr]
+          // private_addr + i8x16.extract_lane_u(0) in [0, 255] -> i32.store8 into 256-byte slice without `& 0xff`:
+          0x20, 0x00, 0x41, ...lebS32(256), 0x6c, 0x41, ...lebS32(1024), 0x6a,
+          ...v128Zero,
+          0xfd, 0x16, 0x00,             // i8x16.extract_lane_u 0 -> [0, 255]
+          0x6a,                         // private_addr + [0, 255]
+          0x41, 0x2a,
+          0x3a, 0x00, 0x00,             // i32.store8 (width 1: [0, 256) <= 256!)
+          0x41, 0x00,
+        ],
+      },
+    ],
+  });
+  const dec = decodeWasmModule(Uint8Array.from(arityMod), { threads: true, simd: true });
+  assert.equal(dec.ok, true);
+  if (dec.ok) {
+    const r = verifyWasmThreadsOwnership(dec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, true, r.ok ? "" : r.message);
   }
 });
