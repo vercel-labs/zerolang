@@ -805,18 +805,89 @@ function isArm64VecRegName(reg: string | null): boolean {
   return d >= 48 && d <= 57;
 }
 
+function isArm64HRegName(reg: string | null): boolean {
+  if (reg === null || reg.length < 2) return false;
+  if (reg.charCodeAt(0) !== 104) return false;
+  const d = reg.charCodeAt(1);
+  return d >= 48 && d <= 57;
+}
+
+function isArm64Fp16Candidate(opClass: string, op: string): boolean {
+  if (
+    op === "fcvt" || op === "fcvtl" || op === "fcvtl2" ||
+    op === "fcvtn" || op === "fcvtn2" || op === "fcvtxn" || op === "fcvtxn2" ||
+    op === "bfcvt" || op === "bfcvtn" || op === "bfcvtn2" ||
+    op === "bfdot" || op === "bfmmla" || op === "bfmlalb" || op === "bfmlalt"
+  ) {
+    return false;
+  }
+  if (!op.startsWith("f") && op !== "scvtf" && op !== "ucvtf") {
+    return false;
+  }
+  return (
+    opClass === "neon_fp_arith" ||
+    opClass === "neon_cmp" ||
+    opClass === "neon_cmovcc" ||
+    opClass === "neon_cvt" ||
+    (opClass === "neon_mov" && op === "fmov")
+  );
+}
+
+function hasHalfVecArrangement(arrs: readonly string[] | undefined): boolean {
+  if (arrs === undefined) return false;
+  for (let i = 0; i < arrs.length; i++) {
+    const a = arrs[i] as string;
+    if (a === "4h" || a === "8h" || a === "2h") return true;
+  }
+  return false;
+}
+
+function oracleOperandsHasHalfVec(operands: string): boolean {
+  const lower = operands.toLowerCase();
+  return lower.indexOf(".8h") >= 0 || lower.indexOf(".4h") >= 0 || lower.indexOf(".2h") >= 0;
+}
+
+function oracleOperandsHasScalarH(operands: string): boolean {
+  const ops = splitTopLevelCommas(operands);
+  for (let i = 0; i < ops.length; i++) {
+    const tok = (ops[i] as string).trim().toLowerCase();
+    if (isArm64HRegName(tok)) return true;
+  }
+  return false;
+}
+
 export function deriveArm64FormKeyFromDecoded(insn: PolicyInsnShape): string {
   const isNeonLit = insn.opClass === "ldr_lit" && isArm64VecRegName(insn.dstReg);
-  const enc = insn.opClass.startsWith("neon_") || isNeonLit ? "neon" : "base";
   const op = normalizeArm64MnemonicForKey(insn.opName);
+  if ((op === "pmull" || op === "pmull2") && insn.opClass === "neon_arith") {
+    return "neon:" + op + ":reg8";
+  }
+  let enc = insn.opClass.startsWith("neon_") || isNeonLit ? "neon" : "base";
+  if (isArm64Fp16Candidate(insn.opClass, op)) {
+    if (hasHalfVecArrangement(insn.vecArrangements)) {
+      enc = "neon_asimdhp";
+    } else if (isArm64HRegName(insn.dstReg) || isArm64HRegName(insn.srcReg)) {
+      enc = "neon_fphp";
+    }
+  }
   return enc + ":" + op + ":" + arm64ShapeFromDecoded(insn);
 }
 
 export function deriveArm64FormKeyFromOracle(oracle: OracleInsn, opClass: string): string {
   const firstOp = splitTopLevelCommas(oracle.operands)[0] ?? "";
   const isNeonLit = opClass === "ldr_lit" && isArm64VecRegName(firstOp.toLowerCase());
-  const enc = opClass.startsWith("neon_") || isNeonLit ? "neon" : "base";
   const op = normalizeArm64MnemonicForKey(oracle.mnemonic);
+  if ((op === "pmull" || op === "pmull2") && opClass === "neon_arith") {
+    return "neon:" + op + ":reg8";
+  }
+  let enc = opClass.startsWith("neon_") || isNeonLit ? "neon" : "base";
+  if (isArm64Fp16Candidate(opClass, op)) {
+    if (oracleOperandsHasHalfVec(oracle.operands)) {
+      enc = "neon_asimdhp";
+    } else if (oracleOperandsHasScalarH(oracle.operands)) {
+      enc = "neon_fphp";
+    }
+  }
   let shape = "reg";
   if (opClass === "ldr_lit") shape = "lit";
   else if (opClass === "prefetch") shape = hasArm64MemOperand(oracle.operands) ? "mem" : "lit";
@@ -1478,18 +1549,48 @@ export function scanArm64RequiredFeatures(bytes: readonly number[], strict: bool
       mask = (mask | ARM64_FEAT_DOTPROD) >>> 0;
       continue;
     }
-    // I8MM (`smmla`/`ummla`/`usmmla` `0x4e80a400` / `0x6e80a400` / `0x4e80ac00`, `usdot` `0x0e809c00`)
-    if (((w & 0xdfa0f400) >>> 0) === 0x4e80a400 || ((w & 0xbfa0fc00) >>> 0) === 0x0e809c00) {
+    // I8MM (`smmla`/`ummla`/`usmmla`, `usdot` vector, `usdot`/`sudot` indexed)
+    if (
+      ((w & 0xdfe0fc00) >>> 0) === 0x4e80a400 ||
+      ((w & 0xffe0fc00) >>> 0) === 0x4e80ac00 ||
+      ((w & 0xbfe0fc00) >>> 0) === 0x0e809c00 ||
+      ((w & 0xbf40f400) >>> 0) === 0x0f00f000
+    ) {
       mask = (mask | ARM64_FEAT_I8MM) >>> 0;
       continue;
     }
-    // BF16 (`bfdot` `0x2e40fc00`, `bfmmla` `0x6e40ec00`, `bfmlalb`/`bfmlalt` `0x2e40ec00`)
-    if (((w & 0xbf60fc00) >>> 0) === 0x2e40fc00 || ((w & 0xbf60fc00) >>> 0) === 0x2e40ec00) {
+    // BF16 (`bfdot`/`bfmmla`/`bfmlalb`/`bfmlalt` vector & indexed, `bfcvt`, `bfcvtn`/`bfcvtn2`)
+    if (
+      ((w & 0xbf60fc00) >>> 0) === 0x2e40fc00 ||
+      ((w & 0xffe0fc00) >>> 0) === 0x6e40ec00 ||
+      ((w & 0xbf40f400) >>> 0) === 0x0f40f000 ||
+      ((w & 0xfffffc00) >>> 0) === 0x1e634000 ||
+      ((w & 0xbffffc00) >>> 0) === 0x0ea16800
+    ) {
       mask = (mask | ARM64_FEAT_BF16) >>> 0;
       continue;
     }
-    // FP16 (`fadd`/`fsub`/`fmul`/`fmla` scalar/vector with type/size = 11 for half-precision)
-    if (((w & 0x5fe0fc00) >>> 0) === 0x1ee02800 || ((w & 0xbf60fc00) >>> 0) === 0x0e401400) {
+    // FP16 (scalar FP16 excluding baseline `fcvt` H->S/D, vector 3-same/2-misc/across/modimm/indexed FP16, scalar SIMD FP16)
+    const fp1SrcOpc = (w >>> 15) & 0x3f;
+    const acrossOpc = (w >>> 12) & 0x1f;
+    const idxOpc = (w >>> 12) & 0xf;
+    if (
+      ((w & 0xffc00000) >>> 0) === 0x1fc00000 ||
+      ((w & 0x7fe0fc00) >>> 0) === 0x1ee00000 ||
+      ((w & 0xffe00800) >>> 0) === 0x1ee00800 ||
+      (((w & 0xffe07c00) >>> 0) === 0x1ee04000 && fp1SrcOpc !== 4 && fp1SrcOpc !== 5) ||
+      ((w & 0xffe0fc07) >>> 0) === 0x1ee02000 ||
+      ((w & 0xffe01fe0) >>> 0) === 0x1ee01000 ||
+      ((w & 0x9f60c400) >>> 0) === 0x0e400400 ||
+      ((w & 0x9f7e0c00) >>> 0) === 0x0e780800 ||
+      (((w & 0xbf7e0c00) >>> 0) === 0x0e300800 && (acrossOpc === 12 || acrossOpc === 15)) ||
+      ((w & 0xbff8fc00) >>> 0) === 0x0f00fc00 ||
+      (((w & 0x9fc00400) >>> 0) === 0x0f000000 &&
+        (((idxOpc === 1 || idxOpc === 5) && ((w >>> 29) & 1) === 0) || idxOpc === 9)) ||
+      ((w & 0xff7e0c00) >>> 0) === 0x5e300800 ||
+      ((w & 0xdf7e0c00) >>> 0) === 0x5e780800 ||
+      ((w & 0xff60fc00) >>> 0) === 0x5e403c00
+    ) {
       mask = (mask | ARM64_FEAT_FP16) >>> 0;
       continue;
     }
