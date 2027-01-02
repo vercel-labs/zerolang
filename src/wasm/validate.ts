@@ -465,15 +465,41 @@ function collectDeclaredFuncsFromExpr(expr: readonly WasmInsn[], out: Set<number
   }
 }
 
-function validateConstExpr(
+export type WasmConstExprGlobalSig = {
+  readonly type: number;
+  readonly mutable: boolean;
+};
+
+export function validateWasmConstExpr(
   expr: readonly WasmInsn[],
   expectedType: number,
-  importedGlobals: readonly GlobalSig[],
+  importedGlobals: readonly WasmConstExprGlobalSig[],
   totalFuncs: number,
   allowSimd: boolean,
   section: string,
   context: string,
 ): ValidationFailure | null {
+  if (expr.length === 0) {
+    return {
+      code: "wasm-const-expr-invalid",
+      message: `${context}: empty constant expression`,
+      section,
+      funcIndex: null,
+      offset: null,
+      bytesHex: null,
+    };
+  }
+  const last = expr[expr.length - 1]!;
+  if (last.opcode !== WASM_END_BYTE) {
+    return {
+      code: "wasm-const-expr-invalid",
+      message: `${context}: constant expression missing closing end`,
+      section,
+      funcIndex: null,
+      offset: last.offset,
+      bytesHex: last.bytesHex,
+    };
+  }
   const stack: number[] = [];
   for (let i = 0; i < expr.length; i++) {
     const insn = expr[i] as WasmInsn;
@@ -597,6 +623,125 @@ function validateConstExpr(
     };
   }
   return null;
+}
+
+/**
+ * Evaluates a closed WebAssembly 2.0/3.0 `i32` constant expression (`i32.const`, `i32.add`,
+ * `i32.sub`, `i32.mul`) modulo `2^32`. Returns `null` if the expression references any
+ * imported global (`global.get`), uses unsupported ops, or does not leave a single `i32`.
+ */
+export function evalWasmConstExprI32(expr: readonly WasmInsn[]): number | null {
+  if (expr.length === 0) return null;
+  const stack: number[] = [];
+  for (let i = 0; i < expr.length; i++) {
+    const insn = expr[i]!;
+    const op = insn.opcode;
+    if (op === WASM_END_BYTE) {
+      if (i !== expr.length - 1) return null;
+      break;
+    }
+    if (op === 0x41 && insn.imm.kind === "i32") {
+      stack.push(insn.imm.value >>> 0);
+    } else if (op === 0x6a || op === 0x6b || op === 0x6c) {
+      if (stack.length < 2) return null;
+      const b = stack.pop()!;
+      const a = stack.pop()!;
+      if (op === 0x6a) stack.push((a + b) >>> 0);
+      else if (op === 0x6b) stack.push((a - b) >>> 0);
+      else stack.push(Math.imul(a, b) >>> 0);
+    } else {
+      return null;
+    }
+  }
+  return stack.length === 1 ? (stack[0]! >>> 0) : null;
+}
+
+/**
+ * Evaluates a closed WebAssembly 2.0/3.0 `i64` constant expression (`i64.const`, `i64.add`,
+ * `i64.sub`, `i64.mul`) modulo `2^64` using exact 32-bit limbs (zero `BigInt`).
+ */
+export function evalWasmConstExprI64(expr: readonly WasmInsn[]): { readonly lo: number; readonly hi: number } | null {
+  if (expr.length === 0) return null;
+  const loStack: number[] = [];
+  const hiStack: number[] = [];
+  for (let i = 0; i < expr.length; i++) {
+    const insn = expr[i]!;
+    const op = insn.opcode;
+    if (op === WASM_END_BYTE) {
+      if (i !== expr.length - 1) return null;
+      break;
+    }
+    if (op === 0x42 && insn.imm.kind === "i64") {
+      loStack.push(insn.imm.lo >>> 0);
+      hiStack.push(insn.imm.hi >>> 0);
+    } else if (op === 0x7c || op === 0x7d || op === 0x7e) {
+      if (loStack.length < 2) return null;
+      const bLo = loStack.pop()!;
+      const bHi = hiStack.pop()!;
+      const aLo = loStack.pop()!;
+      const aHi = hiStack.pop()!;
+      if (op === 0x7c) {
+        const loSum = aLo + bLo;
+        const carry = loSum >= 0x100000000 ? 1 : 0;
+        loStack.push(loSum >>> 0);
+        hiStack.push((aHi + bHi + carry) >>> 0);
+      } else if (op === 0x7d) {
+        const borrow = aLo < bLo ? 1 : 0;
+        loStack.push((aLo - bLo) >>> 0);
+        hiStack.push((aHi - bHi - borrow) >>> 0);
+      } else {
+        const a0 = aLo & 0xffff;
+        const a1 = (aLo >>> 16) & 0xffff;
+        const b0 = bLo & 0xffff;
+        const b1 = (bLo >>> 16) & 0xffff;
+        const p00 = a0 * b0;
+        const p01 = a0 * b1;
+        const p10 = a1 * b0;
+        const p11 = a1 * b1;
+        const mid = (p00 >>> 16) + (p01 & 0xffff) + (p10 & 0xffff);
+        const lo = ((p00 & 0xffff) | ((mid & 0xffff) << 16)) >>> 0;
+        const hiCarry = (mid >>> 16) + (p01 >>> 16) + (p10 >>> 16) + p11;
+        const cross = (Math.imul(aLo, bHi) + Math.imul(aHi, bLo)) >>> 0;
+        loStack.push(lo);
+        hiStack.push((hiCarry + cross) >>> 0);
+      }
+    } else {
+      return null;
+    }
+  }
+  return loStack.length === 1 ? { lo: loStack[0]! >>> 0, hi: hiStack[0]! >>> 0 } : null;
+}
+
+/**
+ * Evaluates a closed `funcref` element-initializer expression (`ref.func N` or `ref.null funcref`).
+ * Returns `null` for non-constant or non-`funcref` expressions (such as `global.get`).
+ */
+export function evalWasmConstExprFuncref(
+  expr: readonly WasmInsn[],
+): { readonly kind: "func"; readonly funcIndex: number } | { readonly kind: "null" } | null {
+  if (expr.length === 0) return null;
+  if (expr.length > 2) return null;
+  if (expr.length === 2 && expr[1]!.opcode !== WASM_END_BYTE) return null;
+  const first = expr[0]!;
+  if (first.opcode === 0xd2 && first.imm.kind === "u32") {
+    return { kind: "func", funcIndex: first.imm.value };
+  }
+  if (first.opcode === 0xd0 && first.imm.kind === "reftype" && first.imm.refType === "funcref") {
+    return { kind: "null" };
+  }
+  return null;
+}
+
+function validateConstExpr(
+  expr: readonly WasmInsn[],
+  expectedType: number,
+  importedGlobals: readonly GlobalSig[],
+  totalFuncs: number,
+  allowSimd: boolean,
+  section: string,
+  context: string,
+): ValidationFailure | null {
+  return validateWasmConstExpr(expr, expectedType, importedGlobals, totalFuncs, allowSimd, section, context);
 }
 
 function buildLocalLookup(

@@ -175,9 +175,16 @@ This build implements:
   raw bodies carry no memory/sharedness/import context.
 - The static verifier for `wasm32-*`, `wasm64-*`, and module-only WebAssembly Threads
   (`zero verify-wasm-leaf --wasm`), checking the profile's instruction allowlist, bounded `i32`
-  and `i64` loops, direct and indirect calls, reference types, 32-bit and 64-bit memory
-  sub-regions (`read`, `read_write`, `atomic_only`), active data segments, WASI memory effects
-  (`wasm32-wasi`), `memory.grow`, overflow-free address bounds, 2-pass sound `alignMod` atomic
+  and `i64` loops, direct and indirect calls (including immutable local `funcref` tables with
+  `ref.null` holes when every `call_indirect` site statically proves non-null reachability,
+  failing closed with `indirect-call-null-slot` in `strictKernel` profiles or recording
+  `assumptions.indirect_null_trap_possible: true` outside `strictKernel`, while preserving the
+  unknown-host-writer veto), reference types, bulk `memory.init`/`data.drop` and table bulk ops
+  (`table.init`, `elem.drop`, `table.copy`, `table.fill`) with dropped-segment and per-memory
+  bounds tracking, extended constant expressions (`i32`/`i64` `add`/`sub`/`mul`), 32-bit and
+  64-bit memory sub-regions (`read`, `read_write`, `atomic_only`), active data segments, WASI
+  memory effects (`wasm32-wasi`), bounded `memory.grow` with flow-sensitive `prev != -1` page
+  credit joined by `min`, overflow-free address bounds, 2-pass sound `alignMod` atomic
   alignment (`1 | 2 | 4 | 8 | 16`) + dominating alignment guards, unshared/browser/timeout `wait`
   refusals (`--worker-only`), unconditional imported-shared active-data and non-atomic `start`
   refusals, multi-buffer `(ptr_k, len_k)` pointer provenance with optional `ptr_region` sub-region

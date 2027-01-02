@@ -610,6 +610,29 @@ export type CmpMeta = {
   rhsSubFromMeta?: SubFromMeta | null;
 };
 
+/** Metadata attached to the result value of `memory.grow` for flow-sensitive `prev != -1` page credit. */
+export type GrowResultMeta = {
+  readonly memIdx: number;
+  readonly prevMinPages: number;
+  readonly newMinPages: number;
+  readonly maxPages: number;
+  readonly deltaLo: number;
+  readonly width: 32 | 64;
+};
+
+/** Guard metadata attached to an `i32` comparison proving a `memory.grow` result succeeded (`prev != -1`). */
+export type GrowGuardMeta = {
+  readonly memIdx: number;
+  readonly prevMinPages: number;
+  readonly newMinPages: number;
+  readonly maxPages: number;
+  readonly deltaLo: number;
+  readonly onTrue: boolean;
+  readonly width: 32 | 64;
+  readonly srcLocal: number;
+  readonly srcVersion: number;
+};
+
 export type AbsVal = {
   kind: "ptr" | "len" | "int" | "ref" | "struct_ptr" | "top";
   width: 32 | 64;
@@ -642,6 +665,8 @@ export type AbsVal = {
   subFromLenMeta?: SubFromLenMeta | null;
   ptrOffMeta?: PtrOffMeta | null;
   andSrcMeta?: AndSrcMeta | null;
+  growMeta?: GrowResultMeta | null;
+  growGuard?: GrowGuardMeta | null;
   structName?: string;
   structSize?: number;
   structAccess?: WasmStructAccess;
@@ -1283,12 +1308,31 @@ export function cloneAbs(v: AbsVal): AbsVal {
   if (v.subFromLenMeta !== undefined) out.subFromLenMeta = v.subFromLenMeta;
   if (v.ptrOffMeta !== undefined) out.ptrOffMeta = v.ptrOffMeta;
   if (v.andSrcMeta !== undefined) out.andSrcMeta = v.andSrcMeta;
+  if (v.growMeta !== undefined) out.growMeta = v.growMeta;
+  if (v.growGuard !== undefined) out.growGuard = v.growGuard;
   if (v.kind === "struct_ptr") {
     out.structName = v.structName;
     out.structSize = v.structSize;
     out.structAccess = v.structAccess;
   }
   return out;
+}
+
+function joinGrowMeta(a: GrowResultMeta | null | undefined, b: GrowResultMeta | null | undefined): GrowResultMeta | null {
+  if (a === undefined || a === null || b === undefined || b === null) return null;
+  if (a.memIdx !== b.memIdx || a.width !== b.width) return null;
+  const newMinPages = a.newMinPages < b.newMinPages ? a.newMinPages : b.newMinPages;
+  const prevMinPages = a.prevMinPages < b.prevMinPages ? a.prevMinPages : b.prevMinPages;
+  const maxPages = a.maxPages < b.maxPages ? a.maxPages : b.maxPages;
+  const deltaLo = a.deltaLo < b.deltaLo ? a.deltaLo : b.deltaLo;
+  return {
+    memIdx: a.memIdx,
+    prevMinPages,
+    newMinPages,
+    maxPages,
+    deltaLo,
+    width: a.width,
+  };
 }
 
 export function joinAbs(a: AbsVal, b: AbsVal): AbsVal {
@@ -1311,7 +1355,10 @@ export function joinAbs(a: AbsVal, b: AbsVal): AbsVal {
         : 1;
   const joinedAlign = maxAlign(baseAlign, tnumAlign);
   if (a.kind === "top" || b.kind === "top" || !sameWidth) {
-    return makeTop(width, joinedAlign, joinedT32, joinedT64);
+    const out = makeTop(width, joinedAlign, joinedT32, joinedT64);
+    const gm = joinGrowMeta(a.growMeta, b.growMeta);
+    if (gm !== null) out.growMeta = gm;
+    return out;
   }
   if (a.kind === "struct_ptr" && b.kind === "struct_ptr") {
     if (
