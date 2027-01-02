@@ -74,6 +74,7 @@ test("skills lists the skill this build ships", () => {
   assert.equal(result.status, 0);
   assert.equal(result.stderr, "");
   assert.match(result.stdout, /^ {2}zerolang {2,}\S/m);
+  assert.match(result.stdout, /^ {2}zerolang {2,}.*verified routine catalog/m);
   assert.match(result.stdout, /^ {2}zerolang-apps {2,}\S/m);
   assert.match(result.stdout, /^ {2}zerolang-xplat {2,}\S/m);
 });
@@ -93,6 +94,7 @@ test("skills list --json reports the name, description, and path", () => {
   const skill = report.skills?.[0];
   assert.equal(skill?.name, "zerolang");
   assert.match(skill?.description ?? "", /zerolang programs as hex bytes/);
+  assert.match(skill?.description ?? "", /2339-bundle verified routine catalog/);
   assert.equal(skill?.path, join(ROOT, "skills", "zerolang"));
 });
 

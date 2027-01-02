@@ -1,7 +1,7 @@
 ---
 title: MCP server
-description: The zero mcp stdio server, the seven read-only tools it exposes, their schemas, output limits, and safety boundaries
-summary: One newline-delimited JSON-RPC 2.0 server on stdio exposes verify, prove, test, lint, offset propose, and hex-index search and slice to AI agents.
+description: The zero mcp stdio server, the 11 read-only tools it exposes, their schemas, output limits, and safety boundaries
+summary: One newline-delimited JSON-RPC 2.0 server on stdio exposes verify, prove, test, lint, offset propose, hex-index, coverage, and catalog tools to AI agents.
 related:
   - /docs/cli
   - /docs/cli/lsp
@@ -10,7 +10,7 @@ related:
   - /docs/prove
 ---
 
-`zero mcp` serves seven read-only `zero` commands as tools over the Model Context Protocol (MCP) on
+`zero mcp` serves 11 read-only `zero` commands as tools over the Model Context Protocol (MCP) on
 stdin and stdout. Add it to an MCP client configuration:
 
 ```json
@@ -43,7 +43,7 @@ Supported protocol versions are `2026-07-28`, `2025-11-25`, `2025-06-18`, `2025-
 | `initialize` | request | Echoes `protocolVersion` when in the legacy list (else `2025-11-25`), returns `capabilities: { tools: {} }`, `serverInfo`, and `instructions` |
 | `server/discover` | request | Returns `supportedVersions`, `capabilities`, `instructions`, `ttlMs` (24 hours), and `cacheScope: "private"` |
 | `ping` | request | Returns an empty result object |
-| `tools/list` | request | Returns all seven tool definitions with `ttlMs` (24 hours) and `cacheScope: "public"` |
+| `tools/list` | request | Returns all 11 tool definitions with `ttlMs` (24 hours) and `cacheScope: "public"` |
 | `tools/call` | request | Validates arguments and concurrency, spawns `zero`, and returns a `CallToolResult` |
 | `notifications/initialized` | notification | Ignored with no response |
 | `notifications/cancelled` | notification | Kills the running child process tree for `params.requestId` and suppresses its response |
@@ -71,6 +71,10 @@ server owns `--json` and omits it from every tool schema.
 | `zero_offset_propose` | `zero offset propose --json` | `at`, `expected`, `new` (plus `project` + `range` or `file`) | `project`, `range`, `file`, `target` |
 | `zero_hex_index_search` | `zero search` | `file` (plus at least one filter) | `target`, `base`, `query`, `label`, `mnemonic`, `bytes`, `reg`, `syscall`, `calls`, `called_by`, `comment`, `limit`, `context` |
 | `zero_hex_index_slice` | `zero slice` | `file` (plus one selector) | `target`, `base`, `routine`, `label`, `lines`, `range`, `context`, `with_disasm`, `raw` |
+| `zero_coverage_report` | `zero coverage report --format json` | `project`, `counters` | `range`, `source`, `scope`, `exclusions`, `exclusions_policy`, `require_sealed`, `gate_require_passing_tests`, `allow_script_counters`, `min`, `min_insns`, `min_branches`, `min_routines`, `min_lines`, `max_excluded` |
+| `zero_coverage_show` | `zero coverage show` | `project`, `counters` | `range`, `source`, `scope`, `exclusions`, `exclusions_policy`, `only_uncovered`, `context`, `require_sealed`, `gate_require_passing_tests`, `allow_script_counters` |
+| `zero_catalog_search` | `zero catalog search --compact` | none | `q`, `target`, `profile`, `domain`, `limit`, `catalog_dir` |
+| `zero_catalog_show` | `zero catalog show --compact` | `id` | `target`, `hex`, `catalog_dir` |
 
 ## Result shape
 
@@ -109,7 +113,7 @@ places the parsed refusal JSON under `structuredContent.report` so agents can in
 
 ## Safety boundaries
 
-All seven exposed tools declare `readOnlyHint: true` and `openWorldHint: false`. They never write
+All 11 exposed tools declare `readOnlyHint: true` and `openWorldHint: false`. They never write
 project bytes, pack executables, or synthesize instructions:
 
 - **Closed executable surface:** `zero mcp` runs with `shell: false` and spawns only the same
@@ -126,4 +130,4 @@ project bytes, pack executables, or synthesize instructions:
   `prove` resolves `z3` and `bitwuzla` strictly to absolute paths outside the working directory and
   refuses with `solver-not-found` rather than executing a solver binary planted in a checkout.
 - **No mutating commands:** `new`, `create`, `edit`, `write`, `rollback`, `pack`, `catalog place`,
-  `fmt`, and `run-elf --unverified` are not exposed by `zero mcp`.
+  `fmt`, `run-elf --unverified`, and `catalog show --out` are not exposed by `zero mcp`.
