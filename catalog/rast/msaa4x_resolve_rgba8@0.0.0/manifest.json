@@ -118,10 +118,13 @@
       "files": {
         "intent.md": "sha256:80b897afc4221c535d8b181916035aabbe9b7019bcc2f5d031e104627d3cb054",
         "tests/public.json": "sha256:7671c4ec6c55bb84ff40754537ab883f780864d2f56da9ed27eca2dcb933d2c7",
-        "x86_64/code.hex": "sha256:095941dcaa9d537ba44756e172def2b0069e31a23d4574a21d573d79f20f6a9b"
+        "x86_64/code.hex": "sha256:095941dcaa9d537ba44756e172def2b0069e31a23d4574a21d573d79f20f6a9b",
+        "x86_64/proof.json": "sha256:885bf095146cb3d55eb881115477cf0e17270de49b4be72630bb6d3b3d292087",
+        "x86_64/spec.json": "sha256:d61285452b656a443fa8363fa36ee73d011cc88ad8e9977cc16c6a8fe28f3837"
       },
-      "bundle_digest": "sha256:7468dd93e327bfe22661e7c6934be7317665bb2dcde8fbf7e13460a17830cd5a",
-      "tests_digest": "sha256:cce3361993156b2a993aaf5c1e489a7170e82b05cf81a1c1e8eea4fb9adc08ee"
+      "bundle_digest": "sha256:1a5f8e9555d4c838687a706e68a61ab6c75e3f038df5151bb9a7333a7beddddd",
+      "tests_digest": "sha256:cce3361993156b2a993aaf5c1e489a7170e82b05cf81a1c1e8eea4fb9adc08ee",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free linux-x86_64, zero stack, contracted disjointness): invalid n_pixels -> -1 + mem_unchanged_all, valid -> returns n_pixels, exact 4-channel 4x MSAA resolve witness (samples -> [25,55,2,255]), and termination of pixel/channel loops; multi-pixel buffers are additionally verified by the concrete test suite."
     },
     "arm64": {
       "id": "rast-arm64/msaa4x_resolve_rgba8",
@@ -250,12 +253,15 @@
         }
       },
       "files": {
+        "arm64/code.hex": "sha256:66560f6630d45f45e3bfa7379fe3a4b70ad52caa040450e4a8c06ef783bf01f7",
+        "arm64/proof.json": "sha256:60f96bc655e3e5006f63386f4a7e29fe907579189c8915194276ba8130b159a1",
+        "arm64/spec.json": "sha256:d61285452b656a443fa8363fa36ee73d011cc88ad8e9977cc16c6a8fe28f3837",
         "intent.md": "sha256:80b897afc4221c535d8b181916035aabbe9b7019bcc2f5d031e104627d3cb054",
-        "tests/public.json": "sha256:7671c4ec6c55bb84ff40754537ab883f780864d2f56da9ed27eca2dcb933d2c7",
-        "arm64/code.hex": "sha256:66560f6630d45f45e3bfa7379fe3a4b70ad52caa040450e4a8c06ef783bf01f7"
+        "tests/public.json": "sha256:7671c4ec6c55bb84ff40754537ab883f780864d2f56da9ed27eca2dcb933d2c7"
       },
-      "bundle_digest": "sha256:2e6df71dcdac2a6fcbe3f4fde9ba9597c4c1f7a63019cb9f0d7efab4f3c76cbd",
-      "tests_digest": "sha256:cce3361993156b2a993aaf5c1e489a7170e82b05cf81a1c1e8eea4fb9adc08ee"
+      "bundle_digest": "sha256:f561ac25fa457cb5094534c76b1c9979e8d251df138685f270264ea46ecb3688",
+      "tests_digest": "sha256:cce3361993156b2a993aaf5c1e489a7170e82b05cf81a1c1e8eea4fb9adc08ee",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free linux-aarch64, zero stack, contracted disjointness): invalid n_pixels -> -1 + mem_unchanged_all, valid -> returns n_pixels, exact 4-channel 4x MSAA resolve witness (samples -> [25,55,2,255]), and termination of pixel/channel loops; multi-pixel buffers are additionally verified by the concrete test suite."
     },
     "wasm32": {
       "id": "rast-wasm/msaa4x_resolve_rgba8",
@@ -309,10 +315,13 @@
       "files": {
         "intent.md": "sha256:80b897afc4221c535d8b181916035aabbe9b7019bcc2f5d031e104627d3cb054",
         "wasm32/code.hex": "sha256:bee9f909af1565c941f587bb37254a4105a0d8685a5cdb01e81bf365f3301cd3",
+        "wasm32/proof.json": "sha256:d3f7963808d3b6f26d779eec293a3fdf6d60e61fd01e94677b6e37df124d6fa4",
+        "wasm32/spec.json": "sha256:2277697689bb75422591e1e7d3b593c283fbd40f6160b482b2ea4a00892ec993",
         "wasm32/tests/public.json": "sha256:1fd2284d589e302cd72f5d98830e5b94143e8c2856db895847df5066d6838055"
       },
-      "bundle_digest": "sha256:ddb9c27d8cd1ea715e73d76287200605aabecef641c9345617c76fd24773e88b",
-      "tests_digest": "sha256:558052f017bab115afe594e6ff3a0f5234f27538d37838b2cc97910b3d18e1db"
+      "bundle_digest": "sha256:5b4b9083de31f3bbaa97876d109a6487e06e753e78e322d289ce164686a5e965",
+      "tests_digest": "sha256:558052f017bab115afe594e6ff3a0f5234f27538d37838b2cc97910b3d18e1db",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_rgba/samples): invalid n_pixels or OOB -> -1 + mem_unchanged_all, valid -> returns n_pixels, exact 4-channel 4x MSAA resolve witness (samples -> [25,55,2,255]), and termination of pixel/channel loops; multi-pixel buffers are additionally verified by the concrete test suite."
     }
   }
 }
