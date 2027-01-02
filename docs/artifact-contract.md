@@ -1274,9 +1274,10 @@ through it. The contract decides the entry state and what every `ret` must leave
   verification fail closed unless the placed image holds those exact SHA-256-sealed bytes
   at `code_va + pc_rel_offset` in a non-writable, non-executable (`PF_R`) segment (with
   4 KiB code page alignment for AArch64 `adrp`). Fixed-slot closures (`zerolang-closure-v1`)
-  accept optional per-slot `rodata_hex` and `rodata_va` (disjoint from closure code and
-  conflicting slot rodata) to enable sealed PC-relative `rodata` and certified intra-slot
-  jump tables in `verifyClosureBundle`. A RIP-relative store, a load with no segment
+  require every slot declaring `rodata` to seal `rodata_hex` and specify a fixed placement
+  (`rodata_va` or `rodata.pc_rel_offset`, agreeing when both are given, disjoint from closure
+  code and conflicting slot rodata) to enable sealed PC-relative `rodata` and certified
+  intra-slot jump tables in `verifyClosureBundle`. A RIP-relative store, a load with no segment
   declared, an uncertified indirect jump, or a target outside the segment is refused.
 - At every `ret`, each declared return must hold: an integer return (unsigned or signed
   interval) inside its declared range and `max_param` bound, a pointer return in its

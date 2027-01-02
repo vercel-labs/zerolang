@@ -1396,6 +1396,28 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
       }
       return irFail(verdict.code, verdict.message, contract.id, contract.version, insn.offset);
     }
+    if (jumpTableCtx === null) {
+      if (insn.opClass === "adr") {
+        return irFail(
+          "illegal-memory-access",
+          "PC-relative addressing requires sealed rodata.pc_rel_offset in catalog bundles",
+          contract.id,
+          contract.version,
+          insn.offset,
+        );
+      }
+      for (const mem of insn.memAccess) {
+        if (mem.ripRelative) {
+          return irFail(
+            "illegal-memory-access",
+            "RIP-relative addressing requires sealed rodata.pc_rel_offset in catalog bundles",
+            contract.id,
+            contract.version,
+            insn.offset,
+          );
+        }
+      }
+    }
   }
 
   if (contract.verification_mode === "audited_syscall_primitive" && syscallCount === 0) {

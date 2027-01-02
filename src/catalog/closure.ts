@@ -336,7 +336,7 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
           message: `slot ${slot.slot_id} rodata digest (${actualRoSha}) disagrees with contract (${contract.rodata.sha256})`,
         };
       }
-      let rodataVa: number | null = null;
+      let rodataVa: number;
       if (slot.rodata_va !== undefined && contract.rodata.pc_rel_offset !== undefined) {
         const expectedVa = entryVa + contract.rodata.pc_rel_offset;
         if (slot.rodata_va !== expectedVa) {
@@ -352,57 +352,62 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
         rodataVa = slot.rodata_va;
       } else if (contract.rodata.pc_rel_offset !== undefined) {
         rodataVa = entryVa + contract.rodata.pc_rel_offset;
-      }
-      if (rodataVa !== null) {
-        const roEnd = rodataVa + roBytes.length;
-        if (rodataVa < 0x1000 || roEnd > MAX_CANONICAL_USER_VA_END) {
-          return {
-            ok: false,
-            code: "catalog-rodata-mismatch",
-            slot_id: slot.slot_id,
-            message: `slot ${slot.slot_id} rodata VA range [0x${hexInt(rodataVa)}, 0x${hexInt(roEnd)}) exceeds canonical user-space bounds`,
-          };
-        }
-        if (rodataVa % contract.rodata.align !== 0) {
-          return {
-            ok: false,
-            code: "catalog-rodata-mismatch",
-            slot_id: slot.slot_id,
-            message: `slot ${slot.slot_id} rodata VA 0x${hexInt(rodataVa)} is not aligned to ${String(contract.rodata.align)} bytes`,
-          };
-        }
-        const codeStart = closure.base_va;
-        const codeEnd = closure.base_va + closure.total_bytes;
-        if (rodataVa < codeEnd && roEnd > codeStart) {
-          return {
-            ok: false,
-            code: "catalog-rodata-mismatch",
-            slot_id: slot.slot_id,
-            message: `slot ${slot.slot_id} rodata VA range [0x${hexInt(rodataVa)}, 0x${hexInt(roEnd)}) overlaps executable closure code [0x${hexInt(codeStart)}, 0x${hexInt(codeEnd)})`,
-          };
-        }
-        for (let pi = 0; pi < placedRodata.length; pi++) {
-          const prev = placedRodata[pi]!;
-          const prevEnd = prev.va + prev.bytes;
-          if (rodataVa < prevEnd && roEnd > prev.va) {
-            if (rodataVa !== prev.va || roBytes.length !== prev.bytes || actualRoSha !== prev.sha256) {
-              return {
-                ok: false,
-                code: "catalog-rodata-mismatch",
-                slot_id: slot.slot_id,
-                message: `slot ${slot.slot_id} rodata VA range overlaps slot ${prev.slotId} with conflicting bytes`,
-              };
-            }
-          }
-        }
-        placedRodata.push({ slotId: slot.slot_id, va: rodataVa, bytes: roBytes.length, sha256: actualRoSha });
-        slotJumpTableCtx = {
-          codeVa: entryVa,
-          roRegions: [{ va: rodataVa, bytes: roBytes, align: contract.rodata.align }],
-          isPie: true,
-          isPageFixedVa: false,
+      } else {
+        return {
+          ok: false,
+          code: "closure-rodata-unsealed",
+          slot_id: slot.slot_id,
+          message: `slot ${slot.slot_id} declares rodata without a fixed placement (rodata_va or contract.rodata.pc_rel_offset)`,
         };
       }
+      const roEnd = rodataVa + roBytes.length;
+      if (rodataVa < 0x1000 || roEnd > MAX_CANONICAL_USER_VA_END) {
+        return {
+          ok: false,
+          code: "catalog-rodata-mismatch",
+          slot_id: slot.slot_id,
+          message: `slot ${slot.slot_id} rodata VA range [0x${hexInt(rodataVa)}, 0x${hexInt(roEnd)}) exceeds canonical user-space bounds`,
+        };
+      }
+      if (rodataVa % contract.rodata.align !== 0) {
+        return {
+          ok: false,
+          code: "catalog-rodata-mismatch",
+          slot_id: slot.slot_id,
+          message: `slot ${slot.slot_id} rodata VA 0x${hexInt(rodataVa)} is not aligned to ${String(contract.rodata.align)} bytes`,
+        };
+      }
+      const codeStart = closure.base_va;
+      const codeEnd = closure.base_va + closure.total_bytes;
+      if (rodataVa < codeEnd && roEnd > codeStart) {
+        return {
+          ok: false,
+          code: "catalog-rodata-mismatch",
+          slot_id: slot.slot_id,
+          message: `slot ${slot.slot_id} rodata VA range [0x${hexInt(rodataVa)}, 0x${hexInt(roEnd)}) overlaps executable closure code [0x${hexInt(codeStart)}, 0x${hexInt(codeEnd)})`,
+        };
+      }
+      for (let pi = 0; pi < placedRodata.length; pi++) {
+        const prev = placedRodata[pi]!;
+        const prevEnd = prev.va + prev.bytes;
+        if (rodataVa < prevEnd && roEnd > prev.va) {
+          if (rodataVa !== prev.va || roBytes.length !== prev.bytes || actualRoSha !== prev.sha256) {
+            return {
+              ok: false,
+              code: "catalog-rodata-mismatch",
+              slot_id: slot.slot_id,
+              message: `slot ${slot.slot_id} rodata VA range overlaps slot ${prev.slotId} with conflicting bytes`,
+            };
+          }
+        }
+      }
+      placedRodata.push({ slotId: slot.slot_id, va: rodataVa, bytes: roBytes.length, sha256: actualRoSha });
+      slotJumpTableCtx = {
+        codeVa: entryVa,
+        roRegions: [{ va: rodataVa, bytes: roBytes, align: contract.rodata.align }],
+        isPie: true,
+        isPageFixedVa: false,
+      };
     } else if (slot.rodata_hex !== undefined) {
       return {
         ok: false,

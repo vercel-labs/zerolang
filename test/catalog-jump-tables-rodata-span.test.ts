@@ -573,13 +573,24 @@ test("catalog verify and verify-ir admit sealed PC-relative rodata and certified
     assert.equal(verifyCatalogBundle(x64RipDir, false).ok, true);
     assert.equal(verifyCatalogBundleIr(x64RipDir).ok, true);
 
-    // Negative x86-64 1: RIP-relative read WITHOUT pc_rel_offset MUST fail closed.
+    // Negative x86-64 1: RIP-relative read WITHOUT pc_rel_offset MUST fail closed (even when
+    // targeting immediately after the code bytes where a standalone rodataSegment would land).
     const noPcRelDir = join(tmp, "x64_no_pcrel");
     const noPcRelContract = makeX64JtContract(x64RipRead, x64RipRo, undefined, 4);
     (noPcRelContract.abi as { returns: { max: number }[] }).returns[0]!.max = 255;
     writeV1Bundle(noPcRelDir, "x86_64", noPcRelContract, x64RipRead, x64RipRo);
     assert.equal(verifyCatalogBundle(noPcRelDir, false).ok, false);
     assert.equal(verifyCatalogBundleIr(noPcRelDir).ok, false);
+
+    // 00: 0f b6 05 01 00 00 00   movzx eax, byte [rip + 1]  ; next_rip=0x07 -> target=0x08 (ceil(8/4)*4)
+    // 07: c3                     ret
+    const x64RipAfterCode: readonly number[] = [0x0f, 0xb6, 0x05, 0x01, 0x00, 0x00, 0x00, 0xc3];
+    const noPcRelAdjDir = join(tmp, "x64_no_pcrel_adj");
+    const noPcRelAdjContract = makeX64JtContract(x64RipAfterCode, x64RipRo, undefined, 4);
+    (noPcRelAdjContract.abi as { returns: { max: number }[] }).returns[0]!.max = 255;
+    writeV1Bundle(noPcRelAdjDir, "x86_64", noPcRelAdjContract, x64RipAfterCode, x64RipRo);
+    assert.equal(verifyCatalogBundle(noPcRelAdjDir, false).ok, false);
+    assert.equal(verifyCatalogBundleIr(noPcRelAdjDir).ok, false);
 
     // Negative x86-64 2: RIP-relative read past end of rodata MUST fail closed.
     // next_rip=0x07, disp=0x0ffd -> target=0x1004 (past 4-byte rodata at 0x1000..0x1004)
@@ -999,6 +1010,38 @@ test("verifyClosureBundle admits sealed per-slot rodata and certified jump table
     if (parsedBad.ok) {
       assert.equal(validateClosureManifest(parsedBad.value).ok, false);
     }
+
+    // Negative 6: slot declares rodata + rodata_hex but omits BOTH rodata_va and pc_rel_offset ->
+    // MUST fail closed rather than falling back to an unplaced post-code segment in verifyLeaf.
+    // 00: 0f b6 05 01 00 00 00   movzx eax, byte [rip + 1]  ; next_rip=0x07 -> target=0x08
+    // 07: c3                     ret
+    const unplacedRipCode: readonly number[] = [0x0f, 0xb6, 0x05, 0x01, 0x00, 0x00, 0x00, 0xc3];
+    const unplacedRo: readonly number[] = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08];
+    const unplacedRoContract = makeEntryContract(unplacedRipCode, unplacedRo);
+    (unplacedRoContract.abi as { returns: { max: number }[] }).returns[0]!.max = 255;
+    const unplacedDir = join(tmp, "unplaced_closure_ro");
+    writeSealedClosureSet(
+      unplacedDir,
+      "x86_64",
+      "test/jt_closure",
+      "linux-x86_64",
+      0x401000,
+      0x100,
+      [
+        {
+          slot_id: "entry",
+          offset: 0x00,
+          capacity: 0x40,
+          bytes: unplacedRipCode,
+          contract: unplacedRoContract,
+          rodata_bytes: unplacedRo,
+        },
+      ],
+      [],
+    );
+    const unplacedRes = verifyClosureBundle(unplacedDir);
+    assert.equal(unplacedRes.ok, false);
+    if (!unplacedRes.ok) assert.equal(unplacedRes.code, "closure-rodata-unsealed");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
