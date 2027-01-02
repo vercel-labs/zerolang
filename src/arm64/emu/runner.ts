@@ -376,7 +376,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
         return errorReply("elf-layout", "rodata page overlaps leaf code page");
       }
       for (let q = 0; q < roRanges.length; q++) {
-        const prev = roRanges[q] as { lo: number; hi: number };
+        const prev = roRanges[q] as { lo: number; hi: number; va: number; bytes: Uint8Array };
         if (rLo < prev.hi && prev.lo < rHi) {
           return errorReply("elf-layout", "rodata regions overlap in page range");
         }
