@@ -15,7 +15,11 @@ import {
   resolveExecutionPolicy,
   type OperatorGrantId,
 } from "../verify/syscall-catalog.ts";
-import { HOST_ABI_SLOTS, resolveAllowedHostSlots } from "./host-abi.ts";
+import {
+  HOST_ABI_SLOTS,
+  isReadOnlyHostOpenFlags,
+  resolveAllowedHostSlots,
+} from "./host-abi.ts";
 import { deriveLinuxPortableSyscallAllowlist } from "./host-summaries.ts";
 import { deriveLinuxArm64PortableSyscallAllowlist } from "./linux-arm64-abi-seam.ts";
 import {
@@ -23,9 +27,21 @@ import {
   isSafeSeatbeltPath,
   type DarwinSeatbeltOptions,
 } from "./run-darwin.ts";
-import { targetById, type NativeXplatTargetId, type XplatOs } from "./targets.ts";
+import { targetById, type IsaId, type NativeXplatTargetId, type XplatOs } from "./targets.ts";
+import { verifyWriteSafety } from "./write-safety.ts";
+
+export { isReadOnlyHostOpenFlags };
 
 export type HostSlotCapabilityKind = "core" | "core-ext" | "ipc" | "fs-ro" | "fs-rw" | "net";
+
+export type HostSlotCapabilityOptions = {
+  /**
+   * True ONLY when every reachable `host_open` call in the verified core has been statically
+   * proved to pass a constant read-only `HOST_OPEN_FLAGS` value (`RDONLY` or `RDONLY | NOFOLLOW`).
+   * Defaults to `false` (fail closed as `fs-rw`).
+   */
+  readonly hostOpenReadOnly?: boolean;
+};
 
 export type XplatIsolationBoundaryId =
   | "seccomp-bpf+landlock+namespaces"
@@ -122,9 +138,13 @@ const NET_SLOT_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /** Classifies a canonical Host ABI slot name into its capability tier (or null if unknown). */
-export function classifyHostSlotCapability(slotName: string): HostSlotCapabilityKind | null {
+export function classifyHostSlotCapability(
+  slotName: string,
+  opts?: HostSlotCapabilityOptions,
+): HostSlotCapabilityKind | null {
   if (NET_SLOT_NAMES.has(slotName)) return "net";
   if (IPC_SLOT_NAMES.has(slotName)) return "ipc";
+  if (slotName === "host_open" && opts?.hostOpenReadOnly === true) return "fs-ro";
   if (FS_RW_SLOT_NAMES.has(slotName)) return "fs-rw";
   if (FS_RO_SLOT_NAMES.has(slotName)) return "fs-ro";
   if (CORE_EXT_SLOT_NAMES.has(slotName)) return "core-ext";
@@ -132,6 +152,27 @@ export function classifyHostSlotCapability(slotName: string): HostSlotCapability
     if (HOST_ABI_SLOTS[i]!.name === slotName) return "core";
   }
   return null;
+}
+
+function resolveEffectiveHostOpenReadOnly(
+  canonicalSlots: readonly string[],
+  coreBytes: readonly number[] | undefined,
+  isa: IsaId | undefined,
+  explicitFlag: boolean | undefined,
+  rodataBytes: readonly number[] | Uint8Array | undefined,
+): boolean {
+  if (canonicalSlots.indexOf("host_open") < 0) return false;
+  if (coreBytes !== undefined) {
+    if (isa === undefined) return false;
+    const ws = verifyWriteSafety({
+      isa,
+      bytes: coreBytes,
+      allowedHostSlots: canonicalSlots,
+      ...(rodataBytes !== undefined ? { rodataBytes } : {}),
+    });
+    return ws.ok && ws.hostOpenReadOnly === true;
+  }
+  return explicitFlag === true;
 }
 
 export type XplatSlotCapabilitySummary = {
@@ -145,6 +186,7 @@ export type XplatSlotCapabilitySummary = {
 
 export function summarizeHostSlotCapabilities(
   canonicalSlots: readonly string[],
+  opts?: HostSlotCapabilityOptions,
 ): XplatSlotCapabilitySummary {
   let hasCoreExt = false;
   let hasIpc = false;
@@ -152,7 +194,7 @@ export function summarizeHostSlotCapabilities(
   let hasFsRw = false;
   let hasNet = false;
   for (let i = 0; i < canonicalSlots.length; i++) {
-    const kind = classifyHostSlotCapability(canonicalSlots[i]!);
+    const kind = classifyHostSlotCapability(canonicalSlots[i]!, opts);
     if (kind === "core-ext") hasCoreExt = true;
     else if (kind === "ipc") hasIpc = true;
     else if (kind === "fs-ro") hasFsRo = true;
@@ -175,6 +217,12 @@ export type DeriveDarwinSeatbeltInput = {
   readonly allowReadOnlyDir?: string;
   readonly allowLoopbackNet?: boolean;
   readonly grants?: readonly OperatorGrantId[];
+  /** Optional proved constant-`RDONLY` `host_open` flag (ignored if `coreBytes` is provided). */
+  readonly hostOpenReadOnly?: boolean;
+  /** Optional core machine code + `isa` to statically prove constant-`RDONLY` `host_open` flags. */
+  readonly coreBytes?: readonly number[];
+  readonly isa?: IsaId;
+  readonly rodataBytes?: readonly number[] | Uint8Array;
 };
 
 export type DeriveDarwinSeatbeltResult =
@@ -225,7 +273,14 @@ export function deriveDarwinSeatbeltOptions(
     return { ok: false, code, message: resolved.message };
   }
 
-  const caps = summarizeHostSlotCapabilities(resolved.canonicalNames);
+  const hostOpenReadOnly = resolveEffectiveHostOpenReadOnly(
+    resolved.canonicalNames,
+    input.coreBytes,
+    input.isa,
+    input.hostOpenReadOnly,
+    input.rodataBytes,
+  );
+  const caps = summarizeHostSlotCapabilities(resolved.canonicalNames, { hostOpenReadOnly });
   const grantSet = new Set<OperatorGrantId>(input.grants ?? []);
 
   let allowDir: string | undefined = undefined;
@@ -321,6 +376,11 @@ export type XplatCapabilityPolicyInput = {
   readonly allowDir?: string;
   readonly allowReadOnlyDir?: string;
   readonly allowLoopbackNet?: boolean;
+  /** Optional proved constant-`RDONLY` `host_open` flag (ignored if `coreBytes` is provided). */
+  readonly hostOpenReadOnly?: boolean;
+  /** Optional core machine code to statically prove constant-`RDONLY` `host_open` flags. */
+  readonly coreBytes?: readonly number[];
+  readonly rodataBytes?: readonly number[] | Uint8Array;
 };
 
 export type XplatCapabilityPolicyOk = {
@@ -369,7 +429,14 @@ export function resolveXplatCapabilityPolicy(
     return { ok: false, code: resolved.code, message: resolved.message };
   }
 
-  const caps = summarizeHostSlotCapabilities(resolved.canonicalNames);
+  const hostOpenReadOnly = resolveEffectiveHostOpenReadOnly(
+    resolved.canonicalNames,
+    input.coreBytes,
+    desc.isa,
+    input.hostOpenReadOnly,
+    input.rodataBytes,
+  );
+  const caps = summarizeHostSlotCapabilities(resolved.canonicalNames, { hostOpenReadOnly });
   const grantSet = new Set<OperatorGrantId>(input.grants ?? []);
   // `fs-rw` satisfies read-only FS needs as well.
   if (grantSet.has("fs-rw")) grantSet.add("fs-ro");
@@ -469,6 +536,7 @@ export function resolveXplatCapabilityPolicy(
         ...(input.allowReadOnlyDir !== undefined ? { allowReadOnlyDir: input.allowReadOnlyDir } : {}),
         ...(input.allowLoopbackNet !== undefined ? { allowLoopbackNet: input.allowLoopbackNet } : {}),
         ...(input.grants !== undefined ? { grants: input.grants } : {}),
+        hostOpenReadOnly,
       });
       if (!derivedSb.ok) {
         return {

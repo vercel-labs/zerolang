@@ -1710,8 +1710,9 @@ refused as `cov-empty-target`.
     no-fault cache prefetches (`prfm`/`prfum`) are admitted on non-leaf AArch64 profiles
     (`zerolang-func-arm64-v2`, `zerolang-neon-arm64-v1`, and dominating profiles, with `ldnp`/`stnp`
     excluded from `+atomic` ordering claims and all four excluded from constant-time). Unlocked
-    `xadd`/`cmpxchg`, `lock adc/sbb/bts/btr/btc`, AArch64 `dfb`, and raw atomics/barriers in
-    single-threaded `xplat` portable v1 cores (`core-atomic-forbidden`) stay fail-closed.
+    `xadd`/`cmpxchg`, `lock adc/sbb/bts/btr/btc`, and AArch64 `dfb` stay fail-closed
+    (`core-atomic-forbidden` in `xplat`); portable `xplat` cores admit baseline sequential atomics
+    subject to proved spatial bounds and natural alignment (`core-unaligned-atomic`).
   - Opt-in x86-64 hardware crypto features (`+aes`, `+pclmul`, `+sha`):
     - Legacy SSE AES-NI (`aesenc`, `aesenclast`, `aesdec`, `aesdeclast`, `aesimc`,
       `aeskeygenassist`), PCLMULQDQ (`pclmulqdq`), and SHA-NI (`sha1rnds4`, `sha1nexte`,

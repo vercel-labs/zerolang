@@ -1783,17 +1783,29 @@ export type CertifiedJumpSite = {
   readonly targetOffsets: readonly number[];
 };
 
+export type CertifyJumpTablesOptions = {
+  /** Direct `call` / `bl` offsets that never return (e.g. `host_exit`). */
+  readonly noreturnCallOffsets?: ReadonlySet<number> | null;
+  /** Direct `jmp` offsets that are tail calls to another function (treated as terminating). */
+  readonly tailCallOffsets?: ReadonlySet<number> | null;
+  /** When true, direct `call` / `bl` instructions are modeled conservatively as opaque (havoc non-saved GPRs, flags, spills). */
+  readonly allowOpaqueCalls?: boolean;
+  /** When true, unreachable pure NOP alignment padding inside the slice is permitted. */
+  readonly allowUnreachableNopPadding?: boolean;
+};
+
 export type SelfContainedJumpTableCert =
   | {
       ok: true;
       jumpTables: number;
       jumpTableTargets: number[];
       certifiedJumps: readonly CertifiedJumpSite[];
+      certifiedLoadOffsets: readonly number[];
     }
   | Violation;
 
 /**
- * Self-contained post-flow jump-table certification for whole-image ELF verification.
+ * Self-contained post-flow jump-table certification for whole-image ELF and portable core verification.
  *
  * Unlike `verifyStructure(..., contract = null)` — which initializes the leaf ABI's input
  * length register (`rsi` on x86-64, `x1` on AArch64) to `[0, profile.maxInputBytes]` —
@@ -1810,6 +1822,7 @@ export function certifyJumpTablesSelfContained(
   jumpTableCtx: JumpTableContext | null,
   extraEntryOffsets: readonly number[] | null = null,
   allowSyscalls: boolean = false,
+  opts?: CertifyJumpTablesOptions,
 ): SelfContainedJumpTableCert {
   const indexOf = new Map<number, number>();
   for (let i = 0; i < insns.length; i++) {
@@ -1837,7 +1850,17 @@ export function certifyJumpTablesSelfContained(
     }
   }
 
-  const built = buildCfg(insns, indexOf, byteLength, null, jtMap, null);
+  const built = buildCfg(
+    insns,
+    indexOf,
+    byteLength,
+    opts?.tailCallOffsets ?? null,
+    jtMap,
+    null,
+    opts?.allowUnreachableNopPadding ?? true,
+    false,
+    opts?.noreturnCallOffsets ?? null,
+  );
   if (built.ok === false) {
     return built.violation;
   }
@@ -1946,11 +1969,13 @@ export function certifyJumpTablesSelfContained(
     walkHints,
     allowedSyscalls,
   ) => {
-    if (allowSyscalls && insn.opClass === "syscall") {
-      // When the ELF carries `allowed_syscalls`, `syscallPolicy` proves and enforces every
-      // syscall site right after jump-table certification. Conservatively havoc every non-stack
-      // GPR value, flags, relational facts, and all frame spill slots across `syscall`/`svc #0`
-      // so no stale index bound or spilled register can ever survive a syscall.
+    if (
+      (allowSyscalls && insn.opClass === "syscall") ||
+      (opts?.allowOpaqueCalls === true && insn.opClass === "call")
+    ) {
+      // Conservatively havoc every non-stack non-saved GPR value, flags, relational facts, and all
+      // frame spill slots across `syscall`/`svc #0` or opaque direct `call`/`bl` so no stale index
+      // bound or spilled register can ever survive the call.
       const next = copyState(state);
       next.flags = null;
       next.regLeq = undefined;
@@ -2061,6 +2086,7 @@ export function certifyJumpTablesSelfContained(
 
   const allTargets: number[] = [];
   const certifiedJumps: CertifiedJumpSite[] = [];
+  const certifiedLoadOffsets: number[] = [];
   for (let t = 0; t < discoveredJt.tables.length; t++) {
     const tbl = discoveredJt.tables[t] as CertifiedJumpTable;
     const siteTargets: number[] = [];
@@ -2071,13 +2097,16 @@ export function certifyJumpTablesSelfContained(
     }
     siteTargets.sort((a, b) => a - b);
     certifiedJumps.push({ jmpOffset: tbl.jmpOffset, targetOffsets: siteTargets });
+    if (certifiedLoadOffsets.indexOf(tbl.loadOffset) < 0) certifiedLoadOffsets.push(tbl.loadOffset);
   }
   allTargets.sort((a, b) => a - b);
+  certifiedLoadOffsets.sort((a, b) => a - b);
   return {
     ok: true,
     jumpTables: discoveredJt.tables.length,
     jumpTableTargets: allTargets,
     certifiedJumps,
+    certifiedLoadOffsets,
   };
 }
 

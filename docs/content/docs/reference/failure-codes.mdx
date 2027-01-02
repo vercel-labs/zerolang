@@ -379,6 +379,7 @@ also carries the names that exist in `available`.
 | --- | --- | --- |
 | `xplat-unknown-layout` | <Num>1</Num> | `--layout` or `layout` names an unsupported portable layout (expected `xplat-112k-v1` or `xplat-large-v1`) |
 | `core-stack-probe-missing` | <Num>1</Num> | An opt-in stack ceiling above 192 KiB (or `requireStackProbe: true`) allocates or accesses more than 4 KiB of stack without sequential 4 KiB page-touching probes |
+| `core-unaligned-atomic` | <Num>1</Num> | A sequential atomic memory operation in a portable core targets an address not statically proved naturally aligned to its operand width |
 
 ## Usage
 
