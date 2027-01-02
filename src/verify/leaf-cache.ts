@@ -36,6 +36,7 @@ import type {
   StepContract,
 } from "../catalog/schema.ts";
 import type { LeafFacts } from "./bounds.ts";
+import type { ProvedRecursionEdgeWitness } from "./recursion.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
 import { computeVerifyCacheKey, type VerifyCacheCapability } from "./cache.ts";
 import {
@@ -922,6 +923,54 @@ export function parseCachedLeafPayload(raw: string): CachedLeafPayload | null {
       targets.push(n);
     }
     facts.jumpTableTargets = targets;
+  }
+  const ownFrameV = objGet(factsObj, "ownFrameBytes");
+  if (ownFrameV !== null && ownFrameV.kind !== "null") {
+    const n = asSafeInt(ownFrameV);
+    if (n === null || n < 0) return null;
+    facts.ownFrameBytes = n;
+  } else if (calls > 0) {
+    // Fail closed on stale cache payloads that omitted ownFrameBytes for a calling leaf.
+    return null;
+  }
+  const recWitV = objGet(factsObj, "recursionEdgeWitnesses");
+  if (recWitV !== null && recWitV.kind !== "null") {
+    const arr = asArr(recWitV);
+    if (arr === null) return null;
+    const witnesses: ProvedRecursionEdgeWitness[] = [];
+    for (let i = 0; i < arr.length; i++) {
+      const wObj = asObj(arr[i]!);
+      if (wObj === null) return null;
+      const targetRangeId = asString(objGet(wObj, "targetRangeId"));
+      const kind = asString(objGet(wObj, "kind"));
+      const measureId = asString(objGet(wObj, "measureId"));
+      const rankDecrease = asSafeInt(objGet(wObj, "rankDecrease"));
+      const callStackBytes = asSafeInt(objGet(wObj, "callStackBytes"));
+      if (
+        targetRangeId === null ||
+        targetRangeId.length === 0 ||
+        (kind !== "call" && kind !== "tail_call") ||
+        measureId === null ||
+        measureId.trim().length === 0 ||
+        rankDecrease === null ||
+        rankDecrease < 0 ||
+        callStackBytes === null ||
+        callStackBytes < 0
+      ) {
+        return null;
+      }
+      witnesses.push({
+        targetRangeId,
+        kind,
+        measureId,
+        rankDecrease,
+        callStackBytes,
+      });
+    }
+    facts.recursionEdgeWitnesses = witnesses;
+  } else if (facts.maxRecursionDepth !== undefined && facts.maxRecursionDepth > 0) {
+    // Fail closed on stale cache payloads that omitted proved recursion witnesses.
+    return null;
   }
 
   const oracleNameV = objGet(root, "oracleName");

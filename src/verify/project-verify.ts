@@ -1711,12 +1711,14 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       const bytes = usedBytes(project.app, range);
       const cachedRec = cachedRecords.get(range.range_id);
       // Do not bypass verification via the file-offset-only receipt cache when the project
-      // exposes catalog call targets: ELF PT_LOAD load biases or call-target VAs can shift
-      // resolved call targets without changing the caller range's file offset or byte digest.
+      // exposes catalog call targets (ELF PT_LOAD load biases or call-target VAs can shift
+      // resolved call targets) or when whole-image linking stack budgeting is enforced
+      // (receipts do not store per-range frame_bytes).
       const canUseCache =
         cachedRec !== undefined &&
         cachedRec.kind !== "data" &&
         verifiedTargets.length === 0 &&
+        options.maxLinkingStackBytes === undefined &&
         !rangesWithExceptions.has(range.range_id) &&
         cachedRec.file_offset === range.file_offset &&
         cachedRec.capacity === range.capacity &&
@@ -2129,6 +2131,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       const frameBytes = rangeFrameBytes.get(rs.range_id);
       const stackBudget = rangeStackBudgetBytes.get(rs.range_id);
       const maxDepth = rangeMaxDepth.get(rs.range_id);
+      const frameBytesKnown = rs.kind === "data" || frameBytes !== undefined;
       linkedRanges.push({
         range_id: rs.range_id,
         verified: rs.ok,
@@ -2137,6 +2140,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         proved_axes: provedList,
         waived_axes: waivedList,
         ...(frameBytes !== undefined ? { frame_bytes: frameBytes } : {}),
+        ...(!frameBytesKnown ? { frame_bytes_unknown: true } : {}),
         ...(stackBudget !== undefined ? { stack_budget_bytes: stackBudget } : {}),
         ...(maxDepth !== undefined ? { max_depth: maxDepth } : {}),
         ...(secretIface?.requires_ct === true ? { requires_ct: true } : {}),

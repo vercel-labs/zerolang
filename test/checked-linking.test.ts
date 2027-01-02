@@ -14,9 +14,13 @@ import {
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { loadProject } from "../src/project/project.ts";
+import { openEvaluatorKey } from "../src/receipt/key.ts";
+import { RECEIPT_SCHEMA, digestBuffer, digestText, sealReceipt, type Receipt } from "../src/receipt/receipt.ts";
 import { findTemplate, templateEnvelope, templateHeader } from "../src/templates/templates.ts";
+import { createVerifyCacheCapability } from "../src/verify/cache.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
+import { parseCachedLeafPayload, serializeCachedLeafPayload } from "../src/verify/leaf-cache.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
 import { decodeWasmModule } from "../src/wasm/decode.ts";
@@ -1780,4 +1784,195 @@ test("verifyLeaf exports proved recursion edge witnesses compatible with evaluat
   assert.equal(linked.ok, true, JSON.stringify(linked.violations));
   // 8 recursive calls * 16B + base frame 16B = 144B <= 256B.
   assert.equal(linked.worst_case_stack_bytes, 144);
+
+  // Leaf-cache round-trip MUST preserve `ownFrameBytes` and `recursionEdgeWitnesses` verbatim.
+  const tmpCache = mkdtempSync(join(tmpdir(), "zerolang-leaf-cache-rec-"));
+  try {
+    const cacheDir = join(tmpCache, "cache");
+    const keyPath = join(tmpCache, "cache-key");
+    const fp = "sha256:test-leaf-cache-rec-fp";
+    const env = { ZERO_NO_CACHE: "0" };
+    const cap1 = createVerifyCacheCapability({
+      command: "verify-leaf",
+      full: false,
+      cacheDir,
+      keyPathOverride: keyPath,
+      fingerprintOverride: fp,
+      platform: "linux",
+      env,
+      toolVersion: "0.21.3",
+    });
+    assert.ok(cap1 !== null);
+    const cold = verifyLeaf(sumToN, FUNC_V2_PROFILE, callCtx, contract, null, "bytes", null, null, null, null, null, cap1);
+    cap1.flush();
+    assert.equal(cold.ok, true, cold.message);
+    assert.equal(cap1.stats.writes, 1);
+
+    const cap2 = createVerifyCacheCapability({
+      command: "verify-leaf",
+      full: false,
+      cacheDir,
+      keyPathOverride: keyPath,
+      fingerprintOverride: fp,
+      platform: "linux",
+      env,
+      toolVersion: "0.21.3",
+    });
+    assert.ok(cap2 !== null);
+    const warm = verifyLeaf(sumToN, FUNC_V2_PROFILE, callCtx, contract, null, "bytes", null, null, null, null, null, cap2);
+    assert.equal(warm.ok, true, warm.message);
+    assert.equal(cap2.stats.hits, 1, "expected warm verifyLeaf cache hit");
+    assert.deepEqual(warm.facts, cold.facts, "warm leaf-cache hit must preserve ownFrameBytes and recursionEdgeWitnesses");
+
+    // Stale payloads missing `ownFrameBytes` (for calls > 0) or `recursionEdgeWitnesses` (for maxRecursionDepth > 0) fail closed.
+    const rawGood = serializeCachedLeafPayload({
+      facts: cold.facts!,
+      oracleName: cold.oracle.name,
+      oracleChecked: cold.oracle.checked,
+      tailCallOffsets: [],
+      roSlices: [],
+    });
+    const parsedGood = parseCachedLeafPayload(rawGood);
+    assert.ok(parsedGood !== null);
+    assert.deepEqual(parsedGood.facts, cold.facts);
+
+    const missingOwnObj = JSON.parse(rawGood) as { facts: Record<string, unknown> };
+    delete missingOwnObj.facts.ownFrameBytes;
+    assert.equal(parseCachedLeafPayload(JSON.stringify(missingOwnObj)), null);
+
+    const missingWitObj = JSON.parse(rawGood) as { facts: Record<string, unknown> };
+    delete missingWitObj.facts.recursionEdgeWitnesses;
+    assert.equal(parseCachedLeafPayload(JSON.stringify(missingWitObj)), null);
+  } finally {
+    rmSync(tmpCache, { recursive: true, force: true });
+  }
+});
+
+test("trustLocalReceipt never defaults cached ranges to zero stack under maxLinkingStackBytes", () => {
+  // Hand-authored x86-64 leaf allocating a 64-byte stack frame:
+  //   48 83 ec 40   sub rsp, 64
+  //   48 83 c4 40   add rsp, 64
+  //   31 c0         xor eax, eax
+  //   c3            ret
+  const frameLeaf = Buffer.from([0x48, 0x83, 0xec, 0x40, 0x48, 0x83, 0xc4, 0x40, 0x31, 0xc0, 0xc3]);
+  const cap = 64;
+  const appBuf = Buffer.alloc(cap, 0xcc);
+  frameLeaf.copy(appBuf, 0);
+
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-checked-linking-receipt-stack-"));
+  try {
+    mkdirSync(join(tmp, "tests"), { recursive: true });
+    const intentText = "# receipt stack test\n";
+    const testsText = '{"cases":[]}\n';
+    const projJson = {
+      schema: "zerolang-project-v1",
+      target: "linux-x86_64",
+      abi: "zerolang-func-v2",
+      ranges: [
+        {
+          range_id: "leaf_main",
+          file_offset: 0,
+          capacity: cap,
+          used_length: frameLeaf.length,
+          allowed_edges: [],
+        },
+      ],
+    };
+    writeFileSync(join(tmp, "app"), appBuf);
+    writeFileSync(join(tmp, "intent.md"), intentText);
+    writeFileSync(join(tmp, "tests", "public.json"), testsText);
+    writeFileSync(join(tmp, "project.json"), JSON.stringify(projJson, null, 2) + "\n");
+
+    const keyRes = openEvaluatorKey();
+    assert.equal(keyRes.ok, true);
+    if (!keyRes.ok) throw new Error("unreachable");
+
+    const appDigest = digestBuffer(appBuf);
+    const revId = appDigest.replace("sha256:", "");
+    const revDir = join(tmp, "revisions", revId);
+    mkdirSync(join(revDir, "tests"), { recursive: true });
+    writeFileSync(join(revDir, "app"), appBuf);
+    writeFileSync(join(revDir, "intent.md"), intentText);
+    writeFileSync(join(revDir, "tests", "public.json"), testsText);
+
+    const receipt: Receipt = {
+      schema: RECEIPT_SCHEMA,
+      app_digest: appDigest,
+      intent_digest: digestText(intentText),
+      tests_digest: digestText(testsText),
+      parent_digest: null,
+      verifier: { name: "zero", version: "0.21.3", profile: "zerolang-func-v2" },
+      target: projJson.target,
+      abi: projJson.abi,
+      envelope_digest: "none:unpinned",
+      results: { public: [], hidden: [] },
+      ranges: [
+        {
+          range_id: "leaf_main",
+          file_offset: 0,
+          image_relative_va: 0,
+          capacity: cap,
+          used_length: frameLeaf.length,
+          digest: digestBuffer(frameLeaf),
+          allowed_edges: [],
+        },
+      ],
+    };
+    writeFileSync(join(revDir, "receipt.json"), JSON.stringify(sealReceipt(receipt, keyRes.key), null, 2) + "\n");
+    writeFileSync(
+      join(tmp, "current.json"),
+      JSON.stringify({ schema: "zerolang-current-v1", digest: appDigest }, null, 2) + "\n",
+    );
+
+    // 1. Without maxLinkingStackBytes, receipt shortcut hits and honestly reports unknown (`null`) stack rather than 0.
+    const cachedRes = verifyProject({
+      projectDir: tmp,
+      verifierVersion: "0.21.3",
+      trustLocalReceipt: true,
+      requireCheckedLinking: true,
+    });
+    assert.equal(cachedRes.ok, true, cachedRes.message);
+    assert.equal(cachedRes.cached_ranges, 1);
+    assert.equal(cachedRes.checked_linking?.worst_case_stack_bytes, null);
+
+    // 2. With maxLinkingStackBytes: 32 (under the real 64-byte frame), MUST bypass receipt cache and fail closed!
+    const overRes = verifyProject({
+      projectDir: tmp,
+      verifierVersion: "0.21.3",
+      trustLocalReceipt: true,
+      requireCheckedLinking: true,
+      maxLinkingStackBytes: 32,
+    });
+    assert.equal(overRes.ok, false, "over-budget image must fail closed even with trustLocalReceipt: true");
+    assert.equal(overRes.code, "checked-linking-failed");
+    assert.equal(overRes.cached_ranges, 0);
+    assert.equal(overRes.checked_linking?.worst_case_stack_bytes, 64);
+    assert.ok(overRes.checked_linking?.violations.some((v) => v.code === "stack-budget-exceeded"));
+
+    // 3. With maxLinkingStackBytes: 64 (exact match), verifies fresh and passes with measured stack = 64.
+    const exactRes = verifyProject({
+      projectDir: tmp,
+      verifierVersion: "0.21.3",
+      trustLocalReceipt: true,
+      requireCheckedLinking: true,
+      maxLinkingStackBytes: 64,
+    });
+    assert.equal(exactRes.ok, true, exactRes.message);
+    assert.equal(exactRes.cached_ranges, 0);
+    assert.equal(exactRes.checked_linking?.worst_case_stack_bytes, 64);
+
+    // 4. Direct unit check: frame_bytes_unknown fails closed under max_stack_bytes.
+    const unknownFrame = evaluateCheckedImageLinking({
+      entry_range_id: "cached_fn",
+      root_abi: "sysv-x86_64",
+      max_stack_bytes: 64,
+      ranges: [fullRange("cached_fn", { frame_bytes_unknown: true })],
+      edges: [],
+    });
+    assert.equal(unknownFrame.ok, false);
+    assert.equal(unknownFrame.worst_case_stack_bytes, null);
+    assert.ok(unknownFrame.violations.some((v) => v.code === "stack-budget-exceeded"));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

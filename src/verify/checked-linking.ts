@@ -67,6 +67,12 @@ export type LinkedRangeSummary = {
   readonly waived_axes: readonly LinkingAxis[];
   /** Optional single-activation stack frame size in bytes (non-negative safe integer). */
   readonly frame_bytes?: number;
+  /**
+   * When true, this range's frame size was not measured (e.g. skipped via receipt cache or
+   * non-native target). Worst-case stack is reported as `null` (unbounded) so any stack budget
+   * check fails closed rather than defaulting to `0`.
+   */
+  readonly frame_bytes_unknown?: boolean;
   /** Optional per-range worst-case stack budget in bytes (non-negative safe integer). */
   readonly stack_budget_bytes?: number;
   /**
@@ -376,7 +382,7 @@ export function evaluateCheckedImageLinking(input: CheckedLinkingInput): Checked
     idToIdx.set(r.range_id, idx);
     idxToRange.push(r);
 
-    let badFrame = false;
+    let badFrame = r.frame_bytes_unknown === true;
     if (r.frame_bytes !== undefined && !isValidNonNegInt(r.frame_bytes)) {
       badFrame = true;
       violations.push({
