@@ -381,10 +381,13 @@
       "files": {
         "intent.md": "sha256:b38591c3f5064bf67704833633f34ba4b3546295332222ed2741ae575205a6d1",
         "wasm32/code.hex": "sha256:253026082216d76a88a940958d572be0abe58121d4d81affb5ae94ece2603a37",
+        "wasm32/proof.json": "sha256:7cca95a199b8ef9d20da5c240edb4db6627d88a73faec943250116514c694cb0",
+        "wasm32/spec.json": "sha256:c8676c17da5bd45124a11ead8ddb608fe7acee86d212e3ced218d7a8419c7cb0",
         "wasm32/tests/public.json": "sha256:2a5ae8864336bbaba4cc743be0b264fa6d9b5b19717ced6f3b8777fc31c7919d"
       },
-      "bundle_digest": "sha256:b0e7734d0c0703a4332df17eb6e85c90b83e9622bbe85888b3acd3cfa3b95601",
-      "tests_digest": "sha256:53d44467d6e140790e4fb464b33a7650e7a9cded89644c346f62ff25006258ae"
+      "bundle_digest": "sha256:d7be997ea3a5b311cf1c159217e55c2042a6e99fac272d5e926fa92c0c41f2a0",
+      "tests_digest": "sha256:53d44467d6e140790e4fb464b33a7650e7a9cded89644c346f62ff25006258ae",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): status in {-1, 0..src_len}, exact bit-exact witnesses for all 3 OpenType gvar packed delta run kinds (0x80 zero run -> 0; universal 0x00 i8 run over all 256 signed bytes; universal 0x40 i16 big-endian run over all 2^16 deltas), and 4-loop termination."
     }
   }
 }
