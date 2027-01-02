@@ -21,6 +21,7 @@
  */
 import { archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
+import type { EntryStackResidue } from "../verify/align.ts";
 import type { CallTarget } from "../verify/calls.ts";
 import { isPureNopPadding } from "../verify/cfg.ts";
 import type { RoutineContract } from "./schema.ts";
@@ -484,6 +485,28 @@ export function partitionIntraBundleCalls(
       helperWrittenGprs,
     },
   };
+}
+
+/**
+ * Computes the callee's entry stack residue from the caller's entry residue, active caller
+ * stack bytes at the call site, and architectural return-address push bytes.
+ *
+ * Unknown mod-16 alignment (`"mod8_any"` or absent) ALWAYS stays `"mod8_any"`: a `stack_align: 8`
+ * contract can never gain a proven 16-byte stack residue by calling a helper.
+ */
+export function calleeEntryStackResidue(
+  callerResidue: EntryStackResidue | undefined,
+  callerActiveStack: number,
+  callReturnPushBytes: number,
+): EntryStackResidue {
+  if (callerResidue !== "mod16_0" && callerResidue !== "mod16_8") {
+    return "mod8_any";
+  }
+  const base = callerResidue === "mod16_8" ? 8 : 0;
+  const rem = (((base - callerActiveStack - callReturnPushBytes) % 16) + 16) % 16;
+  if (rem === 0) return "mod16_0";
+  if (rem === 8) return "mod16_8";
+  return "mod8_any";
 }
 
 /**

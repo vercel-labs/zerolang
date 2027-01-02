@@ -21,7 +21,6 @@ import { join } from "node:path";
 import { DEFAULT_ARCH, archById, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
 import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
-import { defaultEntryStackResidue, type EntryStackResidue } from "../verify/align.ts";
 import {
   checkAccessAlignment,
   checkAccessWithCode,
@@ -60,6 +59,7 @@ import { solveFlow, type StepInsnFn } from "../verify/transfer.ts";
 import { makeIrStepInsnArm64, makeIrStepInsnX64 } from "../verify/transfer-ir.ts";
 import {
   MAX_INTRA_HELPER_EVALS,
+  calleeEntryStackResidue,
   makeSyntheticHelperCallTarget,
   partitionIntraBundleCalls,
   type IntraBundlePartition,
@@ -1483,8 +1483,7 @@ function verifyIrIntraBundle(
       }
 
       const subBudget = remainingBudget - usedAtCall;
-      const entryResBits = (state.frame.entryStackResidue ?? defaultEntryStackResidue(arch.callReturnPushBytes)) === "mod16_8" ? 8 : 0;
-      const hResidue: EntryStackResidue = (entryResBits + callerActive + arch.callReturnPushBytes) % 16 === 0 ? "mod16_0" : "mod16_8";
+      const hResidue = calleeEntryStackResidue(state.frame.entryStackResidue, callerActive, arch.callReturnPushBytes);
       const hEntry = copyState(state);
       hEntry.frame = emptyFrame(hResidue);
       if (lrIdx >= 0) {

@@ -48,6 +48,7 @@ import { LEAF_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-prof
 import { parseHexInput } from "../verify/parse-hex.ts";
 import {
   MAX_INTRA_HELPER_EVALS,
+  calleeEntryStackResidue,
   makeSyntheticHelperCallTarget,
   partitionIntraBundleCalls,
   type IntraBundlePartition,
@@ -4782,6 +4783,38 @@ function stepCatalogInsn(
         }
         next.stackSlots = shifted;
       }
+      // Invalidate comparison/flag facts and any derived register relations for every register
+      // written by a stack-writeback instruction (`stp`/`ldp`/`str`/`ldr`/`stur`/`ldur`),
+      // including the writeback base (`sp`).
+      const wbWrittenGprs: string[] = [];
+      for (let wi = 0; wi < insn.writesRegs.length; wi++) {
+        const wn = archNormalizeReg(arch, insn.writesRegs[wi]!);
+        invalidateFlagsOnRegWrite(arch, next, wn);
+        const xIdx = xmmIdx(arch, wn);
+        if (xIdx >= 0) {
+          next.xmmDefined[xIdx] = true;
+          next.xmmBounds[xIdx] = null;
+          continue;
+        }
+        const wIdx = gprIdx(arch, wn);
+        if (wIdx >= 0) {
+          wbWrittenGprs.push(wn);
+          clearZeroScanFactsForReg(next, wn);
+          purgeSymVars(next, "R_" + wn + "_", true);
+          clearCandPow2(next, wn);
+          clearRatioIdRefs(next, 0x40000 + wIdx);
+          clearGeomShiftReg(next, wn, false);
+        }
+      }
+      if (wbWrittenGprs.length > 0) {
+        updateAffineCapsOnStep(arch, state, next, insn);
+        for (let ri = 0; ri < next.regs.length; ri++) {
+          const rv = next.regs[ri] as CatRegVal;
+          const cleaned = dropPtrWalksForRegs(rv, wbWrittenGprs);
+          if (cleaned !== rv) next.regs[ri] = cleaned;
+        }
+        dropNonRegPtrWalks(next, wbWrittenGprs);
+      }
       next.condSlots = [];
       for (let ri = 0; ri < next.regs.length; ri++) {
         const rv = next.regs[ri] as CatRegVal;
@@ -7921,34 +7954,56 @@ function spanExprEvalInCatState(
   arch: ArchDescriptor,
   state: CatState,
   expr: SpanExpr,
-): { readonly poly: Poly | null; readonly hi: number | null } {
+): {
+  readonly polyMin: Poly | null;
+  readonly polyMax: Poly | null;
+  readonly lo: number | null;
+  readonly hi: number | null;
+} {
   if (expr.op === "const") {
-    return { poly: polyConst(expr.value), hi: expr.value };
+    const p = polyConst(expr.value);
+    return { polyMin: p, polyMax: p, lo: expr.value, hi: expr.value };
   }
   if (expr.op === "param") {
     const idx = gprIdx(arch, expr.reg);
-    if (idx < 0) return { poly: null, hi: null };
+    if (idx < 0) return { polyMin: null, polyMax: null, lo: null, hi: null };
     const rv = state.regs[idx] as CatRegVal;
-    if (rv.tag !== "int" || rv.lo < 0) return { poly: null, hi: null };
+    if (rv.tag !== "int" || rv.lo < 0) return { polyMin: null, polyMax: null, lo: null, hi: null };
+    const lo = rv.lo;
     const hi = isFiniteHi(rv.hi) ? rv.hi : null;
-    const p = rv.symMax ?? rv.symExact ?? (hi !== null && hi <= MAX_TRACKED ? polyConst(hi) : null);
-    return { poly: p, hi };
+    const polyMax = rv.symMax ?? rv.symExact ?? (hi !== null && hi <= MAX_TRACKED ? polyConst(hi) : null);
+    const polyMin = rv.symExact ?? (lo <= MAX_TRACKED ? polyConst(lo) : null);
+    return { polyMin, polyMax, lo, hi };
   }
   const a = spanExprEvalInCatState(arch, state, expr.a);
   const b = spanExprEvalInCatState(arch, state, expr.b);
   if (expr.op === "add") {
-    const poly = a.poly !== null && b.poly !== null ? polyAdd(a.poly, b.poly) : null;
+    const polyMin = a.polyMin !== null && b.polyMin !== null ? polyAdd(a.polyMin, b.polyMin) : null;
+    const polyMax = a.polyMax !== null && b.polyMax !== null ? polyAdd(a.polyMax, b.polyMax) : null;
+    const lo = a.lo !== null && b.lo !== null && isFiniteHi(a.lo + b.lo) ? a.lo + b.lo : null;
     const hi = a.hi !== null && b.hi !== null && isFiniteHi(a.hi + b.hi) ? a.hi + b.hi : null;
-    return { poly, hi };
+    return { polyMin, polyMax, lo, hi };
   }
   if (expr.op === "sub") {
-    const poly = a.poly !== null && b.poly !== null ? polySub(a.poly, b.poly) : null;
-    const hi = a.hi !== null && b.hi !== null ? Math.max(0, a.hi - b.hi) : null;
-    return { poly, hi };
+    const rawLo = a.lo !== null && b.hi !== null ? a.lo - b.hi : null;
+    if (rawLo === null || rawLo < 0) {
+      return { polyMin: null, polyMax: null, lo: null, hi: null };
+    }
+    const rawHi = a.hi !== null && b.lo !== null ? a.hi - b.lo : null;
+    const polyMin = a.polyMin !== null && b.polyMax !== null ? polySub(a.polyMin, b.polyMax) : null;
+    const polyMax = a.polyMax !== null && b.polyMin !== null ? polySub(a.polyMax, b.polyMin) : null;
+    return {
+      polyMin,
+      polyMax,
+      lo: rawLo,
+      hi: rawHi !== null && rawHi >= 0 ? rawHi : null,
+    };
   }
-  const poly = a.poly !== null && b.poly !== null ? polyMul(a.poly, b.poly) : null;
+  const polyMin = a.polyMin !== null && b.polyMin !== null ? polyMul(a.polyMin, b.polyMin) : null;
+  const polyMax = a.polyMax !== null && b.polyMax !== null ? polyMul(a.polyMax, b.polyMax) : null;
+  const lo = a.lo !== null && b.lo !== null && isFiniteHi(a.lo * b.lo) ? a.lo * b.lo : null;
   const hi = a.hi !== null && b.hi !== null && isFiniteHi(a.hi * b.hi) ? a.hi * b.hi : null;
-  return { poly, hi };
+  return { polyMin, polyMax, lo, hi };
 }
 
 function checkSelfCallPreconditions(
@@ -8072,10 +8127,10 @@ function checkSelfCallPreconditions(
     if (val.fixedSpan !== null && val.offHi !== null && req.hi !== null && val.offHi + req.hi <= val.fixedSpan) {
       spanOk = true;
     }
-    if (!spanOk && val.spanPoly !== null && req.poly !== null) {
+    if (!spanOk && val.spanPoly !== null && req.polyMax !== null) {
       const basePolys = ptrOffsetMaxPolys(arch, state, val);
       for (let bi = 0; bi < basePolys.length; bi++) {
-        const endPoly = polyAdd(basePolys[bi]!, req.poly);
+        const endPoly = polyAdd(basePolys[bi]!, req.polyMax);
         if (endPoly !== null && polyProvesLeq(endPoly, val.spanPoly, varMins, state.ineqs)) {
           spanOk = true;
           break;
@@ -8642,14 +8697,23 @@ function stepCatalogCall(
         message: "internal helper may not call entry offset 0",
       };
     }
-    const entryResBits = state.entryStackResidue === "mod16_8" ? 8 : 0;
-    const preCallResidue = (entryResBits + callerActiveStack) % 16;
-    if (contract.abi.stack_align === 16 && preCallResidue !== 0) {
-      return {
-        ok: false,
-        code: "stack-imbalance",
-        message: `recursive call requires 16-byte stack alignment before call (${arch.stackReg} is ${String(preCallResidue)} B past 16-byte boundary)`,
-      };
+    if (contract.abi.stack_align === 16) {
+      if (state.entryStackResidue !== "mod16_0" && state.entryStackResidue !== "mod16_8") {
+        return {
+          ok: false,
+          code: "stack-imbalance",
+          message: `recursive call requires 16-byte stack alignment before call, which unknown entry residue ${state.entryStackResidue} does not guarantee`,
+        };
+      }
+      const entryResBits = state.entryStackResidue === "mod16_8" ? 8 : 0;
+      const preCallResidue = (((entryResBits - callerActiveStack) % 16) + 16) % 16;
+      if (preCallResidue !== 0) {
+        return {
+          ok: false,
+          code: "stack-imbalance",
+          message: `recursive call requires 16-byte stack alignment before call (${arch.stackReg} is ${String(preCallResidue)} B past 16-byte boundary)`,
+        };
+      }
     }
     if (checkMemAndRet) {
       const preErr = checkSelfCallPreconditions(arch, state, contract, intra.profile);
@@ -8673,9 +8737,7 @@ function stepCatalogCall(
   }
 
   const subBudget = budgetCap - callerUsedAtCall;
-  const entryResBits = state.entryStackResidue === "mod16_8" ? 8 : 0;
-  const hEntryResidue: EntryStackResidue =
-    (entryResBits + callerActiveStack + arch.callReturnPushBytes) % 16 === 0 ? "mod16_0" : "mod16_8";
+  const hEntryResidue = calleeEntryStackResidue(state.entryStackResidue, callerActiveStack, arch.callReturnPushBytes);
 
   const hEntryState = copyState(state);
   hEntryState.pushed = [];

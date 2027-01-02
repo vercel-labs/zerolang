@@ -469,6 +469,47 @@ test("negative: x86-64 intra-bundle DAG call safety invariants fail closed", () 
     assert.equal(shOob.irResult.ok, false);
     assert.equal(shOob.oldResult.code, "illegal-memory-access");
     assert.equal(shOob.irResult.code, "illegal-memory-access");
+
+    // N12: helper-call under `stack_align: 8` must keep unknown mod-16 residue (`mod8_any`),
+    // so aligned 16-byte SIMD stack access (`movaps [rsp], xmm0`) inside the helper fails closed
+    // (`unaligned-memory-access`) in both legacy and IR verifiers, while `stack_align: 16` verifies.
+    //   00: e8 01 00 00 00    call 0x06
+    //   05: c3                ret
+    //   06: 48 83 ec 10       sub rsp, 16
+    //   0a: 0f 29 04 24       movaps [rsp], xmm0
+    //   0e: 48 83 c4 10       add rsp, 16
+    //   12: 31 c0             xor eax, eax
+    //   14: c3                ret
+    const helperSimdAlign = [
+      0xe8, ...le32(1),
+      0xc3,
+      0x48, 0x83, 0xec, 0x10,
+      0x0f, 0x29, 0x04, 0x24,
+      0x48, 0x83, 0xc4, 0x10,
+      0x31, 0xc0,
+      0xc3,
+    ];
+    const shSimdAlign8 = verifyCatalogBundleShadow(writeSealedBundle(join(tmp, "n12_align8"), helperSimdAlign, {
+      id: "test/n12_align8",
+      isaProfile: "zerolang-simd-v1",
+      params: [],
+      stackBytes: 32,
+      stackAlign: 8,
+    }));
+    assert.equal(shSimdAlign8.oldResult.ok, false);
+    assert.equal(shSimdAlign8.irResult.ok, false);
+    assert.equal(shSimdAlign8.oldResult.code, "unaligned-memory-access");
+    assert.equal(shSimdAlign8.irResult.code, "unaligned-memory-access");
+
+    const shSimdAlign16 = verifyCatalogBundleShadow(writeSealedBundle(join(tmp, "n12_align16"), helperSimdAlign, {
+      id: "test/n12_align16",
+      isaProfile: "zerolang-simd-v1",
+      params: [],
+      stackBytes: 32,
+      stackAlign: 16,
+    }));
+    assert.equal(shSimdAlign16.oldResult.ok, true, `${shSimdAlign16.oldResult.code}: ${shSimdAlign16.oldResult.message}`);
+    assert.equal(shSimdAlign16.irResult.ok, true, `${shSimdAlign16.irResult.code}: ${shSimdAlign16.irResult.message}`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -563,6 +604,44 @@ test("positive & negative: AArch64 intra-bundle DAG calls with x30 link-register
     assert.equal(shNeg2.irResult.ok, false);
     assert.equal(shNeg2.oldResult.code, "stack-imbalance");
     assert.equal(shNeg2.irResult.code, "stack-imbalance");
+
+    // Negative 3: AArch64 post-index stack writeback load (`ldp x0, x2, [sp], #16`) overwrites x0
+    // after `cmp x0, #4`; stale flag facts must be dropped so `b.hs` cannot refine reloaded x0 to [0, 3].
+    //   00: sub sp, sp, #16         0xd10043ff
+    //   04: str x0, [sp, #0]        0xf90003e0
+    //   08: movz x0, #0             0xd2800000
+    //   0c: cmp x0, #4              0xf100101f
+    //   10: ldp x0, x2, [sp], #16   0xa8c10be0
+    //   14: b.hs 0x20               0x54000062
+    //   18: ldrb w0, [x1, x0]       0x38606820  (OOB when entry x0 >= 8!)
+    //   1c: ret                     0xd65f03c0
+    //   20: movz x0, #0             0xd2800000
+    //   24: ret                     0xd65f03c0
+    const armStaleFlags = a64([
+      0xd10043ff,
+      0xf90003e0,
+      0xd2800000,
+      0xf100101f,
+      0xa8c10be0,
+      0x54000062,
+      0x38606820,
+      0xd65f03c0,
+      0xd2800000,
+      0xd65f03c0,
+    ]);
+    const shStale = verifyCatalogBundleShadow(writeSealedBundle(join(tmp, "arm_stale_flags"), armStaleFlags, {
+      id: "test/arm64_stale_flags",
+      target: "linux-aarch64",
+      params: [
+        { reg: "x0", name: "idx", kind: "int", width: 64, signed: false, min: 0, max: 100 },
+        { reg: "x1", name: "buf", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 8 }, align: 1, nullable: false },
+      ],
+      stackBytes: 16,
+    }));
+    assert.equal(shStale.oldResult.ok, false);
+    assert.equal(shStale.irResult.ok, false);
+    assert.equal(shStale.oldResult.code, "illegal-memory-access");
+    assert.equal(shStale.irResult.code, "illegal-memory-access");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -924,6 +1003,51 @@ test("negative: x86-64 catalog verify bounded_recursion safety checks fail close
     assert.equal(shPre.irResult.ok, false);
     assert.equal(shPre.oldResult.code, "contract-precondition-failed");
     assert.equal(shPre.irResult.code, "contract-precondition-failed");
+
+    // RN8: recursive call passing an undersized 10-byte buffer (`rsi`) into `rdx` whose span is
+    // `sub(16, rdi)` with `rdi` in `[0, 7]` (true worst-case span = 16 - 0 = 16 > 10) -> contract-precondition-failed
+    //   00: 48 85 ff          test rdi, rdi
+    //   03: 74 0c             jz 0x11
+    //   05: 48 ff cf          dec rdi
+    //   08: 48 89 f2          mov rdx, rsi
+    //   0b: e8 f0 ff ff ff    call 0x00 (rel32 = -16)
+    //   10: c3                ret
+    //   11: 31 c0             xor eax, eax
+    //   13: c3                ret
+    const badSubSpan = [
+      0x48, 0x85, 0xff,
+      0x74, 0x0c,
+      0x48, 0xff, 0xcf,
+      0x48, 0x89, 0xf2,
+      0xe8, ...le32(-16),
+      0xc3,
+      0x31, 0xc0,
+      0xc3,
+    ];
+    const shSubSpan = verifyCatalogBundleShadow(writeSealedBundle(join(tmp, "rn8"), badSubSpan, {
+      id: "test/rn8",
+      params: [
+        { reg: "rdi", name: "n", kind: "int", width: 64, signed: false, min: 0, max: 8 },
+        { reg: "rsi", name: "small", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 10 }, align: 1, nullable: false },
+        {
+          reg: "rdx",
+          name: "need",
+          kind: "ptr",
+          access: "read",
+          regions: ["buf"],
+          span_bytes: { op: "sub", a: { op: "const", value: 16 }, b: { op: "param", reg: "rdi" } },
+          align: 1,
+          nullable: false,
+        },
+      ],
+      stackBytes: 128,
+      recursion: { measure_reg: "rdi", max_depth: 8 },
+      termination: "bounded_recursion",
+    }));
+    assert.equal(shSubSpan.oldResult.ok, false);
+    assert.equal(shSubSpan.irResult.ok, false);
+    assert.equal(shSubSpan.oldResult.code, "contract-precondition-failed");
+    assert.equal(shSubSpan.irResult.code, "contract-precondition-failed");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
