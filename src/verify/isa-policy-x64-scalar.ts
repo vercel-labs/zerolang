@@ -30,7 +30,7 @@ export function registerX64ScalarForms(m: Map<string, FormPolicyEntry>): void {
   addForms(m, "base", ["push", "pop"], ["reg"], leafScalar);
   addForms(m, "base", ["jmp", "jcc", "call"], ["rel"], leafScalar);
   addForms(m, "base", ["jmp"], ["ind-reg", "ind-mem"], leafScalar);
-  addForms(m, "base", ["ret", "nop", "endbr64"], ["none"], leafScalar);
+  addForms(m, "base", ["ret", "nop", "endbr64", "lfence"], ["none"], leafScalar);
 
   // func-v2 scalar integer extensions (x86-64-v1)
   const funcScalarExact: FormPolicyEntry = {
@@ -50,6 +50,7 @@ export function registerX64ScalarForms(m: Map<string, FormPolicyEntry>): void {
   addForms(m, "base", ["cdq", "cqo", "cwd"], ["none"], funcScalarExact);
   addForms(m, "base", ["imul"], ["implicit"], funcScalarExact);
   addForms(m, "base", ["mul", "div", "idiv"], ["reg", "mem"], funcScalarExact);
+  addForms(m, "base", ["push"], ["imm"], funcScalarExact);
   addForms(m, "base", ["xchg"], ["reg", "mem"], funcScalarHavoc);
 
   // Scalar bitscan / popcnt / tzcnt / lzcnt / SSE4.2 GPR crc32
@@ -98,11 +99,12 @@ export function registerX64ScalarForms(m: Map<string, FormPolicyEntry>): void {
   // Memory bit-test forms (`bt* m, r` / `bt* m, imm8`) are permanently refused: `bt m, r`
   // indexes `base + floor(sext(r) / 8)` outside ModRM width.
   addForms(m, "base", ["bt", "bts", "btr", "btc", "bswap"], ["mem"], alwaysRefusedV1);
-  addForms(m, "base", ["push", "pop"], ["imm", "mem"], alwaysRefusedV1);
+  addForms(m, "base", ["push", "pop"], ["mem"], alwaysRefusedV1);
+  addForms(m, "base", ["pop"], ["imm"], alwaysRefusedV1);
 
-  // func-v3 scalar extensions (`bswap`, register-only `bt*`, `adc`, `sbb`, `shld`/`shrd`,
-  // `cbw`/`cwde`/`cdqe`, `cmc`, and non-locked `xadd`/`cmpxchg`): dominated by `func-v3`,
-  // `stream-v1`, and opt-in v2 SIMD/AVX/AVX-512 profiles without altering frozen v1 profiles.
+  // func-v3 scalar extensions (`bswap`, register-only `bt*`, `adc`, `sbb`, `rcl`/`rcr`,
+  // `shld`/`shrd`, `cbw`/`cwde`/`cdqe`, `cmc`, and non-locked `xadd`/`cmpxchg`): dominated by
+  // `func-v3`, `stream-v1`, and opt-in v2 SIMD/AVX/AVX-512 profiles without altering frozen v1 profiles.
   const funcV3Exact: FormPolicyEntry = {
     verifyProfileMin: "zerolang-func-v3",
     requiredCpuLevel: "x86-64-v1",
@@ -115,18 +117,37 @@ export function registerX64ScalarForms(m: Map<string, FormPolicyEntry>): void {
     proveExact: false,
     ctEligible: false,
   };
+  const funcV3HavocCt: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-v3",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: false,
+    ctEligible: true,
+  };
   addForms(m, "base", ["bswap", "bt", "bts", "btr", "btc"], ["reg"], funcV3Exact);
   addForms(m, "base", ["adc", "sbb"], ["reg", "mem"], funcV3Exact);
+  addForms(m, "base", ["rcl", "rcr"], ["reg", "mem"], funcV3HavocCt);
   addForms(m, "base", ["shld", "shrd"], ["reg", "mem"], funcV3Havoc);
   addForms(m, "base", ["cbw", "cwde", "cdqe", "cmc"], ["none"], funcV3Havoc);
   addForms(m, "base", ["xadd", "cmpxchg"], ["reg", "mem"], funcV3Havoc);
+
+  // Opt-in ADX dual-carry-chain arithmetic (`+adx`, gated on CPUID `adx` feature bit).
+  const adxV2: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-v2",
+    requiredProfileFeatures: ["adx"],
+    requiredCpuLevel: "x86-64-v1",
+    requiredCpuFeatures: ["adx"],
+    proveExact: false,
+    ctEligible: true,
+  };
+  addForms(m, "base", ["adcx", "adox"], ["reg", "mem"], adxV2);
 }
 
-/** Registers x86-64 `+atomic` locked RMW forms, `pause`, and permanently refused locked forms. */
+/** Registers x86-64 `+atomic` locked RMW forms, `pause`, `sfence`, `mfence`, and permanently refused locked forms. */
 export function registerX64AtomicForms(m: Map<string, FormPolicyEntry>): void {
   // Opt-in `+atomic` (`func-v2+atomic` and up; refused on pure v1 leaves): admits bounded,
-  // naturally aligned `lock`-prefixed RMW ops and spin-wait `pause`. Never `proveExact` or
-  // `ctEligible` (concurrency is outside single-threaded functional/CT proofs).
+  // naturally aligned `lock`-prefixed RMW ops, `sfence`/`mfence` barriers, and spin-wait
+  // `pause`. Never `proveExact` or `ctEligible` (concurrency is outside single-threaded
+  // functional/CT proofs).
   const lockedAtomicV1: FormPolicyEntry = {
     verifyProfileMin: "zerolang-func-v2",
     requiredCpuLevel: "x86-64-v1",
@@ -134,7 +155,7 @@ export function registerX64AtomicForms(m: Map<string, FormPolicyEntry>): void {
     proveExact: false,
     ctEligible: false,
   };
-  addForms(m, "base", ["pause"], ["none"], lockedAtomicV1);
+  addForms(m, "base", ["pause", "sfence", "mfence"], ["none"], lockedAtomicV1);
   addLockedForms(
     m,
     ["add", "or", "and", "sub", "xor", "inc", "dec", "not", "neg", "xadd", "cmpxchg"],

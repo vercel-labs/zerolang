@@ -681,6 +681,7 @@ export function deriveX64FormKeyFromDecoded(insn: PolicyInsnShape): string {
   } else if (op === "imul") {
     shape = insn.dstReg === null ? "implicit" : mems.length > 0 ? "mem" : "reg";
   } else if (op === "ret" || op === "nop" || op === "pause" || op === "syscall" ||
+             op === "lfence" || op === "sfence" || op === "mfence" ||
              op === "cpuid" || op === "xgetbv" || op === "endbr64" || op === "vzeroupper" ||
              op === "clc" || op === "stc" || op === "cld" || op === "std" || op === "cmc" ||
              op === "pushf" || op === "popf" || op === "cdq" || op === "cqo" || op === "cwd" ||
@@ -735,6 +736,7 @@ export function deriveX64FormKeyFromOracle(oracle: OracleInsn): string {
   } else if (op === "imul") {
     shape = ops.length === 1 ? "implicit" : hasMem ? "mem" : "reg";
   } else if (op === "ret" || op === "nop" || op === "pause" || op === "syscall" ||
+             op === "lfence" || op === "sfence" || op === "mfence" ||
              op === "cpuid" || op === "xgetbv" || op === "endbr64" || op === "vzeroupper" ||
              op === "clc" || op === "stc" || op === "cld" || op === "std" || op === "cmc" ||
              op === "pushf" || op === "popf" || op === "cdq" || op === "cqo" || op === "cwd" ||

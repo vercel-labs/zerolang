@@ -137,10 +137,12 @@
       "files": {
         "intent.md": "sha256:8d7466732d1d091ba68a9697f07eda96f9966eccd48a7378b50d6b24be207bb4",
         "wasm32/code.hex": "sha256:c9a692d04a64dbdf98a660f6d20f39b89ccb1da6ac6307b4331603129a2384a2",
+        "wasm32/spec.json": "sha256:a48056330f15c990115deaa7bb727f349d8c67562062f18afbf9e4bd8588283e",
         "wasm32/tests/public.json": "sha256:a734500c7f2c12fa3bd8651d635d62fd31e987906a37c1958e33c05c115c919d"
       },
-      "bundle_digest": "sha256:5fe0ff307f2827c6a4e4ce11e04cad3de6d5f445dbbaa3013ab903545b2d4309",
-      "tests_digest": "sha256:bc499edb69204e54cf2c0415af10b500de2f0a0263cfbe5c808f61e0b8fe156a"
+      "bundle_digest": "sha256:8e89e9f5a55c4f3ebdfea34dc670ed3db6dd7c1a7d622c5710912fa5eb8ef5a7",
+      "tests_digest": "sha256:bc499edb69204e54cf2c0415af10b500de2f0a0263cfbe5c808f61e0b8fe156a",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): mem_unchanged_all and IEEE-754 f32 exponential witnesses (exp(0)=1, exp(1)=2.7182817, exp(-1)=0.36787945, exp(-100)=0 underflow flush; 0 loops)."
     }
   }
 }

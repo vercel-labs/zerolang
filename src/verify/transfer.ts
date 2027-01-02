@@ -68,6 +68,7 @@ import {
   flagsMention,
   frameAccessRange,
   readFrameSpillInterval,
+  sanitizeMultiBasePtr,
   sanitizeSpillValue,
   setFrameSavedRegSlot,
   setFrameSpillInterval,
@@ -1617,6 +1618,8 @@ function transferAlu(state: FlowState, insn: DecodedInsn, profile: LeafProfile):
   } else if (insn.opName === "sub" || insn.opName === "cmp") {
     if (insn.opWidth === 64 && isPtr(dst) && isInt(src) && src.lo === src.hi) {
       result = shiftVal(dst, -src.lo);
+    } else if (insn.opWidth === 64 && isPtr(dst) && isPtr(src)) {
+      result = subPtrs(state, dst, src);
     } else {
       const w: SIntWidth = insn.opWidth === 32 ? 32 : 64;
       const useRegIdx =
@@ -2203,6 +2206,70 @@ export function addPtrAndInt(
 }
 
 /**
+ * True iff `a` and `b` are both non-null, non-ambiguous pointers into the exact same
+ * declared, non-synthetic live allocation with in-range `[0, MAX_TRACKED]` offsets.
+ *
+ * Restricts `ptr1 - ptr2` and `cmp ptr1, ptr2` strictly to a single proven common live
+ * allocation identity (never ambiguous VSA base sets, never interned `rodata#ret_*` regions,
+ * never nullable pointers).
+ */
+export function sameSingleNonNullPtrBase(
+  state: FlowState,
+  a: PtrVal,
+  b: PtrVal,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): boolean {
+  if (a.nullable || b.nullable) return false;
+  if (ptrIsAmbiguous(a) || ptrIsAmbiguous(b)) return false;
+  if (a.base !== b.base) return false;
+  if (isSyntheticRoRegionId(a.base)) return false;
+  if (regionLength(state, a.base, arch) === null) return false;
+  if (
+    a.offLo < 0 ||
+    a.offHi > MAX_TRACKED ||
+    a.offLo > a.offHi ||
+    b.offLo < 0 ||
+    b.offHi > MAX_TRACKED ||
+    b.offLo > b.offHi
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Shared abstract transfer for 64-bit `ptr1 - ptr2` restricted strictly to a single proven
+ * common live allocation identity (`sub64_ptr_same_base_sound` in `prove-transfers.ts`).
+ * Fails closed to `topVal()` if the subtraction can underflow below 0, if either pointer is
+ * nullable or multi-base, or if the bases do not share one live allocation identity.
+ */
+export function subPtrs(
+  state: FlowState,
+  dst: PtrVal,
+  src: PtrVal,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): RegVal {
+  if (!sameSingleNonNullPtrBase(state, dst, src, arch)) {
+    return topVal();
+  }
+  const lo = dst.offLo - src.offHi;
+  const hi = dst.offHi - src.offLo;
+  if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 0 || hi > MAX_TRACKED) {
+    return topVal();
+  }
+  let maxMinusLen: number | null = null;
+  if (dst.maxOffMinusLen !== null && ptrRegionRelated(state, dst, arch)) {
+    const cand = dst.maxOffMinusLen - src.offLo;
+    if (Number.isSafeInteger(cand)) {
+      maxMinusLen = cand;
+    }
+  }
+  const offAlign = gcdAlign(ptrOffAlign(dst), ptrOffAlign(src));
+  const align = lo === hi ? pow2AlignOfConst(lo) : offAlign;
+  return intVal(lo, hi, null, maxMinusLen, align);
+}
+
+/**
  * Shared abstract transfer for aligning a non-null pointer down by `-N` (`N` power of two in `[2, MAX_ALIGN]`)
  * when `ptr.offLo >= N - 1`, preserving region membership and proving `absAlign >= N`.
  */
@@ -2727,6 +2794,8 @@ function transferAluArm64(state: FlowState, insn: DecodedInsn, arch: ArchDescrip
       result = shiftVal(lhs, -imm);
     } else if (insn.opWidth === 64 && isPtr(lhs) && isInt(rhs) && rhs.lo === rhs.hi) {
       result = shiftVal(lhs, -rhs.lo);
+    } else if (insn.opWidth === 64 && !insn.operandModifier && isPtr(lhs) && isPtr(rhs)) {
+      result = subPtrs(state, lhs, rhs, arch);
     } else {
       const useRegIdx =
         hasRegRhs &&
@@ -3226,7 +3295,8 @@ function transferInsnArm64(
     const fState = insn.condition !== null ? refineOnBranch(state, negateCondition(insn.condition), true) : state;
     const a = tState === null ? null : readSub(tState, insn.srcReg, insn.srcSubReg, arch);
     const b = fState === null ? null : readSub(fState, insn.srcReg2, arm64RegSub(insn.srcReg2), arch);
-    const res = a === null ? (b ?? topVal()) : b === null ? a : joinVal(a, b);
+    const res =
+      a === null ? (b ?? topVal()) : b === null ? a : sanitizeMultiBasePtr(state, joinVal(a, b), arch);
     writeReg(state, insn.dstReg, insn.dstSubReg, res, arch);
     return null;
   }
@@ -3235,7 +3305,8 @@ function transferInsnArm64(
     const fState = insn.condition !== null ? refineOnBranch(state, negateCondition(insn.condition), true) : state;
     const a = tState === null ? null : shiftVal(readSub(tState, insn.srcReg, insn.srcSubReg, arch), 1);
     const b = fState === null ? null : readSub(fState, insn.srcReg, insn.srcSubReg, arch);
-    const res = a === null ? (b ?? topVal()) : b === null ? a : joinVal(a, b);
+    const res =
+      a === null ? (b ?? topVal()) : b === null ? a : sanitizeMultiBasePtr(state, joinVal(a, b), arch);
     writeReg(state, insn.dstReg, insn.dstSubReg, res, arch);
     return null;
   }
@@ -3244,7 +3315,8 @@ function transferInsnArm64(
     const fState = insn.condition !== null ? refineOnBranch(state, negateCondition(insn.condition), true) : state;
     const a = tState === null ? null : readSub(tState, insn.srcReg, insn.srcSubReg, arch);
     const b = fState === null ? null : shiftVal(readSub(fState, insn.srcReg2, arm64RegSub(insn.srcReg2), arch), 1);
-    const res = a === null ? (b ?? topVal()) : b === null ? a : joinVal(a, b);
+    const res =
+      a === null ? (b ?? topVal()) : b === null ? a : sanitizeMultiBasePtr(state, joinVal(a, b), arch);
     writeReg(state, insn.dstReg, insn.dstSubReg, res, arch);
     return null;
   }
@@ -3287,7 +3359,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
   }
   const op = insn.opName;
 
-  if (op === "pause") {
+  if (op === "pause" || op === "lfence" || op === "sfence" || op === "mfence") {
     return null;
   }
 
@@ -3623,7 +3695,11 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
       const trueVal = tState === null ? null : operandValue(tState, insn, profile);
       const falseVal = fState === null ? null : readSub(fState, insn.dstReg, insn.dstSubReg);
       const res =
-        trueVal === null ? (falseVal ?? topVal()) : falseVal === null ? trueVal : joinVal(falseVal, trueVal);
+        trueVal === null
+          ? (falseVal ?? topVal())
+          : falseVal === null
+            ? trueVal
+            : sanitizeMultiBasePtr(state, joinVal(falseVal, trueVal));
       writeReg(state, insn.dstReg, insn.dstSubReg, res);
     }
     return null;
@@ -3633,8 +3709,20 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     if (state.frame.dynamicAlign !== undefined) {
       return "untracked-rsp";
     }
-    const reg = insn.readsRegs.length > 0 ? (insn.readsRegs[0] as string) : "";
-    const value = getReg(state, reg);
+    let value: RegVal;
+    if (insn.readsRegs.length > 0) {
+      value = getReg(state, insn.readsRegs[0] as string);
+    } else if (insn.immediate !== null) {
+      if (insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) {
+        value = intVal(insn.immediate, insn.immediate, null, null, pow2AlignOfConst(insn.immediate) ?? undefined);
+      } else if (insn.immediate < 0 && insn.immediate >= SINT64_MIN) {
+        value = sintVal(64, insn.immediate, insn.immediate);
+      } else {
+        value = topVal();
+      }
+    } else {
+      value = topVal();
+    }
     const nextOffset = state.frame.rspOffset + 8;
     if (nextOffset > profile.maxFrameBytes) {
       return "frame-overflow";
@@ -5420,6 +5508,64 @@ function tightenRegister(state: FlowState, reg: number, lo: number, hi: number):
   return state.lenLo <= state.lenHi;
 }
 
+function tightenPtrOffset(
+  state: FlowState,
+  reg: number,
+  lo: number,
+  hi: number,
+  upperRel: number | null,
+): boolean {
+  const value = getRegIdx(state, reg);
+  if (!isPtr(value)) {
+    return true;
+  }
+  let nextLo = Math.max(value.offLo, lo);
+  let nextHi = Math.min(value.offHi, hi);
+  if (nextLo > nextHi) {
+    return false;
+  }
+  const offAlign = ptrOffAlign(value);
+  if (offAlign > 1) {
+    nextLo = Math.ceil(nextLo / offAlign) * offAlign;
+    nextHi = Math.floor(nextHi / offAlign) * offAlign;
+    if (nextLo > nextHi) {
+      return false;
+    }
+  }
+  const nextRel = upperRel !== null ? tightenUpperRel(value.maxOffMinusLen, upperRel) : value.maxOffMinusLen;
+  setRegIdx(
+    state,
+    reg,
+    ptrWalking(
+      nextLo,
+      nextHi,
+      nextRel,
+      value.walks,
+      value.base,
+      value.nullable,
+      value.bases,
+      value.align,
+      offAlign,
+      ptrAbsAlign(value),
+    ),
+  );
+  if (nextRel !== null && Number.isSafeInteger(nextLo - nextRel) && nextLo - nextRel > state.lenLo) {
+    state.lenLo = nextLo - nextRel;
+  }
+  return state.lenLo <= state.lenHi;
+}
+
+function isZeroCmpOperand(state: FlowState, op: CmpOperand): boolean {
+  if (op.kind === "imm") {
+    return op.val === 0 && op.signedVal === 0;
+  }
+  if (op.sub !== "full64" || (op.offset ?? 0) !== 0) {
+    return false;
+  }
+  const val = getRegIdx(state, op.reg);
+  return isInt(val) && val.lo === 0 && val.hi === 0;
+}
+
 function signedOperandBounds(
   state: FlowState,
   operand: CmpOperand,
@@ -5701,6 +5847,187 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
         }
       }
       return next.lenLo > next.lenHi ? null : next;
+    }
+  }
+
+  // 64-bit pointer comparisons: nullable null-check (`cmp ptr, 0` / `cmp 0, ptr`) and
+  // single-base unsigned ordering (`cmp ptr1, ptr2`) restricted strictly to a single proven
+  // common live allocation identity (`cmp64_ptr_same_base_lt_sound`, `cmp64_ptr_same_base_le_eq_sound`,
+  // `cmp64_nullable_ptr_zero_sound` in `prove-transfers.ts`).
+  if (flags.kind === "cmp" && flags.width === 64) {
+    const pCond = unsignedCond(normCc);
+    if (pCond !== null) {
+      const lhsIsFullReg = flags.lhs.kind === "reg" && flags.lhs.sub === "full64" && (flags.lhs.offset ?? 0) === 0;
+      const rhsIsFullReg = flags.rhs.kind === "reg" && flags.rhs.sub === "full64" && (flags.rhs.offset ?? 0) === 0;
+      const lhsVal = lhsIsFullReg ? getRegIdx(next, (flags.lhs as { kind: "reg"; reg: number }).reg) : null;
+      const rhsVal = rhsIsFullReg ? getRegIdx(next, (flags.rhs as { kind: "reg"; reg: number }).reg) : null;
+
+      if (lhsVal !== null && isPtr(lhsVal) && lhsVal.nullable && isZeroCmpOperand(next, flags.rhs)) {
+        const ptrReg = (flags.lhs as { kind: "reg"; reg: number }).reg;
+        if (pCond === "e" || pCond === "be") {
+          setRegIdx(next, ptrReg, intVal(0, 0, null, null));
+          return next.lenLo > next.lenHi ? null : next;
+        }
+        if (pCond === "ne" || pCond === "a") {
+          setRegIdx(
+            next,
+            ptrReg,
+            ptrWalking(
+              lhsVal.offLo,
+              lhsVal.offHi,
+              lhsVal.maxOffMinusLen,
+              lhsVal.walks,
+              lhsVal.base,
+              false,
+              lhsVal.bases,
+              lhsVal.align,
+              ptrOffAlign(lhsVal),
+              ptrAbsAlign(lhsVal),
+            ),
+          );
+          return next.lenLo > next.lenHi ? null : next;
+        }
+        if (pCond === "b") {
+          return pruneDead ? null : next;
+        }
+        return next;
+      }
+
+      if (rhsVal !== null && isPtr(rhsVal) && rhsVal.nullable && isZeroCmpOperand(next, flags.lhs)) {
+        const ptrReg = (flags.rhs as { kind: "reg"; reg: number }).reg;
+        if (pCond === "e" || pCond === "ae") {
+          setRegIdx(next, ptrReg, intVal(0, 0, null, null));
+          return next.lenLo > next.lenHi ? null : next;
+        }
+        if (pCond === "ne" || pCond === "b") {
+          setRegIdx(
+            next,
+            ptrReg,
+            ptrWalking(
+              rhsVal.offLo,
+              rhsVal.offHi,
+              rhsVal.maxOffMinusLen,
+              rhsVal.walks,
+              rhsVal.base,
+              false,
+              rhsVal.bases,
+              rhsVal.align,
+              ptrOffAlign(rhsVal),
+              ptrAbsAlign(rhsVal),
+            ),
+          );
+          return next.lenLo > next.lenHi ? null : next;
+        }
+        if (pCond === "a") {
+          return pruneDead ? null : next;
+        }
+        return next;
+      }
+
+      if (
+        lhsVal !== null &&
+        rhsVal !== null &&
+        isPtr(lhsVal) &&
+        isPtr(rhsVal) &&
+        sameSingleNonNullPtrBase(next, lhsVal, rhsVal)
+      ) {
+        const lhsReg = (flags.lhs as { kind: "reg"; reg: number }).reg;
+        const rhsReg = (flags.rhs as { kind: "reg"; reg: number }).reg;
+        if (lhsReg === rhsReg) {
+          if (pCond === "b" || pCond === "a" || pCond === "ne") {
+            return pruneDead ? null : next;
+          }
+          return next;
+        }
+        const lhsOffAlign = ptrOffAlign(lhsVal);
+        const rhsOffAlign = ptrOffAlign(rhsVal);
+        const step = lhsOffAlign < rhsOffAlign ? lhsOffAlign : rhsOffAlign;
+        if (pCond === "b") {
+          if (pruneDead && lhsVal.offLo >= rhsVal.offHi) return null;
+          const lhsMaxHi = rhsVal.offHi - step;
+          if (lhsMaxHi < 0) return pruneDead ? null : next;
+          const lhsRel = rhsVal.maxOffMinusLen !== null ? rhsVal.maxOffMinusLen - step : null;
+          if (!tightenPtrOffset(next, lhsReg, lhsVal.offLo, lhsMaxHi, lhsRel) && pruneDead) return null;
+          if (!tightenPtrOffset(next, rhsReg, lhsVal.offLo + step, rhsVal.offHi, null) && pruneDead) return null;
+          return next.lenLo > next.lenHi ? null : next;
+        }
+        if (pCond === "be") {
+          if (pruneDead && lhsVal.offLo > rhsVal.offHi) return null;
+          if (!tightenPtrOffset(next, lhsReg, lhsVal.offLo, rhsVal.offHi, rhsVal.maxOffMinusLen) && pruneDead) return null;
+          if (!tightenPtrOffset(next, rhsReg, lhsVal.offLo, rhsVal.offHi, null) && pruneDead) return null;
+          return next.lenLo > next.lenHi ? null : next;
+        }
+        if (pCond === "a") {
+          if (pruneDead && lhsVal.offHi <= rhsVal.offLo) return null;
+          const rhsMaxHi = lhsVal.offHi - step;
+          if (rhsMaxHi < 0) return pruneDead ? null : next;
+          const rhsRel = lhsVal.maxOffMinusLen !== null ? lhsVal.maxOffMinusLen - step : null;
+          if (!tightenPtrOffset(next, rhsReg, rhsVal.offLo, rhsMaxHi, rhsRel) && pruneDead) return null;
+          if (!tightenPtrOffset(next, lhsReg, rhsVal.offLo + step, lhsVal.offHi, null) && pruneDead) return null;
+          return next.lenLo > next.lenHi ? null : next;
+        }
+        if (pCond === "ae") {
+          if (pruneDead && lhsVal.offHi < rhsVal.offLo) return null;
+          if (!tightenPtrOffset(next, rhsReg, rhsVal.offLo, lhsVal.offHi, lhsVal.maxOffMinusLen) && pruneDead) return null;
+          if (!tightenPtrOffset(next, lhsReg, rhsVal.offLo, lhsVal.offHi, null) && pruneDead) return null;
+          return next.lenLo > next.lenHi ? null : next;
+        }
+        if (pCond === "e") {
+          if (pruneDead && (lhsVal.offHi < rhsVal.offLo || rhsVal.offHi < lhsVal.offLo)) return null;
+          const lo = Math.max(lhsVal.offLo, rhsVal.offLo);
+          const hi = Math.min(lhsVal.offHi, rhsVal.offHi);
+          const rel =
+            lhsVal.maxOffMinusLen !== null && rhsVal.maxOffMinusLen !== null
+              ? Math.min(lhsVal.maxOffMinusLen, rhsVal.maxOffMinusLen)
+              : (lhsVal.maxOffMinusLen ?? rhsVal.maxOffMinusLen);
+          if (!tightenPtrOffset(next, lhsReg, lo, hi, rel) && pruneDead) return null;
+          if (!tightenPtrOffset(next, rhsReg, lo, hi, rel) && pruneDead) return null;
+          return next.lenLo > next.lenHi ? null : next;
+        }
+        if (pCond === "ne") {
+          if (
+            pruneDead &&
+            lhsVal.offLo === lhsVal.offHi &&
+            rhsVal.offLo === rhsVal.offHi &&
+            lhsVal.offLo === rhsVal.offLo
+          ) {
+            return null;
+          }
+          if (rhsVal.offLo === rhsVal.offHi) {
+            if (
+              lhsVal.offHi === rhsVal.offLo &&
+              !tightenPtrOffset(next, lhsReg, lhsVal.offLo, rhsVal.offLo - 1, null) &&
+              pruneDead
+            ) {
+              return null;
+            }
+            if (
+              lhsVal.offLo === rhsVal.offHi &&
+              !tightenPtrOffset(next, lhsReg, rhsVal.offHi + 1, lhsVal.offHi, null) &&
+              pruneDead
+            ) {
+              return null;
+            }
+          }
+          if (lhsVal.offLo === lhsVal.offHi) {
+            if (
+              rhsVal.offHi === lhsVal.offLo &&
+              !tightenPtrOffset(next, rhsReg, rhsVal.offLo, lhsVal.offLo - 1, null) &&
+              pruneDead
+            ) {
+              return null;
+            }
+            if (
+              rhsVal.offLo === lhsVal.offHi &&
+              !tightenPtrOffset(next, rhsReg, lhsVal.offHi + 1, rhsVal.offHi, null) &&
+              pruneDead
+            ) {
+              return null;
+            }
+          }
+          return next.lenLo > next.lenHi ? null : next;
+        }
+      }
     }
   }
 
@@ -6556,7 +6883,7 @@ export function solveFlow(
     if (isBackEdge(from, to)) {
       const caps = loopCaps === null ? null : (loopCaps.get(to) ?? null);
       const thresholds = loopThresholds === null ? null : (loopThresholds.get(to) ?? null);
-      const widened = widenState(existing, incoming, caps, profile.widenCap, thresholds, initial.lenHi);
+      const widened = widenState(existing, incoming, caps, profile.widenCap, thresholds, initial.lenHi, arch);
       if (widened === null) {
         return bad(
           "stack-imbalance",
@@ -6570,14 +6897,14 @@ export function solveFlow(
        * with. Widening a back edge into it would replace that seed with the loop's own
        * self-description, so a routine whose entry is a loop header would forget the provenance it
        * was handed and could be walked into a write the seed had ruled out. Joining keeps both. */
-      const merged = to === 0 ? (joinState(widened, initial) ?? widened) : widened;
+      const merged = to === 0 ? (joinState(widened, initial, arch) ?? widened) : widened;
       if (!equalState(existing, merged)) {
         states[to] = merged;
         pushWork(to);
       }
       return null;
     }
-    const joined = joinState(existing, incoming);
+    const joined = joinState(existing, incoming, arch);
     if (joined === null) {
       return bad(
         "stack-imbalance",
@@ -6826,7 +7153,7 @@ function narrowFlow(
           joined[to] = edgeState;
           return true;
         }
-        const merged = joinState(prev, edgeState);
+        const merged = joinState(prev, edgeState, arch);
         if (merged === null) return false;
         joined[to] = merged;
         return true;
@@ -6890,7 +7217,7 @@ function narrowFlow(
           cand[to] = edgeState;
           return true;
         }
-        const merged = joinState(prev, edgeState);
+        const merged = joinState(prev, edgeState, arch);
         if (merged === null) return false;
         cand[to] = merged;
         return true;

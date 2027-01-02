@@ -134,6 +134,9 @@ export function equalPtrBases(a: PtrVal, b: PtrVal): boolean {
   return true;
 }
 
+/** Maximum distinct candidate region bases tracked by one VSA multi-base pointer value. */
+export const MAX_PTR_BASES = 16;
+
 function subsetPtrBases(a: PtrVal, b: PtrVal): boolean {
   const left = ptrBases(a);
   const right = ptrBases(b);
@@ -143,6 +146,34 @@ function subsetPtrBases(a: PtrVal, b: PtrVal): boolean {
     }
   }
   return true;
+}
+
+/**
+ * Sorted unique union of candidate region bases from two pointers (Value-Set Analysis,
+ * Balakrishnan & Reps 2004). Returns `null` when the union exceeds `MAX_PTR_BASES` so
+ * callers fail closed to `topVal()`.
+ */
+function unionPtrBases(a: PtrVal, b: PtrVal): readonly string[] | null {
+  const left = ptrBases(a);
+  const right = ptrBases(b);
+  const merged: string[] = [];
+  for (let i = 0; i < left.length; i++) {
+    const entry = left[i] as string;
+    if (merged.indexOf(entry) < 0) {
+      merged.push(entry);
+    }
+  }
+  for (let i = 0; i < right.length; i++) {
+    const entry = right[i] as string;
+    if (merged.indexOf(entry) < 0) {
+      merged.push(entry);
+      if (merged.length > MAX_PTR_BASES) {
+        return null;
+      }
+    }
+  }
+  merged.sort();
+  return merged;
 }
 
 function canonicalBases(base: string, bases?: readonly string[]): { base: string; bases?: readonly string[] } {
@@ -2810,7 +2841,8 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
     }
     case "ptr": {
       const bp = b as PtrVal;
-      if (!equalPtrBases(a, bp)) {
+      const mergedBases = unionPtrBases(a, bp);
+      if (mergedBases === null) {
         return topVal();
       }
       return ptrWalking(
@@ -2818,9 +2850,9 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
         Math.max(a.offHi, bp.offHi),
         maxNull(a.maxOffMinusLen, bp.maxOffMinusLen),
         commonWalks(a.walks, bp.walks),
-        a.base,
+        mergedBases[0] as string,
         a.nullable || bp.nullable,
-        a.bases,
+        mergedBases.length > 1 ? mergedBases : undefined,
         joinPtrAlign(a.align, bp.align),
         Math.min(ptrOffAlign(a), ptrOffAlign(bp)),
         Math.min(ptrAbsAlign(a), ptrAbsAlign(bp)),
@@ -2867,8 +2899,93 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
   }
 }
 
+/**
+ * Drops any length relation (`maxOffMinusLen` or length-scaled walk) on a multi-base VSA
+ * pointer that does not hold across every alternative region base in `state`.
+ */
+export function sanitizeMultiBasePtr(
+  state: FlowState,
+  val: RegVal,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): RegVal {
+  if (!isPtr(val) || !ptrIsAmbiguous(val)) {
+    return val;
+  }
+  const bases = ptrBases(val);
+  let allRelated = bases.length > 0;
+  let allUnitScale = allRelated;
+  for (let i = 0; i < bases.length; i++) {
+    const reg = regionLength(state, bases[i] as string, arch);
+    if (reg === null || !reg.related) {
+      allRelated = false;
+      allUnitScale = false;
+      break;
+    }
+    if (reg.scale !== 1) {
+      allUnitScale = false;
+    }
+  }
+  const nextMaxRel = allUnitScale ? val.maxOffMinusLen : null;
+  let walksChanged = false;
+  let nextWalks: readonly Walk[] = val.walks;
+  if (!allRelated && val.walks.length > 0) {
+    const kept: Walk[] = [];
+    for (let i = 0; i < val.walks.length; i++) {
+      const w = val.walks[i]!;
+      if (w.lenScale === 0) {
+        kept.push(w);
+      } else {
+        walksChanged = true;
+      }
+    }
+    nextWalks = kept;
+  }
+  if (nextMaxRel === val.maxOffMinusLen && !walksChanged) {
+    return val;
+  }
+  return ptrWalking(
+    val.offLo,
+    val.offHi,
+    nextMaxRel,
+    nextWalks,
+    val.base,
+    val.nullable,
+    val.bases,
+    val.align,
+    ptrOffAlign(val),
+    ptrAbsAlign(val),
+  );
+}
+
+function sanitizeMultiBaseState(state: FlowState, arch: ArchDescriptor = DEFAULT_ARCH): void {
+  for (let i = 0; i < state.regs.length; i++) {
+    const v = state.regs[i] as RegVal;
+    if (isPtr(v) && ptrIsAmbiguous(v)) {
+      state.regs[i] = sanitizeMultiBasePtr(state, v, arch);
+    }
+  }
+  for (const [depth, slot] of state.frame.slots.entries()) {
+    if (slot.kind === "spill" && isPtr(slot.value) && ptrIsAmbiguous(slot.value)) {
+      const clean = sanitizeMultiBasePtr(state, slot.value, arch);
+      if (clean !== slot.value) {
+        state.frame.slots.set(depth, makeSpillSlot(clean, slot.width ?? 8));
+      }
+    }
+  }
+  if (state.frame.callerSlots !== undefined) {
+    for (const [off, entry] of state.frame.callerSlots.entries()) {
+      if (entry.initialized && isPtr(entry.value) && ptrIsAmbiguous(entry.value)) {
+        const clean = sanitizeMultiBasePtr(state, entry.value, arch);
+        if (clean !== entry.value) {
+          state.frame.callerSlots.set(off, { initialized: true, value: clean });
+        }
+      }
+    }
+  }
+}
+
 /** Joins two paths. Null means the stacks disagree, which is a rejection. */
-export function joinState(a: FlowState, b: FlowState): FlowState | null {
+export function joinState(a: FlowState, b: FlowState, arch: ArchDescriptor = DEFAULT_ARCH): FlowState | null {
   if (a.lengthRegion !== b.lengthRegion) {
     return null;
   }
@@ -2901,6 +3018,7 @@ export function joinState(a: FlowState, b: FlowState): FlowState | null {
   const jg = joinNegLenGap(a.negLenGap, b.negLenGap);
   if (jg !== undefined) joined.negLenGap = jg;
   if (a.dfUnknown === true || b.dfUnknown === true) joined.dfUnknown = true;
+  sanitizeMultiBaseState(joined, arch);
   return normalizeState(joined);
 }
 
@@ -3167,7 +3285,7 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
   if (newV.tag === "top" && newV.maxBitWidth !== undefined && effectiveMaxBitWidth(newV) > effectiveMaxBitWidth(oldV)) {
     return topVal(newV.nonZeroWidth);
   }
-  if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
+  if (oldV.tag === "ptr" && newV.tag === "ptr" && subsetPtrBases(oldV, newV)) {
     // Fail closed on loop back edges: never clamp a negative or unbounded pointer offset up to 0.
     if (oldV.offLo < 0 || newV.offLo < 0 || oldV.offHi > MAX_TRACKED || newV.offHi > MAX_TRACKED) {
       return topVal();
@@ -3200,9 +3318,9 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
       offHi,
       rel,
       commonWalks(oldV.walks, newV.walks),
-      oldV.base,
+      newV.base,
       oldV.nullable || newV.nullable,
-      oldV.bases,
+      newV.bases,
       joinPtrAlign(oldV.align, newV.align),
       Math.min(ptrOffAlign(oldV), ptrOffAlign(newV)),
       Math.min(ptrAbsAlign(oldV), ptrAbsAlign(newV)),
@@ -3345,6 +3463,7 @@ export function widenState(
   limit: number = WIDEN_CAP,
   thresholdsByReg: ReadonlyMap<number, WidenThresholds> | null = null,
   maxLenHi: number = profileLengthCap(),
+  arch: ArchDescriptor = DEFAULT_ARCH,
 ): FlowState | null {
   if (oldState.lengthRegion !== incoming.lengthRegion) {
     return null;
@@ -3371,7 +3490,7 @@ export function widenState(
       regs[i] = widenSInt(oldV.lo, oldV.hi, oldV.align, newV, limit, regThresholds, nextLenHi);
     } else if (newV.tag === "top" && newV.maxBitWidth !== undefined && effectiveMaxBitWidth(newV) > effectiveMaxBitWidth(oldV)) {
       regs[i] = topVal(newV.nonZeroWidth);
-    } else if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
+    } else if (oldV.tag === "ptr" && newV.tag === "ptr" && subsetPtrBases(oldV, newV)) {
       regs[i] = newV;
     } else if (newV.tag === "ptr" && (newV.offLo < 0 || newV.offHi > MAX_TRACKED)) {
       regs[i] = topVal();
@@ -3382,7 +3501,7 @@ export function widenState(
   for (let i = 0; i < oldState.regs.length; i++) {
     const oldV = oldState.regs[i] as RegVal;
     const newV = regs[i] as RegVal;
-    if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
+    if (oldV.tag === "ptr" && newV.tag === "ptr" && subsetPtrBases(oldV, newV)) {
       // Fail closed on loop back edges: never clamp a negative or unbounded pointer offset up to 0.
       if (oldV.offLo < 0 || newV.offLo < 0 || oldV.offHi > MAX_TRACKED || newV.offHi > MAX_TRACKED) {
         regs[i] = topVal();
@@ -3418,9 +3537,9 @@ export function widenState(
         offHi,
         rel,
         walks,
-        oldV.base,
+        newV.base,
         oldV.nullable || newV.nullable,
-        oldV.bases,
+        newV.bases,
         joinPtrAlign(oldV.align, newV.align),
         Math.min(ptrOffAlign(oldV), ptrOffAlign(newV)),
         Math.min(ptrAbsAlign(oldV), ptrAbsAlign(newV)),
@@ -3461,6 +3580,7 @@ export function widenState(
   const wg = joinNegLenGap(oldState.negLenGap, incoming.negLenGap);
   if (wg !== undefined) widenedOut.negLenGap = wg;
   if (oldState.dfUnknown === true || incoming.dfUnknown === true) widenedOut.dfUnknown = true;
+  sanitizeMultiBaseState(widenedOut, arch);
   return normalizeState(widenedOut);
 }
 

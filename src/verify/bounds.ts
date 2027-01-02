@@ -73,7 +73,11 @@ import {
   type RegionState,
 } from "./domain.ts";
 import { certifyLoops } from "./loops.ts";
-import { recursiveCycleParticipants, verifyBoundedRecursion } from "./recursion.ts";
+import {
+  recursiveCycleParticipants,
+  verifyBoundedRecursion,
+  type ProvedRecursionEdgeWitness,
+} from "./recursion.ts";
 import {
   discoverJumpTables,
   findArm64RoDataTargetForSpans,
@@ -102,6 +106,9 @@ export type LeafFacts = {
   maxRecursionDepth?: number;
   jumpTables?: number;
   jumpTableTargets?: number[];
+  /** Single-activation own frame high-water mark (set when calls > 0 to separate own frame from cumulative callee stack). */
+  ownFrameBytes?: number;
+  recursionEdgeWitnesses?: readonly ProvedRecursionEdgeWitness[];
 };
 
 export type StructureOk = {
@@ -267,7 +274,7 @@ function walkBounds(
 }
 
 /** The pinned constant segment's address span `[base, end)` after `byteLength` code bytes. */
-function rodataSegment(
+export function rodataSegment(
   contract: RoutineContract | null,
   byteLength: number,
 ): { base: number; end: number; bytes: number; align: number } | null {
@@ -682,7 +689,7 @@ function frameAccessProblem(
 }
 
 /** Validates that every memory access carries valid `requiredAlign` metadata (fail-closed). */
-function checkRequiredAlignMeta(insn: DecodedInsn): string | null {
+export function checkRequiredAlignMeta(insn: DecodedInsn): string | null {
   for (const access of insn.memAccess) {
     if (!isValidRequiredAlign(access.requiredAlign)) {
       return `decoded memory access at offset ${String(insn.offset)} is missing valid requiredAlign metadata`;
@@ -740,7 +747,7 @@ function normalizeMemBaseIndex(
  * Checks architectural alignment requirements (`requiredAlign > 1`) across stack, RIP-relative
  * `rodata`, and pointer memory accesses. Never waived by `mem-bounds` exceptions.
  */
-function checkAccessAlignment(
+export function checkAccessAlignment(
   insn: DecodedInsn,
   state: FlowState,
   profile: LeafProfile,
@@ -863,7 +870,7 @@ function checkAccessAlignment(
   return null;
 }
 
-function checkAccessWithCode(
+export function checkAccessWithCode(
   insn: DecodedInsn,
   state: FlowState,
   profile: LeafProfile,
@@ -1175,6 +1182,7 @@ export type StructureFlow = {
   maxRecursionDepth: number;
   recursiveStackBytes: number;
   recursiveTargetIds: ReadonlySet<string>;
+  recursionEdgeWitnesses: readonly ProvedRecursionEdgeWitness[];
   jumpTables: CertifiedJumpTable[];
   certifiedLeaOffsets: ReadonlySet<number>;
   certifiedLoadOffsets: ReadonlySet<number>;
@@ -1288,7 +1296,7 @@ function buildForeignAbiEntryState(
  * `"stack"`, never nullable, never unknown, never out-of-bounds). Fails closed on any store that
  * could possibly alias the stack frame.
  */
-function isProvablyNonStackDisjointWrite(
+export function isProvablyNonStackDisjointWrite(
   insn: DecodedInsn,
   state: FlowState,
   profile: LeafProfile,
@@ -1620,6 +1628,7 @@ export function structureStates(
   let maxRecursionDepth = 0;
   let recursiveStackBytes = 0;
   let recursiveTargetIds = new Set<string>();
+  let recursionEdgeWitnesses: readonly ProvedRecursionEdgeWitness[] = [];
   if (callCtx !== null && callerCallees.length > 0) {
     const cycleIds = recursiveCycleParticipants(callCtx.callerRangeId, callerCallees, callCtx.targets);
     if (cycleIds.size > 0) {
@@ -1654,6 +1663,7 @@ export function structureStates(
       }
       maxRecursionDepth = recCheck.maxDepth;
       recursiveStackBytes = recCheck.totalStackBytes;
+      recursionEdgeWitnesses = recCheck.edgeWitnesses;
     }
   }
 
@@ -1668,6 +1678,7 @@ export function structureStates(
     maxRecursionDepth,
     recursiveStackBytes,
     recursiveTargetIds,
+    recursionEdgeWitnesses,
     jumpTables: discoveredJt.tables,
     certifiedLeaOffsets,
     certifiedLoadOffsets: discoveredJt.certifiedLoadOffsets,
@@ -2732,7 +2743,7 @@ export function verifyStructure(
  */
 export const OS_STACK_GUARD_PAGE_BYTES = 4096;
 
-function checkStackProbes(
+export function checkStackProbes(
   insns: readonly DecodedInsn[],
   cfg: Cfg,
   states: readonly FlowState[],
@@ -2919,6 +2930,7 @@ function verifyStructureCore(
     };
   }
   let maxStackBytes = 0;
+  let maxOwnFrameBytes = 0;
   let branches = 0;
   let calls = 0;
   const calleeSavedUsed = new Set<string>();
@@ -2936,9 +2948,16 @@ function verifyStructureCore(
     if (frameBytes > maxStackBytes) {
       maxStackBytes = frameBytes;
     }
+    if (frameBytes > maxOwnFrameBytes) {
+      maxOwnFrameBytes = frameBytes;
+    }
     const tailTarget = tailCallTargets.get(insn.offset);
     if (insn.opClass === "call") {
       calls += 1;
+      const ownAtCall = frameBytes + arch.callReturnPushBytes;
+      if (ownAtCall > maxOwnFrameBytes) {
+        maxOwnFrameBytes = ownAtCall;
+      }
       const target = callTargets.get(insn.offset);
       if (target !== undefined && !solved.recursiveTargetIds.has(target.rangeId)) {
         const calleeStack = cumulativeCalleeStackBytes(target, callCtx, calleeStackMemo);
@@ -3145,6 +3164,12 @@ function verifyStructureCore(
     }
     allTargets.sort((a, b) => a - b);
     facts.jumpTableTargets = allTargets;
+  }
+  if (calls > 0) {
+    facts.ownFrameBytes = maxOwnFrameBytes;
+  }
+  if (solved.recursionEdgeWitnesses.length > 0) {
+    facts.recursionEdgeWitnesses = solved.recursionEdgeWitnesses;
   }
   return { ok: true, facts, states, tailCallOffsets: tailSet ?? undefined };
 }
