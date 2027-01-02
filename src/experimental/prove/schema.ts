@@ -2030,6 +2030,7 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "rodata_va",
   "rodata_offset",
   "rodata_bytes",
+  "rodata_pie",
   "rodata_sha256",
   "elf_segment_align",
   "contract_sha256",
@@ -2230,6 +2231,10 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
     !isNullableNonNegInt(objGet(root, "elf_segment_align"))
   ) {
     return { ok: false, code: "receipt-invalid", message: "missing or invalid nullable layout integer field (code_va, rodata_va, rodata_offset, rodata_bytes, elf_segment_align)" };
+  }
+  const rodataPieVal = objGet(root, "rodata_pie");
+  if (rodataPieVal !== null && rodataPieVal.kind !== "null" && rodataPieVal.kind !== "bool") {
+    return { ok: false, code: "receipt-invalid", message: "rodata_pie must be boolean or null when present" };
   }
   if (
     !isNullableSha256(objGet(root, "rodata_sha256")) ||

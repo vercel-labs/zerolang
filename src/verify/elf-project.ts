@@ -28,6 +28,7 @@ import {
 import { loadProject, profileForAbi, projectPath } from "../project/project.ts";
 import {
   MAX_ELF_RANGES,
+  matchStandaloneCpuGate,
   verifyElf,
   type AuthoredRange,
   type CatalogRange,
@@ -128,6 +129,7 @@ function readCatalogRanges(dir: string): CatalogRangesRead {
 export type ElfProjectOptions = {
   layout?: ElfLayout;
   maxBssBytes?: number;
+  maxImageBytes?: number;
   cet?: ElfCetPolicy;
   btiPac?: ElfCetPolicy;
   requireGuardGaps?: boolean;
@@ -146,7 +148,10 @@ export function verifyElfAgainstProject(
   options: ElfProjectOptions = {},
 ): ElfProjectVerdict {
   const layout: ElfLayout = options.layout ?? "envelope";
-  const loaded = loadProject(projectDir);
+  const loaded = loadProject(projectDir, {
+    maxImageBytes: options.maxImageBytes,
+    allowMissingSpecFiles: true,
+  });
   if (loaded.ok === false) {
     return { status: "project", code: loaded.code, message: loaded.message };
   }
@@ -238,6 +243,7 @@ export function verifyElfAgainstProject(
     arch,
     profile: elfProfile ?? undefined,
     maxBssBytes: options.maxBssBytes,
+    maxImageBytes: options.maxImageBytes,
     requireGuardGaps: options.requireGuardGaps,
     cet: options.cet,
     btiPac: options.btiPac,
@@ -277,6 +283,7 @@ export type StandaloneElfVerifyOptions = {
   profile?: string | null;
   allowSyscalls?: string | null;
   maxBssBytes?: number;
+  maxImageBytes?: number;
   cet?: ElfCetPolicy;
   btiPac?: ElfCetPolicy;
   requireGuardGaps?: boolean;
@@ -326,7 +333,11 @@ function trimTrailingTrapPadding(
   const pat = arch.trapPattern;
   const step = pat.length;
   if (step === 0 || cap < step) return cap;
-  const slice = image.slice(start, start + cap);
+  // Skip a matched pinned standalone CPU gate prefix so trailing trap padding after the
+  // authored body is still trimmed accurately even when the gate uses privileged/auxv ops.
+  const gate = matchStandaloneCpuGate(arch, image, start);
+  const decodeBase = gate !== null && gate.bytes.length < cap ? gate.bytes.length : 0;
+  const slice = image.slice(start + decodeBase, start + cap);
   const decoded = decodeForArch(arch, slice);
   if (decoded.ok) {
     // Entire span decoded cleanly as instructions (including any instruction whose last operand
@@ -334,17 +345,17 @@ function trimTrailingTrapPadding(
     return cap;
   }
   const tailStart = decoded.offset;
-  if (tailStart < 0 || tailStart >= cap || (cap - tailStart) % step !== 0) {
+  if (tailStart < 0 || tailStart >= slice.length || (slice.length - tailStart) % step !== 0) {
     return cap;
   }
-  // Trim `[tailStart, cap)` ONLY if every remaining byte from the first refused trap instruction
-  // to the end of the segment matches the architecture's trap-padding pattern verbatim.
-  for (let rel = tailStart; rel < cap; rel++) {
+  // Trim `[tailStart, slice.length)` ONLY if every remaining byte from the first refused trap
+  // instruction to the end of the segment matches the architecture's trap-padding pattern verbatim.
+  for (let rel = tailStart; rel < slice.length; rel++) {
     if ((slice[rel] as number) !== (pat[(rel - tailStart) % step] as number)) {
       return cap;
     }
   }
-  return tailStart;
+  return decodeBase + tailStart;
 }
 
 /**
@@ -572,6 +583,7 @@ export function verifyStandaloneElf(
     arch,
     profile: elfProfile,
     maxBssBytes: options.maxBssBytes,
+    maxImageBytes: options.maxImageBytes,
     requireGuardGaps: options.requireGuardGaps,
     cet: options.cet,
     btiPac: options.btiPac,

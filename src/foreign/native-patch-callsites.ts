@@ -1163,8 +1163,6 @@ export function enumerateDirectCallSites(
     const visitedPerSym: Uint8Array[] = [];
     const sawIndirectBr = new Uint8Array(armExecSyms.length);
     const literalDataVas = new Set<number>();
-    const workSym: number[] = [];
-    const workOff: number[] = [];
 
     for (let i = 0; i < armExecSyms.length; i++) {
       visitedPerSym.push(new Uint8Array(Math.floor(armExecSyms[i]!.sym.size / 4)));
@@ -1187,144 +1185,172 @@ export function enumerateDirectCallSites(
       return -1;
     };
 
-    const enqueueWord = (
-      symIdx: number,
-      off: number,
-      isEntry: boolean,
-    ): { ok: true } | { ok: false; code: string; message: string } => {
-      const e = armExecSyms[symIdx]!;
-      const s = e.sym;
-      if (off < 0 || off + 4 > s.size || (off & 3) !== 0) return { ok: true };
-      const pc = s.vaddr + off;
-      if (pc >= targetVa && pc < targetEnd) return { ok: true };
-      const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
-      const mapKind = arm64MappingKindAt(secMaps, pc);
-      if (mapKind === "d") {
-        if (isEntry) return { ok: true };
-        return {
-          ok: false,
-          code: "call-site-ambiguous-data-exec",
-          message: `reachable AArch64 control flow inside "${s.name}" enters $d data region at ${formatHexVa(pc)}`,
-        };
-      }
-      const vis = visitedPerSym[symIdx]!;
-      const wordIdx = off >>> 2;
-      if (vis[wordIdx] === 0) {
-        vis[wordIdx] = 1;
-        workSym.push(symIdx);
-        workOff.push(off);
-      }
-      return { ok: true };
+    type PendingArmDirectSite = {
+      readonly kind: "b" | "bl";
+      readonly pc: number;
+      readonly foff: number;
+      readonly exp: number[];
     };
+    let pendingDirectSites: PendingArmDirectSite[] = [];
+    let pendingCondSiteVas: number[] = [];
 
-    for (let i = 0; i < armExecSyms.length; i++) {
-      const enq = enqueueWord(i, 0, true);
-      if (enq.ok === false) return enq;
-    }
+    const runArmBfs = (
+      excludedSeedSyms: ReadonlySet<number>,
+    ): { ok: true } | { ok: false; code: string; message: string } => {
+      for (let i = 0; i < visitedPerSym.length; i++) {
+        visitedPerSym[i]!.fill(0);
+      }
+      sawIndirectBr.fill(0);
+      pendingDirectSites = [];
+      pendingCondSiteVas = [];
+      const workSym: number[] = [];
+      const workOff: number[] = [];
 
-    let head = 0;
-    while (head < workSym.length) {
-      const symIdx = workSym[head]!;
-      const off = workOff[head]!;
-      head++;
-      const e = armExecSyms[symIdx]!;
-      const s = e.sym;
-      const pc = s.vaddr + off;
-      if (pc >= targetVa && pc < targetEnd) continue;
-      const foff = e.fileOffset + off;
-      const w = readU32LE(elfBytes, foff);
-      recordArm64LiteralTargets(w, pc, literalDataVas);
-      const cls = classifyArm64Word(w, pc);
-      if (cls.kind === "b" || cls.kind === "bl") {
-        if (cls.target === targetVa) {
-          const exp = [
-            elfBytes[foff] as number,
-            elfBytes[foff + 1] as number,
-            elfBytes[foff + 2] as number,
-            elfBytes[foff + 3] as number,
-          ];
-          const reg = registerSite(cls.kind, pc, foff, 4, exp);
-          if (reg.ok === false) return reg;
-        } else if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
-          const dstIdx = findSymContaining(cls.target);
-          if (dstIdx >= 0) {
-            const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, false);
-            if (enq.ok === false) return enq;
-          }
-        }
-      } else if (cls.kind === "cond") {
-        if (cls.target === targetVa) {
+      const enqueueWord = (
+        symIdx: number,
+        off: number,
+        isEntry: boolean,
+      ): { ok: true } | { ok: false; code: string; message: string } => {
+        const e = armExecSyms[symIdx]!;
+        const s = e.sym;
+        if (off < 0 || off + 4 > s.size || (off & 3) !== 0) return { ok: true };
+        const pc = s.vaddr + off;
+        if (pc >= targetVa && pc < targetEnd) return { ok: true };
+        if (literalDataVas.has(pc)) return { ok: true };
+        const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
+        const mapKind = arm64MappingKindAt(secMaps, pc);
+        if (mapKind === "d") {
+          if (isEntry) return { ok: true };
           return {
             ok: false,
-            code: "call-site-short-branch-unsupported",
-            message: `AArch64 conditional branch at ${formatHexVa(pc)} targets ${formatHexVa(targetVa)} and cannot be retargeted to new segment`,
+            code: "call-site-ambiguous-data-exec",
+            message: `reachable AArch64 control flow inside "${s.name}" enters $d data region at ${formatHexVa(pc)}`,
           };
         }
-        if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
-          const dstIdx = findSymContaining(cls.target);
-          if (dstIdx >= 0) {
-            const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, false);
-            if (enq.ok === false) return enq;
-          }
+        const vis = visitedPerSym[symIdx]!;
+        const wordIdx = off >>> 2;
+        if (vis[wordIdx] === 0) {
+          vis[wordIdx] = 1;
+          workSym.push(symIdx);
+          workOff.push(off);
         }
-      } else if (cls.kind === "indirect-br") {
-        sawIndirectBr[symIdx] = 1;
-      }
-      if (cls.fallsThrough && off + 8 <= s.size) {
-        const enq = enqueueWord(symIdx, off + 4, false);
+        return { ok: true };
+      };
+
+      for (let i = 0; i < armExecSyms.length; i++) {
+        if (excludedSeedSyms.has(i)) continue;
+        const enq = enqueueWord(i, 0, true);
         if (enq.ok === false) return enq;
       }
-    }
 
-    // For every function symbol:
-    //   - If `$x`/`$d` mapping symbols cover the function, scan unvisited `$x` words as proven
-    //     code (catching switch-table targets and exception landing pads even without an indirect
-    //     `br`) while skipping `$d` words and `ldr (literal)` targets as proven data.
-    //   - Otherwise, if the function executed an indirect `br` without `$x`/`$d` mapping symbols,
-    //     fail closed if any unvisited non-literal word looks like a branch to `targetVa`,
-    //     because we cannot prove whether it is a jump-table target block or inline data.
-    for (let i = 0; i < armExecSyms.length; i++) {
-      const e = armExecSyms[i]!;
-      const s = e.sym;
-      const vis = visitedPerSym[i]!;
-      const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
-      const hasMapsForSym = secMaps !== null && arm64MappingKindAt(secMaps, s.vaddr) !== null;
-      if (!hasMapsForSym && sawIndirectBr[i] === 0) continue;
-      for (let off = 0; off + 4 <= s.size; off += 4) {
-        if (vis[off >>> 2] !== 0) continue;
+      let head = 0;
+      while (head < workSym.length) {
+        const symIdx = workSym[head]!;
+        const off = workOff[head]!;
+        head++;
+        const e = armExecSyms[symIdx]!;
+        const s = e.sym;
         const pc = s.vaddr + off;
         if (pc >= targetVa && pc < targetEnd) continue;
+        if (literalDataVas.has(pc)) continue;
         const foff = e.fileOffset + off;
         const w = readU32LE(elfBytes, foff);
-        if (hasMapsForSym) {
-          if (arm64MappingKindAt(secMaps, pc) !== "x" || literalDataVas.has(pc)) continue;
-          const cls = classifyArm64Word(w, pc);
-          if ((cls.kind === "b" || cls.kind === "bl") && cls.target === targetVa) {
+        recordArm64LiteralTargets(w, pc, literalDataVas);
+        const cls = classifyArm64Word(w, pc);
+        if (cls.kind === "b" || cls.kind === "bl") {
+          if (cls.target === targetVa) {
             const exp = [
               elfBytes[foff] as number,
               elfBytes[foff + 1] as number,
               elfBytes[foff + 2] as number,
               elfBytes[foff + 3] as number,
             ];
-            const reg = registerSite(cls.kind, pc, foff, 4, exp);
-            if (reg.ok === false) return reg;
-          } else if (cls.kind === "cond" && cls.target === targetVa) {
-            return {
-              ok: false,
-              code: "call-site-short-branch-unsupported",
-              message: `AArch64 conditional branch at ${formatHexVa(pc)} targets ${formatHexVa(targetVa)} and cannot be retargeted to new segment`,
-            };
+            pendingDirectSites.push({ kind: cls.kind, pc, foff, exp });
+          } else if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
+            const dstIdx = findSymContaining(cls.target);
+            if (dstIdx >= 0) {
+              const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, false);
+              if (enq.ok === false) return enq;
+            }
           }
-        } else {
-          if (literalDataVas.has(pc)) continue;
-          const cls = classifyArm64Word(w, pc);
-          if ((cls.kind === "b" || cls.kind === "bl" || cls.kind === "cond") && cls.target === targetVa) {
-            return {
-              ok: false,
-              code: "call-site-ambiguous-indirect-cfg",
-              message: `AArch64 function "${s.name}" contains an indirect branch without $x/$d mapping symbols, leaving potential call site at ${formatHexVa(pc)} ambiguous`,
-            };
+        } else if (cls.kind === "cond") {
+          if (cls.target === targetVa) {
+            pendingCondSiteVas.push(pc);
+          } else if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
+            const dstIdx = findSymContaining(cls.target);
+            if (dstIdx >= 0) {
+              const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, false);
+              if (enq.ok === false) return enq;
+            }
           }
+        } else if (cls.kind === "indirect-br") {
+          sawIndirectBr[symIdx] = 1;
+        }
+        if (cls.fallsThrough && off + 8 <= s.size) {
+          const enq = enqueueWord(symIdx, off + 4, false);
+          if (enq.ok === false) return enq;
+        }
+      }
+      return { ok: true };
+    };
+
+    const excludedSeedSyms = new Set<number>();
+    const firstBfs = runArmBfs(excludedSeedSyms);
+    if (firstBfs.ok === false) return firstBfs;
+    // If any STT_FUNC symbol entry aliases a word discovered as an `ldr (literal)` target,
+    // exclude those literal-alias seeds and rerun reachability so data words never seed edges
+    // or call sites.
+    for (let i = 0; i < armExecSyms.length; i++) {
+      if (literalDataVas.has(armExecSyms[i]!.sym.vaddr)) {
+        excludedSeedSyms.add(i);
+      }
+    }
+    if (excludedSeedSyms.size > 0) {
+      const rerunBfs = runArmBfs(excludedSeedSyms);
+      if (rerunBfs.ok === false) return rerunBfs;
+    }
+
+    // Register reachable call sites, excluding any word known to be an `ldr (literal)` target.
+    for (let i = 0; i < pendingDirectSites.length; i++) {
+      const ps = pendingDirectSites[i]!;
+      if (literalDataVas.has(ps.pc)) continue;
+      const reg = registerSite(ps.kind, ps.pc, ps.foff, 4, ps.exp);
+      if (reg.ok === false) return reg;
+    }
+    for (let i = 0; i < pendingCondSiteVas.length; i++) {
+      const pc = pendingCondSiteVas[i] as number;
+      if (literalDataVas.has(pc)) continue;
+      return {
+        ok: false,
+        code: "call-site-short-branch-unsupported",
+        message: `AArch64 conditional branch at ${formatHexVa(pc)} targets ${formatHexVa(targetVa)} and cannot be retargeted to new segment`,
+      };
+    }
+
+    // Never trust `$x` mapping symbols to approve unvisited words as call sites: only instructions
+    // proved reachable by the CFG traversal above may be registered. If a function executed an
+    // indirect `br`, fail closed whenever any unvisited word not proven to be data (`$d` mapping
+    // symbol or reachable `ldr (literal)` target) encodes a branch to `targetVa`.
+    for (let i = 0; i < armExecSyms.length; i++) {
+      if (sawIndirectBr[i] === 0) continue;
+      const e = armExecSyms[i]!;
+      const s = e.sym;
+      const vis = visitedPerSym[i]!;
+      const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
+      for (let off = 0; off + 4 <= s.size; off += 4) {
+        if (vis[off >>> 2] !== 0) continue;
+        const pc = s.vaddr + off;
+        if (pc >= targetVa && pc < targetEnd) continue;
+        if (arm64MappingKindAt(secMaps, pc) === "d" || literalDataVas.has(pc)) continue;
+        const foff = e.fileOffset + off;
+        const w = readU32LE(elfBytes, foff);
+        const cls = classifyArm64Word(w, pc);
+        if ((cls.kind === "b" || cls.kind === "bl" || cls.kind === "cond") && cls.target === targetVa) {
+          return {
+            ok: false,
+            code: "call-site-ambiguous-indirect-cfg",
+            message: `AArch64 function "${s.name}" contains an indirect branch leaving unvisited potential call site at ${formatHexVa(pc)} ambiguous`,
+          };
         }
       }
     }

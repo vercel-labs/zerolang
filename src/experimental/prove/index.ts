@@ -378,6 +378,7 @@ export {
   verifySideChannelWasm64,
   verifySideChannelWasm64Threads,
   wasmFuncBodySha256,
+  wasmFuncClosureSha256,
   type Wasm64CtModelId,
   type WasmCalleeSideChannelSummary,
   type WasmCtModelId,
