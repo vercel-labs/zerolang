@@ -18,12 +18,21 @@ import type { LeafProfile } from "./isa-profile.ts";
 
 export type LoopVerdict = { ok: true; loops: number } | { ok: false; violation: Violation };
 
+export type LoopBoundsVerdict =
+  | { ok: true; headerBounds: Map<number, number> }
+  | { ok: false; code: string; message: string; offset: number | null; bytesHex: string | null };
+
 type Step = {
   sign: 1 | -1;
   delta: number | null;
   checkedBounds: boolean;
   bitmaskDrain?: boolean;
+  bitmaskWidth?: 32 | 64;
   shiftDrainWidth?: 32 | 64;
+  shiftDrainEff?: number;
+  minAbsDelta?: number;
+  lslShift?: number;
+  constTransition?: boolean;
 };
 
 type Refusal = { code: string; offset: number; bytesHex: string; message: string };
@@ -88,7 +97,14 @@ function arm64DirectStep(
     const eff = w === 32 ? insn.immediate & 31 : insn.immediate & 63;
     const nz = effectiveNonZeroWidth(value);
     if (eff > 0 && ((isInt(value) && value.lo >= 1) || (nz !== undefined && nz <= w))) {
-      return { sign: -1, delta: null, checkedBounds: true, bitmaskDrain: true, shiftDrainWidth: w };
+      return {
+        sign: -1,
+        delta: null,
+        checkedBounds: true,
+        bitmaskDrain: true,
+        shiftDrainWidth: w,
+        shiftDrainEff: eff,
+      };
     }
   }
   if (!isInt(value)) {
@@ -113,10 +129,10 @@ function arm64DirectStep(
     imm <= maxBound
   ) {
     if (value.hi < imm) {
-      return { sign: 1, delta: null, checkedBounds: true };
+      return { sign: 1, delta: null, checkedBounds: true, constTransition: true };
     }
     if (value.lo > imm) {
-      return { sign: -1, delta: null, checkedBounds: true };
+      return { sign: -1, delta: null, checkedBounds: true, constTransition: true };
     }
     return null;
   }
@@ -130,14 +146,22 @@ function arm64DirectStep(
   if (insn.srcReg2 === null && !insn.operandModifier && imm !== null && imm >= 1 && imm <= 31) {
     if (insn.opName === "lsr") {
       if (value.lo >= 1) {
-        return { sign: -1, delta: null, checkedBounds: true };
+        const w: 32 | 64 = insn.opWidth === 32 ? 32 : 64;
+        return {
+          sign: -1,
+          delta: null,
+          checkedBounds: true,
+          bitmaskDrain: true,
+          shiftDrainWidth: w,
+          shiftDrainEff: imm,
+        };
       }
       return null;
     }
     if (insn.opName === "lsl") {
       const factor = Math.pow(2, imm);
       if (value.lo >= 1 && value.hi <= Math.floor(maxBound / factor)) {
-        return { sign: 1, delta: null, checkedBounds: true };
+        return { sign: 1, delta: null, checkedBounds: true, lslShift: imm };
       }
       return null;
     }
@@ -148,13 +172,13 @@ function arm64DirectStep(
     if ((insn.opName === "add" || insn.opName === "adds") && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
       if (imm > 0 && value.hi + imm > maxBound) return null;
       if (imm < 0 && value.lo + imm < 0) return null;
-      return { sign: imm > 0 ? 1 : -1, delta: imm, checkedBounds: true };
+      return { sign: imm > 0 ? 1 : -1, delta: imm, checkedBounds: true, minAbsDelta: Math.abs(imm) };
     }
     if ((insn.opName === "sub" || insn.opName === "subs") && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
       const d = -imm;
       if (d > 0 && value.hi + d > maxBound) return null;
       if (d < 0 && value.lo + d < 0) return null;
-      return { sign: d > 0 ? 1 : -1, delta: d, checkedBounds: true };
+      return { sign: d > 0 ? 1 : -1, delta: d, checkedBounds: true, minAbsDelta: Math.abs(d) };
     }
     return null;
   }
@@ -171,13 +195,13 @@ function arm64DirectStep(
     }
     if (insn.opName === "add" || insn.opName === "adds") {
       if (value.hi + rhs.hi <= maxBound) {
-        return { sign: 1, delta: null, checkedBounds: true };
+        return { sign: 1, delta: null, checkedBounds: true, minAbsDelta: rhs.lo };
       }
       return null;
     }
     if (insn.opName === "sub" || insn.opName === "subs") {
       if (value.lo - rhs.hi >= 0) {
-        return { sign: -1, delta: null, checkedBounds: true };
+        return { sign: -1, delta: null, checkedBounds: true, minAbsDelta: rhs.lo };
       }
       return null;
     }
@@ -260,7 +284,13 @@ function stepOf(
   ) {
     const reqSub = insn.opWidth === 32 ? "low32" : "full64";
     if (insn.dstSubReg === reqSub && insn.srcSubReg === reqSub) {
-      return { sign: -1, delta: null, checkedBounds: true, bitmaskDrain: true };
+      return {
+        sign: -1,
+        delta: null,
+        checkedBounds: true,
+        bitmaskDrain: true,
+        bitmaskWidth: insn.opWidth === 32 ? 32 : 64,
+      };
     }
   }
   // Bitmask drain (`lea tmp, [reg - 1]; and reg, tmp`): for any unsigned integer
@@ -298,7 +328,13 @@ function stepOf(
     ) {
       const access = prev.memAccess[0]!;
       if (access.index === null && access.base !== null && archNormalizeReg(arch, access.base) === reg && access.disp === -1) {
-        return { sign: -1, delta: null, checkedBounds: true, bitmaskDrain: true };
+        return {
+          sign: -1,
+          delta: null,
+          checkedBounds: true,
+          bitmaskDrain: true,
+          bitmaskWidth: insn.opWidth === 32 ? 32 : 64,
+        };
       }
     }
   }
@@ -316,7 +352,14 @@ function stepOf(
     const eff = w === 32 ? insn.immediate & 31 : insn.immediate & 63;
     const nz = effectiveNonZeroWidth(value);
     if (insn.dstSubReg === reqSub && eff > 0 && ((isInt(value) && value.lo >= 1) || (nz !== undefined && nz <= w))) {
-      return { sign: -1, delta: null, checkedBounds: true, bitmaskDrain: true, shiftDrainWidth: w };
+      return {
+        sign: -1,
+        delta: null,
+        checkedBounds: true,
+        bitmaskDrain: true,
+        shiftDrainWidth: w,
+        shiftDrainEff: eff,
+      };
     }
   }
   const isWide =
@@ -358,11 +401,17 @@ function insnWrites(insn: DecodedInsn, callTargets: ReadonlyMap<number, CallTarg
   return insn.writesRegs;
 }
 
+type HeaderCertResult = { ok: true; bound: number | null } | { ok: false; refusal: Refusal };
+
 /**
  * Tries to certify all back edges of one loop header jointly with one common induction
  * register `reg`. Every write to `reg` across the union of the header's loop bodies must
  * move `reg` by a nonzero constant step in the same direction without wrap or underflow,
  * and every back edge must have a single dominating update and a bounded value.
+ *
+ * When certification succeeds, also derives a sound finite iteration upper bound directly
+ * from the certified ranking measure (LLVM `ScalarEvolution::computeBackedgeTakenCount`
+ * and Gulwani SPEED POPL 2009 linear ranking-function bound synthesis).
  */
 function certifyHeaderWith(
   insns: readonly DecodedInsn[],
@@ -374,11 +423,19 @@ function certifyHeaderWith(
   reg: string,
   callTargets: ReadonlyMap<number, CallTarget> | null,
   arch: ArchDescriptor,
-): Refusal | null {
+): HeaderCertResult {
   let commonSign = 0;
   let allBitmaskDrain = true;
+  let maxBitmaskWidth = 0;
   let shiftDrainWidth: 32 | 64 | null = null;
   let allShiftDrain = true;
+  let minShiftEff = Number.POSITIVE_INFINITY;
+  let allLsl = true;
+  let minLslShift = Number.POSITIVE_INFINITY;
+  let allConstTransition = true;
+  let minStep = Number.POSITIVE_INFINITY;
+  let updateMinLo = Number.POSITIVE_INFINITY;
+  let updateMaxHi = Number.NEGATIVE_INFINITY;
   const regIdx = archGprIndex(arch, reg);
 
   // Every write to `reg` anywhere in the union body must be a constant step in the same
@@ -409,59 +466,87 @@ function certifyHeaderWith(
       callTargets,
     );
     if (step === null) {
-      return refuse(insn, "the counter update is not inc, dec, add, sub, or lea with a nonzero constant step");
+      return { ok: false, refusal: refuse(insn, "the counter update is not inc, dec, add, sub, or lea with a nonzero constant step") };
     }
     if (step.bitmaskDrain !== true) {
       allBitmaskDrain = false;
+    } else if (step.bitmaskWidth !== undefined && step.bitmaskWidth > maxBitmaskWidth) {
+      maxBitmaskWidth = step.bitmaskWidth;
     }
-    if (step.shiftDrainWidth === undefined) {
+    if (step.shiftDrainWidth === undefined || step.shiftDrainEff === undefined || step.shiftDrainEff < 1) {
       allShiftDrain = false;
-    } else if (shiftDrainWidth === null) {
-      shiftDrainWidth = step.shiftDrainWidth;
-    } else if (shiftDrainWidth !== step.shiftDrainWidth) {
-      allShiftDrain = false;
+    } else {
+      if (shiftDrainWidth === null) {
+        shiftDrainWidth = step.shiftDrainWidth;
+      } else if (shiftDrainWidth !== step.shiftDrainWidth) {
+        allShiftDrain = false;
+      }
+      if (step.shiftDrainEff < minShiftEff) {
+        minShiftEff = step.shiftDrainEff;
+      }
+    }
+    if (step.lslShift === undefined || step.lslShift < 1) {
+      allLsl = false;
+    } else if (step.lslShift < minLslShift) {
+      minLslShift = step.lslShift;
+    }
+    if (step.constTransition !== true) {
+      allConstTransition = false;
+    }
+    const absDelta =
+      step.minAbsDelta !== undefined
+        ? step.minAbsDelta
+        : step.delta !== null
+          ? Math.abs(step.delta)
+          : 1;
+    if (absDelta < minStep) {
+      minStep = absDelta;
     }
     const sign = step.sign;
     if (commonSign === 0) {
       commonSign = sign;
     } else if (commonSign !== sign) {
-      return refuse(insn, "the counter moves in opposite directions across loop paths, so it can oscillate");
+      return { ok: false, refusal: refuse(insn, "the counter moves in opposite directions across loop paths, so it can oscillate") };
     }
     const before = states[index] as FlowState;
     const beforeValue = before.regs[regIdx] as RegVal;
     if (step.shiftDrainWidth !== undefined) {
       const nz = effectiveNonZeroWidth(beforeValue);
       if (!(isInt(beforeValue) && beforeValue.lo >= 1) && !(nz !== undefined && nz <= step.shiftDrainWidth)) {
-        return refuse(insn, "the shift-drain counter is not proven nonzero at its update");
+        return { ok: false, refusal: refuse(insn, "the shift-drain counter is not proven nonzero at its update") };
       }
       continue;
     }
     if (isSInt(beforeValue)) {
+      if (beforeValue.lo < updateMinLo) updateMinLo = beforeValue.lo;
+      if (beforeValue.hi > updateMaxHi) updateMaxHi = beforeValue.hi;
       if (!step.checkedBounds && step.delta !== null) {
         if (step.delta > 0 && beforeValue.hi + step.delta > sintMax(beforeValue.width)) {
-          return refuse(insn, "the signed counter can overflow at its update");
+          return { ok: false, refusal: refuse(insn, "the signed counter can overflow at its update") };
         }
         if (step.delta < 0 && beforeValue.lo + step.delta < sintMin(beforeValue.width)) {
-          return refuse(insn, "the signed counter can underflow at its update");
+          return { ok: false, refusal: refuse(insn, "the signed counter can underflow at its update") };
         }
       }
     } else if (isInt(beforeValue)) {
+      if (beforeValue.lo < updateMinLo) updateMinLo = beforeValue.lo;
+      if (beforeValue.hi > updateMaxHi) updateMaxHi = beforeValue.hi;
       if (!step.checkedBounds && step.delta !== null) {
         if (step.delta > 0 && beforeValue.hi + step.delta > MAX_TRACKED) {
-          return refuse(insn, "the counter can wrap at its update");
+          return { ok: false, refusal: refuse(insn, "the counter can wrap at its update") };
         }
         if (step.delta < 0 && beforeValue.lo + step.delta < 0) {
-          return refuse(insn, "the counter can underflow at its update");
+          return { ok: false, refusal: refuse(insn, "the counter can underflow at its update") };
         }
       }
     } else {
-      return refuse(insn, "the counter has no bounded value at its update, so a wrap cannot be ruled out");
+      return { ok: false, refusal: refuse(insn, "the counter has no bounded value at its update, so a wrap cannot be ruled out") };
     }
   }
 
   if (commonSign === 0) {
     const firstBack = insns[(headerLoops[0] as NaturalLoop).back] as DecodedInsn;
-    return refuse(firstBack, "the loop body does not update the counter");
+    return { ok: false, refusal: refuse(firstBack, "the loop body does not update the counter") };
   }
 
   // Every back edge of the header must be dominated by its single counter update in its
@@ -480,17 +565,20 @@ function certifyHeaderWith(
     }
     const backInsn = insns[loop.back] as DecodedInsn;
     if (bodyWrites !== 1 || updateIndex < 0) {
-      return refuse(backInsn, "the loop body does not write the counter exactly once on this back edge");
+      return { ok: false, refusal: refuse(backInsn, "the loop body does not write the counter exactly once on this back edge") };
     }
     const updateInsn = insns[updateIndex] as DecodedInsn;
     if (!dominates(cfg, updateIndex, loop.back)) {
-      return refuse(updateInsn, "a path reaches the back edge without the counter update");
+      return { ok: false, refusal: refuse(updateInsn, "a path reaches the back edge without the counter update") };
     }
 
     const applied = applyInsn(states[loop.back] as FlowState, backInsn, profile, callTargets);
     if (applied.ok === false) {
       const problem = applied.violation;
-      return { code: problem.code, offset: problem.offset, bytesHex: problem.bytesHex, message: problem.message };
+      return {
+        ok: false,
+        refusal: { code: problem.code, offset: problem.offset, bytesHex: problem.bytesHex, message: problem.message },
+      };
     }
     let backState: FlowState | null = applied.state;
     if (backInsn.opClass === "jcc" && backInsn.condition !== null) {
@@ -504,32 +592,76 @@ function certifyHeaderWith(
       if ((isInt(backValue) && backValue.lo >= 1) || (nz !== undefined && nz <= shiftDrainWidth)) {
         continue;
       }
-      return refuse(
-        backInsn,
-        "the shift-drain counter is not proven nonzero on the back edge, so termination cannot be established",
-      );
+      return {
+        ok: false,
+        refusal: refuse(
+          backInsn,
+          "the shift-drain counter is not proven nonzero on the back edge, so termination cannot be established",
+        ),
+      };
     }
     if (backValue !== null && isSInt(backValue)) {
       if (backValue.lo < -profile.widenCap || backValue.hi > profile.widenCap) {
-        return refuse(backInsn, "the signed counter is not bounded by a guard on the path to the back edge, so the loop need not terminate");
+        return {
+          ok: false,
+          refusal: refuse(backInsn, "the signed counter is not bounded by a guard on the path to the back edge, so the loop need not terminate"),
+        };
       }
       continue;
     }
     if (backValue === null || !isInt(backValue)) {
-      return refuse(
-        backInsn,
-        "the counter has no bounded value on the back edge, so the branch cannot be shown to depend on progress",
-      );
+      return {
+        ok: false,
+        refusal: refuse(
+          backInsn,
+          "the counter has no bounded value on the back edge, so the branch cannot be shown to depend on progress",
+        ),
+      };
     }
     if (commonSign > 0 && backValue.hi > profile.widenCap) {
-      return refuse(backInsn, "the counter is not bounded by a guard on the path to the back edge, so the loop need not terminate");
+      return {
+        ok: false,
+        refusal: refuse(backInsn, "the counter is not bounded by a guard on the path to the back edge, so the loop need not terminate"),
+      };
     }
     const maxDecreasing = allBitmaskDrain ? 0xffffffff : profile.widenCap;
     if (commonSign < 0 && (backValue.lo < 0 || backValue.hi > maxDecreasing)) {
-      return refuse(backInsn, "the decreasing counter is not bounded on the back edge, so the loop need not terminate");
+      return {
+        ok: false,
+        refusal: refuse(backInsn, "the decreasing counter is not bounded on the back edge, so the loop need not terminate"),
+      };
     }
   }
-  return null;
+
+  let bound: number | null = null;
+  if (allShiftDrain && shiftDrainWidth !== null && Number.isFinite(minShiftEff) && minShiftEff >= 1) {
+    bound = Math.ceil(shiftDrainWidth / minShiftEff) + 1;
+  } else if (allBitmaskDrain && maxBitmaskWidth > 0) {
+    bound = maxBitmaskWidth + 1;
+  } else if (allConstTransition) {
+    bound = 2;
+  } else if (
+    allLsl &&
+    Number.isFinite(minLslShift) &&
+    minLslShift >= 1 &&
+    Number.isFinite(updateMinLo) &&
+    updateMinLo >= 1 &&
+    updateMaxHi >= updateMinLo
+  ) {
+    bound = Math.floor(Math.log2(updateMaxHi / updateMinLo) / minLslShift) + 1;
+  } else if (
+    Number.isFinite(updateMinLo) &&
+    Number.isFinite(updateMaxHi) &&
+    updateMinLo <= updateMaxHi &&
+    Number.isFinite(minStep) &&
+    minStep >= 1
+  ) {
+    const trips = Math.floor((updateMaxHi - updateMinLo) / minStep) + 1;
+    if (Number.isSafeInteger(trips) && trips >= 1 && trips <= MAX_TRACKED) {
+      bound = trips;
+    }
+  }
+  return { ok: true, bound };
 }
 
 /**
@@ -648,18 +780,30 @@ function certifyLookaheadHeader(
   reg: string,
   callTargets: ReadonlyMap<number, CallTarget> | null,
   arch: ArchDescriptor,
-): Refusal | null {
+): HeaderCertResult {
   const regIdx = archGprIndex(arch, reg);
+  let minLo = Number.POSITIVE_INFINITY;
+  let maxHi = Number.NEGATIVE_INFINITY;
+  let minStep = Number.POSITIVE_INFINITY;
   for (const loop of headerLoops) {
     const matched = matchLookaheadCompareStep(insns, cfg, states, loop, reg, arch, callTargets);
     if (matched === null) {
-      return refuse(insns[loop.back] as DecodedInsn, "lookahead induction pattern does not match");
+      return { ok: false, refusal: refuse(insns[loop.back] as DecodedInsn, "lookahead induction pattern does not match") };
     }
+    const before = (states[matched.leaIdx] as FlowState).regs[regIdx] as RegVal;
+    if (isInt(before)) {
+      if (before.lo < minLo) minLo = before.lo;
+      if (before.hi > maxHi) maxHi = before.hi;
+    }
+    if (matched.step < minStep) minStep = matched.step;
     const backInsn = insns[loop.back] as DecodedInsn;
     const applied = applyInsn(states[loop.back] as FlowState, backInsn, profile, callTargets);
     if (applied.ok === false) {
       const problem = applied.violation;
-      return { code: problem.code, offset: problem.offset, bytesHex: problem.bytesHex, message: problem.message };
+      return {
+        ok: false,
+        refusal: { code: problem.code, offset: problem.offset, bytesHex: problem.bytesHex, message: problem.message },
+      };
     }
     let backState: FlowState | null = applied.state;
     if (backInsn.opClass === "jcc" && backInsn.condition !== null) {
@@ -669,10 +813,17 @@ function certifyLookaheadHeader(
     }
     const backValue = backState === null ? null : (backState.regs[regIdx] as RegVal);
     if (backValue === null || !isInt(backValue) || backValue.hi > profile.widenCap) {
-      return refuse(backInsn, "the lookahead counter is not bounded on the back edge");
+      return { ok: false, refusal: refuse(backInsn, "the lookahead counter is not bounded on the back edge") };
     }
   }
-  return null;
+  let bound: number | null = null;
+  if (Number.isFinite(minLo) && Number.isFinite(maxHi) && minLo <= maxHi && Number.isFinite(minStep) && minStep >= 1) {
+    const trips = Math.floor((maxHi - minLo) / minStep) + 1;
+    if (Number.isSafeInteger(trips) && trips >= 1 && trips <= MAX_TRACKED) {
+      bound = trips;
+    }
+  }
+  return { ok: true, bound };
 }
 
 export function certifyLoops(
@@ -766,7 +917,7 @@ export function certifyLoops(
       let lookaheadOk = false;
       for (const name of arch.loopRankRegs) {
         if (name === profile.stackReg) continue;
-        if (certifyLookaheadHeader(insns, cfg, states, profile, headerLoops, name, callTargets, arch) === null) {
+        if (certifyLookaheadHeader(insns, cfg, states, profile, headerLoops, name, callTargets, arch).ok) {
           lookaheadOk = true;
           break;
         }
@@ -789,7 +940,7 @@ export function certifyLoops(
 
     let lastRefusal: Refusal | null = null;
     for (const candidate of candidates) {
-      const refusal = certifyHeaderWith(
+      const res = certifyHeaderWith(
         insns,
         cfg,
         states,
@@ -800,15 +951,15 @@ export function certifyLoops(
         callTargets,
         arch,
       );
-      if (refusal === null) {
+      if (res.ok) {
         lastRefusal = null;
         break;
       }
       lastRefusal = {
-        code: refusal.code,
-        offset: refusal.offset,
-        bytesHex: refusal.bytesHex,
-        message: `counter ${candidate}: ${refusal.message}`,
+        code: res.refusal.code,
+        offset: res.refusal.offset,
+        bytesHex: res.refusal.bytesHex,
+        message: `counter ${candidate}: ${res.refusal.message}`,
       };
     }
 
@@ -817,7 +968,7 @@ export function certifyLoops(
       let lookaheadOk = false;
       for (const name of arch.loopRankRegs) {
         if (name === profile.stackReg) continue;
-        if (certifyLookaheadHeader(insns, cfg, states, profile, headerLoops, name, callTargets, arch) === null) {
+        if (certifyLookaheadHeader(insns, cfg, states, profile, headerLoops, name, callTargets, arch).ok) {
           lookaheadOk = true;
           break;
         }
@@ -839,4 +990,92 @@ export function certifyLoops(
   }
 
   return { ok: true, loops: cfg.loops.length };
+}
+
+/**
+ * Proves a sound finite per-header iteration upper bound for every natural loop in `cfg`,
+ * using the exact same induction-variable, shift-drain, bitmask-drain, signed-counter,
+ * ARM64 3-operand (`add`/`adds`/`sub`/`subs`, register-step, single-hop `mov`), and
+ * lookahead certification rules as `certifyLoops`. Fails closed if any header lacks a
+ * proven finite bound in `[1, MAX_TRACKED]`.
+ */
+export function proveLoopIterationBounds(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  states: readonly FlowState[],
+  profile: LeafProfile,
+  callTargets: ReadonlyMap<number, CallTarget> | null = null,
+): LoopBoundsVerdict {
+  const headers: number[] = [];
+  const byHeader = new Map<number, NaturalLoop[]>();
+  for (const loop of cfg.loops) {
+    let list = byHeader.get(loop.header);
+    if (list === undefined) {
+      list = [];
+      byHeader.set(loop.header, list);
+      headers.push(loop.header);
+    }
+    list.push(loop);
+  }
+
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const headerBounds = new Map<number, number>();
+
+  for (const header of headers) {
+    const headerLoops = byHeader.get(header) as NaturalLoop[];
+    const unionBody: number[] = [];
+    for (const loop of headerLoops) {
+      for (const index of loop.body) {
+        if (unionBody.indexOf(index) < 0) {
+          unionBody.push(index);
+        }
+      }
+    }
+
+    let bestBound: number | null = null;
+    for (const name of arch.loopRankRegs) {
+      if (name === profile.stackReg) continue;
+      let fitsAll = true;
+      for (const loop of headerLoops) {
+        let count = 0;
+        for (const index of loop.body) {
+          const insn = insns[index] as DecodedInsn;
+          for (const written of insnWrites(insn, callTargets)) {
+            if (written === name) {
+              count += 1;
+            }
+          }
+        }
+        if (count !== 1) {
+          fitsAll = false;
+          break;
+        }
+      }
+      if (fitsAll) {
+        const res = certifyHeaderWith(insns, cfg, states, profile, headerLoops, unionBody, name, callTargets, arch);
+        if (res.ok && res.bound !== null && (bestBound === null || res.bound < bestBound)) {
+          bestBound = res.bound;
+        }
+      } else {
+        const la = certifyLookaheadHeader(insns, cfg, states, profile, headerLoops, name, callTargets, arch);
+        if (la.ok && la.bound !== null && (bestBound === null || la.bound < bestBound)) {
+          bestBound = la.bound;
+        }
+      }
+    }
+
+    if (bestBound === null) {
+      const hInsn = insns[header] as DecodedInsn;
+      return {
+        ok: false,
+        code: "contract-inference-failed",
+        message: "cannot prove a sound finite max_iterations bound for loop at offset " + String(hInsn.offset),
+        offset: hInsn.offset,
+        bytesHex: hInsn.bytesHex,
+      };
+    }
+    headerBounds.set(header, bestBound);
+  }
+
+  return { ok: true, headerBounds };
 }
