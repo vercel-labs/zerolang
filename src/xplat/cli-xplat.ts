@@ -65,6 +65,7 @@ import {
   type AppImageFormat,
 } from "./app-image.ts";
 import {
+  APP_PAYLOAD_MAX_CORE_BYTES,
   APP_PAYLOAD_MAX_RODATA_BYTES,
   APP_SUB_OP_BITS,
   packAppPayloadV1,
@@ -2206,7 +2207,7 @@ function parseAppCoreFile(
   filePath: string,
   isa: "x86_64" | "aarch64",
 ): { readonly ok: true; readonly bytes: number[] } | { readonly ok: false; readonly code: string; readonly message: string } {
-  const rd = readRegularBoundedFile(filePath, 2 * 1024 * 1024, "core");
+  const rd = readRegularBoundedFile(filePath, 4 * APP_PAYLOAD_MAX_CORE_BYTES, "core");
   if (!rd.ok) return rd;
   const raw = Buffer.from(rd.bytes).toString("utf8");
   const parsed = parseHexInput(raw);
@@ -2625,7 +2626,7 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
   const packed = packAppPayloadV1({
     isa: spec.isa,
     coreBytes: coreParsed.bytes,
-    rodataBytes: Array.from(rodataRes.bytes),
+    rodataBytes: rodataRes.bytes,
     allowedSlotIndices: slotsRes.indices,
     allowedSubOpMask: subOpsRes.mask,
     ftzDaz,
@@ -2983,7 +2984,7 @@ export function runXplatAppVerifyImageCommand(args: readonly string[]): XplatCli
   const packed = packAppPayloadV1({
     isa: spec.isa,
     coreBytes: coreParsed.bytes,
-    rodataBytes: Array.from(rodataRes.bytes),
+    rodataBytes: rodataRes.bytes,
     allowedSlotIndices: slotsRes.indices,
     allowedSubOpMask: subOpsRes.mask,
     ftzDaz,
@@ -3232,7 +3233,7 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
   const packed = packAppPayloadV1({
     isa: spec.isa,
     coreBytes: coreParsed.bytes,
-    rodataBytes: Array.from(rodataRes.bytes),
+    rodataBytes: rodataRes.bytes,
     allowedSlotIndices: slotsRes.indices,
     allowedSubOpMask: subOpsRes.mask,
     ftzDaz,
@@ -3262,7 +3263,7 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
     }
     const hRun = runHeadlessAppV2({
       coreBytes: coreParsed.bytes,
-      rodataBytes: Array.from(rodataRes.bytes),
+      rodataBytes: rodataRes.bytes,
       allowedHostSlots: slotsRes.names,
       allowedSubOps: subOpsRes.names,
       stdin: stdinRes.bytes,

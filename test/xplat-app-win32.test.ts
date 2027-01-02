@@ -27,7 +27,9 @@ test("native/app-template-win32.c enforces pinned embedded PE payload, W^X Virtu
   assert.ok(src.includes("g_saved_host_rsp"), "must restore host stack cleanly on normal guest return");
 
   // Hardened timer, save, alloc, full payload capacity, XMM/MXCSR restore, HostContext offsets, and slot 44 invariants!
-  assert.ok(src.includes("ZL_PAYLOAD_MAX_BYTES"), "must size .zlpay for full 72 + 256 KiB core + 1 MiB rodata");
+  assert.ok(src.includes("ZL_PAYLOAD_MAX_BYTES"), "must size .zlpay for full 72 + 16 MiB core + 64 MiB rodata");
+  assert.ok(src.includes("#define ZL_CORE_MAX_BYTES    0x1000000ULL"), "must set 16 MiB core cap");
+  assert.ok(src.includes("#define ZL_RODATA_MAX_BYTES  0x4000000ULL"), "must set 64 MiB rodata cap");
   assert.ok(src.includes("movups %xmm15"), "must save and restore Win64 non-volatile xmm6..xmm15");
   assert.ok(src.includes("ldmxcsr 160(%rsp)"), "must restore caller MXCSR on normal guest return");
   assert.ok(src.includes("ctx64[5] = (uint64_t)(uintptr_t)scratch_va"), "must place scratch_ptr at shared HostContext +40");

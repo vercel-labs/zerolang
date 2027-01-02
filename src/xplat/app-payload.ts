@@ -10,7 +10,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { APP_V1_PROFILE_ID, HOST_APP_INFO_LAYOUT, HOST_APP_V1_SLOTS } from "./app-v1.ts";
+import { APP_V1_PROFILE_ID, HOST_APP_INFO_LAYOUT, HOST_APP_V1_SLOTS, XPLAT_GUI_V1_LAYOUT } from "./app-v1.ts";
 import { GPU_V1_PROFILE_ID, GPU_V1_SLOT_END, HOST_GPU_V1_SLOTS } from "./gpu-v1.ts";
 import { HOST_ABI_SLOTS } from "./host-abi.ts";
 import { verifyComposedCore, type ComposedPlacement } from "./verify-composed.ts";
@@ -19,8 +19,8 @@ import { verifyWriteSafety } from "./write-safety.ts";
 export const APP_PAYLOAD_MAGIC = "ZLAPPV1\0";
 export const APP_PAYLOAD_VERSION = 1;
 export const APP_PAYLOAD_HEADER_BYTES = 72;
-export const APP_PAYLOAD_MAX_CORE_BYTES = 0x40000; // 256 KiB
-export const APP_PAYLOAD_MAX_RODATA_BYTES = 0x100000; // 1 MiB
+export const APP_PAYLOAD_MAX_CORE_BYTES = XPLAT_GUI_V1_LAYOUT.coreCodeMaxBytes; // 16 MiB
+export const APP_PAYLOAD_MAX_RODATA_BYTES = XPLAT_GUI_V1_LAYOUT.rodataMaxBytes; // 64 MiB
 export const APP_PAYLOAD_ACTIVE_SLOTS = 47; // app-v1 slots 0..46; 47..63 forbidden without GPU_V1
 export const APP_PAYLOAD_GPU_ACTIVE_SLOTS = GPU_V1_SLOT_END; // 51 (slots 0..50 when GPU_V1 opted in)
 
@@ -51,8 +51,8 @@ export type AppPayloadVerifyOptions = {
 export type PackAppPayloadOptions = {
   /** Target guest ISA (`"aarch64"` default for macOS; `"x86_64"` for Linux/Win64). */
   readonly isa?: AppPayloadIsa;
-  readonly coreBytes: readonly number[];
-  readonly rodataBytes?: readonly number[];
+  readonly coreBytes: readonly number[] | Uint8Array;
+  readonly rodataBytes?: readonly number[] | Uint8Array;
   readonly allowedSlotIndices: readonly number[];
   readonly allowedSubOpMask?: number;
   readonly ftzDaz?: boolean;
@@ -98,7 +98,10 @@ function sha256Hex(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-function validateByteArray(bytes: readonly number[], label: string): Uint8Array | string {
+function validateByteArray(bytes: readonly number[] | Uint8Array, label: string): Uint8Array | string {
+  if (bytes instanceof Uint8Array) {
+    return bytes;
+  }
   const out = new Uint8Array(bytes.length);
   for (let i = 0; i < bytes.length; i++) {
     const v = bytes[i]!;
@@ -212,27 +215,28 @@ export function verifyAppPayloadCodeSafety(opts: {
  * 72-byte-header `ZLAPPV1` binary payload consumed by `native/app-template-macos.m`.
  */
 export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadResult {
+  if (opts.coreBytes.length === 0 || opts.coreBytes.length > APP_PAYLOAD_MAX_CORE_BYTES) {
+    return {
+      ok: false,
+      code: "app-payload-core-size",
+      message: `coreBytes length ${String(opts.coreBytes.length)} outside (0, ${String(APP_PAYLOAD_MAX_CORE_BYTES)}]`,
+    };
+  }
   const core = validateByteArray(opts.coreBytes, "coreBytes");
   if (typeof core === "string") {
     return { ok: false, code: "app-payload-invalid-byte", message: core };
   }
-  if (core.length === 0 || core.length > APP_PAYLOAD_MAX_CORE_BYTES) {
-    return {
-      ok: false,
-      code: "app-payload-core-size",
-      message: `coreBytes length ${String(core.length)} outside (0, ${String(APP_PAYLOAD_MAX_CORE_BYTES)}]`,
-    };
-  }
-  const rodata = validateByteArray(opts.rodataBytes ?? [], "rodataBytes");
-  if (typeof rodata === "string") {
-    return { ok: false, code: "app-payload-invalid-byte", message: rodata };
-  }
-  if (rodata.length > APP_PAYLOAD_MAX_RODATA_BYTES) {
+  const rawRodata = opts.rodataBytes ?? [];
+  if (rawRodata.length > APP_PAYLOAD_MAX_RODATA_BYTES) {
     return {
       ok: false,
       code: "app-payload-rodata-size",
-      message: `rodataBytes length ${String(rodata.length)} exceeds ${String(APP_PAYLOAD_MAX_RODATA_BYTES)}`,
+      message: `rodataBytes length ${String(rawRodata.length)} exceeds ${String(APP_PAYLOAD_MAX_RODATA_BYTES)}`,
     };
+  }
+  const rodata = validateByteArray(rawRodata, "rodataBytes");
+  if (typeof rodata === "string") {
+    return { ok: false, code: "app-payload-invalid-byte", message: rodata };
   }
 
   const enableGpuV1 = opts.enableGpuV1 === true;
@@ -273,7 +277,7 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
   }
 
   // Mandatory fail-closed verification: refuse any unverified or unsafe guest core before packing!
-  // Uses exact `xplat-gui-v1` rodata placement (`core + 0x40000`) and actual mapped rodata byte length.
+  // Uses exact `xplat-gui-v1` rodata placement (`core + 0x1000000`) and actual mapped rodata byte length.
   const strictReads = opts.strictReadSafety === true;
   const safety = verifyAppPayloadCodeSafety({
     isa: opts.isa ?? "aarch64",

@@ -7,7 +7,7 @@
  * Architecture:
  * - Main thread owns AppKit (NSApplication, NSWindow, CAMetalLayer BGRA8Unorm_sRGB, dialogs).
  * - Dedicated guest worker thread (pthread >= 1 MiB host stack, QOS_CLASS_USER_INTERACTIVE)
- *   maps the fixed `xplat-gui-v1` layout (256 KiB code VA RX, 1 MiB rodata VA R, 16 KiB RO
+ *   maps the fixed `xplat-gui-v1` layout (16 MiB code VA RX, 64 MiB rodata VA R, 16 KiB RO
  *   HostContext[0..63] + HostAppInfo[64..127] + argv/env[128+], 64 KiB RW scratch, 192 KiB
  *   guarded guest stack) and enters the verified AArch64 guest core with FPCR.FZ enabled.
  * - Every enabled host slot (0..46) switches from the 192 KiB guest stack onto the worker's
@@ -40,8 +40,8 @@
 /* ---- Frozen `xplat-gui-v1` and `host-abi-app-v1` wire constants ---- */
 #define ZL_PAGE_SIZE         0x4000u       /* 16 KiB Apple Silicon page */
 #define ZL_TRAMP_VA_SIZE     0x4000u       /* 16 KiB RX trampoline page before core */
-#define ZL_CORE_VA_MAX       0x40000u      /* 256 KiB RX */
-#define ZL_RODATA_VA_MAX     0x100000u     /* 1 MiB R */
+#define ZL_CORE_VA_MAX       0x1000000u    /* 16 MiB RX */
+#define ZL_RODATA_VA_MAX     0x4000000u    /* 64 MiB R */
 #define ZL_CTX_SIZE          0x4000u       /* 16 KiB RO */
 #define ZL_SCRATCH_SIZE      0x10000u      /* 64 KiB RW */
 #define ZL_GUEST_STACK_SIZE  0x30000u      /* 192 KiB RW + guard pages */

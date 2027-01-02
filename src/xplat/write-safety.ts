@@ -82,7 +82,7 @@ export type VerifyWriteSafetyOptions = VerifyCoreOptions & {
   readonly actualRodataBytes?: number;
   /** Opt-in portable layout (`xplat-112k-v1` default, or `xplat-large-v1` for 256 KiB code / 1 MiB rodata). */
   readonly layout?: string;
-  /** Override distance from `core_base` to `rodata_base` (defaults to `0x14000` for `xplat-112k-v1`; `0x40000` for `xplat-large-v1`/`xplat-gui-v1`). */
+  /** Override distance from `core_base` to `rodata_base` (defaults to `0x14000` for `xplat-112k-v1`, `0x40000` for `xplat-large-v1`, `0x1000000` for `xplat-gui-v1`). */
   readonly rodataOffsetFromCore?: number;
   /** Override maximum readable `.rodata` byte length (alias for `actualRodataBytes`). */
   readonly rodataLimitBytes?: number;
@@ -2590,7 +2590,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     contextBytes > 4096 ||
     !Number.isSafeInteger(actualRodataBytes) ||
     actualRodataBytes < 0 ||
-    actualRodataBytes > 4 * 1024 * 1024
+    actualRodataBytes > XPLAT_GUI_V1_LAYOUT.rodataMaxBytes
   ) {
     return fail(
       "core-invalid-memory-bounds",

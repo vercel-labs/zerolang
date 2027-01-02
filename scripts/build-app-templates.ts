@@ -65,8 +65,8 @@ export const APP_TEMPLATE_SPECS: Readonly<Record<AppTemplateTargetId, AppTemplat
 
 export const APP_TEMPLATE_MANIFEST_SCHEMA = "zerolang-app-templates-v1";
 export const APP_TEMPLATE_MANIFEST_FILENAME = "app-templates.manifest.json";
-/** Fixed payload section size (`72 B` header + `256 KiB` core + `1 MiB` rodata) for Mach-O `-sectcreate`. */
-export const MACOS_PAYLOAD_SECTION_BYTES = 72 + 256 * 1024 + 1024 * 1024;
+/** Fixed payload section size (`72 B` header + `16 MiB` core + `64 MiB` rodata) for Mach-O `-sectcreate`. */
+export const MACOS_PAYLOAD_SECTION_BYTES = 72 + 16 * 1024 * 1024 + 64 * 1024 * 1024;
 export const MACOS_PIN_SECTION_BYTES = 32;
 
 export type AppTemplateManifestEntry = {

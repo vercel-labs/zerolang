@@ -472,23 +472,9 @@ alone.
 
 A call into another range leaves the leaf, so its source names the address the callee is
 pinned at, which is the caller's `caller_va` plus the displacement the bytes carry. When
-the verifier is given a call context, a call or cross-range tail call annotation is
-accepted when it names that target address or, when the written hex offset does not fall
-inside any placed catalog range, the leaf-relative offset (or ruler-framed offset when
-the source rulers start at a non-zero origin). When a call or cross-range tail call names
-a hex offset that lies inside a placed catalog range `[entry_va, entry_va + code_bytes)`,
-that offset is read strictly as a virtual address in the caller's address space and never
-as a leaf-relative offset. It is accepted only when it equals `caller_va` plus the
-decoded target (which structural verification already requires to be an allowed entry
-offset of that placed range), and any other offset is refused as `branch-target-mismatch`.
-A local jump names an offset inside the leaf, never an address.
-
-`zero verify-leaf`, `zero create` and `zero new` (`--leaf` and `--leaf-file`), `zero write`
-(`--leaf-file` and `--leaf-hex`), and `zero test --project --source` all run this
-source-target check and fail closed with `branch-target-mismatch`, `branch-kind-mismatch`,
-`label-unknown`, or `label-duplicate`. On `zero test --project --source`, the source file's
-bytes must also match the selected range byte for byte, otherwise `source-image-mismatch`
-or `source-length-mismatch`.
+the verifier is given a call context, a call annotation is accepted when it names either
+that address or the offset inside the leaf, and a name that matches neither is
+`branch-target-mismatch`. A jump names an offset inside the leaf, never an address.
 
 The same rule applies to any other view (spaced hex pairs, decimal byte arrays):
 bytes in, bytes out, nothing assembled in between.
@@ -642,9 +628,8 @@ Rules, all mandatory, for both primitives:
    never relocates, never inserts a trampoline, and never rewrites an edge.
 7. **No entry into range interior.** Nothing outside a range may branch to an offset
    that is not listed in `allowed_edges`. Nothing may fall through into `0xCC` padding.
-8. **Nothing runs until everything verifies.** The static verifier, the source-target
-   annotation check on `--leaf-file` and `--leaf-hex`, and the isolated guest must all
-   pass before publication, and publication is atomic. When `edit` or
+8. **Nothing runs until everything verifies.** The static verifier and the isolated
+   guest must both pass before publication, and publication is atomic. When `edit` or
    `write` modifies an authored range whose contract, placement, verifier version,
    profile, target, and ABI are unchanged from the authenticated base revision, the
    verifier checks only the edited range (while still validating catalog placement pins
@@ -1665,9 +1650,10 @@ refused as `cov-empty-target`.
     supporting multi-pass 4K framebuffers; `"hardware"` backend scales `64×` target pixels from
     `256 Mi` up to `512 Mi` pixels; `ZLGPU1` remains capped at `16 Mi` pixels). All validation
     remains atomic before any state mutation.
-  - Guest program bytes (`core_code`, `core_rodata`, and placed catalog routines) remain
-    100% zero generated code, verified by SHA-256 inside the 72-byte-header `ZLAPPV1` payload
-    (`src/xplat/app-payload.ts`) before the host template maps code pages `PROT_READ|PROT_EXEC`.
+  - Guest program bytes (`core_code` up to `16 MiB`, `core_rodata` at `core + 0x1000000` up to
+    `64 MiB`, and placed catalog routines) remain 100% zero generated code, verified by SHA-256
+    inside the 72-byte-header `ZLAPPV1` payload (`src/xplat/app-payload.ts`) before the host
+    template maps code pages `PROT_READ|PROT_EXEC`.
   - Compiled host templates are runtime lab equipment (never guest code), built from audited
     source with zero third-party dependencies and zero binaries committed to git via
     `scripts/build-app-templates.ts` (`pnpm run build:app-templates`, supporting `--verify-repro`
@@ -1679,7 +1665,7 @@ refused as `cov-empty-target`.
     by macOS dyld, zeroes its 16 UUID bytes for byte-identical builds, ad-hoc signs the binary with
     `codesign --force --sign -`, and records the final signed digest in the manifest.
   - `patchPinnedAppImage` and `verifyPinnedAppImage` accept only `"elf64"`, `"pe32plus"`, and
-    `"macho64"` (`app-image-bad-format` otherwise), refuse templates above `64 MiB`
+    `"macho64"` (`app-image-bad-format` otherwise), refuse templates above `128 MiB`
     (`app-image-template-too-large`), and refuse a pinned section that overlaps the ELF/Mach-O/PE
     header structures, the ELF program header table or section header table, or `.shstrtab`. For
     `"macho64"`, `patchPinnedMachOAppImage` emits a fresh deterministic `CS_ADHOC`

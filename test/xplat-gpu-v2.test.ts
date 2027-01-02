@@ -642,7 +642,7 @@ test("ZLGPU2 Headless Replay v2 + Linux native ELF64 + C11 zl-gpu-v1.h achieve b
     arm64Bl(0x40, slotOffset(47)), // 40: host_gpu_init
     0xaa0003f5, // 44: mov x21, x0
     0xaa1503e0, // 48: mov x0, x21
-    0x90000201, // 4c: adrp x1, +0x40000
+    0x90008001, // 4c: adrp x1, +0x1000000
     (0xd2800002 | ((streamLen & 0xffff) << 5)) >>> 0, // 50: movz x2, #streamLen
     0x91020263, // 54: add x3, x19, #0x80
     arm64Bl(0x58, slotOffset(48)), // 58: host_gpu_submit
@@ -747,7 +747,7 @@ test("ZLGPU2 Headless Replay v2 + Linux native ELF64 + C11 zl-gpu-v1.h achieve b
     push(...x64Call(x.length, slotOffset(47)));
     push(0x49, 0x89, 0xc6);
     push(0x4c, 0x89, 0xf7);
-    const leaDisp = (0x40000 - (x.length + 7)) | 0;
+    const leaDisp = (0x1000000 - (x.length + 7)) | 0;
     push(0x48, 0x8d, 0x35, leaDisp & 0xff, (leaDisp >>> 8) & 0xff, (leaDisp >>> 16) & 0xff, (leaDisp >>> 24) & 0xff);
     push(0xba, v2Stream.length & 0xff, (v2Stream.length >>> 8) & 0xff, 0, 0);
     push(0x49, 0x8d, 0x8c, 0x24, 0x80, 0x00, 0x00, 0x00);
@@ -1057,14 +1057,14 @@ test("Headless Replay v2 meters ZLGPU2 DRAW_INDEXED scans against maxPayloadByte
       0xaa0003f5, // 44: mov x21, x0
       // Submit setup stream at rodata + 0
       0xaa1503e0, // 48: mov x0, x21
-      0x90000201, // 4c: adrp x1, +0x40000 (rodata)
+      0x90008001, // 4c: adrp x1, +0x1000000 (rodata)
       (0xd2800002 | ((setupLen & 0xffff) << 5)) >>> 0, // 50: movz x2, #setupLen
       0x91020263, // 54: add x3, x19, #0x80
       arm64Bl(0x58, slotOffset(48)), // 58: host_gpu_submit(setup)
       (0xd2800016 | ((iters & 0xffff) << 5)) >>> 0, // 5c: mov x22, #iters
       // loop_top (0x60): submit tiny indexed-draw stream at rodata + drawOff
       0xaa1503e0, // 60: mov x0, x21
-      0x90000201, // 64: adrp x1, +0x40000
+      0x90008001, // 64: adrp x1, +0x1000000
       (0x91000021 | ((drawOff & 0xfff) << 10)) >>> 0, // 68: add x1, x1, #drawOff
       (0xd2800002 | ((drawLen & 0xffff) << 5)) >>> 0, // 6c: movz x2, #drawLen
       0x91020263, // 70: add x3, x19, #0x80
