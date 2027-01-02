@@ -1,0 +1,181 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "sixtap_8x8_quarter_pel_2_6",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "001f3e5d7c9bbad9f81736557493b2d11131517191b1d1f11131517191b1d1f122436485a6c7e8092a4b6c8daecff01133557799bbddff21436587a9cbed0f3144678aadd0f316395c7fa2c5e80b2e5155799dc1e5092d517599bde105294d71668bb0d5fa1f44698eb3d8fd22476c91779dc3e90f355b81a7cdf3193f658bb188afd6fd244b7299c0e70e355c83aad199c1e911396189b1d901295179a1c9f1aad3fc254e77a0c9f21b446d96bfe811bbe50f39638db7e10b355f89b3dd0731ccf7224d78a3cef9244f7aa5d0fb2651dd0935618db9e5113d6995c1ed194571ee1b4875a2cffc295683b0dd0a376491ff2d5b89b7e513416f9dcbf9275583b1"
+        },
+        {
+          "offset": 73728,
+          "hex": "10000000100000001000000004000000040000000200000006000000080000000800000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:256",
+            "i32:73728",
+            "i32:81920",
+            "i32:131072"
+          ],
+          "expected": "i32:64"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "bc282355779ac8b6cf044f6c91b1ebd133395f85a6dcdb390954769ad2d02a2b3e658bbdb0261f57587ca1e1c7024f706991c5b82f39638b7da5e7cf09587ea4"
+        }
+      ]
+    },
+    {
+      "name": "sixtap_4x4_half_pel_border_clamp",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "001f3e5d7c9bbad9f81736557493b2d11131517191b1d1f11131517191b1d1f122436485a6c7e8092a4b6c8daecff01133557799bbddff21436587a9cbed0f3144678aadd0f316395c7fa2c5e80b2e5155799dc1e5092d517599bde105294d71668bb0d5fa1f44698eb3d8fd22476c91779dc3e90f355b81a7cdf3193f658bb188afd6fd244b7299c0e70e355c83aad199c1e911396189b1d901295179a1c9f1aad3fc254e77a0c9f21b446d96bfe811bbe50f39638db7e10b355f89b3dd0731ccf7224d78a3cef9244f7aa5d0fb2651dd0935618db9e5113d6995c1ed194571ee1b4875a2cffc295683b0dd0a376491ff2d5b89b7e513416f9dcbf9275583b1"
+        },
+        {
+          "offset": 73728,
+          "hex": "100000001000000010000000feffffff0e0000000400000004000000040000000400000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:256",
+            "i32:73728",
+            "i32:81920",
+            "i32:131072"
+          ],
+          "expected": "i32:16"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "f3ff8e27fbff932cfaff922bfaff922b"
+        }
+      ]
+    },
+    {
+      "name": "bilinear_8x8_chroma_3_5",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "001f3e5d7c9bbad9f81736557493b2d11131517191b1d1f11131517191b1d1f122436485a6c7e8092a4b6c8daecff01133557799bbddff21436587a9cbed0f3144678aadd0f316395c7fa2c5e80b2e5155799dc1e5092d517599bde105294d71668bb0d5fa1f44698eb3d8fd22476c91779dc3e90f355b81a7cdf3193f658bb188afd6fd244b7299c0e70e355c83aad199c1e911396189b1d901295179a1c9f1aad3fc254e77a0c9f21b446d96bfe811bbe50f39638db7e10b355f89b3dd0731ccf7224d78a3cef9244f7aa5d0fb2651dd0935618db9e5113d6995c1ed194571ee1b4875a2cffc295683b0dd0a376491ff2d5b89b7e513416f9dcbf9275583b1"
+        },
+        {
+          "offset": 73728,
+          "hex": "10000000100000001000000002000000030000000300000005000000080000000800000001000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:256",
+            "i32:73728",
+            "i32:81920",
+            "i32:131072"
+          ],
+          "expected": "i32:64"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "90b3d5bc563d6082a4c7af4a3256799db7dca025496e93b7cab4513b6086acd1dea42b51789fc5b0b55540688fb7a342a42d557ea6cf982054416b94beac4d3b"
+        }
+      ]
+    },
+    {
+      "name": "fullpel_16x16_exact_copy",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "001f3e5d7c9bbad9f81736557493b2d11131517191b1d1f11131517191b1d1f122436485a6c7e8092a4b6c8daecff01133557799bbddff21436587a9cbed0f3144678aadd0f316395c7fa2c5e80b2e5155799dc1e5092d517599bde105294d71668bb0d5fa1f44698eb3d8fd22476c91779dc3e90f355b81a7cdf3193f658bb188afd6fd244b7299c0e70e355c83aad199c1e911396189b1d901295179a1c9f1aad3fc254e77a0c9f21b446d96bfe811bbe50f39638db7e10b355f89b3dd0731ccf7224d78a3cef9244f7aa5d0fb2651dd0935618db9e5113d6995c1ed194571ee1b4875a2cffc295683b0dd0a376491ff2d5b89b7e513416f9dcbf9275583b1"
+        },
+        {
+          "offset": 73728,
+          "hex": "10000000100000001000000000000000000000000000000000000000100000001000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:256",
+            "i32:73728",
+            "i32:81920",
+            "i32:131072"
+          ],
+          "expected": "i32:256"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "001f3e5d7c9bbad9f81736557493b2d11131517191b1d1f11131517191b1d1f122436485a6c7e8092a4b6c8daecff01133557799bbddff21436587a9cbed0f3144678aadd0f316395c7fa2c5e80b2e5155799dc1e5092d517599bde105294d71668bb0d5fa1f44698eb3d8fd22476c91779dc3e90f355b81a7cdf3193f658bb188afd6fd244b7299c0e70e355c83aad199c1e911396189b1d901295179a1c9f1aad3fc254e77a0c9f21b446d96bfe811bbe50f39638db7e10b355f89b3dd0731ccf7224d78a3cef9244f7aa5d0fb2651dd0935618db9e5113d6995c1ed194571ee1b4875a2cffc295683b0dd0a376491ff2d5b89b7e513416f9dcbf9275583b1"
+        }
+      ]
+    },
+    {
+      "name": "err_bad_blk_size_6",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "001f3e5d7c9bbad9f81736557493b2d11131517191b1d1f11131517191b1d1f122436485a6c7e8092a4b6c8daecff01133557799bbddff21436587a9cbed0f3144678aadd0f316395c7fa2c5e80b2e5155799dc1e5092d517599bde105294d71668bb0d5fa1f44698eb3d8fd22476c91779dc3e90f355b81a7cdf3193f658bb188afd6fd244b7299c0e70e355c83aad199c1e911396189b1d901295179a1c9f1aad3fc254e77a0c9f21b446d96bfe811bbe50f39638db7e10b355f89b3dd0731ccf7224d78a3cef9244f7aa5d0fb2651dd0935618db9e5113d6995c1ed194571ee1b4875a2cffc295683b0dd0a376491ff2d5b89b7e513416f9dcbf9275583b1"
+        },
+        {
+          "offset": 73728,
+          "hex": "10000000100000001000000000000000000000000000000000000000060000000800000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:256",
+            "i32:73728",
+            "i32:81920",
+            "i32:131072"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "err_bad_subpel_8",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "001f3e5d7c9bbad9f81736557493b2d11131517191b1d1f11131517191b1d1f122436485a6c7e8092a4b6c8daecff01133557799bbddff21436587a9cbed0f3144678aadd0f316395c7fa2c5e80b2e5155799dc1e5092d517599bde105294d71668bb0d5fa1f44698eb3d8fd22476c91779dc3e90f355b81a7cdf3193f658bb188afd6fd244b7299c0e70e355c83aad199c1e911396189b1d901295179a1c9f1aad3fc254e77a0c9f21b446d96bfe811bbe50f39638db7e10b355f89b3dd0731ccf7224d78a3cef9244f7aa5d0fb2651dd0935618db9e5113d6995c1ed194571ee1b4875a2cffc295683b0dd0a376491ff2d5b89b7e513416f9dcbf9275583b1"
+        },
+        {
+          "offset": 73728,
+          "hex": "10000000100000001000000000000000000000000800000000000000080000000800000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:256",
+            "i32:73728",
+            "i32:81920",
+            "i32:131072"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

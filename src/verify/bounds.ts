@@ -28,18 +28,22 @@ import {
   defaultEntryStackResidue,
 } from "./align.ts";
 import {
+  clobberAllSpillSlots,
   clobberBelowRsp,
   copyState,
   emptyFrame,
   evalWalkInterval,
+  findOverlappingSavedRegSlot,
   findRegBound,
   findRegionState,
   frameAccessRange,
-  frameSlotDepth,
   intVal,
+  isInLiveStackFrame,
+  isInStackRedZone,
   isInt,
   isLength,
   isPtr,
+  joinFrameAllocHighWater,
   MAX_TRACKED,
   noWritten,
   ptrAbsAlign,
@@ -47,6 +51,7 @@ import {
   ptrOffAlign,
   ptrVal,
   regionLength,
+  regionLogicalId,
   regionWritable,
   regIndex,
   topVal,
@@ -66,10 +71,11 @@ import { recursiveCycleParticipants, verifyBoundedRecursion } from "./recursion.
 import {
   arm64AdrpPageVa,
   discoverJumpTables,
-  findArm64RoDataTarget,
+  findArm64RoDataTargetForSpans,
   verifyJumpTablesPostFlow,
   type CertifiedJumpTable,
   type JumpTableContext,
+  type RoDataSpan,
 } from "./jump-tables.ts";
 import { applyInsn, isReturnInsn, solveFlow, type StepInsnFn } from "./transfer.ts";
 import type { AllowedRangeSyscalls } from "./syscalls.ts";
@@ -268,6 +274,146 @@ function rodataSegment(
   return { base: base, end: base + contract.rodata.bytes, bytes: contract.rodata.bytes, align: align };
 }
 
+type RoDataDefEntry = {
+  regionId: string;
+  offset: number;
+  align: number;
+  absAlign: number;
+};
+
+type RoSpanSetup = {
+  codeVa: number;
+  roSpans: RoDataSpan[];
+  baseAligns: number[];
+  isPageFixedVa: boolean;
+};
+
+function buildRoSpanSetup(
+  jumpTableCtx: JumpTableContext | null,
+  contract: RoutineContract | null,
+  byteLength: number,
+): RoSpanSetup {
+  if (jumpTableCtx !== null) {
+    const roSpans: RoDataSpan[] = [];
+    const baseAligns: number[] = [];
+    for (let i = 0; i < jumpTableCtx.roRegions.length; i++) {
+      const reg = jumpTableCtx.roRegions[i]!;
+      roSpans.push({ va: reg.va, byteLength: reg.bytes.length });
+      baseAligns.push(clampAlign(gcdAlign(4096, reg.va)));
+    }
+    return { codeVa: jumpTableCtx.codeVa, roSpans, baseAligns, isPageFixedVa: true };
+  }
+  const contractRoSeg = rodataSegment(contract, byteLength);
+  if (contractRoSeg !== null) {
+    return {
+      codeVa: 0,
+      roSpans: [{ va: contractRoSeg.base, byteLength: contractRoSeg.bytes }],
+      baseAligns: [clampAlign(contractRoSeg.align)],
+      isPageFixedVa: false,
+    };
+  }
+  return { codeVa: 0, roSpans: [], baseAligns: [], isPageFixedVa: false };
+}
+
+function collectRoDataDefs(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  arch: ArchDescriptor,
+  setup: RoSpanSetup,
+  jumpTableLeaOffsets: ReadonlySet<number>,
+  codeBaseLeaOffsets: ReadonlySet<number>,
+  certifiedLeaOffsets: Set<number>,
+  extraEntryIndices: ReadonlySet<number> | null,
+):
+  | { ok: true; roDataDefs: Map<number, RoDataDefEntry>; usedRoIndices: Set<number> }
+  | { ok: false; violation: Violation } {
+  const roDataDefs = new Map<number, RoDataDefEntry>();
+  const usedRoIndices = new Set<number>();
+  if (arch.id === "linux-aarch64") {
+    const spanCtx = setup.roSpans.length > 0 ? { codeVa: setup.codeVa, roSpans: setup.roSpans } : null;
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (insn.opClass !== "adr" || codeBaseLeaOffsets.has(insn.offset)) continue;
+      const roTarget = findArm64RoDataTargetForSpans(insns, cfg, i, spanCtx, arch, extraEntryIndices);
+      if (roTarget.ok === false) {
+        if (jumpTableLeaOffsets.has(insn.offset)) {
+          return {
+            ok: false,
+            violation: violation(
+              "unproven-indirect-jump",
+              insn,
+              "constant jump table entry",
+              roTarget.message,
+            ),
+          };
+        }
+        return {
+          ok: false,
+          violation: violation(
+            roTarget.reason === "mid-pair-branch" ? "illegal-memory-access" : "opcode-not-allowed",
+            insn,
+            "PC-relative address formation",
+            roTarget.message,
+          ),
+        };
+      }
+      certifiedLeaOffsets.add(insn.offset);
+      usedRoIndices.add(roTarget.regionIndex);
+      const baseAlign = setup.baseAligns[roTarget.regionIndex]!;
+      const regionId = "rodata#seg" + String(roTarget.regionIndex);
+      const align = gcdAlign(baseAlign, roTarget.offset);
+      const absAlign = setup.isPageFixedVa
+        ? clampAlign(gcdAlign(4096, roTarget.targetVa))
+        : align;
+      roDataDefs.set(roTarget.defOffset, { regionId, offset: roTarget.offset, align, absAlign });
+    }
+  } else if (arch.id === "linux-x86_64" && setup.roSpans.length > 0) {
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (insn.opName !== "lea" || insn.opWidth !== 64 || insn.dstReg === null || insn.memAccess.length !== 1) continue;
+      const access = insn.memAccess[0]!;
+      if (!access.ripRelative || access.index !== null || access.base !== null) continue;
+      const targetVa = setup.codeVa + insn.offset + insn.length + access.disp;
+      for (let r = 0; r < setup.roSpans.length; r++) {
+        const span = setup.roSpans[r]!;
+        if (targetVa >= span.va && targetVa <= span.va + span.byteLength) {
+          certifiedLeaOffsets.add(insn.offset);
+          usedRoIndices.add(r);
+          const off = targetVa - span.va;
+          const regionId = "rodata#seg" + String(r);
+          const align = gcdAlign(setup.baseAligns[r]!, off);
+          const absAlign = setup.isPageFixedVa ? clampAlign(gcdAlign(4096, targetVa)) : align;
+          roDataDefs.set(insn.offset, { regionId, offset: off, align, absAlign });
+          break;
+        }
+      }
+    }
+  }
+  return { ok: true, roDataDefs, usedRoIndices };
+}
+
+function attachUsedRoRegions(
+  entry: FlowState,
+  setup: RoSpanSetup,
+  usedRoIndices: ReadonlySet<number>,
+): void {
+  for (const rIdx of usedRoIndices) {
+    const span = setup.roSpans[rIdx]!;
+    const regionId = "rodata#seg" + String(rIdx);
+    if (findRegionState(entry, regionId) === null) {
+      entry.regions.push({
+        id: regionId,
+        lenLo: span.byteLength,
+        lenHi: span.byteLength,
+        writable: false,
+        related: false,
+        drivers: [],
+        baseAlign: setup.baseAligns[rIdx]!,
+      });
+    }
+  }
+}
+
 /** A stack operand written the way the source writes it, `[rsp-8]` or `[sp+8]`. */
 function stackOperand(stackReg: string, disp: number): string {
   return disp >= 0 ? "[" + stackReg + "+" + String(disp) + "]" : "[" + stackReg + "-" + String(-disp) + "]";
@@ -326,7 +472,7 @@ function frameAccessProblem(
     }
     effectiveFrame = {
       rspOffset: nextOffset,
-      frameAlloc: nextOffset > frame.frameAlloc ? nextOffset : frame.frameAlloc,
+      frameAlloc: joinFrameAllocHighWater(frame.frameAlloc, nextOffset),
       pushes: frame.pushes,
       pushedDepths: frame.pushedDepths,
       slots: frame.slots,
@@ -335,11 +481,8 @@ function frameAccessProblem(
     effectiveDisp = disp - insn.stackDelta;
   }
   const range = frameAccessRange(effectiveFrame, effectiveDisp, width);
-  const inFrame = range.lo >= 1 && range.hi <= effectiveFrame.rspOffset;
-  const inRedZone =
-    profile.redZoneBytes > 0 &&
-    range.lo >= effectiveFrame.rspOffset + 1 &&
-    range.hi <= effectiveFrame.rspOffset + profile.redZoneBytes;
+  const inFrame = isInLiveStackFrame(range.lo, range.hi, effectiveFrame.rspOffset);
+  const inRedZone = isInStackRedZone(range.lo, range.hi, effectiveFrame.rspOffset, profile.redZoneBytes);
   if (!inFrame && !inRedZone) {
     if (range.lo <= 0) {
       const callerStack = abiCtx !== null ? abiCtx.callerStack : null;
@@ -442,32 +585,25 @@ function frameAccessProblem(
         "stack access at " +
         stackOperand(profile.stackReg, disp) +
         " leaves the " +
-        String(effectiveFrame.frameAlloc) +
+        String(effectiveFrame.rspOffset) +
         "-byte frame this routine allocated",
     };
   }
-  let depth = frameSlotDepth(range.lo);
-  if (depth < 8) {
-    depth = 8;
-  }
-  // The access meets every slot it touches, including the one that holds its highest
-  // byte: a store that covers the upper half of a slot rewrites the register saved there.
-  const last = frameSlotDepth(range.hi);
-  for (; depth <= last; depth += arch.slotBytes) {
-    const slot = effectiveFrame.slots.get(depth);
-    if (slot !== undefined && slot.kind === "savedReg") {
-      return {
-        code: "illegal-memory-access",
-        message:
-          "stack access overlaps " +
-          archRegName64(arch, slot.origReg) +
-          ", which this routine saved at [" +
-          profile.stackReg +
-          " + " +
-          String(effectiveFrame.rspOffset - depth) +
-          "] and has not popped",
-      };
-    }
+  // The access meets every saved-register byte interval it overlaps, including partial
+  // overlaps on any sub-byte or unaligned access.
+  const overlappingSaved = findOverlappingSavedRegSlot(effectiveFrame.slots, range.lo, range.hi);
+  if (overlappingSaved !== null && overlappingSaved.slot.kind === "savedReg") {
+    return {
+      code: "illegal-memory-access",
+      message:
+        "stack access overlaps " +
+        archRegName64(arch, overlappingSaved.slot.origReg) +
+        ", which this routine saved at [" +
+        profile.stackReg +
+        " + " +
+        String(effectiveFrame.rspOffset - overlappingSaved.depthHi) +
+        "] and has not popped",
+    };
   }
   return null;
 }
@@ -1021,6 +1157,89 @@ function buildForeignAbiEntryState(
   };
 }
 
+/**
+ * Returns true ONLY when every non-stack write of `insn` is proven by `checkAccess` to target a
+ * declared, writable, non-null non-stack region strictly disjoint from the call stack (never
+ * `"stack"`, never nullable, never unknown, never out-of-bounds). Fails closed on any store that
+ * could possibly alias the stack frame.
+ */
+function isProvablyNonStackDisjointWrite(
+  insn: DecodedInsn,
+  state: FlowState,
+  profile: LeafProfile,
+  rodata: { base: number; end: number; bytes: number; align: number } | null,
+  arch: ArchDescriptor,
+  jumpTableCtx: JumpTableContext | null,
+  abiCtx: ForeignAbiVerifyContext | null,
+  contract: RoutineContract | null,
+): boolean {
+  let hasNonStackWrite = false;
+  for (let mi = 0; mi < insn.memAccess.length; mi++) {
+    const access = insn.memAccess[mi]!;
+    if (access.kind === "read") continue;
+    if (access.ripRelative || access.base === null) return false;
+    if (archNormalizeReg(arch, access.base) === arch.stackReg) continue;
+    hasNonStackWrite = true;
+
+    const rawBaseIdx = archGprIndex(arch, access.base);
+    let baseValue: RegVal = rawBaseIdx >= 0 ? (state.regs[rawBaseIdx] as RegVal) : topVal();
+    const indexIsWholeRegister =
+      access.index !== null && archNormalizeReg(arch, access.index) === access.index;
+    if (
+      !isPtr(baseValue) &&
+      access.scale === 1 &&
+      !access.indexSigned32 &&
+      access.index !== null &&
+      indexIsWholeRegister
+    ) {
+      const rawIdxIdx = archGprIndex(arch, access.index);
+      const rawIdxVal: RegVal = rawIdxIdx >= 0 ? (state.regs[rawIdxIdx] as RegVal) : topVal();
+      if (isPtr(rawIdxVal) && isInt(baseValue)) {
+        baseValue = rawIdxVal;
+      }
+    }
+    if (!isPtr(baseValue) || baseValue.nullable) {
+      return false;
+    }
+    const candidateBases = ptrBases(baseValue);
+    if (candidateBases.length === 0) return false;
+    for (let bi = 0; bi < candidateBases.length; bi++) {
+      const candidateBase = candidateBases[bi] as string;
+      const logicalBase = regionLogicalId(candidateBase);
+      if (
+        logicalBase !== "buf" &&
+        logicalBase !== "scratch" &&
+        logicalBase !== "arena" &&
+        logicalBase !== "framebuf"
+      ) {
+        return false;
+      }
+      if (!regionWritable(state, candidateBase)) {
+        return false;
+      }
+      // Also check contract parameter declarations: `contractEntryState` binds a multi-region
+      // parameter (such as `regions: ["scratch", "stack"]`) to its first writable region ID, so
+      // fail closed if any matching declared pointer parameter permits `"stack"`.
+      if (contract !== null) {
+        const hashIdx = candidateBase.indexOf("#");
+        const regSuffix = hashIdx >= 0 ? candidateBase.slice(hashIdx + 1) : null;
+        for (let pi = 0; pi < contract.abi.params.length; pi++) {
+          const p = contract.abi.params[pi]!;
+          if (p.kind !== "ptr" && p.kind !== "struct_ptr") continue;
+          if ((p.regions as readonly string[]).indexOf("stack") < 0) continue;
+          if (regSuffix !== null) {
+            if (p.reg === regSuffix) return false;
+          } else if ((p.regions as readonly string[]).indexOf(logicalBase) >= 0) {
+            return false;
+          }
+        }
+      }
+    }
+  }
+  if (!hasNonStackWrite) return false;
+  return checkAccess(insn, state, profile, rodata, arch, jumpTableCtx, abiCtx) === null;
+}
+
 export function structureStates(
   insns: readonly DecodedInsn[],
   byteLength: number,
@@ -1139,9 +1358,18 @@ export function structureStates(
   }
   const jtMap = discoveredJt.targetsByJmpIndex.size > 0 ? discoveredJt.targetsByJmpIndex : null;
   const certifiedLeaOffsets = new Set<number>();
+  const jumpTableLeaOffsets = new Set<number>();
+  const codeBaseLeaOffsets = new Set<number>();
   for (let t = 0; t < discoveredJt.tables.length; t++) {
     const tbl = discoveredJt.tables[t] as CertifiedJumpTable;
-    certifiedLeaOffsets.add((insns[tbl.leaIndex] as DecodedInsn).offset);
+    const leaOff = (insns[tbl.leaIndex] as DecodedInsn).offset;
+    certifiedLeaOffsets.add(leaOff);
+    jumpTableLeaOffsets.add(leaOff);
+    if (tbl.baseLeaIndex !== null) {
+      const baseLeaOff = (insns[tbl.baseLeaIndex] as DecodedInsn).offset;
+      certifiedLeaOffsets.add(baseLeaOff);
+      codeBaseLeaOffsets.add(baseLeaOff);
+    }
   }
 
   const tailSet = tailCallOffsets.size > 0 ? tailCallOffsets : null;
@@ -1159,56 +1387,27 @@ export function structureStates(
   }
   const cfg = built.cfg;
 
-  // Certify standalone PC-relative address formation (`adr`/`adrp + add` on AArch64, RIP-relative
-  // `lea` on x86-64) that is not already a jump-table base strictly against verified read-only
-  // regions (`jumpTableCtx.roRegions`), binding its result as a read-only `ptrVal`.
-  const roDataDefs = new Map<number, { regionId: string; offset: number; align: number; absAlign: number }>();
-  const usedRoIndices = new Set<number>();
-  if (arch.id === "linux-aarch64") {
-    for (let i = 0; i < insns.length; i++) {
-      const insn = insns[i] as DecodedInsn;
-      if (insn.opClass !== "adr" || certifiedLeaOffsets.has(insn.offset)) continue;
-      const roTarget = findArm64RoDataTarget(insns, cfg, i, jumpTableCtx, arch);
-      if (roTarget.ok === false) {
-        return violation(
-          roTarget.reason === "mid-pair-branch" ? "illegal-memory-access" : "opcode-not-allowed",
-          insn,
-          "PC-relative address formation",
-          roTarget.message,
-        );
-      }
-      certifiedLeaOffsets.add(insn.offset);
-      usedRoIndices.add(roTarget.regionIndex);
-      const region = jumpTableCtx!.roRegions[roTarget.regionIndex]!;
-      const regionId = "rodata#seg" + String(roTarget.regionIndex);
-      const align = gcdAlign(clampAlign(gcdAlign(4096, region.va)), roTarget.offset);
-      const absAlign = clampAlign(gcdAlign(4096, roTarget.targetVa));
-      roDataDefs.set(roTarget.defOffset, { regionId, offset: roTarget.offset, align, absAlign });
-    }
-  } else if (arch.id === "linux-x86_64" && jumpTableCtx !== null) {
-    for (let i = 0; i < insns.length; i++) {
-      const insn = insns[i] as DecodedInsn;
-      if (insn.opName !== "lea" || insn.opWidth !== 64 || insn.dstReg === null || insn.memAccess.length !== 1) continue;
-      if (certifiedLeaOffsets.has(insn.offset)) continue;
-      const access = insn.memAccess[0]!;
-      if (!access.ripRelative || access.index !== null || access.base !== null) continue;
-      const targetVa = jumpTableCtx.codeVa + insn.offset + insn.length + access.disp;
-      for (let r = 0; r < jumpTableCtx.roRegions.length; r++) {
-        const region = jumpTableCtx.roRegions[r]!;
-        if (targetVa >= region.va && targetVa <= region.va + region.bytes.length) {
-          certifiedLeaOffsets.add(insn.offset);
-          usedRoIndices.add(r);
-          const off = targetVa - region.va;
-          const regionId = "rodata#seg" + String(r);
-          const align = gcdAlign(clampAlign(gcdAlign(4096, region.va)), off);
-          const absAlign = clampAlign(gcdAlign(4096, targetVa));
-          roDataDefs.set(insn.offset, { regionId, offset: off, align, absAlign });
-          break;
-        }
-      }
-    }
+  // Certify PC-relative address formation (`adr`/`adrp [+ add]` on AArch64, RIP-relative
+  // `lea` on x86-64) strictly against verified read-only regions (`jumpTableCtx.roRegions`,
+  // or a synthesized standalone span from `contract.rodata` when `jumpTableCtx === null`),
+  // binding each result as a read-only `ptrVal` in `FlowState`.
+  const roSpanSetup = buildRoSpanSetup(jumpTableCtx, contract, byteLength);
+  const roCollected = collectRoDataDefs(
+    insns,
+    cfg,
+    arch,
+    roSpanSetup,
+    jumpTableLeaOffsets,
+    codeBaseLeaOffsets,
+    certifiedLeaOffsets,
+    null,
+  );
+  if (roCollected.ok === false) {
+    return roCollected.violation;
   }
-  if (roDataDefs.size > 0 && jumpTableCtx !== null) {
+  const roDataDefs = roCollected.roDataDefs;
+  const usedRoIndices = roCollected.usedRoIndices;
+  if (roDataDefs.size > 0 && roSpanSetup.roSpans.length > 0) {
     let activeEntry: FlowState;
     if (entry === null) {
       const defaultRegs: RegVal[] = new Array<RegVal>(arch.gprCount);
@@ -1243,21 +1442,7 @@ export function structureStates(
     } else {
       activeEntry = entry;
     }
-    for (const rIdx of usedRoIndices) {
-      const region = jumpTableCtx.roRegions[rIdx]!;
-      const regionId = "rodata#seg" + String(rIdx);
-      if (findRegionState(activeEntry, regionId) === null) {
-        activeEntry.regions.push({
-          id: regionId,
-          lenLo: region.bytes.length,
-          lenHi: region.bytes.length,
-          writable: false,
-          related: false,
-          drivers: [],
-          baseAlign: clampAlign(gcdAlign(4096, region.va)),
-        });
-      }
-    }
+    attachUsedRoRegions(activeEntry, roSpanSetup, usedRoIndices);
   }
 
   const callSiteEnv: CallSiteVerifyEnv = { callCtx, jumpTableCtx };
@@ -1309,6 +1494,16 @@ export function structureStates(
     const cycleIds = recursiveCycleParticipants(callCtx.callerRangeId, callerCallees, callCtx.targets);
     if (cycleIds.size > 0) {
       recursiveTargetIds = cycleIds;
+      const recRodata = jumpTableCtx !== null ? null : rodataSegment(contract, byteLength);
+      const provablyDisjointNonStackWrites = new Set<number>();
+      for (let i = 0; i < insns.length; i++) {
+        const insn = insns[i] as DecodedInsn;
+        if (insn.memAccess.length === 0 || insn.opName === "lea") continue;
+        const st = states[i] as FlowState;
+        if (isProvablyNonStackDisjointWrite(insn, st, profile, recRodata, arch, jumpTableCtx, abiCtx, contract)) {
+          provablyDisjointNonStackWrites.add(insn.offset);
+        }
+      }
       const recCheck = verifyBoundedRecursion(
         insns,
         cfg,
@@ -1320,6 +1515,9 @@ export function structureStates(
         profile,
         arch,
         callCtx.callerVa,
+        provablyDisjointNonStackWrites,
+        callCtx.callerRangeId,
+        callCtx.targets,
       );
       if (recCheck.ok === false) {
         return recCheck.violation;
@@ -1352,10 +1550,11 @@ export function structureStates(
  * Fails closed (`pac-mismatch`) on unauthenticated `ret`, wrong key, double-sign, `xpaclri`
  * stripping of signed `x30`, or conflicting PAC states across control-flow joins.
  */
-function checkArm64PacPairing(
+export function checkArm64PacPairing(
   insns: readonly DecodedInsn[],
-  cfg: Cfg,
+  cfg: { readonly succ: readonly (readonly number[])[] },
   reachable: readonly boolean[],
+  entryIndex: number = 0,
 ): StructureResult | null {
   let hasPac = false;
   for (let i = 0; i < insns.length; i++) {
@@ -1369,8 +1568,9 @@ function checkArm64PacPairing(
 
   const entryState: number[] = [];
   for (let i = 0; i < insns.length; i++) entryState.push(-1);
-  const queue: number[] = [0];
-  entryState[0] = 0;
+  if (entryIndex < 0 || entryIndex >= insns.length) return null;
+  const queue: number[] = [entryIndex];
+  entryState[entryIndex] = 0;
 
   for (let qHead = 0; qHead < queue.length; qHead++) {
     const idx = queue[qHead] as number;
@@ -1420,7 +1620,13 @@ function checkArm64PacPairing(
       continue;
     }
 
-    const succs = cfg.succ[idx] as number[];
+    const succs = cfg.succ[idx] as readonly number[];
+    if (insn.branchKind === "jmp" && succs.length === 0) {
+      if (pacIn !== 0) {
+        return violation("pac-mismatch", insn, "PAC pairing", "tail call executed with unauthenticated PAC-signed x30");
+      }
+      continue;
+    }
     for (let s = 0; s < succs.length; s++) {
       const succ = succs[s] as number;
       if (!reachable[succ]) continue;
@@ -1441,7 +1647,7 @@ function checkArm64PacPairing(
   return null;
 }
 
-export type SelfContainedJumpTableEntry = {
+export type CertifiedJumpSite = {
   readonly jmpOffset: number;
   readonly targetOffsets: readonly number[];
 };
@@ -1451,7 +1657,7 @@ export type SelfContainedJumpTableCert =
       ok: true;
       jumpTables: number;
       jumpTableTargets: number[];
-      tables: readonly SelfContainedJumpTableEntry[];
+      certifiedJumps: readonly CertifiedJumpSite[];
     }
   | Violation;
 
@@ -1486,9 +1692,18 @@ export function certifyJumpTablesSelfContained(
   }
   const jtMap = discoveredJt.targetsByJmpIndex.size > 0 ? discoveredJt.targetsByJmpIndex : null;
   const certifiedLeaOffsets = new Set<number>();
+  const jumpTableLeaOffsets = new Set<number>();
+  const codeBaseLeaOffsets = new Set<number>();
   for (let t = 0; t < discoveredJt.tables.length; t++) {
     const tbl = discoveredJt.tables[t] as CertifiedJumpTable;
-    certifiedLeaOffsets.add((insns[tbl.leaIndex] as DecodedInsn).offset);
+    const leaOff = (insns[tbl.leaIndex] as DecodedInsn).offset;
+    certifiedLeaOffsets.add(leaOff);
+    jumpTableLeaOffsets.add(leaOff);
+    if (tbl.baseLeaIndex !== null) {
+      const baseLeaOff = (insns[tbl.baseLeaIndex] as DecodedInsn).offset;
+      certifiedLeaOffsets.add(baseLeaOff);
+      codeBaseLeaOffsets.add(baseLeaOff);
+    }
   }
 
   const built = buildCfg(insns, indexOf, byteLength, null, jtMap, null);
@@ -1539,33 +1754,24 @@ export function certifyJumpTablesSelfContained(
     }
   }
 
-  // On AArch64, every `adr`/`adrp` not paired with a certified constant jump table must
-  // resolve strictly inside a verified read-only region with single-entry `adrp+add` dominance.
-  if (arch.id === "linux-aarch64") {
-    for (let i = 0; i < insns.length; i++) {
-      const insn = insns[i] as DecodedInsn;
-      if (insn.opClass === "adr" && !certifiedLeaOffsets.has(insn.offset)) {
-        const roTarget = findArm64RoDataTarget(
-          insns,
-          cfg,
-          i,
-          jumpTableCtx,
-          arch,
-          extraEntrySet.size > 0 ? extraEntrySet : null,
-        );
-        if (roTarget.ok === false) {
-          return {
-            ok: false,
-            code: roTarget.reason === "mid-pair-branch" ? "illegal-memory-access" : "opcode-not-allowed",
-            offset: insn.offset,
-            bytesHex: insn.bytesHex,
-            violatedInvariant: "PC-relative address formation",
-            message: roTarget.message,
-          };
-        }
-      }
-    }
+  // Certify every PC-relative `.rodata` address formation (both standalone and jump-table bases)
+  // so `FlowState` tracks exact read-only base pointers across hoisted loops and branches.
+  const roSpanSetup = buildRoSpanSetup(jumpTableCtx, null, byteLength);
+  const roCollected = collectRoDataDefs(
+    insns,
+    cfg,
+    arch,
+    roSpanSetup,
+    jumpTableLeaOffsets,
+    codeBaseLeaOffsets,
+    certifiedLeaOffsets,
+    extraEntrySet.size > 0 ? extraEntrySet : null,
+  );
+  if (roCollected.ok === false) {
+    return roCollected.violation;
   }
+  const roDataDefs = roCollected.roDataDefs;
+  const usedRoIndices = roCollected.usedRoIndices;
 
   // Unconstrained caller entry state: every argument/scratch GPR starts at `top` (arbitrary
   // 64-bit value, zero leaf-ABI assumptions on `rdi`/`rsi` or `x0`/`x1`); callee-saved
@@ -1590,6 +1796,9 @@ export function certifyJumpTablesSelfContained(
     flags: null,
     written: noWritten(arch.gprCount),
   };
+  if (roDataDefs.size > 0 && roSpanSetup.roSpans.length > 0) {
+    attachUsedRoRegions(unconstrainedEntry, roSpanSetup, usedRoIndices);
+  }
 
   // Wrap `applyInsn` so any memory write that could alias the stack (non-frame store,
   // indexed stack store, RIP-relative store, or string op) invalidates all tracked frame
@@ -1625,11 +1834,7 @@ export function certifyJumpTablesSelfContained(
           next.regs[r] = topVal();
         }
       }
-      for (const [depth, slot] of Array.from(next.frame.slots.entries())) {
-        if (slot.kind === "spill") {
-          next.frame.slots.delete(depth);
-        }
-      }
+      clobberAllSpillSlots(next.frame.slots);
       return { ok: true, state: next };
     }
     const res = applyInsn(
@@ -1642,6 +1847,25 @@ export function certifyJumpTablesSelfContained(
       allowedSyscalls,
     );
     if (res.ok === false) return res;
+    if (roDataDefs.size > 0) {
+      const def = roDataDefs.get(insn.offset);
+      if (def !== undefined && insn.dstReg !== null) {
+        const idx = archGprIndex(arch, insn.dstReg);
+        if (idx >= 0) {
+          res.state.regs[idx] = ptrVal(
+            def.offset,
+            def.offset,
+            null,
+            def.regionId,
+            false,
+            undefined,
+            def.align,
+            undefined,
+            def.absAlign,
+          );
+        }
+      }
+    }
     let mayAliasSpill = insn.opClass === "string";
     if (!mayAliasSpill) {
       for (let m = 0; m < insn.memAccess.length; m++) {
@@ -1659,11 +1883,7 @@ export function certifyJumpTablesSelfContained(
       }
     }
     if (mayAliasSpill && res.state.frame.slots.size > 0) {
-      for (const [depth, slot] of Array.from(res.state.frame.slots.entries())) {
-        if (slot.kind === "spill") {
-          res.state.frame.slots.delete(depth);
-        }
-      }
+      clobberAllSpillSlots(res.state.frame.slots);
     }
     return res;
   };
@@ -1701,21 +1921,25 @@ export function certifyJumpTablesSelfContained(
   }
 
   const allTargets: number[] = [];
-  const tables: SelfContainedJumpTableEntry[] = [];
+  const certifiedJumps: CertifiedJumpSite[] = [];
   for (let t = 0; t < discoveredJt.tables.length; t++) {
     const tbl = discoveredJt.tables[t] as CertifiedJumpTable;
-    const jmpInsn = insns[tbl.jmpIndex] as DecodedInsn;
-    const perTableTargets: number[] = [];
+    const siteTargets: number[] = [];
     for (let j = 0; j < tbl.targetOffsets.length; j++) {
       const off = tbl.targetOffsets[j] as number;
       if (allTargets.indexOf(off) < 0) allTargets.push(off);
-      if (perTableTargets.indexOf(off) < 0) perTableTargets.push(off);
+      if (siteTargets.indexOf(off) < 0) siteTargets.push(off);
     }
-    perTableTargets.sort((a, b) => a - b);
-    tables.push({ jmpOffset: jmpInsn.offset, targetOffsets: perTableTargets });
+    siteTargets.sort((a, b) => a - b);
+    certifiedJumps.push({ jmpOffset: tbl.jmpOffset, targetOffsets: siteTargets });
   }
   allTargets.sort((a, b) => a - b);
-  return { ok: true, jumpTables: discoveredJt.tables.length, jumpTableTargets: allTargets, tables };
+  return {
+    ok: true,
+    jumpTables: discoveredJt.tables.length,
+    jumpTableTargets: allTargets,
+    certifiedJumps,
+  };
 }
 
 /** A verified writable, non-executable ELF `PT_LOAD` data/bss range (disjoint from `PT_GNU_STACK`). */

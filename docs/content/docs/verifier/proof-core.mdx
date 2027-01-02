@@ -159,11 +159,14 @@ Every memory operand is checked at its instruction's entry `FlowState` (`src/ver
   (`maxLocalBytes > 0`) accepts `sub rsp, imm` and `add rsp, imm` for a positive multiple of eight
   up to that limit and up to `maxFrameBytes` in total. A profile without one, `zerolang-leaf-v1`
   among them, changes `rsp` only through `push` and `pop`. Any other write to `rsp` is refused
-  (`stack-imbalance`). The saved-register stack holds at most six entries (`MAX_STACK_SLOTS`).
-- **Frame at a merge:** two paths join only when `rsp` sits at the same depth and the frame
-  reaches the same extent, and a slot that holds a saved register on one path stays reserved on
-  both. A slot both paths wrote keeps the join of the two stored values, which is what lets a
-  spill and reload carry a bound through a branch.
+  (`stack-imbalance`). Pushes are bounded by the profile's `maxFrameBytes` budget (and `maxLocalBytes`
+  for explicit local-frame allocations).
+- **Frame at a merge:** two paths join when live `rsp` sits at the same depth, live pushes match,
+  and every saved-register slot agrees. The high-water `frameAlloc` joins via `max` for stack-budget
+  accounting only (never for live frame extent or slot initializedness). Spill slots are tracked by
+  exact byte interval `[depthLo, depthHi]` (including red-zone depths up to `redZoneBytes`, cleared
+  across calls and invalidated on any overlapping write or saved-slot creation); a spill interval
+  both paths wrote identically keeps the join of the two stored values.
 - **Forbidden addressing:** RIP-relative and absolute memory accesses (including `lea`) are refused
   in `zerolang-leaf-v1`.
 - **Return balance:** at every `ret`, `rsp` must equal its entry offset and every callee-saved
@@ -173,13 +176,20 @@ Every memory operand is checked at its instruction's entry `FlowState` (`src/ver
 
 - **Constant jump tables (`src/verify/jump-tables.ts`):** when `--rodata-hex`, `--rodata-va`, and
   `--code-va` (or an ELF64 image with read-only segments) are supplied, the verifier checks bounded
-  indirect jumps through constant read-only tables on both `linux-x86_64` and `linux-aarch64` (on
-  AArch64: `adr` base loading, `uxtb`, bitmask, or `cmp` with `b.hs`/`b.hi` bounds, `ldrsw`/`ldr`
-  relative table entries, and plain `add` dispatch), proving the index range and verifying that
-  every table entry resolves to a valid instruction boundary inside the range.
-- **Declared bounded recursion (`src/verify/recursion.ts`):** a routine contract may declare
-  `recursion: { max_depth: N }` together with a strictly decreasing recursive argument and a bounded
-  per-frame stack budget so total stack depth stays within the profile limit.
+  indirect jumps through constant read-only tables (up to 8192 entries) on both `linux-x86_64` and
+  `linux-aarch64`, supporting hoisted `lea`/`adr`/`adrp+add` base setup verified via CFG dominance
+  and `FlowState` read-only base-pointer equality, unsigned bounds from `cmp` + `jae`/`ja`/`jb`/`jbe`
+  (`b.hs`/`b.hi`/`b.lo`/`b.ls`), bitmasks, `shr`/`lsr`, and `ubfx`/`uxtb`, and plain or AArch64
+  compact `lsl #2` dispatch (`add Xd, Xn, Xm, lsl #2`), proving the index range and verifying that
+  every table entry resolves to a valid instruction boundary inside the range. Standalone leaves
+  declaring `contract.rodata` may also read pinned read-only constants via `adr` or adjacent/non-adjacent
+  `adrp` + `add #lo12` (AArch64) and RIP-relative `lea` (x86-64).
+- **Declared bounded recursion (`src/verify/recursion.ts`):** a routine contract on `linux-x86_64`
+  or `linux-aarch64` may declare `abi.recursion` with `measure_reg` or
+  `measure_expr: { op: "sub", hi_reg, lo_reg }`, `max_depth`, and optional `frame_bytes` together
+  with strictly decreasing recursive arguments (linear or logarithmic halving) and bounded
+  worst-case SCC stack use (including base activation and asymmetric mutual frames) within the
+  profile limit.
 - **Linux AArch64 proofs:** `verifyStructure` runs the same reducible CFG, abstract interpretation,
   loop termination, and memory/stack bounds checks over decoded A64 instructions, enforcing 16-byte
   `sp` alignment, `x19`–`x30` preservation, and refusal of `x18`.

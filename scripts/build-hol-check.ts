@@ -4,16 +4,19 @@
  * HOL4/CakeML `cake_lpr` / `cake_lsr` executable (`mechanized_certified`).
  *
  * Usage:
- *   node scripts/build-hol-check.ts --mode native-ref --out <bin> --lock-out <lock.json>
+ *   node scripts/build-hol-check.ts --mode native-ref --out <bin> --lock-out <lock.json> [--fragment <id>]
  *   node scripts/build-hol-check.ts --mode hol4-lock --binary <bin> --basis-ffi <c> \
- *     --backend cake_lpr --hol4-commit <40-hex> --cakeml-commit <40-hex> --lock-out <lock.json>
+ *     --backend cake_lpr --hol4-commit <40-hex> --cakeml-commit <40-hex> --lock-out <lock.json> [--fragment <id>]
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import { X64_SCALAR_LEAF_V1_FRAGMENT } from "../src/verify/certified-fragments.ts";
+import {
+  getCertifiedFragmentSpec,
+  X64_SCALAR_LEAF_V1_ID,
+} from "../src/verify/certified-fragments.ts";
 import { HOL_CHECKER_LOCK_SCHEMA, type HolCheckerLockfile } from "../src/verify/mechanized-cert.ts";
 
 function sha256File(path: string): string {
@@ -33,6 +36,12 @@ function main(): void {
   const lockOut = argValue(args, "--lock-out");
   if (lockOut === null) {
     process.stderr.write("error: --lock-out <path> is required\n");
+    process.exit(2);
+  }
+  const fragmentId = argValue(args, "--fragment") ?? X64_SCALAR_LEAF_V1_ID;
+  const fragmentSpec = getCertifiedFragmentSpec(fragmentId);
+  if (fragmentSpec === null) {
+    process.stderr.write(`error: unsupported --fragment '${fragmentId}'\n`);
     process.exit(2);
   }
 
@@ -59,8 +68,8 @@ function main(): void {
       checker_id: "zero-lrat-c-ref-v1",
       checker_origin: "unproved_native",
       backend: "lrat_c_ref",
-      fragment_id: X64_SCALAR_LEAF_V1_FRAGMENT.id,
-      theory_digest: X64_SCALAR_LEAF_V1_FRAGMENT.theoryDigest,
+      fragment_id: fragmentSpec.id,
+      theory_digest: fragmentSpec.theoryDigest,
       binary_sha256: sha256File(outBin),
       basis_ffi_sha256: sha256File(srcPath),
       hol4_commit: null,
@@ -96,8 +105,8 @@ function main(): void {
       checker_id: checkerId,
       checker_origin: "hol4_cakeml_compiled",
       backend,
-      fragment_id: X64_SCALAR_LEAF_V1_FRAGMENT.id,
-      theory_digest: X64_SCALAR_LEAF_V1_FRAGMENT.theoryDigest,
+      fragment_id: fragmentSpec.id,
+      theory_digest: fragmentSpec.theoryDigest,
       binary_sha256: sha256File(binPath),
       basis_ffi_sha256: sha256File(basisFfi),
       hol4_commit: hol4Commit,

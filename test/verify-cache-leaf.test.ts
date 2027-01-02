@@ -6,11 +6,18 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { createVerifyCacheCapability } from "../src/verify/cache.ts";
-import { serializeCallContext } from "../src/verify/leaf-cache.ts";
+import {
+  serializeCallContext,
+  serializeForeignAbiContext,
+  serializeRoutineContract,
+} from "../src/verify/leaf-cache.ts";
 import { VERIFY_CACHE_FILENAME } from "../src/verify/safe-cache-io.ts";
-import { FUNC_V2_PROFILE, LEAF_PROFILE, verifyLeaf, type CallContext, type LeafProfile } from "../src/verify/index.ts";
+import { FUNC_V2_PROFILE, LEAF_PROFILE, SIMD_PROFILE, verifyLeaf, type CallContext, type LeafProfile } from "../src/verify/index.ts";
+import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
+import { resolveForeignAbiContext } from "../src/foreign/abi.ts";
+import { intVal, type ForeignAbiVerifyContext, type RegVal } from "../src/verify/domain.ts";
 import type { JumpTableContext } from "../src/verify/jump-tables.ts";
 import type { AllowedRangeSyscalls } from "../src/verify/syscalls.ts";
 import { resolveSealedRoutinePaths } from "../src/catalog/validate.ts";
@@ -579,5 +586,464 @@ test("leaf-v1 security regressions: call-context delimiter collision and overlap
     const rOv2 = verifyLeaf(roBytes, FUNC_V2_PROFILE, null, null, null, "bytes", null, overlappingJtShrunk, null, null, null, capOverlap2);
     assert.equal(rOv2.ok, false, "shrunk overlapping RO region must be refused live");
     assert.equal(capOverlap2.stats.hits, 0);
+  });
+});
+
+test("leaf-v1 contract cache key: x86-64 and AArch64 hits, contract-vs-null isolation, mutation misses, and waiver/source safety", () => {
+  withTempDir("zl-leaf-contract-cache-", (root) => {
+    const cacheDir = join(root, "cache");
+    const keyPath = join(root, "cache-key");
+    const fp = "sha256:test-leaf-contract-fp";
+    const env = { ZERO_NO_CACHE: "0" };
+    const mkCap = () => {
+      const cap = createVerifyCacheCapability({
+        command: "verify-leaf",
+        cacheDir,
+        keyPathOverride: keyPath,
+        fingerprintOverride: fp,
+        platform: "linux",
+        env,
+      });
+      assert.ok(cap !== null);
+      return cap;
+    };
+
+    const x64RetZero = [0x31, 0xc0, 0xc3]; // xor eax, eax; ret
+    const baseContract: RoutineContract = {
+      schema: "zerolang-contract-v1",
+      id: "test/ret_zero",
+      version: "0.0.0",
+      target: "linux-x86_64",
+      isa_profile: "zerolang-leaf-v1",
+      verification_mode: "self_verified",
+      code_sha256: "sha256:" + "0".repeat(64),
+      code_bytes: x64RetZero.length,
+      rodata: null,
+      allowed_entry_offsets: [0],
+      abi: {
+        params: [],
+        returns: [{ reg: "rax", name: "res", kind: "int", width: 64, signed: false, min: 0, max: 10 }],
+        clobbers: ["rax", "flags"],
+        preserves: ["rbx", "rbp", "r12", "r13", "r14", "r15"],
+        stack_bytes: 0,
+        stack_align: 16,
+      },
+      memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "straight_line", max_iterations: null },
+    };
+
+    // 1. Warm context-independent cache with contract === null (`leaf-v1:ci`).
+    const capNull = mkCap();
+    const rNull = verifyLeaf(x64RetZero, LEAF_PROFILE, null, null, null, "bytes", null, null, null, null, null, capNull);
+    assert.equal(rNull.ok, true);
+    assert.equal(capNull.stats.misses, 1);
+    assert.equal(capNull.flush(), true);
+
+    // 2. Verifying SAME bytes with a stricter contract requiring rax in [1, 10] MUST MISS & REFUSE!
+    const strictContract: RoutineContract = {
+      ...baseContract,
+      abi: {
+        ...baseContract.abi,
+        returns: [{ reg: "rax", name: "res", kind: "int", width: 64, signed: false, min: 1, max: 10 }],
+      },
+    };
+    const capStrict = mkCap();
+    const rStrict = verifyLeaf(x64RetZero, LEAF_PROFILE, null, strictContract, null, "bytes", null, null, null, null, null, capStrict);
+    assert.equal(rStrict.ok, false, "strict contract must never reuse contract===null cached PASS");
+    assert.equal(capStrict.stats.hits, 0);
+    assert.equal(capStrict.stats.writes, 0);
+
+    // 3. Verify with permissive contract -> cold MISS (1 write), then warm HIT (0 writes) matching cache-OFF deeply.
+    const capC1 = mkCap();
+    const rC1 = verifyLeaf(x64RetZero, LEAF_PROFILE, null, baseContract, null, "bytes", null, null, null, null, null, capC1);
+    assert.equal(rC1.ok, true, rC1.message);
+    assert.equal(capC1.stats.misses, 1);
+    assert.equal(capC1.stats.writes, 1);
+    assert.equal(capC1.flush(), true);
+
+    const capC2 = mkCap();
+    const rC2 = verifyLeaf(x64RetZero, LEAF_PROFILE, null, baseContract, null, "bytes", null, null, null, null, null, capC2);
+    const rCOff = verifyLeaf(x64RetZero, LEAF_PROFILE, null, baseContract);
+    assert.equal(rC2.ok, true);
+    assert.equal(capC2.stats.hits, 1);
+    assert.equal(capC2.stats.writes, 0);
+    assert.deepEqual(rC2, rCOff);
+
+    // 4. Mutate `preserves` to require `rcx` preserved on `31 c9 31 c0 c3` (`xor ecx, ecx; xor eax, eax; ret`) -> MUST MISS & REFUSE!
+    const x64ClobberRcx = [0x31, 0xc9, 0x31, 0xc0, 0xc3];
+    const allowRcxClobber: RoutineContract = {
+      ...baseContract,
+      code_bytes: x64ClobberRcx.length,
+      abi: {
+        ...baseContract.abi,
+        clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+        preserves: ["rbx", "rbp", "r12", "r13", "r14", "r15"],
+      },
+    };
+    const capRcxOk = mkCap();
+    assert.equal(verifyLeaf(x64ClobberRcx, LEAF_PROFILE, null, allowRcxClobber, null, "bytes", null, null, null, null, null, capRcxOk).ok, true);
+    assert.equal(capRcxOk.flush(), true);
+
+    const preserveRcxContract: RoutineContract = {
+      ...allowRcxClobber,
+      abi: {
+        ...allowRcxClobber.abi,
+        clobbers: ["rax", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+        preserves: ["rcx", "rbx", "rbp", "r12", "r13", "r14", "r15"],
+      },
+    };
+    const capPres = mkCap();
+    const rPres = verifyLeaf(x64ClobberRcx, LEAF_PROFILE, null, preserveRcxContract, null, "bytes", null, null, null, null, null, capPres);
+    assert.equal(rPres.ok, false, "mutated contract preserves must miss and refuse");
+    assert.equal(capPres.stats.hits, 0);
+
+    // 5. AArch64 contract + standalone `contract.rodata`: cold MISS -> warm HIT, shrinking rodata.bytes MUST MISS & REFUSE!
+    const arm64Ro = [0x62, 0x00, 0x00, 0x10, 0x40, 0x00, 0x40, 0xb9, 0xc0, 0x03, 0x5f, 0xd6];
+    const arm64Contract: RoutineContract = {
+      schema: "zerolang-contract-v1",
+      id: "test/arm64_ro_cache",
+      version: "0.0.0",
+      target: "linux-aarch64",
+      isa_profile: "zerolang-leaf-arm64-v1",
+      verification_mode: "self_verified",
+      code_sha256: "sha256:" + "0".repeat(64),
+      code_bytes: arm64Ro.length,
+      rodata: { sha256: "sha256:" + "2".repeat(64), bytes: 8, align: 4 },
+      allowed_entry_offsets: [0],
+      abi: {
+        params: [],
+        returns: [{ reg: "x0", name: "res", kind: "int", width: 32, signed: false, min: 0, max: "profile.max_tracked" }],
+        clobbers: ["x0", "x2"],
+        preserves: ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29"],
+        stack_bytes: 0,
+        stack_align: 16,
+      },
+      memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "straight_line", max_iterations: null },
+    };
+    const capArm1 = mkCap();
+    const rArm1 = verifyLeaf(arm64Ro, LEAF_ARM64_PROFILE, null, arm64Contract, null, "bytes", null, null, null, null, null, capArm1);
+    assert.equal(rArm1.ok, true, rArm1.message);
+    assert.equal(capArm1.stats.misses, 1);
+    assert.equal(capArm1.flush(), true);
+
+    const capArm2 = mkCap();
+    const rArm2 = verifyLeaf(arm64Ro, LEAF_ARM64_PROFILE, null, arm64Contract, null, "bytes", null, null, null, null, null, capArm2);
+    assert.equal(rArm2.ok, true);
+    assert.equal(capArm2.stats.hits, 1);
+    assert.equal(capArm2.stats.writes, 0);
+
+    const arm64ContractShrunk: RoutineContract = {
+      ...arm64Contract,
+      rodata: { sha256: "sha256:" + "2".repeat(64), bytes: 2, align: 4 },
+    };
+    const capArmShrunk = mkCap();
+    const rArmShrunk = verifyLeaf(arm64Ro, LEAF_ARM64_PROFILE, null, arm64ContractShrunk, null, "bytes", null, null, null, null, null, capArmShrunk);
+    assert.equal(rArmShrunk.ok, false, "shrinking contract.rodata.bytes must miss and refuse");
+    assert.equal(capArmShrunk.stats.hits, 0);
+
+    // 6. Waiver bypass and live sourceTargets replay still hold when contract !== null.
+    const capWaiv = mkCap();
+    verifyLeaf(
+      x64RetZero,
+      LEAF_PROFILE,
+      null,
+      baseContract,
+      null,
+      "bytes",
+      [{ start: 0, end: 2, exceptionId: "exc-contract" }],
+      null,
+      null,
+      null,
+      null,
+      capWaiv,
+    );
+    assert.equal(capWaiv.stats.hits, 0);
+    assert.equal(capWaiv.stats.writes, 0);
+    assert.equal(capWaiv.stats.bypasses, 1);
+
+    const badSrc = parseHexInput("0000: 31 c0 ; xor eax, eax\n0002: c3 ; jmp missing_label\n");
+    assert.equal(badSrc.ok, true);
+    const capSrc = mkCap();
+    const rBadSrc = verifyLeaf(x64RetZero, LEAF_PROFILE, null, baseContract, badSrc.lines, "bytes", null, null, null, null, null, capSrc);
+    assert.equal(rBadSrc.ok, false, "broken source label must fail live even on warm contract cache hit");
+    assert.equal(capSrc.stats.hits, 1);
+
+    // 7. Canonical serializer distinguishes every contract field and lone UTF-16 surrogates.
+    assert.notEqual(
+      serializeRoutineContract({ ...baseContract, id: "test/\uD800" }),
+      serializeRoutineContract({ ...baseContract, id: "test/\uFFFD" }),
+    );
+    assert.notEqual(
+      serializeRoutineContract(baseContract),
+      serializeRoutineContract({ ...baseContract, status_abi: "library_status_v1" }),
+    );
+    assert.notEqual(
+      serializeRoutineContract(baseContract),
+      serializeRoutineContract({ ...baseContract, abi: { ...baseContract.abi, stack_align: 8 } }),
+    );
+    assert.notEqual(
+      serializeRoutineContract(baseContract),
+      serializeRoutineContract({ ...baseContract, abi: { ...baseContract.abi, recursion: { measure_reg: "rdi", max_depth: 8 } } }),
+    );
+    assert.notEqual(
+      serializeRoutineContract({ ...baseContract, abi: { ...baseContract.abi, recursion: { measure_reg: "rdi", max_depth: 8 } } }),
+      serializeRoutineContract({
+        ...baseContract,
+        abi: { ...baseContract.abi, recursion: { measure_expr: { op: "sub", hi_reg: "rsi", lo_reg: "rdi" }, max_depth: 8 } },
+      }),
+    );
+    assert.notEqual(
+      serializeRoutineContract({
+        ...baseContract,
+        abi: { ...baseContract.abi, recursion: { measure_expr: { op: "sub", hi_reg: "rsi", lo_reg: "rdi" }, max_depth: 8 } },
+      }),
+      serializeRoutineContract({
+        ...baseContract,
+        abi: { ...baseContract.abi, recursion: { measure_expr: { op: "sub", hi_reg: "rdx", lo_reg: "rdi" }, max_depth: 8 } },
+      }),
+    );
+    assert.notEqual(
+      serializeRoutineContract({ ...baseContract, abi: { ...baseContract.abi, recursion: { measure_reg: "rdi", max_depth: 8 } } }),
+      serializeRoutineContract({
+        ...baseContract,
+        abi: { ...baseContract.abi, recursion: { measure_reg: "rdi", max_depth: 8, frame_bytes: 32 } },
+      }),
+    );
+    assert.notEqual(
+      serializeRoutineContract({
+        ...baseContract,
+        abi: { ...baseContract.abi, recursion: { measure_reg: "rdi", max_depth: 8, frame_bytes: 0 } },
+      }),
+      serializeRoutineContract({ ...baseContract, abi: { ...baseContract.abi, recursion: { measure_reg: "rdi", max_depth: 8 } } }),
+    );
+    assert.notEqual(
+      serializeRoutineContract(baseContract),
+      serializeRoutineContract({ ...baseContract, memory: { ...baseContract.memory, writes_only_declared_params: false } }),
+    );
+  });
+});
+
+test("leaf-v1 foreign ABI cache key: x86-64/AArch64 hits, cross-ABI refusal misses, canonical Map order, and CLI equivalence", () => {
+  withTempDir("zl-leaf-abi-cache-", (root) => {
+    const cacheDir = join(root, "cache");
+    const keyPath = join(root, "cache-key");
+    const fp = "sha256:test-leaf-abi-fp";
+    const env = { ZERO_NO_CACHE: "0" };
+    const mkCap = () => {
+      const cap = createVerifyCacheCapability({
+        command: "verify-leaf",
+        cacheDir,
+        keyPathOverride: keyPath,
+        fingerprintOverride: fp,
+        platform: "linux",
+        env,
+      });
+      assert.ok(cap !== null);
+      return cap;
+    };
+
+    const sysv16 = resolveForeignAbiContext({
+      abi: "sysv",
+      target: "linux-x86_64",
+      signature: null,
+      callerStackBytes: 16,
+      profile: SIMD_PROFILE,
+      hasExplicitContract: false,
+    });
+    const sysv0 = resolveForeignAbiContext({
+      abi: "sysv",
+      target: "linux-x86_64",
+      signature: null,
+      callerStackBytes: 0,
+      profile: SIMD_PROFILE,
+      hasExplicitContract: false,
+    });
+    const win64 = resolveForeignAbiContext({
+      abi: "win64",
+      target: "linux-x86_64",
+      signature: null,
+      callerStackBytes: 0,
+      profile: SIMD_PROFILE,
+      hasExplicitContract: false,
+    });
+    const goInternal = resolveForeignAbiContext({
+      abi: "go-internal",
+      target: "linux-x86_64",
+      signature: null,
+      callerStackBytes: 0,
+      profile: SIMD_PROFILE,
+      hasExplicitContract: false,
+    });
+    assert.equal(sysv16.ok, true);
+    assert.equal(sysv0.ok, true);
+    assert.equal(win64.ok, true);
+    assert.equal(goInternal.ok, true);
+
+    // 1. x86-64 caller stack load: cold MISS -> warm HIT under sysv(16), MISS & REFUSE under sysv(0) and abiCtx===null.
+    const x64CallerLoad = [0x48, 0x8b, 0x44, 0x24, 0x08, 0xc3]; // mov rax, [rsp + 8]; ret
+    const capS1 = mkCap();
+    const rS1 = verifyLeaf(x64CallerLoad, SIMD_PROFILE, null, null, null, "bytes", null, null, sysv16.verifyCtx, null, null, capS1);
+    assert.equal(rS1.ok, true, rS1.message);
+    assert.equal(capS1.stats.misses, 1);
+    assert.equal(capS1.flush(), true);
+
+    const capS2 = mkCap();
+    const rS2 = verifyLeaf(x64CallerLoad, SIMD_PROFILE, null, null, null, "bytes", null, null, sysv16.verifyCtx, null, null, capS2);
+    const rSOff = verifyLeaf(x64CallerLoad, SIMD_PROFILE, null, null, null, "bytes", null, null, sysv16.verifyCtx);
+    assert.equal(rS2.ok, true);
+    assert.equal(capS2.stats.hits, 1);
+    assert.equal(capS2.stats.writes, 0);
+    assert.deepEqual(rS2, rSOff);
+
+    const capS0 = mkCap();
+    const rS0 = verifyLeaf(x64CallerLoad, SIMD_PROFILE, null, null, null, "bytes", null, null, sysv0.verifyCtx, null, null, capS0);
+    assert.equal(rS0.ok, false, "reducing callerStackBytes must miss and refuse");
+    assert.equal(capS0.stats.hits, 0);
+
+    const capSNull = mkCap();
+    const rSNull = verifyLeaf(x64CallerLoad, SIMD_PROFILE, null, null, null, "bytes", null, null, null, null, null, capSNull);
+    assert.equal(rSNull.ok, false, "dropping abiCtx must miss and refuse");
+    assert.equal(capSNull.stats.hits, 0);
+
+    // 2. Cross-ABI SIMD preservation: `xorps xmm6, xmm6; ret` passes under sysv, MUST MISS & REFUSE under win64!
+    const clobberXmm6 = [0x0f, 0x57, 0xf6, 0xc3];
+    const capXmmSysv = mkCap();
+    assert.equal(verifyLeaf(clobberXmm6, SIMD_PROFILE, null, null, null, "bytes", null, null, sysv0.verifyCtx, null, null, capXmmSysv).ok, true);
+    assert.equal(capXmmSysv.flush(), true);
+
+    const capXmmWin = mkCap();
+    const rXmmWin = verifyLeaf(clobberXmm6, SIMD_PROFILE, null, null, null, "bytes", null, null, win64.verifyCtx, null, null, capXmmWin);
+    assert.equal(rXmmWin.ok, false, "win64 must never reuse sysv cached PASS when xmm6 is clobbered");
+    assert.equal(capXmmWin.stats.hits, 0);
+
+    // 3. Go ABIInternal xmm15-zero: `pcmpeqd xmm15, xmm15; ret` (`66 45 0f 76 ff c3`) passes under sysv, MUST MISS & REFUSE under go-internal!
+    const dirtyXmm15 = [0x66, 0x45, 0x0f, 0x76, 0xff, 0xc3];
+    const capGoSysv = mkCap();
+    assert.equal(verifyLeaf(dirtyXmm15, SIMD_PROFILE, null, null, null, "bytes", null, null, sysv0.verifyCtx, null, null, capGoSysv).ok, true);
+    assert.equal(capGoSysv.flush(), true);
+
+    const capGoBad = mkCap();
+    const rGoBad = verifyLeaf(dirtyXmm15, SIMD_PROFILE, null, null, null, "bytes", null, null, goInternal.verifyCtx, null, null, capGoBad);
+    assert.equal(rGoBad.ok, false, "go-internal must never reuse sysv cached PASS when xmm15 is non-zero at ret");
+    assert.equal(capGoBad.stats.hits, 0);
+
+    // 4. AArch64 AAPCS64 caller stack load: cold MISS -> warm HIT under aapcs64(16), MISS & REFUSE under aapcs64(0).
+    const aapcs16 = resolveForeignAbiContext({
+      abi: "aapcs64",
+      target: "linux-aarch64",
+      signature: null,
+      callerStackBytes: 16,
+      profile: LEAF_ARM64_PROFILE,
+      hasExplicitContract: false,
+    });
+    const aapcs0 = resolveForeignAbiContext({
+      abi: "aapcs64",
+      target: "linux-aarch64",
+      signature: null,
+      callerStackBytes: 0,
+      profile: LEAF_ARM64_PROFILE,
+      hasExplicitContract: false,
+    });
+    assert.equal(aapcs16.ok, true);
+    assert.equal(aapcs0.ok, true);
+    const arm64CallerLoad = [0xe0, 0x03, 0x40, 0xf9, 0xc0, 0x03, 0x5f, 0xd6]; // ldr x0, [sp]; ret
+    const capA1 = mkCap();
+    assert.equal(verifyLeaf(arm64CallerLoad, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, null, aapcs16.verifyCtx, null, null, capA1).ok, true);
+    assert.equal(capA1.stats.misses, 1);
+    assert.equal(capA1.flush(), true);
+
+    const capA2 = mkCap();
+    assert.equal(verifyLeaf(arm64CallerLoad, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, null, aapcs16.verifyCtx, null, null, capA2).ok, true);
+    assert.equal(capA2.stats.hits, 1);
+    assert.equal(capA2.stats.writes, 0);
+
+    const capA0 = mkCap();
+    const rA0 = verifyLeaf(arm64CallerLoad, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, null, aapcs0.verifyCtx, null, null, capA0);
+    assert.equal(rA0.ok, false, "aapcs64(0) must miss and refuse caller-stack load cached under aapcs64(16)");
+    assert.equal(capA0.stats.hits, 0);
+
+    // 5. Canonical ForeignAbiVerifyContext serializer: Map insertion order invariant + UTF-16 lone surrogate separation.
+    const regsA = new Map<string, RegVal>([
+      ["rdi", intVal(0, 10, null, null)],
+      ["rsi", intVal(1, 20, null, null)],
+    ]);
+    const regsB = new Map<string, RegVal>([
+      ["rsi", intVal(1, 20, null, null)],
+      ["rdi", intVal(0, 10, null, null)],
+    ]);
+    const ctxA: ForeignAbiVerifyContext = { ...sysv0.verifyCtx, entryRegs: regsA };
+    const ctxB: ForeignAbiVerifyContext = { ...sysv0.verifyCtx, entryRegs: regsB };
+    assert.equal(
+      serializeForeignAbiContext(ctxA),
+      serializeForeignAbiContext(ctxB),
+      "entryRegs Map insertion order must canonicalize identically",
+    );
+    assert.notEqual(
+      serializeForeignAbiContext({ ...sysv0.verifyCtx, abiId: "abi/\uD800" }),
+      serializeForeignAbiContext({ ...sysv0.verifyCtx, abiId: "abi/\uFFFD" }),
+    );
+
+    // 6. CLI end-to-end equivalence & fail-closed cross-ABI check for `--contract` and `--abi`.
+    const cliCacheDir = join(root, "cli-cache");
+    const cliCacheKey = join(root, "cli-cache-key");
+    const contractPath = join(root, "ret-zero.contract.json");
+    writeFileSync(
+      contractPath,
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/cli_ret_zero",
+        version: "0.0.0",
+        target: "linux-x86_64",
+        isa_profile: "zerolang-leaf-v1",
+        verification_mode: "self_verified",
+        code_sha256: "sha256:31c0c30000000000000000000000000000000000000000000000000000000000",
+        code_bytes: 3,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [],
+          returns: [{ reg: "rax", name: "res", kind: "int", width: 64, signed: false, min: 0, max: 10 }],
+          clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+          preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
+          stack_bytes: 0,
+          stack_align: 16,
+        },
+        memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+        termination: { kind: "straight_line", max_iterations: null },
+      }),
+      "utf8",
+    );
+    const contractArgs = ["verify-leaf", "--hex", "31 c0 c3", "--contract", contractPath];
+    const offContract = runZero(contractArgs, { ZERO_NO_CACHE: "1", ZEROLANG_CACHE_KEY_FILE: cliCacheKey });
+    assert.equal(offContract.status, 0, offContract.stdout + offContract.stderr);
+    const coldContract = runZero([...contractArgs, "--cache-dir", cliCacheDir], { ZERO_NO_CACHE: "0", ZEROLANG_CACHE_KEY_FILE: cliCacheKey });
+    assert.equal(coldContract.status, 0, coldContract.stdout + coldContract.stderr);
+    assert.equal(coldContract.stdout, offContract.stdout);
+    const cacheFile = join(cliCacheDir, VERIFY_CACHE_FILENAME);
+    assert.equal(existsSync(cacheFile), true);
+    const mtimeAfterContract = statSync(cacheFile).mtimeMs;
+    const warmContract = runZero([...contractArgs, "--cache-dir", cliCacheDir], { ZERO_NO_CACHE: "0", ZEROLANG_CACHE_KEY_FILE: cliCacheKey });
+    assert.equal(warmContract.status, 0, warmContract.stdout + warmContract.stderr);
+    assert.equal(warmContract.stdout, offContract.stdout);
+    assert.equal(statSync(cacheFile).mtimeMs, mtimeAfterContract, "warm --contract verify-leaf must do 0 cache writes");
+
+    const abiArgs = ["verify-leaf", "--hex", "0f 57 f6 c3", "--profile", "zerolang-simd-v1", "--abi", "sysv"];
+    const offAbi = runZero(abiArgs, { ZERO_NO_CACHE: "1", ZEROLANG_CACHE_KEY_FILE: cliCacheKey });
+    assert.equal(offAbi.status, 0, offAbi.stdout + offAbi.stderr);
+    const coldAbi = runZero([...abiArgs, "--cache-dir", cliCacheDir], { ZERO_NO_CACHE: "0", ZEROLANG_CACHE_KEY_FILE: cliCacheKey });
+    assert.equal(coldAbi.status, 0, coldAbi.stdout + coldAbi.stderr);
+    assert.equal(coldAbi.stdout, offAbi.stdout);
+    const mtimeAfterAbi = statSync(cacheFile).mtimeMs;
+    const warmAbi = runZero([...abiArgs, "--cache-dir", cliCacheDir], { ZERO_NO_CACHE: "0", ZEROLANG_CACHE_KEY_FILE: cliCacheKey });
+    assert.equal(warmAbi.status, 0, warmAbi.stdout + warmAbi.stderr);
+    assert.equal(warmAbi.stdout, offAbi.stdout);
+    assert.equal(statSync(cacheFile).mtimeMs, mtimeAfterAbi, "warm --abi verify-leaf must do 0 cache writes");
+
+    const win64Cli = runZero(
+      ["verify-leaf", "--hex", "0f 57 f6 c3", "--profile", "zerolang-simd-v1", "--abi", "win64", "--cache-dir", cliCacheDir],
+      { ZERO_NO_CACHE: "0", ZEROLANG_CACHE_KEY_FILE: cliCacheKey },
+    );
+    assert.notEqual(win64Cli.status, 0, "CLI --abi win64 must fail closed even after warming --abi sysv");
   });
 });

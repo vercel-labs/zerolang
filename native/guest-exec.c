@@ -1273,6 +1273,8 @@ typedef struct {
   uint64_t u64_arg;
   int code_va_given;
   uint64_t code_va;
+  const uint8_t *code_prefix;
+  uint64_t code_prefix_len;
   int foreign_ro_count;
   foreign_rodata_rec foreign_ro[MAX_FOREIGN_RODATA];
 #if GUEST_SUPPORTS_ENTRY_REGS
@@ -2663,9 +2665,14 @@ static void child_run(const guest_plan *plan) {
 #if GUEST_ELF_MACHINE == 62
     memset((void *)(uintptr_t)code_map_addr, 0xcc, code_map_len);
 #endif
+    if (plan->code_prefix != NULL && plan->code_prefix_len > 0) {
+      if (plan->code_prefix_len > code_entry_addr - code_map_addr) _exit(CHILD_ELF_LAYOUT);
+      memcpy((void *)(uintptr_t)(code_entry_addr - plan->code_prefix_len),
+             plan->code_prefix, (size_t)plan->code_prefix_len);
+    }
     memcpy((void *)(uintptr_t)code_entry_addr, plan->code, plan->code_len);
-    __builtin___clear_cache((char *)(uintptr_t)code_entry_addr,
-                            (char *)(uintptr_t)code_entry_addr + plan->code_len);
+    __builtin___clear_cache((char *)(uintptr_t)code_map_addr,
+                            (char *)(uintptr_t)code_map_addr + code_map_len);
     if (mprotect((void *)(uintptr_t)code_map_addr, code_map_len, PROT_READ | PROT_EXEC) != 0) _exit(121);
     g_share->code_base = code_entry_addr;
     g_share->code_len = plan->code_len;
@@ -2998,6 +3005,10 @@ typedef struct {
   /* Each call a re-entrant run made, in order, and how many there were. */
   int calls_done;
   uint64_t call_results[MAX_CALLS];
+  /* Final architectural GPR snapshot captured at `guest_trap_on_return` (single-call and per-call). */
+  int have_final_regs;
+  uint64_t final_regs[NGREGS];
+  uint64_t call_final_regs[MAX_CALLS][NGREGS];
   int have_pipe_out;
   int have_vectors;
   uint8_t vectors[16][16];
@@ -4308,7 +4319,14 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           }
           st->returned = 1;
           st->result = guest_reg_ret(&regs);
+          /* Capture the full architectural GPR state at the single return breakpoint so
+           * callers can read secondary return registers in O(1) without single-step tracing.
+           * Precedent: System V AMD64 ABI / ARM AAPCS64 multi-register returns and GDB/LLDB
+           * finish-breakpoint register snapshots via ptrace(PTRACE_GETREGS/PTRACE_GETREGSET). */
+          guest_regs_from_ptrace(&regs, st->final_regs);
+          st->have_final_regs = 1;
           st->call_results[st->calls_done] = st->result;
+          memcpy(st->call_final_regs[st->calls_done], st->final_regs, sizeof st->final_regs);
           st->calls_done += 1;
           /* A run that makes several calls re-enters the leaf here, in the same process and
            * with the same page table, so descriptor and futex state carries between calls. The
@@ -7181,6 +7199,9 @@ int main(int argc, char **argv) {
   int foreign_abi = FOREIGN_ABI_NONE, foreign_sig = FOREIGN_SIG_NONE;
   uint64_t caller_stack_bytes = 0, u64_arg = 0, code_va = 0;
   int code_va_given = 0;
+  const char *code_prefix_path = NULL;
+  uint8_t *code_prefix_buf = NULL;
+  uint64_t code_prefix_len = 0;
   int foreign_ro_count = 0;
   uint64_t foreign_ro_vas[MAX_FOREIGN_RODATA];
   const char *foreign_ro_paths[MAX_FOREIGN_RODATA];
@@ -7428,6 +7449,8 @@ int main(int argc, char **argv) {
     } else if (strcmp(a, "--code-va") == 0) {
       if (parse_u64(v, &code_va) != 0) return fail(2, "usage", v);
       code_va_given = 1;
+    } else if (strcmp(a, "--code-prefix") == 0) {
+      code_prefix_path = v;
     } else if (strcmp(a, "--max-virtual-bytes") == 0) {
       if (parse_u64(v, &max_virtual_bytes) != 0) return fail(2, "bad-limit", a);
       max_virtual_bytes_given = 1;
@@ -7474,8 +7497,16 @@ int main(int argc, char **argv) {
   if (elf_path != NULL && rw_input) return fail(2, "leaf-only", "--rw-input");
   if (elf_path != NULL &&
       (foreign_abi != FOREIGN_ABI_NONE || foreign_sig != FOREIGN_SIG_NONE || caller_stack_bytes != 0 ||
-       code_va_given != 0 || foreign_ro_count > 0)) {
+       code_va_given != 0 || code_prefix_path != NULL || foreign_ro_count > 0)) {
     return fail(2, "leaf-only", "--foreign-abi/--rodata");
+  }
+  if (code_prefix_path != NULL) {
+    if (code_va_given == 0) return fail(2, "usage", "--code-prefix requires --code-va");
+    int pfx_too_large = 0;
+    code_prefix_buf = read_file(code_prefix_path, PAGE, &code_prefix_len, &pfx_too_large);
+    if (code_prefix_buf == NULL) return fail(2, "code-prefix-unreadable", code_prefix_path);
+    if (pfx_too_large || code_prefix_len == 0 || code_prefix_len > (code_va & (PAGE - 1)))
+      return fail(2, "elf-layout", "--code-prefix exceeds pre-entry page offset");
   }
   if (foreign_sig != FOREIGN_SIG_NONE && foreign_abi == FOREIGN_ABI_NONE) {
     foreign_abi = GUEST_ELF_MACHINE == 183 ? FOREIGN_ABI_AAPCS64 : FOREIGN_ABI_SYSV;
@@ -8261,6 +8292,8 @@ int main(int argc, char **argv) {
     plan.u64_arg = u64_arg;
     plan.code_va_given = code_va_given;
     plan.code_va = code_va;
+    plan.code_prefix = code_prefix_buf;
+    plan.code_prefix_len = code_prefix_len;
     plan.foreign_ro_count = foreign_ro_count;
     for (int r = 0; r < foreign_ro_count; r++) {
       plan.foreign_ro[r].va = foreign_ro_vas[r];
@@ -8495,6 +8528,12 @@ int main(int argc, char **argv) {
   }
   out_addf(&b, ",\"result\":\"0x%llx\",\"resultDec\":\"%lld\"", (unsigned long long)st.result,
            (long long)(int64_t)st.result);
+  if (st.outcome == OUT_RETURNED && st.have_final_regs) {
+    out_addf(&b, ",\"registers\":{");
+    for (int i = 0; i < NGREGS; i++) out_reg(&b, REG_NAMES[i], st.final_regs[i]);
+    b.n -= 1;
+    out_addf(&b, "}");
+  }
   if (st.have_pipe_out) {
     out_addf(&b, ",\"pipeOut\":\"");
     for (uint64_t i = 0; i < st.pipe_out.len; i++) out_addf(&b, "%02x", st.pipe_out.data[i]);
@@ -8512,6 +8551,14 @@ int main(int argc, char **argv) {
     for (int i = 0; i < ncalls; i++) {
       if (i != 0) out_addf(&b, ",");
       out_addf(&b, "\"0x%llx\"", (unsigned long long)st.call_results[i]);
+    }
+    out_addf(&b, "],\"callRegisters\":[");
+    for (int i = 0; i < ncalls; i++) {
+      if (i != 0) out_addf(&b, ",");
+      out_addf(&b, "{");
+      for (int r = 0; r < NGREGS; r++) out_reg(&b, REG_NAMES[r], st.call_final_regs[i][r]);
+      b.n -= 1;
+      out_addf(&b, "}");
     }
     out_addf(&b, "]");
   }
