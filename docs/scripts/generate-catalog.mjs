@@ -142,13 +142,23 @@ function generate() {
             "utf8",
           );
           const preview = [];
+          let byteRows = 0;
+          let pendingHeader = null;
           for (const line of hex.split(/\r?\n/)) {
-            const match = line.match(
-              /^\s*([0-9a-f]+):\s*([0-9a-f ]+)(?:;\s*(.*))?/i,
-            );
+            const headerMatch = line.match(/^\s*([;#]\s*===.*===)\s*$/);
+            if (headerMatch) {
+              pendingHeader = headerMatch[1].trim();
+              continue;
+            }
+            const match = line.match(/^\s*([0-9a-f]+):\s*([0-9a-f ]+)/i);
             if (!match) continue;
-            preview.push([match[1], match[2].trim(), match[3] ?? ""]);
-            if (preview.length === 8) break;
+            if (pendingHeader) {
+              preview.push([pendingHeader]);
+              pendingHeader = null;
+            }
+            preview.push([match[1], match[2].trim()]);
+            byteRows += 1;
+            if (byteRows === 8) break;
           }
           builds[archKey] = { preview, digest: c.code_sha256 };
           arches.push({

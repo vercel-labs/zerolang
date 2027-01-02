@@ -42,7 +42,7 @@
 }
 .toolbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 165px 160px 155px;
+  grid-template-columns: minmax(0, 1fr) 172px 156px 156px;
   gap: 10px;
   position: sticky;
   top: 64px;
@@ -51,7 +51,7 @@
   background: var(--ds-background-100);
   scroll-margin-top: 64px;
 }
-.toolbar select,
+.select select,
 .search,
 .more,
 .empty button,
@@ -63,22 +63,115 @@
   box-shadow: 0 1px 2px #00000008;
   cursor: pointer;
 }
-.toolbar select {
+.select {
+  position: relative;
+  display: flex;
+  align-items: center;
   min-width: 0;
-  text-overflow: ellipsis;
+}
+.select select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-width: 0;
+  padding: 0 34px 0 12px;
+  font: inherit;
+  line-height: 20px;
+  color: var(--ds-gray-1000);
   background: var(--ds-background-100);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease,
+    box-shadow 120ms ease;
+}
+.select select option {
+  background: var(--ds-background-100);
+  color: var(--ds-gray-1000);
+  font: inherit;
+}
+.select svg {
+  position: absolute;
+  right: 12px;
+  color: var(--secondary);
+  pointer-events: none;
+  transition: color 120ms ease;
+}
+.select:hover select {
+  background: var(--ds-gray-100);
+  border-color: var(--ds-gray-500);
+}
+.select:hover svg {
+  color: var(--ds-gray-1000);
+}
+.select select:focus-visible {
+  outline: none;
+  border-color: var(--ds-gray-900);
+  box-shadow: 0 0 0 3px var(--ds-gray-200);
+}
+.select select:focus-visible + svg {
+  color: var(--ds-gray-1000);
+}
+@supports (appearance: base-select) {
+  .select select,
+  .select select::picker(select) {
+    appearance: base-select;
+  }
+  .select select {
+    display: flex;
+    align-items: center;
+  }
+  .select select::picker-icon {
+    display: none;
+  }
+  .select select::picker(select) {
+    margin-top: 6px;
+    padding: 4px;
+    border: var(--rule);
+    border-radius: 10px;
+    background: var(--ds-background-100);
+    color: var(--ds-gray-1000);
+    box-shadow: 0 10px 30px #00000018;
+    max-height: min(320px, 50vh);
+    min-width: anchor-size(width);
+  }
+  .select select option {
+    padding: 7px 10px;
+    border-radius: 6px;
+    line-height: 20px;
+    cursor: pointer;
+  }
+  .select select option:hover,
+  .select select option:focus-visible {
+    background: var(--ds-gray-100);
+    outline: none;
+  }
+  .select select option:checked {
+    background: var(--ds-gray-100);
+    font-weight: 500;
+  }
 }
 .search {
   display: flex;
   align-items: center;
   gap: 10px;
   color: var(--secondary);
+  background: var(--ds-background-100);
   cursor: text;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+.search:hover {
+  border-color: var(--ds-gray-500);
 }
 .search input {
   flex: 1;
   min-width: 0;
   color: var(--ds-gray-1000);
+  font: inherit;
   height: 100%;
 }
 .search input:focus-visible {
@@ -128,6 +221,17 @@
   margin-left: 12px;
   color: var(--ds-blue-900);
 }
+.countCell {
+  display: flex;
+  align-items: center;
+}
+.error {
+  padding: 12px 16px;
+  border-bottom: var(--rule);
+  color: var(--ds-red-900);
+  background: var(--ds-red-100);
+  font-size: 13px;
+}
 .page .list .row:hover,
 .page .list .row:focus-visible {
   background: var(--ds-gray-100);
@@ -169,8 +273,7 @@
 }
 .more:hover,
 .empty button:hover,
-.command button:hover,
-.toolbar select:hover {
+.command button:hover {
   background: var(--ds-gray-100);
 }
 .crumbs {
@@ -323,8 +426,8 @@
 }
 .instruction {
   display: grid;
-  grid-template-columns: 6ch 44% 1fr;
-  gap: 8px;
+  grid-template-columns: 6ch minmax(0, 1fr);
+  gap: 12px;
 }
 .instruction span {
   overflow-wrap: anywhere;
@@ -334,6 +437,15 @@
 }
 .instruction span:nth-child(2) {
   color: var(--ds-blue-900);
+}
+.sectionHeader {
+  color: var(--secondary);
+  font-size: 13px;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.file + .sectionHeader {
+  margin-top: 0;
 }
 @media (max-width: 960px) {
   .toolbar {
@@ -370,13 +482,21 @@
     margin: 8px 0;
   }
   .toolbar {
-    gap: 6px;
+    gap: 8px;
     padding-block: 12px;
   }
-  .toolbar select {
+  .search {
+    padding-inline: 10px;
+  }
+  .select select {
     font-size: 13px;
-    height: 38px;
-    padding-inline: 5px;
+    height: 44px;
+    padding: 0 26px 0 10px;
+  }
+  .select svg {
+    right: 9px;
+    width: 13px;
+    height: 13px;
   }
   .search input {
     font-size: 16px;
@@ -431,8 +551,8 @@
     padding: 12px;
   }
   .instruction {
-    grid-template-columns: 5ch 37% 1fr;
-    gap: 4px;
+    grid-template-columns: 5ch minmax(0, 1fr);
+    gap: 8px;
   }
   .sampleTop,
   .sampleBottom {
@@ -544,4 +664,206 @@
 }
 .notes pre {
   overflow: auto;
+}
+
+.skeleton {
+  display: block;
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    var(--ds-gray-100) 0%,
+    var(--ds-gray-200) 45%,
+    var(--ds-gray-100) 90%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.6s ease-in-out infinite;
+}
+@keyframes shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+.skelRow {
+  pointer-events: none;
+}
+.skelId {
+  height: 18px;
+}
+.skelSummary {
+  height: 14px;
+  margin-top: 7px;
+}
+.skelCell {
+  height: 14px;
+}
+.skelRight {
+  margin-left: auto;
+}
+.skelCount {
+  width: 96px;
+  height: 16px;
+}
+.skelHeaderCopy {
+  flex: 1;
+  min-width: 0;
+}
+.skelPageTitle {
+  width: min(320px, 72%);
+  height: 48px;
+  border-radius: 8px;
+}
+.skelPageSub {
+  width: min(280px, 64%);
+  height: 18px;
+  margin-top: 16px;
+}
+.skelLink {
+  width: 112px;
+  height: 18px;
+}
+.skelControl {
+  height: 44px;
+  border-radius: 8px;
+}
+.skelColLabel {
+  width: 68%;
+  height: 14px;
+}
+.skelCrumb {
+  width: 68px;
+  height: 16px;
+}
+.skelCrumbShort {
+  width: 44px;
+  height: 16px;
+}
+.skelRoutineName {
+  width: min(360px, 78%);
+  height: 44px;
+  margin-block: 34px 16px;
+  border-radius: 8px;
+}
+.skelIntent {
+  display: grid;
+  gap: 10px;
+  max-width: 82ch;
+}
+.skelLine {
+  height: 17px;
+}
+.skelPicker {
+  width: 210px;
+  height: 36px;
+  border-radius: 8px;
+}
+.skelTargetTag {
+  width: 104px;
+  height: 16px;
+}
+.skelHeading {
+  width: 116px;
+  height: 22px;
+  margin-bottom: 16px;
+}
+.skelSectionGap {
+  margin-top: 28px;
+}
+.skelSmallLink {
+  width: 92px;
+  height: 16px;
+}
+.skelDt {
+  width: 72%;
+  height: 15px;
+}
+.skelDd {
+  height: 16px;
+}
+.skelFileTag {
+  width: 68px;
+  height: 14px;
+}
+.skelOffset {
+  height: 14px;
+  margin-block: 7px;
+}
+.skelBytes {
+  height: 14px;
+  margin-block: 7px;
+}
+.skelPanelFoot {
+  padding: 14px 20px;
+  border-top: var(--rule);
+}
+.skelCmdText {
+  height: 16px;
+}
+.skelCmdBtn {
+  width: 58px;
+  height: 32px;
+  border-radius: 8px;
+  flex: none;
+}
+.skelHeroLine {
+  height: 48px;
+  border-radius: 8px;
+}
+.skelCopyBlock {
+  display: grid;
+  gap: 10px;
+  margin-top: 24px;
+  max-width: 50ch;
+}
+.skelSampleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+}
+.skelSampleName {
+  height: 16px;
+}
+.skelSampleSize {
+  width: 40px;
+  height: 14px;
+}
+.skelSampleTitle {
+  width: 160px;
+  height: 20px;
+}
+.skelSampleMeta {
+  width: 132px;
+  height: 16px;
+}
+@media (max-width: 960px) {
+  .skelSearch {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 700px) {
+  .skelPageTitle {
+    height: 36px;
+  }
+  .skelHeroLine {
+    height: 32px;
+  }
+  .skelOffset,
+  .skelBytes {
+    margin-block: 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+    background: var(--ds-gray-200);
+  }
+  .select select,
+  .select svg,
+  .search {
+    transition: none;
+  }
 }
