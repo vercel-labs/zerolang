@@ -130,9 +130,10 @@
       "files": {
         "intent.md": "sha256:faf3d9664f9c1e29a7fd04b2df4332464414e095114267f41132e371dad6c79c",
         "tests/public.json": "sha256:41a21343bee949f1e0a2cba410f2e5533c95ca34a2b43e67d44557fbe8ff5d12",
-        "x86_64/code.hex": "sha256:e2d213515e3041fe618589aa70ef3f44b646881c57dbbb9956d01795b7bf309f"
+        "x86_64/code.hex": "sha256:e2d213515e3041fe618589aa70ef3f44b646881c57dbbb9956d01795b7bf309f",
+        "x86_64/spec.json": "sha256:15aebcad099f8d52a232e4beb9d29841b130ccec5d0858f56b83969d2b1210b3"
       },
-      "bundle_digest": "sha256:2cc72c64cb594002e61c9b49aad8b8478a63234df460c73cef77a21aad88512e",
+      "bundle_digest": "sha256:1607f7969673d885e5c05f951f90dce26d1b389be84ac90514d591cee1e0658d",
       "tests_digest": "sha256:fba824d7734134d53a9998d9dff45cc2d1907b6987d828c9f58277a5f1e1c000"
     },
     "arm64": {
