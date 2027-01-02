@@ -69,7 +69,6 @@ import {
 import { certifyLoops } from "./loops.ts";
 import { recursiveCycleParticipants, verifyBoundedRecursion } from "./recursion.ts";
 import {
-  arm64AdrpPageVa,
   discoverJumpTables,
   findArm64RoDataTargetForSpans,
   verifyJumpTablesPostFlow,
@@ -1942,12 +1941,6 @@ export function certifyJumpTablesSelfContained(
   };
 }
 
-/** A verified writable, non-executable ELF `PT_LOAD` data/bss range (disjoint from `PT_GNU_STACK`). */
-export type RwDataRegion = {
-  readonly va: number;
-  readonly len: number;
-};
-
 export type ReturnSlotSafetyOptions = {
   /** Certified jump-table targets keyed by span-relative indirect-jump instruction offset. */
   readonly jumpTargetsByJmpOffset?: ReadonlyMap<number, readonly number[]> | null;
@@ -1961,15 +1954,114 @@ export type ReturnSlotSafetyOptions = {
   readonly forbidUncertifiedIndirect?: boolean;
   /** True when cross-span non-call exits (`jmp`, `jcc`, fallthrough) must also leave stack & return slot balanced. */
   readonly requireBalancedCrossSpanExits?: boolean;
-  /** Verified writable non-executable ELF `PT_LOAD` data/bss VA ranges (provably disjoint from `PT_GNU_STACK`). */
-  readonly rwDataRegions?: readonly RwDataRegion[] | null;
-  /** Code base virtual address of this span (required for PC-relative `rwDataRegions` checks). */
-  readonly codeVa?: number | null;
 };
 
 export type ReturnSlotSafetyResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: string; readonly offset: number };
+
+/**
+ * True only when a non-call/non-ret instruction that writes the architectural stack pointer
+ * (`rsp` on x86-64, `sp` on AArch64) is one of the exact bounded frame-stepping forms modeled by
+ * `solveFlow`. Rejects `pop rsp`, `push rsp`, 16-bit `push`/`pop`, `mov rsp, ...`, `lea rsp, ...`,
+ * `leave`/`enter`, `mov sp, xN`, and narrow `esp`/`wsp` arithmetic regardless of ISA profile.
+ */
+function isAllowedReturnSlotStackWrite(arch: ArchDescriptor, insn: DecodedInsn): boolean {
+  const stackReg = arch.stackReg;
+  let touchesStack = insn.stackDelta !== 0;
+  if (!touchesStack && insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === stackReg) {
+    touchesStack = true;
+  }
+  if (!touchesStack) {
+    for (let i = 0; i < insn.writesRegs.length; i++) {
+      if (archNormalizeReg(arch, insn.writesRegs[i] as string) === stackReg) {
+        touchesStack = true;
+        break;
+      }
+    }
+  }
+  if (!touchesStack) {
+    return true;
+  }
+  if (arch.id === "linux-x86_64") {
+    // 1. Plain 64-bit register/imm `push` (never `push rsp`, never 16-bit, never memory-source push).
+    if (
+      insn.opName === "push" &&
+      (insn.opWidth === null || insn.opWidth === 64) &&
+      insn.stackDelta === -8 &&
+      insn.dstReg === null &&
+      insn.memAccess.length === 1 &&
+      insn.memAccess[0]!.kind === "write" &&
+      insn.memAccess[0]!.base === "rsp" &&
+      insn.memAccess[0]!.width === 8 &&
+      (insn.readsRegs.length === 0 ||
+        (insn.readsRegs.length === 1 && archNormalizeReg(arch, insn.readsRegs[0] as string) !== "rsp"))
+    ) {
+      return true;
+    }
+    // 2. Plain 64-bit register `pop r64` (never `pop rsp`, never 16-bit, never memory-dest pop).
+    if (
+      insn.opName === "pop" &&
+      (insn.opWidth === null || insn.opWidth === 64) &&
+      insn.stackDelta === 8 &&
+      insn.dstReg !== null &&
+      archNormalizeReg(arch, insn.dstReg) !== "rsp" &&
+      insn.memAccess.length === 1 &&
+      insn.memAccess[0]!.kind === "read" &&
+      insn.memAccess[0]!.base === "rsp" &&
+      insn.memAccess[0]!.width === 8
+    ) {
+      return true;
+    }
+    // 3. 64-bit immediate `sub rsp, imm` / `add rsp, imm` with positive 8-byte-aligned immediate.
+    if (
+      insn.opClass === "alu" &&
+      (insn.opName === "sub" || insn.opName === "add") &&
+      insn.opWidth === 64 &&
+      insn.dstReg === "rsp" &&
+      insn.srcReg === null &&
+      insn.memAccess.length === 0 &&
+      insn.immediate !== null &&
+      insn.immediate > 0 &&
+      insn.immediate % 8 === 0
+    ) {
+      return true;
+    }
+    return false;
+  }
+  if (arch.id === "linux-aarch64") {
+    // 1. 64-bit immediate `sub sp, sp, #imm` / `add sp, sp, #imm` (16-byte aligned).
+    if (
+      (insn.opName === "sub" || insn.opName === "add") &&
+      insn.opWidth === 64 &&
+      !insn.operandModifier &&
+      insn.dstReg === "sp" &&
+      insn.srcReg === "sp" &&
+      insn.srcReg2 === null &&
+      insn.memAccess.length === 0 &&
+      insn.immediate !== null &&
+      insn.immediate > 0 &&
+      insn.immediate % 16 === 0
+    ) {
+      return true;
+    }
+    // 2. 64-bit 16-byte-aligned `sp` pre/post-index writeback load/store (never loading into `sp`).
+    if (
+      (insn.writeback === "pre" || insn.writeback === "post") &&
+      insn.memAccess.length > 0 &&
+      insn.memAccess[0]!.base === "sp" &&
+      insn.memAccess[0]!.index === null &&
+      insn.stackDelta !== 0 &&
+      insn.stackDelta % 16 === 0 &&
+      (insn.dstReg === null || archNormalizeReg(arch, insn.dstReg) !== "sp") &&
+      (insn.srcReg2 === null || archNormalizeReg(arch, insn.srcReg2) !== "sp")
+    ) {
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
 
 /**
  * Abstract-interpretation return-slot safety proof for ELF executable spans.
@@ -1980,12 +2072,15 @@ export type ReturnSlotSafetyResult =
  *   (1999) Typed Assembly Language stack-type discipline and Cousot & Cousot (1977) abstract
  *   interpretation, matching `src/xplat/write-safety.ts` and `frameAccessProblem` above.
  *
- * Assumes completely unconstrained caller GPRs (`topVal()`) at span entry so an untrusted caller
- * aliasing an argument register to `rsp`/`sp` can never forge a return target:
- * - Every direct stack write must stay strictly inside `[1, rspOffset]` (never touching
- *   `[entry_sp, entry_sp + 8)` or any `savedReg` slot including saved `x30`).
- * - Non-stack writes are accepted only into verified writable non-executable ELF `PT_LOAD`
- *   `.data`/`.bss` segments reached via PC-relative addressing (disjoint from `PT_GNU_STACK`).
+ * Assumes completely unconstrained caller GPRs (`topVal()`) AND an arbitrary caller stack
+ * location at span entry (so even a caller that pivoted `rsp`/`sp` into `.data` or aliased an
+ * argument register to `rsp`/`sp` can never forge a return target):
+ * - Every stack-pointer write must be an exact bounded 64-bit `push`/`pop`/`add`/`sub` immediate
+ *   (or AArch64 16-byte-aligned `sp` writeback), rejecting `pop rsp` and stack pivots regardless
+ *   of ISA profile.
+ * - Every memory write must be a direct stack-pointer access strictly inside `[1, rspOffset]`
+ *   (never touching `[entry_sp, entry_sp + 8)` or any `savedReg` slot including saved `x30`).
+ *   All non-stack writes (including RIP-relative / writable `PT_LOAD` writes) fail closed here.
  * - Every reachable `ret` / `retaa` / `retab` must satisfy `rspOffset === 0 && pushes === 0`,
  *   plain return encoding (`0xc3` on x86-64; `ret x30` / `retaa` / `retab` on AArch64), and
  *   on AArch64 `x30 === saved(x30)` with strict PAC sign/authenticate pairing at `rspOffset === 0`.
@@ -2018,8 +2113,6 @@ export function verifyReturnSlotSafety(
   const forbidIndirectBranch = options.forbidIndirectBranch === true;
   const forbidUncertifiedIndirect = options.forbidUncertifiedIndirect === true || forbidIndirectBranch;
   const requireBalancedCrossSpanExits = options.requireBalancedCrossSpanExits === true;
-  const rwDataRegions = options.rwDataRegions ?? null;
-  const codeVa = options.codeVa ?? null;
 
   const jtMapByIndex = new Map<number, number[]>();
   const crossSpanJmpOffsets = new Set<number>();
@@ -2096,6 +2189,9 @@ export function verifyReturnSlotSafety(
           crossSpanJccIndices.add(i);
         }
       }
+    }
+    if (!isAllowedReturnSlotStackWrite(arch, insn)) {
+      return { ok: false, reason: "disallowed stack-pointer write in returning span", offset: insn.offset };
     }
   }
 
@@ -2196,79 +2292,12 @@ export function verifyReturnSlotSafety(
     entryRegs[x30Idx] = { tag: "saved", origReg: x30Idx };
   }
 
-  const entryRegions: RegionState[] = [];
-  const rwDataDefs = new Map<number, { regionId: string; offset: number; align: number; absAlign: number }>();
-  if (rwDataRegions !== null && rwDataRegions.length > 0 && codeVa !== null) {
-    for (let r = 0; r < rwDataRegions.length; r++) {
-      const reg = rwDataRegions[r] as RwDataRegion;
-      entryRegions.push({
-        id: "rwdata#seg" + String(r),
-        lenLo: reg.len,
-        lenHi: reg.len,
-        writable: true,
-        related: false,
-        drivers: [],
-        baseAlign: clampAlign(gcdAlign(4096, reg.va)),
-      });
-    }
-    for (let i = 0; i < insns.length; i++) {
-      const insn = insns[i] as DecodedInsn;
-      if (isX64 && insn.opName === "lea" && insn.dstReg !== null && insn.memAccess.length === 1) {
-        const mem = insn.memAccess[0]!;
-        if (mem.ripRelative) {
-          const targetVa = codeVa + insn.offset + insn.length + mem.disp;
-          for (let r = 0; r < rwDataRegions.length; r++) {
-            const reg = rwDataRegions[r] as RwDataRegion;
-            if (targetVa >= reg.va && targetVa <= reg.va + reg.len) {
-              const off = targetVa - reg.va;
-              rwDataDefs.set(insn.offset, {
-                regionId: "rwdata#seg" + String(r),
-                offset: off,
-                align: gcdAlign(clampAlign(gcdAlign(4096, reg.va)), off),
-                absAlign: clampAlign(gcdAlign(4096, targetVa)),
-              });
-              break;
-            }
-          }
-        }
-      } else if (isArm64 && insn.opClass === "adr" && insn.dstReg !== null && insn.immediate !== null) {
-        const insnVa = codeVa + insn.offset;
-        const targetVa = insn.opName === "adrp" ? arm64AdrpPageVa(insnVa, insn.immediate) : insnVa + insn.immediate;
-        for (let r = 0; r < rwDataRegions.length; r++) {
-          const reg = rwDataRegions[r] as RwDataRegion;
-          if (targetVa >= reg.va && targetVa <= reg.va + reg.len) {
-            const off = targetVa - reg.va;
-            rwDataDefs.set(insn.offset, {
-              regionId: "rwdata#seg" + String(r),
-              offset: off,
-              align: gcdAlign(clampAlign(gcdAlign(4096, reg.va)), off),
-              absAlign: clampAlign(gcdAlign(4096, targetVa)),
-            });
-            break;
-          }
-          if (insn.opName === "adrp") {
-            const regionPageVa = reg.va - (reg.va % 4096);
-            if (targetVa === regionPageVa && reg.va > targetVa && reg.va - targetVa < 4096) {
-              rwDataDefs.set(insn.offset, {
-                regionId: "rwdata#seg" + String(r),
-                offset: targetVa - reg.va,
-                align: 1,
-                absAlign: clampAlign(gcdAlign(4096, targetVa)),
-              });
-              break;
-            }
-          }
-        }
-      }
-    }
-  }
-
   const unconstrainedEntry: FlowState = {
     regs: entryRegs,
     lenLo: 0,
     lenHi: returnSlotProfile.maxInputBytes,
     lengthRegion: "buf",
-    regions: entryRegions,
+    regions: [],
     frame: emptyFrame(defaultEntryStackResidue(arch.callReturnPushBytes)),
     flags: null,
     written: noWritten(arch.gprCount),
@@ -2302,28 +2331,7 @@ export function verifyReturnSlotSafety(
       clobberBelowRsp(next.frame);
       return { ok: true, state: next };
     }
-    const res = applyInsn(state, insn, prof, null, null, null, null);
-    if (res.ok === false) return res;
-    if (rwDataDefs.size > 0 && insn.dstReg !== null) {
-      const def = rwDataDefs.get(insn.offset);
-      if (def !== undefined) {
-        const dstIdx = archGprIndex(arch, insn.dstReg);
-        if (dstIdx >= 0) {
-          res.state.regs[dstIdx] = ptrVal(
-            def.offset,
-            def.offset,
-            null,
-            def.regionId,
-            false,
-            undefined,
-            def.align,
-            undefined,
-            def.absAlign,
-          );
-        }
-      }
-    }
-    return res;
+    return applyInsn(state, insn, prof, null, null, null, null);
   };
 
   const extraEntriesArg = extraEntryIndices.length > 0 ? extraEntryIndices : null;
@@ -2403,25 +2411,11 @@ export function verifyReturnSlotSafety(
       for (let m = 0; m < insn.memAccess.length; m++) {
         const access = insn.memAccess[m]!;
         if (access.kind === "read") continue;
-        if (access.ripRelative) {
-          if (codeVa === null || rwDataRegions === null || rwDataRegions.length === 0) {
-            return { ok: false, reason: "RIP-relative write has no verified writable data segment", offset: insn.offset };
-          }
-          const targetVa = codeVa + insn.offset + insn.length + access.disp;
-          let covered = false;
-          for (let r = 0; r < rwDataRegions.length; r++) {
-            const reg = rwDataRegions[r] as RwDataRegion;
-            if (targetVa >= reg.va && targetVa + access.width <= reg.va + reg.len) {
-              covered = true;
-              break;
-            }
-          }
-          if (!covered) {
-            return { ok: false, reason: "RIP-relative write escapes verified writable data segments", offset: insn.offset };
-          }
-          continue;
-        }
-        if (access.base !== null && archNormalizeReg(arch, access.base) === returnSlotProfile.stackReg) {
+        if (
+          !access.ripRelative &&
+          access.base !== null &&
+          archNormalizeReg(arch, access.base) === returnSlotProfile.stackReg
+        ) {
           if (access.index !== null) {
             return { ok: false, reason: "indexed stack write cannot be proved disjoint from return slot", offset: insn.offset };
           }
@@ -2440,15 +2434,14 @@ export function verifyReturnSlotSafety(
           }
           continue;
         }
-        // Any other memory write must be proved strictly in-bounds of a verified writable
-        // PT_LOAD `.data`/`.bss` region (disjoint from the stack); unconstrained pointer
-        // writes (which could alias `[rsp]` or saved `x30`) fail closed.
-        const writeOnlyInsn: DecodedInsn =
-          insn.memAccess.length === 1 ? insn : { ...insn, memAccess: [access] };
-        const memProb = checkAccessWithCode(writeOnlyInsn, state, returnSlotProfile, null, arch, null, null);
-        if (memProb !== null) {
-          return { ok: false, reason: memProb.message, offset: insn.offset };
-        }
+        // Any non-stack memory write (including RIP-relative / writable PT_LOAD `.data` stores)
+        // cannot be assumed disjoint from the hardware return slot without a whole-image proof
+        // that no caller pivoted SP into that segment, so fail closed here.
+        return {
+          ok: false,
+          reason: "non-stack memory write cannot be proved disjoint from return slot",
+          offset: insn.offset,
+        };
       }
     }
   }

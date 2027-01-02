@@ -33,7 +33,7 @@ import {
 } from "../arch/descriptor.ts";
 import { profileVerdictForArch } from "../arch/dispatch.ts";
 import { createSpanDecodeMemo, decodeSpanMemoized, type SpanDecodeMemo } from "./span-decode-memo.ts";
-import { certifyJumpTablesSelfContained, type RwDataRegion } from "./bounds.ts";
+import { certifyJumpTablesSelfContained } from "./bounds.ts";
 import { toHex } from "./bytes.ts";
 import {
   ARM64_FEAT_SVE,
@@ -3711,14 +3711,6 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   if (elfRoRegions === null) {
     elfRoRegions = extractElfRoRegions(image, segments);
   }
-  const elfRwRegions: RwDataRegion[] = [];
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i]!;
-    if (seg.type !== 1) continue;
-    if ((seg.flags & 2) === 0 || (seg.flags & 1) !== 0) continue;
-    if (seg.memory_size <= 0) continue;
-    elfRwRegions.push({ va: seg.vaddr, len: seg.memory_size });
-  }
   const customPolicy: SyscallPolicyEvaluator | undefined = options.syscallPolicy;
   const policy: SyscallPolicyResult =
     customPolicy === undefined
@@ -3736,7 +3728,6 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
             certifiedIndirectJumpTargets:
               certifiedIndirectJumpTargets.size > 0 ? certifiedIndirectJumpTargets : undefined,
             roRegions: elfRoRegions.length > 0 ? elfRoRegions : undefined,
-            rwDataRegions: elfRwRegions.length > 0 ? elfRwRegions : undefined,
             profile: activeProfile ?? undefined,
             verifiedReturnSafeSpans: options.verifiedReturnSafeSpans,
           },

@@ -165,7 +165,7 @@ function buildStandaloneElf(opts: {
   return { image: Array.from(buf), codeVa, roVa, rwVa, ranges };
 }
 
-test("x86-64 verified return-slot safety: accepts frames, spills, callee-saved pushes, RW .data writes, and nested calls; refuses return-slot overlaps and unproven writes", () => {
+test("x86-64 verified return-slot safety: accepts frames, spills, callee-saved pushes, and nested calls; refuses return-slot overlaps, unproved RW .data writes, and unproven writes", () => {
   // Caller at +0x00 calls helper at +0x100, then exits via exit_group (231).
   const mainBytes = [
     ...x64CallRel32(0x401000, 0x401100),
@@ -199,23 +199,24 @@ test("x86-64 verified return-slot safety: accepts frames, spills, callee-saved p
   });
   assert.equal(okFrame.ok, true, `frame-allocating helper must verify: ${okFrame.code}: ${okFrame.message}`);
 
-  // Positive 2: returning helper writes to verified RW PT_LOAD `.data` segment via RIP-relative store.
-  //   helper at 0x401100; rwVa = 0x403000; instruction `mov qword [rip + disp], rax` (7 bytes, next RIP = 0x401107)
-  //   disp = 0x403000 - 0x401107 = 0x1ef9
+  // Negative (stack-pivot safety): returning helper writing to RW PT_LOAD `.data` fails closed
+  // unless proved stack-disjoint via `verifiedReturnSafeSpans` (a caller could pivot rsp into `.data`).
   const ripRwHelper = [0x48, 0x89, 0x05, ...u32le(0x403000 - 0x401107), 0xc3];
-  const okRipRwElf = buildStandaloneElf({
+  const ripRwElf = buildStandaloneElf({
     arch: "x86_64",
     spans: [
       { id: "main", relOffset: 0x00, bytes: mainBytes },
       { id: "helper", relOffset: 0x100, bytes: ripRwHelper },
     ],
   });
-  const okRipRw = verifyElf(okRipRwElf.image, {
+  const badRipRw = verifyElf(ripRwElf.image, {
     layout: "standalone",
-    ranges: okRipRwElf.ranges,
+    ranges: ripRwElf.ranges,
     allowedSyscalls: ["exit_group"],
   });
-  assert.equal(okRipRw.ok, true, `RIP-relative RW .data write must verify: ${okRipRw.code}: ${okRipRw.message}`);
+  assert.equal(badRipRw.ok, false, "unproved RIP-relative RW .data write must fail closed");
+  assert.equal(badRipRw.code, "elf-syscall");
+  assert.match(badRipRw.message, /uncontrolled return/);
 
   // Positive 3: nested call from returning frame helper to another returning frame helper.
   //   helper (+0x100): push rbx; call +0x200; pop rbx; ret
@@ -321,7 +322,7 @@ test("x86-64 verified return-slot safety: accepts frames, spills, callee-saved p
   }
 });
 
-test("AArch64 verified return-slot safety: accepts stp/ldp x30 + bl calls, local slots, PAC pairing, and RW .data writes; refuses clobbered x30, unbalanced sp, and PAC mismatch", () => {
+test("AArch64 verified return-slot safety: accepts stp/ldp x30 + bl calls, local slots, and PAC pairing; refuses clobbered x30, unbalanced sp, unproved RW .data writes, and PAC mismatch", () => {
   // main (+0x00): bl +0x100; movz x8, #94 (exit_group); movz x0, #0; svc #0; b .
   const mainBytes = arm64Words([
     arm64BlWord(0x100),
@@ -387,27 +388,30 @@ test("AArch64 verified return-slot safety: accepts stp/ldp x30 + bl calls, local
   });
   assert.equal(okArmPac.ok, true, `AArch64 PAC + stp/ldp x30 + bl must verify: ${okArmPac.code}: ${okArmPac.message}`);
 
-  // Positive 3: AArch64 returning helper writing to RW PT_LOAD `.data` @ 0x403000 via `adrp + add + str`.
+  // Negative (stack-pivot safety): AArch64 returning helper writing to RW PT_LOAD `.data` @ 0x403000
+  // fails closed without a whole-image stack-region disjointness proof.
   const armRwHelper = arm64Words([
     arm64AdrpWord(9, 0x403000 - 0x401000), // adrp x9, 0x403000
     0x91000129,                             // add x9, x9, #0
     0xf9000120,                             // str x0, [x9]
     0xd65f03c0,                             // ret
   ]);
-  const okArmRwElf = buildStandaloneElf({
+  const armRwElf = buildStandaloneElf({
     arch: "aarch64",
     spans: [
       { id: "main", relOffset: 0x00, bytes: mainBytes },
       { id: "helper", relOffset: 0x100, bytes: armRwHelper },
     ],
   });
-  const okArmRw = verifyElf(okArmRwElf.image, {
+  const badArmRw = verifyElf(armRwElf.image, {
     arch: AARCH64_ARCH,
     layout: "standalone",
-    ranges: okArmRwElf.ranges,
+    ranges: armRwElf.ranges,
     allowedSyscalls: ["exit_group"],
   });
-  assert.equal(okArmRw.ok, true, `AArch64 RW .data write must verify: ${okArmRw.code}: ${okArmRw.message}`);
+  assert.equal(badArmRw.ok, false, "AArch64 unproved RW .data write must fail closed");
+  assert.equal(badArmRw.code, "elf-syscall");
+  assert.match(badArmRw.message, /uncontrolled return/);
 
   // Negative controls on AArch64.
   const negatives: { name: string; words: number[] }[] = [
@@ -1026,4 +1030,156 @@ test("rt_sigaction handler verification: accepts AArch64 sp/x29/rodata/const-reg
     assert.equal(res.ok, false, `x86-64 rt_sigaction ${neg.name} must fail closed`);
     assert.equal(res.code, "elf-syscall", neg.name);
   }
+});
+
+test("security regression (Finding 1): AArch64 x29 pre-indexed writeback in rt_sigaction must not mismodel handler offset", () => {
+  // `stp xzr, xzr, [x29, #-32]!` updates x29 to (old_x29 - 32) and stores zeroes at [new_x29 + 0..15],
+  // NOT at [new_x29 - 32]! Because `stackDelta` is 0 for non-SP writeback, subtracting `stackDelta`
+  // previously miscomputed the stored slot as -32 and falsely accepted `sub x1, x29, #32`.
+  const x29PreWritebackAct = arm64Words([
+    0xa9be7fbf, // stp xzr, xzr, [x29, #-32]!  (writes [new_x29 + 0..15], NOT [new_x29 - 32])
+    0xd28001a0, // movz x0, #13 (SIGPIPE)
+    0xd10083a1, // sub x1, x29, #32            (points to unproved [new_x29 - 32])
+    0xaa1f03e2, // mov x2, xzr
+    0xd2800103, // movz x3, #8
+    0xd28010c8, // movz x8, #134 (rt_sigaction)
+    0xd4000001, // svc #0
+    0x14000000, // b .
+  ]);
+  const elf = buildStandaloneElf({
+    arch: "aarch64",
+    spans: [{ id: "main", relOffset: 0, bytes: x29PreWritebackAct }],
+  });
+  const res = verifyElf(elf.image, {
+    arch: AARCH64_ARCH,
+    layout: "standalone",
+    ranges: elf.ranges,
+    allowedSyscalls: ["rt_sigaction"],
+  });
+  assert.equal(res.ok, false, "AArch64 x29 pre-indexed writeback must not prove a mismatched slot");
+  assert.equal(res.code, "elf-syscall");
+});
+
+test("security regression (Finding 2): writable PT_LOAD writes in returning spans must fail closed against caller SP pivot into .data", () => {
+  // x86-64: caller pivots rsp into writable `.data` @ 0x403020, calls helper (pushing ret addr at
+  // 0x403018), and helper overwrites 0x403018 via RIP-relative store before `ret`.
+  const x64PivotMain = [
+    0x48, 0x8d, 0x25, ...u32le(0x403020 - 0x401007), // lea rsp, [rip + rw+0x20]
+    ...x64CallRel32(0x401007, 0x401100),             // call helper (ret slot -> 0x403018)
+    ...parseHex("b8 e7 00 00 00 31 ff 0f 05 eb fe"),
+  ];
+  const x64ClobberHelper = [
+    0x48, 0x89, 0x1d, ...u32le(0x403018 - 0x401107), // mov [rip + rw+0x18], rbx (overwrites [rsp]!)
+    0xc3,                                             // ret
+  ];
+  const x64PivotElf = buildStandaloneElf({
+    arch: "x86_64",
+    spans: [
+      { id: "main", relOffset: 0x00, bytes: x64PivotMain },
+      { id: "helper", relOffset: 0x100, bytes: x64ClobberHelper },
+    ],
+  });
+  const x64Res = verifyElf(x64PivotElf.image, {
+    layout: "standalone",
+    ranges: x64PivotElf.ranges,
+    allowedSyscalls: ["exit_group"],
+  });
+  assert.equal(x64Res.ok, false, "x86-64 writable PT_LOAD store in returning span must fail closed");
+  assert.equal(x64Res.code, "elf-syscall");
+  assert.match(x64Res.message, /uncontrolled return/);
+
+  // AArch64: caller pivots sp into writable `.data` @ 0x403020, calls helper, helper saves x30 at
+  // 0x403018 via stp then clobbers 0x403018 via adrp+add+str before ldp+ret.
+  const armPivotMain = arm64Words([
+    arm64AdrpWord(9, 0x403000 - 0x401000), // adrp x9, 0x403000
+    0x91008129,                             // add x9, x9, #32 (0x403020)
+    0x9100013f,                             // mov sp, x9
+    arm64BlWord(0x100 - 12),                // bl helper
+    0xd2800bc8,                             // movz x8, #94
+    0xd2800000,                             // movz x0, #0
+    0xd4000001,                             // svc #0
+    0x14000000,                             // b .
+  ]);
+  const armClobberHelper = arm64Words([
+    0xa9bf7bfd,                             // stp x29, x30, [sp, #-16]! (x30 -> 0x403018)
+    arm64AdrpWord(9, 0x403000 - 0x401000),  // adrp x9, 0x403000
+    0x91006129,                             // add x9, x9, #0x18 (0x403018)
+    0xf9000120,                             // str x0, [x9] (overwrites saved x30!)
+    0xa8c17bfd,                             // ldp x29, x30, [sp], #16
+    0xd65f03c0,                             // ret
+  ]);
+  const armPivotElf = buildStandaloneElf({
+    arch: "aarch64",
+    spans: [
+      { id: "main", relOffset: 0x00, bytes: armPivotMain },
+      { id: "helper", relOffset: 0x100, bytes: armClobberHelper },
+    ],
+  });
+  const armRes = verifyElf(armPivotElf.image, {
+    arch: AARCH64_ARCH,
+    layout: "standalone",
+    ranges: armPivotElf.ranges,
+    allowedSyscalls: ["exit_group"],
+  });
+  assert.equal(armRes.ok, false, "AArch64 writable PT_LOAD store in returning span must fail closed");
+  assert.equal(armRes.code, "elf-syscall");
+  assert.match(armRes.message, /uncontrolled return/);
+});
+
+test("security regression (Finding 3): x86-64 pop rsp (stack pivot) must fail return-slot proof even with no ISA profile", () => {
+  const mainBytes = [
+    ...x64CallRel32(0x401000, 0x401100),
+    ...parseHex("b8 e7 00 00 00 31 ff 0f 05 eb fe"),
+  ];
+  // `push rax; pop rsp; ret` pivots rsp to attacker-controlled rax while naive push/pop accounting
+  // reported rspOffset == 0!
+  const popRspHelper = parseHex("50 5c c3");
+  const elf = buildStandaloneElf({
+    arch: "x86_64",
+    spans: [
+      { id: "main", relOffset: 0x00, bytes: mainBytes },
+      { id: "helper", relOffset: 0x100, bytes: popRspHelper },
+    ],
+  });
+  const res = verifyElf(elf.image, {
+    layout: "standalone",
+    ranges: elf.ranges,
+    allowedSyscalls: ["exit_group"],
+    // Intentionally omit `profile` to ensure return-slot safety does not depend on ISA profile.
+  });
+  assert.equal(res.ok, false, "push rax; pop rsp; ret must fail closed without ISA profile");
+  assert.equal(res.code, "elf-syscall");
+  assert.match(res.message, /uncontrolled return/);
+});
+
+test("security regression (Finding 4): x86-64 narrow 32-bit lea esi in rt_sigaction must fail closed", () => {
+  const roSigIgn = [...u64le(1), ...u64le(0), ...u64le(0), ...u64le(0)];
+  // 8d 35 <disp32> = `lea esi, [rip + disp]` (32-bit destination truncates 64-bit RIP in hardware).
+  const narrowRoAct = [0x8d, 0x35, ...u32le(0x402000 - 0x401006), ...parseHex("b80d000000 0f05 ebfe")];
+  const roElf = buildStandaloneElf({
+    arch: "x86_64",
+    spans: [{ id: "main", relOffset: 0, bytes: narrowRoAct }],
+    roBytes: roSigIgn,
+  });
+  const roRes = verifyElf(roElf.image, {
+    layout: "standalone",
+    ranges: roElf.ranges,
+    allowedSyscalls: ["rt_sigaction"],
+  });
+  assert.equal(roRes.ok, false, "32-bit lea esi, [rip + disp] must fail closed in rt_sigaction");
+  assert.equal(roRes.code, "elf-syscall");
+
+  // 8d 34 24 = `lea esi, [rsp]` (32-bit destination truncates 64-bit rsp in hardware).
+  const narrowRspAct = parseHex("4883ec20 48c7042401000000 8d3424 b80d000000 0f05 ebfe");
+  const rspElf = buildStandaloneElf({
+    arch: "x86_64",
+    spans: [{ id: "main", relOffset: 0, bytes: narrowRspAct }],
+  });
+  const rspRes = verifyElf(rspElf.image, {
+    layout: "standalone",
+    ranges: rspElf.ranges,
+    allowedSyscalls: ["rt_sigaction"],
+  });
+  assert.equal(rspRes.ok, false, "32-bit lea esi, [rsp] must fail closed in rt_sigaction");
+  assert.equal(rspRes.code, "elf-syscall");
 });

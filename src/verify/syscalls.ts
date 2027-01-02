@@ -29,7 +29,7 @@ import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import { decodeForArch } from "../arch/dispatch.ts";
 import { decodeSpanMemoized, type SpanDecodeMemo } from "./span-decode-memo.ts";
 import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
-import { verifyReturnSlotSafety, type RwDataRegion } from "./bounds.ts";
+import { verifyReturnSlotSafety } from "./bounds.ts";
 import { toHex } from "./bytes.ts";
 import { FUNC_ARM64_V2_PROFILE, arm64NormalizeReg } from "./isa-arm64.ts";
 import { FUNC_V2_PROFILE, normalizeReg, type LeafProfile } from "./isa-profile.ts";
@@ -138,8 +138,6 @@ export type SyscallPolicyExtraContext = {
   readonly certifiedIndirectJumpTargets?: ReadonlyMap<number, readonly number[]>;
   /** Verified read-only `PT_LOAD` (`PF_R`, non-`PF_W`, non-`PF_X`) ELF segments. */
   readonly roRegions?: readonly RoDataRegion[];
-  /** Verified writable `PT_LOAD` (`PF_W`, non-`PF_X`) ELF segments (disjoint from `PT_GNU_STACK`). */
-  readonly rwDataRegions?: readonly RwDataRegion[];
   /** Optional ISA profile used by `verifyReturnSlotSafety` (defaults to the architecture's default profile). */
   readonly profile?: LeafProfile;
   /**
@@ -1398,7 +1396,13 @@ function sigactionHandlerProblem(
   // 2. Read-only `.rodata` `struct sigaction` pointer (`lea rsi, [rip + disp]`, `adr`, `adrp + add`).
   let roTargetVa: number | null = null;
   if (arch.id === "linux-x86_64") {
-    if (actInsn.opName === "lea" && actInsn.memAccess.length === 1) {
+    // Require a full 64-bit destination (`rsi`, never narrow 32-bit `esi` which truncates RIP in hardware).
+    if (
+      actInsn.opName === "lea" &&
+      actInsn.opWidth === 64 &&
+      actInsn.dstSubReg === "full64" &&
+      actInsn.memAccess.length === 1
+    ) {
       const mem = actInsn.memAccess[0] as MemAccess;
       if (mem.ripRelative) {
         roTargetVa = spanVaddr + actInsn.offset + actInsn.length + mem.disp;
@@ -1410,6 +1414,7 @@ function sigactionHandlerProblem(
     } else if (
       actInsn.opName === "add" &&
       actInsn.opWidth === 64 &&
+      actInsn.dstSubReg === "full64" &&
       actInsn.srcReg !== null &&
       actInsn.srcReg2 === null &&
       actInsn.immediate !== null &&
@@ -1437,7 +1442,13 @@ function sigactionHandlerProblem(
   let frameBase: string | null = null;
   let frameSlot: number | null = null;
   if (arch.id === "linux-x86_64") {
-    if (actInsn.opName === "lea" && actInsn.memAccess.length === 1) {
+    // Require a full 64-bit destination (`rsi`, never narrow 32-bit `esi` which truncates the stack address).
+    if (
+      actInsn.opName === "lea" &&
+      actInsn.opWidth === 64 &&
+      actInsn.dstSubReg === "full64" &&
+      actInsn.memAccess.length === 1
+    ) {
       const mem = actInsn.memAccess[0] as MemAccess;
       if ((mem.base === "rbp" || mem.base === "rsp") && mem.index === null && mem.scale === 1) {
         frameBase = mem.base;
@@ -1507,19 +1518,28 @@ function sigactionHandlerProblem(
 
   for (let i = syscallIndex - 1; i >= blockStart; i--) {
     const insn = insns[i] as DecodedInsn;
-    const isPreIndexedBaseWrite =
+    // Only AArch64 `sp` pre-indexed writeback carries an exact `stackDelta === immediate`;
+    // refuse writeback stores on non-SP bases (e.g. `x29`) so `stackDelta === 0` can never
+    // mismodel the stored offset.
+    const isPreIndexedSpWrite =
       i <= actIdx &&
+      frameBase === "sp" &&
       insn.writeback === "pre" &&
+      insn.stackDelta !== 0 &&
+      insn.immediate === insn.stackDelta &&
       insn.memAccess.length > 0 &&
       insn.memAccess[0]!.base !== null &&
-      archNormalizeReg(arch, insn.memAccess[0]!.base) === frameBase;
+      archNormalizeReg(arch, insn.memAccess[0]!.base) === "sp";
 
-    // A non-pre-indexed write to `frameBase` before `actIdx` means any earlier store addressed a
+    // A non-SP-pre-indexed write to `frameBase` before `actIdx` means any earlier store addressed a
     // different frame base; stop scanning so earlier stores cannot prove this slot.
-    if (i < actIdx && !isPreIndexedBaseWrite && modifiesFrameBase(insn)) {
+    if (i < actIdx && !isPreIndexedSpWrite && modifiesFrameBase(insn)) {
       baseChangedBeforeStore = true;
       break;
     }
+
+    const hasDisallowedWriteback =
+      (insn.writeback === "pre" || insn.writeback === "post") && !isPreIndexedSpWrite;
 
     for (let m = 0; m < insn.memAccess.length; m++) {
       const mem = insn.memAccess[m] as MemAccess;
@@ -1529,8 +1549,8 @@ function sigactionHandlerProblem(
       const plainStore = mem.kind === "write";
       if (mem.kind === "read") continue;
       const memBase = mem.base !== null ? archNormalizeReg(arch, mem.base) : null;
-      if (memBase === frameBase && mem.index === null && mem.scale === 1 && insn.writeback !== "post") {
-        const effDisp = isPreIndexedBaseWrite ? mem.disp - insn.stackDelta : mem.disp;
+      if (memBase === frameBase && mem.index === null && mem.scale === 1 && !hasDisallowedWriteback) {
+        const effDisp = isPreIndexedSpWrite ? mem.disp - insn.stackDelta : mem.disp;
         const start = effDisp;
         const end = effDisp + (mem.width > 0 ? mem.width : 8);
         if (start >= fieldEnd || end <= slot) continue;
@@ -1581,8 +1601,8 @@ function sigactionHandlerProblem(
       }
     }
     if (found) break;
-    if (isPreIndexedBaseWrite) {
-      // Pre-indexed store moved `frameBase` right before storing, so earlier stores addressed another frame base.
+    if (isPreIndexedSpWrite) {
+      // Pre-indexed store moved `sp` right before storing, so earlier stores addressed another stack base.
       baseChangedBeforeStore = true;
       break;
     }
@@ -1753,7 +1773,6 @@ function analyzeAuthoredSyscalls(
 ): AuthoredSyscallAnalysis {
   const certifiedIndirectJumpTargets = extraContext?.certifiedIndirectJumpTargets;
   const roRegions = extraContext?.roRegions;
-  const rwDataRegions = extraContext?.rwDataRegions;
   const verifiedReturnSafeSpans = extraContext?.verifiedReturnSafeSpans;
   const returnSlotProfile: LeafProfile =
     extraContext?.profile ??
@@ -2184,8 +2203,6 @@ function analyzeAuthoredSyscalls(
           forbidIndirectBranch: asCallee,
           forbidUncertifiedIndirect: asCallee || proveConstants || hasTrustedSpan,
           requireBalancedCrossSpanExits: mode !== "root",
-          rwDataRegions: rwDataRegions ?? null,
-          codeVa: rec.span.vaddr,
         }).ok;
       }
       if (ok && asCallee) {
