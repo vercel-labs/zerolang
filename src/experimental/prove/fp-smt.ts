@@ -200,11 +200,35 @@ export function buildFpToBvWitness(
   boundVars: readonly FpWitnessBoundVar[] = [],
 ): EmittedFpBvWitness {
   const bvSort = sort === "f32" ? "(_ BitVec 32)" : "(_ BitVec 64)";
-  const used: FpWitnessBoundVar[] = [];
+  const included: boolean[] = [];
   for (let i = 0; i < boundVars.length; i++) {
     const bv = boundVars[i] as FpWitnessBoundVar;
-    if (termReferencesIdent(fpTerm, bv.smtVar)) {
-      used.push(bv);
+    included.push(termReferencesIdent(fpTerm, bv.smtVar));
+  }
+  // Transitive closure over guard dependencies: if an included inner quantifier's guard
+  // references an outer bound variable not directly named in `fpTerm`, include that outer
+  // variable too so no guard ever emits an unbound symbol.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 0; i < boundVars.length; i++) {
+      if (!included[i]) continue;
+      const g = (boundVars[i] as FpWitnessBoundVar).guard;
+      if (g === undefined || g.length === 0 || g === "true") continue;
+      for (let j = 0; j < boundVars.length; j++) {
+        if (included[j]) continue;
+        const other = boundVars[j] as FpWitnessBoundVar;
+        if (termReferencesIdent(g, other.smtVar)) {
+          included[j] = true;
+          changed = true;
+        }
+      }
+    }
+  }
+  const used: FpWitnessBoundVar[] = [];
+  for (let i = 0; i < boundVars.length; i++) {
+    if (included[i]) {
+      used.push(boundVars[i] as FpWitnessBoundVar);
     }
   }
   if (used.length === 0) {

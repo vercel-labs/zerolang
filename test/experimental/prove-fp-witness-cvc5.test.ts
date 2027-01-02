@@ -163,6 +163,37 @@ test("to_fp witness semantics: exact non-NaN bijection, signed-zero distinction,
   if (HAS_Z3) assert.equal(runSmt2("z3", quantSmt, 5_000).status, "unsat");
   if (HAS_CVC5) assert.equal(runSmt2("cvc5", quantSmt, 5_000).status, "unsat");
 
+  // 4b. Dependent nested quantifiers: inner guard references outer variable not directly in fpTerm.
+  //     Transitive closure must bind BOTH outer and inner variables so no guard emits an unbound symbol!
+  const nestedSkolem = buildFpToBvWitness(
+    "f32",
+    "sk_nested_0",
+    "(fp.add RNE ((_ to_fp 8 24) (select mem qv_1)) ((_ to_fp 8 24) #x00000000))",
+    [
+      { smtVar: "qv_0", smtSort: "(_ BitVec 32)", guard: "(bvult qv_0 #x00000004)" },
+      { smtVar: "qv_1", smtSort: "(_ BitVec 32)", guard: "(and (bvule qv_0 qv_1) (bvult qv_1 #x00000004))" },
+    ],
+  );
+  assert.equal(nestedSkolem.decl, "(declare-fun sk_nested_0 ((_ BitVec 32) (_ BitVec 32)) (_ BitVec 32))");
+  assert.equal(nestedSkolem.term, "(sk_nested_0 qv_0 qv_1)");
+  assert.ok(
+    nestedSkolem.constraint.startsWith(
+      "(forall ((qv_0 (_ BitVec 32)) (qv_1 (_ BitVec 32))) (=> (and (bvult qv_0 #x00000004) (and (bvule qv_0 qv_1) (bvult qv_1 #x00000004)))",
+    ),
+    `unexpected nested Skolem constraint: ${nestedSkolem.constraint}`,
+  );
+  const nestedQuantSmt = [
+    "(set-logic ALL)",
+    "(declare-const mem (Array (_ BitVec 32) (_ BitVec 32)))",
+    nestedSkolem.decl,
+    `(assert ${nestedSkolem.constraint})`,
+    "(assert (= (select mem #x00000002) #x3f800000))",
+    "(assert (not (= (sk_nested_0 #x00000001 #x00000002) #x3f800000)))",
+    "(check-sat)",
+  ].join("\n") + "\n";
+  if (HAS_Z3) assert.equal(runSmt2("z3", nestedQuantSmt, 5_000).status, "unsat");
+  if (HAS_CVC5) assert.equal(runSmt2("cvc5", nestedQuantSmt, 5_000).status, "unsat");
+
   // 5. Legacy QF_FPBV alias upgrades cleanly to standard QF_BVFP for Bitwuzla/cvc5 compatibility.
   assert.equal(selectFpSmtLogic("(declare-const x Float32)\n(assert (fp.isZero x))\n"), "QF_BVFP");
   assert.ok(
