@@ -578,9 +578,9 @@ test("CT verifier enforces shared refusal, secret address, secret operand, impli
   assert.equal(rShared64.ok, false);
   if (!rShared64.ok) assert.equal(rShared64.code, "ct-shared-memory-unsupported");
 
-  // 6. Security DoS regression: oversized function (> 8 KiB body cap, well under 1 MiB module)
+  // 6. Security DoS regression: oversized function (> 128 KiB body cap, well under 1 MiB module)
   // must be refused cheaply before allocating taint states (`ct-analysis-budget`).
-  const bigBody: number[] = new Array<number>(9000).fill(0x01); // 9000 x nop
+  const bigBody: number[] = new Array<number>(132_000).fill(0x01); // 132_000 x nop (> 128 KiB)
   bigBody.push(0x20, 1, 0x41, 0, 0x21, 1); // return sec; erase local 1
   const bigMod32 = makeWasmMod({ params: [I32, I32], results: [I32], locals: [[64, I32]], body: bigBody });
   const t0 = Date.now();

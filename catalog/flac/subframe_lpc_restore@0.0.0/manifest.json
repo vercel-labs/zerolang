@@ -383,10 +383,13 @@
       "files": {
         "intent.md": "sha256:f346ccca3fa434eb3ce1703b58acec903358a444ff82cd3c1fbef530c16f0c8d",
         "wasm32/code.hex": "sha256:edd04bb7892e0ec7507c2c54395fc05c38864164889893704e4fd20f0a028294",
+        "wasm32/proof.json": "sha256:7d0e6a4fdfd23cc8fc9f58d8db42f532dd144460fbb1e2af8fbdcdaa8a901589",
+        "wasm32/spec.json": "sha256:45d6a92e4745a0841bfeb15274a64735b488aeb7ba755fc5d0369a628c1dac8c",
         "wasm32/tests/public.json": "sha256:df4f1052307c4d82aa17e955c753acacd7eb7626c8e3ee374f8bf5c8d943d782"
       },
-      "bundle_digest": "sha256:b6cb2ce842dd2d2a15e517d5f1f3c33eaa81b9d9863caed31571243265331919",
-      "tests_digest": "sha256:de5baa58ee9264566cca9eb39e85c3025e11d426d4577cf23792bc247605860a"
+      "bundle_digest": "sha256:dbf36883296f152115387ad99a003748f8447922e2333dcff4821bb38733be8a",
+      "tests_digest": "sha256:de5baa58ee9264566cca9eb39e85c3025e11d426d4577cf23792bc247605860a",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint samples/coeffs): restored in {-1, count}, invalid bounds -> -1 + mem_unchanged_all, exact order-1 LPC restoration witness (coeffs=[3], qlp_shift=0, samples=[10,5] -> [10,35], restored=2), and nested loop termination."
     }
   }
 }

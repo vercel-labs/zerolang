@@ -276,10 +276,13 @@
       "files": {
         "intent.md": "sha256:f1f83f426359ab9c008485715fe6d856d8668978e2a094a3739603ea7ea49708",
         "wasm32/code.hex": "sha256:6fd495a6112614477b73d0f75bf94139751129d9cff9d0dfa58731bc11f56162",
+        "wasm32/proof.json": "sha256:a287f6474dc1e1fb5c2779d50379806df5a8efe6c9c281ea1f02b94f114d8b6f",
+        "wasm32/spec.json": "sha256:c909cd814017e86b17b6ee00ed6ea6e171c428865a95ff5a1a4779b968ecaf8a",
         "wasm32/tests/public.json": "sha256:d3a3d354cd0d1cfc81184cf05e2ae2e8544bef18f45d1fd4c204a0d0a98cd2ff"
       },
-      "bundle_digest": "sha256:1af13790ea105b7cd1efa73dacbc8d1c10ab076b0351419363ddb4fa25436079",
-      "tests_digest": "sha256:0f4aef9d8a352e2989f22f586a4e73d09a80d9697d4dcd91b494dc987b6592a9"
+      "bundle_digest": "sha256:a2e3e44f70b26dfbf4e1b6ab93f9ff6cc913a527e5f42c66ec0d860c08fb5295",
+      "tests_digest": "sha256:0f4aef9d8a352e2989f22f586a4e73d09a80d9697d4dcd91b494dc987b6592a9",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): status in {-1, 0}, OOB -> -1 + mem_unchanged_all, count < 2 -> 0 + mem_unchanged_all, exact 2-element out-of-order selection-sort witness ([20, 10] -> [10, 20]), and termination of outer/inner selection loops; larger arrays are additionally verified by the concrete test suite."
     }
   }
 }

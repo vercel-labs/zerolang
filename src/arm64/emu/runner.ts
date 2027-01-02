@@ -109,6 +109,7 @@ export type EmuLeafOptions = {
   coverage?: Arm64CoverageSink | null;
   foreign?: EmuForeignLeafOptions | null;
   codeVa?: number;
+  codePrefix?: Uint8Array;
   roRegions?: readonly EmuForeignRoRegion[];
   regs?: Record<string, string>;
   vecs?: Record<string, string>;
@@ -375,7 +376,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
         return errorReply("elf-layout", "rodata page overlaps leaf code page");
       }
       for (let q = 0; q < roRanges.length; q++) {
-        const prev = roRanges[q] as { lo: number; hi: number };
+        const prev = roRanges[q] as { lo: number; hi: number; va: number; bytes: Uint8Array };
         if (rLo < prev.hi && prev.lo < rHi) {
           return errorReply("elf-layout", "rodata regions overlap in page range");
         }
@@ -394,6 +395,12 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
       return errorReply("rss-limit-exceeded", "leaf code exceeds rss limit");
     }
     mem.fillPattern(codePageMapped, codeMapSize, AARCH64_ARCH.trapPattern);
+    if (opts.codePrefix !== undefined && opts.codePrefix.length > 0) {
+      if (opts.codePrefix.length > codeBase - codePageMapped) {
+        return errorReply("elf-layout", "codePrefix exceeds pre-entry code page offset");
+      }
+      mem.loadBytes(codeBase - opts.codePrefix.length, opts.codePrefix, 0, opts.codePrefix.length);
+    }
     mem.loadBytes(codeBase, opts.code, 0, opts.code.length);
     mem.addRegionRecord("code", PERM_R | PERM_X, codePageMapped, codeMapSize, 0);
     for (let r = 0; r < roRanges.length; r++) {
@@ -881,6 +888,11 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
     trace,
     wallUs: Math.max(0, nowUs() - startUs),
   };
+  if (outcome === "returned") {
+    const finalRegs = cpu.snapshotRegisters();
+    finalRegs["x0"] = formatHex64(x0Lo, x0Hi);
+    run.registers = finalRegs;
+  }
   if (opts.readVecs === true && outcome === "returned") {
     const vectors: string[] = [];
     for (let vi = 0; vi < 32; vi++) {

@@ -13,9 +13,47 @@ import {
   validateX64LocForSort,
   type ProofHints,
 } from "./hints.ts";
+import type { ProofAssumptionEntry } from "./attestation.ts";
 import type { RoutineSpec, SpecExpr, SpecParam, SpecResult, SpecSort } from "./types.ts";
 
 export type CalleeTargetArch = "linux-x86_64" | "linux-aarch64";
+
+/**
+ * Maximum transitive `--callee` / `--callee-tail` verification nesting depth
+ * (`local engineering choice`, guarded by explicit ancestor cycle detection).
+ */
+export const MAX_CALLEE_NESTING_DEPTH = 32;
+
+/**
+ * Merges two `assumption_ledger` arrays deterministically by `id`.
+ * Never upgrades an unattested (`attested: false`) assumption to attested if both lists
+ * contain the same `id`.
+ */
+export function mergeAssumptionLedgers(
+  base: readonly ProofAssumptionEntry[],
+  extra: readonly ProofAssumptionEntry[],
+): ProofAssumptionEntry[] {
+  const byId = new Map<string, ProofAssumptionEntry>();
+  for (let i = 0; i < base.length; i++) {
+    const e = base[i] as ProofAssumptionEntry;
+    byId.set(e.id, e);
+  }
+  for (let i = 0; i < extra.length; i++) {
+    const e = extra[i] as ProofAssumptionEntry;
+    const prev = byId.get(e.id);
+    if (prev === undefined) {
+      byId.set(e.id, e);
+    } else {
+      byId.set(e.id, {
+        id: prev.id,
+        category: prev.category,
+        attested: prev.attested && e.attested,
+        summary: prev.summary,
+      });
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
 
 /**
  * Enforces strict conditional-proof isolation (`Astra R2-4`): an unconditional caller MUST
