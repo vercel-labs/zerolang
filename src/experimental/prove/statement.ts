@@ -43,6 +43,7 @@ export type ProofStatementInput = {
   readonly ownership_partition_sha256?: string | null;
   readonly rely_guarantee_sha256?: string | null;
   readonly assumed_callees?: readonly ProofStatementAssumedCallee[] | null;
+  readonly bindings_sha256?: string | null;
 };
 
 export function isSha256StatementId(value: string): boolean {
@@ -117,6 +118,10 @@ export function canonicalStatementPayload(input: ProofStatementInput): string {
         ',"rodata_pie":' +
         (input.rodata_pie === true ? "true" : "false")
       : "";
+  const bindingsPart =
+    input.bindings_sha256 !== undefined && input.bindings_sha256 !== null
+      ? ',"bindings_sha256":' + q(input.bindings_sha256)
+      : "";
 
   return (
     "{" +
@@ -141,6 +146,7 @@ export function canonicalStatementPayload(input: ProofStatementInput): string {
     '"rely_guarantee_sha256":' + qn(input.rely_guarantee_sha256) + "," +
     '"assumed_callees":' + assumedJson +
     roRangePart +
+    bindingsPart +
     "}"
   );
 }

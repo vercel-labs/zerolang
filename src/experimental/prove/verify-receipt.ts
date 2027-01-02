@@ -52,7 +52,9 @@ import {
   type RuntimeHwAttestation,
   type SignedRuntimeHwAttestation,
 } from "../../verify/hw-attestation.ts";
+import { computeBindingsSha256, parseProofHints } from "./hints.ts";
 import { evaluateProofReceiptPolicy } from "./policy-adapter.ts";
+import { parseAndValidateSpec } from "./schema.ts";
 import {
   checkCompleteVcs,
   extractPathCoverage,
@@ -169,6 +171,7 @@ export type VerifyReceiptResult =
       spec_sha256: string;
       contract_sha256: string | null;
       hints_sha256: string | null;
+      bindings_sha256?: string | null;
       vc_set_sha256: string;
       solved_query_set_sha256: string | null;
       statement_id: string;
@@ -695,6 +698,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail("verify-receipt-invalid-abi", parsedAbi.message);
   }
 
+  const bindingsSha = asString(objGet(root, "bindings_sha256"));
   const sealPayload: ProofSealPayload = {
     schema,
     lowering,
@@ -717,6 +721,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     contract_sha256: contractSha,
     spec_sha256: specSha,
     hints_sha256: hintsSha,
+    bindings_sha256: bindingsSha,
     vc_set_sha256: vcSetSha,
     solved_query_set_sha256: solvedQuerySetSha,
     solver,
@@ -799,6 +804,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   }
 
   let verifiedContractObj: JsonObject | null = null;
+  let verifiedContractText: string | null = null;
   if (contractSha !== null) {
     if (opts.contractPath === null) {
       return fail("verify-receipt-missing-contract", "receipt binds contract_sha256; pass --contract <path> to verify it");
@@ -817,11 +823,13 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
         return fail("verify-receipt-io", `manifest '${v3Ctx.manifestPath}' missing arches.${v3Ctx.archKey}.contract`);
       }
       verifiedContractObj = asObj(contractVal);
-      actualContractSha = sha256Buf(Buffer.from(canonicalJsonValue(contractVal), "utf8"));
+      verifiedContractText = canonicalJsonValue(contractVal);
+      actualContractSha = sha256Buf(Buffer.from(verifiedContractText, "utf8"));
     } else {
       const cRead = readBoundedRegularFile(opts.contractPath, "contract");
       if (!cRead.ok) return fail(cRead.code, cRead.message);
       actualContractSha = cRead.sha256;
+      verifiedContractText = cRead.text;
       const cp = parseJson(cRead.text);
       const cObj = cp.ok ? asObj(cp.value) : null;
       verifiedContractObj = cObj;
@@ -856,7 +864,8 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
           return fail("verify-receipt-io", `manifest '${opts.contractPath}' missing arches.${chosenKey}.contract`);
         }
         verifiedContractObj = asObj(contractVal);
-        actualContractSha = sha256Buf(Buffer.from(canonicalJsonValue(contractVal), "utf8"));
+        verifiedContractText = canonicalJsonValue(contractVal);
+        actualContractSha = sha256Buf(Buffer.from(verifiedContractText, "utf8"));
       }
     }
     if (actualContractSha !== contractSha) {
@@ -866,6 +875,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail("verify-receipt-contract-mismatch", "caller supplied --contract but receipt does not bind contract_sha256");
   }
 
+  let verifiedBindingsSha: string | null = bindingsSha;
   if (hintsSha !== null) {
     if (opts.hintsPath === null) {
       return fail("verify-receipt-missing-hints", "receipt binds hints_sha256; pass --hints <path> to verify it");
@@ -875,8 +885,32 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     if (hRead.sha256 !== hintsSha) {
       return fail("verify-receipt-hints-mismatch", `hints digest mismatch: expected ${hintsSha}, got ${hRead.sha256}`);
     }
+    // Soundness defense-in-depth (`ZL-P0-1`): re-validate bound hints against the verified spec
+    // so pre-fix forged receipts with disallowed `ret_exprs` fail closed, and verify `bindings_sha256`.
+    const parsedSpec = parseAndValidateSpec(specRead.text, verifiedContractText);
+    if (!parsedSpec.ok) {
+      return fail("verify-receipt-spec-invalid", `bound spec failed validation (${parsedSpec.code}): ${parsedSpec.message}`);
+    }
+    const parsedHints = parseProofHints(hRead.text, parsedSpec.spec);
+    if (!parsedHints.ok) {
+      const code =
+        parsedHints.code === "hints-ret-expr-disallowed-op"
+          ? "verify-receipt-hints-ret-expr-disallowed"
+          : "verify-receipt-hints-invalid";
+      return fail(code, `bound hints failed validation (${parsedHints.code}): ${parsedHints.message}`);
+    }
+    const actualBindingsSha = computeBindingsSha256(parsedHints.hints);
+    if (bindingsSha !== null && bindingsSha !== actualBindingsSha) {
+      return fail(
+        "verify-receipt-bindings-mismatch",
+        `bindings_sha256 mismatch: expected ${bindingsSha}, computed ${String(actualBindingsSha)}`,
+      );
+    }
+    verifiedBindingsSha = bindingsSha !== null ? bindingsSha : actualBindingsSha;
   } else if (opts.hintsPath !== null) {
     return fail("verify-receipt-hints-mismatch", "caller supplied --hints but receipt does not bind hints_sha256");
+  } else if (bindingsSha !== null) {
+    return fail("verify-receipt-bindings-mismatch", "receipt binds bindings_sha256 without hints_sha256");
   }
 
   // Rodata binding check via shared helper (fail closed — never exempt on contract_sha256 alone!).
@@ -939,6 +973,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     contract_sha256: contractSha,
     spec_sha256: specSha,
     hints_sha256: hintsSha,
+    bindings_sha256: bindingsSha,
     wasm_func_index: subject.wasm_func_index,
     fragment_exits: subject.fragment_exits,
     image_sha256: subject.image_sha256,
@@ -1158,6 +1193,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     spec_sha256: specSha,
     contract_sha256: contractSha,
     hints_sha256: hintsSha,
+    bindings_sha256: verifiedBindingsSha,
     vc_set_sha256: vcSetSha,
     solved_query_set_sha256: solvedQuerySetSha,
     statement_id: statementId,

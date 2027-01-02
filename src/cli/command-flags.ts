@@ -66,7 +66,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["offset", ["project", "range", "file", "at", "expected", "new", "target", "wasm-features", "compact", "no-compact"]],
   ["wasm-patch-check", ["wasm", "fingerprint", "replacement", "fallback-call-placeholder", "target"]],
   ["spec-check", ["spec", "contract", "target"]],
-  ["spec-fmt", ["spec", "contract", "target", "compact"]],
+  ["spec-fmt", ["spec", "contract", "hints", "target", "compact"]],
   ["spec-parse", ["expr", "input", "spec", "contract", "target"]],
   ["spec-eval", ["spec", "contract", "target", "cases", "max-iters"]],
   [

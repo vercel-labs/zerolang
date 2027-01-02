@@ -312,6 +312,8 @@ export type ProofSealPayload = {
   secondary_solver?: string | null;
   secondary_solver_version?: string | null;
   crosscheck?: ProofCrosscheckSeal | null;
+  /** Canonical SHA-256 of theorem-relevant bindings (`reg_bindings`, `ret_bindings`, `ret_exprs`). */
+  bindings_sha256?: string | null;
 };
 
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
@@ -1062,6 +1064,10 @@ function canonicalSealInput(p: ProofSealPayload): string {
       ',"rodata_pie":' +
       (p.rodata_pie === true ? "true" : "false")
     : "";
+  const bindingsPart =
+    p.bindings_sha256 !== undefined && p.bindings_sha256 !== null
+      ? ',"bindings_sha256":' + q(p.bindings_sha256)
+      : "";
   return (
     "{" +
     '"schema":' + q(p.schema) + "," +
@@ -1105,6 +1111,7 @@ function canonicalSealInput(p: ProofSealPayload): string {
     fpEnvPart +
     cswPart +
     roRangePart +
+    bindingsPart +
     "}"
   );
 }

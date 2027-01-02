@@ -372,14 +372,222 @@ function proofTargetMatchesArch(target: string, arch: CoverageArch): boolean {
   return target === "wasm64" || target.startsWith("wasm64-");
 }
 
-function isValidProofHints(proofJsonText: string, arch: CoverageArch): boolean {
+const MAX_RAW_RET_EXPR_DEPTH = 64;
+const MAX_RAW_RET_EXPR_NODES = 4096;
+
+type RawRetExprOutcome = {
+  readonly ok: boolean;
+  readonly hasExit: boolean;
+  readonly code: string;
+  readonly message: string;
+};
+
+type RawRetExprCheckState = {
+  nodes: number;
+  readonly maxNodes: number;
+  readonly memo: Map<string, RawRetExprOutcome>;
+  readonly visiting: Set<string>;
+};
+
+export type ProofHintsRetExprCheckResult = {
+  readonly ok: boolean;
+  readonly code: string;
+  readonly message: string;
+};
+
+function checkRawRetExprJson(
+  val: JsonValue,
+  letsObj: ReturnType<typeof asObj>,
+  depth: number,
+  state: RawRetExprCheckState,
+): RawRetExprOutcome {
+  state.nodes += 1;
+  if (state.nodes > state.maxNodes) {
+    return {
+      ok: false,
+      hasExit: false,
+      code: "raw-ret-expr-budget-exceeded",
+      message: `ret_exprs check exceeded aggregate node budget (${String(state.maxNodes)})`,
+    };
+  }
+  if (depth > MAX_RAW_RET_EXPR_DEPTH) {
+    return {
+      ok: false,
+      hasExit: false,
+      code: "raw-ret-expr-depth-exceeded",
+      message: `ret_exprs nesting/alias depth exceeded limit (${String(MAX_RAW_RET_EXPR_DEPTH)})`,
+    };
+  }
+  const obj = asObj(val);
+  if (obj === null) {
+    return { ok: false, hasExit: false, code: "raw-ret-expr-invalid", message: "ret_exprs node must be a JSON object" };
+  }
+  const op = asString(objGet(obj, "op"));
+  if (op === null) {
+    return { ok: false, hasExit: false, code: "raw-ret-expr-invalid", message: "ret_exprs node missing string op" };
+  }
+  if (op === "let") {
+    const letName = asString(objGet(obj, "name"));
+    if (letName === null || letsObj === null) {
+      return { ok: false, hasExit: false, code: "raw-ret-expr-invalid", message: "ret_exprs references undefined hint let" };
+    }
+    const cached = state.memo.get(letName);
+    if (cached !== undefined) {
+      return cached;
+    }
+    if (state.visiting.has(letName)) {
+      return {
+        ok: false,
+        hasExit: false,
+        code: "raw-ret-expr-cyclic-let",
+        message: `ret_exprs contains cyclic hint let '${letName}'`,
+      };
+    }
+    const letBody = objGet(letsObj, letName);
+    if (letBody === null) {
+      return { ok: false, hasExit: false, code: "raw-ret-expr-invalid", message: `ret_exprs references missing hint let '${letName}'` };
+    }
+    state.visiting.add(letName);
+    const resolved = checkRawRetExprJson(letBody, letsObj, depth + 1, state);
+    state.visiting.delete(letName);
+    state.memo.set(letName, resolved);
+    return resolved;
+  }
+  if (
+    op === "forall_u64" ||
+    op === "forall_u32" ||
+    op === "exists_u64" ||
+    op === "exists_u32" ||
+    op === "fold" ||
+    op === "fold_at" ||
+    op === "mem_unchanged_all" ||
+    op === "frame_outside" ||
+    op === "result" ||
+    op === "var"
+  ) {
+    return {
+      ok: false,
+      hasExit: false,
+      code: "raw-ret-expr-disallowed-op",
+      message: `disallowed operator '${op}' in ret_exprs`,
+    };
+  }
+  if (op === "load_u8" || op === "load_u64") {
+    const mem = asString(objGet(obj, "mem"));
+    if (mem !== "post") {
+      return {
+        ok: false,
+        hasExit: false,
+        code: "raw-ret-expr-disallowed-op",
+        message: `pre-state memory load '${op}' is forbidden in ret_exprs`,
+      };
+    }
+    const offVal = objGet(obj, "off");
+    if (offVal === null) {
+      return { ok: false, hasExit: false, code: "raw-ret-expr-invalid", message: `load '${op}' missing off expression` };
+    }
+    const sub = checkRawRetExprJson(offVal, letsObj, depth + 1, state);
+    if (!sub.ok) return sub;
+    return { ok: true, hasExit: true, code: "ok", message: "ok" };
+  }
+  if (
+    op === "reg" ||
+    op === "flag" ||
+    op === "vec_eq" ||
+    op === "vec_lane" ||
+    op === "vec_lane_sum"
+  ) {
+    return { ok: true, hasExit: true, code: "ok", message: "ok" };
+  }
+  if (op === "vec_broadcast_eq") {
+    const v = objGet(obj, "value");
+    if (v === null) {
+      return { ok: false, hasExit: false, code: "raw-ret-expr-invalid", message: "vec_broadcast_eq missing value" };
+    }
+    const sub = checkRawRetExprJson(v, letsObj, depth + 1, state);
+    if (!sub.ok) return sub;
+    return { ok: true, hasExit: true, code: "ok", message: "ok" };
+  }
+  if (op === "lit" || op === "param" || op === "entry_reg") {
+    return { ok: true, hasExit: false, code: "ok", message: "ok" };
+  }
+  let hasExit = false;
+  for (let i = 0; i < obj.keys.length; i++) {
+    const k = obj.keys[i]!;
+    if (k === "op" || k === "sort" || k === "name" || k === "v" || k === "reg" || k === "hex" || k === "rm" || k === "ptr" || k === "mem" || k === "target" || k === "laneBits" || k === "index") {
+      continue;
+    }
+    const child = obj.values[i]!;
+    const arr = asArr(child);
+    if (arr !== null) {
+      for (let j = 0; j < arr.length; j++) {
+        const sub = checkRawRetExprJson(arr[j]!, letsObj, depth + 1, state);
+        if (!sub.ok) return sub;
+        if (sub.hasExit) hasExit = true;
+      }
+    } else if (asObj(child) !== null) {
+      const sub = checkRawRetExprJson(child, letsObj, depth + 1, state);
+      if (!sub.ok) return sub;
+      if (sub.hasExit) hasExit = true;
+    }
+  }
+  return { ok: true, hasExit, code: "ok", message: "ok" };
+}
+
+/**
+ * Validates raw `proof.json` hints for strong-spec catalog coverage with memoized DAG `let`
+ * resolution and a strict aggregate node/work budget (fails closed on cycles, excessive depth,
+ * budget overflow, disallowed `ret_exprs` operators, or missing exit-state observations).
+ */
+export function checkProofHintsRetExprSoundness(
+  proofJsonText: string,
+  arch: CoverageArch,
+  maxNodes: number = MAX_RAW_RET_EXPR_NODES,
+): ProofHintsRetExprCheckResult {
   const jp = parseJson(proofJsonText);
-  if (!jp.ok) return false;
+  if (!jp.ok) return { ok: false, code: "raw-hints-invalid", message: "proof.json is not valid JSON" };
   const root = asObj(jp.value);
-  if (root === null) return false;
-  if (asString(objGet(root, "schema")) !== "zerolang-proof-hints-v1") return false;
+  if (root === null) return { ok: false, code: "raw-hints-invalid", message: "proof.json root must be a JSON object" };
+  if (asString(objGet(root, "schema")) !== "zerolang-proof-hints-v1") {
+    return { ok: false, code: "raw-hints-invalid", message: "proof.json schema must be zerolang-proof-hints-v1" };
+  }
   const target = asString(objGet(root, "target"));
-  return target !== null && proofTargetMatchesArch(target, arch);
+  if (target === null || !proofTargetMatchesArch(target, arch)) {
+    return { ok: false, code: "raw-hints-arch-mismatch", message: "proof.json target does not match bundle arch" };
+  }
+  const rawRetExprs = objGet(root, "ret_exprs");
+  if (rawRetExprs !== null) {
+    const reObj = asObj(rawRetExprs);
+    if (reObj === null) {
+      return { ok: false, code: "raw-ret-expr-invalid", message: "proof.json ret_exprs must be an object" };
+    }
+    const letsVal = objGet(root, "lets");
+    const letsObj = letsVal !== null ? asObj(letsVal) : null;
+    const state: RawRetExprCheckState = {
+      nodes: 0,
+      maxNodes: maxNodes > 0 ? maxNodes : MAX_RAW_RET_EXPR_NODES,
+      memo: new Map<string, RawRetExprOutcome>(),
+      visiting: new Set<string>(),
+    };
+    for (let i = 0; i < reObj.values.length; i++) {
+      const checked = checkRawRetExprJson(reObj.values[i]!, letsObj, 0, state);
+      if (!checked.ok) {
+        return { ok: false, code: checked.code, message: checked.message };
+      }
+      if (!checked.hasExit) {
+        return {
+          ok: false,
+          code: "raw-ret-expr-missing-exit",
+          message: "ret_exprs must observe at least one exit machine-state value",
+        };
+      }
+    }
+  }
+  return { ok: true, code: "ok", message: "ok" };
+}
+
+function isValidProofHints(proofJsonText: string, arch: CoverageArch): boolean {
+  return checkProofHintsRetExprSoundness(proofJsonText, arch).ok;
 }
 
 function findCodeHexForArch(bundleDir: string, arch: CoverageArch): string | null {

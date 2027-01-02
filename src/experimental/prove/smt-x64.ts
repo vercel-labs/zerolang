@@ -72,6 +72,7 @@ import {
   type ExtendedParamLoc,
   type HintInvariant,
   type ProofHints,
+  validateRetExprObservation,
 } from "./hints.ts";
 import type { ProofPathArm } from "./attestation.ts";
 import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
@@ -5195,6 +5196,10 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
       }
       for (let i = 0; i < hints.retExprs.length; i++) {
         const re = hints.retExprs[i] as NonNullable<ProofHints["retExprs"]>[number];
+        const obsRes = validateRetExprObservation(re.expr);
+        if (!obsRes.ok) {
+          return { ok: false, code: obsRes.code, message: `ret_exprs['${re.result}']: ${obsRes.message}` };
+        }
         if (hintRetMap.has(re.result) || retExprs.has(re.result)) {
           return { ok: false, code: "prove-duplicate-reg-binding", message: `duplicate return binding for result '${re.result}'` };
         }

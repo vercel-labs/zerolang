@@ -97,7 +97,7 @@ import {
   type ProveAllStreamEvent,
   type ProveAllTargetSpec,
 } from "./prove-all.ts";
-import { canonicalX64RegBase, parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints, type WasmCalleeSummaryHint } from "./hints.ts";
+import { canonicalX64RegBase, computeBindingsSha256, parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints, type WasmCalleeSummaryHint } from "./hints.ts";
 import {
   evaluateRelaxedDivergenceAsync,
   evaluateRelaxedDivergenceSync,
@@ -2541,7 +2541,11 @@ function runSpecFmt(args: readonly string[]): ExperimentalResult {
   const flags = parseFlags(args);
   const loaded = loadSpecFromFlags(flags);
   if (!loaded.ok) return loaded.result;
+  const hintsPath = flagValue(flags, "hints");
   if (flags.some((f) => f.name === "compact")) {
+    if (hintsPath !== null) {
+      return usageError("spec-fmt --compact cannot be combined with --hints");
+    }
     const comp = formatCompactSpecJson(loaded.specText, loaded.spec.spec);
     if (!comp.ok) {
       return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: comp.code, message: comp.message }));
@@ -2554,11 +2558,21 @@ function runSpecFmt(args: readonly string[]): ExperimentalResult {
       error: "",
     };
   }
+  let parsedHints: ProofHints | null = null;
+  if (hintsPath !== null) {
+    const hFile = readBoundedUtf8(hintsPath, "hints");
+    if (!hFile.ok) return hFile.result;
+    const hRes = parseProofHints(hFile.text, loaded.spec.spec);
+    if (!hRes.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: hRes.code, message: hRes.message }));
+    }
+    parsedHints = hRes.hints;
+  }
   return {
     status: EXIT_OK,
     report: null,
     json: null,
-    text: formatSpecInfix(loaded.spec.spec),
+    text: formatSpecInfix(loaded.spec.spec, parsedHints),
     error: "",
   };
 }
@@ -3255,6 +3269,7 @@ type PreparedProve =
       contractSha256: string | null;
       specSha256: string;
       hintsSha256: string | null;
+      bindingsSha256: string | null;
       vcSetSha256: string;
       vcs: readonly VcSolveInput[];
       calleeEvidence: readonly SolvedQueryRecord[];
@@ -4803,6 +4818,7 @@ function prepareProve(
       fpModel: null,
       callerDisjointnessAssumed,
     });
+    const scBindingsSha256 = computeBindingsSha256(hints);
     const scSeal = trySealProofReceipt({
       schema: PROOF_RECEIPT_SCHEMA,
       lowering: scLowering,
@@ -4820,6 +4836,7 @@ function prepareProve(
       contract_sha256: contractSha256,
       spec_sha256: specSha256,
       hints_sha256: hintsSha256,
+      bindings_sha256: scBindingsSha256,
       vc_set_sha256: emptyVcSetSha,
       solved_query_set_sha256: null,
       solver: "not_applicable",
@@ -4860,6 +4877,7 @@ function prepareProve(
             contract_sha256: contractSha256,
             spec_sha256: specSha256,
             hints_sha256: hintsSha256,
+            bindings_sha256: scBindingsSha256,
             vc_set_sha256: emptyVcSetSha,
             solved_query_set_sha256: null,
             solver: "not_applicable",
@@ -4903,6 +4921,7 @@ function prepareProve(
             contract_sha256: contractSha256,
             spec_sha256: specSha256,
             hints_sha256: hintsSha256,
+            bindings_sha256: scBindingsSha256,
             vc_set_sha256: emptyVcSetSha,
             solved_query_set_sha256: null,
             solver: "not_applicable",
@@ -5461,6 +5480,7 @@ function prepareProve(
           contract_sha256: contractSha256,
           spec_sha256: specSha256,
           hints_sha256: hintsSha256,
+          bindings_sha256: computeBindingsSha256(hints),
           vc_set_sha256: emitted.vcSetSha256,
           solved_query_set_sha256: null,
           solver: "none",
@@ -5746,6 +5766,7 @@ function prepareProve(
             contract_sha256: contractSha256,
             spec_sha256: specSha256,
             hints_sha256: hintsSha256,
+            bindings_sha256: computeBindingsSha256(hints),
             vc_set_sha256: emitted.vcSetSha256,
             solved_query_set_sha256: cached.solved_query_set_sha256,
             solver: cached.solver,
@@ -5841,6 +5862,7 @@ function prepareProve(
     contractSha256,
     specSha256,
     hintsSha256,
+    bindingsSha256: computeBindingsSha256(hints),
     vcSetSha256: emitted.vcSetSha256,
     vcs: emitted.vcs,
     calleeEvidence,
@@ -6022,6 +6044,7 @@ function formatProveBatch(
         contract_sha256: prep.contractSha256,
         spec_sha256: prep.specSha256,
         hints_sha256: prep.hintsSha256,
+        bindings_sha256: prep.bindingsSha256,
         vc_set_sha256: prep.vcSetSha256,
         solved_query_set_sha256: solvedQuerySetSha256,
         solver: solverLabel,
@@ -6073,6 +6096,7 @@ function formatProveBatch(
       contract_sha256: prep.contractSha256,
       spec_sha256: prep.specSha256,
       hints_sha256: prep.hintsSha256,
+      bindings_sha256: prep.bindingsSha256,
       vc_set_sha256: prep.vcSetSha256,
       solved_query_set_sha256: solvedQuerySetSha256,
       solver: solverLabel,
