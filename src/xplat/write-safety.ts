@@ -151,7 +151,7 @@ const X64_FLAG_WRITING_OPS: ReadonlySet<string> = new Set([
   "cmp", "test", "mul", "imul", "div", "idiv",
   "shl", "sal", "shr", "sar", "rol", "ror", "rcl", "rcr",
   "bsf", "bsr", "popcnt", "tzcnt", "lzcnt",
-  "bt", "bts", "btr", "btc", "xadd", "cmpxchg",
+  "bt", "bts", "btr", "btc", "xadd", "cmpxchg", "cmpxchg16b",
   "clc", "stc", "cmc", "popfq",
   "andn", "blsi", "blsmsk", "blsr", "bzhi", "bextr",
   "comiss", "comisd", "ucomiss", "ucomisd",

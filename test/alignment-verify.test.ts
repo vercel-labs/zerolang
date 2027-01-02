@@ -132,6 +132,8 @@ test("non-overridable codes include decoder-missing-align and unaligned-memory-a
     { name: "vmovdqa64 zmm0, [rdi]", hex: "62 f1 fd 48 6f 07 c3", expected: 64 },
     { name: "vmovdqa64 [rdi], zmm0", hex: "62 f1 fd 48 7f 07 c3", expected: 64 },
     { name: "vmovdqu64 zmm0, [rdi]", hex: "62 f1 fe 48 6f 07 c3", expected: 1 },
+    { name: "lock cmpxchg16b [rdi]", hex: "f0 48 0f c7 0f c3", expected: 16 },
+    { name: "cmpxchg16b [rdi]", hex: "48 0f c7 0f c3", expected: 16 },
   ];
   for (const c of cases) {
     const dec = decodeLeaf(hexBytes(c.hex));

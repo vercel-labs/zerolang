@@ -249,6 +249,9 @@ function readableInsn(
  * non-move vector operand require byte alignment only.
  */
 export function requiredAlignForX64Mem(opClass: string, opName: string, width: number): RequiredAlign {
+  if (opName === "cmpxchg16b") {
+    return 16;
+  }
   if (opName === "vmovdqa64" || opName === "vmovdqa32") {
     if (width === 64) return 64;
     if (width === 32) return 32;
@@ -298,6 +301,7 @@ function defaultFlagEffect(opName: string): FlagEffect {
     opName === "popfq" ||
     opName === "xadd" ||
     opName === "cmpxchg" ||
+    opName === "cmpxchg16b" ||
     opName === "popcnt" ||
     opName === "tzcnt" ||
     opName === "lzcnt" ||
@@ -1839,6 +1843,59 @@ function decodeXaddCmpxchg(
   });
 }
 
+/**
+ * Decodes `REX.W + 0f c7 /1 m128` (`cmpxchg16b`, with or without `lock`).
+ * Intel SDM: compares `rdx:rax` against `m128` (16-byte aligned; `#GP` if misaligned),
+ * stores `rcx:rbx` on match, loads `m128` into `rdx:rax` on mismatch, and updates `ZF`.
+ * Forms without `REX.W` (`cmpxchg8b`), other `/reg` groups, and register operands (`mod === 3`)
+ * remain refused fail-closed.
+ */
+function decodeCmpxchg16b(
+  cur: Cursor,
+  offset: number,
+  pfx: PrefixState,
+): DecodedInsn | DecodeFailure {
+  if (!pfx.rexW) {
+    return failure(
+      "opcode-not-allowed",
+      offset,
+      cur.bytes,
+      "two-byte opcode 0f c7 without REX.W is outside the allowlist",
+    );
+  }
+  const op0r = readModRM(cur, pfx, 16, "readwrite");
+  if (op0r.ok === false) return op0r;
+  const op0 = op0r.op;
+  const group = op0.reg & 7;
+  if (group !== 1) {
+    return failure(
+      "opcode-not-allowed",
+      offset,
+      cur.bytes,
+      `two-byte opcode 0f c7 /${group} is not a form this decoder knows`,
+    );
+  }
+  if (op0.mod === 3 || op0.mem === null) {
+    return failure("opcode-not-allowed", offset, cur.bytes, "cmpxchg16b requires a memory operand");
+  }
+  const reads: string[] = ["rax", "rdx", "rcx", "rbx"];
+  for (const r of memRegs(op0.mem)) {
+    const norm = normalizeReg(r);
+    if (reads.indexOf(norm) < 0) reads.push(norm);
+  }
+  return readableInsn(offset, cur, "cmpxchg", {
+    opName: "cmpxchg16b",
+    dstReg: null,
+    srcReg: null,
+    opWidth: 128,
+    srcWidth: 128,
+    readsRegs: reads,
+    writesRegs: ["rax", "rdx"],
+    lockPrefix: pfx.lockPrefix,
+    memAccess: [op0.mem],
+  });
+}
+
 /** The string forms, reached only through a rep prefix. */
 function decodeRepString(
   cur: Cursor,
@@ -1904,7 +1961,7 @@ const LOCKED_NAMES: readonly string[] = [
   "add", "or", "adc", "sbb", "and", "sub", "xor",
   "inc", "dec", "not", "neg",
   "bts", "btr", "btc",
-  "xadd", "cmpxchg",
+  "xadd", "cmpxchg", "cmpxchg16b",
 ];
 
 /** Sets the lock fact on a decoded form, and refuses a form a lock cannot modify. */
@@ -4054,6 +4111,9 @@ function decodeTwoByte(
   if (op2 === 0xc0 || op2 === 0xc1 || op2 === 0xb0 || op2 === 0xb1) {
     return decodeXaddCmpxchg(cur, offset, pfx, op2);
   }
+  if (op2 === 0xc7) {
+    return decodeCmpxchg16b(cur, offset, pfx);
+  }
 
   if (op2 >= 0x80 && op2 <= 0x8f) {
     if (!need(cur, 4)) {
@@ -5393,6 +5453,7 @@ function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number):
     if (op2 === 0xba) return shape(true, false, false, true, false, false, false);
     if (op2 === 0xb0 || op2 === 0xb1) return shape(true, true, false, true, op2 === 0xb0, op2 === 0xb0, false);
     if (op2 === 0xc0 || op2 === 0xc1) return shape(true, true, false, true, op2 === 0xc0, op2 === 0xc0, false);
+    if (op2 === 0xc7) return shape(true, false, false, true, false, false, false);
     if (op2 >= 0xc8 && op2 <= 0xcf) return shape(false, false, true, true, false, false, false);
     if (op2 === 0xa2) return SHAPE_NONE;
     if (op2 === 0x01) return shape(true, false, false, false, false, false, false);
@@ -5761,6 +5822,7 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "bswap", opName: "bswap", countForm: "any" },
   { opClass: "xadd", opName: "xadd", countForm: "any" },
   { opClass: "cmpxchg", opName: "cmpxchg", countForm: "any" },
+  { opClass: "cmpxchg", opName: "cmpxchg16b", countForm: "any" },
   { opClass: "pause", opName: "pause", countForm: "any" },
   { opClass: "cpuid", opName: "cpuid", countForm: "any" },
   { opClass: "xgetbv", opName: "xgetbv", countForm: "any" },

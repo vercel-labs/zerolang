@@ -227,6 +227,7 @@ test("adc, sbb, and all flag-writing x86-64 forms report non-none flagEffect and
     { label: "popfq", bytes: [0x9d] },
     { label: "xadd", bytes: [0x48, 0x0f, 0xc1, 0x07] },
     { label: "cmpxchg", bytes: [0x48, 0x0f, 0xb1, 0x0f] },
+    { label: "cmpxchg16b", bytes: [0xf0, 0x48, 0x0f, 0xc7, 0x0f] },
     { label: "comiss", bytes: [0x0f, 0x2f, 0xc1] },
     { label: "ucomiss", bytes: [0x0f, 0x2e, 0xc1] },
     { label: "comisd", bytes: [0x66, 0x0f, 0x2f, 0xc1] },
