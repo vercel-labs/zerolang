@@ -163,14 +163,21 @@ function limbsAnyBitBelow(limbs: Uint32Array, bit: number): boolean {
   return false;
 }
 
+function quietNan(v: number): number {
+  numToF64Bits(v);
+  const lo: number = F64_OUT[0] as number;
+  const hi: number = ((F64_OUT[1] as number) | 0x00080000) >>> 0;
+  return f64BitsToNum(lo, hi);
+}
+
 /**
  * Exact IEEE 754 fused multiply-add `a * b + c` with a single round-to-nearest-even.
  * Uses fixed base-2^16 limb buffers so it runs with zero BigInt and zero allocations.
  */
 function fmaExact(a: number, b: number, c: number, isF32: boolean): number {
-  if (Number.isNaN(a)) return a;
-  if (Number.isNaN(b)) return b;
-  if (Number.isNaN(c)) return c;
+  if (Number.isNaN(a)) return quietNan(a);
+  if (Number.isNaN(b)) return quietNan(b);
+  if (Number.isNaN(c)) return quietNan(c);
 
   numToF64Bits(a);
   const aLo: number = F64_OUT[0] as number;

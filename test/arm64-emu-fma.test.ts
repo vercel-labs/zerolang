@@ -60,8 +60,8 @@ function oracleFma(a: number, b: number, c: number, isF32: boolean): string {
   if (Number.isNaN(a) || Number.isNaN(b) || Number.isNaN(c)) return "NaN";
   const unpack = (v: number): { sign: number; mant: bigint; exp: number; zero: boolean; inf: boolean } => {
     F64[0] = v;
-    const lo = BigInt(U32[0] >>> 0);
-    const hi = U32[1] >>> 0;
+    const lo = BigInt((U32[0] ?? 0) >>> 0);
+    const hi = (U32[1] ?? 0) >>> 0;
     const sign = (hi >>> 31) & 1;
     const rawExp = (hi >>> 20) & 0x7ff;
     const frac = (BigInt(hi & 0x000fffff) << 32n) | lo;
@@ -266,7 +266,7 @@ test("scalar f32 fmadd/fmsub/fnmadd/fnmsub and NEON fmla/fmls round once", () =>
   assert.equal(getDHex(cpu, 0), oracleFma(-(1 + 2 ** -30), 1 + 2 ** -30, 1.0, false));
 });
 
-test("fmadd preserves noncanonical NaN sign and payload", () => {
+test("fmadd preserves noncanonical NaN sign and payload and quiets signaling NaN", () => {
   const cpu = new Arm64Cpu();
   // Negative quiet NaN with payload 0x12345
   setD(cpu, 1, 0x00012345, 0xfff80000);
@@ -274,4 +274,9 @@ test("fmadd preserves noncanonical NaN sign and payload", () => {
   setDNum(cpu, 3, 2.0);
   execSimdFp(0x1f420c20, cpu);
   assert.equal(getDHex(cpu, 0), "0xfff8000000012345");
+
+  // Positive signaling NaN with payload 0x12345 must be quieted (bit 51 set).
+  setD(cpu, 1, 0x00012345, 0x7ff00000);
+  execSimdFp(0x1f420c20, cpu);
+  assert.equal(getDHex(cpu, 0), "0x7ff8000000012345");
 });
