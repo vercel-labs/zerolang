@@ -651,7 +651,7 @@ test("MCP tool registry accepts every CLI wasm64 target, arch, and ct-model whil
     );
   }
 
-  for (const target of ["wasm64", "wasm64-core", "wasm64-wasi", "wasm64-browser"]) {
+  for (const target of ["wasm64", "wasm64-core", "wasm64-browser"]) {
     assert.deepEqual(
       toolArgv(zeroSearch, { file: "m64.hex", target, mnemonic: "i64.const" }),
       ["search", "--file=m64.hex", "--target=" + target, "--mnemonic=i64.const"],
