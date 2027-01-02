@@ -29,7 +29,7 @@ import {
 import { MAX_JSON_CHARS, parseJson } from "../src/catalog/json.ts";
 import { checkTrustedPosixCatalogTree } from "../src/catalog/place.ts";
 import { validateV3ArchManifest } from "../src/catalog/schema.ts";
-import { validateBundleDir } from "../src/catalog/validate.ts";
+import { computeV3BundleDigest, validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { discoverAnatomyProofTarget } from "../src/experimental/prove/anatomy.ts";
 import { discoverCatalogProofObligations } from "../scripts/catalog-prove-shard.ts";
@@ -381,6 +381,33 @@ test("security regression: unsealed arch-local spec/tests/intent/contract overri
     cpSync(join(ROOT, "catalog", "core", "find_byte@0.0.0"), bundleRoot, { recursive: true });
     const x64Dir = join(bundleRoot, "x86_64");
     const wasmDir = join(bundleRoot, "wasm32");
+
+    // Strip any sealed wasm32 spec/proof in the temp fixture so section 3 tests planting
+    // an unsealed wasm32/spec.json on an arch that does not seal one.
+    const tmpManifestPath = join(bundleRoot, "manifest.json");
+    const tmpManifest = JSON.parse(readFileSync(tmpManifestPath, "utf8")) as {
+      kind: "routine";
+      arches: { wasm32: { contract: unknown; deps?: unknown; files: Record<string, string>; bundle_digest: string } };
+    };
+    for (const rel of ["wasm32/spec.json", "wasm32/proof.json"]) {
+      delete tmpManifest.arches.wasm32.files[rel];
+      const abs = join(bundleRoot, rel);
+      if (existsSync(abs)) unlinkSync(abs);
+    }
+    const parsedWasmContract = parseJson(JSON.stringify(tmpManifest.arches.wasm32.contract));
+    assert.equal(parsedWasmContract.ok, true);
+    if (parsedWasmContract.ok && parsedWasmContract.value.kind === "obj") {
+      const wasmEntries = Object.entries(tmpManifest.arches.wasm32.files)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([path, sha256]) => ({ path, sha256 }));
+      tmpManifest.arches.wasm32.bundle_digest = computeV3BundleDigest(
+        tmpManifest.kind,
+        parsedWasmContract.value,
+        null,
+        wasmEntries,
+      );
+    }
+    writeFileSync(tmpManifestPath, JSON.stringify(tmpManifest, null, 2) + "\n", "utf8");
 
     // Baseline: untouched v3 bundle validates cleanly and resolves sealed shared/arch files.
     assert.equal(validateBundleDir(x64Dir).ok, true);
