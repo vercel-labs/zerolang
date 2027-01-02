@@ -277,10 +277,12 @@
       "files": {
         "intent.md": "sha256:30820bf2a707fc96332e3ed9a4d8b86df2c05d55fbad2b27a0538ad6dbe5a014",
         "wasm32/code.hex": "sha256:f94955ddef76a03f29331c7ac99d3dea1ba3fe45359701789f0431cd5534d7f4",
+        "wasm32/spec.json": "sha256:881ea1fbf9c5cb2f72eeb65a8998d536eadccca8d006cea13f6954106f867f9c",
         "wasm32/tests/public.json": "sha256:631ef94920e5b3a7e74615e378e8152ee45e82c86f6d24e689dc934a3b243ea0"
       },
-      "bundle_digest": "sha256:4457a5b466863ff289064c1accdc5c03be811d5229270710bee138d0432d6e02",
-      "tests_digest": "sha256:8ffc8d5e51aaed679150f821f844d1b5ad2581a39facd1d28d71c92fcdfcfbce"
+      "bundle_digest": "sha256:f1f3ac9b41309a3d7f4fc6bcfafd6b435184359e2c7e03db47251a66c35a333a",
+      "tests_digest": "sha256:8ffc8d5e51aaed679150f821f844d1b5ad2581a39facd1d28d71c92fcdfcfbce",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32, requires disjoint out_buf/params): status in {-1, 3, 10}, invalid bounds -> -1 + mem_unchanged_all, exact RFC 6386 s9.1 10-byte keyframe witness (320x240, show=1, part0=100 -> magic 9d 01 2a + tag + dims, status=10), and exact 3-byte inter-frame witness (status=3; 0 loops)."
     }
   }
 }

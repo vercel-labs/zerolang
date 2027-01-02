@@ -255,10 +255,12 @@
       "files": {
         "intent.md": "sha256:1ff3c86aa1af3f2fc5e67a0808061d51e5e51026c14f54cb3b1150221dff7462",
         "wasm32/code.hex": "sha256:8a18d37e43f951e3cc04623b045a4961b05370a469b33e32138bc8455d5cdf68",
+        "wasm32/spec.json": "sha256:ebce23dfee6e10a8079c189b4b9e64950e1b3c3619e90297b7089106c270f97c",
         "wasm32/tests/public.json": "sha256:db30e66a6b5b2921b652095e4c23c02e0ce2b3671da9bb8b98f4637ca2b3d234"
       },
-      "bundle_digest": "sha256:6e3e24709315bba33a5d170b99e50a789db805dd1af17177f500aee28e3d3a1c",
-      "tests_digest": "sha256:cb84cffa837688e5d23f22fbe85594937688ef51862895e8b9252d2d58b8086c"
+      "bundle_digest": "sha256:7b28165b66c2bcfc26fda6466f6acc8c12d02b0a69fa06261006dc0ec4a0e907",
+      "tests_digest": "sha256:cb84cffa837688e5d23f22fbe85594937688ef51862895e8b9252d2d58b8086c",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32): status in {-1, 0..127}, invalid bounds -> -1 + mem_unchanged_all, and exact steady-state VBV CBR witness (target=actual=1000, fullness=2048/4096, prev_qp=60, [10..110] -> qp=60, fullness'=2048, frame_idx'=1; 0 loops)."
     }
   }
 }
