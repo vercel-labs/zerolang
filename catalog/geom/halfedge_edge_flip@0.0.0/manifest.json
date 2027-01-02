@@ -349,13 +349,15 @@
           "max_iterations": null
         }
       },
-      "proof_notes": "Verified wasm32 implementation of geom/halfedge_edge_flip@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): status in {0, 1} and universal bit-exact 2-triangle quad diagonal flip witness over all 2^64 (v2, v3) via 0x16c cutpoint splitting validation from the 10-store topology rewrite.",
       "files": {
         "intent.md": "sha256:85e5550152f645733d19880cdb8ce4a2c4ea3e20320de370b0228aea85b0a095",
         "wasm32/code.hex": "sha256:184f75d3402ccb32b964293b699e22028e4d715f593eecb0415c183c5f7f963b",
+        "wasm32/proof.json": "sha256:c88b7ec7c742aed3f2c03905d4eb05bcba8565bfd88afa0c052f32ac7b5e59e6",
+        "wasm32/spec.json": "sha256:aed328e8a921bbbd0a536aad20586f1afb55c929fc555fb15c3d6d9f89f2e0b2",
         "wasm32/tests/public.json": "sha256:15bc93688a38bba6dbf15f6c5a89e43f12d6852195a1d8be9aee189b6e73a6eb"
       },
-      "bundle_digest": "sha256:1418d44dd89e92a3d98220af1d751aa23076d95073b552603e6363a54d090dc1",
+      "bundle_digest": "sha256:0d133a573c63a9801dfc912b1de1bc537566b98a9e5871e0303449969c0215ea",
       "tests_digest": "sha256:6c2496866ac6050d93ca765fe7578f450cb075f69087d354ecf0ac750cd1fec9"
     }
   }
