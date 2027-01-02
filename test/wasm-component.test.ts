@@ -1181,3 +1181,76 @@ test("core:module component instantiation arguments use cached import maps, enfo
   assert.equal(rUndeclared.ok, false);
   if (!rUndeclared.ok) assert.equal(rUndeclared.code, "wasm-component-missing-import-arg");
 });
+
+test("component-valued instantiation arguments enforce contravariant import compatibility", () => {
+  // Inner component `host` expects a component argument `c` whose componenttype has NO imports.
+  const hostExpectsZeroImports = comp([
+    sec(7, [0x01, 0x41, 0x00]), // type 0: empty componenttype
+    sec(10, [0x01, ...encExternName("c"), 0x04, 0x00]), // import "c" (component (type 0))
+  ]);
+  // Candidate component `needsExtra` requires an import "extra" (func).
+  const needsExtra = comp([
+    sec(7, [0x01, 0x40, 0x00, 0x01, 0x00]),
+    sec(10, [0x01, ...encExternName("extra"), 0x01, 0x00]),
+  ]);
+
+  // Negative 1: passing `needsExtra` to `hostExpectsZeroImports` fails closed (`wasm-component-missing-import-arg`).
+  const rUndeclared = decodeWasmComponent(
+    comp([
+      sec(4, Array.from(hostExpectsZeroImports)), // component 0
+      sec(4, Array.from(needsExtra)), // component 1
+      sec(5, [0x01, 0x00, 0x00, 0x01, ...encStr("c"), 0x04, 0x01]),
+    ]),
+  );
+  assert.equal(rUndeclared.ok, false);
+  if (!rUndeclared.ok) assert.equal(rUndeclared.code, "wasm-component-missing-import-arg");
+
+  // Negative 2: contravariant instance import check — `host` only supplies an empty instance for "i",
+  // while `suppliedComp` demands an instance for "i" exporting func "f".
+  const hostWithEmptyInstImport = comp([
+    sec(7, [
+      0x01,
+      0x41, 0x02, // componenttype:
+        0x01, 0x42, 0x00, // local type 0: empty instancetype
+        0x03, ...encExternName("i"), 0x05, 0x00, // import "i" (instance (type 0))
+    ]),
+    sec(10, [0x01, ...encExternName("c"), 0x04, 0x00]),
+  ]);
+  const suppliedNeedsFuncOnInst = comp([
+    sec(7, [
+      0x02,
+      0x40, 0x00, 0x01, 0x00,
+      0x42, 0x02, 0x02, 0x03, 0x02, 0x01, 0x00, 0x04, ...encExternName("f"), 0x01, 0x00,
+    ]),
+    sec(10, [0x01, ...encExternName("i"), 0x05, 0x01]),
+  ]);
+  const rContravariant = decodeWasmComponent(
+    comp([
+      sec(4, Array.from(hostWithEmptyInstImport)), // component 0
+      sec(4, Array.from(suppliedNeedsFuncOnInst)), // component 1
+      sec(5, [0x01, 0x00, 0x00, 0x01, ...encStr("c"), 0x04, 0x01]),
+    ]),
+  );
+  assert.equal(rContravariant.ok, false);
+  if (!rContravariant.ok) assert.equal(rContravariant.code, "wasm-component-missing-export");
+
+  // Positive: `host` supplies an instance exporting func "f" for "i", satisfying `suppliedNeedsFuncOnInst`.
+  const hostWithFuncInstImport = comp([
+    sec(7, [
+      0x01,
+      0x41, 0x03, // componenttype:
+        0x01, 0x40, 0x00, 0x01, 0x00, // local type 0: func ()->()
+        0x01, 0x42, 0x02, 0x02, 0x03, 0x02, 0x01, 0x00, 0x04, ...encExternName("f"), 0x01, 0x00, // local type 1: inst exporting func "f"
+        0x03, ...encExternName("i"), 0x05, 0x01, // import "i" (instance (type 1))
+    ]),
+    sec(10, [0x01, ...encExternName("c"), 0x04, 0x00]),
+  ]);
+  const rOk = decodeWasmComponent(
+    comp([
+      sec(4, Array.from(hostWithFuncInstImport)), // component 0
+      sec(4, Array.from(suppliedNeedsFuncOnInst)), // component 1
+      sec(5, [0x01, 0x00, 0x00, 0x01, ...encStr("c"), 0x04, 0x01]),
+    ]),
+  );
+  assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+});

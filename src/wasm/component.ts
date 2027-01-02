@@ -3399,6 +3399,36 @@ function validateComponentArgEntry(
       );
     }
     if (supIface !== null) {
+      const compBudgetErr = consumeItemBudget(
+        cur,
+        reqIface.exports.size + supIface.imports.size,
+        "component argument compatibility checks",
+      );
+      if (compBudgetErr !== null) return compBudgetErr;
+      // Contravariant imports: every import required by the supplied component must be
+      // declared by the expected component type and satisfy the supplied component's requirement.
+      for (const [impName, supImp] of supIface.imports) {
+        const reqImp = reqIface.imports.get(impName);
+        if (reqImp === undefined) {
+          return failCur(
+            cur,
+            "wasm-component-missing-import-arg",
+            exprStart,
+            `component argument "${argLabel}" requires undeclared import "${impName}"`,
+            1,
+          );
+        }
+        const subErr = validateComponentArgEntry(
+          cur,
+          exprStart,
+          `${argLabel}.import:${impName}`,
+          reqImp,
+          supImp,
+          depth + 1,
+        );
+        if (subErr !== null) return subErr;
+      }
+      // Covariant exports: every export required by the expected component type must be provided.
       for (const [expName, reqExp] of reqIface.exports) {
         const supExp = supIface.exports.get(expName);
         if (supExp === undefined) {
