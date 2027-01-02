@@ -1,0 +1,6195 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "wasm32",
+  "invariants": [
+    {
+      "label": "dc_huff",
+      "offset": "0x0131",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 17
+              },
+              "b": {
+                "op": "reg",
+                "name": "local14",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 17
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "ite",
+            "cond": {
+              "op": "let",
+              "name": "fastPre"
+            },
+            "then": {
+              "op": "and",
+              "args": [
+                {
+                  "op": "and",
+                  "args": [
+                    {
+                      "op": "eq",
+                      "a": {
+                        "op": "load_u8",
+                        "mem": "post",
+                        "ptr": "scan_in",
+                        "off": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 0
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u8",
+                        "v": 0
+                      }
+                    },
+                    {
+                      "op": "eq",
+                      "a": {
+                        "op": "load_u32",
+                        "mem": "post",
+                        "ptr": "state_io",
+                        "off": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 12
+                        }
+                      },
+                      "b": {
+                        "op": "load_u32",
+                        "mem": "pre",
+                        "ptr": "state_io",
+                        "off": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 12
+                        }
+                      }
+                    },
+                    {
+                      "op": "and",
+                      "args": [
+                        {
+                          "op": "eq",
+                          "a": {
+                            "op": "load_u16",
+                            "mem": "post",
+                            "ptr": "huff_tbl",
+                            "off": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 2
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u16",
+                            "v": 1
+                          }
+                        },
+                        {
+                          "op": "eq",
+                          "a": {
+                            "op": "load_u16",
+                            "mem": "post",
+                            "ptr": "huff_tbl",
+                            "off": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 36
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u16",
+                            "v": 0
+                          }
+                        },
+                        {
+                          "op": "eq",
+                          "a": {
+                            "op": "load_u16",
+                            "mem": "post",
+                            "ptr": "huff_tbl",
+                            "off": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 70
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u16",
+                            "v": 0
+                          }
+                        },
+                        {
+                          "op": "eq",
+                          "a": {
+                            "op": "load_u8",
+                            "mem": "post",
+                            "ptr": "huff_tbl",
+                            "off": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 144
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u8",
+                            "v": 0
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local14",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 1
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local12",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local6",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local7",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local8",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local13",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local29",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  }
+                }
+              ]
+            },
+            "else": {
+              "op": "lit",
+              "sort": "bool",
+              "v": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "dc_huff_bit",
+      "offset": "0x01b4",
+      "ranking": {
+        "op": "shl",
+        "a": {
+          "op": "zext",
+          "target": "u64",
+          "x": {
+            "op": "sub",
+            "a": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 17
+            },
+            "b": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            }
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 16
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "ite",
+            "cond": {
+              "op": "let",
+              "name": "fastPre"
+            },
+            "then": {
+              "op": "and",
+              "args": [
+                {
+                  "op": "and",
+                  "args": [
+                    {
+                      "op": "eq",
+                      "a": {
+                        "op": "load_u8",
+                        "mem": "post",
+                        "ptr": "scan_in",
+                        "off": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 0
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u8",
+                        "v": 0
+                      }
+                    },
+                    {
+                      "op": "eq",
+                      "a": {
+                        "op": "load_u32",
+                        "mem": "post",
+                        "ptr": "state_io",
+                        "off": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 12
+                        }
+                      },
+                      "b": {
+                        "op": "load_u32",
+                        "mem": "pre",
+                        "ptr": "state_io",
+                        "off": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 12
+                        }
+                      }
+                    },
+                    {
+                      "op": "and",
+                      "args": [
+                        {
+                          "op": "eq",
+                          "a": {
+                            "op": "load_u16",
+                            "mem": "post",
+                            "ptr": "huff_tbl",
+                            "off": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 2
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u16",
+                            "v": 1
+                          }
+                        },
+                        {
+                          "op": "eq",
+                          "a": {
+                            "op": "load_u16",
+                            "mem": "post",
+                            "ptr": "huff_tbl",
+                            "off": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 36
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u16",
+                            "v": 0
+                          }
+                        },
+                        {
+                          "op": "eq",
+                          "a": {
+                            "op": "load_u16",
+                            "mem": "post",
+                            "ptr": "huff_tbl",
+                            "off": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 70
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u16",
+                            "v": 0
+                          }
+                        },
+                        {
+                          "op": "eq",
+                          "a": {
+                            "op": "load_u8",
+                            "mem": "post",
+                            "ptr": "huff_tbl",
+                            "off": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 144
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u8",
+                            "v": 0
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local14",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 1
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local12",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local6",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 1
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local7",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local8",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 8
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local13",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local29",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  }
+                }
+              ]
+            },
+            "else": {
+              "op": "lit",
+              "sort": "bool",
+              "v": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "dc_extra",
+      "offset": "0x026f",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 12
+              },
+              "b": {
+                "op": "reg",
+                "name": "local14",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local16",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 11
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 12
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "ite",
+            "cond": {
+              "op": "let",
+              "name": "fastPre"
+            },
+            "then": {
+              "op": "and",
+              "args": [
+                {
+                  "op": "and",
+                  "args": [
+                    {
+                      "op": "eq",
+                      "a": {
+                        "op": "load_u8",
+                        "mem": "post",
+                        "ptr": "scan_in",
+                        "off": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 0
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u8",
+                        "v": 0
+                      }
+                    },
+                    {
+                      "op": "eq",
+                      "a": {
+                        "op": "load_u32",
+                        "mem": "post",
+                        "ptr": "state_io",
+                        "off": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 12
+                        }
+                      },
+                      "b": {
+                        "op": "load_u32",
+                        "mem": "pre",
+                        "ptr": "state_io",
+                        "off": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 12
+                        }
+                      }
+                    },
+                    {
+                      "op": "and",
+                      "args": [
+                        {
+                          "op": "eq",
+                          "a": {
+                            "op": "load_u16",
+                            "mem": "post",
+                            "ptr": "huff_tbl",
+                            "off": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 2
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u16",
+                            "v": 1
+                          }
+                        },
+                        {
+                          "op": "eq",
+                          "a": {
+                            "op": "load_u16",
+                            "mem": "post",
+                            "ptr": "huff_tbl",
+                            "off": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 36
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u16",
+                            "v": 0
+                          }
+                        },
+                        {
+                          "op": "eq",
+                          "a": {
+                            "op": "load_u16",
+                            "mem": "post",
+                            "ptr": "huff_tbl",
+                            "off": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 70
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u16",
+                            "v": 0
+                          }
+                        },
+                        {
+                          "op": "eq",
+                          "a": {
+                            "op": "load_u8",
+                            "mem": "post",
+                            "ptr": "huff_tbl",
+                            "off": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 144
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u8",
+                            "v": 0
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local16",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local14",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local13",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local12",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local6",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 1
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local7",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local8",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 7
+                  }
+                }
+              ]
+            },
+            "else": {
+              "op": "lit",
+              "sort": "bool",
+              "v": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "dc_extra_bit",
+      "offset": "0x02f9",
+      "ranking": {
+        "op": "shl",
+        "a": {
+          "op": "zext",
+          "target": "u64",
+          "x": {
+            "op": "sub",
+            "a": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 12
+            },
+            "b": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            }
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local16",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 11
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 12
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "ac1_outer",
+      "offset": "0x0433",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local22",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 9
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 400
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local22",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "ac1_huff",
+      "offset": "0x0452",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local22",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 9
+          }
+        },
+        "b": {
+          "op": "add",
+          "a": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 300
+          },
+          "b": {
+            "op": "add",
+            "a": {
+              "op": "shl",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "sub",
+                  "a": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 17
+                  },
+                  "b": {
+                    "op": "reg",
+                    "name": "local14",
+                    "sort": "u32"
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local22",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local9",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 17
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "ac1_huff_bit",
+      "offset": "0x04d5",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local22",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 9
+          }
+        },
+        "b": {
+          "op": "add",
+          "a": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 300
+          },
+          "b": {
+            "op": "shl",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "sub",
+                "a": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 17
+                },
+                "b": {
+                  "op": "reg",
+                  "name": "local14",
+                  "sort": "u32"
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local22",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local9",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 16
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "ac1_eob",
+      "offset": "0x05b6",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local22",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 9
+          }
+        },
+        "b": {
+          "op": "add",
+          "a": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 200
+          },
+          "b": {
+            "op": "add",
+            "a": {
+              "op": "shl",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "sub",
+                  "a": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 15
+                  },
+                  "b": {
+                    "op": "reg",
+                    "name": "local14",
+                    "sort": "u32"
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local22",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 15
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "ac1_eob_bit",
+      "offset": "0x0640",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local22",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 9
+          }
+        },
+        "b": {
+          "op": "add",
+          "a": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 200
+          },
+          "b": {
+            "op": "shl",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "sub",
+                "a": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 15
+                },
+                "b": {
+                  "op": "reg",
+                  "name": "local14",
+                  "sort": "u32"
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local22",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 15
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "ac1_extra",
+      "offset": "0x06aa",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local22",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 9
+          }
+        },
+        "b": {
+          "op": "add",
+          "a": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 100
+          },
+          "b": {
+            "op": "add",
+            "a": {
+              "op": "shl",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "sub",
+                  "a": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 11
+                  },
+                  "b": {
+                    "op": "reg",
+                    "name": "local14",
+                    "sort": "u32"
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local22",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local9",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local16",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 10
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 11
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "ac1_extra_bit",
+      "offset": "0x0734",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local22",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 9
+          }
+        },
+        "b": {
+          "op": "add",
+          "a": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 100
+          },
+          "b": {
+            "op": "shl",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "sub",
+                "a": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 11
+                },
+                "b": {
+                  "op": "reg",
+                  "name": "local14",
+                  "sort": "u32"
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local22",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local9",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local16",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 10
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 11
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "ac1_zz",
+      "offset": "0x07a8",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local22",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 9
+          }
+        },
+        "b": {
+          "op": "zext",
+          "target": "u64",
+          "x": {
+            "op": "sub",
+            "a": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 8
+            },
+            "b": {
+              "op": "reg",
+              "name": "local26",
+              "sort": "u32"
+            }
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local22",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local9",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local26",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 8
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "ac2_outer",
+      "offset": "0x084a",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local22",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 12
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 3000
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local22",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "ac2_huff",
+      "offset": "0x086d",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local22",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 12
+          }
+        },
+        "b": {
+          "op": "add",
+          "a": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 2500
+          },
+          "b": {
+            "op": "add",
+            "a": {
+              "op": "shl",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "sub",
+                  "a": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 17
+                  },
+                  "b": {
+                    "op": "reg",
+                    "name": "local14",
+                    "sort": "u32"
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local22",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local9",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 17
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "ac2_huff_bit",
+      "offset": "0x08f0",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local22",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 12
+          }
+        },
+        "b": {
+          "op": "add",
+          "a": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 2500
+          },
+          "b": {
+            "op": "shl",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "sub",
+                "a": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 17
+                },
+                "b": {
+                  "op": "reg",
+                  "name": "local14",
+                  "sort": "u32"
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local22",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local9",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 16
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "ac2_eob",
+      "offset": "0x0a76",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local22",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 12
+          }
+        },
+        "b": {
+          "op": "add",
+          "a": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 2000
+          },
+          "b": {
+            "op": "add",
+            "a": {
+              "op": "shl",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "sub",
+                  "a": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 15
+                  },
+                  "b": {
+                    "op": "reg",
+                    "name": "local14",
+                    "sort": "u32"
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local22",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 15
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "ac2_eob_bit",
+      "offset": "0x0b00",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local22",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 12
+          }
+        },
+        "b": {
+          "op": "add",
+          "a": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 2000
+          },
+          "b": {
+            "op": "shl",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "sub",
+                "a": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 15
+                },
+                "b": {
+                  "op": "reg",
+                  "name": "local14",
+                  "sort": "u32"
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local22",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local14",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 15
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "ac2_ref",
+      "offset": "0x0b49",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local22",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 12
+          }
+        },
+        "b": {
+          "op": "add",
+          "a": {
+            "op": "shl",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "sub",
+                "a": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 64
+                },
+                "b": {
+                  "op": "reg",
+                  "name": "local23",
+                  "sort": "u32"
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 5
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 25
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local22",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local23",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "ac2_ref_zz",
+      "offset": "0x0b83",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local22",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 12
+          }
+        },
+        "b": {
+          "op": "add",
+          "a": {
+            "op": "shl",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "sub",
+                "a": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 64
+                },
+                "b": {
+                  "op": "reg",
+                  "name": "local23",
+                  "sort": "u32"
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 5
+            }
+          },
+          "b": {
+            "op": "add",
+            "a": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 10
+            },
+            "b": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "sub",
+                "a": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 8
+                },
+                "b": {
+                  "op": "reg",
+                  "name": "local26",
+                  "sort": "u32"
+                }
+              }
+            }
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local22",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local9",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local23",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local26",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 8
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "ac2_ref_bit",
+      "offset": "0x0c7f",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local22",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 12
+          }
+        },
+        "b": {
+          "op": "add",
+          "a": {
+            "op": "shl",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "sub",
+                "a": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 64
+                },
+                "b": {
+                  "op": "reg",
+                  "name": "local23",
+                  "sort": "u32"
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 5
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 5
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local22",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local9",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local23",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "eob_tail",
+      "offset": "0x0d22",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local23",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 5
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 25
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local23",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "eob_tail_zz",
+      "offset": "0x0d54",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local23",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 5
+          }
+        },
+        "b": {
+          "op": "add",
+          "a": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 10
+          },
+          "b": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 8
+              },
+              "b": {
+                "op": "reg",
+                "name": "local26",
+                "sort": "u32"
+              }
+            }
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local9",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local23",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local26",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 8
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "eob_tail_bit",
+      "offset": "0x0e50",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              },
+              "b": {
+                "op": "reg",
+                "name": "local23",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 5
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 5
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_in"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "scan_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "huff_tbl"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "state_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_io"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local5",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "cfg"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 63
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local9",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u32"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local23",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local8",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local12",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 13
+            }
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "fastPre"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
