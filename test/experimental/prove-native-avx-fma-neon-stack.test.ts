@@ -1116,5 +1116,140 @@ test("Security regression: writable pointer may alias caller stack-arg slot (sto
         "AArch64 load [sp] before store through writable ptr must still prove",
       );
     }
+
+    // With explicit positive callerStackWindow (--caller-stack-bytes 16): store-then-reload MUST still refute!
+    const armCallerWin = { forbiddenPrefixBytes: 0, windowBytes: 16, writable: false };
+    const emBadWin = emitArm64ProofVcs(arm64StoreThenReload, arm64AliasSpec.spec, null, false, true, [], armCallerWin);
+    assert.equal(emBadWin.ok, true, emBadWin.ok ? "" : `${emBadWin.code}: ${emBadWin.message}`);
+    if (emBadWin.ok) {
+      assert.equal(
+        solveAllVcs(emBadWin.vcs).allUnsat,
+        false,
+        "AArch64 store-then-reload with callerStackWindow (windowBytes=16) must refute when ptr may alias caller window",
+      );
+    }
+    const emGoodWin = emitArm64ProofVcs(arm64LoadThenStore, arm64AliasSpec.spec, null, false, true, [], armCallerWin);
+    assert.equal(emGoodWin.ok, true, emGoodWin.ok ? "" : `${emGoodWin.code}: ${emGoodWin.message}`);
+    if (emGoodWin.ok) {
+      assert.equal(solveAllVcs(emGoodWin.vcs).allUnsat, true, "AArch64 load-then-store with callerStackWindow must prove");
+    }
+  }
+
+  // Also test x86-64 with explicit positive callerStackWindow (--caller-stack-bytes 16) + CLI end-to-end
+  if (x64AliasSpec.ok) {
+    const x64StoreThenReload = [0x40, 0x88, 0x37, 0x48, 0x8b, 0x44, 0x24, 0x08, 0xc3];
+    const x64LoadThenStore = [0x48, 0x8b, 0x44, 0x24, 0x08, 0x40, 0x88, 0x37, 0xc3];
+    const x64CallerWin = { forbiddenPrefixBytes: 8, windowBytes: 16, writable: false };
+    const emBadWin = emitX64ProofVcs(x64StoreThenReload, x64AliasSpec.spec, null, false, true, [], x64CallerWin);
+    assert.equal(emBadWin.ok, true, emBadWin.ok ? "" : `${emBadWin.code}: ${emBadWin.message}`);
+    if (emBadWin.ok) {
+      assert.equal(
+        solveAllVcs(emBadWin.vcs).allUnsat,
+        false,
+        "x86-64 store-then-reload with callerStackWindow (windowBytes=16) must refute when ptr may alias caller window",
+      );
+    }
+    const emGoodWin = emitX64ProofVcs(x64LoadThenStore, x64AliasSpec.spec, null, false, true, [], x64CallerWin);
+    assert.equal(emGoodWin.ok, true, emGoodWin.ok ? "" : `${emGoodWin.code}: ${emGoodWin.message}`);
+    if (emGoodWin.ok) {
+      assert.equal(solveAllVcs(emGoodWin.vcs).allUnsat, true, "x86-64 load-then-store with callerStackWindow must prove");
+    }
+
+    // CLI `--caller-stack-bytes 16 --smt-only` end-to-end refutation check on x86-64 and AArch64
+    const tmp = mkdtempSync(join(tmpdir(), "zl-prove-csw-alias-"));
+    try {
+      const hexFile = join(tmp, "alias.hex");
+      const specFile = join(tmp, "alias.spec.json");
+      const hintsFile = join(tmp, "alias.hints.json");
+      writeFileSync(hexFile, x64StoreThenReload.map((b) => b.toString(16).padStart(2, "0")).join(" ") + "\n");
+      writeFileSync(
+        specFile,
+        JSON.stringify({
+          schema: "zerolang-spec-v1",
+          params: [
+            { name: "buf", kind: "ptr", access: "write", fixed_span: 8 },
+            { name: "p1", kind: "int", sort: "u64" },
+            { name: "arg6", kind: "int", sort: "u64" },
+          ],
+          returns: [{ name: "out", sort: "u64" }],
+          requires: [],
+          ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "arg6" } }],
+        }),
+      );
+      writeFileSync(
+        hintsFile,
+        JSON.stringify({
+          schema: "zerolang-proof-hints-v1",
+          target: "linux-x86_64",
+          reg_bindings: { buf: "rdi", p1: "rsi", arg6: "stack_u64:+8" },
+          ret_bindings: { out: "rax" },
+        }),
+      );
+      const cliRes = runZero([
+        "prove",
+        "--target",
+        "linux-x86_64",
+        "--hex",
+        hexFile,
+        "--spec",
+        specFile,
+        "--hints",
+        hintsFile,
+        "--abi",
+        "sysv",
+        "--caller-stack-bytes",
+        "16",
+        "--smt-only",
+        "--no-cache",
+        "--solver",
+        "z3",
+        "--json",
+      ]);
+      assert.equal(cliRes.status, 1, `CLI x64 store-then-reload with --caller-stack-bytes 16 must refute: ${cliRes.stdout}${cliRes.stderr}`);
+      const parsed = JSON.parse(cliRes.stdout) as { ok: boolean; verdict: string };
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.verdict, "REFUTED");
+
+      // AArch64 CLI `--abi aapcs64 --caller-stack-bytes 16 --smt-only` end-to-end refutation check
+      const armHexFile = join(tmp, "alias-arm.hex");
+      const armHintsFile = join(tmp, "alias-arm.hints.json");
+      const armStoreThenReload = arm64Words([0x39000001, 0xf94003e0, 0xd65f03c0]);
+      writeFileSync(armHexFile, armStoreThenReload.map((b) => b.toString(16).padStart(2, "0")).join(" ") + "\n");
+      writeFileSync(
+        armHintsFile,
+        JSON.stringify({
+          schema: "zerolang-proof-hints-v1",
+          target: "linux-aarch64",
+          reg_bindings: { buf: "x0", p1: "x1", arg6: "stack_u64:+0" },
+          ret_bindings: { out: "x0" },
+        }),
+      );
+      const cliArmRes = runZero([
+        "prove",
+        "--target",
+        "linux-aarch64",
+        "--hex",
+        armHexFile,
+        "--spec",
+        specFile,
+        "--hints",
+        armHintsFile,
+        "--abi",
+        "aapcs64",
+        "--caller-stack-bytes",
+        "16",
+        "--smt-only",
+        "--no-cache",
+        "--solver",
+        "z3",
+        "--json",
+      ]);
+      assert.equal(cliArmRes.status, 1, `CLI arm64 store-then-reload with --caller-stack-bytes 16 must refute: ${cliArmRes.stdout}${cliArmRes.stderr}`);
+      const parsedArm = JSON.parse(cliArmRes.stdout) as { ok: boolean; verdict: string };
+      assert.equal(parsedArm.ok, false);
+      assert.equal(parsedArm.verdict, "REFUTED");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   }
 });

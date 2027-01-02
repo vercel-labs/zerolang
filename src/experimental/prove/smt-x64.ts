@@ -9880,18 +9880,23 @@ export function emitX64ProofVcs(
   const privBytes = spec.stackBytes + spec.redZoneBytes;
   const hasPtrParam = spec.params.some((p) => p.kind === "ptr");
   const privLo = privBytes > 0 ? "(bvsub s0_rsp " + bv64Int(privBytes) + ")" : "s0_rsp";
-  const callerWindowTop =
-    callerStackWindow !== null && callerStackWindow.windowBytes > 0
-      ? callerStackWindow.forbiddenPrefixBytes + callerStackWindow.windowBytes
+  const forbiddenPrefix =
+    callerStackWindow !== null && callerStackWindow.forbiddenPrefixBytes > 8
+      ? callerStackWindow.forbiddenPrefixBytes
       : 8;
-  // Do NOT assume pointer parameters are disjoint from SysV / hint caller stack-argument slots
-  // (`extStackReadRegions`): those slots live in the same `s0_mem` array as pointer spans, so
-  // aliasing stores through writable pointers are faithfully observed on subsequent reloads.
-  const retAddrHi = "(bvadd s0_rsp " + bv64Int(callerWindowTop) + ")";
+  const writableCallerWindowTop =
+    callerStackWindow !== null && callerStackWindow.writable && callerStackWindow.windowBytes > 0
+      ? callerStackWindow.forbiddenPrefixBytes + callerStackWindow.windowBytes
+      : forbiddenPrefix;
+  const retAddrHi = "(bvadd s0_rsp " + bv64Int(forbiddenPrefix) + ")";
+  const writableCallerHi = "(bvadd s0_rsp " + bv64Int(writableCallerWindowTop) + ")";
   // Every x86-64 function entry has an 8-byte caller return-address slot at `[s0_rsp, s0_rsp + 8)`
-  // (plus any private stack / red-zone window `[s0_rsp - privBytes, s0_rsp)` and optional foreign ABI
-  // caller stack window `[s0_rsp + forbiddenPrefixBytes, s0_rsp + callerWindowTop)`). Non-empty caller
-  // buffer pointers must never alias this stack region.
+  // (plus any private stack / red-zone window `[s0_rsp - privBytes, s0_rsp)`). Non-empty writable
+  // pointer parameters are ONLY excluded from `[privLo, retAddrHi)` — never from caller stack-argument
+  // slots (`extStackReadRegions` or any `--caller-stack-bytes` window), so stores through writable
+  // pointers that alias caller stack slots are faithfully observed on subsequent reloads. Read-only
+  // pointers under writable foreign ABI frames (e.g. Go ABIInternal/ABI0 spill/return slots) match
+  // `mem_unchanged_all`'s writable ABI frame exclusion.
   if (
     privBytes > 0 ||
     hasPtrParam ||
@@ -9908,10 +9913,11 @@ export function emitX64ProofVcs(
       const spanInfo = ptrSpanTerms.get(p.name);
       const spanTerm = spanInfo !== undefined ? spanInfo.span : null;
       if (spanTerm !== null) {
+        const ptrStackHi = p.access === "read" ? writableCallerHi : retAddrHi;
         // A pointer that touches nothing (`span == 0`) may sit anywhere, including inside the
         // private stack or return-address slot: excluding it would omit valid empty inputs.
         preAsserts.push(
-          "(or (bvule (bvadd " + pTerm + " " + spanTerm + ") " + privLo + ") (bvuge " + pTerm + " " + retAddrHi + ") (= " + spanTerm + " " + bv64Int(0) + "))",
+          "(or (bvule (bvadd " + pTerm + " " + spanTerm + ") " + privLo + ") (bvuge " + pTerm + " " + ptrStackHi + ") (= " + spanTerm + " " + bv64Int(0) + "))",
         );
       }
     }

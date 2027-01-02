@@ -5077,21 +5077,36 @@ export function emitArm64ProofVcs(
     callerStackWindow !== null && callerStackWindow.windowBytes > 0
       ? callerStackWindow.forbiddenPrefixBytes + callerStackWindow.windowBytes
       : 0;
+  const forbiddenPrefix =
+    callerStackWindow !== null && callerStackWindow.forbiddenPrefixBytes > 0
+      ? callerStackWindow.forbiddenPrefixBytes
+      : 0;
+  const writableCallerWindowTop =
+    callerStackWindow !== null && callerStackWindow.writable && callerStackWindow.windowBytes > 0
+      ? callerWindowTop
+      : forbiddenPrefix;
   if (privBytes > 0 || callerWindowTop > 0 || extStackReadRegions.length > 0) {
     preAsserts.push("(bvuge s0_sp " + bv64Int(privBytes + 16) + ")");
     preAsserts.push("(bvule s0_sp #xffffffffffff0000)");
   }
-  // Do NOT assume pointer parameters are disjoint from AAPCS64 / hint caller stack-argument slots
-  // (`extStackReadRegions`): those slots live in the same `s0_mem` array as pointer spans, so
-  // aliasing stores through writable pointers are faithfully observed on subsequent reloads.
-  if (privBytes > 0 || callerWindowTop > 0) {
-    const privLo = privBytes > 0 ? "(bvsub s0_sp " + bv64Int(privBytes) + ")" : "s0_sp";
-    const stackTop = callerWindowTop > 0 ? "(bvadd s0_sp " + bv64Int(callerWindowTop) + ")" : "s0_sp";
-    for (const [, info] of ptrSpanTerms) {
-      preAsserts.push(
-        "(or (= " + info.span + " " + bv64Int(0) + ") (bvule (bvadd " + info.base + " " + info.span + ") " + privLo + ") (bvuge " + info.base + " " + stackTop + "))",
-      );
-    }
+  // Writable pointer parameters are ONLY excluded from `[s0_sp - privBytes, s0_sp + forbiddenPrefix)`
+  // (private stack frame + any ABI return-address prefix) — never from caller stack-argument slots
+  // (`extStackReadRegions` or any `--caller-stack-bytes` window), so stores through writable pointers
+  // that alias caller stack slots are faithfully observed on subsequent reloads. Read-only pointers
+  // under writable foreign ABI frames (Go ABIInternal/ABI0) match `mem_unchanged_all`'s writable ABI
+  // frame exclusion.
+  const privLo = privBytes > 0 ? "(bvsub s0_sp " + bv64Int(privBytes) + ")" : "s0_sp";
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i] as SpecParam;
+    if (p.kind !== "ptr") continue;
+    const info = ptrSpanTerms.get(p.name);
+    if (info === undefined) continue;
+    const topBytes = p.access === "read" ? writableCallerWindowTop : forbiddenPrefix;
+    if (privBytes === 0 && topBytes === 0) continue;
+    const stackTop = topBytes > 0 ? "(bvadd s0_sp " + bv64Int(topBytes) + ")" : "s0_sp";
+    preAsserts.push(
+      "(or (= " + info.span + " " + bv64Int(0) + ") (bvule (bvadd " + info.base + " " + info.span + ") " + privLo + ") (bvuge " + info.base + " " + stackTop + "))",
+    );
   }
 
   // Allowed memory regions for `--smt-only` bounds checking.
