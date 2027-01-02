@@ -22,11 +22,13 @@
 - Verify ELF return-slot safety, CFG syscall constants, image caps, BSS tails, CPU gates, and RELRO (#2065, #2066)
 - Extend `infer-contract` with ARM64 loops, spills, and multi-buffer routines (#2093)
 - Add an ISA profile lattice, large-code profiles, and ARM64 `ldr` literal support (#2137)
-- Decode and admit additional x86-64 instructions: SSE2 packed `f64x2`, `pinsrw`, and `phminposuw`, missing SSE2, SSSE3, SSE4.1, AVX2, and F16C integer and conversion ops, hardware crypto (`+aes`, `+pclmul`, `+sha`), AVX-512 EVEX broadcast, memory-source shifts, and core ops, and BMI2, `shld`/`shrd`, `cbw`/`cwde`/`cdqe`, `cmc`, and non-locked `xadd`/`cmpxchg` (#2170, #2173, #2174, #2175, #2181)
-- Decode and admit additional AArch64 instructions: LSE/LLSC pair and min/max atomics, barriers, `clrex`, `ldnp`/`stnp`, and `prfm`, and opt-in CRC32 and crypto (`AES`, `PMULL`, `SHA1`, `SHA256`) (#2179, #2192)
+- Decode and admit additional x86-64 instructions: SSE2 packed `f64x2`, `pinsrw`, and `phminposuw`, missing SSE2, SSSE3, SSE4.1, AVX2, and F16C integer and conversion ops, hardware crypto (`+aes`, `+pclmul`, `+sha`), AVX-512 EVEX broadcast, memory-source shifts, and core ops, BMI2, `shld`/`shrd`, `cbw`/`cwde`/`cdqe`, `cmc`, and non-locked `xadd`/`cmpxchg`, and ADX, `pdep`/`pext`, fences, `rcl`/`rcr`, and `push imm` (#2170, #2173, #2174, #2175, #2180, #2181)
+- Decode and admit additional AArch64 instructions: LSE/LLSC pair and min/max atomics, barriers, `clrex`, `ldnp`/`stnp`, and `prfm`, opt-in CRC32 and crypto (`AES`, `PMULL`, `SHA1`, `SHA256`), and expanded baseline NEON plus `+dotprod` indexed, `+fp16`, `+bf16`, and `+i8mm` (#2179, #2192, #2198)
 - Support callee-saved SIMD slots, 32-byte and 64-byte stack alignment, and ARM64 alignment checks (#2178)
 - Unify Linux syscall tables and add flat-buffer memory effects (#2177)
 - Add signed contract values, stack arguments, custom preserves, and sub-slice bounds (#2191)
+- Add shared-measure ranked cycles, worst-case stack bounds, and secret-interface annotations in checked linking (#2196)
+- Add multi-base pointer joins, single-base pointer subtraction and comparison, and nullable pointer returns (#2186)
 
 ### Prover
 
@@ -38,6 +40,7 @@
 - Restrict `ret_exprs` to exit machine-state observations (#2121)
 - Add wider unrolled folds, `u16`/`u65` linear integer arithmetic, concrete nonvacuity checks, spec `requires`, `u16` and signed types, and memory loads (#2085, #2139)
 - Add standard floating-point witness lowering and cvc5 solver support (#2143)
+- Discharge `row_neq` side conditions and replay non-floating-point cvc5 and Carcara proofs (#2200)
 
 ### WebAssembly verification
 
@@ -48,11 +51,14 @@
 - Add opt-in WASI grants, read-only ops, `wasm64-wasi`, and reference types (#2141)
 - Add WebAssembly multi-memory decode and read-only data memory support (#2142)
 - Support multi-cursor, pointer, `if`/`else`, nested, `br_table`, and `i64` loops (#2188)
+- Add a WebAssembly Component Model binary decoder and core-module extractor (#2197)
 
 ### Foreign binaries, portable targets, and tooling
 
 - Add 64-bit rulers in `parse-hex`, source targets, `fmt`, and `lint` (#2134)
 - Add large layouts, CPU gates, Darwin signing, and Win32 unwind data in `xplat` (#2138)
+- Add certified jump tables, `rep` string bounds, WTO, tail calls, and atomics in `xplat` (#2187)
+- Add the ZLGPU2 command stream with indexed draws, UBOs, textures, and a 4K budget in `xplat` (#2195)
 - Support patching `ET_EXEC` binaries, Linux ELF frames, presets, and fat Mach-O slices with opt-in ad-hoc resigning (#2132, #2136)
 - Expand read-only ELF and WebAssembly syscall inventories (#2131)
 
@@ -68,7 +74,8 @@
 - Add 12 synchronization routines (`sync`) with full proofs and acquire/release atomic ordering (#1919)
 - Add catalog routines for 3D clipping, depth-only raster, 4x MSAA resolve, SH9 irradiance, VP8 inter frames and WebM clusters, VP8 encoder and WebM muxer, CFF outlines and LCD/MSDF text, compound glyphs and variable fonts, FFT, Lanczos-3 and Gaussian blur, and vector stroker, booleans, antialiasing, and gradients (#2046, #2067, #2068, #2069, #2070, #2071, #2072)
 - Add final register snapshots, larger buffers, and richer WebAssembly test cases to the catalog harness (#2089)
-- Add and strengthen full Z3 proofs across catalog areas (`anim`, `audio`, `buf`, `codec`, `color`, `compress`, `core`, `crypto`, `env`, `flac`, `font`, `geom`, `html`, `img`, `jpeg`, `jwt`, `log`, `mat`, `math`, `md`, `mesh3d`, `mime`, `mp3`, `music`, `ogg`, `pem`, `phys`, `png`, `rast`, `rng`, `shade`, `tex`, `time`, `url`, `vec2d`, and `video`) (#2045, #2047, #2049, #2050, #2052, #2053, #2062, #2063, #2064, #2073, #2076, #2078, #2079, #2094, #2095, #2097, #2099, #2100, #2101, #2102, #2103, #2104, #2105, #2106, #2107, #2108, #2109, #2110, #2112, #2113, #2114, #2115, #2116, #2117, #2118, #2119, #2120, #2122, #2123, #2124, #2125, #2126, #2127, #2128, #2129, #2130, #2140, #2145, #2146, #2147, #2148, #2149, #2150, #2151, #2153, #2154, #2155, #2156, #2157, #2158, #2159, #2161, #2162, #2164, #2165, #2166, #2167, #2169, #2182, #2183)
+- Admit intra-bundle DAG calls and `bounded_recursion` in catalog verification (#2185)
+- Add and strengthen full Z3 proofs across catalog areas (`anim`, `audio`, `buf`, `codec`, `color`, `compress`, `core`, `crypto`, `env`, `flac`, `font`, `geom`, `html`, `img`, `jpeg`, `jwt`, `log`, `mat`, `math`, `md`, `mesh3d`, `mime`, `mp3`, `music`, `ogg`, `pem`, `phys`, `png`, `rast`, `rng`, `shade`, `tex`, `time`, `url`, `vec2d`, and `video`) (#2045, #2047, #2049, #2050, #2052, #2053, #2062, #2063, #2064, #2073, #2076, #2078, #2079, #2094, #2095, #2097, #2099, #2100, #2101, #2102, #2103, #2104, #2105, #2106, #2107, #2108, #2109, #2110, #2112, #2113, #2114, #2115, #2116, #2117, #2118, #2119, #2120, #2122, #2123, #2124, #2125, #2126, #2127, #2128, #2129, #2130, #2140, #2145, #2146, #2147, #2148, #2149, #2150, #2151, #2153, #2154, #2155, #2156, #2157, #2158, #2159, #2161, #2162, #2164, #2165, #2166, #2167, #2169, #2182, #2183, #2203, #2204, #2205)
 
 ### Contributors
 
