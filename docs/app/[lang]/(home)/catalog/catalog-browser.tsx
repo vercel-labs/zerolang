@@ -23,7 +23,6 @@ interface IndexedRoutine {
   nameLower: string;
   domainLower: string;
   searchText: string;
-  effects: string[];
 }
 
 const PAGE_SIZE = 50;
@@ -36,7 +35,6 @@ function indexRoutine(routine: CatalogRoutine): IndexedRoutine {
     routine.version,
     routine.summary,
   ];
-  const effectSet = new Set<string>();
   for (const a of routine.arches) {
     parts.push(
       a.arch,
@@ -46,7 +44,6 @@ function indexRoutine(routine: CatalogRoutine): IndexedRoutine {
       a.sideEffect,
       a.termination,
     );
-    if (a.sideEffect) effectSet.add(a.sideEffect);
     for (const p of a.params) {
       parts.push(p.name, p.kind, p.slot);
     }
@@ -60,16 +57,15 @@ function indexRoutine(routine: CatalogRoutine): IndexedRoutine {
     nameLower: routine.name.toLowerCase(),
     domainLower: routine.domain.toLowerCase(),
     searchText: parts.join(" ").toLowerCase(),
-    effects: [...effectSet],
   };
 }
 
-function matchesEffectFilter(effects: string[], filter: string): boolean {
+function matchesEffect(sideEffect: string, filter: string): boolean {
   if (!filter) return true;
   if (filter === "syscall") {
-    return effects.some((e) => e.startsWith("syscall:"));
+    return sideEffect.startsWith("syscall:");
   }
-  return effects.includes(filter);
+  return sideEffect === filter;
 }
 
 function scoreRoutine(item: IndexedRoutine, terms: string[]): number {
@@ -185,10 +181,16 @@ export function CatalogBrowser({
     for (let i = 0; i < routines.length; i++) {
       const item = routines[i];
       if (domain && item.routine.domain !== domain) continue;
-      if (target && !item.routine.arches.some((a) => a.arch === target)) {
+      const candidateArches = target
+        ? item.routine.arches.filter((a) => a.arch === target)
+        : item.routine.arches;
+      if (candidateArches.length === 0) continue;
+      if (
+        effect &&
+        !candidateArches.some((a) => matchesEffect(a.sideEffect, effect))
+      ) {
         continue;
       }
-      if (!matchesEffectFilter(item.effects, effect)) continue;
 
       if (terms.length > 0) {
         const score = scoreRoutine(item, terms);
@@ -454,11 +456,20 @@ export function CatalogBrowser({
             {visible.map((routine) => {
               const rowKey = `${routine.id}@${routine.version}`;
               const isOpen = Boolean(expanded[rowKey]);
+              const candidateArches = target
+                ? routine.arches.filter((a) => a.arch === target)
+                : routine.arches;
               const primaryArch =
-                (target
-                  ? routine.arches.find((a) => a.arch === target)
-                  : undefined) ?? routine.arches[0];
-              const showCmd = `zero catalog show --id ${rowKey}`;
+                (effect
+                  ? candidateArches.find((a) =>
+                      matchesEffect(a.sideEffect, effect),
+                    )
+                  : undefined) ??
+                candidateArches[0] ??
+                routine.arches[0];
+              const showCmd = primaryArch?.target
+                ? `zero catalog show --id ${rowKey} --target ${primaryArch.target}`
+                : `zero catalog show --id ${rowKey}`;
               const githubUrl = `https://github.com/vercel-labs/zerolang/tree/main/catalog/${routine.domain}/${routine.name}@${routine.version}`;
 
               return (
