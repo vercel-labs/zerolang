@@ -42,14 +42,14 @@ function bytesOf(hex: string): number[] {
 }
 
 test("a state is reported exactly where the verifier proves the span", () => {
-  const accepted = [COUNTED, FRAMED, "31 c0 c3", "48 83 ec 08 48 83 c4 08 c3"];
+  const accepted = [COUNTED, FRAMED, "31 c0 c3", "48 83 ec 08 48 83 c4 08 c3", "eb 01 90 c3"];
   for (const hex of accepted) {
     const verified = verifyLeaf(bytesOf(hex), SIMD_PROFILE);
     const flow = leafFlow(bytesOf(hex), SIMD_PROFILE);
     assert.equal(flow.ok, verified.ok, hex + ": " + verified.message);
   }
 
-  const refused = ["", "0f 05", "eb 01 90 c3", "e8 00 00 00 00 c3"];
+  const refused = ["", "0f 05", "eb 02 31 c0 c3", "e8 00 00 00 00 c3"];
   for (const hex of refused) {
     const verified = verifyLeaf(bytesOf(hex), SIMD_PROFILE);
     const flow = leafFlow(bytesOf(hex), SIMD_PROFILE);

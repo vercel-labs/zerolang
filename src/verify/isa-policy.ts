@@ -325,22 +325,26 @@ const KERNEL_AVX512_DENIED_FORMS: ReadonlySet<string> = new Set([
   // Integer division (`#DE` on zero divisor or INT_MIN / -1)
   "base:div:reg", "base:div:mem", "base:idiv:reg", "base:idiv:mem",
   // Legacy SSE scalar/packed FP forms (prevent unguarded FP divide and AVX/SSE transition stalls)
-  "sse:addps:reg", "sse:addps:mem", "sse:addss:reg", "sse:addss:mem", "sse:addsd:reg", "sse:addsd:mem",
-  "sse:subps:reg", "sse:subps:mem", "sse:subss:reg", "sse:subss:mem", "sse:subsd:reg", "sse:subsd:mem",
-  "sse:mulps:reg", "sse:mulps:mem", "sse:mulss:reg", "sse:mulss:mem", "sse:mulsd:reg", "sse:mulsd:mem",
-  "sse:divps:reg", "sse:divps:mem", "sse:divss:reg", "sse:divss:mem", "sse:divsd:reg", "sse:divsd:mem",
-  "sse:sqrtps:reg", "sse:sqrtps:mem", "sse:sqrtss:reg", "sse:sqrtss:mem", "sse:sqrtsd:reg", "sse:sqrtsd:mem",
+  "sse:addps:reg", "sse:addps:mem", "sse:addpd:reg", "sse:addpd:mem", "sse:addss:reg", "sse:addss:mem", "sse:addsd:reg", "sse:addsd:mem",
+  "sse:subps:reg", "sse:subps:mem", "sse:subpd:reg", "sse:subpd:mem", "sse:subss:reg", "sse:subss:mem", "sse:subsd:reg", "sse:subsd:mem",
+  "sse:mulps:reg", "sse:mulps:mem", "sse:mulpd:reg", "sse:mulpd:mem", "sse:mulss:reg", "sse:mulss:mem", "sse:mulsd:reg", "sse:mulsd:mem",
+  "sse:divps:reg", "sse:divps:mem", "sse:divpd:reg", "sse:divpd:mem", "sse:divss:reg", "sse:divss:mem", "sse:divsd:reg", "sse:divsd:mem",
+  "sse:sqrtps:reg", "sse:sqrtps:mem", "sse:sqrtpd:reg", "sse:sqrtpd:mem", "sse:sqrtss:reg", "sse:sqrtss:mem", "sse:sqrtsd:reg", "sse:sqrtsd:mem",
   "sse:rsqrtps:reg", "sse:rsqrtps:mem", "sse:rsqrtss:reg", "sse:rsqrtss:mem",
   "sse:rcpps:reg", "sse:rcpps:mem", "sse:rcpss:reg", "sse:rcpss:mem",
-  "sse:minps:reg", "sse:minps:mem", "sse:minss:reg", "sse:minss:mem", "sse:minsd:reg", "sse:minsd:mem",
-  "sse:maxps:reg", "sse:maxps:mem", "sse:maxss:reg", "sse:maxss:mem", "sse:maxsd:reg", "sse:maxsd:mem",
+  "sse:minps:reg", "sse:minps:mem", "sse:minpd:reg", "sse:minpd:mem", "sse:minss:reg", "sse:minss:mem", "sse:minsd:reg", "sse:minsd:mem",
+  "sse:maxps:reg", "sse:maxps:mem", "sse:maxpd:reg", "sse:maxpd:mem", "sse:maxss:reg", "sse:maxss:mem", "sse:maxsd:reg", "sse:maxsd:mem",
   "sse:comiss:reg", "sse:comiss:mem", "sse:ucomiss:reg", "sse:ucomiss:mem",
   "sse:comisd:reg", "sse:comisd:mem", "sse:ucomisd:reg", "sse:ucomisd:mem",
-  "sse:cmpps:reg", "sse:cmpps:mem", "sse:cmpss:reg", "sse:cmpss:mem", "sse:cmpsd:reg", "sse:cmpsd:mem",
+  "sse:cmpps:reg", "sse:cmpps:mem", "sse:cmppd:reg", "sse:cmppd:mem", "sse:cmpss:reg", "sse:cmpss:mem", "sse:cmpsd:reg", "sse:cmpsd:mem",
   "sse:cvtsi2ss:reg", "sse:cvtsi2ss:mem", "sse:cvttss2si:reg", "sse:cvttss2si:mem", "sse:cvtss2si:reg", "sse:cvtss2si:mem",
   "sse:cvtdq2ps:reg", "sse:cvtdq2ps:mem", "sse:cvtps2dq:reg", "sse:cvtps2dq:mem", "sse:cvttps2dq:reg", "sse:cvttps2dq:mem",
   "sse:cvtsi2sd:reg", "sse:cvtsi2sd:mem", "sse:cvttsd2si:reg", "sse:cvttsd2si:mem", "sse:cvtsd2si:reg", "sse:cvtsd2si:mem",
-  "sse:cvtsd2ss:reg", "sse:cvtsd2ss:mem", "sse:cvtss2sd:reg", "sse:cvtss2sd:mem",
+  "sse:cvtsd2ss:reg", "sse:cvtsd2ss:mem", "sse:cvtss2sd:reg", "sse:cvtss2sd:mem", "sse:cvtpd2ps:reg", "sse:cvtpd2ps:mem",
+  "sse:cvtps2pd:reg", "sse:cvtps2pd:mem", "sse:cvtdq2pd:reg", "sse:cvtdq2pd:mem",
+  "sse:cvtpd2dq:reg", "sse:cvtpd2dq:mem", "sse:cvttpd2dq:reg", "sse:cvttpd2dq:mem",
+  "sse:roundps:reg", "sse:roundps:mem", "sse:roundpd:reg", "sse:roundpd:mem",
+  "sse:roundss:reg", "sse:roundss:mem", "sse:roundsd:reg", "sse:roundsd:mem",
 ]);
 
 /**
@@ -547,9 +551,10 @@ function normalizeX64MnemonicForKey(raw: string): string {
   return m;
 }
 
-function x64EncodingFromClass(opClass: string): "base" | "sse" | "vex" | "evex" {
+function x64EncodingFromClass(opClass: string, opName: string = ""): "base" | "sse" | "vex" | "evex" {
   if (opClass.startsWith("evex_")) return "evex";
   if (opClass.startsWith("avx_") || opClass === "bmi" || opClass === "kmask") return "vex";
+  if (opClass === "crypto") return opName.startsWith("v") ? "vex" : "sse";
   if (opClass.startsWith("sse_")) return "sse";
   return "base";
 }
@@ -598,6 +603,7 @@ const SSE_MNEMONICS: ReadonlySet<string> = new Set([
   "paddb", "paddw", "paddd", "paddq", "psubb", "psubw", "psubd", "psubq",
   "paddusb", "paddusw", "psubusb", "psubusw", "paddsb", "paddsw", "psubsb", "psubsw",
   "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
+  "pavgb", "pavgw", "pmulhuw", "pmulhw", "pmaddwd",
   "andps", "andnps", "orps", "xorps", "andpd", "andnpd", "orpd", "xorpd",
   "pand", "pandn", "por", "pxor",
   "comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmpss", "cmpsd",
@@ -609,18 +615,27 @@ const SSE_MNEMONICS: ReadonlySet<string> = new Set([
   "pmovmskb",
   "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
   "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd",
+  "cvtdq2pd", "cvtpd2dq", "cvttpd2dq",
   "packsswb", "packssdw", "packuswb",
   // SSE3 / SSSE3 / SSE4.1 / SSE4.2
   "lddqu", "movddup", "movsldup", "movshdup",
-  "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw",
+  "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw", "pmulhrsw",
   "psignb", "psignw", "psignd", "pabsb", "pabsw", "pabsd",
-  "palignr", "pblendw", "ptest",
+  "palignr", "pblendw", "pblendvb", "ptest",
   "pcmpeqq", "pcmpgtq", "packusdw",
   "pminsb", "pminsd", "pminuw", "pminud",
   "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud",
-  "pmulld", "phminposuw", "pinsrw",
+  "pmulld", "phminposuw",
+  "pextrb", "pextrw", "pextrd", "pextrq",
+  "pinsrb", "pinsrw", "pinsrd", "pinsrq",
+  "roundps", "roundpd", "roundss", "roundsd",
   "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
   "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwd", "pmovzxwq", "pmovzxdq",
+  // Legacy SSE hardware crypto (AES-NI, PCLMULQDQ, SHA-NI)
+  "aesenc", "aesenclast", "aesdec", "aesdeclast", "aesimc", "aeskeygenassist",
+  "pclmulqdq",
+  "sha1rnds4", "sha1nexte", "sha1msg1", "sha1msg2",
+  "sha256rnds2", "sha256msg1", "sha256msg2",
 ]);
 
 function splitTopLevelCommas(text: string): string[] {
@@ -652,8 +667,8 @@ function isImmText(op: string): boolean {
  * Derives the canonical x86-64 `formKey` (`encoding:op:shape`) from `decode-x64.ts` facts.
  */
 export function deriveX64FormKeyFromDecoded(insn: PolicyInsnShape): string {
-  const enc = x64EncodingFromClass(insn.opClass);
   const op = normalizeX64MnemonicForKey(insn.opName);
+  const enc = x64EncodingFromClass(insn.opClass, op);
   const mems = insn.memAccess ?? [];
   let shape = "reg";
 
@@ -771,11 +786,12 @@ function hasArm64MemOperand(operands: string): boolean {
 function arm64ShapeFromDecoded(insn: PolicyInsnShape): string {
   const op = normalizeArm64MnemonicForKey(insn.opName);
   if (insn.opClass === "ldr_lit") return "lit";
+  if (insn.opClass === "prefetch") return insn.readsRegs.length > 0 ? "mem" : "lit";
   if (insn.opClass === "jmp" || insn.opClass === "call" || insn.opClass === "jcc") return "rel";
   if (op === "ret" || op === "retaa" || op === "retab" || op === "nop" || op === "yield" ||
       op === "bti" || op === "paciasp" || op === "autiasp" || op === "pacibsp" || op === "autibsp" ||
       op === "xpaclri" || op === "svc" || op === "dmb" || op === "dsb" || op === "isb" ||
-      op === "ssbb" || op === "pssbb" || op === "dfb") {
+      op === "ssbb" || op === "pssbb" || op === "dfb" || op === "clrex") {
     return "none";
   }
   const mems = insn.memAccess ?? [];
@@ -805,11 +821,12 @@ export function deriveArm64FormKeyFromOracle(oracle: OracleInsn, opClass: string
   const op = normalizeArm64MnemonicForKey(oracle.mnemonic);
   let shape = "reg";
   if (opClass === "ldr_lit") shape = "lit";
+  else if (opClass === "prefetch") shape = hasArm64MemOperand(oracle.operands) ? "mem" : "lit";
   else if (opClass === "jmp" || opClass === "call" || opClass === "jcc") shape = "rel";
   else if (op === "ret" || op === "retaa" || op === "retab" || op === "nop" || op === "yield" ||
            op === "bti" || op === "paciasp" || op === "autiasp" || op === "pacibsp" || op === "autibsp" ||
            op === "xpaclri" || op === "svc" || op === "dmb" || op === "dsb" || op === "isb" ||
-           op === "ssbb" || op === "pssbb" || op === "dfb") {
+           op === "ssbb" || op === "pssbb" || op === "dfb" || op === "clrex") {
     shape = "none";
   } else if (hasArm64MemOperand(oracle.operands)) {
     shape = "mem";
@@ -1202,7 +1219,7 @@ export function scanX64RequiredIsaBytes(bytes: readonly number[], strict: boolea
       const modrmLen = x64ModrmExtraBytes(bytes, pos);
       if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated EVEX ModRM" } : finish();
       pos += modrmLen;
-      if (map === 3 || (map === 1 && (op === 0x70 || op === 0x71 || op === 0x72 || op === 0x73 || op === 0xc2))) {
+      if (map === 3 || (map === 1 && (op === 0x70 || op === 0x71 || op === 0x72 || op === 0x73 || op === 0xc2 || op === 0xc6))) {
         pos += 1;
       }
       if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated EVEX imm" } : finish();

@@ -151,7 +151,11 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
       } else if (insn.memAccess.length > 0) {
         out.push(memoryOperand(insn.memAccess[0] as MemAccess));
       }
-      if ((insn.opName === "vblendvps" || insn.opName === "vblendvpd") && insn.ctrlReg !== undefined && insn.ctrlReg !== null) {
+      if (
+        (insn.opName === "vblendvps" || insn.opName === "vblendvpd" || insn.opName === "vpblendvb") &&
+        insn.ctrlReg !== undefined &&
+        insn.ctrlReg !== null
+      ) {
         out.push(registerOperand(insn.ctrlReg, insn.opWidth));
       }
     } else {
@@ -254,8 +258,8 @@ function operandProblem(ours: OurOperand, outside: OracleOperand, ignoreMemoryWi
       // half-vector SSE forms. Memory operand widths and GPR widths still match exactly.
       const xmmLaneMatch =
         (REG_XMM.indexOf(ours.canonical) >= 0 || REG_XMM_EXT.indexOf(ours.canonical) >= 0) &&
-        ((ours.bits === 128 && (outside.bits === 32 || outside.bits === 64 || outside.bits === 128)) ||
-          (outside.bits === 128 && (ours.bits === 8 || ours.bits === 32 || ours.bits === 64)));
+        ((ours.bits === 128 && (outside.bits === 16 || outside.bits === 32 || outside.bits === 64 || outside.bits === 128)) ||
+          (outside.bits === 128 && (ours.bits === 8 || ours.bits === 16 || ours.bits === 32 || ours.bits === 64)));
       if (!xmmLaneMatch) {
         return `we name ${ours.name} at ${ours.bits} bits, the outside decoder names it at ${outside.bits} bits`;
       }
@@ -386,6 +390,19 @@ function alignOperands(
   return aligned;
 }
 
+function isEvexEncoding(bytes: readonly number[], offset: number): boolean {
+  let pos = offset;
+  while (pos < bytes.length) {
+    const byte = bytes[pos] as number;
+    if (byte === 0x64 || byte === 0x65 || byte === 0x67 || byte === 0x26 || byte === 0x2e || byte === 0x36 || byte === 0x3e) {
+      pos += 1;
+      continue;
+    }
+    return byte === 0x62;
+  }
+  return false;
+}
+
 /** The opcode byte after any legacy and REX prefixes. */
 function opcodeOffset(bytes: readonly number[], offset: number): number {
   let pos = offset;
@@ -510,7 +527,7 @@ export function compareAgainstOutside(
         : mine.opClass === "call_indirect"
           ? "call"
           : mine.opClass;
-    const isEvex = bytes[mine.offset] === 0x62;
+    const isEvex = isEvexEncoding(bytes, mine.offset);
     const hasXmm = theirs.operands.some((op) => op.kind === "register" && op.name.toLowerCase().startsWith("xmm"));
     const theirClass = classifyZydisMnemonic(theirs.mnemonic, isEvex, hasXmm);
     if (theirClass !== expectedClass) {

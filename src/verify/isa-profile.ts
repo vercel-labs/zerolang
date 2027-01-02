@@ -125,6 +125,8 @@ export type LeafProfile = {
   inputLengthReg: string;
   resultReg: string;
   calleeSaved: readonly string[];
+  /** Callee-saved SIMD registers (e.g. AAPCS64 `v8..v15`, Win64 `xmm6..xmm15`, empty on SysV x86-64). */
+  calleeSavedSimd: readonly string[];
   callerSaved: readonly string[];
 };
 
@@ -146,6 +148,7 @@ export const LEAF_PROFILE: LeafProfile = {
   inputLengthReg: X86_64_ARCH.inputLengthReg,
   resultReg: X86_64_ARCH.resultReg,
   calleeSaved: X86_64_ARCH.calleeSaved,
+  calleeSavedSimd: X86_64_ARCH.calleeSavedSimd,
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
@@ -167,6 +170,7 @@ export const FUNC_V2_PROFILE: LeafProfile = {
   inputLengthReg: X86_64_ARCH.inputLengthReg,
   resultReg: X86_64_ARCH.resultReg,
   calleeSaved: X86_64_ARCH.calleeSaved,
+  calleeSavedSimd: X86_64_ARCH.calleeSavedSimd,
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
@@ -188,6 +192,7 @@ export const FUNC_V3_PROFILE: LeafProfile = {
   inputLengthReg: X86_64_ARCH.inputLengthReg,
   resultReg: X86_64_ARCH.resultReg,
   calleeSaved: X86_64_ARCH.calleeSaved,
+  calleeSavedSimd: X86_64_ARCH.calleeSavedSimd,
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
@@ -209,6 +214,7 @@ export const STREAM_PROFILE: LeafProfile = {
   inputLengthReg: X86_64_ARCH.inputLengthReg,
   resultReg: X86_64_ARCH.resultReg,
   calleeSaved: X86_64_ARCH.calleeSaved,
+  calleeSavedSimd: X86_64_ARCH.calleeSavedSimd,
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
@@ -230,6 +236,7 @@ export const SIMD_PROFILE: LeafProfile = {
   inputLengthReg: X86_64_ARCH.inputLengthReg,
   resultReg: X86_64_ARCH.resultReg,
   calleeSaved: X86_64_ARCH.calleeSaved,
+  calleeSavedSimd: X86_64_ARCH.calleeSavedSimd,
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
@@ -251,6 +258,7 @@ export const MODULE_PROFILE: LeafProfile = {
   inputLengthReg: X86_64_ARCH.inputLengthReg,
   resultReg: X86_64_ARCH.resultReg,
   calleeSaved: X86_64_ARCH.calleeSaved,
+  calleeSavedSimd: X86_64_ARCH.calleeSavedSimd,
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
@@ -272,6 +280,7 @@ export const SSE4_PROFILE: LeafProfile = {
   inputLengthReg: X86_64_ARCH.inputLengthReg,
   resultReg: X86_64_ARCH.resultReg,
   calleeSaved: X86_64_ARCH.calleeSaved,
+  calleeSavedSimd: X86_64_ARCH.calleeSavedSimd,
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
@@ -293,6 +302,7 @@ export const AVX2_PROFILE: LeafProfile = {
   inputLengthReg: X86_64_ARCH.inputLengthReg,
   resultReg: X86_64_ARCH.resultReg,
   calleeSaved: X86_64_ARCH.calleeSaved,
+  calleeSavedSimd: X86_64_ARCH.calleeSavedSimd,
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
@@ -314,6 +324,7 @@ export const AVX512_PROFILE: LeafProfile = {
   inputLengthReg: X86_64_ARCH.inputLengthReg,
   resultReg: X86_64_ARCH.resultReg,
   calleeSaved: X86_64_ARCH.calleeSaved,
+  calleeSavedSimd: X86_64_ARCH.calleeSavedSimd,
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
@@ -335,6 +346,7 @@ export const KERNEL_AVX512_PROFILE: LeafProfile = {
   inputLengthReg: X86_64_ARCH.inputLengthReg,
   resultReg: X86_64_ARCH.resultReg,
   calleeSaved: X86_64_ARCH.calleeSaved,
+  calleeSavedSimd: X86_64_ARCH.calleeSavedSimd,
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
@@ -362,6 +374,7 @@ export const SIMD_V2_PROFILE: LeafProfile = {
   inputLengthReg: X86_64_ARCH.inputLengthReg,
   resultReg: X86_64_ARCH.resultReg,
   calleeSaved: X86_64_ARCH.calleeSaved,
+  calleeSavedSimd: X86_64_ARCH.calleeSavedSimd,
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
@@ -383,6 +396,7 @@ export const SSE4_V2_PROFILE: LeafProfile = {
   inputLengthReg: X86_64_ARCH.inputLengthReg,
   resultReg: X86_64_ARCH.resultReg,
   calleeSaved: X86_64_ARCH.calleeSaved,
+  calleeSavedSimd: X86_64_ARCH.calleeSavedSimd,
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
@@ -404,6 +418,7 @@ export const AVX2_V2_PROFILE: LeafProfile = {
   inputLengthReg: X86_64_ARCH.inputLengthReg,
   resultReg: X86_64_ARCH.resultReg,
   calleeSaved: X86_64_ARCH.calleeSaved,
+  calleeSavedSimd: X86_64_ARCH.calleeSavedSimd,
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
@@ -425,6 +440,7 @@ export const AVX512_V2_PROFILE: LeafProfile = {
   inputLengthReg: X86_64_ARCH.inputLengthReg,
   resultReg: X86_64_ARCH.resultReg,
   calleeSaved: X86_64_ARCH.calleeSaved,
+  calleeSavedSimd: X86_64_ARCH.calleeSavedSimd,
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
@@ -446,6 +462,7 @@ export const KERNEL_AVX512_V2_PROFILE: LeafProfile = {
   inputLengthReg: X86_64_ARCH.inputLengthReg,
   resultReg: X86_64_ARCH.resultReg,
   calleeSaved: X86_64_ARCH.calleeSaved,
+  calleeSavedSimd: X86_64_ARCH.calleeSavedSimd,
   callerSaved: X86_64_ARCH.callerSaved,
 };
 

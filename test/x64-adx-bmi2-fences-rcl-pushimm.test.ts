@@ -461,6 +461,129 @@ test("rcl / rcr: dual-decode, func-v3 gating, all count forms, and flag/CT specs
   assertBothDecodersReject("f0 48 d1 17", "lock rcl [rdi], 1");
   assertBothDecodersReject("f0 48 d1 1f", "lock rcr [rdi], 1");
   assertBothDecodersReject("48 c1 f0 01", "shift group /6");
+
+  // Side-channel DOITM v2 for rcl/rcr: destination is read-before-write alongside CF and count.
+  // 1) Secret destination under public count (1) and public CF (`clc`) MUST fail CT (never relabeled public!).
+  // clc (f8); mov rax, rdi (48 89 f8); rcl rax, 1 (48 d1 d0); ret (c3)
+  const rclSecDstBytes = hexBytes("f8 48 89 f8 48 d1 d0 c3");
+  const verRclSecDst = verifyLeafWithStates(rclSecDstBytes, FUNC_V3_PROFILE);
+  assert.equal(verRclSecDst.ok, true);
+  if (verRclSecDst.ok) {
+    const cText = makeCtContract(rclSecDstBytes, "zerolang-func-v3", ["rax", "flags"]);
+    const cParsed = parseJson(cText);
+    assert.equal(cParsed.ok, true);
+    if (cParsed.ok) {
+      const cVal = validateContract(cParsed.value);
+      assert.equal(cVal.ok, true, cVal.ok ? "" : JSON.stringify(cVal.errors));
+      if (cVal.ok) {
+        const secDstSpec = parseAndValidateSpec(
+          JSON.stringify({
+            schema: "zerolang-spec-v1",
+            secrets: { params: [{ name: "a", scope: "value" }], returns: [{ name: "out", classification: "public" }], erase: {} },
+            requires: [],
+            ensures: [{ op: "lit", sort: "bool", v: true }],
+          }),
+          cText,
+        );
+        assert.equal(secDstSpec.ok, true);
+        if (secDstSpec.ok) {
+          const sc = verifySideChannelX64(verRclSecDst.insns, verRclSecDst.states, secDstSpec.spec, cVal.value, null, FUNC_V3_PROFILE, "x86_64-doitm-v2", MAX_TAINT_MEMORY_BYTES);
+          assert.equal(sc.ok, false, "rcl on secret destination with public count and CF must fail CT");
+          if (!sc.ok) assert.equal(sc.code, "ct-secret-var-latency");
+        }
+      }
+    }
+  }
+  // 2) Secret destination under public CL count and public CF (`rcr rax, cl`) MUST fail CT.
+  // clc (f8); mov ecx, 1 (b9 01 00 00 00); mov rax, rdi (48 89 f8); rcr rax, cl (48 d3 d8); ret (c3)
+  const rcrSecDstClBytes = hexBytes("f8 b9 01 00 00 00 48 89 f8 48 d3 d8 c3");
+  const verRcrSecDstCl = verifyLeafWithStates(rcrSecDstClBytes, FUNC_V3_PROFILE);
+  assert.equal(verRcrSecDstCl.ok, true);
+  if (verRcrSecDstCl.ok) {
+    const cText = makeCtContract(rcrSecDstClBytes, "zerolang-func-v3", ["rax", "rcx", "flags"]);
+    const cParsed = parseJson(cText);
+    assert.equal(cParsed.ok, true);
+    if (cParsed.ok) {
+      const cVal = validateContract(cParsed.value);
+      assert.equal(cVal.ok, true, cVal.ok ? "" : JSON.stringify(cVal.errors));
+      if (cVal.ok) {
+        const secDstSpec = parseAndValidateSpec(
+          JSON.stringify({
+            schema: "zerolang-spec-v1",
+            secrets: { params: [{ name: "a", scope: "value" }], returns: [{ name: "out", classification: "public" }], erase: {} },
+            requires: [],
+            ensures: [{ op: "lit", sort: "bool", v: true }],
+          }),
+          cText,
+        );
+        assert.equal(secDstSpec.ok, true);
+        if (secDstSpec.ok) {
+          const sc = verifySideChannelX64(verRcrSecDstCl.insns, verRcrSecDstCl.states, secDstSpec.spec, cVal.value, null, FUNC_V3_PROFILE, "x86_64-doitm-v2", MAX_TAINT_MEMORY_BYTES);
+          assert.equal(sc.ok, false, "rcr on secret destination with public CL count and CF must fail CT");
+          if (!sc.ok) assert.equal(sc.code, "ct-secret-var-latency");
+        }
+      }
+    }
+  }
+  // 3) Public destination under secret CF (`bt rdi, 0; rcl rax, 1`) MUST fail CT.
+  // xor eax, eax (31 c0); bt rdi, 0 (48 0f ba e7 00); rcl rax, 1 (48 d1 d0); ret (c3)
+  const rclSecCfBytes = hexBytes("31 c0 48 0f ba e7 00 48 d1 d0 c3");
+  const verRclSecCf = verifyLeafWithStates(rclSecCfBytes, FUNC_V3_PROFILE);
+  assert.equal(verRclSecCf.ok, true);
+  if (verRclSecCf.ok) {
+    const cText = makeCtContract(rclSecCfBytes, "zerolang-func-v3", ["rax", "flags"]);
+    const cParsed = parseJson(cText);
+    assert.equal(cParsed.ok, true);
+    if (cParsed.ok) {
+      const cVal = validateContract(cParsed.value);
+      assert.equal(cVal.ok, true, cVal.ok ? "" : JSON.stringify(cVal.errors));
+      if (cVal.ok) {
+        const secCfSpec = parseAndValidateSpec(
+          JSON.stringify({
+            schema: "zerolang-spec-v1",
+            secrets: { params: [{ name: "a", scope: "value" }], returns: [{ name: "out", classification: "secret" }], erase: {} },
+            requires: [],
+            ensures: [{ op: "lit", sort: "bool", v: true }],
+          }),
+          cText,
+        );
+        assert.equal(secCfSpec.ok, true);
+        if (secCfSpec.ok) {
+          const sc = verifySideChannelX64(verRclSecCf.insns, verRclSecCf.states, secCfSpec.spec, cVal.value, null, FUNC_V3_PROFILE, "x86_64-doitm-v2", MAX_TAINT_MEMORY_BYTES);
+          assert.equal(sc.ok, false, "rcl with secret CF must fail CT");
+          if (!sc.ok) assert.equal(sc.code, "ct-secret-var-latency");
+        }
+      }
+    }
+  }
+  // 4) Public destination, public count, and public CF (secret param `b` unused) passes DOITM v2 CT.
+  const verRclPub = verifyLeafWithStates(rclSecDstBytes, FUNC_V3_PROFILE);
+  assert.equal(verRclPub.ok, true);
+  if (verRclPub.ok) {
+    const cText = makeCtContract(rclSecDstBytes, "zerolang-func-v3", ["rax", "flags"]);
+    const cParsed = parseJson(cText);
+    assert.equal(cParsed.ok, true);
+    if (cParsed.ok) {
+      const cVal = validateContract(cParsed.value);
+      assert.equal(cVal.ok, true, cVal.ok ? "" : JSON.stringify(cVal.errors));
+      if (cVal.ok) {
+        const pubSpec = parseAndValidateSpec(
+          JSON.stringify({
+            schema: "zerolang-spec-v1",
+            secrets: { params: [{ name: "b", scope: "value" }], returns: [{ name: "out", classification: "public" }], erase: {} },
+            requires: [],
+            ensures: [{ op: "lit", sort: "bool", v: true }],
+          }),
+          cText,
+        );
+        assert.equal(pubSpec.ok, true);
+        if (pubSpec.ok) {
+          const sc = verifySideChannelX64(verRclPub.insns, verRclPub.states, pubSpec.spec, cVal.value, null, FUNC_V3_PROFILE, "x86_64-doitm-v2", MAX_TAINT_MEMORY_BYTES);
+          assert.equal(sc.ok, true, sc.ok ? "" : sc.message);
+        }
+      }
+    }
+  }
 });
 
 test("push imm: dual-decode, func-v2+ gating, exact 64-bit sign-extension IR, stack balance, and CT", () => {

@@ -158,6 +158,72 @@ export function registerX64AtomicForms(m: Map<string, FormPolicyEntry>): void {
 }
 
 /** Extension registrar for x86-64 hardware crypto (`+aes`, `+pclmul`, `+sha`). */
-export function registerX64CryptoForms(_m: Map<string, FormPolicyEntry>): void {
-  // Reserved for opt-in x86-64 hardware crypto forms gated on CPUID feature bits.
+export function registerX64CryptoForms(m: Map<string, FormPolicyEntry>): void {
+  // Legacy SSE AES-NI (`+aes`, `x86-64-v1` + CPUID `aes`; havoc tier until exact IR promotion, DOITM v2 fixed-time).
+  const sseAes: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-simd-v1",
+    requiredProfileFeatures: ["aes"],
+    requiredCpuLevel: "x86-64-v1",
+    requiredCpuFeatures: ["aes"],
+    proveExact: false,
+    ctEligible: true,
+  };
+  addForms(
+    m,
+    "sse",
+    ["aesenc", "aesenclast", "aesdec", "aesdeclast", "aesimc", "aeskeygenassist"],
+    ["reg", "mem"],
+    sseAes,
+  );
+
+  // VEX-128 AES (`+aes` on AVX2+, `x86-64-v3` + CPUID `aes`).
+  const vexAes: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-avx2-v1",
+    requiredProfileFeatures: ["aes"],
+    requiredCpuLevel: "x86-64-v3",
+    requiredCpuFeatures: ["aes"],
+    proveExact: false,
+    ctEligible: true,
+  };
+  addForms(
+    m,
+    "vex",
+    ["vaesenc", "vaesenclast", "vaesdec", "vaesdeclast", "vaesimc", "vaeskeygenassist"],
+    ["reg", "mem"],
+    vexAes,
+  );
+
+  // Legacy SSE PCLMULQDQ (`+pclmul`, `x86-64-v1` + CPUID `pclmulqdq`) and VEX-128 VPCLMULQDQ (`x86-64-v3` + `pclmulqdq`).
+  addForms(m, "sse", ["pclmulqdq"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-simd-v1",
+    requiredProfileFeatures: ["pclmul"],
+    requiredCpuLevel: "x86-64-v1",
+    requiredCpuFeatures: ["pclmulqdq"],
+    proveExact: false,
+    ctEligible: true,
+  });
+  addForms(m, "vex", ["vpclmulqdq"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-avx2-v1",
+    requiredProfileFeatures: ["pclmul"],
+    requiredCpuLevel: "x86-64-v3",
+    requiredCpuFeatures: ["pclmulqdq"],
+    proveExact: false,
+    ctEligible: true,
+  });
+
+  // SHA-NI (`+sha`, `x86-64-v1` + CPUID `sha`).
+  addForms(
+    m,
+    "sse",
+    ["sha1rnds4", "sha1nexte", "sha1msg1", "sha1msg2", "sha256rnds2", "sha256msg1", "sha256msg2"],
+    ["reg", "mem"],
+    {
+      verifyProfileMin: "zerolang-simd-v1",
+      requiredProfileFeatures: ["sha"],
+      requiredCpuLevel: "x86-64-v1",
+      requiredCpuFeatures: ["sha"],
+      proveExact: false,
+      ctEligible: true,
+    },
+  );
 }

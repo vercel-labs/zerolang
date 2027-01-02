@@ -168,7 +168,8 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
   if (m === "yield") return "hint";
   if (m === "bti") return "bti";
   if (m === "paciasp" || m === "autiasp" || m === "pacibsp" || m === "autibsp" || m === "xpaclri") return "pac";
-  if (m === "dmb" || m === "dsb" || m === "isb" || m === "ssbb" || m === "pssbb" || m === "dfb") return "barrier";
+  if (m === "dmb" || m === "dsb" || m === "isb" || m === "ssbb" || m === "pssbb" || m === "dfb" || m === "clrex") return "barrier";
+  if (m === "prfm" || m === "prfum") return "prefetch";
   if (m === "mrs" || m === "rdvl") return "sysreg";
   if (m === "svc") return "syscall";
   if (m === "adr" || m === "adrp") return "adr";
@@ -207,8 +208,8 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
   }
   if (
     m === "ldr" || m === "str" || m === "ldur" || m === "stur" ||
-    m === "ldp" || m === "stp" || m === "strb" || m === "strh" ||
-    m === "sturb" || m === "sturh"
+    m === "ldp" || m === "stp" || m === "ldnp" || m === "stnp" ||
+    m === "strb" || m === "strh" || m === "sturb" || m === "sturh"
   ) {
     return isVecTarget ? "neon_mov" : "mov";
   }
