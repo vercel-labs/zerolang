@@ -873,6 +873,61 @@ test("Review regressions: native FP fold steps Skolemize fold index (x64 & arm64
     }
   }
 
+  // 1b. Post-state native FP fold (`mem: "post"`) must Skolemize `pfn_0` on both x86-64 and AArch64!
+  const fpPostFoldSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", sort: "u64", span_param: "n" },
+        { name: "n", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "r", sort: "u64" }],
+      folds: [
+        {
+          name: "fsum_post",
+          ptr: "p",
+          mem: "post",
+          count: "n",
+          elem: "u64le",
+          init: { op: "lit", sort: "u64", v: 0 },
+          step: {
+            op: "fp_to_bv",
+            x: {
+              op: "fp_add",
+              a: { op: "fp_from_bv", x: { op: "acc" } },
+              b: { op: "fp_from_bv", x: { op: "elem" } },
+            },
+          },
+        },
+      ],
+      requires: [{ op: "eq", a: { op: "param", name: "n" }, b: { op: "lit", sort: "u64", v: 0 } }],
+      ensures: [
+        { op: "eq", a: { op: "result", name: "r" }, b: { op: "fold_at", name: "fsum_post", index: { op: "param", name: "n" } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(fpPostFoldSpec.ok, true, fpPostFoldSpec.ok ? "" : fpPostFoldSpec.message);
+  if (fpPostFoldSpec.ok) {
+    const x64PostFold = emitX64ProofVcs([0x31, 0xc0, 0xc3], fpPostFoldSpec.spec, null, false);
+    const arm64PostFold = emitArm64ProofVcs([0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6], fpPostFoldSpec.spec, null, false);
+    assert.equal(x64PostFold.ok, true, x64PostFold.ok ? "" : x64PostFold.message);
+    assert.equal(arm64PostFold.ok, true, arm64PostFold.ok ? "" : arm64PostFold.message);
+    for (const [label, emitted] of [["x64-post", x64PostFold], ["arm64-post", arm64PostFold]] as const) {
+      if (!emitted.ok) continue;
+      const proofVc = emitted.vcs.find((v) => v.name === "vc_entry_0_ret")!;
+      assert.ok(proofVc.smt2.includes("((_ BitVec 64)) (_ BitVec 64))"), `${label}: post-state FP fold witness must be Skolemized over pfn_0`);
+      assert.ok(proofVc.smt2.includes("(forall ((pfn_0 (_ BitVec 64)))"), `${label}: post-state FP fold witness constraint must bind pfn_0`);
+      for (const s of ["z3", "cvc5"] as const) {
+        for (const vc of emitted.vcs) {
+          const expected = vc.kind === "non_vacuity" ? "sat" : "unsat";
+          const res = runSmt2(s, vc.smt2, 10_000);
+          assert.equal(res.status, expected, `${label} ${vc.name} on ${s}: ${res.detail}`);
+        }
+      }
+    }
+  }
+
   // 2. Sealed receipt produced with `--solver cvc5` must be accepted by `--callee receipt:` composition!
   const dir = mkdtempSync(join(tmpdir(), "zl-cvc5-callee-rcpt-"));
   try {

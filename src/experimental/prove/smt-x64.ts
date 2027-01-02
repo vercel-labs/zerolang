@@ -12397,6 +12397,7 @@ export function emitX64ProofVcs(
       ctx.idxTerm = stepIdx;
       ctx.accSort = f.sort;
       ctx.elemSort = foldElemSort(f.elem);
+      ctx.foldStepIdx = { smtVar: stepIdx, smtSort: "(_ BitVec 64)", guard: "(bvult " + stepIdx + " " + entryPf.cntTerm + ")" };
       const stepLowered = lowerExprChecked(f.step, ctx);
       ctx.accTerm = null;
       ctx.elemTerm = null;
@@ -12404,6 +12405,7 @@ export function emitX64ProofVcs(
       ctx.idxTerm = null;
       ctx.accSort = null;
       ctx.elemSort = null;
+      ctx.foldStepIdx = null;
       if (stepLowered === null) return null;
       if (stepLowered.safe !== "true") {
         clauses.push("(forall ((" + stepIdx + " (_ BitVec 64))) (=> (bvult " + stepIdx + " " + entryPf.cntTerm + ") " + stepLowered.safe + "))");
