@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   guestReleaseAssetName,
@@ -14,7 +15,7 @@ import {
   RUN_ELF_DEFAULT_CEILING_X64,
 } from "../src/verify/syscall-catalog.ts";
 
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 test("elf-static syscall ceiling includes open(2) on x86-64 with seccomp guard parity and excludes it on AArch64", () => {
   assert.equal(RUN_ELF_DEFAULT_CEILING_X64.includes("open"), true);

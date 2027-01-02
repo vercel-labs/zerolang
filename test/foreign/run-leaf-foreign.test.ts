@@ -9,9 +9,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-const CLI_PATH = new URL("../../src/cli.ts", import.meta.url).pathname;
+const CLI_PATH = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
 
 function hasCmd(cmd: string, args: readonly string[] = ["--version"]): boolean {
   const r = spawnSync(cmd, args, { encoding: "utf8" });

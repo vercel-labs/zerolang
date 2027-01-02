@@ -4,11 +4,12 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseAndValidateSpec } from "../src/experimental/prove/schema.ts";
 import { parseProofHints } from "../src/experimental/prove/hints.ts";
 import { emitArm64CalleeSummaryEntailmentVcs } from "../src/experimental/prove/smt-arm64.ts";
 
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 function runProve(args: string[]) {
   return spawnSync(process.execPath, [join(ROOT, "src", "cli.ts"), "--experimental=prove", ...args], {

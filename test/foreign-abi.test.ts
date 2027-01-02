@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { verifyLeaf, LEAF_PROFILE, FUNC_V2_PROFILE, SIMD_PROFILE, profileById } from "../src/verify/index.ts";
 import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
@@ -20,7 +21,7 @@ import {
 } from "../src/experimental/prove/index.ts";
 import { resolveSolver, solveVcBatchWithEvidence } from "../src/experimental/prove/solver.ts";
 
-const CLI_PATH = new URL("../src/cli.ts", import.meta.url).pathname;
+const CLI_PATH = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
 function hexBytes(hex: string): number[] {
   const cleaned = hex.replace(/\s+/g, "");
