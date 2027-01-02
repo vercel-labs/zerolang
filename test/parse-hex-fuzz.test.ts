@@ -41,7 +41,7 @@ function refReadWordOrder(comment: string): { kind: "none" } | { kind: "set"; va
   const head = (colon < 0 ? comment : comment.slice(0, colon)).trim().toLowerCase();
   if (head !== "word-order") return { kind: "none" };
   const value = colon < 0 ? "" : comment.slice(colon + 1).trim().toLowerCase();
-  if (value === "bytes" || value === "le32") return { kind: "set", value };
+  if (value === "bytes" || value === "le16" || value === "le32" || value === "le64") return { kind: "set", value };
   return { kind: "bad", value };
 }
 
@@ -58,12 +58,14 @@ function refParseTokens(
     if (/^[0-9a-fA-F]+$/.test(token) === false) {
       return refMakeLineError("bad-hex", lineNumber, token, token);
     }
-    if (wordOrder === "le32") {
+    if (wordOrder !== "bytes") {
       if (token.length === 2) {
         out.push(parseInt(token, 16));
         continue;
       }
-      if (token.length === 8) {
+      const digits = wordOrder === "le16" ? 4 : wordOrder === "le32" ? 8 : 16;
+      const bits = digits * 4;
+      if (token.length === digits) {
         let index = token.length - 2;
         while (index >= 0) {
           out.push(parseInt(token.slice(index, index + 2), 16));
@@ -71,12 +73,14 @@ function refParseTokens(
         }
         continue;
       }
+      const article = digits === 8 ? "an" : "a";
       return refMakeLineError(
         "bad-word",
         lineNumber,
         token,
-        '"' + token + '" is neither a 2-digit byte nor an 8-digit 32-bit word; this source ' +
-          'declares "# word-order: le32", so write 8 hex digits per word or 2 per byte',
+        '"' + token + '" is neither a 2-digit byte nor ' + article + " " + String(digits) +
+          "-digit " + String(bits) + '-bit word; this source declares "# word-order: ' +
+          wordOrder + '", so write ' + String(digits) + " hex digits per word or 2 per byte",
       );
     }
     if (token.length % 2 !== 0) {
@@ -95,7 +99,9 @@ function frozenParseHexSource(text: string): ParseSourceResult {
   const sourceLines = text.split("\n");
   const bodies: string[] = [];
   const annotations: string[] = [];
-  let wordOrder: WordOrder = "bytes";
+  const lineWordOrders: WordOrder[] = [];
+  let activeWordOrder: WordOrder = "bytes";
+  let firstWordOrder: WordOrder = "bytes";
   let wordOrderLine = 0;
 
   for (let i = 0; i < sourceLines.length; i++) {
@@ -103,7 +109,6 @@ function frozenParseHexSource(text: string): ParseSourceResult {
     bodies.push(split.body);
     annotations.push(split.comment);
     const read = refReadWordOrder(split.comment);
-    if (read.kind === "none") continue;
     if (read.kind === "bad") {
       const written = read.value.length === 0 ? "nothing" : `"${read.value}"`;
       return {
@@ -114,27 +119,19 @@ function frozenParseHexSource(text: string): ParseSourceResult {
           text: read.value,
           message:
             "bad-word-order on line " + String(i + 1) + ": word order " + written +
-            " is not known; write \"# word-order: bytes\" for hex byte pairs or " +
-            "\"# word-order: le32\" for 32-bit words stored little-endian",
+            " is not known; write \"# word-order: bytes\", \"# word-order: le16\", " +
+            "\"# word-order: le32\", or \"# word-order: le64\"",
         },
       };
     }
-    if (wordOrderLine !== 0 && wordOrder !== read.value) {
-      return {
-        ok: false,
-        error: {
-          code: "bad-word-order",
-          line: i + 1,
-          text: read.value,
-          message:
-            "bad-word-order on line " + String(i + 1) + ": the source declares " + read.value +
-            ", but line " + String(wordOrderLine) + " already declares " + wordOrder +
-            "; keep one declaration",
-        },
-      };
+    if (read.kind === "set") {
+      activeWordOrder = read.value;
+      if (wordOrderLine === 0) {
+        firstWordOrder = read.value;
+        wordOrderLine = i + 1;
+      }
     }
-    wordOrder = read.value;
-    if (wordOrderLine === 0) wordOrderLine = i + 1;
+    lineWordOrders.push(activeWordOrder);
   }
 
   const bytes: number[] = [];
@@ -142,33 +139,44 @@ function frozenParseHexSource(text: string): ParseSourceResult {
   for (let i = 0; i < sourceLines.length; i++) {
     const lineNumber = i + 1;
     const annotation = annotations[i] as string;
+    const lineWordOrder = lineWordOrders[i] as WordOrder;
     let body = (bodies[i] as string).trim();
     if (body.length === 0) {
-      parsedLines.push({ line: lineNumber, rulerOffset: null, byteCount: 0, annotation });
+      parsedLines.push({ line: lineNumber, rulerOffset: null, byteCount: 0, annotation, wordOrder: lineWordOrder });
       continue;
     }
 
     let rulerOffset: number | null = null;
     const colon = body.indexOf(":");
-    if (colon >= 0 && colon <= 8) {
+    if (colon >= 0 && colon <= 18) {
       const head = body.slice(0, colon).trim();
       const digits = head.startsWith("0x") ? head.slice(2) : head;
-      if (digits.length === 0 || /^[0-9a-fA-F]+$/.test(digits) === false) {
+      if (digits.length === 0 || digits.length > 16 || /^[0-9a-fA-F]+$/.test(digits) === false) {
         return { ok: false, error: refMakeLineError("bad-offset", lineNumber, head, head) };
       }
-      rulerOffset = parseInt(digits, 16);
+      const val = parseInt(digits, 16);
+      if (!Number.isSafeInteger(val)) {
+        return { ok: false, error: refMakeLineError("bad-offset", lineNumber, head, head) };
+      }
+      rulerOffset = val;
       body = body.slice(colon + 1).trim();
     }
 
     if (body.length === 0) {
-      parsedLines.push({ line: lineNumber, rulerOffset, byteCount: 0, annotation });
+      parsedLines.push({ line: lineNumber, rulerOffset, byteCount: 0, annotation, wordOrder: lineWordOrder });
       continue;
     }
 
     const before = bytes.length;
-    const error = refParseTokens(body, lineNumber, wordOrder, bytes);
+    const error = refParseTokens(body, lineNumber, lineWordOrder, bytes);
     if (error !== null) return { ok: false, error };
-    parsedLines.push({ line: lineNumber, rulerOffset, byteCount: bytes.length - before, annotation });
+    parsedLines.push({
+      line: lineNumber,
+      rulerOffset,
+      byteCount: bytes.length - before,
+      annotation,
+      wordOrder: lineWordOrder,
+    });
   }
 
   if (bytes.length === 0) {
@@ -177,7 +185,7 @@ function frozenParseHexSource(text: string): ParseSourceResult {
       error: { code: "empty-input", line: 0, text: "", message: "no hex bytes given" },
     };
   }
-  return { ok: true, source: { bytes, parsedLines, sourceLines, wordOrder, wordOrderLine } };
+  return { ok: true, source: { bytes, parsedLines, sourceLines, wordOrder: firstWordOrder, wordOrderLine } };
 }
 
 function frozenPackHexWithGaps(text: string, maxTotalBytes: number = MAX_GAP_FILL): PackHexResult {
@@ -362,8 +370,17 @@ test("fuzz gate: parseHexSource and packHexWithGaps match frozen reference acros
     "0000: 31 c0 c3",
     "0x0010 : 90 90 ; spaced ruler colon",
     "00000000: 31 c0 ; colon at index 8",
-    "000000000: 31 c0 ; colon at index 9",
+    "000000000: 31 c0 ; colon at index 9 (valid 64-bit ruler)",
+    "0000000100004000: 31 c0 ; 16-digit 64-bit ruler",
+    "0x100004000: 31 c0 ; 0x-prefixed 64-bit ruler",
+    "0x0000000100004000: 31 c0 ; 0x + 16-digit 64-bit ruler",
+    "00000000000000000: 31 c0 ; 17-digit ruler fails closed",
+    "0020000000000000: 31 c0 ; > MAX_SAFE_INTEGER fails closed",
+    "ffffffffffffffff: 31 c0 ; > MAX_SAFE_INTEGER fails closed",
+    "# word-order: le16\n0000: 2211 33 4433\n",
     "# word-order: le32\n0000: 11223344 55 66778899\n",
+    "# word-order: le64\n0000: 0102030405060708 aa\n",
+    "# word-order: le32\n0000: 11223344\n# word-order: le16\n0004: 5566\n# word-order: le64\n0006: 0102030405060708\n# word-order: bytes\n000e: 31 c0\n",
     "0000: 11223344\n# word-order: le32\n",
     "# word-order: \n0000: 31 c0",
     "0000: 31\u00a0c0\u2003c3\u300090",

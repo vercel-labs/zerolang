@@ -75,11 +75,12 @@ export type OffsetCheck = {
   targets_checked: number;
 };
 
-/** A written target: a displacement, a hex offset, or a label. */
+/** A written target: a displacement, a hex offset, a label, or an unrepresentable numeric overflow. */
 type Target =
   | { kind: "disp"; disp: number }
   | { kind: "offset"; offset: number }
-  | { kind: "label"; label: string };
+  | { kind: "label"; label: string }
+  | { kind: "overflow" };
 
 /** The ruler's notation: at least four hex digits, growing as the offset does. */
 function at(offset: number): string {
@@ -92,9 +93,25 @@ function signed(value: number): string {
   return (value < 0 ? "-" : "+") + "0x" + Math.abs(value).toString(16).padStart(2, "0");
 }
 
-/** A label name: a letter, `.` or `_` first, then the same plus digits. */
+/** A label name: a letter, `.`, `_`, or `$` first, then the same plus digits (GAS/LLVM MC/NASM). */
 function isLabelName(text: string): boolean {
-  return /^[A-Za-z_.][A-Za-z0-9_.]*$/.test(text);
+  return /^[A-Za-z_.$][A-Za-z0-9_.$]*$/.test(text);
+}
+
+/** Strips any trailing `; ...` or `// ...` sub-comment from an instruction annotation. */
+function primaryCommentOf(comment: string): string {
+  const semi = comment.indexOf(";");
+  const slash = comment.indexOf("//");
+  let cut = comment.length;
+  if (semi >= 0 && semi < cut) cut = semi;
+  if (slash >= 0 && slash < cut) cut = slash;
+  return comment.slice(0, cut).trim();
+}
+
+/** x86-64 Intel/NASM branch distance qualifiers (`jmp short done`, `jz near 0010`). */
+function isX64BranchQualifier(token: string): boolean {
+  const lower = token.toLowerCase();
+  return lower === "short" || lower === "near" || lower === "far" || lower === "rel8" || lower === "rel32";
 }
 
 function tokensOf(text: string): string[] {
@@ -119,33 +136,55 @@ function chop(text: string): string {
   return token;
 }
 
-/** A hex offset in the ruler's notation, or -1 when the token is not one. */
-function hexOffset(token: string): number {
-  if (/^0x[0-9a-fA-F]+$/.test(token)) {
-    return parseInt(token.slice(2), 16);
+type HexOffsetParse =
+  | { kind: "ok"; value: number }
+  | { kind: "overflow" }
+  | { kind: "none" };
+
+/** Parses a hex offset token, reporting `"overflow"` when it exceeds 16 hex digits or safe integer precision. */
+function parseHexOffset(token: string): HexOffsetParse {
+  let digits = "";
+  if (/^0[xX][0-9a-fA-F]+$/.test(token)) {
+    digits = token.slice(2);
+  } else if (/^[0-9][0-9a-fA-F]*$/.test(token)) {
+    digits = token;
+  } else {
+    return { kind: "none" };
   }
-  if (/^[0-9][0-9a-fA-F]*$/.test(token)) {
-    return parseInt(token, 16);
+  if (digits.length === 0) {
+    return { kind: "none" };
   }
-  return -1;
+  if (digits.length > 16) {
+    return { kind: "overflow" };
+  }
+  const value = parseInt(digits, 16);
+  return Number.isSafeInteger(value) ? { kind: "ok", value } : { kind: "overflow" };
 }
 
 /**
  * What one written token names, or null when it names no target. A signed number is a
- * displacement, an unsigned number is a hex offset, and a name is a label.
+ * displacement, an unsigned number is a hex offset, a name is a label, and a numeric
+ * literal past safe integer precision is `"overflow"` (so callers fail closed).
  */
 function readTarget(token: string): Target | null {
-  if (/^[+-]0x[0-9a-fA-F]+$/.test(token) || /^[+-][0-9]+$/.test(token)) {
+  if (/^[+-]0[xX][0-9a-fA-F]+$/.test(token) || /^[+-][0-9]+$/.test(token)) {
     const body = token.slice(1);
-    const value = body.startsWith("0x") ? parseInt(body.slice(2), 16) : parseInt(body, 10);
+    const isHex = body.startsWith("0x") || body.startsWith("0X");
+    if (isHex && body.length - 2 > 16) {
+      return { kind: "overflow" };
+    }
+    const value = isHex ? parseInt(body.slice(2), 16) : parseInt(body, 10);
     if (Number.isSafeInteger(value) === false) {
-      return null;
+      return { kind: "overflow" };
     }
     return { kind: "disp", disp: token.startsWith("-") ? -value : value };
   }
-  const offset = hexOffset(token);
-  if (offset >= 0) {
-    return { kind: "offset", offset };
+  const parsedOffset = parseHexOffset(token);
+  if (parsedOffset.kind === "overflow") {
+    return { kind: "overflow" };
+  }
+  if (parsedOffset.kind === "ok") {
+    return { kind: "offset", offset: parsedOffset.value };
   }
   if (isLabelName(token)) {
     return { kind: "label", label: token };
@@ -154,20 +193,22 @@ function readTarget(token: string): Target | null {
 }
 
 /**
- * Every target the comment names after its mnemonic: the first word there, and a
- * written `(-> 0014)`. Anything else in the comment is the author's own text.
+ * Every target the comment names after its mnemonic: the first target token there (skipping
+ * x86-64 distance qualifiers such as `short`/`near`), and an explicit `(-> 0014)`.
+ * Parenthesized notes without `->` (such as `jz done (empty)`) and text after a trailing `;`
+ * or `//` sub-comment are author prose.
  */
 function targetsOf(comment: string, arch: ArchDescriptor = DEFAULT_ARCH): { written: string; target: Target }[] {
   const out: { written: string; target: Target }[] = [];
-  const words = tokensOf(comment);
+  const primary = primaryCommentOf(comment);
+  const words = tokensOf(primary);
   let primaryWritten = "";
   if (arch.id === "linux-aarch64" && words.length > 0) {
     const m = (words[0] as string).toLowerCase();
     if (m === "cbz" || m === "cbnz" || m === "tbz" || m === "tbnz") {
       const wantIdx = m === "tbz" || m === "tbnz" ? 2 : 1;
-      const opStart = comment.indexOf(words[0] as string) + (words[0] as string).length;
-      const semi = comment.indexOf(";", opStart);
-      const opText = (semi >= 0 ? comment.slice(opStart, semi) : comment.slice(opStart)).trim();
+      const opStart = primary.indexOf(words[0] as string) + (words[0] as string).length;
+      const opText = primary.slice(opStart).trim();
       const parts = opText.split(",");
       if (parts.length > wantIdx) {
         const subTokens = tokensOf((parts[wantIdx] as string).trim());
@@ -180,6 +221,8 @@ function targetsOf(comment: string, arch: ArchDescriptor = DEFAULT_ARCH): { writ
     } else if (words.length > 1) {
       primaryWritten = chop(words[1] as string);
     }
+  } else if (arch.id === "linux-x86_64" && words.length > 2 && isX64BranchQualifier(chop(words[1] as string))) {
+    primaryWritten = chop(words[2] as string);
   } else if (words.length > 1) {
     primaryWritten = chop(words[1] as string);
   }
@@ -189,16 +232,16 @@ function targetsOf(comment: string, arch: ArchDescriptor = DEFAULT_ARCH): { writ
       out.push({ written: primaryWritten, target });
     }
   }
-  const open = comment.indexOf("(");
-  const close = open < 0 ? -1 : comment.indexOf(")", open);
+  const open = primary.indexOf("(");
+  const close = open < 0 ? -1 : primary.indexOf(")", open);
   if (open >= 0 && close > open) {
-    let written = comment.slice(open + 1, close).trim();
-    if (written.startsWith("->")) {
-      written = written.slice(2).trim();
-    }
-    const target = readTarget(written);
-    if (target !== null && written !== primaryWritten) {
-      out.push({ written, target });
+    const inside = primary.slice(open + 1, close).trim();
+    if (inside.startsWith("->")) {
+      const written = inside.slice(2).trim();
+      const target = readTarget(written);
+      if (target !== null && written !== primaryWritten) {
+        out.push({ written, target });
+      }
     }
   }
   return out;
@@ -216,6 +259,9 @@ function rulerTextOf(record: SourceLine): string | null {
 
 /** The offset a claim's written target resolves to, or null when it names no known offset. */
 function targetOffset(claim: Claim, labels: Map<string, number>, origin: number): number | null {
+  if (claim.target.kind === "overflow") {
+    return null;
+  }
   if (claim.target.kind === "disp") {
     return claim.next + claim.target.disp;
   }
@@ -370,7 +416,7 @@ export function checkOffsets(
       continue;
     }
 
-    const words = tokensOf(record.comment);
+    const words = tokensOf(primaryCommentOf(record.comment));
     const kind = words.length < 2 ? "" : archBranchCommentKind(arch, words[0] as string);
     if (kind === "") {
       continue;
@@ -410,6 +456,23 @@ export function checkOffsets(
           origin,
           claim.target.kind === "label" ? claim.target.label : claim.written,
           intended,
+          claim.actual,
+        ),
+      );
+      continue;
+    }
+
+    if (claim.target.kind === "overflow") {
+      problems.push(
+        problemOf(
+          "branch-target-mismatch",
+          "line " + String(record.line) + ": " + claim.mnemonic + " " + claim.written +
+            " exceeds safe integer offset precision (the " + claim.opcode + " at " +
+            at(origin + record.startByte) + " targets " + at(claim.actual) + ")",
+          record,
+          origin,
+          claim.written,
+          null,
           claim.actual,
         ),
       );

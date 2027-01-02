@@ -46,9 +46,9 @@ part of the binary that produces them.
 | `empty-input` | <Num>1</Num> | The input holds no bytes |
 | `bad-hex` | <Num>1</Num> | A token is not hex, or a `--leaf` value is not hex bytes |
 | `odd-digit` | <Num>1</Num> | A token has an odd number of hex digits |
-| `bad-offset` | <Num>1</Num> | A line ruler such as `0000:` is not hex |
-| `bad-word` | <Num>1</Num> | A token in a source declaring `word-order: le32` is neither a 2-digit byte nor an 8-digit word |
-| `bad-word-order` | <Num>1</Num> | A `word-order:` comment names an unknown order, or two comments declare different orders |
+| `bad-offset` | <Num>1</Num> | A line ruler such as `0000:` or `0x100004000:` is not valid hex, exceeds 16 hex digits, or exceeds `Number.MAX_SAFE_INTEGER` |
+| `bad-word` | <Num>1</Num> | A token in a source under `word-order: le16`, `le32`, or `le64` is neither a 2-digit byte nor a full-width word (`4`, `8`, or `16` hex digits respectively) |
+| `bad-word-order` | <Num>1</Num> | A `word-order:` comment names an unknown order (accepted: `bytes`, `le16`, `le32`, `le64`) |
 
 ## Decoding and the allowlist
 
