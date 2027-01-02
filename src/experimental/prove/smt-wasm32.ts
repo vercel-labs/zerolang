@@ -21,12 +21,18 @@ import { verifyWasmThreadsOwnership, type WasmOwnershipSpec } from "../../wasm/o
 import { WASM32_THREADS_PROFILE, WASM64_THREADS_PROFILE } from "../../wasm/targets.ts";
 import { validateWasmModuleBytes } from "../../wasm/validate.ts";
 import {
+  MAX_WASM_RG_OBS_PER_PATH,
   buildOwnedOrReadOnlyByteCond,
+  buildRgDynamicSetupObligations,
   buildRgGuaranteeObligation,
+  buildRgRelationsNonVacuityChecks,
   buildRgRelyAssumption,
   isConditionalConcurrencyModel,
   validateRgInvariantsAgainstOwnership,
   type WasmRelyGuaranteeSpec,
+  type WasmRgBits,
+  type WasmRgObservation,
+  type WasmRgResolvedEnv,
 } from "./wasm-threads-rg.ts";
 import {
   EMPTY_WASM_FEATURES,
@@ -172,6 +178,7 @@ type WasmSymState = {
   extraDecls: string[];
   extraAsserts: string[];
   trapChecks: string[];
+  rgObs?: WasmRgObservation[];
   callPrecondChecks?: WasmCallPrecondCheck[];
   visitedInsns: number[];
   takenArms: ProofPathArm[];
@@ -427,6 +434,7 @@ function cloneState(st: WasmSymState): WasmSymState {
     extraDecls: st.extraDecls.slice(),
     extraAsserts: st.extraAsserts.slice(),
     trapChecks: st.trapChecks.slice(),
+    rgObs: st.rgObs !== undefined ? st.rgObs.slice() : undefined,
     callPrecondChecks: st.callPrecondChecks !== undefined ? st.callPrecondChecks.slice() : undefined,
     visitedInsns: st.visitedInsns.slice(),
     takenArms: st.takenArms.slice(),
@@ -1025,6 +1033,7 @@ function stepWasmInsn(
   conditionalMode: boolean = false,
   relyGuarantee: WasmRelyGuaranteeSpec | null = null,
   wasmCallees: ReadonlyMap<number, WasmCalleeSummaryHint> | null = null,
+  rgResolvedEnv: WasmRgResolvedEnv | null = null,
 ): WasmStepResult {
   const ins = insns[curIdx] as WasmInsn;
   const m = ins.mnemonic;
@@ -1476,6 +1485,16 @@ function stepWasmInsn(
       const zextOf = (raw: string): string =>
         narrowBits < valBits ? "((_ zero_extend " + String(valBits - narrowBits) + ") " + raw + ")" : raw;
 
+      const allocRgPartner = (bits: WasmRgBits, tag: string): string | null =>
+        freshOpaqueBv(s, prefix + "_" + tag, "(_ BitVec " + String(bits) + ")");
+      const recordRgObs = (obsAddr: string, obsNb: number, obsVal: string): void => {
+        if (relyGuarantee === null) return;
+        if (s.rgObs === undefined) s.rgObs = [];
+        if (s.rgObs.length < MAX_WASM_RG_OBS_PER_PATH) {
+          s.rgObs.push({ addrExpr: obsAddr, nb: obsNb, valExpr: obsVal });
+        }
+      };
+
       if (sub <= 0x16) {
         // Atomic load
         const base = s.stack.pop();
@@ -1486,13 +1505,14 @@ function stepWasmInsn(
           const freshRaw = freshOpaqueBv(s, prefix + "_aload", "(_ BitVec " + String(nb * 8) + ")");
           if (freshRaw === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
           if (relyGuarantee !== null) {
-            const relyCond = buildRgRelyAssumption(addr, nb, freshRaw, relyGuarantee, isMemory64);
+            const relyCond = buildRgRelyAssumption(addr, nb, freshRaw, relyGuarantee, isMemory64, rgResolvedEnv, s.rgObs);
             if (relyCond !== null) {
               if (!chargeWasmChars(s.termBudget, relyCond.length)) {
                 return { ok: false, code: "prove-term-budget", message: "wasm rely-guarantee term size budget exceeded" };
               }
               s.extraAsserts.push(relyCond);
             }
+            recordRgObs(addr, nb, freshRaw);
           }
           raw = freshRaw;
         } else {
@@ -1517,9 +1537,12 @@ function stepWasmInsn(
         const writtenNarrow = narrowOf(val.expr);
         if (conditionalMode) {
           if (relyGuarantee !== null) {
-            const gRes = buildRgGuaranteeObligation(addr, nb, null, writtenNarrow, relyGuarantee, isMemory64);
+            const gRes = buildRgGuaranteeObligation(
+              addr, nb, null, writtenNarrow, relyGuarantee, isMemory64, rgResolvedEnv, s.rgObs, allocRgPartner,
+            );
             if (!gRes.ok) return { ok: false, code: "prove-rg-guarantee-unsupported", message: gRes.message };
             if (gRes.formula !== null) s.trapChecks.push(gRes.formula);
+            recordRgObs(addr, nb, writtenNarrow);
           }
           // Concurrent threads may immediately overwrite the atomic_only cell: store a fresh opaque value.
           const postAtomic = freshOpaqueBv(s, prefix + "_astore", "(_ BitVec " + String(nb * 8) + ")");
@@ -1541,7 +1564,7 @@ function stepWasmInsn(
           const freshOld = freshOpaqueBv(s, prefix + "_armw", "(_ BitVec " + String(nb * 8) + ")");
           if (freshOld === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
           if (relyGuarantee !== null) {
-            const relyCond = buildRgRelyAssumption(addr, nb, freshOld, relyGuarantee, isMemory64);
+            const relyCond = buildRgRelyAssumption(addr, nb, freshOld, relyGuarantee, isMemory64, rgResolvedEnv, s.rgObs);
             if (relyCond !== null) {
               if (!chargeWasmChars(s.termBudget, relyCond.length)) {
                 return { ok: false, code: "prove-term-budget", message: "wasm rely-guarantee term size budget exceeded" };
@@ -1572,9 +1595,12 @@ function stepWasmInsn(
           rhsNarrow;
         if (conditionalMode) {
           if (relyGuarantee !== null) {
-            const gRes = buildRgGuaranteeObligation(addr, nb, oldNarrow, newNarrow, relyGuarantee, isMemory64);
+            const gRes = buildRgGuaranteeObligation(
+              addr, nb, oldNarrow, newNarrow, relyGuarantee, isMemory64, rgResolvedEnv, s.rgObs, allocRgPartner,
+            );
             if (!gRes.ok) return { ok: false, code: "prove-rg-guarantee-unsupported", message: gRes.message };
             if (gRes.formula !== null) s.trapChecks.push(gRes.formula);
+            recordRgObs(addr, nb, newNarrow);
           }
           const postAtomic = freshOpaqueBv(s, prefix + "_armw_post", "(_ BitVec " + String(nb * 8) + ")");
           if (postAtomic === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
@@ -1596,7 +1622,7 @@ function stepWasmInsn(
         const freshOld = freshOpaqueBv(s, prefix + "_acx", "(_ BitVec " + String(nb * 8) + ")");
         if (freshOld === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
         if (relyGuarantee !== null) {
-          const relyCond = buildRgRelyAssumption(addr, nb, freshOld, relyGuarantee, isMemory64);
+          const relyCond = buildRgRelyAssumption(addr, nb, freshOld, relyGuarantee, isMemory64, rgResolvedEnv, s.rgObs);
           if (relyCond !== null) {
             if (!chargeWasmChars(s.termBudget, relyCond.length)) {
               return { ok: false, code: "prove-term-budget", message: "wasm rely-guarantee term size budget exceeded" };
@@ -1621,9 +1647,12 @@ function stepWasmInsn(
       const writeNarrow = "(ite (= " + oldNarrow + " " + expNarrow + ") " + repNarrow + " " + oldNarrow + ")";
       if (conditionalMode) {
         if (relyGuarantee !== null) {
-          const gRes = buildRgGuaranteeObligation(addr, nb, oldNarrow, writeNarrow, relyGuarantee, isMemory64);
+          const gRes = buildRgGuaranteeObligation(
+            addr, nb, oldNarrow, writeNarrow, relyGuarantee, isMemory64, rgResolvedEnv, s.rgObs, allocRgPartner,
+          );
           if (!gRes.ok) return { ok: false, code: "prove-rg-guarantee-unsupported", message: gRes.message };
           if (gRes.formula !== null) s.trapChecks.push(gRes.formula);
+          recordRgObs(addr, nb, writeNarrow);
         }
         const postAtomic = freshOpaqueBv(s, prefix + "_acx_post", "(_ BitVec " + String(nb * 8) + ")");
         if (postAtomic === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
@@ -3060,6 +3089,7 @@ type WasmConditionalPostHavoc = {
   readonly tidExpr: string | null;
   readonly tidIsI64: boolean;
   readonly havocMem: string;
+  readonly paramExprs: readonly (string | null)[];
 };
 
 type WasmLowerCtx = {
@@ -3112,6 +3142,7 @@ function selectPostByte(
     postHavoc.tidExpr,
     postHavoc.tidIsI64,
     isMemory64,
+    postHavoc.paramExprs,
   );
   if (keepCond === "false") return `(select ${postHavoc.havocMem} ${byteAddr})`;
   return `(ite ${keepCond} (select ${mem} ${byteAddr}) (select ${postHavoc.havocMem} ${byteAddr}))`;
@@ -4097,6 +4128,7 @@ function tryMergePureWasmIfDiamond(
   conditionalMode: boolean,
   relyGuarantee: WasmRelyGuaranteeSpec | null,
   wasmCallees: ReadonlyMap<number, WasmCalleeSummaryHint> | null,
+  rgResolvedEnv: WasmRgResolvedEnv | null = null,
 ): { matched: false } | { matched: true; result: { ok: true; next: WasmSymState[] } | { ok: false; code: string; message: string } } {
   const ins = insns[curIdx] as WasmInsn;
   const endIdx = cfg.endOf.get(curIdx);
@@ -4140,7 +4172,7 @@ function tryMergePureWasmIfDiamond(
   for (let k = curIdx + 1; k < thenEnd; k++) {
     const r = stepWasmInsn(
       tSt, k, insns, cfg, memBytes, funcResultCount, modTypes, prefix, isMemory64,
-      false, false, "main", false, fpModel, conditionalMode, relyGuarantee, wasmCallees,
+      false, false, "main", false, fpModel, conditionalMode, relyGuarantee, wasmCallees, rgResolvedEnv,
     );
     if (!r.ok) return { matched: true, result: r };
     if (r.next.length !== 1) return { matched: false };
@@ -4164,7 +4196,7 @@ function tryMergePureWasmIfDiamond(
     for (let k = elseIdx + 1; k < endIdx; k++) {
       const r = stepWasmInsn(
         fSt, k, insns, cfg, memBytes, funcResultCount, modTypes, prefix, isMemory64,
-        false, false, "main", false, fpModel, conditionalMode, relyGuarantee, wasmCallees,
+        false, false, "main", false, fpModel, conditionalMode, relyGuarantee, wasmCallees, rgResolvedEnv,
       );
       if (!r.ok) return { matched: true, result: r };
       if (r.next.length !== 1) return { matched: false };
@@ -4278,6 +4310,7 @@ function runWasmAcyclic(
   conditionalMode: boolean = false,
   relyGuarantee: WasmRelyGuaranteeSpec | null = null,
   wasmCallees: ReadonlyMap<number, WasmCalleeSummaryHint> | null = null,
+  rgResolvedEnv: WasmRgResolvedEnv | null = null,
 ): { ok: true; exits: WasmSymState[]; unconditionalInsns: number[] } | { ok: false; code: string; message: string } {
   const work: { st: WasmSymState; steps: number; seen: Set<number> }[] = [{ st: start, steps: 0, seen: new Set<number>() }];
   const exits: WasmSymState[] = [];
@@ -4341,6 +4374,7 @@ function runWasmAcyclic(
         conditionalMode,
         relyGuarantee,
         wasmCallees,
+        rgResolvedEnv,
       );
       if (mergedIf.matched) {
         stepped = mergedIf.result;
@@ -4363,6 +4397,7 @@ function runWasmAcyclic(
           conditionalMode,
           relyGuarantee,
           wasmCallees,
+          rgResolvedEnv,
         );
       }
     } else {
@@ -4384,6 +4419,7 @@ function runWasmAcyclic(
         conditionalMode,
         relyGuarantee,
         wasmCallees,
+        rgResolvedEnv,
       );
     }
     if (!stepped.ok) return stepped;
@@ -4877,10 +4913,6 @@ function emitWasmProofVcsImpl(
           message: "--concurrency-model rely-guarantee requires --rely-guarantee <path.json>",
         };
       }
-      const rgValid = validateRgInvariantsAgainstOwnership(relyGuarantee, ownership);
-      if (!rgValid.ok) {
-        return { ok: false, code: "prove-rg-invalid", message: rgValid.message };
-      }
     }
     conditionalAssumptions = [];
     for (let i = 0; i < ownRes.assumptions.length; i++) {
@@ -4888,7 +4920,9 @@ function emitWasmProofVcsImpl(
     }
     conditionalAssumptions.push(
       concurrencyModel === "rely-guarantee"
-        ? "concurrent threads and host obey declared zerolang-wasm-rg-v1 rely-guarantee invariants on atomic_only regions"
+        ? (relyGuarantee !== null && relyGuarantee.relations.length > 0
+          ? "concurrent threads and host obey declared zerolang-wasm-rg-v1 single-cell and two-cell rely-guarantee invariants on atomic_only regions"
+          : "concurrent threads and host obey declared zerolang-wasm-rg-v1 rely-guarantee invariants on atomic_only regions")
         : "concurrent threads and host obey declared zerolang-wasm-ownership-v1 disjoint-regions partition (no external mutation of thread_private or shared_ro)",
     );
   }
@@ -4962,6 +4996,12 @@ function emitWasmProofVcsImpl(
     }
   }
   baseHeader.push("(declare-const w0_mem " + memSort + ")");
+  const entryParamExprs: (string | null)[] = [];
+  for (let i = 0; i < funcType.params.length; i++) {
+    const lv = entryLocals[i];
+    const expectedAddrT: WasmSymType = isMemory64 ? "i64" : "i32";
+    entryParamExprs.push(lv !== undefined && lv.type === expectedAddrT ? lv.expr : null);
+  }
   let conditionalPostHavoc: WasmConditionalPostHavoc | null = null;
   if (conditionalMode && ownership !== null) {
     baseHeader.push("(declare-const w_other_mem " + memSort + ")");
@@ -4971,6 +5011,7 @@ function emitWasmProofVcsImpl(
       tidExpr: tidLoc !== undefined && (tidLoc.type === "i32" || tidLoc.type === "i64") ? tidLoc.expr : null,
       tidIsI64: tidLoc !== undefined && tidLoc.type === "i64",
       havocMem: "w_other_mem",
+      paramExprs: entryParamExprs,
     };
   }
 
@@ -4984,6 +5025,109 @@ function emitWasmProofVcsImpl(
   const bindings = buildWasmBindings(spec, hints, funcType.params.length, resultTypes, localTypes, isMemory64);
   if (!bindings.ok) return bindings;
   const { paramBindings, retBindings } = bindings;
+
+  // Resolve dynamic base_param / len_param / bound_param references for rely-guarantee specs
+  // and validate invariants against the declared ownership partition.
+  let rgResolvedEnv: WasmRgResolvedEnv | null = null;
+  if (conditionalMode && concurrencyModel === "rely-guarantee" && relyGuarantee !== null && ownership !== null) {
+    const invBaseExpr = new Map<string, string | null>();
+    const invBaseLocalIdx = new Map<string, number | null>();
+    const invLenExpr = new Map<string, string | null>();
+    const relBoundExpr = new Map<string, string | null>();
+    const relBoundRawExpr = new Map<string, string | null>();
+    const relBoundRawBits = new Map<string, 32 | 64>();
+    const expectedAddrType: WasmSymType = isMemory64 ? "i64" : "i32";
+
+    const resolveParamRef = (
+      ref: string,
+      expectedType: WasmSymType,
+      contextLabel: string,
+    ): { ok: true; localIdx: number; expr: string } | { ok: false; message: string } => {
+      let localIdx: number | null = null;
+      const boundLoc = paramBindings.get(ref);
+      if (boundLoc !== undefined) {
+        localIdx = parseCanonicalWasmLocalIndex(boundLoc);
+      } else {
+        localIdx = parseCanonicalWasmLocalIndex(ref);
+      }
+      if (localIdx === null || localIdx < 0 || localIdx >= funcType.params.length) {
+        return {
+          ok: false,
+          message: `${contextLabel} references unknown wasm parameter '${ref}'`,
+        };
+      }
+      const actualType = localTypes[localIdx];
+      if (actualType !== expectedType) {
+        return {
+          ok: false,
+          message: `${contextLabel} parameter '${ref}' has wasm type '${String(actualType)}', expected '${expectedType}'`,
+        };
+      }
+      return { ok: true, localIdx, expr: (entryLocals[localIdx] as StackVal).expr };
+    };
+
+    for (let i = 0; i < relyGuarantee.invariants.length; i++) {
+      const inv = relyGuarantee.invariants[i]!;
+      if (inv.baseParam !== null) {
+        const res = resolveParamRef(inv.baseParam, expectedAddrType, `rely-guarantee invariant '${inv.name}' base_param`);
+        if (!res.ok) return { ok: false, code: "prove-rg-invalid", message: res.message };
+        invBaseExpr.set(inv.name, res.expr);
+        invBaseLocalIdx.set(inv.name, res.localIdx);
+      } else {
+        invBaseExpr.set(inv.name, null);
+        invBaseLocalIdx.set(inv.name, null);
+      }
+      if (inv.lenParam !== null) {
+        const res = resolveParamRef(inv.lenParam, expectedAddrType, `rely-guarantee invariant '${inv.name}' len_param`);
+        if (!res.ok) return { ok: false, code: "prove-rg-invalid", message: res.message };
+        invLenExpr.set(inv.name, res.expr);
+      } else {
+        invLenExpr.set(inv.name, null);
+      }
+    }
+
+    for (let i = 0; i < relyGuarantee.relations.length; i++) {
+      const rel = relyGuarantee.relations[i]!;
+      if (rel.boundParam !== null) {
+        let cellWidth: 1 | 2 | 4 | 8 = 4;
+        for (let k = 0; k < relyGuarantee.invariants.length; k++) {
+          if (relyGuarantee.invariants[k]!.name === rel.left) {
+            cellWidth = relyGuarantee.invariants[k]!.width;
+            break;
+          }
+        }
+        const expectedBoundType: WasmSymType = cellWidth === 8 ? "i64" : "i32";
+        const rawBits: 32 | 64 = cellWidth === 8 ? 64 : 32;
+        const res = resolveParamRef(rel.boundParam, expectedBoundType, `rely-guarantee relation '${rel.name}' bound_param`);
+        if (!res.ok) return { ok: false, code: "prove-rg-invalid", message: res.message };
+        const narrowedExpr =
+          cellWidth === 1
+            ? `((_ extract 7 0) ${res.expr})`
+            : cellWidth === 2
+              ? `((_ extract 15 0) ${res.expr})`
+              : res.expr;
+        relBoundExpr.set(rel.name, narrowedExpr);
+        relBoundRawExpr.set(rel.name, res.expr);
+        relBoundRawBits.set(rel.name, rawBits);
+      } else {
+        relBoundExpr.set(rel.name, null);
+        relBoundRawExpr.set(rel.name, null);
+      }
+    }
+
+    rgResolvedEnv = {
+      invBaseExpr,
+      invBaseLocalIdx,
+      invLenExpr,
+      relBoundExpr,
+      relBoundRawExpr,
+      relBoundRawBits,
+    };
+    const rgValid = validateRgInvariantsAgainstOwnership(relyGuarantee, ownership, rgResolvedEnv);
+    if (!rgValid.ok) {
+      return { ok: false, code: "prove-rg-invalid", message: rgValid.message };
+    }
+  }
 
   // Resolve invariant offsets (accepts insn index OR byte offset inside body.insns!)
   const invByIdx = new Map<number, HintInvariant>();
@@ -5313,9 +5457,46 @@ function emitWasmProofVcsImpl(
   // VC 0: Non-vacuity check (MUST be `sat`)
   const nvLines: string[] = [...baseHeader];
   for (let i = 0; i < preAsserts.length; i++) nvLines.push("(assert " + (preAsserts[i] as string) + ")");
+  if (conditionalMode && relyGuarantee !== null && relyGuarantee.relations.length > 0) {
+    const relNv = buildRgRelationsNonVacuityChecks(relyGuarantee, rgResolvedEnv);
+    if (!relNv.ok) {
+      return { ok: false, code: "prove-rg-invalid", message: relNv.message };
+    }
+    for (let i = 0; i < relNv.decls.length; i++) nvLines.push(relNv.decls[i] as string);
+    for (let i = 0; i < relNv.asserts.length; i++) nvLines.push("(assert " + (relNv.asserts[i] as string) + ")");
+  }
   nvLines.push("(check-sat)");
   const nvPush = pushVc("vc_non_vacuity", "non_vacuity", nvLines);
   if (!nvPush.ok) return nvPush;
+
+  // Dynamic ownership / rely-guarantee setup proof VC: proves alignment, non-wrapping linear-memory
+  // bounds, atomic_only containment, pairwise disjointness, and dynamic bound non-vacuity for ALL
+  // inputs satisfying `preAsserts`.
+  if (conditionalMode && ownership !== null) {
+    const dynSetup = buildRgDynamicSetupObligations(
+      concurrencyModel === "rely-guarantee" ? relyGuarantee : null,
+      ownership,
+      rgResolvedEnv,
+      entryParamExprs,
+      memBytes,
+      isMemory64,
+    );
+    if (!dynSetup.ok) {
+      return { ok: false, code: "prove-rg-invalid", message: dynSetup.message };
+    }
+    if (dynSetup.obligations.length > 0) {
+      const setupGoal =
+        dynSetup.obligations.length === 1
+          ? (dynSetup.obligations[0] as string)
+          : "(and " + dynSetup.obligations.join(" ") + ")";
+      const setupLines: string[] = [...baseHeader];
+      for (let i = 0; i < preAsserts.length; i++) setupLines.push("(assert " + (preAsserts[i] as string) + ")");
+      setupLines.push("(assert (not " + setupGoal + "))");
+      setupLines.push("(check-sat)");
+      const setupPush = pushVc("vc_rg_dynamic_setup", "proof", setupLines);
+      if (!setupPush.ok) return setupPush;
+    }
+  }
 
   // Security Review Findings 1, 3 & 5: prove every udiv/urem divisor, load offset/span, and frame_outside
   // appearing in spec.lets / spec.requires is defined under ONLY the prior premises (never assuming itself).
@@ -5483,6 +5664,7 @@ function emitWasmProofVcsImpl(
     conditionalMode,
     relyGuarantee,
     activeWasmCallees,
+    rgResolvedEnv,
   );
   if (!entryRun.ok) return entryRun;
 
@@ -5804,6 +5986,7 @@ function emitWasmProofVcsImpl(
         conditionalMode,
         relyGuarantee,
         activeWasmCallees,
+        rgResolvedEnv,
       );
       if (!lpRun.ok) return lpRun;
       const targets = new Set<number>();

@@ -1147,3 +1147,885 @@ test("security regression: conditional wasm prover validates ownership for numer
     assert.equal(badTransitive.code, "prove-ownership-violation");
   }
 });
+
+const I64 = 0x7e;
+
+function sleb64(lo: number, hi: number): number[] {
+  // Encode non-negative 64-bit integer (hi * 2^32 + lo) as signed LEB128 (up to 10 bytes).
+  const out: number[] = [];
+  let curLo = lo >>> 0;
+  let curHi = hi >>> 0;
+  for (;;) {
+    const byte = curLo & 0x7f;
+    // Logical right shift 64-bit pair by 7 bits
+    curLo = ((curLo >>> 7) | ((curHi & 0x7f) << 25)) >>> 0;
+    curHi = curHi >>> 7;
+    const done = curLo === 0 && curHi === 0 && (byte & 0x40) === 0;
+    out.push(done ? byte : byte | 0x80);
+    if (done) break;
+  }
+  return out;
+}
+
+function buildSharedThreadsWasmLocals(opts: {
+  params: number[];
+  results: number[];
+  locals: { count: number; type: number }[];
+  body: number[];
+  exportName?: string;
+}): Buffer {
+  const typeSec = section(1, [
+    1,
+    0x60,
+    ...uleb(opts.params.length),
+    ...opts.params,
+    ...uleb(opts.results.length),
+    ...opts.results,
+  ]);
+  const funcSec = section(3, [1, 0]);
+  const memSec = section(5, [1, 0x03, 1, 1]);
+  const expName = opts.exportName ?? "worker";
+  const expSec = section(7, [
+    2,
+    ...encodeStr(expName),
+    0x00,
+    0,
+    ...encodeStr("memory"),
+    0x02,
+    0,
+  ]);
+  const localDecls: number[] = [...uleb(opts.locals.length)];
+  for (const l of opts.locals) {
+    localDecls.push(...uleb(l.count), l.type);
+  }
+  const bodyFull = [...localDecls, ...opts.body, 0x0b];
+  const codeSec = section(10, [1, ...uleb(bodyFull.length), ...bodyFull]);
+  return Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, ...typeSec, ...funcSec, ...memSec, ...expSec, ...codeSec]);
+}
+
+test("wasm-threads-rg parser: widths {1,2,4,8}, U65 bounds > 2^53-1, dynamic base/len, and two-cell relations", () => {
+  // Positive: widths 1, 2, 4, 8 + U65 strings > 2^53-1 + dynamic base_param/len_param + two-cell relations
+  const okSpec = parseWasmRelyGuaranteeJson(
+    JSON.stringify({
+      schema: "zerolang-wasm-rg-v1",
+      invariants: [
+        { name: "b1", base: 64, len: 1, width: 1, min: "0", max: "255", monotonic: "nondecreasing" },
+        { name: "b2", base: 66, len: 2, width: 2, min: "0", max: "0xffff", monotonic: "nondecreasing" },
+        { name: "u64_hi", base: 72, len: 8, width: 8, min: "9007199254740993", max: "18446744073709551615", monotonic: "nondecreasing" },
+        { name: "head", base_param: "local0", offset: 0, len: 4, width: 4, min: 0, max: 1000, monotonic: "nondecreasing" },
+        { name: "tail", base_param: "local0", offset: 4, len: 4, width: 4, min: 0, max: 1000, monotonic: "nondecreasing" },
+        { name: "dyn_arr", base_param: "arr", len_param: "arr_len", width: 4, min: 0, max: 10 },
+      ],
+      relations: [
+        { name: "ring_cap", kind: "diff_ule", left: "head", right: "tail", bound_param: "cap" },
+        { name: "ring_ord", kind: "ule", left: "head", right: "tail" },
+      ],
+    }),
+  );
+  assert.equal(okSpec.ok, true, okSpec.ok ? "" : okSpec.message);
+  if (okSpec.ok) {
+    // Check 1B/2B/8B U65 SMT formatting + mismatched-width overlap obligation
+    const rely64 = buildRgRelyAssumption("#x00000048", 8, "v64", okSpec.spec, false);
+    assert.ok(rely64 !== null);
+    assert.ok(rely64!.includes("#x0020000000000001"), `expected exact 2^53+1 hex, got: ${rely64!}`);
+    assert.ok(rely64!.includes("#xffffffffffffffff"), `expected exact 2^64-1 hex, got: ${rely64!}`);
+
+    const rely1 = buildRgRelyAssumption("#x00000040", 1, "v8", okSpec.spec, false);
+    assert.ok(rely1 !== null && rely1.includes("#xff"), `expected 8-bit max #xff, got: ${rely1}`);
+
+    const rely2 = buildRgRelyAssumption("#x00000042", 2, "v16", okSpec.spec, false);
+    assert.ok(rely2 !== null && rely2.includes("#xffff"), `expected 16-bit max #xffff, got: ${rely2}`);
+
+    // 4-byte write at 64 overlaps 1-byte invariant at [64, 65) and 2-byte invariant at [66, 68) -> must emit (not overlap)
+    const staticOnlyRg = parseWasmRelyGuaranteeJson(
+      JSON.stringify({
+        schema: "zerolang-wasm-rg-v1",
+        invariants: [
+          { name: "b1", base: 65, len: 1, width: 1, min: 0, max: 200 },
+        ],
+      }),
+    );
+    assert.equal(staticOnlyRg.ok, true);
+    if (staticOnlyRg.ok) {
+      const gWideOnByte = buildRgGuaranteeObligation("#x00000040", 4, null, "#x00000000", staticOnlyRg.spec, false);
+      assert.equal(gWideOnByte.ok, true);
+      if (gWideOnByte.ok) {
+        assert.ok(gWideOnByte.formula !== null && gWideOnByte.formula.includes("(not (and (bvult"));
+      }
+    }
+  }
+
+  // Negative cases: every malformed or unsound RG spec MUST fail closed
+  const badCases = [
+    // Bad widths
+    { schema: "zerolang-wasm-rg-v1", invariants: [{ name: "w3", base: 64, len: 3, width: 3, min: 0 }] },
+    { schema: "zerolang-wasm-rg-v1", invariants: [{ name: "w16", base: 64, len: 16, width: 16, min: 0 }] },
+    // U65 overflows width
+    { schema: "zerolang-wasm-rg-v1", invariants: [{ name: "ov1", base: 64, len: 1, width: 1, max: "256" }] },
+    { schema: "zerolang-wasm-rg-v1", invariants: [{ name: "ov2", base: 64, len: 2, width: 2, max: "65536" }] },
+    { schema: "zerolang-wasm-rg-v1", invariants: [{ name: "ov4", base: 64, len: 4, width: 4, max: "4294967296" }] },
+    { schema: "zerolang-wasm-rg-v1", invariants: [{ name: "ov8", base: 64, len: 8, width: 8, max: "18446744073709551616" }] },
+    { schema: "zerolang-wasm-rg-v1", invariants: [{ name: "ov8hex", base: 64, len: 8, width: 8, max: "0x10000000000000000" }] },
+    // min > max above 2^53
+    { schema: "zerolang-wasm-rg-v1", invariants: [{ name: "ord64", base: 64, len: 8, width: 8, min: "9007199254740995", max: "9007199254740994" }] },
+    // Both base and base_param, neither, or offset with static base
+    { schema: "zerolang-wasm-rg-v1", invariants: [{ name: "both", base: 64, base_param: "p", len: 4, width: 4, min: 0 }] },
+    { schema: "zerolang-wasm-rg-v1", invariants: [{ name: "neither", len: 4, width: 4, min: 0 }] },
+    { schema: "zerolang-wasm-rg-v1", invariants: [{ name: "off_stat", base: 64, offset: 4, len: 4, width: 4, min: 0 }] },
+    // Both len and len_param, or neither
+    { schema: "zerolang-wasm-rg-v1", invariants: [{ name: "blen", base: 64, len: 4, len_param: "n", width: 4, min: 0 }] },
+    { schema: "zerolang-wasm-rg-v1", invariants: [{ name: "nlen", base: 64, width: 4, min: 0 }] },
+    // Overlapping offsets on same base_param
+    {
+      schema: "zerolang-wasm-rg-v1",
+      invariants: [
+        { name: "a", base_param: "p", offset: 0, len: 8, width: 4, min: 0 },
+        { name: "b", base_param: "p", offset: 4, len: 4, width: 4, min: 0 },
+      ],
+    },
+    // Two-cell relation errors: self-relation, mismatched width, multi-cell len > width, len_param, statically unsat
+    {
+      schema: "zerolang-wasm-rg-v1",
+      invariants: [{ name: "a", base: 64, len: 4, width: 4, min: 0 }],
+      relations: [{ name: "self", kind: "ule", left: "a", right: "a" }],
+    },
+    {
+      schema: "zerolang-wasm-rg-v1",
+      invariants: [
+        { name: "a", base: 64, len: 4, width: 4, min: 0 },
+        { name: "b", base: 72, len: 8, width: 8, min: 0 },
+      ],
+      relations: [{ name: "mw", kind: "ule", left: "a", right: "b" }],
+    },
+    {
+      schema: "zerolang-wasm-rg-v1",
+      invariants: [
+        { name: "a", base: 64, len: 8, width: 4, min: 0 },
+        { name: "b", base: 72, len: 4, width: 4, min: 0 },
+      ],
+      relations: [{ name: "multi", kind: "ule", left: "a", right: "b" }],
+    },
+    {
+      schema: "zerolang-wasm-rg-v1",
+      invariants: [
+        { name: "a", base: 64, len: 4, width: 4, min: 50, max: 100 },
+        { name: "b", base: 68, len: 4, width: 4, min: 0, max: 40 },
+      ],
+      relations: [{ name: "unsat_ule", kind: "ule", left: "a", right: "b" }],
+    },
+    {
+      schema: "zerolang-wasm-rg-v1",
+      invariants: [
+        { name: "a", base: 64, len: 4, width: 4, min: 20, max: 100 },
+        { name: "b", base: 68, len: 4, width: 4, min: 30, max: 100 },
+      ],
+      relations: [{ name: "unsat_sum", kind: "sum_ule", left: "a", right: "b", bound: 40 }],
+    },
+    {
+      schema: "zerolang-wasm-rg-v1",
+      invariants: [
+        { name: "a", base: 64, len: 4, width: 4, min: 0, max: 10 },
+        { name: "b", base: 68, len: 4, width: 4, min: 50, max: 100 },
+      ],
+      relations: [{ name: "unsat_diff", kind: "diff_ule", left: "a", right: "b", bound: 16 }],
+    },
+  ];
+  for (const bad of badCases) {
+    const r = parseWasmRelyGuaranteeJson(JSON.stringify(bad));
+    assert.equal(r.ok, false, `must reject invalid RG spec: ${JSON.stringify(bad)}`);
+  }
+});
+
+test("wasm-threads-rg live Z3: 1B/2B atomics and U65 64-bit bounds (> 2^53-1) prove and refute accurately", () => {
+  if (!hasZ3()) return;
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-rg-w1e8-u65-"));
+  try {
+    const ownPath = join(dir, "own.json");
+    writeFileSync(
+      ownPath,
+      JSON.stringify({
+        schema: "zerolang-wasm-ownership-v1",
+        tid_param: 0,
+        max_threads: 4,
+        regions: [{ name: "atomics", kind: "atomic_only", base: 64, size: 64 }],
+      }),
+    );
+
+    // 1. Positive 1-byte atomic (i32.atomic.rmw8.cmpxchg_u at 64: 50 -> 51, invariant [0, 200] nondecreasing)
+    const rg1Path = join(dir, "rg1.json");
+    writeFileSync(
+      rg1Path,
+      JSON.stringify({
+        schema: "zerolang-wasm-rg-v1",
+        invariants: [{ name: "flag8", base: 64, len: 1, width: 1, min: "0", max: "200", monotonic: "nondecreasing" }],
+      }),
+    );
+    const specU32Path = join(dir, "u32.spec.json");
+    writeFileSync(
+      specU32Path,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "tid", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [{ op: "ult", a: { op: "param", name: "tid" }, b: { op: "lit", sort: "u32", v: "4" } }],
+        ensures: [{ op: "ule", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: "200" } }],
+      }),
+    );
+    const good1Wasm = join(dir, "good1.wasm");
+    writeFileSync(
+      good1Wasm,
+      buildSharedThreadsWasm({
+        params: [I32],
+        results: [I32],
+        body: [0x41, ...sleb(64), 0x41, ...sleb(50), 0x41, ...sleb(51), 0xfe, 0x4a, 0x00, 0x00],
+      }),
+    );
+    const ok1 = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", good1Wasm, "--func", "worker",
+      "--spec", specU32Path, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", rg1Path,
+    ]);
+    assert.equal(ok1.status, 0, `1B atomic RG must prove: ${ok1.stdout}${ok1.stderr}`);
+    assert.equal(JSON.parse(ok1.stdout).verdict, "CONDITIONAL_PROVED");
+
+    // Negative 1a: 1B atomic exceeding max=200 (200 -> 201) -> REFUTED
+    const bad1MaxWasm = join(dir, "bad1-max.wasm");
+    writeFileSync(
+      bad1MaxWasm,
+      buildSharedThreadsWasm({
+        params: [I32],
+        results: [I32],
+        body: [0x41, ...sleb(64), 0x41, ...sleb(200), 0x41, ...sleb(201), 0xfe, 0x4a, 0x00, 0x00],
+      }),
+    );
+    const resBad1Max = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", bad1MaxWasm, "--func", "worker",
+      "--spec", specU32Path, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", rg1Path,
+    ]);
+    assert.notEqual(resBad1Max.status, 0);
+    assert.equal(JSON.parse(resBad1Max.stdout).verdict, "REFUTED");
+
+    // Negative 1b: 4B atomic store at 64 overlapping 1B invariant at [64, 65) -> REFUTED (mismatched width!)
+    const badWide1Wasm = join(dir, "bad-wide-1.wasm");
+    writeFileSync(
+      badWide1Wasm,
+      buildSharedThreadsWasm({
+        params: [I32],
+        results: [I32],
+        body: [0x41, ...sleb(64), 0x41, 0, 0xfe, 0x17, 0x02, 0x00, 0x41, 0],
+      }),
+    );
+    const resBadWide1 = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", badWide1Wasm, "--func", "worker",
+      "--spec", specU32Path, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", rg1Path,
+    ]);
+    assert.notEqual(resBadWide1.status, 0);
+    assert.equal(JSON.parse(resBadWide1.stdout).verdict, "REFUTED");
+
+    // 2. Positive 2-byte atomic (i32.atomic.rmw16.cmpxchg_u at 66: 1000 -> 1001, invariant [0, 60000] nondecreasing)
+    const rg2Path = join(dir, "rg2.json");
+    writeFileSync(
+      rg2Path,
+      JSON.stringify({
+        schema: "zerolang-wasm-rg-v1",
+        invariants: [{ name: "seq16", base: 66, len: 2, width: 2, min: 0, max: 60000, monotonic: "nondecreasing" }],
+      }),
+    );
+    const spec2Path = join(dir, "u16.spec.json");
+    writeFileSync(
+      spec2Path,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "tid", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [{ op: "ult", a: { op: "param", name: "tid" }, b: { op: "lit", sort: "u32", v: "4" } }],
+        ensures: [{ op: "ule", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: "60000" } }],
+      }),
+    );
+    const good2Wasm = join(dir, "good2.wasm");
+    writeFileSync(
+      good2Wasm,
+      buildSharedThreadsWasm({
+        params: [I32],
+        results: [I32],
+        body: [0x41, ...sleb(66), 0x41, ...sleb(1000), 0x41, ...sleb(1001), 0xfe, 0x4b, 0x01, 0x00],
+      }),
+    );
+    const ok2 = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", good2Wasm, "--func", "worker",
+      "--spec", spec2Path, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", rg2Path,
+    ]);
+    assert.equal(ok2.status, 0, `2B atomic RG must prove: ${ok2.stdout}${ok2.stderr}`);
+    assert.equal(JSON.parse(ok2.stdout).verdict, "CONDITIONAL_PROVED");
+
+    // 3. Positive U65 64-bit atomic > 2^53 - 1 (0x00200000_00000005 -> 0x00200000_00000006)
+    const rg64Path = join(dir, "rg64.json");
+    writeFileSync(
+      rg64Path,
+      JSON.stringify({
+        schema: "zerolang-wasm-rg-v1",
+        invariants: [
+          {
+            name: "epoch64",
+            base: 72,
+            len: 8,
+            width: 8,
+            min: "9007199254740993",
+            max: "18446744073709551615",
+            monotonic: "nondecreasing",
+          },
+        ],
+      }),
+    );
+    const spec64Path = join(dir, "u64.spec.json");
+    writeFileSync(
+      spec64Path,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "tid", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [{ op: "ult", a: { op: "param", name: "tid" }, b: { op: "lit", sort: "u32", v: "4" } }],
+        ensures: [{ op: "uge", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: "9007199254740993" } }],
+      }),
+    );
+    const good64Wasm = join(dir, "good64.wasm");
+    writeFileSync(
+      good64Wasm,
+      buildSharedThreadsWasm({
+        params: [I32],
+        results: [I64],
+        body: [
+          0x41, ...sleb(72),
+          0x42, ...sleb64(5, 0x00200000), // 2^53 + 5
+          0x42, ...sleb64(6, 0x00200000), // 2^53 + 6
+          0xfe, 0x49, 0x03, 0x00, // i64.atomic.rmw.cmpxchg align=8 offset=0
+        ],
+      }),
+    );
+    const ok64 = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", good64Wasm, "--func", "worker",
+      "--spec", spec64Path, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", rg64Path,
+    ]);
+    assert.equal(ok64.status, 0, `U65 64-bit atomic RG must prove: ${ok64.stdout}${ok64.stderr}`);
+    assert.equal(JSON.parse(ok64.stdout).verdict, "CONDITIONAL_PROVED");
+
+    // Negative 3: 64-bit decrement by 1 above 2^53 (2^53 + 5 -> 2^53 + 4) MUST be REFUTED!
+    const bad64Wasm = join(dir, "bad64.wasm");
+    writeFileSync(
+      bad64Wasm,
+      buildSharedThreadsWasm({
+        params: [I32],
+        results: [I64],
+        body: [
+          0x41, ...sleb(72),
+          0x42, ...sleb64(5, 0x00200000),
+          0x42, ...sleb64(4, 0x00200000),
+          0xfe, 0x49, 0x03, 0x00,
+        ],
+      }),
+    );
+    const resBad64 = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", bad64Wasm, "--func", "worker",
+      "--spec", spec64Path, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", rg64Path,
+    ]);
+    assert.notEqual(resBad64.status, 0);
+    assert.equal(JSON.parse(resBad64.stdout).verdict, "REFUTED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("wasm-threads-rg live Z3: dynamic base_param/len_param and two-cell RG (ring buffer + publication) prove and fail closed", () => {
+  if (!hasZ3()) return;
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-rg-w1e8-twocell-"));
+  try {
+    // Dynamic-base ownership: shared_ro at [0, 64), dynamic atomic_only at param 0 (ring), size 16
+    const ownPath = join(dir, "own-dyn.json");
+    writeFileSync(
+      ownPath,
+      JSON.stringify({
+        schema: "zerolang-wasm-ownership-v1",
+        tid_param: 2,
+        max_threads: 4,
+        regions: [
+          { name: "ro", kind: "shared_ro", base: 0, size: 64 },
+          { name: "ring_hdr", kind: "atomic_only", base_param: 0, size: 16 },
+        ],
+      }),
+    );
+
+    // Two-cell ring buffer RG spec with dynamic base_param ("local0" / "ring") and dynamic bound_param ("cap")
+    const ringRgPath = join(dir, "ring-rg.json");
+    writeFileSync(
+      ringRgPath,
+      JSON.stringify({
+        schema: "zerolang-wasm-rg-v1",
+        invariants: [
+          { name: "head", base_param: "local0", offset: 0, len: 4, width: 4, min: 0, max: 1000, monotonic: "nondecreasing" },
+          { name: "tail", base_param: "ring", offset: 4, len: 4, width: 4, min: 0, max: 1000, monotonic: "nondecreasing" },
+        ],
+        relations: [
+          { name: "ring_window", kind: "diff_ule", left: "head", right: "tail", bound_param: "cap" },
+        ],
+      }),
+    );
+
+    const ringSpecObj = {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "ring", kind: "ptr", access: "readwrite", fixed_span: 16 },
+        { name: "cap", kind: "int", sort: "u32" },
+        { name: "tid", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [
+        { op: "uge", a: { op: "param", name: "ring" }, b: { op: "lit", sort: "u64", v: "64" } },
+        { op: "ule", a: { op: "param", name: "ring" }, b: { op: "lit", sort: "u64", v: "65520" } },
+        {
+          op: "eq",
+          a: { op: "bitand", a: { op: "param", name: "ring" }, b: { op: "lit", sort: "u64", v: "3" } },
+          b: { op: "lit", sort: "u64", v: "0" },
+        },
+        { op: "uge", a: { op: "param", name: "cap" }, b: { op: "lit", sort: "u32", v: "1" } },
+        { op: "ule", a: { op: "param", name: "cap" }, b: { op: "lit", sort: "u32", v: "64" } },
+        { op: "ult", a: { op: "param", name: "tid" }, b: { op: "lit", sort: "u32", v: "4" } },
+      ],
+      ensures: [{ op: "ule", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: "1000" } }],
+    };
+    const ringSpecPath = join(dir, "ring.spec.json");
+    writeFileSync(ringSpecPath, JSON.stringify(ringSpecObj));
+
+    // Positive 1: Ring-buffer consumer(ring, cap, tid) -> old head
+    //   local 3 = t = i32.atomic.load(ring + 4)
+    //   local 4 = h = i32.atomic.load(ring + 0)
+    //   if (h <u t) { return i32.atomic.rmw.cmpxchg(ring + 0, h, h + 1) } else { return h }
+    const consumerWasm = join(dir, "consumer.wasm");
+    writeFileSync(
+      consumerWasm,
+      buildSharedThreadsWasmLocals({
+        params: [I32, I32, I32],
+        results: [I32],
+        locals: [{ count: 2, type: I32 }], // local 3 = t, local 4 = h
+        body: [
+          0x20, 0, 0xfe, 0x10, 0x02, 0x04, 0x21, 3, // t = atomic.load(ring + 4)
+          0x20, 0, 0xfe, 0x10, 0x02, 0x00, 0x21, 4, // h = atomic.load(ring + 0)
+          0x20, 4, 0x20, 3, 0x49, // i32.lt_u(h, t)
+          0x04, 0x7f, // if (result i32)
+            0x20, 0,
+            0x20, 4,
+            0x20, 4, 0x41, 1, 0x6a, // h + 1
+            0xfe, 0x48, 0x02, 0x00, // cmpxchg(ring + 0, h, h + 1)
+          0x05, // else
+            0x20, 4,
+          0x0b, // end
+        ],
+      }),
+    );
+    const okCons = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", consumerWasm, "--func", "worker",
+      "--spec", ringSpecPath, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", ringRgPath,
+    ]);
+    assert.equal(okCons.status, 0, `ring consumer two-cell RG must prove: ${okCons.stdout}${okCons.stderr}`);
+    assert.equal(JSON.parse(okCons.stdout).verdict, "CONDITIONAL_PROVED");
+
+    // Positive 2: Ring-buffer producer(ring, cap, tid) -> old tail
+    //   local 3 = h = i32.atomic.load(ring + 0)
+    //   local 4 = t = i32.atomic.load(ring + 4)
+    //   if ((t - h) <u cap && t <u 1000) { return i32.atomic.rmw.cmpxchg(ring + 4, t, t + 1) } else { return t }
+    const producerWasm = join(dir, "producer.wasm");
+    writeFileSync(
+      producerWasm,
+      buildSharedThreadsWasmLocals({
+        params: [I32, I32, I32],
+        results: [I32],
+        locals: [{ count: 2, type: I32 }], // local 3 = h, local 4 = t
+        body: [
+          0x20, 0, 0xfe, 0x10, 0x02, 0x00, 0x21, 3, // h = atomic.load(ring + 0)
+          0x20, 0, 0xfe, 0x10, 0x02, 0x04, 0x21, 4, // t = atomic.load(ring + 4)
+          0x20, 4, 0x20, 3, 0x6b, 0x20, 1, 0x49, // (t - h) <u cap
+          0x20, 4, 0x41, ...sleb(1000), 0x49, // t <u 1000
+          0x71, // i32.and
+          0x04, 0x7f,
+            0x20, 0,
+            0x20, 4,
+            0x20, 4, 0x41, 1, 0x6a, // t + 1
+            0xfe, 0x48, 0x02, 0x04, // cmpxchg(ring + 4, t, t + 1)
+          0x05,
+            0x20, 4,
+          0x0b,
+        ],
+      }),
+    );
+    const okProd = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", producerWasm, "--func", "worker",
+      "--spec", ringSpecPath, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", ringRgPath,
+    ]);
+    assert.equal(okProd.status, 0, `ring producer two-cell RG must prove: ${okProd.stdout}${okProd.stderr}`);
+    assert.equal(JSON.parse(okProd.stdout).verdict, "CONDITIONAL_PROVED");
+
+    // Negative 1: Dynamic base missing alignment precondition -> REFUTED by vc_rg_dynamic_setup
+    const unalignedSpecPath = join(dir, "ring-unaligned.spec.json");
+    writeFileSync(
+      unalignedSpecPath,
+      JSON.stringify({
+        ...ringSpecObj,
+        requires: ringSpecObj.requires.filter((_, idx) => idx !== 2),
+      }),
+    );
+    const resUnaligned = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", consumerWasm, "--func", "worker",
+      "--spec", unalignedSpecPath, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", ringRgPath,
+    ]);
+    assert.notEqual(resUnaligned.status, 0);
+    assert.equal(JSON.parse(resUnaligned.stdout).verdict, "REFUTED");
+
+    // Negative 2: Dynamic base missing disjointness from shared_ro [0, 64) -> REFUTED by vc_rg_dynamic_setup
+    const aliasRoSpecPath = join(dir, "ring-alias-ro.spec.json");
+    writeFileSync(
+      aliasRoSpecPath,
+      JSON.stringify({
+        ...ringSpecObj,
+        requires: ringSpecObj.requires.filter((_, idx) => idx !== 0),
+      }),
+    );
+    const resAliasRo = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", consumerWasm, "--func", "worker",
+      "--spec", aliasRoSpecPath, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", ringRgPath,
+    ]);
+    assert.notEqual(resAliasRo.status, 0);
+    assert.equal(JSON.parse(resAliasRo.stdout).verdict, "REFUTED");
+
+    // Negative 3: Consumer forgets `h < t` guard (blindly increments head) -> REFUTED!
+    const badConsWasm = join(dir, "bad-consumer.wasm");
+    writeFileSync(
+      badConsWasm,
+      buildSharedThreadsWasmLocals({
+        params: [I32, I32, I32],
+        results: [I32],
+        locals: [{ count: 1, type: I32 }], // local 3 = h
+        body: [
+          0x20, 0, 0xfe, 0x10, 0x02, 0x00, 0x21, 3, // h = atomic.load(ring + 0)
+          0x20, 3, 0x41, ...sleb(1000), 0x49, // h < 1000 (missing h < t!)
+          0x04, 0x7f,
+            0x20, 0,
+            0x20, 3,
+            0x20, 3, 0x41, 1, 0x6a,
+            0xfe, 0x48, 0x02, 0x00,
+          0x05,
+            0x20, 3,
+          0x0b,
+        ],
+      }),
+    );
+    const resBadCons = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", badConsWasm, "--func", "worker",
+      "--spec", ringSpecPath, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", ringRgPath,
+    ]);
+    assert.notEqual(resBadCons.status, 0);
+    assert.equal(JSON.parse(resBadCons.stdout).verdict, "REFUTED");
+
+    // Negative 4: Producer off-by-one `(t - h) <=u cap` instead of `<u cap` -> REFUTED!
+    const badProdWasm = join(dir, "bad-producer.wasm");
+    writeFileSync(
+      badProdWasm,
+      buildSharedThreadsWasmLocals({
+        params: [I32, I32, I32],
+        results: [I32],
+        locals: [{ count: 2, type: I32 }],
+        body: [
+          0x20, 0, 0xfe, 0x10, 0x02, 0x00, 0x21, 3,
+          0x20, 0, 0xfe, 0x10, 0x02, 0x04, 0x21, 4,
+          0x20, 4, 0x20, 3, 0x6b, 0x20, 1, 0x4d, // BUG: i32.le_u instead of i32.lt_u!
+          0x20, 4, 0x41, ...sleb(1000), 0x49,
+          0x71,
+          0x04, 0x7f,
+            0x20, 0,
+            0x20, 4,
+            0x20, 4, 0x41, 1, 0x6a,
+            0xfe, 0x48, 0x02, 0x04,
+          0x05,
+            0x20, 4,
+          0x0b,
+        ],
+      }),
+    );
+    const resBadProd = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", badProdWasm, "--func", "worker",
+      "--spec", ringSpecPath, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", ringRgPath,
+    ]);
+    assert.notEqual(resBadProd.status, 0);
+    assert.equal(JSON.parse(resBadProd.stdout).verdict, "REFUTED");
+
+    // Negative 5: Non-monotonic partner (`tail.monotonic = "none"`) breaks Jones stability -> REFUTED!
+    const nonMonoRgPath = join(dir, "ring-nonmono-tail.json");
+    writeFileSync(
+      nonMonoRgPath,
+      JSON.stringify({
+        schema: "zerolang-wasm-rg-v1",
+        invariants: [
+          { name: "head", base_param: "ring", offset: 0, len: 4, width: 4, min: 0, max: 1000, monotonic: "nondecreasing" },
+          { name: "tail", base_param: "ring", offset: 4, len: 4, width: 4, min: 0, max: 1000, monotonic: "none" },
+        ],
+        relations: [{ name: "ring_ord", kind: "ule", left: "head", right: "tail" }],
+      }),
+    );
+    const resNonMono = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", consumerWasm, "--func", "worker",
+      "--spec", ringSpecPath, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", nonMonoRgPath,
+    ]);
+    assert.notEqual(resNonMono.status, 0);
+    assert.equal(JSON.parse(resNonMono.stdout).verdict, "REFUTED");
+
+    // Positive 3 + Negative 6: Dynamic len_param (valid bounds vs escaping atomic_only region)
+    const dynLenRgPath = join(dir, "dyn-len-rg.json");
+    writeFileSync(
+      dynLenRgPath,
+      JSON.stringify({
+        schema: "zerolang-wasm-rg-v1",
+        invariants: [
+          { name: "slots", base_param: "ring", len_param: "len", width: 4, min: 0, max: 1000, monotonic: "nondecreasing" },
+        ],
+      }),
+    );
+    const dynLenWasm = join(dir, "dyn-len.wasm");
+    writeFileSync(
+      dynLenWasm,
+      buildSharedThreadsWasm({
+        params: [I32, I32, I32],
+        results: [I32],
+        body: [0x20, 0, 0xfe, 0x10, 0x02, 0x00],
+      }),
+    );
+    const dynLenGoodSpec = join(dir, "dyn-len-good.spec.json");
+    writeFileSync(
+      dynLenGoodSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "ring", kind: "ptr", access: "readwrite", fixed_span: 16 },
+          { name: "len", kind: "int", sort: "u32" },
+          { name: "tid", kind: "int", sort: "u32" },
+        ],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [
+          { op: "uge", a: { op: "param", name: "ring" }, b: { op: "lit", sort: "u64", v: "64" } },
+          { op: "ule", a: { op: "param", name: "ring" }, b: { op: "lit", sort: "u64", v: "65520" } },
+          {
+            op: "eq",
+            a: { op: "bitand", a: { op: "param", name: "ring" }, b: { op: "lit", sort: "u64", v: "3" } },
+            b: { op: "lit", sort: "u64", v: "0" },
+          },
+          { op: "uge", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u32", v: "4" } },
+          { op: "ule", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u32", v: "16" } },
+          {
+            op: "eq",
+            a: { op: "bitand", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u32", v: "3" } },
+            b: { op: "lit", sort: "u32", v: "0" },
+          },
+          { op: "ult", a: { op: "param", name: "tid" }, b: { op: "lit", sort: "u32", v: "4" } },
+        ],
+        ensures: [{ op: "ule", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: "1000" } }],
+      }),
+    );
+    const okDynLen = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", dynLenWasm, "--func", "worker",
+      "--spec", dynLenGoodSpec, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", dynLenRgPath,
+    ]);
+    assert.equal(okDynLen.status, 0, `dynamic len_param must prove: ${okDynLen.stdout}${okDynLen.stderr}`);
+    assert.equal(JSON.parse(okDynLen.stdout).verdict, "CONDITIONAL_PROVED");
+
+    // Negative 6: dynamic len_param exceeding region size 16 (len <= 32) -> REFUTED!
+    const dynLenBadSpec = join(dir, "dyn-len-bad.spec.json");
+    writeFileSync(
+      dynLenBadSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "ring", kind: "ptr", access: "readwrite", fixed_span: 16 },
+          { name: "len", kind: "int", sort: "u32" },
+          { name: "tid", kind: "int", sort: "u32" },
+        ],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [
+          { op: "uge", a: { op: "param", name: "ring" }, b: { op: "lit", sort: "u64", v: "64" } },
+          { op: "ule", a: { op: "param", name: "ring" }, b: { op: "lit", sort: "u64", v: "65520" } },
+          {
+            op: "eq",
+            a: { op: "bitand", a: { op: "param", name: "ring" }, b: { op: "lit", sort: "u64", v: "3" } },
+            b: { op: "lit", sort: "u64", v: "0" },
+          },
+          { op: "uge", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u32", v: "4" } },
+          { op: "ule", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u32", v: "32" } },
+          {
+            op: "eq",
+            a: { op: "bitand", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u32", v: "3" } },
+            b: { op: "lit", sort: "u32", v: "0" },
+          },
+          { op: "ult", a: { op: "param", name: "tid" }, b: { op: "lit", sort: "u32", v: "4" } },
+        ],
+        ensures: [{ op: "ule", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: "1000" } }],
+      }),
+    );
+    const resDynLenBad = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", dynLenWasm, "--func", "worker",
+      "--spec", dynLenBadSpec, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", dynLenRgPath,
+    ]);
+    assert.notEqual(resDynLenBad.status, 0);
+    assert.equal(JSON.parse(resDynLenBad.stdout).verdict, "REFUTED");
+
+    // Positive 4 + Negative 7: Publication `imp_uge` (`ready >= 1 => payload >= 1`): SC acquire order matters!
+    const pubRgPath = join(dir, "pub-rg.json");
+    writeFileSync(
+      pubRgPath,
+      JSON.stringify({
+        schema: "zerolang-wasm-rg-v1",
+        invariants: [
+          { name: "ready", base_param: "ring", offset: 0, len: 4, width: 4, min: 0, max: 1, monotonic: "nondecreasing" },
+          { name: "payload", base_param: "ring", offset: 4, len: 4, width: 4, min: 0, max: 1000, monotonic: "nondecreasing" },
+        ],
+        relations: [{ name: "pub", kind: "imp_uge", left: "ready", right: "payload", guard: 1, bound: 1 }],
+      }),
+    );
+    const pubSpecPath = join(dir, "pub.spec.json");
+    writeFileSync(
+      pubSpecPath,
+      JSON.stringify({
+        ...ringSpecObj,
+        ensures: [{ op: "uge", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: "1" } }],
+      }),
+    );
+    // Good consumer: loads ready FIRST, then if ready != 0 loads payload, else returns 1
+    const goodPubWasm = join(dir, "good-pub.wasm");
+    writeFileSync(
+      goodPubWasm,
+      buildSharedThreadsWasm({
+        params: [I32, I32, I32],
+        results: [I32],
+        body: [
+          0x20, 0, 0xfe, 0x10, 0x02, 0x00, // ready
+          0x04, 0x7f,
+            0x20, 0, 0xfe, 0x10, 0x02, 0x04, // payload
+          0x05,
+            0x41, 1,
+          0x0b,
+        ],
+      }),
+    );
+    const okPub = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", goodPubWasm, "--func", "worker",
+      "--spec", pubSpecPath, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", pubRgPath,
+    ]);
+    assert.equal(okPub.status, 0, `valid imp_uge acquire order must prove: ${okPub.stdout}${okPub.stderr}`);
+    assert.equal(JSON.parse(okPub.stdout).verdict, "CONDITIONAL_PROVED");
+
+    // Negative 7: Broken consumer reads payload BEFORE ready -> REFUTED!
+    const badPubWasm = join(dir, "bad-pub.wasm");
+    writeFileSync(
+      badPubWasm,
+      buildSharedThreadsWasmLocals({
+        params: [I32, I32, I32],
+        results: [I32],
+        locals: [{ count: 1, type: I32 }], // local 3 = payload
+        body: [
+          0x20, 0, 0xfe, 0x10, 0x02, 0x04, 0x21, 3, // BUG: load payload BEFORE ready!
+          0x20, 0, 0xfe, 0x10, 0x02, 0x00, // ready
+          0x04, 0x7f,
+            0x20, 3,
+          0x05,
+            0x41, 1,
+          0x0b,
+        ],
+      }),
+    );
+    const resBadPub = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", badPubWasm, "--func", "worker",
+      "--spec", pubSpecPath, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", pubRgPath,
+    ]);
+    assert.notEqual(resBadPub.status, 0);
+    assert.equal(JSON.parse(resBadPub.stdout).verdict, "REFUTED");
+
+    // Negative 8: Cyclic contradictory two-cell relations (A < B < C < A) caught as VACUOUS!
+    const cycleRgPath = join(dir, "cycle-rg.json");
+    writeFileSync(
+      cycleRgPath,
+      JSON.stringify({
+        schema: "zerolang-wasm-rg-v1",
+        invariants: [
+          { name: "a", base_param: "ring", offset: 0, len: 4, width: 4, min: 0, max: 100 },
+          { name: "b", base_param: "ring", offset: 4, len: 4, width: 4, min: 0, max: 100 },
+          { name: "c", base_param: "ring", offset: 8, len: 4, width: 4, min: 0, max: 100 },
+        ],
+        relations: [
+          { name: "r1", kind: "ult", left: "a", right: "b" },
+          { name: "r2", kind: "ult", left: "b", right: "c" },
+          { name: "r3", kind: "ult", left: "c", right: "a" },
+        ],
+      }),
+    );
+    const resCycle = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", dynLenWasm, "--func", "worker",
+      "--spec", ringSpecPath, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", cycleRgPath,
+    ]);
+    assert.notEqual(resCycle.status, 0);
+    assert.equal(JSON.parse(resCycle.stdout).verdict, "VACUOUS");
+
+    // Negative 9: Dynamic bound_param vacuity trap (`sum_ule` with min 5+5 > cap when cap=0 allowed) -> REFUTED!
+    const sumVacRgPath = join(dir, "sum-vac-rg.json");
+    writeFileSync(
+      sumVacRgPath,
+      JSON.stringify({
+        schema: "zerolang-wasm-rg-v1",
+        invariants: [
+          { name: "a", base_param: "ring", offset: 0, len: 4, width: 4, min: 5, max: 10, monotonic: "nonincreasing" },
+          { name: "b", base_param: "ring", offset: 4, len: 4, width: 4, min: 5, max: 10, monotonic: "nondecreasing" },
+        ],
+        relations: [{ name: "budget", kind: "sum_ule", left: "a", right: "b", bound_param: "cap" }],
+      }),
+    );
+    const resSumVac = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", dynLenWasm, "--func", "worker",
+      "--spec", ringSpecPath, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", sumVacRgPath,
+    ]);
+    assert.notEqual(resSumVac.status, 0);
+    assert.equal(JSON.parse(resSumVac.stdout).verdict, "REFUTED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

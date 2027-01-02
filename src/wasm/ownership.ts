@@ -24,8 +24,18 @@ export type WasmOwnershipRegionKind = "shared_ro" | "atomic_only" | "thread_priv
 export type WasmOwnershipRegion = {
   readonly name: string;
   readonly kind: WasmOwnershipRegionKind;
+  /**
+   * Static byte base (when `baseParam === undefined`), or non-negative byte offset from
+   * immutable parameter `baseParam` (default 0).
+   */
   readonly base: number;
   readonly size: number;
+  /**
+   * Optional immutable WebAssembly parameter index (`0..63`, distinct from `tidParam`) rooting a
+   * dynamic-base region (precedent: Linux eBPF pointer-plus-bounded-offset abstract domain in
+   * `kernel/bpf/verifier.c` and RGSep parameterized heap regions, Vafeiadis & Parkinson CONCUR 2007).
+   */
+  readonly baseParam?: number;
   /** Required positive per-thread byte stride when `kind === "thread_private"`. */
   readonly stride?: number;
 };
@@ -112,9 +122,26 @@ export function parseWasmOwnershipJson(
     if (kind !== "shared_ro" && kind !== "atomic_only" && kind !== "thread_private") {
       return { ok: false, message: `ownership.regions[${String(i)}].kind must be shared_ro, atomic_only, or thread_private` };
     }
+    const baseParamVal = objGet(item, "base_param");
+    let baseParam: number | undefined = undefined;
+    if (baseParamVal !== undefined && baseParamVal !== null && baseParamVal.kind !== "null") {
+      const bp = asSafeInt(baseParamVal);
+      if (bp === null || bp < 0 || bp > 63) {
+        return { ok: false, message: `ownership.regions[${String(i)}].base_param must be an integer in [0, 63]` };
+      }
+      if (bp === tidParam) {
+        return { ok: false, message: `ownership.regions[${String(i)}].base_param (${String(bp)}) cannot equal tid_param` };
+      }
+      baseParam = bp;
+    }
     const baseVal = objGet(item, "base");
     const sizeVal = objGet(item, "size");
-    const base = baseVal !== null ? asSafeInt(baseVal) : null;
+    let base: number | null;
+    if (baseParam !== undefined && (baseVal === undefined || baseVal === null || baseVal.kind === "null")) {
+      base = 0;
+    } else {
+      base = baseVal !== null ? asSafeInt(baseVal) : null;
+    }
     const size = sizeVal !== null ? asSafeInt(sizeVal) : null;
     if (base === null || base < 0 || size === null || size <= 0) {
       return { ok: false, message: `ownership.regions[${String(i)}] needs non-negative base and positive size` };
@@ -135,12 +162,12 @@ export function parseWasmOwnershipJson(
           message: `thread_private region "${name}" size (${String(size)}) < max_threads * stride (${String(maxThreads * stride)})`,
         };
       }
-      regions.push({ name, kind, base, size, stride });
+      regions.push(baseParam !== undefined ? { name, kind, base, size, baseParam, stride } : { name, kind, base, size, stride });
     } else {
       if (!Number.isSafeInteger(base + size)) {
         return { ok: false, message: `ownership.regions[${String(i)}] base + size exceeds safe integer range` };
       }
-      regions.push({ name, kind, base, size });
+      regions.push(baseParam !== undefined ? { name, kind, base, size, baseParam } : { name, kind, base, size });
     }
   }
   return { ok: true, spec: { tidParam, maxThreads, regions } };
@@ -152,7 +179,14 @@ type OwnershipVal =
   | { readonly kind: "tid" }
   | { readonly kind: "tid_scaled"; readonly scale: number }
   | {
+      readonly kind: "param_addr";
+      readonly param: number;
+      readonly offMin: number;
+      readonly offMax: number;
+    }
+  | {
       readonly kind: "private_addr";
+      readonly baseParam?: number;
       readonly base: number;
       readonly stride: number;
       readonly offMin: number;
@@ -168,14 +202,24 @@ function joinVal(a: OwnershipVal, b: OwnershipVal): OwnershipVal {
   if (a.kind === "const" && b.kind === "const") {
     return { kind: "const", min: Math.min(a.min, b.min), max: Math.max(a.max, b.max) };
   }
+  if (a.kind === "param_addr" && b.kind === "param_addr" && a.param === b.param) {
+    return {
+      kind: "param_addr",
+      param: a.param,
+      offMin: Math.min(a.offMin, b.offMin),
+      offMax: Math.max(a.offMax, b.offMax),
+    };
+  }
   if (
     a.kind === "private_addr" &&
     b.kind === "private_addr" &&
+    a.baseParam === b.baseParam &&
     a.base === b.base &&
     a.stride === b.stride
   ) {
     return {
       kind: "private_addr",
+      ...(a.baseParam !== undefined ? { baseParam: a.baseParam } : {}),
       base: a.base,
       stride: a.stride,
       offMin: Math.min(a.offMin, b.offMin),
@@ -378,15 +422,16 @@ function checkMemAccessOwnership(
     };
   }
 
-  // Case 1: Thread-private symbolic address `base + tid * stride + [offMin, offMax]`
+  // Case 1: Thread-private symbolic address `[param[baseParam] +] base + tid * stride + [offMin, offMax]`
   if (addrVal.kind === "private_addr") {
     const effMin = addrVal.offMin + memOffset;
     const effMax = addrVal.offMax + memOffset;
     const effEnd = effMax + cls.width;
-    // Find matching declared `thread_private` region with exact `(base, stride)`
+    // Find matching declared `thread_private` region with exact `(baseParam, base, stride)`
     for (let i = 0; i < spec.regions.length; i++) {
       const r = spec.regions[i]!;
       if (r.kind !== "thread_private") continue;
+      if (r.baseParam !== addrVal.baseParam) continue;
       const stride = r.stride ?? 0;
       if (addrVal.base < r.base || addrVal.base >= r.base + r.size || addrVal.stride !== stride) continue;
       const relBase = addrVal.base - r.base;
@@ -421,11 +466,70 @@ function checkMemAccessOwnership(
     };
   }
 
-  // Case 2: `tid_scaled` with scale matching a `thread_private` region starting at `base === memOffset`
+  // Case 1b: Dynamic-base parameter address `param[p] + [offMin, offMax]` (valid ONLY for matching `shared_ro` reads and `atomic_only` atomics!)
+  if (addrVal.kind === "param_addr") {
+    const lo = addrVal.offMin + memOffset;
+    const hi = addrVal.offMax + memOffset + cls.width;
+    if (lo < 0 || hi > memLimit || hi < lo) {
+      return {
+        ok: false,
+        code: "ownership-violation",
+        message: `${insn.mnemonic} dynamic-base offset [${String(lo)}, ${String(hi)}) from param ${String(addrVal.param)} wraps or exceeds memory bounds`,
+        funcIndex,
+        offset: insn.offset,
+      };
+    }
+    for (let i = 0; i < spec.regions.length; i++) {
+      const r = spec.regions[i]!;
+      if (r.baseParam !== addrVal.param) continue;
+      if (lo >= r.base && hi <= r.base + r.size) {
+        if (r.kind === "shared_ro") {
+          if (cls.isWrite) {
+            return {
+              ok: false,
+              code: "ownership-violation",
+              message: `${insn.mnemonic} writes (plain or atomic) to dynamic shared_ro region "${r.name}" (param ${String(r.baseParam)} + [${String(r.base)}, ${String(r.base + r.size)}))`,
+              funcIndex,
+              offset: insn.offset,
+            };
+          }
+          return null;
+        }
+        if (r.kind === "atomic_only") {
+          if (!cls.isAtomic) {
+            return {
+              ok: false,
+              code: "ownership-violation",
+              message: `${insn.mnemonic} performs non-atomic access to dynamic atomic_only region "${r.name}" (param ${String(r.baseParam)} + [${String(r.base)}, ${String(r.base + r.size)}))`,
+              funcIndex,
+              offset: insn.offset,
+            };
+          }
+          return null;
+        }
+        return {
+          ok: false,
+          code: "ownership-violation",
+          message: `${insn.mnemonic} accesses dynamic thread_private region "${r.name}" at constant offset [${String(lo)}, ${String(hi)}) independent of tid`,
+          funcIndex,
+          offset: insn.offset,
+        };
+      }
+    }
+    return {
+      ok: false,
+      code: "ownership-violation",
+      message: `${insn.mnemonic} dynamic-base access param ${String(addrVal.param)} + [${String(lo)}, ${String(hi)}) lies outside all declared regions for param ${String(addrVal.param)}`,
+      funcIndex,
+      offset: insn.offset,
+    };
+  }
+
+  // Case 2: `tid_scaled` with scale matching a static `thread_private` region starting at `base === memOffset`
   if (addrVal.kind === "tid_scaled") {
     for (let i = 0; i < spec.regions.length; i++) {
       const r = spec.regions[i]!;
-      if (r.kind !== "thread_private") continue;
+      if (r.kind !== "thread_private" || r.baseParam !== undefined) continue;
       const stride = r.stride ?? 0;
       if (addrVal.scale !== stride) continue;
       const relOff = memOffset - r.base;
@@ -437,7 +541,7 @@ function checkMemAccessOwnership(
     }
   }
 
-  // Case 3: Constant / bounded interval address `[lo, hi)` (valid ONLY for `shared_ro` reads and `atomic_only` atomics!)
+  // Case 3: Constant / bounded interval address `[lo, hi)` (valid ONLY for static `shared_ro` reads and static `atomic_only` atomics!)
   if (addrVal.kind === "const") {
     const lo = addrVal.min + memOffset;
     const hi = addrVal.max + memOffset + cls.width;
@@ -452,6 +556,7 @@ function checkMemAccessOwnership(
     }
     for (let i = 0; i < spec.regions.length; i++) {
       const r = spec.regions[i]!;
+      if (r.baseParam !== undefined) continue;
       if (lo >= r.base && hi <= r.base + r.size) {
         if (r.kind === "shared_ro") {
           if (cls.isWrite) {
@@ -594,8 +699,21 @@ export function verifyWasmThreadsOwnership(
   const addrLimit = profile.memory.addressType === "i64" ? memBytes : Math.min(memBytes, U32_LIMIT);
 
   // Validate region bounds and pairwise disjointness.
+  const dynamicBaseParamSet = new Set<number>();
   for (let i = 0; i < spec.regions.length; i++) {
     const a = spec.regions[i]!;
+    if (a.baseParam !== undefined) {
+      if (!Number.isSafeInteger(a.baseParam) || a.baseParam < 0 || a.baseParam > 63 || a.baseParam === spec.tidParam) {
+        return {
+          ok: false,
+          code: "invalid-ownership-spec",
+          message: `ownership region "${a.name}" has invalid base_param ${String(a.baseParam)}`,
+          funcIndex: null,
+          offset: null,
+        };
+      }
+      dynamicBaseParamSet.add(a.baseParam);
+    }
     if (a.base < 0 || a.size <= 0 || a.base + a.size > addrLimit) {
       return {
         ok: false,
@@ -618,7 +736,8 @@ export function verifyWasmThreadsOwnership(
     }
     for (let j = i + 1; j < spec.regions.length; j++) {
       const b = spec.regions[j]!;
-      if (a.base < b.base + b.size && b.base < a.base + a.size) {
+      // Static regions and regions sharing the same base_param must be statically pairwise disjoint.
+      if (a.baseParam === b.baseParam && a.base < b.base + b.size && b.base < a.base + a.size) {
         return {
           ok: false,
           code: "invalid-ownership-spec",
@@ -629,6 +748,9 @@ export function verifyWasmThreadsOwnership(
       }
     }
   }
+  const dynamicBaseParams: number[] = [];
+  for (const bp of dynamicBaseParamSet) dynamicBaseParams.push(bp);
+  dynamicBaseParams.sort((x, y) => x - y);
 
   let checkedFuncs = 0;
   let checkedMemOps = 0;
@@ -736,8 +858,29 @@ export function verifyWasmThreadsOwnership(
         offset: body.bodyOffset,
       };
     }
+    for (let bi = 0; bi < dynamicBaseParams.length; bi++) {
+      const bp = dynamicBaseParams[bi] as number;
+      if (bp >= ft.params.length) {
+        return {
+          ok: false,
+          code: "ownership-violation",
+          message: `function ${String(body.funcIndex)} has ${String(ft.params.length)} params, missing dynamic base_param ${String(bp)}`,
+          funcIndex: body.funcIndex,
+          offset: body.bodyOffset,
+        };
+      }
+      if (ft.params[bp] !== expectedTidType) {
+        return {
+          ok: false,
+          code: "ownership-violation",
+          message: `function ${String(body.funcIndex)} base_param ${String(bp)} has type ${String(ft.params[bp])}, expected ${expectedTidType}`,
+          funcIndex: body.funcIndex,
+          offset: body.bodyOffset,
+        };
+      }
+    }
 
-    // Initialize local abstract environment (`tidParam` = `{ kind: "tid" }`, other params = `top`, locals = `const 0`).
+    // Initialize local abstract environment (`tidParam` = `{ kind: "tid" }`, declared `base_param`s = `{ kind: "param_addr" }`, other params = `top`, locals = `const 0`).
     let totalLocals = ft.params.length;
     for (let li = 0; li < body.locals.length; li++) {
       totalLocals += body.locals[li]!.count;
@@ -754,6 +897,7 @@ export function verifyWasmThreadsOwnership(
     const locals: OwnershipVal[] = [];
     for (let li = 0; li < totalLocals; li++) {
       if (li === spec.tidParam) locals.push({ kind: "tid" });
+      else if (dynamicBaseParamSet.has(li)) locals.push({ kind: "param_addr", param: li, offMin: 0, offMax: 0 });
       else if (li < ft.params.length) locals.push(TOP_VAL);
       else locals.push({ kind: "const", min: 0, max: 0 });
     }
@@ -769,14 +913,14 @@ export function verifyWasmThreadsOwnership(
     // Subset of locals written somewhere in the function whose current abstract value is non-TOP.
     const activeMutatedLocals = new Set<number>();
     for (const li of lastWritePos.keys()) {
-      if (li !== spec.tidParam && li < locals.length && (locals[li] as OwnershipVal).kind !== "top") {
+      if (li !== spec.tidParam && !dynamicBaseParamSet.has(li) && li < locals.length && (locals[li] as OwnershipVal).kind !== "top") {
         activeMutatedLocals.add(li);
       }
     }
     const setLocalVal = (li: number, v: OwnershipVal): void => {
       if (li >= locals.length) return;
       locals[li] = v;
-      if (li !== spec.tidParam && lastWritePos.has(li)) {
+      if (li !== spec.tidParam && !dynamicBaseParamSet.has(li) && lastWritePos.has(li)) {
         if (v.kind === "top") activeMutatedLocals.delete(li);
         else activeMutatedLocals.add(li);
       }
@@ -939,7 +1083,7 @@ export function verifyWasmThreadsOwnership(
         continue;
       }
 
-      // Locals (enforce strict immutability of `tidParam`)
+      // Locals (enforce strict immutability of `tidParam` and declared dynamic `base_param`s)
       if (op === 0x20 && insn.imm.kind === "u32") {
         const idx = insn.imm.value;
         vstack.push(idx < locals.length ? (locals[idx] as OwnershipVal) : TOP_VAL);
@@ -956,13 +1100,22 @@ export function verifyWasmThreadsOwnership(
             offset: insn.offset,
           };
         }
+        if (dynamicBaseParamSet.has(idx)) {
+          return {
+            ok: false,
+            code: "ownership-violation",
+            message: `${insn.mnemonic} mutates immutable dynamic region base_param ${String(idx)}`,
+            funcIndex: body.funcIndex,
+            offset: insn.offset,
+          };
+        }
         const v = popVal(vstack, minD);
         setLocalVal(idx, v);
         if (op === 0x22) vstack.push(v);
         continue;
       }
 
-      // Calls and tail calls: refuse imported calls, index defined functions properly, require immutable `tid` forwarded verbatim in `spec.tidParam`.
+      // Calls and tail calls: refuse imported calls, index defined functions properly, require immutable `tid` and `base_param`s forwarded verbatim.
       if ((op === 0x10 || op === 0x12) && insn.imm.kind === "u32") {
         const calleeIdx = insn.imm.value;
         const calleeDefIdx = calleeIdx - importedFuncs;
@@ -998,6 +1151,28 @@ export function verifyWasmThreadsOwnership(
             funcIndex: body.funcIndex,
             offset: insn.offset,
           };
+        }
+        for (let bi = 0; bi < dynamicBaseParams.length; bi++) {
+          const bp = dynamicBaseParams[bi] as number;
+          if (bp >= calleeFt.params.length) {
+            return {
+              ok: false,
+              code: "ownership-violation",
+              message: `${insn.mnemonic} to func ${String(calleeIdx)} lacks dynamic base_param ${String(bp)}`,
+              funcIndex: body.funcIndex,
+              offset: insn.offset,
+            };
+          }
+          const av = argVals[bp]!;
+          if (av.kind !== "param_addr" || av.param !== bp || av.offMin !== 0 || av.offMax !== 0) {
+            return {
+              ok: false,
+              code: "ownership-violation",
+              message: `${insn.mnemonic} to func ${String(calleeIdx)} does not forward immutable dynamic base_param ${String(bp)} verbatim`,
+              funcIndex: body.funcIndex,
+              offset: insn.offset,
+            };
+          }
         }
         if (op === 0x12) {
           vstack.length = minD;
@@ -1074,6 +1249,28 @@ export function verifyWasmThreadsOwnership(
         if (a.kind === "const" && b.kind === "const") {
           const mx = a.max + b.max;
           vstack.push(mx < addrLimit ? { kind: "const", min: a.min + b.min, max: mx } : TOP_VAL);
+        } else if (a.kind === "param_addr" && b.kind === "const" && a.offMax + b.max < addrLimit) {
+          vstack.push({ kind: "param_addr", param: a.param, offMin: a.offMin + b.min, offMax: a.offMax + b.max });
+        } else if (b.kind === "param_addr" && a.kind === "const" && b.offMax + a.max < addrLimit) {
+          vstack.push({ kind: "param_addr", param: b.param, offMin: b.offMin + a.min, offMax: b.offMax + a.max });
+        } else if (a.kind === "param_addr" && b.kind === "tid_scaled") {
+          vstack.push({
+            kind: "private_addr",
+            baseParam: a.param,
+            base: a.offMin,
+            stride: b.scale,
+            offMin: 0,
+            offMax: a.offMax - a.offMin,
+          });
+        } else if (b.kind === "param_addr" && a.kind === "tid_scaled") {
+          vstack.push({
+            kind: "private_addr",
+            baseParam: b.param,
+            base: b.offMin,
+            stride: a.scale,
+            offMin: 0,
+            offMax: b.offMax - b.offMin,
+          });
         } else if (a.kind === "tid_scaled" && b.kind === "const" && b.min === b.max) {
           vstack.push({ kind: "private_addr", base: b.min, stride: a.scale, offMin: 0, offMax: 0 });
         } else if (b.kind === "tid_scaled" && a.kind === "const" && a.min === a.max) {
@@ -1081,6 +1278,7 @@ export function verifyWasmThreadsOwnership(
         } else if (a.kind === "private_addr" && b.kind === "const" && a.offMax + b.max < addrLimit) {
           vstack.push({
             kind: "private_addr",
+            ...(a.baseParam !== undefined ? { baseParam: a.baseParam } : {}),
             base: a.base,
             stride: a.stride,
             offMin: a.offMin + b.min,
@@ -1089,6 +1287,7 @@ export function verifyWasmThreadsOwnership(
         } else if (b.kind === "private_addr" && a.kind === "const" && b.offMax + a.max < addrLimit) {
           vstack.push({
             kind: "private_addr",
+            ...(b.baseParam !== undefined ? { baseParam: b.baseParam } : {}),
             base: b.base,
             stride: b.stride,
             offMin: b.offMin + a.min,
@@ -1214,17 +1413,26 @@ export function verifyWasmThreadsOwnership(
     checkedFuncs += 1;
   }
 
+  const assumptions: string[] = [
+    `host launches at most ${String(spec.maxThreads)} concurrent workers with distinct tid in [0, ${String(spec.maxThreads)})`,
+    "host performs no concurrent writes to shared_ro regions during worker execution",
+    "host accesses to atomic_only regions use atomic operations only (no concurrent non-atomic host reads or writes during worker execution)",
+    "host performs no concurrent reads or writes to thread_private regions during worker execution",
+    "no unmodeled host callbacks or external agents mutate linear memory concurrently",
+  ];
+  for (let i = 0; i < spec.regions.length; i++) {
+    const r = spec.regions[i]!;
+    if (r.baseParam !== undefined) {
+      assumptions.push(
+        `host passes dynamic base_param ${String(r.baseParam)} for ${r.kind} region "${r.name}" such that [param_${String(r.baseParam)} + ${String(r.base)}, param_${String(r.baseParam)} + ${String(r.base + r.size)}) is in linear memory bounds, non-wrapping, and pairwise disjoint from all other declared ownership regions`,
+      );
+    }
+  }
   return {
     ok: true,
     race_freedom: "verified-static-conditional",
     ownership_partition: spec,
-    assumptions: [
-      `host launches at most ${String(spec.maxThreads)} concurrent workers with distinct tid in [0, ${String(spec.maxThreads)})`,
-      "host performs no concurrent writes to shared_ro regions during worker execution",
-      "host accesses to atomic_only regions use atomic operations only (no concurrent non-atomic host reads or writes during worker execution)",
-      "host performs no concurrent reads or writes to thread_private regions during worker execution",
-      "no unmodeled host callbacks or external agents mutate linear memory concurrently",
-    ],
+    assumptions,
     checked_functions: checkedFuncs,
     checked_memory_ops: checkedMemOps,
   };
