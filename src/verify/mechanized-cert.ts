@@ -37,7 +37,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { asObj, asString, objGet, parseJson } from "../catalog/json.ts";
-import { classifyX64ScalarLeafFragment } from "./certified-fragments.ts";
+import {
+  ARM64_SCALAR_LEAF_V1_ID,
+  classifyCertifiedFragment,
+  getCertifiedFragmentSpec,
+  X64_SCALAR_LEAF_V1_ID,
+} from "./certified-fragments.ts";
 import {
   computeDimacsCnfSha256,
   parseDimacsCnf,
@@ -95,6 +100,8 @@ export type MechanizedCertRequest = {
   readonly vcs: readonly MechanizedVcProofItem[];
   readonly checkerSpec: CertifiedCheckerSpec;
   readonly requireMechanizedCertified: boolean;
+  /** Optional explicit whitelisted fragment ID (`x64-scalar-leaf-v1`/`v2`, `arm64-scalar-leaf-v1`/`v2`). Defaults to the architecture's `-v1` fragment. */
+  readonly fragmentId?: string;
 };
 
 export type VerifiedVcRecord = {
@@ -522,7 +529,37 @@ export function verifyMechanizedFragmentBundle(req: MechanizedCertRequest): Mech
   }
 
   // 2. Fragment admission (`FB2-03`, `A2-05`).
-  if (req.isaArch !== "x86_64") {
+  let targetFragmentId: string;
+  if (req.fragmentId !== undefined) {
+    const spec = getCertifiedFragmentSpec(req.fragmentId);
+    if (spec === null) {
+      return {
+        ok: false,
+        status: "unsupported",
+        code: "fragment-unknown-id",
+        message: `unknown certified fragment '${req.fragmentId}'`,
+      };
+    }
+    const expectedIsa =
+      req.isaArch === "x86_64"
+        ? "linux-x86_64"
+        : req.isaArch === "aarch64"
+          ? "linux-aarch64"
+          : null;
+    if (expectedIsa === null || spec.isa !== expectedIsa) {
+      return {
+        ok: false,
+        status: "unsupported",
+        code: "cert-fragment-arch-mismatch",
+        message: `certified fragment '${spec.id}' (${spec.isa}) does not match isaArch '${req.isaArch}'`,
+      };
+    }
+    targetFragmentId = spec.id;
+  } else if (req.isaArch === "x86_64") {
+    targetFragmentId = X64_SCALAR_LEAF_V1_ID;
+  } else if (req.isaArch === "aarch64") {
+    targetFragmentId = ARM64_SCALAR_LEAF_V1_ID;
+  } else {
     return {
       ok: false,
       status: "unsupported",
@@ -530,7 +567,7 @@ export function verifyMechanizedFragmentBundle(req: MechanizedCertRequest): Mech
       message: `no mechanized fragment classifier registered for '${req.isaArch}'`,
     };
   }
-  const frag = classifyX64ScalarLeafFragment(req.bytes);
+  const frag = classifyCertifiedFragment(targetFragmentId, req.bytes);
   if (!frag.admitted) {
     return {
       ok: false,
