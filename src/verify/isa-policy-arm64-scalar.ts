@@ -65,6 +65,21 @@ export function registerArm64ScalarForms(m: Map<string, FormPolicyEntry>): void 
   };
   addForms(m, "base", ["ldr", "ldrsw"], ["lit"], arm64ScalarLit);
 
+  // Non-temporal scalar pair loads/stores (`ldnp`, `stnp`) and no-fault cache prefetches
+  // (`prfm`, `prfum`): admitted in `zerolang-func-arm64-v2`, `zerolang-stream-arm64-v1`,
+  // `zerolang-neon-arm64-v1`, `zerolang-neon-arm64-v2`, and `zerolang-module-arm64-v1`
+  // (keeping frozen `zerolang-leaf-arm64-v1` untouched). Explicitly excluded from `+atomic`
+  // ordering claims and constant-time (`ctEligible: false`).
+  const arm64NonLeafExact: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-arm64-v2",
+    verifyProfileMinAlts: ["zerolang-neon-arm64-v1"],
+    requiredCpuLevel: "armv8-a",
+    proveExact: true,
+    ctEligible: false,
+  };
+  addForms(m, "base", ["ldnp", "stnp", "prfm", "prfum"], ["mem"], arm64NonLeafExact);
+  addForms(m, "base", ["prfm"], ["lit"], arm64NonLeafExact);
+
   // Carry arithmetic admitted in zerolang-func-arm64-v2 (and stream/neon-v2/module-arm64-v1,
   // without altering frozen v1 profiles leaf-arm64-v1 and neon-arm64-v1).
   const funcArm64V2: FormPolicyEntry = {
@@ -76,12 +91,12 @@ export function registerArm64ScalarForms(m: Map<string, FormPolicyEntry>): void 
   addForms(m, "base", ["adc", "adcs", "sbc", "sbcs", "ngc", "ngcs"], ["reg"], funcArm64V2);
 
   // Decoded but permanently refused in all AArch64 profiles
-  addForms(m, "base", ["svc", "dsb", "isb", "ssbb", "pssbb", "dfb"], ["none"], refusedArm64);
+  addForms(m, "base", ["svc", "dfb"], ["none"], refusedArm64);
   addForms(m, "base", ["adr", "adrp", "mrs"], ["reg", "mem"], refusedArm64);
   addForms(m, "base", ["adc", "adcs", "sbc", "sbcs", "ngc", "ngcs"], ["mem"], refusedArm64);
 }
 
-/** Registers AArch64 opt-in `+atomic` (LL/SC, acquire/release, `dmb`, `yield`) and `+atomic+lse` forms. */
+/** Registers AArch64 opt-in `+atomic` (LL/SC, acquire/release, barriers, `clrex`, `yield`) and `+atomic+lse` forms. */
 export function registerArm64AtomicForms(m: Map<string, FormPolicyEntry>): void {
   // Opt-in AArch64 `+atomic` (`func-arm64-v2+atomic`, `stream-arm64-v1+atomic`,
   // `neon-arm64-v1+atomic`, `neon-arm64-v2+atomic`, `module-arm64-v1+atomic`; refused on pure
@@ -94,7 +109,7 @@ export function registerArm64AtomicForms(m: Map<string, FormPolicyEntry>): void 
     proveExact: false,
     ctEligible: false,
   };
-  addForms(m, "base", ["dmb", "yield"], ["none"], arm64AtomicV2);
+  addForms(m, "base", ["dmb", "dsb", "isb", "ssbb", "pssbb", "clrex", "yield"], ["none"], arm64AtomicV2);
   addForms(
     m,
     "base",
@@ -102,6 +117,7 @@ export function registerArm64AtomicForms(m: Map<string, FormPolicyEntry>): void 
       "ldar", "ldarb", "ldarh", "stlr", "stlrb", "stlrh",
       "ldxr", "ldxrb", "ldxrh", "ldaxr", "ldaxrb", "ldaxrh",
       "stxr", "stxrb", "stxrh", "stlxr", "stlxrb", "stlxrh",
+      "ldxp", "ldaxp", "stxp", "stlxp",
     ],
     ["mem"],
     arm64AtomicV2,
@@ -117,8 +133,12 @@ export function registerArm64AtomicForms(m: Map<string, FormPolicyEntry>): void 
     proveExact: false,
     ctEligible: false,
   };
-  const lseOps: string[] = [];
-  for (const stem of ["ldadd", "ldclr", "ldeor", "ldset", "stadd", "stclr", "steor", "stset", "swp", "cas"]) {
+  const lseOps: string[] = ["casp", "caspa", "caspl", "caspal"];
+  for (const stem of [
+    "ldadd", "ldclr", "ldeor", "ldset", "ldsmax", "ldsmin", "ldumax", "ldumin",
+    "stadd", "stclr", "steor", "stset", "stsmax", "stsmin", "stumax", "stumin",
+    "swp", "cas",
+  ]) {
     for (const ord of ["", "a", "l", "al"]) {
       for (const sz of ["", "b", "h"]) {
         lseOps.push(stem + ord + sz);
@@ -129,6 +149,62 @@ export function registerArm64AtomicForms(m: Map<string, FormPolicyEntry>): void 
 }
 
 /** Extension registrar for AArch64 hardware CRC32 (`+crc32`) and Crypto (`+aes`, `+pmull`, `+sha1`, `+sha256`). */
-export function registerArm64CryptoForms(_m: Map<string, FormPolicyEntry>): void {
-  // Reserved for opt-in AArch64 CRC32 and Crypto forms gated on HWCAP feature bits.
+export function registerArm64CryptoForms(m: Map<string, FormPolicyEntry>): void {
+  // Opt-in ARMv8-A hardware CRC32 / CRC32C (`+crc32`, gated on `hwcap_crc32`):
+  // pure scalar GPR arithmetic (`Wd, Wn, Wm/Xm`); admitted from `zerolang-leaf-arm64-v1+crc32` upward.
+  addForms(
+    m,
+    "base",
+    ["crc32b", "crc32h", "crc32w", "crc32x", "crc32cb", "crc32ch", "crc32cw", "crc32cx"],
+    ["reg"],
+    {
+      verifyProfileMin: "zerolang-leaf-arm64-v1",
+      requiredProfileFeatures: ["crc32"],
+      requiredCpuLevel: "armv8-a",
+      requiredCpuFeatures: ["hwcap_crc32"],
+      proveExact: false,
+      ctEligible: true,
+    },
+  );
+
+  // Opt-in ARMv8-A Cryptographic AES (`+aes`, gated on `hwcap_aes`):
+  // operates on 128-bit SIMD registers, requiring a NEON-capable base profile (`zerolang-neon-arm64-v1+aes` upward).
+  addForms(m, "neon", ["aese", "aesd", "aesmc", "aesimc"], ["reg"], {
+    verifyProfileMin: "zerolang-neon-arm64-v1",
+    requiredProfileFeatures: ["aes"],
+    requiredCpuLevel: "armv8-a",
+    requiredCpuFeatures: ["hwcap_aes"],
+    proveExact: false,
+    ctEligible: true,
+  });
+
+  // Opt-in ARMv8-A 64x64->128 Polynomial Multiply (`+pmull`, gated on `hwcap_pmull`):
+  addForms(m, "neon", ["pmull", "pmull2"], ["reg"], {
+    verifyProfileMin: "zerolang-neon-arm64-v1",
+    requiredProfileFeatures: ["pmull"],
+    requiredCpuLevel: "armv8-a",
+    requiredCpuFeatures: ["hwcap_pmull"],
+    proveExact: false,
+    ctEligible: true,
+  });
+
+  // Opt-in ARMv8-A Cryptographic SHA-1 (`+sha1`, gated on `hwcap_sha1`):
+  addForms(m, "neon", ["sha1c", "sha1p", "sha1m", "sha1h", "sha1su0", "sha1su1"], ["reg"], {
+    verifyProfileMin: "zerolang-neon-arm64-v1",
+    requiredProfileFeatures: ["sha1"],
+    requiredCpuLevel: "armv8-a",
+    requiredCpuFeatures: ["hwcap_sha1"],
+    proveExact: false,
+    ctEligible: true,
+  });
+
+  // Opt-in ARMv8-A Cryptographic SHA-256 (`+sha256`, gated on `hwcap_sha2`):
+  addForms(m, "neon", ["sha256h", "sha256h2", "sha256su0", "sha256su1"], ["reg"], {
+    verifyProfileMin: "zerolang-neon-arm64-v1",
+    requiredProfileFeatures: ["sha256"],
+    requiredCpuLevel: "armv8-a",
+    requiredCpuFeatures: ["hwcap_sha2"],
+    proveExact: false,
+    ctEligible: true,
+  });
 }

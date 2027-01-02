@@ -168,7 +168,8 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
   if (m === "yield") return "hint";
   if (m === "bti") return "bti";
   if (m === "paciasp" || m === "autiasp" || m === "pacibsp" || m === "autibsp" || m === "xpaclri") return "pac";
-  if (m === "dmb" || m === "dsb" || m === "isb" || m === "ssbb" || m === "pssbb" || m === "dfb") return "barrier";
+  if (m === "dmb" || m === "dsb" || m === "isb" || m === "ssbb" || m === "pssbb" || m === "dfb" || m === "clrex") return "barrier";
+  if (m === "prfm" || m === "prfum") return "prefetch";
   if (m === "mrs" || m === "rdvl") return "sysreg";
   if (m === "svc") return "syscall";
   if (m === "adr" || m === "adrp") return "adr";
@@ -207,8 +208,8 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
   }
   if (
     m === "ldr" || m === "str" || m === "ldur" || m === "stur" ||
-    m === "ldp" || m === "stp" || m === "strb" || m === "strh" ||
-    m === "sturb" || m === "sturh"
+    m === "ldp" || m === "stp" || m === "ldnp" || m === "stnp" ||
+    m === "strb" || m === "strh" || m === "sturb" || m === "sturh"
   ) {
     return isVecTarget ? "neon_mov" : "mov";
   }
@@ -288,6 +289,24 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
   }
   if (m === "mul" || m === "smull") return hasVec ? "neon_arith" : "imul";
   if (m === "umull") return hasVec ? "neon_arith" : "mul";
+
+  // Hardware CRC32 / CRC32C (`FEAT_CRC32`).
+  if (
+    m === "crc32b" || m === "crc32h" || m === "crc32w" || m === "crc32x" ||
+    m === "crc32cb" || m === "crc32ch" || m === "crc32cw" || m === "crc32cx"
+  ) {
+    return "crc32";
+  }
+
+  // Cryptographic AES, PMULL, SHA-1, and SHA-256 (`FEAT_AES`, `FEAT_PMULL`, `FEAT_SHA1`, `FEAT_SHA256`).
+  if (
+    m === "aese" || m === "aesd" || m === "aesmc" || m === "aesimc" ||
+    m === "pmull" || m === "pmull2" ||
+    m === "sha1c" || m === "sha1p" || m === "sha1m" || m === "sha1h" || m === "sha1su0" || m === "sha1su1" ||
+    m === "sha256h" || m === "sha256h2" || m === "sha256su0" || m === "sha256su1"
+  ) {
+    return "neon_crypto";
+  }
 
   // Pure scalar integer mnemonics.
   if (m === "adds" || m === "subs" || m === "ands" || m === "bics" || m === "eon") return "alu";
@@ -462,13 +481,14 @@ function isOrderedVecThreeOpMnemonic(m: string): boolean {
     m === "smull" || m === "smull2" || m === "umull" || m === "umull2" ||
     m === "smlal" || m === "smlal2" || m === "umlal" || m === "umlal2" ||
     m === "smlsl" || m === "smlsl2" || m === "umlsl" || m === "umlsl2" ||
+    m === "pmull" || m === "pmull2" ||
     m === "sdot" || m === "udot"
   );
 }
 
 function vecArrangementBits(arr: string): number {
-  if (arr === "8b" || arr === "4h" || arr === "2s") return 64;
-  if (arr === "16b" || arr === "8h" || arr === "4s" || arr === "2d") return 128;
+  if (arr === "8b" || arr === "4h" || arr === "2s" || arr === "1d") return 64;
+  if (arr === "16b" || arr === "8h" || arr === "4s" || arr === "2d" || arr === "1q") return 128;
   return 0;
 }
 

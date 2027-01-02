@@ -124,7 +124,8 @@ export function classifyLlvmArm64Mnemonic(mnemonic: string, operands: string): s
   if (m === "yield") return "hint";
   if (m === "bti") return "bti";
   if (m === "paciasp" || m === "autiasp" || m === "pacibsp" || m === "autibsp" || m === "xpaclri") return "pac";
-  if (m === "dmb" || m === "dsb" || m === "isb" || m === "ssbb" || m === "pssbb" || m === "dfb") return "barrier";
+  if (m === "dmb" || m === "dsb" || m === "isb" || m === "ssbb" || m === "pssbb" || m === "dfb" || m === "clrex") return "barrier";
+  if (m === "prfm" || m === "prfum") return "prefetch";
   if (m === "mrs" || m === "rdvl") return "sysreg";
   if (m === "svc") return "syscall";
   if (m === "adr" || m === "adrp") return "adr";
@@ -157,8 +158,8 @@ export function classifyLlvmArm64Mnemonic(mnemonic: string, operands: string): s
   }
   if (
     m === "ldr" || m === "str" || m === "ldur" || m === "stur" ||
-    m === "ldp" || m === "stp" || m === "strb" || m === "strh" ||
-    m === "sturb" || m === "sturh"
+    m === "ldp" || m === "stp" || m === "ldnp" || m === "stnp" ||
+    m === "strb" || m === "strh" || m === "sturb" || m === "sturh"
   ) {
     return isVecTarget ? "neon_mov" : "mov";
   }
@@ -217,7 +218,11 @@ export function classifyLlvmArm64Mnemonic(mnemonic: string, operands: string): s
     m === "sqsub" || m === "uqsub" || m === "addv" || m === "saddlv" || m === "uaddlv" ||
     m === "smaxv" || m === "umaxv" || m === "sminv" || m === "uminv" ||
     m === "saddl" || m === "saddl2" || m === "uaddl" || m === "uaddl2" ||
-    m === "saddw" || m === "saddw2" || m === "uaddw" || m === "uaddw2"
+    m === "saddw" || m === "saddw2" || m === "uaddw" || m === "uaddw2" ||
+    m === "smull2" || m === "umull2" ||
+    m === "smlal" || m === "smlal2" || m === "umlal" || m === "umlal2" ||
+    m === "smlsl" || m === "smlsl2" || m === "umlsl" || m === "umlsl2" ||
+    m === "sdot" || m === "udot"
   ) {
     return "neon_arith";
   }
@@ -232,7 +237,23 @@ export function classifyLlvmArm64Mnemonic(mnemonic: string, operands: string): s
   if (m === "and" || m === "bic" || m === "orr" || m === "orn" || m === "eor") {
     return hasVec ? "neon_bitwise" : "alu";
   }
-  if (m === "mul") return hasVec ? "neon_arith" : "imul";
+  if (m === "mul" || m === "smull") return hasVec ? "neon_arith" : "imul";
+  if (m === "umull") return hasVec ? "neon_arith" : "mul";
+
+  if (
+    m === "crc32b" || m === "crc32h" || m === "crc32w" || m === "crc32x" ||
+    m === "crc32cb" || m === "crc32ch" || m === "crc32cw" || m === "crc32cx"
+  ) {
+    return "crc32";
+  }
+  if (
+    m === "aese" || m === "aesd" || m === "aesmc" || m === "aesimc" ||
+    m === "pmull" || m === "pmull2" ||
+    m === "sha1c" || m === "sha1p" || m === "sha1m" || m === "sha1h" || m === "sha1su0" || m === "sha1su1" ||
+    m === "sha256h" || m === "sha256h2" || m === "sha256su0" || m === "sha256su1"
+  ) {
+    return "neon_crypto";
+  }
 
   if (m === "adds" || m === "subs" || m === "ands" || m === "bics" || m === "eon") return "alu";
   if (m === "adc" || m === "adcs" || m === "sbc" || m === "sbcs" || m === "ngc" || m === "ngcs") return "alu_carry";

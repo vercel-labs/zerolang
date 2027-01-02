@@ -85,24 +85,33 @@ export function registerX64ScalarForms(m: Map<string, FormPolicyEntry>): void {
     proveExact: false,
     ctEligible: false,
   };
-  addForms(m, "base", ["syscall", "cpuid", "xgetbv", "cld", "std", "cmc", "pushf", "popf"], ["none"], alwaysRefusedV1);
+  addForms(m, "base", ["syscall", "cpuid", "xgetbv", "cld", "std", "pushf", "popf"], ["none"], alwaysRefusedV1);
   addForms(m, "base", ["movsb", "movsq", "stosb", "stosq", "cmpsb", "lodsb", "scasb"], ["none"], alwaysRefusedV1);
-  addForms(m, "base", ["xadd", "cmpxchg"], ["reg", "mem"], alwaysRefusedV1);
   // Memory bit-test forms (`bt* m, r` / `bt* m, imm8`) are permanently refused: `bt m, r`
   // indexes `base + floor(sext(r) / 8)` outside ModRM width.
   addForms(m, "base", ["bt", "bts", "btr", "btc", "bswap"], ["mem"], alwaysRefusedV1);
   addForms(m, "base", ["push", "pop"], ["imm", "mem"], alwaysRefusedV1);
 
-  // func-v3 scalar extensions (`bswap`, register-only `bt*`, `adc`, `sbb`): dominated by
-  // `func-v3`, `stream-v1`, and opt-in v2 SIMD/AVX/AVX-512 profiles without altering frozen v1 profiles.
+  // func-v3 scalar extensions (`bswap`, register-only `bt*`, `adc`, `sbb`, `shld`/`shrd`,
+  // `cbw`/`cwde`/`cdqe`, `cmc`, and non-locked `xadd`/`cmpxchg`): dominated by `func-v3`,
+  // `stream-v1`, and opt-in v2 SIMD/AVX/AVX-512 profiles without altering frozen v1 profiles.
   const funcV3Exact: FormPolicyEntry = {
     verifyProfileMin: "zerolang-func-v3",
     requiredCpuLevel: "x86-64-v1",
     proveExact: true,
     ctEligible: true,
   };
+  const funcV3Havoc: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-v3",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: false,
+    ctEligible: false,
+  };
   addForms(m, "base", ["bswap", "bt", "bts", "btr", "btc"], ["reg"], funcV3Exact);
   addForms(m, "base", ["adc", "sbb"], ["reg", "mem"], funcV3Exact);
+  addForms(m, "base", ["shld", "shrd"], ["reg", "mem"], funcV3Havoc);
+  addForms(m, "base", ["cbw", "cwde", "cdqe", "cmc"], ["none"], funcV3Havoc);
+  addForms(m, "base", ["xadd", "cmpxchg"], ["reg", "mem"], funcV3Havoc);
 }
 
 /** Registers x86-64 `+atomic` locked RMW forms, `pause`, and permanently refused locked forms. */
@@ -136,6 +145,72 @@ export function registerX64AtomicForms(m: Map<string, FormPolicyEntry>): void {
 }
 
 /** Extension registrar for x86-64 hardware crypto (`+aes`, `+pclmul`, `+sha`). */
-export function registerX64CryptoForms(_m: Map<string, FormPolicyEntry>): void {
-  // Reserved for opt-in x86-64 hardware crypto forms gated on CPUID feature bits.
+export function registerX64CryptoForms(m: Map<string, FormPolicyEntry>): void {
+  // Legacy SSE AES-NI (`+aes`, `x86-64-v1` + CPUID `aes`; havoc tier until exact IR promotion, DOITM v2 fixed-time).
+  const sseAes: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-simd-v1",
+    requiredProfileFeatures: ["aes"],
+    requiredCpuLevel: "x86-64-v1",
+    requiredCpuFeatures: ["aes"],
+    proveExact: false,
+    ctEligible: true,
+  };
+  addForms(
+    m,
+    "sse",
+    ["aesenc", "aesenclast", "aesdec", "aesdeclast", "aesimc", "aeskeygenassist"],
+    ["reg", "mem"],
+    sseAes,
+  );
+
+  // VEX-128 AES (`+aes` on AVX2+, `x86-64-v3` + CPUID `aes`).
+  const vexAes: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-avx2-v1",
+    requiredProfileFeatures: ["aes"],
+    requiredCpuLevel: "x86-64-v3",
+    requiredCpuFeatures: ["aes"],
+    proveExact: false,
+    ctEligible: true,
+  };
+  addForms(
+    m,
+    "vex",
+    ["vaesenc", "vaesenclast", "vaesdec", "vaesdeclast", "vaesimc", "vaeskeygenassist"],
+    ["reg", "mem"],
+    vexAes,
+  );
+
+  // Legacy SSE PCLMULQDQ (`+pclmul`, `x86-64-v1` + CPUID `pclmulqdq`) and VEX-128 VPCLMULQDQ (`x86-64-v3` + `pclmulqdq`).
+  addForms(m, "sse", ["pclmulqdq"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-simd-v1",
+    requiredProfileFeatures: ["pclmul"],
+    requiredCpuLevel: "x86-64-v1",
+    requiredCpuFeatures: ["pclmulqdq"],
+    proveExact: false,
+    ctEligible: true,
+  });
+  addForms(m, "vex", ["vpclmulqdq"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-avx2-v1",
+    requiredProfileFeatures: ["pclmul"],
+    requiredCpuLevel: "x86-64-v3",
+    requiredCpuFeatures: ["pclmulqdq"],
+    proveExact: false,
+    ctEligible: true,
+  });
+
+  // SHA-NI (`+sha`, `x86-64-v1` + CPUID `sha`).
+  addForms(
+    m,
+    "sse",
+    ["sha1rnds4", "sha1nexte", "sha1msg1", "sha1msg2", "sha256rnds2", "sha256msg1", "sha256msg2"],
+    ["reg", "mem"],
+    {
+      verifyProfileMin: "zerolang-simd-v1",
+      requiredProfileFeatures: ["sha"],
+      requiredCpuLevel: "x86-64-v1",
+      requiredCpuFeatures: ["sha"],
+      proveExact: false,
+      ctEligible: true,
+    },
+  );
 }

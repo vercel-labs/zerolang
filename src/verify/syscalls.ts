@@ -35,6 +35,7 @@ import { FUNC_ARM64_V2_PROFILE, arm64NormalizeReg } from "./isa-arm64.ts";
 import { FUNC_V2_PROFILE, normalizeReg, type LeafProfile } from "./isa-profile.ts";
 import { arm64AdrpPageVa, type RoDataRegion } from "./jump-tables.ts";
 import {
+  LINUX_SYSCALL_CATALOG,
   grantRequiredForTier,
   isPermanentlyForbiddenSyscall,
   lookupSyscallCatalog,
@@ -48,7 +49,7 @@ function archNormalizeReg(arch: ArchDescriptor, name: string): string {
 export const SYSCALL_BYTES_HEX: string = "0f 05";
 export const SYSENTER_BYTES_HEX: string = "0f 34";
 export const INT80_BYTES_HEX: string = "cd 80";
-export const MAX_ALLOWED_SYSCALLS: number = 128;
+export const MAX_ALLOWED_SYSCALLS: number = 256;
 
 /**
  * The exact Linux x86-64 syscalls issued by the pinned v1 startup envelopes (both `ET_EXEC`
@@ -148,548 +149,63 @@ export type SyscallPolicyExtraContext = {
   readonly verifiedReturnSafeSpans?: ReadonlySet<string>;
 };
 
-/** Canonical Linux x86-64 (`asm/unistd_64.h`) syscall name -> number table. */
-function x64SyscallNumberForName(name: string): number | null {
-  switch (name) {
-    case "read": return 0;
-    case "write": return 1;
-    case "open": return 2;
-    case "close": return 3;
-    case "stat": return 4;
-    case "fstat": return 5;
-    case "lstat": return 6;
-    case "poll": return 7;
-    case "lseek": return 8;
-    case "mmap": return 9;
-    case "mprotect": return 10;
-    case "munmap": return 11;
-    case "brk": return 12;
-    case "rt_sigaction": return 13;
-    case "rt_sigprocmask": return 14;
-    case "rt_sigreturn": return 15;
-    case "ioctl": return 16;
-    case "pread64": return 17;
-    case "pwrite64": return 18;
-    case "readv": return 19;
-    case "writev": return 20;
-    case "access": return 21;
-    case "pipe": return 22;
-    case "select": return 23;
-    case "sched_yield": return 24;
-    case "mremap": return 25;
-    case "madvise": return 28;
-    case "dup": return 32;
-    case "dup2": return 33;
-    case "nanosleep": return 35;
-    case "getpid": return 39;
-    case "sendfile": return 40;
-    case "socket": return 41;
-    case "connect": return 42;
-    case "accept": return 43;
-    case "sendto": return 44;
-    case "recvfrom": return 45;
-    case "sendmsg": return 46;
-    case "recvmsg": return 47;
-    case "shutdown": return 48;
-    case "bind": return 49;
-    case "listen": return 50;
-    case "getsockname": return 51;
-    case "getpeername": return 52;
-    case "socketpair": return 53;
-    case "setsockopt": return 54;
-    case "getsockopt": return 55;
-    case "clone": return 56;
-    case "fork": return 57;
-    case "vfork": return 58;
-    case "execve": return 59;
-    case "exit": return 60;
-    case "wait4": return 61;
-    case "kill": return 62;
-    case "uname": return 63;
-    case "fcntl": return 72;
-    case "fsync": return 74;
-    case "fdatasync": return 75;
-    case "truncate": return 76;
-    case "ftruncate": return 77;
-    case "getdents": return 78;
-    case "getcwd": return 79;
-    case "chdir": return 80;
-    case "rename": return 82;
-    case "mkdir": return 83;
-    case "rmdir": return 84;
-    case "creat": return 85;
-    case "link": return 86;
-    case "unlink": return 87;
-    case "symlink": return 88;
-    case "readlink": return 89;
-    case "chmod": return 90;
-    case "fchmod": return 91;
-    case "umask": return 95;
-    case "gettimeofday": return 96;
-    case "getrlimit": return 97;
-    case "getuid": return 102;
-    case "getgid": return 104;
-    case "geteuid": return 107;
-    case "getegid": return 108;
-    case "getppid": return 110;
-    case "statfs": return 137;
-    case "fstatfs": return 138;
-    case "prctl": return 157;
-    case "arch_prctl": return 158;
-    case "setrlimit": return 160;
-    case "gettid": return 186;
-    case "tkill": return 200;
-    case "futex": return 202;
-    case "epoll_create": return 213;
-    case "getdents64": return 217;
-    case "set_tid_address": return 218;
-    case "clock_gettime": return 228;
-    case "clock_getres": return 229;
-    case "clock_nanosleep": return 230;
-    case "exit_group": return 231;
-    case "epoll_wait": return 232;
-    case "epoll_ctl": return 233;
-    case "tgkill": return 234;
-    case "waitid": return 247;
-    case "openat": return 257;
-    case "mkdirat": return 258;
-    case "newfstatat": return 262;
-    case "unlinkat": return 263;
-    case "renameat": return 264;
-    case "linkat": return 265;
-    case "symlinkat": return 266;
-    case "readlinkat": return 267;
-    case "fchmodat": return 268;
-    case "faccessat": return 269;
-    case "pselect6": return 270;
-    case "ppoll": return 271;
-    case "set_robust_list": return 273;
-    case "splice": return 275;
-    case "utimensat": return 280;
-    case "epoll_pwait": return 281;
-    case "signalfd": return 282;
-    case "timerfd_create": return 283;
-    case "eventfd": return 284;
-    case "timerfd_settime": return 286;
-    case "timerfd_gettime": return 287;
-    case "accept4": return 288;
-    case "signalfd4": return 289;
-    case "eventfd2": return 290;
-    case "epoll_create1": return 291;
-    case "dup3": return 292;
-    case "pipe2": return 293;
-    case "recvmmsg": return 299;
-    case "prlimit64": return 302;
-    case "sendmmsg": return 307;
-    case "renameat2": return 316;
-    case "seccomp": return 317;
-    case "getrandom": return 318;
-    case "copy_file_range": return 326;
-    case "statx": return 332;
-    case "rseq": return 334;
-    case "clone3": return 435;
-    case "epoll_pwait2": return 441;
-    default: return null;
+/**
+ * Canonical Linux syscall name/number lookup tables derived directly from
+ * `LINUX_SYSCALL_CATALOG` (names and numbers only — deny, grant, memory-effect,
+ * blocking, lifetime, and control checks stay strictly separate).
+ */
+const X64_NR_BY_NAME: ReadonlyMap<string, number> = (() => {
+  const m = new Map<string, number>();
+  for (let i = 0; i < LINUX_SYSCALL_CATALOG.length; i++) {
+    const e = LINUX_SYSCALL_CATALOG[i]!;
+    if (e.x64Nr !== null) m.set(e.name, e.x64Nr);
   }
-}
+  return m;
+})();
 
-/** Canonical Linux x86-64 (`asm/unistd_64.h`) syscall number -> name table. */
-function x64SyscallNameForNumber(num: number): string | null {
-  switch (num) {
-    case 0: return "read";
-    case 1: return "write";
-    case 2: return "open";
-    case 3: return "close";
-    case 4: return "stat";
-    case 5: return "fstat";
-    case 6: return "lstat";
-    case 7: return "poll";
-    case 8: return "lseek";
-    case 9: return "mmap";
-    case 10: return "mprotect";
-    case 11: return "munmap";
-    case 12: return "brk";
-    case 13: return "rt_sigaction";
-    case 14: return "rt_sigprocmask";
-    case 15: return "rt_sigreturn";
-    case 16: return "ioctl";
-    case 17: return "pread64";
-    case 18: return "pwrite64";
-    case 19: return "readv";
-    case 20: return "writev";
-    case 21: return "access";
-    case 22: return "pipe";
-    case 23: return "select";
-    case 24: return "sched_yield";
-    case 25: return "mremap";
-    case 28: return "madvise";
-    case 32: return "dup";
-    case 33: return "dup2";
-    case 35: return "nanosleep";
-    case 39: return "getpid";
-    case 40: return "sendfile";
-    case 41: return "socket";
-    case 42: return "connect";
-    case 43: return "accept";
-    case 44: return "sendto";
-    case 45: return "recvfrom";
-    case 46: return "sendmsg";
-    case 47: return "recvmsg";
-    case 48: return "shutdown";
-    case 49: return "bind";
-    case 50: return "listen";
-    case 51: return "getsockname";
-    case 52: return "getpeername";
-    case 53: return "socketpair";
-    case 54: return "setsockopt";
-    case 55: return "getsockopt";
-    case 56: return "clone";
-    case 57: return "fork";
-    case 58: return "vfork";
-    case 59: return "execve";
-    case 60: return "exit";
-    case 61: return "wait4";
-    case 62: return "kill";
-    case 63: return "uname";
-    case 72: return "fcntl";
-    case 74: return "fsync";
-    case 75: return "fdatasync";
-    case 76: return "truncate";
-    case 77: return "ftruncate";
-    case 78: return "getdents";
-    case 79: return "getcwd";
-    case 80: return "chdir";
-    case 82: return "rename";
-    case 83: return "mkdir";
-    case 84: return "rmdir";
-    case 85: return "creat";
-    case 86: return "link";
-    case 87: return "unlink";
-    case 88: return "symlink";
-    case 89: return "readlink";
-    case 90: return "chmod";
-    case 91: return "fchmod";
-    case 95: return "umask";
-    case 96: return "gettimeofday";
-    case 97: return "getrlimit";
-    case 102: return "getuid";
-    case 104: return "getgid";
-    case 107: return "geteuid";
-    case 108: return "getegid";
-    case 110: return "getppid";
-    case 137: return "statfs";
-    case 138: return "fstatfs";
-    case 157: return "prctl";
-    case 158: return "arch_prctl";
-    case 160: return "setrlimit";
-    case 186: return "gettid";
-    case 200: return "tkill";
-    case 202: return "futex";
-    case 213: return "epoll_create";
-    case 217: return "getdents64";
-    case 218: return "set_tid_address";
-    case 228: return "clock_gettime";
-    case 229: return "clock_getres";
-    case 230: return "clock_nanosleep";
-    case 231: return "exit_group";
-    case 232: return "epoll_wait";
-    case 233: return "epoll_ctl";
-    case 234: return "tgkill";
-    case 247: return "waitid";
-    case 257: return "openat";
-    case 258: return "mkdirat";
-    case 262: return "newfstatat";
-    case 263: return "unlinkat";
-    case 264: return "renameat";
-    case 265: return "linkat";
-    case 266: return "symlinkat";
-    case 267: return "readlinkat";
-    case 268: return "fchmodat";
-    case 269: return "faccessat";
-    case 270: return "pselect6";
-    case 271: return "ppoll";
-    case 273: return "set_robust_list";
-    case 275: return "splice";
-    case 280: return "utimensat";
-    case 281: return "epoll_pwait";
-    case 282: return "signalfd";
-    case 283: return "timerfd_create";
-    case 284: return "eventfd";
-    case 286: return "timerfd_settime";
-    case 287: return "timerfd_gettime";
-    case 288: return "accept4";
-    case 289: return "signalfd4";
-    case 290: return "eventfd2";
-    case 291: return "epoll_create1";
-    case 292: return "dup3";
-    case 293: return "pipe2";
-    case 299: return "recvmmsg";
-    case 302: return "prlimit64";
-    case 307: return "sendmmsg";
-    case 316: return "renameat2";
-    case 317: return "seccomp";
-    case 318: return "getrandom";
-    case 326: return "copy_file_range";
-    case 332: return "statx";
-    case 334: return "rseq";
-    case 435: return "clone3";
-    case 441: return "epoll_pwait2";
-    default: return null;
+const X64_NAME_BY_NR: ReadonlyMap<number, string> = (() => {
+  const m = new Map<number, string>();
+  for (let i = 0; i < LINUX_SYSCALL_CATALOG.length; i++) {
+    const e = LINUX_SYSCALL_CATALOG[i]!;
+    if (e.x64Nr !== null) m.set(e.x64Nr, e.name);
   }
-}
+  return m;
+})();
 
-/** Canonical Linux AArch64 (`asm-generic/unistd.h`) syscall name -> number table. */
-function arm64SyscallNumberForName(name: string): number | null {
-  switch (name) {
-    case "getcwd": return 17;
-    case "eventfd2": return 19;
-    case "epoll_create1": return 20;
-    case "epoll_ctl": return 21;
-    case "epoll_pwait": return 22;
-    case "dup": return 23;
-    case "dup3": return 24;
-    case "fcntl": return 25;
-    case "ioctl": return 29;
-    case "mkdirat": return 34;
-    case "unlinkat": return 35;
-    case "symlinkat": return 36;
-    case "linkat": return 37;
-    case "renameat": return 38;
-    case "statfs": return 43;
-    case "fstatfs": return 44;
-    case "truncate": return 45;
-    case "ftruncate": return 46;
-    case "faccessat": return 48;
-    case "chdir": return 49;
-    case "fchmod": return 52;
-    case "fchmodat": return 53;
-    case "openat": return 56;
-    case "close": return 57;
-    case "pipe2": return 59;
-    case "getdents64": return 61;
-    case "lseek": return 62;
-    case "read": return 63;
-    case "write": return 64;
-    case "readv": return 65;
-    case "writev": return 66;
-    case "pread64": return 67;
-    case "pwrite64": return 68;
-    case "sendfile": return 71;
-    case "pselect6": return 72;
-    case "ppoll": return 73;
-    case "signalfd4": return 74;
-    case "splice": return 76;
-    case "readlinkat": return 78;
-    case "newfstatat": return 79;
-    case "fstat": return 80;
-    case "fsync": return 82;
-    case "fdatasync": return 83;
-    case "timerfd_create": return 85;
-    case "timerfd_settime": return 86;
-    case "timerfd_gettime": return 87;
-    case "utimensat": return 88;
-    case "exit": return 93;
-    case "exit_group": return 94;
-    case "waitid": return 95;
-    case "set_tid_address": return 96;
-    case "futex": return 98;
-    case "set_robust_list": return 99;
-    case "nanosleep": return 101;
-    case "clock_gettime": return 113;
-    case "clock_getres": return 114;
-    case "clock_nanosleep": return 115;
-    case "sched_yield": return 124;
-    case "kill": return 129;
-    case "tkill": return 130;
-    case "tgkill": return 131;
-    case "rt_sigaction": return 134;
-    case "rt_sigprocmask": return 135;
-    case "rt_sigreturn": return 139;
-    case "uname": return 160;
-    case "umask": return 166;
-    case "prctl": return 167;
-    case "gettimeofday": return 169;
-    case "getpid": return 172;
-    case "getppid": return 173;
-    case "getuid": return 174;
-    case "geteuid": return 175;
-    case "getgid": return 176;
-    case "getegid": return 177;
-    case "gettid": return 178;
-    case "socket": return 198;
-    case "socketpair": return 199;
-    case "bind": return 200;
-    case "listen": return 201;
-    case "accept": return 202;
-    case "connect": return 203;
-    case "getsockname": return 204;
-    case "getpeername": return 205;
-    case "sendto": return 206;
-    case "recvfrom": return 207;
-    case "setsockopt": return 208;
-    case "getsockopt": return 209;
-    case "shutdown": return 210;
-    case "sendmsg": return 211;
-    case "recvmsg": return 212;
-    case "brk": return 214;
-    case "munmap": return 215;
-    case "mremap": return 216;
-    case "clone": return 220;
-    case "execve": return 221;
-    case "mmap": return 222;
-    case "mprotect": return 226;
-    case "madvise": return 233;
-    case "accept4": return 242;
-    case "recvmmsg": return 243;
-    case "wait4": return 260;
-    case "prlimit64": return 261;
-    case "sendmmsg": return 269;
-    case "renameat2": return 276;
-    case "seccomp": return 277;
-    case "getrandom": return 278;
-    case "copy_file_range": return 285;
-    case "statx": return 291;
-    case "rseq": return 293;
-    case "clone3": return 435;
-    case "epoll_pwait2": return 441;
-    default: return null;
+const ARM64_NR_BY_NAME: ReadonlyMap<string, number> = (() => {
+  const m = new Map<string, number>();
+  for (let i = 0; i < LINUX_SYSCALL_CATALOG.length; i++) {
+    const e = LINUX_SYSCALL_CATALOG[i]!;
+    if (e.arm64Nr !== null) m.set(e.name, e.arm64Nr);
   }
-}
+  return m;
+})();
 
-/** Canonical Linux AArch64 (`asm-generic/unistd.h`) syscall number -> name table. */
-function arm64SyscallNameForNumber(num: number): string | null {
-  switch (num) {
-    case 17: return "getcwd";
-    case 19: return "eventfd2";
-    case 20: return "epoll_create1";
-    case 21: return "epoll_ctl";
-    case 22: return "epoll_pwait";
-    case 23: return "dup";
-    case 24: return "dup3";
-    case 25: return "fcntl";
-    case 29: return "ioctl";
-    case 34: return "mkdirat";
-    case 35: return "unlinkat";
-    case 36: return "symlinkat";
-    case 37: return "linkat";
-    case 38: return "renameat";
-    case 43: return "statfs";
-    case 44: return "fstatfs";
-    case 45: return "truncate";
-    case 46: return "ftruncate";
-    case 48: return "faccessat";
-    case 49: return "chdir";
-    case 52: return "fchmod";
-    case 53: return "fchmodat";
-    case 56: return "openat";
-    case 57: return "close";
-    case 59: return "pipe2";
-    case 61: return "getdents64";
-    case 62: return "lseek";
-    case 63: return "read";
-    case 64: return "write";
-    case 65: return "readv";
-    case 66: return "writev";
-    case 67: return "pread64";
-    case 68: return "pwrite64";
-    case 71: return "sendfile";
-    case 72: return "pselect6";
-    case 73: return "ppoll";
-    case 74: return "signalfd4";
-    case 76: return "splice";
-    case 78: return "readlinkat";
-    case 79: return "newfstatat";
-    case 80: return "fstat";
-    case 82: return "fsync";
-    case 83: return "fdatasync";
-    case 85: return "timerfd_create";
-    case 86: return "timerfd_settime";
-    case 87: return "timerfd_gettime";
-    case 88: return "utimensat";
-    case 93: return "exit";
-    case 94: return "exit_group";
-    case 95: return "waitid";
-    case 96: return "set_tid_address";
-    case 98: return "futex";
-    case 99: return "set_robust_list";
-    case 101: return "nanosleep";
-    case 113: return "clock_gettime";
-    case 114: return "clock_getres";
-    case 115: return "clock_nanosleep";
-    case 124: return "sched_yield";
-    case 129: return "kill";
-    case 130: return "tkill";
-    case 131: return "tgkill";
-    case 134: return "rt_sigaction";
-    case 135: return "rt_sigprocmask";
-    case 139: return "rt_sigreturn";
-    case 160: return "uname";
-    case 166: return "umask";
-    case 167: return "prctl";
-    case 169: return "gettimeofday";
-    case 172: return "getpid";
-    case 173: return "getppid";
-    case 174: return "getuid";
-    case 175: return "geteuid";
-    case 176: return "getgid";
-    case 177: return "getegid";
-    case 178: return "gettid";
-    case 198: return "socket";
-    case 199: return "socketpair";
-    case 200: return "bind";
-    case 201: return "listen";
-    case 202: return "accept";
-    case 203: return "connect";
-    case 204: return "getsockname";
-    case 205: return "getpeername";
-    case 206: return "sendto";
-    case 207: return "recvfrom";
-    case 208: return "setsockopt";
-    case 209: return "getsockopt";
-    case 210: return "shutdown";
-    case 211: return "sendmsg";
-    case 212: return "recvmsg";
-    case 214: return "brk";
-    case 215: return "munmap";
-    case 216: return "mremap";
-    case 220: return "clone";
-    case 221: return "execve";
-    case 222: return "mmap";
-    case 226: return "mprotect";
-    case 233: return "madvise";
-    case 242: return "accept4";
-    case 243: return "recvmmsg";
-    case 260: return "wait4";
-    case 261: return "prlimit64";
-    case 269: return "sendmmsg";
-    case 276: return "renameat2";
-    case 277: return "seccomp";
-    case 278: return "getrandom";
-    case 285: return "copy_file_range";
-    case 291: return "statx";
-    case 293: return "rseq";
-    case 435: return "clone3";
-    case 441: return "epoll_pwait2";
-    default: return null;
+const ARM64_NAME_BY_NR: ReadonlyMap<number, string> = (() => {
+  const m = new Map<number, string>();
+  for (let i = 0; i < LINUX_SYSCALL_CATALOG.length; i++) {
+    const e = LINUX_SYSCALL_CATALOG[i]!;
+    if (e.arm64Nr !== null) m.set(e.arm64Nr, e.name);
   }
-}
+  return m;
+})();
 
 export function linuxSyscallNumberForName(arch: ArchDescriptor, name: string): number | null {
   if (arch.id === "linux-x86_64") {
-    return x64SyscallNumberForName(name);
+    return X64_NR_BY_NAME.get(name) ?? null;
   }
   if (arch.id === "linux-aarch64") {
-    return arm64SyscallNumberForName(name);
+    return ARM64_NR_BY_NAME.get(name) ?? null;
   }
   return null;
 }
 
 export function linuxSyscallNameForNumber(arch: ArchDescriptor, num: number): string | null {
   if (arch.id === "linux-x86_64") {
-    return x64SyscallNameForNumber(num);
+    return X64_NAME_BY_NR.get(num) ?? null;
   }
   if (arch.id === "linux-aarch64") {
-    return arm64SyscallNameForNumber(num);
+    return ARM64_NAME_BY_NR.get(num) ?? null;
   }
   return null;
 }
@@ -1582,7 +1098,7 @@ function sigactionHandlerProblem(
         } else if (arch.id === "linux-aarch64") {
           if ((insn.opName === "str" || insn.opName === "stur") && insn.opClass === "mov" && insn.srcReg !== null) {
             val = evalLocalRegConst(arch, insn.srcReg, localConsts);
-          } else if (insn.opName === "stp" && insn.opClass === "mov") {
+          } else if ((insn.opName === "stp" || insn.opName === "stnp") && insn.opClass === "mov") {
             const regForAccess = m === 0 ? insn.srcReg : insn.srcReg2;
             if (regForAccess !== null) {
               val = evalLocalRegConst(arch, regForAccess, localConsts);
@@ -3399,7 +2915,124 @@ export type SyscallOffsetRange = {
 };
 
 /**
- * Memory-effect classification for a canonical Linux syscall during standalone leaf
+ * One synchronous flat-buffer guest-memory access operand of a Linux syscall.
+ *
+ * Every operand describes a bounded synchronous userspace read or write completed before
+ * the syscall returns — never nested pointer vectors (`iovec`/`msghdr`), retained pointers
+ * (`set_tid_address`/`set_robust_list`/`rseq`), mapping mutations (`mmap`/`mremap`), or
+ * context restoration (`rt_sigreturn`).
+ */
+export type SyscallMemOp =
+  | { readonly op: "read_ptr_len"; readonly ptrArg: number; readonly lenArg: number; readonly nullable?: boolean }
+  | { readonly op: "write_ptr_len"; readonly ptrArg: number; readonly lenArg: number; readonly nullable?: boolean }
+  | {
+      readonly op: "read_fixed";
+      readonly ptrArg: number;
+      readonly bytes: number;
+      readonly arm64Bytes?: number;
+      readonly nullable?: boolean;
+    }
+  | {
+      readonly op: "write_fixed";
+      readonly ptrArg: number;
+      readonly bytes: number;
+      readonly arm64Bytes?: number;
+      readonly nullable?: boolean;
+    }
+  | { readonly op: "read_cstr"; readonly ptrArg: number; readonly nullable?: boolean }
+  | { readonly op: "write_sockaddr_opt"; readonly addrArg: number; readonly lenPtrArg: number }
+  | {
+      readonly op: "read_setsockopt_allowlisted";
+      readonly levelArg: number;
+      readonly optnameArg: number;
+      readonly optvalArg: number;
+      readonly optlenArg: number;
+    };
+
+/**
+ * Closed allowlist of Linux `setsockopt(fd, level, optname, optval, optlen)` options whose
+ * `optval` payload is strictly a flat value (integer, `struct linger`, or `struct timeval`)
+ * containing zero nested pointers on Linux x86-64 and AArch64 (`asm-generic/socket.h`).
+ *
+ * Options carrying nested pointers (e.g. `SOL_SOCKET` / `SO_ATTACH_FILTER = 26`,
+ * `SO_ATTACH_BPF = 50`, `SO_ATTACH_REUSEPORT_CBPF = 51`, `SO_ATTACH_REUSEPORT_EBPF = 52`),
+ * C-string payloads (`SO_BINDTODEVICE = 25`), or any unlisted `(level, optname)` pair are
+ * refused fail-closed.
+ */
+export function isPointerFreeSetsockoptOption(level: number, optname: number): boolean {
+  // SOL_SOCKET (1)
+  if (level === 1) {
+    switch (optname) {
+      case 2: // SO_REUSEADDR (int)
+      case 6: // SO_BROADCAST (int)
+      case 7: // SO_SNDBUF (int)
+      case 8: // SO_RCVBUF (int)
+      case 9: // SO_KEEPALIVE (int)
+      case 10: // SO_OOBINLINE (int)
+      case 13: // SO_LINGER (struct linger)
+      case 15: // SO_REUSEPORT (int)
+      case 18: // SO_RCVLOWAT (int)
+      case 19: // SO_SNDLOWAT (int)
+      case 20: // SO_RCVTIMEO_OLD (struct timeval)
+      case 21: // SO_SNDTIMEO_OLD (struct timeval)
+      case 29: // SO_TIMESTAMP_OLD (int)
+      case 66: // SO_RCVTIMEO_NEW (struct __kernel_sock_timeval)
+      case 67: // SO_SNDTIMEO_NEW (struct __kernel_sock_timeval)
+        return true;
+      default:
+        return false;
+    }
+  }
+  // IPPROTO_IP (0)
+  if (level === 0) {
+    switch (optname) {
+      case 1: // IP_TOS (int)
+      case 2: // IP_TTL (int)
+      case 8: // IP_PKTINFO (int)
+      case 11: // IP_RECVERR (int)
+      case 33: // IP_MULTICAST_TTL (int / uchar)
+      case 34: // IP_MULTICAST_LOOP (int / uchar)
+        return true;
+      default:
+        return false;
+    }
+  }
+  // IPPROTO_TCP (6)
+  if (level === 6) {
+    switch (optname) {
+      case 1: // TCP_NODELAY (int)
+      case 2: // TCP_MAXSEG (int)
+      case 3: // TCP_CORK (int)
+      case 4: // TCP_KEEPIDLE (int)
+      case 5: // TCP_KEEPINTVL (int)
+      case 6: // TCP_KEEPCNT (int)
+      case 7: // TCP_SYNCNT (int)
+      case 8: // TCP_LINGER2 (int)
+      case 9: // TCP_DEFER_ACCEPT (int)
+      case 12: // TCP_QUICKACK (int)
+      case 18: // TCP_USER_TIMEOUT (int)
+        return true;
+      default:
+        return false;
+    }
+  }
+  // IPPROTO_IPV6 (41)
+  if (level === 41) {
+    switch (optname) {
+      case 16: // IPV6_UNICAST_HOPS (int)
+      case 26: // IPV6_V6ONLY (int; safe only at IPPROTO_IPV6, never SOL_SOCKET)
+      case 49: // IPV6_RECVPKTINFO (int)
+      case 67: // IPV6_TCLASS (int)
+        return true;
+      default:
+        return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Memory-effect classification for a canonical Linux syscall during leaf/range
  * verification. Any syscall outside the explicit table classifies as `"unknown"` and
  * is refused fail-closed.
  */
@@ -3407,6 +3040,22 @@ export type SyscallMemoryEffect =
   | { readonly kind: "no_mem" }
   | { readonly kind: "read_buf_len"; readonly bufArg: number; readonly lenArg: number }
   | { readonly kind: "write_buf_len"; readonly bufArg: number; readonly lenArg: number }
+  | {
+      readonly kind: "read_fixed";
+      readonly ptrArg: number;
+      readonly bytes: number;
+      readonly arm64Bytes?: number;
+      readonly nullable?: boolean;
+    }
+  | {
+      readonly kind: "write_fixed";
+      readonly ptrArg: number;
+      readonly bytes: number;
+      readonly arm64Bytes?: number;
+      readonly nullable?: boolean;
+    }
+  | { readonly kind: "read_cstr"; readonly ptrArg: number; readonly nullable?: boolean }
+  | { readonly kind: "flat_mem"; readonly ops: readonly SyscallMemOp[] }
   | { readonly kind: "unproven_mem" }
   | { readonly kind: "unknown" };
 
@@ -3415,14 +3064,22 @@ export type SyscallMemoryEffect =
  *
  * - `"no_mem"`: pure scalar syscall that never reads or writes guest userspace memory
  *   (e.g. `exit_group`, `close`, `getpid`, `lseek`).
- * - `"read_buf_len"`: reads only `[arg[bufArg], arg[bufArg] + arg[lenArg])`; standalone
- *   verification requires proving that span in bounds inside a readable declared region.
- * - `"write_buf_len"`: writes only `[arg[bufArg], arg[bufArg] + arg[lenArg])`; standalone
- *   verification requires proving that span in bounds inside a writable declared region.
- * - `"unproven_mem"`: touches guest memory via structs, paths, iovecs, or out-params whose
- *   bounds cannot be proved in a declared region by standalone verification; refused fail-closed.
- * - `"unknown"`: address-space, signal, polymorphic, or unmodeled syscalls (`mmap`, `mprotect`,
- *   `ioctl`, `prctl`, `clone`, `execve`, etc.); refused fail-closed.
+ * - `"read_buf_len"`: reads only `[arg[bufArg], arg[bufArg] + arg[lenArg])`; verification
+ *   requires proving that span in bounds inside a readable declared region.
+ * - `"write_buf_len"`: writes only `[arg[bufArg], arg[bufArg] + arg[lenArg])`; verification
+ *   requires proving that span in bounds inside a writable declared region.
+ * - `"read_fixed"` / `"write_fixed"`: reads or writes a fixed-size ABI struct at `arg[ptrArg]`
+ *   (arch-aware when x86-64 and AArch64 struct sizes differ, e.g. `struct stat` = 144 vs 128).
+ * - `"read_cstr"`: reads a NUL-terminated pathname at `arg[ptrArg]`; requires a proven NUL byte
+ *   within `PATH_MAX` (4096 bytes) in verified read-only `.rodata` or `>= 4096` proven readable
+ *   bytes in a declared region.
+ * - `"flat_mem"`: conjunction of synchronous flat-buffer `SyscallMemOp` checks proved together.
+ * - `"unproven_mem"`: touches guest memory via nested vectors (`readv`/`writev`/`*msg`),
+ *   variable-length struct arrays (`poll`/`epoll_wait`), `futex`, or unmodeled out-params;
+ *   refused fail-closed.
+ * - `"unknown"`: address-space (`mmap`/`mremap`/`mprotect`), signal (`rt_sigreturn`/`rt_sigaction`),
+ *   retained-pointer (`set_tid_address`/`set_robust_list`/`rseq`), polymorphic (`ioctl`/`prctl`/`fcntl`),
+ *   thread-spawning (`clone`), or permanently forbidden syscalls; refused fail-closed.
  */
 export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
   switch (name) {
@@ -3438,6 +3095,7 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
     case "shutdown":
     case "fchmod":
     case "ftruncate":
+    case "fadvise64":
     case "getpid":
     case "getppid":
     case "getuid":
@@ -3459,7 +3117,23 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
 
     case "write":
     case "pwrite64":
+    case "bind":
+    case "connect":
       return { kind: "read_buf_len", bufArg: 1, lenArg: 2 };
+
+    case "setsockopt":
+      return {
+        kind: "flat_mem",
+        ops: [
+          {
+            op: "read_setsockopt_allowlisted",
+            levelArg: 1,
+            optnameArg: 2,
+            optvalArg: 3,
+            optlenArg: 4,
+          },
+        ],
+      };
 
     case "read":
     case "pread64":
@@ -3471,60 +3145,210 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
     case "getcwd":
       return { kind: "write_buf_len", bufArg: 0, lenArg: 1 };
 
-    case "writev":
-    case "sendto":
-    case "sendmsg":
+    // Synchronous single C-string pathname reads
     case "open":
-    case "openat":
     case "creat":
     case "access":
-    case "faccessat":
     case "chdir":
     case "mkdir":
-    case "mkdirat":
     case "rmdir":
     case "unlink":
-    case "unlinkat":
-    case "rename":
-    case "renameat":
-    case "renameat2":
-    case "link":
-    case "linkat":
-    case "symlink":
-    case "symlinkat":
     case "chmod":
-    case "fchmodat":
     case "truncate":
-    case "utimensat":
-    case "bind":
-    case "connect":
-    case "setsockopt":
-    case "epoll_ctl":
-    case "signalfd":
-    case "signalfd4":
-    case "readlink":
-    case "readlinkat":
-    case "gettimeofday":
-    case "clock_gettime":
-    case "clock_getres":
-    case "nanosleep":
-    case "clock_nanosleep":
-    case "sendmmsg":
-    case "recvfrom":
-    case "recvmsg":
-    case "recvmmsg":
-    case "readv":
-    case "stat":
+      return { kind: "read_cstr", ptrArg: 0 };
+
+    case "openat":
+    case "faccessat":
+    case "faccessat2":
+    case "mkdirat":
+    case "unlinkat":
+    case "fchmodat":
+      return { kind: "read_cstr", ptrArg: 1 };
+
+    // Synchronous fixed-size struct writes
     case "fstat":
-    case "lstat":
-    case "newfstatat":
-    case "statx":
-    case "statfs":
-    case "fstatfs":
-    case "uname":
+      return { kind: "write_fixed", ptrArg: 1, bytes: 144, arm64Bytes: 128 };
+    case "clock_gettime":
+      return { kind: "write_fixed", ptrArg: 1, bytes: 16 };
+    case "clock_getres":
+      return { kind: "write_fixed", ptrArg: 1, bytes: 16, nullable: true };
     case "pipe":
     case "pipe2":
+      return { kind: "write_fixed", ptrArg: 0, bytes: 8 };
     case "socketpair":
+      return { kind: "write_fixed", ptrArg: 3, bytes: 8 };
+    case "uname":
+      return { kind: "write_fixed", ptrArg: 0, bytes: 390 };
+    case "fstatfs":
+      return { kind: "write_fixed", ptrArg: 1, bytes: 120 };
+    case "timerfd_gettime":
+      return { kind: "write_fixed", ptrArg: 1, bytes: 32 };
+    case "getrlimit":
+      return { kind: "write_fixed", ptrArg: 1, bytes: 16 };
+    case "sysinfo":
+      return { kind: "write_fixed", ptrArg: 0, bytes: 112 };
+    case "sendfile":
+      return { kind: "write_fixed", ptrArg: 2, bytes: 8, nullable: true };
+
+    // Synchronous fixed-size struct reads
+    case "epoll_ctl":
+      return { kind: "read_fixed", ptrArg: 3, bytes: 12, arm64Bytes: 16, nullable: true };
+    case "setrlimit":
+      return { kind: "read_fixed", ptrArg: 1, bytes: 16 };
+
+    // Synchronous multi-operand flat-buffer syscalls
+    case "stat":
+    case "lstat":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "read_cstr", ptrArg: 0 },
+          { op: "write_fixed", ptrArg: 1, bytes: 144, arm64Bytes: 128 },
+        ],
+      };
+    case "newfstatat":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "read_cstr", ptrArg: 1 },
+          { op: "write_fixed", ptrArg: 2, bytes: 144, arm64Bytes: 128 },
+        ],
+      };
+    case "statx":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "read_cstr", ptrArg: 1 },
+          { op: "write_fixed", ptrArg: 4, bytes: 256 },
+        ],
+      };
+    case "statfs":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "read_cstr", ptrArg: 0 },
+          { op: "write_fixed", ptrArg: 1, bytes: 120 },
+        ],
+      };
+    case "nanosleep":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "read_fixed", ptrArg: 0, bytes: 16 },
+          { op: "write_fixed", ptrArg: 1, bytes: 16, nullable: true },
+        ],
+      };
+    case "clock_nanosleep":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "read_fixed", ptrArg: 2, bytes: 16 },
+          { op: "write_fixed", ptrArg: 3, bytes: 16, nullable: true },
+        ],
+      };
+    case "gettimeofday":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "write_fixed", ptrArg: 0, bytes: 16, nullable: true },
+          { op: "write_fixed", ptrArg: 1, bytes: 8, nullable: true },
+        ],
+      };
+    case "timerfd_settime":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "read_fixed", ptrArg: 2, bytes: 32 },
+          { op: "write_fixed", ptrArg: 3, bytes: 32, nullable: true },
+        ],
+      };
+    case "prlimit64":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "read_fixed", ptrArg: 2, bytes: 16, nullable: true },
+          { op: "write_fixed", ptrArg: 3, bytes: 16, nullable: true },
+        ],
+      };
+    case "sendto":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "read_ptr_len", ptrArg: 1, lenArg: 2 },
+          { op: "read_ptr_len", ptrArg: 4, lenArg: 5, nullable: true },
+        ],
+      };
+    case "recvfrom":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "write_ptr_len", ptrArg: 1, lenArg: 2 },
+          { op: "write_sockaddr_opt", addrArg: 4, lenPtrArg: 5 },
+        ],
+      };
+    case "readlink":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "read_cstr", ptrArg: 0 },
+          { op: "write_ptr_len", ptrArg: 1, lenArg: 2 },
+        ],
+      };
+    case "readlinkat":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "read_cstr", ptrArg: 1 },
+          { op: "write_ptr_len", ptrArg: 2, lenArg: 3 },
+        ],
+      };
+    case "rename":
+    case "link":
+    case "symlink":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "read_cstr", ptrArg: 0 },
+          { op: "read_cstr", ptrArg: 1 },
+        ],
+      };
+    case "renameat":
+    case "renameat2":
+    case "linkat":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "read_cstr", ptrArg: 1 },
+          { op: "read_cstr", ptrArg: 3 },
+        ],
+      };
+    case "symlinkat":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "read_cstr", ptrArg: 0 },
+          { op: "read_cstr", ptrArg: 2 },
+        ],
+      };
+    case "utimensat":
+      return {
+        kind: "flat_mem",
+        ops: [
+          { op: "read_cstr", ptrArg: 1, nullable: true },
+          { op: "read_fixed", ptrArg: 2, bytes: 32, nullable: true },
+        ],
+      };
+
+    // Kept explicitly refused (`unproven_mem`) until effect-specific proofs exist:
+    // nested vectors (`readv`/`writev`/`*msg`), futex, variable-length arrays, in-out option lengths.
+    case "writev":
+    case "readv":
+    case "sendmsg":
+    case "recvmsg":
+    case "sendmmsg":
+    case "recvmmsg":
+    case "signalfd":
+    case "signalfd4":
     case "accept":
     case "accept4":
     case "getsockname":
@@ -3537,15 +3361,10 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
     case "epoll_wait":
     case "epoll_pwait":
     case "epoll_pwait2":
-    case "getrlimit":
-    case "setrlimit":
-    case "prlimit64":
-    case "timerfd_settime":
-    case "timerfd_gettime":
-    case "sendfile":
     case "splice":
     case "copy_file_range":
     case "futex":
+    case "sched_getaffinity":
       return { kind: "unproven_mem" };
 
     default:

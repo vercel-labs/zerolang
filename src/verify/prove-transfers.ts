@@ -29,7 +29,7 @@ function bv64Prelude(decls: readonly string[], body: readonly string[]): string 
   ].join("\n") + "\n";
 }
 
-/** Returns all 72 `QF_BV`/`QF_NIA` soundness verification conditions for abstract transfer proofs. */
+/** Returns all 78 `QF_BV`/`QF_NIA` soundness verification conditions for abstract transfer proofs. */
 export function buildTransferSoundnessVcs(): TransferVc[] {
   return [
     {
@@ -1318,6 +1318,144 @@ export function buildTransferSoundnessVcs(): TransferVc[] {
           "(assert (bvule (bvadd off rcx) len))",
           "(assert (bvult k rcx))",
           "(assert (bvuge byteOff len))",
+        ],
+      ),
+    },
+    {
+      id: "and64_rounding_4096",
+      category: "transfer",
+      description: "andMaskRounding for power-of-two alignments up to 4096 proves (a & -A) <= aHi, (a & -A) >= max(0, aLo - (A - 1)), and ((a & -A) & (A - 1)) == 0",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const a (_ BitVec 64))",
+          "(declare-const aLo (_ BitVec 64))",
+          "(declare-const aHi (_ BitVec 64))",
+          "(declare-const align (_ BitVec 64))",
+          "(define-fun mask () (_ BitVec 64) (bvneg align))",
+          "(define-fun remMask () (_ BitVec 64) (bvsub align #x0000000000000001))",
+          "(define-fun res () (_ BitVec 64) (bvand a mask))",
+          "(define-fun outLo () (_ BitVec 64) (ite (bvuge aLo remMask) (bvsub aLo remMask) #x0000000000000000))",
+        ],
+        [
+          "(assert (or (= align #x0000000000000002) (= align #x0000000000000004) (= align #x0000000000000008) (= align #x0000000000000010) (= align #x0000000000000020) (= align #x0000000000000040) (= align #x0000000000000080) (= align #x0000000000000100) (= align #x0000000000000200) (= align #x0000000000000400) (= align #x0000000000000800) (= align #x0000000000001000)))",
+          "(assert (bvule aLo a))",
+          "(assert (bvule a aHi))",
+          `(assert (bvule aHi ${MAX_TRACKED_HEX}))`,
+          "(assert (not (and (bvule outLo res) (bvule res aHi) (= (bvand res remMask) #x0000000000000000))))",
+        ],
+      ),
+    },
+    {
+      id: "test_mask_align_4096",
+      category: "assume",
+      description: "testing low-32/64-bit (x & (A - 1)) == 0 for power-of-two A up to 4096 proves full 64-bit A-byte alignment",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const x (_ BitVec 64))",
+          "(declare-const align (_ BitVec 64))",
+          "(define-fun remMask () (_ BitVec 64) (bvsub align #x0000000000000001))",
+          "(define-fun low32 () (_ BitVec 64) (bvand x #x00000000ffffffff))",
+        ],
+        [
+          "(assert (or (= align #x0000000000000002) (= align #x0000000000000004) (= align #x0000000000000008) (= align #x0000000000000010) (= align #x0000000000000020) (= align #x0000000000000040) (= align #x0000000000000080) (= align #x0000000000000100) (= align #x0000000000000200) (= align #x0000000000000400) (= align #x0000000000000800) (= align #x0000000000001000)))",
+          "(assert (= (bvand low32 remMask) #x0000000000000000))",
+          "(assert (not (= (bvand x remMask) #x0000000000000000)))",
+        ],
+      ),
+    },
+    {
+      id: "frame_dynamic_align_slack_and_align",
+      category: "transfer",
+      description: "for 8B-aligned rsp_pre and A in {16, 32, 64}, rsp_aligned = rsp_pre & -A is A-byte aligned and consumes at most A - 8 bytes of slack",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const rspPre (_ BitVec 64))",
+          "(declare-const align (_ BitVec 64))",
+          "(define-fun mask () (_ BitVec 64) (bvneg align))",
+          "(define-fun remMask () (_ BitVec 64) (bvsub align #x0000000000000001))",
+          "(define-fun rspAligned () (_ BitVec 64) (bvand rspPre mask))",
+          "(define-fun slackMax () (_ BitVec 64) (bvsub align #x0000000000000008))",
+        ],
+        [
+          "(assert (or (= align #x0000000000000010) (= align #x0000000000000020) (= align #x0000000000000040)))",
+          "(assert (= (bvand rspPre #x0000000000000007) #x0000000000000000))",
+          "(assert (bvuge rspPre #x0000000000000040))",
+          "(assert (not (and (bvule rspAligned rspPre) (bvule (bvsub rspPre rspAligned) slackMax) (= (bvand rspAligned remMask) #x0000000000000000))))",
+        ],
+      ),
+    },
+    {
+      id: "frame_dynamic_align_subframe_isolation",
+      category: "transfer",
+      description: "access [rsp_cur + disp] of width w inside [0, K] below rsp_aligned stays strictly below rsp_pre and preserves A-byte alignment when A divides (disp - K)",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const rspPre (_ BitVec 64))",
+          "(declare-const align (_ BitVec 64))",
+          "(declare-const K (_ BitVec 64))",
+          "(declare-const disp (_ BitVec 64))",
+          "(declare-const w (_ BitVec 64))",
+          "(declare-const b (_ BitVec 64))",
+          "(define-fun remMask () (_ BitVec 64) (bvsub align #x0000000000000001))",
+          "(define-fun rspAligned () (_ BitVec 64) (bvand rspPre (bvneg align)))",
+          "(define-fun rspCur () (_ BitVec 64) (bvsub rspAligned K))",
+          "(define-fun addr () (_ BitVec 64) (bvadd rspCur disp))",
+          "(define-fun byteAddr () (_ BitVec 64) (bvadd addr b))",
+        ],
+        [
+          "(assert (or (= align #x0000000000000010) (= align #x0000000000000020) (= align #x0000000000000040)))",
+          "(assert (= (bvand rspPre #x0000000000000007) #x0000000000000000))",
+          `(assert (bvule K ${MAX_TRACKED_HEX}))`,
+          "(assert (bvuge rspPre (bvadd K #x0000000000000040)))",
+          "(assert (bvuge w #x0000000000000001))",
+          "(assert (bvule w #x0000000000000040))",
+          "(assert (bvule (bvadd disp w) K))",
+          "(assert (bvule disp (bvadd disp w)))",
+          "(assert (bvult b w))",
+          "(assert (= (bvand (bvsub disp K) remMask) #x0000000000000000))",
+          "(assert (not (and (bvuge byteAddr rspCur) (bvult byteAddr rspAligned) (bvult byteAddr rspPre) (= (bvand addr remMask) #x0000000000000000))))",
+        ],
+      ),
+    },
+    {
+      id: "neg_frame_dynamic_align_slack_undercharge",
+      category: "negative-control",
+      description: "negative control: charging only A - 16 slack for and rsp, -32 on 8B-aligned rsp_pre undercharges true slack (must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const rspPre (_ BitVec 64))",
+          "(define-fun rspAligned () (_ BitVec 64) (bvand rspPre (bvneg #x0000000000000020)))",
+        ],
+        [
+          "(assert (= (bvand rspPre #x0000000000000007) #x0000000000000000))",
+          "(assert (bvuge rspPre #x0000000000000040))",
+          "(assert (bvugt (bvsub rspPre rspAligned) #x0000000000000010))",
+        ],
+      ),
+    },
+    {
+      id: "neg_frame_dynamic_align_above_base_hits_saved",
+      category: "negative-control",
+      description: "negative control: reading [rsp_cur + K] above rsp_aligned hits pre-alignment rsp_pre when alignment slack is 0 (must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const rspPre (_ BitVec 64))",
+          "(declare-const K (_ BitVec 64))",
+          "(define-fun rspAligned () (_ BitVec 64) (bvand rspPre (bvneg #x0000000000000020)))",
+          "(define-fun rspCur () (_ BitVec 64) (bvsub rspAligned K))",
+          "(define-fun addr () (_ BitVec 64) (bvadd rspCur K))",
+        ],
+        [
+          "(assert (= (bvand rspPre #x0000000000000007) #x0000000000000000))",
+          "(assert (bvuge rspPre #x0000000000000100))",
+          "(assert (= K #x0000000000000020))",
+          "(assert (= addr rspPre))",
         ],
       ),
     },

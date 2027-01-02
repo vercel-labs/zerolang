@@ -1366,4 +1366,7 @@ export function restoreX64StringPreservedWalks(
 
 function clobberStringSpills(state: FlowState): void {
   clobberAllSpillSlots(state.frame.slots);
+  if (state.frame.dynamicAlign !== undefined) {
+    clobberAllSpillSlots(state.frame.dynamicAlign.slots);
+  }
 }

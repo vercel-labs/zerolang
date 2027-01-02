@@ -26,11 +26,14 @@ import {
   resolveExecutionPolicy,
 } from "../src/verify/syscall-catalog.ts";
 import {
+  MAX_ALLOWED_SYSCALLS,
   classifySyscallMemoryEffect,
   linuxSyscallNameForNumber,
   linuxSyscallNumberForName,
   validateAllowedSyscalls,
 } from "../src/verify/syscalls.ts";
+import { SYSCALL_RELATIONAL_SPECS } from "../src/verify/syscall-contracts.ts";
+import { parseStandaloneAllowSyscalls } from "../src/verify/elf-project.ts";
 import { ROOT, runCli } from "./harness.ts";
 
 function extractCStringList(source: string, arrayName: string): string[] {
@@ -79,33 +82,46 @@ test("canonical catalog integrity: exact 52 forbidden names, unique entries, and
   }
 });
 
-test("verifier table & classifySyscallMemoryEffect parity with LINUX_SYSCALL_CATALOG", () => {
+test("verifier table, classifySyscallMemoryEffect, and SYSCALL_RELATIONAL_SPECS parity with LINUX_SYSCALL_CATALOG", () => {
   const syscallsSrc = readFileSync(join(ROOT, "src", "verify", "syscalls.ts"), "utf8");
-  const extractCases = (fnName: string): Map<string, number> => {
-    const start = syscallsSrc.indexOf("function " + fnName);
-    const end = syscallsSrc.indexOf("\n}\n", start);
-    const out = new Map<string, number>();
-    for (const m of syscallsSrc.slice(start, end).matchAll(/case "([^"]+)": return (\d+);/g)) {
-      out.set(m[1]!, Number(m[2]!));
-    }
-    return out;
-  };
-  const x64Map = extractCases("x64SyscallNumberForName");
-  const arm64Map = extractCases("arm64SyscallNumberForName");
 
-  for (const [name, nr] of x64Map) {
-    const rec = lookupSyscallCatalog(name);
-    assert.ok(rec !== null, `verifier x86-64 syscall ${name} missing from LINUX_SYSCALL_CATALOG`);
-    assert.equal(rec.x64Nr, nr, `x86-64 nr mismatch for ${name}`);
-    assert.equal(linuxSyscallNumberForName(X86_64_ARCH, name), nr);
-    assert.equal(linuxSyscallNameForNumber(X86_64_ARCH, nr), name);
+  // Full bidirectional name/number parity with LINUX_SYSCALL_CATALOG for both architectures.
+  assert.equal(MAX_ALLOWED_SYSCALLS, 256);
+  for (const entry of LINUX_SYSCALL_CATALOG) {
+    assert.equal(
+      linuxSyscallNumberForName(X86_64_ARCH, entry.name),
+      entry.x64Nr,
+      `x86-64 nr mismatch for ${entry.name}`,
+    );
+    if (entry.x64Nr !== null) {
+      assert.equal(
+        linuxSyscallNameForNumber(X86_64_ARCH, entry.x64Nr),
+        entry.name,
+        `x86-64 reverse lookup mismatch for nr ${entry.x64Nr}`,
+      );
+    }
+    assert.equal(
+      linuxSyscallNumberForName(AARCH64_ARCH, entry.name),
+      entry.arm64Nr,
+      `arm64 nr mismatch for ${entry.name}`,
+    );
+    if (entry.arm64Nr !== null) {
+      assert.equal(
+        linuxSyscallNameForNumber(AARCH64_ARCH, entry.arm64Nr),
+        entry.name,
+        `arm64 reverse lookup mismatch for nr ${entry.arm64Nr}`,
+      );
+    }
   }
-  for (const [name, nr] of arm64Map) {
+
+  // Previously missing catalog syscalls are now resolved cleanly by name and number,
+  // while still keeping their memory-effect / deny checks strictly separate.
+  for (const name of ["mincore", "sysinfo", "sigaltstack", "mlock", "restart_syscall", "fadvise64", "faccessat2", "sched_getaffinity"]) {
     const rec = lookupSyscallCatalog(name);
-    assert.ok(rec !== null, `verifier arm64 syscall ${name} missing from LINUX_SYSCALL_CATALOG`);
-    assert.equal(rec.arm64Nr, nr, `arm64 nr mismatch for ${name}`);
-    assert.equal(linuxSyscallNumberForName(AARCH64_ARCH, name), nr);
-    assert.equal(linuxSyscallNameForNumber(AARCH64_ARCH, nr), name);
+    assert.ok(rec !== null && rec.x64Nr !== null, `${name} must exist in catalog`);
+    assert.equal(linuxSyscallNumberForName(X86_64_ARCH, name), rec.x64Nr);
+    assert.equal(linuxSyscallNameForNumber(X86_64_ARCH, rec.x64Nr), name);
+    assert.equal(validateAllowedSyscalls([name], X86_64_ARCH).ok, true);
   }
 
   // Every permanently forbidden syscall must classify as "unknown" (fail-closed) in classifySyscallMemoryEffect.
@@ -122,6 +138,37 @@ test("verifier table & classifySyscallMemoryEffect parity with LINUX_SYSCALL_CAT
     assert.ok(rec !== null, `classifySyscallMemoryEffect case ${name} missing from LINUX_SYSCALL_CATALOG`);
     assert.equal(isPermanentlyForbiddenSyscall(name), false, `classifySyscallMemoryEffect must not model forbidden ${name}`);
   }
+
+  // Kept explicitly refused in classifySyscallMemoryEffect until effect-specific proofs exist.
+  for (const unmodeled of ["rt_sigreturn", "mremap", "set_tid_address", "set_robust_list", "rseq", "sigaltstack", "ioctl", "prctl", "fcntl", "mmap", "mprotect", "munmap", "clone"]) {
+    assert.equal(classifySyscallMemoryEffect(unmodeled).kind, "unknown", `${unmodeled} must remain unknown`);
+  }
+  for (const unproven of ["readv", "writev", "futex", "sendmsg", "recvmsg", "sendmmsg", "recvmmsg"]) {
+    assert.equal(classifySyscallMemoryEffect(unproven).kind, "unproven_mem", `${unproven} must remain unproven_mem`);
+  }
+
+  // Every row in SYSCALL_RELATIONAL_SPECS beyond the 6 explicit special policy-checked syscalls
+  // MUST be paired with a proved synchronous memory effect in classifySyscallMemoryEffect.
+  const specialPolicyRows = new Set(["mmap", "munmap", "mprotect", "clone", "futex", "seccomp"]);
+  for (const [name, spec] of Object.entries(SYSCALL_RELATIONAL_SPECS)) {
+    assert.equal(spec.name, name);
+    const rec = lookupSyscallCatalog(name);
+    assert.ok(rec !== null, `SYSCALL_RELATIONAL_SPECS entry ${name} missing from LINUX_SYSCALL_CATALOG`);
+    assert.equal(isPermanentlyForbiddenSyscall(name), false, `SYSCALL_RELATIONAL_SPECS must not include forbidden ${name}`);
+    if (!specialPolicyRows.has(name)) {
+      const eff = classifySyscallMemoryEffect(name);
+      assert.notEqual(eff.kind, "unknown", `SYSCALL_RELATIONAL_SPECS entry ${name} lacks proved memory effect (got unknown)`);
+      assert.notEqual(eff.kind, "unproven_mem", `SYSCALL_RELATIONAL_SPECS entry ${name} lacks proved memory effect (got unproven_mem)`);
+    }
+  }
+
+  // Standalone parseStandaloneAllowSyscalls keeps default elf-static ceiling fail-closed
+  // and admits higher tiers only with explicit operator grants (never forbidden syscalls).
+  assert.equal(parseStandaloneAllowSyscalls("socket", "linux-x86_64").ok, false);
+  assert.equal(parseStandaloneAllowSyscalls("socket,sendto,recvfrom", "linux-x86_64", ["net"]).ok, true);
+  assert.equal(parseStandaloneAllowSyscalls("pipe2", "linux-aarch64").ok, false);
+  assert.equal(parseStandaloneAllowSyscalls("pipe2", "linux-aarch64", ["ipc"]).ok, true);
+  assert.equal(parseStandaloneAllowSyscalls("execve", "linux-x86_64", ["core-ext", "fs-ro", "fs-rw", "ipc", "threads", "net"]).ok, false);
 });
 
 test("native/guest-exec.c and src/arm64/emu/syscall.ts parity with LINUX_SYSCALL_CATALOG", () => {

@@ -34,7 +34,7 @@ import {
 import type { CallDiagnostic, Violation } from "./cfg.ts";
 import { checkTailCallContractCompat, intParamClampedMax } from "./contract-check.ts";
 import type { JumpTableContext } from "./jump-tables.ts";
-import { DEFAULT_ARCH, archById, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import {
   MAX_TRACKED,
@@ -47,6 +47,7 @@ import {
   isPtr,
   isSInt,
   isSyntheticRoRegionId,
+  markSimdRegDirty,
   markWritten,
   normalizeState,
   ptrBases,
@@ -62,7 +63,7 @@ import {
   type RegVal,
   type RegionState,
 } from "./domain.ts";
-import { arm64ProfileById } from "./isa-arm64.ts";
+import { ARM64_CALLEE_SAVED_SIMD, arm64ProfileById } from "./isa-arm64.ts";
 import { REG64, profileById, type LeafProfile } from "./isa-profile.ts";
 import { recursiveCycleParticipants } from "./recursion.ts";
 
@@ -1025,6 +1026,39 @@ function applyContractCall(
   // 2. Stack balance, budget, and alignment check
   const calleeChainStack = cumulativeCalleeStackBytes(target, callSiteEnv?.callCtx ?? null);
   if (isTailCall) {
+    if (state.frame.dirtySimdRegs !== undefined && state.frame.dirtySimdRegs.length > 0) {
+      const reg = state.frame.dirtySimdRegs[0] as string;
+      const code = arch.id === "linux-aarch64" ? "stack-imbalance" : "abi-violation";
+      return {
+        ok: false,
+        violation: badCall(
+          code,
+          insn,
+          `callee-saved SIMD register ${reg}`,
+          `tail call to ${contract.id}@${contract.version} leaves callee-saved SIMD register ${reg} modified without restoring it`,
+          target,
+          `callee-saved SIMD register ${reg} restored to entry value`,
+          `${reg} is dirty`,
+          `restore ${reg} from its saved stack slot before the tail jump`,
+        ),
+      };
+    }
+    if (state.frame.dynamicAlign !== undefined) {
+      const fpReg = arch.id === "linux-aarch64" ? "x29" : "rbp";
+      return {
+        ok: false,
+        violation: badCall(
+          "stack-imbalance",
+          insn,
+          "stack balance at tail call",
+          `tail call to ${contract.id}@${contract.version} leaves ${profile.stackReg} dynamically aligned`,
+          target,
+          `${profile.stackReg} restored from ${fpReg} and balanced to entry`,
+          `dynamicAlign=${String(state.frame.dynamicAlign.align)}`,
+          `restore ${profile.stackReg} from ${fpReg} and release the frame before the tail jump`,
+        ),
+      };
+    }
     if (state.frame.rspOffset !== 0 || state.frame.pushes !== 0) {
       const locals = state.frame.rspOffset - state.frame.pushes * 8;
       return {
@@ -1092,8 +1126,16 @@ function applyContractCall(
       };
     }
     const expectedResidue = defaultEntryStackResidue(arch.callReturnPushBytes);
-    const preCallResidue = (state.frame.rspOffset + arch.callReturnPushBytes) % 16;
-    if (contract.abi.stack_align === 16 && (state.frame.entryStackResidue ?? expectedResidue) !== expectedResidue) {
+    const dyn = state.frame.dynamicAlign;
+    const preCallResidue =
+      dyn !== undefined
+        ? dyn.alignedLocalOffset % 16
+        : (state.frame.rspOffset + arch.callReturnPushBytes) % 16;
+    if (
+      contract.abi.stack_align === 16 &&
+      dyn === undefined &&
+      (state.frame.entryStackResidue ?? expectedResidue) !== expectedResidue
+    ) {
       return {
         ok: false,
         violation: badCall(
@@ -1972,11 +2014,42 @@ function applyContractCall(
       }
     }
   }
+  const fpRegName = arch.id === "linux-aarch64" ? "x29" : "rbp";
+  const preservedSimd = profile.calleeSavedSimd;
   for (const reg of contract.abi.clobbers) {
     const idx = archGprIndex(arch, reg);
     if (idx >= 0) {
       next.regs[idx] = topVal();
       markWritten(next, idx);
+    }
+    if (archNormalizeReg(arch, reg) === fpRegName) {
+      if (next.frame.dynamicAlign !== undefined) {
+        return {
+          ok: false,
+          violation: badCall(
+            "stack-imbalance",
+            insn,
+            "frame pointer",
+            `call to ${contract.id}@${contract.version} clobbers frame pointer ${fpRegName} while ${profile.stackReg} is dynamically aligned`,
+            target,
+            `${fpRegName} preserved across call`,
+            `clobbers includes ${fpRegName}`,
+            `restore ${profile.stackReg} from ${fpRegName} before calling ${contract.id}@${contract.version}`,
+          ),
+        };
+      }
+      next.frame.fpAnchorDepth = undefined;
+    }
+    if (preservedSimd.length > 0) {
+      const canonSimd =
+        arch.id === "linux-aarch64"
+          ? archNormalizeReg(arch, reg)
+          : reg.toLowerCase().startsWith("ymm") || reg.toLowerCase().startsWith("zmm")
+            ? "xmm" + reg.toLowerCase().slice(3)
+            : reg.toLowerCase();
+      if (preservedSimd.indexOf(canonSimd) >= 0) {
+        markSimdRegDirty(next.frame, canonSimd);
+      }
     }
   }
   for (const ret of contract.abi.returns) {
@@ -2180,6 +2253,11 @@ function collectLiveRegionIds(state: FlowState): Set<string> {
   for (let i = 0; i < state.regs.length; i++) addVal(state.regs[i]);
   for (const slot of state.frame.slots.values()) {
     if (slot.kind === "spill") addVal(slot.value);
+  }
+  if (state.frame.dynamicAlign !== undefined) {
+    for (const slot of state.frame.dynamicAlign.slots.values()) {
+      if (slot.kind === "spill") addVal(slot.value);
+    }
   }
   if (state.frame.callerSlots !== undefined) {
     for (const cs of state.frame.callerSlots.values()) {

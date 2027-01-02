@@ -623,7 +623,7 @@ function analyzePtrUsage(
         }
         const dispDelta = arch.id === "linux-aarch64" && insn.writeback === "pre" ? -insn.stackDelta : 0;
         if (first.kind === "write") {
-          if (insn.opName === "stp" && insn.memAccess.length === 2) {
+          if ((insn.opName === "stp" || insn.opName === "stnp") && insn.memAccess.length === 2) {
             const second = insn.memAccess[1]!;
             const o1 = insn.opClass === "mov" && first.width === 8 ? readOrig(cur, insn.srcReg) : null;
             const o2 = insn.opClass === "mov" && second.width === 8 ? readOrig(cur, insn.srcReg2) : null;
@@ -640,7 +640,7 @@ function analyzePtrUsage(
             }
           }
         } else if (first.kind === "read") {
-          if (insn.opName === "ldp" && insn.memAccess.length === 2) {
+          if ((insn.opName === "ldp" || insn.opName === "ldnp") && insn.memAccess.length === 2) {
             const second = insn.memAccess[1]!;
             const v1 = insn.opClass === "mov" && first.width === 8 ? loadStackSlot(out, first.disp + dispDelta, first.width) : NONE_ORIGIN;
             const v2 = insn.opClass === "mov" && second.width === 8 ? loadStackSlot(out, second.disp + dispDelta, second.width) : NONE_ORIGIN;

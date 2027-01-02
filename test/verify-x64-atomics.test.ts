@@ -147,19 +147,29 @@ test("x86-64 +atomic fails closed on missing feature, unaligned address, read-on
   const oobRes = verifyLeaf(xadd64, atomicV2, null, rwShort);
   assert.equal(oobRes.ok, false, "8-byte lock xadd into 4-byte buffer must fail bounds");
 
-  // 5. Permanently banned lock ops (`lock bts/btr/btc`, `lock adc/sbb`) and unlocked `xadd`/`cmpxchg` stay refused even under +atomic!
+  // 5. Permanently banned lock ops (`lock bts/btr/btc`, `lock adc/sbb`) stay refused even under +atomic;
+  //    unlocked `xadd`/`cmpxchg` stay refused under frozen v1/v2 profiles (`func-v2+atomic`) and are
+  //    admitted only as non-atomic single-threaded scalar RMW starting at `zerolang-func-v3`.
   for (const [label, hex] of [
     ["lock bts [rdi], rcx", "f0 48 0f ab 0f c3"],
     ["lock btr [rdi], rcx", "f0 48 0f b3 0f c3"],
     ["lock btc [rdi], rcx", "f0 48 0f bb 0f c3"],
     ["lock adc [rdi], eax", "f0 11 07 c3"],
     ["lock sbb [rdi], eax", "f0 19 07 c3"],
-    ["unlocked xadd [rdi], rax", "48 0f c1 07 c3"],
-    ["unlocked cmpxchg [rdi], rcx", "48 0f b1 0f c3"],
   ] as const) {
     const r = verifyLeaf(hexBytes(hex), atomicV3, null, rw8);
     assert.equal(r.ok, false, `${label} must stay permanently refused even with +atomic`);
     if (!r.ok) assert.equal(r.code, "opcode-not-allowed");
+  }
+  for (const [label, hex] of [
+    ["unlocked xadd [rdi], rax", "48 0f c1 07 c3"],
+    ["unlocked cmpxchg [rdi], rcx", "48 0f b1 0f c3"],
+  ] as const) {
+    const rV2 = verifyLeaf(hexBytes(hex), atomicV2, null, rw8);
+    assert.equal(rV2.ok, false, `${label} must stay refused under func-v2+atomic`);
+    if (!rV2.ok) assert.equal(rV2.code, "opcode-not-allowed");
+    const rV3 = verifyLeaf(hexBytes(hex), plainV3, null, rw8);
+    assert.equal(rV3.ok, true, `${label} must verify as non-atomic RMW under func-v3: ${rV3.ok ? "" : rV3.message}`);
   }
 
   // 6. Concurrent-havoc soundness: after `mov eax, 4; lock xadd qword [rdi], rax`, `rax` holds an

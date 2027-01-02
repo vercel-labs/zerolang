@@ -1563,7 +1563,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         const disallowedFeats: string[] = [];
         for (let fi = 0; fi < formEntry.requiredCpuFeatures.length; fi++) {
           const feat = formEntry.requiredCpuFeatures[fi]!;
-          if (declaredPortableLevel === "armv8.2-a" && feat === "hwcap_asimddp") {
+          if (declaredPortableLevel === "armv8.2-a" && (feat === "hwcap_asimddp" || feat === "hwcap_crc32")) {
             continue;
           }
           disallowedFeats.push(feat);

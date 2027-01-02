@@ -932,6 +932,11 @@ const ARM64_LINT_MNEMONICS: readonly string[] = [
   "ins", "mla", "mls", "not", "pmul", "rev64",
   "sadalp", "saddl", "saddl2", "saddlp", "saddw", "saddw2", "scvtf", "sdot", "shl", "shll", "shll2", "sli", "smax", "smin", "smlal", "smlal2", "smlsl", "smlsl2", "smov", "smull2", "sri", "sshll", "sshll2", "sshr", "sxtl", "sxtl2", "tbl", "trn1", "trn2",
   "uadalp", "uaddl", "uaddl2", "uaddlp", "uaddw", "uaddw2", "ucvtf", "udot", "umax", "umin", "umlal", "umlal2", "umlsl", "umlsl2", "umov", "umull2", "ushll", "ushll2", "ushr", "uxtl", "uxtl2", "uzp1", "uzp2", "zip1", "zip2",
+  // ARMv8-A hardware CRC32 and Cryptographic extensions.
+  "crc32b", "crc32h", "crc32w", "crc32x", "crc32cb", "crc32ch", "crc32cw", "crc32cx",
+  "aese", "aesd", "aesmc", "aesimc", "pmull", "pmull2",
+  "sha1c", "sha1p", "sha1m", "sha1h", "sha1su0", "sha1su1",
+  "sha256h", "sha256h2", "sha256su0", "sha256su1",
 ];
 
 const ARM64_MNEMONIC_SET: Set<string> = new Set<string>(ARM64_LINT_MNEMONICS);

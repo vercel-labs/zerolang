@@ -1616,7 +1616,7 @@ function stepTaintInsn(
           `vector shift '${insn.opName}' uses secret shift count at 0x${insn.offset.toString(16)}`,
         );
       }
-    } else if (insn.opClass === "avx_shift" || insn.opName === "vpsllvd") {
+    } else if (insn.opClass === "avx_shift" || insn.opClass === "evex_shift") {
       if (insn.memAccess.length > 0) {
         for (let i = 0; i < insn.memAccess.length; i++) {
           const m = insn.memAccess[i] as MemAccess;
@@ -1777,6 +1777,9 @@ function stepTaintInsn(
           return fail("ct-unmodeled-insn", insn, "taint-transfer", insn.dstReg, `unmodeled destination register '${insn.dstReg}' at 0x${insn.offset.toString(16)}`);
         }
       }
+    }
+    if (insn.opName === "mulx" && insn.ctrlReg !== undefined && insn.ctrlReg !== null && insn.ctrlReg !== insn.dstReg) {
+      writeGprTaint(next, insn.ctrlReg, tIn);
     }
     for (let i = 0; i < insn.writesRegs.length; i++) {
       const wr = insn.writesRegs[i] as string;

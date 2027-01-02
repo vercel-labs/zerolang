@@ -82,8 +82,8 @@ export type Cfg = {
   rpo: number[];
   blocks: Blocks;
   /**
-   * Optional per-instruction mask (`1` = unreachable pure `nop` alignment padding allowed under
-   * foreign ABI verification). Absent whenever all instructions are reachable.
+   * Optional per-instruction mask (`1` = disconnected unreachable pure `nop` alignment padding).
+   * Absent whenever all instructions are reachable.
    */
   unreachablePadding?: Uint8Array;
 };
@@ -164,7 +164,7 @@ export function buildCfg(
   tailCallOffsets: ReadonlySet<number> | null = null,
   jumpTargets: ReadonlyMap<number, readonly number[]> | null = null,
   terminatingSyscallOffsets: ReadonlySet<number> | null = null,
-  allowUnreachableNopPadding = false,
+  allowUnreachableNopPadding = true,
   allowCrossSpanExit = false,
 ): CfgResult {
   const n = insns.length;

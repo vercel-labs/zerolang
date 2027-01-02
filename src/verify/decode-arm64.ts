@@ -812,12 +812,30 @@ function decodeBranchSystem(word: number, offset: number, bytes: readonly number
       if (word === 0xd50320ff) {
         return makeInsn(offset, bytes, "pac", "xpaclri", { readsRegs: ["x30"], writesRegs: ["x30"] });
       }
-      // Barriers: DSB (op2=4), DMB (op2=5), ISB (op2=6) — bits[31:12]=0xd5033, bits[4:0]=31.
+      // Barriers: CLREX (op2=2), DSB/SSBB/PSSBB/DFB (op2=4), DMB (op2=5), ISB (op2=6)
+      // — bits[31:12]=0xd5033, bits[4:0]=31.
       if (bits(word, 31, 12) === 0xd5033 && bits(word, 4, 0) === 31) {
         const crm = bits(word, 11, 8);
         const op2 = bits(word, 7, 5);
+        if (op2 === 2) {
+          return makeInsn(offset, bytes, "barrier", "clrex", {
+            immediate: crm,
+            immediateU32: crm,
+          });
+        }
         if (op2 === 4 || op2 === 5 || op2 === 6) {
-          const opName = op2 === 4 ? "dsb" : op2 === 5 ? "dmb" : "isb";
+          const opName =
+            op2 === 4
+              ? crm === 0
+                ? "ssbb"
+                : crm === 4
+                  ? "pssbb"
+                  : crm === 12
+                    ? "dfb"
+                    : "dsb"
+              : op2 === 5
+                ? "dmb"
+                : "isb";
           return makeInsn(offset, bytes, "barrier", opName, {
             immediate: crm,
             immediateU32: crm,
@@ -1131,7 +1149,16 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
     const targetDisp = offset + signExtend(imm19, 19) * 4;
     if (vBit === 0) {
       if (opc === 3) {
-        return fail("opcode-not-allowed", offset, bytes, "prfm literal is not allowed");
+        // PRFM (literal): no-fault PC-relative cache prefetch hint; Rt encodes 5-bit prfop.
+        return makeInsn(offset, bytes, "prefetch", "prfm", {
+          readsRegs: [],
+          writesRegs: [],
+          memAccess: [],
+          immediate: targetDisp,
+          immediateU32: rt,
+          opWidth: 64,
+          srcWidth: 64,
+        });
       }
       const is64 = opc !== 0;
       const rtName = arm64GprName(rt, is64, false);
@@ -1163,10 +1190,11 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
   // Load/Store register pair: bits[29:27] = 101.
   if (bits(word, 29, 27) === 5) {
     const mode = bits(word, 25, 23);
-    // Only post-index (001), signed offset (010), pre-index (011). Non-temporal (000) refused.
-    if (mode !== 1 && mode !== 2 && mode !== 3) {
+    // Non-temporal (000), post-index (001), signed offset (010), pre-index (011).
+    if (mode !== 0 && mode !== 1 && mode !== 2 && mode !== 3) {
       return fail("undecodable", offset, bytes, `unsupported load/store pair mode=${mode}`);
     }
+    const nonTemporal = mode === 0;
     const opc = bits(word, 31, 30);
     const vBit = op1;
     const isLoad = bit(word, 22) === 1;
@@ -1179,11 +1207,11 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
     if (opc === 3) {
       return fail("undecodable", offset, bytes, "unallocated load/store pair opc=11");
     }
-    if (vBit === 0 && opc === 1 && !isLoad) {
-      return fail("undecodable", offset, bytes, "unallocated store pair opc=01");
+    if (vBit === 0 && opc === 1 && (nonTemporal || !isLoad)) {
+      return fail("undecodable", offset, bytes, "unallocated load/store pair opc=01");
     }
     // ARMv8-A constrained unpredictable rules:
-    // 1. Load pair with Rt === Rt2 is UNPREDICTABLE (both GPR and SIMD).
+    // 1. Load pair with Rt === Rt2 is UNPREDICTABLE (both GPR and SIMD, including LDNP).
     // 2. GPR writeback pair with Rn != 31 and (Rt === Rn || Rt2 === Rn) is UNPREDICTABLE.
     if (isLoad && rt === rt2) {
       return fail("undecodable", offset, bytes, "ldp with identical target registers is unpredictable");
@@ -1206,7 +1234,7 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
       rtName = arm64GprName(rt, is64, false);
       rt2Name = arm64GprName(rt2, is64, false);
       opClass = opc === 1 ? "movsx" : "mov";
-      opName = opc === 1 ? "ldpsw" : isLoad ? "ldp" : "stp";
+      opName = nonTemporal ? (isLoad ? "ldnp" : "stnp") : opc === 1 ? "ldpsw" : isLoad ? "ldp" : "stp";
     } else {
       accessBytes = opc === 0 ? 4 : opc === 1 ? 8 : 16;
       opWidth = (accessBytes * 8) as OperandWidth;
@@ -1214,7 +1242,7 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
       rtName = arm64VecName(rt, prefix);
       rt2Name = arm64VecName(rt2, prefix);
       opClass = "neon_mov";
-      opName = isLoad ? "ldp" : "stp";
+      opName = nonTemporal ? (isLoad ? "ldnp" : "stnp") : isLoad ? "ldp" : "stp";
     }
 
     const base = arm64GprName(rn, true, true);
@@ -1258,6 +1286,21 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
 
     // Unsigned immediate: bit 24 = 1.
     if (bit(word, 24) === 1) {
+      // PRFM (unsigned immediate): size=11, V=0, opc=10; Rt encodes 5-bit prfop.
+      if (size === 3 && vBit === 0 && opc === 2) {
+        const imm12 = bits(word, 21, 10);
+        const disp = imm12 * 8;
+        return makeInsn(offset, bytes, "prefetch", "prfm", {
+          srcReg: base,
+          readsRegs: [base],
+          writesRegs: [],
+          memAccess: [],
+          immediate: disp,
+          immediateU32: rt,
+          opWidth: 64,
+          srcWidth: 64,
+        });
+      }
       const shape = resolveSingleLdSt(size, vBit, opc, rt, false);
       if (shape === null) {
         return fail("undecodable", offset, bytes, "unallocated unsigned-immediate load/store");
@@ -1287,6 +1330,20 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
       }
       const unscaled = mode === 0;
       const wback = mode === 1 || mode === 3;
+      // PRFUM (unscaled immediate): size=11, V=0, opc=10, mode=00 only (modes 01/11 unallocated).
+      if (unscaled && size === 3 && vBit === 0 && opc === 2) {
+        const simm9 = signExtend(bits(word, 20, 12), 9);
+        return makeInsn(offset, bytes, "prefetch", "prfum", {
+          srcReg: base,
+          readsRegs: [base],
+          writesRegs: [],
+          memAccess: [],
+          immediate: simm9,
+          immediateU32: rt,
+          opWidth: 64,
+          srcWidth: 64,
+        });
+      }
       const shape = resolveSingleLdSt(size, vBit, opc, rt, unscaled);
       if (shape === null) {
         return fail("undecodable", offset, bytes, "unallocated immediate load/store");
@@ -1323,6 +1380,29 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
 
     // Register offset: bit 24 = 0, bit 21 = 1, bits[11:10] = 10.
     if (bit(word, 24) === 0 && bit(word, 21) === 1 && bits(word, 11, 10) === 2) {
+      // PRFM (register offset): size=11, V=0, opc=10; Rt[4:3] != 11 (Rt >= 24 is ARMv8.9 RPRFM).
+      if (size === 3 && vBit === 0 && opc === 2) {
+        if (rt >= 24) {
+          return fail("undecodable", offset, bytes, "rprfm (prfm register with prfop >= 24) is not supported");
+        }
+        const rm = bits(word, 20, 16);
+        const option = bits(word, 15, 13);
+        if (option !== 2 && option !== 3 && option !== 6 && option !== 7) {
+          return fail("undecodable", offset, bytes, `invalid prfm register-offset extend option=${option}`);
+        }
+        const indexIs64 = (option & 1) === 1;
+        const indexReg = arm64GprName(rm, indexIs64, false);
+        return makeInsn(offset, bytes, "prefetch", "prfm", {
+          srcReg: base,
+          srcReg2: indexReg,
+          readsRegs: [base, indexReg],
+          writesRegs: [],
+          memAccess: [],
+          immediateU32: rt,
+          opWidth: 64,
+          srcWidth: 64,
+        });
+      }
       const shape = resolveSingleLdSt(size, vBit, opc, rt, false);
       if (shape === null) {
         return fail("undecodable", offset, bytes, "unallocated register-offset load/store");
@@ -1469,6 +1549,8 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
         }
         const pair64 = size === 1;
         const elemBytes = pair64 ? 8 : 4;
+        const pairAlign: 8 | 16 = pair64 ? 16 : 8;
+        const elemAlign: 4 | 8 = pair64 ? 8 : 4;
         const rsName = arm64GprName(rs, pair64, false);
         const rs2Name = arm64GprName(rs + 1, pair64, false);
         const rtName = arm64GprName(rt, pair64, false);
@@ -1482,17 +1564,20 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
           readsRegs: [rsName, rs2Name, rtName, rt2Name, base],
           writesRegs: [rsName, rs2Name],
           memAccess: [
-            { kind: "readwrite", base, index: null, scale: 1, disp: 0, width: elemBytes, ripRelative: false },
-            { kind: "readwrite", base, index: null, scale: 1, disp: elemBytes, width: elemBytes, ripRelative: false },
+            { kind: "readwrite", base, index: null, scale: 1, disp: 0, width: elemBytes, ripRelative: false, requiredAlign: pairAlign },
+            { kind: "readwrite", base, index: null, scale: 1, disp: elemBytes, width: elemBytes, ripRelative: false, requiredAlign: elemAlign },
           ],
           opWidth: pair64 ? 64 : 32,
           srcWidth: pair64 ? 64 : 32,
         });
       }
       // Pair exclusives: LDXP/LDAXP/STXP/STLXP (size=2 or 3).
+      // Architectural alignment is 2 * elemBytes (8 B for 32-bit pairs, 16 B for 64-bit pairs).
       const rtName = arm64GprName(rt, is64, false);
       const rt2Name = arm64GprName(rt2, is64, false);
       const opWidth: OperandWidth = is64 ? 64 : 32;
+      const pairAlign: 8 | 16 = is64 ? 16 : 8;
+      const elemAlign: 4 | 8 = is64 ? 8 : 4;
       if (lBit === 1) {
         if (rs !== 31 || rt === rt2) {
           return fail("undecodable", offset, bytes, "invalid pair exclusive load");
@@ -1503,8 +1588,8 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
           readsRegs: [base],
           writesRegs: [rtName, rt2Name],
           memAccess: [
-            { kind: "read", base, index: null, scale: 1, disp: 0, width: accessBytes, ripRelative: false },
-            { kind: "read", base, index: null, scale: 1, disp: accessBytes, width: accessBytes, ripRelative: false },
+            { kind: "read", base, index: null, scale: 1, disp: 0, width: accessBytes, ripRelative: false, requiredAlign: pairAlign },
+            { kind: "read", base, index: null, scale: 1, disp: accessBytes, width: accessBytes, ripRelative: false, requiredAlign: elemAlign },
           ],
           opWidth,
           srcWidth: opWidth,
@@ -1526,8 +1611,8 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
         readsRegs: [rtName, rt2Name, base],
         writesRegs: [wsName],
         memAccess: [
-          { kind: "write", base, index: null, scale: 1, disp: 0, width: accessBytes, ripRelative: false },
-          { kind: "write", base, index: null, scale: 1, disp: accessBytes, width: accessBytes, ripRelative: false },
+          { kind: "write", base, index: null, scale: 1, disp: 0, width: accessBytes, ripRelative: false, requiredAlign: pairAlign },
+          { kind: "write", base, index: null, scale: 1, disp: accessBytes, width: accessBytes, ripRelative: false, requiredAlign: elemAlign },
         ],
         opWidth,
         srcWidth: opWidth,
@@ -1933,6 +2018,31 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
 
       if (!is1Src) {
         const rm = bits(word, 20, 16);
+        // CRC32 / CRC32C (`FEAT_CRC32`): opcode = 010 C sz[1:0] (16..23).
+        // `crc32{b,h,w}` / `crc32c{b,h,w}` require sf=0 (32-bit Wd, Wn, Wm);
+        // `crc32x` / `crc32cx` require sf=1 (32-bit Wd, Wn; 64-bit Xm).
+        if (opcode >= 16 && opcode <= 23) {
+          const isCastagnoli = (opcode & 4) !== 0;
+          const sz = opcode & 3;
+          if (sz === 3 ? !sf : sf) {
+            return fail("undecodable", offset, bytes, `invalid sf=${sf ? 1 : 0} for crc32 opcode=${opcode}`);
+          }
+          const suffix = sz === 0 ? "b" : sz === 1 ? "h" : sz === 2 ? "w" : "x";
+          const crcName = (isCastagnoli ? "crc32c" : "crc32") + suffix;
+          const crcDst = arm64GprName(rd, false, false);
+          const crcSrc1 = arm64GprName(rn, false, false);
+          const crcSrc2 = arm64GprName(rm, sz === 3, false);
+          const crcSrcWidth: OperandWidth = sz === 0 ? 8 : sz === 1 ? 16 : sz === 2 ? 32 : 64;
+          return makeInsn(offset, bytes, "crc32", crcName, {
+            dstReg: crcDst,
+            srcReg: crcSrc1,
+            srcReg2: crcSrc2,
+            readsRegs: [crcSrc1, crcSrc2],
+            writesRegs: [crcDst],
+            opWidth: 32,
+            srcWidth: crcSrcWidth,
+          });
+        }
         const src2 = arm64GprName(rm, sf, false);
         let opClass = "";
         let opName = "";
@@ -2251,6 +2361,25 @@ function decodeNeonThreeDiff(word: number, offset: number, bytes: readonly numbe
       opWidth: 128,
       srcWidth,
       vecArrangements: opcode === 1 ? [dstArr, dstArr, narrowArr] : [dstArr, narrowArr, narrowArr],
+    });
+  }
+
+  // FEAT_PMULL 64x64->128 polynomial multiply (`pmull` / `pmull2`): U=0, size=11, opcode=1110.
+  if (uBit === 0 && size === 3 && opcode === 14) {
+    const dst = arm64VecName(rd, "v");
+    const src1 = arm64VecName(rn, "v");
+    const src2 = arm64VecName(rm, "v");
+    const name = qBit === 1 ? "pmull2" : "pmull";
+    const srcArr = qBit === 1 ? "2d" : "1d";
+    return makeInsn(offset, bytes, "neon_crypto", name, {
+      dstReg: dst,
+      srcReg: src1,
+      srcReg2: src2,
+      readsRegs: [src1, src2],
+      writesRegs: [dst],
+      opWidth: 128,
+      srcWidth: qBit === 1 ? 128 : 64,
+      vecArrangements: ["1q", srcArr, srcArr],
     });
   }
 
@@ -2972,6 +3101,33 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
         opWidth, srcWidth: opWidth,
       });
     }
+    // Cryptographic AES (`FEAT_AES`): 01001110 00101000 0 op[15:12] 10 Rn Rd (`aese`, `aesd`, `aesmc`, `aesimc`).
+    if (
+      bit(word, 30) === 1 &&
+      bit(word, 29) === 0 &&
+      bits(word, 23, 22) === 0 &&
+      bits(word, 21, 17) === 0x14 &&
+      bits(word, 11, 10) === 2
+    ) {
+      const op = bits(word, 16, 12);
+      const rn = bits(word, 9, 5);
+      const rd = bits(word, 4, 0);
+      if (op >= 4 && op <= 7) {
+        const dst = arm64VecName(rd, "v");
+        const src = arm64VecName(rn, "v");
+        const name = op === 4 ? "aese" : op === 5 ? "aesd" : op === 6 ? "aesmc" : "aesimc";
+        const readsDst = op === 4 || op === 5;
+        return makeInsn(offset, bytes, "neon_crypto", name, {
+          dstReg: dst,
+          srcReg: src,
+          readsRegs: readsDst ? [dst, src] : [src],
+          writesRegs: [dst],
+          opWidth: 128,
+          srcWidth: 128,
+        });
+      }
+      return fail("undecodable", offset, bytes, `unallocated cryptographic AES opcode=${op}`);
+    }
     // Two-register miscellaneous: bits[21:17] = 10000, bits[11:10] = 10.
     if (bits(word, 21, 17) === 0x10 && bits(word, 11, 10) === 2) {
       return decodeNeonTwoRegMisc(word, offset, bytes);
@@ -2980,6 +3136,108 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
     if (bits(word, 21, 17) === 0x18 && bits(word, 11, 10) === 2) {
       return decodeNeonAcrossLanes(word, offset, bytes);
     }
+  }
+
+  // Cryptographic two-register SHA (`FEAT_SHA1` / `FEAT_SHA256`):
+  // 01011110 00101000 0 op[15:12] 10 Rn Rd (`sha1h`, `sha1su1`, `sha256su0`).
+  if (
+    bit(word, 31) === 0 &&
+    bit(word, 30) === 1 &&
+    bit(word, 29) === 0 &&
+    bits(word, 28, 24) === 0x1e &&
+    bits(word, 23, 22) === 0 &&
+    bits(word, 21, 17) === 0x14 &&
+    bits(word, 11, 10) === 2
+  ) {
+    const op = bits(word, 16, 12);
+    const rn = bits(word, 9, 5);
+    const rd = bits(word, 4, 0);
+    if (op === 0) {
+      const dst = arm64VecName(rd, "s");
+      const src = arm64VecName(rn, "s");
+      return makeInsn(offset, bytes, "neon_crypto", "sha1h", {
+        dstReg: dst,
+        srcReg: src,
+        readsRegs: [src],
+        writesRegs: [dst],
+        opWidth: 32,
+        srcWidth: 32,
+      });
+    }
+    if (op === 1 || op === 2) {
+      const dst = arm64VecName(rd, "v");
+      const src = arm64VecName(rn, "v");
+      return makeInsn(offset, bytes, "neon_crypto", op === 1 ? "sha1su1" : "sha256su0", {
+        dstReg: dst,
+        srcReg: src,
+        readsRegs: [dst, src],
+        writesRegs: [dst],
+        opWidth: 128,
+        srcWidth: 128,
+      });
+    }
+    return fail("undecodable", offset, bytes, `unallocated cryptographic two-register SHA opcode=${op}`);
+  }
+
+  // Cryptographic three-register SHA (`FEAT_SHA1` / `FEAT_SHA256`):
+  // 01011110 000 Rm[20:16] 0 op[14:12] 00 Rn Rd (`sha1c`, `sha1p`, `sha1m`, `sha1su0`, `sha256h`, `sha256h2`, `sha256su1`).
+  if (
+    bit(word, 31) === 0 &&
+    bit(word, 30) === 1 &&
+    bit(word, 29) === 0 &&
+    bits(word, 28, 24) === 0x1e &&
+    bits(word, 23, 21) === 0 &&
+    bit(word, 15) === 0 &&
+    bits(word, 11, 10) === 0
+  ) {
+    const op = bits(word, 14, 12);
+    const rm = bits(word, 20, 16);
+    const rn = bits(word, 9, 5);
+    const rd = bits(word, 4, 0);
+    if (op <= 2) {
+      const dst = arm64VecName(rd, "q");
+      const src1 = arm64VecName(rn, "s");
+      const src2 = arm64VecName(rm, "v");
+      const name = op === 0 ? "sha1c" : op === 1 ? "sha1p" : "sha1m";
+      return makeInsn(offset, bytes, "neon_crypto", name, {
+        dstReg: dst,
+        srcReg: src1,
+        srcReg2: src2,
+        readsRegs: [dst, src1, src2],
+        writesRegs: [dst],
+        opWidth: 128,
+        srcWidth: 128,
+      });
+    }
+    if (op === 3 || op === 6) {
+      const dst = arm64VecName(rd, "v");
+      const src1 = arm64VecName(rn, "v");
+      const src2 = arm64VecName(rm, "v");
+      return makeInsn(offset, bytes, "neon_crypto", op === 3 ? "sha1su0" : "sha256su1", {
+        dstReg: dst,
+        srcReg: src1,
+        srcReg2: src2,
+        readsRegs: [dst, src1, src2],
+        writesRegs: [dst],
+        opWidth: 128,
+        srcWidth: 128,
+      });
+    }
+    if (op === 4 || op === 5) {
+      const dst = arm64VecName(rd, "q");
+      const src1 = arm64VecName(rn, "q");
+      const src2 = arm64VecName(rm, "v");
+      return makeInsn(offset, bytes, "neon_crypto", op === 4 ? "sha256h" : "sha256h2", {
+        dstReg: dst,
+        srcReg: src1,
+        srcReg2: src2,
+        readsRegs: [dst, src1, src2],
+        writesRegs: [dst],
+        opWidth: 128,
+        srcWidth: 128,
+      });
+    }
+    return fail("undecodable", offset, bytes, `unallocated cryptographic three-register SHA opcode=${op}`);
   }
 
   // Advanced SIMD scalar pairwise ADDP Dd, Vn.2D: 01011110 11110001 101110 Rn Rd.

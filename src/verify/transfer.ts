@@ -11,7 +11,13 @@ import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescri
 import type { Arm64OperandModifier, DecodedInsn, MemAccess, OperandWidth } from "../arch/insn.ts";
 import { applyCallContract, type CallSiteVerifyEnv, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type Violation } from "./cfg.ts";
-import { andMaskRounding, defaultEntryStackResidue, pow2AlignOfConst } from "./align.ts";
+import {
+  andMaskRounding,
+  defaultEntryStackResidue,
+  isPow2Align,
+  isValidTestAlignMask,
+  pow2AlignOfConst,
+} from "./align.ts";
 import { negateCondition, normalizeCond, signedCondAsUnsigned, unsignedCond } from "./cond.ts";
 import {
   restoreX64StringPreservedWalks,
@@ -24,6 +30,13 @@ import {
   SINT32_MIN,
   SINT64_MIN,
   WALK_CAP,
+  activeFrameOffset,
+  activeFrameSlots,
+  clearSimdRegDirty,
+  isSimdRegDirty,
+  markSimdRegDirty,
+  readFrameSavedSimdInterval,
+  setFrameSavedSimdInterval,
   withScaledUpper,
   type ScaledUpperLen,
   addRegBound,
@@ -106,6 +119,7 @@ import {
   type CmpOperand,
   type FlagFact,
   type FlowState,
+  type FrameSlot,
   type FrameState,
   type RegCap,
   type RegVal,
@@ -114,7 +128,12 @@ import {
 } from "./domain.ts";
 import { ARM64_CALLEE_SAVED_SIMD } from "./isa-arm64.ts";
 import { type LeafProfile } from "./isa-profile.ts";
-import { classifySyscallMemoryEffect, type AllowedRangeSyscalls } from "./syscalls.ts";
+import {
+  classifySyscallMemoryEffect,
+  isPointerFreeSetsockoptOption,
+  type AllowedRangeSyscalls,
+  type SyscallMemOp,
+} from "./syscalls.ts";
 
 export type Transition = { ok: true; state: FlowState } | { ok: false; violation: Violation };
 
@@ -188,6 +207,85 @@ function syscallPtrWalkBounds(
   return { offLo, offHi, maxOffMinusLen };
 }
 
+const SYSCALL_PATH_MAX_BYTES = 4096;
+const SYSCALL_SOCKADDR_STORAGE_BYTES = 128;
+const SYSCALL_SOCKLEN_BYTES = 4;
+
+function isConstZeroInt(val: RegVal): boolean {
+  return isInt(val) && val.lo === 0 && val.hi === 0;
+}
+
+function checkSyscallRegionDrivers(
+  state: FlowState,
+  arch: ArchDescriptor,
+  insn: DecodedInsn,
+  syscallName: string,
+  base: string,
+  related: boolean,
+): Violation | null {
+  const declared = findRegionState(state, base);
+  if (declared !== null && related) {
+    for (let d = 1; d < declared.drivers.length; d++) {
+      const driver = declared.drivers[d] as string;
+      if (driver === state.lengthRegion) {
+        continue;
+      }
+      const index = archGprIndex(arch, driver);
+      const other = index < 0 ? null : (state.regs[index] as RegVal);
+      if (other === null || !isLength(other)) {
+        return bad(
+          "illegal-memory-access",
+          insn,
+          "memory bounds",
+          `syscall ${syscallName}: region "${base}" is measured by ${driver}, which is not proven equal to the length variable`,
+        );
+      }
+    }
+  } else if (declared !== null && declared.drivers.length > 0) {
+    const driver = declared.drivers[0] as string;
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: region "${base}" is measured by ${driver}, which is not proven equal to the length variable`,
+    );
+  }
+  return null;
+}
+
+function parseRoDataSegIndex(candidateBase: string): number {
+  const prefix = "rodata#seg";
+  if (!candidateBase.startsWith(prefix)) return -1;
+  const idxText = candidateBase.slice(prefix.length);
+  if (idxText.length === 0) return -1;
+  let value = 0;
+  for (let i = 0; i < idxText.length; i++) {
+    const code = idxText.charCodeAt(i);
+    if (code < 48 || code > 57) return -1;
+    value = value * 10 + (code - 48);
+  }
+  return value;
+}
+
+function hasProvenSyscallRodataNul(
+  candidateBase: string,
+  offLo: number,
+  offHi: number,
+  callSiteEnv: CallSiteVerifyEnv | null,
+): boolean {
+  const jumpTableCtx = callSiteEnv !== null ? callSiteEnv.jumpTableCtx : null;
+  if (jumpTableCtx === null || offLo < 0 || offLo > offHi) return false;
+  const segIdx = parseRoDataSegIndex(candidateBase);
+  if (segIdx < 0 || segIdx >= jumpTableCtx.roRegions.length) return false;
+  const seg = jumpTableCtx.roRegions[segIdx];
+  if (seg === undefined || offHi >= seg.bytes.length) return false;
+  const limit = Math.min(seg.bytes.length, offLo + SYSCALL_PATH_MAX_BYTES);
+  for (let i = offHi; i < limit; i++) {
+    if ((seg.bytes[i] as number) === 0) return true;
+  }
+  return false;
+}
+
 function checkSyscallBuffer(
   state: FlowState,
   arch: ArchDescriptor,
@@ -196,6 +294,7 @@ function checkSyscallBuffer(
   bufArg: number,
   lenArg: number,
   requireWritable: boolean,
+  nullable: boolean = false,
 ): Violation | null {
   const argRegs = arch.id === "linux-aarch64" ? ARM64_SYSCALL_ARG_REGS : X64_SYSCALL_ARG_REGS;
   const bufName = argRegs[bufArg];
@@ -219,6 +318,9 @@ function checkSyscallBuffer(
     );
   }
   const bufVal = state.regs[bufIdx] as RegVal;
+  if (nullable && isConstZeroInt(bufVal)) {
+    return null;
+  }
   const lenVal = state.regs[lenIdx] as RegVal;
   if (!isPtr(bufVal)) {
     return bad(
@@ -228,7 +330,7 @@ function checkSyscallBuffer(
       `syscall ${syscallName}: buffer pointer ${bufName} is not a proven pointer to a declared region`,
     );
   }
-  if (bufVal.nullable) {
+  if (bufVal.nullable && !nullable) {
     return bad(
       "illegal-memory-access",
       insn,
@@ -272,33 +374,8 @@ function checkSyscallBuffer(
         `syscall ${syscallName}: buffer pointer ${bufName} requires writable access, but region "${base}" is read-only`,
       );
     }
-    const declared = findRegionState(state, base);
-    if (declared !== null && region.related) {
-      for (let d = 1; d < declared.drivers.length; d++) {
-        const driver = declared.drivers[d] as string;
-        if (driver === state.lengthRegion) {
-          continue;
-        }
-        const index = archGprIndex(arch, driver);
-        const other = index < 0 ? null : (state.regs[index] as RegVal);
-        if (other === null || !isLength(other)) {
-          return bad(
-            "illegal-memory-access",
-            insn,
-            "memory bounds",
-            `syscall ${syscallName}: region "${base}" is measured by ${driver}, which is not proven equal to the length variable`,
-          );
-        }
-      }
-    } else if (declared !== null && declared.drivers.length > 0) {
-      const driver = declared.drivers[0] as string;
-      return bad(
-        "illegal-memory-access",
-        insn,
-        "memory bounds",
-        `syscall ${syscallName}: region "${base}" is measured by ${driver}, which is not proven equal to the length variable`,
-      );
-    }
+    const driverErr = checkSyscallRegionDrivers(state, arch, insn, syscallName, base, region.related);
+    if (driverErr !== null) return driverErr;
 
     const walked = syscallPtrWalkBounds(state, bufVal, region.related, region.scale, region.bias);
     if (walked.offLo > walked.offHi) {
@@ -352,17 +429,423 @@ function checkSyscallBuffer(
   return null;
 }
 
+function checkSyscallFixed(
+  state: FlowState,
+  arch: ArchDescriptor,
+  insn: DecodedInsn,
+  syscallName: string,
+  ptrArg: number,
+  bytes: number,
+  arm64Bytes: number | undefined,
+  requireWritable: boolean,
+  nullable: boolean = false,
+): Violation | null {
+  const argRegs = arch.id === "linux-aarch64" ? ARM64_SYSCALL_ARG_REGS : X64_SYSCALL_ARG_REGS;
+  const ptrName = argRegs[ptrArg];
+  if (ptrName === undefined) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: invalid pointer argument descriptor`,
+    );
+  }
+  const ptrIdx = archGprIndex(arch, ptrName);
+  if (ptrIdx < 0) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: missing pointer argument register`,
+    );
+  }
+  const ptrVal = state.regs[ptrIdx] as RegVal;
+  if (nullable && isConstZeroInt(ptrVal)) {
+    return null;
+  }
+  if (!isPtr(ptrVal)) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: pointer ${ptrName} is not a proven pointer to a declared region`,
+    );
+  }
+  if (ptrVal.nullable && !nullable) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: pointer ${ptrName} may be the null pointer`,
+    );
+  }
+  const byteCount = arch.id === "linux-aarch64" && arm64Bytes !== undefined ? arm64Bytes : bytes;
+  const bases = ptrBases(ptrVal);
+  if (bases.length === 0) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: pointer ${ptrName} has no declared region base`,
+    );
+  }
+  for (let i = 0; i < bases.length; i++) {
+    const base = bases[i] as string;
+    const region = regionLength(state, base, arch);
+    if (region === null) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: pointer ${ptrName} points into region "${base}", which has no declared span`,
+      );
+    }
+    if (requireWritable && !regionWritable(state, base)) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: pointer ${ptrName} requires writable access, but region "${base}" is read-only`,
+      );
+    }
+    const driverErr = checkSyscallRegionDrivers(state, arch, insn, syscallName, base, region.related);
+    if (driverErr !== null) return driverErr;
+
+    const walked = syscallPtrWalkBounds(state, ptrVal, region.related, region.scale, region.bias);
+    if (walked.offLo > walked.offHi) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: pointer ${ptrName} has no reachable offset inside region "${base}"`,
+      );
+    }
+    if (walked.offLo < 0) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: pointer ${ptrName} starts before region "${base}"`,
+      );
+    }
+    const endHi = walked.offHi + byteCount;
+    if (!Number.isSafeInteger(endHi) || endHi > region.lenHi) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: fixed ${String(byteCount)}-byte access [${String(walked.offLo)}, ${String(endHi)}) via ${ptrName} can exceed region "${base}" capacity (${String(region.lenHi)})`,
+      );
+    }
+    const unitScale = region.scale === 1 && region.bias === 0;
+    const guardedByLenLo = endHi <= region.lenLo;
+    const guardedByPtrRel =
+      region.related &&
+      unitScale &&
+      walked.maxOffMinusLen !== null &&
+      Number.isSafeInteger(walked.maxOffMinusLen + byteCount) &&
+      walked.maxOffMinusLen + byteCount <= 0;
+    if (!guardedByLenLo && !guardedByPtrRel) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: fixed ${String(byteCount)}-byte access via ${ptrName} is not proven to stay inside region "${base}"`,
+      );
+    }
+  }
+  return null;
+}
+
+function checkSyscallCstr(
+  state: FlowState,
+  arch: ArchDescriptor,
+  insn: DecodedInsn,
+  syscallName: string,
+  ptrArg: number,
+  nullable: boolean,
+  callSiteEnv: CallSiteVerifyEnv | null,
+): Violation | null {
+  const argRegs = arch.id === "linux-aarch64" ? ARM64_SYSCALL_ARG_REGS : X64_SYSCALL_ARG_REGS;
+  const ptrName = argRegs[ptrArg];
+  if (ptrName === undefined) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: invalid pathname argument descriptor`,
+    );
+  }
+  const ptrIdx = archGprIndex(arch, ptrName);
+  if (ptrIdx < 0) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: missing pathname argument register`,
+    );
+  }
+  const ptrVal = state.regs[ptrIdx] as RegVal;
+  if (nullable && isConstZeroInt(ptrVal)) {
+    return null;
+  }
+  if (!isPtr(ptrVal)) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: pathname pointer ${ptrName} is not a proven pointer to a declared region`,
+    );
+  }
+  if (ptrVal.nullable && !nullable) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: pathname pointer ${ptrName} may be the null pointer`,
+    );
+  }
+  const bases = ptrBases(ptrVal);
+  if (bases.length === 0) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: pathname pointer ${ptrName} has no declared region base`,
+    );
+  }
+  for (let i = 0; i < bases.length; i++) {
+    const base = bases[i] as string;
+    const region = regionLength(state, base, arch);
+    if (region === null) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: pathname pointer ${ptrName} points into region "${base}", which has no declared span`,
+      );
+    }
+    const driverErr = checkSyscallRegionDrivers(state, arch, insn, syscallName, base, region.related);
+    if (driverErr !== null) return driverErr;
+
+    const walked = syscallPtrWalkBounds(state, ptrVal, region.related, region.scale, region.bias);
+    if (walked.offLo > walked.offHi || walked.offLo < 0) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: pathname pointer ${ptrName} has no valid starting offset inside region "${base}"`,
+      );
+    }
+    const unitScale = region.scale === 1 && region.bias === 0;
+    const endHi = walked.offHi + SYSCALL_PATH_MAX_BYTES;
+    const boundedByPathMax =
+      Number.isSafeInteger(endHi) &&
+      endHi <= region.lenHi &&
+      (endHi <= region.lenLo ||
+        (region.related &&
+          unitScale &&
+          walked.maxOffMinusLen !== null &&
+          Number.isSafeInteger(walked.maxOffMinusLen + SYSCALL_PATH_MAX_BYTES) &&
+          walked.maxOffMinusLen + SYSCALL_PATH_MAX_BYTES <= 0));
+    const nulTerminatedRodata = hasProvenSyscallRodataNul(base, walked.offLo, walked.offHi, callSiteEnv);
+    if (!boundedByPathMax && !nulTerminatedRodata) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: pathname pointer ${ptrName} requires a proven NUL-terminated rodata string or at least ${String(SYSCALL_PATH_MAX_BYTES)} readable bytes in region "${base}"`,
+      );
+    }
+  }
+  return null;
+}
+
+function checkSyscallSockaddrOpt(
+  state: FlowState,
+  arch: ArchDescriptor,
+  insn: DecodedInsn,
+  syscallName: string,
+  addrArg: number,
+  lenPtrArg: number,
+): Violation | null {
+  const argRegs = arch.id === "linux-aarch64" ? ARM64_SYSCALL_ARG_REGS : X64_SYSCALL_ARG_REGS;
+  const addrName = argRegs[addrArg];
+  const lenPtrName = argRegs[lenPtrArg];
+  if (addrName === undefined || lenPtrName === undefined) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: invalid sockaddr argument descriptor`,
+    );
+  }
+  const addrIdx = archGprIndex(arch, addrName);
+  const lenPtrIdx = archGprIndex(arch, lenPtrName);
+  if (addrIdx < 0 || lenPtrIdx < 0) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: missing sockaddr argument register`,
+    );
+  }
+  const addrVal = state.regs[addrIdx] as RegVal;
+  const lenPtrVal = state.regs[lenPtrIdx] as RegVal;
+  if (isConstZeroInt(addrVal) && isConstZeroInt(lenPtrVal)) {
+    return null;
+  }
+  const addrErr = checkSyscallFixed(
+    state,
+    arch,
+    insn,
+    syscallName,
+    addrArg,
+    SYSCALL_SOCKADDR_STORAGE_BYTES,
+    undefined,
+    true,
+    false,
+  );
+  if (addrErr !== null) return addrErr;
+  return checkSyscallFixed(
+    state,
+    arch,
+    insn,
+    syscallName,
+    lenPtrArg,
+    SYSCALL_SOCKLEN_BYTES,
+    undefined,
+    true,
+    false,
+  );
+}
+
+function checkSyscallSetsockopt(
+  state: FlowState,
+  arch: ArchDescriptor,
+  insn: DecodedInsn,
+  syscallName: string,
+  levelArg: number,
+  optnameArg: number,
+  optvalArg: number,
+  optlenArg: number,
+): Violation | null {
+  const argRegs = arch.id === "linux-aarch64" ? ARM64_SYSCALL_ARG_REGS : X64_SYSCALL_ARG_REGS;
+  const levelName = argRegs[levelArg];
+  const optnameName = argRegs[optnameArg];
+  if (levelName === undefined || optnameName === undefined) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: invalid level/optname argument descriptor`,
+    );
+  }
+  const levelIdx = archGprIndex(arch, levelName);
+  const optnameIdx = archGprIndex(arch, optnameName);
+  if (levelIdx < 0 || optnameIdx < 0) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: missing level/optname argument register`,
+    );
+  }
+  const levelVal = state.regs[levelIdx] as RegVal;
+  const optnameVal = state.regs[optnameIdx] as RegVal;
+  if (!isInt(levelVal) || levelVal.lo !== levelVal.hi) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: level register ${levelName} must be a statically proved constant integer`,
+    );
+  }
+  if (!isInt(optnameVal) || optnameVal.lo !== optnameVal.hi) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: optname register ${optnameName} must be a statically proved constant integer`,
+    );
+  }
+  if (!isPointerFreeSetsockoptOption(levelVal.lo, optnameVal.lo)) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: option (level=${String(levelVal.lo)}, optname=${String(optnameVal.lo)}) is not in the pointer-free flat setsockopt allowlist`,
+    );
+  }
+  return checkSyscallBuffer(state, arch, insn, syscallName, optvalArg, optlenArg, false, false);
+}
+
+function checkSyscallMemOp(
+  state: FlowState,
+  arch: ArchDescriptor,
+  insn: DecodedInsn,
+  syscallName: string,
+  op: SyscallMemOp,
+  callSiteEnv: CallSiteVerifyEnv | null,
+): Violation | null {
+  switch (op.op) {
+    case "read_ptr_len":
+      return checkSyscallBuffer(state, arch, insn, syscallName, op.ptrArg, op.lenArg, false, op.nullable === true);
+    case "write_ptr_len":
+      return checkSyscallBuffer(state, arch, insn, syscallName, op.ptrArg, op.lenArg, true, op.nullable === true);
+    case "read_fixed":
+      return checkSyscallFixed(
+        state,
+        arch,
+        insn,
+        syscallName,
+        op.ptrArg,
+        op.bytes,
+        op.arm64Bytes,
+        false,
+        op.nullable === true,
+      );
+    case "write_fixed":
+      return checkSyscallFixed(
+        state,
+        arch,
+        insn,
+        syscallName,
+        op.ptrArg,
+        op.bytes,
+        op.arm64Bytes,
+        true,
+        op.nullable === true,
+      );
+    case "read_cstr":
+      return checkSyscallCstr(state, arch, insn, syscallName, op.ptrArg, op.nullable === true, callSiteEnv);
+    case "write_sockaddr_opt":
+      return checkSyscallSockaddrOpt(state, arch, insn, syscallName, op.addrArg, op.lenPtrArg);
+    case "read_setsockopt_allowlisted":
+      return checkSyscallSetsockopt(
+        state,
+        arch,
+        insn,
+        syscallName,
+        op.levelArg,
+        op.optnameArg,
+        op.optvalArg,
+        op.optlenArg,
+      );
+  }
+}
+
 /**
- * Verifies guest-memory safety of an admitted standalone `syscall` / `svc #0`.
+ * Verifies guest-memory safety of an admitted `syscall` / `svc #0`.
  *
  * - Unknown/unmodeled syscalls are refused fail-closed (`opcode-not-allowed`).
  * - Pure scalar syscalls (`no_mem`) never touch guest memory and preserve frame facts.
- * - Buffer-reading (`read_buf_len`) and buffer-writing (`write_buf_len`) syscalls must
- *   prove `[arg[bufArg], arg[bufArg] + arg[lenArg])` inside a declared region with the
- *   required read/write permission; otherwise verification fails closed with
- *   `illegal-memory-access`.
- * - Other memory-touching syscalls (`unproven_mem`) whose pointer/struct/path arguments
- *   cannot be proved in region are refused fail-closed with `illegal-memory-access`.
+ * - Synchronous flat-buffer syscalls (`read_buf_len`, `write_buf_len`, `read_fixed`,
+ *   `write_fixed`, `read_cstr`, and `flat_mem`) must prove every touched span inside a
+ *   declared region with the required read/write permission and NUL termination; otherwise
+ *   verification fails closed with `illegal-memory-access`.
+ * - Other memory-touching syscalls (`unproven_mem`: nested vectors, `futex`, variable-length
+ *   arrays) are refused fail-closed with `illegal-memory-access`.
  */
 export function applySyscallMemoryEffect(
   preState: FlowState,
@@ -370,6 +853,7 @@ export function applySyscallMemoryEffect(
   insn: DecodedInsn,
   arch: ArchDescriptor,
   allowedSyscalls: AllowedRangeSyscalls | null,
+  callSiteEnv: CallSiteVerifyEnv | null = null,
 ): Violation | null {
   if (insn.opClass !== "syscall") return null;
   const name = allowedSyscalls !== null ? (allowedSyscalls.namesByOffset.get(insn.offset) ?? null) : null;
@@ -394,10 +878,46 @@ export function applySyscallMemoryEffect(
     return null;
   }
   if (effect.kind === "read_buf_len") {
-    return checkSyscallBuffer(preState, arch, insn, name, effect.bufArg, effect.lenArg, false);
+    return checkSyscallBuffer(preState, arch, insn, name, effect.bufArg, effect.lenArg, false, false);
   }
   if (effect.kind === "write_buf_len") {
-    return checkSyscallBuffer(preState, arch, insn, name, effect.bufArg, effect.lenArg, true);
+    return checkSyscallBuffer(preState, arch, insn, name, effect.bufArg, effect.lenArg, true, false);
+  }
+  if (effect.kind === "read_fixed") {
+    return checkSyscallFixed(
+      preState,
+      arch,
+      insn,
+      name,
+      effect.ptrArg,
+      effect.bytes,
+      effect.arm64Bytes,
+      false,
+      effect.nullable === true,
+    );
+  }
+  if (effect.kind === "write_fixed") {
+    return checkSyscallFixed(
+      preState,
+      arch,
+      insn,
+      name,
+      effect.ptrArg,
+      effect.bytes,
+      effect.arm64Bytes,
+      true,
+      effect.nullable === true,
+    );
+  }
+  if (effect.kind === "read_cstr") {
+    return checkSyscallCstr(preState, arch, insn, name, effect.ptrArg, effect.nullable === true, callSiteEnv);
+  }
+  if (effect.kind === "flat_mem") {
+    for (let i = 0; i < effect.ops.length; i++) {
+      const err = checkSyscallMemOp(preState, arch, insn, name, effect.ops[i]!, callSiteEnv);
+      if (err !== null) return err;
+    }
+    return null;
   }
   return bad(
     "illegal-memory-access",
@@ -550,6 +1070,16 @@ function flagFactFor(insn: DecodedInsn, arch: ArchDescriptor): FlagFact | null {
   }
   if (insn.flagEffect === "test" && insn.memAccess.length === 0) {
     if (arch.id === "linux-aarch64") {
+      if (insn.srcReg !== null && insn.srcReg2 === null && insn.immediate !== null) {
+        const m = insn.immediate;
+        if (isValidTestAlignMask(m, insn.opWidth)) {
+          const idx = archGprIndex(arch, insn.srcReg);
+          if (idx >= 0) {
+            return { kind: "testMask", width: insn.opWidth, reg: idx, mask: m };
+          }
+        }
+        return null;
+      }
       if (insn.srcReg === null || insn.srcReg2 === null || insn.srcReg !== insn.srcReg2) {
         return null;
       }
@@ -561,7 +1091,7 @@ function flagFactFor(insn: DecodedInsn, arch: ArchDescriptor): FlagFact | null {
     }
     if (insn.dstReg !== null && insn.srcReg === null && insn.immediate !== null && insn.dstSubReg !== "high8") {
       const m = insn.immediate;
-      if (m === 1 || m === 3 || m === 7 || m === 15 || m === 31 || m === 63) {
+      if (isValidTestAlignMask(m, insn.opWidth)) {
         const idx = archGprIndex(arch, insn.dstReg);
         if (idx >= 0) {
           return { kind: "testMask", width: insn.opWidth, reg: idx, mask: m };
@@ -704,7 +1234,7 @@ function frameReadValue(state: FlowState, insn: DecodedInsn, profile: LeafProfil
   } else {
     return null;
   }
-  if (state.frame.callerSlots !== undefined && access.disp >= state.frame.rspOffset) {
+  if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined && access.disp >= state.frame.rspOffset) {
     if (w !== 8) {
       return null;
     }
@@ -716,7 +1246,7 @@ function frameReadValue(state: FlowState, insn: DecodedInsn, profile: LeafProfil
     return null;
   }
   const range = frameAccessRange(state.frame, access.disp, w);
-  if (!isTrackableStackInterval(range.lo, range.hi, state.frame.rspOffset, profile.redZoneBytes)) {
+  if (!isTrackableStackInterval(range.lo, range.hi, activeFrameOffset(state.frame), profile.redZoneBytes)) {
     return null;
   }
   return readFrameSpillInterval(state.frame, range.lo, range.hi);
@@ -788,7 +1318,7 @@ function recordFrameStores(state: FlowState, insn: DecodedInsn, profile: LeafPro
     if (!isFrameAccess(profile, access) || access.kind === "read") {
       continue;
     }
-    if (state.frame.callerSlots !== undefined && access.disp >= state.frame.rspOffset) {
+    if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined && access.disp >= state.frame.rspOffset) {
       const entryLo = access.disp - state.frame.rspOffset;
       const entryHi = entryLo + access.width;
       const stored = access.width === 8 ? frameStoredValue(state, insn, 8) : null;
@@ -804,8 +1334,8 @@ function recordFrameStores(state: FlowState, insn: DecodedInsn, profile: LeafPro
       continue;
     }
     const range = frameAccessRange(state.frame, access.disp, access.width);
-    invalidateOverlappingSpillSlots(state.frame.slots, range.lo, range.hi);
-    if (isTrackableStackInterval(range.lo, range.hi, state.frame.rspOffset, profile.redZoneBytes)) {
+    invalidateOverlappingSpillSlots(activeFrameSlots(state.frame), range.lo, range.hi);
+    if (isTrackableStackInterval(range.lo, range.hi, activeFrameOffset(state.frame), profile.redZoneBytes)) {
       const stored = frameStoredValue(state, insn, access.width);
       if (stored !== null) {
         setFrameSpillInterval(state.frame, range.lo, range.hi, stored);
@@ -1072,28 +1602,443 @@ function transferAlu(state: FlowState, insn: DecodedInsn, profile: LeafProfile):
   }
 }
 
-function applyArm64StackStep(state: FlowState, stackDelta: number, profile: LeafProfile): string | null {
-  if (stackDelta === 0 || stackDelta % 16 !== 0) {
+/** Frame-pointer register name for `arch` (`rbp` on x86-64, `x29` on AArch64). */
+export function framePointerReg(arch: ArchDescriptor): string {
+  return arch.id === "linux-aarch64" ? "x29" : "rbp";
+}
+
+/** True when `insn` is `mov rbp, rsp` (x86-64) or `mov x29, sp` (AArch64) anchoring the frame pointer. */
+export function isFpAnchorMov(
+  insn: DecodedInsn,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+): boolean {
+  const fp = framePointerReg(arch);
+  return (
+    insn.opName === "mov" &&
+    insn.opWidth === 64 &&
+    insn.memAccess.length === 0 &&
+    insn.dstReg === fp &&
+    insn.srcReg === profile.stackReg &&
+    (insn.dstSubReg === null || insn.dstSubReg === "full64") &&
+    (insn.srcSubReg === null || insn.srcSubReg === "full64")
+  );
+}
+
+/** True when `insn` is `mov rsp, rbp` (x86-64) or `mov sp, x29` (AArch64) restoring `sp` from the frame anchor. */
+export function isFpRestoreMov(
+  insn: DecodedInsn,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+): boolean {
+  const fp = framePointerReg(arch);
+  return (
+    insn.opName === "mov" &&
+    insn.opWidth === 64 &&
+    insn.memAccess.length === 0 &&
+    insn.dstReg === profile.stackReg &&
+    insn.srcReg === fp &&
+    (insn.dstSubReg === null || insn.dstSubReg === "full64") &&
+    (insn.srcSubReg === null || insn.srcSubReg === "full64")
+  );
+}
+
+/**
+ * Recognizes 64-bit dynamic stack alignment `and rsp, -A` (x86-64) or `and sp, x29, #-A` (AArch64)
+ * for `A in {16, 32, 64}`. Returns `A` or `null`.
+ */
+export function parseDynamicStackAlign(
+  insn: DecodedInsn,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+): 16 | 32 | 64 | null {
+  if (
+    insn.opName !== "and" ||
+    insn.opWidth !== 64 ||
+    insn.memAccess.length !== 0 ||
+    insn.dstReg !== profile.stackReg ||
+    insn.immediate === null ||
+    insn.operandModifier
+  ) {
+    return null;
+  }
+  if (arch.id === "linux-aarch64") {
+    if (insn.srcReg !== "x29" || insn.srcReg2 !== null) return null;
+  } else {
+    if (insn.srcReg !== null || (insn.dstSubReg !== null && insn.dstSubReg !== "full64")) return null;
+  }
+  const a = -insn.immediate;
+  if (a === 16 || a === 32 || a === 64) {
+    return a;
+  }
+  return null;
+}
+
+/**
+ * Applies `and rsp, -A` / `and sp, x29, #-A` anchored to `frame.fpAnchorDepth`, charging
+ * worst-case alignment slack `A - 8` into `frameAlloc` and isolating subsequent `[sp + disp]`
+ * accesses strictly below the aligned base until `mov rsp, rbp` / `mov sp, x29`.
+ */
+export function applyDynamicStackAlign(
+  frame: FrameState,
+  align: 16 | 32 | 64,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+): string | null {
+  if (profile.maxLocalBytes <= 0) {
     return "untracked-rsp";
   }
-  const nextOffset = state.frame.rspOffset - stackDelta;
-  if (nextOffset < 0) {
+  if (frame.fpAnchorDepth === undefined || frame.dynamicAlign !== undefined) {
+    return "untracked-rsp";
+  }
+  const topPushed =
+    frame.pushedDepths.length > 0
+      ? (frame.pushedDepths[frame.pushedDepths.length - 1] as number)
+      : 0;
+  if (topPushed > frame.fpAnchorDepth) {
+    return "frame-underflow";
+  }
+  const preAlignRspOffset = arch.id === "linux-aarch64" ? frame.fpAnchorDepth : frame.rspOffset;
+  if (preAlignRspOffset < frame.fpAnchorDepth) {
+    return "frame-underflow";
+  }
+  const slackBytes = align - 8;
+  const worstDepth = preAlignRspOffset + slackBytes;
+  if (worstDepth > profile.maxFrameBytes) {
+    return "frame-overflow";
+  }
+  if (worstDepth - frame.pushes * 8 > profile.maxLocalBytes) {
+    return "local-frame-overflow";
+  }
+  if (arch.id === "linux-aarch64" && frame.rspOffset !== frame.fpAnchorDepth) {
+    frame.rspOffset = frame.fpAnchorDepth;
+    clobberBelowRsp(frame);
+  }
+  frame.dynamicAlign = {
+    align,
+    slackBytes,
+    preAlignRspOffset,
+    alignedLocalOffset: 0,
+    slots: new Map(),
+  };
+  frame.frameAlloc = joinFrameAllocHighWater(frame.frameAlloc, worstDepth);
+  return null;
+}
+
+/** Restores `rsp`/`sp` to `frame.fpAnchorDepth` and exits any active dynamic alignment. */
+export function applyFpRestore(frame: FrameState): string | null {
+  if (frame.fpAnchorDepth === undefined) {
+    return "untracked-rsp";
+  }
+  const anchor = frame.fpAnchorDepth;
+  const topPushed =
+    frame.pushedDepths.length > 0
+      ? (frame.pushedDepths[frame.pushedDepths.length - 1] as number)
+      : 0;
+  if (anchor < frame.pushes * 8 || anchor < topPushed) {
+    return "frame-underflow";
+  }
+  frame.dynamicAlign = undefined;
+  frame.rspOffset = anchor;
+  clobberBelowRsp(frame);
+  return null;
+}
+
+/**
+ * Applies a constant downward (`deltaBytesDown > 0`) or upward (`deltaBytesDown < 0`) stack
+ * adjustment to `frame`, supporting both static and frame-anchored dynamically aligned frames.
+ */
+export function applyStackDelta(
+  frame: FrameState,
+  deltaBytesDown: number,
+  profile: LeafProfile,
+): string | null {
+  if (frame.dynamicAlign !== undefined) {
+    const dyn = frame.dynamicAlign;
+    const nextAligned = dyn.alignedLocalOffset + deltaBytesDown;
+    if (nextAligned < 0) {
+      return "frame-underflow";
+    }
+    const worstDepth = dyn.preAlignRspOffset + dyn.slackBytes + nextAligned;
+    if (worstDepth > profile.maxFrameBytes) {
+      return "frame-overflow";
+    }
+    if (worstDepth - frame.pushes * 8 > profile.maxLocalBytes) {
+      return "local-frame-overflow";
+    }
+    dyn.alignedLocalOffset = nextAligned;
+    frame.frameAlloc = joinFrameAllocHighWater(frame.frameAlloc, worstDepth);
+    if (deltaBytesDown < 0) {
+      clobberBelowRsp(frame);
+    } else if (deltaBytesDown > 0) {
+      clobberStraddlingSpillSlots(dyn.slots, nextAligned);
+    }
+    return null;
+  }
+  const nextOffset = frame.rspOffset + deltaBytesDown;
+  const minDepth =
+    frame.pushedDepths.length > 0
+      ? (frame.pushedDepths[frame.pushedDepths.length - 1] as number)
+      : 0;
+  if (nextOffset < frame.pushes * 8 || nextOffset < minDepth) {
     return "frame-underflow";
   }
   if (nextOffset > profile.maxFrameBytes) {
     return "frame-overflow";
   }
-  if (nextOffset > profile.maxLocalBytes) {
+  if (nextOffset - frame.pushes * 8 > profile.maxLocalBytes) {
     return "local-frame-overflow";
   }
-  state.frame.rspOffset = nextOffset;
-  state.frame.frameAlloc = joinFrameAllocHighWater(state.frame.frameAlloc, nextOffset);
-  if (stackDelta > 0) {
-    clobberBelowRsp(state.frame);
-  } else if (stackDelta < 0) {
-    clobberStraddlingSpillSlots(state.frame.slots, nextOffset);
+  frame.rspOffset = nextOffset;
+  frame.frameAlloc = joinFrameAllocHighWater(frame.frameAlloc, nextOffset);
+  if (deltaBytesDown < 0) {
+    clobberBelowRsp(frame);
+    if (frame.fpAnchorDepth !== undefined && nextOffset < frame.fpAnchorDepth) {
+      frame.fpAnchorDepth = undefined;
+    }
+  } else if (deltaBytesDown > 0) {
+    clobberStraddlingSpillSlots(frame.slots, nextOffset);
   }
   return null;
+}
+
+/**
+ * Updates `frame.fpAnchorDepth` and enforces frame-pointer immutability while dynamic stack
+ * alignment is active whenever `insn` writes `rbp` (x86-64) or `x29` (AArch64).
+ */
+export function updateFpAnchorForInsn(
+  frame: FrameState,
+  insn: DecodedInsn,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+): string | null {
+  const fp = framePointerReg(arch);
+  let writesFp = false;
+  for (let i = 0; i < insn.writesRegs.length; i++) {
+    if (archNormalizeReg(arch, insn.writesRegs[i] as string) === fp) {
+      writesFp = true;
+      break;
+    }
+  }
+  if (!writesFp) return null;
+  if (frame.dynamicAlign !== undefined) {
+    return "fp-modified-while-aligned";
+  }
+  if (isFpAnchorMov(insn, profile, arch)) {
+    frame.fpAnchorDepth = frame.rspOffset;
+    return null;
+  }
+  frame.fpAnchorDepth = undefined;
+  return null;
+}
+
+/** Effective callee-saved SIMD register list for `(profile, arch)`. */
+export function effectiveCalleeSavedSimd(
+  profile: LeafProfile,
+  _arch: ArchDescriptor,
+): readonly string[] {
+  return profile.calleeSavedSimd;
+}
+
+/** Canonicalizes a SIMD register name (`b/h/s/d/q/vN` -> `vN` on AArch64; `xmm/ymm/zmmN` -> `xmmN` on x86-64). */
+export function normalizeSimdRegName(reg: string, arch: ArchDescriptor): string | null {
+  if (arch.id === "linux-aarch64") {
+    const norm = archNormalizeReg(arch, reg);
+    return norm.startsWith("v") ? norm : null;
+  }
+  const lower = reg.toLowerCase();
+  if (lower.startsWith("xmm")) return lower;
+  if (lower.startsWith("ymm") || lower.startsWith("zmm")) return "xmm" + lower.slice(3);
+  return null;
+}
+
+const X64_SIMD_SAVE_RESTORE_OPS: ReadonlySet<string> = new Set([
+  "movaps",
+  "movups",
+  "movapd",
+  "movupd",
+  "movdqa",
+  "movdqu",
+  "vmovaps",
+  "vmovups",
+  "vmovapd",
+  "vmovupd",
+  "vmovdqa",
+  "vmovdqu",
+  "vmovdqa32",
+  "vmovdqa64",
+  "vmovdqu32",
+  "vmovdqu64",
+]);
+
+/**
+ * Tracks `savedSimd` stack slots (`d8..d15` 8/16B on AArch64, `xmm6..xmm15` 16/32/64B on Win64)
+ * and updates `frame.dirtySimdRegs` across one instruction step.
+ */
+export function applySimdSaveRestore(
+  state: FlowState,
+  insn: DecodedInsn,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+  dispDelta: number = 0,
+): void {
+  const preserved = effectiveCalleeSavedSimd(profile, arch);
+  if (preserved.length === 0) return;
+  const frame = state.frame;
+  const activeOff = activeFrameOffset(frame);
+  const restored: string[] = [];
+
+  if (arch.id === "linux-aarch64") {
+    if (
+      insn.opClass === "neon_mov" &&
+      insn.memAccess.length > 0 &&
+      isFrameAccess(profile, insn.memAccess[0] as MemAccess, arch)
+    ) {
+      const first = insn.memAccess[0] as MemAccess;
+      if (first.kind === "write") {
+        const pairs: { reg: string | null; access: MemAccess }[] =
+          insn.opName === "stp" && insn.memAccess.length === 2
+            ? [
+                { reg: insn.srcReg, access: first },
+                { reg: insn.srcReg2, access: insn.memAccess[1] as MemAccess },
+              ]
+            : insn.opName === "str" || insn.opName === "stur"
+              ? [{ reg: insn.srcReg, access: first }]
+              : [];
+        for (let i = 0; i < pairs.length; i++) {
+          const p = pairs[i]!;
+          const range = frameAccessRange(frame, p.access.disp + dispDelta, p.access.width);
+          invalidateOverlappingSpillSlots(activeFrameSlots(frame), range.lo, range.hi);
+          if (
+            p.reg !== null &&
+            p.access.width >= 8 &&
+            isTrackableStackInterval(range.lo, range.hi, activeOff, profile.redZoneBytes)
+          ) {
+            const canon = normalizeSimdRegName(p.reg, arch);
+            if (canon !== null && preserved.indexOf(canon) >= 0 && !isSimdRegDirty(frame, canon)) {
+              setFrameSavedSimdInterval(frame, range.lo, range.hi, canon);
+            }
+          }
+        }
+        return;
+      }
+      if (first.kind === "read") {
+        const pairs: { reg: string | null; access: MemAccess }[] =
+          insn.opName === "ldp" && insn.memAccess.length === 2
+            ? [
+                { reg: insn.dstReg, access: first },
+                { reg: insn.srcReg2, access: insn.memAccess[1] as MemAccess },
+              ]
+            : insn.opName === "ldr" || insn.opName === "ldur"
+              ? [{ reg: insn.dstReg, access: first }]
+              : [];
+        const restoredHere = new Map<string, boolean>();
+        for (let i = 0; i < pairs.length; i++) {
+          const p = pairs[i]!;
+          if (p.reg === null) continue;
+          const canon = normalizeSimdRegName(p.reg, arch);
+          if (canon === null || preserved.indexOf(canon) < 0) continue;
+          const range = frameAccessRange(frame, p.access.disp + dispDelta, p.access.width);
+          const ok =
+            p.access.width >= 8 &&
+            isTrackableStackInterval(range.lo, range.hi, activeOff, profile.redZoneBytes) &&
+            readFrameSavedSimdInterval(frame, range.lo, range.hi, canon);
+          const prev = restoredHere.get(canon);
+          restoredHere.set(canon, prev === undefined ? ok : prev && ok);
+        }
+        for (const [canon, ok] of restoredHere.entries()) {
+          if (ok) {
+            clearSimdRegDirty(frame, canon);
+            restored.push(canon);
+          } else {
+            markSimdRegDirty(frame, canon);
+          }
+        }
+      }
+    }
+  } else {
+    if (
+      insn.opName !== "vzeroupper" &&
+      X64_SIMD_SAVE_RESTORE_OPS.has(insn.opName) &&
+      (insn.evexMask === undefined || insn.evexMask === null) &&
+      insn.memAccess.length === 1 &&
+      isFrameAccess(profile, insn.memAccess[0] as MemAccess, arch)
+    ) {
+      const access = insn.memAccess[0] as MemAccess;
+      const range = frameAccessRange(frame, access.disp, access.width);
+      if (access.kind === "write") {
+        if (
+          insn.srcReg !== null &&
+          access.width >= 16 &&
+          isTrackableStackInterval(range.lo, range.hi, activeOff, profile.redZoneBytes)
+        ) {
+          const canon = normalizeSimdRegName(insn.srcReg, arch);
+          if (canon !== null && preserved.indexOf(canon) >= 0 && !isSimdRegDirty(frame, canon)) {
+            setFrameSavedSimdInterval(frame, range.lo, range.hi, canon);
+          }
+        }
+        return;
+      }
+      if (access.kind === "read" && insn.dstReg !== null) {
+        const canon = normalizeSimdRegName(insn.dstReg, arch);
+        if (canon !== null && preserved.indexOf(canon) >= 0) {
+          const ok =
+            access.width >= 16 &&
+            isTrackableStackInterval(range.lo, range.hi, activeOff, profile.redZoneBytes) &&
+            readFrameSavedSimdInterval(frame, range.lo, range.hi, canon);
+          if (ok) {
+            clearSimdRegDirty(frame, canon);
+            restored.push(canon);
+          } else {
+            markSimdRegDirty(frame, canon);
+          }
+        }
+      }
+    }
+  }
+
+  if (arch.id !== "linux-aarch64" && insn.opName === "vzeroupper") {
+    return;
+  }
+  for (let i = 0; i < insn.writesRegs.length; i++) {
+    const canon = normalizeSimdRegName(insn.writesRegs[i] as string, arch);
+    if (canon !== null && preserved.indexOf(canon) >= 0 && restored.indexOf(canon) < 0) {
+      markSimdRegDirty(frame, canon);
+    }
+  }
+}
+
+/** Verifies every callee-saved SIMD register holds its entry value at a return or tail call. */
+export function checkSimdReturnDiscipline(
+  frame: FrameState,
+  insn: DecodedInsn,
+  arch: ArchDescriptor,
+): Violation | null {
+  if (frame.dirtySimdRegs === undefined || frame.dirtySimdRegs.length === 0) {
+    return null;
+  }
+  const reg = frame.dirtySimdRegs[0] as string;
+  if (arch.id === "linux-aarch64") {
+    return bad(
+      "stack-imbalance",
+      insn,
+      "callee-saved SIMD registers",
+      `callee-saved SIMD register ${reg} is not restored to its entry value at this return`,
+    );
+  }
+  return bad(
+    "abi-violation",
+    insn,
+    `callee-saved SIMD register ${reg}`,
+    `callee-saved SIMD register ${reg} is not restored to its entry value at this return`,
+  );
+}
+
+function applyArm64StackStep(state: FlowState, stackDelta: number, profile: LeafProfile): string | null {
+  if (stackDelta === 0 || stackDelta % 16 !== 0) {
+    return "untracked-rsp";
+  }
+  return applyStackDelta(state.frame, -stackDelta, profile);
 }
 
 function recordArm64FrameStoreAt(
@@ -1103,7 +2048,7 @@ function recordArm64FrameStoreAt(
   stored: RegVal | null,
   profile: LeafProfile,
 ): void {
-  if (state.frame.callerSlots !== undefined && disp >= state.frame.rspOffset) {
+  if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined && disp >= state.frame.rspOffset) {
     const entryLo = disp - state.frame.rspOffset;
     const entryHi = entryLo + width;
     for (const [off, prev] of state.frame.callerSlots.entries()) {
@@ -1118,10 +2063,10 @@ function recordArm64FrameStoreAt(
     return;
   }
   const range = frameAccessRange(state.frame, disp, width);
-  invalidateOverlappingSpillSlots(state.frame.slots, range.lo, range.hi);
+  invalidateOverlappingSpillSlots(activeFrameSlots(state.frame), range.lo, range.hi);
   if (
     stored !== null &&
-    isTrackableStackInterval(range.lo, range.hi, state.frame.rspOffset, profile.redZoneBytes)
+    isTrackableStackInterval(range.lo, range.hi, activeFrameOffset(state.frame), profile.redZoneBytes)
   ) {
     setFrameSpillInterval(state.frame, range.lo, range.hi, stored);
   }
@@ -1271,13 +2216,13 @@ export function subPtrs(
 }
 
 /**
- * Shared abstract transfer for aligning a non-null pointer down by `-N` (`N in {2,4,8,16,32,64}`)
+ * Shared abstract transfer for aligning a non-null pointer down by `-N` (`N` power of two in `[2, MAX_ALIGN]`)
  * when `ptr.offLo >= N - 1`, preserving region membership and proving `absAlign >= N`.
  */
 export function andPtrNegPow2Mask(ptr: PtrVal, rawImm: number): RegVal {
   if (ptr.nullable || rawImm >= 0) return topVal();
   const n = -rawImm;
-  if ((n === 2 || n === 4 || n === 8 || n === 16 || n === 32 || n === 64) && ptr.offLo >= n - 1) {
+  if (isPow2Align(n) && ptr.offLo >= n - 1) {
     return ptrVal(
       ptr.offLo - (n - 1),
       ptr.offHi,
@@ -1664,7 +2609,7 @@ function readArm64FrameSlotAt(
   if (width !== 8 && width !== 4 && width !== 2 && width !== 1) {
     return null;
   }
-  if (state.frame.callerSlots !== undefined && disp >= state.frame.rspOffset) {
+  if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined && disp >= state.frame.rspOffset) {
     if (width !== 8) {
       return null;
     }
@@ -1676,7 +2621,7 @@ function readArm64FrameSlotAt(
     return null;
   }
   const range = frameAccessRange(state.frame, disp, width);
-  if (!isTrackableStackInterval(range.lo, range.hi, state.frame.rspOffset, profile.redZoneBytes)) {
+  if (!isTrackableStackInterval(range.lo, range.hi, activeFrameOffset(state.frame), profile.redZoneBytes)) {
     return null;
   }
   return readFrameSpillInterval(state.frame, range.lo, range.hi);
@@ -1855,14 +2800,15 @@ function transferInsnArm64(
   profile: LeafProfile,
   arch: ArchDescriptor,
 ): string | null {
-  for (let i = 0; i < insn.writesRegs.length; i++) {
-    const written = insn.writesRegs[i] as string;
-    if (ARM64_CALLEE_SAVED_SIMD.indexOf(written) >= 0) {
-      return "callee-saved-simd";
-    }
-  }
-
   const op = insn.opName;
+
+  if (isFpRestoreMov(insn, profile, arch)) {
+    return applyFpRestore(state.frame);
+  }
+  const dynAlignArm = parseDynamicStackAlign(insn, profile, arch);
+  if (dynAlignArm !== null) {
+    return applyDynamicStackAlign(state.frame, dynAlignArm, profile, arch);
+  }
 
   if (insn.opClass === "pac") {
     for (let i = 0; i < insn.writesRegs.length; i++) {
@@ -1894,8 +2840,9 @@ function transferInsnArm64(
   if (
     isReturnInsn(insn) ||
     op === "nop" ||
-    op === "dmb" ||
     op === "yield" ||
+    insn.opClass === "barrier" ||
+    insn.opClass === "prefetch" ||
     insn.opClass === "bti" ||
     insn.opClass === "jmp" ||
     insn.opClass === "jcc" ||
@@ -1907,15 +2854,15 @@ function transferInsnArm64(
 
   if (insn.opClass === "atomic") {
     // Invalidate any stack spill slot overwritten by an atomic store or RMW (`stlr`, `stlxr`,
-    // `ldadd*`, `swp*`, `cas*`) so stale spilled constants/pointers/saved-regs cannot survive.
+    // `stlxp`, `ldadd*`, `swp*`, `cas*`, `casp*`) so stale spilled constants/pointers/saved-regs cannot survive.
     for (let i = 0; i < insn.memAccess.length; i++) {
       const m = insn.memAccess[i] as MemAccess;
       if (m.kind !== "read" && !m.ripRelative && m.base === profile.stackReg && m.index === null) {
         recordArm64FrameStoreAt(state, m.disp, m.width, null, profile);
       }
     }
-    // Exclusive store (`stxr*`/`stlxr*`) writes status `0` (success) or `1` (retry) into Ws.
-    if (op.startsWith("stxr") || op.startsWith("stlxr")) {
+    // Exclusive store (`stxr*`/`stlxr*`/`stxp`/`stlxp`) writes status `0` (success) or `1` (retry) into Ws.
+    if (op.startsWith("stxr") || op.startsWith("stlxr") || op === "stxp" || op === "stlxp") {
       if (insn.dstReg !== null) {
         writeReg(state, insn.dstReg, "low32", intVal(0, 1, null, null), arch);
       }
@@ -1993,7 +2940,7 @@ function transferInsnArm64(
           if (w === 1) return readSub(state, regName, "low8", arch);
           return null;
         };
-        if (op === "stp" && insn.memAccess.length === 2) {
+        if ((op === "stp" || op === "stnp") && insn.memAccess.length === 2) {
           const second = insn.memAccess[1] as MemAccess;
           const v1 = readArm64StoreVal(insn.srcReg, first.width);
           const v2 = readArm64StoreVal(insn.srcReg2, second.width);
@@ -2005,7 +2952,7 @@ function transferInsnArm64(
         }
       }
     } else if (first.kind === "read") {
-      if (op === "ldp" && insn.memAccess.length === 2) {
+      if ((op === "ldp" || op === "ldnp") && insn.memAccess.length === 2) {
         const second = insn.memAccess[1] as MemAccess;
         const isGprPair = insn.opClass === "mov" && (first.width === 8 || first.width === 4);
         const v1 = onStack && isGprPair
@@ -2043,6 +2990,8 @@ function transferInsnArm64(
         writeReg(state, insn.dstReg, insn.dstSubReg, loaded, arch);
       }
     }
+
+    applySimdSaveRestore(state, insn, profile, arch, dispDelta);
 
     if (onStack && insn.writeback === "post") {
       const stepErr = applyArm64StackStep(state, insn.stackDelta, profile);
@@ -2354,13 +3303,23 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
-  // Locked atomic RMW operations (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg`):
-  // another thread may have written the target memory word, so any register loaded by `xadd`
-  // or `cmpxchg` is widened to an unknown value bounded only by 32-bit zero-extension (`top`
-  // for 8/16/64-bit). Memory writes and stack-slot invalidation are handled by `applyInsn`.
+  if (isFpRestoreMov(insn, profile, arch)) {
+    return applyFpRestore(state.frame);
+  }
+  const dynAlignX64 = parseDynamicStackAlign(insn, profile, arch);
+  if (dynAlignX64 !== null) {
+    return applyDynamicStackAlign(state.frame, dynAlignX64, profile, arch);
+  }
+
+  // Locked atomic RMW operations (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg`)
+  // and non-locked `xadd`/`cmpxchg`: widen written registers soundly. For 32-bit `cmpxchg`,
+  // a matching compare leaves `rax` untouched (preserving its upper 32 bits) and a mismatching
+  // reg-reg compare leaves `dst` untouched, so `cmpxchg` must widen to full `top` rather than
+  // claiming 32-bit zero-extension. Memory writes and stack-slot invalidation are handled by
+  // `applyInsn`.
   if (insn.lockPrefix === true || op === "xadd" || op === "cmpxchg") {
     for (const written of insn.writesRegs) {
-      if (insn.opWidth === 32) {
+      if (insn.opWidth === 32 && op !== "cmpxchg") {
         writeReg(state, written, "low32", intVal(0, 0xffffffff, null, null));
       } else {
         writeReg(state, written, "full64", topVal());
@@ -2446,28 +3405,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     if (step === null) {
       return "untracked-rsp";
     }
-    const nextOffset = op === "sub" ? state.frame.rspOffset + step : state.frame.rspOffset - step;
-    const minDepth =
-      state.frame.pushedDepths.length > 0
-        ? (state.frame.pushedDepths[state.frame.pushedDepths.length - 1] as number)
-        : 0;
-    if (nextOffset < state.frame.pushes * 8 || nextOffset < minDepth) {
-      return "frame-underflow";
-    }
-    if (nextOffset > profile.maxFrameBytes) {
-      return "frame-overflow";
-    }
-    if (nextOffset - state.frame.pushes * 8 > profile.maxLocalBytes) {
-      return "local-frame-overflow";
-    }
-    state.frame.rspOffset = nextOffset;
-    state.frame.frameAlloc = joinFrameAllocHighWater(state.frame.frameAlloc, nextOffset);
-    if (op === "add") {
-      clobberBelowRsp(state.frame);
-    } else {
-      clobberStraddlingSpillSlots(state.frame.slots, nextOffset);
-    }
-    return null;
+    return applyStackDelta(state.frame, op === "sub" ? step : -step, profile);
   }
 
   if (op === "add" || op === "sub" || op === "and" || op === "or" || op === "xor" || op === "cmp") {
@@ -2708,6 +3646,9 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
   }
 
   if (op === "push") {
+    if (state.frame.dynamicAlign !== undefined) {
+      return "untracked-rsp";
+    }
     const reg = insn.readsRegs.length > 0 ? (insn.readsRegs[0] as string) : "";
     const value = getReg(state, reg);
     const nextOffset = state.frame.rspOffset + 8;
@@ -2731,6 +3672,9 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
   }
 
   if (op === "pop") {
+    if (state.frame.dynamicAlign !== undefined) {
+      return "untracked-rsp";
+    }
     const reg = insn.dstReg;
     if (
       reg !== null &&
@@ -2753,6 +3697,9 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     state.frame.rspOffset = depth - 8;
     state.frame.pushes = state.frame.pushes - 1;
     clobberBelowRsp(state.frame);
+    if (state.frame.fpAnchorDepth !== undefined && state.frame.rspOffset < state.frame.fpAnchorDepth) {
+      state.frame.fpAnchorDepth = undefined;
+    }
     if (slot !== undefined && slot.kind === "savedReg") {
       setReg(state, reg, { tag: "saved", origReg: slot.origReg });
       const index = archGprIndex(arch, reg);
@@ -2953,15 +3900,16 @@ export function syncWalks(
   }
   // A spilled pointer keeps the same relations, so a counter the instruction moves has
   // to move them in the slot too. The slot holds the value the store left, not a fresh
-  // copy of the register.
-  if (after.frame.slots.size > 0) {
-    for (const [depth, slot] of after.frame.slots.entries()) {
+  // copy of the register. Sync both static frame slots and dynamically aligned frame slots.
+  const syncSlotMap = (slots: Map<number, FrameSlot>): void => {
+    if (slots.size === 0) return;
+    for (const [depth, slot] of slots.entries()) {
       if (slot.kind !== "spill") {
         continue;
       }
       const synced = syncValueWalks(before, after, insn, writtenMask, slot.value, arch);
       if (synced !== slot.value) {
-        after.frame.slots.set(
+        slots.set(
           depth,
           slot.width === undefined
             ? { kind: "spill", value: synced }
@@ -2969,6 +3917,10 @@ export function syncWalks(
         );
       }
     }
+  };
+  syncSlotMap(after.frame.slots);
+  if (after.frame.dynamicAlign !== undefined) {
+    syncSlotMap(after.frame.dynamicAlign.slots);
   }
   if (after.frame.callerSlots !== undefined && after.frame.callerSlots.size > 0) {
     for (const [off, cs] of after.frame.callerSlots.entries()) {
@@ -3511,27 +4463,33 @@ export function applyInsn(
           isFrameAccess(profile, insn.memAccess[0] as MemAccess, arch) &&
           insn.stackDelta !== 0 &&
           insn.stackDelta % 16 === 0;
-        if (!isAlignedArith && !isAlignedWriteback) {
+        const isAnchoredSpOp =
+          isFpRestoreMov(insn, profile, arch) ||
+          (profile.maxLocalBytes > 0 && parseDynamicStackAlign(insn, profile, arch) !== null);
+        if (!isAlignedArith && !isAlignedWriteback && !isAnchoredSpOp) {
           return {
             ok: false,
             violation: bad(
               "stack-imbalance",
               insn,
               "stack pointer",
-              `sp may only change by a 16-byte-aligned immediate through add, sub, or pre/post-indexed stack load/store in profile ${profile.id}`,
+              `sp may only change by a 16-byte-aligned immediate through add, sub, pre/post-indexed stack load/store, or x29-anchored alignment/restore in profile ${profile.id}`,
             ),
           };
         }
       } else {
         const frameStep = profile.maxLocalBytes > 0 ? frameArithStep(insn) : null;
-        if (frameStep === null) {
+        const isAnchoredRspOp =
+          isFpRestoreMov(insn, profile, arch) ||
+          (profile.maxLocalBytes > 0 && parseDynamicStackAlign(insn, profile, arch) !== null);
+        if (frameStep === null && !isAnchoredRspOp) {
           return {
             ok: false,
             violation: bad(
               "stack-imbalance",
               insn,
               "stack pointer",
-              `rsp may only change through push, pop, and a constant multiple of eight through sub or add in profile ${profile.id}`,
+              `rsp may only change through push, pop, constant multiples of eight through sub/add, or rbp-anchored alignment/restore in profile ${profile.id}`,
             ),
           };
         }
@@ -3541,10 +4499,22 @@ export function applyInsn(
 
   const refusal = transferInsn(next, insn, profile, arch);
   if (insn.opClass === "syscall") {
-    const sysViolation = applySyscallMemoryEffect(state, next, insn, arch, allowedSyscalls);
+    const sysViolation = applySyscallMemoryEffect(state, next, insn, arch, allowedSyscalls, callSiteEnv);
     if (sysViolation !== null) {
       return { ok: false, violation: sysViolation };
     }
+  }
+  const fpRefusal = refusal === null ? updateFpAnchorForInsn(next.frame, insn, profile, arch) : null;
+  if (fpRefusal === "fp-modified-while-aligned") {
+    return {
+      ok: false,
+      violation: bad(
+        "stack-imbalance",
+        insn,
+        "frame pointer",
+        `${framePointerReg(arch)} cannot be modified while the stack is dynamically aligned`,
+      ),
+    };
   }
   if (refusal === "callee-saved-simd") {
     return {
@@ -3711,6 +4681,21 @@ export function applyInsn(
   }
 
   if (isReturnInsn(insn)) {
+    const simdViolation = checkSimdReturnDiscipline(next.frame, insn, arch);
+    if (simdViolation !== null) {
+      return { ok: false, violation: simdViolation };
+    }
+    if (next.frame.dynamicAlign !== undefined) {
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "stack balance at return",
+          `${profile.stackReg} is still dynamically aligned at this return; restore ${profile.stackReg} from ${framePointerReg(arch)} before returning`,
+        ),
+      };
+    }
     const locals = next.frame.rspOffset - next.frame.pushes * 8;
     if (next.frame.rspOffset !== 0 || next.frame.pushes !== 0) {
       return {
@@ -3730,6 +4715,9 @@ export function applyInsn(
 
   if (arch.id !== "linux-aarch64") {
     recordFrameStores(next, insn, profile);
+    applySimdSaveRestore(next, insn, profile, arch, 0);
+  } else if (insn.memAccess.length === 0) {
+    applySimdSaveRestore(next, insn, profile, arch, 0);
   }
   let writtenMask = regMask(insn.writesRegs, arch);
   if (arch.id === "linux-aarch64" && insn.opClass === "syscall") {

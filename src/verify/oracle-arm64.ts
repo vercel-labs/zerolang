@@ -216,6 +216,9 @@ type PatternKind =
   | "neon_3same"
   | "neon_3diff"
   | "neon_dotprod"
+  | "neon_aes"
+  | "neon_sha2reg"
+  | "neon_sha3reg"
   | "neon_copy"
   | "neon_perm"
   | "neon_ext"
@@ -314,10 +317,13 @@ const PATTERNS: readonly PatternEntry[] = [
   { mask: 0xff20fc07, match: 0x1e202000, kind: "fcmp" },
   { mask: 0xff201fe0, match: 0x1e201000, kind: "fp_imm" },
 
-  // Advanced SIMD (NEON)
+  // Advanced SIMD (NEON) and Cryptographic Extensions
   { mask: 0x9f200400, match: 0x0e200400, kind: "neon_3same" },
   { mask: 0x9f200c00, match: 0x0e200000, kind: "neon_3diff" },
   { mask: 0x9fe0fc00, match: 0x0e809400, kind: "neon_dotprod" },
+  { mask: 0xffffcc00, match: 0x4e284800, kind: "neon_aes" },
+  { mask: 0xfffe0c00, match: 0x5e280800, kind: "neon_sha2reg" },
+  { mask: 0xffe08c00, match: 0x5e000000, kind: "neon_sha3reg" },
   { mask: 0x9fe08400, match: 0x0e000400, kind: "neon_copy" },
   { mask: 0xbf208c00, match: 0x0e000800, kind: "neon_perm" },
   { mask: 0xbfe08400, match: 0x2e000000, kind: "neon_ext" },
@@ -379,6 +385,16 @@ const BARRIER_OPTS: readonly string[] = [
   "#0xc", "ld", "st", "sy",
 ];
 
+const PRFOP_NAMES: readonly string[] = [
+  "pldl1keep", "pldl1strm", "pldl2keep", "pldl2strm", "pldl3keep", "pldl3strm", "pldslckeep", "pldslcstrm",
+  "plil1keep", "plil1strm", "plil2keep", "plil2strm", "plil3keep", "plil3strm", "plislckeep", "plislcstrm",
+  "pstl1keep", "pstl1strm", "pstl2keep", "pstl2strm", "pstl3keep", "pstl3strm", "pstslckeep", "pstslcstrm",
+];
+
+function formatPrfop(rt: number): string {
+  return rt < PRFOP_NAMES.length ? (PRFOP_NAMES[rt] as string) : "#" + String(rt);
+}
+
 function formatSysreg(op0: number, op1: number, crn: number, crm: number, op2: number): string {
   const key = ((op0 & 3) << 14) | ((op1 & 7) << 11) | ((crn & 15) << 7) | ((crm & 15) << 3) | (op2 & 7);
   if (key === 0xd820) return "ctr_el0";
@@ -415,7 +431,13 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
   if (kind === "barrier") {
     const op2 = (word >>> 5) & 7;
     const crm = (word >>> 8) & 15;
-    if (op2 === 4) return okInsn(bytes, offset, "dsb", BARRIER_OPTS[crm] as string);
+    if (op2 === 2) return okInsn(bytes, offset, "clrex", crm === 15 ? "" : "#0x" + crm.toString(16));
+    if (op2 === 4) {
+      if (crm === 0) return okInsn(bytes, offset, "ssbb", "");
+      if (crm === 4) return okInsn(bytes, offset, "pssbb", "");
+      if (crm === 12) return okInsn(bytes, offset, "dfb", "");
+      return okInsn(bytes, offset, "dsb", BARRIER_OPTS[crm] as string);
+    }
     if (op2 === 5) return okInsn(bytes, offset, "dmb", BARRIER_OPTS[crm] as string);
     if (op2 === 6) return okInsn(bytes, offset, "isb", crm === 15 ? "" : "#0x" + crm.toString(16));
     return failAt(bytes, offset, "unallocated barrier op2");
@@ -657,7 +679,7 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
     const v = (word >>> 26) & 1;
     const target = offset + sext((word >>> 5) & 0x7ffff, 19) * 4;
     if (v === 0) {
-      if (opc === 3) return failAt(bytes, offset, "prfm literal refused");
+      if (opc === 3) return okInsn(bytes, offset, "prfm", formatPrfop(rd) + ", " + hexSigned(target));
       const mnem = opc === 2 ? "ldrsw" : "ldr";
       return okInsn(bytes, offset, mnem, gpr(rd, opc !== 0, false) + ", " + hexSigned(target));
     }
@@ -673,8 +695,9 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
     const isLoad = ((word >>> 22) & 1) === 1;
     const imm7 = (word >>> 15) & 0x7f;
     const rt2 = (word >>> 10) & 31;
-    if (mode !== 1 && mode !== 2 && mode !== 3) return failAt(bytes, offset, "unsupported pair mode");
-    if (opc === 3 || (v === 0 && opc === 1 && !isLoad)) return failAt(bytes, offset, "invalid pair opc");
+    if (mode !== 0 && mode !== 1 && mode !== 2 && mode !== 3) return failAt(bytes, offset, "unsupported pair mode");
+    const nonTemporal = mode === 0;
+    if (opc === 3 || (v === 0 && opc === 1 && (nonTemporal || !isLoad))) return failAt(bytes, offset, "invalid pair opc");
     if (isLoad && rd === rt2) return failAt(bytes, offset, "ldp identical target registers");
     const wback = mode === 1 || mode === 3;
     if (v === 0 && wback && rn !== 31 && (rd === rn || rt2 === rn)) {
@@ -689,13 +712,13 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
       const is64 = opc !== 0;
       t1 = gpr(rd, is64, false);
       t2 = gpr(rt2, is64, false);
-      mnem = opc === 1 ? "ldpsw" : isLoad ? "ldp" : "stp";
+      mnem = nonTemporal ? (isLoad ? "ldnp" : "stnp") : opc === 1 ? "ldpsw" : isLoad ? "ldp" : "stp";
     } else {
       scale = opc === 0 ? 4 : opc === 1 ? 8 : 16;
       const tag = opc === 0 ? "s" : opc === 1 ? "d" : "q";
       t1 = fpReg(rd, tag);
       t2 = fpReg(rt2, tag);
-      mnem = isLoad ? "ldp" : "stp";
+      mnem = nonTemporal ? (isLoad ? "ldnp" : "stnp") : isLoad ? "ldp" : "stp";
     }
     const base = gpr(rn, true, true);
     const disp = sext(imm7, 7) * scale;
@@ -707,7 +730,16 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
   }
 
   if (kind === "ldst_uimm") {
-    const info = singleMemInfo((word >>> 30) & 3, (word >>> 26) & 1, (word >>> 22) & 3, rd, false);
+    const size = (word >>> 30) & 3;
+    const v = (word >>> 26) & 1;
+    const opc = (word >>> 22) & 3;
+    if (size === 3 && v === 0 && opc === 2) {
+      const disp = ((word >>> 10) & 0xfff) * 8;
+      const base = gpr(rn, true, true);
+      const addr = disp === 0 ? "[" + base + "]" : "[" + base + ", #" + hexSigned(disp) + "]";
+      return okInsn(bytes, offset, "prfm", formatPrfop(rd) + ", " + addr);
+    }
+    const info = singleMemInfo(size, v, opc, rd, false);
     if (info === null) return failAt(bytes, offset, "invalid unsigned-immediate load/store");
     const disp = ((word >>> 10) & 0xfff) * info.scale;
     const base = gpr(rn, true, true);
@@ -718,8 +750,16 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
   if (kind === "ldst_imm9") {
     const mode = (word >>> 10) & 3;
     if (mode === 2) return failAt(bytes, offset, "unprivileged load/store refused");
+    const size = (word >>> 30) & 3;
     const v = (word >>> 26) & 1;
-    const info = singleMemInfo((word >>> 30) & 3, v, (word >>> 22) & 3, rd, mode === 0);
+    const opc = (word >>> 22) & 3;
+    if (mode === 0 && size === 3 && v === 0 && opc === 2) {
+      const simm9 = sext((word >>> 12) & 0x1ff, 9);
+      const base = gpr(rn, true, true);
+      const addr = simm9 === 0 ? "[" + base + "]" : "[" + base + ", #" + hexSigned(simm9) + "]";
+      return okInsn(bytes, offset, "prfum", formatPrfop(rd) + ", " + addr);
+    }
+    const info = singleMemInfo(size, v, opc, rd, mode === 0);
     if (info === null) return failAt(bytes, offset, "invalid imm9 load/store");
     if (v === 0 && (mode === 1 || mode === 3) && rn !== 31 && rd === rn) {
       return failAt(bytes, offset, "writeback load/store base collision");
@@ -734,9 +774,26 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
   }
 
   if (kind === "ldst_regoff") {
-    const info = singleMemInfo((word >>> 30) & 3, (word >>> 26) & 1, (word >>> 22) & 3, rd, false);
-    if (info === null) return failAt(bytes, offset, "invalid reg-offset load/store");
+    const size = (word >>> 30) & 3;
+    const v = (word >>> 26) & 1;
+    const opc = (word >>> 22) & 3;
     const option = (word >>> 13) & 7;
+    if (size === 3 && v === 0 && opc === 2) {
+      if (rd >= 24) {
+        return failAt(bytes, offset, "rprfm (prfm register with prfop >= 24) is not supported");
+      }
+      if (option !== 2 && option !== 3 && option !== 6 && option !== 7) {
+        return failAt(bytes, offset, "invalid prfm reg-offset option");
+      }
+      const sBit = (word >>> 12) & 1;
+      const base = gpr(rn, true, true);
+      const idx = gpr(rm, (option & 1) === 1, false);
+      const ext = option === 3 ? "lsl" : (EXTEND_NAMES[option] as string);
+      const shiftStr = sBit === 1 ? " " + ext + " #3" : (option === 3 ? "" : " " + ext);
+      return okInsn(bytes, offset, "prfm", formatPrfop(rd) + ", [" + base + ", " + idx + (shiftStr === "" ? "" : "," + shiftStr) + "]");
+    }
+    const info = singleMemInfo(size, v, opc, rd, false);
+    if (info === null) return failAt(bytes, offset, "invalid reg-offset load/store");
     if (option !== 2 && option !== 3 && option !== 6 && option !== 7) {
       return failAt(bytes, offset, "invalid reg-offset option");
     }
@@ -848,6 +905,20 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
 
   if (kind === "dp2src") {
     const opc = (word >>> 10) & 0x3f;
+    if (opc >= 16 && opc <= 23) {
+      const sz = opc & 3;
+      if (sz === 3 ? !wide : wide) {
+        return failAt(bytes, offset, "invalid crc32 sf/sz combination");
+      }
+      const base = (opc & 4) !== 0 ? "crc32c" : "crc32";
+      const sfx = sz === 0 ? "b" : sz === 1 ? "h" : sz === 2 ? "w" : "x";
+      return okInsn(
+        bytes,
+        offset,
+        base + sfx,
+        gpr(rd, false, false) + ", " + gpr(rn, false, false) + ", " + gpr(rm, sz === 3, false),
+      );
+    }
     let mnem = "";
     if (opc === 2) mnem = "udiv";
     else if (opc === 3) mnem = "sdiv";
@@ -1097,6 +1168,11 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
       }
       return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, narrowArr) + ", " + vecArr(rm, narrowArr));
     }
+    if (u === 0 && size === 3 && opcode === 14) {
+      const mnem = q === 1 ? "pmull2" : "pmull";
+      const srcArr = q === 1 ? "2d" : "1d";
+      return okInsn(bytes, offset, mnem, vecArr(rd, "1q") + ", " + vecArr(rn, srcArr) + ", " + vecArr(rm, srcArr));
+    }
     return failAt(bytes, offset, "unallocated neon_3diff");
   }
 
@@ -1105,6 +1181,34 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
     const srcArr = q === 1 ? "16b" : "8b";
     const mnem = u === 0 ? "sdot" : "udot";
     return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr) + ", " + vecArr(rm, srcArr));
+  }
+
+  if (kind === "neon_aes") {
+    const op = (word >>> 12) & 3;
+    const mnems = ["aese", "aesd", "aesmc", "aesimc"];
+    return okInsn(bytes, offset, mnems[op] as string, vecArr(rd, "16b") + ", " + vecArr(rn, "16b"));
+  }
+
+  if (kind === "neon_sha2reg") {
+    const op = (word >>> 12) & 31;
+    if (op === 0) return okInsn(bytes, offset, "sha1h", fpReg(rd, "s") + ", " + fpReg(rn, "s"));
+    if (op === 1) return okInsn(bytes, offset, "sha1su1", vecArr(rd, "4s") + ", " + vecArr(rn, "4s"));
+    if (op === 2) return okInsn(bytes, offset, "sha256su0", vecArr(rd, "4s") + ", " + vecArr(rn, "4s"));
+    return failAt(bytes, offset, "unallocated neon_sha2reg");
+  }
+
+  if (kind === "neon_sha3reg") {
+    const op = (word >>> 12) & 7;
+    if (op <= 2) {
+      const mnems = ["sha1c", "sha1p", "sha1m"];
+      return okInsn(bytes, offset, mnems[op] as string, fpReg(rd, "q") + ", " + fpReg(rn, "s") + ", " + vecArr(rm, "4s"));
+    }
+    if (op === 3) return okInsn(bytes, offset, "sha1su0", vecArr(rd, "4s") + ", " + vecArr(rn, "4s") + ", " + vecArr(rm, "4s"));
+    if (op === 4 || op === 5) {
+      return okInsn(bytes, offset, op === 4 ? "sha256h" : "sha256h2", fpReg(rd, "q") + ", " + fpReg(rn, "q") + ", " + vecArr(rm, "4s"));
+    }
+    if (op === 6) return okInsn(bytes, offset, "sha256su1", vecArr(rd, "4s") + ", " + vecArr(rn, "4s") + ", " + vecArr(rm, "4s"));
+    return failAt(bytes, offset, "unallocated neon_sha3reg");
   }
 
   if (kind === "neon_copy") {

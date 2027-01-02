@@ -221,6 +221,10 @@ const POSITIVE_FIXTURES: readonly string[] = [
   "1f 20 03 d5 5f 24 03 d5 9f 24 03 d5 df 24 03 d5", // nop; bti c; bti j; bti jc
   "3f 23 03 d5 bf 23 03 d5 ff 0b 5f d6", // paciasp; autiasp; retaa
   "bf 3b 03 d5 9f 3b 03 d5 df 3f 03 d5", // dmb ish; dsb ish; isb
+  "9f 30 03 d5 9f 34 03 d5 5f 3f 03 d5 5f 37 03 d5", // ssbb; pssbb; clrex; clrex #7
+  "01 08 40 a8 01 08 00 a8 00 04 40 ac 00 04 00 ac", // ldnp/stnp x1,x2 and q0,q1
+  "00 80 80 f9 00 00 9c f8 00 68 a1 f8 40 00 00 d8", // prfm uimm; prfum; prfm regoff; prfm lit
+  "01 88 7f c8 01 88 23 c8 04 fc 62 48 02 40 e1 f8 1f 40 61 f8", // ldaxp; stlxp; caspal; ldsmaxal; stsmaxl
   "40 d0 3b d5", // mrs x0, tpidr_el0
   "31 50 bf 04 ff 57 bf 04 00 54 bf 04 fe 53 bf 04", // rdvl x17, #1; rdvl xzr, #-1; rdvl x0, #-32; rdvl x30, #31
   "20 00 02 ba 20 00 02 fa", // adcs x0, x1, x2; sbcs x0, x1, x2
@@ -228,6 +232,12 @@ const POSITIVE_FIXTURES: readonly string[] = [
   "20 28 62 1e 20 08 62 1e 20 0c 63 1f", // fadd d0, d1, d2; fmul d0, d1, d2; fmadd d0, d1, d2, d3
   "20 7c 5f c8 20 fc 5f c8 20 fc 9f c8", // ldxr x0, [x1]; ldaxr x0, [x1]; stlr x0, [x1]
   "20 00 22 f8 20 7c a2 c8", // ldadd x2, x0, [x1]; casa x2, x0, [x1]
+  "20 40 c2 1a 20 44 c2 1a 20 48 c2 1a 20 4c c2 9a", // crc32b/h/w/x
+  "20 50 c2 1a 20 54 c2 1a 20 58 c2 1a 20 5c c2 9a", // crc32cb/ch/cw/cx
+  "20 48 28 4e 20 58 28 4e 20 68 28 4e 20 78 28 4e", // aese; aesd; aesmc; aesimc
+  "20 e0 e2 0e 20 e0 e2 4e", // pmull v0.1q, v1.1d, v2.1d; pmull2 v0.1q, v1.2d, v2.2d
+  "20 00 02 5e 20 10 02 5e 20 20 02 5e 20 30 02 5e 20 08 28 5e 20 18 28 5e", // sha1c/p/m/su0/h/su1
+  "20 40 02 5e 20 50 02 5e 20 60 02 5e 20 28 28 5e", // sha256h/h2/su1/su0
 ];
 
 test("llvm-mc agrees on hand-authored AArch64 fixtures and flags invalid/unpredictable words", { skip: unavailable }, () => {

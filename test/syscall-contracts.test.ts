@@ -57,4 +57,38 @@ test("evaluateSyscallSites negative controls refuse MAP_FIXED, PROT_EXEC, >uint3
 
   const unknown = evaluateSyscallSites([{ site_id: "s_ptrace", syscall: "ptrace" }]);
   assert.equal(unknown.ok, false);
+
+  // Kept explicitly refused: context restoration, remapping, nested vectors, and retained-pointer syscalls.
+  for (const refused of [
+    "rt_sigreturn",
+    "mremap",
+    "readv",
+    "writev",
+    "sendmsg",
+    "recvmsg",
+    "sendmmsg",
+    "recvmmsg",
+    "set_tid_address",
+    "set_robust_list",
+    "rseq",
+  ]) {
+    const r = evaluateSyscallSites([{ site_id: `s_${refused}`, syscall: refused }]);
+    assert.equal(r.ok, false, `unmodeled/refused syscall ${refused} must stay rejected`);
+  }
+});
+
+test("evaluateSyscallSites accepts paired synchronous flat-buffer syscalls with exact short-IO premises", () => {
+  const flatRes = evaluateSyscallSites([
+    { site_id: "s0", syscall: "openat" },
+    { site_id: "s1", syscall: "fstat" },
+    { site_id: "s2", syscall: "statx" },
+    { site_id: "s3", syscall: "clock_gettime" },
+    { site_id: "s4", syscall: "nanosleep" },
+    { site_id: "s5", syscall: "pipe2" },
+    { site_id: "s6", syscall: "uname" },
+    { site_id: "s7", syscall: "sendto" },
+    { site_id: "s8", syscall: "recvfrom" },
+  ]);
+  assert.equal(flatRes.ok, true, JSON.stringify(flatRes.violations));
+  assert.deepEqual(flatRes.premises, ["syscall_short_io:recvfrom", "syscall_short_io:sendto"]);
 });
