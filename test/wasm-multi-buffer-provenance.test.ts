@@ -1497,3 +1497,80 @@ test("pointer lockstep preserves buffer ID, length provenance, and sub-region pe
   });
   assert.equal(descOk.ok, true, descOk.message);
 });
+
+/**
+ * Hand-authored wasm32 module: unguarded bottom-tested loop with two buffers sharing `len`:
+ *   `(p0: i32, p1: i32, len: i32) -> i32`
+ *   `i = 0; do { _ = load8(p0 + i); i += 1; } while (i <u len); return i;`
+ * Unsound on first iteration when `len == 0`.
+ */
+const WASM32_BOTTOM_TESTED_MULTI_NO_PREGUARD: readonly number[] = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  // Type: (i32, i32, i32) -> i32
+  0x01, 0x08, 0x01, 0x60, 0x03, 0x7f, 0x7f, 0x7f, 0x01, 0x7f,
+  // Function: 1 func of type 0
+  0x03, 0x02, 0x01, 0x00,
+  // Memory: 1 page min/max
+  0x05, 0x04, 0x01, 0x01, 0x01, 0x01,
+  // Export: "f" -> func 0
+  0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+  // Code: 1 body, 30 bytes (0x1e)
+  0x0a, 0x20, 0x01, 0x1e,
+  0x01, 0x01, 0x7f, // local 3 = i (i32)
+  0x03, 0x40, // loop $L
+  0x20, 0x00, 0x20, 0x03, 0x6a, 0x2d, 0x00, 0x00, 0x1a, // drop(i32.load8_u(p0 + i))
+  0x20, 0x03, 0x41, 0x01, 0x6a, 0x22, 0x03, 0x20, 0x02, 0x49, 0x0d, 0x00, // br_if $L ((i = i + 1) <u len)
+  0x0b, // end loop
+  0x20, 0x03, // return i
+  0x0b,
+];
+
+/**
+ * Hand-authored wasm32 module: same bottom-tested loop with a dominating `if (len == 0) return 0;` guard.
+ */
+const WASM32_BOTTOM_TESTED_MULTI_WITH_PREGUARD: readonly number[] = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  // Type: (i32, i32, i32) -> i32
+  0x01, 0x08, 0x01, 0x60, 0x03, 0x7f, 0x7f, 0x7f, 0x01, 0x7f,
+  // Function: 1 func of type 0
+  0x03, 0x02, 0x01, 0x00,
+  // Memory: 1 page min/max
+  0x05, 0x04, 0x01, 0x01, 0x01, 0x01,
+  // Export: "f" -> func 0
+  0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+  // Code: 1 body, 39 bytes (0x27)
+  0x0a, 0x29, 0x01, 0x27,
+  0x01, 0x01, 0x7f, // local 3 = i (i32)
+  0x20, 0x02, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (len == 0) return 0
+  0x03, 0x40, // loop $L
+  0x20, 0x00, 0x20, 0x03, 0x6a, 0x2d, 0x00, 0x00, 0x1a, // drop(i32.load8_u(p0 + i))
+  0x20, 0x03, 0x41, 0x01, 0x6a, 0x22, 0x03, 0x20, 0x02, 0x49, 0x0d, 0x00, // br_if $L ((i = i + 1) <u len)
+  0x0b, // end loop
+  0x20, 0x03, // return i
+  0x0b,
+];
+
+test("loop entry filtering never restores rejected multi-buffer relative bounds on bottom-tested loops", () => {
+  const precond = {
+    kind: "multi_ptr_len" as const,
+    buffers: [
+      { ptrParam: 0, lenParam: 2, maxLen: 4096, ptrAlign: 1 as const },
+      { ptrParam: 1, lenParam: 2, maxLen: 4096, ptrAlign: 1 as const },
+    ],
+  };
+
+  // Negative: without `len > 0` pre-guard, first iteration can execute with `len == 0` -> must fail closed.
+  const unguarded = verifyWasmModuleLeaf(WASM32_BOTTOM_TESTED_MULTI_NO_PREGUARD, {
+    profile: WASM32_BROWSER_PROFILE,
+    entryAbiPrecondition: precond,
+  });
+  assert.equal(unguarded.ok, false);
+  assert.equal(unguarded.code, "memory-out-of-bounds");
+
+  // Positive control: with `if (len == 0) return 0;` pre-guard, relative bound holds on first entry and verifies.
+  const guarded = verifyWasmModuleLeaf(WASM32_BOTTOM_TESTED_MULTI_WITH_PREGUARD, {
+    profile: WASM32_BROWSER_PROFILE,
+    entryAbiPrecondition: precond,
+  });
+  assert.equal(guarded.ok, true, guarded.message);
+});

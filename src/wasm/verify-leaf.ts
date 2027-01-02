@@ -6089,13 +6089,15 @@ const MAX_LOOP_BACK_EDGES = 1024;
                     const entryFitsLo =
                       ref.reqEntryLo === undefined ||
                       ((cur.kind === "int" || cur.kind === "len") && cur.lo >= ref.reqEntryLo);
+                    const hasMultiRel =
+                      ref.maxMinusLenByBuf !== undefined && ref.maxMinusLenByBuf.length > 0;
                     let filteredRelMap: (number | null)[] | undefined = undefined;
                     let entryFitsRel = true;
-                    if (ref.maxMinusLenByBuf !== undefined && ref.maxMinusLenByBuf.length > 0) {
+                    if (hasMultiRel) {
                       const kept: (number | null)[] = [];
                       let anyKept = false;
-                      for (let bid = 0; bid < ref.maxMinusLenByBuf.length; bid++) {
-                        const rVal = ref.maxMinusLenByBuf[bid];
+                      for (let bid = 0; bid < ref.maxMinusLenByBuf!.length; bid++) {
+                        const rVal = ref.maxMinusLenByBuf![bid];
                         if (rVal === undefined || rVal === null) {
                           kept.push(null);
                           continue;
@@ -6126,10 +6128,11 @@ const MAX_LOOP_BACK_EDGES = 1024;
                     }
                     if (entryFitsHi && entryFitsLo && entryFitsRel) {
                       const entryLo = ref.sign > 0 ? cur.lo : Math.min(cur.lo, ref.lo);
-                      const effRel0 =
-                        filteredRelMap !== undefined
-                          ? (filteredRelMap[0] ?? null)
-                          : ref.maxMinusLen;
+                      // Never restore a rejected multi-buffer relative bound: when every entry in
+                      // `maxMinusLenByBuf` fails on first entry, leave the loop with no relative bound.
+                      const effRel0 = hasMultiRel
+                        ? (filteredRelMap !== undefined ? (filteredRelMap[0] ?? null) : null)
+                        : ref.maxMinusLen;
                       locals[lIdx] = withMaxMinusLenByBuf(
                         makeIntW(ref.width, entryLo, ref.hi, effRel0, lIdx, 0, ver, loopAlign, loopT32, loopT64),
                         filteredRelMap,
