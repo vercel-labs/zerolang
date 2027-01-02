@@ -2273,6 +2273,42 @@ test("expanded Darwin syscall/import catalogs: x86-64 & ARM64 parity, anti-evasi
   });
   assert.equal(verifyForeignMachOContainer(memWriteEvade, { allowedSyscalls: [] }).ok, false);
 
+  // Security regression: Darwin DIR* directory APIs (`opendir`/`fdopendir`/`readdir`/`closedir`/
+  // `rewinddir`/`seekdir`/`telldir`/`dirfd`) and other pointer-mutating newly added APIs (`getopt`,
+  // `pthread_detach`, `freeaddrinfo`, `reallocf`) MUST disable embedded `0f 05` + `ret` exemptions!
+  const dirAndMutatorSyms: readonly [string, readonly string[]][] = [
+    ["_opendir", ["open", "mmap"]],
+    ["_fdopendir", ["open", "mmap"]],
+    ["_readdir", ["getdirentries64"]],
+    ["_closedir", ["close", "munmap"]],
+    ["_rewinddir", ["lseek"]],
+    ["_seekdir", ["lseek"]],
+    ["_telldir", ["lseek"]],
+    ["_dirfd", ["fcntl"]],
+    ["_getopt", ["write"]],
+    ["_pthread_detach", ["psynch_mutexwait"]],
+    ["_freeaddrinfo", ["munmap"]],
+    ["_reallocf", ["mmap"]],
+  ];
+  for (const [sym, allowed] of dirAndMutatorSyms) {
+    assert.equal(isMemoryWritingDarwinImport(sym), true, `${sym} must be marked memory-writing`);
+    const dirEvade = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [{ name: "_emb_holder", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3] }],
+      undefSymbols: [sym],
+      includeDylib: true,
+    });
+    const invDir = buildForeignMachOSyscallInventory(dirEvade);
+    assert.equal(invDir.ok, true);
+    assert.equal(invDir.site_count >= 1, true, `${sym} must disable embedded 0f 05 exemption`);
+    const verDir = verifyForeignMachOContainer(dirEvade, { allowedSyscalls: allowed });
+    assert.equal(verDir.ok, false, `${sym} + embedded 0f 05 + ret must fail verify-macho`);
+    assert.equal(verDir.code, "macho-syscall-refused");
+  }
+  assert.equal(isMemoryWritingDarwinSyscall("ulock_wait"), true);
+  assert.equal(isMemoryWritingDarwinSyscall("ulock_wait2"), true);
+  assert.equal(isMemoryWritingDarwinSyscall("ulock_wake"), true);
+
   // Concrete x86-64 kernel-write anti-evasion check: `pread_nocancel` (414 = 0x19e) + embedded `0f 05` + `ret` MUST fail closed!
   const preadEvade = buildSyntheticMachO64({
     cputype: CPU_TYPE_X86_64,
