@@ -17,7 +17,7 @@ import {
   objGet,
   type JsonValue,
 } from "../catalog/json.ts";
-import { clampAlign, defaultEntryStackResidue, effectiveMemAlign, MAX_ALIGN } from "./align.ts";
+import { clampAlign, defaultEntryStackResidue, effectiveMemAlign, MAX_ALIGN, stackAccessAlign } from "./align.ts";
 import {
   formKeysFreeOfDeniedForms,
   profileAdmitsCallee,
@@ -44,26 +44,32 @@ import type { JumpTableContext } from "./jump-tables.ts";
 import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import {
+  LOCAL_STACK_REGION,
   MAX_TRACKED,
   activeFrameOffset,
   addRegBound,
-  clobberBelowRsp,
   clearRegRelationsFor,
   copyState,
+  findOverlappingSavedRegSlot,
   flagsMention,
   frameAccessRange,
   intVal,
+  invalidateLocalStackAliasesBelowRsp,
+  invalidateOverlappingSpillSlots,
   isInLiveStackFrame,
   isInt,
   isPtr,
   isSInt,
   isSyntheticRoRegionId,
+  localStackDepthRange,
   markSimdRegDirty,
   markWritten,
   normalizeState,
   provePtrSubSliceInRegion,
   ptrAbsAlign,
   ptrBases,
+  ptrIsNonEscaping,
+  ptrMayReferenceLocalStack,
   ptrOffAlign,
   ptrVal,
   readFrameSpillInterval,
@@ -71,11 +77,14 @@ import {
   regionLength,
   regionLogicalId,
   regionWritable,
+  stackIntervalsOverlap,
   topVal,
   type FlagFact,
   type FlowState,
+  type FrameSlot,
   type RegVal,
   type RegionState,
+  type StackByteInterval,
 } from "./domain.ts";
 import { ARM64_CALLEE_SAVED_SIMD, arm64ProfileById } from "./isa-arm64.ts";
 import { REG64, profileById, type LeafProfile } from "./isa-profile.ts";
@@ -254,6 +263,29 @@ type SpanBounds = {
   hi: number;
   maxMinusLen: number | null;
 };
+
+/**
+ * Finds any live callee-saved register slot overlapping `[lo, hi]`: either an explicit x86-64
+ * `savedReg` slot from `push`, or an AArch64 `spill` slot holding `{ tag: "saved" }` from `stp`/`str`.
+ */
+function findOverlappingSavedSlotInFrame(
+  slots: ReadonlyMap<number, FrameSlot>,
+  lo: number,
+  hi: number,
+): { depthHi: number; origReg: number } | null {
+  const pushed = findOverlappingSavedRegSlot(slots, lo, hi);
+  if (pushed !== null && pushed.slot.kind === "savedReg") {
+    return { depthHi: pushed.depthHi, origReg: pushed.slot.origReg };
+  }
+  for (const [depthHi, slot] of slots.entries()) {
+    if (slot.kind !== "spill" || slot.value.tag !== "saved") continue;
+    const slotLo = depthHi - (slot.width ?? 8) + 1;
+    if (stackIntervalsOverlap(slotLo, depthHi, lo, hi)) {
+      return { depthHi, origReg: slot.value.origReg };
+    }
+  }
+  return null;
+}
 
 function bad(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
   return {
@@ -1348,6 +1380,7 @@ function applyContractCall(
 
   // 3. Parameter preconditions
   const ptrSpans = new Map<string, SpanBounds>();
+  const writtenLocalStackRanges: StackByteInterval[] = [];
   for (const param of contract.abi.params) {
     if (param.kind === "f32" || param.kind === "f64" || param.kind === "vec4f") {
       if (!profileAllowsVector(profile.id)) {
@@ -1483,6 +1516,36 @@ function applyContractCall(
         ),
       };
     }
+    if (isTailCall && ptrMayReferenceLocalStack(val)) {
+      return {
+        ok: false,
+        violation: badCall(
+          "contract-precondition-failed",
+          insn,
+          "non-escaping pointer",
+          `tail call to ${contract.id}@${contract.version}: cannot pass local stack pointer in ${param.reg} (${param.name}) across a tail call`,
+          target,
+          `${param.reg} (${param.name}): non-local-stack pointer`,
+          `${param.reg}: ${describeRegVal(val)}`,
+          `use a normal call (not a tail jump) when passing a local stack buffer, or pass a caller-owned buffer`,
+        ),
+      };
+    }
+    if (ptrIsNonEscaping(state, val) && param.no_capture !== true) {
+      return {
+        ok: false,
+        violation: badCall(
+          "contract-precondition-failed",
+          insn,
+          "non-escaping pointer",
+          `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) receives a non-escaping stack or no_capture pointer, but callee contract does not declare no_capture: true on ${param.name}`,
+          target,
+          `${param.reg} (${param.name}): no_capture: true`,
+          `${param.reg}: ${describeRegVal(val)}; callee param no_capture=false`,
+          `declare "no_capture": true on parameter ${param.name} in ${contract.id}@${contract.version} (proving the callee neither stores it into non-stack memory nor returns it)`,
+        ),
+      };
+    }
     const span = evalSpan(param.span_bytes, state, arch, isTailCall);
     if (span === null) {
       return {
@@ -1521,6 +1584,101 @@ function applyContractCall(
             `pass a pointer into one of [${param.regions.join(", ")}] in ${param.reg}`,
           ),
         };
+      }
+      if (candidateBase === LOCAL_STACK_REGION) {
+        const residue = state.frame.entryStackResidue ?? defaultEntryStackResidue(arch.callReturnPushBytes);
+        const effAlign = val.offLo === val.offHi ? stackAccessAlign(residue, 0, val.offLo) : ptrAbsAlign(val);
+        if (param.align > 1 && effAlign < param.align) {
+          return {
+            ok: false,
+            violation: badCall(
+              "contract-precondition-failed",
+              insn,
+              `${label} precondition`,
+              `${label} to ${contract.id}@${contract.version}: local stack parameter ${param.name} (${param.reg}) ` +
+                `proves ${String(effAlign)}-byte alignment, below required ${String(param.align)} bytes`,
+              target,
+              `${param.reg} (${param.name}): stack align >= ${String(param.align)}`,
+              `${param.reg}: region="stack" align=${String(effAlign)} off=[${String(val.offLo)}, ${String(val.offHi)}]`,
+              `pass a ${String(param.align)}-byte aligned offset inside the local stack frame in ${param.reg}`,
+            ),
+          };
+        }
+        if (span.hi === 0) {
+          if (val.offLo < -state.frame.rspOffset || val.offHi > 0) {
+            return {
+              ok: false,
+              violation: badCall(
+                "contract-precondition-failed",
+                insn,
+                `${label} precondition`,
+                `${label} to ${contract.id}@${contract.version}: local stack pointer ${param.name} (${param.reg}) lies outside the live ${String(state.frame.rspOffset)}-byte stack frame`,
+                target,
+                `${param.reg} (${param.name}): inside live stack frame [-${String(state.frame.rspOffset)}, 0]`,
+                `${param.reg}: off=[${String(val.offLo)}, ${String(val.offHi)}]`,
+                `form ${param.reg} within the live allocated stack frame before calling ${contract.id}@${contract.version}`,
+              ),
+            };
+          }
+        } else {
+          const range = localStackDepthRange(val.offLo, val.offHi, span.hi);
+          if (!isInLiveStackFrame(range.lo, range.hi, state.frame.rspOffset)) {
+            return {
+              ok: false,
+              violation: badCall(
+                "contract-precondition-failed",
+                insn,
+                `${label} precondition`,
+                `${label} to ${contract.id}@${contract.version}: local stack pointer ${param.name} (${param.reg}) span of ${String(span.hi)} byte(s) reaches depths [${String(range.lo)}, ${String(range.hi)}], outside the live ${String(state.frame.rspOffset)}-byte stack frame`,
+                target,
+                `${param.reg} (${param.name}): depths inside [1, ${String(state.frame.rspOffset)}]`,
+                `${param.reg}: off=[${String(val.offLo)}, ${String(val.offHi)}], span=[${String(span.lo)}, ${String(span.hi)}]`,
+                `allocate enough local stack space and keep the buffer strictly inside [0, ${String(state.frame.rspOffset)}) below entry ${profile.stackReg}`,
+              ),
+            };
+          }
+          const savedOverlap = findOverlappingSavedSlotInFrame(state.frame.slots, range.lo, range.hi);
+          if (savedOverlap !== null) {
+            return {
+              ok: false,
+              violation: badCall(
+                "contract-precondition-failed",
+                insn,
+                `${label} precondition`,
+                `${label} to ${contract.id}@${contract.version}: local stack pointer ${param.name} (${param.reg}) overlaps a saved callee-saved register slot at depth ${String(savedOverlap.depthHi)}`,
+                target,
+                `${param.reg} (${param.name}): disjoint from live saved-register slots`,
+                `${param.reg}: depths [${String(range.lo)}, ${String(range.hi)}] overlap saved slot at depth ${String(savedOverlap.depthHi)}`,
+                `place the local stack buffer outside saved callee-saved register slots`,
+              ),
+            };
+          }
+          if (param.access !== "read") {
+            writtenLocalStackRanges.push(range);
+          }
+        }
+        if (isSyscallPathnameParam(contract, param)) {
+          const pathRange = localStackDepthRange(val.offLo, val.offHi, PATH_MAX_BYTES);
+          const pathOk =
+            isInLiveStackFrame(pathRange.lo, pathRange.hi, state.frame.rspOffset) &&
+            findOverlappingSavedSlotInFrame(state.frame.slots, pathRange.lo, pathRange.hi) === null;
+          if (!pathOk) {
+            return {
+              ok: false,
+              violation: badCall(
+                "contract-precondition-failed",
+                insn,
+                "pathname NUL termination",
+                `${label} to ${contract.id}@${contract.version}: pathname parameter ${param.name} (${param.reg}) requires a proven NUL-terminated rodata string or at least ${String(PATH_MAX_BYTES)} readable bytes`,
+                target,
+                `${param.reg} (${param.name}): proven NUL byte in readable rodata or >= ${String(PATH_MAX_BYTES)} readable bytes`,
+                `${param.reg}: region="stack" off=[${String(val.offLo)}, ${String(val.offHi)}], frame=${String(state.frame.rspOffset)}`,
+                `pass a NUL-terminated rodata path or allocate at least ${String(PATH_MAX_BYTES)} bytes in the local frame`,
+              ),
+            };
+          }
+        }
+        continue;
       }
       if (param.access !== "read" && !regionWritable(state, candidateBase)) {
         return {
@@ -1947,18 +2105,18 @@ function applyContractCall(
         for (let bi = 0; bi < wCandidateBases.length; bi++) {
           const candidateBase = wCandidateBases[bi] as string;
           const logicalBase = regionLogicalId(candidateBase);
-          if (logicalBase === "stack") {
+          if (logicalBase === "stack" || ptrIsNonEscaping(state, argVal)) {
             return {
               ok: false,
               violation: badCall(
                 "contract-precondition-failed",
                 insn,
                 "worker parameter preconditions",
-                `${label} to ${contract.id}@${contract.version}: spawn arg (${argParam.reg}) points to caller stack frame, which does not outlive spawned worker ${workerLabel}`,
+                `${label} to ${contract.id}@${contract.version}: spawn arg (${argParam.reg}) points to a non-escaping stack or no_capture region, which does not outlive spawned worker ${workerLabel}`,
                 workerTarget,
-                `${argParam.reg} -> ${wParam.reg} (${wParam.name}): non-stack pointer in [${wParam.regions.join(",")}]`,
-                `${argParam.reg}: region="stack"`,
-                `pass a shared non-stack buffer pointer (not a caller stack slot) in ${argParam.reg}`,
+                `${argParam.reg} -> ${wParam.reg} (${wParam.name}): non-stack, non-no_capture pointer in [${wParam.regions.join(",")}]`,
+                `${argParam.reg}: region="${logicalBase}"`,
+                `pass a shared non-stack buffer pointer (not a caller stack slot or no_capture parameter) in ${argParam.reg}`,
               ),
             };
           }
@@ -2110,6 +2268,11 @@ function applyContractCall(
         if (regionLogicalId(baseA) !== regionLogicalId(baseB)) {
           continue;
         }
+        // This routine's own live local stack frame lies strictly below `entry_sp`, so it is
+        // always disjoint from any caller-provided parameter region (even one in `"stack"`).
+        if ((baseA === LOCAL_STACK_REGION) !== (baseB === LOCAL_STACK_REGION)) {
+          continue;
+        }
         if (baseA !== baseB || isSyntheticRoRegionId(baseA)) {
           if (baseA === baseB || !basesDeclaredDisjoint(callerContract, baseA, baseB)) {
             return {
@@ -2153,16 +2316,26 @@ function applyContractCall(
         let effOffLoA = valA.offLo;
         let effOffHiA = valA.offHi;
         if (basesA.length > 1) {
-          const regA = regionLength(state, baseA, arch);
-          effOffLoA = 0;
-          effOffHiA = regA === null ? Infinity : Math.max(valA.offHi, regA.lenHi);
+          if (baseA === LOCAL_STACK_REGION) {
+            effOffLoA = -state.frame.rspOffset;
+            effOffHiA = 0;
+          } else {
+            const regA = regionLength(state, baseA, arch);
+            effOffLoA = 0;
+            effOffHiA = regA === null ? Infinity : Math.max(valA.offHi, regA.lenHi);
+          }
         }
         let effOffLoB = valB.offLo;
         let effOffHiB = valB.offHi;
         if (basesB.length > 1) {
-          const regB = regionLength(state, baseB, arch);
-          effOffLoB = 0;
-          effOffHiB = regB === null ? Infinity : Math.max(valB.offHi, regB.lenHi);
+          if (baseB === LOCAL_STACK_REGION) {
+            effOffLoB = -state.frame.rspOffset;
+            effOffHiB = 0;
+          } else {
+            const regB = regionLength(state, baseB, arch);
+            effOffLoB = 0;
+            effOffHiB = regB === null ? Infinity : Math.max(valB.offHi, regB.lenHi);
+          }
         }
         const disjoint =
           effOffHiA + spanA.hi <= effOffLoB || effOffHiB + spanB.hi <= effOffLoA;
@@ -2204,8 +2377,14 @@ function applyContractCall(
   }
   next.flags = flagsAfterCall(contract, state.flags);
   // The call itself writes the return address at [rsp-8] and the callee may use the red
-  // zone under it, so every value a store left below this rsp is gone.
-  clobberBelowRsp(next.frame);
+  // zone under it, so every value a store left below this rsp and every red-zone local stack
+  // alias is invalidated; any writable local stack buffer passed to the callee invalidates
+  // overlapping spill slots.
+  invalidateLocalStackAliasesBelowRsp(next);
+  for (let wi = 0; wi < writtenLocalStackRanges.length; wi++) {
+    const r = writtenLocalStackRanges[wi]!;
+    invalidateOverlappingSpillSlots(next.frame.slots, r.lo, r.hi);
+  }
   if (!isTailCall) {
     // Link-register calls (`bl` on AArch64) overwrite the link register (`x30`) regardless of
     // whether the callee contract lists it as a clobber.
@@ -2259,11 +2438,19 @@ function applyContractCall(
     if (idx < 0) continue;
     markWritten(next, idx);
     if (ret.kind === "ptr_alias") {
-      const hasPtrParam = contract.abi.params.some(
-        (p) => p.reg === ret.same_as_param && (p.kind === "ptr" || p.kind === "struct_ptr"),
-      );
-      const resolvedSrc = hasPtrParam ? resolveCallParamVal(state, ret.same_as_param, arch, isTailCall) : null;
-      next.regs[idx] = resolvedSrc !== null && resolvedSrc.ok ? resolvedSrc.val : topVal();
+      let aliasedNoCapture = false;
+      let hasPtrParam = false;
+      for (const p of contract.abi.params) {
+        if (p.reg === ret.same_as_param && (p.kind === "ptr" || p.kind === "struct_ptr")) {
+          hasPtrParam = true;
+          if (p.no_capture === true) aliasedNoCapture = true;
+          break;
+        }
+      }
+      const resolvedSrc =
+        hasPtrParam && !aliasedNoCapture ? resolveCallParamVal(state, ret.same_as_param, arch, isTailCall) : null;
+      const srcVal = resolvedSrc !== null && resolvedSrc.ok ? resolvedSrc.val : topVal();
+      next.regs[idx] = ptrIsNonEscaping(state, srcVal) ? topVal() : srcVal;
     } else if (ret.kind === "int") {
       // Never clamp a return whose declared maximum exceeds MAX_TRACKED down to MAX_TRACKED:
       // doing so would falsely prove a 64-bit return fits in 32 bits. Only keep an interval
@@ -2565,6 +2752,9 @@ function pointerReturnSources(
     if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
       continue;
     }
+    if (param.no_capture === true) {
+      continue;
+    }
     if ((param.regions as readonly string[]).indexOf(label) < 0) {
       continue;
     }
@@ -2579,6 +2769,9 @@ function pointerReturnSources(
     const argBases = ptrBases(arg);
     for (let bi = 0; bi < argBases.length; bi++) {
       const candidateBase = argBases[bi] as string;
+      if (candidateBase === LOCAL_STACK_REGION) {
+        continue;
+      }
       const rawAlign = regionBaseAlign(state, candidateBase);
       const effectiveAlign = arg.align !== undefined && arg.align < rawAlign ? arg.align : rawAlign;
       let existingMatch: { base: string; lenLo: number; lenHi: number; related: boolean; scale: number; bias: number; baseAlign: number } | null = null;

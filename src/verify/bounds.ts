@@ -49,10 +49,16 @@ import {
   isLength,
   isPtr,
   joinFrameAllocHighWater,
+  LOCAL_STACK_REGION,
+  localStackDepthRange,
   MAX_TRACKED,
+  MAX_TRACKED_SPILL_SLOTS,
   noWritten,
   ptrAbsAlign,
   ptrBases,
+  ptrIsLocalStackOnly,
+  ptrIsNonEscaping,
+  ptrMayReferenceLocalStack,
   ptrOffAlign,
   ptrVal,
   regionLength,
@@ -60,6 +66,7 @@ import {
   regionWritable,
   regIndex,
   stackAccessRange,
+  stackPtrVal,
   topVal,
   type CallerSlotRuntimeState,
   type CallerStackSlot,
@@ -72,6 +79,7 @@ import {
   type RegVal,
   type RegionState,
 } from "./domain.ts";
+import { countTrackedSpillSlots } from "./stack-slots.ts";
 import { certifyLoops } from "./loops.ts";
 import {
   recursiveCycleParticipants,
@@ -86,7 +94,7 @@ import {
   type JumpTableContext,
   type RoDataSpan,
 } from "./jump-tables.ts";
-import { applyInsn, isReturnInsn, solveFlow, type StepInsnFn } from "./transfer.ts";
+import { applyInsn, isReturnInsn, resolveLocalStackAccess, solveFlow, type StepInsnFn } from "./transfer.ts";
 import type { AllowedRangeSyscalls } from "./syscalls.ts";
 import { liftAndCheckArm64 } from "./lift-arm64.ts";
 import { liftAndCheckX64 } from "./lift-x64.ts";
@@ -693,6 +701,126 @@ function frameAccessProblem(
   return null;
 }
 
+/**
+ * Checks an access of `width` bytes to `LOCAL_STACK_REGION` at signed entry-relative offset
+ * range `[offLo, offHi]` (`addr = entry_sp + off`). Requires every accessed byte to lie
+ * strictly inside the live allocated frame `[1, frame.rspOffset]` (never touching the return
+ * address at depth `<= 0`, caller stack, or below `rspOffset`) and strictly disjoint from
+ * every live `savedReg` slot.
+ */
+function localStackAccessProblem(
+  frame: FrameState,
+  offLo: number,
+  offHi: number,
+  width: number,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+  abiCtx: ForeignAbiVerifyContext | null = null,
+): AccessProblem | null {
+  if (!Number.isSafeInteger(offLo) || !Number.isSafeInteger(offHi) || offLo > offHi) {
+    return {
+      code: "illegal-memory-access",
+      message: "this stack access has no offset the analysis can reach, so it cannot be placed inside the stack frame",
+    };
+  }
+  const range = localStackDepthRange(offLo, offHi, width);
+  if (!Number.isSafeInteger(range.lo) || !Number.isSafeInteger(range.hi)) {
+    return {
+      code: "illegal-memory-access",
+      message: "stack access offset overflows the tracked range",
+    };
+  }
+  if (range.lo <= 0) {
+    const callerStack = abiCtx !== null ? abiCtx.callerStack : null;
+    if (callerStack !== null && callerStack.forbiddenPrefixBytes > 0) {
+      return {
+        code: "return-address-overlap",
+        unwaivable: true,
+        message:
+          "stack access overlaps the forbidden [entry_sp + 0 .. " +
+          String(callerStack.forbiddenPrefixBytes - 1) +
+          "] return-address slot",
+      };
+    }
+    return {
+      code: "illegal-memory-access",
+      message: "stack access reaches the return address or the caller's frame above it",
+    };
+  }
+  if (!isInLiveStackFrame(range.lo, range.hi, frame.rspOffset)) {
+    return {
+      code: "illegal-memory-access",
+      message:
+        "stack access leaves the " +
+        String(frame.rspOffset) +
+        "-byte frame this routine allocated",
+    };
+  }
+  const overlappingSaved = findOverlappingSavedRegSlot(frame.slots, range.lo, range.hi);
+  if (overlappingSaved !== null && overlappingSaved.slot.kind === "savedReg") {
+    return {
+      code: "illegal-memory-access",
+      message:
+        "stack access overlaps " +
+        archRegName64(arch, overlappingSaved.slot.origReg) +
+        ", which this routine saved at [" +
+        profile.stackReg +
+        " + " +
+        String(frame.rspOffset - overlappingSaved.depthHi) +
+        "] and has not popped",
+    };
+  }
+  return null;
+}
+
+/**
+ * Checks an indexed direct stack operand `[rsp + idx * scale + disp]` / `[sp, idx, lsl #k]`
+ * against the live local frame `[1, frame.rspOffset]` minus live `savedReg` slots.
+ */
+function indexedStackAccessProblem(
+  access: { index: string; scale: number; disp: number; width: number; indexSigned32?: boolean },
+  state: FlowState,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+  abiCtx: ForeignAbiVerifyContext | null = null,
+): AccessProblem | null {
+  const zeroIndex = arch.id === "linux-aarch64" && (access.index === "xzr" || access.index === "wzr");
+  let indexValue: RegVal;
+  if (zeroIndex) {
+    indexValue = intVal(0, 0, null, null);
+  } else {
+    const idxReg = archGprIndex(arch, access.index);
+    indexValue = idxReg >= 0 ? (state.regs[idxReg] as RegVal) : topVal();
+  }
+  if (!isInt(indexValue)) {
+    return {
+      code: "illegal-memory-access",
+      message: "indexed stack access through " + access.index + ", which has no bounded value",
+    };
+  }
+  if (access.indexSigned32 === true && indexValue.hi > 0x7fffffff) {
+    return {
+      code: "illegal-memory-access",
+      message: "signed 32-bit indexed stack access through " + access.index + " may sign-extend negative",
+    };
+  }
+  if (
+    access.scale !== 1 &&
+    access.scale !== 2 &&
+    access.scale !== 4 &&
+    access.scale !== 8 &&
+    access.scale !== 16
+  ) {
+    return { code: "illegal-memory-access", message: "unsupported index scale" };
+  }
+  if (indexValue.hi * access.scale > MAX_TRACKED) {
+    return { code: "illegal-memory-access", message: "the index times its scale is too large to bound" };
+  }
+  const offLo = -state.frame.rspOffset + indexValue.lo * access.scale + access.disp;
+  const offHi = -state.frame.rspOffset + indexValue.hi * access.scale + access.disp;
+  return localStackAccessProblem(state.frame, offLo, offHi, access.width, profile, arch, abiCtx);
+}
+
 /** Validates that every memory access carries valid `requiredAlign` metadata (fail-closed). */
 export function checkRequiredAlignMeta(insn: DecodedInsn): string | null {
   for (const access of insn.memAccess) {
@@ -816,9 +944,15 @@ export function checkAccessAlignment(
           ? alignedStackAccessAlign(state.frame.dynamicAlign.align, state.frame.dynamicAlign.alignedLocalOffset, access.disp)
           : stackAccessAlign(residue, state.frame.rspOffset, access.disp);
       if (access.index !== null) {
-        const idxReg = archGprIndex(arch, access.index);
-        const idxVal = idxReg >= 0 ? (state.regs[idxReg] as RegVal) : ({ tag: "top" } as RegVal);
-        const idxAlign = isInt(idxVal) ? idxVal.align : 1;
+        const zeroIndex = arch.id === "linux-aarch64" && (access.index === "xzr" || access.index === "wzr");
+        let idxAlign = 1;
+        if (zeroIndex) {
+          idxAlign = MAX_ALIGN;
+        } else {
+          const idxReg = archGprIndex(arch, access.index);
+          const idxVal = idxReg >= 0 ? (state.regs[idxReg] as RegVal) : ({ tag: "top" } as RegVal);
+          idxAlign = isInt(idxVal) ? idxVal.align : 1;
+        }
         eff = gcdAlign(eff, idxAlign * access.scale);
       }
       if (eff < req) {
@@ -843,6 +977,32 @@ export function checkAccessAlignment(
     const baseValue = norm.baseValue;
     if (!isPtr(baseValue) || baseValue.nullable) {
       return `aligned ${String(req)}-byte access through ${effBaseName} has no proven pointer alignment`;
+    }
+    if (ptrIsLocalStackOnly(baseValue)) {
+      const residue = state.frame.entryStackResidue ?? defaultEntryStackResidue(arch.callReturnPushBytes);
+      let eff =
+        baseValue.offLo === baseValue.offHi
+          ? stackAccessAlign(residue, 0, baseValue.offLo + access.disp)
+          : gcdAlign(ptrAbsAlign(baseValue), access.disp);
+      if (access.index !== null) {
+        const zeroIndex = arch.id === "linux-aarch64" && (access.index === "xzr" || access.index === "wzr");
+        let idxAlign = 1;
+        if (zeroIndex) {
+          idxAlign = MAX_ALIGN;
+        } else {
+          const idxReg = archGprIndex(arch, access.index);
+          const idxVal = idxReg >= 0 ? (state.regs[idxReg] as RegVal) : ({ tag: "top" } as RegVal);
+          idxAlign = isInt(idxVal) ? idxVal.align : 1;
+        }
+        eff = gcdAlign(eff, idxAlign * access.scale);
+      }
+      if (eff < req) {
+        return (
+          `local stack pointer access through ${access.base} proves ${String(eff)}-byte alignment, ` +
+          `below required ${String(req)} bytes`
+        );
+      }
+      continue;
     }
     const candidateBases = ptrBases(baseValue);
     let baseAlignMin = MAX_ALIGN;
@@ -897,10 +1057,32 @@ export function checkAccessWithCode(
 ): AccessProblem | null {
   for (const access of insn.memAccess) {
     if (!access.ripRelative && access.base === profile.stackReg) {
-      if (access.index !== null) {
-        return { code: "illegal-memory-access", message: "indexed stack addressing is not part of the v1 leaf contract" };
-      }
-      const fp = frameAccessProblem(state.frame, profile, access.disp, access.width, access.kind, insn, arch, abiCtx, callerStackOverride);
+      const fp =
+        access.index !== null
+          ? indexedStackAccessProblem(
+              {
+                index: access.index,
+                scale: access.scale,
+                disp: access.disp,
+                width: access.width,
+                indexSigned32: access.indexSigned32,
+              },
+              state,
+              profile,
+              arch,
+              abiCtx,
+            )
+          : frameAccessProblem(
+              state.frame,
+              profile,
+              access.disp,
+              access.width,
+              access.kind,
+              insn,
+              arch,
+              abiCtx,
+              callerStackOverride,
+            );
       if (fp !== null) return fp;
     }
   }
@@ -964,20 +1146,32 @@ function checkAccess(
     }
 
     if (access.base === profile.stackReg) {
-      if (access.index !== null) {
-        return "indexed stack addressing is not part of the v1 leaf contract";
-      }
-      const frameProblem = frameAccessProblem(
-        state.frame,
-        profile,
-        access.disp,
-        access.width,
-        access.kind,
-        insn,
-        arch,
-        abiCtx,
-        callerStackOverride,
-      );
+      const frameProblem =
+        access.index !== null
+          ? indexedStackAccessProblem(
+              {
+                index: access.index,
+                scale: access.scale,
+                disp: access.disp,
+                width: access.width,
+                indexSigned32: access.indexSigned32,
+              },
+              state,
+              profile,
+              arch,
+              abiCtx,
+            )
+          : frameAccessProblem(
+              state.frame,
+              profile,
+              access.disp,
+              access.width,
+              access.kind,
+              insn,
+              arch,
+              abiCtx,
+              callerStackOverride,
+            );
       if (frameProblem !== null) {
         return frameProblem.message;
       }
@@ -1000,6 +1194,46 @@ function checkAccess(
     const candidateBases = ptrBases(baseValue);
     for (let bi = 0; bi < candidateBases.length; bi++) {
       const candidateBase = candidateBases[bi] as string;
+      if (candidateBase === LOCAL_STACK_REGION) {
+        const walked = walkBounds(state, baseValue, false, 1, 0);
+        let offLo = walked.offLo + access.disp;
+        let offHi = walked.offHi + access.disp;
+        if (effIndexName !== null) {
+          const zeroIndex = arch.id === "linux-aarch64" && (effIndexName === "xzr" || effIndexName === "wzr");
+          let indexValue: RegVal;
+          if (zeroIndex) {
+            indexValue = intVal(0, 0, null, null);
+          } else {
+            const idxReg = archGprIndex(arch, effIndexName);
+            indexValue = idxReg >= 0 ? (state.regs[idxReg] as RegVal) : topVal();
+          }
+          if (!isInt(indexValue)) {
+            return "indexed access through " + effIndexName + ", which has no bounded value";
+          }
+          if (access.indexSigned32 === true && indexValue.hi > 0x7fffffff) {
+            return "signed 32-bit indexed access through " + effIndexName + " may sign-extend negative";
+          }
+          if (
+            access.scale !== 1 &&
+            access.scale !== 2 &&
+            access.scale !== 4 &&
+            access.scale !== 8 &&
+            access.scale !== 16
+          ) {
+            return "unsupported index scale";
+          }
+          if (indexValue.hi * access.scale > MAX_TRACKED) {
+            return "the index times its scale is too large to bound";
+          }
+          offLo = walked.offLo + indexValue.lo * access.scale + access.disp;
+          offHi = walked.offHi + indexValue.hi * access.scale + access.disp;
+        }
+        const localProb = localStackAccessProblem(state.frame, offLo, offHi, access.width, profile, arch, abiCtx);
+        if (localProb !== null) {
+          return localProb.message;
+        }
+        continue;
+      }
       const region = regionLength(state, candidateBase, arch);
       if (region === null) {
         return (
@@ -2758,6 +2992,297 @@ export function verifyStructure(
  */
 export const OS_STACK_GUARD_PAGE_BYTES = 4096;
 
+function readStackAwareReg(state: FlowState, regName: string, arch: ArchDescriptor): RegVal {
+  const norm = archNormalizeReg(arch, regName);
+  if (norm === arch.stackReg) {
+    return stackPtrVal(state.frame, -frameMaxSpDepth(state.frame), -frameMinSpDepth(state.frame), arch);
+  }
+  const idx = archGprIndex(arch, norm);
+  return idx >= 0 ? (state.regs[idx] as RegVal) : topVal();
+}
+
+function isVectorOrMaskRegName(regName: string, arch: ArchDescriptor): boolean {
+  const low = regName.toLowerCase();
+  if (arch.id === "linux-x86_64") {
+    if (low.startsWith("xmm") || low.startsWith("ymm") || low.startsWith("zmm")) return true;
+    return low.length === 2 && low[0] === "k" && low[1]! >= "0" && low[1]! <= "7";
+  }
+  if (low.length >= 2 && low.length <= 3) {
+    const p = low[0]!;
+    if (p === "v" || p === "q" || p === "d" || p === "s" || p === "h" || p === "b") {
+      const rest = low.slice(1);
+      for (let i = 0; i < rest.length; i++) {
+        if (rest[i]! < "0" || rest[i]! > "9") return false;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+function isStrictlyLocalStackWriteAccess(
+  access: { ripRelative: boolean; base: string | null; index: string | null; scale: number; disp: number; indexSigned32?: boolean },
+  state: FlowState,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+): boolean {
+  if (access.ripRelative || access.base === null) return false;
+  const normBase = archNormalizeReg(arch, access.base);
+  if (normBase === profile.stackReg) {
+    if (access.index !== null) return true;
+    return state.frame.callerSlots === undefined || access.disp < state.frame.rspOffset;
+  }
+  const rawBaseIdx = archGprIndex(arch, access.base);
+  let baseValue: RegVal = rawBaseIdx >= 0 ? (state.regs[rawBaseIdx] as RegVal) : topVal();
+  const indexIsWholeRegister =
+    access.index !== null && archNormalizeReg(arch, access.index) === access.index;
+  if (
+    !isPtr(baseValue) &&
+    access.scale === 1 &&
+    !access.indexSigned32 &&
+    access.index !== null &&
+    indexIsWholeRegister
+  ) {
+    const rawIdxIdx = archGprIndex(arch, access.index);
+    const rawIdxVal: RegVal = rawIdxIdx >= 0 ? (state.regs[rawIdxIdx] as RegVal) : topVal();
+    if (isPtr(rawIdxVal) && isInt(baseValue)) {
+      baseValue = rawIdxVal;
+    }
+  }
+  return ptrIsLocalStackOnly(baseValue);
+}
+
+/**
+ * Enforces the mandatory non-escape invariant for `LOCAL_STACK_REGION` pointers and
+ * `no_capture: true` contract parameters (unwaivable):
+ * - (a) storing a non-escaping pointer into non-local-stack memory is unconditionally refused,
+ * - storing a non-escaping pointer into an untracked local stack slot (partial/indexed/evicted)
+ *   is refused so it cannot be laundered to `top` across a reload,
+ * - transferring a non-escaping pointer from a GPR into a vector/mask register is refused, and
+ * - (d) returning a non-escaping pointer at `ret` is unconditionally refused (with or without a contract).
+ */
+function checkNonEscapeInsn(
+  insn: DecodedInsn,
+  state: FlowState,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+  contract: RoutineContract | null,
+): Violation | null {
+  if (
+    insn.memAccess.length > 0 &&
+    insn.opName !== "lea" &&
+    insn.opName !== "push" &&
+    insn.opName !== "pop"
+  ) {
+    const isTrackableSpillOp =
+      insn.opName === "mov" ||
+      insn.opName === "str" ||
+      insn.opName === "stp" ||
+      insn.opName === "stnp" ||
+      insn.opName === "stur";
+    for (let mi = 0; mi < insn.memAccess.length; mi++) {
+      const access = insn.memAccess[mi]!;
+      if (access.kind === "read") continue;
+      const strictlyLocal = isStrictlyLocalStackWriteAccess(access, state, profile, arch);
+      const normBase = access.base !== null ? archNormalizeReg(arch, access.base) : null;
+      const normIdx = access.index !== null ? archNormalizeReg(arch, access.index) : null;
+      const valRegs: string[] = [];
+      const addValReg = (r: string | null): void => {
+        if (r === null) return;
+        const n = archNormalizeReg(arch, r);
+        if (valRegs.indexOf(n) < 0) valRegs.push(n);
+      };
+      // Include explicit store value operands even when equal to `access.base` (e.g. `mov [rdi], rdi`).
+      addValReg(insn.srcReg);
+      addValReg(insn.srcReg2);
+      for (let ri = 0; ri < insn.readsRegs.length; ri++) {
+        const r = insn.readsRegs[ri] as string;
+        const nr = archNormalizeReg(arch, r);
+        if (nr === normBase || nr === normIdx) continue;
+        if (isVectorOrMaskRegName(r, arch)) continue;
+        addValReg(r);
+      }
+      for (let vi = 0; vi < valRegs.length; vi++) {
+        const vReg = valRegs[vi] as string;
+        const v = readStackAwareReg(state, vReg, arch);
+        if (!ptrIsNonEscaping(state, v)) continue;
+        if (!strictlyLocal) {
+          return violation(
+            "illegal-memory-access",
+            insn,
+            "non-escaping pointer",
+            `cannot store non-escaping stack or no_capture pointer from ${vReg} into non-stack memory`,
+          );
+        }
+        // Spilling a non-escaping pointer into this routine's own local stack is allowed ONLY
+        // when the spill slot is tracked verbatim (exact 8-byte `mov`/`str`/`stp` within cap),
+        // so reloading it preserves non-escape tracking and cannot launder it to `top`.
+        const dispDelta =
+          arch.id === "linux-aarch64" && insn.writeback === "pre" && normBase === profile.stackReg
+            ? -insn.stackDelta
+            : 0;
+        const resolved = resolveLocalStackAccess(state, access, dispDelta, profile, arch);
+        const exactSlot =
+          isTrackableSpillOp &&
+          access.width === 8 &&
+          access.index === null &&
+          resolved !== null &&
+          (resolved.kind === "exact_direct" || resolved.kind === "exact_indirect");
+        let canTrack = false;
+        if (exactSlot && resolved !== null && (resolved.kind === "exact_direct" || resolved.kind === "exact_indirect")) {
+          const existing = state.frame.slots.get(resolved.range.hi);
+          const alreadyTracked = existing !== undefined && existing.kind === "spill";
+          const spillCount = countTrackedSpillSlots(
+            state.frame.slots,
+            (s) => s.kind === "spill" && s.value.tag === "saved",
+          );
+          canTrack = alreadyTracked || spillCount < MAX_TRACKED_SPILL_SLOTS;
+        }
+        if (!canTrack) {
+          return violation(
+            "illegal-memory-access",
+            insn,
+            "non-escaping pointer",
+            `cannot store non-escaping stack or no_capture pointer from ${vReg} into an untracked local stack slot`,
+          );
+        }
+      }
+    }
+  }
+
+  // Refuse GPR -> vector/mask transfers of non-escaping pointers (prevents laundering through XMM/V regs).
+  let writesVecOrMask = false;
+  for (let wi = 0; wi < insn.writesRegs.length; wi++) {
+    if (isVectorOrMaskRegName(insn.writesRegs[wi] as string, arch)) {
+      writesVecOrMask = true;
+      break;
+    }
+  }
+  if (writesVecOrMask) {
+    for (let ri = 0; ri < insn.readsRegs.length; ri++) {
+      const r = insn.readsRegs[ri] as string;
+      if (isVectorOrMaskRegName(r, arch)) continue;
+      const nr = archNormalizeReg(arch, r);
+      let isAddrReg = false;
+      for (let mi = 0; mi < insn.memAccess.length; mi++) {
+        const a = insn.memAccess[mi]!;
+        if (
+          (a.base !== null && archNormalizeReg(arch, a.base) === nr) ||
+          (a.index !== null && archNormalizeReg(arch, a.index) === nr)
+        ) {
+          isAddrReg = true;
+          break;
+        }
+      }
+      if (isAddrReg) continue;
+      const v = readStackAwareReg(state, r, arch);
+      if (ptrIsNonEscaping(state, v)) {
+        return violation(
+          "illegal-memory-access",
+          insn,
+          "non-escaping pointer",
+          `cannot transfer non-escaping stack or no_capture pointer from ${r} into a vector or mask register`,
+        );
+      }
+    }
+  }
+
+  // Unconditionally refuse returning a non-escaping pointer at `ret` (even without a contract).
+  if (isReturnInsn(insn)) {
+    const primaryVal = readStackAwareReg(state, arch.resultReg, arch);
+    if (ptrIsNonEscaping(state, primaryVal)) {
+      return violation(
+        "return-value",
+        insn,
+        "non-escaping pointer",
+        `cannot return a non-escaping stack or no_capture pointer in ${arch.resultReg}`,
+      );
+    }
+    if (contract === null) {
+      const secondaryReg = arch.id === "linux-aarch64" ? "x1" : "rdx";
+      const secondaryVal = readStackAwareReg(state, secondaryReg, arch);
+      if (ptrMayReferenceLocalStack(secondaryVal)) {
+        return violation(
+          "return-value",
+          insn,
+          "non-escaping pointer",
+          `cannot return a local stack pointer in ${secondaryReg}`,
+        );
+      }
+    }
+  }
+  return null;
+}
+
+function stackProbeDepthForAccess(
+  access: { ripRelative: boolean; base: string | null; index: string | null; scale: number; disp: number; width: number; indexSigned32?: boolean },
+  state: FlowState,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+): { deepestMax: number; deepestMin: number; exact: boolean } | null {
+  if (access.ripRelative || access.base === null) return null;
+  const maxSpDepth = frameMaxSpDepth(state.frame);
+  const minSpDepth = frameMinSpDepth(state.frame);
+  if (access.base === profile.stackReg) {
+    if (access.index === null) {
+      return { deepestMax: maxSpDepth - access.disp, deepestMin: minSpDepth - access.disp, exact: true };
+    }
+    const zeroIndex = arch.id === "linux-aarch64" && (access.index === "xzr" || access.index === "wzr");
+    let idxLo = 0;
+    let idxHi = 0;
+    if (!zeroIndex) {
+      const idxReg = archGprIndex(arch, access.index);
+      const idxVal = idxReg >= 0 ? (state.regs[idxReg] as RegVal) : topVal();
+      if (!isInt(idxVal) || idxVal.hi * access.scale > MAX_TRACKED) {
+        return { deepestMax: maxSpDepth, deepestMin: 0, exact: false };
+      }
+      idxLo = idxVal.lo;
+      idxHi = idxVal.hi;
+    }
+    return {
+      deepestMax: maxSpDepth - (access.disp + idxLo * access.scale),
+      deepestMin: minSpDepth - (access.disp + idxHi * access.scale),
+      exact: idxLo === idxHi,
+    };
+  }
+  let effIndexName: string | null = access.index;
+  const rawBaseIdx = archGprIndex(arch, access.base);
+  let baseValue: RegVal = rawBaseIdx >= 0 ? (state.regs[rawBaseIdx] as RegVal) : topVal();
+  const indexIsWholeRegister =
+    access.index !== null && archNormalizeReg(arch, access.index) === access.index;
+  if (
+    !isPtr(baseValue) &&
+    access.scale === 1 &&
+    !access.indexSigned32 &&
+    access.index !== null &&
+    indexIsWholeRegister
+  ) {
+    const rawIdxIdx = archGprIndex(arch, access.index);
+    const rawIdxVal: RegVal = rawIdxIdx >= 0 ? (state.regs[rawIdxIdx] as RegVal) : topVal();
+    if (isPtr(rawIdxVal) && isInt(baseValue)) {
+      effIndexName = access.base;
+      baseValue = rawIdxVal;
+    }
+  }
+  if (!ptrMayReferenceLocalStack(baseValue)) return null;
+  const ptr = baseValue as PtrVal;
+  let offLo = ptr.offLo + access.disp;
+  let offHi = ptr.offHi + access.disp;
+  if (effIndexName !== null) {
+    const zeroIndex = arch.id === "linux-aarch64" && (effIndexName === "xzr" || effIndexName === "wzr");
+    if (!zeroIndex) {
+      const idxReg = archGprIndex(arch, effIndexName);
+      const idxVal = idxReg >= 0 ? (state.regs[idxReg] as RegVal) : topVal();
+      if (!isInt(idxVal) || idxVal.hi * access.scale > MAX_TRACKED) {
+        return { deepestMax: maxSpDepth, deepestMin: 0, exact: false };
+      }
+      offLo = ptr.offLo + idxVal.lo * access.scale + access.disp;
+      offHi = ptr.offHi + idxVal.hi * access.scale + access.disp;
+    }
+  }
+  return { deepestMax: -offLo, deepestMin: -offHi, exact: ptrIsLocalStackOnly(ptr) && offLo === offHi };
+}
+
 export function checkStackProbes(
   insns: readonly DecodedInsn[],
   cfg: Cfg,
@@ -2781,12 +3306,9 @@ export function checkStackProbes(
     if (insn.opName !== "lea" && insn.opClass !== "lea") {
       for (let m = 0; m < insn.memAccess.length; m++) {
         const access = insn.memAccess[m]!;
-        if (access.ripRelative || access.base !== profile.stackReg) continue;
-        // Both x86-64 (`push`: disp=-8) and AArch64 (`stp/str [sp, #-N]!`: disp=-N) encode
-        // `access.disp` relative to pre-instruction SP. Using `maxSpDepth` conservatively
-        // accounts for `preAlignRspOffset + slackBytes + alignedLocalOffset` when aligned.
-        const deepest = maxSpDepth - access.disp;
-        if (deepest > OS_STACK_GUARD_PAGE_BYTES) {
+        const probe = stackProbeDepthForAccess(access, state, profile, arch);
+        if (probe === null) continue;
+        if (probe.deepestMax > OS_STACK_GUARD_PAGE_BYTES) {
           needsProbeCheck = true;
           break;
         }
@@ -2840,22 +3362,19 @@ export function checkStackProbes(
       const mayFaultSuppress = insn.evexMask !== undefined && insn.evexMask !== 0;
       for (let m = 0; m < insn.memAccess.length; m++) {
         const access = insn.memAccess[m]!;
-        if (access.ripRelative || access.base !== profile.stackReg) continue;
-        // Check guard-page safety against worst-case depth (`maxSpDepth`), and advance
-        // `curProbed` only to the guaranteed minimum depth touched (`minSpDepth`).
-        const deepestMax = maxSpDepth - access.disp;
-        const deepestMin = minSpDepth - access.disp;
-        if (deepestMax > 0) {
-          if (deepestMax - curProbed > OS_STACK_GUARD_PAGE_BYTES) {
+        const probe = stackProbeDepthForAccess(access, state, profile, arch);
+        if (probe === null) continue;
+        if (probe.deepestMax > 0) {
+          if (probe.deepestMax - curProbed > OS_STACK_GUARD_PAGE_BYTES) {
             return violation(
               "stack-imbalance",
               insn,
               "stack guard-page probe",
-              `stack access at depth ${String(deepestMax)} B skips past an unprobed ${String(OS_STACK_GUARD_PAGE_BYTES)}-byte OS stack guard page (last probed depth ${String(curProbed)} B); probe each ${String(OS_STACK_GUARD_PAGE_BYTES)}-byte page sequentially`,
+              `stack access at depth ${String(probe.deepestMax)} B skips past an unprobed ${String(OS_STACK_GUARD_PAGE_BYTES)}-byte OS stack guard page (last probed depth ${String(curProbed)} B); probe each ${String(OS_STACK_GUARD_PAGE_BYTES)}-byte page sequentially`,
             );
           }
-          if (!mayFaultSuppress && deepestMin > curProbed) {
-            curProbed = deepestMin;
+          if (!mayFaultSuppress && probe.exact && probe.deepestMin > curProbed) {
+            curProbed = probe.deepestMin;
           }
         }
       }
@@ -3120,6 +3639,10 @@ function verifyStructureCore(
       if (alignProblem !== null) {
         return violation("unaligned-memory-access", insn, "memory alignment", alignProblem);
       }
+    }
+    const escapeViolation = checkNonEscapeInsn(insn, state, profile, arch, contract);
+    if (escapeViolation !== null) {
+      return escapeViolation;
     }
     if (abiCtx !== null && abiCtx.requireXmm15ZeroAtRet === true && isReturnInsn(insn)) {
       if (state.frame.xmm15Dirty !== false) {

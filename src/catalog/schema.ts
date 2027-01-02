@@ -189,6 +189,8 @@ export type PtrParam = {
   align: 1 | 2 | 4 | 8 | 16 | 32 | 64;
   nullable: boolean;
   exact_rodata_digest?: string;
+  /** When true, the callee is proved neither to store this pointer into non-stack memory nor to return it. */
+  no_capture?: boolean;
 };
 
 export type StructPtrParam = {
@@ -201,6 +203,8 @@ export type StructPtrParam = {
   span_bytes: SpanExpr;
   align: 1 | 2 | 4 | 8 | 16 | 32 | 64;
   nullable: boolean;
+  /** When true, the callee is proved neither to store this pointer into non-stack memory nor to return it. */
+  no_capture?: boolean;
 };
 
 /**
@@ -853,6 +857,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
 
   const intParamRegs: string[] = [];
   const ptrParamRegs: string[] = [];
+  const noCaptureParamRegs: string[] = [];
 
   const abiObj = asObj(objGet(root, "abi"));
   if (abiObj === null) {
@@ -1023,8 +1028,8 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         } else if (kind === "ptr" || kind === "struct_ptr") {
           const allowedKeys =
             kind === "ptr"
-              ? ["reg", "name", "kind", "access", "regions", "span_bytes", "align", "nullable", "exact_rodata_digest"]
-              : ["reg", "name", "kind", "struct_type", "access", "regions", "span_bytes", "align", "nullable"];
+              ? ["reg", "name", "kind", "access", "regions", "span_bytes", "align", "nullable", "exact_rodata_digest", "no_capture"]
+              : ["reg", "name", "kind", "struct_type", "access", "regions", "span_bytes", "align", "nullable", "no_capture"];
           checkAllowedKeys(item, allowedKeys, pPath, errors);
 
           const access = asString(objGet(item, "access"));
@@ -1040,6 +1045,19 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           const nullable = asBool(objGet(item, "nullable"));
           if (nullable === null) {
             errors.push({ path: pPath + ".nullable", message: "nullable must be a boolean" });
+          }
+          const rawNoCapture = objGet(item, "no_capture");
+          let noCapture: boolean | undefined = undefined;
+          if (rawNoCapture !== null) {
+            const b = asBool(rawNoCapture);
+            if (b === null) {
+              errors.push({ path: pPath + ".no_capture", message: "no_capture must be a boolean" });
+            } else {
+              noCapture = b;
+              if (b && noCaptureParamRegs.indexOf(reg) < 0) {
+                noCaptureParamRegs.push(reg);
+              }
+            }
           }
 
           if (kind === "ptr") {
@@ -1077,6 +1095,9 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
               if (exactDigest !== undefined) {
                 entry.exact_rodata_digest = exactDigest;
               }
+              if (noCapture !== undefined) {
+                entry.no_capture = noCapture;
+              }
               params.push(entry);
             }
           } else {
@@ -1094,7 +1115,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
               VALID_ALIGN.indexOf(align) >= 0 &&
               nullable !== null
             ) {
-              params.push({
+              const entry: StructPtrParam = {
                 reg,
                 name,
                 kind: "struct_ptr",
@@ -1104,7 +1125,11 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
                 span_bytes: span,
                 align: align as 1 | 2 | 4 | 8 | 16 | 32 | 64,
                 nullable,
-              });
+              };
+              if (noCapture !== undefined) {
+                entry.no_capture = noCapture;
+              }
+              params.push(entry);
             }
           }
         } else {
@@ -1268,6 +1293,11 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
             errors.push({
               path: rPath + ".same_as_param",
               message: "same_as_param must reference a declared pointer parameter register",
+            });
+          } else if (noCaptureParamRegs.indexOf(sameAs) >= 0) {
+            errors.push({
+              path: rPath + ".same_as_param",
+              message: "ptr_alias return cannot alias a no_capture parameter",
             });
           } else {
             returns.push({ reg, name, kind: "ptr_alias", same_as_param: sameAs });

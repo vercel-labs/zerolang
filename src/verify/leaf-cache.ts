@@ -282,7 +282,9 @@ function encodeContractParam(param: ContractParam): string {
         "," +
         (param.nullable ? "1" : "0") +
         "," +
-        (param.exact_rodata_digest === undefined ? "undef" : "s:" + encodeStr(param.exact_rodata_digest))
+        (param.exact_rodata_digest === undefined ? "undef" : "s:" + encodeStr(param.exact_rodata_digest)) +
+        "," +
+        (param.no_capture === undefined ? "undef" : param.no_capture ? "1" : "0")
       );
     case "struct_ptr":
       return (
@@ -301,7 +303,9 @@ function encodeContractParam(param: ContractParam): string {
         "," +
         String(param.align) +
         "," +
-        (param.nullable ? "1" : "0")
+        (param.nullable ? "1" : "0") +
+        "," +
+        (param.no_capture === undefined ? "undef" : param.no_capture ? "1" : "0")
       );
     case "f32":
     case "f64":
@@ -589,7 +593,9 @@ function encodeRegionState(region: RegionState): string {
     "," +
     (region.spanScale === undefined ? "undef" : "n:" + encodeNum(region.spanScale)) +
     "," +
-    (region.spanBias === undefined ? "undef" : "n:" + encodeNum(region.spanBias))
+    (region.spanBias === undefined ? "undef" : "n:" + encodeNum(region.spanBias)) +
+    "," +
+    (region.noCapture === true ? "1" : "0")
   );
 }
 

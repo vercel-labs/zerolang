@@ -43,6 +43,7 @@ import {
   provePtrSubSliceInRegion,
   ptrBases,
   ptrIsAmbiguous,
+  ptrIsNonEscaping,
   ptrVal,
   regionLength,
   regionLogicalId,
@@ -328,6 +329,7 @@ type PtrBinding = {
   writable: boolean;
   align: number;
   nullable: boolean;
+  noCapture: boolean;
 };
 
 /**
@@ -527,6 +529,7 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
       writable: writable,
       align: param.align,
       nullable: param.nullable,
+      noCapture: param.no_capture === true,
     });
   }
 
@@ -586,6 +589,7 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
     };
     if (binding.spanScale !== 1) regEntry.spanScale = binding.spanScale;
     if (binding.spanBias !== 0) regEntry.spanBias = binding.spanBias;
+    if (binding.noCapture) regEntry.noCapture = true;
     regions.push(regEntry);
     if (lengthVar !== null && binding.driver === lengthVar) {
       lengthRegion = binding.region;
@@ -1076,6 +1080,14 @@ export function checkReturnValue(
     return null;
   }
   const value = returnValue(state, ret.reg, arch);
+  if (ptrIsNonEscaping(state, value)) {
+    return refuse(
+      "return-value",
+      insn,
+      "non-escaping pointer",
+      `return ${ret.name} (${ret.reg}) cannot return a non-escaping stack or no_capture pointer`,
+    );
+  }
   if (
     ret.kind === "ptr" &&
     ret.nullable &&
@@ -1337,6 +1349,14 @@ export function checkReturnValue(
     return null;
   }
   const ptrRet = ret as PtrReturn;
+  if (ptrRet.region === "stack") {
+    return refuse(
+      "return-value",
+      insn,
+      "non-escaping pointer",
+      `return ${ret.name} (${ret.reg}) cannot return a pointer into region "stack"`,
+    );
+  }
   const range = spanInterval(ptrRet.span_bytes, stateIntRanges(state, contract, profile), profile);
   if (range === null) {
     return refuse(

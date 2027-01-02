@@ -7,7 +7,14 @@
  * answers with no precision loss and no BigInt.
  */
 import { DEFAULT_ARCH, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
-import { MAX_ALIGN, gcdAlign, pow2AlignOfConst, type EntryStackResidue } from "./align.ts";
+import {
+  MAX_ALIGN,
+  defaultEntryStackResidue,
+  gcdAlign,
+  pow2AlignOfConst,
+  stackAccessAlign,
+  type EntryStackResidue,
+} from "./align.ts";
 import {
   MAX_TRACKED_SPILL_SLOTS,
   clobberAllSpillSlots,
@@ -80,6 +87,22 @@ export type Walk = { reg: number; reg2: number; coeff: number; lenScale: number;
  * declare is writable.
  */
 export const READ_ONLY_REGIONS: readonly string[] = ["buf", "rodata"];
+
+/**
+ * Reserved internal region ID for pointers derived from this routine's own live stack frame
+ * (`lea dst, [rsp + disp]`, `mov rbp, rsp`, `add dst, sp, #imm`, `mov x29, sp`).
+ *
+ * Offsets are signed byte deltas relative to `entry_sp` (`addr = entry_sp + off`), so the
+ * live allocated frame covers `[-frame.rspOffset, 0)` (depths `[1, frame.rspOffset]` below
+ * `entry_sp`). Using `"stack#local"` keeps a routine's own frame strictly disjoint from any
+ * caller-passed `"stack"` contract parameter (`regionLogicalId("stack#local") === "stack"`).
+ */
+export const LOCAL_STACK_REGION = "stack#local";
+
+/** True iff `id` is the routine's own local stack-frame region (`"stack#local"`). */
+export function isLocalStackRegion(id: string): boolean {
+  return id === LOCAL_STACK_REGION;
+}
 
 export type PtrVal = {
   tag: "ptr";
@@ -400,6 +423,12 @@ export type RegionState = {
    */
   spanScale?: number;
   spanBias?: number;
+  /**
+   * True when the contract parameter bound to this region declared `no_capture: true`:
+   * the routine must neither store pointers into this region into non-stack memory nor
+   * return them (nor pass them to any callee parameter lacking `no_capture: true`).
+   */
+  noCapture?: boolean;
 };
 
 /**
@@ -976,6 +1005,134 @@ export function regionLogicalId(id: string): string {
   return hash < 0 ? id : id.slice(0, hash);
 }
 
+/** True when `value` is a pointer whose candidate bases include this routine's local stack frame. */
+export function ptrMayReferenceLocalStack(value: RegVal): boolean {
+  if (!isPtr(value)) return false;
+  const bases = ptrBases(value);
+  for (let i = 0; i < bases.length; i++) {
+    if (bases[i] === LOCAL_STACK_REGION) return true;
+  }
+  return false;
+}
+
+/** True when `value` is a single-base pointer strictly into this routine's local stack frame. */
+export function ptrIsLocalStackOnly(value: RegVal): boolean {
+  return isPtr(value) && !ptrIsAmbiguous(value) && value.base === LOCAL_STACK_REGION;
+}
+
+/**
+ * True when `value` is a non-escaping pointer: either derived from this routine's own local
+ * stack frame (`LOCAL_STACK_REGION`) or from a contract parameter declared `no_capture: true`.
+ */
+export function ptrIsNonEscaping(state: FlowState, value: RegVal): boolean {
+  if (!isPtr(value)) return false;
+  const bases = ptrBases(value);
+  for (let i = 0; i < bases.length; i++) {
+    const b = bases[i] as string;
+    if (b === LOCAL_STACK_REGION) return true;
+    const reg = findRegionState(state, b);
+    if (reg !== null && reg.noCapture === true) return true;
+  }
+  return false;
+}
+
+/**
+ * Constructs a non-null pointer into `LOCAL_STACK_REGION` covering `[entry_sp + offLo, entry_sp + offHi]`,
+ * carrying exact runtime stack alignment from `frame.entryStackResidue`.
+ */
+export function stackPtrVal(
+  frame: FrameState,
+  offLo: number,
+  offHi: number,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): RegVal {
+  const residue = frame.entryStackResidue ?? defaultEntryStackResidue(arch.callReturnPushBytes);
+  const exact = offLo === offHi;
+  const offAlign = exact ? pow2AlignOfConst(offLo) : 1;
+  const absAlign = exact ? stackAccessAlign(residue, 0, offLo) : 1;
+  return ptrWalking(offLo, offHi, null, [], LOCAL_STACK_REGION, false, undefined, undefined, offAlign, absAlign);
+}
+
+/**
+ * Inclusive stack depth interval `[lo, hi]` below `entry_sp` for an access of `width` bytes
+ * starting at `entry_sp + off` where `off in [offLo, offHi]`:
+ * - deepest byte is at `entry_sp + offLo` (`hi = -offLo`),
+ * - shallowest byte is at `entry_sp + offHi + width - 1` (`lo = -(offHi + width - 1)`).
+ */
+export function localStackDepthRange(offLo: number, offHi: number, width: number): StackByteInterval {
+  return {
+    lo: -offHi - width + 1,
+    hi: -offLo,
+  };
+}
+
+/**
+ * Drops every spill slot below `state.frame.rspOffset` and invalidates every register and
+ * surviving spill slot holding a `LOCAL_STACK_REGION` pointer that could point below the
+ * current stack pointer (`offLo < -rspOffset`). Called on frame deallocation (`add rsp`,
+ * `pop`, `mov rsp, rbp`, `add sp`, `mov sp, x29`) and across calls (red-zone loss).
+ */
+export function invalidateLocalStackAliasesBelowRsp(state: FlowState): void {
+  const minLiveOff = -state.frame.rspOffset;
+  clobberBelowRsp(state.frame);
+  for (let i = 0; i < state.regs.length; i++) {
+    const v = state.regs[i] as RegVal;
+    if (ptrMayReferenceLocalStack(v) && (v as PtrVal).offLo < minLiveOff) {
+      state.regs[i] = topVal();
+      clearRegRelationsFor(state, i);
+    }
+  }
+  if (state.frame.slots.size > 0) {
+    const toDelete: number[] = [];
+    for (const [depthHi, slot] of state.frame.slots.entries()) {
+      if (slot.kind !== "spill") continue;
+      if (ptrMayReferenceLocalStack(slot.value) && (slot.value as PtrVal).offLo < minLiveOff) {
+        toDelete.push(depthHi);
+      }
+    }
+    for (let i = 0; i < toDelete.length; i++) {
+      state.frame.slots.delete(toDelete[i] as number);
+    }
+  }
+}
+
+/**
+ * Invalidates every register and spill slot holding a `LOCAL_STACK_REGION` pointer whose
+ * offset interval `[offLo, offHi]` overlaps depth range `[lo, hi]` (entry-relative offsets
+ * `[-hi, -lo]`). Called when a new `savedReg` slot is created so no pre-existing alias can
+ * point into a newly protected saved-register slot.
+ */
+export function invalidateLocalStackAliasesInDepthRange(state: FlowState, lo: number, hi: number): void {
+  if (hi < lo) return;
+  const offStart = -hi;
+  const offEnd = -lo;
+  for (let i = 0; i < state.regs.length; i++) {
+    const v = state.regs[i] as RegVal;
+    if (ptrMayReferenceLocalStack(v)) {
+      const p = v as PtrVal;
+      if (p.offLo <= offEnd && p.offHi >= offStart) {
+        state.regs[i] = topVal();
+        clearRegRelationsFor(state, i);
+      }
+    }
+  }
+  if (state.frame.slots.size > 0) {
+    const toDelete: number[] = [];
+    for (const [depthHi, slot] of state.frame.slots.entries()) {
+      if (slot.kind !== "spill") continue;
+      if (ptrMayReferenceLocalStack(slot.value)) {
+        const p = slot.value as PtrVal;
+        if (p.offLo <= offEnd && p.offHi >= offStart) {
+          toDelete.push(depthHi);
+        }
+      }
+    }
+    for (let i = 0; i < toDelete.length; i++) {
+      state.frame.slots.delete(toDelete[i] as number);
+    }
+  }
+}
+
 /** True for synthetic anonymous read-only regions synthesized for `region: "rodata"` call returns. */
 export function isSyntheticRoRegionId(id: string): boolean {
   return id.startsWith("rodata#ret");
@@ -1144,6 +1301,7 @@ export function joinRegions(a: readonly RegionState[], b: readonly RegionState[]
       };
       if (sameScale && left.spanScale !== undefined) entry.spanScale = left.spanScale;
       if (sameScale && left.spanBias !== undefined) entry.spanBias = left.spanBias;
+      if (left.noCapture === true || right.noCapture === true) entry.noCapture = true;
       out.push(entry);
       break;
     }
@@ -1166,6 +1324,7 @@ export function equalRegions(a: readonly RegionState[], b: readonly RegionState[
         left.baseAlign === right.baseAlign &&
         (left.spanScale ?? 1) === (right.spanScale ?? 1) &&
         (left.spanBias ?? 0) === (right.spanBias ?? 0) &&
+        (left.noCapture === true) === (right.noCapture === true) &&
         equalDrivers(left.drivers, right.drivers)
       ) {
         found = true;
@@ -1429,7 +1588,8 @@ export function addSignedVals(
     }
     const offLo = subtract ? a.offLo - b.hi : a.offLo + b.lo;
     const offHi = subtract ? a.offHi - b.lo : a.offHi + b.hi;
-    if (offLo < 0 || offHi > MAX_TRACKED) {
+    const minOff = ptrMayReferenceLocalStack(a) ? -MAX_TRACKED : 0;
+    if (!Number.isSafeInteger(offLo) || !Number.isSafeInteger(offHi) || offLo < minOff || offHi > MAX_TRACKED) {
       return topVal();
     }
     const maxRel =
@@ -3274,7 +3434,49 @@ function walksUpperBound(
   return best;
 }
 
-function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
+function widenLocalStackPtr(
+  oldV: PtrVal,
+  newV: PtrVal,
+  rspOffset: number,
+  walkHi: number | null,
+): RegVal {
+  // Local stack pointers live in `[-rspOffset, 0]` relative to `entry_sp`.
+  // Fail closed on loop back edges whenever either bound escapes `[-rspOffset, 0]`.
+  if (
+    oldV.offLo < -rspOffset ||
+    newV.offLo < -rspOffset ||
+    oldV.offHi > 0 ||
+    newV.offHi > 0
+  ) {
+    return topVal();
+  }
+  const offLo = newV.offLo < oldV.offLo ? -rspOffset : oldV.offLo;
+  let offHi: number;
+  if (newV.offHi <= oldV.offHi) {
+    offHi = oldV.offHi;
+  } else if (walkHi !== null && newV.offHi <= walkHi && walkHi <= 0) {
+    offHi = walkHi;
+  } else {
+    offHi = 0;
+  }
+  if (offHi < offLo || offLo < -rspOffset || offHi > 0) {
+    return topVal();
+  }
+  return ptrWalking(
+    offLo,
+    offHi,
+    null,
+    commonWalks(oldV.walks, newV.walks),
+    oldV.base,
+    oldV.nullable || newV.nullable,
+    oldV.bases,
+    joinPtrAlign(oldV.align, newV.align),
+    Math.min(ptrOffAlign(oldV), ptrOffAlign(newV)),
+    Math.min(ptrAbsAlign(oldV), ptrAbsAlign(newV)),
+  );
+}
+
+function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number, rspOffset: number = 0): RegVal {
   const newV = joinVal(oldV, incomingV);
   if (oldV.tag === "int" && newV.tag === "int") {
     return widenInt(oldV, newV, limit);
@@ -3286,6 +3488,9 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
     return topVal(newV.nonZeroWidth);
   }
   if (oldV.tag === "ptr" && newV.tag === "ptr" && subsetPtrBases(oldV, newV)) {
+    if (ptrIsLocalStackOnly(oldV) && ptrIsLocalStackOnly(newV)) {
+      return widenLocalStackPtr(oldV, newV, rspOffset, null);
+    }
     // Fail closed on loop back edges: never clamp a negative or unbounded pointer offset up to 0.
     if (oldV.offLo < 0 || newV.offLo < 0 || oldV.offHi > MAX_TRACKED || newV.offHi > MAX_TRACKED) {
       return topVal();
@@ -3326,8 +3531,12 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
       Math.min(ptrAbsAlign(oldV), ptrAbsAlign(newV)),
     );
   }
-  if (newV.tag === "ptr" && (newV.offLo < 0 || newV.offHi > MAX_TRACKED)) {
-    return topVal();
+  if (newV.tag === "ptr") {
+    if (ptrIsLocalStackOnly(newV)) {
+      if (newV.offLo < -rspOffset || newV.offHi > 0) return topVal();
+    } else if (newV.offLo < 0 || newV.offHi > MAX_TRACKED) {
+      return topVal();
+    }
   }
   return newV;
 }
@@ -3336,6 +3545,7 @@ function widenSlotsMap(
   oldSlots: ReadonlyMap<number, FrameSlot>,
   incomingSlots: ReadonlyMap<number, FrameSlot>,
   limit: number,
+  rspOffset: number = 0,
 ): Map<number, FrameSlot> | null {
   const slots = new Map<number, FrameSlot>();
   for (const [depth, left] of oldSlots.entries()) {
@@ -3357,7 +3567,7 @@ function widenSlotsMap(
       const lw = left.width ?? 8;
       const rw = right.width ?? 8;
       if (lw !== rw) continue;
-      const widened = widenRegVal(left.value, right.value, limit);
+      const widened = widenRegVal(left.value, right.value, limit, rspOffset);
       if (!isBareTopVal(widened)) {
         slots.set(depth, makeSpillSlot(widened, lw));
       }
@@ -3387,7 +3597,7 @@ export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limi
   ) {
     return null;
   }
-  const slots = widenSlotsMap(oldFrame.slots, incomingFrame.slots, limit);
+  const slots = widenSlotsMap(oldFrame.slots, incomingFrame.slots, limit, oldFrame.rspOffset);
   if (slots === null) return null;
 
   let dynamicAlign: DynamicStackAlignState | undefined = undefined;
@@ -3492,8 +3702,14 @@ export function widenState(
       regs[i] = topVal(newV.nonZeroWidth);
     } else if (oldV.tag === "ptr" && newV.tag === "ptr" && subsetPtrBases(oldV, newV)) {
       regs[i] = newV;
-    } else if (newV.tag === "ptr" && (newV.offLo < 0 || newV.offHi > MAX_TRACKED)) {
-      regs[i] = topVal();
+    } else if (newV.tag === "ptr") {
+      if (ptrIsLocalStackOnly(newV)) {
+        regs[i] = newV.offLo < -frame.rspOffset || newV.offHi > 0 ? topVal() : newV;
+      } else if (newV.offLo < 0 || newV.offHi > MAX_TRACKED) {
+        regs[i] = topVal();
+      } else {
+        regs[i] = newV;
+      }
     } else {
       regs[i] = newV;
     }
@@ -3502,6 +3718,12 @@ export function widenState(
     const oldV = oldState.regs[i] as RegVal;
     const newV = regs[i] as RegVal;
     if (oldV.tag === "ptr" && newV.tag === "ptr" && subsetPtrBases(oldV, newV)) {
+      if (ptrIsLocalStackOnly(oldV) && ptrIsLocalStackOnly(newV)) {
+        const walks = commonWalks(oldV.walks, newV.walks);
+        const walkHi = walks.length > 0 ? walksUpperBound(walks, regs, nextLenHi) : null;
+        regs[i] = widenLocalStackPtr(oldV, newV, frame.rspOffset, walkHi);
+        continue;
+      }
       // Fail closed on loop back edges: never clamp a negative or unbounded pointer offset up to 0.
       if (oldV.offLo < 0 || newV.offLo < 0 || oldV.offHi > MAX_TRACKED || newV.offHi > MAX_TRACKED) {
         regs[i] = topVal();

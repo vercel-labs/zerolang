@@ -1263,6 +1263,16 @@ through it. The contract decides the entry state and what every `ret` must leave
 - Each pointer parameter starts at offset 0 of one region. A write parameter binds to the
   first region it names that the profile does not keep read-only. `buf` and `rodata` are
   read-only, so a write parameter that names only those is refused.
+- A `ptr` or `struct_ptr` parameter may declare optional `"no_capture": true`. When set,
+  the verifier proves the routine neither stores pointers derived from that parameter into
+  non-stack memory, transfers them into vector or mask registers, passes them to a callee
+  parameter lacking `"no_capture": true`, nor returns them (including via `ptr_alias`,
+  which is refused by schema validation). Passing a local stack-frame pointer
+  (`lea dst, [rsp + disp]`, `mov rbp, rsp`, `add dst, sp, #imm`, `mov x29, sp`) to a callee
+  is admitted only when the callee parameter declares `"no_capture": true` and its span lies
+  inside the caller's live frame disjoint from saved callee-saved register slots; passing a
+  local stack pointer to a tail call or returning any stack pointer is unconditionally
+  refused.
 - A pointer parameter's `span_bytes` is its region's length. `SpanExpr` accepts `const`,
   `param`, `add`, `sub`, `mul`, and the monotone non-decreasing operators `div_const`
   (`divisor` in `[1, 0xffffffff]`), `shr_const` (`shift` in `[0, 52]`), `min`, `max`, and
