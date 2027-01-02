@@ -51,22 +51,40 @@ import {
   type RelaxedDivergenceQuery,
   type RelaxedDivergenceQueryChoice,
 } from "./relaxed-divergence.ts";
+import {
+  MAX_ACYCLIC_STEPS,
+  MAX_EXEC_TERM_CHARS,
+  MAX_MERGED_FRONTIER_STATES,
+  MAX_PATH_STATES,
+  MAX_TOTAL_SMT_CHARS,
+  MAX_VC_CHARS,
+  analyzeAcyclicCfg,
+  buildCompactIteFromGuards,
+  commonRefPrefixLen,
+  commonStringPrefixLen,
+  isTrivialTwoWayTautology,
+  tryHoistGuardedMemStore,
+} from "./cfg-merge.ts";
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 import { stepWasmSimd128IntegerInsn } from "./smt-wasm32-simd.ts";
 import { packBytesLeCompact, stepWasmFpInsn } from "./smt-wasm32-fp.ts";
 import { fpFromBvSmt, fpNanBvConstraint, fpToBvSmt, lowerFpSpecExprToSmt, splitSmtTopAndClauses } from "./fp-smt.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
-const MAX_ACYCLIC_STEPS = 512;
-const MAX_PATH_STATES = 64;
 const MAX_LOCALS = 256;
 const MAX_TERM_CHARS = 262_144;
-const MAX_VC_CHARS = 2_097_152;
-const MAX_TOTAL_SMT_CHARS = 16_777_216;
 const MAX_SPLIT_PARTS = 128;
 const MAX_SPLIT_TOTAL_LINES = 65_536;
 const MAX_SPLIT_TOTAL_CHARS = 16_777_216;
 const MAX_TOTAL_SPLIT_SMT_CHARS = 134_217_728;
+
+type WasmMergedBranchWitness = {
+  insns: number[];
+  arms: ProofPathArm[];
+  extraDecls: string[];
+  extraAsserts: string[];
+  path: string[];
+};
 
 export type WasmSymType = "i32" | "i64" | "f32" | "f64" | "v128";
 export type WasmFpModel = "refuse" | "opaque-bv" | "ieee";
@@ -4324,6 +4342,470 @@ function tryMergePureWasmIfDiamond(
   return { matched: true, result: { ok: true, next: [merged] } };
 }
 
+function stackValDeepEqual(a: StackVal, b: StackVal): boolean {
+  if (a.type !== b.type || a.expr !== b.expr) return false;
+  const arrEq = (x?: readonly string[], y?: readonly string[]): boolean => {
+    if (x === undefined && y === undefined) return true;
+    if (x === undefined || y === undefined || x.length !== y.length) return false;
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+    return true;
+  };
+  return arrEq(a.lanes, b.lanes) && arrEq(a.lanes16, b.lanes16) && arrEq(a.lanes32, b.lanes32) && arrEq(a.boolLanes, b.boolLanes);
+}
+
+function materializeWasmStackValExpr(v: StackVal): string {
+  if (v.type !== "v128") return v.expr;
+  if (v.lanes === undefined && v.lanes16 === undefined && v.lanes32 === undefined && v.boolLanes === undefined && v.expr !== "") {
+    return v.expr;
+  }
+  return packBytesLeCompact(lanesOf(v), 0, 16);
+}
+
+function buildWasmStaticSuccs(insns: readonly WasmInsn[], cfg: CfgMap): number[][] {
+  const n = insns.length;
+  const succs: number[][] = new Array<number[]>(n);
+  const funcEndIdx = cfg.endOf.get(-1) ?? (n - 1);
+  const fstack: { kind: "func" | "block" | "loop" | "if"; startIdx: number; endIdx: number }[] = [
+    { kind: "func", startIdx: -1, endIdx: funcEndIdx },
+  ];
+  const branchTarget = (depth: number): number | null => {
+    const fi = fstack.length - 1 - depth;
+    if (fi < 0) return null;
+    const fr = fstack[fi]!;
+    if (fr.kind === "func") return null;
+    if (fr.kind === "loop") return fr.startIdx + 1;
+    return fr.endIdx + 1;
+  };
+  for (let idx = 0; idx < n; idx++) {
+    const ins = insns[idx] as WasmInsn;
+    const m = ins.mnemonic;
+    if (m === "unreachable" || m === "return") {
+      succs[idx] = [];
+    } else if (m === "block" || m === "loop") {
+      const endIdx = cfg.endOf.get(idx);
+      succs[idx] = idx + 1 < n ? [idx + 1] : [];
+      if (endIdx !== undefined) fstack.push({ kind: m, startIdx: idx, endIdx });
+    } else if (m === "if") {
+      const endIdx = cfg.endOf.get(idx);
+      const elseIdx = cfg.elseOf.get(idx) ?? -1;
+      const out: number[] = [];
+      if (idx + 1 < n) out.push(idx + 1);
+      const falseTgt = elseIdx >= 0 ? elseIdx + 1 : endIdx !== undefined ? endIdx + 1 : -1;
+      if (falseTgt >= 0 && falseTgt < n && (out.length === 0 || out[0] !== falseTgt)) out.push(falseTgt);
+      succs[idx] = out;
+      if (endIdx !== undefined) fstack.push({ kind: "if", startIdx: idx, endIdx });
+    } else if (m === "else") {
+      const top = fstack[fstack.length - 1];
+      const next = top !== undefined ? top.endIdx + 1 : -1;
+      succs[idx] = next >= 0 && next < n ? [next] : [];
+    } else if (m === "end") {
+      const top = fstack.pop();
+      succs[idx] = top !== undefined && top.kind !== "func" && idx + 1 < n ? [idx + 1] : [];
+    } else if (m === "br") {
+      const tgt = ins.imm.kind === "u32" ? branchTarget(ins.imm.value) : null;
+      succs[idx] = tgt !== null && tgt < n ? [tgt] : [];
+    } else if (m === "br_if") {
+      const out: number[] = [];
+      if (idx + 1 < n) out.push(idx + 1);
+      const tgt = ins.imm.kind === "u32" ? branchTarget(ins.imm.value) : null;
+      if (tgt !== null && tgt < n && (out.length === 0 || out[0] !== tgt)) out.push(tgt);
+      succs[idx] = out;
+    } else if (m === "br_table" && ins.imm.kind === "br_table") {
+      const seen = new Set<number>();
+      const out: number[] = [];
+      for (let t = 0; t < ins.imm.targets.length; t++) {
+        const tgt = branchTarget(ins.imm.targets[t] as number);
+        if (tgt !== null && tgt < n && !seen.has(tgt)) {
+          seen.add(tgt);
+          out.push(tgt);
+        }
+      }
+      const defTgt = branchTarget(ins.imm.defaultTarget);
+      if (defTgt !== null && defTgt < n && !seen.has(defTgt)) {
+        seen.add(defTgt);
+        out.push(defTgt);
+      }
+      succs[idx] = out;
+    } else {
+      succs[idx] = idx + 1 < n ? [idx + 1] : [];
+    }
+  }
+  return succs;
+}
+
+function isPureWasmTempAssert(a: string, prefix: string): boolean {
+  return a.startsWith("(= " + prefix + "_t") || a.startsWith("(forall ((fa ");
+}
+
+function mergeWasmStackVals(
+  merged: WasmSymState,
+  guards: readonly string[],
+  vals: readonly StackVal[],
+  prefix: string,
+): StackVal | null {
+  const first = vals[0] as StackVal;
+  let allEq = true;
+  for (let i = 1; i < vals.length; i++) {
+    if (!stackValDeepEqual(first, vals[i] as StackVal)) {
+      allEq = false;
+      break;
+    }
+  }
+  if (allEq) return first;
+  const exprs: string[] = [];
+  for (let i = 0; i < vals.length; i++) exprs.push(materializeWasmStackValExpr(vals[i] as StackVal));
+  const iteRes = buildCompactIteFromGuards(guards, exprs);
+  if (iteRes.allSame) return { type: first.type, expr: iteRes.value };
+  const sh = shareWasmExpr(merged, first.type, iteRes.expr, prefix);
+  if (sh === null) return null;
+  return { type: first.type, expr: sh };
+}
+
+function mergeWasmStateGroup(
+  states: readonly WasmSymState[],
+  prefix: string,
+  isMemory64: boolean,
+  funcResultCount: number,
+  sharedNextId: { n: number },
+  witnessSink: WasmMergedBranchWitness[],
+): { ok: true; state: WasmSymState } | { ok: false; code: string; message: string } {
+  if (states.length === 1) return { ok: true, state: states[0] as WasmSymState };
+  const k = states.length;
+  const first = states[0] as WasmSymState;
+
+  const paths: (readonly string[])[] = [];
+  const assertLists: (readonly string[])[] = [];
+  for (let i = 0; i < k; i++) {
+    paths.push((states[i] as WasmSymState).path);
+    assertLists.push((states[i] as WasmSymState).extraAsserts);
+  }
+  const commonPathLen = commonStringPrefixLen(paths);
+  const commonPath = first.path.slice(0, commonPathLen);
+  const commonAssertLen = commonStringPrefixLen(assertLists);
+
+  // Deduplicated union of declarations and termCache; temp defs come first so guards can reference them.
+  const declSet = new Set<string>();
+  const mergedDecls: string[] = [];
+  const assertSet = new Set<string>();
+  const mergedAsserts: string[] = [];
+  const mergedCache = new Map<string, string>();
+  for (let j = 0; j < commonAssertLen; j++) {
+    const a = first.extraAsserts[j] as string;
+    if (!assertSet.has(a)) {
+      assertSet.add(a);
+      mergedAsserts.push(a);
+    }
+  }
+  for (let i = 0; i < k; i++) {
+    const s = states[i] as WasmSymState;
+    for (let j = 0; j < s.extraDecls.length; j++) {
+      const d = s.extraDecls[j] as string;
+      if (!declSet.has(d)) {
+        declSet.add(d);
+        mergedDecls.push(d);
+      }
+    }
+    for (let j = commonAssertLen; j < s.extraAsserts.length; j++) {
+      const a = s.extraAsserts[j] as string;
+      if (isPureWasmTempAssert(a, prefix) && !assertSet.has(a)) {
+        assertSet.add(a);
+        mergedAsserts.push(a);
+      }
+    }
+    for (const [ck, cv] of s.termCache.entries()) {
+      if (!mergedCache.has(ck)) mergedCache.set(ck, cv);
+    }
+  }
+
+  const merged = cloneState(first);
+  merged.extraDecls = mergedDecls;
+  merged.extraAsserts = mergedAsserts;
+  merged.termCache = mergedCache;
+  merged.path = commonPath.slice();
+  merged.nextFillId = sharedNextId.n;
+
+  const guards: string[] = [];
+  const rems: (readonly string[])[] = [];
+  let anyEmptyRem = false;
+  for (let i = 0; i < k; i++) {
+    const rem = (states[i] as WasmSymState).path.slice(commonPathLen);
+    rems.push(rem);
+    if (rem.length === 0) {
+      anyEmptyRem = true;
+      guards.push("true");
+    } else if (rem.length === 1) {
+      const sh = shareBySort(merged, "Bool", rem[0] as string, prefix);
+      if (sh === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during CFG merge" };
+      guards.push(sh);
+    } else {
+      const sh = shareBySort(merged, "Bool", "(and " + rem.join(" ") + ")", prefix);
+      if (sh === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during CFG merge" };
+      guards.push(sh);
+    }
+  }
+  if (!anyEmptyRem) {
+    if (k === 2 && isTrivialTwoWayTautology(rems[0] as readonly string[], rems[1] as readonly string[])) {
+      // `c ∨ ¬c` simplifies to `true`; keep `commonPath` unchanged.
+    } else {
+      const disj = shareBySort(merged, "Bool", "(or " + guards.join(" ") + ")", prefix);
+      if (disj === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during CFG merge" };
+      merged.path.push(disj);
+    }
+  }
+
+  // Guard any non-definitional branch-specific extraAsserts (callee ensures, NaN/bound constraints) by `g_i`.
+  for (let i = 0; i < k; i++) {
+    const s = states[i] as WasmSymState;
+    const g = guards[i] as string;
+    for (let j = commonAssertLen; j < s.extraAsserts.length; j++) {
+      const a = s.extraAsserts[j] as string;
+      if (isPureWasmTempAssert(a, prefix)) continue;
+      const guarded = g === "true" ? a : "(=> " + g + " " + a + ")";
+      if (!assertSet.has(guarded)) {
+        assertSet.add(guarded);
+        merged.extraAsserts.push(guarded);
+        if (!chargeWasmChars(merged.termBudget, guarded.length)) {
+          return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during CFG merge" };
+        }
+      }
+    }
+  }
+
+  // Merge locals, value stack, linear memory, and optional return value(s).
+  for (let li = 0; li < first.locals.length; li++) {
+    const vals: StackVal[] = [];
+    for (let i = 0; i < k; i++) vals.push((states[i] as WasmSymState).locals[li] as StackVal);
+    const mv = mergeWasmStackVals(merged, guards, vals, prefix);
+    if (mv === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during CFG merge" };
+    merged.locals[li] = mv;
+  }
+  for (let si = 0; si < first.stack.length; si++) {
+    const vals: StackVal[] = [];
+    for (let i = 0; i < k; i++) vals.push((states[i] as WasmSymState).stack[si] as StackVal);
+    const mv = mergeWasmStackVals(merged, guards, vals, prefix);
+    if (mv === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during CFG merge" };
+    merged.stack[si] = mv;
+  }
+  {
+    const memVals: string[] = [];
+    for (let i = 0; i < k; i++) memVals.push((states[i] as WasmSymState).mem);
+    const iteRes = buildCompactIteFromGuards(guards, memVals);
+    if (iteRes.allSame) {
+      merged.mem = iteRes.value;
+    } else {
+      const memSort = isMemory64 ? "(Array (_ BitVec 64) (_ BitVec 8))" : "(Array (_ BitVec 32) (_ BitVec 8))";
+      let hoistedMem: string | null = null;
+      let hoistMatched = false;
+      if (k === 2) {
+        const defMap = new Map<string, string>();
+        const pfxHead = "(= " + prefix + "_t";
+        for (let di = 0; di < merged.extraAsserts.length; di++) {
+          const d = merged.extraAsserts[di] as string;
+          if (!d.startsWith(pfxHead) || !d.endsWith(")")) continue;
+          const sp = d.indexOf(" ", 3);
+          if (sp > 3) defMap.set(d.slice(3, sp), d.slice(sp + 1, d.length - 1));
+        }
+        const hoisted = tryHoistGuardedMemStore(
+          guards[0] as string,
+          memVals[0] as string,
+          memVals[1] as string,
+          (sym) => defMap.get(sym),
+          (expr) => shareBySort(merged, memSort, expr, prefix),
+        );
+        if (hoisted.matched) {
+          hoistMatched = true;
+          hoistedMem = hoisted.mem;
+        }
+      }
+      if (hoistMatched) {
+        if (hoistedMem === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during CFG merge" };
+        merged.mem = hoistedMem;
+      } else {
+        const shMem = shareBySort(merged, memSort, iteRes.expr, prefix);
+        if (shMem === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during CFG merge" };
+        merged.mem = shMem;
+      }
+    }
+  }
+  if (first.loc.kind === "returned") {
+    if (funcResultCount === 1 && first.returned !== null) {
+      const vals: StackVal[] = [];
+      for (let i = 0; i < k; i++) vals.push((states[i] as WasmSymState).returned as StackVal);
+      const mv = mergeWasmStackVals(merged, guards, vals, prefix);
+      if (mv === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during CFG merge" };
+      merged.returned = mv;
+    } else if (funcResultCount > 1 && first.returnedValues !== undefined && first.returnedValues !== null) {
+      const mergedRets: StackVal[] = [];
+      for (let ri = 0; ri < funcResultCount; ri++) {
+        const vals: StackVal[] = [];
+        for (let i = 0; i < k; i++) vals.push(((states[i] as WasmSymState).returnedValues as StackVal[])[ri] as StackVal);
+        const mv = mergeWasmStackVals(merged, guards, vals, prefix);
+        if (mv === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during CFG merge" };
+        mergedRets.push(mv);
+      }
+      merged.returnedValues = mergedRets;
+      merged.returned = mergedRets[0] ?? null;
+    }
+  }
+
+  // Guard branch-specific trap checks by `g_i`.
+  const trapLists: (readonly string[])[] = [];
+  for (let i = 0; i < k; i++) trapLists.push((states[i] as WasmSymState).trapChecks);
+  const commonTrapLen = commonStringPrefixLen(trapLists);
+  merged.trapChecks = first.trapChecks.slice(0, commonTrapLen);
+  for (let i = 0; i < k; i++) {
+    const tail = (states[i] as WasmSymState).trapChecks.slice(commonTrapLen);
+    if (tail.length === 0) continue;
+    const conj = tail.length === 1 ? (tail[0] as string) : "(and " + tail.join(" ") + ")";
+    const g = guards[i] as string;
+    const guarded = g === "true" ? conj : "(=> " + g + " " + conj + ")";
+    merged.trapChecks.push(guarded);
+    if (!chargeWasmChars(merged.termBudget, guarded.length)) {
+      return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during CFG merge" };
+    }
+  }
+
+  // Merge call precondition checks, arm prefixes, and select arms with updated decl/assert counts.
+  const declEnd = merged.extraDecls.length;
+  const assertEnd = merged.extraAsserts.length;
+
+  let anyCallPre = false;
+  for (let i = 0; i < k; i++) {
+    if ((states[i] as WasmSymState).callPrecondChecks !== undefined) {
+      anyCallPre = true;
+      break;
+    }
+  }
+  if (anyCallPre) {
+    const cpLists: (readonly WasmCallPrecondCheck[])[] = [];
+    for (let i = 0; i < k; i++) cpLists.push((states[i] as WasmSymState).callPrecondChecks ?? []);
+    const commonCpLen = commonRefPrefixLen(cpLists);
+    const outCp: WasmCallPrecondCheck[] = (first.callPrecondChecks ?? []).slice(0, commonCpLen);
+    const seenCp = new Set<WasmCallPrecondCheck>(outCp);
+    for (let i = 0; i < k; i++) {
+      const arr = (states[i] as WasmSymState).callPrecondChecks ?? [];
+      for (let j = commonCpLen; j < arr.length; j++) {
+        const cp = arr[j] as WasmCallPrecondCheck;
+        if (seenCp.has(cp)) continue;
+        seenCp.add(cp);
+        outCp.push(cp);
+      }
+    }
+    merged.callPrecondChecks = outCp;
+  }
+
+  const apLists: (readonly WasmArmPrefix[])[] = [];
+  for (let i = 0; i < k; i++) apLists.push((states[i] as WasmSymState).armPrefixes);
+  const commonApLen = commonRefPrefixLen(apLists);
+  merged.armPrefixes = first.armPrefixes.slice(0, commonApLen);
+  const seenAp = new Set<WasmArmPrefix>(merged.armPrefixes);
+  for (let i = 0; i < k; i++) {
+    const arr = (states[i] as WasmSymState).armPrefixes;
+    for (let j = commonApLen; j < arr.length; j++) {
+      const ap = arr[j] as WasmArmPrefix;
+      if (seenAp.has(ap)) continue;
+      seenAp.add(ap);
+      merged.armPrefixes.push({ ...ap, declCount: declEnd, assertCount: assertEnd });
+    }
+  }
+
+  const saLists: (readonly WasmSelectArm[])[] = [];
+  for (let i = 0; i < k; i++) saLists.push((states[i] as WasmSymState).selectArms);
+  const commonSaLen = commonRefPrefixLen(saLists);
+  merged.selectArms = first.selectArms.slice(0, commonSaLen);
+  const seenSa = new Set<WasmSelectArm>(merged.selectArms);
+  for (let i = 0; i < k; i++) {
+    const arr = (states[i] as WasmSymState).selectArms;
+    for (let j = commonSaLen; j < arr.length; j++) {
+      const sa = arr[j] as WasmSelectArm;
+      if (seenSa.has(sa)) continue;
+      seenSa.add(sa);
+      merged.selectArms.push({ ...sa, declCount: declEnd, assertCount: assertEnd });
+    }
+  }
+
+  // Sound path coverage: keep only common-prefix insns/arms on the merged spine, and emit
+  // each incoming branch's exact formula + insns + arms as its own witness query.
+  const insnLists: (readonly number[])[] = [];
+  const armLists: (readonly ProofPathArm[])[] = [];
+  for (let i = 0; i < k; i++) {
+    insnLists.push((states[i] as WasmSymState).visitedInsns);
+    armLists.push((states[i] as WasmSymState).takenArms);
+  }
+  const commonInsnsLen = commonRefPrefixLen(insnLists);
+  const commonArmsLen = commonRefPrefixLen(armLists);
+  merged.visitedInsns = first.visitedInsns.slice(0, commonInsnsLen);
+  merged.takenArms = first.takenArms.slice(0, commonArmsLen);
+  for (let i = 0; i < k; i++) {
+    const s = states[i] as WasmSymState;
+    const bInsns = s.visitedInsns.slice(commonInsnsLen);
+    const bArms = s.takenArms.slice(commonArmsLen);
+    if (!s.overApproximated && (bInsns.length > 0 || bArms.length > 0)) {
+      witnessSink.push({
+        insns: bInsns,
+        arms: bArms,
+        extraDecls: s.extraDecls.slice(),
+        extraAsserts: s.extraAsserts.slice(),
+        path: s.path.slice(),
+      });
+    } else if (s.overApproximated) {
+      for (let ai = 0; ai < bArms.length; ai++) merged.approxArms.push(bArms[ai]!);
+      for (let ai = 0; ai < s.approxArms.length; ai++) merged.approxArms.push(s.approxArms[ai]!);
+    }
+  }
+
+  sharedNextId.n = merged.nextFillId;
+  return { ok: true, state: merged };
+}
+
+function wasmStateCompatKey(s: WasmSymState, idx: number, funcResultCount: number): string {
+  if (s.overApproximated || s.relaxedChoices.length > 0) return "unmergeable:" + String(idx);
+  const frameSig = s.frames
+    .map((f) => f.kind + ":" + String(f.startIdx) + ":" + String(f.elseIdx) + ":" + String(f.endIdx) + ":" + String(f.stackHeight) + ":" + String(f.arity))
+    .join(",");
+  const stackSig = s.stack.map((v) => v.type).join(",");
+  const locSig = s.locals.map((v) => v.type).join(",");
+  let retSig = "";
+  if (s.loc.kind === "returned") {
+    if (funcResultCount === 1) retSig = s.returned !== null ? s.returned.type : "none";
+    else if (funcResultCount > 1) retSig = s.returnedValues !== undefined && s.returnedValues !== null ? s.returnedValues.map((v) => v.type).join(",") : "none";
+  }
+  return s.loc.kind + "|" + frameSig + "|" + stackSig + "|" + locSig + "|" + retSig;
+}
+
+function mergeWasmBucket(
+  states: readonly WasmSymState[],
+  prefix: string,
+  isMemory64: boolean,
+  funcResultCount: number,
+  sharedNextId: { n: number },
+  witnessSink: WasmMergedBranchWitness[],
+): { ok: true; merged: WasmSymState[] } | { ok: false; code: string; message: string } {
+  if (states.length <= 1) return { ok: true, merged: states.slice() };
+  const byKey = new Map<string, WasmSymState[]>();
+  const keyOrder: string[] = [];
+  for (let i = 0; i < states.length; i++) {
+    const s = states[i] as WasmSymState;
+    const key = wasmStateCompatKey(s, i, funcResultCount);
+    let grp = byKey.get(key);
+    if (grp === undefined) {
+      grp = [s];
+      byKey.set(key, grp);
+      keyOrder.push(key);
+    } else {
+      grp.push(s);
+    }
+  }
+  const out: WasmSymState[] = [];
+  for (let i = 0; i < keyOrder.length; i++) {
+    const grp = byKey.get(keyOrder[i] as string) as WasmSymState[];
+    const res = mergeWasmStateGroup(grp, prefix, isMemory64, funcResultCount, sharedNextId, witnessSink);
+    if (!res.ok) return res;
+    out.push(res.state);
+  }
+  return { ok: true, merged: out };
+}
+
 function runWasmAcyclic(
   insns: readonly WasmInsn[],
   cfg: CfgMap,
@@ -4342,10 +4824,211 @@ function runWasmAcyclic(
   conditionalMode: boolean = false,
   relyGuarantee: WasmRelyGuaranteeSpec | null = null,
   wasmCallees: ReadonlyMap<number, WasmCalleeSummaryHint> | null = null,
-): { ok: true; exits: WasmSymState[]; unconditionalInsns: number[] } | { ok: false; code: string; message: string } {
+):
+  | {
+      ok: true;
+      exits: WasmSymState[];
+      unconditionalInsns: number[];
+      mergedBranchWitnesses: WasmMergedBranchWitness[];
+    }
+  | { ok: false; code: string; message: string } {
+  const unconditionalInsns: number[] = [];
+  const mergedBranchWitnesses: WasmMergedBranchWitness[] = [];
+
+  if (!allowThreads && !mem0IsShared && start.relaxedChoices.length === 0 && start.loc.kind === "at") {
+    const staticSuccs = buildWasmStaticSuccs(insns, cfg);
+    const dag = analyzeAcyclicCfg(
+      start.loc.idx,
+      (idx) => staticSuccs[idx] ?? [],
+      (idx) => stopIndices.has(idx),
+      MAX_PATH_STATES,
+    );
+    if (dag.isDag && dag.pathCount > MAX_PATH_STATES) {
+      const rankOf = dag.topoRank;
+      const sharedNextId = { n: start.nextFillId };
+      const buckets = new Map<number, { states: WasmSymState[]; maxSteps: number }>();
+      const stopBuckets = new Map<number, WasmSymState[]>();
+      const returnedBucket: WasmSymState[] = [];
+      const trappedBucket: WasmSymState[] = [];
+      buckets.set(start.loc.idx, { states: [start], maxSteps: 0 });
+      let queuedStates = 1;
+
+      while (buckets.size > 0) {
+        let bestIdx = -1;
+        let bestRank = Number.POSITIVE_INFINITY;
+        for (const idx of buckets.keys()) {
+          const r = rankOf.get(idx) ?? Number.POSITIVE_INFINITY;
+          if (r < bestRank) {
+            bestRank = r;
+            bestIdx = idx;
+          }
+        }
+        const entry = buckets.get(bestIdx) as { states: WasmSymState[]; maxSteps: number };
+        buckets.delete(bestIdx);
+        queuedStates -= entry.states.length;
+
+        const mergedRes = mergeWasmBucket(entry.states, prefix, isMemory64, funcResultCount, sharedNextId, mergedBranchWitnesses);
+        if (!mergedRes.ok) return mergedRes;
+        const activeList = mergedRes.merged;
+
+        for (let ai = 0; ai < activeList.length; ai++) {
+          const st = activeList[ai] as WasmSymState;
+          const idx = bestIdx;
+          if (idx < 0 || idx >= insns.length) {
+            return { ok: false, code: "prove-invalid-target", message: `wasm pc ${String(idx)} outside instruction stream [0, ${String(insns.length)})` };
+          }
+          if (entry.maxSteps >= MAX_ACYCLIC_STEPS) {
+            return {
+              ok: false,
+              code: "prove-step-limit",
+              message: `wasm acyclic symbolic execution exceeded ${String(MAX_ACYCLIC_STEPS)} steps near insn index ${String(idx)} (add an intermediate cutpoint in proof.json)`,
+            };
+          }
+          const curIns = insns[idx] as WasmInsn;
+          if (!isWasmStructuralDelimiter(curIns.opcode) && !st.overApproximated) {
+            st.visitedInsns.push(curIns.offset);
+            if (st.path.length === 0) unconditionalInsns.push(curIns.offset);
+          }
+          st.nextFillId = sharedNextId.n;
+          const prevPathLen = st.path.length;
+          const prevTrapLen = st.trapChecks.length;
+          let stepped: { ok: true; next: WasmSymState[] } | { ok: false; code: string; message: string };
+          if (curIns.mnemonic === "if" && st.relaxedChoices.length === 0) {
+            const mergedIf = tryMergePureWasmIfDiamond(
+              st,
+              idx,
+              insns,
+              cfg,
+              stopIndices,
+              memBytes,
+              funcResultCount,
+              modTypes,
+              prefix,
+              isMemory64,
+              fpModel,
+              conditionalMode,
+              relyGuarantee,
+              wasmCallees,
+            );
+            if (mergedIf.matched) {
+              stepped = mergedIf.result;
+            } else {
+              stepped = stepWasmInsn(
+                st,
+                idx,
+                insns,
+                cfg,
+                memBytes,
+                funcResultCount,
+                modTypes,
+                prefix,
+                isMemory64,
+                allowThreads,
+                interferenceHavoc,
+                blockingContext,
+                mem0IsShared,
+                fpModel,
+                conditionalMode,
+                relyGuarantee,
+                wasmCallees,
+              );
+            }
+          } else {
+            stepped = stepWasmInsn(
+              st,
+              idx,
+              insns,
+              cfg,
+              memBytes,
+              funcResultCount,
+              modTypes,
+              prefix,
+              isMemory64,
+              allowThreads,
+              interferenceHavoc,
+              blockingContext,
+              mem0IsShared,
+              fpModel,
+              conditionalMode,
+              relyGuarantee,
+              wasmCallees,
+            );
+          }
+          if (!stepped.ok) return stepped;
+          const nextSteps = entry.maxSteps + 1;
+          for (let i = 0; i < stepped.next.length; i++) {
+            const ns = stepped.next[i] as WasmSymState;
+            if (ns.nextFillId > sharedNextId.n) sharedNextId.n = ns.nextFillId;
+            ns.nextFillId = sharedNextId.n;
+            if (!internStepState(ns, prevPathLen, prevTrapLen, prefix, isMemory64)) {
+              return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during execution" };
+            }
+            if (ns.nextFillId > sharedNextId.n) sharedNextId.n = ns.nextFillId;
+            if (ns.loc.kind === "returned") {
+              returnedBucket.push(ns);
+              continue;
+            }
+            if (ns.loc.kind === "trapped") {
+              trappedBucket.push(ns);
+              continue;
+            }
+            const nextIdx = ns.loc.idx;
+            if (nextIdx < 0 || nextIdx >= insns.length) {
+              return { ok: false, code: "prove-invalid-target", message: `wasm pc ${String(nextIdx)} outside instruction stream [0, ${String(insns.length)})` };
+            }
+            if (stopIndices.has(nextIdx)) {
+              const stopIns = insns[nextIdx] as WasmInsn;
+              if (!isWasmStructuralDelimiter(stopIns.opcode) && !ns.overApproximated) {
+                ns.visitedInsns.push(stopIns.offset);
+                if (ns.path.length === 0) unconditionalInsns.push(stopIns.offset);
+              }
+              let sb = stopBuckets.get(nextIdx);
+              if (sb === undefined) {
+                sb = [ns];
+                stopBuckets.set(nextIdx, sb);
+              } else {
+                sb.push(ns);
+              }
+              continue;
+            }
+            let b = buckets.get(nextIdx);
+            if (b === undefined) {
+              b = { states: [ns], maxSteps: nextSteps };
+              buckets.set(nextIdx, b);
+            } else {
+              b.states.push(ns);
+              if (nextSteps > b.maxSteps) b.maxSteps = nextSteps;
+            }
+            queuedStates += 1;
+            if (queuedStates > MAX_MERGED_FRONTIER_STATES) {
+              return { ok: false, code: "prove-path-limit", message: `wasm merged symbolic frontier exceeded ${String(MAX_MERGED_FRONTIER_STATES)} states` };
+            }
+          }
+        }
+      }
+
+      const exits: WasmSymState[] = [];
+      if (returnedBucket.length > 0) {
+        const retMerged = mergeWasmBucket(returnedBucket, prefix, isMemory64, funcResultCount, sharedNextId, mergedBranchWitnesses);
+        if (!retMerged.ok) return retMerged;
+        for (let i = 0; i < retMerged.merged.length; i++) exits.push(retMerged.merged[i] as WasmSymState);
+      }
+      if (trappedBucket.length > 0) {
+        const trapMerged = mergeWasmBucket(trappedBucket, prefix, isMemory64, funcResultCount, sharedNextId, mergedBranchWitnesses);
+        if (!trapMerged.ok) return trapMerged;
+        for (let i = 0; i < trapMerged.merged.length; i++) exits.push(trapMerged.merged[i] as WasmSymState);
+      }
+      for (const [, sb] of stopBuckets.entries()) {
+        const stopMerged = mergeWasmBucket(sb, prefix, isMemory64, funcResultCount, sharedNextId, mergedBranchWitnesses);
+        if (!stopMerged.ok) return stopMerged;
+        for (let i = 0; i < stopMerged.merged.length; i++) exits.push(stopMerged.merged[i] as WasmSymState);
+      }
+      return { ok: true, exits, unconditionalInsns, mergedBranchWitnesses };
+    }
+  }
+
   const work: { st: WasmSymState; steps: number; seen: Set<number> }[] = [{ st: start, steps: 0, seen: new Set<number>() }];
   const exits: WasmSymState[] = [];
-  const unconditionalInsns: number[] = [];
   while (work.length > 0) {
     const item = work.pop() as { st: WasmSymState; steps: number; seen: Set<number> };
     const st = item.st;
@@ -4376,8 +5059,8 @@ function runWasmAcyclic(
     if (item.steps >= MAX_ACYCLIC_STEPS) {
       return {
         ok: false,
-        code: "prove-missing-invariant",
-        message: `wasm symbolic execution exceeded ${String(MAX_ACYCLIC_STEPS)} steps near insn index ${String(idx)}`,
+        code: "prove-step-limit",
+        message: `wasm acyclic symbolic execution exceeded ${String(MAX_ACYCLIC_STEPS)} steps near insn index ${String(idx)} (add an intermediate cutpoint in proof.json)`,
       };
     }
     if (!isWasmStructuralDelimiter(curIns.opcode) && !st.overApproximated) {
@@ -4462,7 +5145,7 @@ function runWasmAcyclic(
       }
     }
   }
-  return { ok: true, exits, unconditionalInsns };
+  return { ok: true, exits, unconditionalInsns, mergedBranchWitnesses };
 }
 
 function wasmTypeMatchesSpecSort(wasmType: WasmSymType, sort: SpecSort): boolean {
@@ -5083,6 +5766,7 @@ function emitWasmProofVcsImpl(
   }
 
   const termBudget = { remaining: MAX_TERM_CHARS };
+  const execTermBudget = { remaining: MAX_EXEC_TERM_CHARS };
   const funcEndIdx = cfg.endOf.get(-1) ?? (body.insns.length - 1);
   const entryState: WasmSymState = {
     loc: { kind: "at", idx: 0 },
@@ -5108,7 +5792,7 @@ function emitWasmProofVcsImpl(
     exactSnapshot: null,
     returned: null,
     nextFillId: 0,
-    termBudget,
+    termBudget: execTermBudget,
     termCache: new Map<string, string>(),
   };
 
@@ -5795,6 +6479,7 @@ function emitWasmProofVcsImpl(
     preRank: string | null;
     roV128Asserts: string[];
     exits: WasmSymState[];
+    mergedBranchWitnesses: WasmMergedBranchWitness[];
   };
   const cutRuns: WasmCutRun[] = [];
   const cutNodes: number[] = [];
@@ -5912,6 +6597,7 @@ function emitWasmProofVcsImpl(
       for (let ei = 0; ei < lpState.extraAsserts.length; ei++) lpAsserts.push(lpState.extraAsserts[ei] as string);
       lpState.extraDecls.length = 0;
       lpState.extraAsserts.length = 0;
+      lpState.termBudget = { remaining: MAX_EXEC_TERM_CHARS };
 
       const lpRun = runWasmAcyclic(
         body.insns,
@@ -5940,7 +6626,17 @@ function emitWasmProofVcsImpl(
       }
       cutNodes.push(cutIdx);
       adj.set(cutIdx, targets);
-      cutRuns.push({ cutIdx, inv, lpDecls, lpAsserts, preInv, preRank, roV128Asserts, exits: lpRun.exits });
+      cutRuns.push({
+        cutIdx,
+        inv,
+        lpDecls,
+        lpAsserts,
+        preInv,
+        preRank,
+        roV128Asserts,
+        exits: lpRun.exits,
+        mergedBranchWitnesses: lpRun.mergedBranchWitnesses,
+      });
     }
 
     // Verify every preserved v128 local at every destination cutpoint agrees on ALL incoming
@@ -6115,6 +6811,10 @@ function emitWasmProofVcsImpl(
           mayReachViaCutpointOrApprox.push({ image_offset: sa.image_offset, arm: sa.arm });
         }
       }
+      for (let wi = 0; wi < cr.mergedBranchWitnesses.length; wi++) {
+        const w = cr.mergedBranchWitnesses[wi] as WasmMergedBranchWitness;
+        for (let ai = 0; ai < w.arms.length; ai++) mayReachViaCutpointOrApprox.push(w.arms[ai]!);
+      }
     }
     const entryPaths: EntryWitnessPathRecord[] = [];
     const selectArmQueries: EntryWitnessArmQuery[] = [];
@@ -6188,6 +6888,21 @@ function emitWasmProofVcsImpl(
           }
         }
       }
+    }
+    for (let wi = 0; wi < entryRun.mergedBranchWitnesses.length; wi++) {
+      const w = entryRun.mergedBranchWitnesses[wi] as WasmMergedBranchWitness;
+      const qRes = buildWasmEntryWitnessQuery(w.extraDecls, w.extraAsserts, w.path);
+      if (!qRes.ok) return qRes;
+      if (w.path.length > 0 && qRes.smt2 === null) {
+        for (let ai = 0; ai < w.arms.length; ai++) mayReachViaCutpointOrApprox.push(w.arms[ai]!);
+        continue;
+      }
+      entryPaths.push({
+        insns: w.insns,
+        arms: w.arms,
+        smt2: qRes.smt2,
+        truncatedByApprox: false,
+      });
     }
     pathCoveragePlan = {
       offsetsAreAbsolute: true,

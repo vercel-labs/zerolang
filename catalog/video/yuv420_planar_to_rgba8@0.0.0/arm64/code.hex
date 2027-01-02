@@ -1,0 +1,135 @@
+; video/yuv420_planar_to_rgba8@0.0.0 — linux-aarch64 (zerolang-neon-arm64-v1, ZERO STACK!)
+; x0=yuv(yuv_bytes), x1=yuv_bytes(6..6144), x2=w(2..64 even), x3=h(2..64 even), x4=mode(0..1), x5=out(16384B) -> x0 (w*h or -1)
+; Registers - x6=y_sz, x7=uv_sz, x8=scratch, x9=k_rv, x10=k_gu, x11=k_gv, x12=k_bu, x13=y, x14=x, x4=c298, x15=d, x16=e, x17=o_ptr
+0000: 3f 18 00 f1 ; cmp x1, #6
+0004: c3 0e 00 54 ; b.lo ret_err ; -> 0x1dc
+0008: 0f 00 83 d2 ; movz x15, #6144
+000c: 3f 00 0f eb ; cmp x1, x15
+0010: 68 0e 00 54 ; b.hi ret_err ; -> 0x1dc
+0014: 9f 04 00 f1 ; cmp x4, #1
+0018: 28 0e 00 54 ; b.hi ret_err ; -> 0x1dc
+001c: 5f 08 00 f1 ; cmp x2, #2
+0020: e3 0d 00 54 ; b.lo ret_err ; -> 0x1dc
+0024: 5f 00 01 f1 ; cmp x2, #64
+0028: a8 0d 00 54 ; b.hi ret_err ; -> 0x1dc
+002c: 82 0d 00 37 ; tbnz w2, #0, ret_err ; -> 0x1dc
+0030: 7f 08 00 f1 ; cmp x3, #2
+0034: 43 0d 00 54 ; b.lo ret_err ; -> 0x1dc
+0038: 7f 00 01 f1 ; cmp x3, #64
+003c: 08 0d 00 54 ; b.hi ret_err ; -> 0x1dc
+0040: e3 0c 00 37 ; tbnz w3, #0, ret_err ; -> 0x1dc
+; y_sz(x6)=w*h, uv_sz(x7)=(w>>1)*(h>>1), require y_sz + 2*uv_sz <= yuv_bytes
+0044: 46 7c 03 9b ; mul x6, x2, x3
+0048: 48 fc 41 d3 ; lsr x8, x2, #1
+004c: 6f fc 41 d3 ; lsr x15, x3, #1
+0050: 07 7d 0f 9b ; mul x7, x8, x15
+0054: cf 04 07 8b ; add x15, x6, x7, lsl #1
+0058: ff 01 01 eb ; cmp x15, x1
+005c: 08 0c 00 54 ; b.hi ret_err ; -> 0x1dc
+; Select BT.601 (mode=0) or BT.709 (mode=1) into x9=k_rv, x10=k_gu, x11=k_gv, x12=k_bu
+0060: c4 00 00 b5 ; cbnz x4, m_709 ; -> 0x078
+0064: 29 33 80 d2 ; movz x9, #409
+0068: 6a 0c 80 92 ; movn x10, #99 ; -100
+006c: eb 19 80 92 ; movn x11, #207 ; -208
+0070: 8c 40 80 d2 ; movz x12, #516
+0074: 05 00 00 14 ; b lp_start ; -> 0x088
+0078: 69 39 80 d2 ; m_709: movz x9, #459
+007c: ca 06 80 92 ; movn x10, #54 ; -55
+0080: eb 10 80 92 ; movn x11, #135 ; -136
+0084: ac 43 80 d2 ; movz x12, #541
+; === PIXEL LOOPS: x13 = y = 0..h-1, x14 = x = 0..w-1 ===
+0088: 0d 00 80 d2 ; lp_start: movz x13, #0
+008c: bf 01 03 eb ; y_lp: cmp x13, x3
+0090: 22 0a 00 54 ; b.hs ret_ok ; -> 0x1d4
+0094: bf 01 01 f1 ; cmp x13, #64
+0098: e2 09 00 54 ; b.hs ret_ok ; -> 0x1d4
+009c: 0e 00 80 d2 ; movz x14, #0
+00a0: df 01 02 eb ; x_lp: cmp x14, x2
+00a4: 42 09 00 54 ; b.hs y_nx ; -> 0x1cc
+00a8: df 01 01 f1 ; cmp x14, #64
+00ac: 02 09 00 54 ; b.hs y_nx ; -> 0x1cc
+; o_idx(x15) = (y * w + x) & 0xfff -> load Y -> c298(x4) = 298*(Y-16)+128
+00b0: af 7d 02 9b ; mul x15, x13, x2
+00b4: ef 01 0e 8b ; add x15, x15, x14
+00b8: ef 2d 40 92 ; and x15, x15, #0xfff ; tag="int" [0..4095]
+00bc: ff 01 01 eb ; cmp x15, x1
+00c0: e2 08 00 54 ; b.hs ret_err ; -> 0x1dc
+00c4: 0f 00 0f 8b ; add x15, x0, x15
+00c8: ef 01 40 39 ; ldrb w15, [x15]
+00cc: ef 41 00 d1 ; sub x15, x15, #16
+00d0: 50 25 80 d2 ; movz x16, #298
+00d4: e4 7d 10 9b ; mul x4, x15, x16
+00d8: 84 00 02 91 ; add x4, x4, #128 ; c298
+; uv_idx(x17) = ((y>>1)*(w>>1) + (x>>1)) & 0x3ff
+00dc: b1 fd 41 d3 ; lsr x17, x13, #1
+00e0: 48 fc 41 d3 ; lsr x8, x2, #1 ; cw = w >> 1
+00e4: 31 7e 08 9b ; mul x17, x17, x8
+00e8: cf fd 41 d3 ; lsr x15, x14, #1
+00ec: 31 02 0f 8b ; add x17, x17, x15
+00f0: 31 26 40 92 ; and x17, x17, #0x3ff
+; Load U -> d(x15) = U - 128
+00f4: cf 00 11 8b ; add x15, x6, x17
+00f8: ef 31 40 92 ; and x15, x15, #0x1fff ; tag="int" [0..8191]
+00fc: ff 01 01 eb ; cmp x15, x1
+0100: e2 06 00 54 ; b.hs ret_err ; -> 0x1dc
+0104: 0f 00 0f 8b ; add x15, x0, x15
+0108: ef 01 40 39 ; ldrb w15, [x15]
+010c: ef 01 02 d1 ; sub x15, x15, #128 ; d
+; Load V -> e(x16) = V - 128
+0110: d0 00 07 8b ; add x16, x6, x7
+0114: 10 02 11 8b ; add x16, x16, x17
+0118: 10 32 40 92 ; and x16, x16, #0x1fff ; tag="int" [0..8191]
+011c: 1f 02 01 eb ; cmp x16, x1
+0120: e2 05 00 54 ; b.hs ret_err ; -> 0x1dc
+0124: 10 00 10 8b ; add x16, x0, x16
+0128: 10 02 40 39 ; ldrb w16, [x16]
+012c: 10 02 02 d1 ; sub x16, x16, #128 ; e
+; Compute o_ptr(x17) = out + (((y*w+x) & 0xfff) << 2)
+0130: b1 7d 02 9b ; mul x17, x13, x2
+0134: 31 02 0e 8b ; add x17, x17, x14
+0138: 31 2e 40 92 ; and x17, x17, #0xfff ; tag="int" [0..4095]
+013c: b1 08 11 8b ; add x17, x5, x17, lsl #2 ; out + o_idx*4
+; R(x8) = clamp((c298 + k_rv*e) >> 8, 0, 255) -> [x17, #0]
+0140: 28 7d 10 9b ; mul x8, x9, x16
+0144: 08 01 04 8b ; add x8, x8, x4
+0148: 08 fd 48 93 ; asr x8, x8, #8
+014c: 1f 01 00 f1 ; cmp x8, #0
+0150: 4a 00 00 54 ; b.ge r_hi ; -> 0x158
+0154: 08 00 80 d2 ; movz x8, #0
+0158: 1f fd 03 f1 ; r_hi: cmp x8, #255
+015c: 4d 00 00 54 ; b.le r_st ; -> 0x164
+0160: e8 1f 80 d2 ; movz x8, #255
+0164: 28 02 00 39 ; r_st: strb w8, [x17]
+; G(x8) = clamp((c298 + k_gu*d + k_gv*e) >> 8, 0, 255) -> [x17, #1]
+0168: 48 7d 0f 9b ; mul x8, x10, x15 ; k_gu * d
+016c: 68 21 10 9b ; madd x8, x11, x16, x8 ; + k_gv * e (Ra=8 -> (8<<10)=0x2000 -> 0x9b102168!)
+0170: 08 01 04 8b ; add x8, x8, x4 ; + c298
+0174: 08 fd 48 93 ; asr x8, x8, #8
+0178: 1f 01 00 f1 ; cmp x8, #0
+017c: 4a 00 00 54 ; b.ge g_hi ; -> 0x184
+0180: 08 00 80 d2 ; movz x8, #0
+0184: 1f fd 03 f1 ; g_hi: cmp x8, #255
+0188: 4d 00 00 54 ; b.le g_st ; -> 0x190
+018c: e8 1f 80 d2 ; movz x8, #255
+0190: 28 06 00 39 ; g_st: strb w8, [x17, #1]
+; B(x8) = clamp((c298 + k_bu*d) >> 8, 0, 255) -> [x17, #2], A=255 -> [x17, #3]
+0194: 88 7d 0f 9b ; mul x8, x12, x15
+0198: 08 01 04 8b ; add x8, x8, x4
+019c: 08 fd 48 93 ; asr x8, x8, #8
+01a0: 1f 01 00 f1 ; cmp x8, #0
+01a4: 4a 00 00 54 ; b.ge b_hi ; -> 0x1ac
+01a8: 08 00 80 d2 ; movz x8, #0
+01ac: 1f fd 03 f1 ; b_hi: cmp x8, #255
+01b0: 4d 00 00 54 ; b.le b_st ; -> 0x1b8
+01b4: e8 1f 80 d2 ; movz x8, #255
+01b8: 28 0a 00 39 ; b_st: strb w8, [x17, #2]
+01bc: e8 1f 80 52 ; movz w8, #255
+01c0: 28 0e 00 39 ; strb w8, [x17, #3]
+01c4: ce 05 00 91 ; add x14, x14, #1
+01c8: b6 ff ff 17 ; b x_lp ; -> 0x0a0
+01cc: ad 05 00 91 ; y_nx: add x13, x13, #1
+01d0: af ff ff 17 ; b y_lp ; -> 0x08c
+01d4: e0 03 06 aa ; ret_ok: mov x0, x6 ; w * h
+01d8: c0 03 5f d6 ; ret
+01dc: 00 00 80 92 ; ret_err: movn x0, #0
+01e0: c0 03 5f d6 ; ret

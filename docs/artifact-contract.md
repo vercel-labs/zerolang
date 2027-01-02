@@ -738,6 +738,7 @@ only names them.
 - A profile with a local frame, `zerolang-func-v2`, `zerolang-simd-v1`, and `zerolang-module-v1` among them, accepts `sub rsp, imm` and `add rsp, imm` for a positive immediate that is a multiple of eight, up to `maxLocalBytes` of locals and `maxFrameBytes` of frame in total. `add rsp, imm` may not move `rsp` above the registers pushed. A profile whose `maxLocalBytes` is zero, `zerolang-leaf-v1` among them, accepts no explicit frame: `rsp` moves only through `push` and `pop`. Any other write to `rsp` is refused as `stack-imbalance`, including one through a register, an `lea`, or an immediate that is not a multiple of eight.
 - A direct `call` to a pinned contract whose `abi.stack_align` is 16 needs the frame and the pushed registers to leave `rsp` on a 16-byte boundary at the call, which is an odd number of eight-byte slots below the return address, and needs the caller's frame plus the return address plus the callee's `abi.stack_bytes` to stay within `maxStackBytes`.
 - A direct relative `jmp` whose target falls outside the current range is a cross-range tail call when a call-target table is supplied. It resolves against the same pinned target ranges, entry offsets, and acyclic call graph as `call`. At the tail call site, the stack frame must be balanced (`rsp` back at entry depth, zero live pushes), every callee-saved register must hold its entry value before and after the callee contract, the callee's `abi.stack_bytes` must stay within `maxStackBytes`, all callee parameter preconditions and disjointness pairs must hold, and when the caller has a contract, the callee's side-effect class, clobbers, and return postconditions must satisfy the caller's contract. Conditional branches (`jcc`) never leave the range.
+- Bounded direct or mutual recursion on `linux-x86_64` and `linux-aarch64` requires every cycle participant to expose only entry offset `0` and declare `abi.recursion` with matching `max_depth` (`1..64`), optional `frame_bytes`, and either a single non-negative integer parameter `measure_reg` or an interval difference `measure_expr: { op: "sub", hi_reg, lo_reg }`. Every recursive call or tail-call site must prove non-negativity and strict decrease relative to the entry measure (tracked across x86-64 `push`/`pop`/`mov`/`lea`/`dec`/`add`/`sub`/`shr` and AArch64 `stp`/`ldp`/`str`/`ldr`/`mov`/`sub`/`add`/`lsr`, preserving spilled measure slots across non-stack stores only when `bounds.ts` proves the store stays strictly inside a writable non-stack region disjoint from the stack). Direct self-recursion whose recursive call sites all prove floor-halving (`shr`/`lsr` by `k >= 1`) or midpoint halving bounds nested calls logarithmically (`1 + ceil(bits(arg) / k) <= max_depth`, counting the base activation in worst-case stack). Worst-case SCC stack across up to `max_depth` nested calls plus the base activation is computed over the SCC call graph without requiring identical frame sizes across mutually recursive routines, and must fit within both `abi.stack_bytes` and `profile.maxStackBytes`.
 - Under `zerolang-simd-v1` and `zerolang-module-v1`, SIMD loads and stores are checked by the same memory-bounds equation at their decoded access width (4, 8, or 16 bytes) against declared contract regions, pinned `rodata`, or the live stack frame. Alignment tracking extends to 64 bytes for strided SIMD loops, and post-fixpoint narrowing retains proven constant loop bounds only after checking that the narrowed states remain a post-fixpoint on every CFG edge.
 - Any fact the verifier cannot prove is a rejection, not a warning.
 - A leaf is at most 128 bytes. The last instruction must terminate: falling out of the leaf into `0xCC` padding is `edge-into-trap`. Every instruction must be reachable from the entry: an unreachable instruction is refused as `unreachable-instruction`, because an access that the proof never sees is still an access.
@@ -1017,7 +1018,10 @@ raises `RLIMIT_FSIZE` from 0 to 64 MiB for that run, and reports
 | --- | --- |
 | `ok` | true only when `outcome` is `returned` or `exited` |
 | `outcome` | `returned`, `exited`, `trap`, `fault`, `seccomp`, `timeout`, `cpu-limit`, `step-limit`, or `setup` |
-| `result`, `resultDec` | `rax` on return, as a 64-bit hex string and as a signed decimal, or `0` in a whole-program run |
+| `result`, `resultDec` | `rax` (x86-64) or `x0` (AArch64) on return, as a 64-bit hex string and as a signed decimal, or `0` in a whole-program run |
+| `registers` | Final architectural GPR map captured on leaf return (`outcome === "returned"`), keyed by target register name (`r8`–`r15`, `rdi`, `rsi`, `rbp`, `rbx`, `rdx`, `rax`, `rcx`, `rsp` on `linux-x86_64`; `x0`–`x30`, `sp` on `linux-aarch64`), so catalog tests inspect secondary GPR returns without single-step tracing. Omitted when the run did not return |
+| `calls`, `callRegisters` | Present on multi-call (`--calls`) leaf runs: one primary return string per completed call in `calls`, and one final-GPR snapshot per completed call in `callRegisters` |
+| `vectors` | 16 (x86-64) or 32 (AArch64) lowercase 32-hex vector register images when `--read-vecs` was requested on a returned leaf run, or `null` |
 | `exit` | the guest's own status, or 128 plus the signal that ended it |
 | `stdout`, `stderr` | captured bytes, lowercase hex |
 | `stdoutTruncated`, `stderrTruncated` | true when a cap stopped the capture |
@@ -1099,6 +1103,21 @@ folder names (use `arm64` uniformly) are forbidden. Existing bundle IDs (`<area>
   only. Changing code, rodata, `contract.json`, `intent.md`, or a convention or proof card changes
   `bundle_digest`, because those files are sealed. The two digests are checked separately, so a
   bundle whose artifact bytes changed can never keep an old seal by touching tests alone.
+- `zerolang-catalog-cases-v2` public case files allow per-buffer images up to `MAX_BUFFER_BYTES`
+  (`1 MiB`, bounded across the file by `MAX_PLANNED_BYTES = 8 MiB` and `MAX_DECODE_BYTES = 1 MiB`)
+  and inspect secondary GPR returns from `guest-exec`'s returned `registers` / `callRegisters`
+  snapshots without enabling per-instruction `--trace` (avoiding the 65,536-step trace cap).
+- `zerolang-wasm-cases-v1` public case files accept single-step (`args` + `expected` /
+  `expected_trap`), multi-step (`steps`, with optional per-step `mem_writes` and `mem_checks`,
+  including shared-memory persistence across steps), and cooperative multi-thread (`threads`,
+  requiring imported shared linear memory and bounded by `MAX_WASM_THREADS_PER_CASE = 16`,
+  `MAX_WASM_STEPS_PER_CASE = 64`, and `MAX_WASM_TOTAL_STEPS = 512`) cases. `expected` accepts
+  a single typed value string, `null` or `[]` for `void` (0 results), an array of up to 16
+  typed values for multi-value returns (with exact arity checking), or a float/SIMD tolerance
+  object `{ value, tolerance, lane_type? }` (failing closed on `NaN` and finite-vs-non-finite
+  mismatches); `mem_checks` entries likewise accept optional `tolerance` and `lane_type`
+  (`"f32"` or `"f64"`). `expected_trap` names a WebAssembly `TrapKind` and is mutually exclusive
+  with `expected`; suite fuel or wall-clock exhaustion never satisfies `expected_trap`.
 - The bundle holds bytes only: no source language and no compiled C stub.
 - The address book records `<name>@<semver>` with its SHA-256 digest and the pinned
   image-relative address it occupies in a profile.
@@ -1229,6 +1248,9 @@ apply:
 `edge-into-trap`, `entry-into-interior`, `unreachable-instruction`, `missing-bound-guard`,
 `unproven-indirect-jump`, `jump-table-unbounded`, `jump-table-not-ro`,
 `recursion-unbounded`, `recursion-depth-exceeded`,
+`invalid-recursion-spec`, `recursive-branching-multiplicity`,
+`recursion-measure-not-decreasing`, `recursion-entry-unbounded`,
+`recursion-work-exceeded`,
 `contract-inference-failed`,
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
 `hidden-vector-mismatch`, `receipt-untrusted`, `app-symlink`, `guest-fault`,

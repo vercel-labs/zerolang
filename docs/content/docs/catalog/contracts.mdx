@@ -28,10 +28,10 @@ Every top-level key below is required. Unknown keys are refused with `contract-v
 | `code_bytes` | integer | Exact byte length decoded from `<arch>/code.hex` |
 | `rodata` | `{ sha256, bytes, align }` \| `null` | Optional read-only constant blob decoded from `<arch>/rodata.hex` |
 | `allowed_entry_offsets` | `number[]` | Valid call entry offsets inside `<arch>/code.hex` (usually `[0]`) |
-| `abi` | object | `params`, `returns`, `clobbers`, `preserves`, `stack_bytes` (`<= 4096`), `stack_align` (`8` or `16`) |
+| `abi` | object | `params`, `returns`, `clobbers`, `preserves`, `stack_bytes` (`<= 4096`), `stack_align` (`8` or `16`), optional `recursion` |
 | `memory` | object | `side_effect_class`, `disjoint_pairs`, `writes_only_declared_params` |
 | `termination` | object | `kind` and `max_iterations` (`SpanExpr \| null`) |
-| `recursion` | `{ max_depth: number }` (optional) | Optional declared bounded recursion depth checked by the verifier |
+| `abi.recursion` | `{ measure_reg \| measure_expr, max_depth, frame_bytes? }` (optional) | Optional declared bounded recursion specification (`measure_reg` or `{ op: "sub", hi_reg, lo_reg }`, `max_depth` in `1..64`, optional `frame_bytes`) checked on x86-64 and AArch64 |
 
 ### Closed vocabulary types
 
@@ -39,7 +39,7 @@ Every top-level key below is required. Unknown keys are refused with `contract-v
 | --- | --- |
 | `RegionId` | `buf`, `rodata`, `scratch`, `arena`, `framebuf`, `stack` |
 | `SideEffectClass` | `pure`, `mem_write`, `stateful_arena`, `syscall:read`, `syscall:write`, `syscall:exit`, `syscall:mmap_rw`, `syscall:mprotect`, `syscall:seccomp`, `syscall:futex`, `syscall:clone` |
-| `TerminationKind` | `straight_line`, `bounded_loop`, `nested_bounded_loop`, `os_blocking` |
+| `TerminationKind` | `straight_line`, `bounded_loop`, `nested_bounded_loop`, `bounded_recursion`, `os_blocking` |
 | `IntLimit` | Safe integer, `"profile.max_input_bytes"`, `"profile.max_copy_bytes"`, `"profile.max_tracked"`, `"profile.max_u64"` |
 | `SpanExpr` | Recursive AST (max depth `8`): `const`, `param`, `add`, `sub`, `mul` referencing declared integer parameter registers |
 
@@ -90,3 +90,19 @@ or `"program"`) and per-architecture `src/<arch>/` paths.
 `bundle_digest` is the SHA-256 of the `<path> <sha256>\n` lines sorted lexicographically by `path`.
 Path traversal (`..`), absolute paths, missing required files, and mismatched file digests are
 refused by `zero catalog validate`.
+
+## Public test cases (`tests/public.json`)
+
+- **Native (`zerolang-catalog-cases-v2`):** per-buffer images allow up to `MAX_BUFFER_BYTES`
+  (`1 MiB`, bounded across the file by `MAX_PLANNED_BYTES = 8 MiB` and `MAX_DECODE_BYTES = 1 MiB`),
+  while fixture files and pipes stay capped at `64 KiB`. Secondary GPR returns are read directly
+  from `guest-exec`'s returned `registers` and per-call `callRegisters` snapshots without enabling
+  single-step `--trace`, so multi-register routines running past 65,536 instructions do not hit the
+  trace step cap.
+- **WebAssembly (`zerolang-wasm-cases-v1`):** supports `expected: null` or `[]` for `void`
+  routines, multi-value `expected: [...]` arrays with exact arity checking,
+  `expected_trap: "<TrapKind>"` (mutually exclusive with `expected`; fuel/wall exhaustion never
+  matches a trap), float/SIMD tolerance (`{ value, tolerance, lane_type? }` and `mem_checks`
+  `tolerance`/`lane_type`, failing closed on `NaN` and finite-vs-non-finite mismatches), per-step
+  `mem_writes`/`mem_checks` (including shared-memory multi-step persistence), and cooperative
+  multi-thread `threads: [...]` cases on imported shared linear memory.
