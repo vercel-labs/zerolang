@@ -1713,6 +1713,24 @@ refused as `cov-empty-target`.
   - Malformed, non-ELF64, unsupported-machine, oversized (> 64 MiB), `--target`-mismatched, or
     missing/ambiguous `--symbol` inputs fail closed with exit code `1`. Invalid flags or unreadable
     paths exit `2`.
+- Conditional foreign syscall inventories (`zero syscalls-inventory --elf <path>` and `--wasm <path>`):
+  - Every report is read-only and never claims whole-image verification (`verified: false`,
+    `whole_image_status: "unknown"`, `inventory_status: "conditional"`).
+  - ELF64 (`zerolang-foreign-syscall-inventory-v1`): scans deduplicated executable `PT_LOAD`
+    segments for raw syscall encodings (`syscall`/`sysenter`/`int 0x80` on x86-64; `svc`/`hvc`/`smc`
+    on AArch64), decodes enclosing symbols under bounded budgets (256 KiB per symbol, 16 MiB and 2M
+    instructions total), recovers straight-line intra-block constant syscall numbers across full-width
+    GPRs (failing closed to `"unknown"` on branches, memory loads, or partial-register mutations),
+    and resolves PLT/GOT calls through the audited `LIBC_WRAPPER_SYSCALLS` mapping.
+  - WebAssembly (`zerolang-foreign-wasm-syscall-inventory-v1`): auto-detects `memory64` linear
+    memories (`memory64: true`, `target: "wasm64-wasi"`; otherwise `memory64: false`,
+    `target: "wasm32-wasi"`), classifies WASI Preview 1 imports against canonical capability tiers,
+    and separates explicitly forbidden host-escape imports (`tier: "forbidden"`,
+    `permanently_forbidden: true`, listed in `forbidden_imports` / `forbidden_import_count`) from
+    unmodeled non-WASI-Preview-1 imports such as WASI Preview 2 (`wasi:*`) and custom `env.*`
+    imports (`tier: "non-wasi-unmodeled"`, `permanently_forbidden: false`) and unknown WASI Preview 1
+    names (`tier: "unknown"`, `permanently_forbidden: false`), both surfaced in `unmodeled_imports`
+    and `unmodeled_import_count` with `non_wasi_import_count == forbidden_import_count + unmodeled_import_count`.
 - Opt-in unverified foreign ELF64 coverage collection (`zero coverage --elf <path> --unverified`):
   - Without `--unverified`, `zero coverage --elf` keeps its strict verified-symbol contract
     (requiring `--symbol <name>`, passing `verifyLeaf`, sealing `verification_subject_digest`,
