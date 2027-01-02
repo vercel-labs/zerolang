@@ -3917,6 +3917,12 @@ function certifyWasmLoops(
         for (let ai = 0; ai < atoms.length; ai++) {
           const atom = atoms[ai]!;
           if (atom.guardCmp === null) return { ok: false };
+          // Refuse offset guards (`counter + k` or `bound + k`) in cross-variable disjunctive
+          // certificates so wrapping offset expressions near UINT_MAX cannot understate
+          // iteration bounds or bypass whole-loop wrap checks.
+          if (atom.guardCmp.lhsOffset !== 0 || atom.guardCmp.rhsOffset !== 0) {
+            return { ok: false };
+          }
           const effOp = atom.guardNegated ? negateCmpOp(atom.guardCmp.op) : atom.guardCmp.op;
           // Restrict cross-variable disjunctive certificates to unsigned order comparisons
           // so sign-bit overflow cannot re-enable a previously exhausted signed disjunct.

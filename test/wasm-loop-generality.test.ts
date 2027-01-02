@@ -1106,6 +1106,32 @@ test("compound guards and if(cmp) br $exit: conjunctive, disjunctive, if/else ex
   const rBadSignedCross = verifyWasmModuleLeaf(badSignedCrossDisjMod, { profile: WASM32_KERNEL_PROFILE });
   assert.equal(rBadSignedCross.ok, false);
   assert.equal(rBadSignedCross.code, "unbounded-loop");
+
+  // Negative 5i: two counters near UINT_MAX (`0xfffffffe`) with wrapping offset guards
+  // `((a + 4) <u 100) | ((b + 4) <u 100)` — raw counter bound would give 0 iters while `a + 4`
+  // wraps to 3 < 100 and loops past UINT_MAX -> MUST be rejected!
+  const badOffsetNearMaxDisjMod = makeMemMod(
+    [],
+    [I32],
+    [[2, I32]], // 0=a, 1=b
+    [
+      ...c32(-2), ...set(0), // 0xfffffffe unsigned
+      ...c32(-2), ...set(1), // 0xfffffffe unsigned
+      0x03, 0x40,
+        ...get(0), ...c32(1), 0x6a, ...set(0),
+        ...get(1), ...c32(1), 0x6a, ...set(1),
+        ...get(0), ...c32(4), 0x6a, ...c32(100), 0x49, // (a + 4) <u 100
+        ...get(1), ...c32(4), 0x6a, ...c32(100), 0x49, // (b + 4) <u 100
+        0x72, // |
+        0x0d, 0x00,
+      0x0b,
+      ...get(0),
+    ],
+    { omitMemory: true },
+  );
+  const rBadOffNearMax = verifyWasmModuleLeaf(badOffsetNearMaxDisjMod, { profile: WASM32_KERNEL_PROFILE });
+  assert.equal(rBadOffNearMax.ok, false);
+  assert.equal(rBadOffNearMax.code, "unbounded-loop");
 });
 
 // ---------------------------------------------------------------------------
