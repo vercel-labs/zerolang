@@ -1575,6 +1575,17 @@ export function stepArm64FpInsn(
     if (vn === null) return { handled: true, ok: false, code: "prove-unmodeled-insn", message: `cannot read ${op}` };
 
     if (op === "fcvt") {
+      // Only model single <-> double (`opcode=5, ftype=0`: S->D; `opcode=4, ftype=1`: D->S).
+      // Half-precision conversions (`opcode=7`: S->H / D->H; `ftype=3`: H->S / H->D) must fail
+      // closed until IEEE binary16 symbolic semantics are modeled.
+      const opcode = arm64Bits(word, 20, 15);
+      if (
+        !((ftype === 0 && opcode === 5) || (ftype === 1 && opcode === 4)) ||
+        ins.opWidth === 16 ||
+        ins.srcWidth === 16
+      ) {
+        return { handled: false };
+      }
       const fromSort: FpSort = ftype === 0 ? "f32" : "f64";
       const toSort: FpSort = ftype === 0 ? "f64" : "f32";
       const fromW = ftype === 0 ? 32 : 64;

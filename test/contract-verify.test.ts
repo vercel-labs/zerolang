@@ -491,8 +491,11 @@ test("a span with no bound in the tracked domain is refused", () => {
  */
 const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "arena/alloc", code: "return-value" },
+  // Strict SIntVal return range-checking catches the non-relational interval join over-approximation
+  // (-1..16 vs declared -1..12) on the binary-search bit-scan in size_class_index.
+  { id: "arena/size_class_index", code: "return-range-violation" },
+  { id: "arena-arm64/size_class_index", code: "return-range-violation" },
   { id: "core/fmt_i64_dec", code: "capacity-overflow" },
-  { id: "core-arm64/fmt_i64_dec", code: "contract-unsupported" },
   { id: "core/fmt_u64_dec", code: "non-monotone-back-edge" },
   { id: "core/fmt_u64_hex", code: "non-monotone-back-edge" },
   { id: "core/memchr_sse2", code: "opcode-not-allowed" },

@@ -303,6 +303,7 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
     maxStackBytes,
     cpuLevel: requestedCpuLevel,
     layout: layoutRes.id,
+    ...(opts.rodataBytes !== undefined && opts.rodataBytes.length > 0 ? { rodataBytes: opts.rodataBytes } : {}),
     deferCalleeSpillCheck: (opts.entryMode ?? "core-program") !== "leaf",
   };
 

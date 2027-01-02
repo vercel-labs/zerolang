@@ -189,14 +189,21 @@ independently (`src/verify/cross-check-arm64.ts`).
   arithmetic (`adc`/`adcs`/`sbc`/`sbcs`/`ngc`/`ngcs`), scalar PC-relative literal loads
   (`base:ldr:lit`, `base:ldrsw:lit` against pinned `rodata` or verified read-only segments), and
   opt-in `+atomic`/`+atomic+lse` while keeping SIMD literal loads (`neon:ldr:lit`) and NEON refused.
-- `zerolang-neon-arm64-v1`: adds ARMv8.0-A Advanced SIMD (NEON) integer and scalar floating-point
-  instructions for routines up to 4,096 bytes, plus direct opt-in `+atomic`/`+atomic+lse`. The
+- `zerolang-neon-arm64-v1`: adds ARMv8.0-A Advanced SIMD (NEON) integer and scalar/vector
+  floating-point instructions (including indexed `fmla`/`fmls`/`fmul`/`fmulx`/`mul`/`mla`/`mls`/
+  widening multiply, `ld2`–`ld4`/`st2`–`st4` and `ld2r`–`ld4r`, variable per-lane `sshl`/`ushl`/
+  saturating/rounding shifts, `rshrn`/rounding-narrowing shifts, halving/widening/narrowing
+  arithmetic, vector `rbit`/`clz`/`cls`/`frint*`/`faddp`/`fcvt*`, and baseline `fcvt` H↔S/D) for
+  routines up to 4,096 bytes, plus direct opt-in `+atomic`/`+atomic+lse`, `+dotprod` (vector and
+  indexed `sdot`/`udot`, `hwcap_asimddp`), `+fp16` (scalar `hwcap_fphp` and vector `hwcap_asimdhp`
+  half-precision FP), `+bf16` (`bfdot`/`bfmmla`/`bfmlalb`/`bfmlalt`/`bfcvt`/`bfcvtn*`,
+  `hwcap2_bf16`), and `+i8mm` (`smmla`/`ummla`/`usmmla`/`usdot`/`sudot`, `hwcap2_i8mm`). The
   two-tier IR lifts the modeled NEON integer set
   (`ld1`/`st1`/`ld1r`, `shrn`/`shrn2`, `addp`, `xtn`/`xtn2`, `sli`/`sri`, `usra`/`ssra`,
   `tbl`/`tbx`, `cnt`, compares, reductions, shuffles, bitwise, arithmetic, and shifts) exactly for
-  functional proving, while NEON floating-point forms stay refused under functional proving. Static
-  PIE ELF64 templates `elf64-pie-neon-arm64` and `elf64-pie-neon-bti-arm64` provide a 3,840-byte
-  `leaf_main` slot.
+  functional proving, while NEON floating-point and unmodeled extension forms stay in the havoc tier
+  and refused under functional proving. Static PIE ELF64 templates `elf64-pie-neon-arm64` and
+  `elf64-pie-neon-bti-arm64` provide a 3,840-byte `leaf_main` slot.
 - `zerolang-neon-arm64-v2` and `zerolang-module-arm64-v1`: large-code AArch64 profiles
   (`maxLeafBytes: 65536`, `maxFrameBytes: 4096`, `maxStackBytes: 4096`) dominating both
   `zerolang-func-arm64-v2` and `zerolang-neon-arm64-v1`.

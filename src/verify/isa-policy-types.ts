@@ -142,7 +142,7 @@ export type PolicyCheckVerdict =
 
 export function addForms(
   map: Map<string, FormPolicyEntry>,
-  enc: "base" | "sse" | "vex" | "evex" | "neon",
+  enc: "base" | "sse" | "vex" | "evex" | "neon" | "neon_fphp" | "neon_asimdhp",
   ops: readonly string[],
   shapes: readonly string[],
   entry: FormPolicyEntry,

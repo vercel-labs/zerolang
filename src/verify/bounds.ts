@@ -459,6 +459,7 @@ function frameAccessProblem(
   insn: DecodedInsn,
   arch: ArchDescriptor,
   abiCtx: ForeignAbiVerifyContext | null = null,
+  callerStackOverride: CallerStackWindow | null = null,
 ): AccessProblem | null {
   if (frame.dynamicAlign !== undefined) {
     const dyn = frame.dynamicAlign;
@@ -557,7 +558,7 @@ function frameAccessProblem(
   const inRedZone = isInStackRedZone(range.lo, range.hi, effectiveFrame.rspOffset, profile.redZoneBytes);
   if (!inFrame && !inRedZone) {
     if (range.lo <= 0) {
-      const callerStack = abiCtx !== null ? abiCtx.callerStack : null;
+      const callerStack = callerStackOverride ?? (abiCtx !== null ? abiCtx.callerStack : null);
       if (callerStack !== null) {
         const entryLo = effectiveDisp - effectiveFrame.rspOffset;
         const entryHi = entryLo + width;
@@ -870,17 +871,18 @@ function checkAccessWithCode(
   arch: ArchDescriptor,
   jumpTableCtx: JumpTableContext | null,
   abiCtx: ForeignAbiVerifyContext | null,
+  callerStackOverride: CallerStackWindow | null = null,
 ): AccessProblem | null {
   for (const access of insn.memAccess) {
     if (!access.ripRelative && access.base === profile.stackReg) {
       if (access.index !== null) {
         return { code: "illegal-memory-access", message: "indexed stack addressing is not part of the v1 leaf contract" };
       }
-      const fp = frameAccessProblem(state.frame, profile, access.disp, access.width, access.kind, insn, arch, abiCtx);
+      const fp = frameAccessProblem(state.frame, profile, access.disp, access.width, access.kind, insn, arch, abiCtx, callerStackOverride);
       if (fp !== null) return fp;
     }
   }
-  const msg = checkAccess(insn, state, profile, rodata, arch, jumpTableCtx, abiCtx);
+  const msg = checkAccess(insn, state, profile, rodata, arch, jumpTableCtx, abiCtx, callerStackOverride);
   return msg === null ? null : { code: "illegal-memory-access", message: msg };
 }
 
@@ -892,6 +894,7 @@ function checkAccess(
   arch: ArchDescriptor,
   jumpTableCtx: JumpTableContext | null,
   abiCtx: ForeignAbiVerifyContext | null = null,
+  callerStackOverride: CallerStackWindow | null = null,
 ): string | null {
   for (const access of insn.memAccess) {
     if (access.ripRelative) {
@@ -942,7 +945,17 @@ function checkAccess(
       if (access.index !== null) {
         return "indexed stack addressing is not part of the v1 leaf contract";
       }
-      const frameProblem = frameAccessProblem(state.frame, profile, access.disp, access.width, access.kind, insn, arch, abiCtx);
+      const frameProblem = frameAccessProblem(
+        state.frame,
+        profile,
+        access.disp,
+        access.width,
+        access.kind,
+        insn,
+        arch,
+        abiCtx,
+        callerStackOverride,
+      );
       if (frameProblem !== null) {
         return frameProblem.message;
       }
@@ -1165,6 +1178,8 @@ export type StructureFlow = {
   jumpTables: CertifiedJumpTable[];
   certifiedLeaOffsets: ReadonlySet<number>;
   certifiedLoadOffsets: ReadonlySet<number>;
+  /** Effective caller-stack window (from `abiCtx` or contract stack-passed parameters). */
+  callerStack?: CallerStackWindow | null;
 };
 
 /**
@@ -1440,12 +1455,14 @@ export function structureStates(
   // which regions the pointers point into, and which region the length variable
   // measures. Without one the routine starts from the leaf ABI (or opt-in foreign ABI).
   let entry: FlowState | null = null;
+  let contractCallerStack: CallerStackWindow | null = null;
   if (contract !== null) {
     const bound = contractEntryState(contract, profile);
     if (bound.ok === false) {
       return bound.violation;
     }
     entry = bound.state;
+    contractCallerStack = bound.callerStack ?? null;
     if (abiCtx !== null) {
       entry.frame.entryStackResidue = abiCtx.entryStackResidue;
       if (abiCtx.callerStack !== null) {
@@ -1462,6 +1479,8 @@ export function structureStates(
   } else if (abiCtx !== null) {
     entry = buildForeignAbiEntryState(abiCtx, profile, arch);
   }
+  const effectiveCallerStack: CallerStackWindow | null =
+    abiCtx !== null && abiCtx.callerStack !== null ? abiCtx.callerStack : contractCallerStack;
 
   const discoveredJt = discoverJumpTables(insns, indexOf, byteLength, jumpTableCtx, arch);
   if (discoveredJt.ok === false) {
@@ -1652,6 +1671,7 @@ export function structureStates(
     jumpTables: discoveredJt.tables,
     certifiedLeaOffsets,
     certifiedLoadOffsets: discoveredJt.certifiedLoadOffsets,
+    callerStack: effectiveCallerStack,
   };
 }
 
@@ -1763,17 +1783,29 @@ export type CertifiedJumpSite = {
   readonly targetOffsets: readonly number[];
 };
 
+export type CertifyJumpTablesOptions = {
+  /** Direct `call` / `bl` offsets that never return (e.g. `host_exit`). */
+  readonly noreturnCallOffsets?: ReadonlySet<number> | null;
+  /** Direct `jmp` offsets that are tail calls to another function (treated as terminating). */
+  readonly tailCallOffsets?: ReadonlySet<number> | null;
+  /** When true, direct `call` / `bl` instructions are modeled conservatively as opaque (havoc non-saved GPRs, flags, spills). */
+  readonly allowOpaqueCalls?: boolean;
+  /** When true, unreachable pure NOP alignment padding inside the slice is permitted. */
+  readonly allowUnreachableNopPadding?: boolean;
+};
+
 export type SelfContainedJumpTableCert =
   | {
       ok: true;
       jumpTables: number;
       jumpTableTargets: number[];
       certifiedJumps: readonly CertifiedJumpSite[];
+      certifiedLoadOffsets: readonly number[];
     }
   | Violation;
 
 /**
- * Self-contained post-flow jump-table certification for whole-image ELF verification.
+ * Self-contained post-flow jump-table certification for whole-image ELF and portable core verification.
  *
  * Unlike `verifyStructure(..., contract = null)` — which initializes the leaf ABI's input
  * length register (`rsi` on x86-64, `x1` on AArch64) to `[0, profile.maxInputBytes]` —
@@ -1790,6 +1822,7 @@ export function certifyJumpTablesSelfContained(
   jumpTableCtx: JumpTableContext | null,
   extraEntryOffsets: readonly number[] | null = null,
   allowSyscalls: boolean = false,
+  opts?: CertifyJumpTablesOptions,
 ): SelfContainedJumpTableCert {
   const indexOf = new Map<number, number>();
   for (let i = 0; i < insns.length; i++) {
@@ -1817,7 +1850,17 @@ export function certifyJumpTablesSelfContained(
     }
   }
 
-  const built = buildCfg(insns, indexOf, byteLength, null, jtMap, null);
+  const built = buildCfg(
+    insns,
+    indexOf,
+    byteLength,
+    opts?.tailCallOffsets ?? null,
+    jtMap,
+    null,
+    opts?.allowUnreachableNopPadding ?? true,
+    false,
+    opts?.noreturnCallOffsets ?? null,
+  );
   if (built.ok === false) {
     return built.violation;
   }
@@ -1926,11 +1969,13 @@ export function certifyJumpTablesSelfContained(
     walkHints,
     allowedSyscalls,
   ) => {
-    if (allowSyscalls && insn.opClass === "syscall") {
-      // When the ELF carries `allowed_syscalls`, `syscallPolicy` proves and enforces every
-      // syscall site right after jump-table certification. Conservatively havoc every non-stack
-      // GPR value, flags, relational facts, and all frame spill slots across `syscall`/`svc #0`
-      // so no stale index bound or spilled register can ever survive a syscall.
+    if (
+      (allowSyscalls && insn.opClass === "syscall") ||
+      (opts?.allowOpaqueCalls === true && insn.opClass === "call")
+    ) {
+      // Conservatively havoc every non-stack non-saved GPR value, flags, relational facts, and all
+      // frame spill slots across `syscall`/`svc #0` or opaque direct `call`/`bl` so no stale index
+      // bound or spilled register can ever survive the call.
       const next = copyState(state);
       next.flags = null;
       next.regLeq = undefined;
@@ -2041,6 +2086,7 @@ export function certifyJumpTablesSelfContained(
 
   const allTargets: number[] = [];
   const certifiedJumps: CertifiedJumpSite[] = [];
+  const certifiedLoadOffsets: number[] = [];
   for (let t = 0; t < discoveredJt.tables.length; t++) {
     const tbl = discoveredJt.tables[t] as CertifiedJumpTable;
     const siteTargets: number[] = [];
@@ -2051,13 +2097,16 @@ export function certifyJumpTablesSelfContained(
     }
     siteTargets.sort((a, b) => a - b);
     certifiedJumps.push({ jmpOffset: tbl.jmpOffset, targetOffsets: siteTargets });
+    if (certifiedLoadOffsets.indexOf(tbl.loadOffset) < 0) certifiedLoadOffsets.push(tbl.loadOffset);
   }
   allTargets.sort((a, b) => a - b);
+  certifiedLoadOffsets.sort((a, b) => a - b);
   return {
     ok: true,
     jumpTables: discoveredJt.tables.length,
     jumpTableTargets: allTargets,
     certifiedJumps,
+    certifiedLoadOffsets,
   };
 }
 
@@ -2997,7 +3046,16 @@ function verifyStructureCore(
       if (missingMeta !== null) {
         return violation("decoder-missing-align", insn, "memory alignment metadata", missingMeta);
       }
-      const problem = checkAccessWithCode(insn, state, profile, rodata, arch, jumpTableCtx, abiCtx);
+      const problem = checkAccessWithCode(
+        insn,
+        state,
+        profile,
+        rodata,
+        arch,
+        jumpTableCtx,
+        abiCtx,
+        solved.callerStack ?? null,
+      );
       if (problem !== null) {
         if (problem.unwaivable === true) {
           return violation(problem.code, insn, "memory access", problem.message);

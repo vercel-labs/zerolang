@@ -1306,7 +1306,16 @@ function checkArm64ImmDisagreement(
     insn.memAccess.length > 0 &&
     insn.opName !== "ld1" &&
     insn.opName !== "st1" &&
-    insn.opName !== "ld1r"
+    insn.opName !== "ld1r" &&
+    insn.opName !== "ld2" &&
+    insn.opName !== "st2" &&
+    insn.opName !== "ld2r" &&
+    insn.opName !== "ld3" &&
+    insn.opName !== "st3" &&
+    insn.opName !== "ld3r" &&
+    insn.opName !== "ld4" &&
+    insn.opName !== "st4" &&
+    insn.opName !== "ld4r"
   ) {
     const access = insn.memAccess[0];
     if (access === undefined || access.ripRelative || access.index !== null) {
