@@ -469,10 +469,12 @@
       "files": {
         "intent.md": "sha256:351eef437ccbda1aa26f22c38c7f6fee6855a8f4c01cecca791c8744908f2da3",
         "wasm32/code.hex": "sha256:462a943cb1427369c6976e1c326c3d88073b63ac6c21afd8856c00946f3737bb",
+        "wasm32/spec.json": "sha256:bd337af918e781461ea7cb7350a053aa771267a5939c24adadfb55e808ba5a67",
         "wasm32/tests/public.json": "sha256:f9876ec6ebffaa8415ed31a1982ac9cb1f299a93ed937d3428eb6b8b5f20bb3a"
       },
-      "bundle_digest": "sha256:74eadaa179e1794152afbfd4da31254d6310b8f1498a065292ce2c3a00918563",
-      "tests_digest": "sha256:112d0cf7d8314cf9deff97d105a5f9e2ceee9e6fc5d9492fff7bad65ff8db186"
+      "bundle_digest": "sha256:5ec68de11f15dbc5c6fc1b1eda5fe86474bdb39b4955ea033c65d72cac9cf792",
+      "tests_digest": "sha256:112d0cf7d8314cf9deff97d105a5f9e2ceee9e6fc5d9492fff7bad65ff8db186",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact 32-bit IEEE-754 f32 2x2 PCF shadow-map visibility witnesses via load_u8 (2x2 shadow map, fully lit & second public witness; 0 loops)."
     }
   }
 }

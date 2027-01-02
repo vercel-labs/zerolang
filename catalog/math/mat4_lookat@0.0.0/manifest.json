@@ -333,10 +333,12 @@
       "files": {
         "intent.md": "sha256:8dc2aae52a2ff276dfda24a7bc8b428a89769726001c6e007079d13734747f23",
         "wasm32/code.hex": "sha256:04dbcc65e3b9aaade9c1ad239e2fc3cb880b51c28ed25bca11df2feea24eadee",
+        "wasm32/spec.json": "sha256:cc44aec36af952d98fc5d37ff36f7a78c56005008d5c7b82c59f9822714f339d",
         "wasm32/tests/public.json": "sha256:23467fc3975badfed2715d644fb3f0d183f6c34dcf8bdd484dc5f43c0a727f03"
       },
-      "bundle_digest": "sha256:0bcd007f223d9f016e2a17b9724bfab81872411b0b089ea6321e7fc9c2a4e9bc",
-      "tests_digest": "sha256:d4ca00a3d54041a4d2a0dd16ac5eb943f41b206809f908c47bbec5880aa4a0ca"
+      "bundle_digest": "sha256:c0c2717666f906882f3101f311e3545be97ec20c9f94614b11bb375ccfd6f802",
+      "tests_digest": "sha256:d4ca00a3d54041a4d2a0dd16ac5eb943f41b206809f908c47bbec5880aa4a0ca",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out in {0, dst} and bit-exact 512-bit IEEE-754 f32 right-handed 4x4 look-at view matrix witness via load_u64 (eye=(0,0,5), target=(0,0,0), up=(0,1,0); 0 loops)."
     }
   }
 }
