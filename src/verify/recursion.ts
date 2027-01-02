@@ -38,8 +38,23 @@ import type { LeafProfile } from "./isa-profile.ts";
 // Shared helpers
 // ---------------------------------------------------------------------------
 
+export type ProvedRecursionEdgeWitness = {
+  readonly targetRangeId: string;
+  readonly kind: "call" | "tail_call";
+  readonly measureId: string;
+  /** Proved source-measure decrement (`>= 1` on `measureId`); checked linking uses `max_depth` call steps for stack budgeting. */
+  readonly rankDecrease: number;
+  readonly callStackBytes: number;
+};
+
 export type BoundedRecursionResult =
-  | { ok: true; maxDepth: number; totalStackBytes: number; recursiveCallSites: number }
+  | {
+      ok: true;
+      maxDepth: number;
+      totalStackBytes: number;
+      recursiveCallSites: number;
+      edgeWitnesses: readonly ProvedRecursionEdgeWitness[];
+    }
   | { ok: false; violation: Violation };
 
 function bad(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
@@ -1909,7 +1924,7 @@ export function verifyBoundedRecursion(
   allTargets: readonly CallTarget[] = [],
 ): BoundedRecursionResult {
   if (recursiveTargetIds.size === 0) {
-    return { ok: true, maxDepth: 0, totalStackBytes: 0, recursiveCallSites: 0 };
+    return { ok: true, maxDepth: 0, totalStackBytes: 0, recursiveCallSites: 0, edgeWitnesses: [] };
   }
 
   // Caller MUST declare `abi.recursion` to participate in bounded recursion.
@@ -2127,13 +2142,18 @@ export function verifyBoundedRecursion(
   type ObservedRecSite = {
     insn: DecodedInsn;
     targetId: string;
+    kind: "call" | "tail_call";
     label: string;
     argMeasureHi: number;
     shiftBits: number;
     ceilHalf: boolean;
     minEntryM: number;
+    rankDecrease: number;
+    callStackBytes: number;
   };
 
+  const canonicalMeasureId =
+    "recursion:" + (isIntervalMode ? "interval_sub" : "single_reg") + ":depth=" + String(recSpec.max_depth);
   const recSites: ObservedRecSite[] = [];
   const callerSccEdges: SccEdge[] = [];
   let maxFrameAtNonTailRec = 0;
@@ -2264,14 +2284,19 @@ export function verifyBoundedRecursion(
         };
       }
 
+      const siteKind: "call" | "tail_call" = isCall ? "call" : "tail_call";
+      const siteCallStackBytes = isCall ? flow.frame.frameAlloc + arch.callReturnPushBytes : 0;
       recSites.push({
         insn,
         targetId: target.rangeId,
+        kind: siteKind,
         label: targetMeasureReg,
         argMeasureHi: argVal.hi,
         shiftBits: callDelta.shiftBits,
         ceilHalf: false,
         minEntryM: callDelta.shiftBits >= 1 ? 1 : 0,
+        rankDecrease: Math.max(1, -callDelta.delta),
+        callStackBytes: siteCallStackBytes,
       });
     } else {
       if (targetRec.measure_expr === undefined || targetRec.measure_reg !== undefined) {
@@ -2316,14 +2341,19 @@ export function verifyBoundedRecursion(
           violation: bad(check.code, insn, check.invariant, check.message),
         };
       }
+      const siteKind: "call" | "tail_call" = isCall ? "call" : "tail_call";
+      const siteCallStackBytes = isCall ? flow.frame.frameAlloc + arch.callReturnPushBytes : 0;
       recSites.push({
         insn,
         targetId: target.rangeId,
+        kind: siteKind,
         label: "(" + targetHiReg + " - " + targetLoReg + ")",
         argMeasureHi: check.argMeasureHi,
         shiftBits: check.shiftBits,
         ceilHalf: check.ceilHalf,
         minEntryM: check.minEntryM,
+        rankDecrease: 1,
+        callStackBytes: siteCallStackBytes,
       });
     }
 
@@ -2541,10 +2571,35 @@ export function verifyBoundedRecursion(
     };
   }
 
+  const aggregatedWitnesses = new Map<string, ProvedRecursionEdgeWitness>();
+  for (let i = 0; i < recSites.length; i++) {
+    const site = recSites[i]!;
+    const key = site.targetId + "\0" + site.kind;
+    const prev = aggregatedWitnesses.get(key);
+    if (prev === undefined) {
+      aggregatedWitnesses.set(key, {
+        targetRangeId: site.targetId,
+        kind: site.kind,
+        measureId: canonicalMeasureId,
+        rankDecrease: site.rankDecrease,
+        callStackBytes: site.callStackBytes,
+      });
+    } else {
+      aggregatedWitnesses.set(key, {
+        targetRangeId: site.targetId,
+        kind: site.kind,
+        measureId: canonicalMeasureId,
+        rankDecrease: Math.min(prev.rankDecrease, site.rankDecrease),
+        callStackBytes: Math.max(prev.callStackBytes, site.callStackBytes),
+      });
+    }
+  }
+
   return {
     ok: true,
     maxDepth: recSpec.max_depth,
     totalStackBytes,
     recursiveCallSites: recSites.length,
+    edgeWitnesses: Array.from(aggregatedWitnesses.values()),
   };
 }

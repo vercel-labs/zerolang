@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import { DEFAULT_ARCH, SUPPORTED_ARCHS, archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { defaultProfileForArch, profileForAbiForArch } from "../arch/dispatch.ts";
-import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
+import { asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import { ABSENT_FILE_DIGEST, digestBytes, digestText } from "../receipt/receipt.ts";
 import {
   MAX_HARDENING_IMAGE_BYTES,
@@ -41,6 +41,26 @@ export type CatalogRecord = {
 export type RangeKind = "code" | "data";
 export type WasmDataSegmentMode = "active" | "passive";
 export type WasmDataRangeAccess = "read" | "read_write";
+
+/**
+ * Optional cross-boundary secret-handling interface annotation on a code range.
+ * Declares interface obligations checked during whole-image linking; never grants
+ * `ct_timing` or `secret_erasure` proof axes on its own.
+ */
+export type RangeSecretInterface = {
+  /** Whether this range accepts secret inputs across a cross-range call boundary (default false). */
+  accepts_secret: boolean;
+  /** Whether outgoing calls from this range pass secret values by default (default false). */
+  passes_secret?: boolean;
+  /** Optional explicit list of callee range_ids to which this range passes secret values. */
+  secret_callees?: string[];
+  /** When true, checked linking fails closed unless `ct_timing` holds on this range's effective axes. */
+  requires_ct?: boolean;
+  /** When true, checked linking fails closed unless `secret_erasure` holds on this range's effective axes. */
+  requires_secret_erasure?: boolean;
+};
+
+export const MAX_SECRET_CALLEES = 1024;
 
 export type RangeSpec = {
   range_id: string;
@@ -75,6 +95,8 @@ export type RangeSpec = {
   memory_offset?: number | null;
   /** Optional access mode (`"read"` or `"read_write"`) checked against `memory_subregions`. */
   access?: WasmDataRangeAccess;
+  /** Optional cross-boundary secret-handling interface annotation checked during whole-image linking. */
+  secret_interface?: RangeSecretInterface;
 };
 
 export type ProjectFile = {
@@ -692,6 +714,137 @@ export function loadProject(
         code: "project-invalid",
         message: `range ${range.range_id}: data-segment fields require kind "data"`,
       };
+    }
+    if (isData && range.secret_interface !== undefined) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: `data range ${range.range_id} cannot declare secret_interface`,
+      };
+    }
+  }
+  const hasSecretInterface = parsed.ranges.some((r) => r.secret_interface !== undefined);
+  if (hasSecretInterface) {
+    const strictDoc = parseJson(projectText);
+    if (strictDoc.ok === false) {
+      return { ok: false, code: "project-invalid", message: strictDoc.message };
+    }
+    const rootObj = asObj(strictDoc.value);
+    const rawRanges = rootObj !== null ? asArr(objGet(rootObj, "ranges")) : null;
+    if (rawRanges === null || rawRanges.length !== parsed.ranges.length) {
+      return { ok: false, code: "project-invalid", message: "ranges must be an array" };
+    }
+    const codeRangeIds = new Set<string>();
+    for (let i = 0; i < parsed.ranges.length; i++) {
+      const r = parsed.ranges[i]!;
+      if (r.kind !== "data") codeRangeIds.add(r.range_id);
+    }
+    for (let i = 0; i < parsed.ranges.length; i++) {
+      const range = parsed.ranges[i]!;
+      if (range.secret_interface === undefined) continue;
+      const rawRangeObj = asObj(rawRanges[i] ?? null);
+      const rawSecretVal = rawRangeObj !== null ? objGet(rawRangeObj, "secret_interface") : null;
+      const secretObj = asObj(rawSecretVal);
+      if (secretObj === null) {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `range ${range.range_id}: secret_interface must be an object`,
+        };
+      }
+      for (let k = 0; k < secretObj.keys.length; k++) {
+        const key = secretObj.keys[k] as string;
+        if (
+          key !== "accepts_secret" &&
+          key !== "passes_secret" &&
+          key !== "secret_callees" &&
+          key !== "requires_ct" &&
+          key !== "requires_secret_erasure"
+        ) {
+          return {
+            ok: false,
+            code: "project-invalid",
+            message: `range ${range.range_id}: secret_interface has unexpected key "${key}"`,
+          };
+        }
+      }
+      const acceptsSecret = asBool(objGet(secretObj, "accepts_secret"));
+      if (acceptsSecret === null) {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `range ${range.range_id}: secret_interface.accepts_secret must be a boolean`,
+        };
+      }
+      const validated: RangeSecretInterface = { accepts_secret: acceptsSecret };
+      const passesSecretVal = objGet(secretObj, "passes_secret");
+      if (passesSecretVal !== null) {
+        const passesSecret = asBool(passesSecretVal);
+        if (passesSecret === null) {
+          return {
+            ok: false,
+            code: "project-invalid",
+            message: `range ${range.range_id}: secret_interface.passes_secret must be a boolean`,
+          };
+        }
+        validated.passes_secret = passesSecret;
+      }
+      const reqCtVal = objGet(secretObj, "requires_ct");
+      if (reqCtVal !== null) {
+        const reqCt = asBool(reqCtVal);
+        if (reqCt === null) {
+          return {
+            ok: false,
+            code: "project-invalid",
+            message: `range ${range.range_id}: secret_interface.requires_ct must be a boolean`,
+          };
+        }
+        validated.requires_ct = reqCt;
+      }
+      const reqErasureVal = objGet(secretObj, "requires_secret_erasure");
+      if (reqErasureVal !== null) {
+        const reqErasure = asBool(reqErasureVal);
+        if (reqErasure === null) {
+          return {
+            ok: false,
+            code: "project-invalid",
+            message: `range ${range.range_id}: secret_interface.requires_secret_erasure must be a boolean`,
+          };
+        }
+        validated.requires_secret_erasure = reqErasure;
+      }
+      const calleesVal = objGet(secretObj, "secret_callees");
+      if (calleesVal !== null) {
+        const calleesArr = asArr(calleesVal);
+        if (calleesArr === null) {
+          return {
+            ok: false,
+            code: "project-invalid",
+            message: `range ${range.range_id}: secret_interface.secret_callees must be an array of range_ids`,
+          };
+        }
+        if (calleesArr.length > MAX_SECRET_CALLEES) {
+          return {
+            ok: false,
+            code: "project-invalid",
+            message: `range ${range.range_id}: secret_interface.secret_callees exceeds cap of ${String(MAX_SECRET_CALLEES)} entries`,
+          };
+        }
+        const callees: string[] = [];
+        for (let ci = 0; ci < calleesArr.length; ci++) {
+          const cid = asString(calleesArr[ci] ?? null);
+          if (cid === null || cid.trim().length === 0 || !codeRangeIds.has(cid)) {
+            return {
+              ok: false,
+              code: "project-invalid",
+              message: `range ${range.range_id}: secret_interface.secret_callees[${String(ci)}] must name a declared code range`,
+            };
+          }
+          if (callees.indexOf(cid) < 0) callees.push(cid);
+        }
+        validated.secret_callees = callees;
+      }
+      range.secret_interface = validated;
     }
   }
   const overlap = rangeOverlap(parsed.ranges);
