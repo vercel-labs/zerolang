@@ -1470,8 +1470,9 @@ refused as `cov-empty-target`.
   - `run-elf --compact` emits `{ ok, outcome, exit, stdout, stderr, stdoutTruncated, stderrTruncated, verified }`
     on pass, and `{ ok, outcome, exit, signal, signalName, faultClass, faultRegion, faultOffset, stdout, stderr, stdoutTruncated, stderrTruncated, source, verified }`
     on failure. Combining `--compact` with `--break-offset` or `--watch-addr` exits 2.
-  - `lint --compact` emits `{ ok, code, file[, scope], problems: [], advisories }` on pass, and
-    `{ ok, code, message, file[, scope], problem_count, problems }` (up to 10 problems) on failure.
+  - `lint --compact` emits `{ ok, code, file[, scope], problems: [], advisories, advisories_truncated }` on pass, and
+    `{ ok, code, message, file[, scope], problem_count, problems, advisories_truncated }` (up to 10 problems) on failure. Full `lint` reports also include `advisories_truncated: boolean` when the advisory list is capped.
+  - `fmt` accepts `--no-decode` (mutually exclusive with `--fix-sizes`) to skip instruction decoding on raw/unmodeled hex sources while retaining the mandatory `format-byte-change` and `format-not-idempotent` gates, and preserves per-line scoped `word-order` (`bytes`, `le16`, `le32`, `le64`) and 64-bit address rulers (`0x100004000:`, up to 16 hex digits within `Number.MAX_SAFE_INTEGER`).
   - `lint-offsets --compact` emits `{ ok, code, file[, scope], problems: [] }` on pass, and
     `{ ok, code, message, file[, scope], problem_count, problems }` (up to 10 problems) on failure.
   - `run-leaf` also accepts `--file <leaf.hex>` (parsing `.hex` source including offsets,

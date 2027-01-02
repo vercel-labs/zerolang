@@ -705,20 +705,22 @@ over exactly, including a `; name:` label and a `; data:` or `; code:` marker. A
 left as written, ruler included. The output uses `\n` line endings, and `#` comments are rewritten
 with `;`.
 
-A source that declares `# word-order: le32` keeps its words: with `--target linux-aarch64` each
-4-byte word is written back as 8 hex digits, in the order the source wrote it. Other targets write
-byte pairs, which the declaration reads as single bytes, so the byte array is unchanged either way.
+A source that declares scoped `word-order: le16`, `le32`, or `le64` keeps its words across all
+targets: each full-width word is written back in its declared little-endian word width, and any
+trailing sub-word bytes are written as 2-digit byte pairs.
 
-Three gates decide whether a source is written. Every code span must decode under `decodeLeaf` and
-agree with the second decoder. The reparsed output must hold the input's bytes. A second pass must
-leave the output alone.
+Three gates decide whether a source is written. By default, every code span must decode under the
+primary decoder and agree with the second decoder (`--no-decode` skips decoding for raw/unmodeled
+sources). The reparsed output must hold the input's bytes (`format-byte-change`), and a second pass
+must leave the output alone (`format-not-idempotent`).
 
 ### `fmt` flags
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `--file <path>` | yes | The hex source to format |
-| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, `wasm32-*`, or `wasm64-*` |
+| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, `wasm32`, `wasm64`, `wasm32-*`, or `wasm64-*` |
+| `--no-decode` | no | Skip instruction decoding while retaining the mandatory byte-identity and idempotency gates (incompatible with `--fix-sizes`) |
 | `--check` | no | Write nothing. Report `not-formatted` at exit 1 when a write would change the file |
 | `--json` | no | Accepted. The command always prints JSON. |
 
@@ -858,6 +860,7 @@ $ zero lint --file leaf.hex
     }
   ],
   "advisories": [],
+  "advisories_truncated": false,
   "codes": [
     "comment-disagreement"
   ]
@@ -870,6 +873,7 @@ $ echo $?
 | --- | --- |
 | `problems` | Every problem, in source order, with `severity`, `code`, `message`, `line`, `offset`, `authorComment`, `decodedMnemonic`, and `instructionOffset` |
 | `advisories` | Every advisory, in the same shape. An advisory never fails the command |
+| `advisories_truncated` | `true` when the advisory list was truncated at the per-report cap (`64` on native targets), `false` otherwise |
 | `codes` | The codes `problems` holds, each once |
 | `instructions` | Instructions decoded across the code spans, at the origin |
 | `base`, `base_pinned`, `lines`, `rulers`, `code_lines`, `data_lines`, `labels`, `branches`, `targets_checked` | What `lint-offsets` reports, unchanged |

@@ -58,6 +58,10 @@ export type SourceClaim = {
   kind: string;
   targetText: string;
   targetOffset: number;
+  /** Whether `targetText` named a label or a hex offset. */
+  targetKind?: "label" | "offset";
+  /** Source ruler origin for offset targets (`0` when rulers start at 0 or are absent). */
+  rulerOrigin?: number;
 };
 
 export type SourceRead =
@@ -72,44 +76,96 @@ type RawClaim = {
   targetText: string;
 };
 
-/** The offset notation the byte ruler uses: four lowercase hex digits. */
+/** The offset notation the byte ruler uses: at least four lowercase hex digits. */
 function at(offset: number): string {
-  return offset.toString(16).padStart(4, "0");
+  return offset < 0
+    ? "-" + Math.abs(offset).toString(16).padStart(4, "0")
+    : offset.toString(16).padStart(4, "0");
 }
 
 /**
  * The targets one decoded instruction can be said to reach: the offset it lands on inside
- * the leaf, and, for a call checked against a call context, the address of that offset in
- * the caller's own space. A call to another range leaves the leaf, so the source states
- * its target as the address the callee is pinned at, and both forms name the same
- * target.
+ * the leaf (or in the source's ruler coordinate frame for offset claims), and, for a call
+ * or tail call checked against a call context, the address of that offset in the caller's
+ * own space.
  */
 function reaches(
   insn: DecodedInsn,
-  kind: string,
-  target: number,
+  claim: SourceClaim,
   callerVa: number | null,
   tailCallOffsets: ReadonlySet<number> | null,
 ): boolean {
-  if (insn.branchTarget === target) {
-    return true;
-  }
-  const isTailCall = kind === "jmp" && tailCallOffsets !== null && tailCallOffsets.has(insn.offset);
-  if ((kind !== "call" && !isTailCall) || callerVa === null || insn.branchTarget === null) {
+  if (insn.branchTarget === null) {
     return false;
   }
-  return callerVa + insn.branchTarget === target;
+  const rulerOrigin = claim.rulerOrigin ?? 0;
+  if (claim.targetKind === "offset" && rulerOrigin !== 0) {
+    if (rulerOrigin + insn.branchTarget === claim.targetOffset) {
+      return true;
+    }
+  } else if (insn.branchTarget === claim.targetOffset) {
+    return true;
+  }
+  const isTailCall = claim.kind === "jmp" && tailCallOffsets !== null && tailCallOffsets.has(insn.offset);
+  if ((claim.kind !== "call" && !isTailCall) || callerVa === null) {
+    return false;
+  }
+  return callerVa + insn.branchTarget === claim.targetOffset;
 }
 
-/** A label name: a letter, `.` or `_` first, then the same plus digits. */
+/** A label name: a letter, `.`, `_`, or `$` first, then the same plus digits (GAS/LLVM MC/NASM). */
 function isLabelName(text: string): boolean {
-  return /^[A-Za-z_.][A-Za-z0-9_.]*$/.test(text);
+  return /^[A-Za-z_.$][A-Za-z0-9_.$]*$/.test(text);
+}
+
+/** x86-64 Intel/NASM branch distance qualifiers (`jmp short done`, `jz near loop`). */
+function isX64BranchQualifier(token: string): boolean {
+  const lower = token.toLowerCase();
+  return lower === "short" || lower === "near" || lower === "far" || lower === "rel8" || lower === "rel32";
+}
+
+/** x86-64 Intel memory-operand size/pointer qualifiers on indirect `jmp`/`call`. */
+function isX64IndirectQualifier(token: string): boolean {
+  const lower = token.toLowerCase();
+  return (
+    lower === "qword" ||
+    lower === "dword" ||
+    lower === "word" ||
+    lower === "byte" ||
+    lower === "ptr" ||
+    lower === "rel" ||
+    lower === "far" ||
+    lower === "tbyte" ||
+    lower === "oword"
+  );
+}
+
+function isX64GprName(arch: ArchDescriptor, token: string): boolean {
+  const lower = token.toLowerCase();
+  return (
+    arch.gpr64.indexOf(lower) >= 0 ||
+    arch.gpr32.indexOf(lower) >= 0 ||
+    arch.gpr16.indexOf(lower) >= 0 ||
+    arch.gpr8.indexOf(lower) >= 0 ||
+    arch.gpr8NoRex.indexOf(lower) >= 0
+  );
+}
+
+/** Strips any trailing `; ...` or `// ...` sub-comment from an instruction annotation. */
+function primaryAnnotation(text: string): string {
+  const semi = text.indexOf(";");
+  const slash = text.indexOf("//");
+  let cut = text.length;
+  if (semi >= 0 && semi < cut) cut = semi;
+  if (slash >= 0 && slash < cut) cut = slash;
+  return text.slice(0, cut).trim();
 }
 
 /**
  * The offset a written target names, or -1 when the token names no offset. A bare run
  * is read as hex only when it starts with a digit, so a label such as `ace` stays a
- * label. `0x` may prefix either form.
+ * label. `0x`/`0X` may prefix either form. Values past 16 hex digits or
+ * `Number.MAX_SAFE_INTEGER` are refused (-1) so precision is never silently lost.
  */
 function hexOffset(text: string): number {
   let digits = text;
@@ -118,10 +174,11 @@ function hexOffset(text: string): number {
   } else if (/^[0-9]/.test(text) === false) {
     return -1;
   }
-  if (digits.length === 0 || /^[0-9a-fA-F]+$/.test(digits) === false) {
+  if (digits.length === 0 || digits.length > 16 || /^[0-9a-fA-F]+$/.test(digits) === false) {
     return -1;
   }
-  return parseInt(digits, 16);
+  const value = parseInt(digits, 16);
+  return Number.isSafeInteger(value) ? value : -1;
 }
 
 function tokensOf(text: string): string[] {
@@ -170,8 +227,15 @@ export function readSourceTargets(
   const labels = new Map<string, number>();
   const raw: RawClaim[] = [];
   let annotated = 0;
+  let spanKind: "code" | "data" = "code";
+  let rulerOrigin = 0;
+  let hasRulerOrigin = false;
 
   for (const record of lines) {
+    if (!hasRulerOrigin && record.rulerOffset !== undefined && record.rulerOffset !== null) {
+      rulerOrigin = record.rulerOffset - record.offset;
+      hasRulerOrigin = true;
+    }
     if (record.annotation.length === 0) {
       continue;
     }
@@ -181,7 +245,13 @@ export function readSourceTargets(
     const colon = rest.indexOf(":");
     if (colon > 0) {
       const head = rest.slice(0, colon).trim();
-      if (isLabelName(head)) {
+      const headLower = head.toLowerCase();
+      if (head === "data" || head === "code") {
+        spanKind = head;
+        rest = rest.slice(colon + 1).trim();
+      } else if (headLower === "word-order") {
+        continue;
+      } else if (isLabelName(head)) {
         const seen = labels.get(head);
         if (seen !== undefined && seen !== record.offset) {
           return {
@@ -203,7 +273,12 @@ export function readSourceTargets(
       }
     }
 
-    const tokens = tokensOf(rest);
+    if (spanKind === "data" || record.byteCount === 0) {
+      continue;
+    }
+
+    const primary = primaryAnnotation(rest);
+    const tokens = tokensOf(primary);
     if (tokens.length < 2) {
       continue;
     }
@@ -215,9 +290,8 @@ export function readSourceTargets(
     let targetText = "";
     if (arch.id === "linux-aarch64" && (mnemonic === "cbz" || mnemonic === "cbnz" || mnemonic === "tbz" || mnemonic === "tbnz")) {
       // `cbz x1, done` has the target as operand 1; `tbz x1, #0, done` has it as operand 2.
-      const operandStart = rest.indexOf(tokens[0] as string) + (tokens[0] as string).length;
-      const semi = rest.indexOf(";", operandStart);
-      const operandPart = (semi >= 0 ? rest.slice(operandStart, semi) : rest.slice(operandStart)).trim();
+      const operandStart = primary.indexOf(tokens[0] as string) + (tokens[0] as string).length;
+      const operandPart = primary.slice(operandStart).trim();
       const parts = operandPart.split(",");
       const wantIdx = mnemonic === "tbz" || mnemonic === "tbnz" ? 2 : 1;
       if (parts.length > wantIdx) {
@@ -226,6 +300,9 @@ export function readSourceTargets(
           targetText = chop(subTokens[0] as string);
         }
       }
+    } else if (arch.id === "linux-x86_64" && tokens.length >= 3 && isX64BranchQualifier(chop(tokens[1] as string))) {
+      // Intel/NASM distance qualifiers (`jmp short done`, `jz near 0x10`) precede the target.
+      targetText = chop(tokens[2] as string);
     } else {
       targetText = chop(tokens[1] as string);
     }
@@ -246,6 +323,8 @@ export function readSourceTargets(
         kind: claim.kind,
         targetText: claim.targetText,
         targetOffset: offset,
+        targetKind: "offset",
+        rulerOrigin,
       });
       continue;
     }
@@ -254,6 +333,14 @@ export function readSourceTargets(
     }
     const defined = labels.get(claim.targetText);
     if (defined === undefined) {
+      // Indirect x86-64 `jmp`/`call` operands (`jmp rax`, `call qword [rdi]`) are not direct target labels.
+      if (
+        arch.id === "linux-x86_64" &&
+        (claim.kind === "jmp" || claim.kind === "call") &&
+        (isX64GprName(arch, claim.targetText) || isX64IndirectQualifier(claim.targetText))
+      ) {
+        continue;
+      }
       return {
         ok: false,
         problem: problem(
@@ -275,6 +362,8 @@ export function readSourceTargets(
       kind: claim.kind,
       targetText: claim.targetText,
       targetOffset: defined,
+      targetKind: "label",
+      rulerOrigin,
     });
   }
 
@@ -345,14 +434,17 @@ export function checkSourceTargets(
       );
     }
 
-    if (reaches(insn, claim.kind, claim.targetOffset, callerVa, tailCallOffsets) === false) {
+    if (reaches(insn, claim, callerVa, tailCallOffsets) === false) {
       const actual = insn.branchTarget;
       const isTailCall =
         claim.kind === "jmp" && tailCallOffsets !== null && tailCallOffsets.has(insn.offset);
+      const rulerOrigin = claim.rulerOrigin ?? 0;
       const where =
         (claim.kind === "call" || isTailCall) && callerVa !== null
           ? at(actual) + " in the leaf, " + at(callerVa + actual) + " at the caller VA"
-          : at(actual);
+          : claim.targetKind === "offset" && rulerOrigin !== 0
+            ? at(rulerOrigin + actual)
+            : at(actual);
       return problem(
         "branch-target-mismatch",
         "line " + String(claim.line) + ": " + claim.mnemonic + " " + claim.targetText + " names " +

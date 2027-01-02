@@ -381,7 +381,7 @@ export const USAGE = [
   "                                          verify a whole static ELF64 image",
   "  zero lint-offsets --file <path> [--base <hex>] [--scope <spec>] [--json]",
   "                                          check rulers and branch comments against the bytes",
-  "  zero fmt  --file <path> [--check] [--target <id>] [--fix-sizes [--profile <id>] [--require-padded]]",
+  "  zero fmt  --file <path> [--check] [--target <id>] [--no-decode] [--fix-sizes [--profile <id>] [--require-padded]]",
   "                                          rewrite a hex source in canonical form (with --fix-sizes: recompute wasm sizes, verify, and format)",
   "  zero lint --file <path> [--base <hex>] [--scope <spec>] [--json]",
   "                                          check rulers, branches, comments, and encodings",

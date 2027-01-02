@@ -113,7 +113,7 @@ test("a `word-order: le32` declaration stores each 8-digit token little-endian",
   }
 });
 
-test("a bad or conflicting word order names the line", () => {
+test("word-order supports le16, le32, le64, and scoped switching while refusing unknown values", () => {
   const unknown = parseHexInput("# one\n# word-order: big\n31 c0\n");
   assert.equal(unknown.ok, false);
   if (unknown.ok === false) {
@@ -122,11 +122,16 @@ test("a bad or conflicting word order names the line", () => {
     assert.match(unknown.error.message, /word-order: le32/);
   }
 
-  const conflicting = parseHexInput("# word-order: le32\n# word-order: bytes\n31 c0\n");
-  assert.equal(conflicting.ok, false);
-  if (conflicting.ok === false) {
-    assert.equal(conflicting.error.code, "bad-word-order");
-    assert.equal(conflicting.error.line, 2);
+  // Scoped word-order switches from the declaration line forward.
+  const scoped = parseHexInput(
+    "# word-order: le32\n0000: 04030201\n# word-order: le16\n0004: 0605\n# word-order: le64\n0006: 0e0d0c0b0a090807\n# word-order: bytes\n000e: 31 c0\n",
+  );
+  assert.equal(scoped.ok, true, scoped.ok === false ? scoped.error.message : "");
+  if (scoped.ok) {
+    assert.deepEqual(
+      scoped.bytes,
+      [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x31, 0xc0],
+    );
   }
 
   const badWord = parseHexInput("# word-order: le32\n\nd503\n");
@@ -135,6 +140,22 @@ test("a bad or conflicting word order names the line", () => {
     assert.equal(badWord.error.code, "bad-word");
     assert.equal(badWord.error.line, 3);
     assert.match(badWord.error.message, /8 hex digits/);
+  }
+
+  const badLe16 = parseHexInput("# word-order: le16\n01020304\n");
+  assert.equal(badLe16.ok, false);
+  if (badLe16.ok === false) {
+    assert.equal(badLe16.error.code, "bad-word");
+    assert.equal(badLe16.error.line, 2);
+    assert.match(badLe16.error.message, /4 hex digits/);
+  }
+
+  const badLe64 = parseHexInput("# word-order: le64\n01020304\n");
+  assert.equal(badLe64.ok, false);
+  if (badLe64.ok === false) {
+    assert.equal(badLe64.error.code, "bad-word");
+    assert.equal(badLe64.error.line, 2);
+    assert.match(badLe64.error.message, /16 hex digits/);
   }
 });
 

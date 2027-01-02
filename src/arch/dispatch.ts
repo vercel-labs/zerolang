@@ -153,8 +153,8 @@ const ARM64_COND_MNEMONICS: readonly string[] = [
 
 export function transferKindForArch(arch: ArchDescriptor, mnemonic: string): string {
   if (arch.id === "linux-x86_64") {
-    if (mnemonic === "jmp") return "jmp";
-    if (mnemonic === "call") return "call";
+    if (mnemonic === "jmp" || mnemonic === "jmpq") return "jmp";
+    if (mnemonic === "call" || mnemonic === "callq") return "call";
     if (X64_JCC_MNEMONICS.indexOf(mnemonic) >= 0) return "cond";
   }
   if (arch.id === "linux-aarch64") {
