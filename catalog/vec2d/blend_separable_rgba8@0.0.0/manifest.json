@@ -376,10 +376,13 @@
       "files": {
         "intent.md": "sha256:c076226ef22bf89c1454fddff7cba287396e5832cfe95019f9552b0191c171a0",
         "wasm32/code.hex": "sha256:c0d78d6260506c9510f9a24268c0d74ce64b8dd2b8c25f1cbcb7375d93801aef",
+        "wasm32/proof.json": "sha256:025db6957a743cff22235ca086d0092c0db952ef673077dffe6ce15863500544",
+        "wasm32/spec.json": "sha256:ca06ffc04aeb89c7617efe31c2a92842a4463f1e0fba68436888730ab92580a8",
         "wasm32/tests/public.json": "sha256:08a2431aaf4f86ac31a33a20785af194474ff27f019e6695999dd5ec8e517879"
       },
-      "bundle_digest": "sha256:365e31a0c570b8b9e7a331fa137180fe5f011312d329c60648148c07f14cfc20",
-      "tests_digest": "sha256:3ffe0c65422d94d126f29a81dcae433029ec2ecfef2dfde4e4429979cd0b454f"
+      "bundle_digest": "sha256:7274a5daba95bba4a3a34bae04fdbd2749906478113032e4f203f095087fd1ea",
+      "tests_digest": "sha256:3ffe0c65422d94d126f29a81dcae433029ec2ecfef2dfde4e4429979cd0b454f",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): rc in {-1, 0}, universal Normal blend (mode=0, opaque src alpha=255) witness over all 2^24 src RGB and all 2^32 dst RGBA -> dst=[src.rgb, 255], and 4-loop termination."
     }
   }
 }
