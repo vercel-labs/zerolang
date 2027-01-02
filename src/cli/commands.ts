@@ -219,6 +219,7 @@ import {
   type ElfLayout,
 } from "../verify/elf.ts";
 import { verifyElfAgainstProject } from "../verify/elf-project.ts";
+import { codeVaForRange, extractElfRoRegions, type JumpTableContext } from "../verify/jump-tables.ts";
 import {
   allowedSyscallOffsetsByRange,
   type AllowedRangeSyscalls,
@@ -1961,7 +1962,7 @@ function observeCommand(args: Args): number {
       allowed_edges: record.allowed_edges.slice(),
     };
     if (record.kind === "data") {
-      range.kind = "data";
+      spec.kind = "data";
     }
     if (record.bundle !== undefined) {
       spec.catalog = {
@@ -2036,7 +2037,7 @@ function observeCommand(args: Args): number {
   /* The state before every instruction is a large answer for a large range, so it is
    * reported when it is asked for. The boundaries above are always reported. */
   if (hasFlag(args, "flow")) {
-    emit(JSON.stringify({ ...report, flow: rangeFlow(revision.app, acceptedRanges, acceptedProfile, range, bytes) }, null, 2));
+    emit(JSON.stringify({ ...report, flow: rangeFlow(revision.app, acceptedRanges, acceptedProfile, range, bytes, project.file.allowed_syscalls) }, null, 2));
     return EXIT_OK;
   }
   emit(JSON.stringify(report, null, 2));
@@ -2054,7 +2055,8 @@ type InstructionLine = {
 
 /**
  * The verifier's state before every instruction of one range, or the reason there is
- * none. The project's profile and placement targets are the ones `test` verifies with.
+ * none. The project's profile, placement targets, verified ELF read-only regions, and
+ * proved standalone syscalls are the ones `verify` and `test` verify with.
  */
 function rangeFlow(
   app: readonly number[],
@@ -2062,7 +2064,16 @@ function rangeFlow(
   profile: LeafProfile,
   range: RangeRecord,
   bytes: readonly number[],
+  projectAllowedSyscalls?: readonly string[],
 ): { ok: true; steps: { offset: number; state: FlowSummary }[] } | { ok: false; code: string; message: string; offset: number | null } {
+  if (range.kind === "data") {
+    return {
+      ok: false,
+      code: "data-range",
+      message: "range " + range.range_id + " holds non-executable data, not code",
+      offset: null,
+    };
+  }
   for (const spec of ranges) {
     if (spec.range_id === range.range_id && spec.catalog !== undefined) {
       return {
@@ -2082,11 +2093,103 @@ function rangeFlow(
   if (callerVaRes.ok === false) {
     return { ok: false, code: callerVaRes.code, message: callerVaRes.message, offset: range.file_offset };
   }
-  const report = leafFlow(bytes, profile, null, {
-    callerRangeId: range.range_id,
-    callerVa: callerVaRes.vaddr,
-    targets: placed.targets,
-  });
+  let jumpTableCtx: JumpTableContext | null = null;
+  let rangeAllowedSyscalls: AllowedRangeSyscalls | null = null;
+  if (hasElfMagic(app)) {
+    const inspectedEnv = inspectImageEnvelope(app);
+    const authoredForElf: AuthoredRange[] = [];
+    const catalogForElf: CatalogRange[] = [];
+    const dataRanges: DataRange[] = [];
+    const pinnedForElf: string[] = [];
+    let allCatalogResolved = true;
+    for (const spec of ranges) {
+      if (spec.kind === "data") {
+        dataRanges.push({
+          range_id: spec.range_id,
+          file_offset: spec.file_offset,
+          capacity: spec.capacity,
+          used_length: spec.used_length,
+        });
+        continue;
+      }
+      authoredForElf.push({
+        range_id: spec.range_id,
+        file_offset: spec.file_offset,
+        capacity: spec.capacity,
+        used_length: spec.used_length,
+        allowed_edges: spec.allowed_edges,
+      });
+      if (spec.catalog !== undefined) {
+        const resolved = resolveBundle(spec.catalog);
+        if (resolved.ok === false) {
+          allCatalogResolved = false;
+          break;
+        }
+        catalogForElf.push({
+          range_id: spec.range_id,
+          file_offset: spec.file_offset,
+          capacity: spec.capacity,
+          used_length: spec.used_length,
+          verification_mode: resolved.contract.verification_mode,
+          side_effect_class: resolved.contract.memory.side_effect_class,
+        });
+        pinnedForElf.push(spec.range_id);
+      }
+    }
+    if (allCatalogResolved) {
+      const elfArch = archById(profile.target) ?? DEFAULT_ARCH;
+      const elfLayout: ElfLayout = inspectedEnv.kind === "pinned" ? "envelope" : "standalone";
+      const elfVerdict = verifyElf(app, {
+        ranges: authoredForElf,
+        catalog: catalogForElf,
+        dataRanges,
+        pinnedCatalog: pinnedForElf,
+        layout: elfLayout,
+        arch: elfArch,
+        profile,
+        allowedSyscalls: projectAllowedSyscalls,
+      });
+      if (elfVerdict.ok) {
+        const rangeCodeVa = codeVaForRange(elfVerdict.elf.segments, range.file_offset, bytes.length);
+        if (rangeCodeVa !== null) {
+          const roRegions = extractElfRoRegions(app, elfVerdict.elf.segments);
+          if (roRegions.length > 0) {
+            jumpTableCtx = { codeVa: rangeCodeVa, roRegions, isPie: elfVerdict.elf.type === 3 };
+          }
+        }
+        if (
+          elfLayout === "standalone" &&
+          projectAllowedSyscalls !== undefined &&
+          projectAllowedSyscalls.length > 0
+        ) {
+          const syscallRanges: SyscallOffsetRange[] = [];
+          for (const spec of ranges) {
+            if (spec.kind === "data") continue;
+            syscallRanges.push({
+              range_id: spec.range_id,
+              file_offset: spec.file_offset,
+              used_length: spec.used_length,
+            });
+          }
+          const byRange = allowedSyscallOffsetsByRange(syscallRanges, elfVerdict.syscalls);
+          rangeAllowedSyscalls = byRange.get(range.range_id) ?? null;
+        }
+      }
+    }
+  }
+  const report = leafFlow(
+    bytes,
+    profile,
+    null,
+    {
+      callerRangeId: range.range_id,
+      callerVa: callerVaRes.vaddr,
+      targets: placed.targets,
+    },
+    jumpTableCtx,
+    null,
+    rangeAllowedSyscalls,
+  );
   if (report.ok === false) {
     return { ok: false, code: report.code, message: report.message, offset: report.offset };
   }

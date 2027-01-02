@@ -52,6 +52,23 @@ import {
 import type { ProofPathArm } from "./attestation.ts";
 import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
 import {
+  MAX_ACYCLIC_STEPS,
+  MAX_EXEC_TERM_CHARS,
+  MAX_JT_ARMS,
+  MAX_MERGED_FRONTIER_STATES,
+  MAX_PATH_STATES,
+  MAX_TOTAL_SMT_CHARS,
+  MAX_VC_CHARS,
+  RO_TABLE_BYTE_PIN_THRESHOLD,
+  analyzeAcyclicCfg,
+  buildBalancedIteBvTable,
+  buildCompactIteFromGuards,
+  commonRefPrefixLen,
+  commonStringPrefixLen,
+  isTrivialTwoWayTautology,
+  tryHoistGuardedMemStore,
+} from "./cfg-merge.ts";
+import {
   computeCutpointSccs,
   type CalleeExpectedInputBinding,
   type SmtVc,
@@ -63,12 +80,8 @@ import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecR
 const ABI_PARAM_REGS: readonly string[] = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"];
 const ABI_RET_REGS: readonly string[] = ["x0", "x1"];
 
-const MAX_ACYCLIC_STEPS = 256;
-const MAX_PATH_STATES = 64;
 const MAX_TERM_CHARS = 262_144;
 const MAX_TERM_CHARS_VEC = 8_388_608;
-const MAX_VC_CHARS = 1_048_576;
-const MAX_TOTAL_SMT_CHARS = 8_388_608;
 const MAX_SPLIT_PARTS = 128;
 const MAX_SPLIT_TOTAL_LINES = 65_536;
 const MAX_SPLIT_TOTAL_CHARS = 16_777_216;
@@ -237,9 +250,28 @@ type RecordedArm64ArmPrefix = {
   pathSnapshot: string[];
 };
 
-const MAX_ARM64_JT_ARMS = 64;
+const MAX_ARM64_JT_ARMS = MAX_JT_ARMS;
 const MAX_ARM64_JT_SITES = 64;
 const MAX_ARM64_JT_PINNED_BYTES = 4096;
+
+type Arm64RoTableLemmaSpec = {
+  va: number;
+  byteLen: number;
+  entrySize: number;
+  entryFnName: string | null;
+  byteFnName: string;
+  byteFnDef: string;
+  byteFnUsed: { used: boolean };
+};
+
+type Arm64MergedBranchWitness = {
+  insns: number[];
+  arms: ProofPathArm[];
+  decls: string[];
+  defs: string[];
+  rodataLemmas: string[];
+  path: string[];
+};
 
 type RecordedArm64JumpTableCheck = {
   jmpOffset: number;
@@ -247,6 +279,7 @@ type RecordedArm64JumpTableCheck = {
   allowedTargetVas: readonly string[];
   declCount: number;
   defCount: number;
+  roLemmaCount: number;
   pathSnapshot: string[];
 };
 
@@ -277,6 +310,9 @@ type Arm64SymState = {
   spAlignChecks: RecordedArm64SpAlign[];
   retChecks: RecordedArm64RetCheck[];
   jumpTableChecks: RecordedArm64JumpTableCheck[];
+  roTableLemmas: readonly Arm64RoTableLemmaSpec[] | null;
+  rodataLemmas: string[];
+  isPie: boolean;
   visitedInsns: number[];
   takenArms: ProofPathArm[];
   armPrefixes: RecordedArm64ArmPrefix[];
@@ -400,6 +436,9 @@ function cloneState(st: Arm64SymState): Arm64SymState {
     spAlignChecks: st.spAlignChecks.slice(),
     retChecks: st.retChecks.slice(),
     jumpTableChecks: st.jumpTableChecks.slice(),
+    roTableLemmas: st.roTableLemmas,
+    rodataLemmas: st.rodataLemmas.slice(),
+    isPie: st.isPie,
     visitedInsns: st.visitedInsns.slice(),
     takenArms: st.takenArms.slice(),
     armPrefixes: st.armPrefixes.slice(),
@@ -468,6 +507,9 @@ function freshState(
       spAlignChecks: [],
       retChecks: [],
       jumpTableChecks: [],
+      roTableLemmas: null,
+      rodataLemmas: [],
+      isPie: false,
       visitedInsns: [],
       takenArms: [],
       armPrefixes: [],
@@ -724,9 +766,57 @@ function loadMem(mem: string, addr: string, width: number): string {
   return "(concat " + bytes.join(" ") + ")";
 }
 
+function attachArm64RoTableLemmas(st: Arm64SymState, addr: string, width: number): void {
+  const specs = st.roTableLemmas;
+  if (specs === null) return;
+  const boundAddr = bindBv(st, 64, addr);
+  for (let i = 0; i < specs.length; i++) {
+    const tbl = specs[i] as Arm64RoTableLemmaSpec;
+    const tLo = arm64RelocVaExpr(tbl.va, st.isPie);
+    const tHi = arm64RelocVaExpr(tbl.va + tbl.byteLen, st.isPie);
+    const endAddr = "(bvadd " + boundAddr + " " + bv64Int(width) + ")";
+    const noWrap = "(bvuge " + endAddr + " " + boundAddr + ")";
+    const off = "(bvsub " + boundAddr + " " + tLo + ")";
+    if (tbl.entryFnName !== null && width === tbl.entrySize && (width === 4 || width === 8)) {
+      const shift = width === 4 ? 2 : 3;
+      const alignHi = width === 4 ? "1" : "2";
+      const alignZero = width === 4 ? "#b00" : "#b000";
+      const aligned = "(= ((_ extract " + alignHi + " 0) " + off + ") " + alignZero + ")";
+      const cond =
+        "(and " + noWrap + " (bvuge " + boundAddr + " " + tLo + ") (bvule " + endAddr + " " + tHi +
+        ") " + aligned + ")";
+      const idxExpr = "(bvlshr " + off + " " + bv64Int(shift) + ")";
+      const s0Load = loadMem("s0_mem", boundAddr, width);
+      const lemma = "(=> " + cond + " (= " + s0Load + " (" + tbl.entryFnName + " " + idxExpr + ")))";
+      st.rodataLemmas.push(lemma);
+      chargeChars(st.termBudget, lemma.length);
+      // Fallback byte lemmas for unaligned 4-/8-byte reads overlapping `[tLo, tHi)`.
+      tbl.byteFnUsed.used = true;
+      const notAligned = "(not " + aligned + ")";
+      for (let b = 0; b < width; b++) {
+        const ab = b === 0 ? boundAddr : "(bvadd " + boundAddr + " " + bv64Int(b) + ")";
+        const bCond = "(and " + notAligned + " (bvuge " + ab + " " + tLo + ") (bvult " + ab + " " + tHi + "))";
+        const bLemma = "(=> " + bCond + " (= (select s0_mem " + ab + ") (" + tbl.byteFnName + " (bvsub " + ab + " " + tLo + "))))";
+        st.rodataLemmas.push(bLemma);
+        chargeChars(st.termBudget, bLemma.length);
+      }
+    } else {
+      tbl.byteFnUsed.used = true;
+      for (let b = 0; b < width; b++) {
+        const ab = b === 0 ? boundAddr : "(bvadd " + boundAddr + " " + bv64Int(b) + ")";
+        const cond = "(and (bvuge " + ab + " " + tLo + ") (bvult " + ab + " " + tHi + "))";
+        const lemma = "(=> " + cond + " (= (select s0_mem " + ab + ") (" + tbl.byteFnName + " (bvsub " + ab + " " + tLo + "))))";
+        st.rodataLemmas.push(lemma);
+        chargeChars(st.termBudget, lemma.length);
+      }
+    }
+  }
+}
+
 /** Tracked instruction memory read: records bounds obligation without introducing extra address indirection. */
 function loadMemTracked(st: Arm64SymState, mem: string, addr: string, width: number): string {
   recordArm64MemAccess(st, addr, width, false, 1);
+  if (st.roTableLemmas !== null) attachArm64RoTableLemmas(st, addr, width);
   return loadMem(mem, addr, width);
 }
 
@@ -1812,6 +1902,7 @@ function stepBranchSystem(
           allowedTargetVas: allowedVas,
           declCount: st.decls.length,
           defCount: st.defs.length,
+          roLemmaCount: st.rodataLemmas.length,
           pathSnapshot: st.path.slice(),
         });
         const nextStates: Arm64SymState[] = [];
@@ -4406,6 +4497,337 @@ function buildBindings(
   return { ok: true, paramBindings, retBindings, retExprs };
 }
 
+function arm64StaticSuccs(
+  off: number,
+  insnMap: Map<number, DecodedInsn>,
+  fragmentExits: ReadonlySet<number>,
+  calleeCtx: Arm64CalleeExecCtx | null,
+  jtCtx: Arm64SmtJumpTableCtx | null,
+): number[] {
+  const ins = insnMap.get(off);
+  if (ins === undefined) return [];
+  const nextOff = off + 4;
+  if (ins.branchKind === "ret") return [];
+  if (ins.branchKind === "jmp") {
+    if (ins.branchTarget !== null) {
+      if (fragmentExits.has(ins.branchTarget)) return [];
+      if (calleeCtx !== null && !insnMap.has(ins.branchTarget)) {
+        const summary = calleeCtx.byTarget.get(ins.branchTarget);
+        if (summary !== undefined && summary.tailCall === true) return [];
+      }
+      return [ins.branchTarget];
+    }
+    const tbl = jtCtx?.tablesByJmpOffset.get(off);
+    if (tbl !== undefined) {
+      const seen = new Set<number>();
+      const out: number[] = [];
+      for (let k = 0; k < tbl.targetOffsets.length; k++) {
+        const tg = tbl.targetOffsets[k] as number;
+        if (!seen.has(tg)) {
+          seen.add(tg);
+          out.push(tg);
+        }
+      }
+      return out;
+    }
+    return [];
+  }
+  if (ins.branchKind === "jcc") {
+    const out: number[] = [];
+    if (!fragmentExits.has(nextOff)) out.push(nextOff);
+    if (ins.branchTarget !== null && ins.branchTarget !== nextOff && !fragmentExits.has(ins.branchTarget)) {
+      out.push(ins.branchTarget);
+    }
+    return out;
+  }
+  return fragmentExits.has(nextOff) ? [] : [nextOff];
+}
+
+function mergeArm64StateGroup(
+  states: readonly Arm64SymState[],
+  witnessSink: Arm64MergedBranchWitness[],
+): { ok: true; state: Arm64SymState } | { ok: false; code: string; message: string } {
+  if (states.length === 1) return { ok: true, state: states[0] as Arm64SymState };
+  const k = states.length;
+  const first = states[0] as Arm64SymState;
+  const paths: (readonly string[])[] = [];
+  for (let i = 0; i < k; i++) paths.push((states[i] as Arm64SymState).path);
+  const commonPathLen = commonStringPrefixLen(paths);
+  const commonPath = first.path.slice(0, commonPathLen);
+
+  const declSet = new Set<string>();
+  const mergedDecls: string[] = [];
+  const defSet = new Set<string>();
+  const mergedDefs: string[] = [];
+  const roSet = new Set<string>();
+  const mergedRo: string[] = [];
+  const mergedCache = new Map<string, string>();
+  for (let i = 0; i < k; i++) {
+    const s = states[i] as Arm64SymState;
+    for (let j = 0; j < s.decls.length; j++) {
+      const d = s.decls[j] as string;
+      if (!declSet.has(d)) {
+        declSet.add(d);
+        mergedDecls.push(d);
+      }
+    }
+    for (let j = 0; j < s.defs.length; j++) {
+      const d = s.defs[j] as string;
+      if (!defSet.has(d)) {
+        defSet.add(d);
+        mergedDefs.push(d);
+      }
+    }
+    for (let j = 0; j < s.rodataLemmas.length; j++) {
+      const l = s.rodataLemmas[j] as string;
+      if (!roSet.has(l)) {
+        roSet.add(l);
+        mergedRo.push(l);
+      }
+    }
+    for (const [ck, cv] of s.termCache.entries()) {
+      if (!mergedCache.has(ck)) mergedCache.set(ck, cv);
+    }
+  }
+
+  const merged = cloneState(first);
+  merged.decls = mergedDecls;
+  merged.defs = mergedDefs;
+  merged.rodataLemmas = mergedRo;
+  merged.termCache = mergedCache;
+  merged.path = commonPath.slice();
+
+  const guards: string[] = [];
+  const rems: (readonly string[])[] = [];
+  let anyEmptyRem = false;
+  for (let i = 0; i < k; i++) {
+    const rem = (states[i] as Arm64SymState).path.slice(commonPathLen);
+    rems.push(rem);
+    if (rem.length === 0) {
+      anyEmptyRem = true;
+      guards.push("true");
+    } else if (rem.length === 1) {
+      guards.push(bindBool(merged, rem[0] as string));
+    } else {
+      guards.push(bindBool(merged, "(and " + rem.join(" ") + ")"));
+    }
+  }
+  if (!anyEmptyRem) {
+    if (k === 2 && isTrivialTwoWayTautology(rems[0] as readonly string[], rems[1] as readonly string[])) {
+      // `c ∨ ¬c` simplifies to `true`; keep `commonPath` unchanged.
+    } else {
+      merged.path.push(bindBool(merged, "(or " + guards.join(" ") + ")"));
+    }
+  }
+
+  // Merge GPRs, NEON vectors, memory array, and PSTATE NZCV flags.
+  for (let r = 0; r < ARM64_REG64.length; r++) {
+    const reg = ARM64_REG64[r] as string;
+    if (ARM64_FORBIDDEN_REGS.indexOf(reg) >= 0) continue;
+    const vals: string[] = [];
+    for (let i = 0; i < k; i++) vals.push((states[i] as Arm64SymState).regs.get(reg) as string);
+    const iteRes = buildCompactIteFromGuards(guards, vals);
+    merged.regs.set(reg, iteRes.allSame ? iteRes.value : bindBv(merged, 64, iteRes.expr));
+  }
+  if (merged.vecs !== null) {
+    for (let v = 0; v < ARM64_REG_V.length; v++) {
+      const vn = ARM64_REG_V[v] as string;
+      const vals: string[] = [];
+      for (let i = 0; i < k; i++) vals.push(((states[i] as Arm64SymState).vecs as Map<string, string>).get(vn) as string);
+      const iteRes = buildCompactIteFromGuards(guards, vals);
+      merged.vecs.set(vn, iteRes.allSame ? iteRes.value : bindBv(merged, 128, iteRes.expr));
+    }
+  }
+  {
+    const memVals: string[] = [];
+    for (let i = 0; i < k; i++) memVals.push((states[i] as Arm64SymState).mem);
+    const iteRes = buildCompactIteFromGuards(guards, memVals);
+    if (iteRes.allSame) {
+      merged.mem = iteRes.value;
+    } else {
+      let hoistedMem: string | null = null;
+      if (k === 2) {
+        const defMap = new Map<string, string>();
+        for (let di = 0; di < merged.defs.length; di++) {
+          const d = merged.defs[di] as string;
+          if (!d.startsWith("(= m_") || !d.endsWith(")")) continue;
+          const sp = d.indexOf(" ", 3);
+          if (sp > 3) defMap.set(d.slice(3, sp), d.slice(sp + 1, d.length - 1));
+        }
+        const hoisted = tryHoistGuardedMemStore(
+          guards[0] as string,
+          memVals[0] as string,
+          memVals[1] as string,
+          (sym) => defMap.get(sym),
+          (expr) => bindMem(merged, expr),
+        );
+        if (hoisted.matched) hoistedMem = hoisted.mem;
+      }
+      merged.mem = hoistedMem !== null ? hoistedMem : bindMem(merged, iteRes.expr);
+    }
+  }
+  const mergeFlag = (pick: (s: Arm64SymState) => string): string => {
+    const vals: string[] = [];
+    for (let i = 0; i < k; i++) vals.push(pick(states[i] as Arm64SymState));
+    const iteRes = buildCompactIteFromGuards(guards, vals);
+    return iteRes.allSame ? iteRes.value : bindBool(merged, iteRes.expr);
+  };
+  merged.nf = mergeFlag((s) => s.nf);
+  merged.zf = mergeFlag((s) => s.zf);
+  merged.cf = mergeFlag((s) => s.cf);
+  merged.vf = mergeFlag((s) => s.vf);
+
+  const declEnd = merged.decls.length;
+  const defEnd = merged.defs.length;
+  const roEnd = merged.rodataLemmas.length;
+
+  const memLists: (readonly RecordedArm64MemAccess[])[] = [];
+  for (let i = 0; i < k; i++) memLists.push((states[i] as Arm64SymState).memAccesses);
+  const commonMemLen = commonRefPrefixLen(memLists);
+  merged.memAccesses = first.memAccesses.slice(0, commonMemLen);
+  const seenMemAcc = new Set<RecordedArm64MemAccess>(merged.memAccesses);
+  for (let i = 0; i < k; i++) {
+    const arr = (states[i] as Arm64SymState).memAccesses;
+    for (let j = commonMemLen; j < arr.length; j++) {
+      const acc = arr[j] as RecordedArm64MemAccess;
+      if (seenMemAcc.has(acc)) continue;
+      seenMemAcc.add(acc);
+      merged.memAccesses.push({ ...acc, declCount: declEnd, defCount: defEnd });
+    }
+  }
+
+  const spLists: (readonly RecordedArm64SpAlign[])[] = [];
+  for (let i = 0; i < k; i++) spLists.push((states[i] as Arm64SymState).spAlignChecks);
+  const commonSpLen = commonRefPrefixLen(spLists);
+  merged.spAlignChecks = first.spAlignChecks.slice(0, commonSpLen);
+  const seenSp = new Set<RecordedArm64SpAlign>(merged.spAlignChecks);
+  for (let i = 0; i < k; i++) {
+    const arr = (states[i] as Arm64SymState).spAlignChecks;
+    for (let j = commonSpLen; j < arr.length; j++) {
+      const sc = arr[j] as RecordedArm64SpAlign;
+      if (seenSp.has(sc)) continue;
+      seenSp.add(sc);
+      merged.spAlignChecks.push({ ...sc, declCount: declEnd, defCount: defEnd });
+    }
+  }
+
+  const retLists: (readonly RecordedArm64RetCheck[])[] = [];
+  for (let i = 0; i < k; i++) retLists.push((states[i] as Arm64SymState).retChecks);
+  const commonRetLen = commonRefPrefixLen(retLists);
+  merged.retChecks = first.retChecks.slice(0, commonRetLen);
+  const seenRet = new Set<RecordedArm64RetCheck>(merged.retChecks);
+  for (let i = 0; i < k; i++) {
+    const arr = (states[i] as Arm64SymState).retChecks;
+    for (let j = commonRetLen; j < arr.length; j++) {
+      const rc = arr[j] as RecordedArm64RetCheck;
+      if (seenRet.has(rc)) continue;
+      seenRet.add(rc);
+      merged.retChecks.push({ ...rc, declCount: declEnd, defCount: defEnd });
+    }
+  }
+
+  const jtLists: (readonly RecordedArm64JumpTableCheck[])[] = [];
+  for (let i = 0; i < k; i++) jtLists.push((states[i] as Arm64SymState).jumpTableChecks);
+  const commonJtLen = commonRefPrefixLen(jtLists);
+  merged.jumpTableChecks = first.jumpTableChecks.slice(0, commonJtLen);
+  const seenJt = new Set<RecordedArm64JumpTableCheck>(merged.jumpTableChecks);
+  for (let i = 0; i < k; i++) {
+    const arr = (states[i] as Arm64SymState).jumpTableChecks;
+    for (let j = commonJtLen; j < arr.length; j++) {
+      const jc = arr[j] as RecordedArm64JumpTableCheck;
+      if (seenJt.has(jc)) continue;
+      seenJt.add(jc);
+      merged.jumpTableChecks.push({ ...jc, declCount: declEnd, defCount: defEnd, roLemmaCount: roEnd });
+    }
+  }
+
+  const apLists: (readonly RecordedArm64ArmPrefix[])[] = [];
+  for (let i = 0; i < k; i++) apLists.push((states[i] as Arm64SymState).armPrefixes);
+  const commonApLen = commonRefPrefixLen(apLists);
+  merged.armPrefixes = first.armPrefixes.slice(0, commonApLen);
+  const seenAp = new Set<RecordedArm64ArmPrefix>(merged.armPrefixes);
+  for (let i = 0; i < k; i++) {
+    const arr = (states[i] as Arm64SymState).armPrefixes;
+    for (let j = commonApLen; j < arr.length; j++) {
+      const ap = arr[j] as RecordedArm64ArmPrefix;
+      if (seenAp.has(ap)) continue;
+      seenAp.add(ap);
+      merged.armPrefixes.push({ ...ap, declCount: declEnd, defCount: defEnd });
+    }
+  }
+
+  const insnLists: (readonly number[])[] = [];
+  const armLists: (readonly ProofPathArm[])[] = [];
+  for (let i = 0; i < k; i++) {
+    insnLists.push((states[i] as Arm64SymState).visitedInsns);
+    armLists.push((states[i] as Arm64SymState).takenArms);
+  }
+  const commonInsnsLen = commonRefPrefixLen(insnLists);
+  const commonArmsLen = commonRefPrefixLen(armLists);
+  merged.visitedInsns = first.visitedInsns.slice(0, commonInsnsLen);
+  merged.takenArms = first.takenArms.slice(0, commonArmsLen);
+  for (let i = 0; i < k; i++) {
+    const s = states[i] as Arm64SymState;
+    const bInsns = s.visitedInsns.slice(commonInsnsLen);
+    const bArms = s.takenArms.slice(commonArmsLen);
+    if (!s.overApproximated && (bInsns.length > 0 || bArms.length > 0)) {
+      witnessSink.push({
+        insns: bInsns,
+        arms: bArms,
+        decls: s.decls.slice(),
+        defs: s.defs.slice(),
+        rodataLemmas: s.rodataLemmas.slice(),
+        path: s.path.slice(),
+      });
+    } else if (s.overApproximated) {
+      for (let ai = 0; ai < bArms.length; ai++) merged.approxArms.push(bArms[ai]!);
+      for (let ai = 0; ai < s.approxArms.length; ai++) merged.approxArms.push(s.approxArms[ai]!);
+    }
+  }
+
+  if (merged.termBudget.remaining < 0) {
+    return {
+      ok: false,
+      code: "prove-term-budget",
+      message: `symbolic term size exceeded budget during ARM64 CFG join-point merge`,
+    };
+  }
+  return { ok: true, state: merged };
+}
+
+function mergeArm64Bucket(
+  states: readonly Arm64SymState[],
+  witnessSink: Arm64MergedBranchWitness[],
+): { ok: true; merged: Arm64SymState[] } | { ok: false; code: string; message: string } {
+  if (states.length <= 1) return { ok: true, merged: states.slice() };
+  const byKey = new Map<string, Arm64SymState[]>();
+  const keyOrder: string[] = [];
+  for (let i = 0; i < states.length; i++) {
+    const s = states[i] as Arm64SymState;
+    const key = s.overApproximated
+      ? "approx:" + String(i)
+      : (s.vecs !== null ? "1" : "0") + ":" +
+        s.pac.key + ":" + s.pac.signedSym + ":" + s.pac.origX30 + ":" + s.pac.origSp + ":" +
+        (s.allowFp === true ? "1" : "0") + ":" + (s.fpRoundingMode ?? "");
+    let grp = byKey.get(key);
+    if (grp === undefined) {
+      grp = [s];
+      byKey.set(key, grp);
+      keyOrder.push(key);
+    } else {
+      grp.push(s);
+    }
+  }
+  const out: Arm64SymState[] = [];
+  for (let i = 0; i < keyOrder.length; i++) {
+    const grp = byKey.get(keyOrder[i] as string) as Arm64SymState[];
+    const res = mergeArm64StateGroup(grp, witnessSink);
+    if (!res.ok) return res;
+    out.push(res.state);
+  }
+  return { ok: true, merged: out };
+}
+
 function runAcyclic(
   insnMap: Map<number, DecodedInsn>,
   codeBytes: readonly number[],
@@ -4414,11 +4836,161 @@ function runAcyclic(
   fragmentExits: ReadonlySet<number> = new Set<number>(),
   calleeCtx: Arm64CalleeExecCtx | null = null,
   jtCtx: Arm64SmtJumpTableCtx | null = null,
-): { ok: true; exits: Arm64SymState[]; unconditionalInsns: number[] } | { ok: false; code: string; message: string } {
+):
+  | {
+      ok: true;
+      exits: Arm64SymState[];
+      unconditionalInsns: number[];
+      mergedBranchWitnesses: Arm64MergedBranchWitness[];
+    }
+  | { ok: false; code: string; message: string } {
   const codeLen = codeBytes.length;
+  const unconditionalInsns: number[] = [];
+  const mergedBranchWitnesses: Arm64MergedBranchWitness[] = [];
+
+  if (start.loc.kind === "at") {
+    const dag = analyzeAcyclicCfg(
+      start.loc.offset,
+      (off) => arm64StaticSuccs(off, insnMap, fragmentExits, calleeCtx, jtCtx),
+      (off) => stopOffsets.has(off) || fragmentExits.has(off),
+      MAX_PATH_STATES,
+    );
+    if (dag.isDag && dag.pathCount > MAX_PATH_STATES) {
+      const rankOf = dag.topoRank;
+      const buckets = new Map<number, { states: Arm64SymState[]; maxSteps: number }>();
+      const stopBuckets = new Map<number, Arm64SymState[]>();
+      const returnedBucket: Arm64SymState[] = [];
+      buckets.set(start.loc.offset, { states: [cloneState(start)], maxSteps: 0 });
+      let queuedStates = 1;
+
+      while (buckets.size > 0) {
+        let bestOff = -1;
+        let bestRank = Number.POSITIVE_INFINITY;
+        for (const off of buckets.keys()) {
+          const r = rankOf.get(off) ?? Number.POSITIVE_INFINITY;
+          if (r < bestRank) {
+            bestRank = r;
+            bestOff = off;
+          }
+        }
+        const entry = buckets.get(bestOff) as { states: Arm64SymState[]; maxSteps: number };
+        buckets.delete(bestOff);
+        queuedStates -= entry.states.length;
+
+        const mergedRes = mergeArm64Bucket(entry.states, mergedBranchWitnesses);
+        if (!mergedRes.ok) return mergedRes;
+        const activeList = mergedRes.merged;
+
+        for (let ai = 0; ai < activeList.length; ai++) {
+          const st = activeList[ai] as Arm64SymState;
+          const off = bestOff;
+          if (off < 0 || off >= codeLen || (off & 3) !== 0) {
+            return {
+              ok: false,
+              code: "prove-invalid-target",
+              message: `execution target ${String(off)} is outside routine slice [0, ${String(codeLen)}) or unaligned`,
+            };
+          }
+          if (entry.maxSteps >= MAX_ACYCLIC_STEPS) {
+            return {
+              ok: false,
+              code: "prove-step-limit",
+              message: `acyclic symbolic execution exceeded ${String(MAX_ACYCLIC_STEPS)} steps near offset 0x${off.toString(16)} (add an intermediate cutpoint in proof.json)`,
+            };
+          }
+          const ins = insnMap.get(off);
+          if (ins === undefined) {
+            return {
+              ok: false,
+              code: "prove-invalid-target",
+              message: `branch target 0x${off.toString(16)} does not land on a decoded instruction`,
+            };
+          }
+          if (!st.overApproximated) {
+            st.visitedInsns.push(off);
+            if (st.path.length === 0) unconditionalInsns.push(off);
+          }
+          const word = readArm64Word(codeBytes, off);
+          const stepped = stepArm64Insn(st, ins, word, codeBytes, calleeCtx, jtCtx);
+          if (!stepped.ok) return stepped;
+          if (st.termBudget.remaining < 0) {
+            return {
+              ok: false,
+              code: "prove-term-budget",
+              message: `symbolic term size exceeded budget near offset 0x${off.toString(16)}`,
+            };
+          }
+          const nextSteps = entry.maxSteps + 1;
+          for (let i = 0; i < stepped.next.length; i++) {
+            const ns = stepped.next[i] as Arm64SymState;
+            if (ns.loc.kind === "returned") {
+              returnedBucket.push(ns);
+              continue;
+            }
+            const nextOff = ns.loc.offset;
+            if (fragmentExits.has(nextOff)) {
+              ns.loc = { kind: "returned" };
+              returnedBucket.push(ns);
+              continue;
+            }
+            if (nextOff < 0 || nextOff >= codeLen || (nextOff & 3) !== 0) {
+              return {
+                ok: false,
+                code: "prove-invalid-target",
+                message: `execution target ${String(nextOff)} is outside routine slice [0, ${String(codeLen)}) or unaligned`,
+              };
+            }
+            if (stopOffsets.has(nextOff)) {
+              if (!ns.overApproximated) {
+                ns.visitedInsns.push(nextOff);
+                if (ns.path.length === 0) unconditionalInsns.push(nextOff);
+              }
+              let sb = stopBuckets.get(nextOff);
+              if (sb === undefined) {
+                sb = [ns];
+                stopBuckets.set(nextOff, sb);
+              } else {
+                sb.push(ns);
+              }
+              continue;
+            }
+            let b = buckets.get(nextOff);
+            if (b === undefined) {
+              b = { states: [ns], maxSteps: nextSteps };
+              buckets.set(nextOff, b);
+            } else {
+              b.states.push(ns);
+              if (nextSteps > b.maxSteps) b.maxSteps = nextSteps;
+            }
+            queuedStates += 1;
+            if (queuedStates > MAX_MERGED_FRONTIER_STATES) {
+              return {
+                ok: false,
+                code: "prove-path-limit",
+                message: `merged symbolic frontier exceeded ${String(MAX_MERGED_FRONTIER_STATES)} states (add cutpoint hints in proof.json)`,
+              };
+            }
+          }
+        }
+      }
+
+      const exits: Arm64SymState[] = [];
+      if (returnedBucket.length > 0) {
+        const retMerged = mergeArm64Bucket(returnedBucket, mergedBranchWitnesses);
+        if (!retMerged.ok) return retMerged;
+        for (let i = 0; i < retMerged.merged.length; i++) exits.push(retMerged.merged[i] as Arm64SymState);
+      }
+      for (const [, sb] of stopBuckets.entries()) {
+        const stopMerged = mergeArm64Bucket(sb, mergedBranchWitnesses);
+        if (!stopMerged.ok) return stopMerged;
+        for (let i = 0; i < stopMerged.merged.length; i++) exits.push(stopMerged.merged[i] as Arm64SymState);
+      }
+      return { ok: true, exits, unconditionalInsns, mergedBranchWitnesses };
+    }
+  }
+
   const work: { st: Arm64SymState; steps: number; seen: Set<number> }[] = [{ st: cloneState(start), steps: 0, seen: new Set<number>() }];
   const exits: Arm64SymState[] = [];
-  const unconditionalInsns: number[] = [];
   while (work.length > 0) {
     const item = work.pop() as { st: Arm64SymState; steps: number; seen: Set<number> };
     const st = item.st;
@@ -4457,8 +5029,8 @@ function runAcyclic(
     if (item.steps >= MAX_ACYCLIC_STEPS) {
       return {
         ok: false,
-        code: "prove-missing-invariant",
-        message: `symbolic execution exceeded ${String(MAX_ACYCLIC_STEPS)} steps near offset 0x${off.toString(16)} (supply a loop invariant in proof.json)`,
+        code: "prove-step-limit",
+        message: `acyclic symbolic execution exceeded ${String(MAX_ACYCLIC_STEPS)} steps near offset 0x${off.toString(16)} (add an intermediate cutpoint in proof.json)`,
       };
     }
     const ins = insnMap.get(off);
@@ -4496,7 +5068,7 @@ function runAcyclic(
       }
     }
   }
-  return { ok: true, exits, unconditionalInsns };
+  return { ok: true, exits, unconditionalInsns, mergedBranchWitnesses };
 }
 
 function makeVc(
@@ -4735,7 +5307,7 @@ export function emitArm64ProofVcs(
   }
 
   let smtJtCtx: Arm64SmtJumpTableCtx | null = null;
-  const roTables: { va: number; bytes: readonly number[] }[] = [];
+  const roTables: { va: number; entrySize: number; bytes: readonly number[] }[] = [];
   if (jumpTableCtx !== null) {
     const indexOf = new Map<number, number>();
     for (let i = 0; i < decoded.insns.length; i++) {
@@ -4781,7 +5353,7 @@ export function emitArm64ProofVcs(
           const start = tbl.tableVa - reg.va;
           const slice: number[] = [];
           for (let b = 0; b < byteLen; b++) slice.push(reg.bytes[start + b] as number);
-          roTables.push({ va: tbl.tableVa, bytes: slice });
+          roTables.push({ va: tbl.tableVa, entrySize: tbl.entrySize, bytes: slice });
           break;
         }
       }
@@ -4867,10 +5439,12 @@ export function emitArm64ProofVcs(
   const allowArm64Fp = fpModel === "ieee" || specHasFloat;
   const useNeon = routineUsesNeon(decoded.insns) || allowArm64Fp || hintsUseVec(hints);
   const termBudgetLimit = useNeon ? MAX_TERM_CHARS_VEC : MAX_TERM_CHARS;
+  const execTermBudgetLimit = useNeon ? MAX_TERM_CHARS_VEC : MAX_EXEC_TERM_CHARS;
   const nextSym = { n: 0 };
   const termBudget = { remaining: termBudgetLimit };
+  const execTermBudget = { remaining: execTermBudgetLimit };
   const activeFpRm: FpRoundingMode = spec.fpEnv !== undefined && spec.fpEnv !== null ? spec.fpEnv.rounding_mode : "RNE";
-  const entry = freshState("s0", 0, useNeon, nextSym, termBudget);
+  const entry = freshState("s0", 0, useNeon, nextSym, execTermBudget);
   entry.st.allowFp = allowArm64Fp;
   entry.st.fpRoundingMode = activeFpRm;
   const foldFnNames = new Map<string, string>();
@@ -5017,20 +5591,76 @@ export function emitArm64ProofVcs(
     const runtimeHi = "(bvadd s0_pie_base " + bv64Int(maxImageVa) + ")";
     preAsserts.push("(bvuge " + runtimeHi + " " + runtimeLo + ")");
   }
-  // Pin each unique certified read-only jump-table byte once into `s0_mem`, register each table
+  // Pin each unique certified read-only jump-table into `s0_mem`: small tables (<= 64 B) emit
+  // per-byte `select` assertions; larger tables (> 64 B, e.g. 256-entry byte DFAs) emit compact
+  // balanced-`ite` `define-fun` rodata lemmas attached on symbolic loads. Register every table
   // in `readRegions` only (never `writeRegions`), and assert every non-empty writable region is disjoint.
   const emittedRoByteVas = new Set<number>();
+  const roNonVacuityAsserts: string[] = [];
+  const roTableLemmas: Arm64RoTableLemmaSpec[] = [];
+  const emittedByteFnNames = new Set<string>();
+  const flushUsedByteFns = (): void => {
+    for (let i = 0; i < roTableLemmas.length; i++) {
+      const sp = roTableLemmas[i] as Arm64RoTableLemmaSpec;
+      if (sp.byteFnUsed.used && !emittedByteFnNames.has(sp.byteFnName)) {
+        emittedByteFnNames.add(sp.byteFnName);
+        baseHeader.push(sp.byteFnDef);
+      }
+    }
+  };
   for (let rt = 0; rt < roTables.length; rt++) {
     const tbl = roTables[rt]!;
     if (tbl.bytes.length === 0) continue;
     const tLo = arm64RelocVaExpr(tbl.va, jtIsPie);
     const tHi = arm64RelocVaExpr(tbl.va + tbl.bytes.length, jtIsPie);
     readRegions.push({ lo: tLo, hi: tHi, nonEmpty: "true" });
-    for (let b = 0; b < tbl.bytes.length; b++) {
-      const byteVa = tbl.va + b;
-      if (emittedRoByteVas.has(byteVa)) continue;
-      emittedRoByteVas.add(byteVa);
-      preAsserts.push("(= (select s0_mem " + arm64RelocVaExpr(byteVa, jtIsPie) + ") " + bv8Hex(tbl.bytes[b] as number) + ")");
+    if (tbl.bytes.length <= RO_TABLE_BYTE_PIN_THRESHOLD) {
+      for (let b = 0; b < tbl.bytes.length; b++) {
+        const byteVa = tbl.va + b;
+        if (emittedRoByteVas.has(byteVa)) continue;
+        emittedRoByteVas.add(byteVa);
+        preAsserts.push("(= (select s0_mem " + arm64RelocVaExpr(byteVa, jtIsPie) + ") " + bv8Hex(tbl.bytes[b] as number) + ")");
+      }
+    } else {
+      const tblIdx = roTableLemmas.length;
+      const es = tbl.entrySize;
+      let entryFnName: string | null = null;
+      if ((es === 4 || es === 8) && tbl.bytes.length % es === 0) {
+        const entryCount = tbl.bytes.length / es;
+        const entryLits: string[] = [];
+        for (let e = 0; e < entryCount; e++) {
+          let hex = "#x";
+          for (let b = es - 1; b >= 0; b--) {
+            const v = (tbl.bytes[e * es + b] as number) & 0xff;
+            hex += (v < 16 ? "0" : "") + v.toString(16);
+          }
+          entryLits.push(hex);
+        }
+        entryFnName = "ro_tbl_" + String(tblIdx);
+        const body = buildBalancedIteBvTable(entryLits, "idx", bv64Int);
+        baseHeader.push("(define-fun " + entryFnName + " ((idx (_ BitVec 64))) (_ BitVec " + String(es * 8) + ") " + body + ")");
+      }
+      const byteLits: string[] = [];
+      for (let b = 0; b < tbl.bytes.length; b++) {
+        byteLits.push(bv8Hex(tbl.bytes[b] as number));
+        const byteVa = tbl.va + b;
+        if (!emittedRoByteVas.has(byteVa)) {
+          emittedRoByteVas.add(byteVa);
+          roNonVacuityAsserts.push("(= (select s0_mem " + arm64RelocVaExpr(byteVa, jtIsPie) + ") " + bv8Hex(tbl.bytes[b] as number) + ")");
+        }
+      }
+      const byteFnName = "ro_tbl_b_" + String(tblIdx);
+      const byteBody = buildBalancedIteBvTable(byteLits, "off", bv64Int);
+      const byteFnDef = "(define-fun " + byteFnName + " ((off (_ BitVec 64))) (_ BitVec 8) " + byteBody + ")";
+      roTableLemmas.push({
+        va: tbl.va,
+        byteLen: tbl.bytes.length,
+        entrySize: es,
+        entryFnName,
+        byteFnName,
+        byteFnDef,
+        byteFnUsed: { used: false },
+      });
     }
     for (let wr = 0; wr < writeRegions.length; wr++) {
       const wReg = writeRegions[wr] as MemRegion;
@@ -5191,9 +5821,11 @@ export function emitArm64ProofVcs(
   entry.st.decls.length = 0;
   entry.st.path.length = 0;
 
-  // VC 0: Non-vacuity check (MUST be `sat`)
+  // VC 0: Non-vacuity check (MUST be `sat`; includes certified bytes of large jump tables
+  // so preconditions contradicting them fail closed rather than proving vacuously)
   const nvLines: string[] = [...baseHeader];
   for (let i = 0; i < preAsserts.length; i++) nvLines.push("(assert " + (preAsserts[i] as string) + ")");
+  for (let i = 0; i < roNonVacuityAsserts.length; i++) nvLines.push("(assert " + (roNonVacuityAsserts[i] as string) + ")");
   for (let i = 0; i < foldNonVacuityAxioms.length; i++) nvLines.push("(assert " + (foldNonVacuityAxioms[i] as string) + ")");
   nvLines.push("(check-sat)");
   const nvPush = pushVc("vc_non_vacuity", "non_vacuity", nvLines);
@@ -5343,6 +5975,7 @@ export function emitArm64ProofVcs(
         for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
         for (let k = 0; k < extraAsserts.length; k++) lines.push("(assert " + (extraAsserts[k] as string) + ")");
         for (let d = 0; d < jc.defCount; d++) lines.push("(assert " + (ex.defs[d] as string) + ")");
+        for (let d = 0; d < jc.roLemmaCount; d++) lines.push("(assert " + (ex.rodataLemmas[d] as string) + ")");
         for (let k = 0; k < jc.pathSnapshot.length; k++) lines.push("(assert " + (jc.pathSnapshot[k] as string) + ")");
         lines.push("(assert (not " + goal + "))");
         lines.push("(check-sat)");
@@ -5409,8 +6042,11 @@ export function emitArm64ProofVcs(
   const entryCalleeCtx: Arm64CalleeExecCtx | null = hasCallees
     ? { byTarget: calleeByTarget, baseCtx: ctxBase, preCallSink: entryPreCalls, insnMap }
     : null;
+  if (smtJtCtx !== null) entry.st.isPie = smtJtCtx.isPie;
+  if (roTableLemmas.length > 0) entry.st.roTableLemmas = roTableLemmas;
   const entryRun = runAcyclic(insnMap, bytes, entry.st, stopOffsets, fragmentExitSet, entryCalleeCtx, smtJtCtx);
   if (!entryRun.ok) return entryRun;
+  flushUsedByteFns();
   const entryPreCallRes = emitPreCallVcs("entry", [], [], entryPreCalls);
   if (!entryPreCallRes.ok) return entryPreCallRes;
 
@@ -5420,6 +6056,7 @@ export function emitArm64ProofVcs(
     lp: { st: Arm64SymState; decls: string[] };
     exits: Arm64SymState[];
     preCalls: Arm64PreCallObligation[];
+    mergedBranchWitnesses: Arm64MergedBranchWitness[];
   };
   const rawCutRuns: RawCutRun[] = [];
   const cutNodes: number[] = [];
@@ -5427,15 +6064,19 @@ export function emitArm64ProofVcs(
   if (hints !== null && hints.invariants.length > 0) {
     for (let h = 0; h < hints.invariants.length; h++) {
       const inv = hints.invariants[h] as HintInvariant;
-      const lp = freshState("sl_" + inv.offset.toString(16), inv.offset, useNeon, nextSym, termBudget);
+      const lpExecBudget = { remaining: execTermBudgetLimit };
+      const lp = freshState("sl_" + inv.offset.toString(16), inv.offset, useNeon, nextSym, lpExecBudget);
       lp.st.allowFp = allowArm64Fp;
       lp.st.fpRoundingMode = activeFpRm;
+      if (smtJtCtx !== null) lp.st.isPie = smtJtCtx.isPie;
+      if (roTableLemmas.length > 0) lp.st.roTableLemmas = roTableLemmas;
       const lpPreCalls: Arm64PreCallObligation[] = [];
       const lpCalleeCtx: Arm64CalleeExecCtx | null = hasCallees
         ? { byTarget: calleeByTarget, baseCtx: ctxBase, preCallSink: lpPreCalls, insnMap }
         : null;
       const lpRun = runAcyclic(insnMap, bytes, lp.st, stopOffsets, fragmentExitSet, lpCalleeCtx, smtJtCtx);
       if (!lpRun.ok) return lpRun;
+      flushUsedByteFns();
       const targets = new Set<number>();
       for (let i = 0; i < lpRun.exits.length; i++) {
         const ex = lpRun.exits[i] as Arm64SymState;
@@ -5443,7 +6084,7 @@ export function emitArm64ProofVcs(
       }
       cutNodes.push(inv.offset);
       adj.set(inv.offset, targets);
-      rawCutRuns.push({ inv, lp, exits: lpRun.exits, preCalls: lpPreCalls });
+      rawCutRuns.push({ inv, lp, exits: lpRun.exits, preCalls: lpPreCalls, mergedBranchWitnesses: lpRun.mergedBranchWitnesses });
     }
   }
 
@@ -5761,6 +6402,7 @@ export function emitArm64ProofVcs(
     for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
     for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
     for (let k = 0; k < ex.defs.length; k++) lines.push("(assert " + (ex.defs[k] as string) + ")");
+    for (let k = 0; k < ex.rodataLemmas.length; k++) lines.push("(assert " + (ex.rodataLemmas[k] as string) + ")");
     for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
     lines.push("(assert (not " + goal + "))");
     lines.push("(check-sat)");
@@ -5893,6 +6535,7 @@ export function emitArm64ProofVcs(
         for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
         lines.push("(assert " + cr.preInv + ")");
         for (let k = 0; k < ex.defs.length; k++) lines.push("(assert " + (ex.defs[k] as string) + ")");
+        for (let k = 0; k < ex.rodataLemmas.length; k++) lines.push("(assert " + (ex.rodataLemmas[k] as string) + ")");
         for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
         lines.push("(assert (not " + goal + "))");
         lines.push("(check-sat)");
@@ -5942,11 +6585,13 @@ export function emitArm64ProofVcs(
     decls: readonly string[],
     defs: readonly string[],
     path: readonly string[],
+    rodataLemmas: readonly string[] = [],
   ): { ok: true; smt2: string | null } | { ok: false; code: string; message: string } => {
     if (path.length === 0) return { ok: true, smt2: null };
     let queryChars = fixedWitnessChars;
     for (let k = 0; k < decls.length; k++) queryChars += (decls[k] as string).length + 1;
     for (let k = 0; k < defs.length; k++) queryChars += (defs[k] as string).length + 10;
+    for (let k = 0; k < rodataLemmas.length; k++) queryChars += (rodataLemmas[k] as string).length + 10;
     for (let k = 0; k < path.length; k++) queryChars += (path[k] as string).length + 10;
     if (queryChars > MAX_VC_CHARS) return { ok: true, smt2: null };
     if (totalSmtChars + queryChars > MAX_TOTAL_SMT_CHARS) {
@@ -5963,6 +6608,7 @@ export function emitArm64ProofVcs(
       lines.push("(assert " + (foldNonVacuityAxioms[k] as string) + ")");
     }
     for (let k = 0; k < defs.length; k++) lines.push("(assert " + (defs[k] as string) + ")");
+    for (let k = 0; k < rodataLemmas.length; k++) lines.push("(assert " + (rodataLemmas[k] as string) + ")");
     for (let k = 0; k < path.length; k++) lines.push("(assert " + (path[k] as string) + ")");
     lines.push("(check-sat)");
     const smt2 = lines.join("\n") + "\n";
@@ -5975,6 +6621,10 @@ export function emitArm64ProofVcs(
       const ex = rc.exits[ei] as Arm64SymState;
       for (let ai = 0; ai < ex.takenArms.length; ai++) mayReachViaCutpointOrApprox.push(ex.takenArms[ai]!);
       for (let ai = 0; ai < ex.approxArms.length; ai++) mayReachViaCutpointOrApprox.push(ex.approxArms[ai]!);
+    }
+    for (let wi = 0; wi < rc.mergedBranchWitnesses.length; wi++) {
+      const w = rc.mergedBranchWitnesses[wi] as Arm64MergedBranchWitness;
+      for (let ai = 0; ai < w.arms.length; ai++) mayReachViaCutpointOrApprox.push(w.arms[ai]!);
     }
   }
   const entryPaths: EntryWitnessPathRecord[] = [];
@@ -5989,7 +6639,7 @@ export function emitArm64ProofVcs(
     const eDecls = snap !== null ? ex.decls.slice(0, snap.declCount) : ex.decls;
     const eDefs = snap !== null ? ex.defs.slice(0, snap.defCount) : ex.defs;
     const ePath = snap !== null ? ex.path.slice(0, snap.pathLen) : ex.path;
-    const qRes = buildArm64EntryWitnessQuery(eDecls, eDefs, ePath);
+    const qRes = buildArm64EntryWitnessQuery(eDecls, eDefs, ePath, ex.rodataLemmas);
     if (!qRes.ok) return qRes;
     const smt2 = qRes.smt2;
     if (ePath.length > 0 && smt2 === null) {
@@ -6008,6 +6658,7 @@ export function emitArm64ProofVcs(
         ex.decls.slice(0, ap.declCount),
         ex.defs.slice(0, ap.defCount),
         ap.pathSnapshot,
+        ex.rodataLemmas,
       );
       if (!pqRes.ok) return pqRes;
       const pSmt2 = pqRes.smt2;
@@ -6019,6 +6670,21 @@ export function emitArm64ProofVcs(
         }
       }
     }
+  }
+  for (let wi = 0; wi < entryRun.mergedBranchWitnesses.length; wi++) {
+    const w = entryRun.mergedBranchWitnesses[wi] as Arm64MergedBranchWitness;
+    const qRes = buildArm64EntryWitnessQuery(w.decls, w.defs, w.path, w.rodataLemmas);
+    if (!qRes.ok) return qRes;
+    if (w.path.length > 0 && qRes.smt2 === null) {
+      for (let ai = 0; ai < w.arms.length; ai++) mayReachViaCutpointOrApprox.push(w.arms[ai]!);
+      continue;
+    }
+    entryPaths.push({
+      insns: w.insns,
+      arms: w.arms,
+      smt2: qRes.smt2,
+      truncatedByApprox: false,
+    });
   }
   const pathCoveragePlan: EntryWitnessPlan | null = preHasFpNanApprox
     ? null
