@@ -2878,7 +2878,7 @@ type ThreadsReceiptFields = {
   proof_scope: "post-instantiation-invocation";
   blocking_context: "main" | "worker";
   entry_abi_granted: boolean;
-  ptr_align: 1 | 2 | 4 | 8;
+  ptr_align: 1 | 2 | 4 | 8 | 16;
   host_memory_model_unverified: true;
   ownership_partition_sha256?: string;
   rely_guarantee_sha256?: string;

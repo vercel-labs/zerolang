@@ -90,6 +90,7 @@ import {
   checkWasmModuleMatchesContract,
   contractWasmFeatures,
   deriveWasmEntryPrecondition,
+  deriveWasmEntryPreconditionsByExport,
   intersectWasmProfileWithContract,
 } from "./wasm-contract.ts";
 import { normalizeWasmFeatures, wasmFeatureList, type WasmFeatureSet } from "../wasm/types.ts";
@@ -7471,11 +7472,14 @@ export function verifyCatalogBundleWithSource(
       return { report: fail(decodedMod.code, decodedMod.message, wc.id, wc.version), source: null };
     }
     const entryAbiPrecondition = deriveWasmEntryPrecondition(wc);
+    const entryPreconditionsByExport = deriveWasmEntryPreconditionsByExport(wc);
     const leafVer = verifyWasmModuleLeaf(bytes, {
       profile: effectiveProfile,
       workerOnly: wc.worker_only,
-      entryAbiPrecondition,
-      entryExportName: wc.export,
+      ...(wc.memory.sub_regions !== undefined ? { memorySubRegions: wc.memory.sub_regions } : {}),
+      ...(entryPreconditionsByExport !== null
+        ? { entryPreconditionsByExport }
+        : { entryAbiPrecondition, entryExportName: wc.export }),
       features: contractFeatures,
     });
     if (leafVer.ok === false) {

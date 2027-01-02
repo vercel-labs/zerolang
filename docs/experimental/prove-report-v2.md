@@ -62,7 +62,7 @@ Its machine-readable schema lives at [`docs/schemas/zerolang-prove-report-v2.sch
 | `proof_scope` | `"post-instantiation-invocation"` (`wasm*-threads-v1` only) | Explicit invocation scope of the proof certificate |
 | `blocking_context` | `"main" \| "worker"` (`wasm*-threads-v1` only) | Declared embedding context (`--blocking-context`), bound into proof cache keys |
 | `entry_abi_granted` | `boolean` (`wasm*-threads-v1` only) | Whether leaf `(ptr, len)` ABI preconditions were assumed |
-| `ptr_align` | `1 \| 2 \| 4 \| 8` (`wasm*-threads-v1` only) | Assumed alignment of entry parameter 0 |
+| `ptr_align` | `1 \| 2 \| 4 \| 8 \| 16` (`wasm*-threads-v1` only) | Assumed alignment of entry parameter 0 |
 | `host_memory_model_unverified` | `true` (`wasm*-threads-v1` only) | Explicit attestation that host runtime memory-model lowering is outside the SMT proof |
 
 ## Unweakened counterexample contract

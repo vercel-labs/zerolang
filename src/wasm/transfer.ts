@@ -537,6 +537,8 @@ export type SubFromLenMeta = {
   subLocal: number;
   subVer: number;
   subOffset: number;
+  /** Buffer IDs whose entry length `L_k` was the minuend (defaults to `[0]` when omitted). */
+  lenBufIds?: readonly number[];
 };
 
 /** Exact pointer offset provenance `ptr_offset === local[offLocal]@offVer + offConst`. */
@@ -591,6 +593,12 @@ export type CmpMeta = {
   lhsIsLen: boolean;
   lhsOffset: number;
   rhsOffset: number;
+  /** Buffer IDs associated with `lhs` when `lhsIsLen === true` (defaults to `[0]`). */
+  lhsLenBufIds?: readonly number[];
+  /** Buffer IDs associated with `rhs` when `rhsIsLen === true` (defaults to `[0]`). */
+  rhsLenBufIds?: readonly number[];
+  /** Snapshot of `localVersions[lenLocalByBuf[k]]` per buffer ID at comparison time. */
+  lenVersions?: readonly number[];
   alignGuard?: AlignGuardMeta | null;
   lhsSumMeta?: SumMeta | null;
   rhsSumMeta?: SumMeta | null;
@@ -604,6 +612,12 @@ export type AbsVal = {
   lo: number;
   hi: number;
   maxMinusLen: number | null;
+  /** Multi-buffer provenance: pointer's buffer ID (`0, 1, ...`, defaults to `0` for `kind === "ptr"`). */
+  bufId?: number;
+  /** Multi-buffer provenance: buffer IDs served by a `kind === "len"` parameter (defaults to `[0]`). */
+  lenBufIds?: readonly number[];
+  /** Multi-buffer relative upper bounds `val - L_k` indexed by `bufId` (`index 0` mirrors `maxMinusLen`). */
+  maxMinusLenByBuf?: readonly (number | null)[];
   localIdx: number;
   localVersion: number;
   localOffset: number;
@@ -624,6 +638,198 @@ export type AbsVal = {
   structSize?: number;
   structAccess?: WasmStructAccess;
 };
+
+const DEFAULT_BUF_IDS: readonly number[] = [0];
+
+/** Returns the buffer IDs represented by a `kind === "len"` value (defaults to `[0]`). */
+export function getLenBufIds(v: AbsVal): readonly number[] {
+  if (v.lenBufIds !== undefined && v.lenBufIds.length > 0) return v.lenBufIds;
+  return DEFAULT_BUF_IDS;
+}
+
+/** Returns the proven upper bound on `v - L_{bufId}` for buffer `bufId`, or `null` if unknown. */
+export function getMaxMinusLenForBuf(v: AbsVal, bufId: number): number | null {
+  if (v.kind === "ptr") {
+    return (v.bufId ?? 0) === bufId ? v.maxMinusLen : null;
+  }
+  if (v.maxMinusLenByBuf !== undefined) {
+    const m = v.maxMinusLenByBuf[bufId];
+    if (m !== undefined && m !== null) return m;
+  }
+  if (v.kind === "len") {
+    const ids = getLenBufIds(v);
+    if (ids.indexOf(bufId) >= 0) return 0;
+    return null;
+  }
+  return bufId === 0 ? v.maxMinusLen : null;
+}
+
+/** Returns the number of tracked buffer slots in `v.maxMinusLenByBuf` / `v.lenBufIds` / `v.maxMinusLen`. */
+function maxBufLenOf(v: AbsVal): number {
+  let n = v.maxMinusLenByBuf !== undefined ? v.maxMinusLenByBuf.length : 0;
+  if (v.kind === "len") {
+    const ids = getLenBufIds(v);
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i] as number;
+      if (id + 1 > n) n = id + 1;
+    }
+  } else if (v.kind === "ptr") {
+    const id = v.bufId ?? 0;
+    if (v.maxMinusLen !== null && id + 1 > n) n = id + 1;
+  } else if (v.maxMinusLen !== null && n < 1) {
+    n = 1;
+  }
+  return n;
+}
+
+/** Compacts a per-buffer bound array: returns `undefined` if all entries are null (or only slot 0 is non-null). */
+function normalizeMaxMinusLenMap(arr: readonly (number | null)[] | undefined): (number | null)[] | undefined {
+  if (arr === undefined || arr.length === 0) return undefined;
+  let lastNonNull = -1;
+  for (let i = 0; i < arr.length; i++) {
+    if (arr[i] !== null && arr[i] !== undefined) lastNonNull = i;
+  }
+  if (lastNonNull < 0) return undefined;
+  const out: (number | null)[] = [];
+  for (let i = 0; i <= lastNonNull; i++) {
+    const m = arr[i];
+    out.push(m !== undefined ? m : null);
+  }
+  return out;
+}
+
+/** Attaches a per-buffer `maxMinusLenByBuf` map to `v` and keeps `v.maxMinusLen` synchronized with buffer 0. */
+export function withMaxMinusLenByBuf(v: AbsVal, map: readonly (number | null)[] | undefined): AbsVal {
+  const norm = normalizeMaxMinusLenMap(map);
+  if (norm === undefined) {
+    if (v.kind !== "ptr" && v.kind !== "len") {
+      v.maxMinusLen = null;
+    }
+    delete v.maxMinusLenByBuf;
+    return v;
+  }
+  if (v.kind === "ptr") {
+    const id = v.bufId ?? 0;
+    const m = norm[id];
+    v.maxMinusLen = m !== undefined ? m : null;
+    return v;
+  }
+  v.maxMinusLen = norm[0] !== undefined ? norm[0] : null;
+  if (norm.length > 1) {
+    v.maxMinusLenByBuf = norm;
+  } else {
+    delete v.maxMinusLenByBuf;
+  }
+  return v;
+}
+
+/** Returns true if `v` carries any relative bound against any buffer length. */
+export function hasAnyMaxMinusLen(v: AbsVal): boolean {
+  if (v.maxMinusLen !== null) return true;
+  if (v.maxMinusLenByBuf !== undefined) {
+    for (let i = 0; i < v.maxMinusLenByBuf.length; i++) {
+      if (v.maxMinusLenByBuf[i] !== null) return true;
+    }
+  }
+  return v.kind === "len";
+}
+
+/** Copies all per-buffer relative bounds from `v` (returning `undefined` if none). */
+export function copyMaxMinusLenByBuf(v: AbsVal): (number | null)[] | undefined {
+  const n = maxBufLenOf(v);
+  if (n === 0) return undefined;
+  const out: (number | null)[] = [];
+  for (let k = 0; k < n; k++) {
+    out.push(getMaxMinusLenForBuf(v, k));
+  }
+  return normalizeMaxMinusLenMap(out);
+}
+
+/** Shifts every tracked per-buffer relative bound on `v` by `delta` (for `+ const` / `- const`). */
+export function shiftMaxMinusLenByBuf(v: AbsVal, delta: number): (number | null)[] | undefined {
+  const n = maxBufLenOf(v);
+  if (n === 0) return undefined;
+  const out: (number | null)[] = [];
+  for (let k = 0; k < n; k++) {
+    const m = getMaxMinusLenForBuf(v, k);
+    if (m !== null && Number.isSafeInteger(m + delta)) {
+      out.push(m + delta);
+    } else {
+      out.push(null);
+    }
+  }
+  return normalizeMaxMinusLenMap(out);
+}
+
+/** Pointwise join of per-buffer relative bounds (`max` when both operands hold a bound for buffer `k`). */
+export function joinMaxMinusLenByBuf(a: AbsVal, b: AbsVal): (number | null)[] | undefined {
+  const na = maxBufLenOf(a);
+  const nb = maxBufLenOf(b);
+  const n = na < nb ? na : nb;
+  if (n === 0) return undefined;
+  const out: (number | null)[] = [];
+  for (let k = 0; k < n; k++) {
+    const ma = getMaxMinusLenForBuf(a, k);
+    const mb = getMaxMinusLenForBuf(b, k);
+    if (ma !== null && mb !== null) {
+      out.push(ma > mb ? ma : mb);
+    } else {
+      out.push(null);
+    }
+  }
+  return normalizeMaxMinusLenMap(out);
+}
+
+/** Pointwise minimum of per-buffer relative bounds (for `a & b <= min(a, b)` and `a % b <= min(a, b - 1)`). */
+export function minMaxMinusLenByBuf(
+  a: AbsVal | null,
+  b: AbsVal | null,
+  bShift: number = 0,
+): (number | null)[] | undefined {
+  const na = a !== null ? maxBufLenOf(a) : 0;
+  const nb = b !== null ? maxBufLenOf(b) : 0;
+  const n = na > nb ? na : nb;
+  if (n === 0) return undefined;
+  const out: (number | null)[] = [];
+  for (let k = 0; k < n; k++) {
+    const ma = a !== null ? getMaxMinusLenForBuf(a, k) : null;
+    const rawMb = b !== null ? getMaxMinusLenForBuf(b, k) : null;
+    const mb = rawMb !== null && Number.isSafeInteger(rawMb + bShift) ? rawMb + bShift : null;
+    if (ma !== null && mb !== null) {
+      out.push(ma < mb ? ma : mb);
+    } else if (ma !== null) {
+      out.push(ma);
+    } else {
+      out.push(mb);
+    }
+  }
+  return normalizeMaxMinusLenMap(out);
+}
+
+/** Tightens buffer `bufId`'s entry in `cur` to `min(existing, bound)`. */
+export function setMaxMinusLenForBuf(
+  cur: readonly (number | null)[] | undefined,
+  bufId: number,
+  bound: number,
+): (number | null)[] {
+  const len = cur !== undefined && cur.length > bufId + 1 ? cur.length : bufId + 1;
+  const out: (number | null)[] = [];
+  for (let k = 0; k < len; k++) {
+    const prev = cur !== undefined && k < cur.length ? (cur[k] ?? null) : null;
+    out.push(prev);
+  }
+  const existing = out[bufId] ?? null;
+  out[bufId] = existing === null || bound < existing ? bound : existing;
+  return out;
+}
+
+function sameBufIdList(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 export function absTnum32(v: AbsVal): Tnum32 {
   if (v.tnum32 !== undefined) return v.tnum32;
@@ -830,13 +1036,14 @@ export function makePtr(
   alignMod: AlignMod = 1,
   tnum32?: Tnum32,
   tnum64?: Tnum64,
+  bufId = 0,
 ): AbsVal {
   if (width === 64 && (!Number.isSafeInteger(offLo) || !Number.isSafeInteger(offHi) || offLo < 0 || offHi < offLo || offHi > WASM_SAFE_U64_MAX)) {
     return makeTop(64, alignMod, undefined, tnum64);
   }
   if (width === 64) {
     const t = tnum64 !== undefined ? tnumIntersect64(tnum64, tnumFromAlign64(alignMod)) : tnumFromAlign64(alignMod);
-    return {
+    const out: AbsVal = {
       kind: "ptr",
       width: 64,
       lo: offLo < 0 ? 0 : offLo,
@@ -850,9 +1057,11 @@ export function makePtr(
       cmp: null,
       tnum64: t,
     };
+    if (bufId !== 0) out.bufId = bufId;
+    return out;
   }
   const t = tnum32 !== undefined ? tnumIntersect32(tnum32, tnumFromAlign32(alignMod)) : tnumFromAlign32(alignMod);
-  return {
+  const out: AbsVal = {
     kind: "ptr",
     width: 32,
     lo: offLo < 0 ? 0 : offLo,
@@ -866,6 +1075,8 @@ export function makePtr(
     cmp: null,
     tnum32: t,
   };
+  if (bufId !== 0) out.bufId = bufId;
+  return out;
 }
 
 export function makeLen(
@@ -877,23 +1088,33 @@ export function makeLen(
   alignMod: AlignMod = 1,
   tnum32?: Tnum32,
   tnum64?: Tnum64,
+  lenBufIds?: readonly number[],
+  extraMaxMinusLenByBuf?: readonly (number | null)[],
 ): AbsVal {
   if (width === 64 && (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 0 || hi < lo || hi > WASM_SAFE_U64_MAX)) {
     return makeTop(64, alignMod, undefined, tnum64);
   }
   const clo = lo < 0 ? 0 : lo;
   const chi = hi < clo ? clo : hi;
+  const ids = lenBufIds !== undefined && lenBufIds.length > 0 ? lenBufIds : DEFAULT_BUF_IDS;
+  let relMap: (number | null)[] | undefined =
+    extraMaxMinusLenByBuf !== undefined ? extraMaxMinusLenByBuf.slice() : undefined;
+  for (let i = 0; i < ids.length; i++) {
+    relMap = setMaxMinusLenForBuf(relMap, ids[i] as number, 0);
+  }
+  const normMap = normalizeMaxMinusLenMap(relMap);
+  const rel0 = normMap !== undefined && normMap[0] !== undefined ? normMap[0] : null;
   if (width === 64) {
     const rangeT = tnumFromRange64(clo, chi);
     const withAlignT = tnumIntersect64(rangeT, tnumFromAlign64(alignMod));
     const effT = tnum64 !== undefined ? tnumIntersect64(withAlignT, tnum64) : withAlignT;
     const effAlign: AlignMod = clo === chi ? gcd16(clo % 16) : maxAlign(alignMod, tnumAlignMod64(effT));
-    return {
+    const out: AbsVal = {
       kind: "len",
       width: 64,
       lo: clo,
       hi: chi,
-      maxMinusLen: 0,
+      maxMinusLen: rel0,
       localIdx,
       localVersion,
       localOffset: 0,
@@ -902,17 +1123,20 @@ export function makeLen(
       cmp: null,
       tnum64: effT,
     };
+    if (ids.length !== 1 || ids[0] !== 0) out.lenBufIds = ids;
+    if (normMap !== undefined && normMap.length > 1) out.maxMinusLenByBuf = normMap;
+    return out;
   }
   const rangeT = tnumFromRange32(clo, chi);
   const withAlignT = tnumIntersect32(rangeT, tnumFromAlign32(alignMod));
   const effT = tnum32 !== undefined ? tnumIntersect32(withAlignT, tnum32) : withAlignT;
   const effAlign: AlignMod = clo === chi ? gcd16(clo >>> 0) : maxAlign(alignMod, tnumAlignMod32(effT));
-  return {
+  const out: AbsVal = {
     kind: "len",
     width: 32,
     lo: clo,
     hi: chi,
-    maxMinusLen: 0,
+    maxMinusLen: rel0,
     localIdx,
     localVersion,
     localOffset: 0,
@@ -921,6 +1145,9 @@ export function makeLen(
     cmp: null,
     tnum32: effT,
   };
+  if (ids.length !== 1 || ids[0] !== 0) out.lenBufIds = ids;
+  if (normMap !== undefined && normMap.length > 1) out.maxMinusLenByBuf = normMap;
+  return out;
 }
 
 export function makeStructPtr(
@@ -1011,6 +1238,9 @@ export function cloneAbs(v: AbsVal): AbsVal {
     alignMask: v.alignMask,
     cmp: v.cmp,
   };
+  if (v.bufId !== undefined) out.bufId = v.bufId;
+  if (v.lenBufIds !== undefined) out.lenBufIds = v.lenBufIds;
+  if (v.maxMinusLenByBuf !== undefined) out.maxMinusLenByBuf = v.maxMinusLenByBuf.slice();
   if (v.tnum32 !== undefined) out.tnum32 = v.tnum32;
   if (v.tnum64 !== undefined) out.tnum64 = v.tnum64;
   if (v.compoundOp !== undefined && v.compoundCmps !== undefined) {
@@ -1078,11 +1308,16 @@ export function joinAbs(a: AbsVal, b: AbsVal): AbsVal {
     }
     return makeTop(width, joinedAlign, joinedT32, joinedT64);
   }
-  const maxMinusLen =
-    a.maxMinusLen !== null && b.maxMinusLen !== null
-      ? (a.maxMinusLen > b.maxMinusLen ? a.maxMinusLen : b.maxMinusLen)
-      : null;
   if (a.kind === "ptr" && b.kind === "ptr") {
+    const aBuf = a.bufId ?? 0;
+    const bBuf = b.bufId ?? 0;
+    if (aBuf !== bBuf) {
+      return makeTop(width, joinedAlign, joinedT32, joinedT64);
+    }
+    const maxMinusLen =
+      a.maxMinusLen !== null && b.maxMinusLen !== null
+        ? (a.maxMinusLen > b.maxMinusLen ? a.maxMinusLen : b.maxMinusLen)
+        : null;
     return makePtr(
       a.lo < b.lo ? a.lo : b.lo,
       a.hi > b.hi ? a.hi : b.hi,
@@ -1093,32 +1328,44 @@ export function joinAbs(a: AbsVal, b: AbsVal): AbsVal {
       joinedAlign,
       joinedT32,
       joinedT64,
+      aBuf,
     );
   }
+  const joinedRelMap = joinMaxMinusLenByBuf(a, b);
+  const maxMinusLen = joinedRelMap !== undefined && joinedRelMap[0] !== undefined ? joinedRelMap[0] : null;
   if (a.kind === "len" && b.kind === "len") {
-    return makeLen(
-      a.lo < b.lo ? a.lo : b.lo,
-      a.hi > b.hi ? a.hi : b.hi,
-      a.localIdx === b.localIdx ? a.localIdx : -1,
-      -1,
-      width,
-      joinedAlign,
-      joinedT32,
-      joinedT64,
-    );
+    const aIds = getLenBufIds(a);
+    const bIds = getLenBufIds(b);
+    if (sameBufIdList(aIds, bIds)) {
+      return makeLen(
+        a.lo < b.lo ? a.lo : b.lo,
+        a.hi > b.hi ? a.hi : b.hi,
+        a.localIdx === b.localIdx ? a.localIdx : -1,
+        -1,
+        width,
+        joinedAlign,
+        joinedT32,
+        joinedT64,
+        aIds,
+        joinedRelMap,
+      );
+    }
   }
   if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len")) {
-    return makeIntW(
-      width,
-      a.lo < b.lo ? a.lo : b.lo,
-      a.hi > b.hi ? a.hi : b.hi,
-      maxMinusLen,
-      -1,
-      0,
-      -1,
-      joinedAlign,
-      joinedT32,
-      joinedT64,
+    return withMaxMinusLenByBuf(
+      makeIntW(
+        width,
+        a.lo < b.lo ? a.lo : b.lo,
+        a.hi > b.hi ? a.hi : b.hi,
+        maxMinusLen,
+        -1,
+        0,
+        -1,
+        joinedAlign,
+        joinedT32,
+        joinedT64,
+      ),
+      joinedRelMap,
     );
   }
   return makeTop(width, joinedAlign, joinedT32, joinedT64);
@@ -1261,9 +1508,23 @@ export function addSumUpperFact(
       if (cur.kind === "top") {
         locals[idx] = makeInt(0, tight, null, idx, 0, cur.localVersion, cur.alignMod, cur.tnum32);
       } else if (cur.kind === "int" && tight < cur.hi) {
-        locals[idx] = makeInt(cur.lo, tight, cur.maxMinusLen, idx, 0, cur.localVersion, cur.alignMod, cur.tnum32);
+        locals[idx] = withMaxMinusLenByBuf(
+          makeInt(cur.lo, tight, cur.maxMinusLen, idx, 0, cur.localVersion, cur.alignMod, cur.tnum32),
+          cur.maxMinusLenByBuf,
+        );
       } else if (cur.kind === "len" && tight < cur.hi) {
-        locals[idx] = makeLen(cur.lo, tight, idx, cur.localVersion, 32, cur.alignMod, cur.tnum32);
+        locals[idx] = makeLen(
+          cur.lo,
+          tight,
+          idx,
+          cur.localVersion,
+          32,
+          cur.alignMod,
+          cur.tnum32,
+          undefined,
+          cur.lenBufIds,
+          cur.maxMinusLenByBuf,
+        );
       }
     };
     refineOne(loIdx, hiIdx);
@@ -1381,9 +1642,23 @@ export function tightenLocalsFromSumUpper(
           if (va.kind === "top") {
             locals[f.a] = makeInt(0, tightA, null, f.a, 0, va.localVersion, va.alignMod, va.tnum32);
           } else if (va.kind === "int" && tightA < va.hi) {
-            locals[f.a] = makeInt(va.lo, tightA, va.maxMinusLen, f.a, 0, va.localVersion, va.alignMod, va.tnum32);
+            locals[f.a] = withMaxMinusLenByBuf(
+              makeInt(va.lo, tightA, va.maxMinusLen, f.a, 0, va.localVersion, va.alignMod, va.tnum32),
+              va.maxMinusLenByBuf,
+            );
           } else if (va.kind === "len" && tightA < va.hi) {
-            locals[f.a] = makeLen(va.lo, tightA, f.a, va.localVersion, 32, va.alignMod, va.tnum32);
+            locals[f.a] = makeLen(
+              va.lo,
+              tightA,
+              f.a,
+              va.localVersion,
+              32,
+              va.alignMod,
+              va.tnum32,
+              undefined,
+              va.lenBufIds,
+              va.maxMinusLenByBuf,
+            );
           }
         }
       }
@@ -1394,9 +1669,23 @@ export function tightenLocalsFromSumUpper(
           if (vb.kind === "top") {
             locals[f.b] = makeInt(0, tightB, null, f.b, 0, vb.localVersion, vb.alignMod, vb.tnum32);
           } else if (vb.kind === "int" && tightB < vb.hi) {
-            locals[f.b] = makeInt(vb.lo, tightB, vb.maxMinusLen, f.b, 0, vb.localVersion, vb.alignMod, vb.tnum32);
+            locals[f.b] = withMaxMinusLenByBuf(
+              makeInt(vb.lo, tightB, vb.maxMinusLen, f.b, 0, vb.localVersion, vb.alignMod, vb.tnum32),
+              vb.maxMinusLenByBuf,
+            );
           } else if (vb.kind === "len" && tightB < vb.hi) {
-            locals[f.b] = makeLen(vb.lo, tightB, f.b, vb.localVersion, 32, vb.alignMod, vb.tnum32);
+            locals[f.b] = makeLen(
+              vb.lo,
+              tightB,
+              f.b,
+              vb.localVersion,
+              32,
+              vb.alignMod,
+              vb.tnum32,
+              undefined,
+              vb.lenBufIds,
+              vb.maxMinusLenByBuf,
+            );
           }
         }
       }
@@ -1432,13 +1721,15 @@ export function evalI32Add(
   }
   if (a.kind === "ptr" && (b.kind === "int" || b.kind === "len")) {
     if (a.hi + b.hi > WASM_U32_MAX) return makeTop(32, al, t);
+    const bufId = a.bufId ?? 0;
+    const bRel = getMaxMinusLenForBuf(b, bufId);
     let newMaxMinusLen: number | null = null;
-    if (a.lo === 0 && a.hi === 0 && b.maxMinusLen !== null) {
-      newMaxMinusLen = b.maxMinusLen;
+    if (a.lo === 0 && a.hi === 0 && bRel !== null) {
+      newMaxMinusLen = bRel;
     } else if (a.maxMinusLen !== null && b.kind === "int" && b.lo === b.hi && b.lo <= maxInputBytes) {
       newMaxMinusLen = a.maxMinusLen + b.lo;
     }
-    const out = makePtr(a.lo + b.lo, a.hi + b.hi, newMaxMinusLen, -1, -1, 32, al, t);
+    const out = makePtr(a.lo + b.lo, a.hi + b.hi, newMaxMinusLen, -1, -1, 32, al, t, undefined, bufId);
     const bFresh = b.localIdx >= 0 && (localVersions === null || b.localVersion === localVersions[b.localIdx]);
     if (a.lo === 0 && a.hi === 0 && bFresh && b.localOffset >= 0) {
       out.ptrOffMeta = { offLocal: b.localIdx, offVer: b.localVersion, offConst: b.localOffset };
@@ -1539,14 +1830,18 @@ export function evalI32Add(
       if (sumMeta !== null) top.sumMeta = sumMeta;
       return top;
     }
-    let maxMinusLen: number | null = null;
-    if (a.maxMinusLen !== null && b.lo === b.hi) {
-      maxMinusLen = a.maxMinusLen + b.lo;
-    } else if (b.maxMinusLen !== null && a.lo === a.hi) {
-      maxMinusLen = b.maxMinusLen + a.lo;
+    let relMap: (number | null)[] | undefined = undefined;
+    if (b.lo === b.hi) {
+      relMap = shiftMaxMinusLenByBuf(a, b.lo);
+    } else if (a.lo === a.hi) {
+      relMap = shiftMaxMinusLenByBuf(b, a.lo);
     }
+    const maxMinusLen = relMap !== undefined && relMap[0] !== undefined ? relMap[0] : null;
     const loSum = a.lo + b.lo <= effHi ? a.lo + b.lo : 0;
-    const out = makeInt(loSum, effHi, maxMinusLen, localIdx, localOffset, localVersion, al, t);
+    const out = withMaxMinusLenByBuf(
+      makeInt(loSum, effHi, maxMinusLen, localIdx, localOffset, localVersion, al, t),
+      relMap,
+    );
     if (sumMeta !== null) out.sumMeta = { ...sumMeta, noWrap: true };
     return out;
   }
@@ -1581,22 +1876,34 @@ export function evalI32Sub(
   const bFreshAnyOffset =
     b.localIdx >= 0 && b.localOffset >= 0 && (localVersions === null || b.localVersion === localVersions[b.localIdx]);
 
+  if (a.kind === "ptr" && (b.kind === "int" || b.kind === "len") && a.lo >= b.hi) {
+    const bufId = a.bufId ?? 0;
+    const nextRel =
+      a.maxMinusLen !== null && Number.isSafeInteger(a.maxMinusLen - b.lo) ? a.maxMinusLen - b.lo : null;
+    return makePtr(a.lo - b.hi, a.hi - b.lo, nextRel, -1, -1, 32, al, t, undefined, bufId);
+  }
   if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len") && a.lo >= b.hi) {
     const lo = a.lo - b.hi;
     const hi = a.hi - b.lo;
-    let maxMinusLen: number | null = null;
-    if (a.maxMinusLen !== null) {
-      const next = a.maxMinusLen - b.lo;
-      if (Number.isSafeInteger(next)) maxMinusLen = next;
-    } else if (a.kind === "len") {
-      maxMinusLen = -b.lo;
+    let relMap = shiftMaxMinusLenByBuf(a, -b.lo);
+    if (a.kind === "len") {
+      const aIds = getLenBufIds(a);
+      for (let i = 0; i < aIds.length; i++) {
+        relMap = setMaxMinusLenForBuf(relMap, aIds[i] as number, -b.lo);
+      }
     }
-    const out = makeInt(lo, hi, maxMinusLen, -1, 0, -1, al, t);
+    const maxMinusLen = relMap !== undefined && relMap[0] !== undefined ? relMap[0] : null;
+    const out = withMaxMinusLenByBuf(makeInt(lo, hi, maxMinusLen, -1, 0, -1, al, t), relMap);
     if (bFreshLocal) {
       out.subFromMeta = { bound: a.hi, subLocal: b.localIdx, subVer: b.localVersion };
     }
     if (a.kind === "len" && bFreshAnyOffset) {
-      out.subFromLenMeta = { subLocal: b.localIdx, subVer: b.localVersion, subOffset: b.localOffset };
+      out.subFromLenMeta = {
+        subLocal: b.localIdx,
+        subVer: b.localVersion,
+        subOffset: b.localOffset,
+        lenBufIds: getLenBufIds(a),
+      };
     }
     if (aFreshLocal) {
       out.subDiffMeta = { aLocal: a.localIdx, aVer: a.localVersion, minSub: b.lo };
@@ -1604,24 +1911,44 @@ export function evalI32Sub(
     return out;
   }
 
-  // Difference-bound `len - i` when `i.maxMinusLen <= 0` (Miné 2006 DBM):
-  // Since `a.kind === "len"` holds exact entry length `L` and `b <= L + b.maxMinusLen <= L`,
-  // `a - b >= -b.maxMinusLen >= 0` cannot underflow, `a - b <= a.hi - b.lo`, and `(a - b) - L <= -b.lo`.
-  if (a.kind === "len" && (b.kind === "int" || b.kind === "len") && b.maxMinusLen !== null && b.maxMinusLen <= 0) {
-    const lo = b.maxMinusLen === 0 ? 0 : -b.maxMinusLen;
-    const rawHi = a.hi >= b.lo ? a.hi - b.lo : 0;
-    const hi = rawHi >= lo ? rawHi : lo;
-    const out = makeInt(lo, hi, -b.lo, -1, 0, -1, al, t);
-    if (bFreshLocal) {
-      out.subFromMeta = { bound: a.hi, subLocal: b.localIdx, subVer: b.localVersion };
+  // Difference-bound `len - i` when `i.maxMinusLen[k] <= 0` for any buffer `k` of `len` (Miné 2006 DBM):
+  // Since `a.kind === "len"` holds exact entry length `L_k` and `b <= L_k + bRel <= L_k`,
+  // `a - b >= -bRel >= 0` cannot underflow, `a - b <= a.hi - b.lo`, and `(a - b) - L_k <= -b.lo`.
+  if (a.kind === "len" && (b.kind === "int" || b.kind === "len")) {
+    const aIds = getLenBufIds(a);
+    let bestBRel: number | null = null;
+    for (let i = 0; i < aIds.length; i++) {
+      const r = getMaxMinusLenForBuf(b, aIds[i] as number);
+      if (r !== null && r <= 0 && (bestBRel === null || r < bestBRel)) {
+        bestBRel = r;
+      }
     }
-    if (bFreshAnyOffset) {
-      out.subFromLenMeta = { subLocal: b.localIdx, subVer: b.localVersion, subOffset: b.localOffset };
+    if (bestBRel !== null) {
+      const lo = bestBRel === 0 ? 0 : -bestBRel;
+      const rawHi = a.hi >= b.lo ? a.hi - b.lo : 0;
+      const hi = rawHi >= lo ? rawHi : lo;
+      let relMap: (number | null)[] | undefined = undefined;
+      for (let i = 0; i < aIds.length; i++) {
+        relMap = setMaxMinusLenForBuf(relMap, aIds[i] as number, -b.lo);
+      }
+      const maxMinusLen = relMap !== undefined && relMap[0] !== undefined ? relMap[0] : null;
+      const out = withMaxMinusLenByBuf(makeInt(lo, hi, maxMinusLen, -1, 0, -1, al, t), relMap);
+      if (bFreshLocal) {
+        out.subFromMeta = { bound: a.hi, subLocal: b.localIdx, subVer: b.localVersion };
+      }
+      if (bFreshAnyOffset) {
+        out.subFromLenMeta = {
+          subLocal: b.localIdx,
+          subVer: b.localVersion,
+          subOffset: b.localOffset,
+          lenBufIds: aIds,
+        };
+      }
+      if (aFreshLocal) {
+        out.subDiffMeta = { aLocal: a.localIdx, aVer: a.localVersion, minSub: b.lo };
+      }
+      return out;
     }
-    if (aFreshLocal) {
-      out.subDiffMeta = { aLocal: a.localIdx, aVer: a.localVersion, minSub: b.lo };
-    }
-    return out;
   }
 
   // Relational non-underflowing subtraction: when `b <= a + d` with `d <= 0`, `a - b >= -d >= 0` cannot underflow.
@@ -1632,19 +1959,27 @@ export function evalI32Sub(
       const bLo = b.kind === "int" || b.kind === "len" ? b.lo : 0;
       const aHi = a.kind === "int" || a.kind === "len" ? a.hi : WASM_U32_MAX;
       const hi = aHi >= bLo ? (aHi - bLo >= lo ? aHi - bLo : lo) : WASM_U32_MAX;
-      let maxMinusLen: number | null = null;
+      let relMap: (number | null)[] | undefined = undefined;
       if (a.kind === "len") {
-        maxMinusLen = -bLo;
-      } else if (a.kind === "int" && a.maxMinusLen !== null) {
-        const next = a.maxMinusLen - bLo;
-        if (Number.isSafeInteger(next)) maxMinusLen = next;
+        const aIds = getLenBufIds(a);
+        for (let i = 0; i < aIds.length; i++) {
+          relMap = setMaxMinusLenForBuf(relMap, aIds[i] as number, -bLo);
+        }
+      } else if (a.kind === "int") {
+        relMap = shiftMaxMinusLenByBuf(a, -bLo);
       }
-      const out = makeInt(lo, hi, maxMinusLen, -1, 0, -1, al, t);
+      const maxMinusLen = relMap !== undefined && relMap[0] !== undefined ? relMap[0] : null;
+      const out = withMaxMinusLenByBuf(makeInt(lo, hi, maxMinusLen, -1, 0, -1, al, t), relMap);
       if (a.kind === "int" || a.kind === "len") {
         out.subFromMeta = { bound: a.hi, subLocal: b.localIdx, subVer: b.localVersion };
       }
       if (a.kind === "len") {
-        out.subFromLenMeta = { subLocal: b.localIdx, subVer: b.localVersion, subOffset: 0 };
+        out.subFromLenMeta = {
+          subLocal: b.localIdx,
+          subVer: b.localVersion,
+          subOffset: 0,
+          lenBufIds: getLenBufIds(a),
+        };
       }
       out.subDiffMeta = { aLocal: a.localIdx, aVer: a.localVersion, minSub: bLo };
       return out;
@@ -1676,17 +2011,12 @@ export function evalI32And(a: AbsVal, b: AbsVal): AbsVal {
     };
   }
   let hi = tnumMax32(t);
-  let maxMinusLen: number | null = null;
-  if (a.kind === "int" || a.kind === "len") {
-    if (a.hi < hi) hi = a.hi;
-    if (a.maxMinusLen !== null) maxMinusLen = a.maxMinusLen;
-  }
-  if (b.kind === "int" || b.kind === "len") {
-    if (b.hi < hi) hi = b.hi;
-    if (b.maxMinusLen !== null && (maxMinusLen === null || b.maxMinusLen < maxMinusLen)) {
-      maxMinusLen = b.maxMinusLen;
-    }
-  }
+  const aInt = a.kind === "int" || a.kind === "len";
+  const bInt = b.kind === "int" || b.kind === "len";
+  if (aInt && a.hi < hi) hi = a.hi;
+  if (bInt && b.hi < hi) hi = b.hi;
+  const relMap = minMaxMinusLenByBuf(aInt ? a : null, bInt ? b : null);
+  const maxMinusLen = relMap !== undefined && relMap[0] !== undefined ? relMap[0] : null;
   const tLo = tnumMin32(t);
   const lo = tLo <= hi ? tLo : 0;
   let andSrcMeta: AndSrcMeta | null = null;
@@ -1697,7 +2027,7 @@ export function evalI32And(a: AbsVal, b: AbsVal): AbsVal {
   }
   const out =
     hi < WASM_U32_MAX || lo > 0
-      ? withAlign(makeInt(lo, hi, maxMinusLen, -1, 0, -1, al, t), al, maskMeta)
+      ? withAlign(withMaxMinusLenByBuf(makeInt(lo, hi, maxMinusLen, -1, 0, -1, al, t), relMap), al, maskMeta)
       : withAlign(makeTop(32, al, t), al, maskMeta);
   if (andSrcMeta !== null) out.andSrcMeta = andSrcMeta;
   return out;
@@ -1761,16 +2091,20 @@ export function evalI32DivU(a: AbsVal, b: AbsVal): AbsVal {
   const effBHi = bBounded ? b.hi : WASM_U32_MAX;
   const lo = Math.floor(aLo / effBHi);
   const hi = Math.floor(aHi / effBLo);
-  const maxMinusLen = a.maxMinusLen;
+  const relMap = aBounded ? copyMaxMinusLenByBuf(a) : undefined;
+  const maxMinusLen = relMap !== undefined && relMap[0] !== undefined ? relMap[0] : null;
   let t: Tnum32 | undefined = undefined;
   if (b.kind === "int" && b.lo === b.hi && b.lo >= 1 && ((b.lo & (b.lo - 1)) === 0)) {
     const shift = 31 - Math.clz32(b.lo >>> 0);
     t = tnumRshift32(absTnum32(a), shift);
   }
-  if (lo === 0 && hi === WASM_U32_MAX && maxMinusLen === null && t === undefined) {
+  if (lo === 0 && hi === WASM_U32_MAX && relMap === undefined && t === undefined) {
     return makeTop(32);
   }
-  return makeInt(lo, hi, maxMinusLen, -1, 0, -1, t !== undefined ? tnumAlignMod32(t) : 1, t);
+  return withMaxMinusLenByBuf(
+    makeInt(lo, hi, maxMinusLen, -1, 0, -1, t !== undefined ? tnumAlignMod32(t) : 1, t),
+    relMap,
+  );
 }
 
 /** Exact unsigned `i32.rem_u` interval + alignment transfer (LLVM `ConstantRange::urem`, Linux eBPF `scalar_min_max_mod`). */
@@ -1784,31 +2118,24 @@ export function evalI32RemU(a: AbsVal, b: AbsVal): AbsVal {
   const al = minAlign(a.alignMod, b.alignMod);
   // If `a < b` is guaranteed (`a.hi < b.lo` and `b.lo >= 1`), `a % b === a`.
   if (aBounded && bBounded && b.lo >= 1 && a.hi < b.lo) {
-    return makeInt(a.lo, a.hi, a.maxMinusLen, -1, 0, -1, a.alignMod, absTnum32(a));
+    const relMap = copyMaxMinusLenByBuf(a);
+    return withMaxMinusLenByBuf(makeInt(a.lo, a.hi, a.maxMinusLen, -1, 0, -1, a.alignMod, absTnum32(a)), relMap);
   }
   let hi = WASM_U32_MAX;
-  let maxMinusLen: number | null = null;
-  if (aBounded) {
-    if (a.hi < hi) hi = a.hi;
-    if (a.maxMinusLen !== null) maxMinusLen = a.maxMinusLen;
-  }
-  if (bBounded && b.hi >= 1) {
-    if (b.hi - 1 < hi) hi = b.hi - 1;
-    if (b.maxMinusLen !== null) {
-      const bRel = b.maxMinusLen - 1;
-      if (maxMinusLen === null || bRel < maxMinusLen) maxMinusLen = bRel;
-    }
-  }
+  if (aBounded && a.hi < hi) hi = a.hi;
+  if (bBounded && b.hi >= 1 && b.hi - 1 < hi) hi = b.hi - 1;
+  const relMap = minMaxMinusLenByBuf(aBounded ? a : null, bBounded && b.hi >= 1 ? b : null, -1);
+  const maxMinusLen = relMap !== undefined && relMap[0] !== undefined ? relMap[0] : null;
   let t: Tnum32 | undefined = undefined;
   if (b.kind === "int" && b.lo === b.hi && b.lo >= 1 && ((b.lo & (b.lo - 1)) === 0)) {
     t = tnumAnd32(absTnum32(a), tnumConst32((b.lo - 1) >>> 0));
   }
   const effAl = t !== undefined ? maxAlign(al, tnumAlignMod32(t)) : al;
   const lo = t !== undefined && tnumMin32(t) <= hi ? tnumMin32(t) : 0;
-  if (lo === 0 && hi === WASM_U32_MAX && maxMinusLen === null && t === undefined) {
+  if (lo === 0 && hi === WASM_U32_MAX && relMap === undefined && t === undefined) {
     return makeTop(32, effAl);
   }
-  return makeInt(lo, hi, maxMinusLen, -1, 0, -1, effAl, t);
+  return withMaxMinusLenByBuf(makeInt(lo, hi, maxMinusLen, -1, 0, -1, effAl, t), relMap);
 }
 
 /** Sound `i32.div_s` transfer (folds constants and delegates proven non-negative operands to `evalI32DivU`). */
@@ -1860,7 +2187,10 @@ export function evalI32ShrU(a: AbsVal, b: AbsVal): AbsVal {
     const t = tnumRshift32(absTnum32(a), shift);
     const al = tnumAlignMod32(t);
     if (a.kind === "int" || a.kind === "len") {
-      return makeInt(a.lo >>> shift, a.hi >>> shift, a.maxMinusLen, -1, 0, -1, al, t);
+      return withMaxMinusLenByBuf(
+        makeInt(a.lo >>> shift, a.hi >>> shift, a.maxMinusLen, -1, 0, -1, al, t),
+        copyMaxMinusLenByBuf(a),
+      );
     }
     if (shift > 0) {
       return makeInt(tnumMin32(t), tnumMax32(t), null, -1, 0, -1, al, t);
@@ -1879,7 +2209,10 @@ export function evalI32ShrS(a: AbsVal, b: AbsVal): AbsVal {
     const t = tnumArshift32(absTnum32(a), shift);
     const al = tnumAlignMod32(t);
     if ((a.kind === "int" || a.kind === "len") && a.hi <= WASM_I32_MAX) {
-      return makeInt(a.lo >>> shift, a.hi >>> shift, a.maxMinusLen, -1, 0, -1, al, t);
+      return withMaxMinusLenByBuf(
+        makeInt(a.lo >>> shift, a.hi >>> shift, a.maxMinusLen, -1, 0, -1, al, t),
+        copyMaxMinusLenByBuf(a),
+      );
     }
     const lo = tnumMin32(t);
     const hi = tnumMax32(t);
@@ -1943,7 +2276,10 @@ export function evalI32ExtendS(v: AbsVal, bits: 8 | 16): AbsVal {
     const tOut: Tnum32 = { v: vLow, m: mLow };
     const al = maxAlign(v.alignMod, tnumAlignMod32(tOut));
     if ((v.kind === "int" || v.kind === "len") && v.hi <= lowMask) {
-      return makeInt(v.lo, v.hi, v.maxMinusLen, -1, 0, -1, al, tOut);
+      return withMaxMinusLenByBuf(
+        makeInt(v.lo, v.hi, v.maxMinusLen, -1, 0, -1, al, tOut),
+        copyMaxMinusLenByBuf(v),
+      );
     }
     return makeInt(tnumMin32(tOut), tnumMax32(tOut), null, -1, 0, -1, al, tOut);
   }
@@ -2003,13 +2339,15 @@ export function evalI64Add(
   }
   if (a.kind === "ptr" && (b.kind === "int" || b.kind === "len")) {
     if (a.hi > WASM_SAFE_U64_MAX - b.hi) return makeTop(64, al, undefined, t);
+    const bufId = a.bufId ?? 0;
+    const bRel = getMaxMinusLenForBuf(b, bufId);
     let newMaxMinusLen: number | null = null;
-    if (a.lo === 0 && a.hi === 0 && b.maxMinusLen !== null) {
-      newMaxMinusLen = b.maxMinusLen;
+    if (a.lo === 0 && a.hi === 0 && bRel !== null) {
+      newMaxMinusLen = bRel;
     } else if (a.maxMinusLen !== null && b.kind === "int" && b.lo === b.hi && b.lo <= maxInputBytes) {
       newMaxMinusLen = a.maxMinusLen + b.lo;
     }
-    const out = makePtr(a.lo + b.lo, a.hi + b.hi, newMaxMinusLen, -1, -1, 64, al, undefined, t);
+    const out = makePtr(a.lo + b.lo, a.hi + b.hi, newMaxMinusLen, -1, -1, 64, al, undefined, t, bufId);
     const bFresh = b.localIdx >= 0 && (localVersions === null || b.localVersion === localVersions[b.localIdx]);
     if (a.lo === 0 && a.hi === 0 && bFresh && b.localOffset >= 0) {
       out.ptrOffMeta = { offLocal: b.localIdx, offVer: b.localVersion, offConst: b.localOffset };
@@ -2045,13 +2383,17 @@ export function evalI64Add(
       top.localOffset = localOffset;
       return top;
     }
-    let maxMinusLen: number | null = null;
-    if (a.maxMinusLen !== null && b.lo === b.hi) {
-      maxMinusLen = a.maxMinusLen + b.lo;
-    } else if (b.maxMinusLen !== null && a.lo === a.hi) {
-      maxMinusLen = b.maxMinusLen + a.lo;
+    let relMap: (number | null)[] | undefined = undefined;
+    if (b.lo === b.hi) {
+      relMap = shiftMaxMinusLenByBuf(a, b.lo);
+    } else if (a.lo === a.hi) {
+      relMap = shiftMaxMinusLenByBuf(b, a.lo);
     }
-    return makeInt64(a.lo + b.lo, a.hi + b.hi, maxMinusLen, localIdx, localOffset, localVersion, al, t);
+    const maxMinusLen = relMap !== undefined && relMap[0] !== undefined ? relMap[0] : null;
+    return withMaxMinusLenByBuf(
+      makeInt64(a.lo + b.lo, a.hi + b.hi, maxMinusLen, localIdx, localOffset, localVersion, al, t),
+      relMap,
+    );
   }
   if (a.kind === "top" && a.localIdx >= 0 && b.kind === "int" && b.lo === b.hi && b.lo <= WASM_MAX_STEP_MAGNITUDE) {
     const top = makeTop(64, al, undefined, t);
@@ -2088,32 +2430,64 @@ export function evalI64Sub(
   }
   const bFreshAnyOffset =
     b.localIdx >= 0 && b.localOffset >= 0 && (localVersions === null || b.localVersion === localVersions[b.localIdx]);
+  if (a.kind === "ptr" && (b.kind === "int" || b.kind === "len") && a.lo >= b.hi) {
+    const bufId = a.bufId ?? 0;
+    const nextRel =
+      a.maxMinusLen !== null && Number.isSafeInteger(a.maxMinusLen - b.lo) ? a.maxMinusLen - b.lo : null;
+    return makePtr(a.lo - b.hi, a.hi - b.lo, nextRel, -1, -1, 64, al, undefined, t, bufId);
+  }
   if ((a.kind === "int" || a.kind === "len") && (b.kind === "int" || b.kind === "len")) {
     if (a.lo >= b.hi) {
       const lo = a.lo - b.hi;
       const hi = a.hi - b.lo;
-      let maxMinusLen: number | null = null;
-      if (a.maxMinusLen !== null) {
-        const next = a.maxMinusLen - b.lo;
-        if (Number.isSafeInteger(next)) maxMinusLen = next;
-      } else if (a.kind === "len") {
-        maxMinusLen = -b.lo;
+      let relMap = shiftMaxMinusLenByBuf(a, -b.lo);
+      if (a.kind === "len") {
+        const aIds = getLenBufIds(a);
+        for (let i = 0; i < aIds.length; i++) {
+          relMap = setMaxMinusLenForBuf(relMap, aIds[i] as number, -b.lo);
+        }
       }
-      const out = makeInt64(lo, hi, maxMinusLen, -1, 0, -1, al, t);
+      const maxMinusLen = relMap !== undefined && relMap[0] !== undefined ? relMap[0] : null;
+      const out = withMaxMinusLenByBuf(makeInt64(lo, hi, maxMinusLen, -1, 0, -1, al, t), relMap);
       if (a.kind === "len" && bFreshAnyOffset) {
-        out.subFromLenMeta = { subLocal: b.localIdx, subVer: b.localVersion, subOffset: b.localOffset };
+        out.subFromLenMeta = {
+          subLocal: b.localIdx,
+          subVer: b.localVersion,
+          subOffset: b.localOffset,
+          lenBufIds: getLenBufIds(a),
+        };
       }
       return out;
     }
-    if (a.kind === "len" && b.maxMinusLen !== null && b.maxMinusLen <= 0) {
-      const lo = b.maxMinusLen === 0 ? 0 : -b.maxMinusLen;
-      const rawHi = a.hi >= b.lo ? a.hi - b.lo : 0;
-      const hi = rawHi >= lo ? rawHi : lo;
-      const out = makeInt64(lo, hi, -b.lo, -1, 0, -1, al, t);
-      if (bFreshAnyOffset) {
-        out.subFromLenMeta = { subLocal: b.localIdx, subVer: b.localVersion, subOffset: b.localOffset };
+    if (a.kind === "len") {
+      const aIds = getLenBufIds(a);
+      let bestBRel: number | null = null;
+      for (let i = 0; i < aIds.length; i++) {
+        const r = getMaxMinusLenForBuf(b, aIds[i] as number);
+        if (r !== null && r <= 0 && (bestBRel === null || r < bestBRel)) {
+          bestBRel = r;
+        }
       }
-      return out;
+      if (bestBRel !== null) {
+        const lo = bestBRel === 0 ? 0 : -bestBRel;
+        const rawHi = a.hi >= b.lo ? a.hi - b.lo : 0;
+        const hi = rawHi >= lo ? rawHi : lo;
+        let relMap: (number | null)[] | undefined = undefined;
+        for (let i = 0; i < aIds.length; i++) {
+          relMap = setMaxMinusLenForBuf(relMap, aIds[i] as number, -b.lo);
+        }
+        const maxMinusLen = relMap !== undefined && relMap[0] !== undefined ? relMap[0] : null;
+        const out = withMaxMinusLenByBuf(makeInt64(lo, hi, maxMinusLen, -1, 0, -1, al, t), relMap);
+        if (bFreshAnyOffset) {
+          out.subFromLenMeta = {
+            subLocal: b.localIdx,
+            subVer: b.localVersion,
+            subOffset: b.localOffset,
+            lenBufIds: aIds,
+          };
+        }
+        return out;
+      }
     }
   }
   return makeTop(64, al, undefined, t);
@@ -2148,21 +2522,16 @@ export function evalI64And(a: AbsVal, b: AbsVal): AbsVal {
     };
   }
   let hi = tnumMax64(t) ?? Infinity;
-  let maxMinusLen: number | null = null;
-  if (a.kind === "int" || a.kind === "len") {
-    if (a.hi < hi) hi = a.hi;
-    if (a.maxMinusLen !== null) maxMinusLen = a.maxMinusLen;
-  }
-  if (b.kind === "int" || b.kind === "len") {
-    if (b.hi < hi) hi = b.hi;
-    if (b.maxMinusLen !== null && (maxMinusLen === null || b.maxMinusLen < maxMinusLen)) {
-      maxMinusLen = b.maxMinusLen;
-    }
-  }
+  const aInt = a.kind === "int" || a.kind === "len";
+  const bInt = b.kind === "int" || b.kind === "len";
+  if (aInt && a.hi < hi) hi = a.hi;
+  if (bInt && b.hi < hi) hi = b.hi;
+  const relMap = minMaxMinusLenByBuf(aInt ? a : null, bInt ? b : null);
+  const maxMinusLen = relMap !== undefined && relMap[0] !== undefined ? relMap[0] : null;
   const tLo = tnumMin64(t) ?? 0;
   const lo = tLo <= hi ? tLo : 0;
   if (Number.isSafeInteger(hi) && hi <= WASM_SAFE_U64_MAX) {
-    return withAlign(makeInt64(lo, hi, maxMinusLen, -1, 0, -1, al, t), al, maskMeta);
+    return withAlign(withMaxMinusLenByBuf(makeInt64(lo, hi, maxMinusLen, -1, 0, -1, al, t), relMap), al, maskMeta);
   }
   return withAlign(makeTop(64, al, undefined, t), al, maskMeta);
 }
@@ -2217,7 +2586,7 @@ export function evalI64DivU(a: AbsVal, b: AbsVal): AbsVal {
   const effBLo = bBounded && b.lo >= 1 ? b.lo : 1;
   const lo = bBounded ? Math.floor(a.lo / b.hi) : 0;
   const hi = Math.floor(a.hi / effBLo);
-  return makeInt64(lo, hi, a.maxMinusLen, -1, 0, -1, 1);
+  return withMaxMinusLenByBuf(makeInt64(lo, hi, a.maxMinusLen, -1, 0, -1, 1), copyMaxMinusLenByBuf(a));
 }
 
 export function evalI64RemU(a: AbsVal, b: AbsVal): AbsVal {
@@ -2229,23 +2598,18 @@ export function evalI64RemU(a: AbsVal, b: AbsVal): AbsVal {
   const aBounded = a.kind === "int" || a.kind === "len";
   const al = minAlign(a.alignMod, b.alignMod);
   if (aBounded && bBounded && b.lo >= 1 && a.hi < b.lo) {
-    return makeInt64(a.lo, a.hi, a.maxMinusLen, -1, 0, -1, a.alignMod, absTnum64(a));
+    return withMaxMinusLenByBuf(
+      makeInt64(a.lo, a.hi, a.maxMinusLen, -1, 0, -1, a.alignMod, absTnum64(a)),
+      copyMaxMinusLenByBuf(a),
+    );
   }
   let hi = Infinity;
-  let maxMinusLen: number | null = null;
-  if (aBounded) {
-    if (a.hi < hi) hi = a.hi;
-    if (a.maxMinusLen !== null) maxMinusLen = a.maxMinusLen;
-  }
-  if (bBounded && b.hi >= 1) {
-    if (b.hi - 1 < hi) hi = b.hi - 1;
-    if (b.maxMinusLen !== null) {
-      const bRel = b.maxMinusLen - 1;
-      if (maxMinusLen === null || bRel < maxMinusLen) maxMinusLen = bRel;
-    }
-  }
+  if (aBounded && a.hi < hi) hi = a.hi;
+  if (bBounded && b.hi >= 1 && b.hi - 1 < hi) hi = b.hi - 1;
+  const relMap = minMaxMinusLenByBuf(aBounded ? a : null, bBounded && b.hi >= 1 ? b : null, -1);
+  const maxMinusLen = relMap !== undefined && relMap[0] !== undefined ? relMap[0] : null;
   if (Number.isSafeInteger(hi) && hi <= WASM_SAFE_U64_MAX) {
-    return makeInt64(0, hi, maxMinusLen, -1, 0, -1, al);
+    return withMaxMinusLenByBuf(makeInt64(0, hi, maxMinusLen, -1, 0, -1, al), relMap);
   }
   return makeTop(64, al);
 }
@@ -2280,7 +2644,10 @@ export function evalI64ShrU(a: AbsVal, b: AbsVal): AbsVal {
     if (a.kind === "int" || a.kind === "len") {
       if (shift >= 53) return makeConst64(0);
       const div = Math.pow(2, shift);
-      return makeInt64(Math.floor(a.lo / div), Math.floor(a.hi / div), a.maxMinusLen, -1, 0, -1, al, t);
+      return withMaxMinusLenByBuf(
+        makeInt64(Math.floor(a.lo / div), Math.floor(a.hi / div), a.maxMinusLen, -1, 0, -1, al, t),
+        copyMaxMinusLenByBuf(a),
+      );
     }
     const maxV = tnumMax64(t);
     if (maxV !== null) {
@@ -2300,7 +2667,10 @@ export function evalI64ShrS(a: AbsVal, b: AbsVal): AbsVal {
       // Every tracked `int`/`len` in i64 has `hi <= 2^53 - 1 < 2^63`, so sign bit is 0.
       if (shift >= 53) return makeConst64(0);
       const div = Math.pow(2, shift);
-      return makeInt64(Math.floor(a.lo / div), Math.floor(a.hi / div), a.maxMinusLen, -1, 0, -1, al, t);
+      return withMaxMinusLenByBuf(
+        makeInt64(Math.floor(a.lo / div), Math.floor(a.hi / div), a.maxMinusLen, -1, 0, -1, al, t),
+        copyMaxMinusLenByBuf(a),
+      );
     }
     return makeTop(64, al, undefined, t);
   }
@@ -2524,6 +2894,7 @@ export function cmpStillFresh(
   cmp: CmpMeta,
   localVersions: readonly number[] | null,
   lenLocalIdx: number = -1,
+  lenLocalByBuf: readonly number[] | null = null,
 ): boolean {
   if (localVersions === null) return true;
   if (cmp.lhsLocal >= 0 && cmp.lhsVersion >= 0 && localVersions[cmp.lhsLocal] !== cmp.lhsVersion) {
@@ -2532,13 +2903,25 @@ export function cmpStillFresh(
   if (cmp.rhsLocal >= 0 && cmp.rhsVersion >= 0 && localVersions[cmp.rhsLocal] !== cmp.rhsVersion) {
     return false;
   }
-  if (
-    (cmp.lhsIsLen || cmp.rhsIsLen) &&
-    lenLocalIdx >= 0 &&
-    cmp.lenVersion >= 0 &&
-    localVersions[lenLocalIdx] !== cmp.lenVersion
-  ) {
-    return false;
+  if (cmp.lhsIsLen || cmp.rhsIsLen) {
+    if (lenLocalByBuf !== null && cmp.lenVersions !== undefined) {
+      const checkBufIds = (ids: readonly number[] | undefined): boolean => {
+        const list = ids !== undefined && ids.length > 0 ? ids : DEFAULT_BUF_IDS;
+        for (let i = 0; i < list.length; i++) {
+          const bid = list[i] as number;
+          const ll = lenLocalByBuf[bid];
+          const lv = cmp.lenVersions![bid];
+          if (ll !== undefined && ll >= 0 && lv !== undefined && lv >= 0 && localVersions[ll] !== lv) {
+            return false;
+          }
+        }
+        return true;
+      };
+      if (cmp.lhsIsLen && !checkBufIds(cmp.lhsLenBufIds)) return false;
+      if (cmp.rhsIsLen && !checkBufIds(cmp.rhsLenBufIds)) return false;
+    } else if (lenLocalIdx >= 0 && cmp.lenVersion >= 0 && localVersions[lenLocalIdx] !== cmp.lenVersion) {
+      return false;
+    }
   }
   if (
     cmp.alignGuard !== undefined &&
@@ -2561,6 +2944,8 @@ export function refineLocalsFromCmp(
   alignFactsOut: Map<number, AlignFact> | null = null,
   currentVersionsForFacts: readonly number[] | null = null,
   relOut: RelState | null = null,
+  lenLocalByBuf: readonly number[] | null = null,
+  maxLenByBuf: readonly number[] | null = null,
 ): void {
   const factVersions = currentVersionsForFacts ?? localVersions;
   if (cmp.alignGuard !== undefined && cmp.alignGuard !== null) {
@@ -2595,14 +2980,20 @@ export function refineLocalsFromCmp(
       }
     }
   }
-  if (!cmpStillFresh(cmp, localVersions, lenLocalIdx)) return;
+  if (!cmpStillFresh(cmp, localVersions, lenLocalIdx, lenLocalByBuf)) return;
   const w: 32 | 64 = cmp.width;
   const maxBound = w === 64 ? WASM_SAFE_U64_MAX : WASM_U32_MAX;
   const signedMax = w === 64 ? WASM_SAFE_U64_MAX : WASM_I32_MAX;
-  const lenHi =
-    lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined && locals[lenLocalIdx]!.kind === "len"
-      ? locals[lenLocalIdx]!.hi
-      : maxInputBytes;
+  const lenHiForBuf = (bufId: number): number => {
+    const ll = lenLocalByBuf !== null ? (lenLocalByBuf[bufId] ?? -1) : (bufId === 0 ? lenLocalIdx : -1);
+    if (ll >= 0 && locals[ll] !== undefined && locals[ll]!.kind === "len") {
+      return locals[ll]!.hi;
+    }
+    if (maxLenByBuf !== null && maxLenByBuf[bufId] !== undefined) {
+      return maxLenByBuf[bufId] as number;
+    }
+    return maxInputBytes;
+  };
 
   const preserveMeta = (dst: AbsVal, src: AbsVal): AbsVal => {
     if (src.sumMeta !== undefined) dst.sumMeta = src.sumMeta;
@@ -2613,20 +3004,48 @@ export function refineLocalsFromCmp(
     const cur = locals[cmp.lhsLocal]!;
     if (truth) {
       if (cur.kind === "len") {
-        locals[cmp.lhsLocal] = makeLen(0, 0, cmp.lhsLocal, cur.localVersion, w, cur.alignMod, cur.tnum32, cur.tnum64);
+        locals[cmp.lhsLocal] = makeLen(
+          0,
+          0,
+          cmp.lhsLocal,
+          cur.localVersion,
+          w,
+          cur.alignMod,
+          cur.tnum32,
+          cur.tnum64,
+          cur.lenBufIds,
+          cur.maxMinusLenByBuf,
+        );
       } else {
         locals[cmp.lhsLocal] = preserveMeta(
-          makeIntW(w, 0, 0, cur.maxMinusLen, cmp.lhsLocal, 0, cur.localVersion, cur.alignMod, cur.tnum32, cur.tnum64),
+          withMaxMinusLenByBuf(
+            makeIntW(w, 0, 0, cur.maxMinusLen, cmp.lhsLocal, 0, cur.localVersion, cur.alignMod, cur.tnum32, cur.tnum64),
+            cur.maxMinusLenByBuf,
+          ),
           cur,
         );
       }
     } else {
       const nextLo = cur.lo < 1 ? 1 : cur.lo;
       if (cur.kind === "len") {
-        locals[cmp.lhsLocal] = makeLen(nextLo, cur.hi, cmp.lhsLocal, cur.localVersion, w, cur.alignMod, cur.tnum32, cur.tnum64);
+        locals[cmp.lhsLocal] = makeLen(
+          nextLo,
+          cur.hi,
+          cmp.lhsLocal,
+          cur.localVersion,
+          w,
+          cur.alignMod,
+          cur.tnum32,
+          cur.tnum64,
+          cur.lenBufIds,
+          cur.maxMinusLenByBuf,
+        );
       } else if (cur.kind === "int") {
         locals[cmp.lhsLocal] = preserveMeta(
-          makeIntW(w, nextLo, cur.hi, cur.maxMinusLen, cmp.lhsLocal, 0, cur.localVersion, cur.alignMod, cur.tnum32, cur.tnum64),
+          withMaxMinusLenByBuf(
+            makeIntW(w, nextLo, cur.hi, cur.maxMinusLen, cmp.lhsLocal, 0, cur.localVersion, cur.alignMod, cur.tnum32, cur.tnum64),
+            cur.maxMinusLenByBuf,
+          ),
           cur,
         );
       } else if (cur.kind === "top" && w === 32) {
@@ -2639,10 +3058,27 @@ export function refineLocalsFromCmp(
         tightenLocalsFromSumUpper(relOut, locals, factVersions, cmp.lhsLocal);
       }
       if (cmp.lhsIsLen) {
+        const ids = cmp.lhsLenBufIds !== undefined && cmp.lhsLenBufIds.length > 0 ? cmp.lhsLenBufIds : DEFAULT_BUF_IDS;
         for (let idx = 0; idx < locals.length; idx++) {
           const lv = locals[idx]!;
-          if (lv.kind === "int" && lv.width === w && lv.hi === 0 && (lv.maxMinusLen === null || lv.maxMinusLen > -1)) {
-            locals[idx] = makeIntW(w, lv.lo, lv.hi, -1, idx, 0, lv.localVersion, lv.alignMod, lv.tnum32, lv.tnum64);
+          if (lv.kind === "int" && lv.width === w && lv.hi === 0) {
+            let nextMap = copyMaxMinusLenByBuf(lv);
+            let changed = false;
+            for (let bi = 0; bi < ids.length; bi++) {
+              const bid = ids[bi] as number;
+              const prev = getMaxMinusLenForBuf(lv, bid);
+              if (prev === null || prev > -1) {
+                nextMap = setMaxMinusLenForBuf(nextMap, bid, -1);
+                changed = true;
+              }
+            }
+            if (changed) {
+              const rel0 = nextMap !== undefined && nextMap[0] !== undefined ? nextMap[0] : null;
+              locals[idx] = withMaxMinusLenByBuf(
+                makeIntW(w, lv.lo, lv.hi, rel0, idx, 0, lv.localVersion, lv.alignMod, lv.tnum32, lv.tnum64),
+                nextMap,
+              );
+            }
           }
         }
       }
@@ -2665,6 +3101,7 @@ export function refineLocalsFromCmp(
     lOff: number,
     rConst: number | null,
     rIsLen: boolean,
+    rLenBufIds: readonly number[] | undefined,
     rLocal: number,
     rOff: number,
     strict: boolean,
@@ -2686,7 +3123,7 @@ export function refineLocalsFromCmp(
       }
     }
     let newHi = fromTop ? Infinity : cur.hi;
-    let newMaxMinusLen = cur.maxMinusLen;
+    let newRelMap = copyMaxMinusLenByBuf(cur);
 
     if (rConst !== null) {
       const bound = rConst - lOff - constSlack;
@@ -2695,25 +3132,35 @@ export function refineLocalsFromCmp(
     let rWrapsLocal = false;
     if (rIsLen) {
       const slack = rLocal >= 0 ? localSlack : (strict ? 1 : 0);
-      if (rOff >= 0 && lenHi <= maxBound - rOff) {
-        const rel = rOff - lOff - slack;
-        if (newMaxMinusLen === null || rel < newMaxMinusLen) newMaxMinusLen = rel;
-        const bound = lenHi + rOff - lOff - slack;
-        if (bound >= 0 && bound <= maxBound && bound < newHi) newHi = bound;
+      const ids = rLenBufIds !== undefined && rLenBufIds.length > 0 ? rLenBufIds : DEFAULT_BUF_IDS;
+      for (let bi = 0; bi < ids.length; bi++) {
+        const bid = ids[bi] as number;
+        const bLenHi = lenHiForBuf(bid);
+        if (rOff >= 0 && bLenHi <= maxBound - rOff) {
+          const rel = rOff - lOff - slack;
+          newRelMap = setMaxMinusLenForBuf(newRelMap, bid, rel);
+          const bound = bLenHi + rOff - lOff - slack;
+          if (bound >= 0 && bound <= maxBound && bound < newHi) newHi = bound;
+        }
       }
-    } else if (rLocal >= 0 && rLocal < locals.length) {
+    }
+    if (rLocal >= 0 && rLocal < locals.length) {
       const rv = locals[rLocal]!;
       if (rv.kind === "int" || rv.kind === "len") {
         rWrapsLocal = (rOff > 0 && rv.hi > maxBound - rOff) || (rOff < 0 && rv.lo + rOff < 0);
         if (!rWrapsLocal) {
-          if (rv.maxMinusLen !== null) {
-            const rel = rv.maxMinusLen + rOff - lOff - localSlack;
-            if (newMaxMinusLen === null || rel < newMaxMinusLen) newMaxMinusLen = rel;
+          const rvBufCount = maxBufLenOf(rv);
+          for (let bid = 0; bid < rvBufCount; bid++) {
+            const rvRel = getMaxMinusLenForBuf(rv, bid);
+            if (rvRel !== null) {
+              const rel = rvRel + rOff - lOff - localSlack;
+              newRelMap = setMaxMinusLenForBuf(newRelMap, bid, rel);
+            }
           }
           const bound = rv.hi + rOff - lOff - localSlack;
           if (bound >= 0 && bound <= maxBound && bound < newHi) newHi = bound;
         }
-      } else {
+      } else if (!rIsLen) {
         rWrapsLocal = rOff !== 0;
       }
     }
@@ -2728,13 +3175,29 @@ export function refineLocalsFromCmp(
     ) {
       addDiffUpperFact(relOut, lIdx, rLocal, rOff - lOff - localSlack, factVersions);
     }
-    if (fromTop && (!Number.isFinite(newHi) || newHi > maxBound) && newMaxMinusLen === null) return;
+    const normRel = normalizeMaxMinusLenMap(newRelMap);
+    if (fromTop && (!Number.isFinite(newHi) || newHi > maxBound) && normRel === undefined) return;
     if (!Number.isFinite(newHi) || newHi > maxBound) return;
+    const rel0 = normRel !== undefined && normRel[0] !== undefined ? normRel[0] : null;
     if (cur.kind === "len") {
-      locals[lIdx] = makeLen(cur.lo, newHi, lIdx, cur.localVersion, w, cur.alignMod, cur.tnum32, cur.tnum64);
+      locals[lIdx] = makeLen(
+        cur.lo,
+        newHi,
+        lIdx,
+        cur.localVersion,
+        w,
+        cur.alignMod,
+        cur.tnum32,
+        cur.tnum64,
+        cur.lenBufIds,
+        normRel,
+      );
     } else {
       locals[lIdx] = preserveMeta(
-        makeIntW(w, cur.lo, newHi, newMaxMinusLen, lIdx, 0, cur.localVersion, cur.alignMod, cur.tnum32, cur.tnum64),
+        withMaxMinusLenByBuf(
+          makeIntW(w, cur.lo, newHi, rel0, lIdx, 0, cur.localVersion, cur.alignMod, cur.tnum32, cur.tnum64),
+          normRel,
+        ),
         cur,
       );
     }
@@ -2762,10 +3225,24 @@ export function refineLocalsFromCmp(
     const bound = rConst - lOff + (strict ? 1 : 0);
     const nextLo = bound > cur.lo ? bound : cur.lo;
     if (cur.kind === "len") {
-      locals[lIdx] = makeLen(nextLo, cur.hi, lIdx, cur.localVersion, w, cur.alignMod, cur.tnum32, cur.tnum64);
+      locals[lIdx] = makeLen(
+        nextLo,
+        cur.hi,
+        lIdx,
+        cur.localVersion,
+        w,
+        cur.alignMod,
+        cur.tnum32,
+        cur.tnum64,
+        cur.lenBufIds,
+        cur.maxMinusLenByBuf,
+      );
     } else {
       locals[lIdx] = preserveMeta(
-        makeIntW(w, nextLo, cur.hi, cur.maxMinusLen, lIdx, 0, cur.localVersion, cur.alignMod, cur.tnum32, cur.tnum64),
+        withMaxMinusLenByBuf(
+          makeIntW(w, nextLo, cur.hi, cur.maxMinusLen, lIdx, 0, cur.localVersion, cur.alignMod, cur.tnum32, cur.tnum64),
+          cur.maxMinusLenByBuf,
+        ),
         cur,
       );
     }
@@ -2792,7 +3269,10 @@ export function refineLocalsFromCmp(
           );
         } else if (cur.kind === "int" && maxNoWrap < cur.hi) {
           locals[hiSideLocal] = preserveMeta(
-            makeInt(cur.lo, maxNoWrap, cur.maxMinusLen, hiSideLocal, 0, cur.localVersion, cur.alignMod, cur.tnum32),
+            withMaxMinusLenByBuf(
+              makeInt(cur.lo, maxNoWrap, cur.maxMinusLen, hiSideLocal, 0, cur.localVersion, cur.alignMod, cur.tnum32),
+              cur.maxMinusLenByBuf,
+            ),
             cur,
           );
         }
@@ -2863,7 +3343,10 @@ export function refineLocalsFromCmp(
     if (cur.kind === "top") {
       locals[lIdx] = makeInt(0, WASM_I32_MAX, null, lIdx, 0, cur.localVersion, cur.alignMod, cur.tnum32);
     } else if (cur.kind === "int" && cur.hi > WASM_I32_MAX) {
-      locals[lIdx] = makeInt(cur.lo, WASM_I32_MAX, cur.maxMinusLen, lIdx, 0, cur.localVersion, cur.alignMod, cur.tnum32);
+      locals[lIdx] = withMaxMinusLenByBuf(
+        makeInt(cur.lo, WASM_I32_MAX, cur.maxMinusLen, lIdx, 0, cur.localVersion, cur.alignMod, cur.tnum32),
+        cur.maxMinusLenByBuf,
+      );
     }
   };
 
@@ -2875,47 +3358,56 @@ export function refineLocalsFromCmp(
     return cur.hi <= signedMax - (lOff > 0 ? lOff : 0);
   };
 
+  const rhsLenFitsSigned = (ids: readonly number[] | undefined, rOff: number): boolean => {
+    if (rOff < 0) return false;
+    const list = ids !== undefined && ids.length > 0 ? ids : DEFAULT_BUF_IDS;
+    for (let i = 0; i < list.length; i++) {
+      if (lenHiForBuf(list[i] as number) <= signedMax - rOff) return true;
+    }
+    return false;
+  };
+
   if (op === 0x49) {
     applyUnsignedGeCheck(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsLocal, cmp.lhsOffset);
-    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLocal, cmp.rhsOffset, true, true);
+    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLenBufIds, cmp.rhsLocal, cmp.rhsOffset, true, true);
     applyLower(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, true);
     applyRelationalSumUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.lhsSumMeta, cmp.rhsConst, cmp.rhsLocal, cmp.rhsOffset, cmp.rhsSubFromMeta, true);
   } else if (op === 0x4d) {
     applyUnsignedGeCheck(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsLocal, cmp.lhsOffset);
-    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLocal, cmp.rhsOffset, false, true);
+    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLenBufIds, cmp.rhsLocal, cmp.rhsOffset, false, true);
     applyLower(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, false);
     applyRelationalSumUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.lhsSumMeta, cmp.rhsConst, cmp.rhsLocal, cmp.rhsOffset, cmp.rhsSubFromMeta, false);
   } else if (op === 0x4b) {
     applyUnsignedGeCheck(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsLocal, cmp.rhsOffset);
-    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLocal, cmp.lhsOffset, true, true);
+    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLenBufIds, cmp.lhsLocal, cmp.lhsOffset, true, true);
     applyLower(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, true);
     applyRelationalSumUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.rhsSumMeta, cmp.lhsConst, cmp.lhsLocal, cmp.lhsOffset, cmp.lhsSubFromMeta, true);
   } else if (op === 0x4f) {
     applyUnsignedGeCheck(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsLocal, cmp.rhsOffset);
-    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLocal, cmp.lhsOffset, false, true);
+    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLenBufIds, cmp.lhsLocal, cmp.lhsOffset, false, true);
     applyLower(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false);
     applyRelationalSumUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.rhsSumMeta, cmp.lhsConst, cmp.lhsLocal, cmp.lhsOffset, cmp.lhsSubFromMeta, false);
   } else if (op === 0x46) {
-    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLocal, cmp.rhsOffset, false, true);
+    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLenBufIds, cmp.rhsLocal, cmp.rhsOffset, false, true);
     applyLower(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false);
-    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLocal, cmp.lhsOffset, false, true);
+    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLenBufIds, cmp.lhsLocal, cmp.lhsOffset, false, true);
     applyLower(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, false);
   } else if (op === 0x47) {
     if (cmp.rhsConst === 0) applyLower(cmp.lhsLocal, cmp.lhsOffset, 0, true);
     if (cmp.lhsConst === 0) applyLower(cmp.rhsLocal, cmp.rhsOffset, 0, true);
     if (w === 32 && cmp.rhsConst === WASM_U32_MAX && cmp.lhsOffset === 0) {
-      applyUpper(cmp.lhsLocal, 0, WASM_U32_MAX, false, -1, 0, true);
+      applyUpper(cmp.lhsLocal, 0, WASM_U32_MAX, false, undefined, -1, 0, true);
     }
     if (w === 32 && cmp.lhsConst === WASM_U32_MAX && cmp.rhsOffset === 0) {
-      applyUpper(cmp.rhsLocal, 0, WASM_U32_MAX, false, -1, 0, true);
+      applyUpper(cmp.rhsLocal, 0, WASM_U32_MAX, false, undefined, -1, 0, true);
     }
   } else if (op === 0x48) {
     // Signed `lhs <s rhs`: ONLY implies unsigned `lhs <u rhs` when `lhs` is ALREADY proven non-negative!
     if (isProvenNonNegative(cmp.lhsLocal, cmp.lhsOffset)) {
       if (cmp.rhsConst !== null && cmp.rhsConst <= signedMax) {
-        applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false, -1, 0, true);
-      } else if (cmp.rhsIsLen && cmp.rhsOffset >= 0 && lenHi <= signedMax - cmp.rhsOffset) {
-        applyUpper(cmp.lhsLocal, cmp.lhsOffset, null, true, cmp.rhsLocal, cmp.rhsOffset, true);
+        applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false, undefined, -1, 0, true);
+      } else if (cmp.rhsIsLen && rhsLenFitsSigned(cmp.rhsLenBufIds, cmp.rhsOffset)) {
+        applyUpper(cmp.lhsLocal, cmp.lhsOffset, null, true, cmp.rhsLenBufIds, cmp.rhsLocal, cmp.rhsOffset, true);
       }
     }
     if (cmp.lhsConst !== null && cmp.lhsConst <= signedMax) {
@@ -2926,9 +3418,9 @@ export function refineLocalsFromCmp(
     // Signed `lhs <=s rhs`: ONLY implies unsigned `lhs <=u rhs` when `lhs` is ALREADY proven non-negative!
     if (isProvenNonNegative(cmp.lhsLocal, cmp.lhsOffset)) {
       if (cmp.rhsConst !== null && cmp.rhsConst <= signedMax) {
-        applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false, -1, 0, false);
-      } else if (cmp.rhsIsLen && cmp.rhsOffset >= 0 && lenHi <= signedMax - cmp.rhsOffset) {
-        applyUpper(cmp.lhsLocal, cmp.lhsOffset, null, true, cmp.rhsLocal, cmp.rhsOffset, false);
+        applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false, undefined, -1, 0, false);
+      } else if (cmp.rhsIsLen && rhsLenFitsSigned(cmp.rhsLenBufIds, cmp.rhsOffset)) {
+        applyUpper(cmp.lhsLocal, cmp.lhsOffset, null, true, cmp.rhsLenBufIds, cmp.rhsLocal, cmp.rhsOffset, false);
       }
     }
     if (cmp.lhsConst !== null && cmp.lhsConst <= signedMax) {
@@ -2964,6 +3456,8 @@ export function evalSelectWithCond(
   localVersions: readonly number[],
   lenLocalIdx: number,
   maxInputBytes: number,
+  lenLocalByBuf: readonly number[] | null = null,
+  maxLenByBuf: readonly number[] | null = null,
 ): AbsVal {
   // Constant condition: select the guaranteed arm directly.
   if (condVal.kind === "int" && condVal.lo >= 1) {
@@ -2974,14 +3468,14 @@ export function evalSelectWithCond(
   }
 
   let freshCmp: CmpMeta | null =
-    condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx) ? condVal.cmp : null;
+    condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx, lenLocalByBuf) ? condVal.cmp : null;
   let freshCompoundOp: "and" | "or" | null = null;
   let freshCompoundCmps: readonly CmpMeta[] | null = null;
   if (condVal.compoundOp !== undefined && condVal.compoundCmps !== undefined) {
     const list: CmpMeta[] = [];
     for (let ci = 0; ci < condVal.compoundCmps.length; ci++) {
       const c = condVal.compoundCmps[ci]!;
-      if (cmpStillFresh(c, localVersions, lenLocalIdx)) list.push(c);
+      if (cmpStillFresh(c, localVersions, lenLocalIdx, lenLocalByBuf)) list.push(c);
     }
     if (list.length > 0) {
       freshCompoundOp = condVal.compoundOp;
@@ -2994,6 +3488,14 @@ export function evalSelectWithCond(
     condVal.localOffset === 0 &&
     condVal.localVersion === localVersions[condVal.localIdx]
   ) {
+    let snapLenVers: number[] | undefined = undefined;
+    if (lenLocalByBuf !== null && lenLocalByBuf.length > 0) {
+      snapLenVers = [];
+      for (let bi = 0; bi < lenLocalByBuf.length; bi++) {
+        const ll = lenLocalByBuf[bi] as number;
+        snapLenVers.push(ll >= 0 ? (localVersions[ll] as number) : -1);
+      }
+    }
     freshCmp = {
       op: 0x47,
       width: 32,
@@ -3008,6 +3510,8 @@ export function evalSelectWithCond(
       rhsIsLen: false,
       lhsOffset: 0,
       rhsOffset: 0,
+      ...(condVal.kind === "len" ? { lhsLenBufIds: getLenBufIds(condVal) } : {}),
+      ...(snapLenVers !== undefined ? { lenVersions: snapLenVers } : {}),
     };
   }
 
@@ -3020,11 +3524,37 @@ export function evalSelectWithCond(
     if (val.localVersion !== localVersions[val.localIdx]) return val;
     const armLocals = locals.map(cloneAbs);
     if (freshCmp !== null) {
-      refineLocalsFromCmp(armLocals, freshCmp, truth, lenLocalIdx, maxInputBytes, localVersions, false, null, localVersions, null);
+      refineLocalsFromCmp(
+        armLocals,
+        freshCmp,
+        truth,
+        lenLocalIdx,
+        maxInputBytes,
+        localVersions,
+        false,
+        null,
+        localVersions,
+        null,
+        lenLocalByBuf,
+        maxLenByBuf,
+      );
     }
     if (freshCompoundCmps !== null && ((truth && freshCompoundOp === "and") || (!truth && freshCompoundOp === "or"))) {
       for (let ci = 0; ci < freshCompoundCmps.length; ci++) {
-        refineLocalsFromCmp(armLocals, freshCompoundCmps[ci]!, truth, lenLocalIdx, maxInputBytes, localVersions, false, null, localVersions, null);
+        refineLocalsFromCmp(
+          armLocals,
+          freshCompoundCmps[ci]!,
+          truth,
+          lenLocalIdx,
+          maxInputBytes,
+          localVersions,
+          false,
+          null,
+          localVersions,
+          null,
+          lenLocalByBuf,
+          maxLenByBuf,
+        );
       }
     }
     const refBase = armLocals[val.localIdx]!;

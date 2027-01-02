@@ -20,6 +20,7 @@ import { computeVerifyCacheKey, type VerifyCacheCapability } from "../verify/cac
 import { wasmFeatureList, type WasmFeatureSet, type WasmProfile } from "./types.ts";
 import type {
   WasmEntryAbiPrecondition,
+  WasmEntryPreconditionByExport,
   WasmLeafFacts,
   WasmLeafVerifyResult,
   WasmMemorySubRegion,
@@ -119,16 +120,54 @@ function serializeEntryAbiPrecondition(pre: WasmEntryAbiPrecondition | null | un
   if (pre === undefined) return "undef";
   if (pre === null) return "null";
   if (pre.kind === "none") return "none";
-  return (
-    "ptr_len:" +
-    String(pre.ptrParam) +
-    ":" +
-    String(pre.lenParam) +
-    ":" +
-    String(pre.maxLen) +
-    ":" +
-    String(pre.ptrAlign)
-  );
+  if (pre.kind === "ptr_len") {
+    return (
+      "ptr_len:" +
+      String(pre.ptrParam) +
+      ":" +
+      String(pre.lenParam) +
+      ":" +
+      String(pre.maxLen) +
+      ":" +
+      String(pre.ptrAlign) +
+      (pre.ptrRegion !== undefined ? ":r=" + encodeStr(pre.ptrRegion) : "")
+    );
+  }
+  const bufParts: string[] = [];
+  for (let i = 0; i < pre.buffers.length; i++) {
+    const b = pre.buffers[i]!;
+    bufParts.push(
+      String(b.ptrParam) +
+        ":" +
+        String(b.lenParam) +
+        ":" +
+        String(b.maxLen) +
+        ":" +
+        String(b.ptrAlign) +
+        (b.ptrRegion !== undefined ? ":r=" + encodeStr(b.ptrRegion) : ""),
+    );
+  }
+  const pairParts: string[] = [];
+  if (pre.disjointPairs !== undefined) {
+    for (let i = 0; i < pre.disjointPairs.length; i++) {
+      const p = pre.disjointPairs[i]!;
+      pairParts.push(String(p[0]) + "-" + String(p[1]));
+    }
+  }
+  return "multi_ptr_len:" + encodeStrList(bufParts) + ":dp=" + encodeStrList(pairParts);
+}
+
+function serializeEntryPreconditionsByExport(
+  list: readonly WasmEntryPreconditionByExport[] | null | undefined,
+): string {
+  if (list === undefined) return "undef";
+  if (list === null) return "null";
+  const parts: string[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i]!;
+    parts.push(encodeStr(item.exportName) + "=" + serializeEntryAbiPrecondition(item.precondition));
+  }
+  return encodeStrList(parts);
 }
 
 /**
@@ -179,6 +218,7 @@ export function buildWasmModuleCacheKey(
       "assume=" + assumeTriState,
       "entryPre=" + serializeEntryAbiPrecondition(options.entryAbiPrecondition),
       "entryExp=" + exportNameEnc,
+      "entryPreByExp=" + serializeEntryPreconditionsByExport(options.entryPreconditionsByExport),
       "ptrAlign=" + ptrAlignEnc,
       "workerOnly=" + (options.workerOnly === true ? "1" : "0"),
       "skipOracle=" + (options.skipOracle === true ? "1" : "0"),

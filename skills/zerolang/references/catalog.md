@@ -1,6 +1,6 @@
 # Routine catalog and contracts
 
-Catalog bundles live under `catalog/<domain>/<name>@<version>/` with `<arch>/code.hex` (or `src/<arch>/<name>.hex` in `zerolang-manifest-v2` bundles) as the verified machine-code source. WebAssembly bundles use `zerolang-wasm-contract-v1`. Manifests seal tests under `tests_digest` separately from `bundle_digest`.
+Catalog bundles live under `catalog/<domain>/<name>@<version>/` with `<arch>/code.hex` (or `src/<arch>/<name>.hex` in `zerolang-manifest-v2` bundles) as the verified machine-code source. WebAssembly bundles use `zerolang-wasm-contract-v1`, supporting single or array `abi.entry_preconditions` (up to 16 `(ptr_param, len_param, max_len, ptr_align: 1|2|4|8|16, ptr_region?)` buffers with `abi.disjoint_pairs` and `memory.sub_regions`), multi-export `exports[]`, and closed immutable active data segments in `pure` modules. Manifests seal tests under `tests_digest` separately from `bundle_digest`.
 
 ## Discover, validate, verify, and place
 
