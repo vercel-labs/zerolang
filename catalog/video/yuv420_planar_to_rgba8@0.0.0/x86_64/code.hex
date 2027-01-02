@@ -1,0 +1,159 @@
+; video/yuv420_planar_to_rgba8@0.0.0 — linux-x86_64 (zerolang-simd-v1)
+; rdi=yuv(yuv_bytes), rsi=yuv_bytes(6..6144), rdx=w(2..64 even), rcx=h(2..64 even), r8=mode(0..1), r9=out(16384B) -> rax (w*h or -1)
+; Stack (32B): [0]=y_sz, [8]=uv_sz, [16]=k_rv, [20]=k_gu, [24]=k_gv, [28]=k_bu
+; Registers - r10=y, r11=x, r12=c298, r13=d, r14=e, r15=o_idx
+0000: 53                            ; push rbx
+0001: 55                            ; push rbp
+0002: 41 54                         ; push r12
+0004: 41 55                         ; push r13
+0006: 41 56                         ; push r14
+0008: 41 57                         ; push r15
+000a: 48 83 ec 20                   ; sub rsp, 32
+; Validate yuv_bytes in [6..6144], mode in [0..1], w,h even in [2..64]
+000e: 48 83 fe 06                   ; cmp rsi, 6
+0012: 0f 82 30 02 00 00             ; jb ret_err ; -> 0x248
+0018: 48 81 fe 00 18 00 00          ; cmp rsi, 6144
+001f: 0f 87 23 02 00 00             ; ja ret_err ; -> 0x248
+0025: 49 83 f8 01                   ; cmp r8, 1
+0029: 0f 87 19 02 00 00             ; ja ret_err ; -> 0x248
+002f: 48 83 fa 02                   ; cmp rdx, 2
+0033: 0f 82 0f 02 00 00             ; jb ret_err ; -> 0x248
+0039: 48 83 fa 40                   ; cmp rdx, 64
+003d: 0f 87 05 02 00 00             ; ja ret_err ; -> 0x248
+0043: f6 c2 01                      ; test dl, 1
+0046: 0f 85 fc 01 00 00             ; jnz ret_err ; -> 0x248
+004c: 48 83 f9 02                   ; cmp rcx, 2
+0050: 0f 82 f2 01 00 00             ; jb ret_err ; -> 0x248
+0056: 48 83 f9 40                   ; cmp rcx, 64
+005a: 0f 87 e8 01 00 00             ; ja ret_err ; -> 0x248
+0060: f6 c1 01                      ; test cl, 1
+0063: 0f 85 df 01 00 00             ; jnz ret_err ; -> 0x248
+; y_sz = w*h, uv_sz = (w>>1)*(h>>1), require y_sz + 2*uv_sz <= yuv_bytes
+0069: 48 89 d0                      ; mov rax, rdx
+006c: 48 0f af c1                   ; imul rax, rcx ; y_sz
+0070: 48 89 04 24                   ; mov qword [rsp], rax
+0074: 48 89 d3                      ; mov rbx, rdx
+0077: 48 d1 eb                      ; shr rbx, 1 ; cw
+007a: 48 89 cd                      ; mov rbp, rcx
+007d: 48 d1 ed                      ; shr rbp, 1 ; ch_h
+0080: 48 0f af eb                   ; imul rbp, rbx ; uv_sz
+0084: 48 89 6c 24 08                ; mov qword [rsp+8], rbp
+0089: 48 8d 04 68                   ; lea rax, [rax+rbp*2] ; y_sz + 2*uv_sz
+008d: 48 39 f0                      ; cmp rax, rsi
+0090: 0f 87 b2 01 00 00             ; ja ret_err ; -> 0x248
+; Select matrix coeffs into [rsp+16..28]
+0096: 4d 85 c0                      ; test r8, r8
+0099: 75 22                         ; jnz m_709 ; -> 0x0bd
+009b: c7 44 24 10 99 01 00 00       ; mov dword [rsp+16], 409
+00a3: c7 44 24 14 9c ff ff ff       ; mov dword [rsp+20], -100
+00ab: c7 44 24 18 30 ff ff ff       ; mov dword [rsp+24], -208
+00b3: c7 44 24 1c 04 02 00 00       ; mov dword [rsp+28], 516
+00bb: eb 20                         ; jmp lp_start ; -> 0x0dd
+00bd: c7 44 24 10 cb 01 00 00       ; m_709: mov dword [rsp+16], 459
+00c5: c7 44 24 14 c9 ff ff ff       ; mov dword [rsp+20], -55
+00cd: c7 44 24 18 78 ff ff ff       ; mov dword [rsp+24], -136
+00d5: c7 44 24 1c 1d 02 00 00       ; mov dword [rsp+28], 541
+; === PIXEL LOOPS: r10 = y = 0..h-1, r11 = x = 0..w-1 ===
+00dd: 45 31 d2                      ; lp_start: xor r10d, r10d
+00e0: 49 39 ca                      ; y_lp: cmp r10, rcx
+00e3: 0f 83 4c 01 00 00             ; jae ret_ok ; -> 0x235
+00e9: 49 83 fa 40                   ; cmp r10, 64
+00ed: 0f 83 42 01 00 00             ; jae ret_ok ; -> 0x235
+00f3: 45 31 db                      ; xor r11d, r11d
+00f6: 49 39 d3                      ; x_lp: cmp r11, rdx
+00f9: 0f 83 2e 01 00 00             ; jae y_nx ; -> 0x22d
+00ff: 49 83 fb 40                   ; cmp r11, 64
+0103: 0f 83 24 01 00 00             ; jae y_nx ; -> 0x22d
+; o_idx(r15) = (y * w + x) & 0xfff
+0109: 4d 89 d7                      ; mov r15, r10
+010c: 4c 0f af fa                   ; imul r15, rdx
+0110: 4d 01 df                      ; add r15, r11
+0113: 41 81 e7 ff 0f 00 00          ; and r15d, 0xfff ; tag="int" [0..4095]
+; Load Y = yuv[o_idx]
+011a: 49 39 f7                      ; cmp r15, rsi
+011d: 0f 83 25 01 00 00             ; jae ret_err ; -> 0x248
+0123: 42 0f b6 04 3f                ; movzx eax, byte [rdi+r15]
+0128: 48 83 e8 10                   ; sub rax, 16
+012c: 4c 69 e0 2a 01 00 00          ; imul r12, rax, 298
+0133: 49 81 c4 80 00 00 00          ; add r12, 128 ; c298
+; uv_idx(rbp) = ((y >> 1) * cw + (x >> 1)) & 0x3ff (cw is in rbx!)
+013a: 4c 89 d5                      ; mov rbp, r10
+013d: 48 d1 ed                      ; shr rbp, 1
+0140: 48 0f af eb                   ; imul rbp, rbx
+0144: 4c 89 d8                      ; mov rax, r11
+0147: 48 d1 e8                      ; shr rax, 1
+014a: 48 01 c5                      ; add rbp, rax
+014d: 81 e5 ff 03 00 00             ; and ebp, 0x3ff
+; Load U = yuv[y_sz + uv_idx]
+0153: 48 8b 04 24                   ; mov rax, qword [rsp] ; y_sz
+0157: 48 01 e8                      ; add rax, rbp
+015a: 25 ff 1f 00 00                ; and eax, 0x1fff ; tag="int" [0..8191]
+015f: 48 39 f0                      ; cmp rax, rsi
+0162: 0f 83 e0 00 00 00             ; jae ret_err ; -> 0x248
+0168: 44 0f b6 2c 07                ; movzx r13d, byte [rdi+rax]
+016d: 49 81 ed 80 00 00 00          ; sub r13, 128 ; d
+; Load V = yuv[y_sz + uv_sz + uv_idx]
+0174: 48 03 44 24 08                ; add rax, qword [rsp+8] ; + uv_sz
+0179: 25 ff 1f 00 00                ; and eax, 0x1fff ; tag="int" [0..8191]
+017e: 48 39 f0                      ; cmp rax, rsi
+0181: 0f 83 c1 00 00 00             ; jae ret_err ; -> 0x248
+0187: 44 0f b6 34 07                ; movzx r14d, byte [rdi+rax]
+018c: 49 81 ee 80 00 00 00          ; sub r14, 128 ; e
+; R(r8d) = clamp((c298 + k_rv*e) >> 8, 0, 255)
+0193: 48 63 44 24 10                ; movsxd rax, dword [rsp+16]
+0198: 49 0f af c6                   ; imul rax, r14
+019c: 4c 01 e0                      ; add rax, r12
+019f: 48 c1 f8 08                   ; sar rax, 8
+01a3: 48 85 c0                      ; test rax, rax
+01a6: 79 02                         ; jns r_hi ; -> 0x1aa
+01a8: 31 c0                         ; xor eax, eax
+01aa: 48 3d ff 00 00 00             ; r_hi: cmp rax, 255
+01b0: 7e 05                         ; jle r_ok ; -> 0x1b7
+01b2: b8 ff 00 00 00                ; mov eax, 255
+01b7: 41 89 c0                      ; r_ok: mov r8d, eax ; R
+; G = clamp((c298 + k_gu*d + k_gv*e) >> 8, 0, 255)
+01ba: 48 63 44 24 14                ; movsxd rax, dword [rsp+20]
+01bf: 49 0f af c5                   ; imul rax, r13
+01c3: 48 63 6c 24 18                ; movsxd rbp, dword [rsp+24]
+01c8: 49 0f af ee                   ; imul rbp, r14
+01cc: 48 01 e8                      ; add rax, rbp
+01cf: 4c 01 e0                      ; add rax, r12
+01d2: 48 c1 f8 08                   ; sar rax, 8
+01d6: 48 85 c0                      ; test rax, rax
+01d9: 79 02                         ; jns g_hi ; -> 0x1dd
+01db: 31 c0                         ; xor eax, eax
+01dd: 48 3d ff 00 00 00             ; g_hi: cmp rax, 255
+01e3: 7e 05                         ; jle g_ok ; -> 0x1ea
+01e5: b8 ff 00 00 00                ; mov eax, 255
+01ea: c1 e0 08                      ; g_ok: shl eax, 8
+01ed: 41 09 c0                      ; or r8d, eax ; R | G<<8
+; B = clamp((c298 + k_bu*d) >> 8, 0, 255)
+01f0: 48 63 44 24 1c                ; movsxd rax, dword [rsp+28]
+01f5: 49 0f af c5                   ; imul rax, r13
+01f9: 4c 01 e0                      ; add rax, r12
+01fc: 48 c1 f8 08                   ; sar rax, 8
+0200: 48 85 c0                      ; test rax, rax
+0203: 79 02                         ; jns b_hi ; -> 0x207
+0205: 31 c0                         ; xor eax, eax
+0207: 48 3d ff 00 00 00             ; b_hi: cmp rax, 255
+020d: 7e 05                         ; jle b_ok ; -> 0x214
+020f: b8 ff 00 00 00                ; mov eax, 255
+0214: c1 e0 10                      ; b_ok: shl eax, 16
+0217: 41 09 c0                      ; or r8d, eax
+021a: 41 81 c8 00 00 00 ff          ; or r8d, 0xff000000 ; A = 255
+0221: 47 89 04 b9                   ; mov dword [r9+r15*4], r8d
+0225: 49 ff c3                      ; inc r11
+0228: e9 c9 fe ff ff                ; jmp x_lp ; -> 0x0f6
+022d: 49 ff c2                      ; y_nx: inc r10
+0230: e9 ab fe ff ff                ; jmp y_lp ; -> 0x0e0
+0235: 48 8b 04 24                   ; ret_ok: mov rax, qword [rsp] ; y_sz = w * h
+0239: 48 83 c4 20                   ; ret_cmn: add rsp, 32
+023d: 41 5f                         ; pop r15
+023f: 41 5e                         ; pop r14
+0241: 41 5d                         ; pop r13
+0243: 41 5c                         ; pop r12
+0245: 5d                            ; pop rbp
+0246: 5b                            ; pop rbx
+0247: c3                            ; ret
+0248: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
+024f: eb e8                         ; jmp ret_cmn ; -> 0x239

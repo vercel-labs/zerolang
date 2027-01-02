@@ -1239,3 +1239,347 @@ test("security sweep (patch/callsites): fallback guard clobbering live incoming 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("AArch64 call-site retargeting skips inline literal pools inside STT_FUNC spans and honors $x/$d mapping symbols", () => {
+  const dir = fresh("arm64-litpool");
+  try {
+    const encodeArmWord = (word: number): number[] => [
+      word & 0xff,
+      (word >>> 8) & 0xff,
+      (word >>> 16) & 0xff,
+      (word >>> 24) & 0xff,
+    ];
+    const encBl = (fromVa: number, toVa: number): number[] =>
+      encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+    const encB = (fromVa: number, toVa: number): number[] =>
+      encodeArmWord((0x14000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+    const encCbzX0 = (fromVa: number, toVa: number): number[] =>
+      encodeArmWord((0xb4000000 | ((((((toVa - fromVa) / 4) | 0) & 0x7ffff) << 5) >>> 0)) >>> 0);
+
+    // 1. Inline literal pool AFTER `ret` inside `caller`'s STT_FUNC span (NO $x/$d mapping symbols):
+    //    - 0x10000..0x10008: fn_target (`add x0, x0, x0, lsl #1; ret`)
+    //    - 0x10008..0x1001c: caller (20 bytes):
+    //        0x10008: ldr w0, [pc, #12] (reads literal at 0x10014)
+    //        0x1000c: bl 0x10000        (REAL call site -> must be retargeted!)
+    //        0x10010: ret
+    //        0x10014: .word <bl 0x10000> (inline literal pool -> MUST NOT be rewritten!)
+    //        0x10018: .word <cbz x0, 0x10000> (inline literal pool -> MUST NOT fail as cond branch!)
+    const litPoolCode: number[] = [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      0x60, 0x00, 0x00, 0x18,                         // 0x10008: ldr w0, [pc, #12]
+      ...encBl(0x1000c, 0x10000),                     // 0x1000c: bl 0x10000 (real call)
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10010: ret
+      ...encBl(0x10014, 0x10000),                     // 0x10014: literal pool word mimicking `bl 0x10000`
+      ...encCbzX0(0x10018, 0x10000),                  // 0x10018: literal pool word mimicking `cbz x0, 0x10000`
+    ];
+    const litElf = buildPhase3SyntheticPie({
+      machine: 183,
+      codeBytes: litPoolCode,
+      symbols: [
+        { name: "fn_target", off: 0, size: 8, binding: "local" },
+        { name: "caller", off: 8, size: 20, binding: "global" },
+      ],
+      bssMemsz: 0x12000,
+    });
+    const litPath = join(dir, "arm-litpool-after-ret.elf");
+    writeFileSync(litPath, litElf);
+
+    const rLitChk = runCli([
+      "native-patch-check", "--elf", litPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", "0004008bc0035fd6",
+    ]);
+    assert.equal(rLitChk.status, 0, rLitChk.stdout + rLitChk.stderr);
+    const litObj = JSON.parse(rLitChk.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
+    assert.equal(litObj.direct_call_sites, 1, "only the reachable bl at 0x1000c may be retargeted, NOT inline literal pool words");
+    const appLit = applyNativePatch(litElf, litObj.proposed_manifest);
+    assert.equal(appLit.ok, true);
+    if (appLit.ok) {
+      // Confirm literal pool bytes at file offsets 0x1014..0x101c are 100% UNCHANGED!
+      assert.deepEqual(appLit.outputBytes.subarray(0x1014, 0x101c), litElf.subarray(0x1014, 0x101c));
+    }
+
+    // 2. Inline literal pool MID-FUNCTION jumped over by `b .Lafter` (NO mapping symbols):
+    //    - 0x10008: ldr w0, [pc, #8] (reads 0x10010)
+    //    - 0x1000c: b 0x10014        (jumps over literal pool at 0x10010!)
+    //    - 0x10010: .word <bl 0x10000> (inline literal pool -> MUST NOT be rewritten!)
+    //    - 0x10014: bl 0x10000       (REAL call site -> MUST be retargeted!)
+    //    - 0x10018: ret
+    const midPoolCode: number[] = [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      0x40, 0x00, 0x00, 0x18,                         // 0x10008: ldr w0, [pc, #8]
+      ...encB(0x1000c, 0x10014),                      // 0x1000c: b 0x10014
+      ...encBl(0x10010, 0x10000),                     // 0x10010: literal pool word mimicking `bl 0x10000`
+      ...encBl(0x10014, 0x10000),                     // 0x10014: real bl 0x10000
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10018: ret
+    ];
+    const midElf = buildPhase3SyntheticPie({
+      machine: 183,
+      codeBytes: midPoolCode,
+      symbols: [
+        { name: "fn_target", off: 0, size: 8, binding: "local" },
+        { name: "caller", off: 8, size: 20, binding: "global" },
+      ],
+      bssMemsz: 0x12000,
+    });
+    const midPath = join(dir, "arm-litpool-mid.elf");
+    writeFileSync(midPath, midElf);
+
+    const rMidChk = runCli([
+      "native-patch-check", "--elf", midPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", "0004008bc0035fd6",
+    ]);
+    assert.equal(rMidChk.status, 0, rMidChk.stdout + rMidChk.stderr);
+    const midObj = JSON.parse(rMidChk.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
+    assert.equal(midObj.direct_call_sites, 1, "mid-function literal pool skipped by b must not be rewritten");
+    const appMid = applyNativePatch(midElf, midObj.proposed_manifest);
+    assert.equal(appMid.ok, true);
+    if (appMid.ok) {
+      assert.deepEqual(appMid.outputBytes.subarray(0x1010, 0x1014), midElf.subarray(0x1010, 0x1014));
+    }
+
+    // 3. Function with indirect `br x1` (switch jump table):
+    //    - With `$x`/`$d` mapping symbols: `$d` word mimicking `bl 0x10000` is skipped, while `$x`
+    //      switch-case `bl 0x10000` IS retargeted!
+    //    - Without `$x`/`$d` mapping symbols: fails closed (`call-site-ambiguous-indirect-cfg`)!
+    const buildIndirectBrArmElf = (includeMappingSyms: boolean): Uint8Array => {
+      const buf = new Uint8Array(0x4000);
+      const shstr = "\0.text\0.symtab\0.strtab\0.shstrtab\0";
+      const strtab = includeMappingSyms
+        ? "\0fn_target\0caller\0$x\0$d\0"
+        : "\0fn_target\0caller\0";
+      const textOff = 0x1000;
+      const rwOff = 0x2000;
+      const symOff = 0x2200;
+      const strOff = 0x2380;
+      const shstrOff = 0x23e0;
+      const shdrOff = 0x2440;
+      buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+      buf[4] = 2; buf[5] = 1; buf[6] = 1;
+      w16(buf, 16, 3); w16(buf, 18, 183); w32(buf, 20, 1);
+      w64(buf, 24, 0x10000); w64(buf, 32, 64); w64(buf, 40, shdrOff);
+      w16(buf, 52, 64); w16(buf, 54, 56); w16(buf, 56, 3);
+      w16(buf, 58, 64); w16(buf, 60, 5); w16(buf, 62, 4);
+      // PT_LOAD #0 RX (0x1000..0x1018 -> VA 0x10000..0x10018)
+      w32(buf, 64, 1); w32(buf, 68, 5);
+      w64(buf, 72, textOff); w64(buf, 80, 0x10000); w64(buf, 88, 0x10000);
+      w64(buf, 96, 0x18); w64(buf, 104, 0x18); w64(buf, 112, 0x10000);
+      // PT_LOAD #1 RW
+      w32(buf, 120, 1); w32(buf, 124, 6);
+      w64(buf, 128, rwOff); w64(buf, 136, 0x20000); w64(buf, 144, 0x20000);
+      w64(buf, 152, 0x100); w64(buf, 160, 0x12000); w64(buf, 168, 0x10000);
+      // PT_GNU_STACK RW
+      w32(buf, 176, 0x6474e551); w32(buf, 180, 6); w64(buf, 224, 16);
+
+      buf.set([
+        0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+        0x20, 0x00, 0x1f, 0xd6,                         // 0x10008: br x1 (indirect branch!)
+        ...encBl(0x1000c, 0x10000),                     // 0x1000c: $d data word mimicking `bl 0x10000`
+        ...encBl(0x10010, 0x10000),                     // 0x10010: $x switch-case real `bl 0x10000`
+        0xc0, 0x03, 0x5f, 0xd6,                         // 0x10014: ret
+      ], textOff);
+
+      const putSym = (idx: number, nameOff: number, info: number, shndx: number, val: number, size: number): void => {
+        const p = symOff + idx * 24;
+        w32(buf, p, nameOff); buf[p + 4] = info; w16(buf, p + 6, shndx);
+        w64(buf, p + 8, val); w64(buf, p + 16, size);
+      };
+      // strtab offsets: "\0fn_target\0caller\0$x\0$d\0" -> fn_target=1, caller=11, $x=18, $d=21
+      let symCount = 3;
+      if (includeMappingSyms) {
+        putSym(1, 18, 0x00, 1, 0x10000, 0); // $x @ 0x10000
+        putSym(2, 21, 0x00, 1, 0x1000c, 0); // $d @ 0x1000c
+        putSym(3, 18, 0x00, 1, 0x10010, 0); // $x @ 0x10010
+        putSym(4, 1, 0x02, 1, 0x10000, 8);  // local STT_FUNC fn_target
+        putSym(5, 11, 0x12, 1, 0x10008, 16); // global STT_FUNC caller
+        symCount = 6;
+      } else {
+        putSym(1, 1, 0x02, 1, 0x10000, 8);  // local STT_FUNC fn_target
+        putSym(2, 11, 0x12, 1, 0x10008, 16); // global STT_FUNC caller
+      }
+      for (let i = 0; i < strtab.length; i++) buf[strOff + i] = strtab.charCodeAt(i);
+      for (let i = 0; i < shstr.length; i++) buf[shstrOff + i] = shstr.charCodeAt(i);
+      const putSh = (idx: number, nameOff: number, type: number, flags: number, addr: number, off: number, size: number, link: number, info: number, align: number, ent: number): void => {
+        const p = shdrOff + idx * 64;
+        w32(buf, p, nameOff); w32(buf, p + 4, type); w64(buf, p + 8, flags);
+        w64(buf, p + 16, addr); w64(buf, p + 24, off); w64(buf, p + 32, size);
+        w32(buf, p + 40, link); w32(buf, p + 44, info); w64(buf, p + 48, align); w64(buf, p + 56, ent);
+      };
+      putSh(1, 1, 1, 6, 0x10000, textOff, 24, 0, 0, 4, 0);
+      putSh(2, 7, 2, 0, 0, symOff, symCount * 24, 3, symCount - 1, 8, 24);
+      putSh(3, 15, 3, 0, 0, strOff, strtab.length, 0, 0, 1, 0);
+      putSh(4, 23, 3, 0, 0, shstrOff, shstr.length, 0, 0, 1, 0);
+      return buf;
+    };
+
+    const mappedBrElf = buildIndirectBrArmElf(true);
+    const mappedBrPath = join(dir, "arm-br-mapped.elf");
+    writeFileSync(mappedBrPath, mappedBrElf);
+    const rMappedBr = runCli([
+      "native-patch-check", "--elf", mappedBrPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", "0004008bc0035fd6",
+    ]);
+    assert.equal(rMappedBr.status, 0, rMappedBr.stdout + rMappedBr.stderr);
+    const mappedBrObj = JSON.parse(rMappedBr.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
+    assert.equal(mappedBrObj.direct_call_sites, 1, "only $x switch-case bl at 0x10010 may be retargeted, NOT $d word at 0x1000c");
+    const appMappedBr = applyNativePatch(mappedBrElf, mappedBrObj.proposed_manifest);
+    assert.equal(appMappedBr.ok, true);
+    if (appMappedBr.ok) {
+      assert.deepEqual(appMappedBr.outputBytes.subarray(0x100c, 0x1010), mappedBrElf.subarray(0x100c, 0x1010));
+    }
+
+    const unmappedBrElf = buildIndirectBrArmElf(false);
+    const unmappedBrPath = join(dir, "arm-br-unmapped.elf");
+    writeFileSync(unmappedBrPath, unmappedBrElf);
+    const rUnmappedBr = runCli([
+      "native-patch-check", "--elf", unmappedBrPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", "0004008bc0035fd6",
+    ]);
+    assert.equal(rUnmappedBr.status, 1, "indirect br without $x/$d mapping symbols must fail closed");
+    assert.equal((JSON.parse(rUnmappedBr.stdout) as { code: string }).code, "call-site-ambiguous-indirect-cfg");
+
+    // 4. Security regression: many SHT_SYMTAB section headers aliasing one symtab.
+    //    (a) 512 SHT_SYMTAB headers pointing at the exact same (offset, size) symtab with 2,000
+    //        mapping symbols must dedupe by (offset, size) and succeed in check + apply (without
+    //        deduping, 512 * 2,000 = 1,024,000 mapping symbols would exhaust heap / hit the cap).
+    //    (b) 40 SHT_SYMTAB headers pointing at distinct shifted (offset, size) slices of the same
+    //        symtab (~78,000 total mapping symbols > 65,536 global cap) must fail closed in both
+    //        native-patch-check and applyNativePatch with `call-site-scan-limit`.
+    const buildAliasedSymtabArmElf = (extraSymtabHeaders: number, shiftPerHeader: boolean): Uint8Array => {
+      const shstr = "\0.text\0.symtab\0.strtab\0.shstrtab\0";
+      const strtab = "\0fn_target\0caller\0$x\0$d\0";
+      const textOff = 0x1000;
+      const rwOff = 0x2000;
+      const symOff = 0x2200;
+      const padMappingCount = 2000;
+      const totalSyms = 1 + padMappingCount + 5; // null + padding $x/$d + 3 real mapping syms + fn_target + caller
+      const symSize = totalSyms * 24;
+      const strOff = (symOff + symSize + 63) & ~63;
+      const shstrOff = (strOff + strtab.length + 63) & ~63;
+      const shdrOff = (shstrOff + shstr.length + 63) & ~63;
+      const shnum = 5 + extraSymtabHeaders;
+      const totalBytes = (shdrOff + shnum * 64 + 63) & ~63;
+      const buf = new Uint8Array(totalBytes);
+
+      buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+      buf[4] = 2; buf[5] = 1; buf[6] = 1;
+      w16(buf, 16, 3); w16(buf, 18, 183); w32(buf, 20, 1);
+      w64(buf, 24, 0x10000); w64(buf, 32, 64); w64(buf, 40, shdrOff);
+      w16(buf, 52, 64); w16(buf, 54, 56); w16(buf, 56, 3);
+      w16(buf, 58, 64); w16(buf, 60, shnum); w16(buf, 62, 4);
+      // PT_LOAD #0 RX (0x1000..0x1018 -> VA 0x10000..0x10018)
+      w32(buf, 64, 1); w32(buf, 68, 5);
+      w64(buf, 72, textOff); w64(buf, 80, 0x10000); w64(buf, 88, 0x10000);
+      w64(buf, 96, 0x18); w64(buf, 104, 0x18); w64(buf, 112, 0x10000);
+      // PT_LOAD #1 RW
+      w32(buf, 120, 1); w32(buf, 124, 6);
+      w64(buf, 128, rwOff); w64(buf, 136, 0x20000); w64(buf, 144, 0x20000);
+      w64(buf, 152, 0x100); w64(buf, 160, 0x12000); w64(buf, 168, 0x10000);
+      // PT_GNU_STACK RW
+      w32(buf, 176, 0x6474e551); w32(buf, 180, 6); w64(buf, 224, 16);
+
+      buf.set([
+        0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+        0x20, 0x00, 0x1f, 0xd6,                         // 0x10008: br x1 (indirect branch!)
+        ...encBl(0x1000c, 0x10000),                     // 0x1000c: $d data word mimicking `bl 0x10000`
+        ...encBl(0x10010, 0x10000),                     // 0x10010: $x switch-case real `bl 0x10000`
+        0xc0, 0x03, 0x5f, 0xd6,                         // 0x10014: ret
+      ], textOff);
+
+      const putSym = (idx: number, nameOff: number, info: number, shndx: number, val: number, size: number): void => {
+        const p = symOff + idx * 24;
+        w32(buf, p, nameOff); buf[p + 4] = info; w16(buf, p + 6, shndx);
+        w64(buf, p + 8, val); w64(buf, p + 16, size);
+      };
+      // strtab offsets: "\0fn_target\0caller\0$x\0$d\0" -> fn_target=1, caller=11, $x=18, $d=21
+      for (let m = 0; m < padMappingCount; m++) {
+        putSym(1 + m, 18, 0x00, 1, 0x10000, 0); // $x @ 0x10000
+      }
+      const baseIdx = 1 + padMappingCount;
+      putSym(baseIdx + 0, 18, 0x00, 1, 0x10000, 0); // $x @ 0x10000
+      putSym(baseIdx + 1, 21, 0x00, 1, 0x1000c, 0); // $d @ 0x1000c
+      putSym(baseIdx + 2, 18, 0x00, 1, 0x10010, 0); // $x @ 0x10010
+      putSym(baseIdx + 3, 1, 0x02, 1, 0x10000, 8);  // local STT_FUNC fn_target
+      putSym(baseIdx + 4, 11, 0x12, 1, 0x10008, 16); // global STT_FUNC caller
+
+      for (let i = 0; i < strtab.length; i++) buf[strOff + i] = strtab.charCodeAt(i);
+      for (let i = 0; i < shstr.length; i++) buf[shstrOff + i] = shstr.charCodeAt(i);
+      const putSh = (idx: number, nameOff: number, type: number, flags: number, addr: number, off: number, size: number, link: number, info: number, align: number, ent: number): void => {
+        const p = shdrOff + idx * 64;
+        w32(buf, p, nameOff); w32(buf, p + 4, type); w64(buf, p + 8, flags);
+        w64(buf, p + 16, addr); w64(buf, p + 24, off); w64(buf, p + 32, size);
+        w32(buf, p + 40, link); w32(buf, p + 44, info); w64(buf, p + 48, align); w64(buf, p + 56, ent);
+      };
+      putSh(1, 1, 1, 6, 0x10000, textOff, 24, 0, 0, 4, 0);
+      putSh(2, 7, 2, 0, 0, symOff, symSize, 3, totalSyms - 1, 8, 24);
+      putSh(3, 15, 3, 0, 0, strOff, strtab.length, 0, 0, 1, 0);
+      putSh(4, 23, 3, 0, 0, shstrOff, shstr.length, 0, 0, 1, 0);
+      for (let e = 0; e < extraSymtabHeaders; e++) {
+        const off = shiftPerHeader ? symOff + (e + 1) * 24 : symOff;
+        const sz = shiftPerHeader ? symSize - (e + 1) * 24 : symSize;
+        putSh(5 + e, 7, 2, 0, 0, off, sz, 3, totalSyms - 1, 8, 24);
+      }
+      return buf;
+    };
+
+    // (a) 512 SHT_SYMTAB headers aliasing the exact same (offset, size): deduped cleanly!
+    const aliasedElf = buildAliasedSymtabArmElf(511, false);
+    const aliasedPath = join(dir, "arm-br-aliased-symtab.elf");
+    writeFileSync(aliasedPath, aliasedElf);
+    const rAliased = runCli([
+      "native-patch-check", "--elf", aliasedPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", "0004008bc0035fd6",
+    ]);
+    assert.equal(rAliased.status, 0, rAliased.stdout + rAliased.stderr);
+    const aliasedObj = JSON.parse(rAliased.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
+    assert.equal(aliasedObj.direct_call_sites, 1);
+    const appAliased = applyNativePatch(aliasedElf, aliasedObj.proposed_manifest);
+    assert.equal(appAliased.ok, true);
+    if (appAliased.ok) {
+      assert.deepEqual(appAliased.outputBytes.subarray(0x100c, 0x1010), aliasedElf.subarray(0x100c, 0x1010));
+    }
+
+    // (b) 40 distinct shifted (offset, size) slices exceeding global 65,536 mapping-symbol cap: fails closed!
+    const capBypassElf = buildAliasedSymtabArmElf(511, true);
+    const capBypassPath = join(dir, "arm-br-shifted-symtab-cap.elf");
+    writeFileSync(capBypassPath, capBypassElf);
+    const rCapChk = runCli([
+      "native-patch-check", "--elf", capBypassPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", "0004008bc0035fd6",
+    ]);
+    assert.equal(rCapChk.status, 1, "shifted SHT_SYMTAB slices exceeding global mapping-symbol cap must fail closed");
+    assert.equal((JSON.parse(rCapChk.stdout) as { code: string }).code, "call-site-scan-limit");
+
+    // Verify applyNativePatch also fails closed on the same crafted ELF (same file size and layout as aliasedElf).
+    const capMan: NativePatchManifest = {
+      ...aliasedObj.proposed_manifest,
+      input_binary_sha256: sha256Hex(capBypassElf),
+    };
+    const rCapApply = applyNativePatch(capBypassElf, capMan);
+    assert.equal(rCapApply.ok, false);
+    if (rCapApply.ok === false) assert.equal(rCapApply.code, "call-site-scan-limit");
+
+    // 5. Function WITHOUT any indirect `br` that has a `$d` inline literal pool AND a `$x`-marked
+    //    exception landing pad after `ret` calling `fn_target`: the `$x` landing pad call MUST be
+    //    retargeted while the `$d` literal pool word stays untouched!
+    const ehLandingElf = buildIndirectBrArmElf(true);
+    // Replace `br x1` at 0x1008 (`0x10008`) with plain `ret` (`c0 03 5f d6`) so there is NO `br`,
+    // leaving 0x1000c (`$d`, fake `bl`) as data and 0x10010 (`$x`, real `bl` in EH landing pad) as code!
+    ehLandingElf.set([0xc0, 0x03, 0x5f, 0xd6], 0x1008);
+    const ehLandingPath = join(dir, "arm-eh-landing-mapped.elf");
+    writeFileSync(ehLandingPath, ehLandingElf);
+    const rEhLanding = runCli([
+      "native-patch-check", "--elf", ehLandingPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", "0004008bc0035fd6",
+    ]);
+    assert.equal(rEhLanding.status, 0, rEhLanding.stdout + rEhLanding.stderr);
+    const ehLandingObj = JSON.parse(rEhLanding.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
+    assert.equal(ehLandingObj.direct_call_sites, 1, "$x-marked EH landing pad bl at 0x10010 must be retargeted even without an indirect br");
+    const appEhLanding = applyNativePatch(ehLandingElf, ehLandingObj.proposed_manifest);
+    assert.equal(appEhLanding.ok, true);
+    if (appEhLanding.ok) {
+      assert.deepEqual(appEhLanding.outputBytes.subarray(0x100c, 0x1010), ehLandingElf.subarray(0x100c, 0x1010));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

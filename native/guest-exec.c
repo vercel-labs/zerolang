@@ -1273,6 +1273,8 @@ typedef struct {
   uint64_t u64_arg;
   int code_va_given;
   uint64_t code_va;
+  const uint8_t *code_prefix;
+  uint64_t code_prefix_len;
   int foreign_ro_count;
   foreign_rodata_rec foreign_ro[MAX_FOREIGN_RODATA];
 #if GUEST_SUPPORTS_ENTRY_REGS
@@ -2663,9 +2665,14 @@ static void child_run(const guest_plan *plan) {
 #if GUEST_ELF_MACHINE == 62
     memset((void *)(uintptr_t)code_map_addr, 0xcc, code_map_len);
 #endif
+    if (plan->code_prefix != NULL && plan->code_prefix_len > 0) {
+      if (plan->code_prefix_len > code_entry_addr - code_map_addr) _exit(CHILD_ELF_LAYOUT);
+      memcpy((void *)(uintptr_t)(code_entry_addr - plan->code_prefix_len),
+             plan->code_prefix, (size_t)plan->code_prefix_len);
+    }
     memcpy((void *)(uintptr_t)code_entry_addr, plan->code, plan->code_len);
-    __builtin___clear_cache((char *)(uintptr_t)code_entry_addr,
-                            (char *)(uintptr_t)code_entry_addr + plan->code_len);
+    __builtin___clear_cache((char *)(uintptr_t)code_map_addr,
+                            (char *)(uintptr_t)code_map_addr + code_map_len);
     if (mprotect((void *)(uintptr_t)code_map_addr, code_map_len, PROT_READ | PROT_EXEC) != 0) _exit(121);
     g_share->code_base = code_entry_addr;
     g_share->code_len = plan->code_len;
@@ -7181,6 +7188,9 @@ int main(int argc, char **argv) {
   int foreign_abi = FOREIGN_ABI_NONE, foreign_sig = FOREIGN_SIG_NONE;
   uint64_t caller_stack_bytes = 0, u64_arg = 0, code_va = 0;
   int code_va_given = 0;
+  const char *code_prefix_path = NULL;
+  uint8_t *code_prefix_buf = NULL;
+  uint64_t code_prefix_len = 0;
   int foreign_ro_count = 0;
   uint64_t foreign_ro_vas[MAX_FOREIGN_RODATA];
   const char *foreign_ro_paths[MAX_FOREIGN_RODATA];
@@ -7428,6 +7438,8 @@ int main(int argc, char **argv) {
     } else if (strcmp(a, "--code-va") == 0) {
       if (parse_u64(v, &code_va) != 0) return fail(2, "usage", v);
       code_va_given = 1;
+    } else if (strcmp(a, "--code-prefix") == 0) {
+      code_prefix_path = v;
     } else if (strcmp(a, "--max-virtual-bytes") == 0) {
       if (parse_u64(v, &max_virtual_bytes) != 0) return fail(2, "bad-limit", a);
       max_virtual_bytes_given = 1;
@@ -7474,8 +7486,16 @@ int main(int argc, char **argv) {
   if (elf_path != NULL && rw_input) return fail(2, "leaf-only", "--rw-input");
   if (elf_path != NULL &&
       (foreign_abi != FOREIGN_ABI_NONE || foreign_sig != FOREIGN_SIG_NONE || caller_stack_bytes != 0 ||
-       code_va_given != 0 || foreign_ro_count > 0)) {
+       code_va_given != 0 || code_prefix_path != NULL || foreign_ro_count > 0)) {
     return fail(2, "leaf-only", "--foreign-abi/--rodata");
+  }
+  if (code_prefix_path != NULL) {
+    if (code_va_given == 0) return fail(2, "usage", "--code-prefix requires --code-va");
+    int pfx_too_large = 0;
+    code_prefix_buf = read_file(code_prefix_path, PAGE, &code_prefix_len, &pfx_too_large);
+    if (code_prefix_buf == NULL) return fail(2, "code-prefix-unreadable", code_prefix_path);
+    if (pfx_too_large || code_prefix_len == 0 || code_prefix_len > (code_va & (PAGE - 1)))
+      return fail(2, "elf-layout", "--code-prefix exceeds pre-entry page offset");
   }
   if (foreign_sig != FOREIGN_SIG_NONE && foreign_abi == FOREIGN_ABI_NONE) {
     foreign_abi = GUEST_ELF_MACHINE == 183 ? FOREIGN_ABI_AAPCS64 : FOREIGN_ABI_SYSV;
@@ -8261,6 +8281,8 @@ int main(int argc, char **argv) {
     plan.u64_arg = u64_arg;
     plan.code_va_given = code_va_given;
     plan.code_va = code_va;
+    plan.code_prefix = code_prefix_buf;
+    plan.code_prefix_len = code_prefix_len;
     plan.foreign_ro_count = foreign_ro_count;
     for (int r = 0; r < foreign_ro_count; r++) {
       plan.foreign_ro[r].va = foreign_ro_vas[r];
