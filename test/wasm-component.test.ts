@@ -1107,3 +1107,77 @@ test("rejects outer-aliasing an instance type capturing an outer resource across
   const rSelf = decodeWasmComponent(selfContainedResInst);
   assert.equal(rSelf.ok, true, rSelf.ok ? "" : rSelf.message);
 });
+
+test("core:module component instantiation arguments use cached import maps, enforce cumulative budget, and reject undeclared imports", () => {
+  // Helper: build a nested component importing a core:module whose core:moduletype declares `importCount` func imports.
+  function buildNestedImportingCoreMod(importCount: number): Uint8Array {
+    const modTypeDecls: number[] = [
+      ...uleb(1 + importCount),
+      0x01, 0x60, 0x00, 0x00, // local core type 0: ()->()
+    ];
+    for (let i = 0; i < importCount; i++) {
+      modTypeDecls.push(0x00, ...encStr("env"), ...encStr(`f${String(i)}`), 0x00, 0x00);
+    }
+    return comp([
+      sec(3, [0x01, 0x50, ...modTypeDecls]), // core type 0: core:moduletype
+      sec(10, [0x01, ...encExternName("m"), 0x00, 0x11, 0x00]), // import "m" (core module (type 0))
+    ]);
+  }
+
+  // 1. Cached importMap: 2,000 required imports x 2,000 instantiations with an empty core module
+  //    stays linear in instantiation count (no per-instantiation import map rebuild).
+  const nested2000 = buildNestedImportingCoreMod(2000);
+  const inst2000Body: number[] = [...uleb(2000)];
+  for (let i = 0; i < 2000; i++) {
+    inst2000Body.push(0x00, 0x00, 0x01, ...encStr("m"), 0x00, 0x11, 0x00);
+  }
+  const manyInstEmptyCore = comp([
+    sec(1, coreMod([])), // core module 0 (0 imports, 0 exports)
+    sec(4, Array.from(nested2000)), // component 0
+    sec(5, inst2000Body), // 2,000 component instantiations
+  ]);
+  const t0 = Date.now();
+  const rLinear = decodeWasmComponent(manyInstEmptyCore);
+  const elapsedMs = Date.now() - t0;
+  assert.equal(rLinear.ok, true, rLinear.ok ? "" : rLinear.message);
+  assert.ok(elapsedMs < 2000, `expected cached importMap lookup under 2s, took ${String(elapsedMs)}ms`);
+
+  // 2. Cumulative budget enforcement: 200 supplied core imports x 400 instantiations (80,000 > 65,536) fails closed.
+  const nested200 = buildNestedImportingCoreMod(200);
+  const supImpBody: number[] = [...uleb(200)];
+  for (let i = 0; i < 200; i++) {
+    supImpBody.push(...encStr("env"), ...encStr(`f${String(i)}`), 0x00, 0x00);
+  }
+  const supCore200 = coreMod([
+    sec(1, [0x01, 0x60, 0x00, 0x00]),
+    sec(2, supImpBody),
+  ]);
+  const inst400Body: number[] = [...uleb(400)];
+  for (let i = 0; i < 400; i++) {
+    inst400Body.push(0x00, 0x00, 0x01, ...encStr("m"), 0x00, 0x11, 0x00);
+  }
+  const importBudgetBomb = comp([
+    sec(1, supCore200),
+    sec(4, Array.from(nested200)),
+    sec(5, inst400Body),
+  ]);
+  const rBomb = decodeWasmComponent(importBudgetBomb);
+  assert.equal(rBomb.ok, false);
+  if (!rBomb.ok) assert.equal(rBomb.code, "wasm-component-limit");
+
+  // 3. Negative control: supplied core module with an undeclared import fails closed.
+  const nested1 = buildNestedImportingCoreMod(1);
+  const badSupCore = coreMod([
+    sec(1, [0x01, 0x60, 0x00, 0x00]),
+    sec(2, [0x01, ...encStr("env"), ...encStr("undeclared"), 0x00, 0x00]),
+  ]);
+  const rUndeclared = decodeWasmComponent(
+    comp([
+      sec(1, badSupCore),
+      sec(4, Array.from(nested1)),
+      sec(5, [0x01, 0x00, 0x00, 0x01, ...encStr("m"), 0x00, 0x11, 0x00]),
+    ]),
+  );
+  assert.equal(rUndeclared.ok, false);
+  if (!rUndeclared.ok) assert.equal(rUndeclared.code, "wasm-component-missing-import-arg");
+});

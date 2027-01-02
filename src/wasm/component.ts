@@ -973,6 +973,7 @@ function isExportableComponentSort(sort: WasmComponentSort): boolean {
 
 type CoreModulePortInfo = {
   readonly imports: readonly WasmCoreImportSummary[];
+  readonly importMap: ReadonlyMap<string, WasmImportKind | "tag">;
   readonly exports: ReadonlyMap<string, WasmCoreSort>;
 };
 
@@ -1205,7 +1206,11 @@ function pushCoreSortPlaceholder(scope: ValidationScope, sort: WasmCoreSort): nu
     }
     case "module": {
       const idx = scope.coreModules.length;
-      scope.coreModules.push({ imports: [], exports: new Map<string, WasmCoreSort>() });
+      scope.coreModules.push({
+        imports: [],
+        importMap: new Map<string, WasmImportKind | "tag">(),
+        exports: new Map<string, WasmCoreSort>(),
+      });
       return idx;
     }
     case "instance": {
@@ -1613,6 +1618,7 @@ function readCoreTypeDef(
     const modScope = makeEmptyScope("core-module-type", scopeStack.length);
     const nestedStack = scopeStack.concat([modScope]);
     const imports: WasmCoreImportSummary[] = [];
+    const importMap = new Map<string, WasmImportKind | "tag">();
     const exports = new Map<string, WasmCoreSort>();
 
     for (let i = 0; i < declCountRes.value; i++) {
@@ -1630,6 +1636,7 @@ function readCoreTypeDef(
         const extRes = readCoreExternType(cur, modScope);
         if (extRes.ok === false) return extRes;
         imports.push({ module: modNameRes.value, name: fieldNameRes.value, kind: extRes.value });
+        importMap.set(`${modNameRes.value}\0${fieldNameRes.value}`, extRes.value);
       } else if (declTag === 0x01) {
         // core:rectype inside core:moduletype: bare 0x50 is sub, 0x60 is func, 0x4f is final sub; 0x00 is invalid!
         const rtStart = cur.pos;
@@ -1743,7 +1750,7 @@ function readCoreTypeDef(
         );
       }
     }
-    return { ok: true, value: { kind: "module", portInfo: { imports, exports } } };
+    return { ok: true, value: { kind: "module", portInfo: { imports, importMap, exports } } };
   }
 
   return failCur(
@@ -3217,6 +3224,7 @@ function buildCoreModulePortInfo(mod: WasmDecodedModule): {
   readonly exports: readonly WasmCoreExportSummary[];
 } {
   const imports: WasmCoreImportSummary[] = [];
+  const importMap = new Map<string, WasmImportKind | "tag">();
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
     imports.push({
@@ -3224,6 +3232,7 @@ function buildCoreModulePortInfo(mod: WasmDecodedModule): {
       name: imp.name,
       kind: imp.desc.kind,
     });
+    importMap.set(`${imp.module}\0${imp.name}`, imp.desc.kind);
   }
   const exports: WasmCoreExportSummary[] = [];
   const exportMap = new Map<string, WasmCoreSort>();
@@ -3237,7 +3246,7 @@ function buildCoreModulePortInfo(mod: WasmDecodedModule): {
     exportMap.set(exp.name, exp.kind);
   }
   return {
-    portInfo: { imports, exports: exportMap },
+    portInfo: { imports, importMap, exports: exportMap },
     imports,
     exports,
   };
@@ -3353,11 +3362,7 @@ function validateComponentArgEntry(
           );
         }
       }
-      const reqImpMap = new Map<string, WasmImportKind | "tag">();
-      for (let i = 0; i < reqPort.imports.length; i++) {
-        const imp = reqPort.imports[i]!;
-        reqImpMap.set(`${imp.module}\0${imp.name}`, imp.kind);
-      }
+      const reqImpMap = reqPort.importMap;
       for (let i = 0; i < supPort.imports.length; i++) {
         const imp = supPort.imports[i]!;
         const reqKind = reqImpMap.get(`${imp.module}\0${imp.name}`);
