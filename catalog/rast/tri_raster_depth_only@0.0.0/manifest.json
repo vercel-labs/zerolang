@@ -309,10 +309,13 @@
       "files": {
         "intent.md": "sha256:c1c46e950817ea4bbe89d303b7e4555659cd872b778b34e508417c8066fccbe2",
         "wasm32/code.hex": "sha256:14bc1f979a10391fcd61d1db62974c22bf1ed9c7ef5521db1fefe9c01ec0e983",
+        "wasm32/proof.json": "sha256:78c048e8bddef3bafef6b07d3f40240d53fc3b6a8d5b07fc27d98353712fe428",
+        "wasm32/spec.json": "sha256:bb64ea1b751a88d2ed8fb17e339d51bd91a78e662e30b3a3f1c3523f9e89477a",
         "wasm32/tests/public.json": "sha256:604196e4a7400d1e8eb02848ef7a676e22d5bd5eea77b3499af263eaa1cfb159"
       },
-      "bundle_digest": "sha256:972c1a938f5f828a65eb0e5fb6098b4beac6c5b16f8befd31db83b943934aeff",
-      "tests_digest": "sha256:55a3d3c00a1fb4229be09f7d3b82dc697bfd319347eeaba191fa69ac8bd52d95"
+      "bundle_digest": "sha256:4d3d928381436b61af621980f41a479f81590e237cb99a071f307f4fbb225e6a",
+      "tests_digest": "sha256:55a3d3c00a1fb4229be09f7d3b82dc697bfd319347eeaba191fa69ac8bd52d95",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint depth_tile/tri): status in {-1, 0..256}, OOB -> -1 + mem_unchanged_all, zero-area triangle -> 0 + mem_unchanged_all, exact covering-triangle depth-test witness (v0=(0,0,0), v1=(32,0,0), v2=(0,32,0), depth_tile[0]=1 -> updated to 0, written >= 1), and termination of 16x16 tile and 16-bit depth-division loops; general slopes and Z-occlusions are additionally verified by the concrete test suite."
     }
   }
 }
