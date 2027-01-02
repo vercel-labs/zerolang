@@ -561,6 +561,8 @@ export type SumUpperFact = {
   bound: number;
   /** True when this fact represents `ptr_offset(a) + b <= len` (with `bound` holding `len.hi`). */
   boundIsLen?: boolean;
+  /** Buffer index whose length bounds this `boundIsLen` fact (defaults to 0 when omitted). */
+  boundBufId?: number;
 };
 
 export type DiffUpperFact = {
@@ -1411,14 +1413,18 @@ export function cloneRelState(
   const out = makeRelState();
   rel.sumUpper.forEach((f, k) => {
     if (!isSumFactFresh(f, sourceVersions)) return;
-    out.sumUpper.set(k, {
+    const cloned: SumUpperFact = {
       a: f.a,
       b: f.b,
       verA: remapVersions !== null ? (remapVersions[f.a] as number) : f.verA,
       verB: remapVersions !== null ? (remapVersions[f.b] as number) : f.verB,
       bound: f.bound,
-      ...(f.boundIsLen === true ? { boundIsLen: true } : {}),
-    });
+    };
+    if (f.boundIsLen === true) {
+      cloned.boundIsLen = true;
+      cloned.boundBufId = f.boundBufId ?? 0;
+    }
+    out.sumUpper.set(k, cloned);
   });
   rel.diffUpper.forEach((f, k) => {
     if (!isDiffFactFresh(f, sourceVersions)) return;
@@ -1438,14 +1444,18 @@ export function joinRelState(a: RelState, b: RelState): RelState {
   a.sumUpper.forEach((fa, k) => {
     const fb = b.sumUpper.get(k);
     if (fb !== undefined) {
-      out.sumUpper.set(k, {
+      const joined: SumUpperFact = {
         a: fa.a,
         b: fa.b,
         verA: -1,
         verB: -1,
         bound: fa.bound > fb.bound ? fa.bound : fb.bound,
-        ...(fa.boundIsLen === true && fb.boundIsLen === true ? { boundIsLen: true } : {}),
-      });
+      };
+      if (fa.boundIsLen === true && fb.boundIsLen === true && (fa.boundBufId ?? 0) === (fb.boundBufId ?? 0)) {
+        joined.boundIsLen = true;
+        joined.boundBufId = fa.boundBufId ?? 0;
+      }
+      out.sumUpper.set(k, joined);
     }
   });
   a.diffUpper.forEach((fa, k) => {
@@ -1485,6 +1495,7 @@ export function addSumUpperFact(
   locals: AbsVal[] | null,
   propagate: boolean = true,
   boundIsLen: boolean = false,
+  boundBufId: number = 0,
 ): void {
   if (a < 0 || b < 0 || a === b || !Number.isSafeInteger(bound) || bound < 0 || bound > WASM_SAFE_U64_MAX) return;
   if (!boundIsLen && bound > WASM_U32_MAX) return;
@@ -1496,30 +1507,45 @@ export function addSumUpperFact(
   const existing = rel.sumUpper.get(k);
   let improved = false;
   if (existing !== undefined && isSumFactFresh(existing, localVersions)) {
+    const sameBufLen =
+      boundIsLen && existing.boundIsLen === true && (existing.boundBufId ?? 0) === boundBufId;
     if (bound < existing.bound || (boundIsLen && existing.boundIsLen !== true)) {
-      rel.sumUpper.set(k, {
-        a: loIdx,
-        b: hiIdx,
-        verA,
-        verB,
-        bound: bound < existing.bound ? bound : existing.bound,
-        ...(boundIsLen || existing.boundIsLen === true ? { boundIsLen: true } : {}),
-      });
-      improved = true;
+      if (!boundIsLen || existing.boundIsLen !== true || sameBufLen) {
+        const nextFact: SumUpperFact = {
+          a: loIdx,
+          b: hiIdx,
+          verA,
+          verB,
+          bound: bound < existing.bound ? bound : existing.bound,
+        };
+        if (boundIsLen) {
+          nextFact.boundIsLen = true;
+          nextFact.boundBufId = boundBufId;
+        } else if (existing.boundIsLen === true) {
+          nextFact.boundIsLen = true;
+          nextFact.boundBufId = existing.boundBufId ?? 0;
+        }
+        rel.sumUpper.set(k, nextFact);
+        improved = true;
+      }
     }
   } else {
     if (rel.sumUpper.size >= MAX_REL_FACTS) {
       pruneStaleRel(rel, localVersions);
     }
     if (rel.sumUpper.size < MAX_REL_FACTS) {
-      rel.sumUpper.set(k, {
+      const nextFact: SumUpperFact = {
         a: loIdx,
         b: hiIdx,
         verA,
         verB,
         bound,
-        ...(boundIsLen ? { boundIsLen: true } : {}),
-      });
+      };
+      if (boundIsLen) {
+        nextFact.boundIsLen = true;
+        nextFact.boundBufId = boundBufId;
+      }
+      rel.sumUpper.set(k, nextFact);
       improved = true;
     }
   }
@@ -1663,15 +1689,18 @@ export function tightenLocalsFromSumUpper(
     const vb = locals[f.b];
     if (va === undefined || vb === undefined || va.width !== vb.width) return;
     if (f.boundIsLen === true) {
+      const fBufId = f.boundBufId ?? 0;
       const tightenPtrFromOther = (pIdx: number, pv: AbsVal, ov: AbsVal): void => {
         if (pv.kind !== "ptr" || (ov.kind !== "int" && ov.kind !== "len")) return;
+        const pBuf = pv.bufId ?? 0;
+        if (pBuf !== fBufId) return;
         const tightHi = f.bound >= ov.lo ? f.bound - ov.lo : 0;
         const tightRel = -ov.lo;
         const nextHi = tightHi < pv.hi ? tightHi : pv.hi;
         const nextRel = pv.maxMinusLen === null || tightRel < pv.maxMinusLen ? tightRel : pv.maxMinusLen;
         if (nextHi !== pv.hi || nextRel !== pv.maxMinusLen) {
           const nextLo = pv.lo <= nextHi ? pv.lo : nextHi;
-          locals[pIdx] = makePtr(nextLo, nextHi, nextRel, pIdx, pv.localVersion, pv.width, pv.alignMod, pv.tnum32, pv.tnum64);
+          locals[pIdx] = makePtr(nextLo, nextHi, nextRel, pIdx, pv.localVersion, pv.width, pv.alignMod, pv.tnum32, pv.tnum64, pBuf);
         }
       };
       tightenPtrFromOther(f.a, va, vb);
@@ -1754,23 +1783,34 @@ export function tightenLocalsFromDiffUpper(
     const tightRel = vb.maxMinusLen !== null ? vb.maxMinusLen + f.bound : null;
     if (tightHi < 0 || tightHi > maxB) return;
     if (va.kind === "ptr") {
+      const pBuf = va.bufId ?? 0;
+      const vbRel = getMaxMinusLenForBuf(vb, pBuf);
+      const ptrTightRel = vbRel !== null ? vbRel + f.bound : null;
       const nextHi = tightHi < va.hi ? tightHi : va.hi;
       const nextRel =
-        tightRel !== null && (va.maxMinusLen === null || tightRel < va.maxMinusLen) ? tightRel : va.maxMinusLen;
+        ptrTightRel !== null && (va.maxMinusLen === null || ptrTightRel < va.maxMinusLen) ? ptrTightRel : va.maxMinusLen;
       if (nextHi !== va.hi || nextRel !== va.maxMinusLen) {
         const nextLo = va.lo <= nextHi ? va.lo : nextHi;
-        locals[f.a] = makePtr(nextLo, nextHi, nextRel, f.a, va.localVersion, va.width, va.alignMod, va.tnum32, va.tnum64);
+        locals[f.a] = makePtr(nextLo, nextHi, nextRel, f.a, va.localVersion, va.width, va.alignMod, va.tnum32, va.tnum64, pBuf);
       }
     } else if (va.kind === "int") {
+      const mergedMap = minMaxMinusLenByBuf(va, vb, f.bound);
       const nextHi = tightHi < va.hi ? tightHi : va.hi;
-      const nextRel =
-        tightRel !== null && (va.maxMinusLen === null || tightRel < va.maxMinusLen) ? tightRel : va.maxMinusLen;
-      if (nextHi !== va.hi || nextRel !== va.maxMinusLen) {
+      const nextRel = mergedMap !== undefined ? (mergedMap[0] ?? null) : (tightRel !== null && (va.maxMinusLen === null || tightRel < va.maxMinusLen) ? tightRel : va.maxMinusLen);
+      if (nextHi !== va.hi || nextRel !== va.maxMinusLen || mergedMap !== undefined) {
         const nextLo = va.lo <= nextHi ? va.lo : nextHi;
-        locals[f.a] = makeIntW(va.width, nextLo, nextHi, nextRel, f.a, 0, va.localVersion, va.alignMod, va.tnum32, va.tnum64);
+        locals[f.a] = withMaxMinusLenByBuf(
+          makeIntW(va.width, nextLo, nextHi, nextRel, f.a, 0, va.localVersion, va.alignMod, va.tnum32, va.tnum64),
+          mergedMap,
+        );
       }
     } else if (va.kind === "top" && va.width === 32) {
-      locals[f.a] = makeInt(0, tightHi, tightRel, f.a, 0, va.localVersion, va.alignMod, va.tnum32);
+      const shiftedMap = shiftMaxMinusLenByBuf(vb, f.bound);
+      const topRel0 = shiftedMap !== undefined ? (shiftedMap[0] ?? null) : tightRel;
+      locals[f.a] = withMaxMinusLenByBuf(
+        makeInt(0, tightHi, topRel0, f.a, 0, va.localVersion, va.alignMod, va.tnum32),
+        shiftedMap,
+      );
     }
   });
 }

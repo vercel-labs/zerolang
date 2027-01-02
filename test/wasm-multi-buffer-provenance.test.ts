@@ -1353,3 +1353,147 @@ test("wasm-mod-v1 cache key binds multi-buffer preconditions, ptrAlign 16, ptrRe
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/**
+ * Hand-authored wasm32 module: ascending pointer lockstep advancing buffer 1 (`p1`) alongside
+ * counter `i` guarded only by `l0`:
+ *   `(p0: i32, l0: i32, p1: i32, l1: i32) -> i32`
+ *   `i = 0; while (i <u l0) { store8(p1, 0x42); p1 += 1; i += 1; } return i;`
+ */
+const WASM32_ASC_LOCKSTEP_BUF1_WRITE: readonly number[] = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  // Type: (i32, i32, i32, i32) -> i32
+  0x01, 0x09, 0x01, 0x60, 0x04, 0x7f, 0x7f, 0x7f, 0x7f, 0x01, 0x7f,
+  // Function: 1 func of type 0
+  0x03, 0x02, 0x01, 0x00,
+  // Memory: 1 page min/max
+  0x05, 0x04, 0x01, 0x01, 0x01, 0x01,
+  // Export: "f" -> func 0
+  0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+  // Code: 1 body, 42 bytes (0x2a)
+  0x0a, 0x2c, 0x01, 0x2a,
+  0x01, 0x01, 0x7f, // local 4 = i (i32)
+  0x02, 0x40, // block $exit
+  0x03, 0x40, // loop $L
+  0x20, 0x04, 0x20, 0x01, 0x4f, 0x0d, 0x01, // if (i >=u l0) br $exit
+  0x20, 0x02, 0x41, 0x42, 0x3a, 0x00, 0x00, // i32.store8(p1, 0x42)
+  0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02, // p1 += 1
+  0x20, 0x04, 0x41, 0x01, 0x6a, 0x21, 0x04, // i += 1
+  0x0c, 0x00, // br $L
+  0x0b, // end loop
+  0x0b, // end block
+  0x20, 0x04, // return i
+  0x0b,
+];
+
+/**
+ * Hand-authored wasm32 module: descending countdown lockstep advancing buffer 1 (`p1`) alongside
+ * countdown `rem` initialized from `l0`:
+ *   `(p0: i32, l0: i32, p1: i32, l1: i32) -> i32`
+ *   `rem = l0; while (rem != 0) { store8(p1, 0x42); p1 += 1; rem -= 1; } return rem;`
+ */
+const WASM32_DESC_LOCKSTEP_BUF1_WRITE: readonly number[] = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  // Type: (i32, i32, i32, i32) -> i32
+  0x01, 0x09, 0x01, 0x60, 0x04, 0x7f, 0x7f, 0x7f, 0x7f, 0x01, 0x7f,
+  // Function: 1 func of type 0
+  0x03, 0x02, 0x01, 0x00,
+  // Memory: 1 page min/max
+  0x05, 0x04, 0x01, 0x01, 0x01, 0x01,
+  // Export: "f" -> func 0
+  0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+  // Code: 1 body, 44 bytes (0x2c)
+  0x0a, 0x2e, 0x01, 0x2c,
+  0x01, 0x01, 0x7f, // local 4 = rem (i32)
+  0x20, 0x01, 0x21, 0x04, // rem = l0
+  0x02, 0x40, // block $exit
+  0x03, 0x40, // loop $L
+  0x20, 0x04, 0x45, 0x0d, 0x01, // if (rem == 0) br $exit
+  0x20, 0x02, 0x41, 0x42, 0x3a, 0x00, 0x00, // i32.store8(p1, 0x42)
+  0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02, // p1 += 1
+  0x20, 0x04, 0x41, 0x01, 0x6b, 0x21, 0x04, // rem -= 1
+  0x0c, 0x00, // br $L
+  0x0b, // end loop
+  0x0b, // end block
+  0x20, 0x04, // return rem
+  0x0b,
+];
+
+test("pointer lockstep preserves buffer ID, length provenance, and sub-region permissions on nonzero buffers", () => {
+  const subRegions = [
+    { name: "rw_buf", base: 0, size: 16384, access: "read_write" as const },
+    { name: "ro_buf", base: 16384, size: 16384, access: "read" as const },
+  ];
+
+  // (a) Ascending lockstep: buffer 1 cursor guarded only by buffer 0's length `l0` (distinct `l1`) fails closed.
+  const ascCrossLen = verifyWasmModuleLeaf(WASM32_ASC_LOCKSTEP_BUF1_WRITE, {
+    profile: WASM32_BROWSER_PROFILE,
+    entryAbiPrecondition: {
+      kind: "multi_ptr_len",
+      buffers: [
+        { ptrParam: 0, lenParam: 1, maxLen: 4096, ptrAlign: 1 },
+        { ptrParam: 2, lenParam: 3, maxLen: 4096, ptrAlign: 1 },
+      ],
+    },
+  });
+  assert.equal(ascCrossLen.ok, false);
+  assert.equal(ascCrossLen.code, "memory-out-of-bounds");
+
+  // (b) Ascending lockstep: buffer 1 cursor in read-only region `ro_buf` cannot inherit buffer 0's `rw_buf` write permission.
+  const ascRoWrite = verifyWasmModuleLeaf(WASM32_ASC_LOCKSTEP_BUF1_WRITE, {
+    profile: WASM32_BROWSER_PROFILE,
+    memorySubRegions: subRegions,
+    entryAbiPrecondition: {
+      kind: "multi_ptr_len",
+      buffers: [
+        { ptrParam: 0, lenParam: 1, maxLen: 4096, ptrAlign: 1, ptrRegion: "rw_buf" },
+        { ptrParam: 2, lenParam: 1, maxLen: 4096, ptrAlign: 1, ptrRegion: "ro_buf" },
+      ],
+    },
+  });
+  assert.equal(ascRoWrite.ok, false);
+  assert.equal(ascRoWrite.code, "memory-region-violation");
+
+  // (c) Descending countdown lockstep: `rem = l0` cannot bound buffer 1 (`p1`) whose own length is `l1`.
+  const descCrossLen = verifyWasmModuleLeaf(WASM32_DESC_LOCKSTEP_BUF1_WRITE, {
+    profile: WASM32_BROWSER_PROFILE,
+    entryAbiPrecondition: {
+      kind: "multi_ptr_len",
+      buffers: [
+        { ptrParam: 0, lenParam: 1, maxLen: 4096, ptrAlign: 1 },
+        { ptrParam: 2, lenParam: 3, maxLen: 4096, ptrAlign: 1 },
+      ],
+    },
+  });
+  assert.equal(descCrossLen.ok, false);
+  assert.equal(descCrossLen.code, "memory-out-of-bounds");
+
+  // (d) Descending countdown lockstep: buffer 1 cursor in `ro_buf` (`read`) fails closed on store even with shared length `l0`.
+  const descRoWrite = verifyWasmModuleLeaf(WASM32_DESC_LOCKSTEP_BUF1_WRITE, {
+    profile: WASM32_BROWSER_PROFILE,
+    memorySubRegions: subRegions,
+    entryAbiPrecondition: {
+      kind: "multi_ptr_len",
+      buffers: [
+        { ptrParam: 0, lenParam: 1, maxLen: 4096, ptrAlign: 1, ptrRegion: "rw_buf" },
+        { ptrParam: 2, lenParam: 1, maxLen: 4096, ptrAlign: 1, ptrRegion: "ro_buf" },
+      ],
+    },
+  });
+  assert.equal(descRoWrite.ok, false);
+  assert.equal(descRoWrite.code, "memory-region-violation");
+
+  // (e) Positive control: descending countdown lockstep on buffer 1 with its own shared length `l0` and `rw_buf` verifies.
+  const descOk = verifyWasmModuleLeaf(WASM32_DESC_LOCKSTEP_BUF1_WRITE, {
+    profile: WASM32_BROWSER_PROFILE,
+    memorySubRegions: subRegions,
+    entryAbiPrecondition: {
+      kind: "multi_ptr_len",
+      buffers: [
+        { ptrParam: 0, lenParam: 1, maxLen: 4096, ptrAlign: 1, ptrRegion: "ro_buf" },
+        { ptrParam: 2, lenParam: 1, maxLen: 4096, ptrAlign: 1, ptrRegion: "rw_buf" },
+      ],
+    },
+  });
+  assert.equal(descOk.ok, true, descOk.message);
+});

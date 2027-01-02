@@ -6201,17 +6201,31 @@ const MAX_LOOP_BACK_EDGES = 1024;
                       }
                       if (entryBound === null || entryBound > 0) return;
                       if (entryJ.kind === "ptr") {
+                        const jBufId = entryJ.bufId ?? 0;
+                        const jBufMaxLen = maxLenByBuf[jBufId] ?? effectiveMaxInputBytes;
+                        const curIRel = getMaxMinusLenForBuf(curI, jBufId);
                         const wrapMax = sj.width === 64 ? SAFE_U64_MAX : U32_MAX;
                         if (
                           ptrMaxMemBytes >= 0 &&
                           ptrMaxMemBytes <= wrapMax - sj.totalStep &&
                           (curI.kind === "int" || curI.kind === "len") &&
-                          curI.hi <= effectiveMaxInputBytes
+                          curI.hi <= jBufMaxLen
                         ) {
                           const curJ = locals[jIdx]!;
                           const jHi = curI.hi + entryBound >= 0 ? curI.hi + entryBound : 0;
-                          const jRel = curI.maxMinusLen !== null ? curI.maxMinusLen + entryBound : null;
-                          locals[jIdx] = makePtr(0, jHi, jRel, jIdx, localVersions[jIdx] as number, sj.width, curJ.alignMod, curJ.tnum32, curJ.tnum64);
+                          const jRel = curIRel !== null ? curIRel + entryBound : null;
+                          locals[jIdx] = makePtr(
+                            0,
+                            jHi,
+                            jRel,
+                            jIdx,
+                            localVersions[jIdx] as number,
+                            sj.width,
+                            curJ.alignMod,
+                            curJ.tnum32,
+                            curJ.tnum64,
+                            jBufId,
+                          );
                           addDiffUpperFact(nextRel, jIdx, iIdx, entryBound, localVersions, false);
                         }
                       } else {
@@ -6221,21 +6235,26 @@ const MAX_LOOP_BACK_EDGES = 1024;
                   }
                 }
 
-                // 2. Single-base `ptr` lockstep with certified descending counter `rem` (`ptr_off + rem <= len`):
-                if (descMap !== undefined && lenLocalIdx >= 0) {
+                // 2. Single-base `ptr` lockstep with certified descending counter `rem` (`ptr_off + rem <= len[pBufId]`):
+                if (descMap !== undefined && lenLocalByBuf.length > 0) {
                   stepMap.forEach((sp, pIdx) => {
                     if (sp.sign <= 0 || sp.hasInnerLoopStep || sp.singleUncondPc < 0) return;
                     const entryP = preLoopEntries.get(pIdx);
                     if (entryP === undefined || entryP.kind !== "ptr" || entryP.lo !== 0 || entryP.hi !== 0) return;
+                    const pBufId = entryP.bufId ?? 0;
+                    const pLenLocal = lenLocalByBuf[pBufId] ?? -1;
+                    if (pLenLocal < 0) return;
+                    const pBufMaxLen = maxLenByBuf[pBufId] ?? effectiveMaxInputBytes;
                     const wrapMax = sp.width === 64 ? SAFE_U64_MAX : U32_MAX;
                     if (ptrMaxMemBytes < 0 || ptrMaxMemBytes > wrapMax - sp.totalStep) return;
                     descMap.forEach((sr, rIdx) => {
                       if (rIdx === pIdx || sr.singleUncondPc < 0 || sr.totalStep < sp.totalStep) return;
                       const entryR = preLoopEntries.get(rIdx);
                       if (entryR === undefined || entryR.width !== sp.width) return;
+                      const rRelForP = getMaxMinusLenForBuf(entryR, pBufId);
                       const rStartsAtMostLen =
-                        entryR.kind === "len" ||
-                        (entryR.kind === "int" && entryR.maxMinusLen !== null && entryR.maxMinusLen <= 0);
+                        (entryR.kind === "len" && getLenBufIds(entryR).indexOf(pBufId) >= 0) ||
+                        ((entryR.kind === "int" || entryR.kind === "len") && rRelForP !== null && rRelForP <= 0);
                       if (!rStartsAtMostLen) return;
                       const topOk =
                         sr.topGuardMinLo >= sr.totalStep &&
@@ -6251,9 +6270,20 @@ const MAX_LOOP_BACK_EDGES = 1024;
                       const curP = locals[pIdx]!;
                       const curR = locals[rIdx]!;
                       const rLo = curR.kind === "int" || curR.kind === "len" ? curR.lo : 0;
-                      const pHi = effectiveMaxInputBytes >= rLo ? effectiveMaxInputBytes - rLo : 0;
-                      locals[pIdx] = makePtr(0, pHi, -rLo, pIdx, localVersions[pIdx] as number, sp.width, curP.alignMod, curP.tnum32, curP.tnum64);
-                      addSumUpperFact(nextRel, pIdx, rIdx, effectiveMaxInputBytes, localVersions, null, false, true);
+                      const pHi = pBufMaxLen >= rLo ? pBufMaxLen - rLo : 0;
+                      locals[pIdx] = makePtr(
+                        0,
+                        pHi,
+                        -rLo,
+                        pIdx,
+                        localVersions[pIdx] as number,
+                        sp.width,
+                        curP.alignMod,
+                        curP.tnum32,
+                        curP.tnum64,
+                        pBufId,
+                      );
+                      addSumUpperFact(nextRel, pIdx, rIdx, pBufMaxLen, localVersions, null, false, true, pBufId);
                     });
                   });
                 }
@@ -6261,7 +6291,17 @@ const MAX_LOOP_BACK_EDGES = 1024;
 
               preLoopRel.sumUpper.forEach((sf) => {
                 if (!mutated.has(sf.a) && !mutated.has(sf.b)) {
-                  addSumUpperFact(nextRel, sf.a, sf.b, sf.bound, localVersions, locals, true, sf.boundIsLen === true);
+                  addSumUpperFact(
+                    nextRel,
+                    sf.a,
+                    sf.b,
+                    sf.bound,
+                    localVersions,
+                    locals,
+                    true,
+                    sf.boundIsLen === true,
+                    sf.boundBufId ?? 0,
+                  );
                   return;
                 }
                 if (stepMap === undefined || descMap === undefined || sf.boundIsLen === true) return;
@@ -6630,14 +6670,26 @@ const MAX_LOOP_BACK_EDGES = 1024;
             const nextRel = makeRelState();
             if (mergedRel !== null) {
               (mergedRel as RelState).sumUpper.forEach((f, k) => {
-                nextRel.sumUpper.set(k, {
+                const nextFact: {
+                  a: number;
+                  b: number;
+                  verA: number;
+                  verB: number;
+                  bound: number;
+                  boundIsLen?: boolean;
+                  boundBufId?: number;
+                } = {
                   a: f.a,
                   b: f.b,
                   verA: localVersions[f.a] as number,
                   verB: localVersions[f.b] as number,
                   bound: f.bound,
-                  ...(f.boundIsLen === true ? { boundIsLen: true } : {}),
-                });
+                };
+                if (f.boundIsLen === true) {
+                  nextFact.boundIsLen = true;
+                  nextFact.boundBufId = f.boundBufId ?? 0;
+                }
+                nextRel.sumUpper.set(k, nextFact);
               });
               (mergedRel as RelState).diffUpper.forEach((f, k) => {
                 nextRel.diffUpper.set(k, {
