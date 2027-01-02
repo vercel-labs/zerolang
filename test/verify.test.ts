@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { runCli } from "./harness.ts";
-import { compareWithOracle, crossCheck } from "../src/verify/cross-check.ts";
+import { compareOperandRegisters, compareWithOracle, crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
 import { verifyLeaf, verifyLeafWithStates } from "../src/verify/index.ts";
 import { AVX2_PROFILE, AVX512_PROFILE } from "../src/verify/isa-profile.ts";
@@ -129,16 +129,29 @@ test("a 64-bit immediate leaf verifies", () => {
   assert.equal(report.facts?.instructions, 2);
 });
 
-test("a 64-bit move states an immediate only when it is exact", () => {
-  const cases: { hex: string; immediate: number | null; u32: number | null }[] = [
-    { hex: "48 b8 2a 00 00 00 00 00 00 00", immediate: 42, u32: 42 },
-    { hex: "48 b8 ff ff ff ff ff ff ff ff", immediate: -1, u32: null },
-    { hex: "48 b8 ff ff ff ff 00 00 00 00", immediate: 4294967295, u32: 4294967295 },
-    { hex: "48 b8 00 00 00 00 01 00 00 00", immediate: 4294967296, u32: null },
-    { hex: "48 b8 33 6d 43 95 ff ff ff ff", immediate: -1790743245, u32: null },
-    // A value a double cannot hold: the decoder states nothing rather than a rounded
-    // number, which would be a wrong fact about a register.
-    { hex: "48 b8 01 00 00 00 00 00 20 00", immediate: null, u32: null },
+test("a 64-bit move states immediate only when exact and always preserves (immediateLo, immediateHi)", () => {
+  const cases: {
+    hex: string;
+    immediate: number | null;
+    u32: number | null;
+    lo: number | null;
+    hi: number | null;
+  }[] = [
+    { hex: "48 b8 2a 00 00 00 00 00 00 00", immediate: 42, u32: 42, lo: 42, hi: 0 },
+    { hex: "48 b8 ff ff ff ff ff ff ff ff", immediate: -1, u32: null, lo: 0xffffffff, hi: 0xffffffff },
+    { hex: "48 b8 ff ff ff ff 00 00 00 00", immediate: 4294967295, u32: 4294967295, lo: 0xffffffff, hi: 0 },
+    { hex: "48 b8 00 00 00 00 01 00 00 00", immediate: 4294967296, u32: null, lo: 0, hi: 1 },
+    { hex: "48 b8 33 6d 43 95 ff ff ff ff", immediate: -1790743245, u32: null, lo: 0x95436d33, hi: 0xffffffff },
+    // Exact boundary 2^53 - 1 fits in `immediate` and `(immediateLo, immediateHi)`.
+    { hex: "48 b8 ff ff ff ff ff ff 1f 00", immediate: Number.MAX_SAFE_INTEGER, u32: null, lo: 0xffffffff, hi: 0x001fffff },
+    // Values a double cannot hold: `immediate` stays null rather than rounded,
+    // while `(immediateLo, immediateHi)` preserves the exact 64-bit bitvector.
+    { hex: "48 b8 00 00 00 00 00 00 20 00", immediate: null, u32: null, lo: 0, hi: 0x00200000 },
+    { hex: "48 b8 01 00 00 00 00 00 20 00", immediate: null, u32: null, lo: 1, hi: 0x00200000 },
+    { hex: "48 b8 ef cd ab 89 67 45 23 01", immediate: null, u32: null, lo: 0x89abcdef, hi: 0x01234567 },
+    { hex: "48 b8 00 00 00 00 00 00 00 80", immediate: null, u32: null, lo: 0, hi: 0x80000000 },
+    // Non-64-bit move does not set wide `(immediateLo, immediateHi)`.
+    { hex: "b8 2a 00 00 00", immediate: 42, u32: 42, lo: null, hi: null },
   ];
   for (const entry of cases) {
     const decoded = decodeLeaf(hexBytesOf(entry.hex));
@@ -148,6 +161,8 @@ test("a 64-bit move states an immediate only when it is exact", () => {
     const insn = decoded.insns[0] as DecodedInsn;
     assert.equal(insn.immediate, entry.immediate, entry.hex);
     assert.equal(insn.immediateU32, entry.u32, entry.hex);
+    assert.equal(insn.immediateLo, entry.lo, entry.hex);
+    assert.equal(insn.immediateHi, entry.hi, entry.hex);
   }
 });
 
@@ -683,6 +698,69 @@ test("the oracle cross-check compares the byte halves an instruction names", () 
 
   const missing = compareWithOracle(decoded.insns, claimed("0x0"));
   assert.equal(missing[0]?.field, "operands");
+});
+
+test("the x86-64 operand register cross-check is bidirectional and covers ctrlReg, CL shifts, and byte halves", () => {
+  const decodeOne = (hex: string): DecodedInsn => {
+    const d = decodeLeaf(hexBytesOf(hex));
+    if (d.ok === false) assert.fail(`decode failed for ${hex}: ${d.message}`);
+    return d.insns[0] as DecodedInsn;
+  };
+
+  // Positive: CL-counted shifts/rotates/double-shifts, BMI/VEX ctrlReg, and implicit-operand forms.
+  const positiveHexes = [
+    "d3 e0", // shl eax, cl
+    "d2 e5", // shl ch, cl
+    "d3 c0", // rol eax, cl
+    "48 0f a5 f8", // shld rax, rdi, cl
+    "48 0f ad f8", // shrd rax, rdi, cl
+    "c4 e2 f3 f6 c6", // mulx rax, rcx, rsi
+    "c4 e3 71 4a c2 30", // vblendvps xmm0, xmm1, xmm2, xmm3
+    "c4 e2 e0 f5 c6", // bzhi rax, rsi, rbx
+    "c4 e2 e1 f7 c6", // shlx rax, rsi, rbx
+    "53", // push rbx
+    "5b", // pop rbx
+    "ff 37", // push [rdi]
+    "8f 07", // pop [rdi]
+    "c9", // leave
+    "99", // cdq
+    "a4", // movsb
+  ];
+  for (const hex of positiveHexes) {
+    const bytes = hexBytesOf(hex);
+    const d = decodeLeaf(bytes);
+    assert.equal(d.ok, true, hex);
+    if (d.ok) {
+      const cc = crossCheck(bytes, d.insns);
+      assert.equal(cc.ok, true, `${hex}: ${cc.ok ? "" : cc.message}`);
+    }
+  }
+
+  // Negative 1: extra oracle register not named by our primary decoder must fail closed.
+  const xorEax = decodeOne("31 c0");
+  assert.notEqual(compareOperandRegisters(xorEax, "eax,ebx"), null);
+  const nopInsn = decodeOne("90");
+  assert.notEqual(compareOperandRegisters(nopInsn, "eax"), null);
+  const shlOne = decodeOne("d1 e0"); // shl eax, 1
+  assert.notEqual(compareOperandRegisters(shlOne, "eax,cl"), null);
+
+  // Negative 2: dropped or mutated `ctrlReg` on mulx / vblendvps must fail closed.
+  const mulxInsn = decodeOne("c4 e2 f3 f6 c6"); // mulx rax, rcx, rsi
+  assert.equal(compareOperandRegisters(mulxInsn, "rax,rcx,rsi"), null);
+  assert.notEqual(compareOperandRegisters(mulxInsn, "rax,rdx,rsi"), null);
+  assert.notEqual(compareOperandRegisters({ ...mulxInsn, ctrlReg: null }, "rax,rcx,rsi"), null);
+
+  const blendInsn = decodeOne("c4 e3 71 4a c2 30"); // vblendvps xmm0, xmm1, xmm2, xmm3
+  assert.equal(compareOperandRegisters(blendInsn, "xmm0,xmm1,xmm2,xmm3"), null);
+  assert.notEqual(compareOperandRegisters(blendInsn, "xmm0,xmm1,xmm2,xmm4"), null);
+  assert.notEqual(compareOperandRegisters({ ...blendInsn, ctrlReg: null }, "xmm0,xmm1,xmm2,xmm3"), null);
+
+  // Negative 3: bidirectional byte-half mismatch (byte vs wide in either direction, or extra byte half).
+  const cmpAh = decodeOne("80 fc 00"); // cmp ah, 0
+  assert.notEqual(compareOperandRegisters(cmpAh, "rax,0x0"), null);
+  assert.notEqual(compareOperandRegisters(xorEax, "ah,eax"), null);
+  const shlChOne = decodeOne("d0 e5"); // shl ch, 1
+  assert.notEqual(compareOperandRegisters(shlChOne, "ch,cl"), null);
 });
 
 test("the cross-check uses the in-process second decoder", () => {

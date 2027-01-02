@@ -15,8 +15,8 @@
  *     and width, and immediate values our decoder states;
  *   - the absolute target of a direct branch.
  *
- * An immediate our decoder leaves unstated (a 64-bit `mov` whose value does not fit in
- * a double) is not compared: there is no claim to check.
+ * Wide 64-bit immediates are preserved as exact `(immediateLo, immediateHi)` 32-bit
+ * halves and compared bit-for-bit against the outside decoder's unsigned 64-bit value.
  */
 import { toHex } from "../../src/verify/bytes.ts";
 import type { DecodedInsn, MemAccess } from "../../src/verify/decode-x64.ts";
@@ -46,7 +46,7 @@ export type Disagreement = {
 export type OurOperand =
   | { kind: "register"; name: string; canonical: string; bits: number; highByte: boolean }
   | { kind: "memory"; base: string | null; index: string | null; scale: number; disp: number; bits: number }
-  | { kind: "immediate"; value: number | null };
+  | { kind: "immediate"; value: number | null; lo?: number; hi?: number };
 
 const HIGH_BYTES: readonly string[] = ["ah", "ch", "dh", "bh"];
 
@@ -77,8 +77,8 @@ function memoryOperand(access: MemAccess): OurOperand {
  * Register-only and memory-only instructions need no special case, because the
  * decoder already records the destination register or the destination memory
  * operand first. Push and pop report their register through the read and write sets;
- * a shift by CL reports CL only in the read set, and a 64-bit `mov` whose immediate
- * does not fit a double reports no value.
+ * a shift by CL reports CL only in the read set, and a 64-bit `mov` preserves its
+ * exact 64-bit immediate in `(immediateLo, immediateHi)`.
  */
 export function ourOperands(insn: DecodedInsn): OurOperand[] {
   if (
@@ -190,11 +190,12 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
     insn.srcReg === null &&
     insn.memAccess.length === 0 &&
     insn.opWidth === 64;
-  if (insn.immediate !== null) {
+  if (insn.immediateLo !== null && insn.immediateHi !== null) {
+    out.push({ kind: "immediate", value: insn.immediate, lo: insn.immediateLo, hi: insn.immediateHi });
+  } else if (insn.immediate !== null) {
     out.push({ kind: "immediate", value: insn.immediate });
   } else if (wideImmediate) {
-    // `mov r64, imm64`: the form has an immediate, but ours may decline to state a
-    // value it cannot represent exactly.
+    // `mov r64, imm64`: fallback if a synthetic DecodedInsn omits `(immediateLo, immediateHi)`.
     out.push({ kind: "immediate", value: null });
   } else if (insn.opClass === "shift") {
     // A shift whose count is not an immediate reads CL.
@@ -215,6 +216,9 @@ function describeOurOperand(operand: OurOperand): string {
     const base = operand.base === null ? "no base" : operand.base;
     const index = operand.index === null ? "" : `+${operand.index}*${operand.scale}`;
     return `[${base}${index}${operand.disp >= 0 ? "+" : ""}${operand.disp}] (${operand.bits} bits)`;
+  }
+  if (operand.lo !== undefined && operand.hi !== undefined) {
+    return `immediate 0x${(operand.hi >>> 0).toString(16).padStart(8, "0")}${(operand.lo >>> 0).toString(16).padStart(8, "0")}`;
   }
   return operand.value === null ? "an unstated immediate" : `immediate ${operand.value}`;
 }
@@ -280,6 +284,16 @@ function operandProblem(ours: OurOperand, outside: OracleOperand, ignoreMemoryWi
     }
     if (outside.bits !== ours.bits && !ignoreMemoryWidth) {
       return `we use a ${ours.bits}-bit memory operand, the outside decoder uses ${outside.bits} bits`;
+    }
+    return null;
+  }
+  if (ours.lo !== undefined && ours.hi !== undefined) {
+    if (outside.kind !== "immediate") {
+      return `we name ${describeOurOperand(ours)}, the outside decoder names ${describeOutsideOperand(outside)}`;
+    }
+    const oursUnsigned = (BigInt(ours.hi >>> 0) << 32n) | BigInt(ours.lo >>> 0);
+    if (oursUnsigned !== outside.unsigned) {
+      return `we name ${describeOurOperand(ours)}, the outside decoder names ${outside.signed} (0x${outside.unsigned.toString(16).padStart(16, "0")})`;
     }
     return null;
   }

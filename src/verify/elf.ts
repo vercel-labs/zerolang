@@ -68,7 +68,13 @@ import {
 } from "./syscalls.ts";
 import { decodeArm64Leaf } from "./decode-arm64.ts";
 import { decodeLeaf } from "./decode-x64.ts";
-import { verifyNativeCloneCallSites, type NativeCloneSpanRange } from "./native-thread-entry.ts";
+import {
+  computeProvedCalleePreservedRegs,
+  verifyNativeCloneCallSites,
+  type CertifiedNativeJumpTable,
+  type NativeCloneSpanRange,
+  type NativeCloneSpanSummaryInput,
+} from "./native-thread-entry.ts";
 
 export {
   ENVELOPE_PROVED_SYSCALLS,
@@ -2849,6 +2855,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   const certifiedJumpTableSpans = new Set<string>();
   const certifiedIndirectJumpOffsets = new Set<number>();
   const certifiedJumpTableTargetVas = new Set<number>();
+  const certifiedJumpsBySpan = new Map<string, readonly CertifiedNativeJumpTable[]>();
 
   /* Every declared indirect target is looked up per decoded `endbr64`, so the list is held
    * as a set, and a list longer than the image's byte count (the most distinct addresses an
@@ -2979,6 +2986,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       );
       if (cert.ok && cert.jumpTables > 0) {
         certifiedJumpTableSpans.add(span.id);
+        certifiedJumpsBySpan.set(span.id, cert.certifiedJumps);
         for (let k = 0; k < indirectOffsets.length; k++) {
           certifiedIndirectJumpOffsets.add(indirectOffsets[k] as number);
         }
@@ -3552,9 +3560,36 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
           addExtEntry(sp.span_id, relOff);
         }
       }
+      const ownJtTargetVas = new Set<number>();
+      const ownJumps = certifiedJumpsBySpan.get(sp.span_id);
+      if (ownJumps !== undefined) {
+        for (let j = 0; j < ownJumps.length; j++) {
+          const targets = ownJumps[j]!.targetOffsets;
+          for (let t = 0; t < targets.length; t++) {
+            ownJtTargetVas.add(sp.vaddr + targets[t]!);
+          }
+        }
+      }
       for (const jtVa of certifiedJumpTableTargetVas) {
-        if (jtVa > sp.vaddr && jtVa < sp.vaddr + sp.bytes.length) {
+        if (jtVa > sp.vaddr && jtVa < sp.vaddr + sp.bytes.length && !ownJtTargetVas.has(jtVa)) {
           addExtEntry(sp.span_id, jtVa - sp.vaddr);
+        }
+      }
+    }
+    const spanSummaries: NativeCloneSpanSummaryInput[] = [];
+    for (let i = 0; i < syscallSpans.length; i++) {
+      const sp = syscallSpans[i]!;
+      if (sp.kind === "padding" || sp.bytes.length === 0) continue;
+      if (sp.kind === "catalog" && sp.side_effect_class === "syscall:clone") {
+        const dec = decodeSpanMemoized(decodeMemo, arch, sp.file_offset, sp.bytes);
+        if (dec.ok) {
+          spanSummaries.push({
+            vaddr: sp.vaddr,
+            insns: dec.insns,
+            byteLength: sp.bytes.length,
+            auditedSyscallPrimitive: sp.audited === true,
+            certifiedJumpTables: certifiedJumpsBySpan.get(sp.span_id),
+          });
         }
       }
     }
@@ -3571,10 +3606,21 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
           violatedInvariant: "native thread entry",
         };
       }
+      spanSummaries.push({
+        vaddr: sp.vaddr,
+        insns: dec.insns,
+        byteLength: sp.bytes.length,
+        auditedSyscallPrimitive: sp.kind === "catalog" && sp.audited === true,
+        certifiedJumpTables: certifiedJumpsBySpan.get(sp.span_id),
+      });
       const spEndVa = sp.vaddr + sp.bytes.length;
       const last = dec.insns.length > 0 ? dec.insns[dec.insns.length - 1]! : null;
       const stopsFallthrough =
-        last !== null && (last.terminates || last.branchKind === "jmp" || last.opClass === "ret");
+        last !== null &&
+        (last.terminates ||
+          last.branchKind === "jmp" ||
+          last.opClass === "ret" ||
+          (last.opClass === "jmp_indirect" && certifiedJumpTableSpans.has(sp.span_id)));
       if (!stopsFallthrough) {
         for (let sr = 0; sr < spawnWorkerRanges.length; sr++) {
           const range = spawnWorkerRanges[sr]!;
@@ -3608,6 +3654,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       }
     }
 
+    const calleePreservedRegsByVa = computeProvedCalleePreservedRegs(arch.id, spanSummaries);
     for (let i = 0; i < nonCloneExecSpans.length; i++) {
       const sp = nonCloneExecSpans[i]!;
       const cloneRes = verifyNativeCloneCallSites({
@@ -3618,6 +3665,8 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         verifiedWorkerEntryVas,
         spawnWorkerRanges,
         externalEntryOffsets: externalEntriesBySpan.get(sp.span_id),
+        certifiedJumpTables: certifiedJumpsBySpan.get(sp.span_id),
+        calleePreservedRegsByVa,
         requirePcRelativeWorkerVa: type === ET_DYN,
       });
       if (!cloneRes.ok) {
