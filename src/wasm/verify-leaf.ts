@@ -8831,7 +8831,7 @@ export function buildWasmModuleVerifyOptions(
     if (parsedRec === null) {
       return {
         ok: false,
-        message: `--recursion requires <paramIdx>:<maxDepth> (e.g. 0:16), got "${flags.recursionArg}"`,
+        message: `--recursion requires <paramIdx>:<maxDepth>[,hi=<idx>][,max-measure=<N>][,max-work=<N>] (e.g. 0:16), got "${flags.recursionArg}"`,
       };
     }
     recursion = parsedRec;

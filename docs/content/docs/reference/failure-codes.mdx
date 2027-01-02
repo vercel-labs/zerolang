@@ -100,7 +100,12 @@ caller runs with a contract attached.
 
 | Code | Exit | Condition |
 | --- | --- | --- |
-| `call-cycle` | <Num>1</Num> | The call graph has direct or mutual recursion |
+| `call-cycle` | <Num>1</Num> | The call graph has direct or mutual recursion without a verified bounded-recursion declaration |
+| `invalid-recursion-spec` | <Num>1</Num> | A WebAssembly `--recursion` declaration has an out-of-range or non-integer measure parameter, mismatched SCC specs, or an invalid cap |
+| `recursive-branching-multiplicity` | <Num>1</Num> | A recursive WebAssembly function makes a non-tail recursive call inside a loop, or more than one recursive call on one dynamic path without an explicit `maxWork` cap |
+| `recursion-measure-not-decreasing` | <Num>1</Num> | A recursive WebAssembly call does not prove a non-negative strictly decreasing measure (`0 <= M' <= M_0 - 1` or `0 <= hi' - lo' <= (hi - lo) - 1`) |
+| `recursion-entry-unbounded` | <Num>1</Num> | A public recursive entry or cross-SCC caller does not prove `0 <= measure <= allowedEntryMax` before entering a recursive SCC |
+| `recursion-work-exceeded` | <Num>1</Num> | Worst-case total recursive invocations across a branching SCC (or composed SCC DAG) exceed the declared `maxWork` budget |
 | `capability-denied` | <Num>1</Num> | The callee's side effects are not allowed in the caller's profile |
 | `contract-precondition-failed` | <Num>1</Num> | The caller's state at a call site does not satisfy the callee's contract |
 | `aliasing-unproven` | <Num>1</Num> | The caller cannot show that two pointers the contract says are disjoint are disjoint |
