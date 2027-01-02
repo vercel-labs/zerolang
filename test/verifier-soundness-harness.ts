@@ -215,6 +215,14 @@ function checkMemRange(
 function evalSpanConcrete(span: SpanExpr, paramIntsByReg: ReadonlyMap<string, number>): number {
   if (span.op === "const") return span.value;
   if (span.op === "param") return Math.max(0, paramIntsByReg.get(span.reg) ?? 0);
+  if (span.op === "div_const") return Math.floor(evalSpanConcrete(span.a, paramIntsByReg) / span.divisor);
+  if (span.op === "shr_const") return Math.floor(evalSpanConcrete(span.a, paramIntsByReg) / Math.pow(2, span.shift));
+  if (span.op === "align_up") {
+    const a = evalSpanConcrete(span.a, paramIntsByReg);
+    return Math.floor((a + span.align - 1) / span.align) * span.align;
+  }
+  if (span.op === "min") return Math.min(evalSpanConcrete(span.a, paramIntsByReg), evalSpanConcrete(span.b, paramIntsByReg));
+  if (span.op === "max") return Math.max(evalSpanConcrete(span.a, paramIntsByReg), evalSpanConcrete(span.b, paramIntsByReg));
   if (span.op === "add") return Math.max(0, evalSpanConcrete(span.a, paramIntsByReg) + evalSpanConcrete(span.b, paramIntsByReg));
   if (span.op === "sub") return Math.max(0, evalSpanConcrete(span.a, paramIntsByReg) - evalSpanConcrete(span.b, paramIntsByReg));
   return Math.max(0, evalSpanConcrete(span.a, paramIntsByReg) * evalSpanConcrete(span.b, paramIntsByReg));
@@ -223,6 +231,9 @@ function evalSpanConcrete(span: SpanExpr, paramIntsByReg: ReadonlyMap<string, nu
 function spanMentionsReg(span: SpanExpr, reg: string): boolean {
   if (span.op === "const") return false;
   if (span.op === "param") return span.reg === reg;
+  if (span.op === "div_const" || span.op === "shr_const" || span.op === "align_up") {
+    return spanMentionsReg(span.a, reg);
+  }
   return spanMentionsReg(span.a, reg) || spanMentionsReg(span.b, reg);
 }
 

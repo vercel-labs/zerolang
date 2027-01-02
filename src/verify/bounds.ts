@@ -266,7 +266,7 @@ function walkBounds(
   return { offLo: offLo, offHi: offHi, maxOffMinusLen: maxOffMinusLen };
 }
 
-/** The pinned constant segment's address span `[base, end)` after `byteLength` code bytes. */
+/** The pinned constant segment's address span `[base, end)` relative to code offset 0. */
 function rodataSegment(
   contract: RoutineContract | null,
   byteLength: number,
@@ -275,7 +275,10 @@ function rodataSegment(
     return null;
   }
   const align = contract.rodata.align;
-  const base = Math.ceil(byteLength / align) * align;
+  const base =
+    contract.rodata.pc_rel_offset !== undefined
+      ? contract.rodata.pc_rel_offset
+      : Math.ceil(byteLength / align) * align;
   return { base: base, end: base + contract.rodata.bytes, bytes: contract.rodata.bytes, align: align };
 }
 
@@ -301,12 +304,14 @@ function buildRoSpanSetup(
   if (jumpTableCtx !== null) {
     const roSpans: RoDataSpan[] = [];
     const baseAligns: number[] = [];
+    const isPageFixedVa = jumpTableCtx.isPageFixedVa !== false;
     for (let i = 0; i < jumpTableCtx.roRegions.length; i++) {
       const reg = jumpTableCtx.roRegions[i]!;
       roSpans.push({ va: reg.va, byteLength: reg.bytes.length });
-      baseAligns.push(clampAlign(gcdAlign(4096, reg.va)));
+      const rawAlign = reg.align !== undefined ? reg.align : isPageFixedVa ? gcdAlign(4096, reg.va) : 1;
+      baseAligns.push(clampAlign(rawAlign));
     }
-    return { codeVa: jumpTableCtx.codeVa, roSpans, baseAligns, isPageFixedVa: true };
+    return { codeVa: jumpTableCtx.codeVa, roSpans, baseAligns, isPageFixedVa };
   }
   const contractRoSeg = rodataSegment(contract, byteLength);
   if (contractRoSeg !== null) {
@@ -773,7 +778,17 @@ function checkAccessAlignment(
       if (jumpTableCtx !== null) {
         const targetVa =
           jumpTableCtx.codeVa + (insn.opClass === "ldr_lit" ? access.disp : insn.offset + insn.length + access.disp);
-        const eff = gcdAlign(MAX_ALIGN, targetVa);
+        let eff = gcdAlign(MAX_ALIGN, targetVa);
+        if (jumpTableCtx.isPageFixedVa === false) {
+          eff = 1;
+          for (let r = 0; r < jumpTableCtx.roRegions.length; r++) {
+            const reg = jumpTableCtx.roRegions[r]!;
+            if (targetVa >= reg.va && targetVa + access.width <= reg.va + reg.bytes.length) {
+              eff = gcdAlign(clampAlign(reg.align ?? 1), targetVa - reg.va);
+              break;
+            }
+          }
+        }
         if (eff < req) {
           return (
             `RIP-relative access at virtual address 0x${targetVa.toString(16)} ` +

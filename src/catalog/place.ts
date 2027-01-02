@@ -25,10 +25,10 @@ import {
   type ArchId,
 } from "../arch/descriptor.ts";
 import type { CatalogRecord, RangeSpec } from "../project/project.ts";
-import { profileByIdForArch } from "../arch/dispatch.ts";
+import { decodeForArch, profileByIdForArch } from "../arch/dispatch.ts";
 import { limitValue } from "../verify/contract-check.ts";
 import type { CallTarget } from "../verify/calls.ts";
-import { resolveProjectRangeVa, type CatalogRange } from "../verify/elf.ts";
+import { resolveProjectRangeVa, resolveProjectRoDataSlice, type CatalogRange } from "../verify/elf.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import {
@@ -910,15 +910,25 @@ function readBundleDir(
     }
   }
 
+  let rodataBytes: number[] | null = null;
+  if (contract.rodata !== null && resolved.rodataHexData !== null) {
+    const parsedRo = parseHexInput(resolved.rodataHexData.toString("utf8"));
+    if (parsedRo.ok === false) {
+      return { ok: false, code: "bad-hex", message: `${dir} rodata.hex parse failed: ${parsedRo.error.message}` };
+    }
+    rodataBytes = parsedRo.bytes;
+  }
+
   if (!verifiedFromCache) {
-    // Verify strictly the exact in-memory `(contract, bytes)` snapshot that produced `cacheKey`
-    // (zero directory re-read when `runCases === false`), eliminating bundle-swap TOCTOU.
+    // Verify strictly the exact in-memory `(contract, bytes, rodataBytes)` snapshot that produced
+    // `cacheKey` (zero directory re-read when `runCases === false`), eliminating bundle-swap TOCTOU.
     const verified = verifyContractBytes(
       contract,
       bytes,
       runCases ? dir : null,
       resolved.sealedFiles,
       resolved.rootReal,
+      rodataBytes,
     );
     if (verified.ok === false) {
       return { ok: false, code: verified.code, message: verified.message, offset: verified.offset };
@@ -1526,6 +1536,81 @@ export function recordOf(bundle: CatalogBundle): CatalogRecord {
 }
 
 /**
+ * Verifies that any bundle declaring sealed fixed-offset PC-relative `rodata`
+ * (`contract.rodata.pc_rel_offset`) has its exact SHA-256-sealed read-only bytes present at
+ * `codeVa + pc_rel_offset` in a non-writable, non-executable (`PF_R`) segment with required
+ * alignment (and 4 KiB code page alignment whenever an AArch64 bundle uses `adrp`).
+ */
+export function placedRodataProblem(
+  app: readonly number[],
+  range: RangeSpec,
+  bundle: CatalogBundle,
+): PlacementProblem | null {
+  const ro = bundle.contract.rodata;
+  if (ro === null || ro.pc_rel_offset === undefined) {
+    return null;
+  }
+  const vaRes = resolveProjectRangeVa(app, range.file_offset, bundle.contract.code_bytes);
+  if (vaRes.ok === false) {
+    return { ok: false, code: vaRes.code, message: `${range.range_id}: ${vaRes.message}` };
+  }
+  const codeVa = vaRes.vaddr;
+  const expectedRoVa = codeVa + ro.pc_rel_offset;
+  if (expectedRoVa < 0 || expectedRoVa % ro.align !== 0) {
+    return {
+      ok: false,
+      code: "catalog-rodata-mismatch",
+      message:
+        `range ${range.range_id} places ${bundle.id}@${bundle.version} at VA 0x${codeVa.toString(16)}, ` +
+        `putting PC-relative rodata at 0x${expectedRoVa.toString(16)}, which violates ${String(ro.align)}-byte alignment`,
+    };
+  }
+  const arch = archById(bundle.contract.target) ?? DEFAULT_ARCH;
+  if (arch.id === "linux-aarch64") {
+    const dec = decodeForArch(arch, bundle.bytes);
+    if (dec.ok === false) {
+      return { ok: false, code: dec.code, message: `${range.range_id}: ${dec.message}` };
+    }
+    let usesAdrp = false;
+    for (let i = 0; i < dec.insns.length; i++) {
+      const insn = dec.insns[i]!;
+      if (insn.opClass === "adr" && insn.opName === "adrp") {
+        usesAdrp = true;
+        break;
+      }
+    }
+    if (usesAdrp && codeVa % 4096 !== 0) {
+      return {
+        ok: false,
+        code: "catalog-rodata-mismatch",
+        message:
+          `range ${range.range_id} places AArch64 adrp bundle ${bundle.id}@${bundle.version} at VA 0x${codeVa.toString(16)}, ` +
+          `which is not 4096-byte page-aligned`,
+      };
+    }
+  }
+  const roSlice = resolveProjectRoDataSlice(app, expectedRoVa, ro.bytes);
+  if (roSlice.ok === false) {
+    return {
+      ok: false,
+      code: roSlice.code,
+      message: `range ${range.range_id} (${bundle.id}@${bundle.version}): ${roSlice.message}`,
+    };
+  }
+  const actualRoDigest = digestBytes(roSlice.bytes);
+  if (actualRoDigest !== ro.sha256) {
+    return {
+      ok: false,
+      code: "catalog-digest-mismatch",
+      message:
+        `range ${range.range_id} (${bundle.id}@${bundle.version}) PC-relative rodata at 0x${expectedRoVa.toString(16)} ` +
+        `digests to ${actualRoDigest}, contract declares ${ro.sha256}`,
+    };
+  }
+  return null;
+}
+
+/**
  * Checks one placed range against the bundle it names: the pin, the declared length, and
  * the bytes in the image in hand. Any disagreement is a refusal, never a warning.
  */
@@ -1575,7 +1660,7 @@ export function placedRangeProblem(
         `${bundle.id}@${bundle.version} declares ${bundle.contract.code_sha256}`,
     };
   }
-  return null;
+  return placedRodataProblem(app, range, bundle);
 }
 
 /** Maximum number of catalog placements checked in a single project image. */
@@ -1918,6 +2003,10 @@ export function placeInto(
       code: "range-occupied",
       message: `range ${range.range_id} holds a byte at offset ${String(badOffset - range.file_offset)} that is not 0x${arch.trapPatternHex} padding`,
     };
+  }
+  const roProblem = placedRodataProblem(app, range, bundle);
+  if (roProblem !== null) {
+    return roProblem;
   }
   const nextApp = app.slice();
   for (let i = 0; i < range.capacity; i++) {

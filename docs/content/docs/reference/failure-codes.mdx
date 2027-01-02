@@ -111,6 +111,7 @@ caller runs with a contract attached.
 | `aliasing-unproven` | <Num>1</Num> | The caller cannot show that two pointers the contract says are disjoint are disjoint |
 | `contract-violation` | <Num>1</Num> | A call table, or a `contract.json`, fails the closed schema check |
 | `catalog-digest-mismatch` | <Num>1</Num> | A bundle file, a manifest entry, or `bundle_digest` does not match the digest that was recomputed, or a placed range's bytes or length no longer match the bundle it pins |
+| `catalog-rodata-mismatch` | <Num>1</Num> | A placed catalog bundle or closure slot declaring fixed-offset PC-relative `rodata` does not map to an aligned, non-writable, non-executable (`PF_R`) segment at the declared virtual address |
 
 ## The catalog root
 

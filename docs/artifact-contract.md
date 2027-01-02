@@ -1248,23 +1248,36 @@ through it. The contract decides the entry state and what every `ret` must leave
 - Each pointer parameter starts at offset 0 of one region. A write parameter binds to the
   first region it names that the profile does not keep read-only. `buf` and `rodata` are
   read-only, so a write parameter that names only those is refused.
-- A pointer parameter's `span_bytes` is its region's length. A span written as `param R`
-  makes `R` the length variable: guards on `R` move the region's bounds, and an offset
-  the analysis proves as a relation to `R` is checked against them. A span written as a
-  constant is a fixed length. One routine may name several length variables, but a
-  pointer measured by a variable other than the length variable bounds an access only
-  where the state proves that variable equal to the length variable.
+- A pointer parameter's `span_bytes` is its region's length. `SpanExpr` accepts `const`,
+  `param`, `add`, `sub`, `mul`, and the monotone non-decreasing operators `div_const`
+  (`divisor` in `[1, 0xffffffff]`), `shr_const` (`shift` in `[0, 52]`), `min`, `max`, and
+  `align_up` (power-of-two `align` in `[1, 65536]`). A span written as `param R` makes `R`
+  the length variable: guards on `R` move the region's bounds, and an offset the analysis
+  proves as a relation to `R` is checked against them. A span written as a constant is a
+  fixed length. One routine may name several length variables, but a pointer measured by a
+  variable other than the length variable bounds an access only where the state proves that
+  variable equal to the length variable.
 - An access through a pointer must fit the span of its region. The proof is either the
   interval alone (the whole access lies below the region's smallest length) or an upper
   relation to the length variable (`offset + width <= R`). A strided loop proves the
   second through the alignment it establishes: `and r9,-8` makes the trip count a
   multiple of eight, and a counter stepped by eight from zero stays a multiple of eight,
   so `counter < r9` is `counter + 8 <= r9 <= R`.
-- A RIP-relative operand may only read a pinned constant segment: `rodata` must be
-  declared, the access must be a read, and `target = next_rip + disp` plus `width` must
-  land inside `[rodata_base, rodata_base + rodata.bytes)` where `rodata_base` is the code
-  length rounded up to `rodata.align`. A RIP-relative store, a load with no segment
-  declared, or a target outside the segment is refused.
+- A RIP-relative or AArch64 PC-relative (`adr`, `adrp [+ add]`, `ldr` literal) operand may
+  only read a pinned constant segment: `rodata` must be declared, the access must be a
+  read, and `target` plus `width` must land inside `[rodata_base, rodata_base + rodata.bytes)`
+  where `rodata_base` is `rodata.pc_rel_offset` when specified or the code length rounded
+  up to `rodata.align`. In `catalog verify`, PC-relative `rodata` addressing and certified
+  intra-routine constant jump tables (`discoverJumpTables` + post-flow dominance and index
+  bound verification) require an explicit `rodata.pc_rel_offset` (aligned to `rodata.align`,
+  disjoint from `[0, code_bytes)`) backed by sealed `rodata.hex` bytes; `place` and project
+  verification fail closed unless the placed image holds those exact SHA-256-sealed bytes
+  at `code_va + pc_rel_offset` in a non-writable, non-executable (`PF_R`) segment (with
+  4 KiB code page alignment for AArch64 `adrp`). Fixed-slot closures (`zerolang-closure-v1`)
+  accept optional per-slot `rodata_hex` and `rodata_va` (disjoint from closure code and
+  conflicting slot rodata) to enable sealed PC-relative `rodata` and certified intra-slot
+  jump tables in `verifyClosureBundle`. A RIP-relative store, a load with no segment
+  declared, an uncertified indirect jump, or a target outside the segment is refused.
 - At every `ret`, each declared return must hold: an integer return (unsigned or signed
   interval) inside its declared range and `max_param` bound, a pointer return in its
   declared region and span, and an alias return still pointing where the parameter it
@@ -1649,7 +1662,7 @@ refused as `cov-empty-target`.
     (`schema: "zerolang-data-pack-v1"`) declaring `id`, `version`, `format` (`"raw-table" |
     "tzif-pack" | "ucd-pack" | "cldr-pack" | "lookup-trie"`), `license`, `upstream_source`,
     and up to `64` binary tables under `data/` (total `<= 16 MiB`, power-of-two `align` in
-    `1..64`, optional `record_bytes` dividing `bytes` evenly). `validateBundleDir` enforces
+    `1..64` or `4096`, optional `record_bytes` dividing `bytes` evenly). `validateBundleDir` enforces
     that every declared table is sealed in `manifest.json` with matching byte length and
     SHA-256 digest and refuses unsealed `data-pack.json` files on disk.
   - `verifyWasmReadOnlyMemory1` and `verifyDecodedWasmReadOnlyMemory1` (`src/wasm/rodata-memory.ts`)

@@ -240,10 +240,57 @@ export function spanInterval(
     }
     return { lo: range.lo, hi: range.hi };
   }
+  if (expr.op === "div_const") {
+    if (expr.divisor < 1) {
+      return null;
+    }
+    const a = spanInterval(expr.a, ranges, profile);
+    if (a === null) {
+      return null;
+    }
+    return { lo: Math.floor(a.lo / expr.divisor), hi: Math.floor(a.hi / expr.divisor) };
+  }
+  if (expr.op === "shr_const") {
+    if (expr.shift < 0 || expr.shift > 52) {
+      return null;
+    }
+    const a = spanInterval(expr.a, ranges, profile);
+    if (a === null) {
+      return null;
+    }
+    const div = Math.pow(2, expr.shift);
+    return { lo: Math.floor(a.lo / div), hi: Math.floor(a.hi / div) };
+  }
+  if (expr.op === "align_up") {
+    if (expr.align < 1 || (expr.align & (expr.align - 1)) !== 0) {
+      return null;
+    }
+    const a = spanInterval(expr.a, ranges, profile);
+    if (a === null) {
+      return null;
+    }
+    const loShifted = a.lo + (expr.align - 1);
+    const hiShifted = a.hi + (expr.align - 1);
+    if (!Number.isSafeInteger(loShifted) || !Number.isSafeInteger(hiShifted)) {
+      return null;
+    }
+    const lo = Math.floor(loShifted / expr.align) * expr.align;
+    const hi = Math.floor(hiShifted / expr.align) * expr.align;
+    if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || hi > MAX_TRACKED) {
+      return null;
+    }
+    return { lo, hi };
+  }
   const a = spanInterval(expr.a, ranges, profile);
   const b = spanInterval(expr.b, ranges, profile);
   if (a === null || b === null) {
     return null;
+  }
+  if (expr.op === "min") {
+    return { lo: Math.min(a.lo, b.lo), hi: Math.min(a.hi, b.hi) };
+  }
+  if (expr.op === "max") {
+    return { lo: Math.max(a.lo, b.lo), hi: Math.max(a.hi, b.hi) };
   }
   if (expr.op === "add") {
     const hi = a.hi + b.hi;

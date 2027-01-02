@@ -21,7 +21,7 @@ export const MAX_CLOSURE_SLOT_CONTRACT_BYTES = MAX_CLOSURE_BYTES; // 256 KiB
 export const MAX_CLOSURE_SLOT_HEX_BYTES = MAX_CLOSURE_BYTES * 4; // 1 MiB
 export const MAX_CLOSURE_SLOTS = 64;
 export const MAX_CLOSURE_EDGES = 256;
-const MAX_CANONICAL_USER_VA_END = 0x7fffffff_f000;
+export const MAX_CANONICAL_USER_VA_END = 0x7fffffff_f000;
 
 const CLOSURE_ID_RE = /^[a-z][a-z0-9_-]*\/[a-z][a-z0-9_]*$/;
 const SEMVER_RE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
@@ -36,6 +36,8 @@ export type ClosureSlotSpec = {
   readonly code_hex: string;
   readonly contract: string;
   readonly entry_offsets: readonly number[];
+  readonly rodata_hex?: string;
+  readonly rodata_va?: number;
 };
 
 export type ClosureEdgeSpec = {
@@ -138,7 +140,7 @@ export function validateClosureManifest(raw: JsonValue): ValidationResult<Closur
       }
       checkAllowedClosureKeys(
         item,
-        ["slot_id", "offset", "capacity", "code_hex", "contract", "entry_offsets"],
+        ["slot_id", "offset", "capacity", "code_hex", "contract", "entry_offsets", "rodata_hex", "rodata_va"],
         p,
         errors,
       );
@@ -148,6 +150,10 @@ export function validateClosureManifest(raw: JsonValue): ValidationResult<Closur
       const codeHex = asString(objGet(item, "code_hex"));
       const contract = asString(objGet(item, "contract"));
       const rawEntries = asArr(objGet(item, "entry_offsets"));
+      const rawRodataHex = objGet(item, "rodata_hex");
+      const rawRodataVa = objGet(item, "rodata_va");
+      let rodataHex: string | undefined = undefined;
+      let rodataVa: number | undefined = undefined;
 
       if (slotId === null || !SLOT_ID_RE.test(slotId)) {
         errors.push({ path: p + ".slot_id", message: "slot_id must be a lowercase identifier (<= 64 chars)" });
@@ -201,6 +207,38 @@ export function validateClosureManifest(raw: JsonValue): ValidationResult<Closur
           entryOffsets.push(0);
         }
       }
+      if (rawRodataHex !== null && rawRodataHex.kind !== "null") {
+        const rh = asString(rawRodataHex);
+        if (
+          rh === null ||
+          !HEX_REL_RE.test(rh) ||
+          rh.indexOf("..") >= 0 ||
+          (arch !== null && !rh.startsWith(`src/${expectedArchDir}/`))
+        ) {
+          errors.push({
+            path: p + ".rodata_hex",
+            message: `rodata_hex must be a safe path under src/${expectedArchDir}/ ending in .hex`,
+          });
+        } else {
+          rodataHex = rh;
+        }
+      }
+      if (rawRodataVa !== null && rawRodataVa.kind !== "null") {
+        const rv = asSafeInt(rawRodataVa);
+        if (rv === null || rv < 0x1000 || rv >= MAX_CANONICAL_USER_VA_END) {
+          errors.push({
+            path: p + ".rodata_va",
+            message: "rodata_va must be a canonical user-space address >= 0x1000",
+          });
+        } else if (rodataHex === undefined) {
+          errors.push({
+            path: p + ".rodata_va",
+            message: "rodata_va requires rodata_hex",
+          });
+        } else {
+          rodataVa = rv;
+        }
+      }
       if (
         slotId !== null &&
         offset !== null &&
@@ -209,7 +247,30 @@ export function validateClosureManifest(raw: JsonValue): ValidationResult<Closur
         contract !== null &&
         entryOffsets.length > 0
       ) {
-        slots.push({ slot_id: slotId, offset, capacity, code_hex: codeHex, contract, entry_offsets: entryOffsets });
+        if (rodataHex !== undefined && rodataVa !== undefined) {
+          slots.push({
+            slot_id: slotId,
+            offset,
+            capacity,
+            code_hex: codeHex,
+            contract,
+            entry_offsets: entryOffsets,
+            rodata_hex: rodataHex,
+            rodata_va: rodataVa,
+          });
+        } else if (rodataHex !== undefined) {
+          slots.push({
+            slot_id: slotId,
+            offset,
+            capacity,
+            code_hex: codeHex,
+            contract,
+            entry_offsets: entryOffsets,
+            rodata_hex: rodataHex,
+          });
+        } else {
+          slots.push({ slot_id: slotId, offset, capacity, code_hex: codeHex, contract, entry_offsets: entryOffsets });
+        }
       }
     }
 
