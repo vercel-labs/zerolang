@@ -73,7 +73,7 @@ differential harness and the profile does not accept:
 - `xchg`
 - `cdq`, `cqo`, and `cwd`
 - `push` and `pop` of any register outside `rbx`, `rbp`, and `r12` through `r15`
-- SSE2 scalar and packed double-precision forms (`F2 0F` `movsd`, `addsd`, `subsd`, `mulsd`, `divsd`, `sqrtsd`, `minsd`, `maxsd`, `cmpsd`, `cvtsi2sd`, `cvttsd2si`, `cvtsd2si`, `cvtsd2ss`, `F3 0F 5A` `cvtss2sd`, and `66 0F` `movapd`, `movupd`, `movlpd`, `movhpd`, `ucomisd`, `comisd`, `andpd`, `andnpd`, `orpd`, `xorpd`, `addpd`, `subpd`, `mulpd`, `divpd`, `sqrtpd`, `minpd`, `maxpd`, `cmppd`, `shufpd`, `unpcklpd`, `unpckhpd`, `movmskpd`, `cvtpd2ps`, plus `pinsrw`), which decode cleanly, are refused under `zerolang-leaf-v1` with `opcode-not-allowed` (`requiredProfile: "zerolang-simd-v1"`), and are admitted under `zerolang-simd-v1` in the `havoc` lifting tier (`proveExact: false`); SSE4.1 `phminposuw` (`66 0F 38 41`) is refused below `zerolang-sse4-v1` (`requiredProfile: "zerolang-sse4-v1"`) and admitted under `zerolang-sse4-v1` (`x86-64-v2`) in the `havoc` lifting tier
+- SSE2 scalar double-precision forms (`F2 0F` `movsd`, `addsd`, `subsd`, `mulsd`, `divsd`, `sqrtsd`, `minsd`, `maxsd`, `cmpsd`, `cvtsi2sd`, `cvttsd2si`, `cvtsd2si`, `cvtsd2ss`, `F3 0F 5A` `cvtss2sd`, and `66 0F` `movapd`, `movupd`, `movlpd`, `movhpd`, `ucomisd`, `comisd`, `andpd`, `andnpd`, `orpd`, `xorpd`), which decode cleanly, are refused under `zerolang-leaf-v1` with `opcode-not-allowed` (`requiredProfile: "zerolang-simd-v1"`), and are admitted under `zerolang-simd-v1` in the `havoc` lifting tier (`proveExact: false`)
 - `rol` and `ror`, `bsf` and `bsr`, `bt`, `bts`, `btr`, and `btc`, `bswap`, `clc`, `stc`, `cld`, `std`
 - the `rep`, `repe`, and `repne` string forms (`movs`, `stos`, `lods`, `scas`, `cmps`) and `pause`
 - `cpuid`, `xgetbv`, `xadd`, `cmpxchg`, and every instruction under a `lock` prefix
@@ -135,12 +135,18 @@ larger instruction sets and contract shapes while keeping the same fail-closed d
   `shlx`) stay `havoc` and are refused by the prover. Static PIE ELF64 templates `elf64-pie-avx2`
   and `elf64-pie-avx2-cet` carry the `x86-64-v3` `GNU_PROPERTY_X86_ISA_1_NEEDED` note and a pinned
   CPUID/OSXSAVE/XGETBV startup gate.
-- `zerolang-avx512-v1`: adds 512-bit EVEX AVX-512 integer instructions (`zmm0`–`zmm31`) and
-  `k0`–`k7` opmask instructions across 128, 256, and 512 bits (unmasked, merging `{k1}`, and zeroing
-  `{k1}{z}`, with per-lane masked memory fault suppression). It has `full` scope for verification,
-  projects, ELF64 images, and functional and side-channel proving. Static PIE ELF64 templates
-  `elf64-pie-avx512` and `elf64-pie-avx512-cet` carry the `x86-64-v4`
-  `GNU_PROPERTY_X86_ISA_1_NEEDED` note and a pinned CPUID/OSXSAVE/XGETBV(`0xe6`) startup gate.
+- `zerolang-avx512-v1`: adds 512-bit EVEX AVX-512 instructions (`zmm0`–`zmm31`) and `k0`–`k7`
+  opmask instructions across 128, 256, and 512 bits (unmasked, merging `{k1}`, and zeroing
+  `{k1}{z}`, with per-lane masked memory fault suppression), including embedded `{1toN}` memory
+  broadcast (`EVEX.b`) with Intel SDM `disp8*N` scaling, EVEX memory-source shifts/rotates, core
+  ALU/bitwise (`vpternlogd/q`), FP/FMA, moves (`vmovups/upd/aps/apd`, `vmovdqa32`, `vmovdqu16`),
+  permutes, compress/expand (`vpcompressd/q`, `vpexpandd/q`), and opt-in sub-extension features
+  `+vnni`, `+vbmi` (`vpermb`/`vpermi2b`/`vpermt2b`), `+vpopcntdq` (`vpopcntd`/`vpopcntq`), and
+  `+bitalg` (`vpopcntb`/`vpopcntw`/`vpshufbitqmb`). It has `full` scope for verification,
+  projects, ELF64 images, and functional and side-channel proving (`avx512` retains its
+  `sampled_preprint` formal ISA reference grade). Static PIE ELF64 templates `elf64-pie-avx512`
+  and `elf64-pie-avx512-cet` carry the `x86-64-v4` `GNU_PROPERTY_X86_ISA_1_NEEDED` note and a
+  pinned CPUID/OSXSAVE/XGETBV(`0xe6`) startup gate.
 - `zerolang-simd-v2`, `zerolang-sse4-v2`, `zerolang-avx2-v2`, `zerolang-avx512-v2`, and
   `zerolang-kernel-avx512-v2`: opt-in large-code profiles (`maxLeafBytes: 65536`,
   `maxFrameBytes: 4096`, `maxStackBytes: 4096`) that dominate both `zerolang-func-v3` (`bswap`,

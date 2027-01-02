@@ -210,24 +210,103 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "avx_vzero", prefixes: ["vzeroupper"] },
   { opClass: "bmi", prefixes: ["andn", "bzhi", "bextr", "blsr", "blsmsk", "blsi", "shlx", "shrx", "sarx", "mulx", "rorx"] },
   { opClass: "kmask", prefixes: ["kmov", "kortest", "kor", "kandn", "kand", "kxnor", "kxor", "knot", "kshiftl", "kshiftr"] },
-  { opClass: "evex_bitwise", prefixes: ["vpandnd", "vpandnq", "vpandd", "vpandq", "vpord", "vporq", "vpxord", "vpxorq"] },
-  { opClass: "evex_arith", prefixes: ["vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpmulld", "vpdpbusd"] },
-  { opClass: "evex_fp_arith", prefixes: ["vmulps", "vfmadd231ps"] },
-  { opClass: "evex_cvt", prefixes: ["vcvtph2ps", "vcvtdq2ps"] },
-  { opClass: "evex_shift", prefixes: ["vpsrlw", "vpslld", "vpsrld", "vpsrldq", "vpsllvd"] },
-  { opClass: "evex_shuffle", prefixes: ["vpshufb"] },
-  { opClass: "evex_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti32x4"] },
-  { opClass: "evex_mov", prefixes: ["vmovdqu8", "vmovdqu32", "vmovdqu64", "vmovdqa64", "vpmovzxwd"] },
+  {
+    opClass: "evex_bitwise",
+    prefixes: [
+      "vpandnd", "vpandnq", "vpandd", "vpandq", "vpord", "vporq", "vpxord", "vpxorq",
+      "vpternlogd", "vpternlogq",
+    ],
+  },
+  {
+    opClass: "evex_arith",
+    prefixes: [
+      "vpaddsb", "vpaddsw", "vpaddusb", "vpaddusw", "vpaddb", "vpaddw", "vpaddd", "vpaddq",
+      "vpsubsb", "vpsubsw", "vpsubusb", "vpsubusw", "vpsubb", "vpsubw", "vpsubd", "vpsubq",
+      "vpminub", "vpminuw", "vpminud", "vpminuq", "vpminsb", "vpminsw", "vpminsd", "vpminsq",
+      "vpmaxub", "vpmaxuw", "vpmaxud", "vpmaxuq", "vpmaxsb", "vpmaxsw", "vpmaxsd", "vpmaxsq",
+      "vpabsb", "vpabsw", "vpabsd", "vpabsq",
+      "vpmullw", "vpmulld", "vpmullq", "vpmuludq", "vpmuldq",
+      "vpmaddwd", "vpmaddubsw", "vpsadbw", "vpavgb", "vpavgw",
+      "vpdpbusd",
+      "vpopcntb", "vpopcntw", "vpopcntd", "vpopcntq",
+    ],
+  },
+  {
+    opClass: "evex_fp_arith",
+    prefixes: [
+      "vandnps", "vandnpd", "vandps", "vandpd", "vorps", "vorpd", "vxorps", "vxorpd",
+      "vaddps", "vaddpd", "vsubps", "vsubpd", "vmulps", "vmulpd", "vdivps", "vdivpd",
+      "vminps", "vminpd", "vmaxps", "vmaxpd", "vsqrtps", "vsqrtpd",
+      "vfmadd132ps", "vfmadd132pd", "vfmadd213ps", "vfmadd213pd", "vfmadd231ps", "vfmadd231pd",
+      "vfmsub132ps", "vfmsub132pd", "vfmsub213ps", "vfmsub213pd", "vfmsub231ps", "vfmsub231pd",
+      "vfnmadd132ps", "vfnmadd132pd", "vfnmadd213ps", "vfnmadd213pd", "vfnmadd231ps", "vfnmadd231pd",
+      "vfnmsub132ps", "vfnmsub132pd", "vfnmsub213ps", "vfnmsub213pd", "vfnmsub231ps", "vfnmsub231pd",
+    ],
+  },
+  {
+    opClass: "evex_cvt",
+    prefixes: ["vcvtph2ps", "vcvtdq2ps", "vcvtps2dq", "vcvttps2dq", "vcvtudq2ps", "vcvtps2udq", "vcvttps2udq"],
+  },
+  {
+    opClass: "evex_shift",
+    prefixes: [
+      "vpsrlw", "vpsraw", "vpsllw",
+      "vprord", "vprold", "vpsrld", "vpsrad", "vpslld",
+      "vprorq", "vprolq", "vpsraq", "vpsrlq", "vpsllq",
+      "vpsrldq", "vpslldq",
+      "vpsrlvw", "vpsravw", "vpsllvw",
+      "vpsrlvd", "vpsrlvq", "vpsravd", "vpsravq", "vpsllvd", "vpsllvq",
+      "vprorvd", "vprorvq", "vprolvd", "vprolvq",
+    ],
+  },
+  {
+    opClass: "evex_shuffle",
+    prefixes: [
+      "vpshufb", "vpshufd", "vpshuflw", "vpshufhw",
+      "vpalignr", "valignd", "valignq",
+      "vpblendmb", "vpblendmw", "vpblendmd", "vpblendmq", "vblendmps", "vblendmpd",
+      "vshufps", "vshufpd",
+      "vpunpcklbw", "vpunpckhbw", "vpunpcklwd", "vpunpckhwd",
+      "vpunpckldq", "vpunpckhdq", "vpunpcklqdq", "vpunpckhqdq",
+      "vunpcklps", "vunpckhps", "vunpcklpd", "vunpckhpd",
+      "vpermi2b", "vpermi2w", "vpermi2d", "vpermi2q", "vpermi2ps", "vpermi2pd",
+      "vpermt2b", "vpermt2w", "vpermt2d", "vpermt2q", "vpermt2ps", "vpermt2pd",
+      "vpermb", "vpermw", "vpermd", "vpermq", "vpermps", "vpermpd",
+    ],
+  },
+  {
+    opClass: "evex_broadcast",
+    prefixes: [
+      "vpbroadcastb", "vpbroadcastw", "vpbroadcastd", "vpbroadcastq",
+      "vbroadcastss", "vbroadcastsd", "vbroadcasti32x4", "vbroadcastf32x4",
+    ],
+  },
+  {
+    opClass: "evex_mov",
+    prefixes: [
+      "vmovdqu8", "vmovdqu16", "vmovdqu32", "vmovdqu64",
+      "vmovdqa32", "vmovdqa64",
+      "vmovups", "vmovupd", "vmovaps", "vmovapd",
+      "vpcompressd", "vpcompressq", "vpexpandd", "vpexpandq",
+      "vcompressps", "vcompresspd", "vexpandps", "vexpandpd",
+      "vpmovzxwd",
+    ],
+  },
   {
     opClass: "evex_cmp",
     prefixes: [
-      "vpcmpb", "vpcmpub", "vpcmpeqb", "vpcmpequb", "vpcmpgtb", "vpcmpgtub",
+      "vpcmpb", "vpcmpub", "vpcmpw", "vpcmpuw", "vpcmpd", "vpcmpud", "vpcmpq", "vpcmpuq",
+      "vpcmpeqb", "vpcmpequb", "vpcmpeqw", "vpcmpeqd", "vpcmpeqq",
+      "vpcmpgtb", "vpcmpgtub", "vpcmpgtw", "vpcmpgtd", "vpcmpgtq",
       "vpcmpltb", "vpcmpltub", "vpcmpleb", "vpcmpleub", "vpcmpneqb", "vpcmpnequb",
       "vpcmpnltb", "vpcmpnltub", "vpcmpnleb", "vpcmpnleub", "vpcmpfalseb", "vpcmptrueb",
-      "vptestmb", "vptestnmb", "vptestmd", "vptestmq",
+      "vptestmb", "vptestmw", "vptestmd", "vptestmq",
+      "vptestnmb", "vptestnmw", "vptestnmd", "vptestnmq",
+      "vcmpps", "vcmppd",
+      "vpshufbitqmb",
     ],
   },
-  { opClass: "evex_movmask", prefixes: ["vpmovb2m"] },
+  { opClass: "evex_movmask", prefixes: ["vpmovb2m", "vpmovw2m", "vpmovd2m", "vpmovq2m"] },
   { opClass: "evex_gather", prefixes: ["vpgatherdd"] },
 ];
 
@@ -607,6 +686,17 @@ export function compareWithOracle(ours: readonly DecodedInsn[], oracle: readonly
         field: "operands",
         ours: ourZeroing ? "{z}" : "merging",
         oracle: theirZeroing ? "{z}" : "merging",
+      });
+      continue;
+    }
+    const ourBroadcast = mine.evexBroadcast === true;
+    const theirBroadcast = /\{1to(?:2|4|8|16)\}/.test(theirs.operands);
+    if (ourBroadcast !== theirBroadcast) {
+      out.push({
+        offset: mine.offset,
+        field: "operands",
+        ours: ourBroadcast ? "{1toN}" : "unbroadcast",
+        oracle: theirBroadcast ? "{1toN}" : "unbroadcast",
       });
       continue;
     }

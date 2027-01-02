@@ -44,21 +44,17 @@ export function registerX64SseForms(m: Map<string, FormPolicyEntry>): void {
       "movaps", "movups", "movapd", "movupd", "movss", "movsd",
       "movlps", "movhps", "movlpd", "movhpd", "movhlps", "movlhps", "movmskps",
       "andps", "andnps", "orps", "xorps", "andpd", "andnpd", "orpd", "xorpd",
-      "addps", "addpd", "addss", "addsd", "subps", "subpd", "subss", "subsd",
-      "mulps", "mulpd", "mulss", "mulsd", "divps", "divpd", "divss", "divsd",
-      "sqrtps", "sqrtpd", "sqrtss", "sqrtsd", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
-      "minps", "minpd", "minss", "minsd", "maxps", "maxpd", "maxss", "maxsd",
-      "comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmppd", "cmpss", "cmpsd",
-      "shufps", "shufpd", "unpcklps", "unpckhps", "unpcklpd", "unpckhpd",
+      "addps", "addss", "addsd", "subps", "subss", "subsd", "mulps", "mulss", "mulsd", "divps", "divss", "divsd",
+      "sqrtps", "sqrtss", "sqrtsd", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
+      "minps", "minss", "minsd", "maxps", "maxss", "maxsd",
+      "comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmpss", "cmpsd",
+      "shufps", "unpcklps", "unpckhps",
       "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
-      "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd", "cvtpd2ps",
-      "pinsrw",
+      "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd",
     ],
     ["reg", "mem"],
     simdFpHavoc,
   );
-  // Register-only SSE2 packed f64x2 sign-mask extract (`66 0F 50 /r` requires mod==3).
-  addForms(m, "sse", ["movmskpd"], ["reg"], simdFpHavoc);
 
   // SSSE3 pshufb: stays admitted in zerolang-simd-v1 / zerolang-module-v1 for backward
   // compatibility while tagged with its true requiredCpuLevel ("x86-64-v2") and lifted
@@ -102,7 +98,7 @@ export function registerX64SseForms(m: Map<string, FormPolicyEntry>): void {
     "sse",
     [
       "movddup", "movsldup", "movshdup",
-      "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw", "phminposuw",
+      "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw",
       "psignb", "psignw", "psignd", "pabsb", "pabsw", "pabsd",
       "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
       "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwq", "pmovzxdq",
@@ -219,10 +215,90 @@ export function registerX64Avx512Forms(m: Map<string, FormPolicyEntry>): void {
     proveExact: true,
     ctEligible: true,
   });
-  // AVX-512 FP32/FP16 kernel conversion & arithmetic forms (havoc tier for integer proving; structurally verified)
-  addForms(m, "evex", ["vcvtph2ps", "vcvtdq2ps", "vmulps", "vfmadd231ps"], ["reg", "mem"], {
+  // AVX-512F/BW/DQ/VL core ALU, shift/rotate, permute/shuffle, move/compress/expand, compare, broadcast, and FP forms
+  // (structurally verified under `zerolang-avx512-v1`; stay havoc tier until exact functional IR promotion).
+  const avx512Havoc: FormPolicyEntry = {
     verifyProfileMin: "zerolang-avx512-v1",
     requiredCpuLevel: "x86-64-v4",
+    proveExact: false,
+    ctEligible: true,
+  };
+  addForms(
+    m,
+    "evex",
+    [
+      // Bitwise & ternary logic
+      "vpternlogd", "vpternlogq",
+      // Integer ALU
+      "vpaddw", "vpaddd", "vpsubw", "vpsubd", "vpsubq",
+      "vpaddsb", "vpaddsw", "vpaddusb", "vpaddusw", "vpsubsb", "vpsubsw", "vpsubusb", "vpsubusw",
+      "vpminuw", "vpminud", "vpminuq", "vpminsb", "vpminsw", "vpminsd", "vpminsq",
+      "vpmaxuw", "vpmaxud", "vpmaxuq", "vpmaxsb", "vpmaxsw", "vpmaxsd", "vpmaxsq",
+      "vpabsb", "vpabsw", "vpabsd", "vpabsq",
+      "vpmullw", "vpmullq", "vpmuludq", "vpmuldq", "vpmaddwd", "vpmaddubsw", "vpsadbw", "vpavgb", "vpavgw",
+      // Shifts & rotates
+      "vpsraw", "vpsllw", "vprord", "vprold", "vpsrad", "vprorq", "vprolq", "vpsraq", "vpsrlq", "vpsllq", "vpslldq",
+      "vpsrlvw", "vpsravw", "vpsllvw", "vpsrlvd", "vpsrlvq", "vpsravd", "vpsravq", "vpsllvq",
+      "vprorvd", "vprorvq", "vprolvd", "vprolvq",
+      // Shuffles, blends, unpacks, and permutes
+      "vpshufd", "vpshuflw", "vpshufhw", "vpalignr", "valignd", "valignq",
+      "vpblendmb", "vpblendmw", "vpblendmd", "vpblendmq", "vblendmps", "vblendmpd",
+      "vshufps", "vshufpd",
+      "vpunpcklbw", "vpunpckhbw", "vpunpcklwd", "vpunpckhwd",
+      "vpunpckldq", "vpunpckhdq", "vpunpcklqdq", "vpunpckhqdq",
+      "vunpcklps", "vunpckhps", "vunpcklpd", "vunpckhpd",
+      "vpermd", "vpermps", "vpermq", "vpermpd", "vpermw",
+      "vpermi2w", "vpermi2d", "vpermi2q", "vpermi2ps", "vpermi2pd",
+      "vpermt2w", "vpermt2d", "vpermt2q", "vpermt2ps", "vpermt2pd",
+      // Broadcasts
+      "vpbroadcastw", "vbroadcastss", "vbroadcastsd", "vbroadcastf32x4",
+      // Moves, compress, and expand
+      "vmovdqu16", "vmovdqa32", "vmovups", "vmovupd", "vmovaps", "vmovapd",
+      "vpcompressd", "vpcompressq", "vpexpandd", "vpexpandq",
+      "vcompressps", "vcompresspd", "vexpandps", "vexpandpd",
+      // Compare-to-mask & mov-to-mask
+      "vpcmpeqw", "vpcmpeqd", "vpcmpeqq", "vpcmpgtw", "vpcmpgtd", "vpcmpgtq",
+      "vptestmw", "vptestnmw", "vptestnmd", "vptestnmq",
+      "vpcmpw", "vpcmpuw", "vpcmpd", "vpcmpud", "vpcmpq", "vpcmpuq",
+      "vcmpps", "vcmppd",
+      "vpmovw2m", "vpmovd2m", "vpmovq2m",
+      // FP32/FP64/FP16 conversion & arithmetic
+      "vcvtph2ps", "vcvtdq2ps", "vcvtps2dq", "vcvttps2dq", "vcvtudq2ps", "vcvtps2udq", "vcvttps2udq",
+      "vandps", "vandpd", "vandnps", "vandnpd", "vorps", "vorpd", "vxorps", "vxorpd",
+      "vaddps", "vaddpd", "vsubps", "vsubpd", "vmulps", "vmulpd", "vdivps", "vdivpd",
+      "vminps", "vminpd", "vmaxps", "vmaxpd", "vsqrtps", "vsqrtpd",
+      "vfmadd132ps", "vfmadd132pd", "vfmadd213ps", "vfmadd213pd", "vfmadd231ps", "vfmadd231pd",
+      "vfmsub132ps", "vfmsub132pd", "vfmsub213ps", "vfmsub213pd", "vfmsub231ps", "vfmsub231pd",
+      "vfnmadd132ps", "vfnmadd132pd", "vfnmadd213ps", "vfnmadd213pd", "vfnmadd231ps", "vfnmadd231pd",
+      "vfnmsub132ps", "vfnmsub132pd", "vfnmsub213ps", "vfnmsub213pd", "vfnmsub231ps", "vfnmsub231pd",
+    ],
+    ["reg", "mem"],
+    avx512Havoc,
+  );
+  // AVX-512 VBMI byte permutes (`+vbmi` profile feature + `avx512_vbmi` CPUID bit)
+  addForms(m, "evex", ["vpermb", "vpermi2b", "vpermt2b"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-avx512-v1",
+    requiredProfileFeatures: ["vbmi"],
+    requiredCpuLevel: "x86-64-v4",
+    requiredCpuFeatures: ["avx512_vbmi"],
+    proveExact: false,
+    ctEligible: true,
+  });
+  // AVX-512 VPOPCNTDQ dword/qword popcount (`+vpopcntdq` profile feature + `avx512_vpopcntdq` CPUID bit)
+  addForms(m, "evex", ["vpopcntd", "vpopcntq"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-avx512-v1",
+    requiredProfileFeatures: ["vpopcntdq"],
+    requiredCpuLevel: "x86-64-v4",
+    requiredCpuFeatures: ["avx512_vpopcntdq"],
+    proveExact: false,
+    ctEligible: true,
+  });
+  // AVX-512 BITALG byte/word popcount & bit-matrix shuffle (`+bitalg` profile feature + `avx512_bitalg` CPUID bit)
+  addForms(m, "evex", ["vpopcntb", "vpopcntw", "vpshufbitqmb"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-avx512-v1",
+    requiredProfileFeatures: ["bitalg"],
+    requiredCpuLevel: "x86-64-v4",
+    requiredCpuFeatures: ["avx512_bitalg"],
     proveExact: false,
     ctEligible: true,
   });

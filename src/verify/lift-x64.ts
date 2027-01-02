@@ -1296,9 +1296,10 @@ function liftAvx512OrBzhi(insn: DecodedInsn, nextOffset: number): LiftedInsn | n
     return null;
   }
 
-  // EVEX integer instructions (`evex_gather`, `evex_cvt`, `evex_fp_arith` intentionally stay havoc)
+  // EVEX integer instructions (`evex_gather`, `evex_cvt`, `evex_fp_arith`, and embedded `{1toN}` broadcast stay havoc)
   if (
     !insn.opClass.startsWith("evex_") ||
+    insn.evexBroadcast === true ||
     insn.opClass === "evex_gather" ||
     insn.opClass === "evex_cvt" ||
     insn.opClass === "evex_fp_arith"
