@@ -1048,6 +1048,76 @@ test("negative: x86-64 catalog verify bounded_recursion safety checks fail close
     assert.equal(shSubSpan.irResult.ok, false);
     assert.equal(shSubSpan.oldResult.code, "contract-precondition-failed");
     assert.equal(shSubSpan.irResult.code, "contract-precondition-failed");
+
+    // RN9: nested multiplication under subtraction `sub(256, mul(sub(8, rcx), sub(8, r8)))`
+    // where `rcx = r9 & 7` and `r8 = r10 & 7` with `r9, r10 in [20, 24]`.
+    // At runtime (`rcx, r8 in [0, 7]`), callee needs `256 - (8 - rcx)*(8 - r8)` in `[192, 255]` B,
+    // so passing a 128-byte buffer (`rsi`) into `rdx` must fail closed (`contract-precondition-failed`),
+    // even though `8 - P_r9 <= -12` and `8 - P_r10 <= -12` would multiply to `+144` if unchecked.
+    //   00: 48 85 ff          test rdi, rdi
+    //   03: 74 17             jz 0x1c
+    //   05: 44 89 c9          mov ecx, r9d
+    //   08: 83 e1 07          and ecx, 7
+    //   0b: 45 89 d0          mov r8d, r10d
+    //   0e: 41 83 e0 07       and r8d, 7
+    //   12: 48 ff cf          dec rdi
+    //   15: 48 89 f2          mov rdx, rsi
+    //   18: e8 e3 ff ff ff    call 0x00 (rel32 = -29)
+    //   1d: c3                ret
+    //   1e: 90 90             nop; nop
+    //   20: 31 c0             xor eax, eax
+    //   22: c3                ret
+    const badNestedMulSub = [
+      0x48, 0x85, 0xff,
+      0x74, 0x1b,
+      0x44, 0x89, 0xc9,
+      0x83, 0xe1, 0x07,
+      0x45, 0x89, 0xd0,
+      0x41, 0x83, 0xe0, 0x07,
+      0x48, 0xff, 0xcf,
+      0x48, 0x89, 0xf2,
+      0xe8, ...le32(-29),
+      0xc3,
+      0x90, 0x90,
+      0x31, 0xc0,
+      0xc3,
+    ];
+    const shNestedMulSub = verifyCatalogBundleShadow(writeSealedBundle(join(tmp, "rn9"), badNestedMulSub, {
+      id: "test/rn9",
+      params: [
+        { reg: "rdi", name: "n", kind: "int", width: 64, signed: false, min: 0, max: 8 },
+        { reg: "rcx", name: "x", kind: "int", width: 64, signed: false, min: 0, max: 8 },
+        { reg: "r8", name: "y", kind: "int", width: 64, signed: false, min: 0, max: 8 },
+        { reg: "r9", name: "p", kind: "int", width: 64, signed: false, min: 20, max: 24 },
+        { reg: "r10", name: "q", kind: "int", width: 64, signed: false, min: 20, max: 24 },
+        { reg: "rsi", name: "small", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 128 }, align: 1, nullable: false },
+        {
+          reg: "rdx",
+          name: "need",
+          kind: "ptr",
+          access: "read",
+          regions: ["buf"],
+          span_bytes: {
+            op: "sub",
+            a: { op: "const", value: 256 },
+            b: {
+              op: "mul",
+              a: { op: "sub", a: { op: "const", value: 8 }, b: { op: "param", reg: "rcx" } },
+              b: { op: "sub", a: { op: "const", value: 8 }, b: { op: "param", reg: "r8" } },
+            },
+          },
+          align: 1,
+          nullable: false,
+        },
+      ],
+      stackBytes: 128,
+      recursion: { measure_reg: "rdi", max_depth: 8 },
+      termination: "bounded_recursion",
+    }));
+    assert.equal(shNestedMulSub.oldResult.ok, false);
+    assert.equal(shNestedMulSub.irResult.ok, false);
+    assert.equal(shNestedMulSub.oldResult.code, "contract-precondition-failed");
+    assert.equal(shNestedMulSub.irResult.code, "contract-precondition-failed");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -1133,6 +1203,70 @@ test("positive & negative: AArch64 catalog verify bounded_recursion (armSum + ne
     assert.equal(shArmNonDec.irResult.ok, false);
     assert.equal(shArmNonDec.oldResult.code, "recursion-unbounded");
     assert.equal(shArmNonDec.irResult.code, "recursion-unbounded");
+
+    // Negative 3: AArch64 nested multiplication under subtraction `sub(256, mul(sub(8, x3), sub(8, x4)))`
+    // where `x3 = x5 & 7` and `x4 = x6 & 7` with `x5, x6 in [20, 24]`.
+    // Symbolic `8 - P_x5 <= -12` and `8 - P_x6 <= -12` must never multiply into `+144` to understate
+    // the required span `[192, 255]` B and accept a 128-byte buffer (`x1`).
+    //   00: cbz x0, +0x24 (0x24: ret)  0xb4000120
+    //   04: stp x29, x30, [sp, #-16]!  0xa9bf7bfd
+    //   08: and x3, x5, #7             0x924008a3
+    //   0c: and x4, x6, #7             0x924008c4
+    //   10: sub x0, x0, #1             0xd1000400
+    //   14: mov x2, x1                 0xaa0103e2
+    //   18: bl  -0x18 (0x00)           0x97fffffa
+    //   1c: ldp x29, x30, [sp], #16    0xa8c17bfd
+    //   20: ret                        0xd65f03c0
+    //   24: ret                        0xd65f03c0
+    const armNestedMulSub = a64([
+      0xb4000120,
+      0xa9bf7bfd,
+      0x924008a3,
+      0x924008c4,
+      0xd1000400,
+      0xaa0103e2,
+      arm64Bl(0x18, 0x00),
+      0xa8c17bfd,
+      0xd65f03c0,
+      0xd65f03c0,
+    ]);
+    const shArmMulSub = verifyCatalogBundleShadow(writeSealedBundle(join(tmp, "arm_mul_sub"), armNestedMulSub, {
+      id: "test/cat_arm64_mul_sub",
+      target: "linux-aarch64",
+      params: [
+        { reg: "x0", name: "n", kind: "int", width: 64, signed: false, min: 0, max: 8 },
+        { reg: "x1", name: "small", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 128 }, align: 1, nullable: false },
+        {
+          reg: "x2",
+          name: "need",
+          kind: "ptr",
+          access: "read",
+          regions: ["buf"],
+          span_bytes: {
+            op: "sub",
+            a: { op: "const", value: 256 },
+            b: {
+              op: "mul",
+              a: { op: "sub", a: { op: "const", value: 8 }, b: { op: "param", reg: "x3" } },
+              b: { op: "sub", a: { op: "const", value: 8 }, b: { op: "param", reg: "x4" } },
+            },
+          },
+          align: 1,
+          nullable: false,
+        },
+        { reg: "x3", name: "x", kind: "int", width: 64, signed: false, min: 0, max: 8 },
+        { reg: "x4", name: "y", kind: "int", width: 64, signed: false, min: 0, max: 8 },
+        { reg: "x5", name: "p", kind: "int", width: 64, signed: false, min: 20, max: 24 },
+        { reg: "x6", name: "q", kind: "int", width: 64, signed: false, min: 20, max: 24 },
+      ],
+      stackBytes: 256,
+      recursion: { measure_reg: "x0", max_depth: 8 },
+      termination: "bounded_recursion",
+    }));
+    assert.equal(shArmMulSub.oldResult.ok, false);
+    assert.equal(shArmMulSub.irResult.ok, false);
+    assert.equal(shArmMulSub.oldResult.code, "contract-precondition-failed");
+    assert.equal(shArmMulSub.irResult.code, "contract-precondition-failed");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

@@ -7954,6 +7954,7 @@ function spanExprEvalInCatState(
   arch: ArchDescriptor,
   state: CatState,
   expr: SpanExpr,
+  varMins: ReadonlyMap<string, number>,
 ): {
   readonly polyMin: Poly | null;
   readonly polyMax: Poly | null;
@@ -7961,6 +7962,7 @@ function spanExprEvalInCatState(
   readonly hi: number | null;
 } {
   if (expr.op === "const") {
+    if (expr.value < 0) return { polyMin: null, polyMax: null, lo: null, hi: null };
     const p = polyConst(expr.value);
     return { polyMin: p, polyMax: p, lo: expr.value, hi: expr.value };
   }
@@ -7975,8 +7977,8 @@ function spanExprEvalInCatState(
     const polyMin = rv.symExact ?? (lo <= MAX_TRACKED ? polyConst(lo) : null);
     return { polyMin, polyMax, lo, hi };
   }
-  const a = spanExprEvalInCatState(arch, state, expr.a);
-  const b = spanExprEvalInCatState(arch, state, expr.b);
+  const a = spanExprEvalInCatState(arch, state, expr.a, varMins);
+  const b = spanExprEvalInCatState(arch, state, expr.b, varMins);
   if (expr.op === "add") {
     const polyMin = a.polyMin !== null && b.polyMin !== null ? polyAdd(a.polyMin, b.polyMin) : null;
     const polyMax = a.polyMax !== null && b.polyMax !== null ? polyAdd(a.polyMax, b.polyMax) : null;
@@ -7990,7 +7992,13 @@ function spanExprEvalInCatState(
       return { polyMin: null, polyMax: null, lo: null, hi: null };
     }
     const rawHi = a.hi !== null && b.lo !== null ? a.hi - b.lo : null;
-    const polyMin = a.polyMin !== null && b.polyMax !== null ? polySub(a.polyMin, b.polyMax) : null;
+    const candMin = a.polyMin !== null && b.polyMax !== null ? polySub(a.polyMin, b.polyMax) : null;
+    const zeroPoly = polyConst(0);
+    const candMinNonNeg =
+      candMin !== null &&
+      (polyGuaranteedNonNeg(candMin, varMins) ||
+        (zeroPoly !== null && polyProvesLeq(zeroPoly, candMin, varMins, state.ineqs)));
+    const polyMin = candMinNonNeg ? candMin : rawLo <= MAX_TRACKED ? polyConst(rawLo) : null;
     const polyMax = a.polyMax !== null && b.polyMin !== null ? polySub(a.polyMax, b.polyMin) : null;
     return {
       polyMin,
@@ -7999,10 +8007,48 @@ function spanExprEvalInCatState(
       hi: rawHi !== null && rawHi >= 0 ? rawHi : null,
     };
   }
-  const polyMin = a.polyMin !== null && b.polyMin !== null ? polyMul(a.polyMin, b.polyMin) : null;
-  const polyMax = a.polyMax !== null && b.polyMax !== null ? polyMul(a.polyMax, b.polyMax) : null;
-  const lo = a.lo !== null && b.lo !== null && isFiniteHi(a.lo * b.lo) ? a.lo * b.lo : null;
-  const hi = a.hi !== null && b.hi !== null && isFiniteHi(a.hi * b.hi) ? a.hi * b.hi : null;
+  // Full 4-corner interval multiplication for concrete bounds (failing closed on overflow or unknown sign).
+  let lo: number | null = null;
+  let hi: number | null = null;
+  if (a.lo !== null && a.hi !== null && b.lo !== null && b.hi !== null) {
+    const p1 = a.lo * b.lo;
+    const p2 = a.lo * b.hi;
+    const p3 = a.hi * b.lo;
+    const p4 = a.hi * b.hi;
+    const minP = Math.min(p1, p2, p3, p4);
+    const maxP = Math.max(p1, p2, p3, p4);
+    if (Number.isSafeInteger(minP) && isFiniteHi(maxP)) {
+      lo = minP;
+      hi = maxP;
+    }
+  } else if (a.lo !== null && a.lo >= 0 && b.lo !== null && b.lo >= 0) {
+    const prodLo = a.lo * b.lo;
+    if (Number.isSafeInteger(prodLo) && isFiniteHi(prodLo)) lo = prodLo;
+    if (a.hi !== null && b.hi !== null && isFiniteHi(a.hi * b.hi)) hi = a.hi * b.hi;
+  }
+
+  // Symbolic polynomial multiplication is monotone only when both lower-bound polynomials are proved >= 0.
+  const zeroPoly = polyConst(0);
+  const aMinNonNeg =
+    a.polyMin !== null &&
+    (polyGuaranteedNonNeg(a.polyMin, varMins) ||
+      (zeroPoly !== null && polyProvesLeq(zeroPoly, a.polyMin, varMins, state.ineqs)));
+  const bMinNonNeg =
+    b.polyMin !== null &&
+    (polyGuaranteedNonNeg(b.polyMin, varMins) ||
+      (zeroPoly !== null && polyProvesLeq(zeroPoly, b.polyMin, varMins, state.ineqs)));
+  const polyMin =
+    aMinNonNeg && bMinNonNeg
+      ? polyMul(a.polyMin!, b.polyMin!)
+      : lo !== null && lo >= 0 && lo <= MAX_TRACKED
+        ? polyConst(lo)
+        : null;
+  const polyMax =
+    aMinNonNeg && bMinNonNeg && a.polyMax !== null && b.polyMax !== null
+      ? polyMul(a.polyMax, b.polyMax)
+      : hi !== null && hi >= 0 && hi <= MAX_TRACKED
+        ? polyConst(hi)
+        : null;
   return { polyMin, polyMax, lo, hi };
 }
 
@@ -8122,7 +8168,7 @@ function checkSelfCallPreconditions(
         message: `recursive call pointer parameter ${param.name} (${param.reg}) has unproved negative or unknown offset`,
       };
     }
-    const req = spanExprEvalInCatState(arch, state, param.span_bytes);
+    const req = spanExprEvalInCatState(arch, state, param.span_bytes, varMins);
     let spanOk = false;
     if (val.fixedSpan !== null && val.offHi !== null && req.hi !== null && val.offHi + req.hi <= val.fixedSpan) {
       spanOk = true;
