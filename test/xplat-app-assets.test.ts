@@ -381,7 +381,7 @@ test("verifyWriteSafety and packAppPayloadV1 enforce verifier-visible read-only 
     };
 
     // x19 = host_open(rodata, pathBytes.length, RDONLY, 0)
-    code.push(...armAdrp(0, 64)); // core + 0x40000
+    code.push(...armAdrp(0, APP_PAYLOAD_MAX_CORE_BYTES >>> 12)); // core + 0x1000000
     code.push(...armMovZ(1, pathBytes.length));
     code.push(...armMovZ(2, HOST_OPEN_FLAGS.RDONLY));
     code.push(...armMovZ(3, 0));
@@ -500,7 +500,7 @@ function buildEndToEndArm64AssetCore(extraEscapePath?: string): {
   };
 
   const loadRoPtr = (rd: number, idx: number): void => {
-    code.push(...armAdrp(rd, 64)); // core + 0x40000
+    code.push(...armAdrp(rd, APP_PAYLOAD_MAX_CORE_BYTES >>> 12)); // core + 0x1000000
     if (ro.offsets[idx]! > 0) code.push(...armAddImm(rd, rd, ro.offsets[idx]!));
   };
 
@@ -841,7 +841,7 @@ test("Headless Replay v2 supports bundle-confined host_open, host_seek, host_rea
   // Hardware-level PERM_R write fault in headless emulator (using allowUnverified to test runtime hardware protection!)
   const ro = packRodataStrings(["assets/hello.bin"]);
   const writeFaultCore: number[] = [];
-  writeFaultCore.push(...armAdrp(0, 64));
+  writeFaultCore.push(...armAdrp(0, APP_PAYLOAD_MAX_CORE_BYTES >>> 12));
   writeFaultCore.push(...armMovZ(1, ro.lens[0]!));
   writeFaultCore.push(...armMovZ(2, HOST_OPEN_FLAGS.RDONLY));
   writeFaultCore.push(...armMovZ(3, 0));
@@ -1238,7 +1238,7 @@ test("native/app-template-macos.m live executes bundle-confined asset open/seek/
     const emptyPin = join(tmp, "pin.bin");
     const emptyPay = join(tmp, "pay.bin");
     writeFileSync(emptyPin, Buffer.alloc(32, 0xff));
-    writeFileSync(emptyPay, Buffer.alloc(72 + 256 * 1024 + 1024 * 1024, 0));
+    writeFileSync(emptyPay, Buffer.alloc(72 + 16 * 1024 * 1024 + 64 * 1024 * 1024, 0));
     const tplPath = join(tmp, "app-template-macos");
     const cc = spawnSync(
       "clang",

@@ -44,7 +44,7 @@ function buildX64RoWriteCore(rodataOffset: number, writeLen: number): number[] {
   return bytes;
 }
 
-test("packAppPayloadV1 supports verified x86_64 app cores with core+0x40000 rodata and fails closed on over-reads or unsafe cores", () => {
+test("packAppPayloadV1 supports verified x86_64 app cores with core+0x1000000 rodata and fails closed on over-reads or unsafe cores", () => {
   const msg = Array.from(new TextEncoder().encode("Hello Linux app-v1!\n"));
   const coreOk = buildX64RoWriteCore(APP_PAYLOAD_MAX_CORE_BYTES, msg.length);
 
@@ -345,9 +345,14 @@ test("native/app-template-linux.c compiles cleanly with -Werror, refuses unpinne
     const timerRun = runRepinned(timerPay, "app-timer-handle-checks");
     assert.equal(timerRun.status, 0, `timer/handle negative checks failed (exit=${String(timerRun.status)})`);
 
-    // 8. Live hardware PROT_NONE test: with rodata_len=0, reading core+0x40000 MUST fault with SIGSEGV!
-    //    mov eax, dword ptr [rip + (0x40000 - 6)] ; 8b 05 fa ff 03 00 ; xor edi, edi ; call host_exit(0)
-    const segvCore: number[] = [0x8b, 0x05, 0xfa, 0xff, 0x03, 0x00, 0x31, 0xff];
+    // 8. Live hardware PROT_NONE test: with rodata_len=0, reading core+APP_PAYLOAD_MAX_CORE_BYTES MUST fault with SIGSEGV!
+    //    mov eax, dword ptr [rip + (APP_PAYLOAD_MAX_CORE_BYTES - 6)] ; xor edi, edi ; call host_exit(0)
+    const segvDisp = (APP_PAYLOAD_MAX_CORE_BYTES - 6) | 0;
+    const segvCore: number[] = [
+      0x8b, 0x05,
+      segvDisp & 0xff, (segvDisp >>> 8) & 0xff, (segvDisp >>> 16) & 0xff, (segvDisp >>> 24) & 0xff,
+      0x31, 0xff,
+    ];
     segvCore.push(...x64Call(segvCore.length, slotOffset(0)));
     const segvPay = new Uint8Array(72 + segvCore.length);
     for (let i = 0; i < 8; i++) segvPay[i] = "ZLAPPV1\0".charCodeAt(i);

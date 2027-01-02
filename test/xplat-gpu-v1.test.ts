@@ -396,7 +396,7 @@ test("host-abi-gpu-v1 (slots 47..50) wires end-to-end through profile resolution
     0xaa0003f5, // 44: mov x21, x0 (gpu_h)
     // 48: host_gpu_submit(x21, rodata+0, streamLen, x19+0x80)
     0xaa1503e0, // 48: mov x0, x21
-    0x90000201, // 4c: adrp x1, +0x40000 (rodata base; 64 pages -> immhi=16 -> 0x90000201)
+    0x90008001, // 4c: adrp x1, +0x1000000 (rodata base; 4096 pages -> immhi=0x400 -> 0x90008001)
     (0xd2800002 | ((streamLen & 0xffff) << 5)) >>> 0, // 50: movz x2, #streamLen
     0x91020263, // 54: add x3, x19, #0x80 (32 B GpuSubmitResult out)
     arm64Bl(0x58, slotOffset(48)), // 58: bl host_gpu_submit
@@ -567,7 +567,7 @@ test("host-abi-gpu-v1 (slots 47..50) wires end-to-end through profile resolution
     0xf10002df, // 54: cmp x22, #0
     0x540002ed, // 58: b.le 0xb4 (+23 insns = 0x5c -> 0xb4 = 0x58 + 0x5c)
     0xaa1503e0, // 5c: mov x0, x21
-    0x90000201, // 60: adrp x1, +0x40000 (rodata)
+    0x90008001, // 60: adrp x1, +0x1000000 (rodata)
     (0xd2800002 | ((bigBufStream.length & 0xffff) << 5)) >>> 0, // 64: movz x2, #bigBufStream.length
     0x91020263, // 68: add x3, x19, #0x80
     arm64Bl(0x6c, slotOffset(48)), // 6c: host_gpu_submit
@@ -841,7 +841,7 @@ test("GPU readback copies strictly the requested range without cloning large res
     arm64Bl(0x40, slotOffset(47)), // 40: host_gpu_init -> x21
     0xaa0003f5, // 44: mov x21, x0
     0xaa1503e0, // 48: mov x0, x21
-    0x90000201, // 4c: adrp x1, +0x40000 (rodata)
+    0x90008001, // 4c: adrp x1, +0x1000000 (rodata)
     (0xd2800002 | ((initStream.length & 0xffff) << 5)) >>> 0, // 50: movz x2, #initStream.length
     0x91020263, // 54: add x3, x19, #0x80
     arm64Bl(0x58, slotOffset(48)), // 58: host_gpu_submit(16 MiB READBACK buffer)
@@ -1011,7 +1011,7 @@ test("native OS templates wire host-abi-gpu-v1 (slots 47..50) with bit-for-bit L
     push(...x64Call(x.length, slotOffset(47))); // host_gpu_init
     push(0x49, 0x89, 0xc6);
     push(0x4c, 0x89, 0xf7);
-    const leaDisp = (0x40000 - (x.length + 7)) | 0;
+    const leaDisp = (0x1000000 - (x.length + 7)) | 0;
     push(0x48, 0x8d, 0x35, leaDisp & 0xff, (leaDisp >>> 8) & 0xff, (leaDisp >>> 16) & 0xff, (leaDisp >>> 24) & 0xff);
     push(0xba, ocean.length & 0xff, (ocean.length >>> 8) & 0xff, 0, 0);
     push(0x49, 0x8d, 0x8c, 0x24, 0x80, 0x00, 0x00, 0x00);
@@ -1187,7 +1187,7 @@ test("Headless Replay v2 meters GPU pixel rendering and framebuffer hashing agai
       (0xd2800016 | ((iters & 0xffff) << 5)) >>> 0, // 4c: mov x22, #iters
       // loop_top (0x50):
       0xaa1503e0, // 50: mov x0, x21
-      0x90000201, // 54: adrp x1, +0x40000 (rodata)
+      0x90008001, // 54: adrp x1, +0x1000000 (rodata)
       (0xd2800002 | ((streamLen & 0xffff) << 5)) >>> 0, // 58: mov x2, #streamLen
       0x91020263, // 5c: add x3, x19, #0x80
       arm64Bl(0x60, slotOffset(48)), // 60: host_gpu_submit

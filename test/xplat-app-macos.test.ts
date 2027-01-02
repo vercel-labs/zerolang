@@ -89,13 +89,13 @@ test("ZLAPPV1 packer enforces verifyWriteSafety fail-closed and refuses unverifi
   assert.equal(badTrunc.ok, false);
   if (!badTrunc.ok) assert.equal(badTrunc.code, "app-payload-truncated");
 
-  // Positive + Negative 4 (`r5064426017`): AArch64 core passing `core+0x40000` rodata to `host_write`
+  // Positive + Negative 4 (`r5064426017`): AArch64 core passing `core+0x1000000` rodata to `host_write`
   // MUST pass when within `rodata.length` (4 B) and FAIL CLOSED when exceeding `rodata.length` (8 B)
   // or when targeting legacy `core+0x14000`!
-  // adrp x1, +0x40000 (64 pages: immhi=16, immlo=0 -> 0x90000201 -> 01 02 00 90)
+  // adrp x1, +0x1000000 (4096 pages: immhi=0x400, immlo=0 -> 0x90008001 -> 01 80 00 90)
   // mov x0, #1 (20 00 80 d2); mov x2, #4 (82 00 80 d2); bl host_write(2); mov x0, #0; bl host_exit(0)
   const roWrite4 = [
-    0x01, 0x02, 0x00, 0x90, // adrp x1, +0x40000
+    0x01, 0x80, 0x00, 0x90, // adrp x1, +0x1000000
     0x20, 0x00, 0x80, 0xd2, // mov x0, #1
     0x82, 0x00, 0x80, 0xd2, // mov x2, #4
     ...armBl(12, slotOffset(2)),
@@ -210,6 +210,8 @@ test("verifyPinnedTemplateImage enforces pinned template SHA-256 and strict byte
 test("native/app-template-macos.m enforces pinned embedded payload, safe stack return, fsync error checks, audio_ready wake, and live alloc tracking", () => {
   const src = readFileSync(join(process.cwd(), "native/app-template-macos.m"), "utf8");
   assert.ok(src.includes("MTLPixelFormatBGRA8Unorm_sRGB"), "must pin sRGB BGRA8 Metal format");
+  assert.ok(src.includes("#define ZL_CORE_VA_MAX       0x1000000u"), "must set 16 MiB code VA cap");
+  assert.ok(src.includes("#define ZL_RODATA_VA_MAX     0x4000000u"), "must set 64 MiB rodata VA cap");
   assert.ok(src.includes("ZL_GUEST_STACK_SIZE  0x30000u"), "must enforce 192 KiB guarded guest stack");
   assert.ok(src.includes("pthread_attr_setstacksize(&attr, 1024u * 1024u)"), "must give worker >= 1 MiB host stack");
   assert.ok(src.includes("orr x10, x10, #(1 << 24)"), "must enable FPCR.FZ before guest entry");

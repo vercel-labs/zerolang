@@ -1054,6 +1054,12 @@ raises `RLIMIT_FSIZE` from 0 to 64 MiB for that run, and reports
   the access. `r` arms the read-or-write watchpoint, because the processor has no watchpoint that
   trips on a read alone. In a leaf run an offset is a code offset, and in a whole-program run it
   is an image offset, the same coordinate as `fault.offset` and `--source`.
+- `run-leaf` and `trace-leaf` also accept `--peek <addr:len>` (repeatable up to 16 specs, each at
+  most 256 bytes, failing closed with `peek-too-large` and status 2 past 256 bytes),
+  `--stack-words <n>` (`0..64` 64-bit words), and `--stack-bytes <n>` (`16384..67108864` bytes).
+  Peeks are read-only and never fire watchpoints. They capture at the first hardware stop or fault,
+  or before teardown on clean return. Combining `--peek` or `--stack-words` with `--compact` or
+  `--case`/`--cases` exits 2.
 
 | Field | Meaning |
 | --- | --- |
@@ -1079,6 +1085,8 @@ raises `RLIMIT_FSIZE` from 0 to 64 MiB for that run, and reports
 | `hwSlots` | the armed slots in the order they were named: `slot`, `kind` (`execute`, `write`, or `read-write`), `addr`, `len`, the `offset` an execute slot was named by, and `hits` |
 | `hwHits` | every stop a slot took, in order: `slot`, `kind`, `hit`, `rip`, `addr`, `offset`, `dr6`, and `source` (the source JSON of §7 for `offset`, or `null`), or `[]` when there were none |
 | `hwHitsTruncated` | true when a slot stopped more times than `hwHits` names. The count in `hits` is still exact |
+| `peeks` | read-only memory peek results (`addr`, `requested`, `bytesHex`) for `--peek` on `run-leaf` and `trace-leaf`, or `[]` when none were requested |
+| `stackWords` | 64-bit hex stack words captured for `--stack-words` on `run-leaf` and `trace-leaf`, or `[]` when none were requested |
 | `isolation` | `seccomp` and `namespaces`: what the guest actually received |
 | `addresses` | `code`, `input`, and `stackTop`: where the leaf, its input, and its stack were mapped. In a whole-program run `code` is `0x0` and `regions` names the segments |
 | `limits` | the ceilings the helper enforced: `timeoutMs`, `cpuMs`, `rssBytes`, `stdoutCap`, `stderrCap`, `maxCodeBytes`, `maxInputBytes`, `stackBytes` |
@@ -1636,6 +1644,12 @@ refused as `cov-empty-target`.
     `native/app-template-win32.c` (`win32-x86_64`, PE32+), and `native/app-template-macos.m`
     (`darwin-aarch64`, Mach-O 64-bit), sharing the atomic `ZLGPU1` and additive `ZLGPU2`
     validator and deterministic built-in renderer in `native/zl-gpu-v1.h`.
+  - Per-call I/O cap: all three native app templates (`ZL_IO_MAX_BYTES`) and Headless Replay v2
+    (`XPLAT_GUI_V1_LAYOUT.maxIoBytes`, `src/xplat/headless-app.ts`) enforce the same `16 MiB`
+    (`16,777,216` bytes) per-call cap on `host_read` (slot `1`), `host_write` (slot `2`), and
+    `host_audio_write` (slot `41`). Lengths `<= 16 MiB` are accepted without clamping; any length
+    `> 16 MiB` fails closed with `-EINVAL` (`-22`) before guest-buffer validation (`-EFAULT`) after
+    handle validation (`-EBADF`) on `host_read`/`host_write`.
   - Read-only app-bundle asset file access (`host_open` slot `12`, `host_seek` slot `25`,
     `host_read` slot `1`, `host_close` slot `3`, `host_mmap_ro` slot `51` at `-0x340`, and
     `host_mem_free` slot `5`) is implemented identically across all three native templates and
@@ -1684,9 +1698,10 @@ refused as `cov-empty-target`.
     supporting multi-pass 4K framebuffers; `"hardware"` backend scales `64×` target pixels from
     `256 Mi` up to `512 Mi` pixels; `ZLGPU1` remains capped at `16 Mi` pixels). All validation
     remains atomic before any state mutation.
-  - Guest program bytes (`core_code`, `core_rodata`, and placed catalog routines) remain
-    100% zero generated code, verified by SHA-256 inside the 72-byte-header `ZLAPPV1` payload
-    (`src/xplat/app-payload.ts`) before the host template maps code pages `PROT_READ|PROT_EXEC`.
+  - Guest program bytes (`core_code` up to `16 MiB`, `core_rodata` at `core + 0x1000000` up to
+    `64 MiB`, and placed catalog routines) remain 100% zero generated code, verified by SHA-256
+    inside the 72-byte-header `ZLAPPV1` payload (`src/xplat/app-payload.ts`) before the host
+    template maps code pages `PROT_READ|PROT_EXEC`.
   - Compiled host templates are runtime lab equipment (never guest code), built from audited
     source with zero third-party dependencies and zero binaries committed to git via
     `scripts/build-app-templates.ts` (`pnpm run build:app-templates`, supporting `--verify-repro`
@@ -1698,7 +1713,7 @@ refused as `cov-empty-target`.
     by macOS dyld, zeroes its 16 UUID bytes for byte-identical builds, ad-hoc signs the binary with
     `codesign --force --sign -`, and records the final signed digest in the manifest.
   - `patchPinnedAppImage` and `verifyPinnedAppImage` accept only `"elf64"`, `"pe32plus"`, and
-    `"macho64"` (`app-image-bad-format` otherwise), refuse templates above `64 MiB`
+    `"macho64"` (`app-image-bad-format` otherwise), refuse templates above `128 MiB`
     (`app-image-template-too-large`), and refuse a pinned section that overlaps the ELF/Mach-O/PE
     header structures, the ELF program header table or section header table, or `.shstrtab`. For
     `"macho64"`, `patchPinnedMachOAppImage` emits a fresh deterministic `CS_ADHOC`

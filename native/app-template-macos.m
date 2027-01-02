@@ -7,7 +7,7 @@
  * Architecture:
  * - Main thread owns AppKit (NSApplication, NSWindow, CAMetalLayer BGRA8Unorm_sRGB, dialogs).
  * - Dedicated guest worker thread (pthread >= 1 MiB host stack, QOS_CLASS_USER_INTERACTIVE)
- *   maps the fixed `xplat-gui-v1` layout (256 KiB code VA RX, 1 MiB rodata VA R, 16 KiB RO
+ *   maps the fixed `xplat-gui-v1` layout (16 MiB code VA RX, 64 MiB rodata VA R, 16 KiB RO
  *   HostContext[0..63] + HostAppInfo[64..127] + argv/env[128+], 64 KiB RW scratch, 192 KiB
  *   guarded guest stack) and enters the verified AArch64 guest core with FPCR.FZ enabled.
  * - Every enabled host slot (0..46) switches from the 192 KiB guest stack onto the worker's
@@ -41,8 +41,8 @@
 /* ---- Frozen `xplat-gui-v1` and `host-abi-app-v1` wire constants ---- */
 #define ZL_PAGE_SIZE         0x4000u       /* 16 KiB Apple Silicon page */
 #define ZL_TRAMP_VA_SIZE     0x4000u       /* 16 KiB RX trampoline page before core */
-#define ZL_CORE_VA_MAX       0x40000u      /* 256 KiB RX */
-#define ZL_RODATA_VA_MAX     0x100000u     /* 1 MiB R */
+#define ZL_CORE_VA_MAX       0x1000000u    /* 16 MiB RX */
+#define ZL_RODATA_VA_MAX     0x4000000u    /* 64 MiB R */
 #define ZL_CTX_SIZE          0x4000u       /* 16 KiB RO */
 #define ZL_SCRATCH_SIZE      0x10000u      /* 64 KiB RW */
 #define ZL_GUEST_STACK_SIZE  0x30000u      /* 192 KiB RW + guard pages */
@@ -1217,27 +1217,27 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             pthread_exit(NULL);
         }
         case 1: { /* host_read(h, buf, len) */
-            if (a2 > ZL_IO_MAX_BYTES) return ZL_ERR_EINVAL;
-            if (!zl_guest_range_writable(a1, a2)) return ZL_ERR_EFAULT;
             if ((a0 >> 32) != 0ULL) return ZL_ERR_EBADF;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
             int fd = (s && ((s->kind == HK_FILE && s->readable) || (s->kind == HK_STDIO && s->fd == 0))) ? s->fd : -1;
             pthread_mutex_unlock(&g_lock);
             if (fd < 0) return ZL_ERR_EBADF;
+            if (a2 > ZL_IO_MAX_BYTES) return ZL_ERR_EINVAL;
+            if (!zl_guest_range_writable(a1, a2)) return ZL_ERR_EFAULT;
             if (a2 == 0) return 0;
             ssize_t n = read(fd, (void *)(uintptr_t)a1, (size_t)a2);
             return n < 0 ? zl_map_posix_errno(errno) : (int64_t)n;
         }
         case 2: { /* host_write(h, buf, len) */
-            if (a2 > ZL_IO_MAX_BYTES) return ZL_ERR_EINVAL;
-            if (!zl_guest_range_readable(a1, a2)) return ZL_ERR_EFAULT;
             if ((a0 >> 32) != 0ULL) return ZL_ERR_EBADF;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
             int fd = (s && ((s->kind == HK_FILE && s->writable) || (s->kind == HK_STDIO && (s->fd == 1 || s->fd == 2)))) ? s->fd : -1;
             pthread_mutex_unlock(&g_lock);
             if (fd < 0) return ZL_ERR_EBADF;
+            if (a2 > ZL_IO_MAX_BYTES) return ZL_ERR_EINVAL;
+            if (!zl_guest_range_readable(a1, a2)) return ZL_ERR_EFAULT;
             if (a2 == 0) return 0;
             ssize_t n = write(fd, (const void *)(uintptr_t)a1, (size_t)a2);
             return n < 0 ? zl_map_posix_errno(errno) : (int64_t)n;

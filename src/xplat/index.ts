@@ -259,6 +259,9 @@ export {
 } from "./host-abi.ts";
 
 export {
+  MAX_PORTABLE_CORE_INSNS,
+  MAX_PORTABLE_PLACED_SLICE_INSNS,
+  minPossibleInsnCount,
   resolvePortableCpuLevel,
   verifyCore,
   type PortableCpuLevel,

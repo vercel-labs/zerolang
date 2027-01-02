@@ -89,7 +89,9 @@ test("host-abi-app-v1 keeps sealed base v1 digest bit-identical, bounds all 14 s
   }
   assert.equal(HOST_APP_INFO_LAYOUT.baseOffset, 64);
   assert.equal(HOST_APP_INFO_LAYOUT.sizeBytes, 64);
-  assert.equal(XPLAT_GUI_V1_LAYOUT.rodataOffsetFromCore, 0x40000);
+  assert.equal(XPLAT_GUI_V1_LAYOUT.coreCodeMaxBytes, 0x1000000);
+  assert.equal(XPLAT_GUI_V1_LAYOUT.rodataOffsetFromCore, 0x1000000);
+  assert.equal(XPLAT_GUI_V1_LAYOUT.rodataMaxBytes, 0x4000000);
   assert.equal(XPLAT_GUI_V1_LAYOUT.contextHeaderBytes, 128);
 
   // Without app-v1 profile, slot 33 is refused!

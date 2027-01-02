@@ -157,25 +157,25 @@ export function verifyHostShimManifest(repoRoot: string, expected: HostShimManif
  */
 export const PINNED_HOST_SHIM_MANIFEST: HostShimManifest = {
   schema: "zerolang-xplat-shim-manifest-v1",
-  root_sha256: "b2dae3c3abf3f6d93e07cdf5acccdf1d5f77ad5d2797507b85cee3323daa9a59",
+  root_sha256: "0fa612dd91edc323dd82f9b900c7f24ba6c5d8808c2f416b50901a32151021d6",
   shims: [
     {
       os: "linux",
       rel_path: "native/app-template-linux.c",
-      bytes: 100114,
-      sha256: "1132b3f22ef19b8da989be403e6d52f805caa6b38b26475e9850778af05c00b8",
+      bytes: 100146,
+      sha256: "d7067a7e1d1d8c7c1ca46495149609a0111de0e7105c328e05c0b32a90dbb95a",
     },
     {
       os: "macos",
       rel_path: "native/app-template-macos.m",
       bytes: 99882,
-      sha256: "9969b92c8473c5b4ac6f7355114c45e94227e71bfa638f2d9d01b796a32edcfb",
+      sha256: "e76fda19e1cd04b698fdae15015274438a43a6221c5ba647054f0b8ce2a0b3a0",
     },
     {
       os: "win32",
       rel_path: "native/app-template-win32.c",
-      bytes: 94159,
-      sha256: "ee1480aa23ff74e9d85e84343266249e1d1136b61041eb14c169e1df161c3080",
+      bytes: 94510,
+      sha256: "b1b7291bde24a61373db09155275370e154da45c9cea4c633af3557a6af715d3",
     },
   ],
 };

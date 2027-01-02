@@ -52,20 +52,21 @@ export const HOST_CTX_FLAGS = {
 /**
  * Single fixed virtual layout `"xplat-gui-v1"` (16 KiB page aligned on Apple silicon).
  * File backing trims `core_code` and `core_rodata` to used 16 KiB pages while preserving
- * fixed relative `core -> rodata` (`+0x40000`) and trampoline (`-0x400..-0x010`) offsets.
+ * fixed relative `core -> rodata` (`+0x1000000`, 16 MiB) and trampoline (`-0x400..-0x010`) offsets.
  */
 export const XPLAT_GUI_V1_LAYOUT = {
   id: "xplat-gui-v1",
   pageAlignBytes: 0x4000,
   trampolineBytes: 0x400,
   coreCodeOffset: 0x0,
-  coreCodeMaxBytes: 0x40000, // 256 KiB VA span RX
-  rodataOffsetFromCore: 0x40000, // core_base + 0x40000
-  rodataMaxBytes: 0x100000, // 1 MiB VA span R
+  coreCodeMaxBytes: 0x1000000, // 16 MiB VA span RX (stays well within AArch64 b/bl ±128 MiB and x86-64 rel32 ±2 GiB)
+  rodataOffsetFromCore: 0x1000000, // core_base + 0x1000000 (16 MiB)
+  rodataMaxBytes: 0x4000000, // 64 MiB VA span R (matches maxFramebufferBytes and guest alloc budget)
   contextBytes: 0x4000, // 16 KiB RW -> R
   contextHeaderBytes: 128, // HostContext [0..63] + HostAppInfo [64..127]; argv/env at 128+
   scratchBytes: 0x10000, // 64 KiB RW
   maxFramebufferBytes: 64 * 1024 * 1024, // 64 MiB
+  maxIoBytes: 16 * 1024 * 1024, // 16 MiB per-call host_read/host_write/host_audio_write cap (> returns -EINVAL)
   maxTitleBytes: 256,
   maxInputPollBatch: 256,
 } as const;
