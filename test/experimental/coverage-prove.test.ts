@@ -141,6 +141,10 @@ function makeSignedReceipt(opts: {
         }
       : { checked: false, skipped_by_mode: true };
   const proofMode = verdict === "SIDE_CHANNEL_PROVED" ? "side-channel" : "functional";
+  const contractSha256 =
+    verdict === "SIDE_CHANNEL_PROVED" && (opts.target === "linux-x86_64" || opts.target === "linux-aarch64")
+      ? SHA_VC
+      : null;
   const payload: ProofSealPayload = {
     schema: PROOF_RECEIPT_SCHEMA,
     lowering,
@@ -156,7 +160,7 @@ function makeSignedReceipt(opts: {
     rodata_bytes: opts.rodataBytes ?? null,
     ...(opts.rodataPie !== undefined ? { rodata_pie: opts.rodataPie } : {}),
     rodata_sha256: opts.rodataSha256 ?? null,
-    contract_sha256: null,
+    contract_sha256: contractSha256,
     spec_sha256: opts.specSha256,
     hints_sha256: null,
     vc_set_sha256: SHA_VC,
@@ -193,7 +197,7 @@ function makeSignedReceipt(opts: {
     ...(opts.rodataPie !== undefined ? { rodata_pie: opts.rodataPie } : {}),
     rodata_sha256: opts.rodataSha256 ?? null,
     elf_segment_align: null,
-    contract_sha256: null,
+    contract_sha256: contractSha256,
     spec_sha256: opts.specSha256,
     hints_sha256: null,
     vc_set_sha256: SHA_VC,

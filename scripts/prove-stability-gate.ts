@@ -319,7 +319,7 @@ export function buildStabilitySuiteCases(): StabilitySuiteCase[] {
     }
   }
 
-  // IR verifier transfer soundness proofs (24 soundness unsat + 10 negative controls sat)
+  // IR verifier transfer soundness proofs (40 soundness unsat + 21 negative controls sat)
   cases.push({
     kind: "ir-transfer",
     id: "ir-transfer:all-34:z3",

@@ -33,10 +33,10 @@ import {
   type EvidenceFact,
 } from "../../verify/assurance-policy.ts";
 import {
+  buildProofSealPayload,
   extractElf64RoLayoutForSlice,
   verifyProofReceiptSeal,
   verifyReceiptRodataBinding,
-  type ProofSealPayload,
   type SolverProvenance,
   type StandaloneRodataInput,
 } from "./attestation.ts";
@@ -581,7 +581,7 @@ export function receiptToAssuranceInput(
   const parsedAbi = parseNativeAbiAndBindingsFromReceipt(root);
   let sealValid = false;
   if (parsedCc.ok && parsedAbi.ok && subject !== null && pathCoverage !== null && sc !== null && key !== null && key.length > 0) {
-    const sealPayload: ProofSealPayload = {
+    const sealPayload = buildProofSealPayload({
       schema,
       lowering,
       ir_schema: asString(objGet(root, "ir_schema")),
@@ -603,6 +603,7 @@ export function receiptToAssuranceInput(
       contract_sha256: asString(objGet(root, "contract_sha256")),
       spec_sha256: asString(objGet(root, "spec_sha256")) ?? "",
       hints_sha256: asString(objGet(root, "hints_sha256")),
+      bindings_sha256: asString(objGet(root, "bindings_sha256")),
       vc_set_sha256: asString(objGet(root, "vc_set_sha256")) ?? "",
       solved_query_set_sha256: solvedQuerySetSha,
       solver,
@@ -622,8 +623,7 @@ export function receiptToAssuranceInput(
       secondary_solver: parsedCc.secondarySolver,
       secondary_solver_version: parsedCc.secondarySolverVersion,
       crosscheck: parsedCc.crosscheck,
-      bindings_sha256: asString(objGet(root, "bindings_sha256")),
-    };
+    });
     sealValid = verifyProofReceiptSeal(sealPayload, seal, key);
     if (sealValid && opts.rodataVerified !== true) {
       const elfRoLayout = extractElf64RoLayoutForSlice(opts.imageBytes, subject.slice_offset, subject.slice_length);

@@ -540,6 +540,7 @@ test("prove never issues a proof-like receipt without a solver and verify-receip
         contract_sha256: (base["contract_sha256"] as string | null) ?? null,
         spec_sha256: String(base["spec_sha256"]),
         hints_sha256: (base["hints_sha256"] as string | null) ?? null,
+        bindings_sha256: (base["bindings_sha256"] as string | null) ?? null,
         vc_set_sha256: String(base["vc_set_sha256"]),
         solved_query_set_sha256: (base["solved_query_set_sha256"] as string | null) ?? null,
         solver: String(base["solver"]),

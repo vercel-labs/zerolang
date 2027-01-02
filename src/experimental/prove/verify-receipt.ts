@@ -27,6 +27,7 @@ import {
 import { parseHexSource } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import {
+  buildProofSealPayload,
   canonicalizeResolvedBindingsJson,
   verifyProofReceiptSeal,
   type ProofAssumedCalleeSeal,
@@ -35,7 +36,6 @@ import {
   extractElf64RoLayoutForSlice,
   type ProofFpEnvSeal,
   type ProofResolvedBindings,
-  type ProofSealPayload,
   type StandaloneRodataInput,
   verifyReceiptRodataBinding,
 } from "./attestation.ts";
@@ -708,7 +708,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   }
 
   const bindingsSha = asString(objGet(root, "bindings_sha256"));
-  const sealPayload: ProofSealPayload = {
+  const sealPayload = buildProofSealPayload({
     schema,
     lowering,
     ir_schema: asString(objGet(root, "ir_schema")),
@@ -750,7 +750,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     secondary_solver: parsedCc.secondarySolver,
     secondary_solver_version: parsedCc.secondarySolverVersion,
     crosscheck: parsedCc.crosscheck,
-  };
+  });
 
   if (!verifyProofReceiptSeal(sealPayload, sealVal, evaluatorKey)) {
     return fail("verify-receipt-bad-seal", "HMAC-SHA256 seal verification failed (receipt tampered or wrong evaluator key)");
@@ -1508,6 +1508,10 @@ export function verifyCalleeReceiptForComposition(
   if (!parsedAbi.ok) {
     return { ok: false, code: "prove-callee-receipt-invalid", message: parsedAbi.message };
   }
+  const parsedCallerPremises = parseCallerPremisesFromReceipt(root);
+  if (!parsedCallerPremises.ok) {
+    return { ok: false, code: "prove-callee-receipt-invalid", message: parsedCallerPremises.message };
+  }
 
   // Verify HMAC-SHA256 evaluator seal BEFORE trusting any field (including crosscheck, abi, and resolved_bindings).
   let evaluatorKey: string | null = null;
@@ -1530,7 +1534,8 @@ export function verifyCalleeReceiptForComposition(
     };
   }
   const sealVal = asString(objGet(root, "seal"));
-  const sealPayload: ProofSealPayload = {
+  const bindingsSha = asString(objGet(root, "bindings_sha256"));
+  const sealPayload = buildProofSealPayload({
     schema,
     lowering,
     ir_schema: irSchema,
@@ -1552,6 +1557,7 @@ export function verifyCalleeReceiptForComposition(
     contract_sha256: contractSha,
     spec_sha256: specSha,
     hints_sha256: hintsSha,
+    bindings_sha256: bindingsSha,
     vc_set_sha256: vcSetSha,
     solved_query_set_sha256: solvedQuerySetSha,
     solver,
@@ -1565,12 +1571,13 @@ export function verifyCalleeReceiptForComposition(
     path_coverage: pathCoverage,
     threads: threadsSeal,
     assumed_callees: parsedAssumed.callees,
+    caller_premises: parsedCallerPremises.premises,
     assumption_ledger: assumptionLedger,
     solver_provenance: parsedProv.provenance,
     secondary_solver: parsedCc.secondarySolver,
     secondary_solver_version: parsedCc.secondarySolverVersion,
     crosscheck: parsedCc.crosscheck,
-  };
+  });
   if (!verifyProofReceiptSeal(sealPayload, sealVal, evaluatorKey)) {
     return {
       ok: false,
