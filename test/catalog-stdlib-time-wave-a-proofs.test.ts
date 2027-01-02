@@ -11,9 +11,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const TARGETS = [
   { name: "civil_from_days", arch: "arm64" as const, hasHints: true },
-  { name: "civil_from_days", arch: "wasm32" as const, hasHints: false },
+  { name: "civil_from_days", arch: "wasm32" as const, hasHints: true },
   { name: "iso8601_fmt_date", arch: "wasm32" as const, hasHints: false },
-  { name: "iso8601_fmt_offset", arch: "wasm32" as const, hasHints: false },
+  { name: "iso8601_fmt_offset", arch: "wasm32" as const, hasHints: true },
   { name: "iso8601_fmt_time", arch: "wasm32" as const, hasHints: false },
   { name: "tzif_hdr_parse", arch: "wasm32" as const, hasHints: false },
 ] as const;
