@@ -12,12 +12,17 @@
  *
  * Nothing in this module assembles, synthesizes, or rewrites WebAssembly instruction bytes.
  */
-import type { FormatReport, FormatResult } from "../fmt/format.ts";
+import { formatWordField, type FormatReport, type FormatResult } from "../fmt/format.ts";
 import type { LintFinding, LintOutcome, LintReport } from "../lint/lint.ts";
 import type { OffsetCheck, OffsetProblem } from "../lint/offsets.ts";
 import { sliceHex, toHex } from "../verify/bytes.ts";
 import { commentIndex, splitComment } from "../verify/parse-hex.ts";
-import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
+import {
+  parseHexWithMap,
+  wordOrderOfLine,
+  type ByteSourceMap,
+  type SourceLine,
+} from "../verify/source-map.ts";
 import { crossCheckWasmInstructions, crossCheckWasmModule } from "./cross-check.ts";
 import { decodeWasmInstructions, decodeWasmModule, type WasmInsn } from "./decode.ts";
 import { isWasm64Target, isWasmThreadsTarget } from "./targets.ts";
@@ -238,7 +243,10 @@ function renderWasm(
     for (let j = 0; j < entry.span.lines.length; j++) {
       const record = entry.span.lines[j]!;
       if (record.endByte <= record.startByte) continue;
-      const field = toHex(map.bytes.slice(record.startByte, record.endByte));
+      const field = formatWordField(
+        map.bytes.slice(record.startByte, record.endByte),
+        wordOrderOfLine(map, record.line),
+      );
       fields.set(record.line, field);
       if (annotationOf(record).length > 0) {
         const width = at(origin + record.startByte).length + 2 + field.length;
@@ -361,14 +369,21 @@ export function formatWasmSource(
   threads: boolean = false,
   forcedOrigin: number | null = null,
   features: WasmFeatureSet = EMPTY_WASM_FEATURES,
+  noDecode: boolean = false,
 ): FormatResult {
   const normFeatures = normalizeWasmFeatures(features);
-  const decoded = decodeWasmSpans(map, allowSimd, memory64, threads, normFeatures);
-  if (decoded.ok === false) {
-    return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
+  let spans: WasmDecodedSpan[];
+  if (noDecode) {
+    spans = codeSpans(map).map((span) => ({ span, mode: "insns" as const, insns: [] }));
+  } else {
+    const decoded = decodeWasmSpans(map, allowSimd, memory64, threads, normFeatures);
+    if (decoded.ok === false) {
+      return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
+    }
+    spans = decoded.spans;
   }
 
-  const first = renderWasm(decoded.spans, map, maxOutputChars, forcedOrigin);
+  const first = renderWasm(spans, map, maxOutputChars, forcedOrigin);
   if (first.ok === false) {
     return first;
   }
@@ -396,8 +411,14 @@ export function formatWasmSource(
     };
   }
 
-  const redecoded = decodeWasmSpans(reparsed.map, allowSimd, memory64, threads, normFeatures);
-  const secondRes = redecoded.ok ? renderWasm(redecoded.spans, reparsed.map, maxOutputChars, forcedOrigin) : null;
+  let secondRes: { ok: true; text: string; report: FormatReport } | { ok: false; code: string; message: string; line: number | null } | null = null;
+  if (noDecode) {
+    const reSpans = codeSpans(reparsed.map).map((span) => ({ span, mode: "insns" as const, insns: [] }));
+    secondRes = renderWasm(reSpans, reparsed.map, maxOutputChars, forcedOrigin);
+  } else {
+    const redecoded = decodeWasmSpans(reparsed.map, allowSimd, memory64, threads, normFeatures);
+    secondRes = redecoded.ok ? renderWasm(redecoded.spans, reparsed.map, maxOutputChars, forcedOrigin) : null;
+  }
   if (secondRes !== null && secondRes.ok === false) {
     return secondRes;
   }
@@ -1408,6 +1429,7 @@ export function lintWasmSource(
     instructions: totalInstructions,
     problems,
     advisories,
+    advisories_truncated: advisoriesCapped ? true : undefined,
     codes,
   };
   return { ok: true, report };

@@ -26,7 +26,7 @@ import type { ForeignAbiVerifyContext } from "../verify/domain.ts";
 import type { JumpTableContext } from "../verify/jump-tables.ts";
 import { maxRequiredCpuLevel, type CpuLevel } from "../verify/isa-policy.ts";
 import { buildSymbolSubjectAndProvenance, type ResolvedElfSymbol } from "../foreign/elf-symbols.ts";
-import type { ForeignAbiId, ForeignSignatureId } from "../foreign/abi.ts";
+import { isGuestExecForeignSignature, type ForeignAbiId, type ForeignSignatureId } from "../foreign/abi.ts";
 import type { ElfSymbolProvenance, ForeignSymbolSubject } from "../foreign/subject.ts";
 import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
 import {
@@ -869,6 +869,15 @@ export function runGuest(req: GuestRequest): RunReply {
     let foreignAbiCtx: ForeignAbiVerifyContext | null = null;
     if (req.foreign !== undefined) {
       const f = req.foreign;
+      if (!isGuestExecForeignSignature(f.signatureId)) {
+        return {
+          run: emptyRun(),
+          error: "unsupported-foreign-signature",
+          detail: `foreign signature "${f.signatureId}" requires multiple/writable buffers and is not supported by single-stdin guest-exec leaf runs`,
+          verified: false,
+          verification: null,
+        };
+      }
       const recomputed = buildSymbolSubjectAndProvenance(f.resolvedSymbol, {
         profileId: profile.id,
         abiId: f.abiId,
@@ -944,8 +953,17 @@ export function runGuest(req: GuestRequest): RunReply {
         verification: null,
       };
     }
+    if (req.foreign !== undefined && !isGuestExecForeignSignature(req.foreign.signatureId)) {
+      return {
+        run: emptyRun(),
+        error: "unsupported-foreign-signature",
+        detail: `foreign signature "${req.foreign.signatureId}" requires multiple/writable buffers and is not supported by single-stdin arm64-emu leaf runs`,
+        verified: false,
+        verification: null,
+      };
+    }
     const emuForeign =
-      req.foreign !== undefined
+      req.foreign !== undefined && isGuestExecForeignSignature(req.foreign.signatureId)
         ? {
             abiId: (req.foreign.abiId === "zerolang-leaf-v1" ? "aapcs64" : req.foreign.abiId) as
               | "aapcs64"

@@ -380,10 +380,13 @@
       "files": {
         "intent.md": "sha256:0208a295cb3a577c886512c3ee02d0595621854cf45cb32ec44bd5e88dd703f4",
         "wasm32/code.hex": "sha256:b6630566006deb037585eafddeef91828d92d8d738800629f4624066bde5504d",
+        "wasm32/proof.json": "sha256:4e5ea06f8ec0df4a1f9c0cab0c10e1e06ed56168a878129da6400d2f735c3192",
+        "wasm32/spec.json": "sha256:f63fa50dcd9f03ce936e15f1328c6197c660bed81831182385ec8a2c147529da",
         "wasm32/tests/public.json": "sha256:11a5bc610fe727c6781780093f7a06ae8d5d210f600e85260ff61a9f60ec0cf2"
       },
-      "bundle_digest": "sha256:7d82a4b78a34fca2f496d714a8befbe23fa736be1b9ff3c2bf26f1df0afaea5d",
-      "tests_digest": "sha256:062fb77e94b25d7e733f62696bd63f038c9c5c67e5f0ca3ef67f0442cf1ef3e4"
+      "bundle_digest": "sha256:4a0b4832e60341a8a9bee81518eb5c199d35457daa7398626e147e6cfa4291b9",
+      "tests_digest": "sha256:062fb77e94b25d7e733f62696bd63f038c9c5c67e5f0ca3ef67f0442cf1ef3e4",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32, lifting img/rgbe_to_rgb16_exp to 3/3 = 100%): rc in {-1, 0}, universal e==0 -> (0,0,0) witness over all 2^24 RGB and all exp_bias, universal unit-shift (e=120, exp_bias=128) -> (r0,g0,b0) witness over all 2^24 RGB via 0x81/0x174 cutpoints, and loop termination."
     }
   }
 }

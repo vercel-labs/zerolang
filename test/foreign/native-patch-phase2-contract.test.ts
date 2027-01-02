@@ -926,7 +926,7 @@ test("Phase 2.1 security: oversized original symbol fails closed within budget (
   try {
     const simpleNew = [0x48, 0x8d, 0x04, 0x7f, 0xc3];
 
-    // 1. Over byte cap: 256 KiB original symbol (> 16 KiB MAX_ORIG_CONTRACT_DECODE_BYTES)
+    // 1. Over byte cap: 256 KiB original symbol (> 128 KiB MAX_ORIG_CONTRACT_DECODE_BYTES)
     //    must fail closed quickly with patch-orig-too-large (no multi-million allocation).
     const hugeSize = 262_144;
     const hugeOrig = new Array<number>(hugeSize).fill(0x90);
@@ -948,9 +948,26 @@ test("Phase 2.1 security: oversized original symbol fails closed within budget (
     assert.equal((JSON.parse(rHuge.stdout) as { code: string }).code, "patch-orig-too-large");
     assert.ok(elapsedMs < 5000, `expected fast fail-closed on 256 KiB symbol, took ${elapsedMs.toFixed(1)} ms`);
 
-    // 2. Over instruction-count cap: 5,000 1-byte NOPs + ret = 5,001 B (<= 16 KiB byte cap,
-    //    but > 4,096 MAX_ORIG_CONTRACT_DECODE_INSNS) -> refused in BOTH check & apply!
-    const manyInsnLen = 5_001;
+    // 1b. Within raised 128 KiB / 32,768-insn cap: 20 KiB original (using 5-byte NOPs = ~4,096 insns)
+    //     that previously exceeded the 16 KiB cap now succeeds!
+    const medOrig: number[] = [];
+    for (let i = 0; i < 4000; i++) medOrig.push(0x0f, 0x1f, 0x44, 0x00, 0x00); // 5B NOP * 4000 = 20,000 B
+    medOrig.push(0xc3);
+    const medElf = buildElfWithSymbol({ machine: 62, name: "med_fn", binding: "global", bytes: medOrig });
+    const medPath = join(dir, "med.elf");
+    writeFileSync(medPath, medElf);
+    const rMedChk = runCli([
+      "native-patch-check", "--elf", medPath, "--symbol", "med_fn",
+      "--hex", bytesToHexLower(simpleNew),
+      "--clobber-basis", "stb-global-sysv-c-abi",
+      "--extra-clobbers", "rax",
+      "--clobber-justification", "20 KiB original within raised 128 KiB empirical decode cap",
+    ]);
+    assert.equal(rMedChk.status, 0, rMedChk.stdout + rMedChk.stderr);
+
+    // 2. Over instruction-count cap: 33,000 1-byte NOPs + ret = 33,001 B (<= 128 KiB byte cap,
+    //    but > 32,768 MAX_ORIG_CONTRACT_DECODE_INSNS) -> refused in BOTH check & apply!
+    const manyInsnLen = 33_001;
     const manyInsnOrig = new Array<number>(manyInsnLen).fill(0x90);
     manyInsnOrig[manyInsnLen - 1] = 0xc3;
     const manyElf = buildElfWithSymbol({ machine: 62, name: "many_insns_fn", binding: "global", bytes: manyInsnOrig });

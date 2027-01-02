@@ -161,9 +161,9 @@ test("CLI: verify-wasm-leaf --max-func-bytes raises cap cleanly without poisonin
   const dir = mkdtempSync(join(tmpdir(), "zerolang-wasm-maxfunc-"));
   const cacheDir = join(dir, "cache");
   try {
-    // Build a valid >8 KiB WASM leaf body (9000 nop bytes + i32.const 7 + end) with bounded 1-page memory.
+    // Build a valid >64 KiB WASM leaf body (70000 nop bytes + i32.const 7 + end) with bounded 1-page memory.
     const body: number[] = [0x00]; // 0 locals
-    for (let i = 0; i < 9000; i++) body.push(0x01); // nop
+    for (let i = 0; i < 70000; i++) body.push(0x01); // nop
     body.push(0x41, 0x07, 0x0b); // i32.const 7; end
     const encodeUleb = (v: number): number[] => {
       const out: number[] = [];
@@ -186,13 +186,13 @@ test("CLI: verify-wasm-leaf --max-func-bytes raises cap cleanly without poisonin
     const wasmPath = join(dir, "big_leaf.wasm");
     writeFileSync(wasmPath, wasmBytes);
 
-    // 1. Default strict run refuses >8 KiB body with capacity-overflow.
+    // 1. Default strict run refuses >64 KiB body with capacity-overflow.
     const strict1 = runCli(["verify-wasm-leaf", "--wasm", wasmPath, "--target", "wasm32-wasi"]);
     assert.equal(strict1.status, 1, strict1.stderr + strict1.stdout);
     assert.equal((JSON.parse(strict1.stdout) as { code: string }).code, "capacity-overflow");
 
-    // 2. --max-func-bytes 16384 accepts it cleanly AND does not poison --cache-dir for strict runs.
-    const raised = runCli(["verify-wasm-leaf", "--wasm", wasmPath, "--target", "wasm32-wasi", "--max-func-bytes", "16384", "--cache-dir", cacheDir]);
+    // 2. --max-func-bytes 131072 accepts it cleanly AND does not poison --cache-dir for strict runs.
+    const raised = runCli(["verify-wasm-leaf", "--wasm", wasmPath, "--target", "wasm32-wasi", "--max-func-bytes", "131072", "--cache-dir", cacheDir]);
     assert.equal(raised.status, 0, raised.stderr + raised.stdout);
     assert.equal((JSON.parse(raised.stdout) as { ok: boolean }).ok, true);
 

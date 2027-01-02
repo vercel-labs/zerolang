@@ -264,17 +264,17 @@ profile unless `--profile` names one.
 
 | Target | Profile | Function slot | SIMD | Imports | Memory ceiling |
 | --- | --- | ---: | --- | --- | --- |
-| `wasm32-core` | `zerolang-wasm32-leaf-v1` | <Num>256</Num> B | no | none | 1 page, <Num>65536</Num> B |
-| `wasm32-core` | `zerolang-wasm32-simd-v1` | <Num>8192</Num> B | yes | none | 16 pages, <Num>1048576</Num> B |
-| `wasm32-wasi` | `zerolang-wasm32-wasi-v1` | <Num>8192</Num> B | yes | `wasi_snapshot_preview1` | 256 pages, <Num>16777216</Num> B |
-| `wasm32-browser` | `zerolang-wasm32-browser-v1` | <Num>8192</Num> B | yes | none | 256 pages, <Num>16777216</Num> B |
-| `wasm64-core` | `zerolang-wasm64-leaf-v1` | <Num>256</Num> B | no | none | 1 page, <Num>65536</Num> B (`memory64`) |
-| `wasm64-core` | `zerolang-wasm64-simd-v1` | <Num>8192</Num> B | yes | none | 16 pages, <Num>1048576</Num> B (`memory64`) |
-| `wasm64-browser` | `zerolang-wasm64-browser-v1` | <Num>8192</Num> B | yes | none | 65,536 pages, 4 GiB (`memory64`) |
-| `wasm32-core-threads` | `zerolang-wasm32-threads-v1` | <Num>8192</Num> B | yes | optional shared `env.memory` | 16 pages, <Num>1048576</Num> B (`0x01`/`0x03`) |
-| `wasm32-browser-threads` | `zerolang-wasm32-browser-threads-v1` | <Num>8192</Num> B | yes | optional shared `env.memory` | 256 pages, <Num>16777216</Num> B (shared `0x03` required) |
-| `wasm64-core-threads` | `zerolang-wasm64-threads-v1` | <Num>8192</Num> B | yes | optional shared `env.memory` | 16 pages, <Num>1048576</Num> B (`0x05`/`0x07`) |
-| `wasm64-browser-threads` | `zerolang-wasm64-browser-threads-v1` | <Num>8192</Num> B | yes | optional shared `env.memory` | 65,536 pages, 4 GiB (shared `0x07` required) |
+| `wasm32-core` | `zerolang-wasm32-leaf-v1` | <Num>4096</Num> B | no | none | 1 page, <Num>65536</Num> B |
+| `wasm32-core` | `zerolang-wasm32-simd-v1` | <Num>65536</Num> B | yes | none | 16 pages, <Num>1048576</Num> B |
+| `wasm32-wasi` | `zerolang-wasm32-wasi-v1` | <Num>65536</Num> B | yes | `wasi_snapshot_preview1` | 256 pages, <Num>16777216</Num> B |
+| `wasm32-browser` | `zerolang-wasm32-browser-v1` | <Num>65536</Num> B | yes | none | 256 pages, <Num>16777216</Num> B |
+| `wasm64-core` | `zerolang-wasm64-leaf-v1` | <Num>4096</Num> B | no | none | 1 page, <Num>65536</Num> B (`memory64`) |
+| `wasm64-core` | `zerolang-wasm64-simd-v1` | <Num>65536</Num> B | yes | none | 16 pages, <Num>1048576</Num> B (`memory64`) |
+| `wasm64-browser` | `zerolang-wasm64-browser-v1` | <Num>65536</Num> B | yes | none | 262,144 pages, 16 GiB (`memory64`) |
+| `wasm32-core-threads` | `zerolang-wasm32-threads-v1` | <Num>65536</Num> B | yes | optional shared `env.memory` | 16 pages, <Num>1048576</Num> B (`0x01`/`0x03`) |
+| `wasm32-browser-threads` | `zerolang-wasm32-browser-threads-v1` | <Num>65536</Num> B | yes | optional shared `env.memory` | 256 pages, <Num>16777216</Num> B (shared `0x03` required) |
+| `wasm64-core-threads` | `zerolang-wasm64-threads-v1` | <Num>65536</Num> B | yes | optional shared `env.memory` | 16 pages, <Num>1048576</Num> B (`0x05`/`0x07`) |
+| `wasm64-browser-threads` | `zerolang-wasm64-browser-threads-v1` | <Num>65536</Num> B | yes | optional shared `env.memory` | 262,144 pages, 16 GiB (shared `0x07` required) |
 
 Every profile requires an explicit `max` on every memory and caps a module at
 <Num>1048576</Num> bytes. `--require-padded` also requires every section length and every function

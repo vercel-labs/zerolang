@@ -113,7 +113,7 @@ function readWordOrderHeader(annotation: string): { kind: "none" } | { kind: "se
     return { kind: "none" };
   }
   const value = colon < 0 ? "" : annotation.slice(colon + 1).trim().toLowerCase();
-  if (value === "bytes" || value === "le32") {
+  if (value === "bytes" || value === "le16" || value === "le32" || value === "le64") {
     return { kind: "set", value };
   }
   return { kind: "bad", value };
@@ -124,8 +124,8 @@ function parseWasmHexWithPlaceholders(text: string): PlaceholderParseResult {
   const bodies: string[] = [];
   const annotations: string[] = [];
   const cleanLines: string[] = [];
-  let wordOrder: string = "bytes";
-  let wordOrderLine = 0;
+  let nonByteOrder: string | null = null;
+  let nonByteOrderLine = 0;
 
   for (let i = 0; i < rawLines.length; i++) {
     const clean = withoutCarriageReturn(rawLines[i] as string);
@@ -147,29 +147,20 @@ function parseWasmHexWithPlaceholders(text: string): PlaceholderParseResult {
         ),
       };
     }
-    if (wordOrderLine !== 0 && wordOrder !== wo.value) {
-      return {
-        ok: false,
-        error: makeLineError(
-          "bad-word-order",
-          i + 1,
-          wo.value,
-          `the source declares ${wo.value}, but line ${String(wordOrderLine)} already declares ${wordOrder}`,
-        ),
-      };
+    if (wo.value !== "bytes" && nonByteOrder === null) {
+      nonByteOrder = wo.value;
+      nonByteOrderLine = i + 1;
     }
-    wordOrder = wo.value;
-    if (wordOrderLine === 0) wordOrderLine = i + 1;
   }
 
-  if (wordOrder !== "bytes") {
+  if (nonByteOrder !== null) {
     return {
       ok: false,
       error: makeLineError(
         "bad-word-order",
-        wordOrderLine,
-        wordOrder,
-        `wasm --fix-sizes requires byte word-order, got "${wordOrder}"`,
+        nonByteOrderLine,
+        nonByteOrder,
+        `wasm --fix-sizes requires byte word-order, got "${nonByteOrder}"`,
       ),
     };
   }
@@ -210,7 +201,7 @@ function parseWasmHexWithPlaceholders(text: string): PlaceholderParseResult {
     let rulerOffset: number | null = null;
     let hasPlaceholderRuler = false;
     const colon = body.indexOf(":");
-    if (colon >= 0 && colon <= 8) {
+    if (colon >= 0 && colon <= 18) {
       const head = body.slice(0, colon).trim();
       if (head.length > 0 && /^\?+$/.test(head)) {
         hasRuler = true;
@@ -218,11 +209,15 @@ function parseWasmHexWithPlaceholders(text: string): PlaceholderParseResult {
         body = body.slice(colon + 1).trim();
       } else {
         const digits = head.startsWith("0x") ? head.slice(2) : head;
-        if (digits.length === 0 || /^[0-9a-fA-F]+$/.test(digits) === false) {
+        if (digits.length === 0 || digits.length > 16 || /^[0-9a-fA-F]+$/.test(digits) === false) {
+          return { ok: false, error: makeLineError("bad-offset", lineNumber, head, head) };
+        }
+        const offsetVal = parseInt(digits, 16);
+        if (!Number.isSafeInteger(offsetVal)) {
           return { ok: false, error: makeLineError("bad-offset", lineNumber, head, head) };
         }
         hasRuler = true;
-        rulerOffset = parseInt(digits, 16);
+        rulerOffset = offsetVal;
         body = body.slice(colon + 1).trim();
       }
     }

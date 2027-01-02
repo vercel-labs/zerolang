@@ -43,10 +43,10 @@ import {
 
 export const INSPECT_ELF_SCHEMA = "zerolang-inspect-elf-v1";
 export const DEFAULT_INSPECT_MAX_SYMBOLS = 64;
-export const MAX_INSPECT_SYMBOLS = 512;
+export const MAX_INSPECT_SYMBOLS = 4096;
 export const DEFAULT_INSPECT_MAX_LEAF_BYTES = 4096;
-export const MAX_INSPECT_LEAF_BYTES = 65536;
-const MAX_IMPORTED_SYMBOLS_REPORTED = 256;
+export const MAX_INSPECT_LEAF_BYTES = 131072;
+const MAX_IMPORTED_SYMBOLS_REPORTED = 1024;
 
 export type InspectBinaryClass = "dynamic-pie" | "dynamic-exec" | "static-pie" | "static-exec";
 export type InspectRecommendedElfMode = "dynamic-pie" | "static-pie" | "strict";

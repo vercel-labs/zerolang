@@ -1144,6 +1144,7 @@ test("regression: many-counter many-exit loop refinement shares exit-guard work 
     profile: WASM32_BROWSER_PROFILE,
     assumeLeafAbi: false,
     skipOracle: true,
+    workBudget: { remaining: 250_000 },
   });
   const multiMs = performance.now() - tMulti0;
   assert.equal(multiRes.ok, false);

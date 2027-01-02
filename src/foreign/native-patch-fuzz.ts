@@ -35,7 +35,7 @@ import { buildCfg } from "../verify/cfg.ts";
 import { profileById } from "../verify/index.ts";
 import { arm64ProfileById } from "../verify/isa-arm64.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
-import { foreignAbiSpecFor, isForeignAbiId, type ForeignAbiSpec } from "./abi.ts";
+import { foreignAbiSpecFor, isForeignAbiId, isGuestExecForeignSignature, type ForeignAbiSpec } from "./abi.ts";
 import {
   buildSymbolSubjectAndProvenance,
   parseForeignElf,
@@ -1002,6 +1002,12 @@ export function runNativePatchFuzz(
     return failEarly(acValidated.code, acValidated.message);
   }
   const argContract = acValidated.contract;
+  if (argContract.kind !== "opaque-ints" && !isGuestExecForeignSignature(argContract.kind)) {
+    return failEarly(
+      "fuzz-unsupported-convention",
+      `arg_contract "${argContract.kind}" is a multi-buffer/writable preset not yet synthesized by native-patch-fuzz`,
+    );
+  }
   if (argContract.kind === "bytes-slice-to-u64" && abiSpec.argRegs.length < 3) {
     return failEarly(
       "fuzz-unsupported-convention",

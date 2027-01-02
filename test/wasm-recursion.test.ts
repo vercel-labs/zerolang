@@ -466,7 +466,7 @@ test("bounded recursion fails closed on branching multiplicity, loop recursion, 
   });
   const rComp = verifyWasmModuleLeaf(composedOv, {
     profile: WASM32_LEAF_PROFILE,
-    recursion: { measureParam: 0, maxDepth: 10 },
+    recursion: { measureParam: 0, maxDepth: 35 },
   });
   assert.equal(rComp.ok, false);
   assert.equal(rComp.code, "call-depth-exceeded");
@@ -1178,10 +1178,10 @@ test("security review regressions (4 findings): tail calls in recursion, memory.
 });
 
 test("security review rescan regressions (2 medium findings): block-arity / br_table CPU DoS and non-table ref.func escapes", () => {
-  // Finding 1a: multi-value block signature arity (200 results > profile.maxStackDepth) fails closed upfront
+  // Finding 1a: multi-value block signature arity (300 results > profile.maxStackDepth = 256) fails closed upfront
   // even when the function body itself is tiny (< 40 bytes, well below maxSlotBytes)!
   const manyResults: number[] = [];
-  for (let i = 0; i < 200; i++) manyResults.push(I32);
+  for (let i = 0; i < 300; i++) manyResults.push(I32);
   const bigBlockBody: number[] = [
     0x02, 0x01, // block (type 1: () -> 200 x i32)
     0x00,       // unreachable (polymorphic, satisfies 200 results in 1 byte!)
@@ -1204,12 +1204,12 @@ test("security review rescan regressions (2 medium findings): block-arity / br_t
   assert.equal(rBigBlock.ok, false, "block signature exceeding profile.maxStackDepth MUST fail closed");
   assert.equal(rBigBlock.code, "stack-depth-exceeded");
 
-  // Finding 1b: small module (well under WASI maxSlotBytes) with br_table repeating the same target
-  // 2,500 times into a 60-result block with 60 locals charges workBudget (2500 * 121 > 250k) and fails closed fast.
+  // Finding 1b: small module (well under WASI maxSlotBytes = 64 KiB) with br_table repeating the same target
+  // 35,000 times into a 60-result block with 60 locals charges workBudget (35000 * 121 > 4,000,000) and fails closed fast.
   const res60: number[] = [];
   for (let i = 0; i < 60; i++) res60.push(I32);
   const repeatedTargets: number[] = [];
-  for (let i = 0; i < 2500; i++) repeatedTargets.push(0x00);
+  for (let i = 0; i < 35000; i++) repeatedTargets.push(0x00);
   const brTabBody: number[] = [
     0x02, 0x01, // block (type 1: () -> 60 x i32)
     ...res60.flatMap(() => [0x41, 0x00]),
@@ -1343,13 +1343,13 @@ test("security review regression: large dead-call cyclic SCC builds and shares S
 });
 
 test("security review regression: many tiny acyclic functions sharing a wide result signature hit preflight work budget quickly", () => {
-  // 600 tiny acyclic functions (`unreachable`, 1 byte each) all sharing one 1,000-result signature
-  // (`600 * 1,000 = 600,000 > MAX_MODULE_VERIFY_WORK = 250,000`) MUST fail closed in preflight
+  // 4,500 tiny acyclic functions (`unreachable`, 1 byte each) all sharing one 1,000-result signature
+  // (`4,500 * 1,000 = 4,500,000 > MAX_MODULE_VERIFY_WORK = 4,000,000`) MUST fail closed in preflight
   // with `wasm-verify-budget` before per-function verification runs.
   const wideResults: number[] = [];
   for (let i = 0; i < 1000; i++) wideResults.push(I32);
   const funcs: FnDef[] = [];
-  for (let i = 0; i < 600; i++) {
+  for (let i = 0; i < 4500; i++) {
     funcs.push({
       typeIdx: 0,
       exportName: `f${String(i)}`,
@@ -1365,21 +1365,21 @@ test("security review regression: many tiny acyclic functions sharing a wide res
     profile: WASM32_WASI_PROFILE,
   });
   const elapsedMs = Date.now() - t0;
-  assert.equal(res.ok, false, "600 tiny acyclic functions sharing a 1,000-result signature MUST fail closed");
+  assert.equal(res.ok, false, "4,500 tiny acyclic functions sharing a 1,000-result signature MUST fail closed");
   assert.equal(res.code, "wasm-verify-budget", `expected wasm-verify-budget, got ${res.code}: ${res.message}`);
   assert.ok(elapsedMs < 2000, `wide shared-signature acyclic refusal took too long (${String(elapsedMs)}ms)`);
 });
 
 test("security review regression: repeated constant-slot call_indirect with dead self-edges charges shared budget and memoizes target sets", () => {
   // Build a module with:
-  //   - 200 tiny cyclic functions (each has a dead self-call `return 0; call self`), all placed in
+  //   - 400 tiny cyclic functions (each has a dead self-call `return 0; call self`), all placed in
   //     an immutable funcref table under shared signature `(i32) -> i32`.
-  //   - 10 caller functions that each perform 300 repeated constant-slot `call_indirect` calls
-  //     (passing `0` as measure) after a guard, totaling 3,000 indirect sites * 200 targets = 600,000
-  //     target visits (> MAX_MODULE_VERIFY_WORK = 250,000).
+  //   - 25 caller functions that each perform 450 repeated constant-slot `call_indirect` calls
+  //     (passing `0` as measure) after a guard, totaling 11,250 indirect sites * 400 targets = 4,500,000
+  //     target visits (> MAX_MODULE_VERIFY_WORK = 4,000,000).
   // Without target-set memoization + budget charging in recursion analysis, this explodes before
   // body verification runs; with the fix, it must fail closed with `wasm-verify-budget` quickly.
-  const cyclicCount = 200;
+  const cyclicCount = 400;
   const funcs: FnDef[] = [];
   const tableIndices: number[] = [];
   for (let i = 0; i < cyclicCount; i++) {
@@ -1393,9 +1393,9 @@ test("security review regression: repeated constant-slot call_indirect with dead
       ],
     });
   }
-  // Each caller invokes `call_indirect (type 0, table 0)` 300 times in a sequence (passing i32.const 0).
+  // Each caller invokes `call_indirect (type 0, table 0)` 450 times in a sequence (passing i32.const 0).
   const callerBody: number[] = [];
-  for (let r = 0; r < 300; r++) {
+  for (let r = 0; r < 450; r++) {
     callerBody.push(
       0x41, 0x00,           // arg0 = 0 (within [0, 8])
       0x41, 0x00,           // table slot = 0
@@ -1404,7 +1404,7 @@ test("security review regression: repeated constant-slot call_indirect with dead
     );
   }
   callerBody.push(0x41, 0x00); // return 0
-  for (let c = 0; c < 10; c++) {
+  for (let c = 0; c < 25; c++) {
     funcs.push({
       typeIdx: 0,
       exportName: `caller_${String(c)}`,
@@ -1428,19 +1428,19 @@ test("security review regression: repeated constant-slot call_indirect with dead
 });
 
 test("security review regression: high-arity direct and indirect calls inside recursion analyses charge params+results to shared budget", () => {
-  // Valid Wasm helper signature with 100 params -> 100 results (within maxStackDepth = 128 so preflight
-  // passes, while chaining 400 calls across 4 cyclic functions creates 4 * 400 * 200 = 320,000 > 250,000
+  // Valid Wasm helper signature with 500 params -> 500 results (within maxStackDepth = 1024 so preflight
+  // passes, while chaining 400 calls across 11 cyclic functions creates 11 * 400 * 1000 = 4,400,000 > 4,000,000
   // abstract-stack param/result operations in recursion analyses).
-  const arity = 100;
+  const arity = 500;
   const wideTypes: number[] = [];
   for (let i = 0; i < arity; i++) wideTypes.push(I32);
 
-  // Helper body (type 1: 100 x i32 -> 100 x i32): pushes its 100 params straight back as results.
+  // Helper body (type 1: 500 x i32 -> 500 x i32): pushes its 500 params straight back as results.
   const wideHelperBody: number[] = [];
   for (let i = 0; i < arity; i++) wideHelperBody.push(0x20, ...uleb(i));
 
-  // Direct-call case: 4 cyclic functions each push 100 zeros, chain 400 direct `call 0` instructions,
-  // drop the 100 results, and end with a guarded self-call.
+  // Direct-call case: 11 cyclic functions each push 500 zeros, chain 400 direct `call 0` instructions,
+  // drop the 500 results, and end with a guarded self-call.
   const buildChainBody = (selfIdx: number, indirect: boolean): number[] => {
     const body: number[] = [
       // Entry guard: if (param0 > 8) return 0; if (param0 == 0) return 0;
@@ -1455,7 +1455,7 @@ test("security review regression: high-arity direct and indirect calls inside re
         body.push(0x10, 0x00); // call 0 (wideHelper)
       }
     }
-    for (let i = 0; i < arity; i++) body.push(0x1a); // drop 100 results
+    for (let i = 0; i < arity; i++) body.push(0x1a); // drop 500 results
     body.push(0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, ...uleb(selfIdx)); // call self(n - 1)
     return body;
   };
@@ -1465,7 +1465,7 @@ test("security review regression: high-arity direct and indirect calls inside re
     ["high-arity indirect calls", true],
   ] as const) {
     const funcs: FnDef[] = [{ typeIdx: 1, body: wideHelperBody }];
-    for (let f = 0; f < 4; f++) {
+    for (let f = 0; f < 11; f++) {
       funcs.push({
         typeIdx: 0,
         exportName: `rec_${String(f)}`,

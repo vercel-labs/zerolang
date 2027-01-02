@@ -46,9 +46,9 @@ part of the binary that produces them.
 | `empty-input` | <Num>1</Num> | The input holds no bytes |
 | `bad-hex` | <Num>1</Num> | A token is not hex, or a `--leaf` value is not hex bytes |
 | `odd-digit` | <Num>1</Num> | A token has an odd number of hex digits |
-| `bad-offset` | <Num>1</Num> | A line ruler such as `0000:` is not hex |
-| `bad-word` | <Num>1</Num> | A token in a source declaring `word-order: le32` is neither a 2-digit byte nor an 8-digit word |
-| `bad-word-order` | <Num>1</Num> | A `word-order:` comment names an unknown order, or two comments declare different orders |
+| `bad-offset` | <Num>1</Num> | A line ruler such as `0000:` or `0x100004000:` is not valid hex, exceeds 16 hex digits, or exceeds `Number.MAX_SAFE_INTEGER` |
+| `bad-word` | <Num>1</Num> | A token in a source under `word-order: le16`, `le32`, or `le64` is neither a 2-digit byte nor a full-width word (`4`, `8`, or `16` hex digits respectively) |
+| `bad-word-order` | <Num>1</Num> | A `word-order:` comment names an unknown order (accepted: `bytes`, `le16`, `le32`, `le64`) |
 
 ## Decoding and the allowlist
 
@@ -354,6 +354,13 @@ also carries the names that exist in `available`.
 | --- | --- | --- |
 | `skills-not-found` | <Num>1</Num> | No skills directory holds a `SKILL.md`, `ZEROLANG_SKILLS_DIR` included |
 | `skill-unknown` | <Num>1</Num> | `skills get` or `skills path` names a skill the directory does not hold |
+
+## Cross-platform (`xplat`)
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `xplat-unknown-layout` | <Num>1</Num> | `--layout` or `layout` names an unsupported portable layout (expected `xplat-112k-v1` or `xplat-large-v1`) |
+| `core-stack-probe-missing` | <Num>1</Num> | An opt-in stack ceiling above 192 KiB (or `requireStackProbe: true`) allocates or accesses more than 4 KiB of stack without sequential 4 KiB page-touching probes |
 
 ## Usage
 

@@ -170,6 +170,7 @@ const BOOLEAN_FLAGS: readonly string[] = [
   "--all",
   "--check",
   "--fix-sizes",
+  "--no-decode",
   "--full",
   "--require-guard-gaps",
   "--require-namespaces",

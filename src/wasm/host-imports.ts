@@ -412,7 +412,7 @@ function readAddrFromArg(v: WasmValue, isMemory64: boolean): number | null {
   }
   const hi = v.b >>> 0;
   const lo = v.a >>> 0;
-  if (hi > 0x001fffff) return null; // exceeds JS safe integer / 4 GiB cap
+  if (hi > 0x001fffff) return null; // exceeds exact JS safe integer cap (2^53 - 1)
   return hi * 4294967296 + lo;
 }
 

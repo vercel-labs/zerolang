@@ -688,10 +688,10 @@ test("security regression: repeated wide-signature tail calls in unreachable cod
     assert.ok(Date.now() - t0 < 5000, `${label}: over-budget validation refusal must finish quickly`);
   }
 
-  // Test verifyWasmModuleLeaf work budget (MAX_MODULE_VERIFY_WORK = 250,000) with a <1 KiB body
-  // (300 unreachable wide tail calls * 1,000 results = 300,000 > 250,000; passes validators' 4M budget and 8 KiB slot cap).
+  // Test verifyWasmModuleLeaf work budget (MAX_MODULE_VERIFY_WORK = 4,000,000) with a ~8.4 KiB body
+  // (4,200 unreachable wide tail calls * 1,000 results = 4,200,000 > 4,000,000; fits well within 64 KiB SIMD slot cap).
   const modVerifyBody: number[] = [0x00];
-  for (let i = 0; i < 300; i++) modVerifyBody.push(0x12, 0x00);
+  for (let i = 0; i < 4200; i++) modVerifyBody.push(0x12, 0x00);
   const modVerifyHostile = Array.from(
     buildWasm({
       funcs: [
@@ -701,7 +701,7 @@ test("security regression: repeated wide-signature tail calls in unreachable cod
     }),
   );
   const modVerifyIndBody: number[] = [0x00];
-  for (let i = 0; i < 300; i++) modVerifyIndBody.push(0x13, 0x00, 0x00);
+  for (let i = 0; i < 4200; i++) modVerifyIndBody.push(0x13, 0x00, 0x00);
   const modVerifyIndHostile = Array.from(
     buildWasm({
       tables: [{ elemType: T_FUNCREF, min: 1, max: 1 }],
@@ -723,10 +723,10 @@ test("security regression: repeated wide-signature tail calls in unreachable cod
     assert.ok(Date.now() - t0 < 5000, `${label}: verifier over-budget refusal must finish quickly`);
   }
 
-  // Also directly exercise verifyWasmLeaf standalone verifier work budget (300 * 1000 = 300,000 > 250,000).
+  // Also directly exercise verifyWasmLeaf standalone verifier work budget (4200 * 1000 = 4,200,000 > 4,000,000).
   const wideValTypes = new Array<"i32">(1000).fill("i32");
   const leafBodyBytes: number[] = [0x00, 0x00]; // 0 locals, unreachable
-  for (let i = 0; i < 300; i++) leafBodyBytes.push(0x12, 0x01);
+  for (let i = 0; i < 4200; i++) leafBodyBytes.push(0x12, 0x01);
   leafBodyBytes.push(0x0b);
   const standaloneRes = verifyWasmLeaf(leafBodyBytes, {
     profile: WASM32_SIMD_PROFILE,

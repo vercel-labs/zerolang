@@ -76,7 +76,12 @@ import { packBytesLeCompact, stepWasmFpInsn } from "./smt-wasm32-fp.ts";
 import { fpBitsToSmtLit, fpFromBvSmt, fpNanBvConstraint, fpToBvSmt, lowerFpSpecExprToSmt, splitSmtTopAndClauses } from "./fp-smt.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
-const MAX_LOCALS = 256;
+/**
+ * Maximum total locals (params + declared locals) modeled by the WebAssembly SMT prover.
+ * Aligned with non-leaf WebAssembly profiles (`profile.maxLocals = 1024`; WebAssembly JS API
+ * / V8 / Wasmtime allow up to 50,000 locals per function).
+ */
+const MAX_LOCALS = 1024;
 const MAX_TERM_CHARS = 262_144;
 const MAX_SPLIT_PARTS = 128;
 const MAX_SPLIT_TOTAL_LINES = 65_536;

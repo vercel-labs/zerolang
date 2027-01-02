@@ -17,7 +17,7 @@
  */
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import type { WasmDecodedCodeBody, WasmDecodedModule, WasmInsn } from "./decode.ts";
-import type { WasmProfile } from "./types.ts";
+import { safeU64Pages, type WasmProfile } from "./types.ts";
 
 export type WasmOwnershipRegionKind = "shared_ro" | "atomic_only" | "thread_private";
 
@@ -66,7 +66,12 @@ export type WasmOwnershipResult =
 const MAX_THREADS_BOUND = 4096;
 const MAX_OWNERSHIP_REGIONS = 64;
 const MAX_OWNERSHIP_FUNC_INSNS = 65_536;
-const MAX_OWNERSHIP_TOTAL_INSNS = 200_000;
+/**
+ * Aggregate instruction budget for static threads ownership checking.
+ * Precedent: Linux kernel eBPF verifier `BPF_COMPLEXITY_LIMIT_INSNS = 1,000,000` (Linux 5.2+).
+ */
+const MAX_OWNERSHIP_TOTAL_INSNS = 1_000_000;
+const SAFE_U64_MAX_HI32 = 0x001fffff;
 const DEFAULT_OWNERSHIP_TIME_BUDGET_MS = 2_000;
 const U32_LIMIT = 4_294_967_296;
 
@@ -411,8 +416,10 @@ function checkMemAccessOwnership(
   memLimit: number,
   funcIndex: number,
   insn: WasmInsn,
+  isMemory64: boolean,
 ): WasmOwnershipResult | null {
-  if (memOffsetHi !== 0 || memOffset < 0) {
+  const offHi = memOffsetHi >>> 0;
+  if (memOffset < 0 || (!isMemory64 && offHi !== 0) || offHi > SAFE_U64_MAX_HI32) {
     return {
       ok: false,
       code: "ownership-violation",
@@ -421,12 +428,31 @@ function checkMemAccessOwnership(
       offset: insn.offset,
     };
   }
+  const effOffset = isMemory64 ? offHi * 4294967296 + (memOffset >>> 0) : memOffset;
+  if (!Number.isSafeInteger(effOffset) || effOffset < 0 || cls.width > memLimit || effOffset > memLimit - cls.width) {
+    return {
+      ok: false,
+      code: "ownership-violation",
+      message: `${insn.mnemonic} static offset ${String(effOffset)} exceeds memory bounds ${String(memLimit)}`,
+      funcIndex,
+      offset: insn.offset,
+    };
+  }
 
   // Case 1: Thread-private symbolic address `[param[baseParam] +] base + tid * stride + [offMin, offMax]`
   if (addrVal.kind === "private_addr") {
-    const effMin = addrVal.offMin + memOffset;
-    const effMax = addrVal.offMax + memOffset;
+    const effMin = addrVal.offMin + effOffset;
+    const effMax = addrVal.offMax + effOffset;
     const effEnd = effMax + cls.width;
+    if (!Number.isSafeInteger(effMin) || !Number.isSafeInteger(effMax) || !Number.isSafeInteger(effEnd)) {
+      return {
+        ok: false,
+        code: "ownership-violation",
+        message: `${insn.mnemonic} private address offset overflows safe integer bounds`,
+        funcIndex,
+        offset: insn.offset,
+      };
+    }
     // Find matching declared `thread_private` region with exact `(baseParam, base, stride)`
     for (let i = 0; i < spec.regions.length; i++) {
       const r = spec.regions[i]!;
@@ -468,9 +494,9 @@ function checkMemAccessOwnership(
 
   // Case 1b: Dynamic-base parameter address `param[p] + [offMin, offMax]` (valid ONLY for matching `shared_ro` reads and `atomic_only` atomics!)
   if (addrVal.kind === "param_addr") {
-    const lo = addrVal.offMin + memOffset;
-    const hi = addrVal.offMax + memOffset + cls.width;
-    if (lo < 0 || hi > memLimit || hi < lo) {
+    const lo = addrVal.offMin + effOffset;
+    const hi = addrVal.offMax + effOffset + cls.width;
+    if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 0 || hi > memLimit || hi < lo) {
       return {
         ok: false,
         code: "ownership-violation",
@@ -525,17 +551,24 @@ function checkMemAccessOwnership(
     };
   }
 
-  // Case 2: `tid_scaled` with scale matching a static `thread_private` region starting at `base === memOffset`
+  // Case 2: `tid_scaled` with scale matching a static `thread_private` region starting at `base === effOffset`
   if (addrVal.kind === "tid_scaled") {
     for (let i = 0; i < spec.regions.length; i++) {
       const r = spec.regions[i]!;
       if (r.kind !== "thread_private" || r.baseParam !== undefined) continue;
       const stride = r.stride ?? 0;
       if (addrVal.scale !== stride) continue;
-      const relOff = memOffset - r.base;
+      const relOff = effOffset - r.base;
       const sliceEnd = relOff + cls.width;
       const worstHi = r.base + (spec.maxThreads - 1) * stride + sliceEnd;
-      if (relOff >= 0 && sliceEnd <= stride && worstHi <= r.base + r.size && worstHi <= memLimit) {
+      if (
+        relOff >= 0 &&
+        Number.isSafeInteger(sliceEnd) &&
+        sliceEnd <= stride &&
+        Number.isSafeInteger(worstHi) &&
+        worstHi <= r.base + r.size &&
+        worstHi <= memLimit
+      ) {
         return null;
       }
     }
@@ -543,9 +576,9 @@ function checkMemAccessOwnership(
 
   // Case 3: Constant / bounded interval address `[lo, hi)` (valid ONLY for static `shared_ro` reads and static `atomic_only` atomics!)
   if (addrVal.kind === "const") {
-    const lo = addrVal.min + memOffset;
-    const hi = addrVal.max + memOffset + cls.width;
-    if (lo < 0 || hi > memLimit || hi < lo) {
+    const lo = addrVal.min + effOffset;
+    const hi = addrVal.max + effOffset + cls.width;
+    if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 0 || hi > memLimit || hi < lo) {
       return {
         ok: false,
         code: "ownership-violation",
@@ -670,20 +703,25 @@ export function verifyWasmThreadsOwnership(
     const imp = mod.imports[i]!;
     if (imp.desc.kind === "memory") {
       memCount += 1;
-      const impMax = imp.desc.memoryType.limits.max;
-      if (memCount === 1 && imp.desc.memoryType.limits.shared === true && impMax !== null) {
-        hasSharedMem = true;
-        memPages = impMax;
+      const impLim = imp.desc.memoryType.limits;
+      if (memCount === 1 && impLim.shared === true && impLim.max !== null) {
+        const p64 = safeU64Pages(impLim.max, impLim.maxHi ?? 0);
+        if (p64 !== null) {
+          hasSharedMem = true;
+          memPages = p64;
+        }
       }
     }
   }
   for (let i = 0; i < mod.memories.length; i++) {
     const m = mod.memories[i]!;
     memCount += 1;
-    const mMax = m.limits.max;
-    if (memCount === 1 && m.limits.shared === true && mMax !== null) {
-      hasSharedMem = true;
-      memPages = mMax;
+    if (memCount === 1 && m.limits.shared === true && m.limits.max !== null) {
+      const p64 = safeU64Pages(m.limits.max, m.limits.maxHi ?? 0);
+      if (p64 !== null) {
+        hasSharedMem = true;
+        memPages = p64;
+      }
     }
   }
   if (memCount !== 1 || !hasSharedMem || memPages <= 0) {
@@ -990,11 +1028,11 @@ export function verifyWasmThreadsOwnership(
 
       // Structured control flow: frame-isolated stack + typed-block param handling + loop widening to TOP
       if (op === 0x02 || op === 0x03 || op === 0x04) {
-        if (ctrlStack.length >= profile.maxStackDepth) {
+        if (ctrlStack.length >= 1024) {
           return {
             ok: false,
             code: "ownership-budget-exceeded",
-            message: `control-flow nesting depth exceeds profile limit (${String(profile.maxStackDepth)})`,
+            message: "control-flow nesting depth exceeds unified limit (1024)",
             funcIndex: body.funcIndex,
             offset: insn.offset,
           };
@@ -1373,7 +1411,17 @@ export function verifyWasmThreadsOwnership(
           addrVal = popVal(vstack, minD);
         }
 
-        const violation = checkMemAccessOwnership(addrVal, memOff, memOffHi, memCls, spec, addrLimit, body.funcIndex, insn);
+        const violation = checkMemAccessOwnership(
+          addrVal,
+          memOff,
+          memOffHi,
+          memCls,
+          spec,
+          addrLimit,
+          body.funcIndex,
+          insn,
+          profile.memory.addressType === "i64",
+        );
         if (violation !== null) return violation;
 
         // Push result if op produces a value

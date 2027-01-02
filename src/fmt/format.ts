@@ -35,8 +35,42 @@ import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import { crossCheckForArch, decodeForArch } from "../arch/dispatch.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import { toHex } from "../verify/bytes.ts";
-import { commentIndex, splitComment } from "../verify/parse-hex.ts";
-import { parseHexWithMap, withElfHeaderData, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
+import { commentIndex, splitComment, type WordOrder } from "../verify/parse-hex.ts";
+import {
+  parseHexWithMap,
+  withElfHeaderData,
+  wordOrderOfLine,
+  type ByteSourceMap,
+  type SourceLine,
+} from "../verify/source-map.ts";
+
+/** Options for `formatSource`. */
+export type FormatOptions = {
+  /** Skip instruction decoding while retaining mandatory byte-identity and idempotency gates. */
+  noDecode?: boolean;
+};
+
+/** Formats one line's byte slice in the active `wordOrder` (`bytes`, `le16`, `le32`, `le64`). */
+export function formatWordField(bytes: readonly number[], wordOrder: WordOrder): string {
+  if (wordOrder === "bytes") {
+    return toHex(bytes);
+  }
+  const width = wordOrder === "le16" ? 2 : wordOrder === "le32" ? 4 : 8;
+  const fields: string[] = [];
+  let index = 0;
+  while (index + width <= bytes.length) {
+    let word = "";
+    for (let k = width - 1; k >= 0; k--) {
+      word += (bytes[index + k] as number).toString(16).padStart(2, "0");
+    }
+    fields.push(word);
+    index += width;
+  }
+  if (index < bytes.length) {
+    fields.push(toHex(bytes.slice(index)));
+  }
+  return fields.join(" ");
+}
 
 /** A maximal run of consecutive code lines, decoded as one stream. */
 export type CodeSpan = {
@@ -168,7 +202,7 @@ export function decodeSpans(rawMap: ByteSourceMap, arch: ArchDescriptor = DEFAUL
 }
 
 /** Maximum comment alignment column so one wide line or huge indent cannot inflate every other line. */
-const MAX_COMMENT_COLUMN = 96;
+const MAX_COMMENT_COLUMN = 120;
 
 /**
  * The canonical text of a parsed source. Pure: it reads the map and the decoded spans
@@ -191,19 +225,28 @@ function render(spans: readonly SpanInsns[], map: ByteSourceMap): { text: string
       if (record.endByte <= record.startByte) {
         continue;
       }
-      const field = toHex(map.bytes.slice(record.startByte, record.endByte));
+      const field = formatWordField(
+        map.bytes.slice(record.startByte, record.endByte),
+        wordOrderOfLine(map, record.line),
+      );
       fields.set(record.line, field);
       if (annotationOf(record).length > 0) {
         const width = at(origin + record.startByte).length + 2 + field.length;
-        if (width > widest) {
+        // Bound the aligned column independently of a packed outlier line so one wide line
+        // cannot inflate every short line in the file.
+        if (width <= MAX_COMMENT_COLUMN && width > widest) {
           widest = width;
         }
         // The column the source already writes its comment character in, which every
         // annotated line agrees on or none does.
         const here = commentIndex(record.rawText);
-        if (agreed === -1) {
-          agreed = here;
-        } else if (agreed !== here) {
+        if (here <= MAX_COMMENT_COLUMN) {
+          if (agreed === -1) {
+            agreed = here;
+          } else if (agreed !== here) {
+            mixed = true;
+          }
+        } else {
           mixed = true;
         }
       }
@@ -289,23 +332,32 @@ function firstDifference(left: string, right: string): number {
 }
 
 /**
- * Formats a parsed source. The bytes must be decodable by both decoders in every code
- * span, the output must hold exactly the input's bytes, and a second pass must leave the
- * output alone. A source that fails any gate is refused with a code and the line the
- * problem is on, and the caller writes nothing.
+ * Formats a parsed source. By default, the bytes must be decodable by both decoders in every
+ * code span (`options.noDecode` skips decoding for raw/unmodeled sources), the output must
+ * hold exactly the input's bytes (`format-byte-change`), and a second pass must leave the
+ * output alone (`format-not-idempotent`). A source that fails any gate is refused with a code
+ * and the line the problem is on, and the caller writes nothing.
  */
 export function formatSource(
   rawMap: ByteSourceMap,
   source: string,
   arch: ArchDescriptor = DEFAULT_ARCH,
+  options?: FormatOptions,
 ): FormatResult {
+  const noDecode = options?.noDecode === true;
   const map = withElfHeaderData(rawMap);
-  const decoded = decodeSpans(map, arch);
-  if (decoded.ok === false) {
-    return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
+  let spans: SpanInsns[];
+  if (noDecode) {
+    spans = codeSpans(map).map((span) => ({ span, insns: [] }));
+  } else {
+    const decoded = decodeSpans(map, arch);
+    if (decoded.ok === false) {
+      return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
+    }
+    spans = decoded.spans;
   }
 
-  const first = render(decoded.spans, map);
+  const first = render(spans, map);
   const text = first.text;
 
   const reparsed = parseHexWithMap(text, map.file);
@@ -329,8 +381,14 @@ export function formatSource(
     };
   }
 
-  const redecoded = decodeSpans(reparsedMap, arch);
-  const second = redecoded.ok ? render(redecoded.spans, reparsedMap).text : "";
+  let second = "";
+  if (noDecode) {
+    const reSpans = codeSpans(reparsedMap).map((span) => ({ span, insns: [] }));
+    second = render(reSpans, reparsedMap).text;
+  } else {
+    const redecoded = decodeSpans(reparsedMap, arch);
+    second = redecoded.ok ? render(redecoded.spans, reparsedMap).text : "";
+  }
   if (second !== text) {
     return {
       ok: false,

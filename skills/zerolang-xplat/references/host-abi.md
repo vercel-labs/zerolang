@@ -16,11 +16,11 @@ Run `zero xplat-abi` (or `xplat-abi --slot <name|index>`) to print live offsets 
 | `+48` | `scratch_len` | `u64` | `65536` (`0x10000`) |
 | `+56` | `reserved` | `u64` | Reserved (`0` in v1) |
 
-## Relative 112 KiB VM map
+## Relative VM maps (`xplat-112k-v1` and `xplat-large-v1`)
 
 - Host jump table: `core_base - 0x400 .. core_base - 0x10` (64 slots × 16 B; slots `0..32` active, `33..63` trap)
-- `core_code`: `core_base` (`0x4000`, up to `0x14000` = 80 KiB)
-- `core_rodata`: `core_base + 0x14000` (`0x18000`, up to `0x4000` = 16 KiB, read-only)
+- `xplat-112k-v1` (default): `core_code` up to `0x14000` (80 KiB), `core_rodata` at `core_base + 0x14000` up to `0x4000` (16 KiB, read-only)
+- `xplat-large-v1` (opt-in via `--layout xplat-large-v1`): `core_code` up to `0x40000` (256 KiB), `core_rodata` at `core_base + 0x40000` up to `0x100000` (1 MiB, read-only)
 - `scratch`: `HostContext.scratch_ptr` (64 KiB RW; always read from `[ctx + 40]`)
 
 ## Active host slots (`0..32`)

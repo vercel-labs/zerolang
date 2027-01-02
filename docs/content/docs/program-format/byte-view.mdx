@@ -24,31 +24,35 @@ two bytes.
 ## Strict parse rule
 
 `parseHexInput` (`src/verify/parse-hex.ts`) strips everything from the first `;` or `#` to the end
-of each line first, strips an optional leading offset ruler (`0000:` or `0x0000:`, up to 8 hex
-digits before `:`), and parses only the remaining hex byte pairs. Both comment characters start a
-comment at any column, and the first one on a line decides where its hex ends.
+of each line first, strips an optional leading offset ruler (`0000:`, `0x0000:`, or 64-bit address
+rulers such as `0x100004000:` or `0000000100004000:`, up to 16 hex digits within
+`Number.MAX_SAFE_INTEGER` before `:`), and parses only the remaining hex tokens. Both comment
+characters start a comment at any column, and the first one on a line decides where its hex ends.
 
 - A comment never changes emitted bytes, never encodes an instruction, and never introduces a macro,
   directive, or fixup.
 - Spaced hex pairs (`31 c0 c3`) and contiguous even-length hex strings (`31c0c3`) produce identical
-  byte arrays. Odd-length tokens or non-hex characters fail with `bad-hex` and the 1-based `line`
-  number.
+  byte arrays. Odd-length tokens fail with `odd-digit` and non-hex characters fail with `bad-hex`
+  and the 1-based `line` number.
 
 ## Word order
 
-A source may write 32-bit words instead of bytes. A comment whose text starts with `word-order:`
-declares how its digits map onto memory, and the declaration applies to the whole source:
+A source may write little-endian 16-, 32-, or 64-bit words instead of bytes. A comment whose text
+starts with `word-order:` declares how subsequent tokens map onto memory, scoped from that line
+forward until the next `word-order:` declaration (matching `; data:` / `; code:`):
 
-| Declaration | A token of 8 hex digits | A token of 2 hex digits |
+| Declaration | Word token width | A token of 2 hex digits |
 | --- | --- | --- |
-| none, or `word-order: bytes` | four bytes, in the order written | one byte |
-| `word-order: le32` | one 32-bit word, stored little-endian | one byte |
+| none, or `word-order: bytes` | any even-length run of bytes, in the order written | one byte |
+| `word-order: le16` | 4 hex digits: one 16-bit word, stored little-endian | one byte |
+| `word-order: le32` | 8 hex digits: one 32-bit word, stored little-endian | one byte |
+| `word-order: le64` | 16 hex digits: one 64-bit word, stored little-endian | one byte |
 
 With `# word-order: le32`, the token `1e620002` is the word `0x1e620002`, and memory holds
-`02 00 62 1e`. Without a declaration the same token is the four bytes `1e 62 00 02`. Only `bytes`
-and `le32` are accepted. An unknown value, or two different declarations, is `bad-word-order` with
-the line. A token in a `le32` source that is neither 2 nor 8 digits is `bad-word` with the line and
-the two accepted widths.
+`02 00 62 1e`. Without a declaration the same token is the four bytes `1e 62 00 02`. Accepted values
+are `bytes`, `le16`, `le32`, and `le64`; an unknown value is `bad-word-order` with the line. A token
+inside a word-order scope that is neither 2 digits nor the declared word width is `bad-word` with
+the line and accepted widths.
 
 An AArch64 source whose bytes do not decode as written, but do decode with every 4-byte word
 reversed, is refused as `word-order`. The refusal names the line, the word as written, the bytes in

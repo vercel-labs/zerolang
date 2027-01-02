@@ -15,13 +15,28 @@ import { parseHexInput } from "../verify/parse-hex.ts";
 import {
   computeHostAbiSummaryDigest,
   resolveAllowedHostSlots,
+  resolvePortableLayout,
 } from "./host-abi.ts";
 import {
   LINUX_ARM64_CORE_MAX_BYTES,
   LINUX_ARM64_CORE_VA,
+  LINUX_ARM64_CPU_GATE_VA,
   LINUX_ARM64_ELF_HEADER_HEX,
   LINUX_ARM64_ENABLED_TRAMPOLINES_HEX,
   LINUX_ARM64_FILE_BYTES,
+  LINUX_ARM64_LARGE_CORE_MAX_BYTES,
+  LINUX_ARM64_LARGE_CORE_SEG_BYTES,
+  LINUX_ARM64_LARGE_CORE_SEG_OFF,
+  LINUX_ARM64_LARGE_CORE_SEG_VA,
+  LINUX_ARM64_LARGE_CORE_VA,
+  LINUX_ARM64_LARGE_ENABLED_TRAMPOLINES_HEX,
+  LINUX_ARM64_LARGE_ENTRY_BRIDGE_HEX,
+  LINUX_ARM64_LARGE_FILE_BYTES,
+  LINUX_ARM64_LARGE_RODATA_MAX_BYTES,
+  LINUX_ARM64_LARGE_RODATA_OFF,
+  LINUX_ARM64_LARGE_RODATA_VA,
+  LINUX_ARM64_LARGE_SHIM_FILE_BYTES,
+  LINUX_ARM64_LARGE_TRAMPOLINE_BASE,
   LINUX_ARM64_MAX_THUNK_BYTES,
   LINUX_ARM64_MAX_TOTAL_SHIM_BYTES,
   LINUX_ARM64_RODATA_MAX_BYTES,
@@ -30,6 +45,7 @@ import {
   LINUX_ARM64_TRAMPOLINE_BASE,
   buildLinuxArm64TrampolineTable,
   measureLinuxArm64ShimStats,
+  parseLinuxArm64CpuGateBytes,
   parseLinuxArm64ShimChunkBytes,
 } from "./linux-arm64-shim.ts";
 import {
@@ -39,8 +55,12 @@ import {
   type CoreEntryMode,
   type PortableReceipt,
 } from "./receipt.ts";
-import { MAX_PORTABLE_STACK_BYTES, PORTABLE_LAYOUT_112K_V1 } from "./targets.ts";
-import { verifyCore } from "./verify-core.ts";
+import {
+  MAX_PORTABLE_STACK_BYTES,
+  MAX_PROBED_PORTABLE_STACK_BYTES,
+  PORTABLE_LAYOUT_LARGE_V1,
+} from "./targets.ts";
+import { resolvePortableCpuLevel, verifyCore } from "./verify-core.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
 
 export const LINUX_ARM64_VERIFIER_VERSION = "0.21.3-xplat-arm64";
@@ -52,6 +72,8 @@ export type PackLinuxArm64PortableOptions = {
   readonly entryMode?: CoreEntryMode;
   readonly maxStackBytes?: number;
   readonly cpuLevel?: string;
+  /** Opt-in portable layout (`xplat-112k-v1` default, or `xplat-large-v1`). */
+  readonly layout?: string;
 };
 
 export type PackLinuxArm64PortableSuccess = {
@@ -90,6 +112,89 @@ function parseFixedHex(label: string, hex: string): number[] {
   return parsed.bytes;
 }
 
+function writeU64LE(view: DataView, off: number, val: number): void {
+  const lo = val >>> 0;
+  const hi = Math.floor(val / 0x1_0000_0000) >>> 0;
+  view.setUint32(off, lo, true);
+  view.setUint32(off + 4, hi, true);
+}
+
+function buildLinuxArm64ElfHeader(
+  isLarge: boolean,
+  entryVa: number,
+  stackReserveBytes: number,
+): Uint8Array {
+  if (!isLarge && entryVa === 0x1000 && stackReserveBytes === 0) {
+    return new Uint8Array(parseFixedHex("linux-arm64-elf-header", LINUX_ARM64_ELF_HEADER_HEX));
+  }
+  const phnum = isLarge ? 5 : 4;
+  const buf = new Uint8Array(64 + phnum * 56);
+  const view = new DataView(buf.buffer);
+  buf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0], 0);
+  view.setUint16(16, 3, true); // ET_DYN
+  view.setUint16(18, 0xb7, true); // EM_AARCH64
+  view.setUint32(20, 1, true);
+  writeU64LE(view, 24, entryVa);
+  writeU64LE(view, 32, 64);
+  writeU64LE(view, 40, 0);
+  view.setUint32(48, 0, true);
+  view.setUint16(52, 64, true);
+  view.setUint16(54, 56, true);
+  view.setUint16(56, phnum, true);
+  const writePhdr = (
+    idx: number,
+    pType: number,
+    pFlags: number,
+    pOff: number,
+    pVaddr: number,
+    pFilesz: number,
+    pMemsz: number,
+    pAlign: number,
+  ): void => {
+    const o = 64 + idx * 56;
+    view.setUint32(o + 0, pType, true);
+    view.setUint32(o + 4, pFlags, true);
+    writeU64LE(view, o + 8, pOff);
+    writeU64LE(view, o + 16, pVaddr);
+    writeU64LE(view, o + 24, pVaddr);
+    writeU64LE(view, o + 32, pFilesz);
+    writeU64LE(view, o + 40, pMemsz);
+    writeU64LE(view, o + 48, pAlign);
+  };
+  if (!isLarge) {
+    writePhdr(0, 1, 5, 0, 0, 0x18000, 0x18000, 0x1000);
+    writePhdr(1, 1, 4, 0x18000, 0x18000, 0x4000, 0x4000, 0x1000);
+    writePhdr(2, 1, 6, 0x1c000, 0x20000, 0, 0x1c000, 0x1000);
+    writePhdr(3, 0x6474e551, 6, 0, 0, 0, stackReserveBytes, 16);
+  } else {
+    // 16 KiB aligned segments: shim RX -> RW BSS (unchanged 0x20000..0x3BFFF) -> core RX (0x3C000..0x7FFFF) -> rodata R (0x80000..0x17FFFF) -> PT_GNU_STACK
+    writePhdr(0, 1, 5, 0, 0, LINUX_ARM64_LARGE_SHIM_FILE_BYTES, LINUX_ARM64_LARGE_SHIM_FILE_BYTES, 0x4000);
+    writePhdr(1, 1, 6, LINUX_ARM64_LARGE_SHIM_FILE_BYTES, 0x20000, 0, 0x1c000, 0x4000);
+    writePhdr(
+      2,
+      1,
+      5,
+      LINUX_ARM64_LARGE_CORE_SEG_OFF,
+      LINUX_ARM64_LARGE_CORE_SEG_VA,
+      LINUX_ARM64_LARGE_CORE_SEG_BYTES,
+      LINUX_ARM64_LARGE_CORE_SEG_BYTES,
+      0x4000,
+    );
+    writePhdr(
+      3,
+      1,
+      4,
+      LINUX_ARM64_LARGE_RODATA_OFF,
+      LINUX_ARM64_LARGE_RODATA_VA,
+      LINUX_ARM64_LARGE_RODATA_MAX_BYTES,
+      LINUX_ARM64_LARGE_RODATA_MAX_BYTES,
+      0x4000,
+    );
+    writePhdr(4, 0x6474e551, 6, 0, 0, 0, stackReserveBytes, 16);
+  }
+  return buf;
+}
+
 /** Computes the pinned template digest of the Linux AArch64 ELF64 header + 4 program headers. */
 export function computeLinuxArm64TemplateDigest(): string {
   const hdr = new Uint8Array(parseFixedHex("linux-arm64-elf-header", LINUX_ARM64_ELF_HEADER_HEX));
@@ -97,19 +202,27 @@ export function computeLinuxArm64TemplateDigest(): string {
 }
 
 /** Computes the pinned shim bundle digest across all audited Linux AArch64 shim chunks & trampolines. */
-export function computeLinuxArm64ShimBundleDigest(): string {
+export function computeLinuxArm64ShimBundleDigest(
+  isLarge: boolean = false,
+  cpuGateBytes: readonly number[] | null = null,
+): string {
   const h = createHash("sha256");
   for (let i = 0; i < LINUX_ARM64_SHIM_CHUNKS.length; i++) {
     const c = LINUX_ARM64_SHIM_CHUNKS[i]!;
     h.update(`${c.name}@0x${c.va.toString(16)}:`, "utf8");
     h.update(new Uint8Array(parseLinuxArm64ShimChunkBytes(c)));
   }
-  for (let i = 0; i < LINUX_ARM64_ENABLED_TRAMPOLINES_HEX.length; i++) {
-    h.update(
-      new Uint8Array(
-        parseFixedHex(`arm64-trampoline-${String(i)}`, LINUX_ARM64_ENABLED_TRAMPOLINES_HEX[i]!),
-      ),
-    );
+  const tramps = isLarge ? LINUX_ARM64_LARGE_ENABLED_TRAMPOLINES_HEX : LINUX_ARM64_ENABLED_TRAMPOLINES_HEX;
+  for (let i = 0; i < tramps.length; i++) {
+    h.update(new Uint8Array(parseFixedHex(`arm64-trampoline-${String(i)}`, tramps[i]!)));
+  }
+  if (isLarge) {
+    h.update("entry_bridge@0x4000:", "utf8");
+    h.update(new Uint8Array(parseFixedHex("arm64-large-bridge", LINUX_ARM64_LARGE_ENTRY_BRIDGE_HEX)));
+  }
+  if (cpuGateBytes !== null) {
+    h.update(`cpu_gate@0x${LINUX_ARM64_CPU_GATE_VA.toString(16)}:`, "utf8");
+    h.update(new Uint8Array(cpuGateBytes));
   }
   return "sha256:" + h.digest("hex");
 }
@@ -139,6 +252,33 @@ function validateByteArray(
 export function packLinuxArm64PortableElf(
   opts: PackLinuxArm64PortableOptions,
 ): PackLinuxArm64PortableResult {
+  const layoutRes = resolvePortableLayout(opts.layout);
+  if (!layoutRes.ok) {
+    return fail(layoutRes.code, 0, layoutRes.message);
+  }
+  const isLarge = layoutRes.id === PORTABLE_LAYOUT_LARGE_V1;
+  const coreMaxBytes = isLarge ? LINUX_ARM64_LARGE_CORE_MAX_BYTES : LINUX_ARM64_CORE_MAX_BYTES;
+  const rodataMaxBytes = isLarge ? LINUX_ARM64_LARGE_RODATA_MAX_BYTES : LINUX_ARM64_RODATA_MAX_BYTES;
+
+  const cpuRes = resolvePortableCpuLevel("aarch64", opts.cpuLevel);
+  if (!cpuRes.ok) {
+    return fail(cpuRes.code, 0, cpuRes.message);
+  }
+  const requestedCpuLevel = cpuRes.portableLevel;
+
+  const maxStackBytes = opts.maxStackBytes ?? MAX_PORTABLE_STACK_BYTES;
+  if (
+    !Number.isInteger(maxStackBytes) ||
+    maxStackBytes < 0 ||
+    maxStackBytes > MAX_PROBED_PORTABLE_STACK_BYTES
+  ) {
+    return fail(
+      "core-stack-ceiling-invalid",
+      0,
+      `maxStackBytes must be an integer in [0, ${String(MAX_PROBED_PORTABLE_STACK_BYTES)}]`,
+    );
+  }
+
   const rodataInput = opts.rodataBytes ?? [];
   if (opts.coreBytes.length === 0) {
     return fail("core-empty", 0, "coreBytes must not be empty");
@@ -150,18 +290,18 @@ export function packLinuxArm64PortableElf(
       `AArch64 coreBytes length (${String(opts.coreBytes.length)} B) must be a multiple of 4`,
     );
   }
-  if (opts.coreBytes.length > LINUX_ARM64_CORE_MAX_BYTES) {
+  if (opts.coreBytes.length > coreMaxBytes) {
     return fail(
       "core-too-large",
       0,
-      `coreBytes (${String(opts.coreBytes.length)} B) exceeds ${String(LINUX_ARM64_CORE_MAX_BYTES)} B region`,
+      `coreBytes (${String(opts.coreBytes.length)} B) exceeds ${String(coreMaxBytes)} B region`,
     );
   }
-  if (rodataInput.length > LINUX_ARM64_RODATA_MAX_BYTES) {
+  if (rodataInput.length > rodataMaxBytes) {
     return fail(
       "rodata-too-large",
       0,
-      `rodataBytes (${String(rodataInput.length)} B) exceeds ${String(LINUX_ARM64_RODATA_MAX_BYTES)} B region`,
+      `rodataBytes (${String(rodataInput.length)} B) exceeds ${String(rodataMaxBytes)} B region`,
     );
   }
 
@@ -197,22 +337,14 @@ export function packLinuxArm64PortableElf(
   const needThunkBody = new Set<number>(enabledSlots);
   if (enabledSlots.has(17)) needThunkBody.add(3);
 
-  const requestedCpuLevel = opts.cpuLevel ?? "armv8.0-a";
-  if (requestedCpuLevel !== "armv8.0-a") {
-    return fail(
-      "pack-cpu-level-unsupported",
-      0,
-      `Linux AArch64 v1 portable shim enforces armv8.0-a baseline (unsupported cpuLevel '${requestedCpuLevel}')`,
-    );
-  }
-
   const verifyOpts = {
     isa: "aarch64" as const,
     bytes: coreValidated.numbers,
     allowedHostSlots: opts.allowedHostSlots,
     entryMode: opts.entryMode ?? "core-program",
-    maxStackBytes: opts.maxStackBytes ?? MAX_PORTABLE_STACK_BYTES,
+    maxStackBytes,
     cpuLevel: requestedCpuLevel,
+    layout: layoutRes.id,
     deferCalleeSpillCheck: (opts.entryMode ?? "core-program") !== "leaf",
   };
 
@@ -225,16 +357,25 @@ export function packLinuxArm64PortableElf(
     return fail(wsRes.code, wsRes.offset, wsRes.message);
   }
 
-  // Construct the 112 KiB (0x1C000 B) ELF64 PIE image by stamping verbatim bytes only.
-  const image = new Uint8Array(LINUX_ARM64_FILE_BYTES);
-  const hdrBytes = parseFixedHex("linux-arm64-elf-header", LINUX_ARM64_ELF_HEADER_HEX);
-  for (let i = 0; i < hdrBytes.length; i++) {
-    image[i] = hdrBytes[i]!;
-  }
+  const cpuGateBytes = parseLinuxArm64CpuGateBytes(requestedCpuLevel);
+  const entryVa = cpuGateBytes !== null ? LINUX_ARM64_CPU_GATE_VA : 0x1000;
+  const stackReserveBytes =
+    maxStackBytes > MAX_PORTABLE_STACK_BYTES
+      ? Math.ceil((coreRes.maxStackBytes + 0x10000) / 0x10000) * 0x10000
+      : 0;
 
-  // Fill entire RX region (0x1000..0x17FFF) with AArch64 `brk #0` (0xD4200000) trap padding.
+  // Construct the ELF64 PIE image by stamping verbatim bytes only.
+  const totalFileBytes = isLarge ? LINUX_ARM64_LARGE_FILE_BYTES : LINUX_ARM64_FILE_BYTES;
+  const image = new Uint8Array(totalFileBytes);
+  const hdrBytes = buildLinuxArm64ElfHeader(isLarge, entryVa, stackReserveBytes);
+  image.set(hdrBytes, 0);
+
+  // Fill executable RX regions with AArch64 `brk #0` (0xD4200000) trap padding.
   const view = new DataView(image.buffer);
-  for (let off = 0x1000; off < LINUX_ARM64_RODATA_VA; off += 4) {
+  const rxEndFileOff = isLarge
+    ? LINUX_ARM64_LARGE_CORE_SEG_OFF + LINUX_ARM64_LARGE_CORE_SEG_BYTES
+    : LINUX_ARM64_RODATA_VA;
+  for (let off = 0x1000; off < rxEndFileOff; off += 4) {
     view.setUint32(off, 0xd4200000, true);
   }
 
@@ -249,17 +390,33 @@ export function packLinuxArm64PortableElf(
       image[chunk.va + j] = chunkBytes[j]!;
     }
   }
+  if (cpuGateBytes !== null) {
+    for (let j = 0; j < cpuGateBytes.length; j++) {
+      image[LINUX_ARM64_CPU_GATE_VA + j] = cpuGateBytes[j]!;
+    }
+  }
 
-  // Stamp the 64-slot trampoline table (0x3C00..0x3FFF).
-  const trampTable = buildLinuxArm64TrampolineTable(enabledSlots);
-  image.set(trampTable, LINUX_ARM64_TRAMPOLINE_BASE);
-
-  // Stamp verified OS-free `arch-aarch64` core bytes verbatim at 0x4000.
-  image.set(coreBuf, LINUX_ARM64_CORE_VA);
-
-  // Stamp rodata bytes verbatim at 0x18000 (rest of 0x18000..0x1BFFF stays 0x00).
-  if (rodataBuf.length > 0) {
-    image.set(rodataBuf, LINUX_ARM64_RODATA_VA);
+  const trampTable = buildLinuxArm64TrampolineTable(enabledSlots, isLarge);
+  if (!isLarge) {
+    image.set(trampTable, LINUX_ARM64_TRAMPOLINE_BASE);
+    image.set(coreBuf, LINUX_ARM64_CORE_VA);
+    if (rodataBuf.length > 0) {
+      image.set(rodataBuf, LINUX_ARM64_RODATA_VA);
+    }
+  } else {
+    // Stamp verbatim 4-byte bridge at 0x4000 (`b +0x3c000 -> 0x40000`).
+    const bridgeBytes = parseFixedHex("arm64-large-bridge", LINUX_ARM64_LARGE_ENTRY_BRIDGE_HEX);
+    image.set(bridgeBytes, LINUX_ARM64_CORE_VA);
+    // Stamp trampolines at file offset corresponding to VA 0x3FC00 and core at VA 0x40000.
+    const trampFileOff =
+      LINUX_ARM64_LARGE_CORE_SEG_OFF + (LINUX_ARM64_LARGE_TRAMPOLINE_BASE - LINUX_ARM64_LARGE_CORE_SEG_VA);
+    const coreFileOff =
+      LINUX_ARM64_LARGE_CORE_SEG_OFF + (LINUX_ARM64_LARGE_CORE_VA - LINUX_ARM64_LARGE_CORE_SEG_VA);
+    image.set(trampTable, trampFileOff);
+    image.set(coreBuf, coreFileOff);
+    if (rodataBuf.length > 0) {
+      image.set(rodataBuf, LINUX_ARM64_LARGE_RODATA_OFF);
+    }
   }
 
   const coreSha = sha256Bytes(coreBuf);
@@ -270,7 +427,7 @@ export function packLinuxArm64PortableElf(
     entry_mode: opts.entryMode ?? "core-program",
     core_sha256: coreSha,
     rodata_sha256: rodataSha,
-    relative_layout_id: PORTABLE_LAYOUT_112K_V1,
+    relative_layout_id: layoutRes.id,
     allowed_host_slots: slotRes.canonicalNames,
     max_stack_bytes: coreRes.maxStackBytes,
     host_abi_summary_digest: computeHostAbiSummaryDigest(),
@@ -289,8 +446,8 @@ export function packLinuxArm64PortableElf(
     memory_spatial: "reads-and-stores",
     os_boundary: "host-table-only",
     launcher_policy: "not-run",
-    template_digest: computeLinuxArm64TemplateDigest(),
-    shim_bundle_digest: computeLinuxArm64ShimBundleDigest(),
+    template_digest: sha256Bytes(hdrBytes),
+    shim_bundle_digest: computeLinuxArm64ShimBundleDigest(isLarge, cpuGateBytes),
     signing_profile: "none",
     image_sha256: sha256Bytes(image),
     allowed_host_slots: slotRes.canonicalNames,

@@ -484,12 +484,15 @@ function hexRegion(raw: string): HexRegion {
   let regionStart = leading;
   let text = trimmed;
   const colon = trimmed.indexOf(":");
-  if (colon >= 0 && colon <= 8) {
+  if (colon >= 0 && colon <= 18) {
     const head = trimmed.slice(0, colon).trim();
     const digits = head.startsWith("0x") ? head.slice(2) : head;
-    if (digits.length > 0 && /^[0-9a-fA-F]+$/.test(digits)) {
-      regionStart = leading + colon + 1;
-      text = trimmed.slice(colon + 1);
+    if (digits.length > 0 && digits.length <= 16 && /^[0-9a-fA-F]+$/.test(digits)) {
+      const val = parseInt(digits, 16);
+      if (Number.isSafeInteger(val)) {
+        regionStart = leading + colon + 1;
+        text = trimmed.slice(colon + 1);
+      }
     }
   }
   const inner = text.length - text.trimStart().length;

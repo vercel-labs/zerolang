@@ -58,7 +58,7 @@ import {
 } from "../foreign/elf-symbols.ts";
 import { resolveForeignAbiContext, type ForeignSignatureId } from "../foreign/abi.ts";
 import type { ElfSymbolProvenance } from "../foreign/subject.ts";
-import { parseHexInput } from "../verify/parse-hex.ts";
+import { parseHexInput, type WordOrder } from "../verify/parse-hex.ts";
 import {
   hexToBytes,
   leafResultMatchesExpected,
@@ -595,7 +595,7 @@ export function parseArgs(args: readonly string[]): OptionsReply {
   let u64Arg: ForeignU64Arg | undefined = undefined;
   let codeFlagGiven = false;
   let hexFilePath: string | null = null;
-  let hexFileWordOrder: "bytes" | "le32" = "bytes";
+  let hexFileWordOrder: WordOrder = "bytes";
   let stdinFlagGiven = false;
   let casesFilePath: string | null = null;
   for (let i = 1; i < args.length; i++) {
