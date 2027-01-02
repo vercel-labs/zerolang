@@ -3,10 +3,11 @@
  *
  * The command reads one range of a project, or one hex file, and reports the encoded
  * displacements that a length change breaks, the bytes that keep each one reaching the
- * same target, a unified diff of the window, and the `zero write` or `zero edit`
- * arguments that apply the result. It writes nothing: no project byte, no revision, no
- * receipt. `zero edit` refuses a replacement of a different length, so the answer is
- * the bytes an author supplies, not an edit the tool makes.
+ * same target, a unified diff of the window, relocated instructions in source-line form
+ * for hex files, and the `zero write`, `zero edit`, or `zero fmt` arguments that follow.
+ * It writes nothing: no project byte, no revision, no receipt. `zero edit` refuses a
+ * replacement of a different length, so the answer is the bytes an author supplies, not an
+ * edit the tool makes.
  *
  * The window is one range's used bytes for a project, and the code span around `--at`
  * for a hex file. Every offset in the report is an offset in that window, so a
@@ -24,7 +25,7 @@ import { toHex } from "../verify/bytes.ts";
 import { proposeWasmOffsets } from "../wasm/hex-tools.ts";
 import { isWasm32Target, isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
 import { hasAnyWasmFeature, parseWasmFeaturesFlags } from "../wasm/types.ts";
-import { proposeOffsets, type ProposalWindow } from "./propose.ts";
+import { formatRelocatedSourceLines, proposeOffsets, type ProposalWindow } from "./propose.ts";
 
 const EXIT_OK = 0;
 const EXIT_REJECTED = 1;
@@ -183,6 +184,7 @@ export function offsetCommand(args: OffsetArgs): number {
 
   let arch: ArchDescriptor = DEFAULT_ARCH;
   let projectTarget: string | null = null;
+  let fileMap: ByteSourceMap | null = null;
   const window: ProposalWindow = { bytes: [], window_offset: 0, source: "file", name: "" };
   if (projectDir !== null && rangeId !== null) {
     if (hasUnsafePathChars(projectDir)) {
@@ -225,6 +227,7 @@ export function offsetCommand(args: OffsetArgs): number {
     if (span.ok === false) {
       return refuse(span.code, span.message, at);
     }
+    fileMap = parsed.map;
     window.bytes = parsed.map.bytes.slice(span.from, span.to);
     window.window_offset = span.from;
     window.source = "file";
@@ -411,6 +414,23 @@ export function offsetCommand(args: OffsetArgs): number {
         }
       }
     }
+  } else if (window.source === "file") {
+    if (args.commands.indexOf("fmt") >= 0) {
+      const file = String(window.file);
+      const fmtArgv = targetFlag !== null
+        ? ["zero", "fmt", "--file", file, "--target", targetFlag]
+        : ["zero", "fmt", "--file", file];
+      suggestedArgv.push(fmtArgv);
+      const qFile = shellQuoteArgOrNull(file);
+      const qTarget = targetFlag === null ? "" : shellQuoteArgOrNull(targetFlag);
+      if (qFile !== null && qTarget !== null) {
+        suggested.push(
+          targetFlag !== null
+            ? "zero fmt --file " + qFile + " --target " + qTarget
+            : "zero fmt --file " + qFile,
+        );
+      }
+    }
   }
 
   const report = {
@@ -456,6 +476,10 @@ export function offsetCommand(args: OffsetArgs): number {
     return EXIT_OK;
   }
 
+  const relocatedLines = fileMap !== null
+    ? formatRelocatedSourceLines(fileMap, window.window_offset, proposal, arch)
+    : [];
+
   const lines: string[] = [];
   lines.push(
     "offset propose: " + window.name + " at " + String(proposal.at) +
@@ -469,6 +493,12 @@ export function offsetCommand(args: OffsetArgs): number {
   if (proposal.diff !== "") {
     lines.push("");
     lines.push(proposal.diff);
+  }
+  if (relocatedLines.length > 0) {
+    lines.push("");
+    for (const line of relocatedLines) {
+      lines.push(line);
+    }
   }
   if (suggested.length > 0) {
     lines.push("");

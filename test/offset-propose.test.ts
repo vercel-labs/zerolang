@@ -4,10 +4,18 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
+import { AARCH64_ARCH, DEFAULT_ARCH } from "../src/arch/descriptor.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { parseHexWithMap, type ByteSourceMap } from "../src/verify/source-map.ts";
 import { offsetCommand, type OffsetFlag } from "../src/offset/cli.ts";
-import { proposeOffsets, type OffsetProposal, type OffsetProposalFailure } from "../src/offset/propose.ts";
+import {
+  formatRelocatedSourceLines,
+  proposeOffsets,
+  restateDisplacementComment,
+  type OffsetProposal,
+  type OffsetProposalFailure,
+  type RelocatedField,
+} from "../src/offset/propose.ts";
 import { runCli } from "./harness.ts";
 
 /** The bytes of a hex string, where an empty string is zero bytes. */
@@ -781,4 +789,322 @@ test("offset propose accepts matching --target wasm32-* on a wasm32 project and 
     "--new", "41 01 01",
   ]);
   assert.equal(mismatch.status, 2);
+});
+
+test("restateDisplacementComment updates displacements and target offsets in author style while preserving labels and prose", () => {
+  const jccField: RelocatedField = {
+    insn_offset: 3,
+    insn_offset_after: 3,
+    kind: "jcc",
+    offset: 4,
+    length: 1,
+    old_disp: 5,
+    new_disp: 2,
+    target: 10,
+    target_after: 7,
+    old_hex: "05",
+    new_hex: "02",
+  };
+  assert.equal(restateDisplacementComment("jz +0x05", jccField, 0, 0), "jz +0x02");
+  assert.equal(restateDisplacementComment("jz +5", jccField, 0, 0), "jz +2");
+  assert.equal(restateDisplacementComment("jz short +0x05", jccField, 0, 0), "jz short +0x02");
+  assert.equal(restateDisplacementComment("jz 000a", jccField, 0, 0), "jz 0007");
+  assert.equal(restateDisplacementComment("jz 0x0a", jccField, 0, 0), "jz 0x07");
+  assert.equal(restateDisplacementComment("jz 000a (done)", jccField, 0, 0), "jz 0007 (done)");
+  assert.equal(restateDisplacementComment("jz done (-> 000a)", jccField, 0, 0), "jz done (-> 0007)");
+  assert.equal(restateDisplacementComment("jz +0x05 (-> 000a)", jccField, 0, 0), "jz +0x02 (-> 0007)");
+  assert.equal(restateDisplacementComment("check: jz +0x05 ; skip mov", jccField, 0, 0), "check: jz +0x02 ; skip mov");
+  assert.equal(restateDisplacementComment("code: jz +0x05", jccField, 0, 0), "code: jz +0x02");
+  assert.equal(restateDisplacementComment("jz done", jccField, 0, 0), "jz done");
+  assert.equal(restateDisplacementComment("skip if zero", jccField, 0, 0), "skip if zero");
+  // Non-zero ruler origin + data prefix offset: 0x1000 + 4 + 10 = 0x100e -> 0x100b.
+  assert.equal(restateDisplacementComment("jz 100e", jccField, 0x1000, 4), "jz 100b");
+  // Conservative negative: a comment whose displacement disagrees with old_disp is untouched.
+  assert.equal(restateDisplacementComment("jz +0x09", jccField, 0, 0), "jz +0x09");
+
+  const ripField: RelocatedField = {
+    insn_offset: 0,
+    insn_offset_after: 0,
+    kind: "rip-relative",
+    offset: 3,
+    length: 4,
+    old_disp: 6,
+    new_disp: 3,
+    target: 13,
+    target_after: 10,
+    old_hex: "06 00 00 00",
+    new_hex: "03 00 00 00",
+  };
+  assert.equal(restateDisplacementComment("mov rax, [rip+0x06]", ripField, 0, 0), "mov rax, [rip+0x03]");
+  assert.equal(restateDisplacementComment("mov rax, [rip + 6]", ripField, 0, 0), "mov rax, [rip + 3]");
+  assert.equal(restateDisplacementComment("mov dword [rip+6], 0x2a", ripField, 0, 0), "mov dword [rip+3], 0x2a");
+  assert.equal(restateDisplacementComment("mov rax, [rip+0x06] (-> 000d) ; const", ripField, 0, 0), "mov rax, [rip+0x03] (-> 000a) ; const");
+  assert.equal(restateDisplacementComment("movq 0x06(%rip), %rax", ripField, 0, 0), "movq 0x03(%rip), %rax");
+
+  // Sign flip in RIP-relative displacement (+6 -> -3).
+  const ripNeg: RelocatedField = { ...ripField, new_disp: -3, target_after: 4, new_hex: "fd ff ff ff" };
+  assert.equal(restateDisplacementComment("lea rsi, [rip + 0x06]", ripNeg, 0, 0), "lea rsi, [rip - 0x03]");
+
+  // AArch64 branches and PC-relative operands.
+  const armCbz: RelocatedField = {
+    insn_offset: 4,
+    insn_offset_after: 4,
+    kind: "jcc",
+    offset: 4,
+    length: 4,
+    old_disp: 28,
+    new_disp: 32,
+    target: 32,
+    target_after: 36,
+    old_hex: "e1 00 00 b4",
+    new_hex: "01 01 00 b4",
+  };
+  assert.equal(restateDisplacementComment("cbz x1, +0x1c", armCbz, 0, 0, AARCH64_ARCH), "cbz x1, +0x20");
+  assert.equal(restateDisplacementComment("cbz x1, 0020", armCbz, 0, 0, AARCH64_ARCH), "cbz x1, 0024");
+  assert.equal(restateDisplacementComment("cbz x1, done (-> 0020)", armCbz, 0, 0, AARCH64_ARCH), "cbz x1, done (-> 0024)");
+  assert.equal(restateDisplacementComment("cbz x1, done", armCbz, 0, 0, AARCH64_ARCH), "cbz x1, done");
+
+  const armPcRel: RelocatedField = {
+    insn_offset: 0,
+    insn_offset_after: 0,
+    kind: "pc-relative",
+    offset: 0,
+    length: 4,
+    old_disp: 8,
+    new_disp: 12,
+    target: 8,
+    target_after: 12,
+    old_hex: "40 00 00 10",
+    new_hex: "60 00 00 10",
+  };
+  assert.equal(restateDisplacementComment("adr x0, +0x08", armPcRel, 0, 0, AARCH64_ARCH), "adr x0, +0x0c");
+  assert.equal(restateDisplacementComment("adr x0, 0008", armPcRel, 0, 0, AARCH64_ARCH), "adr x0, 000c");
+  assert.equal(restateDisplacementComment("ldr x0, [pc, #0x08]", armPcRel, 0, 0, AARCH64_ARCH), "ldr x0, [pc, #0x0c]");
+});
+
+test("formatRelocatedSourceLines aligns multiple relocated lines, preserves word-order, and handles packed lines", () => {
+  // Two relocated instructions of different byte widths (2 bytes and 6 bytes) align their `;` column.
+  const src = [
+    "1000: 74 0c             ; jz +0x0c",
+    "1002: 0f 84 06 00 00 00 ; je 100e",
+    "1008: b8 01 00 00 00    ; mov eax, 1",
+    "100d: 90                ; nop",
+    "100e: c3                ; ret",
+    "",
+  ].join("\n");
+  const parsed = parseHexWithMap(src, "multi.hex");
+  assert.equal(parsed.ok, true);
+  const map = (parsed as { ok: true; map: ByteSourceMap }).map;
+  const prop = proposeOffsets({
+    bytes: map.bytes,
+    at: 8,
+    expected: hex("b8 01 00 00 00"),
+    replacement: hex("31 c0"),
+    outside_shifts: true,
+  }, DEFAULT_ARCH);
+  assert.equal(prop.ok, true);
+  const lines = formatRelocatedSourceLines(map, 0, (prop as { ok: true; proposal: OffsetProposal }).proposal, DEFAULT_ARCH);
+  assert.deepEqual(lines, [
+    "1000: 74 09             ; jz +0x09",
+    "1002: 0f 84 03 00 00 00 ; je 100b",
+  ]);
+
+  // Packed multi-instruction line: mid-line relocated instruction does not borrow line 1's comment.
+  const packed = parseHexWithMap("0000: 48 85 f6 74 05 b8 01 00 00 00 c3 ; test + jz + mov + ret\n", "packed.hex");
+  assert.equal(packed.ok, true);
+  const packedMap = (packed as { ok: true; map: ByteSourceMap }).map;
+  const packedProp = proposeOffsets({
+    bytes: packedMap.bytes,
+    at: 5,
+    expected: hex("b8 01 00 00 00"),
+    replacement: hex("31 c0"),
+    outside_shifts: true,
+  }, DEFAULT_ARCH);
+  assert.equal(packedProp.ok, true);
+  assert.deepEqual(
+    formatRelocatedSourceLines(packedMap, 0, (packedProp as { ok: true; proposal: OffsetProposal }).proposal, DEFAULT_ARCH),
+    ["0003: 74 02"],
+  );
+
+  // `# word-order: le32` formats relocated arm64 instruction bytes as a 32-bit word.
+  const le32Src = [
+    "# word-order: le32",
+    "0000: 14000002 ; b +0x08",
+    "0004: d503201f ; nop",
+    "0008: d65f03c0 ; ret",
+    "",
+  ].join("\n");
+  const le32Parsed = parseHexWithMap(le32Src, "le32.hex");
+  assert.equal(le32Parsed.ok, true);
+  const le32Map = (le32Parsed as { ok: true; map: ByteSourceMap }).map;
+  const le32Prop = proposeOffsets({
+    bytes: le32Map.bytes,
+    at: 4,
+    expected: hex("1f 20 03 d5"),
+    replacement: hex("1f 20 03 d5 1f 20 03 d5"),
+    outside_shifts: true,
+  }, AARCH64_ARCH);
+  assert.equal(le32Prop.ok, true);
+  assert.deepEqual(
+    formatRelocatedSourceLines(le32Map, 0, (le32Prop as { ok: true; proposal: OffsetProposal }).proposal, AARCH64_ARCH),
+    ["0000: 14000003 ; b +0x0c"],
+  );
+});
+
+test("offset propose --file prints relocated source lines, suggests zero fmt --file, and stays read-only", () => {
+  const dir = fresh();
+  const file = join(dir, "leaf.hex");
+  const original = [
+    "0000: 48 85 f6          ; test rsi, rsi",
+    "0003: 74 05             ; jz +0x05 (-> 000a)",
+    "0005: b8 01 00 00 00    ; mov eax, 1",
+    "000a: c3                ; done: ret",
+    "",
+  ].join("\n");
+  writeFileSync(file, original);
+
+  const plain = runCli([
+    "offset", "propose",
+    "--file", file,
+    "--at", "5",
+    "--expected", "b8 01 00 00 00",
+    "--new", "31 c0",
+  ]);
+  assert.equal(plain.status, 0, plain.stdout + plain.stderr);
+  assert.equal(readFileSync(file, "utf8"), original, "offset propose --file must never modify the file");
+  assert.match(plain.stdout, /^0003: 74 02 ; jz \+0x02 \(-> 0007\)$/m);
+  assert.match(plain.stdout, new RegExp("^zero fmt --file " + file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "m"));
+
+  // JSON and compact reports both include `zero fmt --file` in `suggested_commands` (and `suggested_argv` in full JSON).
+  const fullJson = runCli([
+    "offset", "propose",
+    "--file", file,
+    "--at", "5",
+    "--expected", "b8 01 00 00 00",
+    "--new", "31 c0",
+    "--json",
+  ]);
+  assert.equal(fullJson.status, 0, fullJson.stdout + fullJson.stderr);
+  const report = json(fullJson);
+  assert.deepEqual(report.suggested_commands, ["zero fmt --file " + file]);
+  assert.deepEqual(report.suggested_argv, [["zero", "fmt", "--file", file]]);
+
+  const compactJson = runCli([
+    "offset", "propose",
+    "--file", file,
+    "--at", "5",
+    "--expected", "b8 01 00 00 00",
+    "--new", "31 c0",
+    "--compact",
+  ]);
+  assert.equal(compactJson.status, 0, compactJson.stdout + compactJson.stderr);
+  assert.deepEqual(json(compactJson).suggested_commands, ["zero fmt --file " + file]);
+
+  // End-to-end: apply the replacement and printed relocated source line, run the suggested `zero fmt`,
+  // and verify `zero lint-offsets` and `zero lint` pass with zero problems.
+  const relocatedLine = plain.stdout
+    .split("\n")
+    .find((line) => line.startsWith("0003: 74 02"));
+  assert.equal(relocatedLine, "0003: 74 02 ; jz +0x02 (-> 0007)");
+  writeFileSync(file, [
+    "0000: 48 85 f6          ; test rsi, rsi",
+    relocatedLine,
+    "0005: 31 c0             ; xor eax, eax",
+    "000a: c3                ; done: ret",
+    "",
+  ].join("\n"));
+
+  const fmtArgv = (report.suggested_argv as string[][])[0] as string[];
+  const formatted = runCli(fmtArgv.slice(1));
+  assert.equal(formatted.status, 0, formatted.stdout + formatted.stderr);
+
+  const offsetsOk = runCli(["lint-offsets", "--file", file, "--json"]);
+  assert.equal(offsetsOk.status, 0, offsetsOk.stdout + offsetsOk.stderr);
+  assert.deepEqual(json(offsetsOk).problems, []);
+
+  const lintOk = runCli(["lint", "--file", file, "--json"]);
+  assert.equal(lintOk.status, 0, lintOk.stdout + lintOk.stderr);
+  assert.deepEqual(json(lintOk).problems, []);
+});
+
+test("offset propose --file quotes metacharacters, passes --target to zero fmt, and respects available commands", () => {
+  const base = fresh();
+  const trickyDir = join(base, "dir; $(id) 'quoted'");
+  mkdirSync(trickyDir, { recursive: true });
+  const trickyFile = join(trickyDir, "leaf.hex");
+  writeFileSync(trickyFile, [
+    "0000: 48 85 f6 ; test rsi, rsi",
+    "0003: 74 05    ; jz +0x05",
+    "0005: b8 01 00 00 00 ; mov eax, 1",
+    "000a: c3       ; ret",
+    "",
+  ].join("\n"));
+
+  const res = runCli([
+    "offset", "propose",
+    "--file", trickyFile,
+    "--at", "5",
+    "--expected", "b8 01 00 00 00",
+    "--new", "31 c0",
+    "--json",
+  ]);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  const rep = json(res);
+  const expectedQuoted = "'" + trickyFile.replace(/'/g, "'\\''") + "'";
+  assert.deepEqual(rep.suggested_commands, ["zero fmt --file " + expectedQuoted]);
+  assert.deepEqual(rep.suggested_argv, [["zero", "fmt", "--file", trickyFile]]);
+
+  // Running suggested_argv directly without a shell formats the file cleanly.
+  const fmtRes = runCli(((rep.suggested_argv as string[][])[0] as string[]).slice(1));
+  assert.equal(fmtRes.status, 0, fmtRes.stdout + fmtRes.stderr);
+
+  // AArch64 --file prints both relocated arm64 source lines and suggests `zero fmt --file ... --target linux-aarch64`.
+  const armPlain = runCli([
+    "offset", "propose",
+    "--target", "linux-aarch64",
+    "--file", "test/fixtures/arm64/count-newlines.hex",
+    "--at", "0x0c",
+    "--expected", "7f 28 00 71",
+    "--new", "1f 20 03 d5 7f 28 00 71",
+  ]);
+  assert.equal(armPlain.status, 0, armPlain.stdout + armPlain.stderr);
+  assert.match(armPlain.stdout, /^0004: 01 01 00 b4 ; cbz x1, done$/m);
+  assert.match(armPlain.stdout, /^0020: 41 ff ff 54 ; b\.ne loop$/m);
+  assert.match(armPlain.stdout, /^zero fmt --file test\/fixtures\/arm64\/count-newlines\.hex --target linux-aarch64$/m);
+
+  const armJson = runCli([
+    "offset", "propose",
+    "--target", "linux-aarch64",
+    "--file", "test/fixtures/arm64/count-newlines.hex",
+    "--at", "0x0c",
+    "--expected", "7f 28 00 71",
+    "--new", "1f 20 03 d5 7f 28 00 71",
+    "--json",
+  ]);
+  assert.equal(armJson.status, 0, armJson.stdout + armJson.stderr);
+  assert.deepEqual(json(armJson).suggested_commands, [
+    "zero fmt --file test/fixtures/arm64/count-newlines.hex --target linux-aarch64",
+  ]);
+  assert.deepEqual(json(armJson).suggested_argv, [
+    ["zero", "fmt", "--file", "test/fixtures/arm64/count-newlines.hex", "--target", "linux-aarch64"],
+  ]);
+
+  // Negative: when `fmt` is absent from `commands`, no `zero fmt` command is suggested.
+  const withoutFmt = capture(() =>
+    offsetCommand({
+      sub: "propose",
+      flags: [
+        { name: "file", value: trickyFile },
+        { name: "at", value: "5" },
+        { name: "expected", value: "b8 01 00 00 00" },
+        { name: "new", value: "31 c0" },
+      ],
+      json: false,
+      commands: ["--version", "offset"],
+    }),
+  );
+  assert.equal(withoutFmt.status, 0);
+  assert.equal(withoutFmt.out.includes("zero fmt"), false);
+  assert.match(withoutFmt.out, /^0003: 74 02 ; jz \+0x02$/m);
+  assert.match(withoutFmt.out, /proposed bytes: 48 85 f6 74 02 31 c0 c3/);
 });
