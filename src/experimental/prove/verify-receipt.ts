@@ -24,6 +24,7 @@ import {
   type AssurancePolicyDecision,
   type DeployablePolicyId,
 } from "../../verify/assurance-policy.ts";
+import { parseHexSource } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import {
   verifyProofReceiptSeal,
@@ -130,6 +131,12 @@ export type VerifyReceiptOptions = {
   requireIbt?: boolean;
   requireBti?: boolean;
   requireDit?: boolean;
+  /** Standalone rodata hex bytes when verifying a receipt bound to `--rodata-hex` / `--rodata-va`. */
+  rodataHex?: string | null;
+  /** Virtual address of `--rodata-hex` when verifying standalone rodata receipts. */
+  rodataVa?: number | null;
+  /** Virtual address of routine byte 0 when verifying standalone rodata receipts (default 0). */
+  codeVa?: number | null;
 };
 
 export type VerifyReceiptResult =
@@ -627,6 +634,10 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   const hintsSha = asString(objGet(root, "hints_sha256"));
   const solvedQuerySetSha = asString(objGet(root, "solved_query_set_sha256"));
   const solverVersion = asString(objGet(root, "solver_version"));
+  const receiptCodeVa = asNum(objGet(root, "code_va"));
+  const receiptRodataVa = asNum(objGet(root, "rodata_va"));
+  const receiptRodataBytes = asNum(objGet(root, "rodata_bytes"));
+  const receiptRodataSha = asString(objGet(root, "rodata_sha256"));
 
   const parsedLedger = parseAssumptionLedgerFromReceipt(root);
   if (!parsedLedger.ok) {
@@ -649,7 +660,10 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     proof_mode: proofMode,
     profile,
     code_sha256: codeSha,
-    rodata_sha256: asString(objGet(root, "rodata_sha256")),
+    code_va: receiptCodeVa,
+    rodata_va: receiptRodataVa,
+    rodata_bytes: receiptRodataBytes,
+    rodata_sha256: receiptRodataSha,
     contract_sha256: contractSha,
     spec_sha256: specSha,
     hints_sha256: hintsSha,
@@ -806,12 +820,99 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail("verify-receipt-hints-mismatch", "caller supplied --hints but receipt does not bind hints_sha256");
   }
 
+  // Standalone rodata binding check (fail closed when omitted, tampered, or overlapping code).
+  const hasCallerStandaloneRodata =
+    (opts.rodataHex !== undefined && opts.rodataHex !== null) ||
+    (opts.rodataVa !== undefined && opts.rodataVa !== null) ||
+    (opts.codeVa !== undefined && opts.codeVa !== null);
+  const receiptBindsStandaloneRodata =
+    receiptRodataVa !== null || (receiptRodataSha !== null && contractSha === null);
+  if (receiptBindsStandaloneRodata) {
+    if (
+      receiptCodeVa === null ||
+      !Number.isSafeInteger(receiptCodeVa) ||
+      receiptCodeVa < 0 ||
+      receiptRodataVa === null ||
+      !Number.isSafeInteger(receiptRodataVa) ||
+      receiptRodataVa < 0 ||
+      receiptRodataBytes === null ||
+      !Number.isSafeInteger(receiptRodataBytes) ||
+      receiptRodataBytes < 0 ||
+      receiptRodataSha === null
+    ) {
+      return fail(
+        "verify-receipt-rodata-invalid",
+        "receipt binds standalone rodata but is missing valid code_va, rodata_va, rodata_bytes, or rodata_sha256",
+      );
+    }
+    if (
+      opts.rodataHex === undefined ||
+      opts.rodataHex === null ||
+      opts.rodataVa === undefined ||
+      opts.rodataVa === null
+    ) {
+      return fail(
+        "verify-receipt-missing-rodata",
+        "receipt binds standalone rodata; pass --rodata-hex and --rodata-va (and --code-va if non-zero) to verify it",
+      );
+    }
+    const roParsed = parseHexSource(opts.rodataHex);
+    if (!roParsed.ok) {
+      return fail("verify-receipt-rodata-invalid", `invalid --rodata-hex: ${roParsed.error.message}`);
+    }
+    const actualRoBytes = roParsed.source.bytes;
+    const actualRoSha = sha256ByteArray(actualRoBytes);
+    const callerCodeVa = opts.codeVa ?? 0;
+    if (actualRoBytes.length !== receiptRodataBytes) {
+      return fail(
+        "verify-receipt-rodata-mismatch",
+        `rodata byte length mismatch: expected ${String(receiptRodataBytes)}, got ${String(actualRoBytes.length)}`,
+      );
+    }
+    if (actualRoSha !== receiptRodataSha) {
+      return fail(
+        "verify-receipt-rodata-mismatch",
+        `rodata digest mismatch: expected ${receiptRodataSha}, got ${actualRoSha}`,
+      );
+    }
+    if (opts.rodataVa !== receiptRodataVa) {
+      return fail(
+        "verify-receipt-rodata-mismatch",
+        `rodata VA mismatch: expected 0x${receiptRodataVa.toString(16)}, got 0x${opts.rodataVa.toString(16)}`,
+      );
+    }
+    if (callerCodeVa !== receiptCodeVa) {
+      return fail(
+        "verify-receipt-rodata-mismatch",
+        `code VA mismatch: expected 0x${receiptCodeVa.toString(16)}, got 0x${callerCodeVa.toString(16)}`,
+      );
+    }
+    const codeLo = receiptCodeVa;
+    const codeHi = receiptCodeVa + subject.slice_length;
+    const roLo = receiptRodataVa;
+    const roHi = receiptRodataVa + actualRoBytes.length;
+    if (actualRoBytes.length > 0 && roLo < codeHi && codeLo < roHi) {
+      return fail(
+        "verify-receipt-rodata-code-overlap",
+        `rodata range [0x${roLo.toString(16)}, 0x${roHi.toString(16)}) overlaps routine code [0x${codeLo.toString(16)}, 0x${codeHi.toString(16)})`,
+      );
+    }
+  } else if (hasCallerStandaloneRodata) {
+    return fail(
+      "verify-receipt-rodata-mismatch",
+      "caller supplied standalone rodata flags but receipt does not bind standalone rodata",
+    );
+  }
+
   const statementId = computeStatementId({
     target,
     profile,
     proof_mode: proofMode,
     code_sha256: codeSha,
-    rodata_sha256: asString(objGet(root, "rodata_sha256")),
+    code_va: receiptCodeVa,
+    rodata_va: receiptRodataVa,
+    rodata_bytes: receiptRodataBytes,
+    rodata_sha256: receiptRodataSha,
     contract_sha256: contractSha,
     spec_sha256: specSha,
     hints_sha256: hintsSha,

@@ -74,6 +74,7 @@ import {
 } from "./cfg-merge.ts";
 import {
   computeCutpointSccs,
+  validateRoRegionsAgainstCode,
   type CalleeExpectedInputBinding,
   type SmtVc,
   type SmtVcKind,
@@ -5413,6 +5414,10 @@ export function emitArm64ProofVcs(
   let smtJtCtx: Arm64SmtJumpTableCtx | null = null;
   const roTables: { va: number; entrySize: number; bytes: readonly number[] }[] = [];
   if (jumpTableCtx !== null) {
+    const roCheck = validateRoRegionsAgainstCode(jumpTableCtx.codeVa, bytes, jumpTableCtx.roRegions);
+    if (!roCheck.ok) {
+      return { ok: false, code: roCheck.code, message: roCheck.message };
+    }
     const indexOf = new Map<number, number>();
     for (let i = 0; i < decoded.insns.length; i++) {
       indexOf.set((decoded.insns[i] as DecodedInsn).offset, i);

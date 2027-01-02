@@ -1319,3 +1319,350 @@ test("Security regression: readonly pointer may alias Go ABI writable caller win
     assert.equal(solveAllVcs(armGood.vcs).allUnsat, true, "AArch64 readonly load before store to Go ABI window must prove");
   }
 });
+
+test("Review regression: x86-64 RIP-relative FP load from >64-byte rodata region proves via roTableLemmas", () => {
+  // 128-byte (> RO_TABLE_BYTE_PIN_THRESHOLD = 64) rodata region at VA 0x2000;
+  // place IEEE f64 2.5 (0x4004000000000000) at offset 80 (VA 0x2050).
+  // Code at VA 0x1000: vaddsd xmm0, xmm0, qword ptr [rip + 0x1048] (8 bytes: c5 fb 58 05 48 10 00 00); ret (c3).
+  // RIP after vaddsd = 0x1008; 0x1008 + 0x1048 = 0x2050.
+  const roBytes = new Array<number>(128).fill(0);
+  const f64TwoPointFive = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x40];
+  for (let i = 0; i < 8; i++) roBytes[80 + i] = f64TwoPointFive[i] as number;
+  const code = [0xc5, 0xfb, 0x58, 0x05, 0x48, 0x10, 0x00, 0x00, 0xc3];
+  const jtCtx = { codeVa: 0x1000, roRegions: [{ va: 0x2000, bytes: roBytes }], isPie: false };
+
+  const makeSpec = (bitsHex: string) =>
+    parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "a", kind: "float", sort: "f64" }],
+        returns: [{ name: "out", sort: "f64" }],
+        requires: [{ op: "fp_is_finite", x: { op: "param", name: "a" } }],
+        ensures: [
+          {
+            op: "fp_eq",
+            a: { op: "result", name: "out" },
+            b: {
+              op: "fp_add",
+              rm: "RNE",
+              a: { op: "param", name: "a" },
+              b: { op: "fp_from_bv", to: "f64", x: { op: "lit", sort: "u64", v: bitsHex } },
+            },
+          },
+        ],
+      }),
+      null,
+    );
+
+  const goodSpec = makeSpec("4612811918334230528"); // 0x4004000000000000 = f64 2.5
+  assert.equal(goodSpec.ok, true, goodSpec.ok ? "" : goodSpec.message);
+  if (!goodSpec.ok) return;
+  const emGood = emitX64ProofVcs(code, goodSpec.spec, null, false, true, [], null, jtCtx);
+  assert.equal(emGood.ok, true, emGood.ok ? "" : `${emGood.code}: ${emGood.message}`);
+  if (emGood.ok) {
+    assert.equal(solveAllVcs(emGood.vcs).allUnsat, true, "RIP-relative vaddsd from >64B rodata region must prove");
+  }
+
+  const badSpec = makeSpec("4615063718147915776"); // 0x400c000000000000 = f64 3.5 != 2.5
+  assert.equal(badSpec.ok, true, badSpec.ok ? "" : badSpec.message);
+  if (!badSpec.ok) return;
+  const emBad = emitX64ProofVcs(code, badSpec.spec, null, false, true, [], null, jtCtx);
+  assert.equal(emBad.ok, true, emBad.ok ? "" : `${emBad.code}: ${emBad.message}`);
+  if (emBad.ok) {
+    assert.equal(solveAllVcs(emBad.vcs).allUnsat, false, "wrong constant in >64B rodata region must refute");
+  }
+});
+
+test("Security regression: standalone rodata overlapping routine code (or conflicting regions) fails closed", () => {
+  const spec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [],
+      returns: [{ name: "out", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: "42" } }],
+    }),
+    null,
+  );
+  assert.equal(spec.ok, true, spec.ok ? "" : spec.message);
+  if (!spec.ok) return;
+
+  // x86-64: mov rax, [rip - 7] (reads its own first 8 code bytes at VA 0x1000); ret
+  const x64SelfRead = [0x48, 0x8b, 0x05, 0xf9, 0xff, 0xff, 0xff, 0xc3];
+  const fakeRo = [0x2a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]; // 42 != instruction bytes
+
+  // 1. Direct x86-64 SMT emitter refuses rodata overlapping [codeVa, codeVa + code.length)
+  const emX64Overlap = emitX64ProofVcs(
+    x64SelfRead,
+    spec.spec,
+    null,
+    false,
+    true,
+    [],
+    null,
+    { codeVa: 0x1000, roRegions: [{ va: 0x1000, bytes: fakeRo }], isPie: false },
+  );
+  assert.equal(emX64Overlap.ok, false);
+  if (!emX64Overlap.ok) assert.equal(emX64Overlap.code, "prove-rodata-code-overlap");
+
+  // 2. Direct AArch64 SMT emitter refuses rodata overlapping [codeVa, codeVa + code.length)
+  // adr x0, #0; ldr x0, [x0]; ret
+  const armSelfRead = arm64Words([0x10000000, 0xf9400000, 0xd65f03c0]);
+  const emArmOverlap = emitArm64ProofVcs(
+    armSelfRead,
+    spec.spec,
+    null,
+    false,
+    true,
+    [],
+    null,
+    { codeVa: 0x1000, roRegions: [{ va: 0x1004, bytes: fakeRo }], isPie: false },
+  );
+  assert.equal(emArmOverlap.ok, false);
+  if (!emArmOverlap.ok) assert.equal(emArmOverlap.code, "prove-rodata-code-overlap");
+
+  // 3. Direct emitter refuses two overlapping roRegions with conflicting byte values
+  const emConflict = emitX64ProofVcs(
+    x64SelfRead,
+    spec.spec,
+    null,
+    false,
+    true,
+    [],
+    null,
+    {
+      codeVa: 0x1000,
+      roRegions: [
+        { va: 0x2000, bytes: [0x01, 0x02] },
+        { va: 0x2001, bytes: [0x99, 0x03] },
+      ],
+      isPie: false,
+    },
+  );
+  assert.equal(emConflict.ok, false);
+  if (!emConflict.ok) assert.equal(emConflict.code, "prove-rodata-conflict");
+
+  // 4. CLI refuses standalone --rodata-hex overlapping --code-va
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-ro-overlap-"));
+  try {
+    const hexFile = join(tmp, "self.hex");
+    const specFile = join(tmp, "spec.json");
+    writeFileSync(hexFile, x64SelfRead.map((b) => b.toString(16).padStart(2, "0")).join(" ") + "\n");
+    writeFileSync(
+      specFile,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [],
+        returns: [{ name: "out", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: "42" } }],
+      }),
+    );
+    const cliRes = runZero([
+      "prove",
+      "--target",
+      "linux-x86_64",
+      "--hex",
+      hexFile,
+      "--spec",
+      specFile,
+      "--smt-only",
+      "--rodata-hex",
+      "2a 00 00 00 00 00 00 00",
+      "--rodata-va",
+      "0x1000",
+      "--code-va",
+      "0x1000",
+      "--no-cache",
+      "--solver",
+      "z3",
+      "--json",
+    ]);
+    assert.notEqual(cliRes.status, 0, "CLI must refuse overlapping standalone rodata");
+    const parsed = JSON.parse(cliRes.stdout) as { ok: boolean; code: string };
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.code, "prove-rodata-code-overlap");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("Security regression: verify-receipt binds standalone rodata range + hash and rejects omission or tampering", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-ro-receipt-"));
+  try {
+    // x86-64: mov rax, qword ptr [rip + 0x0ff9] (48 8b 05 f9 0f 00 00); ret (c3).
+    // At code_va = 0x1000: RIP after mov = 0x1007; 0x1007 + 0x0ff9 = 0x2000 (8-byte rodata holding 42).
+    const codeHex = "48 8b 05 f9 0f 00 00 c3";
+    const roHex = "2a 00 00 00 00 00 00 00";
+    const roHexMutated = "2b 00 00 00 00 00 00 00";
+    const hexFile = join(tmp, "const.hex");
+    const specFile = join(tmp, "spec.json");
+    const receiptFile = join(tmp, "receipt.json");
+    const tamperedReceiptFile = join(tmp, "receipt-tampered.json");
+    writeFileSync(hexFile, codeHex + "\n");
+    writeFileSync(
+      specFile,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [],
+        returns: [{ name: "out", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: "42" } }],
+      }),
+    );
+
+    // Mint a real HMAC-sealed receipt (NOT --smt-only) with standalone rodata
+    const proveRes = runZero([
+      "prove",
+      "--target",
+      "linux-x86_64",
+      "--hex",
+      hexFile,
+      "--spec",
+      specFile,
+      "--rodata-hex",
+      roHex,
+      "--rodata-va",
+      "0x2000",
+      "--code-va",
+      "0x1000",
+      "--no-cache",
+      "--solver",
+      "z3",
+      "--json",
+    ]);
+    assert.equal(proveRes.status, 0, `prove failed: ${proveRes.stdout}${proveRes.stderr}`);
+    const receipt = JSON.parse(proveRes.stdout) as {
+      ok: boolean;
+      verdict: string;
+      code_va: number | null;
+      rodata_va: number | null;
+      rodata_bytes: number | null;
+      rodata_sha256: string | null;
+      seal: string | null;
+    };
+    assert.equal(receipt.ok, true);
+    assert.equal(receipt.verdict, "PROVED");
+    assert.equal(receipt.code_va, 0x1000);
+    assert.equal(receipt.rodata_va, 0x2000);
+    assert.equal(receipt.rodata_bytes, 8);
+    assert.ok(receipt.rodata_sha256 !== null && receipt.rodata_sha256.startsWith("sha256:"));
+    assert.ok(receipt.seal !== null && receipt.seal.startsWith("hmac-sha256:"));
+    writeFileSync(receiptFile, proveRes.stdout);
+
+    // (a) Exact standalone rodata flags verify cleanly
+    const okRes = runZero([
+      "verify-receipt",
+      "--receipt",
+      receiptFile,
+      "--hex",
+      hexFile,
+      "--spec",
+      specFile,
+      "--rodata-hex",
+      roHex,
+      "--rodata-va",
+      "0x2000",
+      "--code-va",
+      "0x1000",
+    ]);
+    assert.equal(okRes.status, 0, `verify-receipt should succeed: ${okRes.stdout}${okRes.stderr}`);
+    assert.equal((JSON.parse(okRes.stdout) as { ok: boolean }).ok, true);
+
+    // (b) Omitting standalone rodata flags MUST fail closed
+    const missingRes = runZero([
+      "verify-receipt",
+      "--receipt",
+      receiptFile,
+      "--hex",
+      hexFile,
+      "--spec",
+      specFile,
+    ]);
+    assert.notEqual(missingRes.status, 0, "verify-receipt must reject missing standalone rodata");
+    const missingJson = JSON.parse(missingRes.stdout) as { ok: boolean; code: string };
+    assert.equal(missingJson.ok, false);
+    assert.equal(missingJson.code, "verify-receipt-missing-rodata");
+
+    // (c) Mutating 1 byte of --rodata-hex MUST fail closed
+    const mutBytesRes = runZero([
+      "verify-receipt",
+      "--receipt",
+      receiptFile,
+      "--hex",
+      hexFile,
+      "--spec",
+      specFile,
+      "--rodata-hex",
+      roHexMutated,
+      "--rodata-va",
+      "0x2000",
+      "--code-va",
+      "0x1000",
+    ]);
+    assert.notEqual(mutBytesRes.status, 0, "verify-receipt must reject mutated rodata bytes");
+    assert.equal((JSON.parse(mutBytesRes.stdout) as { code: string }).code, "verify-receipt-rodata-mismatch");
+
+    // (d) Mutating --rodata-va MUST fail closed
+    const mutVaRes = runZero([
+      "verify-receipt",
+      "--receipt",
+      receiptFile,
+      "--hex",
+      hexFile,
+      "--spec",
+      specFile,
+      "--rodata-hex",
+      roHex,
+      "--rodata-va",
+      "0x2008",
+      "--code-va",
+      "0x1000",
+    ]);
+    assert.notEqual(mutVaRes.status, 0, "verify-receipt must reject mutated rodata_va");
+    assert.equal((JSON.parse(mutVaRes.stdout) as { code: string }).code, "verify-receipt-rodata-mismatch");
+
+    // (e) Mutating --code-va MUST fail closed
+    const mutCodeVaRes = runZero([
+      "verify-receipt",
+      "--receipt",
+      receiptFile,
+      "--hex",
+      hexFile,
+      "--spec",
+      specFile,
+      "--rodata-hex",
+      roHex,
+      "--rodata-va",
+      "0x2000",
+      "--code-va",
+      "0x1008",
+    ]);
+    assert.notEqual(mutCodeVaRes.status, 0, "verify-receipt must reject mutated code_va");
+    assert.equal((JSON.parse(mutCodeVaRes.stdout) as { code: string }).code, "verify-receipt-rodata-mismatch");
+
+    // (f) Tampering rodata_va inside the receipt JSON MUST fail HMAC seal verification
+    const tamperedObj = JSON.parse(proveRes.stdout) as Record<string, unknown>;
+    tamperedObj["rodata_va"] = 0x3000;
+    writeFileSync(tamperedReceiptFile, JSON.stringify(tamperedObj));
+    const tamperSealRes = runZero([
+      "verify-receipt",
+      "--receipt",
+      tamperedReceiptFile,
+      "--hex",
+      hexFile,
+      "--spec",
+      specFile,
+      "--rodata-hex",
+      roHex,
+      "--rodata-va",
+      "0x3000",
+      "--code-va",
+      "0x1000",
+    ]);
+    assert.notEqual(tamperSealRes.status, 0, "tampered rodata_va in receipt must break HMAC seal");
+    assert.equal((JSON.parse(tamperSealRes.stdout) as { code: string }).code, "verify-receipt-bad-seal");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

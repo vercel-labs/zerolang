@@ -206,6 +206,9 @@ export type ProofSealPayload = {
   proof_mode: string;
   profile: string;
   code_sha256: string;
+  code_va?: number | null;
+  rodata_va?: number | null;
+  rodata_bytes?: number | null;
   rodata_sha256: string | null;
   contract_sha256: string | null;
   spec_sha256: string;
@@ -897,6 +900,15 @@ function canonicalSealInput(p: ProofSealPayload): string {
     p.solver_provenance !== undefined && p.solver_provenance !== null
       ? ',"solver_provenance":' + q(p.solver_provenance)
       : "";
+  const roRangePart =
+    (p.rodata_va !== undefined && p.rodata_va !== null) || (p.code_va !== undefined && p.code_va !== null)
+      ? ',"code_va":' +
+        (p.code_va === undefined || p.code_va === null ? "null" : String(p.code_va)) +
+        ',"rodata_va":' +
+        (p.rodata_va === undefined || p.rodata_va === null ? "null" : String(p.rodata_va)) +
+        ',"rodata_bytes":' +
+        (p.rodata_bytes === undefined || p.rodata_bytes === null ? "null" : String(p.rodata_bytes))
+      : "";
   return (
     "{" +
     '"schema":' + q(p.schema) + "," +
@@ -935,6 +947,7 @@ function canonicalSealInput(p: ProofSealPayload): string {
     assumedPart +
     ledgerPart +
     provPart +
+    roRangePart +
     "}"
   );
 }

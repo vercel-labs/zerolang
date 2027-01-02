@@ -1184,6 +1184,7 @@ function lowerVecExpr(
         defCount: s.defs.length,
         pathSnapshot: s.path.slice(),
       });
+      if (s.roTableLemmas !== null) attachX64RoTableLemmas(s, boundAddr, expr.bytes);
       const rawBits = expr.bytes * 8;
       let raw: string;
       if (maskExpr !== undefined && broadcastMaskBits !== undefined) {
@@ -2736,6 +2737,7 @@ function stepIrInsn(
             defCount: sFp.defs.length,
             pathSnapshot: sFp.path.slice(),
           });
+          if (sFp.roTableLemmas !== null) attachX64RoTableLemmas(sFp, addr, bw);
           if (maskExpr !== undefined && elemBytes !== undefined) {
             return loadMemBytesLeMasked(sFp.mem, addr, bw, maskExpr, elemBytes);
           }
@@ -9881,6 +9883,58 @@ export type ProveCallerStackWindow = {
   writable: boolean;
 };
 
+/**
+ * Rejects any read-only constant region that overlaps the routine's own instruction bytes
+ * `[codeVa, codeVa + codeBytes.length)` or conflicts with another overlapping read-only region.
+ * Without this check, untrusted standalone `--rodata-hex` bytes placed over `[codeVa, ...)` would
+ * become contradictory solver assumptions when a routine reads from its own code range.
+ */
+export function validateRoRegionsAgainstCode(
+  codeVa: number,
+  codeBytes: readonly number[],
+  roRegions: readonly { va: number; bytes: readonly number[] | Uint8Array }[],
+): { ok: true } | { ok: false; code: string; message: string } {
+  const codeLo = codeVa;
+  const codeHi = codeVa + codeBytes.length;
+  if (!Number.isSafeInteger(codeLo) || codeLo < 0 || !Number.isSafeInteger(codeHi)) {
+    return { ok: false, code: "prove-rodata-code-overlap", message: "invalid code VA range for rodata validation" };
+  }
+  for (let i = 0; i < roRegions.length; i++) {
+    const reg = roRegions[i]!;
+    const regLo = reg.va;
+    const regHi = reg.va + reg.bytes.length;
+    if (!Number.isSafeInteger(regLo) || regLo < 0 || !Number.isSafeInteger(regHi)) {
+      return { ok: false, code: "prove-rodata-code-overlap", message: `rodata region ${String(i)} has invalid VA range` };
+    }
+    if (reg.bytes.length > 0 && codeBytes.length > 0 && regLo < codeHi && codeLo < regHi) {
+      return {
+        ok: false,
+        code: "prove-rodata-code-overlap",
+        message: `rodata region [0x${regLo.toString(16)}, 0x${regHi.toString(16)}) overlaps routine code [0x${codeLo.toString(16)}, 0x${codeHi.toString(16)})`,
+      };
+    }
+    for (let j = 0; j < i; j++) {
+      const prev = roRegions[j]!;
+      const prevLo = prev.va;
+      const prevHi = prev.va + prev.bytes.length;
+      if (reg.bytes.length > 0 && prev.bytes.length > 0 && regLo < prevHi && prevLo < regHi) {
+        const ovLo = Math.max(regLo, prevLo);
+        const ovHi = Math.min(regHi, prevHi);
+        for (let va = ovLo; va < ovHi; va++) {
+          if ((reg.bytes[va - regLo] as number) !== (prev.bytes[va - prevLo] as number)) {
+            return {
+              ok: false,
+              code: "prove-rodata-conflict",
+              message: `overlapping rodata regions disagree at VA 0x${va.toString(16)}`,
+            };
+          }
+        }
+      }
+    }
+  }
+  return { ok: true };
+}
+
 export function emitX64ProofVcs(
   bytes: readonly number[],
   spec: RoutineSpec,
@@ -9934,6 +9988,10 @@ export function emitX64ProofVcs(
   let smtJtCtx: X64SmtJumpTableCtx | null = null;
   const roTables: { va: number; entrySize: number; bytes: readonly number[] }[] = [];
   if (jumpTableCtx !== null) {
+    const roCheck = validateRoRegionsAgainstCode(jumpTableCtx.codeVa, bytes, jumpTableCtx.roRegions);
+    if (!roCheck.ok) {
+      return { ok: false, code: roCheck.code, message: roCheck.message };
+    }
     const indexOf = new Map<number, number>();
     for (let i = 0; i < decoded.insns.length; i++) {
       indexOf.set((decoded.insns[i] as DecodedInsn).offset, i);
