@@ -813,7 +813,7 @@ test("PR #1105 security fixes (a)-(f): exact contract int/width limits, no specu
     placements: [{ rangeStart: memcpyOffB2, rangeEnd: composedB2.length, entryOffset: memcpyOffB2, contract: x64Memcpy.contract }],
   });
   assert.equal(rB2.ok, false);
-  if (!rB2.ok) assert.equal(rB2.code, "core-unproved-contract-call");
+  if (!rB2.ok) assert.equal(rB2.code, "core-uninitialized-read");
 
   // (c) Helper reading an UNINITIALIZED borrowed `caller_stack` byte MUST fail under strictReadSafety,
   // while reading an INITIALIZED borrowed `caller_stack` byte MUST pass!
@@ -1308,7 +1308,8 @@ test("PR #1105 Vercel Security Review fixes (1)-(6): ptr_alias shadowing, arena/
   if (!rOverU8.ok) assert.equal(rOverU8.code, "core-unproved-contract-call");
 
   // Finding (5) [MEDIUM]: Under strictReadSafety, passing an UNINITIALIZED caller stack buffer as a
-  // `write`-access catalog param (`core/memcpy` `rdi`) MUST fail closed!
+  // genuinely write-only (`access: "write"`, proved never read) catalog param (`core/memcpy` `rdi`)
+  // succeeds, while a `readwrite` param or a `write` param whose slice reads `[rdi]` MUST fail closed!
   const uninitWriteArg: number[] = [
     0x48, 0x8b, 0x77, 0x28, // 00: mov rsi, [rdi+40] (scratch, initialized)
     0x48, 0x83, 0xec, 0x10, // 04: sub rsp, 16 (UNINITIALIZED stack!)
@@ -1327,8 +1328,52 @@ test("PR #1105 Vercel Security Review fixes (1)-(6): ptr_alias shadowing, arena/
     strictReadSafety: true,
     placements: [{ rangeStart: 0x20, rangeEnd: 0x20 + x64Memcpy.bytes.length, entryOffset: 0x20, contract: x64Memcpy.contract }],
   });
-  assert.equal(rUninitWrite.ok, false, "Finding #5: uninitialized stack write-arg must fail closed under strictReadSafety");
-  if (!rUninitWrite.ok) assert.equal(rUninitWrite.code, "core-unproved-contract-call");
+  assert.equal(rUninitWrite.ok, true, rUninitWrite.ok ? "" : `write-only core/memcpy should accept uninit stack dst: ${rUninitWrite.message}`);
+
+  // Negative counterpart for Finding (5): a `write`-declared routine that actually reads `[rdi]`
+  // (e.g. `mov rax, [rdi]; mov [rdi], rax; ret`) MUST still fail closed on uninitialized stack under strictReadSafety!
+  const readsWriteParamSlice = [
+    0x48, 0x8b, 0x07, // mov rax, [rdi]
+    0x48, 0x89, 0x07, // mov [rdi], rax
+    0xc3, // ret
+  ];
+  const readsWriteParamSha = createHash("sha256").update(Uint8Array.from(readsWriteParamSlice)).digest("hex");
+  const readsWriteParamContract = {
+    ...x64Memcpy.contract,
+    id: "test/reads_write_param",
+    code_sha256: `sha256:${readsWriteParamSha}`,
+    code_bytes: readsWriteParamSlice.length,
+    abi: {
+      ...x64Memcpy.contract.abi,
+      stack_bytes: 0,
+      params: [
+        { reg: "rdi", name: "dst", kind: "ptr" as const, access: "write" as const, regions: ["stack" as const, "scratch" as const], span_bytes: { op: "const" as const, value: 8 }, align: 1 as const, nullable: false },
+      ],
+      returns: [
+        { reg: "rax", name: "v", kind: "int" as const, width: 64 as const, signed: false, min: 0, max: "profile.max_u64" as const },
+      ],
+    },
+    memory: { side_effect_class: "mem_write" as const, writes_only_declared_params: true, disjoint_pairs: [] },
+    termination: { kind: "straight_line" as const, max_iterations: null },
+  };
+  const callReadsWriteParam: number[] = [
+    0x48, 0x83, 0xec, 0x10, // 00: sub rsp, 16 (UNINITIALIZED)
+    0x48, 0x89, 0xe7, // 04: mov rdi, rsp
+    ...x64Call(0x07, 0x17), // 07: call reads_write_param (0x17)
+    0x48, 0x83, 0xc4, 0x10, // 0c: add rsp, 16
+    0x31, 0xff, // 10: xor edi, edi
+    ...x64Call(0x12, slotOffset(0)), // 12..16 (len 0x17)
+  ];
+  assert.equal(callReadsWriteParam.length, 0x17);
+  const rDishonestWrite = verifyComposedCore({
+    isa: "x86_64",
+    bytes: [...callReadsWriteParam, ...readsWriteParamSlice],
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+    placements: [{ rangeStart: 0x17, rangeEnd: 0x17 + readsWriteParamSlice.length, entryOffset: 0x17, contract: readsWriteParamContract }],
+  });
+  assert.equal(rDishonestWrite.ok, false, "Finding #5: write-access slice that reads [rdi] must still fail closed on uninit stack");
+  if (!rDishonestWrite.ok) assert.equal(rDishonestWrite.code, "core-unproved-contract-call");
 
   // Finding (6) [MEDIUM]: Under strictReadSafety, a placed catalog routine reading an UNINITIALIZED
   // local stack slot (`sub rsp, 16; mov rax, [rsp]; add rsp, 16; ret`) MUST fail closed!

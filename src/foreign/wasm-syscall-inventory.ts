@@ -14,10 +14,15 @@
  */
 import { createHash } from "node:crypto";
 import { PERMANENTLY_FORBIDDEN_SYSCALLS, type SyscallTier } from "../verify/syscall-catalog.ts";
+import {
+  decodeWasmComponent,
+  type WasmDecodedComponent,
+} from "../wasm/component.ts";
 import { decodeWasmModule, type WasmDecodedModule } from "../wasm/decode.ts";
 import { EMPTY_WASM_FEATURES, type WasmFeatureSet } from "../wasm/types.ts";
 
 export const FOREIGN_WASM_SYSCALL_INVENTORY_SCHEMA = "zerolang-foreign-wasm-syscall-inventory-v1";
+export const FOREIGN_WASM_COMPONENT_INVENTORY_SCHEMA = "zerolang-foreign-wasm-component-inventory-v1";
 export const MAX_WASM_INVENTORY_BYTES = 16 * 1024 * 1024;
 const MAX_WASM_CALL_SITES = 4096;
 const MAX_WASM_IMPORTS_LISTED = 16384;
@@ -488,6 +493,212 @@ export function buildForeignWasmSyscallInventory(
     forbidden_imports: Array.from(forbiddenSet).sort(),
     imports: importsOut,
     call_sites: callSites,
+    truncated,
+  };
+}
+
+export type ForeignWasmComponentCoreModuleInventory = {
+  readonly path: string;
+  readonly component_path: string;
+  readonly core_module_index: number;
+  readonly byte_offset: number;
+  readonly byte_length: number;
+  readonly sha256: string;
+  readonly inventory: ForeignWasmSyscallInventoryReport;
+};
+
+export type ForeignWasmComponentInventoryReport = {
+  readonly schema: "zerolang-foreign-wasm-component-inventory-v1";
+  readonly ok: true;
+  readonly code: "inventory";
+  readonly verified: false;
+  readonly whole_image_status: "unknown";
+  readonly inventory_status: "conditional";
+  readonly component_sha256: string;
+  readonly version: number;
+  readonly layer: number;
+  readonly nested_component_count: number;
+  readonly core_module_count: number;
+  readonly component_imports: readonly { readonly name: string; readonly kind: string }[];
+  readonly component_exports: readonly { readonly name: string; readonly sort: string; readonly index: number }[];
+  readonly total_imported_func_count: number;
+  readonly total_defined_func_count: number;
+  readonly total_call_site_count: number;
+  readonly total_indirect_call_count: number;
+  readonly total_unmodeled_import_count: number;
+  readonly total_forbidden_import_count: number;
+  readonly conditional_syscalls: readonly string[];
+  readonly unmodeled_imports: readonly string[];
+  readonly forbidden_imports: readonly string[];
+  readonly core_modules: readonly ForeignWasmComponentCoreModuleInventory[];
+  readonly truncated: boolean;
+};
+
+export type ForeignWasmComponentInventoryResult =
+  | ForeignWasmComponentInventoryReport
+  | { readonly ok: false; readonly code: string; readonly message: string; readonly offset?: number; readonly path?: string };
+
+function countNestedComponents(comp: WasmDecodedComponent): number {
+  let count = 0;
+  for (let i = 0; i < comp.nestedComponents.length; i++) {
+    count += 1 + countNestedComponents(comp.nestedComponents[i]!);
+  }
+  return count;
+}
+
+/**
+ * Builds a conditional read-only syscall & import inventory for a WebAssembly Component Model
+ * binary (`00 61 73 6d 0d 00 01 00`) by fail-closed decoding the component binary layer,
+ * validating nested components/aliases/instantiations, extracting every embedded Core Wasm
+ * module, and running `buildForeignWasmSyscallInventory` over each extracted module.
+ */
+export function buildForeignWasmComponentSyscallInventory(
+  bytes: Uint8Array,
+  opts: {
+    readonly matchFilter?: string | null;
+    readonly features?: WasmFeatureSet;
+    readonly memory64?: boolean;
+  } = {},
+): ForeignWasmComponentInventoryResult {
+  if (bytes.length > MAX_WASM_INVENTORY_BYTES) {
+    return {
+      ok: false,
+      code: "module-too-large",
+      message: `WebAssembly component (${String(bytes.length)} bytes) exceeds ${String(MAX_WASM_INVENTORY_BYTES)}-byte cap`,
+    };
+  }
+  const allowMemory64 = opts.memory64 ?? true;
+  const features = opts.features ?? EMPTY_WASM_FEATURES;
+  const decoded = decodeWasmComponent(bytes, {
+    maxBytes: MAX_WASM_INVENTORY_BYTES,
+    simd: true,
+    memory64: allowMemory64,
+    features,
+  });
+  if (decoded.ok === false) {
+    return {
+      ok: false,
+      code: decoded.code,
+      message: decoded.message,
+      offset: decoded.offset,
+      path: decoded.path,
+    };
+  }
+
+  const componentImports: { readonly name: string; readonly kind: string }[] = [];
+  for (let i = 0; i < decoded.component.imports.length; i++) {
+    const imp = decoded.component.imports[i]!;
+    if (imp.name.name.length > MAX_WASM_RAW_NAME_CHARS) {
+      return {
+        ok: false,
+        code: "wasm-name-too-long",
+        message: `WebAssembly component import identifier exceeds ${String(MAX_WASM_RAW_NAME_CHARS)}-character ceiling`,
+      };
+    }
+    componentImports.push({
+      name: sanitizeWasmName(imp.name.name),
+      kind: imp.externType.kind,
+    });
+  }
+
+  const componentExports: { readonly name: string; readonly sort: string; readonly index: number }[] = [];
+  for (let i = 0; i < decoded.component.exports.length; i++) {
+    const exp = decoded.component.exports[i]!;
+    if (exp.name.name.length > MAX_WASM_RAW_NAME_CHARS) {
+      return {
+        ok: false,
+        code: "wasm-name-too-long",
+        message: `WebAssembly component export identifier exceeds ${String(MAX_WASM_RAW_NAME_CHARS)}-character ceiling`,
+      };
+    }
+    const sortStr = exp.sort.kind === "core" ? `core:${exp.sort.coreSort}` : exp.sort.kind;
+    componentExports.push({
+      name: sanitizeWasmName(exp.name.name),
+      sort: sortStr,
+      index: exp.index,
+    });
+  }
+
+  const coreModulesOut: ForeignWasmComponentCoreModuleInventory[] = [];
+  const conditionalSet = new Set<string>();
+  const unmodeledSet = new Set<string>();
+  const forbiddenSet = new Set<string>();
+  let totalImportedFuncs = 0;
+  let totalDefinedFuncs = 0;
+  let totalCallSites = 0;
+  let totalIndirectCalls = 0;
+  let totalUnmodeled = 0;
+  let totalForbidden = 0;
+  let truncated = false;
+
+  for (let i = 0; i < decoded.coreModules.length; i++) {
+    const cm = decoded.coreModules[i]!;
+    const inv = buildForeignWasmSyscallInventory(cm.bytes, {
+      matchFilter: opts.matchFilter,
+      features,
+      memory64: allowMemory64,
+    });
+    if (inv.ok === false) {
+      return {
+        ok: false,
+        code: inv.code,
+        message: `embedded core module ${cm.path}: ${inv.message}`,
+        offset: cm.byteOffset,
+        path: cm.path,
+      };
+    }
+    totalImportedFuncs += inv.imported_func_count;
+    totalDefinedFuncs += inv.defined_func_count;
+    totalCallSites += inv.call_site_count;
+    totalIndirectCalls += inv.indirect_call_count;
+    totalUnmodeled += inv.unmodeled_import_count;
+    totalForbidden += inv.forbidden_import_count;
+    if (inv.truncated) truncated = true;
+
+    for (let k = 0; k < inv.conditional_syscalls.length; k++) {
+      conditionalSet.add(inv.conditional_syscalls[k]!);
+    }
+    for (let k = 0; k < inv.unmodeled_imports.length; k++) {
+      unmodeledSet.add(inv.unmodeled_imports[k]!);
+    }
+    for (let k = 0; k < inv.forbidden_imports.length; k++) {
+      forbiddenSet.add(inv.forbidden_imports[k]!);
+    }
+    coreModulesOut.push({
+      path: cm.path,
+      component_path: cm.componentPath,
+      core_module_index: cm.coreModuleIndex,
+      byte_offset: cm.byteOffset,
+      byte_length: cm.byteLength,
+      sha256: cm.sha256,
+      inventory: inv,
+    });
+  }
+
+  return {
+    schema: FOREIGN_WASM_COMPONENT_INVENTORY_SCHEMA,
+    ok: true,
+    code: "inventory",
+    verified: false,
+    whole_image_status: "unknown",
+    inventory_status: "conditional",
+    component_sha256: decoded.component.sha256,
+    version: decoded.component.version,
+    layer: decoded.component.layer,
+    nested_component_count: countNestedComponents(decoded.component),
+    core_module_count: coreModulesOut.length,
+    component_imports: componentImports,
+    component_exports: componentExports,
+    total_imported_func_count: totalImportedFuncs,
+    total_defined_func_count: totalDefinedFuncs,
+    total_call_site_count: totalCallSites,
+    total_indirect_call_count: totalIndirectCalls,
+    total_unmodeled_import_count: totalUnmodeled,
+    total_forbidden_import_count: totalForbidden,
+    conditional_syscalls: Array.from(conditionalSet).sort(),
+    unmodeled_imports: Array.from(unmodeledSet).sort(),
+    forbidden_imports: Array.from(forbiddenSet).sort(),
+    core_modules: coreModulesOut,
     truncated,
   };
 }

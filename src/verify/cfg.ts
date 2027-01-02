@@ -166,6 +166,7 @@ export function buildCfg(
   terminatingSyscallOffsets: ReadonlySet<number> | null = null,
   allowUnreachableNopPadding = true,
   allowCrossSpanExit = false,
+  noreturnCallOffsets: ReadonlySet<number> | null = null,
 ): CfgResult {
   const n = insns.length;
   if (n === 0) {
@@ -263,7 +264,10 @@ export function buildCfg(
       insn.terminates ||
       (terminatingSyscallOffsets !== null &&
         insn.opClass === "syscall" &&
-        terminatingSyscallOffsets.has(insn.offset));
+        terminatingSyscallOffsets.has(insn.offset)) ||
+      (noreturnCallOffsets !== null &&
+        insn.opClass === "call" &&
+        noreturnCallOffsets.has(insn.offset));
     if (!terminates) {
       if (i + 1 >= n) {
         if (allowCrossSpanExit) {
@@ -379,7 +383,10 @@ export function buildCfg(
       insn.terminates ||
       (terminatingSyscallOffsets !== null &&
         insn.opClass === "syscall" &&
-        terminatingSyscallOffsets.has(insn.offset));
+        terminatingSyscallOffsets.has(insn.offset)) ||
+      (noreturnCallOffsets !== null &&
+        insn.opClass === "call" &&
+        noreturnCallOffsets.has(insn.offset));
     if ((branches || terminates) && i + 1 < n) {
       leader[i + 1] = true;
     }

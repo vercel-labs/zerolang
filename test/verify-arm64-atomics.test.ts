@@ -188,13 +188,20 @@ test("AArch64 +atomic/+lse fails closed on missing features, unaligned addresses
   const havoc = wordsToBytes([0xd2800082, 0xc8dffc02, 0x38626803, 0xd65f03c0]);
   assert.equal(verifyLeaf(havoc, atomicV2, null, rw8).ok, false, "ldar result must be widened before indexing");
 
-  // 7. macOS/Windows xplat portable core boundary stays cleanly single-threaded & refuses raw atomics:
-  const xplatRefuse = verifyWriteSafety({
+  // 7. xplat portable cores admit naturally aligned in-bounds baseline sequential atomics (`ldaxr`)
+  //    while still refusing unaligned atomics (`core-unaligned-atomic`) and un-gated LSE (`core-cpu-feature-disallowed`):
+  const xplatAligned = verifyWriteSafety({
     isa: "aarch64",
     bytes: ldaxr64,
     allowedHostSlots: ["host_exit"],
   });
-  assert.equal(xplatRefuse.ok, false, "xplat portable v1 core must continue refusing raw AArch64 atomics");
+  assert.equal(xplatAligned.ok, true, xplatAligned.ok ? "" : xplatAligned.message);
+  const xplatLseRefuse = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: ldaddal64,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(xplatLseRefuse.ok, false, "xplat portable core must refuse ARMv8.1 LSE ldaddal at armv8.0-a");
 
   // 8. Stack-spill invalidation soundness (main & IR verifiers):
   //    Spill constant 4 to [sp], overwrite [sp] with unknown x1 via atomic store/RMW (`stlr`, `stlxr`, `ldaddal`),
@@ -344,13 +351,23 @@ test("AArch64 128-bit/64-bit pair atomics (casp*, ldxp/ldaxp/stxp/stlxp), LSE mi
   assert.equal(verifyLeaf(caspal64, lseV2, null, ro16).ok, false, "caspal on read-only buf must fail closed");
   assert.equal(
     verifyWriteSafety({ isa: "aarch64", bytes: wordsToBytes([0xd5033f5f, 0xd65f03c0]), allowedHostSlots: ["host_exit"] }).ok,
-    false,
-    "xplat portable v1 core must refuse clrex",
+    true,
+    "xplat portable core admits baseline clrex",
   );
   assert.equal(
     verifyWriteSafety({ isa: "aarch64", bytes: wordsToBytes([0xd503309f, 0xd65f03c0]), allowedHostSlots: ["host_exit"] }).ok,
+    true,
+    "xplat portable core admits baseline ssbb",
+  );
+  assert.equal(
+    verifyWriteSafety({ isa: "aarch64", bytes: caspal64, allowedHostSlots: ["host_exit"] }).ok,
     false,
-    "xplat portable v1 core must refuse ssbb",
+    "xplat portable core must refuse ARMv8.1 LSE caspal at armv8.0-a",
+  );
+  assert.equal(
+    verifyWriteSafety({ isa: "aarch64", bytes: wordsToBytes([0xd5033c9f, 0xd65f03c0]), allowedHostSlots: ["host_exit"] }).ok,
+    false,
+    "xplat portable core must refuse banned dfb barrier",
   );
 
   // Negative 4: Pair atomic stack-spill invalidation on BOTH [sp] and [sp+8] (main + IR)

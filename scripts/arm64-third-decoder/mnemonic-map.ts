@@ -164,7 +164,13 @@ export function classifyLlvmArm64Mnemonic(mnemonic: string, operands: string): s
     return isVecTarget ? "neon_mov" : "mov";
   }
 
-  if (m === "fmov" || m === "movi" || m === "mvni" || m === "umov" || m === "smov" || m === "ld1" || m === "st1" || m === "ld1r") {
+  if (
+    m === "fmov" || m === "movi" || m === "mvni" || m === "umov" || m === "smov" ||
+    m === "ld1" || m === "st1" || m === "ld1r" ||
+    m === "ld2" || m === "st2" || m === "ld2r" ||
+    m === "ld3" || m === "st3" || m === "ld3r" ||
+    m === "ld4" || m === "st4" || m === "ld4r"
+  ) {
     return "neon_mov";
   }
   if (m === "fcsel") return "neon_cmovcc";
@@ -179,7 +185,11 @@ export function classifyLlvmArm64Mnemonic(mnemonic: string, operands: string): s
   if (
     m === "fcvt" || m === "scvtf" || m === "ucvtf" ||
     m === "fcvtzs" || m === "fcvtzu" || m === "fcvtns" || m === "fcvtnu" ||
-    m === "fcvtps" || m === "fcvtpu" || m === "fcvtms" || m === "fcvtmu"
+    m === "fcvtps" || m === "fcvtpu" || m === "fcvtms" || m === "fcvtmu" ||
+    m === "fcvtas" || m === "fcvtau" ||
+    m === "fcvtl" || m === "fcvtl2" || m === "fcvtn" || m === "fcvtn2" ||
+    m === "fcvtxn" || m === "fcvtxn2" ||
+    m === "bfcvt" || m === "bfcvtn" || m === "bfcvtn2"
   ) {
     return "neon_cvt";
   }
@@ -188,8 +198,11 @@ export function classifyLlvmArm64Mnemonic(mnemonic: string, operands: string): s
     m === "fmadd" || m === "fmsub" || m === "fnmadd" || m === "fnmsub" ||
     m === "fmla" || m === "fmls" || m === "fabs" || m === "fneg" || m === "fsqrt" ||
     m === "fmax" || m === "fmin" || m === "fmaxnm" || m === "fminnm" || m === "fabd" ||
+    m === "faddp" || m === "fmaxp" || m === "fminp" || m === "fmaxnmp" || m === "fminnmp" ||
     m === "frecpe" || m === "frecps" || m === "frsqrte" || m === "frsqrts" ||
-    m === "fmaxv" || m === "fminv" || m === "fmaxnmv" || m === "fminnmv" || m.startsWith("frint")
+    m === "fmaxv" || m === "fminv" || m === "fmaxnmv" || m === "fminnmv" ||
+    m === "bfdot" || m === "bfmmla" || m === "bfmlalb" || m === "bfmlalt" ||
+    m.startsWith("frint")
   ) {
     return "neon_fp_arith";
   }
@@ -202,27 +215,59 @@ export function classifyLlvmArm64Mnemonic(mnemonic: string, operands: string): s
   }
   if (
     m === "shl" || m === "sshr" || m === "ushr" || m === "sli" || m === "sri" || m === "usra" || m === "ssra" ||
+    m === "srshr" || m === "urshr" || m === "srsra" || m === "ursra" ||
+    m === "sshl" || m === "ushl" || m === "sqshl" || m === "uqshl" || m === "sqshlu" ||
+    m === "srshl" || m === "urshl" || m === "sqrshl" || m === "uqrshl" ||
     m === "sshll" || m === "sshll2" || m === "ushll" || m === "ushll2" ||
     m === "sxtl" || m === "sxtl2" || m === "uxtl" || m === "uxtl2" ||
     m === "shll" || m === "shll2"
   ) {
     return "neon_shift";
   }
-  if (m === "shrn" || m === "shrn2" || m === "xtn" || m === "xtn2") return "neon_narrow";
-  if (m === "addp" || m === "saddlp" || m === "uaddlp" || m === "sadalp" || m === "uadalp") return "neon_pairwise";
+  if (
+    m === "shrn" || m === "shrn2" || m === "rshrn" || m === "rshrn2" ||
+    m === "sqshrn" || m === "sqshrn2" || m === "uqshrn" || m === "uqshrn2" ||
+    m === "sqshrun" || m === "sqshrun2" || m === "sqrshrn" || m === "sqrshrn2" ||
+    m === "uqrshrn" || m === "uqrshrn2" || m === "sqrshrun" || m === "sqrshrun2" ||
+    m === "xtn" || m === "xtn2" || m === "sqxtn" || m === "sqxtn2" ||
+    m === "uqxtn" || m === "uqxtn2" || m === "sqxtun" || m === "sqxtun2" ||
+    m === "addhn" || m === "addhn2" || m === "raddhn" || m === "raddhn2" ||
+    m === "subhn" || m === "subhn2" || m === "rsubhn" || m === "rsubhn2"
+  ) {
+    return "neon_narrow";
+  }
+  if (
+    m === "addp" || m === "saddlp" || m === "uaddlp" || m === "sadalp" || m === "uadalp" ||
+    m === "smaxp" || m === "umaxp" || m === "sminp" || m === "uminp"
+  ) {
+    return "neon_pairwise";
+  }
   if (m === "bsl" || m === "bit" || m === "bif") return "neon_bitwise";
   if (
     m === "cnt" || m === "abs" || m === "mla" || m === "mls" ||
+    m === "sqabs" || m === "sqneg" || m === "suqadd" || m === "usqadd" ||
+    m === "shadd" || m === "uhadd" || m === "srhadd" || m === "urhadd" || m === "shsub" || m === "uhsub" ||
     m === "smax" || m === "umax" || m === "smin" || m === "umin" ||
-    m === "sabd" || m === "uabd" || m === "sqadd" || m === "uqadd" ||
-    m === "sqsub" || m === "uqsub" || m === "addv" || m === "saddlv" || m === "uaddlv" ||
+    m === "sabd" || m === "uabd" || m === "saba" || m === "uaba" ||
+    m === "sqadd" || m === "uqadd" || m === "sqsub" || m === "uqsub" ||
+    m === "pmul" ||
+    ((m === "pmull" || m === "pmull2") && operands.toLowerCase().indexOf(".1q") < 0) ||
+    m === "sqdmulh" || m === "sqrdmulh" ||
+    m === "addv" || m === "saddlv" || m === "uaddlv" ||
     m === "smaxv" || m === "umaxv" || m === "sminv" || m === "uminv" ||
     m === "saddl" || m === "saddl2" || m === "uaddl" || m === "uaddl2" ||
     m === "saddw" || m === "saddw2" || m === "uaddw" || m === "uaddw2" ||
+    m === "ssubl" || m === "ssubl2" || m === "usubl" || m === "usubl2" ||
+    m === "ssubw" || m === "ssubw2" || m === "usubw" || m === "usubw2" ||
+    m === "sabal" || m === "sabal2" || m === "uabal" || m === "uabal2" ||
+    m === "sabdl" || m === "sabdl2" || m === "uabdl" || m === "uabdl2" ||
     m === "smull2" || m === "umull2" ||
     m === "smlal" || m === "smlal2" || m === "umlal" || m === "umlal2" ||
     m === "smlsl" || m === "smlsl2" || m === "umlsl" || m === "umlsl2" ||
-    m === "sdot" || m === "udot"
+    m === "sqdmlal" || m === "sqdmlal2" || m === "sqdmlsl" || m === "sqdmlsl2" ||
+    m === "sqdmull" || m === "sqdmull2" ||
+    m === "sdot" || m === "udot" || m === "usdot" || m === "sudot" ||
+    m === "smmla" || m === "ummla" || m === "usmmla"
   ) {
     return "neon_arith";
   }
@@ -230,6 +275,8 @@ export function classifyLlvmArm64Mnemonic(mnemonic: string, operands: string): s
   if (m === "mov") return hasVec ? "neon_mov" : "mov";
   if (m === "movz" || m === "movn" || m === "movk") return "mov";
   if (m === "mvn") return hasVec ? "neon_bitwise" : "unary";
+  if (m === "rbit") return hasVec ? "neon_bitwise" : "bitops";
+  if (m === "clz" || m === "cls") return hasVec ? "neon_arith" : "bitscan";
   if (m === "neg" || m === "negs") return hasVec ? "neon_arith" : "unary";
   if (m === "rev16" || m === "rev32") return hasVec ? "neon_shuffle" : "bswap";
   if (m === "rev") return "bswap";

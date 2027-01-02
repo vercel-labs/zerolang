@@ -15,7 +15,7 @@ import { readBundleContractJson } from "../src/catalog/validate.ts";
 
 import {
   checkVcReduction,
-  emitLeanBvDecideModule,
+  classifyIndependentCheckVc,
   emitX64ProofVcs,
   parseAndValidateSpec,
   parseProofHints,
@@ -131,8 +131,8 @@ function main(): void {
       }
       for (const q of queries) {
         const thmBase = `vc_${fx.name.replace(/[^A-Za-z0-9_]/g, "_")}_${vc.name}_${q.kind}`;
-        const emittedLean = emitLeanBvDecideModule(thmBase, q.smt2, "bare");
-        const fragment = emittedLean.ok ? emittedLean.fragment : "unsupported";
+        const classified = classifyIndependentCheckVc(q.smt2);
+        const fragment = classified.ok ? classified.fragment : "unsupported";
 
         let z3Status = "unavailable";
         let z3Ms = 0;

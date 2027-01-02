@@ -1265,18 +1265,26 @@ through it. The contract decides the entry state and what every `ret` must leave
   land inside `[rodata_base, rodata_base + rodata.bytes)` where `rodata_base` is the code
   length rounded up to `rodata.align`. A RIP-relative store, a load with no segment
   declared, or a target outside the segment is refused.
-- At every `ret`, each declared return must hold: an integer return inside its range, a
-  pointer return in its declared region and span, an alias return still pointing where
-  the parameter it aliases points. A nullable pointer return may hold the null pointer.
-- At every `ret`, a register the contract lists in `abi.preserves` may not have been
-  written (a callee-saved register is instead saved and restored, which the stack rules
-  prove), and every general-purpose register the body writes must be declared in
-  `abi.clobbers` or `abi.returns`.
-- Two limits come from the abstract domain. It holds non-negative values below 2^32, so
-  a parameter whose declared range reaches below zero is refused, and a declared return
-  range that reaches below zero is not range-checked. It does not track memory contents,
-  so a returned pointer that was loaded from memory, rather than computed from a
-  parameter, has no proven region and is refused.
+- At every `ret`, each declared return must hold: an integer return (unsigned or signed
+  interval) inside its declared range and `max_param` bound, a pointer return in its
+  declared region and span, and an alias return still pointing where the parameter it
+  aliases points. A nullable pointer return may hold the null pointer.
+- At every `ret`, every non-parameter general-purpose register listed in `abi.preserves`
+  must hold its entry value (either untouched or saved on the stack and restored before
+  exit); preserved parameter registers, `flags`, and vector registers in `abi.preserves`
+  may not be written; and every other general-purpose register the body writes must be
+  declared in `abi.clobbers` or `abi.returns`.
+- Scalar and pointer parameters past the ABI register arguments may be declared at
+  8-byte-aligned caller-stack slots (`stack:+<disp>` or `stack_u64:+<disp>`, with
+  `disp >= 8` on x86-64 so the return-address slot remains unwaivably forbidden, and
+  `disp >= 0` on AArch64), which are mapped onto read-only initialized slots of the
+  caller-stack window.
+- Signed integer parameters with `min < 0` at 32-bit or 64-bit width within the tracked
+  signed domain are initialized as signed intervals (wider 64-bit or sub-32-bit signed
+  parameters start unconstrained), and signed interval returns are range-checked against
+  their declared `[min, max]` and `max_param`. The domain does not track arbitrary heap
+  memory contents, so a returned pointer loaded from non-stack memory rather than derived
+  from a parameter has no proven region and is refused.
 
 ## 13. Failure vocabulary
 
@@ -1705,8 +1713,9 @@ refused as `cov-empty-target`.
     (`zerolang-func-arm64-v2`, `zerolang-neon-arm64-v1`, and dominating profiles, with `ldnp`/`stnp`
     excluded from `+atomic` ordering claims and all four excluded from constant-time). Unlocked
     `cmpxchg16b`, `lock adc/sbb/bts/btr/btc`, segment-prefixed TLS accesses (`fs:`/`gs:` / `+tls`),
-    AArch64 `dfb`, and raw atomics/barriers in single-threaded `xplat` portable v1 cores
-    (`core-atomic-forbidden`) stay fail-closed.
+    and AArch64 `dfb` stay fail-closed (`core-atomic-forbidden` in `xplat`); portable `xplat` cores
+    admit baseline sequential atomics subject to proved spatial bounds and natural alignment
+    (`core-unaligned-atomic`).
   - Opt-in x86-64 hardware crypto features (`+aes`, `+pclmul`, `+sha`):
     - Legacy SSE AES-NI (`aesenc`, `aesenclast`, `aesdec`, `aesdeclast`, `aesimc`,
       `aeskeygenassist`), PCLMULQDQ (`pclmulqdq`), and SHA-NI (`sha1rnds4`, `sha1nexte`,
@@ -1777,6 +1786,17 @@ refused as `cov-empty-target`.
     imports (`tier: "non-wasi-unmodeled"`, `permanently_forbidden: false`) and unknown WASI Preview 1
     names (`tier: "unknown"`, `permanently_forbidden: false`), both surfaced in `unmodeled_imports`
     and `unmodeled_import_count` with `non_wasi_import_count == forbidden_import_count + unmodeled_import_count`.
+  - WebAssembly Component Model (`zero syscalls-inventory --wasm <path> --component`, schema
+    `zerolang-foreign-wasm-component-inventory-v1`, and `zero validate-wasm --component`, schema
+    `zerolang-wasm-component-validate-v1`): decodes the Component binary preamble
+    (`00 61 73 6d 0d 00 01 00`) and sections `0..11` fail-closed under bounded safety limits
+    (16 MiB input, max nesting depth 32, max 4096 sections, max 256 core modules, max 65536 items),
+    validates nested components, core/component types, export/core-export/outer aliases,
+    instantiation graphs, canonical lift/lower/resource definitions, imports, and exports, extracts
+    each embedded Core WebAssembly module verbatim, and validates or inventories each core module.
+    Without `--component`, `validate-wasm` and `syscalls-inventory --wasm` remain core-module-only
+    and refuse component binaries with `wasm-bad-version`. WASI Preview 2 Canonical ABI capability
+    grant verification is not claimed by binary-layer validation or inventory.
 - Opt-in unverified foreign ELF64 coverage collection (`zero coverage --elf <path> --unverified`):
   - Without `--unverified`, `zero coverage --elf` keeps its strict verified-symbol contract
     (requiring `--symbol <name>`, passing `verifyLeaf`, sealing `verification_subject_digest`,

@@ -104,6 +104,7 @@ import {
   ptrOffAlign,
   ptrVal,
   ptrWalking,
+  provePtrSubSliceInRegion,
   regIndex,
   regionLength,
   regionWritable,
@@ -284,7 +285,6 @@ function hasProvenSyscallRodataNul(
   }
   return false;
 }
-
 function checkSyscallBuffer(
   state: FlowState,
   arch: ArchDescriptor,
@@ -376,47 +376,45 @@ function checkSyscallBuffer(
     const driverErr = checkSyscallRegionDrivers(state, arch, insn, syscallName, base, region.related);
     if (driverErr !== null) return driverErr;
 
-    const walked = syscallPtrWalkBounds(state, bufVal, region.related, region.scale, region.bias);
-    if (walked.offLo > walked.offHi) {
-      return bad(
-        "illegal-memory-access",
-        insn,
-        "memory bounds",
-        `syscall ${syscallName}: buffer pointer ${bufName} has no reachable offset inside region "${base}"`,
-      );
-    }
-    if (walked.offLo < 0) {
-      return bad(
-        "illegal-memory-access",
-        insn,
-        "memory bounds",
-        `syscall ${syscallName}: buffer pointer ${bufName} starts before region "${base}"`,
-      );
-    }
-    const endHi = walked.offHi + lenVal.hi;
-    if (!Number.isSafeInteger(endHi) || endHi > region.lenHi) {
-      return bad(
-        "illegal-memory-access",
-        insn,
-        "memory bounds",
-        `syscall ${syscallName}: buffer [${String(walked.offLo)}, ${String(endHi)}) can exceed region "${base}" capacity (${String(region.lenHi)})`,
-      );
-    }
-    const unitScale = region.scale === 1 && region.bias === 0;
-    const guardedByLenLo = endHi <= region.lenLo;
-    const guardedBySpanRel =
-      region.related &&
-      unitScale &&
-      lenVal.maxMinusLen !== null &&
-      Number.isSafeInteger(walked.offHi + lenVal.maxMinusLen) &&
-      walked.offHi + lenVal.maxMinusLen <= 0;
-    const guardedByPtrRel =
-      region.related &&
-      unitScale &&
-      walked.maxOffMinusLen !== null &&
-      Number.isSafeInteger(walked.maxOffMinusLen + lenVal.hi) &&
-      walked.maxOffMinusLen + lenVal.hi <= 0;
-    if (!guardedByLenLo && !guardedBySpanRel && !guardedByPtrRel) {
+    const subSlice = provePtrSubSliceInRegion(
+      state,
+      bufVal,
+      base,
+      region,
+      lenVal.lo,
+      lenVal.hi,
+      lenVal.maxMinusLen,
+      lenIdx,
+      1,
+      0,
+    );
+    if (!subSlice.ok) {
+      const walked = subSlice.walked;
+      if (subSlice.kind === "unreachable") {
+        return bad(
+          "illegal-memory-access",
+          insn,
+          "memory bounds",
+          `syscall ${syscallName}: buffer pointer ${bufName} has no reachable offset inside region "${base}"`,
+        );
+      }
+      if (subSlice.kind === "underflow") {
+        return bad(
+          "illegal-memory-access",
+          insn,
+          "memory bounds",
+          `syscall ${syscallName}: buffer pointer ${bufName} starts before region "${base}"`,
+        );
+      }
+      if (subSlice.kind === "capacity") {
+        const endHi = walked.offHi + lenVal.hi;
+        return bad(
+          "illegal-memory-access",
+          insn,
+          "memory bounds",
+          `syscall ${syscallName}: buffer [${String(walked.offLo)}, ${String(endHi)}) can exceed region "${base}" capacity (${String(region.lenHi)})`,
+        );
+      }
       return bad(
         "illegal-memory-access",
         insn,
@@ -1090,7 +1088,7 @@ function flagFactFor(insn: DecodedInsn, arch: ArchDescriptor): FlagFact | null {
     }
     if (insn.dstReg !== null && insn.srcReg === null && insn.immediate !== null && insn.dstSubReg !== "high8") {
       const m = insn.immediate;
-      if (isValidTestAlignMask(m, insn.opWidth)) {
+      if (isValidTestAlignMask(m, insn.opWidth) || (m > 0 && m <= 0xffffffff)) {
         const idx = archGprIndex(arch, insn.dstReg);
         if (idx >= 0) {
           return { kind: "testMask", width: insn.opWidth, reg: idx, mask: m };
@@ -1234,13 +1232,11 @@ function frameReadValue(state: FlowState, insn: DecodedInsn, profile: LeafProfil
     return null;
   }
   if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined && access.disp >= state.frame.rspOffset) {
-    if (w !== 8) {
-      return null;
-    }
     const entryOff = access.disp - state.frame.rspOffset;
     const cs = state.frame.callerSlots.get(entryOff);
     if (cs !== undefined && cs.initialized) {
-      return cs.value;
+      if (w === 8) return cs.value;
+      return sanitizeSpillValue(cs.value, w);
     }
     return null;
   }
@@ -1530,6 +1526,60 @@ function operandValue(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
   return topVal();
 }
 
+/**
+ * Shared abstract transfer for bounded non-underflowing integer subtraction `a - b`
+ * (used identically by `transfer.ts` and `transfer-ir.ts`). When interval subtraction
+ * `a.lo - b.hi` dips below zero, checks `regLeq(bIdx, aIdx)` and `a.minMinusLen >= b.maxMinusLen`
+ * to prove `v(b) + gap <= v(a)` and preserve `[max(gap, a.lo - b.hi), a.hi - b.lo]` without
+ * unsigned wrap (`sub64_reg_leq_sound` in `prove-transfers.ts`).
+ */
+export function subBoundedIntVals(
+  state: FlowState,
+  a: RegVal,
+  b: RegVal,
+  aIdx: number = -1,
+  bIdx: number = -1,
+  width: SIntWidth = 64,
+): RegVal {
+  if (isSInt(a) || isSInt(b)) {
+    return addSignedVals(a, b, true, width);
+  }
+  if (!isInt(a) || !isInt(b)) {
+    return topVal();
+  }
+  const hi = a.hi - b.lo;
+  if (hi < 0 || hi > MAX_TRACKED) {
+    return topVal();
+  }
+  let lo = a.lo - b.hi;
+  if (lo < 0) {
+    let provenGap = -1;
+    if (aIdx >= 0 && bIdx >= 0) {
+      const gap = findRegBound(state, bIdx, aIdx);
+      if (gap !== null && gap >= 0) {
+        provenGap = gap;
+      }
+    }
+    if (a.minMinusLen !== null && b.maxMinusLen !== null && a.minMinusLen >= b.maxMinusLen) {
+      const lenGap = a.minMinusLen - b.maxMinusLen;
+      if (lenGap > provenGap) {
+        provenGap = lenGap;
+      }
+    }
+    if (provenGap < 0) {
+      return topVal();
+    }
+    lo = provenGap;
+  }
+  if (lo > hi) {
+    return topVal();
+  }
+  const minRel = a.minMinusLen !== null && Number.isSafeInteger(a.minMinusLen - b.hi) ? a.minMinusLen - b.hi : null;
+  const maxRel = a.maxMinusLen !== null && Number.isSafeInteger(a.maxMinusLen - b.lo) ? a.maxMinusLen - b.lo : null;
+  const align = gcdAlign(a.align, b.align);
+  return intVal(lo, hi, minRel, maxRel, align);
+}
+
 function transferAlu(state: FlowState, insn: DecodedInsn, profile: LeafProfile): void {
   if (insn.dstReg === null) {
     return;
@@ -1567,13 +1617,17 @@ function transferAlu(state: FlowState, insn: DecodedInsn, profile: LeafProfile):
   } else if (insn.opName === "sub" || insn.opName === "cmp") {
     if (insn.opWidth === 64 && isPtr(dst) && isInt(src) && src.lo === src.hi) {
       result = shiftVal(dst, -src.lo);
-    } else if (isSInt(dst) || isSInt(src)) {
+    } else {
       const w: SIntWidth = insn.opWidth === 32 ? 32 : 64;
-      result = addSignedVals(dst, src, true, w);
-    } else if (isInt(dst) && isInt(src)) {
-      const lo = dst.lo - src.hi;
-      const hi = dst.hi - src.lo;
-      result = lo >= 0 && hi <= MAX_TRACKED ? intVal(lo, hi, null, null) : topVal();
+      const useRegIdx =
+        insn.opName === "sub" &&
+        insn.srcReg !== null &&
+        (insn.opWidth === 64 || insn.opWidth === 32) &&
+        (insn.dstSubReg === null || insn.dstSubReg === "full64" || insn.dstSubReg === "low32") &&
+        (insn.srcSubReg === null || insn.srcSubReg === "full64" || insn.srcSubReg === "low32");
+      const aIdx = useRegIdx ? regIndex(insn.dstReg) : -1;
+      const bIdx = useRegIdx && insn.srcReg !== null ? regIndex(insn.srcReg) : -1;
+      result = subBoundedIntVals(state, dst, src, aIdx, bIdx, w);
     }
   } else if (insn.opName === "and") {
     if (insn.opWidth === 64 && isPtr(dst) && !dst.nullable && insn.srcReg === null && insn.immediate !== null && insn.immediate < 0) {
@@ -2543,13 +2597,11 @@ function readArm64FrameSlotAt(
     return null;
   }
   if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined && disp >= state.frame.rspOffset) {
-    if (width !== 8) {
-      return null;
-    }
     const entryOff = disp - state.frame.rspOffset;
     const cs = state.frame.callerSlots.get(entryOff);
     if (cs !== undefined && cs.initialized) {
-      return cs.value;
+      if (width === 8) return cs.value;
+      return sanitizeSpillValue(cs.value, width);
     }
     return null;
   }
@@ -2676,7 +2728,15 @@ function transferAluArm64(state: FlowState, insn: DecodedInsn, arch: ArchDescrip
     } else if (insn.opWidth === 64 && isPtr(lhs) && isInt(rhs) && rhs.lo === rhs.hi) {
       result = shiftVal(lhs, -rhs.lo);
     } else {
-      result = addInts(lhs, rhs, true, w);
+      const useRegIdx =
+        hasRegRhs &&
+        !insn.operandModifier &&
+        (insn.opWidth === 64 || insn.opWidth === 32) &&
+        insn.srcReg !== null &&
+        insn.srcReg2 !== null;
+      const aIdx = useRegIdx && insn.srcReg !== null ? archGprIndex(arch, insn.srcReg) : -1;
+      const bIdx = useRegIdx && insn.srcReg2 !== null ? archGprIndex(arch, insn.srcReg2) : -1;
+      result = subBoundedIntVals(state, lhs, rhs, aIdx, bIdx, w);
     }
   } else if (op === "and" || op === "ands") {
     const rawImm = hasRegRhs ? null : insn.immediate;
@@ -4668,14 +4728,41 @@ export function syncRegRelations(
   writtenMask: number,
   arch: ArchDescriptor,
 ): void {
-  if (insn.opClass === "call" || insn.opClass === "call_indirect" || insn.opClass === "syscall") {
-    // Calls and syscalls may clobber any caller-saved register and return an arbitrary value:
+  if (insn.opClass === "call" || insn.opClass === "call_indirect") {
+    // Calls may clobber any caller-saved register and return an arbitrary value:
     // drop all relational facts fail-closed so no stale relation survives across a call boundary.
     after.regLeq = undefined;
     after.regDiffs = undefined;
     after.regSumLen = undefined;
     after.lenModMasks = undefined;
     after.negLenGap = undefined;
+    return;
+  }
+  if (insn.opClass === "syscall") {
+    // Linux syscalls clobber only their ABI scratch/return registers (`rax`, `rcx`, `r11` on
+    // x86-64; `x0` on AArch64); clear relations mentioning clobbered registers while preserving
+    // relations between untouched registers across the syscall.
+    if (arch.id !== "linux-x86_64" && arch.id !== "linux-aarch64") {
+      after.regLeq = undefined;
+      after.regDiffs = undefined;
+      after.regSumLen = undefined;
+      after.lenModMasks = undefined;
+      after.negLenGap = undefined;
+      return;
+    }
+    let clobberedMask = writtenMask;
+    const syscallClobbers = arch.id === "linux-aarch64" ? ["x0"] : ["rax", "rcx", "r11"];
+    for (let ci = 0; ci < syscallClobbers.length; ci++) {
+      const idx = archGprIndex(arch, syscallClobbers[ci] as string);
+      if (idx >= 0 && idx < 32) {
+        clobberedMask |= 1 << idx;
+      }
+    }
+    for (let r = 0; r < after.regs.length && r < 32; r++) {
+      if ((clobberedMask & (1 << r)) !== 0) {
+        clearRegRelationsFor(after, r);
+      }
+    }
     return;
   }
   if (writtenMask === 0) return;
@@ -4707,44 +4794,74 @@ export function syncRegRelations(
   const dstBefore = before.regs[dstIdx]!;
   const dstAfter = after.regs[dstIdx]!;
 
-  // 1. Pointer advance `add ptrReg, idxReg` (x64 2-op or ARM64 3-op without modifier) where
-  //    the source pointer started at offset 0 of a length-related region (`scale == 1`) and
-  //    `idxReg + rem == L`.
-  if ((insn.opName === "add" || insn.opName === "adds") && insn.opWidth === 64 && !insn.operandModifier && isPtr(dstAfter) && !ptrIsAmbiguous(dstAfter)) {
+  // 1. Pointer advance `add ptrReg, idxReg` (x64 2-op or ARM64 3-op without modifier) or
+  //    `lea dst, [ptrReg + idxReg + disp]` (scale 1) from a constant-offset pointer: record
+  //    exact count-up walk `off - v(idxReg) == ptrBefore.offLo + disp` and (when `off == 0`
+  //    and `idxReg + rem == L`) countdown walk `off + v(rem) == L`.
+  if (
+    (insn.opName === "add" || insn.opName === "adds" || insn.opName === "lea") &&
+    insn.opWidth === 64 &&
+    !insn.operandModifier &&
+    isPtr(dstAfter) &&
+    !dstAfter.nullable &&
+    !ptrIsAmbiguous(dstAfter)
+  ) {
     let ptrBefore: PtrVal | null = null;
     let idxReg = -1;
-    if (arch.id === "linux-aarch64") {
+    let extraDisp = 0;
+    if (insn.opName === "lea") {
+      if (insn.memAccess.length === 1) {
+        const m = insn.memAccess[0]!;
+        if (!m.ripRelative && m.base !== null && m.index !== null && m.scale === 1 && m.disp >= 0) {
+          const bIdx = archGprIndex(arch, m.base);
+          const iIdx = archGprIndex(arch, m.index);
+          const bVal = bIdx >= 0 ? (before.regs[bIdx] as RegVal) : topVal();
+          const iVal = iIdx >= 0 ? (before.regs[iIdx] as RegVal) : topVal();
+          if (isPtr(bVal) && !bVal.nullable && !ptrIsAmbiguous(bVal) && bVal.offLo === bVal.offHi && bVal.base === dstAfter.base && isInt(iVal)) {
+            ptrBefore = bVal;
+            idxReg = iIdx;
+            extraDisp = m.disp;
+          } else if (isPtr(iVal) && !iVal.nullable && !ptrIsAmbiguous(iVal) && iVal.offLo === iVal.offHi && iVal.base === dstAfter.base && isInt(bVal)) {
+            ptrBefore = iVal;
+            idxReg = bIdx;
+            extraDisp = m.disp;
+          }
+        }
+      }
+    } else if (arch.id === "linux-aarch64") {
       if (insn.srcReg !== null && insn.srcReg2 !== null) {
         const s1Idx = archGprIndex(arch, insn.srcReg);
         const s2Idx = archGprIndex(arch, insn.srcReg2);
         const s1Val = s1Idx >= 0 ? (before.regs[s1Idx] as RegVal) : topVal();
         const s2Val = s2Idx >= 0 ? (before.regs[s2Idx] as RegVal) : topVal();
-        if (isPtr(s1Val) && !ptrIsAmbiguous(s1Val) && s1Val.offLo === 0 && s1Val.offHi === 0 && s1Val.base === dstAfter.base) {
+        if (isPtr(s1Val) && !s1Val.nullable && !ptrIsAmbiguous(s1Val) && s1Val.offLo === s1Val.offHi && s1Val.base === dstAfter.base && isInt(s2Val)) {
           ptrBefore = s1Val;
           idxReg = s2Idx;
-        } else if (isPtr(s2Val) && !ptrIsAmbiguous(s2Val) && s2Val.offLo === 0 && s2Val.offHi === 0 && s2Val.base === dstAfter.base) {
+        } else if (isPtr(s2Val) && !s2Val.nullable && !ptrIsAmbiguous(s2Val) && s2Val.offLo === s2Val.offHi && s2Val.base === dstAfter.base && isInt(s1Val)) {
           ptrBefore = s2Val;
           idxReg = s1Idx;
         }
       }
     } else if (insn.srcReg !== null) {
-      if (isPtr(dstBefore) && !ptrIsAmbiguous(dstBefore) && dstBefore.offLo === 0 && dstBefore.offHi === 0 && dstBefore.base === dstAfter.base) {
+      const sIdx = archGprIndex(arch, insn.srcReg);
+      const sVal = sIdx >= 0 ? (before.regs[sIdx] as RegVal) : topVal();
+      if (isPtr(dstBefore) && !dstBefore.nullable && !ptrIsAmbiguous(dstBefore) && dstBefore.offLo === dstBefore.offHi && dstBefore.base === dstAfter.base && isInt(sVal)) {
         ptrBefore = dstBefore;
-        idxReg = archGprIndex(arch, insn.srcReg);
-      } else {
-        const sIdx = archGprIndex(arch, insn.srcReg);
-        const sVal = sIdx >= 0 ? (before.regs[sIdx] as RegVal) : topVal();
-        if (isPtr(sVal) && !ptrIsAmbiguous(sVal) && sVal.offLo === 0 && sVal.offHi === 0 && sVal.base === dstAfter.base) {
-          ptrBefore = sVal;
-          idxReg = dstIdx;
-        }
+        idxReg = sIdx;
+      } else if (isPtr(sVal) && !sVal.nullable && !ptrIsAmbiguous(sVal) && sVal.offLo === sVal.offHi && sVal.base === dstAfter.base && isInt(dstBefore)) {
+        ptrBefore = sVal;
+        idxReg = dstIdx;
       }
     }
     const baseReg = ptrBefore !== null ? regionLength(before, ptrBefore.base, arch) : null;
     if (ptrBefore !== null && baseReg !== null && baseReg.related && baseReg.scale === 1) {
       clearRegRelationsFor(after, dstIdx);
-      if (idxReg >= 0 && before.regSumLen !== undefined) {
-        let walks = dstAfter.walks;
+      const baseOff = ptrBefore.offLo + extraDisp;
+      let walks = dstAfter.walks;
+      if (idxReg >= 0 && idxReg !== dstIdx && Number.isSafeInteger(baseOff) && Math.abs(baseOff) <= WALK_CAP) {
+        walks = addWalk(walks, idxReg, baseOff, -1, 0);
+      }
+      if (idxReg >= 0 && baseOff === 0 && before.regSumLen !== undefined) {
         for (let i = 0; i < before.regSumLen.length; i++) {
           const rs = before.regSumLen[i]!;
           if (rs.exact && rs.slack === 0 && (rs.a === idxReg || rs.b === idxReg)) {
@@ -4754,20 +4871,20 @@ export function syncRegRelations(
             }
           }
         }
-        if (walks !== dstAfter.walks) {
-          after.regs[dstIdx] = ptrWalking(
-            dstAfter.offLo,
-            dstAfter.offHi,
-            dstAfter.maxOffMinusLen,
-            walks,
-            dstAfter.base,
-            dstAfter.nullable,
-            dstAfter.bases,
-            dstAfter.align,
-            ptrOffAlign(dstAfter),
-            ptrAbsAlign(dstAfter),
-          );
-        }
+      }
+      if (walks !== dstAfter.walks) {
+        after.regs[dstIdx] = ptrWalking(
+          dstAfter.offLo,
+          dstAfter.offHi,
+          dstAfter.maxOffMinusLen,
+          walks,
+          dstAfter.base,
+          dstAfter.nullable,
+          dstAfter.bases,
+          dstAfter.align,
+          ptrOffAlign(dstAfter),
+          ptrAbsAlign(dstAfter),
+        );
       }
       return;
     }
@@ -4819,6 +4936,33 @@ export function syncRegRelations(
         if (prevMod !== undefined) {
           if (after.lenModMasks === undefined) after.lenModMasks = new Map<number, number>();
           after.lenModMasks.set(dstIdx, prevMod);
+        }
+        // Any pointer carrying a single-register walk over `srcIdx` satisfies the same walk over `dstIdx`.
+        for (let p = 0; p < after.regs.length; p++) {
+          if (p === dstIdx || p === srcIdx) continue;
+          const pv = after.regs[p] as RegVal;
+          if (!isPtr(pv) || pv.walks.length === 0) continue;
+          let walks = pv.walks;
+          for (let wi = 0; wi < pv.walks.length; wi++) {
+            const w = pv.walks[wi]!;
+            if (w.reg2 < 0 && w.reg === srcIdx) {
+              walks = addWalk(walks, dstIdx, w.sum, w.coeff, w.lenScale);
+            }
+          }
+          if (walks !== pv.walks) {
+            after.regs[p] = ptrWalking(
+              pv.offLo,
+              pv.offHi,
+              pv.maxOffMinusLen,
+              walks,
+              pv.base,
+              pv.nullable,
+              pv.bases,
+              pv.align,
+              ptrOffAlign(pv),
+              ptrAbsAlign(pv),
+            );
+          }
         }
       }
       return;
@@ -5083,6 +5227,69 @@ export function syncRegRelations(
     }
   }
 
+  // 7. Exact sub-slice remainder `rem = L - k` (`sub dst, src` on x64 or `sub dst, len, src` on ARM64)
+  //    when non-underflow was proved (`isInt(dstAfter)`): record `v(dst) + v(k) == L`.
+  if (
+    (insn.opName === "sub" || insn.opName === "subs") &&
+    insn.opWidth === 64 &&
+    !insn.operandModifier &&
+    insn.memAccess.length === 0 &&
+    isInt(dstAfter)
+  ) {
+    let lhsIdx = -1;
+    let rhsIdx = -1;
+    if (arch.id === "linux-aarch64") {
+      if (insn.srcReg !== null && insn.srcReg2 !== null) {
+        lhsIdx = archGprIndex(arch, insn.srcReg);
+        rhsIdx = archGprIndex(arch, insn.srcReg2);
+      }
+    } else if (insn.srcReg !== null && insn.srcReg2 === null) {
+      lhsIdx = dstIdx;
+      rhsIdx = archGprIndex(arch, insn.srcReg);
+    }
+    if (
+      lhsIdx >= 0 &&
+      rhsIdx >= 0 &&
+      rhsIdx !== dstIdx &&
+      isLength(before.regs[lhsIdx]!) &&
+      isInt(before.regs[rhsIdx]!)
+    ) {
+      clearRegRelationsFor(after, dstIdx);
+      addRegSumLen(after, dstIdx, rhsIdx, 0, true);
+      // Upgrade any pointer carrying `off - v(rhsIdx) == sum` with `v(dstIdx) + v(rhsIdx) == L`
+      // to also carry `off + v(dstIdx) == L + sum`.
+      for (let p = 0; p < after.regs.length; p++) {
+        if (p === dstIdx) continue;
+        const pv = after.regs[p] as RegVal;
+        if (!isPtr(pv) || pv.nullable || ptrIsAmbiguous(pv) || pv.walks.length === 0) continue;
+        const baseReg = regionLength(after, pv.base, arch);
+        if (baseReg === null || !baseReg.related || baseReg.scale !== 1) continue;
+        let walks = pv.walks;
+        for (let wi = 0; wi < pv.walks.length; wi++) {
+          const w = pv.walks[wi]!;
+          if (w.reg2 < 0 && w.reg === rhsIdx && w.coeff === -1 && w.lenScale === 0) {
+            walks = addWalk(walks, dstIdx, w.sum, 1, 1);
+          }
+        }
+        if (walks !== pv.walks) {
+          after.regs[p] = ptrWalking(
+            pv.offLo,
+            pv.offHi,
+            pv.maxOffMinusLen,
+            walks,
+            pv.base,
+            pv.nullable,
+            pv.bases,
+            pv.align,
+            ptrOffAlign(pv),
+            ptrAbsAlign(pv),
+          );
+        }
+      }
+      return;
+    }
+  }
+
   // Default: fail closed and clear all relations mentioning written registers.
   clearAllWritten();
 }
@@ -5336,31 +5543,47 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
       return next;
     }
     const held = getRegIdx(next, flags.reg);
-    const alignN = flags.mask + 1;
+    const alignN = isValidTestAlignMask(flags.mask, flags.width) ? flags.mask + 1 : 1;
     if (isPtr(held)) {
-      setRegIdx(
-        next,
-        flags.reg,
-        ptrWalking(
-          held.offLo,
-          held.offHi,
-          held.maxOffMinusLen,
-          held.walks,
-          held.base,
-          held.nullable,
-          held.bases,
-          held.align,
-          ptrOffAlign(held),
-          Math.max(ptrAbsAlign(held), alignN),
-        ),
-      );
+      if (alignN > 1) {
+        setRegIdx(
+          next,
+          flags.reg,
+          ptrWalking(
+            held.offLo,
+            held.offHi,
+            held.maxOffMinusLen,
+            held.walks,
+            held.base,
+            held.nullable,
+            held.bases,
+            held.align,
+            ptrOffAlign(held),
+            Math.max(ptrAbsAlign(held), alignN),
+          ),
+        );
+      }
     } else if (isInt(held)) {
+      let nextHi = held.hi;
+      if (held.hi <= 0xffffffff && flags.mask > 0) {
+        const widthMask =
+          flags.width === 8 ? 0xff : flags.width === 16 ? 0xffff : 0xffffffff;
+        const effMask = (flags.mask & widthMask) >>> 0;
+        const hiMask = bitCeilMask(held.hi);
+        const clearedHi = (hiMask & ~effMask) >>> 0;
+        if (clearedHi < nextHi) {
+          nextHi = clearedHi;
+        }
+      }
+      if (held.lo > nextHi) {
+        return null;
+      }
       setRegIdx(
         next,
         flags.reg,
         intVal(
           held.lo,
-          held.hi,
+          nextHi,
           held.minMinusLen,
           held.maxMinusLen,
           Math.max(held.align, alignN),

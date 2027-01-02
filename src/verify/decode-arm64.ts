@@ -1004,7 +1004,7 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
   const op1 = bit(word, 26);
   const op2 = bits(word, 24, 23);
 
-  // Advanced SIMD LD1 / ST1 multiple structures (1..4 registers, 8..64 bytes, base or post-index).
+  // Advanced SIMD LD1..LD4 / ST1..ST4 multiple structures (1..4 registers, 8..64 bytes, base or post-index).
   // Encoding: [31]=0, [30]=Q, [29:24]=001100, [23]=R, [22]=L, [21]=0, ([20:16]=0 when R=0; Rm when R=1).
   if (bit(word, 31) === 0 && bits(word, 29, 24) === 0x0c && bit(word, 21) === 0) {
     const qBit = bit(word, 30);
@@ -1012,20 +1012,24 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
     const isLoad = bit(word, 22) === 1;
     const rm = bits(word, 20, 16);
     if (!isPost && rm !== 0) {
-      return fail("undecodable", offset, bytes, "non-post-index ld1/st1 requires Rm=0");
+      return fail("undecodable", offset, bytes, "non-post-index ld1..4/st1..4 requires Rm=0");
     }
     const opcode = bits(word, 15, 12);
     let nregs = 0;
-    if (opcode === 7) nregs = 1;
-    else if (opcode === 10) nregs = 2;
-    else if (opcode === 6) nregs = 3;
-    else if (opcode === 2) nregs = 4;
+    let structNum = 1;
+    if (opcode === 7) { nregs = 1; structNum = 1; }
+    else if (opcode === 10) { nregs = 2; structNum = 1; }
+    else if (opcode === 6) { nregs = 3; structNum = 1; }
+    else if (opcode === 2) { nregs = 4; structNum = 1; }
+    else if (opcode === 8) { nregs = 2; structNum = 2; }
+    else if (opcode === 4) { nregs = 3; structNum = 3; }
+    else if (opcode === 0) { nregs = 4; structNum = 4; }
     else {
       return fail("undecodable", offset, bytes, `unsupported SIMD structure opcode=${opcode}`);
     }
     const size = bits(word, 11, 10);
-    if (size === 3 && qBit === 0 && nregs > 1) {
-      // `.1d` with 1..4 regs is architecturally valid in A64 (`ld1 {v0.1d, v1.1d}, [x0]`).
+    if (size === 3 && qBit === 0 && structNum > 1) {
+      return fail("undecodable", offset, bytes, `ld${structNum}/st${structNum} with size=3 requires Q=1`);
     }
     const rn = bits(word, 9, 5);
     const rt = bits(word, 4, 0);
@@ -1052,7 +1056,8 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
       }
     }
     const firstVec = arm64VecName(rt, "v");
-    return makeInsn(offset, bytes, "neon_mov", isLoad ? "ld1" : "st1", {
+    const opName = (isLoad ? "ld" : "st") + String(structNum);
+    return makeInsn(offset, bytes, "neon_mov", opName, {
       dstReg: isLoad ? firstVec : null,
       srcReg: isLoad ? baseReg : firstVec,
       srcReg2: indexReg,
@@ -1078,43 +1083,50 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
     });
   }
 
-  // Advanced SIMD LD1R (load single structure and replicate to all lanes, base or post-index).
-  // Encoding: [31]=0, [30]=Q, [29:24]=001101, [23]=R, [22]=1, [21]=0, [15:13]=110, [12]=S=0.
+  // Advanced SIMD LD1R..LD4R (load single structure and replicate to all lanes, base or post-index).
+  // Encoding: [31]=0, [30]=Q, [29:24]=001101, [23]=post, [22]=1, [21]=R, [15:14]=11, [13]=opc, [12]=S=0.
   if (
     bit(word, 31) === 0 &&
     bits(word, 29, 24) === 0x0d &&
     bit(word, 22) === 1 &&
-    bit(word, 21) === 0 &&
-    bits(word, 15, 12) === 0x0c
+    bits(word, 15, 14) === 3 &&
+    bit(word, 12) === 0
   ) {
     const qBit = bit(word, 30);
     const isPost = bit(word, 23) === 1;
+    const rBit = bit(word, 21);
+    const opcBit = bit(word, 13);
+    const nregs = 1 + rBit + (opcBit === 1 ? 2 : 0);
     const rm = bits(word, 20, 16);
     if (!isPost && rm !== 0) {
-      return fail("undecodable", offset, bytes, "non-post-index ld1r requires Rm=0");
+      return fail("undecodable", offset, bytes, `non-post-index ld${nregs}r requires Rm=0`);
     }
     const size = bits(word, 11, 10);
     const elemBytes = 1 << size;
+    const totalBytes = nregs * elemBytes;
     const rn = bits(word, 9, 5);
     const rt = bits(word, 4, 0);
     const baseReg = arm64GprName(rn, true, true);
     const dstVec = arm64VecName(rt, "v");
     const reqAlign: 1 | 16 = rn === 31 ? 16 : 1;
     const reads: string[] = [baseReg];
-    const writes: string[] = [dstVec];
+    const writes: string[] = [];
+    for (let i = 0; i < nregs; i++) {
+      writes.push(arm64VecName((rt + i) & 31, "v"));
+    }
     let postDisp: number | null = null;
     let indexReg: string | null = null;
     if (isPost) {
       writes.push(baseReg);
       if (rm === 31) {
-        postDisp = elemBytes;
+        postDisp = totalBytes;
       } else {
         indexReg = arm64GprName(rm, true, false);
         reads.push(indexReg);
       }
     }
     const vecBits: OperandWidth = qBit === 1 ? 128 : 64;
-    return makeInsn(offset, bytes, "neon_mov", "ld1r", {
+    return makeInsn(offset, bytes, "neon_mov", `ld${nregs}r`, {
       dstReg: dstVec,
       srcReg: baseReg,
       srcReg2: indexReg,
@@ -1127,7 +1139,7 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
           index: null,
           scale: 1,
           disp: 0,
-          width: elemBytes,
+          width: totalBytes,
           ripRelative: false,
           requiredAlign: reqAlign,
         },
@@ -2244,16 +2256,45 @@ function decodeNeonThreeSame(word: number, offset: number, bytes: readonly numbe
       dstReg: dst, srcReg: src1, srcReg2: src2, readsRegs: [src1, src2], writesRegs: [dst], opWidth, srcWidth: opWidth,
     });
   }
+  if ((opcode === 8 || opcode === 9 || opcode === 10 || opcode === 11) && size3NeedsQ) {
+    let name = "";
+    if (opcode === 8) name = uBit === 0 ? "sshl" : "ushl";
+    else if (opcode === 9) name = uBit === 0 ? "sqshl" : "uqshl";
+    else if (opcode === 10) name = uBit === 0 ? "srshl" : "urshl";
+    else name = uBit === 0 ? "sqrshl" : "uqrshl";
+    return makeInsn(offset, bytes, "neon_shift", name, {
+      dstReg: dst, srcReg: src1, srcReg2: src2, readsRegs: [src1, src2], writesRegs: [dst], opWidth, srcWidth: opWidth,
+    });
+  }
 
   // Vector integer ops supporting size=0..2 only (8/16/32-bit lanes).
   if (size !== 3) {
+    if (opcode === 0 || opcode === 2 || opcode === 4) {
+      let name = "";
+      if (opcode === 0) name = uBit === 0 ? "shadd" : "uhadd";
+      else if (opcode === 2) name = uBit === 0 ? "srhadd" : "urhadd";
+      else name = uBit === 0 ? "shsub" : "uhsub";
+      return makeInsn(offset, bytes, "neon_arith", name, {
+        dstReg: dst, srcReg: src1, srcReg2: src2, readsRegs: [src1, src2], writesRegs: [dst], opWidth, srcWidth: opWidth,
+      });
+    }
     if (opcode === 19 && uBit === 0) {
       return makeInsn(offset, bytes, "neon_arith", "mul", {
         dstReg: dst, srcReg: src1, srcReg2: src2, readsRegs: [src1, src2], writesRegs: [dst], opWidth, srcWidth: opWidth,
       });
     }
+    if (opcode === 19 && uBit === 1 && size === 0) {
+      return makeInsn(offset, bytes, "neon_arith", "pmul", {
+        dstReg: dst, srcReg: src1, srcReg2: src2, readsRegs: [src1, src2], writesRegs: [dst], opWidth, srcWidth: opWidth,
+      });
+    }
     if (opcode === 18) {
       return makeInsn(offset, bytes, "neon_arith", uBit === 0 ? "mla" : "mls", {
+        dstReg: dst, srcReg: src1, srcReg2: src2, readsRegs: [dst, src1, src2], writesRegs: [dst], opWidth, srcWidth: opWidth,
+      });
+    }
+    if (opcode === 15) {
+      return makeInsn(offset, bytes, "neon_arith", uBit === 0 ? "saba" : "uaba", {
         dstReg: dst, srcReg: src1, srcReg2: src2, readsRegs: [dst, src1, src2], writesRegs: [dst], opWidth, srcWidth: opWidth,
       });
     }
@@ -2263,6 +2304,17 @@ function decodeNeonThreeSame(word: number, offset: number, bytes: readonly numbe
       else if (opcode === 13) name = uBit === 0 ? "smin" : "umin";
       else name = uBit === 0 ? "sabd" : "uabd";
       return makeInsn(offset, bytes, "neon_arith", name, {
+        dstReg: dst, srcReg: src1, srcReg2: src2, readsRegs: [src1, src2], writesRegs: [dst], opWidth, srcWidth: opWidth,
+      });
+    }
+    if (opcode === 20 || opcode === 21) {
+      const name = opcode === 20 ? (uBit === 0 ? "smaxp" : "umaxp") : (uBit === 0 ? "sminp" : "uminp");
+      return makeInsn(offset, bytes, "neon_pairwise", name, {
+        dstReg: dst, srcReg: src1, srcReg2: src2, readsRegs: [src1, src2], writesRegs: [dst], opWidth, srcWidth: opWidth,
+      });
+    }
+    if (opcode === 22 && (size === 1 || size === 2)) {
+      return makeInsn(offset, bytes, "neon_arith", uBit === 0 ? "sqdmulh" : "sqrdmulh", {
         dstReg: dst, srcReg: src1, srcReg2: src2, readsRegs: [src1, src2], writesRegs: [dst], opWidth, srcWidth: opWidth,
       });
     }
@@ -2290,14 +2342,19 @@ function decodeNeonThreeSame(word: number, offset: number, bytes: readonly numbe
       else if (opcode === 30) { opClass = "neon_fp_arith"; name = "fmin"; }
       else if (opcode === 31) { opClass = "neon_fp_arith"; name = "frsqrts"; }
     } else if (hiSize === 0 && uBit === 1) {
-      if (opcode === 27) { opClass = "neon_fp_arith"; name = "fmul"; }
+      if (opcode === 24) { opClass = "neon_fp_arith"; name = "fmaxnmp"; }
+      else if (opcode === 26) { opClass = "neon_fp_arith"; name = "faddp"; }
+      else if (opcode === 27) { opClass = "neon_fp_arith"; name = "fmul"; }
       else if (opcode === 28) { opClass = "neon_cmp"; name = "fcmge"; }
       else if (opcode === 29) { opClass = "neon_cmp"; name = "facge"; }
+      else if (opcode === 30) { opClass = "neon_fp_arith"; name = "fmaxp"; }
       else if (opcode === 31) { opClass = "neon_fp_arith"; name = "fdiv"; }
     } else if (hiSize === 1 && uBit === 1) {
-      if (opcode === 26) { opClass = "neon_fp_arith"; name = "fabd"; }
+      if (opcode === 24) { opClass = "neon_fp_arith"; name = "fminnmp"; }
+      else if (opcode === 26) { opClass = "neon_fp_arith"; name = "fabd"; }
       else if (opcode === 28) { opClass = "neon_cmp"; name = "fcmgt"; }
       else if (opcode === 29) { opClass = "neon_cmp"; name = "facgt"; }
+      else if (opcode === 30) { opClass = "neon_fp_arith"; name = "fminp"; }
     }
     if (name !== "") {
       return makeInsn(offset, bytes, opClass, name, {
@@ -2325,25 +2382,10 @@ function decodeNeonThreeDiff(word: number, offset: number, bytes: readonly numbe
   const rn = bits(word, 9, 5);
   const rd = bits(word, 4, 0);
 
-  if (size <= 2 && (opcode === 0 || opcode === 1 || opcode === 8 || opcode === 10 || opcode === 12)) {
+  if (size <= 2) {
     const dst = arm64VecName(rd, "v");
     const src1 = arm64VecName(rn, "v");
     const src2 = arm64VecName(rm, "v");
-    let name: string;
-    let readsDst = false;
-    if (opcode === 0) {
-      name = uBit === 0 ? (qBit === 1 ? "saddl2" : "saddl") : (qBit === 1 ? "uaddl2" : "uaddl");
-    } else if (opcode === 1) {
-      name = uBit === 0 ? (qBit === 1 ? "saddw2" : "saddw") : (qBit === 1 ? "uaddw2" : "uaddw");
-    } else if (opcode === 8) {
-      name = uBit === 0 ? (qBit === 1 ? "smlal2" : "smlal") : (qBit === 1 ? "umlal2" : "umlal");
-      readsDst = true;
-    } else if (opcode === 10) {
-      name = uBit === 0 ? (qBit === 1 ? "smlsl2" : "smlsl") : (qBit === 1 ? "umlsl2" : "umlsl");
-      readsDst = true;
-    } else {
-      name = uBit === 0 ? (qBit === 1 ? "smull2" : "smull") : (qBit === 1 ? "umull2" : "umull");
-    }
     const dstArr = size === 0 ? "8h" : size === 1 ? "4s" : "2d";
     const narrowArr =
       size === 0
@@ -2351,17 +2393,75 @@ function decodeNeonThreeDiff(word: number, offset: number, bytes: readonly numbe
         : size === 1
           ? (qBit === 1 ? "8h" : "4h")
           : (qBit === 1 ? "4s" : "2s");
-    const srcWidth: OperandWidth = opcode === 1 || qBit === 1 ? 128 : 64;
-    return makeInsn(offset, bytes, "neon_arith", name, {
-      dstReg: dst,
-      srcReg: src1,
-      srcReg2: src2,
-      readsRegs: readsDst ? [dst, src1, src2] : [src1, src2],
-      writesRegs: [dst],
-      opWidth: 128,
-      srcWidth,
-      vecArrangements: opcode === 1 ? [dstArr, dstArr, narrowArr] : [dstArr, narrowArr, narrowArr],
-    });
+
+    // Narrowing high-half add/sub (`addhn`/`raddhn`/`subhn`/`rsubhn`): opcode 4 or 6.
+    if (opcode === 4 || opcode === 6) {
+      const name =
+        opcode === 4
+          ? (uBit === 0 ? (qBit === 1 ? "addhn2" : "addhn") : (qBit === 1 ? "raddhn2" : "raddhn"))
+          : (uBit === 0 ? (qBit === 1 ? "subhn2" : "subhn") : (qBit === 1 ? "rsubhn2" : "rsubhn"));
+      return makeInsn(offset, bytes, "neon_narrow", name, {
+        dstReg: dst,
+        srcReg: src1,
+        srcReg2: src2,
+        readsRegs: qBit === 1 ? [dst, src1, src2] : [src1, src2],
+        writesRegs: [dst],
+        opWidth: qBit === 1 ? 128 : 64,
+        srcWidth: 128,
+        vecArrangements: [narrowArr, dstArr, dstArr],
+      });
+    }
+
+    let name = "";
+    let readsDst = false;
+    let isWideSrc1 = false;
+    if (opcode === 0) {
+      name = uBit === 0 ? (qBit === 1 ? "saddl2" : "saddl") : (qBit === 1 ? "uaddl2" : "uaddl");
+    } else if (opcode === 1) {
+      name = uBit === 0 ? (qBit === 1 ? "saddw2" : "saddw") : (qBit === 1 ? "uaddw2" : "uaddw");
+      isWideSrc1 = true;
+    } else if (opcode === 2) {
+      name = uBit === 0 ? (qBit === 1 ? "ssubl2" : "ssubl") : (qBit === 1 ? "usubl2" : "usubl");
+    } else if (opcode === 3) {
+      name = uBit === 0 ? (qBit === 1 ? "ssubw2" : "ssubw") : (qBit === 1 ? "usubw2" : "usubw");
+      isWideSrc1 = true;
+    } else if (opcode === 5) {
+      name = uBit === 0 ? (qBit === 1 ? "sabal2" : "sabal") : (qBit === 1 ? "uabal2" : "uabal");
+      readsDst = true;
+    } else if (opcode === 7) {
+      name = uBit === 0 ? (qBit === 1 ? "sabdl2" : "sabdl") : (qBit === 1 ? "uabdl2" : "uabdl");
+    } else if (opcode === 8) {
+      name = uBit === 0 ? (qBit === 1 ? "smlal2" : "smlal") : (qBit === 1 ? "umlal2" : "umlal");
+      readsDst = true;
+    } else if (opcode === 9 && uBit === 0 && size >= 1) {
+      name = qBit === 1 ? "sqdmlal2" : "sqdmlal";
+      readsDst = true;
+    } else if (opcode === 10) {
+      name = uBit === 0 ? (qBit === 1 ? "smlsl2" : "smlsl") : (qBit === 1 ? "umlsl2" : "umlsl");
+      readsDst = true;
+    } else if (opcode === 11 && uBit === 0 && size >= 1) {
+      name = qBit === 1 ? "sqdmlsl2" : "sqdmlsl";
+      readsDst = true;
+    } else if (opcode === 12) {
+      name = uBit === 0 ? (qBit === 1 ? "smull2" : "smull") : (qBit === 1 ? "umull2" : "umull");
+    } else if (opcode === 13 && uBit === 0 && size >= 1) {
+      name = qBit === 1 ? "sqdmull2" : "sqdmull";
+    } else if (opcode === 14 && uBit === 0 && size === 0) {
+      name = qBit === 1 ? "pmull2" : "pmull";
+    }
+    if (name !== "") {
+      const srcWidth: OperandWidth = isWideSrc1 || qBit === 1 ? 128 : 64;
+      return makeInsn(offset, bytes, "neon_arith", name, {
+        dstReg: dst,
+        srcReg: src1,
+        srcReg2: src2,
+        readsRegs: readsDst ? [dst, src1, src2] : [src1, src2],
+        writesRegs: [dst],
+        opWidth: 128,
+        srcWidth,
+        vecArrangements: isWideSrc1 ? [dstArr, dstArr, narrowArr] : [dstArr, narrowArr, narrowArr],
+      });
+    }
   }
 
   // FEAT_PMULL 64x64->128 polynomial multiply (`pmull` / `pmull2`): U=0, size=11, opcode=1110.
@@ -2383,20 +2483,6 @@ function decodeNeonThreeDiff(word: number, offset: number, bytes: readonly numbe
     });
   }
 
-  // Distinguish valid ARMv8.0-A three-different ops that are not supported from truly unallocated encodings.
-  const isKnownUnsupported =
-    size <= 2 &&
-    (opcode === 2 ||
-      opcode === 3 ||
-      opcode === 4 ||
-      opcode === 5 ||
-      opcode === 6 ||
-      opcode === 7 ||
-      (uBit === 0 && (opcode === 9 || opcode === 11 || opcode === 13) && size >= 1) ||
-      (uBit === 0 && opcode === 14 && size === 0));
-  if (isKnownUnsupported) {
-    return fail("undecodable", offset, bytes, "Advanced SIMD three-different instruction is not supported");
-  }
   return fail("undecodable", offset, bytes, "unallocated Advanced SIMD three-different instruction");
 }
 
@@ -2559,6 +2645,16 @@ function decodeNeonTwoRegMisc(word: number, offset: number, bytes: readonly numb
       dstReg: dst, srcReg: src, readsRegs: [src], writesRegs: [dst], opWidth, srcWidth: opWidth,
     });
   }
+  if (uBit === 1 && opcode === 5 && size === 1) {
+    return makeInsn(offset, bytes, "neon_bitwise", "rbit", {
+      dstReg: dst, srcReg: src, readsRegs: [src], writesRegs: [dst], opWidth, srcWidth: opWidth,
+    });
+  }
+  if (opcode === 4 && size <= 2) {
+    return makeInsn(offset, bytes, "neon_arith", uBit === 0 ? "cls" : "clz", {
+      dstReg: dst, srcReg: src, readsRegs: [src], writesRegs: [dst], opWidth, srcWidth: opWidth,
+    });
+  }
   // SADDLP / UADDLP (opcode=2) and SADALP / UADALP (opcode=6): size in 0..2 (size=3 is unallocated).
   if ((opcode === 2 || opcode === 6) && size <= 2) {
     const accumulate = opcode === 6;
@@ -2574,9 +2670,15 @@ function decodeNeonTwoRegMisc(word: number, offset: number, bytes: readonly numb
       srcWidth: opWidth,
     });
   }
-  // XTN / XTN2: U=0, opcode=10010 (18), size in 0..2.
-  if (uBit === 0 && opcode === 18 && size <= 2) {
-    return makeInsn(offset, bytes, "neon_narrow", qBit === 1 ? "xtn2" : "xtn", {
+  // XTN / XTN2 (U=0, opc=18), SQXTUN / SQXTUN2 (U=1, opc=18), SQXTN / SQXTN2 (U=0, opc=20), UQXTN / UQXTN2 (U=1, opc=20).
+  if ((opcode === 18 || opcode === 20) && size <= 2) {
+    let name: string;
+    if (opcode === 18) {
+      name = uBit === 0 ? (qBit === 1 ? "xtn2" : "xtn") : (qBit === 1 ? "sqxtun2" : "sqxtun");
+    } else {
+      name = uBit === 0 ? (qBit === 1 ? "sqxtn2" : "sqxtn") : (qBit === 1 ? "uqxtn2" : "uqxtn");
+    }
+    return makeInsn(offset, bytes, "neon_narrow", name, {
       dstReg: dst,
       srcReg: src,
       readsRegs: qBit === 1 ? [dst, src] : [src],
@@ -2598,8 +2700,18 @@ function decodeNeonTwoRegMisc(word: number, offset: number, bytes: readonly numb
     });
   }
 
-  // Integer abs / neg / compare-with-zero (size=3 requires Q=1).
+  // Integer abs / neg / sqabs / sqneg / suqadd / usqadd / compare-with-zero (size=3 requires Q=1).
   const size3Ok = !(size === 3 && qBit === 0);
+  if (opcode === 3 && size3Ok) {
+    return makeInsn(offset, bytes, "neon_arith", uBit === 0 ? "suqadd" : "usqadd", {
+      dstReg: dst, srcReg: src, readsRegs: [dst, src], writesRegs: [dst], opWidth, srcWidth: opWidth,
+    });
+  }
+  if (opcode === 7 && size3Ok) {
+    return makeInsn(offset, bytes, "neon_arith", uBit === 0 ? "sqabs" : "sqneg", {
+      dstReg: dst, srcReg: src, readsRegs: [src], writesRegs: [dst], opWidth, srcWidth: opWidth,
+    });
+  }
   if (opcode === 11 && size3Ok) {
     return makeInsn(offset, bytes, "neon_arith", uBit === 0 ? "abs" : "neg", {
       dstReg: dst, srcReg: src, readsRegs: [src], writesRegs: [dst], opWidth, srcWidth: opWidth,
@@ -2617,9 +2729,55 @@ function decodeNeonTwoRegMisc(word: number, offset: number, bytes: readonly numb
     }
   }
 
-  // Floating-point two-reg misc: sz = size & 1 (0=>F32, 1=>F64 with Q=1), hiSize = (size >>> 1) & 1.
+  // Narrowing/widening FP conversions (`fcvtn`, `fcvtl`, `fcvtxn`, `bfcvtn`) allow sz=1 with Q=0 (.2s <-> .2d).
   const sz = size & 1;
   const hiSize = (size >>> 1) & 1;
+  if (opcode === 23 && uBit === 0 && hiSize === 0) {
+    // FCVTL / FCVTL2: sz=0 (4h/8h -> 4s), sz=1 (2s/4s -> 2d).
+    return makeInsn(offset, bytes, "neon_cvt", qBit === 1 ? "fcvtl2" : "fcvtl", {
+      dstReg: dst,
+      srcReg: src,
+      readsRegs: [src],
+      writesRegs: [dst],
+      opWidth: 128,
+      srcWidth: qBit === 1 ? 128 : 64,
+    });
+  }
+  if (opcode === 22 && uBit === 0 && hiSize === 0) {
+    // FCVTN / FCVTN2: sz=0 (4s -> 4h/8h), sz=1 (2d -> 2s/4s).
+    return makeInsn(offset, bytes, "neon_cvt", qBit === 1 ? "fcvtn2" : "fcvtn", {
+      dstReg: dst,
+      srcReg: src,
+      readsRegs: qBit === 1 ? [dst, src] : [src],
+      writesRegs: [dst],
+      opWidth,
+      srcWidth: 128,
+    });
+  }
+  if (opcode === 22 && uBit === 1 && hiSize === 0 && sz === 1) {
+    // FCVTXN / FCVTXN2: 2d -> 2s/4s.
+    return makeInsn(offset, bytes, "neon_cvt", qBit === 1 ? "fcvtxn2" : "fcvtxn", {
+      dstReg: dst,
+      srcReg: src,
+      readsRegs: qBit === 1 ? [dst, src] : [src],
+      writesRegs: [dst],
+      opWidth,
+      srcWidth: 128,
+    });
+  }
+  if (opcode === 22 && uBit === 0 && hiSize === 1 && sz === 0) {
+    // FEAT_BF16 BFCVTN / BFCVTN2: 4s -> 4h/8h.
+    return makeInsn(offset, bytes, "neon_cvt", qBit === 1 ? "bfcvtn2" : "bfcvtn", {
+      dstReg: dst,
+      srcReg: src,
+      readsRegs: qBit === 1 ? [dst, src] : [src],
+      writesRegs: [dst],
+      opWidth,
+      srcWidth: 128,
+    });
+  }
+
+  // Floating-point two-reg misc: sz = size & 1 (0=>F32, 1=>F64 with Q=1), hiSize = (size >>> 1) & 1.
   if (!(sz === 1 && qBit === 0)) {
     let opClass = "";
     let name = "";
@@ -2628,11 +2786,19 @@ function decodeNeonTwoRegMisc(word: number, offset: number, bytes: readonly numb
       else if (opcode === 13) { opClass = "neon_cmp"; name = uBit === 0 ? "fcmeq" : "fcmle"; }
       else if (opcode === 14 && uBit === 0) { opClass = "neon_cmp"; name = "fcmlt"; }
       else if (opcode === 15) { opClass = "neon_fp_arith"; name = uBit === 0 ? "fabs" : "fneg"; }
+      else if (opcode === 24 && uBit === 0) { opClass = "neon_fp_arith"; name = "frintp"; }
+      else if (opcode === 25) { opClass = "neon_fp_arith"; name = uBit === 0 ? "frintz" : "frinti"; }
+      else if (opcode === 26) { opClass = "neon_cvt"; name = uBit === 0 ? "fcvtps" : "fcvtpu"; }
       else if (opcode === 27) { opClass = "neon_cvt"; name = uBit === 0 ? "fcvtzs" : "fcvtzu"; }
       else if (opcode === 29) { opClass = "neon_fp_arith"; name = uBit === 0 ? "frecpe" : "frsqrte"; }
       else if (opcode === 31 && uBit === 1) { opClass = "neon_fp_arith"; name = "fsqrt"; }
     } else {
-      if (opcode === 29) { opClass = "neon_cvt"; name = uBit === 0 ? "scvtf" : "ucvtf"; }
+      if (opcode === 24) { opClass = "neon_fp_arith"; name = uBit === 0 ? "frintn" : "frinta"; }
+      else if (opcode === 25) { opClass = "neon_fp_arith"; name = uBit === 0 ? "frintm" : "frintx"; }
+      else if (opcode === 26) { opClass = "neon_cvt"; name = uBit === 0 ? "fcvtns" : "fcvtnu"; }
+      else if (opcode === 27) { opClass = "neon_cvt"; name = uBit === 0 ? "fcvtms" : "fcvtmu"; }
+      else if (opcode === 28) { opClass = "neon_cvt"; name = uBit === 0 ? "fcvtas" : "fcvtau"; }
+      else if (opcode === 29) { opClass = "neon_cvt"; name = uBit === 0 ? "scvtf" : "ucvtf"; }
     }
     if (name !== "") {
       return makeInsn(offset, bytes, opClass, name, {
@@ -2680,7 +2846,7 @@ function decodeNeonAcrossLanes(word: number, offset: number, bytes: readonly num
     }
   }
 
-  // Floating-point across lanes: Q=1, U=1, sz=0 (size bit 0 == 0, i.e. .4s -> sN).
+  // Floating-point across lanes F32: Q=1, U=1, sz=0 (size bit 0 == 0, i.e. .4s -> sN).
   if (qBit === 1 && uBit === 1 && (size & 1) === 0) {
     const isMin = (size & 2) !== 0;
     let name = "";
@@ -2694,23 +2860,48 @@ function decodeNeonAcrossLanes(word: number, offset: number, bytes: readonly num
     }
   }
 
+  // FEAT_FP16 across lanes: U=0, (size & 1) === 0 (.4h or .8h -> hN).
+  if (uBit === 0 && (size & 1) === 0) {
+    const isMin = (size & 2) !== 0;
+    let name = "";
+    if (opcode === 12) name = isMin ? "fminnmv" : "fmaxnmv";
+    else if (opcode === 15) name = isMin ? "fminv" : "fmaxv";
+    if (name !== "") {
+      const dst = arm64VecName(rd, "h");
+      const srcArr = qBit === 1 ? "8h" : "4h";
+      return makeInsn(offset, bytes, "neon_fp_arith", name, {
+        dstReg: dst, srcReg: src, readsRegs: [src], writesRegs: [dst], opWidth: 16, srcWidth,
+        vecArrangements: ["h", srcArr],
+      });
+    }
+  }
+
   return fail("undecodable", offset, bytes, "unallocated Advanced SIMD across-lanes instruction");
 }
 
-/** Advanced SIMD modified immediate (`bit 31=0, bits[28:19]=0111100000, bits[11:10]=01`). */
+/** Advanced SIMD modified immediate (`bit 31=0, bits[28:19]=0111100000, bit 10=1`). */
 function decodeNeonModImm(word: number, offset: number, bytes: readonly number[]): OneResult {
-  if (bit(word, 11) !== 0) {
-    return fail("undecodable", offset, bytes, "Advanced SIMD modified immediate o2 bit must be 0");
-  }
   const qBit = bit(word, 30);
   const op = bit(word, 29);
   const abc = bits(word, 18, 16);
   const cmode = bits(word, 15, 12);
+  const o2 = bit(word, 11);
   const defgh = bits(word, 9, 5);
   const rd = bits(word, 4, 0);
   const imm8 = ((abc << 5) | defgh) & 0xff;
   const dst = arm64VecName(rd, "v");
   const opWidth: OperandWidth = qBit === 1 ? 128 : 64;
+
+  // FEAT_FP16 FMOV vector immediate: op=0, cmode=15, o2=1.
+  if (o2 === 1) {
+    if (op === 0 && cmode === 15) {
+      return makeInsn(offset, bytes, "neon_mov", "fmov", {
+        dstReg: dst, writesRegs: [dst], opWidth, srcWidth: opWidth,
+        vecArrangements: [qBit === 1 ? "8h" : "4h"],
+      });
+    }
+    return fail("undecodable", offset, bytes, "Advanced SIMD modified immediate o2=1 requires op=0 and cmode=15");
+  }
 
   // Check valid (op, cmode) combinations per ARMv8.0-A Table C4-103.
   if (op === 0) {
@@ -2795,13 +2986,312 @@ function decodeNeonModImm(word: number, offset: number, bytes: readonly number[]
   return fail("undecodable", offset, bytes, "unallocated Advanced SIMD modified immediate");
 }
 
+/** Advanced SIMD three same FP16 (`bit 31=0, bits[28:24]=01110, bits[22:21]=10, bits[15:14]=00, bit 10=1`). */
+function decodeNeonThreeSameFp16(word: number, offset: number, bytes: readonly number[]): OneResult {
+  const qBit = bit(word, 30);
+  const uBit = bit(word, 29);
+  const aBit = bit(word, 23);
+  const rm = bits(word, 20, 16);
+  const opcode = bits(word, 13, 11);
+  const rn = bits(word, 9, 5);
+  const rd = bits(word, 4, 0);
+  const dst = arm64VecName(rd, "v");
+  const src1 = arm64VecName(rn, "v");
+  const src2 = arm64VecName(rm, "v");
+  const opWidth: OperandWidth = qBit === 1 ? 128 : 64;
+  const arr = qBit === 1 ? "8h" : "4h";
+
+  let opClass = "";
+  let name = "";
+  let readsDst = false;
+  if (aBit === 0 && uBit === 0) {
+    if (opcode === 0) { opClass = "neon_fp_arith"; name = "fmaxnm"; }
+    else if (opcode === 1) { opClass = "neon_fp_arith"; name = "fmla"; readsDst = true; }
+    else if (opcode === 2) { opClass = "neon_fp_arith"; name = "fadd"; }
+    else if (opcode === 3) { opClass = "neon_fp_arith"; name = "fmulx"; }
+    else if (opcode === 4) { opClass = "neon_cmp"; name = "fcmeq"; }
+    else if (opcode === 6) { opClass = "neon_fp_arith"; name = "fmax"; }
+    else if (opcode === 7) { opClass = "neon_fp_arith"; name = "frecps"; }
+  } else if (aBit === 1 && uBit === 0) {
+    if (opcode === 0) { opClass = "neon_fp_arith"; name = "fminnm"; }
+    else if (opcode === 1) { opClass = "neon_fp_arith"; name = "fmls"; readsDst = true; }
+    else if (opcode === 2) { opClass = "neon_fp_arith"; name = "fsub"; }
+    else if (opcode === 6) { opClass = "neon_fp_arith"; name = "fmin"; }
+    else if (opcode === 7) { opClass = "neon_fp_arith"; name = "frsqrts"; }
+  } else if (aBit === 0 && uBit === 1) {
+    if (opcode === 0) { opClass = "neon_fp_arith"; name = "fmaxnmp"; }
+    else if (opcode === 2) { opClass = "neon_fp_arith"; name = "faddp"; }
+    else if (opcode === 3) { opClass = "neon_fp_arith"; name = "fmul"; }
+    else if (opcode === 4) { opClass = "neon_cmp"; name = "fcmge"; }
+    else if (opcode === 5) { opClass = "neon_cmp"; name = "facge"; }
+    else if (opcode === 6) { opClass = "neon_fp_arith"; name = "fmaxp"; }
+    else if (opcode === 7) { opClass = "neon_fp_arith"; name = "fdiv"; }
+  } else {
+    if (opcode === 0) { opClass = "neon_fp_arith"; name = "fminnmp"; }
+    else if (opcode === 2) { opClass = "neon_fp_arith"; name = "fabd"; }
+    else if (opcode === 4) { opClass = "neon_cmp"; name = "fcmgt"; }
+    else if (opcode === 5) { opClass = "neon_cmp"; name = "facgt"; }
+    else if (opcode === 6) { opClass = "neon_fp_arith"; name = "fminp"; }
+  }
+  if (name === "") {
+    return fail("undecodable", offset, bytes, "unallocated Advanced SIMD three-same FP16 instruction");
+  }
+  return makeInsn(offset, bytes, opClass, name, {
+    dstReg: dst,
+    srcReg: src1,
+    srcReg2: src2,
+    readsRegs: readsDst ? [dst, src1, src2] : [src1, src2],
+    writesRegs: [dst],
+    opWidth,
+    srcWidth: opWidth,
+    vecArrangements: [arr, arr, arr],
+  });
+}
+
+/** Advanced SIMD two-register miscellaneous FP16 (`bit 31=0, bits[28:24]=01110, bits[22:17]=111100, bits[11:10]=10`). */
+function decodeNeonTwoRegMiscFp16(word: number, offset: number, bytes: readonly number[]): OneResult {
+  const qBit = bit(word, 30);
+  const uBit = bit(word, 29);
+  const aBit = bit(word, 23);
+  const opcode = bits(word, 16, 12);
+  const rn = bits(word, 9, 5);
+  const rd = bits(word, 4, 0);
+  const dst = arm64VecName(rd, "v");
+  const src = arm64VecName(rn, "v");
+  const opWidth: OperandWidth = qBit === 1 ? 128 : 64;
+  const arr = qBit === 1 ? "8h" : "4h";
+
+  let opClass = "";
+  let name = "";
+  if (aBit === 1) {
+    if (opcode === 12) { opClass = "neon_cmp"; name = uBit === 0 ? "fcmgt" : "fcmge"; }
+    else if (opcode === 13) { opClass = "neon_cmp"; name = uBit === 0 ? "fcmeq" : "fcmle"; }
+    else if (opcode === 14 && uBit === 0) { opClass = "neon_cmp"; name = "fcmlt"; }
+    else if (opcode === 15) { opClass = "neon_fp_arith"; name = uBit === 0 ? "fabs" : "fneg"; }
+    else if (opcode === 24 && uBit === 0) { opClass = "neon_fp_arith"; name = "frintp"; }
+    else if (opcode === 25) { opClass = "neon_fp_arith"; name = uBit === 0 ? "frintz" : "frinti"; }
+    else if (opcode === 26) { opClass = "neon_cvt"; name = uBit === 0 ? "fcvtps" : "fcvtpu"; }
+    else if (opcode === 27) { opClass = "neon_cvt"; name = uBit === 0 ? "fcvtzs" : "fcvtzu"; }
+    else if (opcode === 29) { opClass = "neon_fp_arith"; name = uBit === 0 ? "frecpe" : "frsqrte"; }
+    else if (opcode === 31 && uBit === 1) { opClass = "neon_fp_arith"; name = "fsqrt"; }
+  } else {
+    if (opcode === 24) { opClass = "neon_fp_arith"; name = uBit === 0 ? "frintn" : "frinta"; }
+    else if (opcode === 25) { opClass = "neon_fp_arith"; name = uBit === 0 ? "frintm" : "frintx"; }
+    else if (opcode === 26) { opClass = "neon_cvt"; name = uBit === 0 ? "fcvtns" : "fcvtnu"; }
+    else if (opcode === 27) { opClass = "neon_cvt"; name = uBit === 0 ? "fcvtms" : "fcvtmu"; }
+    else if (opcode === 28) { opClass = "neon_cvt"; name = uBit === 0 ? "fcvtas" : "fcvtau"; }
+    else if (opcode === 29) { opClass = "neon_cvt"; name = uBit === 0 ? "scvtf" : "ucvtf"; }
+  }
+  if (name === "") {
+    return fail("undecodable", offset, bytes, "unallocated Advanced SIMD two-register misc FP16 instruction");
+  }
+  return makeInsn(offset, bytes, opClass, name, {
+    dstReg: dst,
+    srcReg: src,
+    readsRegs: [src],
+    writesRegs: [dst],
+    opWidth,
+    srcWidth: opWidth,
+    vecArrangements: [arr, arr],
+  });
+}
+
+/** Advanced SIMD vector by indexed element (`bit 31=0, bits[28:24]=01111, bit 10=0`). */
+function decodeNeonIndexed(word: number, offset: number, bytes: readonly number[]): OneResult {
+  const qBit = bit(word, 30);
+  const uBit = bit(word, 29);
+  const size = bits(word, 23, 22);
+  const lBit = bit(word, 21);
+  const mBit = bit(word, 20);
+  const rmLow = bits(word, 19, 16);
+  const opcode = bits(word, 15, 12);
+  const hBit = bit(word, 11);
+  const rn = bits(word, 9, 5);
+  const rd = bits(word, 4, 0);
+
+  const dst = arm64VecName(rd, "v");
+  const src1 = arm64VecName(rn, "v");
+  const opWidth: OperandWidth = qBit === 1 ? 128 : 64;
+
+  // DotProd indexed (`sdot`/`udot`): size=2, opcode=14, Vm = M:Rm, index = H:L.
+  if (size === 2 && opcode === 14) {
+    const src2 = arm64VecName((mBit << 4) | rmLow, "v");
+    const idx = (hBit << 1) | lBit;
+    const dstArr = qBit === 1 ? "4s" : "2s";
+    const srcArr = qBit === 1 ? "16b" : "8b";
+    return makeInsn(offset, bytes, "neon_arith", uBit === 0 ? "sdot" : "udot", {
+      dstReg: dst,
+      srcReg: src1,
+      srcReg2: src2,
+      readsRegs: [dst, src1, src2],
+      writesRegs: [dst],
+      opWidth,
+      srcWidth: opWidth,
+      vecArrangements: [dstArr, srcArr, `4b[${idx}]`],
+    });
+  }
+
+  // FEAT_I8MM / FEAT_BF16 indexed: U=0, opcode=15.
+  if (uBit === 0 && opcode === 15) {
+    if (size === 2 || size === 0) {
+      // USDOT (size=2) / SUDOT (size=0) indexed: Vm = M:Rm, index = H:L.
+      const src2 = arm64VecName((mBit << 4) | rmLow, "v");
+      const idx = (hBit << 1) | lBit;
+      const dstArr = qBit === 1 ? "4s" : "2s";
+      const srcArr = qBit === 1 ? "16b" : "8b";
+      return makeInsn(offset, bytes, "neon_arith", size === 2 ? "usdot" : "sudot", {
+        dstReg: dst,
+        srcReg: src1,
+        srcReg2: src2,
+        readsRegs: [dst, src1, src2],
+        writesRegs: [dst],
+        opWidth,
+        srcWidth: opWidth,
+        vecArrangements: [dstArr, srcArr, `4b[${idx}]`],
+      });
+    }
+    if (size === 1) {
+      // BFDOT indexed: Vm = M:Rm, index = H:L.
+      const src2 = arm64VecName((mBit << 4) | rmLow, "v");
+      const idx = (hBit << 1) | lBit;
+      const dstArr = qBit === 1 ? "4s" : "2s";
+      const srcArr = qBit === 1 ? "8h" : "4h";
+      return makeInsn(offset, bytes, "neon_fp_arith", "bfdot", {
+        dstReg: dst,
+        srcReg: src1,
+        srcReg2: src2,
+        readsRegs: [dst, src1, src2],
+        writesRegs: [dst],
+        opWidth,
+        srcWidth: opWidth,
+        vecArrangements: [dstArr, srcArr, `2h[${idx}]`],
+      });
+    }
+    // size === 3: BFMLALB (Q=0) / BFMLALT (Q=1) indexed: Vm = 0:Rm, index = H:L:M.
+    const src2 = arm64VecName(rmLow, "v");
+    const idx = (hBit << 2) | (lBit << 1) | mBit;
+    return makeInsn(offset, bytes, "neon_fp_arith", qBit === 1 ? "bfmlalt" : "bfmlalb", {
+      dstReg: dst,
+      srcReg: src1,
+      srcReg2: src2,
+      readsRegs: [dst, src1, src2],
+      writesRegs: [dst],
+      opWidth: 128,
+      srcWidth: 128,
+      vecArrangements: ["4s", "8h", `h[${idx}]`],
+    });
+  }
+
+  // Floating-point indexed (`fmla`/`fmls`/`fmul`/`fmulx`):
+  //   FP16 (`size=0`): Vm = 0:Rm, index = H:L:M
+  //   FP32 (`size=2`): Vm = M:Rm, index = H:L
+  //   FP64 (`size=3`): requires Q=1 && L=0, Vm = M:Rm, index = H
+  if ((opcode === 1 || opcode === 5 || opcode === 9) && (size === 0 || size === 2 || size === 3)) {
+    let name = "";
+    let readsDst = false;
+    if (uBit === 0 && opcode === 1) { name = "fmla"; readsDst = true; }
+    else if (uBit === 0 && opcode === 5) { name = "fmls"; readsDst = true; }
+    else if (uBit === 0 && opcode === 9) { name = "fmul"; }
+    else if (uBit === 1 && opcode === 9) { name = "fmulx"; }
+    if (name !== "") {
+      if (size === 3 && (qBit === 0 || lBit !== 0)) {
+        return fail("undecodable", offset, bytes, "F64 indexed FP requires Q=1 and L=0");
+      }
+      const vmIdx = size === 0 ? rmLow : ((mBit << 4) | rmLow);
+      const laneIdx = size === 0 ? ((hBit << 2) | (lBit << 1) | mBit) : size === 2 ? ((hBit << 1) | lBit) : hBit;
+      const arr = size === 0 ? (qBit === 1 ? "8h" : "4h") : size === 2 ? (qBit === 1 ? "4s" : "2s") : "2d";
+      const elemTag = size === 0 ? "h" : size === 2 ? "s" : "d";
+      const src2 = arm64VecName(vmIdx, "v");
+      return makeInsn(offset, bytes, "neon_fp_arith", name, {
+        dstReg: dst,
+        srcReg: src1,
+        srcReg2: src2,
+        readsRegs: readsDst ? [dst, src1, src2] : [src1, src2],
+        writesRegs: [dst],
+        opWidth,
+        srcWidth: opWidth,
+        vecArrangements: [arr, arr, `${elemTag}[${laneIdx}]`],
+      });
+    }
+  }
+
+  // Integer indexed (`size in {1, 2}`):
+  //   size=1 (H): Vm = 0:Rm, index = H:L:M
+  //   size=2 (S): Vm = M:Rm, index = H:L
+  if (size === 1 || size === 2) {
+    const vmIdx = size === 1 ? rmLow : ((mBit << 4) | rmLow);
+    const laneIdx = size === 1 ? ((hBit << 2) | (lBit << 1) | mBit) : ((hBit << 1) | lBit);
+    const elemTag = size === 1 ? "h" : "s";
+    const src2 = arm64VecName(vmIdx, "v");
+
+    // Same-width integer indexed (`mla`, `mls`, `mul`, `sqdmulh`, `sqrdmulh`).
+    let sameName = "";
+    let sameReadsDst = false;
+    if (uBit === 1 && opcode === 0) { sameName = "mla"; sameReadsDst = true; }
+    else if (uBit === 1 && opcode === 4) { sameName = "mls"; sameReadsDst = true; }
+    else if (uBit === 0 && opcode === 8) { sameName = "mul"; }
+    else if (uBit === 0 && opcode === 12) { sameName = "sqdmulh"; }
+    else if (uBit === 0 && opcode === 13) { sameName = "sqrdmulh"; }
+    if (sameName !== "") {
+      const arr = size === 1 ? (qBit === 1 ? "8h" : "4h") : (qBit === 1 ? "4s" : "2s");
+      return makeInsn(offset, bytes, "neon_arith", sameName, {
+        dstReg: dst,
+        srcReg: src1,
+        srcReg2: src2,
+        readsRegs: sameReadsDst ? [dst, src1, src2] : [src1, src2],
+        writesRegs: [dst],
+        opWidth,
+        srcWidth: opWidth,
+        vecArrangements: [arr, arr, `${elemTag}[${laneIdx}]`],
+      });
+    }
+
+    // Widening integer indexed (`smlal`, `umlal`, `smlsl`, `umlsl`, `smull`, `umull`, `sqdmlal`, `sqdmlsl`, `sqdmull`).
+    let longName = "";
+    let longReadsDst = false;
+    if (opcode === 2) {
+      longName = uBit === 0 ? (qBit === 1 ? "smlal2" : "smlal") : (qBit === 1 ? "umlal2" : "umlal");
+      longReadsDst = true;
+    } else if (opcode === 3 && uBit === 0) {
+      longName = qBit === 1 ? "sqdmlal2" : "sqdmlal";
+      longReadsDst = true;
+    } else if (opcode === 6) {
+      longName = uBit === 0 ? (qBit === 1 ? "smlsl2" : "smlsl") : (qBit === 1 ? "umlsl2" : "umlsl");
+      longReadsDst = true;
+    } else if (opcode === 7 && uBit === 0) {
+      longName = qBit === 1 ? "sqdmlsl2" : "sqdmlsl";
+      longReadsDst = true;
+    } else if (opcode === 10) {
+      longName = uBit === 0 ? (qBit === 1 ? "smull2" : "smull") : (qBit === 1 ? "umull2" : "umull");
+    } else if (opcode === 11 && uBit === 0) {
+      longName = qBit === 1 ? "sqdmull2" : "sqdmull";
+    }
+    if (longName !== "") {
+      const dstArr = size === 1 ? "4s" : "2d";
+      const srcArr = size === 1 ? (qBit === 1 ? "8h" : "4h") : (qBit === 1 ? "4s" : "2s");
+      return makeInsn(offset, bytes, "neon_arith", longName, {
+        dstReg: dst,
+        srcReg: src1,
+        srcReg2: src2,
+        readsRegs: longReadsDst ? [dst, src1, src2] : [src1, src2],
+        writesRegs: [dst],
+        opWidth: 128,
+        srcWidth: qBit === 1 ? 128 : 64,
+        vecArrangements: [dstArr, srcArr, `${elemTag}[${laneIdx}]`],
+      });
+    }
+  }
+
+  return fail("undecodable", offset, bytes, "unallocated Advanced SIMD indexed element instruction");
+}
+
 /** Group 5: Scalar Floating-Point and Advanced SIMD (NEON) (`bits[27:25] === 0b111`). */
 function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): OneResult {
   // Floating-point data-processing (3 source): bits[31:24] = 0001_1111.
   if (bits(word, 31, 24) === 0x1f) {
     const ftype = bits(word, 23, 22);
-    if (ftype !== 0 && ftype !== 1) {
-      return fail("undecodable", offset, bytes, "FP 3-source supports single/double precision only");
+    if (ftype !== 0 && ftype !== 1 && ftype !== 3) {
+      return fail("undecodable", offset, bytes, "FP 3-source supports half/single/double precision only");
     }
     const o1 = bit(word, 21);
     const rm = bits(word, 20, 16);
@@ -2809,8 +3299,8 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
     const ra = bits(word, 14, 10);
     const rn = bits(word, 9, 5);
     const rd = bits(word, 4, 0);
-    const prefix: Arm64VecPrefix = ftype === 0 ? "s" : "d";
-    const width: OperandWidth = ftype === 0 ? 32 : 64;
+    const prefix: Arm64VecPrefix = ftype === 0 ? "s" : ftype === 1 ? "d" : "h";
+    const width: OperandWidth = ftype === 0 ? 32 : ftype === 1 ? 64 : 16;
     const dst = arm64VecName(rd, prefix);
     const src1 = arm64VecName(rn, prefix);
     const src2 = arm64VecName(rm, prefix);
@@ -2854,23 +3344,28 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
         });
       }
 
-      if (ftype !== 0 && ftype !== 1) {
-        return fail("undecodable", offset, bytes, "FP-int conversion supports single/double only");
+      if (ftype !== 0 && ftype !== 1 && ftype !== 3) {
+        return fail("undecodable", offset, bytes, "FP-int conversion supports half/single/double only");
       }
-      const fpPrefix: Arm64VecPrefix = ftype === 0 ? "s" : "d";
-      const fpWidth: OperandWidth = ftype === 0 ? 32 : 64;
+      const fpPrefix: Arm64VecPrefix = ftype === 0 ? "s" : ftype === 1 ? "d" : "h";
+      const fpWidth: OperandWidth = ftype === 0 ? 32 : ftype === 1 ? 64 : 16;
       const gprWidth: OperandWidth = sf ? 64 : 32;
 
-      // FMOV GPR <-> FP (rmode=00, opcode=6/7, matching width).
+      // FMOV GPR <-> FP (rmode=00, opcode=6/7; ftype=3 allows both sf=0 and sf=1).
       if (rmode === 0 && (opcode === 6 || opcode === 7)) {
-        if ((sf && ftype !== 1) || (!sf && ftype !== 0)) {
+        if (ftype !== 3 && ((sf && ftype !== 1) || (!sf && ftype !== 0))) {
           return fail("undecodable", offset, bytes, "fmov GPR<->FP width mismatch");
         }
         const toGpr = opcode === 6;
         const dst = toGpr ? arm64GprName(rd, sf, false) : arm64VecName(rd, fpPrefix);
         const src = toGpr ? arm64VecName(rn, fpPrefix) : arm64GprName(rn, sf, false);
         return makeInsn(offset, bytes, "neon_mov", "fmov", {
-          dstReg: dst, srcReg: src, readsRegs: [src], writesRegs: [dst], opWidth: fpWidth, srcWidth: fpWidth,
+          dstReg: dst,
+          srcReg: src,
+          readsRegs: [src],
+          writesRegs: [dst],
+          opWidth: toGpr ? gprWidth : fpWidth,
+          srcWidth: toGpr ? fpWidth : gprWidth,
         });
       }
 
@@ -2883,10 +3378,15 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
         });
       }
 
-      // FCVT*S / FCVT*U (FP -> GPR): opcode=0/1.
-      if (opcode === 0 || opcode === 1) {
-        const rmodeNames = ["n", "p", "m", "z"];
-        const name = "fcvt" + (rmodeNames[rmode] as string) + (opcode === 0 ? "s" : "u");
+      // FCVT*S / FCVT*U (FP -> GPR): opcode=0/1 (rmode=0..3 -> n/p/m/z) or rmode=0, opcode=4/5 (a).
+      if (opcode === 0 || opcode === 1 || (rmode === 0 && (opcode === 4 || opcode === 5))) {
+        let name: string;
+        if (opcode === 4 || opcode === 5) {
+          name = opcode === 4 ? "fcvtas" : "fcvtau";
+        } else {
+          const rmodeNames = ["n", "p", "m", "z"];
+          name = "fcvt" + (rmodeNames[rmode] as string) + (opcode === 0 ? "s" : "u");
+        }
         const dst = arm64GprName(rd, sf, false);
         const src = arm64VecName(rn, fpPrefix);
         return makeInsn(offset, bytes, "neon_cvt", name, {
@@ -2897,10 +3397,10 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
       return fail("undecodable", offset, bytes, "unallocated FP-integer conversion");
     }
 
-    // All remaining scalar FP encodings require bit 31 === 0 and ftype in {0, 1}.
-    if (!sf && (ftype === 0 || ftype === 1)) {
-      const fpPrefix: Arm64VecPrefix = ftype === 0 ? "s" : "d";
-      const fpWidth: OperandWidth = ftype === 0 ? 32 : 64;
+    // All remaining scalar FP encodings require bit 31 === 0 and ftype in {0, 1, 3}.
+    if (!sf && (ftype === 0 || ftype === 1 || ftype === 3)) {
+      const fpPrefix: Arm64VecPrefix = ftype === 0 ? "s" : ftype === 1 ? "d" : "h";
+      const fpWidth: OperandWidth = ftype === 0 ? 32 : ftype === 1 ? 64 : 16;
       const dst = arm64VecName(rd, fpPrefix);
       const src1 = arm64VecName(rn, fpPrefix);
 
@@ -2938,16 +3438,34 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
             dstReg: dst, srcReg: src1, readsRegs: [src1], writesRegs: [dst], opWidth: fpWidth, srcWidth: fpWidth,
           });
         }
-        if (opcode === 4 && ftype === 1) {
+        // FCVT between H, S, and D (all ARMv8.0-A baseline):
+        //   opcode=4 -> dst S (ftype 1=D or 3=H)
+        //   opcode=5 -> dst D (ftype 0=S or 3=H)
+        //   opcode=7 -> dst H (ftype 0=S or 1=D)
+        if (opcode === 4 && (ftype === 1 || ftype === 3)) {
           const dstS = arm64VecName(rd, "s");
           return makeInsn(offset, bytes, "neon_cvt", "fcvt", {
-            dstReg: dstS, srcReg: src1, readsRegs: [src1], writesRegs: [dstS], opWidth: 32, srcWidth: 64,
+            dstReg: dstS, srcReg: src1, readsRegs: [src1], writesRegs: [dstS], opWidth: 32, srcWidth: fpWidth,
           });
         }
-        if (opcode === 5 && ftype === 0) {
+        if (opcode === 5 && (ftype === 0 || ftype === 3)) {
           const dstD = arm64VecName(rd, "d");
           return makeInsn(offset, bytes, "neon_cvt", "fcvt", {
-            dstReg: dstD, srcReg: src1, readsRegs: [src1], writesRegs: [dstD], opWidth: 64, srcWidth: 32,
+            dstReg: dstD, srcReg: src1, readsRegs: [src1], writesRegs: [dstD], opWidth: 64, srcWidth: fpWidth,
+          });
+        }
+        if (opcode === 7 && (ftype === 0 || ftype === 1)) {
+          const dstH = arm64VecName(rd, "h");
+          return makeInsn(offset, bytes, "neon_cvt", "fcvt", {
+            dstReg: dstH, srcReg: src1, readsRegs: [src1], writesRegs: [dstH], opWidth: 16, srcWidth: fpWidth,
+          });
+        }
+        // FEAT_BF16 scalar BFCVT Hd, Sn: ftype=1, opcode=6.
+        if (opcode === 6 && ftype === 1) {
+          const dstH = arm64VecName(rd, "h");
+          const srcS = arm64VecName(rn, "s");
+          return makeInsn(offset, bytes, "neon_cvt", "bfcvt", {
+            dstReg: dstH, srcReg: srcS, readsRegs: [srcS], writesRegs: [dstH], opWidth: 16, srcWidth: 32,
           });
         }
         let name = "";
@@ -3004,6 +3522,10 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
     if (bit(word, 21) === 1 && bit(word, 10) === 1) {
       return decodeNeonThreeSame(word, offset, bytes);
     }
+    // Three same FP16: bits[22:21] = 10, bits[15:14] = 00, bit 10 = 1.
+    if (bits(word, 22, 21) === 2 && bits(word, 15, 14) === 0 && bit(word, 10) === 1) {
+      return decodeNeonThreeSameFp16(word, offset, bytes);
+    }
     // Three different: bit 21 = 1, bits[11:10] = 00.
     if (bit(word, 21) === 1 && bits(word, 11, 10) === 0) {
       return decodeNeonThreeDiff(word, offset, bytes);
@@ -3031,6 +3553,102 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
         srcWidth: opWidth,
         vecArrangements: [dotDstArr, dotSrcArr, dotSrcArr],
       });
+    }
+    // FEAT_I8MM vector (`smmla`, `ummla`, `usmmla`, `usdot`): bits[23:21] = 100 (size=2, bit21=0).
+    if (bits(word, 23, 21) === 4) {
+      const qBit = bit(word, 30);
+      const uBit = bit(word, 29);
+      const rm = bits(word, 20, 16);
+      const op6 = bits(word, 15, 10);
+      const rn = bits(word, 9, 5);
+      const rd = bits(word, 4, 0);
+      const dst = arm64VecName(rd, "v");
+      const src1 = arm64VecName(rn, "v");
+      const src2 = arm64VecName(rm, "v");
+      if (op6 === 0x27 && uBit === 0) {
+        // USDOT vector (`0x0e809c00` / `0x4e809c00`).
+        const opWidth: OperandWidth = qBit === 1 ? 128 : 64;
+        const dstArr = qBit === 1 ? "4s" : "2s";
+        const srcArr = qBit === 1 ? "16b" : "8b";
+        return makeInsn(offset, bytes, "neon_arith", "usdot", {
+          dstReg: dst,
+          srcReg: src1,
+          srcReg2: src2,
+          readsRegs: [dst, src1, src2],
+          writesRegs: [dst],
+          opWidth,
+          srcWidth: opWidth,
+          vecArrangements: [dstArr, srcArr, srcArr],
+        });
+      }
+      if (qBit === 1 && (op6 === 0x29 || (op6 === 0x2b && uBit === 0))) {
+        // SMMLA (`U=0, op6=0x29`), UMMLA (`U=1, op6=0x29`), USMMLA (`U=0, op6=0x2b`).
+        const name = op6 === 0x2b ? "usmmla" : (uBit === 0 ? "smmla" : "ummla");
+        return makeInsn(offset, bytes, "neon_arith", name, {
+          dstReg: dst,
+          srcReg: src1,
+          srcReg2: src2,
+          readsRegs: [dst, src1, src2],
+          writesRegs: [dst],
+          opWidth: 128,
+          srcWidth: 128,
+          vecArrangements: ["4s", "16b", "16b"],
+        });
+      }
+    }
+    // FEAT_BF16 vector (`bfdot`, `bfmmla`, `bfmlalb`, `bfmlalt`): U=1, bit 21=0, bit 22=1.
+    if (bit(word, 29) === 1 && bit(word, 22) === 1 && bit(word, 21) === 0) {
+      const qBit = bit(word, 30);
+      const aBit = bit(word, 23);
+      const rm = bits(word, 20, 16);
+      const op6 = bits(word, 15, 10);
+      const rn = bits(word, 9, 5);
+      const rd = bits(word, 4, 0);
+      const dst = arm64VecName(rd, "v");
+      const src1 = arm64VecName(rn, "v");
+      const src2 = arm64VecName(rm, "v");
+      if (aBit === 0 && op6 === 0x3f) {
+        // BFDOT vector (`0x2e40fc00` / `0x6e40fc00`).
+        const opWidth: OperandWidth = qBit === 1 ? 128 : 64;
+        const dstArr = qBit === 1 ? "4s" : "2s";
+        const srcArr = qBit === 1 ? "8h" : "4h";
+        return makeInsn(offset, bytes, "neon_fp_arith", "bfdot", {
+          dstReg: dst,
+          srcReg: src1,
+          srcReg2: src2,
+          readsRegs: [dst, src1, src2],
+          writesRegs: [dst],
+          opWidth,
+          srcWidth: opWidth,
+          vecArrangements: [dstArr, srcArr, srcArr],
+        });
+      }
+      if (aBit === 0 && qBit === 1 && op6 === 0x3b) {
+        // BFMMLA vector (`0x6e40ec00`, Q=1 only).
+        return makeInsn(offset, bytes, "neon_fp_arith", "bfmmla", {
+          dstReg: dst,
+          srcReg: src1,
+          srcReg2: src2,
+          readsRegs: [dst, src1, src2],
+          writesRegs: [dst],
+          opWidth: 128,
+          srcWidth: 128,
+          vecArrangements: ["4s", "8h", "8h"],
+        });
+      }
+      if (aBit === 1 && op6 === 0x3f) {
+        // BFMLALB (`Q=0`) / BFMLALT (`Q=1`) vector (`0x2ec0fc00` / `0x6ec0fc00`).
+        return makeInsn(offset, bytes, "neon_fp_arith", qBit === 1 ? "bfmlalt" : "bfmlalb", {
+          dstReg: dst,
+          srcReg: src1,
+          srcReg2: src2,
+          readsRegs: [dst, src1, src2],
+          writesRegs: [dst],
+          opWidth: 128,
+          srcWidth: 128,
+          vecArrangements: ["4s", "8h", "8h"],
+        });
+      }
     }
     // Copy: bits[23:21] = 000, bit 15 = 0, bit 10 = 1.
     if (bits(word, 23, 21) === 0 && bit(word, 15) === 0 && bit(word, 10) === 1) {
@@ -3131,6 +3749,10 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
     // Two-register miscellaneous: bits[21:17] = 10000, bits[11:10] = 10.
     if (bits(word, 21, 17) === 0x10 && bits(word, 11, 10) === 2) {
       return decodeNeonTwoRegMisc(word, offset, bytes);
+    }
+    // Two-register miscellaneous FP16: bits[22:17] = 111100, bits[11:10] = 10.
+    if (bits(word, 22, 17) === 0x3c && bits(word, 11, 10) === 2) {
+      return decodeNeonTwoRegMiscFp16(word, offset, bytes);
     }
     // Across lanes: bits[21:17] = 11000, bits[11:10] = 10.
     if (bits(word, 21, 17) === 0x18 && bits(word, 11, 10) === 2) {
@@ -3240,6 +3862,11 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
     return fail("undecodable", offset, bytes, `unallocated cryptographic three-register SHA opcode=${op}`);
   }
 
+  // Advanced SIMD vector by indexed element: bit 31 = 0, bits[28:24] = 01111, bit 10 = 0.
+  if (bit(word, 31) === 0 && bits(word, 28, 24) === 0x0f && bit(word, 10) === 0) {
+    return decodeNeonIndexed(word, offset, bytes);
+  }
+
   // Advanced SIMD scalar pairwise ADDP Dd, Vn.2D: 01011110 11110001 101110 Rn Rd.
   if (bits(word, 31, 10) === 0x17bc6e) {
     const rn = bits(word, 9, 5);
@@ -3253,6 +3880,119 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
       writesRegs: [dst],
       opWidth: 64,
       srcWidth: 128,
+    });
+  }
+
+  // Advanced SIMD scalar pairwise FP (F32/F64: `0x7e300800`; FP16: `0x5e300800`):
+  //   F32/F64: [31:24]=0x7e, [23]=isMin, [22]=sz, [21:17]=11000, [16:12]=opcode, [11:10]=10
+  //   FP16:    [31:24]=0x5e, [23]=isMin, [22:17]=011000, [16:12]=opcode, [11:10]=10
+  if (
+    bit(word, 31) === 0 &&
+    bit(word, 30) === 1 &&
+    bits(word, 28, 24) === 0x1e &&
+    bits(word, 21, 17) === 0x18 &&
+    bits(word, 11, 10) === 2
+  ) {
+    const uBit = bit(word, 29);
+    const isMin = bit(word, 23) === 1;
+    const sz = bit(word, 22);
+    const opcode = bits(word, 16, 12);
+    if (uBit === 1 || (uBit === 0 && sz === 0)) {
+      let name = "";
+      if (opcode === 12) name = isMin ? "fminnmp" : "fmaxnmp";
+      else if (opcode === 13 && !isMin) name = "faddp";
+      else if (opcode === 15) name = isMin ? "fminp" : "fmaxp";
+      if (name !== "") {
+        const rn = bits(word, 9, 5);
+        const rd = bits(word, 4, 0);
+        const isFp16 = uBit === 0;
+        const prefix: Arm64VecPrefix = isFp16 ? "h" : sz === 0 ? "s" : "d";
+        const opWidth: OperandWidth = isFp16 ? 16 : sz === 0 ? 32 : 64;
+        const srcWidth: OperandWidth = isFp16 ? 32 : sz === 0 ? 64 : 128;
+        const dst = arm64VecName(rd, prefix);
+        const src = arm64VecName(rn, "v");
+        return makeInsn(offset, bytes, "neon_fp_arith", name, {
+          dstReg: dst,
+          srcReg: src,
+          readsRegs: [src],
+          writesRegs: [dst],
+          opWidth,
+          srcWidth,
+          vecArrangements: isFp16 ? ["h", "2h"] : undefined,
+        });
+      }
+    }
+  }
+
+  // Advanced SIMD scalar two-register miscellaneous FP16:
+  // 0 1 U 11110 a 111100 opcode[4:0] 10 Rn Rd.
+  if (
+    bit(word, 31) === 0 &&
+    bit(word, 30) === 1 &&
+    bits(word, 28, 24) === 0x1e &&
+    bits(word, 22, 17) === 0x3c &&
+    bits(word, 11, 10) === 2
+  ) {
+    const uBit = bit(word, 29);
+    const aBit = bit(word, 23);
+    const opcode = bits(word, 16, 12);
+    const rn = bits(word, 9, 5);
+    const rd = bits(word, 4, 0);
+    const dst = arm64VecName(rd, "h");
+    const src = arm64VecName(rn, "h");
+    let opClass = "";
+    let name = "";
+    if (aBit === 0) {
+      if (opcode === 26) { opClass = "neon_cvt"; name = uBit === 0 ? "fcvtns" : "fcvtnu"; }
+      else if (opcode === 27) { opClass = "neon_cvt"; name = uBit === 0 ? "fcvtms" : "fcvtmu"; }
+      else if (opcode === 28) { opClass = "neon_cvt"; name = uBit === 0 ? "fcvtas" : "fcvtau"; }
+      else if (opcode === 29) { opClass = "neon_cvt"; name = uBit === 0 ? "scvtf" : "ucvtf"; }
+    } else {
+      if (opcode === 12) { opClass = "neon_cmp"; name = uBit === 0 ? "fcmgt" : "fcmge"; }
+      else if (opcode === 13) { opClass = "neon_cmp"; name = uBit === 0 ? "fcmeq" : "fcmle"; }
+      else if (opcode === 14 && uBit === 0) { opClass = "neon_cmp"; name = "fcmlt"; }
+      else if (opcode === 26) { opClass = "neon_cvt"; name = uBit === 0 ? "fcvtps" : "fcvtpu"; }
+      else if (opcode === 27) { opClass = "neon_cvt"; name = uBit === 0 ? "fcvtzs" : "fcvtzu"; }
+      else if (opcode === 29) { opClass = "neon_fp_arith"; name = uBit === 0 ? "frecpe" : "frsqrte"; }
+    }
+    if (name !== "") {
+      return makeInsn(offset, bytes, opClass, name, {
+        dstReg: dst,
+        srcReg: src,
+        readsRegs: [src],
+        writesRegs: [dst],
+        opWidth: 16,
+        srcWidth: 16,
+      });
+    }
+  }
+
+  // Advanced SIMD scalar three-same FP16 FRECPS / FRSQRTS (Hd, Hn, Hm):
+  // 0 1 0 11110 a 10 Rm 00111 1 Rn Rd.
+  if (
+    bit(word, 31) === 0 &&
+    bit(word, 30) === 1 &&
+    bit(word, 29) === 0 &&
+    bits(word, 28, 24) === 0x1e &&
+    bits(word, 22, 21) === 2 &&
+    bits(word, 15, 11) === 7 &&
+    bit(word, 10) === 1
+  ) {
+    const aBit = bit(word, 23);
+    const rm = bits(word, 20, 16);
+    const rn = bits(word, 9, 5);
+    const rd = bits(word, 4, 0);
+    const dst = arm64VecName(rd, "h");
+    const src1 = arm64VecName(rn, "h");
+    const src2 = arm64VecName(rm, "h");
+    return makeInsn(offset, bytes, "neon_fp_arith", aBit === 0 ? "frecps" : "frsqrts", {
+      dstReg: dst,
+      srcReg: src1,
+      srcReg2: src2,
+      readsRegs: [src1, src2],
+      writesRegs: [dst],
+      opWidth: 16,
+      srcWidth: 16,
     });
   }
 
@@ -3388,8 +4128,12 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
     const opcode = bits(word, 15, 11);
     const rn = bits(word, 9, 5);
     const rd = bits(word, 4, 0);
-    // SHRN / SHRN2: U=0, opcode=10000 (16), immh in 1..7 (bit 3 must be 0).
-    if (opcode === 16 && uBit === 0 && (immh & 8) === 0) {
+    // Narrowing shift right by immediate: opcode in {16, 17, 18, 19}, immh in 1..7 (bit 3 must be 0).
+    //   opc=16: U=0 -> shrn/shrn2,   U=1 -> sqshrun/sqshrun2
+    //   opc=17: U=0 -> rshrn/rshrn2, U=1 -> sqrshrun/sqrshrun2
+    //   opc=18: U=0 -> sqshrn/sqshrn2, U=1 -> uqshrn/uqshrn2
+    //   opc=19: U=0 -> sqrshrn/sqrshrn2, U=1 -> uqrshrn/uqrshrn2
+    if ((opcode === 16 || opcode === 17 || opcode === 18 || opcode === 19) && (immh & 8) === 0) {
       let esizeBits = 8;
       if ((immh & 4) !== 0) esizeBits = 32;
       else if ((immh & 2) !== 0) esizeBits = 16;
@@ -3397,7 +4141,12 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
       const dst = arm64VecName(rd, "v");
       const src = arm64VecName(rn, "v");
       const opWidth: OperandWidth = qBit === 1 ? 128 : 64;
-      return makeInsn(offset, bytes, "neon_narrow", qBit === 1 ? "shrn2" : "shrn", {
+      let baseName: string;
+      if (opcode === 16) baseName = uBit === 0 ? "shrn" : "sqshrun";
+      else if (opcode === 17) baseName = uBit === 0 ? "rshrn" : "sqrshrun";
+      else if (opcode === 18) baseName = uBit === 0 ? "sqshrn" : "uqshrn";
+      else baseName = uBit === 0 ? "sqrshrn" : "uqrshrn";
+      return makeInsn(offset, bytes, "neon_narrow", qBit === 1 ? baseName + "2" : baseName, {
         dstReg: dst,
         srcReg: src,
         readsRegs: qBit === 1 ? [dst, src] : [src],
@@ -3460,10 +4209,38 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
         immediate: immhb - esizeBits, opWidth, srcWidth: opWidth,
       });
     }
+    if (opcode === 12 && uBit === 1) {
+      // SQSHLU: shift = immhb - esizeBits
+      return makeInsn(offset, bytes, "neon_shift", "sqshlu", {
+        dstReg: dst, srcReg: src, readsRegs: [src], writesRegs: [dst],
+        immediate: immhb - esizeBits, opWidth, srcWidth: opWidth,
+      });
+    }
+    if (opcode === 14) {
+      // SQSHL (U=0) / UQSHL (U=1): shift = immhb - esizeBits
+      return makeInsn(offset, bytes, "neon_shift", uBit === 0 ? "sqshl" : "uqshl", {
+        dstReg: dst, srcReg: src, readsRegs: [src], writesRegs: [dst],
+        immediate: immhb - esizeBits, opWidth, srcWidth: opWidth,
+      });
+    }
     if (opcode === 8 && uBit === 1) {
       // SRI: shift = 2 * esizeBits - immhb, preserves high bits of dst
       return makeInsn(offset, bytes, "neon_shift", "sri", {
         dstReg: dst, srcReg: src, readsRegs: [dst, src], writesRegs: [dst],
+        immediate: 2 * esizeBits - immhb, opWidth, srcWidth: opWidth,
+      });
+    }
+    if (opcode === 6) {
+      // SRSRA (U=0) / URSRA (U=1): shift = 2 * esizeBits - immhb, accumulates into dst
+      return makeInsn(offset, bytes, "neon_shift", uBit === 0 ? "srsra" : "ursra", {
+        dstReg: dst, srcReg: src, readsRegs: [dst, src], writesRegs: [dst],
+        immediate: 2 * esizeBits - immhb, opWidth, srcWidth: opWidth,
+      });
+    }
+    if (opcode === 4) {
+      // SRSHR (U=0) / URSHR (U=1): shift = 2 * esizeBits - immhb
+      return makeInsn(offset, bytes, "neon_shift", uBit === 0 ? "srshr" : "urshr", {
+        dstReg: dst, srcReg: src, readsRegs: [src], writesRegs: [dst],
         immediate: 2 * esizeBits - immhb, opWidth, srcWidth: opWidth,
       });
     }
