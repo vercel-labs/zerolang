@@ -17,6 +17,7 @@ import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog
 import type { WasmFuncType, WasmValType } from "./types.ts";
 import { isWasiModuleName } from "./wasi.ts";
 import {
+  VAL_EXTERNREF,
   VAL_F32,
   VAL_F64,
   VAL_I32,
@@ -388,13 +389,26 @@ function valTypeToInterpTag(t: WasmValType): number | null {
   if (t === "i64") return VAL_I64;
   if (t === "f32") return VAL_F32;
   if (t === "f64") return VAL_F64;
+  if (t === "externref") return VAL_EXTERNREF;
   return null;
 }
 
+function sanitizeOpaqueExternRef(v: WasmValue): WasmValue | null {
+  if (v.tag !== VAL_EXTERNREF) return null;
+  if (v.b !== 0 && v.b !== 1) return null;
+  if (v.b === 0) {
+    return { tag: VAL_EXTERNREF, a: 0, b: 0, c: 0, d: 0 };
+  }
+  return { tag: VAL_EXTERNREF, a: v.a >>> 0, b: 1, c: 0, d: 0 };
+}
+
 function readAddrFromArg(v: WasmValue, isMemory64: boolean): number | null {
+  if (v.tag === VAL_EXTERNREF) return null;
   if (!isMemory64) {
+    if (v.tag !== VAL_I32) return null;
     return v.a >>> 0;
   }
+  if (v.tag !== VAL_I64) return null;
   const hi = v.b >>> 0;
   const lo = v.a >>> 0;
   if (hi > 0x001fffff) return null; // exceeds exact JS safe integer cap (2^53 - 1)
@@ -404,6 +418,8 @@ function readAddrFromArg(v: WasmValue, isMemory64: boolean): number | null {
 /**
  * Wraps a browser host callback in a bounded trusted `mem0` adapter:
  * - Never exposes the raw live `mem0` buffer to the callback.
+ * - Passes `externref` parameters and results opaquely (never allowing an `externref`
+ *   to index `declaredSpans` or dereference linear memory).
  * - For `memory_effect === "none"`, passes an empty span list.
  * - For `read_declared` / `write_declared`, validates every declared `[ptr, ptr + len)`
  *   against `mem0.length` before invocation (failing closed on OOB), passes isolated
@@ -426,6 +442,21 @@ export function wrapBoundedBrowserHostCallback(
     if (tag === null) return null;
     results.push(tag);
   }
+  const addrTag = isMemory64 ? VAL_I64 : VAL_I32;
+  for (let si = 0; si < spec.declaredSpans.length; si++) {
+    const sp = spec.declaredSpans[si]!;
+    if (
+      sp.ptrParam < 0 ||
+      sp.ptrParam >= params.length ||
+      sp.lenParam < 0 ||
+      sp.lenParam >= params.length ||
+      sp.ptrParam === sp.lenParam ||
+      params[sp.ptrParam] !== addrTag ||
+      params[sp.lenParam] !== addrTag
+    ) {
+      return null;
+    }
+  }
 
   return {
     params,
@@ -433,6 +464,30 @@ export function wrapBoundedBrowserHostCallback(
     call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
       if (args.length !== spec.params.length) {
         return { ok: false, trap: "host-trap", detail: `host import ${spec.module}.${spec.name}: arity mismatch` };
+      }
+      const forwardedArgs: WasmValue[] = [];
+      for (let i = 0; i < params.length; i++) {
+        const arg = args[i]!;
+        if (arg.tag !== params[i]) {
+          return {
+            ok: false,
+            trap: "host-trap",
+            detail: `host import ${spec.module}.${spec.name}: arg type mismatch at index ${String(i)}`,
+          };
+        }
+        if (params[i] === VAL_EXTERNREF) {
+          const clean = sanitizeOpaqueExternRef(arg);
+          if (clean === null) {
+            return {
+              ok: false,
+              trap: "host-trap",
+              detail: `host import ${spec.module}.${spec.name}: invalid opaque externref at arg ${String(i)}`,
+            };
+          }
+          forwardedArgs.push(Object.freeze(clean));
+        } else {
+          forwardedArgs.push(Object.freeze({ tag: arg.tag, a: arg.a, b: arg.b, c: arg.c, d: arg.d }));
+        }
       }
       const authorized: {
         readonly access: HostSpanAccess;
@@ -447,8 +502,8 @@ export function wrapBoundedBrowserHostCallback(
         }
         for (let si = 0; si < spec.declaredSpans.length; si++) {
           const sp = spec.declaredSpans[si]!;
-          const ptr = readAddrFromArg(args[sp.ptrParam]!, isMemory64);
-          const len = readAddrFromArg(args[sp.lenParam]!, isMemory64);
+          const ptr = readAddrFromArg(forwardedArgs[sp.ptrParam]!, isMemory64);
+          const len = readAddrFromArg(forwardedArgs[sp.lenParam]!, isMemory64);
           if (ptr === null || len === null || ptr < 0 || len < 0 || ptr + len > mem0.length) {
             return {
               ok: false,
@@ -465,7 +520,7 @@ export function wrapBoundedBrowserHostCallback(
         }
       }
 
-      const res = callback(args, Object.freeze(views));
+      const res = callback(Object.freeze(forwardedArgs), Object.freeze(views));
       if (!res.ok) return res;
       if (res.values.length !== results.length) {
         return {
@@ -474,13 +529,28 @@ export function wrapBoundedBrowserHostCallback(
           detail: `host import ${spec.module}.${spec.name}: return arity mismatch`,
         };
       }
+      const outValues: WasmValue[] = [];
       for (let i = 0; i < results.length; i++) {
-        if (res.values[i]!.tag !== results[i]) {
+        const rv = res.values[i]!;
+        if (rv.tag !== results[i]) {
           return {
             ok: false,
             trap: "host-trap",
             detail: `host import ${spec.module}.${spec.name}: return type mismatch at index ${String(i)}`,
           };
+        }
+        if (results[i] === VAL_EXTERNREF) {
+          const clean = sanitizeOpaqueExternRef(rv);
+          if (clean === null) {
+            return {
+              ok: false,
+              trap: "host-trap",
+              detail: `host import ${spec.module}.${spec.name}: invalid opaque externref return at index ${String(i)}`,
+            };
+          }
+          outValues.push(clean);
+        } else {
+          outValues.push(rv);
         }
       }
 
@@ -501,7 +571,7 @@ export function wrapBoundedBrowserHostCallback(
         }
       }
 
-      return res;
+      return { ok: true, values: outValues };
     },
   };
 }

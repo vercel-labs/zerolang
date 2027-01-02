@@ -454,10 +454,9 @@ test("negative controls: bad signatures, disallowed WASI imports, verifier safet
       assert.equal(rep.code, "import-not-allowed", `${name} refusal code`);
     }
 
-    // 3. Verifier safety profile still refuses sched_yield and poll_oneoff even on small modules.
+    // 3. Verifier safety profile accepts baseline sched_yield and still refuses ungranted poll_oneoff.
     const yieldCheck = checkWasiImport(WASI_PREVIEW1_MODULE, "sched_yield", { params: [], results: ["i32"] });
-    assert.equal(yieldCheck.ok, false);
-    if (yieldCheck.ok === false) assert.equal(yieldCheck.code, "import-not-allowed");
+    assert.equal(yieldCheck.ok, true);
 
     const pollCheck = checkWasiImport(WASI_PREVIEW1_MODULE, "poll_oneoff", {
       params: ["i32", "i32", "i32", "i32"],
@@ -471,7 +470,7 @@ test("negative controls: bad signatures, disallowed WASI imports, verifier safet
     assert.equal(valRes.ok, false);
     assert.equal(valRes.code, "import-not-allowed");
 
-    // 4. Strict buildWasiPreview1Imports (without allowTraceRuntimeImports) still refuses sched_yield and poll_oneoff.
+    // 4. Strict buildWasiPreview1Imports (without allowTraceRuntimeImports or poll grant) still refuses poll_oneoff.
     const decSmall = decodeWasmModule(smallReactor);
     assert.equal(decSmall.ok, true);
     if (decSmall.ok) {
