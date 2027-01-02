@@ -3901,20 +3901,28 @@ function certifyWasmLoops(
       }
     });
 
-    // Cross-variable monotone disjunctive guard certification (e.g., `br_if $L ((i < n) | (j < m))`
-    // or `br_if $exit ((i >= n) & (j >= m))` where every disjunct certifies a stepped candidate IV
-    // and no participating IV can wrap during `max_k(boundMax_k)` iterations).
+    // Cross-variable monotone disjunctive guard certification (e.g., `br_if $L ((i <u n) | (j <u m))`
+    // or `br_if $exit ((i >=u n) & (j >=u m))`): collect participating counters across EVERY back edge
+    // and require whole-loop progress — every participating counter must be strictly monotone across
+    // all back edges and non-wrapping over the global maximum iteration bound across all back edges.
     if (budgetFailure === null && certifiedList.length === 0 && candidateMetas.size >= 2) {
-      const checkCrossDisjAtoms = (
+      const collectCrossDisjAtoms = (
         atoms: readonly GuardAtom[],
         isTop: boolean,
         refInsn: WasmInsn,
-      ): { ok: true; participants: Map<number, number> } | { ok: false } => {
+      ): { ok: true; matched: Map<number, CandidateStepMeta>; maxIters: number } | { ok: false } => {
         if (atoms.length < 2) return { ok: false };
-        const matched = new Map<number, { meta: CandidateStepMeta; boundMax: number }>();
+        const matched = new Map<number, CandidateStepMeta>();
         let maxIters = 0;
         for (let ai = 0; ai < atoms.length; ai++) {
           const atom = atoms[ai]!;
+          if (atom.guardCmp === null) return { ok: false };
+          const effOp = atom.guardNegated ? negateCmpOp(atom.guardCmp.op) : atom.guardCmp.op;
+          // Restrict cross-variable disjunctive certificates to unsigned order comparisons
+          // so sign-bit overflow cannot re-enable a previously exhausted signed disjunct.
+          if (effOp !== 0x49 && effOp !== 0x4d && effOp !== 0x4b && effOp !== 0x4f) {
+            return { ok: false };
+          }
           let found = false;
           candidateMetas.forEach((meta) => {
             if (found || !meta.allBackEdgesStepped || meta.hasInnerLoopStep || meta.isPtr) return;
@@ -3944,109 +3952,118 @@ function certifyWasmLoops(
                   ? Math.ceil(Math.max(0, res.boundMax - ev.lo + 1) / meta.minStep)
                   : Math.ceil(Math.max(0, ev.hi + 1) / meta.minStep);
               if (iters > maxIters) maxIters = iters;
-              const prev = matched.get(meta.v);
-              if (prev === undefined || res.boundMax > prev.boundMax) {
-                matched.set(meta.v, { meta, boundMax: res.boundMax });
-              }
+              matched.set(meta.v, meta);
               found = true;
             }
           });
           if (!found) return { ok: false };
         }
-        // Verify wrap-safety of every participating IV over up to `maxIters` iterations.
-        let wrapSafe = true;
-        const participants = new Map<number, number>();
-        matched.forEach(({ meta }) => {
-          const ev = entrySnap !== null ? entrySnap[meta.v] : undefined;
-          if (ev === undefined || (ev.kind !== "int" && ev.kind !== "len")) {
-            wrapSafe = false;
-            return;
-          }
-          const wrapMax = meta.vWidth === 64 ? SAFE_U64_MAX : U32_MAX;
-          const totalDelta = maxIters * meta.maxStep;
-          if (!Number.isSafeInteger(totalDelta) || totalDelta > wrapMax) {
-            wrapSafe = false;
-            return;
-          }
-          if (meta.sign > 0) {
-            if (ev.hi > wrapMax - totalDelta) {
-              wrapSafe = false;
-              return;
-            }
-            if (meta.vWidth === 64 && ev.hi + totalDelta > maxLoopUpperBound64) {
-              wrapSafe = false;
-              return;
-            }
-            participants.set(meta.v, ev.hi + totalDelta);
-          } else {
-            if (ev.lo < totalDelta) {
-              wrapSafe = false;
-              return;
-            }
-            participants.set(meta.v, ev.hi);
-          }
-        });
-        return wrapSafe && participants.size > 0 ? { ok: true, participants } : { ok: false };
+        return matched.size > 0 ? { ok: true, matched, maxIters } : { ok: false };
       };
 
       let earliestCrossDisjExitPc = loop.endPc + 1;
-      let crossExitParticipants: Map<number, number> | null = null;
+      let crossExitMatched: Map<number, CandidateStepMeta> | null = null;
+      let crossExitMaxIters = 0;
       const refInsn0 = loop.backEdges[0]!.insn;
       for (let ei = 0; ei < disjExitGuards.length; ei++) {
         const eg = disjExitGuards[ei]!;
         if (eg.pc >= earliestCrossDisjExitPc) continue;
-        const r = checkCrossDisjAtoms(eg.disjGuards!, true, refInsn0);
+        const r = collectCrossDisjAtoms(eg.disjGuards!, true, refInsn0);
         if (r.ok) {
           earliestCrossDisjExitPc = eg.pc;
-          crossExitParticipants = r.participants;
+          crossExitMatched = r.matched;
+          crossExitMaxIters = r.maxIters;
         }
       }
 
+      // Pass 1: gather the union of ALL participating counters and global max iterations across EVERY back edge.
       let allEdgesCrossCertified = true;
-      const mergedParticipants = new Map<number, number>();
+      const unionMatched = new Map<number, CandidateStepMeta>();
+      let globalMaxIters = 0;
       for (let bi = 0; bi < loop.backEdges.length; bi++) {
         const be = loop.backEdges[bi]!;
-        let edgeParts: Map<number, number> | null = null;
+        let edgeMatched: Map<number, CandidateStepMeta> | null = null;
+        let edgeMaxIters = 0;
         if (be.disjGuards !== undefined && be.disjGuards.length >= 2) {
-          const r = checkCrossDisjAtoms(be.disjGuards, false, be.insn);
-          if (r.ok) edgeParts = r.participants;
+          const r = collectCrossDisjAtoms(be.disjGuards, false, be.insn);
+          if (r.ok) {
+            edgeMatched = r.matched;
+            edgeMaxIters = r.maxIters;
+          }
         }
-        if (edgeParts === null && earliestCrossDisjExitPc < be.pc && crossExitParticipants !== null) {
-          edgeParts = crossExitParticipants;
+        if (edgeMatched === null && earliestCrossDisjExitPc < be.pc && crossExitMatched !== null) {
+          edgeMatched = crossExitMatched;
+          edgeMaxIters = crossExitMaxIters;
         }
-        if (edgeParts === null) {
+        if (edgeMatched === null) {
           allEdgesCrossCertified = false;
           break;
         }
-        edgeParts.forEach((bm, vIdx) => {
-          const prev = mergedParticipants.get(vIdx);
-          if (prev === undefined || bm > prev) mergedParticipants.set(vIdx, bm);
+        if (edgeMaxIters > globalMaxIters) globalMaxIters = edgeMaxIters;
+        edgeMatched.forEach((meta, vIdx) => {
+          unionMatched.set(vIdx, meta);
         });
       }
 
-      if (allEdgesCrossCertified && mergedParticipants.size > 0) {
-        mergedParticipants.forEach((bm, vIdx) => {
-          const meta = candidateMetas.get(vIdx)!;
-          const cert: CertifiedInduction = {
-            localIdx: meta.v,
-            width: meta.vWidth,
-            sign: meta.sign,
-            minStep: meta.minStep,
-            totalStep: meta.maxStep,
-            firstUpdatePc: meta.firstUpdatePc,
-            singleUncondPc: meta.singleUncondPc,
-            isPtr: false,
-            hasInnerLoopStep: false,
-            provenBoundMax: bm,
-            lastInnerUpdateEndPc: -1,
-            outerStepAfterInner: 0,
-            topGuardMinLo: 0,
-            topGuardPc: -1,
-            bottomGuardMinLo: 0,
-          };
-          certifiedList.push(cert);
-          certifiedByLocal.set(meta.v, cert);
+      // Pass 2: verify whole-loop wrap-safety of EVERY counter in `unionMatched` across `globalMaxIters + 1` iterations.
+      if (allEdgesCrossCertified && unionMatched.size > 0) {
+        let wholeLoopWrapSafe = true;
+        const provenByLocal = new Map<number, number>();
+        unionMatched.forEach((meta) => {
+          const ev = entrySnap !== null ? entrySnap[meta.v] : undefined;
+          if (ev === undefined || (ev.kind !== "int" && ev.kind !== "len")) {
+            wholeLoopWrapSafe = false;
+            return;
+          }
+          const wrapMax = meta.vWidth === 64 ? SAFE_U64_MAX : U32_MAX;
+          const totalDelta = (globalMaxIters + 1) * meta.maxStep;
+          if (!Number.isSafeInteger(totalDelta) || totalDelta > wrapMax) {
+            wholeLoopWrapSafe = false;
+            return;
+          }
+          if (meta.sign > 0) {
+            if (ev.hi > wrapMax - totalDelta) {
+              wholeLoopWrapSafe = false;
+              return;
+            }
+            if (meta.vWidth === 64 && ev.hi + totalDelta > maxLoopUpperBound64) {
+              wholeLoopWrapSafe = false;
+              return;
+            }
+            provenByLocal.set(meta.v, ev.hi + totalDelta);
+          } else {
+            if (ev.lo < totalDelta) {
+              wholeLoopWrapSafe = false;
+              return;
+            }
+            provenByLocal.set(meta.v, ev.hi);
+          }
         });
+
+        if (wholeLoopWrapSafe) {
+          provenByLocal.forEach((bm, vIdx) => {
+            const meta = unionMatched.get(vIdx)!;
+            const cert: CertifiedInduction = {
+              localIdx: meta.v,
+              width: meta.vWidth,
+              sign: meta.sign,
+              minStep: meta.minStep,
+              totalStep: meta.maxStep,
+              firstUpdatePc: meta.firstUpdatePc,
+              singleUncondPc: meta.singleUncondPc,
+              isPtr: false,
+              hasInnerLoopStep: false,
+              provenBoundMax: bm,
+              lastInnerUpdateEndPc: -1,
+              outerStepAfterInner: 0,
+              topGuardMinLo: 0,
+              topGuardPc: -1,
+              bottomGuardMinLo: 0,
+            };
+            certifiedList.push(cert);
+            certifiedByLocal.set(meta.v, cert);
+          });
+        }
       }
     }
 
@@ -4130,6 +4147,10 @@ type FrameEntry = {
   ifCondCompoundComplete: boolean;
   ifCondLocal: number;
   ifCondLocalVersion: number;
+  /** True if the `then` arm of an `if`/`else` contained any branch back to an enclosing loop. */
+  thenBranchedToLoop: boolean;
+  /** True if the currently executing arm of this frame contained any branch back to an enclosing loop. */
+  curArmBranchedToLoop: boolean;
   loopIdx: number;
   loopRestoreSums: LoopRestoreSum[] | null;
 };
@@ -4838,6 +4859,8 @@ function verifyFunctionBody(
         ifCondCompoundComplete: false,
         ifCondLocal: -1,
         ifCondLocalVersion: -1,
+        thenBranchedToLoop: false,
+        curArmBranchedToLoop: false,
         loopIdx: -1,
         loopRestoreSums: null,
       },
@@ -5366,6 +5389,11 @@ const MAX_LOOP_BACK_EDGES = 1024;
       branchLocals: readonly AbsVal[],
     ): void => {
       if (target.opcode !== 0x03 || target.loopIdx < 0) return;
+      for (let ci = ctrlStack.length - 1; ci >= 0; ci--) {
+        const cf = ctrlStack[ci]!;
+        if (cf === target) break;
+        cf.curArmBranchedToLoop = true;
+      }
       if (isFinalPass) return;
       const loop = loopRanges[target.loopIdx]!;
       if (loop.backEdges.length >= MAX_LOOP_BACK_EDGES) {
@@ -5615,7 +5643,13 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 rhsIsLen: false,
                 lhsOffset: 0,
                 rhsOffset: 0,
-                alignGuard: { ...condVal.alignMask, eqZero: false },
+                alignGuard: {
+                  localIdx: condVal.alignMask.localIdx,
+                  localVersion: condVal.alignMask.localVersion,
+                  localOffset: condVal.alignMask.localOffset,
+                  align: condVal.alignMask.align,
+                  eqZero: false,
+                },
               };
             }
             if (
@@ -5966,6 +6000,8 @@ const MAX_LOOP_BACK_EDGES = 1024;
           ifCondCompoundComplete,
           ifCondLocal,
           ifCondLocalVersion,
+          thenBranchedToLoop: false,
+          curArmBranchedToLoop: false,
           loopIdx,
           loopRestoreSums,
         });
@@ -6019,9 +6055,11 @@ const MAX_LOOP_BACK_EDGES = 1024;
             if (sm !== undefined && sm !== null) {
               if (sm.aVer === frame.preIfVersions[sm.aLocal] && sm.bVer === frame.preIfVersions[sm.bLocal]) {
                 locals[i]!.sumMeta = {
-                  ...sm,
+                  aLocal: sm.aLocal,
                   aVer: localVersions[sm.aLocal] as number,
+                  bLocal: sm.bLocal,
                   bVer: localVersions[sm.bLocal] as number,
+                  noWrap: sm.noWrap,
                 };
               } else {
                 locals[i]!.sumMeta = null;
@@ -6053,6 +6091,8 @@ const MAX_LOOP_BACK_EDGES = 1024;
           ifCondCompoundComplete: frame.ifCondCompoundComplete,
           ifCondLocal: frame.ifCondLocal,
           ifCondLocalVersion: frame.ifCondLocalVersion,
+          thenBranchedToLoop: frame.curArmBranchedToLoop,
+          curArmBranchedToLoop: false,
           loopIdx: -1,
           loopRestoreSums: null,
         });
@@ -6139,7 +6179,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
                   guardCmp: null,
                   guardNegated: negated,
                   directCondLocal: -1,
-                  disjGuards: frame.ifCondCompoundCmps.map((c) => ({
+                  disjGuards: frame.ifCondCompoundCmps.map((c): GuardAtom => ({
                     guardCmp: c,
                     guardNegated: negated,
                     directCondLocal: -1,
@@ -6148,20 +6188,27 @@ const MAX_LOOP_BACK_EDGES = 1024;
               }
             }
           };
-          if (frame.opcode === 0x04 && frame.unreachable && frame.blockExitLocals === null) {
+          if (
+            frame.opcode === 0x04 &&
+            frame.unreachable &&
+            frame.blockExitLocals === null &&
+            !frame.curArmBranchedToLoop
+          ) {
             recordIfExitGuard(pc, true);
           } else if (
             frame.opcode === 0x05 &&
             frame.unreachable &&
             frame.blockExitLocals === null &&
-            frame.thenEndLocals !== null
+            frame.thenEndLocals !== null &&
+            !frame.curArmBranchedToLoop
           ) {
             recordIfExitGuard(frame.headerPc, false);
           } else if (
             frame.opcode === 0x05 &&
             frame.thenEndLocals === null &&
             frame.blockExitLocals === null &&
-            !frame.unreachable
+            !frame.unreachable &&
+            !frame.thenBranchedToLoop
           ) {
             recordIfExitGuard(frame.headerPc, true);
           }
@@ -6289,9 +6336,11 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 if (sm !== undefined && sm !== null) {
                   if (sm.aVer === frame.preIfVersions[sm.aLocal] && sm.bVer === frame.preIfVersions[sm.bLocal]) {
                     locals[i]!.sumMeta = {
-                      ...sm,
+                      aLocal: sm.aLocal,
                       aVer: localVersions[sm.aLocal] as number,
+                      bLocal: sm.bLocal,
                       bVer: localVersions[sm.bLocal] as number,
+                      noWrap: sm.noWrap,
                     };
                   } else {
                     locals[i]!.sumMeta = null;
@@ -6380,7 +6429,13 @@ const MAX_LOOP_BACK_EDGES = 1024;
             rhsIsLen: false,
             lhsOffset: 0,
             rhsOffset: 0,
-            alignGuard: { ...condVal.alignMask, eqZero: false },
+            alignGuard: {
+              localIdx: condVal.alignMask.localIdx,
+              localVersion: condVal.alignMask.localVersion,
+              localOffset: condVal.alignMask.localOffset,
+              align: condVal.alignMask.align,
+              eqZero: false,
+            },
           };
         }
         let freshCompoundOp: "and" | "or" | null = null;
@@ -6407,22 +6462,18 @@ const MAX_LOOP_BACK_EDGES = 1024;
           condVal.localVersion === localVersions[condVal.localIdx]
             ? condVal.localIdx
             : -1;
-        const condForGuard: AbsVal = {
-          ...condVal,
-          cmp: freshCmp,
-          localIdx: freshDirectLocal,
-          ...(freshCompoundOp !== null && freshCompoundCmps !== null
-            ? {
-                compoundOp: freshCompoundOp,
-                compoundCmps: freshCompoundCmps,
-                compoundComplete: freshCompoundComplete,
-              }
-            : {
-                compoundOp: undefined,
-                compoundCmps: undefined,
-                compoundComplete: undefined,
-              }),
-        };
+        const condForGuard: AbsVal = cloneAbs(condVal);
+        condForGuard.cmp = freshCmp;
+        condForGuard.localIdx = freshDirectLocal;
+        if (freshCompoundOp !== null && freshCompoundCmps !== null) {
+          condForGuard.compoundOp = freshCompoundOp;
+          condForGuard.compoundCmps = freshCompoundCmps;
+          condForGuard.compoundComplete = freshCompoundComplete;
+        } else {
+          condForGuard.compoundOp = undefined;
+          condForGuard.compoundCmps = undefined;
+          condForGuard.compoundComplete = undefined;
+        }
 
         if (!topCtrl().unreachable) {
           if (!chargeSnapshotWork(locals.length, insn, false)) break;
@@ -6475,7 +6526,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 guardCmp: null,
                 guardNegated: true,
                 directCondLocal: -1,
-                disjGuards: freshCompoundCmps.map((c) => ({
+                disjGuards: freshCompoundCmps.map((c): GuardAtom => ({
                   guardCmp: c,
                   guardNegated: true,
                   directCondLocal: -1,
@@ -7447,21 +7498,53 @@ const MAX_LOOP_BACK_EDGES = 1024;
         if (!topCtrl().unreachable) {
           const negateOneCmp = (c: CmpMeta): CmpMeta | null => {
             if (!cmpStillFresh(c, localVersions, lenLocalIdx)) return null;
-            const flippedAg =
+            const flippedAg: AlignGuardMeta | null =
               c.alignGuard !== undefined && c.alignGuard !== null
-                ? { ...c.alignGuard, eqZero: !c.alignGuard.eqZero }
+                ? {
+                    localIdx: c.alignGuard.localIdx,
+                    localVersion: c.alignGuard.localVersion,
+                    localOffset: c.alignGuard.localOffset,
+                    align: c.alignGuard.align,
+                    eqZero: !c.alignGuard.eqZero,
+                  }
                 : null;
+            const buildNeg = (nextOp: number, nextRhsConst: number | null): CmpMeta => ({
+              op: nextOp,
+              width: c.width,
+              lhsLocal: c.lhsLocal,
+              rhsLocal: c.rhsLocal,
+              lhsVersion: c.lhsVersion,
+              rhsVersion: c.rhsVersion,
+              lenVersion: c.lenVersion,
+              rhsConst: nextRhsConst,
+              rhsIsLen: c.rhsIsLen,
+              lhsConst: c.lhsConst,
+              lhsIsLen: c.lhsIsLen,
+              lhsOffset: c.lhsOffset,
+              rhsOffset: c.rhsOffset,
+              alignGuard: flippedAg,
+              lhsSumMeta: c.lhsSumMeta,
+              rhsSumMeta: c.rhsSumMeta,
+              lhsSubFromMeta: c.lhsSubFromMeta,
+              rhsSubFromMeta: c.rhsSubFromMeta,
+            });
             if (c.op === 0x45) {
-              return { ...c, op: 0x47, rhsConst: 0, alignGuard: flippedAg };
+              return buildNeg(0x47, 0);
             }
             if (c.op >= 0x46 && c.op <= 0x4f) {
-              return { ...c, op: negateCmpOp(c.op), alignGuard: flippedAg };
+              return buildNeg(negateCmpOp(c.op), c.rhsConst);
             }
             return null;
           };
           const ag: AlignGuardMeta | null =
             v.alignMask !== null && v.alignMask.localVersion === localVersions[v.alignMask.localIdx]
-              ? { ...v.alignMask, eqZero: true }
+              ? {
+                  localIdx: v.alignMask.localIdx,
+                  localVersion: v.alignMask.localVersion,
+                  localOffset: v.alignMask.localOffset,
+                  align: v.alignMask.align,
+                  eqZero: true,
+                }
               : null;
           if (v.localIdx >= 0 && v.localOffset === 0 && v.localVersion === localVersions[v.localIdx]) {
             res.cmp = {
@@ -7534,9 +7617,21 @@ const MAX_LOOP_BACK_EDGES = 1024;
           let ag: AlignGuardMeta | null = null;
           if (op === 0x46 || op === 0x47) {
             if (lhs.alignMask !== null && rhsConst === 0 && lhs.alignMask.localVersion === localVersions[lhs.alignMask.localIdx]) {
-              ag = { ...lhs.alignMask, eqZero: op === 0x46 };
+              ag = {
+                localIdx: lhs.alignMask.localIdx,
+                localVersion: lhs.alignMask.localVersion,
+                localOffset: lhs.alignMask.localOffset,
+                align: lhs.alignMask.align,
+                eqZero: op === 0x46,
+              };
             } else if (rhs.alignMask !== null && lhsConst === 0 && rhs.alignMask.localVersion === localVersions[rhs.alignMask.localIdx]) {
-              ag = { ...rhs.alignMask, eqZero: op === 0x46 };
+              ag = {
+                localIdx: rhs.alignMask.localIdx,
+                localVersion: rhs.alignMask.localVersion,
+                localOffset: rhs.alignMask.localOffset,
+                align: rhs.alignMask.align,
+                eqZero: op === 0x46,
+              };
             }
           }
           const lhsSumMeta =
@@ -7594,7 +7689,13 @@ const MAX_LOOP_BACK_EDGES = 1024;
         if (!topCtrl().unreachable) {
           const ag: AlignGuardMeta | null =
             v.alignMask !== null && v.alignMask.localVersion === localVersions[v.alignMask.localIdx]
-              ? { ...v.alignMask, eqZero: true }
+              ? {
+                  localIdx: v.alignMask.localIdx,
+                  localVersion: v.alignMask.localVersion,
+                  localOffset: v.alignMask.localOffset,
+                  align: v.alignMask.align,
+                  eqZero: true,
+                }
               : null;
           if (v.localIdx >= 0 && v.localOffset === 0 && v.localVersion === localVersions[v.localIdx]) {
             res.cmp = {
@@ -7648,9 +7749,21 @@ const MAX_LOOP_BACK_EDGES = 1024;
           let ag: AlignGuardMeta | null = null;
           if (op === 0x51 || op === 0x52) {
             if (lhs.alignMask !== null && rhsConst === 0 && lhs.alignMask.localVersion === localVersions[lhs.alignMask.localIdx]) {
-              ag = { ...lhs.alignMask, eqZero: op === 0x51 };
+              ag = {
+                localIdx: lhs.alignMask.localIdx,
+                localVersion: lhs.alignMask.localVersion,
+                localOffset: lhs.alignMask.localOffset,
+                align: lhs.alignMask.align,
+                eqZero: op === 0x51,
+              };
             } else if (rhs.alignMask !== null && lhsConst === 0 && rhs.alignMask.localVersion === localVersions[rhs.alignMask.localIdx]) {
-              ag = { ...rhs.alignMask, eqZero: op === 0x51 };
+              ag = {
+                localIdx: rhs.alignMask.localIdx,
+                localVersion: rhs.alignMask.localVersion,
+                localOffset: rhs.alignMask.localOffset,
+                align: rhs.alignMask.align,
+                eqZero: op === 0x51,
+              };
             }
           }
           res.cmp = {

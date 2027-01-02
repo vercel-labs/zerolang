@@ -1641,12 +1641,28 @@ export function evalI32Add(
     }
     const loSum = a.lo + b.lo <= effHi ? a.lo + b.lo : 0;
     const out = makeInt(loSum, effHi, maxMinusLen, localIdx, localOffset, localVersion, al, t);
-    if (sumMeta !== null) out.sumMeta = { ...sumMeta, noWrap: true };
+    if (sumMeta !== null) {
+      out.sumMeta = {
+        aLocal: sumMeta.aLocal,
+        aVer: sumMeta.aVer,
+        bLocal: sumMeta.bLocal,
+        bVer: sumMeta.bVer,
+        noWrap: true,
+      };
+    }
     return out;
   }
   if (relHi !== null && relHi <= WASM_U32_MAX) {
     const out = makeInt(0, relHi, null, localIdx, localOffset, localVersion, al, t);
-    if (sumMeta !== null) out.sumMeta = { ...sumMeta, noWrap: true };
+    if (sumMeta !== null) {
+      out.sumMeta = {
+        aLocal: sumMeta.aLocal,
+        aVer: sumMeta.aVer,
+        bLocal: sumMeta.bLocal,
+        bVer: sumMeta.bVer,
+        noWrap: true,
+      };
+    }
     return out;
   }
   const top = makeTop(32, al, t);
@@ -2990,7 +3006,13 @@ export function refineLocalsFromCmp(
       const curHi = locals[hiSideLocal];
       const sm = checkSumMetaFresh(curHi?.sumMeta);
       if (sm !== null && (loSideLocal === sm.aLocal || loSideLocal === sm.bLocal)) {
-        curHi!.sumMeta = { ...sm, noWrap: true };
+        curHi!.sumMeta = {
+          aLocal: sm.aLocal,
+          aVer: sm.aVer,
+          bLocal: sm.bLocal,
+          bVer: sm.bVer,
+          noWrap: true,
+        };
         if (relOut !== null && factVersions !== null && curHi!.kind === "int" && curHi!.hi < WASM_U32_MAX) {
           addSumUpperFact(relOut, sm.aLocal, sm.bLocal, curHi!.hi, factVersions, locals);
         }

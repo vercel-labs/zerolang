@@ -949,6 +949,163 @@ test("compound guards and if(cmp) br $exit: conjunctive, disjunctive, if/else ex
   const rBadIfBr0 = verifyWasmModuleLeaf(badIfBr0Mod, { profile: WASM32_LEAF_PROFILE });
   assert.equal(rBadIfBr0.ok, false);
   assert.equal(rBadIfBr0.code, "unbounded-loop");
+
+  // Negative 5c: `if (i <u len) { i += 1 } else { i += 1; br $L }; br $L`
+  // The `else` arm continues to `$L` instead of exiting the loop, spinning forever -> MUST be rejected!
+  const badIfElseContinueMod = makeMemMod(
+    [I32, I32],
+    [I32],
+    [[1, I32]], // 2=i
+    [
+      0x02, 0x40,
+        0x03, 0x40,
+          ...get(2), ...get(1), 0x49, 0x04, 0x40, // if (i <u len)
+            ...get(2), ...c32(1), 0x6a, ...set(2),
+          0x05, // else: continues back to $L (NOT an exit!)
+            ...get(2), ...c32(1), 0x6a, ...set(2),
+            0x0c, 0x01, // br $L
+          0x0b,
+          0x0c, 0x00, // br $L
+        0x0b,
+      0x0b,
+      ...get(2),
+    ],
+  );
+  const rBadIfElseCont = verifyWasmModuleLeaf(badIfElseContinueMod, { profile: WASM32_LEAF_PROFILE });
+  assert.equal(rBadIfElseCont.ok, false);
+  assert.equal(rBadIfElseCont.code, "unbounded-loop");
+
+  // Negative 5d: `if (i >=u len) { i += 1; br $L }; i += 1; br $L` (then arm continues, spinning forever) -> rejected!
+  const badIfThenContinueMod = makeMemMod(
+    [I32, I32],
+    [I32],
+    [[1, I32]], // 2=i
+    [
+      0x02, 0x40,
+        0x03, 0x40,
+          ...get(2), ...get(1), 0x4f, 0x04, 0x40, // if (i >=u len)
+            ...get(2), ...c32(1), 0x6a, ...set(2),
+            0x0c, 0x01, // br $L (continue, NOT exit!)
+          0x0b,
+          ...get(2), ...c32(1), 0x6a, ...set(2),
+          0x0c, 0x00, // br $L
+        0x0b,
+      0x0b,
+      ...get(2),
+    ],
+  );
+  const rBadIfThenCont = verifyWasmModuleLeaf(badIfThenContinueMod, { profile: WASM32_LEAF_PROFILE });
+  assert.equal(rBadIfThenCont.ok, false);
+  assert.equal(rBadIfThenCont.code, "unbounded-loop");
+
+  // Negative 5e: `if (i >=u len) { i += 1; br $L } else { i += 1 }; br $L` (if/else then arm continues) -> rejected!
+  const badIfElseThenContMod = makeMemMod(
+    [I32, I32],
+    [I32],
+    [[1, I32]], // 2=i
+    [
+      0x02, 0x40,
+        0x03, 0x40,
+          ...get(2), ...get(1), 0x4f, 0x04, 0x40,
+            ...get(2), ...c32(1), 0x6a, ...set(2),
+            0x0c, 0x01, // br $L
+          0x05,
+            ...get(2), ...c32(1), 0x6a, ...set(2),
+          0x0b,
+          0x0c, 0x00,
+        0x0b,
+      0x0b,
+      ...get(2),
+    ],
+  );
+  const rBadIfElseThenCont = verifyWasmModuleLeaf(badIfElseThenContMod, { profile: WASM32_LEAF_PROFILE });
+  assert.equal(rBadIfElseThenCont.ok, false);
+  assert.equal(rBadIfElseThenCont.code, "unbounded-loop");
+
+  // Negative 5f: two counters in opposite phases (`a = 0`, `b = 0x80000000`) alternating two disjunctive
+  // back edges forever (`(a <u 0x90000000) | (a <u 0x90000000)` wraps `b` to 0, then `(b <u 0x90000000) | (b <u 0x90000000)` wraps `a` to 0) -> MUST be rejected!
+  const badAltPhaseMod = makeMemMod(
+    [],
+    [I32],
+    [[2, I32]], // 0=a, 1=b
+    [
+      ...c32(0), ...set(0),
+      ...c32(-0x80000000), ...set(1), // 0x80000000 unsigned
+      0x03, 0x40,
+        ...get(0), ...c32(1), 0x6a, ...set(0),
+        ...get(1), ...c32(1), 0x6a, ...set(1),
+        // Back edge 1: (a <u 0x90000000) | (a <u 0x90000000)
+        ...get(0), ...c32(-0x70000000), 0x49,
+        ...get(0), ...c32(-0x70000000), 0x49,
+        0x72,
+        0x0d, 0x00,
+        // Back edge 2: (b <u 0x90000000) | (b <u 0x90000000)
+        ...get(1), ...c32(-0x70000000), 0x49,
+        ...get(1), ...c32(-0x70000000), 0x49,
+        0x72,
+        0x0d, 0x00,
+      0x0b,
+      ...get(0),
+    ],
+    { omitMemory: true },
+  );
+  const rBadAltPhase = verifyWasmModuleLeaf(badAltPhaseMod, { profile: WASM32_KERNEL_PROFILE });
+  assert.equal(rBadAltPhase.ok, false);
+  assert.equal(rBadAltPhase.code, "unbounded-loop");
+
+  // Negative 5g: four counters across two disjunctive back edges where edge 2's iteration count wraps edge 1's counters -> rejected!
+  const badCrossEdgeWrapMod = makeMemMod(
+    [],
+    [I32],
+    [[4, I32]], // 0=a, 1=b, 2=c, 3=d
+    [
+      ...c32(0x1000), ...set(0),
+      ...c32(0x1000), ...set(1),
+      ...c32(0), ...set(2),
+      ...c32(0), ...set(3),
+      0x03, 0x40,
+        ...get(0), ...c32(1), 0x6a, ...set(0),
+        ...get(1), ...c32(1), 0x6a, ...set(1),
+        ...get(2), ...c32(1), 0x6a, ...set(2),
+        ...get(3), ...c32(1), 0x6a, ...set(3),
+        ...get(0), ...c32(0x2000), 0x49,
+        ...get(1), ...c32(0x2000), 0x49,
+        0x72,
+        0x0d, 0x00,
+        ...get(2), ...c32(-0x100), 0x49, // 0xffffff00 unsigned
+        ...get(3), ...c32(-0x100), 0x49,
+        0x72,
+        0x0d, 0x00,
+      0x0b,
+      ...get(0),
+    ],
+    { omitMemory: true },
+  );
+  const rBadCrossWrap = verifyWasmModuleLeaf(badCrossEdgeWrapMod, { profile: WASM32_KERNEL_PROFILE });
+  assert.equal(rBadCrossWrap.ok, false);
+  assert.equal(rBadCrossWrap.code, "unbounded-loop");
+
+  // Negative 5h: signed cross-variable disjunction `(a <s 100) | (b <u 0x90000000)` where `a` crosses 0x7fffffff into negative -> rejected!
+  const badSignedCrossDisjMod = makeMemMod(
+    [],
+    [I32],
+    [[2, I32]], // 0=a, 1=b
+    [
+      0x03, 0x40,
+        ...get(0), ...c32(1), 0x6a, ...set(0),
+        ...get(1), ...c32(1), 0x6a, ...set(1),
+        ...get(0), ...c32(100), 0x48, // i32.lt_s
+        ...get(1), ...c32(-0x70000000), 0x49, // i32.lt_u 0x90000000
+        0x72,
+        0x0d, 0x00,
+      0x0b,
+      ...get(0),
+    ],
+    { omitMemory: true },
+  );
+  const rBadSignedCross = verifyWasmModuleLeaf(badSignedCrossDisjMod, { profile: WASM32_KERNEL_PROFILE });
+  assert.equal(rBadSignedCross.ok, false);
+  assert.equal(rBadSignedCross.code, "unbounded-loop");
 });
 
 // ---------------------------------------------------------------------------
