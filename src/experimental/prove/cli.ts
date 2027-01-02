@@ -221,11 +221,13 @@ import {
   type ResolvedPeSymbol,
 } from "../../foreign/pe-symbols.ts";
 import {
-  MAX_FOREIGN_MACHO_BYTES,
+  MAX_FOREIGN_FAT_MACHO_BYTES,
   checkMachOSymbolFixupFree,
+  normalizeMachOArchSelector,
   parseForeignMachO,
   readForeignMachOFileBounded,
   resolveMachOSymbol,
+  type ForeignMachOArchSelector,
   type ParsedForeignMachO,
   type ResolvedMachOSymbol,
 } from "../../foreign/macho-symbols.ts";
@@ -3484,7 +3486,16 @@ function prepareProve(
     }
     const vaRes = parseNonNegIntFlag(symbolVaRaw, "symbol-va");
     if (!vaRes.ok) return donePrep(vaRes.result);
-    const machoRead = readForeignMachOFileBounded(machoPath, MAX_FOREIGN_MACHO_BYTES);
+    const machoArchRaw = flagValue(flags, "arch");
+    let machoArch: ForeignMachOArchSelector | null = null;
+    if (machoArchRaw !== null) {
+      const norm = normalizeMachOArchSelector(machoArchRaw);
+      if (norm === null) {
+        return donePrep(usageError(`invalid --arch "${machoArchRaw}" (expected x86_64 or arm64)`));
+      }
+      machoArch = norm;
+    }
+    const machoRead = readForeignMachOFileBounded(machoPath, MAX_FOREIGN_FAT_MACHO_BYTES);
     if (machoRead.ok === false) {
       if (machoRead.kind === "too-large") {
         return donePrep(
@@ -3493,14 +3504,14 @@ function prepareProve(
             JSON.stringify({
               ok: false,
               code: "macho-too-large",
-              message: `${machoPath} is ${String(machoRead.size)} bytes, past the ${String(MAX_FOREIGN_MACHO_BYTES)}-byte limit`,
+              message: `${machoPath} is ${String(machoRead.size)} bytes, past the ${String(MAX_FOREIGN_FAT_MACHO_BYTES)}-byte limit`,
             }),
           ),
         );
       }
       return donePrep(usageError(machoRead.detail));
     }
-    const parsedMachO = parseForeignMachO(machoRead.bytes);
+    const parsedMachO = parseForeignMachO(machoRead.bytes, { arch: machoArch });
     if (parsedMachO.ok === false) {
       return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: parsedMachO.code, message: parsedMachO.message })));
     }

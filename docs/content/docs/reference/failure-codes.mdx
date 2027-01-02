@@ -335,6 +335,22 @@ subcommand on [Proving routines](/docs/prove). The taint, solver, and independen
 | `ct-analysis-budget` | <Num>1</Num> | The taint analysis reaches its work budget before it decides |
 | `lean-bad-ident`, `lean-bad-theorem-name` | <Num>1</Num> | The Lean check refuses a generated identifier or theorem name outside its identifier set |
 
+## Foreign Mach-O tools
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `macho-universal-unsupported` | <Num>1</Num> | A Universal/Fat Mach-O container was passed without `--arch <x86_64\|arm64>` |
+| `macho-bad-fat-header` | <Num>1</Num> | A Fat Mach-O header is truncated, little-endian, nested, unaligned, or has invalid `nfat_arch` (`0` or `> 32`) |
+| `macho-fat-slice-oob` | <Num>1</Num> | A Fat Mach-O slice overlaps the Fat header or extends past EOF |
+| `macho-fat-overlapping-slices` | <Num>1</Num> | Two slices in a Fat Mach-O container overlap |
+| `macho-fat-arch-not-found` | <Num>1</Num> | The Fat Mach-O container does not hold a slice matching `--arch` |
+| `macho-fat-ambiguous-arch` | <Num>1</Num> | The Fat Mach-O container holds multiple slices matching `--arch` |
+| `macho-fat-cputype-mismatch` | <Num>1</Num> | A Fat slice's `fat_arch.cputype` disagrees with its inner `mach_header_64.cputype` |
+| `macho-arch-mismatch` | <Num>1</Num> | A thin Mach-O binary's `cputype` disagrees with `--arch` |
+| `macho-invalid-code-signature` | <Num>1</Num> | `LC_CODE_SIGNATURE` has a malformed SuperBlob/CodeDirectory or a page hash mismatch over `0 .. codeLimit` |
+| `macho-resign-unsupported-layout` | <Num>1</Num> | `--ad-hoc-resign` cannot safely update or append `LC_CODE_SIGNATURE` / `__LINKEDIT` without overwriting data or shifting non-EOF structures |
+| `macho-resign-bad-ident` | <Num>1</Num> | An ad-hoc code-signature identifier is empty, longer than 255 bytes, or contains non-printable ASCII |
+
 ## Skills
 
 `zero skills` prints `{"ok":false,"code":<code>,"message":<text>}` on `stdout`, and `skill-unknown`

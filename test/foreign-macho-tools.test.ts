@@ -4,6 +4,7 @@
  * macOS x86-64 (`0x2000000+N` BSD / `0x1000000+N` Mach) and ARM64 (`svc #0x80`) syscall rules.
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,8 +14,10 @@ import {
   CPU_TYPE_ARM64,
   CPU_TYPE_X86_64,
   checkAndApplyMachOSymbolPatch,
+  extractMachOSlice,
   parseForeignMachO,
   readForeignMachOFileBounded,
+  verifyMachOCodeDirectoryHashes,
 } from "../src/foreign/macho-symbols.ts";
 import {
   buildForeignMachOSyscallInventory,
@@ -2690,4 +2693,662 @@ test("Mach-O patch isolation catches hidden two-hop mid-instruction branches ins
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/** Builds a deterministic big-endian Universal/Fat Mach-O (`FAT_MAGIC` 32-bit or `FAT_MAGIC_64` 64-bit). */
+function buildSyntheticFatMachO(
+  slices: readonly { readonly cputype: number; readonly cpusubtype?: number; readonly bytes: Uint8Array; readonly align?: number }[],
+  fat64: boolean = false,
+): Uint8Array {
+  const entrySize = fat64 ? 32 : 20;
+  const headerEnd = 8 + slices.length * entrySize;
+  const offsets: number[] = [];
+  let cursor = headerEnd;
+  for (const s of slices) {
+    const shift = s.align ?? 12;
+    const alignBytes = 1 << shift;
+    const rem = cursor % alignBytes;
+    if (rem !== 0) cursor += alignBytes - rem;
+    offsets.push(cursor);
+    cursor += s.bytes.length;
+  }
+  const out = new Uint8Array(cursor);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, fat64 ? 0xcafebabf : 0xcafebabe, false); // big-endian FAT_MAGIC(_64)
+  dv.setUint32(4, slices.length, false);
+  for (let i = 0; i < slices.length; i++) {
+    const s = slices[i]!;
+    const off = 8 + i * entrySize;
+    const sliceOff = offsets[i]!;
+    const shift = s.align ?? 12;
+    dv.setUint32(off, s.cputype, false);
+    dv.setUint32(off + 4, s.cpusubtype ?? (s.cputype === CPU_TYPE_X86_64 ? 3 : 0), false);
+    if (fat64) {
+      dv.setBigUint64(off + 8, BigInt(sliceOff), false);
+      dv.setBigUint64(off + 16, BigInt(s.bytes.length), false);
+      dv.setUint32(off + 24, shift, false);
+      dv.setUint32(off + 28, 0, false);
+    } else {
+      dv.setUint32(off + 8, sliceOff, false);
+      dv.setUint32(off + 12, s.bytes.length, false);
+      dv.setUint32(off + 16, shift, false);
+    }
+    out.set(s.bytes, sliceOff);
+  }
+  return out;
+}
+
+test("Universal/Fat Mach-O (FAT_MAGIC & FAT_MAGIC_64): --arch slice extraction positive & fail-closed negative tests", () => {
+  const x64Slice = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [
+      { name: "_add_u32", bytes: [0x8d, 0x04, 0x37, 0xc3, 0x90, 0x90, 0x90, 0x90] },
+      { name: "_x64_write", bytes: [0xb8, 0x04, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3] },
+    ],
+  });
+  const arm64Slice = buildSyntheticMachO64({
+    cputype: CPU_TYPE_ARM64,
+    textSymbols: [
+      { name: "_add_arm64", bytes: [0x00, 0x00, 0x01, 0x0b, 0xc0, 0x03, 0x5f, 0xd6] },
+      { name: "_arm_write", bytes: [0x90, 0x00, 0x80, 0xd2, 0x01, 0x10, 0x00, 0xd4, 0xc0, 0x03, 0x5f, 0xd6] },
+    ],
+  });
+
+  const fat32 = buildSyntheticFatMachO([
+    { cputype: CPU_TYPE_X86_64, bytes: x64Slice, align: 12 },
+    { cputype: CPU_TYPE_ARM64, bytes: arm64Slice, align: 14 },
+  ], false);
+  const fat64 = buildSyntheticFatMachO([
+    { cputype: CPU_TYPE_X86_64, bytes: x64Slice, align: 12 },
+    { cputype: CPU_TYPE_ARM64, bytes: arm64Slice, align: 14 },
+  ], true);
+
+  // Without --arch: MUST fail closed with macho-universal-unsupported and name available slices
+  const noArch = parseForeignMachO(fat32);
+  assert.equal(noArch.ok, false);
+  assert.equal(noArch.code, "macho-universal-unsupported");
+  assert.match(noArch.message, /x86_64.*arm64/);
+
+  // With arch selector: both FAT_MAGIC (32-bit) and FAT_MAGIC_64 (64-bit) extract exact thin slices
+  for (const fat of [fat32, fat64]) {
+    const px = parseForeignMachO(fat, { arch: "x86_64" });
+    assert.equal(px.ok, true);
+    assert.equal(px.macho.target, "darwin-x86_64");
+    assert.ok(px.macho.fat_slice !== undefined);
+    assert.deepEqual(px.macho.fat_slice.available_arches, ["x86_64", "arm64"]);
+
+    const pa = parseForeignMachO(fat, { arch: "arm64" });
+    assert.equal(pa.ok, true);
+    assert.equal(pa.macho.target, "darwin-aarch64");
+    assert.ok(pa.macho.fat_slice !== undefined);
+    assert.equal(pa.macho.macho_sha256, parseForeignMachO(arm64Slice).ok ? (parseForeignMachO(arm64Slice) as { ok: true; macho: { macho_sha256: string } }).macho.macho_sha256 : "");
+  }
+
+  // CLI end-to-end across symbols, disassemble, verify-leaf, infer-contract, syscalls-inventory, verify-macho, macho-patch-check
+  const dir = mkdtempSync(join(tmpdir(), "zero-fat-macho-"));
+  try {
+    const fatPath = join(dir, "universal.bin");
+    writeFileSync(fatPath, fat32);
+
+    // Without --arch -> rejected (exit 1, macho-universal-unsupported)
+    const symNoArch = runCli(["symbols", "--macho", fatPath]);
+    assert.equal(symNoArch.status, 1);
+    assert.equal((JSON.parse(symNoArch.stdout) as { code: string }).code, "macho-universal-unsupported");
+
+    // symbols --arch arm64
+    const symArm = runCli(["symbols", "--macho", fatPath, "--arch", "arm64"]);
+    assert.equal(symArm.status, 0, symArm.stderr + symArm.stdout);
+    const symArmJson = JSON.parse(symArm.stdout) as { ok: boolean; target: string; fat_slice?: { available_arches: string[] }; symbols: { name: string }[] };
+    assert.equal(symArmJson.ok, true);
+    assert.equal(symArmJson.target, "darwin-aarch64");
+    assert.deepEqual(symArmJson.fat_slice?.available_arches, ["x86_64", "arm64"]);
+    assert.ok(symArmJson.symbols.some((s) => s.name === "_add_arm64"));
+
+    // symbols --extract on Fat slice
+    const extArm = runCli(["symbols", "--macho", fatPath, "--arch", "arm64", "--extract", "add_arm64"]);
+    assert.equal(extArm.status, 0, extArm.stderr + extArm.stdout);
+    assert.equal((JSON.parse(extArm.stdout) as { hex: string }).hex, "00 00 01 0b c0 03 5f d6");
+
+    // disassemble --arch arm64
+    const disArm = runCli(["disassemble", "--macho", fatPath, "--arch", "arm64", "--symbol", "add_arm64"]);
+    assert.equal(disArm.status, 0, disArm.stderr + disArm.stdout);
+    assert.equal((JSON.parse(disArm.stdout) as { ok: boolean }).ok, true);
+
+    // verify-leaf --arch x86_64 & arm64
+    const vlX64 = runCli(["verify-leaf", "--macho", fatPath, "--arch", "x86_64", "--symbol", "add_u32", "--abi", "sysv", "--signature", "u64-to-u64"]);
+    assert.equal(vlX64.status, 0, vlX64.stderr + vlX64.stdout);
+    const vlArm = runCli(["verify-leaf", "--macho", fatPath, "--arch", "arm64", "--symbol", "add_arm64", "--abi", "aapcs64", "--signature", "u64-to-u64"]);
+    assert.equal(vlArm.status, 0, vlArm.stderr + vlArm.stdout);
+
+    // infer-contract --arch arm64
+    const icArm = runCli(["infer-contract", "--macho", fatPath, "--arch", "arm64", "--symbol", "add_arm64", "--abi", "aapcs64", "--signature", "u64-to-u64"]);
+    assert.equal(icArm.status, 0, icArm.stderr + icArm.stdout);
+
+    // syscalls-inventory --arch arm64
+    const invArm = runCli(["syscalls-inventory", "--macho", fatPath, "--arch", "arm64"]);
+    assert.equal(invArm.status, 0, invArm.stderr + invArm.stdout);
+    assert.deepEqual((JSON.parse(invArm.stdout) as { conditional_syscalls: string[] }).conditional_syscalls, ["write"]);
+
+    // verify-macho --arch arm64
+    const vmArm = runCli(["verify-macho", "--macho", fatPath, "--arch", "arm64", "--allow-syscalls", "write"]);
+    assert.equal(vmArm.status, 0, vmArm.stderr + vmArm.stdout);
+    const vmArmJson = JSON.parse(vmArm.stdout) as { ok: boolean; target: string; fat_slice?: { available_arches: string[] } };
+    assert.equal(vmArmJson.ok, true);
+    assert.equal(vmArmJson.target, "darwin-aarch64");
+    assert.deepEqual(vmArmJson.fat_slice?.available_arches, ["x86_64", "arm64"]);
+
+    // macho-patch-check on Fat binary with --arch arm64 --ad-hoc-resign -> emits valid signed thin arm64 slice!
+    const patchedArmPath = join(dir, "patched_arm64.macho");
+    const patchFat = runCli([
+      "macho-patch-check",
+      "--macho", fatPath,
+      "--arch", "arm64",
+      "--symbol", "add_arm64",
+      "--abi", "aapcs64",
+      "--signature", "u64-to-u64",
+      "--replacement-hex", "40 05 80 52 c0 03 5f d6",
+      "--ad-hoc-resign",
+      "--out", patchedArmPath,
+    ]);
+    assert.equal(patchFat.status, 0, patchFat.stderr + patchFat.stdout);
+    const patchFatJson = JSON.parse(patchFat.stdout) as {
+      ok: boolean;
+      extracted_from_fat: boolean;
+      ad_hoc_resigned: boolean;
+      ad_hoc_resigned_identity_stripped: boolean;
+    };
+    assert.equal(patchFatJson.ok, true);
+    assert.equal(patchFatJson.extracted_from_fat, true);
+    assert.equal(patchFatJson.ad_hoc_resigned, true);
+    assert.equal(patchFatJson.ad_hoc_resigned_identity_stripped, true);
+
+    const vmPatched = runCli([
+      "verify-macho",
+      "--macho", patchedArmPath,
+      "--allow-syscalls", "write",
+      "--require-code-signature",
+    ]);
+    assert.equal(vmPatched.status, 0, vmPatched.stderr + vmPatched.stdout);
+
+    // Invalid --arch value -> usage error (exit 2)
+    const badArchCli = runCli(["verify-macho", "--macho", fatPath, "--arch", "riscv64"]);
+    assert.equal(badArchCli.status, 2);
+
+    // --arch without --macho -> usage error (exit 2)
+    const archNoMacho = runCli(["symbols", "--elf", fatPath, "--arch", "arm64"]);
+    assert.equal(archNoMacho.status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Negative Fat tests (every unsound container must fail closed):
+  // 1. Little-endian swapped Fat header
+  const leFat = new Uint8Array(64);
+  new DataView(leFat.buffer).setUint32(0, 0xcafebabe, true);
+  assert.equal(extractMachOSlice(leFat, "x86_64").ok, false);
+  assert.equal((extractMachOSlice(leFat, "x86_64") as { ok: false; code: string }).code, "macho-bad-fat-header");
+
+  // 2. Java .class file (`0xcafebabe`, minor=0, major=65 -> nfat_arch=65 > MAX_FAT_ARCHES)
+  const javaClass = new Uint8Array(64);
+  new DataView(javaClass.buffer).setUint32(0, 0xcafebabe, false);
+  new DataView(javaClass.buffer).setUint32(4, 65, false);
+  const javaRes = extractMachOSlice(javaClass, "x86_64");
+  assert.equal(javaRes.ok, false);
+  assert.equal(javaRes.code, "macho-bad-fat-header");
+
+  // 3. nfat_arch === 0
+  const zeroArch = new Uint8Array(64);
+  new DataView(zeroArch.buffer).setUint32(0, 0xcafebabe, false);
+  new DataView(zeroArch.buffer).setUint32(4, 0, false);
+  assert.equal((extractMachOSlice(zeroArch, "x86_64") as { ok: false; code: string }).code, "macho-bad-fat-header");
+
+  // 4. Overlapping slices
+  const overlapFat = fat32.slice();
+  // Set slice 1 offset equal to slice 0 offset + 0x1000 (overlaps slice 0!)
+  const s0Off = new DataView(overlapFat.buffer).getUint32(8 + 8, false);
+  new DataView(overlapFat.buffer).setUint32(8 + 20 + 8, s0Off + 0x1000, false);
+  new DataView(overlapFat.buffer).setUint32(8 + 20 + 16, 12, false); // keep aligned
+  assert.equal((extractMachOSlice(overlapFat, "arm64") as { ok: false; code: string }).code, "macho-fat-overlapping-slices");
+
+  // 5. Slice overlapping Fat header (offset < headerEnd)
+  const hdrOverlap = fat32.slice();
+  new DataView(hdrOverlap.buffer).setUint32(8 + 8, 16, false);
+  new DataView(hdrOverlap.buffer).setUint32(8 + 16, 0, false);
+  assert.equal((extractMachOSlice(hdrOverlap, "x86_64") as { ok: false; code: string }).code, "macho-fat-slice-oob");
+
+  // 6. Unaligned slice offset
+  const unalignedFat = fat32.slice();
+  new DataView(unalignedFat.buffer).setUint32(8 + 8, s0Off + 1, false);
+  assert.equal((extractMachOSlice(unalignedFat, "x86_64") as { ok: false; code: string }).code, "macho-bad-fat-header");
+
+  // 7. Requested arch missing
+  const x64OnlyFat = buildSyntheticFatMachO([{ cputype: CPU_TYPE_X86_64, bytes: x64Slice }]);
+  assert.equal((extractMachOSlice(x64OnlyFat, "arm64") as { ok: false; code: string }).code, "macho-fat-arch-not-found");
+
+  // 8. Duplicate slices for same arch (ambiguous)
+  const dupArmFat = buildSyntheticFatMachO([
+    { cputype: CPU_TYPE_ARM64, bytes: arm64Slice },
+    { cputype: CPU_TYPE_ARM64, bytes: arm64Slice },
+  ]);
+  assert.equal((extractMachOSlice(dupArmFat, "arm64") as { ok: false; code: string }).code, "macho-fat-ambiguous-arch");
+
+  // 9. Nested Fat header inside a slice
+  const nestedFat = buildSyntheticFatMachO([{ cputype: CPU_TYPE_ARM64, bytes: x64OnlyFat }]);
+  assert.equal((extractMachOSlice(nestedFat, "arm64") as { ok: false; code: string }).code, "macho-bad-fat-header");
+
+  // 10. Spoofed fat_arch.cputype (claims ARM64, inner mach_header_64 is x86_64)
+  const spoofFat = buildSyntheticFatMachO([{ cputype: CPU_TYPE_ARM64, bytes: x64Slice }]);
+  assert.equal((extractMachOSlice(spoofFat, "arm64") as { ok: false; code: string }).code, "macho-fat-cputype-mismatch");
+
+  // 11. Thin x86_64 binary passed with --arch arm64
+  assert.equal((extractMachOSlice(x64Slice, "arm64") as { ok: false; code: string }).code, "macho-arch-mismatch");
+});
+
+test("LC_DYLD_CHAINED_FIXUPS DYLD_CHAINED_PTR_START_MULTI: positive multi-start bind extraction & fail-closed negatives", () => {
+  const buildMultiStartMachO = (opts: {
+    readonly execTarget?: boolean;
+    readonly missingLast?: boolean;
+    readonly badOverflowIndex?: boolean;
+    readonly badStartInPage?: boolean;
+    readonly nonZeroAddend?: boolean;
+    readonly zeroSegInfoSize?: boolean;
+  }): Uint8Array => {
+    const out = new Uint8Array(0x4000);
+    const dv = new DataView(out.buffer);
+    const textSegSz = 72 + 80;
+    const dataSegSz = 72 + 80;
+    const symSz = 24;
+    const dysymSz = 80;
+    const dylibName = "/usr/lib/libSystem.B.dylib";
+    const dylibSz = (24 + dylibName.length + 1 + 7) & ~7;
+    const chainedSz = 16;
+    dv.setUint32(0, 0xfeedfacf, true);
+    dv.setUint32(4, CPU_TYPE_X86_64, true);
+    dv.setUint32(8, 3, true);
+    dv.setUint32(12, 2, true); // MH_EXECUTE
+    dv.setUint32(16, 6, true);
+    dv.setUint32(20, textSegSz + dataSegSz + symSz + dysymSz + dylibSz + chainedSz, true);
+    dv.setUint32(24, 0x200080, true); // MH_PIE | MH_TWOLEVEL
+
+    let co = 32;
+    // Segment 0: __TEXT @ file 0..0x2000, VA 0x100000000..0x100002000
+    dv.setUint32(co, 0x19, true); dv.setUint32(co + 4, textSegSz, true);
+    writeFixedStr(out, co + 8, "__TEXT", 16);
+    dv.setBigUint64(co + 24, 0x100000000n, true); dv.setBigUint64(co + 32, 0x2000n, true);
+    dv.setBigUint64(co + 40, 0n, true); dv.setBigUint64(co + 48, 0x2000n, true);
+    dv.setUint32(co + 56, 7, true); dv.setUint32(co + 60, 5, true); dv.setUint32(co + 64, 1, true);
+    const s1 = co + 72;
+    writeFixedStr(out, s1, "__text", 16); writeFixedStr(out, s1 + 16, "__TEXT", 16);
+    dv.setBigUint64(s1 + 32, 0x100001000n, true); dv.setBigUint64(s1 + 40, 8n, true);
+    dv.setUint32(s1 + 48, 0x1000, true); dv.setUint32(s1 + 52, 4, true); dv.setUint32(s1 + 64, 0x80000400, true);
+    out.set([0x8d, 0x04, 0x37, 0xc3, 0x90, 0x90, 0x90, 0x90], 0x1000);
+    co += textSegSz;
+
+    // Segment 1: __DATA_CONST (SG_READ_ONLY = 0x10) @ file 0x2000..0x3000, VA 0x100002000..0x100003000
+    dv.setUint32(co, 0x19, true); dv.setUint32(co + 4, dataSegSz, true);
+    writeFixedStr(out, co + 8, "__DATA_CONST", 16);
+    dv.setBigUint64(co + 24, 0x100002000n, true); dv.setBigUint64(co + 32, 0x1000n, true);
+    dv.setBigUint64(co + 40, 0x2000n, true); dv.setBigUint64(co + 48, 0x1000n, true);
+    dv.setUint32(co + 56, 3, true); dv.setUint32(co + 60, 1, true); dv.setUint32(co + 64, 1, true); dv.setUint32(co + 68, 0x10, true);
+    const s2 = co + 72;
+    writeFixedStr(out, s2, "__got", 16); writeFixedStr(out, s2 + 16, "__DATA_CONST", 16);
+    dv.setBigUint64(s2 + 32, 0x100002000n, true); dv.setBigUint64(s2 + 40, 0x40n, true);
+    dv.setUint32(s2 + 48, 0x2000, true); dv.setUint32(s2 + 52, 3, true); dv.setUint32(s2 + 64, 0x06, true); // S_NON_LAZY_SYMBOL_POINTERS
+    co += dataSegSz;
+
+    // LC_SYMTAB: 1 defined text symbol `_add_u32` (idx 0) + 2 undefined imports `_write` (idx 1), `_read` (idx 2)
+    dv.setUint32(co, 0x02, true); dv.setUint32(co + 4, symSz, true);
+    dv.setUint32(co + 8, 0x3800, true); dv.setUint32(co + 12, 3, true);
+    dv.setUint32(co + 16, 0x3900, true); dv.setUint32(co + 20, 32, true);
+    // sym 0: _add_u32
+    dv.setUint32(0x3800, 1, true); out[0x3804] = 0x0f; out[0x3805] = 1;
+    dv.setBigUint64(0x3808, 0x100001000n, true);
+    // sym 1: _write (N_UNDF | N_EXT, lib ordinal 1 in n_desc high byte)
+    dv.setUint32(0x3810, 10, true); out[0x3814] = 0x01; out[0x3815] = 0; dv.setUint16(0x3816, 0x0100, true);
+    // sym 2: _read (N_UNDF | N_EXT, lib ordinal 1 in n_desc high byte)
+    dv.setUint32(0x3820, 17, true); out[0x3824] = 0x01; out[0x3825] = 0; dv.setUint16(0x3826, 0x0100, true);
+    writeFixedStr(out, 0x3901, "_add_u32", 9);
+    writeFixedStr(out, 0x390a, "_write", 7);
+    writeFixedStr(out, 0x3911, "_read", 6);
+    co += symSz;
+
+    // LC_DYSYMTAB: 8 indirect symbol slots matching 64-byte `__got` (slot 0 -> sym 1 `_write`, slot 4 -> sym 2 `_read`)
+    dv.setUint32(co, 0x0b, true); dv.setUint32(co + 4, dysymSz, true);
+    dv.setUint32(co + 56, 0x3a00, true); // indirectsymoff
+    dv.setUint32(co + 60, 8, true); // nindirectsyms
+    dv.setUint32(0x3a00, 1, true); // slot 0 (+0x00) -> _write
+    dv.setUint32(0x3a04, 0x80000000, true); // slot 1 -> LOCAL
+    dv.setUint32(0x3a08, 0x80000000, true); // slot 2 -> LOCAL
+    dv.setUint32(0x3a0c, 0x80000000, true); // slot 3 -> LOCAL
+    dv.setUint32(0x3a10, 2, true); // slot 4 (+0x20) -> _read
+    dv.setUint32(0x3a14, 0x80000000, true);
+    dv.setUint32(0x3a18, 0x80000000, true);
+    dv.setUint32(0x3a1c, 0x80000000, true);
+    co += dysymSz;
+
+    // LC_LOAD_DYLIB `/usr/lib/libSystem.B.dylib`
+    dv.setUint32(co, 0x0c, true); dv.setUint32(co + 4, dylibSz, true);
+    dv.setUint32(co + 8, 24, true);
+    writeFixedStr(out, co + 24, dylibName, dylibName.length + 1);
+    co += dylibSz;
+
+    // LC_DYLD_CHAINED_FIXUPS @ 0x3000 (size 0x200)
+    dv.setUint32(co, 0x80000034, true); dv.setUint32(co + 4, 16, true);
+    dv.setUint32(co + 8, 0x3000, true); dv.setUint32(co + 12, 0x200, true);
+    dv.setUint32(0x3000, 0, true); // fixups_version
+    dv.setUint32(0x3004, 32, true); // starts_offset -> 0x3020
+    dv.setUint32(0x3008, 0x100, true); // imports_offset -> 0x3100
+    dv.setUint32(0x300c, 0x120, true); // symbols_offset -> 0x3120
+    dv.setUint32(0x3010, 2, true); // imports_count = 2 (_write, _read)
+    dv.setUint32(0x3014, 1, true); // DYLD_CHAINED_IMPORT
+
+    // Imports @ 0x3100, Symbols @ 0x3120 (`\0_write\0_read\0`)
+    writeFixedStr(out, 0x3121, "_write", 7);
+    writeFixedStr(out, 0x3128, "_read", 6);
+    dv.setUint32(0x3100, (1 << 9) | 1, true); // ord 0: lib_ordinal=1, name_offset=1 (_write)
+    dv.setUint32(0x3104, (8 << 9) | 1, true); // ord 1: lib_ordinal=1, name_offset=8 (_read)
+
+    // dyld_chained_starts_in_image @ 0x3020: seg_count = 2
+    dv.setUint32(0x3020, 2, true);
+    const targetSegIdx = opts.execTarget ? 0 : 1;
+    dv.setUint32(0x3024 + targetSegIdx * 4, 16, true); // -> base = 0x3030
+
+    // dyld_chained_starts_in_segment @ 0x3030:
+    // header = 22 bytes, page_count = 1 -> page_start[0] @ +22, overflow starts at index 1 (+24, +26)
+    const segInfoSize = opts.zeroSegInfoSize ? 0 : 28; // 22 + 2*(1 page + 2 overflow entries) = 28
+    dv.setUint32(0x3030 + 0, segInfoSize, true);
+    dv.setUint16(0x3030 + 4, 4096, true); // page_size
+    dv.setUint16(0x3030 + 6, 6, true); // DYLD_CHAINED_PTR_64_OFFSET
+    dv.setBigUint64(0x3030 + 8, opts.execTarget ? 0n : 0x2000n, true);
+    dv.setUint16(0x3030 + 20, 1, true); // page_count = 1
+    // page_start[0]: DYLD_CHAINED_PTR_START_MULTI (0x8000) | overflowIndex
+    dv.setUint16(0x3030 + 22, 0x8000 | (opts.badOverflowIndex ? 0 : 1), true);
+    // overflow[0] (page_start[1]): start offset 0x0000 (not last)
+    dv.setUint16(0x3030 + 24, opts.badStartInPage ? 4096 : 0x0000, true);
+    // overflow[1] (page_start[2]): start offset 0x0020 (with DYLD_CHAINED_PTR_START_LAST unless missingLast)
+    dv.setUint16(0x3030 + 26, (opts.missingLast ? 0 : 0x8000) | 0x0020, true);
+
+    // Chained pointer at 0x2000 (slot 0: bind=1, next=0, ord=0 -> _write)
+    dv.setUint32(0x2000, opts.nonZeroAddend ? 0x04000000 : 0, true);
+    dv.setUint32(0x2004, 0x80000000, true);
+    // Chained pointer at 0x2020 (slot 1: bind=1, next=0, ord=1 -> _read)
+    dv.setUint32(0x2020, 1, true);
+    dv.setUint32(0x2024, 0x80000000, true);
+    return out;
+  };
+
+  // Positive: both multi-start GOT slots (0x100002000 and 0x100002020) are parsed cleanly!
+  const good = buildMultiStartMachO({});
+  const pGood = parseForeignMachO(good);
+  assert.equal(pGood.ok, true);
+  assert.deepEqual(pGood.macho.external_pointer_slots, [0x100002000, 0x100002020]);
+  assert.equal(pGood.macho.exec_fixup_violations.length, 0);
+
+  // Negative 1: multi-start targeting executable __TEXT MUST be refused!
+  const execMulti = buildMultiStartMachO({ execTarget: true });
+  const pExec = parseForeignMachO(execMulti);
+  assert.equal(pExec.ok, true);
+  assert.ok(pExec.macho.exec_fixup_violations.length > 0);
+  const vmExec = verifyForeignMachOContainer(execMulti);
+  assert.equal(vmExec.ok, false);
+  assert.equal(vmExec.code, "macho-exec-fixup-refused");
+
+  // Negative 2: missing DYLD_CHAINED_PTR_START_LAST terminator -> macho-bind-truncated
+  const noLast = parseForeignMachO(buildMultiStartMachO({ missingLast: true }));
+  assert.equal(noLast.ok, false);
+  assert.equal(noLast.code, "macho-bind-truncated");
+
+  // Negative 3: overflowIndex pointing inside page_start[] -> macho-bad-chained-fixups
+  const badIdx = parseForeignMachO(buildMultiStartMachO({ badOverflowIndex: true }));
+  assert.equal(badIdx.ok, false);
+  assert.equal(badIdx.code, "macho-bad-chained-fixups");
+
+  // Negative 4: startInPage >= pageSize -> macho-bad-chained-fixups
+  const badStart = parseForeignMachO(buildMultiStartMachO({ badStartInPage: true }));
+  assert.equal(badStart.ok, false);
+  assert.equal(badStart.code, "macho-bad-chained-fixups");
+
+  // Negative 5: non-zero bind addend inside multi-start chain -> macho-nonzero-bind-addend (safety limit intact!)
+  const badAddend = parseForeignMachO(buildMultiStartMachO({ nonZeroAddend: true }));
+  assert.equal(badAddend.ok, false);
+  assert.equal(badAddend.code, "macho-nonzero-bind-addend");
+
+  // Negative 6: zero/invalid segInfoSize for multi-start -> macho-bind-truncated
+  const zeroSz = parseForeignMachO(buildMultiStartMachO({ zeroSegInfoSize: true }));
+  assert.equal(zeroSz.ok, false);
+  assert.equal(zeroSz.code, "macho-bind-truncated");
+});
+
+test("macho-patch-check explicit opt-in --ad-hoc-resign: preserves original identity by default, strips & re-hashes only on opt-in, fails closed on bad layouts", () => {
+  /** Builds a signed Mach-O with __LINKEDIT + LC_CODE_SIGNATURE carrying Developer ID CMS + entitlements + teamId. */
+  const buildDeveloperSignedMachO = (cputype: number): Uint8Array => {
+    const isArm = cputype === CPU_TYPE_ARM64;
+    const fnBytes = isArm
+      ? [0x00, 0x00, 0x01, 0x0b, 0xc0, 0x03, 0x5f, 0xd6] // add w0, w0, w1; ret
+      : [0x8d, 0x04, 0x37, 0xc3, 0x90, 0x90, 0x90, 0x90]; // lea eax, [rdi+rsi]; ret
+    const codeLimit = 0x4000;
+    const pageSize = 4096;
+    const nCodeSlots = codeLimit / pageSize; // 4 pages
+    const ident = "com.example.dev-signed\0";
+    const team = "TEAM123456\0";
+    const cdHeaderSize = 88;
+    const identOff = cdHeaderSize;
+    const teamOff = identOff + ident.length;
+    const hashOff = teamOff + team.length;
+    const cdLen = hashOff + nCodeSlots * 32;
+    const entXml = "<plist><dict/></plist>\0";
+    const entBlobLen = 8 + entXml.length;
+    const cmsPayload = new Uint8Array([0x30, 0x82, 0x00, 0x10, 0xde, 0xad, 0xbe, 0xef]); // non-empty CMS blob
+    const cmsBlobLen = 8 + cmsPayload.length;
+    const sbHeaderLen = 12 + 3 * 8; // 3 slots: CodeDirectory, Entitlements, CMS
+    const sbLen = sbHeaderLen + cdLen + entBlobLen + cmsBlobLen;
+    const sigAlloc = (sbLen + 15) & ~15;
+    const totalSize = codeLimit + sigAlloc;
+
+    const out = new Uint8Array(totalSize);
+    const dv = new DataView(out.buffer);
+    const textSegSz = 72 + 80;
+    const linkSegSz = 72;
+    const symSz = 24;
+    const sigCmdSz = 16;
+    dv.setUint32(0, 0xfeedfacf, true);
+    dv.setUint32(4, cputype, true);
+    dv.setUint32(8, isArm ? 0 : 3, true);
+    dv.setUint32(12, 2, true); // MH_EXECUTE
+    dv.setUint32(16, 4, true);
+    dv.setUint32(20, textSegSz + linkSegSz + symSz + sigCmdSz, true);
+    dv.setUint32(24, 0x200080, true);
+
+    let co = 32;
+    // __TEXT @ 0..0x3000
+    dv.setUint32(co, 0x19, true); dv.setUint32(co + 4, textSegSz, true);
+    writeFixedStr(out, co + 8, "__TEXT", 16);
+    dv.setBigUint64(co + 24, 0x100000000n, true); dv.setBigUint64(co + 32, 0x3000n, true);
+    dv.setBigUint64(co + 40, 0n, true); dv.setBigUint64(co + 48, 0x3000n, true);
+    dv.setUint32(co + 56, 7, true); dv.setUint32(co + 60, 5, true); dv.setUint32(co + 64, 1, true);
+    const s1 = co + 72;
+    writeFixedStr(out, s1, "__text", 16); writeFixedStr(out, s1 + 16, "__TEXT", 16);
+    dv.setBigUint64(s1 + 32, 0x100001000n, true); dv.setBigUint64(s1 + 40, BigInt(fnBytes.length), true);
+    dv.setUint32(s1 + 48, 0x1000, true); dv.setUint32(s1 + 52, 4, true); dv.setUint32(s1 + 64, 0x80000400, true);
+    out.set(fnBytes, 0x1000);
+    co += textSegSz;
+
+    // __LINKEDIT @ 0x3000..totalSize
+    const linkFilesize = totalSize - 0x3000;
+    const vmPage = isArm ? 0x4000 : 0x1000;
+    const linkVmsize = Math.ceil(linkFilesize / vmPage) * vmPage;
+    dv.setUint32(co, 0x19, true); dv.setUint32(co + 4, linkSegSz, true);
+    writeFixedStr(out, co + 8, "__LINKEDIT", 16);
+    dv.setBigUint64(co + 24, 0x100004000n, true); dv.setBigUint64(co + 32, BigInt(linkVmsize), true);
+    dv.setBigUint64(co + 40, 0x3000n, true); dv.setBigUint64(co + 48, BigInt(linkFilesize), true);
+    dv.setUint32(co + 56, 1, true); dv.setUint32(co + 60, 1, true);
+    co += linkSegSz;
+
+    // LC_SYMTAB inside __LINKEDIT (0x3100..0x3220)
+    dv.setUint32(co, 0x02, true); dv.setUint32(co + 4, symSz, true);
+    dv.setUint32(co + 8, 0x3100, true); dv.setUint32(co + 12, 1, true);
+    dv.setUint32(co + 16, 0x3200, true); dv.setUint32(co + 20, 16, true);
+    dv.setUint32(0x3100, 1, true); out[0x3104] = 0x0f; out[0x3105] = 1;
+    dv.setBigUint64(0x3108, 0x100001000n, true);
+    writeFixedStr(out, 0x3201, "_add_fn", 8);
+    co += symSz;
+
+    // LC_CODE_SIGNATURE @ codeLimit..totalSize
+    dv.setUint32(co, 0x1d, true); dv.setUint32(co + 4, sigCmdSz, true);
+    dv.setUint32(co + 8, codeLimit, true); dv.setUint32(co + 12, sigAlloc, true);
+
+    // SuperBlob @ codeLimit
+    const sb = codeLimit;
+    dv.setUint32(sb + 0, 0xfade0cc0, false); // CSMAGIC_EMBEDDED_SIGNATURE
+    dv.setUint32(sb + 4, sbLen, false);
+    dv.setUint32(sb + 8, 3, false);
+    const cdRel = sbHeaderLen;
+    const entRel = cdRel + cdLen;
+    const cmsRel = entRel + entBlobLen;
+    dv.setUint32(sb + 12, 0, false); dv.setUint32(sb + 16, cdRel, false);
+    dv.setUint32(sb + 20, 5, false); dv.setUint32(sb + 24, entRel, false); // CSSLOT_ENTITLEMENTS
+    dv.setUint32(sb + 28, 0x10000, false); dv.setUint32(sb + 32, cmsRel, false); // CSSLOT_SIGNATURES
+
+    const cd = sb + cdRel;
+    dv.setUint32(cd + 0, 0xfade0c02, false);
+    dv.setUint32(cd + 4, cdLen, false);
+    dv.setUint32(cd + 8, 0x20400, false);
+    dv.setUint32(cd + 12, 0x0, false); // non-ad-hoc (Developer ID)
+    dv.setUint32(cd + 16, hashOff, false);
+    dv.setUint32(cd + 20, identOff, false);
+    dv.setUint32(cd + 24, 0, false);
+    dv.setUint32(cd + 28, nCodeSlots, false);
+    dv.setUint32(cd + 32, codeLimit, false);
+    out[cd + 36] = 32; out[cd + 37] = 2; out[cd + 38] = 0; out[cd + 39] = 12;
+    dv.setUint32(cd + 48, teamOff, false);
+    dv.setBigUint64(cd + 72, 0x3000n, false);
+    dv.setBigUint64(cd + 80, 1n, false);
+    writeFixedStr(out, cd + identOff, ident, ident.length);
+    writeFixedStr(out, cd + teamOff, team, team.length);
+    for (let p = 0; p < nCodeSlots; p++) {
+      const digest = createHash("sha256").update(out.subarray(p * pageSize, (p + 1) * pageSize)).digest();
+      out.set(digest, cd + hashOff + p * 32);
+    }
+
+    const ent = sb + entRel;
+    dv.setUint32(ent + 0, 0xfade7171, false);
+    dv.setUint32(ent + 4, entBlobLen, false);
+    writeFixedStr(out, ent + 8, entXml, entXml.length);
+
+    const cms = sb + cmsRel;
+    dv.setUint32(cms + 0, 0xfade0b01, false);
+    dv.setUint32(cms + 4, cmsBlobLen, false);
+    out.set(cmsPayload, cms + 8);
+    return out;
+  };
+
+  for (const cputype of [CPU_TYPE_X86_64, CPU_TYPE_ARM64]) {
+    const signed = buildDeveloperSignedMachO(cputype);
+    const repl = cputype === CPU_TYPE_ARM64 ? [0xc0, 0x03, 0x5f, 0xd6] : [0x31, 0xc0, 0xc3];
+
+    // Pre-patch signed binary passes verify-macho --require-code-signature
+    const preVer = verifyForeignMachOContainer(signed, { requireCodeSignature: true });
+    assert.equal(preVer.ok, true);
+
+    const parsed = parseForeignMachO(signed);
+    assert.equal(parsed.ok, true);
+
+    // 1. WITHOUT --ad-hoc-resign: NEVER silently strips Developer ID / entitlements; outside_span_mutations === 0!
+    const noResign = checkAndApplyMachOSymbolPatch(signed, parsed.macho, "_add_fn", repl, null);
+    assert.equal(noResign.ok, true);
+    assert.equal(noResign.outside_span_mutations, 0);
+    assert.equal(noResign.ad_hoc_resigned, undefined);
+    assert.equal(noResign.ad_hoc_resigned_identity_stripped, undefined);
+    // Original signature bytes at 0x4000 are untouched, so page 1 hash is now stale -> verify-macho --require-code-signature MUST fail closed!
+    assert.deepEqual(noResign.patched_bytes.subarray(0x4000), signed.subarray(0x4000));
+    const staleCheck = verifyForeignMachOContainer(noResign.patched_bytes, { requireCodeSignature: true });
+    assert.equal(staleCheck.ok, false);
+    assert.equal(staleCheck.code, "macho-invalid-code-signature");
+
+    // 2. WITH explicit opt-in adHocResign: strips Developer ID/CMS/entitlements, writes valid CS_ADHOC hashes, records receipt!
+    const resigned = checkAndApplyMachOSymbolPatch(signed, parsed.macho, "_add_fn", repl, null, { adHocResign: true });
+    assert.equal(resigned.ok, true);
+    assert.equal(resigned.ad_hoc_resigned, true);
+    assert.equal(resigned.ad_hoc_resigned_identity_stripped, true);
+    assert.ok(resigned.outside_span_mutations > 0);
+    assert.deepEqual(resigned.previous_code_signature, {
+      present: true,
+      was_ad_hoc: false,
+      had_cms_signature: true,
+      had_entitlements: true,
+      had_team_id: true,
+    });
+    assert.equal(resigned.code_signature?.present, true);
+    assert.equal(resigned.code_signature?.superblob_valid, true);
+    assert.equal(resigned.code_signature?.cs_flags, 0x2); // CS_ADHOC
+
+    const cdRes = verifyMachOCodeDirectoryHashes(resigned.patched_bytes);
+    assert.equal(cdRes.ok, true);
+    assert.equal(cdRes.csFlags, 0x2);
+    assert.equal(cdRes.nSpecialSlots, 0);
+    assert.equal(cdRes.pageSize, 4096);
+
+    const postVer = verifyForeignMachOContainer(resigned.patched_bytes, { requireCodeSignature: true });
+    assert.equal(postVer.ok, true);
+
+    // Tampering 1 byte after resigning MUST fail hash verification fail-closed!
+    const tampered = resigned.patched_bytes.slice();
+    tampered[0x1000] = (tampered[0x1000]! ^ 0xff) & 0xff;
+    const tamperRes = verifyMachOCodeDirectoryHashes(tampered);
+    assert.equal(tamperRes.ok, false);
+    assert.equal(tamperRes.code, "macho-invalid-code-signature");
+  }
+
+  // Unsigned Mach-O without __LINKEDIT (Case B2: creates __LINKEDIT + LC_CODE_SIGNATURE on opt-in)
+  const unsignedArm = buildSyntheticMachO64({
+    cputype: CPU_TYPE_ARM64,
+    textSymbols: [{ name: "_add_arm64", bytes: [0x00, 0x00, 0x01, 0x0b, 0xc0, 0x03, 0x5f, 0xd6] }],
+  });
+  const parsedUnsigned = parseForeignMachO(unsignedArm);
+  assert.equal(parsedUnsigned.ok, true);
+  const resignedNew = checkAndApplyMachOSymbolPatch(
+    unsignedArm,
+    parsedUnsigned.macho,
+    "_add_arm64",
+    [0xc0, 0x03, 0x5f, 0xd6],
+    null,
+    { adHocResign: true },
+  );
+  assert.equal(resignedNew.ok, true);
+  assert.equal(resignedNew.ad_hoc_resigned, true);
+  assert.equal(resignedNew.ad_hoc_resigned_identity_stripped, true);
+  assert.equal(resignedNew.previous_code_signature?.present, false);
+  assert.equal(verifyForeignMachOContainer(resignedNew.patched_bytes, { requireCodeSignature: true }).ok, true);
+
+  // Negative resign tests (unsound layouts fail closed):
+  // 1. Non-EOF LC_CODE_SIGNATURE (trailing bytes after signature) -> macho-resign-unsupported-layout
+  const signedX64 = buildDeveloperSignedMachO(CPU_TYPE_X86_64);
+  const withTrailer = new Uint8Array(signedX64.length + 32);
+  withTrailer.set(signedX64, 0);
+  const pTrailer = parseForeignMachO(withTrailer);
+  assert.equal(pTrailer.ok, true);
+  const resTrailer = checkAndApplyMachOSymbolPatch(withTrailer, pTrailer.macho, "_add_fn", [0x31, 0xc0, 0xc3], null, { adHocResign: true });
+  assert.equal(resTrailer.ok, false);
+  assert.equal(resTrailer.code, "macho-resign-unsupported-layout");
+
+  // 2. Non-zero header padding after load commands when inserting LC_CODE_SIGNATURE -> macho-resign-unsupported-layout
+  const dirtyHdr = unsignedArm.slice();
+  dirtyHdr[parsedUnsigned.macho.cmds_end + 4] = 0x42;
+  const pDirty = parseForeignMachO(dirtyHdr);
+  assert.equal(pDirty.ok, true);
+  const resDirty = checkAndApplyMachOSymbolPatch(dirtyHdr, pDirty.macho, "_add_arm64", [0xc0, 0x03, 0x5f, 0xd6], null, { adHocResign: true });
+  assert.equal(resDirty.ok, false);
+  assert.equal(resDirty.code, "macho-resign-unsupported-layout");
+
+  // 3. Invalid code-sign identifier -> macho-resign-bad-ident
+  const resBadIdent = checkAndApplyMachOSymbolPatch(
+    unsignedArm,
+    parsedUnsigned.macho,
+    "_add_arm64",
+    [0xc0, 0x03, 0x5f, 0xd6],
+    null,
+    { adHocResign: true, codeSignIdentifier: "bad\x01ident" },
+  );
+  assert.equal(resBadIdent.ok, false);
+  assert.equal(resBadIdent.code, "macho-resign-bad-ident");
 });

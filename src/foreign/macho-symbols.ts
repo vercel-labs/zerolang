@@ -13,7 +13,11 @@ import { readForeignElfFileBounded } from "./elf-symbols.ts";
 import { sha256BytesHex } from "./subject.ts";
 
 export const MAX_FOREIGN_MACHO_BYTES = 16 * 1024 * 1024;
+/** Local engineering choice: 2x thin Mach-O cap so 2-slice Universal binaries fit while each thin slice remains <= 16 MiB. */
+export const MAX_FOREIGN_FAT_MACHO_BYTES = 32 * 1024 * 1024;
 export const MAX_RESOLVE_MACHO_SYMBOL_BYTES = 1 * 1024 * 1024;
+/** Local engineering choice: bounds Fat slice tables and rejects Java `.class` files (major version >= 45 at bytes 4..7). */
+const MAX_FAT_ARCHES = 32;
 const MAX_MACHO_LOAD_CMDS = 4096;
 const MAX_MACHO_SEGMENTS = 256;
 const MAX_MACHO_SECTIONS = 4096;
@@ -94,7 +98,54 @@ const INDIRECT_SYMBOL_LOCAL = 0x80000000;
 const INDIRECT_SYMBOL_ABS = 0x40000000;
 
 export type ForeignMachOTargetId = "darwin-x86_64" | "darwin-aarch64";
+export type ForeignMachOArchSelector = "x86_64" | "arm64";
 export type ForeignMachOFileType = "MH_EXECUTE" | "MH_DYLIB" | "MH_OBJECT" | "MH_BUNDLE";
+
+export type MachOFatSliceInfo = {
+  readonly cputype: number;
+  readonly cpusubtype: number;
+  readonly target: ForeignMachOTargetId | null;
+  readonly arch: string;
+  readonly offset: number;
+  readonly size: number;
+  readonly align: number;
+};
+
+export type MachOFatSliceSummary = {
+  readonly container_sha256: string;
+  readonly slice_offset: number;
+  readonly slice_size: number;
+  readonly available_arches: readonly string[];
+};
+
+export type ExtractMachOSliceResult =
+  | {
+      readonly ok: true;
+      readonly bytes: Uint8Array;
+      readonly is_fat: boolean;
+      readonly fat_sha256: string | null;
+      readonly slice_offset: number;
+      readonly slice_size: number;
+      readonly available_slices: readonly MachOFatSliceInfo[];
+    }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+export type ParseForeignMachOOptions = {
+  readonly arch?: ForeignMachOArchSelector | null;
+};
+
+export type MachOCodeSignatureDetails = {
+  readonly present: boolean;
+  readonly was_ad_hoc: boolean | null;
+  readonly had_cms_signature: boolean;
+  readonly had_entitlements: boolean;
+  readonly had_team_id: boolean;
+};
+
+export type MachOPatchOptions = {
+  readonly adHocResign?: boolean;
+  readonly codeSignIdentifier?: string;
+};
 
 export type MachOSegment64 = {
   readonly segname: string;
@@ -189,6 +240,8 @@ export type ParsedForeignMachO = {
   /** Load-time fixups (chained fixups, dyld rebase/bind opcodes, LC_DYSYMTAB extrel/locrel) targeting executable bytes. */
   readonly exec_fixup_violations: readonly string[];
   readonly function_starts_present: boolean;
+  /** Present when parsed from a slice extracted out of a Universal/Fat Mach-O container. */
+  readonly fat_slice?: MachOFatSliceSummary;
 };
 
 export type MachOParseResult =
@@ -222,6 +275,49 @@ function readU32BE(b: Uint8Array, off: number): number {
   return (
     ((b[off]! << 24) | (b[off + 1]! << 16) | (b[off + 2]! << 8) | b[off + 3]!) >>> 0
   );
+}
+
+/** Reads a 64-bit unsigned big-endian integer, returning `null` if > `Number.MAX_SAFE_INTEGER`. */
+function readU64BESafe(b: Uint8Array, off: number): number | null {
+  const hi = readU32BE(b, off);
+  const lo = readU32BE(b, off + 4);
+  if (hi > 0x1fffff) return null;
+  return hi * 4294967296 + lo;
+}
+
+function writeU32LE(b: Uint8Array, off: number, val: number): void {
+  const u = val >>> 0;
+  b[off] = u & 0xff;
+  b[off + 1] = (u >>> 8) & 0xff;
+  b[off + 2] = (u >>> 16) & 0xff;
+  b[off + 3] = (u >>> 24) & 0xff;
+}
+
+function writeU64LE(b: Uint8Array, off: number, val: number): void {
+  const lo = val >>> 0;
+  const hi = Math.floor(val / 4294967296) >>> 0;
+  writeU32LE(b, off, lo);
+  writeU32LE(b, off + 4, hi);
+}
+
+function writeU32BE(b: Uint8Array, off: number, val: number): void {
+  const u = val >>> 0;
+  b[off] = (u >>> 24) & 0xff;
+  b[off + 1] = (u >>> 16) & 0xff;
+  b[off + 2] = (u >>> 8) & 0xff;
+  b[off + 3] = u & 0xff;
+}
+
+function writeU64BE(b: Uint8Array, off: number, val: number): void {
+  const lo = val >>> 0;
+  const hi = Math.floor(val / 4294967296) >>> 0;
+  writeU32BE(b, off, hi);
+  writeU32BE(b, off + 4, lo);
+}
+
+function alignUp(val: number, align: number): number {
+  const rem = val % align;
+  return rem === 0 ? val : val + (align - rem);
 }
 
 function readFixedName(b: Uint8Array, start: number, maxLen: number): string {
@@ -471,6 +567,7 @@ function collectVerifiedChainedBindSlots(
     if (base + 22 > dataoff + datasize) {
       return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_CHAINED_FIXUPS segment info truncated" };
     }
+    const segInfoSize = readU32LE(bytes, base);
     const pageSize = readU16LE(bytes, base + 4);
     const ptrFmt = readU16LE(bytes, base + 6);
     const segOffset = readU64LESafe(bytes, base + 8);
@@ -496,27 +593,13 @@ function collectVerifiedChainedBindSlots(
       return { ok: false, code: "macho-bad-chained-fixups", message: `LC_DYLD_CHAINED_FIXUPS segment #${String(s)} does not map to any LC_SEGMENT_64` };
     }
     const segIsExec = (seg.initprot & VM_PROT_EXECUTE) !== 0 || (seg.maxprot & VM_PROT_EXECUTE) !== 0;
-    for (let pg = 0; pg < pageCount; pg++) {
-      work++;
-      if (work > MAX_CHAINED_WORK) {
-        return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_CHAINED_FIXUPS page walk exceeded fail-closed work cap" };
-      }
-      const pageStart = readU16LE(bytes, base + 22 + pg * 2);
-      if (pageStart === 0xffff) continue;
-      if ((pageStart & 0x8000) !== 0) {
-        if (segIsExec) {
-          execFixupViolations.push(
-            `LC_DYLD_CHAINED_FIXUPS multi-start page #${String(pg)} targets executable segment ${seg.segname}`,
-          );
-          continue;
-        }
-        return {
-          ok: false,
-          code: "macho-bad-chained-fixups",
-          message: `unsupported LC_DYLD_CHAINED_FIXUPS DYLD_CHAINED_PTR_START_MULTI page entry in segment ${seg.segname}`,
-        };
-      }
-      let curOff = segOffset + pg * pageSize + pageStart;
+
+    // Shared fail-closed chain walker for both single-start and DYLD_CHAINED_PTR_START_MULTI starts.
+    const walkPageChain = (
+      pg: number,
+      startOffsetInPage: number,
+    ): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } => {
+      let curOff = segOffset + pg * pageSize + startOffsetInPage;
       while (curOff + 8 <= seg.fileoff + seg.filesize && curOff + 8 <= bytes.length) {
         work++;
         if (work > MAX_CHAINED_WORK || out.size >= maxSlots) {
@@ -601,6 +684,85 @@ function collectVerifiedChainedBindSlots(
         if (next === 0) break;
         curOff += next * stride;
       }
+      return { ok: true };
+    };
+
+    for (let pg = 0; pg < pageCount; pg++) {
+      work++;
+      if (work > MAX_CHAINED_WORK) {
+        return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_CHAINED_FIXUPS page walk exceeded fail-closed work cap" };
+      }
+      const pageStart = readU16LE(bytes, base + 22 + pg * 2);
+      // DYLD_CHAINED_PTR_START_NONE = 0xFFFF
+      if (pageStart === 0xffff) continue;
+      // DYLD_CHAINED_PTR_START_MULTI = 0x8000 (Apple <mach-o/fixup-chains.h> & dyld/Loader.cpp):
+      // low 15 bits index into page_start[] overflow pool (>= pageCount), terminated by DYLD_CHAINED_PTR_START_LAST (0x8000).
+      if ((pageStart & 0x8000) !== 0) {
+        if (segIsExec) {
+          execFixupViolations.push(
+            `LC_DYLD_CHAINED_FIXUPS multi-start page #${String(pg)} targets executable segment ${seg.segname}`,
+          );
+        }
+        const minSegSize = 22 + pageCount * 2;
+        if (segInfoSize < minSegSize || base + segInfoSize > dataoff + datasize) {
+          return {
+            ok: false,
+            code: "macho-bind-truncated",
+            message: `LC_DYLD_CHAINED_FIXUPS DYLD_CHAINED_PTR_START_MULTI segment size (${String(segInfoSize)}) invalid or truncated in segment ${seg.segname}`,
+          };
+        }
+        const segInfoEnd = base + segInfoSize;
+        let overflowIndex = pageStart & 0x7fff;
+        if (overflowIndex < pageCount) {
+          return {
+            ok: false,
+            code: "macho-bad-chained-fixups",
+            message: `LC_DYLD_CHAINED_FIXUPS DYLD_CHAINED_PTR_START_MULTI overflow index ${String(overflowIndex)} points inside page_start[0..${String(pageCount - 1)}]`,
+          };
+        }
+        let chainEnd = false;
+        while (!chainEnd) {
+          work++;
+          if (work > MAX_CHAINED_WORK) {
+            return {
+              ok: false,
+              code: "macho-bind-truncated",
+              message: "LC_DYLD_CHAINED_FIXUPS DYLD_CHAINED_PTR_START_MULTI walk exceeded fail-closed work cap",
+            };
+          }
+          const entryOff = base + 22 + overflowIndex * 2;
+          if (entryOff + 2 > segInfoEnd) {
+            return {
+              ok: false,
+              code: "macho-bind-truncated",
+              message: `LC_DYLD_CHAINED_FIXUPS DYLD_CHAINED_PTR_START_MULTI list truncated before DYLD_CHAINED_PTR_START_LAST in segment ${seg.segname}`,
+            };
+          }
+          const entry = readU16LE(bytes, entryOff);
+          chainEnd = (entry & 0x8000) !== 0;
+          const startInPage = entry & 0x7fff;
+          if (startInPage >= pageSize) {
+            return {
+              ok: false,
+              code: "macho-bad-chained-fixups",
+              message: `LC_DYLD_CHAINED_FIXUPS multi-start offset 0x${startInPage.toString(16)} exceeds page_size 0x${pageSize.toString(16)}`,
+            };
+          }
+          const walkRes = walkPageChain(pg, startInPage);
+          if (walkRes.ok === false) return walkRes;
+          overflowIndex++;
+        }
+        continue;
+      }
+      if (pageStart >= pageSize) {
+        return {
+          ok: false,
+          code: "macho-bad-chained-fixups",
+          message: `LC_DYLD_CHAINED_FIXUPS page_start offset 0x${pageStart.toString(16)} exceeds page_size 0x${pageSize.toString(16)}`,
+        };
+      }
+      const walkRes = walkPageChain(pg, pageStart);
+      if (walkRes.ok === false) return walkRes;
     }
   }
   return { ok: true };
@@ -1002,12 +1164,229 @@ function decodeFunctionStarts(
   return { ok: true, addrs: out };
 }
 
+/** Normalizes a `--arch` selector for Mach-O Fat slice extraction or thin-slice verification. */
+export function normalizeMachOArchSelector(raw: string): ForeignMachOArchSelector | null {
+  const s = raw.trim().toLowerCase();
+  if (s === "x86_64" || s === "x64" || s === "amd64" || s === "darwin-x86_64" || s === "linux-x86_64") {
+    return "x86_64";
+  }
+  if (s === "arm64" || s === "aarch64" || s === "darwin-aarch64" || s === "linux-aarch64") {
+    return "arm64";
+  }
+  return null;
+}
+
+function fatCpuTypeLabel(cputype: number): string {
+  if (cputype === CPU_TYPE_X86_64) return "x86_64";
+  if (cputype === CPU_TYPE_ARM64) return "arm64";
+  return `0x${cputype.toString(16)}`;
+}
+
 /**
- * Parses a 64-bit little-endian Mach-O binary (`darwin-x86_64` or `darwin-aarch64`).
- * Fails closed on truncated headers, invalid load commands, OOB segments/sections,
- * Fat/Universal binaries without slice selection, or unsupported CPU types.
+ * Extracts a single thin 64-bit Mach-O slice from either a Universal/Fat Mach-O container
+ * (Apple `<mach-o/fat.h>`: `FAT_MAGIC` 32-bit or `FAT_MAGIC_64` 64-bit, big-endian on disk)
+ * or a thin Mach-O image.
+ *
+ * Fail-closed invariants (precedent: Apple XNU `fatfile_validate_fatarches` + `<mach-o/fat.h>`):
+ * - Rejects Fat binaries without an explicit `arch` selector (`macho-universal-unsupported`).
+ * - Rejects little-endian/swapped Fat headers, `nfat_arch === 0`, `nfat_arch > 32` (also rejects Java `.class`),
+ *   OOB/truncated/unaligned/overlapping slices, nested Fat headers, duplicate slices for the requested arch,
+ *   and inner `mach_header_64.cputype` mismatches against `fat_arch.cputype`.
+ * - Enforces `MAX_FOREIGN_MACHO_BYTES` (16 MiB) on every thin slice and `MAX_FOREIGN_FAT_MACHO_BYTES` (32 MiB)
+ *   on Universal/Fat containers.
  */
-export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
+export function extractMachOSlice(
+  bytes: Uint8Array,
+  arch: ForeignMachOArchSelector | null = null,
+): ExtractMachOSliceResult {
+  if (bytes.length > MAX_FOREIGN_FAT_MACHO_BYTES) {
+    return {
+      ok: false,
+      code: "macho-too-large",
+      message: `Mach-O image (${String(bytes.length)} bytes) exceeds ${String(MAX_FOREIGN_FAT_MACHO_BYTES)}-byte Fat container cap`,
+    };
+  }
+  if (bytes.length < 4) {
+    return { ok: false, code: "macho-truncated", message: "image is shorter than the 32-byte mach_header_64" };
+  }
+  const magicBE = readU32BE(bytes, 0);
+  const magicLE = readU32LE(bytes, 0);
+
+  if (magicBE === FAT_MAGIC || magicBE === FAT_MAGIC_64) {
+    if (bytes.length < 8) {
+      return { ok: false, code: "macho-bad-fat-header", message: "universal/fat Mach-O header truncated (< 8 bytes)" };
+    }
+    const isFat64 = magicBE === FAT_MAGIC_64;
+    const nfatArch = readU32BE(bytes, 4);
+    if (nfatArch === 0 || nfatArch > MAX_FAT_ARCHES) {
+      return {
+        ok: false,
+        code: "macho-bad-fat-header",
+        message: `invalid universal/fat Mach-O nfat_arch (${String(nfatArch)}; expected 1..${String(MAX_FAT_ARCHES)})`,
+      };
+    }
+    const entrySize = isFat64 ? 32 : 20;
+    const headerEnd = 8 + nfatArch * entrySize;
+    if (headerEnd > bytes.length) {
+      return {
+        ok: false,
+        code: "macho-bad-fat-header",
+        message: `universal/fat Mach-O arch table (${String(headerEnd)} bytes) extends past EOF (${String(bytes.length)})`,
+      };
+    }
+
+    const slices: MachOFatSliceInfo[] = [];
+    for (let i = 0; i < nfatArch; i++) {
+      const off = 8 + i * entrySize;
+      const cputype = readU32BE(bytes, off);
+      const cpusubtype = readU32BE(bytes, off + 4);
+      const sliceOffset = isFat64 ? readU64BESafe(bytes, off + 8) : readU32BE(bytes, off + 8);
+      const sliceSize = isFat64 ? readU64BESafe(bytes, off + 16) : readU32BE(bytes, off + 12);
+      const align = readU32BE(bytes, isFat64 ? off + 24 : off + 16);
+      if (sliceOffset === null || sliceSize === null) {
+        return {
+          ok: false,
+          code: "macho-bad-fat-header",
+          message: `universal/fat Mach-O slice #${String(i)} has out-of-range 64-bit offset/size`,
+        };
+      }
+      if (align > 30) {
+        return {
+          ok: false,
+          code: "macho-bad-fat-header",
+          message: `universal/fat Mach-O slice #${String(i)} has invalid alignment shift ${String(align)}`,
+        };
+      }
+      if (align > 0) {
+        const alignBytes = Math.pow(2, align);
+        if (sliceOffset % alignBytes !== 0) {
+          return {
+            ok: false,
+            code: "macho-bad-fat-header",
+            message: `universal/fat Mach-O slice #${String(i)} offset 0x${sliceOffset.toString(16)} is not aligned to 2^${String(align)}`,
+          };
+        }
+      }
+      if (sliceOffset < headerEnd || sliceSize < 32 || sliceOffset + sliceSize > bytes.length) {
+        return {
+          ok: false,
+          code: "macho-fat-slice-oob",
+          message: `universal/fat Mach-O slice #${String(i)} (${String(sliceOffset)}..${String(sliceOffset + sliceSize)}) overlaps header or extends past EOF (${String(bytes.length)})`,
+        };
+      }
+      const target: ForeignMachOTargetId | null =
+        cputype === CPU_TYPE_X86_64
+          ? "darwin-x86_64"
+          : cputype === CPU_TYPE_ARM64
+            ? "darwin-aarch64"
+            : null;
+      slices.push({
+        cputype,
+        cpusubtype,
+        target,
+        arch: fatCpuTypeLabel(cputype),
+        offset: sliceOffset,
+        size: sliceSize,
+        align,
+      });
+    }
+
+    // Reject overlapping slices fail-closed (Apple XNU fatfile_validate_fatarches invariant).
+    const sortedByOff = slices.slice().sort((a, b) => a.offset - b.offset);
+    for (let i = 1; i < sortedByOff.length; i++) {
+      const prev = sortedByOff[i - 1]!;
+      const cur = sortedByOff[i]!;
+      if (prev.offset + prev.size > cur.offset) {
+        return {
+          ok: false,
+          code: "macho-fat-overlapping-slices",
+          message: `universal/fat Mach-O slices overlap (${prev.arch} 0x${prev.offset.toString(16)}..0x${(prev.offset + prev.size).toString(16)} vs ${cur.arch} 0x${cur.offset.toString(16)})`,
+        };
+      }
+    }
+
+    const availLabels = slices.map((s) => s.arch);
+    if (arch === null) {
+      return {
+        ok: false,
+        code: "macho-universal-unsupported",
+        message: `universal/fat Mach-O container detected (slices: ${availLabels.join(", ")}); pass --arch <x86_64|arm64> to select a slice`,
+      };
+    }
+
+    const wantCpu = arch === "arm64" ? CPU_TYPE_ARM64 : CPU_TYPE_X86_64;
+    const matches = slices.filter((s) => s.cputype === wantCpu);
+    if (matches.length === 0) {
+      return {
+        ok: false,
+        code: "macho-fat-arch-not-found",
+        message: `universal/fat Mach-O does not contain an ${arch} slice (available: ${availLabels.join(", ")})`,
+      };
+    }
+    if (matches.length > 1) {
+      return {
+        ok: false,
+        code: "macho-fat-ambiguous-arch",
+        message: `universal/fat Mach-O contains ${String(matches.length)} ${arch} slices; refusing ambiguous slice selection fail-closed`,
+      };
+    }
+    const chosen = matches[0]!;
+    if (chosen.size > MAX_FOREIGN_MACHO_BYTES) {
+      return {
+        ok: false,
+        code: "macho-too-large",
+        message: `selected ${arch} Mach-O slice (${String(chosen.size)} bytes) exceeds ${String(MAX_FOREIGN_MACHO_BYTES)}-byte cap`,
+      };
+    }
+    const sliceBytes = bytes.subarray(chosen.offset, chosen.offset + chosen.size);
+    const innerMagicBE = readU32BE(sliceBytes, 0);
+    const innerMagicLE = readU32LE(sliceBytes, 0);
+    if (
+      innerMagicBE === FAT_MAGIC ||
+      innerMagicBE === FAT_MAGIC_64 ||
+      innerMagicLE === FAT_MAGIC ||
+      innerMagicLE === FAT_MAGIC_64
+    ) {
+      return {
+        ok: false,
+        code: "macho-bad-fat-header",
+        message: `universal/fat Mach-O ${arch} slice contains a nested fat header; refusing fail-closed`,
+      };
+    }
+    if (innerMagicLE !== MH_MAGIC_64) {
+      return {
+        ok: false,
+        code: "macho-bad-magic",
+        message: `selected ${arch} slice does not start with 64-bit little-endian Mach-O magic 0xfeedfacf`,
+      };
+    }
+    const innerCpu = readU32LE(sliceBytes, 4);
+    if (innerCpu !== chosen.cputype) {
+      return {
+        ok: false,
+        code: "macho-fat-cputype-mismatch",
+        message: `fat_arch cputype 0x${chosen.cputype.toString(16)} disagrees with inner mach_header_64 cputype 0x${innerCpu.toString(16)}`,
+      };
+    }
+    return {
+      ok: true,
+      bytes: sliceBytes,
+      is_fat: true,
+      fat_sha256: sha256BytesHex(bytes),
+      slice_offset: chosen.offset,
+      slice_size: chosen.size,
+      available_slices: slices,
+    };
+  }
+
+  if (magicLE === FAT_MAGIC || magicLE === FAT_MAGIC_64) {
+    return {
+      ok: false,
+      code: "macho-bad-fat-header",
+      message: "little-endian fat Mach-O header is invalid (Apple <mach-o/fat.h> requires big-endian FAT_MAGIC/FAT_MAGIC_64)",
+    };
+  }
+
   if (bytes.length > MAX_FOREIGN_MACHO_BYTES) {
     return {
       ok: false,
@@ -1018,14 +1397,77 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
   if (bytes.length < 32) {
     return { ok: false, code: "macho-truncated", message: "image is shorter than the 32-byte mach_header_64" };
   }
-  const magic = readU32LE(bytes, 0);
-  if (magic === FAT_MAGIC || magic === FAT_CIGAM || magic === FAT_MAGIC_64 || magic === FAT_CIGAM_64) {
-    return {
-      ok: false,
-      code: "macho-universal-unsupported",
-      message: "universal/fat Mach-O container detected; extract a thin x86_64 or arm64 slice first",
-    };
+  if (arch !== null && magicLE === MH_MAGIC_64) {
+    const wantCpu = arch === "arm64" ? CPU_TYPE_ARM64 : CPU_TYPE_X86_64;
+    const thinCpu = readU32LE(bytes, 4);
+    if (thinCpu !== wantCpu) {
+      return {
+        ok: false,
+        code: "macho-arch-mismatch",
+        message: `thin Mach-O cputype 0x${thinCpu.toString(16)} (${fatCpuTypeLabel(thinCpu)}) does not match requested --arch ${arch}`,
+      };
+    }
   }
+  return {
+    ok: true,
+    bytes,
+    is_fat: false,
+    fat_sha256: null,
+    slice_offset: 0,
+    slice_size: bytes.length,
+    available_slices: [],
+  };
+}
+
+/** Resolves either a thin slice or the outer Fat container to the exact thin slice bytes matching `macho`. */
+function sliceImageForParsedMachO(
+  image: Uint8Array,
+  macho: ParsedForeignMachO,
+): { readonly ok: true; readonly bytes: Uint8Array } | { readonly ok: false; readonly code: string; readonly message: string } {
+  const fat = macho.fat_slice;
+  if (fat === undefined) {
+    return { ok: true, bytes: image };
+  }
+  if (image.length === fat.slice_size && image.length >= 4 && readU32LE(image, 0) === MH_MAGIC_64) {
+    return { ok: true, bytes: image };
+  }
+  if (
+    image.length >= fat.slice_offset + fat.slice_size &&
+    image.length >= 4 &&
+    (readU32BE(image, 0) === FAT_MAGIC || readU32BE(image, 0) === FAT_MAGIC_64)
+  ) {
+    return { ok: true, bytes: image.subarray(fat.slice_offset, fat.slice_offset + fat.slice_size) };
+  }
+  return {
+    ok: false,
+    code: "macho-fat-slice-oob",
+    message: "input image does not match parsed Fat Mach-O slice bounds",
+  };
+}
+
+/**
+ * Parses a 64-bit little-endian Mach-O binary (`darwin-x86_64` or `darwin-aarch64`), or extracts
+ * the requested slice from a Universal/Fat Mach-O container when `opts.arch` is specified.
+ * Fails closed on truncated headers, invalid load commands, OOB segments/sections,
+ * Fat/Universal binaries without slice selection, or unsupported CPU types.
+ */
+export function parseForeignMachO(
+  inputBytes: Uint8Array,
+  opts: ParseForeignMachOOptions = {},
+): MachOParseResult {
+  const sliceRes = extractMachOSlice(inputBytes, opts.arch ?? null);
+  if (sliceRes.ok === false) return sliceRes;
+  const bytes = sliceRes.bytes;
+  const fatSliceSummary: MachOFatSliceSummary | undefined = sliceRes.is_fat && sliceRes.fat_sha256 !== null
+    ? {
+        container_sha256: sliceRes.fat_sha256,
+        slice_offset: sliceRes.slice_offset,
+        slice_size: sliceRes.slice_size,
+        available_arches: sliceRes.available_slices.map((s) => s.arch),
+      }
+    : undefined;
+
+  const magic = readU32LE(bytes, 0);
   if (magic !== MH_MAGIC_64) {
     return {
       ok: false,
@@ -1885,6 +2327,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       wx_violations: wxViolations,
       exec_fixup_violations: execFixupViolations,
       function_starts_present: hasFuncStarts,
+      ...(fatSliceSummary !== undefined ? { fat_slice: fatSliceSummary } : {}),
     },
   };
 }
@@ -1959,11 +2402,14 @@ function resolveMachOVaRangeToFileOffset(
  * (`_add_u32`) or C/TS unprefixed name (`add_u32`), disambiguating duplicates with `symbolVa`.
  */
 export function resolveMachOSymbol(
-  image: Uint8Array,
+  imageInput: Uint8Array,
   macho: ParsedForeignMachO,
   name: string,
   symbolVa: number | null = null,
 ): ResolveMachOSymbolResult {
+  const sliced = sliceImageForParsedMachO(imageInput, macho);
+  if (sliced.ok === false) return sliced;
+  const image = sliced.bytes;
   const matches: MachOSymbolEntry[] = [];
   for (let i = 0; i < macho.symbols.length; i++) {
     const s = macho.symbols[i]!;
@@ -2145,7 +2591,13 @@ export type MachOPatchCheckResult =
       readonly original_sha256: string;
       readonly patched_sha256: string;
       readonly patched_bytes: Uint8Array;
-      readonly outside_span_mutations: 0;
+      readonly outside_span_mutations: number;
+      readonly ad_hoc_resigned?: boolean;
+      readonly ad_hoc_resigned_identity_stripped?: boolean;
+      readonly previous_code_signature?: MachOCodeSignatureDetails;
+      readonly code_signature?: MachOCodeSignatureInfo;
+      readonly extracted_from_fat?: boolean;
+      readonly fat_container_sha256?: string;
     }
   | {
       readonly ok: false;
@@ -2512,6 +2964,653 @@ function checkMachOPatchTargetIsolation(
   return { ok: true };
 }
 
+const CSMAGIC_EMBEDDED_SIGNATURE = 0xfade0cc0;
+const CSMAGIC_CODEDIRECTORY = 0xfade0c02;
+const CSMAGIC_BLOBWRAPPER = 0xfade0b01;
+const CSSLOT_CODEDIRECTORY = 0;
+const CSSLOT_ENTITLEMENTS = 5;
+const CSSLOT_ENTITLEMENTS_DER = 7;
+const CSSLOT_ALTERNATE_CODEDIRECTORIES = 0x1000;
+const CSSLOT_ALTERNATE_CODEDIRECTORIES_MAX = 0x1005;
+const CSSLOT_SIGNATURES = 0x10000;
+/** Apple XNU `bsd/sys/codesign.h`: `CS_SUPPORTSEXECSEG` (0x20400, 88-byte header) + `CS_ADHOC` (0x2). */
+const CS_CODEDIRECTORY_VERSION_EXECSEG = 0x20400;
+const CS_FLAG_ADHOC = 0x00000002;
+const CS_HASHTYPE_SHA1 = 1;
+const CS_HASHTYPE_SHA256 = 2;
+const CS_PAGE_SIZE_SHIFT_4K = 12;
+const CS_PAGE_SIZE_4K = 1 << CS_PAGE_SIZE_SHIFT_4K;
+const CS_EXECSEG_MAIN_BINARY = 1;
+
+function inspectCodeSignatureDetails(
+  bytes: Uint8Array,
+  info: MachOCodeSignatureInfo,
+): MachOCodeSignatureDetails {
+  if (!info.present || !info.superblob_valid || info.dataoff <= 0 || info.dataoff + info.datasize > bytes.length) {
+    return {
+      present: info.present,
+      was_ad_hoc: info.cs_flags !== null ? (info.cs_flags & CS_FLAG_ADHOC) !== 0 : null,
+      had_cms_signature: false,
+      had_entitlements: false,
+      had_team_id: false,
+    };
+  }
+  const sbLen = readU32BE(bytes, info.dataoff + 4);
+  const count = readU32BE(bytes, info.dataoff + 8);
+  let wasAdHoc: boolean | null = info.cs_flags !== null ? (info.cs_flags & CS_FLAG_ADHOC) !== 0 : null;
+  let hadCms = false;
+  let hadEntitlements = false;
+  let hadTeamId = false;
+  for (let i = 0; i < count; i++) {
+    const slotType = readU32BE(bytes, info.dataoff + 12 + i * 8);
+    const blobOff = readU32BE(bytes, info.dataoff + 12 + i * 8 + 4);
+    if (blobOff < 12 || blobOff + 8 > sbLen) continue;
+    const blobAbs = info.dataoff + blobOff;
+    const blobMagic = readU32BE(bytes, blobAbs);
+    const blobLen = readU32BE(bytes, blobAbs + 4);
+    if (blobLen < 8 || blobOff + blobLen > sbLen) continue;
+    if (slotType === CSSLOT_CODEDIRECTORY && blobMagic === CSMAGIC_CODEDIRECTORY && blobLen >= 44) {
+      const version = readU32BE(bytes, blobAbs + 8);
+      const flags = readU32BE(bytes, blobAbs + 12);
+      wasAdHoc = (flags & CS_FLAG_ADHOC) !== 0;
+      if (version >= 0x20200 && blobLen >= 52) {
+        const teamOff = readU32BE(bytes, blobAbs + 48);
+        if (teamOff > 0 && teamOff < blobLen) {
+          hadTeamId = true;
+        }
+      }
+    } else if (slotType === CSSLOT_ENTITLEMENTS || slotType === CSSLOT_ENTITLEMENTS_DER) {
+      hadEntitlements = true;
+    } else if (slotType === CSSLOT_SIGNATURES) {
+      // Apple `codesign -s -` either omits CSSLOT_SIGNATURES or emits an empty 8-byte CSMAGIC_BLOBWRAPPER.
+      if (blobMagic !== CSMAGIC_BLOBWRAPPER || blobLen > 8) {
+        hadCms = true;
+      }
+    }
+  }
+  return {
+    present: true,
+    was_ad_hoc: wasAdHoc,
+    had_cms_signature: hadCms,
+    had_entitlements: hadEntitlements,
+    had_team_id: hadTeamId,
+  };
+}
+
+export type VerifyMachOCodeDirectoryResult =
+  | {
+      readonly ok: true;
+      readonly codeLimit: number;
+      readonly nCodeSlots: number;
+      readonly pageSize: number;
+      readonly csFlags: number;
+      readonly nSpecialSlots: number;
+    }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+/**
+ * Verifies the `LC_CODE_SIGNATURE` SuperBlob and every CodeDirectory page hash in a 64-bit Mach-O
+ * image against the actual file bytes `0 .. codeLimit` (precedent: Apple XNU `bsd/sys/codesign.h`).
+ * Fails closed on missing/truncated signature, unsupported hash algorithm, out-of-bounds codeLimit,
+ * or any single-byte page-hash mismatch (e.g. a binary patched without `--ad-hoc-resign`).
+ */
+export function verifyMachOCodeDirectoryHashes(bytes: Uint8Array): VerifyMachOCodeDirectoryResult {
+  if (bytes.length < 32 || readU32LE(bytes, 0) !== MH_MAGIC_64) {
+    return { ok: false, code: "macho-invalid-code-signature", message: "expected thin 64-bit Mach-O for code-signature hash verification" };
+  }
+  const ncmds = readU32LE(bytes, 16);
+  const sizeofcmds = readU32LE(bytes, 20);
+  const cmdsEnd = 32 + sizeofcmds;
+  if (ncmds > MAX_MACHO_LOAD_CMDS || cmdsEnd > bytes.length) {
+    return { ok: false, code: "macho-invalid-code-signature", message: "Mach-O load commands truncated" };
+  }
+  let dataoff = 0;
+  let datasize = 0;
+  let found = false;
+  let cmdOff = 32;
+  for (let c = 0; c < ncmds; c++) {
+    if (cmdOff + 8 > cmdsEnd) {
+      return { ok: false, code: "macho-invalid-code-signature", message: "truncated load command while locating LC_CODE_SIGNATURE" };
+    }
+    const cmd = readU32LE(bytes, cmdOff);
+    const cmdsize = readU32LE(bytes, cmdOff + 4);
+    if (cmdsize < 8 || (cmdsize & 3) !== 0 || cmdOff + cmdsize > cmdsEnd) {
+      return { ok: false, code: "macho-invalid-code-signature", message: "invalid load command size while locating LC_CODE_SIGNATURE" };
+    }
+    if (cmd === LC_CODE_SIGNATURE) {
+      if (cmdsize < 16) {
+        return { ok: false, code: "macho-invalid-code-signature", message: "truncated LC_CODE_SIGNATURE" };
+      }
+      dataoff = readU32LE(bytes, cmdOff + 8);
+      datasize = readU32LE(bytes, cmdOff + 12);
+      found = true;
+      break;
+    }
+    cmdOff += cmdsize;
+  }
+  if (!found || dataoff <= 0 || datasize < 12 || dataoff + datasize > bytes.length) {
+    return { ok: false, code: "macho-missing-code-signature", message: "Mach-O image lacks an in-bounds LC_CODE_SIGNATURE" };
+  }
+  const sbMagic = readU32BE(bytes, dataoff);
+  const sbLen = readU32BE(bytes, dataoff + 4);
+  const sbCount = readU32BE(bytes, dataoff + 8);
+  if (sbMagic !== CSMAGIC_EMBEDDED_SIGNATURE || sbLen < 12 || sbLen > datasize || sbCount > 64 || 12 + sbCount * 8 > sbLen) {
+    return { ok: false, code: "macho-invalid-code-signature", message: "invalid LC_CODE_SIGNATURE SuperBlob header" };
+  }
+
+  let primarySummary: {
+    readonly codeLimit: number;
+    readonly nCodeSlots: number;
+    readonly pageSize: number;
+    readonly csFlags: number;
+    readonly nSpecialSlots: number;
+  } | null = null;
+
+  for (let i = 0; i < sbCount; i++) {
+    const slotType = readU32BE(bytes, dataoff + 12 + i * 8);
+    const blobOff = readU32BE(bytes, dataoff + 12 + i * 8 + 4);
+    const isCodeDirSlot =
+      slotType === CSSLOT_CODEDIRECTORY ||
+      (slotType >= CSSLOT_ALTERNATE_CODEDIRECTORIES && slotType < CSSLOT_ALTERNATE_CODEDIRECTORIES_MAX);
+    if (!isCodeDirSlot) continue;
+    if (blobOff < 12 || blobOff + 44 > sbLen) {
+      return { ok: false, code: "macho-invalid-code-signature", message: "CodeDirectory blob out of SuperBlob bounds" };
+    }
+    const cdAbs = dataoff + blobOff;
+    const cdMagic = readU32BE(bytes, cdAbs);
+    const cdLen = readU32BE(bytes, cdAbs + 4);
+    if (cdMagic !== CSMAGIC_CODEDIRECTORY || cdLen < 44 || blobOff + cdLen > sbLen) {
+      return { ok: false, code: "macho-invalid-code-signature", message: "invalid CodeDirectory header" };
+    }
+    const version = readU32BE(bytes, cdAbs + 8);
+    const csFlags = readU32BE(bytes, cdAbs + 12);
+    const hashOffset = readU32BE(bytes, cdAbs + 16);
+    const identOffset = readU32BE(bytes, cdAbs + 20);
+    const nSpecialSlots = readU32BE(bytes, cdAbs + 24);
+    const nCodeSlots = readU32BE(bytes, cdAbs + 28);
+    const codeLimit32 = readU32BE(bytes, cdAbs + 32);
+    const hashSize = bytes[cdAbs + 36]!;
+    const hashType = bytes[cdAbs + 37]!;
+    const pageShift = bytes[cdAbs + 39]!;
+
+    let codeLimit = codeLimit32;
+    if (version >= 0x20300 && cdLen >= 64) {
+      const codeLimit64 = readU64BESafe(bytes, cdAbs + 56);
+      if (codeLimit64 === null) {
+        return { ok: false, code: "macho-invalid-code-signature", message: "CodeDirectory codeLimit64 out of safe integer range" };
+      }
+      if (codeLimit64 > 0) codeLimit = codeLimit64;
+    }
+    if (codeLimit <= 0 || codeLimit > dataoff) {
+      return {
+        ok: false,
+        code: "macho-invalid-code-signature",
+        message: `CodeDirectory codeLimit (${String(codeLimit)}) invalid or exceeds LC_CODE_SIGNATURE dataoff (${String(dataoff)})`,
+      };
+    }
+    if (pageShift < 12 || pageShift > 16) {
+      return { ok: false, code: "macho-invalid-code-signature", message: `unsupported CodeDirectory pageSize shift ${String(pageShift)}` };
+    }
+    const pageSize = 1 << pageShift;
+    const expectedSlots = Math.ceil(codeLimit / pageSize);
+    if (nCodeSlots !== expectedSlots) {
+      return {
+        ok: false,
+        code: "macho-invalid-code-signature",
+        message: `CodeDirectory nCodeSlots (${String(nCodeSlots)}) disagrees with ceil(codeLimit / pageSize) (${String(expectedSlots)})`,
+      };
+    }
+    let hashAlg: "sha256" | "sha1";
+    if (hashType === CS_HASHTYPE_SHA256 && hashSize === 32) {
+      hashAlg = "sha256";
+    } else if (hashType === CS_HASHTYPE_SHA1 && hashSize === 20) {
+      hashAlg = "sha1";
+    } else {
+      return {
+        ok: false,
+        code: "macho-invalid-code-signature",
+        message: `unsupported CodeDirectory hashType=${String(hashType)} hashSize=${String(hashSize)}`,
+      };
+    }
+    if (identOffset < 44 || identOffset >= cdLen) {
+      return { ok: false, code: "macho-invalid-code-signature", message: "CodeDirectory identOffset out of bounds" };
+    }
+    let identEnd = identOffset;
+    while (identEnd < cdLen && bytes[cdAbs + identEnd] !== 0) identEnd++;
+    if (identEnd >= cdLen) {
+      return { ok: false, code: "macho-invalid-code-signature", message: "CodeDirectory identifier is not NUL-terminated" };
+    }
+    if (nSpecialSlots * hashSize > hashOffset || hashOffset + nCodeSlots * hashSize > cdLen) {
+      return { ok: false, code: "macho-invalid-code-signature", message: "CodeDirectory hash table extends out of bounds" };
+    }
+    for (let p = 0; p < nCodeSlots; p++) {
+      const start = p * pageSize;
+      const end = Math.min(start + pageSize, codeLimit);
+      const digest = createHash(hashAlg).update(bytes.subarray(start, end)).digest();
+      const slotAbs = cdAbs + hashOffset + p * hashSize;
+      for (let b = 0; b < hashSize; b++) {
+        if (bytes[slotAbs + b] !== digest[b]) {
+          return {
+            ok: false,
+            code: "macho-invalid-code-signature",
+            message: `CodeDirectory ${hashAlg} page hash mismatch at page #${String(p)} (file offset 0x${start.toString(16)})`,
+          };
+        }
+      }
+    }
+    if (slotType === CSSLOT_CODEDIRECTORY) {
+      primarySummary = { codeLimit, nCodeSlots, pageSize, csFlags, nSpecialSlots };
+    }
+  }
+  if (primarySummary === null) {
+    return { ok: false, code: "macho-invalid-code-signature", message: "LC_CODE_SIGNATURE SuperBlob lacks a primary CodeDirectory (slot 0)" };
+  }
+  return {
+    ok: true,
+    codeLimit: primarySummary.codeLimit,
+    nCodeSlots: primarySummary.nCodeSlots,
+    pageSize: primarySummary.pageSize,
+    csFlags: primarySummary.csFlags,
+    nSpecialSlots: primarySummary.nSpecialSlots,
+  };
+}
+
+function buildAdHocCodeSignatureSuperBlob(
+  imageBeforeSig: Uint8Array,
+  identifier: string,
+  execSegBase: number,
+  execSegLimit: number,
+  isMainBinary: boolean,
+): Uint8Array {
+  const identBytes = new Uint8Array(identifier.length + 1);
+  for (let i = 0; i < identifier.length; i++) {
+    identBytes[i] = identifier.charCodeAt(i) & 0x7f;
+  }
+  identBytes[identifier.length] = 0;
+
+  const codeLimit = imageBeforeSig.length;
+  const nCodeSlots = Math.ceil(codeLimit / CS_PAGE_SIZE_4K);
+  // CodeDirectory v0x20400 (`CS_SUPPORTSEXECSEG`, Apple XNU `bsd/sys/codesign.h`): 88-byte header, zero special slots.
+  const cdHeaderSize = 88;
+  const identOffset = cdHeaderSize;
+  const hashOffset = identOffset + identBytes.length;
+  const cdLength = hashOffset + nCodeSlots * 32;
+  const sbLength = 12 + 8 + cdLength;
+  const allocSize = alignUp(sbLength, 16);
+
+  const out = new Uint8Array(allocSize);
+  // SuperBlob header (12 B) + 1 BlobIndex entry (8 B)
+  writeU32BE(out, 0, CSMAGIC_EMBEDDED_SIGNATURE);
+  writeU32BE(out, 4, sbLength);
+  writeU32BE(out, 8, 1);
+  writeU32BE(out, 12, CSSLOT_CODEDIRECTORY);
+  writeU32BE(out, 16, 20);
+
+  const cdBase = 20;
+  writeU32BE(out, cdBase + 0, CSMAGIC_CODEDIRECTORY);
+  writeU32BE(out, cdBase + 4, cdLength);
+  writeU32BE(out, cdBase + 8, CS_CODEDIRECTORY_VERSION_EXECSEG);
+  writeU32BE(out, cdBase + 12, CS_FLAG_ADHOC);
+  writeU32BE(out, cdBase + 16, hashOffset);
+  writeU32BE(out, cdBase + 20, identOffset);
+  writeU32BE(out, cdBase + 24, 0); // nSpecialSlots = 0 (no entitlements/CMS/requirements)
+  writeU32BE(out, cdBase + 28, nCodeSlots);
+  writeU32BE(out, cdBase + 32, codeLimit);
+  out[cdBase + 36] = 32; // hashSize
+  out[cdBase + 37] = CS_HASHTYPE_SHA256;
+  out[cdBase + 38] = 0; // platform
+  out[cdBase + 39] = CS_PAGE_SIZE_SHIFT_4K;
+  writeU32BE(out, cdBase + 40, 0); // spare2
+  writeU32BE(out, cdBase + 44, 0); // scatterOffset
+  writeU32BE(out, cdBase + 48, 0); // teamOffset
+  writeU32BE(out, cdBase + 52, 0); // spare3
+  writeU64BE(out, cdBase + 56, 0); // codeLimit64
+  writeU64BE(out, cdBase + 64, execSegBase);
+  writeU64BE(out, cdBase + 72, execSegLimit);
+  writeU64BE(out, cdBase + 80, isMainBinary ? CS_EXECSEG_MAIN_BINARY : 0);
+
+  out.set(identBytes, cdBase + identOffset);
+  let hashPos = cdBase + hashOffset;
+  for (let p = 0; p < nCodeSlots; p++) {
+    const start = p * CS_PAGE_SIZE_4K;
+    const end = Math.min(start + CS_PAGE_SIZE_4K, codeLimit);
+    const digest = createHash("sha256").update(imageBeforeSig.subarray(start, end)).digest();
+    out.set(digest, hashPos);
+    hashPos += 32;
+  }
+  return out;
+}
+
+/**
+ * Pure-TypeScript opt-in ad-hoc Mach-O 64-bit resigner (precedent: Apple XNU `bsd/sys/codesign.h`
+ * & `codesign -s - --force`).
+ *
+ * Strips any existing `LC_CODE_SIGNATURE` (including Developer ID CMS signatures, Team IDs, and
+ * entitlements) and writes a fresh `CS_ADHOC` (`nSpecialSlots = 0`, SHA-256 4 KiB page hashes)
+ * SuperBlob at EOF, updating `__LINKEDIT` and `LC_CODE_SIGNATURE` BEFORE hashing `0 .. codeLimit`.
+ * Fails closed on unsupported layouts (non-EOF signature, unaligned `dataoff`, insufficient zero
+ * header slack, or size exceeding `MAX_FOREIGN_MACHO_BYTES`).
+ */
+function adHocResignMachO64(
+  patched: Uint8Array,
+  macho: ParsedForeignMachO,
+  sym: MachOSymbolEntry,
+  identifier: string,
+):
+  | {
+      readonly ok: true;
+      readonly resigned: Uint8Array;
+      readonly code_signature: MachOCodeSignatureInfo;
+      readonly previous_code_signature: MachOCodeSignatureDetails;
+      readonly mutatedOutsideSpanBytes: number;
+    }
+  | { readonly ok: false; readonly code: string; readonly message: string } {
+  if (identifier.length === 0 || identifier.length > 255) {
+    return {
+      ok: false,
+      code: "macho-resign-bad-ident",
+      message: "ad-hoc code-signature identifier must be 1..255 ASCII characters",
+    };
+  }
+  for (let i = 0; i < identifier.length; i++) {
+    const ch = identifier.charCodeAt(i);
+    if (ch < 0x20 || ch > 0x7e) {
+      return {
+        ok: false,
+        code: "macho-resign-bad-ident",
+        message: `ad-hoc code-signature identifier contains disallowed byte 0x${ch.toString(16)}`,
+      };
+    }
+  }
+
+  const prevDetails = inspectCodeSignatureDetails(patched, macho.code_signature);
+  const vmPageSize = macho.target === "darwin-aarch64" ? 0x4000 : 0x1000;
+
+  let textSeg: MachOSegment64 | null = null;
+  let maxSegVmEnd = 0;
+  for (let i = 0; i < macho.segments.length; i++) {
+    const seg = macho.segments[i]!;
+    if (seg.segname === "__TEXT" && textSeg === null) textSeg = seg;
+    const vmEnd = seg.vmaddr + seg.vmsize;
+    if (vmEnd > maxSegVmEnd) maxSegVmEnd = vmEnd;
+  }
+  if (textSeg === null || textSeg.fileoff !== 0 || textSeg.filesize <= 0) {
+    return {
+      ok: false,
+      code: "macho-resign-unsupported-layout",
+      message: "ad-hoc resign requires a __TEXT segment starting at file offset 0",
+    };
+  }
+
+  // Locate load command offsets inside `patched` and collect data bounds for fail-closed checks.
+  const ncmds = readU32LE(patched, 16);
+  const sizeofcmds = readU32LE(patched, 20);
+  const cmdsEnd = 32 + sizeofcmds;
+  let cmdOff = 32;
+  let linkeditCmdOff = -1;
+  let linkeditSeg: MachOSegment64 | null = null;
+  let codeSigCmdOff = -1;
+  let existingSigOff = 0;
+  let existingSigSize = 0;
+  let minFileDataOffset = patched.length;
+  let maxLinkeditDataEnd = 0;
+
+  const trackDataSpan = (off: number, sz: number): void => {
+    if (sz <= 0 || off <= 0) return;
+    if (off < minFileDataOffset) minFileDataOffset = off;
+    if (off + sz > maxLinkeditDataEnd) maxLinkeditDataEnd = off + sz;
+  };
+
+  for (let s = 0; s < macho.sections.length; s++) {
+    const sec = macho.sections[s]!;
+    if (!sec.isZeroFill && sec.size > 0 && sec.offset > 0 && sec.offset < minFileDataOffset) {
+      minFileDataOffset = sec.offset;
+    }
+  }
+
+  for (let c = 0; c < ncmds; c++) {
+    const cmd = readU32LE(patched, cmdOff);
+    const cmdsize = readU32LE(patched, cmdOff + 4);
+    if (cmd === LC_SEGMENT_64 && cmdsize >= 72) {
+      const segname = readFixedName(patched, cmdOff + 8, 16);
+      if (segname === "__LINKEDIT") {
+        if (linkeditCmdOff !== -1) {
+          return {
+            ok: false,
+            code: "macho-resign-unsupported-layout",
+            message: "ad-hoc resign refuses Mach-O with duplicate __LINKEDIT segments",
+          };
+        }
+        linkeditCmdOff = cmdOff;
+        for (let si = 0; si < macho.segments.length; si++) {
+          if (macho.segments[si]!.segname === "__LINKEDIT") {
+            linkeditSeg = macho.segments[si]!;
+            break;
+          }
+        }
+      }
+    } else if (cmd === LC_CODE_SIGNATURE && cmdsize >= 16) {
+      if (codeSigCmdOff !== -1) {
+        return {
+          ok: false,
+          code: "macho-resign-unsupported-layout",
+          message: "ad-hoc resign refuses Mach-O with duplicate LC_CODE_SIGNATURE commands",
+        };
+      }
+      codeSigCmdOff = cmdOff;
+      existingSigOff = readU32LE(patched, cmdOff + 8);
+      existingSigSize = readU32LE(patched, cmdOff + 12);
+    } else if (cmd === LC_SYMTAB && cmdsize >= 24) {
+      trackDataSpan(readU32LE(patched, cmdOff + 8), readU32LE(patched, cmdOff + 12) * 16);
+      trackDataSpan(readU32LE(patched, cmdOff + 16), readU32LE(patched, cmdOff + 20));
+    } else if (cmd === LC_DYSYMTAB && cmdsize >= DYSYMTAB_CMD_SIZE) {
+      trackDataSpan(
+        readU32LE(patched, cmdOff + DYSYMTAB_INDIRECTSYMOFF_OFFSET),
+        readU32LE(patched, cmdOff + DYSYMTAB_NINDIRECTSYMS_OFFSET) * 4,
+      );
+      trackDataSpan(
+        readU32LE(patched, cmdOff + DYSYMTAB_EXTRELOFF_OFFSET),
+        readU32LE(patched, cmdOff + DYSYMTAB_NEXTREL_OFFSET) * 8,
+      );
+      trackDataSpan(
+        readU32LE(patched, cmdOff + DYSYMTAB_LOCRELOFF_OFFSET),
+        readU32LE(patched, cmdOff + DYSYMTAB_NLOCREL_OFFSET) * 8,
+      );
+    } else if (cmd === LC_FUNCTION_STARTS && cmdsize >= 16) {
+      trackDataSpan(readU32LE(patched, cmdOff + 8), readU32LE(patched, cmdOff + 12));
+    } else if (cmd === LC_DYLD_CHAINED_FIXUPS && cmdsize >= 16) {
+      trackDataSpan(readU32LE(patched, cmdOff + 8), readU32LE(patched, cmdOff + 12));
+    } else if ((cmd === LC_DYLD_INFO || cmd === LC_DYLD_INFO_ONLY) && cmdsize >= 48) {
+      trackDataSpan(readU32LE(patched, cmdOff + 8), readU32LE(patched, cmdOff + 12));
+      trackDataSpan(readU32LE(patched, cmdOff + 16), readU32LE(patched, cmdOff + 20));
+      trackDataSpan(readU32LE(patched, cmdOff + 24), readU32LE(patched, cmdOff + 28));
+      trackDataSpan(readU32LE(patched, cmdOff + 32), readU32LE(patched, cmdOff + 36));
+      trackDataSpan(readU32LE(patched, cmdOff + 40), readU32LE(patched, cmdOff + 44));
+    }
+    cmdOff += cmdsize;
+  }
+
+  let mode: "replace-existing" | "append-to-linkedit" | "create-linkedit";
+  let codeLimit: number;
+  if (codeSigCmdOff !== -1) {
+    if (
+      existingSigOff <= 0 ||
+      (existingSigOff & 15) !== 0 ||
+      existingSigOff + existingSigSize !== patched.length ||
+      linkeditCmdOff === -1 ||
+      linkeditSeg === null ||
+      linkeditSeg.fileoff > existingSigOff ||
+      linkeditSeg.fileoff + linkeditSeg.filesize !== patched.length
+    ) {
+      return {
+        ok: false,
+        code: "macho-resign-unsupported-layout",
+        message: "ad-hoc resign requires existing LC_CODE_SIGNATURE to be 16-byte aligned at EOF inside __LINKEDIT",
+      };
+    }
+    for (let i = 0; i < macho.segments.length; i++) {
+      const seg = macho.segments[i]!;
+      if (seg.segname === "__LINKEDIT") continue;
+      if (seg.filesize > 0 && seg.fileoff + seg.filesize > existingSigOff) {
+        return {
+          ok: false,
+          code: "macho-resign-unsupported-layout",
+          message: `segment ${seg.segname} overlaps existing LC_CODE_SIGNATURE at 0x${existingSigOff.toString(16)}`,
+        };
+      }
+    }
+    if (maxLinkeditDataEnd > existingSigOff) {
+      return {
+        ok: false,
+        code: "macho-resign-unsupported-layout",
+        message: "linkedit metadata overlaps existing LC_CODE_SIGNATURE; refusing to truncate metadata",
+      };
+    }
+    mode = "replace-existing";
+    codeLimit = existingSigOff;
+  } else if (linkeditCmdOff !== -1 && linkeditSeg !== null) {
+    if (linkeditSeg.fileoff + linkeditSeg.filesize !== patched.length) {
+      return {
+        ok: false,
+        code: "macho-resign-unsupported-layout",
+        message: "ad-hoc resign requires __LINKEDIT to end at EOF when appending LC_CODE_SIGNATURE",
+      };
+    }
+    if (cmdsEnd + 16 > minFileDataOffset) {
+      return {
+        ok: false,
+        code: "macho-resign-unsupported-layout",
+        message: "insufficient header padding to insert 16-byte LC_CODE_SIGNATURE load command",
+      };
+    }
+    for (let i = cmdsEnd; i < cmdsEnd + 16; i++) {
+      if (patched[i] !== 0) {
+        return {
+          ok: false,
+          code: "macho-resign-unsupported-layout",
+          message: "header padding after load commands is non-zero; refusing to overwrite bytes for LC_CODE_SIGNATURE",
+        };
+      }
+    }
+    mode = "append-to-linkedit";
+    codeLimit = alignUp(patched.length, 16);
+  } else {
+    if (cmdsEnd + 88 > minFileDataOffset) {
+      return {
+        ok: false,
+        code: "macho-resign-unsupported-layout",
+        message: "insufficient header padding to insert __LINKEDIT (72 B) + LC_CODE_SIGNATURE (16 B)",
+      };
+    }
+    for (let i = cmdsEnd; i < cmdsEnd + 88; i++) {
+      if (patched[i] !== 0) {
+        return {
+          ok: false,
+          code: "macho-resign-unsupported-layout",
+          message: "header padding after load commands is non-zero; refusing to overwrite bytes for __LINKEDIT/LC_CODE_SIGNATURE",
+        };
+      }
+    }
+    mode = "create-linkedit";
+    codeLimit = alignUp(patched.length, vmPageSize);
+  }
+
+  // Compute exact SuperBlob allocation size before sizing the output buffer.
+  const nCodeSlots = Math.ceil(codeLimit / CS_PAGE_SIZE_4K);
+  const sbLength = 12 + 8 + 88 + (identifier.length + 1) + nCodeSlots * 32;
+  const newSigSize = alignUp(sbLength, 16);
+  const totalSize = codeLimit + newSigSize;
+  if (totalSize > MAX_FOREIGN_MACHO_BYTES) {
+    return {
+      ok: false,
+      code: "macho-too-large",
+      message: `ad-hoc resigned Mach-O (${String(totalSize)} bytes) would exceed ${String(MAX_FOREIGN_MACHO_BYTES)}-byte cap`,
+    };
+  }
+
+  const resigned = new Uint8Array(totalSize);
+  resigned.set(patched.subarray(0, Math.min(patched.length, codeLimit)), 0);
+
+  // Update header & load commands BEFORE hashing pages 0..codeLimit so page 0's hash matches the final image!
+  if (mode === "replace-existing") {
+    writeU32LE(resigned, codeSigCmdOff + 8, codeLimit);
+    writeU32LE(resigned, codeSigCmdOff + 12, newSigSize);
+    const newLinkFilesize = totalSize - linkeditSeg!.fileoff;
+    const newLinkVmsize = alignUp(newLinkFilesize, vmPageSize);
+    writeU64LE(resigned, linkeditCmdOff + 32, newLinkVmsize);
+    writeU64LE(resigned, linkeditCmdOff + 48, newLinkFilesize);
+  } else if (mode === "append-to-linkedit") {
+    writeU32LE(resigned, cmdsEnd + 0, LC_CODE_SIGNATURE);
+    writeU32LE(resigned, cmdsEnd + 4, 16);
+    writeU32LE(resigned, cmdsEnd + 8, codeLimit);
+    writeU32LE(resigned, cmdsEnd + 12, newSigSize);
+    writeU32LE(resigned, 16, ncmds + 1);
+    writeU32LE(resigned, 20, sizeofcmds + 16);
+    const newLinkFilesize = totalSize - linkeditSeg!.fileoff;
+    const newLinkVmsize = alignUp(newLinkFilesize, vmPageSize);
+    writeU64LE(resigned, linkeditCmdOff + 32, newLinkVmsize);
+    writeU64LE(resigned, linkeditCmdOff + 48, newLinkFilesize);
+  } else {
+    const linkVmAddr = alignUp(maxSegVmEnd, vmPageSize);
+    const linkVmSize = alignUp(newSigSize, vmPageSize);
+    // LC_SEGMENT_64(__LINKEDIT) (72 bytes)
+    writeU32LE(resigned, cmdsEnd + 0, LC_SEGMENT_64);
+    writeU32LE(resigned, cmdsEnd + 4, 72);
+    const linkName = "__LINKEDIT";
+    for (let i = 0; i < linkName.length; i++) {
+      resigned[cmdsEnd + 8 + i] = linkName.charCodeAt(i);
+    }
+    writeU64LE(resigned, cmdsEnd + 24, linkVmAddr);
+    writeU64LE(resigned, cmdsEnd + 32, linkVmSize);
+    writeU64LE(resigned, cmdsEnd + 40, codeLimit);
+    writeU64LE(resigned, cmdsEnd + 48, newSigSize);
+    writeU32LE(resigned, cmdsEnd + 56, VM_PROT_READ);
+    writeU32LE(resigned, cmdsEnd + 60, VM_PROT_READ);
+    writeU32LE(resigned, cmdsEnd + 64, 0);
+    writeU32LE(resigned, cmdsEnd + 68, 0);
+    // LC_CODE_SIGNATURE (16 bytes)
+    writeU32LE(resigned, cmdsEnd + 72, LC_CODE_SIGNATURE);
+    writeU32LE(resigned, cmdsEnd + 76, 16);
+    writeU32LE(resigned, cmdsEnd + 80, codeLimit);
+    writeU32LE(resigned, cmdsEnd + 84, newSigSize);
+    writeU32LE(resigned, 16, ncmds + 2);
+    writeU32LE(resigned, 20, sizeofcmds + 88);
+  }
+
+  const superBlob = buildAdHocCodeSignatureSuperBlob(
+    resigned.subarray(0, codeLimit),
+    identifier,
+    textSeg.fileoff,
+    textSeg.filesize,
+    macho.filetype === "MH_EXECUTE",
+  );
+  resigned.set(superBlob, codeLimit);
+
+  // Defense-in-depth self-check: every SHA-256 page hash must verify against the final resigned image.
+  const selfCheck = verifyMachOCodeDirectoryHashes(resigned);
+  if (selfCheck.ok === false) {
+    return selfCheck;
+  }
+
+  // Count exact mutated/resized bytes outside `[sym.file_offset, sym.file_offset + sym.size)` honestly.
+  const minLen = Math.min(patched.length, resigned.length);
+  const symStart = sym.file_offset;
+  const symEnd = sym.file_offset + sym.size;
+  let mutatedOutside = Math.abs(resigned.length - patched.length);
+  for (let i = 0; i < minLen; i++) {
+    if (i >= symStart && i < symEnd) continue;
+    if (patched[i] !== resigned[i]) mutatedOutside++;
+  }
+
+  return {
+    ok: true,
+    resigned,
+    code_signature: parseCodeSignatureSummary(resigned, codeLimit, newSigSize),
+    previous_code_signature: prevDetails,
+    mutatedOutsideSpanBytes: mutatedOutside,
+  };
+}
+
 /**
  * Fail-closed symbol-span patch checker for Mach-O 64-bit (`darwin-x86_64` & `darwin-aarch64`).
  *
@@ -2521,14 +3620,23 @@ function checkMachOPatchTargetIsolation(
  * ISA's trap encoding (`0xcc` on x86-64, `0xd43e0000` `brk #0xf000` on arm64), checks that
  * the replacement decodes cleanly with zero outside-span mutations, and returns the patched
  * image + cryptographic digests.
+ *
+ * Never silently replaces or strips code signatures. Only when `opts.adHocResign === true` is
+ * explicitly passed does it generate a fresh pure-TS `CS_ADHOC` SuperBlob and record
+ * `ad_hoc_resigned_identity_stripped: true` in the result.
  */
 export function checkAndApplyMachOSymbolPatch(
-  image: Uint8Array,
+  imageInput: Uint8Array,
   macho: ParsedForeignMachO,
   symbolName: string,
   replacementBytes: readonly number[],
   symbolVa: number | null = null,
+  opts: MachOPatchOptions = {},
 ): MachOPatchCheckResult {
+  const sliced = sliceImageForParsedMachO(imageInput, macho);
+  if (sliced.ok === false) return sliced;
+  const image = sliced.bytes;
+
   if (macho.wx_violations.length > 0) {
     return {
       ok: false,
@@ -2620,7 +3728,42 @@ export function checkAndApplyMachOSymbolPatch(
     }
   }
 
-  const patchedSha = "sha256:" + createHash("sha256").update(patched).digest("hex");
+  let finalBytes: Uint8Array = patched;
+  let outsideSpanMutations = 0;
+  let resignFields: {
+    readonly ad_hoc_resigned: true;
+    readonly ad_hoc_resigned_identity_stripped: true;
+    readonly previous_code_signature: MachOCodeSignatureDetails;
+    readonly code_signature: MachOCodeSignatureInfo;
+  } | null = null;
+
+  if (opts.adHocResign === true) {
+    const resignRes = adHocResignMachO64(
+      patched,
+      macho,
+      sym,
+      opts.codeSignIdentifier ?? "zerolang-ad-hoc",
+    );
+    if (resignRes.ok === false) return resignRes;
+    finalBytes = resignRes.resigned;
+    outsideSpanMutations = resignRes.mutatedOutsideSpanBytes;
+    resignFields = {
+      ad_hoc_resigned: true,
+      ad_hoc_resigned_identity_stripped: true,
+      previous_code_signature: resignRes.previous_code_signature,
+      code_signature: resignRes.code_signature,
+    };
+  }
+
+  const patchedSha = "sha256:" + createHash("sha256").update(finalBytes).digest("hex");
+  const fatFields =
+    macho.fat_slice !== undefined
+      ? {
+          extracted_from_fat: true as const,
+          fat_container_sha256: macho.fat_slice.container_sha256,
+        }
+      : null;
+
   return {
     ok: true,
     code: "macho-patch-ok",
@@ -2633,7 +3776,9 @@ export function checkAndApplyMachOSymbolPatch(
     slack_bytes: slack,
     original_sha256: macho.macho_sha256,
     patched_sha256: patchedSha,
-    patched_bytes: patched,
-    outside_span_mutations: 0,
+    patched_bytes: finalBytes,
+    outside_span_mutations: outsideSpanMutations,
+    ...(resignFields !== null ? resignFields : {}),
+    ...(fatFields !== null ? fatFields : {}),
   };
 }

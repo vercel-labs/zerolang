@@ -35,6 +35,10 @@ zero verify --project demo [--source leaf.hex] [--cet optional|required] [--requ
 zero verify-elf --elf demo/app --project demo [--layout envelope|standalone]
 zero symbols --elf path/to/binary [--match <substring>]
 zero verify-leaf --elf path/to/binary --symbol <name> [--symbol-va <va>]
+# Foreign Mach-O (thin or Universal/Fat with --arch x86_64|arm64)
+zero verify-macho --macho path/to/binary [--arch arm64|x86_64] [--allow-syscalls write] [--require-code-signature]
+zero symbols --macho path/to/binary [--arch arm64|x86_64] [--match <substring>]
+zero macho-patch-check --macho path/to/binary [--arch arm64|x86_64] --symbol <name> --abi aapcs64 --signature u64-to-u64 --replacement-hex "..." [--ad-hoc-resign] --out patched.bin
 zero audit --project demo [--source leaf.hex] [--fuzz-report fuzz.json]
 zero revisions --project demo && zero receipt --project demo
 zero rollback --project demo --to <sha256-digest>
