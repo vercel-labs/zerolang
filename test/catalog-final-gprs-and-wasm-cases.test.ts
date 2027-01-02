@@ -897,3 +897,81 @@ test("wasm-cases supports multi-step persistence and cooperative multi-thread pl
   assert.equal(overThreads.ok, false);
   assert.equal(overThreads.ok ? "" : overThreads.code, "case-invalid");
 });
+
+// Hand-authored shared-memory module with an active data segment ([0] = 5) AND a mutable
+// instance-local global ($g0 = 10):
+//   export "step_op"(delta: i32) -> (i32):
+//     $g0 = $g0 + delta
+//     old = i32.atomic.rmw.add [0], $g0
+//     return old + $g0
+const WASM_SHARED_ACTIVE_DATA_AND_GLOBAL: readonly number[] = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  // Type 0: (i32) -> (i32)
+  0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f,
+  // Import 0: "env"."memory" shared min=1 max=1
+  0x02, 0x10, 0x01,
+  0x03, 0x65, 0x6e, 0x76,
+  0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79,
+  0x02, 0x03, 0x01, 0x01,
+  // Func 0 -> Type 0
+  0x03, 0x02, 0x01, 0x00,
+  // Global 0: mutable i32 = 10 (0x0a)
+  0x06, 0x06, 0x01, 0x7f, 0x01, 0x41, 0x0a, 0x0b,
+  // Export "step_op" -> func 0
+  0x07, 0x0b, 0x01, 0x07, 0x73, 0x74, 0x65, 0x70, 0x5f, 0x6f, 0x70, 0x00, 0x00,
+  // Code: global.get 0; local.get 0; i32.add; global.set 0;
+  //       i32.const 0; global.get 0; i32.atomic.rmw.add align=2 offset=0;
+  //       global.get 0; i32.add; end
+  0x0a, 0x16, 0x01, 0x14, 0x00,
+  0x23, 0x00, 0x20, 0x00, 0x6a, 0x24, 0x00,
+  0x41, 0x00, 0x23, 0x00, 0xfe, 0x1e, 0x02, 0x00,
+  0x23, 0x00, 0x6a, 0x0b,
+  // Data section: active segment at offset 0 with bytes [0x05, 0x00, 0x00, 0x00]
+  0x0b, 0x0a, 0x01, 0x00, 0x41, 0x00, 0x0b, 0x04, 0x05, 0x00, 0x00, 0x00,
+];
+
+test("shared-memory multi-step cases reuse one WasmInstance so active data segments do not clobber writes and globals persist", () => {
+  const contract = makeWasmContract({
+    id: "wasm/shared_stateful",
+    exportName: "step_op",
+    target: "wasm32-core-threads",
+    profile: "zerolang-wasm32-threads-v1",
+    shared: true,
+    sideEffect: "atomic_wait",
+    params: [{ index: 0, name: "delta", type: "i32" }],
+    results: [{ index: 0, name: "total", type: "i32" }],
+    codeBytes: WASM_SHARED_ACTIVE_DATA_AND_GLOBAL.length,
+  });
+
+  // Step 0: [0]=5 (from active data), $g0=10 -> $g0=11, [0]=5+11=16
+  // Step 1: same instance! [0]=16 (not reset to 5), $g0=11 (not reset to 10) -> $g0=13, [0]=16+13=29
+  const persisted = runWasmSuite(contract, WASM_SHARED_ACTIVE_DATA_AND_GLOBAL, {
+    schema: WASM_CASES_SCHEMA,
+    cases: [
+      {
+        name: "shared_instance_persists",
+        steps: [
+          { args: ["i32:1"], expected: "i32:16", mem_checks: [{ offset: 0, hex: "10000000" }] },
+          { args: ["i32:2"], expected: "i32:29", mem_checks: [{ offset: 0, hex: "1d000000" }] },
+        ],
+      },
+    ],
+  });
+  assert.equal(persisted.ok, true, persisted.ok ? "" : persisted.message);
+
+  // Negative: expecting reset state (5 + 12 = 17) on step 1 fails closed
+  const staleReset = runWasmSuite(contract, WASM_SHARED_ACTIVE_DATA_AND_GLOBAL, {
+    schema: WASM_CASES_SCHEMA,
+    cases: [
+      {
+        name: "stale_reset_fails",
+        steps: [
+          { args: ["i32:1"], expected: "i32:16" },
+          { args: ["i32:2"], expected: "i32:17" },
+        ],
+      },
+    ],
+  });
+  assert.equal(staleReset.ok, false);
+  assert.match(staleReset.ok ? "" : staleReset.message, /step 1 expected i32:17, got i32:29/);
+});

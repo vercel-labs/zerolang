@@ -39,6 +39,7 @@ import {
   type SchedulePolicy,
   type ThreadPlanEntry,
   type TrapKind,
+  type WasmInstance,
   type WasmValue,
 } from "../wasm/interp/index.ts";
 import { buildHostMemoryImports, parseWasmTypedArg, serializeWasmValue } from "../wasm/trace.ts";
@@ -895,6 +896,7 @@ export function runWasmPublicCases(
 
     if (hasImportedSharedMem) {
       let sharedMem: HostMemory | null = null;
+      let workerInst: WasmInstance | null = null;
       let stepErr: string | null = null;
       let budgetTripped = false;
       for (let s = 0; s < tc.steps.length; s++) {
@@ -909,6 +911,7 @@ export function runWasmPublicCases(
         const runRes = runCooperativeThreads(mod, {
           threadPlan: [{ tid: 0, exportName: contract.export, args: step.args }],
           sharedMemory: sharedMem !== null ? sharedMem : undefined,
+          existingInstances: workerInst !== null ? [workerInst] : undefined,
           initialWrites,
           nsPerStep: 100,
           aggregateFuel: remainingFuel,
@@ -929,6 +932,7 @@ export function runWasmPublicCases(
           break;
         }
         sharedMem = runRes.sharedMemory;
+        workerInst = runRes.instances[0] ?? null;
         const w0 = runRes.workers[0];
         const prefix = tc.steps.length > 1 ? `step ${String(s)} ` : "";
         if (step.expectedTrap !== null) {

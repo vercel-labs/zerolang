@@ -67,7 +67,13 @@ export type SchedulerOptions = {
   defaultArgs?: readonly WasmValue[];
   /** Optional pre-existing shared linear memory to reuse across multi-step scheduled runs. */
   sharedMemory?: HostMemory;
-  /** Initial shared memory byte writes (applied before spawning workers). */
+  /**
+   * Optional pre-existing per-worker `WasmInstance`s to reuse across sequential multi-step
+   * runs on the same shared memory without re-instantiating (so active data segments and
+   * `start` do not re-run and instance-local globals/tables/passive segments persist).
+   */
+  existingInstances?: readonly WasmInstance[];
+  /** Initial shared memory byte writes (applied before running workers). */
   initialWrites?: readonly { offset: number; bytes: readonly number[] }[];
   /** Deterministic scheduling policy (`"round-robin"` or `"random"`). */
   schedule?: SchedulePolicy;
@@ -132,6 +138,7 @@ export type SchedulerRunResult =
       totalSteps: number;
       virtualClockNs: VirtualClock96;
       workers: WorkerSummary[];
+      instances: WasmInstance[];
       sharedMemory: HostMemory;
       raceLint: RaceLintReport | null;
       scheduleTrace: number[];
@@ -324,20 +331,23 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
   const onMemoryEvent = options.onMemoryEvent ?? null;
   let currentDecisionIdx = -1;
 
-  if (options.initialWrites !== undefined) {
-    for (let i = 0; i < options.initialWrites.length; i++) {
-      const w = options.initialWrites[i]!;
-      if (w.offset < 0 || w.offset + w.bytes.length > sharedMem.bytes.length) {
+  if (options.existingInstances !== undefined) {
+    if (options.existingInstances.length !== plan.length) {
+      return {
+        ok: false,
+        code: "existing-instance-mismatch",
+        message: `existingInstances length (${String(options.existingInstances.length)}) does not match thread plan (${String(plan.length)})`,
+      };
+    }
+    for (let i = 0; i < options.existingInstances.length; i++) {
+      const existing = options.existingInstances[i]!;
+      if (existing.module !== mod || existing.memories[0] !== sharedMem) {
         return {
           ok: false,
-          code: "memory-out-of-bounds",
-          message: `initial write [${String(w.offset)}, +${String(w.bytes.length)}) exceeds shared memory`,
+          code: "existing-instance-mismatch",
+          message: `existingInstances[${String(i)}] does not match module or sharedMemory`,
         };
       }
-      for (let k = 0; k < w.bytes.length; k++) {
-        sharedMem.bytes[w.offset + k] = (w.bytes[k] as number) & 0xff;
-      }
-      if (raceLinter !== null) raceLinter.recordHostInitWrite(w.offset, w.bytes.length);
     }
   }
 
@@ -387,21 +397,29 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
   for (let i = 0; i < plan.length; i++) {
     const entry = plan[i] as ThreadPlanEntry;
     const tid = i;
-    const instRes = instantiateModule(mod, {
-      limits: perInstLimits,
-      imports: allImports,
-      hooks: null,
-      deferStart: true,
-      features: options.features,
-    });
-    if (!instRes.ok) {
-      return {
-        ok: false,
-        code: instRes.error,
-        message: `worker ${String(tid)} instantiation failed: ${instRes.detail}`,
-      };
+    const reusing = options.existingInstances !== undefined;
+    let inst: WasmInstance;
+    if (reusing) {
+      inst = options.existingInstances![i]!;
+      inst.limits.fuel = aggregateFuel;
+      inst.limits.timeoutMs = -1;
+    } else {
+      const instRes = instantiateModule(mod, {
+        limits: perInstLimits,
+        imports: allImports,
+        hooks: null,
+        deferStart: true,
+        features: options.features,
+      });
+      if (!instRes.ok) {
+        return {
+          ok: false,
+          code: instRes.error,
+          message: `worker ${String(tid)} instantiation failed: ${instRes.detail}`,
+        };
+      }
+      inst = instRes.instance;
     }
-    const inst = instRes.instance;
     if (raceLinter !== null && tid > 0) {
       raceLinter.recordSpawn(0, tid);
     }
@@ -473,7 +491,7 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
       },
     };
 
-    const hasStart = mod.startFunc !== null;
+    const hasStart = !reusing && mod.startFunc !== null;
     if (hasStart) {
       const prep = prepareCallByIndex(inst, mod.startFunc as number, []);
       if (!prep.ok) {
@@ -498,6 +516,25 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
       trap: null,
       trapDetail: null,
     });
+  }
+
+  /* Apply initialWrites after instantiation (so active data segments do not overwrite test
+   * patches) and before any worker executes its deferred start function or export. */
+  if (options.initialWrites !== undefined) {
+    for (let i = 0; i < options.initialWrites.length; i++) {
+      const w = options.initialWrites[i]!;
+      if (w.offset < 0 || w.offset + w.bytes.length > sharedMem.bytes.length) {
+        return {
+          ok: false,
+          code: "memory-out-of-bounds",
+          message: `initial write [${String(w.offset)}, +${String(w.bytes.length)}) exceeds shared memory`,
+        };
+      }
+      for (let k = 0; k < w.bytes.length; k++) {
+        sharedMem.bytes[w.offset + k] = (w.bytes[k] as number) & 0xff;
+      }
+      if (raceLinter !== null) raceLinter.recordHostInitWrite(w.offset, w.bytes.length);
+    }
   }
 
   const expireTimedWaiters = (): number => {
@@ -694,6 +731,7 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
   }
 
   const summaries: WorkerSummary[] = [];
+  const workerInstances: WasmInstance[] = [];
   for (let i = 0; i < workers.length; i++) {
     const w = workers[i] as WorkerSlot;
     summaries.push({
@@ -705,6 +743,7 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
       trap: w.trap,
       trapDetail: w.trapDetail,
     });
+    workerInstances.push(w.inst);
   }
 
   return {
@@ -713,6 +752,7 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
     totalSteps,
     virtualClockNs: clock,
     workers: summaries,
+    instances: workerInstances,
     sharedMemory: sharedMem,
     raceLint: raceLinter !== null ? raceLinter.report() : null,
     scheduleTrace,
