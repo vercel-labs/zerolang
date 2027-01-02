@@ -3,15 +3,18 @@
  * binaries (`zero syscalls-inventory --wasm <path>`).
  *
  * Classifies every imported function against canonical WASI Preview 1 capability tiers
- * (`t0-safe`, `t0-ext`, `t1-fs-ro`, `t2-fs-rw`, `t5-net`, `forbidden`), flags non-WASI host
- * escape imports, attributes direct `call`/`return_call` sites across all defined functions,
- * and reports `call_indirect` counts so callers know whether the call graph is closed.
+ * (`t0-safe`, `t0-ext`, `t1-fs-ro`, `t2-fs-rw`, `t5-net`), separates explicitly forbidden
+ * host-escape imports (`forbidden`) from unmodeled non-WASI-P1 interfaces (`non-wasi-unmodeled`,
+ * including WASI Preview 2 `wasi:*` and custom `env.*` imports) and unknown WASI Preview 1 names
+ * (`unknown`), auto-detects `memory64` (`wasm64-wasi` vs `wasm32-wasi`), attributes direct
+ * `call`/`return_call` sites across all defined functions, and reports `call_indirect` counts
+ * so callers know whether the call graph is closed.
  *
  * Pure erasable TypeScript with zero `BigInt` and zero imports from `src/experimental/`.
  */
 import { createHash } from "node:crypto";
-import type { SyscallTier } from "../verify/syscall-catalog.ts";
-import { decodeWasmModule } from "../wasm/decode.ts";
+import { PERMANENTLY_FORBIDDEN_SYSCALLS, type SyscallTier } from "../verify/syscall-catalog.ts";
+import { decodeWasmModule, type WasmDecodedModule } from "../wasm/decode.ts";
 import { EMPTY_WASM_FEATURES, type WasmFeatureSet } from "../wasm/types.ts";
 
 export const FOREIGN_WASM_SYSCALL_INVENTORY_SCHEMA = "zerolang-foreign-wasm-syscall-inventory-v1";
@@ -103,6 +106,75 @@ for (let i = 0; i < WASI_PREVIEW1_CATALOG.length; i++) {
   WASI_BY_NAME.set(e.name, e);
 }
 
+/**
+ * Closed, audited deny-list of Wasm host-import names that represent process creation,
+ * shell/dynamic-code execution, or Linux kernel-escape surfaces (precedent: Linux seccomp /
+ * `PERMANENTLY_FORBIDDEN_SYSCALLS`, Emscripten JS-eval escapes, and WASIX process-spawn escapes).
+ *
+ * Non-WASI-Preview-1 imports NOT in this set (such as WASI Preview 2 `wasi:*` interfaces or
+ * custom `env.*` / application host functions) are classified as `"non-wasi-unmodeled"` with
+ * `permanently_forbidden: false` and surfaced in `unmodeled_imports`, rather than falsely
+ * conflated with permanently forbidden escapes.
+ */
+const EXTRA_FORBIDDEN_WASM_IMPORT_NAMES: readonly string[] = [
+  // POSIX / libc process-creation & dynamic-loader escapes
+  "system",
+  "popen",
+  "posix_spawn",
+  "posix_spawnp",
+  "execv",
+  "execvp",
+  "execvpe",
+  "execl",
+  "execlp",
+  "execle",
+  "fexecve",
+  "dlopen",
+  "dlmopen",
+  "dlsym",
+  // WASIX process-creation escapes
+  "proc_fork",
+  "proc_exec",
+  "proc_exec2",
+  "proc_exec3",
+  "proc_spawn",
+  "proc_spawn2",
+  // Emscripten JS-eval / arbitrary host-code execution escapes
+  "emscripten_run_script",
+  "_emscripten_run_script",
+  "emscripten_run_script_int",
+  "emscripten_run_script_string",
+  "emscripten_asm_const_int",
+  "emscripten_asm_const_double",
+  "emscripten_asm_const_async_on_main_thread",
+  // Explicit host-exec / dynamic-eval escapes
+  "host_exec",
+  "eval",
+  "Function",
+];
+
+export const FORBIDDEN_WASM_IMPORT_NAMES: readonly string[] = (() => {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < PERMANENTLY_FORBIDDEN_SYSCALLS.length; i++) {
+    const n = PERMANENTLY_FORBIDDEN_SYSCALLS[i]!;
+    if (!seen.has(n)) {
+      seen.add(n);
+      out.push(n);
+    }
+  }
+  for (let i = 0; i < EXTRA_FORBIDDEN_WASM_IMPORT_NAMES.length; i++) {
+    const n = EXTRA_FORBIDDEN_WASM_IMPORT_NAMES[i]!;
+    if (!seen.has(n)) {
+      seen.add(n);
+      out.push(n);
+    }
+  }
+  return out;
+})();
+
+const FORBIDDEN_WASM_IMPORT_SET: ReadonlySet<string> = new Set<string>(FORBIDDEN_WASM_IMPORT_NAMES);
+
 export function isWasiPreview1Module(modName: string): boolean {
   return modName === "wasi_snapshot_preview1" || modName === "wasi_unstable";
 }
@@ -111,12 +183,38 @@ export function lookupWasiSyscall(name: string): WasiSyscallCatalogEntry | null 
   return WASI_BY_NAME.get(name) ?? null;
 }
 
+/** True when `(modName, importName)` is an explicitly forbidden host/process/eval escape. */
+export function isPermanentlyForbiddenWasmImport(modName: string, importName: string): boolean {
+  if (isWasiPreview1Module(modName) && WASI_BY_NAME.has(importName)) {
+    return false;
+  }
+  return FORBIDDEN_WASM_IMPORT_SET.has(importName);
+}
+
+/** Detects whether any imported or defined linear memory uses W3C WebAssembly Memory64 (`i64`). */
+function detectMemory64(mod: WasmDecodedModule): boolean {
+  for (let i = 0; i < mod.imports.length; i++) {
+    const imp = mod.imports[i]!;
+    if (imp.desc.kind === "memory" && imp.desc.memoryType.limits.memory64 === true) {
+      return true;
+    }
+  }
+  for (let i = 0; i < mod.memories.length; i++) {
+    if (mod.memories[i]!.limits.memory64 === true) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export type WasmImportTier = SyscallTier | "non-wasi-unmodeled" | "unknown";
+
 export type WasmImportedSyscallSummary = {
   readonly func_index: number;
   readonly module: string;
   readonly name: string;
   readonly wasi_standard: boolean;
-  readonly tier: SyscallTier | "unknown";
+  readonly tier: WasmImportTier;
   readonly permanently_forbidden: boolean;
   readonly call_count: number;
 };
@@ -130,7 +228,7 @@ export type WasmSyscallCallSite = {
   readonly module: string;
   readonly name: string;
   readonly wasi_standard: boolean;
-  readonly tier: SyscallTier | "unknown";
+  readonly tier: WasmImportTier;
   readonly permanently_forbidden: boolean;
 };
 
@@ -142,14 +240,17 @@ export type ForeignWasmSyscallInventoryReport = {
   readonly whole_image_status: "unknown";
   readonly inventory_status: "conditional";
   readonly wasm_sha256: string;
-  readonly target: "wasm32-wasi";
+  readonly target: "wasm32-wasi" | "wasm64-wasi";
+  readonly memory64: boolean;
   readonly imported_func_count: number;
   readonly defined_func_count: number;
   readonly call_site_count: number;
   readonly indirect_call_count: number;
   readonly non_wasi_import_count: number;
+  readonly unmodeled_import_count: number;
   readonly forbidden_import_count: number;
   readonly conditional_syscalls: readonly string[];
+  readonly unmodeled_imports: readonly string[];
   readonly forbidden_imports: readonly string[];
   readonly imports: readonly WasmImportedSyscallSummary[];
   readonly call_sites: readonly WasmSyscallCallSite[];
@@ -162,12 +263,15 @@ export type ForeignWasmSyscallInventoryResult =
 
 /**
  * Builds a conditional WASI Preview 1 & host-import syscall inventory for a `.wasm` binary.
+ * Auto-detects `memory64` by default per the W3C WebAssembly Memory64 specification (pass
+ * `memory64: false` to refuse memory64 modules fail-closed).
  */
 export function buildForeignWasmSyscallInventory(
   bytes: Uint8Array,
   opts: {
     readonly matchFilter?: string | null;
     readonly features?: WasmFeatureSet;
+    readonly memory64?: boolean;
   } = {},
 ): ForeignWasmSyscallInventoryResult {
   if (bytes.length > MAX_WASM_INVENTORY_BYTES) {
@@ -177,8 +281,10 @@ export function buildForeignWasmSyscallInventory(
       message: `WebAssembly module (${String(bytes.length)} bytes) exceeds ${String(MAX_WASM_INVENTORY_BYTES)}-byte cap`,
     };
   }
+  const allowMemory64 = opts.memory64 ?? true;
   const decoded = decodeWasmModule(bytes, {
     simd: true,
+    memory64: allowMemory64,
     features: opts.features ?? EMPTY_WASM_FEATURES,
   });
   if (decoded.ok === false) {
@@ -190,6 +296,7 @@ export function buildForeignWasmSyscallInventory(
   }
 
   const mod = decoded.module;
+  const isMemory64 = detectMemory64(mod);
   const wasmSha256 = "sha256:" + createHash("sha256").update(bytes).digest("hex");
   const matchFilter = opts.matchFilter ?? null;
 
@@ -200,7 +307,7 @@ export function buildForeignWasmSyscallInventory(
     readonly name: string;
     readonly matchesFilter: boolean;
     readonly wasiStandard: boolean;
-    readonly tier: SyscallTier | "unknown";
+    readonly tier: WasmImportTier;
     readonly permanentlyForbidden: boolean;
     callCount: number;
   };
@@ -220,12 +327,14 @@ export function buildForeignWasmSyscallInventory(
     const isWasiMod = isWasiPreview1Module(imp.module);
     const catalogEntry = isWasiMod ? lookupWasiSyscall(imp.name) : null;
     const wasiStandard = isWasiMod && catalogEntry !== null;
-    const tier: SyscallTier | "unknown" = wasiStandard
+    const permanentlyForbidden = !wasiStandard && isPermanentlyForbiddenWasmImport(imp.module, imp.name);
+    const tier: WasmImportTier = wasiStandard
       ? catalogEntry!.tier
-      : !isWasiMod
+      : permanentlyForbidden
         ? "forbidden"
-        : "unknown";
-    const permanentlyForbidden = !isWasiMod;
+        : isWasiMod
+          ? "unknown"
+          : "non-wasi-unmodeled";
     const matchesFilter =
       !hasFilter ||
       imp.name.indexOf(matchFilter!) >= 0 ||
@@ -321,8 +430,10 @@ export function buildForeignWasmSyscallInventory(
 
   const importsOut: WasmImportedSyscallSummary[] = [];
   const conditionalSet = new Set<string>();
+  const unmodeledSet = new Set<string>();
   const forbiddenSet = new Set<string>();
   let nonWasiCount = 0;
+  let unmodeledCount = 0;
   let forbiddenCount = 0;
 
   for (let i = 0; i < importedFuncs.length; i++) {
@@ -336,6 +447,9 @@ export function buildForeignWasmSyscallInventory(
       forbiddenSet.add(`${info.module}.${info.name}`);
     } else if (info.wasiStandard) {
       conditionalSet.add(info.name);
+    } else {
+      unmodeledCount += 1;
+      unmodeledSet.add(`${info.module}.${info.name}`);
     }
     if (importsOut.length < MAX_WASM_IMPORTS_LISTED) {
       importsOut.push({
@@ -360,14 +474,17 @@ export function buildForeignWasmSyscallInventory(
     whole_image_status: "unknown",
     inventory_status: "conditional",
     wasm_sha256: wasmSha256,
-    target: "wasm32-wasi",
+    target: isMemory64 ? "wasm64-wasi" : "wasm32-wasi",
+    memory64: isMemory64,
     imported_func_count: importedFuncCount,
     defined_func_count: mod.codes.length,
     call_site_count: callSites.length,
     indirect_call_count: indirectCallCount,
     non_wasi_import_count: nonWasiCount,
+    unmodeled_import_count: unmodeledCount,
     forbidden_import_count: forbiddenCount,
     conditional_syscalls: Array.from(conditionalSet).sort(),
+    unmodeled_imports: Array.from(unmodeledSet).sort(),
     forbidden_imports: Array.from(forbiddenSet).sort(),
     imports: importsOut,
     call_sites: callSites,

@@ -14,54 +14,55 @@ External engines and validators (Wasmtime, V8, and `wasm-tools`) are CI referenc
 
 ## 2. Targets and profiles
 
-Five `wasm32` targets (eight profiles) and four `wasm64` targets (five profiles) are defined. Every profile caps a project image at `1,048,576` bytes (1 MiB, matching `MAX_IMAGE_BYTES`) and uses `0x00` (`unreachable`) as its trap and slack byte.
+Five `wasm32` targets (eight profiles) and five `wasm64` targets (six profiles) are defined. Every profile caps a project image at `1,048,576` bytes (1 MiB, matching `MAX_IMAGE_BYTES`) and uses `0x00` (`unreachable`) as its trap and slack byte.
 
 | Target | Profile / ABI | Max slot bytes | SIMD (`v128`) | Threads (`0xfe`) | Imports | Memory ceiling | Fixture |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `wasm32-core` | `zerolang-wasm32-leaf-v1` | 256 | no | no | none | 1 page (64 KiB), explicit `max`, no `memory.grow` | none |
-| `wasm32-core` | `zerolang-wasm32-simd-v1` | 8192 | yes (`0xfd`) | no | none | 16 pages (1 MiB), explicit `max`, no `memory.grow` | none |
-| `wasm32-wasi` | `zerolang-wasm32-wasi-v1` | 8192 | yes (`0xfd`) | no | `wasi_snapshot_preview1` (18-function allowlist) | 256 pages (16 MiB), explicit `max` | read-only `/fixture` at fd 3 |
-| `wasm32-browser` | `zerolang-wasm32-browser-v1` | 8192 | yes (`0xfd`) | no | none (all WASI imports refused) | 256 pages (16 MiB), explicit `max`, no `memory.grow` | none |
-| `wasm32-browser` | `zerolang-wasm32-kernel-v1` | 8192 | yes (`0xfd`) | no | optional unshared `env.memory` (`0x01`), all WASI/other imports refused; strict kernel policy (no `start`, active data, mutable globals, or unproved trapping scalar ops) | 65,536 pages (4 GiB), explicit `max`, no `memory.grow` | none |
-| `wasm32-core-threads` | `zerolang-wasm32-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`) | 16 pages (1 MiB), explicit `max`, shared or unshared, no `memory.grow` | none |
-| `wasm32-browser-threads` | `zerolang-wasm32-browser-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`), all WASI refused | 256 pages (16 MiB), explicit `max`, shared (`0x03`) required, no `memory.grow` | none |
-| `wasm32-browser-threads` | `zerolang-wasm32-kernel-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`), all WASI/other imports refused; strict kernel policy (no `start`, active data, mutable globals, or unproved trapping scalar ops) | 65,536 pages (4 GiB), explicit `max`, shared (`0x03`) required, no `memory.grow` | none |
-| `wasm64-core` | `zerolang-wasm64-leaf-v1` | 256 | no | no | none | 1 page (64 KiB), `memory64` explicit `max`, no `memory.grow` | none |
-| `wasm64-core` | `zerolang-wasm64-simd-v1` | 8192 | yes (`0xfd`) | no | none | 16 pages (1 MiB), `memory64` explicit `max`, no `memory.grow` | none |
-| `wasm64-browser` | `zerolang-wasm64-browser-v1` | 8192 | yes (`0xfd`) | no | none (all WASI imports refused) | 65,536 pages (4 GiB), `memory64` explicit `max`, no `memory.grow` | none |
-| `wasm64-core-threads` | `zerolang-wasm64-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x07`) | 16 pages (1 MiB), `memory64` explicit `max`, shared or unshared, no `memory.grow` | none |
-| `wasm64-browser-threads` | `zerolang-wasm64-browser-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x07`), all WASI refused | 65,536 pages (4 GiB), `memory64` explicit `max`, shared (`0x07`) required, no `memory.grow` | none |
+| `wasm32-core` | `zerolang-wasm32-leaf-v1` | 4096 | no | no | none | 1 page (64 KiB), explicit `max`, no `memory.grow` | none |
+| `wasm32-core` | `zerolang-wasm32-simd-v1` | 65536 | yes (`0xfd`) | no | none | 16 pages (1 MiB), explicit `max`, no `memory.grow` | none |
+| `wasm32-wasi` | `zerolang-wasm32-wasi-v1` | 65536 | yes (`0xfd`) | no | `wasi_snapshot_preview1` (22-function baseline + opt-in `--wasi-grant`) | 256 pages (16 MiB), explicit `max` | read-only `/fixture` at fd 3 |
+| `wasm32-browser` | `zerolang-wasm32-browser-v1` | 65536 | yes (`0xfd`) | no | none (all WASI imports refused) | 256 pages (16 MiB), explicit `max`, no `memory.grow` | none |
+| `wasm32-browser` | `zerolang-wasm32-kernel-v1` | 65536 | yes (`0xfd`) | no | optional unshared `env.memory` (`0x01`), all WASI/other imports refused; strict kernel policy (no `start`, active data, mutable globals, or unproved trapping scalar ops) | 65,536 pages (4 GiB), explicit `max`, no `memory.grow` | none |
+| `wasm32-core-threads` | `zerolang-wasm32-threads-v1` | 65536 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`) | 16 pages (1 MiB), explicit `max`, shared or unshared, no `memory.grow` | none |
+| `wasm32-browser-threads` | `zerolang-wasm32-browser-threads-v1` | 65536 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`), all WASI refused | 256 pages (16 MiB), explicit `max`, shared (`0x03`) required, no `memory.grow` | none |
+| `wasm32-browser-threads` | `zerolang-wasm32-kernel-threads-v1` | 65536 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`), all WASI/other imports refused; strict kernel policy (no `start`, active data, mutable globals, or unproved trapping scalar ops) | 65,536 pages (4 GiB), explicit `max`, shared (`0x03`) required, no `memory.grow` | none |
+| `wasm64-core` | `zerolang-wasm64-leaf-v1` | 4096 | no | no | none | 1 page (64 KiB), `memory64` explicit `max`, no `memory.grow` | none |
+| `wasm64-core` | `zerolang-wasm64-simd-v1` | 65536 | yes (`0xfd`) | no | none | 16 pages (1 MiB), `memory64` explicit `max`, no `memory.grow` | none |
+| `wasm64-wasi` | `zerolang-wasm64-wasi-v1` | 65536 | yes (`0xfd`) | no | `wasi_snapshot_preview1` (22-function baseline + opt-in `--wasi-grant`) | 65,536 pages (4 GiB), `memory64` explicit `max` | read-only `/fixture` at fd 3 |
+| `wasm64-browser` | `zerolang-wasm64-browser-v1` | 65536 | yes (`0xfd`) | no | none (all WASI imports refused) | 262,144 pages (16 GiB), `memory64` explicit `max`, no `memory.grow` | none |
+| `wasm64-core-threads` | `zerolang-wasm64-threads-v1` | 65536 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x07`) | 16 pages (1 MiB), `memory64` explicit `max`, shared or unshared, no `memory.grow` | none |
+| `wasm64-browser-threads` | `zerolang-wasm64-browser-threads-v1` | 65536 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x07`), all WASI refused | 262,144 pages (16 GiB), `memory64` explicit `max`, shared (`0x07`) required, no `memory.grow` | none |
 
 ### `wasm32-core`
 
 `wasm32-core` targets standalone computational functions and modules with zero host imports.
 
-- `zerolang-wasm32-leaf-v1` reserves a 256-byte fixed function slot, allows scalar WebAssembly 1.0 instructions (`i32`, `i64`, `f32`, `f64`), refuses `v128` SIMD instructions, caps value stack depth at 64, call depth at 16, and locals at 64, and allows side-effect class `pure`.
-- `zerolang-wasm32-simd-v1` reserves an 8,192-byte (8 KiB) fixed function slot, adds fixed-width 128-bit WebAssembly SIMD (`v128`, `0xfd` prefix), caps value stack depth at 256, call depth at 64, and locals at 256, and allows side-effect classes `pure`, `mem_write`, and `stateful_arena`.
+- `zerolang-wasm32-leaf-v1` allows function slots up to 4,096 bytes (4 KiB), allows scalar WebAssembly 1.0 instructions (`i32`, `i64`, `f32`, `f64`), refuses `v128` SIMD instructions, caps value stack depth at 256, call depth at 64, control nesting at 1,024, and locals at 256, and allows side-effect class `pure`.
+- `zerolang-wasm32-simd-v1` allows function slots up to 65,536 bytes (64 KiB), adds fixed-width 128-bit WebAssembly SIMD (`v128`, `0xfd` prefix), caps value stack depth at 1,024, call depth at 256, control nesting at 1,024, and locals at 1,024, and allows side-effect classes `pure`, `mem_write`, and `stateful_arena`.
 
-### `wasm32-wasi`
+### `wasm32-wasi` and `wasm64-wasi`
 
-`wasm32-wasi` targets CLI and data-processing modules running under WASI preview1 (`wasi_snapshot_preview1`).
+`wasm32-wasi` and `wasm64-wasi` target CLI and data-processing modules running under WASI preview1 (`wasi_snapshot_preview1`).
 
-- Every import must be a function import from module `wasi_snapshot_preview1` whose name is in the 18-function allowlist in Section 4 and whose declared WebAssembly type matches the exact WASI preview1 signature.
-- Imports from any other module (including `wasi_unstable` and `wasi:*`) and all non-function imports are refused.
-- A read-only fixture directory is preopened at file descriptor `3` under the path `/fixture`. No other directory is preopened.
-- Linear memory must declare an explicit `max` limit at or below 256 pages (16 MiB).
+- Every import must be a function import from module `wasi_snapshot_preview1` whose name is in the 22-function baseline allowlist in Section 4 (or in the opt-in capability tier enabled by `--wasi-grant fs-write` / `--wasi-grant poll`) and whose declared WebAssembly type matches the exact WASI preview1 signature.
+- Imports from any other module (including `wasi_unstable` and `wasi:*`) and all non-function imports are refused. Passing `--wasi-grant` on a non-WASI profile or unprofiled check is refused fail-closed with `wasi-grant-disallowed`.
+- A read-only fixture directory is preopened at file descriptor `3` under the path `/fixture`. No other directory is preopened unless `--wasi-grant fs-write` is explicitly supplied.
+- `wasm32-wasi` caps linear memory at 256 pages (16 MiB); `wasm64-wasi` uses Memory64 (`limits.flags = 0x05`) capped at 65,536 pages (4 GiB, keeping all addresses within the 32-bit WASI preview1 pointer space).
 
 ### `wasm32-browser`
 
 `wasm32-browser` targets browser-embeddable modules with zero WASI dependency and bounded linear memory.
 
 - Every WASI import (`wasi_snapshot_preview1`, `wasi_unstable`, or any `wasi:*` module) is refused with `wasi-import-disallowed`.
-- All other imports are refused by default with `import-not-allowed`. Modules communicate through exported functions and linear memory unless an operator explicitly supplies an attested `zerolang-wasm-host-imports-v1` manifest via `--host-imports-file <path>` declaring four independent effect axes (`memory_effect`, `global_effect`, `table_effect`, `reentry`) plus `declared_spans` for every host function. Verifier checks every declared buffer span at both direct `call` and `call_indirect`, refuses `table_effect: "write"` when `call_indirect` requires immutable tables, refuses `reentry: "may_reenter"`, records `hostImportAssumptions` in the verification report, and wraps runtime callbacks via `wrapBoundedBrowserHostCallback` so host code receives only isolated copies of its declared spans.
+- All other imports are refused by default with `import-not-allowed`. Modules communicate through exported functions and linear memory unless an operator explicitly supplies an attested `zerolang-wasm-host-imports-v1` manifest via `--host-imports-file <path>` declaring four independent effect axes (`memory_effect`, `global_effect`, `table_effect`, `reentry`) plus `declared_spans` for every host function. Verifier checks every declared buffer span at both direct `call` and `call_indirect`, refuses `table_effect: "write"` when `call_indirect` requires immutable tables, refuses `reentry: "may_reenter"`, records `hostImportAssumptions` in the verification report, and wraps runtime callbacks via `wrapBoundedBrowserHostCallback` so host code receives only isolated copies of its declared spans and passes `externref` handles opaquely without allowing memory dereference (`opaque-ref-memory-access`).
 - Linear memory must declare an explicit `max` limit (`limits.flags = 0x01`) with `0 <= min <= max <= 256` pages (16 MiB). `memory.grow` is refused by default, and may be enabled with `--allow-bounded-memory-grow` when every growth delta and cumulative growth across callees and `start` is statically proved within `max - min` (never inside loops).
 
-### `wasm64-core` and `wasm64-browser`
+### `wasm64-core`, `wasm64-wasi`, and `wasm64-browser`
 
-`wasm64-core` and `wasm64-browser` mirror `wasm32-core` and `wasm32-browser` with 64-bit WebAssembly Memory64 linear memory (`limits.flags = 0x05`, unsigned 64-bit LEB128 limits and `memarg` offsets, `i64` addresses on scalar/SIMD loads and stores, `memory.size`, `memory.grow`, active data segment offsets, and bulk memory operations `memory.fill` `[i64, i32, i64]`, `memory.copy` `[i64, i64, i64]`, and `memory.init` `[i64, i32, i32]`).
+`wasm64-core`, `wasm64-wasi`, and `wasm64-browser` mirror `wasm32-core`, `wasm32-wasi`, and `wasm32-browser` with 64-bit WebAssembly Memory64 linear memory (`limits.flags = 0x05`, unsigned 64-bit LEB128 limits and `memarg` offsets, `i64` addresses on scalar/SIMD loads and stores, `memory.size`, `memory.grow`, active data segment offsets, and bulk memory operations `memory.fill` `[i64, i32, i64]`, `memory.copy` `[i64, i64, i64]`, and `memory.init` `[i64, i32, i32]`).
 
-- `wasm64-browser` caps linear memory at 65,536 pages (4 GiB) and refuses all host and WASI imports; `memory.grow` is refused by default and opt-in bounded via `--allow-bounded-memory-grow` (always refused on leaf profiles and all shared/threads profiles).
-- `wasm64-wasi` is not defined because WASI preview1 is a 32-bit pointer ABI.
+- `wasm64-wasi` caps Memory64 linear memory at 65,536 pages (4 GiB) and enforces canonical 32-bit WASI preview1 (`wasi_snapshot_preview1`) import signatures with 32-bit non-wrapping pointer bounds checks.
+- `wasm64-browser` caps linear memory at 262,144 pages (16 GiB, matching V8 `kV8MaxWasmMemory64Pages` and SpiderMonkey `MaxMemory64PagesValidation`) and refuses all host and WASI imports unless attested via `--host-imports-file`; `memory.grow` is refused by default and opt-in bounded via `--allow-bounded-memory-grow` (always refused on leaf profiles and all shared/threads profiles).
 - Tables remain 32-bit (`table64` flags `0x04`/`0x05` on tables are refused).
 
 ## 3. Fixed-size function slots and padded LEB128 sizes
@@ -101,9 +102,9 @@ offset C-1      : closing 0x0b (end) opcode
 - Any non-`0x00` byte in slack is refused as `outside-span-changed`. A missing `0x0b` at offset `C - 1` is refused as `slot-missing-end`. A 5-byte size header that does not equal `C` is refused as `slot-size-mismatch`.
 - In a standalone raw range outside a `.wasm` container, unused bytes from `used_length` to `capacity` are all `0x00` (`unreachable`).
 
-## 4. `wasm32-wasi` 18-function preview1 allowlist
+## 4. `wasm32-wasi` / `wasm64-wasi` 22-function baseline preview1 allowlist
 
-`wasm32-wasi` imports are limited to the following 18 functions from module `wasi_snapshot_preview1`. Every function must match its declared parameter and result types exactly.
+`wasm32-wasi` and `wasm64-wasi` baseline imports are limited to the following 22 functions from module `wasi_snapshot_preview1`. Every function must match its declared parameter and result types exactly.
 
 | # | Function | Parameters | Results | Category | Policy |
 | --- | --- | --- | --- | --- | --- |
@@ -111,32 +112,36 @@ offset C-1      : closing 0x0b (end) opcode
 | 2 | `args_sizes_get` | `i32, i32` | `i32` | `args` | query CLI argument sizes |
 | 3 | `environ_get` | `i32, i32` | `i32` | `environ` | read empty environment |
 | 4 | `environ_sizes_get` | `i32, i32` | `i32` | `environ` | query empty environment sizes |
-| 5 | `clock_time_get` | `i32, i64, i32` | `i32` | `clock` | read monotonic or realtime clock |
-| 6 | `fd_close` | `i32` | `i32` | `fd` | close open descriptor |
-| 7 | `fd_fdstat_get` | `i32, i32` | `i32` | `fd` | inspect descriptor type and rights |
-| 8 | `fd_filestat_get` | `i32, i32` | `i32` | `fd` | inspect file size and metadata |
-| 9 | `fd_prestat_get` | `i32, i32` | `i32` | `fd` | query preopen table (fd 3 is `/fixture`) |
-| 10 | `fd_prestat_dir_name` | `i32, i32, i32` | `i32` | `fd` | read preopen path (`/fixture`) |
-| 11 | `fd_read` | `i32, i32, i32, i32` | `i32` | `fd` | read stdin (fd 0) or open `/fixture` file |
-| 12 | `fd_readdir` | `i32, i32, i32, i64, i32` | `i32` | `fd` | list directory entries under `/fixture` |
-| 13 | `fd_seek` | `i32, i64, i32, i32` | `i32` | `fd` | seek inside open `/fixture` file |
-| 14 | `fd_write` | `i32, i32, i32, i32` | `i32` | `fd` | write stdout (fd 1) or stderr (fd 2) only |
-| 15 | `path_filestat_get` | `i32, i32, i32, i32, i32` | `i32` | `path` | stat path beneath `/fixture` |
-| 16 | `path_open` | `i32, i32, i32, i32, i32, i64, i64, i32, i32` | `i32` | `path` | open file or directory read-only under `/fixture` |
-| 17 | `proc_exit` | `i32` | none | `proc` | terminate module with exit status |
-| 18 | `random_get` | `i32, i32` | `i32` | `random` | fill buffer from bounded entropy source |
+| 5 | `clock_res_get` | `i32, i32` | `i32` | `clock` | query clock resolution |
+| 6 | `clock_time_get` | `i32, i64, i32` | `i32` | `clock` | read monotonic or realtime clock |
+| 7 | `fd_close` | `i32` | `i32` | `fd` | close open descriptor |
+| 8 | `fd_fdstat_get` | `i32, i32` | `i32` | `fd` | inspect descriptor type and rights |
+| 9 | `fd_filestat_get` | `i32, i32` | `i32` | `fd` | inspect file size and metadata |
+| 10 | `fd_pread` | `i32, i32, i32, i64, i32` | `i32` | `fd` | read open `/fixture` file at offset without moving cursor |
+| 11 | `fd_prestat_get` | `i32, i32` | `i32` | `fd` | query preopen table (fd 3 is `/fixture`) |
+| 12 | `fd_prestat_dir_name` | `i32, i32, i32` | `i32` | `fd` | read preopen path (`/fixture`) |
+| 13 | `fd_read` | `i32, i32, i32, i32` | `i32` | `fd` | read stdin (fd 0) or open `/fixture` file |
+| 14 | `fd_readdir` | `i32, i32, i32, i64, i32` | `i32` | `fd` | list directory entries under `/fixture` |
+| 15 | `fd_seek` | `i32, i64, i32, i32` | `i32` | `fd` | seek inside open `/fixture` file |
+| 16 | `fd_tell` | `i32, i32` | `i32` | `fd` | read current offset of open `/fixture` file |
+| 17 | `fd_write` | `i32, i32, i32, i32` | `i32` | `fd` | write stdout (fd 1) or stderr (fd 2) only |
+| 18 | `path_filestat_get` | `i32, i32, i32, i32, i32` | `i32` | `path` | stat path beneath `/fixture` |
+| 19 | `path_open` | `i32, i32, i32, i32, i32, i64, i64, i32, i32` | `i32` | `path` | open file or directory read-only under `/fixture` |
+| 20 | `proc_exit` | `i32` | none | `proc` | terminate module with exit status |
+| 21 | `random_get` | `i32, i32` | `i32` | `random` | fill buffer from bounded entropy source |
+| 22 | `sched_yield` | none | `i32` | `proc` | cooperative no-op yield |
 
 ### Read-only `/fixture` enforcement
 
 - File descriptors `0`, `1`, and `2` map to `stdin`, `stdout`, and `stderr`. File descriptor `3` is the single preopened directory `/fixture` with read-only rights when `--fixture-dir` is granted.
 - `fd_write` is permitted only on fd `1` and fd `2`. Writing to fd `3` or any descriptor opened beneath `/fixture` fails with `EBADF` or `EROFS`.
 - `path_open` refuses `O_CREAT`, `O_TRUNC`, any write right in `fs_rights_base` or `fs_rights_inheriting`, absolute paths, `..` traversal outside `/fixture`, and symbolic links in any component beneath `/fixture`.
-- In `zero trace --wasm`, modules importing from `wasi_snapshot_preview1` are bound only to the exact allowlisted functions they declare, plus deterministic `sched_yield` (no-op returning `0`) and `poll_oneoff` (capped at 64 subscriptions for virtual clock timeouts and in-memory fd readiness) so standard WASI runtimes such as Go (`GOOS=wasip1 GOARCH=wasm`) trace without widening the verifier's 18-function `wasm32-wasi` allowlist or 1 MiB module cap. For WASI reactor modules exporting `_initialize: () -> ()` (and no `_start`), `zero trace` invokes `_initialize` once after instantiation before tracing another export. `proc_exit(code)` ends execution cleanly with `status: "exited"` and an additive `wasi` summary object (`exited`, `exitCode`, `stdoutHex`, `stderrHex`, `stdoutTruncated`, `stderrTruncated`, `fixtureGranted`, `importedFunctions`). `random_get` uses host CSPRNG unless `--wasi-test-seed` is explicitly passed for deterministic tests.
-- Opt-in capability grants in `zero trace --wasm` (`--wasi-grant fs-write`, `--wasi-grant poll`, and `--output-dir <dir>` requiring `--wasi-grant fs-write`):
-  - `fs-write` preopens an isolated writable virtual `/output` directory at fd `4` (capped at 64 MiB total bytes, 256 inodes, and depth 32) and unlocks `fd_filestat_set_size`, `fd_sync`, `fd_datasync`, `path_create_directory`, `path_unlink_file`, `path_remove_directory`, and `path_rename` strictly inside `/output`. `/fixture` (fd `3`) remains immutable read-only (`EROFS` on any mutation). When `--output-dir <dir>` is supplied, the bounded `/output` tree is exported after clean completion via descriptor-relative Linux `/proc/self/fd` `O_CREAT | O_EXCL | O_NOFOLLOW` opens (refusing symlink roots and colliding files fail-closed).
-  - `poll` explicitly grants `poll_oneoff` (capped at 64 subscriptions) for strict WASI hosts and records `"poll"` in `wasi.grants`.
-  - When opt-in grants are active, the additive `wasi` summary records `outputGranted`, `outputBytesWritten`, `outputInodesCreated`, and `grants`.
-- All other mutating filesystem calls (`path_symlink`, `path_link`, `fd_pwrite`, `fd_allocate`, `fd_filestat_set_times`, `fd_fdstat_set_flags`, `fd_fdstat_set_rights`, `fd_renumber`), socket calls (`sock_*`), and signal calls (`proc_raise`) remain excluded and refused at import validation; `sched_yield` and `poll_oneoff` remain excluded from the `wasm32-wasi` verifier allowlist.
+- In `zero trace --wasm`, modules importing from `wasi_snapshot_preview1` are bound only to the exact allowlisted functions they declare, plus deterministic `poll_oneoff` (capped at 64 subscriptions for virtual clock timeouts and in-memory fd readiness) so standard WASI runtimes such as Go (`GOOS=wasip1 GOARCH=wasm`) trace without widening the verifier's baseline allowlist or 1 MiB module cap. For WASI reactor modules exporting `_initialize: () -> ()` (and no `_start`), `zero trace` invokes `_initialize` once after instantiation before tracing another export. `proc_exit(code)` ends execution cleanly with `status: "exited"` and an additive `wasi` summary object (`exited`, `exitCode`, `stdoutHex`, `stderrHex`, `stdoutTruncated`, `stderrTruncated`, `fixtureGranted`, `importedFunctions`). `random_get` uses host CSPRNG unless `--wasi-test-seed` is explicitly passed for deterministic tests.
+- Opt-in capability grants in `zero validate-wasm`, `zero verify-wasm-leaf`, and `zero trace --wasm` (`--wasi-grant fs-write`, `--wasi-grant poll`, and `--output-dir <dir>` requiring `--wasi-grant fs-write` in `trace`):
+  - `fs-write` admits `fd_filestat_set_size`, `fd_sync`, `fd_datasync`, `path_create_directory`, `path_unlink_file`, `path_remove_directory`, and `path_rename` in validation/verification (with linear-memory sub-region checks and `wasiGrants` recorded in the verification report) and preopens an isolated writable virtual `/output` directory at fd `4` (capped at 64 MiB total bytes, 256 inodes, and depth 32) in `trace`. `/fixture` (fd `3`) remains immutable read-only (`EROFS` on any mutation). When `--output-dir <dir>` is supplied, the bounded `/output` tree is exported after clean completion via descriptor-relative Linux `/proc/self/fd` `O_CREAT | O_EXCL | O_NOFOLLOW` opens (refusing symlink roots and colliding files fail-closed).
+  - `poll` explicitly grants `poll_oneoff` (capped at 64 subscriptions in `trace`, verified for subscription/event/nevents memory bounds in `verify-wasm-leaf`) and records `"poll"` in `wasiGrants` / `wasi.grants`.
+  - When opt-in grants are active in `trace`, the additive `wasi` summary records `outputGranted`, `outputBytesWritten`, `outputInodesCreated`, and `grants`.
+- All other mutating filesystem calls (`path_symlink`, `path_link`, `fd_pwrite`, `fd_allocate`, `fd_filestat_set_times`, `fd_fdstat_set_flags`, `fd_fdstat_set_rights`, `fd_renumber`), socket calls (`sock_*`), and signal calls (`proc_raise`) remain excluded and refused at import validation; `poll_oneoff` remains refused without `--wasi-grant poll`.
 
 ## 5. Memory, safety, and resource bounds
 

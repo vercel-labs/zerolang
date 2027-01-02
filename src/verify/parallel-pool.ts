@@ -311,6 +311,7 @@ export function runParallelAuthoredRanges( // scriptc-allow SC6107
       ',"entryVa":' + String(t.entryVa) +
       ',"allowedOffsets":' + JSON.stringify(t.allowedOffsets) +
       ',"callees":' + JSON.stringify(t.callees) +
+      (t.verifiedFormKeys !== undefined ? ',"verifiedFormKeys":' + JSON.stringify(t.verifiedFormKeys) : "") +
       ',"contract":' + JSON.stringify(t.contract) + "}",
     );
   }

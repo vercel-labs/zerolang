@@ -57,8 +57,8 @@ function normalizeArch(raw: string | null): AnatomyArch | null {
   if (raw === "aarch64" || raw === "arm64" || raw === "linux-aarch64") return "aarch64";
   if (raw === "wasm32-threads" || raw === "wasm32-core-threads" || raw === "wasm32-browser-threads") return "wasm32-threads";
   if (raw === "wasm64-threads" || raw === "wasm64-core-threads" || raw === "wasm64-browser-threads") return "wasm64-threads";
-  if (raw === "wasm32" || raw === "wasm" || raw === "wasm32-browser" || raw === "wasm32-core") return "wasm32";
-  if (raw === "wasm64" || raw === "wasm64-core" || raw === "wasm64-browser") return "wasm64";
+  if (raw === "wasm32" || raw === "wasm" || raw === "wasm32-browser" || raw === "wasm32-core" || raw === "wasm32-wasi") return "wasm32";
+  if (raw === "wasm64" || raw === "wasm64-core" || raw === "wasm64-wasi" || raw === "wasm64-browser") return "wasm64";
   return null;
 }
 

@@ -28,10 +28,10 @@ export const NATIVE_PATCH_MANIFEST_SCHEMA = "zerolang-native-patch-manifest-v1";
 export const NATIVE_PATCH_CHECK_SCHEMA = "zerolang-native-patch-check-v1";
 export const NATIVE_PATCH_RECEIPT_SCHEMA = "zerolang-native-patch-receipt-v1";
 
-export const MAX_NATIVE_PATCH_MANIFEST_BYTES = 1_048_576;
+export const MAX_NATIVE_PATCH_MANIFEST_BYTES = 2_097_152;
 export const MAX_NATIVE_PATCH_SPLICES = 256;
 export const MAX_NATIVE_PATCH_APPEND_PAGES = 4;
-export const MAX_NATIVE_PATCH_SPLICE_BYTES = 65_536;
+export const MAX_NATIVE_PATCH_SPLICE_BYTES = 131_072;
 export const MAX_NATIVE_PATCH_APPEND_BYTES = 262_144;
 export const MAX_EH_FRAME_SCAN_RECORDS = 262_144;
 
@@ -52,7 +52,11 @@ export type NativePatchAppendPage = {
 export type NativePatchBufferContractKind =
   | "buf-len-to-u64"
   | "bytes-slice-to-u64"
-  | "string-to-u64";
+  | "string-to-u64"
+  | "mut-buf-len-to-u64"
+  | "two-buf-len-to-u64"
+  | "copy-buf-len-to-u64"
+  | "three-buf-len-to-u64";
 
 export type NativePatchArgContract =
   | { kind: "opaque-ints" }
@@ -73,12 +77,13 @@ export type NativePatchClobberAssumption = {
 };
 
 export type NativePatchStructBoundAccess = "read" | "read_write";
+export type NativePatchStructAlign = 1 | 2 | 4 | 8 | 16 | 32 | 64;
 
 export type NativePatchStructBoundParam = {
   reg: string;
   size: number;
   access: NativePatchStructBoundAccess;
-  align?: 1 | 2 | 4 | 8 | 16;
+  align?: NativePatchStructAlign;
 };
 
 export type NativePatchStructBounds = {
@@ -145,6 +150,10 @@ export type EhFrameFdeInspection =
       cfaLength: number;
       cfaBytes: number[];
       allNop: boolean;
+      cieCodeAlignFactor: number;
+      cieDataAlignFactor: number;
+      cieReturnAddressReg: number;
+      cieInitialInstructions: number[];
     }
   | { ok: false; code: string; message: string };
 
@@ -314,7 +323,15 @@ const STRUCT_BOUNDS_KEYS: readonly string[] = ["params", "justification"];
 const STRUCT_BOUND_PARAM_KEYS: readonly string[] = ["reg", "size", "access", "align"];
 
 export function isBufferContractKind(raw: string): raw is NativePatchBufferContractKind {
-  return raw === "buf-len-to-u64" || raw === "bytes-slice-to-u64" || raw === "string-to-u64";
+  return (
+    raw === "buf-len-to-u64" ||
+    raw === "bytes-slice-to-u64" ||
+    raw === "string-to-u64" ||
+    raw === "mut-buf-len-to-u64" ||
+    raw === "two-buf-len-to-u64" ||
+    raw === "copy-buf-len-to-u64" ||
+    raw === "three-buf-len-to-u64"
+  );
 }
 
 /** Validates an explicit CLI or manifest argument contract; buffer contracts require justification. */
@@ -336,7 +353,7 @@ export function validateArgContract(
     return {
       ok: false,
       code: "unsupported-arg-contract",
-      message: `unsupported arg_contract kind "${kind}" (expected "opaque-ints", "buf-len-to-u64", "bytes-slice-to-u64", or "string-to-u64")`,
+      message: `unsupported arg_contract kind "${kind}" (expected "opaque-ints", "buf-len-to-u64", "bytes-slice-to-u64", "string-to-u64", "mut-buf-len-to-u64", "two-buf-len-to-u64", "copy-buf-len-to-u64", or "three-buf-len-to-u64")`,
     };
   }
   const trimmed = justification === null ? "" : justification.trim();
@@ -558,11 +575,22 @@ export function parseNativePatchManifestJson(text: string): NativePatchManifestP
           `struct_bounds.params[${String(i)}] requires valid reg, size, and access ("read" | "read_write")`,
         );
       }
-      let align: 1 | 2 | 4 | 8 | 16 = 1;
+      let align: NativePatchStructAlign = 1;
       if (alignRaw !== null) {
         const alignNum = asSafeInt(alignRaw);
-        if (alignNum !== 1 && alignNum !== 2 && alignNum !== 4 && alignNum !== 8 && alignNum !== 16) {
-          return fail("struct-bounds-invalid", `struct_bounds.params[${String(i)}].align must be 1, 2, 4, 8, or 16`);
+        if (
+          alignNum !== 1 &&
+          alignNum !== 2 &&
+          alignNum !== 4 &&
+          alignNum !== 8 &&
+          alignNum !== 16 &&
+          alignNum !== 32 &&
+          alignNum !== 64
+        ) {
+          return fail(
+            "struct-bounds-invalid",
+            `struct_bounds.params[${String(i)}].align must be 1, 2, 4, 8, 16, 32, or 64`,
+          );
         }
         align = alignNum;
       }
@@ -1177,6 +1205,10 @@ type CieMeta = {
   fdeEncoding: number;
   lsdaEncoding: number;
   hasAugData: boolean;
+  codeAlignFactor: number;
+  dataAlignFactor: number;
+  returnAddressReg: number;
+  initialInstructions: number[];
 };
 
 type FindEhFrameResult =
@@ -1448,16 +1480,19 @@ export function inspectEhFrameFdeForTarget(
         return { ok: false, code: "eh-frame-malformed", message: `bad CIE data alignment at offset ${String(recStart)}` };
       }
       cur = dataAlign.next;
+      let returnAddressReg = 0;
       if (version === 1) {
         if (cur >= recEnd) {
           return { ok: false, code: "eh-frame-malformed", message: `truncated CIE ret reg at offset ${String(recStart)}` };
         }
+        returnAddressReg = elfBytes[cur] as number;
         cur += 1;
       } else {
         const retReg = readUleb128(elfBytes, cur, recEnd);
         if (retReg === null) {
           return { ok: false, code: "eh-frame-malformed", message: `bad CIE ret reg at offset ${String(recStart)}` };
         }
+        returnAddressReg = retReg.value;
         cur = retReg.next;
       }
 
@@ -1498,8 +1533,21 @@ export function inspectEhFrameFdeForTarget(
             return { ok: false, code: "eh-frame-unsupported", message: `unsupported CIE augmentation '${ch}'` };
           }
         }
+        cur = aEnd;
       }
-      cieMap.set(recStart, { fdeEncoding, lsdaEncoding, hasAugData });
+      const initialInstructions: number[] = [];
+      for (let k = cur; k < recEnd; k++) {
+        initialInstructions.push(elfBytes[k] as number);
+      }
+      cieMap.set(recStart, {
+        fdeEncoding,
+        lsdaEncoding,
+        hasAugData,
+        codeAlignFactor: codeAlign.value,
+        dataAlignFactor: dataAlign.value,
+        returnAddressReg,
+        initialInstructions,
+      });
     } else {
       // FDE record: cieId is offset backwards from `bodyStart` to the CIE start.
       const cieOffset = bodyStart - cieId;
@@ -1571,6 +1619,10 @@ export function inspectEhFrameFdeForTarget(
                 cfaLength,
                 cfaBytes,
                 allNop,
+                cieCodeAlignFactor: cie.codeAlignFactor,
+                cieDataAlignFactor: cie.dataAlignFactor,
+                cieReturnAddressReg: cie.returnAddressReg,
+                cieInitialInstructions: cie.initialInstructions,
               };
             }
           }

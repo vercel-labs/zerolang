@@ -804,7 +804,7 @@ test("packDarwinArm64PortableMachO validates codeSigIdentifier bounds and reject
     assert.equal(red.ok, true);
   }
 
-  for (const badId of ["", "zero\0evil", "zero\nnewline", "zero\x7fdel", "a".repeat(16)]) {
+  for (const badId of ["", "zero\0evil", "zero\nnewline", "zero\x7fdel", "a".repeat(256)]) {
     const r = packDarwinArm64PortableMachO({
       coreBytes: core,
       allowedHostSlots: slots,

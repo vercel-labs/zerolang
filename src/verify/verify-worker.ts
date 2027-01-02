@@ -141,7 +141,23 @@ function runAuthoredRangesTask(data: VerifyWorkerData): void {
           if (s !== null) callees.push(s);
         }
       }
-      callTargets.push({ rangeId, entryVa, allowedOffsets, contract: validated.value, callees });
+      const fkArr = asArr(objGet(tObj, "verifiedFormKeys"));
+      let verifiedFormKeys: string[] | undefined = undefined;
+      if (fkArr !== null) {
+        verifiedFormKeys = [];
+        for (let k = 0; k < fkArr.length; k++) {
+          const s = asString(fkArr[k]!);
+          if (s !== null) verifiedFormKeys.push(s);
+        }
+      }
+      callTargets.push({
+        rangeId,
+        entryVa,
+        allowedOffsets,
+        contract: validated.value,
+        callees,
+        ...(verifiedFormKeys !== undefined ? { verifiedFormKeys } : {}),
+      });
     }
   }
 

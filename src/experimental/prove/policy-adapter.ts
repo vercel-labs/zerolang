@@ -47,6 +47,7 @@ import {
   extractProofSubject,
   parseAssumptionLedgerFromReceipt,
   parseAssumedCalleesFromReceipt,
+  parseCallerPremisesFromReceipt,
   parseCrosscheckFromReceipt,
   parseNativeAbiAndBindingsFromReceipt,
   parseSideChannelFromReceipt,
@@ -542,6 +543,10 @@ export function receiptToAssuranceInput(
   if (!assumedCalleesRes.ok) {
     return { ok: false, code: "receipt-invalid-callees", message: assumedCalleesRes.message };
   }
+  const callerPremisesRes = parseCallerPremisesFromReceipt(root);
+  if (!callerPremisesRes.ok) {
+    return { ok: false, code: "receipt-invalid-caller-premises", message: callerPremisesRes.message };
+  }
   const ledgerRes = parseAssumptionLedgerFromReceipt(root);
   if (!ledgerRes.ok) {
     return { ok: false, code: "receipt-invalid-assumptions", message: ledgerRes.message };
@@ -611,6 +616,7 @@ export function receiptToAssuranceInput(
       path_coverage: pathCoverage,
       threads: threadsSeal,
       assumed_callees: assumedCalleesRes.callees,
+      caller_premises: callerPremisesRes.premises,
       assumption_ledger: ledgerRes.ledger,
       solver_provenance: solverProvenance,
       secondary_solver: parsedCc.secondarySolver,
@@ -860,6 +866,8 @@ export function receiptToAssuranceInput(
       if (!entry.attested) {
         if (entry.id === "wasm_host_jit_erasure_unverified") {
           addUniquePremise(premises, "wasm_host_jit_unverified");
+        } else if (entry.id === "caller_requires_unverified") {
+          addUniquePremise(premises, "waived");
         } else if (KNOWN_PREMISES.has(entry.id)) {
           addUniquePremise(premises, entry.id as AssurancePremiseFlag);
         } else {
@@ -876,7 +884,8 @@ export function receiptToAssuranceInput(
   const assumedCallees = asArr(objGet(root, "assumed_callees"));
   if (
     verdict === "CONDITIONAL_PROVED" ||
-    (assumedCallees !== null && assumedCallees.length > 0)
+    (assumedCallees !== null && assumedCallees.length > 0) ||
+    (callerPremisesRes.premises !== null && callerPremisesRes.premises.length > 0)
   ) {
     addUniquePremise(premises, "waived");
   }

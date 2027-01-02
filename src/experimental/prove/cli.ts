@@ -233,7 +233,14 @@ import {
 } from "../../foreign/macho-symbols.ts";
 import { archById, type ArchDescriptor } from "../../arch/descriptor.ts";
 import { defaultProfileForArch } from "../../arch/dispatch.ts";
-import { defaultForeignProveBindings, foreignAbiSpecFor, isForeignAbiId, resolveForeignAbiContext, type ForeignProveDefaults } from "../../foreign/abi.ts";
+import {
+  defaultForeignProveBindings,
+  foreignAbiSpecFor,
+  isForeignAbiId,
+  isGuestExecForeignSignature,
+  resolveForeignAbiContext,
+  type ForeignProveDefaults,
+} from "../../foreign/abi.ts";
 import { writeBytesAtomic } from "../../foreign/native-patch-apply.ts";
 import { verifyFramelessLeafReplacement } from "../../foreign/native-patch-check.ts";
 import {
@@ -345,7 +352,7 @@ function isPureElemStepExpr(e: SpecExpr): boolean {
     case "trunc":
       return isPureElemStepExpr(e.x);
     case "bin":
-      if (e.binOp === "udiv" || e.binOp === "urem") return false;
+      if (e.binOp === "udiv" || e.binOp === "urem" || e.binOp === "sdiv" || e.binOp === "srem") return false;
       return isPureElemStepExpr(e.a) && isPureElemStepExpr(e.b);
     case "cmp":
       return isPureElemStepExpr(e.a) && isPureElemStepExpr(e.b);
@@ -365,6 +372,7 @@ function isPureElemStepExpr(e: SpecExpr): boolean {
 
 function isAdditiveByteCountFold(f: SpecFold): boolean {
   if (f.elem !== "u8" || f.sort !== "u64") return false;
+  if (f.mem === "post" || f.count === null) return false;
   if (f.ptr2 !== undefined && f.ptr2 !== null) return false;
   if (f.init.op !== "lit" || f.init.sort !== "u64" || f.init.value.hi !== 0 || f.init.value.lo !== 0) return false;
   if (f.step.op !== "bin" || f.step.binOp !== "add") return false;
@@ -424,7 +432,10 @@ function calleeParamToCallerExpr(
   const bRes = resolveParamRegBindingForTarget(calleeSpec, calleeHints, paramName, targetArch);
   if (!bRes.ok) return bRes;
   if (cp.kind === "float") return { ok: false, message: `callee float parameter '${paramName}' is not yet supported in integer callee binding` };
-  const sort: "u8" | "u32" | "u64" = cp.kind === "ptr" ? "u64" : cp.sort;
+  if (cp.kind === "int" && cp.sort === "u128") {
+    return { ok: false, message: `callee u128 parameter '${paramName}' is not yet supported in integer callee binding` };
+  }
+  const sort: "u8" | "u16" | "u32" | "u64" = cp.kind === "ptr" ? "u64" : (cp.sort as "u8" | "u16" | "u32" | "u64");
   const isArm64 = targetArch === "linux-aarch64";
   const canonBase = (r: string): string | null => (isArm64 ? canonicalArm64RegBase(r) : canonicalX64RegBase(r));
   if (bRes.minusReg !== null) {
@@ -2012,7 +2023,8 @@ function proveVerifiedCallee(
   }
 
   const pName = callerFold.ptr;
-  const lenName = callerFold.count;
+  const lenName = callerFold.count as string;
+  const cCountName = cFold.count as string;
   const fName = callerFold.name;
   const ptrArgReg: SpecExpr = { op: "reg", name: abi.ptrReg, sort: "u64" };
   const lenArgReg: SpecExpr = { op: "reg", name: abi.lenReg, sort: "u64" };
@@ -2042,18 +2054,28 @@ function proveVerifiedCallee(
 
   const expectedInputBindings: CalleeExpectedInputBinding[] = [
     { calleeParam: cFold.ptr, expectedReg: abi.ptrReg, expectedMinusReg: null },
-    { calleeParam: cFold.count, expectedReg: abi.lenReg, expectedMinusReg: null },
+    { calleeParam: cCountName, expectedReg: abi.lenReg, expectedMinusReg: null },
   ];
 
+  // Hoare 1969 / Dafny: EVERY callee spec.requires[i] MUST be discharged at the caller site (fail closed if unliftable).
   for (let i = 0; i < cParsedSpec.spec.requires.length; i++) {
     const rq = cParsedSpec.spec.requires[i] as SpecExpr;
-    if (rq.op === "cmp" && rq.cmpOp === "eq" && rq.a.op === "param" && rq.b.op === "lit") {
-      const pNameRq = rq.a.name;
-      const exprRes = calleeParamToCallerExpr(cParsedSpec.spec, cHints, pNameRq, false, calleeTargetArch);
-      if (exprRes.ok && (rq.b.sort === "u8" || rq.b.sort === "u32" || rq.b.sort === "u64")) {
-        requires.push({ op: "cmp", cmpOp: "eq", a: exprRes.expr, b: rq.b });
-      }
+    const liftedRq = substCalleeParamsForCaller(rq, cParsedSpec.spec, cHints, false, calleeTargetArch);
+    if (!liftedRq.ok) {
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-unverified-callee",
+            message: `callee at ${String(target)} has unliftable requires[${String(i)}]: ${liftedRq.message}`,
+          }),
+        ),
+      };
     }
+    requires.push(liftedRq.expr);
   }
 
   const scalarBoundsRes = buildCalleeScalarBoundObligations(cParsedSpec.spec, cHints, calleeTargetArch);
@@ -2072,7 +2094,7 @@ function proveVerifiedCallee(
       op: "cmp",
       cmpOp: "eq",
       a: { op: "reg", name: abi.retReg, sort: "u64" },
-      b: { op: "fold_at", name: cFold.name, index: { op: "param", name: cFold.count } },
+      b: { op: "fold_at", name: cFold.name, index: { op: "param", name: cCountName } },
     });
     ensures.push({
       op: "cmp",
@@ -2121,7 +2143,7 @@ function proveVerifiedCallee(
       op: "cmp",
       cmpOp: "eq",
       a: calleeCurLoad,
-      b: { op: "bin", binOp: "add", a: calleePreLoad, b: { op: "fold_at", name: cFold.name, index: { op: "param", name: cFold.count } } },
+      b: { op: "bin", binOp: "add", a: calleePreLoad, b: { op: "fold_at", name: cFold.name, index: { op: "param", name: cCountName } } },
     });
     const callerStateFramePre: SpecExpr = { op: "frame_outside", ptr: stPtr, off: offPreRes.expr, len: lenPreRes.expr };
     const callerStateFramePost: SpecExpr = { op: "frame_outside", ptr: stPtr, off: offPostRes.expr, len: lenPostRes.expr };
@@ -3322,6 +3344,7 @@ type PreparedProve =
       peSymbol: PeSymbolProvenance | null;
       machoSymbol: MachOSymbolProvenance | null;
       assumedCallees: readonly AssumedCalleeReceipt[] | null;
+      callerPremises: readonly string[] | null;
     };
 
 function donePrep(result: ExperimentalResult): PreparedProve {
@@ -3875,10 +3898,15 @@ function prepareProve(
     fpModelFlag === null &&
     ((parsedSpec.spec.fpEnv !== undefined && parsedSpec.spec.fpEnv !== null) ||
       parsedSpec.spec.params.some((p) => p.kind === "float") ||
-      parsedSpec.spec.returns.some((r) => r.sort === "f32" || r.sort === "f64" || r.sort === "vec4f"))
+      parsedSpec.spec.returns.some((r) => r.sort === "f32" || r.sort === "f64" || r.sort === "vec4f" || r.sort === "vec2d") ||
+      parsedSpec.spec.folds.some((f) => f.elem === "f32le" || f.elem === "f64le"))
   ) {
     fpModel = "ieee";
   }
+  // Hoare 1969 / Dafny: contracted entrypoints with non-empty spec.requires carry an explicit caller premise
+  // and downgrade from unconditional PROVED to CONDITIONAL_PROVED at top-level ABI entrypoints.
+  const callerPremisesReceipt: readonly string[] | null =
+    contractText !== null && parsedSpec.spec.requires.length > 0 ? ["caller_spec_requires"] : null;
 
   let hints: ProofHints | null = null;
   let hintsSha256: string | null = null;
@@ -5523,6 +5551,7 @@ function prepareProve(
               sideChannelChecked: proofMode !== "functional" && hasSecrets,
               fpModel,
               callerDisjointnessAssumed,
+              hasContractRequires: callerPremisesReceipt !== null,
             }),
             calleeLedgerSink,
           ),
@@ -5532,6 +5561,7 @@ function prepareProve(
           ...(peSymbolProvenance !== null ? { pe_symbol: peSymbolProvenance } : {}),
           ...(machoSymbolProvenance !== null ? { macho_symbol: machoSymbolProvenance } : {}),
           ...(assumedCalleesReceipt !== null ? { assumed_callees: assumedCalleesReceipt } : {}),
+          ...(callerPremisesReceipt !== null ? { caller_premises: callerPremisesReceipt } : {}),
         }),
       ),
     );
@@ -5693,6 +5723,7 @@ function prepareProve(
     ownershipPartitionSha256: threadsReceipt?.ownership_partition_sha256 ?? null,
     relyGuaranteeSha256: threadsReceipt?.rely_guarantee_sha256 ?? null,
     assumptions: threadsReceipt?.assumptions ?? null,
+    callerPremises: callerPremisesReceipt,
   });
 
   if (cacheEnabled) {
@@ -5759,6 +5790,7 @@ function prepareProve(
                 sideChannelChecked: proofMode !== "functional" && hasSecrets,
                 fpModel,
                 callerDisjointnessAssumed,
+                hasContractRequires: callerPremisesReceipt !== null,
               }),
               calleeLedgerSink,
             ),
@@ -5770,6 +5802,7 @@ function prepareProve(
             ...(peSymbolProvenance !== null ? { pe_symbol: peSymbolProvenance } : {}),
             ...(machoSymbolProvenance !== null ? { macho_symbol: machoSymbolProvenance } : {}),
             ...(assumedCalleesReceipt !== null ? { assumed_callees: assumedCalleesReceipt } : {}),
+            ...(callerPremisesReceipt !== null ? { caller_premises: callerPremisesReceipt } : {}),
             ...(emitted.relaxedDivergencePlan !== undefined && emitted.relaxedDivergencePlan !== null
               ? {
                   relaxed_divergence: {
@@ -5799,6 +5832,7 @@ function prepareProve(
         sideChannelChecked: proofMode !== "functional" && hasSecrets,
         fpModel,
         callerDisjointnessAssumed,
+        hasContractRequires: callerPremisesReceipt !== null,
       }),
       calleeLedgerSink,
     ),
@@ -5856,6 +5890,7 @@ function prepareProve(
     peSymbol: peSymbolProvenance,
     machoSymbol: machoSymbolProvenance,
     assumedCallees: assumedCalleesReceipt,
+    callerPremises: callerPremisesReceipt,
   };
 }
 
@@ -5871,6 +5906,9 @@ function computeFinalVerdict(
     return "CONDITIONAL_PROVED";
   }
   if (prep.callerDisjointnessAssumed) {
+    return "CONDITIONAL_PROVED";
+  }
+  if (prep.callerPremises !== null && prep.callerPremises.length > 0) {
     return "CONDITIONAL_PROVED";
   }
   return prep.proofMode === "side-channel"
@@ -6029,6 +6067,7 @@ function formatProveBatch(
         path_coverage: resolvedPathCoverage,
         threads: prep.threadsReceipt !== null ? { ...prep.threadsReceipt } : null,
         assumed_callees: prep.assumedCallees,
+        caller_premises: prep.callerPremises,
         assumption_ledger: prep.assumptionLedger,
       })
     : null;
@@ -6090,6 +6129,7 @@ function formatProveBatch(
       ...(prep.peSymbol !== null ? { pe_symbol: prep.peSymbol } : {}),
       ...(prep.machoSymbol !== null ? { macho_symbol: prep.machoSymbol } : {}),
       ...(prep.assumedCallees !== null ? { assumed_callees: prep.assumedCallees } : {}),
+      ...(prep.callerPremises !== null ? { caller_premises: prep.callerPremises } : {}),
       ...(relaxedDivergence !== null ? { relaxed_divergence: relaxedDivergence.report } : {}),
     }),
   );
@@ -6397,6 +6437,14 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
     return equivErr(acValidated.code, acValidated.message);
   }
   const argContract = acValidated.contract;
+  if (argContract.kind !== "opaque-ints" && !isGuestExecForeignSignature(argContract.kind)) {
+    return equivErr(
+      "prove-equiv-unsupported-contract",
+      `arg_contract "${argContract.kind}" is a multi-buffer/writable preset not yet supported by --equiv-orig`,
+    );
+  }
+  const equivArgContractKind: "opaque-ints" | "buf-len-to-u64" | "bytes-slice-to-u64" | "string-to-u64" =
+    argContract.kind === "opaque-ints" ? "opaque-ints" : argContract.kind;
 
   const profileRaw: LeafProfile | null =
     arch.id === "linux-aarch64" ? arm64ProfileById(manifest.profile) : profileById(manifest.profile);
@@ -6553,7 +6601,7 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
     verificationSubjectDigest: provenance.subject.verification_subject_digest,
     origBytes: resolved.codeBytes,
     newBytes,
-    argContractKind: argContract.kind,
+    argContractKind: equivArgContractKind,
     ptrReg,
     lenReg,
     preservedRegs: equivPreservedRegs,

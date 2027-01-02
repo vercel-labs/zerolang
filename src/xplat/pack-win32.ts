@@ -15,25 +15,35 @@
 import { createHash } from "node:crypto";
 
 import { decodeLeaf, type DecodedInsn } from "../verify/decode-x64.ts";
-import { computeHostAbiSummaryDigest, resolveAllowedHostSlots } from "./host-abi.ts";
+import { computeHostAbiSummaryDigest, resolveAllowedHostSlots, resolvePortableLayout } from "./host-abi.ts";
 import {
   PORTABLE_RECEIPT_SCHEMA,
   computeVerifiedSubjectDigest,
   validatePortableReceipt,
   type PortableReceipt,
 } from "./receipt.ts";
-import { MAX_PORTABLE_STACK_BYTES, PORTABLE_LAYOUT_112K_V1 } from "./targets.ts";
-import { verifyCore } from "./verify-core.ts";
+import {
+  MAX_PORTABLE_STACK_BYTES,
+  MAX_PROBED_PORTABLE_STACK_BYTES,
+  PORTABLE_LAYOUT_LARGE_V1,
+} from "./targets.ts";
+import { resolvePortableCpuLevel, verifyCore } from "./verify-core.ts";
 import {
   WIN32_X64_BCRYPT_IAT_RVA,
   WIN32_X64_BCRYPT_IMPORTS,
+  WIN32_X64_CPU_GATE_RVA,
   WIN32_X64_KERNEL32_IMPORTS,
+  WIN32_X64_LARGE_ENTRY_BRIDGE_HEX,
+  WIN32_X64_LARGE_LAYOUT,
   WIN32_X64_LAYOUT,
   WIN32_X64_SHIM_CHUNKS,
+  WIN32_X64_VEH_HANDLER_LARGE_HEX,
   WIN32_X64_WS2_32_IAT_RVA,
   WIN32_X64_WS2_32_IMPORTS,
   buildWin32X64Trampolines,
   parseWin32ShimChunkBytes,
+  parseWin32X64CpuGateBytes,
+  parseWin32X64FixedHex,
 } from "./win32-x64-shim.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
 
@@ -108,6 +118,12 @@ export type PackWin32X64Options = {
   readonly coreBytes: readonly number[] | Uint8Array;
   readonly rodataBytes?: readonly number[] | Uint8Array;
   readonly allowedHostSlots: readonly string[];
+  /** Opt-in portable layout (`xplat-112k-v1` default, or `xplat-large-v1`). */
+  readonly layout?: string;
+  /** Opt-in x86-64 CPU level (`x86-64-v1` default, or `x86-64-v2/v3/v4` with pinned startup CPUID/XGETBV gate). */
+  readonly cpuLevel?: string;
+  /** Opt-in stack ceiling (default 192 KiB; up to 2 MiB with probed stack + PE stack reservation). */
+  readonly maxStackBytes?: number;
 };
 
 export type PackWin32X64Result =
@@ -319,6 +335,14 @@ function appendAllocCodes(codes: number[], prologOff: number, bytes: number): bo
     codes.push((bytes / 8) & 0xffff);
     return true;
   }
+  if (bytes <= 0xfffffff8) {
+    // UWOP_ALLOC_LARGE info=1: next two 16-bit slots hold the unscaled 32-bit allocation size
+    // in little-endian order (low 16 bits, then high 16 bits) per Microsoft x64 EH spec.
+    codes.push(encodeUnwindCode(prologOff, UWOP_ALLOC_LARGE, 1));
+    codes.push(bytes & 0xffff);
+    codes.push((bytes >>> 16) & 0xffff);
+    return true;
+  }
   return false;
 }
 
@@ -336,6 +360,7 @@ function appendAllocCodes(codes: number[], prologOff: number, bytes: number): bo
  */
 export function extractWin32X64CoreUnwindEntries(
   coreBytes: readonly number[] | Uint8Array,
+  coreRva: number = WIN32_X64_LAYOUT.coreRva,
 ): ExtractCoreUnwindResult {
   const bytes = coreBytes instanceof Uint8Array ? Array.from(coreBytes) : coreBytes;
   const dec = decodeLeaf(bytes);
@@ -537,8 +562,8 @@ export function extractWin32X64CoreUnwindEntries(
     });
 
     entries.push({
-      beginRva: WIN32_X64_LAYOUT.coreRva + fnStart,
-      endRva: WIN32_X64_LAYOUT.coreRva + fnEnd,
+      beginRva: coreRva + fnStart,
+      endRva: coreRva + fnEnd,
       unwindInfoBytes,
       hasExceptionHandler: false,
       name: fnStart === 0 ? "core_main" : `core_fn_0x${fnStart.toString(16)}`,
@@ -732,6 +757,8 @@ function buildPeHeaders(
     readonly pdataSize: number;
     readonly relocSize: number;
   },
+  isLarge: boolean = false,
+  entryPointRva: number = WIN32_X64_LAYOUT.shimBaseRva,
 ): Uint8Array {
   const hdr = new Uint8Array(WIN32_X64_LAYOUT.headerBytes);
   const view = new DataView(hdr.buffer);
@@ -744,7 +771,7 @@ function buildPeHeaders(
   view.setUint32(PE_OFFSET, PE_NT_SIG, true);
   const coff = PE_OFFSET + 4;
   view.setUint16(coff + 0, IMAGE_FILE_MACHINE_AMD64, true);
-  view.setUint16(coff + 2, 6, true); // NumberOfSections: .text, .rodata, .rdata, .ctx, .shim, .scratch
+  view.setUint16(coff + 2, isLarge ? 7 : 6, true); // NumberOfSections
   view.setUint32(coff + 4, 0, true); // TimeDateStamp (0 for deterministic builds)
   view.setUint32(coff + 8, 0, true);
   view.setUint32(coff + 12, 0, true);
@@ -753,17 +780,25 @@ function buildPeHeaders(
 
   // PE32+ Optional Header (0x98..0x187)
   const opt = coff + 20;
+  const sizeOfCode = isLarge
+    ? WIN32_X64_LARGE_LAYOUT.textSize + WIN32_X64_LARGE_LAYOUT.coreSecSize
+    : WIN32_X64_LAYOUT.textSize;
+  const sizeOfInitData = isLarge
+    ? WIN32_X64_LARGE_LAYOUT.rodataBytes + WIN32_X64_LAYOUT.rdataBytes
+    : WIN32_X64_LAYOUT.rodataBytes + WIN32_X64_LAYOUT.rdataBytes;
+  const sizeOfImage = isLarge ? WIN32_X64_LARGE_LAYOUT.sizeOfImage : WIN32_X64_LAYOUT.sizeOfImage;
+
   view.setUint16(opt + 0, IMAGE_NT_OPTIONAL_HDR64_MAGIC, true);
   hdr[opt + 2] = 14; // MajorLinkerVersion
   hdr[opt + 3] = 0;
-  view.setUint32(opt + 4, WIN32_X64_LAYOUT.textSize, true); // SizeOfCode
-  view.setUint32(opt + 8, WIN32_X64_LAYOUT.rodataBytes + WIN32_X64_LAYOUT.rdataBytes, true); // SizeOfInitializedData
+  view.setUint32(opt + 4, sizeOfCode, true); // SizeOfCode
+  view.setUint32(opt + 8, sizeOfInitData, true); // SizeOfInitializedData
   view.setUint32(
     opt + 12,
     WIN32_X64_LAYOUT.ctxBytes + WIN32_X64_LAYOUT.shimDataBytes + WIN32_X64_LAYOUT.scratchBytes,
     true,
   ); // SizeOfUninitializedData
-  view.setUint32(opt + 16, WIN32_X64_LAYOUT.shimBaseRva, true); // AddressOfEntryPoint = 0x1000
+  view.setUint32(opt + 16, entryPointRva, true); // AddressOfEntryPoint
   view.setUint32(opt + 20, WIN32_X64_LAYOUT.textRva, true); // BaseOfCode = 0x1000
   writeU64LE(view, opt + 24, WIN32_X64_LAYOUT.imageBase);
   view.setUint32(opt + 32, WIN32_X64_LAYOUT.sectionAlignment, true);
@@ -775,7 +810,7 @@ function buildPeHeaders(
   view.setUint16(opt + 48, 6, true); // MajorSubsystemVersion (6.0)
   view.setUint16(opt + 50, 0, true);
   view.setUint32(opt + 52, 0, true);
-  view.setUint32(opt + 56, WIN32_X64_LAYOUT.sizeOfImage, true);
+  view.setUint32(opt + 56, sizeOfImage, true);
   view.setUint32(opt + 60, WIN32_X64_LAYOUT.headerBytes, true); // SizeOfHeaders
   view.setUint32(opt + 64, 0, true); // CheckSum
   view.setUint16(opt + 68, IMAGE_SUBSYSTEM_WINDOWS_CUI, true);
@@ -803,68 +838,141 @@ function buildPeHeaders(
   view.setUint32(dd + 12 * 8, WIN32_X64_LAYOUT.iatRva, true);
   view.setUint32(dd + 12 * 8 + 4, dirs.iatSize, true);
 
-  // 6 Section Headers starting at opt + 240 (0x188)
+  // Section Headers starting at opt + 240 (0x188)
   const sec = opt + 240;
-  writeSectionHeader(
-    hdr,
-    sec + 0 * 40,
-    ".text",
-    WIN32_X64_LAYOUT.textSize,
-    WIN32_X64_LAYOUT.textRva,
-    WIN32_X64_LAYOUT.textSize,
-    WIN32_X64_LAYOUT.textRva,
-    0x60000020, // CNT_CODE | MEM_EXECUTE | MEM_READ
-  );
-  writeSectionHeader(
-    hdr,
-    sec + 1 * 40,
-    ".rodata",
-    WIN32_X64_LAYOUT.rodataBytes,
-    WIN32_X64_LAYOUT.rodataRva,
-    WIN32_X64_LAYOUT.rodataBytes,
-    WIN32_X64_LAYOUT.rodataRva,
-    0x40000040, // CNT_INITIALIZED_DATA | MEM_READ
-  );
-  writeSectionHeader(
-    hdr,
-    sec + 2 * 40,
-    ".rdata",
-    WIN32_X64_LAYOUT.rdataBytes,
-    WIN32_X64_LAYOUT.rdataRva,
-    WIN32_X64_LAYOUT.rdataBytes,
-    WIN32_X64_LAYOUT.rdataRva,
-    0x40000040, // CNT_INITIALIZED_DATA | MEM_READ
-  );
-  writeSectionHeader(
-    hdr,
-    sec + 3 * 40,
-    ".ctx",
-    WIN32_X64_LAYOUT.ctxBytes,
-    WIN32_X64_LAYOUT.ctxRva,
-    0,
-    0,
-    0xc0000080, // CNT_UNINITIALIZED_DATA | MEM_READ | MEM_WRITE (flipped PAGE_READONLY by _start)
-  );
-  writeSectionHeader(
-    hdr,
-    sec + 4 * 40,
-    ".shim",
-    WIN32_X64_LAYOUT.shimDataBytes,
-    WIN32_X64_LAYOUT.shimDataRva,
-    0,
-    0,
-    0xc0000080, // CNT_UNINITIALIZED_DATA | MEM_READ | MEM_WRITE
-  );
-  writeSectionHeader(
-    hdr,
-    sec + 5 * 40,
-    ".scratch",
-    WIN32_X64_LAYOUT.scratchBytes,
-    WIN32_X64_LAYOUT.scratchRva,
-    0,
-    0,
-    0xc0000080, // CNT_UNINITIALIZED_DATA | MEM_READ | MEM_WRITE
-  );
+  if (!isLarge) {
+    writeSectionHeader(
+      hdr,
+      sec + 0 * 40,
+      ".text",
+      WIN32_X64_LAYOUT.textSize,
+      WIN32_X64_LAYOUT.textRva,
+      WIN32_X64_LAYOUT.textSize,
+      WIN32_X64_LAYOUT.textRva,
+      0x60000020, // CNT_CODE | MEM_EXECUTE | MEM_READ
+    );
+    writeSectionHeader(
+      hdr,
+      sec + 1 * 40,
+      ".rodata",
+      WIN32_X64_LAYOUT.rodataBytes,
+      WIN32_X64_LAYOUT.rodataRva,
+      WIN32_X64_LAYOUT.rodataBytes,
+      WIN32_X64_LAYOUT.rodataRva,
+      0x40000040, // CNT_INITIALIZED_DATA | MEM_READ
+    );
+    writeSectionHeader(
+      hdr,
+      sec + 2 * 40,
+      ".rdata",
+      WIN32_X64_LAYOUT.rdataBytes,
+      WIN32_X64_LAYOUT.rdataRva,
+      WIN32_X64_LAYOUT.rdataBytes,
+      WIN32_X64_LAYOUT.rdataRva,
+      0x40000040, // CNT_INITIALIZED_DATA | MEM_READ
+    );
+    writeSectionHeader(
+      hdr,
+      sec + 3 * 40,
+      ".ctx",
+      WIN32_X64_LAYOUT.ctxBytes,
+      WIN32_X64_LAYOUT.ctxRva,
+      0,
+      0,
+      0xc0000080, // CNT_UNINITIALIZED_DATA | MEM_READ | MEM_WRITE (flipped PAGE_READONLY by _start)
+    );
+    writeSectionHeader(
+      hdr,
+      sec + 4 * 40,
+      ".shim",
+      WIN32_X64_LAYOUT.shimDataBytes,
+      WIN32_X64_LAYOUT.shimDataRva,
+      0,
+      0,
+      0xc0000080, // CNT_UNINITIALIZED_DATA | MEM_READ | MEM_WRITE
+    );
+    writeSectionHeader(
+      hdr,
+      sec + 5 * 40,
+      ".scratch",
+      WIN32_X64_LAYOUT.scratchBytes,
+      WIN32_X64_LAYOUT.scratchRva,
+      0,
+      0,
+      0xc0000080, // CNT_UNINITIALIZED_DATA | MEM_READ | MEM_WRITE
+    );
+  } else {
+    writeSectionHeader(
+      hdr,
+      sec + 0 * 40,
+      ".text",
+      WIN32_X64_LARGE_LAYOUT.textSize,
+      WIN32_X64_LAYOUT.textRva,
+      WIN32_X64_LARGE_LAYOUT.textSize,
+      WIN32_X64_LAYOUT.textRva,
+      0x60000020,
+    );
+    writeSectionHeader(
+      hdr,
+      sec + 1 * 40,
+      ".rdata",
+      WIN32_X64_LAYOUT.rdataBytes,
+      WIN32_X64_LAYOUT.rdataRva,
+      WIN32_X64_LAYOUT.rdataBytes,
+      WIN32_X64_LAYOUT.rdataRva,
+      0x40000040,
+    );
+    writeSectionHeader(
+      hdr,
+      sec + 2 * 40,
+      ".ctx",
+      WIN32_X64_LAYOUT.ctxBytes,
+      WIN32_X64_LAYOUT.ctxRva,
+      0,
+      0,
+      0xc0000080,
+    );
+    writeSectionHeader(
+      hdr,
+      sec + 3 * 40,
+      ".shim",
+      WIN32_X64_LAYOUT.shimDataBytes,
+      WIN32_X64_LAYOUT.shimDataRva,
+      0,
+      0,
+      0xc0000080,
+    );
+    writeSectionHeader(
+      hdr,
+      sec + 4 * 40,
+      ".scratch",
+      WIN32_X64_LAYOUT.scratchBytes,
+      WIN32_X64_LAYOUT.scratchRva,
+      0,
+      0,
+      0xc0000080,
+    );
+    writeSectionHeader(
+      hdr,
+      sec + 5 * 40,
+      ".core",
+      WIN32_X64_LARGE_LAYOUT.coreSecSize,
+      WIN32_X64_LARGE_LAYOUT.coreSecRva,
+      WIN32_X64_LARGE_LAYOUT.coreSecSize,
+      WIN32_X64_LARGE_LAYOUT.coreSecRawPtr,
+      0x60000020,
+    );
+    writeSectionHeader(
+      hdr,
+      sec + 6 * 40,
+      ".rodata",
+      WIN32_X64_LARGE_LAYOUT.rodataBytes,
+      WIN32_X64_LARGE_LAYOUT.rodataRva,
+      WIN32_X64_LARGE_LAYOUT.rodataBytes,
+      WIN32_X64_LARGE_LAYOUT.rodataRawPtr,
+      0x40000040,
+    );
+  }
 
   return hdr;
 }
@@ -875,24 +983,53 @@ function buildPeHeaders(
  * selective VEH, and trap-stamped unused slots).
  */
 export function packWin32X64PortablePe(opts: PackWin32X64Options): PackWin32X64Result {
+  const layoutRes = resolvePortableLayout(opts.layout);
+  if (!layoutRes.ok) {
+    return { ok: false, code: layoutRes.code, offset: 0, message: layoutRes.message };
+  }
+  const isLarge = layoutRes.id === PORTABLE_LAYOUT_LARGE_V1;
+  const coreMaxBytes = isLarge ? WIN32_X64_LARGE_LAYOUT.coreMaxBytes : WIN32_X64_LAYOUT.coreMaxBytes;
+  const rodataMaxBytes = isLarge ? WIN32_X64_LARGE_LAYOUT.rodataBytes : WIN32_X64_LAYOUT.rodataBytes;
+  const coreRva = isLarge ? WIN32_X64_LARGE_LAYOUT.coreRva : WIN32_X64_LAYOUT.coreRva;
+
+  const cpuRes = resolvePortableCpuLevel("x86_64", opts.cpuLevel);
+  if (!cpuRes.ok) {
+    return { ok: false, code: cpuRes.code, offset: 0, message: cpuRes.message };
+  }
+  const requestedCpuLevel = cpuRes.portableLevel;
+
+  const maxStackBytes = opts.maxStackBytes ?? MAX_PORTABLE_STACK_BYTES;
+  if (
+    !Number.isInteger(maxStackBytes) ||
+    maxStackBytes < 0 ||
+    maxStackBytes > MAX_PROBED_PORTABLE_STACK_BYTES
+  ) {
+    return {
+      ok: false,
+      code: "core-stack-ceiling-invalid",
+      offset: 0,
+      message: `maxStackBytes must be an integer in [0, ${String(MAX_PROBED_PORTABLE_STACK_BYTES)}]`,
+    };
+  }
+
   const rodataBytes = opts.rodataBytes ?? [];
   if (opts.coreBytes.length === 0) {
     return { ok: false, code: "core-empty", offset: 0, message: "coreBytes must not be empty" };
   }
-  if (opts.coreBytes.length > WIN32_X64_LAYOUT.coreMaxBytes) {
+  if (opts.coreBytes.length > coreMaxBytes) {
     return {
       ok: false,
       code: "core-too-large",
       offset: 0,
-      message: `coreBytes (${String(opts.coreBytes.length)} B) exceeds ${String(WIN32_X64_LAYOUT.coreMaxBytes)} B region`,
+      message: `coreBytes (${String(opts.coreBytes.length)} B) exceeds ${String(coreMaxBytes)} B region`,
     };
   }
-  if (rodataBytes.length > WIN32_X64_LAYOUT.rodataBytes) {
+  if (rodataBytes.length > rodataMaxBytes) {
     return {
       ok: false,
       code: "rodata-too-large",
       offset: 0,
-      message: `rodataBytes (${String(rodataBytes.length)} B) exceeds ${String(WIN32_X64_LAYOUT.rodataBytes)} B region`,
+      message: `rodataBytes (${String(rodataBytes.length)} B) exceeds ${String(rodataMaxBytes)} B region`,
     };
   }
 
@@ -921,7 +1058,9 @@ export function packWin32X64PortablePe(opts: PackWin32X64Options): PackWin32X64R
     bytes: coreBytesArr,
     allowedHostSlots: slotRes.canonicalNames,
     entryMode: "core-program" as const,
-    maxStackBytes: MAX_PORTABLE_STACK_BYTES,
+    maxStackBytes,
+    cpuLevel: requestedCpuLevel,
+    layout: layoutRes.id,
     deferCalleeSpillCheck: true,
   };
   const coreRes = verifyCore(verifyOpts);
@@ -934,7 +1073,7 @@ export function packWin32X64PortablePe(opts: PackWin32X64Options): PackWin32X64R
   }
 
   // Extract validated `.pdata`/`.xdata` unwind metadata for all core functions (`AR4`).
-  const coreUnwind = extractWin32X64CoreUnwindEntries(opts.coreBytes);
+  const coreUnwind = extractWin32X64CoreUnwindEntries(opts.coreBytes, coreRva);
   if (!coreUnwind.ok) {
     return { ok: false, code: coreUnwind.code, offset: coreUnwind.offset, message: coreUnwind.message };
   }
@@ -942,9 +1081,18 @@ export function packWin32X64PortablePe(opts: PackWin32X64Options): PackWin32X64R
   // SizeOfStackCommit === SizeOfStackReserve === align64k(max(256 KiB, maxStackBytes + 64 KiB)).
   const stackCommitReserveBytes = alignUp(Math.max(0x40000, coreRes.maxStackBytes + 0x10000), 0x10000);
 
-  const image = new Uint8Array(WIN32_X64_LAYOUT.totalFileBytes);
-  // Fill executable `.text` (`0x1000..0x17FFF`) with `0xCC` (`int3`) trap padding.
-  image.fill(0xcc, WIN32_X64_LAYOUT.textRva, WIN32_X64_LAYOUT.textRva + WIN32_X64_LAYOUT.textSize);
+  const totalFileBytes = isLarge ? WIN32_X64_LARGE_LAYOUT.totalFileBytes : WIN32_X64_LAYOUT.totalFileBytes;
+  const textFillSize = isLarge ? WIN32_X64_LARGE_LAYOUT.textSize : WIN32_X64_LAYOUT.textSize;
+  const image = new Uint8Array(totalFileBytes);
+  // Fill executable `.text` with `0xCC` (`int3`) trap padding.
+  image.fill(0xcc, WIN32_X64_LAYOUT.textRva, WIN32_X64_LAYOUT.textRva + textFillSize);
+  if (isLarge) {
+    image.fill(
+      0xcc,
+      WIN32_X64_LARGE_LAYOUT.coreSecRawPtr,
+      WIN32_X64_LARGE_LAYOUT.coreSecRawPtr + WIN32_X64_LARGE_LAYOUT.coreSecSize,
+    );
+  }
 
   // Locate `thunk_unwind_handler` RVA for `UNW_FLAG_EHANDLER` on every host thunk frame.
   let thunkHandlerRva = 0;
@@ -955,7 +1103,7 @@ export function packWin32X64PortablePe(opts: PackWin32X64Options): PackWin32X64R
     }
   }
 
-  // Stamp audited Win64 shim chunks (`0x1000..0x1FFF`; disabled slot thunks stay 0xCC!) and build shim `.pdata`.
+  // Stamp audited Win64 shim chunks (`0x1000..0x3BFF`; disabled slot thunks stay 0xCC!) and build shim `.pdata`.
   const shimHasher = createHash("sha256");
   const allUnwindEntries: Win32UnwindFunctionEntry[] = [];
   const shimRbpUnwind = buildShimRbpUnwindInfo(null);
@@ -963,7 +1111,10 @@ export function packWin32X64PortablePe(opts: PackWin32X64Options): PackWin32X64R
 
   for (let i = 0; i < WIN32_X64_SHIM_CHUNKS.length; i++) {
     const chunk = WIN32_X64_SHIM_CHUNKS[i]!;
-    const bytes = parseWin32ShimChunkBytes(chunk);
+    const bytes =
+      isLarge && chunk.name === "veh_handler"
+        ? parseWin32X64FixedHex("veh_handler_large", WIN32_X64_VEH_HANDLER_LARGE_HEX)
+        : parseWin32ShimChunkBytes(chunk);
     shimHasher.update(chunk.name + "\0");
     shimHasher.update(Uint8Array.from(bytes));
     const slotEnabled =
@@ -992,6 +1143,27 @@ export function packWin32X64PortablePe(opts: PackWin32X64Options): PackWin32X64R
       });
     }
   }
+
+  const cpuGateBytes = parseWin32X64CpuGateBytes(requestedCpuLevel);
+  const entryPointRva = cpuGateBytes !== null ? WIN32_X64_CPU_GATE_RVA : WIN32_X64_LAYOUT.shimBaseRva;
+  if (cpuGateBytes !== null) {
+    shimHasher.update(`cpu_gate_${requestedCpuLevel}\0`);
+    shimHasher.update(Uint8Array.from(cpuGateBytes));
+    image.set(cpuGateBytes, WIN32_X64_CPU_GATE_RVA);
+    allUnwindEntries.push({
+      beginRva: WIN32_X64_CPU_GATE_RVA,
+      endRva: WIN32_X64_CPU_GATE_RVA + cpuGateBytes.length,
+      unwindInfoBytes: shimRbpUnwind,
+      hasExceptionHandler: false,
+      name: `cpu_gate_${requestedCpuLevel}`,
+    });
+  }
+  if (isLarge) {
+    const bridgeBytes = parseWin32X64FixedHex("large_entry_bridge", WIN32_X64_LARGE_ENTRY_BRIDGE_HEX);
+    shimHasher.update("large_entry_bridge\0");
+    shimHasher.update(Uint8Array.from(bridgeBytes));
+    image.set(bridgeBytes, WIN32_X64_LAYOUT.coreRva);
+  }
   const shimBundleDigest = "sha256:" + shimHasher.digest("hex");
 
   for (let i = 0; i < coreUnwind.entries.length; i++) {
@@ -1019,19 +1191,38 @@ export function packWin32X64PortablePe(opts: PackWin32X64Options): PackWin32X64R
     };
   }
 
-  // Stamp 64-slot trampoline table (`0x3C00..0x3FFF`), verified core (`0x4000..0x17FFF`), rodata (`0x18000..0x1BFFF`).
-  const tramps = buildWin32X64Trampolines(enabledIndices);
-  image.set(tramps, WIN32_X64_LAYOUT.trampolineBaseRva);
-  image.set(opts.coreBytes, WIN32_X64_LAYOUT.coreRva);
-  if (rodataBytes.length > 0) {
-    image.set(rodataBytes, WIN32_X64_LAYOUT.rodataRva);
+  // Stamp 64-slot trampoline table, verified core, and rodata.
+  if (!isLarge) {
+    const tramps = buildWin32X64Trampolines(enabledIndices);
+    image.set(tramps, WIN32_X64_LAYOUT.trampolineBaseRva);
+    image.set(opts.coreBytes, WIN32_X64_LAYOUT.coreRva);
+    if (rodataBytes.length > 0) {
+      image.set(rodataBytes, WIN32_X64_LAYOUT.rodataRva);
+    }
+  } else {
+    const tramps = buildWin32X64Trampolines(
+      enabledIndices,
+      WIN32_X64_LARGE_LAYOUT.trampolineTopRva,
+      WIN32_X64_LARGE_LAYOUT.trampolineBaseRva,
+    );
+    const trampRawOff =
+      WIN32_X64_LARGE_LAYOUT.coreSecRawPtr +
+      (WIN32_X64_LARGE_LAYOUT.trampolineBaseRva - WIN32_X64_LARGE_LAYOUT.coreSecRva);
+    const coreRawOff =
+      WIN32_X64_LARGE_LAYOUT.coreSecRawPtr +
+      (WIN32_X64_LARGE_LAYOUT.coreRva - WIN32_X64_LARGE_LAYOUT.coreSecRva);
+    image.set(tramps, trampRawOff);
+    image.set(opts.coreBytes, coreRawOff);
+    if (rodataBytes.length > 0) {
+      image.set(rodataBytes, WIN32_X64_LARGE_LAYOUT.rodataRawPtr);
+    }
   }
 
   // Populate `.rdata` (`0x1C000..0x1FFFF`: IAT, Imports, `.pdata`, `.xdata`, ASLR slot, `.reloc`).
   const dirs = populateRdataSection(image, allUnwindEntries);
 
-  // Stamp DOS + PE32+ + 6 section headers at `0x0000..0x0FFF`.
-  const hdr = buildPeHeaders(stackCommitReserveBytes, dirs);
+  // Stamp DOS + PE32+ + section headers at `0x0000..0x0FFF`.
+  const hdr = buildPeHeaders(stackCommitReserveBytes, dirs, isLarge, entryPointRva);
   image.set(hdr, 0);
 
   const coreSha256 = sha256Prefixed(Uint8Array.from(opts.coreBytes));
@@ -1041,11 +1232,11 @@ export function packWin32X64PortablePe(opts: PackWin32X64Options): PackWin32X64R
 
   const verifiedSubjectSha256 = computeVerifiedSubjectDigest({
     isa: "x86_64",
-    cpu_level: "x86-64-v1",
+    cpu_level: requestedCpuLevel,
     entry_mode: "core-program",
     core_sha256: coreSha256,
     rodata_sha256: rodataSha256,
-    relative_layout_id: PORTABLE_LAYOUT_112K_V1,
+    relative_layout_id: layoutRes.id,
     allowed_host_slots: slotRes.canonicalNames,
     max_stack_bytes: coreRes.maxStackBytes,
     host_abi_summary_digest: computeHostAbiSummaryDigest(),
@@ -1102,11 +1293,15 @@ export function verifyWin32X64PeRederivation(
   coreBytes: readonly number[] | Uint8Array,
   allowedHostSlots: readonly string[],
   rodataBytes?: readonly number[] | Uint8Array,
+  extraOpts?: { readonly layout?: string; readonly cpuLevel?: string; readonly maxStackBytes?: number },
 ): VerifyWin32RederivationResult {
   const repacked = packWin32X64PortablePe({
     coreBytes,
     rodataBytes,
     allowedHostSlots,
+    layout: extraOpts?.layout,
+    cpuLevel: extraOpts?.cpuLevel,
+    maxStackBytes: extraOpts?.maxStackBytes,
   });
   if (!repacked.ok) {
     return repacked;
@@ -1196,12 +1391,13 @@ export function inspectWin32X64PeHeaders(imageBytes: Uint8Array): InspectWin32Pe
     };
   }
 
-  // Validate non-overlapping 4 KiB-aligned sections (`File == RVA` for disk sections).
+  // Validate non-overlapping 4 KiB-aligned sections (non-overlapping aligned raw data on disk).
   const secBase = opt + optSize;
   if (secBase + sectionCount * 40 > WIN32_X64_LAYOUT.headerBytes) {
     return { ok: false, code: "pe-sections-overflow", message: "Section headers overflow header region" };
   }
   let prevVmEnd: number = WIN32_X64_LAYOUT.headerBytes;
+  let prevRawEnd: number = WIN32_X64_LAYOUT.headerBytes;
   for (let i = 0; i < sectionCount; i++) {
     const off = secBase + i * 40;
     const vsize = view.getUint32(off + 8, true);
@@ -1211,8 +1407,11 @@ export function inspectWin32X64PeHeaders(imageBytes: Uint8Array): InspectWin32Pe
     if (vaddr % 0x1000 !== 0 || vaddr < prevVmEnd) {
       return { ok: false, code: "pe-section-overlap", message: `Section ${String(i)} overlaps or is unaligned` };
     }
-    if (rawSize > 0 && (rawPtr !== vaddr || rawPtr + rawSize > imageBytes.length)) {
-      return { ok: false, code: "pe-section-raw-mismatch", message: `Section ${String(i)} violates File == RVA` };
+    if (rawSize > 0) {
+      if (rawPtr % WIN32_X64_LAYOUT.fileAlignment !== 0 || rawPtr < prevRawEnd || rawPtr + rawSize > imageBytes.length) {
+        return { ok: false, code: "pe-section-raw-mismatch", message: `Section ${String(i)} raw data overlaps or exceeds image` };
+      }
+      prevRawEnd = rawPtr + rawSize;
     }
     prevVmEnd = vaddr + alignUp(vsize, 0x1000);
   }

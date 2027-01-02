@@ -109,17 +109,29 @@ zero verify-receipt --receipt <path> (--hex <path> | --wasm <path> | --dir <bund
 
 ## `zerolang-spec-v1` rules
 
-- **Sorts:** `u8`, `u32`, `u64`, `u65`, `bool`. Every AST node has one static sort and
-  mismatches fail closed with `spec-type-error`.
+- **Sorts:** `u8`, `u16`, `u32`, `u64`, `u65`, `u128`, `bool`, `f32`, `f64`, `vec4f`,
+  `vec2d`, `v128`. Every AST node has one static sort and mismatches fail closed with
+  `spec-type-error`. Signed bitvector arithmetic (`sdiv`, `srem`) and comparisons (`slt`,
+  `sle`, `sgt`, `sge`) map 1-to-1 to SMT-LIB2 `QF_ABV`, with mandatory non-zero and
+  non-`INT_MIN / -1` definedness obligations on `sdiv`/`srem`.
 - **Portable acceptance criteria only:** register expressions (`reg`) are refused in
   `spec.json` (reserved for per-arch `<arch>/proof.json` hints).
-- **Contract import:** when `--contract` is supplied, `params` and `returns` come from
-  `contract.json` (duplicating them in `spec.json` is refused), `syscall:*` contracts
-  are refused (`spec-unsupported-syscall`), and `spec.requires` must be `[]` so every
-  precondition stays in `contract.json` until call-site `requires` enforcement lands.
-- **Stack-aware frame rule:** `mem_unchanged_all` and `frame_outside` cover all memory
-  outside declared writable parameter spans and outside the routine's private stack
-  window `[rsp0 - abi.stack_bytes - red_zone_bytes, rsp0)`.
+- **Contract import & `spec.requires`:** when `--contract` is supplied, `params` and
+  `returns` come from `contract.json` (duplicating them in `spec.json` is refused) and
+  `syscall:*` contracts are refused (`spec-unsupported-syscall`). Contracted routines may
+  declare relational `spec.requires` preconditions: every callee `requires` clause is
+  discharged at verified `--callee` call sites, while top-level ABI entrypoint proofs with
+  non-empty `spec.requires` downgrade to `CONDITIONAL_PROVED` with explicit
+  `caller_premises` and an unattested `caller_requires_unverified` ledger entry.
+- **Loads & folds:** memory loads support `load_u8`, `load_u16`, `load_u32`, `load_u64`,
+  `load_f32`, and `load_f64`. `SpecFold` supports `u8`, `u16le`, `u32le`, `u64le`,
+  `f32le`, and `f64le` elements, `u32` or `u64` count parameters or `SpecExpr` counts,
+  optional `idx` inside `step`, and `mem: "pre" | "post"` (`post` folds are allowed only
+  in `ensures`). Expression nesting is capped at `MAX_SPEC_DEPTH = 128`.
+- **Stack-aware frame rule:** `mem_unchanged_all`, `frame_outside`, and
+  `frame_outside_many` (`regions[]`) cover all memory outside declared writable parameter
+  spans and outside the routine's private stack window
+  `[rsp0 - abi.stack_bytes - red_zone_bytes, rsp0)`.
 - **Disjoint pairs:** `memory.disjoint_pairs` assumes only that two non-empty spans do not
   overlap. A span of length 0 covers no byte, so it may sit anywhere, including inside the
   other span, and a pair says nothing about an empty pointer.
@@ -128,4 +140,5 @@ zero verify-receipt --receipt <path> (--hex <path> | --wasm <path> | --dir <bund
   declared `count`) fail with `out-of-span-load`, `memory.disjoint_pairs` overlaps fail
   with `contract-precondition-failed`, total quantifier and fold steps across the entire
   evaluation share one budget (`--max-iters`, default `65536`, failing with
-  `concrete-eval-bound`), and division or remainder by zero fails with `eval-div-zero`.
+  `concrete-eval-bound`), division or remainder by zero fails with `eval-div-zero`, and
+  signed `INT_MIN / -1` or `INT_MIN % -1` fails with `eval-sdiv-overflow`.

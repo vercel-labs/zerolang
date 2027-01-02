@@ -15,6 +15,7 @@ import { decodeWasmModule } from "./decode.ts";
 import type { BrowserHostImportSpec } from "./host-imports.ts";
 import type { WasmFeatureSet, WasmProfile } from "./types.ts";
 import { validateWasmModuleBytes } from "./validate.ts";
+import type { WasiCapabilityGrant } from "./wasi.ts";
 
 export type WasmLifecycleDecodeOptions = {
   readonly simd?: boolean;
@@ -25,6 +26,7 @@ export type WasmLifecycleDecodeOptions = {
   readonly allowBoundedMemoryGrow?: boolean;
   readonly allowUnboundedMemory?: boolean;
   readonly hostImports?: readonly BrowserHostImportSpec[];
+  readonly wasiGrants?: readonly WasiCapabilityGrant[];
   readonly skipOracle?: boolean;
 };
 
@@ -81,6 +83,7 @@ export function evaluateWasmLifecycleGate(
     allowBoundedMemoryGrow: decodeOptions.allowBoundedMemoryGrow,
     allowUnboundedMemory: decodeOptions.allowUnboundedMemory,
     hostImports: decodeOptions.hostImports,
+    wasiGrants: decodeOptions.wasiGrants,
     skipOracle: decodeOptions.skipOracle,
   };
   const val = validateWasmModuleBytes(arr, opts);

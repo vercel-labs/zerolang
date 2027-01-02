@@ -493,7 +493,11 @@ function offsetAtPosition(map: ByteSourceMap | null, position: Position): number
     }
   }
   if (rec === null || rec.endByte <= rec.startByte) return null;
-  const cols = parseLineByteColumns(rec.rawText, map.wordOrder);
+  const lineWordOrder =
+    map.lineWordOrders !== undefined && rec.line >= 1 && rec.line <= map.lineWordOrders.length
+      ? (map.lineWordOrders[rec.line - 1] ?? map.wordOrder)
+      : map.wordOrder;
+  const cols = parseLineByteColumns(rec.rawText, lineWordOrder);
   const expectedCount = rec.endByte - rec.startByte;
   if (cols === null || cols.length !== expectedCount) return null;
   let matched: number | null = null;

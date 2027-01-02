@@ -26,7 +26,8 @@ import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonObject }
 import { analyzeClobbers, defaultAbiForArchId, type ClobberAbiId } from "../verify/clobbers.ts";
 import { decodeOne as decodeOneX64 } from "../verify/decode-x64.ts";
 import { ptrVal, type ForeignAbiVerifyContext, type RegionState, type RegVal } from "../verify/domain.ts";
-import { foreignAbiSpecFor, isForeignAbiId } from "./abi.ts";
+import { foreignAbiSpecFor, foreignSignatureArgCount, isForeignAbiId } from "./abi.ts";
+import { computeGuaranteedEntryStackBytes } from "./eh-frame-cfa.ts";
 import type { ForeignTargetId } from "./subject.ts";
 import {
   MAX_CONTRACT_JUSTIFICATION_CHARS,
@@ -34,25 +35,27 @@ import {
   type NativePatchArgContract,
   type NativePatchClobberAssumption,
   type NativePatchClobberBasis,
+  type NativePatchStructAlign,
   type NativePatchStructBoundAccess,
   type NativePatchStructBoundParam,
   type NativePatchStructBounds,
 } from "./native-patch-manifest.ts";
 
 export const MAX_STRUCT_BOUNDS_PARAMS = 8;
-export const MAX_STRUCT_BOUND_SIZE_BYTES = 65_536;
+export const MAX_STRUCT_BOUND_SIZE_BYTES = 16 * 1024 * 1024;
 export const MAX_EXTRA_CLOBBER_REGS = 64;
 /**
  * Hard cap on original target symbol byte size decoded during empirical contract extraction.
- * Prevents multi-megabyte ELF symbols from triggering millions of decoded-instruction
- * allocations; symbols exceeding this cap fail closed (`patch-orig-too-large`).
+ * Local engineering choice (128 KiB): prevents multi-megabyte ELF symbols from triggering
+ * millions of decoded-instruction allocations; symbols exceeding this cap fail closed (`patch-orig-too-large`).
  */
-export const MAX_ORIG_CONTRACT_DECODE_BYTES = 16_384;
+export const MAX_ORIG_CONTRACT_DECODE_BYTES = 131_072;
 /**
  * Hard cap on decoded instruction count for the original target symbol during empirical
- * contract extraction; symbols exceeding this cap fail closed (`patch-orig-too-large`).
+ * contract extraction (32,768 instructions = 128 KiB / 4 B); symbols exceeding this cap fail
+ * closed (`patch-orig-too-large`).
  */
-export const MAX_ORIG_CONTRACT_DECODE_INSNS = 4_096;
+export const MAX_ORIG_CONTRACT_DECODE_INSNS = 32_768;
 
 export type EmpiricalOrigContract = {
   orig_decoded: boolean;
@@ -155,8 +158,8 @@ function buildValidArm64Regs(): ReadonlySet<string> {
   return s;
 }
 
-function isAllowedAlign(n: number): n is 1 | 2 | 4 | 8 | 16 {
-  return n === 1 || n === 2 || n === 4 || n === 8 || n === 16;
+function isAllowedAlign(n: number): n is NativePatchStructAlign {
+  return n === 1 || n === 2 || n === 4 || n === 8 || n === 16 || n === 32 || n === 64;
 }
 
 function isClobberBasis(v: string): v is NativePatchClobberBasis {
@@ -347,14 +350,14 @@ export function parseStructBoundsObject(
         message: `struct_bounds.params[${String(i)}] requires valid reg, size, and access ("read" | "read_write")`,
       };
     }
-    let align: 1 | 2 | 4 | 8 | 16 = 1;
+    let align: NativePatchStructAlign = 1;
     if (alignRaw !== null && alignRaw !== undefined) {
       const alignNum = asSafeInt(alignRaw);
       if (alignNum === null || !isAllowedAlign(alignNum)) {
         return {
           ok: false,
           code: "struct-bounds-invalid",
-          message: `struct_bounds.params[${String(i)}].align must be 1, 2, 4, 8, or 16`,
+          message: `struct_bounds.params[${String(i)}].align must be 1, 2, 4, 8, 16, 32, or 64`,
         };
       }
       align = alignNum;
@@ -416,7 +419,7 @@ export function validateStructBounds(
   // Argument registers already claimed by an explicit buffer contract cannot be double-assigned.
   const reservedByArgContract = new Set<string>();
   if (argContract.kind !== "opaque-ints") {
-    const reservedCount = argContract.kind === "bytes-slice-to-u64" ? 3 : 2;
+    const reservedCount = foreignSignatureArgCount(argContract.kind);
     const limit = Math.min(reservedCount, abiSpec.argRegs.length);
     for (let k = 0; k < limit; k++) {
       reservedByArgContract.add(abiSpec.argRegs[k] as string);
@@ -463,12 +466,12 @@ export function validateStructBounds(
         message: `struct_bounds.params[${String(i)}].access must be "read" or "read_write"`,
       };
     }
-    const align: 1 | 2 | 4 | 8 | 16 = p.align !== undefined ? p.align : 1;
+    const align: NativePatchStructAlign = p.align !== undefined ? p.align : 1;
     if (!isAllowedAlign(align)) {
       return {
         ok: false,
         code: "struct-bounds-invalid",
-        message: `struct_bounds.params[${String(i)}].align must be 1, 2, 4, 8, or 16`,
+        message: `struct_bounds.params[${String(i)}].align must be 1, 2, 4, 8, 16, 32, or 64`,
       };
     }
     seen.add(reg);
@@ -842,11 +845,15 @@ function extractEffectiveClobbersFromInsns(
   const excluded = new Set<string>();
   const restoredOut: string[] = [];
   if (calleeSavedRestored === "unknown") {
-    // Fail closed: when exact per-path restoration of callee-saved registers is unknown
-    // (e.g. multiple return paths in `orig`), do NOT assume `orig` clobbers them.
-    for (let i = 0; i < calleeSavedTouched.length; i++) {
-      excluded.add(calleeSavedTouched[i] as string);
+    if (isOriginal) {
+      // Fail closed for `orig`: when exact per-path restoration of callee-saved registers is unknown
+      // (e.g. multiple return paths in `orig`), do NOT assume `orig` clobbers them.
+      for (let i = 0; i < calleeSavedTouched.length; i++) {
+        excluded.add(calleeSavedTouched[i] as string);
+      }
     }
+    // For `new` (`isOriginal === false`), NEVER exclude unverified `"unknown"` registers;
+    // only explicitly proven-restored callee-saved registers may be excluded.
   } else {
     for (let i = 0; i < calleeSavedRestored.length; i++) {
       const r = calleeSavedRestored[i] as string;
@@ -1414,6 +1421,11 @@ export function extractEmpiricalOrigContract(
   const vzero = analyzeVzeroupperHygiene(arch, decoded.insns);
   const origFlags = extractModifiedFlags(arch, decoded.insns, true);
 
+  const origMaxStackBytes =
+    report.stack_bytes !== null
+      ? report.stack_bytes
+      : computeGuaranteedEntryStackBytes(arch, decoded.insns);
+
   return {
     orig_decoded: true,
     budget_exceeded: false,
@@ -1421,7 +1433,7 @@ export function extractEmpiricalOrigContract(
     effective_clobbers: effective,
     callee_saved_restored: restored,
     return_kind: retInfo.mixed ? "mixed" : retInfo.kind,
-    max_stack_bytes: report.stack_bytes !== null ? report.stack_bytes : 0,
+    max_stack_bytes: origMaxStackBytes,
     writes_non_stack_memory: hasNonStackMemoryWrite(arch, decoded.insns),
     modifies_flags: origFlags.length > 0,
     modified_flags: origFlags,
@@ -1435,6 +1447,7 @@ export type VerifyEmpiricalContractInput = {
   replacementInsns: readonly DecodedInsn[];
   replacementByteLength: number;
   replacementStackBytes: number;
+  replacementProvenRestoredRegs?: readonly string[];
   abiId: string | null;
   argContract: NativePatchArgContract;
   clobberAssumption: NativePatchClobberAssumption | null;
@@ -1502,13 +1515,40 @@ export function verifyEmpiricalPatchContract(
   }
 
   // 4. Register clobber subset: `Clobbers(new) ⊆ Clobbers(orig) ∪ clobber_assumption.extra_clobbers`.
-  // Note: frameless leaf replacements have no stack frame so every register written by `new`
-  // is effectively clobbered unless proven restored.
+  //    Exclude ONLY ABI callee-saved registers proven saved and restored on every path with their
+  //    entry value live at every exit (never exclude caller-saved registers or registers whose
+  //    preservation is not independently backed by ABI callee-saved restoration).
+  const effectiveAbiId =
+    abiId !== null && isForeignAbiId(abiId)
+      ? abiId
+      : arch.id === "linux-aarch64"
+        ? "aapcs64"
+        : "sysv";
+  const abiSpecForClobber = foreignAbiSpecFor(effectiveAbiId, arch.id);
+  const abiPreservedSet = new Set<string>(abiSpecForClobber !== null ? abiSpecForClobber.preservedRegs : []);
+  const touchedCalleeSavedSet = new Set<string>(newReport.callee_saved_touched);
+
+  let effectiveNewRestored: readonly string[] | "unknown" = newReport.callee_saved_restored;
+  if (input.replacementProvenRestoredRegs !== undefined && input.replacementProvenRestoredRegs.length > 0) {
+    const concreteReportRestored =
+      newReport.callee_saved_restored !== "unknown"
+        ? new Set<string>(newReport.callee_saved_restored)
+        : null;
+    const verifiedRestored: string[] = [];
+    for (let i = 0; i < input.replacementProvenRestoredRegs.length; i++) {
+      const r = input.replacementProvenRestoredRegs[i] as string;
+      if (!abiPreservedSet.has(r) || !touchedCalleeSavedSet.has(r)) continue;
+      if (concreteReportRestored !== null && !concreteReportRestored.has(r)) continue;
+      if (verifiedRestored.indexOf(r) < 0) verifiedRestored.push(r);
+    }
+    verifiedRestored.sort();
+    effectiveNewRestored = verifiedRestored;
+  }
   const newEffective = extractEffectiveClobbersFromInsns(
     arch,
     replacementInsns,
     newReport.callee_saved_touched,
-    newReport.callee_saved_restored,
+    effectiveNewRestored,
     false,
   ).effective;
 

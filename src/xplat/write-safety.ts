@@ -34,6 +34,7 @@ import {
   HOST_CONTEXT_LAYOUT,
   XPLAT_112K_LAYOUT,
   resolveAllowedHostSlots,
+  resolvePortableLayout,
   slotIndexFromOffset,
   type HostSlotSpec,
 } from "./host-abi.ts";
@@ -66,7 +67,9 @@ export type VerifyWriteSafetyOptions = VerifyCoreOptions & {
   readonly contextBytes?: number;
   /** Exact mapped readable `.rodata` byte length (`<= 16 KiB` in base v1, `<= 1 MiB` in `app-v1`). */
   readonly actualRodataBytes?: number;
-  /** Override distance from `core_base` to `rodata_base` (defaults to `0x14000` for `xplat-112k-v1`; `0x40000` for `xplat-gui-v1`). */
+  /** Opt-in portable layout (`xplat-112k-v1` default, or `xplat-large-v1` for 256 KiB code / 1 MiB rodata). */
+  readonly layout?: string;
+  /** Override distance from `core_base` to `rodata_base` (defaults to `0x14000` for `xplat-112k-v1`; `0x40000` for `xplat-large-v1`/`xplat-gui-v1`). */
   readonly rodataOffsetFromCore?: number;
   /** Override maximum readable `.rodata` byte length (alias for `actualRodataBytes`). */
   readonly rodataLimitBytes?: number;
@@ -1767,6 +1770,10 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
   const strictReadSafety = opts.strictReadSafety === true;
   const spatialReadSafety = true;
   const isAppV1 = hasAppV1Profile(opts.activeProfiles);
+  const resolvedLayout = opts.layout !== undefined ? resolvePortableLayout(opts.layout) : null;
+  if (resolvedLayout !== null && !resolvedLayout.ok) {
+    return fail(resolvedLayout.code, 0, resolvedLayout.message);
+  }
   const contextBytes =
     opts.contextBytes ??
     (isAppV1
@@ -1777,7 +1784,11 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
   const actualRodataBytes =
     opts.rodataLimitBytes ??
     opts.actualRodataBytes ??
-    (isAppV1 ? XPLAT_GUI_V1_LAYOUT.rodataMaxBytes : XPLAT_112K_LAYOUT.rodataBytes);
+    (resolvedLayout !== null
+      ? resolvedLayout.rodataMaxBytes
+      : isAppV1
+        ? XPLAT_GUI_V1_LAYOUT.rodataMaxBytes
+        : XPLAT_112K_LAYOUT.rodataBytes);
   if (
     !Number.isSafeInteger(contextBytes) ||
     contextBytes < 0 ||
@@ -1795,9 +1806,11 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
   const rodataBaseVa =
     opts.rodataOffsetFromCore !== undefined
       ? CORE_BASE_VA + opts.rodataOffsetFromCore
-      : isAppV1
-        ? CORE_BASE_VA + XPLAT_GUI_V1_LAYOUT.rodataOffsetFromCore
-        : RODATA_BASE_VA;
+      : resolvedLayout !== null
+        ? CORE_BASE_VA + resolvedLayout.rodataOffsetFromCore
+        : isAppV1
+          ? CORE_BASE_VA + XPLAT_GUI_V1_LAYOUT.rodataOffsetFromCore
+          : RODATA_BASE_VA;
   const rodataEndVa = rodataBaseVa + actualRodataBytes;
   const placedContracts = opts.placedContracts;
   const placedRanges: readonly PlacedCoreRange[] = opts.placedRanges ?? [];
@@ -1822,6 +1835,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     activeProfiles: opts.activeProfiles,
     entryMode: opts.entryMode,
     maxStackBytes: opts.maxStackBytes,
+    requireStackProbe: opts.requireStackProbe,
     cpuLevel: opts.cpuLevel,
     deferCalleeSpillCheck: opts.entryMode !== "leaf",
     placedRanges: placedRanges.length > 0 ? placedRanges : undefined,

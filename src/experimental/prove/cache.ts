@@ -119,6 +119,7 @@ export type ProofCacheKeyInputs = {
   ownershipPartitionSha256?: string | null;
   relyGuaranteeSha256?: string | null;
   assumptions?: readonly string[] | null;
+  callerPremises?: readonly string[] | null;
   jumpTables?: readonly ProofCacheJumpTableBinding[];
   semanticsVersion?: string;
   proverVersion?: string;
@@ -392,6 +393,9 @@ export function computeProofCacheKey(inputs: ProofCacheKeyInputs): string {
       : {}),
     ...(inputs.relaxedDivergenceSha256 !== undefined && inputs.relaxedDivergenceSha256 !== null
       ? { relaxed_divergence_sha256: inputs.relaxedDivergenceSha256 }
+      : {}),
+    ...(inputs.callerPremises !== undefined && inputs.callerPremises !== null && inputs.callerPremises.length > 0
+      ? { caller_premises: [...inputs.callerPremises].sort() }
       : {}),
     ...(inputs.concurrencyModel !== undefined && inputs.concurrencyModel !== null
       ? {
