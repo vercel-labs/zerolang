@@ -906,20 +906,20 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
         case "writeMask":
           break;
         case "storeVec": {
-          recordLocalStackWriteAccess(next, irAddrToMemAccess(stmt.addr, stmt.bytes, "write"), 0, null, profile, arch);
+          recordLocalStackWriteAccess(next, irAddrToMemAccess(stmt.addr, stmt.bytes, "write"), 0, null, profile, arch, state);
           break;
         }
         case "storeMask": {
-          recordLocalStackWriteAccess(next, irAddrToMemAccess(stmt.addr, stmt.bytes, "write"), 0, null, profile, arch);
+          recordLocalStackWriteAccess(next, irAddrToMemAccess(stmt.addr, stmt.bytes, "write"), 0, null, profile, arch, state);
           break;
         }
         case "store": {
           const memAcc = irAddrToMemAccess(stmt.addr, stmt.width, "write");
           const stored =
             insn.opName === "mov"
-              ? sanitizeSpillValue(evalX64IrExpr(next, tmps, tmpSrc, stmt.value, profile, arch), stmt.width)
+              ? sanitizeSpillValue(evalX64IrExpr(state, tmps, tmpSrc, stmt.value, profile, arch), stmt.width)
               : null;
-          recordLocalStackWriteAccess(next, memAcc, 0, stored, profile, arch);
+          recordLocalStackWriteAccess(next, memAcc, 0, stored, profile, arch, state);
           break;
         }
         case "push": {
@@ -1084,7 +1084,7 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
         }
         case "havocMem": {
           if (stmt.access.kind !== "read") {
-            recordLocalStackWriteAccess(next, stmt.access, 0, null, profile, arch);
+            recordLocalStackWriteAccess(next, stmt.access, 0, null, profile, arch, state);
           }
           break;
         }
@@ -1720,12 +1720,12 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
             const raw = evalArm64IrExpr(next, tmps, tmpSrc, stmt.value, insn, profile, arch);
             const sv = sanitizeSpillValue(raw, stmt.width);
             if (sv !== null && sv.tag === "saved" && next.frame.dynamicAlign === undefined) {
-              const res = resolveLocalStackAccess(next, memAcc, dispDelta, profile, arch);
+              const res = resolveLocalStackAccess(next, memAcc, dispDelta, profile, arch, state);
               if (res !== null && (res.kind === "exact_direct" || res.kind === "exact_indirect")) {
                 invalidateLocalStackAliasesInDepthRange(next, res.range.lo, res.range.hi);
               }
             }
-            recordLocalStackWriteAccess(next, memAcc, dispDelta, sv, profile, arch);
+            recordLocalStackWriteAccess(next, memAcc, dispDelta, sv, profile, arch, state);
           }
           break;
         }
@@ -1745,7 +1745,7 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
               ripRelative: false,
               indexSigned32: stmt.addr.indexExtend === "sxtw",
             };
-            recordLocalStackWriteAccess(next, memAcc, dispDelta, null, profile, arch);
+            recordLocalStackWriteAccess(next, memAcc, dispDelta, null, profile, arch, state);
           }
           break;
         }
@@ -1762,7 +1762,7 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
               ripRelative: false,
               indexSigned32: stmt.addr.indexExtend === "sxtw",
             };
-            recordLocalStackWriteAccess(next, memAcc, dispDelta, null, profile, arch);
+            recordLocalStackWriteAccess(next, memAcc, dispDelta, null, profile, arch, state);
           }
           break;
         }
@@ -1774,7 +1774,7 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
               archNormalizeReg(arch, stmt.access.base) === profile.stackReg
                 ? -insn.stackDelta
                 : 0;
-            recordLocalStackWriteAccess(next, stmt.access, dispDelta, null, profile, arch);
+            recordLocalStackWriteAccess(next, stmt.access, dispDelta, null, profile, arch, state);
           }
           break;
         }

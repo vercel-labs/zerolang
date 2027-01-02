@@ -1352,6 +1352,17 @@ function verifyIrIntraBundle(
   }
 
   // Bundle with internal DAG helpers (and optional self-recursion on offset 0).
+  for (let pi = 0; pi < contract.abi.params.length; pi++) {
+    const p = contract.abi.params[pi]!;
+    if ((p.kind === "ptr" || p.kind === "struct_ptr") && p.no_capture === true) {
+      return {
+        ok: false,
+        code: "contract-violation",
+        message: "no_capture catalog verification does not support internal helper sub-calls",
+        offset: null,
+      };
+    }
+  }
   const helperCfgs = new Map<number, Cfg>();
   for (let i = 0; i < part.helperOffsets.length; i++) {
     const hOff = part.helperOffsets[i]!;

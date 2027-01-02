@@ -5,14 +5,16 @@
  * `transfer.ts` and `transfer-ir.ts` on `linux-x86_64` and `linux-aarch64`.
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
+import { verifyContractBytes } from "../src/catalog/verify.ts";
 import { parseCallContext, type CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf, type VerifyResult } from "../src/verify/index.ts";
-import { FUNC_ARM64_V2_PROFILE } from "../src/verify/isa-arm64.ts";
-import { LEAF_PROFILE, SIMD_PROFILE, type LeafProfile } from "../src/verify/isa-profile.ts";
+import { FUNC_ARM64_V2_PROFILE, NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
+import { FUNC_V3_PROFILE, LEAF_PROFILE, SIMD_PROFILE, type LeafProfile } from "../src/verify/isa-profile.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { verifyLeafShadow } from "../src/verify/shadow-ir.ts";
 
@@ -899,4 +901,233 @@ test("alias and spill invalidation on partial overlap, frame deallocation/reuse,
   assert.equal(fwdBad.ok, false);
   assert.equal(fwdBad.code, "contract-precondition-failed");
   assert.match(fwdBad.message, /no_capture/);
+});
+
+test("indexed stack addressing under dynamic stack alignment fails closed", () => {
+  // push rbx; push rbp; mov rbp, rsp; sub rsp, 32 (preAlignRspOffset=48);
+  // and rsp, -32; sub rsp, 16 (alignedLocalOffset=16); xor ecx, ecx;
+  // mov [rsp + rcx*8 + 24], rax (reaches above aligned base, though -48+24=-24 looked in-bounds pre-alignment);
+  // mov rsp, rbp; pop rbp; pop rbx; ret
+  const DYN_ALIGN_INDEXED =
+    "53 55 48 89 e5 48 83 ec 20 48 83 e4 e0 48 83 ec 10 31 c9 48 89 44 cc 18 48 89 ec 5d 5b c3";
+  const res = verifyBothEngines("dyn-align-indexed-oob", DYN_ALIGN_INDEXED, SIMD_PROFILE);
+  assert.equal(res.ok, false, "indexed stack write while dynamically aligned must be refused");
+  assert.equal(res.code, "illegal-memory-access");
+});
+
+test("indirect RMW stack write through self-modified base register invalidates spill slot", () => {
+  const bufContract = makeContract(
+    baseContractFields("test/cmpxchg_buf", "linux-x86_64", "zerolang-func-v3", 32, {
+      abi: {
+        params: [
+          {
+            reg: "rdi",
+            name: "buf",
+            kind: "ptr",
+            access: "read",
+            regions: ["buf"],
+            span_bytes: { op: "const", value: 16 },
+            align: 8,
+            nullable: false,
+          },
+        ],
+        returns: [],
+        clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+        preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
+        stack_bytes: 16,
+        stack_align: 16,
+      },
+      memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "straight_line", max_iterations: null },
+    }),
+  );
+  // sub rsp, 16; mov [rsp], rdi (spill buf ptr); lea rax, [rsp]; xor ecx, ecx;
+  // cmpxchg [rax], rcx (clobbers rax AND overwrites [rsp]); mov rdx, [rsp];
+  // mov eax, [rdx] (must fail closed — spill at [rsp] was overwritten); add rsp, 16; ret
+  const CMPXCHG_SELF_BASE =
+    "48 83 ec 10 48 89 3c 24 48 8d 04 24 31 c9 48 0f b1 08 48 8b 14 24 8b 02 48 83 c4 10 c3";
+  const res = verifyBothEngines("cmpxchg-self-base-inval", CMPXCHG_SELF_BASE, FUNC_V3_PROFILE, null, bufContract);
+  assert.equal(res.ok, false, "cmpxchg [rax], rcx must invalidate the spilled pointer at [rsp]");
+  assert.equal(res.code, "illegal-memory-access");
+});
+
+test("vector load and partial GPR load from spilled no_capture pointer are refused as escapes", () => {
+  const noCapContractX64 = makeContract(
+    baseContractFields("test/nocap_vec_load_x64", "linux-x86_64", "zerolang-simd-v1", 32, {
+      abi: {
+        params: [
+          {
+            reg: "rdi",
+            name: "src",
+            kind: "ptr",
+            access: "read",
+            regions: ["buf", "stack"],
+            span_bytes: { op: "const", value: 16 },
+            align: 8,
+            nullable: false,
+            no_capture: true,
+          },
+          {
+            reg: "rsi",
+            name: "dst",
+            kind: "ptr",
+            access: "write",
+            regions: ["scratch"],
+            span_bytes: { op: "const", value: 16 },
+            align: 8,
+            nullable: false,
+          },
+        ],
+        returns: [],
+        clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+        preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
+        stack_bytes: 16,
+        stack_align: 16,
+      },
+      memory: { side_effect_class: "mem_write", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "straight_line", max_iterations: null },
+    }),
+  );
+
+  // sub rsp, 16; mov [rsp], rdi; movq xmm0, [rsp]; movq [rsi], xmm0; add rsp, 16; ret
+  const X64_SPILL_XMM_ESCAPE =
+    "48 83 ec 10 48 89 3c 24 f3 0f 7e 04 24 66 0f d6 06 48 83 c4 10 c3";
+  const rVec = verifyBothEngines("nocap-spill-xmm-escape", X64_SPILL_XMM_ESCAPE, SIMD_PROFILE, null, noCapContractX64);
+  assert.equal(rVec.ok, false, "vector load from spilled no_capture pointer must fail closed");
+  assert.equal(rVec.code, "illegal-memory-access");
+
+  // sub rsp, 16; mov [rsp], rdi; mov eax, [rsp]; mov [rsi], eax; add rsp, 16; ret
+  const X64_SPILL_PARTIAL_ESCAPE =
+    "48 83 ec 10 48 89 3c 24 8b 04 24 89 06 48 83 c4 10 c3";
+  const rPart = verifyBothEngines("nocap-spill-partial-escape", X64_SPILL_PARTIAL_ESCAPE, SIMD_PROFILE, null, noCapContractX64);
+  assert.equal(rPart.ok, false, "partial 32-bit GPR load from spilled no_capture pointer must fail closed");
+  assert.equal(rPart.code, "illegal-memory-access");
+
+  // AArch64: sub sp, sp, #16; str x0, [sp]; ldr d0, [sp]; str d0, [x1]; add sp, sp, #16; ret
+  const noCapContractArm = makeContract(
+    baseContractFields("test/nocap_vec_load_arm", "linux-aarch64", NEON_ARM64_PROFILE.id, 24, {
+      abi: {
+        params: [
+          {
+            reg: "x0",
+            name: "src",
+            kind: "ptr",
+            access: "read",
+            regions: ["buf", "stack"],
+            span_bytes: { op: "const", value: 16 },
+            align: 8,
+            nullable: false,
+            no_capture: true,
+          },
+          {
+            reg: "x1",
+            name: "dst",
+            kind: "ptr",
+            access: "write",
+            regions: ["scratch"],
+            span_bytes: { op: "const", value: 16 },
+            align: 8,
+            nullable: false,
+          },
+        ],
+        returns: [],
+        clobbers: ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "flags"],
+        preserves: ["x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp"],
+        stack_bytes: 16,
+        stack_align: 16,
+      },
+      memory: { side_effect_class: "mem_write", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "straight_line", max_iterations: null },
+    }),
+  );
+  const ARM_SPILL_VEC_ESCAPE = a64([
+    0xd10043ff, // sub sp, sp, #16
+    0xf90003e0, // str x0, [sp]
+    0xfd4003e0, // ldr d0, [sp]
+    0xfd000020, // str d0, [x1]
+    0x910043ff, // add sp, sp, #16
+    0xd65f03c0, // ret
+  ]);
+  const rArm = verifyBothEngines("nocap-arm-spill-vec-escape", ARM_SPILL_VEC_ESCAPE, NEON_ARM64_PROFILE, null, noCapContractArm);
+  assert.equal(rArm.ok, false, "AArch64 SIMD load from spilled no_capture pointer must fail closed");
+  assert.equal(rArm.code, "illegal-memory-access");
+  assert.match(rArm.message, /vector or mask/);
+});
+
+test("catalog verifier (verifyContractBytes) enforces no_capture on catalog bundles", () => {
+  const mkCatalogContract = (
+    id: string,
+    bytes: readonly number[],
+    mode: "self_verified" | "audited_syscall_primitive" = "self_verified",
+    isaProfile: string = "zerolang-simd-v1",
+    stackBytes: number = 0,
+  ): RoutineContract => {
+    const sha = "sha256:" + createHash("sha256").update(Buffer.from(bytes)).digest("hex");
+    return makeContract(
+      baseContractFields(id, "linux-x86_64", isaProfile, bytes.length, {
+        verification_mode: mode,
+        code_bytes: bytes.length,
+        code_sha256: sha,
+        abi: {
+          params: [
+            {
+              reg: "rdi",
+              name: "src",
+              kind: "ptr",
+              access: "read",
+              regions: ["buf", "stack"],
+              span_bytes: { op: "const", value: 16 },
+              align: 8,
+              nullable: false,
+              no_capture: true,
+            },
+            {
+              reg: "rsi",
+              name: "dst",
+              kind: "ptr",
+              access: "write",
+              regions: ["scratch"],
+              span_bytes: { op: "const", value: 16 },
+              align: 8,
+              nullable: false,
+            },
+          ],
+          returns: [],
+          clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+          preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
+          stack_bytes: stackBytes,
+          stack_align: 16,
+        },
+        memory: {
+          side_effect_class: mode === "audited_syscall_primitive" ? "syscall:write" : "mem_write",
+          disjoint_pairs: [],
+          writes_only_declared_params: true,
+        },
+        termination: { kind: "straight_line", max_iterations: null },
+      }),
+    );
+  };
+
+  // Negative 1: captures no_capture pointer `rdi` by storing it into `[rsi]`
+  const captureBytes = bytesOf("48 89 3e c3"); // mov [rsi], rdi; ret
+  const rCap = verifyContractBytes(mkCatalogContract("test/cat_nocap_escape", captureBytes), captureBytes);
+  assert.equal(rCap.ok, false, "catalog verifier must reject bundle that stores a no_capture pointer to non-stack memory");
+
+  // Negative 2: launders no_capture pointer through stack spill + XMM load into `[rsi]`
+  const xmmBytes = bytesOf("48 83 ec 10 48 89 3c 24 f3 0f 7e 04 24 66 0f d6 06 48 83 c4 10 c3");
+  const rXmm = verifyContractBytes(mkCatalogContract("test/cat_nocap_xmm", xmmBytes, "self_verified", "zerolang-simd-v1", 16), xmmBytes);
+  assert.equal(rXmm.ok, false, "catalog verifier must reject bundle that launders a no_capture pointer via XMM load");
+
+  // Negative 3: audited_syscall_primitive declaring no_capture must be refused
+  const sysBytes = bytesOf("0f 05 c3"); // syscall; ret
+  const rSys = verifyContractBytes(
+    mkCatalogContract("test/cat_nocap_sys", sysBytes, "audited_syscall_primitive", "zerolang-leaf-v1", 0),
+    sysBytes,
+  );
+  assert.equal(rSys.ok, false, "audited_syscall_primitive cannot declare no_capture without static proof");
+
+  // Positive: legitimate no_capture bundle reads byte from `[rdi]` and writes byte to `[rsi]`
+  const okBytes = bytesOf("0f b6 07 88 06 c3"); // movzx eax, byte [rdi]; mov [rsi], al; ret
+  const rOk = verifyContractBytes(mkCatalogContract("test/cat_nocap_ok", okBytes), okBytes);
+  assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
 });

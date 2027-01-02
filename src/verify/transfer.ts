@@ -1226,6 +1226,7 @@ export function resolveLocalStackAccess(
   dispDelta: number,
   profile: LeafProfile,
   arch: ArchDescriptor = DEFAULT_ARCH,
+  regState: FlowState = state,
 ): ResolvedLocalStackAccess | null {
   if (access.ripRelative || access.base === null) {
     return null;
@@ -1235,12 +1236,15 @@ export function resolveLocalStackAccess(
     if (access.index === null) {
       return { kind: "exact_direct", range: frameAccessRange(state.frame, disp, access.width), disp };
     }
+    if (state.frame.dynamicAlign !== undefined) {
+      return { kind: "unbounded_stack" };
+    }
     const zeroIndex = arch.id === "linux-aarch64" && (access.index === "xzr" || access.index === "wzr");
     let idxLo = 0;
     let idxHi = 0;
     if (!zeroIndex) {
       const idxReg = archGprIndex(arch, access.index);
-      const idxVal = idxReg >= 0 ? (state.regs[idxReg] as RegVal) : topVal();
+      const idxVal = idxReg >= 0 ? (regState.regs[idxReg] as RegVal) : topVal();
       if (!isInt(idxVal) || idxVal.hi * access.scale > MAX_TRACKED) {
         return { kind: "unbounded_stack" };
       }
@@ -1257,7 +1261,7 @@ export function resolveLocalStackAccess(
 
   let effIndexName: string | null = access.index;
   const rawBaseIdx = archGprIndex(arch, access.base);
-  let baseValue: RegVal = rawBaseIdx >= 0 ? (state.regs[rawBaseIdx] as RegVal) : topVal();
+  let baseValue: RegVal = rawBaseIdx >= 0 ? (regState.regs[rawBaseIdx] as RegVal) : topVal();
   const indexIsWholeRegister =
     access.index !== null && archNormalizeReg(arch, access.index) === access.index;
   if (
@@ -1268,7 +1272,7 @@ export function resolveLocalStackAccess(
     indexIsWholeRegister
   ) {
     const rawIdxIdx = archGprIndex(arch, access.index);
-    const rawIdxVal: RegVal = rawIdxIdx >= 0 ? (state.regs[rawIdxIdx] as RegVal) : topVal();
+    const rawIdxVal: RegVal = rawIdxIdx >= 0 ? (regState.regs[rawIdxIdx] as RegVal) : topVal();
     if (isPtr(rawIdxVal) && isInt(baseValue)) {
       effIndexName = access.base;
       baseValue = rawIdxVal;
@@ -1284,7 +1288,7 @@ export function resolveLocalStackAccess(
     const zeroIndex = arch.id === "linux-aarch64" && (effIndexName === "xzr" || effIndexName === "wzr");
     if (!zeroIndex) {
       const idxReg = archGprIndex(arch, effIndexName);
-      const idxVal = idxReg >= 0 ? (state.regs[idxReg] as RegVal) : topVal();
+      const idxVal = idxReg >= 0 ? (regState.regs[idxReg] as RegVal) : topVal();
       if (!isInt(idxVal) || idxVal.hi * access.scale > MAX_TRACKED) {
         return { kind: "unbounded_stack" };
       }
@@ -1310,6 +1314,8 @@ export function resolveLocalStackAccess(
 /**
  * Updates `state.frame.slots` (and caller stack slots if applicable) for a single memory write
  * `access` that may target the local stack frame. Shared by `transfer.ts` and `transfer-ir.ts`.
+ * `addrState` supplies pre-instruction register values so RMW writes that clobber their own
+ * base/index register (e.g. `cmpxchg [rax], rcx`) still resolve and invalidate the target slot.
  */
 export function recordLocalStackWriteAccess(
   state: FlowState,
@@ -1318,9 +1324,25 @@ export function recordLocalStackWriteAccess(
   stored: RegVal | null,
   profile: LeafProfile,
   arch: ArchDescriptor = DEFAULT_ARCH,
+  addrState: FlowState = state,
 ): void {
-  const resolved = resolveLocalStackAccess(state, access, dispDelta, profile, arch);
+  const resolved = resolveLocalStackAccess(state, access, dispDelta, profile, arch, addrState);
   if (resolved === null) {
+    if (!access.ripRelative && access.base !== null && archNormalizeReg(arch, access.base) !== profile.stackReg) {
+      const bIdx = archGprIndex(arch, access.base);
+      const bVal: RegVal = bIdx >= 0 ? (addrState.regs[bIdx] as RegVal) : topVal();
+      if (!isPtr(bVal)) {
+        let swappedPtr = false;
+        if (access.scale === 1 && !access.indexSigned32 && access.index !== null && archNormalizeReg(arch, access.index) === access.index) {
+          const iIdx = archGprIndex(arch, access.index);
+          const iVal: RegVal = iIdx >= 0 ? (addrState.regs[iIdx] as RegVal) : topVal();
+          swappedPtr = isPtr(iVal) && isInt(bVal);
+        }
+        if (!swappedPtr) {
+          clobberAllSpillSlots(activeFrameSlots(state.frame));
+        }
+      }
+    }
     return;
   }
   if (resolved.kind === "unbounded_stack") {
@@ -1567,7 +1589,7 @@ function frameStoredValue(state: FlowState, insn: DecodedInsn, width: number): R
  * `[rspOffset + 1, rspOffset + redZoneBytes]`. Any partially or fully overlapping spill is
  * invalidated first; a store of an untrackable width or value leaves untyped local scratch.
  */
-function recordFrameStores(state: FlowState, insn: DecodedInsn, profile: LeafProfile): void {
+function recordFrameStores(preState: FlowState, nextState: FlowState, insn: DecodedInsn, profile: LeafProfile): void {
   if (insn.opName === "push" || insn.opName === "pop") {
     return;
   }
@@ -1575,8 +1597,8 @@ function recordFrameStores(state: FlowState, insn: DecodedInsn, profile: LeafPro
     if (access.kind === "read") {
       continue;
     }
-    const stored = frameStoredValue(state, insn, access.width);
-    recordLocalStackWriteAccess(state, access, 0, stored, profile, DEFAULT_ARCH);
+    const stored = frameStoredValue(preState, insn, access.width);
+    recordLocalStackWriteAccess(nextState, access, 0, stored, profile, DEFAULT_ARCH, preState);
   }
 }
 
@@ -5655,7 +5677,7 @@ export function applyInsn(
   }
 
   if (arch.id !== "linux-aarch64") {
-    recordFrameStores(next, insn, profile);
+    recordFrameStores(state, next, insn, profile);
     applySimdSaveRestore(next, insn, profile, arch, 0);
   } else if (insn.memAccess.length === 0) {
     applySimdSaveRestore(next, insn, profile, arch, 0);

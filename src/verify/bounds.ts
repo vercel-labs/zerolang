@@ -31,6 +31,7 @@ import {
   defaultEntryStackResidue,
 } from "./align.ts";
 import {
+  activeFrameSlots,
   clobberAllSpillSlots,
   clobberBelowRsp,
   copyState,
@@ -784,6 +785,12 @@ function indexedStackAccessProblem(
   arch: ArchDescriptor,
   abiCtx: ForeignAbiVerifyContext | null = null,
 ): AccessProblem | null {
+  if (state.frame.dynamicAlign !== undefined) {
+    return {
+      code: "illegal-memory-access",
+      message: "indexed stack addressing is not allowed while dynamic stack alignment is active",
+    };
+  }
   const zeroIndex = arch.id === "linux-aarch64" && (access.index === "xzr" || access.index === "wzr");
   let indexValue: RegVal;
   if (zeroIndex) {
@@ -3057,13 +3064,74 @@ function isStrictlyLocalStackWriteAccess(
   return ptrIsLocalStackOnly(baseValue);
 }
 
+function readOverlapsNonEscapingSpill(
+  access: MemAccess,
+  state: FlowState,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+): { overlaps: boolean; exactEightByte: boolean } {
+  const resolved = resolveLocalStackAccess(state, access, 0, profile, arch);
+  if (resolved === null) {
+    return { overlaps: false, exactEightByte: false };
+  }
+  if (resolved.kind === "unbounded_stack") {
+    const slots = activeFrameSlots(state.frame);
+    for (const slot of slots.values()) {
+      if (slot.kind === "spill" && ptrIsNonEscaping(state, slot.value)) {
+        return { overlaps: true, exactEightByte: false };
+      }
+    }
+    if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined) {
+      for (const cs of state.frame.callerSlots.values()) {
+        if (cs.initialized && ptrIsNonEscaping(state, cs.value)) {
+          return { overlaps: true, exactEightByte: false };
+        }
+      }
+    }
+    return { overlaps: false, exactEightByte: false };
+  }
+  if (
+    resolved.kind === "exact_direct" &&
+    state.frame.dynamicAlign === undefined &&
+    state.frame.callerSlots !== undefined &&
+    resolved.disp >= state.frame.rspOffset
+  ) {
+    const entryLo = resolved.disp - state.frame.rspOffset;
+    const entryHi = entryLo + access.width;
+    for (const [off, cs] of state.frame.callerSlots.entries()) {
+      if (entryLo < off + 8 && entryHi > off && cs.initialized && ptrIsNonEscaping(state, cs.value)) {
+        return { overlaps: true, exactEightByte: entryLo === off && access.width === 8 };
+      }
+    }
+    return { overlaps: false, exactEightByte: false };
+  }
+  const slots = activeFrameSlots(state.frame);
+  for (const [depthHi, slot] of slots.entries()) {
+    if (slot.kind !== "spill") continue;
+    const w = slot.width ?? 8;
+    const slotLo = depthHi - w + 1;
+    if (slotLo <= resolved.range.hi && resolved.range.lo <= depthHi && ptrIsNonEscaping(state, slot.value)) {
+      const exactEightByte =
+        (resolved.kind === "exact_direct" || resolved.kind === "exact_indirect") &&
+        access.width === 8 &&
+        w === 8 &&
+        resolved.range.lo === slotLo &&
+        resolved.range.hi === depthHi;
+      return { overlaps: true, exactEightByte };
+    }
+  }
+  return { overlaps: false, exactEightByte: false };
+}
+
 /**
  * Enforces the mandatory non-escape invariant for `LOCAL_STACK_REGION` pointers and
  * `no_capture: true` contract parameters (unwaivable):
  * - (a) storing a non-escaping pointer into non-local-stack memory is unconditionally refused,
  * - storing a non-escaping pointer into an untracked local stack slot (partial/indexed/evicted)
  *   is refused so it cannot be laundered to `top` across a reload,
- * - transferring a non-escaping pointer from a GPR into a vector/mask register is refused, and
+ * - transferring a non-escaping pointer from a GPR or a spilled stack slot into a vector/mask
+ *   register, or reading a spilled non-escaping pointer via a partial/indexed/non-reload op,
+ *   is refused, and
  * - (d) returning a non-escaping pointer at `ret` is unconditionally refused (with or without a contract).
  */
 function checkNonEscapeInsn(
@@ -3073,6 +3141,53 @@ function checkNonEscapeInsn(
   arch: ArchDescriptor,
   contract: RoutineContract | null,
 ): Violation | null {
+  if (insn.memAccess.length > 0 && insn.opName !== "lea") {
+    let writesVec = false;
+    let writesNonSpGpr = false;
+    for (let wi = 0; wi < insn.writesRegs.length; wi++) {
+      const wName = insn.writesRegs[wi] as string;
+      if (isVectorOrMaskRegName(wName, arch)) {
+        writesVec = true;
+      } else {
+        const wNorm = archNormalizeReg(arch, wName);
+        if (wNorm !== profile.stackReg && archGprIndex(arch, wNorm) >= 0) {
+          writesNonSpGpr = true;
+        }
+      }
+    }
+    if (writesVec || writesNonSpGpr) {
+      const isTrackableReloadOp =
+        insn.opName === "mov" ||
+        insn.opName === "pop" ||
+        insn.opName === "ldr" ||
+        insn.opName === "ldur" ||
+        insn.opName === "ldp" ||
+        insn.opName === "ldnp";
+      const isFull64Dst = insn.dstSubReg === null || insn.dstSubReg === "full64";
+      for (let mi = 0; mi < insn.memAccess.length; mi++) {
+        const access = insn.memAccess[mi]!;
+        if (access.kind === "write") continue;
+        const ov = readOverlapsNonEscapingSpill(access, state, profile, arch);
+        if (!ov.overlaps) continue;
+        if (writesVec) {
+          return violation(
+            "illegal-memory-access",
+            insn,
+            "non-escaping pointer",
+            "cannot load a spilled non-escaping pointer into a vector or mask register",
+          );
+        }
+        if (!isTrackableReloadOp || !ov.exactEightByte || !isFull64Dst) {
+          return violation(
+            "illegal-memory-access",
+            insn,
+            "non-escaping pointer",
+            "cannot read a spilled non-escaping pointer via a partial, indexed, or non-reload operation",
+          );
+        }
+      }
+    }
+  }
   if (
     insn.memAccess.length > 0 &&
     insn.opName !== "lea" &&
