@@ -44,21 +44,17 @@ export function registerX64SseForms(m: Map<string, FormPolicyEntry>): void {
       "movaps", "movups", "movapd", "movupd", "movss", "movsd",
       "movlps", "movhps", "movlpd", "movhpd", "movhlps", "movlhps", "movmskps",
       "andps", "andnps", "orps", "xorps", "andpd", "andnpd", "orpd", "xorpd",
-      "addps", "addpd", "addss", "addsd", "subps", "subpd", "subss", "subsd",
-      "mulps", "mulpd", "mulss", "mulsd", "divps", "divpd", "divss", "divsd",
-      "sqrtps", "sqrtpd", "sqrtss", "sqrtsd", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
-      "minps", "minpd", "minss", "minsd", "maxps", "maxpd", "maxss", "maxsd",
-      "comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmppd", "cmpss", "cmpsd",
-      "shufps", "shufpd", "unpcklps", "unpckhps", "unpcklpd", "unpckhpd",
+      "addps", "addss", "addsd", "subps", "subss", "subsd", "mulps", "mulss", "mulsd", "divps", "divss", "divsd",
+      "sqrtps", "sqrtss", "sqrtsd", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
+      "minps", "minss", "minsd", "maxps", "maxss", "maxsd",
+      "comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmpss", "cmpsd",
+      "shufps", "unpcklps", "unpckhps",
       "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
-      "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd", "cvtpd2ps",
-      "pinsrw",
+      "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd",
     ],
     ["reg", "mem"],
     simdFpHavoc,
   );
-  // Register-only SSE2 packed f64x2 sign-mask extract (`66 0F 50 /r` requires mod==3).
-  addForms(m, "sse", ["movmskpd"], ["reg"], simdFpHavoc);
 
   // SSSE3 pshufb: stays admitted in zerolang-simd-v1 / zerolang-module-v1 for backward
   // compatibility while tagged with its true requiredCpuLevel ("x86-64-v2") and lifted
@@ -102,7 +98,7 @@ export function registerX64SseForms(m: Map<string, FormPolicyEntry>): void {
     "sse",
     [
       "movddup", "movsldup", "movshdup",
-      "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw", "phminposuw",
+      "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw",
       "psignb", "psignw", "psignd", "pabsb", "pabsw", "pabsd",
       "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
       "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwq", "pmovzxdq",
@@ -165,6 +161,68 @@ export function registerX64Avx2Forms(m: Map<string, FormPolicyEntry>): void {
   };
   addForms(m, "vex", ["bzhi", "shlx"], ["reg", "mem"], avx2Exact);
   addForms(m, "vex", ["vpmaddubsw", "bextr"], ["reg", "mem"], avx2Havoc);
+  // VEX vector extract/insert and FP sign-mask extraction (havoc tier under zerolang-avx2-v1).
+  addForms(
+    m,
+    "vex",
+    ["vpextrd", "vpextrq", "vpinsrd", "vpinsrq", "vmovmskps", "vmovmskpd"],
+    ["reg", "mem"],
+    avx2Havoc,
+  );
+  // VEX floating-point data movement, bitwise, compares, arithmetic, conversions, shuffles,
+  // broadcasts, permutes, blends, and rounding (`avx_fp`, havoc tier under zerolang-avx2-v1).
+  addForms(
+    m,
+    "vex",
+    [
+      "vmovups", "vmovupd", "vmovss", "vmovsd", "vmovaps", "vmovapd",
+      "vmovsldup", "vmovddup", "vmovshdup",
+      "vunpcklps", "vunpcklpd", "vunpckhps", "vunpckhpd",
+      "vucomiss", "vucomisd", "vcomiss", "vcomisd",
+      "vsqrtps", "vsqrtpd", "vsqrtss", "vsqrtsd",
+      "vandps", "vandpd", "vandnps", "vandnpd",
+      "vorps", "vorpd", "vxorps", "vxorpd",
+      "vaddps", "vaddpd", "vaddss", "vaddsd",
+      "vmulps", "vmulpd", "vmulss", "vmulsd",
+      "vsubps", "vsubpd", "vsubss", "vsubsd",
+      "vminps", "vminpd", "vminss", "vminsd",
+      "vdivps", "vdivpd", "vdivss", "vdivsd",
+      "vmaxps", "vmaxpd", "vmaxss", "vmaxsd",
+      "vcvtsi2ss", "vcvtsi2sd", "vcvttss2si", "vcvttsd2si", "vcvtss2si", "vcvtsd2si",
+      "vcvtps2pd", "vcvtpd2ps", "vcvtss2sd", "vcvtsd2ss",
+      "vcvtdq2ps", "vcvtps2dq", "vcvttps2dq", "vcvttpd2dq", "vcvtdq2pd", "vcvtpd2dq",
+      "vcmpps", "vcmppd", "vcmpss", "vcmpsd",
+      "vshufps", "vshufpd",
+      "vbroadcastss", "vbroadcastsd", "vbroadcastf128",
+      "vpermilps", "vpermilpd", "vpermpd", "vperm2f128",
+      "vinsertf128", "vextractf128",
+      "vpblendd", "vblendps", "vblendpd", "vblendvps", "vblendvpd",
+      "vroundps", "vroundpd", "vroundss", "vroundsd",
+    ],
+    ["reg", "mem"],
+    avx2Havoc,
+  );
+  // VEX FMA3 fused multiply-add/sub (`avx_fma`, havoc tier under zerolang-avx2-v1).
+  addForms(
+    m,
+    "vex",
+    [
+      "vfmadd132ps", "vfmadd132pd", "vfmadd132ss", "vfmadd132sd",
+      "vfmadd213ps", "vfmadd213pd", "vfmadd213ss", "vfmadd213sd",
+      "vfmadd231ps", "vfmadd231pd", "vfmadd231ss", "vfmadd231sd",
+      "vfmsub132ps", "vfmsub132pd", "vfmsub132ss", "vfmsub132sd",
+      "vfmsub213ps", "vfmsub213pd", "vfmsub213ss", "vfmsub213sd",
+      "vfmsub231ps", "vfmsub231pd", "vfmsub231ss", "vfmsub231sd",
+      "vfnmadd132ps", "vfnmadd132pd", "vfnmadd132ss", "vfnmadd132sd",
+      "vfnmadd213ps", "vfnmadd213pd", "vfnmadd213ss", "vfnmadd213sd",
+      "vfnmadd231ps", "vfnmadd231pd", "vfnmadd231ss", "vfnmadd231sd",
+      "vfnmsub132ps", "vfnmsub132pd", "vfnmsub132ss", "vfnmsub132sd",
+      "vfnmsub213ps", "vfnmsub213pd", "vfnmsub213ss", "vfnmsub213sd",
+      "vfnmsub231ps", "vfnmsub231pd", "vfnmsub231ss", "vfnmsub231sd",
+    ],
+    ["reg", "mem"],
+    avx2Havoc,
+  );
 }
 
 /** Registers AVX-512 VEX kmask, EVEX vector/FP, VNNI, and permanently refused EVEX forms (`x86-64-v4`). */

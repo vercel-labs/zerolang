@@ -1762,6 +1762,10 @@ function stepTaintInsn(
     insn.opName !== "comiss" &&
     insn.opName !== "ucomisd" &&
     insn.opName !== "comisd" &&
+    insn.opName !== "vucomiss" &&
+    insn.opName !== "vcomiss" &&
+    insn.opName !== "vucomisd" &&
+    insn.opName !== "vcomisd" &&
     !insn.opName.startsWith("kortest")
   ) {
     if (insn.dstReg !== null) {
