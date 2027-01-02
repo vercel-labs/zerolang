@@ -184,6 +184,7 @@ import {
 import {
   attestSolverBinary,
   buildProofAssumptionLedger,
+  buildProofSealPayload,
   buildProofSubject,
   routineOnlyPathCoverage,
   trySealProofReceipt,
@@ -4877,7 +4878,7 @@ function prepareProve(
       callerDisjointnessAssumed,
     });
     const scBindingsSha256 = computeBindingsSha256(hints);
-    const scSeal = trySealProofReceipt({
+    const scSeal = trySealProofReceipt(buildProofSealPayload({
       schema: PROOF_RECEIPT_SCHEMA,
       lowering: scLowering,
       ir_schema: null,
@@ -4886,10 +4887,15 @@ function prepareProve(
       target,
       proof_mode: proofMode,
       profile: profile.id,
+      abi: null,
+      resolved_bindings: null,
+      fp_env: null,
+      caller_stack_window: null,
       code_sha256: codeSha,
       code_va: codeVaSc,
       rodata_va: rodataVaSc,
       rodata_bytes: rodataBytesSc,
+      rodata_pie: null,
       rodata_sha256: rodataShaSc,
       contract_sha256: contractSha256,
       spec_sha256: specSha256,
@@ -4903,12 +4909,18 @@ function prepareProve(
       solver_binary_sha256: null,
       solver_trusted: false,
       solver_provenance: "not_applicable",
+      secondary_solver: null,
+      secondary_solver_version: null,
+      crosscheck: null,
       rlimit: null,
       side_channel: scReceipt,
       subject: scSubject,
       path_coverage: scPathCoverage,
+      threads: null,
+      assumed_callees: null,
+      caller_premises: null,
       assumption_ledger: scAssumptionLedger,
-    });
+    }));
     const payload =
       profileScope(profile.id) === "verify-only"
         ? JSON.stringify({
@@ -6038,7 +6050,7 @@ function formatProveBatch(
   const sideChannelReceipt = prep.buildSideChannelReceipt(erasureStatus);
   // --smt-only bypasses the static verifier gate and must never mint an evaluator HMAC seal.
   const freshSeal = !skipSeal && !prep.smtOnlyGate && prep.profileId !== "smt-only" && batchOk
-    ? trySealProofReceipt({
+    ? trySealProofReceipt(buildProofSealPayload({
         schema: PROOF_RECEIPT_SCHEMA,
         lowering: prep.lowering,
         ir_schema: prep.irSchema,
@@ -6080,7 +6092,7 @@ function formatProveBatch(
         assumed_callees: prep.assumedCallees,
         caller_premises: prep.callerPremises,
         assumption_ledger: prep.assumptionLedger,
-      })
+      }))
     : null;
   return jsonOut(
     batchOk ? EXIT_OK : EXIT_REFUSED,

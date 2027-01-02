@@ -617,58 +617,65 @@ test("P4.3b security regressions: ARM64 fminnm/fmaxnm sNaN returns NaN (not fini
 
   // 2. Non-RNE rounding modes (RTZ, RTP, RTN) on BOTH x86-64 SSE (addsd) and ARM64 (fadd d0, d0, d1):
   //    Each mode must emit its declared SMT rounding mode and REFUTE an RNE postcondition while PROVING the matching mode!
+  const archCases = [
+    {
+      arch: "x64",
+      register: "MXCSR" as const,
+      emit: (sp: Parameters<typeof emitX64ProofVcs>[1]) => emitX64ProofVcs([0xf2, 0x0f, 0x58, 0xc1, 0xc3], sp, null, false),
+    },
+    {
+      arch: "arm64",
+      register: "FPCR" as const,
+      emit: (sp: Parameters<typeof emitArm64ProofVcs>[1]) =>
+        emitArm64ProofVcs([0x00, 0x28, 0x61, 0x1e, 0xc0, 0x03, 0x5f, 0xd6], sp, null, false),
+    },
+  ] as const;
   for (const mode of ["RTZ", "RTP", "RTN"] as const) {
-    const matchSpec = parseAndValidateSpec(
-      JSON.stringify({
-        schema: "zerolang-spec-v1",
-        fp_env: { rounding_mode: mode, flush_to_zero: false, denormals_are_zero: false },
-        params: [
-          { name: "a", kind: "float", sort: "f64" },
-          { name: "b", kind: "float", sort: "f64" },
-        ],
-        returns: [{ name: "r", sort: "f64" }],
-        requires: [
-          { op: "fp_is_finite", x: { op: "param", name: "a" } },
-          { op: "fp_is_finite", x: { op: "param", name: "b" } },
-        ],
-        ensures: [
-          { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_add", rm: mode, a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
-        ],
-      }),
-      null,
-    );
-    const mismatchRneSpec = parseAndValidateSpec(
-      JSON.stringify({
-        schema: "zerolang-spec-v1",
-        fp_env: { rounding_mode: mode, flush_to_zero: false, denormals_are_zero: false },
-        params: [
-          { name: "a", kind: "float", sort: "f64" },
-          { name: "b", kind: "float", sort: "f64" },
-        ],
-        returns: [{ name: "r", sort: "f64" }],
-        requires: [
-          { op: "fp_is_finite", x: { op: "param", name: "a" } },
-          { op: "fp_is_finite", x: { op: "param", name: "b" } },
-        ],
-        // Negative control: declares fp_env rounding_mode=mode, but asserts RNE postcondition -> MUST BE REFUTED!
-        ensures: [
-          { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_add", rm: "RNE", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
-        ],
-      }),
-      null,
-    );
-    assert.equal(matchSpec.ok, true);
-    assert.equal(mismatchRneSpec.ok, true);
-    if (!matchSpec.ok || !mismatchRneSpec.ok) continue;
+    for (const { arch, register, emit } of archCases) {
+      const matchSpec = parseAndValidateSpec(
+        JSON.stringify({
+          schema: "zerolang-spec-v1",
+          fp_env: { register, rounding_mode: mode, flush_to_zero: false, denormals_are_zero: false },
+          params: [
+            { name: "a", kind: "float", sort: "f64" },
+            { name: "b", kind: "float", sort: "f64" },
+          ],
+          returns: [{ name: "r", sort: "f64" }],
+          requires: [
+            { op: "fp_is_finite", x: { op: "param", name: "a" } },
+            { op: "fp_is_finite", x: { op: "param", name: "b" } },
+          ],
+          ensures: [
+            { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_add", rm: mode, a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
+          ],
+        }),
+        null,
+      );
+      const mismatchRneSpec = parseAndValidateSpec(
+        JSON.stringify({
+          schema: "zerolang-spec-v1",
+          fp_env: { register, rounding_mode: mode, flush_to_zero: false, denormals_are_zero: false },
+          params: [
+            { name: "a", kind: "float", sort: "f64" },
+            { name: "b", kind: "float", sort: "f64" },
+          ],
+          returns: [{ name: "r", sort: "f64" }],
+          requires: [
+            { op: "fp_is_finite", x: { op: "param", name: "a" } },
+            { op: "fp_is_finite", x: { op: "param", name: "b" } },
+          ],
+          // Negative control: declares fp_env rounding_mode=mode, but asserts RNE postcondition -> MUST BE REFUTED!
+          ensures: [
+            { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_add", rm: "RNE", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
+          ],
+        }),
+        null,
+      );
+      assert.equal(matchSpec.ok, true);
+      assert.equal(mismatchRneSpec.ok, true);
+      if (!matchSpec.ok || !mismatchRneSpec.ok) continue;
 
-    const mSpec = matchSpec.spec;
-    const bSpec = mismatchRneSpec.spec;
-    const emitters: readonly [string, (sp: typeof mSpec) => ReturnType<typeof emitX64ProofVcs>][] = [
-      ["x64", (sp) => emitX64ProofVcs([0xf2, 0x0f, 0x58, 0xc1, 0xc3], sp, null, false)],
-      ["arm64", (sp) => emitArm64ProofVcs([0x00, 0x28, 0x61, 0x1e, 0xc0, 0x03, 0x5f, 0xd6], sp, null, false)],
-    ];
-    for (const [arch, emit] of emitters) {
-      const okVcs = emit(mSpec);
+      const okVcs = emit(matchSpec.spec);
       assert.equal(okVcs.ok, true, `${arch}/${mode}: ${okVcs.ok ? "" : okVcs.message}`);
       if (okVcs.ok) {
         const proofVc = okVcs.vcs.find((v) => v.kind === "proof")!;
@@ -678,7 +685,7 @@ test("P4.3b security regressions: ARM64 fminnm/fmaxnm sNaN returns NaN (not fini
           assert.equal(solveAllVcs(okVcs.vcs).allUnsat, true, `${arch}/${mode}: matching rounding mode must prove`);
         }
       }
-      const badVcs = emit(bSpec);
+      const badVcs = emit(mismatchRneSpec.spec);
       assert.equal(badVcs.ok, true, `${arch}/${mode} negative: ${badVcs.ok ? "" : badVcs.message}`);
       if (badVcs.ok && avail.ok) {
         assert.equal(solveAllVcs(badVcs.vcs).allUnsat, false, `${arch}/${mode}: RNE postcondition under ${mode} fp_env must be REFUTED`);

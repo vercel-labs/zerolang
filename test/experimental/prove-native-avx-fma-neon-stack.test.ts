@@ -1818,6 +1818,7 @@ test("Security regression: verify-receipt binds standalone rodata range + hash a
       contract_sha256: cRec["contract_sha256"] as string | null,
       spec_sha256: cRec["spec_sha256"] as string,
       hints_sha256: (cRec["hints_sha256"] as string | null) ?? null,
+      bindings_sha256: (cRec["bindings_sha256"] as string | null) ?? null,
       vc_set_sha256: cRec["vc_set_sha256"] as string,
       solved_query_set_sha256: (cRec["solved_query_set_sha256"] as string | null) ?? null,
       solver: cRec["solver"] as string,

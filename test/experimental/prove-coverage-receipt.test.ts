@@ -80,6 +80,7 @@ function makeSampleReceipt(target: "linux-x86_64" | "linux-aarch64" | "wasm32" |
     erased_stack_bytes: 16,
     erased_memory_spans: 1,
   };
+  const contract_sha256 = target.startsWith("wasm") ? null : SHA_B;
   const sealPayload: ProofSealPayload = {
     schema: PROOF_RECEIPT_SCHEMA,
     lowering,
@@ -91,9 +92,10 @@ function makeSampleReceipt(target: "linux-x86_64" | "linux-aarch64" | "wasm32" |
     profile: "zerolang-leaf-v1",
     code_sha256: SHA_A,
     rodata_sha256: null,
-    contract_sha256: null,
+    contract_sha256,
     spec_sha256: SHA_C,
     hints_sha256: null,
+    bindings_sha256: null,
     vc_set_sha256: SHA_D,
     solved_query_set_sha256: SHA_D,
     solver: "z3",
@@ -128,7 +130,7 @@ function makeSampleReceipt(target: "linux-x86_64" | "linux-aarch64" | "wasm32" |
       rodata_bytes: null,
       rodata_sha256: null,
       elf_segment_align: null,
-      contract_sha256: null,
+      contract_sha256,
       spec_sha256: SHA_C,
       hints_sha256: null,
       vc_set_sha256: SHA_D,
@@ -338,6 +340,7 @@ test("additive proof receipt v2 fields validate across x86_64, aarch64, wasm32, 
     const negV2 = validateProveReportV2(JSON.stringify(negExitReceipt));
     assert.equal(negV2.ok, true, negV2.ok ? "" : negV2.message);
     assert.equal(validateProveReportV2(JSON.stringify({ ...receipt, seal: "not-a-seal" })).ok, false);
+    assert.equal(validateProveReportV2(JSON.stringify({ ...receipt, contract_sha256: null })).ok, false);
     assert.equal(validateProveReportV2(JSON.stringify({ ...receipt, solver_trusted: "yes" })).ok, false);
     assert.equal(
       validateProveReportV2(JSON.stringify({ ...receipt, path_coverage: { ...receipt.path_coverage, mode: "cutpoint" } })).ok,

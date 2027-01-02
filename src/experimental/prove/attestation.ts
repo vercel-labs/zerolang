@@ -329,6 +329,102 @@ export type ProofSealPayload = {
   bindings_sha256?: string | null;
 };
 
+/**
+ * Exhaustive seal payload shape with every sealed field required (no optional keys).
+ * Production receipt minters and verifiers construct payloads through `buildProofSealPayload`
+ * so adding a new sealed field fails typechecking at every site that forgets to wire it.
+ */
+export type CompleteProofSealPayload = {
+  schema: string;
+  lowering: string;
+  ir_schema: string | null;
+  ok: boolean;
+  verdict: string;
+  target: string;
+  proof_mode: string;
+  profile: string;
+  abi: string | null;
+  resolved_bindings: ProofResolvedBindings | null;
+  fp_env: ProofFpEnvSeal | null;
+  caller_stack_window: ProofCallerStackWindowSeal | null;
+  code_sha256: string;
+  code_va: number | null;
+  rodata_va: number | null;
+  rodata_bytes: number | null;
+  rodata_pie: boolean | null;
+  rodata_sha256: string | null;
+  contract_sha256: string | null;
+  spec_sha256: string;
+  hints_sha256: string | null;
+  bindings_sha256: string | null;
+  vc_set_sha256: string;
+  solved_query_set_sha256: string | null;
+  solver: string;
+  solver_version: string | null;
+  solver_mode: string;
+  solver_binary_sha256: string | null;
+  solver_trusted: boolean;
+  rlimit: number | null;
+  side_channel: SideChannelReceipt;
+  subject: ProofSubject;
+  path_coverage: ProofPathCoverage;
+  threads: ProofThreadsSealFields | null;
+  assumed_callees: readonly ProofAssumedCalleeSeal[] | null;
+  caller_premises: readonly string[] | null;
+  assumption_ledger: readonly ProofAssumptionEntry[] | null;
+  solver_provenance: SolverProvenance | null;
+  secondary_solver: string | null;
+  secondary_solver_version: string | null;
+  crosscheck: ProofCrosscheckSeal | null;
+};
+
+/** Shared builder enforcing that every sealed proof-receipt field is explicitly populated. */
+export function buildProofSealPayload(input: CompleteProofSealPayload): ProofSealPayload {
+  return {
+    schema: input.schema,
+    lowering: input.lowering,
+    ir_schema: input.ir_schema,
+    ok: input.ok,
+    verdict: input.verdict,
+    target: input.target,
+    proof_mode: input.proof_mode,
+    profile: input.profile,
+    abi: input.abi,
+    resolved_bindings: input.resolved_bindings,
+    fp_env: input.fp_env,
+    caller_stack_window: input.caller_stack_window,
+    code_sha256: input.code_sha256,
+    code_va: input.code_va,
+    rodata_va: input.rodata_va,
+    rodata_bytes: input.rodata_bytes,
+    rodata_pie: input.rodata_pie,
+    rodata_sha256: input.rodata_sha256,
+    contract_sha256: input.contract_sha256,
+    spec_sha256: input.spec_sha256,
+    hints_sha256: input.hints_sha256,
+    bindings_sha256: input.bindings_sha256,
+    vc_set_sha256: input.vc_set_sha256,
+    solved_query_set_sha256: input.solved_query_set_sha256,
+    solver: input.solver,
+    solver_version: input.solver_version,
+    solver_mode: input.solver_mode,
+    solver_binary_sha256: input.solver_binary_sha256,
+    solver_trusted: input.solver_trusted,
+    rlimit: input.rlimit,
+    side_channel: input.side_channel,
+    subject: input.subject,
+    path_coverage: input.path_coverage,
+    threads: input.threads,
+    assumed_callees: input.assumed_callees,
+    caller_premises: input.caller_premises,
+    assumption_ledger: input.assumption_ledger,
+    solver_provenance: input.solver_provenance,
+    secondary_solver: input.secondary_solver,
+    secondary_solver_version: input.secondary_solver_version,
+    crosscheck: input.crosscheck,
+  };
+}
+
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
 const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 const READ_NOFOLLOW_FLAGS: number = constants.O_RDONLY | O_NOFOLLOW_FLAG | O_NONBLOCK_FLAG;

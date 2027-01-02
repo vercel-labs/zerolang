@@ -22,7 +22,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 import { ROOT } from "../harness.ts";
-import { computeProofReceiptSeal, type ProofSealPayload } from "../../src/experimental/prove/attestation.ts";
+import { buildProofSealPayload, computeProofReceiptSeal, type ProofSealPayload } from "../../src/experimental/prove/attestation.ts";
 import { verifyCalleeReceiptForComposition, verifyProofReceiptFile } from "../../src/experimental/prove/verify-receipt.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
@@ -2153,7 +2153,7 @@ test("Review regressions: Wasm callee FP lets/requires NaN decls, native FP roun
         infeasible_arms: [],
         unknown_arms: [],
       };
-      const sealPayload: ProofSealPayload = {
+      const sealPayload = buildProofSealPayload({
         schema: "zerolang-proof-receipt-v2",
         lowering: "x64-ir-v1",
         ir_schema: "zerolang-ir-x64-v1",
@@ -2180,10 +2180,15 @@ test("Review regressions: Wasm callee FP lets/requires NaN decls, native FP roun
           writable: false,
         },
         code_sha256: codeSha,
+        code_va: null,
+        rodata_va: null,
+        rodata_bytes: null,
+        rodata_pie: null,
         rodata_sha256: null,
         contract_sha256: null,
         spec_sha256: specSha,
         hints_sha256: null,
+        bindings_sha256: null,
         vc_set_sha256: vcSha,
         solved_query_set_sha256: qSha,
         solver: "z3",
@@ -2197,12 +2202,17 @@ test("Review regressions: Wasm callee FP lets/requires NaN decls, native FP roun
         path_coverage: pathCoverage,
         threads: null,
         assumed_callees: null,
+        caller_premises: null,
         assumption_ledger: ledger,
         solver_provenance: "unpinned_path",
-      };
-      const { threads: _t, assumed_callees: _a, ...receiptBase } = sealPayload;
+        secondary_solver: null,
+        secondary_solver_version: null,
+        crosscheck: null,
+      });
+      const { threads: _t, assumed_callees: _a, caller_premises: _cp, ...receiptBase } = sealPayload;
       void _t;
       void _a;
+      void _cp;
       return JSON.stringify({
         ...receiptBase,
         code: "ok",
@@ -2688,7 +2698,7 @@ test("Security Review 72300bb finding 1: FP-environment dependence is transitive
       ...(JSON.parse(wrapAInOuter.stdout) as Record<string, unknown>),
       profile: "zerolang-func-v2",
     };
-    const wrapASealPayload: ProofSealPayload = {
+    const wrapASealPayload = buildProofSealPayload({
       schema: String(wrapAInOuterObj["schema"]),
       lowering: String(wrapAInOuterObj["lowering"]),
       ir_schema: (wrapAInOuterObj["ir_schema"] as string | null) ?? null,
@@ -2702,10 +2712,15 @@ test("Security Review 72300bb finding 1: FP-environment dependence is transitive
       fp_env: (wrapAInOuterObj["fp_env"] as ProofSealPayload["fp_env"]) ?? null,
       caller_stack_window: (wrapAInOuterObj["caller_stack_window"] as ProofSealPayload["caller_stack_window"]) ?? null,
       code_sha256: String(wrapAInOuterObj["code_sha256"]),
+      code_va: (wrapAInOuterObj["code_va"] as number | null) ?? null,
+      rodata_va: (wrapAInOuterObj["rodata_va"] as number | null) ?? null,
+      rodata_bytes: (wrapAInOuterObj["rodata_bytes"] as number | null) ?? null,
+      rodata_pie: (wrapAInOuterObj["rodata_pie"] as boolean | null) ?? null,
       rodata_sha256: (wrapAInOuterObj["rodata_sha256"] as string | null) ?? null,
       contract_sha256: (wrapAInOuterObj["contract_sha256"] as string | null) ?? null,
       spec_sha256: String(wrapAInOuterObj["spec_sha256"]),
       hints_sha256: (wrapAInOuterObj["hints_sha256"] as string | null) ?? null,
+      bindings_sha256: (wrapAInOuterObj["bindings_sha256"] as string | null) ?? null,
       vc_set_sha256: String(wrapAInOuterObj["vc_set_sha256"]),
       solved_query_set_sha256: (wrapAInOuterObj["solved_query_set_sha256"] as string | null) ?? null,
       solver: String(wrapAInOuterObj["solver"]),
@@ -2719,9 +2734,13 @@ test("Security Review 72300bb finding 1: FP-environment dependence is transitive
       path_coverage: wrapAInOuterObj["path_coverage"] as ProofSealPayload["path_coverage"],
       threads: null,
       assumed_callees: null,
+      caller_premises: (wrapAInOuterObj["caller_premises"] as ProofSealPayload["caller_premises"]) ?? null,
       assumption_ledger: (wrapAInOuterObj["assumption_ledger"] as ProofSealPayload["assumption_ledger"]) ?? null,
       solver_provenance: (wrapAInOuterObj["solver_provenance"] as ProofSealPayload["solver_provenance"]) ?? null,
-    };
+      secondary_solver: (wrapAInOuterObj["secondary_solver"] as string | null) ?? null,
+      secondary_solver_version: (wrapAInOuterObj["secondary_solver_version"] as string | null) ?? null,
+      crosscheck: (wrapAInOuterObj["crosscheck"] as ProofSealPayload["crosscheck"]) ?? null,
+    });
     wrapAInOuterObj["seal"] = computeProofReceiptSeal(wrapASealPayload, keyHex);
     const wrapAInOuterPath = join(dir, "wrapA-in-outer.receipt.json");
     writeFileSync(wrapAInOuterPath, JSON.stringify(wrapAInOuterObj), "utf8");
@@ -2996,10 +3015,40 @@ test("Security Review 72300bb finding 2: native receipt seals writable caller_st
     assert.equal(badSealCsw.status, 1);
     assert.equal((JSON.parse(badSealCsw.stdout) as { code: string }).code, "prove-callee-receipt-bad-seal");
 
+    // 4b. Tampering `bindings_sha256` in a sealed callee receipt MUST invalidate the HMAC seal.
+    const tamperedBindingsPath = join(dir, "go-clobber-tampered-bindings.receipt.json");
+    writeFileSync(
+      tamperedBindingsPath,
+      JSON.stringify({
+        ...calleeRcpt,
+        bindings_sha256: "sha256:" + "0".repeat(64),
+      }),
+      "utf8",
+    );
+    const badSealBindings = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", okCallerHex,
+        "--offset", "0",
+        "--length", "28",
+        "--spec", badCallerSpec,
+        "--abi", "go-internal",
+        "--signature", "u64-to-u64",
+        "--callee", `receipt:28:${tamperedBindingsPath}:${calleeSpec}:${calleeHints}`,
+        "--callee-key", keyPath,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(badSealBindings.status, 1);
+    assert.equal((JSON.parse(badSealBindings.stdout) as { code: string }).code, "prove-callee-receipt-bad-seal");
+
     // 5. Legacy/synthetic native receipt omitting `caller_stack_window` (or `fp_env`) MUST fail closed even if validly sealed!
     const noCswObj: Record<string, unknown> = { ...calleeRcpt };
     delete noCswObj["caller_stack_window"];
-    const noCswPayload: ProofSealPayload = {
+    const noCswPayload = buildProofSealPayload({
       schema: String(noCswObj["schema"]),
       lowering: String(noCswObj["lowering"]),
       ir_schema: (noCswObj["ir_schema"] as string | null) ?? null,
@@ -3011,11 +3060,17 @@ test("Security Review 72300bb finding 2: native receipt seals writable caller_st
       abi: (noCswObj["abi"] as string | null) ?? null,
       resolved_bindings: (noCswObj["resolved_bindings"] as ProofSealPayload["resolved_bindings"]) ?? null,
       fp_env: (noCswObj["fp_env"] as ProofSealPayload["fp_env"]) ?? null,
+      caller_stack_window: null,
       code_sha256: String(noCswObj["code_sha256"]),
+      code_va: (noCswObj["code_va"] as number | null) ?? null,
+      rodata_va: (noCswObj["rodata_va"] as number | null) ?? null,
+      rodata_bytes: (noCswObj["rodata_bytes"] as number | null) ?? null,
+      rodata_pie: (noCswObj["rodata_pie"] as boolean | null) ?? null,
       rodata_sha256: (noCswObj["rodata_sha256"] as string | null) ?? null,
       contract_sha256: (noCswObj["contract_sha256"] as string | null) ?? null,
       spec_sha256: String(noCswObj["spec_sha256"]),
       hints_sha256: (noCswObj["hints_sha256"] as string | null) ?? null,
+      bindings_sha256: (noCswObj["bindings_sha256"] as string | null) ?? null,
       vc_set_sha256: String(noCswObj["vc_set_sha256"]),
       solved_query_set_sha256: (noCswObj["solved_query_set_sha256"] as string | null) ?? null,
       solver: String(noCswObj["solver"]),
@@ -3029,9 +3084,13 @@ test("Security Review 72300bb finding 2: native receipt seals writable caller_st
       path_coverage: noCswObj["path_coverage"] as ProofSealPayload["path_coverage"],
       threads: null,
       assumed_callees: null,
+      caller_premises: (noCswObj["caller_premises"] as ProofSealPayload["caller_premises"]) ?? null,
       assumption_ledger: (noCswObj["assumption_ledger"] as ProofSealPayload["assumption_ledger"]) ?? null,
       solver_provenance: (noCswObj["solver_provenance"] as ProofSealPayload["solver_provenance"]) ?? null,
-    };
+      secondary_solver: (noCswObj["secondary_solver"] as string | null) ?? null,
+      secondary_solver_version: (noCswObj["secondary_solver_version"] as string | null) ?? null,
+      crosscheck: (noCswObj["crosscheck"] as ProofSealPayload["crosscheck"]) ?? null,
+    });
     noCswObj["seal"] = computeProofReceiptSeal(noCswPayload, keyHex);
     const noCswPath = join(dir, "go-clobber-no-csw.receipt.json");
     writeFileSync(noCswPath, JSON.stringify(noCswObj), "utf8");

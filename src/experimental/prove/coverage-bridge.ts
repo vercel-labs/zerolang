@@ -51,6 +51,7 @@ import {
 import { loadProject, testsDigest } from "../../project/project.ts";
 import { readEvaluatorKey } from "../../receipt/key.ts";
 import {
+  buildProofSealPayload,
   extractElf64RoLayoutForSlice,
   verifyProofReceiptSeal,
   verifyReceiptRodataBinding,
@@ -64,7 +65,6 @@ import {
   type ProofResolvedBindings,
   type ProofResolvedParamBinding,
   type ProofResolvedRetBinding,
-  type ProofSealPayload,
   type ProofSubject,
   type ProofThreadsSealFields,
   type SolverProvenance,
@@ -1082,7 +1082,7 @@ export function buildProofCoverageOverlay(
       continue;
     }
     const threadsSeal = parseThreadsSealFromReceipt(root);
-    const sealPayload: ProofSealPayload = {
+    const sealPayload = buildProofSealPayload({
       schema: asString(objGet(root, "schema")) ?? "",
       lowering: asString(objGet(root, "lowering")) ?? "",
       ir_schema: asString(objGet(root, "ir_schema")),
@@ -1104,6 +1104,7 @@ export function buildProofCoverageOverlay(
       contract_sha256: asString(objGet(root, "contract_sha256")),
       spec_sha256: recSpecSha ?? "",
       hints_sha256: asString(objGet(root, "hints_sha256")),
+      bindings_sha256: asString(objGet(root, "bindings_sha256")),
       vc_set_sha256: asString(objGet(root, "vc_set_sha256")) ?? "",
       solved_query_set_sha256: asString(objGet(root, "solved_query_set_sha256")),
       solver: asString(objGet(root, "solver")) ?? "",
@@ -1123,8 +1124,7 @@ export function buildProofCoverageOverlay(
       secondary_solver: parsedCc.secondarySolver,
       secondary_solver_version: parsedCc.secondarySolverVersion,
       crosscheck: parsedCc.crosscheck,
-      bindings_sha256: asString(objGet(root, "bindings_sha256")),
-    };
+    });
     if (!verifyProofReceiptSeal(sealPayload, sealVal, options.evaluatorKey)) {
       overlay.claimed_only = true;
       audits.push({ path: pPath, status: "claimed", reason: "unsealed-or-invalid-seal", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });

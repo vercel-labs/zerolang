@@ -378,6 +378,7 @@ test("policy adapter fails closed against unsealed vcs stripping, hidden sealed 
       contract_sha256: rec.contract_sha256 as string | null,
       spec_sha256: rec.spec_sha256 as string,
       hints_sha256: rec.hints_sha256 as string | null,
+      bindings_sha256: (rec.bindings_sha256 as string | null) ?? null,
       vc_set_sha256: rec.vc_set_sha256 as string,
       solved_query_set_sha256: rec.solved_query_set_sha256 as string | null,
       solver: rec.solver as string,

@@ -1034,10 +1034,10 @@ test("wasm32 entry-witness coverage plan counts select-arm queries against aggre
     return out;
   };
 
-  // Build valid Wasm module exporting `selmany(i32) -> i32` with 90 `select` instructions
-  // (452 instructions < MAX_ACYCLIC_STEPS, 1 symbolic exit, 180 select-arm coverage queries).
+  // Build valid Wasm module exporting `selmany(i32) -> i32` with 350 `select` instructions
+  // (1752 instructions < MAX_ACYCLIC_STEPS = 4096, 1 symbolic exit, 700 select-arm coverage queries).
   const bodyPayload: number[] = [0x00]; // 0 local groups
-  for (let i = 0; i < 90; i++) {
+  for (let i = 0; i < 350; i++) {
     bodyPayload.push(0x41, 0x01, 0x41, 0x02, 0x20, 0x00, 0x1b, 0x1a); // i32.const 1; i32.const 2; local.get 0; select; drop
   }
   bodyPayload.push(0x20, 0x00, 0x0b); // local.get 0; end
@@ -1052,7 +1052,7 @@ test("wasm32 entry-witness coverage plan counts select-arm queries against aggre
   const wasmBytes = Uint8Array.from(wasmNums);
 
   // Large valid precondition (~115 KB in SMT-LIB2, well within MAX_TERM_CHARS and MAX_VC_CHARS):
-  // proof VCs alone stay ~230 KB (<< 16 MiB), while 180 select-arm queries would exceed 16 MiB.
+  // proof VCs alone stay ~230 KB (<< 64 MiB), while 700 select-arm queries exceed MAX_TOTAL_SMT_CHARS (64 MiB).
   const largeRequires: unknown[] = [];
   for (let i = 0; i < 3200; i++) {
     largeRequires.push({
@@ -1109,7 +1109,7 @@ test("wasm32 entry-witness coverage plan counts select-arm queries against aggre
     rmSync(work, { recursive: true, force: true });
   }
 
-  // Positive control: same 90-select Wasm function with a small precondition stays within budget.
+  // Positive control: same 350-select Wasm function with a small precondition stays within budget.
   const checkedSmall = parseAndValidateSpec(
     JSON.stringify({
       ...bigSpecJson,
@@ -1123,7 +1123,7 @@ test("wasm32 entry-witness coverage plan counts select-arm queries against aggre
   assert.equal(emittedSmall.ok, true, emittedSmall.ok ? "" : emittedSmall.message);
   if (emittedSmall.ok) {
     assert.ok(emittedSmall.pathCoveragePlan !== null && emittedSmall.pathCoveragePlan !== undefined);
-    assert.equal(emittedSmall.pathCoveragePlan.selectArmQueries.length, 180);
+    assert.equal(emittedSmall.pathCoveragePlan.selectArmQueries.length, 700);
   }
 });
 
