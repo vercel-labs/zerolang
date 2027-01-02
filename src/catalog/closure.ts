@@ -10,10 +10,12 @@ import { archById, type ArchId } from "../arch/descriptor.ts";
 import { decodeForArch, profileByIdForArch } from "../arch/dispatch.ts";
 import type { CallContext, CallTarget } from "../verify/calls.ts";
 import { verifyLeaf } from "../verify/index.ts";
+import { discoverJumpTables, type JumpTableContext } from "../verify/jump-tables.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import {
   CLOSURE_FILENAME,
   CLOSURE_SCHEMA,
+  MAX_CANONICAL_USER_VA_END,
   MAX_CLOSURE_BYTES,
   MAX_CLOSURE_EDGES,
   MAX_CLOSURE_SLOTS,
@@ -224,8 +226,16 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
     readonly contract: RoutineContract;
     readonly bytes: number[];
     readonly entryVa: number;
+    readonly jumpTableCtx: JumpTableContext | null;
+  };
+  type PlacedClosureRodata = {
+    readonly slotId: string;
+    readonly va: number;
+    readonly bytes: number;
+    readonly sha256: string;
   };
   const loadedSlots: LoadedSlot[] = [];
+  const placedRodata: PlacedClosureRodata[] = [];
   const allTargets: CallTarget[] = [];
 
   for (let i = 0; i < closure.slots.length; i++) {
@@ -281,12 +291,129 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
         message: `slot ${slot.slot_id} contract must declare verification_mode "self_verified"`,
       };
     }
+    const entryVa = closure.base_va + slot.offset;
+    let slotJumpTableCtx: JumpTableContext | null = null;
     if (contract.rodata !== null) {
+      if (slot.rodata_hex === undefined) {
+        return {
+          ok: false,
+          code: "closure-rodata-unsealed",
+          slot_id: slot.slot_id,
+          message: `slot ${slot.slot_id} contract declares rodata, which is not bound to sealed closure bytes`,
+        };
+      }
+      const rLoaded = readSealedFile(rootReal, slot.rodata_hex, sealedDigests);
+      if (rLoaded.ok === false) {
+        return { ok: false, code: rLoaded.code, slot_id: slot.slot_id, message: rLoaded.message };
+      }
+      if (rLoaded.data.length > MAX_CLOSURE_SLOT_HEX_BYTES) {
+        return {
+          ok: false,
+          code: "hex-invalid",
+          slot_id: slot.slot_id,
+          message: `${slot.rodata_hex} (${String(rLoaded.data.length)} B) exceeds ${String(MAX_CLOSURE_SLOT_HEX_BYTES)} B cap`,
+        };
+      }
+      const parsedRo = parseHexInput(rLoaded.data.toString("utf8"));
+      if (parsedRo.ok === false) {
+        return { ok: false, code: "hex-invalid", slot_id: slot.slot_id, message: parsedRo.error.message };
+      }
+      const roBytes = parsedRo.bytes;
+      if (roBytes.length !== contract.rodata.bytes) {
+        return {
+          ok: false,
+          code: "catalog-digest-mismatch",
+          slot_id: slot.slot_id,
+          message: `slot ${slot.slot_id} rodata is ${String(roBytes.length)} B, contract declares ${String(contract.rodata.bytes)} B`,
+        };
+      }
+      const actualRoSha = sha256Buffer(Buffer.from(roBytes));
+      if (actualRoSha !== contract.rodata.sha256) {
+        return {
+          ok: false,
+          code: "catalog-digest-mismatch",
+          slot_id: slot.slot_id,
+          message: `slot ${slot.slot_id} rodata digest (${actualRoSha}) disagrees with contract (${contract.rodata.sha256})`,
+        };
+      }
+      let rodataVa: number;
+      if (slot.rodata_va !== undefined && contract.rodata.pc_rel_offset !== undefined) {
+        const expectedVa = entryVa + contract.rodata.pc_rel_offset;
+        if (slot.rodata_va !== expectedVa) {
+          return {
+            ok: false,
+            code: "catalog-rodata-mismatch",
+            slot_id: slot.slot_id,
+            message: `slot ${slot.slot_id} rodata_va 0x${hexInt(slot.rodata_va)} disagrees with entryVa + pc_rel_offset 0x${hexInt(expectedVa)}`,
+          };
+        }
+        rodataVa = slot.rodata_va;
+      } else if (slot.rodata_va !== undefined) {
+        rodataVa = slot.rodata_va;
+      } else if (contract.rodata.pc_rel_offset !== undefined) {
+        rodataVa = entryVa + contract.rodata.pc_rel_offset;
+      } else {
+        return {
+          ok: false,
+          code: "closure-rodata-unsealed",
+          slot_id: slot.slot_id,
+          message: `slot ${slot.slot_id} declares rodata without a fixed placement (rodata_va or contract.rodata.pc_rel_offset)`,
+        };
+      }
+      const roEnd = rodataVa + roBytes.length;
+      if (rodataVa < 0x1000 || roEnd > MAX_CANONICAL_USER_VA_END) {
+        return {
+          ok: false,
+          code: "catalog-rodata-mismatch",
+          slot_id: slot.slot_id,
+          message: `slot ${slot.slot_id} rodata VA range [0x${hexInt(rodataVa)}, 0x${hexInt(roEnd)}) exceeds canonical user-space bounds`,
+        };
+      }
+      if (rodataVa % contract.rodata.align !== 0) {
+        return {
+          ok: false,
+          code: "catalog-rodata-mismatch",
+          slot_id: slot.slot_id,
+          message: `slot ${slot.slot_id} rodata VA 0x${hexInt(rodataVa)} is not aligned to ${String(contract.rodata.align)} bytes`,
+        };
+      }
+      const codeStart = closure.base_va;
+      const codeEnd = closure.base_va + closure.total_bytes;
+      if (rodataVa < codeEnd && roEnd > codeStart) {
+        return {
+          ok: false,
+          code: "catalog-rodata-mismatch",
+          slot_id: slot.slot_id,
+          message: `slot ${slot.slot_id} rodata VA range [0x${hexInt(rodataVa)}, 0x${hexInt(roEnd)}) overlaps executable closure code [0x${hexInt(codeStart)}, 0x${hexInt(codeEnd)})`,
+        };
+      }
+      for (let pi = 0; pi < placedRodata.length; pi++) {
+        const prev = placedRodata[pi]!;
+        const prevEnd = prev.va + prev.bytes;
+        if (rodataVa < prevEnd && roEnd > prev.va) {
+          if (rodataVa !== prev.va || roBytes.length !== prev.bytes || actualRoSha !== prev.sha256) {
+            return {
+              ok: false,
+              code: "catalog-rodata-mismatch",
+              slot_id: slot.slot_id,
+              message: `slot ${slot.slot_id} rodata VA range overlaps slot ${prev.slotId} with conflicting bytes`,
+            };
+          }
+        }
+      }
+      placedRodata.push({ slotId: slot.slot_id, va: rodataVa, bytes: roBytes.length, sha256: actualRoSha });
+      slotJumpTableCtx = {
+        codeVa: entryVa,
+        roRegions: [{ va: rodataVa, bytes: roBytes, align: contract.rodata.align }],
+        isPie: true,
+        isPageFixedVa: false,
+      };
+    } else if (slot.rodata_hex !== undefined) {
       return {
         ok: false,
-        code: "closure-rodata-unsealed",
+        code: "closure-invalid",
         slot_id: slot.slot_id,
-        message: `slot ${slot.slot_id} contract declares rodata, which is not bound to sealed closure bytes`,
+        message: `slot ${slot.slot_id} specifies rodata_hex, but its contract declares rodata: null`,
       };
     }
 
@@ -333,8 +460,7 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
       };
     }
 
-    const entryVa = closure.base_va + slot.offset;
-    loadedSlots.push({ spec: slot, contract, bytes, entryVa });
+    loadedSlots.push({ spec: slot, contract, bytes, entryVa, jumpTableCtx: slotJumpTableCtx });
     allTargets.push({
       rangeId: slot.slot_id,
       entryVa,
@@ -357,9 +483,40 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
       };
     }
 
+    const indexOf = new Map<number, number>();
+    let hasIndirectJump = false;
+    for (let ii = 0; ii < decoded.insns.length; ii++) {
+      const insn = decoded.insns[ii]!;
+      indexOf.set(insn.offset, ii);
+      if (insn.opClass === "jmp_indirect") {
+        hasIndirectJump = true;
+      }
+    }
+    if (hasIndirectJump) {
+      if (ls.jumpTableCtx === null) {
+        return {
+          ok: false,
+          code: "indirect-call-disallowed",
+          slot_id: ls.spec.slot_id,
+          message: `slot ${ls.spec.slot_id} contains an indirect jump without sealed closure rodata`,
+        };
+      }
+      const discoveredJt = discoverJumpTables(decoded.insns, indexOf, ls.bytes.length, ls.jumpTableCtx, arch);
+      if (discoveredJt.ok === false) {
+        return {
+          ok: false,
+          code: discoveredJt.violation.code,
+          slot_id: ls.spec.slot_id,
+          message: `slot ${ls.spec.slot_id}: ${discoveredJt.violation.message}`,
+        };
+      }
+    }
+
     const allowedCallees = declaredOuts.get(ls.spec.slot_id)!;
     for (let ii = 0; ii < decoded.insns.length; ii++) {
       const insn = decoded.insns[ii]!;
+      // Certified intra-slot jump tables were discovered above and are post-flow verified in `verifyLeaf`.
+      if (insn.opClass === "jmp_indirect") continue;
       const isCall = insn.branchKind === "call";
       const isCrossSlotBranch =
         insn.branchKind !== null &&
@@ -433,7 +590,16 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
       callerVa: ls.entryVa,
       targets: allTargets,
     };
-    const ver = verifyLeaf(ls.bytes, slotProfile, callCtx, ls.contract);
+    const ver = verifyLeaf(
+      ls.bytes,
+      slotProfile,
+      callCtx,
+      ls.contract,
+      null,
+      "bytes",
+      null,
+      ls.jumpTableCtx,
+    );
     if (!ver.ok) {
       return {
         ok: false,

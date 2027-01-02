@@ -15,12 +15,11 @@
  *   and lists every difference for a decision.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 
 import { DEFAULT_ARCH, archById, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
 import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
+import { clampAlign, gcdAlign } from "../verify/align.ts";
 import {
   checkAccessAlignment,
   checkAccessWithCode,
@@ -50,6 +49,7 @@ import { requireArm64TierForConsumer } from "../verify/ir-arm64.ts";
 import { requireTierForConsumer } from "../verify/ir-x64.ts";
 import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../verify/isa-arm64.ts";
 import { LEAF_PROFILE, profileById, type LeafProfile } from "../verify/isa-profile.ts";
+import { type JumpTableContext } from "../verify/jump-tables.ts";
 import { liftAndCheckArm64 } from "../verify/lift-arm64.ts";
 import { liftAndCheckX64 } from "../verify/lift-x64.ts";
 import { certifyLoops } from "../verify/loops.ts";
@@ -68,7 +68,7 @@ import {
 import { parseJson } from "./json.ts";
 import { validateContract, type RoutineContract } from "./schema.ts";
 import { resolveSealedRoutinePaths, validateBundleDir } from "./validate.ts";
-import { verifyCatalogBundle, type CatalogVerifyReport } from "./verify.ts";
+import { CATALOG_PC_REL_CODE_VA, verifyCatalogBundle, type CatalogVerifyReport } from "./verify.ts";
 
 export type CatalogIrVerifyResult = {
   ok: boolean;
@@ -1748,28 +1748,39 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
     );
   }
 
+  let rodataBytes: number[] | null = null;
   if (contract.rodata !== null) {
-    const rodataFile = existsSync(join(dirPath, "rodata.hex"))
-      ? "rodata.hex"
-      : arch.codeHexFile.replace("code.hex", "rodata.hex");
-    let rawRodata: string;
-    try {
-      rawRodata = readFileSync(join(dirPath, rodataFile), "utf8");
-    } catch {
-      return irFail("missing-file", `${rodataFile} declared in contract but missing`, contract.id, contract.version);
+    if (resolved.rodataHexData === null) {
+      return irFail("missing-file", "rodata.hex declared in contract but missing from sealed manifest", contract.id, contract.version);
     }
-    const rodataParsed = parseHexInput(rawRodata);
+    const rodataParsed = parseHexInput(resolved.rodataHexData.toString("utf8"));
     if (rodataParsed.ok === false) {
       return irFail("hex-parse-error", rodataParsed.error.message, contract.id, contract.version);
     }
-    const rodataBytes = Uint8Array.from(rodataParsed.bytes);
-    if (rodataBytes.length !== contract.rodata.bytes) {
-      return irFail("rodata-length-mismatch", `${rodataFile} length mismatch`, contract.id, contract.version);
+    const roBuf = Uint8Array.from(rodataParsed.bytes);
+    if (roBuf.length !== contract.rodata.bytes) {
+      return irFail("rodata-length-mismatch", "rodata.hex length mismatch", contract.id, contract.version);
     }
-    if (sha256Hex(rodataBytes) !== contract.rodata.sha256) {
-      return irFail("rodata-digest-mismatch", `${rodataFile} digest mismatch`, contract.id, contract.version);
+    if (sha256Hex(roBuf) !== contract.rodata.sha256) {
+      return irFail("rodata-digest-mismatch", "rodata.hex digest mismatch", contract.id, contract.version);
     }
+    rodataBytes = rodataParsed.bytes;
   }
+  const jumpTableCtx: JumpTableContext | null =
+    contract.rodata !== null && contract.rodata.pc_rel_offset !== undefined && rodataBytes !== null
+      ? {
+          codeVa: CATALOG_PC_REL_CODE_VA,
+          roRegions: [
+            {
+              va: CATALOG_PC_REL_CODE_VA + contract.rodata.pc_rel_offset,
+              bytes: rodataBytes,
+              align: contract.rodata.align,
+            },
+          ],
+          isPie: true,
+          isPageFixedVa: false,
+        }
+      : null;
   void parseJson;
   void validateContract;
 
@@ -1799,13 +1810,20 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
       }
     }
     if (insn.opClass === "jmp_indirect") {
-      return irFail(
-        "opcode-not-allowed",
-        "catalog bundles must not contain uncertified indirect jump instructions",
-        contract.id,
-        contract.version,
-        insn.offset,
-      );
+      const canDeferJumpTable =
+        contract.verification_mode === "self_verified" &&
+        jumpTableCtx !== null &&
+        (arch.id !== "linux-aarch64" || (insn.opName === "br" && insn.srcReg !== "x18"));
+      if (!canDeferJumpTable) {
+        return irFail(
+          "opcode-not-allowed",
+          "catalog bundles must not contain uncertified indirect jump instructions",
+          contract.id,
+          contract.version,
+          insn.offset,
+        );
+      }
+      continue;
     }
     if (insn.opClass === "syscall") {
       syscallCount += 1;
@@ -1824,7 +1842,39 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
     }
     const verdict = profileVerdictForArch(arch, contract.isa_profile, insn);
     if (verdict.ok === false) {
+      const deferArm64RoAdr =
+        contract.verification_mode === "self_verified" &&
+        arch.id === "linux-aarch64" &&
+        jumpTableCtx !== null &&
+        insn.opClass === "adr" &&
+        (insn.opName === "adr" || insn.opName === "adrp") &&
+        insn.dstReg !== "x18";
+      if (deferArm64RoAdr) {
+        continue;
+      }
       return irFail(verdict.code, verdict.message, contract.id, contract.version, insn.offset);
+    }
+    if (jumpTableCtx === null) {
+      if (insn.opClass === "adr") {
+        return irFail(
+          "illegal-memory-access",
+          "PC-relative addressing requires sealed rodata.pc_rel_offset in catalog bundles",
+          contract.id,
+          contract.version,
+          insn.offset,
+        );
+      }
+      for (const mem of insn.memAccess) {
+        if (mem.ripRelative) {
+          return irFail(
+            "illegal-memory-access",
+            "RIP-relative addressing requires sealed rodata.pc_rel_offset in catalog bundles",
+            contract.id,
+            contract.version,
+            insn.offset,
+          );
+        }
+      }
     }
   }
 
@@ -1882,14 +1932,60 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
 
     if (contract.verification_mode === "audited_syscall_primitive") {
       for (let i = 0; i < insns.length; i++) {
-        for (const mem of insns[i]!.memAccess) {
-          if (mem.ripRelative || mem.base === null) {
+        const insn = insns[i]!;
+        for (const mem of insn.memAccess) {
+          if (mem.ripRelative) {
+            if (
+              contract.rodata === null ||
+              contract.rodata.pc_rel_offset === undefined ||
+              mem.kind !== "read" ||
+              insn.opClass === "lea"
+            ) {
+              return irFail(
+                "illegal-memory-access",
+                "RIP-relative or absolute addressing is not allowed",
+                contract.id,
+                contract.version,
+                insn.offset,
+                exactCount,
+                havocCount,
+              );
+            }
+            const targetRel = insn.opClass === "ldr_lit" ? mem.disp : insn.offset + insn.length + mem.disp;
+            const roBase = contract.rodata.pc_rel_offset;
+            const roEnd = roBase + contract.rodata.bytes;
+            if (targetRel < roBase || targetRel + mem.width > roEnd) {
+              return irFail(
+                "illegal-memory-access",
+                "RIP-relative read leaves sealed rodata bounds",
+                contract.id,
+                contract.version,
+                insn.offset,
+                exactCount,
+                havocCount,
+              );
+            }
+            const req = mem.requiredAlign ?? 1;
+            if (req > 1 && gcdAlign(clampAlign(contract.rodata.align), targetRel - roBase) < req) {
+              return irFail(
+                "unaligned-memory-access",
+                "RIP-relative read violates rodata alignment",
+                contract.id,
+                contract.version,
+                insn.offset,
+                exactCount,
+                havocCount,
+              );
+            }
+            continue;
+          }
+          if (mem.base === null) {
             return irFail(
               "illegal-memory-access",
               "RIP-relative or absolute addressing is not allowed",
               contract.id,
               contract.version,
-              insns[i]!.offset,
+              insn.offset,
               exactCount,
               havocCount,
             );
@@ -1922,7 +2018,7 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
         return irFail(intraRes.code, intraRes.message, contract.id, contract.version, intraRes.offset, exactCount, havocCount);
       }
     } else {
-      const structRes = verifyStructure(insns, bytes.length, prof, null, contract, null, null, null, stepFn);
+      const structRes = verifyStructure(insns, bytes.length, prof, null, contract, null, null, jumpTableCtx, stepFn);
       if (structRes.ok === false) {
         return irFail(structRes.code, structRes.message, contract.id, contract.version, structRes.offset, exactCount, havocCount);
       }
@@ -1961,14 +2057,60 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
 
   if (contract.verification_mode === "audited_syscall_primitive") {
     for (let i = 0; i < insns.length; i++) {
-      for (const mem of insns[i]!.memAccess) {
-        if (mem.ripRelative || mem.base === null) {
+      const insn = insns[i]!;
+      for (const mem of insn.memAccess) {
+        if (mem.ripRelative) {
+          if (
+            contract.rodata === null ||
+            contract.rodata.pc_rel_offset === undefined ||
+            mem.kind !== "read" ||
+            insn.opClass === "lea"
+          ) {
+            return irFail(
+              "illegal-memory-access",
+              "RIP-relative or absolute addressing is not allowed",
+              contract.id,
+              contract.version,
+              insn.offset,
+              exactCount,
+              havocCount,
+            );
+          }
+          const targetRel = insn.opClass === "ldr_lit" ? mem.disp : insn.offset + insn.length + mem.disp;
+          const roBase = contract.rodata.pc_rel_offset;
+          const roEnd = roBase + contract.rodata.bytes;
+          if (targetRel < roBase || targetRel + mem.width > roEnd) {
+            return irFail(
+              "illegal-memory-access",
+              "RIP-relative read leaves sealed rodata bounds",
+              contract.id,
+              contract.version,
+              insn.offset,
+              exactCount,
+              havocCount,
+            );
+          }
+          const req = mem.requiredAlign ?? 1;
+          if (req > 1 && gcdAlign(clampAlign(contract.rodata.align), targetRel - roBase) < req) {
+            return irFail(
+              "unaligned-memory-access",
+              "RIP-relative read violates rodata alignment",
+              contract.id,
+              contract.version,
+              insn.offset,
+              exactCount,
+              havocCount,
+            );
+          }
+          continue;
+        }
+        if (mem.base === null) {
           return irFail(
             "illegal-memory-access",
             "RIP-relative or absolute addressing is not allowed",
             contract.id,
             contract.version,
-            insns[i]!.offset,
+            insn.offset,
             exactCount,
             havocCount,
           );
@@ -2001,7 +2143,7 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
       return irFail(intraRes.code, intraRes.message, contract.id, contract.version, intraRes.offset, exactCount, havocCount);
     }
   } else {
-    const structRes = verifyStructure(insns, bytes.length, prof, null, contract, null, null, null, stepFn);
+    const structRes = verifyStructure(insns, bytes.length, prof, null, contract, null, null, jumpTableCtx, stepFn);
     if (structRes.ok === false) {
       return irFail(structRes.code, structRes.message, contract.id, contract.version, structRes.offset, exactCount, havocCount);
     }

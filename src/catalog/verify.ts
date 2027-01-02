@@ -45,6 +45,13 @@ import {
 } from "../verify/domain.ts";
 import { verifyBoundedRecursion } from "../verify/recursion.ts";
 import { LEAF_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
+import {
+  discoverJumpTables,
+  findArm64RoDataTargetForSpans,
+  verifyJumpTableCfgPostFlow,
+  type CertifiedJumpTable,
+  type JumpTableContext,
+} from "../verify/jump-tables.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import {
   MAX_INTRA_HELPER_EVALS,
@@ -370,6 +377,22 @@ type CatState = {
   highZeroScan: HighZeroScan | null;
 };
 
+/** Synthetic 4 KiB-aligned base VA used for standalone catalog PC-relative rodata and jump-table verification. */
+export const CATALOG_PC_REL_CODE_VA = 0x1_0000_0000;
+
+type CatalogRodataCtx = {
+  readonly codeVa: number;
+  readonly rodataVa: number;
+  readonly rodataBase: number;
+  readonly bytes: number;
+  readonly align: number;
+};
+
+type CatalogRoDataDef = {
+  readonly offset: number;
+  readonly align: number;
+};
+
 type HelperEvalCacheEntry = {
   readonly entryState: CatState;
   readonly checkMemAndRet: boolean;
@@ -397,6 +420,9 @@ type CatIntraCallCtx = {
 
 type VerifyAux = {
   thresholds: readonly number[];
+  rodataCtx?: CatalogRodataCtx | null;
+  roDataDefs?: ReadonlyMap<number, CatalogRoDataDef>;
+  codeBaseLeaOffsets?: ReadonlySet<number>;
   intra?: CatIntraCallCtx | null;
 };
 
@@ -1976,11 +2002,73 @@ function parseSpanSpec(
       return { fixedSpan: null, spanParamReg: expr.b.reg, spanScale: expr.a.value, spanMin: mn };
     }
   }
+  const evalConst = (e: SpanExpr): number | null => {
+    if (e.op === "const") return e.value;
+    if (e.op === "param") return null;
+    if (e.op === "div_const") {
+      if (e.divisor < 1) return null;
+      const a = evalConst(e.a);
+      return a !== null ? Math.floor(a / e.divisor) : null;
+    }
+    if (e.op === "shr_const") {
+      if (e.shift < 0 || e.shift > 52) return null;
+      const a = evalConst(e.a);
+      return a !== null ? Math.floor(a / Math.pow(2, e.shift)) : null;
+    }
+    if (e.op === "align_up") {
+      if (e.align < 1 || (e.align & (e.align - 1)) !== 0) return null;
+      const a = evalConst(e.a);
+      if (a === null) return null;
+      const shifted = a + (e.align - 1);
+      if (!Number.isSafeInteger(shifted)) return null;
+      const res = Math.floor(shifted / e.align) * e.align;
+      return Number.isSafeInteger(res) && res <= MAX_TRACKED ? res : null;
+    }
+    const a = evalConst(e.a);
+    const b = evalConst(e.b);
+    if (a === null || b === null) return null;
+    if (e.op === "add") return a + b <= MAX_TRACKED ? a + b : null;
+    if (e.op === "sub") return a >= b ? a - b : null;
+    if (e.op === "mul") return a * b <= MAX_TRACKED ? a * b : null;
+    if (e.op === "min") return Math.min(a, b);
+    if (e.op === "max") return Math.max(a, b);
+    return null;
+  };
+  const folded = evalConst(expr);
+  if (folded !== null) {
+    return { fixedSpan: folded, spanParamReg: null, spanScale: 1, spanMin: folded };
+  }
   const evalMin = (e: SpanExpr): number => {
     if (e.op === "const") return e.value;
     if (e.op === "param") return paramMins.get(e.reg) ?? 0;
-    if (e.op === "add") return evalMin(e.a) + evalMin(e.b);
-    if (e.op === "mul") return evalMin(e.a) * evalMin(e.b);
+    if (e.op === "add") {
+      const s = evalMin(e.a) + evalMin(e.b);
+      return Number.isSafeInteger(s) ? Math.min(s, MAX_TRACKED) : 0;
+    }
+    if (e.op === "mul") {
+      const p = evalMin(e.a) * evalMin(e.b);
+      return Number.isSafeInteger(p) ? Math.min(p, MAX_TRACKED) : 0;
+    }
+    if (e.op === "div_const") {
+      return e.divisor >= 1 ? Math.floor(evalMin(e.a) / e.divisor) : 0;
+    }
+    if (e.op === "shr_const") {
+      return e.shift >= 0 && e.shift <= 52 ? Math.floor(evalMin(e.a) / Math.pow(2, e.shift)) : 0;
+    }
+    if (e.op === "min") {
+      return Math.min(evalMin(e.a), evalMin(e.b));
+    }
+    if (e.op === "max") {
+      return Math.max(evalMin(e.a), evalMin(e.b));
+    }
+    if (e.op === "align_up") {
+      if (e.align < 1 || (e.align & (e.align - 1)) !== 0) return 0;
+      const a = evalMin(e.a);
+      const shifted = a + (e.align - 1);
+      if (!Number.isSafeInteger(shifted)) return 0;
+      const r = Math.floor(shifted / e.align) * e.align;
+      return Number.isSafeInteger(r) ? Math.min(r, MAX_TRACKED) : 0;
+    }
     return 0;
   };
   return { fixedSpan: null, spanParamReg: null, spanScale: 1, spanMin: evalMin(expr) };
@@ -2657,7 +2745,27 @@ function checkMemAccesses(
 ): string | null {
   const varMins = stateVarMins(arch, state);
   for (const access of insn.memAccess) {
-    if (access.ripRelative || access.base === null) {
+    if (access.ripRelative) {
+      if (insn.opClass === "lea") {
+        if (aux.roDataDefs !== undefined && aux.roDataDefs.has(insn.offset)) {
+          continue;
+        }
+        return "RIP-relative lea targets bytes outside sealed PC-relative rodata";
+      }
+      if (access.kind !== "read") {
+        return "RIP-relative write targets read-only rodata";
+      }
+      const roCtx = aux.rodataCtx ?? null;
+      if (roCtx === null) {
+        return "RIP-relative or absolute memory addressing is not allowed in catalog bundles";
+      }
+      const targetRel = insn.opClass === "ldr_lit" ? access.disp : insn.offset + insn.length + access.disp;
+      if (targetRel < roCtx.rodataBase || targetRel + access.width > roCtx.rodataBase + roCtx.bytes) {
+        return `RIP-relative read at relative offset ${String(targetRel)} (${String(access.width)} B) leaves sealed rodata [${String(roCtx.rodataBase)}, ${String(roCtx.rodataBase + roCtx.bytes)})`;
+      }
+      continue;
+    }
+    if (access.base === null) {
       return "RIP-relative or absolute memory addressing is not allowed in catalog bundles";
     }
     if (insn.opClass === "lea" || insn.opClass === "push" || insn.opClass === "pop") {
@@ -4427,6 +4535,7 @@ function checkCatMemAlignment(
   insn: DecodedInsn,
   state: CatState,
   arch: ArchDescriptor,
+  aux: VerifyAux,
 ): { code: string; message: string } | null {
   if (insn.opClass === "lea" || insn.opClass === "push" || insn.opClass === "pop") {
     return null;
@@ -4442,7 +4551,27 @@ function checkCatMemAlignment(
     if (req <= 1) {
       continue;
     }
-    if (access.ripRelative || access.base === null) {
+    if (access.ripRelative) {
+      const roCtx = aux.rodataCtx ?? null;
+      if (roCtx === null) {
+        return {
+          code: "unaligned-memory-access",
+          message: `aligned ${String(req)}-byte access without base pointer has no proven alignment`,
+        };
+      }
+      const targetRel = insn.opClass === "ldr_lit" ? access.disp : insn.offset + insn.length + access.disp;
+      const eff = gcdAlign(clampAlign(roCtx.align), targetRel - roCtx.rodataBase);
+      if (eff < req) {
+        return {
+          code: "unaligned-memory-access",
+          message:
+            `RIP-relative access at offset ${String(targetRel - roCtx.rodataBase)} into sealed rodata ` +
+            `(align ${String(roCtx.align)}) proves ${String(eff)}-byte alignment, below required ${String(req)} bytes`,
+        };
+      }
+      continue;
+    }
+    if (access.base === null) {
       return {
         code: "unaligned-memory-access",
         message: `aligned ${String(req)}-byte access without base pointer has no proven alignment`,
@@ -4517,7 +4646,7 @@ function stepCatalogInsn(
   checkMemAndRet: boolean = true,
 ): { ok: true; state: CatState } | { ok: false; code: string; message: string } {
   if (checkMemAndRet) {
-    const alignErr = checkCatMemAlignment(insn, state, arch);
+    const alignErr = checkCatMemAlignment(insn, state, arch, aux);
     if (alignErr !== null && alignErr.code === "decoder-missing-align") {
       return { ok: false, code: alignErr.code, message: alignErr.message };
     }
@@ -4914,6 +5043,49 @@ function stepCatalogInsn(
   // Invalidate flags mentioning written registers before updating flags
   for (const written of insn.writesRegs) {
     invalidateFlagsOnRegWrite(arch, next, archNormalizeReg(arch, written));
+  }
+
+  // Bind certified PC-relative sealed rodata pointer definitions (`lea r, [rip+disp]` on x86-64,
+  // `adr`/`adrp [+ add]` on AArch64) as read-only `$rodata` pointers with exact fixed span and offset.
+  if (aux.roDataDefs !== undefined && aux.rodataCtx !== undefined && aux.rodataCtx !== null) {
+    const roDef = aux.roDataDefs.get(insn.offset);
+    if (roDef !== undefined && insn.dstReg !== null) {
+      const roCtx = aux.rodataCtx;
+      const roPtr: PtrRegVal = {
+        tag: "ptr",
+        paramReg: "$rodata",
+        regions: ["rodata"],
+        access: "read",
+        fixedSpan: roCtx.bytes,
+        spanParamReg: null,
+        spanScale: 1,
+        spanMin: roCtx.bytes,
+        offLo: roDef.offset,
+        offHi: roDef.offset,
+        maxOffMinusSpan: roDef.offset - roCtx.bytes,
+        nullable: false,
+        walks: [],
+        structType: null,
+        spanPoly: polyConst(roCtx.bytes),
+        offPoly: polyConst(roDef.offset),
+        offMaxPoly: polyConst(roDef.offset),
+        symWalks: [],
+        symWalks2D: [],
+        arenaStructParam: null,
+        arenaCursorId: null,
+        arenaAlignMask: null,
+        arenaAlignOverflowOk: false,
+        baseAlign: clampAlign(roCtx.align),
+        offAlign: gcdAlign(MAX_ALIGN, roDef.offset),
+        absAlign: roDef.align,
+      };
+      writeGpr(arch, next, insn.dstReg, null, roPtr);
+      return { ok: true, state: next };
+    }
+  }
+  if (aux.codeBaseLeaOffsets !== undefined && aux.codeBaseLeaOffsets.has(insn.offset) && insn.dstReg !== null) {
+    writeGpr(arch, next, insn.dstReg, null, { tag: "other" });
+    return { ok: true, state: next };
   }
 
   const finishFlags = (
@@ -7540,6 +7712,7 @@ function publicCases(
   bytes: readonly number[],
   sealedFiles: ReadonlySet<string> | null = null,
   rootReal: string | null = null,
+  rodataBytes: readonly number[] | null = null,
 ): CaseReport {
   if (dirPath === null) {
     return { executed: 0, skipped: 0, failed: 0, host: "", cases: [] };
@@ -7642,7 +7815,7 @@ function publicCases(
       }],
     };
   }
-  return runPublicCases(contract.id, bytes, parsed.value, contract.target, contract);
+  return runPublicCases(contract.id, bytes, parsed.value, contract.target, contract, rodataBytes);
 }
 
 export type VerifiedBundleSource = {
@@ -7922,7 +8095,26 @@ export function verifyCatalogBundleWithSource(
     }
   }
 
-  const report = verifyContractBytes(contract, bytes, runCases ? dirPath : null, resolved.sealedFiles, resolved.rootReal);
+  let rodataBytes: number[] | null = null;
+  if (contract.rodata !== null && resolved.rodataHexData !== null) {
+    const parsedRo = parseHexInput(resolved.rodataHexData.toString("utf8"));
+    if (parsedRo.ok === false) {
+      return {
+        report: fail("bad-hex", `rodata.hex parse failed: ${parsedRo.error.message}`, contract.id, contract.version),
+        source: null,
+      };
+    }
+    rodataBytes = parsedRo.bytes;
+  }
+
+  const report = verifyContractBytes(
+    contract,
+    bytes,
+    runCases ? dirPath : null,
+    resolved.sealedFiles,
+    resolved.rootReal,
+    rodataBytes,
+  );
   return {
     report,
     source: report.ok ? { relPath: resolved.codeHexRelPath, text: nativeSourceText } : null,
@@ -8002,8 +8194,71 @@ function spanExprEvalInCatState(
     const polyMin = rv.symExact ?? (lo <= MAX_TRACKED ? polyConst(lo) : null);
     return { polyMin, polyMax, lo, hi };
   }
+  if (expr.op === "div_const") {
+    if (expr.divisor < 1) return { polyMin: null, polyMax: null, lo: null, hi: null };
+    const a = spanExprEvalInCatState(arch, state, expr.a, varMins);
+    const lo = a.lo !== null ? Math.floor(a.lo / expr.divisor) : null;
+    const hi = a.hi !== null ? Math.floor(a.hi / expr.divisor) : null;
+    const polyMin = lo !== null && lo <= MAX_TRACKED ? polyConst(lo) : null;
+    const polyMax = hi !== null && hi <= MAX_TRACKED ? polyConst(hi) : a.polyMax;
+    return { polyMin, polyMax, lo, hi };
+  }
+  if (expr.op === "shr_const") {
+    if (expr.shift < 0 || expr.shift > 52) return { polyMin: null, polyMax: null, lo: null, hi: null };
+    const a = spanExprEvalInCatState(arch, state, expr.a, varMins);
+    const div = Math.pow(2, expr.shift);
+    const lo = a.lo !== null ? Math.floor(a.lo / div) : null;
+    const hi = a.hi !== null ? Math.floor(a.hi / div) : null;
+    const polyMin = lo !== null && lo <= MAX_TRACKED ? polyConst(lo) : null;
+    const polyMax = hi !== null && hi <= MAX_TRACKED ? polyConst(hi) : a.polyMax;
+    return { polyMin, polyMax, lo, hi };
+  }
+  if (expr.op === "align_up") {
+    if (expr.align < 1 || (expr.align & (expr.align - 1)) !== 0) {
+      return { polyMin: null, polyMax: null, lo: null, hi: null };
+    }
+    const a = spanExprEvalInCatState(arch, state, expr.a, varMins);
+    const loShifted = a.lo !== null && Number.isSafeInteger(a.lo + (expr.align - 1)) ? a.lo + (expr.align - 1) : null;
+    const hiShifted = a.hi !== null && Number.isSafeInteger(a.hi + (expr.align - 1)) ? a.hi + (expr.align - 1) : null;
+    const lo = loShifted !== null ? Math.floor(loShifted / expr.align) * expr.align : null;
+    const hi = hiShifted !== null && isFiniteHi(Math.floor(hiShifted / expr.align) * expr.align)
+      ? Math.floor(hiShifted / expr.align) * expr.align
+      : null;
+    const polyMin = a.polyMin ?? (lo !== null && lo <= MAX_TRACKED ? polyConst(lo) : null);
+    const polyMax =
+      hi !== null && hi <= MAX_TRACKED
+        ? polyConst(hi)
+        : a.polyMax !== null
+          ? polyAddConst(a.polyMax, expr.align - 1)
+          : null;
+    return { polyMin, polyMax, lo, hi };
+  }
   const a = spanExprEvalInCatState(arch, state, expr.a, varMins);
   const b = spanExprEvalInCatState(arch, state, expr.b, varMins);
+  if (expr.op === "min") {
+    const lo = a.lo !== null && b.lo !== null ? Math.min(a.lo, b.lo) : null;
+    const hi =
+      a.hi !== null && b.hi !== null
+        ? Math.min(a.hi, b.hi)
+        : a.hi !== null
+          ? a.hi
+          : b.hi;
+    const polyMin = lo !== null && lo <= MAX_TRACKED ? polyConst(lo) : null;
+    const polyMax = hi !== null && hi <= MAX_TRACKED ? polyConst(hi) : (a.polyMax ?? b.polyMax);
+    return { polyMin, polyMax, lo, hi };
+  }
+  if (expr.op === "max") {
+    const lo =
+      a.lo !== null && b.lo !== null
+        ? Math.max(a.lo, b.lo)
+        : a.lo !== null
+          ? a.lo
+          : b.lo;
+    const hi = a.hi !== null && b.hi !== null ? Math.max(a.hi, b.hi) : null;
+    const polyMin = lo !== null && lo <= MAX_TRACKED ? polyConst(lo) : (a.polyMin ?? b.polyMin);
+    const polyMax = hi !== null && hi <= MAX_TRACKED ? polyConst(hi) : null;
+    return { polyMin, polyMax, lo, hi };
+  }
   if (expr.op === "add") {
     const polyMin = a.polyMin !== null && b.polyMin !== null ? polyAdd(a.polyMin, b.polyMin) : null;
     const polyMax = a.polyMax !== null && b.polyMax !== null ? polyAdd(a.polyMax, b.polyMax) : null;
@@ -9053,6 +9308,7 @@ export function verifyContractBytes(
   dirPath: string | null = null,
   sealedFiles: ReadonlySet<string> | null = null,
   rootReal: string | null = null,
+  rodataBytes: readonly number[] | null = null,
 ): CatalogVerifyReport {
   if (bytes.length > MAX_CATALOG_CODE_BYTES) {
     return fail(
@@ -9082,6 +9338,58 @@ export function verifyContractBytes(
       contract.id,
       contract.version,
     );
+  }
+  let rodataCtx: CatalogRodataCtx | null = null;
+  let jumpTableCtx: JumpTableContext | null = null;
+  if (contract.rodata !== null && contract.rodata.pc_rel_offset !== undefined) {
+    if (rodataBytes === null) {
+      return fail(
+        "catalog-digest-mismatch",
+        "contract declares rodata.pc_rel_offset, but sealed rodata bytes were not supplied",
+        contract.id,
+        contract.version,
+      );
+    }
+    if (rodataBytes.length !== contract.rodata.bytes) {
+      return fail(
+        "catalog-digest-mismatch",
+        `rodata is ${String(rodataBytes.length)} bytes, contract declares ${String(contract.rodata.bytes)}`,
+        contract.id,
+        contract.version,
+      );
+    }
+    const roBuf = Buffer.alloc(rodataBytes.length);
+    for (let i = 0; i < rodataBytes.length; i++) {
+      roBuf[i] = rodataBytes[i] as number;
+    }
+    const actualRoSha = sha256Buffer(roBuf);
+    if (actualRoSha !== contract.rodata.sha256) {
+      return fail(
+        "catalog-digest-mismatch",
+        `rodata digest (${actualRoSha}) disagrees with contract.rodata.sha256 (${contract.rodata.sha256})`,
+        contract.id,
+        contract.version,
+      );
+    }
+    rodataCtx = {
+      codeVa: CATALOG_PC_REL_CODE_VA,
+      rodataVa: CATALOG_PC_REL_CODE_VA + contract.rodata.pc_rel_offset,
+      rodataBase: contract.rodata.pc_rel_offset,
+      bytes: contract.rodata.bytes,
+      align: contract.rodata.align,
+    };
+    jumpTableCtx = {
+      codeVa: CATALOG_PC_REL_CODE_VA,
+      roRegions: [
+        {
+          va: rodataCtx.rodataVa,
+          bytes: rodataBytes,
+          align: contract.rodata.align,
+        },
+      ],
+      isPie: true,
+      isPageFixedVa: false,
+    };
   }
   const arch = archById(contract.target) ?? DEFAULT_ARCH;
 
@@ -9114,13 +9422,20 @@ export function verifyContractBytes(
       }
     }
     if (insn.opClass === "jmp_indirect") {
-      return fail(
-        "opcode-not-allowed",
-        "catalog bundles must not contain uncertified indirect jump instructions",
-        contract.id,
-        contract.version,
-        insn,
-      );
+      const canDeferJumpTable =
+        contract.verification_mode === "self_verified" &&
+        jumpTableCtx !== null &&
+        (arch.id !== "linux-aarch64" || (insn.opName === "br" && insn.srcReg !== "x18"));
+      if (!canDeferJumpTable) {
+        return fail(
+          "opcode-not-allowed",
+          "catalog bundles must not contain uncertified indirect jump instructions",
+          contract.id,
+          contract.version,
+          insn,
+        );
+      }
+      continue;
     }
     if (insn.opClass === "syscall") {
       syscallCount += 1;
@@ -9139,6 +9454,16 @@ export function verifyContractBytes(
     }
     const verdict = profileVerdictForArch(arch, contract.isa_profile, insn);
     if (verdict.ok === false) {
+      const deferArm64RoAdr =
+        contract.verification_mode === "self_verified" &&
+        arch.id === "linux-aarch64" &&
+        jumpTableCtx !== null &&
+        insn.opClass === "adr" &&
+        (insn.opName === "adr" || insn.opName === "adrp") &&
+        insn.dstReg !== "x18";
+      if (deferArm64RoAdr) {
+        continue;
+      }
       return fail(verdict.code, verdict.message, contract.id, contract.version, insn);
     }
   }
@@ -9184,12 +9509,26 @@ export function verifyContractBytes(
   if (contract.verification_mode === "audited_syscall_primitive") {
     for (const insn of allInsns) {
       for (const mem of insn.memAccess) {
-        if (mem.ripRelative || mem.base === null) {
+        if (mem.ripRelative) {
+          if (rodataCtx === null || mem.kind !== "read" || insn.opClass === "lea") {
+            return fail("illegal-memory-access", "RIP-relative or absolute addressing is not allowed", contract.id, contract.version, insn);
+          }
+          const targetRel = insn.opClass === "ldr_lit" ? mem.disp : insn.offset + insn.length + mem.disp;
+          if (targetRel < rodataCtx.rodataBase || targetRel + mem.width > rodataCtx.rodataBase + rodataCtx.bytes) {
+            return fail("illegal-memory-access", "RIP-relative read leaves sealed rodata bounds", contract.id, contract.version, insn);
+          }
+          const req = mem.requiredAlign ?? 1;
+          if (req > 1 && gcdAlign(clampAlign(rodataCtx.align), targetRel - rodataCtx.rodataBase) < req) {
+            return fail("unaligned-memory-access", "RIP-relative read violates rodata alignment", contract.id, contract.version, insn);
+          }
+          continue;
+        }
+        if (mem.base === null) {
           return fail("illegal-memory-access", "RIP-relative or absolute addressing is not allowed", contract.id, contract.version, insn);
         }
       }
     }
-    const cases = publicCases(dirPath, contract, bytes, sealedFiles, rootReal);
+    const cases = publicCases(dirPath, contract, bytes, sealedFiles, rootReal, rodataBytes);
     if (cases.failed > 0) {
       let detail = "";
       for (const outcome of cases.cases) {
@@ -9259,7 +9598,31 @@ export function verifyContractBytes(
     helperCfgs.set(hOff, hCfgRes.cfg);
   }
 
-  const cfgRes = buildCfg(insns, indexOf, bytes.length);
+  const discoveredJt = discoverJumpTables(insns, indexOf, bytes.length, jumpTableCtx, arch);
+  if (discoveredJt.ok === false) {
+    return {
+      ok: false,
+      code: discoveredJt.violation.code,
+      message: discoveredJt.violation.message,
+      id: contract.id,
+      version: contract.version,
+      offset: discoveredJt.violation.offset,
+      bytesHex: discoveredJt.violation.bytesHex,
+      facts: null,
+    };
+  }
+  const jtMap = discoveredJt.targetsByJmpIndex.size > 0 ? discoveredJt.targetsByJmpIndex : null;
+  const jumpTableLeaOffsets = new Set<number>();
+  const codeBaseLeaOffsets = new Set<number>();
+  for (let t = 0; t < discoveredJt.tables.length; t++) {
+    const tbl = discoveredJt.tables[t] as CertifiedJumpTable;
+    jumpTableLeaOffsets.add((insns[tbl.leaIndex] as DecodedInsn).offset);
+    if (tbl.baseLeaIndex !== null) {
+      codeBaseLeaOffsets.add((insns[tbl.baseLeaIndex] as DecodedInsn).offset);
+    }
+  }
+
+  const cfgRes = buildCfg(insns, indexOf, bytes.length, null, jtMap);
   if (cfgRes.ok === false) {
     return {
       ok: false,
@@ -9273,6 +9636,67 @@ export function verifyContractBytes(
     };
   }
   const cfg = cfgRes.cfg;
+
+  const extraEntryIndicesList: number[] = [];
+  const extraEntryIndicesSet = new Set<number>();
+  for (const entryOff of contract.allowed_entry_offsets) {
+    if (entryOff > 0) {
+      const eIdx = indexOf.get(entryOff);
+      if (eIdx !== undefined) {
+        extraEntryIndicesList.push(eIdx);
+        extraEntryIndicesSet.add(eIdx);
+      }
+    }
+  }
+
+  const roDataDefs = new Map<number, CatalogRoDataDef>();
+  if (arch.id === "linux-aarch64") {
+    const spanCtx =
+      rodataCtx !== null
+        ? { codeVa: rodataCtx.codeVa, roSpans: [{ va: rodataCtx.rodataVa, byteLength: rodataCtx.bytes }] }
+        : null;
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (insn.opClass !== "adr" || codeBaseLeaOffsets.has(insn.offset)) continue;
+      const roTarget = findArm64RoDataTargetForSpans(
+        insns,
+        cfg,
+        i,
+        spanCtx,
+        arch,
+        extraEntryIndicesSet.size > 0 ? extraEntryIndicesSet : null,
+      );
+      if (roTarget.ok === false) {
+        const errCode = jumpTableLeaOffsets.has(insn.offset)
+          ? "unproven-indirect-jump"
+          : roTarget.reason === "mid-pair-branch"
+            ? "illegal-memory-access"
+            : "opcode-not-allowed";
+        return fail(errCode, roTarget.message, contract.id, contract.version, insn);
+      }
+      const baseAlign = rodataCtx !== null ? clampAlign(rodataCtx.align) : 1;
+      roDataDefs.set(roTarget.defOffset, {
+        offset: roTarget.offset,
+        align: gcdAlign(baseAlign, roTarget.offset),
+      });
+    }
+  } else if (arch.id === "linux-x86_64" && rodataCtx !== null) {
+    const baseAlign = clampAlign(rodataCtx.align);
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (insn.opName !== "lea" || insn.opWidth !== 64 || insn.dstReg === null || insn.memAccess.length !== 1) continue;
+      const access = insn.memAccess[0]!;
+      if (!access.ripRelative || access.index !== null || access.base !== null) continue;
+      const targetRel = insn.offset + insn.length + access.disp;
+      if (targetRel >= rodataCtx.rodataBase && targetRel <= rodataCtx.rodataBase + rodataCtx.bytes) {
+        const off = targetRel - rodataCtx.rodataBase;
+        roDataDefs.set(insn.offset, {
+          offset: off,
+          align: gcdAlign(baseAlign, off),
+        });
+      }
+    }
+  }
 
   const isBackEdge = (from: number, to: number): boolean => {
     for (const loop of cfg.loops) {
@@ -9422,6 +9846,9 @@ export function verifyContractBytes(
     : null;
   const aux: VerifyAux = {
     thresholds,
+    rodataCtx,
+    roDataDefs,
+    codeBaseLeaOffsets,
     intra: intraCtx,
   };
 
@@ -10220,6 +10647,75 @@ export function verifyContractBytes(
     }
   }
 
+  // Post-flow certification of every discovered constant jump table: dominance, single-entry
+  // dispatch tail, extra-entry anti-bypass, unclobbered code base, exact `$rodata` base pointer,
+  // and proven `0 <= indexReg <= maxIndex` across all converged paths.
+  for (let ti = 0; ti < discoveredJt.tables.length; ti++) {
+    const t = discoveredJt.tables[ti] as CertifiedJumpTable;
+    const loadInsn = insns[t.loadIndex] as DecodedInsn;
+    const cfgErr = verifyJumpTableCfgPostFlow(
+      t,
+      insns,
+      cfg,
+      arch,
+      extraEntryIndicesList.length > 0 ? extraEntryIndicesList : null,
+    );
+    if (cfgErr !== null) {
+      return {
+        ok: false,
+        code: cfgErr.code,
+        message: cfgErr.message,
+        id: contract.id,
+        version: contract.version,
+        offset: cfgErr.offset,
+        bytesHex: cfgErr.bytesHex,
+        facts: null,
+      };
+    }
+    const loadState = states[t.loadIndex] ?? prunedStates[t.loadIndex];
+    if (loadState === null || loadState === undefined) {
+      return fail(
+        "unproven-indirect-jump",
+        "jump table load has no reached dataflow state",
+        contract.id,
+        contract.version,
+        loadInsn,
+      );
+    }
+    const baseRegIdx = gprIdx(arch, t.tableBaseReg);
+    const baseVal: CatRegVal = baseRegIdx >= 0 ? (loadState.regs[baseRegIdx] as CatRegVal) : { tag: "other" };
+    if (
+      baseVal.tag !== "ptr" ||
+      baseVal.nullable ||
+      baseVal.paramReg !== "$rodata" ||
+      baseVal.offLo !== t.tableBaseOffset ||
+      baseVal.offHi !== t.tableBaseOffset
+    ) {
+      return fail(
+        "unproven-indirect-jump",
+        `jump table base register ${t.tableBaseReg} is not proven to hold the exact sealed rodata table base across all paths`,
+        contract.id,
+        contract.version,
+        loadInsn,
+      );
+    }
+    const rIdx = gprIdx(arch, t.indexReg);
+    const idxVal: CatRegVal = rIdx >= 0 ? (loadState.regs[rIdx] as CatRegVal) : { tag: "other" };
+    if (idxVal.tag !== "int" || idxVal.lo < 0 || idxVal.hi > t.maxIndex) {
+      const detail =
+        idxVal.tag === "int"
+          ? `proven range [${String(idxVal.lo)}, ${String(idxVal.hi)}]`
+          : `unbounded (${idxVal.tag})`;
+      return fail(
+        "jump-table-unbounded",
+        `index register ${t.indexReg} has ${detail} across all paths, exceeding table upper bound ${String(t.maxIndex)}`,
+        contract.id,
+        contract.version,
+        loadInsn,
+      );
+    }
+  }
+
   const mainCallClobbers = part.hasCalls ? buildCallClobbersMapForSubroutine(arch, part.main, part, contract) : null;
   const loopRes = checkLoops(arch, insns, cfg, states, contract, aux, mainCallClobbers);
   if (loopRes.ok === false) {
@@ -10330,7 +10826,7 @@ export function verifyContractBytes(
     );
   }
 
-  const cases = publicCases(dirPath, contract, bytes, sealedFiles, rootReal);
+  const cases = publicCases(dirPath, contract, bytes, sealedFiles, rootReal, rodataBytes);
   if (cases.failed > 0) {
     let detail = "";
     for (const outcome of cases.cases) {

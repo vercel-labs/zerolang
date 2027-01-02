@@ -327,13 +327,16 @@ function lowerContractSpan(
     }
     return { ok: true, span: { op: "param", name } };
   }
-  const a = lowerContractSpan(expr.a, params);
-  if (!a.ok) return a;
-  const b = lowerContractSpan(expr.b, params);
-  if (!b.ok) return b;
-  if (expr.op === "add") return { ok: true, span: { op: "add", a: a.span, b: b.span } };
-  if (expr.op === "sub") return { ok: true, span: { op: "sub", a: a.span, b: b.span } };
-  return { ok: true, span: { op: "mul", a: a.span, b: b.span } };
+  if (expr.op === "add" || expr.op === "sub" || expr.op === "mul") {
+    const a = lowerContractSpan(expr.a, params);
+    if (!a.ok) return a;
+    const b = lowerContractSpan(expr.b, params);
+    if (!b.ok) return b;
+    if (expr.op === "add") return { ok: true, span: { op: "add", a: a.span, b: b.span } };
+    if (expr.op === "sub") return { ok: true, span: { op: "sub", a: a.span, b: b.span } };
+    return { ok: true, span: { op: "mul", a: a.span, b: b.span } };
+  }
+  return { ok: false, message: `span_bytes operator '${expr.op}' is not supported in zerolang-spec-v1` };
 }
 
 function importContractSignature(
