@@ -43,8 +43,8 @@
 
 #define ZL_PAGE_SIZE         4096ULL
 #define ZL_THUNKS_BYTES      4096ULL
-#define ZL_CORE_MAX_BYTES    0x40000ULL   /* 256 KiB */
-#define ZL_RODATA_MAX_BYTES  0x100000ULL  /* 1 MiB */
+#define ZL_CORE_MAX_BYTES    0x1000000ULL /* 16 MiB */
+#define ZL_RODATA_MAX_BYTES  0x4000000ULL /* 64 MiB */
 #define ZL_SCRATCH_BYTES     0x10000ULL   /* 64 KiB, the length the verifier substitutes for HostContext+48 */
 #define ZL_GUEST_STACK_SIZE  (192ULL * 1024ULL)
 #define ZL_HOST_STACK_SIZE   (1024ULL * 1024ULL)
@@ -1827,7 +1827,7 @@ int main(void) {
         return 2;
     }
     uint8_t body_sha[32];
-    sha256_compute(pay_buf + ZL_PAYLOAD_HDR_SIZE, (size_t)(hdr.core_len + hdr.rodata_len), body_sha);
+    sha256_compute(pay_buf + ZL_PAYLOAD_HDR_SIZE, (size_t)((uint64_t)hdr.core_len + (uint64_t)hdr.rodata_len), body_sha);
     if (!ct_memeq32(body_sha, hdr.body_sha256)) {
         free(pay_buf);
         fprintf(stderr, "zlapp: ZLAPPV1 body SHA-256 mismatch\n");
@@ -1849,9 +1849,14 @@ int main(void) {
     uint8_t *rodata_va  = core_va + ZL_CORE_MAX_BYTES;
     uint8_t *scratch_va = rodata_va + ZL_RODATA_MAX_BYTES;
 
+    size_t core_pg_len = (size_t)(((uint64_t)hdr.core_len + ZL_PAGE_SIZE - 1ULL) & ~(ZL_PAGE_SIZE - 1ULL));
+    size_t rodata_pg_len = (hdr.rodata_len > 0U)
+        ? (size_t)(((uint64_t)hdr.rodata_len + ZL_PAGE_SIZE - 1ULL) & ~(ZL_PAGE_SIZE - 1ULL))
+        : 0U;
+
     if (!VirtualAlloc(thunks_va, ZL_THUNKS_BYTES, MEM_COMMIT, PAGE_READWRITE) ||
-        !VirtualAlloc(core_va, ZL_CORE_MAX_BYTES, MEM_COMMIT, PAGE_READWRITE) ||
-        !VirtualAlloc(rodata_va, ZL_RODATA_MAX_BYTES, MEM_COMMIT, PAGE_READWRITE) ||
+        !VirtualAlloc(core_va, core_pg_len, MEM_COMMIT, PAGE_READWRITE) ||
+        (rodata_pg_len > 0U && !VirtualAlloc(rodata_va, rodata_pg_len, MEM_COMMIT, PAGE_READWRITE)) ||
         !VirtualAlloc(scratch_va, ZL_SCRATCH_BYTES, MEM_COMMIT, PAGE_READWRITE)) {
         free(pay_buf);
         return 3;
@@ -1861,16 +1866,17 @@ int main(void) {
     for (int s = 0; s < ZL_MAX_SLOTS; s++) {
         emit_x64_thunk(core_va - (size_t)(16 * (s + 1)), s, (int)((g_slot_mask >> s) & 1ULL));
     }
+    memset(core_va, 0xCC, core_pg_len);
     memcpy(core_va, pay_buf + ZL_PAYLOAD_HDR_SIZE, hdr.core_len);
-    if (hdr.rodata_len > 0) {
+    if (hdr.rodata_len > 0U) {
         memcpy(rodata_va, pay_buf + ZL_PAYLOAD_HDR_SIZE + hdr.core_len, hdr.rodata_len);
     }
     free(pay_buf);
 
     DWORD old_prot = 0;
     if (!VirtualProtect(thunks_va, ZL_THUNKS_BYTES, PAGE_EXECUTE_READ, &old_prot) ||
-        !VirtualProtect(core_va, ZL_CORE_MAX_BYTES, PAGE_EXECUTE_READ, &old_prot) ||
-        !VirtualProtect(rodata_va, ZL_RODATA_MAX_BYTES, PAGE_READONLY, &old_prot)) {
+        !VirtualProtect(core_va, core_pg_len, PAGE_EXECUTE_READ, &old_prot) ||
+        (rodata_pg_len > 0U && !VirtualProtect(rodata_va, rodata_pg_len, PAGE_READONLY, &old_prot))) {
         return 3;
     }
 

@@ -10,8 +10,8 @@
  * - Fails closed on reserved/unknown header flags, slot masks (>= 47), sub-op masks, or
  *   non-zero reserved header fields.
  * - Enforces single fixed `xplat-gui-v1` virtual layout with `PROT_NONE` guard pages,
- *   W^X `core` (`PROT_READ|PROT_EXEC`), RO `rodata` at `core + 0x40000`, `scratch` at
- *   `core + 0x140000`, RO `HostContext` (`+4` FTZ_ACTIVE, `+40/+48` scratch, `+64` HostAppInfo),
+ *   W^X `core` (`PROT_READ|PROT_EXEC`), RO `rodata` at `core + 0x1000000`, `scratch` at
+ *   `core + 0x5000000`, RO `HostContext` (`+4` FTZ_ACTIVE, `+40/+48` scratch, `+64` HostAppInfo),
  *   and 192 KiB isolated guest stack <-> 1 MiB host stack trampoline restoring MXCSR on return.
  * - Validates guest pointer ranges on every host call, tracks live `host_mem_alloc` ranges
  *   (`<= 64 MiB`) with overflow-safe `host_mem_free`, enforces 64-bit tagged handle generation
@@ -40,8 +40,8 @@
 
 #define ZL_PAGE_SIZE         4096ULL
 #define ZL_THUNKS_BYTES      4096ULL
-#define ZL_CORE_MAX_BYTES    0x40000ULL   /* 256 KiB */
-#define ZL_RODATA_MAX_BYTES  0x100000ULL  /* 1 MiB */
+#define ZL_CORE_MAX_BYTES    0x1000000ULL /* 16 MiB */
+#define ZL_RODATA_MAX_BYTES  0x4000000ULL /* 64 MiB */
 #define ZL_SCRATCH_BYTES     0x10000ULL   /* 64 KiB, the length the verifier substitutes for HostContext+48 */
 #define ZL_MAX_FB_BYTES      (64ULL * 1024ULL * 1024ULL)
 #define ZL_GUEST_STACK_SIZE  (192ULL * 1024ULL)
@@ -2158,8 +2158,8 @@ int main(void) {
 
     uint8_t *thunks_va  = arena + ZL_PAGE_SIZE;
     uint8_t *core_va    = thunks_va + ZL_THUNKS_BYTES;
-    uint8_t *rodata_va  = core_va + ZL_CORE_MAX_BYTES;      /* core + 0x40000 */
-    uint8_t *scratch_va = rodata_va + ZL_RODATA_MAX_BYTES;  /* core + 0x140000 */
+    uint8_t *rodata_va  = core_va + ZL_CORE_MAX_BYTES;      /* core + 0x1000000 (16 MiB) */
+    uint8_t *scratch_va = rodata_va + ZL_RODATA_MAX_BYTES;  /* core + 0x5000000 (80 MiB) */
 
     size_t core_pg_len = (size_t)(((uint64_t)hdr.core_len + ZL_PAGE_SIZE - 1ULL) & ~(ZL_PAGE_SIZE - 1ULL));
     size_t rodata_pg_len = (hdr.rodata_len > 0U)

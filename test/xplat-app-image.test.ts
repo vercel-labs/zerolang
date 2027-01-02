@@ -6,16 +6,31 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { parseHexInput } from "../src/verify/parse-hex.ts";
+import {
+  MAX_HEX_SOURCE_LINES,
+  MAX_HEX_STREAM_LINES,
+  parseHexBytesBounded,
+  parseHexInput,
+} from "../src/verify/parse-hex.ts";
 import { APP_IMAGE_MAX_TEMPLATE_BYTES } from "../src/xplat/app-image.ts";
 import {
+  APP_PAYLOAD_HEADER_BYTES,
+  APP_PAYLOAD_MAX_CORE_BYTES,
+  APP_PAYLOAD_MAX_RODATA_BYTES,
+  MAX_PORTABLE_CORE_INSNS,
   packAppPayloadV1,
   patchPinnedAppImage,
   patchPinnedElfAppImage,
   patchPinnedMachOAppImage,
   patchPinnedPeAppImage,
   runArm64PortableEmulated,
+  runHeadlessAppV2,
+  slotOffset,
+  verifyAppPayloadV1,
+  verifyAppPayloadV1ForIsa,
+  verifyCore,
   verifyPinnedAppImage,
+  verifyWriteSafety,
   type AppImageFormat,
 } from "../src/xplat/index.ts";
 
@@ -816,5 +831,391 @@ test("security regression: ELF64, PE32+, and Mach-O 64-bit patchers and verifier
   assert.equal(oversizeVerify.ok, false);
   if (!oversizeVerify.ok) {
     assert.equal(oversizeVerify.code, "app-image-template-too-large");
+  }
+});
+
+test("packs, patches, and verifies a >1 MiB embedded rodata asset across linux (elf64), mac (macho64), and win (pe32plus) templates, and refuses oversize rodata/code", () => {
+  const x64Call = (fromOff: number, targetOff: number): number[] => {
+    const rel = (targetOff - (fromOff + 5)) | 0;
+    return [0xe8, rel & 0xff, (rel >>> 8) & 0xff, (rel >>> 16) & 0xff, (rel >>> 24) & 0xff];
+  };
+  const arm64Bl = (fromOff: number, targetOff: number): number[] => {
+    const w = (0x94000000 | (((targetOff - fromOff) >> 2) & 0x03ffffff)) >>> 0;
+    return [w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff];
+  };
+  const arm64Adrp = (rd: number, pageDelta: number): number[] => {
+    const immlo = pageDelta & 3;
+    const immhi = (pageDelta >>> 2) & 0x7ffff;
+    const w = (0x90000000 | (immlo << 29) | (immhi << 5) | (rd & 31)) >>> 0;
+    return [w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff];
+  };
+
+  // Build a 2 MiB embedded game asset (> old 1 MiB cap) with a 16-byte sentinel at offset 0x180000 (1.5 MiB).
+  const assetSize = 2 * 1024 * 1024;
+  const sentinelOff = 0x180000;
+  const sentinelText = "ZL-BIG-ASSET-2M\n";
+  const sentinelBytes = new TextEncoder().encode(sentinelText);
+  assert.equal(sentinelBytes.length, 16);
+  const bigAsset = new Uint8Array(assetSize);
+  bigAsset.set(sentinelBytes, sentinelOff);
+
+  // 1. x86-64 core reading 16 B from rodata + 0x180000 (`core + 16 MiB + 1.5 MiB`), writing to stdout, exiting 0.
+  const buildX64AssetReader = (roOff: number, len: number): number[] => {
+    const disp = (APP_PAYLOAD_MAX_CORE_BYTES + roOff - 7) | 0;
+    const out: number[] = [
+      0x48, 0x8d, 0x35, disp & 0xff, (disp >>> 8) & 0xff, (disp >>> 16) & 0xff, (disp >>> 24) & 0xff,
+      0xbf, 0x01, 0x00, 0x00, 0x00,
+      0xba, len & 0xff, (len >>> 8) & 0xff, (len >>> 16) & 0xff, (len >>> 24) & 0xff,
+    ];
+    out.push(...x64Call(out.length, slotOffset(2)));
+    out.push(0x31, 0xff);
+    out.push(...x64Call(out.length, slotOffset(0)));
+    return out;
+  };
+  const x64Core = buildX64AssetReader(sentinelOff, sentinelBytes.length);
+  const x64Packed = packAppPayloadV1({
+    isa: "x86_64",
+    coreBytes: x64Core,
+    rodataBytes: bigAsset,
+    allowedSlotIndices: [0, 2],
+    strictReadSafety: true,
+    ftzDaz: false,
+  });
+  assert.equal(x64Packed.ok, true, x64Packed.ok ? "" : x64Packed.message);
+  if (!x64Packed.ok) return;
+  const x64Ver = verifyAppPayloadV1ForIsa(x64Packed.payload, "x86_64", { strictReadSafety: true });
+  assert.equal(x64Ver.ok, true, x64Ver.ok ? "" : x64Ver.message);
+
+  // 2. AArch64 core reading 16 B from rodata + 0x180000 (`core + 16 MiB + 1.5 MiB`), writing to stdout, exiting 0.
+  const buildArm64AssetReader = (roPageOff: number, len: number): number[] => {
+    const pagesFromCore = (APP_PAYLOAD_MAX_CORE_BYTES + roPageOff) / 4096;
+    const movX2 = (0xd2800002 | ((len & 0xffff) << 5)) >>> 0;
+    return [
+      ...arm64Adrp(1, pagesFromCore),
+      0x20, 0x00, 0x80, 0xd2, // movz x0, #1
+      movX2 & 0xff, (movX2 >>> 8) & 0xff, (movX2 >>> 16) & 0xff, (movX2 >>> 24) & 0xff,
+      ...arm64Bl(12, slotOffset(2)),
+      0x00, 0x00, 0x80, 0xd2, // movz x0, #0
+      ...arm64Bl(20, slotOffset(0)),
+    ];
+  };
+  const armCore = buildArm64AssetReader(sentinelOff, sentinelBytes.length);
+  const armPacked = packAppPayloadV1({
+    isa: "aarch64",
+    coreBytes: armCore,
+    rodataBytes: bigAsset,
+    allowedSlotIndices: [0, 2],
+    strictReadSafety: true,
+    ftzDaz: true,
+  });
+  assert.equal(armPacked.ok, true, armPacked.ok ? "" : armPacked.message);
+  if (!armPacked.ok) return;
+  const armVer = verifyAppPayloadV1ForIsa(armPacked.payload, "aarch64", { strictReadSafety: true });
+  assert.equal(armVer.ok, true, armVer.ok ? "" : armVer.message);
+
+  // 3. Patch & byte-for-byte re-derive on Linux ELF64, Windows PE32+, and macOS Mach-O 64-bit templates!
+  const elfTpl = buildSyntheticElf64(x64Packed.payload.length + 1024).bytes;
+  const peTpl = buildSyntheticPe32Plus(x64Packed.payload.length + 1024);
+  const macTpl = buildSyntheticMachO64(armPacked.payload.length + 1024);
+
+  const templateCases: readonly {
+    readonly label: string;
+    readonly format: AppImageFormat;
+    readonly tpl: Uint8Array;
+    readonly payload: Uint8Array;
+  }[] = [
+    { label: "linux elf64", format: "elf64", tpl: elfTpl, payload: x64Packed.payload },
+    { label: "win32 pe32plus", format: "pe32plus", tpl: peTpl, payload: x64Packed.payload },
+    { label: "macos macho64", format: "macho64", tpl: macTpl, payload: armPacked.payload },
+  ];
+
+  for (const tc of templateCases) {
+    const patched = patchPinnedAppImage(tc.format, tc.tpl, tc.payload, { strictReadSafety: true });
+    assert.equal(patched.ok, true, `${tc.label}: ${patched.ok ? "" : patched.message}`);
+    if (!patched.ok) continue;
+    const verified = verifyPinnedAppImage({
+      format: tc.format,
+      expectedTemplateSha256: sha256Prefixed(tc.tpl),
+      templateBytes: tc.tpl,
+      payloadBytes: tc.payload,
+      imageBytes: patched.image,
+      strictReadSafety: true,
+    });
+    assert.equal(verified.ok, true, `${tc.label} verify: ${verified.ok ? "" : verified.message}`);
+  }
+
+  // 4. Headless Replay v2 executes the AArch64 core reading the 1.5 MiB offset inside the 2 MiB asset!
+  const headless = runHeadlessAppV2({
+    coreBytes: armCore,
+    rodataBytes: bigAsset,
+    allowedHostSlots: ["host_exit", "host_write"],
+  });
+  assert.equal(headless.ok, true, headless.ok ? "" : headless.message);
+  if (headless.ok) {
+    assert.equal(headless.outcome, "exited");
+    assert.equal(headless.exitCode, 0);
+    assert.equal(new TextDecoder().decode(headless.stdout), sentinelText);
+  }
+
+  // 5. On Linux x86-64 with clang, compile real `native/app-template-linux.c`, patch the 2 MiB asset,
+  //    re-derive byte-for-byte, and execute live to prove hardware execution past the old 1 MiB cap!
+  if (process.platform === "linux" && process.arch === "x64") {
+    const cc = spawnSync("clang", ["--version"], { encoding: "utf8" });
+    if (cc.status === 0) {
+      const tmp = mkdtempSync(join(tmpdir(), "zl-big-asset-linux-"));
+      try {
+        const tplPath = join(tmp, "app-template-linux");
+        const comp = spawnSync(
+          "clang",
+          ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", join(ROOT, "native/app-template-linux.c"), "-o", tplPath],
+          { encoding: "utf8" },
+        );
+        assert.equal(comp.status, 0, `clang failed:\n${comp.stderr}`);
+        const realTpl = new Uint8Array(readFileSync(tplPath));
+        const realPatched = patchPinnedElfAppImage(realTpl, x64Packed.payload, { strictReadSafety: true });
+        assert.equal(realPatched.ok, true, realPatched.ok ? "" : realPatched.message);
+        if (realPatched.ok) {
+          const realVer = verifyPinnedAppImage({
+            format: "elf64",
+            expectedTemplateSha256: sha256Prefixed(realTpl),
+            templateBytes: realTpl,
+            payloadBytes: x64Packed.payload,
+            imageBytes: realPatched.image,
+            strictReadSafety: true,
+          });
+          assert.equal(realVer.ok, true, realVer.ok ? "" : realVer.message);
+          const outBin = join(tmp, "big-asset-app");
+          writeFileSync(outBin, realPatched.image, { mode: 0o755 });
+          const run = spawnSync(outBin, [], { encoding: "utf8", timeout: 10_000 });
+          assert.equal(run.status, 0, `live 2 MiB asset run failed: ${run.stderr}`);
+          assert.equal(run.stdout, sentinelText);
+        }
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    }
+  }
+
+  // 6. Positive: code > 256 KiB (past the old code cap, e.g., 300 KiB of AArch64 `nop`s + exit) packs and verifies!
+  const bigCodeWords = 76_800; // 300 KiB > 256 KiB
+  const bigArmCore = new Uint8Array(bigCodeWords * 4);
+  const bigArmDv = new DataView(bigArmCore.buffer);
+  for (let i = 0; i < bigCodeWords - 2; i++) {
+    bigArmDv.setUint32(i * 4, 0xd503201f, true); // nop
+  }
+  bigArmDv.setUint32((bigCodeWords - 2) * 4, 0xd2800000, true); // movz x0, #0
+  const blOff = (bigCodeWords - 1) * 4;
+  bigArmDv.setUint32(blOff, (0x94000000 | (((slotOffset(0) - blOff) >> 2) & 0x03ffffff)) >>> 0, true);
+  const bigCodePacked = packAppPayloadV1({
+    isa: "aarch64",
+    coreBytes: bigArmCore,
+    allowedSlotIndices: [0],
+    strictReadSafety: true,
+  });
+  assert.equal(bigCodePacked.ok, true, bigCodePacked.ok ? "" : bigCodePacked.message);
+
+  // 7. Negative: reading 1 byte past the actual 2 MiB asset MUST still fail closed (verifier safety intact!).
+  const x64OverRead = buildX64AssetReader(assetSize - 16, 17);
+  const x64OverRes = packAppPayloadV1({
+    isa: "x86_64",
+    coreBytes: x64OverRead,
+    rodataBytes: bigAsset,
+    allowedSlotIndices: [0, 2],
+    strictReadSafety: true,
+  });
+  assert.equal(x64OverRes.ok, false, "x86-64 over-read past 2 MiB actual rodata must fail closed");
+
+  const armOverRead = buildArm64AssetReader(assetSize - 4096, 4097);
+  const armOverRes = packAppPayloadV1({
+    isa: "aarch64",
+    coreBytes: armOverRead,
+    rodataBytes: bigAsset,
+    allowedSlotIndices: [0, 2],
+    strictReadSafety: true,
+  });
+  assert.equal(armOverRes.ok, false, "aarch64 over-read past 2 MiB actual rodata must fail closed");
+
+  // 8. Negative: oversize rodata (> 64 MiB) and oversize code (> 16 MiB) MUST fail closed across packer, verifier, and headless!
+  const oversizeRodata = new Uint8Array(APP_PAYLOAD_MAX_RODATA_BYTES + 1);
+  const badRoPack = packAppPayloadV1({
+    isa: "x86_64",
+    coreBytes: x64Core,
+    rodataBytes: oversizeRodata,
+    allowedSlotIndices: [0, 2],
+  });
+  assert.equal(badRoPack.ok, false);
+  if (!badRoPack.ok) assert.equal(badRoPack.code, "app-payload-rodata-size");
+
+  const badRoHeadless = runHeadlessAppV2({
+    coreBytes: armCore,
+    rodataBytes: oversizeRodata,
+    allowedHostSlots: ["host_exit", "host_write"],
+  });
+  assert.equal(badRoHeadless.ok, false);
+  if (!badRoHeadless.ok) assert.equal(badRoHeadless.code, "app-rodata-size-invalid");
+
+  const badRoWs = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: x64Core,
+    allowedHostSlots: ["host_exit", "host_write"],
+    actualRodataBytes: APP_PAYLOAD_MAX_RODATA_BYTES + 1,
+  });
+  assert.equal(badRoWs.ok, false);
+  if (!badRoWs.ok) assert.equal(badRoWs.code, "core-invalid-memory-bounds");
+
+  const oversizeCore = new Uint8Array(APP_PAYLOAD_MAX_CORE_BYTES + 1);
+  const badCorePack = packAppPayloadV1({
+    isa: "x86_64",
+    coreBytes: oversizeCore,
+    allowedSlotIndices: [0],
+  });
+  assert.equal(badCorePack.ok, false);
+  if (!badCorePack.ok) assert.equal(badCorePack.code, "app-payload-core-size");
+
+  // Crafted ZLAPPV1 headers claiming oversize rodataLen or coreLen fail closed before body hashing!
+  const forgedRoHdr = x64Packed.payload.slice(0, APP_PAYLOAD_HEADER_BYTES);
+  new DataView(forgedRoHdr.buffer).setUint32(32, APP_PAYLOAD_MAX_RODATA_BYTES + 1, true);
+  const forgedRoVer = verifyAppPayloadV1(forgedRoHdr);
+  assert.equal(forgedRoVer.ok, false);
+  if (!forgedRoVer.ok) assert.equal(forgedRoVer.code, "app-payload-size-invalid");
+
+  const forgedCoreHdr = x64Packed.payload.slice(0, APP_PAYLOAD_HEADER_BYTES);
+  new DataView(forgedCoreHdr.buffer).setUint32(28, APP_PAYLOAD_MAX_CORE_BYTES + 1, true);
+  const forgedCoreVer = verifyAppPayloadV1(forgedCoreHdr);
+  assert.equal(forgedCoreVer.ok, false);
+  if (!forgedCoreVer.ok) assert.equal(forgedCoreVer.code, "app-payload-size-invalid");
+
+  // 9. Negative: templates whose payload section is too small for the 2 MiB asset fail closed across all 3 formats!
+  const smallCases: readonly { readonly format: AppImageFormat; readonly tpl: Uint8Array; readonly pay: Uint8Array }[] = [
+    { format: "elf64", tpl: buildSyntheticElf64(1024 * 1024).bytes, pay: x64Packed.payload },
+    { format: "pe32plus", tpl: buildSyntheticPe32Plus(1024 * 1024), pay: x64Packed.payload },
+    { format: "macho64", tpl: buildSyntheticMachO64(1024 * 1024), pay: armPacked.payload },
+  ];
+  for (const sc of smallCases) {
+    const res = patchPinnedAppImage(sc.format, sc.tpl, sc.pay);
+    assert.equal(res.ok, false, `${sc.format}: under-sized template section must fail closed`);
+    if (!res.ok) assert.equal(res.code, "app-image-section-capacity");
+  }
+});
+
+test("DoS budgets: hostile multi-million-line hex sources and near-cap NOP-sled cores fail closed quickly with bounded memory", () => {
+  // 1. Metadata-retaining `parseHexInput` rejects > MAX_HEX_SOURCE_LINES BEFORE `split("\n")`!
+  const hostileLines = "\n".repeat(MAX_HEX_SOURCE_LINES) + "90\n";
+  const t0 = performance.now();
+  const lineRes = parseHexInput(hostileLines);
+  const dtLines = performance.now() - t0;
+  assert.equal(lineRes.ok, false);
+  if (!lineRes.ok) assert.equal(lineRes.error.code, "line-budget-exceeded");
+  assert.ok(dtLines < 5_000, `parseHexInput line-budget refusal must be fast (took ${dtLines.toFixed(0)} ms)`);
+
+  // 2. Streaming `parseHexBytesBounded` rejects > MAX_HEX_STREAM_LINES and > maxBytes early without per-line arrays!
+  const hostileStreamLines = "\n".repeat(MAX_HEX_STREAM_LINES) + "90\n";
+  const t1 = performance.now();
+  const streamLineRes = parseHexBytesBounded(hostileStreamLines, { maxBytes: APP_PAYLOAD_MAX_CORE_BYTES });
+  const dtStreamLines = performance.now() - t1;
+  assert.equal(streamLineRes.ok, false);
+  if (!streamLineRes.ok) assert.equal(streamLineRes.error.code, "line-budget-exceeded");
+  assert.ok(dtStreamLines < 5_000, `parseHexBytesBounded line-budget refusal must be fast (took ${dtStreamLines.toFixed(0)} ms)`);
+
+  const overBytesHex = "90 ".repeat(1025);
+  const streamByteRes = parseHexBytesBounded(overBytesHex, { maxBytes: 1024 });
+  assert.equal(streamByteRes.ok, false);
+  if (!streamByteRes.ok) assert.equal(streamByteRes.error.code, "byte-budget-exceeded");
+
+  // 3. Hostile 16 MiB x86-64 NOP-sled core (16.7M 1-byte instructions) fails closed in O(1) BEFORE decoding!
+  const nop16MiB = new Uint8Array(APP_PAYLOAD_MAX_CORE_BYTES).fill(0x90);
+  const t2 = performance.now();
+  const nop16Pack = packAppPayloadV1({
+    isa: "x86_64",
+    coreBytes: nop16MiB,
+    allowedSlotIndices: [0],
+  });
+  const dtNop16 = performance.now() - t2;
+  assert.equal(nop16Pack.ok, false);
+  if (!nop16Pack.ok) assert.equal(nop16Pack.code, "instruction-budget-exceeded");
+  assert.ok(dtNop16 < 5_000, `16 MiB x86-64 NOP-sled must fail closed quickly (took ${dtNop16.toFixed(0)} ms)`);
+
+  // 4. Hostile 16 MiB AArch64 NOP-sled core (4.19M instructions) fails closed in O(1) across pack + headless!
+  const arm16MiB = new Uint8Array(APP_PAYLOAD_MAX_CORE_BYTES);
+  const arm16Dv = new DataView(arm16MiB.buffer);
+  for (let i = 0; i < arm16MiB.length; i += 4) arm16Dv.setUint32(i, 0xd503201f, true);
+  const t3 = performance.now();
+  const arm16Pack = packAppPayloadV1({
+    isa: "aarch64",
+    coreBytes: arm16MiB,
+    allowedSlotIndices: [0],
+  });
+  const dtArm16 = performance.now() - t3;
+  assert.equal(arm16Pack.ok, false);
+  if (!arm16Pack.ok) assert.equal(arm16Pack.code, "instruction-budget-exceeded");
+  assert.ok(dtArm16 < 5_000, `16 MiB AArch64 NOP-sled must fail closed quickly (took ${dtArm16.toFixed(0)} ms)`);
+
+  const arm16Headless = runHeadlessAppV2({
+    coreBytes: arm16MiB,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(arm16Headless.ok, false);
+  if (!arm16Headless.ok) assert.equal(arm16Headless.code, "instruction-budget-exceeded");
+
+  // 5. Sub-threshold-byte / over-instruction x86-64 core (1 MiB of 0x90 = 1,048,576 insns > MAX_PORTABLE_CORE_INSNS,
+  //    passes O(1) 15-byte lower-bound check so exercises live decodeLeaf instruction cap!) fails closed cleanly!
+  const nop1MiB = new Uint8Array(1024 * 1024).fill(0x90);
+  const t4 = performance.now();
+  const nop1Pack = packAppPayloadV1({
+    isa: "x86_64",
+    coreBytes: nop1MiB,
+    allowedSlotIndices: [0],
+  });
+  const dtNop1 = performance.now() - t4;
+  assert.equal(nop1Pack.ok, false);
+  if (!nop1Pack.ok) assert.equal(nop1Pack.code, "instruction-budget-exceeded");
+  assert.ok(dtNop1 < 5_000, `1 MiB x86-64 NOP-sled decoder cap must be fast (took ${dtNop1.toFixed(0)} ms)`);
+
+  // 6. Direct verifyCore / verifyWriteSafety calls also enforce MAX_PORTABLE_CORE_INSNS fail-closed!
+  const overInsnArr = new Array<number>(MAX_PORTABLE_CORE_INSNS + 1).fill(0x90);
+  const coreRej = verifyCore({ isa: "x86_64", bytes: overInsnArr, allowedHostSlots: ["host_exit"] });
+  assert.equal(coreRej.ok, false);
+  if (!coreRej.ok) assert.equal(coreRej.code, "instruction-budget-exceeded");
+
+  const wsRej = verifyWriteSafety({ isa: "x86_64", bytes: overInsnArr, allowedHostSlots: ["host_exit"] });
+  assert.equal(wsRej.ok, false);
+  if (!wsRej.ok) assert.equal(wsRej.code, "instruction-budget-exceeded");
+
+  // 7. Crafted ZLAPPV1 payload with a valid SHA-256 over a hostile 16 MiB NOP-sled core is refused
+  //    quickly by `verifyAppPayloadV1ForIsa` and `patchPinnedElfAppImage`!
+  const hostilePay = new Uint8Array(APP_PAYLOAD_HEADER_BYTES + nop16MiB.length);
+  for (let i = 0; i < 8; i++) hostilePay[i] = "ZLAPPV1\0".charCodeAt(i);
+  const hdv = new DataView(hostilePay.buffer);
+  hdv.setUint32(8, 1, true);
+  hdv.setUint32(16, 1, true); // host_exit
+  hdv.setUint32(28, nop16MiB.length, true);
+  hostilePay.set(createHash("sha256").update(nop16MiB).digest(), 40);
+  hostilePay.set(nop16MiB, APP_PAYLOAD_HEADER_BYTES);
+  const t5 = performance.now();
+  const verHostile = verifyAppPayloadV1ForIsa(hostilePay, "x86_64");
+  const dtHostile = performance.now() - t5;
+  assert.equal(verHostile.ok, false);
+  if (!verHostile.ok) assert.equal(verHostile.code, "instruction-budget-exceeded");
+  assert.ok(dtHostile < 5_000, `verifyAppPayloadV1ForIsa on 16 MiB NOP-sled must be fast (took ${dtHostile.toFixed(0)} ms)`);
+
+  // 8. End-to-end CLI: `zero xplat-app-pack --file` on a >4M-line hostile .hex file refuses quickly!
+  const tmp = mkdtempSync(join(tmpdir(), "zl-dos-hex-"));
+  try {
+    const badHexPath = join(tmp, "hostile.hex");
+    const outPath = join(tmp, "out.zlapp");
+    writeFileSync(badHexPath, hostileStreamLines);
+    const zeroBin = process.env["ZERO_BIN"];
+    const cliArgs = ["xplat-app-pack", "--target", "linux-x86_64", "--file", badHexPath, "--slots", "host_exit", "--out", outPath];
+    const t6 = performance.now();
+    const res =
+      zeroBin !== undefined && zeroBin.length > 0
+        ? spawnSync(resolve(ROOT, zeroBin), cliArgs, { cwd: ROOT, encoding: "utf8", timeout: 15_000 })
+        : spawnSync(process.execPath, [join(ROOT, "src/cli.ts"), ...cliArgs], { cwd: ROOT, encoding: "utf8", timeout: 15_000 });
+    const dtCli = performance.now() - t6;
+    assert.notEqual(res.status, 0, "hostile multi-million-line .hex file must be refused by CLI");
+    assert.ok(res.stdout.includes("line-budget-exceeded"), `expected line-budget-exceeded, got: ${res.stdout} ${res.stderr}`);
+    assert.ok(dtCli < 15_000, `CLI refusal must complete quickly (took ${dtCli.toFixed(0)} ms)`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
 });

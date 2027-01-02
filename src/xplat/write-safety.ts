@@ -58,7 +58,13 @@ import {
   resolveHostSlotsWithProfiles,
 } from "./app-v1.ts";
 import type { IsaId } from "./targets.ts";
-import { verifyCore, type PlacedCoreRange, type VerifyCoreOptions } from "./verify-core.ts";
+import {
+  MAX_PORTABLE_CORE_INSNS,
+  MAX_PORTABLE_PLACED_SLICE_INSNS,
+  verifyCore,
+  type PlacedCoreRange,
+  type VerifyCoreOptions,
+} from "./verify-core.ts";
 
 export type MemoryRegion =
   | "stack"
@@ -82,7 +88,7 @@ export type VerifyWriteSafetyOptions = VerifyCoreOptions & {
   readonly actualRodataBytes?: number;
   /** Opt-in portable layout (`xplat-112k-v1` default, or `xplat-large-v1` for 256 KiB code / 1 MiB rodata). */
   readonly layout?: string;
-  /** Override distance from `core_base` to `rodata_base` (defaults to `0x14000` for `xplat-112k-v1`; `0x40000` for `xplat-large-v1`/`xplat-gui-v1`). */
+  /** Override distance from `core_base` to `rodata_base` (defaults to `0x14000` for `xplat-112k-v1`, `0x40000` for `xplat-large-v1`, `0x1000000` for `xplat-gui-v1`). */
   readonly rodataOffsetFromCore?: number;
   /** Override maximum readable `.rodata` byte length (alias for `actualRodataBytes`). */
   readonly rodataLimitBytes?: number;
@@ -2590,7 +2596,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     contextBytes > 4096 ||
     !Number.isSafeInteger(actualRodataBytes) ||
     actualRodataBytes < 0 ||
-    actualRodataBytes > 4 * 1024 * 1024
+    actualRodataBytes > XPLAT_GUI_V1_LAYOUT.rodataMaxBytes
   ) {
     return fail(
       "core-invalid-memory-bounds",
@@ -2675,7 +2681,10 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
       }
       if (!hasWriteParam) continue;
       const sliceBytes = opts.bytes.slice(pr.rangeStart, pr.rangeEnd);
-      const decSlice = isa === "x86_64" ? decodeLeaf(sliceBytes) : decodeArm64Leaf(sliceBytes);
+      const decSlice =
+        isa === "x86_64"
+          ? decodeLeaf(sliceBytes, MAX_PORTABLE_PLACED_SLICE_INSNS)
+          : decodeArm64Leaf(sliceBytes, MAX_PORTABLE_PLACED_SLICE_INSNS);
       if (!decSlice.ok) continue;
       const neverReadSet = new Set<string>();
       for (let ai = 0; ai < pc.abi.params.length; ai++) {
@@ -2701,21 +2710,37 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     allowedSlotByIndex.set(s.index, s);
   }
 
-  // Decode authored segments (skipping placed catalog ranges, matching Phase 2 offsets exactly).
+  // Decode authored segments (skipping placed catalog ranges, matching Phase 2 offsets exactly)
+  // under the same fail-closed cumulative instruction budget enforced by `verifyCore`.
   const insns: DecodedInsn[] = [];
   if (placedRanges.length === 0) {
-    const decoded = isa === "x86_64" ? decodeLeaf(opts.bytes) : decodeArm64Leaf(opts.bytes);
+    const decoded =
+      isa === "x86_64"
+        ? decodeLeaf(opts.bytes, MAX_PORTABLE_CORE_INSNS)
+        : decodeArm64Leaf(opts.bytes, MAX_PORTABLE_CORE_INSNS);
     if (!decoded.ok) return fail(decoded.code, decoded.offset, decoded.message);
     for (let i = 0; i < decoded.insns.length; i++) insns.push(decoded.insns[i]!);
   } else {
     const sortedPlaced = placedRanges.slice().sort((a, b) => a.rangeStart - b.rangeStart);
+    let remainingInsns = MAX_PORTABLE_CORE_INSNS;
     let cursor = 0;
     for (let pi = 0; pi <= sortedPlaced.length; pi++) {
       const segEnd = pi < sortedPlaced.length ? sortedPlaced[pi]!.rangeStart : opts.bytes.length;
       if (segEnd > cursor) {
+        if (remainingInsns <= 0) {
+          return fail(
+            "instruction-budget-exceeded",
+            cursor,
+            `authored core segments exceed ${String(MAX_PORTABLE_CORE_INSNS)}-instruction verification budget`,
+          );
+        }
         const slice = opts.bytes.slice(cursor, segEnd);
-        const decoded = isa === "x86_64" ? decodeLeaf(slice) : decodeArm64Leaf(slice);
+        const decoded =
+          isa === "x86_64"
+            ? decodeLeaf(slice, remainingInsns)
+            : decodeArm64Leaf(slice, remainingInsns);
         if (!decoded.ok) return fail(decoded.code, cursor + decoded.offset, decoded.message);
+        remainingInsns -= decoded.insns.length;
         for (let i = 0; i < decoded.insns.length; i++) {
           const di = decoded.insns[i]!;
           insns.push({

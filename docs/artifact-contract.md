@@ -1664,9 +1664,10 @@ refused as `cov-empty-target`.
     supporting multi-pass 4K framebuffers; `"hardware"` backend scales `64×` target pixels from
     `256 Mi` up to `512 Mi` pixels; `ZLGPU1` remains capped at `16 Mi` pixels). All validation
     remains atomic before any state mutation.
-  - Guest program bytes (`core_code`, `core_rodata`, and placed catalog routines) remain
-    100% zero generated code, verified by SHA-256 inside the 72-byte-header `ZLAPPV1` payload
-    (`src/xplat/app-payload.ts`) before the host template maps code pages `PROT_READ|PROT_EXEC`.
+  - Guest program bytes (`core_code` up to `16 MiB`, `core_rodata` at `core + 0x1000000` up to
+    `64 MiB`, and placed catalog routines) remain 100% zero generated code, verified by SHA-256
+    inside the 72-byte-header `ZLAPPV1` payload (`src/xplat/app-payload.ts`) before the host
+    template maps code pages `PROT_READ|PROT_EXEC`.
   - Compiled host templates are runtime lab equipment (never guest code), built from audited
     source with zero third-party dependencies and zero binaries committed to git via
     `scripts/build-app-templates.ts` (`pnpm run build:app-templates`, supporting `--verify-repro`
@@ -1678,7 +1679,7 @@ refused as `cov-empty-target`.
     by macOS dyld, zeroes its 16 UUID bytes for byte-identical builds, ad-hoc signs the binary with
     `codesign --force --sign -`, and records the final signed digest in the manifest.
   - `patchPinnedAppImage` and `verifyPinnedAppImage` accept only `"elf64"`, `"pe32plus"`, and
-    `"macho64"` (`app-image-bad-format` otherwise), refuse templates above `64 MiB`
+    `"macho64"` (`app-image-bad-format` otherwise), refuse templates above `128 MiB`
     (`app-image-template-too-large`), and refuse a pinned section that overlaps the ELF/Mach-O/PE
     header structures, the ELF program header table or section header table, or `.shstrtab`. For
     `"macho64"`, `patchPinnedMachOAppImage` emits a fresh deterministic `CS_ADHOC`

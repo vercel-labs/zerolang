@@ -23,10 +23,11 @@ export type AppImageFormat = "elf64" | "pe32plus" | "macho64";
 
 /**
  * Hard ceiling on template bytes accepted by the patchers and the re-derivation verifier.
- * Audited `host-abi-app-v1` templates are a few hundred KiB; the ceiling bounds the one
- * full-image copy (`new Uint8Array(templateBytes)`) a caller can make us allocate.
+ * Audited `host-abi-app-v1` templates reserve the full `ZLAPPV1` payload capacity (16 MiB code +
+ * 64 MiB rodata + 72 B header) plus template runtime and Mach-O ad-hoc CodeDirectory (~81 MiB);
+ * this ceiling bounds the one full-image copy (`new Uint8Array(templateBytes)`) a caller can make us allocate.
  */
-export const APP_IMAGE_MAX_TEMPLATE_BYTES = 64 * 1024 * 1024; // 64 MiB
+export const APP_IMAGE_MAX_TEMPLATE_BYTES = 128 * 1024 * 1024; // 128 MiB
 
 /** Section names the ELF patcher looks up; the longest is 19 bytes. */
 const ELF_APP_SECTION_NAMES: readonly string[] = [".zlapp_pin", ".zlapp_payload_meta", ".zlapp_payload"];

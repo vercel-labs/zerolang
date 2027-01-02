@@ -29,6 +29,8 @@ import { HOST_CONTEXT_LAYOUT, XPLAT_112K_LAYOUT } from "./host-abi.ts";
 import type { CoreEntryMode } from "./receipt.ts";
 import type { IsaId } from "./targets.ts";
 import {
+  MAX_PORTABLE_PLACED_SLICE_INSNS,
+  minPossibleInsnCount,
   resolvePortableCpuLevel,
   verifyCore,
   type PlacedCoreRange,
@@ -744,7 +746,17 @@ export function verifyComposedCore(opts: VerifyComposedCoreOptions): VerifyCompo
 
       // Enforce portable xplat runtime invariants on every placed slice (no raw syscalls, atomics,
       // segment prefixes, DF=1 `std`, x86-64 below-SP red-zone accesses, AArch64 `x18`, or nested calls).
-      const decSlice = opts.isa === "x86_64" ? decodeLeaf(slice) : decodeArm64Leaf(slice);
+      if (minPossibleInsnCount(opts.isa, slice.length) > MAX_PORTABLE_PLACED_SLICE_INSNS) {
+        return fail(
+          "instruction-budget-exceeded",
+          p.rangeStart,
+          `placed routine '${contract.id}@${contract.version}' (${String(slice.length)} B) exceeds ${String(MAX_PORTABLE_PLACED_SLICE_INSNS)}-instruction slice budget`,
+        );
+      }
+      const decSlice =
+        opts.isa === "x86_64"
+          ? decodeLeaf(slice, MAX_PORTABLE_PLACED_SLICE_INSNS)
+          : decodeArm64Leaf(slice, MAX_PORTABLE_PLACED_SLICE_INSNS);
       if (!decSlice.ok) {
         return fail(decSlice.code, p.rangeStart + decSlice.offset, decSlice.message);
       }
