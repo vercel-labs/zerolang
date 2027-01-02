@@ -347,9 +347,21 @@ function pushSpelling(list: RegSpelling[], spelling: RegSpelling): void {
 }
 
 /**
- * The registers the decoder names for an instruction, spelled as it found them. A
- * high-byte source keeps its own name here, which is the whole point: `al` and `ah`
- * reach the oracle as different operands.
+ * The explicit registers the decoder names for an instruction, spelled as it found them.
+ * A high-byte operand keeps its own name here so `al` and `ah` reach the oracle as
+ * different operands.
+ *
+ * Implicit-operand conventions (matching Intel SDM / LLVM MC Intel syntax as printed by
+ * `oracle-x64.ts`):
+ * - Stack instructions (`push`/`pop`/`pushfq`/`popfq`/`leave`) omit their implicit `rsp`
+ *   stack access (retaining explicit memory operands on `push [mem]` / `pop [mem]` and
+ *   the pushed register in `readsRegs` on `push reg`).
+ * - Fixed implicit GPRs on `syscall`, `cdq`/`cqo`/`cwd`/`cbw`/`cwde`/`cdqe`, `cpuid`,
+ *   `xgetbv`, one-operand `mul`/`imul`/`div`/`idiv`, `cmpxchg`, and `string` ops live only
+ *   in `readsRegs`/`writesRegs` and are not printed by the oracle.
+ * - Variable `cl`-counted shifts/rotates (`shiftCountKind === "reg"`), BMI/VEX control
+ *   registers (`ctrlReg`), and EVEX opmasks (`evexMask` 1..7) ARE printed by the oracle
+ *   and are included here so both sides must agree on them.
  */
 function decodedOperandRegisters(insn: DecodedInsn): string[] {
   const names: string[] = [];
@@ -361,6 +373,12 @@ function decodedOperandRegisters(insn: DecodedInsn): string[] {
   }
   if (insn.srcReg2 !== null) {
     names.push(insn.srcReg2);
+  }
+  if (insn.ctrlReg !== undefined && insn.ctrlReg !== null) {
+    names.push(insn.ctrlReg);
+  }
+  if (insn.shiftCountKind === "reg") {
+    names.push("cl");
   }
   if (insn.evexMask !== undefined && insn.evexMask >= 1 && insn.evexMask <= 7) {
     names.push("k" + String(insn.evexMask));
@@ -379,10 +397,6 @@ function decodedOperandRegisters(insn: DecodedInsn): string[] {
     if (explicit.base !== null) names.push(explicit.base);
     if (explicit.index !== null) names.push(explicit.index);
   }
-  // push names its register through the read set, because it has no destination
-  // operand. Every other instruction names its operands through dstReg and srcReg; the
-  // registers a syscall, a cdq, or a one-operand multiply clobbers are implicit and are
-  // not operands the oracle lists.
   if (insn.opName === "push" && insn.memAccess.length <= 1) {
     for (const reg of insn.readsRegs) {
       names.push(reg);
@@ -440,11 +454,10 @@ function namesText(names: readonly string[]): string {
 }
 
 /**
- * Compares the registers the two decoders name. Boundaries and classes cannot see a
- * byte-half mix-up: `cmp al,0` and `cmp ah,0` have the same bytes, length, and class
- * and differ only in which half of rax they name. So every register we name must be
- * one the oracle names, and wherever we both name byte halves of the same register,
- * they must be the same halves.
+ * Compares the explicit registers the two decoders name: bidirectional canonical set
+ * equality (matching `compareArm64OperandRegisters`), plus bidirectional byte-half
+ * equality so `cmp al,0` vs `cmp ah,0` or a dropped/extra operand in either decoder is
+ * always caught fail-closed.
  */
 export function compareOperandRegisters(mine: DecodedInsn, operands: string): string | null {
   const theirs = oracleRegisters(operands);
@@ -455,6 +468,7 @@ export function compareOperandRegisters(mine: DecodedInsn, operands: string): st
       pushSpelling(ours, spelling);
     }
   }
+  const ourCanonical = canonicalNames(ours);
   const theirCanonical = canonicalNames(theirs);
   const missing: string[] = [];
   for (let i = 0; i < ours.length; i++) {
@@ -466,20 +480,48 @@ export function compareOperandRegisters(mine: DecodedInsn, operands: string): st
   if (missing.length > 0) {
     return `ours names ${namesText(missing)}, the oracle's operands (${operands}) do not`;
   }
+  const extra: string[] = [];
+  for (let i = 0; i < theirs.length; i++) {
+    const spelling = theirs[i] as RegSpelling;
+    if (ourCanonical.indexOf(spelling.canonical) < 0 && extra.indexOf(spelling.name) < 0) {
+      extra.push(spelling.name);
+    }
+  }
+  if (extra.length > 0) {
+    return `the oracle's operands (${operands}) name ${namesText(extra)}, ours do not`;
+  }
   const ourBytes = byteHalves(ours);
   const theirBytes = byteHalves(theirs);
   for (let i = 0; i < ourBytes.length; i++) {
     const oursHere = ourBytes[i] as ByteHalves;
+    let matched: ByteHalves | null = null;
     for (let j = 0; j < theirBytes.length; j++) {
       const theirsHere = theirBytes[j] as ByteHalves;
-      if (theirsHere.canonical !== oursHere.canonical) {
-        continue;
+      if (theirsHere.canonical === oursHere.canonical) {
+        matched = theirsHere;
+        break;
       }
-      const oursText = namesText(oursHere.names);
-      const theirText = namesText(theirsHere.names);
-      if (oursText !== theirText) {
-        return `we name ${oursText} of ${oursHere.canonical}, the oracle names ${theirText}`;
+    }
+    const oursText = namesText(oursHere.names);
+    if (matched === null) {
+      return `we name byte register ${oursText} of ${oursHere.canonical}, the oracle does not`;
+    }
+    const theirText = namesText(matched.names);
+    if (oursText !== theirText) {
+      return `we name ${oursText} of ${oursHere.canonical}, the oracle names ${theirText}`;
+    }
+  }
+  for (let j = 0; j < theirBytes.length; j++) {
+    const theirsHere = theirBytes[j] as ByteHalves;
+    let found = false;
+    for (let i = 0; i < ourBytes.length; i++) {
+      if ((ourBytes[i] as ByteHalves).canonical === theirsHere.canonical) {
+        found = true;
+        break;
       }
+    }
+    if (!found) {
+      return `the oracle names byte register ${namesText(theirsHere.names)} of ${theirsHere.canonical}, ours does not`;
     }
   }
   return null;

@@ -295,6 +295,8 @@ function insn(offset: number, opName: string, branchTarget: number | null): Deco
     srcSubReg: null,
     flagEffect: "none",
     immediateU32: null,
+    immediateLo: null,
+    immediateHi: null,
     condition: null,
     dstReg: null,
     srcReg: null,

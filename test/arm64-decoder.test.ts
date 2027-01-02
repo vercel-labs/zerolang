@@ -24,6 +24,7 @@ import {
   decodeArm64Leaf,
   type DecodedInsn,
 } from "../src/verify/decode-arm64.ts";
+import { liftArm64Insn } from "../src/verify/lift-arm64.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import {
   ARM64_FORBIDDEN_REGS,
@@ -585,42 +586,71 @@ test("negative fixtures fail closed in both decoders across every A64 base and N
   }
 });
 
-test("movz and movn with shift 48 decode exact safe integers and fail closed above 2^53 - 1", () => {
+test("movz and movn with shift 48 decode exact safe integers and preserve (immediateLo, immediateHi) above 2^53 - 1", () => {
   // movz x2, #0, lsl #48 -> immediate 0
   const movzZero = decodeValid(0xd2e00002);
   assert.equal(movzZero.opName, "movz");
   assert.equal(movzZero.immediate, 0);
+  assert.equal(movzZero.immediateLo, 0);
+  assert.equal(movzZero.immediateHi, 0);
 
   // movz x2, #1, lsl #48 -> immediate 2^48
   const movzOne = decodeValid(0xd2e00022);
   assert.equal(movzOne.opName, "movz");
   assert.equal(movzOne.immediate, 281474976710656);
+  assert.equal(movzOne.immediateLo, 0);
+  assert.equal(movzOne.immediateHi, 0x00010000);
 
   // movz x2, #31, lsl #48 -> immediate 31 * 2^48 (exact safe integer < 2^53)
   const movz31 = decodeValid(0xd2e003e2);
   assert.equal(movz31.opName, "movz");
   assert.equal(movz31.immediate, 31 * 281474976710656);
   assert.equal(Number.isSafeInteger(movz31.immediate), true);
+  assert.equal(movz31.immediateLo, 0);
+  assert.equal(movz31.immediateHi, 0x001f0000);
 
-  // movz x2, #32, lsl #48 -> 2^53 exceeds MAX_SAFE_INTEGER, stays null
+  // movz x2, #32, lsl #48 -> 2^53 exceeds MAX_SAFE_INTEGER, stays null, but (lo, hi) is exact
   const movz32 = decodeValid(0xd2e00402);
   assert.equal(movz32.opName, "movz");
   assert.equal(movz32.immediate, null);
+  assert.equal(movz32.immediateLo, 0);
+  assert.equal(movz32.immediateHi, 0x00200000);
 
-  // movz x2, #0xffff, lsl #48 -> stays null
+  // movz x2, #0xffff, lsl #48 -> immediate null, (lo, hi) = (0, 0xffff0000)
   const movzMax = decodeValid(0xd2ffffe2);
   assert.equal(movzMax.opName, "movz");
   assert.equal(movzMax.immediate, null);
+  assert.equal(movzMax.immediateLo, 0);
+  assert.equal(movzMax.immediateHi, 0xffff0000);
 
-  // movn x2, #0, lsl #48 -> immediate -1
+  // movn x2, #0, lsl #48 -> immediate -1, (lo, hi) = (0xffffffff, 0xffffffff)
   const movnZero = decodeValid(0x92e00002);
   assert.equal(movnZero.opName, "movn");
   assert.equal(movnZero.immediate, -1);
+  assert.equal(movnZero.immediateLo, 0xffffffff);
+  assert.equal(movnZero.immediateHi, 0xffffffff);
 
-  // movn x2, #32, lsl #48 -> exceeds safe integer range, stays null
+  // movn x2, #32, lsl #48 -> exceeds safe integer range, immediate null, (lo, hi) = (0xffffffff, 0xffdfffff)
   const movn32 = decodeValid(0x92e00402);
   assert.equal(movn32.opName, "movn");
   assert.equal(movn32.immediate, null);
+  assert.equal(movn32.immediateLo, 0xffffffff);
+  assert.equal(movn32.immediateHi, 0xffdfffff);
+
+  // 32-bit movz/movn zero-extend high 32 bits
+  const movz32Bit = decodeValid(0x52b579a2); // movz w2, #0xabcd, lsl #16
+  assert.equal(movz32Bit.immediateLo, 0xabcd0000);
+  assert.equal(movz32Bit.immediateHi, 0);
+  const movn32Bit = decodeValid(0x12b579a2); // movn w2, #0xabcd, lsl #16
+  assert.equal(movn32Bit.immediateLo, 0x5432ffff);
+  assert.equal(movn32Bit.immediateHi, 0);
+
+  // movk inserts a 16-bit lane rather than a full 64-bit constant, so (lo, hi) stay null
+  const movk48 = decodeValid(0xf2e24682); // movk x2, #0x1234, lsl #48
+  assert.equal(movk48.opName, "movk");
+  assert.equal(movk48.immediate, 0x1234);
+  assert.equal(movk48.immediateLo, null);
+  assert.equal(movk48.immediateHi, null);
 
   // Three-different diagnostics distinguish unsupported ARMv8.0 ops from unallocated encodings.
   const unsupported = decodeArm64Leaf(wordToBytes(0x0e222020)); // ssubl v0.8h, v1.8b, v2.8b
@@ -928,6 +958,8 @@ test("logical bitmask decoder agrees across all 16,384 (sf, N, immr, imms) encod
           assert.equal(d1.ok, mask !== null);
           if (d1.ok && d2.ok && mask !== null) {
             validCount += 1;
+            assert.equal(d1.insns[0]?.immediateLo, mask.lo >>> 0);
+            assert.equal(d1.insns[0]?.immediateHi, sf === 1 ? (mask.hi >>> 0) : 0);
             const hex1 =
               sf === 0 || mask.hi === 0
                 ? "0x" + (mask.lo >>> 0).toString(16)
@@ -943,6 +975,30 @@ test("logical bitmask decoder agrees across all 16,384 (sf, N, immr, imms) encod
   }
   assert.equal(validCount, 11328);
   assert.equal(invalidCount, 5056);
+});
+
+test("64-bit AArch64 logical immediates above 2^53 - 1 preserve (immediateLo, immediateHi) and lift exactly", () => {
+  const cases: { word: number; opName: string; lo: number; hi: number }[] = [
+    { word: 0x9200f020, opName: "and", lo: 0x55555555, hi: 0x55555555 },
+    { word: 0xb200f020, opName: "orr", lo: 0x55555555, hi: 0x55555555 },
+    { word: 0xb200f3e0, opName: "mov", lo: 0x55555555, hi: 0x55555555 },
+    { word: 0xd200f020, opName: "eor", lo: 0x55555555, hi: 0x55555555 },
+    { word: 0xf200f020, opName: "ands", lo: 0x55555555, hi: 0x55555555 },
+    { word: 0xf200f03f, opName: "tst", lo: 0x55555555, hi: 0x55555555 },
+    { word: 0xb24103e0, opName: "mov", lo: 0x00000000, hi: 0x80000000 },
+  ];
+  for (const c of cases) {
+    const insn = decodeValid(c.word);
+    assert.equal(insn.opName, c.opName);
+    assert.equal(insn.immediate, null);
+    assert.equal(insn.immediateLo, c.lo);
+    assert.equal(insn.immediateHi, c.hi);
+    const lifted = liftArm64Insn(insn);
+    assert.equal(lifted.tier, "exact");
+    // Verify the lifted IR carries the exact 64-bit constant `(lo, hi)`.
+    const json = JSON.stringify(lifted.stmts);
+    assert.ok(json.includes(`"lo":${c.lo},"hi":${c.hi}`), `${c.opName}: expected exact (${c.lo}, ${c.hi}) in ${json}`);
+  }
 });
 
 test("the two independent AArch64 decoders agree on 250,000 fuzzed 32-bit words", () => {

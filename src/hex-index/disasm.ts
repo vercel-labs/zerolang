@@ -81,6 +81,14 @@ function formatImmValue(n: number): string {
   return "0x" + n.toString(16);
 }
 
+function formatImm64Hex(lo: number, hi: number): string {
+  return (
+    "0x" +
+    (hi >>> 0).toString(16).padStart(8, "0") +
+    (lo >>> 0).toString(16).padStart(8, "0")
+  );
+}
+
 function x64PtrSizeName(widthBytes: number): string {
   if (widthBytes === 1) return "byte ptr ";
   if (widthBytes === 2) return "word ptr ";
@@ -324,6 +332,8 @@ function formatX64Disasm(
         ? insn.immediateU32
         : insn.immediate;
     ops.push(formatImmValue(immVal));
+  } else if (insn.immediateLo !== null && insn.immediateHi !== null && insn.shiftCountKind !== "one") {
+    ops.push(formatImm64Hex(insn.immediateLo, insn.immediateHi));
   }
 
   // For `cmp`/`test` where decoder puts both regs in `dstReg`+`srcReg` or `readsRegs`
@@ -390,6 +400,8 @@ function formatArm64Disasm(
   }
   if (insn.immediate !== null) {
     ops.push("#" + formatImmValue(insn.immediate));
+  } else if (insn.immediateLo !== null && insn.immediateHi !== null) {
+    ops.push("#" + formatImm64Hex(insn.immediateLo, insn.immediateHi));
   }
   if (insn.bitfieldLsb !== undefined && insn.bitfieldWidth !== undefined) {
     if (insn.opName === "movk" || insn.opName === "movz" || insn.opName === "movn") {

@@ -696,3 +696,35 @@ test("vptest, vinserti128, and ymm-by-xmm vector shift operands match Zydis widt
     [],
   );
 });
+
+test("64-bit mov immediates above 2^53 - 1 are compared bit-for-bit via (immediateLo, immediateHi)", () => {
+  const hex = "48 b8 ef cd ab 89 67 45 23 01"; // movabs rax, 0x0123456789abcdef
+  const bytes = hexBytes(hex);
+  const mine = decode(hex);
+  assert.equal(mine[0]?.immediate, null);
+  assert.equal(mine[0]?.immediateLo, 0x89abcdef);
+  assert.equal(mine[0]?.immediateHi, 0x01234567);
+
+  // Positive: exact 64-bit match passes.
+  assert.deepEqual(
+    compareAgainstOutside(bytes, mine, outside(0, 10, "mov", [
+      { kind: "register", name: "rax", bits: 64, highByte: false },
+      { kind: "immediate", signed: 0x0123456789abcdef, unsigned: 0x0123456789abcdefn },
+    ])),
+    [],
+  );
+
+  // Negative: 1-bit flip in low half must fail closed.
+  const badLo = compareAgainstOutside(bytes, mine, outside(0, 10, "mov", [
+    { kind: "register", name: "rax", bits: 64, highByte: false },
+    { kind: "immediate", signed: 0x0123456789abcdee, unsigned: 0x0123456789abcdeen },
+  ]));
+  assert.equal(badLo[0]?.field, "operand");
+
+  // Negative: 1-bit flip in high half must fail closed.
+  const badHi = compareAgainstOutside(bytes, mine, outside(0, 10, "mov", [
+    { kind: "register", name: "rax", bits: 64, highByte: false },
+    { kind: "immediate", signed: 0x0123456689abcdef, unsigned: 0x0123456689abcdefn },
+  ]));
+  assert.equal(badHi[0]?.field, "operand");
+});

@@ -83,32 +83,15 @@ function addrToMem(addr: IrAddr, width: number, kind: MemAccess["kind"]): MemAcc
   };
 }
 
-/** Parses the trailing 8 little-endian bytes of `bytesHex` (for `mov r64, imm64` when `immediate === null`). */
-function parseTailImm64(bytesHex: string): U64Word | null {
-  const parts = bytesHex.trim().split(" ");
-  if (parts.length < 10) return null;
-  let lo = 0;
-  let hi = 0;
-  for (let i = 0; i < 4; i++) {
-    const bLo = parseInt(parts[parts.length - 8 + i] as string, 16);
-    const bHi = parseInt(parts[parts.length - 4 + i] as string, 16);
-    if (!Number.isInteger(bLo) || !Number.isInteger(bHi)) return null;
-    lo = (lo | (bLo << (i * 8))) >>> 0;
-    hi = (hi | (bHi << (i * 8))) >>> 0;
-  }
-  return u64FromLoHi(lo, hi);
-}
-
 function immExprFor(insn: DecodedInsn, width: RegisterWidth): IrExpr | null {
+  if (insn.immediateLo !== null && insn.immediateHi !== null) {
+    return { kind: "const", width, value: u64FromLoHi(insn.immediateLo, insn.immediateHi) };
+  }
   if (insn.immediate !== null) {
     return { kind: "const", width, value: u64FromSignedInt(insn.immediate) };
   }
   if (insn.immediateU32 !== null) {
     return { kind: "const", width, value: u64FromLoHi(insn.immediateU32, 0) };
-  }
-  if (width === 64 && insn.opName === "mov" && insn.dstReg !== null && insn.srcReg === null && insn.memAccess.length === 0) {
-    const w = parseTailImm64(insn.bytesHex);
-    if (w !== null) return { kind: "const", width: 64, value: w };
   }
   return null;
 }

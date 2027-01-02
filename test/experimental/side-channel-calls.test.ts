@@ -120,6 +120,8 @@ test("exhaustiveness: every admitted x86-64 form in x64DecodedForms() has latenc
           : [],
       immediate: f.countForm === "imm" ? 1 : null,
       immediateU32: f.countForm === "imm" ? 1 : null,
+      immediateLo: null,
+      immediateHi: null,
       branchTarget: null,
       branchKind: null,
       flagEffect: "none",
