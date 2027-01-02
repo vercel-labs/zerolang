@@ -500,9 +500,9 @@ function stepDelta(
     return next;
   }
 
-  // AArch64 pair stack spill store: `stp rt1, rt2, [sp, #disp]` (with none/pre/post writeback).
+  // AArch64 pair stack spill store: `stp`/`stnp rt1, rt2, [sp, #disp]` (with none/pre/post writeback).
   if (
-    op === "stp" &&
+    (op === "stp" || op === "stnp") &&
     insn.opClass === "mov" &&
     (insn.opWidth === 32 || insn.opWidth === 64) &&
     insn.memAccess.length === 2 &&
@@ -552,9 +552,9 @@ function stepDelta(
     return next;
   }
 
-  // AArch64 pair stack spill reload: `ldp rt1, rt2, [sp, #disp]` (with none/pre/post writeback).
+  // AArch64 pair stack spill reload: `ldp`/`ldnp rt1, rt2, [sp, #disp]` (with none/pre/post writeback).
   if (
-    op === "ldp" &&
+    (op === "ldp" || op === "ldnp") &&
     insn.opClass === "mov" &&
     isFullWidthGprDef(insn) &&
     insn.memAccess.length === 2 &&
@@ -1159,9 +1159,9 @@ function stepIntervalState(
     return next;
   }
 
-  // AArch64 pair stack spill store (`stp`)
+  // AArch64 pair stack spill store (`stp`/`stnp`)
   if (
-    op === "stp" &&
+    (op === "stp" || op === "stnp") &&
     insn.opClass === "mov" &&
     (insn.opWidth === 32 || insn.opWidth === 64) &&
     insn.memAccess.length === 2 &&
@@ -1211,9 +1211,9 @@ function stepIntervalState(
     return next;
   }
 
-  // AArch64 pair stack spill reload (`ldp`)
+  // AArch64 pair stack spill reload (`ldp`/`ldnp`)
   if (
-    op === "ldp" &&
+    (op === "ldp" || op === "ldnp") &&
     insn.opClass === "mov" &&
     isFullWidthGprDef(insn) &&
     insn.memAccess.length === 2 &&

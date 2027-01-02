@@ -1582,7 +1582,7 @@ function sigactionHandlerProblem(
         } else if (arch.id === "linux-aarch64") {
           if ((insn.opName === "str" || insn.opName === "stur") && insn.opClass === "mov" && insn.srcReg !== null) {
             val = evalLocalRegConst(arch, insn.srcReg, localConsts);
-          } else if (insn.opName === "stp" && insn.opClass === "mov") {
+          } else if ((insn.opName === "stp" || insn.opName === "stnp") && insn.opClass === "mov") {
             const regForAccess = m === 0 ? insn.srcReg : insn.srcReg2;
             if (regForAccess !== null) {
               val = evalLocalRegConst(arch, regForAccess, localConsts);

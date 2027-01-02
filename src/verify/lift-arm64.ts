@@ -347,8 +347,12 @@ function liftArm64Neon(insn: DecodedInsn, word: number): LiftedArm64Insn | null 
     return makeExact(insn, stmts);
   }
 
-  // SIMD Load/Store pair (`ldp`/`stp` s/d/q)
-  if (insn.opClass === "neon_mov" && (insn.opName === "ldp" || insn.opName === "stp") && insn.memAccess.length === 2) {
+  // SIMD Load/Store pair (`ldp`/`stp`/`ldnp`/`stnp` s/d/q)
+  if (
+    insn.opClass === "neon_mov" &&
+    (insn.opName === "ldp" || insn.opName === "stp" || insn.opName === "ldnp" || insn.opName === "stnp") &&
+    insn.memAccess.length === 2
+  ) {
     const m0 = insn.memAccess[0] as MemAccess;
     const m1 = insn.memAccess[1] as MemAccess;
     const bytes = m0.width as 4 | 8 | 16;
@@ -360,7 +364,7 @@ function liftArm64Neon(insn: DecodedInsn, word: number): LiftedArm64Insn | null 
     const a0 = memToArm64Addr(m0, insn.offset);
     const a1 = memToArm64Addr(m1, insn.offset);
     const stmts: Arm64Stmt[] = [];
-    if (insn.opName === "ldp") {
+    if (insn.opName === "ldp" || insn.opName === "ldnp") {
       stmts.push({ kind: "writeVec", reg: rt, value: { kind: "vecLoad", addr: a0, bytes, requiredAlign: reqAlign } });
       stmts.push({ kind: "writeVec", reg: rt2, value: { kind: "vecLoad", addr: a1, bytes, requiredAlign: reqAlign } });
     } else {
@@ -872,6 +876,18 @@ export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
     return makeExact(insn, [{ kind: "nop" }]);
   }
 
+  // No-fault cache prefetches (`prfm`/`prfum`): architectural no-op that reads its address register(s).
+  if (insn.opClass === "prefetch") {
+    const stmts: Arm64Stmt[] = [];
+    for (let i = 0; i < insn.readsRegs.length; i++) {
+      const r = insn.readsRegs[i] as string;
+      const w: Arm64Width = r.startsWith("w") ? 32 : 64;
+      stmts.push({ kind: "let", id: i, width: w, expr: regExpr(r, w) });
+    }
+    stmts.push({ kind: "nop" });
+    return makeExact(insn, stmts);
+  }
+
   // Control flow: `ret`, `b`, `bl`, `b.cc`, `cbz`/`cbnz`, `tbz`/`tbnz`
   if (insn.opClass === "ret") {
     if (insn.opName !== "ret") {
@@ -963,9 +979,13 @@ export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
     ]);
   }
 
-  // Memory pair (`ldp`, `ldpsw`, `stp`)
+  // Memory pair (`ldp`, `ldpsw`, `stp`, `ldnp`, `stnp`)
   if (
-    (insn.opName === "ldp" || insn.opName === "ldpsw" || insn.opName === "stp") &&
+    (insn.opName === "ldp" ||
+      insn.opName === "ldpsw" ||
+      insn.opName === "stp" ||
+      insn.opName === "ldnp" ||
+      insn.opName === "stnp") &&
     insn.memAccess.length === 2
   ) {
     const m0 = insn.memAccess[0] as MemAccess;
@@ -986,7 +1006,7 @@ export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
     const addr1 = memToArm64Addr(m1, insn.offset);
     const stmts: Arm64Stmt[] = [];
 
-    if (insn.opName === "stp") {
+    if (insn.opName === "stp" || insn.opName === "stnp") {
       stmts.push({ kind: "store", addr: addr0, width: m0.width, value: regExpr(rtName, w) });
       stmts.push({ kind: "store", addr: addr1, width: m1.width, value: regExpr(rt2Name, w) });
     } else {
@@ -2168,8 +2188,8 @@ export function classifyExactArm64FormId(insn: DecodedInsn, lifted: LiftedArm64I
     if (insn.opName === "ld1") return "neon/ld1";
     if (insn.opName === "st1") return "neon/st1";
     if (insn.opName === "ld1r") return "neon/ld1r";
-    if (insn.opName === "ldp") return "neon/ldp_vec";
-    if (insn.opName === "stp") return "neon/stp_vec";
+    if (insn.opName === "ldp" || insn.opName === "ldnp") return "neon/ldp_vec";
+    if (insn.opName === "stp" || insn.opName === "stnp") return "neon/stp_vec";
     if (insn.opName === "ldr" || insn.opName === "ldur") return "neon/ldr_vec";
     if (insn.opName === "str" || insn.opName === "stur") return "neon/str_vec";
     if (insn.opName === "mov" && insn.memAccess.length === 0) {
@@ -2183,7 +2203,7 @@ export function classifyExactArm64FormId(insn: DecodedInsn, lifted: LiftedArm64I
   }
   const w = insn.opWidth === 32 ? "32" : "64";
 
-  if (insn.opClass === "nop") return "nop";
+  if (insn.opClass === "nop" || insn.opClass === "prefetch") return "nop";
   if (insn.opClass === "hint") return "hint/yield";
   if (insn.opClass === "bti") return "bti";
   if (insn.opClass === "adr") return `adr/${insn.opName}`;
@@ -2196,7 +2216,7 @@ export function classifyExactArm64FormId(insn: DecodedInsn, lifted: LiftedArm64I
   }
   if (insn.opClass === "ldr_lit") return "mem/ldr_lit64";
   if (insn.memAccess.length === 2) {
-    return insn.opName === "stp" ? "mem/stp64" : "mem/ldp64";
+    return insn.opName === "stp" || insn.opName === "stnp" ? "mem/stp64" : "mem/ldp64";
   }
   if (insn.memAccess.length === 1) {
     const m = insn.memAccess[0] as MemAccess;

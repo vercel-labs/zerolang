@@ -52,13 +52,17 @@ export function registerX64SseForms(m: Map<string, FormPolicyEntry>): void {
       "shufps", "shufpd", "unpcklps", "unpckhps", "unpcklpd", "unpckhpd",
       "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
       "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd", "cvtpd2ps",
-      "pinsrw",
+      "cvtps2pd", "cvtdq2pd", "cvtpd2dq", "cvttpd2dq",
+      "pavgb", "pavgw", "pmulhuw", "pmulhw", "pmaddwd", "pinsrw",
     ],
     ["reg", "mem"],
     simdFpHavoc,
   );
   // Register-only SSE2 packed f64x2 sign-mask extract (`66 0F 50 /r` requires mod==3).
   addForms(m, "sse", ["movmskpd"], ["reg"], simdFpHavoc);
+  // SSE2 register-only `pextrw r32, xmm, imm8` (`66 0F C5`) stays baseline `x86-64-v1`;
+  // SSE4.1 memory-destination `pextrw m16, xmm, imm8` (`66 0F 3A 15`) is registered below under `zerolang-sse4-v1`.
+  addForms(m, "sse", ["pextrw"], ["reg"], simdFpHavoc);
 
   // SSSE3 pshufb: stays admitted in zerolang-simd-v1 / zerolang-module-v1 for backward
   // compatibility while tagged with its true requiredCpuLevel ("x86-64-v2") and lifted
@@ -102,15 +106,18 @@ export function registerX64SseForms(m: Map<string, FormPolicyEntry>): void {
     "sse",
     [
       "movddup", "movsldup", "movshdup",
-      "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw", "phminposuw",
+      "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw", "pmulhrsw", "phminposuw",
       "psignb", "psignw", "psignd", "pabsb", "pabsw", "pabsd",
       "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
       "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwq", "pmovzxdq",
-      "pblendw",
+      "pblendw", "pblendvb",
+      "pextrb", "pextrd", "pextrq", "pinsrb", "pinsrd", "pinsrq",
+      "roundps", "roundpd", "roundss", "roundsd",
     ],
     ["reg", "mem"],
     sse4Havoc,
   );
+  addForms(m, "sse", ["pextrw"], ["mem"], sse4Havoc);
 }
 
 /** Registers VEX-encoded AVX2, BMI1, and BMI2 forms (`zerolang-avx2-v1`, requires `x86-64-v3`). */
@@ -164,7 +171,21 @@ export function registerX64Avx2Forms(m: Map<string, FormPolicyEntry>): void {
     ctEligible: true,
   };
   addForms(m, "vex", ["bzhi", "shlx"], ["reg", "mem"], avx2Exact);
-  addForms(m, "vex", ["vpmaddubsw", "bextr", "shrx", "sarx", "mulx", "rorx"], ["reg", "mem"], avx2Havoc);
+  addForms(
+    m,
+    "vex",
+    [
+      "vpmaddubsw", "bextr", "shrx", "sarx", "mulx", "rorx",
+      "vpavgb", "vpavgw", "vpmulhuw", "vpmulhw", "vpmaddwd", "vpmulhrsw",
+      "vpabsb", "vpabsw", "vpabsd",
+      "vpblendw", "vpblendvb", "vpermps",
+      "vpmovsxbw", "vpmovsxbd", "vpmovsxbq", "vpmovsxwd", "vpmovsxwq", "vpmovsxdq",
+      "vpmovzxbw", "vpmovzxbd", "vpmovzxbq", "vpmovzxwd", "vpmovzxwq", "vpmovzxdq",
+      "vcvtph2ps", "vcvtps2ph",
+    ],
+    ["reg", "mem"],
+    avx2Havoc,
+  );
 }
 
 /** Registers AVX-512 VEX kmask, EVEX vector/FP, VNNI, and permanently refused EVEX forms (`x86-64-v4`). */

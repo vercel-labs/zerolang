@@ -141,6 +141,7 @@ export function structuredArm64Case(rng: Arm64Rng): number[] {
         0xd503237f,
         0xd50323ff,
         0xd50320ff,
+        (0xd503305f | ((rng() & 0xf) << 8)) >>> 0,
         (0xd503309f | ((rng() & 0xf) << 8)) >>> 0,
         (0xd50330bf | ((rng() & 0xf) << 8)) >>> 0,
         (0xd50330df | ((rng() & 0xf) << 8)) >>> 0,
@@ -170,14 +171,14 @@ export function structuredArm64Case(rng: Arm64Rng): number[] {
       const s = rng() & 1;
       word = ((size << 30) | (0x38 << 24) | (vBit << 26) | (opc << 22) | (1 << 21) | (rm << 16) | (opt << 13) | (s << 12) | (2 << 10) | (rn << 5) | rd) >>> 0;
     } else if (sub === 3) {
-      // LDP / STP
+      // LDP / STP / LDNP / STNP
       const pOpc = pick(rng, [0, 1, 2]);
-      const mode = pick(rng, [1, 2, 3]);
+      const mode = pick(rng, [0, 1, 2, 3]);
       const lBit = rng() & 1;
       const imm7 = rng() & 0x7f;
       word = ((pOpc << 30) | (0x28 << 24) | (vBit << 26) | (mode << 23) | (lBit << 22) | (imm7 << 15) | (ra << 10) | (rn << 5) | rd) >>> 0;
     } else {
-      // LDR literal
+      // LDR / PRFM literal
       const imm19 = rng() & 0x7ffff;
       word = ((size << 30) | (0x18 << 24) | (vBit << 26) | (imm19 << 5) | rd) >>> 0;
     }
@@ -194,11 +195,14 @@ export function structuredArm64Case(rng: Arm64Rng): number[] {
       const rs = (lBit === 1 && !(o2 === 1 && o1 === 1)) ? 31 : rm;
       word = ((size << 30) | (0x08 << 24) | (o2 << 23) | (lBit << 22) | (o1 << 21) | (rs << 16) | (o0 << 15) | (31 << 10) | (rn << 5) | rd) >>> 0;
     } else if (sub === 1) {
-      // Pair exclusive / CASP
+      // Pair exclusive (LDXP/LDAXP/STXP/STLXP) / LSE CASP
       const lBit = rng() & 1;
       const o0 = rng() & 1;
-      const rs = lBit === 1 ? 31 : (rm & ~1);
-      word = ((size << 30) | (0x08 << 24) | (lBit << 22) | (1 << 21) | (rs << 16) | (o0 << 15) | (ra << 10) | (rn << 5) | (rd & ~1)) >>> 0;
+      const isCasp = size < 2;
+      const rs = isCasp ? (rm & ~1) : (lBit === 1 ? 31 : rm);
+      const rt2Field = isCasp ? 31 : ra;
+      const rtField = isCasp ? (rd & ~1) : rd;
+      word = ((size << 30) | (0x08 << 24) | (lBit << 22) | (1 << 21) | (rs << 16) | (o0 << 15) | (rt2Field << 10) | (rn << 5) | rtField) >>> 0;
     } else {
       // LSE LDADD/LDCLR/.../SWP
       const aBit = rng() & 1;
