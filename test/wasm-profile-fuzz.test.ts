@@ -793,3 +793,141 @@ test("wasm fuzz keeps the report inside its budget when the export name is long"
   assert.equal(res.report.exportName.endsWith("..."), true, "a cut export name must say it was cut");
   assert.equal(res.report.omittedFaults, 0, "the name cap must leave the faults in the report");
 });
+
+test("profile --wasm provisions imported linear memory (unshared, shared, memory64) and fails closed above cap", () => {
+  // Unshared env.memory import (min=1, max=2): reads len bytes then grows by 1 page.
+  const unsharedMod = wasm(
+    sec(1, [1, ...funcType([I32, I32], [I32])]),
+    sec(2, [1, ...str("env"), ...str("memory"), 0x02, 0x01, 1, 2]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("sum_and_grow"), 0x00, 0]),
+    sec(10, [
+      1,
+      ...codeBody([[2, I32]], [
+        0x02, 0x40,
+          0x03, 0x40,
+            0x20, 0x02, 0x20, 0x01, 0x4f,       // i >=u len
+            0x0d, 0x01,                         // br_if exit
+            0x20, 0x00, 0x20, 0x02, 0x6a,       // ptr + i
+            0x2d, 0x00, 0x00,                   // i32.load8_u
+            0x20, 0x03, 0x6a, 0x21, 0x03,       // acc += b
+            0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02, // i += 1
+            0x0c, 0x00,                         // br loop
+          0x0b,
+        0x0b,
+        0x41, 0x01, 0x40, 0x00, 0x1a,           // memory.grow(1); drop
+        0x20, 0x03,
+      ]),
+    ]),
+  );
+
+  const unsharedRep = profileWasmModule(unsharedMod, "imported-unshared.wasm", {
+    exportName: "sum_and_grow",
+    stdinBytes: [10, 20, 30],
+    top: 16,
+  });
+  assert.equal(unsharedRep.ok, true, unsharedRep.detail ?? "");
+  assert.equal(unsharedRep.code, "profiled");
+  assert.equal(unsharedRep.memoryReads, 3);
+  assert.equal(unsharedRep.peakMemoryBytes, 2 * 65536);
+
+  // Shared env.memory import (flags 0x03, min=4, max=4) with atomic RMW add.
+  const sharedMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(2, [1, ...str("env"), ...str("memory"), 0x02, 0x03, 4, 4]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("inc"), 0x00, 0]),
+    sec(10, [
+      1,
+      ...codeBody([], [
+        0x41, 0x00,
+        0x41, 0x01,
+        0xfe, 0x1e, 0x02, 0x00, // i32.atomic.rmw.add align=2 offset=0
+      ]),
+    ]),
+  );
+
+  const sharedRep = profileWasmModule(sharedMod, "imported-shared.wasm", {
+    exportName: "inc",
+    top: 16,
+  });
+  assert.equal(sharedRep.ok, true, sharedRep.detail ?? "");
+  assert.equal(sharedRep.peakMemoryBytes, 4 * 65536);
+  assert.ok(sharedRep.opcodes.some((o) => o.mnemonic === "i32.atomic.rmw.add"), "resolved atomic RMW mnemonic");
+
+  // CLI `zero profile --wasm` matches under both Node and dist/zero.
+  const dir = fresh();
+  try {
+    const sharedPath = join(dir, "imported-shared.wasm");
+    writeFileSync(sharedPath, sharedMod);
+    const cliRes = runCli(["profile", "--wasm", sharedPath, "--invoke", "inc", "--json"]);
+    assert.equal(cliRes.status, 0, cliRes.stdout + cliRes.stderr);
+    const cliRep = JSON.parse(cliRes.stdout) as { ok: boolean; code: string; peakMemoryBytes: number };
+    assert.equal(cliRep.ok, true);
+    assert.equal(cliRep.code, "profiled");
+    assert.equal(cliRep.peakMemoryBytes, 4 * 65536);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Shared memory64 import (flags 0x07, min=1, max=2).
+  const shared64Mod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(2, [1, ...str("env"), ...str("memory"), 0x02, 0x07, 1, 2]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("inc64"), 0x00, 0]),
+    sec(10, [
+      1,
+      ...codeBody([], [
+        0x42, 0x00,
+        0x41, 0x01,
+        0xfe, 0x1e, 0x02, 0x00,
+      ]),
+    ]),
+  );
+  const shared64Rep = profileWasmModule(shared64Mod, "imported-shared64.wasm", {
+    exportName: "inc64",
+    top: 16,
+  });
+  assert.equal(shared64Rep.ok, true, shared64Rep.detail ?? "");
+  assert.equal(shared64Rep.peakMemoryBytes, 65536);
+
+  // Negative: imported memory whose min exceeds maxMemoryBytes is left unsupplied and fails closed.
+  const capFailRep = profileWasmModule(sharedMod, "imported-shared.wasm", {
+    exportName: "inc",
+    maxMemoryBytes: 65536,
+  });
+  assert.equal(capFailRep.ok, false);
+  assert.equal(capFailRep.status, "instantiate-error");
+  assert.ok(capFailRep.detail?.includes("missing import env.memory"), capFailRep.detail ?? "");
+
+  // Negative: memory64 import with min = 2^32 pages (minHi = 1) exceeds cap and fails closed.
+  const hugeMin64Mod = wasm(
+    sec(1, [1, ...funcType([], [])]),
+    sec(2, [1, ...str("env"), ...str("memory"), 0x02, 0x04, 0x80, 0x80, 0x80, 0x80, 0x10]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("noop"), 0x00, 0]),
+    sec(10, [1, ...codeBody([], [])]),
+  );
+  const hugeMin64Rep = profileWasmModule(hugeMin64Mod, "huge-min64.wasm", { exportName: "noop" });
+  assert.equal(hugeMin64Rep.ok, false);
+  assert.equal(hugeMin64Rep.status, "instantiate-error");
+  assert.ok(hugeMin64Rep.detail?.includes("missing import env.memory"), hugeMin64Rep.detail ?? "");
+
+  // Negative: non-memory host imports alongside env.memory stay unsupplied and fail closed.
+  const funcImportMod = wasm(
+    sec(1, [1, ...funcType([], [])]),
+    sec(2, [
+      2,
+      ...str("env"), ...str("memory"), 0x02, 0x03, 1, 1,
+      ...str("env"), ...str("host_fn"), 0x00, 0,
+    ]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("noop"), 0x00, 1]),
+    sec(10, [1, ...codeBody([], [])]),
+  );
+  const funcImportRep = profileWasmModule(funcImportMod, "func-import.wasm", { exportName: "noop" });
+  assert.equal(funcImportRep.ok, false);
+  assert.equal(funcImportRep.status, "instantiate-error");
+  assert.ok(funcImportRep.detail?.includes("missing import env.host_fn"), funcImportRep.detail ?? "");
+});

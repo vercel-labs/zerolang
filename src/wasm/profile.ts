@@ -13,6 +13,7 @@ import { CONTEXT_RADIUS, type SourceContext, type SourceContextLine } from "../h
 import { lineAtOffset, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 import { decodeWasmInstructions } from "./decode.ts";
 import { checkWasmSourceImage } from "./source.ts";
+import { buildHostMemoryImports } from "./trace.ts";
 import { normalizeWasmFeatures, type WasmFeatureSet } from "./types.ts";
 import {
   DEFAULT_LIMITS,
@@ -716,6 +717,7 @@ export function profileWasmModule(
   };
 
   const limits: Partial<RuntimeLimits> = { fuel, timeoutMs, maxMemoryBytes, maxCallDepth };
+  const memImports = buildHostMemoryImports(decoded.module, maxMemoryBytes);
   const stdinBytesForWasi =
     options.stdinBytes !== undefined && options.stdinBytes !== null
       ? new Uint8Array(options.stdinBytes)
@@ -732,7 +734,12 @@ export function profileWasmModule(
     return failReport(wasiRes.code, "instantiate-error", wasiRes.detail);
   }
   const wasiHost: WasiPreview1Host | null = wasiRes.host;
-  const imports: ImportEntry[] | null = wasiRes.imports.length > 0 ? wasiRes.imports : null;
+  const combinedImports: ImportEntry[] = [];
+  if (memImports !== null) {
+    for (let i = 0; i < memImports.length; i++) combinedImports.push(memImports[i]!);
+  }
+  for (let i = 0; i < wasiRes.imports.length; i++) combinedImports.push(wasiRes.imports[i]!);
+  const imports: ImportEntry[] | null = combinedImports.length > 0 ? combinedImports : null;
 
   try {
   const instRes = instantiateModule(decoded.module, { limits, imports, hooks, features });
