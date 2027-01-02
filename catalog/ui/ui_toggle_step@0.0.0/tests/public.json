@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "off_idle",
+      "params": {
+        "state": 0,
+        "pressed": 0
+      },
+      "returns": {
+        "next": 0
+      }
+    },
+    {
+      "name": "off_press",
+      "params": {
+        "state": 0,
+        "pressed": 1
+      },
+      "returns": {
+        "next": 1
+      }
+    },
+    {
+      "name": "on_idle",
+      "params": {
+        "state": 1,
+        "pressed": 0
+      },
+      "returns": {
+        "next": 1
+      }
+    },
+    {
+      "name": "on_press",
+      "params": {
+        "state": 1,
+        "pressed": 1
+      },
+      "returns": {
+        "next": 0
+      }
+    },
+    {
+      "name": "normalize_nonzero_state",
+      "params": {
+        "state": 42,
+        "pressed": 0
+      },
+      "returns": {
+        "next": 1
+      }
+    },
+    {
+      "name": "normalize_nonzero_press",
+      "params": {
+        "state": 7,
+        "pressed": 99
+      },
+      "returns": {
+        "next": 0
+      }
+    }
+  ]
+}

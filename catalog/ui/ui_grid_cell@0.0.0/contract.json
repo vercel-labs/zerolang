@@ -1,0 +1,115 @@
+{
+  "schema": "zerolang-contract-v2",
+  "id": "ui/ui_grid_cell",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-func-v2",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:407770f65fcb86fb6c10ea7990ce4d523b43867801ca618eb01c14cae50179b7",
+  "code_bytes": 88,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "px",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
+      },
+      {
+        "reg": "rsi",
+        "name": "py",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
+      },
+      {
+        "reg": "rdx",
+        "name": "cell_w",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
+      },
+      {
+        "reg": "rcx",
+        "name": "cell_h",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
+      },
+      {
+        "reg": "r8",
+        "name": "cols",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": 65535
+      },
+      {
+        "reg": "r9",
+        "name": "rows",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": 65535
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "cell",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rdx",
+      "rdi",
+      "r10",
+      "r11",
+      "flags"
+    ],
+    "preserves": [
+      "rbx",
+      "rcx",
+      "rsi",
+      "rbp",
+      "rsp",
+      "r8",
+      "r9",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "pure",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "ui/ui_grid_cell",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:9680c9a0131c8504323442c297b7661a114883ff027532e83ed7d6ed80457a51",
+    "intent.md": "sha256:a05653aa63a31a0a8b73a3c803cc0f30f3908002ee5c026e74b7874093e7c680",
+    "tests/public.json": "sha256:0b134f58fa85499f01adb770ddf061cb7cbaf74fe8b81e94f60fb2e11ec79517",
+    "x86_64/code.hex": "sha256:337b6fd2bc07b33c73ccdb671c7f3c0308608e77cf11c73c425bafb229025db4",
+    "x86_64/convention.md": "sha256:e5058e50f9ea2643b01617ed6b89d4881348e5b95e22a9c4ad4d57e72732c5ae",
+    "x86_64/proof-card.md": "sha256:7a0c6e2fb165778c61b3c0fa79dd526a4f1530e9d5695280463405b64e7a16c4"
+  },
+  "bundle_digest": "sha256:a90044e465b06fccf56c83224c5568dafa48bebfc2a39ffada36447cecc4dec0",
+  "tests_digest": "sha256:d91891427619a90a5fa62167c817f4639eff8b33bf486d2d5582adc9127aa8a0"
+}

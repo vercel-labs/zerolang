@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "ui-arm64/ui_hit_circle",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/code.hex": "sha256:c4f34db93249bdac917b15d3e5740cabb4c461a11ab217824da0c8251344e544",
+    "aarch64/convention.md": "sha256:3ec1d1d26ca4ff87005ed1543aef0647622d782cf1e5d9d16242897f02d112a5",
+    "aarch64/proof-card.md": "sha256:bad488e92c94a50b36f002741be973953e973892eb50158053619820214e1172",
+    "contract.json": "sha256:bda6af3d4eca6bd265b675564f2b56c1fd2a1a42a61dadec4a09690c7f7e5815",
+    "intent.md": "sha256:a141133fbf41d03e8eaa433264f5f0c48ab30dc9fb2c67805f14d8294c015a44",
+    "tests/public.json": "sha256:0b4da0081c58c6d938b05576fc4d5c86a91074fcb9ed9d097134e68c38d0f05a"
+  },
+  "bundle_digest": "sha256:85bb2ae552d1cd426054abfbd8b857b34a1a97cd16898bd1a7067020e4f63d74",
+  "tests_digest": "sha256:f6fe5ca401c38cb4f36d55fa8983026eb4b01b025fb8640eb7fbe175782e073a"
+}
