@@ -10,7 +10,13 @@ import {
   evaluateAssurancePolicyWithMechanizedCert,
   type AssuranceEvaluationInput,
 } from "../src/verify/assurance-policy.ts";
-import { X64_SCALAR_LEAF_V1_FRAGMENT } from "../src/verify/certified-fragments.ts";
+import {
+  ARM64_SCALAR_LEAF_V2_FRAGMENT,
+  ARM64_SCALAR_LEAF_V2_ID,
+  X64_SCALAR_LEAF_V1_FRAGMENT,
+  X64_SCALAR_LEAF_V2_FRAGMENT,
+  X64_SCALAR_LEAF_V2_ID,
+} from "../src/verify/certified-fragments.ts";
 import { computeDimacsCnfSha256, serializeDimacsCnf } from "../src/verify/dimacs-lrat.ts";
 import {
   HOL_CHECKER_LOCK_SCHEMA,
@@ -492,6 +498,178 @@ test("verifyMechanizedFragmentBundle emits mechanized_certified for hol4_cakeml_
     assert.equal(mechPolicyBad.decision.ok, false);
     assert.equal(mechPolicyBad.decision.contradicted, true);
     assert.deepEqual(mechPolicyBad.decision.effectiveAxes.functional, []);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("verifyMechanizedFragmentBundle supports x64-scalar-leaf-v2 and arm64-scalar-leaf-v2 while preventing v1/v2 and cross-arch lockfile confusion", () => {
+  const work = mkdtempSync(join(tmpdir(), "zerolang-mech-v2-"));
+  try {
+    const trustedDir = join(work, "trusted");
+    const producerDir = join(work, "producer");
+    mkdirSync(trustedDir, { recursive: true });
+    mkdirSync(producerDir, { recursive: true });
+
+    const holBin = join(trustedDir, "cake_lpr");
+    const v1LockPath = join(trustedDir, "v1.lock.json");
+    const x64V2LockPath = join(trustedDir, "x64-v2.lock.json");
+    const arm64V2LockPath = join(trustedDir, "arm64-v2.lock.json");
+    const basisFfiPath = join(REPO_ROOT, "native/lrat-check.c");
+
+    // Compile the LRAT reference binary to exercise real proof verification under hol4-lock pinning.
+    const refBuild = spawnSync(
+      process.execPath,
+      [
+        join(REPO_ROOT, "scripts/build-hol-check.ts"),
+        "--mode",
+        "native-ref",
+        "--out",
+        holBin,
+        "--lock-out",
+        v1LockPath,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(refBuild.status, 0, refBuild.stderr);
+
+    for (const [fragId, outLock] of [
+      [X64_SCALAR_LEAF_V2_ID, x64V2LockPath],
+      [ARM64_SCALAR_LEAF_V2_ID, arm64V2LockPath],
+    ] as const) {
+      const b = spawnSync(
+        process.execPath,
+        [
+          join(REPO_ROOT, "scripts/build-hol-check.ts"),
+          "--mode",
+          "hol4-lock",
+          "--fragment",
+          fragId,
+          "--binary",
+          holBin,
+          "--basis-ffi",
+          basisFfiPath,
+          "--backend",
+          "cake_lpr",
+          "--hol4-commit",
+          "1".repeat(40),
+          "--cakeml-commit",
+          "2".repeat(40),
+          "--lock-out",
+          outLock,
+        ],
+        { encoding: "utf8" },
+      );
+      assert.equal(b.status, 0, b.stderr);
+    }
+
+    const x64V2LockText = readFileSync(x64V2LockPath, "utf8");
+    const x64V2Lock = JSON.parse(x64V2LockText) as HolCheckerLockfile;
+    assert.equal(x64V2Lock.fragment_id, X64_SCALAR_LEAF_V2_ID);
+    assert.equal(x64V2Lock.theory_digest, X64_SCALAR_LEAF_V2_FRAGMENT.theoryDigest);
+
+    const arm64V2LockText = readFileSync(arm64V2LockPath, "utf8");
+    const arm64V2Lock = JSON.parse(arm64V2LockText) as HolCheckerLockfile;
+    assert.equal(arm64V2Lock.fragment_id, ARM64_SCALAR_LEAF_V2_ID);
+    assert.equal(arm64V2Lock.theory_digest, ARM64_SCALAR_LEAF_V2_FRAGMENT.theoryDigest);
+
+    const makeSpec = (lock: HolCheckerLockfile, lockPath: string, lockText: string) => ({
+      checkerId: lock.checker_id,
+      binaryPath: holBin,
+      expectedBinarySha256: shaFile(holBin),
+      basisFfiSha256: shaFile(basisFfiPath),
+      lockfilePath: lockPath,
+      expectedLockfileSha256: shaText(lockText),
+      producerWritableRoots: [producerDir],
+      allowCache: false,
+    });
+
+    const x64V2Spec = makeSpec(x64V2Lock, x64V2LockPath, x64V2LockText);
+    const arm64V2Spec = makeSpec(arm64V2Lock, arm64V2LockPath, arm64V2LockText);
+
+    // Positive 1: x64-scalar-leaf-v2 certifies `endbr64; imul rax, rdi; ret`.
+    const x64V2Bytes = [0xf3, 0x0f, 0x1e, 0xfa, 0x48, 0x0f, 0xaf, 0xc7, 0xc3];
+    const okX64V2 = verifyMechanizedFragmentBundle({
+      isaArch: "x86_64",
+      fragmentId: X64_SCALAR_LEAF_V2_ID,
+      usedExtensions: ["base"],
+      bytes: x64V2Bytes,
+      expectedVcIds: ["vc_x64_v2"],
+      vcs: [makeVc("vc_x64_v2")],
+      checkerSpec: x64V2Spec,
+      requireMechanizedCertified: true,
+    });
+    assert.equal(okX64V2.ok, true, okX64V2.ok ? "" : okX64V2.message);
+    if (okX64V2.ok) {
+      assert.equal(okX64V2.assuranceLevel, "mechanized_certified");
+      assert.equal(okX64V2.assuranceFact, `mechanized_certified:${X64_SCALAR_LEAF_V2_ID}`);
+      assert.equal(okX64V2.theoryDigest, X64_SCALAR_LEAF_V2_FRAGMENT.theoryDigest);
+    }
+
+    // Positive 2: arm64-scalar-leaf-v2 certifies `bti c; sdiv x0, x0, x1; rbit x0, x0; ret`.
+    const arm64V2Bytes = [
+      0x5f, 0x24, 0x03, 0xd5,
+      0x00, 0x0c, 0xc1, 0x9a,
+      0x00, 0x00, 0xc0, 0xda,
+      0xc0, 0x03, 0x5f, 0xd6,
+    ];
+    const okArm64V2 = verifyMechanizedFragmentBundle({
+      isaArch: "aarch64",
+      fragmentId: ARM64_SCALAR_LEAF_V2_ID,
+      usedExtensions: ["base", "pauth_bti"],
+      bytes: arm64V2Bytes,
+      expectedVcIds: ["vc_arm64_v2"],
+      vcs: [makeVc("vc_arm64_v2")],
+      checkerSpec: arm64V2Spec,
+      requireMechanizedCertified: true,
+    });
+    assert.equal(okArm64V2.ok, true, okArm64V2.ok ? "" : okArm64V2.message);
+    if (okArm64V2.ok) {
+      assert.equal(okArm64V2.assuranceLevel, "mechanized_certified");
+      assert.equal(okArm64V2.assuranceFact, `mechanized_certified:${ARM64_SCALAR_LEAF_V2_ID}`);
+      assert.equal(okArm64V2.theoryDigest, ARM64_SCALAR_LEAF_V2_FRAGMENT.theoryDigest);
+    }
+
+    // Negative 1: v2 lockfile CANNOT certify a default v1 request.
+    const negV1WithV2Lock = verifyMechanizedFragmentBundle({
+      isaArch: "x86_64",
+      usedExtensions: ["base"],
+      bytes: loadHexNibbleBytes(),
+      expectedVcIds: ["vc_1"],
+      vcs: [makeVc("vc_1")],
+      checkerSpec: x64V2Spec,
+      requireMechanizedCertified: true,
+    });
+    assert.equal(negV1WithV2Lock.ok, false);
+    if (!negV1WithV2Lock.ok) assert.equal(negV1WithV2Lock.code, "cert-lockfile-mismatch");
+
+    // Negative 2: cross-arch fragmentId fails closed.
+    const negArchMismatch = verifyMechanizedFragmentBundle({
+      isaArch: "aarch64",
+      fragmentId: X64_SCALAR_LEAF_V2_ID,
+      usedExtensions: ["base"],
+      bytes: arm64V2Bytes,
+      expectedVcIds: ["vc_1"],
+      vcs: [makeVc("vc_1")],
+      checkerSpec: arm64V2Spec,
+      requireMechanizedCertified: true,
+    });
+    assert.equal(negArchMismatch.ok, false);
+    if (!negArchMismatch.ok) assert.equal(negArchMismatch.code, "cert-fragment-arch-mismatch");
+
+    // Negative 3: unknown fragmentId fails closed.
+    const negUnknownFrag = verifyMechanizedFragmentBundle({
+      isaArch: "x86_64",
+      fragmentId: "x64-scalar-leaf-v99",
+      usedExtensions: ["base"],
+      bytes: x64V2Bytes,
+      expectedVcIds: ["vc_1"],
+      vcs: [makeVc("vc_1")],
+      checkerSpec: x64V2Spec,
+      requireMechanizedCertified: true,
+    });
+    assert.equal(negUnknownFrag.ok, false);
+    if (!negUnknownFrag.ok) assert.equal(negUnknownFrag.code, "fragment-unknown-id");
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
