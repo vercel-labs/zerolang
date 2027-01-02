@@ -3150,6 +3150,7 @@ function widenSInt(
   newV: SIntVal,
   limit: number,
   thresholds: WidenThresholds | null = null,
+  lenHiThreshold?: number,
 ): RegVal {
   const minLimit = -limit < sintMin(newV.width) ? sintMin(newV.width) : -limit;
   const maxLimit = limit > sintMax(newV.width) ? sintMax(newV.width) : limit;
@@ -3175,10 +3176,13 @@ function widenSInt(
     hi = oldHi;
   } else if (newV.hi <= maxLimit) {
     hi = maxLimit;
+    if (lenHiThreshold !== undefined && lenHiThreshold >= newV.hi && lenHiThreshold < hi) {
+      hi = lenHiThreshold;
+    }
     if (thresholds !== null) {
       for (let i = 0; i < thresholds.hi.length; i++) {
         const t = thresholds.hi[i] as number;
-        if (t >= newV.hi && t <= maxLimit) {
+        if (t >= newV.hi && t < hi) {
           hi = t;
           break;
         }
@@ -3483,7 +3487,7 @@ export function widenState(
       regs[i] = widenInt(oldV, newV, limit, regThresholds);
     } else if ((oldV.tag === "sint" || oldV.tag === "int") && newV.tag === "sint") {
       const regThresholds = thresholdsByReg === null ? null : (thresholdsByReg.get(i) ?? null);
-      regs[i] = widenSInt(oldV.lo, oldV.hi, oldV.align, newV, limit, regThresholds);
+      regs[i] = widenSInt(oldV.lo, oldV.hi, oldV.align, newV, limit, regThresholds, nextLenHi);
     } else if (newV.tag === "top" && newV.maxBitWidth !== undefined && effectiveMaxBitWidth(newV) > effectiveMaxBitWidth(oldV)) {
       regs[i] = topVal(newV.nonZeroWidth);
     } else if (oldV.tag === "ptr" && newV.tag === "ptr" && subsetPtrBases(oldV, newV)) {
@@ -3752,6 +3756,270 @@ export function stateLeq(a: FlowState, b: FlowState): boolean {
   if (!negLenGapLeq(a.negLenGap, b.negLenGap)) return false;
   if (a.dfUnknown === true && b.dfUnknown !== true) return false;
   return true;
+}
+
+export type PtrWalkBoundsResult = {
+  readonly offLo: number;
+  readonly offHi: number;
+  readonly maxOffMinusLen: number | null;
+};
+
+/**
+ * Tightens a pointer's offset interval and length-relative upper bound `off - (scale * L + bias)`
+ * using every active affine `Walk` on `value`.
+ */
+export function ptrWalkBounds(
+  state: FlowState,
+  value: PtrVal,
+  related: boolean,
+  scale: number = 1,
+  bias: number = 0,
+): PtrWalkBoundsResult {
+  let offLo = value.offLo;
+  let offHi = value.offHi;
+  let maxOffMinusLen =
+    related && scale === 1 && value.maxOffMinusLen !== null && Number.isSafeInteger(value.maxOffMinusLen - bias)
+      ? value.maxOffMinusLen - bias
+      : null;
+  for (let wi = 0; wi < value.walks.length; wi++) {
+    const walk = value.walks[wi]!;
+    if (walk.lenScale > 0 && !related) {
+      continue;
+    }
+    const index = walk.reg;
+    if (index < 0 || index >= state.regs.length) {
+      continue;
+    }
+    const counter = state.regs[index] as RegVal;
+    if (!isInt(counter)) {
+      continue;
+    }
+    let counter2: IntVal | null = null;
+    if (walk.reg2 >= 0) {
+      if (walk.reg2 >= state.regs.length) continue;
+      const c2 = state.regs[walk.reg2] as RegVal;
+      if (!isInt(c2)) continue;
+      counter2 = c2;
+    }
+    const interval = evalWalkInterval(walk, counter, state.lenLo, state.lenHi, counter2);
+    if (interval === null) {
+      continue;
+    }
+    if (walk.reg2 >= 0) {
+      if (related && walk.lenScale === scale && walk.coeff === 1 && counter2 !== null) {
+        const rel = walk.sum - counter.lo - counter2.lo - bias;
+        if (Number.isSafeInteger(rel) && (maxOffMinusLen === null || rel < maxOffMinusLen)) {
+          maxOffMinusLen = rel;
+        }
+      }
+    } else if (walk.coeff > 0) {
+      if (related && walk.lenScale === scale) {
+        const prod = walk.coeff * counter.lo;
+        const rel = walk.sum - prod - bias;
+        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
+        }
+      }
+    } else {
+      const m = -walk.coeff;
+      if (related && walk.lenScale === 0 && m === scale && counter.maxMinusLen !== null) {
+        const prod = m * counter.maxMinusLen;
+        const rel = walk.sum + prod - bias;
+        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
+        }
+      }
+    }
+    if (interval.lo > offLo) {
+      offLo = interval.lo;
+    }
+    if (interval.hi < offHi) {
+      offHi = interval.hi;
+    }
+  }
+  return { offLo, offHi, maxOffMinusLen };
+}
+
+export type SubSliceCheckResult =
+  | { readonly ok: true; readonly walked: PtrWalkBoundsResult }
+  | {
+      readonly ok: false;
+      readonly kind: "unreachable" | "underflow" | "capacity" | "unproven";
+      readonly walked: PtrWalkBoundsResult;
+    };
+
+/**
+ * Proves that a sub-slice `[ptr.off, ptr.off + span)` stays within both the runtime length
+ * and declared upper capacity of `candidateBase`'s `region`, reusing pointer affine walks,
+ * `regSumLen`, `regLeq`, and length-relative bounds (`maxOffMinusLen`, `spanMaxMinusLen`).
+ */
+export function provePtrSubSliceInRegion(
+  state: FlowState,
+  ptr: PtrVal,
+  candidateBase: string,
+  region: { readonly lenLo: number; readonly lenHi: number; readonly related: boolean; readonly scale: number; readonly bias: number },
+  spanLo: number,
+  spanHi: number,
+  spanMaxMinusLen: number | null,
+  spanRegIdx: number = -1,
+  spanScale: number = 1,
+  spanBias: number = 0,
+): SubSliceCheckResult {
+  const walked = ptrWalkBounds(state, ptr, region.related, region.scale, region.bias);
+  if (walked.offLo > walked.offHi) {
+    return { ok: false, kind: "unreachable", walked };
+  }
+  if (walked.offLo < 0) {
+    return { ok: false, kind: "underflow", walked };
+  }
+  if (spanLo < 0 || spanHi < spanLo) {
+    return { ok: false, kind: "unproven", walked };
+  }
+
+  const fitsRelCap = (slack: number): boolean => {
+    if (!region.related || !Number.isSafeInteger(slack) || slack > 0) return false;
+    const scaled = region.scale * state.lenHi;
+    if (!Number.isSafeInteger(scaled)) return false;
+    const maxEnd = scaled + region.bias + slack;
+    return Number.isSafeInteger(maxEnd) && maxEnd <= region.lenHi;
+  };
+
+  if (spanHi === 0) {
+    if (
+      walked.offHi <= region.lenHi ||
+      (walked.maxOffMinusLen !== null && fitsRelCap(walked.maxOffMinusLen))
+    ) {
+      return { ok: true, walked };
+    }
+    return { ok: false, kind: "capacity", walked };
+  }
+
+  const endHi = walked.offHi + spanHi;
+  if (Number.isSafeInteger(endHi) && endHi <= region.lenLo && endHi <= region.lenHi) {
+    return { ok: true, walked };
+  }
+
+  // Pointer relative bound: `off <= scale * L + bias + maxOffMinusLen`, so `off + span <= ... + spanHi`.
+  if (
+    walked.maxOffMinusLen !== null &&
+    Number.isSafeInteger(walked.maxOffMinusLen + spanHi) &&
+    fitsRelCap(walked.maxOffMinusLen + spanHi)
+  ) {
+    return { ok: true, walked };
+  }
+
+  // Span relative bound: `span <= L + spanMaxMinusLen` and `off <= walked.offHi`.
+  if (
+    region.related &&
+    region.scale === 1 &&
+    spanMaxMinusLen !== null &&
+    Number.isSafeInteger(walked.offHi + spanMaxMinusLen - region.bias) &&
+    fitsRelCap(walked.offHi + spanMaxMinusLen - region.bias)
+  ) {
+    return { ok: true, walked };
+  }
+
+  // Relational walk & `regSumLen` bounds (single proven base only).
+  if (
+    !ptrIsAmbiguous(ptr) &&
+    ptr.base === candidateBase &&
+    spanRegIdx >= 0 &&
+    spanRegIdx < state.regs.length &&
+    spanScale >= 1 &&
+    spanBias >= 0
+  ) {
+    const spanRegVal = state.regs[spanRegIdx] as RegVal;
+    if (isInt(spanRegVal)) {
+      for (let wi = 0; wi < ptr.walks.length; wi++) {
+        const walk = ptr.walks[wi]!;
+        if (walk.reg < 0 || walk.reg >= state.regs.length) continue;
+        const wVal = state.regs[walk.reg] as RegVal;
+        if (!isInt(wVal)) continue;
+
+        if (walk.reg2 < 0 && walk.coeff > 0 && spanScale <= walk.coeff) {
+          // Countdown walk: `off + walk.coeff * v(walk.reg) == walk.lenScale * L + walk.sum`.
+          const gap = spanRegIdx === walk.reg ? 0 : findRegBound(state, spanRegIdx, walk.reg);
+          if (gap !== null && gap >= 0) {
+            const gapScaled = walk.coeff * gap;
+            const rhs = walk.sum - gapScaled + spanBias;
+            if (Number.isSafeInteger(gapScaled) && Number.isSafeInteger(rhs)) {
+              if (walk.lenScale === 0) {
+                if (rhs <= region.lenLo && rhs <= region.lenHi) {
+                  return { ok: true, walked };
+                }
+              } else if (region.related && walk.lenScale === region.scale) {
+                if (fitsRelCap(rhs - region.bias)) {
+                  return { ok: true, walked };
+                }
+              }
+            }
+          }
+        } else if (
+          walk.reg2 < 0 &&
+          walk.lenScale === 0 &&
+          walk.coeff < 0 &&
+          region.related &&
+          state.regSumLen !== undefined
+        ) {
+          // Count-up walk `off == m * v(walk.reg) + walk.sum` combined with `v(walk.reg) + v(other) <= L + slack`.
+          const m = -walk.coeff;
+          if (m === region.scale && spanScale <= m) {
+            for (let si = 0; si < state.regSumLen.length; si++) {
+              const rs = state.regSumLen[si]!;
+              if (rs.a !== walk.reg && rs.b !== walk.reg) continue;
+              const otherReg = rs.a === walk.reg ? rs.b : rs.a;
+              if (otherReg < 0 || otherReg >= state.regs.length) continue;
+              const otherVal = state.regs[otherReg] as RegVal;
+              if (!isInt(otherVal)) continue;
+              const gap = spanRegIdx === otherReg ? 0 : findRegBound(state, spanRegIdx, otherReg);
+              if (gap !== null && gap >= 0) {
+                const slack = m * (rs.slack - gap) + walk.sum + spanBias - region.bias;
+                if (Number.isSafeInteger(slack) && fitsRelCap(slack)) {
+                  return { ok: true, walked };
+                }
+              }
+            }
+          }
+        } else if (
+          walk.reg2 >= 0 &&
+          walk.reg2 < state.regs.length &&
+          walk.coeff === 1 &&
+          walk.lenScale === 1 &&
+          region.related &&
+          region.scale === 1 &&
+          spanScale <= 1
+        ) {
+          // Two-register exact walk: `off + v(walk.reg) + v(walk.reg2) == L + walk.sum`.
+          const wVal2 = state.regs[walk.reg2] as RegVal;
+          if (isInt(wVal2)) {
+            const gap1 = spanRegIdx === walk.reg ? 0 : findRegBound(state, spanRegIdx, walk.reg);
+            if (gap1 !== null && gap1 >= 0) {
+              const slack = walk.sum - wVal2.lo - gap1 + spanBias - region.bias;
+              if (Number.isSafeInteger(slack) && fitsRelCap(slack)) {
+                return { ok: true, walked };
+              }
+            }
+            const gap2 = spanRegIdx === walk.reg2 ? 0 : findRegBound(state, spanRegIdx, walk.reg2);
+            if (gap2 !== null && gap2 >= 0) {
+              const slack = walk.sum - wVal.lo - gap2 + spanBias - region.bias;
+              if (Number.isSafeInteger(slack) && fitsRelCap(slack)) {
+                return { ok: true, walked };
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (!Number.isSafeInteger(endHi) || endHi > region.lenHi) {
+    return { ok: false, kind: "capacity", walked };
+  }
+  return { ok: false, kind: "unproven", walked };
 }
 
 export function equalState(a: FlowState, b: FlowState): boolean {

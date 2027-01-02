@@ -29,7 +29,7 @@ function bv64Prelude(decls: readonly string[], body: readonly string[]): string 
   ].join("\n") + "\n";
 }
 
-/** Returns all 78 `QF_BV`/`QF_NIA` soundness verification conditions for abstract transfer proofs. */
+/** Returns all 80 `QF_BV`/`QF_NIA` soundness verification conditions for abstract transfer proofs. */
 export function buildTransferSoundnessVcs(): TransferVc[] {
   return [
     {
@@ -1296,6 +1296,56 @@ export function buildTransferSoundnessVcs(): TransferVc[] {
           "(assert (bvuge k #x0000000000000001))",
           "(assert (bvule k rcx))",
           "(assert (not (= rcxOut #x0000000000000000)))",
+        ],
+      ),
+    },
+    {
+      id: "sub64_reg_leq_sound",
+      category: "transfer",
+      description: "bounded unsigned `sub a, b` with proven `b + gap <= a` does not underflow and satisfies `gap <= a - b <= aHi - bLo` with exact sum `(a - b) + b == a`",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const a (_ BitVec 64))",
+          "(declare-const b (_ BitVec 64))",
+          "(declare-const aLo (_ BitVec 64))",
+          "(declare-const aHi (_ BitVec 64))",
+          "(declare-const bLo (_ BitVec 64))",
+          "(declare-const bHi (_ BitVec 64))",
+          "(declare-const gap (_ BitVec 64))",
+          "(define-fun diff () (_ BitVec 64) (bvsub a b))",
+        ],
+        [
+          "(assert (bvule aLo a))",
+          "(assert (bvule a aHi))",
+          `(assert (bvule aHi ${MAX_TRACKED_HEX}))`,
+          "(assert (bvule bLo b))",
+          "(assert (bvule b bHi))",
+          `(assert (bvule bHi ${MAX_TRACKED_HEX}))`,
+          `(assert (bvule gap ${MAX_TRACKED_HEX}))`,
+          "(assert (bvule (bvadd b gap) a))",
+          "(assert (bvule bLo aHi))",
+          "(assert (not (and (bvule gap diff) (bvule diff (bvsub aHi bLo)) (= (bvadd diff b) a))))",
+        ],
+      ),
+    },
+    {
+      id: "test_mask_clear_hi_sound",
+      category: "assume",
+      description: "after `test r, mask` with ZF=1 (`(r & mask) == 0`) and `r <= hiMask = 2^k - 1`, `r <= (hiMask & ~mask)` holds over all 64-bit values",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const r (_ BitVec 64))",
+          "(declare-const mask (_ BitVec 64))",
+          "(define-fun hiMask () (_ BitVec 64) #x00000000000000ff)",
+          "(define-fun effMask () (_ BitVec 64) (bvand mask #x00000000ffffffff))",
+          "(define-fun clearedHi () (_ BitVec 64) (bvand hiMask (bvnot effMask)))",
+        ],
+        [
+          "(assert (bvule r hiMask))",
+          "(assert (= (bvand r effMask) #x0000000000000000))",
+          "(assert (not (bvule r clearedHi)))",
         ],
       ),
     },
