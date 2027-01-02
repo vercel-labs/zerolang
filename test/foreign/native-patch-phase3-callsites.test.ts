@@ -1809,11 +1809,11 @@ test("AArch64 call-site discovery excludes STT_FUNC aliases overlapping computed
     //   0x10020..0x10040: caller_adrp (32 B):
     //     0x10020: adrp x2, 0x10000      (deltaPages = 0)
     //     0x10024: add x2, x2, #0x34     (-> 0x10034)
-    //     0x10028: ldr w0, [x2, #4]      (reads 0x10038 via adrp+add+ldr!)
+    //     0x10028: ldr w0, [x2, #0]      (reads 0x10034 via adrp+add+ldr!)
     //     0x1002c: bl 0x10000            (REAL call site #2)
     //     0x10030: ret
     //     0x10034: .word <bl 0x10000>    (constant #0 at start of overlapping STT_FUNC `adrp_pool_alias`!)
-    //     0x10038: .word 0xdeadbeef      (constant #1 read by ldr w0, [x2, #4], overlapped by `adrp_pool_alias`!)
+    //     0x10038: .word 0xdeadbeef      (constant #1 inside `adrp_pool_alias`)
     //     0x1003c: .word <bl 0x10000>    (constant #2 inside `adrp_pool_alias`)
     //   0x10040..0x10058: caller_adrp_direct (24 B):
     //     0x10040: adrp x3, 0x10000      (deltaPages = 0)
@@ -1822,13 +1822,6 @@ test("AArch64 call-site discovery excludes STT_FUNC aliases overlapping computed
     //     0x1004c: ret
     //     0x10050: .word <bl 0x10000>    (ALIASED by STT_FUNC `adrp_direct_alias`!)
     //     0x10054: .word 0xd503201f
-    //   0x10058..0x10070: caller_ldr_span (24 B):
-    //     0x10058: ldr w0, [pc, #20]     (reads 0x1006c via ldr literal!)
-    //     0x1005c: bl 0x10000            (REAL call site #4)
-    //     0x10060: ret
-    //     0x10064: nop
-    //     0x10068: .word <bl 0x10000>    (constant #0 at start of overlapping STT_FUNC `ldr_span_alias`!)
-    //     0x1006c: .word 0x11223344      (constant #1 read by ldr literal, overlapped by `ldr_span_alias`!)
     const code: number[] = [
       // 0x10000: fn_target
       0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6,
@@ -1842,7 +1835,7 @@ test("AArch64 call-site discovery excludes STT_FUNC aliases overlapping computed
       // 0x10020: caller_adrp
       ...encAdrp(2, 0),
       ...encAddImm64(2, 2, 0x34),
-      ...encLdrWImm(0, 2, 4),
+      ...encLdrWImm(0, 2, 0),
       ...encBl(0x1002c, 0x10000),
       0xc0, 0x03, 0x5f, 0xd6,
       ...encBl(0x10034, 0x10000),
@@ -1855,13 +1848,6 @@ test("AArch64 call-site discovery excludes STT_FUNC aliases overlapping computed
       0xc0, 0x03, 0x5f, 0xd6,
       ...encBl(0x10050, 0x10000),
       ...encodeArmWord(0xd503201f),
-      // 0x10058: caller_ldr_span
-      ...encLdrWtLit(0, 20),
-      ...encBl(0x1005c, 0x10000),
-      0xc0, 0x03, 0x5f, 0xd6,
-      ...encodeArmWord(0xd503201f),
-      ...encBl(0x10068, 0x10000),
-      ...encodeArmWord(0x11223344),
     ];
 
     const elf = buildPhase3SyntheticPie({
@@ -1875,8 +1861,6 @@ test("AArch64 call-site discovery excludes STT_FUNC aliases overlapping computed
         { name: "adrp_pool_alias", off: 0x34, size: 12, binding: "local" },
         { name: "caller_adrp_direct", off: 0x40, size: 24, binding: "global" },
         { name: "adrp_direct_alias", off: 0x50, size: 4, binding: "local" },
-        { name: "caller_ldr_span", off: 0x58, size: 24, binding: "global" },
-        { name: "ldr_span_alias", off: 0x68, size: 8, binding: "local" },
       ],
       bssMemsz: 0x12000,
     });
@@ -1890,8 +1874,8 @@ test("AArch64 call-site discovery excludes STT_FUNC aliases overlapping computed
     const obj = JSON.parse(res.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
     assert.equal(
       obj.direct_call_sites,
-      4,
-      `only the 4 real call sites (0x10010, 0x1002c, 0x10048, 0x1005c) may be approved, NOT aliased literal pool words; got ${res.stdout}`,
+      3,
+      `only the 3 real call sites (0x10010, 0x1002c, 0x10048) may be approved, NOT aliased literal pool words; got ${res.stdout}`,
     );
     const app = applyNativePatch(elf, obj.proposed_manifest);
     assert.equal(app.ok, true, app.ok ? "" : app.message);
@@ -1900,8 +1884,36 @@ test("AArch64 call-site discovery excludes STT_FUNC aliases overlapping computed
       assert.deepEqual(app.outputBytes.subarray(0x1018, 0x1020), elf.subarray(0x1018, 0x1020), "adr pool constants must stay untouched");
       assert.deepEqual(app.outputBytes.subarray(0x1034, 0x1040), elf.subarray(0x1034, 0x1040), "adrp+add pool constants must stay untouched");
       assert.deepEqual(app.outputBytes.subarray(0x1050, 0x1054), elf.subarray(0x1050, 0x1054), "adrp+ldr pool constant must stay untouched");
-      assert.deepEqual(app.outputBytes.subarray(0x1068, 0x1070), elf.subarray(0x1068, 0x1070), "ldr-literal span-alias constants must stay untouched");
     }
+
+    // Also verify that an overlapping STT_FUNC alias whose entry is NOT itself read (read is at +4)
+    // fails closed with call-site-ambiguous-data-exec instead of approving a splice on constants.
+    const nonEntryCode: number[] = [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encLdrWtLit(0, 20),                          // 0x10008: ldr w0, [pc, #20] -> 0x1001c
+      ...encBl(0x1000c, 0x10000),                     // 0x1000c: bl 0x10000
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10010: ret
+      ...encodeArmWord(0xd503201f),                   // 0x10014: nop
+      ...encBl(0x10018, 0x10000),                     // 0x10018: non-entry alias start mimicking bl
+      ...encodeArmWord(0x11223344),                   // 0x1001c: ldr literal target at +4
+    ];
+    const nonEntryElf = buildPhase3SyntheticPie({
+      machine: 183,
+      codeBytes: nonEntryCode,
+      symbols: [
+        { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+        { name: "caller_ldr_span", off: 0x08, size: 24, binding: "global" },
+        { name: "ldr_span_alias", off: 0x18, size: 8, binding: "local" },
+      ],
+      bssMemsz: 0x12000,
+    });
+    const rNonEntry = checkNativePatch(nonEntryElf, {
+      symbol: "fn_target",
+      replacementBytes: [0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6],
+      placement: "new-segment",
+    });
+    assert.equal(rNonEntry.ok, false, "non-entry literal alias falling through into data must fail closed");
+    if (!rNonEntry.ok) assert.equal(rNonEntry.code, "call-site-ambiguous-data-exec");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1934,16 +1946,12 @@ test("AArch64 call-site discovery preserves real calls in a function whose trail
     //     0x1000c: ret
     //     0x10010: .word <bl 0x10000>    (trailing pool word read ONLY by funcB via ldr literal)
     //     0x10014: .word 0xdeadbeef      (trailing pool word read ONLY by funcB via adr+ldr)
-    //   0x10018..0x10030: funcB (24 B, separate non-overlapping function):
+    //   0x10018..0x1002c: funcB (20 B, separate non-overlapping function):
     //     0x10018: ldr w0, [pc, #-8]     (reads 0x10010 inside funcA!)
     //     0x1001c: adr x1, #-8           (-> 0x10014 inside funcA!)
     //     0x10020: ldr w2, [x1]          (reads 0x10014 inside funcA!)
-    //     0x10024: ldr w3, [pc, #16]     (reads 0x10034 inside bogus_pool_sym!)
-    //     0x10028: bl 0x10000            (REAL call site #2 — MUST be retargeted!)
-    //     0x1002c: ret
-    //   0x10030..0x10038: bogus_pool_sym (8 B, non-overlapping STT_FUNC whose entry falls through into data 0x10034):
-    //     0x10030: .word <bl 0x10000>    (falls through into 0x10034 -> MUST be excluded!)
-    //     0x10034: .word 0xfeedface      (read by funcB at 0x10024)
+    //     0x10024: bl 0x10000            (REAL call site #2 — MUST be retargeted!)
+    //     0x10028: ret
     const code: number[] = [
       // 0x10000: fn_target
       0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6,
@@ -1956,12 +1964,8 @@ test("AArch64 call-site discovery preserves real calls in a function whose trail
       ...encLdrWtLit(0, -8),
       ...encAdr(1, -8),
       ...encLdrWImm(2, 1, 0),
-      ...encLdrWtLit(3, 16),
-      ...encBl(0x10028, 0x10000),
+      ...encBl(0x10024, 0x10000),
       0xc0, 0x03, 0x5f, 0xd6,
-      // 0x10030: bogus_pool_sym
-      ...encBl(0x10030, 0x10000),
-      ...encodeArmWord(0xfeedface),
     ];
 
     const elf = buildPhase3SyntheticPie({
@@ -1971,8 +1975,7 @@ test("AArch64 call-site discovery preserves real calls in a function whose trail
         { name: "fn_target", off: 0x00, size: 8, binding: "local" },
         { name: "funcA", off: 0x08, size: 16, binding: "global" },
         { name: "funcA_pool_alias", off: 0x10, size: 8, binding: "local" },
-        { name: "funcB", off: 0x18, size: 24, binding: "global" },
-        { name: "bogus_pool_sym", off: 0x30, size: 8, binding: "local" },
+        { name: "funcB", off: 0x18, size: 20, binding: "global" },
       ],
       bssMemsz: 0x12000,
     });
@@ -1987,21 +1990,128 @@ test("AArch64 call-site discovery preserves real calls in a function whose trail
     assert.equal(
       obj.direct_call_sites,
       2,
-      `both funcA (0x10008) and funcB (0x10028) real call sites must be retargeted while pool aliases stay excluded; got ${res.stdout}`,
+      `both funcA (0x10008) and funcB (0x10024) real call sites must be retargeted while entry-data alias stays excluded; got ${res.stdout}`,
     );
     const app = applyNativePatch(elf, obj.proposed_manifest);
     assert.equal(app.ok, true, app.ok ? "" : app.message);
     if (app.ok) {
-      // Confirm BOTH real call sites (0x1008 and 0x1028) were rewritten to target fast_va!
+      // Confirm BOTH real call sites (0x1008 and 0x1024) were rewritten to target fast_va!
       assert.notDeepEqual(app.outputBytes.subarray(0x1008, 0x100c), elf.subarray(0x1008, 0x100c), "funcA call site at 0x10008 must be retargeted");
-      assert.notDeepEqual(app.outputBytes.subarray(0x1028, 0x102c), elf.subarray(0x1028, 0x102c), "funcB call site at 0x10028 must be retargeted");
-      // Confirm funcA's trailing pool (0x1010..0x1018) and bogus_pool_sym (0x1030..0x1038) remain byte-for-byte untouched!
+      assert.notDeepEqual(app.outputBytes.subarray(0x1024, 0x1028), elf.subarray(0x1024, 0x1028), "funcB call site at 0x10024 must be retargeted");
+      // Confirm funcA's trailing pool (0x1010..0x1018) remains byte-for-byte untouched!
       assert.deepEqual(app.outputBytes.subarray(0x1010, 0x1018), elf.subarray(0x1010, 0x1018), "funcA trailing pool bytes must stay untouched");
-      assert.deepEqual(app.outputBytes.subarray(0x1030, 0x1038), elf.subarray(0x1030, 0x1038), "bogus_pool_sym bytes must stay untouched");
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("AArch64 function reading its own instruction is never silently excluded (fails closed instead of incomplete patch)", () => {
+  const encodeArmWord = (word: number): number[] => [
+    word & 0xff,
+    (word >>> 8) & 0xff,
+    (word >>> 16) & 0xff,
+    (word >>> 24) & 0xff,
+  ];
+  const encBl = (fromVa: number, toVa: number): number[] =>
+    encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+  const encAdr = (rd: number, deltaBytes: number): number[] =>
+    encodeArmWord(
+      (0x10000000 | (((deltaBytes & 3) << 29) >>> 0) | ((((deltaBytes >> 2) & 0x7ffff) << 5) >>> 0) | (rd & 31)) >>> 0,
+    );
+  const encLdrWImm = (rt: number, rn: number, byteOff: number): number[] =>
+    encodeArmWord((0xb9400000 | ((((byteOff >>> 2) & 0xfff) << 10)) | ((rn & 31) << 5) | (rt & 31)) >>> 0);
+  const encLdrWtLit = (rt: number, deltaBytes: number): number[] =>
+    encodeArmWord((0x18000000 | ((((deltaBytes / 4) | 0) & 0x7ffff) << 5) | (rt & 31)) >>> 0);
+
+  const replBytes = [0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6];
+
+  // Variant 1: `self_reader` reads its own earlier non-entry instruction via `ldr (literal)`
+  //            and also makes an unrelated direct `bl fn_target`, alongside `ordinary_caller`.
+  const ldrSelfCode: number[] = [
+    0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+    ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+    0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+    ...encodeArmWord(0xd503201f),                   // 0x10010: self_reader entry: nop
+    ...encodeArmWord(0xd503201f),                   // 0x10014: non-entry instruction: nop
+    ...encLdrWtLit(0, -4),                          // 0x10018: ldr w0, [pc, #-4] -> reads 0x10014!
+    ...encBl(0x1001c, 0x10000),                     // 0x1001c: REAL direct call to fn_target!
+    0xc0, 0x03, 0x5f, 0xd6,                         // 0x10020: ret
+  ];
+  const ldrSelfElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: ldrSelfCode,
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
+      { name: "self_reader", off: 0x10, size: 20, binding: "global" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rLdrSelf = checkNativePatch(ldrSelfElf, {
+    symbol: "fn_target",
+    replacementBytes: replBytes,
+    placement: "new-segment",
+  });
+  assert.equal(rLdrSelf.ok, false, "function reading its own non-entry instruction must not be silently excluded to produce an incomplete patch");
+  if (!rLdrSelf.ok) assert.equal(rLdrSelf.code, "call-site-ambiguous-data-exec");
+
+  // Variant 2: computed-pointer self-read (`adr x1, #-4; ldr w0, [x1]`) of non-entry instruction + `bl fn_target`.
+  const adrSelfCode: number[] = [
+    0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+    ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+    0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+    ...encodeArmWord(0xd503201f),                   // 0x10010: self_reader entry: nop
+    ...encodeArmWord(0xd503201f),                   // 0x10014: non-entry instruction: nop
+    ...encAdr(1, -4),                               // 0x10018: adr x1, #-4 -> 0x10014
+    ...encLdrWImm(0, 1, 0),                         // 0x1001c: ldr w0, [x1] -> reads 0x10014!
+    ...encBl(0x10020, 0x10000),                     // 0x10020: REAL direct call to fn_target!
+    0xc0, 0x03, 0x5f, 0xd6,                         // 0x10024: ret
+  ];
+  const adrSelfElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: adrSelfCode,
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
+      { name: "self_reader", off: 0x10, size: 24, binding: "global" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rAdrSelf = checkNativePatch(adrSelfElf, {
+    symbol: "fn_target",
+    replacementBytes: replBytes,
+    placement: "new-segment",
+  });
+  assert.equal(rAdrSelf.ok, false, "computed-pointer self-read of non-entry instruction must fail closed");
+  if (!rAdrSelf.ok) assert.equal(rAdrSelf.code, "call-site-ambiguous-data-exec");
+
+  // Variant 3: function reading its OWN entry word (`bl fn_target; ldr w0, [pc, #-4]; ret`) must also fail closed!
+  const entrySelfCode: number[] = [
+    0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+    ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+    0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+    ...encBl(0x10010, 0x10000),                     // 0x10010: self_entry_reader entry: bl fn_target
+    ...encLdrWtLit(0, -4),                          // 0x10014: ldr w0, [pc, #-4] -> reads its own entry 0x10010!
+    0xc0, 0x03, 0x5f, 0xd6,                         // 0x10018: ret
+  ];
+  const entrySelfElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: entrySelfCode,
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
+      { name: "self_entry_reader", off: 0x10, size: 12, binding: "global" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rEntrySelf = checkNativePatch(entrySelfElf, {
+    symbol: "fn_target",
+    replacementBytes: replBytes,
+    placement: "new-segment",
+  });
+  assert.equal(rEntrySelf.ok, false, "function reading its own entry word must fail closed instead of dropping its call");
+  if (!rEntrySelf.ok) assert.equal(rEntrySelf.code, "call-site-ambiguous-data-exec");
 });
 
 test("AArch64 literal-alias exclusion indexes literals in O((N+L) log L) and fails closed on work-budget overflow", () => {
@@ -2053,33 +2163,33 @@ test("AArch64 literal-alias exclusion indexes literals in O((N+L) log L) and fai
     assert.equal(rMany.direct_call_sites, 1, "only caller's bl must be retargeted across 2,000 literal-pool functions");
   }
 
-  // 2. Negative fail-closed work budget: compact ELF within MAX_SIBLING_SCAN_BYTES whose overlapping
-  //    symbols and repeated external literal readers exceed MAX_ARM64_LITERAL_AUDIT_WORK must fail
-  //    closed with `call-site-scan-limit` instead of hanging.
-  const numOverlapSyms = 1100;
+  // 2. Negative fail-closed work budget: compact ELF within MAX_SIBLING_SCAN_BYTES where 500
+  //    co-entry symbols all share a single `ret` entry at 0x10008 and span 1,200 externally-read
+  //    literals (500 * 1,200 = 600k base -> with 2,000 literals & 1,100 symbols -> > 2M audit steps)
+  //    must fail closed with `call-site-scan-limit` instead of hanging.
+  const numCoEntrySyms = 1100;
+  const numLits = 2000;
   const overlapCode: number[] = [
     0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+    0xc0, 0x03, 0x5f, 0xd6,                         // 0x10008: shared ret entry (0x08)
   ];
   const overlapSyms: { name: string; off: number; size: number; binding: "local" | "global" }[] = [
     { name: "fn_target", off: 0, size: 8, binding: "local" },
   ];
-  const entriesBase = overlapCode.length; // 0x08
-  for (let k = 0; k < numOverlapSyms; k++) {
-    overlapCode.push(0xc0, 0x03, 0x5f, 0xd6); // ret at each overlapping symbol entry
+  const litsBase = overlapCode.length; // 0x0c
+  for (let l = 0; l < numLits; l++) {
+    overlapCode.push(...encodeArmWord(0xdeadbeef));
   }
-  const litOff = overlapCode.length; // shared literal word inside ALL 1,100 overlapping spans
-  overlapCode.push(...encodeArmWord(0xdeadbeef));
-  const spanEnd = overlapCode.length;
-  for (let k = 0; k < numOverlapSyms; k++) {
-    const off = entriesBase + k * 4;
-    overlapSyms.push({ name: `ov_${String(k)}`, off, size: spanEnd - off, binding: "local" });
+  // Distinct span sizes [0x08, litsBase + (numLits + k) * 4) so seenArmSpan keeps all 1,100 symbols
+  // while keeping total scannedBytes well below MAX_SIBLING_SCAN_BYTES.
+  for (let k = 0; k < numCoEntrySyms; k++) {
+    overlapCode.push(...encodeArmWord(0x00000000));
+    overlapSyms.push({ name: `ov_${String(k)}`, off: 0x08, size: overlapCode.length - 0x08, binding: "local" });
   }
-  // External reader function (disjoint from all ov_* spans) reading `litOff` from 6 distinct PCs
-  // so 1,100 overlapping symbols * 6 readers * ~1,100 overlap checks > MAX_ARM64_LITERAL_AUDIT_WORK.
   const readerOff = overlapCode.length;
-  for (let r = 0; r < 6; r++) {
+  for (let l = 0; l < numLits; l++) {
     const curOff = overlapCode.length;
-    overlapCode.push(...encLdrWtLit(0, litOff - curOff));
+    overlapCode.push(...encLdrWtLit(0, (litsBase + l * 4) - curOff));
   }
   overlapCode.push(...encBl(0x10000 + overlapCode.length, 0x10000), 0xc0, 0x03, 0x5f, 0xd6);
   overlapSyms.push({ name: "ext_reader", off: readerOff, size: overlapCode.length - readerOff, binding: "global" });

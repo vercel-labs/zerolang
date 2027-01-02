@@ -1760,17 +1760,15 @@ export function enumerateDirectCallSites(
       }
     }
 
-    // Iterate reachability to a bounded fixpoint: exclude any STT_FUNC symbol whose entry is a
-    // discovered data/literal-pool word (`ldr (literal)` or computed-pointer read) OR whose span
-    // overlaps data/literal-pool bytes read exclusively from outside the symbol (e.g. an
-    // overlapping STT_FUNC alias on a caller's literal pool). Clear and recompute discovered
-    // literals whenever new alias seeds are excluded so bogus data seeds cannot poison results.
+    // Iterate reachability to a bounded fixpoint: exclude an STT_FUNC symbol ONLY when its own
+    // entry word (`symLo`) is proven data (`$d` mapping symbol at entry, or an external literal
+    // read targeting `symLo` itself). Never exclude a symbol because of a read at a non-entry
+    // offset (which would silently drop real direct calls made by a self-reading function).
     for (let iter = 0; iter < 8; iter++) {
       literalDataVas.clear();
       literalDataReaders.clear();
       const discBfs = runArmBfs(excludedSeedSyms, false);
       if (discBfs.ok === false) return discBfs;
-      const sortedLiteralVas = Array.from(literalDataReaders.keys()).sort((a, b) => a - b);
       let addedExcluded = false;
       for (let i = 0; i < armExecSyms.length; i++) {
         if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
@@ -1778,85 +1776,90 @@ export function enumerateDirectCallSites(
         const s = armExecSyms[i]!.sym;
         const symLo = s.vaddr;
         const symHi = s.vaddr + s.size;
-        const vis = visitedPerSym[i]!;
-        let isDataAlias = literalDataVas.has(symLo) || symEnteredLiteralData[i] !== 0;
-        if (!isDataAlias && sortedLiteralVas.length > 0) {
-          const overlapStart = firstSymEndingAfter(symLo);
-          let litIdx = lowerBoundNum(sortedLiteralVas, symLo);
-          while (litIdx < sortedLiteralVas.length) {
-            const dataVa = sortedLiteralVas[litIdx] as number;
-            if (dataVa >= symHi) break;
-            litIdx++;
+        const entryReaders = literalDataReaders.get(symLo);
+        if (entryReaders !== undefined) {
+          let hasExternalEntryReader = false;
+          for (const rPc of entryReaders) {
             if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
-            // If reachable control flow from this symbol's entry actually visited a discovered
-            // literal-pool word, this symbol is bogus code executing into data — exclude it.
-            const dataWordIdx = (dataVa - symLo) >>> 2;
-            if (dataWordIdx < vis.length && vis[dataWordIdx] !== 0) {
-              isDataAlias = true;
-              break;
-            }
-            const readers = literalDataReaders.get(dataVa)!;
-            let hasExternalReader = false;
-            let overlapsReaderOrEnclosingSym = false;
-            for (const rPc of readers) {
-              if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
-              if (literalDataVas.has(rPc)) continue;
-              if (rPc < symLo || rPc >= symHi) {
-                hasExternalReader = true;
-                for (let j = overlapStart; j < armExecSyms.length; j++) {
-                  const os = armExecSyms[j]!.sym;
-                  if (os.vaddr >= symHi) break;
-                  if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
-                  if (j === i || excludedSeedSyms.has(j)) continue;
-                  if (
-                    rPc >= os.vaddr &&
-                    rPc < os.vaddr + os.size &&
-                    symLo < os.vaddr + os.size
-                  ) {
-                    overlapsReaderOrEnclosingSym = true;
-                    break;
-                  }
-                }
-                if (overlapsReaderOrEnclosingSym) break;
-              }
-            }
-            if (hasExternalReader && !overlapsReaderOrEnclosingSym) {
-              // Also exclude an overlapping sub-symbol placed on another symbol's unvisited
-              // trailing literal pool, even when the reader is in a third function.
-              for (let j = overlapStart; j < armExecSyms.length; j++) {
-                const os = armExecSyms[j]!.sym;
-                if (os.vaddr >= symLo) break;
-                if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
-                if (j === i || excludedSeedSyms.has(j)) continue;
-                if (symLo < os.vaddr + os.size) {
-                  const oVis = visitedPerSym[j]!;
-                  const relWordIdx = (symLo - os.vaddr) >>> 2;
-                  if (relWordIdx < oVis.length && oVis[relWordIdx] === 0) {
-                    overlapsReaderOrEnclosingSym = true;
-                    break;
-                  }
-                }
-              }
-            }
-            if (hasExternalReader && overlapsReaderOrEnclosingSym) {
-              isDataAlias = true;
+            if (literalDataVas.has(rPc)) continue;
+            if (rPc < symLo || rPc >= symHi) {
+              hasExternalEntryReader = true;
               break;
             }
           }
-        }
-        if (isDataAlias) {
-          excludedSeedSyms.add(i);
-          addedExcluded = true;
+          if (hasExternalEntryReader) {
+            excludedSeedSyms.add(i);
+            addedExcluded = true;
+          }
         }
       }
       if (!addedExcluded) break;
     }
 
-    // Final strict pass with the converged non-data seeds (enforcing `$d` execution refusal).
+    // Final strict pass with the converged non-data-entry seeds (enforcing `$d` execution refusal).
     literalDataVas.clear();
     literalDataReaders.clear();
     const finalBfs = runArmBfs(excludedSeedSyms, true);
     if (finalBfs.ok === false) return finalBfs;
+
+    // Fail closed if any remaining (non-excluded) symbol executes/enters a discovered literal-read
+    // word (e.g. a function reading its own instructions as data, or a non-entry literal alias
+    // falling through into data) OR is an overlapping sub-symbol placed on another symbol's
+    // unvisited literal pool. Never silently exclude such symbols or approve ambiguous splices.
+    const sortedLiteralVas = Array.from(literalDataReaders.keys()).sort((a, b) => a - b);
+    for (let i = 0; i < armExecSyms.length; i++) {
+      if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+      if (excludedSeedSyms.has(i)) continue;
+      const s = armExecSyms[i]!.sym;
+      const symLo = s.vaddr;
+      const symHi = s.vaddr + s.size;
+      const vis = visitedPerSym[i]!;
+      if (symEnteredLiteralData[i] !== 0) {
+        return {
+          ok: false,
+          code: "call-site-ambiguous-data-exec",
+          message: `reachable AArch64 control flow inside "${s.name}" enters literal-pool data`,
+        };
+      }
+      if (sortedLiteralVas.length > 0) {
+        let litIdx = lowerBoundNum(sortedLiteralVas, symLo);
+        let overlapStart = -1;
+        while (litIdx < sortedLiteralVas.length) {
+          const dataVa = sortedLiteralVas[litIdx] as number;
+          if (dataVa >= symHi) break;
+          litIdx++;
+          if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+          const dataWordIdx = (dataVa - symLo) >>> 2;
+          if (dataWordIdx < vis.length && vis[dataWordIdx] !== 0) {
+            return {
+              ok: false,
+              code: "call-site-ambiguous-data-exec",
+              message: `reachable AArch64 control flow inside "${s.name}" executes literal-read word at ${formatHexVa(dataVa)}`,
+            };
+          }
+          // Reject an overlapping sub-symbol placed on another symbol's unvisited literal pool
+          // (whose entry wasn't itself read directly, e.g. unconditional branch constant before data).
+          if (overlapStart < 0) overlapStart = firstSymEndingAfter(symLo);
+          for (let j = overlapStart; j < armExecSyms.length; j++) {
+            const os = armExecSyms[j]!.sym;
+            if (os.vaddr >= symLo) break;
+            if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+            if (j === i || excludedSeedSyms.has(j)) continue;
+            if (symLo < os.vaddr + os.size) {
+              const oVis = visitedPerSym[j]!;
+              const relWordIdx = (symLo - os.vaddr) >>> 2;
+              if (relWordIdx < oVis.length && oVis[relWordIdx] === 0) {
+                return {
+                  ok: false,
+                  code: "call-site-ambiguous-data-exec",
+                  message: `overlapping AArch64 symbol "${s.name}" at ${formatHexVa(symLo)} sits on unvisited literal-pool bytes inside "${os.name}"`,
+                };
+              }
+            }
+          }
+        }
+      }
+    }
 
     // Register reachable call sites, excluding any word known to be an `ldr (literal)` target.
     for (let i = 0; i < pendingDirectSites.length; i++) {
