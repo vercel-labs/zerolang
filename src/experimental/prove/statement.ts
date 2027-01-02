@@ -24,6 +24,10 @@ export type ProofStatementInput = {
   readonly profile: string;
   readonly proof_mode: string;
   readonly code_sha256: string;
+  readonly code_va?: number | null;
+  readonly rodata_va?: number | null;
+  readonly rodata_bytes?: number | null;
+  readonly rodata_pie?: boolean | null;
   readonly rodata_sha256: string | null;
   readonly contract_sha256: string | null;
   readonly spec_sha256: string;
@@ -39,6 +43,7 @@ export type ProofStatementInput = {
   readonly ownership_partition_sha256?: string | null;
   readonly rely_guarantee_sha256?: string | null;
   readonly assumed_callees?: readonly ProofStatementAssumedCallee[] | null;
+  readonly bindings_sha256?: string | null;
 };
 
 export function isSha256StatementId(value: string): boolean {
@@ -102,6 +107,22 @@ export function canonicalStatementPayload(input: ProofStatementInput): string {
     assumedJson = "[" + parts.join(",") + "]";
   }
 
+  const roRangePart =
+    (input.rodata_va !== undefined && input.rodata_va !== null) || (input.code_va !== undefined && input.code_va !== null)
+      ? ',"code_va":' +
+        nn(input.code_va, "code_va") +
+        ',"rodata_va":' +
+        nn(input.rodata_va, "rodata_va") +
+        ',"rodata_bytes":' +
+        nn(input.rodata_bytes, "rodata_bytes") +
+        ',"rodata_pie":' +
+        (input.rodata_pie === true ? "true" : "false")
+      : "";
+  const bindingsPart =
+    input.bindings_sha256 !== undefined && input.bindings_sha256 !== null
+      ? ',"bindings_sha256":' + q(input.bindings_sha256)
+      : "";
+
   return (
     "{" +
     '"schema":' + q(PROOF_STATEMENT_SCHEMA) + "," +
@@ -124,6 +145,8 @@ export function canonicalStatementPayload(input: ProofStatementInput): string {
     '"ownership_partition_sha256":' + qn(input.ownership_partition_sha256) + "," +
     '"rely_guarantee_sha256":' + qn(input.rely_guarantee_sha256) + "," +
     '"assumed_callees":' + assumedJson +
+    roRangePart +
+    bindingsPart +
     "}"
   );
 }

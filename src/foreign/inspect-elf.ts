@@ -100,6 +100,8 @@ export type InspectElfHardeningSummary = {
   guard_gaps: boolean;
   pie: boolean;
   relro: "none" | "partial" | "full";
+  relro_4k: "none" | "partial" | "full";
+  relro_64k: "none" | "partial" | "full";
   has_interp: boolean;
   interp: string | null;
   has_dynamic: boolean;
@@ -559,6 +561,8 @@ function toHardeningSummary(h: ElfHardeningFacts): InspectElfHardeningSummary {
     guard_gaps: h.guard_gaps,
     pie: h.pie ?? false,
     relro: h.relro ?? "none",
+    relro_4k: h.relro_4k ?? h.relro ?? "none",
+    relro_64k: h.relro_64k ?? "none",
     has_interp: h.has_interp ?? false,
     interp: h.interp ?? null,
     has_dynamic: h.has_dynamic ?? false,

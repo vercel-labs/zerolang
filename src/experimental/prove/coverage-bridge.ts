@@ -51,7 +51,9 @@ import {
 import { loadProject, testsDigest } from "../../project/project.ts";
 import { readEvaluatorKey } from "../../receipt/key.ts";
 import {
+  extractElf64RoLayoutForSlice,
   verifyProofReceiptSeal,
+  verifyReceiptRodataBinding,
   type ProofAssumptionEntry,
   type ProofAssumedCalleeSeal,
   type ProofCallerStackWindowSeal,
@@ -66,7 +68,9 @@ import {
   type ProofSubject,
   type ProofThreadsSealFields,
   type SolverProvenance,
+  type StandaloneRodataInput,
 } from "./attestation.ts";
+import { parseHexSource } from "../../verify/parse-hex.ts";
 import { validateProveReportV2 } from "./schema.ts";
 import type { CtModelId, DeclassifiedEntry, SecretErasureStatus, SideChannelReceipt } from "./side-channel/types.ts";
 
@@ -129,6 +133,14 @@ export type ProofOverlayOptions = {
   counters?: CovRawFile | null;
   /** Exact byte length of the full image/module (used to match whole-module wasm proof receipts). */
   imageByteLength?: number | null;
+  /** Full linked project/ELF image bytes (required to verify standalone rodata receipts against ELF segments). */
+  imageBytes?: readonly number[] | Uint8Array | null;
+  /** Optional explicit standalone rodata hex bytes when verifying standalone rodata receipts. */
+  rodataHex?: string | null;
+  /** Optional explicit standalone rodata virtual address. */
+  rodataVa?: number | null;
+  /** Optional explicit routine code virtual address. */
+  codeVa?: number | null;
 };
 
 export function parseSideChannelFromReceipt(v: JsonValue | null): SideChannelReceipt | null {
@@ -800,10 +812,40 @@ export function buildProofCoverageOverlay(
     expectedSpecSha = specRead.sha256;
   }
   let expectedContractSha: string | null = null;
+  let expectedContractRodata: { readonly sha256: string | null; readonly bytes: number | null } | null = null;
   if (options.contractPath !== undefined && options.contractPath !== null) {
     const cRead = readBoundedFileBytes(options.contractPath);
     if (cRead.ok === false) return { ok: false, code: "cov-proof-invalid", message: cRead.message };
     expectedContractSha = cRead.sha256;
+    const cParsed = parseJson(cRead.text);
+    const cObj = cParsed.ok ? asObj(cParsed.value) : null;
+    const cRoObj = cObj !== null ? asObj(objGet(cObj, "rodata")) : null;
+    if (cRoObj !== null) {
+      expectedContractRodata = {
+        sha256: asString(objGet(cRoObj, "sha256")),
+        bytes: asNum(objGet(cRoObj, "bytes")),
+      };
+    }
+  }
+  let callerStandalone: StandaloneRodataInput | null = null;
+  if (
+    (options.rodataHex !== undefined && options.rodataHex !== null) ||
+    (options.rodataVa !== undefined && options.rodataVa !== null) ||
+    (options.codeVa !== undefined && options.codeVa !== null)
+  ) {
+    let parsedRoBytes: readonly number[] | null = null;
+    if (options.rodataHex !== undefined && options.rodataHex !== null) {
+      const roParsed = parseHexSource(options.rodataHex);
+      if (!roParsed.ok) {
+        return { ok: false, code: "cov-proof-invalid", message: `invalid --rodata-hex: ${roParsed.error.message}` };
+      }
+      parsedRoBytes = roParsed.source.bytes;
+    }
+    callerStandalone = {
+      bytes: parsedRoBytes,
+      rodataVa: options.rodataVa ?? null,
+      codeVa: options.codeVa ?? null,
+    };
   }
   let expectedHintsSha: string | null = null;
   if (options.hintsPath !== undefined && options.hintsPath !== null) {
@@ -1021,6 +1063,10 @@ export function buildProofCoverageOverlay(
       fp_env: parsedAbi.fpEnv,
       caller_stack_window: parsedAbi.callerStackWindow,
       code_sha256: asString(objGet(root, "code_sha256")) ?? "",
+      code_va: asNum(objGet(root, "code_va")),
+      rodata_va: asNum(objGet(root, "rodata_va")),
+      rodata_bytes: asNum(objGet(root, "rodata_bytes")),
+      rodata_pie: asBool(objGet(root, "rodata_pie")),
       rodata_sha256: asString(objGet(root, "rodata_sha256")),
       contract_sha256: asString(objGet(root, "contract_sha256")),
       spec_sha256: recSpecSha ?? "",
@@ -1043,10 +1089,32 @@ export function buildProofCoverageOverlay(
       secondary_solver: parsedCc.secondarySolver,
       secondary_solver_version: parsedCc.secondarySolverVersion,
       crosscheck: parsedCc.crosscheck,
+      bindings_sha256: asString(objGet(root, "bindings_sha256")),
     };
     if (!verifyProofReceiptSeal(sealPayload, sealVal, options.evaluatorKey)) {
       overlay.claimed_only = true;
       audits.push({ path: pPath, status: "claimed", reason: "unsealed-or-invalid-seal", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
+      continue;
+    }
+
+    // Rule 6: verify standalone/contract rodata bytes and virtual-address layout fail-closed!
+    const elfRoLayout = extractElf64RoLayoutForSlice(options.imageBytes, subject.slice_offset, subject.slice_length);
+    const roCheck = verifyReceiptRodataBinding({
+      codeVa: sealPayload.code_va ?? null,
+      rodataVa: sealPayload.rodata_va ?? null,
+      rodataBytes: sealPayload.rodata_bytes ?? null,
+      rodataSha256: sealPayload.rodata_sha256,
+      codeSliceLength: subject.slice_length,
+      receiptIsPie: sealPayload.rodata_pie ?? null,
+      callerStandalone,
+      imageRoRegions: elfRoLayout !== null ? elfRoLayout.roRegions : null,
+      imageCodeVa: elfRoLayout !== null ? elfRoLayout.codeVa : null,
+      imageIsPie: elfRoLayout !== null ? elfRoLayout.isPie : null,
+      contractRodata: expectedContractRodata,
+    });
+    if (!roCheck.ok) {
+      overlay.claimed_only = true;
+      audits.push({ path: pPath, status: "claimed", reason: roCheck.code, matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
       continue;
     }
 
@@ -1577,6 +1645,7 @@ export function runExperimentalProofCoverage(args: readonly string[]): {
   let map: CoverageMap;
   let expectedTestsDigest: string | null = null;
   let imageByteLength: number | null = null;
+  let projectImageBytes: readonly number[] | Uint8Array | null = null;
   if (projectDir !== null) {
     const loaded = loadProject(projectDir);
     if (loaded.ok === false) {
@@ -1589,6 +1658,7 @@ export function runExperimentalProofCoverage(args: readonly string[]): {
     map = built.map;
     expectedTestsDigest = testsDigest(loaded.project);
     imageByteLength = loaded.project.app.length;
+    projectImageBytes = loaded.project.app;
   } else if (wasmPath !== null) {
     const rawWasm = readBoundedFileBytes(wasmPath);
     if (rawWasm.ok === false) {
@@ -1675,6 +1745,7 @@ export function runExperimentalProofCoverage(args: readonly string[]): {
     scope,
     counters: mergedCounters,
     imageByteLength,
+    imageBytes: projectImageBytes,
   });
   if (ovRes.ok === false) {
     return { status: 1, stdout: JSON.stringify({ ok: false, code: ovRes.code, message: ovRes.message }) + "\n", stderr: "" };

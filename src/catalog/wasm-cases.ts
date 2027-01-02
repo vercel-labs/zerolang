@@ -864,6 +864,10 @@ export function runWasmPublicCases(
             threadErr = `thread ${String(t)} expected trap "${spec.expectedTrap}", got ${w.status}`;
             break;
           }
+          if (w.trapPhase !== "export") {
+            threadErr = `thread ${String(t)} instantiation failed during ${String(w.trapPhase ?? "start")} (${String(w.trap)}: ${w.trapDetail ?? ""})`;
+            break;
+          }
           if (w.trap !== spec.expectedTrap) {
             threadErr = `thread ${String(t)} expected trap "${spec.expectedTrap}", got "${String(w.trap)}"`;
             break;
@@ -939,6 +943,10 @@ export function runWasmPublicCases(
           if (runRes.status !== "completed" || w0 === undefined || w0.status !== "trapped") {
             const gotState = w0 !== undefined ? w0.status : runRes.status;
             stepErr = `${prefix}expected trap "${step.expectedTrap}", got ${gotState}`;
+            break;
+          }
+          if (w0.trapPhase !== "export") {
+            stepErr = `${prefix}instantiation failed during ${String(w0.trapPhase ?? "start")} (${String(w0.trap)}: ${w0.trapDetail ?? ""})`;
             break;
           }
           if (w0.trap !== step.expectedTrap) {

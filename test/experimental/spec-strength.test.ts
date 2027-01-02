@@ -363,16 +363,27 @@ test("S0 catches let-aliased pre-memory bypass in ret_exprs and standalone spec.
     ret_exprs: { out: { op: "let", name: "alias_b0" } },
   });
   const parsedHints = parseProofHints(maliciousHintsJson, aliasedSpec);
-  assert.equal(parsedHints.ok, true);
-  if (parsedHints.ok) {
-    const errs = checkHintRetExprSoundness(parsedHints.hints, aliasedSpec);
-    assert.ok(errs.length > 0, "expected S0 to reject pre-memory read hidden behind spec.lets alias");
-    assert.ok(errs.some((e) => e.includes("alias_b0") && e.includes("hidden_b0")));
-
-    // Calling without spec also fails closed on unresolved let reference
-    const noSpecErrs = checkHintRetExprSoundness(parsedHints.hints);
-    assert.ok(noSpecErrs.length > 0);
+  assert.equal(parsedHints.ok, false);
+  if (!parsedHints.ok) {
+    assert.equal(parsedHints.code, "hints-ret-expr-disallowed-op");
   }
+  // Defense-in-depth: S0 also rejects synthetic ProofHints with a spec.lets pre-memory alias.
+  const syntheticAliasedHints = {
+    schema: "zerolang-proof-hints-v1" as const,
+    target: "linux-x86_64" as const,
+    regBindings: [],
+    retBindings: [],
+    retExprs: [{ result: "out", expr: { op: "let" as const, name: "alias_b0" } }],
+    invariants: [],
+    autoFrame: true,
+  };
+  const errs = checkHintRetExprSoundness(syntheticAliasedHints, aliasedSpec);
+  assert.ok(errs.length > 0, "expected S0 to reject pre-memory read hidden behind spec.lets alias");
+  assert.ok(errs.some((e) => e.includes("alias_b0") && e.includes("hidden_b0")));
+
+  // Calling without spec also fails closed on unresolved let reference
+  const noSpecErrs = checkHintRetExprSoundness(syntheticAliasedHints);
+  assert.ok(noSpecErrs.length > 0);
 
   // Raw classifier also handles object-keyed `lets` (so aliasedSpec is NOT misclassified as safety-only!)
   const rawCoupling = classifyRawSpecMemoryCoupling(JSON.stringify(aliasedSpecObj), null);
@@ -460,22 +471,34 @@ test("spec-strength shares deep repeated let chains in O(|lets|) and fails close
     }),
     dagSpec,
   );
-  assert.equal(dagHintsParsed.ok, true);
-  if (dagHintsParsed.ok) {
+  assert.equal(dagHintsParsed.ok, false);
+  if (!dagHintsParsed.ok) {
+    assert.equal(dagHintsParsed.code, "hints-ret-expr-disallowed-op");
+  }
+  const syntheticDagHints = {
+    schema: "zerolang-proof-hints-v1" as const,
+    target: "linux-x86_64" as const,
+    regBindings: [],
+    retBindings: [],
+    retExprs: [{ result: "r", expr: { op: "let" as const, name: "d31" } }],
+    invariants: [],
+    autoFrame: true,
+  };
+  {
     const tDag = Date.now();
-    const dagErrs = checkHintRetExprSoundness(dagHintsParsed.hints, dagSpec);
+    const dagErrs = checkHintRetExprSoundness(syntheticDagHints, dagSpec);
     const dagMs = Date.now() - tDag;
     assert.ok(dagMs < 1000, `expected linear S0 DAG check, took ${String(dagMs)}ms`);
     assert.equal(dagErrs.length, 1, `expected bounded single diagnostic per ret_expr, got ${String(dagErrs.length)}`);
     assert.ok(dagErrs[0]!.includes("reads entry ('pre') memory"));
 
-    const dagRep = evaluateSpecStrength({ spec: dagSpec, hints: dagHintsParsed.hints, solver: "none" });
+    const dagRep = evaluateSpecStrength({ spec: dagSpec, hints: syntheticDagHints, solver: "none" });
     assert.equal(dagRep.ok, false);
     assert.equal(dagRep.code, "spec-strength-hint-result-bypass");
     assert.equal(dagRep.hintBypassErrors.length, 1);
 
     // Tight walker step budget fails closed cleanly
-    const budgetErrs = checkHintRetExprSoundness(dagHintsParsed.hints, dagSpec, 5);
+    const budgetErrs = checkHintRetExprSoundness(syntheticDagHints, dagSpec, 5);
     assert.equal(budgetErrs.length, 1);
     assert.ok(budgetErrs[0]!.includes("step budget"));
   }

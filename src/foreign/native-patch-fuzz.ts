@@ -110,6 +110,19 @@ function mergeByteSpans(
   return out;
 }
 
+function linuxMappedStartVa(seg: LoadSegment): number {
+  const segPageLo = Math.floor(seg.vaddr / FUZZ_PAGE_SIZE) * FUZZ_PAGE_SIZE;
+  const pageDelta = seg.vaddr - segPageLo;
+  if (
+    pageDelta > 0 &&
+    seg.fileOffset >= pageDelta &&
+    (seg.fileOffset % FUZZ_PAGE_SIZE) === pageDelta
+  ) {
+    return segPageLo;
+  }
+  return seg.vaddr;
+}
+
 function buildFuzzMappedElfData(
   elfBytes: Uint8Array,
   parsed: ParsedForeignElf,
@@ -156,8 +169,9 @@ function buildFuzzMappedElfData(
   }
 
   // Restore ALL readable, non-writable ELF bytes preceding the symbol on `[codePageLo, symbolVaddr)`
+  // (including real file bytes Linux maps from the page start before an unaligned `p_vaddr`)
   // so pointer arithmetic backwards into earlier code-page bytes reads the real ELF image rather
-  // than synthetic trap padding!
+  // than synthetic zero/trap padding!
   const prefixLen = symbolVaddr - codePageLo;
   let codePrefix: Uint8Array | undefined = undefined;
   const codePageRestoredSpans: { readonly lo: number; readonly hi: number }[] = [];
@@ -168,7 +182,7 @@ function buildFuzzMappedElfData(
     for (let i = 0; i < parsed.loadSegments.length; i++) {
       const seg = parsed.loadSegments[i] as LoadSegment;
       if ((seg.flags & 4) === 0 || (seg.flags & 2) !== 0 || seg.fileSize <= 0) continue;
-      const lo = Math.max(codePageLo, seg.vaddr);
+      const lo = Math.max(codePageLo, linuxMappedStartVa(seg));
       const hi = Math.min(symbolVaddr, seg.vaddr + seg.fileSize);
       if (hi <= lo) continue;
       const foff = seg.fileOffset + (lo - seg.vaddr);
@@ -208,7 +222,7 @@ function buildFuzzMappedElfData(
   for (let i = 0; i < parsed.loadSegments.length; i++) {
     const seg = parsed.loadSegments[i] as LoadSegment;
     if ((seg.flags & 4) === 0 || (seg.flags & 2) !== 0 || seg.fileSize <= 0) continue;
-    const lo = Math.max(symEnd, seg.vaddr);
+    const lo = Math.max(symEnd, linuxMappedStartVa(seg));
     const hi = Math.min(codePageHi, seg.vaddr + seg.fileSize);
     if (hi <= lo) continue;
     const foff = seg.fileOffset + (lo - seg.vaddr);
@@ -284,7 +298,7 @@ function buildFuzzMappedElfData(
     const seg = parsed.loadSegments[i] as LoadSegment;
     // Only map readable, non-writable (`PF_W === 0`) PT_LOAD segments.
     if ((seg.flags & 4) === 0 || (seg.flags & 2) !== 0 || seg.fileSize <= 0) continue;
-    pushClippedChunk(seg.vaddr, seg.vaddr + seg.fileSize, seg);
+    pushClippedChunk(linuxMappedStartVa(seg), seg.vaddr + seg.fileSize, seg);
   }
   rawChunks.sort((a, b) => a.va - b.va);
 

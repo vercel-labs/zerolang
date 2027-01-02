@@ -1258,3 +1258,171 @@ test("native-patch-fuzz restores preceding code-page bytes before the symbol so 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("native-patch-fuzz restores real file bytes from page start for PT_LOAD with unaligned p_vaddr", () => {
+  const dir = fresh();
+  try {
+    // Build a PIE ELF whose RX PT_LOAD has unaligned `p_vaddr = 0x1040` and `p_offset = 0x1040`
+    // (`(p_vaddr & 0xfff) === (p_offset & 0xfff) === 0x40`). Linux maps `[0x1000, 0x1040)` from
+    // real file bytes `[0x1000, 0x1040)`, NOT zeros! Place constant `0x12345678` at file offset
+    // `0x1010` (VA `0x1010`, before `p_vaddr`).
+    const buildUnalignedLoadPie = (
+      machine: 62 | 183,
+      symbolName: string,
+      codeBytes: readonly number[],
+      preLoadConstOff: number,
+      preLoadConstVal: number,
+    ): Uint8Array => {
+      const pageBase = 0x1000;
+      const segVaddr = 0x1040;
+      const segFileOff = 0x1040;
+      const segLen = Math.max(codeBytes.length + 16, 0x40);
+      const symtabOff = pageBase + 0x1000;
+      const strtab: number[] = [0];
+      const nameOff = strtab.length;
+      for (let i = 0; i < symbolName.length; i++) strtab.push(symbolName.charCodeAt(i));
+      strtab.push(0);
+      const shstrtab: number[] = [0];
+      const addSh = (s: string): number => {
+        const o = shstrtab.length;
+        for (let i = 0; i < s.length; i++) shstrtab.push(s.charCodeAt(i));
+        shstrtab.push(0);
+        return o;
+      };
+      const shText = addSh(".text");
+      const shSym = addSh(".symtab");
+      const shStr = addSh(".strtab");
+      const shShstr = addSh(".shstrtab");
+      const strtabOff = symtabOff + 64;
+      const shstrOff = strtabOff + ((strtab.length + 15) & ~15);
+      const shdrOff = shstrOff + ((shstrtab.length + 15) & ~15);
+      const buf = new Uint8Array(shdrOff + 5 * 64);
+
+      buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+      buf[4] = 2; buf[5] = 1; buf[6] = 1;
+      w16(buf, 16, 3); w16(buf, 18, machine); w32(buf, 20, 1);
+      w64(buf, 24, segVaddr); w64(buf, 32, 64); w64(buf, 40, shdrOff);
+      w16(buf, 52, 64); w16(buf, 54, 56); w16(buf, 56, 2);
+      w16(buf, 58, 64); w16(buf, 60, 5); w16(buf, 62, 4);
+
+      // PT_LOAD #0 RX with unaligned p_vaddr = p_offset = 0x1040, p_align = 0x1000.
+      w32(buf, 64 + 0, 1); w32(buf, 64 + 4, 5);
+      w64(buf, 64 + 8, segFileOff); w64(buf, 64 + 16, segVaddr); w64(buf, 64 + 24, segVaddr);
+      w64(buf, 64 + 32, segLen); w64(buf, 64 + 40, segLen); w64(buf, 64 + 48, 0x1000);
+      w32(buf, 120 + 0, 0x6474e551); w32(buf, 120 + 4, 6); w64(buf, 120 + 48, 0x10);
+
+      // Write real file constant at pageBase + preLoadConstOff (0x1010, before p_vaddr 0x1040).
+      w32(buf, pageBase + preLoadConstOff, preLoadConstVal);
+      for (let i = 0; i < codeBytes.length; i++) buf[segFileOff + i] = codeBytes[i]!;
+
+      const sOff = symtabOff + 24;
+      w32(buf, sOff + 0, nameOff);
+      buf[sOff + 4] = (1 << 4) | 2;
+      w16(buf, sOff + 6, 1);
+      w64(buf, sOff + 8, segVaddr);
+      w64(buf, sOff + 16, codeBytes.length);
+
+      for (let i = 0; i < strtab.length; i++) buf[strtabOff + i] = strtab[i]!;
+      for (let i = 0; i < shstrtab.length; i++) buf[shstrOff + i] = shstrtab[i]!;
+
+      const putSh = (idx: number, name: number, type: number, flags: number, addr: number, off: number, size: number, link: number, info: number, align: number, ent: number): void => {
+        const p = shdrOff + idx * 64;
+        w32(buf, p + 0, name); w32(buf, p + 4, type); w64(buf, p + 8, flags);
+        w64(buf, p + 16, addr); w64(buf, p + 24, off); w64(buf, p + 32, size);
+        w32(buf, p + 40, link); w32(buf, p + 44, info); w64(buf, p + 48, align); w64(buf, p + 56, ent);
+      };
+      putSh(1, shText, 1, 6, segVaddr, segFileOff, segLen, 0, 0, 16, 0);
+      putSh(2, shSym, 2, 0, 0, symtabOff, 2 * 24, 3, 1, 8, 24);
+      putSh(3, shStr, 3, 0, 0, strtabOff, strtab.length, 0, 0, 1, 0);
+      putSh(4, shShstr, 3, 0, 0, shstrOff, shstrtab.length, 0, 0, 1, 0);
+      return buf;
+    };
+
+    // 1. x86-64: symbol @ 0x1040 computes `lea rax, [rip + 0]` (0x1047), then reads `[rax - 0x37]` -> VA 0x1010 (0x12345678).
+    const x64Elf = buildUnalignedLoadPie(
+      62,
+      "read_unaligned_x64",
+      [
+        0x48, 0x8d, 0x05, 0x00, 0x00, 0x00, 0x00, // lea rax, [rip + 0] -> 0x1047
+        0x8b, 0x40, 0xc9,                         // mov eax, dword ptr [rax - 0x37] -> reads 0x1010
+        0xc3,                                     // ret
+      ],
+      0x10,
+      0x12345678,
+    );
+    const x64Path = join(dir, "unaligned_x64.elf");
+    writeFileSync(x64Path, x64Elf);
+
+    // Bad case: patch returning zero (`mov eax, 0; ret` = `b8 00 00 00 00 c3`) must fail with `fuzz-mismatch`!
+    const rBadX64Chk = runCli([
+      "native-patch-check", "--elf", x64Path, "--symbol", "read_unaligned_x64", "--hex", "b800000000c3",
+    ]);
+    assert.equal(rBadX64Chk.status, 0, rBadX64Chk.stdout + rBadX64Chk.stderr);
+    const badX64Man = join(dir, "bad-unaligned-x64.json");
+    writeFileSync(badX64Man, JSON.stringify((JSON.parse(rBadX64Chk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest, null, 2));
+    const rBadX64Fuzz = runCli([
+      "native-patch-fuzz", "--elf", x64Path, "--manifest", badX64Man,
+      "--seed", "7", "--cases", "64", "--allow-reduced-cases",
+    ]);
+    assert.equal(rBadX64Fuzz.status, 1, "patch returning zero must fail when Linux maps real file bytes before unaligned p_vaddr");
+    assert.equal((JSON.parse(rBadX64Fuzz.stdout) as { code: string }).code, "fuzz-mismatch");
+
+    // Good case: equivalent patch returning `0x12345678` (`b8 78 56 34 12 c3`) must pass!
+    const rOkX64Chk = runCli([
+      "native-patch-check", "--elf", x64Path, "--symbol", "read_unaligned_x64", "--hex", "b878563412c3",
+    ]);
+    assert.equal(rOkX64Chk.status, 0, rOkX64Chk.stdout + rOkX64Chk.stderr);
+    const okX64Man = join(dir, "ok-unaligned-x64.json");
+    writeFileSync(okX64Man, JSON.stringify((JSON.parse(rOkX64Chk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest, null, 2));
+    const rOkX64Fuzz = runCli([
+      "native-patch-fuzz", "--elf", x64Path, "--manifest", okX64Man,
+      "--seed", "7", "--cases", "64", "--allow-reduced-cases",
+    ]);
+    assert.equal(rOkX64Fuzz.status, 0, rOkX64Fuzz.stdout + rOkX64Fuzz.stderr);
+
+    // 2. AArch64: symbol @ 0x1040 computes `adr x1, +0; sub x1, x1, #0x30; ldr w0, [x1]; ret` -> reads 0x1010 (0x12345678).
+    const armElf = buildUnalignedLoadPie(
+      183,
+      "read_unaligned_arm",
+      [
+        0x01, 0x00, 0x00, 0x10, // adr x1, +0 -> 0x1040
+        0x21, 0xc0, 0x00, 0xd1, // sub x1, x1, #0x30 -> 0x1010
+        0x20, 0x00, 0x40, 0xb9, // ldr w0, [x1]
+        0xc0, 0x03, 0x5f, 0xd6, // ret
+      ],
+      0x10,
+      0x12345678,
+    );
+    const armPath = join(dir, "unaligned_arm.elf");
+    writeFileSync(armPath, armElf);
+
+    // Bad case: patch returning 0 (`movz w0, #0; ret` = `00 00 80 52 c0 03 5f d6`) must fail with `fuzz-mismatch`!
+    const rBadArmChk = runCli([
+      "native-patch-check", "--elf", armPath, "--symbol", "read_unaligned_arm", "--hex", "00008052c0035fd6",
+    ]);
+    assert.equal(rBadArmChk.status, 0, rBadArmChk.stdout + rBadArmChk.stderr);
+    const badArmMan = join(dir, "bad-unaligned-arm.json");
+    writeFileSync(badArmMan, JSON.stringify((JSON.parse(rBadArmChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest, null, 2));
+    const rBadArmFuzz = runCli([
+      "native-patch-fuzz", "--elf", armPath, "--manifest", badArmMan,
+      "--seed", "7", "--cases", "32", "--allow-reduced-cases",
+    ]);
+    assert.equal(rBadArmFuzz.status, 1, "AArch64 patch returning zero must fail on unaligned PT_LOAD prefix");
+    assert.equal((JSON.parse(rBadArmFuzz.stdout) as { code: string }).code, "fuzz-mismatch");
+
+    // Good case: equivalent patch returning `0x12345678` (`00cf8a528046a272c0035fd6`) must pass!
+    const rOkArmChk = runCli([
+      "native-patch-check", "--elf", armPath, "--symbol", "read_unaligned_arm", "--hex", "00cf8a528046a272c0035fd6",
+    ]);
+    assert.equal(rOkArmChk.status, 0, rOkArmChk.stdout + rOkArmChk.stderr);
+    const okArmMan = join(dir, "ok-unaligned-arm.json");
+    writeFileSync(okArmMan, JSON.stringify((JSON.parse(rOkArmChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest, null, 2));
+    const rOkArmFuzz = runCli([
+      "native-patch-fuzz", "--elf", armPath, "--manifest", okArmMan,
+      "--seed", "7", "--cases", "32", "--allow-reduced-cases",
+    ]);
+    assert.equal(rOkArmFuzz.status, 0, rOkArmFuzz.stdout + rOkArmFuzz.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

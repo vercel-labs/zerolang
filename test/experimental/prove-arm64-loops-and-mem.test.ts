@@ -581,8 +581,12 @@ test("hints: x86-64 entry_reg continues to accept xmm byte references such as xm
       schema: "zerolang-proof-hints-v1",
       target: "linux-x86_64",
       reg_bindings: { a: "rdi" },
-      ret_exprs: { b: { op: "entry_reg", name: "xmm0_b0", sort: "u8" } },
-      invariants: [],
+      invariants: [
+        {
+          offset: 0,
+          expr: { op: "eq", a: { op: "entry_reg", name: "xmm0_b0", sort: "u8" }, b: { op: "lit", sort: "u8", v: 0 } },
+        },
+      ],
     }),
     spec,
   );

@@ -1,0 +1,301 @@
+; font/glyph_msdf_gen@0.0.0 — linux-aarch64 (zerolang-neon-arm64-v1, ZERO STACK, caller-saved s0..s7 & s16..s31 ONLY!)
+; x0=edges(5120B), x1=params(24B), x2=out_rgb(out_bytes), x3=out_bytes(3..12288) -> x0 (bytes_written, -1 err, -2 ovf)
+; Caller-saved FP regs ONLY (NO s8..s15!):
+; s16=inv_2range, s17=sx, s18=sy, s19=1e-5f, s20=1e-12f, s21=dist, s22=sd
+; s23=r_abs, s24=r_sd, s25=r_orth, s26=g_abs, s27=g_sd, s28=g_orth, s29=b_abs, s30=b_sd, s31=b_orth
+; s0..s7 = scratch!
+0000: 7f 0c 00 f1 ; cmp x3, #3
+0004: 23 21 00 54 ; b.lo ret_err ; -> 0x428
+0008: 7f 0c 40 f1 ; cmp x3, #3, lsl #12 ; 12288
+000c: e8 20 00 54 ; b.hi ret_err ; -> 0x428
+; Load params from [x1]: x4=num_edges, x5=width, x6=height
+0010: 24 00 40 b9 ; ldr w4, [x1]
+0014: 25 04 40 b9 ; ldr w5, [x1, #4]
+0018: 26 08 40 b9 ; ldr w6, [x1, #8]
+001c: 9f 04 00 f1 ; cmp x4, #1
+0020: 43 20 00 54 ; b.lo ret_err ; -> 0x428
+0024: 9f 00 04 f1 ; cmp x4, #256
+0028: 08 20 00 54 ; b.hi ret_err ; -> 0x428
+002c: bf 04 00 f1 ; cmp x5, #1
+0030: c3 1f 00 54 ; b.lo ret_err ; -> 0x428
+0034: bf 00 01 f1 ; cmp x5, #64
+0038: 88 1f 00 54 ; b.hi ret_err ; -> 0x428
+003c: df 04 00 f1 ; cmp x6, #1
+0040: 43 1f 00 54 ; b.lo ret_err ; -> 0x428
+0044: df 00 01 f1 ; cmp x6, #64
+0048: 08 1f 00 54 ; b.hi ret_err ; -> 0x428
+; Validate px_range in [0.25..32.0]
+004c: 20 0c 40 bd ; ldr s0, [x1, #12] ; px_range
+0050: 0d d0 a7 52 ; movz w13, #0x3e80, lsl #16 ; 0.25f
+0054: a1 01 27 1e ; fmov s1, w13
+0058: 00 20 21 1e ; fcmp s0, s1
+005c: 6b 1e 00 54 ; b.lt ret_err ; -> 0x428
+0060: 46 1e 00 54 ; b.vs ret_err ; -> 0x428
+0064: 0d 40 a8 52 ; movz w13, #0x4200, lsl #16 ; 32.0f
+0068: a1 01 27 1e ; fmov s1, w13
+006c: 00 20 21 1e ; fcmp s0, s1
+0070: c8 1d 00 54 ; b.hi ret_err ; -> 0x428
+; s16 = inv_2range = 0.5f / px_range
+0074: 0d e0 a7 52 ; movz w13, #0x3f00, lsl #16 ; 0.5f
+0078: a1 01 27 1e ; fmov s1, w13
+007c: 30 18 20 1e ; fdiv s16, s1, s0 ; inv_2range
+; Validate origin_x, origin_y finite (|ox|+|oy| <= 2e6 = 0x49f42400)
+0080: 20 10 40 bd ; ldr s0, [x1, #16]
+0084: 21 14 40 bd ; ldr s1, [x1, #20]
+0088: 00 c0 20 1e ; fabs s0, s0
+008c: 21 c0 20 1e ; fabs s1, s1
+0090: 00 28 21 1e ; fadd s0, s0, s1
+0094: 0d 80 84 52 ; movz w13, #0x2400
+0098: 8d 3e a9 72 ; movk w13, #0x49f4, lsl #16 ; 2e6f
+009c: a1 01 27 1e ; fmov s1, w13
+00a0: 00 20 21 1e ; fcmp s0, s1
+00a4: 28 1c 00 54 ; b.hi ret_err ; -> 0x428
+; total_bytes(x7) = width * height * 3 <= out_bytes (else -2 ovf)
+00a8: a7 7c 06 9b ; mul x7, x5, x6
+00ac: e7 04 07 8b ; add x7, x7, x7, lsl #1 ; * 3
+00b0: ff 00 03 eb ; cmp x7, x3
+00b4: e8 1b 00 54 ; b.hi ret_ovf ; -> 0x430
+; Validate all edges finite: |x0|+|y0|+|x1|+|y1| <= 4e6 (0x4a742400)
+00b8: 0d 80 84 52 ; movz w13, #0x2400
+00bc: 8d 4e a9 72 ; movk w13, #0x4a74, lsl #16 ; 4e6f
+00c0: a2 01 27 1e ; fmov s2, w13
+00c4: 0a 00 80 d2 ; movz x10, #0
+00c8: 8e 02 80 d2 ; movz x14, #20
+00cc: 5f 01 04 eb ; ve_lp: cmp x10, x4
+00d0: 82 02 00 54 ; b.hs ve_dn ; -> 0x120
+00d4: 5f 01 04 f1 ; cmp x10, #256
+00d8: 42 02 00 54 ; b.hs ve_dn ; -> 0x120
+00dc: 4f 7d 0e 9b ; mul x15, x10, x14 ; e * 20
+00e0: 0f 00 0f 8b ; add x15, x0, x15
+00e4: e0 01 40 bd ; ldr s0, [x15]
+00e8: 00 c0 20 1e ; fabs s0, s0
+00ec: e1 05 40 bd ; ldr s1, [x15, #4]
+00f0: 21 c0 20 1e ; fabs s1, s1
+00f4: 00 28 21 1e ; fadd s0, s0, s1
+00f8: e1 09 40 bd ; ldr s1, [x15, #8]
+00fc: 21 c0 20 1e ; fabs s1, s1
+0100: 00 28 21 1e ; fadd s0, s0, s1
+0104: e1 0d 40 bd ; ldr s1, [x15, #12]
+0108: 21 c0 20 1e ; fabs s1, s1
+010c: 00 28 21 1e ; fadd s0, s0, s1
+0110: 00 20 22 1e ; fcmp s0, s2
+0114: a8 18 00 54 ; b.hi ret_err ; -> 0x428
+0118: 4a 05 00 91 ; add x10, x10, #1
+011c: ec ff ff 17 ; b ve_lp ; -> 0x0cc
+; Load s19=1e-5f (0x38d1b717), s20=1e-12f (0x2bd6bf94)
+0120: ed e2 96 52 ; ve_dn: movz w13, #0xb717
+0124: 2d 1a a7 72 ; movk w13, #0x38d1, lsl #16 ; 1e-5f
+0128: b3 01 27 1e ; fmov s19, w13
+012c: 8d f2 97 52 ; movz w13, #0xbf94
+0130: cd 7a a5 72 ; movk w13, #0x2bd6, lsl #16 ; 1e-12f
+0134: b4 01 27 1e ; fmov s20, w13
+; === PIXEL LOOPS: x8=py, x9=px ===
+0138: 08 00 80 d2 ; movz x8, #0
+013c: 1f 01 06 eb ; py_lp: cmp x8, x6
+0140: 02 17 00 54 ; b.hs ret_ok ; -> 0x420
+0144: 1f 01 01 f1 ; cmp x8, #64
+0148: c2 16 00 54 ; b.hs ret_ok ; -> 0x420
+014c: 12 01 23 1e ; ucvtf s18, w8
+0150: 20 14 40 bd ; ldr s0, [x1, #20] ; orig_y
+0154: 52 2a 20 1e ; fadd s18, s18, s0
+0158: 0d e0 a7 52 ; movz w13, #0x3f00, lsl #16 ; 0.5f
+015c: a0 01 27 1e ; fmov s0, w13
+0160: 52 2a 20 1e ; fadd s18, s18, s0 ; sy = orig_y + py + 0.5
+0164: 09 00 80 d2 ; movz x9, #0
+0168: 3f 01 05 eb ; px_lp: cmp x9, x5
+016c: 62 15 00 54 ; b.hs py_nx ; -> 0x418
+0170: 3f 01 01 f1 ; cmp x9, #64
+0174: 22 15 00 54 ; b.hs py_nx ; -> 0x418
+0178: 31 01 23 1e ; ucvtf s17, w9
+017c: 20 10 40 bd ; ldr s0, [x1, #16] ; orig_x
+0180: 31 2a 20 1e ; fadd s17, s17, s0
+0184: 0d e0 a7 52 ; movz w13, #0x3f00, lsl #16 ; 0.5f
+0188: a0 01 27 1e ; fmov s0, w13
+018c: 31 2a 20 1e ; fadd s17, s17, s0 ; sx = orig_x + px + 0.5
+; Init R(s23,24,25), G(s26,27,28), B(s29,30,31) = (1e30, -1e30, -1.0)
+0190: 2d 5f 80 52 ; movz w13, #0x02f9
+0194: ad 22 ae 72 ; movk w13, #0x7115, lsl #16 ; 1e30f
+0198: b7 01 27 1e ; fmov s23, w13
+019c: ba 01 27 1e ; fmov s26, w13
+01a0: bd 01 27 1e ; fmov s29, w13
+01a4: f8 42 21 1e ; fneg s24, s23
+01a8: fb 42 21 1e ; fneg s27, s23
+01ac: fe 42 21 1e ; fneg s30, s23
+01b0: 0d f0 b7 52 ; movz w13, #0xbf80, lsl #16 ; -1.0f (0xbf80<<5=0x17f000 -> 0x52b7f00d)
+01b4: b9 01 27 1e ; fmov s25, w13
+01b8: bc 01 27 1e ; fmov s28, w13
+01bc: bf 01 27 1e ; fmov s31, w13
+; === EDGE LOOP: x10 = e = 0 .. num_edges - 1 ===
+01c0: 0a 00 80 d2 ; movz x10, #0
+01c4: 5f 01 04 eb ; ed_lp: cmp x10, x4
+01c8: 02 0c 00 54 ; b.hs ed_dn ; -> 0x348
+01cc: 5f 01 04 f1 ; cmp x10, #256
+01d0: c2 0b 00 54 ; b.hs ed_dn ; -> 0x348
+01d4: 4f 7d 0e 9b ; mul x15, x10, x14 ; e * 20
+01d8: 0f 00 0f 8b ; add x15, x0, x15
+01dc: eb 11 40 b9 ; ldr w11, [x15, #16] ; color_mask
+01e0: 6b 09 00 12 ; and w11, w11, #7
+01e4: eb 0a 00 34 ; cbz w11, ed_nx ; -> 0x340
+; Load x0(s0), y0(s1), x1(s2), y1(s3); abx(s4)=x1-x0, aby(s5)=y1-y0, len2(s6)=abx^2+aby^2
+01e8: e0 01 40 bd ; ldr s0, [x15]
+01ec: e1 05 40 bd ; ldr s1, [x15, #4]
+01f0: e2 09 40 bd ; ldr s2, [x15, #8]
+01f4: e3 0d 40 bd ; ldr s3, [x15, #12]
+01f8: 44 38 20 1e ; fsub s4, s2, s0 ; abx
+01fc: 65 38 21 1e ; fsub s5, s3, s1 ; aby
+0200: 86 08 24 1e ; fmul s6, s4, s4
+0204: a7 08 25 1e ; fmul s7, s5, s5
+0208: c6 28 27 1e ; fadd s6, s6, s7 ; len2
+020c: c0 20 34 1e ; fcmp s6, s20 ; > 1e-12?
+0210: 8d 09 00 54 ; b.le ed_nx ; -> 0x340
+; apx(s2)=sx(s17)-x0(s0), apy(s3)=sy(s18)-y0(s1)
+0214: 22 3a 20 1e ; fsub s2, s17, s0 ; apx
+0218: 43 3a 21 1e ; fsub s3, s18, s1 ; apy
+; t(s7) = clamp((apx*abx + apy*aby)/len2, 0.0, 1.0)
+021c: 47 08 24 1e ; fmul s7, s2, s4
+0220: 60 08 25 1e ; fmul s0, s3, s5
+0224: e7 28 20 1e ; fadd s7, s7, s0
+0228: e7 18 26 1e ; fdiv s7, s7, s6
+022c: e0 03 27 1e ; fmov s0, wzr ; 0.0f
+0230: e0 20 20 1e ; fcmp s7, s0
+0234: e7 cc 20 1e ; fcsel s7, s7, s0, gt ; max(t, 0.0)
+0238: 0d f0 a7 52 ; movz w13, #0x3f80, lsl #16 ; 1.0f
+023c: a0 01 27 1e ; fmov s0, w13
+0240: e0 20 20 1e ; fcmp s7, s0
+0244: e7 bc 20 1e ; fcsel s7, s7, s0, lt ; min(t, 1.0)
+; qx(s0)=apx-t*abx, qy(s1)=apy-t*aby, dist(s21)=sqrt(qx^2+qy^2)
+0248: e0 08 24 1e ; fmul s0, s7, s4
+024c: 40 38 20 1e ; fsub s0, s2, s0 ; qx
+0250: e1 08 25 1e ; fmul s1, s7, s5
+0254: 61 38 21 1e ; fsub s1, s3, s1 ; qy
+0258: 15 08 20 1e ; fmul s21, s0, s0
+025c: 27 08 21 1e ; fmul s7, s1, s1
+0260: b5 2a 27 1e ; fadd s21, s21, s7
+0264: b5 c2 21 1e ; fsqrt s21, s21 ; dist(s21)
+; sd(s22) = (abx*apy - aby*apx >= 0) ? +dist : -dist
+0268: 96 08 23 1e ; fmul s22, s4, s3 ; abx*apy
+026c: a7 08 22 1e ; fmul s7, s5, s2 ; aby*apx
+0270: d6 3a 27 1e ; fsub s22, s22, s7 ; cross
+0274: c8 22 20 1e ; fcmp s22, #0.0
+0278: a7 42 21 1e ; fneg s7, s21 ; -dist
+027c: b6 ae 27 1e ; fcsel s22, s21, s7, ge ; sd(s22) (Rn=21=0x15 -> bit11:8 = 0xc|2 = 0xe -> ae! Check: 0x1e27aeb6)
+; orth(s7) = |abx*qy - aby*qx| / (sqrt(len2) * max(dist, 1e-12))
+0280: 87 08 21 1e ; fmul s7, s4, s1 ; abx*qy
+0284: a0 08 20 1e ; fmul s0, s5, s0 ; aby*qx
+0288: e7 38 20 1e ; fsub s7, s7, s0
+028c: e7 c0 20 1e ; fabs s7, s7
+0290: c6 c0 21 1e ; fsqrt s6, s6 ; sqrt(len2)
+0294: a0 22 34 1e ; fcmp s21, s20 ; dist > 1e-12?
+0298: a0 ce 34 1e ; fcsel s0, s21, s20, gt ; max(dist, 1e-12) (Rn=21 -> bit11:8 = 0xc|2 = 0xe -> ce! 0x1e34cea0)
+029c: c6 08 20 1e ; fmul s6, s6, s0
+02a0: e7 18 26 1e ; fdiv s7, s7, s6 ; orth(s7)
+; Channel updates: R (s23,24,25), G (s26,27,28), B (s29,30,31)
+; ch R
+02a4: ab 01 00 36 ; tbz w11, #0, chk_g ; -> 0x2d8
+02a8: e0 3a 33 1e ; fsub s0, s23, s19 ; r_abs - 1e-5
+02ac: a0 22 20 1e ; fcmp s21, s0
+02b0: eb 00 00 54 ; b.lt upd_r ; -> 0x2cc
+02b4: a0 3a 37 1e ; fsub s0, s21, s23
+02b8: 00 c0 20 1e ; fabs s0, s0
+02bc: 00 20 33 1e ; fcmp s0, s19
+02c0: c8 00 00 54 ; b.hi chk_g ; -> 0x2d8
+02c4: e0 20 39 1e ; fcmp s7, s25
+02c8: 8d 00 00 54 ; b.le chk_g ; -> 0x2d8
+02cc: b7 42 20 1e ; upd_r: fmov s23, s21
+02d0: d8 42 20 1e ; fmov s24, s22
+02d4: f9 40 20 1e ; fmov s25, s7
+; ch G
+02d8: ab 01 08 36 ; chk_g: tbz w11, #1, chk_b ; -> 0x30c
+02dc: 40 3b 33 1e ; fsub s0, s26, s19
+02e0: a0 22 20 1e ; fcmp s21, s0
+02e4: eb 00 00 54 ; b.lt upd_g ; -> 0x300
+02e8: a0 3a 3a 1e ; fsub s0, s21, s26
+02ec: 00 c0 20 1e ; fabs s0, s0
+02f0: 00 20 33 1e ; fcmp s0, s19
+02f4: c8 00 00 54 ; b.hi chk_b ; -> 0x30c
+02f8: e0 20 3c 1e ; fcmp s7, s28
+02fc: 8d 00 00 54 ; b.le chk_b ; -> 0x30c
+0300: ba 42 20 1e ; upd_g: fmov s26, s21
+0304: db 42 20 1e ; fmov s27, s22
+0308: fc 40 20 1e ; fmov s28, s7
+; ch B
+030c: ab 01 10 36 ; chk_b: tbz w11, #2, ed_nx ; -> 0x340
+0310: a0 3b 33 1e ; fsub s0, s29, s19
+0314: a0 22 20 1e ; fcmp s21, s0
+0318: eb 00 00 54 ; b.lt upd_b ; -> 0x334
+031c: a0 3a 3d 1e ; fsub s0, s21, s29
+0320: 00 c0 20 1e ; fabs s0, s0
+0324: 00 20 33 1e ; fcmp s0, s19
+0328: c8 00 00 54 ; b.hi ed_nx ; -> 0x340
+032c: e0 20 3f 1e ; fcmp s7, s31
+0330: 8d 00 00 54 ; b.le ed_nx ; -> 0x340
+0334: bd 42 20 1e ; upd_b: fmov s29, s21
+0338: de 42 20 1e ; fmov s30, s22
+033c: ff 40 20 1e ; fmov s31, s7
+0340: 4a 05 00 91 ; ed_nx: add x10, x10, #1
+0344: a0 ff ff 17 ; b ed_lp ; -> 0x1c4
+; === QUANTIZE R(s24), G(s27), B(s30) -> out_rgb[(py*width+px)*3 + 0..2] ===
+0348: 0f 7d 05 9b ; ed_dn: mul x15, x8, x5 ; py*width
+034c: ef 01 09 8b ; add x15, x15, x9 ; + px
+0350: ef 05 0f 8b ; add x15, x15, x15, lsl #1 ; * 3
+0354: ef 35 40 92 ; and x15, x15, #0x3fff ; tag="int" [0..16383]
+0358: 70 0c 00 d1 ; sub x16, x3, #3
+035c: ff 01 10 eb ; cmp x15, x16
+0360: 88 06 00 54 ; b.hi ret_ovf ; -> 0x430
+0364: 51 00 0f 8b ; add x17, x2, x15
+; Load quant constants into caller-saved s1..s5: s1=0.0, s2=0.5, s3=1.0, s4=255.0, s5=2^23
+0368: e1 03 27 1e ; fmov s1, wzr ; 0.0f
+036c: 0d e0 a7 52 ; movz w13, #0x3f00, lsl #16 ; 0.5f
+0370: a2 01 27 1e ; fmov s2, w13
+0374: 0d f0 a7 52 ; movz w13, #0x3f80, lsl #16 ; 1.0f
+0378: a3 01 27 1e ; fmov s3, w13
+037c: ed 6f a8 52 ; movz w13, #0x437f, lsl #16 ; 255.0f
+0380: a4 01 27 1e ; fmov s4, w13
+0384: 0d 60 a9 52 ; movz w13, #0x4b00, lsl #16 ; 2^23f
+0388: a5 01 27 1e ; fmov s5, w13
+; ch R
+038c: 00 0b 30 1e ; fmul s0, s24, s16
+0390: 00 28 22 1e ; fadd s0, s0, s2
+0394: 00 20 21 1e ; fcmp s0, s1
+0398: 00 cc 21 1e ; fcsel s0, s0, s1, gt
+039c: 00 20 23 1e ; fcmp s0, s3
+03a0: 00 bc 23 1e ; fcsel s0, s0, s3, lt
+03a4: 00 08 24 1e ; fmul s0, s0, s4 ; * 255.0f
+03a8: 00 28 25 1e ; fadd s0, s0, s5 ; + 2^23
+03ac: 00 38 25 1e ; fsub s0, s0, s5 ; - 2^23 (round-to-nearest-even!)
+03b0: 0d 00 38 1e ; fcvtzs w13, s0
+03b4: 2d 02 00 39 ; strb w13, [x17]
+; ch G
+03b8: 60 0b 30 1e ; fmul s0, s27, s16
+03bc: 00 28 22 1e ; fadd s0, s0, s2
+03c0: 00 20 21 1e ; fcmp s0, s1
+03c4: 00 cc 21 1e ; fcsel s0, s0, s1, gt
+03c8: 00 20 23 1e ; fcmp s0, s3
+03cc: 00 bc 23 1e ; fcsel s0, s0, s3, lt
+03d0: 00 08 24 1e ; fmul s0, s0, s4
+03d4: 00 28 25 1e ; fadd s0, s0, s5
+03d8: 00 38 25 1e ; fsub s0, s0, s5
+03dc: 0d 00 38 1e ; fcvtzs w13, s0
+03e0: 2d 06 00 39 ; strb w13, [x17, #1]
+; ch B
+03e4: c0 0b 30 1e ; fmul s0, s30, s16
+03e8: 00 28 22 1e ; fadd s0, s0, s2
+03ec: 00 20 21 1e ; fcmp s0, s1
+03f0: 00 cc 21 1e ; fcsel s0, s0, s1, gt
+03f4: 00 20 23 1e ; fcmp s0, s3
+03f8: 00 bc 23 1e ; fcsel s0, s0, s3, lt
+03fc: 00 08 24 1e ; fmul s0, s0, s4
+0400: 00 28 25 1e ; fadd s0, s0, s5
+0404: 00 38 25 1e ; fsub s0, s0, s5
+0408: 0d 00 38 1e ; fcvtzs w13, s0
+040c: 2d 0a 00 39 ; strb w13, [x17, #2]
+0410: 29 05 00 91 ; add x9, x9, #1 ; px++
+0414: 55 ff ff 17 ; b px_lp ; -> 0x168
+0418: 08 05 00 91 ; py_nx: add x8, x8, #1 ; py++
+041c: 48 ff ff 17 ; b py_lp ; -> 0x13c
+0420: e0 03 07 aa ; ret_ok: mov x0, x7 ; total_bytes
+0424: c0 03 5f d6 ; ret
+0428: 00 00 80 92 ; ret_err: movn x0, #0 ; -1
+042c: c0 03 5f d6 ; ret
+0430: 20 00 80 92 ; ret_ovf: movn x0, #1 ; -2
+0434: c0 03 5f d6 ; ret

@@ -3067,20 +3067,23 @@ test("Security Review 206dfe7 finding: read-only caller_stack_window records rea
   const dir = mkdtempSync(join(tmpdir(), "zl-sec-206dfe7-rocsw-"));
   const homeDir = join(dir, "home");
   try {
-    // SysV callee (21 B) with READ-ONLY caller stack window (`--abi sysv --caller-stack-bytes 8`, writable=false):
-    //   movzx eax, byte ptr [rsp + 8] : 0f b6 44 24 08   (reads caller's stack slot)
+    // 0. Soundness strengthening: a callee that reloads [rsp+8] after writing through [rdi]
+    //    (without proving `dst` disjoint from the caller stack window) MUST now be REFUTED directly!
+    //    movzx eax, byte ptr [rsp + 8]; mov byte ptr [rdi], 0; movzx edx, byte ptr [rsp + 8]; sub eax, edx; and eax, 0xff; ret
+    const unsoundCalleeBytes = "0f b6 44 24 08 c6 07 00 0f b6 54 24 08 29 d0 25 ff 00 00 00 c3";
+    const unsoundCalleeHex = join(dir, "ro-csw-unsound-callee.hex");
+    writeFileSync(unsoundCalleeHex, unsoundCalleeBytes + "\n", "utf8");
+
+    // Sound SysV callee (11 B) with READ-ONLY caller stack window (`--abi sysv --caller-stack-bytes 8`, writable=false):
+    //   movzx edx, byte ptr [rsp + 8] : 0f b6 54 24 08   (reads caller's stack slot)
     //   mov byte ptr [rdi], 0         : c6 07 00         (writes 1 B through writable pointer `dst`)
-    //   movzx edx, byte ptr [rsp + 8] : 0f b6 54 24 08   (re-reads caller's stack slot)
-    //   sub eax, edx                  : 29 d0            (0 ONLY if `dst` is disjoint from [rsp+8, rsp+16)!)
-    //   and eax, 0xff                 : 25 ff 00 00 00   (bounds static verifier interval to [0, 255])
+    //   xor eax, eax                  : 31 c0            (returns 0 unconditionally, independent of aliasing)
     //   ret                           : c3
-    const calleeBytes = "0f b6 44 24 08 c6 07 00 0f b6 54 24 08 29 d0 25 ff 00 00 00 c3";
+    const calleeBytes = "0f b6 54 24 08 c6 07 00 31 c0 c3";
     const calleeHex = join(dir, "ro-csw-callee.hex");
     writeFileSync(calleeHex, calleeBytes + "\n", "utf8");
 
-    const calleeContract = join(dir, "ro-csw-callee.contract.json");
-    writeFileSync(
-      calleeContract,
+    const makeCalleeContract = (codeLen: number) =>
       JSON.stringify({
         schema: "zerolang-contract-v1",
         id: "test/ro_csw_callee",
@@ -3089,7 +3092,7 @@ test("Security Review 206dfe7 finding: read-only caller_stack_window records rea
         isa_profile: "zerolang-func-v2",
         verification_mode: "self_verified",
         code_sha256: "sha256:" + "0".repeat(64),
-        code_bytes: 21,
+        code_bytes: codeLen,
         rodata: null,
         allowed_entry_offsets: [0],
         abi: {
@@ -3108,9 +3111,11 @@ test("Security Review 206dfe7 finding: read-only caller_stack_window records rea
           writes_only_declared_params: true,
         },
         termination: { kind: "straight_line", max_iterations: null },
-      }),
-      "utf8",
-    );
+      });
+    const unsoundCalleeContract = join(dir, "ro-csw-unsound-callee.contract.json");
+    writeFileSync(unsoundCalleeContract, makeCalleeContract(21), "utf8");
+    const calleeContract = join(dir, "ro-csw-callee.contract.json");
+    writeFileSync(calleeContract, makeCalleeContract(11), "utf8");
     const calleeSpec = join(dir, "ro-csw-callee.spec.json");
     writeFileSync(
       calleeSpec,
@@ -3130,7 +3135,23 @@ test("Security Review 206dfe7 finding: read-only caller_stack_window records rea
     writeFileSync(keyPath, keyHex + "\n", "utf8");
     const envWithKey = { ...process.env, HOME: homeDir, ZEROLANG_KEY_FILE: keyPath };
 
-    // 1. Prove the SysV callee with a READ-ONLY 8-byte caller stack window.
+    const unsoundCalleeProve = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", unsoundCalleeHex,
+        "--contract", unsoundCalleeContract,
+        "--spec", calleeSpec,
+        "--abi", "sysv",
+        "--caller-stack-bytes", "8",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(unsoundCalleeProve.status, 1, "callee relying on unassumed pointer/window disjointness must refute");
+    assert.equal((JSON.parse(unsoundCalleeProve.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // 1. Prove the sound SysV callee with a READ-ONLY 8-byte caller stack window.
     const calleeProve = runZeroProve(
       [
         "--target", "linux-x86_64",

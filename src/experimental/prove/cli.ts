@@ -97,7 +97,7 @@ import {
   type ProveAllStreamEvent,
   type ProveAllTargetSpec,
 } from "./prove-all.ts";
-import { canonicalX64RegBase, parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints, type WasmCalleeSummaryHint } from "./hints.ts";
+import { canonicalX64RegBase, computeBindingsSha256, parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints, type WasmCalleeSummaryHint } from "./hints.ts";
 import {
   evaluateRelaxedDivergenceAsync,
   evaluateRelaxedDivergenceSync,
@@ -155,7 +155,7 @@ import {
   type WasmSymType,
   type WasmThreadsConcurrencyModel,
 } from "./smt-wasm32.ts";
-import { collectCalleeClobberRegs, decodeReachableX64, emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, resolveX64Bindings, type CalleeExpectedInputBinding, type ProveCallerStackWindow } from "./smt-x64.ts";
+import { collectCalleeClobberRegs, decodeReachableX64, emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, resolveX64Bindings, validateRoRegionsAgainstCode, type CalleeExpectedInputBinding, type ProveCallerStackWindow } from "./smt-x64.ts";
 import {
   clampSolverRlimit,
   clampSolverTimeout,
@@ -1785,6 +1785,8 @@ function proveVerifiedCallee(
           spec: cParsedSpec.spec,
           hints: cHints,
           callerStackWindow: calleeCallerStackWindow,
+          fpEnvDependent: calleeFpEnvDependent,
+          fpEnv: calleeFpEnvDependent ? (cParsedSpec.spec.fpEnv ?? defaultFpEnvForTarget(calleeTargetArch)) : null,
         },
       },
     };
@@ -2539,7 +2541,11 @@ function runSpecFmt(args: readonly string[]): ExperimentalResult {
   const flags = parseFlags(args);
   const loaded = loadSpecFromFlags(flags);
   if (!loaded.ok) return loaded.result;
+  const hintsPath = flagValue(flags, "hints");
   if (flags.some((f) => f.name === "compact")) {
+    if (hintsPath !== null) {
+      return usageError("spec-fmt --compact cannot be combined with --hints");
+    }
     const comp = formatCompactSpecJson(loaded.specText, loaded.spec.spec);
     if (!comp.ok) {
       return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: comp.code, message: comp.message }));
@@ -2552,11 +2558,21 @@ function runSpecFmt(args: readonly string[]): ExperimentalResult {
       error: "",
     };
   }
+  let parsedHints: ProofHints | null = null;
+  if (hintsPath !== null) {
+    const hFile = readBoundedUtf8(hintsPath, "hints");
+    if (!hFile.ok) return hFile.result;
+    const hRes = parseProofHints(hFile.text, loaded.spec.spec);
+    if (!hRes.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: hRes.code, message: hRes.message }));
+    }
+    parsedHints = hRes.hints;
+  }
   return {
     status: EXIT_OK,
     report: null,
     json: null,
-    text: formatSpecInfix(loaded.spec.spec),
+    text: formatSpecInfix(loaded.spec.spec, parsedHints),
     error: "",
   };
 }
@@ -3244,6 +3260,8 @@ type PreparedProve =
       codeBytes: number;
       insnCount: number;
       codeSha256: string;
+      codeVa: number | null;
+      rodataVa: number | null;
       rodataOffset: number | null;
       rodataBytes: number | null;
       rodataSha256: string | null;
@@ -3251,6 +3269,7 @@ type PreparedProve =
       contractSha256: string | null;
       specSha256: string;
       hintsSha256: string | null;
+      bindingsSha256: string | null;
       vcSetSha256: string;
       vcs: readonly VcSolveInput[];
       calleeEvidence: readonly SolvedQueryRecord[];
@@ -3348,6 +3367,9 @@ function prepareProve(
   const abiFlag = flagValue(flags, "abi");
   const signatureFlag = flagValue(flags, "signature");
   const callerStackBytesFlag = flagValue(flags, "caller-stack-bytes");
+  const rodataHexFlag = flagValue(flags, "rodata-hex");
+  const rodataVaFlag = flagValue(flags, "rodata-va");
+  const codeVaFlag = flagValue(flags, "code-va");
   const explicitTargetFlag = flagValue(flags, "target");
 
   const hasElf = elfPath !== null && elfPath.length > 0;
@@ -4225,6 +4247,53 @@ function prepareProve(
     }
   }
 
+  let standaloneRodata: { codeVa: number; roVa: number; bytes: readonly number[]; sha256: string } | null = null;
+  if (rodataHexFlag !== null || rodataVaFlag !== null || codeVaFlag !== null) {
+    if (isWasmTarget) {
+      return donePrep(usageError("--rodata-hex, --rodata-va, and --code-va require linux-x86_64 or linux-aarch64"));
+    }
+    if (resolvedElfSymbol !== null || resolvedPeSymbol !== null || resolvedMachOSymbol !== null) {
+      return donePrep(usageError("--rodata-hex, --rodata-va, and --code-va cannot be used with --elf/--pe/--macho; read-only regions come from the container"));
+    }
+    if (parsedContract !== null && parsedContract.rodata !== null) {
+      return donePrep(usageError("--rodata-hex, --rodata-va, and --code-va cannot be combined with a contract that already declares rodata"));
+    }
+    if (rodataHexFlag === null || rodataVaFlag === null) {
+      return donePrep(usageError("standalone rodata requires both --rodata-hex and --rodata-va"));
+    }
+    const roParsed = parseHexSource(rodataHexFlag);
+    if (!roParsed.ok) {
+      return donePrep(usageError(`invalid --rodata-hex: ${roParsed.error.message}`));
+    }
+    const parseVa = (raw: string): number | null => {
+      const s = raw.trim();
+      let n = NaN;
+      if (/^0x[0-9a-fA-F]+$/.test(s)) n = parseInt(s.slice(2), 16);
+      else if (/^[0-9]+$/.test(s)) n = Number(s);
+      return Number.isSafeInteger(n) && n >= 0 ? n : null;
+    };
+    const roVa = parseVa(rodataVaFlag);
+    if (roVa === null) {
+      return donePrep(usageError(`invalid --rodata-va value: ${rodataVaFlag}`));
+    }
+    const cVa = codeVaFlag !== null ? parseVa(codeVaFlag) : 0;
+    if (cVa === null) {
+      return donePrep(usageError(`invalid --code-va value: ${codeVaFlag}`));
+    }
+    const roCheck = validateRoRegionsAgainstCode(cVa, routineBytes, [{ va: roVa, bytes: roParsed.source.bytes }]);
+    if (!roCheck.ok) {
+      return donePrep(
+        jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: roCheck.code, message: roCheck.message })),
+      );
+    }
+    standaloneRodata = {
+      codeVa: cVa,
+      roVa,
+      bytes: roParsed.source.bytes,
+      sha256: sha256BytesHex(roParsed.source.bytes),
+    };
+  }
+
   const elfJumpTableCtx: JumpTableContext | null =
     resolvedElfSymbol !== null
       ? {
@@ -4232,7 +4301,13 @@ function prepareProve(
           roRegions: resolvedElfSymbol.roRegions,
           isPie: resolvedElfSymbol.elfType === "ET_DYN",
         }
-      : null;
+      : standaloneRodata !== null
+        ? {
+            codeVa: standaloneRodata.codeVa,
+            roRegions: [{ va: standaloneRodata.roVa, bytes: standaloneRodata.bytes }],
+            isPie: false,
+          }
+        : null;
 
   let sideChannelOk: SideChannelSuccess | null = null;
   if (isWasmTarget) {
@@ -4703,10 +4778,12 @@ function prepareProve(
     const emptyQueries: SolvedQueryRecord[] = [];
     const emptyCrosscheck: CrosscheckSummary = { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 };
     const rodataObjSc = parsedContract !== null ? parsedContract.rodata : null;
+    const codeVaSc: number | null = standaloneRodata !== null ? standaloneRodata.codeVa : null;
+    const rodataVaSc: number | null = standaloneRodata !== null ? standaloneRodata.roVa : null;
     const rodataOffsetSc: number | null =
       rodataObjSc !== null ? Math.ceil(routineBytes.length / Math.max(1, rodataObjSc.align)) * Math.max(1, rodataObjSc.align) : null;
-    const rodataBytesSc: number | null = rodataObjSc !== null ? rodataObjSc.bytes : null;
-    const rodataShaSc: string | null = rodataObjSc !== null ? rodataObjSc.sha256 : null;
+    const rodataBytesSc: number | null = rodataObjSc !== null ? rodataObjSc.bytes : (standaloneRodata !== null ? standaloneRodata.bytes.length : null);
+    const rodataShaSc: string | null = rodataObjSc !== null ? rodataObjSc.sha256 : (standaloneRodata !== null ? standaloneRodata.sha256 : null);
     const elfSegmentAlignSc: number | null = rodataObjSc !== null ? Math.max(16, rodataObjSc.align) : null;
     let scWasmFuncIdx: number | null = null;
     if (isWasmTarget && funcSelector !== null) {
@@ -4741,6 +4818,7 @@ function prepareProve(
       fpModel: null,
       callerDisjointnessAssumed,
     });
+    const scBindingsSha256 = computeBindingsSha256(hints);
     const scSeal = trySealProofReceipt({
       schema: PROOF_RECEIPT_SCHEMA,
       lowering: scLowering,
@@ -4751,10 +4829,14 @@ function prepareProve(
       proof_mode: proofMode,
       profile: profile.id,
       code_sha256: codeSha,
+      code_va: codeVaSc,
+      rodata_va: rodataVaSc,
+      rodata_bytes: rodataBytesSc,
       rodata_sha256: rodataShaSc,
       contract_sha256: contractSha256,
       spec_sha256: specSha256,
       hints_sha256: hintsSha256,
+      bindings_sha256: scBindingsSha256,
       vc_set_sha256: emptyVcSetSha,
       solved_query_set_sha256: null,
       solver: "not_applicable",
@@ -4786,8 +4868,8 @@ function prepareProve(
             code_bytes: routineBytes.length,
             insn_count: 0,
             code_sha256: codeSha,
-            code_va: null,
-            rodata_va: null,
+            code_va: codeVaSc,
+            rodata_va: rodataVaSc,
             rodata_offset: rodataOffsetSc,
             rodata_bytes: rodataBytesSc,
             rodata_sha256: rodataShaSc,
@@ -4795,6 +4877,7 @@ function prepareProve(
             contract_sha256: contractSha256,
             spec_sha256: specSha256,
             hints_sha256: hintsSha256,
+            bindings_sha256: scBindingsSha256,
             vc_set_sha256: emptyVcSetSha,
             solved_query_set_sha256: null,
             solver: "not_applicable",
@@ -4829,8 +4912,8 @@ function prepareProve(
             code_bytes: routineBytes.length,
             insn_count: 0,
             code_sha256: codeSha,
-            code_va: null,
-            rodata_va: null,
+            code_va: codeVaSc,
+            rodata_va: rodataVaSc,
             rodata_offset: rodataOffsetSc,
             rodata_bytes: rodataBytesSc,
             rodata_sha256: rodataShaSc,
@@ -4838,6 +4921,7 @@ function prepareProve(
             contract_sha256: contractSha256,
             spec_sha256: specSha256,
             hints_sha256: hintsSha256,
+            bindings_sha256: scBindingsSha256,
             vc_set_sha256: emptyVcSetSha,
             solved_query_set_sha256: null,
             solver: "not_applicable",
@@ -5232,9 +5316,11 @@ function prepareProve(
   }
 
   const rodataObj = parsedContract !== null ? parsedContract.rodata : null;
+  const codeVa: number | null = standaloneRodata !== null ? standaloneRodata.codeVa : null;
+  const rodataVa: number | null = standaloneRodata !== null ? standaloneRodata.roVa : null;
   const rodataOffset: number | null = rodataObj !== null ? Math.ceil(routineBytes.length / Math.max(1, rodataObj.align)) * Math.max(1, rodataObj.align) : null;
-  const rodataBytes: number | null = rodataObj !== null ? rodataObj.bytes : null;
-  const rodataSha256: string | null = rodataObj !== null ? rodataObj.sha256 : null;
+  const rodataBytes: number | null = rodataObj !== null ? rodataObj.bytes : (standaloneRodata !== null ? standaloneRodata.bytes.length : null);
+  const rodataSha256: string | null = rodataObj !== null ? rodataObj.sha256 : (standaloneRodata !== null ? standaloneRodata.sha256 : null);
   const elfSegmentAlign: number | null = rodataObj !== null ? Math.max(16, rodataObj.align) : null;
 
   const effectiveProfileId = smtOnlyGate ? "smt-only" : profile.id;
@@ -5385,8 +5471,8 @@ function prepareProve(
           code_bytes: routineBytes.length,
           insn_count: emitted.insnCount,
           code_sha256: emitted.codeSha256,
-          code_va: null,
-          rodata_va: null,
+          code_va: codeVa,
+          rodata_va: rodataVa,
           rodata_offset: rodataOffset,
           rodata_bytes: rodataBytes,
           rodata_sha256: rodataSha256,
@@ -5394,6 +5480,7 @@ function prepareProve(
           contract_sha256: contractSha256,
           spec_sha256: specSha256,
           hints_sha256: hintsSha256,
+          bindings_sha256: computeBindingsSha256(hints),
           vc_set_sha256: emitted.vcSetSha256,
           solved_query_set_sha256: null,
           solver: "none",
@@ -5670,8 +5757,8 @@ function prepareProve(
             code_bytes: routineBytes.length,
             insn_count: emitted.insnCount,
             code_sha256: emitted.codeSha256,
-            code_va: null,
-            rodata_va: null,
+            code_va: codeVa,
+            rodata_va: rodataVa,
             rodata_offset: rodataOffset,
             rodata_bytes: rodataBytes,
             rodata_sha256: rodataSha256,
@@ -5679,6 +5766,7 @@ function prepareProve(
             contract_sha256: contractSha256,
             spec_sha256: specSha256,
             hints_sha256: hintsSha256,
+            bindings_sha256: computeBindingsSha256(hints),
             vc_set_sha256: emitted.vcSetSha256,
             solved_query_set_sha256: cached.solved_query_set_sha256,
             solver: cached.solver,
@@ -5765,6 +5853,8 @@ function prepareProve(
     codeBytes: routineBytes.length,
     insnCount: emitted.insnCount,
     codeSha256: emitted.codeSha256,
+    codeVa,
+    rodataVa,
     rodataOffset,
     rodataBytes,
     rodataSha256,
@@ -5772,6 +5862,7 @@ function prepareProve(
     contractSha256,
     specSha256,
     hintsSha256,
+    bindingsSha256: computeBindingsSha256(hints),
     vcSetSha256: emitted.vcSetSha256,
     vcs: emitted.vcs,
     calleeEvidence,
@@ -5945,10 +6036,15 @@ function formatProveBatch(
         fp_env: prep.nativeFpEnv,
         caller_stack_window: prep.nativeCallerStackWindow,
         code_sha256: prep.codeSha256,
+        code_va: prep.codeVa,
+        rodata_va: prep.rodataVa,
+        rodata_bytes: prep.rodataBytes,
+        rodata_pie: prep.rodataVa !== null ? false : null,
         rodata_sha256: prep.rodataSha256,
         contract_sha256: prep.contractSha256,
         spec_sha256: prep.specSha256,
         hints_sha256: prep.hintsSha256,
+        bindings_sha256: prep.bindingsSha256,
         vc_set_sha256: prep.vcSetSha256,
         solved_query_set_sha256: solvedQuerySetSha256,
         solver: solverLabel,
@@ -5990,15 +6086,17 @@ function formatProveBatch(
       code_bytes: prep.codeBytes,
       insn_count: prep.insnCount,
       code_sha256: prep.codeSha256,
-      code_va: null,
-      rodata_va: null,
+      code_va: prep.codeVa,
+      rodata_va: prep.rodataVa,
       rodata_offset: prep.rodataOffset,
       rodata_bytes: prep.rodataBytes,
+      ...(prep.rodataVa !== null ? { rodata_pie: false } : {}),
       rodata_sha256: prep.rodataSha256,
       elf_segment_align: prep.elfSegmentAlign,
       contract_sha256: prep.contractSha256,
       spec_sha256: prep.specSha256,
       hints_sha256: prep.hintsSha256,
+      bindings_sha256: prep.bindingsSha256,
       vc_set_sha256: prep.vcSetSha256,
       solved_query_set_sha256: solvedQuerySetSha256,
       solver: solverLabel,
@@ -7059,6 +7157,33 @@ function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
     );
   }
 
+  const rodataHexFlag = flagValue(flags, "rodata-hex");
+  const rodataVaFlag = flagValue(flags, "rodata-va");
+  const codeVaFlag = flagValue(flags, "code-va");
+  let parsedRodataVa: number | null = null;
+  let parsedCodeVa: number | null = null;
+  if (rodataHexFlag !== null || rodataVaFlag !== null || codeVaFlag !== null) {
+    const parseVa = (raw: string): number | null => {
+      const s = raw.trim();
+      let n = NaN;
+      if (/^0x[0-9a-fA-F]+$/.test(s)) n = parseInt(s.slice(2), 16);
+      else if (/^[0-9]+$/.test(s)) n = Number(s);
+      return Number.isSafeInteger(n) && n >= 0 ? n : null;
+    };
+    if (rodataVaFlag !== null) {
+      parsedRodataVa = parseVa(rodataVaFlag);
+      if (parsedRodataVa === null) {
+        return usageError(`verify-receipt: invalid --rodata-va value: ${rodataVaFlag}`);
+      }
+    }
+    if (codeVaFlag !== null) {
+      parsedCodeVa = parseVa(codeVaFlag);
+      if (parsedCodeVa === null) {
+        return usageError(`verify-receipt: invalid --code-va value: ${codeVaFlag}`);
+      }
+    }
+  }
+
   const res = verifyProofReceiptFile({
     receiptPath,
     hexPath,
@@ -7082,6 +7207,9 @@ function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
     requireIbt,
     requireBti,
     requireDit,
+    rodataHex: rodataHexFlag,
+    rodataVa: parsedRodataVa,
+    codeVa: parsedCodeVa,
   });
   return jsonOut(res.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(res));
 }

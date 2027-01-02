@@ -1,0 +1,157 @@
+{
+  "schema": "zerolang-cases-v1",
+  "cases": [
+    {
+      "name": "piecewise_pos_mid",
+      "buffers": [
+        {
+          "name": "avar",
+          "hex": "00010000000000020004c000c0000000000020003000400040000000"
+        }
+      ],
+      "params": {
+        "avar": "avar",
+        "avar_len": 28,
+        "axis_idx": 0,
+        "coord_biased": 20480
+      },
+      "expected": {
+        "status": 6144
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "piecewise_pos_upper",
+      "buffers": [
+        {
+          "name": "avar",
+          "hex": "00010000000000020004c000c0000000000020003000400040000000"
+        }
+      ],
+      "params": {
+        "avar": "avar",
+        "avar_len": 28,
+        "axis_idx": 0,
+        "coord_biased": 28672
+      },
+      "expected": {
+        "status": 14336
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "identity_empty_axis1",
+      "buffers": [
+        {
+          "name": "avar",
+          "hex": "00010000000000020004c000c0000000000020003000400040000000"
+        }
+      ],
+      "params": {
+        "avar": "avar",
+        "avar_len": 28,
+        "axis_idx": 1,
+        "coord_biased": 4039
+      },
+      "expected": {
+        "status": -12345
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "piecewise_neg_mid",
+      "buffers": [
+        {
+          "name": "avar",
+          "hex": "00010000000000010004c000c000e000f0000000000040004000"
+        }
+      ],
+      "params": {
+        "avar": "avar",
+        "avar_len": 26,
+        "axis_idx": 0,
+        "coord_biased": 4096
+      },
+      "expected": {
+        "status": -10240
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_axis_oob",
+      "buffers": [
+        {
+          "name": "avar",
+          "hex": "00010000000000020004c000c0000000000020003000400040000000"
+        }
+      ],
+      "params": {
+        "avar": "avar",
+        "avar_len": 28,
+        "axis_idx": 2,
+        "coord_biased": 16384
+      },
+      "expected": {
+        "status": -32768
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_coord_oob",
+      "buffers": [
+        {
+          "name": "avar",
+          "hex": "00010000000000020004c000c0000000000020003000400040000000"
+        }
+      ],
+      "params": {
+        "avar": "avar",
+        "avar_len": 28,
+        "axis_idx": 0,
+        "coord_biased": 36384
+      },
+      "expected": {
+        "status": -32768
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_bad_version",
+      "buffers": [
+        {
+          "name": "avar",
+          "hex": "00020000000000010000"
+        }
+      ],
+      "params": {
+        "avar": "avar",
+        "avar_len": 10,
+        "axis_idx": 0,
+        "coord_biased": 16384
+      },
+      "expected": {
+        "status": -32768
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_truncated",
+      "buffers": [
+        {
+          "name": "avar",
+          "hex": "00010000000000020004c000c00000000000200030004000"
+        }
+      ],
+      "params": {
+        "avar": "avar",
+        "avar_len": 24,
+        "axis_idx": 0,
+        "coord_biased": 16384
+      },
+      "expected": {
+        "status": -32768
+      },
+      "expected_buffers": {}
+    }
+  ]
+}

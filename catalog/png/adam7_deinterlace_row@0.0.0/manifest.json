@@ -379,10 +379,13 @@
       "files": {
         "intent.md": "sha256:18402a1172290e06c85b50e476b7c6965d16015ef8cac6134a78884806ab41e1",
         "wasm32/code.hex": "sha256:e9614dea9a5b359f0ad1c826f300f2b9dd13c8837cd73ec3386dd13d8f62801e",
+        "wasm32/proof.json": "sha256:a94e608b1dda90f6553a29390033c52c186cc889af0d9a97d74de76c9486d5dd",
+        "wasm32/spec.json": "sha256:eb4cbf74fb8b8c0a8f1bd03539b16720390255a2dd760ab86921c2c10fff0112",
         "wasm32/tests/public.json": "sha256:921e3439ff8d4fe09acd2fafab8d2b41bad11d2d749ff645da634c89763269a5"
       },
-      "bundle_digest": "sha256:aaf6264d9fc103067f02a1c8e49de87d4450703446902e98e7fced1daddb0380",
-      "tests_digest": "sha256:4de54f4fe4cb00791de55ac0a1e0f31de7d48d767a7f25fc64275af3711360a7"
+      "bundle_digest": "sha256:1797deb5fe11ccc1a0de7636d40663f341d7a88ad44e215eee37e667af8901c5",
+      "tests_digest": "sha256:4de54f4fe4cb00791de55ac0a1e0f31de7d48d767a7f25fc64275af3711360a7",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint dst_rgba/pass_row/cfg): pixels_written in {-1, 0..4096}, invalid bounds -> -1 + mem_unchanged_all, universal 1x1 pass-0 witness (dst_rgba[0..3]==pass_row[0..3] over all 2^32 RGBA pixels, pixels_written==1), and scatter loop termination."
     }
   }
 }

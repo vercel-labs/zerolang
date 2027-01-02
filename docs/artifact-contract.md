@@ -128,9 +128,36 @@ There is no parallel source tree, no per-module hex directory, and no build step
   project's ABI (defaulting to `zerolang-leaf-v1`), and every project command verifies
   ranges against `profileForAbi(project.abi)`. A capacity past the profile's bound is
   `capacity-overflow` for a `create` token and `project-invalid` for a project file.
-- A project image is at most 1048576 bytes. A range whose offset plus capacity ends
-  past that bound is refused: `capacity-overflow` for a `create` token, and
-  `project-invalid` for a project file read from disk.
+- A project image defaults to at most `1048576` bytes (`MAX_IMAGE_BYTES`, 1 MiB) and may be
+  raised opt-in with `--max-image-bytes <n>` up to `67108864` bytes (`MAX_HARDENING_IMAGE_BYTES`,
+  64 MiB) on `create`, `project-range`, `verify`, `verify-elf` (all layouts), and `audit`. A range
+  whose offset plus capacity ends past the active bound is refused: `capacity-overflow` for a
+  `create` or `project-range` token, and `project-invalid` for a project file read from disk.
+- ELF64 `PT_LOAD` segments must satisfy System V gABI page-congruence (`p_offset % page ==
+  p_vaddr % page`) and have strictly disjoint rounded virtual pages (`[floor(vaddr/page)*page,
+  ceil((vaddr+memsz)/page)*page)`) so no two segments share a mapped page or weaken `W^X` (a
+  shared rounded page with both `PF_W` and `PF_X` is refused as `elf-wx`; other shared rounded
+  pages are refused as `elf-segment-overlap`). For executable (`PF_X`) `PT_LOAD` segments,
+  every byte in any Linux kernel-mapped rounded-down prefix `[floor(p_offset/page)*page, p_offset)`
+  must be architecture trap padding (`0xCC` on x86-64, `brk #0` on AArch64), raw-byte syscall and
+  CET/BTI scans cover `[floor(p_offset/page)*page, p_offset+p_filesz)`, and any direct branch or
+  call landing in the rounded-down prefix or rounded-up page tail is refused as `edge-into-trap`. `e_ident[EI_OSABI]` accepts `0` (`ELFOSABI_NONE`)
+  and `3` (`ELFOSABI_GNU`) in both `verifyElf` and `inspectImageEnvelope`, and `e_shnum` is
+  bounded by `MAX_SECTION_HEADERS = 4096`. On any non-executable `PT_LOAD` segment (both
+  BSS-only and combined `.data` + `.bss` segments), `--max-bss-bytes` bounds the zero-filled
+  BSS tail `(p_memsz - p_filesz)` (default `1048576`, up to `268435456`), while executable
+  segments still require `p_memsz === p_filesz`. `PT_TLS` remains refused in `envelope` and
+  `standalone` modes.
+- Standalone (`--layout standalone`) ELF64 binaries using optional ISA extensions may place a
+  pinned byte-for-byte startup CPU feature gate verbatim at `e_entry` (falling through directly
+  to `e_entry + gate.length` on pass or exiting `126` via `exit_group` on failure): x86-64
+  `V2`, `AES` (v2+AES+PCLMUL), `SHA` (v2+SHA), `CRYPTO` (v2+AES+PCLMUL+SHA+ADX), `AVX2` (v3),
+  and `AVX512` (v4) (each with a `_CET` leading-`endbr64` variant), and AArch64 Linux `auxv`
+  `AT_HWCAP` gates `CRC32`, `LSE`, `AES` (AES+PMULL), `SHA` (SHA1+SHA256), `CRYPTO`
+  (AES+PMULL+SHA1+SHA256+CRC32+LSE), and `DOTPROD` (each with a `_BTI` leading-`bti c` variant).
+- `verify-elf --layout hardening` reports `relro_4k` and `relro_64k` on `elf.hardening`
+  (loader-effective `_dl_protect_relro` coverage at 4 KiB and 64 KiB runtime page sizes)
+  alongside the conservative `relro` field (64 KiB on AArch64, 4 KiB on x86-64).
 
 The v1 envelope reads up to 4096 bytes from `stdin`, calls one leaf, prints the
 returned integer in decimal on `stdout`, and exits. It owns the process boundary. The
@@ -178,7 +205,12 @@ rax = int64_t      result   // on return; printed in decimal by the envelope
 ## 3. `intent.md`
 
 Plain freeform Markdown prose with no schema. Tooling hashes `intent.md` as raw bytes into
-`intent_digest`.
+`intent_digest`. Non-evaluator read-only verification commands (`zero verify --project`,
+`zero verify-elf --project`, `zero audit --project`) tolerate absent `intent.md` or
+`tests/public.json` and represent an absent file with the sentinel digest `"none:absent"`
+(`ABSENT_FILE_DIGEST`), distinct from the SHA-256 of an empty file so an absent file never
+aliases a present empty file during receipt verification. Evaluator commands (`create`,
+`write`, `edit`, `test`, `receipt`, `rollback`) still require both files on disk.
 
 For a routine or catalog item, `intent.md` records:
 

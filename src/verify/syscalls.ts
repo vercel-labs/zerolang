@@ -1283,6 +1283,7 @@ function sigactionHandlerProblem(
   leaders: ReadonlySet<number>,
   spanVaddr: number,
   roRegions?: readonly RoDataRegion[],
+  allowRoDataSigaction: boolean = true,
 ): string | null {
   let blockStart = syscallIndex;
   while (blockStart > 0 && leaders.has((insns[blockStart] as DecodedInsn).offset) === false) {
@@ -1428,6 +1429,9 @@ function sigactionHandlerProblem(
     }
   }
   if (roTargetVa !== null) {
+    if (!allowRoDataSigaction) {
+      return "rt_sigaction reads struct sigaction from .rodata while syscall policy permits remapping read-only pages writable";
+    }
     const verdict = checkRoDataSigactionHandler(roRegions, roTargetVa);
     if (verdict === "safe") {
       return null;
@@ -1549,6 +1553,9 @@ function sigactionHandlerProblem(
       const plainStore = mem.kind === "write";
       if (mem.kind === "read") continue;
       const memBase = mem.base !== null ? archNormalizeReg(arch, mem.base) : null;
+      if (insn.segPrefix !== undefined) {
+        return "rt_sigaction sa_handler slot may be rewritten through a segment-prefixed store";
+      }
       if (memBase === frameBase && mem.index === null && mem.scale === 1 && !hasDisallowedWriteback) {
         const effDisp = isPreIndexedSpWrite ? mem.disp - insn.stackDelta : mem.disp;
         const start = effDisp;
@@ -1754,6 +1761,33 @@ function decodeArm64GatedEnvelopeWords(
   return out;
 }
 
+function policyAllowsWritableRemap(
+  allowedSet: ReadonlySet<string>,
+  ordered: readonly SyscallSpan[],
+  arch: ArchDescriptor,
+  provedTrustedBySpan: ReadonlyMap<string, ReadonlyMap<number, number | null>>,
+): boolean {
+  if (allowedSet.has("mmap") || allowedSet.has("mprotect") || allowedSet.has("mremap")) {
+    return true;
+  }
+  for (let s = 0; s < ordered.length; s++) {
+    const span = ordered[s]!;
+    if (!isTrustedSpan(span)) continue;
+    const cls = span.side_effect_class;
+    if (cls !== "syscall:mprotect" && cls !== "syscall:mmap_rw") continue;
+    const proved = provedTrustedBySpan.get(span.span_id);
+    if (proved === undefined || proved.size === 0) return true;
+    for (const num of proved.values()) {
+      if (num === null) return true;
+      const name = linuxSyscallNameForNumber(arch, num);
+      if (name === "mmap" || name === "mprotect" || name === "mremap") {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Decodes every authored span and proves constant syscall numbers across the intra-span CFG via
  * 3-level Kildall (1973) constant propagation. Fails closed on decode errors, uncertified indirect
@@ -1770,6 +1804,7 @@ function analyzeAuthoredSyscalls(
   verifiedCloneCallSites: boolean = false,
   verifiedCloneWorkerEntryVas?: ReadonlySet<number>,
   extraContext?: SyscallPolicyExtraContext,
+  canRemapReadOnlyWritable: boolean = false,
 ): AuthoredSyscallAnalysis {
   const certifiedIndirectJumpTargets = extraContext?.certifiedIndirectJumpTargets;
   const roRegions = extraContext?.roRegions;
@@ -1845,6 +1880,7 @@ function analyzeAuthoredSyscalls(
           certifiedIndirectJumpTargets.has(absOff) &&
           (certifiedIndirectJumpTargets.get(absOff)?.length ?? 0) > 0;
         const isCertifiedCandidate =
+          !canRemapReadOnlyWritable &&
           insn.opClass === "jmp_indirect" &&
           certifiedIndirectJumpOffsets !== undefined &&
           certifiedIndirectJumpOffsets.has(absOff) &&
@@ -1860,11 +1896,19 @@ function analyzeAuthoredSyscalls(
             untrustedIndirectSites.push({ span, insn });
           }
         } else if (proveConstants) {
+          const remapBlocked =
+            canRemapReadOnlyWritable &&
+            insn.opClass === "jmp_indirect" &&
+            certifiedIndirectJumpOffsets !== undefined &&
+            certifiedIndirectJumpOffsets.has(absOff);
           return {
             provedBySpan,
-            globalBlockReason:
-              "indirect control flow at offset " + String(absOff) +
-              " in " + span.kind + " " + span.span_id + " prevents proving constant syscall numbers",
+            globalBlockReason: remapBlocked
+              ? "certified jump table at offset " + String(absOff) +
+                " in " + span.kind + " " + span.span_id +
+                " cannot be exempted while syscall policy permits remapping read-only pages writable"
+              : "indirect control flow at offset " + String(absOff) +
+                " in " + span.kind + " " + span.span_id + " prevents proving constant syscall numbers",
           };
         } else if (hasTrustedSpan && isTrustedSpan(span) === false) {
           untrustedIndirectSites.push({ span, insn });
@@ -1888,7 +1932,9 @@ function analyzeAuthoredSyscalls(
    * reach a certified indirect jump bypasses the proved bounds/base setup (and could preload
    * the branch register with a trusted syscall site). Revoke the syscall exemption and refuse
    * such interior entries fail-closed. */
-  const effectiveCertified = new Set<number>(certifiedIndirectJumpOffsets ?? []);
+  const effectiveCertified = canRemapReadOnlyWritable
+    ? new Set<number>()
+    : new Set<number>(certifiedIndirectJumpOffsets ?? []);
   if (certifiedRelsBySpan.size > 0) {
     const revokeSpanCert = (dstSpan: SyscallSpan, certRels: ReadonlySet<number>): void => {
       for (const r of certRels) {
@@ -2025,6 +2071,7 @@ function analyzeAuthoredSyscalls(
     const hasCallToStart = new Set<string>();
     const hasUnsafeReturnEntry = new Set<string>();
     const nonCallPreds = new Map<string, Set<string>>();
+    const crossSpanInteriorTargets = new Map<string, Set<number>>();
     const decodedById = new Map<string, { span: SyscallSpan; insns: readonly DecodedInsn[]; firstRetOffset: number | null }>();
     const addNonCallPred = (dstId: string, srcId: string): void => {
       let set = nonCallPreds.get(dstId);
@@ -2033,6 +2080,15 @@ function analyzeAuthoredSyscalls(
         nonCallPreds.set(dstId, set);
       }
       set.add(srcId);
+    };
+    const addCrossSpanInteriorTarget = (dstId: string, relOff: number): void => {
+      if (relOff <= 0) return;
+      let set = crossSpanInteriorTargets.get(dstId);
+      if (set === undefined) {
+        set = new Set<number>();
+        crossSpanInteriorTargets.set(dstId, set);
+      }
+      set.add(relOff);
     };
     /* The program entry is recorded apart from an entry some transfer creates: the loader
      * starts it with the initial stack (`argc` on x86-64, `x30` on AArch64), so a pure body
@@ -2113,6 +2169,9 @@ function analyzeAuthoredSyscalls(
           } else {
             hasUnsafeReturnEntry.add(dst.span.span_id);
             addNonCallPred(dst.span.span_id, src.span.span_id);
+            if (targetVa > dst.span.vaddr) {
+              addCrossSpanInteriorTarget(dst.span.span_id, targetVa - dst.span.vaddr);
+            }
           }
         }
       }
@@ -2125,6 +2184,12 @@ function analyzeAuthoredSyscalls(
         const dst = allDecoded[d]!;
         if (verifiedCloneWorkerEntryVas.has(dst.span.vaddr)) {
           hasCallToStart.add(dst.span.span_id);
+        }
+        for (const wVa of verifiedCloneWorkerEntryVas) {
+          if (wVa > dst.span.vaddr && wVa < dst.span.vaddr + dst.span.bytes.length) {
+            hasUnsafeReturnEntry.add(dst.span.span_id);
+            addCrossSpanInteriorTarget(dst.span.span_id, wVa - dst.span.vaddr);
+          }
         }
       }
     }
@@ -2159,8 +2224,36 @@ function analyzeAuthoredSyscalls(
         if (!verifiedTarget) return false;
         return isSpanPureReturnSafe(dst.span.span_id, "callee");
       };
+      let extraEntryOffsets: number[] | null = null;
+      const pushExtra = (off: number): void => {
+        if (off <= 0 || off >= rec.span.bytes.length) return;
+        if (extraEntryOffsets === null) extraEntryOffsets = [];
+        if (extraEntryOffsets.indexOf(off) < 0) extraEntryOffsets.push(off);
+      };
+      if (rec.span.allowed_edges !== undefined) {
+        for (let e = 0; e < rec.span.allowed_edges.length; e++) {
+          pushExtra(rec.span.allowed_edges[e] as number);
+        }
+      }
+      if (
+        entryVaddr !== undefined &&
+        entryVaddr > rec.span.vaddr &&
+        entryVaddr < rec.span.vaddr + rec.span.bytes.length
+      ) {
+        pushExtra(entryVaddr - rec.span.vaddr);
+      }
+      const interiorTargets = crossSpanInteriorTargets.get(spanId);
+      if (interiorTargets !== undefined) {
+        for (const relOff of interiorTargets) {
+          pushExtra(relOff);
+        }
+      }
       let ok: boolean;
-      if (verifiedReturnSafeSpans !== undefined && verifiedReturnSafeSpans.has(spanId)) {
+      if (
+        extraEntryOffsets === null &&
+        verifiedReturnSafeSpans !== undefined &&
+        verifiedReturnSafeSpans.has(spanId)
+      ) {
         ok = isVerifiedReturnEncodingSafe(rec.insns, arch, isSafeDirectCall, asCallee);
       } else {
         let spanJtTargets: Map<number, readonly number[]> | null = null;
@@ -2177,24 +2270,6 @@ function analyzeAuthoredSyscalls(
               spanJtTargets.set(rel, tOffs);
             }
           }
-        }
-        let extraEntryOffsets: number[] | null = null;
-        const pushExtra = (off: number): void => {
-          if (off <= 0 || off >= rec.span.bytes.length) return;
-          if (extraEntryOffsets === null) extraEntryOffsets = [];
-          if (extraEntryOffsets.indexOf(off) < 0) extraEntryOffsets.push(off);
-        };
-        if (rec.span.allowed_edges !== undefined) {
-          for (let e = 0; e < rec.span.allowed_edges.length; e++) {
-            pushExtra(rec.span.allowed_edges[e] as number);
-          }
-        }
-        if (
-          entryVaddr !== undefined &&
-          entryVaddr > rec.span.vaddr &&
-          entryVaddr < rec.span.vaddr + rec.span.bytes.length
-        ) {
-          pushExtra(entryVaddr - rec.span.vaddr);
         }
         ok = verifyReturnSlotSafety(rec.insns, rec.span.bytes.length, returnSlotProfile, {
           jumpTargetsByJmpOffset: spanJtTargets,
@@ -2248,7 +2323,10 @@ function analyzeAuthoredSyscalls(
       return ok;
     };
     const allNonCallPredsPure = (startSpanId: string): string | null => {
-      const visited = new Set<string>([startSpanId]);
+      // Do not pre-seed `visited` with `startSpanId`: if a cross-span cycle returns to the root
+      // span, `startSpanId` is itself a transitive predecessor and must be checked in `"pred"`
+      // mode so unbalanced cross-span exits (e.g. `push; jmp -> ... -> jmp root; ret`) are rejected.
+      const visited = new Set<string>();
       const queue: string[] = [startSpanId];
       while (queue.length > 0) {
         const cur = queue.pop() as string;
@@ -2260,7 +2338,9 @@ function analyzeAuthoredSyscalls(
           if (!isSpanPureReturnSafe(predId, "pred")) {
             return predId;
           }
-          queue.push(predId);
+          if (predId !== startSpanId) {
+            queue.push(predId);
+          }
         }
       }
       return null;
@@ -2574,6 +2654,7 @@ function analyzeAuthoredSyscalls(
             leaders,
             item.span.vaddr,
             roRegions,
+            !canRemapReadOnlyWritable,
           );
           if (problem !== null) {
             return {
@@ -2726,6 +2807,9 @@ export function syscallPolicy(
   }
   ordered.sort((a, b) => a.file_offset - b.file_offset);
 
+  const provedTrustedBySpan = proveTrustedSpanSyscalls(ordered, arch, decodeMemo);
+  const canRemapReadOnlyWritable = policyAllowsWritableRemap(allowedSet, ordered, arch, provedTrustedBySpan);
+
   /* The structural checks (decoding, branch destinations, audited entry points, unresolved
    * transfers) matter for every image, because code can reach a trusted syscall site without
    * any authored syscall. The constant-number proof only matters when authored syscalls are
@@ -2742,6 +2826,7 @@ export function syscallPolicy(
       verifiedCloneCallSites,
       verifiedCloneWorkerEntryVas,
       extraContext,
+      canRemapReadOnlyWritable,
     );
   if (analysis.globalBlockReason !== null) {
     return {
@@ -2755,7 +2840,6 @@ export function syscallPolicy(
     };
   }
   const syscallRegName = arch.id === "linux-aarch64" ? "x8" : "rax";
-  const provedTrustedBySpan = proveTrustedSpanSyscalls(ordered, arch, decodeMemo);
 
   // Partition spans sorted by virtual address into maximal runs that are contiguous in
   // virtual memory, and scan each run's concatenated bytes while tracking which span and

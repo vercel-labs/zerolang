@@ -1,0 +1,111 @@
+; video/webm_mux_write@0.0.0 — linux-x86_64 (zerolang-simd-v1, ZERO STACK!)
+; rdi=frame(frame_len), rsi=frame_len(1..3072), rdx=meta(16B), rcx=out_buf(4096B), r8=out_cap(128..4096) -> rax (113+frame_len or -1)
+; Validate frame_len in [1..3072], out_cap in [128..4096], 113+frame_len <= out_cap
+0000: 48 85 f6                      ; test rsi, rsi
+0003: 0f 84 c6 01 00 00             ; jz ret_err ; -> 0x1cf
+0009: 48 81 fe 00 0c 00 00          ; cmp rsi, 3072
+0010: 0f 87 b9 01 00 00             ; ja ret_err ; -> 0x1cf
+0016: 49 81 f8 80 00 00 00          ; cmp r8, 128
+001d: 0f 82 ac 01 00 00             ; jb ret_err ; -> 0x1cf
+0023: 49 81 f8 00 10 00 00          ; cmp r8, 4096
+002a: 0f 87 9f 01 00 00             ; ja ret_err ; -> 0x1cf
+0030: 48 8d 46 71                   ; lea rax, [rsi+113]
+0034: 4c 39 c0                      ; cmp rax, r8
+0037: 0f 87 92 01 00 00             ; ja ret_err ; -> 0x1cf
+; Load & validate meta: r9=w, r10=h, r11=ts, r8=kf (out_cap no longer needed!)
+003d: 44 8b 0a                      ; mov r9d, dword [rdx] ; w
+0040: 45 85 c9                      ; test r9d, r9d
+0043: 0f 84 86 01 00 00             ; jz ret_err ; -> 0x1cf
+0049: 41 81 f9 ff 3f 00 00          ; cmp r9d, 16383
+0050: 0f 87 79 01 00 00             ; ja ret_err ; -> 0x1cf
+0056: 44 8b 52 04                   ; mov r10d, dword [rdx+4] ; h
+005a: 45 85 d2                      ; test r10d, r10d
+005d: 0f 84 6c 01 00 00             ; jz ret_err ; -> 0x1cf
+0063: 41 81 fa ff 3f 00 00          ; cmp r10d, 16383
+006a: 0f 87 5f 01 00 00             ; ja ret_err ; -> 0x1cf
+0070: 44 8b 5a 08                   ; mov r11d, dword [rdx+8] ; ts
+0074: 44 8b 42 0c                   ; mov r8d, dword [rdx+12] ; kf
+0078: 41 83 f8 01                   ; cmp r8d, 1
+007c: 0f 87 4d 01 00 00             ; ja ret_err ; -> 0x1cf
+; === WRITE 36-BYTE EBML HEADER (0..35) ===
+0082: c7 01 1a 45 df a3             ; mov dword [rcx], 0xa3df451a
+0088: c7 41 04 9f 42 86 81          ; mov dword [rcx+4], 0x8186429f
+008f: c7 41 08 01 42 f7 81          ; mov dword [rcx+8], 0x81f74201
+0096: c7 41 0c 01 42 f2 81          ; mov dword [rcx+12], 0x81f24201
+009d: c7 41 10 04 42 f3 81          ; mov dword [rcx+16], 0x81f34204
+00a4: c7 41 14 08 42 82 84          ; mov dword [rcx+20], 0x84824208
+00ab: c7 41 18 77 65 62 6d          ; mov dword [rcx+24], 0x6d626577
+00b2: c7 41 1c 42 87 81 02          ; mov dword [rcx+28], 0x02818742
+00b9: c7 41 20 42 85 81 02          ; mov dword [rcx+32], 0x02818542
+; === SEGMENT HEADER (36..43): 18 53 80 67 + VINT4_BE(69 + frame_len) ===
+00c0: c7 41 24 18 53 80 67          ; mov dword [rcx+36], 0x67805318
+00c7: 48 8d 56 45                   ; lea rdx, [rsi+69]
+00cb: c6 41 28 10                   ; mov byte [rcx+40], 0x10
+00cf: c6 41 29 00                   ; mov byte [rcx+41], 0x00
+00d3: 88 51 2b                      ; mov byte [rcx+43], dl
+00d6: c1 ea 08                      ; shr edx, 8
+00d9: 88 51 2a                      ; mov byte [rcx+42], dl
+; === INFO (44..55) + TRACKS STATIC PREFIX (56..83) ===
+00dc: c7 41 2c 15 49 a9 66          ; mov dword [rcx+44], 0x66a94915
+00e3: c7 41 30 87 2a d7 b1          ; mov dword [rcx+48], 0xb1d72a87
+00ea: c7 41 34 83 0f 42 40          ; mov dword [rcx+52], 0x40420f83
+00f1: c7 41 38 16 54 ae 6b          ; mov dword [rcx+56], 0x6bae5416
+00f8: c7 41 3c 9d ae 9b d7          ; mov dword [rcx+60], 0xd79bae9d
+00ff: c7 41 40 81 01 73 c5          ; mov dword [rcx+64], 0xc5730181
+0106: c7 41 44 81 01 83 81          ; mov dword [rcx+68], 0x81830181
+010d: c7 41 48 01 86 85 56          ; mov dword [rcx+72], 0x56858601
+0114: c7 41 4c 5f 56 50 38          ; mov dword [rcx+76], 0x3850565f
+011b: c7 41 50 e0 88 b0 82          ; mov dword [rcx+80], 0x82b088e0
+; 84..89: w_hi, w_lo, 0xba, 0x82, h_hi, h_lo
+0122: 44 88 49 55                   ; mov byte [rcx+85], r9b
+0126: 41 c1 e9 08                   ; shr r9d, 8
+012a: 44 88 49 54                   ; mov byte [rcx+84], r9b
+012e: c6 41 56 ba                   ; mov byte [rcx+86], 0xba
+0132: c6 41 57 82                   ; mov byte [rcx+87], 0x82
+0136: 44 88 51 59                   ; mov byte [rcx+89], r10b
+013a: 41 c1 ea 08                   ; shr r10d, 8
+013e: 44 88 51 58                   ; mov byte [rcx+88], r10b
+; === CLUSTER (90..112) ===
+0142: c7 41 5a 1f 43 b6 75          ; mov dword [rcx+90], 0x75b6431f
+0149: 48 8d 56 0f                   ; lea rdx, [rsi+15]
+014d: c6 41 5e 10                   ; mov byte [rcx+94], 0x10
+0151: c6 41 5f 00                   ; mov byte [rcx+95], 0x00
+0155: 88 51 61                      ; mov byte [rcx+97], dl
+0158: c1 ea 08                      ; shr edx, 8
+015b: 88 51 60                      ; mov byte [rcx+96], dl
+; Timestamp e7 84 + ts BE32 (98..103)
+015e: c6 41 62 e7                   ; mov byte [rcx+98], 0xe7
+0162: c6 41 63 84                   ; mov byte [rcx+99], 0x84
+0166: 44 88 59 67                   ; mov byte [rcx+103], r11b
+016a: 41 c1 eb 08                   ; shr r11d, 8
+016e: 44 88 59 66                   ; mov byte [rcx+102], r11b
+0172: 41 c1 eb 08                   ; shr r11d, 8
+0176: 44 88 59 65                   ; mov byte [rcx+101], r11b
+017a: 41 c1 eb 08                   ; shr r11d, 8
+017e: 44 88 59 64                   ; mov byte [rcx+100], r11b
+; SimpleBlock a3 + VINT4_BE(4 + frame_len) + 81 00 00 <kf<<7> (104..112)
+0182: c6 41 68 a3                   ; mov byte [rcx+104], 0xa3
+0186: 48 8d 56 04                   ; lea rdx, [rsi+4]
+018a: c6 41 69 10                   ; mov byte [rcx+105], 0x10
+018e: c6 41 6a 00                   ; mov byte [rcx+106], 0x00
+0192: 88 51 6c                      ; mov byte [rcx+108], dl
+0195: c1 ea 08                      ; shr edx, 8
+0198: 88 51 6b                      ; mov byte [rcx+107], dl
+019b: c6 41 6d 81                   ; mov byte [rcx+109], 0x81
+019f: c6 41 6e 00                   ; mov byte [rcx+110], 0x00
+01a3: c6 41 6f 00                   ; mov byte [rcx+111], 0x00
+01a7: 41 c1 e0 07                   ; shl r8d, 7
+01ab: 44 88 41 70                   ; mov byte [rcx+112], r8b
+; === COPY VP8 FRAME PAYLOAD: i(rdx) = 0..frame_len-1 ===
+01af: 31 d2                         ; xor edx, edx
+01b1: 48 39 f2                      ; cp_lp: cmp rdx, rsi
+01b4: 73 18                         ; jae cp_dn ; -> 0x1ce
+01b6: 48 81 fa 00 0c 00 00          ; cmp rdx, 3072
+01bd: 73 0f                         ; jae cp_dn ; -> 0x1ce
+01bf: 44 0f b6 04 17                ; movzx r8d, byte [rdi+rdx]
+01c4: 44 88 44 11 71                ; mov byte [rcx+rdx+113], r8b
+01c9: 48 ff c2                      ; inc rdx
+01cc: eb e3                         ; jmp cp_lp ; -> 0x1b1
+01ce: c3                            ; cp_dn: ret
+01cf: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
+01d6: c3                            ; ret

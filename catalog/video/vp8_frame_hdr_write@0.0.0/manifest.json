@@ -1,0 +1,292 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "area": "video",
+  "name": "vp8_frame_hdr_write",
+  "version": "0.0.0",
+  "kind": "routine",
+  "arches": {
+    "x86_64": {
+      "id": "video/vp8_frame_hdr_write",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "video/vp8_frame_hdr_write",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:9949ec23f2c073598286ee4dc267d9fdcb9d59fdd356b36e29eabbdc09bdd441",
+        "code_bytes": 247,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "params",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 32
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "out_buf",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 1,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 10
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "rsp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rsi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:30820bf2a707fc96332e3ed9a4d8b86df2c05d55fbad2b27a0538ad6dbe5a014",
+        "tests/public.json": "sha256:b15824ff8bdc64c91e2c461b67803c80587cbedc1ed5b3ef27709dc1beb98d51",
+        "x86_64/code.hex": "sha256:64adf561516b17e9790446cbf3e0380d09170403f2756fef732f1ce05fd18bbd",
+        "x86_64/spec.json": "sha256:96448b618d6418a6db6b0dc932f5dedd1cc5299b4b6559ab0931fc54c072c3b5"
+      },
+      "bundle_digest": "sha256:9a9ce1c322727867ef1fe41f67dc88ab213053fd1ba85e0364c1494dd46a2208",
+      "tests_digest": "sha256:284f810c273de810c1dfa4425b501247570819c13b4cbbbef2870eaf10c38f5a",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, linux-x86_64): status in {-1, 3, 10}, frame_outside(out_buf, 0, 10), exact RFC 6386 s9.1 10-byte keyframe witness (320x240, show=1, part0=100 -> magic 9d 01 2a + tag + dims, status=10), and exact 3-byte inter-frame witness (status=3; 0 loops)."
+    },
+    "arm64": {
+      "id": "video-arm64/vp8_frame_hdr_write",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "video-arm64/vp8_frame_hdr_write",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:04ec90c7493575e25cccb3a07e9bfc1ee695eb5a82050a2b864bd7c32e9338af",
+        "code_bytes": 240,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "params",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 32
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "out_buf",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 1,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 10
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "flags"
+          ],
+          "preserves": [
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x1"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:7ff1f3e6caefe6d8390c96a518a0f054c33bbeb1eed9bd71681e3d4492203283",
+        "arm64/spec.json": "sha256:96448b618d6418a6db6b0dc932f5dedd1cc5299b4b6559ab0931fc54c072c3b5",
+        "intent.md": "sha256:30820bf2a707fc96332e3ed9a4d8b86df2c05d55fbad2b27a0538ad6dbe5a014",
+        "tests/public.json": "sha256:b15824ff8bdc64c91e2c461b67803c80587cbedc1ed5b3ef27709dc1beb98d51"
+      },
+      "bundle_digest": "sha256:92ac8d458705164c2639280668c75062c26b0caa5366bff1f9a7f73a149917a4",
+      "tests_digest": "sha256:284f810c273de810c1dfa4425b501247570819c13b4cbbbef2870eaf10c38f5a",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, linux-aarch64): status in {-1, 3, 10}, frame_outside(out_buf, 0, 10), exact RFC 6386 s9.1 10-byte keyframe witness (320x240, show=1, part0=100 -> magic 9d 01 2a + tag + dims, status=10), and exact 3-byte inter-frame witness (status=3; 0 loops)."
+    },
+    "wasm32": {
+      "id": "video-wasm/vp8_frame_hdr_write",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "video-wasm/vp8_frame_hdr_write",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0b62c938434c19e4b37ffc347e386298a88dc7f72cb79d09de94a02e244f7446",
+        "code_bytes": 381,
+        "export": "vp8_frame_hdr_write",
+        "abi": {
+          "params": [
+            {
+              "name": "params",
+              "type": "i32",
+              "index": 0
+            },
+            {
+              "name": "out_buf",
+              "type": "i32",
+              "index": 1
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "min_pages": 256,
+          "max_pages": 256,
+          "shared": false,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:30820bf2a707fc96332e3ed9a4d8b86df2c05d55fbad2b27a0538ad6dbe5a014",
+        "wasm32/code.hex": "sha256:f94955ddef76a03f29331c7ac99d3dea1ba3fe45359701789f0431cd5534d7f4",
+        "wasm32/spec.json": "sha256:881ea1fbf9c5cb2f72eeb65a8998d536eadccca8d006cea13f6954106f867f9c",
+        "wasm32/tests/public.json": "sha256:631ef94920e5b3a7e74615e378e8152ee45e82c86f6d24e689dc934a3b243ea0"
+      },
+      "bundle_digest": "sha256:f1f3ac9b41309a3d7f4fc6bcfafd6b435184359e2c7e03db47251a66c35a333a",
+      "tests_digest": "sha256:8ffc8d5e51aaed679150f821f844d1b5ad2581a39facd1d28d71c92fcdfcfbce",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32, requires disjoint out_buf/params): status in {-1, 3, 10}, invalid bounds -> -1 + mem_unchanged_all, exact RFC 6386 s9.1 10-byte keyframe witness (320x240, show=1, part0=100 -> magic 9d 01 2a + tag + dims, status=10), and exact 3-byte inter-frame witness (status=3; 0 loops)."
+    }
+  }
+}
