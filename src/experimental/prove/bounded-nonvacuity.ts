@@ -132,13 +132,28 @@ function readScalar(scalars: Readonly<Record<string, bigint>>, name: string): bi
 function readArray(
   arrays: Readonly<Record<string, readonly bigint[]>>,
   name: string,
+  cache?: Map<string, readonly bigint[] | null>,
 ): readonly bigint[] | undefined {
-  if (!Object.prototype.hasOwnProperty.call(arrays, name)) return undefined;
-  const a = arrays[name];
-  if (!Array.isArray(a)) return undefined;
-  for (let i = 0; i < a.length; i++) {
-    if (typeof a[i] !== "bigint") return undefined;
+  if (cache !== undefined && cache.has(name)) {
+    const cached = cache.get(name);
+    return cached === null ? undefined : cached;
   }
+  if (!Object.prototype.hasOwnProperty.call(arrays, name)) {
+    if (cache !== undefined) cache.set(name, null);
+    return undefined;
+  }
+  const a = arrays[name];
+  if (!Array.isArray(a)) {
+    if (cache !== undefined) cache.set(name, null);
+    return undefined;
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (typeof a[i] !== "bigint") {
+      if (cache !== undefined) cache.set(name, null);
+      return undefined;
+    }
+  }
+  if (cache !== undefined) cache.set(name, a);
   return a;
 }
 
@@ -164,6 +179,7 @@ function evalIntExpr(
   witness: BoundedNonVacuityWitness,
   indexEnv: ReadonlyMap<string, bigint>,
   depth: number,
+  validatedArrays: Map<string, readonly bigint[] | null>,
 ): WitnessIntEvalResult {
   if (depth > MAX_EXPR_DEPTH) {
     return { ok: false, code: "nonvacuity-eval-error", detail: "witness expression nesting exceeds depth limit" };
@@ -189,18 +205,18 @@ function evalIntExpr(
       return { ok: true, value: v };
     }
     case "array_len": {
-      const arr = readArray(witness.arrays, expr.arrayName);
+      const arr = readArray(witness.arrays, expr.arrayName, validatedArrays);
       if (arr === undefined) {
         return { ok: false, code: "nonvacuity-missing-array", detail: `missing witness array '${expr.arrayName}'` };
       }
       return { ok: true, value: BigInt(arr.length) };
     }
     case "array_at": {
-      const arr = readArray(witness.arrays, expr.arrayName);
+      const arr = readArray(witness.arrays, expr.arrayName, validatedArrays);
       if (arr === undefined) {
         return { ok: false, code: "nonvacuity-missing-array", detail: `missing witness array '${expr.arrayName}'` };
       }
-      const idxRes = evalIntExpr(expr.index, witness, indexEnv, depth + 1);
+      const idxRes = evalIntExpr(expr.index, witness, indexEnv, depth + 1, validatedArrays);
       if (!idxRes.ok) return idxRes;
       if (idxRes.value < 0n) {
         return {
@@ -219,21 +235,21 @@ function evalIntExpr(
       return { ok: true, value: arr[Number(idxRes.value)]! };
     }
     case "neg": {
-      const a = evalIntExpr(expr.arg, witness, indexEnv, depth + 1);
+      const a = evalIntExpr(expr.arg, witness, indexEnv, depth + 1, validatedArrays);
       if (!a.ok) return a;
       return { ok: true, value: -a.value };
     }
     case "ite": {
-      const c = evalBoolExpr(expr.cond, witness, indexEnv, depth + 1);
+      const c = evalBoolExpr(expr.cond, witness, indexEnv, depth + 1, validatedArrays);
       if (!c.ok) return c;
       return c.value
-        ? evalIntExpr(expr.thenExpr, witness, indexEnv, depth + 1)
-        : evalIntExpr(expr.elseExpr, witness, indexEnv, depth + 1);
+        ? evalIntExpr(expr.thenExpr, witness, indexEnv, depth + 1, validatedArrays)
+        : evalIntExpr(expr.elseExpr, witness, indexEnv, depth + 1, validatedArrays);
     }
     case "bin": {
-      const l = evalIntExpr(expr.lhs, witness, indexEnv, depth + 1);
+      const l = evalIntExpr(expr.lhs, witness, indexEnv, depth + 1, validatedArrays);
       if (!l.ok) return l;
-      const r = evalIntExpr(expr.rhs, witness, indexEnv, depth + 1);
+      const r = evalIntExpr(expr.rhs, witness, indexEnv, depth + 1, validatedArrays);
       if (!r.ok) return r;
       switch (expr.op) {
         case "add":
@@ -278,6 +294,7 @@ function evalBoolExpr(
   witness: BoundedNonVacuityWitness,
   indexEnv: ReadonlyMap<string, bigint>,
   depth: number,
+  validatedArrays: Map<string, readonly bigint[] | null>,
 ): WitnessBoolEvalResult {
   if (depth > MAX_EXPR_DEPTH) {
     return { ok: false, code: "nonvacuity-eval-error", detail: "witness expression nesting exceeds depth limit" };
@@ -286,9 +303,9 @@ function evalBoolExpr(
     case "bool_const":
       return { ok: true, value: expr.value };
     case "cmp": {
-      const l = evalIntExpr(expr.lhs, witness, indexEnv, depth + 1);
+      const l = evalIntExpr(expr.lhs, witness, indexEnv, depth + 1, validatedArrays);
       if (!l.ok) return l;
-      const r = evalIntExpr(expr.rhs, witness, indexEnv, depth + 1);
+      const r = evalIntExpr(expr.rhs, witness, indexEnv, depth + 1, validatedArrays);
       if (!r.ok) return r;
       switch (expr.op) {
         case "eq":
@@ -306,13 +323,13 @@ function evalBoolExpr(
       }
     }
     case "not": {
-      const a = evalBoolExpr(expr.arg, witness, indexEnv, depth + 1);
+      const a = evalBoolExpr(expr.arg, witness, indexEnv, depth + 1, validatedArrays);
       if (!a.ok) return a;
       return { ok: true, value: !a.value };
     }
     case "and": {
       for (let i = 0; i < expr.args.length; i++) {
-        const a = evalBoolExpr(expr.args[i]!, witness, indexEnv, depth + 1);
+        const a = evalBoolExpr(expr.args[i]!, witness, indexEnv, depth + 1, validatedArrays);
         if (!a.ok) return a;
         if (!a.value) return { ok: true, value: false };
       }
@@ -320,17 +337,17 @@ function evalBoolExpr(
     }
     case "or": {
       for (let i = 0; i < expr.args.length; i++) {
-        const a = evalBoolExpr(expr.args[i]!, witness, indexEnv, depth + 1);
+        const a = evalBoolExpr(expr.args[i]!, witness, indexEnv, depth + 1, validatedArrays);
         if (!a.ok) return a;
         if (a.value) return { ok: true, value: true };
       }
       return { ok: true, value: false };
     }
     case "implies": {
-      const ant = evalBoolExpr(expr.antecedent, witness, indexEnv, depth + 1);
+      const ant = evalBoolExpr(expr.antecedent, witness, indexEnv, depth + 1, validatedArrays);
       if (!ant.ok) return ant;
       if (!ant.value) return { ok: true, value: true };
-      return evalBoolExpr(expr.consequent, witness, indexEnv, depth + 1);
+      return evalBoolExpr(expr.consequent, witness, indexEnv, depth + 1, validatedArrays);
     }
   }
 }
@@ -343,7 +360,7 @@ export function evaluateGroundWitnessInt(
   witness: BoundedNonVacuityWitness,
   indexEnv: ReadonlyMap<string, bigint> = new Map<string, bigint>(),
 ): WitnessIntEvalResult {
-  return evalIntExpr(expr, witness, indexEnv, 0);
+  return evalIntExpr(expr, witness, indexEnv, 0, new Map<string, readonly bigint[] | null>());
 }
 
 /**
@@ -354,7 +371,7 @@ export function evaluateGroundWitnessBool(
   witness: BoundedNonVacuityWitness,
   indexEnv: ReadonlyMap<string, bigint> = new Map<string, bigint>(),
 ): WitnessBoolEvalResult {
-  return evalBoolExpr(expr, witness, indexEnv, 0);
+  return evalBoolExpr(expr, witness, indexEnv, 0, new Map<string, readonly bigint[] | null>());
 }
 
 /**
@@ -431,10 +448,11 @@ export function verifyBoundedNonVacuity(
   }
 
   const emptyEnv = new Map<string, bigint>();
+  const validatedArrays = new Map<string, readonly bigint[] | null>();
   const groundPreds = problem.groundPredicates ?? [];
   for (let i = 0; i < groundPreds.length; i++) {
     const gp = groundPreds[i]!;
-    const res = evalBoolExpr(gp.expr, witness, emptyEnv, 0);
+    const res = evalBoolExpr(gp.expr, witness, emptyEnv, 0, validatedArrays);
     if (!res.ok) return res;
     if (!res.value) {
       return {
@@ -451,7 +469,7 @@ export function verifyBoundedNonVacuity(
     const f = problem.boundedForalls[i]!;
     let startBig = 0n;
     if (f.startExpr !== undefined) {
-      const sRes = evalIntExpr(f.startExpr, witness, emptyEnv, 0);
+      const sRes = evalIntExpr(f.startExpr, witness, emptyEnv, 0, validatedArrays);
       if (!sRes.ok) return sRes;
       startBig = sRes.value;
     }
@@ -464,7 +482,7 @@ export function verifyBoundedNonVacuity(
     }
     let endBig: bigint;
     if (f.endExpr !== undefined) {
-      const eRes = evalIntExpr(f.endExpr, witness, emptyEnv, 0);
+      const eRes = evalIntExpr(f.endExpr, witness, emptyEnv, 0, validatedArrays);
       if (!eRes.ok) return eRes;
       endBig = eRes.value;
     } else if (f.boundVar !== undefined) {
@@ -511,7 +529,7 @@ export function verifyBoundedNonVacuity(
       f.elemMin !== undefined || f.elemMax !== undefined || f.elemNotEqual !== undefined || f.predicate === undefined;
     let arr: readonly bigint[] | undefined = undefined;
     if (f.arrayName !== undefined) {
-      arr = readArray(witness.arrays, f.arrayName);
+      arr = readArray(witness.arrays, f.arrayName, validatedArrays);
       if (arr === undefined) {
         return {
           ok: false,
@@ -563,7 +581,7 @@ export function verifyBoundedNonVacuity(
       }
       if (f.predicate !== undefined) {
         loopEnv.set(idxName, jBig);
-        const predRes = evalBoolExpr(f.predicate, witness, loopEnv, 0);
+        const predRes = evalBoolExpr(f.predicate, witness, loopEnv, 0, validatedArrays);
         if (!predRes.ok) return predRes;
         if (!predRes.value) {
           return {

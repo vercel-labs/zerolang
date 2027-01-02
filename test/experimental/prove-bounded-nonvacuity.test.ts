@@ -309,4 +309,45 @@ test("verifyBoundedNonVacuity supports witnesses > 4096, relational array precon
   );
   assert.equal(protoArr.ok, false);
   if (!protoArr.ok) assert.equal(protoArr.code, "nonvacuity-missing-array");
+
+  // 6. Linear-time scaling check: 100,000-element relational sortedness witness (would be O(N^2) if
+  //    each `array_at` rescanned the array) + negative check rejecting non-bigint elements.
+  const largeLen = 100_000;
+  const largeSorted = new Array<bigint>(largeLen);
+  for (let i = 0; i < largeLen; i++) largeSorted[i] = BigInt(i + 1);
+  const largeRelProblem: BoundedNonVacuityProblem = {
+    scalarConstraints: [{ kind: "range", varName: "len", min: 2n, max: BigInt(DEFAULT_NONVACUITY_BOUND_CAP) }],
+    boundedForalls: [
+      {
+        id: "large_strictly_increasing",
+        indexVar: "j",
+        endExpr: { kind: "bin", op: "sub", lhs: { kind: "scalar", name: "len" }, rhs: { kind: "const", value: 1n } },
+        requireNonEmpty: true,
+        predicate: {
+          kind: "cmp",
+          op: "lt",
+          lhs: { kind: "array_at", arrayName: "a", index: { kind: "index", name: "j" } },
+          rhs: {
+            kind: "array_at",
+            arrayName: "a",
+            index: { kind: "bin", op: "add", lhs: { kind: "index", name: "j" }, rhs: { kind: "const", value: 1n } },
+          },
+        },
+      },
+    ],
+  };
+  const largeOk = verifyBoundedNonVacuity(largeRelProblem, {
+    scalars: { len: BigInt(largeLen) },
+    arrays: { a: largeSorted },
+  });
+  assert.equal(largeOk.ok, true);
+  if (largeOk.ok) assert.equal(largeOk.checkedIterations, largeLen - 1);
+
+  const nonBigintArr = [1n, 2 as unknown as bigint, 3n];
+  const rNonBig = verifyBoundedNonVacuity(sortedProblem, {
+    scalars: { len: 3n },
+    arrays: { a: nonBigintArr },
+  });
+  assert.equal(rNonBig.ok, false);
+  if (!rNonBig.ok) assert.equal(rNonBig.code, "nonvacuity-missing-array");
 });
