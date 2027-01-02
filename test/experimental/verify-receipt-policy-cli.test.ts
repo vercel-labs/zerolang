@@ -148,6 +148,9 @@ function buildSealedFunctionalReceipt(
     assumed_callees: null,
     assumption_ledger: (rec.assumption_ledger as ProofAssumptionEntry[] | undefined) ?? null,
     solver_provenance: opts.solverProvenance,
+    secondary_solver: (rec.secondary_solver as string | null | undefined) ?? null,
+    secondary_solver_version: (rec.secondary_solver_version as string | null | undefined) ?? null,
+    crosscheck: (rec.crosscheck as ProofSealPayload["crosscheck"]) ?? null,
   };
   rec.seal = computeProofReceiptSeal(payload, opts.key);
   return JSON.stringify(rec);

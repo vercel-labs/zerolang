@@ -335,10 +335,13 @@
       "files": {
         "intent.md": "sha256:dde789b7d1e0370f4796042ba03c189960938ca110aff5c4db177fd357387a33",
         "wasm32/code.hex": "sha256:78d13f25315da28b31293cf17ac84fab7439e351decf18070ad83adc46d88455",
+        "wasm32/proof.json": "sha256:59e47b7f3956cb7fec91b88ef1c61fe609cb17f6add16d3dcda3f2745145a792",
+        "wasm32/spec.json": "sha256:9ff669c5d827f3310cfc82a838b84c14db991759523a7aee46cafd6d0354c972",
         "wasm32/tests/public.json": "sha256:d87471c3d31b2aa3a47a05f9764dfde614f9e8720f2dd12b35d2b26329f97fe7"
       },
-      "bundle_digest": "sha256:d7fc98781b6e4c8937024c04bb453e6c9ebc8fe36d255caf0f1f17bfcc866709",
-      "tests_digest": "sha256:218f5b9ac41918560f88fa12256551276868424d8f04c9e713958877c6b712a2"
+      "bundle_digest": "sha256:4600072a482b38e2f71f9e92a4edb05a17f8dd501b2ebc0080790adbd33a96f6",
+      "tests_digest": "sha256:218f5b9ac41918560f88fa12256551276868424d8f04c9e713958877c6b712a2",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out/buf): header_bytes in {-1, 0..len}, invalid bounds -> -1 + mem_unchanged_all, exact PLY magic + NUL rejection witness (\"ply\\n\\0\" -> out[8]=0, returns -1), and single-pass scan loop termination."
     }
   }
 }

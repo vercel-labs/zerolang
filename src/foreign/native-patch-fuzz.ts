@@ -82,6 +82,7 @@ const MAX_FUZZ_RO_TOTAL_BYTES = 16 * 1024 * 1024;
 
 type FuzzElfMappedData = {
   readonly codeVa: number;
+  readonly codePrefix: Uint8Array | undefined;
   readonly origCodeBuf: Uint8Array;
   readonly newCodeBuf: Uint8Array;
   readonly roRegions: readonly { readonly va: number; readonly bytes: Uint8Array }[];
@@ -89,6 +90,24 @@ type FuzzElfMappedData = {
 
 function rangesOverlap(aLo: number, aHi: number, bLo: number, bHi: number): boolean {
   return aLo < bHi && bLo < aHi;
+}
+
+function mergeByteSpans(
+  spans: readonly { readonly lo: number; readonly hi: number }[],
+): { readonly lo: number; readonly hi: number }[] {
+  if (spans.length <= 1) return spans.slice();
+  const sorted = spans.slice().sort((a, b) => (a.lo !== b.lo ? a.lo - b.lo : a.hi - b.hi));
+  const out: { lo: number; hi: number }[] = [{ lo: sorted[0]!.lo, hi: sorted[0]!.hi }];
+  for (let i = 1; i < sorted.length; i++) {
+    const cur = sorted[i]!;
+    const last = out[out.length - 1]!;
+    if (cur.lo <= last.hi) {
+      if (cur.hi > last.hi) last.hi = cur.hi;
+    } else {
+      out.push({ lo: cur.lo, hi: cur.hi });
+    }
+  }
+  return out;
 }
 
 function buildFuzzMappedElfData(
@@ -124,11 +143,86 @@ function buildFuzzMappedElfData(
   const codePageLo = Math.floor(symbolVaddr / FUZZ_PAGE_SIZE) * FUZZ_PAGE_SIZE;
   const codePageHi = Math.ceil(symEnd / FUZZ_PAGE_SIZE) * FUZZ_PAGE_SIZE;
 
+  // Refuse if a writable PT_LOAD segment shares the code page `[codePageLo, codePageHi)`.
+  for (let i = 0; i < parsed.loadSegments.length; i++) {
+    const seg = parsed.loadSegments[i] as LoadSegment;
+    if ((seg.flags & 2) !== 0 && rangesOverlap(codePageLo, codePageHi, seg.vaddr, seg.vaddr + Math.max(seg.memSize, seg.fileSize))) {
+      return {
+        ok: false,
+        code: "fuzz-unmapped-elf-data",
+        message: `writable PT_LOAD segment overlaps code page ${formatHexVa(codePageLo)}..${formatHexVa(codePageHi)}`,
+      };
+    }
+  }
+
+  // Restore ALL readable, non-writable ELF bytes preceding the symbol on `[codePageLo, symbolVaddr)`
+  // so pointer arithmetic backwards into earlier code-page bytes reads the real ELF image rather
+  // than synthetic trap padding!
+  const prefixLen = symbolVaddr - codePageLo;
+  let codePrefix: Uint8Array | undefined = undefined;
+  const codePageRestoredSpans: { readonly lo: number; readonly hi: number }[] = [];
+  let hasUnrestoredCodePagePrefix = false;
+  if (prefixLen > 0) {
+    const pfxBuf = new Uint8Array(prefixLen);
+    const pfxCovered: { readonly lo: number; readonly hi: number }[] = [];
+    for (let i = 0; i < parsed.loadSegments.length; i++) {
+      const seg = parsed.loadSegments[i] as LoadSegment;
+      if ((seg.flags & 4) === 0 || (seg.flags & 2) !== 0 || seg.fileSize <= 0) continue;
+      const lo = Math.max(codePageLo, seg.vaddr);
+      const hi = Math.min(symbolVaddr, seg.vaddr + seg.fileSize);
+      if (hi <= lo) continue;
+      const foff = seg.fileOffset + (lo - seg.vaddr);
+      if (foff < 0 || foff + (hi - lo) > elfBytes.length) {
+        return {
+          ok: false,
+          code: "fuzz-unmapped-elf-data",
+          message: "preceding code-page ELF bytes extend past EOF",
+        };
+      }
+      for (let ri = 0; ri < parsed.relocIntervals.length; ri++) {
+        const r = parsed.relocIntervals[ri]!;
+        if (rangesOverlap(lo, hi, r.lo, r.hi)) {
+          return {
+            ok: false,
+            code: "fuzz-unmapped-elf-data",
+            message: `dynamic relocation at ${formatHexVa(r.lo)} overlaps preceding code-page ELF data`,
+          };
+        }
+      }
+      pfxBuf.set(elfBytes.subarray(foff, foff + (hi - lo)), lo - codePageLo);
+      pfxCovered.push({ lo, hi });
+      codePageRestoredSpans.push({ lo, hi });
+    }
+    const mergedPfx = mergeByteSpans(pfxCovered);
+    if (mergedPfx.length !== 1 || mergedPfx[0]!.lo !== codePageLo || mergedPfx[0]!.hi !== symbolVaddr) {
+      hasUnrestoredCodePagePrefix = true;
+    }
+    codePrefix = pfxBuf;
+  }
+
   // Include ALL adjacent read-only ELF bytes immediately following the symbol on the same code page
   // (e.g. literal pools, jump tables, adjacent `.rodata` merged into RX) so PC-relative loads read
   // the real ELF image bytes rather than zero/trap padding!
-  const execSegEndVa = execSeg.vaddr + execSeg.fileSize;
-  const tailEndVa = Math.min(codePageHi, execSegEndVa);
+  let tailEndVa = Math.min(codePageHi, execSeg.vaddr + execSeg.fileSize);
+  const tailChunks: { readonly lo: number; readonly hi: number; readonly foff: number }[] = [];
+  for (let i = 0; i < parsed.loadSegments.length; i++) {
+    const seg = parsed.loadSegments[i] as LoadSegment;
+    if ((seg.flags & 4) === 0 || (seg.flags & 2) !== 0 || seg.fileSize <= 0) continue;
+    const lo = Math.max(symEnd, seg.vaddr);
+    const hi = Math.min(codePageHi, seg.vaddr + seg.fileSize);
+    if (hi <= lo) continue;
+    const foff = seg.fileOffset + (lo - seg.vaddr);
+    if (foff < 0 || foff + (hi - lo) > elfBytes.length) {
+      return {
+        ok: false,
+        code: "fuzz-unmapped-elf-data",
+        message: "adjacent code-page ELF bytes extend past EOF",
+      };
+    }
+    if (hi > tailEndVa) tailEndVa = hi;
+    tailChunks.push({ lo, hi, foff });
+    codePageRestoredSpans.push({ lo, hi });
+  }
   const tailLen = Math.max(0, tailEndVa - symEnd);
   const totalCodeBufLen = symbolSize + tailLen;
   if (totalCodeBufLen > MAX_FUZZ_CODE_BUF_BYTES) {
@@ -136,14 +230,6 @@ function buildFuzzMappedElfData(
       ok: false,
       code: "fuzz-unmapped-elf-data",
       message: `symbol plus adjacent code-page ELF data (${String(totalCodeBufLen)} bytes) exceeds ${String(MAX_FUZZ_CODE_BUF_BYTES)}-byte guest code limit`,
-    };
-  }
-  const tailFileOff = execSeg.fileOffset + (symEnd - execSeg.vaddr);
-  if (tailLen > 0 && (tailFileOff < 0 || tailFileOff + tailLen > elfBytes.length)) {
-    return {
-      ok: false,
-      code: "fuzz-unmapped-elf-data",
-      message: "adjacent code-page ELF bytes extend past EOF",
     };
   }
   for (let i = 0; i < parsed.relocIntervals.length; i++) {
@@ -159,11 +245,18 @@ function buildFuzzMappedElfData(
 
   const origCodeBuf = new Uint8Array(totalCodeBufLen);
   for (let i = 0; i < origBytes.length && i < symbolSize; i++) origCodeBuf[i] = origBytes[i]! & 0xff;
-  if (tailLen > 0) origCodeBuf.set(elfBytes.subarray(tailFileOff, tailFileOff + tailLen), symbolSize);
+  for (let i = 0; i < tailChunks.length; i++) {
+    const tc = tailChunks[i]!;
+    origCodeBuf.set(elfBytes.subarray(tc.foff, tc.foff + (tc.hi - tc.lo)), tc.lo - symbolVaddr);
+  }
 
   const newCodeBuf = new Uint8Array(totalCodeBufLen);
   for (let i = 0; i < newPaddedBytes.length && i < symbolSize; i++) newCodeBuf[i] = newPaddedBytes[i]! & 0xff;
-  if (tailLen > 0) newCodeBuf.set(elfBytes.subarray(tailFileOff, tailFileOff + tailLen), symbolSize);
+  for (let i = 0; i < tailChunks.length; i++) {
+    const tc = tailChunks[i]!;
+    newCodeBuf.set(elfBytes.subarray(tc.foff, tc.foff + (tc.hi - tc.lo)), tc.lo - symbolVaddr);
+  }
+  codePageRestoredSpans.push({ lo: symbolVaddr, hi: symEnd });
 
   // Collect ALL non-writable PT_LOAD pages outside `[codePageLo, codePageHi)` so PC-relative reads
   // into `.rodata` or other read-only/executable ELF pages see the true ELF bytes!
@@ -196,9 +289,7 @@ function buildFuzzMappedElfData(
   rawChunks.sort((a, b) => a.va - b.va);
 
   const roRegions: { readonly va: number; readonly bytes: Uint8Array }[] = [];
-  const mappedRoSpans: { readonly lo: number; readonly hi: number }[] = [
-    { lo: symbolVaddr, hi: tailEndVa },
-  ];
+  const rawMappedRoSpans: { readonly lo: number; readonly hi: number }[] = codePageRestoredSpans.slice();
   let totalRoBytes = 0;
   let roRegionsOverflowed = false;
   let skippedRelocatedRo = false;
@@ -262,9 +353,11 @@ function buildFuzzMappedElfData(
       }
     }
     roRegions.push({ va: grpLo, bytes: buf });
-    mappedRoSpans.push({ lo: grpLo, hi: grpHi });
+    rawMappedRoSpans.push({ lo: grpLo, hi: grpHi });
     totalRoBytes += spanLen;
   }
+
+  const mappedRoSpans = mergeByteSpans(rawMappedRoSpans);
 
   const isVaFullyMappedReadOnly = (lo: number, hi: number): boolean => {
     for (let i = 0; i < mappedRoSpans.length; i++) {
@@ -275,8 +368,8 @@ function buildFuzzMappedElfData(
   };
   const isPageFullyMappedReadOnly = (pageLo: number): boolean => {
     const pageHi = pageLo + FUZZ_PAGE_SIZE;
-    // Refuse if this page overlaps the unmapped pre-symbol prefix `[codePageLo, symbolVaddr)` or any writable/relocated segment.
-    if (symbolVaddr > codePageLo && rangesOverlap(pageLo, pageHi, codePageLo, symbolVaddr)) return false;
+    // Refuse if this page overlaps an unrestored pre-symbol prefix `[codePageLo, symbolVaddr)` or any writable/relocated segment.
+    if (hasUnrestoredCodePagePrefix && rangesOverlap(pageLo, pageHi, codePageLo, symbolVaddr)) return false;
     for (let i = 0; i < parsed.loadSegments.length; i++) {
       const seg = parsed.loadSegments[i] as LoadSegment;
       if ((seg.flags & 2) !== 0 && rangesOverlap(pageLo, pageHi, seg.vaddr, seg.vaddr + Math.max(seg.memSize, seg.fileSize))) {
@@ -295,7 +388,7 @@ function buildFuzzMappedElfData(
   };
 
   // Audit every decoded instruction in BOTH `orig` and `new` so NO PC-relative read can silently
-  // land in unmapped pre-symbol code-page bytes (`[codePageLo, symbolVaddr)`), writable `.data`/`.bss`,
+  // land in unrestored pre-symbol code-page bytes (`[codePageLo, symbolVaddr)`), writable `.data`/`.bss`,
   // relocated slots, or omitted ELF regions!
   const checkCodePcRel = (
     label: string,
@@ -304,8 +397,8 @@ function buildFuzzMappedElfData(
     const dec = decodeForArch(arch, codeArr, symbolSize);
     if (dec.ok === false) {
       // If `orig` has an undecodable instruction AND there is unmapped ELF data that could be read
-      // (pre-symbol bytes on code page, skipped relocated/overflowed RO, or writable segments), fail closed!
-      if (symbolVaddr > codePageLo || roRegionsOverflowed || skippedRelocatedRo) {
+      // (unrestored pre-symbol bytes on code page, skipped relocated/overflowed RO, or writable segments), fail closed!
+      if (hasUnrestoredCodePagePrefix || roRegionsOverflowed || skippedRelocatedRo) {
         return {
           ok: false,
           code: "fuzz-unmapped-elf-data",
@@ -368,6 +461,7 @@ function buildFuzzMappedElfData(
     ok: true,
     data: {
       codeVa: symbolVaddr,
+      codePrefix,
       origCodeBuf,
       newCodeBuf,
       roRegions,
@@ -1061,6 +1155,7 @@ export function runNativePatchFuzz(
     return failEarly(mappedElfRes.code, mappedElfRes.message, codeSpliceSha, subjDigest);
   }
   const fuzzCodeVa = mappedElfRes.data.codeVa;
+  const fuzzCodePrefix = mappedElfRes.data.codePrefix;
   const fuzzRoRegions = mappedElfRes.data.roRegions;
   const origCodeBuf = mappedElfRes.data.origCodeBuf;
   const newCodeBuf = mappedElfRes.data.newCodeBuf;
@@ -1092,6 +1187,7 @@ export function runNativePatchFuzz(
       targetArch: arch.id,
       profileId: profile.id,
       codeVa: fuzzCodeVa,
+      codePrefix: fuzzCodePrefix,
       roRegions: fuzzRoRegions,
       regs,
       collectCoverage: collectCov && !usesEmu,
@@ -1194,6 +1290,7 @@ export function runNativePatchFuzz(
           targetArch: arch.id,
           profileId: profile.id,
           codeVa: fuzzCodeVa,
+          codePrefix: fuzzCodePrefix,
           roRegions: fuzzRoRegions,
           calls: batchRegs,
         });
@@ -1208,6 +1305,7 @@ export function runNativePatchFuzz(
           targetArch: arch.id,
           profileId: profile.id,
           codeVa: fuzzCodeVa,
+          codePrefix: fuzzCodePrefix,
           roRegions: fuzzRoRegions,
           calls: batchRegs,
           collectCoverage: wantCov,

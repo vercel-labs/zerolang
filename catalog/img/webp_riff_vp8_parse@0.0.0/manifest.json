@@ -332,10 +332,13 @@
       "files": {
         "intent.md": "sha256:d1d2d0c41b1388da9f580ca4d672060c38aec8b8613a17c5bd48cf373760799c",
         "wasm32/code.hex": "sha256:1fb1147dbfab7a5ef771523d73be83b5a53e4841c674a0b00ffe48138ec4b6fd",
+        "wasm32/proof.json": "sha256:2dcf67d91cc7b5b6710edb6d7fd7800108d6aca8002f5a1c611b2c9b0644f899",
+        "wasm32/spec.json": "sha256:e8b003d347556e1ae7e657a795dc8d61b5ba4c7beb9e28f1256970cc8b99ef5d",
         "wasm32/tests/public.json": "sha256:17a6e6ba2fe84e285ed1770efb706959a730c95351670ff2738b1a41abc098e5"
       },
-      "bundle_digest": "sha256:7442fd01a95682a9f1c4a9b931272f205ae034c70eaf12492065e600df2e6303",
-      "tests_digest": "sha256:85e982d8fa991466b08b33a5864bd5d42a31b3c17c51e749d99508272bf3a0d4"
+      "bundle_digest": "sha256:d55ae0ab2076361f949f5e4faf7141d6bd0f2691697269fb06a86ec13f32eee3",
+      "tests_digest": "sha256:85e982d8fa991466b08b33a5864bd5d42a31b3c17c51e749d99508272bf3a0d4",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint info_out/in_buf): vp8_data_len in {-1, 0..in_len}, invalid bounds -> -1 + mem_unchanged_all, exact 10-byte raw VP8 keyframe header witness (16x16, show=1 -> info_out={w:16, h:16, hsc:0, vsc:0, ver:0, show:1, part0:0, vp8_off:0, vp8_sz:10}), and termination of zeroing and RIFF chunk-scan loops; RIFF/VP8X/ALPH containers are additionally verified by the concrete test suite."
     }
   }
 }

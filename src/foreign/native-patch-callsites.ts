@@ -62,6 +62,8 @@ const SHN_XINDEX = 0xffff;
 const MAX_CALL_SITES = 240;
 const MAX_ADDRESS_TAKEN_REFS = 32;
 const MAX_RELOC_ENTRIES = 262_144;
+const MAX_ARM64_MAPPING_SYMS_SCAN = 262_144;
+const MAX_ARM64_MAPPING_SYMS_TOTAL = 65_536;
 
 export type Elf64NewSegmentLayout = {
   pageSize: number;
@@ -865,11 +867,201 @@ export function enumerateDirectCallSites(
   };
 
   if (arch.id === "linux-aarch64") {
+    type Arm64MappingSym = { readonly va: number; readonly kind: "x" | "d" };
+    type Arm64MappingReadResult =
+      | { readonly ok: true; readonly bySection: Map<number, Arm64MappingSym[]> }
+      | { readonly ok: false; readonly code: string; readonly message: string };
+    const readArm64MappingSymbols = (
+      meta: { shoff: number; shnum: number; shentsize: number } | null,
+    ): Arm64MappingReadResult => {
+      const bySection = new Map<number, Arm64MappingSym[]>();
+      if (meta === null) return { ok: true, bySection };
+      const SHT_SYMTAB = 2;
+      const SHT_STRTAB = 3;
+      const SHT_SYMTAB_SHNDX = 18;
+      // Pre-index SHT_SYMTAB_SHNDX sections in one O(shnum) pass so many SHT_SYMTAB
+      // headers never trigger quadratic section-header scans.
+      const shndxBySymtab = new Map<number, { readonly off: number; readonly size: number }>();
+      for (let j = 0; j < meta.shnum; j++) {
+        const xp = meta.shoff + j * 64;
+        if (readU32LE(elfBytes, xp + 4) !== SHT_SYMTAB_SHNDX) continue;
+        const link = readU32LE(elfBytes, xp + 40);
+        if (shndxBySymtab.has(link)) continue;
+        const xo = readU64SafeLE(elfBytes, xp + 24);
+        const xs = readU64SafeLE(elfBytes, xp + 32);
+        if (xo !== null && xs !== null && xo >= 0 && xs >= 0 && xo + xs <= elfBytes.length) {
+          shndxBySymtab.set(link, { off: xo, size: xs });
+        }
+      }
+      const seenSymtabs = new Set<string>();
+      const bySectionVa = new Map<number, Map<number, "x" | "d">>();
+      let totalScannedEntries = 0;
+      let totalMappingSyms = 0;
+      for (let i = 0; i < meta.shnum; i++) {
+        const p = meta.shoff + i * 64;
+        if (readU32LE(elfBytes, p + 4) !== SHT_SYMTAB) continue;
+        const symOff = readU64SafeLE(elfBytes, p + 24);
+        const symSize = readU64SafeLE(elfBytes, p + 32);
+        const strLink = readU32LE(elfBytes, p + 40);
+        const symEnt = readU64SafeLE(elfBytes, p + 56);
+        if (symOff === null || symSize === null || symOff < 0 || symSize < 0 || symOff + symSize > elfBytes.length) continue;
+        if (strLink === 0 || strLink >= meta.shnum) continue;
+        const sp = meta.shoff + strLink * 64;
+        if (readU32LE(elfBytes, sp + 4) !== SHT_STRTAB) continue;
+        const strOff = readU64SafeLE(elfBytes, sp + 24);
+        const strSize = readU64SafeLE(elfBytes, sp + 32);
+        if (strOff === null || strSize === null || strOff < 0 || strSize < 0 || strOff + strSize > elfBytes.length) continue;
+        // Dedupe SHT_SYMTAB tables by (offset, size) so many section headers aliasing one
+        // symbol table cannot multiply CPU or heap work.
+        const tableKey = `${String(symOff)}:${String(symSize)}`;
+        if (seenSymtabs.has(tableKey)) continue;
+        seenSymtabs.add(tableKey);
+        const xndx = shndxBySymtab.get(i) ?? null;
+        const xndxOff = xndx !== null ? xndx.off : null;
+        const xndxSize = xndx !== null ? xndx.size : 0;
+        const ent = symEnt !== null && symEnt >= 24 ? symEnt : 24;
+        const count = Math.floor(symSize / ent);
+        totalScannedEntries += count;
+        if (totalScannedEntries > MAX_ARM64_MAPPING_SYMS_SCAN) {
+          return {
+            ok: false,
+            code: "call-site-scan-limit",
+            message: `AArch64 mapping-symbol scan exceeded ${String(MAX_ARM64_MAPPING_SYMS_SCAN)} symbol entries across SHT_SYMTAB sections`,
+          };
+        }
+        for (let k = 0; k < count; k++) {
+          const pos = symOff + k * ent;
+          const stInfo = elfBytes[pos + 4] as number;
+          // AAELF64 mapping symbols are STB_LOCAL (0) and STT_NOTYPE (0).
+          if (stInfo !== 0) continue;
+          const stName = readU32LE(elfBytes, pos);
+          if (stName + 2 >= strSize) continue;
+          const b0 = elfBytes[strOff + stName] as number;
+          if (b0 !== 0x24) continue; // '$'
+          const b1 = elfBytes[strOff + stName + 1] as number;
+          if (b1 !== 0x78 && b1 !== 0x64) continue; // 'x' or 'd'
+          const b2 = elfBytes[strOff + stName + 2] as number;
+          if (b2 !== 0 && b2 !== 0x2e) continue; // NUL or '.'
+          let shndx = readU16LE(elfBytes, pos + 6);
+          if (shndx === SHN_XINDEX) {
+            if (xndxOff === null || (k + 1) * 4 > xndxSize) continue;
+            shndx = readU32LE(elfBytes, xndxOff + k * 4);
+          } else if (shndx === 0 || shndx >= SHN_LORESERVE) {
+            continue;
+          }
+          const stVal = readU64SafeLE(elfBytes, pos + 8);
+          if (stVal === null) continue;
+          totalMappingSyms += 1;
+          if (totalMappingSyms > MAX_ARM64_MAPPING_SYMS_TOTAL) {
+            return {
+              ok: false,
+              code: "call-site-scan-limit",
+              message: `AArch64 mapping-symbol count exceeded ${String(MAX_ARM64_MAPPING_SYMS_TOTAL)} across SHT_SYMTAB sections`,
+            };
+          }
+          let secMap = bySectionVa.get(shndx);
+          if (secMap === undefined) {
+            secMap = new Map<number, "x" | "d">();
+            bySectionVa.set(shndx, secMap);
+          }
+          // If multiple mapping symbols share the exact same VA, keep the last.
+          secMap.set(stVal, b1 === 0x78 ? "x" : "d");
+        }
+      }
+      for (const [shndx, secMap] of bySectionVa) {
+        const sorted: Arm64MappingSym[] = [];
+        for (const [va, kind] of secMap) {
+          sorted.push({ va, kind });
+        }
+        sorted.sort((a, b) => a.va - b.va);
+        bySection.set(shndx, sorted);
+      }
+      return { ok: true, bySection };
+    };
+
+    const arm64MappingKindAt = (maps: readonly Arm64MappingSym[] | null, va: number): "x" | "d" | null => {
+      if (maps === null || maps.length === 0) return null;
+      let lo = 0;
+      let hi = maps.length - 1;
+      let ans = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        if (maps[mid]!.va <= va) {
+          ans = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      return ans >= 0 ? maps[ans]!.kind : null;
+    };
+
+    const classifyArm64Word = (
+      w: number,
+      pc: number,
+    ): {
+      readonly kind: "b" | "bl" | "cond" | "indirect-br" | "terminate" | "other";
+      readonly target: number | null;
+      readonly fallsThrough: boolean;
+    } => {
+      if (((w & 0xfc000000) >>> 0) === 0x14000000) {
+        return { kind: "b", target: pc + signExtendBits(w & 0x03ffffff, 26) * 4, fallsThrough: false };
+      }
+      if (((w & 0xfc000000) >>> 0) === 0x94000000) {
+        return { kind: "bl", target: pc + signExtendBits(w & 0x03ffffff, 26) * 4, fallsThrough: true };
+      }
+      if (((w & 0xff000000) >>> 0) === 0x54000000 || ((w & 0x7e000000) >>> 0) === 0x34000000) {
+        return { kind: "cond", target: pc + signExtendBits((w >>> 5) & 0x7ffff, 19) * 4, fallsThrough: true };
+      }
+      if (((w & 0x7e000000) >>> 0) === 0x36000000) {
+        return { kind: "cond", target: pc + signExtendBits((w >>> 5) & 0x3fff, 14) * 4, fallsThrough: true };
+      }
+      if (((w & 0xfe000000) >>> 0) === 0xd6000000) {
+        const opc = (w >>> 21) & 0xf;
+        if (opc === 0 || opc === 8) {
+          return { kind: "indirect-br", target: null, fallsThrough: false };
+        }
+        if (opc === 2 || opc === 4 || opc === 5) {
+          return { kind: "terminate", target: null, fallsThrough: false };
+        }
+      }
+      if (
+        ((w & 0xffe0001f) >>> 0) === 0xd4200000 || // BRK
+        ((w & 0xffe0001f) >>> 0) === 0xd4400000 || // HLT
+        ((w & 0xffff0000) >>> 0) === 0x00000000    // UDF
+      ) {
+        return { kind: "terminate", target: null, fallsThrough: false };
+      }
+      return { kind: "other", target: null, fallsThrough: true };
+    };
+
+    const recordArm64LiteralTargets = (w: number, pc: number, outSet: Set<number>): void => {
+      if (((w & 0x3b000000) >>> 0) !== 0x18000000) return;
+      const v = (w >>> 26) & 1;
+      const opc = (w >>> 30) & 3;
+      const words = v === 1 && opc === 2 ? 4 : opc === 1 ? 2 : v === 0 && opc === 3 ? 0 : 1;
+      if (words === 0) return;
+      const base = pc + signExtendBits((w >>> 5) & 0x7ffff, 19) * 4;
+      for (let wi = 0; wi < words; wi++) {
+        outSet.add(base + wi * 4);
+      }
+    };
+
     // Only scan verified executable code ranges (SHF_ALLOC | SHF_EXECINSTR sections inside
     // executable PT_LOAD segments when section headers exist), NEVER read-only data sections
     // (`.rodata`, `.eh_frame`, ELF headers) merged into an RX PT_LOAD segment!
-    const execCodeRanges: { readonly vaddr: number; readonly fileOffset: number; readonly size: number }[] = [];
+    const execCodeRanges: {
+      readonly vaddr: number;
+      readonly fileOffset: number;
+      readonly size: number;
+      readonly shndx: number | null;
+    }[] = [];
     const secMeta = readSectionTableMeta(elfBytes);
+    const mappingRes = readArm64MappingSymbols(secMeta);
+    if (mappingRes.ok === false) {
+      return { ok: false, code: mappingRes.code, message: mappingRes.message };
+    }
+    const mappingBySection = mappingRes.bySection;
     if (secMeta !== null) {
       for (let i = 0; i < secMeta.shnum; i++) {
         const p = secMeta.shoff + i * 64;
@@ -890,7 +1082,7 @@ export function enumerateDirectCallSites(
           if (shAddr >= seg.vaddr && shAddr + shSize <= seg.vaddr + seg.fileSize) {
             const mappedOff = seg.fileOffset + (shAddr - seg.vaddr);
             if (mappedOff === shOff) {
-              execCodeRanges.push({ vaddr: shAddr, fileOffset: shOff, size: shSize });
+              execCodeRanges.push({ vaddr: shAddr, fileOffset: shOff, size: shSize, shndx: i });
             }
             break;
           }
@@ -903,95 +1095,248 @@ export function enumerateDirectCallSites(
         if (seg.fileOffset < 0 || seg.fileOffset + seg.fileSize > elfBytes.length) {
           return { ok: false, code: "call-site-scan-truncated", message: `executable PT_LOAD #${String(si)} exceeds file size` };
         }
-        execCodeRanges.push({ vaddr: seg.vaddr, fileOffset: seg.fileOffset, size: seg.fileSize });
+        execCodeRanges.push({ vaddr: seg.vaddr, fileOffset: seg.fileOffset, size: seg.fileSize, shndx: null });
       }
     }
 
-    const inExecCodeRange = (va: number, size: number): { readonly fileOffset: number } | null => {
+    const inExecCodeRange = (
+      va: number,
+      size: number,
+    ): { readonly fileOffset: number; readonly shndx: number | null } | null => {
       for (let r = 0; r < execCodeRanges.length; r++) {
         const er = execCodeRanges[r]!;
         if (va >= er.vaddr && va + size <= er.vaddr + er.size) {
-          return { fileOffset: er.fileOffset + (va - er.vaddr) };
+          return { fileOffset: er.fileOffset + (va - er.vaddr), shndx: er.shndx };
         }
       }
       return null;
     };
 
-    const armExecSyms: { readonly sym: ElfSymbolEntry; readonly fileOffset: number }[] = [];
+    const rawArmExecSyms: {
+      readonly sym: ElfSymbolEntry;
+      readonly fileOffset: number;
+      readonly shndx: number | null;
+    }[] = [];
     for (let i = 0; i < parsed.symbols.length; i++) {
       const s = parsed.symbols[i] as ElfSymbolEntry;
       if (s.vaddr === targetVa || s.size <= 0) continue;
       const mapped = inExecCodeRange(s.vaddr, s.size);
       if (mapped !== null) {
-        armExecSyms.push({ sym: s, fileOffset: mapped.fileOffset });
+        rawArmExecSyms.push({ sym: s, fileOffset: mapped.fileOffset, shndx: mapped.shndx });
       }
     }
-    armExecSyms.sort((a, b) => a.sym.vaddr - b.sym.vaddr);
+    rawArmExecSyms.sort((a, b) => a.sym.vaddr - b.sym.vaddr);
 
     const armCovered: { start: number; end: number }[] = [{ start: targetVa, end: targetEnd }];
     const seenArmSpan = new Set<string>();
+    const armExecSyms: {
+      readonly sym: ElfSymbolEntry;
+      readonly fileOffset: number;
+      readonly shndx: number | null;
+    }[] = [];
     let scannedBytes = 0;
 
-    for (let i = 0; i < armExecSyms.length; i++) {
-      const e = armExecSyms[i]!;
+    for (let i = 0; i < rawArmExecSyms.length; i++) {
+      const e = rawArmExecSyms[i]!;
       const s = e.sym;
       const key = String(s.vaddr) + ":" + String(e.fileOffset) + ":" + String(s.size);
       if (seenArmSpan.has(key)) continue;
       seenArmSpan.add(key);
-      armCovered.push({ start: s.vaddr, end: s.vaddr + s.size });
-
+      if ((s.vaddr & 3) !== 0) {
+        return {
+          ok: false,
+          code: "call-site-unaligned-arm64",
+          message: `AArch64 function symbol "${s.name}" at ${formatHexVa(s.vaddr)} is not 4-byte aligned`,
+        };
+      }
       scannedBytes += s.size;
       if (scannedBytes > MAX_SIBLING_SCAN_BYTES) {
         return { ok: false, code: "call-site-scan-limit", message: `call-site scan exceeded ${String(MAX_SIBLING_SCAN_BYTES)} bytes` };
       }
+      armCovered.push({ start: s.vaddr, end: s.vaddr + s.size });
+      armExecSyms.push(e);
+    }
 
-      const startMis = s.vaddr & 3;
-      const firstOff = startMis === 0 ? 0 : 4 - startMis;
-      for (let off = firstOff; off + 4 <= s.size; off += 4) {
-        const pc = s.vaddr + off;
-        if (pc >= targetVa && pc < targetEnd) continue;
-        const foff = e.fileOffset + off;
-        const w = readU32LE(elfBytes, foff);
-        const isBl = ((w & 0xfc000000) >>> 0) === 0x94000000;
-        const isB = ((w & 0xfc000000) >>> 0) === 0x14000000;
-        if (isBl || isB) {
-          const dest = pc + signExtendBits(w & 0x03ffffff, 26) * 4;
-          if (dest === targetVa) {
-            const exp = [
-              elfBytes[foff] as number,
-              elfBytes[foff + 1] as number,
-              elfBytes[foff + 2] as number,
-              elfBytes[foff + 3] as number,
-            ];
-            const reg = registerSite(isBl ? "bl" : "b", pc, foff, 4, exp);
-            if (reg.ok === false) return reg;
+    // Decode ONLY reachable AArch64 instructions starting from each function entry (and honor
+    // ELF `$x`/`$d` mapping symbols when present) so inline literal pools inside `STT_FUNC`
+    // spans are skipped as data and never rewritten as branch/call sites!
+    const visitedPerSym: Uint8Array[] = [];
+    const sawIndirectBr = new Uint8Array(armExecSyms.length);
+    const literalDataVas = new Set<number>();
+    const workSym: number[] = [];
+    const workOff: number[] = [];
+
+    for (let i = 0; i < armExecSyms.length; i++) {
+      visitedPerSym.push(new Uint8Array(Math.floor(armExecSyms[i]!.sym.size / 4)));
+    }
+
+    const findSymContaining = (va: number): number => {
+      let lo = 0;
+      let hi = armExecSyms.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        const s = armExecSyms[mid]!.sym;
+        if (va < s.vaddr) {
+          hi = mid - 1;
+        } else if (va >= s.vaddr + s.size) {
+          lo = mid + 1;
+        } else {
+          return mid;
+        }
+      }
+      return -1;
+    };
+
+    const enqueueWord = (
+      symIdx: number,
+      off: number,
+      isEntry: boolean,
+    ): { ok: true } | { ok: false; code: string; message: string } => {
+      const e = armExecSyms[symIdx]!;
+      const s = e.sym;
+      if (off < 0 || off + 4 > s.size || (off & 3) !== 0) return { ok: true };
+      const pc = s.vaddr + off;
+      if (pc >= targetVa && pc < targetEnd) return { ok: true };
+      const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
+      const mapKind = arm64MappingKindAt(secMaps, pc);
+      if (mapKind === "d") {
+        if (isEntry) return { ok: true };
+        return {
+          ok: false,
+          code: "call-site-ambiguous-data-exec",
+          message: `reachable AArch64 control flow inside "${s.name}" enters $d data region at ${formatHexVa(pc)}`,
+        };
+      }
+      const vis = visitedPerSym[symIdx]!;
+      const wordIdx = off >>> 2;
+      if (vis[wordIdx] === 0) {
+        vis[wordIdx] = 1;
+        workSym.push(symIdx);
+        workOff.push(off);
+      }
+      return { ok: true };
+    };
+
+    for (let i = 0; i < armExecSyms.length; i++) {
+      const enq = enqueueWord(i, 0, true);
+      if (enq.ok === false) return enq;
+    }
+
+    let head = 0;
+    while (head < workSym.length) {
+      const symIdx = workSym[head]!;
+      const off = workOff[head]!;
+      head++;
+      const e = armExecSyms[symIdx]!;
+      const s = e.sym;
+      const pc = s.vaddr + off;
+      if (pc >= targetVa && pc < targetEnd) continue;
+      const foff = e.fileOffset + off;
+      const w = readU32LE(elfBytes, foff);
+      recordArm64LiteralTargets(w, pc, literalDataVas);
+      const cls = classifyArm64Word(w, pc);
+      if (cls.kind === "b" || cls.kind === "bl") {
+        if (cls.target === targetVa) {
+          const exp = [
+            elfBytes[foff] as number,
+            elfBytes[foff + 1] as number,
+            elfBytes[foff + 2] as number,
+            elfBytes[foff + 3] as number,
+          ];
+          const reg = registerSite(cls.kind, pc, foff, 4, exp);
+          if (reg.ok === false) return reg;
+        } else if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
+          const dstIdx = findSymContaining(cls.target);
+          if (dstIdx >= 0) {
+            const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, false);
+            if (enq.ok === false) return enq;
           }
-          continue;
         }
-        // Fail closed on non-retargetable AArch64 conditional branches targeting `targetVa`
-        // (`b.cond`, `cbz`/`cbnz`, `tbz`/`tbnz`).
-        let condDest: number | null = null;
-        if (((w & 0xff000010) >>> 0) === 0x54000000 || ((w & 0x7e000000) >>> 0) === 0x34000000) {
-          condDest = pc + signExtendBits((w >>> 5) & 0x7ffff, 19) * 4;
-        } else if (((w & 0x7e000000) >>> 0) === 0x36000000) {
-          condDest = pc + signExtendBits((w >>> 5) & 0x3fff, 14) * 4;
-        }
-        if (condDest === targetVa) {
+      } else if (cls.kind === "cond") {
+        if (cls.target === targetVa) {
           return {
             ok: false,
             code: "call-site-short-branch-unsupported",
             message: `AArch64 conditional branch at ${formatHexVa(pc)} targets ${formatHexVa(targetVa)} and cannot be retargeted to new segment`,
           };
         }
+        if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
+          const dstIdx = findSymContaining(cls.target);
+          if (dstIdx >= 0) {
+            const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, false);
+            if (enq.ok === false) return enq;
+          }
+        }
+      } else if (cls.kind === "indirect-br") {
+        sawIndirectBr[symIdx] = 1;
+      }
+      if (cls.fallsThrough && off + 8 <= s.size) {
+        const enq = enqueueWord(symIdx, off + 4, false);
+        if (enq.ok === false) return enq;
+      }
+    }
+
+    // For every function symbol:
+    //   - If `$x`/`$d` mapping symbols cover the function, scan unvisited `$x` words as proven
+    //     code (catching switch-table targets and exception landing pads even without an indirect
+    //     `br`) while skipping `$d` words and `ldr (literal)` targets as proven data.
+    //   - Otherwise, if the function executed an indirect `br` without `$x`/`$d` mapping symbols,
+    //     fail closed if any unvisited non-literal word looks like a branch to `targetVa`,
+    //     because we cannot prove whether it is a jump-table target block or inline data.
+    for (let i = 0; i < armExecSyms.length; i++) {
+      const e = armExecSyms[i]!;
+      const s = e.sym;
+      const vis = visitedPerSym[i]!;
+      const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
+      const hasMapsForSym = secMaps !== null && arm64MappingKindAt(secMaps, s.vaddr) !== null;
+      if (!hasMapsForSym && sawIndirectBr[i] === 0) continue;
+      for (let off = 0; off + 4 <= s.size; off += 4) {
+        if (vis[off >>> 2] !== 0) continue;
+        const pc = s.vaddr + off;
+        if (pc >= targetVa && pc < targetEnd) continue;
+        const foff = e.fileOffset + off;
+        const w = readU32LE(elfBytes, foff);
+        if (hasMapsForSym) {
+          if (arm64MappingKindAt(secMaps, pc) !== "x" || literalDataVas.has(pc)) continue;
+          const cls = classifyArm64Word(w, pc);
+          if ((cls.kind === "b" || cls.kind === "bl") && cls.target === targetVa) {
+            const exp = [
+              elfBytes[foff] as number,
+              elfBytes[foff + 1] as number,
+              elfBytes[foff + 2] as number,
+              elfBytes[foff + 3] as number,
+            ];
+            const reg = registerSite(cls.kind, pc, foff, 4, exp);
+            if (reg.ok === false) return reg;
+          } else if (cls.kind === "cond" && cls.target === targetVa) {
+            return {
+              ok: false,
+              code: "call-site-short-branch-unsupported",
+              message: `AArch64 conditional branch at ${formatHexVa(pc)} targets ${formatHexVa(targetVa)} and cannot be retargeted to new segment`,
+            };
+          }
+        } else {
+          if (literalDataVas.has(pc)) continue;
+          const cls = classifyArm64Word(w, pc);
+          if ((cls.kind === "b" || cls.kind === "bl" || cls.kind === "cond") && cls.target === targetVa) {
+            return {
+              ok: false,
+              code: "call-site-ambiguous-indirect-cfg",
+              message: `AArch64 function "${s.name}" contains an indirect branch without $x/$d mapping symbols, leaving potential call site at ${formatHexVa(pc)} ambiguous`,
+            };
+          }
+        }
       }
     }
 
     // Fail closed if any unsymbolized gap inside executable code sections contains a branch/call
-    // targeting `targetVa` (never blindly patch an unsymbolized word or inline literal pool!).
+    // targeting `targetVa` (skipping words explicitly proven to be data by `$d` mapping symbols
+    // or reachable `ldr (literal)` targets).
     armCovered.sort((a, b) => a.start - b.start);
     for (let r = 0; r < execCodeRanges.length; r++) {
       const er = execCodeRanges[r]!;
       const erEnd = er.vaddr + er.size;
+      const erMaps = er.shndx !== null ? (mappingBySection.get(er.shndx) ?? null) : null;
       let cursor = er.vaddr;
       const scanArmGap = (gStart: number, gEnd: number): { ok: true } | { ok: false; code: string; message: string } => {
         const gSize = gEnd - gStart;
@@ -1005,16 +1350,10 @@ export function enumerateDirectCallSites(
         const baseFoff = er.fileOffset + (gStart - er.vaddr);
         for (let k = firstOff; k + 4 <= gSize; k += 4) {
           const pc = gStart + k;
+          if (arm64MappingKindAt(erMaps, pc) === "d" || literalDataVas.has(pc)) continue;
           const w = readU32LE(elfBytes, baseFoff + k);
-          let dest: number | null = null;
-          if (((w & 0x7c000000) >>> 0) === 0x14000000) {
-            dest = pc + signExtendBits(w & 0x03ffffff, 26) * 4;
-          } else if (((w & 0xff000010) >>> 0) === 0x54000000 || ((w & 0x7e000000) >>> 0) === 0x34000000) {
-            dest = pc + signExtendBits((w >>> 5) & 0x7ffff, 19) * 4;
-          } else if (((w & 0x7e000000) >>> 0) === 0x36000000) {
-            dest = pc + signExtendBits((w >>> 5) & 0x3fff, 14) * 4;
-          }
-          if (dest === targetVa) {
+          const cls = classifyArm64Word(w, pc);
+          if ((cls.kind === "b" || cls.kind === "bl" || cls.kind === "cond") && cls.target === targetVa) {
             return {
               ok: false,
               code: "call-site-unsymbolized-caller",

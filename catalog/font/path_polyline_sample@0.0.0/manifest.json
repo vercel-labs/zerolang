@@ -362,10 +362,13 @@
       "files": {
         "intent.md": "sha256:c6b34f40ae414ce6bcdf684a63f7f00c94aaf0182a718338d9f451299edaae85",
         "wasm32/code.hex": "sha256:1c3197cec38250e7a46efded6277207fb9246515ac4480dc299e027592c14873",
+        "wasm32/proof.json": "sha256:f02ee42a59a42f9ab82ed72dd26677f84e3e68ae873c8df1ad20213ba84c59e9",
+        "wasm32/spec.json": "sha256:9bb5d9954b233bad5b396abbb0046c76ca9ee05d294b223ee9115511f0c3a162",
         "wasm32/tests/public.json": "sha256:6f3724ac859c84facacf5ad726af64e1bfe0c81e3e52b2b94d55bb67042c9ca2"
       },
-      "bundle_digest": "sha256:522da70aa865e0a26ea62245d8822f23887051c11bb6e0b8345ff0a423407ae4",
-      "tests_digest": "sha256:122c8830f2b2d235c8757a82896d5964b8f846ca72d1a9542feb9868e05d4a6a"
+      "bundle_digest": "sha256:831378912a6d7013fc08fb9ed063e51c901c97ca1f28dfead3879553f2d92d29",
+      "tests_digest": "sha256:122c8830f2b2d235c8757a82896d5964b8f846ca72d1a9542feb9868e05d4a6a",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out/pts): status in {-1, 0, 1}, invalid bounds -> -1 + mem_unchanged_all, exact 2-point clamped polyline witness ([(10,20),(10,20)] -> out=[10,20,16384,0], status=0), and segment/isqrt64 loop termination."
     }
   }
 }

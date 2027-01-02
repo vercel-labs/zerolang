@@ -226,10 +226,12 @@
       "files": {
         "intent.md": "sha256:fe4349b8a3c4faaa3f46a426366e0fe52f12c299a60ec7dc395346e14a27aa37",
         "wasm32/code.hex": "sha256:080c74390ec2378dd3d7a9d8273782a3876b08c9faa5a243713505894ff48ee3",
+        "wasm32/spec.json": "sha256:0b606ab2236d39dc5e3c428916793189819272271d1b59df78d69e9271394efc",
         "wasm32/tests/public.json": "sha256:3a0016306848562e6da1f590d1fa43dba081cda3e8bea3f4b832be988ac0664c"
       },
-      "bundle_digest": "sha256:87a4f581ddb2c29a0db4365f57c9e177888e837101874a27d3b163b34d894057",
-      "tests_digest": "sha256:58dba7f98957cfb79f909b5880a7ac0dba7600a08a422de657150d30ab2acbe2"
+      "bundle_digest": "sha256:147fb74ba02c37f5b98bf459e7bef9c2cea545e5cb7a71b7db2eff9032be39bf",
+      "tests_digest": "sha256:58dba7f98957cfb79f909b5880a7ac0dba7600a08a422de657150d30ab2acbe2",
+      "proof_notes": "Proved live in Z3 5.4.1 (BV, wasm32): mem_unchanged_all, universal range iso_weekday in 1..7 for all 64-bit signed day offsets, and exact epoch/pre-epoch witnesses (0->4 Thu, 3->7 Sun, 4->1 Mon, -1->3 Wed; 0 loops)."
     }
   }
 }

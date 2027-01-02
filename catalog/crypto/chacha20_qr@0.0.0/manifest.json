@@ -247,10 +247,12 @@
       "files": {
         "intent.md": "sha256:732868c695d66c5f0da814330cd10125a9cb67a2853780d7f99062fdaa939a30",
         "wasm32/code.hex": "sha256:e07b00e166e28aa60dbe9b8664172ee15c62f3d175395231733f7658ab598308",
+        "wasm32/spec.json": "sha256:6a9542dd4c0c941833280e4969dafac420a80edb3231e323e3bc8f96df1d8479",
         "wasm32/tests/public.json": "sha256:0e04f09515f7761c21d9785d2e86ec7de6c607a8d8d9dc2542fb5462655f8e51"
       },
-      "bundle_digest": "sha256:6084dcf077d454ea01a1bd52cc48a3666f20eb1e8506becad23f810e7c75fee7",
-      "tests_digest": "sha256:c1e7d84d2d4880b8653e660b60341e19997048215255867d49fcc92ffb96f7f9"
+      "bundle_digest": "sha256:f61b051637e7a631254c9eb3a1e30b7128401cbb785df2fae383cd1b2c89cf26",
+      "tests_digest": "sha256:c1e7d84d2d4880b8653e660b60341e19997048215255867d49fcc92ffb96f7f9",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32): OOB guard (state > 65520 -> -1 + mem_unchanged_all), in-bounds ok==0 + frame_outside(state, 0, 16), exact RFC 8439 Section 2.1.1 128-bit quarter-round vector (all 4 words and rotations 16/12/8/7), zero-state identity, and universal symbolic 2^32 family (a,0,0,0) -> a2 == a + rotl32(a, 28) (0 loops)."
     }
   }
 }
