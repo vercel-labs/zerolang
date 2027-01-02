@@ -1115,6 +1115,188 @@ test("Relaxed-SIMD FP ops (relaxed_min/max and relaxed_trunc_*) prove parameter-
     assert.equal(refRes.ok, false);
     if (!refRes.ok) assert.equal(refRes.code, "prove-unmodeled-insn");
   }
+
+  // Security Review regression: opposite-ordered zero lanes a = [-0.0, +0.0, 1.0, 1.0],
+  // b = [+0.0, -0.0, 2.0, 2.0]. Under a single site-level operand-order bit, both x86_order
+  // ([+0.0, -0.0]) and pminmax ([-0.0, +0.0]) yield `lane0_bits ^ lane1_bits == 0x80000000`,
+  // missing IEEE `fmin` (`[-0.0, -0.0]`, xor == 0). With independent per-lane choices:
+  // (a) asserting `r == 0x80000000` MUST be REFUTED, and
+  // (b) a weak spec MUST be flagged with `prove-relaxed-divergence`.
+  const oppZeroF32 = buildWasm({
+    memory: { min: 1, max: 1, exportName: "memory" },
+    funcs: [
+      {
+        name: "f",
+        params: [T_F32, T_F32], // a0 = -0.0, b0 = +0.0
+        results: [T_I32],
+        locals: [[1, T_V128]], // local2 = result v128
+        body: [
+          // vecA = [a0, b0, 1.0, 1.0]
+          0x43, 0x00, 0x00, 0x80, 0x3f, 0xfd, 0x13, // f32x4.splat(1.0)
+          0x20, 0x00, 0xfd, 0x20, 0x00,             // f32x4.replace_lane 0 (a0)
+          0x20, 0x01, 0xfd, 0x20, 0x01,             // f32x4.replace_lane 1 (b0)
+          // vecB = [b0, a0, 2.0, 2.0]
+          0x43, 0x00, 0x00, 0x00, 0x40, 0xfd, 0x13, // f32x4.splat(2.0)
+          0x20, 0x01, 0xfd, 0x20, 0x00,             // f32x4.replace_lane 0 (b0)
+          0x20, 0x00, 0xfd, 0x20, 0x01,             // f32x4.replace_lane 1 (a0)
+          // r = f32x4.relaxed_min(vecA, vecB)
+          0xfd, ...uleb(0x10d),
+          0x22, 0x02,                               // local.tee 2
+          0xfd, 0x1f, 0x00, 0xbc,                   // i32.reinterpret_f32(extract_lane 0)
+          0x20, 0x02, 0xfd, 0x1f, 0x01, 0xbc,       // i32.reinterpret_f32(extract_lane 1)
+          0x73,                                     // i32.xor
+        ],
+      },
+    ],
+  });
+  const oppZeroRefuted = runProveWasm(
+    "wasm32",
+    oppZeroF32,
+    "f",
+    {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a0", kind: "float", sort: "f32" },
+        { name: "b0", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [
+        { op: "fp_bit_eq", a: { op: "param", name: "a0" }, b: { op: "lit", sort: "f32", v: "0x80000000" } }, // -0.0
+        { op: "fp_bit_eq", a: { op: "param", name: "b0" }, b: { op: "lit", sort: "f32", v: "0x00000000" } }, // +0.0
+      ],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 0x80000000 } }],
+    },
+    null,
+    ["--wasm-features", "relaxed-simd", "--fp-model", "ieee"],
+  );
+  assert.equal(oppZeroRefuted.status, 1, oppZeroRefuted.raw);
+  assert.equal(oppZeroRefuted.json.verdict, "REFUTED");
+
+  const oppZeroDiv = runProveWasm(
+    "wasm32",
+    oppZeroF32,
+    "f",
+    {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a0", kind: "float", sort: "f32" },
+        { name: "b0", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [
+        { op: "fp_bit_eq", a: { op: "param", name: "a0" }, b: { op: "lit", sort: "f32", v: "0x80000000" } }, // -0.0
+        { op: "fp_bit_eq", a: { op: "param", name: "b0" }, b: { op: "lit", sort: "f32", v: "0x00000000" } }, // +0.0
+      ],
+      ensures: [
+        {
+          op: "or",
+          args: [
+            { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 0 } },
+            { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 0x80000000 } },
+          ],
+        },
+      ],
+    },
+    null,
+    ["--wasm-features", "relaxed-simd", "--fp-model", "ieee"],
+  );
+  assert.equal(oppZeroDiv.status, 1, oppZeroDiv.raw);
+  assert.equal(oppZeroDiv.json.code, "prove-relaxed-divergence");
+  assert.equal(oppZeroDiv.json.relaxed_divergence?.status, "divergent");
+
+  // Same opposite-ordered zero-lane regression for f64x2.relaxed_max: [-0.0, +0.0] vs [+0.0, -0.0]
+  const oppZeroF64 = buildWasm({
+    memory: { min: 1, max: 1, exportName: "memory" },
+    funcs: [
+      {
+        name: "f",
+        params: [T_F64, T_F64],
+        results: [T_I64],
+        locals: [[1, T_V128]],
+        body: [
+          0x20, 0x00, 0xfd, 0x14, 0x20, 0x01, 0xfd, 0x22, 0x01, // [a0, b0]
+          0x20, 0x01, 0xfd, 0x14, 0x20, 0x00, 0xfd, 0x22, 0x01, // [b0, a0]
+          0xfd, ...uleb(0x110),                                 // f64x2.relaxed_max
+          0x22, 0x02,
+          0xfd, 0x21, 0x00, 0xbd,                               // i64.reinterpret_f64(lane 0)
+          0x20, 0x02, 0xfd, 0x21, 0x01, 0xbd,                   // i64.reinterpret_f64(lane 1)
+          0x85,                                                 // i64.xor
+        ],
+      },
+    ],
+  });
+  const oppZeroF64Refuted = runProveWasm(
+    "wasm32",
+    oppZeroF64,
+    "f",
+    {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a0", kind: "float", sort: "f64" },
+        { name: "b0", kind: "float", sort: "f64" },
+      ],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [
+        { op: "fp_bit_eq", a: { op: "param", name: "a0" }, b: { op: "lit", sort: "f64", v: "0x8000000000000000" } }, // -0.0
+        { op: "fp_bit_eq", a: { op: "param", name: "b0" }, b: { op: "lit", sort: "f64", v: "0x0000000000000000" } }, // +0.0
+      ],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: "0x8000000000000000" } }],
+    },
+    null,
+    ["--wasm-features", "relaxed-simd", "--fp-model", "ieee"],
+  );
+  assert.equal(oppZeroF64Refuted.status, 1, oppZeroF64Refuted.raw);
+  assert.equal(oppZeroF64Refuted.json.verdict, "REFUTED");
+
+  // Opposite-ordered NaN lanes: a = [NaN, 1.0, 1.0, 1.0], b = [1.0, NaN, 2.0, 2.0]
+  // ARM fminnm returns [1.0, 1.0] (neither NaN -> xor == 0), so asserting exactly one lane is NaN MUST be REFUTED!
+  const oppNanF32 = buildWasm({
+    memory: { min: 1, max: 1, exportName: "memory" },
+    funcs: [
+      {
+        name: "f",
+        params: [T_F32, T_F32], // a0 = NaN, b0 = 1.0
+        results: [T_I32],
+        locals: [[1, T_V128]],
+        body: [
+          0x43, 0x00, 0x00, 0x80, 0x3f, 0xfd, 0x13,
+          0x20, 0x00, 0xfd, 0x20, 0x00,
+          0x20, 0x01, 0xfd, 0x20, 0x01,
+          0x43, 0x00, 0x00, 0x00, 0x40, 0xfd, 0x13,
+          0x20, 0x01, 0xfd, 0x20, 0x00,
+          0x20, 0x00, 0xfd, 0x20, 0x01,
+          0xfd, ...uleb(0x10d),
+          0x22, 0x02,
+          // (lane0 != lane0) ^ (lane1 != lane1)
+          0xfd, 0x1f, 0x00, 0x20, 0x02, 0xfd, 0x1f, 0x00, 0x5c,
+          0x20, 0x02, 0xfd, 0x1f, 0x01, 0x20, 0x02, 0xfd, 0x1f, 0x01, 0x5c,
+          0x73,
+        ],
+      },
+    ],
+  });
+  const oppNanRefuted = runProveWasm(
+    "wasm32",
+    oppNanF32,
+    "f",
+    {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a0", kind: "float", sort: "f32" },
+        { name: "b0", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [
+        { op: "fp_is_nan", x: { op: "param", name: "a0" } },
+        { op: "fp_bit_eq", a: { op: "param", name: "b0" }, b: { op: "lit", sort: "f32", v: "0x3f800000" } },
+      ],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 1 } }],
+    },
+    null,
+    ["--wasm-features", "relaxed-simd", "--fp-model", "ieee"],
+  );
+  assert.equal(oppNanRefuted.status, 1, oppNanRefuted.raw);
+  assert.equal(oppNanRefuted.json.verdict, "REFUTED");
 });
 
 // ---------------------------------------------------------------------------

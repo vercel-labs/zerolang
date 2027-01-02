@@ -3064,20 +3064,16 @@ function stepWasmInsn(
         return { ok: true, next: [s] };
       }
       // Parameterized FP model for Relaxed SIMD min/max (W3C Wasm Core 3.0 §4.3.5.10):
-      // Two per-site choice Booleans cover x86 minps/maxps (`a < b ? a : b`), Wasm pmin/pmax
-      // (`b < a ? b : a`), and IEEE-754 min/max NaN propagation (`nanSym`), while agreeing
-      // bit-for-bit on all non-NaN, non-opposite-zero inputs.
+      // Independent per-lane choice Booleans (`rOrder`, `rNan`) cover x86 minps/maxps (`a < b ? a : b`),
+      // Wasm pmin/pmax (`b < a ? b : a`), ARM fminnm/fmaxnm, and IEEE-754 min/max (independent signed-zero
+      // selection `-0.0`/`+0.0` and NaN propagation per lane), while agreeing bit-for-bit on all non-NaN,
+      // non-opposite-zero lanes.
       if (
         m === "f32x4.relaxed_min" || m === "f32x4.relaxed_max" ||
         m === "f64x2.relaxed_min" || m === "f64x2.relaxed_max"
       ) {
         const b = s.stack.pop(); const a = s.stack.pop();
         if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
-        const rOrder = freshRelaxedChoice(s, prefix, m, ins.offset, curIdx, "fminmax");
-        const rNan = freshRelaxedChoice(s, prefix, m, ins.offset, curIdx, "fminmax_nan");
-        if (rOrder === null || rNan === null) {
-          return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
-        }
         const is32 = m.startsWith("f32x4.");
         const isMin = m.endsWith("_min");
         const sort = is32 ? "f32" : "f64";
@@ -3089,6 +3085,11 @@ function stepWasmInsn(
         const lb = is32 && b.lanes32 !== undefined && b.lanes32.length === 4 ? null : lanesOf(b);
         const outLanes: string[] = [];
         for (let i = 0; i < laneCount; i++) {
+          const rOrder = freshRelaxedChoice(s, prefix, m, ins.offset, curIdx, "fminmax");
+          const rNan = freshRelaxedChoice(s, prefix, m, ins.offset, curIdx, "fminmax_nan");
+          if (rOrder === null || rNan === null) {
+            return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+          }
           const aBv = la === null ? (a.lanes32![i] as string) : packBytesLeCompact(la, i * laneBytes, laneBytes);
           const bBv = lb === null ? (b.lanes32![i] as string) : packBytesLeCompact(lb, i * laneBytes, laneBytes);
           const aFp = fpFromBvSmt(sort, aBv);
@@ -3127,19 +3128,15 @@ function stepWasmInsn(
         return { ok: true, next: [s] };
       }
       // Parameterized FP model for Relaxed SIMD float-to-i32 truncations (W3C Wasm Core 3.0 §4.3.5.10):
-      // Per-site choice Boolean chooses saturating (`trunc_sat`, ARM fcvtzs/fcvtzu) vs x86 indeterminate
-      // (`0x80000000` signed / `0xffffffff` unsigned) on NaN or out-of-range lanes; agrees bit-for-bit
-      // on all finite in-range lanes (and zeros lanes 2..3 for `f64x2_*_zero`).
+      // Independent per-lane choice Booleans choose saturating (`trunc_sat`, ARM fcvtzs/fcvtzu) vs x86
+      // indeterminate (`0x80000000` signed / `0xffffffff` unsigned) on NaN or out-of-range lanes; agrees
+      // bit-for-bit on all finite in-range lanes (and zeros lanes 2..3 for `f64x2_*_zero`).
       if (
         m === "i32x4.relaxed_trunc_f32x4_s" || m === "i32x4.relaxed_trunc_f32x4_u" ||
         m === "i32x4.relaxed_trunc_f64x2_s_zero" || m === "i32x4.relaxed_trunc_f64x2_u_zero"
       ) {
         const a = s.stack.pop();
         if (!a) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
-        const rTrunc = freshRelaxedChoice(s, prefix, m, ins.offset, curIdx, "trunc");
-        if (rTrunc === null) {
-          return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
-        }
         const isF32 = m.indexOf("_f32x4_") >= 0;
         const signed = m.endsWith("_s") || m.endsWith("_s_zero");
         const srcSort = isF32 ? "f32" : "f64";
@@ -3148,6 +3145,10 @@ function stepWasmInsn(
         const la = isF32 && a.lanes32 !== undefined && a.lanes32.length === 4 ? null : lanesOf(a);
         const outLanes32: string[] = [];
         for (let i = 0; i < laneCount; i++) {
+          const rTrunc = freshRelaxedChoice(s, prefix, m, ins.offset, curIdx, "trunc");
+          if (rTrunc === null) {
+            return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+          }
           const xBv = la === null ? (a.lanes32![i] as string) : packBytesLeCompact(la, i * laneBytes, laneBytes);
           const xFp = fpFromBvSmt(srcSort, xBv);
           let loCheck: string;
