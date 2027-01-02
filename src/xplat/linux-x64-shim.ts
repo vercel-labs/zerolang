@@ -37,6 +37,48 @@ export const LINUX_X64_TRAMPOLINE_BASE = 0x3c00;
 export const LINUX_X64_THUNK_BASE = 0x1280;
 export const LINUX_X64_THUNK_STRIDE = 0x80;
 
+/** Opt-in `xplat-large-v1` Linux x86-64 container constants (256 KiB code + 1 MiB rodata). */
+export const LINUX_X64_LARGE_FILE_BYTES = 0x144000;
+export const LINUX_X64_LARGE_CORE_MAX_BYTES = 0x40000;
+export const LINUX_X64_LARGE_RODATA_VA = 0x44000;
+export const LINUX_X64_LARGE_RODATA_MAX_BYTES = 0x100000;
+export const LINUX_X64_LARGE_BSS_VA = 0x148000;
+
+/** Fixed VA inside RX shim region where pinned startup CPUID/XGETBV gates live (`cpuLevel > x86-64-v1`). */
+export const LINUX_X64_CPU_GATE_VA = 0x3800;
+
+/**
+ * Hand-authored verbatim Linux x86-64 startup CPUID/XGETBV gates at `0x3800`.
+ * Exits `126` via `exit_group(126)` if required CPU features are absent; jumps to `_start` (`0x1000`) on pass.
+ */
+export const LINUX_X64_CPU_GATE_HEX: Readonly<Record<"x86-64-v2" | "x86-64-v3" | "x86-64-v4", string>> = {
+  "x86-64-v2": `
+    31 c0 0f a2 83 f8 01 72 21
+    b8 01 00 00 00 0f a2 81 e1 01 22 98 00 81 f9 01 22 98 00 75 0c
+    b8 01 00 00 80 0f a2 f6 c1 01 75 0c
+    bf 7e 00 00 00 b8 e7 00 00 00 0f 05
+    e9 c5 d7 ff ff
+  `,
+  "x86-64-v3": `
+    31 c0 0f a2 83 f8 07 72 48
+    b8 01 00 00 00 0f a2 81 e1 01 32 d8 38 81 f9 01 32 d8 38 75 33
+    31 c9 0f 01 d0 83 e0 06 83 f8 06 75 26
+    b8 07 00 00 00 31 c9 0f a2 81 e3 28 01 00 00 81 fb 28 01 00 00 75 0f
+    b8 01 00 00 80 0f a2 80 e1 21 80 f9 21 74 0c
+    bf 7e 00 00 00 b8 e7 00 00 00 0f 05
+    e9 9e d7 ff ff
+  `,
+  "x86-64-v4": `
+    31 c0 0f a2 83 f8 07 72 46
+    b8 01 00 00 00 0f a2 81 e1 01 32 d8 38 81 f9 01 32 d8 38 75 31
+    31 c9 0f 01 d0 24 e6 3c e6 75 26
+    b8 07 00 00 00 31 c9 0f a2 81 e3 28 01 03 d0 81 fb 28 01 03 d0 75 0f
+    b8 01 00 00 80 0f a2 80 e1 21 80 f9 21 74 0c
+    bf 7e 00 00 00 b8 e7 00 00 00 0f 05
+    e9 a0 d7 ff ff
+  `,
+};
+
 export type ShimChunk = {
   readonly name: string;
   readonly va: number;
@@ -1249,3 +1291,158 @@ export const LINUX_X64_ENABLED_TRAMPOLINES_HEX: readonly string[] = [
   "e9 fb e3 ff ff cc cc cc cc cc cc cc cc cc cc cc", // slot 31 (0x3e00 -> 0x2200 host_poll_ctl)
   "e9 8b e4 ff ff cc cc cc cc cc cc cc cc cc cc cc", // slot 32 (0x3df0 -> 0x2280 host_poll_wait)
 ];
+
+/**
+ * Hand-authored verbatim `xplat-large-v1` overrides for the 4 Linux x86-64 shim chunks
+ * that reference `HostContext` (`0x148000`), `shim_state` (`0x14C000`), or `scratch`
+ * (`0x154000`) via RIP-relative `disp32` (`+0x128000` relative to `xplat-112k-v1`).
+ */
+export const LINUX_X64_LARGE_SHIM_OVERRIDES: Readonly<Record<string, string>> = {
+  _start: `
+48 8d 1d f9 6f 14 00           ; 1000: lea rbx, [rip + 0x146ff9] -> 0x148000 (HostContext)
+c7 03 01 00 00 00              ; 1007: mov dword [rbx], 1
+48 8b 04 24                    ; 100d: mov rax, [rsp]
+48 89 43 08                    ; 1011: mov [rbx + 8], rax
+48 8d 54 24 08                 ; 1015: lea rdx, [rsp + 8]
+48 89 53 10                    ; 101a: mov [rbx + 16], rdx
+48 8d 74 c2 08                 ; 101e: lea rsi, [rdx + rax*8 + 8]
+48 89 73 20                    ; 1023: mov [rbx + 32], rsi
+31 c9                          ; 1027: xor ecx, ecx
+48 83 3c ce 00                 ; 1029: cmp qword [rsi + rcx*8], 0
+74 05                          ; 102e: je +5 -> 1035
+48 ff c1                       ; 1030: inc rcx
+eb f4                          ; 1033: jmp -12 -> 1029
+48 89 4b 18                    ; 1035: mov [rbx + 24], rcx
+48 8d 05 c0 2f 15 00           ; 1039: lea rax, [rip + 0x152fc0] -> 0x154000 (scratch)
+48 89 43 28                    ; 1040: mov [rbx + 40], rax
+48 c7 43 30 00 00 01 00        ; 1044: mov qword [rbx + 48], 0x10000
+48 83 ec 20                    ; 104c: sub rsp, 32
+48 c7 04 24 01 00 00 00        ; 1050: mov qword [rsp], 1
+31 c0                          ; 1058: xor eax, eax
+48 89 44 24 08                 ; 105a: mov [rsp + 8], rax
+48 89 44 24 10                 ; 105f: mov [rsp + 16], rax
+48 89 44 24 18                 ; 1064: mov [rsp + 24], rax
+bf 0d 00 00 00                 ; 1069: mov edi, 13
+48 89 e6                       ; 106e: mov rsi, rsp
+31 d2                          ; 1071: xor edx, edx
+41 ba 08 00 00 00              ; 1073: mov r10d, 8
+b8 0d 00 00 00                 ; 1079: mov eax, 13
+0f 05                          ; 107e: syscall
+48 83 c4 20                    ; 1080: add rsp, 32
+48 89 df                       ; 1084: mov rdi, rbx
+be 00 40 00 00                 ; 1087: mov esi, 0x4000
+ba 01 00 00 00                 ; 108c: mov edx, 1
+b8 0a 00 00 00                 ; 1091: mov eax, 10
+0f 05                          ; 1096: syscall
+48 8d 35 61 af 14 00           ; 1098: lea rsi, [rip + 0x14af61] -> 0x14c000 (shim_state)
+31 c9                          ; 109f: xor ecx, ecx
+89 0c ce                       ; 10a1: mov [rsi + rcx*8], ecx
+66 c7 44 ce 04 00 00           ; 10a4: mov word [rsi + rcx*8 + 4], 0
+66 c7 44 ce 06 01 00           ; 10ab: mov word [rsi + rcx*8 + 6], 1
+48 ff c1                       ; 10b2: inc rcx
+48 83 f9 03                    ; 10b5: cmp rcx, 3
+72 e6                          ; 10b9: jb -26 -> 10a1
+c7 04 ce ff ff ff ff           ; 10bb: mov dword [rsi + rcx*8], -1
+66 c7 44 ce 04 01 00           ; 10c2: mov word [rsi + rcx*8 + 4], 1
+66 c7 44 ce 06 00 00           ; 10c9: mov word [rsi + rcx*8 + 6], 0
+48 ff c1                       ; 10d0: inc rcx
+48 81 f9 00 04 00 00           ; 10d3: cmp rcx, 1024
+72 df                          ; 10da: jb -33 -> 10bb
+48 83 e4 f0                    ; 10dc: and rsp, -16
+48 89 df                       ; 10e0: mov rdi, rbx
+31 db                          ; 10e3: xor ebx, ebx
+e8 16 2f 00 00                 ; 10e5: call 0x4000
+89 c7                          ; 10ea: mov edi, eax
+81 e7 ff 00 00 00              ; 10ec: and edi, 0xff
+b8 e7 00 00 00                 ; 10f2: mov eax, 231
+0f 05                          ; 10f7: syscall
+`,
+  resolve_handle: `
+41 89 fa                       ; 1100: mov r10d, edi
+41 81 e2 ff ff 00 00           ; 1103: and r10d, 0xffff
+41 81 fa 00 04 00 00           ; 110a: cmp r10d, 1024
+73 22                          ; 1111: jae +34 -> 1135
+4c 8d 1d e6 ae 14 00           ; 1113: lea r11, [rip + 0x14aee6] -> 0x14c000
+66 43 83 7c d3 06 00           ; 111a: cmp word [r11 + r10*8 + 6], 0
+74 12                          ; 1121: je +18 -> 1135
+89 f8                          ; 1123: mov eax, edi
+c1 e8 10                       ; 1125: shr eax, 16
+66 43 39 44 d3 04              ; 1128: cmp word [r11 + r10*8 + 4], ax
+75 05                          ; 112e: jne +5 -> 1135
+43 8b 04 d3                    ; 1130: mov eax, [r11 + r10*8]
+c3                             ; 1134: ret
+48 c7 c0 f7 ff ff ff           ; 1135: mov rax, -9
+c3                             ; 113c: ret
+`,
+  alloc_handle: `
+4c 8d 1d b9 ae 14 00           ; 1140: lea r11, [rip + 0x14aeb9] -> 0x14c000
+b9 03 00 00 00                 ; 1147: mov ecx, 3
+66 41 83 7c cb 06 00           ; 114c: cmp word [r11 + rcx*8 + 6], 0
+74 0e                          ; 1153: je +14 -> 1163
+48 ff c1                       ; 1155: inc rcx
+48 81 f9 00 04 00 00           ; 1158: cmp rcx, 1024
+72 eb                          ; 115f: jb -21 -> 114c
+eb 18                          ; 1161: jmp +24 -> 117b
+41 89 3c cb                    ; 1163: mov [r11 + rcx*8], edi
+66 41 c7 44 cb 06 01 00        ; 1167: mov word [r11 + rcx*8 + 6], 1
+41 0f b7 44 cb 04              ; 116f: movzx eax, word [r11 + rcx*8 + 4]
+c1 e0 10                       ; 1175: shl eax, 16
+09 c8                          ; 1178: or eax, ecx
+c3                             ; 117a: ret
+b8 03 00 00 00                 ; 117b: mov eax, 3
+0f 05                          ; 1180: syscall
+48 c7 c0 e8 ff ff ff           ; 1182: mov rax, -24
+c3                             ; 1189: ret
+`,
+  host_close: `
+89 f9                          ; 1400: mov ecx, edi
+81 e1 ff ff 00 00              ; 1402: and ecx, 0xffff
+83 f9 03                       ; 1408: cmp ecx, 3
+72 48                          ; 140b: jb +72 -> 1455
+81 f9 00 04 00 00              ; 140d: cmp ecx, 1024
+73 40                          ; 1413: jae +64 -> 1455
+4c 8d 1d e4 ab 14 00           ; 1415: lea r11, [rip + 0x14abe4] -> 0x14c000
+66 41 83 7c cb 06 00           ; 141c: cmp word [r11 + rcx*8 + 6], 0
+74 30                          ; 1423: je +48 -> 1455
+89 f8                          ; 1425: mov eax, edi
+c1 e8 10                       ; 1427: shr eax, 16
+66 41 39 44 cb 04              ; 142a: cmp word [r11 + rcx*8 + 4], ax
+75 23                          ; 1430: jne +35 -> 1455
+41 8b 3c cb                    ; 1432: mov edi, [r11 + rcx*8]
+66 41 c7 44 cb 06 00 00        ; 1436: mov word [r11 + rcx*8 + 6], 0
+ff c0                          ; 143e: inc eax
+66 85 c0                       ; 1440: test ax, ax
+75 02                          ; 1443: jnz +2
+ff c0                          ; 1445: inc eax
+66 41 89 44 cb 04              ; 1447: mov [r11 + rcx*8 + 4], ax
+b8 03 00 00 00                 ; 144d: mov eax, 3
+0f 05                          ; 1452: syscall
+c3                             ; 1454: ret
+48 c7 c0 f7 ff ff ff           ; 1455: mov rax, -9
+c3                             ; 145c: ret
+`,
+};
+
+/** Returns the audited Linux x86-64 shim chunk list for `xplat-112k-v1` or `xplat-large-v1`. */
+export function linuxX64ShimChunksForLayout(large: boolean): readonly ShimChunk[] {
+  if (!large) return LINUX_X64_SHIM_CHUNKS;
+  const out: ShimChunk[] = [];
+  for (let i = 0; i < LINUX_X64_SHIM_CHUNKS.length; i++) {
+    const c = LINUX_X64_SHIM_CHUNKS[i]!;
+    const override = LINUX_X64_LARGE_SHIM_OVERRIDES[c.name];
+    out.push(override !== undefined ? { ...c, hex: override } : c);
+  }
+  return out;
+}
+
+/** Parses the pinned verbatim Linux x86-64 CPU gate for `x86-64-v2/v3/v4` (null for `x86-64-v1`). */
+export function parseLinuxX64CpuGateBytes(cpuLevel: string): number[] | null {
+  if (cpuLevel !== "x86-64-v2" && cpuLevel !== "x86-64-v3" && cpuLevel !== "x86-64-v4") {
+    return null;
+  }
+  const res = parseHexInput(LINUX_X64_CPU_GATE_HEX[cpuLevel]);
+  if (!res.ok) {
+    throw new Error(`invalid linux-x86_64 cpu gate hex for ${cpuLevel}: ${res.error.message}`);
+  }
+  return res.bytes;
+}

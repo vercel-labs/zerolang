@@ -13,13 +13,12 @@
  *     disagreement checks, `sp`/`xzr` encoding trap detection, and 16-byte loop-alignment advisories.
  */
 import type { DecodedInsn } from "../arch/insn.ts";
-import { codeSpans, type CodeSpan, type FormatReport, type FormatResult } from "../fmt/format.ts";
+import { codeSpans, formatWordField, type CodeSpan, type FormatReport, type FormatResult } from "../fmt/format.ts";
 import type { LintFinding, LintOutcome, LintReport } from "../lint/lint.ts";
 import type { OffsetCheck, OffsetProblem } from "../lint/offsets.ts";
-import { toHex } from "../verify/bytes.ts";
 import { crossCheckArm64 } from "../verify/cross-check-arm64.ts";
 import { byteReversedWord, decodeArm64Leaf, wordOrderMessage } from "../verify/decode-arm64.ts";
-import { commentIndex, splitComment, type WordOrder } from "../verify/parse-hex.ts";
+import { commentIndex, splitComment } from "../verify/parse-hex.ts";
 import {
   ARM64_CONDITIONS,
   ARM64_REG32,
@@ -32,7 +31,13 @@ import {
   ARM64_REG_V,
   arm64NormalizeReg,
 } from "../verify/isa-arm64.ts";
-import { parseHexWithMap, withElfHeaderData, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
+import {
+  parseHexWithMap,
+  withElfHeaderData,
+  wordOrderOfLine,
+  type ByteSourceMap,
+  type SourceLine,
+} from "../verify/source-map.ts";
 
 /** Hard byte cap for AArch64 hex sources, matching the project image ceiling. */
 export const MAX_ARM64_HEX_BYTES = 1_048_576;
@@ -165,24 +170,6 @@ function decodeArm64Spans(map: ByteSourceMap): Arm64SpanDecode {
 // `zero fmt --target linux-aarch64`
 // ---------------------------------------------------------------------------
 
-/** The byte field of a line, in the word form the source declares. */
-function fieldOf(bytes: readonly number[], wordOrder: WordOrder): string {
-  if (wordOrder !== "le32") {
-    return toHex(bytes);
-  }
-  const fields: string[] = [];
-  let index = 0;
-  while (index + 4 <= bytes.length) {
-    const pairs = toHex(bytes.slice(index, index + 4)).split(" ");
-    fields.push(pairs.slice().reverse().join(""));
-    index += 4;
-  }
-  if (index < bytes.length) {
-    fields.push(toHex(bytes.slice(index)));
-  }
-  return fields.join(" ");
-}
-
 function renderArm64(
   spans: readonly Arm64SpanInsns[],
   map: ByteSourceMap,
@@ -203,7 +190,10 @@ function renderArm64(
       if (record.endByte <= record.startByte) {
         continue;
       }
-      const field = fieldOf(map.bytes.slice(record.startByte, record.endByte), map.wordOrder);
+      const field = formatWordField(
+        map.bytes.slice(record.startByte, record.endByte),
+        wordOrderOfLine(map, record.line),
+      );
       fields.set(record.line, field);
       if (annotationOf(record).length > 0) {
         const width = at(origin + record.startByte).length + 2 + field.length;
@@ -338,19 +328,26 @@ function firstDifference(left: string, right: string): number {
   return a.length === b.length ? 0 : count + 1;
 }
 
-/** Formats an AArch64 hex source with dual-decoder, byte-preservation, and idempotency gates. */
+/** Formats an AArch64 hex source with dual-decoder (unless `noDecode`), byte-preservation, and idempotency gates. */
 export function formatArm64Source(
   rawMap: ByteSourceMap,
   source: string,
   maxOutputChars: number = MAX_ARM64_FMT_OUTPUT_CHARS,
+  noDecode: boolean = false,
 ): FormatResult {
   const map = withElfHeaderData(rawMap);
-  const decoded = decodeArm64Spans(map);
-  if (decoded.ok === false) {
-    return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
+  let spans: Arm64SpanInsns[];
+  if (noDecode) {
+    spans = codeSpans(map).map((span) => ({ span, insns: [] }));
+  } else {
+    const decoded = decodeArm64Spans(map);
+    if (decoded.ok === false) {
+      return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
+    }
+    spans = decoded.spans;
   }
 
-  const first = renderArm64(decoded.spans, map, maxOutputChars);
+  const first = renderArm64(spans, map, maxOutputChars);
   if (first.ok === false) {
     return first;
   }
@@ -377,8 +374,14 @@ export function formatArm64Source(
     };
   }
 
-  const redecoded = decodeArm64Spans(reparsedMap);
-  const secondRender = redecoded.ok ? renderArm64(redecoded.spans, reparsedMap, maxOutputChars) : null;
+  let secondRender: { ok: true; text: string; report: FormatReport } | { ok: false; code: string; message: string; line: number | null } | null = null;
+  if (noDecode) {
+    const reSpans = codeSpans(reparsedMap).map((span) => ({ span, insns: [] }));
+    secondRender = renderArm64(reSpans, reparsedMap, maxOutputChars);
+  } else {
+    const redecoded = decodeArm64Spans(reparsedMap);
+    secondRender = redecoded.ok ? renderArm64(redecoded.spans, reparsedMap, maxOutputChars) : null;
+  }
   if (secondRender !== null && secondRender.ok === false) {
     return secondRender;
   }
@@ -466,7 +469,8 @@ function arm64BranchCommentKind(word: string): string {
 type Target =
   | { kind: "disp"; disp: number }
   | { kind: "offset"; offset: number }
-  | { kind: "label"; label: string };
+  | { kind: "label"; label: string }
+  | { kind: "overflow" };
 
 type Arm64Claim = {
   line: SourceLine;
@@ -482,7 +486,7 @@ type Arm64Claim = {
 };
 
 function isLabelName(text: string): boolean {
-  return /^[A-Za-z_.][A-Za-z0-9_.]*$/.test(text);
+  return /^[A-Za-z_.$][A-Za-z0-9_.$]*$/.test(text);
 }
 
 function tokensOf(text: string): string[] {
@@ -507,28 +511,49 @@ function chop(text: string): string {
   return token;
 }
 
-function hexOffset(token: string): number {
-  if (/^0x[0-9a-fA-F]+$/.test(token)) {
-    return parseInt(token.slice(2), 16);
+type HexOffsetParse =
+  | { kind: "ok"; value: number }
+  | { kind: "overflow" }
+  | { kind: "none" };
+
+function parseHexOffset(token: string): HexOffsetParse {
+  let digits = "";
+  if (/^0[xX][0-9a-fA-F]+$/.test(token)) {
+    digits = token.slice(2);
+  } else if (/^[0-9][0-9a-fA-F]*$/.test(token)) {
+    digits = token;
+  } else {
+    return { kind: "none" };
   }
-  if (/^[0-9][0-9a-fA-F]*$/.test(token)) {
-    return parseInt(token, 16);
+  if (digits.length === 0) {
+    return { kind: "none" };
   }
-  return -1;
+  if (digits.length > 16) {
+    return { kind: "overflow" };
+  }
+  const value = parseInt(digits, 16);
+  return Number.isSafeInteger(value) ? { kind: "ok", value } : { kind: "overflow" };
 }
 
 function readTarget(token: string): Target | null {
-  if (/^[+-]0x[0-9a-fA-F]+$/.test(token) || /^[+-][0-9]+$/.test(token)) {
+  if (/^[+-]0[xX][0-9a-fA-F]+$/.test(token) || /^[+-][0-9]+$/.test(token)) {
     const body = token.slice(1);
-    const value = body.startsWith("0x") ? parseInt(body.slice(2), 16) : parseInt(body, 10);
+    const isHex = body.startsWith("0x") || body.startsWith("0X");
+    if (isHex && body.length - 2 > 16) {
+      return { kind: "overflow" };
+    }
+    const value = isHex ? parseInt(body.slice(2), 16) : parseInt(body, 10);
     if (Number.isSafeInteger(value) === false) {
-      return null;
+      return { kind: "overflow" };
     }
     return { kind: "disp", disp: token.startsWith("-") ? -value : value };
   }
-  const offset = hexOffset(token);
-  if (offset >= 0) {
-    return { kind: "offset", offset };
+  const parsedOffset = parseHexOffset(token);
+  if (parsedOffset.kind === "overflow") {
+    return { kind: "overflow" };
+  }
+  if (parsedOffset.kind === "ok") {
+    return { kind: "offset", offset: parsedOffset.value };
   }
   if (isLabelName(token)) {
     return { kind: "label", label: token };
@@ -538,7 +563,11 @@ function readTarget(token: string): Target | null {
 
 function primaryCommentText(comment: string): string {
   const semi = comment.indexOf(";");
-  return (semi >= 0 ? comment.slice(0, semi) : comment).trim();
+  const slash = comment.indexOf("//");
+  let cut = comment.length;
+  if (semi >= 0 && semi < cut) cut = semi;
+  if (slash >= 0 && slash < cut) cut = slash;
+  return comment.slice(0, cut).trim();
 }
 
 /**
@@ -546,7 +575,7 @@ function primaryCommentText(comment: string): string {
  *   - `b target`, `bl target`, `b.<cond> target` -> operand 0
  *   - `cbz reg, target`, `cbnz reg, target` -> operand 1
  *   - `tbz reg, #bit, target`, `tbnz reg, #bit, target` -> operand 2
- * Plus an optional parenthesized `(-> target)`.
+ * Plus an optional parenthesized `(-> target)`. Parenthesized notes without `->` are prose.
  */
 function arm64TargetsOf(comment: string): { written: string; target: Target }[] {
   const out: { written: string; target: Target }[] = [];
@@ -577,16 +606,16 @@ function arm64TargetsOf(comment: string): { written: string; target: Target }[] 
       out.push({ written: primaryWritten, target });
     }
   }
-  const open = comment.indexOf("(");
-  const close = open < 0 ? -1 : comment.indexOf(")", open);
+  const open = primary.indexOf("(");
+  const close = open < 0 ? -1 : primary.indexOf(")", open);
   if (open >= 0 && close > open) {
-    let written = comment.slice(open + 1, close).trim();
-    if (written.startsWith("->")) {
-      written = written.slice(2).trim();
-    }
-    const target = readTarget(written);
-    if (target !== null && written !== primaryWritten) {
-      out.push({ written, target });
+    const inside = primary.slice(open + 1, close).trim();
+    if (inside.startsWith("->")) {
+      const written = inside.slice(2).trim();
+      const target = readTarget(written);
+      if (target !== null && written !== primaryWritten) {
+        out.push({ written, target });
+      }
     }
   }
   return out;
@@ -616,6 +645,9 @@ function problemOf(
 }
 
 function resolveArm64ClaimTarget(claim: Arm64Claim, labels: Map<string, number>, origin: number): number | null {
+  if (claim.target.kind === "overflow") {
+    return null;
+  }
   if (claim.target.kind === "disp") {
     return claim.pc + claim.target.disp;
   }
@@ -757,6 +789,23 @@ export function checkArm64Offsets(rawMap: ByteSourceMap, base: number | null = n
           origin,
           claim.target.kind === "label" ? claim.target.label : claim.written,
           intended,
+          claim.actual,
+        ),
+      );
+      continue;
+    }
+
+    if (claim.target.kind === "overflow") {
+      problems.push(
+        problemOf(
+          "branch-target-mismatch",
+          "line " + String(record.line) + ": " + claim.mnemonic + " " + claim.written +
+            " exceeds safe integer offset precision (the " + claim.opcode + " at " +
+            at(origin + record.startByte) + " targets " + at(claim.actual) + ")",
+          record,
+          origin,
+          claim.written,
+          null,
           claim.actual,
         ),
       );
@@ -3311,10 +3360,10 @@ export function lintArm64Source(
 
   problems.sort(byPlace);
   advisories.sort(byPlace);
-  const cappedAdvisories =
-    advisories.length > MAX_ARM64_LINT_ADVISORIES
-      ? advisories.slice(0, MAX_ARM64_LINT_ADVISORIES)
-      : advisories;
+  const advisoriesTruncated = advisories.length > MAX_ARM64_LINT_ADVISORIES;
+  const cappedAdvisories = advisoriesTruncated
+    ? advisories.slice(0, MAX_ARM64_LINT_ADVISORIES)
+    : advisories;
   const codes: string[] = [];
   for (const problem of problems) {
     if (codes.indexOf(problem.code) < 0) {
@@ -3336,6 +3385,7 @@ export function lintArm64Source(
     instructions,
     problems,
     advisories: cappedAdvisories,
+    advisories_truncated: advisoriesTruncated ? true : undefined,
     codes,
   };
   return { ok: true, report };
@@ -3426,10 +3476,10 @@ export function lintArm64DecodedBytes(
   );
   problems.sort(byPlace);
   advisories.sort(byPlace);
-  const cappedAdvisories =
-    advisories.length > MAX_ARM64_LINT_ADVISORIES
-      ? advisories.slice(0, MAX_ARM64_LINT_ADVISORIES)
-      : advisories;
+  const advisoriesTruncated = advisories.length > MAX_ARM64_LINT_ADVISORIES;
+  const cappedAdvisories = advisoriesTruncated
+    ? advisories.slice(0, MAX_ARM64_LINT_ADVISORIES)
+    : advisories;
   const codes: string[] = [];
   for (const problem of problems) {
     if (codes.indexOf(problem.code) < 0) codes.push(problem.code);
@@ -3450,6 +3500,7 @@ export function lintArm64DecodedBytes(
       instructions: decoded.insns.length,
       problems,
       advisories: cappedAdvisories,
+      advisories_truncated: advisoriesTruncated ? true : undefined,
       codes,
     },
   };

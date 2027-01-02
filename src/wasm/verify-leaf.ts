@@ -260,11 +260,13 @@ import {
   type WasiKnownFunction,
 } from "./wasi.ts";
 import {
+  WASM64_SAFE_MAX_PAGES,
   WASM_END_BYTE,
   WASM_HARD_MAX_MODULE_BYTES,
   WASM_MAX_MODULE_BYTES,
   WASM_PAGE_BYTES,
   normalizeWasmFeatures,
+  safeU64Pages,
   unsupportedWasmFeatureMessage,
   valTypeCode,
   valTypeFromCode,
@@ -283,16 +285,33 @@ const I32_MIN = -0x80000000;
 const SAFE_U64_MAX = Number.MAX_SAFE_INTEGER;
 const SAFE_U64_MAX_HI32 = 0x001fffff;
 const MAX_STEP_MAGNITUDE = 4096;
-export const MAX_MODULE_VERIFY_WORK = 250_000;
-const MAX_CTRL_DEPTH = 256;
+/**
+ * Aggregate work budget for static WebAssembly module verification.
+ * Precedent: aligned with `WASM_MAX_VALIDATION_WORK = 4,000,000` (`src/wasm/validate.ts:52`)
+ * and bounded linear verification complexity (cf. Linux eBPF `BPF_COMPLEXITY_LIMIT_INSNS`).
+ */
+export const MAX_MODULE_VERIFY_WORK = 4_000_000;
+/**
+ * Hard cap on simultaneously retained cloned local-state slots across control frames,
+ * loop entry snapshots, and back-edge snapshots during function verification.
+ * Bounds worst-case heap retention when verifying functions with up to 1,024 locals
+ * and thousands of sequential or nested loops/blocks.
+ */
+export const MAX_LOCAL_SNAPSHOT_SLOTS = 262_144;
+/**
+ * Maximum structured control nesting depth in static WebAssembly verification.
+ * Precedent: WebAssembly JS API Implementation Limits / SpiderMonkey `MaxControlFlowDepth = 1,000`
+ * (aligned with `WASM_MAX_CONTROL_DEPTH = 1024` in `validate.ts`).
+ */
+const MAX_CTRL_DEPTH = 1024;
 const MAX_TABLE_ELEMENTS = 65536;
-export const MAX_WASM_SUB_REGIONS = 256;
-export const MAX_WASM_SUB_REGIONS_FILE_BYTES = 256 * 1024;
-export const MAX_WASM_STRUCT_TYPES = 64;
-export const MAX_WASM_STRUCT_FIELDS = 64;
-export const MAX_WASM_STRUCT_PARAMS = 64;
-export const MAX_WASM_STRUCT_BOUNDS_FILE_BYTES = 256 * 1024;
-export const MAX_WASM_ALLOWED_IMPORTS = 128;
+export const MAX_WASM_SUB_REGIONS = 1024;
+export const MAX_WASM_SUB_REGIONS_FILE_BYTES = 1024 * 1024;
+export const MAX_WASM_STRUCT_TYPES = 256;
+export const MAX_WASM_STRUCT_FIELDS = 256;
+export const MAX_WASM_STRUCT_PARAMS = 256;
+export const MAX_WASM_STRUCT_BOUNDS_FILE_BYTES = 1024 * 1024;
+export const MAX_WASM_ALLOWED_IMPORTS = 1024;
 
 const VAL_UNKNOWN = 0;
 const VAL_I32 = 0x7f;
@@ -1637,7 +1656,7 @@ function checkSubRegionRange(
 
 function maxPossibleMemBytes(mem0: WasmMemoryBound, allowMemoryGrow: boolean): number {
   if (!allowMemoryGrow && mem0.canGrowExternally !== true) return mem0.minBytes;
-  if (!mem0.hasExplicitMax) return Number.MAX_SAFE_INTEGER;
+  if (!mem0.hasExplicitMax || mem0.maxPages > WASM64_SAFE_MAX_PAGES) return Number.MAX_SAFE_INTEGER;
   const maxB = mem0.maxPages * WASM_PAGE_BYTES;
   return maxB > mem0.minBytes ? maxB : mem0.minBytes;
 }
@@ -1768,12 +1787,19 @@ function checkMemoryAccess(
     };
   }
   const offHi = memOffsetHi >>> 0;
-  if (offHi !== 0) {
-    // Any non-zero high 32-bit offset word is >= 2^32, which exceeds every valid profile's
-    // linear memory (<= 4 GiB) or wraps 64 bits.
+  if (!isMemory64 && offHi !== 0) {
     return {
-      code: !isMemory64 || offHi > SAFE_U64_MAX_HI32 ? "memory-wrap-unsafe" : "memory-out-of-bounds",
-      message: `memory offset (hi=0x${offHi.toString(16)}, lo=0x${(memOffset >>> 0).toString(16)}) at ${insn.mnemonic} exceeds linear memory (${String(memBytes)} bytes)`,
+      code: "memory-wrap-unsafe",
+      message: `memory offset (hi=0x${offHi.toString(16)}, lo=0x${(memOffset >>> 0).toString(16)}) at ${insn.mnemonic} exceeds 32-bit linear memory`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+  if (offHi > SAFE_U64_MAX_HI32) {
+    return {
+      code: "memory-wrap-unsafe",
+      message: `memory offset (hi=0x${offHi.toString(16)}, lo=0x${(memOffset >>> 0).toString(16)}) at ${insn.mnemonic} exceeds exact safe-u64 range`,
       offset: insn.offset,
       bytesHex: insn.bytesHex,
       invariant: "memory-bounds",
@@ -1788,29 +1814,39 @@ function checkMemoryAccess(
       invariant: "memory-bounds",
     };
   }
+  const effectiveOffset = isMemory64 ? offHi * 4294967296 + (memOffset >>> 0) : memOffset;
+  if (!Number.isSafeInteger(effectiveOffset) || effectiveOffset < 0) {
+    return {
+      code: "memory-wrap-unsafe",
+      message: `memory offset (hi=0x${offHi.toString(16)}, lo=0x${(memOffset >>> 0).toString(16)}) at ${insn.mnemonic} is outside exact safe integer range`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
   // Overflow-free subtraction check against `memBytes`.
   // In 32-bit linear memory (up to 65,536 pages = 2^32 bytes), the exclusive end `ea + width`
   // may equal `2^32` (`U32_MAX + 1`) while the final accessed byte remains `<= U32_MAX`.
   const maxEnd32 = U32_MAX + 1;
-  if (!isMemory64 && memOffset + width > maxEnd32) {
+  if (!isMemory64 && effectiveOffset + width > maxEnd32) {
     return {
       code: "memory-wrap-unsafe",
-      message: `memory offset ${String(memOffset)} + width ${String(width)} exceeds linear memory (${String(memBytes)} bytes) or wraps 32 bits`,
+      message: `memory offset ${String(effectiveOffset)} + width ${String(width)} exceeds linear memory (${String(memBytes)} bytes) or wraps 32 bits`,
       offset: insn.offset,
       bytesHex: insn.bytesHex,
       invariant: "memory-bounds",
     };
   }
-  if (width > memBytes || memOffset > memBytes - width) {
+  if (width > memBytes || effectiveOffset > memBytes - width) {
     return {
       code: isMemory64 ? "memory-out-of-bounds" : "memory-wrap-unsafe",
-      message: `memory offset ${String(memOffset)} + width ${String(width)} exceeds linear memory (${String(memBytes)} bytes)`,
+      message: `memory offset ${String(effectiveOffset)} + width ${String(width)} exceeds linear memory (${String(memBytes)} bytes)`,
       offset: insn.offset,
       bytesHex: insn.bytesHex,
       invariant: "memory-bounds",
     };
   }
-  const addrRoom = memBytes - width - memOffset;
+  const addrRoom = memBytes - width - effectiveOffset;
   const maxAddrBound = isMemory64 ? SAFE_U64_MAX : maxEnd32;
 
   if (addr.kind === "struct_ptr") {
@@ -1831,10 +1867,10 @@ function checkMemoryAccess(
         invariant: "memory-regions",
       };
     }
-    if (!isMemory64 && addr.hi + memOffset + width > U32_MAX) {
+    if (!isMemory64 && addr.hi + effectiveOffset + width > U32_MAX) {
       return {
         code: "memory-wrap-unsafe",
-        message: `struct "${structName}" access upper bound ${String(addr.hi)} + offset ${String(memOffset)} + width ${String(width)} can wrap 32 bits`,
+        message: `struct "${structName}" access upper bound ${String(addr.hi)} + offset ${String(effectiveOffset)} + width ${String(width)} can wrap 32 bits`,
         offset: insn.offset,
         bytesHex: insn.bytesHex,
         invariant: "memory-bounds",
@@ -1844,9 +1880,10 @@ function checkMemoryAccess(
       addr.lo >= 0 &&
       addr.hi >= addr.lo &&
       width <= structSize &&
-      memOffset <= structSize - width &&
-      addr.hi <= structSize - width - memOffset &&
-      addr.hi <= maxAddrBound - memOffset - width
+      effectiveOffset <= structSize - width &&
+      addr.hi <= structSize - width - effectiveOffset &&
+      effectiveOffset <= maxAddrBound - width &&
+      addr.hi <= maxAddrBound - width - effectiveOffset
     ) {
       if (subRegions.length > 0) {
         return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn);
@@ -1855,7 +1892,7 @@ function checkMemoryAccess(
     }
     return {
       code: "memory-out-of-bounds",
-      message: `memory access ${insn.mnemonic} (width ${String(width)}, offset ${String(memOffset)}, base upper ${String(addr.hi)}) exceeds assumed struct "${structName}" bounds (${String(structSize)} bytes)`,
+      message: `memory access ${insn.mnemonic} (width ${String(width)}, offset ${String(effectiveOffset)}, base upper ${String(addr.hi)}) exceeds assumed struct "${structName}" bounds (${String(structSize)} bytes)`,
       offset: insn.offset,
       bytesHex: insn.bytesHex,
       invariant: "memory-bounds",
@@ -1863,10 +1900,14 @@ function checkMemoryAccess(
   }
 
   if (addr.kind === "ptr") {
-    const withinByRel = addr.maxMinusLen !== null && addr.maxMinusLen + memOffset + width <= 0;
-    const withinByLenLo = lenLo >= memOffset + width && addr.hi <= lenLo - memOffset - width;
+    const withinByRel = addr.maxMinusLen !== null && addr.maxMinusLen <= -(effectiveOffset + width);
+    const withinByLenLo = lenLo >= effectiveOffset + width && addr.hi <= lenLo - effectiveOffset - width;
     if (withinByRel || withinByLenLo) {
-      if (addr.hi <= maxAddrBound - memOffset - width && maxInputBytes <= memBytes) {
+      if (
+        effectiveOffset <= maxAddrBound - width &&
+        addr.hi <= maxAddrBound - width - effectiveOffset &&
+        maxInputBytes <= memBytes
+      ) {
         if (subRegions.length > 0) {
           // An unpinned `(ptr, len)` parameter can start anywhere in `[0, subRegionMemBytes)`, so it is
           // only contained in a declared sub-region when one sub-region covers all of `[0, subRegionMemBytes)`.
@@ -1877,7 +1918,7 @@ function checkMemoryAccess(
     }
     return {
       code: "memory-out-of-bounds",
-      message: `memory access ${insn.mnemonic} (width ${String(width)}, offset ${String(memOffset)}) is not proven within [ptr, ptr + len)`,
+      message: `memory access ${insn.mnemonic} (width ${String(width)}, offset ${String(effectiveOffset)}) is not proven within [ptr, ptr + len)`,
       offset: insn.offset,
       bytesHex: insn.bytesHex,
       invariant: "memory-bounds",
@@ -1885,23 +1926,23 @@ function checkMemoryAccess(
   }
 
   if (addr.kind === "int" || addr.kind === "len") {
-    if (!isMemory64 && addr.hi + memOffset + width > maxEnd32) {
+    if (!isMemory64 && addr.hi + effectiveOffset + width > maxEnd32) {
       return {
         code: "memory-wrap-unsafe",
-        message: `address upper bound ${String(addr.hi)} + offset ${String(memOffset)} + width ${String(width)} can wrap 32 bits`,
+        message: `address upper bound ${String(addr.hi)} + offset ${String(effectiveOffset)} + width ${String(width)} can wrap 32 bits`,
         offset: insn.offset,
         bytesHex: insn.bytesHex,
         invariant: "memory-bounds",
       };
     }
     if (addr.hi <= addrRoom) {
-      const startAddr = addr.lo + memOffset;
-      const endAddr = addr.hi + memOffset + width;
+      const startAddr = addr.lo + effectiveOffset;
+      const endAddr = addr.hi + effectiveOffset + width;
       return checkSubRegionRange(startAddr, endAddr, accessKind, subRegions, insn);
     }
     return {
       code: "memory-out-of-bounds",
-      message: `memory access ${insn.mnemonic} upper bound ${String(addr.hi + memOffset + width)} exceeds linear memory (${String(memBytes)} bytes)`,
+      message: `memory access ${insn.mnemonic} (base upper ${String(addr.hi)}, offset ${String(effectiveOffset)}, width ${String(width)}) exceeds linear memory (${String(memBytes)} bytes)`,
       offset: insn.offset,
       bytesHex: insn.bytesHex,
       invariant: "memory-bounds",
@@ -3484,9 +3525,11 @@ function verifyFunctionBody(
 
   const loopRanges: LoopRange[] = [];
   const loopMutatedLocals: Set<number>[] = [];
+  const loopHasBackEdgeCandidate: boolean[] = [];
   const loopHeaderToIdx = new Map<number, number>();
   {
     const openLoops: { loopIdx: number; depth: number }[] = [];
+    const openLoopByDepth = new Map<number, number>();
     let depth = 0;
     for (let pc = 0; pc < insns.length; pc++) {
       if (workBudget !== null) {
@@ -3518,16 +3561,33 @@ function verifyFunctionBody(
           exitGuards: [],
         });
         loopMutatedLocals.push(new Set<number>());
+        loopHasBackEdgeCandidate.push(false);
         loopHeaderToIdx.set(pc, idx);
         openLoops.push({ loopIdx: idx, depth });
+        openLoopByDepth.set(depth, idx);
       } else if (op === 0x02 || op === 0x04) {
         depth += 1;
       } else if (op === WASM_END_BYTE) {
         if (openLoops.length > 0 && openLoops[openLoops.length - 1]!.depth === depth) {
           const top = openLoops.pop()!;
+          openLoopByDepth.delete(top.depth);
           loopRanges[top.loopIdx]!.endPc = pc;
         }
         if (depth > 0) depth -= 1;
+      } else if ((op === 0x0c || op === 0x0d) && insn.imm.kind === "u32") {
+        const hitLoop = openLoopByDepth.get(depth - insn.imm.value);
+        if (hitLoop !== undefined) {
+          loopHasBackEdgeCandidate[hitLoop] = true;
+        }
+      } else if (op === 0x0e && insn.imm.kind === "br_table") {
+        const defHit = openLoopByDepth.get(depth - insn.imm.defaultTarget);
+        if (defHit !== undefined) loopHasBackEdgeCandidate[defHit] = true;
+        if (openLoopByDepth.size > 0) {
+          for (let ti = 0; ti < insn.imm.targets.length; ti++) {
+            const tHit = openLoopByDepth.get(depth - (insn.imm.targets[ti] as number));
+            if (tHit !== undefined) loopHasBackEdgeCandidate[tHit] = true;
+          }
+        }
       } else if ((op === 0x21 || op === 0x22) && insn.imm.kind === "u32") {
         for (let k = 0; k < openLoops.length; k++) {
           loopMutatedLocals[openLoops[k]!.loopIdx]!.add(insn.imm.value);
@@ -3914,13 +3974,23 @@ function verifyFunctionBody(
         recordLoopStoreInvalidation(null, true);
         return;
       }
+      const offHi = memOffsetHi >>> 0;
+      const effOff =
+        isMemory64 && offHi <= SAFE_U64_MAX_HI32
+          ? offHi * 4294967296 + (memOffset >>> 0)
+          : offHi === 0
+            ? memOffset
+            : -1;
       if (
         addr.kind === "struct_ptr" &&
         addr.structName !== undefined &&
         addr.localIdx >= 0 &&
         addr.localVersion >= 0 &&
         addr.lo === addr.hi &&
-        memOffsetHi === 0
+        effOff >= 0 &&
+        Number.isSafeInteger(effOff) &&
+        effOff <= SAFE_U64_MAX - storeWidth &&
+        addr.lo <= SAFE_U64_MAX - storeWidth - effOff
       ) {
         const st = structByName.get(addr.structName);
         if (st !== undefined) {
@@ -3932,8 +4002,8 @@ function verifyFunctionBody(
             structName: st.name,
             baseLocalIdx: addr.localIdx,
             baseLocalVer: addr.localVersion,
-            wStart: addr.lo + memOffset,
-            wEnd: addr.lo + memOffset + storeWidth,
+            wStart: addr.lo + effOff,
+            wEnd: addr.lo + effOff + storeWidth,
           };
           activeStructStores.push(ev);
           recordLoopStoreInvalidation(ev, false);
@@ -4007,6 +4077,62 @@ function verifyFunctionBody(
       return out;
     };
 
+    const directCalls: number[] = [];
+    let callCount = 0;
+    let indirectCallCount = 0;
+    let memOpCount = 0;
+    let peakStack = 0;
+    let usesSimd = false;
+    let usesTailCalls = false;
+    let writesMemory = false;
+    let totalGrownPages = 0;
+    let retainedSnapshotSlots = 0;
+    let failure: Failure | null = null;
+
+    const fail = (code: string, message: string, insn: WasmInsn | null, invariant: string): void => {
+      if (failure === null) {
+        failure = {
+          code,
+          message,
+          offset: insn === null ? null : insn.offset,
+          bytesHex: insn === null ? null : insn.bytesHex,
+          invariant,
+        };
+      }
+    };
+
+    const chargeSnapshotWork = (slots: number, insn: WasmInsn | null, retained: boolean): boolean => {
+      if (slots <= 0) return true;
+      bodyWorkBudget.remaining -= slots;
+      if (bodyWorkBudget.remaining < 0) {
+        fail(
+          "wasm-verify-budget",
+          `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+          insn,
+          "capacity",
+        );
+        return false;
+      }
+      if (retained) {
+        retainedSnapshotSlots += slots;
+        if (retainedSnapshotSlots > MAX_LOCAL_SNAPSHOT_SLOTS) {
+          fail(
+            "wasm-verify-budget",
+            `retained local snapshot budget (${String(MAX_LOCAL_SNAPSHOT_SLOTS)} slots) exceeded`,
+            insn,
+            "capacity",
+          );
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const releaseSnapshotSlots = (slots: number): void => {
+      if (slots <= 0) return;
+      retainedSnapshotSlots = retainedSnapshotSlots > slots ? retainedSnapshotSlots - slots : 0;
+    };
+
     const joinIntoBlockExit = (
       target: FrameEntry,
       state: readonly AbsVal[],
@@ -4017,9 +4143,11 @@ function verifyFunctionBody(
       if (target.opcode === 0x03) return; // branching to a loop jumps to its header, not its exit
       const freshRel = cloneRelState(stateRel, stateVersions);
       if (target.blockExitLocals === null) {
+        if (!chargeSnapshotWork(state.length, null, true)) return;
         target.blockExitLocals = state.map(cloneAbs);
         target.blockExitRel = freshRel;
       } else {
+        if (!chargeSnapshotWork(state.length, null, false)) return;
         for (let i = 0; i < state.length; i++) {
           target.blockExitLocals[i] = joinAbs(target.blockExitLocals[i]!, state[i]!);
         }
@@ -4037,29 +4165,6 @@ function verifyFunctionBody(
         loopRanges[li]!.exitGuards.length = 0;
       }
     }
-
-    const directCalls: number[] = [];
-    let callCount = 0;
-    let indirectCallCount = 0;
-    let memOpCount = 0;
-    let peakStack = 0;
-    let usesSimd = false;
-    let usesTailCalls = false;
-    let writesMemory = false;
-    let totalGrownPages = 0;
-    let failure: Failure | null = null;
-
-    const fail = (code: string, message: string, insn: WasmInsn | null, invariant: string): void => {
-      if (failure === null) {
-        failure = {
-          code,
-          message,
-          offset: insn === null ? null : insn.offset,
-          bytesHex: insn === null ? null : insn.bytesHex,
-          invariant,
-        };
-      }
-    };
 
     const topCtrl = (): FrameEntry => ctrlStack[ctrlStack.length - 1] as FrameEntry;
     const labelTypes = (frame: FrameEntry): readonly number[] =>
@@ -4181,7 +4286,7 @@ function verifyFunctionBody(
       return { params, results };
     };
 
-const MAX_LOOP_BACK_EDGES = 256;
+const MAX_LOOP_BACK_EDGES = 1024;
 
     const recordBranchToLoop = (
       target: FrameEntry,
@@ -4217,17 +4322,8 @@ const MAX_LOOP_BACK_EDGES = 256;
         });
         return;
       }
-      if (workBudget !== null) {
-        workBudget.remaining -= branchLocals.length;
-        if (workBudget.remaining < 0) {
-          fail(
-            "wasm-verify-budget",
-            `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
-            insn,
-            "capacity",
-          );
-          return;
-        }
+      if (!chargeSnapshotWork(branchLocals.length, insn, true)) {
+        return;
       }
       let guardCmp: CmpMeta | null = null;
       let guardNegated = false;
@@ -4332,6 +4428,7 @@ const MAX_LOOP_BACK_EDGES = 256;
 
         if (!parentUnreachable) {
           if (op === 0x04 && condVal !== null) {
+            if (!chargeSnapshotWork(locals.length, insn, true)) break;
             preIfLocals = locals.map(cloneAbs);
             preIfVersions = localVersions.slice();
             preIfRel = cloneRelState(relState, localVersions);
@@ -4426,14 +4523,33 @@ const MAX_LOOP_BACK_EDGES = 256;
                   }
                 }
               }
-              const preLoopLocals = locals.map(cloneAbs);
-              const preLoopRel = cloneRelState(relState, localVersions);
-              if (pass === 0) {
-                loopEntrySnapshots.set(loopIdx, preLoopLocals);
-              }
               const mutated = loopMutatedLocals[loopIdx]!;
               const refined = loopEntryRefinements.get(loopIdx);
               const stepAlignMap = loopAlignStepByLoop[loopIdx]!;
+              const preLoopRel = cloneRelState(relState, localVersions);
+              if (pass === 0 && loopHasBackEdgeCandidate[loopIdx] === true) {
+                if (!chargeSnapshotWork(locals.length, insn, true)) break;
+                loopEntrySnapshots.set(loopIdx, locals.map(cloneAbs));
+              }
+              const strideAligns = new Map<number, AlignMod>();
+              stepAlignMap.forEach((rule) => {
+                rule.strideLocals.forEach((sIdx) => {
+                  if (!strideAligns.has(sIdx)) {
+                    const sv = locals[sIdx];
+                    strideAligns.set(sIdx, sv !== undefined ? sv.alignMod : 1);
+                  }
+                });
+              });
+              const descMapForEntry = pass === 1 ? loopCertifiedDescending.get(loopIdx) : undefined;
+              const descPreLo = descMapForEntry !== undefined ? new Map<number, number>() : null;
+              if (descMapForEntry !== undefined && descPreLo !== null) {
+                descMapForEntry.forEach((_sr, rIdx) => {
+                  const rv = locals[rIdx];
+                  if (rv !== undefined && (rv.kind === "int" || rv.kind === "len")) {
+                    descPreLo.set(rIdx, rv.lo);
+                  }
+                });
+              }
               mutated.forEach((lIdx) => {
                 const cur = locals[lIdx];
                 if (cur === undefined) return;
@@ -4442,8 +4558,8 @@ const MAX_LOOP_BACK_EDGES = 256;
                 if (alignRule !== undefined) {
                   stepAlign = alignRule.constAlign;
                   alignRule.strideLocals.forEach((sIdx) => {
-                    const sv = preLoopLocals[sIdx];
-                    stepAlign = sv !== undefined ? minAlign(stepAlign, sv.alignMod) : 1;
+                    const sa = strideAligns.get(sIdx);
+                    stepAlign = sa !== undefined ? minAlign(stepAlign, sa) : 1;
                   });
                 }
                 const loopAlign: AlignMod = alignRule !== undefined ? minAlign(cur.alignMod, stepAlign) : 1;
@@ -4522,12 +4638,11 @@ const MAX_LOOP_BACK_EDGES = 256;
                     sr.topGuardPc >= 0 &&
                     sr.topGuardPc < sp.singleUncondPc &&
                     sr.topGuardPc < sr.singleUncondPc;
-                  const preR = preLoopLocals[r];
+                  const preRLo = descPreLo !== null ? descPreLo.get(r) : undefined;
                   const botOk =
                     sr.bottomGuardMinLo >= sr.totalStep &&
-                    preR !== undefined &&
-                    (preR.kind === "int" || preR.kind === "len") &&
-                    preR.lo >= sr.totalStep;
+                    preRLo !== undefined &&
+                    preRLo >= sr.totalStep;
                   if (!topOk && !botOk) return false;
                   addSumUpperFact(nextRel, p, r, sf.bound, localVersions, locals);
                   if (loopRestoreSums === null) loopRestoreSums = [];
@@ -4593,6 +4708,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           break;
         }
         // Finding 7: Capture the `then`-arm ending locals and results BEFORE restoring `preIfLocals` for `else`!
+        if (!frame.unreachable && !chargeSnapshotWork(locals.length, insn, true)) break;
         const thenEndLocals = frame.unreachable ? null : locals.map(cloneAbs);
         const thenEndRel = frame.unreachable ? null : cloneRelState(relState, localVersions);
         const thenEndResults = frame.unreachable ? null : thenRes.map(stripResultLocalMeta);
@@ -4690,6 +4806,21 @@ const MAX_LOOP_BACK_EDGES = 256;
           break;
         }
         ctrlStack.pop();
+        if (frame.preIfLocals !== null) releaseSnapshotSlots(frame.preIfLocals.length);
+        if (frame.thenEndLocals !== null) releaseSnapshotSlots(frame.thenEndLocals.length);
+        if (frame.blockExitLocals !== null) releaseSnapshotSlots(frame.blockExitLocals.length);
+        if (
+          pass === 0 &&
+          frame.opcode === 0x03 &&
+          frame.loopIdx >= 0 &&
+          loopRanges[frame.loopIdx]!.backEdges.length === 0
+        ) {
+          const deadSnap = loopEntrySnapshots.get(frame.loopIdx);
+          if (deadSnap !== undefined) {
+            loopEntrySnapshots.delete(frame.loopIdx);
+            releaseSnapshotSlots(deadSnap.length);
+          }
+        }
 
         // Findings 6 & 7: Join ONLY reachable exit paths of this block/if/else.
         // Dead code after `br`/`return`/`unreachable` never overwrites live local bounds.
@@ -4697,8 +4828,10 @@ const MAX_LOOP_BACK_EDGES = 256;
         if (ctrlStack.length > 0 && !frame.entryUnreachable) {
           let merged: AbsVal[] | null = null;
           let mergedRel: RelState | null = null;
+          let singleFallthrough = false;
           const mergeArm = (arm: readonly AbsVal[] | null, armRel: RelState | null): void => {
-            if (arm === null) return;
+            if (arm === null || failure !== null) return;
+            if (!chargeSnapshotWork(arm.length, insn, false)) return;
             if (merged === null) {
               merged = arm.map(cloneAbs);
               mergedRel = armRel !== null ? armRel : makeRelState();
@@ -4713,6 +4846,7 @@ const MAX_LOOP_BACK_EDGES = 256;
 
           if (frame.opcode === 0x04 && frame.preIfLocals !== null && frame.preIfVersions !== null) {
             // `if` without `else`: false arm is always reachable from pre-if state, plus live `then` fallthrough + live `br` exits.
+            if (!chargeSnapshotWork(frame.preIfLocals.length, insn, false)) break;
             const falseLocals = frame.preIfLocals.map(cloneAbs);
             const falseRel =
               frame.preIfRel !== null
@@ -4747,6 +4881,12 @@ const MAX_LOOP_BACK_EDGES = 256;
             }
             mergeArm(frame.blockExitLocals, frame.blockExitRel);
             mergedResults = joinResultsInto(mergedResults, frame.blockExitResults);
+          } else if (!frame.unreachable && frame.blockExitLocals === null) {
+            // Single-fallthrough `block` / `loop` with zero `br` exits: `locals` and `relState`
+            // already hold the exact fallthrough state (zero O(locals) clone needed).
+            singleFallthrough = true;
+            activeAlignFacts.clear();
+            mergedResults = joinResultsInto(mergedResults, endRes);
           } else {
             // `block` / `loop`: join live fallthrough and live `br` exits into this block.
             if (!frame.unreachable) {
@@ -4756,8 +4896,11 @@ const MAX_LOOP_BACK_EDGES = 256;
             mergeArm(frame.blockExitLocals, frame.blockExitRel);
             mergedResults = joinResultsInto(mergedResults, frame.blockExitResults);
           }
+          if (failure !== null) break;
 
-          if (merged !== null) {
+          if (singleFallthrough) {
+            tightenLocalsFromSumUpper(relState, locals, localVersions);
+          } else if (merged !== null) {
             const finalMerged = merged as AbsVal[];
             activeAlignFacts.clear();
             for (let i = 0; i < locals.length; i++) {
@@ -4919,6 +5062,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         };
 
         if (!topCtrl().unreachable) {
+          if (!chargeSnapshotWork(locals.length, insn, false)) break;
           const takenLocals = locals.map(cloneAbs);
           const takenRel = cloneRelState(relState, localVersions);
           applyCondRefinement(
@@ -5793,15 +5937,24 @@ const MAX_LOOP_BACK_EDGES = 256;
         }
         if (!spec.isStore) {
           let loaded: AbsVal | null = null;
+          const loadOffHi = insn.imm.offsetHi >>> 0;
+          const loadEffOff =
+            isMemory64 && loadOffHi <= SAFE_U64_MAX_HI32
+              ? loadOffHi * 4294967296 + (insn.imm.offset >>> 0)
+              : loadOffHi === 0
+                ? insn.imm.offset
+                : -1;
           if (
             addrVal.kind === "struct_ptr" &&
             addrVal.lo === addrVal.hi &&
-            insn.imm.offsetHi === 0 &&
+            loadEffOff >= 0 &&
+            Number.isSafeInteger(loadEffOff) &&
+            addrVal.lo <= SAFE_U64_MAX - loadEffOff &&
             addrVal.structName !== undefined
           ) {
             const parentStruct = structByName.get(addrVal.structName);
             if (parentStruct !== undefined) {
-              const effOff = addrVal.lo + insn.imm.offset;
+              const effOff = addrVal.lo + loadEffOff;
               if (isStructFieldTrusted(addrVal, parentStruct, effOff, spec.width, insn)) {
                 const isPtrLoad = (!isMemory64 && op === 0x28) || (isMemory64 && op === 0x29);
                 if (isPtrLoad) {
@@ -6739,27 +6892,32 @@ const MAX_LOOP_BACK_EDGES = 256;
         const memOffsetHi = insn.imm.offsetHi;
         const checkAtomicAlign = (addrVal: AbsVal, width: 1 | 2 | 4 | 8): boolean => {
           if (width === 1) return true;
-          if (memOffsetHi === 0 && minAlign(addrVal.alignMod, gcd16(memOffset >>> 0)) >= width) {
+          const offHi = memOffsetHi >>> 0;
+          const offHiSafe = isMemory64 ? offHi <= SAFE_U64_MAX_HI32 : offHi === 0;
+          // 2^32 is divisible by 16, so `(offHi * 2^32 + offLo) mod width === offLo mod width` for width in {2, 4, 8}.
+          if (offHiSafe && minAlign(addrVal.alignMod, gcd16(memOffset >>> 0)) >= width) {
             return true;
           }
-          if (memOffsetHi === 0) {
+          if (offHiSafe) {
             if (addrVal.width === 64) {
-              const effTnum = tnumAdd64(absTnum64(addrVal), tnumConst64Parts(memOffset >>> 0, 0));
+              const effTnum = tnumAdd64(absTnum64(addrVal), tnumConst64Parts(memOffset >>> 0, offHi));
               if (tnumAlignMod64(effTnum) >= width) return true;
             } else {
               const effTnum = tnumAdd32(absTnum32(addrVal), tnumConst32(memOffset >>> 0));
               if (tnumAlignMod32(effTnum) >= width) return true;
             }
           }
-          if (memOffsetHi === 0 && addrVal.localIdx >= 0 && addrVal.localVersion === localVersions[addrVal.localIdx]) {
+          if (offHiSafe && addrVal.localIdx >= 0 && addrVal.localVersion === localVersions[addrVal.localIdx]) {
             const fact = activeAlignFacts.get(addrVal.localIdx);
             if (
               fact !== undefined &&
               fact.version === localVersions[addrVal.localIdx] &&
-              fact.align >= width &&
-              ((((addrVal.localOffset + memOffset) - fact.offset) & (width - 1)) === 0)
+              fact.align >= width
             ) {
-              return true;
+              const rem =
+                (((addrVal.localOffset % width) + ((memOffset >>> 0) % width) - (fact.offset % width)) % width + width) %
+                width;
+              if (rem === 0) return true;
             }
           }
           return false;
@@ -7327,7 +7485,21 @@ const MAX_LOOP_BACK_EDGES = 256;
         if (descMap.size > 0) {
           loopCertifiedDescending.set(li, descMap);
         }
+        // Drop per-loop snapshots immediately once loop `li` is refined so heap stays bounded.
+        const doneSnap = loopEntrySnapshots.get(li);
+        if (doneSnap !== undefined) {
+          loopEntrySnapshots.delete(li);
+          releaseSnapshotSlots(doneSnap.length);
+        }
+        for (let bi = 0; bi < loop.backEdges.length; bi++) {
+          const be = loop.backEdges[bi]!;
+          if (be.backEdgeLocals.length > 0) {
+            releaseSnapshotSlots(be.backEdgeLocals.length);
+            be.backEdgeLocals = [];
+          }
+        }
       }
+      loopEntrySnapshots.clear();
       if (finalFailure !== null) break;
     } else {
       finalFacts = {
@@ -8172,6 +8344,8 @@ export function verifyWasmModuleLeaf(
       });
     } else if (imp.desc.kind === "memory") {
       const lim = imp.desc.memoryType.limits;
+      const minPages64 = safeU64Pages(lim.min, lim.minHi ?? 0);
+      const maxPages64 = lim.max !== null ? safeU64Pages(lim.max, lim.maxHi ?? 0) : null;
       const memCheck = validateWasmMemoryLimits(lim, profile);
       if (memCheck.ok === false) {
         const allowHostUnbounded =
@@ -8179,9 +8353,9 @@ export function verifyWasmModuleLeaf(
           lim.max === null &&
           lim.shared !== true &&
           (lim.memory64 === true) === isMemory64 &&
-          (lim.minHi ?? 0) === 0 &&
-          lim.min >= (patchMode && !allowUnboundedMemory ? 1 : 0) &&
-          lim.min <= profile.memory.maxPages;
+          minPages64 !== null &&
+          minPages64 >= (patchMode && !allowUnboundedMemory ? 1 : 0) &&
+          minPages64 <= profile.memory.maxPages;
         if (!allowHostUnbounded) {
           return {
             ...base,
@@ -8193,9 +8367,18 @@ export function verifyWasmModuleLeaf(
         }
         hostMemoryUnboundedMax = true;
       }
+      if (minPages64 === null || (lim.max !== null && maxPages64 === null)) {
+        return {
+          ...base,
+          code: "memory-limit-exceeded",
+          message: `imported memory page limit exceeds exact safe-u64 ceiling (${String(WASM64_SAFE_MAX_PAGES)} pages)`,
+          violatedInvariant: "memory-bounds",
+          oracle: oracleInfo,
+        };
+      }
       memories.push({
-        minBytes: lim.min * WASM_PAGE_BYTES,
-        maxPages: lim.max !== null ? lim.max : (isMemory64 ? SAFE_U64_MAX : 65536),
+        minBytes: minPages64 * WASM_PAGE_BYTES,
+        maxPages: maxPages64 !== null ? maxPages64 : (isMemory64 ? WASM64_SAFE_MAX_PAGES : 65536),
         hasExplicitMax: lim.max !== null,
         canGrowExternally: true,
         isShared: lim.shared === true,
@@ -8209,6 +8392,8 @@ export function verifyWasmModuleLeaf(
 
   for (let i = 0; i < mod.memories.length; i++) {
     const lim = mod.memories[i]!.limits;
+    const minPages64 = safeU64Pages(lim.min, lim.minHi ?? 0);
+    const maxPages64 = lim.max !== null ? safeU64Pages(lim.max, lim.maxHi ?? 0) : null;
     const memCheck = validateWasmMemoryLimits(lim, profile);
     if (memCheck.ok === false) {
       const allowHostUnbounded =
@@ -8216,9 +8401,9 @@ export function verifyWasmModuleLeaf(
         lim.max === null &&
         lim.shared !== true &&
         (lim.memory64 === true) === isMemory64 &&
-        (lim.minHi ?? 0) === 0 &&
-        lim.min >= (patchMode && !allowUnboundedMemory ? 1 : 0) &&
-        lim.min <= profile.memory.maxPages;
+        minPages64 !== null &&
+        minPages64 >= (patchMode && !allowUnboundedMemory ? 1 : 0) &&
+        minPages64 <= profile.memory.maxPages;
       if (!allowHostUnbounded) {
         return {
           ...base,
@@ -8230,9 +8415,18 @@ export function verifyWasmModuleLeaf(
       }
       hostMemoryUnboundedMax = true;
     }
+    if (minPages64 === null || (lim.max !== null && maxPages64 === null)) {
+      return {
+        ...base,
+        code: "memory-limit-exceeded",
+        message: `memory page limit exceeds exact safe-u64 ceiling (${String(WASM64_SAFE_MAX_PAGES)} pages)`,
+        violatedInvariant: "memory-bounds",
+        oracle: oracleInfo,
+      };
+    }
     memories.push({
-      minBytes: lim.min * WASM_PAGE_BYTES,
-      maxPages: lim.max !== null ? lim.max : (isMemory64 ? SAFE_U64_MAX : 65536),
+      minBytes: minPages64 * WASM_PAGE_BYTES,
+      maxPages: maxPages64 !== null ? maxPages64 : (isMemory64 ? WASM64_SAFE_MAX_PAGES : 65536),
       hasExplicitMax: lim.max !== null,
       canGrowExternally: lim.shared === true || lim.max === null || patchMode,
       isShared: lim.shared === true,
@@ -8649,11 +8843,12 @@ export function verifyWasmModuleLeaf(
       }
       const offHi = offInsn.imm.hi >>> 0;
       const offLo = offInsn.imm.lo >>> 0;
-      if (offHi !== 0 || seg.dataLength > mem0.minBytes || offLo > mem0.minBytes - seg.dataLength) {
+      const off64 = offHi <= SAFE_U64_MAX_HI32 ? offHi * 4294967296 + offLo : -1;
+      if (off64 < 0 || !Number.isSafeInteger(off64) || seg.dataLength > mem0.minBytes || off64 > mem0.minBytes - seg.dataLength) {
         return {
           ...base,
           code: "memory-out-of-bounds",
-          message: `data ${String(i)}: active data segment [${String(offLo)}, +${String(seg.dataLength)}) exceeds linear memory (${String(mem0.minBytes)} bytes)`,
+          message: `data ${String(i)}: active data segment [${off64 >= 0 ? String(off64) : `hi=0x${offHi.toString(16)},lo=0x${offLo.toString(16)}`}, +${String(seg.dataLength)}) exceeds linear memory (${String(mem0.minBytes)} bytes)`,
           offset: offInsn.offset,
           bytesHex: offInsn.bytesHex,
           violatedInvariant: "memory-bounds",
@@ -9522,7 +9717,8 @@ export function verifyWasmModuleLeaf(
     maxCallDepth: profile.maxCallDepth,
     maxLocals: profile.maxLocals,
     maxSlotBytes: profile.maxSlotBytes,
-    maxControlDepth: profile.maxStackDepth,
+    maxControlDepth: MAX_CTRL_DEPTH,
+    maxStackDepth: profile.maxStackDepth,
     importedFuncs,
     mod,
     allFuncTypes,

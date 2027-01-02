@@ -41,6 +41,7 @@ import {
   WASM_END_BYTE,
   WASM_MAX_MODULE_BYTES,
   normalizeWasmFeatures,
+  safeU64Pages,
   unsupportedWasmFeatureMessage,
   valTypeCode,
   type WasmFeatureSet,
@@ -2265,6 +2266,7 @@ export function validateDecodedWasmModule(
       if (profile !== null) {
         const memCheck = validateWasmMemoryLimits(lim, profile);
         if (memCheck.ok === false) {
+          const minPages64 = safeU64Pages(lim.min, lim.minHi ?? 0);
           const allowNoMax =
             allowUnboundedMemory &&
             !allowMemoryGrow &&
@@ -2272,9 +2274,9 @@ export function validateDecodedWasmModule(
             lim.max === null &&
             lim.shared !== true &&
             (lim.memory64 === true) === (profile.memory.addressType === "i64") &&
-            (lim.minHi ?? 0) === 0 &&
-            lim.min >= 0 &&
-            lim.min <= profile.memory.maxPages;
+            minPages64 !== null &&
+            minPages64 >= 0 &&
+            minPages64 <= profile.memory.maxPages;
           if (!allowNoMax) {
             return failRes({
               code: memCheck.code,
@@ -2413,6 +2415,7 @@ export function validateDecodedWasmModule(
     if (profile !== null) {
       const memCheck = validateWasmMemoryLimits(lim, profile);
       if (memCheck.ok === false) {
+        const minPages64 = safeU64Pages(lim.min, lim.minHi ?? 0);
         const allowNoMax =
           allowUnboundedMemory &&
           !allowMemoryGrow &&
@@ -2420,9 +2423,9 @@ export function validateDecodedWasmModule(
           lim.max === null &&
           lim.shared !== true &&
           (lim.memory64 === true) === (profile.memory.addressType === "i64") &&
-          (lim.minHi ?? 0) === 0 &&
-          lim.min >= 0 &&
-          lim.min <= profile.memory.maxPages;
+          minPages64 !== null &&
+          minPages64 >= 0 &&
+          minPages64 <= profile.memory.maxPages;
         if (!allowNoMax) {
           return failRes({
             code: memCheck.code,

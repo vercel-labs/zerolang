@@ -48,7 +48,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["receipt", ["project", "compact", "no-compact"]],
   ["rollback", ["project", "to", "compact", "no-compact"]],
   ["lint-offsets", ["file", "base", "target", "wasm-features", "scope", "compact", "no-compact"]],
-  ["fmt", ["file", "check", "target", "fix-sizes", "profile", "require-padded", "wasm-features", "compact", "no-compact"]],
+  ["fmt", ["file", "check", "target", "no-decode", "fix-sizes", "profile", "require-padded", "wasm-features", "compact", "no-compact"]],
   ["lint", ["file", "elf", "symbol", "symbol-va", "base", "target", "wasm-features", "scope", "compact", "no-compact"]],
   ["disassemble", ["hex", "file", "elf", "pe", "macho", "wasm", "symbol", "symbol-va", "func", "base", "target", "wasm-features", "raw", "compact", "no-compact"]],
   ["index", ["file", "target", "base", "limit", "with-disasm", "wasm-features", "raw", "compact"]],

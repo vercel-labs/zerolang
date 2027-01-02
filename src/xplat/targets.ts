@@ -60,8 +60,27 @@ export type V1SupportTier = "v1-native" | "post-v1-followup";
  */
 export const MAX_PORTABLE_STACK_BYTES = 196_608;
 
+/**
+ * Maximum opt-in probed portable stack ceiling across all native OSes (2 MiB,
+ * `local engineering choice`). Selecting `maxStackBytes > MAX_PORTABLE_STACK_BYTES`
+ * requires explicit OS stack reservation in every container header (`PT_GNU_STACK.p_memsz`,
+ * `LC_MAIN.stacksize`, PE32+ `SizeOfStackReserve == SizeOfStackCommit`) AND static proof
+ * of 4 KiB page-touching stack-probe prologues (Microsoft Win64 prolog / GCC
+ * `-fstack-clash-protection` precedent).
+ */
+export const MAX_PROBED_PORTABLE_STACK_BYTES = 2 * 1024 * 1024;
+
+/** Maximum unprobed stack-allocation stride (4 KiB OS guard page). */
+export const STACK_PROBE_PAGE_BYTES = 4096;
+
 /** Fixed relative layout identifier for the 112 KiB disjoint RW/context map. */
 export const PORTABLE_LAYOUT_112K_V1 = "xplat-112k-v1";
+
+/** Opt-in large portable layout identifier (256 KiB code / 1 MiB rodata, matching `app-v1`). */
+export const PORTABLE_LAYOUT_LARGE_V1 = "xplat-large-v1";
+
+/** Supported portable relative layout identifiers. */
+export type PortableLayoutId = typeof PORTABLE_LAYOUT_112K_V1 | typeof PORTABLE_LAYOUT_LARGE_V1;
 
 /** Pure ISA facts derived from the legacy Linux descriptors without duplicating tables. */
 export type IsaDescriptor = {

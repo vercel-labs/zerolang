@@ -93,14 +93,31 @@ export const WASM_MAX_MODULE_BYTES = 1048576;
 /** Hard upper ceiling for opt-in `--max-module-bytes` overrides on foreign `.wasm` modules (16 MiB). */
 export const WASM_HARD_MAX_MODULE_BYTES = 16 * 1024 * 1024;
 
-/** Maximum byte size of a `wasm32-core` scalar leaf function slot. */
-export const WASM_CORE_LEAF_MAX_BYTES = 256;
+/**
+ * Maximum byte size of a `wasm32-core` / `wasm64-core` scalar leaf function slot (4 KiB).
+ * Precedent: native `zerolang-func-v2`/`zerolang-simd-v1` (4 KiB) and WebAssembly JS API
+ * Implementation Limits (`maxFunctionBodySize = 128 KiB`).
+ */
+export const WASM_CORE_LEAF_MAX_BYTES = 4096;
 
-/** Maximum byte size of a `wasm32-core` SIMD profile function slot (8 KiB). */
-export const WASM_CORE_SIMD_MAX_BYTES = 8192;
+/**
+ * Maximum byte size of a `wasm32-core` / `wasm64-core` SIMD or threads function slot (64 KiB).
+ * Precedent: native `zerolang-module-v1` / `MAX_FOREIGN_LEAF_BYTES` (64 KiB) and WebAssembly
+ * JS API Implementation Limits (`128 KiB`, V8 `kV8MaxWasmFunctionSize = 7,654,321`).
+ */
+export const WASM_CORE_SIMD_MAX_BYTES = 65536;
 
-/** Maximum byte size of a `wasm32-wasi` or `wasm32-browser` function slot (8 KiB). */
-export const WASM_MODULE_SLOT_MAX_BYTES = 8192;
+/**
+ * Maximum byte size of a `wasm32-wasi`, `wasm*-browser`, or kernel function slot (64 KiB).
+ * Precedent: native `zerolang-module-v1` (64 KiB) and WebAssembly JS API Implementation Limits (`128 KiB`).
+ */
+export const WASM_MODULE_SLOT_MAX_BYTES = 65536;
+
+/**
+ * Hard upper ceiling for opt-in `--max-func-bytes` overrides on `verify-wasm-leaf` (128 KiB).
+ * Precedent: WebAssembly JS API Implementation Limits (`maxFunctionBodySize = 128 KiB`).
+ */
+export const WASM_HARD_MAX_SLOT_BYTES = 131072;
 
 /** Default bounded linear memory ceiling in pages for WASI and wasm32 browser modules (16 MiB). */
 export const WASM_DEFAULT_MAX_MEMORY_PAGES = 256;
@@ -108,8 +125,34 @@ export const WASM_DEFAULT_MAX_MEMORY_PAGES = 256;
 /** Bounded linear memory ceiling in pages for opt-in wasm32 kernel modules (4 GiB). */
 export const WASM32_KERNEL_MAX_MEMORY_PAGES = 65536;
 
-/** Portable bounded linear memory ceiling in pages for wasm64 browser modules (4 GiB). */
-export const WASM64_BROWSER_MAX_MEMORY_PAGES = 65536;
+/**
+ * Portable bounded linear memory ceiling in pages for wasm64 browser modules (16 GiB = 262,144 pages).
+ * Precedent: V8 (`kV8MaxWasmMemory64Pages = 262,144`) and SpiderMonkey
+ * (`MaxMemory64PagesValidation = 262,144`) browser Memory64 ceilings.
+ */
+export const WASM64_BROWSER_MAX_MEMORY_PAGES = 262144;
+
+/**
+ * Largest Memory64 page count whose byte length (`pages * 65536`) is an exact IEEE-754 safe
+ * integer (`<= Number.MAX_SAFE_INTEGER = 2^53 - 1`, ~8 PiB): `floor((2^53 - 1) / 65536) = 2^37 - 1`.
+ */
+export const WASM64_SAFE_MAX_PAGES = 137438953471;
+export const WASM64_SAFE_MAX_PAGES_LO = 0xffffffff;
+export const WASM64_SAFE_MAX_PAGES_HI = 0x1f;
+
+/**
+ * Converts a 64-bit `(lo, hi)` WebAssembly page count to an exact safe JS integer in
+ * `[0, WASM64_SAFE_MAX_PAGES]` (so `pages * WASM_PAGE_BYTES <= Number.MAX_SAFE_INTEGER`),
+ * or returns `null` if negative, non-integer, or above `WASM64_SAFE_MAX_PAGES`.
+ */
+export function safeU64Pages(lo: number, hi: number = 0): number | null {
+  if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo < 0 || hi < 0 || lo > 0xffffffff || hi > WASM64_SAFE_MAX_PAGES_HI) {
+    return null;
+  }
+  const pages = hi * 4294967296 + lo;
+  if (!Number.isSafeInteger(pages) || pages > WASM64_SAFE_MAX_PAGES) return null;
+  return pages;
+}
 
 /** Portable bounded linear memory ceiling in pages for wasm64 WASI modules (4 GiB, fitting 32-bit WASI preview1 pointers). */
 export const WASM64_WASI_MAX_MEMORY_PAGES = 65536;

@@ -32,6 +32,70 @@ export const DARWIN_X64_LAYOUT = {
   totalFileBytes: 0x1c000 + 2048,
 } as const;
 
+/**
+ * Opt-in `xplat-large-v1` Darwin x86-64 Mach-O layout (256 KiB `core_code` + 1 MiB `core_rodata`,
+ * single contiguous `__TEXT` segment `0x00000..0x44000`, `rodataOffsetFromCore = 0x40000`,
+ * `__DATA_*` shifted by `+0x128000`).
+ */
+export const DARWIN_X64_LARGE_LAYOUT = {
+  baseVa: 0x1_0000_0000,
+  textSize: 0x44000,
+  shimBaseVa: 0x1000,
+  trampolineBaseVa: 0x3c00,
+  coreVa: 0x4000,
+  coreMaxBytes: 0x40000,
+  rodataVa: 0x44000,
+  rodataBytes: 0x100000,
+  codeLimit: 0x144000,
+  contextVa: 0x144000,
+  contextBytes: 0x4000,
+  shimDataVa: 0x148000,
+  shimDataBytes: 0x8000,
+  scratchVa: 0x150000,
+  scratchBytes: 0x10000,
+  linkeditVa: 0x160000,
+} as const;
+
+/** Fixed VA inside `__TEXT` where pinned startup CPUID/XGETBV gates are stamped when `cpuLevel > x86-64-v1`. */
+export const DARWIN_X64_CPU_GATE_VA = 0x3800;
+
+/**
+ * Hand-authored verbatim Darwin x86-64 startup CPUID/XGETBV gates at `0x3800`.
+ * Preserves `LC_MAIN` entry registers (`rdi=argc, rsi=argv, rdx=envp`) and `rbx`,
+ * exits `126` via Darwin BSD `SYS_exit` (`0x02000001`) if required hardware features
+ * are absent, and tail-jumps to `_start` (`0x1000`) on pass.
+ */
+export const DARWIN_X64_CPU_GATE_HEX: Readonly<Record<"x86-64-v2" | "x86-64-v3" | "x86-64-v4", string>> = {
+  "x86-64-v2": `
+    57 56 52 53
+    31 c0 0f a2 83 f8 01 72 21
+    b8 01 00 00 00 0f a2 81 e1 01 22 98 00 81 f9 01 22 98 00 75 0c
+    b8 01 00 00 80 0f a2 f6 c1 01 75 0c
+    bf 7e 00 00 00 b8 01 00 00 02 0f 05
+    5b 5a 5e 5f e9 bd d7 ff ff
+  `,
+  "x86-64-v3": `
+    57 56 52 53
+    31 c0 0f a2 83 f8 07 72 48
+    b8 01 00 00 00 0f a2 81 e1 01 32 d8 38 81 f9 01 32 d8 38 75 33
+    31 c9 0f 01 d0 83 e0 06 83 f8 06 75 26
+    b8 07 00 00 00 31 c9 0f a2 81 e3 28 01 00 00 81 fb 28 01 00 00 75 0f
+    b8 01 00 00 80 0f a2 80 e1 21 80 f9 21 74 0c
+    bf 7e 00 00 00 b8 01 00 00 02 0f 05
+    5b 5a 5e 5f e9 96 d7 ff ff
+  `,
+  "x86-64-v4": `
+    57 56 52 53
+    31 c0 0f a2 83 f8 07 72 46
+    b8 01 00 00 00 0f a2 81 e1 01 32 d8 38 81 f9 01 32 d8 38 75 31
+    31 c9 0f 01 d0 24 e6 3c e6 75 26
+    b8 07 00 00 00 31 c9 0f a2 81 e3 28 01 03 d0 81 fb 28 01 03 d0 75 0f
+    b8 01 00 00 80 0f a2 80 e1 21 80 f9 21 74 0c
+    bf 7e 00 00 00 b8 01 00 00 02 0f 05
+    5b 5a 5e 5f e9 98 d7 ff ff
+  `,
+};
+
 export const DARWIN_X64_MAX_THUNK_BYTES = 128;
 export const DARWIN_X64_MAX_TOTAL_SHIM_BYTES = 3584;
 
@@ -359,6 +423,229 @@ export const DARWIN_X64_SHIM_CHUNKS: readonly DarwinX64ShimChunk[] = [
     89 c7 48 89 de e8 26 ff ff ff 41 5d 41 5c 5b c3
   ` },
 ];
+
+/**
+ * Hand-authored verbatim `xplat-large-v1` overrides for the 29 Darwin x86-64 shim chunks
+ * referencing `__DATA_CTX` (`0x144000`), `__DATA_SHIM` (`0x148000`), or `__DATA_SCRATCH`
+ * (`0x150000`) via RIP-relative `disp32` (`+0x128000` relative to `xplat-112k-v1`).
+ */
+export const DARWIN_X64_LARGE_SHIM_OVERRIDES: Readonly<Record<string, string>> = {
+  _start: `
+    48 8d 1d f9 2f 14 00 c7 03 01 00 00 00 48 89 7b
+    08 48 89 73 10 48 89 53 20 31 c9 48 83 3c ca 00
+    74 05 48 ff c1 eb f4 48 89 4b 18 48 8d 05 ce ef
+    14 00 48 89 43 28 48 c7 43 30 00 00 01 00 48 83
+    e4 f0 e8 19 00 00 00 48 89 df 31 db e8 af 2f 00
+    00 89 c7 81 e7 ff 00 00 00 b8 01 00 00 02 0f 05
+  `,
+  _start_init: `
+    48 8d 3d 99 2f 14 00 be 00 40 00 00 ba 01 00 00
+    00 b8 4a 00 00 02 0f 05 48 8d 35 81 6f 14 00 31
+    c9 89 0c ce 66 c7 44 ce 06 01 00 48 ff c1 48 83
+    f9 03 72 ed c7 04 ce ff ff ff ff 66 c7 44 ce 04
+    01 00 48 ff c1 48 81 f9 00 04 00 00 72 e6 c3
+  `,
+  resolve_handle: `
+    41 89 fa 41 81 e2 ff ff 00 00 41 81 fa 00 04 00
+    00 73 22 4c 8d 1d b6 6e 14 00 66 43 83 7c d3 06
+    01 75 12 89 f8 c1 e8 10 66 43 39 44 d3 04 75 05
+    43 8b 04 d3 c3 48 c7 c0 f7 ff ff ff c3
+  `,
+  alloc_handle: `
+    4c 8d 1d 89 6e 14 00 b9 03 00 00 00 66 41 83 7c
+    cb 06 00 74 1b 48 ff c1 48 81 f9 00 04 00 00 72
+    eb b8 06 00 00 02 0f 05 48 c7 c0 e8 ff ff ff c3
+    41 89 3c cb 66 41 c7 44 cb 06 01 00 41 0f b7 44
+    cb 04 c1 e0 10 09 c8 c3
+  `,
+  copy_two_paths: `
+    53 41 54 48 89 d3 49 89 cc 48 8d 15 f0 8d 14 00
+    e8 ab ff ff ff 48 85 c0 78 12 48 89 df 4c 89 e6
+    48 8d 15 d9 8e 14 00 e8 94 ff ff ff 41 5c 5b c3
+  `,
+  fill_sockaddr_darwin: `
+    48 8d 05 19 90 14 00 c6 00 10 c6 40 01 02 89 f1
+    86 c9 66 89 48 02 89 78 04 48 c7 40 08 00 00 00
+    00 c3
+  `,
+  set_sock_nosigpipe: `
+    4c 8d 15 09 90 14 00 41 c7 02 01 00 00 00 be ff
+    ff 00 00 ba 22 10 00 00 41 b8 04 00 00 00 b8 69
+    00 00 02 0f 05 c3
+  `,
+  set_sock_reuseaddr: `
+    4c 8d 15 d9 8f 14 00 be ff ff 00 00 ba 04 00 00
+    00 41 b8 04 00 00 00 b8 69 00 00 02 0f 05 c3
+  `,
+  host_close: `
+    89 f9 81 e1 ff ff 00 00 83 f9 03 72 56 81 f9 00
+    04 00 00 73 4e 4c 8d 1d 04 6c 14 00 66 41 83 7c
+    cb 06 01 75 3e 89 f8 c1 e8 10 66 41 39 44 cb 04
+    75 31 41 8b 3c cb 3d ff ff 00 00 74 12 ff c0 66
+    41 89 44 cb 04 66 41 c7 44 cb 06 00 00 eb 08 66
+    41 c7 44 cb 06 02 00 b8 06 00 00 02 0f 05 e9 6d
+    fc ff ff 48 c7 c0 f7 ff ff ff c3
+  `,
+  host_clock_mono_ns: `
+    48 8d 3d 19 8e 14 00 b8 59 00 00 01 0f 05 b8 03
+    00 00 01 0f 05 48 8d 0d 04 8e 14 00 8b 31 8b 79
+    04 48 f7 e6 48 f7 f7 c3
+  `,
+  host_clock_wall_ns: `
+    48 8d 3d e9 8d 14 00 31 f6 31 d2 b8 74 00 00 02
+    0f 05 48 69 c0 00 ca 9a 3b 89 d2 48 69 d2 e8 03
+    00 00 48 01 d0 c3
+  `,
+  host_sleep_ns: `
+    48 89 f8 31 d2 b9 00 ca 9a 3b 48 f7 f1 4c 8d 05
+    ac 8d 14 00 49 89 00 48 89 d0 31 d2 b9 e8 03 00
+    00 48 f7 f1 41 89 40 08 31 ff 31 f6 31 d2 45 31
+    d2 b8 5d 00 00 02 0f 05 e9 33 fb ff ff
+  `,
+  host_open: `
+    53 41 54 89 d3 41 89 cc 48 8d 15 f1 89 14 00 e8
+    ac fb ff ff 48 85 c0 78 30 89 df e8 50 fc ff ff
+    48 85 c0 78 24 48 8d 3d d4 89 14 00 89 c6 44 89
+    e2 b8 05 00 00 02 0f 05 e8 73 fa ff ff 48 85 c0
+    78 07 89 c7 e8 27 fb ff ff 41 5c 5b c3
+  `,
+  host_stat: `
+    53 41 54 48 89 d3 41 89 cc 48 8d 15 a0 89 14 00
+    e8 5b fb ff ff 48 85 c0 78 3c 48 8d 3d 8f 89 14
+    00 48 8d 35 88 8b 14 00 45 85 e4 74 09 b8 52 01
+    00 02 0f 05 eb 07 b8 54 01 00 02 0f 05 e8 1e fa
+    ff ff 48 85 c0 78 0f 48 8d 3d 62 8b 14 00 48 89
+    de e8 8a fb ff ff 41 5c 5b c3
+  `,
+  host_fstat: `
+    53 48 89 f3 e8 77 fa ff ff 48 85 c0 78 29 89 c7
+    48 8d 35 39 8b 14 00 b8 53 01 00 02 0f 05 e8 dd
+    f9 ff ff 48 85 c0 78 0f 48 8d 3d 21 8b 14 00 48
+    89 de e8 49 fb ff ff 5b c3
+  `,
+  host_dir_open: `
+    48 8d 15 09 89 14 00 e8 c4 fa ff ff 48 85 c0 78
+    26 48 8d 3d f8 88 14 00 be 00 00 10 01 31 d2 b8
+    05 00 00 02 0f 05 e8 95 f9 ff ff 48 85 c0 78 07
+    89 c7 e9 49 fa ff ff c3
+  `,
+  host_dir_read: `
+    e8 fb f9 ff ff 48 85 c0 78 15 89 c7 4c 8d 15 b5
+    90 14 00 b8 58 01 00 02 0f 05 e9 61 f9 ff ff c3
+  `,
+  host_mkdir: `
+    53 89 d3 48 8d 15 96 88 14 00 e8 51 fa ff ff 48
+    85 c0 78 15 48 8d 3d 85 88 14 00 89 de b8 88 00
+    00 02 0f 05 e8 27 f9 ff ff 5b c3
+  `,
+  host_unlink: `
+    53 89 d3 48 8d 15 66 88 14 00 e8 21 fa ff ff 48
+    85 c0 78 21 48 8d 3d 55 88 14 00 83 fb 01 74 09
+    b8 0a 00 00 02 0f 05 eb 07 b8 89 00 00 02 0f 05
+    e8 eb f8 ff ff 5b c3
+  `,
+  host_rename: `
+    e8 2b fa ff ff 48 85 c0 78 1a 48 8d 3d 1f 88 14
+    00 48 8d 35 18 89 14 00 b8 80 00 00 02 0f 05 e9
+    bc f8 ff ff c3
+  `,
+  host_link: `
+    53 44 89 c3 e8 f7 f9 ff ff 48 85 c0 78 27 48 8d
+    3d eb 87 14 00 48 8d 35 e4 88 14 00 85 db 75 09
+    b8 09 00 00 02 0f 05 eb 07 b8 39 00 00 02 0f 05
+    e8 7b f8 ff ff 5b c3
+  `,
+  host_utimes: `
+    53 41 54 48 89 d3 49 89 cc 48 8d 15 b0 87 14 00
+    e8 6b f9 ff ff 48 85 c0 78 31 48 8d 35 9f 8a 14
+    00 48 89 1e 48 c7 46 08 00 00 00 00 4c 89 66 10
+    48 c7 46 18 00 00 00 00 48 8d 3d 81 87 14 00 b8
+    8a 00 00 02 0f 05 e8 25 f8 ff ff 41 5c 5b c3
+  `,
+  host_getcwd: `
+    53 41 54 41 55 48 89 fb 49 89 f4 48 8d 3d 1e 87
+    14 00 66 c7 07 2e 00 be 00 00 10 01 31 d2 b8 05
+    00 00 02 0f 05 e8 b6 f7 ff ff 48 85 c0 78 4b 49
+    89 c5 89 c7 be 32 00 00 00 48 8d 15 f0 9e 14 00
+    b8 5c 00 00 02 0f 05 e8 94 f7 ff ff 48 85 c0 78
+    1e 44 89 ef b8 06 00 00 02 0f 05 48 8d 3d ce 9e
+    14 00 48 89 de 4c 89 e2 e8 53 ff ff ff eb 0b 44
+    89 ef 48 89 c6 e8 36 fa ff ff 41 5d 41 5c 5b c3
+  `,
+  host_chmod: `
+    53 89 d3 48 8d 15 a6 86 14 00 e8 61 f8 ff ff 48
+    85 c0 78 15 48 8d 3d 95 86 14 00 89 de b8 0f 00
+    00 02 0f 05 e8 37 f7 ff ff 5b c3
+  `,
+  tcp_listen_finish: `
+    53 41 54 89 fb 41 89 cc 89 f7 89 d6 e8 2f f9 ff
+    ff 89 df e8 58 f9 ff ff 89 df e8 a1 f9 ff ff 89
+    df e8 7a f9 ff ff 89 df 48 8d 35 31 89 14 00 ba
+    10 00 00 00 b8 68 00 00 02 0f 05 e8 d0 f6 ff ff
+    48 85 c0 78 1f 89 df 44 89 e6 b8 6a 00 00 02 0f
+    05 e8 ba f6 ff ff 48 85 c0 78 09 89 df e8 6e f7
+    ff ff eb 0a 89 df 48 89 c6 e8 72 f9 ff ff 41 5c
+    5b c3
+  `,
+  host_tcp_connect: `
+    53 41 54 8b 1f 41 89 f4 bf 02 00 00 00 be 01 00
+    00 00 31 d2 b8 61 00 00 02 0f 05 e8 f0 f5 ff ff
+    48 85 c0 78 45 89 df 44 89 e6 89 c3 e8 0f f8 ff
+    ff 89 df e8 38 f8 ff ff 89 df 48 8d 35 1f 88 14
+    00 ba 10 00 00 00 b8 62 00 00 02 0f 05 e8 be f5
+    ff ff 48 85 c0 78 09 89 df e8 72 f6 ff ff eb 0a
+    89 df 48 89 c6 e8 76 f8 ff ff 41 5c 5b c3
+  `,
+  kevent_ctl_one: `
+    48 8d 05 a9 87 14 00 89 f6 48 89 30 66 89 50 08
+    66 89 48 0a c7 40 0c 00 00 00 00 48 c7 40 10 00
+    00 00 00 45 89 c0 4c 89 40 18 48 89 c6 ba 01 00
+    00 00 45 31 d2 45 31 c0 45 31 c9 b8 6b 01 00 02
+    0f 05 e9 19 f5 ff ff
+  `,
+  translate_kevents: `
+    48 8d 15 a9 87 14 00 31 c9 48 39 f9 73 49 8b 42
+    18 89 06 31 c0 66 83 7a 08 ff 75 03 83 c8 01 66
+    83 7a 08 fe 75 03 83 c8 04 66 f7 42 0a 00 80 74
+    03 83 c8 10 66 f7 42 0a 00 40 74 03 83 c8 08 89
+    46 04 48 c7 46 08 00 00 00 00 48 83 c2 20 48 83
+    c6 10 48 ff c1 eb b2 48 89 f8 c3
+  `,
+  host_poll_wait: `
+    53 41 54 41 55 48 89 f3 41 89 d4 41 89 cd 41 83
+    fc 20 76 06 41 bc 20 00 00 00 e8 61 f4 ff ff 48
+    85 c0 78 56 89 c7 45 31 c9 45 85 ed 78 22 44 89
+    e8 31 d2 b9 e8 03 00 00 48 f7 f1 4c 8d 0d 0e 86
+    14 00 49 89 01 48 69 d2 40 42 0f 00 49 89 51 08
+    31 f6 31 d2 4c 8d 15 f5 86 14 00 45 89 e0 b8 6b
+    01 00 02 0f 05 e8 96 f3 ff ff 48 85 c0 7e 0b 48
+    89 c7 48 89 de e8 26 ff ff ff 41 5d 41 5c 5b c3
+  `,
+};
+
+/** Returns the audited Darwin x86-64 shim chunk list for `xplat-112k-v1` or `xplat-large-v1`. */
+export function darwinX64ShimChunksForLayout(large: boolean): readonly DarwinX64ShimChunk[] {
+  if (!large) return DARWIN_X64_SHIM_CHUNKS;
+  const out: DarwinX64ShimChunk[] = [];
+  for (let i = 0; i < DARWIN_X64_SHIM_CHUNKS.length; i++) {
+    const c = DARWIN_X64_SHIM_CHUNKS[i]!;
+    const override = DARWIN_X64_LARGE_SHIM_OVERRIDES[c.name];
+    out.push(override !== undefined ? { ...c, hex: override } : c);
+  }
+  return out;
+}
+
+/** Parses the pinned verbatim Darwin x86-64 CPU gate for `x86-64-v2/v3/v4` (returns null for `x86-64-v1`). */
+export function parseDarwinX64CpuGateBytes(cpuLevel: string): number[] | null {
+  if (cpuLevel !== "x86-64-v2" && cpuLevel !== "x86-64-v3" && cpuLevel !== "x86-64-v4") {
+    return null;
+  }
+  const res = parseHexInput(DARWIN_X64_CPU_GATE_HEX[cpuLevel]);
+  if (!res.ok) {
+    throw new Error(`invalid darwin-x86_64 cpu gate hex for ${cpuLevel}: ${res.error.message}`);
+  }
+  return res.bytes;
+}
 
 /** Verbatim disabled trampoline entry (16 B of `int3` `0xCC` traps). */
 export const DARWIN_X64_DISABLED_TRAMPOLINE_HEX =

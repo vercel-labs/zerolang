@@ -64,7 +64,7 @@ test("all twelve wasm32, wasm64, and threads templates materialize valid padded-
     assert.equal(findWasmTemplate(tpl.name)?.name, tpl.name);
     const pair = validateWasmTargetAndAbi(tpl.target, tpl.abi);
     if (pair.ok === false) assert.fail(pair.message);
-    assert.equal(tpl.capacity, pair.profile.maxSlotBytes);
+    assert.equal(tpl.capacity <= pair.profile.maxSlotBytes, true);
     assert.equal(tpl.size_offset + WASM_PADDED_U32_LEB_BYTES, tpl.file_offset);
 
     const header = wasmTemplateHeader(tpl);

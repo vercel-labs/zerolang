@@ -200,13 +200,20 @@ test("packDarwinX64PortableMachO emits signed CPU_TYPE_X86_64 Mach-O with cross-
   assert.equal(badByte.ok, false);
   if (!badByte.ok) assert.equal(badByte.code, "darwin-core-invalid-byte");
 
-  const badCpu = packDarwinX64PortableMachO({
+  const okV3 = packDarwinX64PortableMachO({
     coreBytes: echoBytes,
     allowedHostSlots: ["host_exit", "host_write"],
     cpuLevel: "x86-64-v3",
   });
+  assert.equal(okV3.ok, true, okV3.ok ? "" : okV3.message);
+
+  const badCpu = packDarwinX64PortableMachO({
+    coreBytes: echoBytes,
+    allowedHostSlots: ["host_exit", "host_write"],
+    cpuLevel: "x86-64-v9",
+  });
   assert.equal(badCpu.ok, false);
-  if (!badCpu.ok) assert.equal(badCpu.code, "pack-cpu-level-unsupported");
+  if (!badCpu.ok) assert.equal(badCpu.code, "core-unknown-cpu-level");
 
   const refusedR2 = runDarwinX64PortableNative({
     coreBytes: catBytes,

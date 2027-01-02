@@ -780,7 +780,11 @@ test("wasm data-range validation enforces module work budget, stops after failur
       wasm: budgetWasm,
       ranges: manyRanges,
     });
-    const rBudget = verifyProject({ projectDir: pBudget, verifierVersion: "test" });
+    const rBudget = verifyProject({
+      projectDir: pBudget,
+      verifierVersion: "test",
+      wasmWorkBudget: { remaining: 250_000 },
+    });
     assert.equal(rBudget.ok, false);
     assert.equal(rBudget.code, "wasm-verify-budget");
   });

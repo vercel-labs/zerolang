@@ -15,20 +15,29 @@ import {
   HOST_ABI_SLOTS,
   computeHostAbiSummaryDigest,
   resolveAllowedHostSlots,
+  resolvePortableLayout,
 } from "./host-abi.ts";
 import {
   LINUX_X64_CORE_MAX_BYTES,
   LINUX_X64_CORE_VA,
+  LINUX_X64_CPU_GATE_VA,
   LINUX_X64_DISABLED_TRAMPOLINE_HEX,
   LINUX_X64_ELF_HEADER_HEX,
   LINUX_X64_ENABLED_TRAMPOLINES_HEX,
   LINUX_X64_FILE_BYTES,
+  LINUX_X64_LARGE_BSS_VA,
+  LINUX_X64_LARGE_CORE_MAX_BYTES,
+  LINUX_X64_LARGE_FILE_BYTES,
+  LINUX_X64_LARGE_RODATA_MAX_BYTES,
+  LINUX_X64_LARGE_RODATA_VA,
   LINUX_X64_RODATA_MAX_BYTES,
   LINUX_X64_RODATA_VA,
   LINUX_X64_SHIM_CHUNKS,
   MAX_AUDITED_THUNK_BYTES,
   MAX_TOTAL_AUDITED_SHIM_BYTES,
+  linuxX64ShimChunksForLayout,
   measureLinuxX64ShimStats,
+  parseLinuxX64CpuGateBytes,
   parseShimChunkBytes,
 } from "./linux-x64-shim.ts";
 import {
@@ -38,8 +47,12 @@ import {
   type CoreEntryMode,
   type PortableReceipt,
 } from "./receipt.ts";
-import { MAX_PORTABLE_STACK_BYTES, PORTABLE_LAYOUT_112K_V1 } from "./targets.ts";
-import { verifyCore } from "./verify-core.ts";
+import {
+  MAX_PORTABLE_STACK_BYTES,
+  MAX_PROBED_PORTABLE_STACK_BYTES,
+  PORTABLE_LAYOUT_LARGE_V1,
+} from "./targets.ts";
+import { resolvePortableCpuLevel, verifyCore } from "./verify-core.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
 
 export const XPLAT_VERIFIER_VERSION = "0.18.1-xplat-p3";
@@ -51,6 +64,8 @@ export type PackLinuxPortableOptions = {
   readonly entryMode?: CoreEntryMode;
   readonly maxStackBytes?: number;
   readonly cpuLevel?: string;
+  /** Opt-in portable layout (`xplat-112k-v1` default, or `xplat-large-v1`). */
+  readonly layout?: string;
 };
 
 export type PackLinuxPortableSuccess = {
@@ -87,6 +102,67 @@ function parseFixedHex(label: string, hex: string): number[] {
   return parsed.bytes;
 }
 
+function writeU64LE(view: DataView, off: number, val: number): void {
+  const lo = val >>> 0;
+  const hi = Math.floor(val / 0x1_0000_0000) >>> 0;
+  view.setUint32(off, lo, true);
+  view.setUint32(off + 4, hi, true);
+}
+
+function buildLinuxX64ElfHeader(
+  isLarge: boolean,
+  entryVa: number,
+  stackReserveBytes: number,
+): Uint8Array {
+  if (!isLarge && entryVa === 0x1000 && stackReserveBytes === 0) {
+    return new Uint8Array(parseFixedHex("linux-x64-elf-header", LINUX_X64_ELF_HEADER_HEX));
+  }
+  const rxSize = isLarge ? LINUX_X64_LARGE_RODATA_VA : LINUX_X64_RODATA_VA;
+  const roVa = rxSize;
+  const roSize = isLarge ? LINUX_X64_LARGE_RODATA_MAX_BYTES : LINUX_X64_RODATA_MAX_BYTES;
+  const fileBytes = isLarge ? LINUX_X64_LARGE_FILE_BYTES : LINUX_X64_FILE_BYTES;
+  const bssVa = isLarge ? LINUX_X64_LARGE_BSS_VA : 0x20000;
+  const buf = new Uint8Array(64 + 4 * 56);
+  const view = new DataView(buf.buffer);
+  // ELF64 header
+  buf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0], 0);
+  view.setUint16(16, 3, true); // ET_DYN
+  view.setUint16(18, 0x3e, true); // EM_X86_64
+  view.setUint32(20, 1, true); // EV_CURRENT
+  writeU64LE(view, 24, entryVa);
+  writeU64LE(view, 32, 64); // e_phoff
+  writeU64LE(view, 40, 0); // e_shoff
+  view.setUint32(48, 0, true);
+  view.setUint16(52, 64, true); // ehsize
+  view.setUint16(54, 56, true); // phentsize
+  view.setUint16(56, 4, true); // phnum
+  const writePhdr = (
+    idx: number,
+    pType: number,
+    pFlags: number,
+    pOff: number,
+    pVaddr: number,
+    pFilesz: number,
+    pMemsz: number,
+    pAlign: number,
+  ): void => {
+    const o = 64 + idx * 56;
+    view.setUint32(o + 0, pType, true);
+    view.setUint32(o + 4, pFlags, true);
+    writeU64LE(view, o + 8, pOff);
+    writeU64LE(view, o + 16, pVaddr);
+    writeU64LE(view, o + 24, pVaddr);
+    writeU64LE(view, o + 32, pFilesz);
+    writeU64LE(view, o + 40, pMemsz);
+    writeU64LE(view, o + 48, pAlign);
+  };
+  writePhdr(0, 1, 5, 0, 0, rxSize, rxSize, 0x1000);
+  writePhdr(1, 1, 4, roVa, roVa, roSize, roSize, 0x1000);
+  writePhdr(2, 1, 6, fileBytes, bssVa, 0, 0x1c000, 0x1000);
+  writePhdr(3, 0x6474e551, 6, 0, 0, 0, stackReserveBytes, 16);
+  return buf;
+}
+
 /** Computes the pinned template digest of the ELF64 header + program headers. */
 export function computeLinuxX64TemplateDigest(): string {
   const hdr = new Uint8Array(parseFixedHex("linux-x64-elf-header", LINUX_X64_ELF_HEADER_HEX));
@@ -94,15 +170,23 @@ export function computeLinuxX64TemplateDigest(): string {
 }
 
 /** Computes the pinned shim bundle digest across all audited Linux x86-64 shim chunks & trampolines. */
-export function computeLinuxX64ShimBundleDigest(): string {
+export function computeLinuxX64ShimBundleDigest(
+  isLarge: boolean = false,
+  cpuGateBytes: readonly number[] | null = null,
+): string {
+  const chunks = linuxX64ShimChunksForLayout(isLarge);
   const h = createHash("sha256");
-  for (let i = 0; i < LINUX_X64_SHIM_CHUNKS.length; i++) {
-    const c = LINUX_X64_SHIM_CHUNKS[i]!;
+  for (let i = 0; i < chunks.length; i++) {
+    const c = chunks[i]!;
     h.update(`${c.name}@0x${c.va.toString(16)}:`, "utf8");
     h.update(new Uint8Array(parseShimChunkBytes(c)));
   }
   for (let i = 0; i < LINUX_X64_ENABLED_TRAMPOLINES_HEX.length; i++) {
     h.update(new Uint8Array(parseFixedHex(`trampoline-${String(i)}`, LINUX_X64_ENABLED_TRAMPOLINES_HEX[i]!)));
+  }
+  if (cpuGateBytes !== null) {
+    h.update(`cpu_gate@0x${LINUX_X64_CPU_GATE_VA.toString(16)}:`, "utf8");
+    h.update(new Uint8Array(cpuGateBytes));
   }
   return "sha256:" + h.digest("hex");
 }
@@ -130,22 +214,51 @@ function validateLinuxByteArray(
  * into a 112 KiB Linux x86-64 PIE ELF64 executable, emitting a validated `PortableReceipt`.
  */
 export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxPortableResult {
+  const layoutRes = resolvePortableLayout(opts.layout);
+  if (!layoutRes.ok) {
+    return fail(layoutRes.code, 0, layoutRes.message);
+  }
+  const isLarge = layoutRes.id === PORTABLE_LAYOUT_LARGE_V1;
+  const coreMaxBytes = isLarge ? LINUX_X64_LARGE_CORE_MAX_BYTES : LINUX_X64_CORE_MAX_BYTES;
+  const rodataVa = isLarge ? LINUX_X64_LARGE_RODATA_VA : LINUX_X64_RODATA_VA;
+  const rodataMaxBytes = isLarge ? LINUX_X64_LARGE_RODATA_MAX_BYTES : LINUX_X64_RODATA_MAX_BYTES;
+  const fileBytes = isLarge ? LINUX_X64_LARGE_FILE_BYTES : LINUX_X64_FILE_BYTES;
+
+  const cpuRes = resolvePortableCpuLevel("x86_64", opts.cpuLevel);
+  if (!cpuRes.ok) {
+    return fail(cpuRes.code, 0, cpuRes.message);
+  }
+  const requestedCpuLevel = cpuRes.portableLevel;
+
+  const maxStackBytes = opts.maxStackBytes ?? MAX_PORTABLE_STACK_BYTES;
+  if (
+    !Number.isInteger(maxStackBytes) ||
+    maxStackBytes < 0 ||
+    maxStackBytes > MAX_PROBED_PORTABLE_STACK_BYTES
+  ) {
+    return fail(
+      "core-stack-ceiling-invalid",
+      0,
+      `maxStackBytes must be an integer in [0, ${String(MAX_PROBED_PORTABLE_STACK_BYTES)}]`,
+    );
+  }
+
   const rodataInput = opts.rodataBytes ?? [];
   if (opts.coreBytes.length === 0) {
     return fail("core-empty", 0, "coreBytes must not be empty");
   }
-  if (opts.coreBytes.length > LINUX_X64_CORE_MAX_BYTES) {
+  if (opts.coreBytes.length > coreMaxBytes) {
     return fail(
       "core-too-large",
       0,
-      `coreBytes (${String(opts.coreBytes.length)} B) exceeds ${String(LINUX_X64_CORE_MAX_BYTES)} B region`,
+      `coreBytes (${String(opts.coreBytes.length)} B) exceeds ${String(coreMaxBytes)} B region`,
     );
   }
-  if (rodataInput.length > LINUX_X64_RODATA_MAX_BYTES) {
+  if (rodataInput.length > rodataMaxBytes) {
     return fail(
       "rodata-too-large",
       0,
-      `rodataBytes (${String(rodataInput.length)} B) exceeds ${String(LINUX_X64_RODATA_MAX_BYTES)} B region`,
+      `rodataBytes (${String(rodataInput.length)} B) exceeds ${String(rodataMaxBytes)} B region`,
     );
   }
 
@@ -182,22 +295,14 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
   const needThunkBody = new Set<number>(enabledSlots);
   if (enabledSlots.has(17)) needThunkBody.add(3);
 
-  const requestedCpuLevel = opts.cpuLevel ?? "x86-64-v1";
-  if (requestedCpuLevel !== "x86-64-v1") {
-    return fail(
-      "pack-cpu-level-unsupported",
-      0,
-      `Linux v1 portable shim enforces x86-64-v1 baseline (no startup CPUID/XGETBV gate for '${requestedCpuLevel}')`,
-    );
-  }
-
   const verifyOpts = {
     isa: "x86_64" as const,
     bytes: coreValidated.numbers,
     allowedHostSlots: opts.allowedHostSlots,
     entryMode: opts.entryMode ?? "core-program",
-    maxStackBytes: opts.maxStackBytes ?? MAX_PORTABLE_STACK_BYTES,
+    maxStackBytes,
     cpuLevel: requestedCpuLevel,
+    layout: layoutRes.id,
     deferCalleeSpillCheck: (opts.entryMode ?? "core-program") !== "leaf",
   };
 
@@ -210,25 +315,35 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
     return fail(wsRes.code, wsRes.offset, wsRes.message);
   }
 
-  // Construct the 112 KiB (0x1C000 B) ELF64 PIE image by stamping verbatim bytes only.
-  const image = new Uint8Array(LINUX_X64_FILE_BYTES);
-  // 0x0000..0x0FFF: zero-filled header page, stamp ELF64 header + 4 phdrs at 0x0000.
-  const hdrBytes = parseFixedHex("linux-x64-elf-header", LINUX_X64_ELF_HEADER_HEX);
-  for (let i = 0; i < hdrBytes.length; i++) {
-    image[i] = hdrBytes[i]!;
-  }
-  // 0x1000..0x17FFF: fill entire RX region with 0xCC trap padding first.
-  image.fill(0xcc, 0x1000, LINUX_X64_RODATA_VA);
+  const cpuGateBytes = parseLinuxX64CpuGateBytes(requestedCpuLevel);
+  const entryVa = cpuGateBytes !== null ? LINUX_X64_CPU_GATE_VA : 0x1000;
+  const stackReserveBytes =
+    maxStackBytes > MAX_PORTABLE_STACK_BYTES
+      ? Math.ceil((coreRes.maxStackBytes + 0x10000) / 0x10000) * 0x10000
+      : 0;
+
+  // Construct the ELF64 PIE image by stamping verbatim shim/gate/trampoline/core/rodata bytes only.
+  const image = new Uint8Array(fileBytes);
+  const hdrBytes = buildLinuxX64ElfHeader(isLarge, entryVa, stackReserveBytes);
+  image.set(hdrBytes, 0);
+  // 0x1000..rodataVa: fill entire RX region with 0xCC trap padding first.
+  image.fill(0xcc, 0x1000, rodataVa);
 
   // Stamp startup, helpers, and enabled slot thunks verbatim (disabled thunks stay 0xCC).
-  for (let i = 0; i < LINUX_X64_SHIM_CHUNKS.length; i++) {
-    const chunk = LINUX_X64_SHIM_CHUNKS[i]!;
+  const shimChunks = linuxX64ShimChunksForLayout(isLarge);
+  for (let i = 0; i < shimChunks.length; i++) {
+    const chunk = shimChunks[i]!;
     if (chunk.slotIndex >= 0 && !needThunkBody.has(chunk.slotIndex)) {
       continue;
     }
     const chunkBytes = parseShimChunkBytes(chunk);
     for (let j = 0; j < chunkBytes.length; j++) {
       image[chunk.va + j] = chunkBytes[j]!;
+    }
+  }
+  if (cpuGateBytes !== null) {
+    for (let j = 0; j < cpuGateBytes.length; j++) {
+      image[LINUX_X64_CPU_GATE_VA + j] = cpuGateBytes[j]!;
     }
   }
 
@@ -247,20 +362,20 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
   // Stamp core bytes verbatim at 0x4000.
   image.set(coreBuf, LINUX_X64_CORE_VA);
 
-  // Stamp rodata bytes verbatim at 0x18000 (rest of 0x18000..0x1BFFF stays 0x00).
+  // Stamp rodata bytes verbatim at rodataVa.
   if (rodataBuf.length > 0) {
-    image.set(rodataBuf, LINUX_X64_RODATA_VA);
+    image.set(rodataBuf, rodataVa);
   }
 
   const coreSha = sha256Bytes(coreBuf);
   const rodataSha = sha256Bytes(rodataBuf);
   const subjectDigest = computeVerifiedSubjectDigest({
     isa: "x86_64",
-    cpu_level: opts.cpuLevel ?? "x86-64-v1",
+    cpu_level: requestedCpuLevel,
     entry_mode: opts.entryMode ?? "core-program",
     core_sha256: coreSha,
     rodata_sha256: rodataSha,
-    relative_layout_id: PORTABLE_LAYOUT_112K_V1,
+    relative_layout_id: layoutRes.id,
     allowed_host_slots: slotRes.canonicalNames,
     max_stack_bytes: coreRes.maxStackBytes,
     host_abi_summary_digest: computeHostAbiSummaryDigest(),
@@ -279,8 +394,8 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
     memory_spatial: "reads-and-stores",
     os_boundary: "host-table-only",
     launcher_policy: "not-run",
-    template_digest: computeLinuxX64TemplateDigest(),
-    shim_bundle_digest: computeLinuxX64ShimBundleDigest(),
+    template_digest: sha256Bytes(hdrBytes),
+    shim_bundle_digest: computeLinuxX64ShimBundleDigest(isLarge, cpuGateBytes),
     signing_profile: "none",
     image_sha256: sha256Bytes(image),
     allowed_host_slots: slotRes.canonicalNames,

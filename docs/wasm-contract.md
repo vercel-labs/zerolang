@@ -18,27 +18,27 @@ Five `wasm32` targets (eight profiles) and five `wasm64` targets (six profiles) 
 
 | Target | Profile / ABI | Max slot bytes | SIMD (`v128`) | Threads (`0xfe`) | Imports | Memory ceiling | Fixture |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `wasm32-core` | `zerolang-wasm32-leaf-v1` | 256 | no | no | none | 1 page (64 KiB), explicit `max`, no `memory.grow` | none |
-| `wasm32-core` | `zerolang-wasm32-simd-v1` | 8192 | yes (`0xfd`) | no | none | 16 pages (1 MiB), explicit `max`, no `memory.grow` | none |
-| `wasm32-wasi` | `zerolang-wasm32-wasi-v1` | 8192 | yes (`0xfd`) | no | `wasi_snapshot_preview1` (22-function baseline + opt-in `--wasi-grant`) | 256 pages (16 MiB), explicit `max` | read-only `/fixture` at fd 3 |
-| `wasm32-browser` | `zerolang-wasm32-browser-v1` | 8192 | yes (`0xfd`) | no | none (all WASI imports refused) | 256 pages (16 MiB), explicit `max`, no `memory.grow` | none |
-| `wasm32-browser` | `zerolang-wasm32-kernel-v1` | 8192 | yes (`0xfd`) | no | optional unshared `env.memory` (`0x01`), all WASI/other imports refused; strict kernel policy (no `start`, active data, mutable globals, or unproved trapping scalar ops) | 65,536 pages (4 GiB), explicit `max`, no `memory.grow` | none |
-| `wasm32-core-threads` | `zerolang-wasm32-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`) | 16 pages (1 MiB), explicit `max`, shared or unshared, no `memory.grow` | none |
-| `wasm32-browser-threads` | `zerolang-wasm32-browser-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`), all WASI refused | 256 pages (16 MiB), explicit `max`, shared (`0x03`) required, no `memory.grow` | none |
-| `wasm32-browser-threads` | `zerolang-wasm32-kernel-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`), all WASI/other imports refused; strict kernel policy (no `start`, active data, mutable globals, or unproved trapping scalar ops) | 65,536 pages (4 GiB), explicit `max`, shared (`0x03`) required, no `memory.grow` | none |
-| `wasm64-core` | `zerolang-wasm64-leaf-v1` | 256 | no | no | none | 1 page (64 KiB), `memory64` explicit `max`, no `memory.grow` | none |
-| `wasm64-core` | `zerolang-wasm64-simd-v1` | 8192 | yes (`0xfd`) | no | none | 16 pages (1 MiB), `memory64` explicit `max`, no `memory.grow` | none |
-| `wasm64-wasi` | `zerolang-wasm64-wasi-v1` | 8192 | yes (`0xfd`) | no | `wasi_snapshot_preview1` (22-function baseline + opt-in `--wasi-grant`) | 65,536 pages (4 GiB), `memory64` explicit `max` | read-only `/fixture` at fd 3 |
-| `wasm64-browser` | `zerolang-wasm64-browser-v1` | 8192 | yes (`0xfd`) | no | none (all WASI imports refused) | 65,536 pages (4 GiB), `memory64` explicit `max`, no `memory.grow` | none |
-| `wasm64-core-threads` | `zerolang-wasm64-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x07`) | 16 pages (1 MiB), `memory64` explicit `max`, shared or unshared, no `memory.grow` | none |
-| `wasm64-browser-threads` | `zerolang-wasm64-browser-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x07`), all WASI refused | 65,536 pages (4 GiB), `memory64` explicit `max`, shared (`0x07`) required, no `memory.grow` | none |
+| `wasm32-core` | `zerolang-wasm32-leaf-v1` | 4096 | no | no | none | 1 page (64 KiB), explicit `max`, no `memory.grow` | none |
+| `wasm32-core` | `zerolang-wasm32-simd-v1` | 65536 | yes (`0xfd`) | no | none | 16 pages (1 MiB), explicit `max`, no `memory.grow` | none |
+| `wasm32-wasi` | `zerolang-wasm32-wasi-v1` | 65536 | yes (`0xfd`) | no | `wasi_snapshot_preview1` (22-function baseline + opt-in `--wasi-grant`) | 256 pages (16 MiB), explicit `max` | read-only `/fixture` at fd 3 |
+| `wasm32-browser` | `zerolang-wasm32-browser-v1` | 65536 | yes (`0xfd`) | no | none (all WASI imports refused) | 256 pages (16 MiB), explicit `max`, no `memory.grow` | none |
+| `wasm32-browser` | `zerolang-wasm32-kernel-v1` | 65536 | yes (`0xfd`) | no | optional unshared `env.memory` (`0x01`), all WASI/other imports refused; strict kernel policy (no `start`, active data, mutable globals, or unproved trapping scalar ops) | 65,536 pages (4 GiB), explicit `max`, no `memory.grow` | none |
+| `wasm32-core-threads` | `zerolang-wasm32-threads-v1` | 65536 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`) | 16 pages (1 MiB), explicit `max`, shared or unshared, no `memory.grow` | none |
+| `wasm32-browser-threads` | `zerolang-wasm32-browser-threads-v1` | 65536 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`), all WASI refused | 256 pages (16 MiB), explicit `max`, shared (`0x03`) required, no `memory.grow` | none |
+| `wasm32-browser-threads` | `zerolang-wasm32-kernel-threads-v1` | 65536 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`), all WASI/other imports refused; strict kernel policy (no `start`, active data, mutable globals, or unproved trapping scalar ops) | 65,536 pages (4 GiB), explicit `max`, shared (`0x03`) required, no `memory.grow` | none |
+| `wasm64-core` | `zerolang-wasm64-leaf-v1` | 4096 | no | no | none | 1 page (64 KiB), `memory64` explicit `max`, no `memory.grow` | none |
+| `wasm64-core` | `zerolang-wasm64-simd-v1` | 65536 | yes (`0xfd`) | no | none | 16 pages (1 MiB), `memory64` explicit `max`, no `memory.grow` | none |
+| `wasm64-wasi` | `zerolang-wasm64-wasi-v1` | 65536 | yes (`0xfd`) | no | `wasi_snapshot_preview1` (22-function baseline + opt-in `--wasi-grant`) | 65,536 pages (4 GiB), `memory64` explicit `max` | read-only `/fixture` at fd 3 |
+| `wasm64-browser` | `zerolang-wasm64-browser-v1` | 65536 | yes (`0xfd`) | no | none (all WASI imports refused) | 262,144 pages (16 GiB), `memory64` explicit `max`, no `memory.grow` | none |
+| `wasm64-core-threads` | `zerolang-wasm64-threads-v1` | 65536 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x07`) | 16 pages (1 MiB), `memory64` explicit `max`, shared or unshared, no `memory.grow` | none |
+| `wasm64-browser-threads` | `zerolang-wasm64-browser-threads-v1` | 65536 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x07`), all WASI refused | 262,144 pages (16 GiB), `memory64` explicit `max`, shared (`0x07`) required, no `memory.grow` | none |
 
 ### `wasm32-core`
 
 `wasm32-core` targets standalone computational functions and modules with zero host imports.
 
-- `zerolang-wasm32-leaf-v1` reserves a 256-byte fixed function slot, allows scalar WebAssembly 1.0 instructions (`i32`, `i64`, `f32`, `f64`), refuses `v128` SIMD instructions, caps value stack depth at 64, call depth at 16, and locals at 64, and allows side-effect class `pure`.
-- `zerolang-wasm32-simd-v1` reserves an 8,192-byte (8 KiB) fixed function slot, adds fixed-width 128-bit WebAssembly SIMD (`v128`, `0xfd` prefix), caps value stack depth at 256, call depth at 64, and locals at 256, and allows side-effect classes `pure`, `mem_write`, and `stateful_arena`.
+- `zerolang-wasm32-leaf-v1` allows function slots up to 4,096 bytes (4 KiB), allows scalar WebAssembly 1.0 instructions (`i32`, `i64`, `f32`, `f64`), refuses `v128` SIMD instructions, caps value stack depth at 256, call depth at 64, control nesting at 1,024, and locals at 256, and allows side-effect class `pure`.
+- `zerolang-wasm32-simd-v1` allows function slots up to 65,536 bytes (64 KiB), adds fixed-width 128-bit WebAssembly SIMD (`v128`, `0xfd` prefix), caps value stack depth at 1,024, call depth at 256, control nesting at 1,024, and locals at 1,024, and allows side-effect classes `pure`, `mem_write`, and `stateful_arena`.
 
 ### `wasm32-wasi` and `wasm64-wasi`
 
@@ -62,7 +62,7 @@ Five `wasm32` targets (eight profiles) and five `wasm64` targets (six profiles) 
 `wasm64-core`, `wasm64-wasi`, and `wasm64-browser` mirror `wasm32-core`, `wasm32-wasi`, and `wasm32-browser` with 64-bit WebAssembly Memory64 linear memory (`limits.flags = 0x05`, unsigned 64-bit LEB128 limits and `memarg` offsets, `i64` addresses on scalar/SIMD loads and stores, `memory.size`, `memory.grow`, active data segment offsets, and bulk memory operations `memory.fill` `[i64, i32, i64]`, `memory.copy` `[i64, i64, i64]`, and `memory.init` `[i64, i32, i32]`).
 
 - `wasm64-wasi` caps Memory64 linear memory at 65,536 pages (4 GiB) and enforces canonical 32-bit WASI preview1 (`wasi_snapshot_preview1`) import signatures with 32-bit non-wrapping pointer bounds checks.
-- `wasm64-browser` caps linear memory at 65,536 pages (4 GiB) and refuses all host and WASI imports unless attested via `--host-imports-file`; `memory.grow` is refused by default and opt-in bounded via `--allow-bounded-memory-grow` (always refused on leaf profiles and all shared/threads profiles).
+- `wasm64-browser` caps linear memory at 262,144 pages (16 GiB, matching V8 `kV8MaxWasmMemory64Pages` and SpiderMonkey `MaxMemory64PagesValidation`) and refuses all host and WASI imports unless attested via `--host-imports-file`; `memory.grow` is refused by default and opt-in bounded via `--allow-bounded-memory-grow` (always refused on leaf profiles and all shared/threads profiles).
 - Tables remain 32-bit (`table64` flags `0x04`/`0x05` on tables are refused).
 
 ## 3. Fixed-size function slots and padded LEB128 sizes

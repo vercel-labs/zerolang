@@ -240,7 +240,7 @@ test("packLinuxArm64PortableElf enforces write safety, emits 112 KiB EM_AARCH64 
 
   const badCpu = packLinuxArm64PortableElf({ coreBytes: echoBytes, allowedHostSlots: ["host_exit", "host_write"], cpuLevel: "armv9-a" });
   assert.equal(badCpu.ok, false);
-  if (!badCpu.ok) assert.equal(badCpu.code, "pack-cpu-level-unsupported");
+  if (!badCpu.ok) assert.equal(badCpu.code, "core-unknown-cpu-level");
 });
 
 test("xplat-pack, xplat-verify-image, and xplat-run (--mode emu) support linux-aarch64 end-to-end", () => {

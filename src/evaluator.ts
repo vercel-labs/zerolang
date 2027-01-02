@@ -83,6 +83,7 @@ import {
 import { HARD_MAX_THREADS, type SchedulePolicy, type ThreadPlanEntry } from "./wasm/interp/index.ts";
 import {
   WASM_HARD_MAX_MODULE_BYTES,
+  WASM_HARD_MAX_SLOT_BYTES,
   WASM_MAX_MODULE_BYTES,
   parseWasmFeaturesFlags,
   parseWasmFeaturesFromArgv,
@@ -1840,10 +1841,9 @@ function pePatchCheckCommand(args: readonly string[]): number {
   }
   const arch = archById(parsed.pe.arch_id) ?? DEFAULT_ARCH;
   const profile = defaultProfileForArch(arch);
-  const foreignTarget = parsed.pe.target === "win32-x86_64" ? "linux-x86_64" : "linux-aarch64";
   const resolvedAbi = resolveForeignAbiContext({
     abi: abiArg,
-    target: foreignTarget,
+    target: parsed.pe.target,
     signature: signatureArg,
     callerStackBytes,
     profile,
@@ -1873,6 +1873,15 @@ function pePatchCheckCommand(args: readonly string[]): number {
       message: `replacement failed static leaf verification: ${leafCheck.message}`,
       offset: leafCheck.offset,
       bytesHex: leafCheck.bytesHex,
+    };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+  if (leafCheck.facts === null || leafCheck.facts.stackBytes !== 0 || leafCheck.facts.calls !== 0) {
+    const obj = {
+      ok: false,
+      code: "patch-not-frameless-leaf",
+      message: `pe-patch-check on ${parsed.pe.target} requires a frameless leaf (stackBytes === 0, calls === 0; non-zero PE frames are refused until .pdata/.xdata unwind verification is modeled)`,
     };
     process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
     return EXIT_REJECTED;
@@ -2061,7 +2070,7 @@ function machoPatchCheckCommand(args: readonly string[]): number {
   const effectiveAbi = abiArg ?? (parsed.macho.target === "darwin-aarch64" ? "aapcs64" : "sysv");
   const resolvedAbi = resolveForeignAbiContext({
     abi: effectiveAbi,
-    target: parsed.macho.arch_id,
+    target: parsed.macho.target,
     signature: signatureArg,
     callerStackBytes,
     profile,
@@ -2091,6 +2100,15 @@ function machoPatchCheckCommand(args: readonly string[]): number {
       message: `replacement failed static leaf verification: ${leafCheck.message}`,
       offset: leafCheck.offset,
       bytesHex: leafCheck.bytesHex,
+    };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+  if (leafCheck.facts === null || leafCheck.facts.stackBytes !== 0 || leafCheck.facts.calls !== 0) {
+    const obj = {
+      ok: false,
+      code: "patch-not-frameless-leaf",
+      message: `macho-patch-check on ${parsed.macho.target} requires a frameless leaf (stackBytes === 0, calls === 0; non-zero Mach-O frames are refused until compact-unwind/DWARF Mach-O verification is modeled)`,
     };
     process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
     return EXIT_REJECTED;
@@ -4553,9 +4571,9 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   }
   if (maxFuncBytesArg !== null) {
     const parsedMax = parseNonNegativeInt(maxFuncBytesArg);
-    if (parsedMax === null || parsedMax < 1 || parsedMax > MAX_FOREIGN_LEAF_BYTES) {
+    if (parsedMax === null || parsedMax < 1 || parsedMax > WASM_HARD_MAX_SLOT_BYTES) {
       return usageError(
-        `--max-func-bytes must be an integer between 1 and ${String(MAX_FOREIGN_LEAF_BYTES)}`,
+        `--max-func-bytes must be an integer between 1 and ${String(WASM_HARD_MAX_SLOT_BYTES)}`,
       );
     }
     profile = { ...profile, maxSlotBytes: parsedMax };
