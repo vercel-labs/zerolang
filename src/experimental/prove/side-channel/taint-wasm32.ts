@@ -1057,7 +1057,12 @@ function resolveWasmAddrRegion(
       const rm = regionsMeta[i] as WasmRegionMeta;
       if (rm.fixedBase < 0 || eff < rm.fixedBase) continue;
       const rel = eff - rm.fixedBase;
-      if (rm.fixedSpan !== null && rel + width > rm.fixedSpan) continue;
+      if (rm.fixedSpan !== null) {
+        if (rel + width > rm.fixedSpan) continue;
+      } else if (width !== 0 || rel !== 0) {
+        // Dynamic-span fixed-base regions only match exact base offset (width === 0, rel === 0).
+        continue;
+      }
       if (matchedIdx >= 0) return null; // ambiguous fixed bases
       matchedIdx = i;
       matchedRel = rel;
@@ -1096,12 +1101,18 @@ function readWasmMemTaint(
     if (resolved !== null) {
       const { rIdx, eff } = resolved;
       const rm = regionsMeta[rIdx] as WasmRegionMeta;
-      if (!hasOtherWasmSecretAlias(st.regions, rIdx, aliasMatrix)) {
+      // Check span containment FIRST before trusting a clean region or per-region interval map:
+      // an out-of-span or unproven dynamic-span load in flat linear memory can read a separate
+      // secret buffer and must fail closed to `st.memTaint`.
+      if (
+        rm.fixedSpan !== null &&
+        eff >= 0 &&
+        eff + width <= rm.fixedSpan &&
+        !hasOtherWasmSecretAlias(st.regions, rIdx, aliasMatrix)
+      ) {
         const curMap = st.regionMaps[rIdx] as RegionTaintMap;
         if (!regionTaintIsDirty(curMap)) return 0;
-        if (rm.fixedSpan === null || eff + width <= rm.fixedSpan) {
-          return regionTaintOverlapsRange(curMap, eff, eff + width) ? 1 : 0;
-        }
+        return regionTaintOverlapsRange(curMap, eff, eff + width) ? 1 : 0;
       }
     }
   }
@@ -1245,7 +1256,9 @@ function writeWasmPublicRegionClear(
       return;
     }
     if (
-      (rm.fixedSpan === null || eff + width <= rm.fixedSpan) &&
+      rm.fixedSpan !== null &&
+      eff >= 0 &&
+      eff + width <= rm.fixedSpan &&
       regionTaintIsDirty(curMap)
     ) {
       const updated = regionTaintSubtractRange(curMap, eff, eff + width, rm.fixedSpan);
@@ -1358,6 +1371,157 @@ function parseFixedAddrProv(
   const u = parseWasmU32Hex(loc);
   if (u === null) return null;
   return { provKind: PROV_CONST_ADDR, offLo: u >>> 0, offHi: 0 };
+}
+
+function resolveCanonicalWasmPtrSpan(
+  p: SpecParam,
+): { fixedSpan: number | null; spanParam: string | null } | null {
+  if (p.kind !== "ptr") return null;
+  if (p.spanParam !== null && p.fixedSpan !== null) return null;
+  if (p.spanExpr !== null) {
+    if (p.spanExpr.op === "const") return { fixedSpan: p.spanExpr.value, spanParam: null };
+    if (p.spanExpr.op === "param") return { fixedSpan: null, spanParam: p.spanExpr.name };
+    return null;
+  }
+  return { fixedSpan: p.fixedSpan, spanParam: p.spanParam };
+}
+
+type WasmArgProv = { provKind: number; provParam: number; offLo: number; offHi: number };
+
+/**
+ * Proves that two actual caller pointer arguments satisfy a callee `disjointPairs` precondition
+ * `[nameA, nameB]` in flat WebAssembly linear memory. Fails closed (`false`) whenever disjointness
+ * cannot be statically established.
+ */
+function proveWasmCalleePairDisjoint(
+  nameA: string,
+  nameB: string,
+  calleeSpec: RoutineSpec,
+  resolveArgProv: (pName: string) => WasmArgProv | null,
+  isMemory64: boolean,
+  regionsMeta: readonly WasmRegionMeta[],
+  aliasMatrix: readonly (readonly boolean[])[],
+): boolean {
+  if (nameA === nameB) return false;
+  let paramA: SpecParam | null = null;
+  let paramB: SpecParam | null = null;
+  for (let i = 0; i < calleeSpec.params.length; i++) {
+    const p = calleeSpec.params[i] as SpecParam;
+    if (p.name === nameA) paramA = p;
+    if (p.name === nameB) paramB = p;
+  }
+  if (paramA === null || paramB === null) return false;
+  const spanA = resolveCanonicalWasmPtrSpan(paramA);
+  const spanB = resolveCanonicalWasmPtrSpan(paramB);
+  if (spanA === null || spanB === null) return false;
+
+  const provA = resolveArgProv(nameA);
+  const provB = resolveArgProv(nameB);
+  if (provA === null || provB === null) return false;
+
+  // Helper: prove that a callee pointer argument lies strictly inside a caller region `rIdx`.
+  const resolveContainedRegion = (
+    prov: WasmArgProv,
+    span: { fixedSpan: number | null; spanParam: string | null },
+  ): { rIdx: number; eff: number } | null => {
+    if (span.fixedSpan !== null && span.fixedSpan > 0) {
+      const r = resolveWasmAddrRegion(
+        prov.provKind,
+        prov.provParam,
+        prov.offLo,
+        prov.offHi,
+        0,
+        0,
+        span.fixedSpan,
+        isMemory64,
+        regionsMeta,
+      );
+      if (r === null) return null;
+      const rm = regionsMeta[r.rIdx] as WasmRegionMeta;
+      if (rm.fixedSpan !== null && r.eff >= 0 && r.eff + span.fixedSpan <= rm.fixedSpan) {
+        return r;
+      }
+      return null;
+    }
+    if (span.spanParam !== null) {
+      const lenProv = resolveArgProv(span.spanParam);
+      if (lenProv === null || lenProv.provKind !== PROV_PARAM_INT) return null;
+      const r = resolveWasmAddrRegion(
+        prov.provKind,
+        prov.provParam,
+        prov.offLo,
+        prov.offHi,
+        0,
+        0,
+        0,
+        isMemory64,
+        regionsMeta,
+      );
+      if (r === null || r.eff !== 0) return null;
+      const rm = regionsMeta[r.rIdx] as WasmRegionMeta;
+      if (rm.spanParamIdx >= 0 && lenProv.provParam === rm.spanParamIdx) {
+        return r;
+      }
+      return null;
+    }
+    return null;
+  };
+
+  // Rule 1: Distinct caller parameter regions proven disjoint by caller's `disjointPairs` (`aliasMatrix`).
+  const regA = resolveContainedRegion(provA, spanA);
+  const regB = resolveContainedRegion(provB, spanB);
+  if (regA !== null && regB !== null && regA.rIdx !== regB.rIdx) {
+    if ((aliasMatrix[regA.rIdx] as readonly boolean[])[regB.rIdx] === false) {
+      return true;
+    }
+  }
+
+  // Rule 2: Non-overlapping constant sub-spans within the same caller pointer parameter.
+  if (
+    spanA.fixedSpan !== null &&
+    spanA.fixedSpan > 0 &&
+    spanB.fixedSpan !== null &&
+    spanB.fixedSpan > 0 &&
+    provA.provKind === PROV_PARAM_PTR &&
+    provB.provKind === PROV_PARAM_PTR &&
+    provA.provParam === provB.provParam
+  ) {
+    const effA = computeExactWasmEff(provA.offLo, provA.offHi, 0, 0, spanA.fixedSpan, isMemory64);
+    const effB = computeExactWasmEff(provB.offLo, provB.offHi, 0, 0, spanB.fixedSpan, isMemory64);
+    if (effA !== null && effB !== null) {
+      let callerSpanOk = true;
+      for (let i = 0; i < regionsMeta.length; i++) {
+        const rm = regionsMeta[i] as WasmRegionMeta;
+        if (rm.paramIdx === provA.provParam) {
+          if (rm.fixedSpan !== null && (effA + spanA.fixedSpan > rm.fixedSpan || effB + spanB.fixedSpan > rm.fixedSpan)) {
+            callerSpanOk = false;
+          }
+          break;
+        }
+      }
+      if (callerSpanOk && (effA + spanA.fixedSpan <= effB || effB + spanB.fixedSpan <= effA)) {
+        return true;
+      }
+    }
+  }
+
+  // Rule 3: Two concrete constant linear-memory addresses with non-overlapping constant spans.
+  if (
+    spanA.fixedSpan !== null &&
+    spanA.fixedSpan > 0 &&
+    spanB.fixedSpan !== null &&
+    spanB.fixedSpan > 0 &&
+    provA.provKind === PROV_CONST_ADDR &&
+    provB.provKind === PROV_CONST_ADDR
+  ) {
+    const addrA = computeExactWasmEff(provA.offLo, provA.offHi, 0, 0, spanA.fixedSpan, isMemory64);
+    const addrB = computeExactWasmEff(provB.offLo, provB.offHi, 0, 0, spanB.fixedSpan, isMemory64);
+    if (addrA !== null && addrB !== null && (addrA + spanA.fixedSpan <= addrB || addrB + spanB.fixedSpan <= addrA)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /**
@@ -1533,6 +1697,22 @@ function stepWasmDirectCall(
   const calleeSecOuts = calleeSecrets !== null ? calleeSecrets.outputs : [];
   const calleeErases = calleeSecrets !== null ? calleeSecrets.erase.memory : [];
 
+  // Helper to resolve a callee param name to its caller argument provenance.
+  const resolveCalleeArgProv = (pName: string): WasmArgProv | null => {
+    const loc = calleeBindings.paramBindings.get(pName);
+    if (loc === undefined) return null;
+    const localIdx = parseCanonicalWasmLocalIndex(loc);
+    if (localIdx !== null && localIdx < paramCount) {
+      const a = args[localIdx] as PoppedSlot;
+      return { provKind: a.provKind, provParam: a.provParam, offLo: a.provOffLo, offHi: a.provOffHi };
+    }
+    const fixed = parseFixedAddrProv(loc, isMemory64);
+    if (fixed !== null) {
+      return { provKind: fixed.provKind, provParam: -1, offLo: fixed.offLo, offHi: fixed.offHi };
+    }
+    return null;
+  };
+
   if (enforceCt) {
     const kindLabel = isTailCall ? "tail-call" : "call";
     // 1. Cleanliness: all globals must be Public (callee seeds globals Public).
@@ -1646,24 +1826,57 @@ function stepWasmDirectCall(
         let pointeeSecret = false;
         if (pre.unauthorizedSecretWrite !== 0) {
           pointeeSecret = true;
-        } else {
-          const resolved = resolveWasmAddrRegion(
-            argProvKind,
-            argProvParam,
-            argProvOffLo,
-            argProvOffHi,
-            0,
-            0,
-            0,
-            isMemory64,
-            callCtx.regionsMeta,
-          );
-          if (resolved !== null) {
-            const row = callCtx.aliasMatrix[resolved.rIdx] as readonly boolean[];
+        } else if (pre.memTaint !== 0) {
+          const cpSpan = resolveCanonicalWasmPtrSpan(cp);
+          let containedInRIdx = -1;
+          if (cpSpan !== null && cpSpan.fixedSpan !== null && cpSpan.fixedSpan > 0) {
+            const resolved = resolveWasmAddrRegion(
+              argProvKind,
+              argProvParam,
+              argProvOffLo,
+              argProvOffHi,
+              0,
+              0,
+              cpSpan.fixedSpan,
+              isMemory64,
+              callCtx.regionsMeta,
+            );
+            if (resolved !== null) {
+              const rm = callCtx.regionsMeta[resolved.rIdx] as WasmRegionMeta;
+              if (rm.fixedSpan !== null && resolved.eff >= 0 && resolved.eff + cpSpan.fixedSpan <= rm.fixedSpan) {
+                containedInRIdx = resolved.rIdx;
+              }
+            }
+          } else if (cpSpan !== null && cpSpan.spanParam !== null) {
+            const lenProv = resolveCalleeArgProv(cpSpan.spanParam);
+            const resolved = resolveWasmAddrRegion(
+              argProvKind,
+              argProvParam,
+              argProvOffLo,
+              argProvOffHi,
+              0,
+              0,
+              0,
+              isMemory64,
+              callCtx.regionsMeta,
+            );
+            if (
+              resolved !== null &&
+              resolved.eff === 0 &&
+              lenProv !== null &&
+              lenProv.provKind === PROV_PARAM_INT &&
+              (callCtx.regionsMeta[resolved.rIdx] as WasmRegionMeta).spanParamIdx >= 0 &&
+              lenProv.provParam === (callCtx.regionsMeta[resolved.rIdx] as WasmRegionMeta).spanParamIdx
+            ) {
+              containedInRIdx = resolved.rIdx;
+            }
+          }
+          if (containedInRIdx >= 0) {
+            const row = callCtx.aliasMatrix[containedInRIdx] as readonly boolean[];
             for (let j = 0; j < callCtx.regionsMeta.length; j++) {
               if (row[j] === true && (pre.regions[j] as number) !== 0) pointeeSecret = true;
             }
-          } else if (pre.memTaint !== 0) {
+          } else {
             pointeeSecret = true;
           }
         }
@@ -1692,7 +1905,54 @@ function stepWasmDirectCall(
     }
   }
 
+  // Verify every callee `disjointPairs` precondition against the actual call-site arguments
+  // before applying the summary (fail closed on any unproven pair).
+  let failedDisjointPair: [string, string] | null = null;
+  for (let dp = 0; dp < summary.spec.disjointPairs.length; dp++) {
+    const pair = summary.spec.disjointPairs[dp] as [string, string];
+    if (
+      !proveWasmCalleePairDisjoint(
+        pair[0],
+        pair[1],
+        summary.spec,
+        resolveCalleeArgProv,
+        isMemory64,
+        callCtx.regionsMeta,
+        callCtx.aliasMatrix,
+      )
+    ) {
+      failedDisjointPair = pair;
+      break;
+    }
+  }
+  if (enforceCt && failedDisjointPair !== null) {
+    return fail(
+      "ct-callee-unverified",
+      ins,
+      "interprocedural",
+      `func:${String(funcIdx)}:disjoint:${failedDisjointPair[0]}:${failedDisjointPair[1]}`,
+      `wasm ${isTailCall ? "tail call" : "call"} to func ${String(funcIdx)} does not prove callee disjoint_pairs precondition (${failedDisjointPair[0]}, ${failedDisjointPair[1]}) at offset 0x${ins.offset.toString(16)}`,
+    );
+  }
+
   // Apply callee summary effects:
+  // If a disjointness precondition failed during fixpoint iteration (`!enforceCt`), refuse to
+  // apply the callee's erasure/public-return summary and conservatively mark results Secret.
+  if (failedDisjointPair !== null) {
+    for (let ri = 0; ri < calleeFuncType.results.length; ri++) {
+      if (!pushSlot(next, 1, PROV_UNKNOWN, -1, 0, 0)) {
+        return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
+      }
+    }
+    if (isTailCall) {
+      if (!unwindStack(next, 0, cfg.funcResultCount)) {
+        return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack unwind failed at return_call (0x${ins.offset.toString(16)})`);
+      }
+      return { ok: true, outs: [], returned: next };
+    }
+    return { ok: true, outs: [{ pc: pc + 1, state: next }], returned: null };
+  }
+
   // 1. Callee proved all globals Public on exit.
   for (let g = 0; g < next.globals.length; g++) next.globals[g] = 0;
 
@@ -1723,24 +1983,6 @@ function stepWasmDirectCall(
       callCtx.transitiveDeclassified.push({ target: `callee:func${String(funcIdx)}:return:${rName}`, reason });
     }
   }
-
-  // Helper to resolve a callee param name to its caller argument provenance.
-  const resolveCalleeArgProv = (
-    pName: string,
-  ): { provKind: number; provParam: number; offLo: number; offHi: number } | null => {
-    const loc = calleeBindings.paramBindings.get(pName);
-    if (loc === undefined) return null;
-    const localIdx = parseCanonicalWasmLocalIndex(loc);
-    if (localIdx !== null && localIdx < paramCount) {
-      const a = args[localIdx] as PoppedSlot;
-      return { provKind: a.provKind, provParam: a.provParam, offLo: a.provOffLo, offHi: a.provOffHi };
-    }
-    const fixed = parseFixedAddrProv(loc, isMemory64);
-    if (fixed !== null) {
-      return { provKind: fixed.provKind, provParam: -1, offLo: fixed.offLo, offHi: fixed.offHi };
-    }
-    return null;
-  };
 
   // 3. Propagate callee `secrets.outputs` into caller linear memory.
   for (let i = 0; i < calleeSecOuts.length; i++) {

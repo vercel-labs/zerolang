@@ -34,6 +34,7 @@ import {
   validateProveReportV2,
   verifySideChannelArm64,
   verifySideChannelWasm32,
+  verifySideChannelWasm32Threads,
   verifySideChannelX64,
   wasmFuncBodySha256,
   type CalleeSideChannelSummary,
@@ -1606,4 +1607,305 @@ test("x86-64 callee erase.memory strong span erasure (variable-length span_param
       if (!rAlias.ok) assert.equal(rAlias.code, "ct-secret-mem-not-erased");
     }
   }
+});
+
+// ============================================================================
+// 5. Security regressions: Wasm load span containment & callee disjointPairs
+// ============================================================================
+
+test("security regression: Wasm region-aware load checks span containment before returning Public (incl. threads & dynamic spans)", () => {
+  const baseSpecObj = {
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "pub_buf", kind: "ptr", elem: "u8", access: "read", fixed_span: 16 },
+      { name: "sec_buf", kind: "ptr", elem: "u8", access: "read", fixed_span: 16 },
+    ],
+    returns: [{ name: "r", sort: "u32" }],
+    secrets: {
+      params: [{ name: "sec_buf", scope: "pointee" }],
+      returns: [{ name: "r", classification: "public" }],
+      erase: {},
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const parsedDisjoint = parseAndValidateSpec(JSON.stringify(baseSpecObj), null);
+  assert.equal(parsedDisjoint.ok, true, parsedDisjoint.ok ? "" : parsedDisjoint.message);
+  if (!parsedDisjoint.ok) return;
+  const disjointSpec = { ...parsedDisjoint.spec, disjointPairs: [["pub_buf", "sec_buf"] as [string, string]] };
+
+  // 1. Negative (fixed-span OOB load): `local.get 0 (pub_buf); i32.load offset=16` reads [16..20)
+  // past pub_buf's 16-byte span (which may alias sec_buf in flat linear memory!) -> MUST fail closed!
+  const oobLoadMod = buildMultiFuncWasm({
+    types: [{ params: [0x7f, 0x7f], results: [0x7f] }],
+    funcTypes: [0],
+    exports: [{ name: "f", funcIdx: 0 }],
+    bodies: [{ insns: [0x20, 0x00, 0x28, 0x02, 0x10] }], // i32.load align=2 offset=16
+  });
+  const rOob = verifySideChannelWasm32(oobLoadMod, "f", disjointSpec, null, "wasm32-ct-v1");
+  assert.equal(rOob.ok, false, "out-of-span load through clean pub_buf must NOT return Public");
+  if (!rOob.ok) assert.equal(rOob.code, "ct-secret-return-leak");
+
+  // 2. Negative (straddling load): `i32.load offset=14` reads [14..18) straddling end of 16B span -> MUST fail closed!
+  const straddleLoadMod = buildMultiFuncWasm({
+    types: [{ params: [0x7f, 0x7f], results: [0x7f] }],
+    funcTypes: [0],
+    exports: [{ name: "f", funcIdx: 0 }],
+    bodies: [{ insns: [0x20, 0x00, 0x28, 0x00, 0x0e] }], // i32.load align=0 offset=14
+  });
+  const rStraddle = verifySideChannelWasm32(straddleLoadMod, "f", disjointSpec, null, "wasm32-ct-v1");
+  assert.equal(rStraddle.ok, false, "span-straddling load must NOT return Public");
+  if (!rStraddle.ok) assert.equal(rStraddle.code, "ct-secret-return-leak");
+
+  // 3. Negative (unshared wasm32-threads atomic OOB load):
+  // `local.get 0; i32.atomic.load offset=16` (0xfe 0x10 0x02 0x10) -> variable-latency atomic reading OOB -> ct-secret-var-latency!
+  const oobAtomicMod = buildMultiFuncWasm({
+    types: [{ params: [0x7f, 0x7f], results: [0x7f] }],
+    funcTypes: [0],
+    exports: [{ name: "f", funcIdx: 0 }],
+    bodies: [{ insns: [0x20, 0x00, 0xfe, 0x10, 0x02, 0x10] }],
+  });
+  const rAtomicOob = verifySideChannelWasm32Threads(oobAtomicMod, "f", disjointSpec, null, "wasm32-threads-ct-v1");
+  assert.equal(rAtomicOob.ok, false, "OOB atomic load through clean pub_buf must fail closed");
+  if (!rAtomicOob.ok) assert.equal(rAtomicOob.code, "ct-secret-var-latency");
+
+  // 4. Negative (dynamic-span `span_param` load): `pub_buf` has runtime length `len` (could be 0!),
+  // so `i32.load offset=0` is NOT statically proven in-span -> MUST fail closed!
+  const dynSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "pub_buf", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "len", kind: "int", sort: "u32" },
+        { name: "sec_buf", kind: "ptr", elem: "u8", access: "read", fixed_span: 16 },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      secrets: {
+        params: [{ name: "sec_buf", scope: "pointee" }],
+        returns: [{ name: "r", classification: "public" }],
+        erase: {},
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  assert.equal(dynSpecRes.ok, true);
+  if (dynSpecRes.ok) {
+    const dynDisjointSpec = { ...dynSpecRes.spec, disjointPairs: [["pub_buf", "sec_buf"] as [string, string]] };
+    const dynLoadMod = buildMultiFuncWasm({
+      types: [{ params: [0x7f, 0x7f, 0x7f], results: [0x7f] }],
+      funcTypes: [0],
+      exports: [{ name: "f", funcIdx: 0 }],
+      bodies: [{ insns: [0x20, 0x00, 0x28, 0x02, 0x00] }],
+    });
+    const rDyn = verifySideChannelWasm32(dynLoadMod, "f", dynDisjointSpec, null, "wasm32-ct-v1");
+    assert.equal(rDyn.ok, false, "unproven dynamic-span load must fail closed when secret memory is live");
+    if (!rDyn.ok) assert.equal(rDyn.code, "ct-secret-return-leak");
+  }
+
+  // 5. Negative (memory.copy OOB read from clean pub_buf into public out):
+  const copySpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "pub_buf", kind: "ptr", elem: "u8", access: "read", fixed_span: 16 },
+        { name: "out", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 32 },
+        { name: "sec_buf", kind: "ptr", elem: "u8", access: "read", fixed_span: 16 },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      secrets: {
+        params: [{ name: "sec_buf", scope: "pointee" }],
+        returns: [{ name: "r", classification: "public" }],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  assert.equal(copySpecRes.ok, true);
+  if (copySpecRes.ok) {
+    const copySpec = {
+      ...copySpecRes.spec,
+      disjointPairs: [
+        ["pub_buf", "sec_buf"] as [string, string],
+        ["out", "sec_buf"] as [string, string],
+        ["pub_buf", "out"] as [string, string],
+      ],
+    };
+    // memory.copy(dst=out, src=pub_buf, len=32) reads 16 bytes PAST pub_buf!
+    const oobCopyMod = buildMultiFuncWasm({
+      types: [{ params: [0x7f, 0x7f, 0x7f], results: [0x7f] }],
+      funcTypes: [0],
+      exports: [{ name: "f", funcIdx: 0 }],
+      bodies: [{ insns: [0x20, 0x01, 0x20, 0x00, 0x41, 0x20, 0xfc, 0x0a, 0x00, 0x00, 0x41, 0x00] }],
+    });
+    const rCopyOob = verifySideChannelWasm32(oobCopyMod, "f", copySpec, null, "wasm32-ct-v1");
+    assert.equal(rCopyOob.ok, false, "memory.copy reading past pub_buf span must taint destination");
+    if (!rCopyOob.ok) assert.equal(rCopyOob.code, "ct-secret-mem-not-erased");
+  }
+
+  // 6. Positive control: strictly in-span load `i32.load offset=12` ([12..16) <= 16) from disjoint clean `pub_buf` passes!
+  const inSpanLoadMod = buildMultiFuncWasm({
+    types: [{ params: [0x7f, 0x7f], results: [0x7f] }],
+    funcTypes: [0],
+    exports: [{ name: "f", funcIdx: 0 }],
+    bodies: [{ insns: [0x20, 0x00, 0x28, 0x02, 0x0c] }],
+  });
+  const rOk = verifySideChannelWasm32(inSpanLoadMod, "f", disjointSpec, null, "wasm32-ct-v1");
+  assert.equal(rOk.ok, true, rOk.ok ? "" : `${rOk.code}: ${rOk.message}`);
+});
+
+test("security regression: Wasm direct-call and tail-call summaries prove callee disjointPairs preconditions at each call site", () => {
+  // Callee func 0 ("disjoint_wipe"): (i32 a, i32 b) -> i32, requires disjointPairs: [["a", "b"]],
+  // erases `a[0..16)` and returns public 0 while `b[0..16)` holds secrets.
+  // Callers:
+  //   func 1 ("call_same"):      (i32 buf) -> i32           -- calls disjoint_wipe(buf, buf) (ALIASED!)
+  //   func 2 ("call_pair"):      (i32 p1, i32 p2) -> i32    -- calls disjoint_wipe(p1, p2)
+  //   func 3 ("tail_pair"):      (i32 p1, i32 p2) -> i32    -- return_call disjoint_wipe(p1, p2)
+  //   func 4 ("call_sub_ovl"):   (i32 buf) -> i32           -- calls disjoint_wipe(buf, buf + 8) (OVERLAPPING!)
+  //   func 5 ("call_sub_disj"):  (i32 buf) -> i32           -- calls disjoint_wipe(buf, buf + 16) (DISJOINT [0..16) & [16..32)!)
+  const mod = buildMultiFuncWasm({
+    types: [
+      { params: [0x7f, 0x7f], results: [0x7f] },
+      { params: [0x7f], results: [0x7f] },
+    ],
+    funcTypes: [0, 1, 0, 0, 1, 1],
+    exports: [
+      { name: "disjoint_wipe", funcIdx: 0 },
+      { name: "call_same", funcIdx: 1 },
+      { name: "call_pair", funcIdx: 2 },
+      { name: "tail_pair", funcIdx: 3 },
+      { name: "call_sub_ovl", funcIdx: 4 },
+      { name: "call_sub_disj", funcIdx: 5 },
+    ],
+    bodies: [
+      // func 0: memory.fill(a, 0, 16); return 0
+      { insns: [0x20, 0x00, 0x41, 0x00, 0x41, 0x10, 0xfc, 0x0b, 0x00, 0x41, 0x00] },
+      // func 1: call 0 with (buf, buf)
+      { insns: [0x20, 0x00, 0x20, 0x00, 0x10, 0x00] },
+      // func 2: call 0 with (p1, p2)
+      { insns: [0x20, 0x00, 0x20, 0x01, 0x10, 0x00] },
+      // func 3: return_call 0 with (p1, p2)
+      { insns: [0x20, 0x00, 0x20, 0x01, 0x12, 0x00] },
+      // func 4: call 0 with (buf, buf + 8)
+      { insns: [0x20, 0x00, 0x20, 0x00, 0x41, 0x08, 0x6a, 0x10, 0x00] },
+      // func 5: call 0 with (buf, buf + 16)
+      { insns: [0x20, 0x00, 0x20, 0x00, 0x41, 0x10, 0x6a, 0x10, 0x00] },
+    ],
+  });
+  const tailFeatures = { tailCall: true, relaxedSimd: false, wideArithmetic: false };
+
+  const calleeSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 },
+        { name: "b", kind: "ptr", elem: "u8", access: "read", fixed_span: 16 },
+      ],
+      returns: [{ name: "ok", sort: "u32" }],
+      secrets: {
+        params: [
+          { name: "a", scope: "pointee" },
+          { name: "b", scope: "pointee" },
+        ],
+        returns: [{ name: "ok", classification: "public" }],
+        erase: { memory: [{ ptr: "a", off_bytes: 0, len_bytes: 16 }] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  assert.equal(calleeSpecRes.ok, true);
+  if (!calleeSpecRes.ok) return;
+  const calleeSpec = { ...calleeSpecRes.spec, disjointPairs: [["a", "b"] as [string, string]] };
+
+  const calleeSummary: WasmCalleeSideChannelSummary = {
+    funcIndex: 0,
+    bodySha256: wasmFuncBodySha256(mod, "disjoint_wipe", { features: tailFeatures })!,
+    model: "wasm32-ct-v1",
+    latencyTableSha256: latencyTableWasm32Sha256("wasm32-ct-v1"),
+    transferTablesSha256: transferTablesWasm32Sha256("wasm32-ct-v1"),
+    spec: calleeSpec,
+    constantTime: true,
+    secretErasure: "proved",
+    declassified: [],
+  };
+
+  // 1. Negative: passing the same buffer `(buf, buf)` to a callee requiring `disjointPairs: [["a", "b"]]` MUST fail closed!
+  const singleBufSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "buf", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 32 }],
+      returns: [{ name: "ok", sort: "u32" }],
+      secrets: {
+        params: [{ name: "buf", scope: "pointee" }],
+        outputs: [{ ptr: "buf", off_bytes: 16, len_bytes: 16, classification: "secret" }],
+        returns: [{ name: "ok", classification: "public" }],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  assert.equal(singleBufSpec.ok, true);
+  if (!singleBufSpec.ok) return;
+
+  const rSame = verifySideChannelWasm32(mod, "call_same", singleBufSpec.spec, null, "wasm32-ct-v1", tailFeatures, { calleeSummaries: [calleeSummary] });
+  assert.equal(rSame.ok, false, "aliased (buf, buf) must fail callee disjointPairs precondition");
+  if (!rSame.ok) assert.equal(rSame.code, "ct-callee-unverified");
+
+  // 2. Negative: overlapping sub-spans `(buf, buf + 8)` for 16B callee params MUST fail closed!
+  const rSubOvl = verifySideChannelWasm32(mod, "call_sub_ovl", singleBufSpec.spec, null, "wasm32-ct-v1", tailFeatures, { calleeSummaries: [calleeSummary] });
+  assert.equal(rSubOvl.ok, false, "overlapping sub-spans [0..16) and [8..24) must fail callee disjointPairs");
+  if (!rSubOvl.ok) assert.equal(rSubOvl.code, "ct-callee-unverified");
+
+  // 3. Positive: non-overlapping sub-spans `(buf, buf + 16)` ([0..16) & [16..32) within 32B buf) passes!
+  const rSubDisj = verifySideChannelWasm32(mod, "call_sub_disj", singleBufSpec.spec, null, "wasm32-ct-v1", tailFeatures, { calleeSummaries: [calleeSummary] });
+  assert.equal(rSubDisj.ok, true, rSubDisj.ok ? "" : `${rSubDisj.code}: ${rSubDisj.message}`);
+
+  // 4. Negative: two caller params `(p1, p2)` WITHOUT caller `disjointPairs` fail on both `call` and `return_call`!
+  const pairBaseRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p1", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 },
+        { name: "p2", kind: "ptr", elem: "u8", access: "read", fixed_span: 16 },
+      ],
+      returns: [{ name: "ok", sort: "u32" }],
+      secrets: {
+        params: [
+          { name: "p1", scope: "pointee" },
+          { name: "p2", scope: "pointee" },
+        ],
+        returns: [{ name: "ok", classification: "public" }],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  assert.equal(pairBaseRes.ok, true);
+  if (!pairBaseRes.ok) return;
+  const pairAliasedSpec = { ...pairBaseRes.spec, disjointPairs: [] as [string, string][] };
+  const pairDisjointSpec = { ...pairBaseRes.spec, disjointPairs: [["p1", "p2"] as [string, string]] };
+
+  const rCallAliased = verifySideChannelWasm32(mod, "call_pair", pairAliasedSpec, null, "wasm32-ct-v1", tailFeatures, { calleeSummaries: [calleeSummary] });
+  assert.equal(rCallAliased.ok, false, "direct call without caller disjointPairs must fail closed");
+  if (!rCallAliased.ok) assert.equal(rCallAliased.code, "ct-callee-unverified");
+
+  const rTailAliased = verifySideChannelWasm32(mod, "tail_pair", pairAliasedSpec, null, "wasm32-ct-v1", tailFeatures, { calleeSummaries: [calleeSummary] });
+  assert.equal(rTailAliased.ok, false, "tail return_call without caller disjointPairs must fail closed");
+  if (!rTailAliased.ok) assert.equal(rTailAliased.code, "ct-callee-unverified");
+
+  // 5. Positive: with caller `disjointPairs: [["p1", "p2"]]`, both `call` and `return_call` pass!
+  const rCallDisj = verifySideChannelWasm32(mod, "call_pair", pairDisjointSpec, null, "wasm32-ct-v1", tailFeatures, { calleeSummaries: [calleeSummary] });
+  assert.equal(rCallDisj.ok, true, rCallDisj.ok ? "" : `${rCallDisj.code}: ${rCallDisj.message}`);
+
+  const rTailDisj = verifySideChannelWasm32(mod, "tail_pair", pairDisjointSpec, null, "wasm32-ct-v1", tailFeatures, { calleeSummaries: [calleeSummary] });
+  assert.equal(rTailDisj.ok, true, rTailDisj.ok ? "" : `${rTailDisj.code}: ${rTailDisj.message}`);
 });
