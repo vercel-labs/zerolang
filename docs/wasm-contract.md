@@ -164,7 +164,12 @@ This build implements:
   second independent decoder with any disagreement refused. `zero validate-wasm` reports the module
   facts (including `usesSharedMemory` and `usesAtomics`) and the first refusal, including
   `--require-padded` and a target or profile (Memory64 and Threads each require an explicit target
-  or profile). `zero coverage` currently refuses threads targets fail-closed
+  or profile). With opt-in `--component`, `zero validate-wasm --component` decodes and validates a
+  WebAssembly Component Model binary (`00 61 73 6d 0d 00 01 00`, sections `0..11`, nested components,
+  aliases, instantiation graphs, canonical lift/lower/resource definitions, imports, and exports)
+  and extracts and validates every embedded core module (`zerolang-wasm-component-validate-v1`).
+  Core-module commands without `--component` refuse component preambles fail-closed. `zero coverage`
+  currently refuses threads targets fail-closed
   (`cov-target-unsupported`). Raw standalone `verify-wasm-leaf` (`--hex` / `--file` without a
   module header and `hex-index --scope verify-wasm-leaf`) also refuses threads profiles because
   raw bodies carry no memory/sharedness/import context.

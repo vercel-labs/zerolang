@@ -1313,7 +1313,8 @@ apply:
 `exception-budget-exceeded`, `exception-invalid`, `image-truncated`,
 `profile-verify-only`, `decoder-missing-align`, `unaligned-memory-access`,
 `elf-isa-profile-violation`, `elf-isa-note-missing`, `elf-missing-cpu-gate`,
-`cpu-feature-missing`, `cpu-scan-undecodable`.
+`cpu-feature-missing`, `cpu-scan-undecodable`,
+`checked-linking-failed`, `linking-budget-exceeded`, `stack-budget-exceeded`.
 
 ## 14. Proof receipt layout bindings (`zerolang-proof-receipt-v2`)
 
@@ -1619,8 +1620,22 @@ refused as `cov-empty-target`.
   `host-abi-gpu-v1` (slots `47..50`):
   - Native templates live in `native/app-template-linux.c` (`linux-x86_64`, ELF64),
     `native/app-template-win32.c` (`win32-x86_64`, PE32+), and `native/app-template-macos.m`
-    (`darwin-aarch64`, Mach-O 64-bit), sharing the atomic `ZLGPU1` validator and deterministic
-    built-in renderer in `native/zl-gpu-v1.h`.
+    (`darwin-aarch64`, Mach-O 64-bit), sharing the atomic `ZLGPU1` and additive `ZLGPU2`
+    validator and deterministic built-in renderer in `native/zl-gpu-v1.h`.
+  - Opt-in additive `ZLGPU2` command streams (`"ZLGPU2\0\0"` header, `src/xplat/gpu-v1.ts` and
+    `native/zl-gpu-v1.h`) keep `ZLGPU1` (`"ZLGPU1\0\0"`, opcodes `1..11`, fixed `16,777,216`
+    pixel-work budget, and `computeGpuV1ExtensionDigest()`) unchanged while adding opcodes
+    `12=BIND_INDEX_BUFFER` (`U16`/`U32`, aligned byte offset, `INDEX` usage),
+    `13=DRAW_INDEXED` (bounds-checked against both the index buffer and every bound vertex
+    buffer, `<= 1,000,000` indices per draw, `<= 4,000,000` indices per submit),
+    `14=BIND_UNIFORM_BUFFER` (`slot` in `0..7`, `16 B`-aligned offset, `1..65536 B`, `UNIFORM`
+    usage), `15=UPLOAD_TEXTURE_2D` (outside render pass, sub-rect bounds-checked), and
+    `16=BIND_TEXTURE_2D` (`slot` in `0..7`, sampler flags mask `0x3`, refusing active render
+    target feedback hazards with `gpu-texture-target-hazard`), plus a backend-scaled per-submit
+    pixel-work budget (`"null"` backend scales `8×` target pixels up to `128 Mi` pixels,
+    supporting multi-pass 4K framebuffers; `"hardware"` backend scales `64×` target pixels from
+    `256 Mi` up to `512 Mi` pixels; `ZLGPU1` remains capped at `16 Mi` pixels). All validation
+    remains atomic before any state mutation.
   - Guest program bytes (`core_code`, `core_rodata`, and placed catalog routines) remain
     100% zero generated code, verified by SHA-256 inside the 72-byte-header `ZLAPPV1` payload
     (`src/xplat/app-payload.ts`) before the host template maps code pages `PROT_READ|PROT_EXEC`.
@@ -1695,8 +1710,9 @@ refused as `cov-empty-target`.
     (`zerolang-leaf-v1`, `zerolang-catalog-v1`, `zerolang-leaf-arm64-v1`) reject `+io`, `+mmap`,
     and `+threads` fail-closed, and raw `syscall`/`svc` instructions remain permanently refused.
   - Opt-in `+atomic` admits bounded, naturally aligned atomic memory operations, barriers, and spin
-    hints (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg` + `pause` on x86-64 from
-    `zerolang-func-v2+atomic`; `ldar*`/`stlr*`/`ldxr*`/`ldaxr*`/`stxr*`/`stlxr*`, 64-bit/128-bit
+    hints (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg` + `pause`, `sfence`, `mfence` on
+    x86-64 from `zerolang-func-v2+atomic`; `lfence` is admitted generally from `zerolang-leaf-v1`;
+    `ldar*`/`stlr*`/`ldxr*`/`ldaxr*`/`stxr*`/`stlxr*`, 64-bit/128-bit
     pair exclusives `ldxp`/`ldaxp`/`stxp`/`stlxp`, `clrex`, `dmb`/`dsb`/`isb`/`ssbb`/`pssbb`, and
     `yield` on AArch64 from `zerolang-func-arm64-v2+atomic` and `zerolang-neon-arm64-v1+atomic`,
     plus ARMv8.1 LSE single-word atomics `ldadd*`/`ldclr*`/`ldeor*`/`ldset*`/`ldsmax*`/`ldsmin*`/
@@ -1710,8 +1726,16 @@ refused as `cov-empty-target`.
     no-fault cache prefetches (`prfm`/`prfum`) are admitted on non-leaf AArch64 profiles
     (`zerolang-func-arm64-v2`, `zerolang-neon-arm64-v1`, and dominating profiles, with `ldnp`/`stnp`
     excluded from `+atomic` ordering claims and all four excluded from constant-time). Unlocked
-    `xadd`/`cmpxchg`, `lock adc/sbb/bts/btr/btc`, AArch64 `dfb`, and raw atomics/barriers in
-    single-threaded `xplat` portable v1 cores (`core-atomic-forbidden`) stay fail-closed.
+    `xadd`/`cmpxchg`, `lock adc/sbb/bts/btr/btc`, and AArch64 `dfb` stay fail-closed
+    (`core-atomic-forbidden` in `xplat`); portable `xplat` cores admit baseline sequential atomics
+    subject to proved spatial bounds and natural alignment (`core-unaligned-atomic`).
+  - Opt-in `+adx` admits x86-64 ADX dual-carry-chain arithmetic (`adcx`, `adox` on 32/64-bit
+    register or memory sources) from `zerolang-func-v2+adx`, gated on the hardware CPUID `adx`
+    feature bit (`requiredCpuFeatures: ["adx"]`, `X64_FEAT_ADX` in ELF startup gates). On x86-64,
+    `push imm` (`0x6a`/`0x68`, 64-bit sign-extended) is admitted from `zerolang-func-v2` (while
+    16-bit `push`, `push rsp`, and memory-source `push`/`pop` remain refused), `rcl`/`rcr` are
+    admitted from `zerolang-func-v3`, and BMI2 `pdep`/`pext` are admitted from `zerolang-avx2-v1`
+    (`x86-64-v3`).
   - Opt-in x86-64 hardware crypto features (`+aes`, `+pclmul`, `+sha`):
     - Legacy SSE AES-NI (`aesenc`, `aesenclast`, `aesdec`, `aesdeclast`, `aesimc`,
       `aeskeygenassist`), PCLMULQDQ (`pclmulqdq`), and SHA-NI (`sha1rnds4`, `sha1nexte`,
@@ -1782,6 +1806,17 @@ refused as `cov-empty-target`.
     imports (`tier: "non-wasi-unmodeled"`, `permanently_forbidden: false`) and unknown WASI Preview 1
     names (`tier: "unknown"`, `permanently_forbidden: false`), both surfaced in `unmodeled_imports`
     and `unmodeled_import_count` with `non_wasi_import_count == forbidden_import_count + unmodeled_import_count`.
+  - WebAssembly Component Model (`zero syscalls-inventory --wasm <path> --component`, schema
+    `zerolang-foreign-wasm-component-inventory-v1`, and `zero validate-wasm --component`, schema
+    `zerolang-wasm-component-validate-v1`): decodes the Component binary preamble
+    (`00 61 73 6d 0d 00 01 00`) and sections `0..11` fail-closed under bounded safety limits
+    (16 MiB input, max nesting depth 32, max 4096 sections, max 256 core modules, max 65536 items),
+    validates nested components, core/component types, export/core-export/outer aliases,
+    instantiation graphs, canonical lift/lower/resource definitions, imports, and exports, extracts
+    each embedded Core WebAssembly module verbatim, and validates or inventories each core module.
+    Without `--component`, `validate-wasm` and `syscalls-inventory --wasm` remain core-module-only
+    and refuse component binaries with `wasm-bad-version`. WASI Preview 2 Canonical ABI capability
+    grant verification is not claimed by binary-layer validation or inventory.
 - Opt-in unverified foreign ELF64 coverage collection (`zero coverage --elf <path> --unverified`):
   - Without `--unverified`, `zero coverage --elf` keeps its strict verified-symbol contract
     (requiring `--symbol <name>`, passing `verifyLeaf`, sealing `verification_subject_digest`,
@@ -1927,6 +1962,12 @@ refused as `cov-empty-target`.
   - `LC_DYLD_CHAINED_FIXUPS` supports `DYLD_CHAINED_PTR_START_MULTI` (`0x8000`) overflow start lists terminated by `DYLD_CHAINED_PTR_START_LAST` (`0x8000`) per Apple `<mach-o/fixup-chains.h>`, walking every start offset through the same work cap, non-zero bind addend refusal (`macho-nonzero-bind-addend`), and executable-segment fixup refusal (`macho-exec-fixup-refused`) as single-start pages.
   - `zero verify-macho --require-code-signature` verifies every CodeDirectory SHA-256 or SHA-1 page hash over `0 .. codeLimit` (`macho-invalid-code-signature` on any mismatch).
   - `zero macho-patch-check` never mutates bytes outside the target symbol span (`outside_span_mutations: 0`) and never strips or replaces an existing code signature unless `--ad-hoc-resign` is explicitly passed. With `--ad-hoc-resign`, it strips any prior signature (including Developer ID CMS blobs, Team IDs, and entitlements), updates `__LINKEDIT` and `LC_CODE_SIGNATURE` before hashing, emits a fresh pure-TypeScript `CS_ADHOC` (`nSpecialSlots = 0`, 4 KiB SHA-256 page hashes, CodeDirectory `0x20400`) SuperBlob, self-verifies all page hashes, and records `ad_hoc_resigned: true`, `ad_hoc_resigned_identity_stripped: true`, `previous_code_signature`, `code_signature`, and the exact `outside_span_mutations` byte count.
+- Whole-image checked linking (`checked_linking`) and optional `secret_interface` range annotations:
+  - `project.json` code ranges (`kind !== "data"`) may declare an optional closed-key `secret_interface` object: `{ accepts_secret: boolean, passes_secret?: boolean, secret_callees?: string[], requires_ct?: boolean, requires_secret_erasure?: boolean }`. Unknown keys, non-code targets in `secret_callees`, or `secret_interface` on a `data` range are refused (`project-invalid`). `secret_interface` declares cross-boundary interface obligations and never grants `ct_timing` or `secret_erasure` proof axes on its own.
+  - Whole-image checked linking decomposes the call graph into strongly connected components in bottom-up condensation DAG order (callees before callers) and emits `sccs`, `per_range_worst_case_stack_bytes`, and `worst_case_stack_bytes` alongside `effective_image_axes`, `invalidated_axes`, and `per_range_effective_axes`.
+  - Every cyclic SCC must carry a single shared non-empty `measure_id` and explicit non-negative safe integer `rank_decrease >= 0` on every intra-SCC edge (`0` = proved non-increasing relay edge; `undefined` = unproved, refused as `unranked-call-cycle`), and its zero-decrease subgraph (`rank_decrease === 0`) must be acyclic.
+  - Worst-case SCC stack includes base activation, external callee SCCs, non-tail calls, and longest zero-decrease stretches across `0 .. max_depth` nested strictly-decreasing call steps (every edge with `rank_decrease >= 1` consumes 1 call-depth step regardless of source-measure decrement magnitude). Only all-tail cyclic SCCs qualify for constant stack without `max_depth`; any non-tail cyclic SCC requires a matching `max_depth` across all SCC members (`stack-budget-exceeded` when missing, mismatched, or exceeding a declared stack budget).
+  - Exceeding checked-linking graph range, edge, table-target, recursion-depth, or SCC DP work caps fails closed with `linking-budget-exceeded`.
 
 
 

@@ -194,6 +194,23 @@ export type StructPtrParam = {
   nullable: boolean;
 };
 
+/**
+ * Struct descriptor types whose fields carry embedded runtime pointers modeled specially by
+ * `verifyContractBytes` (currently only `arena_v1`). Every other `struct_ptr` parameter is
+ * verified as a flat, pure-scalar byte span bounded strictly by `span_bytes` and `regions`.
+ */
+export const POINTER_BEARING_STRUCT_TYPES: ReadonlySet<string> = new Set([
+  "arena_v1",
+]);
+
+/**
+ * True iff a `struct_ptr` parameter denotes a pure-scalar struct with no embedded runtime
+ * pointer semantics (i.e. not in `POINTER_BEARING_STRUCT_TYPES`).
+ */
+export function isPureScalarStructParam(param: StructPtrParam): boolean {
+  return !POINTER_BEARING_STRUCT_TYPES.has(param.struct_type);
+}
+
 export type FloatParam = {
   reg: string;
   name: string;

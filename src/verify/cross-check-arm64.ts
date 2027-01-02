@@ -226,7 +226,11 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
   if (
     m === "fcvt" || m === "scvtf" || m === "ucvtf" ||
     m === "fcvtzs" || m === "fcvtzu" || m === "fcvtns" || m === "fcvtnu" ||
-    m === "fcvtps" || m === "fcvtpu" || m === "fcvtms" || m === "fcvtmu"
+    m === "fcvtps" || m === "fcvtpu" || m === "fcvtms" || m === "fcvtmu" ||
+    m === "fcvtas" || m === "fcvtau" ||
+    m === "fcvtl" || m === "fcvtl2" || m === "fcvtn" || m === "fcvtn2" ||
+    m === "fcvtxn" || m === "fcvtxn2" ||
+    m === "bfcvt" || m === "bfcvtn" || m === "bfcvtn2"
   ) {
     return "neon_cvt";
   }
@@ -235,8 +239,10 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
     m === "fmadd" || m === "fmsub" || m === "fnmadd" || m === "fnmsub" ||
     m === "fmla" || m === "fmls" || m === "fabs" || m === "fneg" || m === "fsqrt" ||
     m === "fmax" || m === "fmin" || m === "fmaxnm" || m === "fminnm" || m === "fabd" ||
+    m === "faddp" || m === "fmaxp" || m === "fminp" || m === "fmaxnmp" || m === "fminnmp" ||
     m === "frecpe" || m === "frecps" || m === "frsqrte" || m === "frsqrts" ||
     m === "fmaxv" || m === "fminv" || m === "fmaxnmv" || m === "fminnmv" ||
+    m === "bfdot" || m === "bfmmla" || m === "bfmlalb" || m === "bfmlalt" ||
     m.startsWith("frint")
   ) {
     return "neon_fp_arith";
@@ -248,38 +254,79 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
   ) {
     return "neon_shuffle";
   }
-  if (m === "ld1" || m === "st1" || m === "ld1r") return "neon_mov";
+  if (
+    m === "ld1" || m === "st1" || m === "ld1r" ||
+    m === "ld2" || m === "st2" || m === "ld2r" ||
+    m === "ld3" || m === "st3" || m === "ld3r" ||
+    m === "ld4" || m === "st4" || m === "ld4r"
+  ) {
+    return "neon_mov";
+  }
   if (
     m === "shl" || m === "sshr" || m === "ushr" || m === "sli" || m === "sri" || m === "usra" || m === "ssra" ||
+    m === "srshr" || m === "urshr" || m === "srsra" || m === "ursra" ||
+    m === "sshl" || m === "ushl" || m === "sqshl" || m === "uqshl" || m === "sqshlu" ||
+    m === "srshl" || m === "urshl" || m === "sqrshl" || m === "uqrshl" ||
     m === "sshll" || m === "sshll2" || m === "ushll" || m === "ushll2" ||
     m === "sxtl" || m === "sxtl2" || m === "uxtl" || m === "uxtl2" ||
     m === "shll" || m === "shll2"
   ) {
     return "neon_shift";
   }
-  if (m === "shrn" || m === "shrn2" || m === "xtn" || m === "xtn2") return "neon_narrow";
-  if (m === "addp" || m === "saddlp" || m === "uaddlp" || m === "sadalp" || m === "uadalp") return "neon_pairwise";
+  if (
+    m === "shrn" || m === "shrn2" || m === "rshrn" || m === "rshrn2" ||
+    m === "sqshrn" || m === "sqshrn2" || m === "uqshrn" || m === "uqshrn2" ||
+    m === "sqshrun" || m === "sqshrun2" || m === "sqrshrn" || m === "sqrshrn2" ||
+    m === "uqrshrn" || m === "uqrshrn2" || m === "sqrshrun" || m === "sqrshrun2" ||
+    m === "xtn" || m === "xtn2" || m === "sqxtn" || m === "sqxtn2" ||
+    m === "uqxtn" || m === "uqxtn2" || m === "sqxtun" || m === "sqxtun2" ||
+    m === "addhn" || m === "addhn2" || m === "raddhn" || m === "raddhn2" ||
+    m === "subhn" || m === "subhn2" || m === "rsubhn" || m === "rsubhn2"
+  ) {
+    return "neon_narrow";
+  }
+  if (
+    m === "addp" || m === "saddlp" || m === "uaddlp" || m === "sadalp" || m === "uadalp" ||
+    m === "smaxp" || m === "umaxp" || m === "sminp" || m === "uminp"
+  ) {
+    return "neon_pairwise";
+  }
   if (m === "bsl" || m === "bit" || m === "bif") return "neon_bitwise";
   if (
     m === "cnt" || m === "abs" || m === "mla" || m === "mls" ||
+    m === "sqabs" || m === "sqneg" || m === "suqadd" || m === "usqadd" ||
+    m === "shadd" || m === "uhadd" || m === "srhadd" || m === "urhadd" || m === "shsub" || m === "uhsub" ||
     m === "smax" || m === "umax" || m === "smin" || m === "umin" ||
-    m === "sabd" || m === "uabd" || m === "sqadd" || m === "uqadd" ||
-    m === "sqsub" || m === "uqsub" || m === "addv" || m === "saddlv" || m === "uaddlv" ||
+    m === "sabd" || m === "uabd" || m === "saba" || m === "uaba" ||
+    m === "sqadd" || m === "uqadd" || m === "sqsub" || m === "uqsub" ||
+    m === "pmul" ||
+    ((m === "pmull" || m === "pmull2") && operands.toLowerCase().indexOf(".1q") < 0) ||
+    m === "sqdmulh" || m === "sqrdmulh" ||
+    m === "addv" || m === "saddlv" || m === "uaddlv" ||
     m === "smaxv" || m === "umaxv" || m === "sminv" || m === "uminv" ||
     m === "saddl" || m === "saddl2" || m === "uaddl" || m === "uaddl2" ||
     m === "saddw" || m === "saddw2" || m === "uaddw" || m === "uaddw2" ||
+    m === "ssubl" || m === "ssubl2" || m === "usubl" || m === "usubl2" ||
+    m === "ssubw" || m === "ssubw2" || m === "usubw" || m === "usubw2" ||
+    m === "sabal" || m === "sabal2" || m === "uabal" || m === "uabal2" ||
+    m === "sabdl" || m === "sabdl2" || m === "uabdl" || m === "uabdl2" ||
     m === "smull2" || m === "umull2" ||
     m === "smlal" || m === "smlal2" || m === "umlal" || m === "umlal2" ||
     m === "smlsl" || m === "smlsl2" || m === "umlsl" || m === "umlsl2" ||
-    m === "sdot" || m === "udot"
+    m === "sqdmlal" || m === "sqdmlal2" || m === "sqdmlsl" || m === "sqdmlsl2" ||
+    m === "sqdmull" || m === "sqdmull2" ||
+    m === "sdot" || m === "udot" || m === "usdot" || m === "sudot" ||
+    m === "smmla" || m === "ummla" || m === "usmmla"
   ) {
     return "neon_arith";
   }
 
-  // Mnemonics shared between scalar and NEON (`mov`, `mvn`, `rev16`, `rev32`, `add`, `sub`, `mul`, `smull`, `umull`, `neg`, `and`, `bic`, `orr`, `orn`, `eor`).
+  // Mnemonics shared between scalar and NEON (`mov`, `mvn`, `rev16`, `rev32`, `add`, `sub`, `mul`, `smull`, `umull`, `neg`, `and`, `bic`, `orr`, `orn`, `eor`, `clz`, `cls`, `rbit`).
   if (m === "mov") return hasVec ? "neon_mov" : "mov";
   if (m === "movz" || m === "movn" || m === "movk") return "mov";
   if (m === "mvn") return hasVec ? "neon_bitwise" : "unary";
+  if (m === "rbit") return hasVec ? "neon_bitwise" : "bitops";
+  if (m === "clz" || m === "cls") return hasVec ? "neon_arith" : "bitscan";
   if (m === "neg" || m === "negs") return hasVec ? "neon_arith" : "unary";
   if (m === "rev16" || m === "rev32") return hasVec ? "neon_shuffle" : "bswap";
   if (m === "rev") return "bswap";
@@ -478,45 +525,94 @@ function isOrderedVecThreeOpMnemonic(m: string): boolean {
   return (
     m === "saddl" || m === "saddl2" || m === "uaddl" || m === "uaddl2" ||
     m === "saddw" || m === "saddw2" || m === "uaddw" || m === "uaddw2" ||
+    m === "ssubl" || m === "ssubl2" || m === "usubl" || m === "usubl2" ||
+    m === "ssubw" || m === "ssubw2" || m === "usubw" || m === "usubw2" ||
+    m === "addhn" || m === "addhn2" || m === "raddhn" || m === "raddhn2" ||
+    m === "subhn" || m === "subhn2" || m === "rsubhn" || m === "rsubhn2" ||
+    m === "sabal" || m === "sabal2" || m === "uabal" || m === "uabal2" ||
+    m === "sabdl" || m === "sabdl2" || m === "uabdl" || m === "uabdl2" ||
     m === "smull" || m === "smull2" || m === "umull" || m === "umull2" ||
     m === "smlal" || m === "smlal2" || m === "umlal" || m === "umlal2" ||
     m === "smlsl" || m === "smlsl2" || m === "umlsl" || m === "umlsl2" ||
-    m === "pmull" || m === "pmull2" ||
-    m === "sdot" || m === "udot"
+    m === "sqdmlal" || m === "sqdmlal2" || m === "sqdmlsl" || m === "sqdmlsl2" ||
+    m === "sqdmull" || m === "sqdmull2" || m === "pmull" || m === "pmull2" ||
+    m === "sdot" || m === "udot" || m === "usdot" || m === "sudot" ||
+    m === "smmla" || m === "ummla" || m === "usmmla" ||
+    m === "bfdot" || m === "bfmmla" || m === "bfmlalb" || m === "bfmlalt"
   );
 }
 
 function vecArrangementBits(arr: string): number {
+  if (arr === "2h") return 32;
   if (arr === "8b" || arr === "4h" || arr === "2s" || arr === "1d") return 64;
   if (arr === "16b" || arr === "8h" || arr === "4s" || arr === "2d" || arr === "1q") return 128;
   return 0;
 }
 
+function isIndexedLaneArr(arr: string): boolean {
+  const open = arr.indexOf("[");
+  const close = arr.indexOf("]");
+  if (open <= 0 || close !== arr.length - 1 || close <= open + 1) return false;
+  const tag = arr.slice(0, open);
+  return tag === "h" || tag === "s" || tag === "d" || tag === "4b" || tag === "2h";
+}
+
 function parseOracleVecArrOperand(raw: string): { reg: string; arr: string } | null {
   const s = raw.trim().toLowerCase();
   const dot = s.indexOf(".");
+  if (dot < 0) {
+    // Allow scalar `hN` destination on FP16 across-lanes/pairwise ops (`fmaxv h0, v1.8h`).
+    const tok = REG_TOKENS.get(s);
+    if (tok !== undefined && tok.kind === "h") {
+      return { reg: tok.name, arr: "h" };
+    }
+    return null;
+  }
   if (dot <= 1) return null;
   const reg = s.slice(0, dot);
   const arr = s.slice(dot + 1);
   if (reg.charCodeAt(0) !== 0x76) return null;
   const tok = REG_TOKENS.get(reg);
   if (tok === undefined || tok.kind !== "v") return null;
-  if (vecArrangementBits(arr) === 0) return null;
+  if (vecArrangementBits(arr) === 0 && !isIndexedLaneArr(arr)) return null;
   return { reg: tok.name, arr };
 }
 
 /**
  * Verifies ordered `Rd`/`Rn`/`Rm`, vector lane arrangements, and operand widths for
- * NEON three-different widening ops and DotProd vector ops.
+ * NEON widening/narrowing, indexed, DotProd, BF16, I8MM, and vector FP16 ops.
  */
 function compareArm64VecThreeOpShape(mine: DecodedInsn, oracle: OracleInsn): string | null {
   if (!mine.opClass.startsWith("neon_")) return null;
   const ourM = mine.opName.toLowerCase();
   const theirM = oracle.mnemonic.toLowerCase();
-  if (!isOrderedVecThreeOpMnemonic(ourM) && !isOrderedVecThreeOpMnemonic(theirM) && mine.vecArrangements === undefined) {
+  const arrs = mine.vecArrangements;
+  if (!isOrderedVecThreeOpMnemonic(ourM) && !isOrderedVecThreeOpMnemonic(theirM) && arrs === undefined) {
     return null;
   }
   const parts = oracle.operands.split(",");
+  if (arrs !== undefined && arrs.length === 1) {
+    if (parts.length < 1) return `oracle expected operand, got (${oracle.operands})`;
+    const p0 = parseOracleVecArrOperand(parts[0] as string);
+    if (p0 === null) return `oracle vector arrangement unparseable (${oracle.operands})`;
+    if (mine.dstReg !== p0.reg || arrs[0] !== p0.arr) {
+      return `ours [${String(mine.dstReg)}.${arrs[0]}], oracle [${p0.reg}.${p0.arr}]`;
+    }
+    return null;
+  }
+  if (arrs !== undefined && arrs.length === 2) {
+    if (parts.length < 2) return `oracle expected >= 2 operands, got (${oracle.operands})`;
+    const p0 = parseOracleVecArrOperand(parts[0] as string);
+    const p1 = parseOracleVecArrOperand(parts[1] as string);
+    if (p0 === null || p1 === null) return `oracle vector arrangement unparseable (${oracle.operands})`;
+    if (mine.dstReg !== p0.reg || mine.srcReg !== p1.reg) {
+      return `ordered regs ours [${String(mine.dstReg)},${String(mine.srcReg)}], oracle [${p0.reg},${p1.reg}]`;
+    }
+    if (arrs[0] !== p0.arr || arrs[1] !== p1.arr) {
+      return `arrangements ours [${arrs[0]},${arrs[1]}], oracle [${p0.arr},${p1.arr}]`;
+    }
+    return null;
+  }
   if (parts.length !== 3) {
     return `oracle expected 3 vector operands, got (${oracle.operands})`;
   }
@@ -529,7 +625,6 @@ function compareArm64VecThreeOpShape(mine: DecodedInsn, oracle: OracleInsn): str
   if (mine.dstReg !== p0.reg || mine.srcReg !== p1.reg || mine.srcReg2 !== p2.reg) {
     return `ordered regs ours [${String(mine.dstReg)},${String(mine.srcReg)},${String(mine.srcReg2)}], oracle [${p0.reg},${p1.reg},${p2.reg}]`;
   }
-  const arrs = mine.vecArrangements;
   if (arrs === undefined || arrs.length !== 3) {
     return `ours missing vecArrangements, oracle has [${p0.arr},${p1.arr},${p2.arr}]`;
   }
