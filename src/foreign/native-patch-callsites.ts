@@ -1607,10 +1607,48 @@ export function enumerateDirectCallSites(
     // silently dropped into an incomplete patch and literal-pool constants can never be rewritten.
     const seenDirectPc = new Set<number>();
     const seenCondPc = new Set<number>();
+    const visitedGapVas = new Set<number>();
+    const gapPtrVisitCount = new Map<number, number>();
     const workSym: number[] = [];
     const workOff: number[] = [];
     const workPtrs: (readonly Arm64PtrBinding[])[] = [];
     const emptyPtrs: readonly Arm64PtrBinding[] = [];
+
+    const enqueueGapWord = (
+      va: number,
+      ptrs: readonly Arm64PtrBinding[],
+    ): { ok: true } | { ok: false; code: string; message: string } => {
+      if ((va & 3) !== 0) return { ok: true };
+      if (va >= targetVa && va < targetEnd) return { ok: true };
+      const mapped = inExecCodeRange(va, 4);
+      if (mapped === null) return { ok: true };
+      const secMaps = mapped.shndx !== null ? (mappingBySection.get(mapped.shndx) ?? null) : null;
+      if (arm64MappingKindAt(secMaps, va) === "d") {
+        return {
+          ok: false,
+          code: "call-site-ambiguous-data-exec",
+          message: `reachable AArch64 control flow enters $d data region in unsymbolized gap at ${formatHexVa(va)}`,
+        };
+      }
+      if (!visitedGapVas.has(va)) {
+        if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+        visitedGapVas.add(va);
+        if (ptrs.length > 0) gapPtrVisitCount.set(va, 1);
+        workSym.push(-1);
+        workOff.push(va);
+        workPtrs.push(ptrs);
+      } else if (ptrs.length > 0) {
+        const cnt = gapPtrVisitCount.get(va) ?? 0;
+        if (cnt < 4) {
+          if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+          gapPtrVisitCount.set(va, cnt + 1);
+          workSym.push(-1);
+          workOff.push(va);
+          workPtrs.push(ptrs);
+        }
+      }
+      return { ok: true };
+    };
 
     const enqueueWord = (
       symIdx: number,
@@ -1660,6 +1698,54 @@ export function enumerateDirectCallSites(
       const off = workOff[head]!;
       const ptrs = workPtrs[head]!;
       head++;
+      if (symIdx < 0) {
+        // Reachable instruction inside an unsymbolized executable gap.
+        const pc = off;
+        if (pc >= targetVa && pc < targetEnd) continue;
+        const mapped = inExecCodeRange(pc, 4);
+        if (mapped === null) continue;
+        const w = readU32LE(elfBytes, mapped.fileOffset);
+        const nextPtrs = stepArm64PtrAndRecordData(w, pc, ptrs, markDataRange);
+        if (literalAuditWork > MAX_ARM64_LITERAL_AUDIT_WORK) return literalAuditBudgetErr();
+        const cls = classifyArm64Word(w, pc);
+        if (cls.kind === "b" || cls.kind === "bl" || cls.kind === "cond") {
+          if (cls.target === targetVa) {
+            return {
+              ok: false,
+              code: "call-site-unsymbolized-caller",
+              message: `reachable unsymbolized executable gap at ${formatHexVa(pc)} contains an AArch64 branch/call to ${formatHexVa(targetVa)}; refusing ambiguous retarget`,
+            };
+          }
+          if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
+            const dstIdx = findSymContaining(cls.target);
+            if (dstIdx === -2) return literalAuditBudgetErr();
+            if (dstIdx >= 0) {
+              const enq = enqueueWord(
+                dstIdx,
+                cls.target - armExecSyms[dstIdx]!.sym.vaddr,
+                cls.kind === "cond" ? emptyPtrs : ptrs,
+              );
+              if (enq.ok === false) return enq;
+            } else {
+              const enq = enqueueGapWord(cls.target, cls.kind === "b" ? nextPtrs : cls.kind === "cond" ? nextPtrs : ptrs);
+              if (enq.ok === false) return enq;
+            }
+          }
+        }
+        if (cls.fallsThrough) {
+          const nextVa = pc + 4;
+          const nextSymIdx = findSymContaining(nextVa);
+          if (nextSymIdx === -2) return literalAuditBudgetErr();
+          if (nextSymIdx >= 0) {
+            const enq = enqueueWord(nextSymIdx, nextVa - armExecSyms[nextSymIdx]!.sym.vaddr, nextPtrs);
+            if (enq.ok === false) return enq;
+          } else {
+            const enq = enqueueGapWord(nextVa, nextPtrs);
+            if (enq.ok === false) return enq;
+          }
+        }
+        continue;
+      }
       const e = armExecSyms[symIdx]!;
       const s = e.sym;
       const pc = s.vaddr + off;
@@ -1691,6 +1777,9 @@ export function enumerateDirectCallSites(
             if (dstIdx >= 0) {
               const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, ptrs);
               if (enq.ok === false) return enq;
+            } else {
+              const enq = enqueueGapWord(cls.target, cls.kind === "b" ? nextPtrs : ptrs);
+              if (enq.ok === false) return enq;
             }
           }
         }
@@ -1710,6 +1799,9 @@ export function enumerateDirectCallSites(
             if (dstIdx >= 0) {
               const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, emptyPtrs);
               if (enq.ok === false) return enq;
+            } else {
+              const enq = enqueueGapWord(cls.target, nextPtrs);
+              if (enq.ok === false) return enq;
             }
           }
         }
@@ -1723,9 +1815,20 @@ export function enumerateDirectCallSites(
     }
 
     // Fail closed if ANY executable STT_FUNC symbol's reachable control flow (at entry or any
-    // non-entry offset) visits a word targeted by a literal/computed-pointer data read, OR if an
-    // overlapping sub-symbol sits on unvisited literal-pool bytes inside another symbol. Data
-    // reads never silently exclude a symbol or drop its direct calls.
+    // non-entry offset) or any reachable unsymbolized executable gap instruction visits a word
+    // targeted by a literal/computed-pointer data read, OR if an overlapping sub-symbol sits on
+    // unvisited literal-pool bytes inside another symbol. Data reads never silently exclude a
+    // symbol or gap or drop direct calls.
+    for (const gapVa of visitedGapVas) {
+      if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+      if (literalDataVas.has(gapVa)) {
+        return {
+          ok: false,
+          code: "call-site-ambiguous-data-exec",
+          message: `reachable AArch64 control flow in unsymbolized gap executes literal-read word at ${formatHexVa(gapVa)}`,
+        };
+      }
+    }
     const sortedLiteralVas = Array.from(literalDataVas).sort((a, b) => a - b);
     for (let i = 0; i < armExecSyms.length; i++) {
       if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
@@ -1801,8 +1904,8 @@ export function enumerateDirectCallSites(
 
     // Never trust `$x` mapping symbols to approve unvisited words as call sites: only instructions
     // proved reachable by the CFG traversal above may be registered. If a function executed an
-    // indirect `br`, fail closed whenever any unvisited word not proven to be data (`$d` mapping
-    // symbol or reachable `ldr (literal)` target) encodes a branch to `targetVa`.
+    // indirect `br`, fail closed whenever any unvisited word not explicitly marked `$d` encodes a
+    // branch to `targetVa` (never letting heuristic literal reads skip potential branch targets).
     for (let i = 0; i < armExecSyms.length; i++) {
       if (sawIndirectBr[i] === 0) continue;
       const e = armExecSyms[i]!;
@@ -1813,7 +1916,7 @@ export function enumerateDirectCallSites(
         if (vis[off >>> 2] !== 0) continue;
         const pc = s.vaddr + off;
         if (pc >= targetVa && pc < targetEnd) continue;
-        if (arm64MappingKindAt(secMaps, pc) === "d" || literalDataVas.has(pc)) continue;
+        if (arm64MappingKindAt(secMaps, pc) === "d") continue;
         const foff = e.fileOffset + off;
         const w = readU32LE(elfBytes, foff);
         const cls = classifyArm64Word(w, pc);
@@ -1828,8 +1931,8 @@ export function enumerateDirectCallSites(
     }
 
     // Fail closed if any unsymbolized gap inside executable code sections contains a branch/call
-    // targeting `targetVa` (skipping words explicitly proven to be data by `$d` mapping symbols
-    // or reachable `ldr (literal)` targets).
+    // targeting `targetVa` (skipping ONLY words explicitly marked `$d` by AAELF64 mapping symbols;
+    // never letting a literal/data read classify an unsymbolized executable gap as data-only).
     armCovered.sort((a, b) => a.start - b.start);
     for (let r = 0; r < execCodeRanges.length; r++) {
       const er = execCodeRanges[r]!;
@@ -1848,7 +1951,7 @@ export function enumerateDirectCallSites(
         const baseFoff = er.fileOffset + (gStart - er.vaddr);
         for (let k = firstOff; k + 4 <= gSize; k += 4) {
           const pc = gStart + k;
-          if (arm64MappingKindAt(erMaps, pc) === "d" || literalDataVas.has(pc)) continue;
+          if (arm64MappingKindAt(erMaps, pc) === "d") continue;
           const w = readU32LE(elfBytes, baseFoff + k);
           const cls = classifyArm64Word(w, pc);
           if ((cls.kind === "b" || cls.kind === "bl" || cls.kind === "cond") && cls.target === targetVa) {

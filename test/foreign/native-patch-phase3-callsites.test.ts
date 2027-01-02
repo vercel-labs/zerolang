@@ -2207,3 +2207,101 @@ test("AArch64 literal-alias exclusion indexes literals in O((N+L) log L) and fai
     assert.equal(rBudget.code, "call-site-scan-limit", rBudget.message);
   }
 });
+
+test("AArch64 unsymbolized executable gap tail-call cannot be hidden by a literal-pool read (traverses direct gap branches and fails closed)", () => {
+  const encodeArmWord = (word: number): number[] => [
+    word & 0xff,
+    (word >>> 8) & 0xff,
+    (word >>> 16) & 0xff,
+    (word >>> 24) & 0xff,
+  ];
+  const encB = (fromVa: number, toVa: number): number[] =>
+    encodeArmWord((0x14000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+  const encBl = (fromVa: number, toVa: number): number[] =>
+    encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+  const encAdr = (rd: number, deltaBytes: number): number[] =>
+    encodeArmWord(
+      (0x10000000 | (((deltaBytes & 3) << 29) >>> 0) | ((((deltaBytes >> 2) & 0x7ffff) << 5) >>> 0) | (rd & 31)) >>> 0,
+    );
+  const encLdrWImm = (rt: number, rn: number, byteOff: number): number[] =>
+    encodeArmWord((0xb9400000 | ((((byteOff >>> 2) & 0xfff) << 10)) | ((rn & 31) << 5) | (rt & 31)) >>> 0);
+  const encLdrWtLit = (rt: number, deltaBytes: number): number[] =>
+    encodeArmWord((0x18000000 | ((((deltaBytes / 4) | 0) & 0x7ffff) << 5) | (rt & 31)) >>> 0);
+  const replBytes = [0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6];
+
+  // 1. Direct branch from symbolized `caller_via_gap` into unsymbolized gap `0x10018: b fn_target`,
+  //    where `0x10018` is ALSO read as an `ldr (literal)` by `lit_reader`, alongside `ordinary_caller`.
+  const directGapLitElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+      ...encB(0x10010, 0x10018),                      // 0x10010: caller_via_gap: b 0x10018 (into unsymbolized gap!)
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10014: ret
+      ...encB(0x10018, 0x10000),                      // 0x10018: UNSYMBOLIZED GAP tail-call `b fn_target`!
+      ...encLdrWtLit(0, -4),                          // 0x1001c: lit_reader: ldr w0, [pc, #-4] -> reads 0x10018!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10020: ret
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
+      { name: "caller_via_gap", off: 0x10, size: 8, binding: "global" },
+      // 0x10018..0x1001c is an UNSYMBOLIZED executable gap!
+      { name: "lit_reader", off: 0x1c, size: 8, binding: "global" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rDirectGap = checkNativePatch(directGapLitElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rDirectGap.ok, false, "unsymbolized gap tail-call read as literal must fail closed");
+  if (!rDirectGap.ok) assert.equal(rDirectGap.code, "call-site-unsymbolized-caller");
+
+  // 2. Unsymbolized gap tail-call `0x10010: b fn_target` with NO direct branch from symbolized callers,
+  //    read via BOTH `ldr (literal)` and computed pointer (`adr + ldr`), alongside `ordinary_caller`.
+  const hiddenGapLitElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+      ...encB(0x10010, 0x10000),                      // 0x10010: UNSYMBOLIZED GAP tail-call `b fn_target`!
+      ...encLdrWtLit(0, -4),                          // 0x10014: lit_reader: ldr w0, [pc, #-4] -> reads 0x10010!
+      ...encAdr(1, -8),                               // 0x10018: adr x1, #-8 -> 0x10010
+      ...encLdrWImm(2, 1, 0),                         // 0x1001c: ldr w2, [x1] -> reads 0x10010!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10020: ret
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
+      // 0x10010..0x10014 is an UNSYMBOLIZED executable gap!
+      { name: "lit_reader", off: 0x14, size: 16, binding: "global" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rHiddenGap = checkNativePatch(hiddenGapLitElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rHiddenGap.ok, false, "unsymbolized gap tail-call read by ldr/adr must not be skipped by gap scanner");
+  if (!rHiddenGap.ok) assert.equal(rHiddenGap.code, "call-site-unsymbolized-caller");
+
+  // 3. Positive control: symbolized caller branches to a clean unsymbolized gap stub (`nop; ret`)
+  //    that neither targets `fn_target` nor overlaps any literal read -> still succeeds cleanly!
+  const cleanGapStubElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+      ...encB(0x1000c, 0x10010),                      // 0x1000c: b 0x10010 (clean unsymbolized stub)
+      ...encodeArmWord(0xd503201f),                   // 0x10010: nop (unsymbolized gap stub)
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10014: ret
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rCleanStub = checkNativePatch(cleanGapStubElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rCleanStub.ok, true, rCleanStub.ok ? "" : `${rCleanStub.code}: ${rCleanStub.message}`);
+  if (rCleanStub.ok) {
+    assert.equal(rCleanStub.direct_call_sites, 1);
+  }
+});
