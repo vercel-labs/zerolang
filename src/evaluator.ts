@@ -1911,6 +1911,45 @@ function verifyMachOCommand(args: readonly string[]): number {
   const machoArg = flagValue(args, "--macho");
   const allowSyscallsArg = flagValue(args, "--allow-syscalls");
   const requireCodeSignature = args.indexOf("--require-code-signature") >= 0;
+  let allowFrameworks: boolean | readonly string[] | undefined = undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === "--allow-frameworks") {
+      const next = args[i + 1];
+      if (next !== undefined && !next.startsWith("--")) {
+        const list = next
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0);
+        if (list.length === 0) {
+          return usageError("--allow-frameworks requires a non-empty comma-separated framework list");
+        }
+        if (allowFrameworks === true) {
+          return usageError("--allow-frameworks cannot be combined as both boolean and named list");
+        }
+        allowFrameworks = allowFrameworks === undefined ? list : [...allowFrameworks, ...list];
+        i += 1;
+      } else {
+        if (Array.isArray(allowFrameworks)) {
+          return usageError("--allow-frameworks cannot be combined as both boolean and named list");
+        }
+        allowFrameworks = true;
+      }
+    } else if (arg.startsWith("--allow-frameworks=")) {
+      const raw = arg.slice("--allow-frameworks=".length);
+      const list = raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      if (list.length === 0) {
+        return usageError("--allow-frameworks= requires a non-empty comma-separated framework list");
+      }
+      if (allowFrameworks === true) {
+        return usageError("--allow-frameworks cannot be combined as both boolean and named list");
+      }
+      allowFrameworks = allowFrameworks === undefined ? list : [...allowFrameworks, ...list];
+    }
+  }
   const mode = resolveOutputMode(args);
   if (mode.ok === false) return usageError(mode.detail);
   const compact = mode.compact;
@@ -1940,6 +1979,7 @@ function verifyMachOCommand(args: readonly string[]): number {
   }
   const res = verifyForeignMachOContainer(read.bytes, {
     ...(allowedSyscalls !== undefined ? { allowedSyscalls } : {}),
+    ...(allowFrameworks !== undefined ? { allowFrameworks } : {}),
     requireCodeSignature,
   });
   process.stdout.write((compact ? JSON.stringify(res) : JSON.stringify(res, null, 2)) + "\n");

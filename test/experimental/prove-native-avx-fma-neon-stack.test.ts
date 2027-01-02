@@ -11,18 +11,21 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { computeProofReceiptSeal, type ProofSealPayload } from "../../src/experimental/prove/attestation.ts";
 import { parseProofHints } from "../../src/experimental/prove/hints.ts";
 import { parseAndValidateSpec } from "../../src/experimental/prove/schema.ts";
 import { emitArm64ProofVcs } from "../../src/experimental/prove/smt-arm64.ts";
 import { expandArm64FpImm32, expandArm64FpImm64Hi } from "../../src/experimental/prove/smt-fp-native.ts";
 import { emitX64ProofVcs } from "../../src/experimental/prove/smt-x64.ts";
 import { resolveSolver, runSmt2 } from "../../src/experimental/prove/solver.ts";
+import { readEvaluatorKey } from "../../src/receipt/key.ts";
 import type { JumpTableContext } from "../../src/verify/jump-tables.ts";
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -1490,9 +1493,9 @@ test("Security regression: standalone rodata overlapping routine code (or confli
 test("Security regression: verify-receipt binds standalone rodata range + hash and rejects omission or tampering", () => {
   const tmp = mkdtempSync(join(tmpdir(), "zerolang-ro-receipt-"));
   try {
-    // x86-64: mov rax, qword ptr [rip + 0x0ff9] (48 8b 05 f9 0f 00 00); ret (c3).
-    // At code_va = 0x1000: RIP after mov = 0x1007; 0x1007 + 0x0ff9 = 0x2000 (8-byte rodata holding 42).
-    const codeHex = "48 8b 05 f9 0f 00 00 c3";
+    // x86-64: movzx eax, byte ptr [rip + 0x0ff9] (0f b6 05 f9 0f 00 00); ret (c3).
+    // At code_va = 0x1000: RIP after movzx = 0x1007; 0x1007 + 0x0ff9 = 0x2000 (8-byte rodata holding 42).
+    const codeHex = "0f b6 05 f9 0f 00 00 c3";
     const roHex = "2a 00 00 00 00 00 00 00";
     const roHexMutated = "2b 00 00 00 00 00 00 00";
     const hexFile = join(tmp, "const.hex");
@@ -1535,6 +1538,7 @@ test("Security regression: verify-receipt binds standalone rodata range + hash a
     const receipt = JSON.parse(proveRes.stdout) as {
       ok: boolean;
       verdict: string;
+      code_sha256: string;
       code_va: number | null;
       rodata_va: number | null;
       rodata_bytes: number | null;
@@ -1662,6 +1666,208 @@ test("Security regression: verify-receipt binds standalone rodata range + hash a
     ]);
     assert.notEqual(tamperSealRes.status, 0, "tampered rodata_va in receipt must break HMAC seal");
     assert.equal((JSON.parse(tamperSealRes.stdout) as { code: string }).code, "verify-receipt-bad-seal");
+
+    // (g) Assurance policy adapter (`--policy local-replay --require-functional`) accepts valid standalone-rodata receipt
+    const policyRes = runZero([
+      "verify-receipt",
+      "--receipt",
+      receiptFile,
+      "--hex",
+      hexFile,
+      "--spec",
+      specFile,
+      "--rodata-hex",
+      roHex,
+      "--rodata-va",
+      "0x2000",
+      "--code-va",
+      "0x1000",
+      "--policy",
+      "local-replay",
+      "--require-functional",
+    ]);
+    assert.equal(policyRes.status, 0, `policy verification should pass on standalone-rodata receipt: ${policyRes.stdout}${policyRes.stderr}`);
+    const policyJson = JSON.parse(policyRes.stdout) as { ok: boolean; policy_decision?: { ok: boolean } };
+    assert.equal(policyJson.ok, true);
+    assert.equal(policyJson.policy_decision?.ok, true);
+
+    // (h) Contract declaring NO rodata + standalone rodata MUST still require standalone rodata (no contract-hash exemption),
+    //     and a receipt with contract_sha256 (contract declaring no rodata) + rodata_sha256 + null rodata_va MUST fail closed!
+    const contractFile = join(tmp, "contract-no-rodata.json");
+    writeFileSync(
+      contractFile,
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/const_no_rodata",
+        version: "0.0.0",
+        target: "linux-x86_64",
+        isa_profile: "zerolang-func-v2",
+        verification_mode: "self_verified",
+        code_sha256: receipt.code_sha256,
+        code_bytes: 8,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [],
+          returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: 255 }],
+          clobbers: ["rax"],
+          preserves: ["rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "flags"],
+          stack_bytes: 0,
+          stack_align: 8,
+        },
+        memory: {
+          side_effect_class: "pure",
+          disjoint_pairs: [],
+          writes_only_declared_params: true,
+        },
+        termination: { kind: "straight_line" },
+      }),
+    );
+    const contractSpecFile = join(tmp, "spec-contract.json");
+    writeFileSync(
+      contractSpecFile,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: "42" } }],
+      }),
+    );
+    const proveWithContractRes = runZero([
+      "prove",
+      "--target",
+      "linux-x86_64",
+      "--hex",
+      hexFile,
+      "--spec",
+      contractSpecFile,
+      "--contract",
+      contractFile,
+      "--rodata-hex",
+      roHex,
+      "--rodata-va",
+      "0x2000",
+      "--code-va",
+      "0x1000",
+      "--no-cache",
+      "--solver",
+      "z3",
+      "--json",
+    ]);
+    assert.equal(proveWithContractRes.status, 0, `prove with contract+rodata failed: ${proveWithContractRes.stdout}${proveWithContractRes.stderr}`);
+    const contractReceiptFile = join(tmp, "receipt-contract.json");
+    writeFileSync(contractReceiptFile, proveWithContractRes.stdout);
+
+    // Omitting --rodata-hex MUST still fail closed even when --contract is supplied!
+    const contractMissingRoRes = runZero([
+      "verify-receipt",
+      "--receipt",
+      contractReceiptFile,
+      "--hex",
+      hexFile,
+      "--spec",
+      contractSpecFile,
+      "--contract",
+      contractFile,
+    ]);
+    assert.notEqual(contractMissingRoRes.status, 0, "contract_sha256 must NOT exempt standalone rodata verification");
+    assert.equal((JSON.parse(contractMissingRoRes.stdout) as { code: string }).code, "verify-receipt-missing-rodata");
+
+    // Supplying matching --contract AND standalone rodata flags passes
+    const contractOkRes = runZero([
+      "verify-receipt",
+      "--receipt",
+      contractReceiptFile,
+      "--hex",
+      hexFile,
+      "--spec",
+      contractSpecFile,
+      "--contract",
+      contractFile,
+      "--rodata-hex",
+      roHex,
+      "--rodata-va",
+      "0x2000",
+      "--code-va",
+      "0x1000",
+    ]);
+    assert.equal(contractOkRes.status, 0, `verify-receipt with contract+rodata should pass: ${contractOkRes.stdout}${contractOkRes.stderr}`);
+
+    // (i) Forged/re-sealed receipt with contract_sha256 (declaring NO rodata) + rodata_sha256 + null code_va/rodata_va MUST fail closed!
+    const evalKey = readEvaluatorKey();
+    assert.ok(evalKey !== null && evalKey.length > 0, "evaluator key should exist after prove");
+    const cRec = JSON.parse(proveWithContractRes.stdout) as Record<string, unknown>;
+    const noLayoutRec: Record<string, unknown> = { ...cRec, code_va: null, rodata_va: null };
+    const noLayoutSealPayload: ProofSealPayload = {
+      schema: cRec["schema"] as string,
+      lowering: cRec["lowering"] as string,
+      ir_schema: (cRec["ir_schema"] as string | null) ?? null,
+      ok: cRec["ok"] as boolean,
+      verdict: cRec["verdict"] as string,
+      target: cRec["target"] as string,
+      proof_mode: cRec["proof_mode"] as string,
+      profile: cRec["profile"] as string,
+      abi: (cRec["abi"] as string | null) ?? null,
+      resolved_bindings: (cRec["resolved_bindings"] as ProofSealPayload["resolved_bindings"]) ?? null,
+      fp_env: (cRec["fp_env"] as ProofSealPayload["fp_env"]) ?? null,
+      caller_stack_window: (cRec["caller_stack_window"] as ProofSealPayload["caller_stack_window"]) ?? null,
+      code_sha256: cRec["code_sha256"] as string,
+      code_va: null,
+      rodata_va: null,
+      rodata_bytes: cRec["rodata_bytes"] as number | null,
+      rodata_sha256: cRec["rodata_sha256"] as string | null,
+      contract_sha256: cRec["contract_sha256"] as string | null,
+      spec_sha256: cRec["spec_sha256"] as string,
+      hints_sha256: (cRec["hints_sha256"] as string | null) ?? null,
+      vc_set_sha256: cRec["vc_set_sha256"] as string,
+      solved_query_set_sha256: (cRec["solved_query_set_sha256"] as string | null) ?? null,
+      solver: cRec["solver"] as string,
+      solver_version: (cRec["solver_version"] as string | null) ?? null,
+      solver_mode: cRec["solver_mode"] as string,
+      solver_binary_sha256: (cRec["solver_binary_sha256"] as string | null) ?? null,
+      solver_trusted: cRec["solver_trusted"] as boolean,
+      rlimit: (cRec["rlimit"] as number | null) ?? null,
+      side_channel: cRec["side_channel"] as ProofSealPayload["side_channel"],
+      subject: cRec["subject"] as ProofSealPayload["subject"],
+      path_coverage: cRec["path_coverage"] as ProofSealPayload["path_coverage"],
+      assumption_ledger: cRec["assumption_ledger"] as ProofSealPayload["assumption_ledger"],
+      solver_provenance: cRec["solver_provenance"] as ProofSealPayload["solver_provenance"],
+    };
+    noLayoutRec["seal"] = computeProofReceiptSeal(noLayoutSealPayload, evalKey);
+    const noLayoutFile = join(tmp, "receipt-no-layout.json");
+    writeFileSync(noLayoutFile, JSON.stringify(noLayoutRec));
+    const noLayoutRes = runZero([
+      "verify-receipt",
+      "--receipt",
+      noLayoutFile,
+      "--hex",
+      hexFile,
+      "--spec",
+      contractSpecFile,
+      "--contract",
+      contractFile,
+    ]);
+    assert.notEqual(noLayoutRes.status, 0, "receipt with rodata_sha256 and null rodata_va must fail when contract declares no rodata");
+    assert.equal((JSON.parse(noLayoutRes.stdout) as { code: string }).code, "verify-receipt-rodata-mismatch");
+
+    // (j) Legacy pre-fix seal (domain `zerolang-proof-receipt-v2\n` without rodata layout binding) MUST fail closed with bad-seal!
+    const legacyRec: Record<string, unknown> = { ...cRec, code_va: null, rodata_va: null };
+    const legacyDomainSeal = "hmac-sha256:" + createHmac("sha256", evalKey).update("zerolang-proof-receipt-v2\n").update(JSON.stringify(noLayoutSealPayload), "utf8").digest("hex");
+    legacyRec["seal"] = legacyDomainSeal;
+    const legacyFile = join(tmp, "receipt-legacy-seal.json");
+    writeFileSync(legacyFile, JSON.stringify(legacyRec));
+    const legacyRes = runZero([
+      "verify-receipt",
+      "--receipt",
+      legacyFile,
+      "--hex",
+      hexFile,
+      "--spec",
+      contractSpecFile,
+      "--contract",
+      contractFile,
+    ]);
+    assert.notEqual(legacyRes.status, 0, "legacy rodata receipt sealed under pre-fix domain must fail closed");
+    assert.equal((JSON.parse(legacyRes.stdout) as { code: string }).code, "verify-receipt-bad-seal");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

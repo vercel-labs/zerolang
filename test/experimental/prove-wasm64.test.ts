@@ -907,27 +907,23 @@ test("wasm64 side-channel verifier enforces wasm64-ct-v1, wasm64-ct-strict-v1, 6
     assert.equal(crossMod.ok, false);
     if (!crossMod.ok) assert.equal(crossMod.code, "prove-unsupported-target");
 
-    // Unmodeled bulk/memory ops (memory.copy, memory.size, memory.grow) stay prove-unmodeled-insn
-    const copyWasm = buildWasm({
-      memory: { min: 1, max: 1, memory64: true, exportName: "memory" },
+    // Unmodeled memory ops (`memory.grow`, `memory.size`) stay prove-unmodeled-insn (`memory.copy` is now modeled)
+    const growWasm = buildWasm({
+      memory: { min: 1, max: 2, memory64: true, exportName: "memory" },
       funcs: [
         {
-          name: "cp",
-          params: [T_I64, T_I64, T_I64],
-          results: [],
-          body: [0x20, 0x00, 0x20, 0x01, 0x20, 0x02, 0xfc, ...uleb(10), 0x00, 0x00],
+          name: "gr",
+          params: [T_I64],
+          results: [T_I64],
+          body: [0x20, 0x00, 0x40, 0x00],
         },
       ],
     });
     const unmodSpec = parseAndValidateSpec(
       JSON.stringify({
         schema: "zerolang-spec-v1",
-        params: [
-          { name: "d", kind: "int", sort: "u64" },
-          { name: "s", kind: "int", sort: "u64" },
-          { name: "n", kind: "int", sort: "u64" },
-        ],
-        returns: [],
+        params: [{ name: "delta", kind: "int", sort: "u64" }],
+        returns: [{ name: "prev", sort: "u64" }],
         requires: [],
         ensures: [{ op: "mem_unchanged_all" }],
       }),
@@ -935,9 +931,9 @@ test("wasm64 side-channel verifier enforces wasm64-ct-v1, wasm64-ct-strict-v1, 6
     );
     assert.equal(unmodSpec.ok, true);
     if (unmodSpec.ok) {
-      const cpRes = emitWasm64ProofVcs(Array.from(copyWasm), "cp", unmodSpec.spec, null, false);
-      assert.equal(cpRes.ok, false);
-      if (!cpRes.ok) assert.equal(cpRes.code, "prove-unmodeled-insn");
+      const grRes = emitWasm64ProofVcs(Array.from(growWasm), "gr", unmodSpec.spec, null, false);
+      assert.equal(grRes.ok, false);
+      if (!grRes.ok) assert.equal(grRes.code, "prove-unmodeled-insn");
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

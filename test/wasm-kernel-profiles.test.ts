@@ -347,10 +347,15 @@ test("kernel profiles fail closed on wrong sharedness, extra imports, start, act
   const reachTrap = buildKernelModule({ shared: false, minPages: 1, maxPages: 1, body: [0x00, 0x00] });
   assert.equal(verifyWasmModuleLeaf(Array.from(reachTrap), { profile: WASM32_KERNEL_PROFILE }).code, "trapping-op-disallowed");
 
-  // Trapping scalar div_u (0x6e) and i32.trunc_f32_s (0xa8) refused.
-  const divBody = [0x00, 0x20, 0x00, 0x41, 0x02, 0x6e, 0x0f];
-  const withDiv = buildKernelModule({ shared: false, minPages: 1, maxPages: 1, body: divBody });
-  assert.equal(verifyWasmModuleLeaf(Array.from(withDiv), { profile: WASM32_KERNEL_PROFILE }).code, "trapping-op-disallowed");
+  // Unproven trapping scalar div_u (0x6e) and i32.trunc_f32_s (0xa8) refused;
+  // proven non-zero constant div_u (by 2) is admitted in strictKernel.
+  const unguardedDivBody = [0x00, 0x20, 0x00, 0x20, 0x00, 0x6e, 0x0f];
+  const withUnguardedDiv = buildKernelModule({ shared: false, minPages: 1, maxPages: 1, body: unguardedDivBody });
+  assert.equal(verifyWasmModuleLeaf(Array.from(withUnguardedDiv), { profile: WASM32_KERNEL_PROFILE }).code, "trapping-op-disallowed");
+
+  const safeConstDivBody = [0x00, 0x20, 0x00, 0x41, 0x02, 0x6e, 0x0f];
+  const withSafeConstDiv = buildKernelModule({ shared: false, minPages: 1, maxPages: 1, body: safeConstDivBody });
+  assert.equal(verifyWasmModuleLeaf(Array.from(withSafeConstDiv), { profile: WASM32_KERNEL_PROFILE }).ok, true);
 
   const truncBody = [0x00, 0x20, 0x00, 0xa8, 0x0f];
   const withTrunc = buildKernelModule({

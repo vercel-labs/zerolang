@@ -23,8 +23,23 @@ import {
   buildForeignPeSyscallInventory,
   verifyForeignPeContainer,
 } from "../src/foreign/pe-syscall-inventory.ts";
+import {
+  WIN32_API_CATALOG,
+  isPermanentlyForbiddenWin32Api,
+  lookupWin32Api,
+} from "../src/verify/win32-apis.ts";
 import { patchPinnedPeAppImage } from "../src/xplat/app-image.ts";
 import { packAppPayloadV1 } from "../src/xplat/app-payload.ts";
+import {
+  WIN32_ARM64_BCRYPT_IMPORTS,
+  WIN32_ARM64_KERNEL32_IMPORTS,
+  WIN32_ARM64_WS2_32_IMPORTS,
+} from "../src/xplat/win32-arm64-shim.ts";
+import {
+  WIN32_X64_BCRYPT_IMPORTS,
+  WIN32_X64_KERNEL32_IMPORTS,
+  WIN32_X64_WS2_32_IMPORTS,
+} from "../src/xplat/win32-x64-shim.ts";
 import { runCli } from "./harness.ts";
 
 type FixtureFn = { readonly name: string; readonly bytes: readonly number[] };
@@ -1608,4 +1623,156 @@ test("security sweep (PE/COFF): CFG loader writes (#8), COFF link-time relocatio
   const roIatPe = buildPeWithIatSection(false);
   const verRoIat = verifyForeignPeContainer(roIatPe, { allowedApis: ["ExitProcess"] });
   assert.equal(verRoIat.ok, true, "read-only IAT target should still verify cleanly");
+});
+
+test("expanded Win32/UCRT/WS2_32 catalog: uniqueness, shim parity, tier classification on x64 & ARM64, and forbidden-API preservation", () => {
+  // 1. Catalog has zero duplicate API names
+  const seen = new Set<string>();
+  for (const entry of WIN32_API_CATALOG) {
+    assert.equal(seen.has(entry.name), false, `duplicate Win32 API entry: ${entry.name}`);
+    seen.add(entry.name);
+  }
+
+  // 2. Every import used by zerolang's own Win32 x86-64 and ARM64 shims is cataloged & non-forbidden
+  const allShimImports = [
+    ...WIN32_X64_KERNEL32_IMPORTS,
+    ...WIN32_X64_BCRYPT_IMPORTS,
+    ...WIN32_X64_WS2_32_IMPORTS,
+    ...WIN32_ARM64_KERNEL32_IMPORTS,
+    ...WIN32_ARM64_BCRYPT_IMPORTS,
+    ...WIN32_ARM64_WS2_32_IMPORTS,
+  ];
+  for (const api of allShimImports) {
+    const entry = lookupWin32Api(api);
+    assert.notEqual(entry, null, `shim import "${api}" must be in WIN32_API_CATALOG`);
+    assert.notEqual(entry!.tier, "forbidden", `shim import "${api}" must not be forbidden`);
+  }
+
+  // 3. Positive x86-64 & ARM64 parity: routine KERNEL32/UCRT/WS2_32 APIs classify into proper tiers
+  //    (no longer "unknown") and verify cleanly with matching `--allow-apis`
+  const expectedTiers: readonly [string, string][] = [
+    ["_errno", "t0-safe"],
+    ["__stdio_common_vsprintf", "t0-safe"],
+    ["sin", "t0-safe"],
+    ["sqrt", "t0-safe"],
+    ["isalnum", "t0-safe"],
+    ["WideCharToMultiByte", "t0-safe"],
+    ["MultiByteToWideChar", "t0-safe"],
+    ["GetSystemTimePreciseAsFileTime", "t0-safe"],
+    ["SetErrorMode", "t0-ext"],
+    ["CreateWaitableTimerExW", "t0-ext"],
+    ["SetWaitableTimer", "t0-ext"],
+    ["GetCurrentDirectoryW", "t1-fs-ro"],
+    ["CreateHardLinkW", "t2-fs-rw"],
+    ["CreateSymbolicLinkW", "t2-fs-rw"],
+    ["SetFileTime", "t2-fs-rw"],
+    ["WSAGetLastError", "t5-net"],
+    ["ioctlsocket", "t5-net"],
+    ["WSAPoll", "t5-net"],
+    ["inet_pton", "t5-net"],
+    ["freeaddrinfo", "t5-net"],
+  ];
+
+  for (const machine of [IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64] as const) {
+    const fnBytes =
+      machine === IMAGE_FILE_MACHINE_AMD64
+        ? [0x31, 0xc0, 0xc3]
+        : [0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6];
+    const pe = buildSyntheticPeImage({
+      machine,
+      functions: [{ name: "entry_fn", bytes: fnBytes }],
+      imports: [
+        {
+          dll: "KERNEL32.dll",
+          names: [
+            "WideCharToMultiByte",
+            "MultiByteToWideChar",
+            "GetSystemTimePreciseAsFileTime",
+            "SetErrorMode",
+            "GetCurrentDirectoryW",
+            "CreateHardLinkW",
+            "SetFileTime",
+          ],
+        },
+        {
+          dll: "ucrtbase.dll",
+          names: ["_errno", "__stdio_common_vsprintf", "sin", "sqrt", "isalnum"],
+        },
+        {
+          dll: "WS2_32.dll",
+          names: ["WSAGetLastError", "ioctlsocket", "WSAPoll", "inet_pton", "freeaddrinfo"],
+        },
+      ],
+    });
+    const inv = buildForeignPeSyscallInventory(pe);
+    assert.equal(inv.ok, true);
+    assert.equal(inv.forbidden_import_count, 0);
+    const tierByName = new Map<string, string>();
+    for (const imp of inv.imports) tierByName.set(imp.name, imp.tier);
+    for (const [api, tier] of expectedTiers) {
+      assert.equal(lookupWin32Api(api)?.tier, tier, `lookupWin32Api("${api}") tier`);
+      if (tierByName.has(api)) {
+        assert.equal(tierByName.get(api), tier, `inventory tier for ${api} on machine 0x${machine.toString(16)}`);
+      }
+    }
+    const verOk = verifyForeignPeContainer(pe, { allowedApis: inv.conditional_apis, requireHardening: true });
+    assert.equal(verOk.ok, true);
+
+    // Negative: uncataloged API stays tier="unknown" and is refused when omitted from allowedApis
+    const unknownPe = buildSyntheticPeImage({
+      machine,
+      functions: [{ name: "entry_fn", bytes: fnBytes }],
+      imports: [{ dll: "VENDOR.dll", names: ["MysteryVendorApi"] }],
+    });
+    const invUnk = buildForeignPeSyscallInventory(unknownPe);
+    assert.equal(invUnk.ok, true);
+    assert.equal(invUnk.imports[0]!.tier, "unknown");
+    assert.equal(verifyForeignPeContainer(unknownPe, { allowedApis: ["ExitProcess"] }).ok, false);
+
+    // Negative: callback-taking / control-transfer Win32 APIs stay excluded from the catalog
+    for (const omittedApi of [
+      "FlsAlloc",
+      "CopyFileExA",
+      "CopyFileExW",
+      "WSASend",
+      "WSARecv",
+      "WSAAccept",
+      "WSAIoctl",
+      "RtlUnwindEx",
+      "_crt_at_quick_exit",
+      "DuplicateHandle",
+      "FlushInstructionCache",
+      "SetFileValidData",
+    ]) {
+      assert.equal(lookupWin32Api(omittedApi), null, `${omittedApi} must not be in WIN32_API_CATALOG`);
+    }
+
+    // Negative: permanently forbidden Win32 APIs stay forbidden and refused even if passed to allowedApis!
+    for (const forbidApi of [
+      "CreateProcessW",
+      "LoadLibraryW",
+      "GetProcAddress",
+      "VirtualAllocEx",
+      "WriteProcessMemory",
+      "CreateRemoteThread",
+      "OpenProcessToken",
+      "AdjustTokenPrivileges",
+      "CreateServiceW",
+      "RegSetValueExW",
+      "NtCreateUserProcess",
+    ]) {
+      assert.equal(isPermanentlyForbiddenWin32Api(forbidApi), true, `${forbidApi} must stay permanently forbidden`);
+      const badPe = buildSyntheticPeImage({
+        machine,
+        functions: [{ name: "entry_fn", bytes: fnBytes }],
+        imports: [{ dll: "KERNEL32.dll", names: [forbidApi] }],
+      });
+      const rDefault = verifyForeignPeContainer(badPe);
+      assert.equal(rDefault.ok, false);
+      assert.equal(rDefault.code, "pe-policy-refused");
+      const rOverride = verifyForeignPeContainer(badPe, { allowedApis: [forbidApi] });
+      assert.equal(rOverride.ok, false);
+      assert.equal(rOverride.code, "pe-api-policy-invalid");
+    }
+  }
 });

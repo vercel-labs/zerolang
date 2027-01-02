@@ -18,7 +18,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["native-patch-revert", ["elf", "manifest", "out", "compact", "no-compact"]],
   ["verify-pe", ["pe", "allow-apis", "require-hardening", "compact", "no-compact"]],
   ["pe-patch-check", ["pe", "symbol", "symbol-va", "replacement-hex", "abi", "signature", "caller-stack-bytes", "out", "compact", "no-compact"]],
-  ["verify-macho", ["macho", "allow-syscalls", "require-code-signature", "compact", "no-compact"]],
+  ["verify-macho", ["macho", "allow-syscalls", "allow-frameworks", "require-code-signature", "compact", "no-compact"]],
   ["macho-patch-check", ["macho", "symbol", "symbol-va", "replacement-hex", "abi", "signature", "caller-stack-bytes", "out", "compact", "no-compact"]],
   ["verify-wasm-leaf", ["hex", "file", "wasm", "target", "profile", "func", "calls", "params", "results", "memory-pages", "memory-subregions", "memory-subregions-file", "assume-leaf-abi", "ptr-align", "worker-only", "recursion", "check-race-freedom", "ownership", "allow-bounded-memory-grow", "allow-unbounded-memory", "max-func-bytes", "max-module-bytes", "host-imports-file", "wasm-features", "patch-mode", "allow-import", "struct-bounds", "struct-bounds-file", "full", "cache-dir", "scope"]],
   ["verify-elf", ["elf", "file", "project", "layout", "target", "profile", "allow-syscalls", "max-bss-bytes", "max-image-bytes", "cet", "bti-pac", "indirect-targets", "require-guard-gaps", "full", "cache-dir", "scope"]],
@@ -76,7 +76,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   [
     "prove",
     [
-      "abi", "arch", "blocking-context", "cache-dir", "cache-max-mb", "callee", "callee-tail",
+      "abi", "arch", "blocking-context", "cache-dir", "cache-max-mb", "callee", "callee-key", "callee-tail",
       "caller-stack-bytes", "clear-cache", "code-va", "concurrency-model", "contract", "crosscheck-solver",
       "ct-model", "dir", "elf", "emit-smt2", "equiv-orig", "fp-model", "fragment-exit", "func", "hex", "hints",
       "jobs", "length", "macho", "manifest", "mode", "no-cache", "no-persistent-z3", "offset", "out", "ownership", "pe", "profile",

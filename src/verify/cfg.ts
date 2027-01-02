@@ -165,6 +165,7 @@ export function buildCfg(
   jumpTargets: ReadonlyMap<number, readonly number[]> | null = null,
   terminatingSyscallOffsets: ReadonlySet<number> | null = null,
   allowUnreachableNopPadding = false,
+  allowCrossSpanExit = false,
 ): CfgResult {
   const n = insns.length;
   if (n === 0) {
@@ -212,29 +213,34 @@ export function buildCfg(
     if (insn.branchTarget !== null && insn.branchKind !== "call" && !isTailCall) {
       const target = insn.branchTarget;
       if (target < 0 || target >= byteLength) {
-        return {
-          ok: false,
-          violation: bad(
-            "edge-out-of-range",
-            insn,
-            "branch target inside the leaf",
-            "branch target " + String(target) + " is outside the leaf's " + String(byteLength) + " bytes",
-          ),
-        };
+        if (allowCrossSpanExit) {
+          // Cross-span branch target is checked by the whole-image ELF verifier.
+        } else {
+          return {
+            ok: false,
+            violation: bad(
+              "edge-out-of-range",
+              insn,
+              "branch target inside the leaf",
+              "branch target " + String(target) + " is outside the leaf's " + String(byteLength) + " bytes",
+            ),
+          };
+        }
+      } else {
+        const targetIndex = indexOf.get(target);
+        if (targetIndex === undefined) {
+          return {
+            ok: false,
+            violation: bad(
+              "entry-into-interior",
+              insn,
+              "branch target on an instruction boundary",
+              "branch target " + String(target) + " is not an instruction start",
+            ),
+          };
+        }
+        addEdge(i, targetIndex);
       }
-      const targetIndex = indexOf.get(target);
-      if (targetIndex === undefined) {
-        return {
-          ok: false,
-          violation: bad(
-            "entry-into-interior",
-            insn,
-            "branch target on an instruction boundary",
-            "branch target " + String(target) + " is not an instruction start",
-          ),
-        };
-      }
-      addEdge(i, targetIndex);
     }
     if (insn.opClass === "jmp_indirect") {
       const targets = jumpTargets === null ? undefined : jumpTargets.get(i);
@@ -260,6 +266,9 @@ export function buildCfg(
         terminatingSyscallOffsets.has(insn.offset));
     if (!terminates) {
       if (i + 1 >= n) {
+        if (allowCrossSpanExit) {
+          continue;
+        }
         if (allowUnreachableNopPadding && isPureNopPadding(insn)) {
           lastFallsThrough = true;
           continue;
