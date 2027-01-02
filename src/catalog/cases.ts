@@ -107,7 +107,11 @@ export type CasesResult = { ok: true; value: ParsedCases } | { ok: false; code: 
 
 export const CASES_SCHEMA_V2 = "zerolang-catalog-cases-v2";
 const MAX_CASES = 4096;
-const MAX_BUFFER_BYTES = 65_536;
+/** Per-buffer size ceiling (1 MiB), bounded across the file by `MAX_PLANNED_BYTES` and `MAX_DECODE_BYTES`. */
+export const MAX_BUFFER_BYTES = 1 << 20;
+/** Fixture file and pipe byte ceilings, matching `MAX_PIPE_OUT` in `native/guest-exec.c`. */
+const MAX_CASE_FILE_BYTES = 65_536;
+const MAX_PIPE_BYTES = 65_536;
 /* Files a case may place in the guest's fixture directory: enough for a directory listing, with
  * names a case can name literally and no path separators. */
 const MAX_CASE_FILES = 16;
@@ -667,10 +671,10 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
         if (!CASE_FILE_NAME.test(name)) return refuse("case-file-name", at + " names a file the guest cannot open: " + name);
         const hex = asString(objGet(obj, name));
         if (hex === null) return refuse("case-file-bytes", at + " file " + name + " must be hex bytes");
-        const decoded = decodeHex(hex, decodeBudget, MAX_BUFFER_BYTES, hexCache);
+        const decoded = decodeHex(hex, decodeBudget, MAX_CASE_FILE_BYTES, hexCache);
         if (decoded.ok === false) return refuse("case-file-bytes", at + " file " + name + " is not hex bytes");
         total += decoded.bytes.length;
-        if (total > MAX_BUFFER_BYTES) return refuse("case-files", at + " files hold more than " + String(MAX_BUFFER_BYTES) + " bytes");
+        if (total > MAX_CASE_FILE_BYTES) return refuse("case-files", at + " files hold more than " + String(MAX_CASE_FILE_BYTES) + " bytes");
         out[name] = plainHex(decoded.bytes);
       }
       files = out;
@@ -678,14 +682,14 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
     const pipeInRaw = asString(objGet(item, "pipe_in"));
     let pipeIn: string | undefined = undefined;
     if (pipeInRaw !== null) {
-      const decoded = decodeHex(pipeInRaw, decodeBudget, MAX_BUFFER_BYTES, hexCache);
+      const decoded = decodeHex(pipeInRaw, decodeBudget, MAX_PIPE_BYTES, hexCache);
       if (decoded.ok === false) return refuse("case-pipe-in", at + " pipe_in must be hex bytes");
       pipeIn = plainHex(decoded.bytes);
     }
     const pipeOutRaw = asString(objGet(item, "pipe_out"));
     let pipeOut: string | undefined = undefined;
     if (pipeOutRaw !== null) {
-      const decoded = decodeHex(pipeOutRaw, decodeBudget, MAX_BUFFER_BYTES, hexCache);
+      const decoded = decodeHex(pipeOutRaw, decodeBudget, MAX_PIPE_BYTES, hexCache);
       if (decoded.ok === false) return refuse("case-pipe-out", at + " pipe_out must be hex bytes");
       pipeOut = plainHex(decoded.bytes);
     }

@@ -65,6 +65,8 @@ export type SchedulerOptions = {
   exportName?: string;
   /** Default args when `threadPlan` is omitted. */
   defaultArgs?: readonly WasmValue[];
+  /** Optional pre-existing shared linear memory to reuse across multi-step scheduled runs. */
+  sharedMemory?: HostMemory;
   /** Initial shared memory byte writes (applied before spawning workers). */
   initialWrites?: readonly { offset: number; bytes: readonly number[] }[];
   /** Deterministic scheduling policy (`"round-robin"` or `"random"`). */
@@ -273,24 +275,45 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
     };
   }
 
-  let sharedBytes: Uint8Array;
-  try {
-    sharedBytes = new Uint8Array(initialByteLen);
-  } catch {
-    return {
-      ok: false,
-      code: "memory-cap",
-      message: `initial shared memory allocation failed (${String(memMinPages)} pages, ${String(initialByteLen)} bytes)`,
+  let sharedMem: HostMemory;
+  if (options.sharedMemory !== undefined) {
+    const provided = options.sharedMemory;
+    if (
+      provided.isShared !== true ||
+      provided.isMemory64 !== memIs64 ||
+      provided.maxPages !== memMaxPages ||
+      provided.maxPagesHi !== memMaxPagesHi ||
+      provided.bytes.length < initialByteLen ||
+      provided.bytes.length > maxMemoryBytes ||
+      provided.bytes.length % WASM_PAGE_BYTES !== 0
+    ) {
+      return {
+        ok: false,
+        code: "shared-memory-mismatch",
+        message: "provided sharedMemory does not match the module's imported shared memory limits",
+      };
+    }
+    sharedMem = provided;
+  } else {
+    let sharedBytes: Uint8Array;
+    try {
+      sharedBytes = new Uint8Array(initialByteLen);
+    } catch {
+      return {
+        ok: false,
+        code: "memory-cap",
+        message: `initial shared memory allocation failed (${String(memMinPages)} pages, ${String(initialByteLen)} bytes)`,
+      };
+    }
+
+    sharedMem = {
+      bytes: sharedBytes,
+      maxPages: memMaxPages,
+      maxPagesHi: memMaxPagesHi,
+      isMemory64: memIs64,
+      isShared: true,
     };
   }
-
-  const sharedMem: HostMemory = {
-    bytes: sharedBytes,
-    maxPages: memMaxPages,
-    maxPagesHi: memMaxPagesHi,
-    isMemory64: memIs64,
-    isShared: true,
-  };
 
   const raceLinter =
     options.detectRaces === true

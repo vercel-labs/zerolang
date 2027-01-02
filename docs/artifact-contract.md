@@ -1017,7 +1017,10 @@ raises `RLIMIT_FSIZE` from 0 to 64 MiB for that run, and reports
 | --- | --- |
 | `ok` | true only when `outcome` is `returned` or `exited` |
 | `outcome` | `returned`, `exited`, `trap`, `fault`, `seccomp`, `timeout`, `cpu-limit`, `step-limit`, or `setup` |
-| `result`, `resultDec` | `rax` on return, as a 64-bit hex string and as a signed decimal, or `0` in a whole-program run |
+| `result`, `resultDec` | `rax` (x86-64) or `x0` (AArch64) on return, as a 64-bit hex string and as a signed decimal, or `0` in a whole-program run |
+| `registers` | Final architectural GPR map captured on leaf return (`outcome === "returned"`), keyed by target register name (`r8`–`r15`, `rdi`, `rsi`, `rbp`, `rbx`, `rdx`, `rax`, `rcx`, `rsp` on `linux-x86_64`; `x0`–`x30`, `sp` on `linux-aarch64`), so catalog tests inspect secondary GPR returns without single-step tracing. Omitted when the run did not return |
+| `calls`, `callRegisters` | Present on multi-call (`--calls`) leaf runs: one primary return string per completed call in `calls`, and one final-GPR snapshot per completed call in `callRegisters` |
+| `vectors` | 16 (x86-64) or 32 (AArch64) lowercase 32-hex vector register images when `--read-vecs` was requested on a returned leaf run, or `null` |
 | `exit` | the guest's own status, or 128 plus the signal that ended it |
 | `stdout`, `stderr` | captured bytes, lowercase hex |
 | `stdoutTruncated`, `stderrTruncated` | true when a cap stopped the capture |
@@ -1099,6 +1102,21 @@ folder names (use `arm64` uniformly) are forbidden. Existing bundle IDs (`<area>
   only. Changing code, rodata, `contract.json`, `intent.md`, or a convention or proof card changes
   `bundle_digest`, because those files are sealed. The two digests are checked separately, so a
   bundle whose artifact bytes changed can never keep an old seal by touching tests alone.
+- `zerolang-catalog-cases-v2` public case files allow per-buffer images up to `MAX_BUFFER_BYTES`
+  (`1 MiB`, bounded across the file by `MAX_PLANNED_BYTES = 8 MiB` and `MAX_DECODE_BYTES = 1 MiB`)
+  and inspect secondary GPR returns from `guest-exec`'s returned `registers` / `callRegisters`
+  snapshots without enabling per-instruction `--trace` (avoiding the 65,536-step trace cap).
+- `zerolang-wasm-cases-v1` public case files accept single-step (`args` + `expected` /
+  `expected_trap`), multi-step (`steps`, with optional per-step `mem_writes` and `mem_checks`,
+  including shared-memory persistence across steps), and cooperative multi-thread (`threads`,
+  requiring imported shared linear memory and bounded by `MAX_WASM_THREADS_PER_CASE = 16`,
+  `MAX_WASM_STEPS_PER_CASE = 64`, and `MAX_WASM_TOTAL_STEPS = 512`) cases. `expected` accepts
+  a single typed value string, `null` or `[]` for `void` (0 results), an array of up to 16
+  typed values for multi-value returns (with exact arity checking), or a float/SIMD tolerance
+  object `{ value, tolerance, lane_type? }` (failing closed on `NaN` and finite-vs-non-finite
+  mismatches); `mem_checks` entries likewise accept optional `tolerance` and `lane_type`
+  (`"f32"` or `"f64"`). `expected_trap` names a WebAssembly `TrapKind` and is mutually exclusive
+  with `expected`; suite fuel or wall-clock exhaustion never satisfies `expected_trap`.
 - The bundle holds bytes only: no source language and no compiled C stub.
 - The address book records `<name>@<semver>` with its SHA-256 digest and the pinned
   image-relative address it occupies in a profile.
