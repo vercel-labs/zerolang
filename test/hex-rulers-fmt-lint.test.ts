@@ -269,6 +269,27 @@ test("negative: source-targets still fails closed on wrong short target, conditi
       assert.equal(prob?.code, "branch-target-mismatch");
     }
   }
+
+  // Overflowing numeric branch targets (> Number.MAX_SAFE_INTEGER or > 16 hex digits) must fail closed, never be silently skipped.
+  for (const badTarget of ["0x0020000000000000", "0xffffffffffffffff", "00000000000000000"]) {
+    const x64Over = parseHexInput(`0000: 74 00 ; jz ${badTarget}\n0002: c3 ; ret\n`);
+    assert.equal(x64Over.ok, true);
+    if (x64Over.ok) {
+      const read = readSourceTargets(x64Over.lines, X86_64_ARCH);
+      assert.equal(read.ok, false, `source-targets must refuse ${badTarget}`);
+      if (!read.ok) {
+        assert.equal(read.problem.code, "branch-target-mismatch");
+        assert.equal(read.problem.intendedLabel, badTarget);
+      }
+    }
+    const armOver = parseHexInput(`; word-order: le32\n0000: 14000001 ; b ${badTarget}\n0004: d65f03c0 ; ret\n`);
+    assert.equal(armOver.ok, true);
+    if (armOver.ok) {
+      const read = readSourceTargets(armOver.lines, AARCH64_ARCH);
+      assert.equal(read.ok, false, `arm64 source-targets must refuse ${badTarget}`);
+      if (!read.ok) assert.equal(read.problem.code, "branch-target-mismatch");
+    }
+  }
 });
 
 // ============================================================================
@@ -380,7 +401,7 @@ test("lint strips trailing ; and // sub-comments on x86-64 and AArch64 while sti
     assert.equal(out.ok, true);
     if (out.ok) {
       assert.deepEqual(out.report.problems, []);
-      assert.equal(out.report.advisories_truncated, false);
+      assert.equal(out.report.advisories_truncated, undefined);
     }
   }
 
@@ -403,7 +424,7 @@ test("lint strips trailing ; and // sub-comments on x86-64 and AArch64 while sti
     assert.equal(out.ok, true);
     if (out.ok) {
       assert.deepEqual(out.report.problems, []);
-      assert.equal(out.report.advisories_truncated, false);
+      assert.equal(out.report.advisories_truncated, undefined);
     }
   }
 
@@ -540,5 +561,23 @@ test("offsets requires (-> ...) for parenthesized targets and skips x86 qualifie
     const probs = checkArm64Offsets(badArmArrow.map, null).problems;
     assert.equal(probs.length, 1);
     assert.equal(probs[0]?.code, "branch-target-mismatch");
+  }
+
+  // Negative: overflowing numeric targets/displacements (> MAX_SAFE_INTEGER or > 16 hex digits) fail closed in offsets (x86-64 and AArch64).
+  for (const badTarget of ["0x0020000000000000", "0xffffffffffffffff", "+0x0020000000000000", "00000000000000000"]) {
+    const overX64 = parseHexWithMap(`0000: 74 00 ; jz ${badTarget}\n0002: c3 ; ret\n`, "over-x64.hex");
+    assert.equal(overX64.ok, true);
+    if (overX64.ok) {
+      const probs = checkOffsets(overX64.map, null).problems;
+      assert.equal(probs.length, 1, `x64 checkOffsets must refuse ${badTarget}`);
+      assert.equal(probs[0]?.code, "branch-target-mismatch");
+    }
+    const overArm = parseHexWithMap(`; word-order: le32\n0000: 14000001 ; b ${badTarget}\n0004: d65f03c0 ; ret\n`, "over-arm.hex");
+    assert.equal(overArm.ok, true);
+    if (overArm.ok) {
+      const probs = checkArm64Offsets(overArm.map, null).problems;
+      assert.equal(probs.length, 1, `arm64 checkArm64Offsets must refuse ${badTarget}`);
+      assert.equal(probs[0]?.code, "branch-target-mismatch");
+    }
   }
 });

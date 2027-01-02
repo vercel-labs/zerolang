@@ -1426,7 +1426,7 @@ export function lintWasmSource(
     instructions: totalInstructions,
     problems,
     advisories,
-    advisories_truncated: advisoriesCapped,
+    advisories_truncated: advisoriesCapped ? true : undefined,
     codes,
   };
   return { ok: true, report };

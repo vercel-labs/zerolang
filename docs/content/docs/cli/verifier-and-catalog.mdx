@@ -860,7 +860,6 @@ $ zero lint --file leaf.hex
     }
   ],
   "advisories": [],
-  "advisories_truncated": false,
   "codes": [
     "comment-disagreement"
   ]
@@ -873,7 +872,7 @@ $ echo $?
 | --- | --- |
 | `problems` | Every problem, in source order, with `severity`, `code`, `message`, `line`, `offset`, `authorComment`, `decodedMnemonic`, and `instructionOffset` |
 | `advisories` | Every advisory, in the same shape. An advisory never fails the command |
-| `advisories_truncated` | `true` when the advisory list was truncated at the per-report cap (`64` on native targets), `false` otherwise |
+| `advisories_truncated` | Present and `true` only when the advisory list was truncated at the per-report cap (`64` on native targets); omitted otherwise |
 | `codes` | The codes `problems` holds, each once |
 | `instructions` | Instructions decoded across the code spans, at the origin |
 | `base`, `base_pinned`, `lines`, `rulers`, `code_lines`, `data_lines`, `labels`, `branches`, `targets_checked` | What `lint-offsets` reports, unchanged |

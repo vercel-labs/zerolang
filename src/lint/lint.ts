@@ -105,8 +105,8 @@ export type LintReport = {
   problems: LintFinding[];
   /** Every advisory, in source order. */
   advisories: LintFinding[];
-  /** True when the advisory list was truncated at the per-report advisory cap. */
-  advisories_truncated: boolean;
+  /** Present and `true` when the advisory list was truncated at the per-report cap. */
+  advisories_truncated?: true;
   /** The codes `problems` holds, each once, in the order they first appear. */
   codes: string[];
 };
@@ -722,7 +722,7 @@ export function lintSource(
       instructions,
       problems,
       advisories: cappedAdvisories,
-      advisories_truncated: advisoriesTruncated,
+      advisories_truncated: advisoriesTruncated ? true : undefined,
       codes,
     },
   };
@@ -801,7 +801,7 @@ export function lintDecodedBytes(
       instructions: decoded.insns.length,
       problems: [],
       advisories: cappedAdvisories,
-      advisories_truncated: advisoriesTruncated,
+      advisories_truncated: advisoriesTruncated ? true : undefined,
       codes: [],
     },
   };

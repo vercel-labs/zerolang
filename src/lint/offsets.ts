@@ -75,11 +75,12 @@ export type OffsetCheck = {
   targets_checked: number;
 };
 
-/** A written target: a displacement, a hex offset, or a label. */
+/** A written target: a displacement, a hex offset, a label, or an unrepresentable numeric overflow. */
 type Target =
   | { kind: "disp"; disp: number }
   | { kind: "offset"; offset: number }
-  | { kind: "label"; label: string };
+  | { kind: "label"; label: string }
+  | { kind: "overflow" };
 
 /** The ruler's notation: at least four hex digits, growing as the offset does. */
 function at(offset: number): string {
@@ -135,39 +136,55 @@ function chop(text: string): string {
   return token;
 }
 
-/** A hex offset in the ruler's notation, or -1 when the token is not one or exceeds safe integer precision. */
-function hexOffset(token: string): number {
+type HexOffsetParse =
+  | { kind: "ok"; value: number }
+  | { kind: "overflow" }
+  | { kind: "none" };
+
+/** Parses a hex offset token, reporting `"overflow"` when it exceeds 16 hex digits or safe integer precision. */
+function parseHexOffset(token: string): HexOffsetParse {
   let digits = "";
   if (/^0[xX][0-9a-fA-F]+$/.test(token)) {
     digits = token.slice(2);
   } else if (/^[0-9][0-9a-fA-F]*$/.test(token)) {
     digits = token;
   } else {
-    return -1;
+    return { kind: "none" };
   }
-  if (digits.length === 0 || digits.length > 16) {
-    return -1;
+  if (digits.length === 0) {
+    return { kind: "none" };
+  }
+  if (digits.length > 16) {
+    return { kind: "overflow" };
   }
   const value = parseInt(digits, 16);
-  return Number.isSafeInteger(value) ? value : -1;
+  return Number.isSafeInteger(value) ? { kind: "ok", value } : { kind: "overflow" };
 }
 
 /**
  * What one written token names, or null when it names no target. A signed number is a
- * displacement, an unsigned number is a hex offset, and a name is a label.
+ * displacement, an unsigned number is a hex offset, a name is a label, and a numeric
+ * literal past safe integer precision is `"overflow"` (so callers fail closed).
  */
 function readTarget(token: string): Target | null {
   if (/^[+-]0[xX][0-9a-fA-F]+$/.test(token) || /^[+-][0-9]+$/.test(token)) {
     const body = token.slice(1);
-    const value = body.startsWith("0x") || body.startsWith("0X") ? parseInt(body.slice(2), 16) : parseInt(body, 10);
+    const isHex = body.startsWith("0x") || body.startsWith("0X");
+    if (isHex && body.length - 2 > 16) {
+      return { kind: "overflow" };
+    }
+    const value = isHex ? parseInt(body.slice(2), 16) : parseInt(body, 10);
     if (Number.isSafeInteger(value) === false) {
-      return null;
+      return { kind: "overflow" };
     }
     return { kind: "disp", disp: token.startsWith("-") ? -value : value };
   }
-  const offset = hexOffset(token);
-  if (offset >= 0) {
-    return { kind: "offset", offset };
+  const parsedOffset = parseHexOffset(token);
+  if (parsedOffset.kind === "overflow") {
+    return { kind: "overflow" };
+  }
+  if (parsedOffset.kind === "ok") {
+    return { kind: "offset", offset: parsedOffset.value };
   }
   if (isLabelName(token)) {
     return { kind: "label", label: token };
@@ -242,6 +259,9 @@ function rulerTextOf(record: SourceLine): string | null {
 
 /** The offset a claim's written target resolves to, or null when it names no known offset. */
 function targetOffset(claim: Claim, labels: Map<string, number>, origin: number): number | null {
+  if (claim.target.kind === "overflow") {
+    return null;
+  }
   if (claim.target.kind === "disp") {
     return claim.next + claim.target.disp;
   }
@@ -436,6 +456,23 @@ export function checkOffsets(
           origin,
           claim.target.kind === "label" ? claim.target.label : claim.written,
           intended,
+          claim.actual,
+        ),
+      );
+      continue;
+    }
+
+    if (claim.target.kind === "overflow") {
+      problems.push(
+        problemOf(
+          "branch-target-mismatch",
+          "line " + String(record.line) + ": " + claim.mnemonic + " " + claim.written +
+            " exceeds safe integer offset precision (the " + claim.opcode + " at " +
+            at(origin + record.startByte) + " targets " + at(claim.actual) + ")",
+          record,
+          origin,
+          claim.written,
+          null,
           claim.actual,
         ),
       );

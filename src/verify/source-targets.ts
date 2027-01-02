@@ -161,24 +161,35 @@ function primaryAnnotation(text: string): string {
   return text.slice(0, cut).trim();
 }
 
+type HexOffsetParse =
+  | { kind: "ok"; value: number }
+  | { kind: "overflow" }
+  | { kind: "none" };
+
 /**
- * The offset a written target names, or -1 when the token names no offset. A bare run
- * is read as hex only when it starts with a digit, so a label such as `ace` stays a
- * label. `0x`/`0X` may prefix either form. Values past 16 hex digits or
- * `Number.MAX_SAFE_INTEGER` are refused (-1) so precision is never silently lost.
+ * Parses a written hex offset token. A bare run is read as hex only when it starts with a
+ * digit, so a label such as `ace` stays a label. `0x`/`0X` may prefix either form. Numeric
+ * hex tokens past 16 hex digits or `Number.MAX_SAFE_INTEGER` report `"overflow"` so callers
+ * fail closed instead of silently discarding the target claim.
  */
-function hexOffset(text: string): number {
+function parseHexOffset(text: string): HexOffsetParse {
   let digits = text;
   if (text.startsWith("0x") || text.startsWith("0X")) {
     digits = text.slice(2);
   } else if (/^[0-9]/.test(text) === false) {
-    return -1;
+    return { kind: "none" };
   }
-  if (digits.length === 0 || digits.length > 16 || /^[0-9a-fA-F]+$/.test(digits) === false) {
-    return -1;
+  if (digits.length === 0 || /^[0-9a-fA-F]+$/.test(digits) === false) {
+    return { kind: "none" };
+  }
+  if (digits.length > 16) {
+    return { kind: "overflow" };
   }
   const value = parseInt(digits, 16);
-  return Number.isSafeInteger(value) ? value : -1;
+  if (Number.isSafeInteger(value) === false) {
+    return { kind: "overflow" };
+  }
+  return { kind: "ok", value };
 }
 
 function tokensOf(text: string): string[] {
@@ -314,15 +325,30 @@ export function readSourceTargets(
 
   const claims: SourceClaim[] = [];
   for (const claim of raw) {
-    const offset = hexOffset(claim.targetText);
-    if (offset >= 0) {
+    const parsedOffset = parseHexOffset(claim.targetText);
+    if (parsedOffset.kind === "overflow") {
+      return {
+        ok: false,
+        problem: problem(
+          "branch-target-mismatch",
+          "line " + String(claim.line) + ": " + claim.mnemonic + " " + claim.targetText +
+            " exceeds safe integer offset precision",
+          claim.line,
+          claim.offset,
+          claim.targetText,
+          null,
+          null,
+        ),
+      };
+    }
+    if (parsedOffset.kind === "ok") {
       claims.push({
         line: claim.line,
         offset: claim.offset,
         mnemonic: claim.mnemonic,
         kind: claim.kind,
         targetText: claim.targetText,
-        targetOffset: offset,
+        targetOffset: parsedOffset.value,
         targetKind: "offset",
         rulerOrigin,
       });

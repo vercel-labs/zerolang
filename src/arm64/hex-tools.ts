@@ -469,7 +469,8 @@ function arm64BranchCommentKind(word: string): string {
 type Target =
   | { kind: "disp"; disp: number }
   | { kind: "offset"; offset: number }
-  | { kind: "label"; label: string };
+  | { kind: "label"; label: string }
+  | { kind: "overflow" };
 
 type Arm64Claim = {
   line: SourceLine;
@@ -510,34 +511,49 @@ function chop(text: string): string {
   return token;
 }
 
-function hexOffset(token: string): number {
+type HexOffsetParse =
+  | { kind: "ok"; value: number }
+  | { kind: "overflow" }
+  | { kind: "none" };
+
+function parseHexOffset(token: string): HexOffsetParse {
   let digits = "";
   if (/^0[xX][0-9a-fA-F]+$/.test(token)) {
     digits = token.slice(2);
   } else if (/^[0-9][0-9a-fA-F]*$/.test(token)) {
     digits = token;
   } else {
-    return -1;
+    return { kind: "none" };
   }
-  if (digits.length === 0 || digits.length > 16) {
-    return -1;
+  if (digits.length === 0) {
+    return { kind: "none" };
+  }
+  if (digits.length > 16) {
+    return { kind: "overflow" };
   }
   const value = parseInt(digits, 16);
-  return Number.isSafeInteger(value) ? value : -1;
+  return Number.isSafeInteger(value) ? { kind: "ok", value } : { kind: "overflow" };
 }
 
 function readTarget(token: string): Target | null {
   if (/^[+-]0[xX][0-9a-fA-F]+$/.test(token) || /^[+-][0-9]+$/.test(token)) {
     const body = token.slice(1);
-    const value = body.startsWith("0x") || body.startsWith("0X") ? parseInt(body.slice(2), 16) : parseInt(body, 10);
+    const isHex = body.startsWith("0x") || body.startsWith("0X");
+    if (isHex && body.length - 2 > 16) {
+      return { kind: "overflow" };
+    }
+    const value = isHex ? parseInt(body.slice(2), 16) : parseInt(body, 10);
     if (Number.isSafeInteger(value) === false) {
-      return null;
+      return { kind: "overflow" };
     }
     return { kind: "disp", disp: token.startsWith("-") ? -value : value };
   }
-  const offset = hexOffset(token);
-  if (offset >= 0) {
-    return { kind: "offset", offset };
+  const parsedOffset = parseHexOffset(token);
+  if (parsedOffset.kind === "overflow") {
+    return { kind: "overflow" };
+  }
+  if (parsedOffset.kind === "ok") {
+    return { kind: "offset", offset: parsedOffset.value };
   }
   if (isLabelName(token)) {
     return { kind: "label", label: token };
@@ -629,6 +645,9 @@ function problemOf(
 }
 
 function resolveArm64ClaimTarget(claim: Arm64Claim, labels: Map<string, number>, origin: number): number | null {
+  if (claim.target.kind === "overflow") {
+    return null;
+  }
   if (claim.target.kind === "disp") {
     return claim.pc + claim.target.disp;
   }
@@ -770,6 +789,23 @@ export function checkArm64Offsets(rawMap: ByteSourceMap, base: number | null = n
           origin,
           claim.target.kind === "label" ? claim.target.label : claim.written,
           intended,
+          claim.actual,
+        ),
+      );
+      continue;
+    }
+
+    if (claim.target.kind === "overflow") {
+      problems.push(
+        problemOf(
+          "branch-target-mismatch",
+          "line " + String(record.line) + ": " + claim.mnemonic + " " + claim.written +
+            " exceeds safe integer offset precision (the " + claim.opcode + " at " +
+            at(origin + record.startByte) + " targets " + at(claim.actual) + ")",
+          record,
+          origin,
+          claim.written,
+          null,
           claim.actual,
         ),
       );
@@ -3349,7 +3385,7 @@ export function lintArm64Source(
     instructions,
     problems,
     advisories: cappedAdvisories,
-    advisories_truncated: advisoriesTruncated,
+    advisories_truncated: advisoriesTruncated ? true : undefined,
     codes,
   };
   return { ok: true, report };
@@ -3464,7 +3500,7 @@ export function lintArm64DecodedBytes(
       instructions: decoded.insns.length,
       problems,
       advisories: cappedAdvisories,
-      advisories_truncated: advisoriesTruncated,
+      advisories_truncated: advisoriesTruncated ? true : undefined,
       codes,
     },
   };
