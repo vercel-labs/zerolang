@@ -1427,3 +1427,75 @@ test("memory.grow prev != -1 refinement keeps maxMinusLen null so local index 0 
     "memory-out-of-bounds",
   );
 });
+
+// ============================================================================
+// 9. Regression: Precomputed Imported-Global Signatures & Const-Expr Budgeting
+// ============================================================================
+
+test("const-expr validation builds imported-global signatures once per module and charges workBudget fail-closed", () => {
+  // Foreign patch-mode module with 6,000 repeated immutable global imports (`env.g`)
+  // and 6,000 local globals initialized via `global.get 0`, plus 1,000 passive elem init exprs.
+  // Rebuilding signatures per expression would perform 6,000 * 7,000 = 42M iterations;
+  // precomputing once per module keeps verification strictly O(N).
+  const nImpGlobals = 6000;
+  const nLocalGlobals = 6000;
+  const nElemExprs = 1000;
+  const imports: number[][] = [];
+  for (let i = 0; i < nImpGlobals; i++) {
+    imports.push([...utf8("env"), ...utf8("g"), 0x03, I32, 0x00]); // immutable i32 global import
+  }
+  const globals: number[][] = [];
+  for (let i = 0; i < nLocalGlobals; i++) {
+    globals.push([I32, 0x00, 0x23, 0x00, 0x0b]); // global.get 0; end
+  }
+  const elemSeg: number[] = [0x05, FUNCREF, ...uleb(nElemExprs)]; // passive elem with exprs
+  for (let i = 0; i < nElemExprs; i++) {
+    elemSeg.push(0xd0, FUNCREF, 0x0b); // ref.null funcref; end
+  }
+  const modBytes = buildModule([
+    section(1, vec([funcType([], [I32])])),
+    section(2, vec(imports)),
+    section(3, [...uleb(1), 0]),
+    section(5, vec([[0x01, 1, 1]])),
+    section(6, vec(globals)),
+    section(7, vec([expItem("entry", 0x00, 0)])),
+    section(9, vec([elemSeg])),
+    section(10, vec([codeBody([], [0x23, 0x00])])),
+  ]);
+
+  const t0 = Date.now();
+  const okRes = verifyWasmModuleLeaf(modBytes, {
+    profile: WASM32_SIMD_PROFILE,
+    patchMode: true,
+    funcSelector: "entry",
+    allowedImports: ["env.g"],
+    skipOracle: true,
+  });
+  const elapsedMs = Date.now() - t0;
+  assert.equal(okRes.ok, true, `${okRes.code}: ${okRes.message}`);
+  assert.ok(elapsedMs < 5000, `precomputed importedGlobalSigs took too long (${String(elapsedMs)}ms)`);
+
+  // Fail closed when budget is exhausted during global import signature construction.
+  const impBudget = verifyWasmModuleLeaf(modBytes, {
+    profile: WASM32_SIMD_PROFILE,
+    patchMode: true,
+    funcSelector: "entry",
+    allowedImports: ["env.g"],
+    skipOracle: true,
+    workBudget: { remaining: 500 },
+  });
+  assert.equal(impBudget.ok, false);
+  assert.equal(impBudget.code, "wasm-verify-budget");
+
+  // Fail closed when budget passes imports (6000) but is exhausted during global initializers.
+  const globBudget = verifyWasmModuleLeaf(modBytes, {
+    profile: WASM32_SIMD_PROFILE,
+    patchMode: true,
+    funcSelector: "entry",
+    allowedImports: ["env.g"],
+    skipOracle: true,
+    workBudget: { remaining: nImpGlobals + 50 },
+  });
+  assert.equal(globBudget.ok, false);
+  assert.equal(globBudget.code, "wasm-verify-budget");
+});

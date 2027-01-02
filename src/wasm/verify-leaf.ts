@@ -772,17 +772,12 @@ function isNumOrVecType(code: number): boolean {
 function validateLeafConstExpr(
   expr: readonly WasmInsn[],
   expectedType: number,
-  importedGlobals: readonly { valType: WasmValType; mutable: boolean }[],
+  importedGlobalSigs: readonly WasmConstExprGlobalSig[],
   totalFuncs: number,
   allowSimd: boolean,
   label: string,
 ): Failure | null {
-  const sigs: WasmConstExprGlobalSig[] = [];
-  for (let i = 0; i < importedGlobals.length; i++) {
-    const g = importedGlobals[i]!;
-    sigs.push({ type: valTypeCode(g.valType), mutable: g.mutable });
-  }
-  const err = validateWasmConstExpr(expr, expectedType, sigs, totalFuncs, allowSimd, label, label);
+  const err = validateWasmConstExpr(expr, expectedType, importedGlobalSigs, totalFuncs, allowSimd, label, label);
   if (err === null) return null;
   const code = err.code === "wasm-const-expr-invalid" ? "wasm-invalid-const-expr" : err.code;
   const invariant =
@@ -10999,10 +10994,26 @@ export function verifyWasmModuleLeaf(
   let hasHostTableWriter = false;
   const importedForeignAllowed: boolean[] = [];
   const importedGlobals: { valType: WasmValType; mutable: boolean }[] = [];
+  const importedGlobalSigs: WasmConstExprGlobalSig[] = [];
   const allGlobals: { valType: WasmValType; mutable: boolean }[] = [];
   const declaredFuncs = new Set<number>();
 
+  const workBudget = options.workBudget ?? { remaining: MAX_MODULE_VERIFY_WORK };
+  const budgetExceeded = (offset: number | null): WasmLeafVerifyResult => ({
+    ...base,
+    code: "wasm-verify-budget",
+    message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+    offset,
+    violatedInvariant: "capacity",
+    oracle: oracleInfo,
+  });
+  if (workBudget.remaining < 0) return budgetExceeded(null);
+
   for (let i = 0; i < mod.imports.length; i++) {
+    workBudget.remaining -= 1;
+    if (workBudget.remaining < 0) {
+      return budgetExceeded(null);
+    }
     const imp = mod.imports[i]!;
     const impFt = imp.desc.kind === "func" ? (mod.types[imp.desc.typeIndex] ?? null) : null;
     const impCheck = validateWasmImportForProfile(
@@ -11134,6 +11145,10 @@ export function verifyWasmModuleLeaf(
       });
     } else if (imp.desc.kind === "global") {
       importedGlobals.push(imp.desc.globalType);
+      importedGlobalSigs.push({
+        type: valTypeCode(imp.desc.globalType.valType),
+        mutable: imp.desc.globalType.mutable,
+      });
       allGlobals.push(imp.desc.globalType);
     }
   }
@@ -11259,6 +11274,10 @@ export function verifyWasmModuleLeaf(
 
   for (let i = 0; i < mod.globals.length; i++) {
     const g = mod.globals[i]!;
+    workBudget.remaining -= 1 + g.init.length;
+    if (workBudget.remaining < 0) {
+      return budgetExceeded(g.init[0]?.offset ?? null);
+    }
     if (isStrictKernel && g.globalType.mutable) {
       return {
         ...base,
@@ -11280,7 +11299,7 @@ export function verifyWasmModuleLeaf(
     const initErr = validateLeafConstExpr(
       g.init,
       valTypeCode(g.globalType.valType),
-      importedGlobals,
+      importedGlobalSigs,
       allFuncTypes.length,
       profile.simd,
       `global ${String(i)}`,
@@ -11366,17 +11385,6 @@ export function verifyWasmModuleLeaf(
     }
   }
 
-  const workBudget = options.workBudget ?? { remaining: MAX_MODULE_VERIFY_WORK };
-  const budgetExceeded = (offset: number | null): WasmLeafVerifyResult => ({
-    ...base,
-    code: "wasm-verify-budget",
-    message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
-    offset,
-    violatedInvariant: "capacity",
-    oracle: oracleInfo,
-  });
-  if (workBudget.remaining < 0) return budgetExceeded(null);
-
   for (let i = 0; i < mod.elements.length; i++) {
     const el = mod.elements[i]!;
     const elType = valTypeCode(el.refType);
@@ -11426,7 +11434,7 @@ export function verifyWasmModuleLeaf(
       const offErr = validateLeafConstExpr(
         el.offsetExpr,
         VAL_I32,
-        importedGlobals,
+        importedGlobalSigs,
         allFuncTypes.length,
         profile.simd,
         `element ${String(i)} offset`,
@@ -11482,7 +11490,7 @@ export function verifyWasmModuleLeaf(
         const itemErr = validateLeafConstExpr(
           expr,
           elType,
-          importedGlobals,
+          importedGlobalSigs,
           allFuncTypes.length,
           profile.simd,
           `element ${String(i)} item ${String(j)}`,
@@ -11550,7 +11558,7 @@ export function verifyWasmModuleLeaf(
     const offErr = validateLeafConstExpr(
       seg.offsetExpr,
       offType,
-      importedGlobals,
+      importedGlobalSigs,
       allFuncTypes.length,
       profile.simd,
       `data ${String(i)} offset`,
