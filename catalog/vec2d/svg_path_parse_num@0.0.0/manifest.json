@@ -348,10 +348,13 @@
       "files": {
         "intent.md": "sha256:c117129d154410ec0a9aa4f7d5020382592423de5e303413cc79a0190c6a0cb9",
         "wasm32/code.hex": "sha256:73abccb19929c8641d9a722450e9cc7ee68b08a628dddc5aa89cc1a417076cd5",
+        "wasm32/proof.json": "sha256:8dbc5a79334bf4237ce8e79b18f020f5062f5566a286b7e127a5991b687a78bd",
+        "wasm32/spec.json": "sha256:4cd7412fc3c72268cc55075fb3c6f0f7f6d6630b20de4cad6622d547b3ddcb87",
         "wasm32/tests/public.json": "sha256:f1cdc3772ae16ae8a5b20cd3d1d91f7fd265eb1225da3d580aaeca7ca11a80a8"
       },
-      "bundle_digest": "sha256:8c22f5f7100d2f48feb45246a00959c7d3fd9671390ddb27d4aa3512066294bc",
-      "tests_digest": "sha256:f9569f6b071e68e2d707a4b49958f89ad612f9d4e1bf0e836f6ad300413f682f"
+      "bundle_digest": "sha256:3f091c6f539cf8b5f23264db9bd2ef6ddbc769be4f62383a2bd8e0663b4c682f",
+      "tests_digest": "sha256:f9569f6b071e68e2d707a4b49958f89ad612f9d4e1bf0e836f6ad300413f682f",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out/src): rc in {-1, 0}, invalid bounds -> -1 + mem_unchanged_all, exact single-digit SVG number witness ('5' -> Q24.8 1280, next_pos=1, rc=0), and termination of whitespace/int/frac/div loops."
     }
   }
 }

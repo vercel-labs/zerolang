@@ -47,6 +47,9 @@ import { PersistentZ3Pool } from "./z3-pool.ts";
 
 export type RelaxedChoiceRole =
   | "fma"
+  | "fminmax"
+  | "fminmax_nan"
+  | "trunc"
   | "swizzle"
   | "laneselect"
   | "q15mulr"
@@ -197,6 +200,12 @@ export function relaxedChoiceMeaning(role: RelaxedChoiceRole, value: boolean): s
   switch (role) {
     case "fma":
       return value ? "fused" : "unfused";
+    case "fminmax":
+      return value ? "x86_order" : "pminmax";
+    case "fminmax_nan":
+      return value ? "canonical_nan" : "operand_order";
+    case "trunc":
+      return value ? "indeterminate" : "saturating";
     case "swizzle":
       return value ? "masked_lookup" : "zero";
     case "laneselect":

@@ -320,10 +320,13 @@
       "files": {
         "intent.md": "sha256:6d8b0871e3fd3aa601af8373c64895878102cad30630338cec9693ecfc87ca2c",
         "wasm32/code.hex": "sha256:4a08883dde8ec8d739798af36c90f880c2a810c654c0e2a299da37eb2f178777",
+        "wasm32/proof.json": "sha256:bfa8dba68f1332b9f8d0a13d8d62cdc203bce565e3b0117ab27bc8fa9546635d",
+        "wasm32/spec.json": "sha256:5c3aaa01ef04544fe8f87ce8e30e8f3c6bbbe94e97526acd6bf78b9e74c60705",
         "wasm32/tests/public.json": "sha256:9b0faac770e25518396010e66365ec7831ef4c2769fbafae2be43abc1f57d17b"
       },
-      "bundle_digest": "sha256:7f48e510d26fdea2c8939bb4e6719285db1f3fc7e11d0bce69329c6108945684",
-      "tests_digest": "sha256:35ca09508dae1d013f181e4ea3c71ee813e126c1eeef772b6076a569f861999f"
+      "bundle_digest": "sha256:47795a52e35c4c26bd3f3371355f213f2a0f16808d6bbed4730369970a3afeb2",
+      "tests_digest": "sha256:35ca09508dae1d013f181e4ea3c71ee813e126c1eeef772b6076a569f861999f",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): mem_unchanged_all, invalid header/coord/bounds -> -32769, exact 1-axis 2-pair piecewise-linear OpenType avar mapping witnesses ((0->0, 16384->8192): coord=0->0, coord=8192->4096, coord=16384->8192), and axis-skip/pair-scan loop termination."
     }
   }
 }

@@ -1,0 +1,439 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "area": "video",
+  "name": "yuv420_planar_to_rgba8",
+  "version": "0.0.0",
+  "kind": "routine",
+  "arches": {
+    "x86_64": {
+      "id": "video/yuv420_planar_to_rgba8",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "video/yuv420_planar_to_rgba8",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:65945e11e15199069f1ec93becec3a4f710ff64a332d0a6d58d3abf8a4d9c5ca",
+        "code_bytes": 593,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "yuv",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "rsi"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "yuv_bytes",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 6144
+            },
+            {
+              "reg": "rdx",
+              "name": "width",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 64
+            },
+            {
+              "reg": "rcx",
+              "name": "height",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 64
+            },
+            {
+              "reg": "r8",
+              "name": "mode",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            },
+            {
+              "reg": "r9",
+              "name": "out_rgba",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16384
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 4096
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 80,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "r9"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 4096
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:1da9bb22eac7fbb66ffd85f08bef1aecc6815da02a2a22db535f1f1510d39868",
+        "tests/public.json": "sha256:dc28d30b2d1c4df34896606fe9f5fa19cfa662813b2c711db4cd14aefdc6266c",
+        "x86_64/code.hex": "sha256:d1ece4bf4e39641150471b3b2dee76c0cd50ac7e0c04e53a9382b2ec9c9d2991"
+      },
+      "bundle_digest": "sha256:2040a704630b9089bb1a8f1ed7becea1e5182318381adac11f6d32ed9f8c9191",
+      "tests_digest": "sha256:59b51618cebf93ab567ccbd20acbf1eb6314cfae13480bbbb0744315df759f2b"
+    },
+    "arm64": {
+      "id": "video-arm64/yuv420_planar_to_rgba8",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "video-arm64/yuv420_planar_to_rgba8",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:8f828a69468004fc1dd330e02b043f6576e571f26c54ff11e55ddfcb25213a7b",
+        "code_bytes": 484,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "yuv",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "x1"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "yuv_bytes",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 6144
+            },
+            {
+              "reg": "x2",
+              "name": "width",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 64
+            },
+            {
+              "reg": "x3",
+              "name": "height",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 64
+            },
+            {
+              "reg": "x4",
+              "name": "mode",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            },
+            {
+              "reg": "x5",
+              "name": "out_rgba",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16384
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 4096
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31",
+            "flags"
+          ],
+          "preserves": [
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x5"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 4096
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:1da9bb22eac7fbb66ffd85f08bef1aecc6815da02a2a22db535f1f1510d39868",
+        "tests/public.json": "sha256:dc28d30b2d1c4df34896606fe9f5fa19cfa662813b2c711db4cd14aefdc6266c",
+        "arm64/code.hex": "sha256:5844afedfb37a6580ecc0aacf082fa1d427b987d041798ae2c1b2101014eb610"
+      },
+      "bundle_digest": "sha256:df7608a54c2d1b44c235df04c4011d6fef716f4763ea4f32df6549cf56055bbc",
+      "tests_digest": "sha256:59b51618cebf93ab567ccbd20acbf1eb6314cfae13480bbbb0744315df759f2b"
+    },
+    "wasm32": {
+      "id": "video-wasm/yuv420_planar_to_rgba8",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "video-wasm/yuv420_planar_to_rgba8",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:1850c644bd96611f63e7bd8f0af2518e81b0e83321e2a764bb201a0ed3c5b5e5",
+        "code_bytes": 626,
+        "export": "yuv420_planar_to_rgba8",
+        "abi": {
+          "params": [
+            {
+              "name": "yuv",
+              "type": "i32",
+              "index": 0
+            },
+            {
+              "name": "yuv_bytes",
+              "type": "i32",
+              "index": 1
+            },
+            {
+              "name": "width",
+              "type": "i32",
+              "index": 2
+            },
+            {
+              "name": "height",
+              "type": "i32",
+              "index": 3
+            },
+            {
+              "name": "mode",
+              "type": "i32",
+              "index": 4
+            },
+            {
+              "name": "out_rgba",
+              "type": "i32",
+              "index": 5
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 256,
+          "max_pages": 256,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 4096
+        }
+      },
+      "files": {
+        "intent.md": "sha256:1da9bb22eac7fbb66ffd85f08bef1aecc6815da02a2a22db535f1f1510d39868",
+        "wasm32/code.hex": "sha256:0666c615992b00b36e0a54859a365a92c0f5172ee4f6ef6143338da579d04250",
+        "wasm32/proof.json": "sha256:648ce1b9f55a29e235a4973669975cccdea18ba72a158c54af02e030f4b0cb9f",
+        "wasm32/spec.json": "sha256:95c3d268e0fff68c8e291a3bf1cc7244b2b40f2f1bb79a9e04b6f2dd15b05b43",
+        "wasm32/tests/public.json": "sha256:07b6a337662f06eb456f6b6b272a26b31f1c9e26817f42dc86397042bff5f1b6"
+      },
+      "bundle_digest": "sha256:e84aed20816d5e74d38b82dffab3dbf7f8289d2267a336a4d1ceca145a06d7ab",
+      "tests_digest": "sha256:cc5a238c5d9b678ec571157661bda9a46dfcfc5605d3ea739d5478c15dfb724d",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_rgba/yuv): status in {-1, 0..4096}, invalid dims/OOB -> -1 + mem_unchanged_all, exact 2x2 BT.601 neutral-black witness (Y=16, U=V=128 -> RGBA=[0,0,0,255], status=4), and termination of y/x conversion loops; BT.709 and chroma subsampling across 64x64 frames are additionally verified by the concrete test suite."
+    }
+  }
+}

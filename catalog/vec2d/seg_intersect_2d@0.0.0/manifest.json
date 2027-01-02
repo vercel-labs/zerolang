@@ -296,10 +296,13 @@
       "files": {
         "intent.md": "sha256:604b00593150f865d2c39613a2dea5ced3c9f04bbc42042802d828044cefec30",
         "wasm32/code.hex": "sha256:0eab3ccacdf0de1d546f8676def715b23f700ea3ae1e68fef130c443861331b0",
+        "wasm32/proof.json": "sha256:0075ca985fbaba46acbc84c2e3ebb9d96b86fa243483883401d16171a34d1216",
+        "wasm32/spec.json": "sha256:593c207be52414788777ddf58e53895703d2445e00b916a092483f6e577a3099",
         "wasm32/tests/public.json": "sha256:efa5cb013cb07b4cc61ebb168a3298398fd6cb350e58b87dda82a499db6eae20"
       },
-      "bundle_digest": "sha256:a37b0eb1b890b315f2a2730e801809bb19c1a58f4bc0349820aeb8ef7c061ee8",
-      "tests_digest": "sha256:7918e84bc6ada214f195bcd0d790f2ce1ee9e27878f0192f1dd4b3a4815d8d06"
+      "bundle_digest": "sha256:5d5d893251b09be5c43280e5da85974014981884ff987ddbbaa0c0fa0ac2f797",
+      "tests_digest": "sha256:7918e84bc6ada214f195bcd0d790f2ce1ee9e27878f0192f1dd4b3a4815d8d06",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32, requires disjoint out/segs): kind in {-1, 0, 1, 2}, exact crossing witness ((0,0)-(2,0) x (1,-1)-(1,1) -> out=[tn=2,d=4,un=2,sign=1], kind=1), exact collinear overlap witness (-> out=[0,0,0,0], kind=2), and exact parallel disjoint witness (-> out=[0,0,0,0], kind=0; 0 loops)."
     }
   }
 }

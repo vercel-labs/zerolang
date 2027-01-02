@@ -63,9 +63,14 @@ export const ARM64_FP_MNEMONICS: readonly string[] = [
 ];
 
 const X64_SSE_FP_SET = new Set<string>(X64_SSE_FP_MNEMONICS);
+const ARM64_FP_SET = new Set<string>(ARM64_FP_MNEMONICS);
 
 export function isX64FpMnemonic(opName: string): boolean {
   return X64_SSE_FP_SET.has(opName);
+}
+
+export function isArm64FpMnemonic(opName: string): boolean {
+  return ARM64_FP_SET.has(opName);
 }
 
 // ---------------------------------------------------------------------------

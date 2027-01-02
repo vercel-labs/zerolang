@@ -270,15 +270,18 @@ export function verifyLeafWithStates(
   for (const insn of decoded.insns) {
     const verdict = profileVerdictForArch(arch, profile.id, insn);
     if (verdict.ok === false) {
-      // AArch64 `adr`/`adrp` and `br` are admitted ONLY when a JumpTableContext is present and
-      // `verifyStructure` certifies every `br` (and its backing `adr`/`adrp+add`) as a read-only
-      // constant jump table or every standalone `adr`/`adrp+add` into a verified read-only region;
-      // `x18` references are still refused immediately.
+      // AArch64 `adr`/`adrp` is admitted when either a JumpTableContext or a standalone
+      // `contract.rodata` span is present and `verifyStructure` certifies every site against
+      // verified read-only regions; `br` still requires a real JumpTableContext with immutable
+      // table bytes; `x18` references are always refused immediately.
+      const hasContractRodata = contract !== null && contract.rodata !== null && contract.rodata.bytes > 0;
       const deferArm64JumpTable =
         arch.id === "linux-aarch64" &&
-        jumpTableCtx !== null &&
-        ((insn.opClass === "adr" && (insn.opName === "adr" || insn.opName === "adrp") && insn.dstReg !== "x18") ||
-          (insn.opClass === "jmp_indirect" && insn.opName === "br" && insn.srcReg !== "x18"));
+        (((jumpTableCtx !== null || hasContractRodata) &&
+          insn.opClass === "adr" &&
+          (insn.opName === "adr" || insn.opName === "adrp") &&
+          insn.dstReg !== "x18") ||
+          (jumpTableCtx !== null && insn.opClass === "jmp_indirect" && insn.opName === "br" && insn.srcReg !== "x18"));
       if (deferArm64JumpTable) {
         continue;
       }
@@ -475,9 +478,7 @@ export function verifyLeaf(
   const cacheEligible =
     verifyCache !== null &&
     !hasWaivers &&
-    waiverWindows === null &&
-    abiCtx === null &&
-    contract === null;
+    waiverWindows === null;
 
   if (cacheEligible) {
     const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
@@ -501,6 +502,8 @@ export function verifyLeaf(
         callCtx,
         jumpTableCtx,
         allowedSyscalls,
+        contract,
+        abiCtx,
       );
       if (plan !== null) {
         const hitRaw = verifyCache.get(plan.key, "leaf-v1");

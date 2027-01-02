@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { decodeWasmModule } from "../src/wasm/decode.ts";
-import { verifyWasmThreadsOwnership, type WasmOwnershipSpec } from "../src/wasm/ownership.ts";
+import { parseWasmOwnershipJson, verifyWasmThreadsOwnership, type WasmOwnershipSpec } from "../src/wasm/ownership.ts";
 import { WASM32_LEAF_PROFILE, WASM32_THREADS_PROFILE } from "../src/wasm/targets.ts";
 import { verifyWasmModuleLeaf } from "../src/wasm/verify-leaf.ts";
 import { runCli } from "./harness.ts";
@@ -604,5 +604,242 @@ test("unscoped verify-wasm-leaf CLI honors --check-race-freedom and --ownership 
     assert.equal(cleanJson.race_freedom, "verified-static-conditional");
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("dynamic base_param ownership regions: positive controls and fail-closed negative controls", () => {
+  const parsedOk = parseWasmOwnershipJson(
+    JSON.stringify({
+      schema: "zerolang-wasm-ownership-v1",
+      tid_param: 1,
+      max_threads: 4,
+      regions: [
+        { name: "hdr_ro", kind: "shared_ro", base_param: 0, base: 0, size: 16 },
+        { name: "hdr_atomics", kind: "atomic_only", base_param: 0, base: 16, size: 16 },
+      ],
+    }),
+  );
+  assert.equal(parsedOk.ok, true);
+  if (!parsedOk.ok) return;
+
+  // Reject base_param === tid_param
+  const badSameTid = parseWasmOwnershipJson(
+    JSON.stringify({
+      tid_param: 0,
+      max_threads: 4,
+      regions: [{ name: "a", kind: "atomic_only", base_param: 0, size: 16 }],
+    }),
+  );
+  assert.equal(badSameTid.ok, false);
+
+  // Positive: worker(hdr: i32, tid: i32) reads shared_ro at hdr+0, atomic RMW at hdr+16, and forwards hdr+tid verbatim to helper
+  const goodMod = decodeWasmModule(
+    Uint8Array.from(
+      buildSharedWasm({
+        types: [{ params: [0x7f, 0x7f], results: [0x7f] }],
+        funcTypes: [0, 0],
+        bodies: [
+          // func 0 (worker): read hdr+0, call helper(hdr, tid), return sum
+          [
+            0x20, 0x00, 0x28, 0x02, 0x00, // i32.load [hdr + 0]
+            0x20, 0x00, 0x20, 0x01, 0x10, 0x01, // call helper(hdr, tid)
+            0x6a, // i32.add
+          ],
+          // func 1 (helper): i32.atomic.rmw.add [hdr + 16], 1
+          [
+            0x20, 0x00, 0x41, 16, 0x6a, // hdr + 16
+            0x41, 1,
+            0xfe, 0x1e, 0x02, 0x00, // i32.atomic.rmw.add align=4 offset=0
+          ],
+        ],
+      }),
+    ),
+    { threads: true },
+  );
+  assert.equal(goodMod.ok, true);
+  if (!goodMod.ok) return;
+  const goodRes = verifyWasmThreadsOwnership(goodMod.module, parsedOk.spec, WASM32_THREADS_PROFILE);
+  assert.equal(goodRes.ok, true, goodRes.ok ? "" : goodRes.message);
+  if (goodRes.ok) {
+    assert.ok(
+      goodRes.assumptions.some((a) => a.includes("base_param 0") && a.includes("hdr_atomics")),
+      "dynamic base_param regions must record explicit host assumptions",
+    );
+  }
+
+  // Negative 1: mutating base_param with local.set fails closed
+  const mutMod = decodeWasmModule(
+    Uint8Array.from(
+      buildSharedWasm({
+        types: [{ params: [0x7f, 0x7f], results: [0x7f] }],
+        funcTypes: [0],
+        bodies: [[0x41, 0x00, 0x21, 0x00, 0x41, 0x00]],
+      }),
+    ),
+    { threads: true },
+  );
+  assert.equal(mutMod.ok, true);
+  if (mutMod.ok) {
+    const r = verifyWasmThreadsOwnership(mutMod.module, parsedOk.spec, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.code, "ownership-violation");
+  }
+
+  // Negative 2: non-atomic load on dynamic atomic_only region fails closed
+  const nonAtomicMod = decodeWasmModule(
+    Uint8Array.from(
+      buildSharedWasm({
+        types: [{ params: [0x7f, 0x7f], results: [0x7f] }],
+        funcTypes: [0],
+        bodies: [[0x20, 0x00, 0x28, 0x02, 16]], // i32.load offset=16
+      }),
+    ),
+    { threads: true },
+  );
+  assert.equal(nonAtomicMod.ok, true);
+  if (nonAtomicMod.ok) {
+    const r = verifyWasmThreadsOwnership(nonAtomicMod.module, parsedOk.spec, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.code, "ownership-violation");
+  }
+
+  // Negative 3: write to dynamic shared_ro region fails closed
+  const writeRoMod = decodeWasmModule(
+    Uint8Array.from(
+      buildSharedWasm({
+        types: [{ params: [0x7f, 0x7f], results: [0x7f] }],
+        funcTypes: [0],
+        bodies: [[0x20, 0x00, 0x41, 1, 0x36, 0x02, 0x00, 0x41, 0x00]],
+      }),
+    ),
+    { threads: true },
+  );
+  assert.equal(writeRoMod.ok, true);
+  if (writeRoMod.ok) {
+    const r = verifyWasmThreadsOwnership(writeRoMod.module, parsedOk.spec, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.code, "ownership-violation");
+  }
+
+  // Negative 4: out-of-bounds offset past dynamic region size fails closed
+  const oobMod = decodeWasmModule(
+    Uint8Array.from(
+      buildSharedWasm({
+        types: [{ params: [0x7f, 0x7f], results: [0x7f] }],
+        funcTypes: [0],
+        bodies: [[0x20, 0x00, 0xfe, 0x10, 0x02, 32]], // i32.atomic.load [hdr + 32] (past [16, 32))
+      }),
+    ),
+    { threads: true },
+  );
+  assert.equal(oobMod.ok, true);
+  if (oobMod.ok) {
+    const r = verifyWasmThreadsOwnership(oobMod.module, parsedOk.spec, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.code, "ownership-violation");
+  }
+
+  // Negative 5: call passing hdr+4 instead of verbatim hdr fails closed
+  const badCallMod = decodeWasmModule(
+    Uint8Array.from(
+      buildSharedWasm({
+        types: [{ params: [0x7f, 0x7f], results: [0x7f] }],
+        funcTypes: [0, 0],
+        bodies: [
+          [0x20, 0x00, 0x41, 4, 0x6a, 0x20, 0x01, 0x10, 0x01],
+          [0x41, 0x00],
+        ],
+      }),
+    ),
+    { threads: true },
+  );
+  assert.equal(badCallMod.ok, true);
+  if (badCallMod.ok) {
+    const r = verifyWasmThreadsOwnership(badCallMod.module, parsedOk.spec, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.code, "ownership-violation");
+  }
+
+  // Negative 6: overlapping regions sharing the same base_param fail closed
+  const overlapSpec: WasmOwnershipSpec = {
+    tidParam: 1,
+    maxThreads: 4,
+    regions: [
+      { name: "a", kind: "shared_ro", baseParam: 0, base: 0, size: 16 },
+      { name: "b", kind: "atomic_only", baseParam: 0, base: 8, size: 16 },
+    ],
+  };
+  const rOverlap = verifyWasmThreadsOwnership(goodMod.module, overlapSpec, WASM32_THREADS_PROFILE);
+  assert.equal(rOverlap.ok, false);
+  if (!rOverlap.ok) assert.equal(rOverlap.code, "invalid-ownership-spec");
+
+  // Finding 2 regression: dynamic thread_private region MUST emit explicit shared-base-across-all-workers premise
+  const dynPrivParsed = parseWasmOwnershipJson(
+    JSON.stringify({
+      schema: "zerolang-wasm-ownership-v1",
+      tid_param: 1,
+      max_threads: 4,
+      regions: [{ name: "dyn_priv", kind: "thread_private", base_param: 0, base: 0, size: 64, stride: 16 }],
+    }),
+  );
+  assert.equal(dynPrivParsed.ok, true);
+  if (!dynPrivParsed.ok) return;
+  // Worker(base: i32, tid: i32) -> i32: *(u32*)(base + tid * 16) = 7; return *(u32*)(base + tid * 16)
+  const dynPrivGoodMod = decodeWasmModule(
+    Uint8Array.from(
+      buildSharedWasm({
+        types: [{ params: [0x7f, 0x7f], results: [0x7f] }],
+        funcTypes: [0],
+        bodies: [
+          [
+            0x20, 0x00, 0x20, 0x01, 0x41, 16, 0x6c, 0x6a, // base + tid * 16
+            0x41, 7,
+            0x36, 0x02, 0x00, // i32.store
+            0x20, 0x00, 0x20, 0x01, 0x41, 16, 0x6c, 0x6a,
+            0x28, 0x02, 0x00, // i32.load
+          ],
+        ],
+      }),
+    ),
+    { threads: true },
+  );
+  assert.equal(dynPrivGoodMod.ok, true);
+  if (dynPrivGoodMod.ok) {
+    const rPriv = verifyWasmThreadsOwnership(dynPrivGoodMod.module, dynPrivParsed.spec, WASM32_THREADS_PROFILE);
+    assert.equal(rPriv.ok, true, rPriv.ok ? "" : rPriv.message);
+    if (rPriv.ok) {
+      assert.ok(
+        rPriv.assumptions.some((a) => a.includes("identical shared base_param 0") && a.includes("all concurrent workers")),
+        "dynamic base_param certificate MUST require all concurrent workers to share the identical base_param value",
+      );
+      assert.ok(
+        rPriv.assumptions.some((a) => a.includes("dyn_priv") && a.includes("disjoint per-thread slices of stride 16")),
+        "dynamic thread_private certificate MUST state per-thread slice disjointness under the shared base",
+      );
+    }
+  }
+  // Negative: out-of-stride write (offset 16 in stride 16) fails closed
+  const dynPrivOobMod = decodeWasmModule(
+    Uint8Array.from(
+      buildSharedWasm({
+        types: [{ params: [0x7f, 0x7f], results: [0x7f] }],
+        funcTypes: [0],
+        bodies: [
+          [
+            0x20, 0x00, 0x20, 0x01, 0x41, 16, 0x6c, 0x6a,
+            0x41, 7,
+            0x36, 0x02, 16, // offset=16 escapes stride 16!
+            0x41, 0,
+          ],
+        ],
+      }),
+    ),
+    { threads: true },
+  );
+  assert.equal(dynPrivOobMod.ok, true);
+  if (dynPrivOobMod.ok) {
+    const rOob = verifyWasmThreadsOwnership(dynPrivOobMod.module, dynPrivParsed.spec, WASM32_THREADS_PROFILE);
+    assert.equal(rOob.ok, false);
+    if (!rOob.ok) assert.equal(rOob.code, "ownership-violation");
   }
 });
