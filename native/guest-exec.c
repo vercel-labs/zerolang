@@ -3005,6 +3005,10 @@ typedef struct {
   /* Each call a re-entrant run made, in order, and how many there were. */
   int calls_done;
   uint64_t call_results[MAX_CALLS];
+  /* Final architectural GPR snapshot captured at `guest_trap_on_return` (single-call and per-call). */
+  int have_final_regs;
+  uint64_t final_regs[NGREGS];
+  uint64_t call_final_regs[MAX_CALLS][NGREGS];
   int have_pipe_out;
   int have_vectors;
   uint8_t vectors[16][16];
@@ -4315,7 +4319,14 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           }
           st->returned = 1;
           st->result = guest_reg_ret(&regs);
+          /* Capture the full architectural GPR state at the single return breakpoint so
+           * callers can read secondary return registers in O(1) without single-step tracing.
+           * Precedent: System V AMD64 ABI / ARM AAPCS64 multi-register returns and GDB/LLDB
+           * finish-breakpoint register snapshots via ptrace(PTRACE_GETREGS/PTRACE_GETREGSET). */
+          guest_regs_from_ptrace(&regs, st->final_regs);
+          st->have_final_regs = 1;
           st->call_results[st->calls_done] = st->result;
+          memcpy(st->call_final_regs[st->calls_done], st->final_regs, sizeof st->final_regs);
           st->calls_done += 1;
           /* A run that makes several calls re-enters the leaf here, in the same process and
            * with the same page table, so descriptor and futex state carries between calls. The
@@ -8517,6 +8528,12 @@ int main(int argc, char **argv) {
   }
   out_addf(&b, ",\"result\":\"0x%llx\",\"resultDec\":\"%lld\"", (unsigned long long)st.result,
            (long long)(int64_t)st.result);
+  if (st.outcome == OUT_RETURNED && st.have_final_regs) {
+    out_addf(&b, ",\"registers\":{");
+    for (int i = 0; i < NGREGS; i++) out_reg(&b, REG_NAMES[i], st.final_regs[i]);
+    b.n -= 1;
+    out_addf(&b, "}");
+  }
   if (st.have_pipe_out) {
     out_addf(&b, ",\"pipeOut\":\"");
     for (uint64_t i = 0; i < st.pipe_out.len; i++) out_addf(&b, "%02x", st.pipe_out.data[i]);
@@ -8534,6 +8551,14 @@ int main(int argc, char **argv) {
     for (int i = 0; i < ncalls; i++) {
       if (i != 0) out_addf(&b, ",");
       out_addf(&b, "\"0x%llx\"", (unsigned long long)st.call_results[i]);
+    }
+    out_addf(&b, "],\"callRegisters\":[");
+    for (int i = 0; i < ncalls; i++) {
+      if (i != 0) out_addf(&b, ",");
+      out_addf(&b, "{");
+      for (int r = 0; r < NGREGS; r++) out_reg(&b, REG_NAMES[r], st.call_final_regs[i][r]);
+      b.n -= 1;
+      out_addf(&b, "}");
     }
     out_addf(&b, "]");
   }
