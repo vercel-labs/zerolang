@@ -1123,10 +1123,8 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     }
   }
 
-  const effectiveLayout: ElfLayout = options.layout ?? "envelope";
   let allowedSyscallsByRange: Map<string, AllowedRangeSyscalls> | null = null;
   if (
-    effectiveLayout === "standalone" &&
     elfResult !== null &&
     elfResult.ok === true &&
     project.file.allowed_syscalls !== undefined &&

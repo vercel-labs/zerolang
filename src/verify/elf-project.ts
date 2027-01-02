@@ -40,8 +40,10 @@ import {
 import {
   RUN_ELF_DEFAULT_CEILING_ARM64,
   RUN_ELF_DEFAULT_CEILING_X64,
+  closedAllowlistForGrant,
   isPermanentlyForbiddenSyscall,
   lookupSyscallCatalog,
+  type OperatorGrantId,
 } from "./syscall-catalog.ts";
 import { MAX_ALLOWED_SYSCALLS, validateAllowedSyscalls } from "./syscalls.ts";
 
@@ -282,6 +284,7 @@ export type StandaloneElfVerifyOptions = {
   target?: string | null;
   profile?: string | null;
   allowSyscalls?: string | null;
+  operatorGrants?: readonly OperatorGrantId[];
   maxBssBytes?: number;
   maxImageBytes?: number;
   cet?: ElfCetPolicy;
@@ -479,6 +482,7 @@ export function deriveStandaloneElfRanges(
 export function parseStandaloneAllowSyscalls(
   spec: string | null | undefined,
   archId: string,
+  operatorGrants?: readonly OperatorGrantId[],
 ): { ok: true; syscalls: string[] } | { ok: false; message: string } {
   if (spec === null || spec === undefined) {
     return { ok: true, syscalls: [] };
@@ -503,6 +507,17 @@ export function parseStandaloneAllowSyscalls(
   }
   const ceilingSet = new Set<string>();
   for (let i = 0; i < ceiling.length; i++) ceilingSet.add(ceiling[i] as string);
+  if (operatorGrants !== undefined && operatorGrants.length > 0) {
+    for (let g = 0; g < operatorGrants.length; g++) {
+      const granted = closedAllowlistForGrant(operatorGrants[g]!);
+      for (let j = 0; j < granted.length; j++) {
+        const name = granted[j]!;
+        if (!isPermanentlyForbiddenSyscall(name)) {
+          ceilingSet.add(name);
+        }
+      }
+    }
+  }
   const out: string[] = [];
   for (let i = 0; i < parts.length; i++) {
     const name = (parts[i] as string).trim();
@@ -570,7 +585,7 @@ export function verifyStandaloneElf(
     elfProfile = resolved;
   }
 
-  const parsedSyscalls = parseStandaloneAllowSyscalls(options.allowSyscalls, arch.id);
+  const parsedSyscalls = parseStandaloneAllowSyscalls(options.allowSyscalls, arch.id, options.operatorGrants);
   if (parsedSyscalls.ok === false) {
     return { status: "usage", message: parsedSyscalls.message };
   }

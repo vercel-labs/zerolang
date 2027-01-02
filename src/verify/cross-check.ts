@@ -209,7 +209,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
       "vshufps", "vshufpd", "vblendps", "vblendpd", "vblendvps", "vblendvpd", "vpblendd",
       "vroundps", "vroundpd", "vroundss", "vroundsd",
       "vbroadcastss", "vbroadcastsd", "vbroadcastf128",
-      "vpermilps", "vpermilpd", "vperm2f128", "vpermq", "vpermpd",
+      "vpermilps", "vpermilpd", "vperm2f128", "vpermpd",
       "vinsertf128", "vextractf128",
     ],
   },

@@ -195,23 +195,23 @@ export function insnTransferNameForArch(arch: ArchDescriptor, insn: DecodedInsn)
 
 const X64_LINT_MNEMONICS: readonly string[] = [
   // Scalar integer and system.
-  "add", "and", "bswap", "bsf", "bsr", "bt", "bts", "btr", "call", "cdq", "cqo", "cwd",
-  "clc", "cld", "cmc", "cpuid", "cmp", "dec", "div", "endbr64", "idiv", "imul", "inc", "jmp", "lea",
+  "add", "and", "bswap", "bsf", "bsr", "bt", "bts", "btr", "call", "cbw", "cdq", "cdqe", "cqo", "cwd", "cwde",
+  "clc", "cld", "cmc", "cmpxchg", "cpuid", "cmp", "dec", "div", "endbr64", "idiv", "imul", "inc", "jmp", "lea",
   "lock", "mov", "movabs", "movsx", "movsxd", "movzx", "mul", "neg", "nop", "not",
   "or", "pop", "popcnt", "push", "rep", "repe", "repne", "ret", "rol", "ror",
-  "sal", "sar", "shl", "shr", "std", "stc", "sub", "syscall", "test", "tzcnt",
-  "xchg", "xgetbv", "xor",
-  // SSE and SSE2.
-  "addps", "addsd", "addss", "andnpd", "andnps", "andpd", "andps", "cmpps", "cmpsd", "cmpss",
-  "comisd", "comiss", "cvtdq2pd", "cvtdq2ps", "cvtpd2dq", "cvtps2dq", "cvtps2pd", "cvtsd2si", "cvtsd2ss", "cvtsi2sd", "cvtsi2ss",
-  "cvtss2sd", "cvtss2si", "cvttpd2dq", "cvttps2dq", "cvttsd2si", "cvttss2si", "divps", "divsd", "divss",
-  "maxps", "maxsd", "maxss", "minps", "minsd", "minss", "movapd", "movaps", "movd", "movdqa",
-  "movdqu", "movhlps", "movhpd", "movhps", "movlhps", "movlpd", "movlps", "movmskps", "movq",
+  "sal", "sar", "shl", "shld", "shr", "shrd", "std", "stc", "sub", "syscall", "test", "tzcnt",
+  "xadd", "xchg", "xgetbv", "xor",
+  // SSE and SSE2 (plus SSE4.1 phminposuw).
+  "addpd", "addps", "addsd", "addss", "andnpd", "andnps", "andpd", "andps", "cmppd", "cmpps", "cmpsd", "cmpss",
+  "comisd", "comiss", "cvtdq2pd", "cvtdq2ps", "cvtpd2dq", "cvtpd2ps", "cvtps2dq", "cvtps2pd", "cvtsd2si", "cvtsd2ss", "cvtsi2sd", "cvtsi2ss",
+  "cvtss2sd", "cvtss2si", "cvttpd2dq", "cvttps2dq", "cvttsd2si", "cvttss2si", "divpd", "divps", "divsd", "divss",
+  "maxpd", "maxps", "maxsd", "maxss", "minpd", "minps", "minsd", "minss", "movapd", "movaps", "movd", "movdqa",
+  "movdqu", "movhlps", "movhpd", "movhps", "movlhps", "movlpd", "movlps", "movmskpd", "movmskps", "movq",
   "movsd", "movss", "movupd", "movups",
-  "mulps", "mulsd", "mulss", "orpd", "orps", "packsswb", "packssdw", "packuswb",
+  "mulpd", "mulps", "mulsd", "mulss", "orpd", "orps", "packsswb", "packssdw", "packuswb",
   "paddb", "paddw", "paddd", "paddq", "paddusb", "paddusw", "paddsb", "paddsw",
   "pand", "pandn", "pavgb", "pavgw", "pblendvb", "pblendw", "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpgtb", "pcmpgtw", "pcmpgtd",
-  "pextrb", "pextrd", "pextrq", "pextrw", "pinsrb", "pinsrd", "pinsrq",
+  "pextrb", "pextrd", "pextrq", "pextrw", "phminposuw", "pinsrb", "pinsrd", "pinsrq", "pinsrw",
   "pmaddwd", "pminub", "pmaxub", "pminsw", "pmaxsw", "pmulhrsw", "pmulhuw", "pmulhw", "pmullw", "pmuludq", "pmovmskb", "por", "psadbw",
   "pshufb", "pshufd", "pshuflw", "pshufhw",
   "psllw", "pslld", "psllq", "pslldq", "psrlw", "psrld", "psrlq", "psrldq", "psraw", "psrad",
@@ -254,7 +254,7 @@ const X64_LINT_MNEMONICS: readonly string[] = [
   "vpsraw", "vpsrad", "vpslldq", "vpsrldq",
   "vpsllvd", "vpsllvq", "vpsrlvd", "vpsrlvq", "vpsravd",
   "vzeroupper",
-  "andn", "bzhi", "bextr", "blsr", "blsmsk", "blsi", "shlx", "tzcnt", "lzcnt",
+  "andn", "bzhi", "bextr", "blsr", "blsmsk", "blsi", "shlx", "shrx", "sarx", "mulx", "rorx", "tzcnt", "lzcnt",
   "kmovb", "kmovw", "kmovd", "kmovq", "kortestb", "kortestw", "kortestd", "kortestq",
   "korb", "korw", "kord", "korq", "kandb", "kandw", "kandd", "kandq",
   "kandnb", "kandnw", "kandnd", "kandnq", "kxorb", "kxorw", "kxord", "kxorq",
@@ -405,6 +405,11 @@ const ARM64_LINT_MNEMONICS: readonly string[] = [
   "tbl", "tbx", "cnt", "dup", "ins", "umov", "smov", "fmov", "ext",
   "uzp1", "uzp2", "zip1", "zip2", "trn1", "trn2",
   "ld1", "st1", "ld1r",
+  // ARMv8-A hardware CRC32 and Cryptographic extensions (`+crc32`, `+aes`, `+pmull`, `+sha1`, `+sha256`)
+  "crc32b", "crc32h", "crc32w", "crc32x", "crc32cb", "crc32ch", "crc32cw", "crc32cx",
+  "aese", "aesd", "aesmc", "aesimc", "pmull", "pmull2",
+  "sha1c", "sha1p", "sha1m", "sha1h", "sha1su0", "sha1su1",
+  "sha256h", "sha256h2", "sha256su0", "sha256su1",
 ];
 
 const ARM64_CONDITIONS: readonly string[] = [
