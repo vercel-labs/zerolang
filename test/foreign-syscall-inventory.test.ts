@@ -324,7 +324,11 @@ test("LIBC_WRAPPER_SYSCALLS audit: expanded glibc/musl wrappers map only to cano
   assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("readdir"), ["getdents64"]);
   assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("clock_gettime"), ["clock_gettime"]);
   assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("getrandom"), ["getrandom"]);
+  assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("epoll_create"), ["epoll_create", "epoll_create1"]);
+  assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("epoll_wait"), ["epoll_wait", "epoll_pwait"]);
   assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("epoll_pwait"), ["epoll_pwait"]);
+  assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("eventfd"), ["eventfd", "eventfd2"]);
+  assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("signalfd"), ["signalfd", "signalfd4"]);
   assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("pthread_mutex_lock"), ["futex"]);
   assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("malloc"), ["brk", "mmap"]);
   assert.deepEqual(LIBC_WRAPPER_SYSCALLS.get("creat"), ["creat"]);
@@ -516,13 +520,22 @@ function buildSyntheticPltElf(opts: {
 test("x86-64 and AArch64 PLT parity: resolves expanded glibc wrappers and flags newly covered forbidden wrappers", () => {
   const x64Elf = buildSyntheticPltElf({
     machine: 62,
-    imports: ["clock_gettime@GLIBC_2.17", "__openat_2", "epoll_pwait", "waitpid", "unshare", "custom_app_fn"],
+    imports: ["clock_gettime@GLIBC_2.17", "__openat_2", "epoll_create", "epoll_wait", "waitpid", "unshare", "custom_app_fn"],
   });
   const x64Rep = buildForeignSyscallInventory(x64Elf);
   assert.equal(x64Rep.ok, true);
   if (!x64Rep.ok) return;
-  assert.equal(x64Rep.plt_call_count, 6);
-  assert.deepEqual(x64Rep.conditional_syscalls, ["clock_gettime", "epoll_pwait", "openat", "unshare", "wait4"]);
+  assert.equal(x64Rep.plt_call_count, 7);
+  assert.deepEqual(x64Rep.conditional_syscalls, [
+    "clock_gettime",
+    "epoll_create",
+    "epoll_create1",
+    "epoll_pwait",
+    "epoll_wait",
+    "openat",
+    "unshare",
+    "wait4",
+  ]);
   assert.deepEqual(x64Rep.forbidden_candidates, ["unshare", "wait4"]);
   const customSym = x64Rep.imported_symbols.find((s) => s.symbol === "custom_app_fn");
   assert.deepEqual(customSym?.implied_syscalls, []);
