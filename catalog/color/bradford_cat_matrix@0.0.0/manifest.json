@@ -335,10 +335,12 @@
       "files": {
         "intent.md": "sha256:607c3921382d508423d0bb0a7b1a4e42c352d0fe0df3ec93b9b93e3ba50cc047",
         "wasm32/code.hex": "sha256:2d9eab296f6e70126e19b01011ff1e5c1f0f2ab22e9106d74c517e5dce581c43",
+        "wasm32/spec.json": "sha256:257e7574d3038e29f3b19e071c85233c0fc38bc2028e9535837db1a1b9cd69d9",
         "wasm32/tests/public.json": "sha256:15a75b48f70d6549bfc3e0e2e03e41620469d8a419d3147f64d3704f0c35a335"
       },
-      "bundle_digest": "sha256:88f61df9fa5c48984e133ad33904fdca8ea38d3dcf3ac8d4f8e3274eb2ca2bc7",
-      "tests_digest": "sha256:1a459290c42013e22993ef4efad7b779c7e87da49a317fad76e9e3598af266a7"
+      "bundle_digest": "sha256:6d39aae01a6db128c6f93c93070f9bdb9a0387ff27a89f7aa96373495455231a",
+      "tests_digest": "sha256:1a459290c42013e22993ef4efad7b779c7e87da49a317fad76e9e3598af266a7",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): status in {0, -1} and bit-exact 288-bit IEEE-754 f32 ICC.1 Annex E.3 Bradford CAT matrix witnesses via load_u64/load_u8 (D65->D50 PCS & D65->D65 identity; 0 loops)."
     }
   }
 }

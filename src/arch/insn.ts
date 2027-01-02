@@ -114,6 +114,8 @@ export type DecodedInsn = {
   evexMask?: number;
   /** True when an EVEX instruction carries zeroing masking (`{z}`, P2.7 == 1). */
   evexZeroing?: boolean;
+  /** True when an EVEX instruction carries an embedded memory broadcast (`EVEX.b = 1` with `mod !== 3`, `{1toN}`). */
+  evexBroadcast?: boolean;
   /** Ordered AArch64 NEON operand vector arrangements (`["8h", "8b", "8b"]`, `["4s", "16b", "16b"]`, etc.) when decoded. */
   vecArrangements?: readonly string[];
 };

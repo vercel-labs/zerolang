@@ -138,6 +138,9 @@ function slotText(slot: FrameSlot, arch: ArchDescriptor = DEFAULT_ARCH): string 
   if (slot.kind === "savedReg") {
     return "saved " + archRegName64(arch, slot.origReg);
   }
+  if (slot.kind === "savedSimd") {
+    return "saved " + slot.simdReg;
+  }
   if (slot.kind === "spill") {
     return "spill " + valueText(slot.value);
   }

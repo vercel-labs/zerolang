@@ -171,7 +171,16 @@ function registersCompatibleWithLlvm(mine: DecodedInsn, outside: Arm64OutsideIns
     llvmRegs.push("x30", "sp");
   } else if (normMnem === "xpaclri") {
     llvmRegs.push("x30");
-  } else if (normMnem !== "bti" && normMnem !== "dmb" && normMnem !== "dsb" && normMnem !== "isb") {
+  } else if (
+    normMnem !== "bti" &&
+    normMnem !== "dmb" &&
+    normMnem !== "dsb" &&
+    normMnem !== "isb" &&
+    normMnem !== "ssbb" &&
+    normMnem !== "pssbb" &&
+    normMnem !== "dfb" &&
+    normMnem !== "clrex"
+  ) {
     // Expand LLVM vector register range syntax `{ v0.16b - v3.16b }` if present.
     const expanded = normOps.replace(
       /v(\d+)\.[0-9a-z]+\s*-\s*v(\d+)\.[0-9a-z]+/gi,

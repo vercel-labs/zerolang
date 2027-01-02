@@ -9,9 +9,12 @@ import { validateContract } from "../src/catalog/schema.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import {
   MAX_ALIGN,
+  alignedStackAccessAlign,
   andMaskRounding,
   effectiveMemAlign,
   gcdAlign,
+  isPow2Align,
+  isValidTestAlignMask,
   pow2AlignOfConst,
   stackAccessAlign,
 } from "../src/verify/align.ts";
@@ -88,19 +91,38 @@ test("cond.ts normalizes and negates x86-64 and AArch64 branch predicates", () =
 });
 
 test("align.ts guards 32-bit shift overflow on large masks and preserves tight power-of-two rounding", () => {
-  assert.equal(MAX_ALIGN, 64);
+  assert.equal(MAX_ALIGN, 4096);
   assert.equal(gcdAlign(64, 48), 16);
-  assert.equal(gcdAlign(64, 0), 64);
-  assert.equal(pow2AlignOfConst(0), 64);
+  assert.equal(gcdAlign(4096, 0), 4096);
+  assert.equal(gcdAlign(4096, 128), 128);
+  assert.equal(pow2AlignOfConst(0), 4096);
   assert.equal(pow2AlignOfConst(32), 32);
+  assert.equal(pow2AlignOfConst(256), 256);
+  assert.equal(pow2AlignOfConst(4096), 4096);
   assert.equal(pow2AlignOfConst(24), 8);
 
-  const left = { lo: 33, hi: 1000, maxMinusLen: 0, align: 1 };
-  for (const align of [2, 4, 8, 16, 32, 64]) {
+  assert.equal(isPow2Align(2), true);
+  assert.equal(isPow2Align(128), true);
+  assert.equal(isPow2Align(4096), true);
+  assert.equal(isPow2Align(8192), false);
+  assert.equal(isPow2Align(1), false);
+  assert.equal(isPow2Align(48), false);
+
+  assert.equal(isValidTestAlignMask(15, 64), true);
+  assert.equal(isValidTestAlignMask(4095, 64), true);
+  assert.equal(isValidTestAlignMask(4095, 32), true);
+  assert.equal(isValidTestAlignMask(4095, 16), true);
+  assert.equal(isValidTestAlignMask(255, 8), true);
+  assert.equal(isValidTestAlignMask(511, 8), false);
+  assert.equal(isValidTestAlignMask(4096, 64), false);
+  assert.equal(isValidTestAlignMask(14, 64), false);
+
+  const left = { lo: 5000, hi: 10000, maxMinusLen: 0, align: 1 };
+  for (const align of [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096]) {
     const out = andMaskRounding(left, -align, MAX_TRACKED);
     assert.equal(out.align, align, `align=${align}`);
-    assert.equal(out.lo, Math.max(0, 33 - (align - 1)), `lo for align=${align}`);
-    assert.equal(out.hi, 1000);
+    assert.equal(out.lo, Math.max(0, 5000 - (align - 1)), `lo for align=${align}`);
+    assert.equal(out.hi, 10000);
     assert.equal(out.minMinusLen, null);
     assert.equal(out.maxMinusLen, 0);
     assert.equal(out.invalidateWalks, true);
@@ -109,10 +131,10 @@ test("align.ts guards 32-bit shift overflow on large masks and preserves tight p
   // Regression: tz = 31 (-2^31) and tz = 32 (-2^32) must NEVER overflow 1 << tz into a bogus lower bound.
   const tz31 = andMaskRounding(left, -2147483648, MAX_TRACKED);
   assert.equal(tz31.lo, 0);
-  assert.equal(tz31.align, 64);
+  assert.equal(tz31.align, 4096);
   const tz32 = andMaskRounding(left, -4294967296, MAX_TRACKED);
   assert.equal(tz32.lo, 0);
-  assert.equal(tz32.align, 64);
+  assert.equal(tz32.align, 4096);
   const nonSafe = andMaskRounding(left, Number.MAX_SAFE_INTEGER + 100, MAX_TRACKED);
   assert.equal(nonSafe.lo, 0);
   assert.equal(nonSafe.align, 1);
@@ -129,6 +151,11 @@ test("align.ts guards 32-bit shift overflow on large masks and preserves tight p
   assert.equal(stackAccessAlign("mod16_8", 8, 0), 16);
   assert.equal(stackAccessAlign("mod16_8", 0, 0), 8);
   assert.equal(stackAccessAlign("mod8_any", 8, 0), 8);
+  assert.equal(alignedStackAccessAlign(32, 32, 0), 32);
+  assert.equal(alignedStackAccessAlign(32, 32, 16), 16);
+  assert.equal(alignedStackAccessAlign(64, 64, 0), 64);
+  assert.equal(alignedStackAccessAlign(64, 64, 32), 32);
+  assert.equal(alignedStackAccessAlign(64, 40, 0), 8);
 });
 
 test("domain.ts width-scoped nonZeroWidth obeys lattice order, join, and equality", () => {

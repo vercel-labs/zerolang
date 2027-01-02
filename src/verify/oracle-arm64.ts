@@ -379,6 +379,16 @@ const BARRIER_OPTS: readonly string[] = [
   "#0xc", "ld", "st", "sy",
 ];
 
+const PRFOP_NAMES: readonly string[] = [
+  "pldl1keep", "pldl1strm", "pldl2keep", "pldl2strm", "pldl3keep", "pldl3strm", "pldslckeep", "pldslcstrm",
+  "plil1keep", "plil1strm", "plil2keep", "plil2strm", "plil3keep", "plil3strm", "plislckeep", "plislcstrm",
+  "pstl1keep", "pstl1strm", "pstl2keep", "pstl2strm", "pstl3keep", "pstl3strm", "pstslckeep", "pstslcstrm",
+];
+
+function formatPrfop(rt: number): string {
+  return rt < PRFOP_NAMES.length ? (PRFOP_NAMES[rt] as string) : "#" + String(rt);
+}
+
 function formatSysreg(op0: number, op1: number, crn: number, crm: number, op2: number): string {
   const key = ((op0 & 3) << 14) | ((op1 & 7) << 11) | ((crn & 15) << 7) | ((crm & 15) << 3) | (op2 & 7);
   if (key === 0xd820) return "ctr_el0";
@@ -415,7 +425,13 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
   if (kind === "barrier") {
     const op2 = (word >>> 5) & 7;
     const crm = (word >>> 8) & 15;
-    if (op2 === 4) return okInsn(bytes, offset, "dsb", BARRIER_OPTS[crm] as string);
+    if (op2 === 2) return okInsn(bytes, offset, "clrex", crm === 15 ? "" : "#0x" + crm.toString(16));
+    if (op2 === 4) {
+      if (crm === 0) return okInsn(bytes, offset, "ssbb", "");
+      if (crm === 4) return okInsn(bytes, offset, "pssbb", "");
+      if (crm === 12) return okInsn(bytes, offset, "dfb", "");
+      return okInsn(bytes, offset, "dsb", BARRIER_OPTS[crm] as string);
+    }
     if (op2 === 5) return okInsn(bytes, offset, "dmb", BARRIER_OPTS[crm] as string);
     if (op2 === 6) return okInsn(bytes, offset, "isb", crm === 15 ? "" : "#0x" + crm.toString(16));
     return failAt(bytes, offset, "unallocated barrier op2");
@@ -657,7 +673,7 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
     const v = (word >>> 26) & 1;
     const target = offset + sext((word >>> 5) & 0x7ffff, 19) * 4;
     if (v === 0) {
-      if (opc === 3) return failAt(bytes, offset, "prfm literal refused");
+      if (opc === 3) return okInsn(bytes, offset, "prfm", formatPrfop(rd) + ", " + hexSigned(target));
       const mnem = opc === 2 ? "ldrsw" : "ldr";
       return okInsn(bytes, offset, mnem, gpr(rd, opc !== 0, false) + ", " + hexSigned(target));
     }
@@ -673,8 +689,9 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
     const isLoad = ((word >>> 22) & 1) === 1;
     const imm7 = (word >>> 15) & 0x7f;
     const rt2 = (word >>> 10) & 31;
-    if (mode !== 1 && mode !== 2 && mode !== 3) return failAt(bytes, offset, "unsupported pair mode");
-    if (opc === 3 || (v === 0 && opc === 1 && !isLoad)) return failAt(bytes, offset, "invalid pair opc");
+    if (mode !== 0 && mode !== 1 && mode !== 2 && mode !== 3) return failAt(bytes, offset, "unsupported pair mode");
+    const nonTemporal = mode === 0;
+    if (opc === 3 || (v === 0 && opc === 1 && (nonTemporal || !isLoad))) return failAt(bytes, offset, "invalid pair opc");
     if (isLoad && rd === rt2) return failAt(bytes, offset, "ldp identical target registers");
     const wback = mode === 1 || mode === 3;
     if (v === 0 && wback && rn !== 31 && (rd === rn || rt2 === rn)) {
@@ -689,13 +706,13 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
       const is64 = opc !== 0;
       t1 = gpr(rd, is64, false);
       t2 = gpr(rt2, is64, false);
-      mnem = opc === 1 ? "ldpsw" : isLoad ? "ldp" : "stp";
+      mnem = nonTemporal ? (isLoad ? "ldnp" : "stnp") : opc === 1 ? "ldpsw" : isLoad ? "ldp" : "stp";
     } else {
       scale = opc === 0 ? 4 : opc === 1 ? 8 : 16;
       const tag = opc === 0 ? "s" : opc === 1 ? "d" : "q";
       t1 = fpReg(rd, tag);
       t2 = fpReg(rt2, tag);
-      mnem = isLoad ? "ldp" : "stp";
+      mnem = nonTemporal ? (isLoad ? "ldnp" : "stnp") : isLoad ? "ldp" : "stp";
     }
     const base = gpr(rn, true, true);
     const disp = sext(imm7, 7) * scale;
@@ -707,7 +724,16 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
   }
 
   if (kind === "ldst_uimm") {
-    const info = singleMemInfo((word >>> 30) & 3, (word >>> 26) & 1, (word >>> 22) & 3, rd, false);
+    const size = (word >>> 30) & 3;
+    const v = (word >>> 26) & 1;
+    const opc = (word >>> 22) & 3;
+    if (size === 3 && v === 0 && opc === 2) {
+      const disp = ((word >>> 10) & 0xfff) * 8;
+      const base = gpr(rn, true, true);
+      const addr = disp === 0 ? "[" + base + "]" : "[" + base + ", #" + hexSigned(disp) + "]";
+      return okInsn(bytes, offset, "prfm", formatPrfop(rd) + ", " + addr);
+    }
+    const info = singleMemInfo(size, v, opc, rd, false);
     if (info === null) return failAt(bytes, offset, "invalid unsigned-immediate load/store");
     const disp = ((word >>> 10) & 0xfff) * info.scale;
     const base = gpr(rn, true, true);
@@ -718,8 +744,16 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
   if (kind === "ldst_imm9") {
     const mode = (word >>> 10) & 3;
     if (mode === 2) return failAt(bytes, offset, "unprivileged load/store refused");
+    const size = (word >>> 30) & 3;
     const v = (word >>> 26) & 1;
-    const info = singleMemInfo((word >>> 30) & 3, v, (word >>> 22) & 3, rd, mode === 0);
+    const opc = (word >>> 22) & 3;
+    if (mode === 0 && size === 3 && v === 0 && opc === 2) {
+      const simm9 = sext((word >>> 12) & 0x1ff, 9);
+      const base = gpr(rn, true, true);
+      const addr = simm9 === 0 ? "[" + base + "]" : "[" + base + ", #" + hexSigned(simm9) + "]";
+      return okInsn(bytes, offset, "prfum", formatPrfop(rd) + ", " + addr);
+    }
+    const info = singleMemInfo(size, v, opc, rd, mode === 0);
     if (info === null) return failAt(bytes, offset, "invalid imm9 load/store");
     if (v === 0 && (mode === 1 || mode === 3) && rn !== 31 && rd === rn) {
       return failAt(bytes, offset, "writeback load/store base collision");
@@ -734,9 +768,26 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
   }
 
   if (kind === "ldst_regoff") {
-    const info = singleMemInfo((word >>> 30) & 3, (word >>> 26) & 1, (word >>> 22) & 3, rd, false);
-    if (info === null) return failAt(bytes, offset, "invalid reg-offset load/store");
+    const size = (word >>> 30) & 3;
+    const v = (word >>> 26) & 1;
+    const opc = (word >>> 22) & 3;
     const option = (word >>> 13) & 7;
+    if (size === 3 && v === 0 && opc === 2) {
+      if (rd >= 24) {
+        return failAt(bytes, offset, "rprfm (prfm register with prfop >= 24) is not supported");
+      }
+      if (option !== 2 && option !== 3 && option !== 6 && option !== 7) {
+        return failAt(bytes, offset, "invalid prfm reg-offset option");
+      }
+      const sBit = (word >>> 12) & 1;
+      const base = gpr(rn, true, true);
+      const idx = gpr(rm, (option & 1) === 1, false);
+      const ext = option === 3 ? "lsl" : (EXTEND_NAMES[option] as string);
+      const shiftStr = sBit === 1 ? " " + ext + " #3" : (option === 3 ? "" : " " + ext);
+      return okInsn(bytes, offset, "prfm", formatPrfop(rd) + ", [" + base + ", " + idx + (shiftStr === "" ? "" : "," + shiftStr) + "]");
+    }
+    const info = singleMemInfo(size, v, opc, rd, false);
+    if (info === null) return failAt(bytes, offset, "invalid reg-offset load/store");
     if (option !== 2 && option !== 3 && option !== 6 && option !== 7) {
       return failAt(bytes, offset, "invalid reg-offset option");
     }

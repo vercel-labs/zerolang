@@ -73,8 +73,10 @@ instruction array. It holds no syntax heuristics of its own.
   `[0, used_length)`. Targets outside the buffer fail with `edge-out-of-range`. A target that lands
   inside an instruction fails with `entry-into-interior`.
 - Fall-through past the final byte without `ret` or unconditional `jmp` fails with `edge-into-trap`.
-- Every decoded instruction must be reachable from offset `0`. Trailing unreachable payload fails
-  with `unreachable-instruction`.
+- Every non-padding decoded instruction must be reachable from offset `0`. Disconnected pure `nop`
+  alignment padding with zero predecessors is ignored; unreachable non-`nop` instructions fail with
+  `unreachable-instruction`, and reachable trailing `nop`s that fall off the end fail with
+  `edge-into-trap`.
 - Dominators are computed over the reachable graph. Every cycle must have a header that dominates its
   back edge. A cycle that survives after its back edges are removed is irreducible and fails with
   `non-monotone-back-edge`, as does a second back edge into the same header.
@@ -157,20 +159,28 @@ Every memory operand is checked at its instruction's entry `FlowState` (`src/ver
   allocation the routine has made, so `[rsp + disp]` may name a local or a spilled value and may
   read the return address at the entry `rsp` from neither side. A profile with a local frame
   (`maxLocalBytes > 0`) accepts `sub rsp, imm` and `add rsp, imm` for a positive multiple of eight
-  up to that limit and up to `maxFrameBytes` in total. A profile without one, `zerolang-leaf-v1`
+  up to that limit and up to `maxFrameBytes` in total, as well as frame-pointer-anchored dynamic
+  stack alignment (`mov rbp, rsp; and rsp, -A; ...; mov rsp, rbp` on x86-64 or `mov x29, sp; and sp, x29, #-A; ...; mov sp, x29`
+  on AArch64 for `A` in `{16, 32, 64}`), charging `A - 8` bytes of alignment slack into `frameAlloc`,
+  verifying `rbp`/`x29` immutability until restoration, and confining aligned-frame accesses strictly
+  below the aligned base. A profile without one, `zerolang-leaf-v1`
   among them, changes `rsp` only through `push` and `pop`. Any other write to `rsp` is refused
   (`stack-imbalance`). Pushes are bounded by the profile's `maxFrameBytes` budget (and `maxLocalBytes`
   for explicit local-frame allocations).
-- **Frame at a merge:** two paths join when live `rsp` sits at the same depth, live pushes match,
-  and every saved-register slot agrees. The high-water `frameAlloc` joins via `max` for stack-budget
-  accounting only (never for live frame extent or slot initializedness). Spill slots are tracked by
-  exact byte interval `[depthLo, depthHi]` (including red-zone depths up to `redZoneBytes`, cleared
-  across calls and invalidated on any overlapping write or saved-slot creation); a spill interval
-  both paths wrote identically keeps the join of the two stored values.
+- **Frame at a merge:** two paths join when live `rsp` sits at the same depth, live pushes and
+  dynamic alignment state match, and every saved-register slot agrees. The high-water `frameAlloc`
+  joins via `max` for stack-budget accounting only (never for live frame extent or slot
+  initializedness). Spill and `savedSimd` slots (`d8`–`d15` 64/128-bit on AArch64, `xmm6`–`xmm15`
+  128/256/512-bit on Win64) are tracked by exact byte interval `[depthLo, depthHi]` (including
+  red-zone depths up to `redZoneBytes`, cleared across calls and invalidated on any overlapping write
+  or saved-slot creation); a spill interval both paths wrote identically keeps the join of the two
+  stored values.
 - **Forbidden addressing:** RIP-relative and absolute memory accesses (including `lea`) are refused
   in `zerolang-leaf-v1`.
-- **Return balance:** at every `ret`, `rsp` must equal its entry offset and every callee-saved
-  register (`rbx`, `rbp`, `r12`–`r15`) must match its entry identity (`stack-imbalance`).
+- **Return balance:** at every `ret`, `rsp` must equal its entry offset with no active dynamic
+  alignment, every callee-saved GPR (`rbx`, `rbp`, `r12`–`r15` on x86-64; `x19`–`x30` on AArch64)
+  must match its entry identity (`stack-imbalance`), and every callee-saved SIMD register
+  (`v8`–`v15` on AArch64; `xmm6`–`xmm15` under Win64) must be restored to its entry value.
 
 ## Constant jump tables and bounded recursion
 

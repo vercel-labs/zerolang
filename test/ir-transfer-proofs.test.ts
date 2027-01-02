@@ -1,7 +1,7 @@
 /**
  * Step 6 solver proofs for the IR verifier's abstract transfer, refinement, join, and widen functions.
  *
- * - Always validates all 61 `QF_BV`/`QF_NIA` SMT-LIB2 verification conditions structurally.
+ * - Always validates all 67 `QF_BV`/`QF_NIA` SMT-LIB2 verification conditions structurally.
  * - Executes every VC against `z3` whenever `z3` is available on PATH or `ZERO_REQUIRE_Z3=1`
  *   is set (failing closed if `ZERO_REQUIRE_Z3=1` and `z3` is missing).
  */
@@ -30,9 +30,9 @@ function findZ3(): string | null {
   return null;
 }
 
-test("all 61 abstract transfer / assume / join / widen QF_BV/QF_NIA VCs are well-formed", () => {
+test("all 67 abstract transfer / assume / join / widen QF_BV/QF_NIA VCs are well-formed", () => {
   const vcs = buildTransferSoundnessVcs();
-  assert.equal(vcs.length, 61);
+  assert.equal(vcs.length, 67);
   const ids = new Set<string>();
   const categories = new Set<string>();
   for (const vc of vcs) {
@@ -53,7 +53,7 @@ test("all 61 abstract transfer / assume / join / widen QF_BV/QF_NIA VCs are well
   assert.ok(categories.has("negative-control"));
 });
 
-test("live Z3 proves all 40 soundness VCs unsat and 21 negative controls sat", (t) => {
+test("live Z3 proves all 44 soundness VCs unsat and 23 negative controls sat", (t) => {
   const requireZ3 = process.env.ZERO_REQUIRE_Z3 === "1";
   const z3Bin = findZ3();
   if (z3Bin === null) {
@@ -86,6 +86,6 @@ test("live Z3 proves all 40 soundness VCs unsat and 21 negative controls sat", (
     if (vc.expected === "unsat") unsatCount += 1;
     else if (vc.expected === "sat") satCount += 1;
   }
-  assert.equal(unsatCount, 40);
-  assert.equal(satCount, 21);
+  assert.equal(unsatCount, 44);
+  assert.equal(satCount, 23);
 });

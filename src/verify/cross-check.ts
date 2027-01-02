@@ -76,7 +76,8 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
       "paddusb", "paddusw", "paddsb", "paddsw", "paddb", "paddw", "paddd", "paddq",
       "psubusb", "psubusw", "psubsb", "psubsw", "psubb", "psubw", "psubd", "psubq",
       "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
-      "phaddw", "phaddd", "pmaddubsw", "phsubw", "phsubd", "psignb", "psignw", "psignd",
+      "pavgb", "pavgw", "pmulhuw", "pmulhw", "pmaddwd",
+      "phaddw", "phaddd", "pmaddubsw", "pmulhrsw", "phsubw", "phsubd", "psignb", "psignw", "psignd",
       "pabsb", "pabsw", "pabsd",
       "pminsb", "pminsd", "pminuw", "pminud", "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud", "pmulld", "phminposuw",
     ],
@@ -95,7 +96,8 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
       "shufps", "unpcklps", "unpckhps",
       "punpcklbw", "punpckhbw", "punpcklwd", "punpckhwd", "punpckldq", "punpckhdq", "punpcklqdq", "punpckhqdq",
       "pshufd", "pshuflw", "pshufhw", "pshufb",
-      "movddup", "movsldup", "movshdup", "palignr", "pblendw", "pinsrw",
+      "movddup", "movsldup", "movshdup", "palignr", "pblendw", "pblendvb",
+      "pextrb", "pextrw", "pextrd", "pextrq", "pinsrb", "pinsrw", "pinsrd", "pinsrq",
     ],
   },
   {
@@ -108,11 +110,23 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
     prefixes: [
       "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
       "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd",
+      "cvtps2pd", "cvtdq2pd", "cvtpd2dq", "cvttpd2dq",
+      "roundps", "roundpd", "roundss", "roundsd",
       "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
       "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwd", "pmovzxwq", "pmovzxdq",
     ],
   },
   { opClass: "sse_pack", prefixes: ["packsswb", "packssdw", "packuswb", "packusdw"] },
+  {
+    opClass: "crypto",
+    prefixes: [
+      "aesenclast", "aesenc", "aesdeclast", "aesdec", "aesimc", "aeskeygenassist",
+      "vaesenclast", "vaesenc", "vaesdeclast", "vaesdec", "vaesimc", "vaeskeygenassist",
+      "pclmulqdq", "vpclmulqdq",
+      "sha1rnds4", "sha1nexte", "sha1msg1", "sha1msg2",
+      "sha256rnds2", "sha256msg1", "sha256msg2",
+    ],
+  },
   { opClass: "crc32", prefixes: ["crc32"] },
   { opClass: "rotate", prefixes: ["rol", "ror"] },
   { opClass: "bitscan", prefixes: ["bsf", "bsr", "tzcnt", "lzcnt"] },
@@ -136,7 +150,8 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
       "vpunpcklbw", "vpunpckhbw", "vpunpcklwd", "vpunpckhwd",
       "vpunpckldq", "vpunpckhdq", "vpunpcklqdq", "vpunpckhqdq",
       "vpacksswb", "vpackuswb", "vpackssdw", "vpackusdw",
-      "vpermq", "vpermd", "vperm2i128", "vinserti128",
+      "vpermq", "vpermd", "vpermps", "vperm2i128", "vinserti128",
+      "vpblendw", "vpblendvb",
       "vpinsrd", "vpinsrq",
     ],
   },
@@ -149,7 +164,17 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
       "vpaddsb", "vpaddsw", "vpsubsb", "vpsubsw",
       "vpminub", "vpminuw", "vpminud", "vpminsb", "vpminsw", "vpminsd",
       "vpmaxub", "vpmaxuw", "vpmaxud", "vpmaxsb", "vpmaxsw", "vpmaxsd",
-      "vpmullw", "vpmulld", "vpmuludq", "vpsadbw", "vpmaddubsw", "vphminposuw",
+      "vpmullw", "vpmulld", "vpmuludq", "vpmaddwd", "vpsadbw", "vpmaddubsw", "vphminposuw",
+      "vpavgb", "vpavgw", "vpmulhuw", "vpmulhw", "vpmulhrsw",
+      "vpabsb", "vpabsw", "vpabsd",
+    ],
+  },
+  {
+    opClass: "avx_cvt",
+    prefixes: [
+      "vpmovsxbw", "vpmovsxbd", "vpmovsxbq", "vpmovsxwd", "vpmovsxwq", "vpmovsxdq",
+      "vpmovzxbw", "vpmovzxbd", "vpmovzxbq", "vpmovzxwd", "vpmovzxwq", "vpmovzxdq",
+      "vcvtph2ps", "vcvtps2ph",
     ],
   },
   {
@@ -210,29 +235,129 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "avx_vzero", prefixes: ["vzeroupper"] },
   { opClass: "bmi", prefixes: ["andn", "bzhi", "bextr", "blsr", "blsmsk", "blsi", "shlx", "shrx", "sarx", "mulx", "rorx"] },
   { opClass: "kmask", prefixes: ["kmov", "kortest", "kor", "kandn", "kand", "kxnor", "kxor", "knot", "kshiftl", "kshiftr"] },
-  { opClass: "evex_bitwise", prefixes: ["vpandnd", "vpandnq", "vpandd", "vpandq", "vpord", "vporq", "vpxord", "vpxorq"] },
-  { opClass: "evex_arith", prefixes: ["vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpmulld", "vpdpbusd"] },
-  { opClass: "evex_fp_arith", prefixes: ["vmulps", "vfmadd231ps"] },
-  { opClass: "evex_cvt", prefixes: ["vcvtph2ps", "vcvtdq2ps"] },
-  { opClass: "evex_shift", prefixes: ["vpsrlw", "vpslld", "vpsrld", "vpsrldq", "vpsllvd"] },
-  { opClass: "evex_shuffle", prefixes: ["vpshufb"] },
-  { opClass: "evex_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti32x4"] },
-  { opClass: "evex_mov", prefixes: ["vmovdqu8", "vmovdqu32", "vmovdqu64", "vmovdqa64", "vpmovzxwd"] },
+  {
+    opClass: "evex_bitwise",
+    prefixes: [
+      "vpandnd", "vpandnq", "vpandd", "vpandq", "vpord", "vporq", "vpxord", "vpxorq",
+      "vpternlogd", "vpternlogq",
+    ],
+  },
+  {
+    opClass: "evex_arith",
+    prefixes: [
+      "vpaddsb", "vpaddsw", "vpaddusb", "vpaddusw", "vpaddb", "vpaddw", "vpaddd", "vpaddq",
+      "vpsubsb", "vpsubsw", "vpsubusb", "vpsubusw", "vpsubb", "vpsubw", "vpsubd", "vpsubq",
+      "vpminub", "vpminuw", "vpminud", "vpminuq", "vpminsb", "vpminsw", "vpminsd", "vpminsq",
+      "vpmaxub", "vpmaxuw", "vpmaxud", "vpmaxuq", "vpmaxsb", "vpmaxsw", "vpmaxsd", "vpmaxsq",
+      "vpabsb", "vpabsw", "vpabsd", "vpabsq",
+      "vpmullw", "vpmulld", "vpmullq", "vpmuludq", "vpmuldq",
+      "vpmaddwd", "vpmaddubsw", "vpsadbw", "vpavgb", "vpavgw",
+      "vpdpbusd",
+      "vpopcntb", "vpopcntw", "vpopcntd", "vpopcntq",
+    ],
+  },
+  {
+    opClass: "evex_fp_arith",
+    prefixes: [
+      "vandnps", "vandnpd", "vandps", "vandpd", "vorps", "vorpd", "vxorps", "vxorpd",
+      "vaddps", "vaddpd", "vsubps", "vsubpd", "vmulps", "vmulpd", "vdivps", "vdivpd",
+      "vminps", "vminpd", "vmaxps", "vmaxpd", "vsqrtps", "vsqrtpd",
+      "vfmadd132ps", "vfmadd132pd", "vfmadd213ps", "vfmadd213pd", "vfmadd231ps", "vfmadd231pd",
+      "vfmsub132ps", "vfmsub132pd", "vfmsub213ps", "vfmsub213pd", "vfmsub231ps", "vfmsub231pd",
+      "vfnmadd132ps", "vfnmadd132pd", "vfnmadd213ps", "vfnmadd213pd", "vfnmadd231ps", "vfnmadd231pd",
+      "vfnmsub132ps", "vfnmsub132pd", "vfnmsub213ps", "vfnmsub213pd", "vfnmsub231ps", "vfnmsub231pd",
+    ],
+  },
+  {
+    opClass: "evex_cvt",
+    prefixes: ["vcvtph2ps", "vcvtdq2ps", "vcvtps2dq", "vcvttps2dq", "vcvtudq2ps", "vcvtps2udq", "vcvttps2udq"],
+  },
+  {
+    opClass: "evex_shift",
+    prefixes: [
+      "vpsrlw", "vpsraw", "vpsllw",
+      "vprord", "vprold", "vpsrld", "vpsrad", "vpslld",
+      "vprorq", "vprolq", "vpsraq", "vpsrlq", "vpsllq",
+      "vpsrldq", "vpslldq",
+      "vpsrlvw", "vpsravw", "vpsllvw",
+      "vpsrlvd", "vpsrlvq", "vpsravd", "vpsravq", "vpsllvd", "vpsllvq",
+      "vprorvd", "vprorvq", "vprolvd", "vprolvq",
+    ],
+  },
+  {
+    opClass: "evex_shuffle",
+    prefixes: [
+      "vpshufb", "vpshufd", "vpshuflw", "vpshufhw",
+      "vpalignr", "valignd", "valignq",
+      "vpblendmb", "vpblendmw", "vpblendmd", "vpblendmq", "vblendmps", "vblendmpd",
+      "vshufps", "vshufpd",
+      "vpunpcklbw", "vpunpckhbw", "vpunpcklwd", "vpunpckhwd",
+      "vpunpckldq", "vpunpckhdq", "vpunpcklqdq", "vpunpckhqdq",
+      "vunpcklps", "vunpckhps", "vunpcklpd", "vunpckhpd",
+      "vpermi2b", "vpermi2w", "vpermi2d", "vpermi2q", "vpermi2ps", "vpermi2pd",
+      "vpermt2b", "vpermt2w", "vpermt2d", "vpermt2q", "vpermt2ps", "vpermt2pd",
+      "vpermb", "vpermw", "vpermd", "vpermq", "vpermps", "vpermpd",
+    ],
+  },
+  {
+    opClass: "evex_broadcast",
+    prefixes: [
+      "vpbroadcastb", "vpbroadcastw", "vpbroadcastd", "vpbroadcastq",
+      "vbroadcastss", "vbroadcastsd", "vbroadcasti32x4", "vbroadcastf32x4",
+    ],
+  },
+  {
+    opClass: "evex_mov",
+    prefixes: [
+      "vmovdqu8", "vmovdqu16", "vmovdqu32", "vmovdqu64",
+      "vmovdqa32", "vmovdqa64",
+      "vmovups", "vmovupd", "vmovaps", "vmovapd",
+      "vpcompressd", "vpcompressq", "vpexpandd", "vpexpandq",
+      "vcompressps", "vcompresspd", "vexpandps", "vexpandpd",
+      "vpmovzxwd",
+    ],
+  },
   {
     opClass: "evex_cmp",
     prefixes: [
-      "vpcmpb", "vpcmpub", "vpcmpeqb", "vpcmpequb", "vpcmpgtb", "vpcmpgtub",
+      "vpcmpb", "vpcmpub", "vpcmpw", "vpcmpuw", "vpcmpd", "vpcmpud", "vpcmpq", "vpcmpuq",
+      "vpcmpeqb", "vpcmpequb", "vpcmpeqw", "vpcmpeqd", "vpcmpeqq",
+      "vpcmpgtb", "vpcmpgtub", "vpcmpgtw", "vpcmpgtd", "vpcmpgtq",
       "vpcmpltb", "vpcmpltub", "vpcmpleb", "vpcmpleub", "vpcmpneqb", "vpcmpnequb",
       "vpcmpnltb", "vpcmpnltub", "vpcmpnleb", "vpcmpnleub", "vpcmpfalseb", "vpcmptrueb",
-      "vptestmb", "vptestnmb", "vptestmd", "vptestmq",
+      "vptestmb", "vptestmw", "vptestmd", "vptestmq",
+      "vptestnmb", "vptestnmw", "vptestnmd", "vptestnmq",
+      "vcmpps", "vcmppd",
+      "vpshufbitqmb",
     ],
   },
-  { opClass: "evex_movmask", prefixes: ["vpmovb2m"] },
+  { opClass: "evex_movmask", prefixes: ["vpmovb2m", "vpmovw2m", "vpmovd2m", "vpmovq2m"] },
   { opClass: "evex_gather", prefixes: ["vpgatherdd"] },
 ];
 
 const CLASS_OF_ORACLE_MEMO: Map<string, string> = new Map();
 const MAX_MNEMONIC_MEMO_ENTRIES = 4096;
+
+function hexStartsWithEvex(bytesHex: string): boolean {
+  const parts = bytesHex.trim().toLowerCase().split(" ");
+  for (let i = 0; i < parts.length; i++) {
+    const tok = parts[i] as string;
+    if (
+      tok.length === 0 ||
+      tok === "64" ||
+      tok === "65" ||
+      tok === "67" ||
+      tok === "26" ||
+      tok === "2e" ||
+      tok === "36" ||
+      tok === "3e"
+    ) {
+      continue;
+    }
+    return tok === "62";
+  }
+  return false;
+}
 
 /**
  * Classifies an x86-64 oracle instruction purely from the oracle's own output
@@ -250,7 +375,7 @@ export function classifyOracleX64Mnemonic(
   }
   const opsLower = operands.toLowerCase();
   const isEvex =
-    bytesHex.trim().toLowerCase().startsWith("62") ||
+    hexStartsWithEvex(bytesHex) ||
     opsLower.includes("zmm") ||
     opsLower.includes("{k") ||
     opsLower.includes("{z}");
@@ -356,9 +481,9 @@ function pushSpelling(list: RegSpelling[], spelling: RegSpelling): void {
  * - Stack instructions (`push`/`pop`/`pushfq`/`popfq`/`leave`) omit their implicit `rsp`
  *   stack access (retaining explicit memory operands on `push [mem]` / `pop [mem]` and
  *   the pushed register in `readsRegs` on `push reg`).
- * - Fixed implicit GPRs on `syscall`, `cdq`/`cqo`/`cwd`/`cbw`/`cwde`/`cdqe`, `cpuid`,
- *   `xgetbv`, one-operand `mul`/`imul`/`div`/`idiv`, `cmpxchg`, and `string` ops live only
- *   in `readsRegs`/`writesRegs` and are not printed by the oracle.
+ * - Fixed implicit registers on `syscall`, `cdq`/`cqo`/`cwd`/`cbw`/`cwde`/`cdqe`, `cpuid`,
+ *   `xgetbv`, one-operand `mul`/`imul`/`div`/`idiv`, `cmpxchg`, `sha256rnds2` (`xmm0`), and
+ *   `string` ops live only in `readsRegs`/`writesRegs` and are not printed by the oracle.
  * - Variable `cl`-counted shifts/rotates (`shiftCountKind === "reg"`), BMI/VEX control
  *   registers (`ctrlReg`), and EVEX opmasks (`evexMask` 1..7) ARE printed by the oracle
  *   and are included here so both sides must agree on them.
@@ -607,6 +732,17 @@ export function compareWithOracle(ours: readonly DecodedInsn[], oracle: readonly
         field: "operands",
         ours: ourZeroing ? "{z}" : "merging",
         oracle: theirZeroing ? "{z}" : "merging",
+      });
+      continue;
+    }
+    const ourBroadcast = mine.evexBroadcast === true;
+    const theirBroadcast = /\{1to(?:2|4|8|16)\}/.test(theirs.operands);
+    if (ourBroadcast !== theirBroadcast) {
+      out.push({
+        offset: mine.offset,
+        field: "operands",
+        ours: ourBroadcast ? "{1toN}" : "unbroadcast",
+        oracle: theirBroadcast ? "{1toN}" : "unbroadcast",
       });
       continue;
     }
