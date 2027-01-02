@@ -18,6 +18,8 @@ import { toHexByte } from "../verify/bytes.ts";
 import { decodeWasmModule, type WasmDecodedModule } from "./decode.ts";
 import {
   EMPTY_WASM_FEATURES,
+  WASM64_SPEC_MAX_PAGES_HI,
+  WASM64_SPEC_MAX_PAGES_LO,
   WASM_COMPONENT_LAYER,
   WASM_COMPONENT_VERSION,
   WASM_MAGIC,
@@ -28,7 +30,7 @@ import {
   type WasmFeatureSet,
   type WasmImportKind,
 } from "./types.ts";
-import { validateWasmModuleBytes } from "./validate.ts";
+import { WASM_SPEC_MAX_PAGES, validateWasmModuleBytes } from "./validate.ts";
 
 /** Hard upper cap on a WebAssembly Component binary accepted by the decoder (16 MiB). */
 export const WASM_COMPONENT_MAX_BYTES = 16 * 1024 * 1024;
@@ -1010,7 +1012,8 @@ type ComponentTypeEntry = {
   readonly isResource: boolean;
   readonly isLocalResource: boolean;
   readonly containsBorrow: boolean;
-  readonly containsResource: boolean;
+  /** Minimum enclosing scope depth of any free resource referenced by this type, or -1 if resource-free. */
+  readonly minFreeResourceDepth: number;
   readonly instanceExports: ReadonlyMap<string, ComponentExportEntry> | null;
   readonly componentInterface: ComponentInterfaceInfo | null;
 };
@@ -1031,6 +1034,7 @@ type ScopeKind = "component" | "component-type" | "instance-type" | "core-module
 
 type ValidationScope = {
   readonly kind: ScopeKind;
+  readonly depth: number;
   readonly coreTypes: CoreTypeEntry[];
   readonly coreModules: CoreModulePortInfo[];
   readonly coreInstances: CoreInstanceEntry[];
@@ -1046,9 +1050,16 @@ type ValidationScope = {
   readonly values: ComponentValueEntry[];
 };
 
-function makeEmptyScope(kind: ScopeKind): ValidationScope {
+function combineResourceDepth(a: number, b: number): number {
+  if (a < 0) return b;
+  if (b < 0) return a;
+  return a < b ? a : b;
+}
+
+function makeEmptyScope(kind: ScopeKind, depth: number): ValidationScope {
   return {
     kind,
+    depth,
     coreTypes: [],
     coreModules: [],
     coreInstances: [],
@@ -1071,7 +1082,7 @@ function makeSimpleType(
     readonly isResource?: boolean;
     readonly isLocalResource?: boolean;
     readonly containsBorrow?: boolean;
-    readonly containsResource?: boolean;
+    readonly minFreeResourceDepth?: number;
     readonly instanceExports?: ReadonlyMap<string, ComponentExportEntry> | null;
     readonly componentInterface?: ComponentInterfaceInfo | null;
   } = {},
@@ -1081,7 +1092,7 @@ function makeSimpleType(
     isResource: opts.isResource ?? false,
     isLocalResource: opts.isLocalResource ?? false,
     containsBorrow: opts.containsBorrow ?? false,
-    containsResource: opts.containsResource ?? false,
+    minFreeResourceDepth: opts.minFreeResourceDepth ?? -1,
     instanceExports: opts.instanceExports ?? null,
     componentInterface: opts.componentInterface ?? null,
   };
@@ -1307,22 +1318,39 @@ function readCoreFuncTypeBody(cur: ComponentCursor): ReadRes<null> {
   return { ok: true, value: null };
 }
 
-function readCoreU64Leb(cur: ComponentCursor): ReadRes<null> {
+function u64Gt(aLo: number, aHi: number, bLo: number, bHi: number): boolean {
+  const ah = aHi >>> 0;
+  const bh = bHi >>> 0;
+  if (ah !== bh) return ah > bh;
+  return (aLo >>> 0) > (bLo >>> 0);
+}
+
+function readCoreU64Leb(cur: ComponentCursor): ReadRes<{ readonly lo: number; readonly hi: number }> {
   const start = cur.pos;
+  let lo = 0;
+  let hi = 0;
   for (let i = 0; i < 10; i++) {
     if (cur.pos >= cur.end) {
       return failCur(cur, "leb128-truncated", start, `truncated u64 LEB128 at offset ${String(cur.baseOffset + start)}`, cur.pos - start);
     }
     const b = cur.bytes[cur.pos] as number;
     cur.pos += 1;
-    if (i === 9) {
+    if (i < 4) {
+      lo = (lo | ((b & 0x7f) << (i * 7))) >>> 0;
+    } else if (i === 4) {
+      lo = (lo | ((b & 0x0f) << 28)) >>> 0;
+      hi = ((b & 0x70) >>> 4) >>> 0;
+    } else if (i < 9) {
+      hi = (hi | ((b & 0x7f) << ((i - 5) * 7 + 3))) >>> 0;
+    } else {
       if ((b & 0x80) !== 0 || b > 0x01) {
         return failCur(cur, "leb128-overflow", start, `u64 LEB128 overflow at offset ${String(cur.baseOffset + start)}`, cur.pos - start);
       }
-      return { ok: true, value: null };
+      hi = (hi | ((b & 0x01) << 31)) >>> 0;
+      return { ok: true, value: { lo, hi } };
     }
     if ((b & 0x80) === 0) {
-      return { ok: true, value: null };
+      return { ok: true, value: { lo, hi } };
     }
   }
   return failCur(cur, "leb128-overflow", start, `u64 LEB128 exceeds 10 bytes at offset ${String(cur.baseOffset + start)}`, 10);
@@ -1340,11 +1368,56 @@ function readCoreLimits(cur: ComponentCursor, isMemory: boolean): ReadRes<null> 
     }
     const is64 = (flag & 0x04) !== 0;
     const hasMax = (flag & 0x01) !== 0;
-    const minRes = is64 ? readCoreU64Leb(cur) : readU32(cur);
+    if (is64) {
+      const minRes = readCoreU64Leb(cur);
+      if (minRes.ok === false) return minRes;
+      if (u64Gt(minRes.value.lo, minRes.value.hi, WASM64_SPEC_MAX_PAGES_LO, WASM64_SPEC_MAX_PAGES_HI)) {
+        return failCur(cur, "wasm-invalid-limits", start, "core memory64 minimum page limit exceeds WebAssembly specification maximum", cur.pos - start);
+      }
+      if (hasMax) {
+        const maxRes = readCoreU64Leb(cur);
+        if (maxRes.ok === false) return maxRes;
+        if (u64Gt(maxRes.value.lo, maxRes.value.hi, WASM64_SPEC_MAX_PAGES_LO, WASM64_SPEC_MAX_PAGES_HI)) {
+          return failCur(cur, "wasm-invalid-limits", start, "core memory64 maximum page limit exceeds WebAssembly specification maximum", cur.pos - start);
+        }
+        if (u64Gt(minRes.value.lo, minRes.value.hi, maxRes.value.lo, maxRes.value.hi)) {
+          return failCur(cur, "wasm-invalid-limits", start, "core memory64 minimum page limit exceeds maximum page limit", cur.pos - start);
+        }
+      }
+      return { ok: true, value: null };
+    }
+    const minRes = readU32(cur);
     if (minRes.ok === false) return minRes;
+    if (minRes.value > WASM_SPEC_MAX_PAGES) {
+      return failCur(
+        cur,
+        "wasm-invalid-limits",
+        start,
+        `core memory minimum (${String(minRes.value)} pages) exceeds WebAssembly 32-bit maximum (${String(WASM_SPEC_MAX_PAGES)})`,
+        cur.pos - start,
+      );
+    }
     if (hasMax) {
-      const maxRes = is64 ? readCoreU64Leb(cur) : readU32(cur);
+      const maxRes = readU32(cur);
       if (maxRes.ok === false) return maxRes;
+      if (maxRes.value > WASM_SPEC_MAX_PAGES) {
+        return failCur(
+          cur,
+          "wasm-invalid-limits",
+          start,
+          `core memory maximum (${String(maxRes.value)} pages) exceeds WebAssembly 32-bit maximum (${String(WASM_SPEC_MAX_PAGES)})`,
+          cur.pos - start,
+        );
+      }
+      if (minRes.value > maxRes.value) {
+        return failCur(
+          cur,
+          "wasm-invalid-limits",
+          start,
+          `core memory minimum (${String(minRes.value)}) exceeds maximum (${String(maxRes.value)})`,
+          cur.pos - start,
+        );
+      }
     }
     return { ok: true, value: null };
   }
@@ -1357,6 +1430,15 @@ function readCoreLimits(cur: ComponentCursor, isMemory: boolean): ReadRes<null> 
   if (flag === 0x01) {
     const maxRes = readU32(cur);
     if (maxRes.ok === false) return maxRes;
+    if (minRes.value > maxRes.value) {
+      return failCur(
+        cur,
+        "wasm-invalid-limits",
+        start,
+        `core table minimum (${String(minRes.value)}) exceeds maximum (${String(maxRes.value)})`,
+        cur.pos - start,
+      );
+    }
   }
   return { ok: true, value: null };
 }
@@ -1528,7 +1610,7 @@ function readCoreTypeDef(
     const declErr = consumeItemBudget(cur, declCountRes.value, "core module type decls");
     if (declErr !== null) return declErr;
 
-    const modScope = makeEmptyScope("core-module-type");
+    const modScope = makeEmptyScope("core-module-type", scopeStack.length);
     const nestedStack = scopeStack.concat([modScope]);
     const imports: WasmCoreImportSummary[] = [];
     const exports = new Map<string, WasmCoreSort>();
@@ -1685,7 +1767,7 @@ function isPrimValTypeNegative(v: number): boolean {
 
 type ValTypeInfo = {
   readonly containsBorrow: boolean;
-  readonly containsResource: boolean;
+  readonly minFreeResourceDepth: number;
 };
 
 function readComponentValType(cur: ComponentCursor, scope: ValidationScope): ReadRes<ValTypeInfo> {
@@ -1695,7 +1777,7 @@ function readComponentValType(cur: ComponentCursor, scope: ValidationScope): Rea
   const v = sRes.value;
   if (v < 0) {
     if (isPrimValTypeNegative(v)) {
-      return { ok: true, value: { containsBorrow: false, containsResource: false } };
+      return { ok: true, value: { containsBorrow: false, minFreeResourceDepth: -1 } };
     }
     if (v === -28) {
       // 0x64 error-context (gated async/concurrency feature)
@@ -1739,7 +1821,7 @@ function readComponentValType(cur: ComponentCursor, scope: ValidationScope): Rea
     ok: true,
     value: {
       containsBorrow: entry.containsBorrow,
-      containsResource: entry.containsResource,
+      minFreeResourceDepth: entry.minFreeResourceDepth,
     },
   };
 }
@@ -1776,6 +1858,7 @@ function readExternType(
   readonly summary: WasmComponentExternTypeSummary;
   readonly exportEntry: ComponentExportEntry;
   readonly containsBorrowInValue: boolean;
+  readonly minFreeResourceDepth: number;
 }> {
   const start = cur.pos;
   const tagRes = readU8(cur);
@@ -1829,6 +1912,7 @@ function readExternType(
           componentInterface: null,
         },
         containsBorrowInValue: false,
+        minFreeResourceDepth: -1,
       },
     };
   }
@@ -1857,6 +1941,7 @@ function readExternType(
           componentInterface: null,
         },
         containsBorrowInValue: false,
+        minFreeResourceDepth: te.minFreeResourceDepth,
       },
     };
   }
@@ -1885,6 +1970,7 @@ function readExternType(
             componentInterface: null,
           },
           containsBorrowInValue: false,
+          minFreeResourceDepth: -1,
         },
       };
     }
@@ -1903,6 +1989,7 @@ function readExternType(
             componentInterface: null,
           },
           containsBorrowInValue: vtRes.value.containsBorrow,
+          minFreeResourceDepth: vtRes.value.minFreeResourceDepth,
         },
       };
     }
@@ -1934,15 +2021,16 @@ function readExternType(
             componentInterface: null,
           },
           containsBorrowInValue: false,
+          minFreeResourceDepth: target.minFreeResourceDepth,
         },
       };
     }
     if (bTagRes.value === 0x01) {
-      // (sub resource): fresh abstract resource type
+      // (sub resource): fresh abstract resource type bound at `scope.depth`
       const freshRes = makeSimpleType("abstract-resource", {
         isResource: true,
         isLocalResource: false,
-        containsResource: true,
+        minFreeResourceDepth: scope.depth,
       });
       return {
         ok: true,
@@ -1956,6 +2044,7 @@ function readExternType(
             componentInterface: null,
           },
           containsBorrowInValue: false,
+          minFreeResourceDepth: scope.depth,
         },
       };
     }
@@ -1986,6 +2075,7 @@ function readExternType(
           componentInterface: te.componentInterface,
         },
         containsBorrowInValue: false,
+        minFreeResourceDepth: te.minFreeResourceDepth,
       },
     };
   }
@@ -2014,6 +2104,7 @@ function readExternType(
           componentInterface: null,
         },
         containsBorrowInValue: false,
+        minFreeResourceDepth: te.minFreeResourceDepth,
       },
     };
   }
@@ -2230,7 +2321,7 @@ function readAliasEntry(
       // Binary.md: if s is `type` and at least one of the `ct` scopes crossed (starting with current,
       // stopping before target) is a component definition or component type, target type may not
       // transitively refer to a resource type.
-      if (targetType.containsResource) {
+      if (targetType.minFreeResourceDepth >= 0) {
         let crossesComponentBoundary = false;
         for (let d = scopeStack.length - 1; d > targetDepth; d--) {
           const k = (scopeStack[d] as ValidationScope).kind;
@@ -2330,7 +2421,7 @@ function readComponentTypeDef(
     if (err !== null) return err;
     const seen = new Set<string>();
     let hasBorrow = false;
-    let hasRes = false;
+    let minResDepth = -1;
     for (let i = 0; i < countRes.value; i++) {
       const lStart = cur.pos;
       const lblRes = readLabelLit(cur);
@@ -2343,9 +2434,9 @@ function readComponentTypeDef(
       const vtRes = readComponentValType(cur, currentScope);
       if (vtRes.ok === false) return vtRes;
       if (vtRes.value.containsBorrow) hasBorrow = true;
-      if (vtRes.value.containsResource) hasRes = true;
+      minResDepth = combineResourceDepth(minResDepth, vtRes.value.minFreeResourceDepth);
     }
-    return { ok: true, value: makeSimpleType("defval", { containsBorrow: hasBorrow, containsResource: hasRes }) };
+    return { ok: true, value: makeSimpleType("defval", { containsBorrow: hasBorrow, minFreeResourceDepth: minResDepth }) };
   }
 
   // Variant: 0x71 vec(<case>), non-empty, strongly unique labels, trailing 0x00 byte per case
@@ -2359,7 +2450,7 @@ function readComponentTypeDef(
     if (err !== null) return err;
     const seen = new Set<string>();
     let hasBorrow = false;
-    let hasRes = false;
+    let minResDepth = -1;
     for (let i = 0; i < countRes.value; i++) {
       const lStart = cur.pos;
       const lblRes = readLabelLit(cur);
@@ -2373,7 +2464,7 @@ function readComponentTypeDef(
       if (payloadRes.ok === false) return payloadRes;
       if (payloadRes.value !== null) {
         if (payloadRes.value.containsBorrow) hasBorrow = true;
-        if (payloadRes.value.containsResource) hasRes = true;
+        minResDepth = combineResourceDepth(minResDepth, payloadRes.value.minFreeResourceDepth);
       }
       const zeroStart = cur.pos;
       const zeroRes = readU8(cur);
@@ -2388,7 +2479,7 @@ function readComponentTypeDef(
         );
       }
     }
-    return { ok: true, value: makeSimpleType("defval", { containsBorrow: hasBorrow, containsResource: hasRes }) };
+    return { ok: true, value: makeSimpleType("defval", { containsBorrow: hasBorrow, minFreeResourceDepth: minResDepth }) };
   }
 
   // List: 0x70 <valtype>
@@ -2399,7 +2490,7 @@ function readComponentTypeDef(
       ok: true,
       value: makeSimpleType("defval", {
         containsBorrow: vtRes.value.containsBorrow,
-        containsResource: vtRes.value.containsResource,
+        minFreeResourceDepth: vtRes.value.minFreeResourceDepth,
       }),
     };
   }
@@ -2418,7 +2509,7 @@ function readComponentTypeDef(
       ok: true,
       value: makeSimpleType("defval", {
         containsBorrow: vtRes.value.containsBorrow,
-        containsResource: vtRes.value.containsResource,
+        minFreeResourceDepth: vtRes.value.minFreeResourceDepth,
       }),
     };
   }
@@ -2433,14 +2524,14 @@ function readComponentTypeDef(
     const err = consumeItemBudget(cur, countRes.value, "tuple elements");
     if (err !== null) return err;
     let hasBorrow = false;
-    let hasRes = false;
+    let minResDepth = -1;
     for (let i = 0; i < countRes.value; i++) {
       const vtRes = readComponentValType(cur, currentScope);
       if (vtRes.ok === false) return vtRes;
       if (vtRes.value.containsBorrow) hasBorrow = true;
-      if (vtRes.value.containsResource) hasRes = true;
+      minResDepth = combineResourceDepth(minResDepth, vtRes.value.minFreeResourceDepth);
     }
-    return { ok: true, value: makeSimpleType("defval", { containsBorrow: hasBorrow, containsResource: hasRes }) };
+    return { ok: true, value: makeSimpleType("defval", { containsBorrow: hasBorrow, minFreeResourceDepth: minResDepth }) };
   }
 
   // Flags: 0x6e vec(<labellit>), 1 <= count <= 32, strongly unique
@@ -2498,7 +2589,7 @@ function readComponentTypeDef(
       ok: true,
       value: makeSimpleType("defval", {
         containsBorrow: vtRes.value.containsBorrow,
-        containsResource: vtRes.value.containsResource,
+        minFreeResourceDepth: vtRes.value.minFreeResourceDepth,
       }),
     };
   }
@@ -2512,10 +2603,10 @@ function readComponentTypeDef(
     const hasBorrow =
       (okRes.value !== null && okRes.value.containsBorrow) ||
       (errRes.value !== null && errRes.value.containsBorrow);
-    const hasRes =
-      (okRes.value !== null && okRes.value.containsResource) ||
-      (errRes.value !== null && errRes.value.containsResource);
-    return { ok: true, value: makeSimpleType("defval", { containsBorrow: hasBorrow, containsResource: hasRes }) };
+    let minResDepth = -1;
+    if (okRes.value !== null) minResDepth = combineResourceDepth(minResDepth, okRes.value.minFreeResourceDepth);
+    if (errRes.value !== null) minResDepth = combineResourceDepth(minResDepth, errRes.value.minFreeResourceDepth);
+    return { ok: true, value: makeSimpleType("defval", { containsBorrow: hasBorrow, minFreeResourceDepth: minResDepth }) };
   }
 
   // Own (0x69) / Borrow (0x68): <typeidx> referring to a resource type
@@ -2546,7 +2637,7 @@ function readComponentTypeDef(
       ok: true,
       value: makeSimpleType("defval", {
         containsBorrow: tag === 0x68,
-        containsResource: true,
+        minFreeResourceDepth: target.minFreeResourceDepth,
       }),
     };
   }
@@ -2616,7 +2707,7 @@ function readComponentTypeDef(
       value: makeSimpleType("resource", {
         isResource: true,
         isLocalResource: true,
-        containsResource: true,
+        minFreeResourceDepth: currentScope.depth,
       }),
     };
   }
@@ -2628,7 +2719,7 @@ function readComponentTypeDef(
     const pErr = consumeItemBudget(cur, pCountRes.value, "component functype params");
     if (pErr !== null) return pErr;
     const seen = new Set<string>();
-    let hasRes = false;
+    let minResDepth = -1;
     for (let i = 0; i < pCountRes.value; i++) {
       const lStart = cur.pos;
       const lblRes = readLabelLit(cur);
@@ -2640,7 +2731,7 @@ function readComponentTypeDef(
       seen.add(key);
       const vtRes = readComponentValType(cur, currentScope);
       if (vtRes.ok === false) return vtRes;
-      if (vtRes.value.containsResource) hasRes = true;
+      minResDepth = combineResourceDepth(minResDepth, vtRes.value.minFreeResourceDepth);
     }
     const rTagStart = cur.pos;
     const rTagRes = readU8(cur);
@@ -2658,7 +2749,7 @@ function readComponentTypeDef(
           cur.pos - rvStart,
         );
       }
-      if (rvRes.value.containsResource) hasRes = true;
+      minResDepth = combineResourceDepth(minResDepth, rvRes.value.minFreeResourceDepth);
     } else if (rTagRes.value === 0x01) {
       const zStart = cur.pos;
       const zRes = readU8(cur);
@@ -2681,7 +2772,7 @@ function readComponentTypeDef(
         1,
       );
     }
-    return { ok: true, value: makeSimpleType("func", { containsResource: hasRes }) };
+    return { ok: true, value: makeSimpleType("func", { minFreeResourceDepth: minResDepth }) };
   }
 
   // Component type (0x41) and Instance type (0x42)
@@ -2692,12 +2783,13 @@ function readComponentTypeDef(
     const dErr = consumeItemBudget(cur, declCountRes.value, isComponentType ? "componenttype decls" : "instancetype decls");
     if (dErr !== null) return dErr;
 
-    const childScope = makeEmptyScope(isComponentType ? "component-type" : "instance-type");
+    const childScope = makeEmptyScope(isComponentType ? "component-type" : "instance-type", scopeStack.length);
     const nestedStack = scopeStack.concat([childScope]);
     const imports = new Map<string, ComponentExportEntry>();
     const importKeys = new Set<string>();
     const exports = new Map<string, ComponentExportEntry>();
     const exportKeys = new Set<string>();
+    let freeResDepth = -1;
 
     for (let i = 0; i < declCountRes.value; i++) {
       const declStart = cur.pos;
@@ -2731,6 +2823,9 @@ function readComponentTypeDef(
         importKeys.add(key);
         const etRes = readExternType(cur, childScope);
         if (etRes.ok === false) return etRes;
+        if (etRes.value.minFreeResourceDepth >= 0 && etRes.value.minFreeResourceDepth < childScope.depth) {
+          freeResDepth = combineResourceDepth(freeResDepth, etRes.value.minFreeResourceDepth);
+        }
         imports.set(naRes.value.name, etRes.value.exportEntry);
         pushComponentSortEntry(childScope, etRes.value.exportEntry);
       } else if (declTag === 0x04) {
@@ -2760,6 +2855,9 @@ function readComponentTypeDef(
             1,
           );
         }
+        if (etRes.value.minFreeResourceDepth >= 0 && etRes.value.minFreeResourceDepth < childScope.depth) {
+          freeResDepth = combineResourceDepth(freeResDepth, etRes.value.minFreeResourceDepth);
+        }
         exports.set(naRes.value.name, etRes.value.exportEntry);
         // Binary.md: exportdecl introduces a new index (used by subsequent type defs and aliases)
         pushComponentSortEntry(childScope, etRes.value.exportEntry);
@@ -2778,6 +2876,7 @@ function readComponentTypeDef(
       return {
         ok: true,
         value: makeSimpleType("component", {
+          minFreeResourceDepth: freeResDepth,
           componentInterface: { imports, exports },
         }),
       };
@@ -2785,6 +2884,7 @@ function readComponentTypeDef(
     return {
       ok: true,
       value: makeSimpleType("instance", {
+        minFreeResourceDepth: freeResDepth,
         instanceExports: exports,
       }),
     };
@@ -3143,6 +3243,198 @@ function buildCoreModulePortInfo(mod: WasmDecodedModule): {
   };
 }
 
+function validateComponentArgEntry(
+  cur: ComponentCursor,
+  exprStart: number,
+  argLabel: string,
+  supplied: ComponentExportEntry,
+  required: ComponentExportEntry,
+  depth: number,
+): WasmComponentDecodeFailure | null {
+  if (depth > WASM_COMPONENT_MAX_TYPE_DEPTH) {
+    return failCur(
+      cur,
+      "wasm-component-limit",
+      exprStart,
+      `component instantiation argument compatibility check exceeded max depth (${String(WASM_COMPONENT_MAX_TYPE_DEPTH)})`,
+      1,
+    );
+  }
+  const budgetErr = consumeItemBudget(cur, 1, "component instantiation compatibility checks");
+  if (budgetErr !== null) return budgetErr;
+
+  if (!componentSortsEqual(supplied.sort, required.sort)) {
+    return failCur(
+      cur,
+      "wasm-component-sort-mismatch",
+      exprStart,
+      `component import "${argLabel}" requires ${formatComponentSort(required.sort)}, got ${formatComponentSort(supplied.sort)}`,
+      1,
+    );
+  }
+
+  if (required.sort.kind === "instance" && required.instanceExports !== null) {
+    const reqExports = required.instanceExports;
+    const supExports = supplied.instanceExports;
+    if (reqExports.size > 0 && supExports === null) {
+      return failCur(
+        cur,
+        "wasm-component-missing-export",
+        exprStart,
+        `instance argument "${argLabel}" does not provide required exports`,
+        1,
+      );
+    }
+    if (supExports !== null) {
+      for (const [expName, reqExp] of reqExports) {
+        const supExp = supExports.get(expName);
+        if (supExp === undefined) {
+          return failCur(
+            cur,
+            "wasm-component-missing-export",
+            exprStart,
+            `instance argument "${argLabel}" is missing required export "${expName}"`,
+            1,
+          );
+        }
+        const subErr = validateComponentArgEntry(
+          cur,
+          exprStart,
+          `${argLabel}.${expName}`,
+          supExp,
+          reqExp,
+          depth + 1,
+        );
+        if (subErr !== null) return subErr;
+      }
+    }
+  } else if (
+    required.sort.kind === "core" &&
+    required.sort.coreSort === "module" &&
+    required.coreModulePortInfo !== null
+  ) {
+    const reqPort = required.coreModulePortInfo;
+    const supPort = supplied.coreModulePortInfo;
+    if (supPort === null) {
+      if (reqPort.exports.size > 0) {
+        return failCur(
+          cur,
+          "wasm-component-missing-export",
+          exprStart,
+          `core module argument "${argLabel}" does not provide required exports`,
+          1,
+        );
+      }
+    } else {
+      const portBudgetErr = consumeItemBudget(
+        cur,
+        reqPort.exports.size + supPort.imports.length,
+        "core module argument compatibility checks",
+      );
+      if (portBudgetErr !== null) return portBudgetErr;
+      for (const [expName, reqSort] of reqPort.exports) {
+        const supSort = supPort.exports.get(expName);
+        if (supSort === undefined) {
+          return failCur(
+            cur,
+            "wasm-component-missing-export",
+            exprStart,
+            `core module argument "${argLabel}" is missing required export "${expName}"`,
+            1,
+          );
+        }
+        if (supSort !== reqSort) {
+          return failCur(
+            cur,
+            "wasm-component-sort-mismatch",
+            exprStart,
+            `core module argument "${argLabel}" export "${expName}" has sort ${supSort}, expected ${reqSort}`,
+            1,
+          );
+        }
+      }
+      const reqImpMap = new Map<string, WasmImportKind | "tag">();
+      for (let i = 0; i < reqPort.imports.length; i++) {
+        const imp = reqPort.imports[i]!;
+        reqImpMap.set(`${imp.module}\0${imp.name}`, imp.kind);
+      }
+      for (let i = 0; i < supPort.imports.length; i++) {
+        const imp = supPort.imports[i]!;
+        const reqKind = reqImpMap.get(`${imp.module}\0${imp.name}`);
+        if (reqKind === undefined) {
+          return failCur(
+            cur,
+            "wasm-component-missing-import-arg",
+            exprStart,
+            `core module argument "${argLabel}" requires undeclared import "${imp.module}.${imp.name}"`,
+            1,
+          );
+        }
+        if (reqKind !== imp.kind) {
+          return failCur(
+            cur,
+            "wasm-component-sort-mismatch",
+            exprStart,
+            `core module argument "${argLabel}" import "${imp.module}.${imp.name}" has kind ${imp.kind}, expected ${reqKind}`,
+            1,
+          );
+        }
+      }
+    }
+  } else if (required.sort.kind === "component" && required.componentInterface !== null) {
+    const reqIface = required.componentInterface;
+    const supIface = supplied.componentInterface;
+    if (reqIface.exports.size > 0 && supIface === null) {
+      return failCur(
+        cur,
+        "wasm-component-missing-export",
+        exprStart,
+        `component argument "${argLabel}" does not provide required exports`,
+        1,
+      );
+    }
+    if (supIface !== null) {
+      for (const [expName, reqExp] of reqIface.exports) {
+        const supExp = supIface.exports.get(expName);
+        if (supExp === undefined) {
+          return failCur(
+            cur,
+            "wasm-component-missing-export",
+            exprStart,
+            `component argument "${argLabel}" is missing required export "${expName}"`,
+            1,
+          );
+        }
+        const subErr = validateComponentArgEntry(
+          cur,
+          exprStart,
+          `${argLabel}.${expName}`,
+          supExp,
+          reqExp,
+          depth + 1,
+        );
+        if (subErr !== null) return subErr;
+      }
+    }
+  } else if (
+    required.sort.kind === "type" &&
+    required.typeEntry !== null &&
+    supplied.typeEntry !== null
+  ) {
+    if (required.typeEntry.isResource && !supplied.typeEntry.isResource) {
+      return failCur(
+        cur,
+        "wasm-component-type-mismatch",
+        exprStart,
+        `component import "${argLabel}" requires a resource type`,
+        1,
+      );
+    }
+  }
+
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Recursive Component Binary Decoder
 // ---------------------------------------------------------------------------
@@ -3248,7 +3540,7 @@ function decodeComponentSlice(
     budget,
   };
 
-  const scope = makeEmptyScope("component");
+  const scope = makeEmptyScope("component", enclosingScopes.length);
   const scopeStack = enclosingScopes.concat([scope]);
 
   const sections: WasmComponentDecodedSection[] = [];
@@ -3390,6 +3682,12 @@ function decodeComponentSlice(
         );
       }
       const modSha256 = "sha256:" + createHash("sha256").update(modBytes).digest("hex");
+      const portBudgetErr = consumeItemBudget(
+        secCur,
+        decoded.module.imports.length + decoded.module.exports.length,
+        "core module imports/exports",
+      );
+      if (portBudgetErr !== null) return portBudgetErr;
       const ports = buildCoreModulePortInfo(decoded.module);
       const extracted: WasmExtractedCoreModule = {
         path: modPath,
@@ -3491,6 +3789,8 @@ function decodeComponentSlice(
 
           // Validate core module import satisfaction against supplied core instance arguments
           const targetMod = scope.coreModules[modIdx] as CoreModulePortInfo;
+          const impBudgetErr = consumeItemBudget(secCur, targetMod.imports.length, "core instantiation import checks");
+          if (impBudgetErr !== null) return impBudgetErr;
           for (let m = 0; m < targetMod.imports.length; m++) {
             const imp = targetMod.imports[m]!;
             const argInstIdx = argByName.get(imp.module);
@@ -3525,6 +3825,8 @@ function decodeComponentSlice(
             }
           }
 
+          const expBudgetErr = consumeItemBudget(secCur, targetMod.exports.size, "core instantiation exports");
+          if (expBudgetErr !== null) return expBudgetErr;
           scope.coreInstances.push({ exports: targetMod.exports });
           coreInstances.push({
             kind: "instantiate",
@@ -3658,12 +3960,12 @@ function decodeComponentSlice(
           if (argErr !== null) return argErr;
 
           const args: WasmComponentInstantiationArg[] = [];
-          const argSortByName = new Map<string, WasmComponentSort>();
+          const argEntryByName = new Map<string, ComponentExportEntry>();
           for (let a = 0; a < argCountRes.value; a++) {
             const argNameStart = secCur.pos;
             const argNameRes = readUtf8Name(secCur);
             if (argNameRes.ok === false) return argNameRes;
-            if (argSortByName.has(argNameRes.value)) {
+            if (argEntryByName.has(argNameRes.value)) {
               return failCur(
                 secCur,
                 "wasm-component-duplicate-name",
@@ -3694,15 +3996,17 @@ function decodeComponentSlice(
               }
               val.consumed = true;
             }
-            argSortByName.set(argNameRes.value, sortRes.value);
+            argEntryByName.set(argNameRes.value, resolveExportEntryFromScope(scope, sortRes.value, idxRes.value));
             args.push({ name: argNameRes.value, sort: sortRes.value, index: idxRes.value });
           }
 
-          // Validate required imports of component `compIdx` are supplied with matching sorts
+          // Validate required imports of component `compIdx` are supplied with matching sorts and structure
           const targetComp = scope.components[compIdx] as ComponentEntityEntry;
+          const impBudgetErr = consumeItemBudget(secCur, targetComp.iface.imports.size, "component instantiation import checks");
+          if (impBudgetErr !== null) return impBudgetErr;
           for (const [impName, impEntry] of targetComp.iface.imports) {
-            const suppliedSort = argSortByName.get(impName);
-            if (suppliedSort === undefined) {
+            const suppliedEntry = argEntryByName.get(impName);
+            if (suppliedEntry === undefined) {
               return failCur(
                 secCur,
                 "wasm-component-missing-import-arg",
@@ -3711,17 +4015,12 @@ function decodeComponentSlice(
                 1,
               );
             }
-            if (!componentSortsEqual(suppliedSort, impEntry.sort)) {
-              return failCur(
-                secCur,
-                "wasm-component-sort-mismatch",
-                exprStart,
-                `component import "${impName}" requires ${formatComponentSort(impEntry.sort)}, got ${formatComponentSort(suppliedSort)}`,
-                1,
-              );
-            }
+            const compatErr = validateComponentArgEntry(secCur, exprStart, impName, suppliedEntry, impEntry, 0);
+            if (compatErr !== null) return compatErr;
           }
 
+          const expBudgetErr = consumeItemBudget(secCur, targetComp.iface.exports.size, "component instantiation exports");
+          if (expBudgetErr !== null) return expBudgetErr;
           scope.instances.push({ exports: targetComp.iface.exports });
           componentInstances.push({
             kind: "instantiate",

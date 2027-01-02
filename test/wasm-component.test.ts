@@ -914,3 +914,196 @@ test("enforces bounded safety limits (maxBytes, maxDepth, maxCoreModules) fail-c
   assert.equal(rMods.ok, false);
   if (!rMods.ok) assert.equal(rMods.code, "wasm-component-limit");
 });
+
+test("rejects compact instantiation x export amplification bombs under cumulative item budget", () => {
+  // 1. Core instantiation amplification: 1 core module exporting 200 names x 400 instantiations
+  //    (80,000 export snapshot entries > WASM_COMPONENT_MAX_ITEMS = 65,536, in a < 3 KiB binary).
+  const coreExpBody: number[] = [...uleb(200)];
+  for (let i = 0; i < 200; i++) {
+    coreExpBody.push(...encStr(`e${String(i)}`), 0x00, 0x00); // all export func 0 under distinct names
+  }
+  const manyExportCore = coreMod([
+    sec(1, [0x01, 0x60, 0x00, 0x00]),
+    sec(3, [0x01, 0x00]),
+    sec(7, coreExpBody),
+    sec(10, [0x01, 0x02, 0x00, 0x0b]),
+  ]);
+  const coreInstBody: number[] = [...uleb(400)];
+  for (let i = 0; i < 400; i++) {
+    coreInstBody.push(0x00, 0x00, 0x00); // instantiate module 0, 0 args
+  }
+  const coreBomb = comp([sec(1, manyExportCore), sec(2, coreInstBody)]);
+  assert.ok(coreBomb.length < 4096, `expected compact core bomb < 4 KiB, got ${String(coreBomb.length)}`);
+  const rCoreBomb = decodeWasmComponent(coreBomb);
+  assert.equal(rCoreBomb.ok, false);
+  if (!rCoreBomb.ok) assert.equal(rCoreBomb.code, "wasm-component-limit");
+
+  // 2. Component instantiation amplification: 1 nested component exporting 200 names x 400 instantiations.
+  const compExpBody: number[] = [...uleb(200)];
+  for (let i = 0; i < 200; i++) {
+    compExpBody.push(...encExternName(`t${String(i)}`), 0x03, 0x00, 0x00);
+  }
+  const manyExportComp = comp([sec(7, [0x01, 0x73]), sec(11, compExpBody)]);
+  // Positive control: 200 exports x 5 instantiations = 1,000 items (well within budget) succeeds.
+  const compSmallBody: number[] = [...uleb(5)];
+  for (let i = 0; i < 5; i++) compSmallBody.push(0x00, 0x00, 0x00);
+  const rCompSmall = decodeWasmComponent(comp([sec(4, Array.from(manyExportComp)), sec(5, compSmallBody)]));
+  assert.equal(rCompSmall.ok, true, rCompSmall.ok ? "" : rCompSmall.message);
+
+  const compInstBody: number[] = [...uleb(400)];
+  for (let i = 0; i < 400; i++) {
+    compInstBody.push(0x00, 0x00, 0x00); // instantiate component 0, 0 args
+  }
+  const compBomb = comp([sec(4, Array.from(manyExportComp)), sec(5, compInstBody)]);
+  assert.ok(compBomb.length < 6144, `expected compact component bomb < 6 KiB, got ${String(compBomb.length)}`);
+  const rCompBomb = decodeWasmComponent(compBomb);
+  assert.equal(rCompBomb.ok, false);
+  if (!rCompBomb.ok) assert.equal(rCompBomb.code, "wasm-component-limit");
+});
+
+test("validates structural instance exports on component instantiation arguments", () => {
+  // Inner component requires an instance `i` that exports func `"f"`.
+  const innerNeedsFuncInst = comp([
+    sec(7, [
+      0x02,
+      0x40, 0x00, 0x01, 0x00, // type 0: func ()->()
+      0x42, 0x02, 0x02, 0x03, 0x02, 0x01, 0x00, 0x04, ...encExternName("f"), 0x01, 0x00, // type 1: instance exporting func "f"
+    ]),
+    sec(10, [0x01, ...encExternName("i"), 0x05, 0x01]), // import "i" (instance (type 1))
+  ]);
+
+  // Negative 1: empty inline-export instance fails closed (`wasm-component-missing-export`).
+  const emptyInstArg = comp([
+    sec(4, Array.from(innerNeedsFuncInst)),
+    sec(5, [
+      0x02,
+      0x01, 0x00, // instance 0: empty inline exports
+      0x00, 0x00, 0x01, ...encStr("i"), 0x05, 0x00, // instantiate comp 0 with empty instance 0
+    ]),
+  ]);
+  const rEmpty = decodeWasmComponent(emptyInstArg);
+  assert.equal(rEmpty.ok, false);
+  if (!rEmpty.ok) assert.equal(rEmpty.code, "wasm-component-missing-export");
+
+  // Negative 2: instance exporting "f" with wrong sort (type instead of func) fails closed (`wasm-component-sort-mismatch`).
+  const wrongSortInstArg = comp([
+    sec(7, [0x01, 0x73]), // type 0: string
+    sec(4, Array.from(innerNeedsFuncInst)),
+    sec(5, [
+      0x02,
+      0x01, 0x01, ...encExternName("f"), 0x03, 0x00, // instance 0 exports "f" as type, not func!
+      0x00, 0x00, 0x01, ...encStr("i"), 0x05, 0x00,
+    ]),
+  ]);
+  const rWrongSort = decodeWasmComponent(wrongSortInstArg);
+  assert.equal(rWrongSort.ok, false);
+  if (!rWrongSort.ok) assert.equal(rWrongSort.code, "wasm-component-sort-mismatch");
+
+  // Positive: instance exporting "f" as func satisfies the import cleanly.
+  const validInstArg = comp([
+    sec(7, [0x01, 0x40, 0x00, 0x01, 0x00]), // type 0: func ()->()
+    sec(10, [0x01, ...encExternName("host-f"), 0x01, 0x00]), // func 0
+    sec(4, Array.from(innerNeedsFuncInst)),
+    sec(5, [
+      0x02,
+      0x01, 0x01, ...encExternName("f"), 0x01, 0x00, // instance 0 exports func "f"
+      0x00, 0x00, 0x01, ...encStr("i"), 0x05, 0x00,
+    ]),
+  ]);
+  const rValid = decodeWasmComponent(validInstArg);
+  assert.equal(rValid.ok, true, rValid.ok ? "" : rValid.message);
+});
+
+test("rejects inverted or out-of-range memory and table limits in core:moduletype declarations", () => {
+  // Negative 1: 32-bit memory min > max (10 > 5)
+  const mem32Inverted = comp([
+    sec(3, [0x01, 0x50, 0x01, 0x03, ...encStr("m"), 0x02, 0x01, 0x0a, 0x05]),
+  ]);
+  assert.equal((decodeWasmComponent(mem32Inverted) as { ok: false; code: string }).code, "wasm-invalid-limits");
+
+  // Negative 2: 32-bit memory min > 65536
+  const mem32OverSpec = comp([
+    sec(3, [0x01, 0x50, 0x01, 0x03, ...encStr("m"), 0x02, 0x00, ...uleb(70000)]),
+  ]);
+  assert.equal((decodeWasmComponent(mem32OverSpec) as { ok: false; code: string }).code, "wasm-invalid-limits");
+
+  // Negative 3: 64-bit memory min > max (10 > 5)
+  const mem64Inverted = comp([
+    sec(3, [0x01, 0x50, 0x01, 0x03, ...encStr("m"), 0x02, 0x05, ...uleb64(10), ...uleb64(5)]),
+  ]);
+  assert.equal((decodeWasmComponent(mem64Inverted) as { ok: false; code: string }).code, "wasm-invalid-limits");
+
+  // Negative 4: table min > max (10 > 5)
+  const tableInverted = comp([
+    sec(3, [0x01, 0x50, 0x01, 0x03, ...encStr("t"), 0x01, 0x70, 0x01, 0x0a, 0x05]),
+  ]);
+  assert.equal((decodeWasmComponent(tableInverted) as { ok: false; code: string }).code, "wasm-invalid-limits");
+
+  // Positive: valid memory (min=1, max=4) and table (min=1, max=2)
+  const validLimits = comp([
+    sec(3, [
+      0x01, 0x50, 0x02,
+      0x03, ...encStr("m"), 0x02, 0x01, 0x01, 0x04,
+      0x03, ...encStr("t"), 0x01, 0x70, 0x01, 0x01, 0x02,
+    ]),
+  ]);
+  const rOk = decodeWasmComponent(validLimits);
+  assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+});
+
+test("rejects outer-aliasing an instance type capturing an outer resource across a component boundary while allowing self-contained resource instance types", () => {
+  // Negative 1: outer component defines resource R (type 0) and instance type U (type 1)
+  // exporting `(type (eq R))`; nested component tries `(alias outer 1 1 (type))` -> wasm-component-resource-escape.
+  const nestedAliasesType1 = comp([
+    sec(6, [0x01, 0x03, 0x02, 0x01, 0x01]),
+  ]);
+  const instEqOuterRes = comp([
+    sec(7, [
+      0x02,
+      0x3f, 0x7f, 0x00, // type 0: resource (rep i32)
+      0x42, 0x02, // type 1: instancetype
+        0x02, 0x03, 0x02, 0x01, 0x00, // outer alias ct=1 idx=0 -> R (local type 0)
+        0x04, ...encExternName("a"), 0x03, 0x00, 0x00, // export "a" (type (eq 0))
+    ]),
+    sec(4, Array.from(nestedAliasesType1)),
+  ]);
+  const rInstEq = decodeWasmComponent(instEqOuterRes);
+  assert.equal(rInstEq.ok, false);
+  if (!rInstEq.ok) assert.equal(rInstEq.code, "wasm-component-resource-escape");
+
+  // Negative 2: instance type exports a function taking `(own R)` where R is from outer component.
+  const instFuncOuterRes = comp([
+    sec(7, [
+      0x02,
+      0x3f, 0x7f, 0x00, // type 0: resource (rep i32)
+      0x42, 0x04, // type 1: instancetype
+        0x02, 0x03, 0x02, 0x01, 0x00, // local type 0: R
+        0x01, 0x69, 0x00, // local type 1: (own 0)
+        0x01, 0x40, 0x01, ...encStr("x"), 0x01, 0x01, 0x00, // local type 2: func (x: own R) -> ()
+        0x04, ...encExternName("f"), 0x01, 0x02, // export "f" (func (type 2))
+    ]),
+    sec(4, Array.from(nestedAliasesType1)),
+  ]);
+  const rInstFunc = decodeWasmComponent(instFuncOuterRes);
+  assert.equal(rInstFunc.ok, false);
+  if (!rInstFunc.ok) assert.equal(rInstFunc.code, "wasm-component-resource-escape");
+
+  // Positive: WASI-style self-contained instance type declaring its OWN `(export "stream" (type (sub resource)))`
+  // and using `(borrow 0)` in a method export has no free outer resources and CAN be outer-aliased by a nested component.
+  const nestedAliasesType0 = comp([
+    sec(6, [0x01, 0x03, 0x02, 0x01, 0x00]),
+  ]);
+  const selfContainedResInst = comp([
+    sec(7, [
+      0x01,
+      0x42, 0x04, // type 0: instancetype
+        0x04, ...encExternName("stream"), 0x03, 0x01, // export "stream" (type (sub resource)) -> local type 0
+        0x01, 0x68, 0x00, // local type 1: (borrow 0)
+        0x01, 0x40, 0x01, ...encStr("s"), 0x01, 0x01, 0x00, // local type 2: func (s: borrow 0) -> ()
+        0x04, ...encExternName("write"), 0x01, 0x02, // export "write" (func (type 2))
+    ]),
+    sec(4, Array.from(nestedAliasesType0)),
+  ]);
+  const rSelf = decodeWasmComponent(selfContainedResInst);
+  assert.equal(rSelf.ok, true, rSelf.ok ? "" : rSelf.message);
+});
