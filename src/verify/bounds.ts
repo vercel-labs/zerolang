@@ -1343,10 +1343,11 @@ export function structureStates(
  * Fails closed (`pac-mismatch`) on unauthenticated `ret`, wrong key, double-sign, `xpaclri`
  * stripping of signed `x30`, or conflicting PAC states across control-flow joins.
  */
-function checkArm64PacPairing(
+export function checkArm64PacPairing(
   insns: readonly DecodedInsn[],
-  cfg: Cfg,
+  cfg: { readonly succ: readonly (readonly number[])[] },
   reachable: readonly boolean[],
+  entryIndex: number = 0,
 ): StructureResult | null {
   let hasPac = false;
   for (let i = 0; i < insns.length; i++) {
@@ -1360,8 +1361,9 @@ function checkArm64PacPairing(
 
   const entryState: number[] = [];
   for (let i = 0; i < insns.length; i++) entryState.push(-1);
-  const queue: number[] = [0];
-  entryState[0] = 0;
+  if (entryIndex < 0 || entryIndex >= insns.length) return null;
+  const queue: number[] = [entryIndex];
+  entryState[entryIndex] = 0;
 
   for (let qHead = 0; qHead < queue.length; qHead++) {
     const idx = queue[qHead] as number;
@@ -1411,7 +1413,13 @@ function checkArm64PacPairing(
       continue;
     }
 
-    const succs = cfg.succ[idx] as number[];
+    const succs = cfg.succ[idx] as readonly number[];
+    if (insn.branchKind === "jmp" && succs.length === 0) {
+      if (pacIn !== 0) {
+        return violation("pac-mismatch", insn, "PAC pairing", "tail call executed with unauthenticated PAC-signed x30");
+      }
+      continue;
+    }
     for (let s = 0; s < succs.length; s++) {
       const succ = succs[s] as number;
       if (!reachable[succ]) continue;
@@ -1432,8 +1440,18 @@ function checkArm64PacPairing(
   return null;
 }
 
+export type CertifiedJumpSite = {
+  readonly jmpOffset: number;
+  readonly targetOffsets: readonly number[];
+};
+
 export type SelfContainedJumpTableCert =
-  | { ok: true; jumpTables: number; jumpTableTargets: number[] }
+  | {
+      ok: true;
+      jumpTables: number;
+      jumpTableTargets: number[];
+      certifiedJumps: readonly CertifiedJumpSite[];
+    }
   | Violation;
 
 /**
@@ -1650,15 +1668,25 @@ export function certifyJumpTablesSelfContained(
   }
 
   const allTargets: number[] = [];
+  const certifiedJumps: CertifiedJumpSite[] = [];
   for (let t = 0; t < discoveredJt.tables.length; t++) {
     const tbl = discoveredJt.tables[t] as CertifiedJumpTable;
+    const siteTargets: number[] = [];
     for (let j = 0; j < tbl.targetOffsets.length; j++) {
       const off = tbl.targetOffsets[j] as number;
       if (allTargets.indexOf(off) < 0) allTargets.push(off);
+      if (siteTargets.indexOf(off) < 0) siteTargets.push(off);
     }
+    siteTargets.sort((a, b) => a - b);
+    certifiedJumps.push({ jmpOffset: tbl.jmpOffset, targetOffsets: siteTargets });
   }
   allTargets.sort((a, b) => a - b);
-  return { ok: true, jumpTables: discoveredJt.tables.length, jumpTableTargets: allTargets };
+  return {
+    ok: true,
+    jumpTables: discoveredJt.tables.length,
+    jumpTableTargets: allTargets,
+    certifiedJumps,
+  };
 }
 
 export function verifyStructure(

@@ -73,6 +73,7 @@ import {
   sintVal,
   withNonZeroWidth,
   type NonZeroWidth,
+  type IntVal,
   type PtrVal,
   type RegBound,
   type RegDiff,
@@ -81,6 +82,7 @@ import {
   type SIntWidth,
   ptrAbsAlign,
   ptrBases,
+  ptrIsAmbiguous,
   ptrOffAlign,
   ptrVal,
   ptrWalking,
@@ -1012,37 +1014,25 @@ function transferAlu(state: FlowState, insn: DecodedInsn, profile: LeafProfile):
       ? signedArithImmediate(insn)
       : constant;
   if (sameOperand && (insn.opName === "xor" || insn.opName === "sub")) {
-    result = intVal(0, 0, null, null);
-  } else if (sameOperand && insn.opName === "and") {
+    result = intVal(0, 0, null, null, MAX_ALIGN);
+  } else if (sameOperand && (insn.opName === "and" || insn.opName === "or")) {
     result = dst;
   } else if (arithConstant !== null && (insn.opName === "add" || insn.opName === "sub")) {
     const narrow = insn.dstSubReg !== null && insn.dstSubReg !== "full64" && insn.dstSubReg !== "low32";
     result = narrow ? narrowRange(insn.dstSubReg) : shiftVal(dst, insn.opName === "add" ? arithConstant : -arithConstant);
   } else if (insn.opName === "add") {
-    if (
-      insn.opWidth === 64 &&
-      isPtr(dst) &&
-      !dst.nullable &&
-      isInt(src) &&
-      dst.offHi + src.hi <= MAX_TRACKED
-    ) {
-      result = ptrVal(
-        dst.offLo + src.lo,
-        dst.offHi + src.hi,
-        dst.base === "input" && dst.offHi === 0 ? src.maxMinusLen : null,
-        dst.base,
-        false,
-        dst.bases,
-        dst.align,
-        gcdAlign(ptrOffAlign(dst), src.align),
-        gcdAlign(ptrAbsAlign(dst), src.align),
-      );
+    if (insn.opWidth === 64 && isPtr(dst) && !dst.nullable && isInt(src)) {
+      result = addPtrAndInt(state, dst, src);
+    } else if (insn.opWidth === 64 && isInt(dst) && isPtr(src) && !src.nullable) {
+      result = addPtrAndInt(state, src, dst);
     } else {
       const w: SIntWidth = insn.opWidth === 32 ? 32 : 64;
       result = addInts(dst, src, false, w);
     }
   } else if (insn.opName === "sub" || insn.opName === "cmp") {
-    if (isSInt(dst) || isSInt(src)) {
+    if (insn.opWidth === 64 && isPtr(dst) && isInt(src) && src.lo === src.hi) {
+      result = shiftVal(dst, -src.lo);
+    } else if (isSInt(dst) || isSInt(src)) {
       const w: SIntWidth = insn.opWidth === 32 ? 32 : 64;
       result = addSignedVals(dst, src, true, w);
     } else if (isInt(dst) && isInt(src)) {
@@ -1051,21 +1041,8 @@ function transferAlu(state: FlowState, insn: DecodedInsn, profile: LeafProfile):
       result = lo >= 0 && hi <= MAX_TRACKED ? intVal(lo, hi, null, null) : topVal();
     }
   } else if (insn.opName === "and") {
-    if (isPtr(dst) && !dst.nullable && insn.srcReg === null && insn.immediate !== null && insn.immediate < 0) {
-      const n = -insn.immediate;
-      if ((n === 2 || n === 4 || n === 8 || n === 16 || n === 32 || n === 64) && dst.offLo >= n - 1) {
-        result = ptrVal(
-          dst.offLo - (n - 1),
-          dst.offHi,
-          dst.maxOffMinusLen,
-          dst.base,
-          false,
-          dst.bases,
-          dst.align,
-          1,
-          Math.max(ptrAbsAlign(dst), n),
-        );
-      }
+    if (insn.opWidth === 64 && isPtr(dst) && !dst.nullable && insn.srcReg === null && insn.immediate !== null && insn.immediate < 0) {
+      result = andPtrNegPow2Mask(dst, insn.immediate);
     } else if (isInt(dst)) {
       const imm = insn.srcReg === null ? insn.immediate : null;
       if (imm !== null) {
@@ -1076,15 +1053,10 @@ function transferAlu(state: FlowState, insn: DecodedInsn, profile: LeafProfile):
         result = intVal(0, hi, null, null, 1);
       }
     }
-  } else if (insn.opName === "or" || insn.opName === "xor") {
-    if (isInt(dst) && isInt(src) && dst.lo === dst.hi && src.lo === src.hi) {
-      const a = dst.lo;
-      const b = src.lo;
-      const value = insn.opName === "or" ? a | b : a ^ b;
-      if (value >= 0 && value <= MAX_TRACKED) {
-        result = intVal(value, value, null, null);
-      }
-    }
+  } else if (insn.opName === "or") {
+    result = evalBitwiseOr(dst, src);
+  } else if (insn.opName === "xor") {
+    result = evalBitwiseXor(dst, src);
   }
 
   if (insn.opName !== "cmp") {
@@ -1157,6 +1129,460 @@ function bitCeilMask(n: number): number {
   return mask > MAX_TRACKED ? MAX_TRACKED : mask;
 }
 
+/**
+ * True when every candidate region base of `ptr` is length-related to `state.lengthRegion`
+ * (`regionLength(state, base, arch)?.related === true`). Gates `maxOffMinusLen` and
+ * `regSumLen`-derived walks so length-relative bounds apply to any related contract region
+ * (`"buf"`, `"scratch"`, `"arena"`, `"input"`, ...) without leaking onto unrelated regions.
+ */
+export function ptrRegionRelated(
+  state: FlowState,
+  ptr: PtrVal,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): boolean {
+  const bases = ptrBases(ptr);
+  if (bases.length === 0) return false;
+  for (let i = 0; i < bases.length; i++) {
+    const reg = regionLength(state, bases[i] as string, arch);
+    if (reg === null || !reg.related) return false;
+  }
+  return true;
+}
+
+/**
+ * Shared abstract transfer for `ptr + idx` (non-null pointer + unsigned interval).
+ * Preserves `maxOffMinusLen` iff `ptrRegionRelated(state, ptr, arch)` holds, avoiding
+ * cross-region length leakage (`add_ptr_int_related_max_rel` / `neg_unrelated_region_max_rel`
+ * in `prove-transfers.ts`). Precedent: Cousot & Cousot (1977) interval abstract interpretation.
+ */
+export function addPtrAndInt(
+  state: FlowState,
+  ptr: PtrVal,
+  idx: IntVal,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): RegVal {
+  if (ptr.nullable) return topVal();
+  const offLo = ptr.offLo + idx.lo;
+  const offHi = ptr.offHi + idx.hi;
+  if (!Number.isSafeInteger(offLo) || !Number.isSafeInteger(offHi) || offLo < 0 || offHi > MAX_TRACKED) {
+    return topVal();
+  }
+  const related = ptrRegionRelated(state, ptr, arch);
+  let maxOffMinusLen: number | null = null;
+  if (related) {
+    if (idx.maxMinusLen !== null) {
+      const cand = ptr.offHi + idx.maxMinusLen;
+      if (Number.isSafeInteger(cand)) {
+        maxOffMinusLen = cand;
+      }
+    }
+    if (ptr.maxOffMinusLen !== null) {
+      const cand = ptr.maxOffMinusLen + idx.hi;
+      if (Number.isSafeInteger(cand) && (maxOffMinusLen === null || cand < maxOffMinusLen)) {
+        maxOffMinusLen = cand;
+      }
+    }
+  }
+  const walks = idx.lo === idx.hi ? shiftWalks(ptr.walks, idx.lo) : [];
+  return ptrWalking(
+    offLo,
+    offHi,
+    maxOffMinusLen,
+    walks,
+    ptr.base,
+    false,
+    ptr.bases,
+    ptr.align,
+    gcdAlign(ptrOffAlign(ptr), idx.align),
+    gcdAlign(ptrAbsAlign(ptr), idx.align),
+  );
+}
+
+/**
+ * Shared abstract transfer for aligning a non-null pointer down by `-N` (`N in {2,4,8,16,32,64}`)
+ * when `ptr.offLo >= N - 1`, preserving region membership and proving `absAlign >= N`.
+ */
+export function andPtrNegPow2Mask(ptr: PtrVal, rawImm: number): RegVal {
+  if (ptr.nullable || rawImm >= 0) return topVal();
+  const n = -rawImm;
+  if ((n === 2 || n === 4 || n === 8 || n === 16 || n === 32 || n === 64) && ptr.offLo >= n - 1) {
+    return ptrVal(
+      ptr.offLo - (n - 1),
+      ptr.offHi,
+      ptr.maxOffMinusLen,
+      ptr.base,
+      false,
+      ptr.bases,
+      ptr.align,
+      1,
+      Math.max(ptrAbsAlign(ptr), n),
+    );
+  }
+  return topVal();
+}
+
+/**
+ * Shared abstract transfer for unsigned bitwise `or` (`or` / `orr`) over `[0, MAX_TRACKED]`.
+ * Bounds `(a | b)` within `[max(a.lo, b.lo), bitCeilMask(max(a.hi, b.hi))]` and preserves
+ * common power-of-two trailing-zero alignment `gcdAlign(a.align, b.align)` (`or64_bitceil`,
+ * `xor64_bitceil_align` in `prove-transfers.ts`). Precedent: Warren (2012) *Hacker's Delight*
+ * Ch. 4 & Cousot & Cousot (1977) interval abstract interpretation.
+ */
+export function evalBitwiseOr(a: RegVal, b: RegVal): RegVal {
+  if (!isInt(a) || !isInt(b) || a.hi > MAX_TRACKED || b.hi > MAX_TRACKED) {
+    return topVal();
+  }
+  if (a.lo === a.hi && b.lo === b.hi) {
+    const value = (a.lo | b.lo) >>> 0;
+    return value <= MAX_TRACKED ? intVal(value, value, null, null, pow2AlignOfConst(value)) : topVal();
+  }
+  const hi = bitCeilMask(a.hi > b.hi ? a.hi : b.hi);
+  const lo = a.lo > b.lo ? a.lo : b.lo;
+  return intVal(lo <= hi ? lo : 0, hi, null, null, gcdAlign(a.align, b.align));
+}
+
+/**
+ * Shared abstract transfer for unsigned bitwise `xor` (`xor` / `eor`) over `[0, MAX_TRACKED]`.
+ * Bounds `(a ^ b)` within `[0, bitCeilMask(max(a.hi, b.hi))]` and preserves common
+ * power-of-two trailing-zero alignment `gcdAlign(a.align, b.align)` (`xor64_bitceil_align`
+ * in `prove-transfers.ts`). Precedent: Warren (2012) *Hacker's Delight* Ch. 4 &
+ * Cousot & Cousot (1977) interval abstract interpretation.
+ */
+export function evalBitwiseXor(a: RegVal, b: RegVal): RegVal {
+  if (!isInt(a) || !isInt(b) || a.hi > MAX_TRACKED || b.hi > MAX_TRACKED) {
+    return topVal();
+  }
+  if (a.lo === a.hi && b.lo === b.hi) {
+    const value = (a.lo ^ b.lo) >>> 0;
+    return value <= MAX_TRACKED ? intVal(value, value, null, null, pow2AlignOfConst(value)) : topVal();
+  }
+  return intVal(0, bitCeilMask(a.hi > b.hi ? a.hi : b.hi), null, null, gcdAlign(a.align, b.align));
+}
+
+/**
+ * Shared abstract transfer for scaling an unsigned `IntVal` by a non-negative constant
+ * `factor` (`shl` / `lsl` / constant `imul` / constant `mul`). Preserves exact interval,
+ * power-of-two alignment, and `scaledMaxMinusLen` (`scale64_lsl_mul_scaled_upper_sound`
+ * in `prove-transfers.ts`). Precedent: Cousot & Cousot (1977) interval abstract interpretation.
+ */
+export function scaleIntByFactor(src: IntVal, factor: number, maxRes: number = MAX_TRACKED): RegVal {
+  if (!Number.isSafeInteger(factor) || factor < 0) return topVal();
+  if (factor === 0) return intVal(0, 0, null, null, MAX_ALIGN);
+  if (factor === 1) return src.hi <= maxRes ? src : topVal();
+  if (src.hi > Math.floor(maxRes / factor)) return topVal();
+  const lo = src.lo * factor;
+  const hi = src.hi * factor;
+  if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 0 || hi > maxRes) {
+    return topVal();
+  }
+  const fAlign = pow2AlignOfConst(factor);
+  const nextAlign = src.align * fAlign;
+  const align = nextAlign > MAX_ALIGN ? MAX_ALIGN : nextAlign;
+  let scaled: ScaledUpperLen | undefined = undefined;
+  if (factor <= MAX_WALK_COEFF && src.maxMinusLen !== null) {
+    const sm = src.maxMinusLen * factor;
+    if (Number.isSafeInteger(sm)) scaled = { scale: factor, max: sm };
+  } else if (src.scaledMaxMinusLen !== undefined) {
+    const ns = src.scaledMaxMinusLen.scale * factor;
+    const sm = src.scaledMaxMinusLen.max * factor;
+    if (ns <= MAX_WALK_COEFF && Number.isSafeInteger(sm)) scaled = { scale: ns, max: sm };
+  }
+  return withScaledUpper(intVal(lo, hi, null, null, align), scaled);
+}
+
+/**
+ * Shared abstract transfer for constant-count left shift (`shl` / `lsl`) on an unsigned `IntVal`.
+ */
+export function shiftLeftInt(src: IntVal, count: number, opWidth: number): RegVal {
+  if (!Number.isSafeInteger(count) || count < 0 || count >= opWidth) return topVal();
+  if (count === 0) return src;
+  if (src.lo === 0 && src.hi === 0) return intVal(0, 0, null, null, MAX_ALIGN);
+  if (count > 31) return topVal();
+  const maxRes = opWidth === 32 ? 0xffffffff : MAX_TRACKED;
+  return scaleIntByFactor(src, Math.pow(2, count), maxRes);
+}
+
+/**
+ * Shared abstract transfer for unsigned integer multiplication (`imul` / `mul` / `umull`).
+ * Delegates constant factors to `scaleIntByFactor` to preserve `scaledMaxMinusLen` and
+ * alignment, and multiplies interval bounds with alignment `min(MAX_ALIGN, a.align * b.align)`
+ * when no overflow past `MAX_TRACKED` can occur (`mul64_bounded`, `mul64_const_scale`,
+ * `scale64_lsl_mul_scaled_upper_sound` in `prove-transfers.ts`).
+ */
+export function mulIntVals(left: RegVal, right: RegVal): RegVal {
+  if (!isInt(left) || !isInt(right)) return topVal();
+  if (right.lo === right.hi) return scaleIntByFactor(left, right.lo);
+  if (left.lo === left.hi) return scaleIntByFactor(right, left.lo);
+  if (right.hi !== 0 && left.hi > Math.floor(MAX_TRACKED / right.hi)) return topVal();
+  const lo = left.lo * right.lo;
+  const hi = left.hi * right.hi;
+  if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 0 || hi > MAX_TRACKED) {
+    return topVal();
+  }
+  const nextAlign = left.align * right.align;
+  const align = nextAlign > MAX_ALIGN ? MAX_ALIGN : nextAlign;
+  return intVal(lo, hi, null, null, align);
+}
+
+/**
+ * Shared abstract transfer for full affine x86-64 `lea dst, [base + index * scale + disp]`
+ * (used identically by `transfer.ts` and `transfer-ir.ts`). Models `[base + disp]`,
+ * `[index * scale + disp]`, `[ptr + idx * scale + disp]` (arbitrary `base.off` and
+ * `scale in {1, 2, 4, 8}`, plus commuted `[idx + ptr + disp]` at `scale == 1`),
+ * `[ptr + sint64 * scale + disp]`, and 3-op pure integer `[int + int * scale + disp]`,
+ * failing closed to `topVal()` on any possible wrap (`lea64_affine_3op_sound`,
+ * `lea64_ptr_scaled_offset_sound`, `neg_lea64_affine_wrap` in `prove-transfers.ts`).
+ * Precedent: Cousot & Cousot (1977) interval abstract interpretation.
+ */
+export function evalAffineLea(
+  state: FlowState,
+  base: RegVal | null,
+  index: RegVal | null,
+  scale: number,
+  disp: number,
+  width: number,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): RegVal {
+  if (width !== 32 && width !== 64) return topVal();
+  if (!Number.isSafeInteger(disp)) return topVal();
+  const validScale = scale === 1 || scale === 2 || scale === 4 || scale === 8;
+
+  // 1. `[base + disp]`
+  if (base !== null && index === null) {
+    if (isPtr(base)) {
+      if (width !== 64) return topVal();
+      if (base.nullable && disp !== 0) return topVal();
+      const offLo = base.offLo + disp;
+      const offHi = base.offHi + disp;
+      if (!Number.isSafeInteger(offLo) || !Number.isSafeInteger(offHi) || offLo < -MAX_TRACKED || offHi > MAX_TRACKED) {
+        return topVal();
+      }
+      const maxRel =
+        base.maxOffMinusLen !== null && Number.isSafeInteger(base.maxOffMinusLen + disp)
+          ? base.maxOffMinusLen + disp
+          : null;
+      return ptrWalking(
+        offLo,
+        offHi,
+        maxRel,
+        shiftWalks(base.walks, disp),
+        base.base,
+        base.nullable,
+        base.bases,
+        base.align,
+        gcdAlign(ptrOffAlign(base), disp),
+        gcdAlign(ptrAbsAlign(base), disp),
+      );
+    }
+    if (isInt(base)) {
+      const lo = base.lo + disp;
+      const hi = base.hi + disp;
+      if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 0 || hi > MAX_TRACKED) {
+        return topVal();
+      }
+      const minRel =
+        base.minMinusLen !== null && Number.isSafeInteger(base.minMinusLen + disp)
+          ? base.minMinusLen + disp
+          : null;
+      const maxRel =
+        base.maxMinusLen !== null && Number.isSafeInteger(base.maxMinusLen + disp)
+          ? base.maxMinusLen + disp
+          : null;
+      const scaled: ScaledUpperLen | undefined =
+        base.scaledMaxMinusLen !== undefined && Number.isSafeInteger(base.scaledMaxMinusLen.max + disp)
+          ? { scale: base.scaledMaxMinusLen.scale, max: base.scaledMaxMinusLen.max + disp }
+          : undefined;
+      return withScaledUpper(intVal(lo, hi, minRel, maxRel, gcdAlign(base.align, disp)), scaled);
+    }
+    if (width === 64 && isSInt(base) && base.width === 64) {
+      return shiftSIntVal(base, disp);
+    }
+    return topVal();
+  }
+
+  // 2. `[index * scale + disp]`
+  if (base === null && index !== null) {
+    if (!validScale || !isInt(index)) return topVal();
+    const scaledLo = index.lo * scale;
+    const scaledHi = index.hi * scale;
+    const lo = scaledLo + disp;
+    const hi = scaledHi + disp;
+    if (
+      !Number.isSafeInteger(scaledLo) ||
+      !Number.isSafeInteger(scaledHi) ||
+      !Number.isSafeInteger(lo) ||
+      !Number.isSafeInteger(hi) ||
+      lo < 0 ||
+      hi > MAX_TRACKED
+    ) {
+      return topVal();
+    }
+    const idxAlign = Math.min(MAX_ALIGN, index.align * scale);
+    const align = gcdAlign(idxAlign, disp);
+    let minRel: number | null = null;
+    let maxRel: number | null = null;
+    let scaled: ScaledUpperLen | undefined = undefined;
+    if (scale === 1) {
+      minRel = index.minMinusLen !== null && Number.isSafeInteger(index.minMinusLen + disp) ? index.minMinusLen + disp : null;
+      maxRel = index.maxMinusLen !== null && Number.isSafeInteger(index.maxMinusLen + disp) ? index.maxMinusLen + disp : null;
+      if (index.scaledMaxMinusLen !== undefined && Number.isSafeInteger(index.scaledMaxMinusLen.max + disp)) {
+        scaled = { scale: index.scaledMaxMinusLen.scale, max: index.scaledMaxMinusLen.max + disp };
+      }
+    } else if (index.maxMinusLen !== null && scale <= MAX_WALK_COEFF) {
+      const sm = index.maxMinusLen * scale + disp;
+      if (Number.isSafeInteger(sm)) scaled = { scale, max: sm };
+    } else if (index.scaledMaxMinusLen !== undefined) {
+      const ns = index.scaledMaxMinusLen.scale * scale;
+      const sm = index.scaledMaxMinusLen.max * scale + disp;
+      if (ns <= MAX_WALK_COEFF && Number.isSafeInteger(sm)) scaled = { scale: ns, max: sm };
+    }
+    return withScaledUpper(intVal(lo, hi, minRel, maxRel, align), scaled);
+  }
+
+  // 3. `[base + index * scale + disp]`
+  if (base !== null && index !== null) {
+    if (!validScale) return topVal();
+
+    // Commuted `[int + ptr*1 + disp]`
+    if (width === 64 && isInt(base) && isPtr(index) && !index.nullable && scale === 1) {
+      return evalAffineLea(state, index, base, 1, disp, width, arch);
+    }
+
+    // `[ptr + int * scale + disp]`
+    if (width === 64 && isPtr(base) && !base.nullable && isInt(index)) {
+      const scaledLo = index.lo * scale;
+      const scaledHi = index.hi * scale;
+      const offLo = base.offLo + scaledLo + disp;
+      const offHi = base.offHi + scaledHi + disp;
+      if (
+        !Number.isSafeInteger(scaledLo) ||
+        !Number.isSafeInteger(scaledHi) ||
+        !Number.isSafeInteger(offLo) ||
+        !Number.isSafeInteger(offHi) ||
+        offLo < -MAX_TRACKED ||
+        offHi > MAX_TRACKED
+      ) {
+        return topVal();
+      }
+      const related = ptrRegionRelated(state, base, arch);
+      let maxRel: number | null = null;
+      if (related) {
+        if (scale === 1 && index.maxMinusLen !== null) {
+          const cand = base.offHi + index.maxMinusLen + disp;
+          if (Number.isSafeInteger(cand)) maxRel = cand;
+        }
+        if (base.maxOffMinusLen !== null) {
+          const cand = base.maxOffMinusLen + scaledHi + disp;
+          if (Number.isSafeInteger(cand) && (maxRel === null || cand < maxRel)) maxRel = cand;
+        }
+      }
+      const idxAlign = Math.min(MAX_ALIGN, index.align * scale);
+      const offAlign = gcdAlign(gcdAlign(ptrOffAlign(base), idxAlign), disp);
+      const absAlign = gcdAlign(gcdAlign(ptrAbsAlign(base), idxAlign), disp);
+      const walks = index.lo === index.hi ? shiftWalks(base.walks, scaledLo + disp) : [];
+      return ptrWalking(
+        offLo,
+        offHi,
+        maxRel,
+        walks,
+        base.base,
+        false,
+        base.bases,
+        base.align,
+        offAlign,
+        absAlign,
+      );
+    }
+
+    // `[ptr + sint64 * scale + disp]`
+    if (width === 64 && isPtr(base) && !base.nullable && isSInt(index) && index.width === 64) {
+      const scaledLo = index.lo * scale;
+      const scaledHi = index.hi * scale;
+      const offLo = base.offLo + scaledLo + disp;
+      const offHi = base.offHi + scaledHi + disp;
+      if (
+        !Number.isSafeInteger(scaledLo) ||
+        !Number.isSafeInteger(scaledHi) ||
+        !Number.isSafeInteger(offLo) ||
+        !Number.isSafeInteger(offHi) ||
+        offLo < 0 ||
+        offHi > MAX_TRACKED
+      ) {
+        return topVal();
+      }
+      const maxRel =
+        ptrRegionRelated(state, base, arch) &&
+        base.maxOffMinusLen !== null &&
+        Number.isSafeInteger(base.maxOffMinusLen + scaledHi + disp)
+          ? base.maxOffMinusLen + scaledHi + disp
+          : null;
+      const idxAlign = Math.min(MAX_ALIGN, index.align * scale);
+      return ptrVal(
+        offLo,
+        offHi,
+        maxRel,
+        base.base,
+        false,
+        base.bases,
+        base.align,
+        gcdAlign(gcdAlign(ptrOffAlign(base), idxAlign), disp),
+        gcdAlign(gcdAlign(ptrAbsAlign(base), idxAlign), disp),
+      );
+    }
+
+    // Pure integer 3-op `[int + int * scale + disp]`
+    if (isInt(base) && isInt(index)) {
+      const scaledLo = index.lo * scale;
+      const scaledHi = index.hi * scale;
+      const lo = base.lo + scaledLo + disp;
+      const hi = base.hi + scaledHi + disp;
+      if (
+        !Number.isSafeInteger(scaledLo) ||
+        !Number.isSafeInteger(scaledHi) ||
+        !Number.isSafeInteger(lo) ||
+        !Number.isSafeInteger(hi) ||
+        lo < 0 ||
+        hi > MAX_TRACKED
+      ) {
+        return topVal();
+      }
+      const idxAlign = Math.min(MAX_ALIGN, index.align * scale);
+      const align = gcdAlign(gcdAlign(base.align, idxAlign), disp);
+      let minRel: number | null = null;
+      if (base.minMinusLen !== null && Number.isSafeInteger(base.minMinusLen + scaledLo + disp)) {
+        minRel = base.minMinusLen + scaledLo + disp;
+      }
+      if (scale === 1 && index.minMinusLen !== null && Number.isSafeInteger(base.lo + index.minMinusLen + disp)) {
+        const cand = base.lo + index.minMinusLen + disp;
+        if (minRel === null || cand > minRel) minRel = cand;
+      }
+      let maxRel: number | null = null;
+      if (base.maxMinusLen !== null && Number.isSafeInteger(base.maxMinusLen + scaledHi + disp)) {
+        maxRel = base.maxMinusLen + scaledHi + disp;
+      }
+      if (scale === 1 && index.maxMinusLen !== null && Number.isSafeInteger(base.hi + index.maxMinusLen + disp)) {
+        const cand = base.hi + index.maxMinusLen + disp;
+        if (maxRel === null || cand < maxRel) maxRel = cand;
+      }
+      let scaled: ScaledUpperLen | undefined = undefined;
+      if (scale > 1 && index.maxMinusLen !== null && scale <= MAX_WALK_COEFF) {
+        const sm = base.hi + index.maxMinusLen * scale + disp;
+        if (Number.isSafeInteger(sm)) scaled = { scale, max: sm };
+      } else if (index.scaledMaxMinusLen !== undefined) {
+        const ns = index.scaledMaxMinusLen.scale * scale;
+        const sm = base.hi + index.scaledMaxMinusLen.max * scale + disp;
+        if (ns <= MAX_WALK_COEFF && Number.isSafeInteger(sm)) scaled = { scale: ns, max: sm };
+      } else if (base.scaledMaxMinusLen !== undefined) {
+        const sm = base.scaledMaxMinusLen.max + scaledHi + disp;
+        if (Number.isSafeInteger(sm)) scaled = { scale: base.scaledMaxMinusLen.scale, max: sm };
+      }
+      return withScaledUpper(intVal(lo, hi, minRel, maxRel, align), scaled);
+    }
+  }
+
+  return topVal();
+}
+
 function readArm64FrameSlotAt(
   state: FlowState,
   disp: number,
@@ -1212,13 +1638,7 @@ export function applyArm64Modifier(
       if (mod.amount > 31) {
         return topVal();
       }
-      const factor = Math.pow(2, mod.amount);
-      if (val.hi <= Math.floor(maxRes / factor)) {
-        const nextAlign = val.align * factor;
-        const align = nextAlign > MAX_ALIGN ? MAX_ALIGN : nextAlign;
-        return intVal(val.lo * factor, val.hi * factor, null, null, align);
-      }
-      return topVal();
+      return scaleIntByFactor(val, Math.pow(2, mod.amount), maxRes);
     }
     if (mod.shift === "lsr") {
       const factor = Math.pow(2, mod.amount);
@@ -1262,13 +1682,7 @@ export function applyArm64Modifier(
   if (mod.amount === 0) {
     return base;
   }
-  const factor = Math.pow(2, mod.amount);
-  if (base.hi <= Math.floor(maxRes / factor)) {
-    const nextAlign = base.align * factor;
-    const align = nextAlign > MAX_ALIGN ? MAX_ALIGN : nextAlign;
-    return intVal(base.lo * factor, base.hi * factor, null, null, align);
-  }
-  return topVal();
+  return scaleIntByFactor(base, Math.pow(2, mod.amount), maxRes);
 }
 
 function transferAluArm64(state: FlowState, insn: DecodedInsn, arch: ArchDescriptor): void {
@@ -1291,44 +1705,35 @@ function transferAluArm64(state: FlowState, insn: DecodedInsn, arch: ArchDescrip
 
   const op = insn.opName;
   const sameSrc = !insn.operandModifier && hasRegRhs && insn.srcReg !== null && insn.srcReg === insn.srcReg2;
+  const w: SIntWidth = insn.opWidth === 32 ? 32 : 64;
   let result: RegVal = topVal();
 
   if (op === "add" || op === "adds") {
     if (!hasRegRhs && imm !== null) {
       result = shiftVal(lhs, imm);
-    } else if (isPtr(lhs) && !lhs.nullable && isInt(rhs) && lhs.offHi + rhs.hi <= MAX_TRACKED) {
-      result = ptrVal(
-        lhs.offLo + rhs.lo,
-        lhs.offHi + rhs.hi,
-        lhs.offLo === 0 && lhs.offHi === 0 ? rhs.maxMinusLen : null,
-        lhs.base,
-        false,
-        lhs.bases,
-      );
-    } else if (isInt(lhs) && isPtr(rhs) && !rhs.nullable && rhs.offHi + lhs.hi <= MAX_TRACKED) {
-      result = ptrVal(
-        rhs.offLo + lhs.lo,
-        rhs.offHi + lhs.hi,
-        rhs.offLo === 0 && rhs.offHi === 0 ? lhs.maxMinusLen : null,
-        rhs.base,
-        false,
-        rhs.bases,
-      );
+    } else if (insn.opWidth === 64 && isPtr(lhs) && !lhs.nullable && isInt(rhs)) {
+      result = addPtrAndInt(state, lhs, rhs, arch);
+    } else if (insn.opWidth === 64 && isInt(lhs) && isPtr(rhs) && !rhs.nullable) {
+      result = addPtrAndInt(state, rhs, lhs, arch);
     } else {
-      result = addInts(lhs, rhs, false);
+      result = addInts(lhs, rhs, false, w);
     }
   } else if (op === "sub" || op === "subs") {
     if (sameSrc && insn.opWidth >= 32) {
-      result = intVal(0, 0, null, null);
+      result = intVal(0, 0, null, null, MAX_ALIGN);
     } else if (!hasRegRhs && imm !== null) {
       result = shiftVal(lhs, -imm);
+    } else if (insn.opWidth === 64 && isPtr(lhs) && isInt(rhs) && rhs.lo === rhs.hi) {
+      result = shiftVal(lhs, -rhs.lo);
     } else {
-      result = addInts(lhs, rhs, true);
+      result = addInts(lhs, rhs, true, w);
     }
   } else if (op === "and" || op === "ands") {
     const rawImm = hasRegRhs ? null : insn.immediate;
     if (sameSrc) {
       result = lhs;
+    } else if (insn.opWidth === 64 && isPtr(lhs) && !lhs.nullable && rawImm !== null && rawImm < 0) {
+      result = andPtrNegPow2Mask(lhs, rawImm);
     } else if (isInt(lhs)) {
       if (rawImm !== null) {
         const rounded = andMaskRounding(lhs, rawImm, MAX_TRACKED);
@@ -1343,30 +1748,9 @@ function transferAluArm64(state: FlowState, insn: DecodedInsn, arch: ArchDescrip
       result = intVal(0, rhs.hi, null, null);
     }
   } else if (op === "orr") {
-    if (sameSrc) {
-      result = lhs;
-    } else if (isInt(lhs) && isInt(rhs) && lhs.lo === lhs.hi && rhs.lo === rhs.hi) {
-      const value = (lhs.lo | rhs.lo) >>> 0;
-      if (value >= 0 && value <= MAX_TRACKED) {
-        result = intVal(value, value, null, null);
-      }
-    } else if (isInt(lhs) && isInt(rhs) && lhs.hi <= MAX_TRACKED && rhs.hi <= MAX_TRACKED) {
-      const hi = bitCeilMask(lhs.hi > rhs.hi ? lhs.hi : rhs.hi);
-      const lo = lhs.lo > rhs.lo ? lhs.lo : rhs.lo;
-      result = intVal(lo <= hi ? lo : 0, hi, null, null);
-    }
+    result = sameSrc ? lhs : evalBitwiseOr(lhs, rhs);
   } else if (op === "eor") {
-    if (sameSrc && insn.opWidth >= 32) {
-      result = intVal(0, 0, null, null);
-    } else if (isInt(lhs) && isInt(rhs) && lhs.lo === lhs.hi && rhs.lo === rhs.hi) {
-      const value = (lhs.lo ^ rhs.lo) >>> 0;
-      if (value >= 0 && value <= MAX_TRACKED) {
-        result = intVal(value, value, null, null);
-      }
-    } else if (isInt(lhs) && isInt(rhs) && lhs.hi <= MAX_TRACKED && rhs.hi <= MAX_TRACKED) {
-      const hi = bitCeilMask(lhs.hi > rhs.hi ? lhs.hi : rhs.hi);
-      result = intVal(0, hi, null, null);
-    }
+    result = sameSrc && insn.opWidth >= 32 ? intVal(0, 0, null, null, MAX_ALIGN) : evalBitwiseXor(lhs, rhs);
   }
 
   writeReg(state, insn.dstReg, insn.dstSubReg, result, arch);
@@ -1599,24 +1983,10 @@ function transferInsnArm64(
         const lhs = getReg(state, first.base, arch);
         const rhs = getReg(state, insn.srcReg2, arch);
         let nextBase: RegVal;
-        if (isPtr(lhs) && !lhs.nullable && isInt(rhs) && lhs.offHi + rhs.hi <= MAX_TRACKED) {
-          nextBase = ptrVal(
-            lhs.offLo + rhs.lo,
-            lhs.offHi + rhs.hi,
-            lhs.offLo === 0 && lhs.offHi === 0 ? rhs.maxMinusLen : null,
-            lhs.base,
-            false,
-            lhs.bases,
-          );
-        } else if (isInt(lhs) && isPtr(rhs) && !rhs.nullable && rhs.offHi + lhs.hi <= MAX_TRACKED) {
-          nextBase = ptrVal(
-            rhs.offLo + lhs.lo,
-            rhs.offHi + lhs.hi,
-            rhs.offLo === 0 && rhs.offHi === 0 ? lhs.maxMinusLen : null,
-            rhs.base,
-            false,
-            rhs.bases,
-          );
+        if (isPtr(lhs) && !lhs.nullable && isInt(rhs)) {
+          nextBase = addPtrAndInt(state, lhs, rhs, arch);
+        } else if (isInt(lhs) && isPtr(rhs) && !rhs.nullable) {
+          nextBase = addPtrAndInt(state, rhs, lhs, arch);
         } else {
           nextBase = addInts(lhs, rhs, false);
         }
@@ -1760,11 +2130,7 @@ function transferInsnArm64(
   if ((op === "mul" || op === "umull") && insn.dstReg !== null && insn.srcReg !== null && insn.srcReg2 !== null) {
     const left = readSub(state, insn.srcReg, insn.srcSubReg, arch);
     const right = readSub(state, insn.srcReg2, arm64RegSub(insn.srcReg2), arch);
-    let value: RegVal = topVal();
-    if (isInt(left) && isInt(right) && (right.hi === 0 || left.hi <= Math.floor(MAX_TRACKED / right.hi))) {
-      value = intVal(left.lo * right.lo, left.hi * right.hi, null, null);
-    }
-    writeReg(state, insn.dstReg, insn.dstSubReg, value, arch);
+    writeReg(state, insn.dstReg, insn.dstSubReg, mulIntVals(left, right), arch);
     return null;
   }
   if (
@@ -1779,14 +2145,13 @@ function transferInsnArm64(
     const right = readSub(state, insn.srcReg2, arm64RegSub(insn.srcReg2), arch);
     const accReg = insn.srcReg3;
     const acc = readSub(state, accReg, arm64RegSub(accReg), arch);
+    const prod = mulIntVals(left, right);
     let value: RegVal = topVal();
-    if (isInt(left) && isInt(right) && (right.hi === 0 || left.hi <= Math.floor(MAX_TRACKED / right.hi))) {
-      const prodLo = left.lo * right.lo;
-      const prodHi = left.hi * right.hi;
-      if (isInt(acc) && acc.hi <= MAX_TRACKED - prodHi) {
-        value = intVal(acc.lo + prodLo, acc.hi + prodHi, null, null);
-      } else if (insn.opWidth === 64 && isPtr(acc) && !acc.nullable && acc.offHi <= MAX_TRACKED - prodHi) {
-        value = ptrVal(acc.offLo + prodLo, acc.offHi + prodHi, null, acc.base, false, acc.bases);
+    if (isInt(prod)) {
+      if (isInt(acc) && acc.hi <= MAX_TRACKED - prod.hi) {
+        value = intVal(acc.lo + prod.lo, acc.hi + prod.hi, null, null, gcdAlign(acc.align, prod.align));
+      } else if (insn.opWidth === 64 && isPtr(acc) && !acc.nullable) {
+        value = addPtrAndInt(state, acc, prod, arch);
       }
     }
     writeReg(state, insn.dstReg, insn.dstSubReg, value, arch);
@@ -1804,7 +2169,14 @@ function transferInsnArm64(
   // Shifts (`lsl`, `lsr`, `asr`).
   if ((op === "lsl" || op === "lsr" || op === "asr") && insn.dstReg !== null && insn.srcReg !== null) {
     const src = readSub(state, insn.srcReg, insn.srcSubReg, arch);
-    const count = insn.srcReg2 === null && insn.immediate !== null ? shiftAmount(insn, insn.immediate) : null;
+    let count: number | null =
+      insn.srcReg2 === null && insn.immediate !== null ? shiftAmount(insn, insn.immediate) : null;
+    if (count === null && insn.srcReg2 !== null) {
+      const cntVal = readSub(state, insn.srcReg2, arm64RegSub(insn.srcReg2), arch);
+      if (isInt(cntVal) && cntVal.lo === cntVal.hi) {
+        count = cntVal.lo & (insn.opWidth === 64 ? 63 : 31);
+      }
+    }
     let value: RegVal = topVal();
     if (op === "lsr" && (insn.opWidth === 32 || insn.opWidth === 64) && insn.srcReg2 === null && insn.immediate !== null) {
       value = shrConstVal(src, insn.immediate, insn.opWidth === 32 ? 32 : 64);
@@ -1817,12 +2189,7 @@ function transferInsnArm64(
         const factor = Math.pow(2, count);
         value = intVal(Math.floor(src.lo / factor), Math.floor(src.hi / factor), null, null);
       } else if (op === "lsl") {
-        const factor = Math.pow(2, count);
-        if (src.hi * factor <= MAX_TRACKED) {
-          const nextAlign = src.align * factor;
-          const align = nextAlign > MAX_ALIGN ? MAX_ALIGN : nextAlign;
-          value = intVal(src.lo * factor, src.hi * factor, null, null, align);
-        }
+        value = shiftLeftInt(src, count, insn.opWidth);
       } else {
         const signLimit = Math.pow(2, insn.opWidth - 1) - 1;
         if (src.hi <= signLimit) {
@@ -1983,109 +2350,10 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
       let value: RegVal = topVal();
       if (insn.memAccess.length > 0) {
         const access = insn.memAccess[0]!;
-        if (access.ripRelative) {
-          value = topVal();
-        } else if (access.base !== null && access.index === null) {
-          const base = getReg(state, access.base);
-          if (isPtr(base)) {
-            if (base.nullable && access.disp !== 0) {
-              value = topVal();
-            } else {
-              const offLo = base.offLo + access.disp;
-              const offHi = base.offHi + access.disp;
-              if (!Number.isSafeInteger(offLo) || !Number.isSafeInteger(offHi) || offLo < -MAX_TRACKED || offHi > MAX_TRACKED) {
-                value = topVal();
-              } else {
-                value = ptrWalking(
-                  offLo,
-                  offHi,
-                  base.maxOffMinusLen === null ? null : base.maxOffMinusLen + access.disp,
-                  shiftWalks(base.walks, access.disp),
-                  base.base,
-                  base.nullable,
-                  base.bases,
-                  base.align,
-                  gcdAlign(ptrOffAlign(base), access.disp),
-                  gcdAlign(ptrAbsAlign(base), access.disp),
-                );
-              }
-            }
-          } else if (isInt(base)) {
-            const lo = base.lo + access.disp;
-            const hi = base.hi + access.disp;
-            const minRel = base.minMinusLen !== null ? base.minMinusLen + access.disp : null;
-            const maxRel = base.maxMinusLen !== null ? base.maxMinusLen + access.disp : null;
-            value =
-              lo >= 0 && hi <= MAX_TRACKED
-                ? intVal(lo, hi, minRel, maxRel, gcdAlign(base.align, access.disp))
-                : topVal();
-          }
-        } else if (access.base !== null && access.index !== null && access.scale === 1) {
-          const base = getReg(state, access.base);
-          const index = getReg(state, access.index);
-          if (isPtr(base) && !base.nullable && isInt(index) && base.offLo === 0 && base.offHi === 0) {
-            const offLo = index.lo + access.disp;
-            const offHi = index.hi + access.disp;
-            if (!Number.isSafeInteger(offLo) || !Number.isSafeInteger(offHi) || offLo < -MAX_TRACKED || offHi > MAX_TRACKED) {
-              value = topVal();
-            } else {
-              value = ptrVal(
-                offLo,
-                offHi,
-                index.maxMinusLen === null ? null : index.maxMinusLen + access.disp,
-                base.base,
-                false,
-                base.bases,
-                base.align,
-                gcdAlign(index.align, access.disp),
-                gcdAlign(gcdAlign(ptrAbsAlign(base), index.align), access.disp),
-              );
-            }
-          } else if (isPtr(base) && !base.nullable && isSInt(index) && index.width === 64) {
-            const offLo = base.offLo + index.lo + access.disp;
-            const offHi = base.offHi + index.hi + access.disp;
-            if (offLo >= 0 && offHi <= MAX_TRACKED) {
-              const maxRel = base.maxOffMinusLen === null ? null : base.maxOffMinusLen + index.hi + access.disp;
-              value = ptrVal(
-                offLo,
-                offHi,
-                maxRel,
-                base.base,
-                false,
-                base.bases,
-                base.align,
-                gcdAlign(gcdAlign(ptrOffAlign(base), index.align), access.disp),
-                gcdAlign(gcdAlign(ptrAbsAlign(base), index.align), access.disp),
-              );
-            }
-          } else if (isInt(base) && isInt(index)) {
-            const sLo = base.lo + index.lo * access.scale + access.disp;
-            const sHi = base.hi + index.hi * access.scale + access.disp;
-            if (sLo >= 0 && sHi <= MAX_TRACKED) {
-              value = intVal(sLo, sHi, null, null);
-            }
-          }
-        } else if (access.base !== null && access.index !== null) {
-          const base = getReg(state, access.base);
-          const index = getReg(state, access.index);
-          if (isInt(base) && isInt(index)) {
-            const sLo = base.lo + index.lo * access.scale + access.disp;
-            const sHi = base.hi + index.hi * access.scale + access.disp;
-            if (sLo >= 0 && sHi <= MAX_TRACKED) {
-              value = intVal(sLo, sHi, null, null);
-            }
-          }
-        } else if (access.base === null && access.index !== null) {
-          // Scaled-index-only LEA (`lea dst, [index * scale + disp]`): pure integer arithmetic.
-          const index = getReg(state, access.index);
-          if (isInt(index) && (access.scale === 1 || access.scale === 2 || access.scale === 4 || access.scale === 8)) {
-            const lo = index.lo * access.scale + access.disp;
-            const hi = index.hi * access.scale + access.disp;
-            if (Number.isSafeInteger(lo) && Number.isSafeInteger(hi) && lo >= 0 && hi <= MAX_TRACKED) {
-              const scaledAlign = index.align * access.scale;
-              value = intVal(lo, hi, null, null, gcdAlign(scaledAlign, access.disp));
-            }
-          }
+        if (!access.ripRelative) {
+          const base = access.base !== null ? readSub(state, access.base, "full64", arch) : null;
+          const index = access.index !== null ? readSub(state, access.index, "full64", arch) : null;
+          value = evalAffineLea(state, base, index, access.scale, access.disp, insn.opWidth, arch);
         }
       }
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
@@ -2165,11 +2433,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
           ? intVal(insn.immediate, insn.immediate, null, null)
           : topVal();
     }
-    let value: RegVal = topVal();
-    if (isInt(left) && isInt(right) && left.hi * right.hi <= MAX_TRACKED) {
-      value = intVal(left.lo * right.lo, left.hi * right.hi, null, null);
-    }
-    writeReg(state, insn.dstReg, insn.dstSubReg, value);
+    writeReg(state, insn.dstReg, insn.dstSubReg, mulIntVals(left, right));
     return null;
   }
 
@@ -2282,7 +2546,14 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
   if (op === "shl" || op === "shr" || op === "sar") {
     if (insn.dstReg !== null) {
       const dst = readSub(state, insn.dstReg, insn.dstSubReg);
-      const count = insn.immediate === null ? null : shiftAmount(insn, insn.immediate);
+      let count = insn.immediate === null ? null : shiftAmount(insn, insn.immediate);
+      if (count === null && insn.immediate === null && insn.srcReg !== null) {
+        const cntVal = readSub(state, insn.srcReg, insn.srcSubReg);
+        if (isInt(cntVal) && cntVal.lo === cntVal.hi) {
+          const masked = cntVal.lo & (insn.opWidth === 64 ? 63 : 31);
+          if (masked < insn.opWidth) count = masked;
+        }
+      }
       let value: RegVal = topVal();
       if (op === "shr" && (insn.opWidth === 32 || insn.opWidth === 64) && insn.immediate !== null && insn.srcReg === null) {
         const w: 32 | 64 = insn.opWidth === 32 ? 32 : 64;
@@ -2296,21 +2567,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
           const factor = Math.pow(2, count);
           value = intVal(Math.floor(dst.lo / factor), Math.floor(dst.hi / factor), null, null);
         } else if (op === "shl") {
-          const factor = Math.pow(2, count);
-          if (dst.hi * factor <= MAX_TRACKED) {
-            const nextAlign = dst.align * factor;
-            const align = nextAlign > MAX_ALIGN ? MAX_ALIGN : nextAlign;
-            let scaled: ScaledUpperLen | undefined = undefined;
-            if (factor >= 2 && factor <= MAX_WALK_COEFF && dst.maxMinusLen !== null) {
-              const sm = dst.maxMinusLen * factor;
-              if (Number.isSafeInteger(sm)) scaled = { scale: factor, max: sm };
-            } else if (dst.scaledMaxMinusLen !== undefined) {
-              const ns = dst.scaledMaxMinusLen.scale * factor;
-              const sm = dst.scaledMaxMinusLen.max * factor;
-              if (ns <= MAX_WALK_COEFF && Number.isSafeInteger(sm)) scaled = { scale: ns, max: sm };
-            }
-            value = withScaledUpper(intVal(dst.lo * factor, dst.hi * factor, null, null, align), scaled);
-          }
+          value = shiftLeftInt(dst, count, insn.opWidth);
         } else {
           const signLimit = Math.pow(2, insn.opWidth - 1) - 1;
           if (dst.hi <= signLimit) {
@@ -2351,9 +2608,20 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
 
   if (op === "cmovcc") {
     if (insn.dstReg !== null) {
-      const dst = readSub(state, insn.dstReg, insn.dstSubReg);
-      const src = operandValue(state, insn, profile);
-      writeReg(state, insn.dstReg, insn.dstSubReg, joinVal(dst, src));
+      // Flag-conditioned select refinement (parity with AArch64 `csel`, verified by
+      // `cmov64_clamp_above_sound` / `cmov64_clamp_const_sound` in `prove-transfers.ts`).
+      // Precedent: Cousot & Cousot (1977) conditional branch refinement.
+      const tState =
+        insn.condition !== null && state.flags !== null ? refineOnBranch(state, insn.condition, true) : state;
+      const fState =
+        insn.condition !== null && state.flags !== null
+          ? refineOnBranch(state, negateCondition(insn.condition), true)
+          : state;
+      const trueVal = tState === null ? null : operandValue(tState, insn, profile);
+      const falseVal = fState === null ? null : readSub(fState, insn.dstReg, insn.dstSubReg);
+      const res =
+        trueVal === null ? (falseVal ?? topVal()) : falseVal === null ? trueVal : joinVal(falseVal, trueVal);
+      writeReg(state, insn.dstReg, insn.dstSubReg, res);
     }
     return null;
   }
@@ -3410,45 +3678,70 @@ export function syncRegRelations(
   const dstBefore = before.regs[dstIdx]!;
   const dstAfter = after.regs[dstIdx]!;
 
-  // 1. Pointer advance `add ptrReg, idxReg` where `ptrReg` started at offset 0 and `idxReg + rem == L`.
-  if (
-    insn.opName === "add" &&
-    insn.srcReg !== null &&
-    isPtr(dstBefore) &&
-    dstBefore.base === "input" &&
-    dstBefore.offLo === 0 &&
-    dstBefore.offHi === 0 &&
-    isPtr(dstAfter) &&
-    dstAfter.base === "input" &&
-    (dstAfter.bases === undefined || (dstAfter.bases.length === 1 && dstAfter.bases[0] === "input"))
-  ) {
-    const idxReg = archGprIndex(arch, insn.srcReg);
-    clearRegRelationsFor(after, dstIdx);
-    if (idxReg >= 0 && before.regSumLen !== undefined) {
-      let walks = dstAfter.walks;
-      for (let i = 0; i < before.regSumLen.length; i++) {
-        const rs = before.regSumLen[i]!;
-        if (rs.exact && rs.slack === 0 && (rs.a === idxReg || rs.b === idxReg)) {
-          const remReg = rs.a === idxReg ? rs.b : rs.a;
-          walks = addWalk(walks, remReg, 0, 1, 1);
+  // 1. Pointer advance `add ptrReg, idxReg` (x64 2-op or ARM64 3-op without modifier) where
+  //    the source pointer started at offset 0 of a length-related region (`scale == 1`) and
+  //    `idxReg + rem == L`.
+  if ((insn.opName === "add" || insn.opName === "adds") && insn.opWidth === 64 && !insn.operandModifier && isPtr(dstAfter) && !ptrIsAmbiguous(dstAfter)) {
+    let ptrBefore: PtrVal | null = null;
+    let idxReg = -1;
+    if (arch.id === "linux-aarch64") {
+      if (insn.srcReg !== null && insn.srcReg2 !== null) {
+        const s1Idx = archGprIndex(arch, insn.srcReg);
+        const s2Idx = archGprIndex(arch, insn.srcReg2);
+        const s1Val = s1Idx >= 0 ? (before.regs[s1Idx] as RegVal) : topVal();
+        const s2Val = s2Idx >= 0 ? (before.regs[s2Idx] as RegVal) : topVal();
+        if (isPtr(s1Val) && !ptrIsAmbiguous(s1Val) && s1Val.offLo === 0 && s1Val.offHi === 0 && s1Val.base === dstAfter.base) {
+          ptrBefore = s1Val;
+          idxReg = s2Idx;
+        } else if (isPtr(s2Val) && !ptrIsAmbiguous(s2Val) && s2Val.offLo === 0 && s2Val.offHi === 0 && s2Val.base === dstAfter.base) {
+          ptrBefore = s2Val;
+          idxReg = s1Idx;
         }
       }
-      if (walks !== dstAfter.walks) {
-        after.regs[dstIdx] = ptrWalking(
-          dstAfter.offLo,
-          dstAfter.offHi,
-          dstAfter.maxOffMinusLen,
-          walks,
-          dstAfter.base,
-          dstAfter.nullable,
-          dstAfter.bases,
-          dstAfter.align,
-          ptrOffAlign(dstAfter),
-          ptrAbsAlign(dstAfter),
-        );
+    } else if (insn.srcReg !== null) {
+      if (isPtr(dstBefore) && !ptrIsAmbiguous(dstBefore) && dstBefore.offLo === 0 && dstBefore.offHi === 0 && dstBefore.base === dstAfter.base) {
+        ptrBefore = dstBefore;
+        idxReg = archGprIndex(arch, insn.srcReg);
+      } else {
+        const sIdx = archGprIndex(arch, insn.srcReg);
+        const sVal = sIdx >= 0 ? (before.regs[sIdx] as RegVal) : topVal();
+        if (isPtr(sVal) && !ptrIsAmbiguous(sVal) && sVal.offLo === 0 && sVal.offHi === 0 && sVal.base === dstAfter.base) {
+          ptrBefore = sVal;
+          idxReg = dstIdx;
+        }
       }
     }
-    return;
+    const baseReg = ptrBefore !== null ? regionLength(before, ptrBefore.base, arch) : null;
+    if (ptrBefore !== null && baseReg !== null && baseReg.related && baseReg.scale === 1) {
+      clearRegRelationsFor(after, dstIdx);
+      if (idxReg >= 0 && before.regSumLen !== undefined) {
+        let walks = dstAfter.walks;
+        for (let i = 0; i < before.regSumLen.length; i++) {
+          const rs = before.regSumLen[i]!;
+          if (rs.exact && rs.slack === 0 && (rs.a === idxReg || rs.b === idxReg)) {
+            const remReg = rs.a === idxReg ? rs.b : rs.a;
+            if (remReg !== dstIdx) {
+              walks = addWalk(walks, remReg, 0, 1, 1);
+            }
+          }
+        }
+        if (walks !== dstAfter.walks) {
+          after.regs[dstIdx] = ptrWalking(
+            dstAfter.offLo,
+            dstAfter.offHi,
+            dstAfter.maxOffMinusLen,
+            walks,
+            dstAfter.base,
+            dstAfter.nullable,
+            dstAfter.bases,
+            dstAfter.align,
+            ptrOffAlign(dstAfter),
+            ptrAbsAlign(dstAfter),
+          );
+        }
+      }
+      return;
+    }
   }
 
   // 2. Register-to-register `mov dst, src` (full 64-bit, or 32-bit ONLY when the SOURCE was already <= u32).
@@ -4254,10 +4547,11 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
   const rhs = operandBounds(next, flags.rhs, flags.width);
   if (lhs === null || rhs === null) {
     // A 64-bit unsigned `<` or `<=` against a proven non-negative upper bound proves
-    // `0 <= reg <= rhs.hi - 1` (or `rhs.hi`) for ANY arbitrary 64-bit register value,
-    // without relying on caller-provided entry bounds. Narrower widths (`flags.width < 64`)
-    // and signed comparisons never enter here, so a 32-bit `cmp esi, K` cannot narrow an
-    // unconstrained 64-bit register.
+    // `0 <= reg <= rhs.hi - 1` (or `rhs.hi`) and carries `rhs.maxMinusLen` / `regLeq`
+    // for ANY arbitrary 64-bit register value, without relying on caller-provided entry
+    // bounds (`cmov64_clamp_above_sound` in `prove-transfers.ts`). Narrower widths
+    // (`flags.width < 64`) and signed comparisons never enter here, so a 32-bit
+    // `cmp esi, K` cannot narrow an unconstrained 64-bit register.
     if (
       flags.width === 64 &&
       flags.lhs.kind === "reg" &&
@@ -4268,11 +4562,56 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
       rhs !== null &&
       (condition === "b" || condition === "be")
     ) {
-      const upper = condition === "b" ? rhs.hi - 1 : rhs.hi;
+      const step = condition === "b" ? 1 : 0;
+      const upper = rhs.hi - step;
       if (upper < 0) {
         return pruneDead ? null : next;
       }
-      setRegIdx(next, flags.lhs.reg, intVal(0, upper, null, null));
+      let maxRel: number | null = null;
+      if (flags.rhs.kind === "reg") {
+        const rhsVal = getRegIdx(next, flags.rhs.reg);
+        if (isInt(rhsVal)) {
+          addRegBound(next, flags.lhs.reg, flags.rhs.reg, step);
+          if (rhsVal.maxMinusLen !== null) {
+            maxRel = rhsVal.maxMinusLen - step;
+          }
+          if (step > 0 && isLength(rhsVal)) {
+            next.lenLo = Math.max(next.lenLo, 1);
+          }
+        }
+      }
+      setRegIdx(next, flags.lhs.reg, intVal(0, upper, null, maxRel));
+      return next.lenLo > next.lenHi ? null : next;
+    }
+    if (
+      flags.width === 64 &&
+      flags.rhs.kind === "reg" &&
+      (flags.rhs.offset ?? 0) === 0 &&
+      (flags.lhs.kind !== "reg" || (flags.lhs.offset ?? 0) === 0) &&
+      rhs === null &&
+      getRegIdx(next, flags.rhs.reg).tag === "top" &&
+      lhs !== null &&
+      (condition === "a" || condition === "ae")
+    ) {
+      const step = condition === "a" ? 1 : 0;
+      const upper = lhs.hi - step;
+      if (upper < 0) {
+        return pruneDead ? null : next;
+      }
+      let maxRel: number | null = null;
+      if (flags.lhs.kind === "reg") {
+        const lhsVal = getRegIdx(next, flags.lhs.reg);
+        if (isInt(lhsVal)) {
+          addRegBound(next, flags.rhs.reg, flags.lhs.reg, step);
+          if (lhsVal.maxMinusLen !== null) {
+            maxRel = lhsVal.maxMinusLen - step;
+          }
+          if (step > 0 && isLength(lhsVal)) {
+            next.lenLo = Math.max(next.lenLo, 1);
+          }
+        }
+      }
+      setRegIdx(next, flags.rhs.reg, intVal(0, upper, null, maxRel));
       return next.lenLo > next.lenHi ? null : next;
     }
     return next;

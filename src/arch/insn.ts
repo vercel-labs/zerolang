@@ -61,6 +61,14 @@ export type DecodedInsn = {
   srcSubReg: SubRegKind | null;
   flagEffect: FlagEffect;
   immediateU32: number | null;
+  /**
+   * Exact low and high unsigned 32-bit halves (`0..0xffffffff`, representing `lo + hi * 2^32`)
+   * of a 64-bit or wide/bitmask immediate, preserved without `BigInt` (`scriptc --strict` safe)
+   * even when the value falls outside IEEE-754's exact safe-integer range `[-2^53+1, 2^53-1]`
+   * (where `immediate` stays `null`). Both are `null` when no wide/bitmask immediate is decoded.
+   */
+  immediateLo: number | null;
+  immediateHi: number | null;
   condition: string | null;
   dstReg: string | null;
   srcReg: string | null;

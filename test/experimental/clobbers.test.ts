@@ -315,17 +315,18 @@ test("clobbers fails closed on all 4 stack-restoration soundness traps (CFG orde
   assert.deepEqual(r1a.callee_saved_restored, []);
   assert.deepEqual(r1a.callee_saved_clobbered, ["rbx"]);
 
-  // (1b) Branching CFG touching callee-saved register fails closed (`complete: false`, `unknown`)
+  // (1b) Sound branching CFG saving/restoring rbx along both paths now succeeds via CFG dataflow!
   // 00: push rbx (53); 01: test edi, edi (85 ff); 03: je +5 (74 05 -> 0a); 05: mov ebx, 1 (bb 01 00 00 00); 0a: pop rbx (5b); 0b: ret (c3)
   const branching = runCli([
     "--experimental=clobbers", "clobbers", "--hex", "53 85 ff 74 05 bb 01 00 00 00 5b c3",
   ]);
   assert.equal(branching.status, 0, branching.stdout + branching.stderr);
-  const r1b = JSON.parse(branching.stdout) as Rep;
-  assert.equal(r1b.complete, false);
-  assert.equal(r1b.unknown_clobbers, true);
-  assert.equal(r1b.callee_saved_restored, "unknown");
-  assert.ok(r1b.incomplete_reasons.includes("non-straight-line-stack-restoration"));
+  const r1b = JSON.parse(branching.stdout) as Rep & { stack_bytes: number | null };
+  assert.equal(r1b.complete, true);
+  assert.equal(r1b.unknown_clobbers, false);
+  assert.deepEqual(r1b.callee_saved_restored, ["rbx"]);
+  assert.deepEqual(r1b.callee_saved_clobbered, []);
+  assert.equal(r1b.stack_bytes, 8);
 
   // (2) Overlapping `readwrite` byte mutation (`add byte [rsp+4], 1`) invalidates saved slot [rsp+0..rsp+8)
   // 00: push rbx (53); 01: add byte [rsp+4], 1 (80 44 24 04 01); 06: pop rbx (5b); 07: ret (c3)
@@ -645,4 +646,167 @@ test("security regression: non-SP-based stores cannot forge complete callee-save
   const r6 = JSON.parse(leafStore.stdout) as Rep;
   assert.equal(r6.complete, true);
   assert.deepEqual(r6.callee_saved_restored, []);
+});
+
+test("clobbers CFG dataflow handles branching, balanced loops, multi-return, non-writeback SP saves, and vzeroupper across x86-64 and AArch64, while failing closed on unsound CFGs", () => {
+  type FullRep = {
+    complete: boolean;
+    unknown_clobbers: boolean;
+    incomplete_reasons: string[];
+    callee_saved_restored: string[] | "unknown";
+    callee_saved_clobbered: string[];
+    simd_upper_clobbers: string[];
+    stack_bytes: number | null;
+  };
+
+  // Positive 1: x86-64 balanced loop with callee-saved rbx (`push rbx; mov ebx, edi; loop: sub ebx, 1; jne loop; pop rbx; ret`)
+  const x64Loop = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "53 89 fb 83 eb 01 75 fb 5b c3",
+  ]);
+  assert.equal(x64Loop.status, 0, x64Loop.stdout + x64Loop.stderr);
+  const lp = JSON.parse(x64Loop.stdout) as FullRep;
+  assert.equal(lp.complete, true);
+  assert.deepEqual(lp.callee_saved_restored, ["rbx"]);
+  assert.deepEqual(lp.callee_saved_clobbered, []);
+  assert.equal(lp.stack_bytes, 8);
+
+  // Positive 2: AArch64 branching save/restore (`stp x19, x20, [sp, #-16]!; cbz x0, +8; mov x19, x0; ldp x19, x20, [sp], #16; ret`)
+  const armBranch = runCli([
+    "--experimental=clobbers", "clobbers", "--target", "linux-aarch64",
+    "--hex", "f3 53 bf a9 40 00 00 b4 f3 03 00 aa f3 53 c1 a8 c0 03 5f d6",
+  ]);
+  assert.equal(armBranch.status, 0, armBranch.stdout + armBranch.stderr);
+  const ab = JSON.parse(armBranch.stdout) as FullRep;
+  assert.equal(ab.complete, true);
+  assert.deepEqual(ab.callee_saved_restored, ["x19", "x20"]);
+  assert.deepEqual(ab.callee_saved_clobbered, []);
+  assert.equal(ab.stack_bytes, 16);
+
+  // Positive 3a: x86-64 multi-return with early exit before save + normal epilogue
+  // 00: test edi, edi; 02: je +7 -> 0b; 04: push rbx; 05: mov ebx, edi; 07: mov eax, ebx; 09: pop rbx; 0a: ret; 0b: xor eax, eax; 0d: ret
+  const x64MultiOk = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "85 ff 74 07 53 89 fb 89 d8 5b c3 31 c0 c3",
+  ]);
+  assert.equal(x64MultiOk.status, 0, x64MultiOk.stdout + x64MultiOk.stderr);
+  const xm = JSON.parse(x64MultiOk.stdout) as FullRep;
+  assert.equal(xm.complete, true);
+  assert.deepEqual(xm.callee_saved_restored, ["rbx"]);
+  assert.deepEqual(xm.callee_saved_clobbered, []);
+  assert.equal(xm.stack_bytes, 8);
+
+  // Positive 3b: AArch64 multi-return with early exit before save + normal epilogue
+  const armMultiOk = runCli([
+    "--experimental=clobbers", "clobbers", "--target", "linux-aarch64",
+    "--hex", "c0 00 00 b4 f3 7b bf a9 f3 03 00 aa e0 03 13 aa f3 7b c1 a8 c0 03 5f d6 00 00 80 d2 c0 03 5f d6",
+  ]);
+  assert.equal(armMultiOk.status, 0, armMultiOk.stdout + armMultiOk.stderr);
+  const am = JSON.parse(armMultiOk.stdout) as FullRep;
+  assert.equal(am.complete, true);
+  assert.deepEqual(am.callee_saved_restored, ["x19", "x30"]);
+  assert.deepEqual(am.callee_saved_clobbered, []);
+  assert.equal(am.stack_bytes, 16);
+
+  // Positive 4: Non-writeback SP-relative save/restore on both x86-64 and AArch64
+  const x64SpRel = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "48 83 ec 10 48 89 5c 24 08 bb 01 00 00 00 48 8b 5c 24 08 48 83 c4 10 c3",
+  ]);
+  assert.equal(x64SpRel.status, 0, x64SpRel.stdout + x64SpRel.stderr);
+  const xs = JSON.parse(x64SpRel.stdout) as FullRep;
+  assert.equal(xs.complete, true);
+  assert.deepEqual(xs.callee_saved_restored, ["rbx"]);
+  assert.deepEqual(xs.callee_saved_clobbered, []);
+  assert.equal(xs.stack_bytes, 16);
+
+  const armSpRel = runCli([
+    "--experimental=clobbers", "clobbers", "--target", "linux-aarch64",
+    "--hex", "ff 43 00 d1 f3 53 00 a9 33 00 80 d2 f3 53 40 a9 ff 43 00 91 c0 03 5f d6",
+  ]);
+  assert.equal(armSpRel.status, 0, armSpRel.stdout + armSpRel.stderr);
+  const asr = JSON.parse(armSpRel.stdout) as FullRep;
+  assert.equal(asr.complete, true);
+  assert.deepEqual(asr.callee_saved_restored, ["x19", "x20"]);
+  assert.deepEqual(asr.callee_saved_clobbered, []);
+  assert.equal(asr.stack_bytes, 16);
+
+  // Negative 1a/1b: Conflicting stack depth at CFG join on x86-64 and AArch64 MUST fail closed!
+  const x64SpConflict = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "85 ff 74 01 53 c3",
+  ]);
+  assert.equal(x64SpConflict.status, 0, x64SpConflict.stdout + x64SpConflict.stderr);
+  const xc = JSON.parse(x64SpConflict.stdout) as FullRep;
+  assert.equal(xc.complete, false);
+  assert.equal(xc.unknown_clobbers, true);
+  assert.equal(xc.stack_bytes, null);
+  assert.equal(xc.callee_saved_restored, "unknown");
+  assert.ok(xc.incomplete_reasons.includes("stack-depth-mismatch"));
+
+  const armSpConflict = runCli([
+    "--experimental=clobbers", "clobbers", "--target", "linux-aarch64",
+    "--hex", "40 00 00 b4 ff 43 00 d1 c0 03 5f d6",
+  ]);
+  assert.equal(armSpConflict.status, 0, armSpConflict.stdout + armSpConflict.stderr);
+  const ac = JSON.parse(armSpConflict.stdout) as FullRep;
+  assert.equal(ac.complete, false);
+  assert.equal(ac.stack_bytes, null);
+  assert.equal(ac.callee_saved_restored, "unknown");
+  assert.ok(ac.incomplete_reasons.includes("stack-depth-mismatch"));
+
+  // Negative 2: Unbalanced stack loop (`loop: push rbx; sub edi, 1; jne loop; ret`) MUST fail closed!
+  const unbalLoop = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "53 83 ef 01 75 fa c3",
+  ]);
+  assert.equal(unbalLoop.status, 0, unbalLoop.stdout + unbalLoop.stderr);
+  const ul = JSON.parse(unbalLoop.stdout) as FullRep;
+  assert.equal(ul.complete, false);
+  assert.equal(ul.stack_bytes, null);
+  assert.ok(ul.incomplete_reasons.includes("stack-depth-mismatch"));
+
+  // Negative 3: Multi-return where ONE return path clobbers rbx without restoring -> rbx MUST be clobbered!
+  const multiDirty = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "85 ff 74 08 53 bb 01 00 00 00 5b c3 bb 02 00 00 00 c3",
+  ]);
+  assert.equal(multiDirty.status, 0, multiDirty.stdout + multiDirty.stderr);
+  const md = JSON.parse(multiDirty.stdout) as FullRep;
+  assert.equal(md.complete, true);
+  assert.deepEqual(md.callee_saved_restored, []);
+  assert.deepEqual(md.callee_saved_clobbered, ["rbx"]);
+
+  // Negative 4: Saved stack slot clobbered on ONLY ONE branch before join + pop rbx -> MUST be clobbered!
+  const branchSlotClobber = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "53 85 ff 74 05 80 44 24 04 01 bb 01 00 00 00 5b c3",
+  ]);
+  assert.equal(branchSlotClobber.status, 0, branchSlotClobber.stdout + branchSlotClobber.stderr);
+  const bsc = JSON.parse(branchSlotClobber.stdout) as FullRep;
+  assert.equal(bsc.complete, true);
+  assert.deepEqual(bsc.callee_saved_restored, []);
+  assert.deepEqual(bsc.callee_saved_clobbered, ["rbx"]);
+
+  // Negative 5: Loop-carried dirty save (`sub rsp, 16; loop: mov [rsp], rbx; mov ebx, 1; sub edi, 1; jne loop; mov rbx, [rsp]; add rsp, 16; ret`)
+  // Iteration 2 overwrites [rsp] with dirty rbx, so rbx MUST NOT be reported as restored!
+  const loopDirtySave = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "48 83 ec 10 48 89 1c 24 bb 01 00 00 00 83 ef 01 75 f2 48 8b 1c 24 48 83 c4 10 c3",
+  ]);
+  assert.equal(loopDirtySave.status, 0, loopDirtySave.stdout + loopDirtySave.stderr);
+  const lds = JSON.parse(loopDirtySave.stdout) as FullRep;
+  assert.equal(lds.complete, true);
+  assert.deepEqual(lds.callee_saved_restored, []);
+  assert.deepEqual(lds.callee_saved_clobbered, ["rbx"]);
+
+  // Negative 6: CFG vzeroupper hygiene — one branch returns with dirty upper YMM despite vzeroupper on sibling branch!
+  const vzeroDirtyBranch = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "c5 fd ef c0 85 ff 74 04 c5 f8 77 c3 c3",
+  ]);
+  assert.equal(vzeroDirtyBranch.status, 0, vzeroDirtyBranch.stdout + vzeroDirtyBranch.stderr);
+  const vz = JSON.parse(vzeroDirtyBranch.stdout) as FullRep;
+  assert.equal(vz.complete, true);
+  assert.deepEqual(vz.simd_upper_clobbers, ["ymm/zmm[upper]"]);
 });

@@ -132,6 +132,8 @@ function makeInsn(
     srcSubReg: null,
     flagEffect: "none",
     immediateU32: null,
+    immediateLo: null,
+    immediateHi: null,
     condition: null,
     dstReg: null,
     srcReg: null,
@@ -153,6 +155,8 @@ function makeInsn(
   if (extras.srcWidth !== undefined) insn.srcWidth = extras.srcWidth;
   if (extras.flagEffect !== undefined) insn.flagEffect = extras.flagEffect;
   if (extras.immediateU32 !== undefined) insn.immediateU32 = extras.immediateU32;
+  if (extras.immediateLo !== undefined) insn.immediateLo = extras.immediateLo;
+  if (extras.immediateHi !== undefined) insn.immediateHi = extras.immediateHi;
   if (extras.condition !== undefined) insn.condition = extras.condition;
   if (extras.dstReg !== undefined) insn.dstReg = extras.dstReg;
   if (extras.srcReg !== undefined) insn.srcReg = extras.srcReg;
@@ -387,6 +391,8 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
     const dst = arm64GprName(rd, sf, opc !== 3);
     const immVal = safeBitmaskNumber(mask, sf);
     const immU32 = sf ? null : (mask.lo >>> 0);
+    const immLo = mask.lo >>> 0;
+    const immHi = sf ? (mask.hi >>> 0) : 0;
 
     if (opc === 3 && rd === 31) {
       return makeInsn(offset, bytes, "test", "tst", {
@@ -394,6 +400,8 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
         readsRegs: [src],
         immediate: immVal,
         immediateU32: immU32,
+        immediateLo: immLo,
+        immediateHi: immHi,
         opWidth: width,
         srcWidth: width,
         flagEffect: "test",
@@ -405,6 +413,8 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
         writesRegs: [dst],
         immediate: immVal,
         immediateU32: immU32,
+        immediateLo: immLo,
+        immediateHi: immHi,
         opWidth: width,
         srcWidth: width,
       });
@@ -418,6 +428,8 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
       writesRegs: [dst],
       immediate: immVal,
       immediateU32: immU32,
+      immediateLo: immLo,
+      immediateHi: immHi,
       opWidth: width,
       srcWidth: width,
       flagEffect: opc === 3 ? "zero_only" : "none",
@@ -442,13 +454,22 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
     const shift = hw * 16;
     const opName = opc === 0 ? "movn" : opc === 2 ? "movz" : "movk";
     let imm: number | null = null;
+    let immLo: number | null = null;
+    let immHi: number | null = null;
     if (opc === 2) {
       // Exact IEEE-754 safe integer: shift in {0, 16, 32} always fits (< 2^48);
       // for shift === 48, imm16 < 32 keeps imm16 * 2^48 < 2^53 (including imm16 === 0 -> 0).
+      // Preserve the exact 64-bit bitvector unconditionally in `(immediateLo, immediateHi)`.
       imm = shift < 48 || imm16 < 32 ? imm16 * Math.pow(2, shift) : null;
+      immLo = shift < 32 ? ((imm16 << shift) >>> 0) : 0;
+      immHi = sf && shift >= 32 ? ((imm16 << (shift - 32)) >>> 0) : 0;
     } else if (opc === 0) {
+      const rawLo = shift < 32 ? ((imm16 << shift) >>> 0) : 0;
+      const rawHi = sf && shift >= 32 ? ((imm16 << (shift - 32)) >>> 0) : 0;
+      immLo = (~rawLo) >>> 0;
+      immHi = sf ? ((~rawHi) >>> 0) : 0;
       if (!sf) {
-        imm = (~((imm16 << shift) >>> 0)) >>> 0;
+        imm = immLo;
       } else if (shift < 48 || imm16 < 32) {
         // Signed 64-bit two's-complement value of `~(imm16 << shift)` is `-(imm16 * 2^shift) - 1`
         // (exact safe integer for shift in {0, 16, 32} or shift === 48 with imm16 < 32; matches `movn` in `lift-arm64.ts`).
@@ -466,6 +487,8 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
       writesRegs: [dst],
       immediate: imm,
       immediateU32: !sf && imm !== null ? (imm >>> 0) : null,
+      immediateLo: immLo,
+      immediateHi: immHi,
       opWidth: width,
       srcWidth: width,
       bitfieldLsb: opc === 3 ? shift : undefined,

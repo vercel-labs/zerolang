@@ -29,7 +29,7 @@ function bv64Prelude(decls: readonly string[], body: readonly string[]): string 
   ].join("\n") + "\n";
 }
 
-/** Returns all `QF_BV`/`QF_NIA` soundness verification conditions for Step 6 transfer proofs. */
+/** Returns all 51 `QF_BV`/`QF_NIA` soundness verification conditions for abstract transfer proofs. */
 export function buildTransferSoundnessVcs(): TransferVc[] {
   return [
     {
@@ -668,6 +668,239 @@ export function buildTransferSoundnessVcs(): TransferVc[] {
         [
           "(assert (= (bvand entryRsp #x0000000000000007) #x0000000000000000))",
           "(assert (not (= (bvand rsp #x000000000000000f) #x0000000000000000)))",
+        ],
+      ),
+    },
+    {
+      id: "cmov64_clamp_above_sound",
+      category: "assume",
+      description: "64-bit `cmp x, len; cmova x, len` (`ite (x >u len) len x`) bounds result `<= len` and `<= lenHi` over all 2^64 inputs",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const x (_ BitVec 64))",
+          "(declare-const len (_ BitVec 64))",
+          "(declare-const lenHi (_ BitVec 64))",
+          "(define-fun clamped () (_ BitVec 64) (ite (bvugt x len) len x))",
+        ],
+        [
+          "(assert (bvule len lenHi))",
+          `(assert (bvule lenHi ${MAX_TRACKED_HEX}))`,
+          "(assert (not (and (bvule clamped len) (bvule clamped lenHi))))",
+        ],
+      ),
+    },
+    {
+      id: "cmov64_clamp_const_sound",
+      category: "assume",
+      description: "64-bit `cmp x, cap; cmova x, cap` (`ite (x >u cap) cap x`) bounds result `<= cap` over all 2^64 inputs",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const x (_ BitVec 64))",
+          "(declare-const cap (_ BitVec 64))",
+          "(define-fun clamped () (_ BitVec 64) (ite (bvugt x cap) cap x))",
+        ],
+        [
+          `(assert (bvule cap ${MAX_TRACKED_HEX}))`,
+          "(assert (not (bvule clamped cap)))",
+        ],
+      ),
+    },
+    {
+      id: "xor64_bitceil_align",
+      category: "transfer",
+      description: "bitwise `xor` and `or` over `[0, 2^k - 1]` with 8-byte aligned inputs preserve `bitCeilMask` upper bound and 8-byte alignment",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const a (_ BitVec 64))",
+          "(declare-const b (_ BitVec 64))",
+          "(define-fun x () (_ BitVec 64) (bvxor a b))",
+          "(define-fun o () (_ BitVec 64) (bvor a b))",
+        ],
+        [
+          "(assert (bvule a #x0000000000000fff))",
+          "(assert (bvule b #x0000000000000fff))",
+          "(assert (= (bvand a #x0000000000000007) #x0000000000000000))",
+          "(assert (= (bvand b #x0000000000000007) #x0000000000000000))",
+          "(assert (not (and (bvule x #x0000000000000fff) (= (bvand x #x0000000000000007) #x0000000000000000) (bvule a o) (bvule b o) (bvule o #x0000000000000fff) (= (bvand o #x0000000000000007) #x0000000000000000))))",
+        ],
+      ),
+    },
+    {
+      id: "lea64_affine_3op_sound",
+      category: "transfer",
+      description: "3-operand affine `lea [base + idx*4 + 8]` stays within `[bLo + iLo*4 + 8, bHi + iHi*4 + 8]` without wrap and preserves 8-byte alignment",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const b (_ BitVec 64))",
+          "(declare-const idx (_ BitVec 64))",
+          "(declare-const bLo (_ BitVec 64))",
+          "(declare-const bHi (_ BitVec 64))",
+          "(declare-const iLo (_ BitVec 64))",
+          "(declare-const iHi (_ BitVec 64))",
+          "(define-fun res () (_ BitVec 64) (bvadd (bvadd b (bvmul idx #x0000000000000004)) #x0000000000000008))",
+          "(define-fun rLo () (_ BitVec 64) (bvadd (bvadd bLo (bvmul iLo #x0000000000000004)) #x0000000000000008))",
+          "(define-fun rHi () (_ BitVec 64) (bvadd (bvadd bHi (bvmul iHi #x0000000000000004)) #x0000000000000008))",
+        ],
+        [
+          "(assert (bvule bLo b))",
+          "(assert (bvule b bHi))",
+          "(assert (bvule iLo idx))",
+          "(assert (bvule idx iHi))",
+          `(assert (bvule bHi ${MAX_TRACKED_HEX}))`,
+          `(assert (bvule iHi ${MAX_TRACKED_HEX}))`,
+          `(assert (bvule rHi ${MAX_TRACKED_HEX}))`,
+          "(assert (= (bvand b #x0000000000000007) #x0000000000000000))",
+          "(assert (= (bvand idx #x0000000000000001) #x0000000000000000))",
+          "(assert (not (and (bvule rLo res) (bvule res rHi) (= (bvand res #x0000000000000007) #x0000000000000000))))",
+        ],
+      ),
+    },
+    {
+      id: "lea64_ptr_scaled_offset_sound",
+      category: "transfer",
+      description: "pointer `lea [ptr + idx*4 + 8]` with `ptr.off <= len - k` and `idxHi*4 + 8 <= k` keeps `ptr.off + idx*4 + 8 <= len` without wrap",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const pOff (_ BitVec 64))",
+          "(declare-const pHi (_ BitVec 64))",
+          "(declare-const idx (_ BitVec 64))",
+          "(declare-const idxHi (_ BitVec 64))",
+          "(declare-const len (_ BitVec 64))",
+          "(declare-const k (_ BitVec 64))",
+          "(define-fun delta () (_ BitVec 64) (bvadd (bvmul idx #x0000000000000004) #x0000000000000008))",
+          "(define-fun deltaHi () (_ BitVec 64) (bvadd (bvmul idxHi #x0000000000000004) #x0000000000000008))",
+          "(define-fun nextOff () (_ BitVec 64) (bvadd pOff delta))",
+        ],
+        [
+          "(assert (bvule pOff pHi))",
+          `(assert (bvule pHi ${MAX_TRACKED_HEX}))`,
+          "(assert (bvule idx idxHi))",
+          `(assert (bvule idxHi ${MAX_TRACKED_HEX}))`,
+          `(assert (bvule len ${MAX_TRACKED_HEX}))`,
+          "(assert (bvule k len))",
+          "(assert (bvule pOff (bvsub len k)))",
+          "(assert (bvule deltaHi k))",
+          `(assert (bvule (bvadd pHi deltaHi) ${MAX_TRACKED_HEX}))`,
+          "(assert (not (and (bvule nextOff (bvadd pHi deltaHi)) (bvule nextOff len))))",
+        ],
+      ),
+    },
+    {
+      id: "scale64_lsl_mul_scaled_upper_sound",
+      category: "transfer",
+      description: "constant scaling by 16 (`lsl #4` / `mul #16` / `imul #16`) on `x <= len - 1` proves `x*16 + 16 <= 16*len` and 16-byte alignment without wrap",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const x (_ BitVec 64))",
+          "(declare-const len (_ BitVec 64))",
+          "(define-fun scaledMul () (_ BitVec 64) (bvmul x #x0000000000000010))",
+          "(define-fun scaledShl () (_ BitVec 64) (bvshl x #x0000000000000004))",
+        ],
+        [
+          "(assert (bvuge len #x0000000000000001))",
+          "(assert (bvule len #x000000000fffffff))",
+          "(assert (bvule x (bvsub len #x0000000000000001)))",
+          "(assert (not (and (= scaledMul scaledShl) (bvule (bvadd scaledMul #x0000000000000010) (bvmul len #x0000000000000010)) (= (bvand scaledMul #x000000000000000f) #x0000000000000000))))",
+        ],
+      ),
+    },
+    {
+      id: "add_ptr_int_related_max_rel",
+      category: "transfer",
+      description: "non-null related pointer with offset `pOff <= pHi` plus index `idx <= len - k` (`pHi <= k`) proves `pOff + idx <= len - (k - pHi) <= len`",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const pOff (_ BitVec 64))",
+          "(declare-const pHi (_ BitVec 64))",
+          "(declare-const idx (_ BitVec 64))",
+          "(declare-const len (_ BitVec 64))",
+          "(declare-const k (_ BitVec 64))",
+          "(define-fun nextOff () (_ BitVec 64) (bvadd pOff idx))",
+        ],
+        [
+          "(assert (bvule pOff pHi))",
+          `(assert (bvule pHi ${MAX_TRACKED_HEX}))`,
+          `(assert (bvule len ${MAX_TRACKED_HEX}))`,
+          "(assert (bvule k len))",
+          "(assert (bvule pHi k))",
+          "(assert (bvule idx (bvsub len k)))",
+          "(assert (not (and (bvule nextOff (bvsub len (bvsub k pHi))) (bvule nextOff len))))",
+        ],
+      ),
+    },
+    {
+      id: "neg_cmov64_wrong_cond_below",
+      category: "negative-control",
+      description: "negative control: `cmp x, len; cmovb x, len` computes `max(x, len)` and does NOT prove `res <= len` (must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const x (_ BitVec 64))",
+          "(declare-const len (_ BitVec 64))",
+          "(define-fun res () (_ BitVec 64) (ite (bvult x len) len x))",
+        ],
+        [
+          `(assert (bvule len ${MAX_TRACKED_HEX}))`,
+          "(assert (not (bvule res len)))",
+        ],
+      ),
+    },
+    {
+      id: "neg_cmov64_signed_gt_unsigned_unbounded",
+      category: "negative-control",
+      description: "negative control: signed `cmp x, len; cmovg x, len` does NOT bound unsigned `res <= len` when `x` has sign bit set (must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const x (_ BitVec 64))",
+          "(declare-const len (_ BitVec 64))",
+          "(define-fun res () (_ BitVec 64) (ite (bvsgt x len) len x))",
+        ],
+        [
+          `(assert (bvule len ${MAX_TRACKED_HEX}))`,
+          "(assert (not (bvule res len)))",
+        ],
+      ),
+    },
+    {
+      id: "neg_lea64_affine_wrap",
+      category: "negative-control",
+      description: "negative control: unchecked 32-bit `lea [b + i*4 + 8]` without the `MAX_TRACKED` sum check wraps below `b` (must be SAT)",
+      expected: "sat",
+      smt2: [
+        "(set-logic QF_BV)",
+        "(declare-const b (_ BitVec 32))",
+        "(declare-const idx (_ BitVec 32))",
+        "(define-fun res () (_ BitVec 32) (bvadd (bvadd b (bvmul idx #x00000004)) #x00000008))",
+        "(assert (bvult res b))",
+        "(check-sat)",
+      ].join("\n") + "\n",
+    },
+    {
+      id: "neg_unrelated_region_max_rel",
+      category: "negative-control",
+      description: "negative control: `idx <= lenA - 1` on region A does NOT prove `idx < lenB` on an unrelated region B (must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const idx (_ BitVec 64))",
+          "(declare-const lenA (_ BitVec 64))",
+          "(declare-const lenB (_ BitVec 64))",
+        ],
+        [
+          "(assert (bvuge lenA #x0000000000000001))",
+          `(assert (bvule lenA ${MAX_TRACKED_HEX}))`,
+          "(assert (bvuge lenB #x0000000000000001))",
+          `(assert (bvule lenB ${MAX_TRACKED_HEX}))`,
+          "(assert (bvule idx (bvsub lenA #x0000000000000001)))",
+          "(assert (not (bvult idx lenB)))",
         ],
       ),
     },

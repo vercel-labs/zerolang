@@ -137,6 +137,8 @@ function readableInsn(
     srcSubReg: null,
     flagEffect: "none",
     immediateU32: null,
+    immediateLo: null,
+    immediateHi: null,
     condition: null,
     dstReg: null,
     srcReg: null,
@@ -159,6 +161,8 @@ function readableInsn(
   if (extras.srcWidth !== undefined) insn.srcWidth = extras.srcWidth;
   if (extras.flagEffect !== undefined) insn.flagEffect = extras.flagEffect;
   if (extras.immediateU32 !== undefined) insn.immediateU32 = extras.immediateU32;
+  if (extras.immediateLo !== undefined) insn.immediateLo = extras.immediateLo;
+  if (extras.immediateHi !== undefined) insn.immediateHi = extras.immediateHi;
   if (extras.dstSubReg !== undefined) insn.dstSubReg = extras.dstSubReg;
   if (extras.srcSubReg !== undefined) insn.srcSubReg = extras.srcSubReg;
   if (extras.condition !== undefined) insn.condition = extras.condition;
@@ -4573,10 +4577,13 @@ export function decodeOne(bytes: readonly number[], offset: number): DecodedInsn
     if (typeof imm !== "number") return imm;
     let u32: number | null = imm >= 0 && imm <= 0xffffffff ? imm : null;
     let immediate: number | null = imm;
+    let immediateLo: number | null = null;
+    let immediateHi: number | null = null;
     if (immWidth === 8) {
-      // A 64-bit immediate is stated only when a double holds it exactly, which is
-      // every value in the safe-integer range. Read the two halves, sign-extend, and
-      // state nothing rather than a rounded number when the value falls outside it.
+      // A 64-bit immediate is stated in `immediate` only when a double holds it exactly,
+      // which is every value in the safe-integer range. Read the two halves, sign-extend,
+      // and leave `immediate` null rather than rounded outside it, while unconditionally
+      // preserving the exact 64-bit bitvector in `(immediateLo, immediateHi)`.
       const low32 = readUIntLE(cur.bytes, immStart, 4) as number;
       const high32 = readUIntLE(cur.bytes, immStart + 4, 4) as number;
       const value =
@@ -4585,6 +4592,8 @@ export function decodeOne(bytes: readonly number[], offset: number): DecodedInsn
           : (high32 - 4294967296) * 4294967296 + low32;
       immediate = Number.isSafeInteger(value) ? value : null;
       u32 = high32 === 0 ? low32 : null;
+      immediateLo = low32 >>> 0;
+      immediateHi = high32 >>> 0;
     }
     return readableInsn(offset, cur, "mov", {
       dstReg: dest,
@@ -4592,6 +4601,8 @@ export function decodeOne(bytes: readonly number[], offset: number): DecodedInsn
       writesRegs: [normalizeReg(dest)],
       immediate,
       immediateU32: u32,
+      immediateLo,
+      immediateHi,
     });
   }
 
