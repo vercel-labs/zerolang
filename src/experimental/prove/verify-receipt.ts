@@ -88,6 +88,7 @@ const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFO
 const COMPILED_RELEASE_SOLVER_PINS: Readonly<Record<string, readonly string[]>> = {
   z3: [],
   bitwuzla: [],
+  cvc5: [],
 };
 
 function isCompiledReleaseSolverPinVerified(
@@ -494,7 +495,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     !isStaticTaintOnly &&
     (solver === "none" ||
       solverMode === "none" ||
-      (solver !== null && solver !== "z3" && solver !== "bitwuzla" && solver !== "portfolio") ||
+      (solver !== null && solver !== "z3" && solver !== "bitwuzla" && solver !== "cvc5" && solver !== "portfolio") ||
       (solverMode !== null && solverMode !== "single" && solverMode !== "portfolio"))
   ) {
     return fail(

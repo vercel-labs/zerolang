@@ -528,7 +528,7 @@ test("P4.3b review regressions: float lets emit 32/64-bit sorts and FP arithmeti
     assert.ok(nv !== undefined, `${t.name}: must emit non_vacuity VC`);
     assert.ok(!nv.smt2.includes("(_ BitVec 1)"), `${t.name}: float let must never declare (_ BitVec 1):\n${nv.smt2}`);
     assert.ok(nv.smt2.includes("(_ BitVec 64)"), `${t.name}: f64 let must declare (_ BitVec 64)`);
-    assert.ok(nv.smt2.includes("declare-const ") && nv.smt2.includes("spec_fpnan_"), `${t.name}: vc_non_vacuity must declare spec_fpnan_* symbols used in requires/lets`);
+    assert.ok(nv.smt2.includes("declare-const ") && nv.smt2.includes("spec_fpbv_"), `${t.name}: vc_non_vacuity must declare spec_fpbv_* witness symbols used in requires/lets`);
     if (avail.ok) {
       assert.equal(solveAllVcs(t.res.vcs).allUnsat, true, `${t.name}: float let + requires must prove cleanly`);
     }

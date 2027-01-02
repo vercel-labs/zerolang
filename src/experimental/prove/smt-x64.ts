@@ -53,7 +53,13 @@ import {
   isTrivialTwoWayTautology,
   tryHoistGuardedMemStore,
 } from "./cfg-merge.ts";
-import { DEFAULT_X64_FP_ENV, fpNanBvConstraint, lowerFpSpecExprToSmt, type FpEnvAssumption } from "./fp-smt.ts";
+import {
+  DEFAULT_X64_FP_ENV,
+  buildFpToBvWitness,
+  lowerFpSpecExprToSmt,
+  type FpEnvAssumption,
+  type FpWitnessBoundVar,
+} from "./fp-smt.ts";
 import type { FpRoundingMode } from "./fp-ieee.ts";
 import { isX64FpMnemonic, stepX64FpInsn } from "./smt-fp-native.ts";
 import { buildUnrolledFoldChainParts } from "./unrolled-fold-split.ts";
@@ -3614,8 +3620,8 @@ function stepIrInsn(
           sFp.sf = bindBool(sFp, sf);
           sFp.of = bindBool(sFp, of);
         },
-        freshBv: (bits, constraint) => {
-          if (!sFp.overApproximated) {
+        freshBv: (bits, constraint, exact) => {
+          if (exact !== true && !sFp.overApproximated) {
             sFp.exactSnapshot = {
               declCount: sFp.decls.length,
               defCount: sFp.defs.length,
@@ -3623,7 +3629,7 @@ function stepIrInsn(
             };
             sFp.overApproximated = true;
           }
-          const sym = "x64_fpnan_" + String(sFp.nextSym.n);
+          const sym = "x64_fpbv_" + String(sFp.nextSym.n);
           sFp.nextSym.n += 1;
           const decl = "(declare-const " + sym + " (_ BitVec " + String(bits) + "))";
           const c = constraint(sym);
@@ -5125,12 +5131,20 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
           if (r.safe !== "true") safeParts.push(r.safe);
           return r.term;
         },
-        (fpSort) => {
-          const sym = "x64_spec_fpnan_" + String(ctx.curState.nextSym.n);
+        (fpSort, fpTerm) => {
+          const sym = "x64_spec_fpbv_" + String(ctx.curState.nextSym.n);
           ctx.curState.nextSym.n += 1;
-          ctx.curState.decls.push("(declare-const " + sym + " (_ BitVec " + (fpSort === "f32" ? "32" : "64") + "))");
-          ctx.curState.path.push(fpNanBvConstraint(fpSort, sym));
-          return sym;
+          const boundVars: FpWitnessBoundVar[] = [];
+          for (const v of ctx.vars.values()) {
+            if (v.startsWith("qv_")) {
+              boundVars.push({ smtVar: v, smtSort: "(_ BitVec 64)" });
+            }
+          }
+          const w = buildFpToBvWitness(fpSort, sym, fpTerm, boundVars);
+          if (!chargeChars(ctx.termBudget, w.decl.length + w.constraint.length)) return null;
+          ctx.curState.decls.push(w.decl);
+          ctx.curState.path.push(w.constraint);
+          return w.term;
         },
       );
       return term === null ? null : { term, safe: andSafe(safeParts) };

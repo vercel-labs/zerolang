@@ -1791,7 +1791,7 @@ refused as `cov-empty-target`.
       (`zerolang-native-patch-proof-v1`, `verdict: "proved"`). Unsealed or forged evidence is
       always rejected via constant-time `timingSafeEqual`.
   - SMT bit-vector equivalence proving (`zero prove --equiv-orig --elf <path> --manifest <path>
-    [--out <proof.json>] [--solver auto|z3|bitwuzla] [--timeout-ms <ms>] [--rlimit <n>]`, schema
+    [--out <proof.json>] [--solver auto|z3|bitwuzla|cvc5] [--timeout-ms <ms>] [--rlimit <n>]`, schema
     `zerolang-native-patch-proof-v1`):
     - Symbolically lifts both the target symbol's original bytes (`orig`) and the manifest's
       replacement bytes (`new`) from a single shared universally-quantified `QF_ABV` symbolic

@@ -166,10 +166,12 @@ import {
   MAX_SOLVER_TIMEOUT_MS,
   MIN_SOLVER_RLIMIT,
   normalizeSolverSeed,
+  probeSolverBinary,
   resolveSolverPlan,
   SOLVER_INSTALL_HINT,
   solveVcBatchWithEvidence,
   solveVcBatchWithEvidenceAsync,
+  type ActiveSolver,
   type BatchVcOutcome,
   type CrosscheckSummary,
   type ReductionStatus,
@@ -3953,10 +3955,11 @@ function prepareProve(
     solverRaw !== "none" &&
     solverRaw !== "z3" &&
     solverRaw !== "bitwuzla" &&
+    solverRaw !== "cvc5" &&
     solverRaw !== "portfolio" &&
     solverRaw !== "auto"
   ) {
-    return { kind: "done", result: usageError("--solver must be one of none, z3, bitwuzla, portfolio, auto") };
+    return { kind: "done", result: usageError("--solver must be one of none, z3, bitwuzla, cvc5, portfolio, auto") };
   }
   const solverChoice: SolverChoice = solverRaw;
   const crosscheckSolver = flags.some((f) => f.name === "crosscheck-solver");
@@ -4016,68 +4019,60 @@ function prepareProve(
   // spawns a subprocess (including `--version` probing). With `--require-trusted-solver` this must
   // run first, or a verified `--callee` (which recursively runs an SMT solver) could execute an
   // unpinned PATH binary before the trust check is reached.
-  if (requireTrustedSolver && (solverChoice === "z3" || solverChoice === "bitwuzla" || solverChoice === "portfolio")) {
-    const preSec: "z3" | "bitwuzla" | null =
-      solverChoice === "portfolio"
-        ? "bitwuzla"
-        : crosscheckSolver
-          ? (solverChoice === "z3" ? "bitwuzla" : "z3")
-          : null;
-    const preAttest = attestSolverBinary(solverChoice, null, preSec);
-    if (preAttest.error !== null) {
-      return donePrep(
-        jsonOut(
-          EXIT_REFUSED,
-          JSON.stringify({
-            ok: false,
-            verdict: "ERROR",
-            code: "prove-solver-attestation-failed",
-            message: preAttest.error,
-          }),
-        ),
-      );
+  const preAttestChoice = (
+    choice: SolverChoice,
+    enforceTrusted: boolean,
+  ): { ok: true } | { ok: false; code: string; message: string } => {
+    if (choice === "none") return { ok: true };
+    const untrustedMsg =
+      "refusing to run or seal proof with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in evaluator-owned ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json";
+    if ((choice === "z3" || choice === "bitwuzla" || choice === "cvc5") && !crosscheckSolver) {
+      const att = attestSolverBinary(choice, null, null);
+      if (att.error !== null) return { ok: false, code: "prove-solver-attestation-failed", message: att.error };
+      if (enforceTrusted && !att.trusted) return { ok: false, code: "prove-untrusted-solver", message: untrustedMsg };
+      return { ok: true };
     }
-    if (!preAttest.trusted) {
-      return donePrep(
-        jsonOut(
-          EXIT_REFUSED,
-          JSON.stringify({
-            ok: false,
-            verdict: "ERROR",
-            code: "prove-untrusted-solver",
-            message:
-              "refusing to run or seal proof with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in evaluator-owned ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
-          }),
-        ),
-      );
-    }
-  } else if (requireTrustedSolver && solverChoice === "auto") {
     const z3Pre = attestSolverBinary("z3", null, null);
     const bwPre = attestSolverBinary("bitwuzla", null, null);
-    const preErr = z3Pre.error ?? bwPre.error;
-    if (preErr !== null) {
-      return donePrep(
-        jsonOut(
-          EXIT_REFUSED,
-          JSON.stringify({
-            ok: false,
-            verdict: "ERROR",
-            code: "prove-solver-attestation-failed",
-            message: preErr,
-          }),
-        ),
-      );
+    const cvc5Pre = attestSolverBinary("cvc5", null, null);
+    const preErr = z3Pre.error ?? bwPre.error ?? cvc5Pre.error;
+    if (preErr !== null) return { ok: false, code: "prove-solver-attestation-failed", message: preErr };
+    if (enforceTrusted) {
+      if (choice === "z3" || choice === "bitwuzla" || choice === "cvc5") {
+        // Explicit primary + --crosscheck-solver: primary and at least one other solver must be pinned.
+        const primaryTrusted =
+          choice === "z3" ? z3Pre.trusted : choice === "bitwuzla" ? bwPre.trusted : cvc5Pre.trusted;
+        const otherTrusted =
+          choice === "z3"
+            ? bwPre.trusted || cvc5Pre.trusted
+            : choice === "bitwuzla"
+              ? z3Pre.trusted || cvc5Pre.trusted
+              : z3Pre.trusted || bwPre.trusted;
+        if (!(primaryTrusted && otherTrusted)) {
+          return { ok: false, code: "prove-untrusted-solver", message: untrustedMsg };
+        }
+      } else {
+        const trustedCount = (z3Pre.trusted ? 1 : 0) + (bwPre.trusted ? 1 : 0) + (cvc5Pre.trusted ? 1 : 0);
+        const needed = choice === "portfolio" || crosscheckSolver ? 2 : 1;
+        if (trustedCount < needed) {
+          return { ok: false, code: "prove-untrusted-solver", message: untrustedMsg };
+        }
+      }
     }
-    if (crosscheckSolver ? !(z3Pre.trusted && bwPre.trusted) : !(z3Pre.trusted || bwPre.trusted)) {
+    return { ok: true };
+  };
+
+  if (requireTrustedSolver) {
+    const earlyCheck = preAttestChoice(solverChoice, true);
+    if (!earlyCheck.ok) {
       return donePrep(
         jsonOut(
           EXIT_REFUSED,
           JSON.stringify({
             ok: false,
             verdict: "ERROR",
-            code: "prove-untrusted-solver",
-            message:
-              "refusing to run or seal proof with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in evaluator-owned ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+            code: earlyCheck.code,
+            message: earlyCheck.message,
           }),
         ),
       );
@@ -5519,75 +5514,25 @@ function prepareProve(
   }
 
   // Pre-attest solver binaries BEFORE resolveSolverPlan spawns any subprocess (including `--version` probing).
-  if (solverChoice === "z3" || solverChoice === "bitwuzla" || solverChoice === "portfolio") {
-    const preSec: "z3" | "bitwuzla" | null =
-      solverChoice === "portfolio"
-        ? "bitwuzla"
-        : crosscheckSolver
-          ? (solverChoice === "z3" ? "bitwuzla" : "z3")
-          : null;
-    const preAttest = attestSolverBinary(solverChoice, null, preSec);
-    if (preAttest.error !== null) {
-      return donePrep(
-        jsonOut(
-          EXIT_REFUSED,
-          JSON.stringify({
-            ok: false,
-            verdict: "ERROR",
-            code: "prove-solver-attestation-failed",
-            message: preAttest.error,
-          }),
-        ),
-      );
-    }
-    if (requireTrustedSolver && !preAttest.trusted) {
-      return donePrep(
-        jsonOut(
-          EXIT_REFUSED,
-          JSON.stringify({
-            ok: false,
-            verdict: "ERROR",
-            code: "prove-untrusted-solver",
-            message:
-              "refusing to run or seal proof with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in evaluator-owned ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
-          }),
-        ),
-      );
-    }
-  } else if (solverChoice === "auto") {
-    const z3Pre = attestSolverBinary("z3", null, null);
-    const bwPre = attestSolverBinary("bitwuzla", null, null);
-    const preErr = z3Pre.error ?? bwPre.error;
-    if (preErr !== null) {
-      return donePrep(
-        jsonOut(
-          EXIT_REFUSED,
-          JSON.stringify({
-            ok: false,
-            verdict: "ERROR",
-            code: "prove-solver-attestation-failed",
-            message: preErr,
-          }),
-        ),
-      );
-    }
-    if (requireTrustedSolver && (crosscheckSolver ? !(z3Pre.trusted && bwPre.trusted) : !(z3Pre.trusted || bwPre.trusted))) {
-      return donePrep(
-        jsonOut(
-          EXIT_REFUSED,
-          JSON.stringify({
-            ok: false,
-            verdict: "ERROR",
-            code: "prove-untrusted-solver",
-            message:
-              "refusing to run or seal proof with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in evaluator-owned ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
-          }),
-        ),
-      );
-    }
+  const preCheck = preAttestChoice(solverChoice, requireTrustedSolver);
+  if (!preCheck.ok) {
+    return donePrep(
+      jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: preCheck.code,
+          message: preCheck.message,
+        }),
+      ),
+    );
   }
 
-  const plan = resolveSolverPlan(solverChoice, crosscheckSolver);
+  const trustedProbe = requireTrustedSolver
+    ? (bin: ActiveSolver): string | null => (attestSolverBinary(bin, null, null).trusted ? probeSolverBinary(bin) : null)
+    : undefined;
+  const plan = resolveSolverPlan(solverChoice, crosscheckSolver, trustedProbe);
   if (!plan.ok) {
     return donePrep(
       jsonOut(
@@ -5606,6 +5551,7 @@ function prepareProve(
     plan.mode === "portfolio" ? "portfolio" : plan.primary,
     null,
     plan.secondary,
+    plan.primary,
   );
   if (solverAttest.error !== null) {
     return donePrep(
@@ -6265,8 +6211,8 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
 
   let solverChoice: SolverChoice = "auto";
   if (solverArg !== null) {
-    if (solverArg !== "auto" && solverArg !== "z3" && solverArg !== "bitwuzla") {
-      return usageError(`--solver must be auto, z3, or bitwuzla (got "${solverArg}")`);
+    if (solverArg !== "auto" && solverArg !== "z3" && solverArg !== "bitwuzla" && solverArg !== "cvc5") {
+      return usageError(`--solver must be auto, z3, bitwuzla, or cvc5 (got "${solverArg}")`);
     }
     solverChoice = solverArg;
   }
@@ -6276,17 +6222,27 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
     if (crosscheckSolver) {
       const z3Pre = attestSolverBinary("z3", null, null);
       const bwPre = attestSolverBinary("bitwuzla", null, null);
-      const preErr = z3Pre.error ?? bwPre.error;
+      const cvc5Pre = attestSolverBinary("cvc5", null, null);
+      const preErr = z3Pre.error ?? bwPre.error ?? cvc5Pre.error;
       if (preErr !== null) {
         return equivErr("prove-solver-attestation-failed", preErr);
       }
-      if (!(z3Pre.trusted && bwPre.trusted)) {
+      const trustedCount = (z3Pre.trusted ? 1 : 0) + (bwPre.trusted ? 1 : 0) + (cvc5Pre.trusted ? 1 : 0);
+      const primaryOk =
+        solverChoice === "auto"
+          ? trustedCount >= 2
+          : solverChoice === "z3"
+            ? z3Pre.trusted && (bwPre.trusted || cvc5Pre.trusted)
+            : solverChoice === "bitwuzla"
+              ? bwPre.trusted && (z3Pre.trusted || cvc5Pre.trusted)
+              : cvc5Pre.trusted && (z3Pre.trusted || bwPre.trusted);
+      if (!primaryOk) {
         return equivErr(
           "prove-untrusted-solver",
-          "refusing to run or seal crosscheck equivalence proof without both z3 and bitwuzla pinned under --require-trusted-solver; pin solver binary paths and sha256 in ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+          "refusing to run or seal crosscheck equivalence proof without two pinned solvers under --require-trusted-solver; pin solver binary paths and sha256 in ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
         );
       }
-    } else if (solverChoice === "z3" || solverChoice === "bitwuzla") {
+    } else if (solverChoice === "z3" || solverChoice === "bitwuzla" || solverChoice === "cvc5") {
       const preAttest = attestSolverBinary(solverChoice, null, null);
       if (preAttest.error !== null) {
         return equivErr("prove-solver-attestation-failed", preAttest.error);
@@ -6300,7 +6256,8 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
     } else {
       const z3Pre = attestSolverBinary("z3", null, null);
       const bwPre = attestSolverBinary("bitwuzla", null, null);
-      const preErr = z3Pre.error ?? bwPre.error;
+      const cvc5Pre = attestSolverBinary("cvc5", null, null);
+      const preErr = z3Pre.error ?? bwPre.error ?? cvc5Pre.error;
       if (preErr !== null) {
         return equivErr("prove-solver-attestation-failed", preErr);
       }
@@ -6308,6 +6265,8 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
         solverChoice = "z3";
       } else if (bwPre.trusted) {
         solverChoice = "bitwuzla";
+      } else if (cvc5Pre.trusted) {
+        solverChoice = "cvc5";
       } else {
         return equivErr(
           "prove-untrusted-solver",
@@ -6764,12 +6723,13 @@ function prepareProveAll(
     solverRaw !== "none" &&
     solverRaw !== "z3" &&
     solverRaw !== "bitwuzla" &&
+    solverRaw !== "cvc5" &&
     solverRaw !== "portfolio" &&
     solverRaw !== "auto"
   ) {
     return {
       kind: "done",
-      result: usageError("--solver must be one of none, z3, bitwuzla, portfolio, auto"),
+      result: usageError("--solver must be one of none, z3, bitwuzla, cvc5, portfolio, auto"),
     };
   }
   const crosscheckSolver = flags.some((f) => f.name === "crosscheck-solver");
@@ -7245,8 +7205,8 @@ function runSpecStrength(args: readonly string[]): ExperimentalResult {
   }
 
   const solverRaw = flagValue(flags, "solver") ?? "none";
-  if (solverRaw !== "none" && solverRaw !== "z3" && solverRaw !== "bitwuzla" && solverRaw !== "auto") {
-    return usageError(`spec-strength --solver must be none, z3, bitwuzla, or auto; got '${solverRaw}'`);
+  if (solverRaw !== "none" && solverRaw !== "z3" && solverRaw !== "bitwuzla" && solverRaw !== "cvc5" && solverRaw !== "auto") {
+    return usageError(`spec-strength --solver must be none, z3, bitwuzla, cvc5, or auto; got '${solverRaw}'`);
   }
   const timeoutRaw = flagValue(flags, "timeout-ms");
   let timeoutMs = 15_000;
@@ -7268,9 +7228,9 @@ function runSpecStrength(args: readonly string[]): ExperimentalResult {
   }
   const allowRelational = flags.some((f) => f.name === "allow-relational");
   const requireTrustedSolver = flags.some((f) => f.name === "require-trusted-solver");
-  let effectiveSolver: "none" | "z3" | "bitwuzla" | "auto" = solverRaw;
+  let effectiveSolver: "none" | "z3" | "bitwuzla" | "cvc5" | "auto" = solverRaw;
   if (requireTrustedSolver && solverRaw !== "none") {
-    if (solverRaw === "z3" || solverRaw === "bitwuzla") {
+    if (solverRaw === "z3" || solverRaw === "bitwuzla" || solverRaw === "cvc5") {
       const preAttest = attestSolverBinary(solverRaw, null, null);
       if (preAttest.error !== null) {
         return jsonOut(
@@ -7292,12 +7252,15 @@ function runSpecStrength(args: readonly string[]): ExperimentalResult {
     } else {
       const z3Pre = attestSolverBinary("z3", null, null);
       const bwPre = attestSolverBinary("bitwuzla", null, null);
+      const cvc5Pre = attestSolverBinary("cvc5", null, null);
       if (z3Pre.error === null && z3Pre.trusted) {
         effectiveSolver = "z3";
       } else if (bwPre.error === null && bwPre.trusted) {
         effectiveSolver = "bitwuzla";
+      } else if (cvc5Pre.error === null && cvc5Pre.trusted) {
+        effectiveSolver = "cvc5";
       } else {
-        const preErr = z3Pre.error ?? bwPre.error;
+        const preErr = z3Pre.error ?? bwPre.error ?? cvc5Pre.error;
         if (preErr !== null) {
           return jsonOut(
             EXIT_REFUSED,

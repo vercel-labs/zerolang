@@ -59,6 +59,7 @@ export type TrustedSolverPin = {
 export type TrustedSolverConfig = {
   z3: TrustedSolverPin | null;
   bitwuzla: TrustedSolverPin | null;
+  cvc5: TrustedSolverPin | null;
 };
 
 export type SolverProvenance =
@@ -620,7 +621,7 @@ export function loadTrustedSolverConfig(
     return { ok: false, message: "solver config root must be a JSON object" };
   }
 
-  const parsePin = (key: "z3" | "bitwuzla"): { ok: true; pin: TrustedSolverPin | null } | { ok: false; message: string } => {
+  const parsePin = (key: "z3" | "bitwuzla" | "cvc5"): { ok: true; pin: TrustedSolverPin | null } | { ok: false; message: string } => {
     const raw = objGet(root, key);
     if (raw === null || raw.kind === "null") return { ok: true, pin: null };
     const obj = asObj(raw);
@@ -640,10 +641,12 @@ export function loadTrustedSolverConfig(
   if (z3Pin.ok === false) return z3Pin;
   const bwPin = parsePin("bitwuzla");
   if (bwPin.ok === false) return bwPin;
+  const cvc5Pin = parsePin("cvc5");
+  if (cvc5Pin.ok === false) return cvc5Pin;
 
   return {
     ok: true,
-    config: { z3: z3Pin.pin, bitwuzla: bwPin.pin },
+    config: { z3: z3Pin.pin, bitwuzla: bwPin.pin, cvc5: cvc5Pin.pin },
   };
 }
 
@@ -747,20 +750,27 @@ function findAndHashOnPath(binName: string): { path: string; sha256: string } | 
 }
 
 /**
- * Resolves the exact executable command to spawn for a single solver (`z3` or `bitwuzla`).
+ * Resolves the exact executable command to spawn for a single solver (`z3`, `bitwuzla`, or `cvc5`).
  * When pinned in evaluator-owned config with matching `sha256` and non-group/world-writable
  * permissions, returns `command: pin.path` and `trusted: true` so the solver process runs
  * the exact pinned binary rather than an arbitrary binary on `PATH`.
  */
 export function resolveAttestedSolverExecutable(
-  solver: "z3" | "bitwuzla",
+  solver: "z3" | "bitwuzla" | "cvc5",
   explicitConfigPath?: string | null,
 ): ResolvedSolverExec {
   const cfgRes = loadTrustedSolverConfig(explicitConfigPath);
   if (cfgRes.ok === false) {
     return { command: solver, path: null, sha256: null, trusted: false, provenance: "unpinned_path", error: cfgRes.message };
   }
-  const pin = cfgRes.config !== null ? (solver === "z3" ? cfgRes.config.z3 : cfgRes.config.bitwuzla) : null;
+  const pin =
+    cfgRes.config !== null
+      ? solver === "z3"
+        ? cfgRes.config.z3
+        : solver === "bitwuzla"
+          ? cfgRes.config.bitwuzla
+          : cfgRes.config.cvc5
+      : null;
   if (pin !== null) {
     const cwdAbs = resolve(process.cwd());
     const cwdReal = safeRealpath(cwdAbs);
@@ -816,16 +826,18 @@ export function resolveAttestedSolverExecutable(
  * in evaluator-owned configuration and match their SHA-256 digests for `trusted: true`.
  */
 export function attestSolverBinary(
-  solver: "none" | "z3" | "bitwuzla" | "portfolio",
+  solver: "none" | "z3" | "bitwuzla" | "cvc5" | "portfolio",
   explicitConfigPath?: string | null,
-  secondarySolver: "z3" | "bitwuzla" | null = null,
+  secondarySolver: "z3" | "bitwuzla" | "cvc5" | null = null,
+  portfolioPrimary: "z3" | "bitwuzla" | "cvc5" = "z3",
 ): SolverBinaryAttestation {
   if (solver === "none") {
     return { path: null, sha256: null, secondaryPath: null, secondarySha256: null, trusted: false, provenance: "not_applicable", error: null };
   }
-  const primary: "z3" | "bitwuzla" = solver === "bitwuzla" ? "bitwuzla" : "z3";
-  const effectiveSecondary: "z3" | "bitwuzla" | null =
-    solver === "portfolio" ? "bitwuzla" : secondarySolver;
+  const primary: "z3" | "bitwuzla" | "cvc5" =
+    solver === "portfolio" ? portfolioPrimary : solver;
+  const effectiveSecondary: "z3" | "bitwuzla" | "cvc5" | null =
+    solver === "portfolio" ? (secondarySolver ?? "bitwuzla") : secondarySolver;
 
   const pAtt = resolveAttestedSolverExecutable(primary, explicitConfigPath);
   if (effectiveSecondary === null) {

@@ -40,8 +40,8 @@ import { tryCheckedLowerQfBvToQfAuflia } from "./lia-translate.ts";
 import { checkVcReduction, parseSmtScript, type SExpr } from "./reduction-check.ts";
 import { PersistentZ3Pool } from "./z3-pool.ts";
 
-export type SolverChoice = "none" | "z3" | "bitwuzla" | "portfolio" | "auto";
-export type ActiveSolver = "z3" | "bitwuzla";
+export type SolverChoice = "none" | "z3" | "bitwuzla" | "cvc5" | "portfolio" | "auto";
+export type ActiveSolver = "z3" | "bitwuzla" | "cvc5";
 export type SolverMode = "none" | "single" | "portfolio";
 
 export type SmtCheckStatus = "unsat" | "sat" | "unknown" | "timeout" | "error";
@@ -386,6 +386,41 @@ export function isBitwuzlaEligible(smt2: string): boolean {
   return true;
 }
 
+/**
+ * Classifies whether an SMT-LIB2 query is eligible for `cvc5`.
+ *
+ * Precedent: SMT-LIB2 v2.6 standard (Barrett, Fontaine, Tinelli) and cvc5 (Barbosa et al.,
+ * TACAS 2022). `cvc5` supports QF_BV, QF_ABV, QF_AUFBV, QF_BVFP, QF_ABVFP, QF_AUFBVFP,
+ * QF_AUFLIA, and quantified `ALL`, but rejects Z3-only non-standard extensions such as
+ * `fp.to_ieee_bv`. Uses the standalone S-expression parser so comments cannot fool the check.
+ */
+export function isCvc5Eligible(smt2: string): boolean {
+  const parsed = parseSmtScript(smt2);
+  if (!parsed.ok) return false;
+  const stack: SExpr[] = [];
+  for (let i = 0; i < parsed.forms.length; i++) {
+    stack.push(parsed.forms[i] as SExpr);
+  }
+  while (stack.length > 0) {
+    const node = stack.pop() as SExpr;
+    if (node.kind === "atom") {
+      if (node.text === "fp.to_ieee_bv") return false;
+      continue;
+    }
+    for (let i = node.items.length - 1; i >= 0; i--) {
+      stack.push(node.items[i] as SExpr);
+    }
+  }
+  return true;
+}
+
+/** Returns true iff `solver` supports the theories and syntax present in `smt2`. */
+export function isSolverEligible(solver: ActiveSolver, smt2: string): boolean {
+  if (solver === "z3") return true;
+  if (solver === "bitwuzla") return isBitwuzlaEligible(smt2);
+  return isCvc5Eligible(smt2);
+}
+
 export function z3DeterministicArgv(seed: number = DEFAULT_SOLVER_SEED): string[] {
   const s = String(normalizeSolverSeed(seed));
   return [
@@ -410,16 +445,48 @@ function solverArgv(
   effectiveMs: number,
   rlimit: number | null,
   seed: number = DEFAULT_SOLVER_SEED,
+  hasQuantifiers: boolean = false,
 ): string[] {
   const normSeed = normalizeSolverSeed(seed);
-  if (rlimit !== null) {
-    return solver === "z3"
+  if (solver === "z3") {
+    return rlimit !== null
       ? ["-in", "-smt2", "rlimit=" + String(rlimit), "-t:" + String(effectiveMs), ...z3DeterministicArgv(normSeed), "-st"]
-      : ["--lang", "smt2", "--seed", String(normSeed), "--time-limit", String(effectiveMs), "--stats"];
+      : ["-in", "-smt2", "-t:" + String(effectiveMs), ...z3DeterministicArgv(normSeed)];
   }
-  return solver === "z3"
-    ? ["-in", "-smt2", "-t:" + String(effectiveMs), ...z3DeterministicArgv(normSeed)]
-    : ["--lang", "smt2", "--seed", String(normSeed), "--time-limit", String(effectiveMs)];
+  if (solver === "bitwuzla") {
+    return rlimit !== null
+      ? ["--lang", "smt2", "--seed", String(normSeed), "--time-limit", String(effectiveMs), "--stats"]
+      : ["--lang", "smt2", "--seed", String(normSeed), "--time-limit", String(effectiveMs)];
+  }
+  const cvc5Base =
+    rlimit !== null
+      ? ["--lang", "smt2", "--rlimit-per=" + String(rlimit), "--tlimit-per=" + String(effectiveMs), "--seed=" + String(normSeed), "--stats-internal"]
+      : ["--lang", "smt2", "--tlimit-per=" + String(effectiveMs), "--seed=" + String(normSeed)];
+  if (hasQuantifiers) {
+    cvc5Base.push("--mbqi");
+  }
+  return cvc5Base;
+}
+
+/**
+ * Prepares an SMT-LIB2 script for the target solver:
+ * - Upgrades floating-point scripts to the narrowest standard SMT-LIB2 logic (`QF_BVFP`/`QF_ABVFP`/`QF_AUFBVFP`/`ALL`).
+ * - For `cvc5`, inserts an explicit `(set-logic ...)` declaration when the script omits one so
+ *   `cvc5` never emits a missing-logic stderr warning or falls back to `ALL` on quantifier-free VCs.
+ */
+export function prepareSmt2ForSolver(solver: ActiveSolver, smt2: string): string {
+  const upgraded = upgradeSmtLogicForFp(smt2);
+  if (solver !== "cvc5" || upgraded.indexOf("(set-logic ") >= 0) {
+    return upgraded;
+  }
+  const hasQuant = upgraded.indexOf("(forall ") >= 0 || upgraded.indexOf("(exists ") >= 0;
+  const hasArith =
+    upgraded.indexOf(" Int)") >= 0 ||
+    upgraded.indexOf(" Int ") >= 0 ||
+    upgraded.indexOf(" Real)") >= 0 ||
+    upgraded.indexOf(" Real ") >= 0;
+  const logic = hasQuant || hasArith ? "ALL" : "QF_AUFBV";
+  return `(set-logic ${logic})\n${upgraded}`;
 }
 
 export type ParsedSolverStats = {
@@ -537,6 +604,52 @@ export function parseBitwuzlaStatsOutput(stdout: string): ParsedSolverStats {
   return { verdict: first, steps: sawCounter ? rewrites + clauses + lemmas : null, unexpected: null };
 }
 
+/**
+ * Parses `cvc5` stdout + stderr when `--stats-internal` is enabled.
+ * Fails closed unless stdout consists of one exact verdict token and every non-empty stderr line
+ * is a `key = value` statistic line. Extracts `resource::resourceUnitsUsed` as the deterministic
+ * step count.
+ */
+export function parseCvc5StatsOutput(stdout: string, stderr: string): ParsedSolverStats {
+  const rawOut = stdout.split(/\r?\n/);
+  const nonEmptyOut: string[] = [];
+  for (let i = 0; i < rawOut.length; i++) {
+    const t = (rawOut[i] as string).trim();
+    if (t.length > 0) nonEmptyOut.push(t);
+  }
+  if (nonEmptyOut.length !== 1) {
+    const detail = nonEmptyOut.length === 0 ? "cvc5 produced no output" : nonEmptyOut.join(" | ").slice(0, 400);
+    return { verdict: null, steps: null, unexpected: detail };
+  }
+  const first = nonEmptyOut[0] as string;
+  if (first !== "unsat" && first !== "sat" && first !== "unknown" && first !== "timeout") {
+    return { verdict: null, steps: null, unexpected: nonEmptyOut.join(" | ").slice(0, 400) };
+  }
+
+  let unitsUsed: number | null = null;
+  const rawErr = stderr.split(/\r?\n/);
+  for (let i = 0; i < rawErr.length; i++) {
+    const line = (rawErr[i] as string).trim();
+    if (line.length === 0) continue;
+    const eq = line.indexOf(" = ");
+    if (eq <= 0) {
+      return { verdict: null, steps: null, unexpected: line.slice(0, 400) };
+    }
+    const key = line.slice(0, eq);
+    const val = line.slice(eq + 3).trim();
+    if (!/^[A-Za-z0-9_:.-]+$/.test(key) || val.length === 0) {
+      return { verdict: null, steps: null, unexpected: line.slice(0, 400) };
+    }
+    if (key === "resource::resourceUnitsUsed" && /^[0-9]+$/.test(val)) {
+      const n = Number(val);
+      if (Number.isSafeInteger(n) && n >= 0) {
+        unitsUsed = n;
+      }
+    }
+  }
+  return { verdict: first, steps: unitsUsed, unexpected: null };
+}
+
 function interpretSolverExit(
   solver: ActiveSolver,
   effectiveMs: number,
@@ -565,9 +678,66 @@ function interpretSolverExit(
   if (nonEmpty.length === 1 && nonEmpty[0] === "timeout" && stderrTrim.length === 0) {
     return { status: "timeout", ms, detail: "timeout" };
   }
+  if (
+    solver === "cvc5" &&
+    (signal === "SIGABRT" || exitCode !== 0) &&
+    stderrTrim.indexOf("interrupted by timeout") >= 0
+  ) {
+    return { status: "timeout", ms, detail: `cvc5 timed out after ${String(effectiveMs)}ms` };
+  }
   if (exitCode !== 0) {
     const errDetail = (stderrTrim + " " + nonEmpty.join(" ")).trim().slice(0, 400);
     return { status: "error", ms, detail: errDetail.length > 0 ? errDetail : `${solver} exited ${String(exitCode)}` };
+  }
+  if (rlimit !== null && solver === "cvc5") {
+    const stats = parseCvc5StatsOutput(stdout, stderr);
+    if (stats.verdict === "unsat" || stats.verdict === "sat") {
+      if (stats.steps === null) {
+        return {
+          status: "unknown",
+          ms,
+          detail: `cvc5 did not report resource count under rlimit (${String(rlimit)})`,
+          steps: null,
+        };
+      }
+      if (stats.steps > rlimit) {
+        return {
+          status: "unknown",
+          ms,
+          detail: `cvc5 rlimit (${String(rlimit)}) exceeded at ${String(stats.steps)} steps`,
+          steps: stats.steps,
+        };
+      }
+      return { status: stats.verdict, ms, detail: stats.verdict, steps: stats.steps };
+    }
+    if (stats.verdict === "timeout") {
+      return { status: "timeout", ms, detail: "timeout", steps: stats.steps };
+    }
+    if (stats.verdict === "unknown") {
+      if (stats.steps !== null && stats.steps >= rlimit) {
+        return {
+          status: "unknown",
+          ms,
+          detail: `cvc5 rlimit (${String(rlimit)}) exhausted at ${String(stats.steps)} steps`,
+          steps: stats.steps,
+        };
+      }
+      if (ms >= effectiveMs - SOFT_TIMEOUT_SLACK_MS) {
+        return {
+          status: "timeout",
+          ms,
+          detail: `${solver} timed out after ${String(effectiveMs)}ms`,
+          steps: stats.steps,
+        };
+      }
+      return { status: "unknown", ms, detail: "unknown", steps: stats.steps };
+    }
+    const errDetail = stats.unexpected ?? (stderrTrim + " " + nonEmpty.join(" ")).trim().slice(0, 400);
+    return {
+      status: "error",
+      ms,
+      detail: errDetail.length > 0 ? `unexpected solver output: ${errDetail}` : `${solver} produced no output`,
+    };
   }
   if (rlimit !== null && solver === "bitwuzla") {
     const combinedStats =
@@ -818,7 +988,7 @@ export function resolveSolverExecutable(
   return null;
 }
 
-function probeBinary(bin: ActiveSolver): string | null {
+export function probeSolverBinary(bin: ActiveSolver): string | null {
   const exe = resolveSolverExecutable(bin);
   if (exe === null) {
     return null;
@@ -839,8 +1009,12 @@ function probeBinary(bin: ActiveSolver): string | null {
   return trimmed.length > 0 ? trimmed : bin;
 }
 
+function probeBinary(bin: ActiveSolver): string | null {
+  return probeSolverBinary(bin);
+}
+
 export const SOLVER_INSTALL_HINT =
-  "Install z3 (e.g. `apt install z3`, `brew install z3`, or `pip install z3-solver`) or bitwuzla and ensure it is on PATH, or pass `--solver z3|bitwuzla`.";
+  "Install z3 (e.g. `apt install z3`, `brew install z3`, or `pip install z3-solver`), bitwuzla, or cvc5 and ensure it is on PATH, or pass `--solver z3|bitwuzla|cvc5`.";
 
 export function resolveSolver(choice: SolverChoice): SolverInfo {
   if (choice === "z3") {
@@ -857,21 +1031,31 @@ export function resolveSolver(choice: SolverChoice): SolverInfo {
     }
     return { ok: true, solver: "bitwuzla", version: v };
   }
+  if (choice === "cvc5") {
+    const v = probeBinary("cvc5");
+    if (v === null) {
+      return { ok: false, code: "solver-not-found", message: `cvc5 executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
+    }
+    return { ok: true, solver: "cvc5", version: v };
+  }
   const zv = probeBinary("z3");
   if (zv !== null) return { ok: true, solver: "z3", version: zv };
   const bv = probeBinary("bitwuzla");
   if (bv !== null) return { ok: true, solver: "bitwuzla", version: bv };
+  const cv = probeBinary("cvc5");
+  if (cv !== null) return { ok: true, solver: "cvc5", version: cv };
   return {
     ok: false,
     code: "solver-not-found",
-    message: `no supported SMT solver (z3 or bitwuzla) found on PATH. ${SOLVER_INSTALL_HINT}`,
+    message: `no supported SMT solver (z3, bitwuzla, or cvc5) found on PATH. ${SOLVER_INSTALL_HINT}`,
   };
 }
 
 /**
- * Resolves single or side-by-side two-solver portfolio plans. Fails closed if
- * `--solver portfolio` or `--crosscheck-solver` is requested and either `z3`
- * or `bitwuzla` is missing from PATH.
+ * Resolves single or side-by-side two-solver portfolio plans across `z3`, `bitwuzla`, and `cvc5`.
+ * Only probes solvers the chosen plan can actually execute (never probing an unused PATH binary
+ * when an explicit single solver is requested). Fails closed if `--solver portfolio` or
+ * `--crosscheck-solver` is requested and fewer than two solvers are available.
  */
 export function resolveSolverPlan(
   choice: Exclude<SolverChoice, "none">,
@@ -882,81 +1066,153 @@ export function resolveSolverPlan(
   const probe = probeFn ?? probeBinary;
   const cores = parallelism !== undefined ? parallelism : availableParallelism();
   const canRace = cores >= 2;
-  // Only probe the solvers the plan can actually use. Never execute a second solver from PATH
-  // just to "discover" it when it won't run for this choice: with `--solver z3` (no crosscheck)
-  // probing bitwuzla would execute an unpinned PATH binary even when z3 is pinned and trusted.
-  const needZ3 = choice !== "bitwuzla" || crosscheck;
-  const needBv = choice !== "z3" || crosscheck;
-  const zv = needZ3 ? probe("z3") : null;
-  const bv = needBv ? probe("bitwuzla") : null;
+
+  if (!crosscheck) {
+    if (choice === "z3") {
+      const zv = probe("z3");
+      if (zv === null) {
+        return { ok: false, code: "solver-not-found", message: `z3 executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
+      }
+      return { ok: true, mode: "single", primary: "z3", primaryVersion: zv, secondary: null, secondaryVersion: null };
+    }
+    if (choice === "bitwuzla") {
+      const bv = probe("bitwuzla");
+      if (bv === null) {
+        return { ok: false, code: "solver-not-found", message: `bitwuzla executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
+      }
+      return { ok: true, mode: "single", primary: "bitwuzla", primaryVersion: bv, secondary: null, secondaryVersion: null };
+    }
+    if (choice === "cvc5") {
+      const cv = probe("cvc5");
+      if (cv === null) {
+        return { ok: false, code: "solver-not-found", message: `cvc5 executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
+      }
+      return { ok: true, mode: "single", primary: "cvc5", primaryVersion: cv, secondary: null, secondaryVersion: null };
+    }
+  }
 
   if (choice === "portfolio") {
-    if (zv === null || bv === null) {
-      const missing = zv === null && bv === null ? "z3 and bitwuzla" : zv === null ? "z3" : "bitwuzla";
-      return {
-        ok: false,
-        code: "solver-not-found",
-        message: `--solver portfolio requires both z3 and bitwuzla on PATH (missing ${missing}). ${SOLVER_INSTALL_HINT}`,
-      };
+    const zv = probe("z3");
+    const bv = probe("bitwuzla");
+    if (zv !== null && bv !== null) {
+      if (!canRace) {
+        return {
+          ok: true,
+          mode: "single",
+          primary: "z3",
+          primaryVersion: zv,
+          secondary: crosscheck ? "bitwuzla" : null,
+          secondaryVersion: crosscheck ? bv : null,
+        };
+      }
+      return { ok: true, mode: "portfolio", primary: "z3", primaryVersion: zv, secondary: "bitwuzla", secondaryVersion: bv };
     }
-    // Only race side by side when 2+ cores are available; on 1 core fall back to single z3 so two solvers never contend.
-    if (!canRace) {
-      return {
-        ok: true,
-        mode: "single",
-        primary: "z3",
-        primaryVersion: zv,
-        secondary: crosscheck ? "bitwuzla" : null,
-        secondaryVersion: crosscheck ? bv : null,
-      };
+    const cv = probe("cvc5");
+    if (zv !== null && cv !== null) {
+      if (!canRace) {
+        return {
+          ok: true,
+          mode: "single",
+          primary: "z3",
+          primaryVersion: zv,
+          secondary: crosscheck ? "cvc5" : null,
+          secondaryVersion: crosscheck ? cv : null,
+        };
+      }
+      return { ok: true, mode: "portfolio", primary: "z3", primaryVersion: zv, secondary: "cvc5", secondaryVersion: cv };
+    }
+    if (cv !== null && bv !== null) {
+      if (!canRace) {
+        return {
+          ok: true,
+          mode: "single",
+          primary: "cvc5",
+          primaryVersion: cv,
+          secondary: crosscheck ? "bitwuzla" : null,
+          secondaryVersion: crosscheck ? bv : null,
+        };
+      }
+      return { ok: true, mode: "portfolio", primary: "cvc5", primaryVersion: cv, secondary: "bitwuzla", secondaryVersion: bv };
     }
     return {
-      ok: true,
-      mode: "portfolio",
-      primary: "z3",
-      primaryVersion: zv,
-      secondary: "bitwuzla",
-      secondaryVersion: bv,
+      ok: false,
+      code: "solver-not-found",
+      message: `--solver portfolio requires at least two supported SMT solvers (z3, bitwuzla, or cvc5) on PATH. ${SOLVER_INSTALL_HINT}`,
     };
   }
 
   if (crosscheck) {
-    if (zv === null || bv === null) {
-      const missing = zv === null && bv === null ? "z3 and bitwuzla" : zv === null ? "z3" : "bitwuzla";
+    if (choice === "z3") {
+      const zv = probe("z3");
+      const bv = probe("bitwuzla");
+      if (zv !== null && bv !== null) {
+        return { ok: true, mode: "single", primary: "z3", primaryVersion: zv, secondary: "bitwuzla", secondaryVersion: bv };
+      }
+      const cv = bv === null ? probe("cvc5") : null;
+      if (zv !== null && cv !== null) {
+        return { ok: true, mode: "single", primary: "z3", primaryVersion: zv, secondary: "cvc5", secondaryVersion: cv };
+      }
       return {
         ok: false,
         code: "solver-not-found",
-        message: `--crosscheck-solver requires both z3 and bitwuzla on PATH (missing ${missing}). ${SOLVER_INSTALL_HINT}`,
+        message: `--crosscheck-solver with --solver z3 requires z3 and a second solver (bitwuzla or cvc5) on PATH. ${SOLVER_INSTALL_HINT}`,
       };
     }
-    if (choice === "z3") {
-      return { ok: true, mode: "single", primary: "z3", primaryVersion: zv, secondary: "bitwuzla", secondaryVersion: bv };
-    }
     if (choice === "bitwuzla") {
-      return { ok: true, mode: "single", primary: "bitwuzla", primaryVersion: bv, secondary: "z3", secondaryVersion: zv };
+      const bv = probe("bitwuzla");
+      const zv = probe("z3");
+      if (bv !== null && zv !== null) {
+        return { ok: true, mode: "single", primary: "bitwuzla", primaryVersion: bv, secondary: "z3", secondaryVersion: zv };
+      }
+      const cv = zv === null ? probe("cvc5") : null;
+      if (bv !== null && cv !== null) {
+        return { ok: true, mode: "single", primary: "bitwuzla", primaryVersion: bv, secondary: "cvc5", secondaryVersion: cv };
+      }
+      return {
+        ok: false,
+        code: "solver-not-found",
+        message: `--crosscheck-solver with --solver bitwuzla requires bitwuzla and a second solver (z3 or cvc5) on PATH. ${SOLVER_INSTALL_HINT}`,
+      };
+    }
+    if (choice === "cvc5") {
+      const cv = probe("cvc5");
+      const zv = probe("z3");
+      if (cv !== null && zv !== null) {
+        return { ok: true, mode: "single", primary: "cvc5", primaryVersion: cv, secondary: "z3", secondaryVersion: zv };
+      }
+      const bv = zv === null ? probe("bitwuzla") : null;
+      if (cv !== null && bv !== null) {
+        return { ok: true, mode: "single", primary: "cvc5", primaryVersion: cv, secondary: "bitwuzla", secondaryVersion: bv };
+      }
+      return {
+        ok: false,
+        code: "solver-not-found",
+        message: `--crosscheck-solver with --solver cvc5 requires cvc5 and a second solver (z3 or bitwuzla) on PATH. ${SOLVER_INSTALL_HINT}`,
+      };
+    }
+    // choice === "auto" with crosscheck
+    const zv = probe("z3");
+    const bv = probe("bitwuzla");
+    if (zv !== null && bv !== null) {
+      return { ok: true, mode: canRace ? "portfolio" : "single", primary: "z3", primaryVersion: zv, secondary: "bitwuzla", secondaryVersion: bv };
+    }
+    const cv = probe("cvc5");
+    if (zv !== null && cv !== null) {
+      return { ok: true, mode: canRace ? "portfolio" : "single", primary: "z3", primaryVersion: zv, secondary: "cvc5", secondaryVersion: cv };
+    }
+    if (cv !== null && bv !== null) {
+      return { ok: true, mode: canRace ? "portfolio" : "single", primary: "cvc5", primaryVersion: cv, secondary: "bitwuzla", secondaryVersion: bv };
     }
     return {
-      ok: true,
-      mode: canRace ? "portfolio" : "single",
-      primary: "z3",
-      primaryVersion: zv,
-      secondary: "bitwuzla",
-      secondaryVersion: bv,
+      ok: false,
+      code: "solver-not-found",
+      message: `--crosscheck-solver requires at least two supported SMT solvers (z3, bitwuzla, or cvc5) on PATH. ${SOLVER_INSTALL_HINT}`,
     };
   }
 
-  if (choice === "z3") {
-    if (zv === null) {
-      return { ok: false, code: "solver-not-found", message: `z3 executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
-    }
-    return { ok: true, mode: "single", primary: "z3", primaryVersion: zv, secondary: null, secondaryVersion: null };
-  }
-  if (choice === "bitwuzla") {
-    if (bv === null) {
-      return { ok: false, code: "solver-not-found", message: `bitwuzla executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
-    }
-    return { ok: true, mode: "single", primary: "bitwuzla", primaryVersion: bv, secondary: null, secondaryVersion: null };
-  }
+  // choice === "auto" without crosscheck
+  const zv = probe("z3");
+  const bv = probe("bitwuzla");
   if (zv !== null && bv !== null && canRace) {
     return { ok: true, mode: "portfolio", primary: "z3", primaryVersion: zv, secondary: "bitwuzla", secondaryVersion: bv };
   }
@@ -966,10 +1222,14 @@ export function resolveSolverPlan(
   if (bv !== null) {
     return { ok: true, mode: "single", primary: "bitwuzla", primaryVersion: bv, secondary: null, secondaryVersion: null };
   }
+  const cv = probe("cvc5");
+  if (cv !== null) {
+    return { ok: true, mode: "single", primary: "cvc5", primaryVersion: cv, secondary: null, secondaryVersion: null };
+  }
   return {
     ok: false,
     code: "solver-not-found",
-    message: `no supported SMT solver (z3 or bitwuzla) found on PATH. ${SOLVER_INSTALL_HINT}`,
+    message: `no supported SMT solver (z3, bitwuzla, or cvc5) found on PATH. ${SOLVER_INSTALL_HINT}`,
   };
 }
 
@@ -991,9 +1251,10 @@ function runSmt2ExactBudget(
   if (exe === null) {
     return { status: "error", ms: 0, detail: `${solver} executable not found on PATH outside working directory` };
   }
-  const args = solverArgv(solver, effectiveMs, rlimit, seed);
+  const effectiveSmt2 = prepareSmt2ForSolver(solver, smt2);
+  const hasQuant = effectiveSmt2.indexOf("(forall ") >= 0 || effectiveSmt2.indexOf("(exists ") >= 0;
+  const args = solverArgv(solver, effectiveMs, rlimit, seed, hasQuant);
 
-  const effectiveSmt2 = upgradeSmtLogicForFp(smt2);
   const t0 = Date.now();
   const res = spawnSync(exe, args, {
     cwd: tmpdir(),
@@ -1069,7 +1330,9 @@ function startSmt2AsyncSeeded(
       cancel: () => {},
     };
   }
-  const args = solverArgv(solver, effectiveMs, rlimit, seed);
+  const effectiveSmt2 = prepareSmt2ForSolver(solver, smt2);
+  const hasQuant = effectiveSmt2.indexOf("(forall ") >= 0 || effectiveSmt2.indexOf("(exists ") >= 0;
+  const args = solverArgv(solver, effectiveMs, rlimit, seed, hasQuant);
   const t0 = Date.now();
   const child = spawn(exe, args, {
     cwd: tmpdir(),
@@ -1150,7 +1413,7 @@ function startSmt2AsyncSeeded(
       child.stdin.on("error", () => {
         // EPIPE when solver exits early before consuming stdin
       });
-      child.stdin.end(upgradeSmtLogicForFp(smt2));
+      child.stdin.end(effectiveSmt2);
     }
 
     child.on("error", (err: Error) => {
@@ -1189,7 +1452,7 @@ export function startSmt2Async(
 }
 
 /**
- * Runs `z3` and `bitwuzla` side by side on the same SMT-LIB2 query.
+ * Runs two solvers side by side on the same SMT-LIB2 query (defaults to `z3` + `bitwuzla`).
  * The first decisive answer (`sat` or `unsat`) wins and immediately cancels the slower solver.
  * If the first solver to exit returns non-decisive (`unknown`, `timeout`, `error`), the
  * second solver continues running until it decides or the budget expires.
@@ -1199,10 +1462,12 @@ export async function raceSolversSideBySide(
   budgetMs: number,
   startFn?: AsyncQueryStarter,
   rlimit?: number | null,
+  primary: ActiveSolver = "z3",
+  secondary: ActiveSolver = "bitwuzla",
 ): Promise<RaceOutcome> {
   const starter: AsyncQueryStarter = startFn ?? startSmt2Async;
-  const hZ3 = starter("z3", smt2, budgetMs, rlimit);
-  const hBw = starter("bitwuzla", smt2, budgetMs, rlimit);
+  const hA = starter(primary, smt2, budgetMs, rlimit);
+  const hB = starter(secondary, smt2, budgetMs, rlimit);
 
   return new Promise<RaceOutcome>((resolve) => {
     let decided = false;
@@ -1249,69 +1514,89 @@ export async function raceSolversSideBySide(
       }
     };
 
-    void hZ3.promise.then((r) => onDone(hZ3, hBw, r));
-    void hBw.promise.then((r) => onDone(hBw, hZ3, r));
+    void hA.promise.then((r) => onDone(hA, hB, r));
+    void hB.promise.then((r) => onDone(hB, hA, r));
   });
 }
 
 /**
- * Runs both `z3` and `bitwuzla` side by side on the same query and waits for both to finish
- * to check two-solver agreement. Fails closed on any `sat`/`unsat` disagreement or if either
- * solver fails to confirm the verdict.
+ * Runs two solvers side by side on the same query (defaults to `z3` + `bitwuzla`) and waits for
+ * both to finish to check two-solver agreement. Fails closed on any `sat`/`unsat` disagreement or
+ * if either solver fails to confirm the verdict.
  */
 export async function crosscheckSolversSideBySide(
   smt2: string,
   budgetMs: number,
   startFn?: AsyncQueryStarter,
   rlimit?: number | null,
+  primarySolver: ActiveSolver = "z3",
+  secondarySolver: ActiveSolver = "bitwuzla",
 ): Promise<{
   z3: SmtCheckResult;
   bitwuzla: SmtCheckResult;
+  primary: SmtCheckResult;
+  secondary: SmtCheckResult;
+  primarySolver: ActiveSolver;
+  secondarySolver: ActiveSolver;
   agreed: boolean;
   disagreed: boolean;
   combined: SmtCheckResult;
 }> {
   const starter: AsyncQueryStarter = startFn ?? startSmt2Async;
-  const hZ3 = starter("z3", smt2, budgetMs, rlimit);
-  const hBw = starter("bitwuzla", smt2, budgetMs, rlimit);
-  const results = await Promise.all([hZ3.promise, hBw.promise]);
-  const rZ3 = results[0] as SmtCheckResult;
-  const rBw = results[1] as SmtCheckResult;
-  const wallMs = rZ3.ms > rBw.ms ? rZ3.ms : rBw.ms;
+  const hA = starter(primarySolver, smt2, budgetMs, rlimit);
+  const hB = starter(secondarySolver, smt2, budgetMs, rlimit);
+  const results = await Promise.all([hA.promise, hB.promise]);
+  const rA = results[0] as SmtCheckResult;
+  const rB = results[1] as SmtCheckResult;
+  const wallMs = rA.ms > rB.ms ? rA.ms : rB.ms;
+  const z3Res = primarySolver === "z3" ? rA : secondarySolver === "z3" ? rB : rA;
+  const bwRes = primarySolver === "bitwuzla" ? rA : secondarySolver === "bitwuzla" ? rB : rB;
 
-  if ((rZ3.status === "unsat" && rBw.status === "unsat") || (rZ3.status === "sat" && rBw.status === "sat")) {
+  if ((rA.status === "unsat" && rB.status === "unsat") || (rA.status === "sat" && rB.status === "sat")) {
     return {
-      z3: rZ3,
-      bitwuzla: rBw,
+      z3: z3Res,
+      bitwuzla: bwRes,
+      primary: rA,
+      secondary: rB,
+      primarySolver,
+      secondarySolver,
       agreed: true,
       disagreed: false,
-      combined: { status: rZ3.status, ms: wallMs, detail: rZ3.status },
+      combined: { status: rA.status, ms: wallMs, detail: rA.status },
     };
   }
-  if ((rZ3.status === "unsat" && rBw.status === "sat") || (rZ3.status === "sat" && rBw.status === "unsat")) {
+  if ((rA.status === "unsat" && rB.status === "sat") || (rA.status === "sat" && rB.status === "unsat")) {
     return {
-      z3: rZ3,
-      bitwuzla: rBw,
+      z3: z3Res,
+      bitwuzla: bwRes,
+      primary: rA,
+      secondary: rB,
+      primarySolver,
+      secondarySolver,
       agreed: false,
       disagreed: true,
       combined: {
         status: "error",
         ms: wallMs,
-        detail: `solver disagreement on ${sha256Smt(smt2)}: z3=${rZ3.status} vs bitwuzla=${rBw.status}`,
+        detail: `solver disagreement on ${sha256Smt(smt2)}: ${primarySolver}=${rA.status} vs ${secondarySolver}=${rB.status}`,
       },
     };
   }
   const failStatus: SmtCheckStatus =
-    rZ3.status !== "unsat" && rZ3.status !== "sat" ? rZ3.status : rBw.status;
+    rA.status !== "unsat" && rA.status !== "sat" ? rA.status : rB.status;
   return {
-    z3: rZ3,
-    bitwuzla: rBw,
+    z3: z3Res,
+    bitwuzla: bwRes,
+    primary: rA,
+    secondary: rB,
+    primarySolver,
+    secondarySolver,
     agreed: false,
     disagreed: false,
     combined: {
       status: failStatus,
       ms: wallMs,
-      detail: `crosscheck unconfirmed: z3=${rZ3.status} (${rZ3.detail}) vs bitwuzla=${rBw.status} (${rBw.detail})`,
+      detail: `crosscheck unconfirmed: ${primarySolver}=${rA.status} (${rA.detail}) vs ${secondarySolver}=${rB.status} (${rB.detail})`,
     },
   };
 }
@@ -2035,6 +2320,14 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
     return rec;
   }
 
+  const primarySolver: ActiveSolver = opts.solver;
+  const secondarySolver: ActiveSolver | null =
+    opts.secondarySolver !== undefined && opts.secondarySolver !== null
+      ? opts.secondarySolver
+      : solverMode === "portfolio" || crosscheckEnabled
+        ? (primarySolver === "z3" ? "bitwuzla" : "z3")
+        : null;
+  const hasZ3InPlan = primarySolver === "z3" || secondarySolver === "z3";
   const LIA_FASTPATH_CAP_MS = 1_500;
   /* The share of a VC's deadline the reduction may spend before the original formula is asked. */
   const REDUCTION_BUDGET_SHARE = 0.75;
@@ -2042,7 +2335,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
     opts.disableLiaFastpath !== true &&
     !crosscheckEnabled &&
     vc.kind === "proof" &&
-    (opts.solver === "z3" || solverMode === "portfolio");
+    (primarySolver === "z3" || (solverMode === "portfolio" && hasZ3InPlan));
 
   async function solveQueryAsync(
     role: SolvedQueryRole,
@@ -2093,21 +2386,18 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       return toRes;
     }
 
-    const bwEligible = isBitwuzlaEligible(smt2);
+    const primaryEligible = isSolverEligible(primarySolver, smt2);
+    const secondaryEligible =
+      secondarySolver !== null && secondarySolver !== primarySolver && isSolverEligible(secondarySolver, smt2);
 
     // 1. Two-solver crosscheck mode: side by side on 2+ cores, sequential on 1 core to avoid thrashing.
-    if (crosscheckEnabled && bwEligible) {
+    if (crosscheckEnabled && primaryEligible && secondaryEligible && secondarySolver !== null) {
       const primaryRole = role;
       const ccRole = roleFor(scope, "crosscheck");
       if (canRace) {
-        const cc = await crosscheckSolversSideBySide(smt2, rem, queryStarter, rlimit);
-        if (opts.solver === "bitwuzla") {
-          recordTo(recordSink, "bitwuzla", primaryRole, partIndex, smt2, cc.bitwuzla, reductionChecked);
-          recordTo(recordSink, "z3", ccRole, partIndex, smt2, cc.z3, reductionChecked);
-        } else {
-          recordTo(recordSink, "z3", primaryRole, partIndex, smt2, cc.z3, reductionChecked);
-          recordTo(recordSink, "bitwuzla", ccRole, partIndex, smt2, cc.bitwuzla, reductionChecked);
-        }
+        const cc = await crosscheckSolversSideBySide(smt2, rem, queryStarter, rlimit, primarySolver, secondarySolver);
+        recordTo(recordSink, primarySolver, primaryRole, partIndex, smt2, cc.primary, reductionChecked);
+        recordTo(recordSink, secondarySolver, ccRole, partIndex, smt2, cc.secondary, reductionChecked);
         totalWallMs += cc.combined.ms;
         if (cc.agreed) ccAgreed += 1;
         if (cc.disagreed) {
@@ -2117,8 +2407,8 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
         return cc.combined;
       }
       // 1-core sequential crosscheck within the single cumulative deadline
-      const firstSolver: ActiveSolver = opts.solver;
-      const secondSolver: ActiveSolver = firstSolver === "z3" ? "bitwuzla" : "z3";
+      const firstSolver: ActiveSolver = primarySolver;
+      const secondSolver: ActiveSolver = secondarySolver;
       const r1 = await queryStarter(firstSolver, smt2, rem, rlimit).promise;
       recordTo(recordSink, firstSolver, primaryRole, partIndex, smt2, r1, reductionChecked);
       totalWallMs += r1.ms;
@@ -2152,9 +2442,9 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       };
     }
 
-    // 2. Side-by-side portfolio mode (only when 2+ cores are free; on 1 core run single z3 with zero contention).
-    if (solverMode === "portfolio" && bwEligible && canRace) {
-      const race = await raceSolversSideBySide(smt2, rem, queryStarter, rlimit);
+    // 2. Side-by-side portfolio mode (only when 2+ cores are free; on 1 core run single primary with zero contention).
+    if (solverMode === "portfolio" && primaryEligible && secondaryEligible && secondarySolver !== null && canRace) {
+      const race = await raceSolversSideBySide(smt2, rem, queryStarter, rlimit, primarySolver, secondarySolver);
       for (let i = 0; i < race.attempts.length; i++) {
         const a = race.attempts[i] as SideBySideAttempt;
         recordTo(recordSink, a.solver, role, partIndex, smt2, a.result, reductionChecked);
@@ -2163,9 +2453,13 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       return race.result;
     }
 
-    // 3. Single solver (either single mode, or quantified/integer query routed directly to z3).
-    const chosen: ActiveSolver = solverMode === "portfolio" ? "z3" : opts.solver;
-    if (crosscheckEnabled && !bwEligible) {
+    // 3. Single solver (either single mode, or query ineligible for one of the racing solvers).
+    const chosen: ActiveSolver = primaryEligible
+      ? primarySolver
+      : secondaryEligible && secondarySolver !== null
+        ? secondarySolver
+        : primarySolver;
+    if (crosscheckEnabled && !(primaryEligible && secondaryEligible)) {
       ccIneligible += 1;
     }
     const handle = queryStarter(chosen, smt2, rem, rlimit);
@@ -2591,7 +2885,9 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
   const wantPersistent =
     opts.usePersistentZ3 !== false &&
     opts.startQuery === undefined &&
-    (opts.solver === "z3" || opts.solverMode === "portfolio");
+    (opts.solver === "z3" ||
+      opts.secondarySolver === "z3" ||
+      (opts.solverMode === "portfolio" && opts.secondarySolver === undefined));
   const pool = wantPersistent ? new PersistentZ3Pool(effectiveJobs, seed) : null;
   const batchStarter: AsyncQueryStarter =
     opts.startQuery !== undefined

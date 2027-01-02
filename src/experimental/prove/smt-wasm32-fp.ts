@@ -22,9 +22,8 @@ import {
   fpBitwiseNegSmt,
   fpCmpToSmt,
   fpFromBvSmt,
-  fpNanBvConstraint,
   fpRoundToIntegralSmt,
-  fpToBvSmt,
+  fpToBvWitnessConstraint,
   fpUnOpToSmt,
 } from "./fp-smt.ts";
 import type { WasmSimdStackVal, WasmSimdStepResult } from "./smt-wasm32-simd.ts";
@@ -76,7 +75,7 @@ export const WASM_SIMD128_FP_MNEMONICS: readonly string[] = [
 export type WasmFpStepContext = {
   readonly stack: WasmSimdStackVal[];
   /** Declares a fresh symbolic bit-vector of `width` bits (and optionally asserts a constraint). */
-  freshBv(width: 32 | 64, constraint?: (sym: string) => string): string | null;
+  freshBv(width: 32 | 64, constraint?: (sym: string) => string, exact?: boolean): string | null;
   /** Emits a trap condition that must be proved unreachable (unsat). */
   pushTrapCheck(cond: string): void;
   /** Extracts the 16 8-bit lane terms of a `v128` stack value. */
@@ -87,8 +86,13 @@ export type WasmFpStepContext = {
   makeV128FromLanes32?(lanes32: string[]): WasmSimdStackVal;
 };
 
-function freshNanBv(ctx: WasmFpStepContext, sort: FpSort): string | null {
-  return ctx.freshBv(sort === "f32" ? 32 : 64, (sym) => fpNanBvConstraint(sort, sym));
+/**
+ * Lowers `fpTerm : (_ FloatingPoint eb sb)` into a fresh bit-vector witness `w : (_ BitVec 32|64)`
+ * constrained by standard SMT-LIB2 `(= ((_ to_fp eb sb) w) fpTerm)` (never Z3's `fp.to_ieee_bv`).
+ * Pass `exact = true` only when `fpTerm` is mathematically guaranteed non-NaN (e.g. int->FP).
+ */
+function fpToBv(ctx: WasmFpStepContext, sort: FpSort, fpTerm: string, exact: boolean = false): string | null {
+  return ctx.freshBv(sort === "f32" ? 32 : 64, (sym) => fpToBvWitnessConstraint(sort, sym, fpTerm), exact);
 }
 
 function parseUnsignedDec(s: string): number {
@@ -259,8 +263,6 @@ function lowerScalarFpOp(
     // WebAssembly SIMD pmax(a, b) = (a < b) ? b : a (preserves exact operand bits, including NaN!)
     return `(ite (fp.lt ${aFp} ${bFp}) ${bBv} ${aBv})`;
   }
-  const nanSym = freshNanBv(ctx, sort);
-  if (nanSym === null) return null;
   const opMap =
     kind === "add" ? "fp_add"
     : kind === "sub" ? "fp_sub"
@@ -268,7 +270,7 @@ function lowerScalarFpOp(
     : kind === "div" ? "fp_div"
     : kind === "min" ? "fp_min"
     : "fp_max";
-  return fpToBvSmt(sort, fpBinOpToSmt(opMap, aFp, bFp, "RNE"), nanSym);
+  return fpToBv(ctx, sort, fpBinOpToSmt(opMap, aFp, bFp, "RNE"));
 }
 
 function lowerScalarFpCmpBool(
@@ -297,14 +299,12 @@ function lowerScalarFpUnary(
 ): string | null {
   if (kind === "abs") return fpBitwiseAbsSmt(sort, aBv);
   if (kind === "neg") return fpBitwiseNegSmt(sort, aBv);
-  const nanSym = freshNanBv(ctx, sort);
-  if (nanSym === null) return null;
   const aFp = fpFromBvSmt(sort, aBv);
   if (kind === "sqrt") {
-    return fpToBvSmt(sort, fpUnOpToSmt("fp_sqrt", aFp, "RNE"), nanSym);
+    return fpToBv(ctx, sort, fpUnOpToSmt("fp_sqrt", aFp, "RNE"));
   }
   const rm = roundingForMnemonic("." + kind);
-  return fpToBvSmt(sort, fpRoundToIntegralSmt(aFp, rm), nanSym);
+  return fpToBv(ctx, sort, fpRoundToIntegralSmt(aFp, rm));
 }
 
 /**
@@ -373,11 +373,11 @@ export function stepWasmFpInsn(ins: WasmInsn, ctx: WasmFpStepContext): WasmSimdS
     if (!a) return { handled: true, ok: false, code: "prove-decode-failed", message: `${m} underflow` };
     const fromSort: FpSort = m === "f32.demote_f64" ? "f64" : "f32";
     const toSort: FpSort = m === "f32.demote_f64" ? "f32" : "f64";
-    const nanSym = freshNanBv(ctx, toSort);
-    if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${m} term budget exceeded` };
     const eb = toSort === "f32" ? "8 24" : "11 53";
     const convFp = `((_ to_fp ${eb}) RNE ${fpFromBvSmt(fromSort, a.expr)})`;
-    ctx.stack.push({ type: toSort, expr: fpToBvSmt(toSort, convFp, nanSym) });
+    const w = fpToBv(ctx, toSort, convFp);
+    if (w === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${m} term budget exceeded` };
+    ctx.stack.push({ type: toSort, expr: w });
     return { handled: true, ok: true };
   }
   if (
@@ -392,8 +392,10 @@ export function stepWasmFpInsn(ins: WasmInsn, ctx: WasmFpStepContext): WasmSimdS
     const convFp = signed
       ? `((_ to_fp ${eb}) RNE ${a.expr})`
       : `((_ to_fp_unsigned ${eb}) RNE ${a.expr})`;
-    // Integer conversions never produce NaN, so `(fp.to_ieee_bv convFp)` is exact!
-    ctx.stack.push({ type: toSort, expr: `(fp.to_ieee_bv ${convFp})` });
+    // Integer conversions never produce NaN, so the witness constraint is an exact 1-to-1 bijection.
+    const w = fpToBv(ctx, toSort, convFp, true);
+    if (w === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${m} term budget exceeded` };
+    ctx.stack.push({ type: toSort, expr: w });
     return { handled: true, ok: true };
   }
 
@@ -546,7 +548,9 @@ export function stepWasmFpInsn(ins: WasmInsn, ctx: WasmFpStepContext): WasmSimdS
     for (let i = 0; i < 4; i++) {
       const laneBv = packBytesLe(la, i * 4, 4);
       const convFp = signed ? `((_ to_fp 8 24) RNE ${laneBv})` : `((_ to_fp_unsigned 8 24) RNE ${laneBv})`;
-      unpackBvToBytesLe(`(fp.to_ieee_bv ${convFp})`, 4, outBytes);
+      const w = fpToBv(ctx, "f32", convFp, true);
+      if (w === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${m} term budget exceeded` };
+      unpackBvToBytesLe(w, 4, outBytes);
     }
     ctx.stack.push(ctx.makeV128FromLanes(outBytes));
     return { handled: true, ok: true };
@@ -574,7 +578,9 @@ export function stepWasmFpInsn(ins: WasmInsn, ctx: WasmFpStepContext): WasmSimdS
     for (let i = 0; i < 2; i++) {
       const laneBv = packBytesLe(la, i * 4, 4);
       const convFp = signed ? `((_ to_fp 11 53) RNE ${laneBv})` : `((_ to_fp_unsigned 11 53) RNE ${laneBv})`;
-      unpackBvToBytesLe(`(fp.to_ieee_bv ${convFp})`, 8, outBytes);
+      const w = fpToBv(ctx, "f64", convFp, true);
+      if (w === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${m} term budget exceeded` };
+      unpackBvToBytesLe(w, 8, outBytes);
     }
     ctx.stack.push(ctx.makeV128FromLanes(outBytes));
     return { handled: true, ok: true };
@@ -585,10 +591,9 @@ export function stepWasmFpInsn(ins: WasmInsn, ctx: WasmFpStepContext): WasmSimdS
     const la = ctx.lanesOf(a);
     const outBytes: string[] = [];
     for (let i = 0; i < 2; i++) {
-      const nanSym = freshNanBv(ctx, "f32");
-      if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${m} term budget exceeded` };
       const laneFp = fpFromBvSmt("f64", packBytesLe(la, i * 8, 8));
-      const res = fpToBvSmt("f32", `((_ to_fp 8 24) RNE ${laneFp})`, nanSym);
+      const res = fpToBv(ctx, "f32", `((_ to_fp 8 24) RNE ${laneFp})`);
+      if (res === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${m} term budget exceeded` };
       unpackBvToBytesLe(res, 4, outBytes);
     }
     for (let k = 0; k < 8; k++) outBytes.push("#x00");
@@ -601,10 +606,9 @@ export function stepWasmFpInsn(ins: WasmInsn, ctx: WasmFpStepContext): WasmSimdS
     const la = ctx.lanesOf(a);
     const outBytes: string[] = [];
     for (let i = 0; i < 2; i++) {
-      const nanSym = freshNanBv(ctx, "f64");
-      if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${m} term budget exceeded` };
       const laneFp = fpFromBvSmt("f32", packBytesLe(la, i * 4, 4));
-      const res = fpToBvSmt("f64", `((_ to_fp 11 53) RNE ${laneFp})`, nanSym);
+      const res = fpToBv(ctx, "f64", `((_ to_fp 11 53) RNE ${laneFp})`);
+      if (res === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${m} term budget exceeded` };
       unpackBvToBytesLe(res, 8, outBytes);
     }
     ctx.stack.push(ctx.makeV128FromLanes(outBytes));

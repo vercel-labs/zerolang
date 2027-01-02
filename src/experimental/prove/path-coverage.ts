@@ -396,7 +396,9 @@ export async function evaluateEntryWitnessPlanAsync(
     hasSolverWork &&
     opts.usePersistentZ3 !== false &&
     opts.startQuery === undefined &&
-    (opts.solver === "z3" || opts.solverMode === "portfolio");
+    (opts.solver === "z3" ||
+      opts.secondarySolver === "z3" ||
+      (opts.solverMode === "portfolio" && opts.secondarySolver === undefined));
   const pool = wantPersistent ? new PersistentZ3Pool(1) : null;
   const starter: AsyncQueryStarter =
     opts.startQuery !== undefined

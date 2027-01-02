@@ -33,7 +33,8 @@ import { tmpdir } from "node:os";
 import { parseGetValueOutput } from "./counterexample.ts";
 import { smtUsesFloatingPointTheory, upgradeSmtLogicForFp } from "./fp-smt.ts";
 import {
-  isBitwuzlaEligible,
+  isSolverEligible,
+  prepareSmt2ForSolver,
   resolveSolverExecutable,
   runSmt2,
   solverSpawnEnv,
@@ -387,9 +388,13 @@ export function buildDivergenceWitnessQuery(q: RelaxedDivergenceQuery): {
 }
 
 function modelArgv(solver: ActiveSolver, budgetMs: number): string[] {
-  return solver === "z3"
-    ? ["-in", "-smt2", "-t:" + String(budgetMs)]
-    : ["--lang", "smt2", "--bv-output-format", "16", "--time-limit", String(budgetMs)];
+  if (solver === "z3") {
+    return ["-in", "-smt2", "-t:" + String(budgetMs)];
+  }
+  if (solver === "bitwuzla") {
+    return ["--lang", "smt2", "--bv-output-format", "16", "--time-limit", String(budgetMs)];
+  }
+  return ["--lang", "smt2", "--tlimit-per=" + String(budgetMs), "--seed=0"];
 }
 
 function clampWitnessTimeout(timeoutMs: number): number {
@@ -493,15 +498,16 @@ function extractDivergenceWitnessSync(
   timeoutMs: number,
 ): RelaxedDivergenceWitness | null {
   const effectiveSolver: ActiveSolver =
-    solver === "bitwuzla" && !isBitwuzlaEligible(q.smt2) ? "z3" : solver;
+    isSolverEligible(solver, q.smt2) ? solver : "z3";
   const exe = resolveSolverExecutable(effectiveSolver);
   if (exe === null) return null;
   const plan = buildDivergenceWitnessQuery(q);
   const budgetMs = clampWitnessTimeout(timeoutMs);
+  const effectiveSmt2 = prepareSmt2ForSolver(effectiveSolver, plan.smt2);
   const res = spawnSync(exe, modelArgv(effectiveSolver, budgetMs), {
     cwd: tmpdir(),
     env: solverSpawnEnv(),
-    input: plan.smt2,
+    input: effectiveSmt2,
     encoding: "utf8",
     timeout: budgetMs + WITNESS_KILL_GRACE_MS,
     maxBuffer: MAX_WITNESS_OUTPUT_BYTES,
@@ -524,11 +530,12 @@ function extractDivergenceWitnessAsync(
   timeoutMs: number,
 ): Promise<RelaxedDivergenceWitness | null> {
   const effectiveSolver: ActiveSolver =
-    solver === "bitwuzla" && !isBitwuzlaEligible(q.smt2) ? "z3" : solver;
+    isSolverEligible(solver, q.smt2) ? solver : "z3";
   const exe = resolveSolverExecutable(effectiveSolver);
   if (exe === null) return Promise.resolve(null);
   const plan = buildDivergenceWitnessQuery(q);
   const budgetMs = clampWitnessTimeout(timeoutMs);
+  const effectiveSmt2 = prepareSmt2ForSolver(effectiveSolver, plan.smt2);
 
   return new Promise<RelaxedDivergenceWitness | null>((resolvePromise) => {
     let settled = false;
@@ -586,7 +593,7 @@ function extractDivergenceWitnessAsync(
       child.stdin.on("error", () => {
         // Ignore EPIPE when solver closes stdin early.
       });
-      child.stdin.end(plan.smt2);
+      child.stdin.end(effectiveSmt2);
     }
     child.on("error", () => finish(null));
     child.on("close", (code: number | null, signal: NodeJS.Signals | null) => {
@@ -617,7 +624,7 @@ type SingleDivSolveOutcome = {
 };
 
 function canUseSolverOnSmt2(solver: ActiveSolver, smt2: string): boolean {
-  return solver === "z3" || isBitwuzlaEligible(smt2);
+  return isSolverEligible(solver, smt2);
 }
 
 function solveDivQuerySync(
@@ -864,7 +871,9 @@ export async function evaluateRelaxedDivergenceAsync(
   const wantPersistent =
     opts.usePersistentZ3 !== false &&
     opts.startQuery === undefined &&
-    (opts.solver === "z3" || opts.solverMode === "portfolio" || opts.secondarySolver === "z3");
+    (opts.solver === "z3" ||
+      opts.secondarySolver === "z3" ||
+      (opts.solverMode === "portfolio" && opts.secondarySolver === undefined));
   const pool = wantPersistent ? new PersistentZ3Pool(1) : null;
   const starter: AsyncQueryStarter =
     opts.startQuery !== undefined

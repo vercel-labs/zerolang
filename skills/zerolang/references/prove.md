@@ -27,6 +27,7 @@ zero prove --target wasm64-threads --wasm atomic64_unshared.wasm --func f --spec
 ```
 
 - Parallelism, determinism, and caching: `--jobs <1..32>`, `--rlimit <1..100000000>`, external cache (default `~/.cache/zerolang/prove`) with `--no-cache`, `--cache-dir`, `--cache-max-mb`, `--clear-cache`. Receipts use `zerolang-proof-receipt-v2` (`cache`, unweakened `counterexample` on `REFUTED`, `solved_queries`, `solved_query_set_sha256`, `doitm_list_revision` `2024-03` under `x86_64-doitm-v1`).
+- Solvers: `--solver auto|z3|bitwuzla|cvc5|portfolio|none` and `--crosscheck-solver` for dual-solver agreement (including IEEE-754 FP VCs via standard `to_fp` bit-vector witnesses across `z3`, `bitwuzla`, and `cvc5`, and quantified VCs with `cvc5` + `z3`). Under `--require-trusted-solver`, participating solver binaries must be pinned by path and SHA-256 in `ZEROLANG_SOLVER_CONFIG` or `~/.zerolang/solvers.json`.
 - Targets: `prove` and `spec-*` accept `--target wasm32`, `wasm64`, `wasm32-threads`, or `wasm64-threads` (not `wasm*-core`/`wasi`/`browser`). Side-channel `--ct-model` values: `x86_64-doitm-v1`, `aarch64-dit-v1`, `wasm32-ct-v1`, `wasm32-ct-strict-v1`, `wasm64-ct-v1`, `wasm64-ct-strict-v1`, `wasm32-threads-ct-v1`, `wasm64-threads-ct-v1` (wasm receipts record `host_jit_erasure_unverified: true`).
 - `zerolang-spec-v1`: `params` entries require `"kind": "int" | "ptr"`; unsigned sorts (`u8`, `u32`, `u64`); parameter refs use `"op": "param"` (not `"var"`); arithmetic uses `"add"`/`"sub"`/`"mul"`; memory framing uses `{"op":"mem_unchanged_all"}` or `frame_outside`:
 

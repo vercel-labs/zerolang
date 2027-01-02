@@ -506,7 +506,7 @@ test("Gate 0 callee + entailment + main query digests are all recorded in one ev
   const mVc = "(declare-const b (_ BitVec 64))\n(assert (not (= b b)))\n(check-sat)\n";
 
   const sink: SolvedQueryRecord[] = [];
-  const fakeRunner = (_solver: "z3" | "bitwuzla", smt2: string) => ({
+  const fakeRunner = (_solver: "z3" | "bitwuzla" | "cvc5", smt2: string) => ({
     status: smt2 === cNv ? ("sat" as const) : ("unsat" as const),
     ms: 5,
     detail: smt2 === cNv ? "sat" : "unsat",

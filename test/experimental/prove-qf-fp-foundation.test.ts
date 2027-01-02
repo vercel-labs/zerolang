@@ -38,13 +38,13 @@ import {
   fpFromBvSmt,
   fpPredToSmt,
   fpSortToSmt,
-  fpToBvSmt,
+  fpToBvWitnessConstraint,
   selectFpSmtLogic,
   smtUsesFloatingPointTheory,
 } from "../../src/experimental/prove/fp-smt.ts";
 import { parseAndValidateSpec } from "../../src/experimental/prove/schema.ts";
 import { evaluateCasesJson } from "../../src/experimental/prove/eval.ts";
-import { isBitwuzlaEligible, resolveSolver, runSmt2 } from "../../src/experimental/prove/solver.ts";
+import { isBitwuzlaEligible, isCvc5Eligible, resolveSolver, runSmt2 } from "../../src/experimental/prove/solver.ts";
 
 test("P4.3a fp-ieee: exact single-round FMA catches catastrophic cancellation & double-rounding ties", () => {
   // 1. f32 catastrophic cancellation:
@@ -227,45 +227,53 @@ test("P4.3a schema + eval: parses f32/f64 sorts, fp_fma, fp_env assumptions, and
   );
 });
 
-test("P4.3a fp-smt + solver routing: QF_FPBV is Bitwuzla-eligible, bypasses LIA, and proves exact FMA in SMT", async () => {
+test("P4.3a fp-smt + solver routing: standard QF_BVFP witness is eligible for z3, bitwuzla, and cvc5 and proves exact FMA", async () => {
   const aLit = fpBitsToSmtLit("f32", 0x3f800001, 0);
   const bLit = fpBitsToSmtLit("f32", 0x3f7ffffe, 0);
   const cLit = fpBitsToSmtLit("f32", 0xbf800000, 0);
-  const expectedLit = fpBitsToSmtLit("f32", 0xa8800000, 0);
 
   const smtBody = [
     `(declare-const a ${fpSortToSmt("f32")})`,
     `(declare-const b ${fpSortToSmt("f32")})`,
     `(declare-const c ${fpSortToSmt("f32")})`,
+    `(declare-const w (_ BitVec 32))`,
     `(assert (= a ${aLit}))`,
     `(assert (= b ${bLit}))`,
     `(assert (= c ${cLit}))`,
-    `(assert (not ${fpBitEqBvToSmt(`(fp.to_ieee_bv ${fpFmaToSmt("a", "b", "c", "RNE")})`, "#xa8800000")}))`,
+    `(assert ${fpToBvWitnessConstraint("f32", "w", fpFmaToSmt("a", "b", "c", "RNE"))})`,
+    `(assert (not ${fpBitEqBvToSmt("w", "#xa8800000")}))`,
     `(check-sat)`,
   ].join("\n");
   const logic = selectFpSmtLogic(smtBody);
-  assert.equal(logic, "QF_FPBV");
+  assert.equal(logic, "QF_BVFP");
   const smt2 = `(set-logic ${logic})\n${smtBody}\n`;
 
   assert.equal(smtUsesFloatingPointTheory(smt2), true);
-  assert.equal(isBitwuzlaEligible(smt2), false, "fp.to_ieee_bv is a Z3 extension and must route away from Bitwuzla");
-  const pureFpSmt2 = `(set-logic QF_FPBV)\n(declare-const a ${fpSortToSmt("f32")})\n(declare-const b ${fpSortToSmt("f32")})\n(declare-const c ${fpSortToSmt("f32")})\n(assert (= a ${aLit}))\n(assert (= b ${bLit}))\n(assert (= c ${cLit}))\n(assert (not (= ${fpFmaToSmt("a", "b", "c", "RNE")} ${expectedLit})))\n(check-sat)\n`;
-  assert.equal(isBitwuzlaEligible(pureFpSmt2), true, "pure standard SMT-LIB2 QF_FPBV query must be eligible for Bitwuzla");
+  assert.equal(isBitwuzlaEligible(smt2), true, "standard to_fp witness QF_BVFP query must be Bitwuzla-eligible");
+  assert.equal(isCvc5Eligible(smt2), true, "standard to_fp witness QF_BVFP query must be cvc5-eligible");
+
+  // Legacy Z3 extension `fp.to_ieee_bv` must still route away from Bitwuzla and cvc5.
+  const legacyZ3OnlySmt = `(set-logic QF_BVFP)\n(declare-const a Float32)\n(assert (= (fp.to_ieee_bv a) #x00000000))\n(check-sat)\n`;
+  assert.equal(isBitwuzlaEligible(legacyZ3OnlySmt), false, "fp.to_ieee_bv is a Z3 extension and must route away from Bitwuzla");
+  assert.equal(isCvc5Eligible(legacyZ3OnlySmt), false, "fp.to_ieee_bv is a Z3 extension and must route away from cvc5");
+
   assert.equal(fpFromBvSmt("f32", "x"), "((_ to_fp 8 24) x)");
   assert.equal(fpBinOpToSmt("fp_add", "a", "b", "RTZ"), "(fp.add RTZ a b)");
   assert.equal(fpPredToSmt("is_finite", "a"), "(and (not (fp.isNaN a)) (not (fp.isInfinite a)))");
 
-  // Live solver verification when z3/bitwuzla is installed on the host!
-  const avail = resolveSolver("auto");
-  if (avail.ok) {
-    const res = runSmt2(avail.solver, smt2, 5000);
-    assert.equal(res.status, "unsat", `expected unsat proving exact single-round FMA, got ${res.status}: ${res.detail}`);
+  // Live solver verification across all installed solvers (z3, bitwuzla, cvc5)!
+  for (const s of ["z3", "bitwuzla", "cvc5"] as const) {
+    const info = resolveSolver(s);
+    if (info.ok) {
+      const res = runSmt2(s, smt2, 5000);
+      assert.equal(res.status, "unsat", `${s}: expected unsat proving exact single-round FMA, got ${res.status}: ${res.detail}`);
+    }
   }
 
   // PR #1060 review regressions:
-  // 1. fpToBvSmt returns (fp.to_ieee_bv x) on non-NaN inputs, never the unconstrained nanBvSym placeholder
-  const toBvExpr = fpToBvSmt("f32", "x", "nan_bv");
-  assert.equal(toBvExpr, "(ite (fp.isNaN x) nan_bv (fp.to_ieee_bv x))");
+  // 1. fpToBvWitnessConstraint binds witness `w` via standard SMT-LIB2 `(= ((_ to_fp eb sb) w) x)`
+  const witnessCstr = fpToBvWitnessConstraint("f32", "w_bv", "x");
+  assert.equal(witnessCstr, "(= ((_ to_fp 8 24) w_bv) x)");
 
   // 2. fp_min / fp_max propagate NaN and order -0.0 < +0.0 identically to fpMin / fpMax
   const minExpr = fpBinOpToSmt("fp_min", "a", "b");
@@ -277,33 +285,37 @@ test("P4.3a fp-smt + solver routing: QF_FPBV is Bitwuzla-eligible, bypasses LIA,
   assert.equal(fpCmpToSmt("fp_eq", "a", "b"), "(fp.eq a b)");
   assert.equal(fpBitEqBvToSmt("a_bv", "b_bv"), "(= a_bv b_bv)");
 
-  // Verify all 3 review regressions against a live SMT solver when installed!
-  if (avail.ok) {
-    const posZero = fpBitsToSmtLit("f32", 0x00000000, 0);
-    const negZero = fpBitsToSmtLit("f32", 0x80000000, 0);
-    const nan1 = fpBitsToSmtLit("f32", 0x7fc00001, 0);
-    const one = fpBitsToSmtLit("f32", 0x3f800000, 0);
-    const regSmt = [
-      "(set-logic QF_FPBV)",
-      "(declare-const nan_bv (_ BitVec 32))",
-      `(declare-const x ${fpSortToSmt("f32")})`,
-      `(assert (= x ${one}))`,
-      // Check non-NaN fpToBvSmt equals #x3f800000 regardless of unconstrained nan_bv
-      `(assert (or`,
-      `  (not (= ${fpToBvSmt("f32", "x", "nan_bv")} #x3f800000))`,
-      // Check fp_min(+0.0, -0.0) is -0.0 and fp_max(+0.0, -0.0) is +0.0
-      `  (not (= ${fpBinOpToSmt("fp_min", posZero, negZero)} ${negZero}))`,
-      `  (not (= ${fpBinOpToSmt("fp_max", posZero, negZero)} ${posZero}))`,
-      // Check fp_min(NaN, 1.0) and fp_max(1.0, NaN) are NaN
-      `  (not (fp.isNaN ${fpBinOpToSmt("fp_min", nan1, one)}))`,
-      `  (not (fp.isNaN ${fpBinOpToSmt("fp_max", one, nan1)}))`,
-      // Check raw-BV bit equality: identical NaN bits compare true, distinct NaN bits compare false
-      `  (not ${fpBitEqBvToSmt("#x7fc00001", "#x7fc00001")})`,
-      `  ${fpBitEqBvToSmt("#x7fc00001", "#x7fc00002")}`,
-      `))`,
-      "(check-sat)",
-    ].join("\n");
-    const r = runSmt2(avail.solver, regSmt, 5000);
-    assert.equal(r.status, "unsat", `PR #1060 SMT review regressions failed: ${r.status} ${r.detail}`);
+  // Verify all 3 review regressions against every installed SMT solver!
+  const posZero = fpBitsToSmtLit("f32", 0x00000000, 0);
+  const negZero = fpBitsToSmtLit("f32", 0x80000000, 0);
+  const nan1 = fpBitsToSmtLit("f32", 0x7fc00001, 0);
+  const one = fpBitsToSmtLit("f32", 0x3f800000, 0);
+  const regSmt = [
+    "(set-logic QF_BVFP)",
+    "(declare-const w_bv (_ BitVec 32))",
+    `(declare-const x ${fpSortToSmt("f32")})`,
+    `(assert (= x ${one}))`,
+    `(assert ${fpToBvWitnessConstraint("f32", "w_bv", "x")})`,
+    // Check non-NaN witness equals #x3f800000
+    `(assert (or`,
+    `  (not (= w_bv #x3f800000))`,
+    // Check fp_min(+0.0, -0.0) is -0.0 and fp_max(+0.0, -0.0) is +0.0
+    `  (not (= ${fpBinOpToSmt("fp_min", posZero, negZero)} ${negZero}))`,
+    `  (not (= ${fpBinOpToSmt("fp_max", posZero, negZero)} ${posZero}))`,
+    // Check fp_min(NaN, 1.0) and fp_max(1.0, NaN) are NaN
+    `  (not (fp.isNaN ${fpBinOpToSmt("fp_min", nan1, one)}))`,
+    `  (not (fp.isNaN ${fpBinOpToSmt("fp_max", one, nan1)}))`,
+    // Check raw-BV bit equality: identical NaN bits compare true, distinct NaN bits compare false
+    `  (not ${fpBitEqBvToSmt("#x7fc00001", "#x7fc00001")})`,
+    `  ${fpBitEqBvToSmt("#x7fc00001", "#x7fc00002")}`,
+    `))`,
+    "(check-sat)",
+  ].join("\n");
+  for (const s of ["z3", "bitwuzla", "cvc5"] as const) {
+    const info = resolveSolver(s);
+    if (info.ok) {
+      const r = runSmt2(s, regSmt, 5000);
+      assert.equal(r.status, "unsat", `${s}: PR #1060 SMT review regressions failed: ${r.status} ${r.detail}`);
+    }
   }
 });
