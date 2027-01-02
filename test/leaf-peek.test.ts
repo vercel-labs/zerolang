@@ -399,6 +399,38 @@ test(
     ]);
     assert.equal(overRss.status, 2);
     assert.equal((JSON.parse(overRss.stderr) as { error: string }).error, "rss-limit-exceeded");
+
+    // 7. Peeks into or across unrecorded PROT_NONE guard pages (upper stack guard, lower/upper code guard,
+    // lower input guard) must stop cleanly at the readable region boundary and never fabricate zero bytes;
+    // --stack-words must likewise stop at stackTop (3 words above sp=0x30010fe8, not 8).
+    const guardRes = runCli([
+      "run-leaf",
+      "--profile", "zerolang-func-v2",
+      "--code-hex", X64_STACK_LEAF,
+      "--stdin-hex", "61626364",
+      "--break-offset", "27",
+      "--peek", "0x30011000:16",
+      "--peek", "0x30010ffe:8",
+      "--peek", "0x10000000:8",
+      "--peek", "0x10002000:8",
+      "--peek", "0x20000000:8",
+      "--stack-words", "8",
+      "--json",
+    ]);
+    assert.equal(guardRes.status, 0, guardRes.stdout + guardRes.stderr);
+    const guardJson = JSON.parse(guardRes.stdout) as LeafReport;
+    assert.equal(guardJson.peeks.length, 5);
+    assert.deepEqual(guardJson.peeks[0], { addr: "0x30011000", requested: 16, bytesHex: "" });
+    // Only the final 2 bytes of the mapped stack (0x30010ffe..0x30010fff) are readable before upper stack guard.
+    assert.equal(guardJson.peeks[1]?.addr, "0x30010ffe");
+    assert.equal(guardJson.peeks[1]?.requested, 8);
+    assert.equal(guardJson.peeks[1]?.bytesHex.length, 4);
+    assert.deepEqual(guardJson.peeks[2], { addr: "0x10000000", requested: 8, bytesHex: "" });
+    assert.deepEqual(guardJson.peeks[3], { addr: "0x10002000", requested: 8, bytesHex: "" });
+    assert.deepEqual(guardJson.peeks[4], { addr: "0x20000000", requested: 8, bytesHex: "" });
+    assert.equal(guardJson.stackWords.length, 3);
+    assert.equal(guardJson.stackWords[0], "0x1122334455667788");
+    assert.equal(guardJson.stackWords[1], "0x12345678");
   },
 );
 

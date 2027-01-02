@@ -3885,16 +3885,22 @@ static void record_hit(run_state *st, int slot, int kind, uint64_t dr6, uint64_t
   }
 }
 
-/* Returns 1 when `addr` falls inside a PROT_NONE guard region (PTRACE_PEEKDATA uses FOLL_FORCE
- * on Linux and would otherwise read zero bytes out of a PROT_NONE guard page). */
-static int addr_in_guard_region(uint64_t addr) {
+/* Returns how many contiguous guest-readable bytes begin at `addr` inside a mapped region
+ * with `perms != PERM_NONE`, or 0 when `addr` lies outside all readable guest regions (such as
+ * lower/upper PROT_NONE guard pages or unmapped addresses). PTRACE_PEEKDATA uses FOLL_FORCE on
+ * Linux and would otherwise read zero bytes from unrecorded PROT_NONE guard pages (like the
+ * upper stack guard mapped by `map_guarded`). */
+static size_t readable_bytes_at(uint64_t addr) {
   if (g_share == NULL) return 0;
   for (int i = 0; i < g_share->region_count; i++) {
     const region_rec r = g_share->region[i];
-    if (r.perms != PERM_NONE) continue;
+    if (r.perms == PERM_NONE) continue;
     uint64_t end = 0;
     if (add_u64(r.base, r.len, &end) != 0) continue;
-    if (addr >= r.base && addr < end) return 1;
+    if (addr >= r.base && addr < end) {
+      uint64_t rem = end - addr;
+      return rem > (uint64_t)MAX_PEEK_BYTES * 8ULL ? (size_t)MAX_PEEK_BYTES * 8ULL : (size_t)rem;
+    }
   }
   return 0;
 }
@@ -3906,7 +3912,8 @@ static size_t peek_guest_bytes(pid_t pid, uint64_t addr, uint8_t *dst, size_t le
   while (done < len) {
     if ((uint64_t)done > UINT64_MAX - addr) break;
     uint64_t cur = addr + (uint64_t)done;
-    if (addr_in_guard_region(cur)) break;
+    size_t avail = readable_bytes_at(cur);
+    if (avail == 0) break;
     uint64_t aligned = cur & ~7ULL;
     size_t off = (size_t)(cur - aligned);
     errno = 0;
@@ -3915,6 +3922,7 @@ static size_t peek_guest_bytes(pid_t pid, uint64_t addr, uint8_t *dst, size_t le
     uint8_t tmp[8];
     memcpy(tmp, &word, 8);
     size_t take = 8 - off;
+    if (take > avail) take = avail;
     if (take > len - done) take = len - done;
     memcpy(dst + done, tmp + off, take);
     done += take;
