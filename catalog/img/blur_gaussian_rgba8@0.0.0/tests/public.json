@@ -237,6 +237,76 @@
         "status": -1
       },
       "expected_buffers": {}
+    },
+    {
+      "name": "small_sigma_1e5_identity",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "0a141eff28323cff46505aff646e78ff"
+        },
+        {
+          "name": "dst",
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "name": "params",
+          "hex": "0200000002000000acc5273702000000"
+        },
+        {
+          "name": "scratch",
+          "size": 524800
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 16,
+        "dst": "dst",
+        "dst_bytes": 16,
+        "params": "params",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "dst": "0a141eff28323cff46505aff646e78ff"
+      }
+    },
+    {
+      "name": "tiny_sigma_1e30_identity",
+      "buffers": [
+        {
+          "name": "src",
+          "hex": "0a141eff28323cff46505aff646e78ff"
+        },
+        {
+          "name": "dst",
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "name": "params",
+          "hex": "02000000020000006042a20d02000000"
+        },
+        {
+          "name": "scratch",
+          "size": 524800
+        }
+      ],
+      "params": {
+        "src": "src",
+        "src_bytes": 16,
+        "dst": "dst",
+        "dst_bytes": 16,
+        "params": "params",
+        "scratch": "scratch"
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "dst": "0a141eff28323cff46505aff646e78ff"
+      }
     }
   ]
 }
