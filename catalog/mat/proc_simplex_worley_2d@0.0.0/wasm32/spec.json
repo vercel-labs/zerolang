@@ -1,0 +1,147 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "x_q12",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "y_q12",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "mode",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "seed",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "val",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "lets": {
+    "valid": {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "mode"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 2
+      }
+    },
+    "origin0": {
+      "op": "and",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "mode"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "x_q12"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "y_q12"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          }
+        }
+      ]
+    }
+  },
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ite",
+      "cond": {
+        "op": "let",
+        "name": "valid"
+      },
+      "then": {
+        "op": "ule",
+        "a": {
+          "op": "result",
+          "name": "val"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 4096
+        }
+      },
+      "else": {
+        "op": "eq",
+        "a": {
+          "op": "result",
+          "name": "val"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 4294967295
+        }
+      }
+    },
+    {
+      "op": "ite",
+      "cond": {
+        "op": "let",
+        "name": "origin0"
+      },
+      "then": {
+        "op": "eq",
+        "a": {
+          "op": "result",
+          "name": "val"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 2048
+        }
+      },
+      "else": {
+        "op": "lit",
+        "sort": "bool",
+        "v": true
+      }
+    }
+  ]
+}
