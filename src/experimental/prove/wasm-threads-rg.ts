@@ -794,7 +794,12 @@ export function buildRgDynamicSetupObligations(
       const start = reg.base === 0 ? pWide : `(bvadd ${pWide} ${bvConstWide(reg.base, isMemory64)})`;
       const end = `(bvadd ${pWide} ${bvConstWide(reg.base + reg.size, isMemory64)})`;
       regRanges.push({ reg, start, end });
+      obligations.push(`(bvule ${start} ${end})`);
       obligations.push(`(bvule ${end} ${memBytesWide})`);
+      if (reg.kind === "thread_private") {
+        const teamBytes = ownership.maxThreads * (reg.stride ?? 0);
+        obligations.push(`(bvule (bvadd ${start} ${bvConstWide(teamBytes, isMemory64)}) ${end})`);
+      }
     }
   }
   // Pairwise disjointness involving any dynamic ownership region (static pairs and same-param pairs already checked).

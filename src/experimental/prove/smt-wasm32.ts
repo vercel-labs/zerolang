@@ -179,6 +179,7 @@ type WasmSymState = {
   extraAsserts: string[];
   trapChecks: string[];
   rgObs?: WasmRgObservation[];
+  rgGuaranteeChecks?: WasmCallPrecondCheck[];
   callPrecondChecks?: WasmCallPrecondCheck[];
   visitedInsns: number[];
   takenArms: ProofPathArm[];
@@ -435,6 +436,7 @@ function cloneState(st: WasmSymState): WasmSymState {
     extraAsserts: st.extraAsserts.slice(),
     trapChecks: st.trapChecks.slice(),
     rgObs: st.rgObs !== undefined ? st.rgObs.slice() : undefined,
+    rgGuaranteeChecks: st.rgGuaranteeChecks !== undefined ? st.rgGuaranteeChecks.slice() : undefined,
     callPrecondChecks: st.callPrecondChecks !== undefined ? st.callPrecondChecks.slice() : undefined,
     visitedInsns: st.visitedInsns.slice(),
     takenArms: st.takenArms.slice(),
@@ -1494,6 +1496,21 @@ function stepWasmInsn(
           s.rgObs.push({ addrExpr: obsAddr, nb: obsNb, valExpr: obsVal });
         }
       };
+      // Snapshot rely-guarantee obligations strictly on the path prefix UP TO this atomic write so
+      // no downstream rely assumption (which might contradict an invalid write observation) can
+      // vacuously discharge this guarantee or later postconditions.
+      const pushRgGuaranteePrefix = (formula: string): boolean => {
+        if (!chargeWasmChars(s.termBudget, formula.length)) return false;
+        if (s.rgGuaranteeChecks === undefined) s.rgGuaranteeChecks = [];
+        s.rgGuaranteeChecks.push({
+          tag: "rg_" + String(curIdx) + "_" + String(s.rgGuaranteeChecks.length),
+          decls: s.extraDecls.slice(),
+          asserts: s.extraAsserts.slice(),
+          path: s.path.slice(),
+          reqs: [formula],
+        });
+        return true;
+      };
 
       if (sub <= 0x16) {
         // Atomic load
@@ -1541,7 +1558,12 @@ function stepWasmInsn(
               addr, nb, null, writtenNarrow, relyGuarantee, isMemory64, rgResolvedEnv, s.rgObs, allocRgPartner,
             );
             if (!gRes.ok) return { ok: false, code: "prove-rg-guarantee-unsupported", message: gRes.message };
-            if (gRes.formula !== null) s.trapChecks.push(gRes.formula);
+            if (gRes.formula !== null) {
+              if (!pushRgGuaranteePrefix(gRes.formula)) {
+                return { ok: false, code: "prove-term-budget", message: "wasm rely-guarantee term size budget exceeded" };
+              }
+              s.trapChecks.push(gRes.formula);
+            }
             recordRgObs(addr, nb, writtenNarrow);
           }
           // Concurrent threads may immediately overwrite the atomic_only cell: store a fresh opaque value.
@@ -1599,7 +1621,12 @@ function stepWasmInsn(
               addr, nb, oldNarrow, newNarrow, relyGuarantee, isMemory64, rgResolvedEnv, s.rgObs, allocRgPartner,
             );
             if (!gRes.ok) return { ok: false, code: "prove-rg-guarantee-unsupported", message: gRes.message };
-            if (gRes.formula !== null) s.trapChecks.push(gRes.formula);
+            if (gRes.formula !== null) {
+              if (!pushRgGuaranteePrefix(gRes.formula)) {
+                return { ok: false, code: "prove-term-budget", message: "wasm rely-guarantee term size budget exceeded" };
+              }
+              s.trapChecks.push(gRes.formula);
+            }
             recordRgObs(addr, nb, newNarrow);
           }
           const postAtomic = freshOpaqueBv(s, prefix + "_armw_post", "(_ BitVec " + String(nb * 8) + ")");
@@ -1651,7 +1678,12 @@ function stepWasmInsn(
             addr, nb, oldNarrow, writeNarrow, relyGuarantee, isMemory64, rgResolvedEnv, s.rgObs, allocRgPartner,
           );
           if (!gRes.ok) return { ok: false, code: "prove-rg-guarantee-unsupported", message: gRes.message };
-          if (gRes.formula !== null) s.trapChecks.push(gRes.formula);
+          if (gRes.formula !== null) {
+            if (!pushRgGuaranteePrefix(gRes.formula)) {
+              return { ok: false, code: "prove-term-budget", message: "wasm rely-guarantee term size budget exceeded" };
+            }
+            s.trapChecks.push(gRes.formula);
+          }
           recordRgObs(addr, nb, writeNarrow);
         }
         const postAtomic = freshOpaqueBv(s, prefix + "_acx_post", "(_ BitVec " + String(nb * 8) + ")");
@@ -5806,6 +5838,22 @@ function emitWasmProofVcsImpl(
         if (!cpPushed.ok) return cpPushed;
       }
     }
+    // Discharge every rely-guarantee write obligation on its own prefix strictly before any downstream
+    // rely assumptions or write observations so a later contradictory rely cannot vacate an earlier failure.
+    if (ex.rgGuaranteeChecks !== undefined) {
+      for (let rgi = 0; rgi < ex.rgGuaranteeChecks.length; rgi++) {
+        const rgc = ex.rgGuaranteeChecks[rgi] as WasmCallPrecondCheck;
+        const rgGoal = rgc.reqs.length === 1 ? (rgc.reqs[0] as string) : "(and " + rgc.reqs.join(" ") + ")";
+        const rgLines: string[] = [...baseHeader, ...rgc.decls];
+        for (let k = 0; k < preAsserts.length; k++) rgLines.push("(assert " + (preAsserts[k] as string) + ")");
+        for (let k = 0; k < rgc.asserts.length; k++) rgLines.push("(assert " + (rgc.asserts[k] as string) + ")");
+        for (let k = 0; k < rgc.path.length; k++) rgLines.push("(assert " + (rgc.path[k] as string) + ")");
+        rgLines.push("(assert (not " + rgGoal + "))");
+        rgLines.push("(check-sat)");
+        const rgPushed = pushVc("vc_entry_" + String(i) + "_" + rgc.tag + "_guar", "proof", rgLines);
+        if (!rgPushed.ok) return rgPushed;
+      }
+    }
     const lines: string[] = [...baseHeader, ...ex.extraDecls, ...vcDecls];
     for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
     for (let k = 0; k < ex.extraAsserts.length; k++) lines.push("(assert " + (ex.extraAsserts[k] as string) + ")");
@@ -6091,6 +6139,23 @@ function emitWasmProofVcsImpl(
           cpLines.push("(check-sat)");
           const cpPushed = pushVc("vc_loop_" + String(cutIdx) + "_" + String(i) + "_" + cp.tag + "_precond", "proof", cpLines);
           if (!cpPushed.ok) return cpPushed;
+        }
+      }
+      if (ex.rgGuaranteeChecks !== undefined) {
+        for (let rgi = 0; rgi < ex.rgGuaranteeChecks.length; rgi++) {
+          const rgc = ex.rgGuaranteeChecks[rgi] as WasmCallPrecondCheck;
+          const rgGoal = rgc.reqs.length === 1 ? (rgc.reqs[0] as string) : "(and " + rgc.reqs.join(" ") + ")";
+          const rgLines: string[] = [...baseHeader, ...cr.lpDecls, ...rgc.decls];
+          for (let k = 0; k < preAsserts.length; k++) rgLines.push("(assert " + (preAsserts[k] as string) + ")");
+          for (let k = 0; k < cr.lpAsserts.length; k++) rgLines.push("(assert " + (cr.lpAsserts[k] as string) + ")");
+          rgLines.push("(assert " + cr.preInv + ")");
+          for (let k = 0; k < cr.roV128Asserts.length; k++) rgLines.push("(assert " + (cr.roV128Asserts[k] as string) + ")");
+          for (let k = 0; k < rgc.asserts.length; k++) rgLines.push("(assert " + (rgc.asserts[k] as string) + ")");
+          for (let k = 0; k < rgc.path.length; k++) rgLines.push("(assert " + (rgc.path[k] as string) + ")");
+          rgLines.push("(assert (not " + rgGoal + "))");
+          rgLines.push("(check-sat)");
+          const rgPushed = pushVc("vc_loop_" + String(cutIdx) + "_" + String(i) + "_" + rgc.tag + "_guar", "proof", rgLines);
+          if (!rgPushed.ok) return rgPushed;
         }
       }
       const lines: string[] = [...baseHeader, ...cr.lpDecls, ...ex.extraDecls, ...vcDecls];

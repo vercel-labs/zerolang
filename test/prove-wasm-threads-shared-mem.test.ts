@@ -2073,6 +2073,111 @@ test("wasm-threads-rg live Z3: dynamic base_param/len_param and two-cell RG (rin
     ]);
     assert.equal(okSharedSat.status, 0, `jointly satisfiable shared-cell relations (cap >= 50) must prove: ${okSharedSat.stdout}${okSharedSat.stderr}`);
     assert.equal(JSON.parse(okSharedSat.stdout).verdict, "CONDITIONAL_PROVED");
+
+    // Security Review Finding 1 (HIGH) regression: invalid write followed by a downstream atomic.load
+    // whose rely contradicts the invalid recorded write observation (101 <= v <= 100) MUST NOT prove
+    // vacuously — prefix guarantee VC MUST refute the broken write BEFORE downstream relies apply!
+    const vacWriteReadWasm = join(dir, "vac-write-read.wasm");
+    writeFileSync(
+      vacWriteReadWasm,
+      buildSharedThreadsWasm({
+        params: [I32, I32, I32],
+        results: [I32],
+        body: [
+          // Step 1 (BROKEN): unconditionally add 1 to head (when old == 1000, writes 1001 > max=1000!)
+          0x20, 0, 0x41, 1, 0xfe, 0x1e, 0x02, 0x00, 0x1a, // i32.atomic.rmw.add(ring+0, 1); drop
+          // Step 2: downstream load of head adds rely `v <= 1000 && v >= 1001` (contradictory if not prefix-checked!)
+          0x20, 0, 0xfe, 0x10, 0x02, 0x00, // return i32.atomic.load(ring+0)
+        ],
+      }),
+    );
+    const resVacWriteRead = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", vacWriteReadWasm, "--func", "worker",
+      "--spec", ringSpecPath, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", ringRgPath,
+    ]);
+    assert.notEqual(resVacWriteRead.status, 0, "invalid write followed by contradicting downstream rely MUST NOT prove vacuously");
+    assert.equal(JSON.parse(resVacWriteRead.stdout).verdict, "REFUTED");
+
+    // Security Review Finding 2 (MEDIUM) regression: dynamic thread_private base_param emits explicit
+    // shared-base-across-workers premise in the conditional proof receipt AND refutes missing disjointness
+    const dynPrivOwnPath = join(dir, "own-dyn-priv.json");
+    writeFileSync(
+      dynPrivOwnPath,
+      JSON.stringify({
+        schema: "zerolang-wasm-ownership-v1",
+        tid_param: 1,
+        max_threads: 4,
+        regions: [
+          { name: "ro", kind: "shared_ro", base: 0, size: 64 },
+          { name: "dyn_priv", kind: "thread_private", base_param: 0, base: 0, size: 64, stride: 16 },
+        ],
+      }),
+    );
+    const dynPrivWasm = join(dir, "dyn-priv.wasm");
+    writeFileSync(
+      dynPrivWasm,
+      buildSharedThreadsWasm({
+        params: [I32, I32],
+        results: [I32],
+        body: [
+          0x20, 0, 0x20, 1, 0x41, 16, 0x6c, 0x6a, // base + tid * 16
+          0x41, 42,
+          0x36, 0x02, 0x00, // i32.store
+          0x20, 0, 0x20, 1, 0x41, 16, 0x6c, 0x6a,
+          0x28, 0x02, 0x00, // i32.load
+        ],
+      }),
+    );
+    const dynPrivSpecObj = {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "priv", kind: "ptr", access: "readwrite", fixed_span: 64 },
+        { name: "tid", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [
+        { op: "uge", a: { op: "param", name: "priv" }, b: { op: "lit", sort: "u64", v: "64" } },
+        { op: "ule", a: { op: "param", name: "priv" }, b: { op: "lit", sort: "u64", v: "65472" } },
+        { op: "ult", a: { op: "param", name: "tid" }, b: { op: "lit", sort: "u32", v: "4" } },
+      ],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: "42" } }],
+    };
+    const dynPrivSpecPath = join(dir, "dyn-priv.spec.json");
+    writeFileSync(dynPrivSpecPath, JSON.stringify(dynPrivSpecObj));
+    const okDynPriv = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", dynPrivWasm, "--func", "worker",
+      "--spec", dynPrivSpecPath, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "disjoint-regions", "--ownership", dynPrivOwnPath,
+    ]);
+    assert.equal(okDynPriv.status, 0, `dynamic thread_private disjoint-regions must prove: ${okDynPriv.stdout}${okDynPriv.stderr}`);
+    const dynPrivReceipt = JSON.parse(okDynPriv.stdout);
+    assert.equal(dynPrivReceipt.verdict, "CONDITIONAL_PROVED");
+    assert.ok(
+      Array.isArray(dynPrivReceipt.assumptions) &&
+        dynPrivReceipt.assumptions.some((a: string) => a.includes("identical shared base_param 0") && a.includes("all concurrent workers")),
+      "dynamic thread_private proof receipt MUST seal the shared-base-across-all-workers premise",
+    );
+
+    // Negative: dynamic thread_private without disjointness from shared_ro [0, 64) MUST be REFUTED
+    const dynPrivAliasSpecPath = join(dir, "dyn-priv-alias.spec.json");
+    writeFileSync(
+      dynPrivAliasSpecPath,
+      JSON.stringify({
+        ...dynPrivSpecObj,
+        requires: dynPrivSpecObj.requires.filter((_, idx) => idx !== 0),
+      }),
+    );
+    const resDynPrivAlias = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", dynPrivWasm, "--func", "worker",
+      "--spec", dynPrivAliasSpecPath, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "disjoint-regions", "--ownership", dynPrivOwnPath,
+    ]);
+    assert.notEqual(resDynPrivAlias.status, 0);
+    assert.equal(JSON.parse(resDynPrivAlias.stdout).verdict, "REFUTED");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

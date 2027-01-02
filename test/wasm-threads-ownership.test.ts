@@ -772,4 +772,74 @@ test("dynamic base_param ownership regions: positive controls and fail-closed ne
   const rOverlap = verifyWasmThreadsOwnership(goodMod.module, overlapSpec, WASM32_THREADS_PROFILE);
   assert.equal(rOverlap.ok, false);
   if (!rOverlap.ok) assert.equal(rOverlap.code, "invalid-ownership-spec");
+
+  // Finding 2 regression: dynamic thread_private region MUST emit explicit shared-base-across-all-workers premise
+  const dynPrivParsed = parseWasmOwnershipJson(
+    JSON.stringify({
+      schema: "zerolang-wasm-ownership-v1",
+      tid_param: 1,
+      max_threads: 4,
+      regions: [{ name: "dyn_priv", kind: "thread_private", base_param: 0, base: 0, size: 64, stride: 16 }],
+    }),
+  );
+  assert.equal(dynPrivParsed.ok, true);
+  if (!dynPrivParsed.ok) return;
+  // Worker(base: i32, tid: i32) -> i32: *(u32*)(base + tid * 16) = 7; return *(u32*)(base + tid * 16)
+  const dynPrivGoodMod = decodeWasmModule(
+    Uint8Array.from(
+      buildSharedWasm({
+        types: [{ params: [0x7f, 0x7f], results: [0x7f] }],
+        funcTypes: [0],
+        bodies: [
+          [
+            0x20, 0x00, 0x20, 0x01, 0x41, 16, 0x6c, 0x6a, // base + tid * 16
+            0x41, 7,
+            0x36, 0x02, 0x00, // i32.store
+            0x20, 0x00, 0x20, 0x01, 0x41, 16, 0x6c, 0x6a,
+            0x28, 0x02, 0x00, // i32.load
+          ],
+        ],
+      }),
+    ),
+    { threads: true },
+  );
+  assert.equal(dynPrivGoodMod.ok, true);
+  if (dynPrivGoodMod.ok) {
+    const rPriv = verifyWasmThreadsOwnership(dynPrivGoodMod.module, dynPrivParsed.spec, WASM32_THREADS_PROFILE);
+    assert.equal(rPriv.ok, true, rPriv.ok ? "" : rPriv.message);
+    if (rPriv.ok) {
+      assert.ok(
+        rPriv.assumptions.some((a) => a.includes("identical shared base_param 0") && a.includes("all concurrent workers")),
+        "dynamic base_param certificate MUST require all concurrent workers to share the identical base_param value",
+      );
+      assert.ok(
+        rPriv.assumptions.some((a) => a.includes("dyn_priv") && a.includes("disjoint per-thread slices of stride 16")),
+        "dynamic thread_private certificate MUST state per-thread slice disjointness under the shared base",
+      );
+    }
+  }
+  // Negative: out-of-stride write (offset 16 in stride 16) fails closed
+  const dynPrivOobMod = decodeWasmModule(
+    Uint8Array.from(
+      buildSharedWasm({
+        types: [{ params: [0x7f, 0x7f], results: [0x7f] }],
+        funcTypes: [0],
+        bodies: [
+          [
+            0x20, 0x00, 0x20, 0x01, 0x41, 16, 0x6c, 0x6a,
+            0x41, 7,
+            0x36, 0x02, 16, // offset=16 escapes stride 16!
+            0x41, 0,
+          ],
+        ],
+      }),
+    ),
+    { threads: true },
+  );
+  assert.equal(dynPrivOobMod.ok, true);
+  if (dynPrivOobMod.ok) {
+    const rOob = verifyWasmThreadsOwnership(dynPrivOobMod.module, dynPrivParsed.spec, WASM32_THREADS_PROFILE);
+    assert.equal(rOob.ok, false);
+    if (!rOob.ok) assert.equal(rOob.code, "ownership-violation");
+  }
 });

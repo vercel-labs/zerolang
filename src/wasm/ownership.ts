@@ -1420,12 +1420,24 @@ export function verifyWasmThreadsOwnership(
     "host performs no concurrent reads or writes to thread_private regions during worker execution",
     "no unmodeled host callbacks or external agents mutate linear memory concurrently",
   ];
+  for (let bi = 0; bi < dynamicBaseParams.length; bi++) {
+    const bp = dynamicBaseParams[bi] as number;
+    assumptions.push(
+      `host passes the identical shared base_param ${String(bp)} value to all concurrent workers across tid in [0, ${String(spec.maxThreads)})`,
+    );
+  }
   for (let i = 0; i < spec.regions.length; i++) {
     const r = spec.regions[i]!;
     if (r.baseParam !== undefined) {
-      assumptions.push(
-        `host passes dynamic base_param ${String(r.baseParam)} for ${r.kind} region "${r.name}" such that [param_${String(r.baseParam)} + ${String(r.base)}, param_${String(r.baseParam)} + ${String(r.base + r.size)}) is in linear memory bounds, non-wrapping, and pairwise disjoint from all other declared ownership regions`,
-      );
+      if (r.kind === "thread_private") {
+        assumptions.push(
+          `host passes identical shared base_param ${String(r.baseParam)} across all concurrent workers for thread_private region "${r.name}" such that [shared_param_${String(r.baseParam)} + ${String(r.base)}, shared_param_${String(r.baseParam)} + ${String(r.base + r.size)}) is in linear memory bounds, non-wrapping, pairwise disjoint from all other declared ownership regions, and partitions into disjoint per-thread slices of stride ${String(r.stride ?? 0)} across tid in [0, ${String(spec.maxThreads)})`,
+        );
+      } else {
+        assumptions.push(
+          `host passes identical shared base_param ${String(r.baseParam)} across all concurrent workers for ${r.kind} region "${r.name}" such that [shared_param_${String(r.baseParam)} + ${String(r.base)}, shared_param_${String(r.baseParam)} + ${String(r.base + r.size)}) is in linear memory bounds, non-wrapping, and pairwise disjoint from all other declared ownership regions`,
+        );
+      }
     }
   }
   return {
