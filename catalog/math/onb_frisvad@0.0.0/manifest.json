@@ -148,12 +148,12 @@
       "files": {
         "intent.md": "sha256:58a6198688d99a3cf583d7e4b3d54a97fd7ed54665cd2cf33171f5c3f5232c67",
         "wasm32/code.hex": "sha256:218be2dd6fa65982b4c46983520c4d9e2cc641978d4b012aa0ee165540af6073",
-        "wasm32/spec.json": "sha256:85d2a67c751737ebf5b52d7175844a25bd88da90c0502b9eccef66e9dd707381",
+        "wasm32/spec.json": "sha256:a23789c5db59cc1fc3a5e13261b27059263e1fe2a0a96a79610a9c9284e0bd6e",
         "wasm32/tests/public.json": "sha256:01d36063316bf953a199cde3626c635c9657aeb55bcdfe940f4dd57ae26476c9"
       },
-      "bundle_digest": "sha256:6c5ba625d99d759042f713ea99e249f6468a477f6ad74e6d205c6ab2c17429d1",
+      "bundle_digest": "sha256:7ce66c52998bee7f82428fee4fdc1a71be87dea2ebddf3b7971c577dc9804c84",
       "tests_digest": "sha256:c3986b08a482f80f29c0ec95025b4ce57ecfcbe926f5986de12fe059cac5848f",
-      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact IEEE-754 f32 Duff-Frisvad ONB witnesses (+Z -> T=(1,0,0), B=(0,1,0); -Z -> T=(1,0,0), B=(0,-1,0); 0 loops)."
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact 256-bit IEEE-754 f32 Duff-Frisvad ONB witnesses via load_u64 (exact signed-zero bit patterns for +Z and -Z; 0 loops)."
     }
   }
 }

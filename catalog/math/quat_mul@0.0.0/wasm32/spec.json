@@ -265,9 +265,9 @@
           "op": "and",
           "args": [
             {
-              "op": "fp_eq",
+              "op": "eq",
               "a": {
-                "op": "load_f32",
+                "op": "load_u64",
                 "mem": "post",
                 "ptr": "dst",
                 "off": {
@@ -278,32 +278,14 @@
               },
               "b": {
                 "op": "lit",
-                "sort": "f32",
-                "v": 0
+                "sort": "u64",
+                "v": "0x0000000000000000"
               }
             },
             {
-              "op": "fp_eq",
+              "op": "eq",
               "a": {
-                "op": "load_f32",
-                "mem": "post",
-                "ptr": "dst",
-                "off": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 4
-                }
-              },
-              "b": {
-                "op": "lit",
-                "sort": "f32",
-                "v": 0
-              }
-            },
-            {
-              "op": "fp_eq",
-              "a": {
-                "op": "load_f32",
+                "op": "load_u64",
                 "mem": "post",
                 "ptr": "dst",
                 "off": {
@@ -314,26 +296,8 @@
               },
               "b": {
                 "op": "lit",
-                "sort": "f32",
-                "v": 1
-              }
-            },
-            {
-              "op": "fp_eq",
-              "a": {
-                "op": "load_f32",
-                "mem": "post",
-                "ptr": "dst",
-                "off": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 12
-                }
-              },
-              "b": {
-                "op": "lit",
-                "sort": "f32",
-                "v": 0
+                "sort": "u64",
+                "v": "0x000000003f800000"
               }
             }
           ]
@@ -427,9 +391,9 @@
           "op": "and",
           "args": [
             {
-              "op": "fp_eq",
+              "op": "eq",
               "a": {
-                "op": "load_f32",
+                "op": "load_u64",
                 "mem": "post",
                 "ptr": "dst",
                 "off": {
@@ -440,32 +404,14 @@
               },
               "b": {
                 "op": "lit",
-                "sort": "f32",
-                "v": 0
+                "sort": "u64",
+                "v": "0x0000000000000000"
               }
             },
             {
-              "op": "fp_eq",
+              "op": "eq",
               "a": {
-                "op": "load_f32",
-                "mem": "post",
-                "ptr": "dst",
-                "off": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 4
-                }
-              },
-              "b": {
-                "op": "lit",
-                "sort": "f32",
-                "v": 0
-              }
-            },
-            {
-              "op": "fp_eq",
-              "a": {
-                "op": "load_f32",
+                "op": "load_u64",
                 "mem": "post",
                 "ptr": "dst",
                 "off": {
@@ -476,26 +422,8 @@
               },
               "b": {
                 "op": "lit",
-                "sort": "f32",
-                "v": 0
-              }
-            },
-            {
-              "op": "fp_eq",
-              "a": {
-                "op": "load_f32",
-                "mem": "post",
-                "ptr": "dst",
-                "off": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 12
-                }
-              },
-              "b": {
-                "op": "lit",
-                "sort": "f32",
-                "v": -1
+                "sort": "u64",
+                "v": "0xbf80000000000000"
               }
             }
           ]
@@ -589,9 +517,9 @@
           "op": "and",
           "args": [
             {
-              "op": "fp_eq",
+              "op": "eq",
               "a": {
-                "op": "load_f32",
+                "op": "load_u64",
                 "mem": "post",
                 "ptr": "dst",
                 "off": {
@@ -602,32 +530,14 @@
               },
               "b": {
                 "op": "lit",
-                "sort": "f32",
-                "v": 1
+                "sort": "u64",
+                "v": "0x400000003f800000"
               }
             },
             {
-              "op": "fp_eq",
+              "op": "eq",
               "a": {
-                "op": "load_f32",
-                "mem": "post",
-                "ptr": "dst",
-                "off": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 4
-                }
-              },
-              "b": {
-                "op": "lit",
-                "sort": "f32",
-                "v": 2
-              }
-            },
-            {
-              "op": "fp_eq",
-              "a": {
-                "op": "load_f32",
+                "op": "load_u64",
                 "mem": "post",
                 "ptr": "dst",
                 "off": {
@@ -638,26 +548,8 @@
               },
               "b": {
                 "op": "lit",
-                "sort": "f32",
-                "v": 3
-              }
-            },
-            {
-              "op": "fp_eq",
-              "a": {
-                "op": "load_f32",
-                "mem": "post",
-                "ptr": "dst",
-                "off": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 12
-                }
-              },
-              "b": {
-                "op": "lit",
-                "sort": "f32",
-                "v": 4
+                "sort": "u64",
+                "v": "0x4080000040400000"
               }
             }
           ]
