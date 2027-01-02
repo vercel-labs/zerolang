@@ -18,7 +18,8 @@ Example (`illegal-memory-access` when reading `[rdi+rsi]` without guarding `len 
 | --- | --- |
 | `illegal-memory-access` | Guard `len == 0` (`test rsi, rsi`+`jz` or `cbz x1`), prove index `< len` on entry and back edge |
 | `unaligned-memory-access` | Narrow the 2..64 B access, align pointer (`and`), or use an offset proved aligned by frame/base |
-| `non-monotone-back-edge` | One induction reg updated once per iteration dominating back edge, constant step, no wrap, guarded exit (`cmp`+`jb`/`b.lo` or `dec`+`jnz`) |
+| `non-monotone-back-edge` | One induction reg updated once per iteration dominating back edge (const/reg step, shift, `udiv`, bitmask drain, or single-base pointer step), no wrap, guarded exit (`cmp`+`jb`/`b.lo` or `dec`+`jnz`) |
+| `termination-mismatch` | Declare `termination.kind: "os_blocking"` when calling `os_blocking` syscall callees, or `bounded_loop` when a routine contains loops |
 | `word-order` | Add `; word-order: le32` on line 1, or write memory-order bytes |
 | `branch-target-mismatch` | Recompute displacement or run `zero offset propose` |
 | `ruler-mismatch` | Run `zero fmt --file <path> [--target <id>]` |

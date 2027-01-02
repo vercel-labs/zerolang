@@ -88,6 +88,7 @@ caller runs with a contract attached.
 | `return-range-violation` | <Num>1</Num> | An integer return can leave its declared range, or a pointer return can leave the region and span it declares |
 | `preserved-register` | <Num>1</Num> | The body writes a register the contract lists in `abi.preserves` |
 | `undeclared-write` | <Num>1</Num> | The body writes a register the contract declares in neither `abi.clobbers` nor `abi.returns` |
+| `termination-mismatch` | <Num>1</Num> | The contract's `termination.kind` contradicts the routine (for example, `straight_line` with a loop, or a non-`os_blocking` contract calling an `os_blocking` callee) |
 
 ## The second decoder
 

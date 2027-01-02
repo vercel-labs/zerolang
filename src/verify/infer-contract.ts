@@ -1861,6 +1861,7 @@ export function inferContract(
   const writtenKmaskRegs = new Set<string>();
   let modifiesFlags = false;
   let hasCall = false;
+  let hasOsBlockingCallee = false;
   let inferredSideEffect: SideEffectClass = hasMemWrite ? "mem_write" : "pure";
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
@@ -1914,6 +1915,9 @@ export function inferContract(
         modifiesFlags = true;
       }
       const calleeEffect = callee.contract.memory.side_effect_class;
+      if (callee.contract.termination.kind === "os_blocking") {
+        hasOsBlockingCallee = true;
+      }
       if (calleeEffect !== "pure") {
         hasMemWrite = true;
       }
@@ -2055,7 +2059,11 @@ export function inferContract(
   // 5. Infer termination kind & stack parameters.
   //    Defer loop-nesting classification until after `structureStates` (`certifyLoops`) rejects
   //    invalid loops, then classify nesting in linear O(sum |body|) time with a hard work budget.
-  let termKind: TerminationKind = cfg.loops.length > 0 ? "bounded_loop" : "straight_line";
+  let termKind: TerminationKind = hasOsBlockingCallee
+    ? "os_blocking"
+    : cfg.loops.length > 0
+      ? "bounded_loop"
+      : "straight_line";
 
   if (
     overrides?.side_effect_class !== undefined &&
@@ -2132,10 +2140,12 @@ export function inferContract(
     const termObj =
       termKind === "straight_line"
         ? jObj([["kind", jStr("straight_line")]])
-        : jObj([
-            ["kind", jStr(termKind)],
-            ["max_iterations", jObj([["op", jStr("const")], ["value", jNum(maxIterationsValue ?? profile.maxInputBytes)]])],
-          ]);
+        : termKind === "os_blocking" && cfg.loops.length === 0
+          ? jObj([["kind", jStr("os_blocking")]])
+          : jObj([
+              ["kind", jStr(termKind)],
+              ["max_iterations", jObj([["op", jStr("const")], ["value", jNum(maxIterationsValue ?? profile.maxInputBytes)]])],
+            ]);
 
     const rawDoc = jObj([
       ["schema", jStr(contractSchemaId)],
@@ -2331,7 +2341,7 @@ export function inferContract(
         }
       }
     }
-    if (nested) {
+    if (nested && !hasOsBlockingCallee) {
       termKind = "nested_bounded_loop";
     }
     for (const [child, parent] of parentOf.entries()) {

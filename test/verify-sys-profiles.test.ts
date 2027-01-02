@@ -470,7 +470,7 @@ test("spawn_worker enforces spawned worker parameter preconditions on x86-64 and
         stack_align: isX64 ? 8 : 16,
       },
       memory: { side_effect_class: "syscall:clone", disjoint_pairs: [], writes_only_declared_params: false },
-      termination: { kind: "straight_line", max_iterations: null },
+      termination: { kind: "os_blocking", max_iterations: null },
     };
   };
 

@@ -102,6 +102,10 @@ export type LeafFacts = {
   maxRecursionDepth?: number;
   jumpTables?: number;
   jumpTableTargets?: number[];
+  /** Explicit termination premise propagated when a routine calls an `os_blocking` callee. */
+  terminationPremise?: "os_blocking";
+  /** Sorted unique `id@version` list of `os_blocking` callees invoked by this routine. */
+  osBlockingCallees?: string[];
 };
 
 export type StructureOk = {
@@ -2873,6 +2877,8 @@ function verifyStructureCore(
   let branches = 0;
   let calls = 0;
   const calleeSavedUsed = new Set<string>();
+  const osBlockingCallees = new Set<string>();
+  let firstOsBlockingInsn: DecodedInsn | null = null;
   const windows: readonly WaiverWindow[] = waiverWindows ?? [];
   const cursor: WaiverCursor = {
     index: 0,
@@ -2891,16 +2897,26 @@ function verifyStructureCore(
     if (insn.opClass === "call") {
       calls += 1;
       const target = callTargets.get(insn.offset);
-      if (target !== undefined && !solved.recursiveTargetIds.has(target.rangeId)) {
-        const calleeStack = cumulativeCalleeStackBytes(target, callCtx, calleeStackMemo);
-        const alignSlack = callStackAlignmentSlack(frameBytes, arch.callReturnPushBytes, target.contract.abi.stack_align);
-        const callDepth = frameBytes + arch.callReturnPushBytes + alignSlack + calleeStack;
-        if (callDepth > maxStackBytes) {
-          maxStackBytes = callDepth;
+      if (target !== undefined) {
+        if (target.contract.termination.kind === "os_blocking") {
+          osBlockingCallees.add(`${target.contract.id}@${target.contract.version}`);
+          if (firstOsBlockingInsn === null) firstOsBlockingInsn = insn;
+        }
+        if (!solved.recursiveTargetIds.has(target.rangeId)) {
+          const calleeStack = cumulativeCalleeStackBytes(target, callCtx, calleeStackMemo);
+          const alignSlack = callStackAlignmentSlack(frameBytes, arch.callReturnPushBytes, target.contract.abi.stack_align);
+          const callDepth = frameBytes + arch.callReturnPushBytes + alignSlack + calleeStack;
+          if (callDepth > maxStackBytes) {
+            maxStackBytes = callDepth;
+          }
         }
       }
     } else if (tailTarget !== undefined) {
       calls += 1;
+      if (tailTarget.contract.termination.kind === "os_blocking") {
+        osBlockingCallees.add(`${tailTarget.contract.id}@${tailTarget.contract.version}`);
+        if (firstOsBlockingInsn === null) firstOsBlockingInsn = insn;
+      }
       const tailRes = applyTailCallContract(state, insn, tailTarget, profile, contract, { callCtx, jumpTableCtx });
       if (tailRes.ok === false) {
         return tailRes.violation;
@@ -3087,6 +3103,19 @@ function verifyStructureCore(
     }
     allTargets.sort((a, b) => a - b);
     facts.jumpTableTargets = allTargets;
+  }
+  if (osBlockingCallees.size > 0) {
+    const sortedBlocking = Array.from(osBlockingCallees).sort();
+    if (contract !== null && contract.termination.kind !== "os_blocking") {
+      return violation(
+        "termination-mismatch",
+        firstOsBlockingInsn ?? (insns[0] as DecodedInsn),
+        "termination premise",
+        `routine calls os_blocking callee (${sortedBlocking.join(", ")}), so its contract must declare termination.kind "os_blocking" instead of "${contract.termination.kind}"`,
+      );
+    }
+    facts.terminationPremise = "os_blocking";
+    facts.osBlockingCallees = sortedBlocking;
   }
   return { ok: true, facts, states, tailCallOffsets: tailSet ?? undefined };
 }
