@@ -477,11 +477,12 @@ function evalX64IrExpr(
           return topVal();
         }
         case "shr": {
+          const srcB = expr.b.kind === "tmp" ? (tmpSrc.get(expr.b.id) ?? expr.b) : expr.b;
           if (
             (expr.width === 32 || expr.width === 64) &&
             isInt(bv) &&
             bv.lo === bv.hi &&
-            expr.b.kind === "const"
+            srcB.kind === "const"
           ) {
             return shrConstVal(av, bv.lo, expr.width === 32 ? 32 : 64);
           }
@@ -1286,12 +1287,13 @@ function evalArm64IrExpr(
             if (av.hi * m <= MAX_TRACKED) return intVal(av.lo * m, av.hi * m, null, null, Math.min(MAX_ALIGN, (av.align ?? 1) * m));
           }
           return topVal();
-        case "lsr":
+        case "lsr": {
+          const srcB = expr.b.kind === "tmp" ? (tmpSrc.get(expr.b.id) ?? expr.b) : expr.b;
           if (
             (expr.width === 32 || expr.width === 64) &&
             isInt(bv) &&
             bv.lo === bv.hi &&
-            expr.b.kind === "const"
+            srcB.kind === "const"
           ) {
             return shrConstVal(av, bv.lo, expr.width === 32 ? 32 : 64);
           }
@@ -1300,6 +1302,7 @@ function evalArm64IrExpr(
             return intVal(Math.floor(av.lo / d), Math.floor(av.hi / d), null, null);
           }
           return topVal();
+        }
         case "asr": {
           const signMax = expr.width === 32 ? 0x7fffffff : MAX_TRACKED;
           if (isInt(av) && av.lo >= 0 && av.hi <= signMax && isInt(bv) && bv.lo === bv.hi && bv.lo >= 0 && bv.lo < expr.width) {
