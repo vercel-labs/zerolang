@@ -81,15 +81,7 @@ export type Elf64NewSegmentLayout = {
 };
 
 export type AddressTakenRef = {
-  kind:
-    | "dynsym-export"
-    | "reloc-rela"
-    | "reloc-relr"
-    | "init-fini-array"
-    | "pcrel-lea"
-    | "pcrel-adr"
-    | "abs-data-ptr"
-    | "abs-imm-addr";
+  kind: "dynsym-export" | "reloc-rela" | "reloc-relr" | "init-fini-array" | "pcrel-lea" | "pcrel-adr";
   vaddr: string;
   detail: string;
 };
@@ -741,12 +733,11 @@ export function auditTargetAddressTaken(
       }
     } else {
       // x86-64: scan for RIP-relative LEA (`48..4f 8d modrm disp32`, mod=00, rm=101 -> (modrm & 0xc7) === 0x05)
-      // and (for ET_EXEC) absolute immediate moves materializing `targetVa`.
-      for (let off = 0; off < seg.fileSize; off++) {
+      for (let off = 0; off + 7 <= seg.fileSize; off++) {
         const va = seg.vaddr + off;
         if (va >= targetVa && va < targetEnd) continue;
         const b0 = elfBytes[seg.fileOffset + off] as number;
-        if (off + 7 <= seg.fileSize && (b0 & 0xf8) === 0x48 && elfBytes[seg.fileOffset + off + 1] === 0x8d) {
+        if ((b0 & 0xf8) === 0x48 && elfBytes[seg.fileOffset + off + 1] === 0x8d) {
           const modrm = elfBytes[seg.fileOffset + off + 2] as number;
           if ((modrm & 0xc7) === 0x05) {
             const disp = readI32LE(elfBytes, seg.fileOffset + off + 3);
@@ -758,69 +749,6 @@ export function auditTargetAddressTaken(
               });
             }
           }
-        }
-        // In ET_EXEC fixed-address x86-64 binaries, code may also materialize `targetVa` via
-        // absolute immediate moves (`mov r32, imm32` = b8..bf, `mov r64, imm64` = 48/49 b8..bf).
-        if (parsed.elfType === "ET_EXEC") {
-          if (b0 >= 0xb8 && b0 <= 0xbf && off + 5 <= seg.fileSize) {
-            const imm32 = readU32LE(elfBytes, seg.fileOffset + off + 1);
-            if (imm32 === targetVa) {
-              pushRef({
-                kind: "abs-imm-addr",
-                vaddr: formatHexVa(va),
-                detail: `mov r32, ${formatHexVa(targetVa)} materializes absolute ET_EXEC address`,
-              });
-            }
-          } else if (
-            (b0 === 0x48 || b0 === 0x49) &&
-            off + 10 <= seg.fileSize &&
-            (elfBytes[seg.fileOffset + off + 1] as number) >= 0xb8 &&
-            (elfBytes[seg.fileOffset + off + 1] as number) <= 0xbf
-          ) {
-            const imm64 = readU64SafeLE(elfBytes, seg.fileOffset + off + 2);
-            if (imm64 === targetVa) {
-              pushRef({
-                kind: "abs-imm-addr",
-                vaddr: formatHexVa(va),
-                detail: `mov r64, ${formatHexVa(targetVa)} materializes absolute ET_EXEC address`,
-              });
-            }
-          }
-        }
-      }
-    }
-  }
-
-  // 5. In ET_EXEC fixed-address binaries, static function-pointer tables in non-executable
-  //    PT_LOAD segments (.rodata/.data) hold raw 64-bit VAs with no dynamic relocations.
-  if (parsed.elfType === "ET_EXEC") {
-    const ePhoffHdr = readU64SafeLE(elfBytes, 32) ?? 0;
-    const ePhnumHdr = readU16LE(elfBytes, 56);
-    const phtEnd = ePhoffHdr + ePhnumHdr * 56;
-    let dataScanned = 0;
-    for (let si = 0; si < parsed.loadSegments.length; si++) {
-      const seg = parsed.loadSegments[si] as LoadSegment;
-      if ((seg.flags & 1) !== 0 || seg.fileSize < 8) continue;
-      if (seg.fileOffset < 0 || seg.fileOffset + seg.fileSize > elfBytes.length) continue;
-      dataScanned += seg.fileSize;
-      if (dataScanned > MAX_SIBLING_SCAN_BYTES) {
-        return {
-          ok: false,
-          code: "call-site-scan-limit",
-          message: `ET_EXEC data-pointer audit exceeded ${String(MAX_SIBLING_SCAN_BYTES)} bytes`,
-        };
-      }
-      for (let off = 0; off + 8 <= seg.fileSize; off += 8) {
-        const foff = seg.fileOffset + off;
-        // Skip ELF header and program header table bytes when mapped by a PF_R segment at offset 0.
-        if (foff < 64 || (foff >= ePhoffHdr && foff < phtEnd)) continue;
-        const val = readU64SafeLE(elfBytes, foff);
-        if (val === targetVa) {
-          pushRef({
-            kind: "abs-data-ptr",
-            vaddr: formatHexVa(seg.vaddr + off),
-            detail: `ET_EXEC static 64-bit data slot holds target address ${formatHexVa(targetVa)}`,
-          });
         }
       }
     }
@@ -1107,16 +1035,290 @@ export function enumerateDirectCallSites(
       return { kind: "other", target: null, fallsThrough: true };
     };
 
-    const recordArm64LiteralTargets = (w: number, pc: number, outSet: Set<number>): void => {
-      if (((w & 0x3b000000) >>> 0) !== 0x18000000) return;
-      const v = (w >>> 26) & 1;
-      const opc = (w >>> 30) & 3;
-      const words = v === 1 && opc === 2 ? 4 : opc === 1 ? 2 : v === 0 && opc === 3 ? 0 : 1;
-      if (words === 0) return;
-      const base = pc + signExtendBits((w >>> 5) & 0x7ffff, 19) * 4;
-      for (let wi = 0; wi < words; wi++) {
-        outSet.add(base + wi * 4);
+    type Arm64PtrBinding = {
+      readonly reg: number;
+      readonly va: number;
+      readonly isPageOnly: boolean;
+    };
+
+    const arm64SingleLoadBytes = (size: number, v: number, opc: number): number => {
+      if (v === 0) {
+        if (opc === 1) return 1 << size;
+        if (opc === 2) return size === 3 ? 0 : (1 << size); // size=3, opc=2 is PRFM
+        if (opc === 3) return size === 3 ? 0 : (1 << size);
+        return 0;
       }
+      if (opc === 1) return 1 << size;
+      if (opc === 3 && size === 0) return 16;
+      return 0;
+    };
+
+    const arm64PtrGet = (state: readonly Arm64PtrBinding[], reg: number): Arm64PtrBinding | null => {
+      for (let i = 0; i < state.length; i++) {
+        if (state[i]!.reg === reg) return state[i]!;
+      }
+      return null;
+    };
+
+    const arm64PtrSet = (
+      state: readonly Arm64PtrBinding[],
+      reg: number,
+      va: number,
+      isPageOnly: boolean,
+    ): readonly Arm64PtrBinding[] => {
+      if (reg < 0 || reg >= 31) return state;
+      const out: Arm64PtrBinding[] = [];
+      for (let i = 0; i < state.length; i++) {
+        if (state[i]!.reg !== reg) out.push(state[i]!);
+      }
+      out.push({ reg, va, isPageOnly });
+      return out;
+    };
+
+    const arm64PtrKill = (state: readonly Arm64PtrBinding[], reg: number): readonly Arm64PtrBinding[] => {
+      if (state.length === 0 || reg < 0 || reg >= 31) return state;
+      let found = false;
+      for (let i = 0; i < state.length; i++) {
+        if (state[i]!.reg === reg) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) return state;
+      const out: Arm64PtrBinding[] = [];
+      for (let i = 0; i < state.length; i++) {
+        if (state[i]!.reg !== reg) out.push(state[i]!);
+      }
+      return out;
+    };
+
+    const arm64PtrKillCallerSaved = (state: readonly Arm64PtrBinding[]): readonly Arm64PtrBinding[] => {
+      if (state.length === 0) return state;
+      const out: Arm64PtrBinding[] = [];
+      for (let i = 0; i < state.length; i++) {
+        const e = state[i]!;
+        if (e.reg >= 19 && e.reg <= 28) out.push(e);
+      }
+      return out;
+    };
+
+    const stepArm64PtrAndRecordData = (
+      w: number,
+      pc: number,
+      state: readonly Arm64PtrBinding[],
+      markDataRange: (addr: number, byteLen: number, readerPc: number) => void,
+    ): readonly Arm64PtrBinding[] => {
+      // 1. LDR (literal): record PC-relative literal pool word(s) and kill scalar Rt.
+      if (((w & 0x3b000000) >>> 0) === 0x18000000) {
+        const v = (w >>> 26) & 1;
+        const opc = (w >>> 30) & 3;
+        const words = v === 1 && opc === 2 ? 4 : opc === 1 ? 2 : v === 0 && opc === 3 ? 0 : 1;
+        if (words > 0) {
+          const base = pc + signExtendBits((w >>> 5) & 0x7ffff, 19) * 4;
+          markDataRange(base, words * 4, pc);
+        }
+        return v === 0 ? arm64PtrKill(state, w & 31) : state;
+      }
+
+      // 2. ADR Xd, #imm21
+      if (((w & 0x9f000000) >>> 0) === 0x10000000) {
+        const rd = w & 31;
+        const immlo = (w >>> 29) & 3;
+        const immhi = (w >>> 5) & 0x7ffff;
+        const imm21 = signExtendBits((immhi << 2) | immlo, 21);
+        return arm64PtrSet(state, rd, pc + imm21, false);
+      }
+
+      // 3. ADRP Xd, #page
+      if (((w & 0x9f000000) >>> 0) === 0x90000000) {
+        const rd = w & 31;
+        const immlo = (w >>> 29) & 3;
+        const immhi = (w >>> 5) & 0x7ffff;
+        const imm21 = signExtendBits((immhi << 2) | immlo, 21);
+        const pageBase = Math.floor(pc / 4096) * 4096 + imm21 * 4096;
+        return arm64PtrSet(state, rd, pageBase, true);
+      }
+
+      if (state.length === 0) return state;
+
+      // 4. ADD/SUB (64-bit immediate)
+      if (((w & 0xdf800000) >>> 0) === 0x91000000 || ((w & 0xdf800000) >>> 0) === 0xd1000000) {
+        const isSub = ((w >>> 30) & 1) === 1;
+        const sh = (w >>> 22) & 1;
+        const imm12 = (w >>> 10) & 0xfff;
+        const delta = (sh === 1 ? imm12 * 4096 : imm12) * (isSub ? -1 : 1);
+        const rn = (w >>> 5) & 31;
+        const rd = w & 31;
+        const src = arm64PtrGet(state, rn);
+        if (src !== null) {
+          return arm64PtrSet(state, rd, src.va + delta, false);
+        }
+        return arm64PtrKill(state, rd);
+      }
+
+      // 5. MOV Xd, Xm (`ORR Xd, XZR, Xm`)
+      if (((w & 0xffe0ffe0) >>> 0) === 0xaa0003e0) {
+        const rm = (w >>> 16) & 31;
+        const rd = w & 31;
+        const src = arm64PtrGet(state, rm);
+        if (src !== null) {
+          return arm64PtrSet(state, rd, src.va, src.isPageOnly);
+        }
+        return arm64PtrKill(state, rd);
+      }
+
+      // 6. ADD (64-bit shifted/extended register): preserve non-page-only pool base pointer
+      if (((w & 0xdf000000) >>> 0) === 0x8b000000) {
+        const rn = (w >>> 5) & 31;
+        const rm = (w >>> 16) & 31;
+        const rd = w & 31;
+        const srcN = arm64PtrGet(state, rn);
+        const srcM = arm64PtrGet(state, rm);
+        if (srcN !== null && !srcN.isPageOnly) {
+          return arm64PtrSet(state, rd, srcN.va, false);
+        }
+        if (srcM !== null && !srcM.isPageOnly) {
+          return arm64PtrSet(state, rd, srcM.va, false);
+        }
+        return arm64PtrKill(state, rd);
+      }
+
+      // 7. Unsigned-offset load/store: LDR/STR [Xn, #uimm]
+      if (((w & 0x3b000000) >>> 0) === 0x39000000) {
+        const size = (w >>> 30) & 3;
+        const v = (w >>> 26) & 1;
+        const opc = (w >>> 22) & 3;
+        const width = arm64SingleLoadBytes(size, v, opc);
+        const rn = (w >>> 5) & 31;
+        const rt = w & 31;
+        if (width > 0) {
+          const base = arm64PtrGet(state, rn);
+          if (base !== null) {
+            const imm12 = (w >>> 10) & 0xfff;
+            markDataRange(base.va + imm12 * width, width, pc);
+          }
+          return v === 0 ? arm64PtrKill(state, rt) : state;
+        }
+        return state;
+      }
+
+      // 8. Unscaled / pre-index / post-index load/store: LDUR / LDR [Xn, #simm9]! / LDR [Xn], #simm9
+      if (((w & 0x3b200000) >>> 0) === 0x38000000) {
+        const size = (w >>> 30) & 3;
+        const v = (w >>> 26) & 1;
+        const opc = (w >>> 22) & 3;
+        const mode = (w >>> 10) & 3;
+        const simm9 = signExtendBits((w >>> 12) & 0x1ff, 9);
+        const rn = (w >>> 5) & 31;
+        const rt = w & 31;
+        const width = arm64SingleLoadBytes(size, v, opc);
+        const base = arm64PtrGet(state, rn);
+        let next = state;
+        if (width > 0 && base !== null) {
+          const addr = mode === 1 ? base.va : base.va + simm9;
+          markDataRange(addr, width, pc);
+        }
+        if ((mode === 1 || mode === 3) && base !== null) {
+          next = arm64PtrSet(next, rn, base.va + simm9, false);
+        }
+        if (width > 0 && v === 0) {
+          next = arm64PtrKill(next, rt);
+        }
+        return next;
+      }
+
+      // 9. Register-offset load/store: LDR/STR Rt, [Xn, Xm/Wm, ...]
+      if (((w & 0x3b200c00) >>> 0) === 0x38200800) {
+        const size = (w >>> 30) & 3;
+        const v = (w >>> 26) & 1;
+        const opc = (w >>> 22) & 3;
+        const width = arm64SingleLoadBytes(size, v, opc);
+        const rn = (w >>> 5) & 31;
+        const rm = (w >>> 16) & 31;
+        const rt = w & 31;
+        if (width > 0) {
+          const baseN = arm64PtrGet(state, rn);
+          const baseM = arm64PtrGet(state, rm);
+          if (baseN !== null && !baseN.isPageOnly) {
+            markDataRange(baseN.va, width, pc);
+          } else if (baseM !== null && !baseM.isPageOnly) {
+            markDataRange(baseM.va, width, pc);
+          }
+          return v === 0 ? arm64PtrKill(state, rt) : state;
+        }
+        return state;
+      }
+
+      // 10. Load/store pair: LDP / LDPSW / LDNP / STP / STNP
+      if (((w & 0x3a000000) >>> 0) === 0x28000000) {
+        const isLoad = ((w >>> 22) & 1) === 1;
+        const opc = (w >>> 30) & 3;
+        const v = (w >>> 26) & 1;
+        const mode = (w >>> 23) & 3;
+        const simm7 = signExtendBits((w >>> 15) & 0x7f, 7);
+        const rn = (w >>> 5) & 31;
+        const rt = w & 31;
+        const rt2 = (w >>> 10) & 31;
+        const elemBytes = v === 0 ? (opc === 2 ? 8 : opc <= 1 ? 4 : 0) : (opc <= 2 ? (4 << opc) : 0);
+        const base = arm64PtrGet(state, rn);
+        let next = state;
+        if (elemBytes > 0) {
+          const delta = simm7 * elemBytes;
+          if (isLoad && base !== null) {
+            const addr = mode === 1 ? base.va : base.va + delta;
+            markDataRange(addr, elemBytes * 2, pc);
+          }
+          if ((mode === 1 || mode === 3) && base !== null) {
+            next = arm64PtrSet(next, rn, base.va + delta, false);
+          }
+        }
+        if (isLoad && v === 0) {
+          next = arm64PtrKill(arm64PtrKill(next, rt), rt2);
+        }
+        return next;
+      }
+
+      // 11. Load-acquire / load-exclusive: LDAR / LDXR / LDAXR / LDAXP
+      if (((w & 0x3f400000) >>> 0) === 0x08400000) {
+        const size = (w >>> 30) & 3;
+        const isPair = ((w >>> 21) & 1) === 1 && ((w >>> 23) & 1) === 0;
+        const width = (1 << size) * (isPair ? 2 : 1);
+        const rn = (w >>> 5) & 31;
+        const rt = w & 31;
+        const rt2 = (w >>> 10) & 31;
+        const base = arm64PtrGet(state, rn);
+        if (base !== null && !base.isPageOnly) {
+          markDataRange(base.va, width, pc);
+        }
+        let next = arm64PtrKill(state, rt);
+        if (isPair) next = arm64PtrKill(next, rt2);
+        return next;
+      }
+
+      // 12. Advanced SIMD structure loads (`LD1`/`LD1R`/`LD2`/`LD3`/`LD4`)
+      if (((w & 0xbf400000) >>> 0) === 0x0c400000 || ((w & 0xbf400000) >>> 0) === 0x0d400000) {
+        const rn = (w >>> 5) & 31;
+        const base = arm64PtrGet(state, rn);
+        if (base !== null && !base.isPageOnly) {
+          const width = ((w >>> 30) & 1) === 1 ? 16 : 8;
+          markDataRange(base.va, width, pc);
+        }
+        return state;
+      }
+
+      // 13. BL clobbers caller-saved registers x0..x18; other branches & hints preserve pointers.
+      if (((w & 0xfc000000) >>> 0) === 0x94000000) {
+        return arm64PtrKillCallerSaved(state);
+      }
+      if (
+        ((w & 0x1c000000) >>> 0) === 0x14000000 || // B / B.cond / CBZ / CBNZ / TBZ / TBNZ / RET / BR
+        ((w & 0xffc00000) >>> 0) === 0xd5000000    // NOP / BTI / hints / barriers
+      ) {
+        return state;
+      }
+
+      // Conservative fallback: clobber Rd (bits 4:0) if it is a tracked GPR.
+      return arm64PtrKill(state, w & 31);
     };
 
     // Only scan verified executable code ranges (SHF_ALLOC | SHF_EXECINSTR sections inside
@@ -1233,26 +1435,38 @@ export function enumerateDirectCallSites(
     // ELF `$x`/`$d` mapping symbols when present) so inline literal pools inside `STT_FUNC`
     // spans are skipped as data and never rewritten as branch/call sites!
     const visitedPerSym: Uint8Array[] = [];
+    const ptrVisitCountPerSym: Uint8Array[] = [];
     const sawIndirectBr = new Uint8Array(armExecSyms.length);
     const literalDataVas = new Set<number>();
+    const literalDataReaders = new Map<number, Set<number>>();
+
+    const markDataRange = (addr: number, byteLen: number, readerPc: number): void => {
+      if (byteLen <= 0 || !Number.isSafeInteger(addr) || addr < 0) return;
+      const startWord = Math.floor(addr / 4) * 4;
+      const endWord = Math.floor((addr + byteLen - 1) / 4) * 4;
+      for (let wVa = startWord; wVa <= endWord; wVa += 4) {
+        literalDataVas.add(wVa);
+        let readers = literalDataReaders.get(wVa);
+        if (readers === undefined) {
+          readers = new Set<number>();
+          literalDataReaders.set(wVa, readers);
+        }
+        readers.add(readerPc);
+      }
+    };
 
     for (let i = 0; i < armExecSyms.length; i++) {
-      visitedPerSym.push(new Uint8Array(Math.floor(armExecSyms[i]!.sym.size / 4)));
+      const nWords = Math.floor(armExecSyms[i]!.sym.size / 4);
+      visitedPerSym.push(new Uint8Array(nWords));
+      ptrVisitCountPerSym.push(new Uint8Array(nWords));
     }
 
-    const findSymContaining = (va: number): number => {
-      let lo = 0;
-      let hi = armExecSyms.length - 1;
-      while (lo <= hi) {
-        const mid = (lo + hi) >>> 1;
-        const s = armExecSyms[mid]!.sym;
-        if (va < s.vaddr) {
-          hi = mid - 1;
-        } else if (va >= s.vaddr + s.size) {
-          lo = mid + 1;
-        } else {
-          return mid;
-        }
+    const findSymContaining = (va: number, excluded: ReadonlySet<number>): number => {
+      for (let i = 0; i < armExecSyms.length; i++) {
+        if (excluded.has(i)) continue;
+        const s = armExecSyms[i]!.sym;
+        if (va < s.vaddr) break; // armExecSyms is sorted ascending by vaddr
+        if (va < s.vaddr + s.size) return i;
       }
       return -1;
     };
@@ -1268,21 +1482,29 @@ export function enumerateDirectCallSites(
 
     const runArmBfs = (
       excludedSeedSyms: ReadonlySet<number>,
+      strictDataExec: boolean,
     ): { ok: true } | { ok: false; code: string; message: string } => {
       for (let i = 0; i < visitedPerSym.length; i++) {
         visitedPerSym[i]!.fill(0);
+        ptrVisitCountPerSym[i]!.fill(0);
       }
       sawIndirectBr.fill(0);
       pendingDirectSites = [];
       pendingCondSiteVas = [];
+      const seenDirectPc = new Set<number>();
+      const seenCondPc = new Set<number>();
       const workSym: number[] = [];
       const workOff: number[] = [];
+      const workPtrs: (readonly Arm64PtrBinding[])[] = [];
+      const emptyPtrs: readonly Arm64PtrBinding[] = [];
 
       const enqueueWord = (
         symIdx: number,
         off: number,
         isEntry: boolean,
+        ptrs: readonly Arm64PtrBinding[],
       ): { ok: true } | { ok: false; code: string; message: string } => {
+        if (excludedSeedSyms.has(symIdx)) return { ok: true };
         const e = armExecSyms[symIdx]!;
         const s = e.sym;
         if (off < 0 || off + 4 > s.size || (off & 3) !== 0) return { ok: true };
@@ -1292,7 +1514,7 @@ export function enumerateDirectCallSites(
         const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
         const mapKind = arm64MappingKindAt(secMaps, pc);
         if (mapKind === "d") {
-          if (isEntry) return { ok: true };
+          if (isEntry || !strictDataExec) return { ok: true };
           return {
             ok: false,
             code: "call-site-ambiguous-data-exec",
@@ -1300,18 +1522,26 @@ export function enumerateDirectCallSites(
           };
         }
         const vis = visitedPerSym[symIdx]!;
+        const ptrVis = ptrVisitCountPerSym[symIdx]!;
         const wordIdx = off >>> 2;
         if (vis[wordIdx] === 0) {
           vis[wordIdx] = 1;
+          if (ptrs.length > 0) ptrVis[wordIdx] = 1;
           workSym.push(symIdx);
           workOff.push(off);
+          workPtrs.push(ptrs);
+        } else if (ptrs.length > 0 && ptrVis[wordIdx]! < 4) {
+          ptrVis[wordIdx] = (ptrVis[wordIdx] as number) + 1;
+          workSym.push(symIdx);
+          workOff.push(off);
+          workPtrs.push(ptrs);
         }
         return { ok: true };
       };
 
       for (let i = 0; i < armExecSyms.length; i++) {
         if (excludedSeedSyms.has(i)) continue;
-        const enq = enqueueWord(i, 0, true);
+        const enq = enqueueWord(i, 0, true, emptyPtrs);
         if (enq.ok === false) return enq;
       }
 
@@ -1319,6 +1549,7 @@ export function enumerateDirectCallSites(
       while (head < workSym.length) {
         const symIdx = workSym[head]!;
         const off = workOff[head]!;
+        const ptrs = workPtrs[head]!;
         head++;
         const e = armExecSyms[symIdx]!;
         const s = e.sym;
@@ -1327,39 +1558,55 @@ export function enumerateDirectCallSites(
         if (literalDataVas.has(pc)) continue;
         const foff = e.fileOffset + off;
         const w = readU32LE(elfBytes, foff);
-        recordArm64LiteralTargets(w, pc, literalDataVas);
+        const nextPtrs = stepArm64PtrAndRecordData(w, pc, ptrs, markDataRange);
         const cls = classifyArm64Word(w, pc);
         if (cls.kind === "b" || cls.kind === "bl") {
           if (cls.target === targetVa) {
-            const exp = [
-              elfBytes[foff] as number,
-              elfBytes[foff + 1] as number,
-              elfBytes[foff + 2] as number,
-              elfBytes[foff + 3] as number,
-            ];
-            pendingDirectSites.push({ kind: cls.kind, pc, foff, exp });
+            if (!seenDirectPc.has(pc)) {
+              seenDirectPc.add(pc);
+              const exp = [
+                elfBytes[foff] as number,
+                elfBytes[foff + 1] as number,
+                elfBytes[foff + 2] as number,
+                elfBytes[foff + 3] as number,
+              ];
+              pendingDirectSites.push({ kind: cls.kind, pc, foff, exp });
+            }
           } else if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
-            const dstIdx = findSymContaining(cls.target);
-            if (dstIdx >= 0) {
-              const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, false);
+            if (cls.target >= s.vaddr && cls.target < s.vaddr + s.size) {
+              const enq = enqueueWord(symIdx, cls.target - s.vaddr, false, cls.kind === "b" ? nextPtrs : ptrs);
               if (enq.ok === false) return enq;
+            } else {
+              const dstIdx = findSymContaining(cls.target, excludedSeedSyms);
+              if (dstIdx >= 0) {
+                const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, false, ptrs);
+                if (enq.ok === false) return enq;
+              }
             }
           }
         } else if (cls.kind === "cond") {
           if (cls.target === targetVa) {
-            pendingCondSiteVas.push(pc);
+            if (!seenCondPc.has(pc)) {
+              seenCondPc.add(pc);
+              pendingCondSiteVas.push(pc);
+            }
           } else if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
-            const dstIdx = findSymContaining(cls.target);
-            if (dstIdx >= 0) {
-              const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, false);
+            if (cls.target >= s.vaddr && cls.target < s.vaddr + s.size) {
+              const enq = enqueueWord(symIdx, cls.target - s.vaddr, false, nextPtrs);
               if (enq.ok === false) return enq;
+            } else {
+              const dstIdx = findSymContaining(cls.target, excludedSeedSyms);
+              if (dstIdx >= 0) {
+                const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, false, emptyPtrs);
+                if (enq.ok === false) return enq;
+              }
             }
           }
         } else if (cls.kind === "indirect-br") {
           sawIndirectBr[symIdx] = 1;
         }
         if (cls.fallsThrough && off + 8 <= s.size) {
-          const enq = enqueueWord(symIdx, off + 4, false);
+          const enq = enqueueWord(symIdx, off + 4, false, nextPtrs);
           if (enq.ok === false) return enq;
         }
       }
@@ -1367,20 +1614,78 @@ export function enumerateDirectCallSites(
     };
 
     const excludedSeedSyms = new Set<number>();
-    const firstBfs = runArmBfs(excludedSeedSyms);
-    if (firstBfs.ok === false) return firstBfs;
-    // If any STT_FUNC symbol entry aliases a word discovered as an `ldr (literal)` target,
-    // exclude those literal-alias seeds and rerun reachability so data words never seed edges
-    // or call sites.
+    // Pre-exclude any STT_FUNC symbol whose entry starts in a `$d` mapping region.
     for (let i = 0; i < armExecSyms.length; i++) {
-      if (literalDataVas.has(armExecSyms[i]!.sym.vaddr)) {
+      const e = armExecSyms[i]!;
+      const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
+      if (arm64MappingKindAt(secMaps, e.sym.vaddr) === "d") {
         excludedSeedSyms.add(i);
       }
     }
-    if (excludedSeedSyms.size > 0) {
-      const rerunBfs = runArmBfs(excludedSeedSyms);
-      if (rerunBfs.ok === false) return rerunBfs;
+
+    // Iterate reachability to a bounded fixpoint: exclude any STT_FUNC symbol whose entry is a
+    // discovered data/literal-pool word (`ldr (literal)` or computed-pointer read) OR whose span
+    // overlaps data/literal-pool bytes read exclusively from outside the symbol (e.g. an
+    // overlapping STT_FUNC alias on a caller's literal pool). Clear and recompute discovered
+    // literals whenever new alias seeds are excluded so bogus data seeds cannot poison results.
+    for (let iter = 0; iter < 8; iter++) {
+      literalDataVas.clear();
+      literalDataReaders.clear();
+      const discBfs = runArmBfs(excludedSeedSyms, false);
+      if (discBfs.ok === false) return discBfs;
+      let addedExcluded = false;
+      for (let i = 0; i < armExecSyms.length; i++) {
+        if (excludedSeedSyms.has(i)) continue;
+        const s = armExecSyms[i]!.sym;
+        const symLo = s.vaddr;
+        const symHi = s.vaddr + s.size;
+        let overlapsForeignData = literalDataVas.has(symLo);
+        if (!overlapsForeignData) {
+          for (const [dataVa, readers] of literalDataReaders) {
+            if (dataVa < symLo || dataVa >= symHi) continue;
+            let hasExternalReader = false;
+            let hasInternalReader = false;
+            let externalReaderInOverlappingSym = false;
+            for (const rPc of readers) {
+              if (literalDataVas.has(rPc)) continue;
+              if (rPc >= symLo && rPc < symHi) {
+                hasInternalReader = true;
+              } else {
+                hasExternalReader = true;
+                for (let j = 0; j < armExecSyms.length; j++) {
+                  if (j === i || excludedSeedSyms.has(j)) continue;
+                  const os = armExecSyms[j]!.sym;
+                  if (
+                    rPc >= os.vaddr &&
+                    rPc < os.vaddr + os.size &&
+                    os.vaddr < symHi &&
+                    symLo < os.vaddr + os.size
+                  ) {
+                    externalReaderInOverlappingSym = true;
+                    break;
+                  }
+                }
+              }
+            }
+            if (hasExternalReader && (!hasInternalReader || externalReaderInOverlappingSym)) {
+              overlapsForeignData = true;
+              break;
+            }
+          }
+        }
+        if (overlapsForeignData) {
+          excludedSeedSyms.add(i);
+          addedExcluded = true;
+        }
+      }
+      if (!addedExcluded) break;
     }
+
+    // Final strict pass with the converged non-data seeds (enforcing `$d` execution refusal).
+    literalDataVas.clear();
+    literalDataReaders.clear();
+    const finalBfs = runArmBfs(excludedSeedSyms, true);
+    if (finalBfs.ok === false) return finalBfs;
 
     // Register reachable call sites, excluding any word known to be an `ldr (literal)` target.
     for (let i = 0; i < pendingDirectSites.length; i++) {

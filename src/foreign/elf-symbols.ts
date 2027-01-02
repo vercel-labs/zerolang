@@ -1619,6 +1619,42 @@ export function resolveElfExecutableRange(
 }
 
 /**
+ * Derives the unique executable virtual address mapping `[fileOffset, fileOffset + size)`
+ * across all executable (`PF_X`, non-`PF_W`) `PT_LOAD` segments in `elf`.
+ *
+ * Returns `null` when zero executable segments cover the file slice, when two or more
+ * executable `PT_LOAD` segments map the same file slice (ambiguous multi-mapped slice),
+ * or when the range is invalid.
+ */
+export function deriveUniqueElfExecutableVaForSlice(
+  elf: ParsedForeignElf,
+  fileOffset: number,
+  size: number,
+): number | null {
+  if (!Number.isSafeInteger(fileOffset) || fileOffset < 0 || !Number.isSafeInteger(size) || size <= 0) {
+    return null;
+  }
+  const sliceEnd = addSafe(fileOffset, size);
+  if (sliceEnd === null) return null;
+  let foundVa: number | null = null;
+  for (let i = 0; i < elf.loadSegments.length; i++) {
+    const seg = elf.loadSegments[i] as LoadSegment;
+    if ((seg.flags & PF_X) === 0 || (seg.flags & PF_W) !== 0 || seg.fileSize <= 0) continue;
+    const segFileEnd = addSafe(seg.fileOffset, seg.fileSize);
+    if (segFileEnd === null) continue;
+    if (fileOffset >= seg.fileOffset && sliceEnd <= segFileEnd) {
+      const va = addSafe(seg.vaddr, fileOffset - seg.fileOffset);
+      if (va === null) return null;
+      if (foundVa !== null) {
+        return null;
+      }
+      foundVa = va;
+    }
+  }
+  return foundVa;
+}
+
+/**
  * Trims unreachable trailing AArch64 `0x00000000` alignment padding words appended inside `st_size`
  * by linkers such as Go's arm64 linker.
  *

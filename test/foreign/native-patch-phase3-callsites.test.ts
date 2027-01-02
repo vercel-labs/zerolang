@@ -1765,3 +1765,143 @@ test("AArch64 call-site discovery never trusts $x to approve unvisited words (co
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("AArch64 call-site discovery excludes STT_FUNC aliases overlapping computed-pointer or LDR literal pools", () => {
+  const dir = fresh("arm64-computed-pool-sttfunc-alias");
+  try {
+    const encodeArmWord = (word: number): number[] => [
+      word & 0xff,
+      (word >>> 8) & 0xff,
+      (word >>> 16) & 0xff,
+      (word >>> 24) & 0xff,
+    ];
+    const encBl = (fromVa: number, toVa: number): number[] =>
+      encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+    const encAdr = (rd: number, deltaBytes: number): number[] =>
+      encodeArmWord(
+        (0x10000000 | (((deltaBytes & 3) << 29) >>> 0) | ((((deltaBytes >> 2) & 0x7ffff) << 5) >>> 0) | (rd & 31)) >>> 0,
+      );
+    // ADRP Xd, #pageDelta (deltaPages = (targetPage - pcPage) / 4096)
+    const encAdrp = (rd: number, deltaPages: number): number[] =>
+      encodeArmWord(
+        (0x90000000 | (((deltaPages & 3) << 29) >>> 0) | ((((deltaPages >> 2) & 0x7ffff) << 5) >>> 0) | (rd & 31)) >>> 0,
+      );
+    // ADD Xd, Xn, #imm12
+    const encAddImm64 = (rd: number, rn: number, imm12: number): number[] =>
+      encodeArmWord((0x91000000 | ((imm12 & 0xfff) << 10) | ((rn & 31) << 5) | (rd & 31)) >>> 0);
+    // LDR Wt, [Xn, #uimm] (uimm must be 4-byte aligned)
+    const encLdrWImm = (rt: number, rn: number, byteOff: number): number[] =>
+      encodeArmWord((0xb9400000 | ((((byteOff >>> 2) & 0xfff) << 10)) | ((rn & 31) << 5) | (rt & 31)) >>> 0);
+    // LDR Wt, [pc, #deltaBytes]
+    const encLdrWtLit = (rt: number, deltaBytes: number): number[] =>
+      encodeArmWord((0x18000000 | ((((deltaBytes / 4) | 0) & 0x7ffff) << 5) | (rt & 31)) >>> 0);
+
+    // Layout inside .text at VA 0x10000:
+    //   0x10000..0x10008: fn_target (`add x0, x0, x0, lsl #1; ret`)
+    //   0x10008..0x10020: caller_adr (24 B):
+    //     0x10008: adr x1, #16           (-> 0x10018)
+    //     0x1000c: ldr w0, [x1]          (reads 0x10018 via computed pointer)
+    //     0x10010: bl 0x10000            (REAL call site #1)
+    //     0x10014: ret
+    //     0x10018: .word <bl 0x10000>    (computed-pointer pool word, ALIASED by STT_FUNC `adr_pool_alias`!)
+    //     0x1001c: .word <bl 0x10000>    (adjacent pool word inside `adr_pool_alias` 8-byte span)
+    //   0x10020..0x10040: caller_adrp (32 B):
+    //     0x10020: adrp x2, 0x10000      (deltaPages = 0)
+    //     0x10024: add x2, x2, #0x34     (-> 0x10034)
+    //     0x10028: ldr w0, [x2, #4]      (reads 0x10038 via adrp+add+ldr!)
+    //     0x1002c: bl 0x10000            (REAL call site #2)
+    //     0x10030: ret
+    //     0x10034: .word <bl 0x10000>    (constant #0 at start of overlapping STT_FUNC `adrp_pool_alias`!)
+    //     0x10038: .word 0xdeadbeef      (constant #1 read by ldr w0, [x2, #4], overlapped by `adrp_pool_alias`!)
+    //     0x1003c: .word <bl 0x10000>    (constant #2 inside `adrp_pool_alias`)
+    //   0x10040..0x10058: caller_adrp_direct (24 B):
+    //     0x10040: adrp x3, 0x10000      (deltaPages = 0)
+    //     0x10044: ldr w0, [x3, #0x50]   (direct adrp+ldr reading 0x10050!)
+    //     0x10048: bl 0x10000            (REAL call site #3)
+    //     0x1004c: ret
+    //     0x10050: .word <bl 0x10000>    (ALIASED by STT_FUNC `adrp_direct_alias`!)
+    //     0x10054: .word 0xd503201f
+    //   0x10058..0x10070: caller_ldr_span (24 B):
+    //     0x10058: ldr w0, [pc, #20]     (reads 0x1006c via ldr literal!)
+    //     0x1005c: bl 0x10000            (REAL call site #4)
+    //     0x10060: ret
+    //     0x10064: nop
+    //     0x10068: .word <bl 0x10000>    (constant #0 at start of overlapping STT_FUNC `ldr_span_alias`!)
+    //     0x1006c: .word 0x11223344      (constant #1 read by ldr literal, overlapped by `ldr_span_alias`!)
+    const code: number[] = [
+      // 0x10000: fn_target
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6,
+      // 0x10008: caller_adr
+      ...encAdr(1, 16),
+      ...encLdrWImm(0, 1, 0),
+      ...encBl(0x10010, 0x10000),
+      0xc0, 0x03, 0x5f, 0xd6,
+      ...encBl(0x10018, 0x10000),
+      ...encBl(0x1001c, 0x10000),
+      // 0x10020: caller_adrp
+      ...encAdrp(2, 0),
+      ...encAddImm64(2, 2, 0x34),
+      ...encLdrWImm(0, 2, 4),
+      ...encBl(0x1002c, 0x10000),
+      0xc0, 0x03, 0x5f, 0xd6,
+      ...encBl(0x10034, 0x10000),
+      ...encodeArmWord(0xdeadbeef),
+      ...encBl(0x1003c, 0x10000),
+      // 0x10040: caller_adrp_direct
+      ...encAdrp(3, 0),
+      ...encLdrWImm(0, 3, 0x50),
+      ...encBl(0x10048, 0x10000),
+      0xc0, 0x03, 0x5f, 0xd6,
+      ...encBl(0x10050, 0x10000),
+      ...encodeArmWord(0xd503201f),
+      // 0x10058: caller_ldr_span
+      ...encLdrWtLit(0, 20),
+      ...encBl(0x1005c, 0x10000),
+      0xc0, 0x03, 0x5f, 0xd6,
+      ...encodeArmWord(0xd503201f),
+      ...encBl(0x10068, 0x10000),
+      ...encodeArmWord(0x11223344),
+    ];
+
+    const elf = buildPhase3SyntheticPie({
+      machine: 183,
+      codeBytes: code,
+      symbols: [
+        { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+        { name: "caller_adr", off: 0x08, size: 24, binding: "global" },
+        { name: "adr_pool_alias", off: 0x18, size: 8, binding: "local" },
+        { name: "caller_adrp", off: 0x20, size: 32, binding: "global" },
+        { name: "adrp_pool_alias", off: 0x34, size: 12, binding: "local" },
+        { name: "caller_adrp_direct", off: 0x40, size: 24, binding: "global" },
+        { name: "adrp_direct_alias", off: 0x50, size: 4, binding: "local" },
+        { name: "caller_ldr_span", off: 0x58, size: 24, binding: "global" },
+        { name: "ldr_span_alias", off: 0x68, size: 8, binding: "local" },
+      ],
+      bssMemsz: 0x12000,
+    });
+    const elfPath = join(dir, "arm-computed-pool-aliases.elf");
+    writeFileSync(elfPath, elf);
+    const res = runCli([
+      "native-patch-check", "--elf", elfPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", "0004008bc0035fd6",
+    ]);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    const obj = JSON.parse(res.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
+    assert.equal(
+      obj.direct_call_sites,
+      4,
+      `only the 4 real call sites (0x10010, 0x1002c, 0x10048, 0x1005c) may be approved, NOT aliased literal pool words; got ${res.stdout}`,
+    );
+    const app = applyNativePatch(elf, obj.proposed_manifest);
+    assert.equal(app.ok, true, app.ok ? "" : app.message);
+    if (app.ok) {
+      // Confirm EVERY literal pool constant remains 100% byte-for-byte untouched!
+      assert.deepEqual(app.outputBytes.subarray(0x1018, 0x1020), elf.subarray(0x1018, 0x1020), "adr pool constants must stay untouched");
+      assert.deepEqual(app.outputBytes.subarray(0x1034, 0x1040), elf.subarray(0x1034, 0x1040), "adrp+add pool constants must stay untouched");
+      assert.deepEqual(app.outputBytes.subarray(0x1050, 0x1054), elf.subarray(0x1050, 0x1054), "adrp+ldr pool constant must stay untouched");
+      assert.deepEqual(app.outputBytes.subarray(0x1068, 0x1070), elf.subarray(0x1068, 0x1070), "ldr-literal span-alias constants must stay untouched");
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

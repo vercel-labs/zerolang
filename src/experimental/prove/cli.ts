@@ -203,6 +203,7 @@ import { IR_X64_SCHEMA } from "../../verify/ir-x64.ts";
 import {
   MAX_FOREIGN_ELF_BYTES,
   buildSymbolSubjectAndProvenance,
+  deriveUniqueElfExecutableVaForSlice,
   parseForeignElf,
   readForeignElfFileBounded,
   resolveElfExecutableRange,
@@ -231,14 +232,7 @@ import {
 } from "../../foreign/macho-symbols.ts";
 import { archById, type ArchDescriptor } from "../../arch/descriptor.ts";
 import { defaultProfileForArch } from "../../arch/dispatch.ts";
-import {
-  defaultForeignProveBindings,
-  foreignAbiSpecFor,
-  isForeignAbiId,
-  isGuestExecForeignSignature,
-  resolveForeignAbiContext,
-  type ForeignProveDefaults,
-} from "../../foreign/abi.ts";
+import { defaultForeignProveBindings, foreignAbiSpecFor, isForeignAbiId, resolveForeignAbiContext, type ForeignProveDefaults } from "../../foreign/abi.ts";
 import { writeBytesAtomic } from "../../foreign/native-patch-apply.ts";
 import { verifyFramelessLeafReplacement } from "../../foreign/native-patch-check.ts";
 import {
@@ -1460,8 +1454,18 @@ function proveVerifiedCallee(
     if (nativeCalleeIsPositionDependent(cBytes, calleeTargetArch)) {
       const expectedImgSha =
         elfCtx !== null ? sha256BytesHex(Array.from(elfCtx.bytes)) : sha256BytesHex(imageBytes);
-      const vaddrMismatch =
-        elfCtx !== null && vRes.elfSymbolVaddr !== null && vRes.elfSymbolVaddr !== absCalleeOff;
+      let vaddrMismatch = false;
+      if (vRes.sealedCodeVa !== null) {
+        if (vRes.sealedCodeVa !== absCalleeOff) vaddrMismatch = true;
+      } else if (elfCtx !== null) {
+        // Derive the executable VA strictly from the authenticated ELF's PT_LOAD program headers
+        // for the sealed file slice (never trusting unsealed `elf_symbol.vaddr`), and fail closed
+        // when the file slice is ambiguously mapped by multiple executable segments.
+        const derivedVa = deriveUniqueElfExecutableVaForSlice(elfCtx.elf, vRes.sliceOffset, vRes.sliceLength);
+        if (derivedVa === null || derivedVa !== absCalleeOff) {
+          vaddrMismatch = true;
+        }
+      }
       if (vRes.imageSha256 !== expectedImgSha || vRes.sliceOffset !== resolvedNativeSliceOffset || vaddrMismatch) {
         return {
           ok: false,
@@ -6424,14 +6428,6 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
     return equivErr(acValidated.code, acValidated.message);
   }
   const argContract = acValidated.contract;
-  if (argContract.kind !== "opaque-ints" && !isGuestExecForeignSignature(argContract.kind)) {
-    return equivErr(
-      "prove-equiv-unsupported-contract",
-      `arg_contract "${argContract.kind}" is a multi-buffer/writable preset not yet supported by --equiv-orig`,
-    );
-  }
-  const equivArgContractKind: "opaque-ints" | "buf-len-to-u64" | "bytes-slice-to-u64" | "string-to-u64" =
-    argContract.kind === "opaque-ints" ? "opaque-ints" : argContract.kind;
 
   const profileRaw: LeafProfile | null =
     arch.id === "linux-aarch64" ? arm64ProfileById(manifest.profile) : profileById(manifest.profile);
@@ -6588,7 +6584,7 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
     verificationSubjectDigest: provenance.subject.verification_subject_digest,
     origBytes: resolved.codeBytes,
     newBytes,
-    argContractKind: equivArgContractKind,
+    argContractKind: argContract.kind,
     ptrReg,
     lenReg,
     preservedRegs: equivPreservedRegs,

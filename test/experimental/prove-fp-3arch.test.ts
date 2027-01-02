@@ -1041,3 +1041,131 @@ test("Wasm goal splitting enforces pre-allocation conjunct and premises*conjunct
     if (!res.ok) assert.equal(res.code, "prove-vc-budget");
   }
 });
+
+test("x86-64 CVTSI2SS/CVTSI2SD memory forms size the load from srcWidth (8 bytes with REX.W, 4 bytes without)", () => {
+  const avail = resolveFpTestSolver();
+
+  const cases: readonly {
+    readonly label: string;
+    readonly retSort: "f32" | "f64";
+    readonly bytes64: readonly number[];
+    readonly bytes32: readonly number[];
+  }[] = [
+    {
+      label: "cvtsi2ss",
+      retSort: "f32",
+      // f3 48 0f 2a 07 c3 = cvtsi2ss xmm0, qword ptr [rdi]; ret
+      bytes64: [0xf3, 0x48, 0x0f, 0x2a, 0x07, 0xc3],
+      // f3 0f 2a 07 c3    = cvtsi2ss xmm0, dword ptr [rdi]; ret
+      bytes32: [0xf3, 0x0f, 0x2a, 0x07, 0xc3],
+    },
+    {
+      label: "cvtsi2sd",
+      retSort: "f64",
+      // f2 48 0f 2a 07 c3 = cvtsi2sd xmm0, qword ptr [rdi]; ret
+      bytes64: [0xf2, 0x48, 0x0f, 0x2a, 0x07, 0xc3],
+      // f2 0f 2a 07 c3    = cvtsi2sd xmm0, dword ptr [rdi]; ret
+      bytes32: [0xf2, 0x0f, 0x2a, 0x07, 0xc3],
+    },
+  ];
+
+  for (const tc of cases) {
+    // 1. Negative: REX.W memory form against a 4-byte buffer MUST emit an 8-byte read & bounds check (never false PROVED).
+    const spec4 = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 4 }],
+        returns: [{ name: "r", sort: tc.retSort }],
+        requires: [],
+        ensures: [{ op: "fp_is_finite", x: { op: "result", name: "r" } }],
+      }),
+      null,
+    );
+    assert.equal(spec4.ok, true, spec4.ok ? "" : spec4.message);
+    if (!spec4.ok) continue;
+
+    const vcs64On4 = emitX64ProofVcs(tc.bytes64, spec4.spec, null, false, true);
+    assert.equal(vcs64On4.ok, true, vcs64On4.ok ? "" : vcs64On4.message);
+    if (!vcs64On4.ok) continue;
+    const memBounds64On4 = vcs64On4.vcs.find((v) => v.name.includes("mem_bounds"));
+    assert.ok(memBounds64On4 !== undefined, `${tc.label} REX.W memory form must emit a memory-bounds VC`);
+    assert.ok(
+      memBounds64On4.smt2.includes("(bvadd s0_rdi #x0000000000000008)"),
+      `${tc.label} REX.W memory form must bounds-check an 8-byte read`,
+    );
+    const allSmt64On4 = vcs64On4.vcs.map((v) => v.smt2).join("\n");
+    assert.ok(
+      allSmt64On4.includes("#x0000000000000007"),
+      `${tc.label} REX.W memory form must load all 8 bytes`,
+    );
+    if (avail.ok) {
+      const solved = solveAllVcs(vcs64On4.vcs);
+      assert.equal(solved.allUnsat, false, `${tc.label} REX.W memory form on 4-byte buffer must be REFUTED, not PROVED`);
+    }
+
+    // 2. Positive: 32-bit (non-REX.W) memory form on a 4-byte buffer loads 4 bytes and proves cleanly.
+    const vcs32On4 = emitX64ProofVcs(tc.bytes32, spec4.spec, null, false, true);
+    assert.equal(vcs32On4.ok, true, vcs32On4.ok ? "" : vcs32On4.message);
+    if (!vcs32On4.ok) continue;
+    const memBounds32On4 = vcs32On4.vcs.find((v) => v.name.includes("mem_bounds"));
+    assert.ok(memBounds32On4 !== undefined, `${tc.label} 32-bit memory form must emit a memory-bounds VC`);
+    assert.equal(
+      memBounds32On4.smt2.includes("(bvadd s0_rdi #x0000000000000008)"),
+      false,
+      `${tc.label} 32-bit memory form must bounds-check a 4-byte read, not 8 bytes`,
+    );
+    const allSmt32On4 = vcs32On4.vcs.map((v) => v.smt2).join("\n");
+    assert.equal(
+      allSmt32On4.includes("#x0000000000000007"),
+      false,
+      `${tc.label} 32-bit memory form must not load byte offset 7`,
+    );
+    if (avail.ok) {
+      assert.equal(solveAllVcs(vcs32On4.vcs).allUnsat, true, `${tc.label} 32-bit memory form on 4-byte buffer must prove`);
+    }
+
+    // 3. Positive: REX.W memory form on an 8-byte buffer reads all 8 bytes (upper 32 bits matter: 2^32 -> 4294967296.0, NOT 0.0!).
+    const expectedBits = tc.retSort === "f32" ? 0x4f800000 : "0x41f0000000000000";
+    const expectedSort = tc.retSort === "f32" ? "u32" : "u64";
+    const spec8 = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 8 }],
+        returns: [{ name: "r", sort: tc.retSort }],
+        requires: [
+          {
+            op: "eq",
+            a: { op: "load_u64", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: 0 } },
+            b: { op: "lit", sort: "u64", v: 4294967296 },
+          },
+        ],
+        ensures: [
+          {
+            op: "fp_bit_eq",
+            a: { op: "result", name: "r" },
+            b: { op: "fp_from_bv", to: tc.retSort, x: { op: "lit", sort: expectedSort, v: expectedBits } },
+          },
+        ],
+      }),
+      null,
+    );
+    assert.equal(spec8.ok, true, spec8.ok ? "" : spec8.message);
+    if (!spec8.ok) continue;
+    const vcs64On8 = emitX64ProofVcs(tc.bytes64, spec8.spec, null, false, true);
+    assert.equal(vcs64On8.ok, true, vcs64On8.ok ? "" : vcs64On8.message);
+    if (vcs64On8.ok) {
+      const proofSmt = vcs64On8.vcs.map((v) => v.smt2).join("\n");
+      assert.ok(
+        proofSmt.includes("#x0000000000000007") && proofSmt.includes("(fp.to_ieee_bv ((_ to_fp "),
+        `${tc.label} REX.W memory form must convert full 64-bit loaded bitvector`,
+      );
+      if (avail.ok) {
+        assert.equal(
+          solveAllVcs(vcs64On8.vcs).allUnsat,
+          true,
+          `${tc.label} REX.W memory form on 8-byte buffer must prove exact 64-bit conversion`,
+        );
+      }
+    }
+  }
+});

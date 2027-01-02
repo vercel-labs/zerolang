@@ -24,6 +24,7 @@ import { test } from "node:test";
 import { ROOT } from "../harness.ts";
 import { computeProofReceiptSeal, type ProofSealPayload } from "../../src/experimental/prove/attestation.ts";
 import { verifyCalleeReceiptForComposition, verifyProofReceiptFile } from "../../src/experimental/prove/verify-receipt.ts";
+import { deriveUniqueElfExecutableVaForSlice, parseForeignElf } from "../../src/foreign/elf-symbols.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 const REQUIRE_Z3 = process.env["ZERO_REQUIRE_Z3"] === "1";
@@ -3559,6 +3560,422 @@ test("Security Review e544d13 finding: native receipt composition enforces calle
     );
     assert.equal(armOk.status, 0, armOk.stdout + armOk.stderr);
     assert.equal((JSON.parse(armOk.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Security regression: ELF callee receipt reuse never trusts unsealed elf_symbol VA and rejects ambiguous multi-mapped slices", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-elf-multimap-callee-"));
+  try {
+    const keyHex = "e".repeat(64);
+    const keyPath = join(dir, "eval.key");
+    writeFileSync(keyPath, keyHex + "\n", "utf8");
+
+    // Position-dependent x86-64 callee (7 bytes): `mov eax, dword ptr [rip + 0x1000]; ret` (8b 05 00 10 00 00 c3)
+    const calleeBytes = [0x8b, 0x05, 0x00, 0x10, 0x00, 0x00, 0xc3];
+    // Caller at 0x401000 calling targetVa via `call rel32; ret` (6 bytes)
+    const makeCallerBytes = (callerVa: number, targetVa: number): number[] => {
+      const rel = targetVa - (callerVa + 5);
+      return [
+        0xe8,
+        rel & 0xff,
+        (rel >>> 8) & 0xff,
+        (rel >>> 16) & 0xff,
+        (rel >>> 24) & 0xff,
+        0xc3,
+      ];
+    };
+
+    // Build an ELF64 x86-64 binary with symbol table (`caller` at 0x401000, 6 B) and either:
+    //  - multiMapped = true: TWO PF_R|PF_X PT_LOAD segments mapping the SAME file slice 0x1000..0x1100
+    //    at VA 0x401000 AND VA 0x402000 (caller calls VA 0x402010!)
+    //  - multiMapped = false: ONE PF_R|PF_X PT_LOAD segment mapping 0x1000..0x1100 at VA 0x401000 only
+    //    (caller calls VA 0x401010!)
+    const buildTestElf = (multiMapped: boolean): Uint8Array => {
+      const callerVa = 0x401000;
+      const calleeVa = multiMapped ? 0x402010 : 0x401010;
+      const callerCode = makeCallerBytes(callerVa, calleeVa);
+      // Layout:
+      //   0x0000..0x0040: ELF64 header
+      //   0x0040..0x0120: Program headers (2 or 3 PT_LOAD)
+      //   0x1000..0x1006: caller
+      //   0x1010..0x1017: callee
+      //   0x2000..0x2040: .shstrtab ("\0.text\0.symtab\0.strtab\0.shstrtab\0")
+      //   0x2040..0x2080: .strtab ("\0caller\0callee\0")
+      //   0x2080..0x20c8: .symtab (3 Elf64_Sym entries = 72 B)
+      //   0x2100..0x2240: 5 section headers (null, .text, .symtab, .strtab, .shstrtab)
+      const buf = new Uint8Array(0x2300);
+      const dv = new DataView(buf.buffer);
+      const phnum = multiMapped ? 2 : 1;
+
+      buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+      buf[4] = 2; buf[5] = 1; buf[6] = 1;
+      dv.setUint16(16, 2, true); // ET_EXEC
+      dv.setUint16(18, 62, true); // EM_X86_64
+      dv.setUint32(20, 1, true);
+      dv.setBigUint64(24, BigInt(callerVa), true);
+      dv.setBigUint64(32, 64n, true); // e_phoff
+      dv.setBigUint64(40, 0x2100n, true); // e_shoff
+      dv.setUint16(52, 64, true);
+      dv.setUint16(54, 56, true);
+      dv.setUint16(56, phnum, true);
+      dv.setUint16(58, 64, true);
+      dv.setUint16(60, 5, true); // e_shnum
+      dv.setUint16(62, 4, true); // e_shstrndx = 4
+
+      const writePhdr = (idx: number, off: bigint, va: bigint, sz: bigint): void => {
+        const b = 64 + idx * 56;
+        dv.setUint32(b + 0, 1, true); // PT_LOAD
+        dv.setUint32(b + 4, 5, true); // PF_R | PF_X
+        dv.setBigUint64(b + 8, off, true);
+        dv.setBigUint64(b + 16, va, true);
+        dv.setBigUint64(b + 24, va, true);
+        dv.setBigUint64(b + 32, sz, true);
+        dv.setBigUint64(b + 40, sz, true);
+        dv.setBigUint64(b + 48, 0x1000n, true);
+      };
+      writePhdr(0, 0x1000n, 0x401000n, 0x100n);
+      if (multiMapped) {
+        // Maps the EXACT SAME file slice [0x1000, 0x1100) to a second non-overlapping VA 0x402000!
+        writePhdr(1, 0x1000n, 0x402000n, 0x100n);
+      }
+
+      for (let i = 0; i < callerCode.length; i++) buf[0x1000 + i] = callerCode[i] as number;
+      for (let i = 0; i < calleeBytes.length; i++) buf[0x1010 + i] = calleeBytes[i] as number;
+
+      const writeCstr = (off: number, s: string): number => {
+        for (let i = 0; i < s.length; i++) buf[off + i] = s.charCodeAt(i);
+        buf[off + s.length] = 0;
+        return s.length + 1;
+      };
+      const shstrOff = 0x2000;
+      let p = shstrOff + 1;
+      const shTextName = p - shstrOff; p += writeCstr(p, ".text");
+      const shSymtabName = p - shstrOff; p += writeCstr(p, ".symtab");
+      const shStrtabName = p - shstrOff; p += writeCstr(p, ".strtab");
+      const shShstrtabName = p - shstrOff; p += writeCstr(p, ".shstrtab");
+      const shstrSize = p - shstrOff;
+
+      const strOff = 0x2040;
+      p = strOff + 1;
+      const symCallerName = p - strOff; p += writeCstr(p, "caller");
+      const symCalleeName = p - strOff; p += writeCstr(p, "callee");
+      const strSize = p - strOff;
+
+      const symOff = 0x2080;
+      // sym 1: caller (STB_GLOBAL=1, STT_FUNC=2 -> 0x12), shndx=1, value=0x401000, size=6
+      dv.setUint32(symOff + 24 + 0, symCallerName, true);
+      buf[symOff + 24 + 4] = 0x12;
+      dv.setUint16(symOff + 24 + 6, 1, true);
+      dv.setBigUint64(symOff + 24 + 8, BigInt(callerVa), true);
+      dv.setBigUint64(symOff + 24 + 16, BigInt(callerCode.length), true);
+      // sym 2: callee, shndx=1, value=0x401010, size=7
+      dv.setUint32(symOff + 48 + 0, symCalleeName, true);
+      buf[symOff + 48 + 4] = 0x12;
+      dv.setUint16(symOff + 48 + 6, 1, true);
+      dv.setBigUint64(symOff + 48 + 8, 0x401010n, true);
+      dv.setBigUint64(symOff + 48 + 16, BigInt(calleeBytes.length), true);
+
+      const writeShdr = (
+        idx: number,
+        name: number,
+        type: number,
+        flags: bigint,
+        addr: bigint,
+        off: bigint,
+        size: bigint,
+        link: number,
+        info: number,
+        entsize: bigint,
+      ): void => {
+        const b = 0x2100 + idx * 64;
+        dv.setUint32(b + 0, name, true);
+        dv.setUint32(b + 4, type, true);
+        dv.setBigUint64(b + 8, flags, true);
+        dv.setBigUint64(b + 16, addr, true);
+        dv.setBigUint64(b + 24, off, true);
+        dv.setBigUint64(b + 32, size, true);
+        dv.setUint32(b + 40, link, true);
+        dv.setUint32(b + 44, info, true);
+        dv.setBigUint64(b + 48, 8n, true);
+        dv.setBigUint64(b + 56, entsize, true);
+      };
+      // 1: .text
+      writeShdr(1, shTextName, 1, 6n, 0x401000n, 0x1000n, 0x100n, 0, 0, 0n);
+      // 2: .symtab (link=.strtab=3, info=1)
+      writeShdr(2, shSymtabName, 2, 0n, 0n, BigInt(symOff), 72n, 3, 1, 24n);
+      // 3: .strtab
+      writeShdr(3, shStrtabName, 3, 0n, 0n, BigInt(strOff), BigInt(strSize), 0, 0, 0n);
+      // 4: .shstrtab
+      writeShdr(4, shShstrtabName, 3, 0n, 0n, BigInt(shstrOff), BigInt(shstrSize), 0, 0, 0n);
+      return buf;
+    };
+
+    const multiElf = buildTestElf(true);
+    const singleElf = buildTestElf(false);
+
+    // 1. Direct unit check: deriveUniqueElfExecutableVaForSlice rejects multi-mapped slice and resolves unique slice.
+    const parsedMulti = parseForeignElf(multiElf);
+    assert.equal(parsedMulti.ok, true, parsedMulti.ok ? "" : parsedMulti.message);
+    if (parsedMulti.ok) {
+      assert.equal(
+        deriveUniqueElfExecutableVaForSlice(parsedMulti.elf, 0x1010, calleeBytes.length),
+        null,
+        "multi-mapped ELF file slice must yield null (ambiguous)",
+      );
+    }
+    const parsedSingle = parseForeignElf(singleElf);
+    assert.equal(parsedSingle.ok, true, parsedSingle.ok ? "" : parsedSingle.message);
+    if (parsedSingle.ok) {
+      assert.equal(
+        deriveUniqueElfExecutableVaForSlice(parsedSingle.elf, 0x1010, calleeBytes.length),
+        0x401010,
+        "single-mapped ELF file slice must uniquely derive VA 0x401010",
+      );
+    }
+
+    // 2. End-to-end CLI check: callee receipt proved at file offset 0x1010 of multi-mapped ELF MUST be
+    //    refused with prove-callee-receipt-address-mismatch at VA 0x402010 even when unsealed
+    //    `elf_symbol.vaddr` is edited to 0x402010 OR omitted completely!
+    const multiElfPath = join(dir, "multi.elf");
+    const singleElfPath = join(dir, "single.elf");
+    writeFileSync(multiElfPath, multiElf);
+    writeFileSync(singleElfPath, singleElf);
+
+    const specJson = JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 42 } }],
+    });
+    const specPath = join(dir, "spec.json");
+    writeFileSync(specPath, specJson, "utf8");
+    const shaHex = (b: Uint8Array | string) => "sha256:" + createHash("sha256").update(b).digest("hex");
+    const codeSha = shaHex(Uint8Array.from(calleeBytes));
+    const specSha = shaHex(specJson);
+    const vcSha = "sha256:" + "a".repeat(64);
+    const qSha = "sha256:" + "b".repeat(64);
+
+    const makeElfCalleeReceipt = (
+      elfBytes: Uint8Array,
+      unsealedElfSymbolVaddr: number | null,
+    ): string => {
+      const imgSha = shaHex(elfBytes);
+      const sealPayload: ProofSealPayload = {
+        schema: "zerolang-proof-receipt-v2",
+        lowering: "x64-ir-v1",
+        ir_schema: "zerolang-ir-x64-v1",
+        ok: true,
+        verdict: "PROVED",
+        target: "linux-x86_64",
+        proof_mode: "full",
+        profile: "zerolang-func-v2",
+        abi: "zerolang-leaf-v1",
+        resolved_bindings: {
+          reg_bindings: [],
+          ret_bindings: [{ result: "r", loc: "eax" }],
+        },
+        fp_env: {
+          dependent: false,
+          rounding_mode: "RNE",
+          flush_to_zero: false,
+          denormals_are_zero: false,
+          exceptions_masked: true,
+        },
+        caller_stack_window: {
+          forbidden_prefix_bytes: 0,
+          window_bytes: 0,
+          writable: false,
+        },
+        code_sha256: codeSha,
+        rodata_sha256: null,
+        contract_sha256: null,
+        spec_sha256: specSha,
+        hints_sha256: null,
+        vc_set_sha256: vcSha,
+        solved_query_set_sha256: qSha,
+        solver: "z3",
+        solver_version: "5.4.1",
+        solver_mode: "single",
+        solver_binary_sha256: null,
+        solver_trusted: false,
+        rlimit: null,
+        side_channel: { checked: false },
+        subject: {
+          image_sha256: imgSha,
+          slice_offset: 0x1010,
+          slice_length: calleeBytes.length,
+          wasm_func_index: null,
+          fragment_exits: [],
+        },
+        path_coverage: {
+          mode: "routine-only",
+          feasible_insns: [],
+          feasible_arms: [],
+          infeasible_arms: [],
+          unknown_arms: [],
+        },
+        threads: null,
+        assumed_callees: null,
+        assumption_ledger: [
+          {
+            id: "speculation_unmodeled",
+            category: "model_exclusion" as const,
+            attested: false,
+            summary: "Transient and speculative microarchitectural execution is outside the ISA proof model.",
+          },
+        ],
+        solver_provenance: "unpinned_path",
+      };
+      const { threads: _t, assumed_callees: _a, ...base } = sealPayload;
+      void _t;
+      void _a;
+      return JSON.stringify({
+        ...base,
+        code: "ok",
+        code_bytes: calleeBytes.length,
+        insn_count: 2,
+        code_va: null,
+        rodata_va: null,
+        rodata_offset: null,
+        rodata_bytes: null,
+        elf_segment_align: null,
+        ...(unsealedElfSymbolVaddr !== null
+          ? {
+              elf_symbol: {
+                symbol: "callee",
+                vaddr: unsealedElfSymbolVaddr,
+                file_offset: 0x1010,
+                size: calleeBytes.length,
+                abi: "zerolang-func-v2",
+              },
+            }
+          : {}),
+        secondary_solver: null,
+        secondary_solver_version: null,
+        crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 },
+        cache: { enabled: false, hit: false, key: null },
+        counterexample: null,
+        vcs: [
+          {
+            name: "vc_non_vacuity",
+            kind: "non_vacuity",
+            status: "sat",
+            ms: 1,
+            sha256: vcSha,
+            reduction_checked: false,
+            reduction_status: "none",
+            solved_query_digests: [vcSha],
+          },
+          {
+            name: "vc_entry_0_ret",
+            kind: "proof",
+            status: "unsat",
+            ms: 1,
+            sha256: qSha,
+            reduction_checked: false,
+            reduction_status: "none",
+            solved_query_digests: [qSha],
+          },
+        ],
+        solved_queries: [
+          {
+            vc_name: "vc_non_vacuity",
+            role: "non_vacuity",
+            part_index: null,
+            query_sha256: vcSha,
+            solver: "z3",
+            status: "sat",
+            ms: 1,
+            reduction_checked: false,
+            callee_target: null,
+          },
+          {
+            vc_name: "vc_entry_0_ret",
+            role: "original",
+            part_index: null,
+            query_sha256: qSha,
+            solver: "z3",
+            status: "unsat",
+            ms: 1,
+            reduction_checked: false,
+            callee_target: null,
+          },
+        ],
+        seal: computeProofReceiptSeal(sealPayload, keyHex),
+      });
+    };
+
+    // Multi-mapped ELF with tampered unsealed `elf_symbol.vaddr = 0x402010` -> MUST BE REFUSED!
+    const multiTamperedRcpt = join(dir, "multi-tampered.receipt.json");
+    writeFileSync(multiTamperedRcpt, makeElfCalleeReceipt(multiElf, 0x402010), "utf8");
+    const rMultiTampered = runZeroProve([
+      "--target", "linux-x86_64",
+      "--elf", multiElfPath,
+      "--symbol", "caller",
+      "--spec", specPath,
+      "--callee", `receipt:0x1010:${multiTamperedRcpt}:${specPath}`,
+      "--callee-key", keyPath,
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(rMultiTampered.status, 1, "multi-mapped ELF callee receipt with tampered elf_symbol.vaddr must be refused");
+    assert.equal(
+      (JSON.parse(rMultiTampered.stdout) as { code: string }).code,
+      "prove-callee-receipt-address-mismatch",
+      rMultiTampered.stdout,
+    );
+
+    // Multi-mapped ELF with `elf_symbol` deleted entirely -> MUST STILL BE REFUSED!
+    const multiNoSymRcpt = join(dir, "multi-nosym.receipt.json");
+    writeFileSync(multiNoSymRcpt, makeElfCalleeReceipt(multiElf, null), "utf8");
+    const rMultiNoSym = runZeroProve([
+      "--target", "linux-x86_64",
+      "--elf", multiElfPath,
+      "--symbol", "caller",
+      "--spec", specPath,
+      "--callee", `receipt:0x1010:${multiNoSymRcpt}:${specPath}`,
+      "--callee-key", keyPath,
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(rMultiNoSym.status, 1, "multi-mapped ELF callee receipt without elf_symbol must be refused");
+    assert.equal(
+      (JSON.parse(rMultiNoSym.stdout) as { code: string }).code,
+      "prove-callee-receipt-address-mismatch",
+      rMultiNoSym.stdout,
+    );
+
+    // Single-mapped ELF at unique VA 0x401010: even if unsealed `elf_symbol.vaddr` is altered,
+    // derivation from PT_LOAD uniquely authenticates 0x401010 (so it passes address binding;
+    // when Z3 is available it proves cleanly, otherwise it does NOT fail with address-mismatch).
+    const singleRcpt = join(dir, "single.receipt.json");
+    writeFileSync(singleRcpt, makeElfCalleeReceipt(singleElf, 0xdeadbeef), "utf8");
+    const rSingle = runZeroProve([
+      "--target", "linux-x86_64",
+      "--elf", singleElfPath,
+      "--symbol", "caller",
+      "--spec", specPath,
+      "--callee", `receipt:0x10:${singleRcpt}:${specPath}`,
+      "--callee-key", keyPath,
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    const singleOut = JSON.parse(rSingle.stdout) as { code?: string; verdict?: string };
+    assert.equal(
+      String(singleOut.code ?? "").startsWith("prove-callee-"),
+      false,
+      `single-mapped ELF callee must pass all callee receipt checks regardless of unsealed elf_symbol.vaddr, got: ${rSingle.stdout}`,
+    );
+    if (HAS_Z3) {
+      assert.equal(rSingle.status, 0, rSingle.stdout + rSingle.stderr);
+      assert.equal(singleOut.verdict, "PROVED");
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

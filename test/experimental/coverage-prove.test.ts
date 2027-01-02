@@ -25,6 +25,7 @@ import {
   buildProofAssumptionLedger,
   buildProofSubject,
   computeProofReceiptSeal,
+  extractElf64RoLayoutForSlice,
   routineOnlyPathCoverage,
   verifyReceiptRodataBinding,
   type ProofAssumptionEntry,
@@ -1535,4 +1536,132 @@ test("Security regression: proof coverage and policy adapter verify standalone r
       assert.equal(nullCodeVaCheck.code, "verify-receipt-rodata-mismatch");
     }
   });
+});
+
+test("Security regression: ELF rodata binding rejects page-rounded PT_LOAD overlaps with rodata segment", () => {
+  const codeBytes = [0x0f, 0xb6, 0x05, 0xf9, 0x0f, 0x00, 0x00, 0xc3];
+  const goodRo = [0x2a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+  const evilRo = [0x99, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+  const goodRoSha = "sha256:" + createHash("sha256").update(Uint8Array.from(goodRo)).digest("hex");
+
+  type SegSpec = {
+    flags: number;
+    off: number;
+    va: number;
+    filesz: number;
+    memsz: number;
+    data?: readonly number[];
+  };
+
+  const buildCustomElf = (segs: readonly SegSpec[], totalSize: number = 0x4000): Uint8Array => {
+    const buf = new Uint8Array(totalSize);
+    const dv = new DataView(buf.buffer);
+    buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+    buf[4] = 2; buf[5] = 1; buf[6] = 1;
+    dv.setUint16(16, 2, true); // ET_EXEC
+    dv.setUint16(18, 62, true); // EM_X86_64
+    dv.setUint32(20, 1, true);
+    dv.setBigUint64(24, 0x401000n, true);
+    dv.setBigUint64(32, 64n, true);
+    dv.setUint16(52, 64, true);
+    dv.setUint16(54, 56, true);
+    dv.setUint16(56, segs.length, true);
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i]!;
+      const base = 64 + i * 56;
+      dv.setUint32(base + 0, 1, true); // PT_LOAD
+      dv.setUint32(base + 4, s.flags, true);
+      dv.setBigUint64(base + 8, BigInt(s.off), true);
+      dv.setBigUint64(base + 16, BigInt(s.va), true);
+      dv.setBigUint64(base + 24, BigInt(s.va), true);
+      dv.setBigUint64(base + 32, BigInt(s.filesz), true);
+      dv.setBigUint64(base + 40, BigInt(s.memsz), true);
+      dv.setBigUint64(base + 48, 0x1000n, true);
+      if (s.data !== undefined) {
+        for (let k = 0; k < s.data.length; k++) buf[s.off + k] = s.data[k] as number;
+      }
+    }
+    return buf;
+  };
+
+  const checkElf = (elf: Uint8Array) => {
+    const layout = extractElf64RoLayoutForSlice(elf, 0x1000, codeBytes.length);
+    assert.ok(layout !== null, "valid ELF64 header must produce non-null layout");
+    return verifyReceiptRodataBinding({
+      codeVa: 0x401000,
+      rodataVa: 0x402000,
+      rodataBytes: goodRo.length,
+      rodataSha256: goodRoSha,
+      codeSliceLength: codeBytes.length,
+      receiptIsPie: false,
+      imageRoRegions: layout.roRegions,
+      imageCodeVa: layout.codeVa,
+      imageIsPie: layout.isPie,
+    });
+  };
+
+  // Positive: non-overlapping 4 KiB pages (RX @ 0x401000, PF_R @ 0x402000, RW @ 0x403000) -> ACCEPTED.
+  const cleanElf = buildCustomElf([
+    { flags: 5, off: 0x1000, va: 0x401000, filesz: codeBytes.length, memsz: codeBytes.length, data: codeBytes },
+    { flags: 4, off: 0x2000, va: 0x402000, filesz: goodRo.length, memsz: goodRo.length, data: goodRo },
+    { flags: 6, off: 0x3000, va: 0x403000, filesz: 8, memsz: 8, data: evilRo },
+  ]);
+  const rClean = checkElf(cleanElf);
+  assert.equal(rClean.ok, true, rClean.ok ? "" : `${rClean.code}: ${rClean.message}`);
+
+  // Negative 1: later PF_R PT_LOAD replacing the same VA 0x402000 with different bytes -> REJECTED.
+  const replacedRoElf = buildCustomElf([
+    { flags: 5, off: 0x1000, va: 0x401000, filesz: codeBytes.length, memsz: codeBytes.length, data: codeBytes },
+    { flags: 4, off: 0x2000, va: 0x402000, filesz: goodRo.length, memsz: goodRo.length, data: goodRo },
+    { flags: 4, off: 0x3000, va: 0x402000, filesz: evilRo.length, memsz: evilRo.length, data: evilRo },
+  ]);
+  const rReplaced = checkElf(replacedRoElf);
+  assert.equal(rReplaced.ok, false, "later PF_R PT_LOAD replacing rodata VA must be rejected");
+  if (!rReplaced.ok) assert.equal(rReplaced.code, "verify-receipt-rodata-mismatch");
+
+  // Negative 2: later PF_R|PF_W PT_LOAD at disjoint byte range 0x402800 on the SAME 4 KiB page [0x402000, 0x403000) -> REJECTED.
+  const samePageRwElf = buildCustomElf([
+    { flags: 5, off: 0x1000, va: 0x401000, filesz: codeBytes.length, memsz: codeBytes.length, data: codeBytes },
+    { flags: 4, off: 0x2000, va: 0x402000, filesz: goodRo.length, memsz: goodRo.length, data: goodRo },
+    { flags: 6, off: 0x3800, va: 0x402800, filesz: 8, memsz: 8, data: evilRo },
+  ]);
+  const rSamePageRw = checkElf(samePageRwElf);
+  assert.equal(rSamePageRw.ok, false, "later RW PT_LOAD sharing rodata 4 KiB page must be rejected");
+  if (!rSamePageRw.ok) assert.equal(rSamePageRw.code, "verify-receipt-rodata-mismatch");
+
+  // Negative 3: later anonymous BSS PT_LOAD (filesz=0, memsz=0x100) on the SAME 4 KiB page 0x402800 -> REJECTED.
+  const samePageBssElf = buildCustomElf([
+    { flags: 5, off: 0x1000, va: 0x401000, filesz: codeBytes.length, memsz: codeBytes.length, data: codeBytes },
+    { flags: 4, off: 0x2000, va: 0x402000, filesz: goodRo.length, memsz: goodRo.length, data: goodRo },
+    { flags: 6, off: 0x3800, va: 0x402800, filesz: 0, memsz: 0x100 },
+  ]);
+  const rSamePageBss = checkElf(samePageBssElf);
+  assert.equal(rSamePageBss.ok, false, "later BSS PT_LOAD sharing rodata 4 KiB page must be rejected");
+  if (!rSamePageBss.ok) assert.equal(rSamePageBss.code, "verify-receipt-rodata-mismatch");
+
+  // Negative 4: earlier PT_LOAD whose memsz spills onto rodata page 0x402000 -> REJECTED.
+  const spillPrevElf = buildCustomElf([
+    { flags: 5, off: 0x1000, va: 0x401000, filesz: codeBytes.length, memsz: 0x1001, data: codeBytes },
+    { flags: 4, off: 0x2000, va: 0x402000, filesz: goodRo.length, memsz: goodRo.length, data: goodRo },
+  ]);
+  const rSpillPrev = checkElf(spillPrevElf);
+  assert.equal(rSpillPrev.ok, false, "earlier PT_LOAD spilling onto rodata page must be rejected");
+  if (!rSpillPrev.ok) assert.equal(rSpillPrev.code, "verify-receipt-rodata-mismatch");
+
+  // Negative 5: even if callerStandalone is ALSO passed alongside an overlapping ELF, it must STILL fail closed!
+  const overlapLayout = extractElf64RoLayoutForSlice(samePageRwElf, 0x1000, codeBytes.length)!;
+  const rWithCaller = verifyReceiptRodataBinding({
+    codeVa: 0x401000,
+    rodataVa: 0x402000,
+    rodataBytes: goodRo.length,
+    rodataSha256: goodRoSha,
+    codeSliceLength: codeBytes.length,
+    receiptIsPie: false,
+    callerStandalone: { bytes: Uint8Array.from(goodRo), rodataVa: 0x402000, codeVa: 0x401000 },
+    imageRoRegions: overlapLayout.roRegions,
+    imageCodeVa: overlapLayout.codeVa,
+    imageIsPie: overlapLayout.isPie,
+  });
+  assert.equal(rWithCaller.ok, false, "matching callerStandalone must not bypass ELF page-overlap rejection");
+  if (!rWithCaller.ok) assert.equal(rWithCaller.code, "verify-receipt-rodata-mismatch");
 });
