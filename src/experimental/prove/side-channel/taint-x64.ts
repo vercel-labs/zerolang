@@ -1782,6 +1782,9 @@ function stepTaintInsn(
         }
       }
     }
+    if (insn.opName === "mulx" && insn.ctrlReg !== undefined && insn.ctrlReg !== null && insn.ctrlReg !== insn.dstReg) {
+      writeGprTaint(next, insn.ctrlReg, tIn);
+    }
     for (let i = 0; i < insn.writesRegs.length; i++) {
       const wr = insn.writesRegs[i] as string;
       const wkr = parseKmaskReg(wr);

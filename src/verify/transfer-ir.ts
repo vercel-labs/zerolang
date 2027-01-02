@@ -963,6 +963,17 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
         }
         case "havocReg": {
           const reg = stmt.place.reg;
+          if (archNormalizeReg(arch, reg) === profile.stackReg) {
+            return {
+              ok: false,
+              violation: bad(
+                "stack-imbalance",
+                insn,
+                "stack pointer",
+                `rsp may only change through push, pop, and a constant multiple of eight through sub or add in profile ${profile.id}`,
+              ),
+            };
+          }
           writtenRegs.push(reg);
           const idx = archGprIndex(arch, reg);
           // PAC/AUT re-sign the pointer but leave the register's role alone, so the untouched
@@ -1088,7 +1099,7 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
     }
 
     if (insn.opClass === "syscall") {
-      const sysViolation = applySyscallMemoryEffect(state, next, insn, arch, allowedSyscalls);
+      const sysViolation = applySyscallMemoryEffect(state, next, insn, arch, allowedSyscalls, callSiteEnv);
       if (sysViolation !== null) return { ok: false, violation: sysViolation };
     }
 
@@ -1704,7 +1715,7 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
           // Linux AArch64 `svc #0` overwrites `x0` with the syscall return value / -errno
           // and invalidates pre-syscall flag facts.
           if (insn.opClass === "syscall") {
-            const sysViolation = applySyscallMemoryEffect(state, next, insn, arch, allowedSyscalls);
+            const sysViolation = applySyscallMemoryEffect(state, next, insn, arch, allowedSyscalls, callSiteEnv);
             if (sysViolation !== null) return { ok: false, violation: sysViolation };
             const x0Idx = archGprIndex(arch, "x0");
             if (x0Idx >= 0) {

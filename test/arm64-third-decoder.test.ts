@@ -232,6 +232,12 @@ const POSITIVE_FIXTURES: readonly string[] = [
   "20 28 62 1e 20 08 62 1e 20 0c 63 1f", // fadd d0, d1, d2; fmul d0, d1, d2; fmadd d0, d1, d2, d3
   "20 7c 5f c8 20 fc 5f c8 20 fc 9f c8", // ldxr x0, [x1]; ldaxr x0, [x1]; stlr x0, [x1]
   "20 00 22 f8 20 7c a2 c8", // ldadd x2, x0, [x1]; casa x2, x0, [x1]
+  "20 40 c2 1a 20 44 c2 1a 20 48 c2 1a 20 4c c2 9a", // crc32b/h/w/x
+  "20 50 c2 1a 20 54 c2 1a 20 58 c2 1a 20 5c c2 9a", // crc32cb/ch/cw/cx
+  "20 48 28 4e 20 58 28 4e 20 68 28 4e 20 78 28 4e", // aese; aesd; aesmc; aesimc
+  "20 e0 e2 0e 20 e0 e2 4e", // pmull v0.1q, v1.1d, v2.1d; pmull2 v0.1q, v1.2d, v2.2d
+  "20 00 02 5e 20 10 02 5e 20 20 02 5e 20 30 02 5e 20 08 28 5e 20 18 28 5e", // sha1c/p/m/su0/h/su1
+  "20 40 02 5e 20 50 02 5e 20 60 02 5e 20 28 28 5e", // sha256h/h2/su1/su0
 ];
 
 test("llvm-mc agrees on hand-authored AArch64 fixtures and flags invalid/unpredictable words", { skip: unavailable }, () => {

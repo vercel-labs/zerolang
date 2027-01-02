@@ -175,7 +175,7 @@ export function registerX64Avx2Forms(m: Map<string, FormPolicyEntry>): void {
     m,
     "vex",
     [
-      "vpmaddubsw", "bextr",
+      "vpmaddubsw", "bextr", "shrx", "sarx", "mulx", "rorx",
       "vpavgb", "vpavgw", "vpmulhuw", "vpmulhw", "vpmaddwd", "vpmulhrsw",
       "vpabsb", "vpabsw", "vpabsd",
       "vpblendw", "vpblendvb", "vpermps",
