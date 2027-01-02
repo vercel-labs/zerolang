@@ -80,7 +80,7 @@ import {
   specExprToCanonicalJson,
 } from "./compact-expr.ts";
 import type { DeployablePolicyId } from "../../verify/assurance-policy.ts";
-import { isDeployablePolicyId, verifyProofReceiptFile } from "./verify-receipt.ts";
+import { isDeployablePolicyId, verifyCalleeReceiptForComposition, verifyProofReceiptFile } from "./verify-receipt.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
 import {
@@ -135,6 +135,8 @@ import {
   calleeAbiForTarget,
   collectArm64CalleeClobberRegs,
   liftPureScalarCalleeExprToCaller,
+  MAX_CALLEE_NESTING_DEPTH,
+  mergeAssumptionLedgers,
   refuseConditionalCalleeInUnconditionalCaller,
   resolveParamRegBindingForTarget,
   type CalleeTargetArch,
@@ -146,6 +148,9 @@ import {
   emitWasm64ProofVcs,
   emitWasm64ThreadsProofVcs,
   resolveWasmFuncBody,
+  wasmTypeToSym,
+  type WasmFpModel,
+  type WasmSymType,
   type WasmThreadsConcurrencyModel,
 } from "./smt-wasm32.ts";
 import { collectCalleeClobberRegs, decodeReachableX64, emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, type CalleeExpectedInputBinding, type ProveCallerStackWindow } from "./smt-x64.ts";
@@ -600,6 +605,62 @@ function recordAssumedCallee(
   sink.push(entry);
 }
 
+type CalleeReceiptPolicyContext = {
+  keyPath: string | null;
+  expectedLowering: string;
+  expectedIrSchema: string | null;
+  expectedAbiId: string | null;
+  expectedRodataSha256: string | null;
+  callerIsConditional: boolean;
+  requireTrustedSolver: boolean;
+  crosscheckSolver: boolean;
+  fpModel: WasmFpModel;
+  ledgerSink: ProofAssumptionEntry[];
+  receiptDigestsSink: string[];
+};
+
+function specUsesFp(spec: RoutineSpec): boolean {
+  return (
+    (spec.fpEnv !== undefined && spec.fpEnv !== null) ||
+    spec.params.some((p) => p.kind === "float") ||
+    spec.returns.some((r) => r.sort === "f32" || r.sort === "f64" || r.sort === "vec4f")
+  );
+}
+
+function exprReferencesX64Sp(expr: SpecExpr): boolean {
+  switch (expr.op) {
+    case "reg":
+    case "entry_reg":
+      return canonicalX64RegBase(expr.name) === "rsp";
+    case "bitnot":
+    case "not":
+    case "zext":
+    case "sext":
+    case "trunc":
+      return exprReferencesX64Sp(expr.x);
+    case "bin":
+    case "cmp":
+      return exprReferencesX64Sp(expr.a) || exprReferencesX64Sp(expr.b);
+    case "and":
+    case "or":
+      return expr.args.some((a) => exprReferencesX64Sp(a));
+    case "ite":
+      return exprReferencesX64Sp(expr.cond) || exprReferencesX64Sp(expr.thenExpr) || exprReferencesX64Sp(expr.elseExpr);
+    case "load":
+      return exprReferencesX64Sp(expr.off);
+    case "quant":
+      return exprReferencesX64Sp(expr.lo) || exprReferencesX64Sp(expr.hi) || exprReferencesX64Sp(expr.body);
+    case "frame_outside":
+      return exprReferencesX64Sp(expr.off) || exprReferencesX64Sp(expr.len);
+    case "fold_at":
+      return exprReferencesX64Sp(expr.index);
+    case "vec_broadcast_eq":
+      return exprReferencesX64Sp(expr.value);
+    default:
+      return false;
+  }
+}
+
 function proveOrAssumeWasmCallee(
   target: "wasm32" | "wasm64",
   moduleBytes: readonly number[],
@@ -612,30 +673,62 @@ function proveOrAssumeWasmCallee(
   assumedSink: AssumedCalleeReceipt[],
   priorCallees: readonly WasmCalleeSummaryHint[] = [],
   ancestors: ReadonlySet<number> = new Set<number>([callerFuncIndex]),
+  receiptPolicy: CalleeReceiptPolicyContext | null = null,
 ): { ok: true; summary: WasmCalleeSummaryHint } | { ok: false; result: ExperimentalResult } {
-  if (depth > 4) {
+  if (depth > MAX_CALLEE_NESTING_DEPTH) {
     return {
       ok: false,
-      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: "wasm callee verification nesting exceeded max depth 4" })),
+      result: jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-unverified-callee",
+          message: `wasm callee verification nesting exceeded max depth ${String(MAX_CALLEE_NESTING_DEPTH)}`,
+        }),
+      ),
     };
   }
   const isMemory64 = target === "wasm64";
-  const chain = rawArg.split("|");
-  const head = chain[0] as string;
+  const fpModel: WasmFpModel = receiptPolicy !== null ? receiptPolicy.fpModel : "refuse";
+  const pipeIdx = rawArg.indexOf("|");
+  const head = pipeIdx >= 0 ? rawArg.slice(0, pipeIdx) : rawArg;
+  const nestedRest = pipeIdx >= 0 ? rawArg.slice(pipeIdx + 1) : null;
   let assumed = false;
+  let receiptPath: string | null = null;
   let specBody = head;
   if (head.startsWith("assume:")) {
     assumed = true;
     specBody = head.slice("assume:".length);
-    if (chain.length > 1) {
+    if (nestedRest !== null) {
       return { ok: false, result: usageError("assumed wasm --callee cannot carry nested |<callee> chains") };
     }
+  } else if (head.startsWith("receipt:")) {
+    specBody = head.slice("receipt:".length);
+    if (nestedRest !== null) {
+      return { ok: false, result: usageError("receipt wasm --callee cannot carry nested |<callee> chains") };
+    }
+    const rParts = specBody.split(":");
+    if (rParts.length < 3 || rParts.length > 4) {
+      return {
+        ok: false,
+        result: usageError("wasm receipt --callee expects receipt:<funcIdx|export>:<receipt>:<spec>[:<hints>]"),
+      };
+    }
+    receiptPath = rParts[1] as string;
+    if (receiptPath.length === 0) {
+      return {
+        ok: false,
+        result: usageError("wasm receipt --callee requires non-empty receipt path"),
+      };
+    }
+    specBody = (rParts[0] as string) + ":" + (rParts[2] as string) + (rParts.length === 4 ? ":" + (rParts[3] as string) : "");
   }
   const parts = specBody.split(":");
   if (parts.length < 2 || parts.length > 3) {
     return {
       ok: false,
-      result: usageError("wasm --callee expects [assume:]<funcIdx|export>:<spec>[:<hints>][|<nested-callee>]"),
+      result: usageError("wasm --callee expects [assume:|receipt:<receipt>:][<funcIdx|export>:<spec>[:<hints>]][|<nested-callee>]"),
     };
   }
   const cFuncSelector = parts[0] as string;
@@ -665,36 +758,32 @@ function proveOrAssumeWasmCallee(
   if (resolved.funcIndex === callerFuncIndex || ancestors.has(resolved.funcIndex)) {
     return {
       ok: false,
-      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `wasm callee function ${String(resolved.funcIndex)} cannot recursively call itself` })),
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `wasm callee function ${String(resolved.funcIndex)} cannot recursively call itself via --callee (use recursion_ranking in hints for proved self-recursion)` })),
     };
   }
-  if (resolved.funcType.results.length > 1) {
-    return {
-      ok: false,
-      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `wasm callee function ${String(resolved.funcIndex)} has ${String(resolved.funcType.results.length)} results (max 1 supported)` })),
-    };
-  }
-  const paramTypes: ("i32" | "i64")[] = [];
+  const paramTypes: WasmSymType[] = [];
   for (let i = 0; i < resolved.funcType.params.length; i++) {
-    const pt = resolved.funcType.params[i] as string;
-    if (pt !== "i32" && pt !== "i64") {
+    const pt = resolved.funcType.params[i] as (typeof resolved.funcType.params)[number];
+    const symT = wasmTypeToSym(pt, fpModel);
+    if (symT === null) {
       return {
         ok: false,
-        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `wasm callee function ${String(resolved.funcIndex)} has unmodeled param type '${pt}'` })),
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `wasm callee function ${String(resolved.funcIndex)} has unmodeled param type '${String(pt)}'` })),
       };
     }
-    paramTypes.push(pt);
+    paramTypes.push(symT);
   }
-  const resultTypes: ("i32" | "i64")[] = [];
+  const resultTypes: WasmSymType[] = [];
   for (let i = 0; i < resolved.funcType.results.length; i++) {
-    const rt = resolved.funcType.results[i] as string;
-    if (rt !== "i32" && rt !== "i64") {
+    const rt = resolved.funcType.results[i] as (typeof resolved.funcType.results)[number];
+    const symT = wasmTypeToSym(rt, fpModel);
+    if (symT === null) {
       return {
         ok: false,
-        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `wasm callee function ${String(resolved.funcIndex)} has unmodeled result type '${rt}'` })),
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `wasm callee function ${String(resolved.funcIndex)} has unmodeled result type '${String(rt)}'` })),
       };
     }
-    resultTypes.push(rt);
+    resultTypes.push(symT);
   }
 
   const cSpecFile = readBoundedUtf8(cSpecPath, "wasm callee spec");
@@ -724,7 +813,7 @@ function proveOrAssumeWasmCallee(
     cHints = hRes.hints;
   }
 
-  const localTypes: ("i32" | "i64" | "v128")[] = paramTypes.slice();
+  const localTypes: WasmSymType[] = paramTypes.slice();
   const bindRes = buildWasmBindings(
     cParsedSpec.spec,
     cHints,
@@ -798,6 +887,51 @@ function proveOrAssumeWasmCallee(
       spec_sha256: cSpecSha256,
       hints_sha256: cHintsSha256,
     });
+  } else if (receiptPath !== null) {
+    const expectedLowering = isMemory64 ? "wasm64-v1" : "wasm32-v1";
+    const moduleSha = sha256BytesHex(moduleBytes);
+    const vRes = verifyCalleeReceiptForComposition({
+      receiptPath,
+      keyPath: receiptPolicy !== null ? receiptPolicy.keyPath : null,
+      expectedTarget: target,
+      expectedLowering: receiptPolicy !== null ? receiptPolicy.expectedLowering : expectedLowering,
+      expectedIrSchema: null,
+      expectedAbiId: null,
+      expectedSpecSha256: cSpecSha256,
+      expectedHintsSha256: cHintsSha256,
+      expectedContractSha256: null,
+      expectedRodataSha256: null,
+      expectedWasmFuncIndex: resolved.funcIndex,
+      expectedCodeSha256: moduleSha,
+      callerIsConditional: receiptPolicy !== null ? receiptPolicy.callerIsConditional : false,
+      requireTrustedSolver: receiptPolicy !== null ? receiptPolicy.requireTrustedSolver : false,
+      crosscheckSolver: receiptPolicy !== null ? receiptPolicy.crosscheckSolver : false,
+      expectedFpModel: fpModel,
+      calleeSpecUsesFp: specUsesFp(cParsedSpec.spec),
+    });
+    if (!vRes.ok) {
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: vRes.code === "prove-conditional-callee-refused" ? "REFUTED" : "ERROR",
+            code: vRes.code,
+            message: vRes.message,
+          }),
+        ),
+      };
+    }
+    if (receiptPolicy !== null) {
+      for (let i = 0; i < vRes.assumptionLedger.length; i++) {
+        receiptPolicy.ledgerSink.push(vRes.assumptionLedger[i] as ProofAssumptionEntry);
+      }
+      receiptPolicy.receiptDigestsSink.push(vRes.receiptSha256);
+    }
+    for (let i = 0; i < vRes.assumedCallees.length; i++) {
+      recordAssumedCallee(assumedSink, vRes.assumedCallees[i] as AssumedCalleeReceipt);
+    }
   } else {
     const nestedByIdx = new Map<number, WasmCalleeSummaryHint>();
     for (let p = 0; p < priorCallees.length; p++) {
@@ -809,13 +943,12 @@ function proveOrAssumeWasmCallee(
     }
     const childAncestors = new Set<number>(ancestors);
     childAncestors.add(resolved.funcIndex);
-    const explicitNestedIdx = new Set<number>();
-    for (let i = 1; i < chain.length; i++) {
+    if (nestedRest !== null) {
       const sub = proveOrAssumeWasmCallee(
         target,
         moduleBytes,
         resolved.funcIndex,
-        chain[i] as string,
+        nestedRest,
         solverChoice,
         timeoutMs,
         depth + 1,
@@ -823,15 +956,9 @@ function proveOrAssumeWasmCallee(
         assumedSink,
         Array.from(nestedByIdx.values()),
         childAncestors,
+        receiptPolicy,
       );
       if (!sub.ok) return sub;
-      if (explicitNestedIdx.has(sub.summary.funcIndex)) {
-        return {
-          ok: false,
-          result: usageError(`duplicate nested --callee summary for wasm function ${String(sub.summary.funcIndex)}`),
-        };
-      }
-      explicitNestedIdx.add(sub.summary.funcIndex);
       nestedByIdx.set(sub.summary.funcIndex, sub.summary);
     }
     const nestedCallees: WasmCalleeSummaryHint[] = Array.from(nestedByIdx.values());
@@ -850,8 +977,8 @@ function proveOrAssumeWasmCallee(
         : cHints;
 
     const cEmitted = isMemory64
-      ? emitWasm64ProofVcs(moduleBytes, String(resolved.funcIndex), cParsedSpec.spec, cHintsWithNested, false)
-      : emitWasm32ProofVcs(moduleBytes, String(resolved.funcIndex), cParsedSpec.spec, cHintsWithNested, false);
+      ? emitWasm64ProofVcs(moduleBytes, String(resolved.funcIndex), cParsedSpec.spec, cHintsWithNested, false, { fpModel })
+      : emitWasm32ProofVcs(moduleBytes, String(resolved.funcIndex), cParsedSpec.spec, cHintsWithNested, false, { fpModel });
     if (!cEmitted.ok) {
       return {
         ok: false,
@@ -933,34 +1060,86 @@ function proveVerifiedCallee(
   evidenceSink: SolvedQueryRecord[],
   elfCtx: ElfCalleeContext | null = null,
   calleeTargetArch: CalleeTargetArch = "linux-x86_64",
+  ancestors: ReadonlySet<number> = new Set<number>([callerStart]),
+  receiptPolicy: CalleeReceiptPolicyContext | null = null,
+  priorCallees: readonly { absOffset: number; summary: CalleeSummaryHint }[] = [],
 ): { ok: true; summary: CalleeSummaryHint } | { ok: false; result: ExperimentalResult } {
-  if (depth > 4) {
+  if (depth > MAX_CALLEE_NESTING_DEPTH) {
     return {
       ok: false,
-      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: "callee verification nesting exceeded max depth 4" })),
+      result: jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-unverified-callee",
+          message: `callee verification nesting exceeded max depth ${String(MAX_CALLEE_NESTING_DEPTH)}`,
+        }),
+      ),
     };
   }
-  const chain = rawArg.split("|");
-  const headParts = (chain[0] as string).split(":");
-  if (headParts.length < 3 || headParts.length > 5) {
-    return { ok: false, result: usageError("--callee expects <target>:<hex>:<spec>[:<hints>[:<contract>]][|<nested-callee>]") };
+  const pipeIdx = rawArg.indexOf("|");
+  const head = pipeIdx >= 0 ? rawArg.slice(0, pipeIdx) : rawArg;
+  const nestedRest = pipeIdx >= 0 ? rawArg.slice(pipeIdx + 1) : null;
+  let receiptPath: string | null = null;
+  let headParts: string[];
+  if (head.startsWith("receipt:")) {
+    if (nestedRest !== null) {
+      return { ok: false, result: usageError("receipt --callee cannot carry nested |<callee> chains") };
+    }
+    const rParts = head.slice("receipt:".length).split(":");
+    if (rParts.length < 3 || rParts.length > 5) {
+      return {
+        ok: false,
+        result: usageError("receipt --callee expects receipt:<target>:<receipt>:<spec>[:<hints>[:<contract>]]"),
+      };
+    }
+    receiptPath = rParts[1] as string;
+    if (receiptPath.length === 0) {
+      return { ok: false, result: usageError("receipt --callee requires non-empty receipt path") };
+    }
+    headParts = rParts;
+  } else {
+    headParts = head.split(":");
+    if (headParts.length < 3 || headParts.length > 5) {
+      return { ok: false, result: usageError("--callee expects <target>:<hex>:<spec>[:<hints>[:<contract>]][|<nested-callee>] or receipt:<target>:<receipt>:<spec>[:<hints>[:<contract>]]") };
+    }
   }
   const target = parseSignedOffsetStr(headParts[0] as string);
   if (target === null) {
     return { ok: false, result: usageError(`invalid --callee target offset '${headParts[0] as string}'`) };
   }
-  const cHexPath = headParts[1] as string;
+  const cHexPath = receiptPath === null ? (headParts[1] as string) : null;
   const cSpecPath = headParts[2] as string;
   const cHintsPath = headParts.length >= 4 && (headParts[3] as string).length > 0 ? (headParts[3] as string) : null;
   const cContractPath = headParts.length === 5 && (headParts[4] as string).length > 0 ? (headParts[4] as string) : null;
 
+  const absCalleeOff = callerStart + target;
+  if (absCalleeOff === callerStart || ancestors.has(absCalleeOff)) {
+    return {
+      ok: false,
+      result: jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-unverified-callee",
+          message: `native callee at target ${String(target)} (abs 0x${Math.max(0, absCalleeOff).toString(16)}) forms a recursion cycle`,
+        }),
+      ),
+    };
+  }
+
   const cSpecFile = readBoundedUtf8(cSpecPath, "callee spec");
   if (!cSpecFile.ok) return { ok: false, result: cSpecFile.result };
+  const cSpecSha256 = sha256Utf8(cSpecFile.text);
   let cContractText: string | null = null;
+  let cContractSha256: string | null = null;
   if (cContractPath !== null) {
     const cContractFile = readBoundedUtf8(cContractPath, "callee contract");
     if (!cContractFile.ok) return { ok: false, result: cContractFile.result };
     cContractText = cContractFile.text;
+    cContractSha256 = sha256Utf8(cContractFile.text);
   }
   const cParsedSpec = parseAndValidateSpec(cSpecFile.text, cContractText);
   if (!cParsedSpec.ok) {
@@ -968,9 +1147,11 @@ function proveVerifiedCallee(
   }
 
   let cHints: ProofHints | null = null;
+  let cHintsSha256: string | null = null;
   if (cHintsPath !== null) {
     const cHintsFile = readBoundedUtf8(cHintsPath, "callee hints");
     if (!cHintsFile.ok) return { ok: false, result: cHintsFile.result };
+    cHintsSha256 = sha256Utf8(cHintsFile.text);
     const hRes = parseProofHints(cHintsFile.text, cParsedSpec.spec);
     if (!hRes.ok) {
       return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: hRes.code, message: hRes.message })) };
@@ -978,143 +1159,261 @@ function proveVerifiedCallee(
     cHints = hRes.hints;
   }
 
-  const cHexFile = readBoundedUtf8(cHexPath, "callee hex");
-  if (!cHexFile.ok) return { ok: false, result: cHexFile.result };
-  const cParsedHex = parseHexWithGaps(cHexFile.text, cHexPath);
-  if (!cParsedHex.ok) {
-    return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "hex-invalid", message: cParsedHex.error })) };
-  }
-  const cBytes = cParsedHex.map.bytes;
-
-  const absCalleeOff = callerStart + target;
-  if (elfCtx !== null) {
-    // ELF call targets are virtual addresses: translate [calleeVa, calleeVa + len) through
-    // the PT_LOAD mapping and verify it lies inside a relocation-free executable segment.
-    const mapped = resolveElfExecutableRange(elfCtx.bytes, elfCtx.elf, absCalleeOff, cBytes.length);
-    if (mapped.ok === false) {
-      return {
-        ok: false,
-        result: jsonOut(
-          EXIT_REFUSED,
-          JSON.stringify({
-            ok: false,
-            verdict: "ERROR",
-            code: mapped.code === "elf-reloc-in-slice" ? "elf-reloc-in-slice" : "prove-callee-bytes-mismatch",
-            message: `callee target ${String(target)} (va 0x${Math.max(0, absCalleeOff).toString(16)}, ${String(cBytes.length)} B): ${mapped.message}`,
-          }),
-        ),
-      };
-    }
-    for (let b = 0; b < cBytes.length; b++) {
-      if (mapped.bytes[b] !== cBytes[b]) {
-        return {
-          ok: false,
-          result: jsonOut(
-            EXIT_REFUSED,
-            JSON.stringify({
-              ok: false,
-              verdict: "ERROR",
-              code: "prove-callee-bytes-mismatch",
-              message: `callee bytes at target ${String(target)} (va 0x${absCalleeOff.toString(16)}) disagree with mapped executable ELF bytes at offset +0x${b.toString(16)}`,
-            }),
-          ),
-        };
-      }
-    }
-  } else {
-    if (absCalleeOff < 0 || absCalleeOff + cBytes.length > imageBytes.length) {
-      return {
-        ok: false,
-        result: jsonOut(
-          EXIT_REFUSED,
-          JSON.stringify({
-            ok: false,
-            verdict: "ERROR",
-            code: "prove-callee-bytes-mismatch",
-            message: `callee target ${String(target)} (abs 0x${absCalleeOff.toString(16)}, ${String(cBytes.length)} B) is outside linked image [0, 0x${imageBytes.length.toString(16)})`,
-          }),
-        ),
-      };
-    }
-    for (let b = 0; b < cBytes.length; b++) {
-      if (imageBytes[absCalleeOff + b] !== cBytes[b]) {
-        return {
-          ok: false,
-          result: jsonOut(
-            EXIT_REFUSED,
-            JSON.stringify({
-              ok: false,
-              verdict: "ERROR",
-              code: "prove-callee-bytes-mismatch",
-              message: `callee bytes at target ${String(target)} disagree with linked image at offset +0x${b.toString(16)}`,
-            }),
-          ),
-        };
-      }
-    }
-  }
-
-  const abi = calleeAbiForTarget(calleeTargetArch);
-  const nestedCallees: CalleeSummaryHint[] = [];
-  for (let i = 1; i < chain.length; i++) {
-    const sub = proveVerifiedCallee(cParsedSpec.spec, cHints, imageBytes, absCalleeOff, chain[i] as string, false, solverChoice, timeoutMs, depth + 1, evidenceSink, elfCtx, calleeTargetArch);
-    if (!sub.ok) return sub;
-    nestedCallees.push(sub.summary);
-  }
-  const cHintsWithNested: ProofHints | null =
-    nestedCallees.length > 0
-      ? cHints !== null
-        ? { ...cHints, calleeSummaries: nestedCallees }
-        : { schema: "zerolang-proof-hints-v1", target: calleeTargetArch, regBindings: [], retBindings: [], invariants: [], calleeSummaries: nestedCallees }
-      : cHints;
-
-  const cEmitted =
-    calleeTargetArch === "linux-aarch64"
-      ? emitArm64ProofVcs(cBytes, cParsedSpec.spec, cHintsWithNested, false, true)
-      : emitX64ProofVcs(cBytes, cParsedSpec.spec, cHintsWithNested, false, true);
-  if (!cEmitted.ok) {
+  const rawFpModel: "refuse" | "opaque-bv" | "ieee" = receiptPolicy !== null ? receiptPolicy.fpModel : "refuse";
+  const nativeFpModel: "refuse" | "ieee" = rawFpModel === "ieee" ? "ieee" : "refuse";
+  const effectiveNativeFpModel: "refuse" | "ieee" =
+    nativeFpModel === "ieee" || specUsesFp(callerSpec) ? "ieee" : "refuse";
+  if (effectiveNativeFpModel === "refuse" && specUsesFp(cParsedSpec.spec)) {
     return {
       ok: false,
-      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `callee at ${String(target)} failed VC emission: ${cEmitted.message}` })),
+      result: jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-fp-refused",
+          message: `callee at ${String(target)} uses floating-point semantics, which is refused under --fp-model refuse`,
+        }),
+      ),
     };
   }
 
-  if (solverChoice !== "none") {
-    const plan = resolveSolverPlan(solverChoice, false);
-    if (!plan.ok) {
-      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: plan.code, message: plan.message })) };
-    }
-    const cBatch = solveVcBatchWithEvidence({
-      solver: plan.primary,
-      vcs: cEmitted.vcs,
-      timeoutMs,
-      roleScope: "callee",
-      calleeTarget: String(target),
-      evidenceSink,
+  let cBytes: readonly number[];
+  const nestedCallees: CalleeSummaryHint[] = [];
+  const abi = calleeAbiForTarget(calleeTargetArch);
+
+  if (receiptPath !== null) {
+    const expectedLowering = calleeTargetArch === "linux-aarch64" ? "arm64-v1" : "x64-ir-v1";
+    const expectedIrSchema = calleeTargetArch === "linux-aarch64" ? null : "zerolang-ir-x64-v1";
+    const vRes = verifyCalleeReceiptForComposition({
+      receiptPath,
+      keyPath: receiptPolicy !== null ? receiptPolicy.keyPath : null,
+      expectedTarget: calleeTargetArch,
+      expectedLowering: receiptPolicy !== null ? receiptPolicy.expectedLowering : expectedLowering,
+      expectedIrSchema: receiptPolicy !== null ? receiptPolicy.expectedIrSchema : expectedIrSchema,
+      expectedAbiId: receiptPolicy !== null ? receiptPolicy.expectedAbiId : null,
+      expectedSpecSha256: cSpecSha256,
+      expectedHintsSha256: cHintsSha256,
+      expectedContractSha256: cContractSha256,
+      expectedRodataSha256: receiptPolicy !== null ? receiptPolicy.expectedRodataSha256 : null,
+      expectedWasmFuncIndex: null,
+      expectedCodeSha256: null,
+      resolveNativeLiveBytes: (sliceLength: number) => {
+        if (elfCtx !== null) {
+          const mapped = resolveElfExecutableRange(elfCtx.bytes, elfCtx.elf, absCalleeOff, sliceLength);
+          if (mapped.ok === false) {
+            return {
+              ok: false,
+              code: mapped.code === "elf-reloc-in-slice" ? "elf-reloc-in-slice" : "prove-callee-bytes-mismatch",
+              message: `callee target ${String(target)} (va 0x${Math.max(0, absCalleeOff).toString(16)}, ${String(sliceLength)} B): ${mapped.message}`,
+            };
+          }
+          return { ok: true, bytes: Array.from(mapped.bytes) };
+        }
+        if (absCalleeOff < 0 || absCalleeOff + sliceLength > imageBytes.length) {
+          return {
+            ok: false,
+            code: "prove-callee-bytes-mismatch",
+            message: `callee target ${String(target)} (abs 0x${absCalleeOff.toString(16)}, ${String(sliceLength)} B) is outside linked image [0, 0x${imageBytes.length.toString(16)})`,
+          };
+        }
+        return { ok: true, bytes: imageBytes.slice(absCalleeOff, absCalleeOff + sliceLength) };
+      },
+      callerIsConditional: receiptPolicy !== null ? receiptPolicy.callerIsConditional : false,
+      requireTrustedSolver: receiptPolicy !== null ? receiptPolicy.requireTrustedSolver : false,
+      crosscheckSolver: receiptPolicy !== null ? receiptPolicy.crosscheckSolver : false,
+      expectedFpModel: effectiveNativeFpModel,
+      calleeSpecUsesFp: specUsesFp(cParsedSpec.spec),
     });
-    if (!cBatch.ok) {
-      const failed = cBatch.vcResults[cBatch.vcResults.length - 1];
-      const failedName = failed !== undefined ? failed.name : "unknown";
-      const failedStatus = failed !== undefined ? failed.result.status : "error";
+    if (!vRes.ok) {
       return {
         ok: false,
         result: jsonOut(
           EXIT_REFUSED,
           JSON.stringify({
             ok: false,
-            verdict: "REFUTED",
-            code: "prove-unverified-callee",
-            message: `callee at ${String(target)} failed proof on VC '${failedName}' (${failedStatus})`,
+            verdict: vRes.code === "prove-conditional-callee-refused" ? "REFUTED" : "ERROR",
+            code: vRes.code,
+            message: vRes.message,
           }),
         ),
       };
     }
-    const condCheck = refuseConditionalCalleeInUnconditionalCaller(cBatch.verdict, false);
-    if (!condCheck.ok) {
+    if (vRes.liveBytes === null) {
       return {
         ok: false,
-        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "REFUTED", code: condCheck.code, message: condCheck.message })),
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-callee-receipt-invalid", message: "callee receipt did not resolve live bytes" })),
       };
+    }
+    cBytes = vRes.liveBytes;
+    if (receiptPolicy !== null) {
+      for (let i = 0; i < vRes.assumptionLedger.length; i++) {
+        receiptPolicy.ledgerSink.push(vRes.assumptionLedger[i] as ProofAssumptionEntry);
+      }
+      receiptPolicy.receiptDigestsSink.push(vRes.receiptSha256);
+    }
+  } else {
+    const cHexFile = readBoundedUtf8(cHexPath as string, "callee hex");
+    if (!cHexFile.ok) return { ok: false, result: cHexFile.result };
+    const cParsedHex = parseHexWithGaps(cHexFile.text, cHexPath as string);
+    if (!cParsedHex.ok) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "hex-invalid", message: cParsedHex.error })) };
+    }
+    cBytes = cParsedHex.map.bytes;
+
+    if (elfCtx !== null) {
+      // ELF call targets are virtual addresses: translate [calleeVa, calleeVa + len) through
+      // the PT_LOAD mapping and verify it lies inside a relocation-free executable segment.
+      const mapped = resolveElfExecutableRange(elfCtx.bytes, elfCtx.elf, absCalleeOff, cBytes.length);
+      if (mapped.ok === false) {
+        return {
+          ok: false,
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "ERROR",
+              code: mapped.code === "elf-reloc-in-slice" ? "elf-reloc-in-slice" : "prove-callee-bytes-mismatch",
+              message: `callee target ${String(target)} (va 0x${Math.max(0, absCalleeOff).toString(16)}, ${String(cBytes.length)} B): ${mapped.message}`,
+            }),
+          ),
+        };
+      }
+      for (let b = 0; b < cBytes.length; b++) {
+        if (mapped.bytes[b] !== cBytes[b]) {
+          return {
+            ok: false,
+            result: jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "ERROR",
+                code: "prove-callee-bytes-mismatch",
+                message: `callee bytes at target ${String(target)} (va 0x${absCalleeOff.toString(16)}) disagree with mapped executable ELF bytes at offset +0x${b.toString(16)}`,
+              }),
+            ),
+          };
+        }
+      }
+    } else {
+      if (absCalleeOff < 0 || absCalleeOff + cBytes.length > imageBytes.length) {
+        return {
+          ok: false,
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "ERROR",
+              code: "prove-callee-bytes-mismatch",
+              message: `callee target ${String(target)} (abs 0x${absCalleeOff.toString(16)}, ${String(cBytes.length)} B) is outside linked image [0, 0x${imageBytes.length.toString(16)})`,
+            }),
+          ),
+        };
+      }
+      for (let b = 0; b < cBytes.length; b++) {
+        if (imageBytes[absCalleeOff + b] !== cBytes[b]) {
+          return {
+            ok: false,
+            result: jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "ERROR",
+                code: "prove-callee-bytes-mismatch",
+                message: `callee bytes at target ${String(target)} disagree with linked image at offset +0x${b.toString(16)}`,
+              }),
+            ),
+          };
+        }
+      }
+    }
+
+    const childAncestors = new Set<number>(ancestors);
+    childAncestors.add(absCalleeOff);
+    for (let p = 0; p < priorCallees.length; p++) {
+      const pr = priorCallees[p]!;
+      if (pr.absOffset === absCalleeOff || childAncestors.has(pr.absOffset)) continue;
+      nestedCallees.push({ ...pr.summary, target: pr.absOffset - absCalleeOff });
+    }
+    if (nestedRest !== null) {
+      const sub = proveVerifiedCallee(
+        cParsedSpec.spec,
+        cHints,
+        imageBytes,
+        absCalleeOff,
+        nestedRest,
+        false,
+        solverChoice,
+        timeoutMs,
+        depth + 1,
+        evidenceSink,
+        elfCtx,
+        calleeTargetArch,
+        childAncestors,
+        receiptPolicy,
+        priorCallees,
+      );
+      if (!sub.ok) return sub;
+      nestedCallees.push(sub.summary);
+    }
+    const cHintsWithNested: ProofHints | null =
+      nestedCallees.length > 0
+        ? cHints !== null
+          ? { ...cHints, calleeSummaries: nestedCallees }
+          : { schema: "zerolang-proof-hints-v1", target: calleeTargetArch, regBindings: [], retBindings: [], invariants: [], calleeSummaries: nestedCallees }
+        : cHints;
+
+    const cEmitted =
+      calleeTargetArch === "linux-aarch64"
+        ? emitArm64ProofVcs(cBytes, cParsedSpec.spec, cHintsWithNested, false, true, [], null, null, effectiveNativeFpModel)
+        : emitX64ProofVcs(cBytes, cParsedSpec.spec, cHintsWithNested, false, true, [], null, null, effectiveNativeFpModel);
+    if (!cEmitted.ok) {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `callee at ${String(target)} failed VC emission: ${cEmitted.message}` })),
+      };
+    }
+
+    if (solverChoice !== "none") {
+      const plan = resolveSolverPlan(solverChoice, false);
+      if (!plan.ok) {
+        return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: plan.code, message: plan.message })) };
+      }
+      const cBatch = solveVcBatchWithEvidence({
+        solver: plan.primary,
+        vcs: cEmitted.vcs,
+        timeoutMs,
+        roleScope: "callee",
+        calleeTarget: String(target),
+        evidenceSink,
+      });
+      if (!cBatch.ok) {
+        const failed = cBatch.vcResults[cBatch.vcResults.length - 1];
+        const failedName = failed !== undefined ? failed.name : "unknown";
+        const failedStatus = failed !== undefined ? failed.result.status : "error";
+        return {
+          ok: false,
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "REFUTED",
+              code: "prove-unverified-callee",
+              message: `callee at ${String(target)} failed proof on VC '${failedName}' (${failedStatus})`,
+            }),
+          ),
+        };
+      }
+      const condCheck = refuseConditionalCalleeInUnconditionalCaller(
+        cBatch.verdict,
+        receiptPolicy !== null ? receiptPolicy.callerIsConditional : false,
+      );
+      if (!condCheck.ok) {
+        return {
+          ok: false,
+          result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "REFUTED", code: condCheck.code, message: condCheck.message })),
+        };
+      }
     }
   }
 
@@ -1131,10 +1430,36 @@ function proveVerifiedCallee(
   for (let i = 0; i < nestedCallees.length; i++) {
     const nc = nestedCallees[i] as CalleeSummaryHint;
     for (let j = 0; j < nc.clobbers.length; j++) clobberSet.add(nc.clobbers[j] as string);
-    const ncNeed = (nc.tailCall ? 0 : abi.retAddrSlotBytes) + Math.max(nc.stackBytes ?? 0, 128);
+    const ncNeed =
+      (nc.tailCall ? 0 : abi.retAddrSlotBytes) +
+      (nc.hoare !== undefined ? (nc.stackBytes ?? 0) : Math.max(nc.stackBytes ?? 0, 128));
     if (ncNeed > calleeStackBytes) calleeStackBytes = ncNeed;
   }
   const cDecMem = calleeTargetArch === "linux-aarch64" ? decodeArm64Leaf(cBytes) : decodeReachableX64(cBytes);
+  // If a receipt-composed callee contains a call/bl/external tail branch, conservatively add
+  // all ABI caller-saved registers so nested callee clobbers are never under-approximated.
+  if (receiptPath !== null && cDecMem.ok) {
+    const hasNestedCall = cDecMem.insns.some(
+      (ins) =>
+        ins.opName === "call" ||
+        ins.opName === "bl" ||
+        ins.opName === "blr" ||
+        ((ins.opName === "jmp" || ins.opName === "b") &&
+          ins.branchTarget !== null &&
+          (ins.branchTarget < 0 || ins.branchTarget >= cBytes.length)),
+    );
+    if (hasNestedCall) {
+      if (calleeTargetArch === "linux-aarch64") {
+        const callerSaved = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x30", "flags"];
+        for (let i = 0; i < callerSaved.length; i++) clobberSet.add(callerSaved[i] as string);
+        for (let v = 0; v < 32; v++) clobberSet.add("v" + String(v));
+      } else {
+        const callerSaved = ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"];
+        for (let i = 0; i < callerSaved.length; i++) clobberSet.add(callerSaved[i] as string);
+        for (let x = 0; x < 16; x++) clobberSet.add("xmm" + String(x));
+      }
+    }
+  }
   const calleeWritesMem =
     !cDecMem.ok ||
     cDecMem.insns.some((ins) => ins.opName === "push" || ins.memAccess.some((m) => m.kind === "write" || m.kind === "readwrite"));
@@ -1143,6 +1468,89 @@ function proveVerifiedCallee(
   // axiom already havocs `[sp - minCallBytes, sp)` while preserving `preCallMem` outside it.
   if (!provesMemUnchangedAll && calleeWritesMem) clobberSet.add("mem");
   else if (!provesMemUnchangedAll) clobberSet.add("mem");
+
+  const cFold = cParsedSpec.spec.folds.length === 1 ? (cParsedSpec.spec.folds[0] as SpecFold) : null;
+  const callerFold = callerSpec.folds.length === 1 ? (callerSpec.folds[0] as SpecFold) : null;
+  const stateFrame = cParsedSpec.spec.ensures.find((e) => e.op === "frame_outside");
+
+  // Path A: Pure scalar/register callee summary (`mem_unchanged_all`, no folds, scalar int params & returns only).
+  const isPureScalarCallee =
+    cFold === null &&
+    provesMemUnchangedAll &&
+    cParsedSpec.spec.params.every((p) => p.kind === "int") &&
+    cParsedSpec.spec.returns.every((r) => r.sort === "u8" || r.sort === "u32" || r.sort === "u64");
+
+  const isAdditiveFoldCallee =
+    cFold !== null &&
+    callerFold !== null &&
+    isAdditiveByteCountFold(cFold) &&
+    isAdditiveByteCountFold(callerFold) &&
+    sameFoldStep(cFold, callerFold) &&
+    (provesMemUnchangedAll || (stateFrame !== undefined && stateFrame.op === "frame_outside"));
+
+  // Path C: General native Hoare summary (Hoare 1969 / Boogie) for memory-writing, non-additive
+  // memory-reading, FP, multi-buffer, and general postcondition callees.
+  if (!isPureScalarCallee && !isAdditiveFoldCallee) {
+    if (calleeTargetArch === "linux-x86_64" && !tailCall && cHints !== null && cHints.retExprs !== undefined) {
+      for (let i = 0; i < cHints.retExprs.length; i++) {
+        const re = cHints.retExprs[i] as NonNullable<ProofHints["retExprs"]>[number];
+        if (exprReferencesX64Sp(re.expr)) {
+          return {
+            ok: false,
+            result: jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "ERROR",
+                code: "prove-unverified-callee",
+                message: `callee at ${String(target)} ret_expr for '${re.result}' references stack pointer rsp`,
+              }),
+            ),
+          };
+        }
+      }
+    }
+    const ptrNames = new Set<string>();
+    for (let i = 0; i < cParsedSpec.spec.params.length; i++) {
+      const cp = cParsedSpec.spec.params[i] as SpecParam;
+      if (cp.kind === "ptr") ptrNames.add(cp.name);
+    }
+    const hoareDisjointPairs: [string, string][] = [];
+    for (let i = 0; i < cParsedSpec.spec.disjointPairs.length; i++) {
+      const pair = cParsedSpec.spec.disjointPairs[i] as [string, string];
+      if (!ptrNames.has(pair[0]) || !ptrNames.has(pair[1])) {
+        return {
+          ok: false,
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "ERROR",
+              code: "prove-callee-binding-mismatch",
+              message: `callee memory.disjoint_pairs references uncheckable parameter '${pair[0]}' or '${pair[1]}'`,
+            }),
+          ),
+        };
+      }
+      hoareDisjointPairs.push([pair[0], pair[1]]);
+    }
+    return {
+      ok: true,
+      summary: {
+        target,
+        tailCall,
+        clobbers: Array.from(clobberSet),
+        requires: [],
+        ensures: [],
+        stackBytes: calleeStackBytes,
+        disjointPairs: hoareDisjointPairs,
+        hoare: {
+          spec: cParsedSpec.spec,
+          hints: cHints,
+        },
+      },
+    };
+  }
 
   const implicitParams: CalleeImplicitParam[] = [];
   for (let i = 0; i < cParsedSpec.spec.params.length; i++) {
@@ -1215,15 +1623,6 @@ function proveVerifiedCallee(
     }
     calleeDisjointPairs.push([pair[0], pair[1]]);
   }
-
-  const cFold = cParsedSpec.spec.folds.length === 1 ? (cParsedSpec.spec.folds[0] as SpecFold) : null;
-  const callerFold = callerSpec.folds.length === 1 ? (callerSpec.folds[0] as SpecFold) : null;
-
-  // Path A: Pure scalar/register callee summary (`mem_unchanged_all`, no folds, scalar params only).
-  const isPureScalarCallee =
-    cFold === null &&
-    provesMemUnchangedAll &&
-    cParsedSpec.spec.params.every((p) => p.kind === "int");
 
   if (isPureScalarCallee) {
     const scalarRequires: SpecExpr[] = [];
@@ -1360,7 +1759,6 @@ function proveVerifiedCallee(
   const offExpr: SpecExpr = { op: "bin", binOp: "sub", a: ptrArgReg, b: pExpr };
   const preOffExpr: SpecExpr = { op: "bin", binOp: "sub", a: { op: "var", name: "__pre_" + abi.ptrReg }, b: pExpr };
 
-  const stateFrame = cParsedSpec.spec.ensures.find((e) => e.op === "frame_outside");
   const requires: SpecExpr[] = [
     { op: "cmp", cmpOp: "uge", a: ptrArgReg, b: pExpr },
     { op: "cmp", cmpOp: "ule", a: lenArgReg, b: lenExpr },
@@ -3959,6 +4357,7 @@ function prepareProve(
 
   const calleeArgs = flagValues(flags, "callee");
   const calleeTailArgs = flagValues(flags, "callee-tail");
+  const calleeKeyPath = flagValue(flags, "callee-key");
   const calleeBaseOffset =
     resolvedElfSymbol !== null
       ? resolvedElfSymbol.vaddr
@@ -3969,6 +4368,33 @@ function prepareProve(
           : sliceOffset;
   const calleeEvidence: SolvedQueryRecord[] = [];
   const assumedCalleesList: AssumedCalleeReceipt[] = [];
+  const calleeLedgerSink: ProofAssumptionEntry[] = [];
+  const calleeReceiptDigestsSink: string[] = [];
+  const expectedCalleeLowering =
+    target === "wasm64"
+      ? "wasm64-v1"
+      : target === "wasm32"
+        ? "wasm32-v1"
+        : target === "linux-aarch64"
+          ? "arm64-v1"
+          : "x64-ir-v1";
+  const expectedCalleeIrSchema = target === "linux-x86_64" ? "zerolang-ir-x64-v1" : null;
+  const callerRodataSha256 =
+    parsedContract !== null && parsedContract.rodata !== null ? parsedContract.rodata.sha256 : null;
+  const callerHasAssumedCallee = calleeArgs.some((a) => a.startsWith("assume:"));
+  const calleeReceiptPolicy: CalleeReceiptPolicyContext = {
+    keyPath: calleeKeyPath,
+    expectedLowering: expectedCalleeLowering,
+    expectedIrSchema: expectedCalleeIrSchema,
+    expectedAbiId: effectiveAbiId,
+    expectedRodataSha256: callerRodataSha256,
+    callerIsConditional: callerHasAssumedCallee || isConditionalConcurrencyModel(concurrencyModel),
+    requireTrustedSolver,
+    crosscheckSolver,
+    fpModel,
+    ledgerSink: calleeLedgerSink,
+    receiptDigestsSink: calleeReceiptDigestsSink,
+  };
   if (calleeTailArgs.length > 0 && isWasmTarget) {
     return donePrep(usageError("--callee-tail is not supported for WebAssembly targets"));
   }
@@ -4002,6 +4428,8 @@ function prepareProve(
         calleeEvidence,
         assumedCalleesList,
         wasmCallees,
+        new Set<number>([callerResolved.funcIndex]),
+        calleeReceiptPolicy,
       );
       if (!sub.ok) return donePrep(sub.result);
       if (seenCalleeIdx.has(sub.summary.funcIndex)) {
@@ -4031,6 +4459,7 @@ function prepareProve(
     }
     const calleeArch: CalleeTargetArch = target;
     const verifiedCallees: CalleeSummaryHint[] = [];
+    const priorNativeCallees: { absOffset: number; summary: CalleeSummaryHint }[] = [];
     for (let i = 0; i < calleeArgs.length; i++) {
       const sub = proveVerifiedCallee(
         parsedSpec.spec,
@@ -4045,9 +4474,13 @@ function prepareProve(
         calleeEvidence,
         elfCalleeCtx,
         calleeArch,
+        new Set<number>([calleeBaseOffset]),
+        calleeReceiptPolicy,
+        priorNativeCallees,
       );
       if (!sub.ok) return donePrep(sub.result);
       verifiedCallees.push(sub.summary);
+      priorNativeCallees.push({ absOffset: calleeBaseOffset + sub.summary.target, summary: sub.summary });
     }
     for (let i = 0; i < calleeTailArgs.length; i++) {
       const sub = proveVerifiedCallee(
@@ -4063,9 +4496,13 @@ function prepareProve(
         calleeEvidence,
         elfCalleeCtx,
         calleeArch,
+        new Set<number>([calleeBaseOffset]),
+        calleeReceiptPolicy,
+        priorNativeCallees,
       );
       if (!sub.ok) return donePrep(sub.result);
       verifiedCallees.push(sub.summary);
+      priorNativeCallees.push({ absOffset: calleeBaseOffset + sub.summary.target, summary: sub.summary });
     }
     if (verifiedCallees.length > 0) {
       hints =
@@ -4413,11 +4850,14 @@ function prepareProve(
           side_channel: buildSideChannelReceipt(hasPendingTier2 ? "pending" : "proved"),
           subject: proofSubject,
           path_coverage: pathCoverage,
-          assumption_ledger: buildProofAssumptionLedger({
-            target,
-            sideChannelChecked: proofMode !== "functional" && hasSecrets,
-            fpModel,
-          }),
+          assumption_ledger: mergeAssumptionLedgers(
+            buildProofAssumptionLedger({
+              target,
+              sideChannelChecked: proofMode !== "functional" && hasSecrets,
+              fpModel,
+            }),
+            calleeLedgerSink,
+          ),
           seal: null,
           ...(threadsReceipt !== null ? threadsReceipt : {}),
           ...(elfSymbolProvenance !== null ? { elf_symbol: elfSymbolProvenance } : {}),
@@ -4595,12 +5035,18 @@ function prepareProve(
       ...calleeArgs.map((arg) => ({
         targetOffset: 0,
         edgeKind: "call" as const,
-        calleeKey: calleeEvidence.length > 0 ? arg + "@" + computeQuerySetDigest(calleeEvidence) : arg,
+        calleeKey:
+          arg +
+          (calleeEvidence.length > 0 ? "@" + computeQuerySetDigest(calleeEvidence) : "") +
+          (calleeReceiptDigestsSink.length > 0 ? "#rcpt:" + calleeReceiptDigestsSink.join(",") : ""),
       })),
       ...calleeTailArgs.map((arg) => ({
         targetOffset: 0,
         edgeKind: "tail_jmp" as const,
-        calleeKey: calleeEvidence.length > 0 ? arg + "@" + computeQuerySetDigest(calleeEvidence) : arg,
+        calleeKey:
+          arg +
+          (calleeEvidence.length > 0 ? "@" + computeQuerySetDigest(calleeEvidence) : "") +
+          (calleeReceiptDigestsSink.length > 0 ? "#rcpt:" + calleeReceiptDigestsSink.join(",") : ""),
       })),
     ],
     vcSetSha256: emitted.vcSetSha256,
@@ -4686,11 +5132,14 @@ function prepareProve(
             side_channel: buildSideChannelReceipt("proved"),
             subject: proofSubject,
             path_coverage: pathCoverage,
-            assumption_ledger: buildProofAssumptionLedger({
-              target,
-              sideChannelChecked: proofMode !== "functional" && hasSecrets,
-              fpModel,
-            }),
+            assumption_ledger: mergeAssumptionLedgers(
+              buildProofAssumptionLedger({
+                target,
+                sideChannelChecked: proofMode !== "functional" && hasSecrets,
+                fpModel,
+              }),
+              calleeLedgerSink,
+            ),
             // Cache hits never mint a fresh evaluator seal; gate-grade proof credit requires
             // a live uncached replay (--no-cache --rlimit) or an already-sealed receipt.
             seal: null,
@@ -4722,11 +5171,14 @@ function prepareProve(
     lowering,
     irSchema,
     threadsReceipt,
-    assumptionLedger: buildProofAssumptionLedger({
-      target,
-      sideChannelChecked: proofMode !== "functional" && hasSecrets,
-      fpModel,
-    }),
+    assumptionLedger: mergeAssumptionLedgers(
+      buildProofAssumptionLedger({
+        target,
+        sideChannelChecked: proofMode !== "functional" && hasSecrets,
+        fpModel,
+      }),
+      calleeLedgerSink,
+    ),
     havocReplayBytes: threadsReceipt !== null && threadsReceipt.concurrency_model === "interference-havoc" ? routineBytes : null,
     havocReplayFuncIndex:
       threadsReceipt !== null && threadsReceipt.concurrency_model === "interference-havoc"

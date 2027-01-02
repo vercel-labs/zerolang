@@ -1,0 +1,1661 @@
+/**
+ * Positive and negative tests for:
+ *  1. General native `--callee` Hoare summaries on x86-64 and AArch64 (memory-writing with
+ *     `frame_outside` + `disjoint_pairs`, non-additive memory-reading, FP callees with
+ *     `--fp-model ieee` and fail-closed refusal under default `--fp-model refuse`).
+ *  2. Strictly bound receipt-based composition (`receipt:<target|func>:<receipt>:<spec>[:<hints>[:<contract>]]`)
+ *     matching exact `code_sha256`, target/ABI/contract/spec/hints digests, lowering/ir_schema
+ *     version fingerprint, solver policy, HMAC seal, conditional isolation, and propagated
+ *     `assumption_ledger`.
+ *  3. Raised transitive callee depth cap (32) with cycle checks on native and Wasm.
+ *  4. Wasm `--callee` extensions for `f32`/`f64`/`v128` (`vec4f`), multi-value returns,
+ *     and ranked recursive calls (`recursion_ranking`, Floyd 1967 / Hoare 1971).
+ *
+ * Supports `ZERO_BIN` so both Node 24 and compiled `dist/zero` (`scriptc --strict`) are tested.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+
+import { ROOT } from "../harness.ts";
+
+const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+const REQUIRE_Z3 = process.env["ZERO_REQUIRE_Z3"] === "1";
+
+function runZeroProve(args: string[], envOverrides?: Record<string, string>) {
+  const env = { ...process.env, ...(envOverrides ?? {}) };
+  const bin = process.env["ZERO_BIN"];
+  if (bin !== undefined && bin.length > 0) {
+    return spawnSync(resolve(ROOT, bin), ["prove", ...args], {
+      cwd: ROOT,
+      encoding: "utf8",
+      timeout: 60_000,
+      env,
+    });
+  }
+  return spawnSync(process.execPath, [join(ROOT, "src", "cli.ts"), "prove", ...args], {
+    cwd: ROOT,
+    encoding: "utf8",
+    timeout: 60_000,
+    env,
+  });
+}
+
+function uleb128(n: number): number[] {
+  const out: number[] = [];
+  let v = n >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+  return out;
+}
+
+function sleb128(n: number): number[] {
+  const out: number[] = [];
+  let v = n | 0;
+  let more = true;
+  while (more) {
+    let b = v & 0x7f;
+    v >>= 7;
+    if ((v === 0 && (b & 0x40) === 0) || (v === -1 && (b & 0x40) !== 0)) {
+      more = false;
+    } else {
+      b |= 0x80;
+    }
+    out.push(b);
+  }
+  return out;
+}
+
+function wasmSec(id: number, payload: number[]): number[] {
+  return [id, ...uleb128(payload.length), ...payload];
+}
+
+function wasmStr(s: string): number[] {
+  const bytes = Array.from(Buffer.from(s, "utf8"));
+  return [...uleb128(bytes.length), ...bytes];
+}
+
+const VT_I32 = 0x7f;
+const VT_F32 = 0x7d;
+const VT_V128 = 0x7b;
+
+type WasmFuncDef = {
+  params: number[];
+  results: number[];
+  exportName?: string;
+  locals?: { count: number; type: number }[];
+  body: number[];
+};
+
+function buildWasmModule(funcs: WasmFuncDef[], memPages: number = 1): Uint8Array {
+  const typeEntries: number[] = [];
+  const funcTypeIndices: number[] = [];
+  const exports: number[] = [];
+  let exportCount = 0;
+  const bodies: number[] = [];
+
+  for (let i = 0; i < funcs.length; i++) {
+    const f = funcs[i]!;
+    typeEntries.push(0x60, ...uleb128(f.params.length), ...f.params, ...uleb128(f.results.length), ...f.results);
+    funcTypeIndices.push(...uleb128(i));
+    if (f.exportName !== undefined) {
+      exports.push(...wasmStr(f.exportName), 0x00, ...uleb128(i));
+      exportCount += 1;
+    }
+    const locals = f.locals ?? [];
+    const localBytes: number[] = [...uleb128(locals.length)];
+    for (let j = 0; j < locals.length; j++) {
+      const ld = locals[j]!;
+      localBytes.push(...uleb128(ld.count), ld.type);
+    }
+    const fullBody = [...localBytes, ...f.body, 0x0b];
+    bodies.push(...uleb128(fullBody.length), ...fullBody);
+  }
+
+  const out: number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...wasmSec(1, [...uleb128(funcs.length), ...typeEntries]),
+    ...wasmSec(3, [...uleb128(funcs.length), ...funcTypeIndices]),
+    ...wasmSec(5, [1, 0x01, ...uleb128(memPages), ...uleb128(memPages)]),
+    ...wasmSec(7, [...uleb128(exportCount), ...exports]),
+    ...wasmSec(10, [...uleb128(funcs.length), ...bodies]),
+  ];
+  return new Uint8Array(out);
+}
+
+// ============================================================================
+// 1. General Native Hoare Callee Summaries (x86-64)
+// ============================================================================
+
+test("x86-64 Hoare callee: memory-writing callee with frame_outside & disjoint_pairs, plus negative tests", (t) => {
+  if (!HAS_Z3 && !REQUIRE_Z3) {
+    t.skip("z3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zl-hoare-x64-mem-"));
+  try {
+    // Callee: dst[0] = src[0] ^ 0x55; ret  (8 bytes: 0f b6 06 34 55 88 07 c3)
+    const calleeHex = join(dir, "write_xor.hex");
+    writeFileSync(calleeHex, "0f b6 06 34 55 88 07 c3\n", "utf8");
+
+    // Caller (8 bytes): call +3 (target=8); xor eax, eax; ret
+    const callerLinkedHex = join(dir, "caller.hex");
+    writeFileSync(
+      callerLinkedHex,
+      "e8 03 00 00 00 31 c0 c3 0f b6 06 34 55 88 07 c3\n",
+      "utf8",
+    );
+
+    // Negative caller (11 bytes): mov rdi, rsi; call +3 (target=11); xor eax, eax; ret  (aliases dst == src!)
+    const overlapLinkedHex = join(dir, "caller-overlap.hex");
+    writeFileSync(
+      overlapLinkedHex,
+      "48 89 f7 e8 03 00 00 00 31 c0 c3 0f b6 06 34 55 88 07 c3\n",
+      "utf8",
+    );
+
+    // Negative caller violating requires len >= 1 (10 bytes): xor edx, edx; call +3 (target=10); xor eax, eax; ret
+    const badReqLinkedHex = join(dir, "caller-badreq.hex");
+    writeFileSync(
+      badReqLinkedHex,
+      "31 d2 e8 03 00 00 00 31 c0 c3 0f b6 06 34 55 88 07 c3\n",
+      "utf8",
+    );
+
+    const calleeContract = join(dir, "write_xor.contract.json");
+    writeFileSync(
+      calleeContract,
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/write_xor",
+        version: "0.0.0",
+        target: "linux-x86_64",
+        isa_profile: "zerolang-func-v2",
+        verification_mode: "self_verified",
+        code_sha256: "sha256:" + "0".repeat(64),
+        code_bytes: 8,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [
+            { reg: "rdi", name: "dst", kind: "ptr", access: "write", regions: ["buf"], span_bytes: { op: "param", reg: "rdx" }, align: 1, nullable: false },
+            { reg: "rsi", name: "src", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "param", reg: "rdx" }, align: 1, nullable: false },
+            { reg: "rdx", name: "len", kind: "int", width: 64, signed: false, min: 1, max: 4096 },
+          ],
+          returns: [],
+          clobbers: ["rax", "flags"],
+          preserves: ["rbx", "rbp", "rcx", "rdi", "rsi", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rsp"],
+          stack_bytes: 0,
+          stack_align: 8,
+        },
+        memory: {
+          side_effect_class: "mem_write",
+          disjoint_pairs: [["rdi", "rsi"]],
+          writes_only_declared_params: true,
+        },
+        termination: { kind: "straight_line", max_iterations: null },
+      }),
+      "utf8",
+    );
+
+    const calleeSpec = join(dir, "write_xor.spec.json");
+    writeFileSync(
+      calleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        requires: [],
+        ensures: [
+          {
+            op: "frame_outside",
+            ptr: "dst",
+            off: { op: "lit", sort: "u64", v: 0 },
+            len: { op: "lit", sort: "u64", v: 1 },
+          },
+          {
+            op: "eq",
+            a: { op: "load_u8", mem: "post", ptr: "dst", off: { op: "lit", sort: "u64", v: 0 } },
+            b: {
+              op: "bitxor",
+              a: { op: "load_u8", mem: "pre", ptr: "src", off: { op: "lit", sort: "u64", v: 0 } },
+              b: { op: "lit", sort: "u8", v: 0x55 },
+            },
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    // Callee spec WITHOUT frame_outside (to verify memory outside dst[0] is properly havoced!)
+    const calleeNoFrameSpec = join(dir, "write_xor_noframe.spec.json");
+    writeFileSync(
+      calleeNoFrameSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        requires: [],
+        ensures: [
+          {
+            op: "eq",
+            a: { op: "load_u8", mem: "post", ptr: "dst", off: { op: "lit", sort: "u64", v: 0 } },
+            b: {
+              op: "bitxor",
+              a: { op: "load_u8", mem: "pre", ptr: "src", off: { op: "lit", sort: "u64", v: 0 } },
+              b: { op: "lit", sort: "u8", v: 0x55 },
+            },
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const callerSpec = join(dir, "caller.spec.json");
+    writeFileSync(
+      callerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [
+          { name: "dst", kind: "ptr", elem: "u8", access: "write", span_param: "len", nullable: false },
+          { name: "src", kind: "ptr", elem: "u8", access: "read", span_param: "len", nullable: false },
+          { name: "len", kind: "int", sort: "u64" },
+          { name: "other", kind: "ptr", elem: "u8", access: "read", fixed_span: 1, nullable: false },
+        ],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [
+          { op: "uge", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 1 } },
+          { op: "ule", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 4096 } },
+          {
+            op: "or",
+            args: [
+              { op: "ule", a: { op: "add", a: { op: "param", name: "dst" }, b: { op: "param", name: "len" } }, b: { op: "param", name: "src" } },
+              { op: "ule", a: { op: "add", a: { op: "param", name: "src" }, b: { op: "param", name: "len" } }, b: { op: "param", name: "dst" } },
+            ],
+          },
+          {
+            op: "or",
+            args: [
+              { op: "ule", a: { op: "add", a: { op: "param", name: "dst" }, b: { op: "param", name: "len" } }, b: { op: "param", name: "other" } },
+              { op: "ule", a: { op: "add", a: { op: "param", name: "other" }, b: { op: "lit", sort: "u64", v: 1 } }, b: { op: "param", name: "dst" } },
+            ],
+          },
+        ],
+        ensures: [
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 0 } },
+          {
+            op: "eq",
+            a: { op: "load_u8", mem: "post", ptr: "dst", off: { op: "lit", sort: "u64", v: 0 } },
+            b: {
+              op: "bitxor",
+              a: { op: "load_u8", mem: "pre", ptr: "src", off: { op: "lit", sort: "u64", v: 0 } },
+              b: { op: "lit", sort: "u8", v: 0x55 },
+            },
+          },
+          {
+            op: "eq",
+            a: { op: "load_u8", mem: "post", ptr: "other", off: { op: "lit", sort: "u64", v: 0 } },
+            b: { op: "load_u8", mem: "pre", ptr: "other", off: { op: "lit", sort: "u64", v: 0 } },
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    // Positive: memory-writing callee with frame_outside & disjoint_pairs proves!
+    const okRes = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", callerLinkedHex,
+      "--offset", "0",
+      "--length", "8",
+      "--spec", callerSpec,
+      "--callee", `8:${calleeHex}:${calleeSpec}::${calleeContract}`,
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(okRes.status, 0, okRes.stdout + okRes.stderr);
+    const okJson = JSON.parse(okRes.stdout) as { ok: boolean; verdict: string };
+    assert.equal(okJson.ok, true);
+    assert.equal(okJson.verdict, "PROVED");
+
+    // Negative 1: violating callee min bound (`len == 0`) is REFUTED!
+    const badReqRes = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", badReqLinkedHex,
+      "--offset", "0",
+      "--length", "10",
+      "--spec", callerSpec,
+      "--callee", `10:${calleeHex}:${calleeSpec}::${calleeContract}`,
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(badReqRes.status, 1, "caller violating callee requires/min bound must fail");
+    const badReqJson = JSON.parse(badReqRes.stdout) as { ok: boolean; verdict: string };
+    assert.equal(badReqJson.ok, false);
+    assert.equal(badReqJson.verdict, "REFUTED");
+
+    // Negative 2: overlapping dst == src violates callee disjoint_pairs -> REFUTED!
+    const overlapRes = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", overlapLinkedHex,
+      "--offset", "0",
+      "--length", "11",
+      "--spec", callerSpec,
+      "--callee", `11:${calleeHex}:${calleeSpec}::${calleeContract}`,
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(overlapRes.status, 1, "overlapping dst/src must fail callee disjoint_pairs");
+    const overlapJson = JSON.parse(overlapRes.stdout) as { ok: boolean; verdict: string };
+    assert.equal(overlapJson.ok, false);
+    assert.equal(overlapJson.verdict, "REFUTED");
+
+    // Negative 3: without frame_outside in callee ensures, caller cannot prove `other[0]` unchanged!
+    const noFrameRes = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", callerLinkedHex,
+      "--offset", "0",
+      "--length", "8",
+      "--spec", callerSpec,
+      "--callee", `8:${calleeHex}:${calleeNoFrameSpec}::${calleeContract}`,
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(noFrameRes.status, 1, "callee without frame_outside must havoc other[0]");
+    const noFrameJson = JSON.parse(noFrameRes.stdout) as { ok: boolean; verdict: string };
+    assert.equal(noFrameJson.ok, false);
+    assert.equal(noFrameJson.verdict, "REFUTED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("x86-64 Hoare callee: non-additive memory-reading callee & FP callee (ieee vs refuse)", (t) => {
+  if (!HAS_Z3 && !REQUIRE_Z3) {
+    t.skip("z3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zl-hoare-x64-fp-"));
+  try {
+    // Non-additive memory reader: movzx eax, byte ptr [rdi]; movzx ecx, byte ptr [rdi+1]; xor eax, ecx; ret
+    const readerHex = join(dir, "xor2.hex");
+    writeFileSync(readerHex, "0f b6 07 0f b6 4f 01 31 c8 c3\n", "utf8");
+    // Caller (8 bytes): call +3 (target=8); xor al, 0xff; ret
+    const readerCallerHex = join(dir, "xor2-caller.hex");
+    writeFileSync(readerCallerHex, "e8 03 00 00 00 34 ff c3 0f b6 07 0f b6 4f 01 31 c8 c3\n", "utf8");
+
+    const readerSpec = join(dir, "xor2.spec.json");
+    writeFileSync(
+      readerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len", nullable: false },
+          { name: "len", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "r", sort: "u8" }],
+        requires: [
+          { op: "uge", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 2 } },
+        ],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          {
+            op: "eq",
+            a: { op: "result", name: "r" },
+            b: {
+              op: "bitxor",
+              a: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: 0 } },
+              b: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: 1 } },
+            },
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const readerCallerSpec = join(dir, "xor2-caller.spec.json");
+    writeFileSync(
+      readerCallerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [
+          { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len", nullable: false },
+          { name: "len", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "r", sort: "u8" }],
+        requires: [
+          { op: "uge", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 2 } },
+        ],
+        ensures: [
+          {
+            op: "eq",
+            a: { op: "result", name: "r" },
+            b: {
+              op: "bitxor",
+              a: {
+                op: "bitxor",
+                a: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: 0 } },
+                b: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: 1 } },
+              },
+              b: { op: "lit", sort: "u8", v: 0xff },
+            },
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const rRes = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", readerCallerHex,
+      "--offset", "0",
+      "--length", "8",
+      "--spec", readerCallerSpec,
+      "--callee", `8:${readerHex}:${readerSpec}`,
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(rRes.status, 0, rRes.stdout + rRes.stderr);
+    assert.equal((JSON.parse(rRes.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // FP callee: addss xmm0, xmm1; ret (5 bytes: f3 0f 58 c1 c3)
+    const fpCalleeHex = join(dir, "fp_add.hex");
+    writeFileSync(fpCalleeHex, "f3 0f 58 c1 c3\n", "utf8");
+    // Caller (6 bytes): call +1 (target=6); ret
+    const fpCallerHex = join(dir, "fp_caller.hex");
+    writeFileSync(fpCallerHex, "e8 01 00 00 00 c3 f3 0f 58 c1 c3\n", "utf8");
+
+    const fpCalleeSpec = join(dir, "fp_add_callee.spec.json");
+    writeFileSync(
+      fpCalleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "a", kind: "float", sort: "f32" },
+          { name: "b", kind: "float", sort: "f32" },
+        ],
+        returns: [{ name: "r", sort: "f32" }],
+        requires: [
+          { op: "fp_is_finite", x: { op: "param", name: "a" } },
+          { op: "fp_is_finite", x: { op: "param", name: "b" } },
+        ],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          {
+            op: "fp_eq",
+            a: { op: "result", name: "r" },
+            b: { op: "fp_add", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const fpSpec = join(dir, "fp_add.spec.json");
+    writeFileSync(
+      fpSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [
+          { name: "a", kind: "float", sort: "f32" },
+          { name: "b", kind: "float", sort: "f32" },
+        ],
+        returns: [{ name: "r", sort: "f32" }],
+        requires: [
+          { op: "fp_is_finite", x: { op: "param", name: "a" } },
+          { op: "fp_is_finite", x: { op: "param", name: "b" } },
+        ],
+        ensures: [
+          {
+            op: "fp_eq",
+            a: { op: "result", name: "r" },
+            b: { op: "fp_add", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const fpOk = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", fpCallerHex,
+      "--offset", "0",
+      "--length", "6",
+      "--spec", fpSpec,
+      "--callee", `6:${fpCalleeHex}:${fpCalleeSpec}`,
+      "--fp-model", "ieee",
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(fpOk.status, 0, fpOk.stdout + fpOk.stderr);
+    assert.equal((JSON.parse(fpOk.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // Negative: non-FP caller calling FP callee under default `--fp-model refuse` must fail closed!
+    const nonFpCallerSpec = join(dir, "nonfp-caller.spec.json");
+    writeFileSync(
+      nonFpCallerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "x" } }],
+      }),
+      "utf8",
+    );
+    const fpRefused = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", fpCallerHex,
+      "--offset", "0",
+      "--length", "6",
+      "--spec", nonFpCallerSpec,
+      "--callee", `6:${fpCalleeHex}:${fpSpec}`,
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(fpRefused.status, 1, "FP callee must be refused under default --fp-model refuse");
+    assert.equal((JSON.parse(fpRefused.stdout) as { code: string }).code, "prove-fp-refused");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// 2. General Native Hoare Callee Summaries (AArch64)
+// ============================================================================
+
+test("AArch64 Hoare callee: memory-writing callee with frame_outside + FP callee", (t) => {
+  if (!HAS_Z3 && !REQUIRE_Z3) {
+    t.skip("z3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zl-hoare-arm64-"));
+  try {
+    // Callee (12 bytes): ldrb w9, [x1]; strb w9, [x0]; ret
+    const copyHex = join(dir, "copy1.hex");
+    writeFileSync(copyHex, "29 00 40 39 09 00 00 39 c0 03 5f d6\n", "utf8");
+
+    // Caller (24 bytes): sub sp, sp, #16; str x30, [sp]; bl +16 (target=24); ldr x30, [sp]; add sp, sp, #16; ret
+    const callerHex = join(dir, "caller.hex");
+    writeFileSync(
+      callerHex,
+      "ff 43 00 d1 fe 03 00 f9 04 00 00 94 fe 03 40 f9 ff 43 00 91 c0 03 5f d6 29 00 40 39 09 00 00 39 c0 03 5f d6\n",
+      "utf8",
+    );
+
+    const copyContract = join(dir, "copy1.contract.json");
+    writeFileSync(
+      copyContract,
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/arm64_copy1",
+        version: "0.0.0",
+        target: "linux-aarch64",
+        isa_profile: "zerolang-func-arm64-v2",
+        verification_mode: "self_verified",
+        code_sha256: "sha256:" + "0".repeat(64),
+        code_bytes: 12,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [
+            { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["buf"], span_bytes: { op: "param", reg: "x2" }, align: 1, nullable: false },
+            { reg: "x1", name: "src", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "param", reg: "x2" }, align: 1, nullable: false },
+            { reg: "x2", name: "len", kind: "int", width: 64, signed: false, min: 1, max: 4096 },
+          ],
+          returns: [],
+          clobbers: ["x9", "flags"],
+          preserves: [
+            "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x10", "x11", "x12", "x13", "x14",
+            "x15", "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27",
+            "x28", "x29", "x30", "sp",
+          ],
+          stack_bytes: 0,
+          stack_align: 16,
+        },
+        memory: {
+          side_effect_class: "mem_write",
+          disjoint_pairs: [["x0", "x1"]],
+          writes_only_declared_params: true,
+        },
+        termination: { kind: "straight_line", max_iterations: null },
+      }),
+      "utf8",
+    );
+
+    const copySpec = join(dir, "copy1.spec.json");
+    writeFileSync(
+      copySpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        requires: [],
+        ensures: [
+          {
+            op: "frame_outside",
+            ptr: "dst",
+            off: { op: "lit", sort: "u64", v: 0 },
+            len: { op: "lit", sort: "u64", v: 1 },
+          },
+          {
+            op: "eq",
+            a: { op: "load_u8", mem: "post", ptr: "dst", off: { op: "lit", sort: "u64", v: 0 } },
+            b: { op: "load_u8", mem: "pre", ptr: "src", off: { op: "lit", sort: "u64", v: 0 } },
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const callerSpec = join(dir, "caller.spec.json");
+    writeFileSync(
+      callerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [
+          { name: "dst", kind: "ptr", elem: "u8", access: "write", span_param: "len", nullable: false },
+          { name: "src", kind: "ptr", elem: "u8", access: "read", span_param: "len", nullable: false },
+          { name: "len", kind: "int", sort: "u64" },
+          { name: "other", kind: "ptr", elem: "u8", access: "read", fixed_span: 1, nullable: false },
+        ],
+        returns: [],
+        requires: [
+          { op: "uge", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 1 } },
+          { op: "ule", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 4096 } },
+          {
+            op: "or",
+            args: [
+              { op: "ule", a: { op: "add", a: { op: "param", name: "dst" }, b: { op: "param", name: "len" } }, b: { op: "param", name: "src" } },
+              { op: "ule", a: { op: "add", a: { op: "param", name: "src" }, b: { op: "param", name: "len" } }, b: { op: "param", name: "dst" } },
+            ],
+          },
+          {
+            op: "or",
+            args: [
+              { op: "ule", a: { op: "add", a: { op: "param", name: "dst" }, b: { op: "param", name: "len" } }, b: { op: "param", name: "other" } },
+              { op: "ule", a: { op: "add", a: { op: "param", name: "other" }, b: { op: "lit", sort: "u64", v: 1 } }, b: { op: "param", name: "dst" } },
+            ],
+          },
+        ],
+        ensures: [
+          {
+            op: "eq",
+            a: { op: "load_u8", mem: "post", ptr: "dst", off: { op: "lit", sort: "u64", v: 0 } },
+            b: { op: "load_u8", mem: "pre", ptr: "src", off: { op: "lit", sort: "u64", v: 0 } },
+          },
+          {
+            op: "eq",
+            a: { op: "load_u8", mem: "post", ptr: "other", off: { op: "lit", sort: "u64", v: 0 } },
+            b: { op: "load_u8", mem: "pre", ptr: "other", off: { op: "lit", sort: "u64", v: 0 } },
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const okArm = runZeroProve([
+      "--target", "linux-aarch64",
+      "--hex", callerHex,
+      "--offset", "0",
+      "--length", "24",
+      "--spec", callerSpec,
+      "--callee", `24:${copyHex}:${copySpec}::${copyContract}`,
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(okArm.status, 0, okArm.stdout + okArm.stderr);
+    assert.equal((JSON.parse(okArm.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // AArch64 FP callee: fadd s0, s0, s1; ret (8 bytes: 00 28 21 1e c0 03 5f d6)
+    const fpCalleeHex = join(dir, "fadd.hex");
+    writeFileSync(fpCalleeHex, "00 28 21 1e c0 03 5f d6\n", "utf8");
+    const fpCallerHex = join(dir, "fadd-caller.hex");
+    writeFileSync(
+      fpCallerHex,
+      "ff 43 00 d1 fe 03 00 f9 04 00 00 94 fe 03 40 f9 ff 43 00 91 c0 03 5f d6 00 28 21 1e c0 03 5f d6\n",
+      "utf8",
+    );
+    const fpCalleeSpec = join(dir, "fadd_callee.spec.json");
+    writeFileSync(
+      fpCalleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "a", kind: "float", sort: "f32" },
+          { name: "b", kind: "float", sort: "f32" },
+        ],
+        returns: [{ name: "r", sort: "f32" }],
+        requires: [
+          { op: "fp_is_finite", x: { op: "param", name: "a" } },
+          { op: "fp_is_finite", x: { op: "param", name: "b" } },
+        ],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          {
+            op: "fp_eq",
+            a: { op: "result", name: "r" },
+            b: { op: "fp_add", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const fpSpec = join(dir, "fadd.spec.json");
+    writeFileSync(
+      fpSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [
+          { name: "a", kind: "float", sort: "f32" },
+          { name: "b", kind: "float", sort: "f32" },
+        ],
+        returns: [{ name: "r", sort: "f32" }],
+        requires: [
+          { op: "fp_is_finite", x: { op: "param", name: "a" } },
+          { op: "fp_is_finite", x: { op: "param", name: "b" } },
+        ],
+        ensures: [
+          {
+            op: "fp_eq",
+            a: { op: "result", name: "r" },
+            b: { op: "fp_add", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const fpArmOk = runZeroProve([
+      "--target", "linux-aarch64",
+      "--hex", fpCallerHex,
+      "--offset", "0",
+      "--length", "24",
+      "--spec", fpSpec,
+      "--callee", `24:${fpCalleeHex}:${fpCalleeSpec}`,
+      "--fp-model", "ieee",
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(fpArmOk.status, 0, fpArmOk.stdout + fpArmOk.stderr);
+    assert.equal((JSON.parse(fpArmOk.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// 3. Strictly Bound Receipt-Based Composition (Native & Wasm)
+// ============================================================================
+
+test("receipt-based callee composition: strict seal, code_sha256, version, spec, solver policy, conditional isolation, and assumption_ledger propagation", (t) => {
+  if (!HAS_Z3 && !REQUIRE_Z3) {
+    t.skip("z3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zl-rcpt-comp-"));
+  const homeDir = join(dir, "home");
+  try {
+    // Native x86-64 callee: lea rax, [rdi+1]; ret (5 bytes)
+    const calleeHex = join(dir, "inc1.hex");
+    writeFileSync(calleeHex, "48 8d 47 01 c3\n", "utf8");
+    const calleeSpec = join(dir, "inc1.spec.json");
+    writeFileSync(
+      calleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 1 } } },
+        ],
+      }),
+      "utf8",
+    );
+
+    // Step 1: Prove callee standalone (NOT --smt-only!) to produce a sealed receipt.
+    const proveCallee = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", calleeHex,
+        "--spec", calleeSpec,
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      { HOME: homeDir },
+    );
+    assert.equal(proveCallee.status, 0, proveCallee.stdout + proveCallee.stderr);
+    const calleeReceipt = JSON.parse(proveCallee.stdout) as Record<string, unknown>;
+    assert.equal(calleeReceipt["verdict"], "PROVED");
+    assert.equal(typeof calleeReceipt["seal"], "string");
+    const receiptPath = join(dir, "inc1.receipt.json");
+    writeFileSync(receiptPath, proveCallee.stdout, "utf8");
+
+    // Caller (10 bytes): call +5 (target=10); lea rax, [rax+1]; ret; followed by callee bytes
+    const callerHex = join(dir, "inc2.hex");
+    writeFileSync(callerHex, "e8 05 00 00 00 48 8d 40 01 c3 48 8d 47 01 c3\n", "utf8");
+    const callerSpec = join(dir, "inc2.spec.json");
+    writeFileSync(
+      callerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 2 } } },
+        ],
+      }),
+      "utf8",
+    );
+
+    // Positive: compose callee using sealed receipt!
+    const okComp = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", callerHex,
+        "--offset", "0",
+        "--length", "10",
+        "--spec", callerSpec,
+        "--callee", `receipt:10:${receiptPath}:${calleeSpec}`,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      { HOME: homeDir },
+    );
+    assert.equal(okComp.status, 0, okComp.stdout + okComp.stderr);
+    const okCompJson = JSON.parse(okComp.stdout) as {
+      ok: boolean;
+      verdict: string;
+      assumption_ledger: { id: string }[];
+    };
+    assert.equal(okCompJson.ok, true);
+    assert.equal(okCompJson.verdict, "PROVED");
+    assert.ok(
+      okCompJson.assumption_ledger.some((e) => e.id === "speculation_unmodeled"),
+      "caller must preserve/propagate assumption_ledger entries",
+    );
+
+    // Negative 1: mutated callee byte in linked image -> prove-callee-bytes-mismatch!
+    const badCodeHex = join(dir, "inc2-mutated.hex");
+    writeFileSync(badCodeHex, "e8 05 00 00 00 48 8d 40 01 c3 48 8d 47 02 c3\n", "utf8");
+    const mutRes = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", badCodeHex,
+        "--offset", "0",
+        "--length", "10",
+        "--spec", callerSpec,
+        "--callee", `receipt:10:${receiptPath}:${calleeSpec}`,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      { HOME: homeDir },
+    );
+    assert.equal(mutRes.status, 1);
+    assert.equal((JSON.parse(mutRes.stdout) as { code: string }).code, "prove-callee-bytes-mismatch");
+
+    // Negative 2: tampered HMAC seal -> prove-callee-receipt-bad-seal!
+    const origSeal = calleeReceipt["seal"] as string;
+    const flippedHex = origSeal.endsWith("0") ? "1" : "0";
+    const badSealPath = join(dir, "inc1-badseal.receipt.json");
+    writeFileSync(
+      badSealPath,
+      JSON.stringify({ ...calleeReceipt, seal: origSeal.slice(0, -1) + flippedHex }),
+      "utf8",
+    );
+    const badSealRes = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", callerHex,
+        "--offset", "0",
+        "--length", "10",
+        "--spec", callerSpec,
+        "--callee", `receipt:10:${badSealPath}:${calleeSpec}`,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      { HOME: homeDir },
+    );
+    assert.equal(badSealRes.status, 1);
+    assert.equal((JSON.parse(badSealRes.stdout) as { code: string }).code, "prove-callee-receipt-bad-seal");
+
+    // Negative 3: tampered lowering/version fingerprint -> prove-callee-receipt-version-mismatch!
+    const badVerPath = join(dir, "inc1-badver.receipt.json");
+    writeFileSync(
+      badVerPath,
+      JSON.stringify({ ...calleeReceipt, lowering: "x64-ir-v0" }),
+      "utf8",
+    );
+    const badVerRes = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", callerHex,
+        "--offset", "0",
+        "--length", "10",
+        "--spec", callerSpec,
+        "--callee", `receipt:10:${badVerPath}:${calleeSpec}`,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      { HOME: homeDir },
+    );
+    assert.equal(badVerRes.status, 1);
+    assert.equal((JSON.parse(badVerRes.stdout) as { code: string }).code, "prove-callee-receipt-version-mismatch");
+
+    // Negative 4: mismatched spec_sha256 -> prove-callee-receipt-mismatch!
+    const badSpecRes = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", callerHex,
+        "--offset", "0",
+        "--length", "10",
+        "--spec", callerSpec,
+        "--callee", `receipt:10:${receiptPath}:${callerSpec}`,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      { HOME: homeDir },
+    );
+    assert.equal(badSpecRes.status, 1);
+    assert.equal((JSON.parse(badSpecRes.stdout) as { code: string }).code, "prove-callee-receipt-mismatch");
+
+    // Negative 5: solver policy mismatch (--require-trusted-solver on unpinned receipt)!
+    const badPolicyRes = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", callerHex,
+        "--offset", "0",
+        "--length", "10",
+        "--spec", callerSpec,
+        "--callee", `receipt:10:${receiptPath}:${calleeSpec}`,
+        "--require-trusted-solver",
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      { HOME: homeDir },
+    );
+    assert.equal(badPolicyRes.status, 1);
+
+    // Negative 6: self-recursion via receipt (target 0 -> callerStart) must be refused!
+    const selfRcptRes = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", callerHex,
+        "--offset", "0",
+        "--length", "10",
+        "--spec", callerSpec,
+        "--callee", `receipt:0:${receiptPath}:${calleeSpec}`,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      { HOME: homeDir },
+    );
+    assert.equal(selfRcptRes.status, 1);
+    assert.equal((JSON.parse(selfRcptRes.stdout) as { code: string }).code, "prove-unverified-callee");
+
+    // Negative 7: CONDITIONAL_PROVED Wasm callee receipt refused inside unconditional caller!
+    // Build Wasm module: func 0 = leaf (x + 1), func 1 = mid (call 0 + 1), func 2 = top (call 1 + 1)
+    const wasmMod = buildWasmModule([
+      { params: [VT_I32], results: [VT_I32], exportName: "f0", body: [0x20, 0x00, 0x41, 0x01, 0x6a] },
+      { params: [VT_I32], results: [VT_I32], exportName: "f1", body: [0x20, 0x00, 0x10, 0x00, 0x41, 0x01, 0x6a] },
+      { params: [VT_I32], results: [VT_I32], exportName: "f2", body: [0x20, 0x00, 0x10, 0x01, 0x41, 0x01, 0x6a] },
+    ]);
+    const wasmPath = join(dir, "cond.wasm");
+    writeFileSync(wasmPath, wasmMod);
+    const makeWasmAddSpec = (k: number) =>
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: k } } },
+        ],
+      });
+    const ws0 = join(dir, "w0.spec.json");
+    const ws1 = join(dir, "w1.spec.json");
+    const ws2 = join(dir, "w2.spec.json");
+    writeFileSync(ws0, makeWasmAddSpec(1), "utf8");
+    writeFileSync(ws1, makeWasmAddSpec(2), "utf8");
+    writeFileSync(ws2, makeWasmAddSpec(3), "utf8");
+
+    // Prove f0 unconditionally into a sealed receipt and compose into f1 via `receipt:` (Positive Wasm receipt!)
+    const wf0Res = runZeroProve(
+      ["--target", "wasm32", "--wasm", wasmPath, "--func", "f0", "--spec", ws0, "--solver", "z3", "--no-cache"],
+      { HOME: homeDir },
+    );
+    assert.equal(wf0Res.status, 0, wf0Res.stdout + wf0Res.stderr);
+    const wf0Rcpt = join(dir, "wf0.receipt.json");
+    writeFileSync(wf0Rcpt, wf0Res.stdout, "utf8");
+
+    const wf1Ok = runZeroProve(
+      [
+        "--target", "wasm32",
+        "--wasm", wasmPath,
+        "--func", "f1",
+        "--spec", ws1,
+        "--callee", `receipt:f0:${wf0Rcpt}:${ws0}`,
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      { HOME: homeDir },
+    );
+    assert.equal(wf1Ok.status, 0, wf1Ok.stdout + wf1Ok.stderr);
+    assert.equal((JSON.parse(wf1Ok.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // Now prove f1 CONDITIONALLY via `assume:f0` -> CONDITIONAL_PROVED sealed receipt
+    const wf1Cond = runZeroProve(
+      [
+        "--target", "wasm32",
+        "--wasm", wasmPath,
+        "--func", "f1",
+        "--spec", ws1,
+        "--callee", `assume:f0:${ws0}`,
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      { HOME: homeDir },
+    );
+    assert.equal(wf1Cond.status, 0, wf1Cond.stdout + wf1Cond.stderr);
+    assert.equal((JSON.parse(wf1Cond.stdout) as { verdict: string }).verdict, "CONDITIONAL_PROVED");
+    const wf1CondRcpt = join(dir, "wf1-cond.receipt.json");
+    writeFileSync(wf1CondRcpt, wf1Cond.stdout, "utf8");
+
+    // Unconditional f2 trying to reuse CONDITIONAL_PROVED receipt of f1 MUST be refused!
+    const wf2Refused = runZeroProve(
+      [
+        "--target", "wasm32",
+        "--wasm", wasmPath,
+        "--func", "f2",
+        "--spec", ws2,
+        "--callee", `receipt:f1:${wf1CondRcpt}:${ws1}`,
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      { HOME: homeDir },
+    );
+    assert.equal(wf2Refused.status, 1, "CONDITIONAL_PROVED callee receipt must be refused inside unconditional caller");
+    assert.equal((JSON.parse(wf2Refused.stdout) as { code: string }).code, "prove-conditional-callee-refused");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// 4. Raised Transitive Callee Depth Cap (32) + Cycle Detection
+// ============================================================================
+
+test("transitive callee nesting depth > 4 succeeds (depth 6 native x86-64 & Wasm) and cycles / depth > 32 fail closed", (t) => {
+  if (!HAS_Z3 && !REQUIRE_Z3) {
+    t.skip("z3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zl-depth-"));
+  try {
+    // Native x86-64 6-deep chain: f0 -> f1 -> f2 -> f3 -> f4 -> f5 -> f6 (nested chain depth = 5 > old cap 4!)
+    // Each non-leaf (10 bytes): call +5; lea rax, [rax+1]; ret  (e8 05 00 00 00 48 8d 40 01 c3)
+    // Leaf f6 (5 bytes): lea rax, [rdi+1]; ret  (48 8d 47 01 c3)
+    const levels = 7; // f0..f6
+    const hexParts: string[] = [];
+    const hexPaths: string[] = [];
+    const specPaths: string[] = [];
+    for (let i = 0; i < levels; i++) {
+      const isLeaf = i === levels - 1;
+      const bodyHex = isLeaf ? "48 8d 47 01 c3" : "e8 05 00 00 00 48 8d 40 01 c3";
+      hexParts.push(bodyHex);
+      const hp = join(dir, `f${String(i)}.hex`);
+      writeFileSync(hp, bodyHex + "\n", "utf8");
+      hexPaths.push(hp);
+      const sp = join(dir, `f${String(i)}.spec.json`);
+      const delta = levels - i;
+      writeFileSync(
+        sp,
+        JSON.stringify({
+          schema: "zerolang-spec-v1",
+          stack_bytes: isLeaf ? 0 : 160 * (levels - i),
+          params: [{ name: "x", kind: "int", sort: "u64" }],
+          returns: [{ name: "r", sort: "u64" }],
+          requires: [],
+          ensures: [
+            { op: "mem_unchanged_all" },
+            { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: delta } } },
+          ],
+        }),
+        "utf8",
+      );
+      specPaths.push(sp);
+    }
+    const linkedHex = join(dir, "chain.hex");
+    writeFileSync(linkedHex, hexParts.join(" ") + "\n", "utf8");
+    // Build nested pipe chain from f1..f6 (depth 0..5, exceeding old cap of 4!)
+    const chainArgs: string[] = [];
+    for (let i = 1; i < levels; i++) {
+      chainArgs.push(`10:${hexPaths[i]}:${specPaths[i]}`);
+    }
+    const deepRes = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", linkedHex,
+      "--offset", "0",
+      "--length", "10",
+      "--spec", specPaths[0]!,
+      "--callee", chainArgs.join("|"),
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(deepRes.status, 0, deepRes.stdout + deepRes.stderr);
+    assert.equal((JSON.parse(deepRes.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // Negative: native cycle (f0 -> f1 -> f0 at target -10) must fail closed!
+    const cycleRes = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", linkedHex,
+      "--offset", "0",
+      "--length", "10",
+      "--spec", specPaths[0]!,
+      "--callee", `10:${hexPaths[1]}:${specPaths[1]}|-10:${hexPaths[0]}:${specPaths[0]}`,
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(cycleRes.status, 1, "native recursion cycle must be refused");
+    assert.equal((JSON.parse(cycleRes.stdout) as { code: string }).code, "prove-unverified-callee");
+
+    // Negative: Wasm chain exceeding max depth 32 (34 segments -> depth 33) must fail closed!
+    const wasmFuncs: WasmFuncDef[] = [];
+    const wSpecs: string[] = [];
+    for (let i = 0; i < 35; i++) {
+      wasmFuncs.push({
+        params: [VT_I32],
+        results: [VT_I32],
+        exportName: `w${String(i)}`,
+        body: i === 34 ? [0x20, 0x00, 0x41, 0x01, 0x6a] : [0x20, 0x00, 0x10, ...uleb128(i + 1), 0x41, 0x01, 0x6a],
+      });
+      const wp = join(dir, `w${String(i)}.spec.json`);
+      writeFileSync(
+        wp,
+        JSON.stringify({
+          schema: "zerolang-spec-v1",
+          params: [{ name: "x", kind: "int", sort: "u32" }],
+          returns: [{ name: "r", sort: "u32" }],
+          requires: [],
+          ensures: [
+            { op: "mem_unchanged_all" },
+            { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 35 - i } } },
+          ],
+        }),
+        "utf8",
+      );
+      wSpecs.push(wp);
+    }
+    const deepWasm = join(dir, "deep.wasm");
+    writeFileSync(deepWasm, buildWasmModule(wasmFuncs));
+    const tooDeepChain: string[] = [];
+    for (let i = 1; i <= 34; i++) {
+      tooDeepChain.push(`w${String(i)}:${wSpecs[i]}`);
+    }
+    const over32 = runZeroProve([
+      "--target", "wasm32",
+      "--wasm", deepWasm,
+      "--func", "w0",
+      "--spec", wSpecs[0]!,
+      "--callee", tooDeepChain.join("|"),
+      "--solver", "none",
+      "--no-cache",
+    ]);
+    assert.equal(over32.status, 1, "nesting depth > 32 must fail closed");
+    assert.match(over32.stdout, /exceeded max depth 32/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// 5. Wasm `--callee`: f32/f64, v128 (vec4f), Multi-Value, and Ranked Recursion
+// ============================================================================
+
+test("Wasm --callee: f32, v128 (vec4f), and multi-value callees with negative controls", (t) => {
+  if (!HAS_Z3 && !REQUIRE_Z3) {
+    t.skip("z3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zl-wasm-ext-"));
+  try {
+    // Module A: f32 callee + caller
+    // func 0 (fadd): (param f32 f32) (result f32) -> local.get 0; local.get 1; f32.add (0x92)
+    // func 1 (caller_fadd): (param f32 f32) (result f32) -> local.get 0; local.get 1; call 0
+    const modFp = buildWasmModule([
+      { params: [VT_F32, VT_F32], results: [VT_F32], exportName: "fadd", body: [0x20, 0x00, 0x20, 0x01, 0x92] },
+      { params: [VT_F32, VT_F32], results: [VT_F32], exportName: "caller_fadd", body: [0x20, 0x00, 0x20, 0x01, 0x10, 0x00] },
+    ]);
+    const fpWasm = join(dir, "fp.wasm");
+    writeFileSync(fpWasm, modFp);
+    const fpSpec = join(dir, "fadd.spec.json");
+    writeFileSync(
+      fpSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "a", kind: "float", sort: "f32" },
+          { name: "b", kind: "float", sort: "f32" },
+        ],
+        returns: [{ name: "r", sort: "f32" }],
+        requires: [
+          { op: "fp_is_finite", x: { op: "param", name: "a" } },
+          { op: "fp_is_finite", x: { op: "param", name: "b" } },
+        ],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_add", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
+        ],
+      }),
+      "utf8",
+    );
+
+    const fpOk = runZeroProve([
+      "--target", "wasm32",
+      "--wasm", fpWasm,
+      "--func", "caller_fadd",
+      "--spec", fpSpec,
+      "--callee", `fadd:${fpSpec}`,
+      "--fp-model", "ieee",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(fpOk.status, 0, fpOk.stdout + fpOk.stderr);
+    assert.equal((JSON.parse(fpOk.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // Negative: explicit `--fp-model refuse` must refuse f32 callee!
+    const fpRef = runZeroProve([
+      "--target", "wasm32",
+      "--wasm", fpWasm,
+      "--func", "caller_fadd",
+      "--spec", fpSpec,
+      "--callee", `fadd:${fpSpec}`,
+      "--fp-model", "refuse",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(fpRef.status, 1, "f32 callee must fail under --fp-model refuse");
+
+    // Module B: v128 (`vec4f`) callee + caller
+    // func 0 (vadd): (param v128 v128) (result v128) -> local.get 0; local.get 1; v128.xor (0xfd 0x51)
+    // Simpler: func 0 (vid): (param v128) (result v128) -> local.get 0
+    // func 1 (caller_vid): (param v128) (result v128) -> local.get 0; call 0
+    const modV128 = buildWasmModule([
+      { params: [VT_V128], results: [VT_V128], exportName: "vid", body: [0x20, 0x00] },
+      { params: [VT_V128], results: [VT_V128], exportName: "caller_vid", body: [0x20, 0x00, 0x10, 0x00] },
+    ]);
+    const v128Wasm = join(dir, "v128.wasm");
+    writeFileSync(v128Wasm, modV128);
+    const v128Spec = join(dir, "vid.spec.json");
+    writeFileSync(
+      v128Spec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "v", kind: "float", sort: "vec4f" }],
+        returns: [{ name: "r", sort: "vec4f" }],
+        requires: [],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "v" } },
+        ],
+      }),
+      "utf8",
+    );
+    const v128Ok = runZeroProve([
+      "--target", "wasm32",
+      "--wasm", v128Wasm,
+      "--func", "caller_vid",
+      "--spec", v128Spec,
+      "--callee", `vid:${v128Spec}`,
+      "--fp-model", "ieee",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(v128Ok.status, 0, v128Ok.stdout + v128Ok.stderr);
+    assert.equal((JSON.parse(v128Ok.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // Negative v128: claiming lane 0 == lane 1 when caller just passes v through must be REFUTED!
+    const v128BadSpec = join(dir, "vid-bad.spec.json");
+    writeFileSync(
+      v128BadSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "v", kind: "float", sort: "vec4f" }],
+        returns: [{ name: "r", sort: "vec4f" }],
+        requires: [],
+        ensures: [
+          {
+            op: "fp_bit_eq",
+            a: { op: "vec4f_lane", x: { op: "result", name: "r" }, lane: 0 },
+            b: { op: "vec4f_lane", x: { op: "param", name: "v" }, lane: 1 },
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const v128Bad = runZeroProve([
+      "--target", "wasm32",
+      "--wasm", v128Wasm,
+      "--func", "caller_vid",
+      "--spec", v128BadSpec,
+      "--callee", `vid:${v128Spec}`,
+      "--fp-model", "ieee",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(v128Bad.status, 1, "unsound vec4f_lane claim must be refuted");
+    assert.equal((JSON.parse(v128Bad.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // Module C: Multi-value callee `(param i32 i32) (result i32 i32)` returning (a+b, a-b)
+    // func 0 (sum_diff): local.get 0; local.get 1; i32.add; local.get 0; local.get 1; i32.sub
+    // func 1 (caller_mv): local.get 0; local.get 1; call 0; i32.add  -> (a+b) + (a-b) = 2*a!
+    const modMv = buildWasmModule([
+      { params: [VT_I32, VT_I32], results: [VT_I32, VT_I32], exportName: "sum_diff", body: [0x20, 0x00, 0x20, 0x01, 0x6a, 0x20, 0x00, 0x20, 0x01, 0x6b] },
+      { params: [VT_I32, VT_I32], results: [VT_I32], exportName: "caller_mv", body: [0x20, 0x00, 0x20, 0x01, 0x10, 0x00, 0x6a] },
+    ]);
+    const mvWasm = join(dir, "mv.wasm");
+    writeFileSync(mvWasm, modMv);
+    const mvCalleeSpec = join(dir, "sum_diff.spec.json");
+    writeFileSync(
+      mvCalleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "a", kind: "int", sort: "u32" },
+          { name: "b", kind: "int", sort: "u32" },
+        ],
+        returns: [
+          { name: "s", sort: "u32" },
+          { name: "d", sort: "u32" },
+        ],
+        requires: [],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "s" }, b: { op: "add", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
+          { op: "eq", a: { op: "result", name: "d" }, b: { op: "sub", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
+        ],
+      }),
+      "utf8",
+    );
+    const mvCallerSpec = join(dir, "caller_mv.spec.json");
+    writeFileSync(
+      mvCallerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "a", kind: "int", sort: "u32" },
+          { name: "b", kind: "int", sort: "u32" },
+        ],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [],
+        ensures: [
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "a" }, b: { op: "param", name: "a" } } },
+        ],
+      }),
+      "utf8",
+    );
+    const mvOk = runZeroProve([
+      "--target", "wasm32",
+      "--wasm", mvWasm,
+      "--func", "caller_mv",
+      "--spec", mvCallerSpec,
+      "--callee", `sum_diff:${mvCalleeSpec}`,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(mvOk.status, 0, mvOk.stdout + mvOk.stderr);
+    assert.equal((JSON.parse(mvOk.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // Negative multi-value: wrong postcondition claiming 2*b instead of 2*a -> REFUTED!
+    const mvBadSpec = join(dir, "caller_mv_bad.spec.json");
+    writeFileSync(
+      mvBadSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "a", kind: "int", sort: "u32" },
+          { name: "b", kind: "int", sort: "u32" },
+        ],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [],
+        ensures: [
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "b" }, b: { op: "param", name: "b" } } },
+        ],
+      }),
+      "utf8",
+    );
+    const mvBad = runZeroProve([
+      "--target", "wasm32",
+      "--wasm", mvWasm,
+      "--func", "caller_mv",
+      "--spec", mvBadSpec,
+      "--callee", `sum_diff:${mvCalleeSpec}`,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(mvBad.status, 1, "wrong multi-value claim must be refuted");
+    assert.equal((JSON.parse(mvBad.stdout) as { verdict: string }).verdict, "REFUTED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Wasm ranked recursive calls: sound sum_to(n) proves & composes; unranked, non-decreasing, missing-base-case, and assume-self fail closed", (t) => {
+  if (!HAS_Z3 && !REQUIRE_Z3) {
+    t.skip("z3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zl-wasm-rec-"));
+  try {
+    // func 0 (sum_to): if (n == 0) return 0; else return n + sum_to(n - 1)
+    //   local.get 0; i32.eqz (0x45); if (0x04) i32 (0x7f) i32.const 0 (0x41 0x00)
+    //   else (0x05) local.get 0; local.get 0; i32.const 1; i32.sub (0x6b); call 0 (0x10 0x00); i32.add (0x6a)
+    //   end (0x0b)
+    // func 1 (caller_sum): local.get 0; call 0
+    // func 2 (non_dec): if (n == 0) return 0; else return sum_to_self(n)  (calls func 2 with SAME n -> rank does not decrease!)
+    // func 3 (no_base): return n + no_base(n - 1)  (missing base case -> at n=0 wraps to 0xffffffff > 0!)
+    const modRec = buildWasmModule([
+      {
+        params: [VT_I32],
+        results: [VT_I32],
+        exportName: "sum_to",
+        body: [
+          0x20, 0x00, 0x45,
+          0x04, VT_I32,
+          0x41, 0x00,
+          0x05,
+          0x20, 0x00, 0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00, 0x6a,
+          0x0b,
+        ],
+      },
+      {
+        params: [VT_I32],
+        results: [VT_I32],
+        exportName: "caller_sum",
+        body: [0x20, 0x00, 0x10, 0x00],
+      },
+      {
+        params: [VT_I32],
+        results: [VT_I32],
+        exportName: "non_dec",
+        body: [
+          0x20, 0x00, 0x45,
+          0x04, VT_I32,
+          0x41, 0x00,
+          0x05,
+          0x20, 0x00, 0x10, 0x02,
+          0x0b,
+        ],
+      },
+      {
+        params: [VT_I32],
+        results: [VT_I32],
+        exportName: "no_base",
+        body: [0x20, 0x00, 0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x03, 0x6a],
+      },
+    ]);
+    const recWasm = join(dir, "rec.wasm");
+    writeFileSync(recWasm, modRec);
+
+    const sumSpec = join(dir, "sum_to.spec.json");
+    writeFileSync(
+      sumSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "n", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [
+          { op: "ule", a: { op: "param", name: "n" }, b: { op: "lit", sort: "u32", v: 1000 } },
+        ],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          {
+            op: "eq",
+            a: { op: "result", name: "r" },
+            b: {
+              op: "udiv",
+              a: {
+                op: "mul",
+                a: { op: "param", name: "n" },
+                b: { op: "add", a: { op: "param", name: "n" }, b: { op: "lit", sort: "u32", v: 1 } },
+              },
+              b: { op: "lit", sort: "u32", v: 2 },
+            },
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const sumHints = join(dir, "sum_to.hints.json");
+    writeFileSync(
+      sumHints,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "wasm32",
+        recursion_ranking: { op: "param", name: "n" },
+      }),
+      "utf8",
+    );
+
+    // Positive 1: ranked self-recursive `sum_to` proves directly!
+    const recOk = runZeroProve([
+      "--target", "wasm32",
+      "--wasm", recWasm,
+      "--func", "sum_to",
+      "--spec", sumSpec,
+      "--hints", sumHints,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(recOk.status, 0, recOk.stdout + recOk.stderr);
+    assert.equal((JSON.parse(recOk.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // Positive 2: caller composing the proved ranked-recursive `sum_to` via `--callee` proves!
+    const callerOk = runZeroProve([
+      "--target", "wasm32",
+      "--wasm", recWasm,
+      "--func", "caller_sum",
+      "--spec", sumSpec,
+      "--callee", `sum_to:${sumSpec}:${sumHints}`,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(callerOk.status, 0, callerOk.stdout + callerOk.stderr);
+    assert.equal((JSON.parse(callerOk.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // Negative 1: unranked recursive call (no recursion_ranking) is REFUSED fail-closed!
+    const unranked = runZeroProve([
+      "--target", "wasm32",
+      "--wasm", recWasm,
+      "--func", "sum_to",
+      "--spec", sumSpec,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(unranked.status, 1, "unranked self-recursion must be refused");
+    assert.equal((JSON.parse(unranked.stdout) as { code: string }).code, "prove-unmodeled-insn");
+
+    // Negative 2: non-decreasing recursive call (`non_dec(n)` calls `non_dec(n)`) is REFUTED!
+    const nonDecSpec = join(dir, "non_dec.spec.json");
+    writeFileSync(
+      nonDecSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "n", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 0 } }],
+      }),
+      "utf8",
+    );
+    const nonDecRes = runZeroProve([
+      "--target", "wasm32",
+      "--wasm", recWasm,
+      "--func", "non_dec",
+      "--spec", nonDecSpec,
+      "--hints", sumHints,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(nonDecRes.status, 1, "non-decreasing recursion rank must be refuted");
+    assert.equal((JSON.parse(nonDecRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // Negative 3: missing base case (`no_base(0)` calls `no_base(0xffffffff)`) is REFUTED!
+    const noBaseRes = runZeroProve([
+      "--target", "wasm32",
+      "--wasm", recWasm,
+      "--func", "no_base",
+      "--spec", sumSpec,
+      "--hints", sumHints,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(noBaseRes.status, 1, "missing base case must be refuted by rank underflow");
+    assert.equal((JSON.parse(noBaseRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // Negative 4: bootstrapping self-recursion from `assume:` must be refused!
+    const assumeSelf = runZeroProve([
+      "--target", "wasm32",
+      "--wasm", recWasm,
+      "--func", "sum_to",
+      "--spec", sumSpec,
+      "--callee", `assume:sum_to:${sumSpec}`,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(assumeSelf.status, 1, "assume: self-callee must be refused");
+    assert.equal((JSON.parse(assumeSelf.stdout) as { code: string }).code, "prove-unverified-callee");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

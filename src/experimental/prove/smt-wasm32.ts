@@ -718,6 +718,30 @@ function packLanes(lanes: readonly string[]): string {
   return acc;
 }
 
+/** Materializes any `v128` StackVal (eager 128-bit BV or lazy lane arrays) into a 128-bit SMT BV expression. */
+function v128BvExpr(v: StackVal): string {
+  if (v.expr.length > 0) return v.expr;
+  if (v.lanes32 !== undefined && v.lanes32.length === 4) {
+    return (
+      "(concat " +
+      (v.lanes32[3] as string) +
+      " (concat " +
+      (v.lanes32[2] as string) +
+      " (concat " +
+      (v.lanes32[1] as string) +
+      " " +
+      (v.lanes32[0] as string) +
+      ")))"
+    );
+  }
+  if (v.lanes16 !== undefined && v.lanes16.length === 8) {
+    let acc = v.lanes16[7] as string;
+    for (let i = 6; i >= 0; i--) acc = "(concat " + acc + " " + (v.lanes16[i] as string) + ")";
+    return acc;
+  }
+  return packLanes(lanesOf(v));
+}
+
 function loadLanesN(
   mem: string,
   base: string,
@@ -2829,7 +2853,15 @@ function stepWasmInsn(
           message: `call ${String(targetIdx)} arg ${String(ai)} type mismatch: expected ${summary.paramTypes[ai] as string}, got ${popped.type}`,
         };
       }
-      args[ai] = popped;
+      if (popped.type === "v128" && popped.expr.length === 0) {
+        const packed = shareBySort(s, "(_ BitVec 128)", v128BvExpr(popped), prefix);
+        if (packed === null) {
+          return { ok: false, code: "prove-term-budget", message: `term budget exceeded materializing v128 arg ${String(ai)} for call ${String(targetIdx)}` };
+        }
+        args[ai] = { ...popped, expr: packed };
+      } else {
+        args[ai] = popped;
+      }
     }
     const preCallMem = s.mem;
     const callSeq = s.nextFillId;
@@ -2967,6 +2999,26 @@ function stepWasmInsn(
       }
       preCallReqs.push(req);
     }
+    // Ranked self-recursion (Floyd 1967 / Hoare 1971): prove strict well-founded BV decrease
+    // `calleeRank < callerEntryRank` on unsigned 64-bit bitvectors before assuming recursive ensures.
+    if (
+      summary.recursiveRanking !== undefined &&
+      summary.recursiveRanking !== null &&
+      summary.callerEntryRankSym !== undefined &&
+      summary.callerEntryRankSym !== null
+    ) {
+      const rawCalleeRank = lowerWasmExpr(summary.recursiveRanking, callCtx);
+      if (rawCalleeRank === null) {
+        return { ok: false, code: "prove-lower-error", message: `cannot lower recursive ranking for call ${String(targetIdx)}` };
+      }
+      const rankSort = exprSort(summary.recursiveRanking, summary.spec);
+      const calleeRank64 = coerceBv(rawCalleeRank, sortWidth(rankSort), 64);
+      const decObl = "(bvult " + calleeRank64 + " " + summary.callerEntryRankSym + ")";
+      if (!chargeWasmChars(s.termBudget, decObl.length)) {
+        return { ok: false, code: "prove-term-budget", message: `term budget exceeded lowering recursive ranking for call ${String(targetIdx)}` };
+      }
+      preCallReqs.push(decObl);
+    }
     const allPreReqs = callPreObls.concat(preCallReqs);
     if (allPreReqs.length > 0) {
       if (s.callPrecondChecks === undefined) s.callPrecondChecks = [];
@@ -2979,7 +3031,7 @@ function stepWasmInsn(
       });
     }
 
-    // Determine memory effect & allocate return value symbol
+    // Determine memory effect & allocate return value symbol(s) (supporting 0, 1, or multi-value results)
     let calleePreservesMem = false;
     for (let i = 0; i < summary.spec.ensures.length; i++) {
       if ((summary.spec.ensures[i] as SpecExpr).op === "mem_unchanged_all") {
@@ -2999,20 +3051,21 @@ function stepWasmInsn(
       calleeFrameState.mem = postMemSym;
     }
 
-    let retVal: StackVal | null = null;
-    if (summary.resultTypes.length === 1) {
-      const rt = summary.resultTypes[0] as "i32" | "i64";
-      const retSym = callTag + "_ret";
+    const retVals: StackVal[] = [];
+    for (let ri = 0; ri < summary.resultTypes.length; ri++) {
+      const rt = summary.resultTypes[ri] as WasmSymType;
+      const retSym = summary.resultTypes.length === 1 ? callTag + "_ret" : callTag + "_ret" + String(ri);
       const retDecl = "(declare-const " + retSym + " " + smtSortOfWasm(rt) + ")";
       if (!chargeWasmChars(s.termBudget, retDecl.length)) {
-        return { ok: false, code: "prove-term-budget", message: `term budget exceeded declaring callee ${String(targetIdx)} return` };
+        return { ok: false, code: "prove-term-budget", message: `term budget exceeded declaring callee ${String(targetIdx)} return ${String(ri)}` };
       }
       s.extraDecls.push(retDecl);
-      retVal = { type: rt, expr: retSym };
+      retVals.push({ type: rt, expr: retSym });
     }
 
-    // Lower callee ensures against isolated post-call callee frame (preMem -> postMem, returned -> retVal)
-    calleeFrameState.returned = retVal;
+    // Lower callee ensures against isolated post-call callee frame (preMem -> postMem, returned -> retVals)
+    calleeFrameState.returned = retVals.length > 0 ? (retVals[0] as StackVal) : null;
+    calleeFrameState.returnedValues = retVals;
     const postObls: string[] = [];
     callCtx.divNonZeroObligations = postObls;
     const ensAsserts: string[] = [];
@@ -3048,7 +3101,9 @@ function stepWasmInsn(
       const ea = ensAsserts[i] as string;
       s.extraAsserts.push(reqGuard !== null ? "(=> " + reqGuard + " " + ea + ")" : ea);
     }
-    if (retVal !== null) s.stack.push(retVal);
+    for (let ri = 0; ri < retVals.length; ri++) {
+      s.stack.push(retVals[ri] as StackVal);
+    }
     return { ok: true, next: [s] };
   }
 
@@ -3200,6 +3255,7 @@ function sortWidth(s: SpecSort): number {
   if (s === "u32" || s === "f32") return 32;
   if (s === "u64" || s === "f64") return 64;
   if (s === "u65") return 65;
+  if (s === "vec4f") return 128;
   throw new Error(`sortWidth: unsupported non-bitvector sort '${String(s)}'`);
 }
 
@@ -3424,6 +3480,7 @@ function readLocalAs(
   const v = locals[idx];
   if (v === undefined) return null;
   // Security Review Finding 2 (at 41ae2c52): never silently narrow a wider i64/v128 local to u32 or read v128 as scalar!
+  if (targetSort === "vec4f") return v.type === "v128" ? v128BvExpr(v) : null;
   if (v.type === "v128") return null;
   if (targetSort === "f32") return v.type === "f32" ? v.expr : null;
   if (targetSort === "f64") return v.type === "f64" ? v.expr : null;
@@ -3584,6 +3641,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
               : null;
         if (rv === null) return null;
         if (!wasmTypeMatchesSpecSort(rv.type, r.sort)) return null;
+        if (r.sort === "vec4f") return v128BvExpr(rv);
         if (r.sort === "f32" || r.sort === "f64") return rv.expr;
         const fromW = rv.type === "i32" ? 32 : 64;
         if (r.sort === "bool") return "(not (= " + rv.expr + " " + bv32(0) + "))";
@@ -3971,12 +4029,18 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
     }
     case "reg":
       return readLocalAs(ctx.curState.locals, expr.name, expr.sort);
+    case "vec4f_lane": {
+      const x = lowerWasmExpr(expr.x, ctx);
+      if (x === null) return null;
+      const hi = expr.lane * 32 + 31;
+      const lo = expr.lane * 32;
+      return "((_ extract " + String(hi) + " " + String(lo) + ") " + x + ")";
+    }
     case "flag":
     case "vec_broadcast_eq":
     case "vec_eq":
     case "vec_lane":
     case "vec_lane_sum":
-    case "vec4f_lane":
       return null;
     case "fp_bin":
     case "fp_fma":
@@ -4402,6 +4466,7 @@ function runWasmAcyclic(
 }
 
 function wasmTypeMatchesSpecSort(wasmType: WasmSymType, sort: SpecSort): boolean {
+  if (sort === "vec4f") return wasmType === "v128";
   if (wasmType === "v128") return false;
   if (sort === "f32") return wasmType === "f32";
   if (sort === "f64") return wasmType === "f64";
@@ -5151,6 +5216,65 @@ function emitWasmProofVcsImpl(
     preAsserts.push(req);
   }
 
+  // Ranked self-recursion (Floyd 1967 / Hoare 1971): bind entry rank symbol `w0_rec_rank`
+  // before non-vacuity and all entry/cutpoint VCs so every recursive call site proves
+  // strict unsigned well-founded decrease `calleeRank < w0_rec_rank`.
+  let selfRecursiveSummary: WasmCalleeSummaryHint | null = null;
+  if (hints !== null && hints.recursionRanking !== undefined && hints.recursionRanking !== null) {
+    const recRank = hints.recursionRanking;
+    for (const [resName, loc] of retBindings.entries()) {
+      if (!/^ret[0-9]+$/.test(loc)) {
+        return {
+          ok: false,
+          code: "prove-invalid-bindings",
+          message: `ranked recursive function result '${resName}' binding '${loc}' must reference ret0..retN, not a local`,
+        };
+      }
+    }
+    const oblsBefore = ctxBase.divNonZeroObligations.length;
+    const rawEntryRank = lowerWasmExpr(recRank, ctxBase);
+    if (rawEntryRank === null) {
+      return termBudget.remaining < 0
+        ? { ok: false, code: "prove-term-budget", message: "term size budget exceeded while lowering recursion_ranking" }
+        : { ok: false, code: "prove-lower-error", message: "cannot lower recursion_ranking" };
+    }
+    flushBaseSpanTerms();
+    if (ctxBase.divNonZeroObligations.length > oblsBefore) {
+      const added = ctxBase.divNonZeroObligations.slice(oblsBefore);
+      preOblVcs.push({
+        name: "vc_recursion_ranking_defined",
+        premises: preAsserts.slice(),
+        goal: added.length === 1 ? (added[0] as string) : "(and " + added.join(" ") + ")",
+      });
+    }
+    const rankSort = exprSort(recRank, spec);
+    const entryRank64 = coerceBv(rawEntryRank, sortWidth(rankSort), 64);
+    baseHeader.push("(declare-const w0_rec_rank (_ BitVec 64))");
+    preAsserts.push("(= w0_rec_rank " + entryRank64 + ")");
+    const selfParamTypes: WasmSymType[] = localTypes.slice(0, funcType.params.length);
+    const selfParamBindings: { param: string; loc: string }[] = [];
+    paramBindings.forEach((loc, param) => {
+      selfParamBindings.push({ param, loc });
+    });
+    const selfRetBindings: { result: string; loc: string }[] = [];
+    retBindings.forEach((loc, result) => {
+      selfRetBindings.push({ result, loc });
+    });
+    selfRecursiveSummary = {
+      funcIndex: resolved.funcIndex,
+      assumed: false,
+      spec,
+      specSha256: "",
+      hintsSha256: null,
+      paramTypes: selfParamTypes,
+      resultTypes: resultTypes.slice(),
+      paramBindings: selfParamBindings,
+      retBindings: selfRetBindings,
+      recursiveRanking: recRank,
+      callerEntryRankSym: "w0_rec_rank",
+    };
+  }
+
   const vcs: SmtVc[] = [];
   let totalSmtChars = 0;
   let totalSplitSmtChars = 0;
@@ -5461,6 +5585,9 @@ function emitWasmProofVcsImpl(
       const cs = hints.wasmCalleeSummaries[i] as WasmCalleeSummaryHint;
       wasmCalleeMap.set(cs.funcIndex, cs);
     }
+  }
+  if (selfRecursiveSummary !== null && !wasmCalleeMap.has(resolved.funcIndex)) {
+    wasmCalleeMap.set(resolved.funcIndex, selfRecursiveSummary);
   }
   const activeWasmCallees = wasmCalleeMap.size > 0 ? wasmCalleeMap : null;
 
