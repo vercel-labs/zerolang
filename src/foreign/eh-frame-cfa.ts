@@ -36,6 +36,8 @@ export type UnwindRow = {
   cfaOffset: number;
   /** Map from DWARF register number -> signed byte offset from CFA (`*(CFA + offset)`). */
   savedRegs: Map<number, number>;
+  /** DWARF register numbers explicitly marked `DW_CFA_undefined` (distinct from `same_value`). */
+  undefinedRegs: Set<number>;
 };
 
 export type FixedFrameUnwindTable = {
@@ -168,8 +170,21 @@ function equalSavedRegs(a: ReadonlyMap<number, number>, b: ReadonlyMap<number, n
   return true;
 }
 
+function equalRegSets(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const v of a) {
+    if (!b.has(v)) return false;
+  }
+  return true;
+}
+
 function equalUnwindRows(a: UnwindRow, b: UnwindRow): boolean {
-  return a.cfaReg === b.cfaReg && a.cfaOffset === b.cfaOffset && equalSavedRegs(a.savedRegs, b.savedRegs);
+  return (
+    a.cfaReg === b.cfaReg &&
+    a.cfaOffset === b.cfaOffset &&
+    equalSavedRegs(a.savedRegs, b.savedRegs) &&
+    equalRegSets(a.undefinedRegs, b.undefinedRegs)
+  );
 }
 
 function formatUnwindRow(arch: ArchDescriptor, row: UnwindRow): string {
@@ -181,6 +196,12 @@ function formatUnwindRow(arch: ArchDescriptor, row: UnwindRow): string {
     const off = row.savedRegs.get(k) as number;
     const rname = dwarfToArchReg(arch, k) ?? "r" + String(k);
     regs.push(`${rname}@CFA${off >= 0 ? "+" : ""}${String(off)}`);
+  }
+  const undefKeys = Array.from(row.undefinedRegs).sort((x, y) => x - y);
+  for (let i = 0; i < undefKeys.length; i++) {
+    const k = undefKeys[i] as number;
+    const rname = dwarfToArchReg(arch, k) ?? "r" + String(k);
+    regs.push(`${rname}=undefined`);
   }
   return `CFA=${cfaName}+${String(row.cfaOffset)} [${regs.join(", ")}]`;
 }
@@ -206,6 +227,7 @@ function toUnwindRow(arch: ArchDescriptor, s: FrameFlowState): UnwindRow {
     cfaReg: spDwarfRegFor(arch),
     cfaOffset: s.cfaOffset,
     savedRegs: cloneMap(s.savedSlots),
+    undefinedRegs: new Set<number>(),
   };
 }
 
@@ -316,6 +338,7 @@ export function deriveFixedFrameUnwindTable(
   let qh = 0;
   let maxStackBytes = 0;
   const everSavedAndRestored = new Set<number>();
+  const exitIndices = new Set<number>();
 
   while (qh < worklist.length) {
     const idx = worklist[qh] as number;
@@ -328,6 +351,7 @@ export function deriveFixedFrameUnwindTable(
 
     // Validate `ret` before computing successors.
     if (insn.branchKind === "ret" || insn.opClass === "ret") {
+      exitIndices.add(idx);
       if (st.cfaOffset !== entryCfa) {
         return {
           ok: false,
@@ -1010,6 +1034,41 @@ export function deriveFixedFrameUnwindTable(
     }
   }
 
+  if (exitIndices.size === 0) {
+    return {
+      ok: false,
+      code: "patch-stack-imbalance",
+      message: "fixed-frame replacement has no reachable return instruction",
+    };
+  }
+
+  // Re-verify converged exit states across every reachable `ret` (after all CFG joins settle).
+  for (const retIdx of exitIndices) {
+    const retSt = stateAt[retIdx] ?? null;
+    const retInsn = decodedInsns[retIdx] as DecodedInsn;
+    if (retSt === null) {
+      return {
+        ok: false,
+        code: "patch-stack-imbalance",
+        message: `missing converged state at return offset ${String(retInsn.offset)}`,
+        offset: retInsn.offset,
+        bytes_hex: retInsn.bytesHex,
+      };
+    }
+    for (const d of preservedDwarf) {
+      if (!retSt.regHoldsEntryVal.has(d)) {
+        const rn = dwarfToArchReg(arch, d) ?? "r" + String(d);
+        return {
+          ok: false,
+          code: "patch-callee-saved-unwound-clobber",
+          message: `callee-saved register "${rn}" is not live with its entry value at return offset ${String(retInsn.offset)}`,
+          offset: retInsn.offset,
+          bytes_hex: retInsn.bytesHex,
+        };
+      }
+    }
+  }
+
   const rows = new Map<number, UnwindRow>();
   for (let i = 0; i < decodedInsns.length; i++) {
     const st = stateAt[i] ?? null;
@@ -1017,8 +1076,22 @@ export function deriveFixedFrameUnwindTable(
     rows.set((decodedInsns[i] as DecodedInsn).offset, toUnwindRow(arch, st));
   }
 
+  // Export ONLY full-width 64-bit ABI callee-saved GPRs that were saved/restored AND whose
+  // restored entry value remains live (never overwritten after restore) at EVERY reachable exit.
+  const isFullWidthGpr = (d: number): boolean =>
+    arch.id === "linux-x86_64" ? d >= 0 && d <= 15 && d !== 7 : d >= 0 && d <= 30;
   const restoredCalleeSaved: string[] = [];
   for (const d of everSavedAndRestored) {
+    if (!preservedDwarf.has(d) || !isFullWidthGpr(d)) continue;
+    let liveAtAllExits = true;
+    for (const retIdx of exitIndices) {
+      const retSt = stateAt[retIdx] ?? null;
+      if (retSt === null || !retSt.regHoldsEntryVal.has(d)) {
+        liveAtAllExits = false;
+        break;
+      }
+    }
+    if (!liveAtAllExits) continue;
     const name = dwarfToArchReg(arch, d);
     if (name !== null) restoredCalleeSaved.push(name);
   }
@@ -1252,6 +1325,7 @@ type CfaEvalState = {
   cfaReg: number;
   cfaOffset: number;
   savedRegs: Map<number, number>;
+  undefinedRegs: Set<number>;
 };
 
 function executeCfaBytecode(
@@ -1269,13 +1343,19 @@ function executeCfaBytecode(
     cfaReg: init.cfaReg,
     cfaOffset: init.cfaOffset,
     savedRegs: cloneMap(init.savedRegs),
+    undefinedRegs: cloneSet(init.undefinedRegs),
   };
-  const stack: { cfaReg: number; cfaOffset: number; savedRegs: Map<number, number> }[] = [];
+  const stack: { cfaReg: number; cfaOffset: number; savedRegs: Map<number, number>; undefinedRegs: Set<number> }[] = [];
   const transitions: { loc: number; row: UnwindRow }[] = [];
   if (recordTransitions) {
     transitions.push({
       loc: state.loc,
-      row: { cfaReg: state.cfaReg, cfaOffset: state.cfaOffset, savedRegs: cloneMap(state.savedRegs) },
+      row: {
+        cfaReg: state.cfaReg,
+        cfaOffset: state.cfaOffset,
+        savedRegs: cloneMap(state.savedRegs),
+        undefinedRegs: cloneSet(state.undefinedRegs),
+      },
     });
   }
 
@@ -1289,6 +1369,7 @@ function executeCfaBytecode(
       cfaReg: state.cfaReg,
       cfaOffset: state.cfaOffset,
       savedRegs: cloneMap(state.savedRegs),
+      undefinedRegs: cloneSet(state.undefinedRegs),
     };
     if (transitions.length > 0 && transitions[transitions.length - 1]!.loc === state.loc) {
       transitions[transitions.length - 1]!.row = snap;
@@ -1329,15 +1410,22 @@ function executeCfaBytecode(
       if (u === null) return { ok: false, code: "eh-frame-cfa-invalid", message: "truncated DW_CFA_offset", offset: opPos };
       pos = u.next;
       state.savedRegs.set(lo6, u.value * cie.dataAlignFactor);
+      state.undefinedRegs.delete(lo6);
       commitRow();
       continue;
     }
     if (hi2 === 0xc0) {
       // DW_CFA_restore
-      if (initialRowForRestore !== null && initialRowForRestore.savedRegs.has(lo6)) {
-        state.savedRegs.set(lo6, initialRowForRestore.savedRegs.get(lo6) as number);
-      } else {
+      if (initialRowForRestore !== null && initialRowForRestore.undefinedRegs.has(lo6)) {
         state.savedRegs.delete(lo6);
+        state.undefinedRegs.add(lo6);
+      } else {
+        state.undefinedRegs.delete(lo6);
+        if (initialRowForRestore !== null && initialRowForRestore.savedRegs.has(lo6)) {
+          state.savedRegs.set(lo6, initialRowForRestore.savedRegs.get(lo6) as number);
+        } else {
+          state.savedRegs.delete(lo6);
+        }
       }
       commitRow();
       continue;
@@ -1397,6 +1485,7 @@ function executeCfaBytecode(
       if (u === null) return { ok: false, code: "eh-frame-cfa-invalid", message: "truncated DW_CFA_offset_extended", offset: opPos };
       pos = u.next;
       state.savedRegs.set(r.value, u.value * cie.dataAlignFactor);
+      state.undefinedRegs.delete(r.value);
       commitRow();
       continue;
     }
@@ -1405,20 +1494,37 @@ function executeCfaBytecode(
       const r = readUleb128(bytes, pos, end);
       if (r === null) return { ok: false, code: "eh-frame-cfa-invalid", message: "truncated DW_CFA_restore_extended", offset: opPos };
       pos = r.next;
-      if (initialRowForRestore !== null && initialRowForRestore.savedRegs.has(r.value)) {
-        state.savedRegs.set(r.value, initialRowForRestore.savedRegs.get(r.value) as number);
-      } else {
+      if (initialRowForRestore !== null && initialRowForRestore.undefinedRegs.has(r.value)) {
         state.savedRegs.delete(r.value);
+        state.undefinedRegs.add(r.value);
+      } else {
+        state.undefinedRegs.delete(r.value);
+        if (initialRowForRestore !== null && initialRowForRestore.savedRegs.has(r.value)) {
+          state.savedRegs.set(r.value, initialRowForRestore.savedRegs.get(r.value) as number);
+        } else {
+          state.savedRegs.delete(r.value);
+        }
       }
       commitRow();
       continue;
     }
-    if (op === 0x07 || op === 0x08) {
-      // DW_CFA_undefined / DW_CFA_same_value
+    if (op === 0x07) {
+      // DW_CFA_undefined: distinct from same_value (caller's value cannot be recovered during unwind).
       const r = readUleb128(bytes, pos, end);
-      if (r === null) return { ok: false, code: "eh-frame-cfa-invalid", message: "truncated DW_CFA_same_value/undefined", offset: opPos };
+      if (r === null) return { ok: false, code: "eh-frame-cfa-invalid", message: "truncated DW_CFA_undefined", offset: opPos };
       pos = r.next;
       state.savedRegs.delete(r.value);
+      state.undefinedRegs.add(r.value);
+      commitRow();
+      continue;
+    }
+    if (op === 0x08) {
+      // DW_CFA_same_value: register still holds its entry value.
+      const r = readUleb128(bytes, pos, end);
+      if (r === null) return { ok: false, code: "eh-frame-cfa-invalid", message: "truncated DW_CFA_same_value", offset: opPos };
+      pos = r.next;
+      state.savedRegs.delete(r.value);
+      state.undefinedRegs.delete(r.value);
       commitRow();
       continue;
     }
@@ -1427,7 +1533,12 @@ function executeCfaBytecode(
       if (stack.length >= MAX_CFA_STACK_DEPTH) {
         return { ok: false, code: "eh-frame-cfa-invalid", message: "DW_CFA_remember_state stack overflow", offset: opPos };
       }
-      stack.push({ cfaReg: state.cfaReg, cfaOffset: state.cfaOffset, savedRegs: cloneMap(state.savedRegs) });
+      stack.push({
+        cfaReg: state.cfaReg,
+        cfaOffset: state.cfaOffset,
+        savedRegs: cloneMap(state.savedRegs),
+        undefinedRegs: cloneSet(state.undefinedRegs),
+      });
       continue;
     }
     if (op === 0x0b) {
@@ -1439,6 +1550,7 @@ function executeCfaBytecode(
       state.cfaReg = top.cfaReg;
       state.cfaOffset = top.cfaOffset;
       state.savedRegs = top.savedRegs;
+      state.undefinedRegs = top.undefinedRegs;
       commitRow();
       continue;
     }
@@ -1480,6 +1592,7 @@ function executeCfaBytecode(
       if (s === null) return { ok: false, code: "eh-frame-cfa-invalid", message: "truncated DW_CFA_offset_extended_sf", offset: opPos };
       pos = s.next;
       state.savedRegs.set(r.value, s.value * cie.dataAlignFactor);
+      state.undefinedRegs.delete(r.value);
       commitRow();
       continue;
     }
@@ -1571,6 +1684,7 @@ export function verifyEhFrameCfaEquivalence(
     cfaReg: spDwarfRegFor(arch),
     cfaOffset: entryCfaOffsetFor(arch),
     savedRegs: makeEntrySavedRegs(arch),
+    undefinedRegs: new Set<number>(),
   };
 
   let initRow: UnwindRow;
@@ -1582,7 +1696,7 @@ export function verifyEhFrameCfaEquivalence(
     const cieEval = executeCfaBytecode(
       cie.initialInstructions,
       cie,
-      { loc: 0, cfaReg: -1, cfaOffset: 0, savedRegs: new Map<number, number>() },
+      { loc: 0, cfaReg: -1, cfaOffset: 0, savedRegs: new Map<number, number>(), undefinedRegs: new Set<number>() },
       null,
       0,
       false,
@@ -1598,10 +1712,11 @@ export function verifyEhFrameCfaEquivalence(
       cfaReg: cieEval.finalState.cfaReg,
       cfaOffset: cieEval.finalState.cfaOffset,
       savedRegs: cieEval.finalState.savedRegs,
+      undefinedRegs: cieEval.finalState.undefinedRegs,
     };
-    // Allow CIEs that omit all non-NOP initial instructions (cfaReg === -1) to inherit arch entry row,
-    // otherwise require exact match with arch entry CFA rule.
-    if (initRow.cfaReg === -1 && initRow.savedRegs.size === 0) {
+    // Allow CIEs that omit all non-NOP initial instructions (cfaReg === -1, no saved/undefined rules)
+    // to inherit arch entry row, otherwise require exact match with arch entry CFA rule.
+    if (initRow.cfaReg === -1 && initRow.savedRegs.size === 0 && initRow.undefinedRegs.size === 0) {
       initRow = expectedEntryRow;
     } else if (!equalUnwindRows(initRow, expectedEntryRow)) {
       return {
@@ -1615,7 +1730,13 @@ export function verifyEhFrameCfaEquivalence(
   const fdeEval = executeCfaBytecode(
     fdeCfaBytes,
     cie,
-    { loc: 0, cfaReg: initRow.cfaReg, cfaOffset: initRow.cfaOffset, savedRegs: cloneMap(initRow.savedRegs) },
+    {
+      loc: 0,
+      cfaReg: initRow.cfaReg,
+      cfaOffset: initRow.cfaOffset,
+      savedRegs: cloneMap(initRow.savedRegs),
+      undefinedRegs: cloneSet(initRow.undefinedRegs),
+    },
     initRow,
     slotSize,
     true,

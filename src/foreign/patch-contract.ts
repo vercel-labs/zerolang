@@ -1515,17 +1515,34 @@ export function verifyEmpiricalPatchContract(
   }
 
   // 4. Register clobber subset: `Clobbers(new) ⊆ Clobbers(orig) ∪ clobber_assumption.extra_clobbers`.
-  //    Exclude only callee-saved registers proven saved and restored on every path (either by the
-  //    CFG fixed-frame unwind verifier or concrete straight-line `analyzeClobbers` restoration).
+  //    Exclude ONLY ABI callee-saved registers proven saved and restored on every path with their
+  //    entry value live at every exit (never exclude caller-saved registers or registers whose
+  //    preservation is not independently backed by ABI callee-saved restoration).
+  const effectiveAbiId =
+    abiId !== null && isForeignAbiId(abiId)
+      ? abiId
+      : arch.id === "linux-aarch64"
+        ? "aapcs64"
+        : "sysv";
+  const abiSpecForClobber = foreignAbiSpecFor(effectiveAbiId, arch.id);
+  const abiPreservedSet = new Set<string>(abiSpecForClobber !== null ? abiSpecForClobber.preservedRegs : []);
+  const touchedCalleeSavedSet = new Set<string>(newReport.callee_saved_touched);
+
   let effectiveNewRestored: readonly string[] | "unknown" = newReport.callee_saved_restored;
   if (input.replacementProvenRestoredRegs !== undefined && input.replacementProvenRestoredRegs.length > 0) {
-    const merged = new Set<string>(input.replacementProvenRestoredRegs);
-    if (newReport.callee_saved_restored !== "unknown") {
-      for (let i = 0; i < newReport.callee_saved_restored.length; i++) {
-        merged.add(newReport.callee_saved_restored[i] as string);
-      }
+    const concreteReportRestored =
+      newReport.callee_saved_restored !== "unknown"
+        ? new Set<string>(newReport.callee_saved_restored)
+        : null;
+    const verifiedRestored: string[] = [];
+    for (let i = 0; i < input.replacementProvenRestoredRegs.length; i++) {
+      const r = input.replacementProvenRestoredRegs[i] as string;
+      if (!abiPreservedSet.has(r) || !touchedCalleeSavedSet.has(r)) continue;
+      if (concreteReportRestored !== null && !concreteReportRestored.has(r)) continue;
+      if (verifiedRestored.indexOf(r) < 0) verifiedRestored.push(r);
     }
-    effectiveNewRestored = Array.from(merged).sort();
+    verifiedRestored.sort();
+    effectiveNewRestored = verifiedRestored;
   }
   const newEffective = extractEffectiveClobbersFromInsns(
     arch,

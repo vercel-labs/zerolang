@@ -11,11 +11,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { archById } from "../../src/arch/descriptor.ts";
+import { decodeForArch } from "../../src/arch/dispatch.ts";
 import {
   defaultForeignProveBindings,
   foreignAbiSpecFor,
   resolveForeignAbiContext,
 } from "../../src/foreign/abi.ts";
+import { deriveFixedFrameUnwindTable } from "../../src/foreign/eh-frame-cfa.ts";
 import {
   DEFAULT_INSPECT_MAX_LEAF_BYTES,
   DEFAULT_INSPECT_MAX_SYMBOLS,
@@ -28,6 +31,7 @@ import { checkNativePatch } from "../../src/foreign/native-patch-check.ts";
 import {
   bytesToHexLower,
   computeExpectedOutputDigest,
+  hexToBytesStrict,
   parseNativePatchManifestJson,
   type NativePatchManifest,
 } from "../../src/foreign/native-patch-manifest.ts";
@@ -37,6 +41,7 @@ import {
   MAX_STRUCT_BOUND_SIZE_BYTES,
   parseStructBoundsJson,
   validateStructBounds,
+  verifyEmpiricalPatchContract,
 } from "../../src/foreign/patch-contract.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, verifyLeaf } from "../../src/verify/index.ts";
 import { FUNC_ARM64_V2_PROFILE, LEAF_ARM64_PROFILE } from "../../src/verify/isa-arm64.ts";
@@ -1038,4 +1043,231 @@ test("inspect-elf raised caps: accepts up to 4096 symbols and 128 KiB leaf bytes
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("Security regression 1: DW_CFA_undefined is modeled distinctly from DW_CFA_same_value and rejected on RA / callee-saved regs", () => {
+  // 1. AArch64 fixed-frame: marking live RA `x30` (DWARF reg 30) with DW_CFA_undefined (`0x07 0x1e`)
+  //    in the manifest's `eh_frame_cfa` splice MUST fail closed with `eh-frame-cfa-mismatch`.
+  const armOrigFrame = arm64Words([0xa9bf53f3, 0xaa0003f3, 0x8b130260, 0xd503201f, 0xa8c153f3, 0xd65f03c0]);
+  const armNewFrame = arm64Words([0xa9bf53f3, 0xaa0003f3, 0x8b130260, 0xa8c153f3, 0xd65f03c0]);
+  const armElf = buildSyntheticElf64({
+    machine: 183,
+    elfType: 3,
+    symbols: [{ name: "framed_arm", bytes: armOrigFrame }],
+    ehFrame: { cfaBytes: new Array<number>(24).fill(0) },
+  });
+  const chkArm = checkNativePatch(armElf, { symbol: "framed_arm", replacementBytes: armNewFrame });
+  assert.equal(chkArm.ok, true, chkArm.ok ? "" : chkArm.message);
+
+  // Prepend DW_CFA_undefined(x30 = 30) before the valid FDE CFA program.
+  const armUndefRaMan: NativePatchManifest = JSON.parse(JSON.stringify(chkArm.proposed_manifest));
+  const armCfaSplice = armUndefRaMan.splices.find((s) => s.kind === "eh_frame_cfa")!;
+  const origCfaBytes = hexToBytesStrict(armCfaSplice.new_hex)!;
+  const trimmedOrig = origCfaBytes.slice(0, origCfaBytes.length - 2);
+  const undefRaBytes = [0x07, 30, ...trimmedOrig];
+  assert.equal(undefRaBytes.length, armCfaSplice.length);
+  armCfaSplice.new_hex = bytesToHexLower(undefRaBytes);
+  const digArmRa = computeExpectedOutputDigest(armElf, armUndefRaMan.splices);
+  assert.equal(digArmRa.ok, true);
+  armUndefRaMan.expected_output_sha256 = digArmRa.sha256;
+  const rUndefRa = applyNativePatch(armElf, armUndefRaMan);
+  assert.equal(rUndefRa.ok, false);
+  assert.equal(rUndefRa.code, "eh-frame-cfa-mismatch");
+
+  // 2. AArch64 CIE marking `x30` undefined (`DW_CFA_def_cfa(31, 0); DW_CFA_undefined(30)`) MUST fail closed
+  const armBadCieElf = buildSyntheticElf64({
+    machine: 183,
+    elfType: 3,
+    symbols: [{ name: "framed_arm", bytes: armOrigFrame }],
+    ehFrame: {
+      cfaBytes: new Array<number>(24).fill(0),
+      cieInitInsns: [0x0c, 31, 0, 0x07, 30],
+    },
+  });
+  const rBadCie = checkNativePatch(armBadCieElf, { symbol: "framed_arm", replacementBytes: armNewFrame });
+  assert.equal(rBadCie.ok, false);
+  assert.equal(rBadCie.code, "eh-frame-cie-incompatible");
+
+  // 3. x86-64 fixed-frame: replacing DW_CFA_restore(rbx = 3) with DW_CFA_undefined(3) (`0x07 0x03`)
+  //    MUST fail closed (`eh-frame-cfa-mismatch`), whereas DW_CFA_same_value(3) (`0x08 0x03`) passes.
+  const x64OrigFrame = [
+    0x53, 0x48, 0x89, 0xfb, 0x48, 0x01, 0xfb, 0x48, 0x89, 0xd8, 0x90, 0x90, 0x90, 0x90, 0x5b, 0xc3,
+  ];
+  const x64NewFrame = [
+    0x53, 0x48, 0x89, 0xfb, 0x48, 0x01, 0xdb, 0x48, 0x89, 0xd8, 0x5b, 0xc3,
+  ];
+  const x64Elf = buildSyntheticElf64({
+    machine: 62,
+    elfType: 3,
+    symbols: [{ name: "framed_x64", bytes: x64OrigFrame }],
+    ehFrame: { cfaBytes: new Array<number>(20).fill(0) },
+  });
+  const chkX64 = checkNativePatch(x64Elf, { symbol: "framed_x64", replacementBytes: x64NewFrame });
+  assert.equal(chkX64.ok, true, chkX64.ok ? "" : chkX64.message);
+
+  // Locate DW_CFA_restore(rbx = 3) = 0xc3 in the proposed CFA program and swap with DW_CFA_undefined(3) vs DW_CFA_same_value(3)
+  const x64ValidCfa = hexToBytesStrict(chkX64.proposed_manifest.splices.find((s) => s.kind === "eh_frame_cfa")!.new_hex)!;
+  const restorePos = x64ValidCfa.indexOf(0xc3);
+  assert.ok(restorePos >= 0, "expected DW_CFA_restore(3) in proposed x86-64 CFA");
+
+  const makeX64CfaVariant = (op: number): NativePatchManifest => {
+    const man: NativePatchManifest = JSON.parse(JSON.stringify(chkX64.proposed_manifest));
+    const sp = man.splices.find((s) => s.kind === "eh_frame_cfa")!;
+    const mutated = [
+      ...x64ValidCfa.slice(0, restorePos),
+      op,
+      3,
+      ...x64ValidCfa.slice(restorePos + 1),
+    ].slice(0, sp.length);
+    assert.equal(mutated.length, sp.length);
+    sp.new_hex = bytesToHexLower(mutated);
+    const dig = computeExpectedOutputDigest(x64Elf, man.splices);
+    assert.equal(dig.ok, true);
+    man.expected_output_sha256 = dig.sha256;
+    return man;
+  };
+
+  // DW_CFA_undefined(3) -> MUST fail closed
+  const rX64Undef = applyNativePatch(x64Elf, makeX64CfaVariant(0x07));
+  assert.equal(rX64Undef.ok, false);
+  assert.equal(rX64Undef.code, "eh-frame-cfa-mismatch");
+
+  // DW_CFA_same_value(3) -> valid equivalent of restoring rbx to CIE same_value
+  const rX64Same = applyNativePatch(x64Elf, makeX64CfaVariant(0x08));
+  assert.equal(rX64Same.ok, true, rX64Same.ok ? "" : rX64Same.message);
+});
+
+test("Security regression 2: caller-saved and post-restore-overwritten registers are never excluded from empirical clobber checks", () => {
+  // Original x86-64 function uses rbx (saved/restored) and rax; it does NOT clobber rcx!
+  const x64OrigFrame = [
+    0x53, // push rbx
+    0x48, 0x89, 0xfb, // mov rbx, rdi
+    0x48, 0x01, 0xfb, // add rbx, rdi
+    0x48, 0x89, 0xd8, // mov rax, rbx
+    0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0x5b, // pop rbx
+    0xc3, // ret
+  ];
+  const x64Elf = buildSyntheticElf64({
+    machine: 62,
+    elfType: 3,
+    symbols: [{ name: "custom_abi_fn", bytes: x64OrigFrame, binding: "local" }],
+    ehFrame: { cfaBytes: new Array<number>(24).fill(0) },
+  });
+
+  // Attack A: push rcx; pop rcx; mov rcx, rdi; mov rax, rcx; ret
+  // Restores rcx early and then OVERWRITES rcx before returning! MUST fail closed with `patch-extra-clobber`.
+  const x64OverwriteAfterPop = [
+    0x51, // push rcx
+    0x59, // pop rcx
+    0x48, 0x89, 0xf9, // mov rcx, rdi  (corrupts caller's rcx after pop!)
+    0x48, 0x89, 0xc8, // mov rax, rcx
+    0xc3, // ret
+  ];
+  const rAttackA = checkNativePatch(x64Elf, {
+    symbol: "custom_abi_fn",
+    replacementBytes: x64OverwriteAfterPop,
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(rAttackA.ok, false);
+  assert.equal(rAttackA.code, "patch-extra-clobber");
+  assert.ok(rAttackA.message.includes("rcx"), `expected rcx in error: ${rAttackA.message}`);
+
+  // Attack B: multi-return where branch 1 saves/restores rcx and branch 2 clobbers rcx without saving!
+  const x64BranchPartial = [
+    0x48, 0x85, 0xff, // test rdi, rdi (3 B)
+    0x74, 0x09, // jz +9 -> offset 14 (2 B)
+    0x51, // push rcx (1 B, off 5)
+    0x48, 0x89, 0xf9, // mov rcx, rdi (3 B, off 6)
+    0x48, 0x89, 0xc8, // mov rax, rcx (3 B, off 9)
+    0x59, // pop rcx (1 B, off 12)
+    0xc3, // ret (1 B, off 13)
+    0x48, 0x89, 0xf9, // .alt: mov rcx, rdi (3 B, off 14 — clobbers rcx!)
+    0x48, 0x89, 0xc8, // mov rax, rcx (3 B, off 17)
+    0xc3, // ret (1 B, off 20 — fits if slot >= 21, so build 24 B orig below)
+  ];
+  const x64Orig24 = [...x64OrigFrame.slice(0, 18), 0x90, 0x90, 0x90, 0x90, 0x5b, 0xc3];
+  const x64Elf24 = buildSyntheticElf64({
+    machine: 62,
+    elfType: 3,
+    symbols: [{ name: "custom_abi_fn", bytes: x64Orig24, binding: "local" }],
+    ehFrame: { cfaBytes: new Array<number>(28).fill(0) },
+  });
+  const rAttackB = checkNativePatch(x64Elf24, {
+    symbol: "custom_abi_fn",
+    replacementBytes: x64BranchPartial,
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(rAttackB.ok, false);
+  assert.equal(rAttackB.code, "patch-extra-clobber");
+
+  // Attack C: caller-saved rcx saved and restored (`push rcx; mov rcx, rdi; mov rax, rcx; pop rcx; ret`)
+  // MUST NOT be excluded from empirical clobber comparison on `restoredCalleeSaved` alone when orig does not clobber rcx.
+  const x64SaveCallerSaved = [
+    0x51, // push rcx
+    0x48, 0x89, 0xf9, // mov rcx, rdi
+    0x48, 0x89, 0xc8, // mov rax, rcx
+    0x59, // pop rcx
+    0xc3, // ret
+  ];
+  const rAttackC = checkNativePatch(x64Elf, {
+    symbol: "custom_abi_fn",
+    replacementBytes: x64SaveCallerSaved,
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(rAttackC.ok, false);
+  assert.equal(rAttackC.code, "patch-extra-clobber");
+
+  // Direct unit proof: `deriveFixedFrameUnwindTable` exports `restoredCalleeSaved: []` for Attack A,
+  // and `verifyEmpiricalPatchContract` STILL refuses `rcx` even if a caller passes `replacementProvenRestoredRegs: ["rcx"]`.
+  const x64Arch = archById("linux-x86_64")!;
+  const decAttackA = decodeForArch(x64Arch, x64OverwriteAfterPop);
+  assert.equal(decAttackA.ok, true);
+  const unwindA = deriveFixedFrameUnwindTable(
+    x64Arch,
+    decAttackA.insns,
+    x64OverwriteAfterPop.length,
+    ["rbx", "rbp", "r12", "r13", "r14", "r15"],
+  );
+  assert.equal(unwindA.ok, true);
+  assert.deepEqual(unwindA.table.restoredCalleeSaved, []);
+
+  const empDirect = verifyEmpiricalPatchContract({
+    arch: x64Arch,
+    origBytes: x64OrigFrame,
+    replacementInsns: decAttackA.insns,
+    replacementByteLength: x64OverwriteAfterPop.length,
+    replacementStackBytes: 8,
+    replacementProvenRestoredRegs: ["rcx"],
+    abiId: "sysv",
+    argContract: { kind: "opaque-ints" },
+    clobberAssumption: null,
+    structBounds: null,
+  });
+  assert.equal(empDirect.ok, false);
+  assert.equal(empDirect.code, "patch-extra-clobber");
+
+  // Attack D (AArch64 parity): caller-saved `x9`/`x10` saved via `stp x9, x10, [sp, #-16]!`,
+  // popped via `ldp x9, x10, [sp], #16`, then `x9` overwritten before `ret` (`orig` does NOT clobber `x9`).
+  // stp x9, x10, [sp, #-16]! = 0xa9bf2be9
+  // ldp x9, x10, [sp], #16   = 0xa8c12be9
+  // add x9, x0, x0           = 0x8b000009
+  // mov x0, x9               = 0xaa0903e0
+  // ret                      = 0xd65f03c0
+  const armOrigFrame = arm64Words([0xa9bf53f3, 0xaa0003f3, 0x8b130260, 0xd503201f, 0xa8c153f3, 0xd65f03c0]);
+  const armOverwriteX9 = arm64Words([0xa9bf2be9, 0xa8c12be9, 0x8b000009, 0xaa0903e0, 0xd65f03c0]);
+  const armElf = buildSyntheticElf64({
+    machine: 183,
+    elfType: 3,
+    symbols: [{ name: "custom_arm_fn", bytes: armOrigFrame, binding: "local" }],
+    ehFrame: { cfaBytes: new Array<number>(24).fill(0) },
+  });
+  const rAttackD = checkNativePatch(armElf, {
+    symbol: "custom_arm_fn",
+    replacementBytes: armOverwriteX9,
+    profile: FUNC_ARM64_V2_PROFILE,
+  });
+  assert.equal(rAttackD.ok, false);
+  assert.equal(rAttackD.code, "patch-extra-clobber");
+  assert.ok(rAttackD.message.includes("x9"), `expected x9 in error: ${rAttackD.message}`);
 });
