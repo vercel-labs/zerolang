@@ -2,6 +2,7 @@
   "title": "Reference",
   "pages": [
     "failure-codes",
+    "host-abi-app-v1",
     "host-abi-gpu-v1"
   ]
 }

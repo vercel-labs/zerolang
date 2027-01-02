@@ -46,11 +46,13 @@
 #define ZL_MAX_FB_BYTES      (64ULL * 1024ULL * 1024ULL)
 #define ZL_GUEST_STACK_SIZE  (192ULL * 1024ULL)
 #define ZL_HOST_STACK_SIZE   (1024ULL * 1024ULL)
-#define ZL_MAX_SLOTS         51
+#define ZL_MAX_SLOTS         52
 #define ZL_ALLOC_CAP         128
 #define ZL_ALLOC_BUDGET      (64ULL * 1024ULL * 1024ULL)
-#define ZL_IO_MAX_BYTES      (16ULL * 1024ULL * 1024ULL)
-#define ZL_HANDLE_CAP        64
+#define ZL_IO_MAX_BYTES      (1024ULL * 1024ULL)
+#define ZL_MAX_PATH_BYTES    240U
+#define ZL_MAX_OPEN_FILES    64
+#define ZL_HANDLE_CAP        128
 #define ZL_HANDLE_MAX_GEN    0xffU
 #define ZL_INPUT_CAP         256U
 #define ZL_MAX_TITLE_BYTES   256U
@@ -60,9 +62,15 @@
 #define ZL_PAYLOAD_FLAG_GPU_V1     (1U << 1)
 #define ZL_PAYLOAD_FLAG_GPU_SHADER (1U << 2)
 #define ZL_PAYLOAD_FLAGS_ALL       (ZL_PAYLOAD_FLAG_FTZ | ZL_PAYLOAD_FLAG_GPU_V1 | ZL_PAYLOAD_FLAG_GPU_SHADER)
-#define ZL_SLOT_MASK_HI_ALL        0x7fffU  /* slots 32..46 without GPU_V1 */
-#define ZL_SLOT_MASK_HI_GPU_ALL    0x7ffffU /* slots 32..50 with GPU_V1; 51..63 forbidden */
-#define ZL_SUB_OP_MASK_ALL         0x0fU    /* bits 0..3 */
+#define ZL_SLOT_MASK_HI_ALL        0x00087fffU /* slots 32..46 + 51 (host_mmap_ro) without GPU_V1 */
+#define ZL_SLOT_MASK_HI_GPU_ALL    0x000fffffU /* slots 32..51 with GPU_V1; 52..63 forbidden */
+#define ZL_SUB_OP_MASK_ALL         0x0fU       /* bits 0..3 */
+
+/* Portable `host_open` flags (`src/xplat/host-abi.ts`). */
+#define ZL_OPEN_RDONLY      0x0001U
+#define ZL_OPEN_ACCESS_MASK 0x0003U
+#define ZL_OPEN_NOFOLLOW    0x0100U
+#define ZL_OPEN_ALL_MASK    0x01f3U
 
 /* Shared `app-v1` constants (`src/xplat/app-v1.ts` & macOS/Windows). */
 #define ZL_WIN_FLAG_RESIZABLE   (1U << 0)
@@ -366,6 +374,9 @@ typedef struct {
 typedef struct {
     uint64_t base;
     uint64_t len;
+    uint64_t map_base;
+    uint64_t map_len;
+    int readonly;
     int live;
 } ZLAllocRec;
 
@@ -500,6 +511,8 @@ static uint64_t g_gstack_base = 0;
 static ZLAllocRec g_allocs[ZL_ALLOC_CAP];
 static uint64_t g_alloc_bytes = 0;
 static ZLHandle g_handles[ZL_HANDLE_CAP];
+static int g_open_files = 0;
+static int g_bundle_dir_fd = -1;
 
 /* Window / X11 / Presentation / Input / Audio state. */
 static ZL_X11Api g_x11;
@@ -550,7 +563,8 @@ static int guest_range_writable(uint64_t addr, uint64_t len) {
     if (range_within(addr, len, g_scratch_base, ZL_SCRATCH_BYTES)) return 1;
     if (range_within(addr, len, g_gstack_base, ZL_GUEST_STACK_SIZE)) return 1;
     for (int i = 0; i < ZL_ALLOC_CAP; i++) {
-        if (g_allocs[i].live && range_within(addr, len, g_allocs[i].base, g_allocs[i].len)) {
+        if (g_allocs[i].live && !g_allocs[i].readonly &&
+            range_within(addr, len, g_allocs[i].base, g_allocs[i].len)) {
             return 1;
         }
     }
@@ -561,6 +575,12 @@ static int guest_range_readable(uint64_t addr, uint64_t len) {
     if (len == 0) return 1;
     if (guest_range_writable(addr, len)) return 1;
     if (g_rodata_len > 0 && range_within(addr, len, g_rodata_base, g_rodata_len)) return 1;
+    for (int i = 0; i < ZL_ALLOC_CAP; i++) {
+        if (g_allocs[i].live && g_allocs[i].readonly &&
+            range_within(addr, len, g_allocs[i].base, g_allocs[i].len)) {
+            return 1;
+        }
+    }
     return 0;
 }
 
@@ -594,6 +614,8 @@ static ZLHandle *resolve_handle(uint64_t raw_h, uint32_t expect_tag) {
 }
 
 static int64_t alloc_handle(uint32_t tag, ZLHandle **out_slot) {
+    int is_file = (tag == ZL_HTAG_FD || tag == ZL_HTAG_SAVE_FILE);
+    if (is_file && g_open_files >= ZL_MAX_OPEN_FILES) return -EMFILE;
     for (uint32_t i = 3U; i < ZL_HANDLE_CAP; i++) {
         ZLHandle *s = &g_handles[i];
         if (!s->used && !s->retired) {
@@ -608,6 +630,7 @@ static int64_t alloc_handle(uint32_t tag, ZLHandle **out_slot) {
             s->gen = gen;
             s->fd = -1;
             s->dir_fd = -1;
+            if (is_file) g_open_files++;
             if (out_slot) *out_slot = s;
             return (int64_t)(uint64_t)pack_handle(tag, gen, i);
         }
@@ -616,6 +639,9 @@ static int64_t alloc_handle(uint32_t tag, ZLHandle **out_slot) {
 }
 
 static void retire_handle_slot(ZLHandle *s) {
+    if (s->used && (s->tag == ZL_HTAG_FD || s->tag == ZL_HTAG_SAVE_FILE) && g_open_files > 0) {
+        g_open_files--;
+    }
     if (s->dir_fd >= 0) {
         close(s->dir_fd);
         s->dir_fd = -1;
@@ -658,6 +684,156 @@ static void cleanup_uncommitted_resources(void) {
         g_x11.XFlush(g_x_dpy);
         g_cursor_locked = 0;
     }
+    if (g_bundle_dir_fd >= 0) {
+        close(g_bundle_dir_fd);
+        g_bundle_dir_fd = -1;
+    }
+}
+
+/* ---- Bundle-confined read-only asset path validation & step-by-step openat ---- */
+static void init_bundle_dir(void) {
+    char exe_buf[4096];
+    ssize_t n = readlink("/proc/self/exe", exe_buf, sizeof(exe_buf) - 1U);
+    if (n <= 0 || (size_t)n >= sizeof(exe_buf)) return;
+    exe_buf[n] = '\0';
+    char *slash = strrchr(exe_buf, '/');
+    if (!slash) return;
+    if (slash == exe_buf) exe_buf[1] = '\0';
+    else *slash = '\0';
+    g_bundle_dir_fd = open(exe_buf, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+}
+
+static int is_strict_utf8(const uint8_t *buf, size_t len) {
+    size_t i = 0;
+    while (i < len) {
+        uint8_t b0 = buf[i];
+        if (b0 < 0x80U) {
+            i += 1U;
+        } else if (b0 >= 0xc2U && b0 <= 0xdfU) {
+            if (i + 1U >= len || (buf[i + 1U] & 0xc0U) != 0x80U) return 0;
+            i += 2U;
+        } else if (b0 >= 0xe0U && b0 <= 0xefU) {
+            if (i + 2U >= len || (buf[i + 1U] & 0xc0U) != 0x80U || (buf[i + 2U] & 0xc0U) != 0x80U) return 0;
+            if (b0 == 0xe0U && buf[i + 1U] < 0xa0U) return 0;
+            if (b0 == 0xedU && buf[i + 1U] >= 0xa0U) return 0;
+            i += 3U;
+        } else if (b0 >= 0xf0U && b0 <= 0xf4U) {
+            if (i + 3U >= len || (buf[i + 1U] & 0xc0U) != 0x80U ||
+                (buf[i + 2U] & 0xc0U) != 0x80U || (buf[i + 3U] & 0xc0U) != 0x80U) return 0;
+            if (b0 == 0xf0U && buf[i + 1U] < 0x90U) return 0;
+            if (b0 == 0xf4U && buf[i + 1U] >= 0x90U) return 0;
+            i += 4U;
+        } else {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int is_win_reserved_stem(const char *seg, size_t seg_len) {
+    size_t stem_len = seg_len;
+    for (size_t i = 0; i < seg_len; i++) {
+        if (seg[i] == '.') { stem_len = i; break; }
+    }
+    if (stem_len != 3U && stem_len != 4U) return 0;
+    char up[5];
+    for (size_t i = 0; i < stem_len; i++) {
+        unsigned char c = (unsigned char)seg[i];
+        up[i] = (c >= 'a' && c <= 'z') ? (char)(c - ('a' - 'A')) : (char)c;
+    }
+    up[stem_len] = '\0';
+    if (stem_len == 3U) {
+        return strcmp(up, "CON") == 0 || strcmp(up, "PRN") == 0 ||
+               strcmp(up, "AUX") == 0 || strcmp(up, "NUL") == 0;
+    }
+    if ((memcmp(up, "COM", 3) == 0 || memcmp(up, "LPT", 3) == 0) &&
+        up[3] >= '1' && up[3] <= '9') {
+        return 1;
+    }
+    return 0;
+}
+
+static int validate_asset_rel_path(const uint8_t *buf, size_t len) {
+    if (len == 0) return -EINVAL;
+    if (len > ZL_MAX_PATH_BYTES) return -ENAMETOOLONG;
+    if (buf[0] == '/') return -EACCES;
+    for (size_t i = 0; i < len; i++) {
+        uint8_t b = buf[i];
+        if (b == 0U || b < 0x20U || b == 0x7fU) return -EINVAL;
+        if (b == '\\' || b == ':') return -EACCES;
+    }
+    if (!is_strict_utf8(buf, len)) return -EINVAL;
+    if (buf[len - 1U] == '/') return -EINVAL;
+    size_t pos = 0;
+    while (pos < len) {
+        size_t start = pos;
+        while (pos < len && buf[pos] != '/') pos++;
+        size_t seg_len = pos - start;
+        if (seg_len == 0) return -EINVAL;
+        if (seg_len == 2U && buf[start] == '.' && buf[start + 1U] == '.') return -EACCES;
+        if (seg_len == 1U && buf[start] == '.') return -EINVAL;
+        if (buf[start + seg_len - 1U] == '.' || buf[start + seg_len - 1U] == ' ') return -EINVAL;
+        if (is_win_reserved_stem((const char *)(buf + start), seg_len)) return -EINVAL;
+        if (pos < len && buf[pos] == '/') pos++;
+    }
+    return 0;
+}
+
+static int open_bundle_asset_ro(const char *rel_path, size_t len) {
+    if (g_bundle_dir_fd < 0) return -ENOENT;
+    int cur_fd = g_bundle_dir_fd;
+    size_t pos = 0;
+    while (pos < len) {
+        size_t start = pos;
+        while (pos < len && rel_path[pos] != '/') pos++;
+        size_t seg_len = pos - start;
+        int is_last = (pos >= len);
+        char seg[ZL_MAX_PATH_BYTES + 1U];
+        if (seg_len == 0 || seg_len > ZL_MAX_PATH_BYTES) {
+            if (cur_fd != g_bundle_dir_fd) close(cur_fd);
+            return -EINVAL;
+        }
+        memcpy(seg, rel_path + start, seg_len);
+        seg[seg_len] = '\0';
+        if (!is_last) {
+            int next_fd = openat(cur_fd, seg, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            int err = errno;
+            if (cur_fd != g_bundle_dir_fd) close(cur_fd);
+            if (next_fd < 0) {
+                if (err == ELOOP) return -EACCES;
+                return -err;
+            }
+            cur_fd = next_fd;
+            pos++; /* skip '/' */
+        } else {
+            int fd = openat(cur_fd, seg, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+            int err = errno;
+            if (cur_fd != g_bundle_dir_fd) close(cur_fd);
+            if (fd < 0) {
+                if (err == ELOOP) return -EACCES;
+                return -err;
+            }
+            struct stat st;
+            if (fstat(fd, &st) != 0) {
+                int ferr = errno;
+                close(fd);
+                return -ferr;
+            }
+            if (S_ISDIR(st.st_mode)) {
+                close(fd);
+                return -EISDIR;
+            }
+            if (!S_ISREG(st.st_mode)) {
+                close(fd);
+                return -EACCES;
+            }
+            int fl = fcntl(fd, F_GETFL);
+            if (fl >= 0) (void)fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+            return fd;
+        }
+    }
+    if (cur_fd != g_bundle_dir_fd) close(cur_fd);
+    return -EINVAL;
 }
 
 /* ---- Overflow-safe Null Audio Sink drain ---- */
@@ -1496,23 +1672,32 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         if (p == MAP_FAILED) return -ENOMEM;
         g_allocs[free_i].base = (uint64_t)(uintptr_t)p;
         g_allocs[free_i].len = pg_len;
+        g_allocs[free_i].map_base = (uint64_t)(uintptr_t)p;
+        g_allocs[free_i].map_len = pg_len;
+        g_allocs[free_i].readonly = 0;
         g_allocs[free_i].live = 1;
         g_alloc_bytes += pg_len;
         return (int64_t)(uintptr_t)p;
     }
     case 5: { /* host_mem_free(ptr, len) */
         if (a0 == 0 || a1 == 0 || a1 > ZL_ALLOC_BUDGET) return -EINVAL;
-        uint64_t pg_len = (a1 + ZL_PAGE_SIZE - 1ULL) & ~(ZL_PAGE_SIZE - 1ULL);
         for (int i = 0; i < ZL_ALLOC_CAP; i++) {
             if (g_allocs[i].live && g_allocs[i].base == a0) {
-                if (pg_len != g_allocs[i].len) return -EINVAL;
-                if (munmap((void *)(uintptr_t)g_allocs[i].base, (size_t)g_allocs[i].len) != 0) {
-                    return -errno;
+                if (g_allocs[i].readonly) {
+                    if (a1 != g_allocs[i].len) return -EINVAL;
+                    if (munmap((void *)(uintptr_t)g_allocs[i].map_base, (size_t)g_allocs[i].map_len) != 0) {
+                        return -errno;
+                    }
+                    g_alloc_bytes -= g_allocs[i].map_len;
+                } else {
+                    uint64_t pg_len = (a1 + ZL_PAGE_SIZE - 1ULL) & ~(ZL_PAGE_SIZE - 1ULL);
+                    if (pg_len != g_allocs[i].len) return -EINVAL;
+                    if (munmap((void *)(uintptr_t)g_allocs[i].base, (size_t)g_allocs[i].len) != 0) {
+                        return -errno;
+                    }
+                    g_alloc_bytes -= g_allocs[i].len;
                 }
-                g_alloc_bytes -= g_allocs[i].len;
-                g_allocs[i].base = 0;
-                g_allocs[i].len = 0;
-                g_allocs[i].live = 0;
+                memset(&g_allocs[i], 0, sizeof(g_allocs[i]));
                 return 0;
             }
         }
@@ -1530,6 +1715,47 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         ts.tv_nsec = (long)(clamped % 1000000000ULL);
         while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}
         return 0;
+    }
+    case 12: { /* host_open(path, plen, flags, mode): read-only app-bundle asset open */
+        if (a1 == 0ULL) return -EINVAL;
+        if (a1 > (uint64_t)ZL_MAX_PATH_BYTES) return -ENAMETOOLONG;
+        if (!guest_range_readable(a0, a1)) return -EFAULT;
+        if ((a2 >> 32) != 0ULL) return -EINVAL;
+        uint32_t flags = (uint32_t)a2;
+        if ((flags & ~ZL_OPEN_ALL_MASK) != 0U || (flags & ZL_OPEN_ACCESS_MASK) == 0U) {
+            return -EINVAL;
+        }
+        if ((flags & ZL_OPEN_ACCESS_MASK) != ZL_OPEN_RDONLY ||
+            (flags & ~(ZL_OPEN_RDONLY | ZL_OPEN_NOFOLLOW)) != 0U) {
+            return -EACCES;
+        }
+        char path_buf[ZL_MAX_PATH_BYTES + 1U];
+        memcpy(path_buf, (const void *)(uintptr_t)a0, (size_t)a1);
+        path_buf[a1] = '\0';
+        int pv = validate_asset_rel_path((const uint8_t *)path_buf, (size_t)a1);
+        if (pv < 0) return (int64_t)pv;
+        if (g_open_files >= ZL_MAX_OPEN_FILES) return -EMFILE;
+        int fd = open_bundle_asset_ro(path_buf, (size_t)a1);
+        if (fd < 0) return (int64_t)fd;
+        ZLHandle *s = NULL;
+        int64_t h = alloc_handle(ZL_HTAG_FD, &s);
+        if (h < 0) {
+            close(fd);
+            return h;
+        }
+        s->fd = fd;
+        return h;
+    }
+    case 25: { /* host_seek(h, off, whence) */
+        ZLHandle *s = resolve_handle(a0, 0);
+        if (!s || (s->tag != ZL_HTAG_FD && s->tag != ZL_HTAG_SAVE_FILE) || s->fd < 3) return -EBADF;
+        int w = 0;
+        if (a2 == 0ULL) w = SEEK_SET;
+        else if (a2 == 1ULL) w = SEEK_CUR;
+        else if (a2 == 2ULL) w = SEEK_END;
+        else return -EINVAL;
+        off_t res = lseek(s->fd, (off_t)(int64_t)a1, w);
+        return (res < 0) ? (int64_t)(-errno) : (int64_t)res;
     }
     case 33: { /* host_win_create(desc[48], title, title_len) */
         if (!guest_range_readable(a0, sizeof(ZLWinDesc))) return -EFAULT;
@@ -1991,6 +2217,45 @@ int64_t zl_host_dispatch(uint64_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         retire_handle_slot(s);
         return 0;
     }
+    case 51: { /* host_mmap_ro(h, off, len, flags) */
+        ZLHandle *s = resolve_handle(a0, ZL_HTAG_FD);
+        if (!s || s->fd < 3) return -EBADF;
+        if (a3 != 0ULL) return -EINVAL;
+        if (a2 == 0ULL) return -EINVAL;
+        if (a2 > ZL_ALLOC_BUDGET) return -ENOMEM;
+        struct stat st;
+        if (fstat(s->fd, &st) != 0) return (int64_t)(-errno);
+        if (!S_ISREG(st.st_mode) || st.st_size < 0) return -EINVAL;
+        uint64_t fsize = (uint64_t)st.st_size;
+        if (a1 > fsize || a2 > fsize - a1) return -EINVAL;
+        uint64_t aligned_off = a1 & ~(ZL_PAGE_SIZE - 1ULL);
+        uint64_t delta = a1 - aligned_off;
+        if (a2 > ZL_ALLOC_BUDGET - delta) return -ENOMEM;
+        uint64_t map_len = (delta + a2 + ZL_PAGE_SIZE - 1ULL) & ~(ZL_PAGE_SIZE - 1ULL);
+        if (map_len == 0 || g_alloc_bytes > ZL_ALLOC_BUDGET || map_len > ZL_ALLOC_BUDGET - g_alloc_bytes) {
+            return -ENOMEM;
+        }
+        int free_i = -1;
+        for (int i = 0; i < ZL_ALLOC_CAP; i++) {
+            if (!g_allocs[i].live) { free_i = i; break; }
+        }
+        if (free_i < 0) return -ENOMEM;
+        void *p = mmap(NULL, (size_t)map_len, PROT_READ, MAP_PRIVATE, s->fd, (off_t)aligned_off);
+        if (p == MAP_FAILED) return -ENOMEM;
+        uint64_t guest_ptr = (uint64_t)(uintptr_t)p + delta;
+        if ((int64_t)guest_ptr < 0) {
+            munmap(p, (size_t)map_len);
+            return -ENOMEM;
+        }
+        g_allocs[free_i].base = guest_ptr;
+        g_allocs[free_i].len = a2;
+        g_allocs[free_i].map_base = (uint64_t)(uintptr_t)p;
+        g_allocs[free_i].map_len = map_len;
+        g_allocs[free_i].readonly = 1;
+        g_allocs[free_i].live = 1;
+        g_alloc_bytes += map_len;
+        return (int64_t)guest_ptr;
+    }
     default:
         return -ENOSYS;
     }
@@ -2093,6 +2358,7 @@ int main(void) {
         g_handles[i].fd = -1;
         g_handles[i].dir_fd = -1;
     }
+    init_bundle_dir();
 
     /* 1. Fail-closed verification of pinned embedded payload ONLY. */
     uint8_t pinned_sha[32];

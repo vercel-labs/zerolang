@@ -10,9 +10,16 @@
  */
 import { createHash } from "node:crypto";
 
-import { APP_V1_PROFILE_ID, HOST_APP_INFO_LAYOUT, HOST_APP_V1_SLOTS } from "./app-v1.ts";
-import { GPU_V1_PROFILE_ID, GPU_V1_SLOT_END, HOST_GPU_V1_SLOTS } from "./gpu-v1.ts";
-import { HOST_ABI_SLOTS } from "./host-abi.ts";
+import {
+  APP_V1_MAX_SLOT_END,
+  APP_V1_MMAP_SLOT,
+  APP_V1_PROFILE_ID,
+  HOST_APP_INFO_LAYOUT,
+  appV1SlotByIndex,
+  gpuV1SlotByIndex,
+} from "./app-v1.ts";
+import { GPU_V1_PROFILE_ID } from "./gpu-v1.ts";
+import { hostSlotByIndex } from "./host-abi.ts";
 import { verifyComposedCore, type ComposedPlacement } from "./verify-composed.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
 
@@ -21,8 +28,12 @@ export const APP_PAYLOAD_VERSION = 1;
 export const APP_PAYLOAD_HEADER_BYTES = 72;
 export const APP_PAYLOAD_MAX_CORE_BYTES = 0x40000; // 256 KiB
 export const APP_PAYLOAD_MAX_RODATA_BYTES = 0x100000; // 1 MiB
-export const APP_PAYLOAD_ACTIVE_SLOTS = 47; // app-v1 slots 0..46; 47..63 forbidden without GPU_V1
-export const APP_PAYLOAD_GPU_ACTIVE_SLOTS = GPU_V1_SLOT_END; // 51 (slots 0..50 when GPU_V1 opted in)
+export const APP_PAYLOAD_ACTIVE_SLOTS = 47; // contiguous app-v1 slots 0..46 (+ slot 51 host_mmap_ro)
+export const APP_PAYLOAD_GPU_ACTIVE_SLOTS = APP_V1_MAX_SLOT_END; // 52 (slots 0..51 when GPU_V1 opted in)
+/** `slot_mask_hi` (slots 32..63) allowed bits without GPU_V1: 32..46 + 51 (`host_mmap_ro`). */
+export const APP_PAYLOAD_SLOT_MASK_HI_APP = 0x00087fff;
+/** `slot_mask_hi` (slots 32..63) allowed bits with GPU_V1: 32..51 (`52..63` forbidden). */
+export const APP_PAYLOAD_SLOT_MASK_HI_GPU = 0x000fffff;
 
 export const APP_PAYLOAD_FLAGS = {
   FTZ_DAZ: 1 << 0,
@@ -110,27 +121,37 @@ function validateByteArray(bytes: readonly number[], label: string): Uint8Array 
   return out;
 }
 
+function resolveAppPayloadSlotName(idx: number, allowGpuV1: boolean): string | null {
+  const base = hostSlotByIndex(idx);
+  if (base !== null) return base.name;
+  const app = appV1SlotByIndex(idx);
+  if (app !== null) return app.name;
+  if (allowGpuV1) {
+    const gpu = gpuV1SlotByIndex(idx);
+    if (gpu !== null) return gpu.name;
+  }
+  return null;
+}
+
 function allowedSlotNamesFromMask(
   slotMaskLo: number,
   slotMaskHi: number,
   allowGpuV1: boolean,
 ): { readonly ok: true; readonly slotNames: readonly string[] } | { readonly ok: false; readonly code: string; readonly message: string } {
   const slotNames: string[] = [];
-  const maxActive = allowGpuV1 ? APP_PAYLOAD_GPU_ACTIVE_SLOTS : APP_PAYLOAD_ACTIVE_SLOTS;
   for (let idx = 0; idx < 64; idx++) {
     const bit = idx < 32 ? ((slotMaskLo >>> idx) & 1) : ((slotMaskHi >>> (idx - 32)) & 1);
     if (bit === 0) continue;
-    if (idx < HOST_ABI_SLOTS.length) {
-      slotNames.push(HOST_ABI_SLOTS[idx]!.name);
-    } else if (idx - HOST_ABI_SLOTS.length < HOST_APP_V1_SLOTS.length) {
-      slotNames.push(HOST_APP_V1_SLOTS[idx - HOST_ABI_SLOTS.length]!.name);
-    } else if (allowGpuV1 && idx < APP_PAYLOAD_GPU_ACTIVE_SLOTS) {
-      slotNames.push(HOST_GPU_V1_SLOTS[idx - APP_PAYLOAD_ACTIVE_SLOTS]!.name);
+    const name = resolveAppPayloadSlotName(idx, allowGpuV1);
+    if (name !== null) {
+      slotNames.push(name);
     } else {
       return {
         ok: false,
         code: "app-payload-reserved-slot",
-        message: `slot index ${String(idx)} is outside verifiable active slots 0..${String(maxActive - 1)}`,
+        message: allowGpuV1
+          ? `slot index ${String(idx)} is outside verifiable active slots 0..${String(APP_V1_MAX_SLOT_END - 1)}`
+          : `slot index ${String(idx)} is outside verifiable active app-v1 slots (0..46, ${String(APP_V1_MMAP_SLOT)})`,
       };
     }
   }
@@ -244,27 +265,22 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
       message: "allowUnverifiedShaders requires enableGpuV1",
     };
   }
-  const maxActiveSlots = enableGpuV1 ? APP_PAYLOAD_GPU_ACTIVE_SLOTS : APP_PAYLOAD_ACTIVE_SLOTS;
-
   let maskLo = 0;
   let maskHi = 0;
   const baseSlotNames: string[] = [];
   for (let i = 0; i < opts.allowedSlotIndices.length; i++) {
     const idx = opts.allowedSlotIndices[i]!;
-    if (!Number.isInteger(idx) || idx < 0 || idx >= maxActiveSlots) {
+    const slotName = Number.isInteger(idx) ? resolveAppPayloadSlotName(idx, enableGpuV1) : null;
+    if (slotName === null) {
       return {
         ok: false,
         code: "app-payload-reserved-slot",
-        message: `slot index ${String(idx)} is outside verifiable active slots 0..${String(maxActiveSlots - 1)}`,
+        message: enableGpuV1
+          ? `slot index ${String(idx)} is outside verifiable active slots 0..${String(APP_V1_MAX_SLOT_END - 1)}`
+          : `slot index ${String(idx)} is outside verifiable active app-v1 slots (0..46, ${String(APP_V1_MMAP_SLOT)})`,
       };
     }
-    baseSlotNames.push(
-      idx < HOST_ABI_SLOTS.length
-        ? HOST_ABI_SLOTS[idx]!.name
-        : idx < APP_PAYLOAD_ACTIVE_SLOTS
-          ? HOST_APP_V1_SLOTS[idx - HOST_ABI_SLOTS.length]!.name
-          : HOST_GPU_V1_SLOTS[idx - APP_PAYLOAD_ACTIVE_SLOTS]!.name,
-    );
+    baseSlotNames.push(slotName);
     if (idx < 32) {
       maskLo = (maskLo | (1 << idx)) >>> 0;
     } else {
@@ -368,14 +384,16 @@ export function verifyAppPayloadV1(bytes: Uint8Array): VerifyAppPayloadResult {
   if (hasUnverifiedShader && !hasGpuV1) {
     return { ok: false, code: "app-payload-reserved-bits", message: "GPU_SHADER_UNVERIFIED flag requires GPU_V1 flag" };
   }
-  // Without GPU_V1: bits 47..63 (maskHi & ~0x7fff) are forbidden.
-  // With GPU_V1: bits 51..63 (maskHi & ~0x7ffff) are forbidden.
-  const allowedHiMask = hasGpuV1 ? 0x7ffff : 0x7fff;
+  // Without GPU_V1: slots 47..50 and 52..63 are forbidden (allowed: 32..46 + 51 = 0x00087fff).
+  // With GPU_V1: slots 52..63 are forbidden (allowed: 32..51 = 0x000fffff).
+  const allowedHiMask = hasGpuV1 ? APP_PAYLOAD_SLOT_MASK_HI_GPU : APP_PAYLOAD_SLOT_MASK_HI_APP;
   if ((maskHi & ~allowedHiMask) !== 0) {
     return {
       ok: false,
       code: "app-payload-reserved-slot",
-      message: hasGpuV1 ? "slot mask enables reserved slot >= 51" : "slot mask enables reserved slot >= 47",
+      message: hasGpuV1
+        ? "slot mask enables reserved slot >= 52"
+        : "slot mask enables reserved slot (47..50 require GPU_V1; >= 52 forbidden)",
     };
   }
   if ((subOps & ~APP_SUB_OP_BITS.ALL_MASK) !== 0) {

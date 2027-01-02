@@ -428,7 +428,7 @@ export type HostReturnKind =
   | "ptr_or_errno"
   | "handle_or_errno";
 
-export type HostAllocEffect = "none" | "alloc" | "free";
+export type HostAllocEffect = "none" | "alloc" | "alloc_ro" | "free";
 
 export type HostArgSpec = {
   readonly name: string;

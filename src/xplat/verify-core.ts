@@ -46,8 +46,8 @@ import {
 } from "./host-abi.ts";
 import {
   XPLAT_GUI_V1_LAYOUT,
-  activeSlotCountForProfiles,
   hasAppV1Profile,
+  isActiveSlotForProfiles,
   resolveHostSlotsWithProfiles,
 } from "./app-v1.ts";
 import {
@@ -1420,7 +1420,6 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
   const declaredPolicyLevel = cpuRes.policyLevel;
   const declaredPolicyRank = cpuLevelRank(declaredPolicyLevel);
 
-  const activeSlotCount = activeSlotCountForProfiles(opts.activeProfiles);
   const slotResolution =
     opts.activeProfiles !== undefined && opts.activeProfiles.length > 0
       ? resolveHostSlotsWithProfiles(opts.allowedHostSlots, opts.activeProfiles)
@@ -1709,7 +1708,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
             `call target ${String(target)} at 0x${insn.offset.toString(16)} does not align to any host trampoline slot`,
           );
         }
-        if (slotIdx >= activeSlotCount) {
+        if (!isActiveSlotForProfiles(slotIdx, opts.activeProfiles)) {
           return fail(
             "core-reserved-host-slot",
             insn.offset,

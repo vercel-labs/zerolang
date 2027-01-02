@@ -22,6 +22,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <libkern/OSCacheControl.h>
+#include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
 #include <mach-o/ldsyms.h>
 #include <mach/mach_time.h>
@@ -47,11 +48,22 @@
 #define ZL_GUEST_STACK_SIZE  0x30000u      /* 192 KiB RW + guard pages */
 #define ZL_MAX_FB_BYTES      (64u * 1024u * 1024u)
 #define ZL_MAX_TITLE_BYTES   256u
+#define ZL_MAX_PATH_BYTES    240u
+#define ZL_MAX_OPEN_FILES    64u
 #define ZL_HANDLE_CAP        1024u
 #define ZL_INPUT_CAP         256u
 #define ZL_SLOT_COUNT        64u
 #define ZL_APP_SLOT_END      47u
 #define ZL_GPU_SLOT_END      51u
+#define ZL_MMAP_SLOT         51u
+#define ZL_MAX_SLOTS         52u
+#define ZL_SLOT_MASK_APP_ALLOWED (((1ULL << ZL_APP_SLOT_END) - 1ULL) | (1ULL << ZL_MMAP_SLOT))
+#define ZL_SLOT_MASK_GPU_ALLOWED ((1ULL << ZL_MAX_SLOTS) - 1ULL)
+
+#define ZL_OPEN_RDONLY       0x0001u
+#define ZL_OPEN_ACCESS_MASK  0x0003u
+#define ZL_OPEN_NOFOLLOW     0x0100u
+#define ZL_OPEN_ALL_MASK     0x01f3u
 
 #define ZL_PAYLOAD_FLAG_FTZ        1u
 #define ZL_PAYLOAD_FLAG_GPU_V1     (1u << 1)
@@ -59,11 +71,17 @@
 #define ZL_PAYLOAD_FLAGS_ALL       (ZL_PAYLOAD_FLAG_FTZ | ZL_PAYLOAD_FLAG_GPU_V1 | ZL_PAYLOAD_FLAG_GPU_SHADER)
 
 #define ZL_ERR_EPERM         (-1LL)
+#define ZL_ERR_ENOENT        (-2LL)
+#define ZL_ERR_EIO           (-5LL)
 #define ZL_ERR_EBADF         (-9LL)
 #define ZL_ERR_ENOMEM        (-12LL)
+#define ZL_ERR_EACCES        (-13LL)
 #define ZL_ERR_EFAULT        (-14LL)
+#define ZL_ERR_ENOTDIR       (-20LL)
+#define ZL_ERR_EISDIR        (-21LL)
 #define ZL_ERR_EINVAL        (-22LL)
 #define ZL_ERR_EMFILE        (-24LL)
+#define ZL_ERR_ENAMETOOLONG  (-36LL)
 #define ZL_ERR_ENOSYS        (-38LL)
 #define ZL_ERR_ECANCELED     (-125LL)
 
@@ -216,6 +234,8 @@ typedef struct {
     uint16_t     gen;
     ZLHandleKind kind;
     int          fd;
+    int          readable;
+    int          writable;
     int          is_save_temp;
     char         temp_path[1024];
     char         final_path[1024];
@@ -238,12 +258,17 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  g_wake_cond = PTHREAD_COND_INITIALIZER;
 
 static ZLHandleSlot g_handles[ZL_HANDLE_CAP];
+static uint32_t     g_open_files = 0;
+static int          g_bundle_dir_fd = -1;
 
-#define ZL_MAX_ALLOCS 256u
+#define ZL_MAX_ALLOCS 128u
 typedef struct {
     int    active;
+    int    readonly;
     void  *addr;
     size_t len;
+    void  *map_base;
+    size_t map_len;
 } ZLAllocEntry;
 static ZLAllocEntry g_allocs[ZL_MAX_ALLOCS];
 static size_t       g_total_alloc_bytes = 0;
@@ -328,15 +353,19 @@ static ZLHandleSlot *zl_resolve_handle(uint32_t h) {
 }
 
 static int64_t zl_alloc_handle(ZLHandleKind kind, ZLHandleSlot **out_slot) {
+    if (kind == HK_FILE && g_open_files >= ZL_MAX_OPEN_FILES) return ZL_ERR_EMFILE;
     for (uint32_t i = 3; i < ZL_HANDLE_CAP; i++) {
         if (!g_handles[i].active && !g_handles[i].retired) {
             ZLHandleSlot *s = &g_handles[i];
             s->active = 1;
             s->kind = kind;
             s->fd = -1;
+            s->readable = 0;
+            s->writable = 0;
             s->is_save_temp = 0;
             s->temp_path[0] = '\0';
             s->final_path[0] = '\0';
+            if (kind == HK_FILE) g_open_files++;
             if (out_slot) *out_slot = s;
             return (int64_t)(((uint32_t)s->gen << 16) | i);
         }
@@ -345,9 +374,12 @@ static int64_t zl_alloc_handle(ZLHandleKind kind, ZLHandleSlot **out_slot) {
 }
 
 static void zl_retire_handle(ZLHandleSlot *s) {
+    if (s->active && s->kind == HK_FILE && g_open_files > 0) g_open_files--;
     s->active = 0;
     s->kind = HK_NONE;
     s->fd = -1;
+    s->readable = 0;
+    s->writable = 0;
     if (s->gen == 0xffffu) {
         s->retired = 1;
     } else {
@@ -400,7 +432,7 @@ static int zl_guest_range_writable(uint64_t addr, uint64_t len) {
     pthread_mutex_lock(&g_lock);
     int ok = 0;
     for (uint32_t i = 0; i < ZL_MAX_ALLOCS; i++) {
-        if (g_allocs[i].active &&
+        if (g_allocs[i].active && !g_allocs[i].readonly &&
             zl_range_within(addr, len, (uint64_t)(uintptr_t)g_allocs[i].addr, (uint64_t)g_allocs[i].len)) {
             ok = 1;
             break;
@@ -414,7 +446,209 @@ static int zl_guest_range_readable(uint64_t addr, uint64_t len) {
     if (len == 0) return 1;
     if (zl_guest_range_writable(addr, len)) return 1;
     if (g_rodata_len > 0 && zl_range_within(addr, len, g_rodata_base, g_rodata_len)) return 1;
+    pthread_mutex_lock(&g_lock);
+    int ok = 0;
+    for (uint32_t i = 0; i < ZL_MAX_ALLOCS; i++) {
+        if (g_allocs[i].active && g_allocs[i].readonly &&
+            zl_range_within(addr, len, (uint64_t)(uintptr_t)g_allocs[i].addr, (uint64_t)g_allocs[i].len)) {
+            ok = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_lock);
+    return ok;
+}
+
+static int64_t zl_map_posix_errno(int e) {
+    switch (e) {
+        case ENOENT:       return ZL_ERR_ENOENT;
+        case EIO:          return ZL_ERR_EIO;
+        case EBADF:        return ZL_ERR_EBADF;
+        case ENOMEM:       return ZL_ERR_ENOMEM;
+        case EACCES:
+        case EPERM:
+        case ELOOP:        return ZL_ERR_EACCES;
+        case EFAULT:       return ZL_ERR_EFAULT;
+        case ENOTDIR:      return ZL_ERR_ENOTDIR;
+        case EISDIR:       return ZL_ERR_EISDIR;
+        case EINVAL:       return ZL_ERR_EINVAL;
+        case EMFILE:
+        case ENFILE:       return ZL_ERR_EMFILE;
+        case ENAMETOOLONG: return ZL_ERR_ENAMETOOLONG;
+        default:           return ZL_ERR_EIO;
+    }
+}
+
+static void zl_init_bundle_dir(void) {
+    char raw_exe[4096];
+    uint32_t raw_sz = (uint32_t)sizeof(raw_exe);
+    if (_NSGetExecutablePath(raw_exe, &raw_sz) != 0) return;
+    char real_exe[PATH_MAX];
+    if (realpath(raw_exe, real_exe) == NULL) return;
+    char *slash = strrchr(real_exe, '/');
+    if (slash == NULL) return;
+    if (slash == real_exe) real_exe[1] = '\0';
+    else *slash = '\0';
+
+    /* Inside a macOS `.app` bundle (`.../Contents/MacOS/<exe>`), prefer `.../Contents/Resources`. */
+    static const char kMacosSuffix[] = "/Contents/MacOS";
+    size_t dlen = strlen(real_exe);
+    size_t slen = sizeof(kMacosSuffix) - 1u;
+    if (dlen >= slen && strcmp(real_exe + dlen - slen, kMacosSuffix) == 0) {
+        char res_dir[PATH_MAX];
+        size_t prefix = dlen - (sizeof("MacOS") - 1u);
+        if (prefix + sizeof("Resources") < sizeof(res_dir)) {
+            memcpy(res_dir, real_exe, prefix);
+            memcpy(res_dir + prefix, "Resources", sizeof("Resources"));
+            int rfd = open(res_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            if (rfd >= 0) {
+                g_bundle_dir_fd = rfd;
+                return;
+            }
+        }
+    }
+    g_bundle_dir_fd = open(real_exe, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+}
+
+static int zl_is_strict_utf8(const uint8_t *buf, size_t len) {
+    size_t i = 0;
+    while (i < len) {
+        uint8_t b0 = buf[i];
+        if (b0 < 0x80u) {
+            i += 1u;
+        } else if (b0 >= 0xc2u && b0 <= 0xdfu) {
+            if (i + 1u >= len || (buf[i + 1u] & 0xc0u) != 0x80u) return 0;
+            i += 2u;
+        } else if (b0 >= 0xe0u && b0 <= 0xefu) {
+            if (i + 2u >= len || (buf[i + 1u] & 0xc0u) != 0x80u || (buf[i + 2u] & 0xc0u) != 0x80u) return 0;
+            if (b0 == 0xe0u && buf[i + 1u] < 0xa0u) return 0;
+            if (b0 == 0xedu && buf[i + 1u] >= 0xa0u) return 0;
+            i += 3u;
+        } else if (b0 >= 0xf0u && b0 <= 0xf4u) {
+            if (i + 3u >= len || (buf[i + 1u] & 0xc0u) != 0x80u ||
+                (buf[i + 2u] & 0xc0u) != 0x80u || (buf[i + 3u] & 0xc0u) != 0x80u) return 0;
+            if (b0 == 0xf0u && buf[i + 1u] < 0x90u) return 0;
+            if (b0 == 0xf4u && buf[i + 1u] >= 0x90u) return 0;
+            i += 4u;
+        } else {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int zl_is_win_reserved_stem(const char *seg, size_t seg_len) {
+    size_t stem_len = seg_len;
+    for (size_t i = 0; i < seg_len; i++) {
+        if (seg[i] == '.') { stem_len = i; break; }
+    }
+    if (stem_len != 3u && stem_len != 4u) return 0;
+    char up[5];
+    for (size_t i = 0; i < stem_len; i++) {
+        unsigned char c = (unsigned char)seg[i];
+        up[i] = (c >= 'a' && c <= 'z') ? (char)(c - ('a' - 'A')) : (char)c;
+    }
+    up[stem_len] = '\0';
+    if (stem_len == 3u) {
+        return strcmp(up, "CON") == 0 || strcmp(up, "PRN") == 0 ||
+               strcmp(up, "AUX") == 0 || strcmp(up, "NUL") == 0;
+    }
+    if ((memcmp(up, "COM", 3) == 0 || memcmp(up, "LPT", 3) == 0) &&
+        up[3] >= '1' && up[3] <= '9') {
+        return 1;
+    }
     return 0;
+}
+
+static int64_t zl_validate_asset_rel_path(const uint8_t *buf, size_t len) {
+    if (len == 0) return ZL_ERR_EINVAL;
+    if (len > ZL_MAX_PATH_BYTES) return ZL_ERR_ENAMETOOLONG;
+    if (buf[0] == '/') return ZL_ERR_EACCES;
+    for (size_t i = 0; i < len; i++) {
+        uint8_t b = buf[i];
+        if (b == 0u || b < 0x20u || b == 0x7fu) return ZL_ERR_EINVAL;
+        if (b == '\\' || b == ':') return ZL_ERR_EACCES;
+    }
+    if (!zl_is_strict_utf8(buf, len)) return ZL_ERR_EINVAL;
+    if (buf[len - 1u] == '/') return ZL_ERR_EINVAL;
+    size_t pos = 0;
+    while (pos < len) {
+        size_t start = pos;
+        while (pos < len && buf[pos] != '/') pos++;
+        size_t seg_len = pos - start;
+        if (seg_len == 0) return ZL_ERR_EINVAL;
+        if (seg_len == 2u && buf[start] == '.' && buf[start + 1u] == '.') return ZL_ERR_EACCES;
+        if (seg_len == 1u && buf[start] == '.') return ZL_ERR_EINVAL;
+        if (buf[start + seg_len - 1u] == '.' || buf[start + seg_len - 1u] == ' ') return ZL_ERR_EINVAL;
+        if (zl_is_win_reserved_stem((const char *)(buf + start), seg_len)) return ZL_ERR_EINVAL;
+        if (pos < len && buf[pos] == '/') pos++;
+    }
+    return 0;
+}
+
+static int zl_open_bundle_asset_ro(const char *rel_path, size_t len, int64_t *out_err) {
+    if (g_bundle_dir_fd < 0) {
+        *out_err = ZL_ERR_ENOENT;
+        return -1;
+    }
+    int cur_fd = g_bundle_dir_fd;
+    size_t pos = 0;
+    while (pos < len) {
+        size_t start = pos;
+        while (pos < len && rel_path[pos] != '/') pos++;
+        size_t seg_len = pos - start;
+        int is_last = (pos >= len);
+        char seg[ZL_MAX_PATH_BYTES + 1u];
+        if (seg_len == 0 || seg_len > ZL_MAX_PATH_BYTES) {
+            if (cur_fd != g_bundle_dir_fd) close(cur_fd);
+            *out_err = ZL_ERR_EINVAL;
+            return -1;
+        }
+        memcpy(seg, rel_path + start, seg_len);
+        seg[seg_len] = '\0';
+        if (!is_last) {
+            int next_fd = openat(cur_fd, seg, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            int err = errno;
+            if (cur_fd != g_bundle_dir_fd) close(cur_fd);
+            if (next_fd < 0) {
+                *out_err = zl_map_posix_errno(err);
+                return -1;
+            }
+            cur_fd = next_fd;
+            pos++;
+        } else {
+            int fd = openat(cur_fd, seg, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+            int err = errno;
+            if (cur_fd != g_bundle_dir_fd) close(cur_fd);
+            if (fd < 0) {
+                *out_err = zl_map_posix_errno(err);
+                return -1;
+            }
+            struct stat st;
+            if (fstat(fd, &st) != 0) {
+                int ferr = errno;
+                close(fd);
+                *out_err = zl_map_posix_errno(ferr);
+                return -1;
+            }
+            if (S_ISDIR(st.st_mode)) {
+                close(fd);
+                *out_err = ZL_ERR_EISDIR;
+                return -1;
+            }
+            if (!S_ISREG(st.st_mode)) {
+                close(fd);
+                *out_err = ZL_ERR_EACCES;
+                return -1;
+            }
+            int fl = fcntl(fd, F_GETFL);
+            if (fl >= 0) (void)fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+            return fd;
+        }
+    }
+    if (cur_fd != g_bundle_dir_fd) close(cur_fd);
+    *out_err = ZL_ERR_EINVAL;
+    return -1;
 }
 
 static uint64_t zl_wall_ns(void) {
@@ -956,8 +1190,7 @@ static void zl_metal_present_staged(uint32_t submitted_id, uint32_t flags) {
 
 /* ---- C/ObjC Host Dispatch (runs strictly on the 1 MiB host stack!) ---- */
 int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
-    uint32_t max_slot = g_gpu_enabled ? ZL_GPU_SLOT_END : ZL_APP_SLOT_END;
-    if (slot >= max_slot || ((g_allowed_slot_mask >> slot) & 1ULL) == 0) {
+    if (slot >= ZL_MAX_SLOTS || ((g_allowed_slot_mask >> slot) & 1ULL) == 0) {
         __builtin_trap();
     }
     switch (slot) {
@@ -984,28 +1217,30 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             pthread_exit(NULL);
         }
         case 1: { /* host_read(h, buf, len) */
-            pthread_mutex_lock(&g_lock);
-            ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
-            int fd = (s && (s->kind == HK_FILE || (s->kind == HK_STDIO && s->fd == 0))) ? s->fd : -1;
-            pthread_mutex_unlock(&g_lock);
-            if (fd < 0) return ZL_ERR_EBADF;
             if (a2 > ZL_IO_MAX_BYTES) return ZL_ERR_EINVAL;
             if (!zl_guest_range_writable(a1, a2)) return ZL_ERR_EFAULT;
-            if (a2 == 0) return 0;
-            ssize_t n = read(fd, (void *)(uintptr_t)a1, (size_t)a2);
-            return n < 0 ? (int64_t)(-errno) : (int64_t)n;
-        }
-        case 2: { /* host_write(h, buf, len) */
+            if ((a0 >> 32) != 0ULL) return ZL_ERR_EBADF;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
-            int fd = (s && (s->kind == HK_FILE || (s->kind == HK_STDIO && (s->fd == 1 || s->fd == 2)))) ? s->fd : -1;
+            int fd = (s && ((s->kind == HK_FILE && s->readable) || (s->kind == HK_STDIO && s->fd == 0))) ? s->fd : -1;
             pthread_mutex_unlock(&g_lock);
             if (fd < 0) return ZL_ERR_EBADF;
+            if (a2 == 0) return 0;
+            ssize_t n = read(fd, (void *)(uintptr_t)a1, (size_t)a2);
+            return n < 0 ? zl_map_posix_errno(errno) : (int64_t)n;
+        }
+        case 2: { /* host_write(h, buf, len) */
             if (a2 > ZL_IO_MAX_BYTES) return ZL_ERR_EINVAL;
             if (!zl_guest_range_readable(a1, a2)) return ZL_ERR_EFAULT;
+            if ((a0 >> 32) != 0ULL) return ZL_ERR_EBADF;
+            pthread_mutex_lock(&g_lock);
+            ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
+            int fd = (s && ((s->kind == HK_FILE && s->writable) || (s->kind == HK_STDIO && (s->fd == 1 || s->fd == 2)))) ? s->fd : -1;
+            pthread_mutex_unlock(&g_lock);
+            if (fd < 0) return ZL_ERR_EBADF;
             if (a2 == 0) return 0;
             ssize_t n = write(fd, (const void *)(uintptr_t)a1, (size_t)a2);
-            return n < 0 ? (int64_t)(-errno) : (int64_t)n;
+            return n < 0 ? zl_map_posix_errno(errno) : (int64_t)n;
         }
         case 3: { /* host_close(h) - FILE handles only (refuses WINDOW/AUDIO/STDIO!) */
             pthread_mutex_lock(&g_lock);
@@ -1058,21 +1293,28 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                 return ZL_ERR_ENOMEM;
             }
             g_allocs[slot_i].active = 1;
+            g_allocs[slot_i].readonly = 0;
             g_allocs[slot_i].addr = p;
             g_allocs[slot_i].len = len;
+            g_allocs[slot_i].map_base = p;
+            g_allocs[slot_i].map_len = len;
             g_total_alloc_bytes += len;
             pthread_mutex_unlock(&g_lock);
             return (int64_t)(uintptr_t)p;
         }
         case 5: { /* host_mem_free(ptr, len) - strictly validates against live g_allocs! */
             if (a0 == 0 || a1 == 0 || a1 > ZL_MAX_FB_BYTES) return ZL_ERR_EINVAL;
-            size_t len = ((size_t)a1 + ZL_PAGE_SIZE - 1u) & ~(size_t)(ZL_PAGE_SIZE - 1u);
             void *ptr = (void *)(uintptr_t)a0;
             pthread_mutex_lock(&g_lock);
             int found = -1;
             for (uint32_t i = 0; i < ZL_MAX_ALLOCS; i++) {
-                if (g_allocs[i].active && g_allocs[i].addr == ptr && len <= g_allocs[i].len) {
-                    found = (int)i;
+                if (g_allocs[i].active && g_allocs[i].addr == ptr) {
+                    if (g_allocs[i].readonly) {
+                        if ((size_t)a1 == g_allocs[i].len) found = (int)i;
+                    } else {
+                        size_t pg_len = ((size_t)a1 + ZL_PAGE_SIZE - 1u) & ~(size_t)(ZL_PAGE_SIZE - 1u);
+                        if (pg_len <= g_allocs[i].len) found = (int)i;
+                    }
                     break;
                 }
             }
@@ -1080,13 +1322,12 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                 pthread_mutex_unlock(&g_lock);
                 return ZL_ERR_EINVAL;
             }
-            size_t mapped = g_allocs[found].len;
-            g_allocs[found].active = 0;
-            g_allocs[found].addr = NULL;
-            g_allocs[found].len = 0;
+            void *unmap_ptr = g_allocs[found].map_base;
+            size_t mapped = g_allocs[found].map_len;
+            memset(&g_allocs[found], 0, sizeof(g_allocs[found]));
             g_total_alloc_bytes -= mapped;
             pthread_mutex_unlock(&g_lock);
-            return munmap(ptr, mapped) == 0 ? 0 : ZL_ERR_EINVAL;
+            return munmap(unmap_ptr, mapped) == 0 ? 0 : ZL_ERR_EINVAL;
         }
         case 6: { /* host_clock_mono_ns() */
             return (int64_t)zl_mono_ns();
@@ -1099,6 +1340,61 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             struct timespec ts = { (time_t)(ns / 1000000000ULL), (long)(ns % 1000000000ULL) };
             nanosleep(&ts, NULL);
             return 0;
+        }
+        case 12: { /* host_open(path, plen, flags, mode): read-only app-bundle asset open */
+            if (a1 == 0ULL) return ZL_ERR_EINVAL;
+            if (a1 > (uint64_t)ZL_MAX_PATH_BYTES) return ZL_ERR_ENAMETOOLONG;
+            if (!zl_guest_range_readable(a0, a1)) return ZL_ERR_EFAULT;
+            if ((a2 >> 32) != 0ULL) return ZL_ERR_EINVAL;
+            uint32_t flags = (uint32_t)a2;
+            if ((flags & ~ZL_OPEN_ALL_MASK) != 0u || (flags & ZL_OPEN_ACCESS_MASK) == 0u) {
+                return ZL_ERR_EINVAL;
+            }
+            if ((flags & ZL_OPEN_ACCESS_MASK) != ZL_OPEN_RDONLY ||
+                (flags & ~(ZL_OPEN_RDONLY | ZL_OPEN_NOFOLLOW)) != 0u) {
+                return ZL_ERR_EACCES;
+            }
+            char path_buf[ZL_MAX_PATH_BYTES + 1u];
+            memcpy(path_buf, (const void *)(uintptr_t)a0, (size_t)a1);
+            path_buf[a1] = '\0';
+            int64_t pv = zl_validate_asset_rel_path((const uint8_t *)path_buf, (size_t)a1);
+            if (pv < 0) return pv;
+            pthread_mutex_lock(&g_lock);
+            int full = (g_open_files >= ZL_MAX_OPEN_FILES);
+            pthread_mutex_unlock(&g_lock);
+            if (full) return ZL_ERR_EMFILE;
+            int64_t open_err = 0;
+            int fd = zl_open_bundle_asset_ro(path_buf, (size_t)a1, &open_err);
+            if (fd < 0) return open_err;
+            pthread_mutex_lock(&g_lock);
+            ZLHandleSlot *fs = NULL;
+            int64_t fh = zl_alloc_handle(HK_FILE, &fs);
+            if (fh < 0) {
+                pthread_mutex_unlock(&g_lock);
+                close(fd);
+                return fh;
+            }
+            fs->fd = fd;
+            fs->readable = 1;
+            fs->writable = 0;
+            fs->is_save_temp = 0;
+            pthread_mutex_unlock(&g_lock);
+            return fh;
+        }
+        case 25: { /* host_seek(h, off, whence) */
+            if ((a0 >> 32) != 0ULL) return ZL_ERR_EBADF;
+            pthread_mutex_lock(&g_lock);
+            ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
+            int fd = (s && s->kind == HK_FILE) ? s->fd : -1;
+            pthread_mutex_unlock(&g_lock);
+            if (fd < 0) return ZL_ERR_EBADF;
+            int w = 0;
+            if (a2 == 0ULL) w = SEEK_SET;
+            else if (a2 == 1ULL) w = SEEK_CUR;
+            else if (a2 == 2ULL) w = SEEK_END;
+            else return ZL_ERR_EINVAL;
+            off_t res = lseek(fd, (off_t)(int64_t)a1, w);
+            return res < 0 ? zl_map_posix_errno(errno) : (int64_t)res;
         }
         case 33: { /* host_win_create(desc, title, title_len) */
             if (!zl_guest_range_readable(a0, sizeof(ZLWinDesc))) return ZL_ERR_EFAULT;
@@ -1605,6 +1901,8 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                 return fh;
             }
             fs->fd = fd;
+            fs->readable = !is_save;
+            fs->writable = is_save;
             fs->is_save_temp = is_save;
             if (is_save) {
                 memcpy(fs->temp_path, tmp_path, sizeof(fs->temp_path));
@@ -1722,6 +2020,56 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             pthread_mutex_unlock(&g_lock);
             return 0;
         }
+        case 51: { /* host_mmap_ro(h, off, len, flags) */
+            if ((a0 >> 32) != 0ULL) return ZL_ERR_EBADF;
+            pthread_mutex_lock(&g_lock);
+            ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
+            int fd = (s && s->kind == HK_FILE && s->readable && !s->writable) ? s->fd : -1;
+            pthread_mutex_unlock(&g_lock);
+            if (fd < 0) return ZL_ERR_EBADF;
+            if (a3 != 0ULL) return ZL_ERR_EINVAL;
+            if (a2 == 0ULL) return ZL_ERR_EINVAL;
+            if (a2 > (uint64_t)ZL_MAX_FB_BYTES) return ZL_ERR_ENOMEM;
+            struct stat st;
+            if (fstat(fd, &st) != 0) return zl_map_posix_errno(errno);
+            if (!S_ISREG(st.st_mode) || st.st_size < 0) return ZL_ERR_EINVAL;
+            uint64_t fsize = (uint64_t)st.st_size;
+            if (a1 > fsize || a2 > fsize - a1) return ZL_ERR_EINVAL;
+            uint64_t aligned_off = a1 & ~((uint64_t)ZL_PAGE_SIZE - 1ULL);
+            uint64_t delta = a1 - aligned_off;
+            if (a2 > (uint64_t)ZL_MAX_FB_BYTES - delta) return ZL_ERR_ENOMEM;
+            size_t map_len = (size_t)(((delta + a2) + (uint64_t)ZL_PAGE_SIZE - 1ULL) & ~((uint64_t)ZL_PAGE_SIZE - 1ULL));
+            pthread_mutex_lock(&g_lock);
+            int slot_i = -1;
+            for (uint32_t i = 0; i < ZL_MAX_ALLOCS; i++) {
+                if (!g_allocs[i].active) { slot_i = (int)i; break; }
+            }
+            if (slot_i < 0 || map_len == 0 || g_total_alloc_bytes > ZL_MAX_FB_BYTES ||
+                map_len > ZL_MAX_FB_BYTES - g_total_alloc_bytes) {
+                pthread_mutex_unlock(&g_lock);
+                return ZL_ERR_ENOMEM;
+            }
+            void *p = mmap(NULL, map_len, PROT_READ, MAP_PRIVATE, fd, (off_t)aligned_off);
+            if (p == MAP_FAILED) {
+                pthread_mutex_unlock(&g_lock);
+                return ZL_ERR_ENOMEM;
+            }
+            uint64_t guest_ptr = (uint64_t)(uintptr_t)p + delta;
+            if ((int64_t)guest_ptr < 0) {
+                munmap(p, map_len);
+                pthread_mutex_unlock(&g_lock);
+                return ZL_ERR_ENOMEM;
+            }
+            g_allocs[slot_i].active = 1;
+            g_allocs[slot_i].readonly = 1;
+            g_allocs[slot_i].addr = (void *)(uintptr_t)guest_ptr;
+            g_allocs[slot_i].len = (size_t)a2;
+            g_allocs[slot_i].map_base = p;
+            g_allocs[slot_i].map_len = map_len;
+            g_total_alloc_bytes += map_len;
+            pthread_mutex_unlock(&g_lock);
+            return (int64_t)guest_ptr;
+        }
         default:
             return ZL_ERR_ENOSYS;
     }
@@ -1834,12 +2182,12 @@ static void *zl_guest_worker_main(void *arg) {
     memcpy(&hdr, wa->payload, sizeof(hdr));
     int has_gpu = (hdr.flags & ZL_PAYLOAD_FLAG_GPU_V1) != 0u;
     int has_gpu_shader = (hdr.flags & ZL_PAYLOAD_FLAG_GPU_SHADER) != 0u;
-    uint32_t slot_end = has_gpu ? ZL_GPU_SLOT_END : ZL_APP_SLOT_END;
+    uint64_t allowed_mask = has_gpu ? ZL_SLOT_MASK_GPU_ALLOWED : ZL_SLOT_MASK_APP_ALLOWED;
     if (memcmp(hdr.magic, "ZLAPPV1\0", 8) != 0 || hdr.version != 1u ||
         (hdr.flags & ~ZL_PAYLOAD_FLAGS_ALL) != 0u ||
         (has_gpu_shader && !has_gpu) ||
         hdr.reserved != 0u ||
-        (hdr.allowed_slot_mask >> slot_end) != 0ULL ||
+        (hdr.allowed_slot_mask & ~allowed_mask) != 0ULL ||
         hdr.core_bytes == 0 || hdr.core_bytes > ZL_CORE_VA_MAX ||
         hdr.rodata_bytes > ZL_RODATA_VA_MAX ||
         (uint64_t)hdr.core_bytes + (uint64_t)hdr.rodata_bytes > (uint64_t)(wa->payload_len - sizeof(hdr))) {
@@ -1887,7 +2235,7 @@ static void *zl_guest_worker_main(void *arg) {
     for (uint32_t slot = 0; slot < ZL_SLOT_COUNT; slot++) {
         uint8_t *slot_ptr = core_va - 16u * (slot + 1u);
         uint32_t *sw = (uint32_t *)slot_ptr;
-        if (slot < slot_end && ((g_allowed_slot_mask >> slot) & 1ULL)) {
+        if (slot < ZL_MAX_SLOTS && ((g_allowed_slot_mask >> slot) & 1ULL)) {
             int64_t disp = (int64_t)(tramp_va - (slot_ptr + 4u));
             uint32_t imm26 = (uint32_t)((disp >> 2) & 0x03ffffff);
             sw[0] = 0xd2800010u | (slot << 5);
@@ -1963,6 +2311,7 @@ stop_app:
 int main(int argc, char **argv) {
     mach_timebase_info(&g_timebase);
     zl_init_handles();
+    zl_init_bundle_dir();
 
     /*
      * Strictly fail-closed payload loading: execute ONLY a verified embedded Mach-O
