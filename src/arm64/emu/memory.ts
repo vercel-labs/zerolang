@@ -163,6 +163,43 @@ export class EmuMemory {
     return page.data[addr & EMU_PAGE_MASK] as number;
   }
 
+  /** Reads up to `len` bytes from `addr` as lowercase hex without firing watchpoints; stops at first unmapped byte. */
+  public peekHex(addr: number, len: number): string {
+    let hex = "";
+    for (let b = 0; b < len; b++) {
+      const v = this.peekByte(addr + b);
+      if (v < 0) break;
+      hex += (v < 16 ? "0" : "") + v.toString(16);
+    }
+    return hex;
+  }
+
+  /** Reads up to `count` little-endian 64-bit words starting at `sp` without firing watchpoints; stops at first unmapped byte. */
+  public peekU64Words(sp: number, count: number): string[] {
+    const out: string[] = [];
+    for (let w = 0; w < count; w++) {
+      let lo = 0;
+      let hi = 0;
+      let okWord = true;
+      for (let b = 0; b < 4; b++) {
+        const bv = this.peekByte(sp + w * 8 + b);
+        if (bv < 0) { okWord = false; break; }
+        lo = (lo | (bv << (b * 8))) >>> 0;
+      }
+      if (!okWord) break;
+      for (let b = 0; b < 4; b++) {
+        const bv = this.peekByte(sp + w * 8 + 4 + b);
+        if (bv < 0) { okWord = false; break; }
+        hi = (hi | (bv << (b * 8))) >>> 0;
+      }
+      if (!okWord) break;
+      const uLo = lo >>> 0;
+      const uHi = hi >>> 0;
+      out.push(uHi === 0 ? "0x" + uLo.toString(16) : "0x" + uHi.toString(16) + uLo.toString(16).padStart(8, "0"));
+    }
+    return out;
+  }
+
   /** Reads the 4-byte little-endian instruction word at `addr` without mutating fault state, or `-1`. */
   public peekInsnWord(addr: number): number {
     if (addr < 0 || (addr & 3) !== 0) return -1;

@@ -59,6 +59,9 @@ the registers before each instruction.
 | `--allow-no-namespaces` | both | off | Accepts a host without unprivileged namespaces |
 | `--break-offset <off>` | both | none | Stops before the instruction at that code offset |
 | `--watch-addr <addr:len:rw>` | both | none | Stops after the instruction that touches that address |
+| `--peek <addr:len>` | both | none | Read-only memory peek (up to 16 specs, at most 256 bytes each), reported in `peeks` |
+| `--stack-words <n>` | both | <Num>0</Num> | Read up to `n` 64-bit stack words (`0..64`), reported in `stackWords` |
+| `--stack-bytes <n>` | both | <Num>65536</Num> | Guest stack size in bytes (`16384..67108864`) |
 | `--json` | both | always JSON | Accepted |
 
 Exactly one of `--code`, `--code-hex`, or `--elf` (with `--symbol`) is required. A limit above the helper's ceiling is lowered
@@ -93,6 +96,7 @@ zero run-leaf --code find_byte.bin --stdin-hex "" --no-compact
 | `faultClass`, `faultRegion` | What a fault address is, and the region it fell in. `faultClass` is `null-near-deref`, `input-oob-past-end`, `input-write-readonly`, `stack-guard-overflow`, `code-write-wx`, or `unmapped` |
 | `source` | With `--source`, the line, label, and author comment a fault or refusal landed on |
 | `hwBreakpoints`, `hwSlots`, `hwHits`, `hwHitsTruncated` | The armed hardware slots, every stop they took, and whether a slot stopped more often than the reply names |
+| `peeks`, `stackWords` | Bounded read-only memory peeks (`addr`, `requested`, `bytesHex`) and 64-bit stack words captured at the first debug stop, fault, or leaf return |
 | `verified` | Whether the verifier accepted the bytes before the run |
 | `wallUs` | Measured wall time in microseconds, and 0 without `--timings` |
 

@@ -1054,6 +1054,12 @@ raises `RLIMIT_FSIZE` from 0 to 64 MiB for that run, and reports
   the access. `r` arms the read-or-write watchpoint, because the processor has no watchpoint that
   trips on a read alone. In a leaf run an offset is a code offset, and in a whole-program run it
   is an image offset, the same coordinate as `fault.offset` and `--source`.
+- `run-leaf` and `trace-leaf` also accept `--peek <addr:len>` (repeatable up to 16 specs, each at
+  most 256 bytes, failing closed with `peek-too-large` and status 2 past 256 bytes),
+  `--stack-words <n>` (`0..64` 64-bit words), and `--stack-bytes <n>` (`16384..67108864` bytes).
+  Peeks are read-only and never fire watchpoints. They capture at the first hardware stop or fault,
+  or before teardown on clean return. Combining `--peek` or `--stack-words` with `--compact` or
+  `--case`/`--cases` exits 2.
 
 | Field | Meaning |
 | --- | --- |
@@ -1079,6 +1085,8 @@ raises `RLIMIT_FSIZE` from 0 to 64 MiB for that run, and reports
 | `hwSlots` | the armed slots in the order they were named: `slot`, `kind` (`execute`, `write`, or `read-write`), `addr`, `len`, the `offset` an execute slot was named by, and `hits` |
 | `hwHits` | every stop a slot took, in order: `slot`, `kind`, `hit`, `rip`, `addr`, `offset`, `dr6`, and `source` (the source JSON of §7 for `offset`, or `null`), or `[]` when there were none |
 | `hwHitsTruncated` | true when a slot stopped more times than `hwHits` names. The count in `hits` is still exact |
+| `peeks` | read-only memory peek results (`addr`, `requested`, `bytesHex`) for `--peek` on `run-leaf` and `trace-leaf`, or `[]` when none were requested |
+| `stackWords` | 64-bit hex stack words captured for `--stack-words` on `run-leaf` and `trace-leaf`, or `[]` when none were requested |
 | `isolation` | `seccomp` and `namespaces`: what the guest actually received |
 | `addresses` | `code`, `input`, and `stackTop`: where the leaf, its input, and its stack were mapped. In a whole-program run `code` is `0x0` and `regions` names the segments |
 | `limits` | the ceilings the helper enforced: `timeoutMs`, `cpuMs`, `rssBytes`, `stdoutCap`, `stderrCap`, `maxCodeBytes`, `maxInputBytes`, `stackBytes` |
