@@ -109,10 +109,12 @@
       "files": {
         "intent.md": "sha256:864b968b1b1f400bcac86ba1278324791e84db271dde051e75bc9ec18190196c",
         "tests/public.json": "sha256:39ac096c2a9bc227728bdc19509db2e6f41eba4c2b5fa0de8a53bf98cac0ecf4",
-        "x86_64/code.hex": "sha256:11fb218a77a5549d7ce018ee7bf7015899222c2e3187e013c763540176fc2cfa"
+        "x86_64/code.hex": "sha256:11fb218a77a5549d7ce018ee7bf7015899222c2e3187e013c763540176fc2cfa",
+        "x86_64/spec.json": "sha256:96ea0e0f14690ddf282f2a92855ff59d8eec0ce4bfd9e7bf117a709c82483e07"
       },
-      "bundle_digest": "sha256:568d1b50a2f5ad0c84e40fa71a703d256316e5038b9a3cb70e1947d0a70e44e5",
-      "tests_digest": "sha256:419e5c3d6e834db98c0e39cef6451a72a669622ac528257fad760c509fd15d34"
+      "bundle_digest": "sha256:b4a3f118da26427d303f3d4900a1e673011bc8a925b600148eac4f0ee121beb9",
+      "tests_digest": "sha256:419e5c3d6e834db98c0e39cef6451a72a669622ac528257fad760c509fd15d34",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP MXCSR RNE, x86_64): mem_unchanged_all and IEEE-754 f32 4x4 matrix-vector product witnesses via vec4f_lane (I4*(1,2,3,1)=(1,2,3,1) & affine*(1,2,3,1)=(12,26,42,1); 0 loops)."
     },
     "arm64": {
       "id": "math-arm64/mat4_mul_vec4",
@@ -248,11 +250,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:cc1811b40c68a7f38e7b78920cf001f59bfa2ac09e2dcea6e89cdcd545a551a4",
+        "arm64/spec.json": "sha256:b13f5bd6d093077be41eb327efc271e7ab39d079da43f3e152f01207b12194e3",
         "intent.md": "sha256:864b968b1b1f400bcac86ba1278324791e84db271dde051e75bc9ec18190196c",
         "tests/public.json": "sha256:39ac096c2a9bc227728bdc19509db2e6f41eba4c2b5fa0de8a53bf98cac0ecf4"
       },
-      "bundle_digest": "sha256:fc099dcd4876c6894218c62cff7ec7c6b3a5468895aee73b908ccfa562cdad4f",
-      "tests_digest": "sha256:419e5c3d6e834db98c0e39cef6451a72a669622ac528257fad760c509fd15d34"
+      "bundle_digest": "sha256:cf9652cb8918a1d578e02e2bee27edc67f0863ddc56f43db25a61fe4a69e8aa4",
+      "tests_digest": "sha256:419e5c3d6e834db98c0e39cef6451a72a669622ac528257fad760c509fd15d34",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): mem_unchanged_all and IEEE-754 f32 4x4 matrix-vector product witnesses via vec4f_lane (I4*(1,2,3,1)=(1,2,3,1) & affine*(1,2,3,1)=(12,26,42,1); 0 loops)."
     },
     "wasm32": {
       "id": "math-wasm/mat4_mul_vec4",

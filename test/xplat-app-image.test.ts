@@ -136,28 +136,67 @@ function buildSyntheticElf64(
   return { bytes: buf, shOff, pinOff, payOff };
 }
 
+type SyntheticMachOSigningLayout = "replace" | "append-linkedit" | "create-linkedit" | "no-text";
+
 function buildSyntheticMachO64(
   payCapacity: number,
-  opts?: { zerofill?: boolean; overlap?: boolean; cputype?: number },
+  opts?: {
+    zerofill?: boolean;
+    overlap?: boolean;
+    cputype?: number;
+    signingLayout?: SyntheticMachOSigningLayout;
+    pinOff?: number;
+    trailingBytes?: number;
+    corruptHeaderSlack?: boolean;
+  },
 ): Uint8Array {
-  // Mach-O 64-bit LE header (32 B) + 1 LC_SEGMENT_64 (72 B + 2 * 80 B = 232 B)
-  const cmdSize = 72 + 2 * 80;
-  const pinOff = 0x200;
-  const payOff = opts?.overlap ? 0x210 : 0x240;
-  const buf = new Uint8Array(payOff + payCapacity);
+  const layout: SyntheticMachOSigningLayout = opts?.signingLayout ?? "replace";
+  const hasText = layout !== "no-text";
+  const hasLinkedit = layout === "replace" || layout === "append-linkedit";
+  const hasCodeSig = layout === "replace";
+  const zlCmdSize = 72 + 2 * 80;
+  const ncmds = (hasText ? 1 : 0) + 1 + (hasLinkedit ? 1 : 0) + (hasCodeSig ? 1 : 0);
+  const sizeofcmds = (hasText ? 72 : 0) + zlCmdSize + (hasLinkedit ? 72 : 0) + (hasCodeSig ? 16 : 0);
+  const pinOff = opts?.pinOff ?? 0x400;
+  const payOff = opts?.overlap ? pinOff + 0x10 : pinOff + 0x40;
+  const zlEnd = payOff + payCapacity;
+  const linkOff = (zlEnd + 15) & ~15;
+  const dummySigSize = hasCodeSig ? 64 : 0;
+  const linkSize = hasLinkedit ? (hasCodeSig ? dummySigSize : 16) : 0;
+  const totalLen = (hasLinkedit ? linkOff + linkSize : zlEnd) + (opts?.trailingBytes ?? 0);
+
+  const buf = new Uint8Array(totalLen);
   const dv = new DataView(buf.buffer);
   dv.setUint32(0, 0xfeedfacf, true); // MH_MAGIC_64
   dv.setUint32(4, opts?.cputype ?? 0x0100000c, true); // CPU_TYPE_ARM64 default
-  dv.setUint32(16, 1, true); // ncmds = 1
-  dv.setUint32(20, cmdSize, true); // sizeofcmds
+  dv.setUint32(12, 2, true); // MH_EXECUTE
+  dv.setUint32(16, ncmds, true);
+  dv.setUint32(20, sizeofcmds, true);
 
-  const segOff = 32;
-  dv.setUint32(segOff, 0x19, true); // LC_SEGMENT_64
-  dv.setUint32(segOff + 4, cmdSize, true);
+  let off = 32;
+  if (hasText) {
+    dv.setUint32(off, 0x19, true); // LC_SEGMENT_64(__TEXT)
+    dv.setUint32(off + 4, 72, true);
+    const tName = "__TEXT";
+    for (let i = 0; i < tName.length; i++) buf[off + 8 + i] = tName.charCodeAt(i);
+    dv.setBigUint64(off + 24, 0x100000000n, true); // vmaddr
+    dv.setBigUint64(off + 32, 0x4000n, true); // vmsize
+    dv.setBigUint64(off + 40, 0n, true); // fileoff
+    dv.setBigUint64(off + 48, BigInt(pinOff), true); // filesize
+    dv.setUint32(off + 56, 5, true); // maxprot
+    dv.setUint32(off + 60, 5, true); // initprot
+    off += 72;
+  }
+
+  const segOff = off;
+  dv.setUint32(segOff, 0x19, true); // LC_SEGMENT_64(__ZEROLANG)
+  dv.setUint32(segOff + 4, zlCmdSize, true);
   const segName = "__ZEROLANG";
   for (let i = 0; i < segName.length; i++) buf[segOff + 8 + i] = segName.charCodeAt(i);
+  dv.setBigUint64(segOff + 24, 0x100004000n, true); // vmaddr
+  dv.setBigUint64(segOff + 32, 0x4000n, true); // vmsize
   dv.setBigUint64(segOff + 40, BigInt(pinOff), true); // fileoff
-  dv.setBigUint64(segOff + 48, BigInt(payOff + payCapacity - pinOff), true); // filesize
+  dv.setBigUint64(segOff + 48, BigInt(zlEnd - pinOff), true); // filesize
   dv.setUint32(segOff + 64, 2, true); // nsects = 2
 
   const writeSect = (idx: number, sName: string, size: number, fileOff: number, flags: number): void => {
@@ -170,6 +209,35 @@ function buildSyntheticMachO64(
   };
   writeSect(0, "__pin", 32, pinOff, 0);
   writeSect(1, "__payload", payCapacity, payOff, opts?.zerofill ? 1 : 0);
+  off += zlCmdSize;
+
+  if (hasLinkedit) {
+    dv.setUint32(off, 0x19, true); // LC_SEGMENT_64(__LINKEDIT)
+    dv.setUint32(off + 4, 72, true);
+    const lName = "__LINKEDIT";
+    for (let i = 0; i < lName.length; i++) buf[off + 8 + i] = lName.charCodeAt(i);
+    dv.setBigUint64(off + 24, 0x100008000n, true);
+    dv.setBigUint64(off + 32, 0x4000n, true);
+    dv.setBigUint64(off + 40, BigInt(linkOff), true);
+    dv.setBigUint64(off + 48, BigInt(linkSize), true);
+    dv.setUint32(off + 56, 1, true);
+    dv.setUint32(off + 60, 1, true);
+    off += 72;
+  }
+
+  if (hasCodeSig) {
+    dv.setUint32(off, 0x1d, true); // LC_CODE_SIGNATURE
+    dv.setUint32(off + 4, 16, true);
+    dv.setUint32(off + 8, linkOff, true);
+    dv.setUint32(off + 12, dummySigSize, true);
+    buf.fill(0xee, linkOff, linkOff + dummySigSize);
+    off += 16;
+  }
+
+  if (opts?.corruptHeaderSlack === true && off < pinOff) {
+    buf[off] = 0xff;
+  }
+
   buf.fill(0xff, pinOff, pinOff + 32);
   buf.fill(0x5a, payOff, payOff + payCapacity);
   return buf;
@@ -226,7 +294,7 @@ test("patchPinnedPeAppImage & patchPinnedMachOAppImage patch deterministically, 
   assert.equal(patchPinnedPeAppImage(buildSyntheticPe32Plus(4096, true), x64Pay.payload).ok, false, "overlapping PE sections must fail");
   assert.equal(patchPinnedPeAppImage(new Uint8Array(128), x64Pay.payload).ok, false, "bad PE magic must fail");
 
-  // 2. Mach-O 64-bit positive + exact section_64.size update + determinism + re-derivation!
+  // 2. Mach-O 64-bit positive + exact section_64.size update + ad-hoc signing + determinism + re-derivation!
   const machTpl = buildSyntheticMachO64(4096);
   const m1 = patchPinnedMachOAppImage(machTpl, armPay.payload);
   const m2 = patchPinnedAppImage("macho64", machTpl, armPay.payload);
@@ -234,9 +302,9 @@ test("patchPinnedPeAppImage & patchPinnedMachOAppImage patch deterministically, 
   assert.equal(m2.ok, true);
   if (!m1.ok || !m2.ok) return;
   assert.equal(m1.imageSha256, m2.imageSha256, "Mach-O patching must be deterministic");
-  // Check __payload section_64.size at segOff(32) + 72 + 1*80 + 40 = 224!
-  assert.equal(new DataView(m1.image.buffer).getBigUint64(32 + 72 + 80 + 40, true), BigInt(armPay.payload.length));
-  assert.equal(m1.image[0x240 + armPay.payload.length], 0, "Mach-O trailing slack must be zero-filled");
+  // Check __payload section_64.size at __TEXT(72) + header(32) = 104, + 72 + 1*80 + 40 = 296!
+  assert.equal(new DataView(m1.image.buffer).getBigUint64(32 + 72 + 72 + 80 + 40, true), BigInt(armPay.payload.length));
+  assert.equal(m1.image[0x440 + armPay.payload.length], 0, "Mach-O trailing slack must be zero-filled");
 
   const machVerify = verifyPinnedAppImage({
     format: "macho64",
@@ -283,12 +351,12 @@ test("patchPinnedPeAppImage & patchPinnedMachOAppImage patch deterministically, 
 
   //    (d) Mach-O non-regular `S_GB_ZEROFILL` (type 12) section must fail closed:
   const gbZfMach = buildSyntheticMachO64(4096);
-  new DataView(gbZfMach.buffer).setUint32(32 + 72 + 80 + 64, 12, true);
+  new DataView(gbZfMach.buffer).setUint32(32 + 72 + 72 + 80 + 64, 12, true);
   assert.equal(patchPinnedMachOAppImage(gbZfMach, armPay.payload).ok, false, "Mach-O S_GB_ZEROFILL must fail closed");
 
   //    (e) Mach-O `__pin` overlapping load commands (`secFileOff = 32`):
   const cmdOverlapMach = buildSyntheticMachO64(4096);
-  new DataView(cmdOverlapMach.buffer).setUint32(32 + 72 + 48, 32, true);
+  new DataView(cmdOverlapMach.buffer).setUint32(32 + 72 + 72 + 48, 32, true);
   assert.equal(patchPinnedMachOAppImage(cmdOverlapMach, armPay.payload).ok, false, "Mach-O section overlapping load commands must fail closed");
 
   //    (f) `verifyPinnedAppImage` MUST reject wrong `expectedTemplateSha256` BEFORE parsing untrusted template bytes!
@@ -303,6 +371,133 @@ test("patchPinnedPeAppImage & patchPinnedMachOAppImage patch deterministically, 
   if (!badTplVerify.ok) {
     assert.equal(badTplVerify.code, "app-template-digest-mismatch", "must check template digest before parsing headers");
   }
+});
+
+test("patchPinnedMachOAppImage ad-hoc signs patched images across supported layouts and fails closed when no signing path exists", () => {
+  const armHex = parseHexInput(readFileSync(join(ROOT, "examples/app-arcade-v1/aarch64/core.hex"), "utf8"));
+  const x64Hex = parseHexInput(readFileSync(join(ROOT, "examples/app-arcade-v1/x86_64/core.hex"), "utf8"));
+  assert.equal(armHex.ok, true);
+  assert.equal(x64Hex.ok, true);
+  if (!armHex.ok || !x64Hex.ok) return;
+
+  const armPay = packAppPayloadV1({ isa: "aarch64", coreBytes: armHex.bytes, allowedSlotIndices: [0, 1, 2] });
+  const x64Pay = packAppPayloadV1({ isa: "x86_64", coreBytes: x64Hex.bytes, allowedSlotIndices: [0, 1, 2] });
+  assert.equal(armPay.ok, true);
+  assert.equal(x64Pay.ok, true);
+  if (!armPay.ok || !x64Pay.ok) return;
+
+  const assertValidAdHocSig = (img: Uint8Array, expectedPageShift: number): void => {
+    const dv = new DataView(img.buffer, img.byteOffset, img.byteLength);
+    const ncmds = dv.getUint32(16, true);
+    let off = 32;
+    let sigOff = -1;
+    let sigSize = 0;
+    for (let i = 0; i < ncmds; i++) {
+      const cmd = dv.getUint32(off, true);
+      const sz = dv.getUint32(off + 4, true);
+      if (cmd === 0x1d) {
+        sigOff = dv.getUint32(off + 8, true);
+        sigSize = dv.getUint32(off + 12, true);
+      }
+      off += sz;
+    }
+    assert.ok(sigOff > 0 && sigOff + sigSize === img.length, "LC_CODE_SIGNATURE must sit at EOF");
+    assert.equal(dv.getUint32(sigOff, false), 0xfade0cc0, "SuperBlob magic must be CSMAGIC_EMBEDDED_SIGNATURE");
+    const cdBase = sigOff + dv.getUint32(sigOff + 16, false);
+    assert.equal(dv.getUint32(cdBase, false), 0xfade0c02, "CodeDirectory magic must be CSMAGIC_CODEDIRECTORY");
+    assert.equal(dv.getUint32(cdBase + 12, false), 0x2, "CodeDirectory flags must be CS_ADHOC");
+    assert.equal(dv.getUint32(cdBase + 32, false), sigOff, "codeLimit must equal LC_CODE_SIGNATURE dataoff");
+    assert.equal(img[cdBase + 39], expectedPageShift, "CodeDirectory pageShift must match target ISA");
+    const hashOffset = dv.getUint32(cdBase + 16, false);
+    const nCodeSlots = dv.getUint32(cdBase + 28, false);
+    const pageSize = 1 << expectedPageShift;
+    assert.equal(nCodeSlots, Math.ceil(sigOff / pageSize));
+    for (let p = 0; p < nCodeSlots; p++) {
+      const start = p * pageSize;
+      const end = Math.min(start + pageSize, sigOff);
+      const expected = createHash("sha256").update(img.subarray(start, end)).digest();
+      assert.deepEqual(Buffer.from(img.subarray(cdBase + hashOffset + p * 32, cdBase + hashOffset + (p + 1) * 32)), expected);
+    }
+  };
+
+  // Positive 1: replace existing EOF LC_CODE_SIGNATURE (arm64 16 KiB pages & x86_64 4 KiB pages)
+  for (const tc of [
+    { cputype: 0x0100000c, payload: armPay.payload, pageShift: 14 },
+    { cputype: 0x01000007, payload: x64Pay.payload, pageShift: 12 },
+  ]) {
+    const tpl = buildSyntheticMachO64(4096, { cputype: tc.cputype, signingLayout: "replace" });
+    const res = patchPinnedMachOAppImage(tpl, tc.payload);
+    assert.equal(res.ok, true, res.ok ? "" : res.message);
+    if (!res.ok) continue;
+    assertValidAdHocSig(res.image, tc.pageShift);
+    const ver = verifyPinnedAppImage({
+      format: "macho64",
+      expectedTemplateSha256: sha256Prefixed(tpl),
+      templateBytes: tpl,
+      payloadBytes: tc.payload,
+      imageBytes: res.image,
+    });
+    assert.equal(ver.ok, true, ver.ok ? "" : ver.message);
+    // 1-byte mutation inside the code signature must fail byte-for-byte re-derivation
+    const sigTamper = res.image.slice();
+    sigTamper[sigTamper.length - 1] = (sigTamper[sigTamper.length - 1]! ^ 0x01) & 0xff;
+    assert.equal(
+      verifyPinnedAppImage({
+        format: "macho64",
+        expectedTemplateSha256: sha256Prefixed(tpl),
+        templateBytes: tpl,
+        payloadBytes: tc.payload,
+        imageBytes: sigTamper,
+      }).ok,
+      false,
+    );
+  }
+
+  // Positive 2 & 3: append-to-linkedit and create-linkedit when zero header slack exists
+  for (const signingLayout of ["append-linkedit", "create-linkedit"] as const) {
+    const tpl = buildSyntheticMachO64(4096, { signingLayout });
+    const res = patchPinnedMachOAppImage(tpl, armPay.payload);
+    assert.equal(res.ok, true, `${signingLayout}: ${res.ok ? "" : res.message}`);
+    if (!res.ok) continue;
+    assertValidAdHocSig(res.image, 14);
+    assert.equal(
+      verifyPinnedAppImage({
+        format: "macho64",
+        expectedTemplateSha256: sha256Prefixed(tpl),
+        templateBytes: tpl,
+        payloadBytes: armPay.payload,
+        imageBytes: res.image,
+      }).ok,
+      true,
+    );
+  }
+
+  // Negatives: fail closed with `app-image-macho-resign-unsupported` when no signing path exists
+  // 1. Missing __TEXT segment
+  const noText = patchPinnedMachOAppImage(buildSyntheticMachO64(4096, { signingLayout: "no-text" }), armPay.payload);
+  assert.equal(noText.ok, false);
+  if (!noText.ok) assert.equal(noText.code, "app-image-macho-resign-unsupported");
+
+  // 2. Non-EOF LC_CODE_SIGNATURE (trailing bytes past signature)
+  const nonEof = patchPinnedMachOAppImage(buildSyntheticMachO64(4096, { signingLayout: "replace", trailingBytes: 16 }), armPay.payload);
+  assert.equal(nonEof.ok, false);
+  if (!nonEof.ok) assert.equal(nonEof.code, "app-image-macho-resign-unsupported");
+
+  // 3. Non-zero header slack when inserting LC_CODE_SIGNATURE
+  const dirtySlack = patchPinnedMachOAppImage(
+    buildSyntheticMachO64(4096, { signingLayout: "append-linkedit", corruptHeaderSlack: true }),
+    armPay.payload,
+  );
+  assert.equal(dirtySlack.ok, false);
+  if (!dirtySlack.ok) assert.equal(dirtySlack.code, "app-image-macho-resign-unsupported");
+
+  // 4. Insufficient header slack when creating __LINKEDIT + LC_CODE_SIGNATURE (cmdsEnd=336, pinOff=360 -> only 24 B < 88 B)
+  const tightSlack = patchPinnedMachOAppImage(
+    buildSyntheticMachO64(4096, { signingLayout: "create-linkedit", pinOff: 360 }),
+    armPay.payload,
+  );
+  assert.equal(tightSlack.ok, false);
+  if (!tightSlack.ok) assert.equal(tightSlack.code, "app-image-macho-resign-unsupported");
 });
 
 test("patchPinnedElfAppImage patches a synthetic ELF64 and fails closed on hostile headers, oversized templates, and unknown formats", () => {
