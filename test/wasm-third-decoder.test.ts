@@ -102,17 +102,31 @@ test("wasm-tools dump parser and comparator catch count, offset, length, mnemoni
   );
   assert.equal(
     normalizeWasmToolsOperands(
-      { kind: "memarg_lane", align: 2, offset: 4, offsetHi: 0, lane: 1 },
+      { kind: "memarg_lane", align: 2, offset: 4, offsetHi: 0, lane: 1, memIdx: 0 },
       "memarg:MemArg { align: 2, max_align: 2, offset: 4, target: Memory(0), ordering: None } lane:1",
     ),
     "align=2 offset=4 lane=1",
   );
   assert.equal(
     normalizeWasmToolsOperands(
-      { kind: "memarg", align: 0, offset: 0, offsetHi: 1 },
+      { kind: "memarg_lane", align: 2, offset: 4, offsetHi: 0, lane: 1, memIdx: 1 },
+      "memarg:MemArg { align: 2, max_align: 2, offset: 4, target: Memory(1), ordering: None } lane:1",
+    ),
+    "mem=1 align=2 offset=4 lane=1",
+  );
+  assert.equal(
+    normalizeWasmToolsOperands(
+      { kind: "memarg", align: 0, offset: 0, offsetHi: 1, memIdx: 0 },
       "memarg:MemArg { align: 0, max_align: 3, offset: 4294967296, target: Memory(0), ordering: None }",
     ),
     "align=0 offset=0x0000000100000000",
+  );
+  assert.equal(
+    normalizeWasmToolsOperands(
+      { kind: "memarg", align: 2, offset: 16, offsetHi: 0, memIdx: 1 },
+      "memarg:MemArg { align: 2, max_align: 2, offset: 16, target: Memory(1), ordering: None }",
+    ),
+    "mem=1 align=2 offset=16",
   );
 
   // Section mismatch detection.

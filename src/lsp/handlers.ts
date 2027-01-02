@@ -222,15 +222,28 @@ function formatWasmInsnHover(insn: WasmInsn): string {
     case "call_indirect":
       return insn.mnemonic + " type=" + String(imm.typeIndex) + " table=" + String(imm.tableIndex);
     case "memarg":
-      return insn.mnemonic + " align=" + String(imm.align) + " offset=" + String(imm.offset);
+      return (
+        insn.mnemonic +
+        (imm.memIdx === 0 ? "" : " mem=" + String(imm.memIdx)) +
+        " align=" +
+        String(imm.align) +
+        " offset=" +
+        String(imm.offset)
+      );
     case "br_table":
       return insn.mnemonic + " [" + imm.targets.join(", ") + "] default=" + String(imm.defaultTarget);
     case "lane":
       return insn.mnemonic + " " + String(imm.lane);
+    case "mem_zero":
+      return imm.memIdx === 0 ? insn.mnemonic : insn.mnemonic + " " + String(imm.memIdx);
     case "mem_copy":
-      return insn.mnemonic;
+      return imm.dstMemIdx === 0 && imm.srcMemIdx === 0
+        ? insn.mnemonic
+        : insn.mnemonic + " " + String(imm.dstMemIdx) + " " + String(imm.srcMemIdx);
     case "mem_init":
-      return insn.mnemonic + " " + String(imm.dataIndex);
+      return imm.memIdx === 0
+        ? insn.mnemonic + " " + String(imm.dataIndex)
+        : insn.mnemonic + " " + String(imm.dataIndex) + " " + String(imm.memIdx);
     default:
       return insn.mnemonic;
   }

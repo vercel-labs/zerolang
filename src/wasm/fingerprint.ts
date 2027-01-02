@@ -529,8 +529,9 @@ function countImportedFuncs(mod: WasmDecodedModule): number {
   return count;
 }
 
-function memOpKey(mnemonic: string, offsetLo: number, offsetHi: number): string {
-  return mnemonic + "@" + String(offsetHi >>> 0) + ":" + String(offsetLo >>> 0);
+function memOpKey(mnemonic: string, offsetLo: number, offsetHi: number, memIdx: number = 0): string {
+  const memPart = memIdx === 0 ? "" : "m" + String(memIdx) + "@";
+  return mnemonic + "@" + memPart + String(offsetHi >>> 0) + ":" + String(offsetLo >>> 0);
 }
 
 function formatMemOp(m: WasmMemOpFingerprint): string {
@@ -854,7 +855,7 @@ export function checkWasmPatchFingerprint(
         const k = String(ins.imm.lo >>> 0) + ":" + String(ins.imm.hi >>> 0);
         if (wantedI64.has(k)) i64Consts.add(k);
       } else if (ins.imm.kind === "memarg" || ins.imm.kind === "memarg_lane") {
-        const key = memOpKey(ins.mnemonic, ins.imm.offset, ins.imm.offsetHi);
+        const key = memOpKey(ins.mnemonic, ins.imm.offset, ins.imm.offsetHi, ins.imm.memIdx);
         if (wantedMemKeys.has(key)) {
           memCounts.set(key, (memCounts.get(key) ?? 0) + 1);
         }

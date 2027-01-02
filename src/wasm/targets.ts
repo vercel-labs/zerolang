@@ -21,6 +21,7 @@ import {
   WASM64_WASI_MAX_MEMORY_PAGES,
   WASM_CORE_LEAF_MAX_BYTES,
   WASM_CORE_SIMD_MAX_BYTES,
+  WASM_DEFAULT_MAX_MEMORIES,
   WASM_DEFAULT_MAX_MEMORY_PAGES,
   WASM_END_BYTE,
   WASM_MAX_MODULE_BYTES,
@@ -70,7 +71,7 @@ export const WASM32_LEAF_PROFILE: WasmProfile = {
     maxPages: 1,
     requireExplicitMax: true,
     allowMemoryGrow: false,
-    maxMemories: 1,
+    maxMemories: WASM_DEFAULT_MAX_MEMORIES,
   },
   imports: {
     kind: "none",
@@ -101,7 +102,7 @@ export const WASM32_SIMD_PROFILE: WasmProfile = {
     maxPages: 16,
     requireExplicitMax: true,
     allowMemoryGrow: false,
-    maxMemories: 1,
+    maxMemories: WASM_DEFAULT_MAX_MEMORIES,
   },
   imports: {
     kind: "none",
@@ -132,7 +133,7 @@ export const WASM32_WASI_PROFILE: WasmProfile = {
     maxPages: WASM_DEFAULT_MAX_MEMORY_PAGES,
     requireExplicitMax: true,
     allowMemoryGrow: true,
-    maxMemories: 1,
+    maxMemories: WASM_DEFAULT_MAX_MEMORIES,
   },
   imports: {
     kind: "wasi-preview1",
@@ -163,7 +164,7 @@ export const WASM32_BROWSER_PROFILE: WasmProfile = {
     maxPages: WASM_DEFAULT_MAX_MEMORY_PAGES,
     requireExplicitMax: true,
     allowMemoryGrow: false,
-    maxMemories: 1,
+    maxMemories: WASM_DEFAULT_MAX_MEMORIES,
   },
   imports: {
     kind: "browser-none",
@@ -195,7 +196,7 @@ export const WASM32_KERNEL_PROFILE: WasmProfile = {
     maxPages: WASM32_KERNEL_MAX_MEMORY_PAGES,
     requireExplicitMax: true,
     allowMemoryGrow: false,
-    maxMemories: 1,
+    maxMemories: WASM_DEFAULT_MAX_MEMORIES,
   },
   imports: {
     kind: "browser-none",
@@ -227,7 +228,7 @@ export const WASM64_LEAF_PROFILE: WasmProfile = {
     maxPages: 1,
     requireExplicitMax: true,
     allowMemoryGrow: false,
-    maxMemories: 1,
+    maxMemories: WASM_DEFAULT_MAX_MEMORIES,
   },
   imports: {
     kind: "none",
@@ -258,7 +259,7 @@ export const WASM64_SIMD_PROFILE: WasmProfile = {
     maxPages: 16,
     requireExplicitMax: true,
     allowMemoryGrow: false,
-    maxMemories: 1,
+    maxMemories: WASM_DEFAULT_MAX_MEMORIES,
   },
   imports: {
     kind: "none",
@@ -289,7 +290,7 @@ export const WASM64_WASI_PROFILE: WasmProfile = {
     maxPages: WASM64_WASI_MAX_MEMORY_PAGES,
     requireExplicitMax: true,
     allowMemoryGrow: true,
-    maxMemories: 1,
+    maxMemories: WASM_DEFAULT_MAX_MEMORIES,
   },
   imports: {
     kind: "wasi-preview1",
@@ -320,7 +321,7 @@ export const WASM64_BROWSER_PROFILE: WasmProfile = {
     maxPages: WASM64_BROWSER_MAX_MEMORY_PAGES,
     requireExplicitMax: true,
     allowMemoryGrow: false,
-    maxMemories: 1,
+    maxMemories: WASM_DEFAULT_MAX_MEMORIES,
   },
   imports: {
     kind: "browser-none",
@@ -352,7 +353,7 @@ export const WASM32_THREADS_PROFILE: WasmProfile = {
     maxPages: 16,
     requireExplicitMax: true,
     allowMemoryGrow: false,
-    maxMemories: 1,
+    maxMemories: WASM_DEFAULT_MAX_MEMORIES,
     allowShared: true,
     requireShared: false,
     maxWaitTimeoutNs: 1_000_000_000,
@@ -388,7 +389,7 @@ export const WASM32_BROWSER_THREADS_PROFILE: WasmProfile = {
     maxPages: WASM_DEFAULT_MAX_MEMORY_PAGES,
     requireExplicitMax: true,
     allowMemoryGrow: false,
-    maxMemories: 1,
+    maxMemories: WASM_DEFAULT_MAX_MEMORIES,
     allowShared: true,
     requireShared: true,
     maxWaitTimeoutNs: 1_000_000_000,
@@ -425,7 +426,7 @@ export const WASM32_KERNEL_THREADS_PROFILE: WasmProfile = {
     maxPages: WASM32_KERNEL_MAX_MEMORY_PAGES,
     requireExplicitMax: true,
     allowMemoryGrow: false,
-    maxMemories: 1,
+    maxMemories: WASM_DEFAULT_MAX_MEMORIES,
     allowShared: true,
     requireShared: true,
     maxWaitTimeoutNs: 1_000_000_000,
@@ -461,7 +462,7 @@ export const WASM64_THREADS_PROFILE: WasmProfile = {
     maxPages: 16,
     requireExplicitMax: true,
     allowMemoryGrow: false,
-    maxMemories: 1,
+    maxMemories: WASM_DEFAULT_MAX_MEMORIES,
     allowShared: true,
     requireShared: false,
     maxWaitTimeoutNs: 1_000_000_000,
@@ -497,7 +498,7 @@ export const WASM64_BROWSER_THREADS_PROFILE: WasmProfile = {
     maxPages: WASM64_BROWSER_MAX_MEMORY_PAGES,
     requireExplicitMax: true,
     allowMemoryGrow: false,
-    maxMemories: 1,
+    maxMemories: WASM_DEFAULT_MAX_MEMORIES,
     allowShared: true,
     requireShared: true,
     maxWaitTimeoutNs: 1_000_000_000,
@@ -924,6 +925,7 @@ export function validateWasmMemoryLimits(
   limits: WasmLimits,
   profile: WasmProfile,
   allowUnboundedMemory: boolean = false,
+  memIndex: number = 0,
 ): WasmPolicyCheck {
   const isMem64 = limits.memory64 === true;
   if (isMem64 && profile.memory.addressType === "i32") {
@@ -948,7 +950,7 @@ export function validateWasmMemoryLimits(
       message: `profile ${profile.id} does not allow shared linear memory`,
     };
   }
-  if (!isShared && profile.memory.requireShared === true) {
+  if (memIndex === 0 && !isShared && profile.memory.requireShared === true) {
     return {
       ok: false,
       code: "shared-memory-required",

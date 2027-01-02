@@ -1130,10 +1130,13 @@ function nonMinimalLebReason(insn: WasmInsn): string | null {
         );
       }
     } else if (insn.imm.kind === "memarg") {
+      const alignEnc = insn.imm.memIdx !== 0 ? (insn.imm.align | 0x40) : insn.imm.align;
+      const memIdxBytes = insn.imm.memIdx !== 0 ? minimalU32LebBytes(insn.imm.memIdx) : 0;
       const minLen =
         1 +
         minimalU32LebBytes(insn.subOpcode) +
-        minimalU32LebBytes(insn.imm.align) +
+        minimalU32LebBytes(alignEnc) +
+        memIdxBytes +
         minimalU64LebBytes(insn.imm.offset, insn.imm.offsetHi);
       if (insn.length > minLen) {
         return (

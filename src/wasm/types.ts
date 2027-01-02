@@ -122,6 +122,12 @@ export const WASM_HARD_MAX_SLOT_BYTES = 131072;
 /** Default bounded linear memory ceiling in pages for WASI and wasm32 browser modules (16 MiB). */
 export const WASM_DEFAULT_MAX_MEMORY_PAGES = 256;
 
+/** Default bounded memory count cap for Wasm 3.0 Multi-Memory profiles (local engineering choice). */
+export const WASM_DEFAULT_MAX_MEMORIES = 16;
+
+/** Maximum linear memory count for unprofiled Wasm 3.0 Multi-Memory validation (matches V8 kV8MaxWasmMemories = 100). */
+export const WASM_UNPROFILED_MAX_MEMORIES = 100;
+
 /** Bounded linear memory ceiling in pages for opt-in wasm32 kernel modules (4 GiB). */
 export const WASM32_KERNEL_MAX_MEMORY_PAGES = 65536;
 

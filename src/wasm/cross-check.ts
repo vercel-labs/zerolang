@@ -115,15 +115,15 @@ export function formatWasmImmediate(imm: WasmImmediate): string {
     case "select_typed":
       return `types=[${imm.valTypes.join(",")}]`;
     case "memarg":
-      return `align=${String(imm.align)} offset=${formatU64(imm.offset, imm.offsetHi)}`;
+      return (imm.memIdx === 0 ? "" : `mem=${String(imm.memIdx)} `) + `align=${String(imm.align)} offset=${formatU64(imm.offset, imm.offsetHi)}`;
     case "memarg_lane":
-      return `align=${String(imm.align)} offset=${formatU64(imm.offset, imm.offsetHi)} lane=${String(imm.lane)}`;
+      return (imm.memIdx === 0 ? "" : `mem=${String(imm.memIdx)} `) + `align=${String(imm.align)} offset=${formatU64(imm.offset, imm.offsetHi)} lane=${String(imm.lane)}`;
     case "mem_zero":
-      return "mem=0";
+      return `mem=${String(imm.memIdx)}`;
     case "mem_copy":
-      return "dst=0 src=0";
+      return `dst=${String(imm.dstMemIdx)} src=${String(imm.srcMemIdx)}`;
     case "mem_init":
-      return `data=${String(imm.dataIndex)} mem=0`;
+      return `data=${String(imm.dataIndex)} mem=${String(imm.memIdx)}`;
     case "u32_pair":
       return `${String(imm.first)},${String(imm.second)}`;
     case "i32":

@@ -442,10 +442,16 @@ function lowerFuncBody(
     } else if (op >= 0x20 && op <= 0x26 && imm.kind === "u32") {
       insn.immA = imm.value;
     } else if (op >= 0x28 && op <= 0x3e && imm.kind === "memarg") {
+      if (imm.memIdx !== 0) {
+        return { ok: false, error: `multi-memory index ${String(imm.memIdx)} is not supported in wasm core interpreter`, offset: src.offset };
+      }
       insn.immA = imm.offset >>> 0;
       insn.immB = imm.align >>> 0;
       insn.immC = imm.offsetHi >>> 0;
     } else if ((op === 0x3f || op === 0x40) && imm.kind === "mem_zero") {
+      if (imm.memIdx !== 0) {
+        return { ok: false, error: `multi-memory index ${String(imm.memIdx)} is not supported in wasm core interpreter`, offset: src.offset };
+      }
       insn.immA = 0;
     } else if (op === 0x41 && imm.kind === "i32") {
       insn.immA = imm.value >>> 0;
@@ -467,6 +473,9 @@ function lowerFuncBody(
           return { ok: false, error: "data count section required for memory.init", offset: src.offset };
         }
         if (imm.kind === "mem_init") {
+          if (imm.memIdx !== 0) {
+            return { ok: false, error: `multi-memory index ${String(imm.memIdx)} is not supported in wasm core interpreter`, offset: src.offset };
+          }
           insn.immA = imm.dataIndex;
           insn.immB = 0;
         }
@@ -475,7 +484,16 @@ function lowerFuncBody(
           return { ok: false, error: "data count section required for data.drop", offset: src.offset };
         }
         if (imm.kind === "u32") insn.immA = imm.value;
-      } else if (sub === 10 || sub === 11) {
+      } else if (sub === 10) {
+        if (imm.kind === "mem_copy" && (imm.dstMemIdx !== 0 || imm.srcMemIdx !== 0)) {
+          return { ok: false, error: "multi-memory memory.copy is not supported in wasm core interpreter", offset: src.offset };
+        }
+        insn.immA = 0;
+        insn.immB = 0;
+      } else if (sub === 11) {
+        if (imm.kind === "mem_zero" && imm.memIdx !== 0) {
+          return { ok: false, error: `multi-memory index ${String(imm.memIdx)} is not supported in wasm core interpreter`, offset: src.offset };
+        }
         insn.immA = 0;
         insn.immB = 0;
       } else if ((sub === 12 || sub === 14) && imm.kind === "u32_pair") {
@@ -486,10 +504,16 @@ function lowerFuncBody(
       }
     } else if (op === 0xfd) {
       if (imm.kind === "memarg") {
+        if (imm.memIdx !== 0) {
+          return { ok: false, error: `multi-memory index ${String(imm.memIdx)} is not supported in wasm core interpreter`, offset: src.offset };
+        }
         insn.immA = imm.offset >>> 0;
         insn.immB = imm.align >>> 0;
         insn.immC = imm.offsetHi >>> 0;
       } else if (imm.kind === "memarg_lane") {
+        if (imm.memIdx !== 0) {
+          return { ok: false, error: `multi-memory index ${String(imm.memIdx)} is not supported in wasm core interpreter`, offset: src.offset };
+        }
         insn.immA = imm.offset >>> 0;
         insn.immB = imm.align >>> 0;
         insn.immC = imm.offsetHi >>> 0;
@@ -507,6 +531,9 @@ function lowerFuncBody(
         insn.immB = 0;
         insn.immC = 0;
       } else if (imm.kind === "memarg") {
+        if (imm.memIdx !== 0) {
+          return { ok: false, error: `multi-memory index ${String(imm.memIdx)} is not supported in wasm core interpreter`, offset: src.offset };
+        }
         insn.immA = imm.offset;
         insn.immB = imm.align;
         insn.immC = imm.offsetHi;

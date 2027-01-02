@@ -462,9 +462,13 @@ export function formatWasmDisasm(insn: WasmInsn): string {
   const imm = insn.imm;
   switch (imm.kind) {
     case "none":
-    case "mem_zero":
-    case "mem_copy":
       return insn.mnemonic;
+    case "mem_zero":
+      return imm.memIdx === 0 ? insn.mnemonic : insn.mnemonic + " " + String(imm.memIdx);
+    case "mem_copy":
+      return imm.dstMemIdx === 0 && imm.srcMemIdx === 0
+        ? insn.mnemonic
+        : insn.mnemonic + " " + String(imm.dstMemIdx) + " " + String(imm.srcMemIdx);
     case "u32":
       return insn.mnemonic + " " + String(imm.value);
     case "i32":
@@ -481,10 +485,17 @@ export function formatWasmDisasm(insn: WasmInsn): string {
     case "f64":
       return insn.mnemonic + " " + formatF64Bits(imm.lo, imm.hi);
     case "memarg":
-      return insn.mnemonic + formatMemArgOffset(imm.offset, imm.offsetHi) + " align=" + String(imm.align);
+      return (
+        insn.mnemonic +
+        (imm.memIdx === 0 ? "" : " mem=" + String(imm.memIdx)) +
+        formatMemArgOffset(imm.offset, imm.offsetHi) +
+        " align=" +
+        String(imm.align)
+      );
     case "memarg_lane":
       return (
         insn.mnemonic +
+        (imm.memIdx === 0 ? "" : " mem=" + String(imm.memIdx)) +
         formatMemArgOffset(imm.offset, imm.offsetHi) +
         " align=" +
         String(imm.align) +
@@ -492,7 +503,9 @@ export function formatWasmDisasm(insn: WasmInsn): string {
         String(imm.lane)
       );
     case "mem_init":
-      return insn.mnemonic + " " + String(imm.dataIndex);
+      return imm.memIdx === 0
+        ? insn.mnemonic + " " + String(imm.dataIndex)
+        : insn.mnemonic + " " + String(imm.dataIndex) + " " + String(imm.memIdx);
     case "u32_pair":
       return insn.mnemonic + " " + String(imm.first) + " " + String(imm.second);
     case "call_indirect":

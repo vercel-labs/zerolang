@@ -284,6 +284,43 @@ export function buildWasmThreadsCorpusModule(memory64: boolean): number[] {
 }
 
 /** Collects `.wasm` files from the tree, templates if present, and built-in Core+SIMD corpus items. */
+export function buildWasmMultiMemoryCorpusModule(): number[] {
+  // 2 memories: mem0 [1..2], mem1 [1..2]; DataCount=1; exercises multi-memory scalar, SIMD,
+  // lane, bulk copy/fill/init, memory.size/grow, and active data on mem1.
+  const bodyInsns = [
+    // i32.load mem=1 align=2 offset=4
+    0x41, 0x00, 0x28, 0x42, 0x01, 0x04, 0x1a,
+    // i32.store mem=1 align=2 offset=8
+    0x41, 0x00, 0x41, 0x2a, 0x36, 0x42, 0x01, 0x08,
+    // v128.load mem=1 align=4 offset=16; v128.store mem=0 align=4 offset=0
+    0x41, 0x00, 0x41, 0x00, 0xfd, 0x00, 0x44, 0x01, 0x10, 0xfd, 0x0b, 0x04, 0x00,
+    // v128.load32_lane mem=1 align=2 offset=0 lane=1; drop
+    0x41, 0x00, 0xfd, 0x0c, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfd, 0x56, 0x42, 0x01, 0x00, 0x01, 0x1a,
+    // memory.copy dst=0 src=1
+    0x41, 0x00, 0x41, 0x00, 0x41, 0x10, 0xfc, 0x0a, 0x00, 0x01,
+    // memory.fill mem=1
+    0x41, 0x00, 0x41, 0x00, 0x41, 0x08, 0xfc, 0x0b, 0x01,
+    // memory.init data=0 mem=1
+    0x41, 0x00, 0x41, 0x00, 0x41, 0x02, 0xfc, 0x08, 0x00, 0x01,
+    // memory.size 1; memory.grow 1; drop
+    0x3f, 0x01, 0x1a, 0x41, 0x00, 0x40, 0x01, 0x1a,
+    // return 0
+    0x41, 0x00,
+  ];
+  const body = [0x00, ...bodyInsns, WASM_END_BYTE];
+  return [
+    ...WASM_MAGIC,
+    ...WASM_VERSION,
+    ...sec(1, [0x01, 0x60, 0x00, 0x01, 0x7f]),
+    ...sec(3, [0x01, 0x00]),
+    ...sec(5, [0x02, 0x01, 0x01, 0x02, 0x01, 0x01, 0x02]),
+    ...sec(7, [0x01, ...utf8("mm"), 0x00, 0x00]),
+    ...sec(12, [0x01]),
+    ...sec(10, [0x01, ...padded(body.length), ...body]),
+    ...sec(11, [0x01, 0x01, 0x02, 0xaa, 0xbb]),
+  ];
+}
+
 export async function collectWasmCorpus(): Promise<WasmCorpusItem[]> {
   const items: WasmCorpusItem[] = [];
   for (const sub of ["catalog", "test", "docs", "examples"]) {
@@ -324,6 +361,7 @@ export async function collectWasmCorpus(): Promise<WasmCorpusItem[]> {
     { source: "builtin:wasm64-module", kind: "module", bytes: buildWasm64CorpusModule(), validate: true, memory64: true },
     { source: "builtin:wasm32-threads-module", kind: "module", bytes: buildWasmThreadsCorpusModule(false), validate: true, memory64: false, threads: true },
     { source: "builtin:wasm64-threads-module", kind: "module", bytes: buildWasmThreadsCorpusModule(true), validate: true, memory64: true, threads: true },
+    { source: "builtin:wasm32-multi-memory-module", kind: "module", bytes: buildWasmMultiMemoryCorpusModule(), validate: true },
   );
   return items;
 }

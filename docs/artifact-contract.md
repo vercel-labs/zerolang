@@ -1644,12 +1644,15 @@ refused as `cov-empty-target`.
     `1..64`, optional `record_bytes` dividing `bytes` evenly). `validateBundleDir` enforces
     that every declared table is sealed in `manifest.json` with matching byte length and
     SHA-256 digest and refuses unsealed `data-pack.json` files on disk.
-  - `verifyWasmReadOnlyMemory1` (`src/wasm/rodata-memory.ts`) statically proves that a
-    WebAssembly module's second linear memory (`memidx === 1`) is module-owned, non-shared,
-    32-bit, unexported, bounded to `<= 4` pages (`256 KiB`), and strictly store-free across
-    every function body (refusing scalar/SIMD/atomic stores, `memory.grow`, `memory.fill`,
-    `memory.init`, and `memory.copy` with destination `memidx === 1` while permitting loads
-    and `memory.copy` with source `memidx === 1`).
+  - `verifyWasmReadOnlyMemory1` and `verifyDecodedWasmReadOnlyMemory1` (`src/wasm/rodata-memory.ts`)
+    statically prove over the decoded `WasmDecodedModule` AST that a WebAssembly module's second
+    linear memory (`memIdx === 1`) is non-shared, bounded (`<= 4` pages = `256 KiB` by default),
+    module-owned (not imported, since any imported memory `#1` coexists with imported memory `#0`
+    and could alias the same host memory), unexported (or explicitly attested read-only via
+    `attestedReadOnlyExportMem1`), and free of all local, intra-module callee, SIMD, atomic, bulk
+    (`memory.grow`, `memory.fill`, `memory.init`, `memory.copy` with destination `memIdx === 1`),
+    and host writes (`wasm-rodata-mem1-host-write`) while permitting loads, non-memory Core/SIMD
+    ops, and `memory.copy` with source `memIdx === 1`.
 - Catalog revocation registry (`catalog/yanked.json`, schema `zerolang-yanked-v1`) and
   dependent-closure inspection (`zero catalog dependents`):
   - `<catalog-root>/yanked.json` declares `{ schema: "zerolang-yanked-v1", entries: [{ bundle_digest, id, version, advisory_id, reason[, replaced_by] }] }`

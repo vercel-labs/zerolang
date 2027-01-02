@@ -11,7 +11,9 @@ export {
   WASM64_WASI_MAX_MEMORY_PAGES,
   WASM_CORE_LEAF_MAX_BYTES,
   WASM_CORE_SIMD_MAX_BYTES,
+  WASM_DEFAULT_MAX_MEMORIES,
   WASM_DEFAULT_MAX_MEMORY_PAGES,
+  WASM_UNPROFILED_MAX_MEMORIES,
   WASM_END_BYTE,
   WASM_FEATURE_NAMES,
   WASM_MAGIC,
@@ -543,3 +545,12 @@ export {
   type Tnum32,
   type Tnum64,
 } from "./transfer.ts";
+
+export {
+  WASM_RODATA_MEM1_MAX_PAGES,
+  verifyDecodedWasmReadOnlyMemory1,
+  verifyWasmReadOnlyMemory1,
+  type WasmRoMem1ProofOk,
+  type WasmRoMem1ProofOptions,
+  type WasmRoMem1ProofResult,
+} from "./rodata-memory.ts";

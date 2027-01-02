@@ -98,18 +98,24 @@ export function normalizeWasmToolsOperands(imm: WasmImmediate, rest: string): st
       return null;
     }
     case "memarg": {
-      const m = /^memarg:MemArg\s*\{\s*align:\s*([0-9]+),[^}]*offset:\s*([0-9]+),/.exec(rest);
+      const m = /^memarg:MemArg\s*\{\s*align:\s*([0-9]+),[^}]*offset:\s*([0-9]+),[^}]*\}/.exec(rest);
       if (m === null) return null;
+      const memMatch = /\b(?:target:\s*Memory\(([0-9]+)\)|memory:\s*([0-9]+))/.exec(rest);
+      const memNum = memMatch !== null ? (memMatch[1] ?? memMatch[2] ?? "0") : "0";
+      const memPrefix = memNum !== "0" ? `mem=${memNum} ` : "";
       const offDec = m[2] as string;
       const offNorm = BigInt(offDec) > 0xffffffffn ? (unsignedU64DecimalToHex(offDec) ?? offDec) : offDec;
-      return `align=${m[1] as string} offset=${offNorm}`;
+      return `${memPrefix}align=${m[1] as string} offset=${offNorm}`;
     }
     case "memarg_lane": {
       const m = /^memarg:MemArg\s*\{\s*align:\s*([0-9]+),[^}]*offset:\s*([0-9]+),[^}]*\}\s+lane:([0-9]+)$/.exec(rest);
       if (m === null) return null;
+      const memMatch = /\b(?:target:\s*Memory\(([0-9]+)\)|memory:\s*([0-9]+))/.exec(rest);
+      const memNum = memMatch !== null ? (memMatch[1] ?? memMatch[2] ?? "0") : "0";
+      const memPrefix = memNum !== "0" ? `mem=${memNum} ` : "";
       const offDec = m[2] as string;
       const offNorm = BigInt(offDec) > 0xffffffffn ? (unsignedU64DecimalToHex(offDec) ?? offDec) : offDec;
-      return `align=${m[1] as string} offset=${offNorm} lane=${m[3] as string}`;
+      return `${memPrefix}align=${m[1] as string} offset=${offNorm} lane=${m[3] as string}`;
     }
     case "mem_zero": {
       const m = /^mem:([0-9]+)$/.exec(rest);
