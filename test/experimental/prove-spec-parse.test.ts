@@ -20,6 +20,7 @@ import { validateContract } from "../../src/catalog/schema.ts";
 import {
   formatCompactExpr,
   formatCompactSpecJson,
+  MAX_COMPACT_DEPTH,
   MAX_COMPACT_EXPR_CHARS,
   parseAndValidateSpec,
   parseCompactExpr,
@@ -103,8 +104,30 @@ test("formatCompactExpr <-> parseCompactExpr is strictly bijective across every 
       },
     },
     { op: "fold_at", name: "lf_count", index: { op: "param", name: "len" } },
+    { op: "idx" },
+    { op: "lit", sort: "u16", raw: "1024", value: u65FromSafeInt(1024), boolValue: false },
+    { op: "lit", sort: "u128", raw: "0x0102030405060708090a0b0c0d0e0f10", value: { lo: 0x0d0e0f10, hi: 0x090a0b0c, bit64: 0 }, boolValue: false, hex128: "0102030405060708090a0b0c0d0e0f10" },
+    { op: "bin", binOp: "sdiv", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+    { op: "bin", binOp: "srem", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+    { op: "cmp", cmpOp: "slt", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+    { op: "cmp", cmpOp: "sle", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+    { op: "cmp", cmpOp: "sgt", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+    { op: "cmp", cmpOp: "sge", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+    { op: "load", width: 2, sort: "u16", mem: "pre", ptr: "p", off: u64Lit },
+    { op: "load", width: 4, sort: "u32", mem: "post", ptr: "dst", off: u64Lit },
+    { op: "load", width: 4, sort: "f32", mem: "pre", ptr: "p", off: u64Lit },
+    { op: "load", width: 8, sort: "f64", mem: "post", ptr: "dst", off: u64Lit },
     { op: "mem_unchanged_all" },
     { op: "frame_outside", ptr: "dst", off: u64Lit, len: { op: "param", name: "n" } },
+    {
+      op: "frame_outside_many",
+      regions: [
+        { ptr: "dst1", off: u64Lit, len: { op: "param", name: "n1" } },
+        { ptr: "dst2", off: u64Lit, len: { op: "param", name: "n2" } },
+      ],
+    },
+    { op: "vec2d_lane", x: { op: "param", name: "v" }, lane: 1 },
+    { op: "reg", name: "ax", sort: "u16" },
     { op: "reg", name: "rax", sort: "u64" },
     { op: "entry_reg", name: "rdi", sort: "u64" },
     { op: "flag", name: "cf" },
@@ -225,7 +248,7 @@ test("parseCompactExpr fails closed on missing literal sorts, depth overflow, si
   assert.equal(rNoSort.ok, false);
   if (!rNoSort.ok) assert.equal(rNoSort.code, "spec-parse-literal");
 
-  const deep = "(".repeat(80) + "true" + ")".repeat(80);
+  const deep = "(".repeat(MAX_COMPACT_DEPTH + 16) + "true" + ")".repeat(MAX_COMPACT_DEPTH + 16);
   const t0 = Date.now();
   const rDeep = parseCompactExpr(deep);
   assert.equal(rDeep.ok, false);

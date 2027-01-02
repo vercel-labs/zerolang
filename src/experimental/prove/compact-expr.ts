@@ -8,13 +8,25 @@
  * kinds. Hard input-length, token-count, and recursion-depth caps keep parsing bounded and
  * fail-closed on untrusted input.
  */
-import { asArr, asObj, asString, objGet, parseJson, type JsonObject, type JsonValue } from "../../catalog/json.ts";
-import { fitsSort, parseU65String, u65Zero } from "./schema.ts";
-import type { RoutineSpec, SpecBinaryOp, SpecCmpOp, SpecExpr, SpecSort, U65 } from "./types.ts";
+import { MAX_JSON_CHARS, asArr, asObj, asString, objGet, parseJson, type JsonObject, type JsonValue } from "../../catalog/json.ts";
+import { fitsSort, parseU128HexString, parseU65String, u65Zero } from "./schema.ts";
+import {
+  MAX_SPEC_DEPTH,
+  loadExprSort,
+  type RoutineSpec,
+  type SpecBinaryOp,
+  type SpecCmpOp,
+  type SpecExpr,
+  type SpecFrameRegion,
+  type SpecLoadSort,
+  type SpecRegSort,
+  type SpecSort,
+  type U65,
+} from "./types.ts";
 
 export const MAX_COMPACT_EXPR_CHARS = 32_768;
 export const MAX_COMPACT_TOKENS = 8_192;
-export const MAX_COMPACT_DEPTH = 64;
+export const MAX_COMPACT_DEPTH = 160;
 
 export type CompactExprScope = {
   params: ReadonlySet<string>;
@@ -57,6 +69,8 @@ function binSymbol(op: SpecBinaryOp): string {
     case "mul": return "*";
     case "udiv": return "/";
     case "urem": return "%";
+    case "sdiv": return "/s";
+    case "srem": return "%s";
     case "bitand": return "&";
     case "bitor": return "|";
     case "bitxor": return "^";
@@ -74,6 +88,10 @@ function cmpSymbol(op: SpecCmpOp): string {
     case "ule": return "<=";
     case "ugt": return ">";
     case "uge": return ">=";
+    case "slt": return "<s";
+    case "sle": return "<=s";
+    case "sgt": return ">s";
+    case "sge": return ">=s";
   }
 }
 
@@ -96,6 +114,8 @@ export function formatCompactExpr(expr: SpecExpr): string {
       return "elem";
     case "elem2":
       return "elem2";
+    case "idx":
+      return "idx";
     case "lit":
       if (expr.sort === "bool") return expr.boolValue ? "true" : "false";
       return expr.raw + "_" + expr.sort;
@@ -128,7 +148,7 @@ export function formatCompactExpr(expr: SpecExpr): string {
     case "ite":
       return "(if " + formatCompactExpr(expr.cond) + " then " + formatCompactExpr(expr.thenExpr) + " else " + formatCompactExpr(expr.elseExpr) + ")";
     case "load":
-      return (expr.width === 1 ? "u8_" : "u64_") + expr.mem + "(" + expr.ptr + ", " + formatCompactExpr(expr.off) + ")";
+      return loadExprSort(expr) + "_" + expr.mem + "(" + expr.ptr + ", " + formatCompactExpr(expr.off) + ")";
     case "quant":
       return "(" + expr.quant + " " + expr.varName + " in [" + formatCompactExpr(expr.lo) + ", " + formatCompactExpr(expr.hi) + "): " + formatCompactExpr(expr.body) + ")";
     case "fold_at":
@@ -137,6 +157,14 @@ export function formatCompactExpr(expr: SpecExpr): string {
       return "mem_unchanged_all()";
     case "frame_outside":
       return "frame_outside(" + expr.ptr + ", " + formatCompactExpr(expr.off) + ", " + formatCompactExpr(expr.len) + ")";
+    case "frame_outside_many": {
+      const rParts: string[] = [];
+      for (let i = 0; i < expr.regions.length; i++) {
+        const reg = expr.regions[i]!;
+        rParts.push("(" + reg.ptr + ", " + formatCompactExpr(reg.off) + ", " + formatCompactExpr(reg.len) + ")");
+      }
+      return "frame_outside_many(" + rParts.join(", ") + ")";
+    }
     case "reg":
       return "reg(" + expr.name + ":" + expr.sort + ")";
     case "entry_reg":
@@ -165,6 +193,8 @@ export function formatCompactExpr(expr: SpecExpr): string {
       return "fp_" + expr.kind + "(" + formatCompactExpr(expr.x) + ")";
     case "vec4f_lane":
       return "vec4f_lane(" + formatCompactExpr(expr.x) + ", " + String(expr.lane) + ")";
+    case "vec2d_lane":
+      return "vec2d_lane(" + formatCompactExpr(expr.x) + ", " + String(expr.lane) + ")";
   }
 }
 
@@ -174,6 +204,7 @@ const COMPACT_RESERVED_IDENTS = new Set<string>([
   "acc",
   "elem",
   "elem2",
+  "idx",
   "if",
   "then",
   "else",
@@ -222,6 +253,8 @@ export function formatCompactExprInScope(expr: SpecExpr, scope: CompactExprScope
       return "elem";
     case "elem2":
       return "elem2";
+    case "idx":
+      return "idx";
     case "lit":
       if (expr.sort === "bool") return expr.boolValue ? "true" : "false";
       return expr.raw + "_" + expr.sort;
@@ -254,7 +287,7 @@ export function formatCompactExprInScope(expr: SpecExpr, scope: CompactExprScope
     case "ite":
       return "(if " + formatCompactExprInScope(expr.cond, scope) + " then " + formatCompactExprInScope(expr.thenExpr, scope) + " else " + formatCompactExprInScope(expr.elseExpr, scope) + ")";
     case "load":
-      return (expr.width === 1 ? "u8_" : "u64_") + expr.mem + "(" + expr.ptr + ", " + formatCompactExprInScope(expr.off, scope) + ")";
+      return loadExprSort(expr) + "_" + expr.mem + "(" + expr.ptr + ", " + formatCompactExprInScope(expr.off, scope) + ")";
     case "quant": {
       const nextVars = new Set<string>(scope.vars);
       nextVars.add(expr.varName);
@@ -267,6 +300,14 @@ export function formatCompactExprInScope(expr: SpecExpr, scope: CompactExprScope
       return "mem_unchanged_all()";
     case "frame_outside":
       return "frame_outside(" + expr.ptr + ", " + formatCompactExprInScope(expr.off, scope) + ", " + formatCompactExprInScope(expr.len, scope) + ")";
+    case "frame_outside_many": {
+      const rParts: string[] = [];
+      for (let i = 0; i < expr.regions.length; i++) {
+        const reg = expr.regions[i]!;
+        rParts.push("(" + reg.ptr + ", " + formatCompactExprInScope(reg.off, scope) + ", " + formatCompactExprInScope(reg.len, scope) + ")");
+      }
+      return "frame_outside_many(" + rParts.join(", ") + ")";
+    }
     case "reg":
       return "reg(" + expr.name + ":" + expr.sort + ")";
     case "entry_reg":
@@ -295,6 +336,8 @@ export function formatCompactExprInScope(expr: SpecExpr, scope: CompactExprScope
       return "fp_" + expr.kind + "(" + formatCompactExprInScope(expr.x, scope) + ")";
     case "vec4f_lane":
       return "vec4f_lane(" + formatCompactExprInScope(expr.x, scope) + ", " + String(expr.lane) + ")";
+    case "vec2d_lane":
+      return "vec2d_lane(" + formatCompactExprInScope(expr.x, scope) + ", " + String(expr.lane) + ")";
   }
 }
 
@@ -339,10 +382,21 @@ function tokenizeCompactExpr(src: string): { ok: true; tokens: Token[] } | { ok:
       };
     }
 
-    // Multi-char operators first
-    if (src.startsWith(">>s", i)) {
-      tokens.push({ kind: "op", text: ">>s", pos: i });
+    // Multi-char operators first (signed suffix ops require non-identifier boundary after 's')
+    if (
+      (src.startsWith(">>s", i) || src.startsWith("<=s", i) || src.startsWith(">=s", i)) &&
+      (i + 3 >= n || !isIdentCont(src.charCodeAt(i + 3)))
+    ) {
+      tokens.push({ kind: "op", text: src.slice(i, i + 3), pos: i });
       i += 3;
+      continue;
+    }
+    if (
+      (src.startsWith("/s", i) || src.startsWith("%s", i) || src.startsWith("<s", i) || src.startsWith(">s", i)) &&
+      (i + 2 >= n || !isIdentCont(src.charCodeAt(i + 2)))
+    ) {
+      tokens.push({ kind: "op", text: src.slice(i, i + 2), pos: i });
+      i += 2;
       continue;
     }
     if (
@@ -427,13 +481,13 @@ function tokenizeCompactExpr(src: string): { ok: true; tokens: Token[] } | { ok:
   return { ok: true, tokens };
 }
 
-function parseRegSort(s: string): "u8" | "u32" | "u64" | null {
-  if (s === "u8" || s === "u32" || s === "u64") return s;
+function parseRegSort(s: string): SpecRegSort | null {
+  if (s === "u8" || s === "u16" || s === "u32" || s === "u64") return s;
   return null;
 }
 
-function parseLitSort(s: string): "u8" | "u32" | "u64" | "u65" | null {
-  if (s === "u8" || s === "u32" || s === "u64" || s === "u65") return s;
+function parseLitSort(s: string): "u8" | "u16" | "u32" | "u64" | "u65" | "u128" | "v128" | null {
+  if (s === "u8" || s === "u16" || s === "u32" || s === "u64" || s === "u65" || s === "u128" || s === "v128") return s;
   return null;
 }
 
@@ -444,6 +498,8 @@ function mapBinOp(sym: string): SpecBinaryOp | null {
     case "*": return "mul";
     case "/": return "udiv";
     case "%": return "urem";
+    case "/s": return "sdiv";
+    case "%s": return "srem";
     case "&": return "bitand";
     case "|": return "bitor";
     case "^": return "bitxor";
@@ -462,6 +518,10 @@ function mapCmpOp(sym: string): SpecCmpOp | null {
     case "<=": return "ule";
     case ">": return "ugt";
     case ">=": return "uge";
+    case "<s": return "slt";
+    case "<=s": return "sle";
+    case ">s": return "sgt";
+    case ">=s": return "sge";
     default: return null;
   }
 }
@@ -631,7 +691,10 @@ export function parseCompactExpr(
   function parseMulDiv(depth: number): CompactExprParseResult {
     let cur = parseUnary(depth);
     if (!cur.ok) return cur;
-    while (peek().kind === "op" && (peek().text === "*" || peek().text === "/" || peek().text === "%")) {
+    while (
+      peek().kind === "op" &&
+      (peek().text === "*" || peek().text === "/" || peek().text === "%" || peek().text === "/s" || peek().text === "%s")
+    ) {
       const op = mapBinOp(next().text) as SpecBinaryOp;
       const rhs = parseUnary(depth + 1);
       if (!rhs.ok) return rhs;
@@ -730,7 +793,7 @@ export function parseCompactExpr(
       return sub;
     }
 
-    // Numeric literal with explicit sort suffix (`<raw>_u8`, `<raw>_u32`, `<raw>_u64`, `<raw>_u65`)
+    // Numeric literal with explicit sort suffix (`<raw>_u8`, `<raw>_u16`, `<raw>_u32`, `<raw>_u64`, `<raw>_u65`, `<raw>_u128`, `<raw>_v128`)
     if (t.kind === "num") {
       next();
       const under = t.text.indexOf("_");
@@ -738,13 +801,22 @@ export function parseCompactExpr(
         return {
           ok: false,
           code: "spec-parse-literal",
-          message: `numeric literal '${t.text}' requires an explicit sort suffix (_u8, _u32, _u64, or _u65)`,
+          message: `numeric literal '${t.text}' requires an explicit sort suffix (_u8, _u16, _u32, _u64, _u65, _u128, or _v128)`,
         };
       }
       const raw = t.text.slice(0, under);
       const sort = parseLitSort(t.text.slice(under + 1));
       if (sort === null) {
         return { ok: false, code: "spec-parse-literal", message: `invalid literal sort in '${t.text}'` };
+      }
+      if (sort === "u128" || sort === "v128") {
+        const hex128 = parseU128HexString(raw);
+        if (hex128 === null) {
+          return { ok: false, code: "spec-parse-literal", message: `literal '${raw}' does not fit sort ${sort}` };
+        }
+        const lo = Number.parseInt(hex128.slice(24, 32), 16) >>> 0;
+        const hi = Number.parseInt(hex128.slice(16, 24), 16) >>> 0;
+        return { ok: true, expr: { op: "lit", sort, raw, value: { lo, hi, bit64: 0 }, boolValue: false, hex128 } };
       }
       const val: U65 | null = parseU65String(raw);
       if (val === null || !fitsSort(val, sort)) {
@@ -765,6 +837,7 @@ export function parseCompactExpr(
       if (name === "acc") return { ok: true, expr: { op: "acc" } };
       if (name === "elem") return { ok: true, expr: { op: "elem" } };
       if (name === "elem2") return { ok: true, expr: { op: "elem2" } };
+      if (name === "idx") return { ok: true, expr: { op: "idx" } };
 
       // Explicit qualified forms: `param.x`, `result.r`, `var.i`, `let.k`, `fold.f(idx)`
       if (peek().kind === "punct" && peek().text === ".") {
@@ -812,33 +885,73 @@ export function parseCompactExpr(
           if (!rp.ok) return rp;
           return { ok: true, expr: { op: "mem_unchanged_all" } };
         }
-        if (name === "zext_u32" || name === "zext_u64" || name === "zext_u65") {
-          const target: "u32" | "u64" | "u65" = name === "zext_u32" ? "u32" : name === "zext_u64" ? "u64" : "u65";
+        if (
+          name === "zext_u16" ||
+          name === "zext_u32" ||
+          name === "zext_u64" ||
+          name === "zext_u65" ||
+          name === "zext_u128"
+        ) {
+          const target: "u16" | "u32" | "u64" | "u65" | "u128" =
+            name === "zext_u16"
+              ? "u16"
+              : name === "zext_u32"
+                ? "u32"
+                : name === "zext_u64"
+                  ? "u64"
+                  : name === "zext_u65"
+                    ? "u65"
+                    : "u128";
           const x = parseExpr(depth + 1);
           if (!x.ok) return x;
           const rp = expect("punct", ")");
           if (!rp.ok) return rp;
           return { ok: true, expr: { op: "zext", target, x: x.expr } };
         }
-        if (name === "sext_u32" || name === "sext_u64" || name === "sext_u65") {
-          const target: "u32" | "u64" | "u65" = name === "sext_u32" ? "u32" : name === "sext_u64" ? "u64" : "u65";
+        if (
+          name === "sext_u16" ||
+          name === "sext_u32" ||
+          name === "sext_u64" ||
+          name === "sext_u65" ||
+          name === "sext_u128"
+        ) {
+          const target: "u16" | "u32" | "u64" | "u65" | "u128" =
+            name === "sext_u16"
+              ? "u16"
+              : name === "sext_u32"
+                ? "u32"
+                : name === "sext_u64"
+                  ? "u64"
+                  : name === "sext_u65"
+                    ? "u65"
+                    : "u128";
           const x = parseExpr(depth + 1);
           if (!x.ok) return x;
           const rp = expect("punct", ")");
           if (!rp.ok) return rp;
           return { ok: true, expr: { op: "sext", target, x: x.expr } };
         }
-        if (name === "trunc_u8" || name === "trunc_u32" || name === "trunc_u64") {
-          const target: "u8" | "u32" | "u64" = name === "trunc_u8" ? "u8" : name === "trunc_u32" ? "u32" : "u64";
+        if (name === "trunc_u8" || name === "trunc_u16" || name === "trunc_u32" || name === "trunc_u64") {
+          const target: "u8" | "u16" | "u32" | "u64" =
+            name === "trunc_u8" ? "u8" : name === "trunc_u16" ? "u16" : name === "trunc_u32" ? "u32" : "u64";
           const x = parseExpr(depth + 1);
           if (!x.ok) return x;
           const rp = expect("punct", ")");
           if (!rp.ok) return rp;
           return { ok: true, expr: { op: "trunc", target, x: x.expr } };
         }
-        if (name === "u8_pre" || name === "u8_post" || name === "u64_pre" || name === "u64_post") {
-          const width: 1 | 8 = name.startsWith("u8_") ? 1 : 8;
+        if (
+          name === "u8_pre" || name === "u8_post" ||
+          name === "u16_pre" || name === "u16_post" ||
+          name === "u32_pre" || name === "u32_post" ||
+          name === "u64_pre" || name === "u64_post" ||
+          name === "f32_pre" || name === "f32_post" ||
+          name === "f64_pre" || name === "f64_post"
+        ) {
           const mem: "pre" | "post" = name.endsWith("_pre") ? "pre" : "post";
+          const tag = name.slice(0, name.indexOf("_")) as SpecLoadSort;
+          const width: 1 | 2 | 4 | 8 =
+            tag === "u8" ? 1 : tag === "u16" ? 2 : tag === "u32" || tag === "f32" ? 4 : 8;
           const ptrTok = next();
           if (ptrTok.kind !== "ident") {
             return { ok: false, code: "spec-parse-syntax", message: `expected pointer name in ${name}(...)` };
@@ -849,7 +962,11 @@ export function parseCompactExpr(
           if (!off.ok) return off;
           const rp = expect("punct", ")");
           if (!rp.ok) return rp;
-          return { ok: true, expr: { op: "load", width, mem, ptr: ptrTok.text, off: off.expr } };
+          const loadNode: SpecExpr =
+            tag === "u8" || tag === "u64"
+              ? { op: "load", width, mem, ptr: ptrTok.text, off: off.expr }
+              : { op: "load", width, sort: tag, mem, ptr: ptrTok.text, off: off.expr };
+          return { ok: true, expr: loadNode };
         }
         if (name === "frame_outside") {
           const ptrTok = next();
@@ -867,6 +984,50 @@ export function parseCompactExpr(
           const rp = expect("punct", ")");
           if (!rp.ok) return rp;
           return { ok: true, expr: { op: "frame_outside", ptr: ptrTok.text, off: off.expr, len: len.expr } };
+        }
+        if (name === "frame_outside_many") {
+          const regions: SpecFrameRegion[] = [];
+          while (true) {
+            const lpR = expect("punct", "(");
+            if (!lpR.ok) return lpR;
+            const ptrTok = next();
+            if (ptrTok.kind !== "ident") {
+              return { ok: false, code: "spec-parse-syntax", message: "expected pointer name in frame_outside_many(...)" };
+            }
+            const cm1 = expect("punct", ",");
+            if (!cm1.ok) return cm1;
+            const off = parseExpr(depth + 1);
+            if (!off.ok) return off;
+            const cm2 = expect("punct", ",");
+            if (!cm2.ok) return cm2;
+            const len = parseExpr(depth + 1);
+            if (!len.ok) return len;
+            const rpR = expect("punct", ")");
+            if (!rpR.ok) return rpR;
+            regions.push({ ptr: ptrTok.text, off: off.expr, len: len.expr });
+            if (peek().kind === "punct" && peek().text === ",") {
+              next();
+              continue;
+            }
+            break;
+          }
+          const rp = expect("punct", ")");
+          if (!rp.ok) return rp;
+          return { ok: true, expr: { op: "frame_outside_many", regions } };
+        }
+        if (name === "vec2d_lane") {
+          const x = parseExpr(depth + 1);
+          if (!x.ok) return x;
+          const cm = expect("punct", ",");
+          if (!cm.ok) return cm;
+          const laneTok = next();
+          const lane = laneTok.kind === "num" && /^\d+$/.test(laneTok.text) ? Number(laneTok.text) : -1;
+          if (lane !== 0 && lane !== 1) {
+            return { ok: false, code: "spec-parse-syntax", message: "vec2d_lane lane must be 0 or 1" };
+          }
+          const rp = expect("punct", ")");
+          if (!rp.ok) return rp;
+          return { ok: true, expr: { op: "vec2d_lane", x: x.expr, lane } };
         }
         if (name === "reg" || name === "entry") {
           const regTok = next();
@@ -1023,6 +1184,8 @@ export function specExprToCanonicalJson(expr: SpecExpr): string {
       return `{"op":"elem"}`;
     case "elem2":
       return `{"op":"elem2"}`;
+    case "idx":
+      return `{"op":"idx"}`;
     case "lit":
       if (expr.sort === "bool") {
         return `{"op":"lit","sort":"bool","v":${expr.boolValue ? "true" : "false"}}`;
@@ -1051,7 +1214,7 @@ export function specExprToCanonicalJson(expr: SpecExpr): string {
     case "ite":
       return `{"op":"ite","cond":${specExprToCanonicalJson(expr.cond)},"then":${specExprToCanonicalJson(expr.thenExpr)},"else":${specExprToCanonicalJson(expr.elseExpr)}}`;
     case "load":
-      return `{"op":${expr.width === 1 ? '"load_u8"' : '"load_u64"'},"mem":${JSON.stringify(expr.mem)},"ptr":${JSON.stringify(expr.ptr)},"off":${specExprToCanonicalJson(expr.off)}}`;
+      return `{"op":${JSON.stringify("load_" + loadExprSort(expr))},"mem":${JSON.stringify(expr.mem)},"ptr":${JSON.stringify(expr.ptr)},"off":${specExprToCanonicalJson(expr.off)}}`;
     case "quant":
       return `{"op":${expr.quant === "forall" ? '"forall_u64"' : '"exists_u64"'},"var":${JSON.stringify(expr.varName)},"lo":${specExprToCanonicalJson(expr.lo)},"hi":${specExprToCanonicalJson(expr.hi)},"body":${specExprToCanonicalJson(expr.body)}}`;
     case "fold_at":
@@ -1060,6 +1223,14 @@ export function specExprToCanonicalJson(expr: SpecExpr): string {
       return `{"op":"mem_unchanged_all"}`;
     case "frame_outside":
       return `{"op":"frame_outside","ptr":${JSON.stringify(expr.ptr)},"off":${specExprToCanonicalJson(expr.off)},"len":${specExprToCanonicalJson(expr.len)}}`;
+    case "frame_outside_many": {
+      const rItems: string[] = [];
+      for (let i = 0; i < expr.regions.length; i++) {
+        const reg = expr.regions[i]!;
+        rItems.push(`{"ptr":${JSON.stringify(reg.ptr)},"off":${specExprToCanonicalJson(reg.off)},"len":${specExprToCanonicalJson(reg.len)}}`);
+      }
+      return `{"op":"frame_outside_many","regions":[${rItems.join(",")}]}`;
+    }
     case "reg":
       return `{"op":"reg","name":${JSON.stringify(expr.name)},"sort":${JSON.stringify(expr.sort)}}`;
     case "entry_reg":
@@ -1088,6 +1259,8 @@ export function specExprToCanonicalJson(expr: SpecExpr): string {
       return `{"op":${JSON.stringify("fp_" + expr.kind)},"to":${JSON.stringify(expr.toSort)},"rm":${JSON.stringify(expr.rm)},"x":${specExprToCanonicalJson(expr.x)}}`;
     case "vec4f_lane":
       return `{"op":"vec4f_lane","x":${specExprToCanonicalJson(expr.x)},"lane":${String(expr.lane)}}`;
+    case "vec2d_lane":
+      return `{"op":"vec2d_lane","x":${specExprToCanonicalJson(expr.x)},"lane":${String(expr.lane)}}`;
   }
 }
 
@@ -1121,7 +1294,7 @@ function serializeJsonValue(val: JsonValue): string {
  * `folds.{init,step}`, `requires[]`, and `ensures[]` replaced by its compact bijective string.
  */
 export function formatCompactSpecJson(rawSpecJson: string, spec: RoutineSpec): CompactSpecRoundtripResult {
-  const parsed = parseJson(rawSpecJson);
+  const parsed = parseJson(rawSpecJson, MAX_JSON_CHARS, MAX_SPEC_DEPTH + 16);
   if (!parsed.ok) return { ok: false, code: "spec-parse-json", message: parsed.message };
   const root = asObj(parsed.value);
   if (root === null) return { ok: false, code: "spec-parse-json", message: "spec root must be a JSON object" };
@@ -1248,7 +1421,7 @@ export function parseCompactSpecJson(
   compactJsonText: string,
   extraParamNames: readonly string[] = [],
 ): CompactSpecRoundtripResult {
-  const parsed = parseJson(compactJsonText);
+  const parsed = parseJson(compactJsonText, MAX_JSON_CHARS, MAX_SPEC_DEPTH + 16);
   if (!parsed.ok) return { ok: false, code: "spec-parse-json", message: parsed.message };
   const root = asObj(parsed.value);
   if (root === null) return { ok: false, code: "spec-parse-json", message: "spec root must be a JSON object" };

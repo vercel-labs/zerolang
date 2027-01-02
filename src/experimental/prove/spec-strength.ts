@@ -24,7 +24,7 @@
  */
 import { createHash } from "node:crypto";
 
-import type { ProofHints } from "./hints.ts";
+import { collectUsedFoldNames, type ProofHints } from "./hints.ts";
 import {
   resolveSolver,
   runSmt2,
@@ -32,16 +32,20 @@ import {
   type SmtCheckStatus,
   type SolverChoice,
 } from "./solver.ts";
-import type {
-  RoutineSpec,
-  SpecExpr,
-  SpecFold,
-  SpecLet,
-  SpecParam,
-  SpecResult,
-  SpecSort,
-  SpecSpanExpr,
-  U65,
+import {
+  foldElemSort,
+  foldElemWidth,
+  foldMemKind,
+  loadExprSort,
+  type RoutineSpec,
+  type SpecExpr,
+  type SpecFold,
+  type SpecLet,
+  type SpecParam,
+  type SpecResult,
+  type SpecSort,
+  type SpecSpanExpr,
+  type U65,
 } from "./types.ts";
 
 export const SPEC_STRENGTH_SCHEMA = "zerolang-spec-strength-v1";
@@ -116,6 +120,10 @@ function bv8Hex(n: number): string {
   return "#x" + hexPad(n & 0xff, 2);
 }
 
+function bv16Hex(n: number): string {
+  return "#x" + hexPad(n & 0xffff, 4);
+}
+
 function bv32Hex(n: number): string {
   return "#x" + hexPad(n >>> 0, 8);
 }
@@ -138,20 +146,22 @@ function bv65Hex(v: U65): string {
 function smtSortOf(sort: SpecSort): string {
   if (sort === "bool") return "Bool";
   if (sort === "u8") return "(_ BitVec 8)";
+  if (sort === "u16") return "(_ BitVec 16)";
   if (sort === "u32") return "(_ BitVec 32)";
   if (sort === "u64") return "(_ BitVec 64)";
   if (sort === "u65") return "(_ BitVec 65)";
+  if (sort === "u128" || sort === "v128" || sort === "vec4f" || sort === "vec2d") return "(_ BitVec 128)";
   if (sort === "f32") return "(_ BitVec 32)";
-  if (sort === "vec4f") return "(_ BitVec 128)";
   return "(_ BitVec 64)";
 }
 
 function widthOfSort(sort: SpecSort): number {
   if (sort === "u8") return 8;
+  if (sort === "u16") return 16;
   if (sort === "u32" || sort === "f32") return 32;
   if (sort === "u64" || sort === "f64") return 64;
   if (sort === "u65") return 65;
-  if (sort === "vec4f") return 128;
+  if (sort === "u128" || sort === "v128" || sort === "vec4f" || sort === "vec2d") return 128;
   return 0;
 }
 
@@ -210,8 +220,16 @@ function canonicalSpecExprKey(expr: SpecExpr, budget: SyntacticWorkBudget): stri
     case "elem2":
       out = "elem2";
       break;
+    case "idx":
+      out = "idx";
+      break;
     case "lit":
-      out = `lit:${expr.sort}:${expr.sort === "bool" ? (expr.boolValue ? "1" : "0") : `${expr.value.bit64}:${expr.value.hi}:${expr.value.lo}`}`;
+      out =
+        expr.sort === "bool"
+          ? `lit:bool:${expr.boolValue ? "1" : "0"}`
+          : expr.hex128 !== undefined
+            ? `lit:${expr.sort}:${expr.hex128}`
+            : `lit:${expr.sort}:${expr.value.bit64}:${expr.value.hi}:${expr.value.lo}`;
       break;
     case "bin": {
       const a = canonicalSpecExprKey(expr.a, budget);
@@ -292,7 +310,7 @@ function canonicalSpecExprKey(expr: SpecExpr, budget: SyntacticWorkBudget): stri
     case "load": {
       const off = canonicalSpecExprKey(expr.off, budget);
       if (off === null) return null;
-      out = boundedCanonicalKey(`load:${expr.width}:${expr.mem}:${expr.ptr}(${off})`);
+      out = boundedCanonicalKey(`load:${loadExprSort(expr)}:${expr.mem}:${expr.ptr}(${off})`);
       break;
     }
     case "quant": {
@@ -320,6 +338,19 @@ function canonicalSpecExprKey(expr: SpecExpr, budget: SyntacticWorkBudget): stri
       const len = canonicalSpecExprKey(expr.len, budget);
       if (len === null) return null;
       out = boundedCanonicalKey(`frame_outside:${expr.ptr}(${off},${len})`);
+      break;
+    }
+    case "frame_outside_many": {
+      const rKeys: string[] = [];
+      for (let i = 0; i < expr.regions.length; i++) {
+        const reg = expr.regions[i]!;
+        const off = canonicalSpecExprKey(reg.off, budget);
+        if (off === null) return null;
+        const len = canonicalSpecExprKey(reg.len, budget);
+        if (len === null) return null;
+        rKeys.push(`${reg.ptr}(${off},${len})`);
+      }
+      out = boundedCanonicalKey(`frame_outside_many(${rKeys.join(",")})`);
       break;
     }
     case "reg":
@@ -379,6 +410,12 @@ function canonicalSpecExprKey(expr: SpecExpr, budget: SyntacticWorkBudget): stri
       const x = canonicalSpecExprKey(expr.x, budget);
       if (x === null) return null;
       out = boundedCanonicalKey(`vec4f_lane:${String(expr.lane)}(${x})`);
+      break;
+    }
+    case "vec2d_lane": {
+      const x = canonicalSpecExprKey(expr.x, budget);
+      if (x === null) return null;
+      out = boundedCanonicalKey(`vec2d_lane:${String(expr.lane)}(${x})`);
       break;
     }
     default:
@@ -574,6 +611,16 @@ export function checkHintRetExprSoundness(
         const o = findFirstForbiddenInExpr(expr.off);
         return o !== null ? o : findFirstForbiddenInExpr(expr.len);
       }
+      case "frame_outside_many": {
+        for (let i = 0; i < expr.regions.length; i++) {
+          const reg = expr.regions[i]!;
+          const o = findFirstForbiddenInExpr(reg.off);
+          if (o !== null) return o;
+          const l = findFirstForbiddenInExpr(reg.len);
+          if (l !== null) return l;
+        }
+        return null;
+      }
       case "fp_fma": {
         const a = findFirstForbiddenInExpr(expr.a);
         if (a !== null) return a;
@@ -668,9 +715,10 @@ export function classifySpecMemoryCoupling(
         visitedFolds.add(expr.name);
         const f = foldMap.get(expr.name);
         if (f !== undefined) {
-          prePtrsUsed.add(f.ptr);
+          const dstSet = foldMemKind(f) === "post" ? postPtrsUsed : prePtrsUsed;
+          dstSet.add(f.ptr);
           if (f.ptr2 !== undefined && f.ptr2 !== null && f.ptr2.length > 0) {
-            prePtrsUsed.add(f.ptr2);
+            dstSet.add(f.ptr2);
           }
           walk(f.init);
           walk(f.step);
@@ -707,6 +755,13 @@ export function classifySpecMemoryCoupling(
         walk(expr.off);
         walk(expr.len);
         return;
+      case "frame_outside_many":
+        for (let i = 0; i < expr.regions.length; i++) {
+          const reg = expr.regions[i]!;
+          walk(reg.off);
+          walk(reg.len);
+        }
+        return;
       case "fp_bin":
       case "fp_cmp":
         walk(expr.a);
@@ -721,6 +776,7 @@ export function classifySpecMemoryCoupling(
       case "fp_pred":
       case "fp_cast":
       case "vec4f_lane":
+      case "vec2d_lane":
         walk(expr.x);
         return;
       default:
@@ -826,8 +882,10 @@ type LowerSpecCtx = {
   readonly accSym: string | null;
   readonly elemSym: string | null;
   readonly elem2Sym: string | null;
+  readonly idxSym?: string | null;
   readonly accSort?: SpecSort | null;
   readonly elemSort?: SpecSort | null;
+  readonly foldPrefixByName?: ReadonlyMap<string, string>;
   readonly budget: LowerWorkBudget;
 };
 
@@ -848,21 +906,23 @@ function chargeLowerBudget(budget: LowerWorkBudget, addedChars: number): boolean
 function exprDependsOnPostState(
   expr: SpecExpr,
   postDependentLets: ReadonlySet<string>,
+  postFolds?: ReadonlySet<string>,
 ): boolean {
   switch (expr.op) {
     case "result":
     case "mem_unchanged_all":
     case "frame_outside":
+    case "frame_outside_many":
       return true;
     case "load":
-      return expr.mem === "post" || exprDependsOnPostState(expr.off, postDependentLets);
+      return expr.mem === "post" || exprDependsOnPostState(expr.off, postDependentLets, postFolds);
     case "let":
       return postDependentLets.has(expr.name);
     case "bin":
     case "cmp":
     case "fp_bin":
     case "fp_cmp":
-      return exprDependsOnPostState(expr.a, postDependentLets) || exprDependsOnPostState(expr.b, postDependentLets);
+      return exprDependsOnPostState(expr.a, postDependentLets, postFolds) || exprDependsOnPostState(expr.b, postDependentLets, postFolds);
     case "bitnot":
     case "zext":
     case "sext":
@@ -872,32 +932,36 @@ function exprDependsOnPostState(
     case "fp_pred":
     case "fp_cast":
     case "vec4f_lane":
-      return exprDependsOnPostState(expr.x, postDependentLets);
+    case "vec2d_lane":
+      return exprDependsOnPostState(expr.x, postDependentLets, postFolds);
     case "and":
     case "or":
       for (let i = 0; i < expr.args.length; i++) {
-        if (exprDependsOnPostState(expr.args[i]!, postDependentLets)) return true;
+        if (exprDependsOnPostState(expr.args[i]!, postDependentLets, postFolds)) return true;
       }
       return false;
     case "ite":
       return (
-        exprDependsOnPostState(expr.cond, postDependentLets) ||
-        exprDependsOnPostState(expr.thenExpr, postDependentLets) ||
-        exprDependsOnPostState(expr.elseExpr, postDependentLets)
+        exprDependsOnPostState(expr.cond, postDependentLets, postFolds) ||
+        exprDependsOnPostState(expr.thenExpr, postDependentLets, postFolds) ||
+        exprDependsOnPostState(expr.elseExpr, postDependentLets, postFolds)
       );
     case "quant":
       return (
-        exprDependsOnPostState(expr.lo, postDependentLets) ||
-        exprDependsOnPostState(expr.hi, postDependentLets) ||
-        exprDependsOnPostState(expr.body, postDependentLets)
+        exprDependsOnPostState(expr.lo, postDependentLets, postFolds) ||
+        exprDependsOnPostState(expr.hi, postDependentLets, postFolds) ||
+        exprDependsOnPostState(expr.body, postDependentLets, postFolds)
       );
     case "fold_at":
-      return exprDependsOnPostState(expr.index, postDependentLets);
+      return (
+        (postFolds !== undefined && postFolds.has(expr.name)) ||
+        exprDependsOnPostState(expr.index, postDependentLets, postFolds)
+      );
     case "fp_fma":
       return (
-        exprDependsOnPostState(expr.a, postDependentLets) ||
-        exprDependsOnPostState(expr.b, postDependentLets) ||
-        exprDependsOnPostState(expr.c, postDependentLets)
+        exprDependsOnPostState(expr.a, postDependentLets, postFolds) ||
+        exprDependsOnPostState(expr.b, postDependentLets, postFolds) ||
+        exprDependsOnPostState(expr.c, postDependentLets, postFolds)
       );
     default:
       return false;
@@ -912,10 +976,10 @@ function retSym(prefix: string, name: string): string {
   return prefix + name;
 }
 
-function loadLeBytes(memName: string, baseAddr: string, width: 1 | 8): string {
+function loadLeBytes(memName: string, baseAddr: string, width: 1 | 2 | 4 | 8): string {
   if (width === 1) return `(select ${memName} ${baseAddr})`;
-  let acc = `(select ${memName} (bvadd ${baseAddr} ${bv64Int(7)}))`;
-  for (let b = 6; b >= 0; b--) {
+  let acc = `(select ${memName} (bvadd ${baseAddr} ${bv64Int(width - 1)}))`;
+  for (let b = width - 2; b >= 0; b--) {
     const addr = b === 0 ? baseAddr : `(bvadd ${baseAddr} ${bv64Int(b)})`;
     acc = `(concat ${acc} (select ${memName} ${addr}))`;
   }
@@ -957,13 +1021,14 @@ function inferExprSort(expr: SpecExpr, ctx: LowerSpecCtx): SpecSort {
     case "quant":
     case "mem_unchanged_all":
     case "frame_outside":
+    case "frame_outside_many":
     case "fp_cmp":
     case "fp_pred":
       return "bool";
     case "ite":
       return inferExprSort(expr.thenExpr, ctx);
     case "load":
-      return expr.width === 1 ? "u8" : "u64";
+      return loadExprSort(expr);
     case "fold_at": {
       for (let i = 0; i < ctx.spec.folds.length; i++) {
         if (ctx.spec.folds[i]!.name === expr.name) return ctx.spec.folds[i]!.sort;
@@ -978,6 +1043,8 @@ function inferExprSort(expr: SpecExpr, ctx: LowerSpecCtx): SpecSort {
       return expr.toSort;
     case "vec4f_lane":
       return "f32";
+    case "vec2d_lane":
+      return "f64";
     default:
       return "u64";
   }
@@ -985,8 +1052,10 @@ function inferExprSort(expr: SpecExpr, ctx: LowerSpecCtx): SpecSort {
 
 function shiftMaskForSort(sort: SpecSort): string | null {
   if (sort === "u8") return bv8Hex(7);
+  if (sort === "u16") return bv16Hex(15);
   if (sort === "u32") return bv32Hex(31);
   if (sort === "u64") return bv64Int(63);
+  if (sort === "u128") return "#x0000000000000000000000000000007f";
   return null;
 }
 
@@ -999,6 +1068,7 @@ function lowerSpanExprToBv64(span: SpecSpanExpr, paramMap: ReadonlyMap<string, S
       if (p === undefined) return null;
       const sym = paramSym(span.name);
       if (p.kind === "int" && p.sort === "u32") return `((_ zero_extend 32) ${sym})`;
+      if (p.kind === "int" && p.sort === "u16") return `((_ zero_extend 48) ${sym})`;
       if (p.kind === "int" && p.sort === "u8") return `((_ zero_extend 56) ${sym})`;
       return sym;
     }
@@ -1060,11 +1130,16 @@ function lowerSpecExprToSmt(expr: SpecExpr, ctx: LowerSpecCtx): string | null {
     case "elem2":
       res = ctx.elem2Sym;
       break;
+    case "idx":
+      res = ctx.idxSym ?? null;
+      break;
     case "lit":
       if (expr.sort === "bool") res = expr.boolValue ? "true" : "false";
       else if (expr.sort === "u8") res = bv8Hex(expr.value.lo);
+      else if (expr.sort === "u16") res = bv16Hex(expr.value.lo);
       else if (expr.sort === "u32" || expr.sort === "f32") res = bv32Hex(expr.value.lo);
       else if (expr.sort === "u64" || expr.sort === "f64") res = bv64Hex(expr.value.lo, expr.value.hi);
+      else if ((expr.sort === "u128" || expr.sort === "v128") && expr.hex128 !== undefined) res = "#x" + expr.hex128;
       else res = bv65Hex(expr.value);
       break;
     case "bin": {
@@ -1077,6 +1152,8 @@ function lowerSpecExprToSmt(expr: SpecExpr, ctx: LowerSpecCtx): string | null {
         mul: "bvmul",
         udiv: "bvudiv",
         urem: "bvurem",
+        sdiv: "bvsdiv",
+        srem: "bvsrem",
         bitand: "bvand",
         bitor: "bvor",
         bitxor: "bvxor",
@@ -1132,7 +1209,16 @@ function lowerSpecExprToSmt(expr: SpecExpr, ctx: LowerSpecCtx): string | null {
       if (expr.cmpOp === "eq") res = `(= ${a} ${b})`;
       else if (expr.cmpOp === "ne") res = `(distinct ${a} ${b})`;
       else {
-        const cmpMap = { ult: "bvult", ule: "bvule", ugt: "bvugt", uge: "bvuge" } as const;
+        const cmpMap = {
+          ult: "bvult",
+          ule: "bvule",
+          ugt: "bvugt",
+          uge: "bvuge",
+          slt: "bvslt",
+          sle: "bvsle",
+          sgt: "bvsgt",
+          sge: "bvsge",
+        } as const;
         res = `(${cmpMap[expr.cmpOp]} ${a} ${b})`;
       }
       break;
@@ -1213,7 +1299,8 @@ function lowerSpecExprToSmt(expr: SpecExpr, ctx: LowerSpecCtx): string | null {
       if (idx === null) return null;
       const idxSort = inferExprSort(expr.index, ctx);
       const idx64 = idxSort === "u32" ? `((_ zero_extend 32) ${idx})` : idx;
-      res = `(fold_${expr.name} ${idx64})`;
+      const fPrefix = ctx.foldPrefixByName?.get(expr.name) ?? "fold_";
+      res = `(${fPrefix}${expr.name} ${idx64})`;
       break;
     }
     case "mem_unchanged_all":
@@ -1226,6 +1313,37 @@ function lowerSpecExprToSmt(expr: SpecExpr, ctx: LowerSpecCtx): string | null {
       const lo = `(bvadd ${paramSym(expr.ptr)} ${off})`;
       const hi = `(bvadd ${lo} ${len})`;
       res = `(forall ((fa (_ BitVec 64))) (=> (not (and (bvule ${lo} fa) (bvult fa ${hi}))) (= (select ${ctx.postMemName} fa) (select mem_pre fa))))`;
+      break;
+    }
+    case "frame_outside_many": {
+      const outParts: string[] = [];
+      for (let i = 0; i < expr.regions.length; i++) {
+        const reg = expr.regions[i]!;
+        const off = lowerSpecExprToSmt(reg.off, ctx);
+        const len = lowerSpecExprToSmt(reg.len, ctx);
+        if (off === null || len === null) return null;
+        const lo = `(bvadd ${paramSym(reg.ptr)} ${off})`;
+        const hi = `(bvadd ${lo} ${len})`;
+        outParts.push(`(not (and (bvule ${lo} fa) (bvult fa ${hi})))`);
+      }
+      const guard = outParts.length === 1 ? outParts[0]! : `(and ${outParts.join(" ")})`;
+      res = `(forall ((fa (_ BitVec 64))) (=> ${guard} (= (select ${ctx.postMemName} fa) (select mem_pre fa))))`;
+      break;
+    }
+    case "vec4f_lane": {
+      const x = lowerSpecExprToSmt(expr.x, ctx);
+      if (x === null) return null;
+      const hiBit = expr.lane * 32 + 31;
+      const loBit = expr.lane * 32;
+      res = `((_ extract ${String(hiBit)} ${String(loBit)}) ${x})`;
+      break;
+    }
+    case "vec2d_lane": {
+      const x = lowerSpecExprToSmt(expr.x, ctx);
+      if (x === null) return null;
+      const hiBit = expr.lane * 64 + 63;
+      const loBit = expr.lane * 64;
+      res = `((_ extract ${String(hiBit)} ${String(loBit)}) ${x})`;
       break;
     }
     default:
@@ -1249,23 +1367,38 @@ function buildBasePreamble(
     const p = spec.params[i]!;
     const sortStr = p.kind === "ptr" ? "(_ BitVec 64)" : smtSortOf(p.sort);
     lines.push(`(declare-const ${paramSym(p.name)} ${sortStr})`);
-    if (p.kind === "int") {
+    if (p.kind === "int" && p.sort !== "u128") {
       if (p.min !== null) {
         const minLit =
-          p.sort === "u8" ? bv8Hex(p.min.lo) : p.sort === "u32" ? bv32Hex(p.min.lo) : bv64Hex(p.min.lo, p.min.hi);
+          p.sort === "u8"
+            ? bv8Hex(p.min.lo)
+            : p.sort === "u16"
+              ? bv16Hex(p.min.lo)
+              : p.sort === "u32"
+                ? bv32Hex(p.min.lo)
+                : bv64Hex(p.min.lo, p.min.hi);
         lines.push(`(assert (bvuge ${paramSym(p.name)} ${minLit}))`);
       }
       if (p.max !== null) {
         const maxLit =
-          p.sort === "u8" ? bv8Hex(p.max.lo) : p.sort === "u32" ? bv32Hex(p.max.lo) : bv64Hex(p.max.lo, p.max.hi);
+          p.sort === "u8"
+            ? bv8Hex(p.max.lo)
+            : p.sort === "u16"
+              ? bv16Hex(p.max.lo)
+              : p.sort === "u32"
+                ? bv32Hex(p.max.lo)
+                : bv64Hex(p.max.lo, p.max.hi);
         lines.push(`(assert (bvule ${paramSym(p.name)} ${maxLit}))`);
       }
     }
   }
 
-  // Fold declarations & guarded axioms (shared by entry mem_pre, independent of outputs)
+  // Fold declarations & guarded axioms for pre-state folds (shared by entry mem_pre); skip unused folds.
+  const usedFoldsPre = collectUsedFoldNames(spec, null);
   for (let i = 0; i < spec.folds.length; i++) {
     const f = spec.folds[i]!;
+    if (!usedFoldsPre.has(f.name)) continue;
+    if (foldMemKind(f) === "post") continue;
     lines.push(`(declare-fun fold_${f.name} ((_ BitVec 64)) ${smtSortOf(f.sort)})`);
     const initTerm = lowerSpecExprToSmt(f.init, ctx);
     if (initTerm === null) {
@@ -1275,8 +1408,8 @@ function buildBasePreamble(
       return { ok: false, code: "spec-strength-lower-error", message: `cannot lower fold '${f.name}' init expression to SMT` };
     }
     lines.push(`(assert (= (fold_${f.name} ${bv64Int(0)}) ${initTerm}))`);
-    const elemW: 1 | 8 = f.elem === "u64le" ? 8 : 1;
-    const elemOff = elemW === 1 ? "fn" : `(bvmul fn ${bv64Int(8)})`;
+    const elemW = foldElemWidth(f.elem);
+    const elemOff = elemW === 1 ? "fn" : `(bvmul fn ${bv64Int(elemW)})`;
     const elem1 = loadLeBytes("mem_pre", `(bvadd ${paramSym(f.ptr)} ${elemOff})`, elemW);
     const elem2 =
       f.ptr2 !== undefined && f.ptr2 !== null && f.ptr2.length > 0
@@ -1287,8 +1420,9 @@ function buildBasePreamble(
       accSym: `(fold_${f.name} fn)`,
       elemSym: elem1,
       elem2Sym: elem2,
+      idxSym: "fn",
       accSort: f.sort,
-      elemSort: elemW === 8 ? "u64" : "u8",
+      elemSort: foldElemSort(f.elem),
     });
     if (stepTerm === null) {
       if (ctx.budget.exceededReason !== null) {
@@ -1351,10 +1485,15 @@ export function buildSpecStrengthQueries(
   for (let i = 0; i < spec.lets.length; i++) letMap.set(spec.lets[i]!.name, spec.lets[i]!);
 
   // Partition spec.lets into pre-state (shared globally) vs output-dependent (shared once per copy).
+  const postFolds = new Set<string>();
+  for (let i = 0; i < spec.folds.length; i++) {
+    const f = spec.folds[i]!;
+    if (foldMemKind(f) === "post") postFolds.add(f.name);
+  }
   const postDependentLets = new Set<string>();
   for (let i = 0; i < spec.lets.length; i++) {
     const l = spec.lets[i]!;
-    if (exprDependsOnPostState(l.expr, postDependentLets)) {
+    if (exprDependsOnPostState(l.expr, postDependentLets, postFolds)) {
       postDependentLets.add(l.name);
     }
   }
@@ -1411,12 +1550,59 @@ export function buildSpecStrengthQueries(
       out.push(`(declare-const ${retSym(prefix, r.name)} ${smtSortOf(r.sort)})`);
     }
     const copySyms = new Map<string, string>(preLetSyms);
+    const foldPrefixByName = new Map<string, string>();
+    for (let i = 0; i < spec.folds.length; i++) {
+      const f = spec.folds[i]!;
+      foldPrefixByName.set(f.name, foldMemKind(f) === "post" ? `fold_${prefix}` : "fold_");
+    }
     const copyCtx: LowerSpecCtx = {
       ...ctxPre,
       letSyms: copySyms,
       retPrefix: prefix,
       postMemName: memName,
+      foldPrefixByName,
     };
+    const usedFoldsCopy = collectUsedFoldNames(spec, null);
+    for (let i = 0; i < spec.folds.length; i++) {
+      const f = spec.folds[i]!;
+      if (!usedFoldsCopy.has(f.name)) continue;
+      if (foldMemKind(f) !== "post") continue;
+      const fnSym = `fold_${prefix}${f.name}`;
+      out.push(`(declare-fun ${fnSym} ((_ BitVec 64)) ${smtSortOf(f.sort)})`);
+      const initTerm = lowerSpecExprToSmt(f.init, copyCtx);
+      if (initTerm === null) {
+        if (budget.exceededReason !== null) {
+          return { ok: false, code: "spec-strength-budget-exceeded", message: budget.exceededReason };
+        }
+        return { ok: false, code: "spec-strength-lower-error", message: `cannot lower post fold '${f.name}' init expression to SMT` };
+      }
+      out.push(`(assert (= (${fnSym} ${bv64Int(0)}) ${initTerm}))`);
+      const elemW = foldElemWidth(f.elem);
+      const elemOff = elemW === 1 ? "fn" : `(bvmul fn ${bv64Int(elemW)})`;
+      const elem1 = loadLeBytes(memName, `(bvadd ${paramSym(f.ptr)} ${elemOff})`, elemW);
+      const elem2 =
+        f.ptr2 !== undefined && f.ptr2 !== null && f.ptr2.length > 0
+          ? loadLeBytes(memName, `(bvadd ${paramSym(f.ptr2)} ${elemOff})`, elemW)
+          : null;
+      const stepTerm = lowerSpecExprToSmt(f.step, {
+        ...copyCtx,
+        accSym: `(${fnSym} fn)`,
+        elemSym: elem1,
+        elem2Sym: elem2,
+        idxSym: "fn",
+        accSort: f.sort,
+        elemSort: foldElemSort(f.elem),
+      });
+      if (stepTerm === null) {
+        if (budget.exceededReason !== null) {
+          return { ok: false, code: "spec-strength-budget-exceeded", message: budget.exceededReason };
+        }
+        return { ok: false, code: "spec-strength-lower-error", message: `cannot lower post fold '${f.name}' step expression to SMT` };
+      }
+      out.push(
+        `(assert (forall ((fn (_ BitVec 64))) (=> (bvult fn ${bv64Hex(0xffffffff, 0xffffffff)}) (= (${fnSym} (bvadd fn ${bv64Int(1)})) ${stepTerm}))))`,
+      );
+    }
     for (let i = 0; i < spec.lets.length; i++) {
       const l = spec.lets[i]!;
       if (!postDependentLets.has(l.name)) continue;
