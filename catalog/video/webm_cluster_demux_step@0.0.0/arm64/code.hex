@@ -1,0 +1,203 @@
+; video/webm_cluster_demux_step@0.0.0 — linux-aarch64 (zerolang-neon-arm64-v1, ZERO STACK!)
+; x0=buf(buf_len), x1=buf_len(2..65536), x2=pos(0..buf_len-1), x3=out_ev(32B) -> x0 (next_pos or -1)
+; Regs: x4=p, x5=eid, x6=sz, x7=unk_mask, x8=d_off, x9=next_p, x10=len, x11=k, x12..x15=scratch
+0000: 3f 08 00 f1 ; cmp x1, #2
+0004: 43 17 00 54 ; b.lo ret_err ; -> 0x2ec
+0008: 3f 40 40 f1 ; cmp x1, #16, lsl #12 ; 65536
+000c: 08 17 00 54 ; b.hi ret_err ; -> 0x2ec
+0010: 5f 00 01 eb ; cmp x2, x1
+0014: c2 16 00 54 ; b.hs ret_err ; -> 0x2ec
+; Zero out_ev[0..31]
+0018: 7f 00 00 f9 ; str xzr, [x3]
+001c: 7f 04 00 f9 ; str xzr, [x3, #8]
+0020: 7f 08 00 f9 ; str xzr, [x3, #16]
+0024: 7f 0c 00 f9 ; str xzr, [x3, #24]
+; === READ EBML ELEMENT ID (1..4B) ===
+0028: e4 03 02 aa ; mov x4, x2 ; p = pos
+002c: 8c 3c 40 92 ; and x12, x4, #0xffff
+0030: 9f 01 01 eb ; cmp x12, x1
+0034: c2 15 00 54 ; b.hs ret_err ; -> 0x2ec
+0038: 0d 00 0c 8b ; add x13, x0, x12
+003c: a5 01 40 39 ; ldrb w5, [x13] ; b0 = eid
+0040: bf 40 00 f1 ; cmp x5, #0x10
+0044: 43 15 00 54 ; b.lo ret_err ; -> 0x2ec
+0048: 2a 00 80 d2 ; movz x10, #1
+004c: c5 00 38 37 ; tbnz w5, #7, id_len_ok ; -> 0x064
+0050: 4a 00 80 d2 ; movz x10, #2
+0054: 85 00 30 37 ; tbnz w5, #6, id_len_ok ; -> 0x064
+0058: 6a 00 80 d2 ; movz x10, #3
+005c: 45 00 28 37 ; tbnz w5, #5, id_len_ok ; -> 0x064
+0060: 8a 00 80 d2 ; movz x10, #4
+0064: 8c 00 0a 8b ; id_len_ok: add x12, x4, x10
+0068: 9f 01 01 eb ; cmp x12, x1
+006c: 08 14 00 54 ; b.hi ret_err ; -> 0x2ec
+0070: 84 04 00 91 ; add x4, x4, #1
+0074: 2b 00 80 d2 ; movz x11, #1 ; k = 1
+0078: 7f 01 0a eb ; id_lp: cmp x11, x10
+007c: a2 01 00 54 ; b.hs id_dn ; -> 0x0b0
+0080: 7f 11 00 f1 ; cmp x11, #4
+0084: 62 01 00 54 ; b.hs id_dn ; -> 0x0b0
+0088: 8c 3c 40 92 ; and x12, x4, #0xffff
+008c: 9f 01 01 eb ; cmp x12, x1
+0090: e2 12 00 54 ; b.hs ret_err ; -> 0x2ec
+0094: 0d 00 0c 8b ; add x13, x0, x12
+0098: ad 01 40 39 ; ldrb w13, [x13]
+009c: a5 dc 78 d3 ; lsl x5, x5, #8
+00a0: a5 00 0d aa ; orr x5, x5, x13
+00a4: 84 04 00 91 ; add x4, x4, #1
+00a8: 6b 05 00 91 ; add x11, x11, #1
+00ac: f3 ff ff 17 ; b id_lp ; -> 0x078
+; === READ EBML DATA SIZE VINT (1..4B) ===
+00b0: 8c 3c 40 92 ; id_dn: and x12, x4, #0xffff
+00b4: 9f 01 01 eb ; cmp x12, x1
+00b8: a2 11 00 54 ; b.hs ret_err ; -> 0x2ec
+00bc: 0d 00 0c 8b ; add x13, x0, x12
+00c0: a6 01 40 39 ; ldrb w6, [x13] ; b0
+00c4: df 40 00 f1 ; cmp x6, #0x10
+00c8: 23 11 00 54 ; b.lo ret_err ; -> 0x2ec
+00cc: a6 00 38 36 ; tbz w6, #7, sz_2 ; -> 0x0e0
+00d0: 2a 00 80 d2 ; movz x10, #1
+00d4: c6 18 40 92 ; and x6, x6, #0x7f
+00d8: e7 0f 80 d2 ; movz x7, #0x7f
+00dc: 10 00 00 14 ; b sz_go ; -> 0x11c
+00e0: a6 00 30 36 ; sz_2: tbz w6, #6, sz_3 ; -> 0x0f4
+00e4: 4a 00 80 d2 ; movz x10, #2
+00e8: c6 14 40 92 ; and x6, x6, #0x3f
+00ec: e7 ff 87 d2 ; movz x7, #0x3fff
+00f0: 0b 00 00 14 ; b sz_go ; -> 0x11c
+00f4: c6 00 28 36 ; sz_3: tbz w6, #5, sz_4 ; -> 0x10c
+00f8: 6a 00 80 d2 ; movz x10, #3
+00fc: c6 10 40 92 ; and x6, x6, #0x1f
+0100: e7 ff 9f d2 ; movz x7, #0xffff
+0104: e7 03 a0 f2 ; movk x7, #0x1f, lsl #16 ; 0x1fffff
+0108: 05 00 00 14 ; b sz_go ; -> 0x11c
+010c: 8a 00 80 d2 ; sz_4: movz x10, #4
+0110: c6 0c 40 92 ; and x6, x6, #0x0f
+0114: e7 ff 9f d2 ; movz x7, #0xffff
+0118: e7 ff a1 f2 ; movk x7, #0x0fff, lsl #16 ; 0x0fffffff
+011c: 8c 00 0a 8b ; sz_go: add x12, x4, x10
+0120: 9f 01 01 eb ; cmp x12, x1
+0124: 48 0e 00 54 ; b.hi ret_err ; -> 0x2ec
+0128: 84 04 00 91 ; add x4, x4, #1
+012c: 2b 00 80 d2 ; movz x11, #1
+0130: 7f 01 0a eb ; sz_lp: cmp x11, x10
+0134: a2 01 00 54 ; b.hs sz_dn ; -> 0x168
+0138: 7f 11 00 f1 ; cmp x11, #4
+013c: 62 01 00 54 ; b.hs sz_dn ; -> 0x168
+0140: 8c 3c 40 92 ; and x12, x4, #0xffff
+0144: 9f 01 01 eb ; cmp x12, x1
+0148: 22 0d 00 54 ; b.hs ret_err ; -> 0x2ec
+014c: 0d 00 0c 8b ; add x13, x0, x12
+0150: ad 01 40 39 ; ldrb w13, [x13]
+0154: c6 dc 78 d3 ; lsl x6, x6, #8
+0158: c6 00 0d aa ; orr x6, x6, x13
+015c: 84 04 00 91 ; add x4, x4, #1
+0160: 6b 05 00 91 ; add x11, x11, #1
+0164: f3 ff ff 17 ; b sz_lp ; -> 0x130
+; d_off(x8)=p; store eid, default payload_off=d_off, payload_len=sz
+0168: e8 03 04 aa ; sz_dn: mov x8, x4
+016c: 65 00 00 b9 ; str w5, [x3]
+0170: 68 14 00 b9 ; str w8, [x3, #20]
+0174: 66 18 00 b9 ; str w6, [x3, #24]
+; === CLASSIFY ===
+; Cluster = 0x1F43B675
+0178: ac ce 96 52 ; movz w12, #0xb675
+017c: 6c e8 a3 72 ; movk w12, #0x1f43, lsl #16
+0180: bf 00 0c 6b ; cmp w5, w12
+0184: a1 00 00 54 ; b.ne chk_bg ; -> 0x198
+0188: 2c 00 80 d2 ; movz x12, #1
+018c: 6c 04 00 b9 ; str w12, [x3, #4]
+0190: e9 03 08 aa ; mov x9, x8 ; next_p = d_off
+0194: 53 00 00 14 ; b ret_ok ; -> 0x2e0
+; BlockGroup = 0xA0
+0198: bf 80 02 f1 ; chk_bg: cmp x5, #0xa0
+019c: a1 00 00 54 ; b.ne do_leaf ; -> 0x1b0
+01a0: 8c 00 80 d2 ; movz x12, #4
+01a4: 6c 04 00 b9 ; str w12, [x3, #4]
+01a8: e9 03 08 aa ; mov x9, x8
+01ac: 4d 00 00 14 ; b ret_ok ; -> 0x2e0
+; Leaf: reject unknown size and check sz <= buf_len - d_off
+01b0: df 00 07 eb ; do_leaf: cmp x6, x7
+01b4: c0 09 00 54 ; b.eq ret_err ; -> 0x2ec
+01b8: 2c 00 08 cb ; sub x12, x1, x8 ; buf_len - d_off
+01bc: df 00 0c eb ; cmp x6, x12
+01c0: 68 09 00 54 ; b.hi ret_err ; -> 0x2ec
+01c4: 09 01 06 8b ; add x9, x8, x6 ; next_p = d_off + sz
+; Check Timestamp (0xE7)
+01c8: bf 9c 03 f1 ; cmp x5, #0xe7
+01cc: 21 03 00 54 ; b.ne chk_blk ; -> 0x230
+01d0: df 04 00 f1 ; cmp x6, #1
+01d4: c3 08 00 54 ; b.lo ret_err ; -> 0x2ec
+01d8: df 10 00 f1 ; cmp x6, #4
+01dc: 88 08 00 54 ; b.hi ret_err ; -> 0x2ec
+01e0: 4c 00 80 d2 ; movz x12, #2
+01e4: 6c 04 00 b9 ; str w12, [x3, #4]
+01e8: 0c 00 80 d2 ; movz x12, #0 ; ts = 0
+01ec: 0b 00 80 d2 ; movz x11, #0 ; k = 0
+01f0: 7f 01 06 eb ; ts_lp: cmp x11, x6
+01f4: a2 01 00 54 ; b.hs ts_dn ; -> 0x228
+01f8: 7f 11 00 f1 ; cmp x11, #4
+01fc: 62 01 00 54 ; b.hs ts_dn ; -> 0x228
+0200: 0d 01 0b 8b ; add x13, x8, x11
+0204: ad 3d 40 92 ; and x13, x13, #0xffff
+0208: bf 01 01 eb ; cmp x13, x1
+020c: 02 07 00 54 ; b.hs ret_err ; -> 0x2ec
+0210: 0e 00 0d 8b ; add x14, x0, x13
+0214: ce 01 40 39 ; ldrb w14, [x14]
+0218: 8c dd 78 d3 ; lsl x12, x12, #8
+021c: 8c 01 0e aa ; orr x12, x12, x14
+0220: 6b 05 00 91 ; add x11, x11, #1
+0224: f3 ff ff 17 ; b ts_lp ; -> 0x1f0
+0228: 6c 08 00 b9 ; ts_dn: str w12, [x3, #8]
+022c: 2d 00 00 14 ; b ret_ok ; -> 0x2e0
+; Check SimpleBlock (0xA3) or Block (0xA1)
+0230: bf 8c 02 f1 ; chk_blk: cmp x5, #0xa3
+0234: 60 00 00 54 ; b.eq do_blk ; -> 0x240
+0238: bf 84 02 f1 ; cmp x5, #0xa1
+023c: 21 05 00 54 ; b.ne ret_ok ; -> 0x2e0
+0240: 3f 10 00 f1 ; do_blk: cmp x1, #4
+0244: 43 05 00 54 ; b.lo ret_err ; -> 0x2ec
+0248: df 10 00 f1 ; cmp x6, #4
+024c: 03 05 00 54 ; b.lo ret_err ; -> 0x2ec
+0250: 6c 00 80 d2 ; movz x12, #3
+0254: 6c 04 00 b9 ; str w12, [x3, #4]
+0258: 0c 3d 40 92 ; and x12, x8, #0xffff
+025c: 2d 10 00 d1 ; sub x13, x1, #4
+0260: 9f 01 0d eb ; cmp x12, x13
+0264: 48 04 00 54 ; b.hi ret_err ; -> 0x2ec
+0268: 0e 00 0c 8b ; add x14, x0, x12
+026c: cf 01 40 39 ; ldrb w15, [x14] ; track b0
+0270: af 00 38 36 ; tbz w15, #7, tr_2 ; -> 0x284
+0274: ef 19 40 92 ; and x15, x15, #0x7f
+0278: 6f 08 00 b9 ; str w15, [x3, #8]
+027c: 04 05 00 91 ; add x4, x8, #1 ; p = d_off + 1
+0280: 09 00 00 14 ; b blk_tc ; -> 0x2a4
+0284: 4f 03 30 36 ; tr_2: tbz w15, #6, ret_err ; -> 0x2ec
+0288: df 14 00 f1 ; cmp x6, #5
+028c: 03 03 00 54 ; b.lo ret_err ; -> 0x2ec
+0290: ef 15 40 92 ; and x15, x15, #0x3f
+0294: cc 05 40 39 ; ldrb w12, [x14, #1]
+0298: 8c 21 0f 2a ; orr w12, w12, w15, lsl #8
+029c: 6c 08 00 b9 ; str w12, [x3, #8]
+02a0: 04 09 00 91 ; add x4, x8, #2
+; Read BE signed i16 rel_tc at p, u8 flags at p+2 -> payload at p+3
+02a4: 8c 3c 40 92 ; blk_tc: and x12, x4, #0xffff
+02a8: 2d 0c 00 d1 ; sub x13, x1, #3
+02ac: 9f 01 0d eb ; cmp x12, x13
+02b0: e8 01 00 54 ; b.hi ret_err ; -> 0x2ec
+02b4: 0e 00 0c 8b ; add x14, x0, x12
+02b8: cf 01 40 79 ; ldrh w15, [x14]
+02bc: ef 05 c0 5a ; rev16 w15, w15
+02c0: ef 3d 00 13 ; sxth w15, w15 ; rel_tc
+02c4: 6f 0c 00 b9 ; str w15, [x3, #12]
+02c8: cf 09 40 39 ; ldrb w15, [x14, #2] ; flags
+02cc: 6f 10 00 b9 ; str w15, [x3, #16]
+02d0: 84 0c 00 91 ; add x4, x4, #3 ; payload_off
+02d4: 64 14 00 b9 ; str w4, [x3, #20]
+02d8: 2c 01 04 cb ; sub x12, x9, x4 ; payload_len
+02dc: 6c 18 00 b9 ; str w12, [x3, #24]
+02e0: 69 1c 00 b9 ; ret_ok: str w9, [x3, #28]
+02e4: e0 03 09 aa ; mov x0, x9
+02e8: c0 03 5f d6 ; ret
+02ec: 00 00 80 92 ; ret_err: movn x0, #0
+02f0: c0 03 5f d6 ; ret
