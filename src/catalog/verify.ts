@@ -7399,6 +7399,7 @@ function publicCases(
   bytes: readonly number[],
   sealedFiles: ReadonlySet<string> | null = null,
   rootReal: string | null = null,
+  rodataBytes: readonly number[] | null = null,
 ): CaseReport {
   if (dirPath === null) {
     return { executed: 0, skipped: 0, failed: 0, host: "", cases: [] };
@@ -7501,7 +7502,7 @@ function publicCases(
       }],
     };
   }
-  return runPublicCases(contract.id, bytes, parsed.value, contract.target, contract);
+  return runPublicCases(contract.id, bytes, parsed.value, contract.target, contract, rodataBytes);
 }
 
 export type VerifiedBundleSource = {
@@ -7917,6 +7918,7 @@ export function verifyContractBytes(
     }
     if (insn.opClass === "jmp_indirect") {
       const canDeferJumpTable =
+        contract.verification_mode === "self_verified" &&
         jumpTableCtx !== null &&
         (arch.id !== "linux-aarch64" || (insn.opName === "br" && insn.srcReg !== "x18"));
       if (!canDeferJumpTable) {
@@ -7948,6 +7950,7 @@ export function verifyContractBytes(
     const verdict = profileVerdictForArch(arch, contract.isa_profile, insn);
     if (verdict.ok === false) {
       const deferArm64RoAdr =
+        contract.verification_mode === "self_verified" &&
         arch.id === "linux-aarch64" &&
         jumpTableCtx !== null &&
         insn.opClass === "adr" &&
@@ -8002,7 +8005,7 @@ export function verifyContractBytes(
     for (const insn of insns) {
       for (const mem of insn.memAccess) {
         if (mem.ripRelative) {
-          if (rodataCtx === null || mem.kind !== "read") {
+          if (rodataCtx === null || mem.kind !== "read" || insn.opClass === "lea") {
             return fail("illegal-memory-access", "RIP-relative or absolute addressing is not allowed", contract.id, contract.version, insn);
           }
           const targetRel = insn.opClass === "ldr_lit" ? mem.disp : insn.offset + insn.length + mem.disp;
@@ -8020,7 +8023,7 @@ export function verifyContractBytes(
         }
       }
     }
-    const cases = publicCases(dirPath, contract, bytes, sealedFiles, rootReal);
+    const cases = publicCases(dirPath, contract, bytes, sealedFiles, rootReal, rodataBytes);
     if (cases.failed > 0) {
       let detail = "";
       for (const outcome of cases.cases) {
@@ -9168,7 +9171,7 @@ export function verifyContractBytes(
     return fail(loopRes.code, loopRes.message, contract.id, contract.version, loopRes.insn);
   }
 
-  const cases = publicCases(dirPath, contract, bytes, sealedFiles, rootReal);
+  const cases = publicCases(dirPath, contract, bytes, sealedFiles, rootReal, rodataBytes);
   if (cases.failed > 0) {
     let detail = "";
     for (const outcome of cases.cases) {

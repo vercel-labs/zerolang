@@ -1355,6 +1355,7 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
     }
     if (insn.opClass === "jmp_indirect") {
       const canDeferJumpTable =
+        contract.verification_mode === "self_verified" &&
         jumpTableCtx !== null &&
         (arch.id !== "linux-aarch64" || (insn.opName === "br" && insn.srcReg !== "x18"));
       if (!canDeferJumpTable) {
@@ -1386,6 +1387,7 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
     const verdict = profileVerdictForArch(arch, contract.isa_profile, insn);
     if (verdict.ok === false) {
       const deferArm64RoAdr =
+        contract.verification_mode === "self_verified" &&
         arch.id === "linux-aarch64" &&
         jumpTableCtx !== null &&
         insn.opClass === "adr" &&
@@ -1480,7 +1482,8 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
             if (
               contract.rodata === null ||
               contract.rodata.pc_rel_offset === undefined ||
-              mem.kind !== "read"
+              mem.kind !== "read" ||
+              insn.opClass === "lea"
             ) {
               return irFail(
                 "illegal-memory-access",
@@ -1591,7 +1594,8 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
           if (
             contract.rodata === null ||
             contract.rodata.pc_rel_offset === undefined ||
-            mem.kind !== "read"
+            mem.kind !== "read" ||
+            insn.opClass === "lea"
           ) {
             return irFail(
               "illegal-memory-access",

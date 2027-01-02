@@ -50,6 +50,7 @@ function writeV1Bundle(
   contractObj: Record<string, unknown>,
   codeBytes: readonly number[],
   rodataBytes: readonly number[] | null = null,
+  publicCasesObj: Record<string, unknown> = { schema: "zerolang-cases-v1", cases: [] },
 ): void {
   mkdirSync(join(dir, archDir), { recursive: true });
   mkdirSync(join(dir, "tests"), { recursive: true });
@@ -61,7 +62,7 @@ function writeV1Bundle(
   };
   seal("intent.md", "# Test bundle\nStatic verification fixture.\n");
   seal("contract.json", JSON.stringify(contractObj, null, 2) + "\n");
-  seal("tests/public.json", JSON.stringify({ schema: "zerolang-cases-v1", cases: [] }) + "\n");
+  seal("tests/public.json", JSON.stringify(publicCasesObj, null, 2) + "\n");
   seal(`${archDir}/code.hex`, toHexLines(codeBytes));
   seal(`${archDir}/convention.md`, "# Convention\n");
   seal(`${archDir}/proof-card.md`, "# Proof card\n");
@@ -743,6 +744,95 @@ test("catalog verify and verify-ir admit sealed PC-relative rodata and certified
     writeV1Bundle(armBadDir, "aarch64", arm64BadContract, arm64JtCode, arm64BadRo);
     assert.equal(verifyCatalogBundle(armBadDir, false).ok, false);
     assert.equal(verifyCatalogBundleIr(armBadDir).ok, false);
+
+    // Positive end-to-end execution: public cases (`zerolang-catalog-cases-v2`) map sealed
+    // PC-relative rodata at `codeVa + pc_rel_offset` and execute jump-table dispatch cleanly.
+    const switchCases = {
+      schema: "zerolang-catalog-cases-v2",
+      cases: [
+        { name: "case0", params: { tag: 0 }, returns: { out: 1 } },
+        { name: "case1", params: { tag: 1 }, returns: { out: 2 } },
+        { name: "case2", params: { tag: 2 }, returns: { out: 3 } },
+        { name: "default", params: { tag: 9 }, returns: { out: 3 } },
+      ],
+    };
+    const armExecDir = join(tmp, "arm64_jt_exec");
+    writeV1Bundle(armExecDir, "aarch64", arm64Contract, arm64JtCode, arm64JtRo, switchCases);
+    const armExecRes = verifyCatalogBundle(armExecDir, true);
+    assert.equal(armExecRes.ok, true, `arm64 public cases failed: ${armExecRes.code}: ${armExecRes.message}`);
+    assert.equal(armExecRes.cases?.failed, 0);
+    assert.equal(armExecRes.cases?.executed, 4);
+
+    const x64ExecDir = join(tmp, "x64_jt_exec");
+    writeV1Bundle(x64ExecDir, "x86_64", makeX64JtContract(x64JtCode, x64JtRo, 0x1000), x64JtCode, x64JtRo, switchCases);
+    const x64ExecRes = verifyCatalogBundle(x64ExecDir, true);
+    assert.equal(x64ExecRes.ok, true, `x64 public cases failed: ${x64ExecRes.code}: ${x64ExecRes.message}`);
+    assert.equal(x64ExecRes.cases?.failed, 0);
+    if (x64ExecRes.cases !== undefined && x64ExecRes.cases.host === "") {
+      assert.equal(x64ExecRes.cases.executed, 4);
+    }
+
+    // Negative: audited_syscall_primitive with sealed PC-relative rodata MUST still refuse
+    // indirect jumps (`jmp rax` / `br x9`) and unverified AArch64 `adrp` before early return.
+    const x64AuditIndCode: readonly number[] = [0x0f, 0x05, 0xff, 0xe0]; // syscall; jmp rax
+    const x64AuditBase = makeX64JtContract(x64AuditIndCode, x64RipRo, 0x1000, 4);
+    const x64AuditIndContract: Record<string, unknown> = {
+      ...x64AuditBase,
+      verification_mode: "audited_syscall_primitive",
+      abi: {
+        ...(x64AuditBase.abi as Record<string, unknown>),
+        clobbers: ["rax", "rcx", "r11", "flags"],
+        preserves: ["rbx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r12", "r13", "r14", "r15"],
+      },
+      memory: { side_effect_class: "syscall:write", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "os_blocking", max_iterations: null },
+    };
+    const x64AuditDir = join(tmp, "x64_audit_ind");
+    writeV1Bundle(x64AuditDir, "x86_64", x64AuditIndContract, x64AuditIndCode, x64RipRo);
+    const x64AuditCat = verifyCatalogBundle(x64AuditDir, false);
+    assert.equal(x64AuditCat.ok, false);
+    assert.equal(x64AuditCat.code, "opcode-not-allowed", x64AuditCat.message);
+    const x64AuditIr = verifyCatalogBundleIr(x64AuditDir);
+    assert.equal(x64AuditIr.ok, false);
+    assert.equal(x64AuditIr.code, "opcode-not-allowed", x64AuditIr.message);
+
+    // AArch64: svc #0 (01 00 00 d4); br x9 (20 01 1f d6)
+    const armAuditBrCode: readonly number[] = [0x01, 0x00, 0x00, 0xd4, 0x20, 0x01, 0x1f, 0xd6];
+    const armAuditBrContract: Record<string, unknown> = {
+      ...arm64Contract,
+      code_sha256: sha256Buffer(Buffer.from(armAuditBrCode)),
+      code_bytes: armAuditBrCode.length,
+      verification_mode: "audited_syscall_primitive",
+      memory: { side_effect_class: "syscall:write", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "os_blocking", max_iterations: null },
+    };
+    const armAuditBrDir = join(tmp, "arm64_audit_br");
+    writeV1Bundle(armAuditBrDir, "aarch64", armAuditBrContract, armAuditBrCode, arm64JtRo);
+    const armAuditBrCat = verifyCatalogBundle(armAuditBrDir, false);
+    assert.equal(armAuditBrCat.ok, false);
+    assert.equal(armAuditBrCat.code, "opcode-not-allowed", armAuditBrCat.message);
+    const armAuditBrIr = verifyCatalogBundleIr(armAuditBrDir);
+    assert.equal(armAuditBrIr.ok, false);
+    assert.equal(armAuditBrIr.code, "opcode-not-allowed", armAuditBrIr.message);
+
+    // AArch64: svc #0 (01 00 00 d4); adrp x8, #0x1000 (08 00 00 b0); ret (c0 03 5f d6)
+    const armAuditAdrpCode: readonly number[] = [0x01, 0x00, 0x00, 0xd4, 0x08, 0x00, 0x00, 0xb0, 0xc0, 0x03, 0x5f, 0xd6];
+    const armAuditAdrpContract: Record<string, unknown> = {
+      ...arm64Contract,
+      code_sha256: sha256Buffer(Buffer.from(armAuditAdrpCode)),
+      code_bytes: armAuditAdrpCode.length,
+      verification_mode: "audited_syscall_primitive",
+      memory: { side_effect_class: "syscall:write", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "os_blocking", max_iterations: null },
+    };
+    const armAuditAdrpDir = join(tmp, "arm64_audit_adrp");
+    writeV1Bundle(armAuditAdrpDir, "aarch64", armAuditAdrpContract, armAuditAdrpCode, arm64JtRo);
+    const armAuditAdrpCat = verifyCatalogBundle(armAuditAdrpDir, false);
+    assert.equal(armAuditAdrpCat.ok, false);
+    assert.equal(armAuditAdrpCat.code, "opcode-not-allowed", armAuditAdrpCat.message);
+    const armAuditAdrpIr = verifyCatalogBundleIr(armAuditAdrpDir);
+    assert.equal(armAuditAdrpIr.ok, false);
+    assert.equal(armAuditAdrpIr.code, "opcode-not-allowed", armAuditAdrpIr.message);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
