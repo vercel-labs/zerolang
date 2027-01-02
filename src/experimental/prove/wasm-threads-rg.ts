@@ -634,6 +634,14 @@ function bvConstWide(v: number, isMemory64: boolean): string {
   return isMemory64 ? `(concat #b0 ${hex64})` : hex64;
 }
 
+function bvU65Wide(u: U65, isMemory64: boolean): string {
+  const hex64 =
+    "#x" +
+    (u.hi >>> 0).toString(16).padStart(8, "0") +
+    (u.lo >>> 0).toString(16).padStart(8, "0");
+  return isMemory64 ? `(concat ${u.bit64 !== 0 ? "#b1" : "#b0"} ${hex64})` : hex64;
+}
+
 /** Zero-extends a 32-bit wasm32 address to 64 bits, or a 64-bit wasm64 address to 65 bits. */
 function zextAddrWide(addrExpr: string, isMemory64: boolean): string {
   return isMemory64 ? `(concat #b0 ${addrExpr})` : `((_ zero_extend 32) ${addrExpr})`;
@@ -768,11 +776,11 @@ export function buildRgDynamicSetupObligations(
   ownership: WasmOwnershipSpec,
   resolvedEnv: WasmRgResolvedEnv | null,
   entryParamExprs: readonly (string | null)[],
-  memBytes: number,
+  memBytes: number | U65,
   isMemory64: boolean,
 ): { readonly ok: true; readonly obligations: readonly string[] } | { readonly ok: false; readonly message: string } {
   const obligations: string[] = [];
-  const memBytesWide = bvConstWide(memBytes, isMemory64);
+  const memBytesWide = typeof memBytes === "number" ? bvConstWide(memBytes, isMemory64) : bvU65Wide(memBytes, isMemory64);
   const addrBits: 32 | 64 = isMemory64 ? 64 : 32;
 
   // Compute exact non-wrapping wide ranges for all ownership regions.

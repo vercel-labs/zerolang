@@ -1518,7 +1518,10 @@ function verifySideChannelWasmImpl(
   if (!bindings.ok) {
     return fail("ct-binding-mismatch", insns[0] as WasmInsn, "entry-binding", bindings.code, bindings.message);
   }
-  const { paramBindings, retBindings } = bindings;
+  const { paramBindings, retBindings, retExprs } = bindings;
+  if (retExprs.size > 0) {
+    return fail("ct-binding-mismatch", insns[0] as WasmInsn, "entry-binding", "ret_exprs", "wasm side-channel verifier requires direct ret0..retN or local bindings, not ret_exprs");
+  }
 
   // Resolve the exact `spec.returns` entries bound to `ret0..retN` (and any `localK`-bound results).
   const stackReturnNames = new Map<number, string>();
