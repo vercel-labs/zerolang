@@ -45,15 +45,20 @@ import {
   addSignedVals,
   assertNever,
   clearRegRelationsFor,
+  clobberAllSpillSlots,
   clobberBelowRsp,
   clobberStraddlingSpillSlots,
   effectiveNonZeroWidth,
   findRegBound,
   findRegBoundEntry,
   findRegDiff,
+  invalidateLocalStackAliasesBelowRsp,
+  invalidateLocalStackAliasesInDepthRange,
   invalidateOverlappingSpillSlots,
+  isInLiveStackFrame,
   isTrackableStackInterval,
   joinFrameAllocHighWater,
+  localStackDepthRange,
   normalizeState,
   normalizeStateInPlace,
   MAX_TRACKED,
@@ -90,6 +95,7 @@ import {
   sintMax,
   sintMin,
   sintVal,
+  stackPtrVal,
   withNonZeroWidth,
   type NonZeroWidth,
   type IntVal,
@@ -99,18 +105,26 @@ import {
   type RegSumLen,
   type SIntVal,
   type SIntWidth,
+  type StackByteInterval,
   ptrAbsAlign,
   ptrBases,
   ptrIsAmbiguous,
+  ptrIsLocalStackOnly,
+  ptrIsNonEscaping,
+  ptrMayReferenceLocalStack,
   ptrOffAlign,
   ptrVal,
   ptrWalking,
   provePtrSubSliceInRegion,
+  regIdxIsNonEscaping,
   regIndex,
+  regIsNonEscaping,
   regionLength,
   regionWritable,
   restoreEntry,
+  setRegNonEscaping,
   shiftWalks,
+  slotIsNonEscaping,
   stateLeq,
   tightenLowerRel,
   tightenUpperRel,
@@ -956,6 +970,12 @@ function getReg(state: FlowState, name: string | null, arch: ArchDescriptor = DE
   if (arch.id === "linux-aarch64" && (name === "xzr" || name === "wzr")) {
     return intVal(0, 0, null, null);
   }
+  if (name === arch.stackReg) {
+    if (state.frame.dynamicAlign !== undefined) {
+      return topVal();
+    }
+    return stackPtrVal(state.frame, -state.frame.rspOffset, -state.frame.rspOffset, arch);
+  }
   return getRegIdx(state, archGprIndex(arch, name));
 }
 
@@ -1193,17 +1213,296 @@ function readSub(
   return value;
 }
 
+export type ResolvedLocalStackAccess =
+  | { readonly kind: "exact_direct"; readonly range: StackByteInterval; readonly disp: number }
+  | { readonly kind: "exact_indirect"; readonly range: StackByteInterval }
+  | { readonly kind: "range"; readonly range: StackByteInterval }
+  | { readonly kind: "unbounded_stack" };
+
 /**
- * The value a load from the frame restores. Only a whole eight-byte load from one slot
- * that holds a stored value keeps that value's bounds; every other load from the frame
- * is unknown, which is what the memory a store leaves behind can prove.
+ * Classifies whether `access` targets this routine's local stack frame (either directly via
+ * `[rsp + disp]` / `[rsp + idx*scale + disp]` or indirectly via a `LOCAL_STACK_REGION` pointer
+ * such as `rbp`/`x29` or `lea [rsp + k]`) and computes its conservative depth interval.
+ * Shared by `transfer.ts` and `transfer-ir.ts` for exact spill invalidation and reload parity.
+ */
+export function resolveLocalStackAccess(
+  state: FlowState,
+  access: MemAccess,
+  dispDelta: number,
+  profile: LeafProfile,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+  regState: FlowState = state,
+): ResolvedLocalStackAccess | null {
+  if (access.ripRelative || access.base === null) {
+    return null;
+  }
+  const disp = access.disp + dispDelta;
+  if (archNormalizeReg(arch, access.base) === profile.stackReg) {
+    if (access.index === null) {
+      return { kind: "exact_direct", range: frameAccessRange(state.frame, disp, access.width), disp };
+    }
+    if (state.frame.dynamicAlign !== undefined) {
+      return { kind: "unbounded_stack" };
+    }
+    const zeroIndex = arch.id === "linux-aarch64" && (access.index === "xzr" || access.index === "wzr");
+    let idxLo = 0;
+    let idxHi = 0;
+    if (!zeroIndex) {
+      const idxReg = archGprIndex(arch, access.index);
+      const idxVal = idxReg >= 0 ? (regState.regs[idxReg] as RegVal) : topVal();
+      if (!isInt(idxVal) || idxVal.hi * access.scale > MAX_TRACKED) {
+        return { kind: "unbounded_stack" };
+      }
+      idxLo = idxVal.lo;
+      idxHi = idxVal.hi;
+    }
+    const offLo = -state.frame.rspOffset + idxLo * access.scale + disp;
+    const offHi = -state.frame.rspOffset + idxHi * access.scale + disp;
+    if (!Number.isSafeInteger(offLo) || !Number.isSafeInteger(offHi)) {
+      return { kind: "unbounded_stack" };
+    }
+    return { kind: "range", range: localStackDepthRange(offLo, offHi, access.width) };
+  }
+
+  let effIndexName: string | null = access.index;
+  const rawBaseIdx = archGprIndex(arch, access.base);
+  let baseValue: RegVal = rawBaseIdx >= 0 ? (regState.regs[rawBaseIdx] as RegVal) : topVal();
+  const indexIsWholeRegister =
+    access.index !== null && archNormalizeReg(arch, access.index) === access.index;
+  if (
+    !isPtr(baseValue) &&
+    access.scale === 1 &&
+    !access.indexSigned32 &&
+    access.index !== null &&
+    indexIsWholeRegister
+  ) {
+    const rawIdxIdx = archGprIndex(arch, access.index);
+    const rawIdxVal: RegVal = rawIdxIdx >= 0 ? (regState.regs[rawIdxIdx] as RegVal) : topVal();
+    if (isPtr(rawIdxVal) && isInt(baseValue)) {
+      effIndexName = access.base;
+      baseValue = rawIdxVal;
+    }
+  }
+  if (!ptrMayReferenceLocalStack(baseValue)) {
+    return null;
+  }
+  const ptr = baseValue as PtrVal;
+  let offLo = ptr.offLo + disp;
+  let offHi = ptr.offHi + disp;
+  if (effIndexName !== null) {
+    const zeroIndex = arch.id === "linux-aarch64" && (effIndexName === "xzr" || effIndexName === "wzr");
+    if (!zeroIndex) {
+      const idxReg = archGprIndex(arch, effIndexName);
+      const idxVal = idxReg >= 0 ? (regState.regs[idxReg] as RegVal) : topVal();
+      if (!isInt(idxVal) || idxVal.hi * access.scale > MAX_TRACKED) {
+        return { kind: "unbounded_stack" };
+      }
+      offLo = ptr.offLo + idxVal.lo * access.scale + disp;
+      offHi = ptr.offHi + idxVal.hi * access.scale + disp;
+    }
+  }
+  if (!Number.isSafeInteger(offLo) || !Number.isSafeInteger(offHi)) {
+    return { kind: "unbounded_stack" };
+  }
+  const range = localStackDepthRange(offLo, offHi, access.width);
+  if (
+    ptrIsLocalStackOnly(ptr) &&
+    effIndexName === null &&
+    offLo === offHi &&
+    isInLiveStackFrame(range.lo, range.hi, state.frame.rspOffset)
+  ) {
+    return { kind: "exact_indirect", range };
+  }
+  return { kind: "range", range };
+}
+
+/**
+ * Updates `state.frame.slots` (and caller stack slots if applicable) for a single memory write
+ * `access` that may target the local stack frame. Shared by `transfer.ts` and `transfer-ir.ts`.
+ * `addrState` supplies pre-instruction register values so RMW writes that clobber their own
+ * base/index register (e.g. `cmpxchg [rax], rcx`) still resolve and invalidate the target slot.
+ */
+export function recordLocalStackWriteAccess(
+  state: FlowState,
+  access: MemAccess,
+  dispDelta: number,
+  stored: RegVal | null,
+  profile: LeafProfile,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+  addrState: FlowState = state,
+  storedTainted: boolean = false,
+): void {
+  const valTainted = storedTainted || (stored !== null && ptrIsNonEscaping(addrState, stored));
+  const resolved = resolveLocalStackAccess(state, access, dispDelta, profile, arch, addrState);
+  if (resolved === null) {
+    if (!access.ripRelative && access.base !== null && archNormalizeReg(arch, access.base) !== profile.stackReg) {
+      const bIdx = archGprIndex(arch, access.base);
+      const bVal: RegVal = bIdx >= 0 ? (addrState.regs[bIdx] as RegVal) : topVal();
+      if (!isPtr(bVal)) {
+        let swappedPtr = false;
+        if (access.scale === 1 && !access.indexSigned32 && access.index !== null && archNormalizeReg(arch, access.index) === access.index) {
+          const iIdx = archGprIndex(arch, access.index);
+          const iVal: RegVal = iIdx >= 0 ? (addrState.regs[iIdx] as RegVal) : topVal();
+          swappedPtr = isPtr(iVal) && isInt(bVal);
+        }
+        if (!swappedPtr) {
+          clobberAllSpillSlots(activeFrameSlots(state.frame));
+        }
+      }
+    }
+    return;
+  }
+  if (resolved.kind === "unbounded_stack") {
+    clobberAllSpillSlots(activeFrameSlots(state.frame));
+    return;
+  }
+  if (resolved.kind === "exact_direct") {
+    if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined && resolved.disp >= state.frame.rspOffset) {
+      const entryLo = resolved.disp - state.frame.rspOffset;
+      const entryHi = entryLo + access.width;
+      for (const [off, prev] of state.frame.callerSlots.entries()) {
+        if (entryLo < off + 8 && entryHi > off) {
+          if (entryLo === off && access.width === 8) {
+            const nextCs: { initialized: boolean; value: RegVal; nonEscaping?: boolean } = {
+              initialized: true,
+              value: stored ?? topVal(),
+            };
+            if (valTainted) nextCs.nonEscaping = true;
+            state.frame.callerSlots.set(off, nextCs);
+          } else {
+            const nextCs: { initialized: boolean; value: RegVal; nonEscaping?: boolean } = {
+              initialized: prev.initialized,
+              value: topVal(),
+            };
+            if (valTainted || prev.nonEscaping === true) nextCs.nonEscaping = true;
+            state.frame.callerSlots.set(off, nextCs);
+          }
+        }
+      }
+      return;
+    }
+    invalidateOverlappingSpillSlots(activeFrameSlots(state.frame), resolved.range.lo, resolved.range.hi);
+    if (
+      (stored !== null || valTainted) &&
+      isTrackableStackInterval(resolved.range.lo, resolved.range.hi, activeFrameOffset(state.frame), profile.redZoneBytes)
+    ) {
+      setFrameSpillInterval(state.frame, resolved.range.lo, resolved.range.hi, stored ?? topVal(), valTainted);
+    }
+    return;
+  }
+  invalidateOverlappingSpillSlots(activeFrameSlots(state.frame), resolved.range.lo, resolved.range.hi);
+  if (
+    resolved.kind === "exact_indirect" &&
+    (stored !== null || valTainted) &&
+    state.frame.dynamicAlign === undefined &&
+    isInLiveStackFrame(resolved.range.lo, resolved.range.hi, state.frame.rspOffset)
+  ) {
+    setFrameSpillInterval(state.frame, resolved.range.lo, resolved.range.hi, stored ?? topVal(), valTainted);
+  }
+}
+
+/**
+ * Checks whether `insn` is a verified 64-bit frame-pointer restore (`mov rsp, rbp` on x86-64
+ * or `mov sp, x29` on AArch64) whose source register holds an exact singleton `LOCAL_STACK_REGION`
+ * pointer at a properly aligned depth. Returns the target `rspOffset` or `null`.
+ */
+export function verifiedFramePtrRestoreOffset(
+  state: FlowState,
+  insn: DecodedInsn,
+  profile: LeafProfile,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): number | null {
+  if (
+    state.frame.dynamicAlign !== undefined ||
+    profile.maxLocalBytes <= 0 ||
+    insn.opName !== "mov" ||
+    insn.memAccess.length !== 0 ||
+    insn.dstReg !== profile.stackReg ||
+    insn.srcReg === null
+  ) {
+    return null;
+  }
+  if (arch.id === "linux-aarch64") {
+    if (insn.opWidth !== 64 || insn.srcReg === profile.stackReg) {
+      return null;
+    }
+  } else {
+    if (
+      (insn.dstSubReg !== null && insn.dstSubReg !== "full64") ||
+      (insn.srcSubReg !== null && insn.srcSubReg !== "full64") ||
+      (insn.opWidth !== null && insn.opWidth !== 64)
+    ) {
+      return null;
+    }
+  }
+  const srcVal = getReg(state, insn.srcReg, arch);
+  if (!isPtr(srcVal) || !ptrIsLocalStackOnly(srcVal) || srcVal.nullable || srcVal.offLo !== srcVal.offHi || srcVal.offLo > 0) {
+    return null;
+  }
+  const targetOffset = -srcVal.offLo;
+  const alignStep = arch.id === "linux-aarch64" ? 16 : 8;
+  if (!Number.isSafeInteger(targetOffset) || targetOffset < 0 || targetOffset % alignStep !== 0) {
+    return null;
+  }
+  return targetOffset;
+}
+
+/**
+ * Applies a verified frame-pointer restore (`mov rsp, rbp` / `mov sp, x29`) to `state`,
+ * enforcing push-depth underflow, frame/local budgets, and alias/spill invalidation.
+ */
+export function applyFramePtrRestore(
+  state: FlowState,
+  targetOffset: number,
+  profile: LeafProfile,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): string | null {
+  if (state.frame.dynamicAlign !== undefined) {
+    return "untracked-rsp";
+  }
+  if (arch.id === "linux-aarch64") {
+    if (targetOffset < 0 || targetOffset % 16 !== 0) return "frame-underflow";
+    if (targetOffset > profile.maxFrameBytes) return "frame-overflow";
+    if (targetOffset > profile.maxLocalBytes) return "local-frame-overflow";
+  } else {
+    const minDepth =
+      state.frame.pushedDepths.length > 0
+        ? (state.frame.pushedDepths[state.frame.pushedDepths.length - 1] as number)
+        : 0;
+    if (targetOffset < state.frame.pushes * 8 || targetOffset < minDepth) {
+      return "frame-underflow";
+    }
+    if (targetOffset > profile.maxFrameBytes) return "frame-overflow";
+    if (targetOffset - state.frame.pushes * 8 > profile.maxLocalBytes) {
+      return "local-frame-overflow";
+    }
+  }
+  const prevOffset = state.frame.rspOffset;
+  state.frame.rspOffset = targetOffset;
+  state.frame.frameAlloc = joinFrameAllocHighWater(state.frame.frameAlloc, targetOffset);
+  if (targetOffset < prevOffset) {
+    invalidateLocalStackAliasesBelowRsp(state);
+    if (state.frame.fpAnchorDepth !== undefined && targetOffset < state.frame.fpAnchorDepth) {
+      state.frame.fpAnchorDepth = undefined;
+    }
+  } else if (targetOffset > prevOffset) {
+    clobberStraddlingSpillSlots(state.frame.slots, targetOffset);
+  }
+  return null;
+}
+
+/**
+ * The value a load from the frame restores. Only an exact-interval load from a tracked spill
+ * slot (via `[rsp + disp]` or an exact singleton `LOCAL_STACK_REGION` pointer like `[rbp - k]`)
+ * keeps that value's bounds; every other load from the frame is unknown.
  */
 function frameReadValue(state: FlowState, insn: DecodedInsn, profile: LeafProfile): RegVal | null {
   if (insn.memAccess.length !== 1 || insn.dstReg === null) {
     return null;
   }
   const access = insn.memAccess[0] as MemAccess;
-  if (!isFrameAccess(profile, access)) {
+  const resolved = resolveLocalStackAccess(state, access, 0, profile, DEFAULT_ARCH);
+  if (resolved === null || (resolved.kind !== "exact_direct" && resolved.kind !== "exact_indirect")) {
     return null;
   }
   const w = access.width;
@@ -1232,8 +1531,13 @@ function frameReadValue(state: FlowState, insn: DecodedInsn, profile: LeafProfil
   } else {
     return null;
   }
-  if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined && access.disp >= state.frame.rspOffset) {
-    const entryOff = access.disp - state.frame.rspOffset;
+  if (
+    resolved.kind === "exact_direct" &&
+    state.frame.dynamicAlign === undefined &&
+    state.frame.callerSlots !== undefined &&
+    resolved.disp >= state.frame.rspOffset
+  ) {
+    const entryOff = resolved.disp - state.frame.rspOffset;
     const cs = state.frame.callerSlots.get(entryOff);
     if (cs !== undefined && cs.initialized) {
       if (w === 8) return cs.value;
@@ -1241,11 +1545,14 @@ function frameReadValue(state: FlowState, insn: DecodedInsn, profile: LeafProfil
     }
     return null;
   }
-  const range = frameAccessRange(state.frame, access.disp, w);
-  if (!isTrackableStackInterval(range.lo, range.hi, activeFrameOffset(state.frame), profile.redZoneBytes)) {
+  if (
+    resolved.kind === "exact_direct"
+      ? !isTrackableStackInterval(resolved.range.lo, resolved.range.hi, activeFrameOffset(state.frame), profile.redZoneBytes)
+      : state.frame.dynamicAlign !== undefined || !isInLiveStackFrame(resolved.range.lo, resolved.range.hi, state.frame.rspOffset)
+  ) {
     return null;
   }
-  return readFrameSpillInterval(state.frame, range.lo, range.hi);
+  return readFrameSpillInterval(state.frame, resolved.range.lo, resolved.range.hi);
 }
 
 /** Whether an operand addresses the frame in the stack register. */
@@ -1306,37 +1613,20 @@ function frameStoredValue(state: FlowState, insn: DecodedInsn, width: number): R
  * `[rspOffset + 1, rspOffset + redZoneBytes]`. Any partially or fully overlapping spill is
  * invalidated first; a store of an untrackable width or value leaves untyped local scratch.
  */
-function recordFrameStores(state: FlowState, insn: DecodedInsn, profile: LeafProfile): void {
+function recordFrameStores(preState: FlowState, nextState: FlowState, insn: DecodedInsn, profile: LeafProfile): void {
   if (insn.opName === "push" || insn.opName === "pop") {
     return;
   }
+  const srcTainted =
+    insn.opName === "mov" &&
+    insn.srcReg !== null &&
+    regIsNonEscaping(preState, insn.srcReg, DEFAULT_ARCH);
   for (const access of insn.memAccess) {
-    if (!isFrameAccess(profile, access) || access.kind === "read") {
+    if (access.kind === "read") {
       continue;
     }
-    if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined && access.disp >= state.frame.rspOffset) {
-      const entryLo = access.disp - state.frame.rspOffset;
-      const entryHi = entryLo + access.width;
-      const stored = access.width === 8 ? frameStoredValue(state, insn, 8) : null;
-      for (const [off, prev] of state.frame.callerSlots.entries()) {
-        if (entryLo < off + 8 && entryHi > off) {
-          if (entryLo === off && access.width === 8) {
-            state.frame.callerSlots.set(off, { initialized: true, value: stored ?? topVal() });
-          } else {
-            state.frame.callerSlots.set(off, { initialized: prev.initialized, value: topVal() });
-          }
-        }
-      }
-      continue;
-    }
-    const range = frameAccessRange(state.frame, access.disp, access.width);
-    invalidateOverlappingSpillSlots(activeFrameSlots(state.frame), range.lo, range.hi);
-    if (isTrackableStackInterval(range.lo, range.hi, activeFrameOffset(state.frame), profile.redZoneBytes)) {
-      const stored = frameStoredValue(state, insn, access.width);
-      if (stored !== null) {
-        setFrameSpillInterval(state.frame, range.lo, range.hi, stored);
-      }
-    }
+    const stored = frameStoredValue(preState, insn, access.width);
+    recordLocalStackWriteAccess(nextState, access, 0, stored, profile, DEFAULT_ARCH, preState, srcTainted);
   }
 }
 
@@ -1409,7 +1699,8 @@ function shiftVal(value: RegVal, delta: number): RegVal {
       }
       const offLo = value.offLo + delta;
       const offHi = value.offHi + delta;
-      if (offLo < 0 || offHi > MAX_TRACKED) {
+      const minOff = ptrMayReferenceLocalStack(value) ? -MAX_TRACKED : 0;
+      if (!Number.isSafeInteger(offLo) || !Number.isSafeInteger(offHi) || offLo < minOff || offHi > MAX_TRACKED) {
         return topVal();
       }
       return ptrWalking(
@@ -2092,7 +2383,11 @@ function applyArm64StackStep(state: FlowState, stackDelta: number, profile: Leaf
   if (stackDelta === 0 || stackDelta % 16 !== 0) {
     return "untracked-rsp";
   }
-  return applyStackDelta(state.frame, -stackDelta, profile);
+  const err = applyStackDelta(state.frame, -stackDelta, profile);
+  if (err === null && stackDelta > 0) {
+    invalidateLocalStackAliasesBelowRsp(state);
+  }
+  return err;
 }
 
 function recordArm64FrameStoreAt(
@@ -2101,16 +2396,28 @@ function recordArm64FrameStoreAt(
   width: number,
   stored: RegVal | null,
   profile: LeafProfile,
+  storedTainted: boolean = false,
 ): void {
+  const valTainted = storedTainted || (stored !== null && ptrIsNonEscaping(state, stored));
   if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined && disp >= state.frame.rspOffset) {
     const entryLo = disp - state.frame.rspOffset;
     const entryHi = entryLo + width;
     for (const [off, prev] of state.frame.callerSlots.entries()) {
       if (entryLo < off + 8 && entryHi > off) {
         if (entryLo === off && width === 8) {
-          state.frame.callerSlots.set(off, { initialized: true, value: stored ?? topVal() });
+          const nextCs: { initialized: boolean; value: RegVal; nonEscaping?: boolean } = {
+            initialized: true,
+            value: stored ?? topVal(),
+          };
+          if (valTainted) nextCs.nonEscaping = true;
+          state.frame.callerSlots.set(off, nextCs);
         } else {
-          state.frame.callerSlots.set(off, { initialized: prev.initialized, value: topVal() });
+          const nextCs: { initialized: boolean; value: RegVal; nonEscaping?: boolean } = {
+            initialized: prev.initialized,
+            value: topVal(),
+          };
+          if (valTainted || prev.nonEscaping === true) nextCs.nonEscaping = true;
+          state.frame.callerSlots.set(off, nextCs);
         }
       }
     }
@@ -2118,11 +2425,14 @@ function recordArm64FrameStoreAt(
   }
   const range = frameAccessRange(state.frame, disp, width);
   invalidateOverlappingSpillSlots(activeFrameSlots(state.frame), range.lo, range.hi);
+  if (stored !== null && stored.tag === "saved" && state.frame.dynamicAlign === undefined) {
+    invalidateLocalStackAliasesInDepthRange(state, range.lo, range.hi);
+  }
   if (
-    stored !== null &&
+    (stored !== null || valTainted) &&
     isTrackableStackInterval(range.lo, range.hi, activeFrameOffset(state.frame), profile.redZoneBytes)
   ) {
-    setFrameSpillInterval(state.frame, range.lo, range.hi, stored);
+    setFrameSpillInterval(state.frame, range.lo, range.hi, stored ?? topVal(), valTainted);
   }
 }
 
@@ -2171,7 +2481,8 @@ export function addPtrAndInt(
   if (ptr.nullable) return topVal();
   const offLo = ptr.offLo + idx.lo;
   const offHi = ptr.offHi + idx.hi;
-  if (!Number.isSafeInteger(offLo) || !Number.isSafeInteger(offHi) || offLo < 0 || offHi > MAX_TRACKED) {
+  const minOff = ptrMayReferenceLocalStack(ptr) ? -MAX_TRACKED : 0;
+  if (!Number.isSafeInteger(offLo) || !Number.isSafeInteger(offHi) || offLo < minOff || offHi > MAX_TRACKED) {
     return topVal();
   }
   const related = ptrRegionRelated(state, ptr, arch);
@@ -3065,12 +3376,13 @@ export function evalAffineLea(
       const scaledHi = index.hi * scale;
       const offLo = base.offLo + scaledLo + disp;
       const offHi = base.offHi + scaledHi + disp;
+      const minOff = ptrMayReferenceLocalStack(base) ? -MAX_TRACKED : 0;
       if (
         !Number.isSafeInteger(scaledLo) ||
         !Number.isSafeInteger(scaledHi) ||
         !Number.isSafeInteger(offLo) ||
         !Number.isSafeInteger(offHi) ||
-        offLo < 0 ||
+        offLo < minOff ||
         offHi > MAX_TRACKED
       ) {
         return topVal();
@@ -3357,7 +3669,11 @@ function transferInsnArm64(
   const op = insn.opName;
 
   if (isFpRestoreMov(insn, profile, arch)) {
-    return applyFpRestore(state.frame);
+    const err = applyFpRestore(state.frame);
+    if (err === null) {
+      invalidateLocalStackAliasesBelowRsp(state);
+    }
+    return err;
   }
   const dynAlignArm = parseDynamicStackAlign(insn, profile, arch);
   if (dynAlignArm !== null) {
@@ -3408,11 +3724,11 @@ function transferInsnArm64(
 
   if (insn.opClass === "atomic") {
     // Invalidate any stack spill slot overwritten by an atomic store or RMW (`stlr`, `stlxr`,
-    // `stlxp`, `ldadd*`, `swp*`, `cas*`, `casp*`) so stale spilled constants/pointers/saved-regs cannot survive.
+    // `stlxp`, `ldadd*`, `swp*`, `cas*`, `casp*`) whether addressed directly via `sp` or through a stack pointer.
     for (let i = 0; i < insn.memAccess.length; i++) {
       const m = insn.memAccess[i] as MemAccess;
-      if (m.kind !== "read" && !m.ripRelative && m.base === profile.stackReg && m.index === null) {
-        recordArm64FrameStoreAt(state, m.disp, m.width, null, profile);
+      if (m.kind !== "read") {
+        recordLocalStackWriteAccess(state, m, 0, null, profile, arch);
       }
     }
     // Exclusive store (`stxr*`/`stlxr*`/`stxp`/`stlxp`) writes status `0` (success) or `1` (retry) into Ws.
@@ -3485,37 +3801,66 @@ function transferInsnArm64(
     const dispDelta = onStack && insn.writeback === "pre" ? -insn.stackDelta : 0;
 
     if (first.kind === "write") {
+      const readArm64StoreVal = (regName: string | null, w: number): RegVal | null => {
+        if (insn.opClass !== "mov" || regName === null) return null;
+        if (w === 8) return getReg(state, regName, arch);
+        if (w === 4) return readSub(state, regName, "low32", arch);
+        if (w === 2) return readSub(state, regName, "low16", arch);
+        if (w === 1) return readSub(state, regName, "low8", arch);
+        return null;
+      };
+      const isArm64StoreTainted = (regName: string | null): boolean =>
+        insn.opClass === "mov" && regName !== null && regIsNonEscaping(state, regName, arch);
       if (onStack) {
-        const readArm64StoreVal = (regName: string | null, w: number): RegVal | null => {
-          if (insn.opClass !== "mov" || regName === null) return null;
-          if (w === 8) return getReg(state, regName, arch);
-          if (w === 4) return readSub(state, regName, "low32", arch);
-          if (w === 2) return readSub(state, regName, "low16", arch);
-          if (w === 1) return readSub(state, regName, "low8", arch);
-          return null;
-        };
         if ((op === "stp" || op === "stnp") && insn.memAccess.length === 2) {
           const second = insn.memAccess[1] as MemAccess;
           const v1 = readArm64StoreVal(insn.srcReg, first.width);
           const v2 = readArm64StoreVal(insn.srcReg2, second.width);
-          recordArm64FrameStoreAt(state, first.disp + dispDelta, first.width, v1, profile);
-          recordArm64FrameStoreAt(state, second.disp + dispDelta, second.width, v2, profile);
+          recordArm64FrameStoreAt(state, first.disp + dispDelta, first.width, v1, profile, isArm64StoreTainted(insn.srcReg));
+          recordArm64FrameStoreAt(state, second.disp + dispDelta, second.width, v2, profile, isArm64StoreTainted(insn.srcReg2));
         } else {
           const v = readArm64StoreVal(insn.srcReg, first.width);
-          recordArm64FrameStoreAt(state, first.disp + dispDelta, first.width, v, profile);
+          recordArm64FrameStoreAt(state, first.disp + dispDelta, first.width, v, profile, isArm64StoreTainted(insn.srcReg));
+        }
+      } else {
+        // Indexed `[sp, xN]` or indirect `LOCAL_STACK_REGION` stores (e.g. `[x29, #-k]`, `[x0]`):
+        // invalidate overlapping spills and record exact singleton indirect frame spills.
+        if ((op === "stp" || op === "stnp") && insn.memAccess.length === 2) {
+          const second = insn.memAccess[1] as MemAccess;
+          const v1 = readArm64StoreVal(insn.srcReg, first.width);
+          const v2 = readArm64StoreVal(insn.srcReg2, second.width);
+          recordLocalStackWriteAccess(state, first, 0, v1, profile, arch, state, isArm64StoreTainted(insn.srcReg));
+          recordLocalStackWriteAccess(state, second, 0, v2, profile, arch, state, isArm64StoreTainted(insn.srcReg2));
+        } else {
+          for (let mi = 0; mi < insn.memAccess.length; mi++) {
+            const m = insn.memAccess[mi] as MemAccess;
+            if (m.kind === "read") continue;
+            const v = mi === 0 ? readArm64StoreVal(insn.srcReg, m.width) : null;
+            recordLocalStackWriteAccess(state, m, 0, v, profile, arch, state, mi === 0 && isArm64StoreTainted(insn.srcReg));
+          }
         }
       }
     } else if (first.kind === "read") {
+      const readArm64IndirectLocalSlot = (m: MemAccess): RegVal | null => {
+        const res = resolveLocalStackAccess(state, m, 0, profile, arch);
+        if (res === null || res.kind !== "exact_indirect") return null;
+        if (!isInLiveStackFrame(res.range.lo, res.range.hi, state.frame.rspOffset)) return null;
+        return readFrameSpillInterval(state.frame, res.range.lo, res.range.hi);
+      };
       if ((op === "ldp" || op === "ldnp") && insn.memAccess.length === 2) {
         const second = insn.memAccess[1] as MemAccess;
         const isGprPair = insn.opClass === "mov" && (first.width === 8 || first.width === 4);
-        const v1 = onStack && isGprPair
-          ? (readArm64FrameSlotAt(state, first.disp + dispDelta, first.width, profile) ?? memReadValue(first.width))
+        const v1 = isGprPair
+          ? (onStack
+              ? (readArm64FrameSlotAt(state, first.disp + dispDelta, first.width, profile) ?? memReadValue(first.width))
+              : (readArm64IndirectLocalSlot(first) ?? memReadValue(first.width)))
           : insn.opClass === "mov"
             ? memReadValue(first.width)
             : topVal();
-        const v2 = onStack && isGprPair
-          ? (readArm64FrameSlotAt(state, second.disp + dispDelta, second.width, profile) ?? memReadValue(second.width))
+        const v2 = isGprPair
+          ? (onStack
+              ? (readArm64FrameSlotAt(state, second.disp + dispDelta, second.width, profile) ?? memReadValue(second.width))
+              : (readArm64IndirectLocalSlot(second) ?? memReadValue(second.width)))
           : insn.opClass === "mov"
             ? memReadValue(second.width)
             : topVal();
@@ -3530,14 +3875,15 @@ function transferInsnArm64(
         if (insn.srcReg2 !== null) writeReg(state, insn.srcReg2, arm64RegSub(insn.srcReg2), topVal(), arch);
       } else if (insn.dstReg !== null) {
         let loaded: RegVal = topVal();
-        const isSpillLoad =
-          onStack &&
-          ((insn.opClass === "mov" && (first.width === 8 || first.width === 4) && insn.opWidth === first.width * 8) ||
-            (insn.opClass === "movzx" && (first.width === 1 || first.width === 2)));
-        if (isSpillLoad) {
+        const isSpillLoadShape =
+          (insn.opClass === "mov" && (first.width === 8 || first.width === 4) && insn.opWidth === first.width * 8) ||
+          (insn.opClass === "movzx" && (first.width === 1 || first.width === 2));
+        if (onStack && isSpillLoadShape) {
           loaded =
             readArm64FrameSlotAt(state, first.disp + dispDelta, first.width, profile) ??
             memReadValue(first.width);
+        } else if (!onStack && isSpillLoadShape) {
+          loaded = readArm64IndirectLocalSlot(first) ?? memReadValue(first.width);
         } else if (insn.opClass === "movzx" || (insn.opClass === "mov" && first.width <= 4)) {
           loaded = memReadValue(first.width);
         }
@@ -3593,6 +3939,13 @@ function transferInsnArm64(
 
   // Register and immediate moves.
   if (op === "mov" || op === "movz" || op === "movn" || op === "movk") {
+    if (op === "mov" && insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === profile.stackReg) {
+      const targetOffset = verifiedFramePtrRestoreOffset(state, insn, profile, arch);
+      if (targetOffset === null) {
+        return "untracked-rsp";
+      }
+      return applyFramePtrRestore(state, targetOffset, profile, arch);
+    }
     if (insn.dstReg !== null) {
       let value: RegVal = topVal();
       if (op === "mov" && insn.srcReg !== null) {
@@ -3912,7 +4265,11 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
   }
 
   if (isFpRestoreMov(insn, profile, arch)) {
-    return applyFpRestore(state.frame);
+    const err = applyFpRestore(state.frame);
+    if (err === null) {
+      invalidateLocalStackAliasesBelowRsp(state);
+    }
+    return err;
   }
   const dynAlignX64 = parseDynamicStackAlign(insn, profile, arch);
   if (dynAlignX64 !== null) {
@@ -3937,6 +4294,13 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
   }
 
   if (op === "mov") {
+    if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === profile.stackReg) {
+      const targetOffset = verifiedFramePtrRestoreOffset(state, insn, profile, arch);
+      if (targetOffset === null) {
+        return "untracked-rsp";
+      }
+      return applyFramePtrRestore(state, targetOffset, profile, arch);
+    }
     if (insn.dstReg !== null) {
       let value = operandValue(state, insn, profile);
       if (insn.srcReg !== null) {
@@ -4013,7 +4377,11 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     if (step === null) {
       return "untracked-rsp";
     }
-    return applyStackDelta(state.frame, op === "sub" ? step : -step, profile);
+    const err = applyStackDelta(state.frame, op === "sub" ? step : -step, profile);
+    if (err === null && op === "add") {
+      invalidateLocalStackAliasesBelowRsp(state);
+    }
+    return err;
   }
 
   if (op === "add" || op === "sub" || op === "and" || op === "or" || op === "xor" || op === "cmp") {
@@ -4258,8 +4626,11 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
       return "untracked-rsp";
     }
     let value: RegVal;
+    let pushedTainted = false;
     if (insn.readsRegs.length > 0) {
-      value = getReg(state, insn.readsRegs[0] as string);
+      const pushReg = insn.readsRegs[0] as string;
+      value = getReg(state, pushReg);
+      pushedTainted = regIsNonEscaping(state, pushReg, DEFAULT_ARCH);
     } else if (insn.immediate !== null) {
       if (insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) {
         value = intVal(insn.immediate, insn.immediate, null, null, pow2AlignOfConst(insn.immediate) ?? undefined);
@@ -4284,9 +4655,10 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     state.frame.pushedDepths.push(nextOffset);
     state.frame.frameAlloc = joinFrameAllocHighWater(state.frame.frameAlloc, nextOffset);
     if (value.tag === "saved") {
+      invalidateLocalStackAliasesInDepthRange(state, nextOffset - 7, nextOffset);
       setFrameSavedRegSlot(state.frame, nextOffset, value.origReg);
     } else {
-      setFrameSpillInterval(state.frame, nextOffset - 7, nextOffset, value);
+      setFrameSpillInterval(state.frame, nextOffset - 7, nextOffset, value, pushedTainted);
     }
     return null;
   }
@@ -4316,7 +4688,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     state.frame.pushedDepths.pop();
     state.frame.rspOffset = depth - 8;
     state.frame.pushes = state.frame.pushes - 1;
-    clobberBelowRsp(state.frame);
+    invalidateLocalStackAliasesBelowRsp(state);
     if (state.frame.fpAnchorDepth !== undefined && state.frame.rspOffset < state.frame.fpAnchorDepth) {
       state.frame.fpAnchorDepth = undefined;
     }
@@ -4331,7 +4703,11 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
         markWritten(state, index);
       }
     } else if (slot !== undefined && slot.kind === "spill" && (slot.width ?? 8) === 8) {
-      setReg(state, reg, slot.value);
+      const restored =
+        ptrMayReferenceLocalStack(slot.value) && (slot.value as PtrVal).offLo < -state.frame.rspOffset
+          ? topVal()
+          : slot.value;
+      setReg(state, reg, restored);
       markWritten(state, archGprIndex(arch, reg));
     } else {
       setReg(state, reg, topVal());
@@ -5096,7 +5472,8 @@ export function applyInsn(
         const isAnchoredSpOp =
           isFpRestoreMov(insn, profile, arch) ||
           (profile.maxLocalBytes > 0 && parseDynamicStackAlign(insn, profile, arch) !== null);
-        if (!isAlignedArith && !isAlignedWriteback && !isAnchoredSpOp) {
+        const isFrameRestore = verifiedFramePtrRestoreOffset(state, insn, profile, arch) !== null;
+        if (!isAlignedArith && !isAlignedWriteback && !isAnchoredSpOp && !isFrameRestore) {
           return {
             ok: false,
             violation: bad(
@@ -5112,7 +5489,8 @@ export function applyInsn(
         const isAnchoredRspOp =
           isFpRestoreMov(insn, profile, arch) ||
           (profile.maxLocalBytes > 0 && parseDynamicStackAlign(insn, profile, arch) !== null);
-        if (frameStep === null && !isAnchoredRspOp) {
+        const isFrameRestore = verifiedFramePtrRestoreOffset(state, insn, profile, arch) !== null;
+        if (frameStep === null && !isAnchoredRspOp && !isFrameRestore) {
           return {
             ok: false,
             violation: bad(
@@ -5344,7 +5722,7 @@ export function applyInsn(
   }
 
   if (arch.id !== "linux-aarch64") {
-    recordFrameStores(next, insn, profile);
+    recordFrameStores(state, next, insn, profile);
     applySimdSaveRestore(next, insn, profile, arch, 0);
   } else if (insn.memAccess.length === 0) {
     applySimdSaveRestore(next, insn, profile, arch, 0);
@@ -5359,7 +5737,251 @@ export function applyInsn(
   syncWalks(state, next, insn, writtenMask, arch);
   syncRegRelations(state, next, insn, writtenMask, arch);
   establishWalks(next, profile, arch, walkHints);
+  propagateNonEscapingTaint(state, next, insn, profile, arch);
   return { ok: true, state: normalizeStateInPlace(next) };
+}
+
+function accessReadsNonEscapingSpill(
+  access: MemAccess,
+  state: FlowState,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+): boolean {
+  const resolved = resolveLocalStackAccess(state, access, 0, profile, arch);
+  if (resolved === null) return false;
+  const slots = activeFrameSlots(state.frame);
+  if (resolved.kind === "unbounded_stack") {
+    for (const slot of slots.values()) {
+      if (slotIsNonEscaping(state, slot)) return true;
+    }
+    if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined) {
+      for (const cs of state.frame.callerSlots.values()) {
+        if (cs.nonEscaping === true || (cs.initialized && ptrIsNonEscaping(state, cs.value))) return true;
+      }
+    }
+    return false;
+  }
+  if (
+    resolved.kind === "exact_direct" &&
+    state.frame.dynamicAlign === undefined &&
+    state.frame.callerSlots !== undefined &&
+    resolved.disp >= state.frame.rspOffset
+  ) {
+    const entryLo = resolved.disp - state.frame.rspOffset;
+    const entryHi = entryLo + access.width;
+    for (const [off, cs] of state.frame.callerSlots.entries()) {
+      if (entryLo < off + 8 && entryHi > off) {
+        if (cs.nonEscaping === true || (cs.initialized && ptrIsNonEscaping(state, cs.value))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  for (const [depthHi, slot] of slots.entries()) {
+    if (!slotIsNonEscaping(state, slot)) continue;
+    const w = slot.width ?? 8;
+    const slotLo = depthHi - w + 1;
+    if (slotLo <= resolved.range.hi && resolved.range.lo <= depthHi) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Propagates independent non-escaping pointer taint (`FlowState.nonEscapingRegs`) across one
+ * instruction step from `preState` to `nextState`. Shared by `transfer.ts` and `transfer-ir.ts`
+ * so reversible or opaque GPR ops (`xor`, `ror`, `neg`, `bswap`, `add`/`sub`, etc.) that widen
+ * a register to `top` or `int` can never launder a `LOCAL_STACK_REGION` or `no_capture` pointer.
+ */
+export function propagateNonEscapingTaint(
+  preState: FlowState,
+  nextState: FlowState,
+  insn: DecodedInsn,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+): void {
+  if (insn.opClass === "call" || insn.opClass === "call_indirect") {
+    return;
+  }
+  const op = insn.opName;
+  if (insn.opClass === "syscall") {
+    if (arch.id === "linux-x86_64") {
+      const raxIdx = archGprIndex(arch, "rax");
+      const rcxIdx = archGprIndex(arch, "rcx");
+      const r11Idx = archGprIndex(arch, "r11");
+      if (raxIdx >= 0) setRegNonEscaping(nextState, raxIdx, false);
+      if (rcxIdx >= 0) setRegNonEscaping(nextState, rcxIdx, false);
+      if (r11Idx >= 0) setRegNonEscaping(nextState, r11Idx, false);
+    } else if (arch.id === "linux-aarch64") {
+      const x0Idx = archGprIndex(arch, "x0");
+      if (x0Idx >= 0) setRegNonEscaping(nextState, x0Idx, false);
+    }
+    return;
+  }
+  if (insn.writesRegs.length === 0) {
+    return;
+  }
+
+  const isNarrowSubWrite =
+    arch.id === "linux-x86_64" &&
+    (insn.dstSubReg === "low8" || insn.dstSubReg === "high8" || insn.dstSubReg === "low16");
+
+  // Precompute whether any memory read operand overlaps a tainted spill slot.
+  let anyMemReadTainted = false;
+  if (insn.memAccess.length > 0 && op !== "lea") {
+    for (let mi = 0; mi < insn.memAccess.length; mi++) {
+      const m = insn.memAccess[mi]!;
+      if (m.kind === "write") continue;
+      if (accessReadsNonEscapingSpill(m, preState, profile, arch)) {
+        anyMemReadTainted = true;
+        break;
+      }
+    }
+  }
+
+  // Pure memory load overwrite (does NOT taint destination with address base/index registers).
+  const isPureMemLoad =
+    insn.memAccess.length > 0 &&
+    op !== "lea" &&
+    (op === "mov" ||
+      op === "movzx" ||
+      op === "movsx" ||
+      op === "ldr" ||
+      op === "ldur" ||
+      op === "ldp" ||
+      op === "ldnp" ||
+      op === "ldrb" ||
+      op === "ldrh" ||
+      op === "ldrsb" ||
+      op === "ldrsh" ||
+      op === "ldrsw");
+
+  // Self-clearing full-register idioms (`xor r, r`, `eor r, r, r`, `sub r, r`, `and r, 0`).
+  const isSelfClear =
+    insn.memAccess.length === 0 &&
+    !isNarrowSubWrite &&
+    insn.dstReg !== null &&
+    (((op === "xor" || op === "eor" || op === "sub") &&
+      insn.srcReg !== null &&
+      archNormalizeReg(arch, insn.dstReg) === archNormalizeReg(arch, insn.srcReg) &&
+      (insn.srcReg2 === null || archNormalizeReg(arch, insn.srcReg2) === archNormalizeReg(arch, insn.srcReg)) &&
+      insn.immediate === null &&
+      !insn.operandModifier) ||
+      (op === "and" && insn.immediate === 0 && insn.srcReg === null));
+
+  // Same-base single-base pointer subtraction (`sub dst, a, b` cancels the base address).
+  let isSameBasePtrDiff = false;
+  if (op === "sub" && insn.memAccess.length === 0 && !isNarrowSubWrite && insn.dstReg !== null) {
+    const lhsName = arch.id === "linux-aarch64" ? insn.srcReg : insn.dstReg;
+    const rhsName = arch.id === "linux-aarch64" ? insn.srcReg2 : insn.srcReg;
+    if (lhsName !== null && rhsName !== null && !insn.operandModifier) {
+      const lv = getReg(preState, lhsName, arch);
+      const rv = getReg(preState, rhsName, arch);
+      if (isPtr(lv) && isPtr(rv) && !ptrIsAmbiguous(lv) && !ptrIsAmbiguous(rv) && lv.base === rv.base) {
+        isSameBasePtrDiff = true;
+      }
+    }
+  }
+
+  // Pure constant immediate load (`mov dst, imm` / `movz` / `movn`).
+  const isPureImmLoad =
+    insn.memAccess.length === 0 &&
+    !isNarrowSubWrite &&
+    (op === "mov" || op === "movz" || op === "movn") &&
+    insn.readsRegs.length === 0;
+
+  // Address-only registers (used solely as memAccess base/index, not as a data operand).
+  const isAddrOnlyReg = (norm: string): boolean => {
+    if (op === "lea" || insn.memAccess.length === 0) return false;
+    let inMem = false;
+    for (let mi = 0; mi < insn.memAccess.length; mi++) {
+      const m = insn.memAccess[mi]!;
+      if (m.base !== null && archNormalizeReg(arch, m.base) === norm) inMem = true;
+      if (m.index !== null && archNormalizeReg(arch, m.index) === norm) inMem = true;
+    }
+    if (!inMem) return false;
+    if (insn.srcReg !== null && archNormalizeReg(arch, insn.srcReg) === norm) return false;
+    if (insn.srcReg2 !== null && archNormalizeReg(arch, insn.srcReg2) === norm) return false;
+    if (
+      insn.dstReg !== null &&
+      archNormalizeReg(arch, insn.dstReg) === norm &&
+      !isPureMemLoad
+    ) {
+      return false;
+    }
+    // Implicit data registers on x86-64 (`cmpxchg` reads `rax`, `mul`/`div` read `rax`/`rdx`, shifts read `rcx`).
+    if (
+      arch.id === "linux-x86_64" &&
+      (op === "cmpxchg" || op === "cmpxchg16b" || op === "mul" || op === "imul" || op === "div" || op === "idiv") &&
+      (norm === "rax" || norm === "rdx")
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  let anyDataInputTainted = anyMemReadTainted;
+  if (!isPureMemLoad) {
+    for (let ri = 0; ri < insn.readsRegs.length; ri++) {
+      const rName = insn.readsRegs[ri] as string;
+      const rNorm = archNormalizeReg(arch, rName);
+      if (isAddrOnlyReg(rNorm)) continue;
+      if (regIsNonEscaping(preState, rName, arch)) {
+        anyDataInputTainted = true;
+        break;
+      }
+    }
+  }
+
+  for (let wi = 0; wi < insn.writesRegs.length; wi++) {
+    const wName = insn.writesRegs[wi] as string;
+    const wNorm = archNormalizeReg(arch, wName);
+    if (wNorm === profile.stackReg || wNorm === "xzr") continue;
+    const wIdx = archGprIndex(arch, wNorm);
+    if (wIdx < 0) continue;
+
+    if (ptrIsNonEscaping(nextState, nextState.regs[wIdx] as RegVal)) {
+      setRegNonEscaping(nextState, wIdx, true);
+      continue;
+    }
+    if (op === "pop") {
+      const poppedSlot = preState.frame.slots.get(preState.frame.rspOffset);
+      const poppedTainted = poppedSlot !== undefined && slotIsNonEscaping(preState, poppedSlot);
+      setRegNonEscaping(nextState, wIdx, poppedTainted);
+      continue;
+    }
+    if (isSelfClear || isSameBasePtrDiff || isPureImmLoad) {
+      setRegNonEscaping(nextState, wIdx, false);
+      continue;
+    }
+    if (op === "xchg" && insn.memAccess.length === 0 && insn.dstReg !== null && insn.srcReg !== null) {
+      const dNorm = archNormalizeReg(arch, insn.dstReg);
+      const sNorm = archNormalizeReg(arch, insn.srcReg);
+      const incoming = wNorm === dNorm
+        ? regIsNonEscaping(preState, sNorm, arch)
+        : regIsNonEscaping(preState, dNorm, arch);
+      const prevTaint = isNarrowSubWrite ? regIdxIsNonEscaping(preState, wIdx) : false;
+      setRegNonEscaping(nextState, wIdx, incoming || prevTaint);
+      continue;
+    }
+    if (isPureMemLoad) {
+      let loadTainted = anyMemReadTainted;
+      if ((op === "ldp" || op === "ldnp") && insn.memAccess.length === 2) {
+        if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === wNorm) {
+          loadTainted = accessReadsNonEscapingSpill(insn.memAccess[0]!, preState, profile, arch);
+        } else if (insn.srcReg2 !== null && archNormalizeReg(arch, insn.srcReg2) === wNorm) {
+          loadTainted = accessReadsNonEscapingSpill(insn.memAccess[1]!, preState, profile, arch);
+        }
+      }
+      const prevTaint = isNarrowSubWrite ? regIdxIsNonEscaping(preState, wIdx) : false;
+      setRegNonEscaping(nextState, wIdx, loadTainted || prevTaint);
+      continue;
+    }
+    const prevTaint = isNarrowSubWrite ? regIdxIsNonEscaping(preState, wIdx) : false;
+    setRegNonEscaping(nextState, wIdx, anyDataInputTainted || prevTaint);
+  }
 }
 
 /**

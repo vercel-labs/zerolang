@@ -153,18 +153,26 @@ Every memory operand is checked at its instruction's entry `FlowState` (`src/ver
 - **Input buffer reads:** allowed only when the address resolves to `buf + off` with `off >= 0`,
   `off + width <= maxInputBytes`, and relational proof `off + width <= len` (via `maxOffMinusLen` or
   `walkBounds`). Writes to `buf` are unconditionally refused (`illegal-memory-access`).
-- **Stack accesses:** constant displacement and no index register, either inside the frame the
-  routine allocated or in the red zone below the current `rsp`, and never over a saved register
-  (`illegal-memory-access`). The frame is the bytes between the entry `rsp` and the deepest
-  allocation the routine has made, so `[rsp + disp]` may name a local or a spilled value and may
-  read the return address at the entry `rsp` from neither side. A profile with a local frame
-  (`maxLocalBytes > 0`) accepts `sub rsp, imm` and `add rsp, imm` for a positive multiple of eight
-  up to that limit and up to `maxFrameBytes` in total, as well as frame-pointer-anchored dynamic
-  stack alignment (`mov rbp, rsp; and rsp, -A; ...; mov rsp, rbp` on x86-64 or `mov x29, sp; and sp, x29, #-A; ...; mov sp, x29`
+- **Stack accesses:** direct `[rsp + disp]` accesses may address either the live frame the
+  routine allocated or the red zone below the current `rsp`, and never a saved register
+  (`illegal-memory-access`). Indexed stack operands (`[rsp + idx*scale + disp]`,
+  `[sp, idx, lsl #k]`) and non-escaping local stack pointers (`lea dst, [rsp + disp]`,
+  `mov rbp, rsp`, `add dst, sp, #imm`, `mov x29, sp`) must stay strictly inside the live
+  allocated frame `[0, rspOffset)` below entry `rsp`/`sp` and disjoint from every live saved
+  register and the return address. Non-escaping local stack pointers and `no_capture: true`
+  parameters cannot be stored into non-stack memory, transferred into vector/mask registers,
+  returned at `ret`, passed to a tail call, or passed to a callee parameter that does not
+  declare `no_capture: true`. Local stack aliases (including spilled copies) are invalidated
+  on overlapping writes, frame deallocation (`add rsp`/`pop`/`mov rsp, rbp`/`add sp`/`mov sp, x29`),
+  calls/red-zone loss, and saved-slot creation. A profile with a local frame
+  (`maxLocalBytes > 0`) accepts `sub rsp, imm` / `add rsp, imm` (multiples of eight on x86-64,
+  sixteen on AArch64), verified frame-pointer restores (`mov rsp, rbp` / `mov sp, x29`)
+  from an exact local stack pointer, and frame-pointer-anchored dynamic stack alignment
+  (`mov rbp, rsp; and rsp, -A; ...; mov rsp, rbp` on x86-64 or `mov x29, sp; and sp, x29, #-A; ...; mov sp, x29`
   on AArch64 for `A` in `{16, 32, 64}`), charging `A - 8` bytes of alignment slack into `frameAlloc`,
   verifying `rbp`/`x29` immutability until restoration, and confining aligned-frame accesses strictly
   below the aligned base. A profile without one, `zerolang-leaf-v1`
-  among them, changes `rsp` only through `push` and `pop`. Any other write to `rsp` is refused
+  among them, changes `rsp` only through `push` and `pop`. Any other write to `rsp`/`sp` is refused
   (`stack-imbalance`). Pushes are bounded by the profile's `maxFrameBytes` budget (and `maxLocalBytes`
   for explicit local-frame allocations).
 - **Frame at a merge:** two paths join when live `rsp` sits at the same depth, live pushes and

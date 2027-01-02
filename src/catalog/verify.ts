@@ -29,8 +29,9 @@ import {
 } from "../arch/dispatch.ts";
 import { profileScope, type ProfileScope } from "../verify/isa-policy.ts";
 import type { Arm64OperandModifier, DecodedInsn } from "../arch/insn.ts";
+import { verifyStructure } from "../verify/bounds.ts";
 import { buildCfg, dominates, type Cfg, type NaturalLoop } from "../verify/cfg.ts";
-import type { CallTarget } from "../verify/calls.ts";
+import type { CallContext, CallTarget } from "../verify/calls.ts";
 import { limitValue } from "../verify/contract-check.ts";
 import {
   MAX_TRACKED,
@@ -9302,6 +9303,16 @@ function isCatProvablyNonStackDisjointWrite(insn: DecodedInsn, state: CatState, 
  * contract and a hex string supplied on the command line have none, so their public cases
  * are not run.
  */
+function contractHasNoCaptureParam(contract: RoutineContract): boolean {
+  for (let i = 0; i < contract.abi.params.length; i++) {
+    const p = contract.abi.params[i]!;
+    if ((p.kind === "ptr" || p.kind === "struct_ptr") && p.no_capture === true) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function verifyContractBytes(
   contract: RoutineContract,
   bytes: readonly number[],
@@ -9507,6 +9518,14 @@ export function verifyContractBytes(
   }
 
   if (contract.verification_mode === "audited_syscall_primitive") {
+    if (contractHasNoCaptureParam(contract)) {
+      return fail(
+        "contract-violation",
+        'no_capture parameter requires verification_mode "self_verified"',
+        contract.id,
+        contract.version,
+      );
+    }
     for (const insn of allInsns) {
       for (const mem of insn.memAccess) {
         if (mem.ripRelative) {
@@ -9706,6 +9725,61 @@ export function verifyContractBytes(
   };
 
   const profile = profileForContract(contract);
+  if (contractHasNoCaptureParam(contract)) {
+    if (contract.allowed_entry_offsets.length !== 1 || contract.allowed_entry_offsets[0] !== 0) {
+      return fail(
+        "contract-violation",
+        "no_capture requires allowed_entry_offsets to be [0] (interior entry points are not supported)",
+        contract.id,
+        contract.version,
+      );
+    }
+    if (part.helperOffsets.length > 0) {
+      return fail(
+        "contract-violation",
+        "no_capture catalog verification does not support internal helper sub-calls",
+        contract.id,
+        contract.version,
+      );
+    }
+    const noCaptureProfile: LeafProfile = {
+      ...profile,
+      maxStackBytes: Math.min(profile.maxStackBytes, MAX_CATALOG_STACK_BYTES),
+    };
+    const selfCallCtx: CallContext | null = part.hasSelfRecursion
+      ? {
+          callerRangeId: contract.id,
+          callerVa: 0,
+          targets: [
+            {
+              rangeId: contract.id,
+              entryVa: 0,
+              allowedOffsets: contract.allowed_entry_offsets,
+              contract,
+              callees: [contract.id],
+            },
+          ],
+        }
+      : null;
+    const ncRes = verifyStructure(
+      insns,
+      bytes.length,
+      noCaptureProfile,
+      selfCallCtx,
+      contract,
+      null,
+      null,
+      jumpTableCtx,
+    );
+    if (ncRes.ok === false) {
+      let badInsn: DecodedInsn | null = null;
+      if (ncRes.offset !== null) {
+        const idx = indexOf.get(ncRes.offset);
+        if (idx !== undefined) badInsn = insns[idx] as DecodedInsn;
+      }
+      return fail(ncRes.code, ncRes.message, contract.id, contract.version, badInsn);
+    }
+  }
   const lengthParamIndices: number[] = [];
   const paramMax: number[] = [];
   for (let i = 0; i < arch.gprCount; i++) paramMax.push(MAX_TRACKED);

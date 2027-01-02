@@ -43,7 +43,9 @@ import {
   provePtrSubSliceInRegion,
   ptrBases,
   ptrIsAmbiguous,
+  ptrIsNonEscaping,
   ptrVal,
+  regIsNonEscaping,
   regionLength,
   regionLogicalId,
   sintVal,
@@ -328,6 +330,7 @@ type PtrBinding = {
   writable: boolean;
   align: number;
   nullable: boolean;
+  noCapture: boolean;
 };
 
 /**
@@ -527,6 +530,7 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
       writable: writable,
       align: param.align,
       nullable: param.nullable,
+      noCapture: param.no_capture === true,
     });
   }
 
@@ -586,6 +590,7 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
     };
     if (binding.spanScale !== 1) regEntry.spanScale = binding.spanScale;
     if (binding.spanBias !== 0) regEntry.spanBias = binding.spanBias;
+    if (binding.noCapture) regEntry.noCapture = true;
     regions.push(regEntry);
     if (lengthVar !== null && binding.driver === lengthVar) {
       lengthRegion = binding.region;
@@ -646,11 +651,15 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
   const callerSlotsMap = new Map<number, CallerSlotRuntimeState>();
   const seenStackOffsets = new Set<number>();
   let maxStackParamEnd = arch.callReturnPushBytes;
+  let entryNonEscapingRegs = 0;
 
-  const bindParamValue = (loc: string, val: RegVal): Violation | null => {
+  const bindParamValue = (loc: string, val: RegVal, noCapture: boolean = false): Violation | null => {
     const index = archGprIndex(arch, loc);
     if (index >= 0) {
       regs[index] = val;
+      if (noCapture && index < 31) {
+        entryNonEscapingRegs |= 1 << index;
+      }
       return null;
     }
     const stackOff = parseContractStackParamOffset(loc, arch);
@@ -670,7 +679,9 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
         access: "ro_init",
         initialValue: val,
       });
-      callerSlotsMap.set(stackOff, { initialized: true, value: val });
+      const csEntry: CallerSlotRuntimeState = { initialized: true, value: val };
+      if (noCapture) csEntry.nonEscaping = true;
+      callerSlotsMap.set(stackOff, csEntry);
       if (stackOff + 8 > maxStackParamEnd) {
         maxStackParamEnd = stackOff + 8;
       }
@@ -712,6 +723,7 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
     const err = bindParamValue(
       binding.reg,
       ptrVal(0, 0, null, binding.region, binding.nullable, undefined, undefined, MAX_ALIGN, regAlign),
+      binding.noCapture,
     );
     if (err !== null) return { ok: false, violation: err };
   }
@@ -730,19 +742,24 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
     };
   }
 
+  const entryState: FlowState = {
+    regs: regs,
+    lenLo: stateLo,
+    lenHi: stateHi,
+    lengthRegion: lengthRegion,
+    regions: regions,
+    frame,
+    flags: null,
+    written: noWritten(arch.gprCount),
+  };
+  if (entryNonEscapingRegs !== 0) {
+    entryState.nonEscapingRegs = entryNonEscapingRegs;
+  }
+
   return {
     ok: true,
     callerStack,
-    state: {
-      regs: regs,
-      lenLo: stateLo,
-      lenHi: stateHi,
-      lengthRegion: lengthRegion,
-      regions: regions,
-      frame,
-      flags: null,
-      written: noWritten(arch.gprCount),
-    },
+    state: entryState,
   };
 }
 
@@ -1076,6 +1093,14 @@ export function checkReturnValue(
     return null;
   }
   const value = returnValue(state, ret.reg, arch);
+  if (ptrIsNonEscaping(state, value) || regIsNonEscaping(state, ret.reg, arch)) {
+    return refuse(
+      "return-value",
+      insn,
+      "non-escaping pointer",
+      `return ${ret.name} (${ret.reg}) cannot return a non-escaping stack or no_capture pointer`,
+    );
+  }
   if (
     ret.kind === "ptr" &&
     ret.nullable &&
@@ -1337,6 +1362,14 @@ export function checkReturnValue(
     return null;
   }
   const ptrRet = ret as PtrReturn;
+  if (ptrRet.region === "stack") {
+    return refuse(
+      "return-value",
+      insn,
+      "non-escaping pointer",
+      `return ${ret.name} (${ret.reg}) cannot return a pointer into region "stack"`,
+    );
+  }
   const range = spanInterval(ptrRet.span_bytes, stateIntRanges(state, contract, profile), profile);
   if (range === null) {
     return refuse(
