@@ -75,7 +75,19 @@ import {
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 import { stepWasmSimd128IntegerInsn } from "./smt-wasm32-simd.ts";
 import { packBytesLeCompact, stepWasmFpInsn } from "./smt-wasm32-fp.ts";
-import { fpBitsToSmtLit, fpFromBvSmt, fpNanBvConstraint, fpToBvSmt, lowerFpSpecExprToSmt, splitSmtTopAndClauses } from "./fp-smt.ts";
+import {
+  buildFpToBvWitness,
+  fpBitsToSmtLit,
+  fpFromBvSmt,
+  fpNanBvConstraint,
+  fpSharedNanWitnessConstraint,
+  fpToBvWitnessConstraint,
+  lowerFpSpecExprToSmt,
+  pruneDeadFpWitnesses,
+  splitSmtTopAndClauses,
+  type FpWitnessBoundVar,
+} from "./fp-smt.ts";
+import type { FpSort } from "./fp-ieee.ts";
 import {
   foldCountSpecExpr,
   foldElemSort,
@@ -182,6 +194,7 @@ type WasmRelaxedChoiceRec = {
 type WasmSharedNanRec = {
   symbol: string;
   declIndex: number;
+  sort: FpSort;
 };
 
 type WasmBranchTraceEntry = {
@@ -3129,12 +3142,14 @@ function stepWasmInsn(
     if (fpModel === "ieee") {
       const fpStep = stepWasmFpInsn(ins, {
         stack: s.stack,
-        freshBv: (width, constraint) => {
-          markWasmOverApproximated(s);
+        freshBv: (width, constraint, exact) => {
+          if (exact !== true) markWasmOverApproximated(s);
           const declIndex = s.extraDecls.length;
           const sym = freshOpaqueBv(s, prefix, width === 32 ? "(_ BitVec 32)" : "(_ BitVec 64)");
           if (sym === null) return null;
-          s.sharedNanSyms.push({ symbol: sym, declIndex });
+          if (exact !== true) {
+            s.sharedNanSyms.push({ symbol: sym, declIndex, sort: width === 32 ? "f32" : "f64" });
+          }
           if (constraint !== undefined) {
             const c = constraint(sym);
             if (!chargeWasmChars(s.termBudget, c.length)) return null;
@@ -3189,19 +3204,16 @@ function stepWasmInsn(
             : "(fp.add RNE (fp.mul RNE " + aFp + " " + bFp + ") " + cFp + ")";
           const resFp = "(ite " + rFma + " " + fusedFp + " " + unfusedFp + ")";
           markWasmOverApproximated(s);
-          const nanDeclIdx = s.extraDecls.length;
-          const nanSym = freshOpaqueBv(s, prefix, bvSort);
-          if (nanSym === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
-          s.sharedNanSyms.push({ symbol: nanSym, declIndex: nanDeclIdx });
-          const nanConstraint = fpNanBvConstraint(sort, nanSym);
-          if (!chargeWasmChars(s.termBudget, nanConstraint.length)) {
+          const witnessDeclIdx = s.extraDecls.length;
+          const witnessSym = freshOpaqueBv(s, prefix, bvSort);
+          if (witnessSym === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+          s.sharedNanSyms.push({ symbol: witnessSym, declIndex: witnessDeclIdx, sort });
+          const witnessConstraint = fpToBvWitnessConstraint(sort, witnessSym, resFp);
+          if (!chargeWasmChars(s.termBudget, witnessConstraint.length)) {
             return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
           }
-          s.extraAsserts.push(nanConstraint);
-          const laneBv = fpToBvSmt(sort, resFp, nanSym);
-          const sh = shareBySort(s, bvSort, laneBv, prefix);
-          if (sh === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
-          outLanes.push(sh);
+          s.extraAsserts.push(witnessConstraint);
+          outLanes.push(witnessSym);
         }
         if (is32) {
           s.stack.push(makeV128FromLanes32(outLanes));
@@ -3255,7 +3267,7 @@ function stepWasmInsn(
           const nanDeclIdx = s.extraDecls.length;
           const nanSym = freshOpaqueBv(s, prefix, bvSort);
           if (nanSym === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
-          s.sharedNanSyms.push({ symbol: nanSym, declIndex: nanDeclIdx });
+          s.sharedNanSyms.push({ symbol: nanSym, declIndex: nanDeclIdx, sort });
           const nanConstraint = fpNanBvConstraint(sort, nanSym);
           if (!chargeWasmChars(s.termBudget, nanConstraint.length)) {
             return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
@@ -4881,14 +4893,19 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       return lowerFpSpecExprToSmt(
         expr,
         (c) => lowerWasmExpr(c, ctx),
-        (fpSort) => {
-          const sym = "spec_fpnan_" + ctx.quantPrefix + String(ctx.nextQuantId.n);
+        (fpSort, fpTerm) => {
+          const sym = "spec_fpbv_" + ctx.quantPrefix + String(ctx.nextQuantId.n);
           ctx.nextQuantId.n += 1;
-          const decl = "(declare-const " + sym + " (_ BitVec " + (fpSort === "f32" ? "32" : "64") + "))";
-          const cstr = fpNanBvConstraint(fpSort, sym);
-          ctx.curState.extraDecls.push(decl);
-          ctx.curState.extraAsserts.push(cstr);
-          return sym;
+          const boundVars: FpWitnessBoundVar[] = [];
+          for (let qi = 0; qi < ctx.activeQuants.length; qi++) {
+            const q = ctx.activeQuants[qi]!;
+            boundVars.push({ smtVar: q.smtVar, smtSort: q.smtSort, guard: q.inRange });
+          }
+          const w = buildFpToBvWitness(fpSort, sym, fpTerm, boundVars);
+          if (!chargeWasmChars(ctx.termBudget, w.decl.length + w.constraint.length)) return null;
+          ctx.curState.extraDecls.push(w.decl);
+          ctx.curState.extraAsserts.push(w.constraint);
+          return w.term;
         },
       );
   }
@@ -8658,7 +8675,8 @@ function emitWasmProofVcsImpl(
       lines: readonly string[],
       meta: Omit<RelaxedDivergenceQuery, "name" | "smt2" | "sha256">,
     ): { ok: true } | { ok: false; code: string; message: string } => {
-      const smt2 = lines.join("\n") + "\n";
+      const pruned = pruneDeadFpWitnesses(lines, meta.extraWitnessAsserts);
+      const smt2 = pruned.join("\n") + "\n";
       if (smt2.length > MAX_VC_CHARS) {
         return {
           ok: false,
@@ -8773,7 +8791,7 @@ function emitWasmProofVcsImpl(
               const aName = renameA.get(nr.symbol);
               const bName = renameB.get(nr.symbol);
               if (aName !== undefined && bName !== undefined) {
-                lines.push("(assert (= " + aName + " " + bName + "))");
+                lines.push("(assert " + fpSharedNanWitnessConstraint(nr.sort, aName, bName) + ")");
               }
             }
           }
@@ -8855,7 +8873,7 @@ function emitWasmProofVcsImpl(
           const aName = renameA.get(nr.symbol);
           const bName = renameB.get(nr.symbol);
           if (aName !== undefined && bName !== undefined) {
-            sharedAssertLines.push("(assert (= " + aName + " " + bName + "))");
+            sharedAssertLines.push("(assert " + fpSharedNanWitnessConstraint(nr.sort, aName, bName) + ")");
           }
         }
 

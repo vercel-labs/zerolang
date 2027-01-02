@@ -43,10 +43,10 @@ Its machine-readable schema lives at [`docs/schemas/zerolang-prove-report-v2.sch
 | `bindings_sha256` | `sha256:<64 hex>` \| `null` (optional) | Canonical SHA-256 over theorem-relevant hint bindings (`reg_bindings`, `ret_bindings`, `ret_exprs`) when `--hints` is provided |
 | `vc_set_sha256` | `sha256:<64 hex>` | Deterministic SHA-256 over every emitted VC |
 | `solved_query_set_sha256` | `sha256:<64 hex>` \| `null` | Deterministic SHA-256 over every solved query record (`null` when `--solver none`) |
-| `solver` | `"none" \| "z3" \| "bitwuzla" \| "portfolio"` | Active solver label |
+| `solver` | `"none" \| "z3" \| "bitwuzla" \| "cvc5" \| "portfolio"` | Active solver label |
 | `solver_version` | string \| `null` | Primary solver `--version` line |
 | `solver_mode` | `"none" \| "single" \| "portfolio"` | Solver execution mode |
-| `secondary_solver` | `"z3" \| "bitwuzla" \| null` | Secondary solver in portfolio or crosscheck runs |
+| `secondary_solver` | `"z3" \| "bitwuzla" \| "cvc5" \| null` | Secondary solver in portfolio or crosscheck runs |
 | `secondary_solver_version` | string \| `null` | Secondary solver `--version` line |
 | `crosscheck` | object | `{ enabled, agreed, disagreed, ineligible }` |
 | `rlimit` | integer \| `null` (optional) | Deterministic per-query step limit when `--rlimit` is supplied |
@@ -78,7 +78,7 @@ When `verdict` is `"REFUTED"`, `zero prove` extracts a concrete counterexample s
   - `source`: `"original"` or `"refute_confirmation"`.
   - `unweakened`: always `true`.
   - `query_sha256`: SHA-256 of the exact unweakened SMT-LIB2 query solved to produce the model.
-  - `solver`: `"z3"` or `"bitwuzla"`.
+  - `solver`: `"z3"`, `"bitwuzla"`, or `"cvc5"`.
   - `assignments`: deterministically sorted array of `{ name, sort, value }` scalar assignments (`Bool`, `Int`, `(_ BitVec N)`, with bit-vectors normalized to lowercase `#x...` when bit-width is a multiple of 4), capped at 128 symbols.
   - `truncated`: `true` if the unweakened query declared more than 128 scalar constants.
 - If model extraction times out or fails to confirm `sat` on the unweakened condition, `counterexample` is `null` rather than emitting an unverified or weakened model.

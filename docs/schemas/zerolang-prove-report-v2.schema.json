@@ -73,7 +73,7 @@
     },
     "active_solver": {
       "type": "string",
-      "enum": ["z3", "bitwuzla"]
+      "enum": ["z3", "bitwuzla", "cvc5"]
     },
     "crosscheck_summary": {
       "type": "object",
@@ -574,7 +574,7 @@
         "solved_query_set_sha256": { "$ref": "#/$defs/nullable_sha256" },
         "solver": {
           "type": "string",
-          "enum": ["none", "z3", "bitwuzla", "portfolio"]
+          "enum": ["none", "z3", "bitwuzla", "cvc5", "portfolio"]
         },
         "solver_version": {
           "oneOf": [

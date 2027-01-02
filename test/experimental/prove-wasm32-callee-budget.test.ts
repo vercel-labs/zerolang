@@ -1022,13 +1022,13 @@ test("wasm32 ieee: callee FP summary emits declared spec_fpnan symbols in caller
   let sawFpVc = false;
   for (const vc of vcs) {
     const text = (vc.smt2 ?? vc.smt ?? "").slice(0, 8000);
-    const decls = text.match(/declare-const (spec_fpnan_\w+)/g) ?? [];
-    const uses = text.match(/\bspec_fpnan_\w+/g) ?? [];
+    const decls = text.match(/declare-const (spec_fpbv_\w+)/g) ?? [];
+    const uses = text.match(/\bspec_fpbv_\w+/g) ?? [];
     if (uses.length > 0) {
       sawFpVc = true;
-      assert.ok(decls.length >= new Set(uses).size, `${vc.name}: every used spec_fpnan symbol must be declared (used ${new Set(uses).size}, declared ${decls.length})`);
+      assert.ok(decls.length >= new Set(uses).size, `${vc.name}: every used spec_fpbv symbol must be declared (used ${new Set(uses).size}, declared ${decls.length})`);
     }
   }
-  // The callee FP ensure must actually lower into at least one VC that references a NaN symbol.
-  assert.equal(sawFpVc, true, "the callee FP ensure must surface a spec_fpnan reference in some caller VC");
+  // The callee FP ensure must actually lower into at least one VC that references a witness symbol.
+  assert.equal(sawFpVc, true, "the callee FP ensure must surface a spec_fpbv reference in some caller VC");
 });

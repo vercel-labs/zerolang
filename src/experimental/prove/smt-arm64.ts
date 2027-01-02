@@ -25,7 +25,7 @@ import {
   type JumpTableContext,
 } from "../../verify/jump-tables.ts";
 import { buildUnrolledFoldChainParts, type UnrolledFoldInfo } from "./unrolled-fold-split.ts";
-import { fpNanBvConstraint, lowerFpSpecExprToSmt, splitSmtTopAndClauses } from "./fp-smt.ts";
+import { buildFpToBvWitness, lowerFpSpecExprToSmt, splitSmtTopAndClauses, type FpWitnessBoundVar } from "./fp-smt.ts";
 import type { FpRoundingMode } from "./fp-ieee.ts";
 import { expandArm64FpImm32, expandArm64FpImm64Hi, stepArm64FpInsn } from "./smt-fp-native.ts";
 import type { ProveCallerStackWindow } from "./smt-x64.ts";
@@ -1480,6 +1480,7 @@ function applyArm64HoareCalleeSummary(
     calleePreCtx.idxTerm = stepIdx;
     calleePreCtx.accSort = f.sort;
     calleePreCtx.elemSort = foldElemSort(f.elem);
+    calleePreCtx.foldStepIdx = { smtVar: stepIdx, smtSort: "(_ BitVec 64)", guard: "(bvult " + stepIdx + " " + cntTerm + ")" };
     const stepLow = lowerExprChecked(f.step, calleePreCtx);
     calleePreCtx.accTerm = null;
     calleePreCtx.elemTerm = null;
@@ -1487,6 +1488,7 @@ function applyArm64HoareCalleeSummary(
     calleePreCtx.idxTerm = null;
     calleePreCtx.accSort = null;
     calleePreCtx.elemSort = null;
+    calleePreCtx.foldStepIdx = null;
     if (stepLow === null) return { ok: false, code: "prove-lower-error", message: `cannot lower callee fold '${f.name}' step` };
     if (stepLow.safe !== "true") {
       preGoals.push("(forall ((" + stepIdx + " (_ BitVec 64))) (=> (bvult " + stepIdx + " " + cntTerm + ") " + stepLow.safe + "))");
@@ -3196,9 +3198,9 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
         const ci = ARM64_COND_NAME_TO_IDX[cond.toLowerCase()];
         return ci === undefined ? null : evalArm64CondIdx(st, ci);
       },
-      freshBv: (w, constraint) => {
-        markArm64OverApproximated(st);
-        const sym = "arm64_fpnan_" + String(st.nextSym.n);
+      freshBv: (w, constraint, exact) => {
+        if (exact !== true) markArm64OverApproximated(st);
+        const sym = "arm64_fpbv_" + String(st.nextSym.n);
         st.nextSym.n += 1;
         const decl = "(declare-const " + sym + " (_ BitVec " + String(w) + "))";
         const c = constraint(sym);
@@ -3976,6 +3978,7 @@ type LowerCtx = {
   idxTerm?: string | null;
   accSort: SpecSort | null;
   elemSort: SpecSort | null;
+  foldStepIdx?: FpWitnessBoundVar | null;
   foldFnNames: Map<string, string>;
   nextQuantId: { n: number };
   termBudget: { remaining: number };
@@ -4812,12 +4815,23 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
           if (r.safe !== "true") safeParts.push(r.safe);
           return r.term;
         },
-        (fpSort) => {
-          const sym = "arm64_spec_fpnan_" + String(ctx.curState.nextSym.n);
+        (fpSort, fpTerm) => {
+          const sym = "arm64_spec_fpbv_" + String(ctx.curState.nextSym.n);
           ctx.curState.nextSym.n += 1;
-          ctx.curState.decls.push("(declare-const " + sym + " (_ BitVec " + (fpSort === "f32" ? "32" : "64") + "))");
-          ctx.curState.path.push(fpNanBvConstraint(fpSort, sym));
-          return sym;
+          const boundVars: FpWitnessBoundVar[] = [];
+          if (ctx.foldStepIdx !== undefined && ctx.foldStepIdx !== null) {
+            boundVars.push(ctx.foldStepIdx);
+          }
+          for (const v of ctx.vars.values()) {
+            if (v.startsWith("qv_")) {
+              boundVars.push({ smtVar: v, smtSort: "(_ BitVec 64)" });
+            }
+          }
+          const w = buildFpToBvWitness(fpSort, sym, fpTerm, boundVars);
+          if (!chargeChars(ctx.termBudget, w.decl.length + w.constraint.length)) return null;
+          ctx.curState.decls.push(w.decl);
+          ctx.curState.path.push(w.constraint);
+          return w.term;
         },
       );
       return term === null ? null : { term, safe: andSafe(safeParts) };
@@ -6551,6 +6565,7 @@ export function emitArm64ProofVcs(
     ctxBase.idxTerm = stepIdx;
     ctxBase.accSort = f.sort;
     ctxBase.elemSort = foldElemSort(f.elem);
+    ctxBase.foldStepIdx = { smtVar: stepIdx, smtSort: "(_ BitVec 64)", guard: "(bvult " + stepIdx + " " + cntTerm + ")" };
     const stepLowered = lowerExprChecked(f.step, ctxBase);
     ctxBase.accTerm = null;
     ctxBase.elemTerm = null;
@@ -6558,6 +6573,7 @@ export function emitArm64ProofVcs(
     ctxBase.idxTerm = null;
     ctxBase.accSort = null;
     ctxBase.elemSort = null;
+    ctxBase.foldStepIdx = null;
     if (stepLowered === null) {
       return termBudget.remaining < 0
         ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering fold '${f.name}' step` }
@@ -6749,6 +6765,7 @@ export function emitArm64ProofVcs(
       ctx.idxTerm = stepIdx;
       ctx.accSort = f.sort;
       ctx.elemSort = foldElemSort(f.elem);
+      ctx.foldStepIdx = { smtVar: stepIdx, smtSort: "(_ BitVec 64)", guard: "(bvult " + stepIdx + " " + entryPf.cntTerm + ")" };
       const stepLowered = lowerExprChecked(f.step, ctx);
       ctx.accTerm = null;
       ctx.elemTerm = null;
@@ -6756,6 +6773,7 @@ export function emitArm64ProofVcs(
       ctx.idxTerm = null;
       ctx.accSort = null;
       ctx.elemSort = null;
+      ctx.foldStepIdx = null;
       if (stepLowered === null) return null;
       if (stepLowered.safe !== "true") {
         clauses.push("(forall ((" + stepIdx + " (_ BitVec 64))) (=> (bvult " + stepIdx + " " + entryPf.cntTerm + ") " + stepLowered.safe + "))");

@@ -539,7 +539,7 @@ function parseReductionStatus(s: string): ReductionStatus | null {
 }
 
 function parseActiveSolver(s: string): ActiveSolver | null {
-  if (s === "z3" || s === "bitwuzla") return s;
+  if (s === "z3" || s === "bitwuzla" || s === "cvc5") return s;
   return null;
 }
 

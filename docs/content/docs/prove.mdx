@@ -220,7 +220,7 @@ records in `solved_queries` and `solved_query_set_sha256`. Receipts record `"pro
 
 ## Solver selection, `--solver portfolio`, and `--crosscheck-solver`
 
-`zero prove` invokes only fixed solver names (`z3` and `bitwuzla`) with explicit argument arrays and
+`zero prove` invokes only fixed solver names (`z3`, `bitwuzla`, and `cvc5`) with explicit argument arrays and
 no shell. Each VC has one cumulative wall-clock deadline (`--timeout-ms`, clamped to `100..60000`
 ms, default `15000` ms) shared across reduced parts, races, crosschecks, and fallbacks.
 
@@ -233,9 +233,10 @@ falls back directly to the original VC within the same deadline.
 | `--solver none` | Emits VCs without running a solver (`ok: false`, `verdict: "UNPROVED"`, `code: "prove-no-solver"`, exit `1`, unsealed). Combine with `--emit-smt2 <dir>` to write `.smt2` files |
 | `--solver z3` | Runs `z3` only (refuses with `solver-not-found` if `z3` is missing from `PATH`) |
 | `--solver bitwuzla` | Runs `bitwuzla` only (refuses with `solver-not-found` if `bitwuzla` is missing from `PATH`) |
-| `--solver portfolio` | Requires both `z3` and `bitwuzla` on `PATH`. On hosts with 2 or more CPU cores, launches both side by side on every bitwuzla-eligible query (quantifier-free bit-vector, array, uninterpreted-function, and Boolean logic with no `forall`, `exists`, `Int`, or `Real`). The first decisive `sat` or `unsat` answer wins and immediately cancels the slower solver. Quantified or integer queries route directly to `z3`. On single-core hosts, falls back to single `z3` |
-| `--solver auto` (default) | Uses `portfolio` when both `z3` and `bitwuzla` are on `PATH` and at least 2 CPU cores are available. Otherwise uses `z3`, then `bitwuzla` |
-| `--crosscheck-solver` | Requires both `z3` and `bitwuzla` on `PATH` and cannot be combined with `--solver none`. Runs both solvers on every bitwuzla-eligible query. Any `sat` versus `unsat` disagreement fails closed immediately with `verdict: "ERROR"` and code `prove-solver-disagreement`. Any unconfirmed `timeout`, `unknown`, or `error` blocks `PROVED`. The receipt records `crosscheck: { enabled, agreed, disagreed, ineligible }` |
+| `--solver cvc5` | Runs `cvc5` only (refuses with `solver-not-found` if `cvc5` is missing from `PATH`) |
+| `--solver portfolio` | Requires at least two supported solvers (`z3`, `bitwuzla`, `cvc5`) on `PATH`. On hosts with 2 or more CPU cores, launches two solvers side by side on every query eligible for both (including standard SMT-LIB2 `QF_BVFP`/`QF_ABVFP`/`QF_AUFBVFP` floating-point queries via `to_fp` bit-vector witnesses). The first decisive `sat` or `unsat` answer wins and immediately cancels the slower solver. On single-core hosts, falls back to the single primary solver |
+| `--solver auto` (default) | Uses `portfolio` when both `z3` and `bitwuzla` are on `PATH` and at least 2 CPU cores are available. Otherwise uses `z3`, then `bitwuzla`, then `cvc5` |
+| `--crosscheck-solver` | Requires at least two supported solvers (`z3`, `bitwuzla`, `cvc5`) on `PATH` and cannot be combined with `--solver none`. Runs both solvers on every query eligible for both. Any `sat` versus `unsat` disagreement fails closed immediately with `verdict: "ERROR"` and code `prove-solver-disagreement`. Any unconfirmed `timeout`, `unknown`, or `error` blocks `PROVED`. The receipt records `crosscheck: { enabled, agreed, disagreed, ineligible }` |
 
 ## Proof cache and parallel queries
 

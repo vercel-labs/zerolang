@@ -1331,7 +1331,7 @@ function parseSingleProveOutcome(
     receiptSolver !== "none" &&
     receiptSolverMode !== "none" &&
     ((receiptSolver === "not_applicable" && receiptSolverMode === "not_applicable" && scMemSpans === 0) ||
-      ((receiptSolver === "z3" || receiptSolver === "bitwuzla" || receiptSolver === "portfolio") &&
+      ((receiptSolver === "z3" || receiptSolver === "bitwuzla" || receiptSolver === "cvc5" || receiptSolver === "portfolio") &&
         isSha256DigestStr(vcSetSha) &&
         isSha256DigestStr(querySetSha) &&
         vcsArr !== null &&

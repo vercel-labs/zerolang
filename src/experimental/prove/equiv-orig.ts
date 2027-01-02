@@ -20,7 +20,10 @@ import { emitArm64EquivOrigSmt2 } from "./smt-arm64.ts";
 import { emitX64EquivOrigSmt2 } from "./smt-x64.ts";
 import {
   resolveSolver,
+  resolveSolverPlan,
   runSmt2,
+  runSmt2Trusted,
+  type ActiveSolver,
   type SolverChoice,
 } from "./solver.ts";
 
@@ -105,6 +108,7 @@ export type ProveEquivOrigInput = {
   requireXmm15Zero?: boolean;
   solverChoice?: SolverChoice;
   crosscheckSolver?: boolean;
+  requireTrustedSolver?: boolean;
   timeoutMs?: number;
   rlimit?: number | null;
 };
@@ -273,29 +277,29 @@ export function proveEquivOrig(input: ProveEquivOrigInput): ProveEquivOrigReport
   };
 
   const crosscheckEnabled = input.crosscheckSolver === true;
-  let primarySolver: "z3" | "bitwuzla";
-  let secondarySolver: "z3" | "bitwuzla" | null = null;
+  const requireTrusted = input.requireTrustedSolver === true;
+  let primarySolver: ActiveSolver;
+  let secondarySolver: ActiveSolver | null = null;
   let solverLabel: string;
 
   if (crosscheckEnabled) {
-    const z3Info = resolveSolver("z3");
-    const bwInfo = resolveSolver("bitwuzla");
-    if (z3Info.ok === false || bwInfo.ok === false) {
-      const missing: string[] = [];
-      if (z3Info.ok === false) missing.push("z3");
-      if (bwInfo.ok === false) missing.push("bitwuzla");
+    const planChoice: Exclude<SolverChoice, "none"> = solverChoice === "none" ? "auto" : solverChoice;
+    const plan = resolveSolverPlan(planChoice, true, undefined, undefined, requireTrusted);
+    if (plan.ok === false || plan.secondary === null || plan.secondaryVersion === null) {
       return makeFail(
         "prove-solver-unavailable",
-        `--crosscheck-solver in equivalence mode requires both z3 and bitwuzla on PATH (missing ${missing.join(", ")})`,
+        plan.ok === false
+          ? plan.message
+          : "--crosscheck-solver in equivalence mode requires two supported SMT solvers (z3, bitwuzla, or cvc5) on PATH",
         "unknown",
         "none",
       );
     }
-    primarySolver = "z3";
-    secondarySolver = "bitwuzla";
-    solverLabel = `z3-${z3Info.version}+bitwuzla-${bwInfo.version}`;
+    primarySolver = plan.primary;
+    secondarySolver = plan.secondary;
+    solverLabel = `${plan.primary}-${plan.primaryVersion}+${plan.secondary}-${plan.secondaryVersion}`;
   } else {
-    const solverInfo = resolveSolver(solverChoice);
+    const solverInfo = resolveSolver(solverChoice, requireTrusted);
     if (solverInfo.ok === false) {
       return makeFail(solverInfo.code, solverInfo.message, "unknown", "none");
     }
@@ -326,9 +330,10 @@ export function proveEquivOrig(input: ProveEquivOrigInput): ProveEquivOrigReport
   }
 
   // 1. Non-vacuity check: at least one `(origPath, newPath)` pair must be satisfiable.
-  const feasRes = runSmt2(primarySolver, emitted.feasibleSmt2, timeoutMs, rlimit);
+  const runEqSmt2 = requireTrusted ? runSmt2Trusted : runSmt2;
+  const feasRes = runEqSmt2(primarySolver, emitted.feasibleSmt2, timeoutMs, rlimit);
   if (secondarySolver !== null) {
-    const feasSec = runSmt2(secondarySolver, emitted.feasibleSmt2, timeoutMs, rlimit);
+    const feasSec = runEqSmt2(secondarySolver, emitted.feasibleSmt2, timeoutMs, rlimit);
     if (
       (feasRes.status === "sat" && feasSec.status === "unsat") ||
       (feasRes.status === "unsat" && feasSec.status === "sat")
@@ -370,14 +375,14 @@ export function proveEquivOrig(input: ProveEquivOrigInput): ProveEquivOrigReport
   let pairsChecked = 0;
   for (let i = 0; i < emitted.pairQueries.length; i++) {
     const q = emitted.pairQueries[i]!;
-    const res = runSmt2(primarySolver, q.smt2, timeoutMs, rlimit);
+    const res = runEqSmt2(primarySolver, q.smt2, timeoutMs, rlimit);
     pairsChecked += 1;
 
     let effectiveStatus = res.status;
     let effectiveDetail = res.detail;
-    let satSolver: "z3" | "bitwuzla" = primarySolver;
+    let satSolver: ActiveSolver = primarySolver;
     if (secondarySolver !== null) {
-      const secRes = runSmt2(secondarySolver, q.smt2, timeoutMs, rlimit);
+      const secRes = runEqSmt2(secondarySolver, q.smt2, timeoutMs, rlimit);
       if (
         (res.status === "unsat" && secRes.status === "sat") ||
         (res.status === "sat" && secRes.status === "unsat")

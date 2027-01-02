@@ -2499,6 +2499,7 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
     solver !== "none" &&
     solver !== "z3" &&
     solver !== "bitwuzla" &&
+    solver !== "cvc5" &&
     solver !== "portfolio"
   ) {
     return { ok: false, code: "receipt-invalid", message: `invalid solver '${String(solver)}'` };
@@ -2517,9 +2518,11 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   const secSolverVal = objGet(root, "secondary_solver");
   if (
     secSolverVal === null ||
-    (secSolverVal.kind !== "null" && (secSolverVal.kind !== "str" || (secSolverVal.value !== "z3" && secSolverVal.value !== "bitwuzla")))
+    (secSolverVal.kind !== "null" &&
+      (secSolverVal.kind !== "str" ||
+        (secSolverVal.value !== "z3" && secSolverVal.value !== "bitwuzla" && secSolverVal.value !== "cvc5")))
   ) {
-    return { ok: false, code: "receipt-invalid", message: "secondary_solver must be 'z3', 'bitwuzla', or null" };
+    return { ok: false, code: "receipt-invalid", message: "secondary_solver must be 'z3', 'bitwuzla', 'cvc5', or null" };
   }
   if (!isNullableString(objGet(root, "secondary_solver_version"))) {
     return { ok: false, code: "receipt-invalid", message: "secondary_solver_version must be a string or null" };
@@ -2688,7 +2691,7 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
       !VALID_QUERY_ROLES.has(qRole) ||
       !isNullableNonNegInt(objGet(qObj, "part_index")) ||
       !isSha256Digest(asString(objGet(qObj, "query_sha256"))) ||
-      (qSolver !== "z3" && qSolver !== "bitwuzla") ||
+      (qSolver !== "z3" && qSolver !== "bitwuzla" && qSolver !== "cvc5") ||
       (qStatus !== "unsat" && qStatus !== "sat" && qStatus !== "unknown" && qStatus !== "timeout" && qStatus !== "error") ||
       !isNonNegInt(objGet(qObj, "ms"), 0) ||
       asBool(objGet(qObj, "reduction_checked")) === null ||
@@ -2753,7 +2756,7 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
     if (!isSha256Digest(ceSha)) {
       return { ok: false, code: "receipt-invalid", message: "counterexample.query_sha256 must be a sha256 digest" };
     }
-    if (ceSolver !== "z3" && ceSolver !== "bitwuzla") {
+    if (ceSolver !== "z3" && ceSolver !== "bitwuzla" && ceSolver !== "cvc5") {
       return { ok: false, code: "receipt-invalid", message: `invalid counterexample.solver '${String(ceSolver)}'` };
     }
     if (ceTrunc === null || ceAssigns === null) {
@@ -3194,7 +3197,7 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
       if (
         asString(objGet(wObj, "query_name")) === null ||
         !isSha256Digest(asString(objGet(wObj, "query_sha256"))) ||
-        (wSolver !== "z3" && wSolver !== "bitwuzla") ||
+        (wSolver !== "z3" && wSolver !== "bitwuzla" && wSolver !== "cvc5") ||
         (wScope !== "entry" && wScope !== "cutpoint") ||
         (wKind !== "branch" && wKind !== "return" && wKind !== "memory" && wKind !== "trap" && wKind !== "cutpoint_state") ||
         asArr(objGet(wObj, "inputs")) === null ||

@@ -175,7 +175,7 @@ function parseSolvedQueriesFromReceipt(root: JsonObject): SolvedQueryRecord[] | 
       (partIdxVal !== null && partIdxVal.kind !== "null" && (partIdx === null || partIdx < 0)) ||
       qSha === null ||
       !SHA256_RE.test(qSha) ||
-      (solver !== "z3" && solver !== "bitwuzla") ||
+      (solver !== "z3" && solver !== "bitwuzla" && solver !== "cvc5") ||
       (status !== "unsat" &&
         status !== "sat" &&
         status !== "unknown" &&

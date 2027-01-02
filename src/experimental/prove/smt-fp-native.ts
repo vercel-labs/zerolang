@@ -28,7 +28,7 @@ import {
   fpNanBvConstraint,
   fpRoundingToSmt,
   fpRoundToIntegralSmt,
-  fpToBvSmt,
+  fpToBvWitnessConstraint,
   fpUnOpToSmt,
 } from "./fp-smt.ts";
 
@@ -106,11 +106,19 @@ export function isArm64FpMnemonic(opName: string): boolean {
 // Shared IEEE-754 helpers
 // ---------------------------------------------------------------------------
 
-function freshNan(
-  freshBv: (bits: 32 | 64, constraint: (sym: string) => string) => string | null,
-  sort: FpSort,
-): string | null {
-  return freshBv(sort === "f32" ? 32 : 64, (sym) => fpNanBvConstraint(sort, sym));
+type FreshBvFn = (bits: 32 | 64, constraint: (sym: string) => string, exact?: boolean) => string | null;
+
+function freshNan(freshBv: FreshBvFn, sort: FpSort): string | null {
+  return freshBv(sort === "f32" ? 32 : 64, (sym) => fpNanBvConstraint(sort, sym), false);
+}
+
+/**
+ * Lowers `fpTerm : (_ FloatingPoint eb sb)` into a fresh bit-vector witness `w : (_ BitVec 32|64)`
+ * constrained by standard SMT-LIB2 `(= ((_ to_fp eb sb) w) fpTerm)` (never Z3's `fp.to_ieee_bv`).
+ * Pass `exact = true` only when `fpTerm` is mathematically guaranteed non-NaN (e.g. int->FP).
+ */
+function fpToBv(freshBv: FreshBvFn, sort: FpSort, fpTerm: string, exact: boolean = false): string | null {
+  return freshBv(sort === "f32" ? 32 : 64, (sym) => fpToBvWitnessConstraint(sort, sym, fpTerm), exact);
 }
 
 /** Exact x86 SSE `minss`/`minsd`/`minps`/`minpd`: returns `a` iff `a < b`, otherwise `b`. */
@@ -143,7 +151,7 @@ function arm64MinNmBv(
   sort: FpSort,
   aBv: string,
   bBv: string,
-  freshBv: (bits: 32 | 64, constraint: (sym: string) => string) => string | null,
+  freshBv: FreshBvFn,
 ): string | null {
   const nanSym = freshNan(freshBv, sort);
   if (nanSym === null) return null;
@@ -153,7 +161,8 @@ function arm64MinNmBv(
   const bSNaN = isSignalingNaNBv(sort, bBv);
   const aQNaN = isQuietNaNBv(sort, aBv);
   const bQNaN = isQuietNaNBv(sort, bBv);
-  const normalMin = fpToBvSmt(sort, fpBinOpToSmt("fp_min", aFp, bFp, "RNE"), nanSym);
+  const normalMin = fpToBv(freshBv, sort, fpBinOpToSmt("fp_min", aFp, bFp, "RNE"));
+  if (normalMin === null) return null;
   return `(ite (or ${aSNaN} ${bSNaN}) ${nanSym} (ite (and ${aQNaN} (not (fp.isNaN ${bFp}))) ${bBv} (ite (and ${bQNaN} (not (fp.isNaN ${aFp}))) ${aBv} ${normalMin})))`;
 }
 
@@ -167,7 +176,7 @@ function arm64MaxNmBv(
   sort: FpSort,
   aBv: string,
   bBv: string,
-  freshBv: (bits: 32 | 64, constraint: (sym: string) => string) => string | null,
+  freshBv: FreshBvFn,
 ): string | null {
   const nanSym = freshNan(freshBv, sort);
   if (nanSym === null) return null;
@@ -177,7 +186,8 @@ function arm64MaxNmBv(
   const bSNaN = isSignalingNaNBv(sort, bBv);
   const aQNaN = isQuietNaNBv(sort, aBv);
   const bQNaN = isQuietNaNBv(sort, bBv);
-  const normalMax = fpToBvSmt(sort, fpBinOpToSmt("fp_max", aFp, bFp, "RNE"), nanSym);
+  const normalMax = fpToBv(freshBv, sort, fpBinOpToSmt("fp_max", aFp, bFp, "RNE"));
+  if (normalMax === null) return null;
   return `(ite (or ${aSNaN} ${bSNaN}) ${nanSym} (ite (and ${aQNaN} (not (fp.isNaN ${bFp}))) ${bBv} (ite (and ${bQNaN} (not (fp.isNaN ${aFp}))) ${aBv} ${normalMax})))`;
 }
 
@@ -206,7 +216,7 @@ export type X64FpStepContext = {
   /** Sets x86-64 arithmetic/comparison flags for `ucomiss` / `ucomisd` / `vucomiss` / `vucomisd`. */
   setFlags(zf: string, cf: string, pf: string, sf: string, of: string): void;
   /** Declares a fresh symbolic bit-vector with an assertion constraint. */
-  freshBv(bits: 32 | 64, constraint: (sym: string) => string): string | null;
+  freshBv(bits: 32 | 64, constraint: (sym: string) => string, exact?: boolean): string | null;
   /** Records a non-overflow/non-NaN safety obligation if needed. */
   bindBv(bits: number, expr: string): string;
 };
@@ -404,8 +414,6 @@ function evalFma3Lane(
   op3Bv: string,
   ctx: X64FpStepContext,
 ): string | null {
-  const nanSym = freshNan(ctx.freshBv, sort);
-  if (nanSym === null) return null;
   const o1 = fpFromBvSmt(sort, op1Bv);
   const o2 = fpFromBvSmt(sort, op2Bv);
   const o3 = fpFromBvSmt(sort, op3Bv);
@@ -415,7 +423,7 @@ function evalFma3Lane(
   const smtRm = fpRoundingToSmt(ctx.rm);
   const aTerm = kind === "nmadd" || kind === "nmsub" ? `(fp.neg ${mulA})` : mulA;
   const cTerm = kind === "msub" || kind === "nmsub" ? `(fp.neg ${addC})` : addC;
-  return fpToBvSmt(sort, `(fp.fma ${smtRm} ${aTerm} ${mulB} ${cTerm})`, nanSym);
+  return fpToBv(ctx.freshBv, sort, `(fp.fma ${smtRm} ${aTerm} ${mulB} ${cTerm})`);
 }
 
 /**
@@ -1066,20 +1074,20 @@ export function stepX64FpInsn(ins: X64DecodedInsn, ctx: X64FpStepContext): Nativ
     } else if (stem === "max") {
       resBv = x86MaxBv(sort, aBv, bBv);
     } else if (stem === "sqrt") {
-      const nanSym = freshNan(ctx.freshBv, sort);
-      if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
-      resBv = fpToBvSmt(sort, fpUnOpToSmt("fp_sqrt", fpFromBvSmt(sort, bBv), ctx.rm), nanSym);
+      const w = fpToBv(ctx.freshBv, sort, fpUnOpToSmt("fp_sqrt", fpFromBvSmt(sort, bBv), ctx.rm));
+      if (w === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
+      resBv = w;
     } else if (stem === "round") {
-      const nanSym = freshNan(ctx.freshBv, sort);
-      if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
       const effRm = x86RoundImmToRm(ins.immediate as number, ctx.rm);
-      resBv = fpToBvSmt(sort, fpRoundToIntegralSmt(fpFromBvSmt(sort, bBv), effRm), nanSym);
+      const w = fpToBv(ctx.freshBv, sort, fpRoundToIntegralSmt(fpFromBvSmt(sort, bBv), effRm));
+      if (w === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
+      resBv = w;
     } else {
-      const nanSym = freshNan(ctx.freshBv, sort);
-      if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
       const fpOp =
         stem === "add" ? "fp_add" : stem === "sub" ? "fp_sub" : stem === "mul" ? "fp_mul" : "fp_div";
-      resBv = fpToBvSmt(sort, fpBinOpToSmt(fpOp, fpFromBvSmt(sort, aBv), fpFromBvSmt(sort, bBv), ctx.rm), nanSym);
+      const w = fpToBv(ctx.freshBv, sort, fpBinOpToSmt(fpOp, fpFromBvSmt(sort, aBv), fpFromBvSmt(sort, bBv), ctx.rm));
+      if (w === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
+      resBv = w;
     }
     const bound = ctx.bindBv(bits, resBv);
     if (isVex) {
@@ -1137,13 +1145,13 @@ export function stepX64FpInsn(ins: X64DecodedInsn, ctx: X64FpStepContext): Nativ
       const bBv = `((_ extract ${String(hi)} ${String(lo)}) ${bVec})`;
       let resBv: string;
       if (stem === "sqrt") {
-        const nanSym = freshNan(ctx.freshBv, sort);
-        if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
-        resBv = fpToBvSmt(sort, fpUnOpToSmt("fp_sqrt", fpFromBvSmt(sort, bBv), ctx.rm), nanSym);
+        const w = fpToBv(ctx.freshBv, sort, fpUnOpToSmt("fp_sqrt", fpFromBvSmt(sort, bBv), ctx.rm));
+        if (w === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
+        resBv = w;
       } else if (stem === "round") {
-        const nanSym = freshNan(ctx.freshBv, sort);
-        if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
-        resBv = fpToBvSmt(sort, fpRoundToIntegralSmt(fpFromBvSmt(sort, bBv), effRoundRm), nanSym);
+        const w = fpToBv(ctx.freshBv, sort, fpRoundToIntegralSmt(fpFromBvSmt(sort, bBv), effRoundRm));
+        if (w === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
+        resBv = w;
       } else {
         const aBv = `((_ extract ${String(hi)} ${String(lo)}) ${aVec as string})`;
         if (stem === "min") {
@@ -1151,11 +1159,11 @@ export function stepX64FpInsn(ins: X64DecodedInsn, ctx: X64FpStepContext): Nativ
         } else if (stem === "max") {
           resBv = x86MaxBv(sort, aBv, bBv);
         } else {
-          const nanSym = freshNan(ctx.freshBv, sort);
-          if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
           const fpOp =
             stem === "add" ? "fp_add" : stem === "sub" ? "fp_sub" : stem === "mul" ? "fp_mul" : "fp_div";
-          resBv = fpToBvSmt(sort, fpBinOpToSmt(fpOp, fpFromBvSmt(sort, aBv), fpFromBvSmt(sort, bBv), ctx.rm), nanSym);
+          const w = fpToBv(ctx.freshBv, sort, fpBinOpToSmt(fpOp, fpFromBvSmt(sort, aBv), fpFromBvSmt(sort, bBv), ctx.rm));
+          if (w === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
+          resBv = w;
         }
       }
       laneParts.push(hasEvexMask ? resBv : ctx.bindBv(laneBits, resBv));
@@ -1184,11 +1192,11 @@ export function stepX64FpInsn(ins: X64DecodedInsn, ctx: X64FpStepContext): Nativ
       srcBv = readVecSlice(rhsReg, srcBw * 8, ctx);
     }
     if (srcBv === null) return { handled: true, ok: false, code: "prove-unmodeled-insn", message: `cannot read ${op} src` };
-    const nanSym = freshNan(ctx.freshBv, toSort);
-    if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
     const eb = toSort === "f32" ? "8 24" : "11 53";
     const smtRm = fpRoundingToSmt(ctx.rm);
-    const resBv = ctx.bindBv(dstBits, fpToBvSmt(toSort, `((_ to_fp ${eb}) ${smtRm} ${fpFromBvSmt(fromSort, srcBv)})`, nanSym));
+    const w = fpToBv(ctx.freshBv, toSort, `((_ to_fp ${eb}) ${smtRm} ${fpFromBvSmt(fromSort, srcBv)})`);
+    if (w === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
+    const resBv = ctx.bindBv(dstBits, w);
     if (isVex) {
       return writeX64VecDst(dstReg, replaceLowBits(merge128, 128, resBv, dstBits), 128, true, ctx);
     }
@@ -1208,7 +1216,10 @@ export function stepX64FpInsn(ins: X64DecodedInsn, ctx: X64FpStepContext): Nativ
     if (merge128 === null || gv === null) return { handled: true, ok: false, code: "prove-unmodeled-insn", message: `cannot read ${op} operands` };
     const eb = toSort === "f32" ? "8 24" : "11 53";
     const smtRm = fpRoundingToSmt(ctx.rm);
-    const resBv = ctx.bindBv(dstBits, `(fp.to_ieee_bv ((_ to_fp ${eb}) ${smtRm} ${gv}))`);
+    // Integer conversions never produce NaN, so the witness constraint is an exact 1-to-1 bijection.
+    const w = fpToBv(ctx.freshBv, toSort, `((_ to_fp ${eb}) ${smtRm} ${gv})`, true);
+    if (w === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
+    const resBv = ctx.bindBv(dstBits, w);
     if (isVex) {
       return writeX64VecDst(dstReg, replaceLowBits(merge128, 128, resBv, dstBits), 128, true, ctx);
     }
@@ -1250,7 +1261,9 @@ export function stepX64FpInsn(ins: X64DecodedInsn, ctx: X64FpStepContext): Nativ
     for (let i = nLanes - 1; i >= 0; i--) {
       const lane = `((_ extract ${String(i * 32 + 31)} ${String(i * 32)}) ${srcVec})`;
       if (baseOp === "cvtdq2ps") {
-        parts.push(ctx.bindBv(32, `(fp.to_ieee_bv ((_ to_fp 8 24) ${smtRm} ${lane}))`));
+        const wLane = fpToBv(ctx.freshBv, "f32", `((_ to_fp 8 24) ${smtRm} ${lane})`, true);
+        if (wLane === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
+        parts.push(ctx.bindBv(32, wLane));
       } else {
         const effRm: FpRoundingMode = baseOp === "cvttps2dq" ? "RTZ" : ctx.rm;
         parts.push(ctx.bindBv(32, x86FpToSignedIntBv("f32", fpFromBvSmt("f32", lane), 32, effRm)));
@@ -1275,11 +1288,13 @@ export function stepX64FpInsn(ins: X64DecodedInsn, ctx: X64FpStepContext): Nativ
     for (let i = nLanes - 1; i >= 0; i--) {
       const lane32 = `((_ extract ${String(i * 32 + 31)} ${String(i * 32)}) ${srcVec})`;
       if (baseOp === "cvtdq2pd") {
-        parts.push(ctx.bindBv(64, `(fp.to_ieee_bv ((_ to_fp 11 53) ${smtRm} ${lane32}))`));
+        const wLane = fpToBv(ctx.freshBv, "f64", `((_ to_fp 11 53) ${smtRm} ${lane32})`, true);
+        if (wLane === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
+        parts.push(ctx.bindBv(64, wLane));
       } else {
-        const nanSym = freshNan(ctx.freshBv, "f64");
-        if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
-        parts.push(ctx.bindBv(64, fpToBvSmt("f64", `((_ to_fp 11 53) ${smtRm} ${fpFromBvSmt("f32", lane32)})`, nanSym)));
+        const wLane = fpToBv(ctx.freshBv, "f64", `((_ to_fp 11 53) ${smtRm} ${fpFromBvSmt("f32", lane32)})`);
+        if (wLane === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
+        parts.push(ctx.bindBv(64, wLane));
       }
     }
     return writeX64VecDst(dstReg, ctx.bindBv(dstW, packLanesMsbToLsb(parts)), dstW, isVex, ctx);
@@ -1299,9 +1314,9 @@ export function stepX64FpInsn(ins: X64DecodedInsn, ctx: X64FpStepContext): Nativ
     for (let i = nLanes - 1; i >= 0; i--) {
       const lane64 = `((_ extract ${String(i * 64 + 63)} ${String(i * 64)}) ${srcVec})`;
       if (baseOp === "cvtpd2ps") {
-        const nanSym = freshNan(ctx.freshBv, "f32");
-        if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
-        parts.push(ctx.bindBv(32, fpToBvSmt("f32", `((_ to_fp 8 24) ${smtRm} ${fpFromBvSmt("f64", lane64)})`, nanSym)));
+        const wLane = fpToBv(ctx.freshBv, "f32", `((_ to_fp 8 24) ${smtRm} ${fpFromBvSmt("f64", lane64)})`);
+        if (wLane === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
+        parts.push(ctx.bindBv(32, wLane));
       } else {
         const effRm: FpRoundingMode = baseOp === "cvttpd2dq" ? "RTZ" : ctx.rm;
         parts.push(ctx.bindBv(32, x86FpToSignedIntBv("f64", fpFromBvSmt("f64", lane64), 32, effRm)));
@@ -1324,10 +1339,10 @@ export function stepX64FpInsn(ins: X64DecodedInsn, ctx: X64FpStepContext): Nativ
     const parts: string[] = [];
     for (let i = nLanes - 1; i >= 0; i--) {
       const lane16 = `((_ extract ${String(i * 16 + 15)} ${String(i * 16)}) ${srcVec})`;
-      const nanSym = freshNan(ctx.freshBv, "f32");
-      if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: "vcvtph2ps term budget exceeded" };
       const f16Fp = `((_ to_fp 5 11) ${lane16})`;
-      parts.push(ctx.bindBv(32, fpToBvSmt("f32", `((_ to_fp 8 24) RNE ${f16Fp})`, nanSym)));
+      const wLane = fpToBv(ctx.freshBv, "f32", `((_ to_fp 8 24) RNE ${f16Fp})`);
+      if (wLane === null) return { handled: true, ok: false, code: "prove-term-budget", message: "vcvtph2ps term budget exceeded" };
+      parts.push(ctx.bindBv(32, wLane));
     }
     const masked = applyEvexLaneMask(ins, parts, 32, dstReg, ctx);
     if (!masked.ok) return { handled: true, ok: false, code: masked.code, message: masked.message };
@@ -1350,7 +1365,7 @@ export type Arm64FpStepContext = {
   writeGprIdx(idx: number, val: string, is64: boolean): boolean;
   setNzcv(n: string, z: string, c: string, v: string): void;
   evalCond(cond: string): string | null;
-  freshBv(bits: 32 | 64, constraint: (sym: string) => string): string | null;
+  freshBv(bits: 32 | 64, constraint: (sym: string) => string, exact?: boolean): string | null;
   bindBv(bits: number, expr: string): string;
 };
 
@@ -1407,13 +1422,11 @@ function evalScalarArm64Bin(
 ): string | null {
   if (op === "fminnm") return arm64MinNmBv(sort, aBv, bBv, ctx.freshBv);
   if (op === "fmaxnm") return arm64MaxNmBv(sort, aBv, bBv, ctx.freshBv);
-  const nanSym = freshNan(ctx.freshBv, sort);
-  if (nanSym === null) return null;
   const aFp = fpFromBvSmt(sort, aBv);
   const bFp = fpFromBvSmt(sort, bBv);
   const smtRm = fpRoundingToSmt(ctx.rm);
   if (op === "fnmul") {
-    return fpToBvSmt(sort, `(fp.neg (fp.mul ${smtRm} ${aFp} ${bFp}))`, nanSym);
+    return fpToBv(ctx.freshBv, sort, `(fp.neg (fp.mul ${smtRm} ${aFp} ${bFp}))`);
   }
   const fpOp =
     op === "fadd" ? "fp_add"
@@ -1422,7 +1435,7 @@ function evalScalarArm64Bin(
     : op === "fdiv" ? "fp_div"
     : op === "fmin" ? "fp_min"
     : "fp_max";
-  return fpToBvSmt(sort, fpBinOpToSmt(fpOp, aFp, bFp, ctx.rm), nanSym);
+  return fpToBv(ctx.freshBv, sort, fpBinOpToSmt(fpOp, aFp, bFp, ctx.rm));
 }
 
 function evalScalarArm64Un(
@@ -1434,13 +1447,11 @@ function evalScalarArm64Un(
   if (op === "fmov") return aBv;
   if (op === "fabs") return fpBitwiseAbsSmt(sort, aBv);
   if (op === "fneg") return fpBitwiseNegSmt(sort, aBv);
-  const nanSym = freshNan(ctx.freshBv, sort);
-  if (nanSym === null) return null;
   const aFp = fpFromBvSmt(sort, aBv);
-  if (op === "fsqrt") return fpToBvSmt(sort, fpUnOpToSmt("fp_sqrt", aFp, ctx.rm), nanSym);
+  if (op === "fsqrt") return fpToBv(ctx.freshBv, sort, fpUnOpToSmt("fp_sqrt", aFp, ctx.rm));
   const rm: FpRoundingMode =
     op === "frintp" ? "RTP" : op === "frintm" ? "RTN" : op === "frintz" ? "RTZ" : "RNE";
-  return fpToBvSmt(sort, fpRoundToIntegralSmt(aFp, rm), nanSym);
+  return fpToBv(ctx.freshBv, sort, fpRoundToIntegralSmt(aFp, rm));
 }
 
 /**
@@ -1499,8 +1510,6 @@ export function stepArm64FpInsn(
     if (vn === null || vm === null || va === null) {
       return { handled: true, ok: false, code: "prove-unmodeled-insn", message: `cannot read ${op} operands` };
     }
-    const nanSym = freshNan(ctx.freshBv, sort);
-    if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
     const rnFp = fpFromBvSmt(sort, `((_ extract ${String(width - 1)} 0) ${vn})`);
     const rmFp = fpFromBvSmt(sort, `((_ extract ${String(width - 1)} 0) ${vm})`);
     const raFp = fpFromBvSmt(sort, `((_ extract ${String(width - 1)} 0) ${va})`);
@@ -1515,7 +1524,9 @@ export function stepArm64FpInsn(
       : op === "fmsub" ? `(fp.fma ${smtRm} (fp.neg ${rnFp}) ${rmFp} ${raFp})`
       : op === "fnmadd" ? `(fp.fma ${smtRm} (fp.neg ${rnFp}) ${rmFp} (fp.neg ${raFp}))`
       : `(fp.fma ${smtRm} ${rnFp} ${rmFp} (fp.neg ${raFp}))`;
-    const resBv = ctx.bindBv(width, fpToBvSmt(sort, fmaFp, nanSym));
+    const w = fpToBv(ctx.freshBv, sort, fmaFp);
+    if (w === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
+    const resBv = ctx.bindBv(width, w);
     return ctx.writeVecNarrowIdx(rd, resBv, width)
       ? { handled: true, ok: true }
       : { handled: true, ok: false, code: "prove-unmodeled-insn", message: `cannot write ${op} dst` };
@@ -1568,12 +1579,12 @@ export function stepArm64FpInsn(
       const toSort: FpSort = ftype === 0 ? "f64" : "f32";
       const fromW = ftype === 0 ? 32 : 64;
       const toW: 32 | 64 = ftype === 0 ? 64 : 32;
-      const nanSym = freshNan(ctx.freshBv, toSort);
-      if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: "fcvt term budget exceeded" };
       const eb = toSort === "f32" ? "8 24" : "11 53";
       const smtRm = fpRoundingToSmt(ctx.rm);
       const srcFp = fpFromBvSmt(fromSort, `((_ extract ${String(fromW - 1)} 0) ${vn})`);
-      const resBv = ctx.bindBv(toW, fpToBvSmt(toSort, `((_ to_fp ${eb}) ${smtRm} ${srcFp})`, nanSym));
+      const w = fpToBv(ctx.freshBv, toSort, `((_ to_fp ${eb}) ${smtRm} ${srcFp})`);
+      if (w === null) return { handled: true, ok: false, code: "prove-term-budget", message: "fcvt term budget exceeded" };
+      const resBv = ctx.bindBv(toW, w);
       return ctx.writeVecNarrowIdx(rd, resBv, toW)
         ? { handled: true, ok: true }
         : { handled: true, ok: false, code: "prove-unmodeled-insn", message: "cannot write fcvt" };
@@ -1683,7 +1694,10 @@ export function stepArm64FpInsn(
       const eb = sort === "f32" ? "8 24" : "11 53";
       const smtRm = fpRoundingToSmt(ctx.rm);
       const convFp = op === "scvtf" ? `((_ to_fp ${eb}) ${smtRm} ${gv})` : `((_ to_fp_unsigned ${eb}) ${smtRm} ${gv})`;
-      return ctx.writeVecNarrowIdx(rd, ctx.bindBv(fpW, `(fp.to_ieee_bv ${convFp})`), fpW)
+      // Integer conversions never produce NaN, so the witness constraint is an exact 1-to-1 bijection.
+      const w = fpToBv(ctx.freshBv, sort, convFp, true);
+      if (w === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
+      return ctx.writeVecNarrowIdx(rd, ctx.bindBv(fpW, w), fpW)
         ? { handled: true, ok: true }
         : { handled: true, ok: false, code: "prove-unmodeled-insn", message: `cannot write ${op}` };
     }
@@ -1753,15 +1767,13 @@ export function stepArm64FpInsn(
       const bBv = `((_ extract ${String(hi)} ${String(lo)}) ${vm})`;
       let res: string | null;
       if (op === "fmla" || op === "fmls") {
-        const nanSym = freshNan(ctx.freshBv, sort);
-        if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `NEON ${op} term budget exceeded` };
         const dBv = `((_ extract ${String(hi)} ${String(lo)}) ${vd as string})`;
         const aFp = fpFromBvSmt(sort, aBv);
         const bFp = fpFromBvSmt(sort, bBv);
         const dFp = fpFromBvSmt(sort, dBv);
         const smtRm = fpRoundingToSmt(ctx.rm);
         const fmaFp = op === "fmla" ? `(fp.fma ${smtRm} ${aFp} ${bFp} ${dFp})` : `(fp.fma ${smtRm} (fp.neg ${aFp}) ${bFp} ${dFp})`;
-        res = fpToBvSmt(sort, fmaFp, nanSym);
+        res = fpToBv(ctx.freshBv, sort, fmaFp);
       } else {
         res = evalScalarArm64Bin(op, sort, aBv, bBv, ctx);
       }

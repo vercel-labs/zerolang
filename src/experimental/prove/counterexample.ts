@@ -14,7 +14,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 
 import { parseSmtScript, sexprKey, type SExpr } from "./reduction-check.ts";
-import { resolveSolverExecutable, solverSpawnEnv, type ActiveSolver } from "./solver.ts";
+import { upgradeSmtLogicForFp } from "./fp-smt.ts";
+import { prepareSmt2ForSolver, resolveSolverExecutable, solverSpawnEnv, type ActiveSolver } from "./solver.ts";
 
 export type ProofCounterexampleSource = "original" | "refute_confirmation";
 
@@ -211,7 +212,7 @@ export function buildCounterexampleQuery(
     outForms.push("(get-value (" + names.join(" ") + "))");
   }
   return {
-    smt2: outForms.join("\n") + "\n",
+    smt2: upgradeSmtLogicForFp(outForms.join("\n") + "\n"),
     symbolSorts,
     truncated,
   };
@@ -306,10 +307,16 @@ export function parseGetValueOutput(
   return out;
 }
 
-function modelSolverArgv(solver: ActiveSolver, budgetMs: number): string[] {
-  return solver === "z3"
-    ? ["-in", "-smt2", "-t:" + String(budgetMs)]
-    : ["--lang", "smt2", "--bv-output-format", "16", "--time-limit", String(budgetMs)];
+function modelSolverArgv(solver: ActiveSolver, budgetMs: number, hasQuant: boolean): string[] {
+  if (solver === "z3") {
+    return ["-in", "-smt2", "-t:" + String(budgetMs)];
+  }
+  if (solver === "bitwuzla") {
+    return ["--lang", "smt2", "--bv-output-format", "16", "--time-limit", String(budgetMs)];
+  }
+  return hasQuant
+    ? ["--lang", "smt2", "--tlimit-per=" + String(budgetMs), "--seed=0", "--mbqi"]
+    : ["--lang", "smt2", "--tlimit-per=" + String(budgetMs), "--seed=0"];
 }
 
 function clampModelBudgetMs(remainingMs: number): number {
@@ -351,11 +358,13 @@ export function extractUnweakenedCounterexample(opts: ExtractCounterexampleOptio
   const exe = resolveSolverExecutable(opts.solver);
   if (exe === null) return null;
   const budgetMs = clampModelBudgetMs(opts.remainingMs);
-  const args = modelSolverArgv(opts.solver, budgetMs);
+  const effectiveSmt2 = prepareSmt2ForSolver(opts.solver, plan.smt2);
+  const hasQuant = effectiveSmt2.indexOf("(forall ") >= 0 || effectiveSmt2.indexOf("(exists ") >= 0;
+  const args = modelSolverArgv(opts.solver, budgetMs, hasQuant);
   const res = spawnSync(exe, args, {
     cwd: tmpdir(),
     env: solverSpawnEnv(),
-    input: plan.smt2,
+    input: effectiveSmt2,
     encoding: "utf8",
     timeout: budgetMs + COUNTEREXAMPLE_KILL_GRACE_MS,
     maxBuffer: MAX_MODEL_OUTPUT_BYTES,
@@ -391,7 +400,9 @@ export async function extractUnweakenedCounterexampleAsync(
   const exe = resolveSolverExecutable(opts.solver);
   if (exe === null) return null;
   const budgetMs = clampModelBudgetMs(opts.remainingMs);
-  const args = modelSolverArgv(opts.solver, budgetMs);
+  const effectiveSmt2 = prepareSmt2ForSolver(opts.solver, plan.smt2);
+  const hasQuant = effectiveSmt2.indexOf("(forall ") >= 0 || effectiveSmt2.indexOf("(exists ") >= 0;
+  const args = modelSolverArgv(opts.solver, budgetMs, hasQuant);
   const child = spawn(exe, args, {
     cwd: tmpdir(),
     env: solverSpawnEnv(),
@@ -459,7 +470,7 @@ export async function extractUnweakenedCounterexampleAsync(
       child.stdin.on("error", () => {
         // ignore EPIPE
       });
-      child.stdin.end(plan.smt2);
+      child.stdin.end(effectiveSmt2);
     }
 
     child.on("error", () => finish(null));
