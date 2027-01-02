@@ -5397,8 +5397,8 @@ static int scan_x64_required_isa(
     if ((w & 0x7fe0e000u) == 0x1ac04000u) { mask |= ARM64_FEAT_CRC32; continue; }
     if ((w & 0xffffcc00u) == 0x4e284800u) { mask |= ARM64_FEAT_AES; continue; }
     if ((w & 0xbfe0fc00u) == 0x0ee0e000u) { mask |= ARM64_FEAT_PMULL; continue; }
-    if ((w & 0xff208c00u) == 0x5e000000u || (w & 0xffffec00u) == 0x5e280800u) { mask |= ARM64_FEAT_SHA1; continue; }
-    if ((w & 0xff208c00u) == 0x5e004000u || (w & 0xfffffc00u) == 0x5e282800u) { mask |= ARM64_FEAT_SHA256; continue; }
+    if ((w & 0xffe0cc00u) == 0x5e000000u || (w & 0xffffec00u) == 0x5e280800u) { mask |= ARM64_FEAT_SHA1; continue; }
+    if ((((w & 0xffe0cc00u) == 0x5e004000u) && ((w & 0x00003000u) != 0x00003000u)) || (w & 0xfffffc00u) == 0x5e282800u) { mask |= ARM64_FEAT_SHA256; continue; }
     if ((w & 0x3b200c00u) == 0x38200000u || (w & 0x3fa07c00u) == 0x08a07c00u || (w & 0xbfe07c00u) == 0x08207c00u) {
       mask |= ARM64_FEAT_LSE; continue;
     }

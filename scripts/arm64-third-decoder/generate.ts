@@ -238,8 +238,8 @@ export function structuredArm64Case(rng: Arm64Rng): number[] {
       const op2 = rng() & 1;
       word = ((sf << 31) | (op << 30) | (0x1a << 24) | (1 << 23) | (rm << 16) | (cond << 12) | (op2 << 10) | (rn << 5) | rd) >>> 0;
     } else if (sub === 4) {
-      // 2-source (udiv/sdiv/lsl/lsr/asr/ror)
-      const opc = pick(rng, [2, 3, 8, 9, 10, 11]);
+      // 2-source (udiv/sdiv/lsl/lsr/asr/ror/crc32*)
+      const opc = pick(rng, [2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 20, 21, 22, 23]);
       word = ((sf << 31) | (0x1a << 24) | (0x0c << 20) | (rm << 16) | (opc << 10) | (rn << 5) | rd) >>> 0;
     } else if (sub === 5) {
       // 1-source (rbit/rev16/rev32/rev/clz/cls)
@@ -253,8 +253,8 @@ export function structuredArm64Case(rng: Arm64Rng): number[] {
       word = ((useSf << 31) | (0x1b << 24) | (op31 << 21) | (rm << 16) | (o0 << 15) | (ra << 10) | (rn << 5) | rd) >>> 0;
     }
   } else {
-    // Scalar FP & NEON (op0 = x111)
-    const sub = rng() % 6;
+    // Scalar FP, NEON, and Cryptographic Extensions (op0 = x111)
+    const sub = rng() % 8;
     const qBit = rng() & 1;
     const uBit = rng() & 1;
     const size = rng() & 3;
@@ -282,12 +282,32 @@ export function structuredArm64Case(rng: Arm64Rng): number[] {
       // SIMD two-reg misc (abs, neg, cnt, rev, addlp, xtn, etc.)
       const opc = rng() & 0x1f;
       word = ((qBit << 30) | (uBit << 29) | (0x0e << 24) | (size << 22) | (1 << 21) | (opc << 12) | (2 << 10) | (rn << 5) | rd) >>> 0;
-    } else {
+    } else if (sub === 5) {
       // SIMD shift by immediate / permute / ld1
       const immh = pick(rng, [1, 2, 4, 8]);
       const immb = rng() & 7;
       const opc = pick(rng, [0, 2, 8, 10, 16]);
       word = ((qBit << 30) | (uBit << 29) | (0x0f << 24) | (immh << 19) | (immb << 16) | (opc << 11) | (1 << 10) | (rn << 5) | rd) >>> 0;
+    } else if (sub === 6) {
+      // Cryptographic AES, two-register SHA, and three-register SHA (plus invalid boundary opcodes)
+      const kind = rng() % 3;
+      if (kind === 0) {
+        // AES (op 3..8, where 4..7 are valid)
+        const op = 3 + (rng() % 6);
+        word = (0x4e280800 | (op << 12) | (rn << 5) | rd) >>> 0;
+      } else if (kind === 1) {
+        // Two-register SHA (op 0..3, where 0..2 are valid)
+        const op = rng() & 3;
+        word = (0x5e280800 | (op << 12) | (rn << 5) | rd) >>> 0;
+      } else {
+        // Three-register SHA (op 0..7, where 0..6 are valid)
+        const op = rng() & 7;
+        word = (0x5e000000 | (rm << 16) | (op << 12) | (rn << 5) | rd) >>> 0;
+      }
+    } else {
+      // SIMD three-different including FEAT_PMULL (`pmull` / `pmull2` size=3, opcode=14, plus size=0..2 boundaries)
+      const opc = pick(rng, [0, 1, 8, 10, 12, 14]);
+      word = ((qBit << 30) | (uBit << 29) | (0x0e << 24) | (size << 22) | (1 << 21) | (rm << 16) | (opc << 12) | (rn << 5) | rd) >>> 0;
     }
   }
 

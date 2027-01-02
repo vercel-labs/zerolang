@@ -1718,6 +1718,21 @@ refused as `cov-empty-target`.
     - All 21 forms lift in the `havoc` tier (`proveExact: false`), are DOITM v2 constant-time
       eligible (`ctEligible: true`), and remain disallowed in portable `xplat` cores
       (`core-cpu-feature-disallowed`).
+  - Opt-in AArch64 hardware CRC32 and Cryptographic profile features (`+crc32`, `+aes`, `+pmull`,
+    `+sha1`, `+sha256`):
+    - `+crc32` admits pure scalar GPR `crc32{b,h,w,x}` and `crc32c{b,h,w,x}` (`opClass: "crc32"`,
+      form keys `base:crc32*:reg`) from `zerolang-leaf-arm64-v1+crc32` upward, gated on
+      `hwcap_crc32`.
+    - `+aes` (`aese`/`aesd`/`aesmc`/`aesimc`, gated on `hwcap_aes`), `+pmull` (64x64->128
+      `pmull`/`pmull2`, gated on `hwcap_pmull`), `+sha1` (`sha1c`/`sha1p`/`sha1m`/`sha1h`/
+      `sha1su0`/`sha1su1`, gated on `hwcap_sha1`), and `+sha256` (`sha256h`/`sha256h2`/
+      `sha256su0`/`sha256su1`, gated on `hwcap_sha2`) use `opClass: "neon_crypto"` (`neon:*:reg`)
+      and require a NEON-capable base profile (`zerolang-neon-arm64-v1` upward), enforcing
+      callee-saved SIMD (`v8`..`v15`) preservation and keeping frozen base profiles unchanged.
+    - All five extensions are dual-decoded across `decode-arm64.ts`, `oracle-arm64.ts`, and
+      `llvm-mc`, backed by specification-grade Arm ASL (`arm-asl-a64-2025-12`) provenance rows in
+      `src/verify/isa-reference.ts`, and verified in lockstep across both the main verifier and
+      the IR verifier (`proveExact: false`, `ctEligible: true`).
 - Tiered foreign ELF64 inspection (`zero inspect-elf`, schema `zerolang-inspect-elf-v1`):
   - `zero inspect-elf --elf <path> [--target <id>] [--match <substring>] [--symbol <name> [--symbol-va <va>]] [--abi <id>] [--profile <id>] [--caller-stack-bytes <n>] [--max-leaf-bytes <n>] [--max-symbols <n>] [--no-leaf-audit] [--require-hardening] [--compact | --no-compact]`
     produces a bounded, read-only, four-tier inspection report for static or dynamically linked

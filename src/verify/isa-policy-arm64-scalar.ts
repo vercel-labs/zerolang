@@ -149,6 +149,62 @@ export function registerArm64AtomicForms(m: Map<string, FormPolicyEntry>): void 
 }
 
 /** Extension registrar for AArch64 hardware CRC32 (`+crc32`) and Crypto (`+aes`, `+pmull`, `+sha1`, `+sha256`). */
-export function registerArm64CryptoForms(_m: Map<string, FormPolicyEntry>): void {
-  // Reserved for opt-in AArch64 CRC32 and Crypto forms gated on HWCAP feature bits.
+export function registerArm64CryptoForms(m: Map<string, FormPolicyEntry>): void {
+  // Opt-in ARMv8-A hardware CRC32 / CRC32C (`+crc32`, gated on `hwcap_crc32`):
+  // pure scalar GPR arithmetic (`Wd, Wn, Wm/Xm`); admitted from `zerolang-leaf-arm64-v1+crc32` upward.
+  addForms(
+    m,
+    "base",
+    ["crc32b", "crc32h", "crc32w", "crc32x", "crc32cb", "crc32ch", "crc32cw", "crc32cx"],
+    ["reg"],
+    {
+      verifyProfileMin: "zerolang-leaf-arm64-v1",
+      requiredProfileFeatures: ["crc32"],
+      requiredCpuLevel: "armv8-a",
+      requiredCpuFeatures: ["hwcap_crc32"],
+      proveExact: false,
+      ctEligible: true,
+    },
+  );
+
+  // Opt-in ARMv8-A Cryptographic AES (`+aes`, gated on `hwcap_aes`):
+  // operates on 128-bit SIMD registers, requiring a NEON-capable base profile (`zerolang-neon-arm64-v1+aes` upward).
+  addForms(m, "neon", ["aese", "aesd", "aesmc", "aesimc"], ["reg"], {
+    verifyProfileMin: "zerolang-neon-arm64-v1",
+    requiredProfileFeatures: ["aes"],
+    requiredCpuLevel: "armv8-a",
+    requiredCpuFeatures: ["hwcap_aes"],
+    proveExact: false,
+    ctEligible: true,
+  });
+
+  // Opt-in ARMv8-A 64x64->128 Polynomial Multiply (`+pmull`, gated on `hwcap_pmull`):
+  addForms(m, "neon", ["pmull", "pmull2"], ["reg"], {
+    verifyProfileMin: "zerolang-neon-arm64-v1",
+    requiredProfileFeatures: ["pmull"],
+    requiredCpuLevel: "armv8-a",
+    requiredCpuFeatures: ["hwcap_pmull"],
+    proveExact: false,
+    ctEligible: true,
+  });
+
+  // Opt-in ARMv8-A Cryptographic SHA-1 (`+sha1`, gated on `hwcap_sha1`):
+  addForms(m, "neon", ["sha1c", "sha1p", "sha1m", "sha1h", "sha1su0", "sha1su1"], ["reg"], {
+    verifyProfileMin: "zerolang-neon-arm64-v1",
+    requiredProfileFeatures: ["sha1"],
+    requiredCpuLevel: "armv8-a",
+    requiredCpuFeatures: ["hwcap_sha1"],
+    proveExact: false,
+    ctEligible: true,
+  });
+
+  // Opt-in ARMv8-A Cryptographic SHA-256 (`+sha256`, gated on `hwcap_sha2`):
+  addForms(m, "neon", ["sha256h", "sha256h2", "sha256su0", "sha256su1"], ["reg"], {
+    verifyProfileMin: "zerolang-neon-arm64-v1",
+    requiredProfileFeatures: ["sha256"],
+    requiredCpuLevel: "armv8-a",
+    requiredCpuFeatures: ["hwcap_sha2"],
+    proveExact: false,
+    ctEligible: true,
+  });
 }
