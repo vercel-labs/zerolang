@@ -562,6 +562,7 @@ function widenValWithThresholds(
   addrLimit: number,
   isMemory64: boolean,
   maxThreads: number,
+  maxRegionEndByParam: ReadonlyMap<number, number>,
 ): OwnershipVal {
   if (prev.kind === "scalar" && joined.kind === "scalar" && prev.abs.kind === "int" && joined.abs.kind === "int" && prev.abs.width === joined.abs.width) {
     const w = joined.abs.width;
@@ -580,6 +581,7 @@ function widenValWithThresholds(
     }
     return w === 64 ? TOP_VAL64 : TOP_VAL;
   }
+  const uAddrMax = isMemory64 ? WASM_SAFE_U64_MAX : U32_LIMIT - 1;
   if (
     prev.kind === "private_addr" &&
     joined.kind === "private_addr" &&
@@ -591,10 +593,16 @@ function widenValWithThresholds(
     const jTotMin = joined.base + joined.offMin;
     const jTotMax = joined.base + joined.offMax;
     const align = joined.offAlign;
-    const maxTotal =
-      joined.baseParam === undefined
-        ? Math.min(addrLimit, isMemory64 ? WASM_SAFE_U64_MAX : U32_LIMIT - 1) - (maxThreads - 1) * joined.stride
-        : Math.min(addrLimit, isMemory64 ? WASM_SAFE_U64_MAX : U32_LIMIT - 1);
+    const tidSpan = (maxThreads - 1) * joined.stride;
+    let maxTotal: number;
+    if (joined.baseParam === undefined) {
+      maxTotal = Math.min(addrLimit, uAddrMax) - tidSpan;
+    } else {
+      const regionEnd = maxRegionEndByParam.get(joined.baseParam);
+      if (regionEnd === undefined) return isMemory64 ? TOP_VAL64 : TOP_VAL;
+      const maxParam = addrLimit - regionEnd;
+      maxTotal = Math.min(addrLimit, uAddrMax - maxParam - tidSpan);
+    }
     let newTotMin = jTotMin;
     let newTotMax = jTotMax;
     if (jTotMax > prevTotMax) {
@@ -611,7 +619,10 @@ function widenValWithThresholds(
   }
   if (prev.kind === "param_addr" && joined.kind === "param_addr" && prev.param === joined.param) {
     const align = joined.offAlign;
-    const maxTotal = Math.min(addrLimit, isMemory64 ? WASM_SAFE_U64_MAX : U32_LIMIT - 1);
+    const regionEnd = maxRegionEndByParam.get(joined.param);
+    if (regionEnd === undefined) return isMemory64 ? TOP_VAL64 : TOP_VAL;
+    const maxParam = addrLimit - regionEnd;
+    const maxTotal = Math.min(addrLimit, uAddrMax - maxParam);
     let newMin = joined.offMin;
     let newMax = joined.offMax;
     if (joined.offMax > prev.offMax) {
@@ -2059,20 +2070,28 @@ function verifySingleFuncOwnership(ctx: FuncOwnershipContext): FuncOwnershipOutc
     }
   };
 
-  const isAddrNonWrapping = (v: PrivateAddrOwnershipVal | ParamAddrOwnershipVal): boolean => {
-    const uMax = isMemory64 ? WASM_SAFE_U64_MAX : U32_LIMIT - 1;
-    if (v.kind === "private_addr") {
-      const totMax = v.base + v.offMax;
-      if (!Number.isSafeInteger(totMax) || totMax < 0 || totMax > addrLimit || totMax > uMax) return false;
-      if (v.baseParam === undefined) {
-        const worst = (spec.maxThreads - 1) * v.stride + totMax;
-        return Number.isSafeInteger(worst) && worst <= addrLimit && worst <= uMax;
-      }
-      // For dynamic `baseParam`, ensure offset stays inside declared non-wrapping region bounds (strictly < U32_LIMIT on wasm32).
-      return addrLimit <= uMax;
+  // Precompute the highest declared `(base + size)` per dynamic `base_param`: under the host
+  // non-wrapping assumption `[shared_param_p + r.base, shared_param_p + r.base + r.size) <= addrLimit`,
+  // `shared_param_p <= addrLimit - maxRegionEndByParam.get(p)`.
+  const maxRegionEndByParam = new Map<number, number>();
+  for (let i = 0; i < spec.regions.length; i++) {
+    const r = spec.regions[i]!;
+    if (r.baseParam !== undefined) {
+      const end = r.base + r.size;
+      const prev = maxRegionEndByParam.get(r.baseParam) ?? 0;
+      if (end > prev) maxRegionEndByParam.set(r.baseParam, end);
     }
-    if (!Number.isSafeInteger(v.offMax) || v.offMax < 0 || v.offMax > addrLimit || v.offMax > uMax) return false;
-    return addrLimit <= uMax;
+  }
+  const uAddrMax = isMemory64 ? WASM_SAFE_U64_MAX : U32_LIMIT - 1;
+
+  const checkParamAddWrapSafe = (param: number, offMax: number): boolean => {
+    if (!Number.isSafeInteger(offMax) || offMax < 0 || offMax > addrLimit || offMax > uAddrMax) return false;
+    const regionEnd = maxRegionEndByParam.get(param);
+    if (regionEnd === undefined) return false;
+    const maxParam = addrLimit - regionEnd;
+    if (!Number.isSafeInteger(maxParam) || maxParam < 0) return false;
+    const worst = maxParam + offMax;
+    return Number.isSafeInteger(worst) && worst <= uAddrMax;
   };
 
   const checkPrivateAddWrapSafe = (
@@ -2080,13 +2099,29 @@ function verifySingleFuncOwnership(ctx: FuncOwnershipContext): FuncOwnershipOutc
     stride: number,
     totalMax: number,
   ): boolean => {
-    const uMax = isMemory64 ? WASM_SAFE_U64_MAX : U32_LIMIT - 1;
-    if (!Number.isSafeInteger(totalMax) || totalMax < 0 || totalMax > addrLimit || totalMax > uMax) return false;
+    if (!Number.isSafeInteger(stride) || stride <= 0) return false;
+    if (!Number.isSafeInteger(totalMax) || totalMax < 0 || totalMax > addrLimit || totalMax > uAddrMax) return false;
+    const tidSpan = (spec.maxThreads - 1) * stride;
+    if (!Number.isSafeInteger(tidSpan) || tidSpan < 0) return false;
     if (baseParam === undefined) {
-      const worst = (spec.maxThreads - 1) * stride + totalMax;
-      return Number.isSafeInteger(worst) && worst <= addrLimit && worst <= uMax;
+      const worst = tidSpan + totalMax;
+      return Number.isSafeInteger(worst) && worst <= addrLimit && worst <= uAddrMax;
     }
-    return true;
+    const regionEnd = maxRegionEndByParam.get(baseParam);
+    if (regionEnd === undefined) return false;
+    const maxParam = addrLimit - regionEnd;
+    if (!Number.isSafeInteger(maxParam) || maxParam < 0) return false;
+    const worst = maxParam + tidSpan + totalMax;
+    return Number.isSafeInteger(worst) && worst <= uAddrMax;
+  };
+
+  const isAddrNonWrapping = (v: PrivateAddrOwnershipVal | ParamAddrOwnershipVal): boolean => {
+    if (v.kind === "private_addr") {
+      if (v.base + v.offMin < 0 || v.offMin > v.offMax) return false;
+      return checkPrivateAddWrapSafe(v.baseParam, v.stride, v.base + v.offMax);
+    }
+    if (v.offMin < 0 || v.offMin > v.offMax) return false;
+    return checkParamAddWrapSafe(v.param, v.offMax);
   };
 
   type CtrlFrame = {
@@ -2505,6 +2540,7 @@ function verifySingleFuncOwnership(ctx: FuncOwnershipContext): FuncOwnershipOutc
                       addrLimit,
                       isMemory64,
                       spec.maxThreads,
+                      maxRegionEndByParam,
                     );
                   }
                 }
@@ -3421,7 +3457,7 @@ function verifySingleFuncOwnership(ctx: FuncOwnershipContext): FuncOwnershipOutc
           vstack.push(makeScalarVal(out));
         } else if (a.kind === "param_addr" && b.kind === "scalar" && b.abs.kind === "int") {
           const newMax = a.offMax + b.abs.hi;
-          if (Number.isSafeInteger(newMax) && newMax <= addrLimit && (isMemory64 || newMax < U32_LIMIT)) {
+          if (checkParamAddWrapSafe(a.param, newMax)) {
             const newAlign = minAlign(a.offAlign, b.abs.alignMod);
             const carryLocal =
               b.abs.lo === b.abs.hi && a.localIdx >= 0 && a.localOffset >= 0 && a.localOffset + b.abs.lo <= 4096;
@@ -3441,7 +3477,7 @@ function verifySingleFuncOwnership(ctx: FuncOwnershipContext): FuncOwnershipOutc
           }
         } else if (b.kind === "param_addr" && a.kind === "scalar" && a.abs.kind === "int") {
           const newMax = b.offMax + a.abs.hi;
-          if (Number.isSafeInteger(newMax) && newMax <= addrLimit && (isMemory64 || newMax < U32_LIMIT)) {
+          if (checkParamAddWrapSafe(b.param, newMax)) {
             const newAlign = minAlign(b.offAlign, a.abs.alignMod);
             const carryLocal =
               a.abs.lo === a.abs.hi && b.localIdx >= 0 && b.localOffset >= 0 && b.localOffset + a.abs.lo <= 4096;
@@ -3460,9 +3496,17 @@ function verifySingleFuncOwnership(ctx: FuncOwnershipContext): FuncOwnershipOutc
             vstack.push(op === 0x7c ? TOP_VAL64 : TOP_VAL);
           }
         } else if (a.kind === "param_addr" && b.kind === "tid_scaled") {
-          vstack.push(makePrivateAddr(a.param, a.offMin, b.scale, 0, a.offMax - a.offMin, a.offAlign));
+          if (checkPrivateAddWrapSafe(a.param, b.scale, a.offMax)) {
+            vstack.push(makePrivateAddr(a.param, a.offMin, b.scale, 0, a.offMax - a.offMin, a.offAlign));
+          } else {
+            vstack.push(op === 0x7c ? TOP_VAL64 : TOP_VAL);
+          }
         } else if (b.kind === "param_addr" && a.kind === "tid_scaled") {
-          vstack.push(makePrivateAddr(b.param, b.offMin, a.scale, 0, b.offMax - b.offMin, b.offAlign));
+          if (checkPrivateAddWrapSafe(b.param, a.scale, b.offMax)) {
+            vstack.push(makePrivateAddr(b.param, b.offMin, a.scale, 0, b.offMax - b.offMin, b.offAlign));
+          } else {
+            vstack.push(op === 0x7c ? TOP_VAL64 : TOP_VAL);
+          }
         } else if (a.kind === "tid_scaled" && b.kind === "scalar" && b.abs.kind === "int") {
           if (checkPrivateAddWrapSafe(undefined, a.scale, b.abs.hi)) {
             vstack.push(

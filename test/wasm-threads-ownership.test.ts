@@ -1049,6 +1049,7 @@ function buildCustomSharedWasm(opts: {
   tables?: { min: number; max?: number; exported?: boolean; exportName?: string }[];
   elements?: { tableIdx: number; offset: number; funcIndices: number[] }[];
   memory64?: boolean;
+  maxPages?: number;
   exports?: { name: string; kind: number; index: number }[];
 }): number[] {
   const typeEntries = opts.types.map((t) => [
@@ -1072,8 +1073,9 @@ function buildCustomSharedWasm(opts: {
           ),
         )
       : [];
-  // Shared memory: 32-bit flags=3 (has_max | shared), 64-bit flags=7 (has_max | shared | memory64), min=1, max=1
-  const memSec = section(5, [0x01, opts.memory64 ? 0x07 : 0x03, 0x01, 0x01]);
+  // Shared memory: 32-bit flags=3 (has_max | shared), 64-bit flags=7 (has_max | shared | memory64)
+  const maxP = opts.maxPages ?? 1;
+  const memSec = section(5, [0x01, opts.memory64 ? 0x07 : 0x03, ...lebU32(1), ...lebU32(maxP)]);
   const exportEntries: number[][] = [];
   if (opts.exports !== undefined) {
     for (const ex of opts.exports) {
@@ -1760,6 +1762,181 @@ test("ownership exact stack arity preserves private_addr beneath unmodeled scala
   assert.equal(dec.ok, true);
   if (dec.ok) {
     const r = verifyWasmThreadsOwnership(dec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, true, r.ok ? "" : r.message);
+  }
+});
+
+test("dynamic base_param pointer comparison refinement refuses 32-bit wrapping addresses on >2 GiB wasm32 memories", () => {
+  const dynPrivSpec: WasmOwnershipSpec = {
+    tidParam: 1,
+    maxThreads: 4,
+    regions: [
+      { name: "dyn_priv", kind: "thread_private", baseParam: 0, base: 0, size: 64, stride: 16 },
+    ],
+  };
+  const dynAtomSpec: WasmOwnershipSpec = {
+    tidParam: 1,
+    maxThreads: 4,
+    regions: [
+      { name: "dyn_atom", kind: "atomic_only", baseParam: 0, base: 0, size: 64 },
+    ],
+  };
+
+  // Negative 1: 3 GiB wasm32 shared memory (49152 pages = 0xc000_0000 bytes).
+  //   With a high shared base_param (e.g. 0x8000_0000) and bounded offset 0x8000_0000,
+  //   `p = base + tid * 16 + off` wraps modulo 2^32 to `tid * 16` (< end = 0x8000_0000 + tid*16 + 16),
+  //   so `if (p <u end)` executes an out-of-partition write at `tid * 16`! MUST fail closed.
+  const wrapPrivMod = buildCustomSharedWasm({
+    types: [{ params: [I32, I32, I32], results: [I32] }], // (base, tid, off) -> i32
+    funcTypes: [0],
+    maxPages: 49152, // 3 GiB
+    bodies: [
+      {
+        locals: [{ count: 3, type: I32 }], // local 3 = p0, local 4 = end, local 5 = p
+        insns: [
+          // p0 = base + tid * 16; end = p0 + 16
+          0x20, 0x00, 0x20, 0x01, 0x41, 16, 0x6c, 0x6a, 0x22, 0x03,
+          0x41, 16, 0x6a, 0x21, 0x04,
+          // if (off >u 0x8000_0000) return 0  -> off in [0, 0x8000_0000]
+          0x20, 0x02, 0x41, ...lebS32(0x80000000 | 0), 0x4b,
+          0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          // p = p0 + off (CAN WRAP 32 bits for base = 0x8000_0000!)
+          0x20, 0x03, 0x20, 0x02, 0x6a, 0x21, 0x05,
+          // if (p <u end) { i32.store [p] = 7 }
+          0x20, 0x05, 0x20, 0x04, 0x49,
+          0x04, 0x40,
+            0x20, 0x05, 0x41, 0x07, 0x36, 0x02, 0x00,
+          0x0b,
+          0x41, 0x00,
+        ],
+      },
+    ],
+  });
+  const wrapPrivDec = decodeWasmModule(Uint8Array.from(wrapPrivMod), { threads: true });
+  assert.equal(wrapPrivDec.ok, true);
+  if (wrapPrivDec.ok) {
+    const r = verifyWasmThreadsOwnership(wrapPrivDec.module, dynPrivSpec, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false, "wrapping dynamic private_addr guarded by p <u end on 3 GiB wasm32 memory must fail closed");
+    if (!r.ok) assert.equal(r.code, "ownership-violation");
+  }
+
+  // Negative 2: Two-step addition wrapping on 3 GiB memory (`p = (p0 + 0x3000_0000) + 0x3000_0000`) -> refused
+  const twoStepWrapMod = buildCustomSharedWasm({
+    types: [{ params: [I32, I32], results: [I32] }],
+    funcTypes: [0],
+    maxPages: 49152, // 3 GiB
+    bodies: [
+      {
+        locals: [{ count: 3, type: I32 }],
+        insns: [
+          0x20, 0x00, 0x20, 0x01, 0x41, 16, 0x6c, 0x6a, 0x22, 0x02,
+          0x41, 16, 0x6a, 0x21, 0x03,
+          0x20, 0x02, 0x41, ...lebS32(0x30000000), 0x6a, 0x41, ...lebS32(0x30000000), 0x6a, 0x21, 0x04,
+          0x20, 0x04, 0x20, 0x03, 0x49,
+          0x04, 0x40,
+            0x20, 0x04, 0x41, 0x07, 0x36, 0x02, 0x00,
+          0x0b,
+          0x41, 0x00,
+        ],
+      },
+    ],
+  });
+  const twoStepDec = decodeWasmModule(Uint8Array.from(twoStepWrapMod), { threads: true });
+  assert.equal(twoStepDec.ok, true);
+  if (twoStepDec.ok) {
+    const r = verifyWasmThreadsOwnership(twoStepDec.module, dynPrivSpec, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false, "two-step wrapping dynamic private_addr on 3 GiB memory must fail closed");
+    if (!r.ok) assert.equal(r.code, "ownership-violation");
+  }
+
+  // Negative 3: Wrapping dynamic `param_addr` (`base + off` with `off <= 0x8000_0000`) on 3 GiB memory -> refused
+  const wrapParamMod = buildCustomSharedWasm({
+    types: [{ params: [I32, I32, I32], results: [I32] }],
+    funcTypes: [0],
+    maxPages: 49152, // 3 GiB
+    bodies: [
+      {
+        locals: [{ count: 2, type: I32 }], // local 3 = end, local 4 = q
+        insns: [
+          0x20, 0x00, 0x41, 64, 0x6a, 0x21, 0x03,
+          0x20, 0x02, 0x41, ...lebS32(0x80000000 | 0), 0x4b,
+          0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x20, 0x02, 0x6a, 0x21, 0x04,
+          0x20, 0x04, 0x20, 0x03, 0x49,
+          0x04, 0x40,
+            0x20, 0x04, 0xfe, 0x10, 0x02, 0x00, 0x1a,
+          0x0b,
+          0x41, 0x00,
+        ],
+      },
+    ],
+  });
+  const wrapParamDec = decodeWasmModule(Uint8Array.from(wrapParamMod), { threads: true });
+  assert.equal(wrapParamDec.ok, true);
+  if (wrapParamDec.ok) {
+    const r = verifyWasmThreadsOwnership(wrapParamDec.module, dynAtomSpec, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false, "wrapping dynamic param_addr on 3 GiB memory must fail closed");
+    if (!r.ok) assert.equal(r.code, "ownership-violation");
+  }
+
+  // Negative 4: 4 GiB wasm32 shared memory (65536 pages = 0x1_0000_0000 bytes) exclusive end `p0 + 16` can wrap to 0
+  //   when base = 4 GiB - 64 and tid = 3 -> pointer-stepping loop using `p <u p0 + 16` MUST fail closed.
+  const full4GiBEndWrapMod = buildCustomSharedWasm({
+    types: [{ params: [I32, I32], results: [I32] }],
+    funcTypes: [0],
+    maxPages: 65536, // 4 GiB
+    bodies: [
+      {
+        locals: [{ count: 2, type: I32 }], // local 2 = p, local 3 = end
+        insns: [
+          0x20, 0x00, 0x20, 0x01, 0x41, 16, 0x6c, 0x6a, 0x22, 0x02,
+          0x41, 16, 0x6a, 0x21, 0x03,
+          0x03, 0x40,
+            0x20, 0x02, 0x41, 0x07, 0x36, 0x02, 0x00,
+            0x20, 0x02, 0x41, 0x04, 0x6a, 0x22, 0x02,
+            0x20, 0x03, 0x49,
+            0x0d, 0x00,
+          0x0b,
+          0x41, 0x00,
+        ],
+      },
+    ],
+  });
+  const full4GiBDec = decodeWasmModule(Uint8Array.from(full4GiBEndWrapMod), { threads: true });
+  assert.equal(full4GiBDec.ok, true);
+  if (full4GiBDec.ok) {
+    const r = verifyWasmThreadsOwnership(full4GiBDec.module, dynPrivSpec, WASM32_THREADS_PROFILE);
+    assert.equal(r.ok, false, "exclusive end pointer wrapping at exact 4 GiB ceiling must fail closed");
+    if (!r.ok) assert.equal(r.code, "ownership-violation");
+  }
+
+  // Positive control: legitimate dynamic pointer-stepping loop (`p = base + tid*16; end = p + 16; loop { store [p]; p += 4; br_if (p <u end) }`)
+  //   on the SAME 3 GiB memory (maxParam = 0xbfff_ffc0, tidSpan = 48, offMax = 16 -> worst = 0xc000_0000 <= 0xffff_ffff: provably non-wrapping!)
+  const safe3GiBLoopMod = buildCustomSharedWasm({
+    types: [{ params: [I32, I32], results: [I32] }],
+    funcTypes: [0],
+    maxPages: 49152, // 3 GiB
+    bodies: [
+      {
+        locals: [{ count: 2, type: I32 }], // local 2 = p, local 3 = end
+        insns: [
+          0x20, 0x00, 0x20, 0x01, 0x41, 16, 0x6c, 0x6a, 0x22, 0x02,
+          0x41, 16, 0x6a, 0x21, 0x03,
+          0x03, 0x40,
+            0x20, 0x02, 0x41, 0x07, 0x36, 0x02, 0x00,
+            0x20, 0x02, 0x41, 0x04, 0x6a, 0x22, 0x02,
+            0x20, 0x03, 0x49,
+            0x0d, 0x00,
+          0x0b,
+          0x41, 0x00,
+        ],
+      },
+    ],
+  });
+  const safe3GiBDec = decodeWasmModule(Uint8Array.from(safe3GiBLoopMod), { threads: true });
+  assert.equal(safe3GiBDec.ok, true);
+  if (safe3GiBDec.ok) {
+    const r = verifyWasmThreadsOwnership(safe3GiBDec.module, dynPrivSpec, WASM32_THREADS_PROFILE);
     assert.equal(r.ok, true, r.ok ? "" : r.message);
   }
 });
