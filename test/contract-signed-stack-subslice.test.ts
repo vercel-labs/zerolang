@@ -254,6 +254,38 @@ test("signed contract parameters initialize as SIntVal and signed returns are ra
   const badArm64 = verifyLeaf(wordsToBytes([0x91001400, 0xd65f03c0]), LEAF_ARM64_PROFILE, null, cArm64Bad);
   assert.equal(badArm64.ok, false);
   assert.equal(badArm64.code, "return-range-violation");
+
+  // Negative: wide 64-bit signed param initialized as `top` must NOT satisfy a narrow signed return [-1, 1]
+  const cWideSignedToNarrow = x64Contract(
+    [{ reg: "rdi", name: "x", kind: "int", width: 64, signed: true, min: -9007199254740991, max: 9007199254740991 }],
+    [{ reg: "rax", name: "y", kind: "int", width: 64, signed: true, min: -1, max: 1 }],
+  );
+  // mov rax, rdi; ret -> rax is `top`, must fail closed with `return-value`
+  const badWideTop = verifyLeaf(bytesOf("48 89 f8 c3"), LEAF_PROFILE, null, cWideSignedToNarrow);
+  assert.equal(badWideTop.ok, false);
+  assert.equal(badWideTop.code, "return-value");
+
+  // Positive: same wide signed param returning a proven signed constant (`mov rax, -1; ret`) verifies
+  const okWideConst = verifyLeaf(bytesOf("48 c7 c0 ff ff ff ff c3"), LEAF_PROFILE, null, cWideSignedToNarrow);
+  assert.equal(okWideConst.ok, true, okWideConst.code + ": " + okWideConst.message);
+
+  // Negative: 8-bit signed param initialized as `top` must NOT satisfy a narrow signed return [-1, 1]
+  const cI8SignedToNarrow = x64Contract(
+    [{ reg: "rdi", name: "x", kind: "int", width: 8, signed: true, min: -128, max: 127 }],
+    [{ reg: "rax", name: "y", kind: "int", width: 64, signed: true, min: -1, max: 1 }],
+  );
+  const badI8Top = verifyLeaf(bytesOf("48 89 f8 c3"), LEAF_PROFILE, null, cI8SignedToNarrow);
+  assert.equal(badI8Top.ok, false);
+  assert.equal(badI8Top.code, "return-value");
+
+  // Negative: 32-bit signed param read at 64-bit (`mov rax, rdi` -> `top`) must NOT satisfy narrow signed return [-1, 1]
+  const cI32WideReadToNarrow = x64Contract(
+    [{ reg: "rdi", name: "x", kind: "int", width: 32, signed: true, min: -100, max: 100 }],
+    [{ reg: "rax", name: "y", kind: "int", width: 64, signed: true, min: -1, max: 1 }],
+  );
+  const badI32WideRead = verifyLeaf(bytesOf("48 89 f8 c3"), LEAF_PROFILE, null, cI32WideReadToNarrow);
+  assert.equal(badI32WideRead.ok, false);
+  assert.equal(badI32WideRead.code, "return-value");
 });
 
 // ============================================================================

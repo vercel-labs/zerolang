@@ -240,6 +240,21 @@ export function classifyLlvmArm64Mnemonic(mnemonic: string, operands: string): s
   if (m === "mul" || m === "smull") return hasVec ? "neon_arith" : "imul";
   if (m === "umull") return hasVec ? "neon_arith" : "mul";
 
+  if (
+    m === "crc32b" || m === "crc32h" || m === "crc32w" || m === "crc32x" ||
+    m === "crc32cb" || m === "crc32ch" || m === "crc32cw" || m === "crc32cx"
+  ) {
+    return "crc32";
+  }
+  if (
+    m === "aese" || m === "aesd" || m === "aesmc" || m === "aesimc" ||
+    m === "pmull" || m === "pmull2" ||
+    m === "sha1c" || m === "sha1p" || m === "sha1m" || m === "sha1h" || m === "sha1su0" || m === "sha1su1" ||
+    m === "sha256h" || m === "sha256h2" || m === "sha256su0" || m === "sha256su1"
+  ) {
+    return "neon_crypto";
+  }
+
   if (m === "adds" || m === "subs" || m === "ands" || m === "bics" || m === "eon") return "alu";
   if (m === "adc" || m === "adcs" || m === "sbc" || m === "sbcs" || m === "ngc" || m === "ngcs") return "alu_carry";
   if (m === "cmp" || m === "cmn" || m === "ccmp" || m === "ccmn") return "cmp";

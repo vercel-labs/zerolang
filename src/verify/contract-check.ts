@@ -985,6 +985,16 @@ function resolveParamReg(
   return null;
 }
 
+function hasSignedParam(contract: RoutineContract): boolean {
+  for (let i = 0; i < contract.abi.params.length; i++) {
+    const param = contract.abi.params[i]!;
+    if (param.kind === "int" && param.min < 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Checks one declared return at a `ret`. An integer return with a non-negative range must
  * sit inside it, a pointer return inside the declared region and span, and an alias
@@ -1030,9 +1040,12 @@ export function checkReturnValue(
   }
   if (value.tag === "top") {
     // A signed return that allows negative values (e.g. -1 / -EINVAL error sentinels or
-    // unsigned-domain `sub eax, ecx` differences) may produce `top` when there is no
-    // `max_param` upper bound to prove. Any `max_param` postcondition must fail closed.
-    if (ret.kind === "int" && ret.min < 0 && ret.max_param === undefined) {
+    // unsigned-domain `sub eax, ecx` differences) stays lenient for unsigned-input contracts
+    // when there is no `max_param` upper bound to prove. Any `max_param` postcondition, or
+    // any contract declaring a signed (`min < 0`) parameter (which may enter as `top` when
+    // wide or sub-32-bit, or drop to `top` on an unchecked operation), must fail closed so an
+    // untracked signed input can never satisfy a narrower signed return contract.
+    if (ret.kind === "int" && ret.min < 0 && ret.max_param === undefined && !hasSignedParam(contract)) {
       return null;
     }
     // An unknown 64-bit value only satisfies a full unsigned 64-bit return with no

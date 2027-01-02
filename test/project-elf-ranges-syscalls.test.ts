@@ -174,8 +174,8 @@ test("negative controls: project-range and project-syscalls fail closed on overl
     assert.equal(clr.status, 0, clr.stdout + clr.stderr);
     assert.deepEqual((JSON.parse(clr.stdout) as { allowed_syscalls: string[] }).allowed_syscalls, []);
 
-    // 5. Oversized --allow-syscalls list (> 128 entries) fails closed with exit 2
-    const huge = new Array<string>(130).fill("exit_group").join(",");
+    // 5. Oversized --allow-syscalls list (> 256 entries) fails closed with exit 2
+    const huge = new Array<string>(258).fill("exit_group").join(",");
     assert.equal(runCli(["project-syscalls", "--project", projDir, "--allow-syscalls", huge]).status, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
