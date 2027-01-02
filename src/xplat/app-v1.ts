@@ -14,6 +14,8 @@ import { createHash } from "node:crypto";
 import {
   HOST_ABI_SLOTS,
   HOST_ACTIVE_SLOT_COUNT,
+  HOST_ERRNO,
+  HOST_MAX_PATH_BYTES,
   slotOffset,
   type HostSlotSpec,
   type ResolvedHostSlotsResult,
@@ -21,13 +23,26 @@ import {
 import {
   GPU_V1_PROFILE_ID,
   GPU_V1_SLOT_END,
+  GPU_V1_SLOT_START,
   HOST_GPU_V1_SLOTS,
 } from "./gpu-v1.ts";
 
 export const APP_V1_PROFILE_ID = "host-abi-app-v1-draft";
 export const APP_V1_SLOT_START = 33;
-export const APP_V1_SLOT_COUNT = 14;
-export const APP_V1_SLOT_END = APP_V1_SLOT_START + APP_V1_SLOT_COUNT; // 47 (exclusive)
+export const APP_V1_SLOT_COUNT = 15;
+/** Exclusive end of the contiguous `33..46` GUI/audio/dialog slot block (`47..50` belong to `gpu-v1`). */
+export const APP_V1_SLOT_END = 47;
+/** Dedicated read-only file mapping slot in `host-abi-app-v1` (offset `-0x340`, `<= 4` args). */
+export const APP_V1_MMAP_SLOT = 51;
+/** Exclusive upper bound across all active `app-v1` (and `gpu-v1`) slots (`0..51`); `52..63` remain trap slots. */
+export const APP_V1_MAX_SLOT_END = 52;
+/** Maximum concurrently open file handles permitted for an app (prevents OS fd exhaustion). */
+export const HOST_APP_MAX_OPEN_FILES = 64;
+/** `host_mmap_ro` flags (reserved; must be `0`). */
+export const HOST_APP_MMAP_FLAGS = {
+  NONE: 0,
+  ALL_MASK: 0,
+} as const;
 
 /** Runtime-observed flags carried in `HostContext +4` (no redundant profile bit). */
 export const HOST_CTX_FLAGS = {
@@ -389,6 +404,22 @@ export const HOST_APP_V1_SLOTS: readonly HostSlotSpec[] = [
     allocEffect: "none",
     implementingPr: "PR 3",
   },
+  {
+    index: APP_V1_MMAP_SLOT,
+    name: "host_mmap_ro",
+    tier: "fs",
+    offset: slotOffset(APP_V1_MMAP_SLOT),
+    args: [
+      { name: "h", kind: "u32", lenArgIndex: -1, fixedBytes: 0 },
+      { name: "off", kind: "u64", lenArgIndex: -1, fixedBytes: 0 },
+      { name: "len", kind: "u64", lenArgIndex: -1, fixedBytes: 0 },
+      { name: "flags", kind: "u32", lenArgIndex: -1, fixedBytes: 0 },
+    ],
+    returnKind: "ptr_or_errno",
+    noreturn: false,
+    allocEffect: "alloc_ro",
+    implementingPr: "app-asset-files",
+  },
 ];
 
 const APP_V1_SLOT_BY_NAME = new Map<string, HostSlotSpec>();
@@ -433,6 +464,115 @@ export function appV1SlotByIndex(index: number): HostSlotSpec | null {
 
 export function appV1SlotByName(name: string): HostSlotSpec | null {
   return APP_V1_SLOT_BY_NAME.get(name) ?? null;
+}
+
+export function gpuV1SlotByIndex(index: number): HostSlotSpec | null {
+  return GPU_V1_SLOT_BY_INDEX.get(index) ?? null;
+}
+
+export type ValidatedAppAssetPath =
+  | { readonly ok: true; readonly path: string; readonly segments: readonly string[] }
+  | { readonly ok: false; readonly errno: number; readonly message: string };
+
+const WIN_RESERVED_DEVICE_NAMES: ReadonlySet<string> = new Set([
+  "CON", "PRN", "AUX", "NUL",
+  "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+  "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+]);
+
+function isStrictUtf8(bytes: Uint8Array): boolean {
+  let i = 0;
+  while (i < bytes.length) {
+    const b0 = bytes[i]!;
+    if (b0 < 0x80) {
+      i += 1;
+    } else if (b0 >= 0xc2 && b0 <= 0xdf) {
+      if (i + 1 >= bytes.length) return false;
+      const b1 = bytes[i + 1]!;
+      if ((b1 & 0xc0) !== 0x80) return false;
+      i += 2;
+    } else if (b0 >= 0xe0 && b0 <= 0xef) {
+      if (i + 2 >= bytes.length) return false;
+      const b1 = bytes[i + 1]!;
+      const b2 = bytes[i + 2]!;
+      if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80) return false;
+      if (b0 === 0xe0 && b1 < 0xa0) return false; // overlong
+      if (b0 === 0xed && b1 >= 0xa0) return false; // UTF-16 surrogates
+      i += 3;
+    } else if (b0 >= 0xf0 && b0 <= 0xf4) {
+      if (i + 3 >= bytes.length) return false;
+      const b1 = bytes[i + 1]!;
+      const b2 = bytes[i + 2]!;
+      const b3 = bytes[i + 3]!;
+      if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80 || (b3 & 0xc0) !== 0x80) return false;
+      if (b0 === 0xf0 && b1 < 0x90) return false; // overlong
+      if (b0 === 0xf4 && b1 >= 0x90) return false; // > U+10FFFF
+      i += 4;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Validates a portable app-bundle relative asset path fail-closed.
+ * Enforces identical confinement rules across Linux, macOS, Windows, and Headless Replay v2:
+ *  - non-empty, `<= 240` bytes (`-ENAMETOOLONG` above 240, `-EINVAL` on empty)
+ *  - strict UTF-8 with zero embedded NUL or ASCII control bytes
+ *  - strictly relative POSIX path: forbids leading `/` (`-EACCES`), `\` (`-EACCES`), `:` (`-EACCES`),
+ *    `..` segments (`-EACCES`), `.` / empty / trailing `/` segments (`-EINVAL`), and Windows
+ *    reserved device names or trailing dot/space (`-EINVAL`)
+ */
+export function validateAppAssetRelativePath(raw: Uint8Array | string): ValidatedAppAssetPath {
+  const bytes = typeof raw === "string" ? new TextEncoder().encode(raw) : raw;
+  if (bytes.length === 0) {
+    return { ok: false, errno: HOST_ERRNO.EINVAL, message: "asset path must be non-empty" };
+  }
+  if (bytes.length > HOST_MAX_PATH_BYTES) {
+    return { ok: false, errno: HOST_ERRNO.ENAMETOOLONG, message: "asset path exceeds 240 bytes" };
+  }
+  if (bytes[0] === 0x2f) {
+    return { ok: false, errno: HOST_ERRNO.EACCES, message: "absolute asset path is forbidden" };
+  }
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i]!;
+    if (b === 0x00 || b < 0x20 || b === 0x7f) {
+      return { ok: false, errno: HOST_ERRNO.EINVAL, message: "asset path contains NUL or control byte" };
+    }
+    if (b === 0x5c || b === 0x3a) {
+      return { ok: false, errno: HOST_ERRNO.EACCES, message: "asset path contains forbidden separator or drive/stream character" };
+    }
+  }
+  if (!isStrictUtf8(bytes)) {
+    return { ok: false, errno: HOST_ERRNO.EINVAL, message: "asset path is not valid UTF-8" };
+  }
+  const path = new TextDecoder("utf-8").decode(bytes);
+  if (path.endsWith("/")) {
+    return { ok: false, errno: HOST_ERRNO.EINVAL, message: "asset path must not end with '/'" };
+  }
+  const segments = path.split("/");
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]!;
+    if (seg.length === 0) {
+      return { ok: false, errno: HOST_ERRNO.EINVAL, message: "asset path contains empty segment" };
+    }
+    if (seg === "..") {
+      return { ok: false, errno: HOST_ERRNO.EACCES, message: "parent traversal ('..') is forbidden" };
+    }
+    if (seg === ".") {
+      return { ok: false, errno: HOST_ERRNO.EINVAL, message: "dot segment ('.') is forbidden" };
+    }
+    if (seg.endsWith(".") || seg.endsWith(" ")) {
+      return { ok: false, errno: HOST_ERRNO.EINVAL, message: "segment must not end with '.' or space" };
+    }
+    const dotIdx = seg.indexOf(".");
+    const stem = (dotIdx >= 0 ? seg.slice(0, dotIdx) : seg).toUpperCase();
+    if (WIN_RESERVED_DEVICE_NAMES.has(stem)) {
+      return { ok: false, errno: HOST_ERRNO.EINVAL, message: `reserved device segment '${seg}' is forbidden` };
+    }
+  }
+  return { ok: true, path, segments };
 }
 
 /**
@@ -541,8 +681,27 @@ export function resolveHostSlotsWithProfiles(
   };
 }
 
-/** Active slot ceiling given opted-in profiles (`33` base v1, `47` `app-v1`, `51` `app-v1`+`gpu-v1`). */
+/** Active slot ceiling given opted-in profiles (`33` base v1, `52` `app-v1` / `app-v1`+`gpu-v1`). */
 export function activeSlotCountForProfiles(activeProfiles?: readonly string[]): number {
-  if (hasAppV1Profile(activeProfiles) && hasGpuV1Profile(activeProfiles)) return GPU_V1_SLOT_END;
-  return hasAppV1Profile(activeProfiles) ? APP_V1_SLOT_END : HOST_ACTIVE_SLOT_COUNT;
+  if (hasAppV1Profile(activeProfiles) && hasGpuV1Profile(activeProfiles)) return APP_V1_MAX_SLOT_END;
+  return hasAppV1Profile(activeProfiles) ? APP_V1_MAX_SLOT_END : HOST_ACTIVE_SLOT_COUNT;
+}
+
+/**
+ * Exact active-slot membership predicate given opted-in profiles:
+ *  - base `host-abi-v1`: `0..32`
+ *  - `host-abi-app-v1`: `0..46` and `51` (`host_mmap_ro`); `47..50` remain reserved without `gpu-v1`
+ *  - `host-abi-app-v1` + `host-abi-gpu-v1`: `0..51`; `52..63` remain trap slots
+ */
+export function isActiveSlotForProfiles(slotIndex: number, activeProfiles?: readonly string[]): boolean {
+  if (!Number.isInteger(slotIndex) || slotIndex < 0) return false;
+  if (slotIndex < HOST_ACTIVE_SLOT_COUNT) return true;
+  const allowAppV1 = hasAppV1Profile(activeProfiles);
+  if (!allowAppV1) return false;
+  if (slotIndex >= APP_V1_SLOT_START && slotIndex < APP_V1_SLOT_END) return true;
+  if (slotIndex === APP_V1_MMAP_SLOT) return true;
+  if (hasGpuV1Profile(activeProfiles) && slotIndex >= GPU_V1_SLOT_START && slotIndex < GPU_V1_SLOT_END) {
+    return true;
+  }
+  return false;
 }

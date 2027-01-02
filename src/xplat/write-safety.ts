@@ -73,6 +73,7 @@ export type MemoryRegion =
   | "context"
   | "rodata"
   | "alloc"
+  | "alloc_ro"
   | "argv_table"
   | "argv_str";
 
@@ -100,7 +101,7 @@ export type AbsVal =
   | { readonly kind: "const"; readonly value: number }
   | { readonly kind: "interval"; readonly lo: number; readonly hi: number }
   | { readonly kind: "ptr"; readonly region: MemoryRegion; readonly lo: number; readonly hi: number; readonly allocId: number }
-  | { readonly kind: "alloc_result"; readonly allocId: number; readonly minSize: number }
+  | { readonly kind: "alloc_result"; readonly allocId: number; readonly minSize: number; readonly readOnly?: boolean }
   | { readonly kind: "cstr_bound"; readonly strId: number }
   | { readonly kind: "cstr_lt"; readonly strId: number }
   | { readonly kind: "cstr_byte"; readonly strId: number; readonly idxReg: string }
@@ -283,7 +284,7 @@ function valEquals(a: AbsVal, b: AbsVal): boolean {
     return a.region === b.region && a.lo === b.lo && a.hi === b.hi && a.allocId === b.allocId;
   }
   if (a.kind === "alloc_result" && b.kind === "alloc_result") {
-    return a.allocId === b.allocId && a.minSize === b.minSize;
+    return a.allocId === b.allocId && a.minSize === b.minSize && (a.readOnly === true) === (b.readOnly === true);
   }
   if ((a.kind === "cstr_bound" && b.kind === "cstr_bound") || (a.kind === "cstr_lt" && b.kind === "cstr_lt")) {
     return a.strId === b.strId;
@@ -370,8 +371,18 @@ function joinVal(a: AbsVal, b: AbsVal): AbsVal {
       allocId: a.allocId,
     };
   }
-  if (a.kind === "alloc_result" && b.kind === "alloc_result" && a.allocId === b.allocId) {
-    return { kind: "alloc_result", allocId: a.allocId, minSize: Math.min(a.minSize, b.minSize) };
+  if (
+    a.kind === "alloc_result" &&
+    b.kind === "alloc_result" &&
+    a.allocId === b.allocId &&
+    (a.readOnly === true) === (b.readOnly === true)
+  ) {
+    return {
+      kind: "alloc_result",
+      allocId: a.allocId,
+      minSize: Math.min(a.minSize, b.minSize),
+      ...(a.readOnly === true ? { readOnly: true } : {}),
+    };
   }
   return VAL_TOP;
 }
@@ -515,7 +526,12 @@ function isSubVal(sub: AbsVal, sup: AbsVal): boolean {
   if (sub.kind === "ptr" && sup.kind === "ptr" && sub.region === sup.region && sub.allocId === sup.allocId) {
     return sub.lo >= sup.lo && sub.hi <= sup.hi;
   }
-  if (sub.kind === "alloc_result" && sup.kind === "alloc_result" && sub.allocId === sup.allocId) {
+  if (
+    sub.kind === "alloc_result" &&
+    sup.kind === "alloc_result" &&
+    sub.allocId === sup.allocId &&
+    (sub.readOnly === true) === (sup.readOnly === true)
+  ) {
     return sub.minSize >= sup.minSize;
   }
   if (
@@ -1203,7 +1219,7 @@ function checkReadableRange(
     return { ok: true };
   }
 
-  if (addr.region === "alloc") {
+  if (addr.region === "alloc" || addr.region === "alloc_ro") {
     const allocSize = liveAllocs.get(addr.allocId);
     if (allocSize === undefined) {
       return { ok: false, reason: `read through freed or non-live allocation id=${String(addr.allocId)}` };
@@ -1211,7 +1227,7 @@ function checkReadableRange(
     if (addr.lo < 0 || addr.hi + byteWidth > allocSize) {
       return {
         ok: false,
-        reason: `alloc(${String(addr.allocId)}) read [${String(addr.lo)}, ${String(addr.hi + byteWidth)}) exceeds proved allocation size [0, ${String(allocSize)})`,
+        reason: `${addr.region}(${String(addr.allocId)}) read [${String(addr.lo)}, ${String(addr.hi + byteWidth)}) exceeds proved allocation size [0, ${String(allocSize)})`,
       };
     }
     return { ok: true };
@@ -1436,7 +1452,7 @@ function ptrRangesProvablyDisjoint(
 ): boolean {
   if (a.kind !== "ptr" || b.kind !== "ptr") return false;
   if (a.region !== b.region) return true;
-  if (a.region === "alloc" && a.allocId !== b.allocId) return true;
+  if ((a.region === "alloc" || a.region === "alloc_ro") && a.allocId !== b.allocId) return true;
   if (a.region === "caller_stack" && a.allocId !== b.allocId) return false;
   if (!Number.isFinite(a.lo) || !Number.isFinite(a.hi) || !Number.isFinite(b.lo) || !Number.isFinite(b.hi)) {
     return false;
@@ -1583,14 +1599,20 @@ function refineOnBranch(state: WsState, cond: string | null, taken: boolean): Ws
     return state;
   }
 
-  // Refine unchecked `alloc_result` into a live `Ptr("alloc", 0, 0, id)` on non-negative (`>= 0`) branches.
+  // Refine unchecked `alloc_result` into a live `Ptr("alloc" | "alloc_ro", 0, 0, id)` on non-negative (`>= 0`) branches.
   if (cur.kind === "alloc_result") {
     if (
       (fact.isTestSelf && (eff === "ns" || eff === "pl" || eff === "ge" || eff === "g" || eff === "gt")) ||
       (fact.rhsConst === 0 && (eff === "ge" || eff === "g" || eff === "gt" || eff === "ns" || eff === "pl"))
     ) {
       const next = cloneState(state);
-      next.regs.set(fact.reg, { kind: "ptr", region: "alloc", lo: 0, hi: 0, allocId: cur.allocId });
+      next.regs.set(fact.reg, {
+        kind: "ptr",
+        region: cur.readOnly === true ? "alloc_ro" : "alloc",
+        lo: 0,
+        hi: 0,
+        allocId: cur.allocId,
+      });
       return next;
     }
     return state;
@@ -1760,12 +1782,12 @@ function applyArm64Src2Modifier(val: AbsVal, insn: DecodedInsn): AbsVal {
 function scrubFreedAlloc(state: WsState, allocId: number): void {
   state.liveAllocs.delete(allocId);
   for (const [k, v] of state.regs) {
-    if ((v.kind === "ptr" && v.region === "alloc" && v.allocId === allocId) || (v.kind === "alloc_result" && v.allocId === allocId)) {
+    if ((v.kind === "ptr" && (v.region === "alloc" || v.region === "alloc_ro") && v.allocId === allocId) || (v.kind === "alloc_result" && v.allocId === allocId)) {
       state.regs.set(k, VAL_UNDEF);
     }
   }
   for (const [k, v] of state.stackVals) {
-    if ((v.kind === "ptr" && v.region === "alloc" && v.allocId === allocId) || (v.kind === "alloc_result" && v.allocId === allocId)) {
+    if ((v.kind === "ptr" && (v.region === "alloc" || v.region === "alloc_ro") && v.allocId === allocId) || (v.kind === "alloc_result" && v.allocId === allocId)) {
       state.stackVals.set(k, VAL_UNDEF);
     }
   }
@@ -2456,14 +2478,14 @@ function absValToStringRegionBound(
       regionEndHi: XPLAT_112K_LAYOUT.scratchBytes,
     };
   }
-  if (val.region === "alloc") {
+  if (val.region === "alloc" || val.region === "alloc_ro") {
     const allocSize = state.liveAllocs.get(val.allocId);
     return {
-      regionName: `alloc(${String(val.allocId)})`,
+      regionName: `${val.region}(${String(val.allocId)})`,
       live: allocSize !== undefined,
       nullable: false,
       readable: true,
-      writable: true,
+      writable: val.region === "alloc",
       offLo: val.lo,
       offHi: val.hi,
       regionLo: 0,
@@ -3223,10 +3245,11 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             }
           }
 
-          // Handle `host_mem_alloc` (slot 4), `host_mem_free` (slot 5), and bounded byte-count returns.
+          // Handle `host_mem_alloc` (slot 4), `host_mmap_ro` (slot 51), `host_mem_free` (slot 5), and bounded byte-count returns.
           let hostRetVal: AbsVal = VAL_TOP;
-          if (spec.allocEffect === "alloc") {
-            const lenVal = getReg(state, isa, argRegs[0]!, curDepth);
+          if (spec.allocEffect === "alloc" || spec.allocEffect === "alloc_ro") {
+            const lenArgIdx = spec.allocEffect === "alloc_ro" ? 2 : 0;
+            const lenVal = getReg(state, isa, argRegs[lenArgIdx]!, curDepth);
             const lb = valBounds(lenVal);
             if (lb !== null && lb.lo > 0 && Number.isFinite(lb.lo)) {
               let id = allocIdByCallOffset.get(insn.offset);
@@ -3236,14 +3259,22 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                 allocIdByCallOffset.set(insn.offset, id);
               }
               next.liveAllocs.set(id, lb.lo);
-              hostRetVal = { kind: "alloc_result", allocId: id, minSize: lb.lo };
+              hostRetVal = {
+                kind: "alloc_result",
+                allocId: id,
+                minSize: lb.lo,
+                ...(spec.allocEffect === "alloc_ro" ? { readOnly: true } : {}),
+              };
             }
           } else if (spec.allocEffect === "free") {
             const ptrVal = getReg(state, isa, argRegs[0]!, curDepth);
             const freeLenVal = getReg(state, isa, argRegs[1]!, curDepth);
             const freeLenBounds = valBounds(freeLenVal);
             const allocSize =
-              ptrVal.kind === "ptr" && ptrVal.region === "alloc" && ptrVal.lo === 0 && ptrVal.hi === 0
+              ptrVal.kind === "ptr" &&
+              (ptrVal.region === "alloc" || ptrVal.region === "alloc_ro") &&
+              ptrVal.lo === 0 &&
+              ptrVal.hi === 0
                 ? state.liveAllocs.get(ptrVal.allocId)
                 : undefined;
             const lenSafe =
@@ -3659,7 +3690,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
               const argVal = getReg(state, isa, pReg, curDepth);
               if (
                 argVal.kind === "ptr" &&
-                argVal.region === "alloc" &&
+                (argVal.region === "alloc" || argVal.region === "alloc_ro") &&
                 argVal.lo === 0 &&
                 argVal.hi === 0 &&
                 argVal.allocId >= 0 &&

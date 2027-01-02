@@ -452,17 +452,17 @@ test("host-abi-gpu-v1 (slots 47..50) wires end-to-end through profile resolution
   assert.equal(badNoGpu.ok, false);
   if (!badNoGpu.ok) assert.equal(badNoGpu.code, "app-payload-reserved-slot");
 
-  // Negative: slot 51 is ALWAYS forbidden even WITH enableGpuV1!
-  const badSlot51 = packAppPayloadV1({
+  // Negative: slot 52 is ALWAYS forbidden even WITH enableGpuV1 (slot 51 is host_mmap_ro)!
+  const badSlot52 = packAppPayloadV1({
     isa: "aarch64",
     coreBytes: gpuCoreBytes,
     rodataBytes: Array.from(oceanStream),
-    allowedSlotIndices: [...gpuSlotIndices, 51],
+    allowedSlotIndices: [...gpuSlotIndices, 52],
     enableGpuV1: true,
     strictReadSafety: true,
   });
-  assert.equal(badSlot51.ok, false);
-  if (!badSlot51.ok) assert.equal(badSlot51.code, "app-payload-reserved-slot");
+  assert.equal(badSlot52.ok, false);
+  if (!badSlot52.ok) assert.equal(badSlot52.code, "app-payload-reserved-slot");
 
   // Positive: packAppPayloadV1 + verifyAppPayloadV1ForIsa with enableGpuV1 + strictReadSafety!
   const packed = packAppPayloadV1({

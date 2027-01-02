@@ -146,12 +146,16 @@ export {
 } from "./receipt.ts";
 
 export {
+  APP_V1_MAX_SLOT_END,
+  APP_V1_MMAP_SLOT,
   APP_V1_PROFILE_ID,
   APP_V1_SEMANTICS_REV,
   APP_V1_SLOT_COUNT,
   APP_V1_SLOT_END,
   APP_V1_SLOT_START,
   HOST_APP_INFO_LAYOUT,
+  HOST_APP_MAX_OPEN_FILES,
+  HOST_APP_MMAP_FLAGS,
   HOST_APP_SUB_OP_NAMES,
   HOST_APP_V1_SLOTS,
   HOST_APP_WIRE_SIZES,
@@ -173,9 +177,13 @@ export {
   appV1SlotByIndex,
   appV1SlotByName,
   computeAppV1ExtensionDigest,
+  gpuV1SlotByIndex,
   hasAppV1Profile,
   hasGpuV1Profile,
+  isActiveSlotForProfiles,
   resolveHostSlotsWithProfiles,
+  validateAppAssetRelativePath,
+  type ValidatedAppAssetPath,
 } from "./app-v1.ts";
 
 export {

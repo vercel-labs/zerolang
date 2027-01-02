@@ -39,9 +39,11 @@ import {
 } from "../arm64/emu/state.ts";
 
 import {
+  APP_V1_MMAP_SLOT,
   APP_V1_PROFILE_ID,
   APP_V1_SEMANTICS_REV,
   HOST_APP_INFO_LAYOUT,
+  HOST_APP_MAX_OPEN_FILES,
   HOST_APP_SUB_OP_NAMES,
   HOST_APP_WIRE_SIZES,
   HOST_AUDIO_FMT,
@@ -59,6 +61,7 @@ import {
   XPLAT_GUI_V1_LAYOUT,
   computeAppV1ExtensionDigest,
   resolveHostSlotsWithProfiles,
+  validateAppAssetRelativePath,
 } from "./app-v1.ts";
 import {
   GPU_ERR,
@@ -74,8 +77,12 @@ import {
   HOST_CONTEXT_LAYOUT,
   HOST_ERRNO,
   HOST_HANDLE_TABLE_CAPACITY,
+  HOST_MAX_PATH_BYTES,
+  HOST_OPEN_FLAGS,
+  HOST_SEEK_WHENCE,
   HOST_TABLE_SLOTS,
   computeHostAbiSummaryDigest,
+  isReadOnlyHostOpenFlags,
   nextHandleGeneration,
   packTaggedHandle,
   slotIndexFromOffset,
@@ -118,6 +125,7 @@ const MAX_REFRESH_MHZ = 1_000_000; // 1000 Hz
 const DEFAULT_VBLANK_PERIOD_NS = 16_666_667;
 const MAX_VIRTUAL_NS = 9_000_000_000_000_000; // safely below Number.MAX_SAFE_INTEGER
 const INPUT_QUEUE_CAPACITY = 256;
+const MAX_HEADLESS_ALLOC_CAP = 128;
 const MAX_HEADLESS_ALLOC_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_HEADLESS_OUTPUT_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MAX_TRANSCRIPT_BYTES = 8 * 1024 * 1024;
@@ -151,6 +159,8 @@ export type HeadlessAppRunOptions = {
   readonly nullAudioSink?: boolean;
   readonly scriptedInput?: readonly ScheduledInputEvent[];
   readonly dialogFixture?: HeadlessDialogFixture;
+  /** Read-only app-bundle asset files keyed by canonical relative POSIX path (e.g. `"assets/logo.bin"`). */
+  readonly assetFiles?: Readonly<Record<string, Uint8Array>>;
   readonly maxSteps?: number;
   readonly maxTranscriptEntries?: number;
   /** Single shared total byte budget across all captured stdout, stderr, and dialog writes (default 8 MiB). */
@@ -313,6 +323,17 @@ function readU64FromCpu(cpu: Arm64Cpu, reg: number): number {
   return hi * 0x1_0000_0000 + lo;
 }
 
+function readI64FromCpu(cpu: Arm64Cpu, reg: number): number {
+  const lo = cpu.getRegLo(reg, false) >>> 0;
+  const hi = cpu.getRegHi(reg, false) >>> 0;
+  if ((hi & 0x80000000) === 0) {
+    return hi * 0x1_0000_0000 + lo;
+  }
+  const invLo = (~lo) >>> 0;
+  const invHi = (~hi) >>> 0;
+  return -(invHi * 0x1_0000_0000 + invLo + 1);
+}
+
 function alignUp(v: number, align: number): number {
   return Math.ceil(v / align) * align;
 }
@@ -375,8 +396,9 @@ type HeadlessHandleSlot = {
   retired: boolean;
   gen: number;
   kind: AppHandleKind;
-  // File fields (dialog open/save)
+  // File fields (dialog open/save and bundle assets)
   fileData: number[];
+  fileBytes: Uint8Array | null;
   fileOffset: number;
   fileReadable: boolean;
   fileWritable: boolean;
@@ -500,6 +522,41 @@ function runHeadlessAppInternal(
   const fpMode = opts.fpMode ?? "ftz-daz";
   const allowedSubOps = Array.from(new Set(opts.allowedSubOps ?? [])).sort();
   const allowedSubOpSet = new Set<string>(allowedSubOps);
+
+  const assetFileMap = new Map<string, Uint8Array>();
+  const assetDirSet = new Set<string>();
+  if (opts.assetFiles !== undefined) {
+    const keys = Object.keys(opts.assetFiles);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i]!;
+      const pv = validateAppAssetRelativePath(k);
+      if (!pv.ok) {
+        return {
+          ok: false,
+          code: "app-invalid-option",
+          offset: 0,
+          message: `assetFiles key '${k}' is invalid: ${pv.message}`,
+        };
+      }
+      const data = opts.assetFiles[k]!;
+      assetFileMap.set(pv.path, data);
+      let dirPrefix = "";
+      for (let si = 0; si + 1 < pv.segments.length; si++) {
+        dirPrefix = si === 0 ? pv.segments[si]! : `${dirPrefix}/${pv.segments[si]!}`;
+        assetDirSet.add(dirPrefix);
+      }
+    }
+    for (const dirPath of assetDirSet) {
+      if (assetFileMap.has(dirPath)) {
+        return {
+          ok: false,
+          code: "app-invalid-option",
+          offset: 0,
+          message: `assetFiles path '${dirPath}' conflicts with a directory prefix`,
+        };
+      }
+    }
+  }
 
   if (opts.allowUnverified !== true) {
     if (minPossibleInsnCount("aarch64", coreBuf.length) > MAX_PORTABLE_CORE_INSNS) {
@@ -809,6 +866,7 @@ function runHeadlessAppInternal(
       gen: i <= 2 ? 0 : 1,
       kind: "stdio",
       fileData: i === 0 && opts.stdin !== undefined ? Array.from(opts.stdin) : [],
+      fileBytes: null,
       fileOffset: 0,
       fileReadable: i === 0,
       fileWritable: i === 1 || i === 2,
@@ -845,13 +903,19 @@ function runHeadlessAppInternal(
     return s;
   };
 
+  let openFileCount = 0;
+
   const allocSlot = (kind: AppHandleKind): { readonly handle: number; readonly slot: HeadlessHandleSlot } | null => {
+    if (kind === "file" && openFileCount >= HOST_APP_MAX_OPEN_FILES) {
+      return null;
+    }
     for (let i = 3; i < HOST_HANDLE_TABLE_CAPACITY; i++) {
       const s = handles[i]!;
       if (!s.active && !s.retired) {
         s.active = true;
         s.kind = kind;
         s.fileData = [];
+        s.fileBytes = null;
         s.fileOffset = 0;
         s.fileReadable = false;
         s.fileWritable = false;
@@ -859,6 +923,7 @@ function runHeadlessAppInternal(
         s.winKeyBitmap = new Uint8Array(32);
         s.winInputQueue = [];
         s.winStickyClose = false;
+        if (kind === "file") openFileCount += 1;
         return { handle: packTaggedHandle(s.gen, i), slot: s };
       }
     }
@@ -866,8 +931,12 @@ function runHeadlessAppInternal(
   };
 
   const retireSlot = (s: HeadlessHandleSlot): void => {
+    if (s.active && s.kind === "file" && openFileCount > 0) {
+      openFileCount -= 1;
+    }
     s.active = false;
     s.fileData = [];
+    s.fileBytes = null;
     s.winInputQueue = [];
     s.gpuBackend = null;
     const ng = nextHandleGeneration(s.gen);
@@ -890,7 +959,14 @@ function runHeadlessAppInternal(
   let gpuSubmits = 0;
   let gpuFramesRendered = 0;
   let gpuShaderBytes = 0;
-  const liveAllocs = new Map<number, number>(); // baseAddr -> mappedBytes
+  type HeadlessAllocRec = {
+    readonly mappedBytes: number;
+    readonly guestLen: number;
+    readonly readOnly: boolean;
+  };
+  const liveAllocs = new Map<number, HeadlessAllocRec>();
+  let totalAllocBytes = 0;
+  const replayHandleAssets = new Map<number, Uint8Array>();
   const stdoutChunks: Uint8Array[] = [];
   const stderrChunks: Uint8Array[] = [];
   let transcriptBytes = 0;
@@ -1040,7 +1116,7 @@ function runHeadlessAppInternal(
       steps += 1;
       const rawArgs: number[] = [];
       for (let a = 0; a < spec.args.length; a++) {
-        rawArgs.push(readU64FromCpu(cpu, a));
+        rawArgs.push(spec.args[a]!.kind === "i64" ? readI64FromCpu(cpu, a) : readU64FromCpu(cpu, a));
       }
 
       // Compute payload_in digest for pixel/PCM/title/desc inputs.
@@ -1065,6 +1141,16 @@ function runHeadlessAppInternal(
           if (wBytes !== null) {
             processedPayloadBytes += wBytes.length;
             payloadIn = { sha256: sha256Prefixed(wBytes), bytes: wBytes.length };
+          }
+        }
+      } else if (slotIdx === 12) {
+        // host_open(path, plen, flags, mode): hash pointed-to relative asset path bytes for strict replay.
+        const pathPtr = rawArgs[0]!;
+        const pathLen = rawArgs[1]!;
+        if (Number.isSafeInteger(pathLen) && pathLen > 0 && pathLen <= HOST_MAX_PATH_BYTES) {
+          const pBytes = Number.isSafeInteger(pathPtr) ? mem.readGuestBytes(pathPtr, pathLen, HOST_MAX_PATH_BYTES) : null;
+          if (pBytes !== null) {
+            payloadIn = { sha256: sha256Prefixed(pBytes), bytes: pBytes.length };
           }
         }
       } else if (slotIdx === 36) {
@@ -1205,28 +1291,104 @@ function runHeadlessAppInternal(
             result % EMU_PAGE_SIZE !== 0 ||
             !Number.isSafeInteger(result + aligned) ||
             result + aligned > REPLAY_ALLOC_MAX_VA ||
+            liveAllocs.size >= MAX_HEADLESS_ALLOC_CAP ||
+            totalAllocBytes + aligned > MAX_HEADLESS_ALLOC_BYTES ||
             !mem.mapFreshPages(result, aligned, PERM_R | PERM_W, true)
           ) {
             outcome = "replay-mismatch";
             detail = `replay host_mem_alloc refused invalid or overlapping range 0x${result.toString(16)} (${String(aligned)} B)`;
             return finalize();
           }
-          liveAllocs.set(result, aligned);
+          liveAllocs.set(result, { mappedBytes: aligned, guestLen: reqLen, readOnly: false });
+          totalAllocBytes += aligned;
         } else if (slotIdx === 5 && result === 0) {
           const ptr = rawArgs[0]!;
           const reqLen = rawArgs[1]!;
-          const mapped = Number.isSafeInteger(ptr) ? liveAllocs.get(ptr) : undefined;
-          const aligned =
-            Number.isSafeInteger(reqLen) && reqLen > 0 && reqLen <= MAX_HEADLESS_ALLOC_BYTES
-              ? alignUp(reqLen, EMU_PAGE_SIZE)
-              : 0;
-          if (mapped === undefined || aligned <= 0 || aligned > mapped) {
+          const allocRec = Number.isSafeInteger(ptr) ? liveAllocs.get(ptr) : undefined;
+          const lenOk =
+            allocRec !== undefined &&
+            Number.isSafeInteger(reqLen) &&
+            reqLen > 0 &&
+            reqLen <= MAX_HEADLESS_ALLOC_BYTES &&
+            (allocRec.readOnly
+              ? reqLen === allocRec.guestLen
+              : alignUp(reqLen, EMU_PAGE_SIZE) <= allocRec.mappedBytes);
+          if (allocRec === undefined || !lenOk) {
             outcome = "replay-mismatch";
             detail = `replay host_mem_free invalid live allocation 0x${ptr.toString(16)}`;
             return finalize();
           }
-          mem.unmapPages(ptr, mapped);
+          mem.unmapPages(ptr, allocRec.mappedBytes);
+          totalAllocBytes -= allocRec.mappedBytes;
           liveAllocs.delete(ptr);
+        } else if (slotIdx === 12 && result >= 0) {
+          const pathPtr = rawArgs[0]!;
+          const pathLen = rawArgs[1]!;
+          const pBytes =
+            Number.isSafeInteger(pathPtr) && Number.isSafeInteger(pathLen) && pathLen > 0 && pathLen <= HOST_MAX_PATH_BYTES
+              ? mem.readGuestBytes(pathPtr, pathLen, HOST_MAX_PATH_BYTES)
+              : null;
+          const pv = pBytes !== null ? validateAppAssetRelativePath(pBytes) : null;
+          const data = pv !== null && pv.ok ? assetFileMap.get(pv.path) : undefined;
+          if (data === undefined) {
+            outcome = "replay-mismatch";
+            detail = `replay host_open asset missing at seq ${String(rec.seq)}`;
+            return finalize();
+          }
+          replayHandleAssets.set(result, data);
+        } else if (slotIdx === 45 && result >= 0) {
+          if (opts.dialogFixture?.openData !== undefined && opts.dialogFixture.openData !== null) {
+            replayHandleAssets.set(result, opts.dialogFixture.openData);
+          }
+        } else if (slotIdx === 3 && result === 0) {
+          replayHandleAssets.delete(rawArgs[0]!);
+        } else if (slotIdx === APP_V1_MMAP_SLOT && result >= 0) {
+          const hArg = rawArgs[0]!;
+          const off = rawArgs[1]!;
+          const reqLen = rawArgs[2]!;
+          const recPayloadOut: PayloadDigestRef | null =
+            rec.payload_out !== undefined ? rec.payload_out : null;
+          const asset = replayHandleAssets.get(hArg);
+          if (
+            asset === undefined ||
+            recPayloadOut === null ||
+            !Number.isSafeInteger(off) ||
+            off < 0 ||
+            !Number.isSafeInteger(reqLen) ||
+            reqLen <= 0 ||
+            reqLen > MAX_HEADLESS_ALLOC_BYTES ||
+            off > asset.length ||
+            reqLen > asset.length - off
+          ) {
+            outcome = "replay-mismatch";
+            detail = `replay host_mmap_ro missing asset or invalid range at seq ${String(rec.seq)}`;
+            return finalize();
+          }
+          const slice = asset.subarray(off, off + reqLen);
+          if (slice.length !== recPayloadOut.bytes || sha256Prefixed(slice) !== recPayloadOut.sha256) {
+            outcome = "replay-mismatch";
+            detail = `replay host_mmap_ro payload digest mismatch at seq ${String(rec.seq)}`;
+            return finalize();
+          }
+          const aligned = alignUp(reqLen, EMU_PAGE_SIZE);
+          if (
+            !Number.isSafeInteger(result) ||
+            result < REPLAY_ALLOC_MIN_VA ||
+            result % EMU_PAGE_SIZE !== 0 ||
+            !Number.isSafeInteger(result + aligned) ||
+            result + aligned > REPLAY_ALLOC_MAX_VA ||
+            liveAllocs.size >= MAX_HEADLESS_ALLOC_CAP ||
+            totalAllocBytes + aligned > MAX_HEADLESS_ALLOC_BYTES ||
+            !mem.mapFreshPages(result, aligned, PERM_R | PERM_W, true)
+          ) {
+            outcome = "replay-mismatch";
+            detail = `replay host_mmap_ro refused invalid or overlapping range 0x${result.toString(16)} (${String(aligned)} B)`;
+            return finalize();
+          }
+          mem.loadBytes(result, slice);
+          mem.protectPages(result, aligned, PERM_R);
+          liveAllocs.set(result, { mappedBytes: aligned, guestLen: reqLen, readOnly: true });
+          totalAllocBytes += aligned;
         }
         if (slotIdx === 36 && payloadIn !== null && result >= 0) presentedDigests.push(payloadIn);
         if (slotIdx === 41 && payloadIn !== null && result >= 0) audioDigests.push(payloadIn);
@@ -1320,8 +1482,12 @@ function runHeadlessAppInternal(
         } else if (!Number.isSafeInteger(bufAddr) || !mem.canWriteRange(bufAddr, len)) {
           result = HOST_ERRNO.EFAULT;
         } else {
-          const avail = Math.min(len, Math.max(0, s.fileData.length - s.fileOffset));
-          const slice = Uint8Array.from(s.fileData.slice(s.fileOffset, s.fileOffset + avail));
+          const totalLen = s.fileBytes !== null ? s.fileBytes.length : s.fileData.length;
+          const avail = Math.min(len, Math.max(0, totalLen - s.fileOffset));
+          const slice =
+            s.fileBytes !== null
+              ? s.fileBytes.subarray(s.fileOffset, s.fileOffset + avail)
+              : Uint8Array.from(s.fileData.slice(s.fileOffset, s.fileOffset + avail));
           if (avail > 0) mem.writeGuestBytes(bufAddr, slice, avail);
           s.fileOffset += avail;
           outHex = bytesToHex(slice);
@@ -1380,27 +1546,37 @@ function runHeadlessAppInternal(
           result = !Number.isSafeInteger(reqLen) || reqLen <= 0 ? HOST_ERRNO.EINVAL : HOST_ERRNO.ENOMEM;
         } else {
           const aligned = alignUp(reqLen, EMU_PAGE_SIZE);
-          const addr = mem.allocAnonymous(aligned, PERM_R | PERM_W);
-          if (addr <= 0) {
+          if (liveAllocs.size >= MAX_HEADLESS_ALLOC_CAP || totalAllocBytes + aligned > MAX_HEADLESS_ALLOC_BYTES) {
             result = HOST_ERRNO.ENOMEM;
           } else {
-            liveAllocs.set(addr, aligned);
-            result = addr;
+            const addr = mem.allocAnonymous(aligned, PERM_R | PERM_W);
+            if (addr <= 0) {
+              result = HOST_ERRNO.ENOMEM;
+            } else {
+              liveAllocs.set(addr, { mappedBytes: aligned, guestLen: reqLen, readOnly: false });
+              totalAllocBytes += aligned;
+              result = addr;
+            }
           }
         }
       } else if (slotIdx === 5) {
         // host_mem_free(ptr, len)
         const ptr = rawArgs[0]!;
         const reqLen = rawArgs[1]!;
-        const mapped = Number.isSafeInteger(ptr) ? liveAllocs.get(ptr) : undefined;
-        const aligned =
-          Number.isSafeInteger(reqLen) && reqLen > 0 && reqLen <= MAX_HEADLESS_ALLOC_BYTES
-            ? alignUp(reqLen, EMU_PAGE_SIZE)
-            : 0;
-        if (mapped === undefined || aligned <= 0 || aligned > mapped) {
+        const allocRec = Number.isSafeInteger(ptr) ? liveAllocs.get(ptr) : undefined;
+        const lenOk =
+          allocRec !== undefined &&
+          Number.isSafeInteger(reqLen) &&
+          reqLen > 0 &&
+          reqLen <= MAX_HEADLESS_ALLOC_BYTES &&
+          (allocRec.readOnly
+            ? reqLen === allocRec.guestLen
+            : alignUp(reqLen, EMU_PAGE_SIZE) <= allocRec.mappedBytes);
+        if (allocRec === undefined || !lenOk) {
           result = HOST_ERRNO.EINVAL;
         } else {
-          mem.unmapPages(ptr, mapped);
+          mem.unmapPages(ptr, allocRec.mappedBytes);
+          totalAllocBytes -= allocRec.mappedBytes;
           liveAllocs.delete(ptr);
           result = 0;
         }
@@ -1414,6 +1590,90 @@ function runHeadlessAppInternal(
         pumpScheduledInputUpTo(virtualNowNs);
         drainAudioUpTo(virtualNowNs);
         result = 0;
+      } else if (slotIdx === 12) {
+        // host_open(path, plen, flags, mode): read-only app-bundle relative asset file open.
+        const pathPtr = rawArgs[0]!;
+        const pathLen = rawArgs[1]!;
+        const flags = rawArgs[2]!;
+        if (!Number.isSafeInteger(pathLen) || pathLen === 0) {
+          result = HOST_ERRNO.EINVAL;
+        } else if (pathLen > HOST_MAX_PATH_BYTES) {
+          result = HOST_ERRNO.ENAMETOOLONG;
+        } else {
+          const pBytes = Number.isSafeInteger(pathPtr) ? mem.readGuestBytes(pathPtr, pathLen, HOST_MAX_PATH_BYTES) : null;
+          if (pBytes === null) {
+            result = HOST_ERRNO.EFAULT;
+          } else if (
+            !Number.isSafeInteger(flags) ||
+            flags < 0 ||
+            flags > 0xffffffff ||
+            (flags & ~HOST_OPEN_FLAGS.ALL_MASK) !== 0 ||
+            (flags & HOST_OPEN_FLAGS.ACCESS_MASK) === 0
+          ) {
+            result = HOST_ERRNO.EINVAL;
+          } else if (!isReadOnlyHostOpenFlags(flags)) {
+            result = HOST_ERRNO.EACCES;
+          } else {
+            const pv = validateAppAssetRelativePath(pBytes);
+            if (!pv.ok) {
+              result = pv.errno;
+            } else {
+              let parentIsFile = false;
+              let prefix = "";
+              for (let si = 0; si + 1 < pv.segments.length; si++) {
+                prefix = si === 0 ? pv.segments[si]! : `${prefix}/${pv.segments[si]!}`;
+                if (assetFileMap.has(prefix)) {
+                  parentIsFile = true;
+                  break;
+                }
+              }
+              if (parentIsFile) {
+                result = HOST_ERRNO.ENOTDIR;
+              } else if (assetDirSet.has(pv.path)) {
+                result = HOST_ERRNO.EISDIR;
+              } else {
+                const assetData = assetFileMap.get(pv.path);
+                if (assetData === undefined) {
+                  result = HOST_ERRNO.ENOENT;
+                } else {
+                  const alloc = allocSlot("file");
+                  if (alloc === null) {
+                    result = HOST_ERRNO.EMFILE;
+                  } else {
+                    alloc.slot.fileBytes = assetData;
+                    alloc.slot.fileOffset = 0;
+                    alloc.slot.fileReadable = true;
+                    alloc.slot.fileWritable = false;
+                    alloc.slot.isDialogSave = false;
+                    result = alloc.handle;
+                  }
+                }
+              }
+            }
+          }
+        }
+      } else if (slotIdx === 25) {
+        // host_seek(h, off, whence) -> new offset or -errno (file handles only; refuses stdio/window/audio/gpu).
+        const s = resolveHandle(rawArgs[0]!);
+        const off = rawArgs[1]!;
+        const whence = rawArgs[2]!;
+        if (s === null || s.kind !== "file") {
+          result = HOST_ERRNO.EBADF;
+        } else if (!Number.isSafeInteger(off)) {
+          result = HOST_ERRNO.EINVAL;
+        } else {
+          const fileLen = s.fileBytes !== null ? s.fileBytes.length : s.fileData.length;
+          let target = -1;
+          if (whence === HOST_SEEK_WHENCE.SET) target = off;
+          else if (whence === HOST_SEEK_WHENCE.CUR) target = s.fileOffset + off;
+          else if (whence === HOST_SEEK_WHENCE.END) target = fileLen + off;
+          if (!Number.isSafeInteger(target) || target < 0) {
+            result = HOST_ERRNO.EINVAL;
+          } else {
+            s.fileOffset = target;
+            result = target;
+          }
+        }
       } else if (slotIdx === 33) {
         // host_win_create(desc, title, title_len)
         const descBytes = mem.readGuestBytes(rawArgs[0]!, HOST_APP_WIRE_SIZES.WIN_DESC, HOST_APP_WIRE_SIZES.WIN_DESC);
@@ -1985,6 +2245,52 @@ function runHeadlessAppInternal(
           if (activeGpuSlot === s) activeGpuSlot = null;
           retireSlot(s);
           result = GPU_ERR.OK;
+        }
+      } else if (slotIdx === APP_V1_MMAP_SLOT) {
+        // host_mmap_ro(h, off, len, flags) -> read-only guest ptr or -errno
+        const s = resolveHandle(rawArgs[0]!);
+        const off = rawArgs[1]!;
+        const reqLen = rawArgs[2]!;
+        const flags = rawArgs[3]!;
+        if (s === null || s.kind !== "file" || !s.fileReadable || s.fileWritable) {
+          result = HOST_ERRNO.EBADF;
+        } else if (!Number.isSafeInteger(flags) || flags !== 0) {
+          result = HOST_ERRNO.EINVAL;
+        } else if (!Number.isSafeInteger(reqLen) || reqLen <= 0) {
+          result = HOST_ERRNO.EINVAL;
+        } else if (reqLen > MAX_HEADLESS_ALLOC_BYTES) {
+          result = HOST_ERRNO.ENOMEM;
+        } else {
+          const fileLen = s.fileBytes !== null ? s.fileBytes.length : s.fileData.length;
+          if (!Number.isSafeInteger(off) || off < 0 || off > fileLen || reqLen > fileLen - off) {
+            result = HOST_ERRNO.EINVAL;
+          } else if (processedPayloadBytes + reqLen > maxPayloadBytes) {
+            outcome = "transcript-cap-exceeded";
+            detail = `host_mmap_ro exceeded maxPayloadBytes (${String(processedPayloadBytes + reqLen)}/${String(maxPayloadBytes)} bytes)`;
+            return finalize();
+          } else {
+            const aligned = alignUp(reqLen, EMU_PAGE_SIZE);
+            if (liveAllocs.size >= MAX_HEADLESS_ALLOC_CAP || totalAllocBytes + aligned > MAX_HEADLESS_ALLOC_BYTES) {
+              result = HOST_ERRNO.ENOMEM;
+            } else {
+              const addr = mem.allocAnonymous(aligned, PERM_R | PERM_W);
+              if (addr <= 0) {
+                result = HOST_ERRNO.ENOMEM;
+              } else {
+                const slice =
+                  s.fileBytes !== null
+                    ? s.fileBytes.subarray(off, off + reqLen)
+                    : Uint8Array.from(s.fileData.slice(off, off + reqLen));
+                mem.loadBytes(addr, slice);
+                mem.protectPages(addr, aligned, PERM_R);
+                processedPayloadBytes += slice.length;
+                payloadOut = { sha256: sha256Prefixed(slice), bytes: slice.length };
+                liveAllocs.set(addr, { mappedBytes: aligned, guestLen: reqLen, readOnly: true });
+                totalAllocBytes += aligned;
+                result = addr;
+              }
+            }
+          }
         }
       } else {
         result = HOST_ERRNO.ENOSYS;

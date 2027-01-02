@@ -1641,7 +1641,7 @@ refused as `cov-empty-target`.
     parameter with alignment `>= state_align` (`8 | 16`) and constant `span_bytes` `>= state_bytes`
     (`16..65536`, multiple of `state_align`), `state_version` must lie in `1..65535`,
     `memory.side_effect_class` cannot be `"pure"`, and `termination.kind` cannot be `"os_blocking"`.
-- Audited OS host runtime templates for opt-in `host-abi-app-v1` (slots `33..46`) and opt-in
+- Audited OS host runtime templates for opt-in `host-abi-app-v1` (slots `33..46` and `51`) and opt-in
   `host-abi-gpu-v1` (slots `47..50`):
   - Native templates live in `native/app-template-linux.c` (`linux-x86_64`, ELF64),
     `native/app-template-win32.c` (`win32-x86_64`, PE32+), and `native/app-template-macos.m`
@@ -1653,6 +1653,40 @@ refused as `cov-empty-target`.
     `host_audio_write` (slot `41`). Lengths `<= 16 MiB` are accepted without clamping; any length
     `> 16 MiB` fails closed with `-EINVAL` (`-22`) before guest-buffer validation (`-EFAULT`) after
     handle validation (`-EBADF`) on `host_read`/`host_write`.
+  - Read-only app-bundle asset file access (`host_open` slot `12`, `host_seek` slot `25`,
+    `host_read` slot `1`, `host_close` slot `3`, `host_mmap_ro` slot `51` at `-0x340`, and
+    `host_mem_free` slot `5`) is implemented identically across all three native templates and
+    Headless Replay v2 (`src/xplat/headless-app.ts` via `assetFiles`):
+    - **Bundle root:** Linux pins `/proc/self/exe`'s parent directory (`O_RDONLY | O_DIRECTORY | O_CLOEXEC`);
+      macOS pins `<App>.app/Contents/Resources` when running from `.../Contents/MacOS/<exe>` and
+      falls back to the executable's directory for standalone images; Windows canonicalizes the
+      executable's directory via `GetFinalPathNameByHandleW`; Headless Replay v2 serves keys from
+      `HeadlessAppRunOptions.assetFiles`.
+    - **Path confinement & read-only flags:** `host_open(path, plen, flags, mode)` accepts only
+      strictly read-only flags (`RDONLY` or `RDONLY | NOFOLLOW`, returning `-EACCES` on write/create
+      flags and `-EINVAL` on unknown bits) and strictly canonical relative UTF-8 POSIX paths
+      (`1..240` bytes, no leading/trailing `/`, no `//`, no `.` or `..` segments, no `\`, no `:`,
+      no NUL/control bytes, and no Windows reserved device names). Native templates refuse symlinks
+      and junctions at every component (step-by-step `openat(..., O_NOFOLLOW)` on Linux/macOS;
+      reparse-point checks + `FILE_FLAG_OPEN_REPARSE_POINT` + post-open `GetFinalPathNameByHandleW`
+      prefix verification on Windows) and admit regular files only (`-EISDIR` for directories,
+      `-EACCES` for symlinks/escapes/special files, `-ENOENT` when absent).
+    - **Bounded handles & read-only mmap (`slot 51`):** Concurrent open file handles are capped at
+      `64` (`-EMFILE`), with non-wrapping handle generation retirement and strict handle-kind
+      separation (`host_write` refuses read-only asset handles with `-EBADF`; `host_seek` refuses
+      stdio/window/audio/gpu handles with `-EBADF`). `host_mmap_ro(h, off, len, flags)` (`flags`
+      must be `0`, `len > 0`, `off + len <= file_size` checked against `fstat`/`GetFileSizeEx` to
+      prevent `SIGBUS`, shared `64 MiB` / `128`-entry ceiling with `host_mem_alloc`) maps
+      `file[off .. off + len)` strictly read-only (`PROT_READ` / `PAGE_READONLY` / `PERM_R`),
+      remains valid after `host_close(h)`, and is released via `host_mem_free(ptr, len)` with exact
+      `len`.
+    - **Verifier-visible buffer bounds:** `verifyWriteSafety` models `host_mmap_ro` with
+      `allocEffect: "alloc_ro"` using the `len` argument (`arg[2]`), refining non-negative returns
+      to a distinct read-only region `alloc_ro(id)` with proved readable span `[0, minLen)` and
+      forbidding stores, `ptr_w` host output buffers, reads past `minLen`, unchecked-errno
+      dereferences, and post-`host_mem_free` use-after-unmap. Without `GPU_V1`, `ZLAPPV1`
+      `slot_mask_hi` admits slots `32..46` and `51` (`0x00087fff`); with `GPU_V1`, it admits
+      `32..51` (`0x000fffff`), keeping `52..63` permanently forbidden.
   - Opt-in additive `ZLGPU2` command streams (`"ZLGPU2\0\0"` header, `src/xplat/gpu-v1.ts` and
     `native/zl-gpu-v1.h`) keep `ZLGPU1` (`"ZLGPU1\0\0"`, opcodes `1..11`, fixed `16,777,216`
     pixel-work budget, and `computeGpuV1ExtensionDigest()`) unchanged while adding opcodes

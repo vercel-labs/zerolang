@@ -79,11 +79,12 @@ test("host-abi-app-v1 keeps sealed base v1 digest bit-identical, bounds all 14 s
     computeHostAbiSummaryDigest(),
     "sha256:08e4e67f51de910459e7f9ca1994e372d2b1b3db14212ee01d2a255c35627c28",
   );
-  assert.equal(HOST_APP_V1_SLOTS.length, 14);
+  assert.equal(HOST_APP_V1_SLOTS.length, 15);
   for (let i = 0; i < HOST_APP_V1_SLOTS.length; i++) {
     const s = HOST_APP_V1_SLOTS[i]!;
-    assert.equal(s.index, 33 + i);
-    assert.equal(s.offset, slotOffset(33 + i));
+    const expectedIdx = i < 14 ? 33 + i : 51;
+    assert.equal(s.index, expectedIdx);
+    assert.equal(s.offset, slotOffset(expectedIdx));
     assert.ok(s.args.length <= 4, `${s.name} exceeds 4 register args (${String(s.args.length)})`);
   }
   assert.equal(HOST_APP_INFO_LAYOUT.baseOffset, 64);

@@ -1,0 +1,127 @@
+---
+title: App host ABI (host-abi-app-v1)
+description: Window, input, audio, timer, brokered dialogs, and read-only app-bundle asset file access (host_open, host_seek, host_read, host_close, host_mmap_ro, host_mem_free) across Linux, macOS, Windows, and Headless Replay v2
+summary: Opt-in application host ABI layered on host-abi-v1 with confined read-only bundle asset files and verifier-checked read-only file mappings.
+related:
+  - /docs/reference/host-abi-gpu-v1
+  - /docs/reference/failure-codes
+  - /docs/cli/host-execution
+---
+
+`host-abi-app-v1` (profile ID `host-abi-app-v1-draft`) extends sealed base `host-abi-v1`
+(`slots 0..32`) with interactive windowing, input, audio, timers, brokered dialogs (`slots 33..46`),
+and read-only app-bundle asset file access (`host_open`, `host_seek`, `host_read`, `host_close`,
+`host_mem_free`, and `host_mmap_ro` at `slot 51`). Every slot takes at most four register arguments
+(`rdi, rsi, rdx, rcx` on `x86_64`; `x0..x3` on `aarch64`) and runs identically across:
+
+- `native/app-template-linux.c` (`linux-x86_64`, ELF64)
+- `native/app-template-macos.m` (`darwin-aarch64`, Mach-O 64-bit)
+- `native/app-template-win32.c` (`win32-x86_64`, PE32+)
+- `src/xplat/headless-app.ts` (Headless Replay v2, AArch64 emulator)
+
+## Active slots
+
+Guest code calls each slot via a direct relative `call` (`x86_64`) or `bl` (`aarch64`) to offset
+`-0x10 * (slot + 1)` from `core_base`.
+
+### Read-only asset file and memory slots
+
+| Slot | Offset | Name | Signature | Notes |
+| --- | --- | --- | --- | --- |
+| <Num>1</Num> | `-0x20` | `host_read` | `(h: u32, buf: ptr_w, len: u64) -> i64` | Reads up to `len` bytes from `stdin` or a read-only file handle |
+| <Num>3</Num> | `-0x40` | `host_close` | `(h: u32) -> i64` | Closes a file handle and retires its generation without reuse |
+| <Num>4</Num> | `-0x50` | `host_mem_alloc` | `(len: u64) -> ptr \| -errno` | Allocates RW anonymous pages (`<= 64 MiB` shared budget) |
+| <Num>5</Num> | `-0x60` | `host_mem_free` | `(ptr: ptr_alloc, len: u64) -> i64` | Frees an active `host_mem_alloc` or `host_mmap_ro` mapping |
+| <Num>12</Num> | `-0xD0` | `host_open` | `(path: ptr_r, plen: u64, flags: u32, mode: u32) -> h \| -errno` | Opens a read-only regular file relative to the app bundle |
+| <Num>25</Num> | `-0x1A0` | `host_seek` | `(h: u32, off: i64, whence: u32) -> i64` | Seeks a file handle (`0=SET`, `1=CUR`, `2=END`) |
+| <Num>51</Num> | `-0x340` | `host_mmap_ro` | `(h: u32, off: u64, len: u64, flags: u32) -> ptr \| -errno` | Maps `file[off .. off + len)` strictly read-only (`flags` must be `0`) |
+
+### Window, input, audio, timer, and dialog slots (`33..46`)
+
+| Slot | Offset | Name | Signature |
+| --- | --- | --- | --- |
+| <Num>33</Num> | `-0x220` | `host_win_create` | `(desc: ptr_r[48], title: ptr_r, title_len: u64) -> win_h \| -errno` |
+| <Num>34</Num> | `-0x230` | `host_win_destroy` | `(win_h: u32) -> i64` |
+| <Num>35</Num> | `-0x240` | `host_win_info` | `(win_h: u32, out: ptr_w[96]) -> i64` |
+| <Num>36</Num> | `-0x250` | `host_win_present` | `(win_h: u32, desc: ptr_r[32], pixels: ptr_r, pixel_bytes: u64) -> i64` |
+| <Num>37</Num> | `-0x260` | `host_win_set_title` | `(win_h: u32, title: ptr_r, title_len: u64) -> i64` |
+| <Num>38</Num> | `-0x270` | `host_win_set_mode` | `(win_h: u32, mode_op: u32, val: u64) -> i64` |
+| <Num>39</Num> | `-0x280` | `host_input_poll` | `(win_h: u32, out: ptr_w[32*max], max: u32) -> i64` |
+| <Num>40</Num> | `-0x290` | `host_audio_open` | `(desc: ptr_r[24]) -> audio_h \| -errno` |
+| <Num>41</Num> | `-0x2A0` | `host_audio_write` | `(audio_h: u32, samples: ptr_r, byte_len: u64) -> i64` |
+| <Num>42</Num> | `-0x2B0` | `host_audio_status` | `(audio_h: u32, out: ptr_w[32]) -> i64` |
+| <Num>43</Num> | `-0x2C0` | `host_audio_close` | `(audio_h: u32) -> i64` |
+| <Num>44</Num> | `-0x2D0` | `host_timer_wait_until` | `(win_h: u32, deadline_ns: u64, flags: u32) -> u64` |
+| <Num>45</Num> | `-0x2E0` | `host_dialog_open` | `(win_h: u32, desc: ptr_r[32]) -> file_h \| -errno` |
+| <Num>46</Num> | `-0x2F0` | `host_dialog_save` | `(win_h: u32, desc: ptr_r[32]) -> file_h \| -errno` |
+
+Slots `47..50` remain reserved for opt-in `host-abi-gpu-v1` (`--gpu`). Slots `52..63` are
+permanently reserved trap slots.
+
+## App bundle root and path confinement
+
+`host_open(path, plen, flags, mode)` resolves `path` strictly beneath the application bundle root,
+pinned once at process startup:
+
+- **Linux:** parent directory of `/proc/self/exe`, pinned via `open(..., O_RDONLY | O_DIRECTORY | O_CLOEXEC)`.
+- **macOS:** `<App>.app/Contents/Resources` when the resolved executable lives in `.../Contents/MacOS/<exe>` and `Contents/Resources` exists; otherwise the executable's directory, pinned via `open(..., O_RDONLY | O_DIRECTORY | O_CLOEXEC)`.
+- **Windows:** parent directory of `GetModuleFileNameW(NULL, ...)`, canonicalized via `GetFinalPathNameByHandleW(..., FILE_NAME_NORMALIZED | VOLUME_NAME_DOS)`.
+- **Headless Replay v2:** read-only in-memory map supplied in `HeadlessAppRunOptions.assetFiles`.
+
+Every runtime enforces the same fail-closed path and flag rules:
+
+1. **Read-only flags only:** `flags` must set `HOST_OPEN_FLAGS.RDONLY` (`0x0001`), optionally
+   combined with `NOFOLLOW` (`0x0100`). Unknown flag bits or zero access bits return `-EINVAL`
+   (`-22`); any write, create, truncate, append, or exclusive bit returns `-EACCES` (`-13`).
+2. **Canonical relative UTF-8 paths:** `plen` must lie in `1..240` bytes (`-EINVAL` if `0`,
+   `-ENAMETOOLONG` (`-36`) above `240`), be valid UTF-8 with no NUL or ASCII control bytes, and
+   contain `/`-separated non-empty segments. Leading `/`, `..` segments, `\`, and `:` return
+   `-EACCES` (`-13`). Trailing `/`, `//`, `.` segments, trailing `.` or space in a segment, and
+   Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`) return
+   `-EINVAL` (`-22`).
+3. **No symlink or junction escape:** Linux and macOS walk each path segment with
+   `openat(..., O_NOFOLLOW)` from the pinned bundle root descriptor and verify `S_ISREG` via
+   `fstat`. Windows checks `FILE_ATTRIBUTE_REPARSE_POINT` on every intermediate directory, opens
+   the target with `FILE_FLAG_OPEN_REPARSE_POINT`, checks `GetFileInformationByHandle` and
+   `GetFileType == FILE_TYPE_DISK`, and re-verifies the opened handle's canonical path against the
+   pinned bundle root via `GetFinalPathNameByHandleW`. Symlinks, junctions, and non-regular files
+   return `-EACCES` (`-13`); directories return `-EISDIR` (`-21`); missing paths return `-ENOENT`
+   (`-2`); traversing through a regular file returns `-ENOTDIR` (`-20`).
+
+## Bounded handles, seeking, and `host_mmap_ro`
+
+- **Bounded handles:** At most `64` file handles may be open concurrently (`-EMFILE`, `-24` on
+  exhaustion). Handle generations advance monotonically on `host_close` and permanently retire at
+  ceiling so stale handles always fail with `-EBADF` (`-9`).
+- **Handle-kind separation:** Read-only asset handles permit `host_read`, `host_seek`,
+  `host_mmap_ro`, and `host_close`. `host_write` rejects them with `-EBADF`. `host_seek` rejects
+  stdio (`0`, `1`, `2`), window, audio, and GPU handles with `-EBADF`, and rejects unknown `whence`
+  values or negative resulting offsets with `-EINVAL`.
+- **Read-only file mappings (`host_mmap_ro`):**
+  - Requires a live read-only file handle (`-EBADF` otherwise), `flags == 0`, `len > 0`, and
+    `off + len <= file_size` (`-EINVAL` otherwise, preventing `SIGBUS` past EOF).
+  - Shares the `64 MiB` aggregate byte ceiling and `128`-entry live allocation cap with
+    `host_mem_alloc` (`-ENOMEM`, `-12` on exhaustion).
+  - Maps the requested byte range strictly read-only (`PROT_READ` on Linux/macOS,
+    `PAGE_READONLY` + `FILE_MAP_READ` on Windows, `PERM_R` in Headless Replay v2). Host calls
+    checking writable guest buffers (such as `host_read`) reject mapped addresses with `-EFAULT`
+    (`-14`), while readable host calls validate strictly against `[ptr, ptr + len)`.
+  - Mappings remain valid after `host_close(h)` and are unmapped with `host_mem_free(ptr, len)`,
+    which requires `len` to match the exact mapped byte length (`-EINVAL` otherwise).
+
+## Static verification (`verifyWriteSafety`)
+
+`verifyWriteSafety` models `host_mmap_ro` with `allocEffect: "alloc_ro"` using the `len` argument
+(`rdx` / `x2`):
+
+- When `len` has a proved positive lower bound `minLen > 0`, the return register receives an
+  unchecked `alloc_result(readOnly: true, minSize: minLen)`. Dereferencing it before checking
+  `>= 0` fails closed.
+- On the non-negative (`>= 0`) branch, the pointer refines to a distinct read-only region
+  `alloc_ro(id)` with proved readable bounds `[0, minLen)`.
+- Direct loads, `ptr_r` host calls, and `readonly` placed catalog parameters are accepted within
+  `[0, minLen)` and refused past `minLen`.
+- Any store instruction, `ptr_w` host output buffer, or `write`/`readwrite` catalog parameter
+  targeting `alloc_ro` fails closed (`region 'alloc_ro' is strictly read-only`).
+- `host_mem_free(ptr, len)` scrubs all copies of `alloc_ro(id)` from registers and stack slots so
+  any subsequent read fails closed as a use-after-free.
