@@ -137,9 +137,16 @@ test("exhaustiveness: every admitted x86-64 form in x64DecodedForms() has latenc
     const pol = lookupX64FormPolicy(sample);
     if (pol === null || pol.verifyProfileMin === null) continue;
 
-    // Frozen v1 models must cover every form admitted by pre-extension profiles;
-    // post-freeze profiles (`zerolang-func-v3`, `zerolang-sse4-v1`) are covered by `x86_64-doitm-v2`.
-    if (pol.verifyProfileMin !== "zerolang-func-v3" && pol.verifyProfileMin !== "zerolang-sse4-v1") {
+    // Frozen v1 models must cover every form admitted by pre-extension base profiles;
+    // post-freeze profiles (`zerolang-func-v3`, `zerolang-sse4-v1`) and opt-in `+feature`
+    // extensions (`+aes`, `+pclmul`, `+sha`, ...) are covered by `x86_64-doitm-v2`.
+    const isOptInFeatureForm =
+      pol.requiredProfileFeatures !== undefined && pol.requiredProfileFeatures.length > 0;
+    if (
+      pol.verifyProfileMin !== "zerolang-func-v3" &&
+      pol.verifyProfileMin !== "zerolang-sse4-v1" &&
+      !isOptInFeatureForm
+    ) {
       if (lookupX64Latency(sample, "x86_64-doitm-v1") === null) {
         missingLatency.push(`${f.opClass}:${f.opName}:${f.countForm}`);
       }
@@ -147,7 +154,7 @@ test("exhaustiveness: every admitted x86-64 form in x64DecodedForms() has latenc
         missingLatency.push(`no-mul:${f.opClass}:${f.opName}:${f.countForm}`);
       }
     }
-    // `x86_64-doitm-v2` must cover every admitted x86-64 form including `zerolang-func-v3` and `zerolang-sse4-v1`.
+    // `x86_64-doitm-v2` must cover every admitted x86-64 form including post-freeze profiles and opt-in `+feature` forms.
     if (lookupX64Latency(sample, "x86_64-doitm-v2") === null) {
       missingLatency.push(`doitm-v2:${f.opClass}:${f.opName}:${f.countForm}`);
     }

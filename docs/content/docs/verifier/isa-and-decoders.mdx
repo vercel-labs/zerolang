@@ -149,6 +149,13 @@ larger instruction sets and contract shapes while keeping the same fail-closed d
   and admit callees under their AVX-512 superset only when the callee and its transitive callees
   are independently verified free of denied forms. All profiles enforce cumulative call-chain stack
   accounting with alignment slack and 4,096-byte OS guard-page stack probing.
+- Opt-in x86-64 hardware crypto features (`+aes`, `+pclmul`, `+sha`): admit legacy SSE AES-NI
+  (`aesenc`, `aesenclast`, `aesdec`, `aesdeclast`, `aesimc`, `aeskeygenassist`), `pclmulqdq`, and
+  SHA-NI (`sha1rnds4`, `sha1nexte`, `sha1msg1`, `sha1msg2`, `sha256rnds2` with implicit `xmm0`
+  read, `sha256msg1`, `sha256msg2`) from `zerolang-simd-v1` (enforcing 16-byte alignment on legacy
+  SSE memory operands), plus VEX-128 `vaes*` and `vpclmulqdq` from `zerolang-avx2-v1`, each gated
+  on its CPUID feature bit (`aes`, `pclmulqdq`, `sha`). All 21 forms stay in the `havoc` proving
+  tier (`proveExact: false`) and are marked constant-time eligible (`ctEligible: true`).
 
 `zero verify-elf` applies the project's profile to every authored and catalog span except a
 `syscall` instruction, whose site the syscall policy approves on its own. An x86-64 image whose

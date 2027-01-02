@@ -44,19 +44,22 @@ export function registerX64SseForms(m: Map<string, FormPolicyEntry>): void {
       "movaps", "movups", "movapd", "movupd", "movss", "movsd",
       "movlps", "movhps", "movlpd", "movhpd", "movhlps", "movlhps", "movmskps",
       "andps", "andnps", "orps", "xorps", "andpd", "andnpd", "orpd", "xorpd",
-      "addps", "addss", "addsd", "subps", "subss", "subsd", "mulps", "mulss", "mulsd", "divps", "divss", "divsd",
-      "sqrtps", "sqrtss", "sqrtsd", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
-      "minps", "minss", "minsd", "maxps", "maxss", "maxsd",
-      "comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmpss", "cmpsd",
-      "shufps", "unpcklps", "unpckhps",
+      "addps", "addpd", "addss", "addsd", "subps", "subpd", "subss", "subsd",
+      "mulps", "mulpd", "mulss", "mulsd", "divps", "divpd", "divss", "divsd",
+      "sqrtps", "sqrtpd", "sqrtss", "sqrtsd", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
+      "minps", "minpd", "minss", "minsd", "maxps", "maxpd", "maxss", "maxsd",
+      "comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmppd", "cmpss", "cmpsd",
+      "shufps", "shufpd", "unpcklps", "unpckhps", "unpcklpd", "unpckhpd",
       "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
-      "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd",
+      "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd", "cvtpd2ps",
       "cvtps2pd", "cvtdq2pd", "cvtpd2dq", "cvttpd2dq",
-      "pavgb", "pavgw", "pmulhuw", "pmulhw", "pmaddwd",
+      "pavgb", "pavgw", "pmulhuw", "pmulhw", "pmaddwd", "pinsrw",
     ],
     ["reg", "mem"],
     simdFpHavoc,
   );
+  // Register-only SSE2 packed f64x2 sign-mask extract (`66 0F 50 /r` requires mod==3).
+  addForms(m, "sse", ["movmskpd"], ["reg"], simdFpHavoc);
   // SSE2 register-only `pextrw r32, xmm, imm8` (`66 0F C5`) stays baseline `x86-64-v1`;
   // SSE4.1 memory-destination `pextrw m16, xmm, imm8` (`66 0F 3A 15`) is registered below under `zerolang-sse4-v1`.
   addForms(m, "sse", ["pextrw"], ["reg"], simdFpHavoc);
@@ -103,7 +106,7 @@ export function registerX64SseForms(m: Map<string, FormPolicyEntry>): void {
     "sse",
     [
       "movddup", "movsldup", "movshdup",
-      "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw", "pmulhrsw",
+      "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw", "pmulhrsw", "phminposuw",
       "psignb", "psignw", "psignd", "pabsb", "pabsw", "pabsd",
       "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
       "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwq", "pmovzxdq",

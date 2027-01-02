@@ -212,6 +212,19 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "sse_arith", opName: "sqrtsd", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_arith", opName: "minsd", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_arith", opName: "maxsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_fp", opName: "addpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_fp", opName: "subpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_fp", opName: "mulpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_fp", opName: "divpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_fp", opName: "sqrtpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_fp", opName: "minpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_fp", opName: "maxpd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_fp", opName: "cmppd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_fp", opName: "cvtpd2ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_fp", opName: "unpcklpd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_fp", opName: "unpckhpd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_fp", opName: "shufpd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_fp", opName: "movmskpd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_cvt", opName: "cvtsi2ss", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_cvt", opName: "cvtss2si", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "sse_cvt", opName: "cvttss2si", countForm: "any", doitm: "variable", noMul: "variable" },
@@ -285,6 +298,7 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "sse_shuffle", opName: "punpckhdq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_shuffle", opName: "punpcklqdq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_shuffle", opName: "punpckhqdq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "pinsrw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_shuffle", opName: "pextrw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_pack", opName: "packsswb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "sse_pack", opName: "packuswb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -620,6 +634,7 @@ export const X64_DOITM_V2_EXTENSIONS: readonly X64V2LatencyRow[] = [
   { opClass: "sse_arith", opName: "pmaxuw", countForm: "any", doitmV2: "fixed_all" },
   { opClass: "sse_arith", opName: "pmaxud", countForm: "any", doitmV2: "fixed_all" },
   { opClass: "sse_arith", opName: "pmulld", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "phminposuw", countForm: "any", doitmV2: "fixed_all" },
   { opClass: "sse_cmp", opName: "ptest", countForm: "any", doitmV2: "fixed_all" },
   { opClass: "sse_cmp", opName: "pcmpeqq", countForm: "any", doitmV2: "fixed_all" },
   { opClass: "sse_cmp", opName: "pcmpgtq", countForm: "any", doitmV2: "fixed_all" },
@@ -868,7 +883,7 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
     cls === "bswap" || cls === "crypto" || cls === "crc32" ||
     cls === "sse_mov" || cls === "sse_bitwise" || cls === "sse_arith" ||
     cls === "sse_cvt" || cls === "sse_shift" || cls === "sse_shuffle" ||
-    cls === "sse_pack" || cls === "sse_bitmask" ||
+    cls === "sse_pack" || cls === "sse_bitmask" || cls === "sse_fp" ||
     cls === "avx_mov" || cls === "avx_bitwise" || cls === "avx_arith" ||
     cls === "avx_cvt" || cls === "avx_shift" || cls === "avx_shuffle" ||
     cls === "avx_bitmask" || cls === "avx_broadcast" || cls === "avx_extract" ||
