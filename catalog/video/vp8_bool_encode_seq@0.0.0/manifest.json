@@ -332,10 +332,13 @@
       "files": {
         "intent.md": "sha256:0622bdb37bc46d2ecb8519487b9537d5f9bc3cc6fd46ab9e89a9961f031cb2f0",
         "wasm32/code.hex": "sha256:879b43fafd644d98c91d33bdecab4d89edb3f20f25f640616bc212f1259590c4",
+        "wasm32/proof.json": "sha256:24d6ecbd1f4ba307cb5e4b9e9b30f161eeeef7e4cea0a9ec684df1f25e04fd36",
+        "wasm32/spec.json": "sha256:e9a12cf56ea1d3b888a62d404bdda481cdb5f1ee309271773008ea02fa7ef8d8",
         "wasm32/tests/public.json": "sha256:4fde997640837a4731ded93a6595d8a93523555599fa3cedd6569ce6a8a5247c"
       },
-      "bundle_digest": "sha256:43a3a53af8f1b13e730c8ef7b8ebb4647b0fc0540f169bb6daf46d8064beb03b",
-      "tests_digest": "sha256:106251101601dda6afe9604d55c24f2b6372a3ddc52d013664e9e9e35852d49e"
+      "bundle_digest": "sha256:082399219e31e86079794fba00b91c00da49082c6098b49c0edb347e279f7f0c",
+      "tests_digest": "sha256:106251101601dda6afe9604d55c24f2b6372a3ddc52d013664e9e9e35852d49e",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_buf/syms): status in {-1, 0..out_cap}, invalid bounds -> -1 + mem_unchanged_all, exact 1-symbol RFC 6386 s7.3 bool-encoder + 32-bit flush witness (sym=(0, prob=128) -> [0x00, 0x00], bytes_written=2), and symbol/renorm/carry loop termination."
     }
   }
 }

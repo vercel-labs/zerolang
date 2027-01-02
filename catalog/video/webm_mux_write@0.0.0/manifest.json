@@ -375,10 +375,13 @@
       "files": {
         "intent.md": "sha256:de9bc70876887b36fcb872aaa7af5ee29d1473c84a17c3e2e2a3c4890705600a",
         "wasm32/code.hex": "sha256:ac47a6a986cb156eae84267d8413316dcaa256358c8dc3de164ca0d09014abe6",
+        "wasm32/proof.json": "sha256:d1fe632e7b93ba7fae10cfd67171224267f582a12e8acb6ffdd952ecf03734ba",
+        "wasm32/spec.json": "sha256:956fe44ffd7560c5dd8211c03111bd978294726556efac2ae1feff525d6b2f1d",
         "wasm32/tests/public.json": "sha256:6678eac9bbbe80fed939eae486a05d7f8ad2e82a53b1cb8c4a7d23b4c3cddeae"
       },
-      "bundle_digest": "sha256:d1be9cb40e5a3e9472ef122077bf17f6bef0bbbd2ed7236407002d6f47b3c42f",
-      "tests_digest": "sha256:66cbc771b825f0acd0f073f6d72c5b985f79c6bd3a5c4f997035cdac6e41a4ab"
+      "bundle_digest": "sha256:a0e60e6b255e609e8211cb8e9dc72a224fd053351ebcbd8c4f75dcbcde28096d",
+      "tests_digest": "sha256:66cbc771b825f0acd0f073f6d72c5b985f79c6bd3a5c4f997035cdac6e41a4ab",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_buf/frame/meta): status in {-1, frame_len+113}, invalid bounds -> -1 + mem_unchanged_all, exact 1-byte VP8 keyframe WebM mux witness (16x16, pts=0, key=1, payload=0xab -> EBML magic 1a 45 df a3, SimpleBlock flags 0x80, out[113]=0xab, status=114), and payload copy loop termination."
     }
   }
 }
