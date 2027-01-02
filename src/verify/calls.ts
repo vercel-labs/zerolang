@@ -18,7 +18,11 @@ import {
   type JsonValue,
 } from "../catalog/json.ts";
 import { clampAlign, defaultEntryStackResidue, MAX_ALIGN } from "./align.ts";
-import { profileAdmits, profileAllowsVector } from "./isa-policy.ts";
+import {
+  formKeysFreeOfDeniedForms,
+  profileAdmitsCallee,
+  profileAllowsVector,
+} from "./isa-policy.ts";
 import {
   findShadowedParamRegister,
   validateContract,
@@ -68,7 +72,98 @@ export type CallTarget = {
   allowedOffsets: readonly number[];
   contract: RoutineContract;
   callees: readonly string[];
+  /**
+   * Optional sorted unique form keys independently extracted from this callee's verified
+   * machine code. Used by restricted kernel profiles (`zerolang-kernel-avx512-v1`/`v2`)
+   * to admit callees whose declared profile could contain denied forms only when every
+   * instruction in the callee and its transitive callees is proved free of denied forms.
+   * Absent (`undefined`) fails closed to strict `profileAdmits`.
+   */
+  verifiedFormKeys?: readonly string[];
 };
+
+/**
+ * True only when `target` AND every transitive callee reachable via `target.callees` in
+ * `callCtx` carries independently verified `verifiedFormKeys` containing zero forms denied
+ * by `callerProfileId`. Fails closed (`false`) if any callee lacks `verifiedFormKeys` or
+ * cannot be resolved in `callCtx`.
+ */
+export function targetFreeOfDeniedForms(
+  callerProfileId: string,
+  target: CallTarget,
+  callCtx: CallContext | null,
+  visited: Set<string> = new Set<string>(),
+): boolean {
+  if (target.verifiedFormKeys === undefined) return false;
+  if (!formKeysFreeOfDeniedForms(callerProfileId, target.verifiedFormKeys)) return false;
+  if (target.callees.length === 0) return true;
+  if (callCtx === null) return false;
+  if (visited.has(target.rangeId)) return true;
+  visited.add(target.rangeId);
+  for (let i = 0; i < target.callees.length; i++) {
+    const childId = target.callees[i]!;
+    let childTarget: CallTarget | null = null;
+    for (let j = 0; j < callCtx.targets.length; j++) {
+      const candidate = callCtx.targets[j]!;
+      if (candidate.rangeId === childId) {
+        childTarget = candidate;
+        break;
+      }
+    }
+    if (childTarget === null) {
+      visited.delete(target.rangeId);
+      return false;
+    }
+    if (!targetFreeOfDeniedForms(callerProfileId, childTarget, callCtx, visited)) {
+      visited.delete(target.rangeId);
+      return false;
+    }
+  }
+  visited.delete(target.rangeId);
+  return true;
+}
+
+/**
+ * Worst-case cumulative stack bytes required by `target` across its declared `abi.stack_bytes`
+ * and any transitive callees listed in `target.callees` within `callCtx` (cycle-safe).
+ */
+export function cumulativeCalleeStackBytes(
+  target: CallTarget,
+  callCtx: CallContext | null,
+  visited: Set<string> = new Set<string>(),
+): number {
+  let worst = target.contract.abi.stack_bytes;
+  if (callCtx === null || target.callees.length === 0) return worst;
+  if (visited.has(target.rangeId)) return worst;
+  visited.add(target.rangeId);
+  for (let i = 0; i < target.callees.length; i++) {
+    const childId = target.callees[i]!;
+    for (let j = 0; j < callCtx.targets.length; j++) {
+      const child = callCtx.targets[j]!;
+      if (child.rangeId !== childId) continue;
+      const childStack = cumulativeCalleeStackBytes(child, callCtx, visited);
+      if (childStack > worst) worst = childStack;
+      break;
+    }
+  }
+  visited.delete(target.rangeId);
+  return worst;
+}
+
+/**
+ * Alignment slack (in bytes) required to round `callerStackBytes + callReturnPushBytes` up to
+ * `calleeStackAlign` when the caller's high-water frame depth exceeds its call-site depth or is
+ * not already aligned to `calleeStackAlign`.
+ */
+export function callStackAlignmentSlack(
+  callerStackBytes: number,
+  callReturnPushBytes: number,
+  calleeStackAlign: number,
+): number {
+  if (calleeStackAlign <= 8) return 0;
+  const rem = (callerStackBytes + callReturnPushBytes) % calleeStackAlign;
+  return rem === 0 ? 0 : calleeStackAlign - rem;
+}
 
 export type CallContext = {
   callerRangeId: string;
@@ -779,7 +874,7 @@ function resolveVerifiedWorkerEntry(
     }
     if (wt.contract.target !== profile.target) continue;
     if (wt.contract.verification_mode === "audited_syscall_primitive") continue;
-    if (!profileAdmits(profile.id, wt.contract.isa_profile)) continue;
+    if (!profileAdmitsCallee(profile.id, wt.contract.isa_profile, targetFreeOfDeniedForms(profile.id, wt, callCtx))) continue;
     if (profile.allowedSideEffects.indexOf(wt.contract.memory.side_effect_class) < 0) continue;
     const wp =
       profile.target === "linux-aarch64"
@@ -859,7 +954,8 @@ function applyContractCall(
       ),
     };
   }
-  if (!profileAdmits(profile.id, contract.isa_profile)) {
+  const calleeDeniedFree = targetFreeOfDeniedForms(profile.id, target, callSiteEnv?.callCtx ?? null);
+  if (!profileAdmitsCallee(profile.id, contract.isa_profile, calleeDeniedFree)) {
     return {
       ok: false,
       violation: badCall(
@@ -876,6 +972,7 @@ function applyContractCall(
   }
 
   // 2. Stack balance, budget, and alignment check
+  const calleeChainStack = cumulativeCalleeStackBytes(target, callSiteEnv?.callCtx ?? null);
   if (isTailCall) {
     if (state.frame.rspOffset !== 0 || state.frame.pushes !== 0) {
       const locals = state.frame.rspOffset - state.frame.pushes * 8;
@@ -893,18 +990,18 @@ function applyContractCall(
         ),
       };
     }
-    if (contract.abi.stack_bytes > profile.maxStackBytes) {
+    if (calleeChainStack > profile.maxStackBytes) {
       return {
         ok: false,
         violation: badCall(
           "stack-imbalance",
           insn,
           "stack budget",
-          `tail call to ${contract.id}@${contract.version} requires ${String(contract.abi.stack_bytes)} stack bytes; profile limit is ${String(profile.maxStackBytes)}`,
+          `tail call to ${contract.id}@${contract.version} requires ${String(calleeChainStack)} stack bytes; profile limit is ${String(profile.maxStackBytes)}`,
           target,
           `callee stack_bytes <= ${String(profile.maxStackBytes)}`,
-          `callee requires ${String(contract.abi.stack_bytes)} bytes`,
-          `use a profile with maxStackBytes >= ${String(contract.abi.stack_bytes)}`,
+          `callee requires ${String(calleeChainStack)} bytes`,
+          `use a profile with maxStackBytes >= ${String(calleeChainStack)}`,
         ),
       };
     }
@@ -926,7 +1023,8 @@ function applyContractCall(
     }
   } else {
     const callerStackBytes = state.frame.frameAlloc;
-    const totalStack = callerStackBytes + arch.callReturnPushBytes + contract.abi.stack_bytes;
+    const alignSlack = callStackAlignmentSlack(callerStackBytes, arch.callReturnPushBytes, contract.abi.stack_align);
+    const totalStack = callerStackBytes + arch.callReturnPushBytes + alignSlack + calleeChainStack;
     if (totalStack > profile.maxStackBytes) {
       return {
         ok: false,
@@ -936,7 +1034,7 @@ function applyContractCall(
           "stack budget",
           `call to ${contract.id}@${contract.version} requires ${String(totalStack)} stack bytes; profile limit is ${String(profile.maxStackBytes)}`,
           target,
-          `caller(${String(callerStackBytes)}) + return(${String(arch.callReturnPushBytes)}) + callee(${String(contract.abi.stack_bytes)}) <= ${String(profile.maxStackBytes)}`,
+          `caller(${String(callerStackBytes)}) + return(${String(arch.callReturnPushBytes)}) + align_slack(${String(alignSlack)}) + callee(${String(calleeChainStack)}) <= ${String(profile.maxStackBytes)}`,
           `total_stack_bytes=${String(totalStack)}`,
           `reduce caller local frame by at least ${String(totalStack - profile.maxStackBytes)} byte(s) or use a profile with a larger stack limit`,
         ),

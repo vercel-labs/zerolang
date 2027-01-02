@@ -309,6 +309,70 @@ export const NEON_ARM64_PROFILE: Arm64LeafProfile = {
   callerSaved: ARM64_CALLER_SAVED,
 };
 
+/**
+ * Opt-in large-code AArch64 NEON v2 profile (`maxLeafBytes: 65536`, `maxFrameBytes: 4096`,
+ * `maxStackBytes: 4096`; local engineering choice capped at one 4 KiB OS stack guard page).
+ * Dominates both `zerolang-func-arm64-v2` (carry ops + scalar `ldr:lit`) and `zerolang-neon-arm64-v1`.
+ */
+export const NEON_ARM64_V2_PROFILE: Arm64LeafProfile = {
+  id: "zerolang-neon-arm64-v2",
+  target: "linux-aarch64",
+  abi: "zerolang-neon-arm64-v2",
+  maxLeafBytes: 65536,
+  maxInputBytes: 4096,
+  maxStackBytes: 4096,
+  maxFrameBytes: 4096,
+  maxLocalBytes: 4096,
+  redZoneBytes: 0,
+  widenCap: 131072,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: ARM64_TRAP_BYTES[0] as number,
+  trapWord: ARM64_TRAP_WORD,
+  trapBytes: ARM64_TRAP_BYTES,
+  stackReg: "sp",
+  linkReg: "x30",
+  frameReg: "x29",
+  inputPointerReg: "x0",
+  inputLengthReg: "x1",
+  resultReg: "x0",
+  forbiddenRegs: ARM64_FORBIDDEN_REGS,
+  calleeSaved: ARM64_CALLEE_SAVED,
+  calleeSavedSimd: ARM64_CALLEE_SAVED_SIMD,
+  callerSaved: ARM64_CALLER_SAVED,
+};
+
+/**
+ * AArch64 module-sized profile (`maxLeafBytes: 65536`, `maxFrameBytes: 4096`,
+ * `maxStackBytes: 4096`): AArch64 counterpart to `zerolang-module-v1`, dominating
+ * `zerolang-func-arm64-v2`, `zerolang-neon-arm64-v1`, and `zerolang-neon-arm64-v2`.
+ */
+export const MODULE_ARM64_PROFILE: Arm64LeafProfile = {
+  id: "zerolang-module-arm64-v1",
+  target: "linux-aarch64",
+  abi: "zerolang-module-arm64-v1",
+  maxLeafBytes: 65536,
+  maxInputBytes: 4096,
+  maxStackBytes: 4096,
+  maxFrameBytes: 4096,
+  maxLocalBytes: 4096,
+  redZoneBytes: 0,
+  widenCap: 131072,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: ARM64_TRAP_BYTES[0] as number,
+  trapWord: ARM64_TRAP_WORD,
+  trapBytes: ARM64_TRAP_BYTES,
+  stackReg: "sp",
+  linkReg: "x30",
+  frameReg: "x29",
+  inputPointerReg: "x0",
+  inputLengthReg: "x1",
+  resultReg: "x0",
+  forbiddenRegs: ARM64_FORBIDDEN_REGS,
+  calleeSaved: ARM64_CALLEE_SAVED,
+  calleeSavedSimd: ARM64_CALLEE_SAVED_SIMD,
+  callerSaved: ARM64_CALLER_SAVED,
+};
+
 /** Scalar A64 instruction classes accepted by `zerolang-leaf-arm64-v1`. */
 export const ARM64_ALLOWED_OPS: readonly string[] = [
   "mov",
@@ -381,6 +445,8 @@ function baseArm64ProfileById(baseId: string): Arm64LeafProfile | null {
   if (baseId === FUNC_ARM64_V2_PROFILE.id) return FUNC_ARM64_V2_PROFILE;
   if (baseId === STREAM_ARM64_PROFILE.id) return STREAM_ARM64_PROFILE;
   if (baseId === NEON_ARM64_PROFILE.id) return NEON_ARM64_PROFILE;
+  if (baseId === NEON_ARM64_V2_PROFILE.id) return NEON_ARM64_V2_PROFILE;
+  if (baseId === MODULE_ARM64_PROFILE.id) return MODULE_ARM64_PROFILE;
   return null;
 }
 
@@ -475,6 +541,14 @@ export function arm64StreamProfileVerdict(insn: PolicyInsn): PolicyVerdict {
  */
 export function arm64NeonProfileVerdict(insn: PolicyInsn): PolicyVerdict {
   return arm64FormTableVerdict("zerolang-neon-arm64-v1", insn);
+}
+
+export function arm64NeonV2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return arm64FormTableVerdict("zerolang-neon-arm64-v2", insn);
+}
+
+export function arm64ModuleProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return arm64FormTableVerdict("zerolang-module-arm64-v1", insn);
 }
 
 export function arm64ProfileById(profileId: string): Arm64LeafProfile | null {

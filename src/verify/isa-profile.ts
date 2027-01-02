@@ -339,6 +339,117 @@ export const KERNEL_AVX512_PROFILE: LeafProfile = {
 };
 
 /**
+ * Opt-in v2 large-code x86-64 SIMD/AVX/AVX-512 profiles (`maxLeafBytes: 65536`,
+ * `maxFrameBytes: 4096`, `maxStackBytes: 4096`; local engineering choice capped at
+ * one 4 KiB OS stack guard page). Every v2 profile dominates `zerolang-func-v3` and
+ * its frozen v1 counterpart without altering frozen v1 digests.
+ */
+export const SIMD_V2_PROFILE: LeafProfile = {
+  id: "zerolang-simd-v2",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-simd-v2",
+  maxLeafBytes: 65536,
+  maxInputBytes: 4096,
+  maxStackBytes: 4096,
+  maxFrameBytes: 4096,
+  maxLocalBytes: 4096,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
+export const SSE4_V2_PROFILE: LeafProfile = {
+  id: "zerolang-sse4-v2",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-sse4-v2",
+  maxLeafBytes: 65536,
+  maxInputBytes: 4096,
+  maxStackBytes: 4096,
+  maxFrameBytes: 4096,
+  maxLocalBytes: 4096,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
+export const AVX2_V2_PROFILE: LeafProfile = {
+  id: "zerolang-avx2-v2",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-avx2-v2",
+  maxLeafBytes: 65536,
+  maxInputBytes: 4096,
+  maxStackBytes: 4096,
+  maxFrameBytes: 4096,
+  maxLocalBytes: 4096,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
+export const AVX512_V2_PROFILE: LeafProfile = {
+  id: "zerolang-avx512-v2",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-avx512-v2",
+  maxLeafBytes: 65536,
+  maxInputBytes: 4096,
+  maxStackBytes: 4096,
+  maxFrameBytes: 4096,
+  maxLocalBytes: 4096,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
+export const KERNEL_AVX512_V2_PROFILE: LeafProfile = {
+  id: "zerolang-kernel-avx512-v2",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-kernel-avx512-v2",
+  maxLeafBytes: 65536,
+  maxInputBytes: 4096,
+  maxStackBytes: 4096,
+  maxFrameBytes: 4096,
+  maxLocalBytes: 4096,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
+/**
  * Opcodes that are refused by name, so the diagnostic says why rather than
  * "unknown opcode". Every one of these is outside the v1 leaf contract.
  */
@@ -459,6 +570,21 @@ function baseX64ProfileById(baseId: string): LeafProfile | null {
   }
   if (baseId === KERNEL_AVX512_PROFILE.id) {
     return KERNEL_AVX512_PROFILE;
+  }
+  if (baseId === SIMD_V2_PROFILE.id) {
+    return SIMD_V2_PROFILE;
+  }
+  if (baseId === SSE4_V2_PROFILE.id) {
+    return SSE4_V2_PROFILE;
+  }
+  if (baseId === AVX2_V2_PROFILE.id) {
+    return AVX2_V2_PROFILE;
+  }
+  if (baseId === AVX512_V2_PROFILE.id) {
+    return AVX512_V2_PROFILE;
+  }
+  if (baseId === KERNEL_AVX512_V2_PROFILE.id) {
+    return KERNEL_AVX512_V2_PROFILE;
   }
   return null;
 }
@@ -615,6 +741,26 @@ export function avx2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
 
 export function avx512ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
   return x64FormTableVerdict("zerolang-avx512-v1", insn);
+}
+
+export function simdV2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return x64FormTableVerdict("zerolang-simd-v2", insn);
+}
+
+export function sse4V2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return x64FormTableVerdict("zerolang-sse4-v2", insn);
+}
+
+export function avx2V2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return x64FormTableVerdict("zerolang-avx2-v2", insn);
+}
+
+export function avx512V2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return x64FormTableVerdict("zerolang-avx512-v2", insn);
+}
+
+export function kernelAvx512V2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return x64FormTableVerdict("zerolang-kernel-avx512-v2", insn);
 }
 
 /** Dispatches the allowlist verdict for a declared catalog or project ISA profile. */
