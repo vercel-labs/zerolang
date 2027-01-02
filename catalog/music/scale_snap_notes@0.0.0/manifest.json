@@ -314,10 +314,13 @@
       "files": {
         "intent.md": "sha256:4973f920f7d0955a253b21a4d11b4997bb0971f3c17f41afac771aa364a9a279",
         "wasm32/code.hex": "sha256:fa8e08c9de20b3d95852fb105d8a357b00bb37ab1e46c99c9d60c7fc8475e137",
+        "wasm32/proof.json": "sha256:82c6bcdf4dc30adad56b1f2040c46b48cba8f7c5b5efabecfade23056623880a",
+        "wasm32/spec.json": "sha256:3876e5ba1329a08994fc95bbcbad5c0d441b92c2a1bd69eaa6085312db9cde28",
         "wasm32/tests/public.json": "sha256:c8f1274eaf40e7eae83f6b1db80a3c86b7dda506f08b9de062b04ecae46680cb"
       },
-      "bundle_digest": "sha256:ec1054b4825d21929f3e650fc6730a588ad0728db55d200304ede7a807548577",
-      "tests_digest": "sha256:93ef1f01f6d78ee16db592a482a38c229de15cd047998bf2cde156775962beea"
+      "bundle_digest": "sha256:6cbc6de27b1805bbd9dbd7221d9d4104e5ecceb93bba8ab7c5dbd8963ecc902f",
+      "tests_digest": "sha256:93ef1f01f6d78ee16db592a482a38c229de15cd047998bf2cde156775962beea",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): count in {-1, count}, invalid bounds -> -1 + mem_unchanged_all, exact C-major scale-snap witness (root=0, mask=0x0ab5, note 61 C#4 -> 60 C4, returns 1), and validation/snap loop termination."
     }
   }
 }

@@ -44,6 +44,8 @@ import {
   extractProofSubject,
   parseAssumptionLedgerFromReceipt,
   parseAssumedCalleesFromReceipt,
+  parseCrosscheckFromReceipt,
+  parseNativeAbiAndBindingsFromReceipt,
   parseSideChannelFromReceipt,
   parseThreadsSealFromReceipt,
 } from "./coverage-bridge.ts";
@@ -557,8 +559,10 @@ export function receiptToAssuranceInput(
   }
 
   const key = opts.evaluatorKey !== undefined ? opts.evaluatorKey : readEvaluatorKey();
+  const parsedCc = parseCrosscheckFromReceipt(root);
+  const parsedAbi = parseNativeAbiAndBindingsFromReceipt(root);
   let sealValid = false;
-  if (subject !== null && pathCoverage !== null && sc !== null && key !== null && key.length > 0) {
+  if (parsedCc.ok && parsedAbi.ok && subject !== null && pathCoverage !== null && sc !== null && key !== null && key.length > 0) {
     const sealPayload: ProofSealPayload = {
       schema,
       lowering,
@@ -568,6 +572,10 @@ export function receiptToAssuranceInput(
       target,
       proof_mode: proofMode,
       profile,
+      abi: parsedAbi.abi,
+      resolved_bindings: parsedAbi.resolvedBindings,
+      fp_env: parsedAbi.fpEnv,
+      caller_stack_window: parsedAbi.callerStackWindow,
       code_sha256: asString(objGet(root, "code_sha256")) ?? "",
       rodata_sha256: asString(objGet(root, "rodata_sha256")),
       contract_sha256: asString(objGet(root, "contract_sha256")),
@@ -588,6 +596,9 @@ export function receiptToAssuranceInput(
       assumed_callees: assumedCalleesRes.callees,
       assumption_ledger: ledgerRes.ledger,
       solver_provenance: solverProvenance,
+      secondary_solver: parsedCc.secondarySolver,
+      secondary_solver_version: parsedCc.secondarySolverVersion,
+      crosscheck: parsedCc.crosscheck,
     };
     sealValid = verifyProofReceiptSeal(sealPayload, seal, key);
   }

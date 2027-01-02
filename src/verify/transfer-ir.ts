@@ -20,6 +20,11 @@ import { applyCallContract, type CallSiteVerifyEnv, type CallTarget } from "./ca
 import type { Violation } from "./cfg.ts";
 import { andMaskRounding, pow2AlignOfConst } from "./align.ts";
 import {
+  restoreX64StringPreservedWalks,
+  stepDirectionFlagZero,
+  stepX64StringFlow,
+} from "./x64-string-bounds.ts";
+import {
   MAX_ALIGN,
   MAX_TRACKED,
   SINT32_MIN,
@@ -629,6 +634,32 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
     }
 
     const next = copyState(state);
+    const nextDfZero = stepDirectionFlagZero(state.dfUnknown !== true, insn);
+    if (nextDfZero) {
+      delete next.dfUnknown;
+    } else {
+      next.dfUnknown = true;
+    }
+    if (insn.opClass === "string") {
+      const step = stepX64StringFlow(state, next, insn, arch);
+      if (step.clobbersFlags) {
+        next.flags = null;
+      } else if (next.flags !== null) {
+        for (let wi = 0; wi < step.writtenRegs.length; wi++) {
+          const idx = archGprIndex(arch, step.writtenRegs[wi]!);
+          if (idx >= 0 && flagsMention(next.flags, idx)) {
+            next.flags = null;
+            break;
+          }
+        }
+      }
+      const wMask = regMask(step.writtenRegs, arch);
+      syncWalks(state, next, insn, wMask, arch);
+      syncRegRelations(state, next, insn, wMask, arch);
+      restoreX64StringPreservedWalks(next, step.preservedWalks);
+      establishWalks(next, profile, arch, walkHints);
+      return { ok: true, state: normalizeState(next) };
+    }
     const tmps = new Map<number, RegVal>();
     const tmpSrc = new Map<number, IrExpr>();
     let flagsUpdated = false;

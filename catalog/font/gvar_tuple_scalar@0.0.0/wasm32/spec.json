@@ -1,0 +1,890 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "coord",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "peak",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "start",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "end",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "scalar",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "or",
+            "args": [
+              {
+                "op": "ult",
+                "a": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "param",
+                    "name": "peak"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 2147483648
+                  }
+                },
+                "b": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "param",
+                    "name": "start"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 2147483648
+                  }
+                }
+              },
+              {
+                "op": "ult",
+                "a": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "param",
+                    "name": "end"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 2147483648
+                  }
+                },
+                "b": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "param",
+                    "name": "peak"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 2147483648
+                  }
+                }
+              },
+              {
+                "op": "ult",
+                "a": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "param",
+                    "name": "start"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 2147483648
+                  }
+                },
+                "b": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 4294950912
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 2147483648
+                  }
+                }
+              },
+              {
+                "op": "ult",
+                "a": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 16384
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 2147483648
+                  }
+                },
+                "b": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "param",
+                    "name": "end"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 2147483648
+                  }
+                }
+              },
+              {
+                "op": "ult",
+                "a": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "param",
+                    "name": "coord"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 2147483648
+                  }
+                },
+                "b": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 4294950912
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 2147483648
+                  }
+                }
+              },
+              {
+                "op": "ult",
+                "a": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 16384
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 2147483648
+                  }
+                },
+                "b": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "param",
+                    "name": "coord"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 2147483648
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "scalar"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4294967295
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "not",
+                "x": {
+                  "op": "or",
+                  "args": [
+                    {
+                      "op": "ult",
+                      "a": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "peak"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      },
+                      "b": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "start"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      }
+                    },
+                    {
+                      "op": "ult",
+                      "a": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "end"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      },
+                      "b": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "peak"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      }
+                    },
+                    {
+                      "op": "ult",
+                      "a": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "start"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      },
+                      "b": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 4294950912
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      }
+                    },
+                    {
+                      "op": "ult",
+                      "a": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 16384
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      },
+                      "b": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "end"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      }
+                    },
+                    {
+                      "op": "ult",
+                      "a": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "coord"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      },
+                      "b": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 4294950912
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      }
+                    },
+                    {
+                      "op": "ult",
+                      "a": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 16384
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      },
+                      "b": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "coord"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "or",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "peak"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u32",
+                      "v": 0
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "coord"
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "peak"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "scalar"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 16384
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "not",
+                "x": {
+                  "op": "or",
+                  "args": [
+                    {
+                      "op": "ult",
+                      "a": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "peak"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      },
+                      "b": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "start"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      }
+                    },
+                    {
+                      "op": "ult",
+                      "a": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "end"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      },
+                      "b": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "peak"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      }
+                    },
+                    {
+                      "op": "ult",
+                      "a": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "start"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      },
+                      "b": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 4294950912
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      }
+                    },
+                    {
+                      "op": "ult",
+                      "a": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 16384
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      },
+                      "b": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "end"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      }
+                    },
+                    {
+                      "op": "ult",
+                      "a": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "coord"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      },
+                      "b": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 4294950912
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      }
+                    },
+                    {
+                      "op": "ult",
+                      "a": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 16384
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      },
+                      "b": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "coord"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 2147483648
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "not",
+                "x": {
+                  "op": "or",
+                  "args": [
+                    {
+                      "op": "eq",
+                      "a": {
+                        "op": "param",
+                        "name": "peak"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u32",
+                        "v": 0
+                      }
+                    },
+                    {
+                      "op": "eq",
+                      "a": {
+                        "op": "param",
+                        "name": "coord"
+                      },
+                      "b": {
+                        "op": "param",
+                        "name": "peak"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "or",
+                "args": [
+                  {
+                    "op": "ule",
+                    "a": {
+                      "op": "bitxor",
+                      "a": {
+                        "op": "param",
+                        "name": "coord"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u32",
+                        "v": 2147483648
+                      }
+                    },
+                    "b": {
+                      "op": "bitxor",
+                      "a": {
+                        "op": "param",
+                        "name": "start"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u32",
+                        "v": 2147483648
+                      }
+                    }
+                  },
+                  {
+                    "op": "ule",
+                    "a": {
+                      "op": "bitxor",
+                      "a": {
+                        "op": "param",
+                        "name": "end"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u32",
+                        "v": 2147483648
+                      }
+                    },
+                    "b": {
+                      "op": "bitxor",
+                      "a": {
+                        "op": "param",
+                        "name": "coord"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u32",
+                        "v": 2147483648
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "scalar"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "coord"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 4096
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "peak"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 8192
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "start"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 0
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "end"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 16384
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "scalar"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 8192
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "coord"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 12288
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "peak"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 8192
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "start"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 0
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "end"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 16384
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "scalar"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 8192
+          }
+        }
+      ]
+    }
+  ]
+}

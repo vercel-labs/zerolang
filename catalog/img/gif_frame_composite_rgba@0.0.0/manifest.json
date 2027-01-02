@@ -418,10 +418,13 @@
       "files": {
         "intent.md": "sha256:455a8236c7df78ea8907fbe54eaa5473ab2429c6cb6ae9d3e2b491fff813792e",
         "wasm32/code.hex": "sha256:b32dfb4093aa9dd2007da96507ec3d7ef6b2c0e19559cbd2ea87c24464c80a6c",
+        "wasm32/proof.json": "sha256:e5cb0a0917d881de276655dcdfd03b489fb8b89d2623727496d0098e61e5addc",
+        "wasm32/spec.json": "sha256:a3426ba0ddfdacf83eddb01eec6e2d4fe02dee5763d655b32983df51d7fe09ae",
         "wasm32/tests/public.json": "sha256:39804dcfcbb3271454deb2f2d6524a085474a5ec5ff7c653be81d03689139d56"
       },
-      "bundle_digest": "sha256:d866d7e8e74b988fa2d55b97003c99665d2ea8586adc0702b3510b90012bc439",
-      "tests_digest": "sha256:3352fdc418daf9a475e69cafd7a94ee371bf7ed593df2cc755c91dd9082fdc5f"
+      "bundle_digest": "sha256:958f5c1fffc3a277b47c314a34bd9f650665a515c5178f6fc5b15dc7bc6da27f",
+      "tests_digest": "sha256:3352fdc418daf9a475e69cafd7a94ee371bf7ed593df2cc755c91dd9082fdc5f",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint canvas_rgba/frame_idx/palette_rgb/cfg): pixels_drawn in {-1, 0..4194304}, invalid bounds -> -1 + mem_unchanged_all, exact 1x1 progressive RGB24->RGBA8 palette composite witness (pal[0]=[0x11,0x22,0x33] -> canvas[0]=0xff332211, pixels_drawn=1), and termination of disposal/pass/row/col loops; 4-pass interlacing, transparency, and disposal modes are additionally verified by the concrete test suite."
     }
   }
 }

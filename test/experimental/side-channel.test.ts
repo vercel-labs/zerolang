@@ -394,7 +394,47 @@ test("CLI: --mode side-channel refuses spec without secrets, and x86-64 secrets 
     );
     const rNoContract = runZero(["--experimental=prove", "prove", "--hex", hPath, "--spec", sPath, "--mode", "side-channel"]);
     assert.equal(rNoContract.status, 1);
-    assert.equal(JSON.parse(rNoContract.stdout).code, "prove-contract-required");
+    assert.equal(JSON.parse(rNoContract.stdout).code, "ct-secret-reg-not-erased");
+
+    // Clean standalone native CT (wipes rdi before ret) passes as CONDITIONAL_PROVED with caller_disjointness_assumed.
+    writeFileSync(hPath, "31 ff 31 c0 c3\n");
+    const rStandaloneOk = runZero(["--experimental=prove", "prove", "--hex", hPath, "--spec", sPath, "--mode", "side-channel"]);
+    assert.equal(rStandaloneOk.status, 0, rStandaloneOk.stdout + rStandaloneOk.stderr);
+    const sObj = JSON.parse(rStandaloneOk.stdout) as {
+      ok: boolean;
+      verdict: string;
+      contract_sha256: string | null;
+      assumption_ledger: { id: string; attested: boolean }[];
+    };
+    assert.equal(sObj.ok, true);
+    assert.equal(sObj.verdict, "CONDITIONAL_PROVED");
+    assert.equal(sObj.contract_sha256, null);
+    assert.ok(sObj.assumption_ledger.some((e) => e.id === "caller_disjointness_assumed" && e.attested === false));
+
+    // Standalone spec overflowing 6 positional System V registers still requires --contract.
+    const overflowPath = join(dir, "overflow.spec.json");
+    writeFileSync(
+      overflowPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "p0", kind: "int", sort: "u64" },
+          { name: "p1", kind: "int", sort: "u64" },
+          { name: "p2", kind: "int", sort: "u64" },
+          { name: "p3", kind: "int", sort: "u64" },
+          { name: "p4", kind: "int", sort: "u64" },
+          { name: "p5", kind: "int", sort: "u64" },
+          { name: "p6", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "r", sort: "u64" }],
+        secrets: { params: [{ name: "p0", scope: "value" }], erase: {} },
+        requires: [],
+        ensures: [{ op: "lit", sort: "bool", v: true }],
+      }),
+    );
+    const rOverflow = runZero(["--experimental=prove", "prove", "--hex", hPath, "--spec", overflowPath, "--mode", "side-channel"]);
+    assert.equal(rOverflow.status, 1);
+    assert.equal(JSON.parse(rOverflow.stdout).code, "prove-contract-required");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

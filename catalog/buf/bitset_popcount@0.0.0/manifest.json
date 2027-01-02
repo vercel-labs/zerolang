@@ -284,10 +284,13 @@
       "files": {
         "intent.md": "sha256:2a253cd6de741d0376bfbdfe021c9bc597fd5af8f62b897963482ab55757c856",
         "wasm32/code.hex": "sha256:e08991e02667f187295feaf7e397c23b0ea8dfbacd470cae63fb39cd80338f63",
+        "wasm32/proof.json": "sha256:594c18a9a46e69bf44c5b5c307001e2d195165449ecb37dc9c533d4f9b7ffdb2",
+        "wasm32/spec.json": "sha256:286f3623ffa756333db6e47cfffc25b8832ae405be4c0e0133ce00ffb79afac0",
         "wasm32/tests/public.json": "sha256:cd923f2b5b63468b6afd55541ab0918e1aefe6b4510dd2c7b5859c434a3bf88b"
       },
-      "bundle_digest": "sha256:94fd49c1a3180d371d12211ae2de8e4d628bcc057b8f70dbad693fe944f6e6d8",
-      "tests_digest": "sha256:3e33a6c1c79ebe0c1d600aefa17fbb2027c58c4cbdaff86408530fcf3ee19069"
+      "bundle_digest": "sha256:02224cdaadbe2c292fae741813e716840784781c5aabe3f5d00cecee7dac9491",
+      "tests_digest": "sha256:3e33a6c1c79ebe0c1d600aefa17fbb2027c58c4cbdaff86408530fcf3ee19069",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): mem_unchanged_all, bits <= 8*len for all len, exact universal popcount for len=0 (0), len=1 (popcnt8(buf[0]) across all 256 byte values), and len=2 (popcnt8(buf[0])+popcnt8(buf[1]) across all 65,536 pairs), and scan loop termination."
     }
   }
 }
