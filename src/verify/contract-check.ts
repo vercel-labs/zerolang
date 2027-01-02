@@ -7,13 +7,10 @@
  * judged as a catalog bundle and the same bytes judged as a leaf are judged by the same
  * rules. Nothing here accepts on faith: a span it cannot bound, a region it cannot name,
  * or a postcondition it cannot prove is a refusal with a code.
- *
- * Two limits come from the abstract domain rather than from the contracts. it tracks
- * non-negative values below 2^32, so a parameter whose declared range reaches below zero
- * is refused, and a declared return range that reaches below zero is not range-checked.
  */
 import {
   findShadowedParamRegister,
+  parseContractStackParamOffset,
   type ContractParam,
   type ContractReturn,
   type IntLimit,
@@ -31,24 +28,33 @@ import {
   MAX_TRACKED,
   MAX_WALK_COEFF,
   READ_ONLY_REGIONS,
+  SINT32_MAX,
+  SINT32_MIN,
+  SINT64_MAX,
+  SINT64_MIN,
   emptyFrame,
-  evalWalkInterval,
+  findRegBound,
   findRegionState,
   intVal,
   isInt,
   isPtr,
+  isSInt,
   noWritten,
+  provePtrSubSliceInRegion,
   ptrBases,
   ptrIsAmbiguous,
   ptrVal,
   regionLength,
   regionLogicalId,
-  regIndex,
+  sintVal,
   topVal,
+  type CallerSlotRuntimeState,
+  type CallerStackSlot,
+  type CallerStackWindow,
   type FlowState,
-  type PtrVal,
   type RegionState,
   type RegVal,
+  type SIntWidth,
 } from "./domain.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 
@@ -60,7 +66,11 @@ export const MAX_REGIONS = 8;
 
 export type IntRange = { reg: string; lo: number; hi: number };
 
-export type ContractEntry = { ok: true; state: FlowState } | { ok: false; violation: Violation };
+type SIntParamRange = { reg: string; width: SIntWidth; lo: number; hi: number };
+
+export type ContractEntry =
+  | { ok: true; state: FlowState; callerStack?: CallerStackWindow | null }
+  | { ok: false; violation: Violation };
 
 function refuse(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
   return {
@@ -92,6 +102,20 @@ function widthMax(width: number): number {
   return MAX_TRACKED;
 }
 
+export function signedWidthMin(width: number): number {
+  if (width === 8) return -128;
+  if (width === 16) return -32768;
+  if (width === 32) return SINT32_MIN;
+  return SINT64_MIN;
+}
+
+export function signedWidthMax(width: number): number {
+  if (width === 8) return 127;
+  if (width === 16) return 32767;
+  if (width === 32) return SINT32_MAX;
+  return SINT64_MAX;
+}
+
 function isWideU64Limit(width: number, limit: IntLimit): boolean {
   if (width !== 64) {
     return false;
@@ -104,19 +128,20 @@ function isWideU64Limit(width: number, limit: IntLimit): boolean {
 
 /**
  * Exact upper bound under which an integer parameter is proved in `contractEntryState`:
- * `min(declaredLimit, widthMax(width))`, or `null` when `width === 64` with an untrackably
- * wide limit (`profile.max_u64` or literal `> MAX_TRACKED`).
+ * `min(declaredLimit, widthMax(width))` (or `signedWidthMax(width)` when `signed` is true),
+ * or `null` when `width === 64` with an untrackably wide limit (`profile.max_u64` or literal `> MAX_TRACKED`).
  */
 export function intParamClampedMax(
   width: 8 | 16 | 32 | 64,
   limit: IntLimit,
   profile: LeafProfile,
+  signed: boolean = false,
 ): number | null {
   if (isWideU64Limit(width, limit)) {
     return null;
   }
   const declared = limitValue(limit, profile);
-  const clamp = widthMax(width);
+  const clamp = signed ? signedWidthMax(width) : widthMax(width);
   return declared < clamp ? declared : clamp;
 }
 
@@ -124,7 +149,7 @@ function paramRange(param: ContractParam, profile: LeafProfile): IntRange | null
   if (param.kind !== "int") {
     return null;
   }
-  const hi = intParamClampedMax(param.width, param.max, profile);
+  const hi = intParamClampedMax(param.width, param.max, profile, param.signed);
   if (hi === null) {
     return null;
   }
@@ -162,7 +187,7 @@ function spanParam(expr: SpanExpr): string | null {
  * Recognizes a linear span `scale * param(reg) + bias` with `scale >= 1` and `bias >= 0`,
  * such as `param("x1")`, `mul(param("x1"), const(8))`, or `add(mul(param("x1"), const(8)), const(16))`.
  */
-function linearSpan(expr: SpanExpr): { reg: string; scale: number; bias: number } | null {
+export function linearSpan(expr: SpanExpr): { reg: string; scale: number; bias: number } | null {
   if (expr.op === "param") {
     return { reg: expr.reg, scale: 1, bias: 0 };
   }
@@ -280,21 +305,90 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
     };
   }
   const ranges: IntRange[] = [];
+  const sintRanges: SIntParamRange[] = [];
   const wideIntRegs: string[] = [];
   for (const param of contract.abi.params) {
     if (param.kind !== "int") {
       continue;
     }
     if (param.min < 0) {
-      return {
-        ok: false,
-        violation: refuse(
-          "contract-unsupported",
-          null,
-          "parameter range",
-          `parameter ${param.name} (${param.reg}) may hold a negative value, which the integer domain does not track`,
-        ),
-      };
+      if (!param.signed) {
+        return {
+          ok: false,
+          violation: refuse(
+            "contract-violation",
+            null,
+            "parameter range",
+            `unsigned parameter ${param.name} (${param.reg}) cannot declare negative min ${String(param.min)}`,
+          ),
+        };
+      }
+      if (typeof param.max === "number" && param.min > param.max) {
+        return {
+          ok: false,
+          violation: refuse(
+            "contract-violation",
+            null,
+            "parameter range",
+            `parameter ${param.name} (${param.reg}) min ${String(param.min)} exceeds max ${String(param.max)}`,
+          ),
+        };
+      }
+      const hi = intParamClampedMax(param.width, param.max, profile, true);
+      if (param.width === 64) {
+        if (hi !== null && param.min > hi) {
+          return {
+            ok: false,
+            violation: refuse(
+              "contract-violation",
+              null,
+              "parameter range",
+              `parameter ${param.name} (${param.reg}) min ${String(param.min)} exceeds 64-bit clamped max ${String(hi)}`,
+            ),
+          };
+        }
+        if (hi !== null && param.min >= SINT64_MIN) {
+          sintRanges.push({ reg: param.reg, width: 64, lo: param.min, hi });
+        } else {
+          wideIntRegs.push(param.reg);
+        }
+        continue;
+      }
+      if (param.width === 32) {
+        const clampedHi = hi !== null ? hi : SINT32_MAX;
+        const clampedLo = param.min < SINT32_MIN ? SINT32_MIN : param.min;
+        if (clampedLo > clampedHi) {
+          return {
+            ok: false,
+            violation: refuse(
+              "contract-violation",
+              null,
+              "parameter range",
+              `parameter ${param.name} (${param.reg}) min ${String(clampedLo)} exceeds 32-bit signed max ${String(clampedHi)}`,
+            ),
+          };
+        }
+        sintRanges.push({ reg: param.reg, width: 32, lo: clampedLo, hi: clampedHi });
+        continue;
+      }
+      // 8-bit / 16-bit signed parameters: upper register bits are unspecified by ABI,
+      // so validate declared bounds and keep entry value as `topVal()` (sound).
+      const sMin = signedWidthMin(param.width);
+      const clampedHi = hi !== null ? hi : signedWidthMax(param.width);
+      const clampedLo = param.min < sMin ? sMin : param.min;
+      if (clampedLo > clampedHi) {
+        return {
+          ok: false,
+          violation: refuse(
+            "contract-violation",
+            null,
+            "parameter range",
+            `parameter ${param.name} (${param.reg}) min ${String(clampedLo)} exceeds ${String(param.width)}-bit signed max ${String(clampedHi)}`,
+          ),
+        };
+      }
+      wideIntRegs.push(param.reg);
+      continue;
     }
     const range = paramRange(param, profile);
     if (range === null) {
@@ -491,53 +585,75 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
       regs[index] = { tag: "saved", origReg: index };
     }
   }
-  for (const reg of wideIntRegs) {
-    const index = archGprIndex(arch, reg);
-    if (index < 0) {
-      return {
-        ok: false,
-        violation: refuse(
-          "contract-unsupported",
+  // Seed custom GPRs listed in `abi.preserves` (outside parameter registers, overwritten below)
+  // as `{ tag: "saved" }` so routines may save and restore them across their body.
+  for (const name of contract.abi.preserves) {
+    if (name === profile.stackReg || name === "flags") continue;
+    const index = archGprIndex(arch, name);
+    if (index >= 0) {
+      regs[index] = { tag: "saved", origReg: index };
+    }
+  }
+
+  const stackParamSlots: CallerStackSlot[] = [];
+  const callerSlotsMap = new Map<number, CallerSlotRuntimeState>();
+  const seenStackOffsets = new Set<number>();
+  let maxStackParamEnd = arch.callReturnPushBytes;
+
+  const bindParamValue = (loc: string, val: RegVal): Violation | null => {
+    const index = archGprIndex(arch, loc);
+    if (index >= 0) {
+      regs[index] = val;
+      return null;
+    }
+    const stackOff = parseContractStackParamOffset(loc, arch);
+    if (stackOff !== null) {
+      if (seenStackOffsets.has(stackOff)) {
+        return refuse(
+          "contract-violation",
           null,
           "parameter registers",
-          `parameter register "${reg}" is not a general-purpose register`,
-        ),
-      };
+          `duplicate caller stack parameter offset +${String(stackOff)}`,
+        );
+      }
+      seenStackOffsets.add(stackOff);
+      stackParamSlots.push({
+        offset: stackOff,
+        size: 8,
+        access: "ro_init",
+        initialValue: val,
+      });
+      callerSlotsMap.set(stackOff, { initialized: true, value: val });
+      if (stackOff + 8 > maxStackParamEnd) {
+        maxStackParamEnd = stackOff + 8;
+      }
+      return null;
     }
-    regs[index] = topVal();
+    return refuse(
+      "contract-unsupported",
+      null,
+      "parameter registers",
+      `parameter register "${loc}" is neither a general-purpose register nor a valid caller-stack slot`,
+    );
+  };
+
+  for (const reg of wideIntRegs) {
+    const err = bindParamValue(reg, topVal());
+    if (err !== null) return { ok: false, violation: err };
   }
   for (const range of ranges) {
-    const index = archGprIndex(arch, range.reg);
-    if (index < 0) {
-      return {
-        ok: false,
-        violation: refuse(
-          "contract-unsupported",
-          null,
-          "parameter registers",
-          `parameter register "${range.reg}" is not a general-purpose register`,
-        ),
-      };
-    }
-    if (range.reg === lengthVar) {
-      regs[index] = intVal(range.lo, range.hi, 0, 0);
-    } else {
-      regs[index] = intVal(range.lo, range.hi, null, null);
-    }
+    const val =
+      range.reg === lengthVar
+        ? intVal(range.lo, range.hi, 0, 0)
+        : intVal(range.lo, range.hi, null, null);
+    const err = bindParamValue(range.reg, val);
+    if (err !== null) return { ok: false, violation: err };
+  }
+  for (const sRange of sintRanges) {
+    const err = bindParamValue(sRange.reg, sintVal(sRange.width, sRange.lo, sRange.hi));
+    if (err !== null) return { ok: false, violation: err };
   }
   for (const binding of bindings) {
-    const index = archGprIndex(arch, binding.reg);
-    if (index < 0) {
-      return {
-        ok: false,
-        violation: refuse(
-          "contract-unsupported",
-          null,
-          "parameter registers",
-          `parameter register "${binding.reg}" is not a general-purpose register`,
-        ),
-      };
-    }
     let regAlign = 1;
     for (let ri = 0; ri < regions.length; ri++) {
       const r = regions[ri]!;
@@ -546,20 +662,37 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
         break;
       }
     }
-    regs[index] = ptrVal(0, 0, null, binding.region, binding.nullable, undefined, undefined, MAX_ALIGN, regAlign);
+    const err = bindParamValue(
+      binding.reg,
+      ptrVal(0, 0, null, binding.region, binding.nullable, undefined, undefined, MAX_ALIGN, regAlign),
+    );
+    if (err !== null) return { ok: false, violation: err };
+  }
+
+  const frame = emptyFrame(
+    contract.abi.stack_align === 16 ? defaultEntryStackResidue(arch.callReturnPushBytes) : "mod8_any",
+  );
+  let callerStack: CallerStackWindow | null = null;
+  if (stackParamSlots.length > 0) {
+    stackParamSlots.sort((a, b) => a.offset - b.offset);
+    frame.callerSlots = callerSlotsMap;
+    callerStack = {
+      forbiddenPrefixBytes: arch.callReturnPushBytes,
+      windowBytes: maxStackParamEnd - arch.callReturnPushBytes,
+      slots: stackParamSlots,
+    };
   }
 
   return {
     ok: true,
+    callerStack,
     state: {
       regs: regs,
       lenLo: stateLo,
       lenHi: stateHi,
       lengthRegion: lengthRegion,
       regions: regions,
-      frame: emptyFrame(
-        contract.abi.stack_align === 16 ? defaultEntryStackResidue(arch.callReturnPushBytes) : "mod8_any",
-      ),
+      frame,
       flags: null,
       written: noWritten(arch.gprCount),
     },
@@ -588,6 +721,15 @@ function canonicalContractReg(arch: ArchDescriptor, written: string): string {
     }
   }
   return reg;
+}
+
+function isDeclaredParamReg(contract: RoutineContract, reg: string): boolean {
+  for (let i = 0; i < contract.abi.params.length; i++) {
+    if (contract.abi.params[i]!.reg === reg) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function checkOneWrittenReg(
@@ -650,6 +792,11 @@ function checkOneWrittenReg(
     return null;
   }
   if (contract.abi.preserves.indexOf(reg) >= 0) {
+    // Non-parameter GPRs in `abi.preserves` are seeded as `{ tag: "saved" }` at entry and
+    // verified restored at every `ret` / tail call, allowing save/restore across the body.
+    if (archGprIndex(arch, reg) >= 0 && !isDeclaredParamReg(contract, reg)) {
+      return null;
+    }
     return refuse(
       "preserved-register",
       insn,
@@ -667,6 +814,38 @@ function checkOneWrittenReg(
       ? `call clobbers ${reg}, which the contract declares in neither abi.clobbers nor abi.returns`
       : `writes ${reg}, which the contract declares in neither abi.clobbers nor abi.returns`,
   );
+}
+
+/**
+ * Verifies at a `ret` or tail-call boundary that every custom (non-ABI-callee-saved,
+ * non-parameter) GPR declared in `contract.abi.preserves` still holds its `{ tag: "saved" }`
+ * entry value.
+ */
+export function checkCustomPreservedRegs(
+  contract: RoutineContract,
+  state: FlowState,
+  insn: DecodedInsn,
+  profile: LeafProfile,
+): Violation | null {
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  for (let i = 0; i < contract.abi.preserves.length; i++) {
+    const name = contract.abi.preserves[i] as string;
+    if (name === profile.stackReg || name === "flags") continue;
+    if (arch.calleeSaved.indexOf(name) >= 0) continue;
+    const idx = archGprIndex(arch, name);
+    if (idx < 0) continue;
+    if (isDeclaredParamReg(contract, name)) continue;
+    const val = state.regs[idx] as RegVal;
+    if (val.tag !== "saved" || val.origReg !== idx) {
+      return refuse(
+        "preserved-register",
+        insn,
+        "preserved registers",
+        `${name} is not restored to its entry value at this exit, which the contract declares in abi.preserves`,
+      );
+    }
+  }
+  return null;
 }
 
 /**
@@ -717,65 +896,6 @@ export function checkContractRegisters(
     }
   }
   return null;
-}
-
-function ptrWalkBounds(
-  state: FlowState,
-  value: PtrVal,
-  related: boolean,
-  scale: number = 1,
-  bias: number = 0,
-): { offLo: number; offHi: number; maxOffMinusLen: number | null } {
-  let offLo = value.offLo;
-  let offHi = value.offHi;
-  let maxOffMinusLen =
-    related && scale === 1 && value.maxOffMinusLen !== null ? value.maxOffMinusLen - bias : null;
-  for (const walk of value.walks) {
-    if (walk.lenScale > 0 && !related) {
-      continue;
-    }
-    const index = walk.reg;
-    if (index < 0 || index >= state.regs.length) {
-      continue;
-    }
-    const counter = state.regs[index] as RegVal;
-    if (!isInt(counter)) {
-      continue;
-    }
-    const interval = evalWalkInterval(walk, counter, state.lenLo, state.lenHi);
-    if (interval === null) {
-      continue;
-    }
-    if (walk.coeff > 0) {
-      if (related && walk.lenScale === scale) {
-        const prod = walk.coeff * counter.lo;
-        const rel = walk.sum - prod - bias;
-        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
-          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
-            maxOffMinusLen = rel;
-          }
-        }
-      }
-    } else {
-      const m = -walk.coeff;
-      if (related && walk.lenScale === 0 && m === scale && counter.maxMinusLen !== null) {
-        const prod = m * counter.maxMinusLen;
-        const rel = walk.sum + prod - bias;
-        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
-          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
-            maxOffMinusLen = rel;
-          }
-        }
-      }
-    }
-    if (interval.lo > offLo) {
-      offLo = interval.lo;
-    }
-    if (interval.hi < offHi) {
-      offHi = interval.hi;
-    }
-  }
-  return { offLo: offLo, offHi: offHi, maxOffMinusLen: maxOffMinusLen };
 }
 
 /**
@@ -909,10 +1029,10 @@ export function checkReturnValue(
     return null;
   }
   if (value.tag === "top") {
-    // A signed return that allows negative values (e.g. -1 / -EINVAL error sentinels)
-    // produces wrapped/untracked values in the non-negative domain, so `top` stays lenient
-    // here while named non-negative values below are strictly checked against declared max.
-    if (ret.kind === "int" && ret.min < 0) {
+    // A signed return that allows negative values (e.g. -1 / -EINVAL error sentinels or
+    // unsigned-domain `sub eax, ecx` differences) may produce `top` when there is no
+    // `max_param` upper bound to prove. Any `max_param` postcondition must fail closed.
+    if (ret.kind === "int" && ret.min < 0 && ret.max_param === undefined) {
       return null;
     }
     // An unknown 64-bit value only satisfies a full unsigned 64-bit return with no
@@ -951,10 +1071,7 @@ export function checkReturnValue(
     ) {
       return null;
     }
-    if (!isInt(value)) {
-      if (ret.min < 0) {
-        return null;
-      }
+    if (!isInt(value) && !isSInt(value)) {
       return refuse(
         "return-value",
         insn,
@@ -962,33 +1079,59 @@ export function checkReturnValue(
         `return ${ret.name} (${ret.reg}) is declared an integer but holds something else`,
       );
     }
-    const clamp = widthMax(ret.width);
+    const clamp = ret.signed
+      ? (ret.width === 64 && typeof ret.max === "number" ? ret.max : signedWidthMax(ret.width))
+      : widthMax(ret.width);
     const declared = limitValue(ret.max, profile);
     const hi = declared < clamp ? declared : clamp;
     let outOfRange = false;
-    let effectiveHi = value.hi;
-    if (ret.signed && ret.min < 0 && ret.width < 64) {
-      // Narrow signed returns (8/16/32-bit) can carry negative values as two's-complement
-      // unsigned bit patterns inside [2^(W-1), 2^W - 1] in the non-negative domain.
-      const signBit = Math.pow(2, ret.width - 1);
-      const mod = Math.pow(2, ret.width);
-      if (value.hi >= mod) {
+    let effectiveHi: number;
+    if (isSInt(value)) {
+      effectiveHi = value.hi;
+      if (!ret.signed || ret.min >= 0) {
         outOfRange = true;
-      } else if (value.lo >= signBit) {
-        const signedLo = value.lo - mod;
-        const signedHi = value.hi - mod;
-        outOfRange = signedLo < ret.min || signedHi > hi;
-        effectiveHi = signedHi;
-      } else if (value.hi >= signBit) {
-        // Interval straddles the sign bit: non-negative half [value.lo, signBit - 1]
-        // and negative half [-signBit, value.hi - mod].
-        outOfRange = signBit - 1 > hi || -signBit < ret.min;
-        effectiveHi = signBit - 1;
+      } else if (ret.width === 64 && value.width !== 64) {
+        return refuse(
+          "return-value",
+          insn,
+          "return value",
+          `return ${ret.name} (${ret.reg}) holds a 32-bit signed value, leaving upper bits of 64-bit return undefined`,
+        );
+      } else if (ret.width === 32 && value.width === 64 && (value.lo < SINT32_MIN || value.hi > SINT32_MAX)) {
+        outOfRange = true;
+      } else if (
+        (ret.width === 8 || ret.width === 16) &&
+        (value.lo < signedWidthMin(ret.width) || value.hi > signedWidthMax(ret.width))
+      ) {
+        outOfRange = true;
       } else {
         outOfRange = value.lo < ret.min || value.hi > hi;
       }
     } else {
-      outOfRange = value.lo < ret.min || value.hi > hi;
+      effectiveHi = value.hi;
+      if (ret.signed && ret.min < 0 && ret.width < 64) {
+        // Narrow signed returns (8/16/32-bit) can carry negative values as two's-complement
+        // unsigned bit patterns inside [2^(W-1), 2^W - 1] in the non-negative domain.
+        const signBit = Math.pow(2, ret.width - 1);
+        const mod = Math.pow(2, ret.width);
+        if (value.hi >= mod) {
+          outOfRange = true;
+        } else if (value.lo >= signBit) {
+          const signedLo = value.lo - mod;
+          const signedHi = value.hi - mod;
+          outOfRange = signedLo < ret.min || signedHi > hi;
+          effectiveHi = signedHi;
+        } else if (value.hi >= signBit) {
+          // Interval straddles the sign bit: non-negative half [value.lo, signBit - 1]
+          // and negative half [-signBit, value.hi - mod].
+          outOfRange = signBit - 1 > hi || -signBit < ret.min;
+          effectiveHi = signBit - 1;
+        } else {
+          outOfRange = value.lo < ret.min || value.hi > hi;
+        }
+      } else {
+        outOfRange = value.lo < ret.min || value.hi > hi;
+      }
     }
     if (outOfRange) {
       return refuse(
@@ -1011,13 +1154,34 @@ export function checkReturnValue(
       const paramMin = intParamEntryMin(contract, paramReg);
       const lengthVar = contractLengthVar(contract);
       const isLenParam = lengthVar !== null && lengthVar === paramReg;
-      const provenByMin = paramMin !== null && paramMin >= 0 && effectiveHi <= paramMin;
-      const provenByLenRel = isLenParam && (effectiveHi <= 0 || (value.maxMinusLen !== null && value.maxMinusLen <= 0));
+      const provenByMin = paramMin !== null && effectiveHi <= paramMin;
+      const provenByLenRel =
+        isLenParam && (effectiveHi <= 0 || (isInt(value) && value.maxMinusLen !== null && value.maxMinusLen <= 0));
       const provenByLenLo = isLenParam && effectiveHi <= state.lenLo;
-      const paramPreserved = contract.abi.preserves.indexOf(paramReg) >= 0;
-      const liveParam = paramPreserved ? returnValue(state, paramReg, arch) : topVal();
-      const provenByLiveMin = isInt(liveParam) && effectiveHi <= liveParam.lo;
-      if (!provenByMin && !provenByLenRel && !provenByLenLo && !provenByLiveMin) {
+      const retIdx = archGprIndex(arch, ret.reg);
+      const paramIdx = archGprIndex(arch, paramReg);
+      const paramUnwritten = paramIdx >= 0 && paramIdx < state.written.length && !state.written[paramIdx];
+      let liveParam: RegVal = topVal();
+      if (paramUnwritten) {
+        liveParam = returnValue(state, paramReg, arch);
+      } else if (paramIdx < 0) {
+        const stackOff = parseContractStackParamOffset(paramReg, arch);
+        if (stackOff !== null) {
+          const cs = state.frame.callerSlots?.get(stackOff);
+          if (cs !== undefined && cs.initialized) {
+            liveParam = cs.value;
+          }
+        }
+      }
+      const provenByLiveMin = (isInt(liveParam) || isSInt(liveParam)) && effectiveHi <= liveParam.lo;
+      const regBound =
+        paramUnwritten && retIdx >= 0 && paramIdx >= 0 && isInt(value) && isInt(liveParam)
+          ? (retIdx === paramIdx ? 0 : findRegBound(state, retIdx, paramIdx))
+          : null;
+      const provenByRegLeq =
+        (regBound !== null && regBound >= 0) ||
+        (paramUnwritten && retIdx >= 0 && retIdx === paramIdx && isSInt(value) && isSInt(liveParam));
+      if (!provenByMin && !provenByLenRel && !provenByLenLo && !provenByLiveMin && !provenByRegLeq) {
         return refuse(
           "return-range-violation",
           insn,
@@ -1063,7 +1227,21 @@ export function checkReturnValue(
       );
     }
     const entry = contractEntryState(contract, profile);
-    const aliased = entry.ok ? returnValue(entry.state, paramReg, arch) : topVal();
+    let aliased: RegVal = topVal();
+    if (entry.ok) {
+      const pIdx = archGprIndex(arch, paramReg);
+      if (pIdx >= 0) {
+        aliased = returnValue(entry.state, paramReg, arch);
+      } else {
+        const sOff = parseContractStackParamOffset(paramReg, arch);
+        if (sOff !== null) {
+          const cs = entry.state.frame.callerSlots?.get(sOff);
+          if (cs !== undefined && cs.initialized) {
+            aliased = cs.value;
+          }
+        }
+      }
+    }
     if (
       !isPtr(aliased) ||
       ptrIsAmbiguous(value) ||
@@ -1099,6 +1277,23 @@ export function checkReturnValue(
     );
   }
   const retSpanDriver = spanParam(ptrRet.span_bytes);
+  const lin = linearSpan(ptrRet.span_bytes);
+  let spanRegIdx = -1;
+  let spanScale = 1;
+  let spanBias = 0;
+  let spanMaxMinusLen: number | null = null;
+  if (lin !== null) {
+    const idx = archGprIndex(arch, lin.reg);
+    if (idx >= 0 && idx < state.written.length && !state.written[idx]) {
+      spanRegIdx = idx;
+      spanScale = lin.scale;
+      spanBias = lin.bias;
+      const sv = state.regs[idx] as RegVal;
+      if (lin.scale === 1 && isInt(sv) && sv.maxMinusLen !== null && Number.isSafeInteger(sv.maxMinusLen + lin.bias)) {
+        spanMaxMinusLen = sv.maxMinusLen + lin.bias;
+      }
+    }
+  }
   const candidateBases = ptrBases(value);
   for (let bi = 0; bi < candidateBases.length; bi++) {
     const candidateBase = candidateBases[bi] as string;
@@ -1119,24 +1314,23 @@ export function checkReturnValue(
         `return ${ret.name} (${ret.reg}) points into "${candidateBase}", which has no proven span`,
       );
     }
-    const walked = ptrWalkBounds(state, value, region.related, region.scale, region.bias);
-    if (walked.offLo < 0 || walked.offHi + range.hi > region.lenHi) {
-      return refuse(
-        "return-range-violation",
-        insn,
-        "return value",
-        `return ${ret.name} (${ret.reg}) can point ${String(walked.offHi + range.hi)} bytes into a ${String(region.lenHi)}-byte region`,
-      );
-    }
-    if (range.hi > 0) {
-      const guardedByLenLo = walked.offHi + range.hi <= region.lenLo;
-      const guardedByPtrRel =
-        region.related &&
-        walked.maxOffMinusLen !== null &&
-        range.lo === range.hi &&
-        walked.maxOffMinusLen + range.hi <= 0;
+    const checked = provePtrSubSliceInRegion(
+      state,
+      value,
+      candidateBase,
+      region,
+      range.lo,
+      range.hi,
+      spanMaxMinusLen,
+      spanRegIdx,
+      spanScale,
+      spanBias,
+    );
+    if (!checked.ok) {
+      const walked = checked.walked;
       const declared = findRegionState(state, candidateBase);
       const sameDriverAtZero =
+        checked.kind === "unproven" &&
         retSpanDriver !== null &&
         walked.offLo === 0 &&
         walked.offHi === 0 &&
@@ -1145,7 +1339,15 @@ export function checkReturnValue(
         declared.drivers[0] === retSpanDriver &&
         (declared.spanScale ?? 1) === 1 &&
         (declared.spanBias ?? 0) === 0;
-      if (!guardedByLenLo && !guardedByPtrRel && !sameDriverAtZero) {
+      if (!sameDriverAtZero) {
+        if (checked.kind === "underflow" || checked.kind === "capacity" || checked.kind === "unreachable") {
+          return refuse(
+            "return-range-violation",
+            insn,
+            "return value",
+            `return ${ret.name} (${ret.reg}) can point ${String(walked.offHi + range.hi)} bytes into a ${String(region.lenHi)}-byte region`,
+          );
+        }
         return refuse(
           "return-range-violation",
           insn,
@@ -1158,13 +1360,17 @@ export function checkReturnValue(
   return null;
 }
 
-/** Checks every return a contract declares, at one `ret`. */
+/** Checks every return and custom preserved GPR a contract declares, at one `ret`. */
 export function checkContractReturns(
   contract: RoutineContract,
   state: FlowState,
   insn: DecodedInsn,
   profile: LeafProfile,
 ): Violation | null {
+  const preservedProblem = checkCustomPreservedRegs(contract, state, insn, profile);
+  if (preservedProblem !== null) {
+    return preservedProblem;
+  }
   for (const ret of contract.abi.returns) {
     const problem = checkReturnValue(contract, ret, state, insn, profile);
     if (problem !== null) {
@@ -1266,6 +1472,11 @@ export function checkTailCallContractCompat(
         `tail call to ${calleeContract.id}@${calleeContract.version} writes ${written}, which the caller contract declares in neither abi.clobbers nor abi.returns`,
       );
     }
+  }
+
+  const preservedProblem = checkCustomPreservedRegs(callerContract, postState, insn, profile);
+  if (preservedProblem !== null) {
+    return preservedProblem;
   }
 
   for (const ret of callerContract.abi.returns) {

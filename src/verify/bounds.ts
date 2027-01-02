@@ -459,6 +459,7 @@ function frameAccessProblem(
   insn: DecodedInsn,
   arch: ArchDescriptor,
   abiCtx: ForeignAbiVerifyContext | null = null,
+  callerStackOverride: CallerStackWindow | null = null,
 ): AccessProblem | null {
   if (frame.dynamicAlign !== undefined) {
     const dyn = frame.dynamicAlign;
@@ -557,7 +558,7 @@ function frameAccessProblem(
   const inRedZone = isInStackRedZone(range.lo, range.hi, effectiveFrame.rspOffset, profile.redZoneBytes);
   if (!inFrame && !inRedZone) {
     if (range.lo <= 0) {
-      const callerStack = abiCtx !== null ? abiCtx.callerStack : null;
+      const callerStack = callerStackOverride ?? (abiCtx !== null ? abiCtx.callerStack : null);
       if (callerStack !== null) {
         const entryLo = effectiveDisp - effectiveFrame.rspOffset;
         const entryHi = entryLo + width;
@@ -870,17 +871,18 @@ function checkAccessWithCode(
   arch: ArchDescriptor,
   jumpTableCtx: JumpTableContext | null,
   abiCtx: ForeignAbiVerifyContext | null,
+  callerStackOverride: CallerStackWindow | null = null,
 ): AccessProblem | null {
   for (const access of insn.memAccess) {
     if (!access.ripRelative && access.base === profile.stackReg) {
       if (access.index !== null) {
         return { code: "illegal-memory-access", message: "indexed stack addressing is not part of the v1 leaf contract" };
       }
-      const fp = frameAccessProblem(state.frame, profile, access.disp, access.width, access.kind, insn, arch, abiCtx);
+      const fp = frameAccessProblem(state.frame, profile, access.disp, access.width, access.kind, insn, arch, abiCtx, callerStackOverride);
       if (fp !== null) return fp;
     }
   }
-  const msg = checkAccess(insn, state, profile, rodata, arch, jumpTableCtx, abiCtx);
+  const msg = checkAccess(insn, state, profile, rodata, arch, jumpTableCtx, abiCtx, callerStackOverride);
   return msg === null ? null : { code: "illegal-memory-access", message: msg };
 }
 
@@ -892,6 +894,7 @@ function checkAccess(
   arch: ArchDescriptor,
   jumpTableCtx: JumpTableContext | null,
   abiCtx: ForeignAbiVerifyContext | null = null,
+  callerStackOverride: CallerStackWindow | null = null,
 ): string | null {
   for (const access of insn.memAccess) {
     if (access.ripRelative) {
@@ -942,7 +945,17 @@ function checkAccess(
       if (access.index !== null) {
         return "indexed stack addressing is not part of the v1 leaf contract";
       }
-      const frameProblem = frameAccessProblem(state.frame, profile, access.disp, access.width, access.kind, insn, arch, abiCtx);
+      const frameProblem = frameAccessProblem(
+        state.frame,
+        profile,
+        access.disp,
+        access.width,
+        access.kind,
+        insn,
+        arch,
+        abiCtx,
+        callerStackOverride,
+      );
       if (frameProblem !== null) {
         return frameProblem.message;
       }
@@ -1165,6 +1178,8 @@ export type StructureFlow = {
   jumpTables: CertifiedJumpTable[];
   certifiedLeaOffsets: ReadonlySet<number>;
   certifiedLoadOffsets: ReadonlySet<number>;
+  /** Effective caller-stack window (from `abiCtx` or contract stack-passed parameters). */
+  callerStack?: CallerStackWindow | null;
 };
 
 /**
@@ -1440,12 +1455,14 @@ export function structureStates(
   // which regions the pointers point into, and which region the length variable
   // measures. Without one the routine starts from the leaf ABI (or opt-in foreign ABI).
   let entry: FlowState | null = null;
+  let contractCallerStack: CallerStackWindow | null = null;
   if (contract !== null) {
     const bound = contractEntryState(contract, profile);
     if (bound.ok === false) {
       return bound.violation;
     }
     entry = bound.state;
+    contractCallerStack = bound.callerStack ?? null;
     if (abiCtx !== null) {
       entry.frame.entryStackResidue = abiCtx.entryStackResidue;
       if (abiCtx.callerStack !== null) {
@@ -1462,6 +1479,8 @@ export function structureStates(
   } else if (abiCtx !== null) {
     entry = buildForeignAbiEntryState(abiCtx, profile, arch);
   }
+  const effectiveCallerStack: CallerStackWindow | null =
+    abiCtx !== null && abiCtx.callerStack !== null ? abiCtx.callerStack : contractCallerStack;
 
   const discoveredJt = discoverJumpTables(insns, indexOf, byteLength, jumpTableCtx, arch);
   if (discoveredJt.ok === false) {
@@ -1652,6 +1671,7 @@ export function structureStates(
     jumpTables: discoveredJt.tables,
     certifiedLeaOffsets,
     certifiedLoadOffsets: discoveredJt.certifiedLoadOffsets,
+    callerStack: effectiveCallerStack,
   };
 }
 
@@ -2997,7 +3017,16 @@ function verifyStructureCore(
       if (missingMeta !== null) {
         return violation("decoder-missing-align", insn, "memory alignment metadata", missingMeta);
       }
-      const problem = checkAccessWithCode(insn, state, profile, rodata, arch, jumpTableCtx, abiCtx);
+      const problem = checkAccessWithCode(
+        insn,
+        state,
+        profile,
+        rodata,
+        arch,
+        jumpTableCtx,
+        abiCtx,
+        solved.callerStack ?? null,
+      );
       if (problem !== null) {
         if (problem.unwaivable === true) {
           return violation(problem.code, insn, "memory access", problem.message);

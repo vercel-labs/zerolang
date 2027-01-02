@@ -1265,18 +1265,26 @@ through it. The contract decides the entry state and what every `ret` must leave
   land inside `[rodata_base, rodata_base + rodata.bytes)` where `rodata_base` is the code
   length rounded up to `rodata.align`. A RIP-relative store, a load with no segment
   declared, or a target outside the segment is refused.
-- At every `ret`, each declared return must hold: an integer return inside its range, a
-  pointer return in its declared region and span, an alias return still pointing where
-  the parameter it aliases points. A nullable pointer return may hold the null pointer.
-- At every `ret`, a register the contract lists in `abi.preserves` may not have been
-  written (a callee-saved register is instead saved and restored, which the stack rules
-  prove), and every general-purpose register the body writes must be declared in
-  `abi.clobbers` or `abi.returns`.
-- Two limits come from the abstract domain. It holds non-negative values below 2^32, so
-  a parameter whose declared range reaches below zero is refused, and a declared return
-  range that reaches below zero is not range-checked. It does not track memory contents,
-  so a returned pointer that was loaded from memory, rather than computed from a
-  parameter, has no proven region and is refused.
+- At every `ret`, each declared return must hold: an integer return (unsigned or signed
+  interval) inside its declared range and `max_param` bound, a pointer return in its
+  declared region and span, and an alias return still pointing where the parameter it
+  aliases points. A nullable pointer return may hold the null pointer.
+- At every `ret`, every non-parameter general-purpose register listed in `abi.preserves`
+  must hold its entry value (either untouched or saved on the stack and restored before
+  exit); preserved parameter registers, `flags`, and vector registers in `abi.preserves`
+  may not be written; and every other general-purpose register the body writes must be
+  declared in `abi.clobbers` or `abi.returns`.
+- Scalar and pointer parameters past the ABI register arguments may be declared at
+  8-byte-aligned caller-stack slots (`stack:+<disp>` or `stack_u64:+<disp>`, with
+  `disp >= 8` on x86-64 so the return-address slot remains unwaivably forbidden, and
+  `disp >= 0` on AArch64), which are mapped onto read-only initialized slots of the
+  caller-stack window.
+- Signed integer parameters with `min < 0` at 32-bit or 64-bit width within the tracked
+  signed domain are initialized as signed intervals (wider 64-bit or sub-32-bit signed
+  parameters start unconstrained), and signed interval returns are range-checked against
+  their declared `[min, max]` and `max_param`. The domain does not track arbitrary heap
+  memory contents, so a returned pointer loaded from non-stack memory rather than derived
+  from a parameter has no proven region and is refused.
 
 ## 13. Failure vocabulary
 
