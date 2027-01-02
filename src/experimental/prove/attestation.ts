@@ -1254,7 +1254,7 @@ export function extractElf64RoLayoutForSlice(
     const isR = (pFlags & 4) !== 0;
     const isW = (pFlags & 2) !== 0;
     const isX = (pFlags & 1) !== 0;
-    if (isR && !isW && isX && sliceOffset >= pOffset && sliceOffset + sliceLength <= pOffset + pFilesz) {
+    if (!isW && isX && sliceOffset >= pOffset && sliceOffset + sliceLength <= pOffset + pFilesz) {
       const va = pVaddr + (sliceOffset - pOffset);
       if (Number.isSafeInteger(va)) codeVa = va;
     } else if (isR && !isW && !isX && pFilesz > 0) {
@@ -1324,6 +1324,7 @@ export function verifyReceiptRodataBinding(input: ReceiptRodataCheckInput): Rece
       };
     }
 
+    let verifiedAny = false;
     if (hasCallerStandalone && caller !== null) {
       if (caller.bytes === null || caller.rodataVa === null) {
         return {
@@ -1362,17 +1363,25 @@ export function verifyReceiptRodataBinding(input: ReceiptRodataCheckInput): Rece
           message: `code VA mismatch: expected 0x${input.codeVa.toString(16)}, got 0x${callerCodeVa.toString(16)}`,
         };
       }
-      return { ok: true };
+      verifiedAny = true;
     }
 
     if (input.imageRoRegions !== undefined && input.imageRoRegions !== null) {
-      if (input.imageCodeVa !== undefined && input.imageCodeVa !== null && input.imageCodeVa !== input.codeVa) {
+      if (input.imageCodeVa === undefined || input.imageCodeVa === null) {
+        return {
+          ok: false,
+          code: "verify-receipt-rodata-mismatch",
+          message: `cannot verify receipt code_va 0x${input.codeVa.toString(16)}: target ELF image does not map routine slice to a non-writable executable virtual address`,
+        };
+      }
+      if (input.imageCodeVa !== input.codeVa) {
         return {
           ok: false,
           code: "verify-receipt-rodata-mismatch",
           message: `project image code VA 0x${input.imageCodeVa.toString(16)} disagrees with receipt code_va 0x${input.codeVa.toString(16)}`,
         };
       }
+      let matchedSeg = false;
       for (let i = 0; i < input.imageRoRegions.length; i++) {
         const seg = input.imageRoRegions[i]!;
         if (roLo >= seg.va && roHi <= seg.va + seg.bytes.length) {
@@ -1385,14 +1394,22 @@ export function verifyReceiptRodataBinding(input: ReceiptRodataCheckInput): Rece
               message: `project image rodata digest mismatch at 0x${roLo.toString(16)}: expected ${input.rodataSha256}, got ${actualSha}`,
             };
           }
-          return { ok: true };
+          matchedSeg = true;
+          break;
         }
       }
-      return {
-        ok: false,
-        code: "verify-receipt-rodata-mismatch",
-        message: `project image has no read-only segment covering [0x${roLo.toString(16)}, 0x${roHi.toString(16)})`,
-      };
+      if (!matchedSeg) {
+        return {
+          ok: false,
+          code: "verify-receipt-rodata-mismatch",
+          message: `project image has no read-only segment covering [0x${roLo.toString(16)}, 0x${roHi.toString(16)})`,
+        };
+      }
+      verifiedAny = true;
+    }
+
+    if (verifiedAny) {
+      return { ok: true };
     }
 
     return {

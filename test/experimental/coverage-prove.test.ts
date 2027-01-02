@@ -26,6 +26,7 @@ import {
   buildProofSubject,
   computeProofReceiptSeal,
   routineOnlyPathCoverage,
+  verifyReceiptRodataBinding,
   type ProofAssumptionEntry,
   type ProofPathCoverage,
   type ProofSealPayload,
@@ -1058,6 +1059,7 @@ function buildMinimalElf64WithRodata(
   codeBytes: readonly number[],
   rodataBytes: readonly number[],
   eType: 2 | 3 = 2,
+  codeFlags: number = 5,
 ): Uint8Array {
   // Minimal ELF64 LE x86-64 image (`eType = 2` ET_EXEC, `eType = 3` ET_DYN/PIE) with 2 PT_LOAD segments:
   //   seg 0 (R-X): file offset 0x1000, vaddr 0x401000, filesz = codeBytes.length
@@ -1088,7 +1090,7 @@ function buildMinimalElf64WithRodata(
     dv.setBigUint64(base + 40, sz, true);
     dv.setBigUint64(base + 48, align, true);
   };
-  writePhdr(0, 1, 5, 0x1000n, 0x401000n, BigInt(codeBytes.length), 0x1000n); // PT_LOAD PF_R | PF_X
+  writePhdr(0, 1, codeFlags, 0x1000n, 0x401000n, BigInt(codeBytes.length), 0x1000n); // PT_LOAD exec (R-X or --X)
   writePhdr(1, 1, 4, 0x2000n, 0x402000n, BigInt(rodataBytes.length), 0x1000n); // PT_LOAD PF_R only
   writePhdr(2, 0x6474e551, 6, 0n, 0n, 0n, 16n); // PT_GNU_STACK PF_R | PF_W (NX)
   for (let i = 0; i < codeBytes.length; i++) buf[0x1000 + i] = codeBytes[i] as number;
@@ -1461,5 +1463,76 @@ test("Security regression: proof coverage and policy adapter verify standalone r
       imageBytes: elfGood,
     });
     assert.equal(polFixedOnExec.ok, true, `policy adapter should accept fixed-base receipt against ET_EXEC image: ${JSON.stringify(polFixedOnExec)}`);
+
+    // 6. Execute-only (`PF_X` = 1, no `PF_R`) ELF segment with mismatched `code_va` MUST fail closed!
+    const elfExecOnly = buildMinimalElf64WithRodata(codeBytes, goodRo, 2, 1); // ET_EXEC, execute-only text at 0x401000
+    const execOnlyImgSha = "sha256:" + createHash("sha256").update(elfExecOnly).digest("hex");
+    const mapExecOnly = makeProjMap(elfExecOnly);
+    const rcptWrongCodeVaPath = join(work, "ro-wrong-code-va.receipt.json");
+    const rcptWrongCodeVaJson = makeSignedReceipt({
+      target: "linux-x86_64",
+      imageSha256: execOnlyImgSha,
+      sliceOffset: 0x1000,
+      sliceLength: codeBytes.length,
+      wasmFuncIndex: null,
+      specSha256: specSha,
+      pathCoverage: pathCov,
+      key,
+      codeVa: 0x400800, // disagrees with execute-only segment VA 0x401000!
+      rodataVa: 0x402000,
+      rodataBytes: goodRo.length,
+      rodataSha256: goodRoSha,
+    });
+    writeFileSync(rcptWrongCodeVaPath, rcptWrongCodeVaJson, "utf8");
+    const execOnlyBadRes = buildProofCoverageOverlay(mapExecOnly, {
+      proofPaths: [rcptWrongCodeVaPath],
+      specPath,
+      evaluatorKey: key,
+      imageBytes: elfExecOnly,
+    });
+    assert.equal(execOnlyBadRes.ok, true);
+    if (!execOnlyBadRes.ok) throw new Error("unreachable");
+    assert.equal(
+      execOnlyBadRes.overlay.routines.get(r0.range_id)?.routine_spec_proved,
+      false,
+      "execute-only ELF segment with mismatched receipt code_va must not earn coverage credit",
+    );
+    assert.equal(execOnlyBadRes.overlay.audits[0]?.reason, "verify-receipt-rodata-mismatch");
+
+    // 7. Supplying matching standalone rodata alongside an ELF image whose actual rodata disagrees MUST fail closed!
+    const staleCallerPlusElfRes = buildProofCoverageOverlay(mapMod, {
+      proofPaths: [rcptStaleRoPath],
+      specPath,
+      evaluatorKey: key,
+      imageBytes: elfModified,
+      rodataHex: goodRo.map((b) => b.toString(16).padStart(2, "0")).join(" "),
+      rodataVa: 0x402000,
+      codeVa: 0x401000,
+    });
+    assert.equal(staleCallerPlusElfRes.ok, true);
+    if (!staleCallerPlusElfRes.ok) throw new Error("unreachable");
+    assert.equal(
+      staleCallerPlusElfRes.overlay.routines.get(r0.range_id)?.routine_spec_proved,
+      false,
+      "callerStandalone matching stale receipt must not bypass ELF image rodata verification",
+    );
+    assert.equal(staleCallerPlusElfRes.overlay.audits[0]?.reason, "verify-receipt-rodata-mismatch");
+
+    // 8. Missing `imageCodeVa: null` on ELF fallback MUST NEVER be treated as a match!
+    const nullCodeVaCheck = verifyReceiptRodataBinding({
+      codeVa: 0x401000,
+      rodataVa: 0x402000,
+      rodataBytes: goodRo.length,
+      rodataSha256: goodRoSha,
+      codeSliceLength: codeBytes.length,
+      receiptIsPie: false,
+      imageRoRegions: [{ va: 0x402000, bytes: Uint8Array.from(goodRo) }],
+      imageCodeVa: null,
+      imageIsPie: false,
+    });
+    assert.equal(nullCodeVaCheck.ok, false, "imageCodeVa: null must never be treated as a match");
+    if (!nullCodeVaCheck.ok) {
+      assert.equal(nullCodeVaCheck.code, "verify-receipt-rodata-mismatch");
+    }
   });
 });
