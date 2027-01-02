@@ -3005,14 +3005,19 @@ function isVectorOrMaskRegName(regName: string, arch: ArchDescriptor): boolean {
   const low = regName.toLowerCase();
   if (arch.id === "linux-x86_64") {
     if (low.startsWith("xmm") || low.startsWith("ymm") || low.startsWith("zmm")) return true;
-    return low.length === 2 && low[0] === "k" && low[1]! >= "0" && low[1]! <= "7";
+    if (low.length === 2 && low.charCodeAt(0) === 107) {
+      const d = low.charCodeAt(1);
+      return d >= 48 && d <= 55;
+    }
+    return false;
   }
   if (low.length >= 2 && low.length <= 3) {
-    const p = low[0]!;
-    if (p === "v" || p === "q" || p === "d" || p === "s" || p === "h" || p === "b") {
-      const rest = low.slice(1);
-      for (let i = 0; i < rest.length; i++) {
-        if (rest[i]! < "0" || rest[i]! > "9") return false;
+    const p = low.charCodeAt(0);
+    // 'v'=118, 'q'=113, 'd'=100, 's'=115, 'h'=104, 'b'=98
+    if (p === 118 || p === 113 || p === 100 || p === 115 || p === 104 || p === 98) {
+      for (let i = 1; i < low.length; i++) {
+        const c = low.charCodeAt(i);
+        if (c < 48 || c > 57) return false;
       }
       return true;
     }
@@ -3021,7 +3026,7 @@ function isVectorOrMaskRegName(regName: string, arch: ArchDescriptor): boolean {
 }
 
 function isStrictlyLocalStackWriteAccess(
-  access: { ripRelative: boolean; base: string | null; index: string | null; scale: number; disp: number; indexSigned32?: boolean },
+  access: MemAccess,
   state: FlowState,
   profile: LeafProfile,
   arch: ArchDescriptor,
@@ -3215,7 +3220,7 @@ function checkNonEscapeInsn(
 }
 
 function stackProbeDepthForAccess(
-  access: { ripRelative: boolean; base: string | null; index: string | null; scale: number; disp: number; width: number; indexSigned32?: boolean },
+  access: MemAccess,
   state: FlowState,
   profile: LeafProfile,
   arch: ArchDescriptor,
