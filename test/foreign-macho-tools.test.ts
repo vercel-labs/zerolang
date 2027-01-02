@@ -21,9 +21,18 @@ import {
   verifyForeignMachOContainer,
 } from "../src/foreign/macho-syscall-inventory.ts";
 import {
+  ALLOWED_DARWIN_SYSTEM_DYLIBS,
+  ALLOWED_DARWIN_SYSTEM_FRAMEWORKS,
+  DARWIN_BSD_SYSCALL_CATALOG,
+  DARWIN_MACH_TRAP_CATALOG,
+  classifyDarwinImport,
   decodeDarwinArm64SyscallReg,
   decodeDarwinX64SyscallReg,
   impliedDarwinSyscallsForSymbol,
+  isCallbackTakingDarwinImport,
+  isMemoryWritingDarwinImport,
+  isMemoryWritingDarwinSyscall,
+  resolveAllowedDarwinFrameworks,
 } from "../src/verify/darwin-syscalls.ts";
 import { patchPinnedMachOAppImage } from "../src/xplat/app-image.ts";
 import { packAppPayloadV1 } from "../src/xplat/app-payload.ts";
@@ -2114,6 +2123,318 @@ test("security sweep (Mach-O): shared tails (#1), init/term entries (#2), qsort/
     assert.equal(mis1.status, 2, "x86-64 Mach-O with --target linux-aarch64 must be refused");
     const mis2 = runCli(["verify-leaf", "--macho", armPath, "--symbol", "add_arm64", "--target", "linux-x86_64"]);
     assert.equal(mis2.status, 2, "ARM64 Mach-O with --target linux-x86_64 must be refused");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("expanded Darwin syscall/import catalogs: x86-64 & ARM64 parity, anti-evasion preservation, and opt-in --allow-frameworks", () => {
+  // 1. Catalog uniqueness & XNU x86-64/ARM64 parity across newly added BSD syscalls & Mach traps
+  const bsdNrs = new Set<number>();
+  const bsdNames = new Set<string>();
+  for (const e of DARWIN_BSD_SYSCALL_CATALOG) {
+    assert.equal(bsdNrs.has(e.nr), false, `duplicate BSD nr ${String(e.nr)}`);
+    assert.equal(bsdNames.has(e.name), false, `duplicate BSD name ${e.name}`);
+    bsdNrs.add(e.nr);
+    bsdNames.add(e.name);
+  }
+  const machNrs = new Set<number>();
+  const machNames = new Set<string>();
+  for (const e of DARWIN_MACH_TRAP_CATALOG) {
+    assert.equal(machNrs.has(e.nr), false, `duplicate Mach trap nr ${String(e.nr)}`);
+    assert.equal(machNames.has(e.name), false, `duplicate Mach trap name ${e.name}`);
+    machNrs.add(e.nr);
+    machNames.add(e.name);
+  }
+
+  const parityBsd: readonly [number, string, boolean][] = [
+    [9, "link", false],
+    [27, "recvmsg", false],
+    [28, "sendmsg", false],
+    [57, "symlink", false],
+    [138, "utimes", false],
+    [234, "getxattr", false],
+    [306, "psynch_rw_rdlock", false],
+    [337, "sendfile", false],
+    [345, "statfs64", false],
+    [414, "pread_nocancel", false],
+    [417, "poll_nocancel", false],
+    [469, "fstatat", false],
+    [470, "fstatat64", false],
+    [540, "preadv", false],
+    [544, "ulock_wait2", false],
+    // Permanently forbidden BSD syscalls MUST stay forbidden on both architectures
+    [2, "fork", true],
+    [26, "ptrace", true],
+    [59, "execve", true],
+    [244, "posix_spawn", true],
+    [381, "mac_syscall", true],
+  ];
+  for (const [nr, expectedName, expectedForbidden] of parityBsd) {
+    const x64 = decodeDarwinX64SyscallReg(0x2000000 + nr);
+    const arm = decodeDarwinArm64SyscallReg(nr);
+    assert.equal(x64.syscallClass, "bsd");
+    assert.equal(arm.syscallClass, "bsd");
+    assert.equal(x64.name, expectedName);
+    assert.equal(arm.name, expectedName);
+    assert.equal(x64.permanentlyForbidden, expectedForbidden);
+    assert.equal(arm.permanentlyForbidden, expectedForbidden);
+  }
+
+  const parityMach: readonly [number, string, boolean][] = [
+    [3, "mach_absolute_time_trap", false],
+    [4, "mach_continuous_time_trap", false],
+    [38, "semaphore_timedwait_trap", false],
+    [94, "mk_timer_cancel_trap", false],
+    // Permanently forbidden Mach traps MUST stay forbidden on both architectures
+    [44, "task_name_for_pid", true],
+    [45, "task_for_pid", true],
+    [46, "pid_for_task", true],
+  ];
+  for (const [nr, expectedName, expectedForbidden] of parityMach) {
+    const x64 = decodeDarwinX64SyscallReg(0x1000000 + nr);
+    const arm = decodeDarwinArm64SyscallReg(-nr);
+    assert.equal(x64.syscallClass, "mach");
+    assert.equal(arm.syscallClass, "mach");
+    assert.equal(x64.name, expectedName);
+    assert.equal(arm.name, expectedName);
+    assert.equal(x64.permanentlyForbidden, expectedForbidden);
+    assert.equal(arm.permanentlyForbidden, expectedForbidden);
+  }
+
+  // 2. Expanded libSystem pure-userspace & wrapper imports (`__error`, `libm`, `ctype`, `stdio`, CommonCrypto, zlib)
+  //    verify cleanly on BOTH x86-64 and ARM64 Mach-O images!
+  const pureImports = [
+    "___error",
+    "_sin",
+    "_cos",
+    "_sqrt",
+    "_pow",
+    "_isspace",
+    "___maskrune",
+    "___stdinp",
+    "___stdoutp",
+    "___stderrp",
+    "___chkstk_darwin",
+    "_strlcpy",
+    "_crc32",
+    "_CC_SHA256",
+  ];
+  for (const cputype of [CPU_TYPE_X86_64, CPU_TYPE_ARM64] as const) {
+    const cleanCode =
+      cputype === CPU_TYPE_X86_64 ? [0x31, 0xc0, 0xc3] : [0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6];
+    const libcMacho = buildSyntheticMachO64({
+      cputype,
+      textSymbols: [{ name: "_entry", bytes: cleanCode }],
+      undefSymbols: pureImports,
+      includeDylib: true,
+      dylibName: "/usr/lib/libSystem.B.dylib",
+    });
+    const res = verifyForeignMachOContainer(libcMacho, { allowedSyscalls: [] });
+    assert.equal(res.ok, true, `cputype ${String(cputype)} pure libc/libm/ctype/errno imports must verify`);
+
+    // Also verify expanded system dylibs (`/usr/lib/system/libsystem_m.dylib`, `/usr/lib/libz.1.dylib`)
+    assert.equal(ALLOWED_DARWIN_SYSTEM_DYLIBS.has("/usr/lib/system/libsystem_m.dylib"), true);
+    const libmMacho = buildSyntheticMachO64({
+      cputype,
+      textSymbols: [{ name: "_entry", bytes: cleanCode }],
+      undefSymbols: ["_sin", "_cos", "_fma"],
+      includeDylib: true,
+      dylibName: "/usr/lib/system/libsystem_m.dylib",
+    });
+    assert.equal(verifyForeignMachOContainer(libmMacho, { allowedSyscalls: [] }).ok, true);
+
+    // Negative: unmodeled symbol STILL fails closed!
+    const unmodeledMacho = buildSyntheticMachO64({
+      cputype,
+      textSymbols: [{ name: "_entry", bytes: cleanCode }],
+      undefSymbols: ["___error", "_mystery_unmodeled_sym"],
+      includeDylib: true,
+    });
+    const badUnmod = verifyForeignMachOContainer(unmodeledMacho, { allowedSyscalls: [] });
+    assert.equal(badUnmod.ok, false);
+    assert.equal(badUnmod.code, "macho-syscall-refused");
+  }
+
+  // 3. Anti-evasion preservation: newly added memory-writing Darwin syscalls & imports MUST STILL
+  //    set wholeImageMutatesReturnControl and refuse embedded `0f 05` + `ret` fail-closed!
+  for (const sc of ["pread_nocancel", "recvmsg", "fstatat", "statfs64", "getxattr", "sendfile", "mk_timer_cancel_trap"]) {
+    assert.equal(isMemoryWritingDarwinSyscall(sc), true, `${sc} must be marked memory-writing`);
+  }
+  for (const imp of ["_strlcpy", "_sscanf", "_modf", "_strerror_r", "_CC_SHA256", "_SecRandomCopyBytes", "_CFStringGetCString", "_vDSP_vadd"]) {
+    assert.equal(isMemoryWritingDarwinImport(imp), true, `${imp} must be marked memory-writing`);
+  }
+  // Concrete x86-64 anti-evasion check: `_strlcpy` + embedded `0f 05` + `ret` MUST fail closed!
+  const memWriteEvade = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_emb_holder", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3] }],
+    undefSymbols: ["_strlcpy"],
+    includeDylib: true,
+  });
+  assert.equal(verifyForeignMachOContainer(memWriteEvade, { allowedSyscalls: [] }).ok, false);
+
+  // Concrete x86-64 kernel-write anti-evasion check: `pread_nocancel` (414 = 0x19e) + embedded `0f 05` + `ret` MUST fail closed!
+  const preadEvade = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [
+      { name: "_do_pread_nc", bytes: [0xb8, 0x9e, 0x01, 0x00, 0x02, 0x0f, 0x05, 0xc3] },
+      { name: "_emb_holder", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3] },
+    ],
+  });
+  assert.equal(verifyForeignMachOContainer(preadEvade, { allowedSyscalls: ["pread_nocancel"] }).ok, false);
+
+  // 4. Opt-in `--allow-frameworks`: default-deny, audited opt-in, narrowed subset, CLI + x64/ARM64 parity,
+  //    and negative tests for non-system/private/rpath/traversal/unmodeled/callback/forbidden imports!
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-macho-fw-"));
+  try {
+    const cfPath = ALLOWED_DARWIN_SYSTEM_FRAMEWORKS.get("CoreFoundation")!;
+    const secPath = ALLOWED_DARWIN_SYSTEM_FRAMEWORKS.get("Security")!;
+    assert.equal(cfPath, "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation");
+    assert.equal(secPath, "/System/Library/Frameworks/Security.framework/Versions/A/Security");
+
+    for (const cputype of [CPU_TYPE_X86_64, CPU_TYPE_ARM64] as const) {
+      const cleanCode =
+        cputype === CPU_TYPE_X86_64 ? [0x31, 0xc0, 0xc3] : [0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6];
+      const cfMacho = buildSyntheticMachO64({
+        cputype,
+        textSymbols: [{ name: "_entry", bytes: cleanCode }],
+        undefSymbols: ["_CFRetain", "_CFRelease", "_CFDataGetLength"],
+        includeDylib: true,
+        dylibName: cfPath,
+      });
+
+      // Default (no --allow-frameworks): MUST refuse with macho-untrusted-dylib
+      const defRes = verifyForeignMachOContainer(cfMacho, { allowedSyscalls: [] });
+      assert.equal(defRes.ok, false);
+      assert.equal(defRes.code, "macho-untrusted-dylib");
+
+      // Opt-in boolean & narrowed matching framework: MUST pass
+      assert.equal(verifyForeignMachOContainer(cfMacho, { allowedSyscalls: [], allowFrameworks: true }).ok, true);
+      assert.equal(
+        verifyForeignMachOContainer(cfMacho, { allowedSyscalls: [], allowFrameworks: ["CoreFoundation"] }).ok,
+        true,
+      );
+
+      // Narrowed non-matching framework: MUST fail closed
+      const wrongFw = verifyForeignMachOContainer(cfMacho, { allowedSyscalls: [], allowFrameworks: ["Security"] });
+      assert.equal(wrongFw.ok, false);
+      assert.equal(wrongFw.code, "macho-untrusted-dylib");
+
+      // Security.framework `_SecRandomCopyBytes` implies `getentropy` -> enforced by `--allow-syscalls`!
+      const secMacho = buildSyntheticMachO64({
+        cputype,
+        textSymbols: [{ name: "_entry", bytes: cleanCode }],
+        undefSymbols: ["_SecRandomCopyBytes"],
+        includeDylib: true,
+        dylibName: secPath,
+      });
+      assert.equal(
+        verifyForeignMachOContainer(secMacho, { allowedSyscalls: ["getentropy"], allowFrameworks: ["Security"] }).ok,
+        true,
+      );
+      const secNoEntropy = verifyForeignMachOContainer(secMacho, {
+        allowedSyscalls: [],
+        allowFrameworks: ["Security"],
+      });
+      assert.equal(secNoEntropy.ok, false);
+      assert.equal(secNoEntropy.code, "macho-syscall-refused");
+    }
+
+    // Negative: memory-writing framework import (`_SecRandomCopyBytes`) + embedded `0f 05` + `ret` MUST fail closed!
+    const fwMemEvade = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [{ name: "_emb_holder", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3] }],
+      undefSymbols: ["_SecRandomCopyBytes"],
+      includeDylib: true,
+      dylibName: secPath,
+    });
+    assert.equal(
+      verifyForeignMachOContainer(fwMemEvade, { allowedSyscalls: ["getentropy"], allowFrameworks: true }).ok,
+      false,
+    );
+
+    // Negative: non-system, PrivateFrameworks, @rpath, and path-traversal framework paths ALWAYS fail closed!
+    const badFrameworkPaths = [
+      "/Library/Frameworks/Evil.framework/Versions/A/Evil",
+      "/System/Library/PrivateFrameworks/MobileKeyBag.framework/Versions/A/MobileKeyBag",
+      "@rpath/CoreFoundation.framework/Versions/A/CoreFoundation",
+      "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/../../Evil",
+    ];
+    for (const badPath of badFrameworkPaths) {
+      const badFwMacho = buildSyntheticMachO64({
+        cputype: CPU_TYPE_X86_64,
+        textSymbols: [{ name: "_entry", bytes: [0x31, 0xc0, 0xc3] }],
+        undefSymbols: ["_CFRetain"],
+        includeDylib: true,
+        dylibName: badPath,
+      });
+      const r = verifyForeignMachOContainer(badFwMacho, { allowedSyscalls: [], allowFrameworks: true });
+      assert.equal(r.ok, false, `must refuse untrusted framework path ${badPath}`);
+      assert.equal(r.code, "macho-untrusted-dylib");
+    }
+
+    // Negative: invalid framework names in policy fail closed with macho-framework-policy-invalid
+    assert.equal(resolveAllowedDarwinFrameworks(["EvilFramework"]).ok, false);
+    assert.equal(
+      resolveAllowedDarwinFrameworks(["/System/Library/PrivateFrameworks/Foo.framework/Versions/A/Foo"]).ok,
+      false,
+    );
+
+    // Negative: callback-taking / unmodeled framework symbols & permanently forbidden/callback libSystem imports
+    // STILL fail closed even with `allowFrameworks: true`!
+    const allFwNames = new Set<string>(ALLOWED_DARWIN_SYSTEM_FRAMEWORKS.keys());
+    assert.equal(classifyDarwinImport("_dlopen", allFwNames).kind, "forbidden");
+    assert.equal(classifyDarwinImport("_posix_spawn", allFwNames).kind, "forbidden");
+    assert.equal(classifyDarwinImport("_CFArrayApplyFunction", allFwNames).kind, "unmodeled");
+    assert.equal(isCallbackTakingDarwinImport("_qsort"), true);
+    assert.equal(isCallbackTakingDarwinImport("_pthread_create"), true);
+
+    const cbWithFw = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [{ name: "_entry", bytes: [0x31, 0xc0, 0xc3] }],
+      undefSymbols: ["_CFRetain", "_CFArrayApplyFunction"],
+      includeDylib: true,
+      dylibName: cfPath,
+    });
+    assert.equal(verifyForeignMachOContainer(cbWithFw, { allowedSyscalls: [], allowFrameworks: true }).ok, false);
+
+    // Negative: flat-namespace (`MH_FORCE_FLAT`) Mach-O linking CoreFoundation STILL fails closed with --allow-frameworks!
+    const flatFw = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [{ name: "_entry", bytes: [0x31, 0xc0, 0xc3] }],
+      undefSymbols: ["_CFRetain"],
+      includeDylib: true,
+      dylibName: cfPath,
+      headerFlags: 0x200100, // MH_PIE | MH_FORCE_FLAT
+    });
+    const flatRes = verifyForeignMachOContainer(flatFw, { allowedSyscalls: [], allowFrameworks: true });
+    assert.equal(flatRes.ok, false);
+    assert.equal(flatRes.code, "macho-flat-namespace-refused");
+
+    // CLI round-trip for `verify-macho --allow-frameworks` (boolean, named list, `=` form, unknown, empty)
+    const cfBin = buildSyntheticMachO64({
+      cputype: CPU_TYPE_ARM64,
+      textSymbols: [{ name: "_entry", bytes: [0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6] }],
+      undefSymbols: ["_CFRetain", "_CFRelease"],
+      includeDylib: true,
+      dylibName: cfPath,
+    });
+    const cfBinPath = join(dir, "cf_arm64.macho");
+    writeFileSync(cfBinPath, cfBin);
+
+    assert.equal(runCli(["verify-macho", "--macho", cfBinPath]).status, 1);
+    assert.equal(runCli(["verify-macho", "--macho", cfBinPath, "--allow-frameworks"]).status, 0);
+    assert.equal(runCli(["verify-macho", "--allow-frameworks", "--macho", cfBinPath]).status, 0);
+    assert.equal(runCli(["verify-macho", "--macho", cfBinPath, "--allow-frameworks", "CoreFoundation"]).status, 0);
+    assert.equal(runCli(["verify-macho", "--macho", cfBinPath, "--allow-frameworks=CoreFoundation"]).status, 0);
+    assert.equal(runCli(["verify-macho", "--macho", cfBinPath, "--allow-frameworks", "Security"]).status, 1);
+
+    const badFwCli = runCli(["verify-macho", "--macho", cfBinPath, "--allow-frameworks", "EvilFramework"]);
+    assert.equal(badFwCli.status, 1);
+    assert.equal((JSON.parse(badFwCli.stdout) as { code: string }).code, "macho-framework-policy-invalid");
+
+    const emptyFwCli = runCli(["verify-macho", "--macho", cfBinPath, "--allow-frameworks="]);
+    assert.equal(emptyFwCli.status, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
