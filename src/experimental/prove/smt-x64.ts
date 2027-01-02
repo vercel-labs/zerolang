@@ -2749,6 +2749,13 @@ function applyX64HoareCalleeSummary(
         preGoals.push(nn);
         reqGuardParts.push(nn);
       }
+      const reqAlign = p.align !== undefined && p.align > 1 ? p.align : 1;
+      if (reqAlign > 1) {
+        const alignPred = "(= (bvand " + pTerm + " " + bv64Int(reqAlign - 1) + ") " + bv64Int(0) + ")";
+        const alignGoal = p.nullable ? "(or (= " + pTerm + " " + bv64Int(0) + ") " + alignPred + ")" : alignPred;
+        preGoals.push(alignGoal);
+        reqGuardParts.push(alignGoal);
+      }
       const endExpr = "(bvadd " + pTerm + " " + spanTerm + ")";
       const noWrap = "(bvuge " + endExpr + " " + pTerm + ")";
       const sepStk = "(or (bvule " + endExpr + " " + calleeStackLo + ") (bvuge " + pTerm + " " + calleeDisjointHi + ") (= " + spanTerm + " " + bv64Int(0) + "))";
@@ -2762,7 +2769,7 @@ function applyX64HoareCalleeSummary(
           addr: pTerm,
           width: 0,
           widthExpr: spanTerm,
-          requiredAlign: 1,
+          requiredAlign: reqAlign,
           write: false,
           declCount: st.decls.length,
           defCount: st.defs.length,
@@ -2774,7 +2781,7 @@ function applyX64HoareCalleeSummary(
           addr: pTerm,
           width: 0,
           widthExpr: spanTerm,
-          requiredAlign: 1,
+          requiredAlign: reqAlign,
           write: true,
           declCount: st.decls.length,
           defCount: st.defs.length,
@@ -3077,6 +3084,11 @@ function applyCalleeSummary(
           return { ok: false, code: "prove-callee-binding-mismatch", message: `callee pointer '${ip.reg}' has no bounded span` };
         }
         if (!ip.nullable) preGoals.push("(not (= " + argTerm + " " + bv64Int(0) + "))");
+        const ipAlign = ip.align !== undefined && ip.align > 1 ? ip.align : 1;
+        if (ipAlign > 1) {
+          const alignPred = "(= (bvand " + argTerm + " " + bv64Int(ipAlign - 1) + ") " + bv64Int(0) + ")";
+          preGoals.push(ip.nullable ? "(or (= " + argTerm + " " + bv64Int(0) + ") " + alignPred + ")" : alignPred);
+        }
         const endExpr = "(bvadd " + argTerm + " " + spanTerm + ")";
         preGoals.push("(bvuge " + endExpr + " " + argTerm + ")");
         // Match the isolated callee proof's `[privLo, s0_rsp + 8)` separation for every pointer
@@ -3093,7 +3105,7 @@ function applyCalleeSummary(
             addr: argTerm,
             width: 0,
             widthExpr: spanTerm,
-            requiredAlign: 1,
+            requiredAlign: ipAlign,
             write: false,
             declCount: st.decls.length,
             defCount: st.defs.length,
@@ -3105,7 +3117,7 @@ function applyCalleeSummary(
             addr: argTerm,
             width: 0,
             widthExpr: spanTerm,
-            requiredAlign: 1,
+            requiredAlign: ipAlign,
             write: true,
             declCount: st.decls.length,
             defCount: st.defs.length,
@@ -11025,6 +11037,11 @@ export function emitX64ProofVcs(
     if (p.kind !== "ptr") continue;
     const pTerm = paramTerm(p.name);
     if (pTerm === null) continue;
+    const pAlign = p.align !== undefined && p.align > 1 ? p.align : 1;
+    if (pAlign > 1) {
+      const alignPred = "(= (bvand " + pTerm + " " + bv64Int(pAlign - 1) + ") " + bv64Int(0) + ")";
+      preAsserts.push(p.nullable ? "(or (= " + pTerm + " " + bv64Int(0) + ") " + alignPred + ")" : alignPred);
+    }
     const spanInfo = ptrSpanTerms.get(p.name);
     const spanTerm = spanInfo !== undefined ? spanInfo.span : null;
     if (spanTerm === null) continue;

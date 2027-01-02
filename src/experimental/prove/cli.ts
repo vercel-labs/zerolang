@@ -1828,6 +1828,7 @@ function proveVerifiedCallee(
         reg: bRes.reg,
         access: cp.access,
         nullable: cp.nullable,
+        align: cp.align ?? 1,
         spanReg,
         spanMinusReg,
         spanSort,

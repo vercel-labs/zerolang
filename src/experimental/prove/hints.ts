@@ -55,6 +55,7 @@ export type CalleeImplicitParam =
       reg: string;
       access: "read" | "write" | "readwrite";
       nullable: boolean;
+      align?: number;
       spanReg: string | null;
       spanMinusReg?: string | null;
       spanSort: SpecSort | null;

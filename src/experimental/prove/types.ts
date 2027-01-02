@@ -61,6 +61,8 @@ export type SpecParam =
       spanParam: string | null;
       fixedSpan: number | null;
       nullable: boolean;
+      /** Required pointer alignment in bytes (positive power of two >= 1; imported from contract `align`). */
+      align?: number;
       /** Architectural register declared by `--contract` (e.g. `"rdi"`), if imported from a contract. */
       abiReg?: string;
     };

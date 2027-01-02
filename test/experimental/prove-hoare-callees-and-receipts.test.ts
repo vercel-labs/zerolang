@@ -3275,3 +3275,270 @@ test("Security Review 206dfe7 finding: read-only caller_stack_window records rea
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Security Review e544d13 finding: native receipt composition enforces callee contract pointer alignment on x86-64 and AArch64", (t) => {
+  if (!HAS_Z3 && !REQUIRE_Z3) {
+    t.skip("z3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zl-sec-e544d13-align-"));
+  const homeDir = join(dir, "home");
+  try {
+    const keyHex = "1234567890abcdef".repeat(4);
+    const keyPath = join(dir, "align.key");
+    writeFileSync(keyPath, keyHex + "\n", "utf8");
+    const envWithKey = { ...process.env, HOME: homeDir, ZEROLANG_KEY_FILE: keyPath };
+
+    // --- Part 1: x86-64 aligned SIMD load (`movaps xmm0, [rdi]; xor eax, eax; ret`) ---
+    const x64CalleeBytes = "0f 28 07 31 c0 c3";
+    const x64CalleeHex = join(dir, "x64-aligned.hex");
+    writeFileSync(x64CalleeHex, x64CalleeBytes + "\n", "utf8");
+
+    const x64CalleeContract = join(dir, "x64-aligned.contract.json");
+    writeFileSync(
+      x64CalleeContract,
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/x64_aligned_load",
+        version: "0.0.0",
+        target: "linux-x86_64",
+        isa_profile: "zerolang-simd-v1",
+        verification_mode: "self_verified",
+        code_sha256: "sha256:" + "0".repeat(64),
+        code_bytes: 6,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [
+            { reg: "rdi", name: "src", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 16 }, align: 16, nullable: false },
+          ],
+          returns: [{ reg: "rax", name: "r", kind: "int", width: 64, signed: false, min: 0, max: 0 }],
+          clobbers: ["rax", "flags"],
+          preserves: ["rbx", "rbp", "rcx", "rdi", "rsi", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rsp"],
+          stack_bytes: 0,
+          stack_align: 8,
+        },
+        memory: {
+          side_effect_class: "pure",
+          disjoint_pairs: [],
+          writes_only_declared_params: true,
+        },
+        termination: { kind: "straight_line", max_iterations: null },
+      }),
+      "utf8",
+    );
+    const x64CalleeSpec = join(dir, "x64-aligned.spec.json");
+    writeFileSync(
+      x64CalleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        requires: [],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } },
+        ],
+      }),
+      "utf8",
+    );
+
+    const x64CalleeProve = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--profile", "zerolang-simd-v1",
+        "--hex", x64CalleeHex,
+        "--contract", x64CalleeContract,
+        "--spec", x64CalleeSpec,
+        "--fp-model", "ieee",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(x64CalleeProve.status, 0, x64CalleeProve.stdout + x64CalleeProve.stderr);
+    const x64CalleeRcptPath = join(dir, "x64-aligned.receipt.json");
+    writeFileSync(x64CalleeRcptPath, x64CalleeProve.stdout, "utf8");
+
+    const x64CallerSpec = join(dir, "x64-caller.spec.json");
+    writeFileSync(
+      x64CallerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 160,
+        params: [{ name: "buf", kind: "ptr", access: "read", nullable: false, fixed_span: 32 }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [
+          {
+            op: "eq",
+            a: { op: "bitand", a: { op: "param", name: "buf" }, b: { op: "lit", sort: "u64", v: 15 } },
+            b: { op: "lit", sort: "u64", v: 0 },
+          },
+        ],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } }],
+      }),
+      "utf8",
+    );
+
+    // 1a. Negative: caller passes `buf + 1` (in-bounds 31>=16 B, but MISALIGNED for align:16!) -> MUST be REFUTED!
+    //     lea rdi, [rdi + 1] : 48 8d 7f 01  (4 B)
+    //     call +1 (off 10)   : e8 01 00 00 00 (5 B)
+    //     ret                : c3           (1 B)
+    const x64BadCallerHex = join(dir, "x64-bad-caller.hex");
+    writeFileSync(x64BadCallerHex, "48 8d 7f 01 e8 01 00 00 00 c3 " + x64CalleeBytes + "\n", "utf8");
+    const x64Bad = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", x64BadCallerHex,
+        "--offset", "0",
+        "--length", "10",
+        "--spec", x64CallerSpec,
+        "--callee", `receipt:10:${x64CalleeRcptPath}:${x64CalleeSpec}::${x64CalleeContract}`,
+        "--callee-key", keyPath,
+        "--fp-model", "ieee",
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(x64Bad.status, 1, "x86-64 caller passing misaligned buf+1 to align:16 callee MUST NOT prove: " + x64Bad.stdout + x64Bad.stderr);
+    assert.equal((JSON.parse(x64Bad.stdout) as { verdict: string }).verdict, "REFUTED", x64Bad.stdout);
+
+    // 1b. Positive: caller passes `buf + 16` (in-bounds AND 16-byte aligned!) -> PROVED!
+    //     lea rdi, [rdi + 16] : 48 8d 7f 10  (4 B)
+    const x64OkCallerHex = join(dir, "x64-ok-caller.hex");
+    writeFileSync(x64OkCallerHex, "48 8d 7f 10 e8 01 00 00 00 c3 " + x64CalleeBytes + "\n", "utf8");
+    const x64Ok = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", x64OkCallerHex,
+        "--offset", "0",
+        "--length", "10",
+        "--spec", x64CallerSpec,
+        "--callee", `receipt:10:${x64CalleeRcptPath}:${x64CalleeSpec}::${x64CalleeContract}`,
+        "--callee-key", keyPath,
+        "--fp-model", "ieee",
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(x64Ok.status, 0, x64Ok.stdout + x64Ok.stderr);
+    assert.equal((JSON.parse(x64Ok.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // --- Part 2: AArch64 align:16 callee receipt composition ---
+    // Callee (12 B): ldr q0, [x0]; mov x0, #0; ret  (3dc00000 -> 00 00 c0 3d, d2800000 -> 00 00 80 d2, d65f03c0 -> c0 03 5f d6)
+    const armCalleeBytes = "00 00 c0 3d 00 00 80 d2 c0 03 5f d6";
+    const armCalleeHex = join(dir, "arm-aligned.hex");
+    writeFileSync(armCalleeHex, armCalleeBytes + "\n", "utf8");
+    const armCalleeContract = join(dir, "arm-aligned.contract.json");
+    writeFileSync(
+      armCalleeContract,
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/arm_aligned_load",
+        version: "0.0.0",
+        target: "linux-aarch64",
+        isa_profile: "zerolang-neon-arm64-v1",
+        verification_mode: "self_verified",
+        code_sha256: "sha256:" + "0".repeat(64),
+        code_bytes: 12,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [
+            { reg: "x0", name: "src", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 16 }, align: 16, nullable: false },
+          ],
+          returns: [{ reg: "x0", name: "r", kind: "int", width: 64, signed: false, min: 0, max: 0 }],
+          clobbers: ["x0", "flags"],
+          preserves: [
+            "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18",
+            "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp",
+          ],
+          stack_bytes: 0,
+          stack_align: 16,
+        },
+        memory: {
+          side_effect_class: "pure",
+          disjoint_pairs: [],
+          writes_only_declared_params: true,
+        },
+        termination: { kind: "straight_line", max_iterations: null },
+      }),
+      "utf8",
+    );
+    const armCalleeProve = runZeroProve(
+      [
+        "--target", "linux-aarch64",
+        "--profile", "zerolang-neon-arm64-v1",
+        "--hex", armCalleeHex,
+        "--contract", armCalleeContract,
+        "--spec", x64CalleeSpec,
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(armCalleeProve.status, 0, armCalleeProve.stdout + armCalleeProve.stderr);
+    const armCalleeRcptPath = join(dir, "arm-aligned.receipt.json");
+    writeFileSync(armCalleeRcptPath, armCalleeProve.stdout, "utf8");
+
+    // Caller (28 B):
+    //   sub sp, sp, #16    : ff 43 00 d1 (off 0)
+    //   str x30, [sp]      : fe 03 00 f9 (off 4)
+    //   add x0, x0, #1/#16 : 00 04 00 91 (bad) / 00 40 00 91 (ok) (off 8)
+    //   bl +12 (off 24)    : 03 00 00 94 (off 12 -> +12 = 24)
+    //   ldr x30, [sp]      : fe 03 40 f9 (off 16)
+    //   add sp, sp, #16    : ff 43 00 91 (off 20)
+    //   ret                : c0 03 5f d6 (off 24)  -> wait: put callee at off 28 (bl +16 = 04 00 00 94)!
+    const armBadCallerHex = join(dir, "arm-bad-caller.hex");
+    writeFileSync(
+      armBadCallerHex,
+      "ff 43 00 d1 fe 03 00 f9 00 04 00 91 04 00 00 94 fe 03 40 f9 ff 43 00 91 c0 03 5f d6 " + armCalleeBytes + "\n",
+      "utf8",
+    );
+    const armBad = runZeroProve(
+      [
+        "--target", "linux-aarch64",
+        "--hex", armBadCallerHex,
+        "--offset", "0",
+        "--length", "28",
+        "--spec", x64CallerSpec,
+        "--callee", `receipt:28:${armCalleeRcptPath}:${x64CalleeSpec}::${armCalleeContract}`,
+        "--callee-key", keyPath,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(armBad.status, 1, "AArch64 caller passing misaligned buf+1 to align:16 callee MUST NOT prove: " + armBad.stdout + armBad.stderr);
+    assert.equal((JSON.parse(armBad.stdout) as { verdict: string }).verdict, "REFUTED", armBad.stdout);
+
+    const armOkCallerHex = join(dir, "arm-ok-caller.hex");
+    writeFileSync(
+      armOkCallerHex,
+      "ff 43 00 d1 fe 03 00 f9 00 40 00 91 04 00 00 94 fe 03 40 f9 ff 43 00 91 c0 03 5f d6 " + armCalleeBytes + "\n",
+      "utf8",
+    );
+    const armOk = runZeroProve(
+      [
+        "--target", "linux-aarch64",
+        "--hex", armOkCallerHex,
+        "--offset", "0",
+        "--length", "28",
+        "--spec", x64CallerSpec,
+        "--callee", `receipt:28:${armCalleeRcptPath}:${x64CalleeSpec}::${armCalleeContract}`,
+        "--callee-key", keyPath,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(armOk.status, 0, armOk.stdout + armOk.stderr);
+    assert.equal((JSON.parse(armOk.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
