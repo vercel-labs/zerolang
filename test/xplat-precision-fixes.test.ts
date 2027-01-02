@@ -5,6 +5,9 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { certifyJumpTablesSelfContained } from "../src/verify/bounds.ts";
+import { decodeLeaf } from "../src/verify/decode-x64.ts";
+import { MODULE_PROFILE } from "../src/verify/isa-profile.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import {
   isPureScalarStructParam,
@@ -218,6 +221,34 @@ test("xplat verify-core and write-safety certify read-only jump tables on x86-64
     strictReadSafety: true,
   });
   assert.equal(rArmJt.ok, true, rArmJt.ok ? "" : rArmJt.message);
+
+  // Native ELF callers omitting `opts` still admit unreachable NOP alignment padding in `certifyJumpTablesSelfContained`.
+  const nopPaddedJt = [
+    0x48, 0x83, 0xff, 0x01, // 00: cmp rdi, 1
+    0x77, 0x18, // 04: ja default (0x1e)
+    0x48, 0x8d, 0x15, ...le32(0x1000 - 0x0d), // 06: lea rdx, [rip + disp] -> VA + 0x1000
+    0x48, 0x63, 0x04, 0xba, // 0d: movsxd rax, dword ptr [rdx + rdi*4]
+    0x48, 0x01, 0xd0, // 11: add rax, rdx
+    0xff, 0xe0, // 14: jmp rax
+    0x90, 0x90, // 16: unreachable NOP alignment padding!
+    0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3, // 18: arm0: mov eax, 1; ret
+    0xb8, 0x02, 0x00, 0x00, 0x00, 0xc3, // 1e: arm1/default: mov eax, 2; ret
+  ];
+  const decPad = decodeLeaf(nopPaddedJt);
+  assert.equal(decPad.ok, true);
+  if (decPad.ok) {
+    const padCert = certifyJumpTablesSelfContained(
+      decPad.insns,
+      nopPaddedJt.length,
+      MODULE_PROFILE,
+      {
+        codeVa: 0x4000,
+        roRegions: [{ va: 0x5000, bytes: [...le32(0x18 - 0x1000), ...le32(0x1e - 0x1000)] }],
+        isPie: true,
+      },
+    );
+    assert.equal(padCert.ok, true, padCert.ok ? "" : padCert.message);
+  }
 });
 
 test("xplat write-safety reuses shared x86-64 rep string-op bounds for movs/stos/cmps/scas and refuses OOB/RO/saved-slot/DF!=0", () => {
@@ -241,7 +272,26 @@ test("xplat write-safety reuses shared x86-64 rep string-op bounds for movs/stos
   });
   assert.equal(rMovsbOk.ok, true, rMovsbOk.ok ? "" : rMovsbOk.message);
 
-  // Positive 2: `rep stosq` zeroing 64 bytes (rcx = 8) in scratch.
+  // Positive 2: `rep stosq` zeroing 64 bytes (rcx = 8) in scratch, and `rep stosb` initializing 128 stack bytes under strictReadSafety.
+  const stosbStack128: number[] = [
+    0x48, 0x81, 0xec, ...le32(128), // sub rsp, 128
+    0x48, 0x89, 0xe7, // mov rdi, rsp
+    0x31, 0xc0, // xor eax, eax
+    0xb9, ...le32(128), // mov ecx, 128
+    0xf3, 0xaa, // rep stosb (initializes [-128, 0))
+    0x48, 0x8b, 0x44, 0x24, 0x60, // mov rax, [rsp + 96] (bytes > 64 initialized!)
+    0x48, 0x81, 0xc4, ...le32(128), // add rsp, 128
+    0x31, 0xff,
+  ];
+  stosbStack128.push(...x64Call(stosbStack128.length, slotOffset(0)));
+  const rStosb128 = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: stosbStack128,
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+  });
+  assert.equal(rStosb128.ok, true, rStosb128.ok ? "" : rStosb128.message);
+
   const stosqOk: number[] = [
     0x48, 0x8b, 0x7f, 0x28, // mov rdi, [rdi + 40] (scratch)
     0x31, 0xc0, // xor eax, eax
@@ -1268,4 +1318,67 @@ test("cross-function tail call or branch targeting core_main (offset 0) is rejec
     assert.equal(rWs.ok, false, `${kind} targeting core_main (0x0) must fail verifyWriteSafety`);
     if (!rWs.ok) assert.equal(rWs.code, "core-recursion-forbidden");
   }
+});
+
+test("WTO re-queues nested loop components on outside side-entry updates and never accepts uncertified states", () => {
+  // Irreducible CFG: outer loop O contains nested inner loop component (H, [B]) plus side-entry block S.
+  // Outer iter 0 enters H with rax = 0 and S -> B with r8 = 0, stabilizing (H, [B]) at rax = 0.
+  // Outer tail updates r8 -> step (70000 for OOB negative, 8 for in-bounds positive); on outer iter 1,
+  // H's direct entry still resets rax = 0, while side-entry S -> B carries the updated r8 into B.
+  const buildSideEntryNestedLoop = (stepImm: number, maxOuterIters: number): number[] => {
+    const out: number[] = [];
+    out.push(0x48, 0x8b, 0x77, 0x28); // mov rsi, [rdi + 40] (scratch)
+    out.push(0x31, 0xc9); // xor ecx, ecx (outer counter = 0)
+    out.push(0x31, 0xd2); // xor edx, edx (inner exit flag = 0)
+    out.push(0x45, 0x31, 0xc0); // xor r8d, r8d (r8 = 0 on outer iter 0)
+
+    const outerHdrOff = out.length;
+    out.push(0x48, 0x85, 0xc9); // test rcx, rcx
+    const jnzSidePos = out.length;
+    out.push(0x75, 0x00); // jnz side_entry_prep (patched)
+
+    // Direct path into inner_hdr resets rax = 0 every outer iteration.
+    out.push(0x31, 0xc0); // xor eax, eax
+    const innerHdrOff = out.length;
+    out.push(0x48, 0x85, 0xd2); // test rdx, rdx
+    const jnzTailPos = out.length;
+    out.push(0x75, 0x00); // jnz outer_tail (patched)
+
+    const innerBodyOff = out.length;
+    out.push(0xc6, 0x04, 0x06, 0x00); // mov byte ptr [rsi + rax], 0 (store using rax!)
+    out.push(0xba, ...le32(1)); // mov edx, 1
+    out.push(0xeb, (innerHdrOff - (out.length + 2)) & 0xff); // jmp inner_hdr
+
+    const sidePrepOff = out.length;
+    out[jnzSidePos + 1] = sidePrepOff - (jnzSidePos + 2);
+    out.push(0x4c, 0x89, 0xc0); // mov rax, r8 (carries updated r8 into side entry B!)
+    out.push(0xeb, (innerBodyOff - (out.length + 2)) & 0xff); // jmp inner_body (SIDE ENTRY!)
+
+    const outerTailOff = out.length;
+    out[jnzTailPos + 1] = outerTailOff - (jnzTailPos + 2);
+    out.push(0x49, 0xc7, 0xc0, ...le32(stepImm)); // mov r8, stepImm (constant bounded for positive, OOB for negative)
+    out.push(0x48, 0xff, 0xc1); // inc rcx
+    out.push(0x48, 0x83, 0xf9, maxOuterIters & 0xff); // cmp rcx, maxOuterIters
+    out.push(0x72, (outerHdrOff - (out.length + 2)) & 0xff); // jb outer_hdr
+    out.push(0x31, 0xff); // xor edi, edi
+    out.push(...x64Call(out.length, slotOffset(0)));
+    return out;
+  };
+
+  // Negative: side entry delivers OOB rax = 70000 (> 65536 scratch) on outer iter 1 -> MUST fail `core-unproved-store`!
+  const rSideOob = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: buildSideEntryNestedLoop(70000, 2),
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(rSideOob.ok, false, "side entry into nested loop with OOB offset 70000 must fail closed");
+  if (!rSideOob.ok) assert.equal(rSideOob.code, "core-unproved-store");
+
+  // Positive control: side entry delivers in-bounds rax = 8 (<= 65535) -> converges and certifies post-fixpoint!
+  const rSideOk = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: buildSideEntryNestedLoop(8, 2),
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(rSideOk.ok, true, rSideOk.ok ? "" : rSideOk.message);
 });

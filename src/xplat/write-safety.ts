@@ -1736,7 +1736,59 @@ function scrubFreedAlloc(state: WsState, allocId: number): void {
 
 type WtoElement =
   | { readonly kind: "vertex"; readonly idx: number }
-  | { readonly kind: "component"; readonly head: number; readonly body: readonly WtoElement[] };
+  | {
+      readonly kind: "component";
+      readonly head: number;
+      readonly body: readonly WtoElement[];
+      readonly sideEntries: readonly number[];
+    };
+
+function collectWtoVertices(elements: readonly WtoElement[], out: Set<number>): void {
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i]!;
+    if (el.kind === "vertex") {
+      out.add(el.idx);
+    } else {
+      out.add(el.head);
+      collectWtoVertices(el.body, out);
+    }
+  }
+}
+
+function attachComponentSideEntries(
+  elements: readonly WtoElement[],
+  predList: ReadonlyMap<number, readonly number[]>,
+): WtoElement[] {
+  const result: WtoElement[] = [];
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i]!;
+    if (el.kind === "vertex") {
+      result.push(el);
+    } else {
+      const members = new Set<number>([el.head]);
+      collectWtoVertices(el.body, members);
+      const sideEntries: number[] = [];
+      for (const v of members) {
+        if (v === el.head) continue;
+        const preds = predList.get(v);
+        if (preds === undefined) continue;
+        for (let pi = 0; pi < preds.length; pi++) {
+          if (!members.has(preds[pi]!)) {
+            sideEntries.push(v);
+            break;
+          }
+        }
+      }
+      result.push({
+        kind: "component",
+        head: el.head,
+        body: attachComponentSideEntries(el.body, predList),
+        sideEntries,
+      });
+    }
+  }
+  return result;
+}
 
 /**
  * Iterative Bourdoncle (1993) Weak Topological Ordering (WTO) decomposition over a rooted CFG.
@@ -1845,7 +1897,7 @@ function computeBourdoncleWto(
       } else {
         frames.pop();
         top.body.reverse();
-        top.parentOut.push({ kind: "component", head: top.v, body: top.body });
+        top.parentOut.push({ kind: "component", head: top.v, body: top.body, sideEntries: [] });
       }
     }
   }
@@ -2917,7 +2969,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         if (!ps.includes(u)) ps.push(u);
       }
     }
-    const wto = computeBourdoncleWto(entryIdx, succMap);
+    const wto = attachComponentSideEntries(computeBourdoncleWto(entryIdx, succMap), predList);
 
     const allocIdByCallOffset = new Map<number, number>();
     const strIdByLoadOffset = new Map<number, number>();
@@ -3714,7 +3766,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
               invalidateOverlappingSavedSlots(next.savedSlots, acc.accessLo, acc.accessHi);
               invalidateOverlappingSavedSlots(next.restorableSlots, acc.accessLo, acc.accessHi);
               if (acc.guaranteedHi > acc.guaranteedLo) {
-                markInitializedStackBytes(next.initStackBytes, acc.guaranteedLo, acc.guaranteedHi - acc.guaranteedLo);
+                markInitializedStackRange(next.initStackBytes, acc.guaranteedLo, acc.guaranteedHi - acc.guaranteedLo);
               }
             }
           }
@@ -4816,22 +4868,39 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         } else {
           let compIter = 0;
           while (true) {
-            const cand = computeJoinedInState(el.head);
-            if (cand === undefined) break;
-            const prevIn = inStates.get(el.head);
-            if (prevIn !== undefined && isSubState(cand, prevIn)) {
+            const candHead = computeJoinedInState(el.head);
+            const prevHead = inStates.get(el.head);
+            const headDirty =
+              candHead !== undefined &&
+              (prevHead === undefined || !isSubState(candHead, prevHead));
+
+            let sideEntryDirty = false;
+            for (let si = 0; si < el.sideEntries.length; si++) {
+              const seIdx = el.sideEntries[si]!;
+              const candSe = computeJoinedInState(seIdx);
+              if (candSe === undefined) continue;
+              const prevSe = inStates.get(seIdx);
+              if (prevSe === undefined || !isSubState(candSe, prevSe)) {
+                sideEntryDirty = true;
+                break;
+              }
+            }
+
+            if (!headDirty && !sideEntryDirty) {
               break;
             }
-            const nextIn =
-              prevIn === undefined
-                ? cand
-                : joinStates(prevIn, cand, compIter >= WIDEN_THRESHOLD);
-            if (prevIn !== undefined && stateEquals(nextIn, prevIn)) {
-              break;
+
+            if (candHead !== undefined) {
+              const nextHead =
+                prevHead === undefined
+                  ? candHead
+                  : joinStates(prevHead, candHead, compIter >= WIDEN_THRESHOLD);
+              if (prevHead === undefined || !stateEquals(nextHead, prevHead) || headDirty) {
+                inStates.set(el.head, nextHead);
+                const headErr = stepVertex(el.head, nextHead);
+                if (headErr !== null) return headErr;
+              }
             }
-            inStates.set(el.head, nextIn);
-            const headErr = stepVertex(el.head, nextIn);
-            if (headErr !== null) return headErr;
             const bodyErr = stabilizeWto(el.body);
             if (bodyErr !== null) return bodyErr;
             compIter += 1;
@@ -4851,9 +4920,33 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     const wtoErr = stabilizeWto(wto);
     if (wtoErr !== null) return wtoErr;
 
+    const verifyPostFixpoint = (states: ReadonlyMap<number, WsState>): boolean => {
+      const entrySt = states.get(entryIdx);
+      if (entrySt === undefined || !isSubState(initState, entrySt)) {
+        return false;
+      }
+      for (const idx of succMap.keys()) {
+        if (!states.has(idx)) return false;
+      }
+      for (const [idx, st] of states) {
+        const sRes = stepInsn(idx, st, false);
+        if ("ok" in sRes) return false;
+        const succs = succMap.get(idx) ?? [];
+        for (let si = 0; si < succs.length; si++) {
+          const sIdx = succs[si]!;
+          const edgeState = computeEdgeState(idx, sRes.next, sIdx);
+          const targetState = states.get(sIdx);
+          if (targetState === undefined || !isSubState(edgeState, targetState)) {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
+
     // Sound transfer function (iii): self-certifying descending narrowing pass for guarded loop back-edges.
     // Recomputes incoming states by unwidened join of predecessor edges (up to 16 iterations) and ONLY
-    // commits the narrowed map after verifying EVERY CFG edge remains a valid post-fixpoint (`isSubState`).
+    // commits the narrowed map after verifying EVERY CFG edge remains a valid post-fixpoint (`verifyPostFixpoint`).
     let activeStates = inStates;
     const candidateStates = new Map<number, WsState>();
     for (const [k, v] of inStates) candidateStates.set(k, cloneState(v));
@@ -4888,31 +4981,15 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
       }
       if (!changed) break;
     }
-    if (narrowedAny) {
-      let certifiedPostFixpoint = isSubState(initState, candidateStates.get(entryIdx)!);
-      if (certifiedPostFixpoint) {
-        for (const [idx, st] of candidateStates) {
-          const sRes = stepInsn(idx, st, false);
-          if ("ok" in sRes) {
-            certifiedPostFixpoint = false;
-            break;
-          }
-          const succs = succMap.get(idx) ?? [];
-          for (let si = 0; si < succs.length; si++) {
-            const sIdx = succs[si]!;
-            const edgeState = computeEdgeState(idx, sRes.next, sIdx);
-            const targetState = candidateStates.get(sIdx);
-            if (targetState === undefined || !isSubState(edgeState, targetState)) {
-              certifiedPostFixpoint = false;
-              break;
-            }
-          }
-          if (!certifiedPostFixpoint) break;
-        }
-      }
-      if (certifiedPostFixpoint) {
-        activeStates = candidateStates;
-      }
+    if (narrowedAny && verifyPostFixpoint(candidateStates)) {
+      activeStates = candidateStates;
+    } else if (!verifyPostFixpoint(activeStates)) {
+      // Mandatory fail-closed certification gate: never run enforcement on uncertified abstract states.
+      return fail(
+        "core-write-safety-nonconvergent",
+        insns[entryIdx]!.offset,
+        `write-safety abstract interpretation failed post-fixpoint certification at 0x${insns[entryIdx]!.offset.toString(16)}`,
+      );
     }
 
     // Final verification pass: check every store, read, host buffer, contract call, and ret at the certified fixpoint!

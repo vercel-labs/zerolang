@@ -1837,7 +1837,7 @@ export function certifyJumpTablesSelfContained(
     opts?.tailCallOffsets ?? null,
     jtMap,
     null,
-    opts?.allowUnreachableNopPadding === true,
+    opts?.allowUnreachableNopPadding ?? true,
     false,
     opts?.noreturnCallOffsets ?? null,
   );
