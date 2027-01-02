@@ -1,0 +1,108 @@
+; font/gvar_packed_deltas_decode@0.0.0 — linux-x86_64 (zerolang-simd-v1)
+; rdi=src, rsi=src_len(1..4096), rdx=target_count(1..2048), rcx=out_deltas(4096B) -> rax (bytes_consumed or -1)
+; Regs: r8=in_pos, r9=out_idx, r10=ctrl, r11=run_len, r12=k, r13=runs
+0000: 53                            ; push rbx
+0001: 41 54                         ; push r12
+0003: 41 55                         ; push r13
+; Validate src_len in [1..4096], target_count in [1..2048]
+0005: 48 83 fe 01                   ; cmp rsi, 1
+0009: 0f 82 7b 01 00 00             ; jb ret_err ; -> 0x18a
+000f: 48 81 fe 00 10 00 00          ; cmp rsi, 4096
+0016: 0f 87 6e 01 00 00             ; ja ret_err ; -> 0x18a
+001c: 48 83 fa 01                   ; cmp rdx, 1
+0020: 0f 82 64 01 00 00             ; jb ret_err ; -> 0x18a
+0026: 48 81 fa 00 08 00 00          ; cmp rdx, 2048
+002d: 0f 87 57 01 00 00             ; ja ret_err ; -> 0x18a
+; === RUN LOOP: r8=in_pos=0, r9=out_idx=0, r13=runs=0 ===
+0033: 45 31 c0                      ; xor r8d, r8d
+0036: 45 31 c9                      ; xor r9d, r9d
+0039: 45 31 ed                      ; xor r13d, r13d
+003c: 49 39 d1                      ; run_lp: cmp r9, rdx
+003f: 0f 83 3c 01 00 00             ; jae ret_ok ; -> 0x181
+0045: 49 81 fd 00 08 00 00          ; cmp r13, 2048
+004c: 0f 83 2f 01 00 00             ; jae ret_ok ; -> 0x181
+; Read ctrl byte at src[in_pos]
+0052: 49 39 f0                      ; cmp r8, rsi
+0055: 0f 83 2f 01 00 00             ; jae ret_err ; -> 0x18a
+005b: 41 81 e0 ff 0f 00 00          ; and r8d, 0xfff ; tag="int" [0..4095]
+0062: 48 8d 5e ff                   ; lea rbx, [rsi-1]
+0066: 49 39 d8                      ; cmp r8, rbx
+0069: 0f 87 1b 01 00 00             ; ja ret_err ; -> 0x18a
+006f: 46 0f b6 14 07                ; movzx r10d, byte [rdi+r8] ; ctrl
+0074: 49 ff c0                      ; inc r8 ; in_pos++
+; run_len(r11) = (ctrl & 0x3f) + 1; check out_idx + run_len <= target_count
+0077: 4d 89 d3                      ; mov r11, r10
+007a: 41 83 e3 3f                   ; and r11d, 0x3f
+007e: 49 ff c3                      ; inc r11
+0081: 4b 8d 04 19                   ; lea rax, [r9+r11]
+0085: 48 39 d0                      ; cmp rax, rdx
+0088: 0f 87 fc 00 00 00             ; ja ret_err ; -> 0x18a
+; Dispatch on ctrl: bit 7 -> zeros, bit 6 -> BE i16, else i8
+008e: 41 f7 c2 80 00 00 00          ; test r10d, 0x80
+0095: 74 2c                         ; jz chk_word ; -> 0x0c3
+; Zero run: r12 = k = 0 .. run_len - 1
+0097: 45 31 e4                      ; xor r12d, r12d
+009a: 4d 39 dc                      ; z_lp: cmp r12, r11
+009d: 0f 83 d6 00 00 00             ; jae run_nx ; -> 0x179
+00a3: 49 83 fc 40                   ; cmp r12, 64
+00a7: 0f 83 cc 00 00 00             ; jae run_nx ; -> 0x179
+00ad: 41 81 e1 ff 07 00 00          ; and r9d, 0x7ff ; tag="int" [0..2047]
+00b4: 66 42 c7 04 49 00 00          ; mov word [rcx+r9*2], 0
+00bb: 49 ff c1                      ; inc r9
+00be: 49 ff c4                      ; inc r12
+00c1: eb d7                         ; jmp z_lp ; -> 0x09a
+; Check word run (ctrl & 0x40)
+00c3: 41 f7 c2 40 00 00 00          ; chk_word: test r10d, 0x40
+00ca: 74 62                         ; jz do_byte ; -> 0x12e
+; Word run: check src_len >= 2 and in_pos + run_len*2 <= src_len
+00cc: 48 83 fe 02                   ; cmp rsi, 2
+00d0: 0f 82 b4 00 00 00             ; jb ret_err ; -> 0x18a
+00d6: 4b 8d 04 58                   ; lea rax, [r8+r11*2]
+00da: 48 39 f0                      ; cmp rax, rsi
+00dd: 0f 87 a7 00 00 00             ; ja ret_err ; -> 0x18a
+00e3: 45 31 e4                      ; xor r12d, r12d
+00e6: 4d 39 dc                      ; w_lp: cmp r12, r11
+00e9: 0f 83 8a 00 00 00             ; jae run_nx ; -> 0x179
+00ef: 49 83 fc 40                   ; cmp r12, 64
+00f3: 0f 83 80 00 00 00             ; jae run_nx ; -> 0x179
+00f9: 41 81 e0 ff 0f 00 00          ; and r8d, 0xfff
+0100: 48 8d 5e fe                   ; lea rbx, [rsi-2]
+0104: 49 39 d8                      ; cmp r8, rbx
+0107: 0f 87 7d 00 00 00             ; ja ret_err ; -> 0x18a
+010d: 42 0f b7 04 07                ; movzx eax, word [rdi+r8]
+0112: 66 c1 c0 08                   ; rol ax, 8 ; BE i16
+0116: 49 83 c0 02                   ; add r8, 2
+011a: 41 81 e1 ff 07 00 00          ; and r9d, 0x7ff
+0121: 66 42 89 04 49                ; mov word [rcx+r9*2], ax
+0126: 49 ff c1                      ; inc r9
+0129: 49 ff c4                      ; inc r12
+012c: eb b8                         ; jmp w_lp ; -> 0x0e6
+; Byte run: check in_pos + run_len <= src_len
+012e: 4b 8d 04 18                   ; do_byte: lea rax, [r8+r11]
+0132: 48 39 f0                      ; cmp rax, rsi
+0135: 0f 87 4f 00 00 00             ; ja ret_err ; -> 0x18a
+013b: 45 31 e4                      ; xor r12d, r12d
+013e: 4d 39 dc                      ; b_lp: cmp r12, r11
+0141: 73 36                         ; jae run_nx ; -> 0x179
+0143: 49 83 fc 40                   ; cmp r12, 64
+0147: 73 30                         ; jae run_nx ; -> 0x179
+0149: 41 81 e0 ff 0f 00 00          ; and r8d, 0xfff
+0150: 48 8d 5e ff                   ; lea rbx, [rsi-1]
+0154: 49 39 d8                      ; cmp r8, rbx
+0157: 0f 87 2d 00 00 00             ; ja ret_err ; -> 0x18a
+015d: 42 0f be 04 07                ; movsx eax, byte [rdi+r8] ; i8 -> i16
+0162: 49 ff c0                      ; inc r8
+0165: 41 81 e1 ff 07 00 00          ; and r9d, 0x7ff
+016c: 66 42 89 04 49                ; mov word [rcx+r9*2], ax
+0171: 49 ff c1                      ; inc r9
+0174: 49 ff c4                      ; inc r12
+0177: eb c5                         ; jmp b_lp ; -> 0x13e
+0179: 49 ff c5                      ; run_nx: inc r13
+017c: e9 bb fe ff ff                ; jmp run_lp ; -> 0x03c
+0181: 4c 89 c0                      ; ret_ok: mov rax, r8 ; return bytes consumed
+0184: 41 5d                         ; ret_cmn: pop r13
+0186: 41 5c                         ; pop r12
+0188: 5b                            ; pop rbx
+0189: c3                            ; ret
+018a: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
+0191: eb f1                         ; jmp ret_cmn ; -> 0x184
