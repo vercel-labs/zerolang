@@ -1089,6 +1089,11 @@ export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
       ]);
     }
     if (insn.opName === "movz" || insn.opName === "movn") {
+      if (insn.immediateLo !== null && insn.immediateHi !== null) {
+        return makeExact(insn, [
+          { kind: "writeReg", place: dst, value: { kind: "const", width: w, value: u64FromLoHi(insn.immediateLo, insn.immediateHi) } },
+        ]);
+      }
       const hw = wBits(word, 22, 21);
       const imm16 = wBits(word, 20, 5);
       const shift = hw * 16;
@@ -1108,6 +1113,11 @@ export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
       ]);
     }
     // Logical-immediate `mov` alias (`orr Rd, xzr, #imm`)
+    if (insn.immediateLo !== null && insn.immediateHi !== null) {
+      return makeExact(insn, [
+        { kind: "writeReg", place: dst, value: { kind: "const", width: w, value: u64FromLoHi(insn.immediateLo, insn.immediateHi) } },
+      ]);
+    }
     const logImm = decodeLogicalImmWord(word, w);
     if (logImm !== null) {
       return makeExact(insn, [
@@ -1192,6 +1202,8 @@ export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
       const sh = wBit(word, 22);
       const val = sh === 1 ? (imm12 << 12) >>> 0 : imm12;
       rhs = { kind: "const", width: w, value: u64FromLoHi(val, 0) };
+    } else if (insn.immediateLo !== null && insn.immediateHi !== null) {
+      rhs = { kind: "const", width: w, value: u64FromLoHi(insn.immediateLo, insn.immediateHi) };
     } else {
       const logImm = decodeLogicalImmWord(word, w);
       if (logImm !== null) rhs = { kind: "const", width: w, value: logImm };
@@ -1275,6 +1287,8 @@ export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
       const sh = wBit(word, 22);
       const val = sh === 1 ? (imm12 << 12) >>> 0 : imm12;
       rhs = { kind: "const", width: w, value: u64FromLoHi(val, 0) };
+    } else if (insn.immediateLo !== null && insn.immediateHi !== null) {
+      rhs = { kind: "const", width: w, value: u64FromLoHi(insn.immediateLo, insn.immediateHi) };
     } else {
       const logImm = decodeLogicalImmWord(word, w);
       if (logImm !== null) rhs = { kind: "const", width: w, value: logImm };
