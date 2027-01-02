@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "program",
+  "id": "examples/kv4",
+  "version": "0.0.0",
+  "files": {
+    "intent.md": "sha256:dda5b5de6346ee201637a351eb54c1dd76026e857967c2ebf1f5a9b003afdb00",
+    "src/x86_64/kv4.hex": "sha256:1ba9efc40dc97cf1d5fbb939bdd96edce72ef06b6ea0aa3013f1e4e9aa1c036c",
+    "tests/kv4.test.ts": "sha256:c1af50041120f184642cf35f9d498fedc4aa096e609f7f21deaf6c78e6619f35"
+  },
+  "bundle_digest": "sha256:bcc1cf681a511ff4f0b3abf31e15aece1218bbd84cbb1ef53bf4151b03309dc0"
+}

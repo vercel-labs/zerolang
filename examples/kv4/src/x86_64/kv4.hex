@@ -1,0 +1,177 @@
+; kv4 - batch store for four-byte printable ASCII keys and values
+; Linux x86-64 static PIE, one RX load segment and a non-executable stack.
+0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; ELF64, little endian
+0010: 03 00 3e 00 01 00 00 00  ; ET_DYN, EM_X86_64
+0018: b0 00 00 00 00 00 00 00  ; entry
+0020: 40 00 00 00 00 00 00 00  ; program header offset
+0028: 00 00 00 00 00 00 00 00
+0030: 00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00
+0040: 01 00 00 00 05 00 00 00  ; PT_LOAD, R-X
+0048: 00 00 00 00 00 00 00 00
+0050: 00 00 00 00 00 00 00 00
+0058: 00 00 00 00 00 00 00 00
+0060: 37 02 00 00 00 00 00 00  ; file size
+0068: 37 02 00 00 00 00 00 00  ; memory size
+0070: 00 10 00 00 00 00 00 00
+0078: 51 e5 74 64 06 00 00 00  ; PT_GNU_STACK, RW-
+0080: 00 00 00 00 00 00 00 00
+0088: 00 00 00 00 00 00 00 00
+0090: 00 00 00 00 00 00 00 00
+0098: 00 00 00 00 00 00 00 00
+00a0: 00 00 00 00 00 00 00 00
+00a8: 10 00 00 00 00 00 00 00
+
+; The first 32 bytes hold the line or response. Live records occupy [r14,r13).
+00b0: 48 81 ec 20 04 00 00  ; sub rsp, 1056
+00b7: 48 89 e5              ; mov rbp, rsp
+00ba: 4c 8d 75 20           ; lea r14, [rbp+32]
+00be: 4d 89 f5              ; mov r13, r14
+; next:
+00c1: 45 31 e4              ; xor r12d, r12d
+; read: saturate at 16 and drain overlong lines through LF.
+00c4: 4a 8d 74 25 00        ; lea rsi, [rbp+r12]
+00c9: 31 c0                 ; xor eax, eax
+00cb: 31 ff                 ; xor edi, edi
+00cd: ba 01 00 00 00        ; mov edx, 1
+00d2: 0f 05                 ; syscall read
+00d4: 85 c0                 ; test eax, eax
+00d6: 78 12                 ; js @io_error
+00d8: 74 20                 ; jz @eof
+00da: 80 3e 0a              ; cmp byte [rsi], LF
+00dd: 74 22                 ; je @newline
+00df: 41 83 fc 10           ; cmp r12d, 16
+00e3: 73 df                 ; jae @read
+00e5: 41 ff c4              ; inc r12d
+00e8: eb da                 ; jmp @read
+; io_error:
+00ea: bf 01 00 00 00        ; mov edi, 1
+00ef: eb 02                 ; jmp @exit
+; done:
+00f1: 31 ff                 ; xor edi, edi
+; exit:
+00f3: b8 e7 00 00 00        ; mov eax, 231
+00f8: 0f 05                 ; syscall exit_group
+; eof: process a final unterminated command once.
+00fa: 45 85 e4              ; test r12d, r12d
+00fd: 74 f2                 ; jz @done
+00ff: eb 0e                 ; jmp @validate
+; newline: strip CR only as part of CRLF.
+0101: 45 85 e4              ; test r12d, r12d
+0104: 74 75                 ; jz @invalid
+0106: 80 7e ff 0d           ; cmp byte [rsi-1], CR
+010a: 75 03                 ; jne @validate
+010c: 41 ff cc              ; dec r12d
+; validate:
+010f: 31 c9                 ; xor ecx, ecx
+; check_byte:
+0111: 44 39 e1              ; cmp ecx, r12d
+0114: 73 0f                 ; jae @dispatch
+0116: 0f b6 44 0d 00        ; movzx eax, byte [rbp+rcx]
+011b: 2c 20                 ; sub al, 32
+011d: 3c 5e                 ; cmp al, 94
+011f: 77 5a                 ; ja @invalid
+0121: ff c1                 ; inc ecx
+0123: eb ec                 ; jmp @check_byte
+; dispatch: fixed lengths distinguish commands without trimming either field.
+0125: 41 83 fc 04           ; cmp r12d, 4
+0129: 75 0b                 ; jne @put
+012b: 81 7d 00 51 55 49 54  ; cmp dword [rbp], "QUIT"
+0132: 74 bd                 ; je @done
+0134: eb 45                 ; jmp @invalid
+; put:
+0136: 41 83 fc 0d           ; cmp r12d, 13
+013a: 75 11                 ; jne @get
+013c: 81 7d 00 50 55 54 20  ; cmp dword [rbp], "PUT "
+0143: 75 36                 ; jne @invalid
+0145: 80 7d 08 20           ; cmp byte [rbp+8], space
+0149: 75 30                 ; jne @invalid
+014b: eb 3a                 ; jmp @key
+; get:
+014d: 41 83 fc 08           ; cmp r12d, 8
+0151: 75 0b                 ; jne @delete
+0153: 81 7d 00 47 45 54 20  ; cmp dword [rbp], "GET "
+015a: 75 1f                 ; jne @invalid
+015c: eb 29                 ; jmp @key
+; delete:
+015e: 41 83 fc 0b           ; cmp r12d, 11
+0162: 75 17                 ; jne @invalid
+0164: 81 7d 00 44 45 4c 45  ; cmp dword [rbp], "DELE"
+016b: 75 0e                 ; jne @invalid
+016d: 81 7d 03 45 54 45 20  ; cmp dword [rbp+3], "ETE "
+0174: 75 05                 ; jne @invalid
+0176: 8b 55 07              ; mov edx, [rbp+7]
+0179: eb 0f                 ; jmp @lookup
+; invalid:
+017b: c7 45 00 45 52 52 0a  ; mov dword [rbp], "ERR\n"
+0182: 6a 04                 ; push 4
+0184: 5a                    ; pop rdx
+0185: eb 58                 ; jmp @send
+; key:
+0187: 8b 55 04              ; mov edx, [rbp+4]
+; lookup:
+018a: 4c 89 f3              ; mov rbx, r14
+; scan:
+018d: 4c 39 eb              ; cmp rbx, r13
+0190: 73 0a                 ; jae @absent
+0192: 39 13                 ; cmp [rbx], edx
+0194: 74 20                 ; je @found
+0196: 48 83 c3 08           ; add rbx, 8
+019a: eb f1                 ; jmp @scan
+; absent: only a new PUT consumes capacity.
+019c: 41 83 fc 0d           ; cmp r12d, 13
+01a0: 75 3f                 ; jne @miss
+01a2: 48 8d 85 20 04 00 00  ; lea rax, [rbp+1056]
+01a9: 48 39 c3              ; cmp rbx, rax
+01ac: 74 3c                 ; je @full
+01ae: 89 13                 ; mov [rbx], edx
+01b0: 49 83 c5 08           ; add r13, 8
+01b4: eb 19                 ; jmp @store
+; found:
+01b6: 41 83 fc 0d           ; cmp r12d, 13
+01ba: 74 13                 ; je @store
+01bc: 41 83 fc 08           ; cmp r12d, 8
+01c0: 74 38                 ; je @value
+; DELETE fills the hole with the last record (a self-copy for the last key).
+01c2: 49 83 ed 08           ; sub r13, 8
+01c6: 49 8b 45 00           ; mov rax, [r13]
+01ca: 48 89 03              ; mov [rbx], rax
+01cd: eb 06                 ; jmp @ok
+; store:
+01cf: 8b 45 09              ; mov eax, [rbp+9]
+01d2: 89 43 04              ; mov [rbx+4], eax
+; ok:
+01d5: c7 45 00 4f 4b 0a 00  ; mov dword [rbp], "OK\n\0"
+01dc: 6a 03                 ; push 3
+01de: 5a                    ; pop rdx
+; send:
+01df: eb 33                 ; jmp @write
+; miss:
+01e1: c7 45 00 4d 49 53 53  ; mov dword [rbp], "MISS"
+01e8: eb 07                 ; jmp @status
+; full:
+01ea: c7 45 00 46 55 4c 4c  ; mov dword [rbp], "FULL"
+; status:
+01f1: c6 45 04 0a           ; mov byte [rbp+4], LF
+01f5: 6a 05                 ; push 5
+01f7: 5a                    ; pop rdx
+01f8: eb 1a                 ; jmp @write
+; value:
+01fa: c7 45 00 56 41 4c 55  ; mov dword [rbp], "VALU"
+0201: 66 c7 45 04 45 20     ; mov word [rbp+4], "E "
+0207: 8b 43 04              ; mov eax, [rbx+4]
+020a: 89 45 06              ; mov [rbp+6], eax
+020d: c6 45 0a 0a           ; mov byte [rbp+10], LF
+0211: 6a 0b                 ; push 11
+0213: 5a                    ; pop rdx
+; write:
+0214: 48 89 ee              ; mov rsi, rbp
+; remaining:
+0217: b8 01 00 00 00        ; mov eax, 1
+021c: bf 01 00 00 00        ; mov edi, 1
+0221: 0f 05                 ; syscall write
+0223: 85 c0                 ; test eax, eax
+0225: 0f 8e bf fe ff ff     ; jle @io_error
+022b: 48 01 c6              ; add rsi, rax
+022e: 29 c2                 ; sub edx, eax
+0230: 75 e5                 ; jne @remaining
+0232: e9 8a fe ff ff        ; jmp @next
