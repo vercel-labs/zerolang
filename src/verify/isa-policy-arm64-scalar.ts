@@ -65,6 +65,21 @@ export function registerArm64ScalarForms(m: Map<string, FormPolicyEntry>): void 
   };
   addForms(m, "base", ["ldr", "ldrsw"], ["lit"], arm64ScalarLit);
 
+  // Non-temporal scalar pair loads/stores (`ldnp`, `stnp`) and no-fault cache prefetches
+  // (`prfm`, `prfum`): admitted in `zerolang-func-arm64-v2`, `zerolang-stream-arm64-v1`,
+  // `zerolang-neon-arm64-v1`, `zerolang-neon-arm64-v2`, and `zerolang-module-arm64-v1`
+  // (keeping frozen `zerolang-leaf-arm64-v1` untouched). Explicitly excluded from `+atomic`
+  // ordering claims and constant-time (`ctEligible: false`).
+  const arm64NonLeafExact: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-func-arm64-v2",
+    verifyProfileMinAlts: ["zerolang-neon-arm64-v1"],
+    requiredCpuLevel: "armv8-a",
+    proveExact: true,
+    ctEligible: false,
+  };
+  addForms(m, "base", ["ldnp", "stnp", "prfm", "prfum"], ["mem"], arm64NonLeafExact);
+  addForms(m, "base", ["prfm"], ["lit"], arm64NonLeafExact);
+
   // Carry arithmetic admitted in zerolang-func-arm64-v2 (and stream/neon-v2/module-arm64-v1,
   // without altering frozen v1 profiles leaf-arm64-v1 and neon-arm64-v1).
   const funcArm64V2: FormPolicyEntry = {
@@ -76,12 +91,12 @@ export function registerArm64ScalarForms(m: Map<string, FormPolicyEntry>): void 
   addForms(m, "base", ["adc", "adcs", "sbc", "sbcs", "ngc", "ngcs"], ["reg"], funcArm64V2);
 
   // Decoded but permanently refused in all AArch64 profiles
-  addForms(m, "base", ["svc", "dsb", "isb", "ssbb", "pssbb", "dfb"], ["none"], refusedArm64);
+  addForms(m, "base", ["svc", "dfb"], ["none"], refusedArm64);
   addForms(m, "base", ["adr", "adrp", "mrs"], ["reg", "mem"], refusedArm64);
   addForms(m, "base", ["adc", "adcs", "sbc", "sbcs", "ngc", "ngcs"], ["mem"], refusedArm64);
 }
 
-/** Registers AArch64 opt-in `+atomic` (LL/SC, acquire/release, `dmb`, `yield`) and `+atomic+lse` forms. */
+/** Registers AArch64 opt-in `+atomic` (LL/SC, acquire/release, barriers, `clrex`, `yield`) and `+atomic+lse` forms. */
 export function registerArm64AtomicForms(m: Map<string, FormPolicyEntry>): void {
   // Opt-in AArch64 `+atomic` (`func-arm64-v2+atomic`, `stream-arm64-v1+atomic`,
   // `neon-arm64-v1+atomic`, `neon-arm64-v2+atomic`, `module-arm64-v1+atomic`; refused on pure
@@ -94,7 +109,7 @@ export function registerArm64AtomicForms(m: Map<string, FormPolicyEntry>): void 
     proveExact: false,
     ctEligible: false,
   };
-  addForms(m, "base", ["dmb", "yield"], ["none"], arm64AtomicV2);
+  addForms(m, "base", ["dmb", "dsb", "isb", "ssbb", "pssbb", "clrex", "yield"], ["none"], arm64AtomicV2);
   addForms(
     m,
     "base",
@@ -102,6 +117,7 @@ export function registerArm64AtomicForms(m: Map<string, FormPolicyEntry>): void 
       "ldar", "ldarb", "ldarh", "stlr", "stlrb", "stlrh",
       "ldxr", "ldxrb", "ldxrh", "ldaxr", "ldaxrb", "ldaxrh",
       "stxr", "stxrb", "stxrh", "stlxr", "stlxrb", "stlxrh",
+      "ldxp", "ldaxp", "stxp", "stlxp",
     ],
     ["mem"],
     arm64AtomicV2,
@@ -117,8 +133,12 @@ export function registerArm64AtomicForms(m: Map<string, FormPolicyEntry>): void 
     proveExact: false,
     ctEligible: false,
   };
-  const lseOps: string[] = [];
-  for (const stem of ["ldadd", "ldclr", "ldeor", "ldset", "stadd", "stclr", "steor", "stset", "swp", "cas"]) {
+  const lseOps: string[] = ["casp", "caspa", "caspl", "caspal"];
+  for (const stem of [
+    "ldadd", "ldclr", "ldeor", "ldset", "ldsmax", "ldsmin", "ldumax", "ldumin",
+    "stadd", "stclr", "steor", "stset", "stsmax", "stsmin", "stumax", "stumin",
+    "swp", "cas",
+  ]) {
     for (const ord of ["", "a", "l", "al"]) {
       for (const sz of ["", "b", "h"]) {
         lseOps.push(stem + ord + sz);

@@ -1825,8 +1825,9 @@ function transferInsnArm64(
   if (
     isReturnInsn(insn) ||
     op === "nop" ||
-    op === "dmb" ||
     op === "yield" ||
+    insn.opClass === "barrier" ||
+    insn.opClass === "prefetch" ||
     insn.opClass === "bti" ||
     insn.opClass === "jmp" ||
     insn.opClass === "jcc" ||
@@ -1838,15 +1839,15 @@ function transferInsnArm64(
 
   if (insn.opClass === "atomic") {
     // Invalidate any stack spill slot overwritten by an atomic store or RMW (`stlr`, `stlxr`,
-    // `ldadd*`, `swp*`, `cas*`) so stale spilled constants/pointers/saved-regs cannot survive.
+    // `stlxp`, `ldadd*`, `swp*`, `cas*`, `casp*`) so stale spilled constants/pointers/saved-regs cannot survive.
     for (let i = 0; i < insn.memAccess.length; i++) {
       const m = insn.memAccess[i] as MemAccess;
       if (m.kind !== "read" && !m.ripRelative && m.base === profile.stackReg && m.index === null) {
         recordArm64FrameStoreAt(state, m.disp, m.width, null, profile);
       }
     }
-    // Exclusive store (`stxr*`/`stlxr*`) writes status `0` (success) or `1` (retry) into Ws.
-    if (op.startsWith("stxr") || op.startsWith("stlxr")) {
+    // Exclusive store (`stxr*`/`stlxr*`/`stxp`/`stlxp`) writes status `0` (success) or `1` (retry) into Ws.
+    if (op.startsWith("stxr") || op.startsWith("stlxr") || op === "stxp" || op === "stlxp") {
       if (insn.dstReg !== null) {
         writeReg(state, insn.dstReg, "low32", intVal(0, 1, null, null), arch);
       }
@@ -1924,7 +1925,7 @@ function transferInsnArm64(
           if (w === 1) return readSub(state, regName, "low8", arch);
           return null;
         };
-        if (op === "stp" && insn.memAccess.length === 2) {
+        if ((op === "stp" || op === "stnp") && insn.memAccess.length === 2) {
           const second = insn.memAccess[1] as MemAccess;
           const v1 = readArm64StoreVal(insn.srcReg, first.width);
           const v2 = readArm64StoreVal(insn.srcReg2, second.width);
@@ -1936,7 +1937,7 @@ function transferInsnArm64(
         }
       }
     } else if (first.kind === "read") {
-      if (op === "ldp" && insn.memAccess.length === 2) {
+      if ((op === "ldp" || op === "ldnp") && insn.memAccess.length === 2) {
         const second = insn.memAccess[1] as MemAccess;
         const isGprPair = insn.opClass === "mov" && (first.width === 8 || first.width === 4);
         const v1 = onStack && isGprPair

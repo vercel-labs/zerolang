@@ -48,6 +48,15 @@ export function registerArm64NeonForms(m: Map<string, FormPolicyEntry>): void {
   // `neon:ldr:reg`/`neon:ldr:mem` exact.
   addForms(m, "neon", ["ldr"], ["lit"], neonArm64);
 
+  // Non-temporal SIMD/FP pair loads/stores (`ldnp`/`stnp` s/d/q): exact sequential lifting,
+  // excluded from `+atomic` ordering claims and constant-time (`ctEligible: false`).
+  addForms(m, "neon", ["ldnp", "stnp"], ["mem"], {
+    verifyProfileMin: "zerolang-neon-arm64-v1",
+    requiredCpuLevel: "armv8-a",
+    proveExact: true,
+    ctEligible: false,
+  });
+
   // Opt-in ARMv8.2-A DotProd vector 8-bit -> 32-bit dot-product accumulate (`+dotprod` + `hwcap_asimddp`)
   addForms(m, "neon", ["sdot", "udot"], ["reg"], {
     verifyProfileMin: "zerolang-neon-arm64-v1",

@@ -1088,8 +1088,10 @@ export function analyzeClobbers(
         } else if (
           insn.writeback === "none" &&
           (insn.opName === "stp" ||
+            insn.opName === "stnp" ||
             insn.opName === "str" ||
             insn.opName === "ldp" ||
+            insn.opName === "ldnp" ||
             insn.opName === "ldr") &&
           insn.memAccess.length > 0 &&
           insn.memAccess[0]!.base === "sp" &&
@@ -1098,12 +1100,12 @@ export function analyzeClobbers(
         ) {
           const wBytes = insn.opWidth >= 128 ? 16 : insn.opWidth >= 64 ? 8 : 4;
           if (
-            (insn.opName === "stp" || insn.opName === "str") &&
+            (insn.opName === "stp" || insn.opName === "stnp" || insn.opName === "str") &&
             insn.memAccess[0]!.kind === "write"
           ) {
             handledSpInsn = true;
             const pairSrcs: (string | null)[] =
-              insn.opName === "stp" ? [insn.srcReg, insn.srcReg2] : [insn.srcReg];
+              insn.opName === "stp" || insn.opName === "stnp" ? [insn.srcReg, insn.srcReg2] : [insn.srcReg];
             for (let s = 0; s < pairSrcs.length && s < insn.memAccess.length; s++) {
               const acc = insn.memAccess[s]!;
               const raw = pairSrcs[s] ?? null;
@@ -1129,11 +1131,11 @@ export function analyzeClobbers(
               }
             }
           } else if (
-            (insn.opName === "ldp" || insn.opName === "ldr") &&
+            (insn.opName === "ldp" || insn.opName === "ldnp" || insn.opName === "ldr") &&
             insn.memAccess[0]!.kind === "read"
           ) {
             const pairDsts: (string | null)[] =
-              insn.opName === "ldp" ? [insn.dstReg, insn.srcReg2] : [insn.dstReg];
+              insn.opName === "ldp" || insn.opName === "ldnp" ? [insn.dstReg, insn.srcReg2] : [insn.dstReg];
             const restoredList: string[] = [];
             const clobberedList: string[] = [];
             for (let s = 0; s < pairDsts.length && s < insn.memAccess.length; s++) {
