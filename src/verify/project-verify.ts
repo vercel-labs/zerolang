@@ -1660,12 +1660,9 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           continue;
         }
         const catContract = outcome.bundle.contract;
-        rangeFrameBytes.set(
-          range.range_id,
-          catContract.abi.recursion?.frame_bytes !== undefined
-            ? catContract.abi.recursion.frame_bytes
-            : catContract.abi.stack_bytes,
-        );
+        // Always use the statically verified `abi.stack_bytes` upper bound for catalog ranges
+        // (never an unverified smaller `abi.recursion.frame_bytes` declaration).
+        rangeFrameBytes.set(range.range_id, catContract.abi.stack_bytes);
         rangeStackBudgetBytes.set(range.range_id, catContract.abi.stack_bytes);
         if (catContract.abi.recursion !== undefined) {
           rangeMaxDepth.set(range.range_id, catContract.abi.recursion.max_depth);

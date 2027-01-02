@@ -12,7 +12,9 @@ import {
   type LinkedRangeSummary,
 } from "../src/verify/checked-linking.ts";
 import { parseJson } from "../src/catalog/json.ts";
+import { createCatalogSnapshotRegistry } from "../src/catalog/place.ts";
 import { validateContract } from "../src/catalog/schema.ts";
+import { computeBundleDigest, sha256Buffer } from "../src/catalog/validate.ts";
 import { loadProject } from "../src/project/project.ts";
 import { openEvaluatorKey } from "../src/receipt/key.ts";
 import { RECEIPT_SCHEMA, digestBuffer, digestText, sealReceipt, type Receipt } from "../src/receipt/receipt.ts";
@@ -24,7 +26,7 @@ import { parseCachedLeafPayload, serializeCachedLeafPayload } from "../src/verif
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
 import { decodeWasmModule } from "../src/wasm/decode.ts";
-import { ROOT } from "./harness.ts";
+import { ROOT, copyCatalogBundle } from "./harness.ts";
 
 function fullRange(range_id: string, overrides: Partial<LinkedRangeSummary> = {}): LinkedRangeSummary {
   return {
@@ -2128,4 +2130,134 @@ test("recursion edge witness with measure decrement >= 2 never under-counts stac
   });
   assert.equal(safeBudget.ok, true, JSON.stringify(safeBudget.violations));
   assert.equal(safeBudget.worst_case_stack_bytes, 80);
+});
+
+test("verifyProject ignores unverified catalog abi.recursion.frame_bytes smaller than abi.stack_bytes", () => {
+  // Hand-authored x86-64 routine allocating a 64-byte stack frame:
+  //   48 83 ec 40   sub rsp, 64
+  //   48 83 c4 40   add rsp, 64
+  //   31 c0         xor eax, eax
+  //   c3            ret
+  const codeHex = "0000: 48 83 ec 40 ; sub rsp, 64\n0004: 48 83 c4 40 ; add rsp, 64\n0008: 31 c0 ; xor eax, eax\n000a: c3 ; ret\n";
+  const codeBytes = Buffer.from([0x48, 0x83, 0xec, 0x40, 0x48, 0x83, 0xc4, 0x40, 0x31, 0xc0, 0xc3]);
+  const codeSha = sha256Buffer(codeBytes);
+
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-checked-linking-cat-frame-"));
+  try {
+    const catRoot = join(tmp, "catalog");
+    const bundleDir = join(catRoot, "core", "find_byte@0.0.0");
+    copyCatalogBundle(join(ROOT, "catalog", "core", "find_byte@0.0.0", "x86_64"), bundleDir);
+
+    writeFileSync(join(bundleDir, "x86_64", "code.hex"), codeHex, "utf8");
+    const contract = JSON.parse(readFileSync(join(bundleDir, "contract.json"), "utf8")) as {
+      id: string;
+      version: string;
+      isa_profile: string;
+      code_bytes: number;
+      code_sha256: string;
+      abi: {
+        params: unknown[];
+        returns: unknown[];
+        clobbers: string[];
+        preserves: string[];
+        stack_bytes: number;
+        stack_align: number;
+        recursion?: { measure_reg: string; max_depth: number; frame_bytes: number };
+      };
+      termination: { kind: string };
+    };
+    contract.isa_profile = "zerolang-func-v2";
+    contract.code_bytes = codeBytes.length;
+    contract.code_sha256 = codeSha;
+    contract.abi.stack_bytes = 64;
+    contract.abi.recursion = { measure_reg: "rsi", max_depth: 4, frame_bytes: 0 };
+    contract.termination = { kind: "straight_line" };
+    writeFileSync(join(bundleDir, "contract.json"), JSON.stringify(contract, null, 2) + "\n", "utf8");
+
+    const manifest = JSON.parse(readFileSync(join(bundleDir, "manifest.json"), "utf8")) as {
+      schema?: string;
+      kind?: "routine";
+      isa_profile?: string;
+      bundle_digest: string;
+      files: Record<string, string>;
+    };
+    if (manifest.isa_profile !== undefined) manifest.isa_profile = "zerolang-func-v2";
+    const manifestEntries: { path: string; sha256: string }[] = [];
+    for (const relPath of Object.keys(manifest.files)) {
+      const raw = readFileSync(join(bundleDir, relPath));
+      const digest = sha256Buffer(raw);
+      manifest.files[relPath] = digest;
+      manifestEntries.push({ path: relPath, sha256: digest });
+    }
+    const bundleDigest = computeBundleDigest(
+      manifestEntries,
+      manifest.schema === "zerolang-manifest-v2" ? manifest.kind : undefined,
+    );
+    manifest.bundle_digest = bundleDigest;
+    writeFileSync(join(bundleDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
+
+    const projDir = join(tmp, "proj");
+    mkdirSync(join(projDir, "tests"), { recursive: true });
+    const slotCap = 64;
+    const appBuf = Buffer.alloc(slotCap, 0xcc);
+    codeBytes.copy(appBuf, 0);
+    writeFileSync(join(projDir, "app"), appBuf);
+    writeFileSync(join(projDir, "intent.md"), "# proj\n");
+    writeFileSync(join(projDir, "tests", "public.json"), '{"cases":[]}\n');
+    writeFileSync(
+      join(projDir, "project.json"),
+      JSON.stringify(
+        {
+          schema: "zerolang-project-v1",
+          target: "linux-x86_64",
+          abi: "zerolang-func-v2",
+          ranges: [
+            {
+              range_id: "cat_slot",
+              file_offset: 0,
+              capacity: slotCap,
+              used_length: codeBytes.length,
+              allowed_edges: [0],
+              catalog: {
+                id: "core/find_byte",
+                version: "0.0.0",
+                bundle_digest: bundleDigest,
+              },
+            },
+          ],
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+
+    const reg = createCatalogSnapshotRegistry(catRoot);
+
+    // Negative: under maxLinkingStackBytes=32, checked linking MUST use verified abi.stack_bytes (64),
+    // NOT unverified abi.recursion.frame_bytes (0), and reject the over-budget image.
+    const overRes = verifyProject({
+      projectDir: projDir,
+      verifierVersion: "0.21.3",
+      catalogRegistry: reg,
+      requireCheckedLinking: true,
+      maxLinkingStackBytes: 32,
+    });
+    assert.equal(overRes.ok, false, "catalog range with understated recursion.frame_bytes=0 must not bypass maxLinkingStackBytes");
+    assert.equal(overRes.code, "checked-linking-failed", overRes.message);
+    assert.equal(overRes.checked_linking?.worst_case_stack_bytes, 64);
+    assert.ok(overRes.checked_linking?.violations.some((v) => v.code === "stack-budget-exceeded"));
+
+    // Positive: at maxLinkingStackBytes=64 (matching verified abi.stack_bytes), image passes.
+    const okRes = verifyProject({
+      projectDir: projDir,
+      verifierVersion: "0.21.3",
+      catalogRegistry: reg,
+      requireCheckedLinking: true,
+      maxLinkingStackBytes: 64,
+    });
+    assert.equal(okRes.ok, true, okRes.message);
+    assert.equal(okRes.checked_linking?.worst_case_stack_bytes, 64);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
