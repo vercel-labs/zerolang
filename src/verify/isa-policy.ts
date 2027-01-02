@@ -325,22 +325,22 @@ const KERNEL_AVX512_DENIED_FORMS: ReadonlySet<string> = new Set([
   // Integer division (`#DE` on zero divisor or INT_MIN / -1)
   "base:div:reg", "base:div:mem", "base:idiv:reg", "base:idiv:mem",
   // Legacy SSE scalar/packed FP forms (prevent unguarded FP divide and AVX/SSE transition stalls)
-  "sse:addps:reg", "sse:addps:mem", "sse:addpd:reg", "sse:addpd:mem", "sse:addss:reg", "sse:addss:mem", "sse:addsd:reg", "sse:addsd:mem",
-  "sse:subps:reg", "sse:subps:mem", "sse:subpd:reg", "sse:subpd:mem", "sse:subss:reg", "sse:subss:mem", "sse:subsd:reg", "sse:subsd:mem",
-  "sse:mulps:reg", "sse:mulps:mem", "sse:mulpd:reg", "sse:mulpd:mem", "sse:mulss:reg", "sse:mulss:mem", "sse:mulsd:reg", "sse:mulsd:mem",
-  "sse:divps:reg", "sse:divps:mem", "sse:divpd:reg", "sse:divpd:mem", "sse:divss:reg", "sse:divss:mem", "sse:divsd:reg", "sse:divsd:mem",
-  "sse:sqrtps:reg", "sse:sqrtps:mem", "sse:sqrtpd:reg", "sse:sqrtpd:mem", "sse:sqrtss:reg", "sse:sqrtss:mem", "sse:sqrtsd:reg", "sse:sqrtsd:mem",
+  "sse:addps:reg", "sse:addps:mem", "sse:addss:reg", "sse:addss:mem", "sse:addsd:reg", "sse:addsd:mem",
+  "sse:subps:reg", "sse:subps:mem", "sse:subss:reg", "sse:subss:mem", "sse:subsd:reg", "sse:subsd:mem",
+  "sse:mulps:reg", "sse:mulps:mem", "sse:mulss:reg", "sse:mulss:mem", "sse:mulsd:reg", "sse:mulsd:mem",
+  "sse:divps:reg", "sse:divps:mem", "sse:divss:reg", "sse:divss:mem", "sse:divsd:reg", "sse:divsd:mem",
+  "sse:sqrtps:reg", "sse:sqrtps:mem", "sse:sqrtss:reg", "sse:sqrtss:mem", "sse:sqrtsd:reg", "sse:sqrtsd:mem",
   "sse:rsqrtps:reg", "sse:rsqrtps:mem", "sse:rsqrtss:reg", "sse:rsqrtss:mem",
   "sse:rcpps:reg", "sse:rcpps:mem", "sse:rcpss:reg", "sse:rcpss:mem",
-  "sse:minps:reg", "sse:minps:mem", "sse:minpd:reg", "sse:minpd:mem", "sse:minss:reg", "sse:minss:mem", "sse:minsd:reg", "sse:minsd:mem",
-  "sse:maxps:reg", "sse:maxps:mem", "sse:maxpd:reg", "sse:maxpd:mem", "sse:maxss:reg", "sse:maxss:mem", "sse:maxsd:reg", "sse:maxsd:mem",
+  "sse:minps:reg", "sse:minps:mem", "sse:minss:reg", "sse:minss:mem", "sse:minsd:reg", "sse:minsd:mem",
+  "sse:maxps:reg", "sse:maxps:mem", "sse:maxss:reg", "sse:maxss:mem", "sse:maxsd:reg", "sse:maxsd:mem",
   "sse:comiss:reg", "sse:comiss:mem", "sse:ucomiss:reg", "sse:ucomiss:mem",
   "sse:comisd:reg", "sse:comisd:mem", "sse:ucomisd:reg", "sse:ucomisd:mem",
-  "sse:cmpps:reg", "sse:cmpps:mem", "sse:cmppd:reg", "sse:cmppd:mem", "sse:cmpss:reg", "sse:cmpss:mem", "sse:cmpsd:reg", "sse:cmpsd:mem",
+  "sse:cmpps:reg", "sse:cmpps:mem", "sse:cmpss:reg", "sse:cmpss:mem", "sse:cmpsd:reg", "sse:cmpsd:mem",
   "sse:cvtsi2ss:reg", "sse:cvtsi2ss:mem", "sse:cvttss2si:reg", "sse:cvttss2si:mem", "sse:cvtss2si:reg", "sse:cvtss2si:mem",
   "sse:cvtdq2ps:reg", "sse:cvtdq2ps:mem", "sse:cvtps2dq:reg", "sse:cvtps2dq:mem", "sse:cvttps2dq:reg", "sse:cvttps2dq:mem",
   "sse:cvtsi2sd:reg", "sse:cvtsi2sd:mem", "sse:cvttsd2si:reg", "sse:cvttsd2si:mem", "sse:cvtsd2si:reg", "sse:cvtsd2si:mem",
-  "sse:cvtsd2ss:reg", "sse:cvtsd2ss:mem", "sse:cvtss2sd:reg", "sse:cvtss2sd:mem", "sse:cvtpd2ps:reg", "sse:cvtpd2ps:mem",
+  "sse:cvtsd2ss:reg", "sse:cvtsd2ss:mem", "sse:cvtss2sd:reg", "sse:cvtss2sd:mem",
 ]);
 
 /**
@@ -547,9 +547,10 @@ function normalizeX64MnemonicForKey(raw: string): string {
   return m;
 }
 
-function x64EncodingFromClass(opClass: string): "base" | "sse" | "vex" | "evex" {
+function x64EncodingFromClass(opClass: string, opName: string = ""): "base" | "sse" | "vex" | "evex" {
   if (opClass.startsWith("evex_")) return "evex";
   if (opClass.startsWith("avx_") || opClass === "bmi" || opClass === "kmask") return "vex";
+  if (opClass === "crypto") return opName.startsWith("v") ? "vex" : "sse";
   if (opClass.startsWith("sse_")) return "sse";
   return "base";
 }
@@ -621,6 +622,11 @@ const SSE_MNEMONICS: ReadonlySet<string> = new Set([
   "pmulld", "phminposuw", "pinsrw",
   "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
   "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwd", "pmovzxwq", "pmovzxdq",
+  // Legacy SSE hardware crypto (AES-NI, PCLMULQDQ, SHA-NI)
+  "aesenc", "aesenclast", "aesdec", "aesdeclast", "aesimc", "aeskeygenassist",
+  "pclmulqdq",
+  "sha1rnds4", "sha1nexte", "sha1msg1", "sha1msg2",
+  "sha256rnds2", "sha256msg1", "sha256msg2",
 ]);
 
 function splitTopLevelCommas(text: string): string[] {
@@ -652,8 +658,8 @@ function isImmText(op: string): boolean {
  * Derives the canonical x86-64 `formKey` (`encoding:op:shape`) from `decode-x64.ts` facts.
  */
 export function deriveX64FormKeyFromDecoded(insn: PolicyInsnShape): string {
-  const enc = x64EncodingFromClass(insn.opClass);
   const op = normalizeX64MnemonicForKey(insn.opName);
+  const enc = x64EncodingFromClass(insn.opClass, op);
   const mems = insn.memAccess ?? [];
   let shape = "reg";
 

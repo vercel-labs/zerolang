@@ -90,6 +90,16 @@ const X64_OUTSIDE_GROUPS: readonly MnemonicGroup[] = [
     ],
   },
   { opClass: "sse_pack", prefixes: ["packsswb", "packssdw", "packuswb", "packusdw"] },
+  {
+    opClass: "crypto",
+    prefixes: [
+      "aesenclast", "aesenc", "aesdeclast", "aesdec", "aesimc", "aeskeygenassist",
+      "vaesenclast", "vaesenc", "vaesdeclast", "vaesdec", "vaesimc", "vaeskeygenassist",
+      "pclmulqdq", "vpclmulqdq",
+      "sha1rnds4", "sha1nexte", "sha1msg1", "sha1msg2",
+      "sha256rnds2", "sha256msg1", "sha256msg2",
+    ],
+  },
   { opClass: "crc32", prefixes: ["crc32"] },
   { opClass: "rotate", prefixes: ["rol", "ror"] },
   { opClass: "bitscan", prefixes: ["bsf", "bsr", "tzcnt", "lzcnt"] },

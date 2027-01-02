@@ -1678,6 +1678,7 @@ export function liftX64Insn(insn: DecodedInsn): LiftedInsn {
     insn.opClass.startsWith("sse_") ||
     insn.opClass.startsWith("avx") ||
     insn.opClass.startsWith("evex") ||
+    insn.opClass === "crypto" ||
     insn.opClass === "syscall" ||
     insn.opClass === "cpuid" ||
     insn.opClass === "xgetbv" ||

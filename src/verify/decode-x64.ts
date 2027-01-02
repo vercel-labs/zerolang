@@ -268,6 +268,9 @@ export function requiredAlignForX64Mem(opClass: string, opName: string, width: n
   if (opClass.startsWith("sse_") && width === 16) {
     return 16;
   }
+  if (opClass === "crypto" && !opName.startsWith("v") && width === 16) {
+    return 16;
+  }
   return 1;
 }
 function defaultFlagEffect(opName: string): FlagEffect {
@@ -576,6 +579,7 @@ function decodeSseXmmRm(
   writesDst: boolean,
   hasImm8: boolean,
   flagEffect: FlagEffect,
+  extraReads?: readonly string[],
 ): DecodedInsn | DecodeFailure {
   const memKind: MemAccess["kind"] = rmIsDst ? "write" : "read";
   const op0r = readModRM(cur, pfx, memBytes, memKind);
@@ -601,6 +605,12 @@ function decodeSseXmmRm(
     if (readsDst) reads.push(regXmm);
     if (rmXmm !== null) reads.push(rmXmm);
     if (writesDst) writes.push(regXmm);
+  }
+  if (extraReads !== undefined) {
+    for (let i = 0; i < extraReads.length; i++) {
+      const er = extraReads[i] as string;
+      if (reads.indexOf(er) < 0) reads.push(er);
+    }
   }
   for (const r of memRegs(op0.mem)) {
     const canon = normalizeReg(r);
@@ -1087,6 +1097,15 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 3, opcode: 0x22, pp: 1, w: 0, mnemonic: "vpinsrd", opClass: "avx_shuffle", layout: "vpinsr_gpr", encoding: "vex", ll: 128 },
   { map: 3, opcode: 0x22, pp: 1, w: 1, mnemonic: "vpinsrq", opClass: "avx_shuffle", layout: "vpinsr_gpr", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x77, pp: 0, w: 0, mnemonic: "vzeroupper", opClass: "avx_vzero", layout: "vzero", encoding: "vex", ll: 128 },
+  // VEX-128 hardware crypto: AVX+AES (`vaes*`) and AVX+PCLMULQDQ (`vpclmulqdq`).
+  // Restricted to `ll: 128` because 256-bit VEX forms require separate VAES/VPCLMULQDQ CPUID bits.
+  { map: 2, opcode: 0xdb, pp: 1, w: -1, mnemonic: "vaesimc", opClass: "crypto", layout: "vec2", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xdc, pp: 1, w: -1, mnemonic: "vaesenc", opClass: "crypto", layout: "vec3", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xdd, pp: 1, w: -1, mnemonic: "vaesenclast", opClass: "crypto", layout: "vec3", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xde, pp: 1, w: -1, mnemonic: "vaesdec", opClass: "crypto", layout: "vec3", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xdf, pp: 1, w: -1, mnemonic: "vaesdeclast", opClass: "crypto", layout: "vec3", encoding: "vex", ll: 128 },
+  { map: 3, opcode: 0xdf, pp: 1, w: -1, mnemonic: "vaeskeygenassist", opClass: "crypto", layout: "vec2imm", encoding: "vex", ll: 128 },
+  { map: 3, opcode: 0x44, pp: 1, w: -1, mnemonic: "vpclmulqdq", opClass: "crypto", layout: "vec3imm", encoding: "vex", ll: 128 },
   // AVX / AVX2 floating-point, scalar, shuffle, broadcast, and FMA3 forms (VEX-encoded; refused by integer profiles).
   { map: 1, opcode: 0x10, pp: 0, w: -1, mnemonic: "vmovups", opClass: "avx_fp", layout: "movload", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x11, pp: 0, w: -1, mnemonic: "vmovups", opClass: "avx_fp", layout: "movstore", encoding: "vex", ll: 0 },
@@ -3293,6 +3312,21 @@ function decodeThreeByteMap(
     if (op3 === 0x3f) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmaxud", 16, false, true, true, false, "none");
     if (op3 === 0x40) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmulld", 16, false, true, true, false, "none");
     if (op3 === 0x41) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "phminposuw", 16, false, false, true, false, "none");
+    // AES-NI (`66 0F 38 DB..DF`)
+    if (op3 === 0xdb) return decodeSseXmmRm(cur, offset, pfx, "crypto", "aesimc", 16, false, false, true, false, "none");
+    if (op3 === 0xdc) return decodeSseXmmRm(cur, offset, pfx, "crypto", "aesenc", 16, false, true, true, false, "none");
+    if (op3 === 0xdd) return decodeSseXmmRm(cur, offset, pfx, "crypto", "aesenclast", 16, false, true, true, false, "none");
+    if (op3 === 0xde) return decodeSseXmmRm(cur, offset, pfx, "crypto", "aesdec", 16, false, true, true, false, "none");
+    if (op3 === 0xdf) return decodeSseXmmRm(cur, offset, pfx, "crypto", "aesdeclast", 16, false, true, true, false, "none");
+  }
+  if (!pfx.op16 && !pfx.f2 && !pfx.f3 && !pfx.rexW) {
+    // SHA-NI (`NP 0F 38 C8..CD`); `sha256rnds2` implicitly reads `xmm0` for round message words.
+    if (op3 === 0xc8) return decodeSseXmmRm(cur, offset, pfx, "crypto", "sha1nexte", 16, false, true, true, false, "none");
+    if (op3 === 0xc9) return decodeSseXmmRm(cur, offset, pfx, "crypto", "sha1msg1", 16, false, true, true, false, "none");
+    if (op3 === 0xca) return decodeSseXmmRm(cur, offset, pfx, "crypto", "sha1msg2", 16, false, true, true, false, "none");
+    if (op3 === 0xcb) return decodeSseXmmRm(cur, offset, pfx, "crypto", "sha256rnds2", 16, false, true, true, false, "none", ["xmm0"]);
+    if (op3 === 0xcc) return decodeSseXmmRm(cur, offset, pfx, "crypto", "sha256msg1", 16, false, true, true, false, "none");
+    if (op3 === 0xcd) return decodeSseXmmRm(cur, offset, pfx, "crypto", "sha256msg2", 16, false, true, true, false, "none");
   }
   return failure(
     "undecodable",
@@ -3303,7 +3337,7 @@ function decodeThreeByteMap(
   );
 }
 
-/** The 0F 3A three-byte map: SSSE3 `palignr` and SSE4.1 `pblendw`. */
+/** The 0F 3A three-byte map: SSSE3 `palignr`, SSE4.1 `pblendw`, PCLMULQDQ, AES-NI `aeskeygenassist`, and SHA-NI `sha1rnds4`. */
 function decodeThreeByte3A(
   cur: Cursor,
   offset: number,
@@ -3317,6 +3351,11 @@ function decodeThreeByte3A(
   if (pfx.op16 && !pfx.f2 && !pfx.f3 && !pfx.rexW) {
     if (op3 === 0x0e) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pblendw", 16, false, true, true, true, "none");
     if (op3 === 0x0f) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "palignr", 16, false, true, true, true, "none");
+    if (op3 === 0x44) return decodeSseXmmRm(cur, offset, pfx, "crypto", "pclmulqdq", 16, false, true, true, true, "none");
+    if (op3 === 0xdf) return decodeSseXmmRm(cur, offset, pfx, "crypto", "aeskeygenassist", 16, false, false, true, true, "none");
+  }
+  if (!pfx.op16 && !pfx.f2 && !pfx.f3 && !pfx.rexW) {
+    if (op3 === 0xcc) return decodeSseXmmRm(cur, offset, pfx, "crypto", "sha1rnds4", 16, false, true, true, true, "none");
   }
   return failure(
     "undecodable",
@@ -4915,9 +4954,14 @@ function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number):
       const op3 = opcodeAt + 2 < bytes.length ? (bytes[opcodeAt + 2] as number) : -1;
       if (op3 === 0xf0) return shape(true, true, false, true, false, true, false, false);
       if (op3 === 0xf1) return shape(true, true, false, true, false, false, false, false);
+      if (op3 >= 0xc8 && op3 <= 0xcd) return shape(true, true, false, false, false, false, false, false);
       return shape(true, true, false, false, false, false, false, true);
     }
-    if (op2 === 0x3a) return shape(true, true, false, false, false, false, false, true);
+    if (op2 === 0x3a) {
+      const op3 = opcodeAt + 2 < bytes.length ? (bytes[opcodeAt + 2] as number) : -1;
+      if (op3 === 0xcc) return shape(true, true, false, false, false, false, false, false);
+      return shape(true, true, false, false, false, false, false, true);
+    }
     if (op2 === 0xf0) return shape(true, true, false, false, false, false, false, false);
     if (op2 === 0xb6 || op2 === 0xbe) return shape(true, true, false, true, false, true, false);
     if (op2 === 0xb7 || op2 === 0xbf) return shape(true, true, false, true, false, false, false);
@@ -5376,19 +5420,6 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_arith", opName: "sqrtsd", countForm: "any" },
   { opClass: "sse_arith", opName: "minsd", countForm: "any" },
   { opClass: "sse_arith", opName: "maxsd", countForm: "any" },
-  { opClass: "sse_fp", opName: "unpcklpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "unpckhpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "movmskpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "sqrtpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "addpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "mulpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "cvtpd2ps", countForm: "any" },
-  { opClass: "sse_fp", opName: "subpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "minpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "divpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "maxpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "cmppd", countForm: "any" },
-  { opClass: "sse_fp", opName: "shufpd", countForm: "any" },
   { opClass: "sse_cvt", opName: "cvtsi2ss", countForm: "any" },
   { opClass: "sse_cvt", opName: "cvtss2si", countForm: "any" },
   { opClass: "sse_cvt", opName: "cvttss2si", countForm: "any" },
@@ -5454,7 +5485,6 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_shuffle", opName: "punpckhqdq", countForm: "any" },
   { opClass: "sse_shuffle", opName: "unpcklps", countForm: "any" },
   { opClass: "sse_shuffle", opName: "unpckhps", countForm: "any" },
-  { opClass: "sse_shuffle", opName: "pinsrw", countForm: "any" },
   { opClass: "sse_pack", opName: "packsswb", countForm: "any" },
   { opClass: "sse_pack", opName: "packuswb", countForm: "any" },
   { opClass: "sse_pack", opName: "packssdw", countForm: "any" },
@@ -5487,7 +5517,6 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_arith", opName: "pmaxuw", countForm: "any" },
   { opClass: "sse_arith", opName: "pmaxud", countForm: "any" },
   { opClass: "sse_arith", opName: "pmulld", countForm: "any" },
-  { opClass: "sse_arith", opName: "phminposuw", countForm: "any" },
   { opClass: "sse_cmp", opName: "ptest", countForm: "any" },
   { opClass: "sse_cmp", opName: "pcmpeqq", countForm: "any" },
   { opClass: "sse_cmp", opName: "pcmpgtq", countForm: "any" },
@@ -5504,6 +5533,21 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_cvt", opName: "pmovzxwq", countForm: "any" },
   { opClass: "sse_cvt", opName: "pmovzxdq", countForm: "any" },
   { opClass: "crc32", opName: "crc32", countForm: "any" },
+  // Hardware crypto (AES-NI, PCLMULQDQ, SHA-NI)
+  { opClass: "crypto", opName: "aesenc", countForm: "any" },
+  { opClass: "crypto", opName: "aesenclast", countForm: "any" },
+  { opClass: "crypto", opName: "aesdec", countForm: "any" },
+  { opClass: "crypto", opName: "aesdeclast", countForm: "any" },
+  { opClass: "crypto", opName: "aesimc", countForm: "any" },
+  { opClass: "crypto", opName: "aeskeygenassist", countForm: "any" },
+  { opClass: "crypto", opName: "pclmulqdq", countForm: "any" },
+  { opClass: "crypto", opName: "sha1rnds4", countForm: "any" },
+  { opClass: "crypto", opName: "sha1nexte", countForm: "any" },
+  { opClass: "crypto", opName: "sha1msg1", countForm: "any" },
+  { opClass: "crypto", opName: "sha1msg2", countForm: "any" },
+  { opClass: "crypto", opName: "sha256rnds2", countForm: "any" },
+  { opClass: "crypto", opName: "sha256msg1", countForm: "any" },
+  { opClass: "crypto", opName: "sha256msg2", countForm: "any" },
 ];
 
 /**

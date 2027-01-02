@@ -113,6 +113,16 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
     ],
   },
   { opClass: "sse_pack", prefixes: ["packsswb", "packssdw", "packuswb", "packusdw"] },
+  {
+    opClass: "crypto",
+    prefixes: [
+      "aesenclast", "aesenc", "aesdeclast", "aesdec", "aesimc", "aeskeygenassist",
+      "vaesenclast", "vaesenc", "vaesdeclast", "vaesdec", "vaesimc", "vaeskeygenassist",
+      "pclmulqdq", "vpclmulqdq",
+      "sha1rnds4", "sha1nexte", "sha1msg1", "sha1msg2",
+      "sha256rnds2", "sha256msg1", "sha256msg2",
+    ],
+  },
   { opClass: "crc32", prefixes: ["crc32"] },
   { opClass: "rotate", prefixes: ["rol", "ror"] },
   { opClass: "bitscan", prefixes: ["bsf", "bsr", "tzcnt", "lzcnt"] },
@@ -356,9 +366,9 @@ function pushSpelling(list: RegSpelling[], spelling: RegSpelling): void {
  * - Stack instructions (`push`/`pop`/`pushfq`/`popfq`/`leave`) omit their implicit `rsp`
  *   stack access (retaining explicit memory operands on `push [mem]` / `pop [mem]` and
  *   the pushed register in `readsRegs` on `push reg`).
- * - Fixed implicit GPRs on `syscall`, `cdq`/`cqo`/`cwd`/`cbw`/`cwde`/`cdqe`, `cpuid`,
- *   `xgetbv`, one-operand `mul`/`imul`/`div`/`idiv`, `cmpxchg`, and `string` ops live only
- *   in `readsRegs`/`writesRegs` and are not printed by the oracle.
+ * - Fixed implicit registers on `syscall`, `cdq`/`cqo`/`cwd`/`cbw`/`cwde`/`cdqe`, `cpuid`,
+ *   `xgetbv`, one-operand `mul`/`imul`/`div`/`idiv`, `cmpxchg`, `sha256rnds2` (`xmm0`), and
+ *   `string` ops live only in `readsRegs`/`writesRegs` and are not printed by the oracle.
  * - Variable `cl`-counted shifts/rotates (`shiftCountKind === "reg"`), BMI/VEX control
  *   registers (`ctrlReg`), and EVEX opmasks (`evexMask` 1..7) ARE printed by the oracle
  *   and are included here so both sides must agree on them.

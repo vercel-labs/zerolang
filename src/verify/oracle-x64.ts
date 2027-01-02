@@ -946,6 +946,14 @@ const VECTOR_FORMS_O: readonly VecFormO[] = [
   { map: 2, opcode: 0x5a, pp: 1, w: 0, mnemonic: "vbroadcasti128", layout: "vbcast128", encoding: "vex", ll: 2 },
   { map: 3, opcode: 0x39, pp: 1, w: 0, mnemonic: "vextracti128", layout: "vextract", encoding: "vex", ll: 2 },
   { map: 1, opcode: 0x77, pp: 0, w: 0, mnemonic: "vzeroupper", layout: "vzero", encoding: "vex", ll: 1 },
+  // VEX-128 hardware crypto: AVX+AES (`vaes*`) and AVX+PCLMULQDQ (`vpclmulqdq`).
+  { map: 2, opcode: 0xdb, pp: 1, w: -1, mnemonic: "vaesimc", layout: "vvec2", encoding: "vex", ll: 1 },
+  { map: 2, opcode: 0xdc, pp: 1, w: -1, mnemonic: "vaesenc", layout: "vec3", encoding: "vex", ll: 1 },
+  { map: 2, opcode: 0xdd, pp: 1, w: -1, mnemonic: "vaesenclast", layout: "vec3", encoding: "vex", ll: 1 },
+  { map: 2, opcode: 0xde, pp: 1, w: -1, mnemonic: "vaesdec", layout: "vec3", encoding: "vex", ll: 1 },
+  { map: 2, opcode: 0xdf, pp: 1, w: -1, mnemonic: "vaesdeclast", layout: "vec3", encoding: "vex", ll: 1 },
+  { map: 3, opcode: 0xdf, pp: 1, w: -1, mnemonic: "vaeskeygenassist", layout: "vvec2imm", encoding: "vex", ll: 1 },
+  { map: 3, opcode: 0x44, pp: 1, w: -1, mnemonic: "vpclmulqdq", layout: "vvec3imm", encoding: "vex", ll: 1 },
   { map: 2, opcode: 0xf2, pp: 0, w: -1, mnemonic: "andn", layout: "vbmi_andn", encoding: "vex", ll: 1 },
   { map: 2, opcode: 0xf5, pp: 0, w: -1, mnemonic: "bzhi", layout: "vbmi", encoding: "vex", ll: 1 },
   { map: 2, opcode: 0xf7, pp: 0, w: -1, mnemonic: "bextr", layout: "vbmi", encoding: "vex", ll: 1 },
@@ -1280,6 +1288,23 @@ function decodeThreeByteOracle(cur: Cursor, offset: number, rex: Rex): InsnOrFai
     else if (op3 === 0x3f) entry = sseEntry("pmaxud", "xmm,xm", 16);
     else if (op3 === 0x40) entry = sseEntry("pmulld", "xmm,xm", 16);
     else if (op3 === 0x41) entry = sseEntry("phminposuw", "xmm,xm", 16);
+    else if (op3 === 0xdb) entry = sseEntry("aesimc", "xmm,xm", 16);
+    else if (op3 === 0xdc) entry = sseEntry("aesenc", "xmm,xm", 16);
+    else if (op3 === 0xdd) entry = sseEntry("aesenclast", "xmm,xm", 16);
+    else if (op3 === 0xde) entry = sseEntry("aesdec", "xmm,xm", 16);
+    else if (op3 === 0xdf) entry = sseEntry("aesdeclast", "xmm,xm", 16);
+    if (entry !== null) {
+      return decodeSseOracle(cur, offset, rex, at3, op3, entry);
+    }
+  }
+  if (!rex.op16 && !rex.f2 && !rex.f3 && !rex.w) {
+    let entry: SseEntry | null = null;
+    if (op3 === 0xc8) entry = sseEntry("sha1nexte", "xmm,xm", 16);
+    else if (op3 === 0xc9) entry = sseEntry("sha1msg1", "xmm,xm", 16);
+    else if (op3 === 0xca) entry = sseEntry("sha1msg2", "xmm,xm", 16);
+    else if (op3 === 0xcb) entry = sseEntry("sha256rnds2", "xmm,xm", 16);
+    else if (op3 === 0xcc) entry = sseEntry("sha256msg1", "xmm,xm", 16);
+    else if (op3 === 0xcd) entry = sseEntry("sha256msg2", "xmm,xm", 16);
     if (entry !== null) {
       return decodeSseOracle(cur, offset, rex, at3, op3, entry);
     }
@@ -1287,7 +1312,7 @@ function decodeThreeByteOracle(cur: Cursor, offset: number, rex: Rex): InsnOrFai
   return fail(cur, offset, "three-byte opcode 0f 38 " + op3.toString(16) + " is not a form this decoder knows");
 }
 
-/** The 0F 3A three-byte map: SSSE3 `palignr` and SSE4.1 `pblendw`. */
+/** The 0F 3A three-byte map: SSSE3 `palignr`, SSE4.1 `pblendw`, PCLMULQDQ, AES-NI `aeskeygenassist`, and SHA-NI `sha1rnds4`. */
 function decodeThreeByte3AOracle(cur: Cursor, offset: number, rex: Rex): InsnOrFailure {
   if (!need(cur, 1)) {
     return fail(cur, offset, "truncated three-byte opcode");
@@ -1298,6 +1323,11 @@ function decodeThreeByte3AOracle(cur: Cursor, offset: number, rex: Rex): InsnOrF
   if (rex.op16 && !rex.f2 && !rex.f3 && !rex.w) {
     if (op3 === 0x0e) return decodeSseOracle(cur, offset, rex, at3, op3, sseEntry("pblendw", "xmm,xm,i", 16));
     if (op3 === 0x0f) return decodeSseOracle(cur, offset, rex, at3, op3, sseEntry("palignr", "xmm,xm,i", 16));
+    if (op3 === 0x44) return decodeSseOracle(cur, offset, rex, at3, op3, sseEntry("pclmulqdq", "xmm,xm,i", 16));
+    if (op3 === 0xdf) return decodeSseOracle(cur, offset, rex, at3, op3, sseEntry("aeskeygenassist", "xmm,xm,i", 16));
+  }
+  if (!rex.op16 && !rex.f2 && !rex.f3 && !rex.w) {
+    if (op3 === 0xcc) return decodeSseOracle(cur, offset, rex, at3, op3, sseEntry("sha1rnds4", "xmm,xm,i", 16));
   }
   return fail(cur, offset, "three-byte opcode 0f 3a " + op3.toString(16) + " is not a form this decoder knows");
 }

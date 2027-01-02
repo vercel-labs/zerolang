@@ -1696,6 +1696,20 @@ refused as `cov-empty-target`.
     concurrent-havoc register widening (`proveExact: false`, `ctEligible: false`). Unlocked
     `xadd`/`cmpxchg`, `lock adc/sbb/bts/btr/btc`, AArch64 `dsb`/`isb`, and raw atomics/barriers
     in single-threaded `xplat` portable v1 cores (`core-atomic-forbidden`) stay fail-closed.
+  - Opt-in x86-64 hardware crypto features (`+aes`, `+pclmul`, `+sha`):
+    - Legacy SSE AES-NI (`aesenc`, `aesenclast`, `aesdec`, `aesdeclast`, `aesimc`,
+      `aeskeygenassist`), PCLMULQDQ (`pclmulqdq`), and SHA-NI (`sha1rnds4`, `sha1nexte`,
+      `sha1msg1`, `sha1msg2`, `sha256rnds2` with implicit `xmm0` read, `sha256msg1`,
+      `sha256msg2`) are admitted from `zerolang-simd-v1` with the matching orthogonal feature
+      (`+aes`, `+pclmul`, or `+sha`), enforce 16-byte alignment on memory operands, and require
+      their respective CPUID bits (`aes`, `pclmulqdq`, `sha`).
+    - VEX-128 hardware crypto (`vaesenc`, `vaesenclast`, `vaesdec`, `vaesdeclast`, `vaesimc`,
+      `vaeskeygenassist` under `+aes`; `vpclmulqdq` under `+pclmul`) is admitted from
+      `zerolang-avx2-v1` (`requiredCpuLevel: "x86-64-v3"`, gated on `aes`/`pclmulqdq`; 256-bit
+      VEX forms remain refused so CPUs without `VAES`/`VPCLMULQDQ` stay fail-closed).
+    - All 21 forms lift in the `havoc` tier (`proveExact: false`), are DOITM v2 constant-time
+      eligible (`ctEligible: true`), and remain disallowed in portable `xplat` cores
+      (`core-cpu-feature-disallowed`).
 - Tiered foreign ELF64 inspection (`zero inspect-elf`, schema `zerolang-inspect-elf-v1`):
   - `zero inspect-elf --elf <path> [--target <id>] [--match <substring>] [--symbol <name> [--symbol-va <va>]] [--abi <id>] [--profile <id>] [--caller-stack-bytes <n>] [--max-leaf-bytes <n>] [--max-symbols <n>] [--no-leaf-audit] [--require-hardening] [--compact | --no-compact]`
     produces a bounded, read-only, four-tier inspection report for static or dynamically linked
