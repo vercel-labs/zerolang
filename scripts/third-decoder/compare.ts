@@ -150,7 +150,11 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
       } else if (insn.memAccess.length > 0) {
         out.push(memoryOperand(insn.memAccess[0] as MemAccess));
       }
-      if ((insn.opName === "vblendvps" || insn.opName === "vblendvpd") && insn.ctrlReg !== undefined && insn.ctrlReg !== null) {
+      if (
+        (insn.opName === "vblendvps" || insn.opName === "vblendvpd" || insn.opName === "vpblendvb") &&
+        insn.ctrlReg !== undefined &&
+        insn.ctrlReg !== null
+      ) {
         out.push(registerOperand(insn.ctrlReg, insn.opWidth));
       }
     } else {
@@ -253,8 +257,8 @@ function operandProblem(ours: OurOperand, outside: OracleOperand, ignoreMemoryWi
       // half-vector SSE forms. Memory operand widths and GPR widths still match exactly.
       const xmmLaneMatch =
         (REG_XMM.indexOf(ours.canonical) >= 0 || REG_XMM_EXT.indexOf(ours.canonical) >= 0) &&
-        ((ours.bits === 128 && (outside.bits === 32 || outside.bits === 64 || outside.bits === 128)) ||
-          (outside.bits === 128 && (ours.bits === 8 || ours.bits === 32 || ours.bits === 64)));
+        ((ours.bits === 128 && (outside.bits === 16 || outside.bits === 32 || outside.bits === 64 || outside.bits === 128)) ||
+          (outside.bits === 128 && (ours.bits === 8 || ours.bits === 16 || ours.bits === 32 || ours.bits === 64)));
       if (!xmmLaneMatch) {
         return `we name ${ours.name} at ${ours.bits} bits, the outside decoder names it at ${outside.bits} bits`;
       }
