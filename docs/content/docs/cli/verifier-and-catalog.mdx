@@ -57,8 +57,9 @@ cap, and `max_exceptions` budget ratchet, flags stale or unapproved entries, and
 
 ## `zero infer-contract`
 
-Infers and verifies a `zerolang-contract-v1` signature from machine-code bytes (`linux-x86_64` or
-`linux-aarch64`), reporting the inferred `contract`, `facts`, and `oracle` verdict.
+Infers and verifies a `zerolang-contract-v1` (or `zerolang-contract-v2` when vector registers are
+used under a vector profile) signature from machine-code bytes (`linux-x86_64` or `linux-aarch64`),
+reporting the inferred `contract`, `facts`, and `oracle` verdict.
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
