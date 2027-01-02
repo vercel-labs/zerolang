@@ -397,10 +397,13 @@
       "files": {
         "intent.md": "sha256:4a070681cb23a66a45aa7c8bef536fa4e4a7068e60cb19cb6d82b1e0f95542c7",
         "wasm32/code.hex": "sha256:c02d45ebc702a20b0a7150f9f20526eb56fb91e9154b1b1ee6c23726ba2b6ee0",
+        "wasm32/proof.json": "sha256:7b3541a5e958c3204937417d33bfa6f21b83f2cbf609eb02ae69037de330b110",
+        "wasm32/spec.json": "sha256:1fc7530d5f13a4a9de83836c7d91644f1ab2ae702e74b0caf1e4c1811bd80fcc",
         "wasm32/tests/public.json": "sha256:8f1e1626b2e32464671f1e3bc4be251fc3d711186095ee8420c77ca7a08ee90d"
       },
-      "bundle_digest": "sha256:675f94600c2188d882024060c73e2e8c6973ca1155ea40daa0cd0b118c026f0d",
-      "tests_digest": "sha256:7e46632f25da75272a3795335ea8de777a45384beb6554b20584c4d1f027c0a4"
+      "bundle_digest": "sha256:9f584ff8c82f38cf746d15137cdb1bb1be2ca37cb32db378a0dff710b3c4e8d9",
+      "tests_digest": "sha256:7e46632f25da75272a3795335ea8de777a45384beb6554b20584c4d1f027c0a4",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): written==count, count==0 mem_unchanged_all, bit-exact 2-sample f32->s16 stereo conversion witness via load_u8 ([0.5, -1.0] -> [16383, -32767]), and loop termination."
     }
   }
 }

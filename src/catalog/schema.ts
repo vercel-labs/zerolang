@@ -194,6 +194,23 @@ export type StructPtrParam = {
   nullable: boolean;
 };
 
+/**
+ * Struct descriptor types whose fields carry embedded runtime pointers modeled specially by
+ * `verifyContractBytes` (currently only `arena_v1`). Every other `struct_ptr` parameter is
+ * verified as a flat, pure-scalar byte span bounded strictly by `span_bytes` and `regions`.
+ */
+export const POINTER_BEARING_STRUCT_TYPES: ReadonlySet<string> = new Set([
+  "arena_v1",
+]);
+
+/**
+ * True iff a `struct_ptr` parameter denotes a pure-scalar struct with no embedded runtime
+ * pointer semantics (i.e. not in `POINTER_BEARING_STRUCT_TYPES`).
+ */
+export function isPureScalarStructParam(param: StructPtrParam): boolean {
+  return !POINTER_BEARING_STRUCT_TYPES.has(param.struct_type);
+}
+
 export type FloatParam = {
   reg: string;
   name: string;
@@ -417,6 +434,44 @@ function isRegXmm(value: string | null, arch: ArchDescriptor = DEFAULT_ARCH): va
 /** AVX-512 opmask register (`k0`-`k7`): architectural registers a masked routine may write. */
 function isRegKmask(value: string | null): value is string {
   return value !== null && /^k[0-7]$/.test(value);
+}
+
+/** Maximum byte offset above `entry_sp` for a contract stack-passed parameter slot. */
+export const MAX_CONTRACT_STACK_PARAM_OFFSET = 4096;
+
+/**
+ * Parses a contract stack-passed parameter location (`"stack:+<disp>"` or `"stack_u64:+<disp>"`)
+ * into its byte offset above `entry_sp`. Enforces 8-byte alignment, bounds `[arch.callReturnPushBytes, 4096]`,
+ * and unwaivable exclusion of `[0, arch.callReturnPushBytes)` (the x86-64 return-address slot).
+ */
+export function parseContractStackParamOffset(
+  reg: string | null,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): number | null {
+  if (reg === null) return null;
+  let numStr: string;
+  if (reg.startsWith("stack:+")) {
+    numStr = reg.slice(7);
+  } else if (reg.startsWith("stack_u64:+")) {
+    numStr = reg.slice(11);
+  } else {
+    return null;
+  }
+  if (numStr.length === 0 || numStr.length > 5) return null;
+  for (let i = 0; i < numStr.length; i++) {
+    const ch = numStr.charCodeAt(i);
+    if (ch < 48 || ch > 57) return null;
+  }
+  const disp = Number(numStr);
+  if (
+    !Number.isInteger(disp) ||
+    disp < arch.callReturnPushBytes ||
+    disp > MAX_CONTRACT_STACK_PARAM_OFFSET ||
+    disp % 8 !== 0
+  ) {
+    return null;
+  }
+  return disp;
 }
 
 /**
@@ -724,14 +779,17 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
     if (rawParams === null) {
       errors.push({ path: "abi.params", message: "abi.params must be an array" });
     } else {
-      // Pass 1: collect integer and pointer parameter registers so span expressions can reference them
-      // regardless of parameter order.
+      // Pass 1: collect integer and pointer parameter registers (and caller-stack slots) so span
+      // expressions can reference them regardless of parameter order.
       for (let i = 0; i < rawParams.length; i++) {
         const item = asObj(rawParams[i] as JsonValue);
         if (item === null) continue;
         const reg = asString(objGet(item, "reg"));
         const kind = asString(objGet(item, "kind"));
-        if (isReg64(reg, arch) && reg !== arch.stackReg) {
+        const isValidScalarLoc =
+          (isReg64(reg, arch) && reg !== arch.stackReg) ||
+          parseContractStackParamOffset(reg, arch) !== null;
+        if (isValidScalarLoc && reg !== null) {
           if (kind === "int" && intParamRegs.indexOf(reg) < 0) {
             intParamRegs.push(reg);
           } else if ((kind === "ptr" || kind === "struct_ptr") && ptrParamRegs.indexOf(reg) < 0) {
@@ -741,6 +799,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
       }
 
       const seenParamRegs: string[] = [];
+      const seenStackOffsets: number[] = [];
       const seenParamNames: string[] = [];
       for (let i = 0; i < rawParams.length; i++) {
         const pPath = "abi.params[" + String(i) + "]";
@@ -752,6 +811,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         const reg = asString(objGet(item, "reg"));
         const kind = asString(objGet(item, "kind"));
         const isFloatKind = kind === "f32" || kind === "f64" || kind === "vec4f";
+        const stackOff = isFloatKind ? null : parseContractStackParamOffset(reg, arch);
         if (isFloatKind) {
           if (!isV2) {
             errors.push({ path: pPath + ".kind", message: 'float parameters require "zerolang-contract-v2"' });
@@ -765,15 +825,37 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
             errors.push({ path: pPath + ".reg", message: "float param reg must be a vector register for " + arch.id });
             continue;
           }
-        } else if (!isReg64(reg, arch) || reg === arch.stackReg) {
-          errors.push({ path: pPath + ".reg", message: "param reg must be a 64-bit GPR other than " + arch.stackReg });
+        } else if (stackOff === null && (!isReg64(reg, arch) || reg === arch.stackReg)) {
+          errors.push({
+            path: pPath + ".reg",
+            message:
+              "param reg must be a 64-bit GPR other than " +
+              arch.stackReg +
+              " or an 8-byte-aligned stack slot stack:+<offset> (>= " +
+              String(arch.callReturnPushBytes) +
+              ")",
+          });
           continue;
         }
-        if (seenParamRegs.indexOf(reg as string) >= 0) {
-          errors.push({ path: pPath + ".reg", message: "duplicate parameter register " + (reg as string) });
+        if (reg === null) {
+          errors.push({ path: pPath + ".reg", message: "param reg must be a string" });
           continue;
         }
-        seenParamRegs.push(reg as string);
+        if (seenParamRegs.indexOf(reg) >= 0) {
+          errors.push({ path: pPath + ".reg", message: "duplicate parameter register " + reg });
+          continue;
+        }
+        if (stackOff !== null) {
+          if (seenStackOffsets.indexOf(stackOff) >= 0) {
+            errors.push({
+              path: pPath + ".reg",
+              message: "duplicate caller stack parameter offset +" + String(stackOff),
+            });
+            continue;
+          }
+          seenStackOffsets.push(stackOff);
+        }
+        seenParamRegs.push(reg);
 
         const name = asString(objGet(item, "name"));
         if (name === null || !IDENT_RE.test(name)) {

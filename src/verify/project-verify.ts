@@ -80,6 +80,9 @@ import {
 } from "./parallel-pool.ts";
 import { parseHexWithMap } from "./source-map.ts";
 import {
+  ALL_LINKING_AXES,
+  MAX_LINKING_GRAPH_EDGES,
+  MAX_LINKING_TABLE_TARGETS,
   evaluateCheckedImageLinking,
   type CheckedLinkingResult,
   type CheckedLinkingViolation,
@@ -87,6 +90,7 @@ import {
   type LinkedRangeSummary,
   type LinkingAxis,
 } from "./checked-linking.ts";
+import type { ProvedRecursionEdgeWitness } from "./recursion.ts";
 import { createSpanDecodeMemo, decodeSpanMemoized, type SpanDecodeMemo } from "./span-decode-memo.ts";
 import { decodeForArch } from "../arch/dispatch.ts";
 import { deriveArm64FormKeyFromDecoded, deriveX64FormKeyFromDecoded } from "./isa-policy.ts";
@@ -177,6 +181,12 @@ export type ProjectVerifyOptions = {
   requireCheckedLinking?: boolean;
   /** Optional shared Wasm verification work budget (defaults to `{ remaining: MAX_MODULE_VERIFY_WORK }`). */
   wasmWorkBudget?: WasmWorkBudget;
+  /** Optional checked-linking graph edge cap (clamped to MAX_LINKING_GRAPH_EDGES). */
+  maxLinkingGraphEdges?: number;
+  /** Optional checked-linking Wasm table target cap (clamped to MAX_LINKING_TABLE_TARGETS). */
+  maxLinkingTableTargets?: number;
+  /** Optional whole-image worst-case stack budget in bytes enforced during checked linking. */
+  maxLinkingStackBytes?: number;
 };
 
 export type RangeVerifySummary = {
@@ -1143,6 +1153,10 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
   }
 
   const rangeSummaries: RangeVerifySummary[] = [];
+  const rangeFrameBytes = new Map<string, number>();
+  const rangeStackBudgetBytes = new Map<string, number>();
+  const rangeMaxDepth = new Map<string, number>();
+  const rangeRecursionWitnesses = new Map<string, readonly ProvedRecursionEdgeWitness[]>();
   const failureFacts: RangeFailureFact[] = [];
   /** Violations an exception waived, so audit judges each exception against what it covered. */
   const waivedFacts: RangeFailureFact[] = [];
@@ -1645,6 +1659,14 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           verifiedCount += 1;
           continue;
         }
+        const catContract = outcome.bundle.contract;
+        // Always use the statically verified `abi.stack_bytes` upper bound for catalog ranges
+        // (never an unverified smaller `abi.recursion.frame_bytes` declaration).
+        rangeFrameBytes.set(range.range_id, catContract.abi.stack_bytes);
+        rangeStackBudgetBytes.set(range.range_id, catContract.abi.stack_bytes);
+        if (catContract.abi.recursion !== undefined) {
+          rangeMaxDepth.set(range.range_id, catContract.abi.recursion.max_depth);
+        }
         rangeSummaries.push({
           range_id: range.range_id,
           kind: "catalog",
@@ -1686,12 +1708,14 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       const bytes = usedBytes(project.app, range);
       const cachedRec = cachedRecords.get(range.range_id);
       // Do not bypass verification via the file-offset-only receipt cache when the project
-      // exposes catalog call targets: ELF PT_LOAD load biases or call-target VAs can shift
-      // resolved call targets without changing the caller range's file offset or byte digest.
+      // exposes catalog call targets (ELF PT_LOAD load biases or call-target VAs can shift
+      // resolved call targets) or when whole-image linking stack budgeting is enforced
+      // (receipts do not store per-range frame_bytes).
       const canUseCache =
         cachedRec !== undefined &&
         cachedRec.kind !== "data" &&
         verifiedTargets.length === 0 &&
+        options.maxLinkingStackBytes === undefined &&
         !rangesWithExceptions.has(range.range_id) &&
         cachedRec.file_offset === range.file_offset &&
         cachedRec.capacity === range.capacity &&
@@ -1726,6 +1750,9 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       verifiedCount += 1;
       const parallelHit = parallelOutcomes !== null ? parallelOutcomes.get(range.range_id) : undefined;
       if (parallelHit !== undefined) {
+        if (parallelHit.stackBytes !== undefined) {
+          rangeFrameBytes.set(range.range_id, parallelHit.stackBytes);
+        }
         failureFacts.push({
           range_id: range.range_id,
           ok: parallelHit.ok,
@@ -1802,6 +1829,18 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         { decodeMemo, spanOffset: range.file_offset },
         options.verifyCache ?? null,
       );
+      if (scan.facts !== undefined && scan.facts !== null) {
+        rangeFrameBytes.set(
+          range.range_id,
+          scan.facts.ownFrameBytes !== undefined ? scan.facts.ownFrameBytes : scan.facts.stackBytes,
+        );
+        if (scan.facts.maxRecursionDepth !== undefined && scan.facts.maxRecursionDepth > 0) {
+          rangeMaxDepth.set(range.range_id, scan.facts.maxRecursionDepth);
+        }
+        if (scan.facts.recursionEdgeWitnesses !== undefined && scan.facts.recursionEdgeWitnesses.length > 0) {
+          rangeRecursionWitnesses.set(range.range_id, scan.facts.recursionEdgeWitnesses);
+        }
+      }
       const waivers: string[] = [];
       for (let w = 0; w < scan.waived.length; w++) {
         const site = scan.waived[w] as WaivedViolation;
@@ -2054,6 +2093,11 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         }
       }
     }
+    const rangeSpecById = new Map<string, RangeSpec>();
+    for (let i = 0; i < project.file.ranges.length; i++) {
+      const r = project.file.ranges[i]!;
+      rangeSpecById.set(r.range_id, r);
+    }
     const linkedRanges: LinkedRangeSummary[] = [];
     for (let i = 0; i < rangeSummaries.length; i++) {
       const rs = rangeSummaries[i]!;
@@ -2079,20 +2123,42 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           }
         }
       }
+      const spec = rangeSpecById.get(rs.range_id);
+      const secretIface = spec?.secret_interface;
+      const frameBytes = rangeFrameBytes.get(rs.range_id);
+      const stackBudget = rangeStackBudgetBytes.get(rs.range_id);
+      const maxDepth = rangeMaxDepth.get(rs.range_id);
+      const frameBytesKnown = rs.kind === "data" || frameBytes !== undefined;
       linkedRanges.push({
         range_id: rs.range_id,
         verified: rs.ok,
         abi: project.file.abi,
-        accepts_secret: false,
+        accepts_secret: secretIface !== undefined ? secretIface.accepts_secret : false,
         proved_axes: provedList,
         waived_axes: waivedList,
+        ...(frameBytes !== undefined ? { frame_bytes: frameBytes } : {}),
+        ...(!frameBytesKnown ? { frame_bytes_unknown: true } : {}),
+        ...(stackBudget !== undefined ? { stack_budget_bytes: stackBudget } : {}),
+        ...(maxDepth !== undefined ? { max_depth: maxDepth } : {}),
+        ...(secretIface?.requires_ct === true ? { requires_ct: true } : {}),
+        ...(secretIface?.requires_secret_erasure === true ? { requires_secret_erasure: true } : {}),
       });
     }
 
     // Extract real cross-range call / tail-call / indirect-call edges and resolve the actual entry
     // range(s) for EVERY architecture (native x86-64/AArch64 AND WebAssembly wasm32/wasm64).
-    const MAX_LINKING_TABLE_TARGETS = 4096;
-    const MAX_LINKING_GRAPH_EDGES = 8192;
+    const maxTableTargets =
+      options.maxLinkingTableTargets !== undefined &&
+      Number.isSafeInteger(options.maxLinkingTableTargets) &&
+      options.maxLinkingTableTargets >= 0
+        ? Math.min(options.maxLinkingTableTargets, MAX_LINKING_TABLE_TARGETS)
+        : MAX_LINKING_TABLE_TARGETS;
+    const maxGraphEdges =
+      options.maxLinkingGraphEdges !== undefined &&
+      Number.isSafeInteger(options.maxLinkingGraphEdges) &&
+      options.maxLinkingGraphEdges >= 0
+        ? Math.min(options.maxLinkingGraphEdges, MAX_LINKING_GRAPH_EDGES)
+        : MAX_LINKING_GRAPH_EDGES;
     const edges: LinkedCallEdge[] = [];
     const seenEdges = new Set<string>();
     const extractionViolations: CheckedLinkingViolation[] = [];
@@ -2121,20 +2187,38 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       }
       return true;
     };
-    const pushEdge = (fromRange: string, toRange: string, kind: "call" | "tail_call"): void => {
+    const pushEdge = (
+      fromRange: string,
+      toRange: string,
+      kind: "call" | "tail_call",
+      witness?: ProvedRecursionEdgeWitness,
+    ): void => {
       const edgeKey = `${fromRange}->${toRange}:${kind}`;
       if (!seenEdges.has(edgeKey)) {
-        if (edges.length >= MAX_LINKING_GRAPH_EDGES) {
+        if (edges.length >= maxGraphEdges) {
           graphBudgetExceeded = true;
-          graphBudgetMessage = `checked-linking graph exceeded edge budget (${String(MAX_LINKING_GRAPH_EDGES)})`;
+          graphBudgetMessage = `checked-linking graph exceeded edge budget (${String(maxGraphEdges)})`;
           return;
         }
         seenEdges.add(edgeKey);
+        const fromSecret = rangeSpecById.get(fromRange)?.secret_interface;
+        const passesSecret =
+          fromSecret !== undefined &&
+          (fromSecret.passes_secret === true ||
+            (fromSecret.secret_callees !== undefined &&
+              fromSecret.secret_callees.indexOf(toRange) >= 0));
         edges.push({
           from_range: fromRange,
           to_range: toRange,
           kind,
-          passes_secret: false,
+          passes_secret: passesSecret,
+          ...(witness !== undefined
+            ? {
+                measure_id: witness.measureId,
+                rank_decrease: witness.rankDecrease,
+                call_stack_bytes: witness.callStackBytes,
+              }
+            : {}),
         });
       }
     };
@@ -2243,9 +2327,9 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
               const fnIdx = el.funcIndices[k]!;
               if (!set.has(fnIdx)) {
                 totalCollectedTargets += 1;
-                if (totalCollectedTargets > MAX_LINKING_TABLE_TARGETS) {
+                if (totalCollectedTargets > maxTableTargets) {
                   graphBudgetExceeded = true;
-                  graphBudgetMessage = `checked-linking active table targets exceeded budget (${String(MAX_LINKING_TABLE_TARGETS)})`;
+                  graphBudgetMessage = `checked-linking active table targets exceeded budget (${String(maxTableTargets)})`;
                   break;
                 }
                 set.add(fnIdx);
@@ -2263,9 +2347,9 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
                 if (insn.mnemonic === "ref.func" && insn.imm.kind === "u32") {
                   if (!set.has(insn.imm.value)) {
                     totalCollectedTargets += 1;
-                    if (totalCollectedTargets > MAX_LINKING_TABLE_TARGETS) {
+                    if (totalCollectedTargets > maxTableTargets) {
                       graphBudgetExceeded = true;
-                      graphBudgetMessage = `checked-linking active table targets exceeded budget (${String(MAX_LINKING_TABLE_TARGETS)})`;
+                      graphBudgetMessage = `checked-linking active table targets exceeded budget (${String(maxTableTargets)})`;
                       break;
                     }
                     set.add(insn.imm.value);
@@ -2463,9 +2547,9 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
             if (tTargets !== undefined) {
               for (const fnIdx of tTargets) {
                 exportedEntrySteps += 1;
-                if (exportedEntrySteps > MAX_LINKING_TABLE_TARGETS) {
+                if (exportedEntrySteps > maxTableTargets) {
                   graphBudgetExceeded = true;
-                  graphBudgetMessage = `checked-linking exported table targets exceeded budget (${String(MAX_LINKING_TABLE_TARGETS)})`;
+                  graphBudgetMessage = `checked-linking exported table targets exceeded budget (${String(maxTableTargets)})`;
                   break;
                 }
                 if (fnIdx >= importedFuncCount && !seenEntryFuncs.has(fnIdx)) {
@@ -2520,9 +2604,9 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           for (const fnIdx of escapingFuncRefs) {
             if (!chargeWasmLinkingWork()) break;
             exportedEntrySteps += 1;
-            if (exportedEntrySteps > MAX_LINKING_TABLE_TARGETS) {
+            if (exportedEntrySteps > maxTableTargets) {
               graphBudgetExceeded = true;
-              graphBudgetMessage = `checked-linking escaping funcref targets exceeded budget (${String(MAX_LINKING_TABLE_TARGETS)})`;
+              graphBudgetMessage = `checked-linking escaping funcref targets exceeded budget (${String(maxTableTargets)})`;
               break;
             }
             if (fnIdx >= importedFuncCount && !seenEntryFuncs.has(fnIdx)) {
@@ -2573,9 +2657,9 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
               for (const fnIdx of tTargets) {
                 if (!chargeWasmLinkingWork()) break;
                 exportedEntrySteps += 1;
-                if (exportedEntrySteps > MAX_LINKING_TABLE_TARGETS) {
+                if (exportedEntrySteps > maxTableTargets) {
                   graphBudgetExceeded = true;
-                  graphBudgetMessage = `checked-linking table.get funcref targets exceeded budget (${String(MAX_LINKING_TABLE_TARGETS)})`;
+                  graphBudgetMessage = `checked-linking table.get funcref targets exceeded budget (${String(maxTableTargets)})`;
                   break;
                 }
                 if (fnIdx >= importedFuncCount && !seenEntryFuncs.has(fnIdx)) {
@@ -2770,7 +2854,18 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
                 `${edgeKind} from '${src.range_id}' targets unmapped virtual address 0x${targetVa.toString(16)}`,
               );
             } else {
-              pushEdge(src.range_id, dst.range_id, edgeKind);
+              const srcWitnesses = rangeRecursionWitnesses.get(src.range_id);
+              let matchedWitness: ProvedRecursionEdgeWitness | undefined = undefined;
+              if (srcWitnesses !== undefined) {
+                for (let wi = 0; wi < srcWitnesses.length; wi++) {
+                  const w = srcWitnesses[wi]!;
+                  if (w.targetRangeId === dst.range_id && w.kind === edgeKind) {
+                    matchedWitness = w;
+                    break;
+                  }
+                }
+              }
+              pushEdge(src.range_id, dst.range_id, edgeKind, matchedWitness);
             }
           }
         }
@@ -2823,14 +2918,17 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         ok: false,
         violations: [
           {
-            code: "dangling-call-target",
+            code: "linking-budget-exceeded",
             range_id: entryRangeId,
             message: graphBudgetMessage,
           },
         ],
         effective_image_axes: [],
-        invalidated_axes: baseProvedAxes,
+        invalidated_axes: ALL_LINKING_AXES.slice(),
         per_range_effective_axes: {},
+        sccs: [],
+        per_range_worst_case_stack_bytes: {},
+        worst_case_stack_bytes: null,
       };
     } else {
       checkedLinking = evaluateCheckedImageLinking({
@@ -2840,13 +2938,19 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         ranges: linkedRanges,
         edges,
         extraction_violations: extractionViolations,
+        max_edges: maxGraphEdges,
+        ...(options.maxLinkingStackBytes !== undefined ? { max_stack_bytes: options.maxLinkingStackBytes } : {}),
       });
     }
     if (options.requireCheckedLinking === true && !checkedLinking.ok) {
       const firstV = checkedLinking.violations[0];
+      const topCode =
+        firstV !== undefined && firstV.code === "linking-budget-exceeded"
+          ? "linking-budget-exceeded"
+          : "checked-linking-failed";
       return withProvedFields({
         ok: false,
-        code: "checked-linking-failed",
+        code: topCode,
         message: firstV !== undefined ? `${firstV.code}: ${firstV.message}` : "whole-image checked linking failed",
         project: project.dir,
         target: project.file.target,

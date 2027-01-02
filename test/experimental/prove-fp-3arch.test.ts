@@ -1176,3 +1176,82 @@ test("x86-64 CVTSI2SS/CVTSI2SD memory forms size the load from srcWidth (8 bytes
     }
   }
 });
+
+test("ARM64 scalar half-precision fcvt (S->H, D->H, H->S, H->D) fails closed in symbolic FP proving while S<->D fcvt proves", () => {
+  const avail = resolveFpTestSolver();
+
+  // Spec claiming (a: f32) -> (r: f64) returns fp_to_fp(f64, a).
+  // Previously `fcvt h0, s0` (ftype=0, opcode=7) fell into the ftype=0 S->D branch and was falsely accepted.
+  const sToDSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "a", kind: "float", sort: "f32" }],
+      returns: [{ name: "r", sort: "f64" }],
+      requires: [{ op: "fp_is_finite", x: { op: "param", name: "a" } }],
+      ensures: [
+        {
+          op: "fp_eq",
+          a: { op: "result", name: "r" },
+          b: { op: "fp_to_fp", to: "f64", x: { op: "param", name: "a" } },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(sToDSpec.ok, true, sToDSpec.ok ? "" : sToDSpec.message);
+  if (!sToDSpec.ok) return;
+
+  // Spec claiming (a: f64) -> (r: f32) returns fp_to_fp(f32, a).
+  // Previously `fcvt h0, d0` (ftype=1, opcode=7) fell into the ftype=1 D->S branch and was falsely accepted.
+  const dToSSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "a", kind: "float", sort: "f64" }],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [{ op: "fp_is_finite", x: { op: "param", name: "a" } }],
+      ensures: [
+        {
+          op: "fp_eq",
+          a: { op: "result", name: "r" },
+          b: { op: "fp_to_fp", to: "f32", x: { op: "param", name: "a" } },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(dToSSpec.ok, true, dToSSpec.ok ? "" : dToSSpec.message);
+  if (!dToSSpec.ok) return;
+
+  // Negative: all half-precision fcvt directions and bfcvt must fail closed with prove-unmodeled-insn.
+  const rejected: readonly { label: string; bytes: number[]; spec: typeof sToDSpec.spec }[] = [
+    // fcvt h0, s0 (0x1e23c000); ret
+    { label: "fcvt h0, s0", bytes: [0x00, 0xc0, 0x23, 0x1e, 0xc0, 0x03, 0x5f, 0xd6], spec: sToDSpec.spec },
+    // fcvt h0, d0 (0x1e63c000); ret
+    { label: "fcvt h0, d0", bytes: [0x00, 0xc0, 0x63, 0x1e, 0xc0, 0x03, 0x5f, 0xd6], spec: dToSSpec.spec },
+    // fcvt s0, h0 (0x1ee24000); ret
+    { label: "fcvt s0, h0", bytes: [0x00, 0x40, 0xe2, 0x1e, 0xc0, 0x03, 0x5f, 0xd6], spec: dToSSpec.spec },
+    // fcvt d0, h0 (0x1ee2c000); ret
+    { label: "fcvt d0, h0", bytes: [0x00, 0xc0, 0xe2, 0x1e, 0xc0, 0x03, 0x5f, 0xd6], spec: sToDSpec.spec },
+    // bfcvt h0, s0 (0x1e634000); ret
+    { label: "bfcvt h0, s0", bytes: [0x00, 0x40, 0x63, 0x1e, 0xc0, 0x03, 0x5f, 0xd6], spec: dToSSpec.spec },
+  ];
+  for (const tc of rejected) {
+    const res = emitArm64ProofVcs(tc.bytes, tc.spec, null, false);
+    assert.equal(res.ok, false, `${tc.label} must fail closed in functional FP proving`);
+    if (!res.ok) {
+      assert.equal(res.code, "prove-unmodeled-insn", `${tc.label}: expected prove-unmodeled-insn`);
+    }
+  }
+
+  // Positive control: genuine fcvt d0, s0 (0x1e22c000) and fcvt s0, d0 (0x1e624000) still emit and prove.
+  const fcvtDS = emitArm64ProofVcs([0x00, 0xc0, 0x22, 0x1e, 0xc0, 0x03, 0x5f, 0xd6], sToDSpec.spec, null, false);
+  assert.equal(fcvtDS.ok, true, fcvtDS.ok ? "" : fcvtDS.message);
+  if (fcvtDS.ok && avail.ok) {
+    assert.equal(solveAllVcs(fcvtDS.vcs).allUnsat, true, "fcvt d0, s0 must prove");
+  }
+  const fcvtSD = emitArm64ProofVcs([0x00, 0x40, 0x62, 0x1e, 0xc0, 0x03, 0x5f, 0xd6], dToSSpec.spec, null, false);
+  assert.equal(fcvtSD.ok, true, fcvtSD.ok ? "" : fcvtSD.message);
+  if (fcvtSD.ok && avail.ok) {
+    assert.equal(solveAllVcs(fcvtSD.vcs).allUnsat, true, "fcvt s0, d0 must prove");
+  }
+});

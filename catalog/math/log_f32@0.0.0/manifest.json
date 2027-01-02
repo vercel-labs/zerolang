@@ -137,10 +137,12 @@
       "files": {
         "intent.md": "sha256:8cffdfc2b802d920e32bca894b203223f4526ed899cac06c47a3cf6dfc2c3478",
         "wasm32/code.hex": "sha256:101337b7a23034fc0b66163e52d17b5a3b3df2749797ebc80b7fcc69e58aaee6",
+        "wasm32/spec.json": "sha256:720f4d155fa7f472b6180e589588994f36057b10e04469ed217013c26dccfcc9",
         "wasm32/tests/public.json": "sha256:31f88d58e8e25151ff00714fe45dd8b96534a783eb84c3bef4002c8dfe64f601"
       },
-      "bundle_digest": "sha256:ea566b9acffad7943a2e570debe172ffe43b6d64fe4977ed2f44992bf93bd8f9",
-      "tests_digest": "sha256:06e55b470c2613b92d75f82285122b28bfd25a44b98c63dc53e7136553f82611"
+      "bundle_digest": "sha256:b57705d480a7971eb3616f332e91205bdda3696ab3f5dbae2a68c2b642af10fc",
+      "tests_digest": "sha256:06e55b470c2613b92d75f82285122b28bfd25a44b98c63dc53e7136553f82611",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): mem_unchanged_all and IEEE-754 f32 natural-logarithm witnesses (ln(1)=0, ln(2)=0.6931472, ln(0.5)=-0.6931472, ln(4)=1.3862944; 0 loops)."
     }
   }
 }

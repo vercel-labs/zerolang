@@ -57,6 +57,7 @@ import {
   ptrWalking,
   readFrameSpillInterval,
   restoreEntry,
+  sanitizeMultiBasePtr,
   sanitizeSpillValue,
   setFrameSavedRegSlot,
   setFrameSpillInterval,
@@ -100,6 +101,8 @@ import {
   refineOnBranch,
   regMask,
   shiftLeftInt,
+  subBoundedIntVals,
+  subPtrs,
   syncRegRelations,
   syncWalks,
   updateFpAnchorForInsn,
@@ -246,6 +249,15 @@ function clobberOverlappingSpills(frame: FlowState["frame"], lo: number, hi: num
 function readFrameSlotX64(state: FlowState, addr: IrAddr, width: number, profile: LeafProfile): RegVal | null {
   if (addr.ripRelative || addr.base !== profile.stackReg || addr.index !== null) return null;
   if (width !== 8 && width !== 4 && width !== 2 && width !== 1) return null;
+  if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined && addr.disp >= state.frame.rspOffset) {
+    const entryOff = addr.disp - state.frame.rspOffset;
+    const cs = state.frame.callerSlots.get(entryOff);
+    if (cs !== undefined && cs.initialized) {
+      if (width === 8) return cs.value;
+      return sanitizeSpillValue(cs.value, width);
+    }
+    return null;
+  }
   const range = frameAccessRange(state.frame, addr.disp, width);
   if (!isTrackableStackInterval(range.lo, range.hi, activeFrameOffset(state.frame), profile.redZoneBytes)) return null;
   if (width === 8) {
@@ -339,12 +351,26 @@ function evalX64IrExpr(
           }
           return addIntVals(av, bv, false, bw);
         }
-        case "sub":
+        case "sub": {
           if (expr.width === 64 && isPtr(av) && isInt(bv) && bv.lo === bv.hi) return shiftRegVal(av, -bv.lo);
+          if (expr.width === 64 && isPtr(av) && isPtr(bv)) return subPtrs(state, av, bv, arch);
           if (isInt(av) && isInt(bv) && av.lo === av.hi && bv.lo === bv.hi && av.lo === bv.lo) {
             return intVal(0, 0, null, null, MAX_ALIGN);
           }
-          return addIntVals(av, bv, true, bw);
+          const srcA = expr.a.kind === "tmp" ? (tmpSrc.get(expr.a.id) ?? expr.a) : expr.a;
+          const srcB = expr.b.kind === "tmp" ? (tmpSrc.get(expr.b.id) ?? expr.b) : expr.b;
+          const regAOk =
+            (expr.width === 64 || expr.width === 32) &&
+            srcA.kind === "reg" &&
+            (srcA.place.sub === "full64" || srcA.place.sub === "low32");
+          const regBOk =
+            (expr.width === 64 || expr.width === 32) &&
+            srcB.kind === "reg" &&
+            (srcB.place.sub === "full64" || srcB.place.sub === "low32");
+          const aIdx = regAOk && regBOk ? archGprIndex(arch, srcA.place.reg) : -1;
+          const bIdx = regAOk && regBOk ? archGprIndex(arch, srcB.place.reg) : -1;
+          return subBoundedIntVals(state, av, bv, aIdx, bIdx, bw);
+        }
         case "and": {
           const srcB = expr.b.kind === "tmp" ? (tmpSrc.get(expr.b.id) ?? expr.b) : expr.b;
           const rawB = srcB.kind === "const" ? u64ToSafeSigned(srcB.value) : null;
@@ -444,7 +470,7 @@ function evalX64IrExpr(
       const falseExpr = expr.ifFalse.kind === "tmp" ? (tmpSrc.get(expr.ifFalse.id) ?? expr.ifFalse) : expr.ifFalse;
       const tv = trueState === null ? null : evalX64IrExpr(trueState, tmps, tmpSrc, trueExpr, profile, arch);
       const fv = falseState === null ? null : evalX64IrExpr(falseState, tmps, tmpSrc, falseExpr, profile, arch);
-      if (tv !== null && fv !== null) return joinVal(fv, tv);
+      if (tv !== null && fv !== null) return sanitizeMultiBasePtr(state, joinVal(fv, tv), arch);
       if (tv !== null) return tv;
       if (fv !== null) return fv;
       return topVal();
@@ -530,7 +556,7 @@ function flagFactFromX64Spec(
     }
     if (lhs !== null && rhs !== null && lhs.kind === "reg" && rhs.kind === "imm" && lhs.sub !== "high8") {
       const m = rhs.val;
-      if (isValidTestAlignMask(m, spec.width)) {
+      if (isValidTestAlignMask(m, spec.width) || (m > 0 && m <= 0xffffffff)) {
         return { kind: "testMask", width: spec.width, reg: lhs.reg, mask: m };
       }
     }
@@ -1201,6 +1227,14 @@ function evalArm64IrExpr(
         (expr.width === 8 || expr.width === 4 || expr.width === 2 || expr.width === 1)
       ) {
         const disp = insn.writeback === "pre" ? expr.addr.disp - insn.stackDelta : expr.addr.disp;
+        if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined && disp >= state.frame.rspOffset) {
+          const entryOff = disp - state.frame.rspOffset;
+          const cs = state.frame.callerSlots.get(entryOff);
+          if (cs !== undefined && cs.initialized) {
+            const loaded = expr.width === 8 ? cs.value : sanitizeSpillValue(cs.value, expr.width);
+            if (loaded !== null) return loaded;
+          }
+        }
         const range = frameAccessRange(state.frame, disp, expr.width);
         if (isTrackableStackInterval(range.lo, range.hi, activeFrameOffset(state.frame), profile.redZoneBytes)) {
           if (expr.width === 8) {
@@ -1258,9 +1292,20 @@ function evalArm64IrExpr(
             return addPtrAndInt(state, bv, av, arch);
           }
           return addIntVals(av, bv, false, bw);
-        case "sub":
+        case "sub": {
           if (expr.width === 64 && isPtr(av) && isInt(bv) && bv.lo === bv.hi) return shiftRegVal(av, -bv.lo);
-          return addIntVals(av, bv, true, bw);
+          if (expr.width === 64 && isPtr(av) && isPtr(bv)) return subPtrs(state, av, bv, arch);
+          const srcA = expr.a.kind === "tmp" ? (tmpSrc.get(expr.a.id) ?? expr.a) : expr.a;
+          const srcB = expr.b.kind === "tmp" ? (tmpSrc.get(expr.b.id) ?? expr.b) : expr.b;
+          const regOk =
+            (expr.width === 64 || expr.width === 32) &&
+            srcA.kind === "reg" &&
+            srcB.kind === "reg" &&
+            !insn.operandModifier;
+          const aIdx = regOk ? archGprIndex(arch, archNormalizeReg(arch, srcA.place.reg)) : -1;
+          const bIdx = regOk ? archGprIndex(arch, archNormalizeReg(arch, srcB.place.reg)) : -1;
+          return subBoundedIntVals(state, av, bv, aIdx, bIdx, bw);
+        }
         case "and": {
           const srcB = expr.b.kind === "tmp" ? (tmpSrc.get(expr.b.id) ?? expr.b) : expr.b;
           const rawB = srcB.kind === "const" ? u64ToSafeSigned(srcB.value) : null;
@@ -1391,7 +1436,7 @@ function evalArm64IrExpr(
         const falseState = state.flags !== null ? refineOnBranch(state, negateCondition(expr.cc), true) : state;
         const tv = trueState === null ? null : evalArm64IrExpr(trueState, tmps, tmpSrc, expr.ifTrue, insn, profile, arch);
         const fv = falseState === null ? null : evalArm64IrExpr(falseState, tmps, tmpSrc, expr.ifFalse, insn, profile, arch);
-        if (tv !== null && fv !== null) return joinVal(tv, fv);
+        if (tv !== null && fv !== null) return sanitizeMultiBasePtr(state, joinVal(tv, fv), arch);
         if (tv !== null) return tv;
         if (fv !== null) return fv;
         return topVal();
@@ -1404,7 +1449,7 @@ function evalArm64IrExpr(
           falseState === null
             ? null
             : shiftRegVal(evalArm64IrExpr(falseState, tmps, tmpSrc, expr.ifFalse, insn, profile, arch), 1);
-        if (tv !== null && fv !== null) return joinVal(tv, fv);
+        if (tv !== null && fv !== null) return sanitizeMultiBasePtr(state, joinVal(tv, fv), arch);
         if (tv !== null) return tv;
         if (fv !== null) return fv;
         return topVal();

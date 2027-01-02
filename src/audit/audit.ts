@@ -30,7 +30,7 @@ import type { SpanDecodeOptions } from "../verify/span-decode-memo.ts";
 import type { VerifyCacheCapability } from "../verify/cache.ts";
 import type { JumpTableContext } from "../verify/jump-tables.ts";
 import type { CallContext } from "../verify/calls.ts";
-import type { WaivedSite, WaiverWindow } from "../verify/bounds.ts";
+import type { LeafFacts, WaivedSite, WaiverWindow } from "../verify/bounds.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { isWasmTarget } from "../wasm/targets.ts";
 import {
@@ -108,6 +108,8 @@ export type RangeWaiverScan = {
   /** The first waived violation when `ok`, otherwise the failure that stands. */
   verdict: RangeFailureFact;
   waived: WaivedViolation[];
+  /** Verified leaf facts (stack bytes, recursion witnesses, etc.) when `verifyLeaf` produced them. */
+  facts?: LeafFacts | null;
 };
 
 /**
@@ -189,7 +191,7 @@ export function verifyRangeWithWaivers(
     });
   }
   if (res.ok && waived.length > 0) {
-    return { ok: true, verdict: (waived[0] as WaivedViolation).fact, waived };
+    return { ok: true, verdict: (waived[0] as WaivedViolation).fact, waived, facts: res.facts };
   }
   return {
     ok: res.ok,
@@ -202,6 +204,7 @@ export function verifyRangeWithWaivers(
       message: res.message,
     },
     waived,
+    facts: res.facts,
   };
 }
 

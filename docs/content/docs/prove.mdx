@@ -267,12 +267,29 @@ a `zero prove` CLI flag. You can also export `.smt2` files from `zero prove` wit
 
 Two independent proof-checking paths exist in `src/experimental/prove/independent-check.ts`:
 
-- **`cvc5` + Alethe + `carcara` (`runCvc5CarcaraCheck`, `inspectAletheProof`):** invokes `cvc5`
-  with `--dump-proofs --proof-format-mode=alethe --proof-alethe-res-pivots` and
-  `--proof-granularity=theory-rewrite` (or `dsl-rewrite`), audits the Alethe proof text, and runs
-  `carcara check` (with optional `--rare-file`). Fails closed on any `holey` or `invalid` verdict,
-  any non-zero exit status, or any `:rule hole` or `:rule trust` step. Only `valid` proofs with
-  `0` holes and `0` trust steps are accepted.
+- **`cvc5` + Alethe + `carcara` (`classifyIndependentCheckVc`, `verifyAletheProofBinding`,
+  `runCvc5CarcaraCheck`, `inspectAletheProof`, `parseCvc5ModelOutput`):** classifies the VC from
+  its parsed SMT-LIB2 AST, supports non-FloatingPoint quantifier-free and quantified BV/AUF/AUFLIA
+  VCs (passing `--mbqi` and `--proof-alethe-define-skolems` on quantified VCs), and refuses
+  FloatingPoint VCs and Z3-only extensions fail-closed. Invokes `cvc5` with
+  `--dump-proofs --proof-format-mode=alethe --proof-alethe-res-pivots` and
+  `--proof-granularity=theory-rewrite` (or `dsl-rewrite`), binds every top-level Alethe `(assume …)`
+  to the exact original VC, audits the Alethe proof text, and runs `carcara check` against the
+  exact original VC file (with optional `--rare-file` and binary SHA-256 pinning under
+  `requireTrusted`). Fails closed on any `holey` or `invalid` verdict, any non-zero exit status,
+  any `:rule hole` / `:rule trust*` / unsupported rule, missing empty clause `(cl)`, unclosed
+  anchors, `rare_rewrite` without `--rare-file`, timeout, assumption mismatch, or missing model
+  on `sat` checks. Only `valid` proofs bound to the original VC with `0` holes and `0` trust steps
+  are accepted.
+- **Array read-over-write certificates (`verifyArrayReductionCertificate`,
+  `buildRowNeqSideObligationQuery`, `createIndependentRowNeqDischarger`):** verifies
+  equivalence-preserving `row_ite`, `row_eq`, `row_neq`, and Ackermann reduction certificates.
+  Concrete `row_neq` steps accept distinct same-width BV literals or distinct decimal numerals
+  directly; symbolic `row_neq` steps (such as strided stores `i != i + 1`) emit explicit
+  `(not (= i j))` side-obligation lemmas that must be claimed in the certificate and independently
+  discharged (`(= i j)` `unsat`) under the exact SMT-LIB2 VC context containing `originalSmt2`,
+  failing closed on context mismatch, missing claim, fresh Ackermann symbol references, or any
+  failed discharge.
 - **Lean 4 `bv_decide` (`emitLeanBvDecideModule`, `runLeanBvDecideCheck`):** deterministically
   translates an SMT-LIB2 VC into a Lean 4 theorem proving `False` via `Std.Tactic.BVDecide`
   (`bv_decide`). `mode: "bare"` handles pure `QF_BV` VCs directly. `mode: "ackermann"` handles

@@ -17,7 +17,7 @@ import {
   objGet,
   type JsonValue,
 } from "../catalog/json.ts";
-import { clampAlign, defaultEntryStackResidue, MAX_ALIGN } from "./align.ts";
+import { clampAlign, defaultEntryStackResidue, effectiveMemAlign, MAX_ALIGN } from "./align.ts";
 import {
   formKeysFreeOfDeniedForms,
   profileAdmitsCallee,
@@ -25,6 +25,7 @@ import {
 } from "./isa-policy.ts";
 import {
   findShadowedParamRegister,
+  parseContractStackParamOffset,
   validateContract,
   type ContractParam,
   type IntLimit,
@@ -32,17 +33,27 @@ import {
   type SpanExpr,
 } from "../catalog/schema.ts";
 import type { CallDiagnostic, Violation } from "./cfg.ts";
-import { checkTailCallContractCompat, intParamClampedMax } from "./contract-check.ts";
+import {
+  checkTailCallContractCompat,
+  intParamClampedMax,
+  linearSpan,
+  signedWidthMax,
+  signedWidthMin,
+} from "./contract-check.ts";
 import type { JumpTableContext } from "./jump-tables.ts";
 import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import {
   MAX_TRACKED,
+  activeFrameOffset,
+  addRegBound,
   clobberBelowRsp,
   clearRegRelationsFor,
   copyState,
   flagsMention,
+  frameAccessRange,
   intVal,
+  isInLiveStackFrame,
   isInt,
   isPtr,
   isSInt,
@@ -50,13 +61,16 @@ import {
   markSimdRegDirty,
   markWritten,
   normalizeState,
+  provePtrSubSliceInRegion,
+  ptrAbsAlign,
   ptrBases,
+  ptrOffAlign,
   ptrVal,
+  readFrameSpillInterval,
   regionBaseAlign,
   regionLength,
   regionLogicalId,
   regionWritable,
-  regIndex,
   topVal,
   type FlagFact,
   type FlowState,
@@ -730,21 +744,79 @@ function evalIntLimit(limit: IntLimit, profile: LeafProfile): number {
   return UNTRACKABLE_LIMIT;
 }
 
-function evalSpan(expr: SpanExpr, state: FlowState, arch: ArchDescriptor = DEFAULT_ARCH): SpanBounds | null {
+function resolveCallParamVal(
+  state: FlowState,
+  paramReg: string,
+  arch: ArchDescriptor,
+  isTailCall: boolean,
+): { readonly ok: true; readonly val: RegVal } | { readonly ok: false; readonly reason: string } {
+  const idx = archGprIndex(arch, paramReg);
+  if (idx >= 0) {
+    return { ok: true, val: state.regs[idx] as RegVal };
+  }
+  const stackOff = parseContractStackParamOffset(paramReg, arch);
+  if (stackOff === null) {
+    return { ok: false, reason: `parameter location "${paramReg}" is neither a GPR nor a valid stack slot` };
+  }
+  if (isTailCall) {
+    const cs = state.frame.callerSlots?.get(stackOff);
+    if (cs !== undefined && cs.initialized) {
+      return { ok: true, val: cs.value };
+    }
+    return {
+      ok: false,
+      reason: `tail call requires initialized caller stack slot [entry_sp + ${String(stackOff)}]`,
+    };
+  }
+  const callerDisp = stackOff - arch.callReturnPushBytes;
+  if (callerDisp < 0) {
+    return {
+      ok: false,
+      reason: `stack parameter "${paramReg}" overlaps the call return address slot`,
+    };
+  }
+  const range = frameAccessRange(state.frame, callerDisp, 8);
+  if (isInLiveStackFrame(range.lo, range.hi, activeFrameOffset(state.frame))) {
+    const spilled = readFrameSpillInterval(state.frame, range.lo, range.hi);
+    return { ok: true, val: spilled ?? topVal() };
+  }
+  if (
+    state.frame.dynamicAlign === undefined &&
+    state.frame.callerSlots !== undefined &&
+    callerDisp >= state.frame.rspOffset
+  ) {
+    const entryOff = callerDisp - state.frame.rspOffset;
+    const cs = state.frame.callerSlots.get(entryOff);
+    if (cs !== undefined && cs.initialized) {
+      return { ok: true, val: cs.value };
+    }
+  }
+  return {
+    ok: false,
+    reason: `caller stack slot [${arch.stackReg} + ${String(callerDisp)}] (callee ${paramReg}) is outside the caller's live stack frame`,
+  };
+}
+
+function evalSpan(
+  expr: SpanExpr,
+  state: FlowState,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+  isTailCall: boolean = false,
+): SpanBounds | null {
   if (expr.op === "const") {
     return { lo: expr.value, hi: expr.value, maxMinusLen: null };
   }
   if (expr.op === "param") {
-    const idx = archGprIndex(arch, expr.reg);
-    if (idx < 0) return null;
-    const val = state.regs[idx] as RegVal;
+    const resolved = resolveCallParamVal(state, expr.reg, arch, isTailCall);
+    if (!resolved.ok) return null;
+    const val = resolved.val;
     if (!isInt(val) || val.lo < 0) {
       return null;
     }
     return { lo: val.lo, hi: val.hi, maxMinusLen: val.maxMinusLen };
   }
-  const a = evalSpan(expr.a, state, arch);
-  const b = evalSpan(expr.b, state, arch);
+  const a = evalSpan(expr.a, state, arch, isTailCall);
+  const b = evalSpan(expr.b, state, arch, isTailCall);
   if (a === null || b === null) {
     return null;
   }
@@ -1211,8 +1283,23 @@ function applyContractCall(
       }
       continue;
     }
-    const idx = archGprIndex(arch, param.reg);
-    const val = state.regs[idx] as RegVal;
+    const resolvedParam = resolveCallParamVal(state, param.reg, arch, isTailCall);
+    if (!resolvedParam.ok) {
+      return {
+        ok: false,
+        violation: badCall(
+          "contract-precondition-failed",
+          insn,
+          `${label} precondition`,
+          `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}): ${resolvedParam.reason}`,
+          target,
+          `${param.reg} (${param.name}): initialized ${param.kind} argument`,
+          resolvedParam.reason,
+          `allocate and store a proven ${param.kind} argument into the caller stack slot for ${param.reg} before calling ${contract.id}@${contract.version}`,
+        ),
+      };
+    }
+    const val = resolvedParam.val;
 
     if (param.kind === "int") {
       // `syscall:clone` passes its 64-bit `arg` word opaquely into the spawned worker's first
@@ -1223,8 +1310,8 @@ function applyContractCall(
       }
       // Call-site range must fit the exact width-clamped range under which the callee was proved
       // in `contractEntryState` (never allowing e.g. 300 into a u8-proved [0, 255] callee).
-      const calleeClamped = intParamClampedMax(param.width, param.max, calleeProfile);
-      const callerClamped = intParamClampedMax(param.width, param.max, profile);
+      const calleeClamped = intParamClampedMax(param.width, param.max, calleeProfile, param.signed);
+      const callerClamped = intParamClampedMax(param.width, param.max, profile, param.signed);
       const calleeMax = calleeClamped === null ? UNTRACKABLE_LIMIT : calleeClamped;
       const callerMax = callerClamped === null ? UNTRACKABLE_LIMIT : callerClamped;
       const maxAllowed = calleeMax < callerMax ? calleeMax : callerMax;
@@ -1239,8 +1326,9 @@ function applyContractCall(
         isSInt(val) &&
         (param.width === 64
           ? val.width === 64
-          : param.width === 32 &&
-            (val.width === 32 || (val.width === 64 && val.lo >= -2147483648 && val.hi <= 2147483647)))
+          : param.width === 32
+            ? val.width === 32 || (val.width === 64 && val.lo >= -2147483648 && val.hi <= 2147483647)
+            : val.lo >= signedWidthMin(param.width) && val.hi <= signedWidthMax(param.width))
       ) {
         lo = val.lo;
         hi = val.hi;
@@ -1311,7 +1399,7 @@ function applyContractCall(
         ),
       };
     }
-    const span = evalSpan(param.span_bytes, state, arch);
+    const span = evalSpan(param.span_bytes, state, arch, isTailCall);
     if (span === null) {
       return {
         ok: false,
@@ -1327,6 +1415,10 @@ function applyContractCall(
         ),
       };
     }
+    const linSpan = linearSpan(param.span_bytes);
+    const spanRegIdx = linSpan !== null ? archGprIndex(arch, linSpan.reg) : -1;
+    const spanScale = linSpan !== null ? linSpan.scale : 1;
+    const spanBias = linSpan !== null ? linSpan.bias : 0;
     const candidateBases = ptrBases(val);
     for (let bi = 0; bi < candidateBases.length; bi++) {
       const candidateBase = candidateBases[bi] as string;
@@ -1362,11 +1454,16 @@ function applyContractCall(
         };
       }
       const rawBaseAlign = regionBaseAlign(state, candidateBase);
-      const baseAlign = val.align !== undefined && val.align < rawBaseAlign ? val.align : rawBaseAlign;
-      if (
-        param.align > 1 &&
-        (param.align > baseAlign || val.offLo !== val.offHi || val.offLo % param.align !== 0)
-      ) {
+      const effAlign = effectiveMemAlign(
+        rawBaseAlign,
+        ptrOffAlign(val),
+        val.align ?? MAX_ALIGN,
+        ptrAbsAlign(val),
+        0,
+        0,
+        0,
+      );
+      if (param.align > 1 && effAlign < param.align) {
         return {
           ok: false,
           violation: badCall(
@@ -1375,10 +1472,10 @@ function applyContractCall(
             `${label} precondition`,
             `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) ` +
               `is not proven ${String(param.align)}-byte aligned: region "${logicalBase}" ` +
-              `has proven alignment ${String(baseAlign)}`,
+              `proves ${String(effAlign)}-byte alignment`,
             target,
-            `${param.reg} (${param.name}): align >= ${String(param.align)} with offset % ${String(param.align)} == 0`,
-            `${param.reg}: region="${logicalBase}" align=${String(baseAlign)} off=[${String(val.offLo)}, ${String(val.offHi)}]`,
+            `${param.reg} (${param.name}): align >= ${String(param.align)}`,
+            `${param.reg}: region="${logicalBase}" effAlign=${String(effAlign)} baseAlign=${String(rawBaseAlign)} offAlign=${String(ptrOffAlign(val))} off=[${String(val.offLo)}, ${String(val.offHi)}]`,
             `allocate or pass a ${String(param.align)}-byte aligned pointer at a multiple-of-${String(param.align)} offset in ${param.reg}`,
           ),
         };
@@ -1400,28 +1497,35 @@ function applyContractCall(
           ),
         };
       }
-      if (val.offLo < 0 || val.offHi + span.hi > region.lenHi) {
-        return {
-          ok: false,
-          violation: badCall(
-            "contract-precondition-failed",
-            insn,
-            `${label} precondition`,
-            `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) span [${String(val.offLo)}, ${String(val.offHi + span.hi)}) can exceed region capacity (${String(region.lenHi)})`,
-            target,
-            `${param.reg} (${param.name}): span inside [0, ${String(region.lenHi)})`,
-            `${param.reg}: span [${String(val.offLo)}, ${String(val.offHi + span.hi)}) in region "${logicalBase}" (cap ${String(region.lenHi)})`,
-            `ensure offset + span_bytes <= ${String(region.lenHi)} (allocate a larger frame/buffer or branch to an error path when length exceeds capacity)`,
-          ),
-        };
-      }
-      const unitScale = region.scale === 1 && region.bias === 0;
-      const guardedByLenLo = val.offHi + span.hi <= region.lenLo;
-      const guardedBySpanRel =
-        region.related && unitScale && val.offLo === 0 && val.offHi === 0 && span.maxMinusLen !== null && span.maxMinusLen <= 0;
-      const guardedByPtrRel =
-        region.related && unitScale && val.maxOffMinusLen !== null && span.lo === span.hi && val.maxOffMinusLen + span.hi <= 0;
-      if (span.hi > 0 && !guardedByLenLo && !guardedBySpanRel && !guardedByPtrRel) {
+      const subSlice = provePtrSubSliceInRegion(
+        state,
+        val,
+        candidateBase,
+        region,
+        span.lo,
+        span.hi,
+        span.maxMinusLen,
+        spanRegIdx,
+        spanScale,
+        spanBias,
+      );
+      if (!subSlice.ok) {
+        const walked = subSlice.walked;
+        if (subSlice.kind === "underflow" || subSlice.kind === "capacity" || subSlice.kind === "unreachable") {
+          return {
+            ok: false,
+            violation: badCall(
+              "contract-precondition-failed",
+              insn,
+              `${label} precondition`,
+              `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) span [${String(walked.offLo)}, ${String(walked.offHi + span.hi)}) can exceed region capacity (${String(region.lenHi)})`,
+              target,
+              `${param.reg} (${param.name}): span inside [0, ${String(region.lenHi)})`,
+              `${param.reg}: span [${String(walked.offLo)}, ${String(walked.offHi + span.hi)}) in region "${logicalBase}" (cap ${String(region.lenHi)})`,
+              `ensure offset + span_bytes <= ${String(region.lenHi)} (allocate a larger frame/buffer or branch to an error path when length exceeds capacity)`,
+            ),
+          };
+        }
         return {
           ok: false,
           violation: badCall(
@@ -1431,21 +1535,23 @@ function applyContractCall(
             `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) span is not proven inside the region length`,
             target,
             `${param.reg} (${param.name}): offset + span_bytes <= runtime length of "${logicalBase}"`,
-            `${param.reg}: off=[${String(val.offLo)}, ${String(val.offHi)}], span=[${String(span.lo)}, ${String(span.hi)}], region lenLo=${String(region.lenLo)}`,
+            `${param.reg}: off=[${String(walked.offLo)}, ${String(walked.offHi)}], span=[${String(span.lo)}, ${String(span.hi)}], region lenLo=${String(region.lenLo)}`,
             `guard the call with a branch verifying offset + span_bytes <= the runtime length of "${logicalBase}" (returning an error on insufficient length)`,
           ),
         };
       }
+      const walked = subSlice.walked;
+      const unitScale = region.scale === 1 && region.bias === 0;
       if (isSyscallPathnameParam(contract, param)) {
         const boundedByPathMax =
-          val.offLo >= 0 &&
-          val.offHi + PATH_MAX_BYTES <= region.lenHi &&
-          (val.offHi + PATH_MAX_BYTES <= region.lenLo ||
-            (region.related && unitScale && val.maxOffMinusLen !== null && val.maxOffMinusLen + PATH_MAX_BYTES <= 0));
+          walked.offLo >= 0 &&
+          walked.offHi + PATH_MAX_BYTES <= region.lenHi &&
+          (walked.offHi + PATH_MAX_BYTES <= region.lenLo ||
+            (region.related && unitScale && walked.maxOffMinusLen !== null && walked.maxOffMinusLen + PATH_MAX_BYTES <= 0));
         const nulTerminatedRodata = hasProvenRodataNulWithinPathMax(
           candidateBase,
-          val.offLo,
-          val.offHi,
+          walked.offLo,
+          walked.offHi,
           callSiteEnv !== null ? callSiteEnv.jumpTableCtx : null,
         );
         if (!boundedByPathMax && !nulTerminatedRodata) {
@@ -1654,8 +1760,8 @@ function applyContractCall(
         };
       }
       if (wParam.kind === "int") {
-        const wCalleeClamped = intParamClampedMax(wParam.width, wParam.max, workerProfile);
-        const wCallerClamped = intParamClampedMax(wParam.width, wParam.max, profile);
+        const wCalleeClamped = intParamClampedMax(wParam.width, wParam.max, workerProfile, wParam.signed);
+        const wCallerClamped = intParamClampedMax(wParam.width, wParam.max, profile, wParam.signed);
         const wCalleeMax = wCalleeClamped === null ? UNTRACKABLE_LIMIT : wCalleeClamped;
         const wCallerMax = wCallerClamped === null ? UNTRACKABLE_LIMIT : wCallerClamped;
         const wMaxAllowed = wCalleeMax < wCallerMax ? wCalleeMax : wCallerMax;
@@ -1670,8 +1776,9 @@ function applyContractCall(
           isSInt(argVal) &&
           (wParam.width === 64
             ? argVal.width === 64
-            : wParam.width === 32 &&
-              (argVal.width === 32 || (argVal.width === 64 && argVal.lo >= -2147483648 && argVal.hi <= 2147483647)))
+            : wParam.width === 32
+              ? argVal.width === 32 || (argVal.width === 64 && argVal.lo >= -2147483648 && argVal.hi <= 2147483647)
+              : argVal.lo >= signedWidthMin(wParam.width) && argVal.hi <= signedWidthMax(wParam.width))
         ) {
           wLo = argVal.lo;
           wHi = argVal.hi;
@@ -1802,11 +1909,16 @@ function applyContractCall(
             };
           }
           const rawBaseAlign = regionBaseAlign(state, candidateBase);
-          const baseAlign = argVal.align !== undefined && argVal.align < rawBaseAlign ? argVal.align : rawBaseAlign;
-          if (
-            wParam.align > 1 &&
-            (wParam.align > baseAlign || argVal.offLo !== argVal.offHi || argVal.offLo % wParam.align !== 0)
-          ) {
+          const effAlign = effectiveMemAlign(
+            rawBaseAlign,
+            ptrOffAlign(argVal),
+            argVal.align ?? MAX_ALIGN,
+            ptrAbsAlign(argVal),
+            0,
+            0,
+            0,
+          );
+          if (wParam.align > 1 && effAlign < wParam.align) {
             return {
               ok: false,
               violation: badCall(
@@ -1815,8 +1927,8 @@ function applyContractCall(
                 "worker parameter preconditions",
                 `${label} to ${contract.id}@${contract.version}: spawn arg (${argParam.reg}) is not proven ${String(wParam.align)}-byte aligned for worker ${workerLabel} parameter ${wParam.name}`,
                 workerTarget,
-                `${argParam.reg} -> ${wParam.reg} (${wParam.name}): align >= ${String(wParam.align)} with offset % ${String(wParam.align)} == 0`,
-                `${argParam.reg}: region="${logicalBase}" align=${String(baseAlign)} off=[${String(argVal.offLo)}, ${String(argVal.offHi)}]`,
+                `${argParam.reg} -> ${wParam.reg} (${wParam.name}): align >= ${String(wParam.align)}`,
+                `${argParam.reg}: region="${logicalBase}" effAlign=${String(effAlign)} baseAlign=${String(rawBaseAlign)} offAlign=${String(ptrOffAlign(argVal))} off=[${String(argVal.offLo)}, ${String(argVal.offHi)}]`,
                 `pass a ${String(wParam.align)}-byte aligned pointer at a multiple-of-${String(wParam.align)} offset in ${argParam.reg}`,
               ),
             };
@@ -1837,28 +1949,32 @@ function applyContractCall(
               ),
             };
           }
-          if (argVal.offLo < 0 || argVal.offHi + wSpan.hi > region.lenHi) {
-            return {
-              ok: false,
-              violation: badCall(
-                "contract-precondition-failed",
-                insn,
-                "worker parameter preconditions",
-                `${label} to ${contract.id}@${contract.version}: spawn arg (${argParam.reg}) span [${String(argVal.offLo)}, ${String(argVal.offHi + wSpan.hi)}) can exceed region "${logicalBase}" capacity (${String(region.lenHi)}) for worker ${workerLabel}`,
-                workerTarget,
-                `${argParam.reg} -> ${wParam.reg} (${wParam.name}): span inside [0, ${String(region.lenHi)})`,
-                `${argParam.reg}: span [${String(argVal.offLo)}, ${String(argVal.offHi + wSpan.hi)}) in region "${logicalBase}" (cap ${String(region.lenHi)})`,
-                `pass a buffer of at least ${String(wSpan.hi)} bytes in ${argParam.reg}`,
-              ),
-            };
-          }
-          const unitScale = region.scale === 1 && region.bias === 0;
-          const guardedByLenLo = argVal.offHi + wSpan.hi <= region.lenLo;
-          const guardedBySpanRel =
-            region.related && unitScale && argVal.offLo === 0 && argVal.offHi === 0 && wSpan.maxMinusLen !== null && wSpan.maxMinusLen <= 0;
-          const guardedByPtrRel =
-            region.related && unitScale && argVal.maxOffMinusLen !== null && wSpan.lo === wSpan.hi && argVal.maxOffMinusLen + wSpan.hi <= 0;
-          if (wSpan.hi > 0 && !guardedByLenLo && !guardedBySpanRel && !guardedByPtrRel) {
+          const wSub = provePtrSubSliceInRegion(
+            state,
+            argVal,
+            candidateBase,
+            region,
+            wSpan.lo,
+            wSpan.hi,
+            wSpan.maxMinusLen,
+          );
+          if (!wSub.ok) {
+            const walked = wSub.walked;
+            if (wSub.kind === "underflow" || wSub.kind === "capacity" || wSub.kind === "unreachable") {
+              return {
+                ok: false,
+                violation: badCall(
+                  "contract-precondition-failed",
+                  insn,
+                  "worker parameter preconditions",
+                  `${label} to ${contract.id}@${contract.version}: spawn arg (${argParam.reg}) span [${String(walked.offLo)}, ${String(walked.offHi + wSpan.hi)}) can exceed region "${logicalBase}" capacity (${String(region.lenHi)}) for worker ${workerLabel}`,
+                  workerTarget,
+                  `${argParam.reg} -> ${wParam.reg} (${wParam.name}): span inside [0, ${String(region.lenHi)})`,
+                  `${argParam.reg}: span [${String(walked.offLo)}, ${String(walked.offHi + wSpan.hi)}) in region "${logicalBase}" (cap ${String(region.lenHi)})`,
+                  `pass a buffer of at least ${String(wSpan.hi)} bytes in ${argParam.reg}`,
+                ),
+              };
+            }
             return {
               ok: false,
               violation: badCall(
@@ -1868,7 +1984,7 @@ function applyContractCall(
                 `${label} to ${contract.id}@${contract.version}: spawn arg (${argParam.reg}) span is not proven inside region "${logicalBase}" length for worker ${workerLabel}`,
                 workerTarget,
                 `${argParam.reg} -> ${wParam.reg} (${wParam.name}): offset + ${String(wSpan.hi)} <= runtime length of "${logicalBase}"`,
-                `${argParam.reg}: off=[${String(argVal.offLo)}, ${String(argVal.offHi)}], span=${String(wSpan.hi)}, region lenLo=${String(region.lenLo)}`,
+                `${argParam.reg}: off=[${String(walked.offLo)}, ${String(walked.offHi)}], span=${String(wSpan.hi)}, region lenLo=${String(region.lenLo)}`,
                 `guard offset + ${String(wSpan.hi)} <= runtime length of "${logicalBase}" before spawning ${workerLabel}`,
               ),
             };
@@ -1882,8 +1998,10 @@ function applyContractCall(
   for (const pair of contract.memory.disjoint_pairs) {
     const regA = pair[0];
     const regB = pair[1];
-    const valA = state.regs[archGprIndex(arch, regA)] as RegVal;
-    const valB = state.regs[archGprIndex(arch, regB)] as RegVal;
+    const resA = resolveCallParamVal(state, regA, arch, isTailCall);
+    const resB = resolveCallParamVal(state, regB, arch, isTailCall);
+    const valA = resA.ok ? resA.val : topVal();
+    const valB = resB.ok ? resB.val : topVal();
     if (!isPtr(valA) || !isPtr(valB)) {
       return {
         ok: false,
@@ -2060,8 +2178,8 @@ function applyContractCall(
       const hasPtrParam = contract.abi.params.some(
         (p) => p.reg === ret.same_as_param && (p.kind === "ptr" || p.kind === "struct_ptr"),
       );
-      const srcIdx = hasPtrParam ? archGprIndex(arch, ret.same_as_param) : -1;
-      next.regs[idx] = srcIdx >= 0 ? (state.regs[srcIdx] as RegVal) : topVal();
+      const resolvedSrc = hasPtrParam ? resolveCallParamVal(state, ret.same_as_param, arch, isTailCall) : null;
+      next.regs[idx] = resolvedSrc !== null && resolvedSrc.ok ? resolvedSrc.val : topVal();
     } else if (ret.kind === "int") {
       // Never clamp a return whose declared maximum exceeds MAX_TRACKED down to MAX_TRACKED:
       // doing so would falsely prove a 64-bit return fits in 32 bits. Only keep an interval
@@ -2075,10 +2193,14 @@ function applyContractCall(
         hi = evalIntLimit(ret.max, calleeProfile);
       }
       let maxMinusLen: number | null = null;
+      let maxParamGprIdx = -1;
       if (ret.max_param !== undefined) {
         const hasIntParam = contract.abi.params.some((p) => p.reg === ret.max_param && p.kind === "int");
-        const pIdx = hasIntParam ? archGprIndex(arch, ret.max_param) : -1;
-        const paramVal = pIdx >= 0 ? (state.regs[pIdx] as RegVal) : topVal();
+        const resolvedP = hasIntParam ? resolveCallParamVal(state, ret.max_param, arch, isTailCall) : null;
+        const paramVal = resolvedP !== null && resolvedP.ok ? resolvedP.val : topVal();
+        if (hasIntParam) {
+          maxParamGprIdx = archGprIndex(arch, ret.max_param);
+        }
         if (isInt(paramVal)) {
           if (paramVal.hi < hi) {
             hi = paramVal.hi;
@@ -2088,6 +2210,14 @@ function applyContractCall(
       }
       if (ret.min >= 0 && ret.min <= hi && hi <= MAX_TRACKED) {
         next.regs[idx] = intVal(ret.min, hi, null, maxMinusLen);
+        if (
+          maxParamGprIdx >= 0 &&
+          maxParamGprIdx !== idx &&
+          (rewritten & (1 << maxParamGprIdx)) === 0 &&
+          isInt(next.regs[maxParamGprIdx] as RegVal)
+        ) {
+          addRegBound(next, idx, maxParamGprIdx, 0);
+        }
       } else {
         next.regs[idx] = topVal();
       }
@@ -2095,7 +2225,7 @@ function applyContractCall(
       // A pointer return names a region, not an offset: the callee may hand back an
       // interior pointer, so the offset stays unknown anywhere inside the region and
       // only the bytes the contract's span guarantees are known readable at it.
-      const span = evalSpan(ret.span_bytes, state, arch);
+      const span = evalSpan(ret.span_bytes, state, arch, isTailCall);
       // Resolve the returned region against every argument this call passes into that
       // region. Keep every distinct candidate base on the returned pointer so later memory
       // accesses, call preconditions, disjointness checks, and return postconditions check
@@ -2107,7 +2237,7 @@ function applyContractCall(
       // `"rodata"` and a writable caller region such as `"scratch"`. Always include a
       // dedicated read-only static region for `"rodata"` returns so argument provenance
       // can never make a returned read-only constant appear writable.
-      const sources = pointerReturnSources(state, contract, ret.region, arch);
+      const sources = pointerReturnSources(state, contract, ret.region, arch, isTailCall);
       let retBase: string | null = null;
       let retBases: string[] | undefined = undefined;
       let retRelated = false;
@@ -2144,7 +2274,7 @@ function applyContractCall(
         }
       }
       let syntheticCapExceeded = false;
-      if (isStaticRoReturn && span !== null && span.lo >= 0 && !ret.nullable) {
+      if (isStaticRoReturn && span !== null && span.lo >= 0) {
         // Dedupe synthetic static read-only regions by proven byte length rather than per call
         // site so repeated `rodata`-returning calls do not grow `state.regions` quadratically
         // across flow states. Unreferenced / excess regions are pruned and capped at 16.
@@ -2200,7 +2330,6 @@ function applyContractCall(
         !syntheticCapExceeded &&
         retBase !== null &&
         validBounds &&
-        !ret.nullable &&
         span !== null &&
         span.lo >= 0 &&
         span.lo <= lenHi
@@ -2234,7 +2363,7 @@ function applyContractCall(
   return {
     ok: true,
     state: normalizeState(next),
-    calleeStackBytes: (isTailCall ? 0 : 8) + contract.abi.stack_bytes,
+    calleeStackBytes: (isTailCall ? 0 : arch.callReturnPushBytes) + contract.abi.stack_bytes,
   };
 }
 
@@ -2345,6 +2474,7 @@ function pointerReturnSources(
   contract: RoutineContract,
   label: string,
   arch: ArchDescriptor = DEFAULT_ARCH,
+  isTailCall: boolean = false,
 ): { base: string; lenLo: number; lenHi: number; related: boolean; scale: number; bias: number; baseAlign: number }[] {
   const out: { base: string; lenLo: number; lenHi: number; related: boolean; scale: number; bias: number; baseAlign: number }[] = [];
   for (const param of contract.abi.params) {
@@ -2354,11 +2484,11 @@ function pointerReturnSources(
     if ((param.regions as readonly string[]).indexOf(label) < 0) {
       continue;
     }
-    const idx = archGprIndex(arch, param.reg);
-    if (idx < 0) {
+    const resolved = resolveCallParamVal(state, param.reg, arch, isTailCall);
+    if (!resolved.ok) {
       continue;
     }
-    const arg = state.regs[idx] as RegVal;
+    const arg = resolved.val;
     if (!isPtr(arg)) {
       continue;
     }

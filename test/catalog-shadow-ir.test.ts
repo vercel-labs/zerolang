@@ -180,7 +180,7 @@ test("step7 catalog shadow mode negative: manifest tamper, digest mismatch, exte
     // 3. Resealed external `call` injection -> must reach opcode policy (`external-call-not-allowed`)
     const d2 = join(tmp, "external-call");
     copyCatalogBundle(join(ROOT, "catalog/core/strlen@0.0.0/x86_64"), d2);
-    resealBundleCode(d2, "e8 00 00 00 00 c3\n");
+    resealBundleCode(d2, "e8 10 00 00 00 c3\n");
     const r2 = verifyCatalogBundleShadow(d2);
     assert.equal(r2.oldResult.ok, false);
     assert.equal(r2.irResult.ok, false);

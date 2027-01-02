@@ -906,6 +906,15 @@ export const X64_DOITM_V2_EXTENSIONS: readonly X64V2LatencyRow[] = [
   { opClass: "adx", opName: "adcx", countForm: "any", doitmV2: "fixed_all" },
   { opClass: "adx", opName: "adox", countForm: "any", doitmV2: "fixed_all" },
 
+  // Memory fences (no data operands) and rotate-through-carry (`rcl`/`rcr` are non-DOIT -> variable)
+  { opClass: "barrier", opName: "lfence", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "barrier", opName: "sfence", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "barrier", opName: "mfence", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "rotate", opName: "rcl", countForm: "imm", doitmV2: "variable" },
+  { opClass: "rotate", opName: "rcr", countForm: "imm", doitmV2: "variable" },
+  { opClass: "rotate", opName: "rcl", countForm: "reg", doitmV2: "variable" },
+  { opClass: "rotate", opName: "rcr", countForm: "reg", doitmV2: "variable" },
+
   // BMI2: MULX/RORX/SHRX are in Intel ID 768547; SARX/PDEP/PEXT are NOT in Intel ID 768547.
   { opClass: "bmi", opName: "mulx", countForm: "any", doitmV2: "fixed_all" },
   { opClass: "bmi", opName: "rorx", countForm: "any", doitmV2: "fixed_all" },
@@ -1230,7 +1239,7 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
 
   if (
     cls === "mov" || cls === "movzx" || cls === "movsx" || cls === "lea" ||
-    cls === "push" || cls === "pop" || cls === "nop" || cls === "pause" || cls === "cet_endbr" ||
+    cls === "push" || cls === "pop" || cls === "nop" || cls === "pause" || cls === "barrier" || cls === "cet_endbr" ||
     cls === "xchg" || cls === "cdq" || cls === "jmp" || cls === "ret" ||
     cls === "bswap" || cls === "crypto" || cls === "crc32" ||
     cls === "sse_mov" || cls === "sse_bitwise" || cls === "sse_arith" ||
@@ -1294,6 +1303,42 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
     if (cnt === 0) return FLAGS_NONE;
     if (cnt === 1) return FLAGS_ROTATE_1;
     return FLAGS_ROTATE_GT1;
+  }
+
+  if (op === "rcl" || op === "rcr") {
+    if (insn.shiftCountKind === "one") {
+      return {
+        readMask: FLAG_BIT_CF,
+        definedMask: FLAG_BIT_CF | FLAG_BIT_OF,
+        undefinedMask: 0,
+        preservedMask: FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_PF | FLAG_BIT_AF,
+      };
+    }
+    if (insn.shiftCountKind === "reg" || insn.immediate === null) {
+      return {
+        readMask: FLAG_BIT_CF,
+        definedMask: 0,
+        undefinedMask: FLAG_BIT_ALL,
+        preservedMask: 0,
+      };
+    }
+    const mask = insn.opWidth === 64 ? 63 : 31;
+    const masked = insn.immediate & mask;
+    if (masked === 0) return FLAGS_NONE;
+    if (masked === 1) {
+      return {
+        readMask: FLAG_BIT_CF,
+        definedMask: FLAG_BIT_CF | FLAG_BIT_OF,
+        undefinedMask: 0,
+        preservedMask: FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_PF | FLAG_BIT_AF,
+      };
+    }
+    return {
+      readMask: FLAG_BIT_CF,
+      definedMask: FLAG_BIT_CF,
+      undefinedMask: FLAG_BIT_OF,
+      preservedMask: FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_PF | FLAG_BIT_AF,
+    };
   }
 
   if (op === "imul" || op === "mul") return FLAGS_MUL;

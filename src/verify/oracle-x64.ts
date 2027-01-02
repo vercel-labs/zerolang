@@ -307,7 +307,7 @@ const NOT_IN_LONG_MODE: Map<number, string> = notInLongMode();
 const GROUP1_NAMES: readonly string[] = ["add", "or", "adc", "sbb", "and", "sub", "xor", "cmp"];
 
 /** The group-2 shift mnemonics, by the ModRM /reg field. */
-const GROUP2_NAMES: readonly string[] = ["rol", "ror", "", "", "shl", "shr", "", "sar"];
+const GROUP2_NAMES: readonly string[] = ["rol", "ror", "rcl", "rcr", "shl", "shr", "", "sar"];
 
 /** The group-3 mnemonics, by the ModRM /reg field. */
 const GROUP3_NAMES: readonly string[] = ["", "", "", "", "mul", "imul", "div", "idiv"];
@@ -1052,6 +1052,8 @@ const VECTOR_FORMS_O: readonly VecFormO[] = [
   { map: 3, opcode: 0x44, pp: 1, w: -1, mnemonic: "vpclmulqdq", layout: "vvec3imm", encoding: "vex", ll: 1 },
   { map: 2, opcode: 0xf2, pp: 0, w: -1, mnemonic: "andn", layout: "vbmi_andn", encoding: "vex", ll: 1 },
   { map: 2, opcode: 0xf5, pp: 0, w: -1, mnemonic: "bzhi", layout: "vbmi", encoding: "vex", ll: 1 },
+  { map: 2, opcode: 0xf5, pp: 2, w: -1, mnemonic: "pext", layout: "vbmi_andn", encoding: "vex", ll: 1 },
+  { map: 2, opcode: 0xf5, pp: 3, w: -1, mnemonic: "pdep", layout: "vbmi_andn", encoding: "vex", ll: 1 },
   { map: 2, opcode: 0xf7, pp: 0, w: -1, mnemonic: "bextr", layout: "vbmi", encoding: "vex", ll: 1 },
   { map: 2, opcode: 0xf7, pp: 1, w: -1, mnemonic: "shlx", layout: "vbmi", encoding: "vex", ll: 1 },
   { map: 2, opcode: 0xf7, pp: 2, w: -1, mnemonic: "sarx", layout: "vbmi", encoding: "vex", ll: 1 },
@@ -1543,6 +1545,26 @@ function decodeThreeByteOracle(cur: Cursor, offset: number, rex: Rex): InsnOrFai
     if (eff.ok === false) return eff;
     const reg = nameOf((((cur.bytes[at3 + 1] as number) >> 3) & 7) | (rex.r ? 8 : 0), dstBytes, rex.present);
     return finish(cur, offset, "crc32", reg + "," + eff.value.text);
+  }
+  if (op3 === 0xf6 && !rex.f2 && ((rex.op16 && !rex.f3) || (rex.f3 && !rex.op16))) {
+    const adxShape: OraclePrefixShape = {
+      modrm: true,
+      regIsReg: true,
+      opcodeReg: false,
+      canWiden: true,
+      byteReg: false,
+      byteRm: false,
+      byteOpcodeReg: false,
+      allow66Override: false,
+    };
+    const adxRex: Rex = { ...rex, op16: false };
+    const pfxErr = validateScalar66AndRex(cur.bytes, offset, at3, at3 + 1, adxRex, adxShape, false);
+    if (pfxErr !== null) return fail(cur, offset, pfxErr);
+    const gprBytes = rex.w ? 8 : 4;
+    const eff = effective(cur, rex, gprBytes);
+    if (eff.ok === false) return eff;
+    const reg = nameOf((((cur.bytes[at3 + 1] as number) >> 3) & 7) | (rex.r ? 8 : 0), gprBytes, rex.present);
+    return finish(cur, offset, rex.op16 ? "adcx" : "adox", reg + "," + eff.value.text);
   }
   if (rex.op16 && !rex.f2 && !rex.f3 && !rex.w) {
     let entry: SseEntry | null = null;
@@ -2442,6 +2464,9 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
     if (rex.lock) {
       return fail(cur, offset, "lock prefix is not allowed on f3 0f forms");
     }
+    if (op2 === 0x38) {
+      return decodeThreeByteOracle(cur, offset, rex);
+    }
     if (op2 === 0x1e) {
       if (rex.op16 || rex.present || rex.lock) {
         return fail(cur, offset, "endbr64 is encoded as f3 0f 1e fa only");
@@ -2530,6 +2555,20 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
   }
   if (op2 === 0xa2) {
     return finish(cur, offset, "cpuid", "");
+  }
+  if (op2 === 0xae) {
+    if (rex.op16 || rex.f2 || rex.f3 || rex.present || rex.lock) {
+      return fail(cur, offset, "memory fence takes no prefix");
+    }
+    if (!need(cur, 1)) return fail(cur, cur.pos, "truncated fence encoding");
+    const modrm = cur.bytes[cur.pos] as number;
+    let fenceName = "";
+    if (modrm === 0xe8) fenceName = "lfence";
+    else if (modrm === 0xf0) fenceName = "mfence";
+    else if (modrm === 0xf8) fenceName = "sfence";
+    else return fail(cur, offset, "two-byte opcode 0f ae " + modrm.toString(16) + " is not a form this decoder knows");
+    cur.pos += 1;
+    return finish(cur, offset, fenceName, "");
   }
   if (op2 === 0x01) {
     if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
@@ -2732,7 +2771,7 @@ function twoByteScalarPrefixShape(op2: number, f3: boolean): OraclePrefixShape |
     }
     return null;
   }
-  if (op2 === 0x05 || op2 === 0x01 || op2 === 0xa2 || (op2 >= 0x80 && op2 <= 0x8f)) {
+  if (op2 === 0x05 || op2 === 0x01 || op2 === 0xa2 || op2 === 0xae || (op2 >= 0x80 && op2 <= 0x8f)) {
     return { modrm: false, regIsReg: false, opcodeReg: false, canWiden: false, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: false };
   }
   if (op2 === 0x1f) {
