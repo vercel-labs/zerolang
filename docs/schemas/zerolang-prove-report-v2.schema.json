@@ -653,7 +653,7 @@
         "entry_abi_granted": { "type": "boolean" },
         "ptr_align": {
           "type": "integer",
-          "enum": [1, 2, 4, 8]
+          "enum": [1, 2, 4, 8, 16]
         },
         "host_memory_model_unverified": { "const": true },
         "assumed_callees": {

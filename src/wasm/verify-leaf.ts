@@ -81,6 +81,7 @@ import {
   cloneAbs,
   cloneRelState,
   cmpStillFresh,
+  copyMaxMinusLenByBuf,
   evalI32Add,
   evalI32And,
   evalI32DivS,
@@ -116,10 +117,14 @@ import {
   evalSimdI32Range,
   gcd16,
   getDiffUpper,
+  getLenBufIds,
+  getMaxMinusLenForBuf,
   getSumUpper,
+  hasAnyMaxMinusLen,
   isDivS32NonTrapping,
   isDivS64NonTrapping,
   isDivU32NonTrapping,
+  isEntryLenParamForBuf,
   isDivU64NonTrapping,
   isSumFactFresh,
   joinAbs,
@@ -152,6 +157,7 @@ import {
   tnumFromAlign32,
   tnumFromAlign64,
   withAlign,
+  withMaxMinusLenByBuf,
   type AbsVal,
   type AlignFact,
   type AlignGuardMeta,
@@ -415,9 +421,11 @@ export type WasmMemoryAccessKind =
   | "atomic_rmw"
   | "atomic_wait_notify";
 
+export const MAX_WASM_ENTRY_BUFFERS = 16;
+
 export type WasmLeafAssumptions = {
   entryAbiGranted: boolean;
-  ptrAlign: 1 | 2 | 4 | 8;
+  ptrAlign: AlignMod;
   workerOnly: boolean;
   patchMode?: boolean;
   allowedImports?: readonly string[];
@@ -426,9 +434,34 @@ export type WasmLeafAssumptions = {
   structBounds?: WasmStructBoundAssumption;
 };
 
+export type WasmEntryBufferPrecondition = {
+  ptrParam: number;
+  lenParam: number;
+  maxLen: number;
+  ptrAlign: AlignMod;
+  ptrRegion?: string;
+};
+
 export type WasmEntryAbiPrecondition =
   | { kind: "none" }
-  | { kind: "ptr_len"; ptrParam: number; lenParam: number; maxLen: number; ptrAlign: 1 | 2 | 4 | 8 };
+  | {
+      kind: "ptr_len";
+      ptrParam: number;
+      lenParam: number;
+      maxLen: number;
+      ptrAlign: AlignMod;
+      ptrRegion?: string;
+    }
+  | {
+      kind: "multi_ptr_len";
+      buffers: readonly WasmEntryBufferPrecondition[];
+      disjointPairs?: readonly (readonly [number, number])[];
+    };
+
+export type WasmEntryPreconditionByExport = {
+  readonly exportName: string;
+  readonly precondition: WasmEntryAbiPrecondition;
+};
 
 export type WasmImmutableTable = {
   tableIndex: number;
@@ -1838,6 +1871,9 @@ function checkMemoryAccess(
   subRegionMemBytes: number = memBytes,
   memIdx: number = 0,
   allowReadOnlyMem1: boolean = false,
+  lenLoByBuf: readonly number[] | null = null,
+  maxLenByBuf: readonly number[] | null = null,
+  ptrRegionByBuf: readonly (WasmMemorySubRegion | null)[] | null = null,
 ): Failure | null {
   if (addr.kind === "ref") {
     return {
@@ -1980,15 +2016,30 @@ function checkMemoryAccess(
         invariant: "memory-bounds",
       };
     }
+    const bufId = addr.bufId ?? 0;
+    const effLenLo = lenLoByBuf !== null ? (lenLoByBuf[bufId] ?? 0) : lenLo;
+    const effMaxLen = maxLenByBuf !== null ? (maxLenByBuf[bufId] ?? maxInputBytes) : maxInputBytes;
+    const bufRegion = ptrRegionByBuf !== null ? (ptrRegionByBuf[bufId] ?? null) : null;
     const withinByRel = addr.maxMinusLen !== null && addr.maxMinusLen <= -(effectiveOffset + width);
-    const withinByLenLo = lenLo >= effectiveOffset + width && addr.hi <= lenLo - effectiveOffset - width;
+    const withinByLenLo = effLenLo >= effectiveOffset + width && addr.hi <= effLenLo - effectiveOffset - width;
     if (withinByRel || withinByLenLo) {
       if (
         effectiveOffset <= maxAddrBound - width &&
         addr.hi <= maxAddrBound - width - effectiveOffset &&
-        maxInputBytes <= memBytes
+        effMaxLen <= memBytes
       ) {
         if (subRegions.length > 0) {
+          if (bufRegion !== null) {
+            return checkSubRegionRange(
+              bufRegion.base,
+              bufRegion.base + bufRegion.size,
+              accessKind,
+              subRegions,
+              insn,
+              memIdx,
+              allowReadOnlyMem1,
+            );
+          }
           // An unpinned `(ptr, len)` parameter can start anywhere in `[0, subRegionMemBytes)`, so it is
           // only contained in a declared sub-region when one sub-region covers all of `[0, subRegionMemBytes)`.
           return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn, memIdx, allowReadOnlyMem1);
@@ -2050,6 +2101,9 @@ function checkBulkMemoryRange(
   subRegionMemBytes: number = memBytes,
   memIdx: number = 0,
   allowReadOnlyMem1: boolean = false,
+  lenLoByBuf: readonly number[] | null = null,
+  maxLenByBuf: readonly number[] | null = null,
+  ptrRegionByBuf: readonly (WasmMemorySubRegion | null)[] | null = null,
 ): Failure | null {
   if (base.kind === "ref" || count.kind === "ref") {
     return {
@@ -2135,11 +2189,28 @@ function checkBulkMemoryRange(
         invariant: "memory-bounds",
       };
     }
-    if (base.lo === 0 && base.hi === 0 && count.maxMinusLen !== null && count.maxMinusLen <= 0 && maxInputBytes <= memBytes) {
-      if (subRegions.length > 0) {
-        return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn, memIdx, allowReadOnlyMem1);
+    const bufId = base.bufId ?? 0;
+    const effLenLo = lenLoByBuf !== null ? (lenLoByBuf[bufId] ?? 0) : 0;
+    const effMaxLen = maxLenByBuf !== null ? (maxLenByBuf[bufId] ?? maxInputBytes) : maxInputBytes;
+    const bufRegion = ptrRegionByBuf !== null ? (ptrRegionByBuf[bufId] ?? null) : null;
+    const checkPtrSubRegion = (): Failure | null => {
+      if (subRegions.length === 0) return null;
+      if (bufRegion !== null) {
+        return checkSubRegionRange(
+          bufRegion.base,
+          bufRegion.base + bufRegion.size,
+          accessKind,
+          subRegions,
+          insn,
+          memIdx,
+          allowReadOnlyMem1,
+        );
       }
-      return null;
+      return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn, memIdx, allowReadOnlyMem1);
+    };
+    const countRel = getMaxMinusLenForBuf(count, bufId);
+    if (base.lo === 0 && base.hi === 0 && countRel !== null && countRel <= 0 && effMaxLen <= memBytes) {
+      return checkPtrSubRegion();
     }
     if (
       base.ptrOffMeta !== undefined &&
@@ -2149,23 +2220,29 @@ function checkBulkMemoryRange(
       base.ptrOffMeta.offLocal === count.subFromLenMeta.subLocal &&
       base.ptrOffMeta.offVer === count.subFromLenMeta.subVer &&
       base.ptrOffMeta.offConst <= count.subFromLenMeta.subOffset &&
-      maxInputBytes <= memBytes
+      (count.subFromLenMeta.lenBufIds !== undefined
+        ? count.subFromLenMeta.lenBufIds.indexOf(bufId) >= 0
+        : bufId === 0) &&
+      effMaxLen <= memBytes
     ) {
-      if (subRegions.length > 0) {
-        return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn);
-      }
-      return null;
+      return checkPtrSubRegion();
     }
     if (
       base.maxMinusLen !== null &&
       base.maxMinusLen + count.hi <= 0 &&
       count.hi <= maxAddrBound - base.hi &&
-      maxInputBytes <= memBytes
+      effMaxLen <= memBytes
     ) {
-      if (subRegions.length > 0) {
-        return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn, memIdx, allowReadOnlyMem1);
-      }
-      return null;
+      return checkPtrSubRegion();
+    }
+    if (
+      effLenLo > 0 &&
+      count.hi <= effLenLo &&
+      base.hi <= effLenLo - count.hi &&
+      count.hi <= maxAddrBound - base.hi &&
+      effMaxLen <= memBytes
+    ) {
+      return checkPtrSubRegion();
     }
     return {
       code: "memory-out-of-bounds",
@@ -2584,6 +2661,8 @@ function guardCertifiesLocal(
   entryLocals: readonly AbsVal[] | null,
   isTopExitGuard: boolean,
   insn: WasmInsn,
+  lenLocalByBuf: readonly number[] | null = null,
+  maxLenByBuf: readonly number[] | null = null,
 ): { ok: true; boundMax: number | null } | { ok: false; wrapFailure: Failure | null } {
   const is64 = vWidth === 64;
   const ev = entryLocals !== null ? entryLocals[v] : undefined;
@@ -2672,6 +2751,7 @@ function guardCertifiesLocal(
   let normOp = op;
   const boundConst = vOnLhs ? guardCmp.rhsConst : guardCmp.lhsConst;
   const boundIsLen = vOnLhs ? guardCmp.rhsIsLen : guardCmp.lhsIsLen;
+  const boundLenBufIds = vOnLhs ? guardCmp.rhsLenBufIds : guardCmp.lhsLenBufIds;
   const boundLocal = vOnLhs ? guardCmp.rhsLocal : guardCmp.lhsLocal;
   const boundOffset = vOnLhs ? guardCmp.rhsOffset : guardCmp.lhsOffset;
   const vOffset = vOnLhs ? guardCmp.lhsOffset : guardCmp.rhsOffset;
@@ -2768,16 +2848,27 @@ function guardCertifiesLocal(
     return { ok: false, wrapFailure: null };
   }
 
-  let boundMaxKnown: number | null =
-    boundConst !== null
-      ? boundConst
-      : boundIsLen
-        ? maxInputBytes + boundOffset
-        : null;
+  const effBoundLenBufIds: readonly number[] =
+    boundLenBufIds !== undefined && boundLenBufIds.length > 0 ? boundLenBufIds : [0];
+  let boundMaxKnown: number | null = boundConst !== null ? boundConst : null;
+  if (boundMaxKnown === null && boundIsLen) {
+    for (let bi = 0; bi < effBoundLenBufIds.length; bi++) {
+      const bid = effBoundLenBufIds[bi] as number;
+      const bMax = maxLenByBuf !== null && maxLenByBuf[bid] !== undefined ? (maxLenByBuf[bid] as number) : maxInputBytes;
+      const cand = bMax + boundOffset;
+      if (boundMaxKnown === null || cand < boundMaxKnown) boundMaxKnown = cand;
+    }
+  }
   let boundMinKnown: number | null = boundConst !== null ? boundConst : null;
   if (boundMinKnown === null && boundIsLen) {
-    const lv = entryLocals !== null && lenLocalIdx >= 0 ? entryLocals[lenLocalIdx] : undefined;
-    boundMinKnown = (lv !== undefined && lv.kind === "len" ? lv.lo : 0) + boundOffset;
+    let bestLo = 0;
+    for (let bi = 0; bi < effBoundLenBufIds.length; bi++) {
+      const bid = effBoundLenBufIds[bi] as number;
+      const ll = lenLocalByBuf !== null ? (lenLocalByBuf[bid] ?? -1) : (bid === 0 ? lenLocalIdx : -1);
+      const lv = entryLocals !== null && ll >= 0 ? entryLocals[ll] : undefined;
+      if (isEntryLenParamForBuf(lv, ll, bid) && lv!.lo > bestLo) bestLo = lv!.lo;
+    }
+    boundMinKnown = bestLo + boundOffset;
   }
   if (boundLocal >= 0 && entryLocals !== null) {
     const bv = entryLocals[boundLocal];
@@ -2797,8 +2888,13 @@ function guardCertifiesLocal(
   const startAtMostLimit64 = (strict: boolean): boolean => {
     const slack = strict ? 1 : 0;
     if (boundMinKnown !== null && ev!.hi + slack <= boundMinKnown) return true;
-    if (boundIsLen && ev!.maxMinusLen !== null && ev!.maxMinusLen + slack <= boundOffset) return true;
-    if (!strict && boundIsLen && ev!.hi === 0 && boundOffset >= 0) return true;
+    if (boundIsLen) {
+      for (let bi = 0; bi < effBoundLenBufIds.length; bi++) {
+        const rel = getMaxMinusLenForBuf(ev!, effBoundLenBufIds[bi] as number);
+        if (rel !== null && rel + slack <= boundOffset) return true;
+      }
+      if (!strict && ev!.hi === 0 && boundOffset >= 0) return true;
+    }
     return false;
   };
 
@@ -3272,6 +3368,8 @@ function certifyWasmLoops(
   waiverChecker: WasmWaiverChecker | null = null,
   waivedOut: WasmWaivedSite[] | null = null,
   workBudget: { remaining: number } | null = null,
+  lenLocalByBuf: readonly number[] | null = null,
+  maxLenByBuf: readonly number[] | null = null,
 ): Failure | null {
   const makeBudgetFailure = (insn: WasmInsn): Failure => ({
     code: "wasm-verify-budget",
@@ -3693,6 +3791,8 @@ function certifyWasmLoops(
           entrySnap,
           isTop,
           refInsn,
+          lenLocalByBuf,
+          maxLenByBuf,
         );
 
       const checkDisjForSameLocal = (
@@ -4262,10 +4362,19 @@ function verifyFunctionBody(
   const memAddrWidth: 32 | 64 = isMemory64 ? 64 : 32;
   const mem0MinBytes = memories.length > 0 ? memories[0]!.minBytes : 0;
   const ptrMaxMemBytes = memories.length > 0 ? maxPossibleMemBytes(memories[0]!, allowMemoryGrow) : -1;
-  const effectiveMaxInputBytes =
-    entryPrecondition !== null && entryPrecondition.kind === "ptr_len"
-      ? entryPrecondition.maxLen
-      : profile.maxInputBytes;
+  let effectiveMaxInputBytes = profile.maxInputBytes;
+  if (entryPrecondition !== null) {
+    if (entryPrecondition.kind === "ptr_len") {
+      effectiveMaxInputBytes = entryPrecondition.maxLen;
+    } else if (entryPrecondition.kind === "multi_ptr_len") {
+      let maxB = 0;
+      for (let bi = 0; bi < entryPrecondition.buffers.length; bi++) {
+        const ml = entryPrecondition.buffers[bi]!.maxLen;
+        if (ml > maxB) maxB = ml;
+      }
+      effectiveMaxInputBytes = maxB;
+    }
+  }
   const rawMaxLoopUpperBound64 = Math.max(U32_MAX, effectiveMaxInputBytes, mem0MinBytes);
   const maxLoopUpperBound64 =
     rawMaxLoopUpperBound64 > SAFE_U64_MAX - MAX_STEP_MAGNITUDE
@@ -4430,35 +4539,81 @@ function verifyFunctionBody(
     }
   }
 
-  let ptrParamIdx = -1;
-  let lenLocalIdx = -1;
-  let effectivePtrAlign: AlignMod = ptrAlign;
+  const entryBuffers: WasmEntryBufferPrecondition[] = [];
+  const ptrBufByParam = new Map<number, number>();
+  const lenBufIdsByParam = new Map<number, number[]>();
+  const maxLenByLenLocal = new Map<number, number>();
+  const lenLocalByBuf: number[] = [];
+  const maxLenByBuf: number[] = [];
+  const ptrRegionByBuf: (WasmMemorySubRegion | null)[] = [];
+
   if (entryPrecondition !== null) {
+    let rawBuffers: readonly WasmEntryBufferPrecondition[];
     if (entryPrecondition.kind === "ptr_len") {
+      const oneBuf: WasmEntryBufferPrecondition = {
+        ptrParam: entryPrecondition.ptrParam,
+        lenParam: entryPrecondition.lenParam,
+        maxLen: entryPrecondition.maxLen,
+        ptrAlign: entryPrecondition.ptrAlign,
+      };
+      if (entryPrecondition.ptrRegion !== undefined) oneBuf.ptrRegion = entryPrecondition.ptrRegion;
+      rawBuffers = [oneBuf];
+    } else if (entryPrecondition.kind === "multi_ptr_len") {
+      rawBuffers = entryPrecondition.buffers;
+    } else {
+      rawBuffers = [];
+    }
+    if (entryPrecondition.kind === "multi_ptr_len" && (rawBuffers.length === 0 || rawBuffers.length > MAX_WASM_ENTRY_BUFFERS)) {
+      return {
+        ok: false,
+        failure: {
+          code: "contract-violation",
+          message: `multi_ptr_len entry_preconditions requires 1..${String(MAX_WASM_ENTRY_BUFFERS)} buffers`,
+          offset: 0,
+          bytesHex: null,
+          invariant: "allowlist",
+        },
+      };
+    }
+    for (let bi = 0; bi < rawBuffers.length; bi++) {
+      const buf = rawBuffers[bi]!;
       if (
-        entryPrecondition.ptrParam < 0 ||
-        entryPrecondition.ptrParam >= sig.params.length ||
-        entryPrecondition.lenParam < 0 ||
-        entryPrecondition.lenParam >= sig.params.length ||
-        entryPrecondition.ptrParam === entryPrecondition.lenParam ||
-        sig.params[entryPrecondition.ptrParam] !== abiParamType ||
-        sig.params[entryPrecondition.lenParam] !== abiParamType ||
-        entryPrecondition.maxLen < 0 ||
-        entryPrecondition.maxLen > profile.maxInputBytes ||
-        entryPrecondition.maxLen > mem0MinBytes
+        buf.ptrParam < 0 ||
+        buf.ptrParam >= sig.params.length ||
+        buf.lenParam < 0 ||
+        buf.lenParam >= sig.params.length ||
+        buf.ptrParam === buf.lenParam ||
+        sig.params[buf.ptrParam] !== abiParamType ||
+        sig.params[buf.lenParam] !== abiParamType ||
+        buf.maxLen < 0 ||
+        buf.maxLen > profile.maxInputBytes ||
+        buf.maxLen > mem0MinBytes ||
+        (buf.ptrAlign !== 1 && buf.ptrAlign !== 2 && buf.ptrAlign !== 4 && buf.ptrAlign !== 8 && buf.ptrAlign !== 16)
       ) {
         return {
           ok: false,
           failure: {
             code: "contract-violation",
-            message: "declared entry_preconditions do not match function parameter types, profile cap, or memory 0 bounds",
+            message: "declared entry_preconditions do not match function parameter types, alignment, profile cap, or memory 0 bounds",
             offset: 0,
             bytesHex: null,
             invariant: "allowlist",
           },
         };
       }
-      if (paramStructMap.has(entryPrecondition.ptrParam) || paramStructMap.has(entryPrecondition.lenParam)) {
+      if (ptrBufByParam.has(buf.ptrParam)) {
+        return {
+          ok: false,
+          failure: {
+            code: "contract-violation",
+            message: `duplicate ptr_param ${String(buf.ptrParam)} in entry_preconditions`,
+            offset: 0,
+            bytesHex: null,
+            invariant: "allowlist",
+          },
+        };
+      }
+      if (paramStructMap.has(buf.ptrParam) || paramStructMap.has(buf.lenParam)) {
         return {
           ok: false,
           failure: {
@@ -4470,9 +4625,90 @@ function verifyFunctionBody(
           },
         };
       }
-      ptrParamIdx = entryPrecondition.ptrParam;
-      lenLocalIdx = entryPrecondition.lenParam;
-      effectivePtrAlign = entryPrecondition.ptrAlign;
+      let boundRegion: WasmMemorySubRegion | null = null;
+      if (buf.ptrRegion !== undefined) {
+        for (let ri = 0; ri < subRegions.length; ri++) {
+          const r = subRegions[ri]!;
+          if ((r.memIdx ?? 0) === 0 && r.name === buf.ptrRegion) {
+            boundRegion = r;
+            break;
+          }
+        }
+        if (boundRegion === null) {
+          return {
+            ok: false,
+            failure: {
+              code: "invalid-memory-region",
+              message: `entry_preconditions ptr_region "${buf.ptrRegion}" does not match any declared memory-0 linear-memory sub-region`,
+              offset: 0,
+              bytesHex: null,
+              invariant: "memory-regions",
+            },
+          };
+        }
+        if (buf.maxLen > boundRegion.size) {
+          return {
+            ok: false,
+            failure: {
+              code: "invalid-memory-region",
+              message: `entry_preconditions max_len (${String(buf.maxLen)}) exceeds bound ptr_region "${buf.ptrRegion}" size (${String(boundRegion.size)})`,
+              offset: 0,
+              bytesHex: null,
+              invariant: "memory-regions",
+            },
+          };
+        }
+      }
+      entryBuffers.push(buf);
+      ptrBufByParam.set(buf.ptrParam, bi);
+      lenLocalByBuf.push(buf.lenParam);
+      maxLenByBuf.push(buf.maxLen);
+      ptrRegionByBuf.push(boundRegion);
+      let list = lenBufIdsByParam.get(buf.lenParam);
+      if (list === undefined) {
+        list = [];
+        lenBufIdsByParam.set(buf.lenParam, list);
+      }
+      list.push(bi);
+      const prevMax = maxLenByLenLocal.get(buf.lenParam);
+      if (prevMax === undefined || buf.maxLen < prevMax) {
+        maxLenByLenLocal.set(buf.lenParam, buf.maxLen);
+      }
+    }
+    // Fail closed if any len_param collides with any buffer's ptr_param.
+    for (const lp of lenBufIdsByParam.keys()) {
+      if (ptrBufByParam.has(lp)) {
+        return {
+          ok: false,
+          failure: {
+            code: "contract-violation",
+            message: `parameter ${String(lp)} cannot be both ptr_param and len_param in entry_preconditions`,
+            offset: 0,
+            bytesHex: null,
+            invariant: "allowlist",
+          },
+        };
+      }
+    }
+    // Validate disjoint_pairs against declared ptr_param entries.
+    if (entryPrecondition.kind === "multi_ptr_len" && entryPrecondition.disjointPairs !== undefined) {
+      for (let pi = 0; pi < entryPrecondition.disjointPairs.length; pi++) {
+        const pair = entryPrecondition.disjointPairs[pi]!;
+        const a = pair[0];
+        const b = pair[1];
+        if (a === b || !ptrBufByParam.has(a) || !ptrBufByParam.has(b)) {
+          return {
+            ok: false,
+            failure: {
+              code: "contract-violation",
+              message: `disjoint_pairs[${String(pi)}] must reference two distinct declared ptr_param indices`,
+              offset: 0,
+              bytesHex: null,
+              invariant: "allowlist",
+            },
+          };
+        }
+      }
     }
   } else if (structBounds === null) {
     const isPtrLenAbi =
@@ -4481,10 +4717,18 @@ function verifyFunctionBody(
       sig.params[0] === abiParamType &&
       sig.params[1] === abiParamType;
     if (isPtrLenAbi) {
-      ptrParamIdx = 0;
-      lenLocalIdx = 1;
+      entryBuffers.push({ ptrParam: 0, lenParam: 1, maxLen: effectiveMaxInputBytes, ptrAlign });
+      ptrBufByParam.set(0, 0);
+      lenLocalByBuf.push(1);
+      maxLenByBuf.push(effectiveMaxInputBytes);
+      ptrRegionByBuf.push(null);
+      lenBufIdsByParam.set(1, [0]);
+      maxLenByLenLocal.set(1, effectiveMaxInputBytes);
     }
   }
+
+  const lenLocalIdx = lenLocalByBuf.length > 0 ? (lenLocalByBuf[0] as number) : -1;
+  const effectivePtrAlign: AlignMod = entryBuffers.length > 0 ? entryBuffers[0]!.ptrAlign : ptrAlign;
 
   const initLocals = (): AbsVal[] => {
     const arr: AbsVal[] = [];
@@ -4492,6 +4736,8 @@ function verifyFunctionBody(
       const lt = localTypes[i] as number;
       if (i < sig.params.length) {
         const boundStruct = paramStructMap.get(i);
+        const ptrBufId = ptrBufByParam.get(i);
+        const lenBufIds = lenBufIdsByParam.get(i);
         if (boundStruct !== undefined) {
           arr.push(
             makeStructPtr(
@@ -4506,10 +4752,12 @@ function verifyFunctionBody(
               effectivePtrAlign,
             ),
           );
-        } else if (i === ptrParamIdx) {
-          arr.push(makePtr(0, 0, lenLocalIdx >= 0 ? 0 : null, i, 0, memAddrWidth, effectivePtrAlign));
-        } else if (i === lenLocalIdx) {
-          arr.push(makeLen(0, effectiveMaxInputBytes, i, 0, memAddrWidth));
+        } else if (ptrBufId !== undefined) {
+          const bSpec = entryBuffers[ptrBufId]!;
+          arr.push(makePtr(0, 0, bSpec.lenParam >= 0 ? 0 : null, i, 0, memAddrWidth, bSpec.ptrAlign, undefined, undefined, ptrBufId));
+        } else if (lenBufIds !== undefined) {
+          const maxL = maxLenByLenLocal.get(i) ?? effectiveMaxInputBytes;
+          arr.push(makeLen(0, maxL, i, 0, memAddrWidth, 1, undefined, undefined, lenBufIds));
         } else {
           const p = defaultAbsForType(lt, i, 0);
           p.localIdx = i;
@@ -4744,8 +4992,10 @@ function verifyFunctionBody(
     lo: number;
     hi: number;
     maxMinusLen: number | null;
+    maxMinusLenByBuf?: readonly (number | null)[];
     sign: number;
     isPtr?: boolean;
+    bufId?: number;
     reqEntryLo?: number;
   };
   const loopEntryRefinements = new Map<number, Map<number, LoopEntryRef>>();
@@ -4760,16 +5010,19 @@ function verifyFunctionBody(
   let finalFacts: WasmLeafFacts | null = null;
   let finalFailure: Failure | null = null;
 
-  let lenMutatedAnywhere = false;
-  if (lenLocalIdx >= 0) {
+  const lenMutatedSet = new Set<number>();
+  if (lenBufIdsByParam.size > 0) {
     for (let i = 0; i < insns.length; i++) {
       const insn = insns[i]!;
-      if ((insn.opcode === 0x21 || insn.opcode === 0x22) && insn.imm.kind === "u32" && insn.imm.value === lenLocalIdx) {
-        lenMutatedAnywhere = true;
-        break;
+      if ((insn.opcode === 0x21 || insn.opcode === 0x22) && insn.imm.kind === "u32" && lenBufIdsByParam.has(insn.imm.value)) {
+        lenMutatedSet.add(insn.imm.value);
       }
     }
   }
+  const lenMutatedAnywhere = lenLocalIdx >= 0 && lenMutatedSet.has(lenLocalIdx);
+  const effectiveLenLocalByBuf: readonly number[] | null = lenLocalByBuf.length > 0 ? lenLocalByBuf : null;
+  const effectiveMaxLenByBuf: readonly number[] | null = maxLenByBuf.length > 0 ? maxLenByBuf : null;
+  const effectivePtrRegionByBuf: readonly (WasmMemorySubRegion | null)[] | null = ptrRegionByBuf.length > 0 ? ptrRegionByBuf : null;
 
   type CachedCallSig = {
     readonly params: readonly number[];
@@ -4878,6 +5131,30 @@ function verifyFunctionBody(
       }
     };
 
+    const snapshotLenVersions = (): readonly number[] | undefined => {
+      if (lenLocalByBuf.length === 0) return undefined;
+      const out: number[] = [];
+      for (let bi = 0; bi < lenLocalByBuf.length; bi++) {
+        const ll = lenLocalByBuf[bi] as number;
+        out.push(ll >= 0 ? (localVersions[ll] as number) : -1);
+      }
+      return out;
+    };
+
+    const currentLenLoByBuf = (memIdx: number): readonly number[] | null => {
+      if (memIdx !== 0 || lenLocalByBuf.length === 0) return null;
+      const out: number[] = [];
+      for (let bi = 0; bi < lenLocalByBuf.length; bi++) {
+        const ll = lenLocalByBuf[bi] as number;
+        if (!lenMutatedSet.has(ll) && isEntryLenParamForBuf(locals[ll], ll, bi)) {
+          out.push(locals[ll]!.lo);
+        } else {
+          out.push(0);
+        }
+      }
+      return out;
+    };
+
     const applyCondRefinement = (
       targetLocals: AbsVal[],
       targetRel: RelState | null,
@@ -4902,6 +5179,8 @@ function verifyFunctionBody(
           factVersions,
           targetRel,
           ptrMaxMemBytes,
+          effectiveLenLocalByBuf,
+          effectiveMaxLenByBuf,
         );
       }
       if (compoundCmps !== undefined && compoundCmps !== null && compoundCmps.length > 0) {
@@ -4919,6 +5198,8 @@ function verifyFunctionBody(
               factVersions,
               targetRel,
               ptrMaxMemBytes,
+              effectiveLenLocalByBuf,
+              effectiveMaxLenByBuf,
             );
           }
         }
@@ -5432,7 +5713,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
 
       if (condVal !== null && kind !== "br_table") {
         // Require the branch guard comparison/local to still be fresh at the exact back-edge PC.
-        if (condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx)) {
+        if (condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
           guardCmp = condVal.cmp;
         }
         if (
@@ -5446,7 +5727,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
         if (condVal.compoundOp === "and" && condVal.compoundCmps !== undefined) {
           for (let ci = 0; ci < condVal.compoundCmps.length; ci++) {
             const c = condVal.compoundCmps[ci]!;
-            if (cmpStillFresh(c, localVersions, lenLocalIdx)) {
+            if (cmpStillFresh(c, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
               pushConj({ guardCmp: c, guardNegated: false, directCondLocal: -1 });
             }
           }
@@ -5460,7 +5741,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           let allFresh = true;
           for (let ci = 0; ci < condVal.compoundCmps.length; ci++) {
             const c = condVal.compoundCmps[ci]!;
-            if (cmpStillFresh(c, localVersions, lenLocalIdx)) {
+            if (cmpStillFresh(c, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
               dList.push({ guardCmp: c, guardNegated: false, directCondLocal: -1 });
             } else {
               allFresh = false;
@@ -5478,7 +5759,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
         const cf = ctrlStack[ci]!;
         if (cf === target) break;
         if (cf.opcode === 0x04) {
-          if (cf.ifCondCmp !== null && cmpStillFresh(cf.ifCondCmp, localVersions, lenLocalIdx)) {
+          if (cf.ifCondCmp !== null && cmpStillFresh(cf.ifCondCmp, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
             pushConj({ guardCmp: cf.ifCondCmp, guardNegated: false, directCondLocal: -1 });
           } else if (cf.ifCondLocal >= 0 && cf.ifCondLocalVersion === localVersions[cf.ifCondLocal]) {
             pushConj({ guardCmp: null, guardNegated: false, directCondLocal: cf.ifCondLocal });
@@ -5486,7 +5767,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           if (cf.ifCondCompoundOp === "and" && cf.ifCondCompoundCmps !== null) {
             for (let k = 0; k < cf.ifCondCompoundCmps.length; k++) {
               const c = cf.ifCondCompoundCmps[k]!;
-              if (cmpStillFresh(c, localVersions, lenLocalIdx)) {
+              if (cmpStillFresh(c, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
                 pushConj({ guardCmp: c, guardNegated: false, directCondLocal: -1 });
               }
             }
@@ -5501,7 +5782,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             let allFresh = true;
             for (let k = 0; k < cf.ifCondCompoundCmps.length; k++) {
               const c = cf.ifCondCompoundCmps[k]!;
-              if (cmpStillFresh(c, localVersions, lenLocalIdx)) {
+              if (cmpStillFresh(c, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
                 dList.push({ guardCmp: c, guardNegated: false, directCondLocal: -1 });
               } else {
                 allFresh = false;
@@ -5511,7 +5792,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             if (allFresh && dList.length > 0) disjGuards = dList;
           }
         } else if (cf.opcode === 0x05) {
-          if (cf.ifCondCmp !== null && cmpStillFresh(cf.ifCondCmp, localVersions, lenLocalIdx)) {
+          if (cf.ifCondCmp !== null && cmpStillFresh(cf.ifCondCmp, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
             pushConj({ guardCmp: cf.ifCondCmp, guardNegated: true, directCondLocal: -1 });
           } else if (cf.ifCondLocal >= 0 && cf.ifCondLocalVersion === localVersions[cf.ifCondLocal]) {
             pushConj({ guardCmp: null, guardNegated: true, directCondLocal: cf.ifCondLocal });
@@ -5613,7 +5894,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             preIfLocals = locals.map(cloneAbs);
             preIfVersions = localVersions.slice();
             preIfRel = cloneRelState(relState, localVersions);
-            if (condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx)) {
+            if (condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
               ifCondCmp = condVal.cmp;
             }
             if (condVal.compoundOp !== undefined && condVal.compoundCmps !== undefined) {
@@ -5621,7 +5902,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
               let allFresh = true;
               for (let ci = 0; ci < condVal.compoundCmps.length; ci++) {
                 const c = condVal.compoundCmps[ci]!;
-                if (cmpStillFresh(c, localVersions, lenLocalIdx)) freshList.push(c);
+                if (cmpStillFresh(c, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) freshList.push(c);
                 else allFresh = false;
               }
               if (freshList.length > 0) {
@@ -5681,6 +5962,8 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 lhsOffset: 0,
                 rhsOffset: 0,
               };
+              if (condVal.kind === "len") ifCondCmp.lhsLenBufIds = getLenBufIds(condVal);
+              if (lenLocalByBuf.length > 0) ifCondCmp.lenVersions = snapshotLenVersions();
             }
             applyCondRefinement(
               locals,
@@ -5782,20 +6065,23 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 if (refined !== undefined && refined.has(lIdx)) {
                   const ref = refined.get(lIdx)!;
                   if (ref.isPtr === true) {
+                    const pBuf = ref.bufId ?? 0;
+                    const pLenLocal = lenLocalByBuf[pBuf] ?? (pBuf === 0 ? lenLocalIdx : -1);
                     const entryFitsPtr =
                       cur.kind === "ptr" &&
+                      (cur.bufId ?? 0) === pBuf &&
                       cur.width === ref.width &&
                       cur.hi <= ref.hi &&
                       (ref.reqEntryLo === undefined || cur.lo >= ref.reqEntryLo) &&
                       (ref.maxMinusLen === null ||
                         (cur.maxMinusLen !== null && cur.maxMinusLen <= ref.maxMinusLen) ||
                         (cur.hi === 0 &&
-                          lenLocalIdx >= 0 &&
-                          locals[lenLocalIdx]!.kind === "len" &&
-                          locals[lenLocalIdx]!.lo >= -ref.maxMinusLen));
+                          !lenMutatedSet.has(pLenLocal) &&
+                          isEntryLenParamForBuf(locals[pLenLocal], pLenLocal, pBuf) &&
+                          locals[pLenLocal]!.lo >= -ref.maxMinusLen));
                     if (entryFitsPtr) {
                       const entryLo = ref.sign > 0 ? cur.lo : Math.min(cur.lo, ref.lo);
-                      locals[lIdx] = makePtr(entryLo, ref.hi, ref.maxMinusLen, lIdx, ver, ref.width, loopAlign, loopT32, loopT64);
+                      locals[lIdx] = makePtr(entryLo, ref.hi, ref.maxMinusLen, lIdx, ver, ref.width, loopAlign, loopT32, loopT64, pBuf);
                       return;
                     }
                   } else {
@@ -5803,16 +6089,57 @@ const MAX_LOOP_BACK_EDGES = 1024;
                     const entryFitsLo =
                       ref.reqEntryLo === undefined ||
                       ((cur.kind === "int" || cur.kind === "len") && cur.lo >= ref.reqEntryLo);
-                    const entryFitsRel =
-                      ref.maxMinusLen === null ||
-                      (cur.maxMinusLen !== null && cur.maxMinusLen <= ref.maxMinusLen) ||
-                      (cur.hi === 0 &&
-                        lenLocalIdx >= 0 &&
-                        locals[lenLocalIdx]!.kind === "len" &&
-                        locals[lenLocalIdx]!.lo >= -ref.maxMinusLen);
+                    const hasMultiRel =
+                      ref.maxMinusLenByBuf !== undefined && ref.maxMinusLenByBuf.length > 0;
+                    let filteredRelMap: (number | null)[] | undefined = undefined;
+                    let entryFitsRel = true;
+                    if (hasMultiRel) {
+                      const kept: (number | null)[] = [];
+                      let anyKept = false;
+                      for (let bid = 0; bid < ref.maxMinusLenByBuf!.length; bid++) {
+                        const rVal = ref.maxMinusLenByBuf![bid];
+                        if (rVal === undefined || rVal === null) {
+                          kept.push(null);
+                          continue;
+                        }
+                        const curRel = getMaxMinusLenForBuf(cur, bid);
+                        const ll = lenLocalByBuf[bid] ?? -1;
+                        const fitsThis =
+                          (curRel !== null && curRel <= rVal) ||
+                          (cur.hi === 0 &&
+                            !lenMutatedSet.has(ll) &&
+                            isEntryLenParamForBuf(locals[ll], ll, bid) &&
+                            locals[ll]!.lo >= -rVal);
+                        if (fitsThis) {
+                          kept.push(rVal);
+                          anyKept = true;
+                        } else {
+                          kept.push(null);
+                        }
+                      }
+                      if (anyKept) filteredRelMap = kept;
+                      const vMaxBound = ref.width === 64 ? SAFE_U64_MAX : U32_MAX;
+                      if (ref.hi >= vMaxBound && !anyKept) entryFitsRel = false;
+                    } else {
+                      entryFitsRel =
+                        ref.maxMinusLen === null ||
+                        (cur.maxMinusLen !== null && cur.maxMinusLen <= ref.maxMinusLen) ||
+                        (cur.hi === 0 &&
+                          !lenMutatedSet.has(lenLocalIdx) &&
+                          isEntryLenParamForBuf(locals[lenLocalIdx], lenLocalIdx, 0) &&
+                          locals[lenLocalIdx]!.lo >= -ref.maxMinusLen);
+                    }
                     if (entryFitsHi && entryFitsLo && entryFitsRel) {
                       const entryLo = ref.sign > 0 ? cur.lo : Math.min(cur.lo, ref.lo);
-                      locals[lIdx] = makeIntW(ref.width, entryLo, ref.hi, ref.maxMinusLen, lIdx, 0, ver, loopAlign, loopT32, loopT64);
+                      // Never restore a rejected multi-buffer relative bound: when every entry in
+                      // `maxMinusLenByBuf` fails on first entry, leave the loop with no relative bound.
+                      const effRel0 = hasMultiRel
+                        ? (filteredRelMap !== undefined ? (filteredRelMap[0] ?? null) : null)
+                        : ref.maxMinusLen;
+                      locals[lIdx] = withMaxMinusLenByBuf(
+                        makeIntW(ref.width, entryLo, ref.hi, effRel0, lIdx, 0, ver, loopAlign, loopT32, loopT64),
+                        filteredRelMap,
+                      );
                       return;
                     }
                   }
@@ -5880,17 +6207,31 @@ const MAX_LOOP_BACK_EDGES = 1024;
                       }
                       if (entryBound === null || entryBound > 0) return;
                       if (entryJ.kind === "ptr") {
+                        const jBufId = entryJ.bufId ?? 0;
+                        const jBufMaxLen = maxLenByBuf[jBufId] ?? effectiveMaxInputBytes;
+                        const curIRel = getMaxMinusLenForBuf(curI, jBufId);
                         const wrapMax = sj.width === 64 ? SAFE_U64_MAX : U32_MAX;
                         if (
                           ptrMaxMemBytes >= 0 &&
                           ptrMaxMemBytes <= wrapMax - sj.totalStep &&
                           (curI.kind === "int" || curI.kind === "len") &&
-                          curI.hi <= effectiveMaxInputBytes
+                          curI.hi <= jBufMaxLen
                         ) {
                           const curJ = locals[jIdx]!;
                           const jHi = curI.hi + entryBound >= 0 ? curI.hi + entryBound : 0;
-                          const jRel = curI.maxMinusLen !== null ? curI.maxMinusLen + entryBound : null;
-                          locals[jIdx] = makePtr(0, jHi, jRel, jIdx, localVersions[jIdx] as number, sj.width, curJ.alignMod, curJ.tnum32, curJ.tnum64);
+                          const jRel = curIRel !== null ? curIRel + entryBound : null;
+                          locals[jIdx] = makePtr(
+                            0,
+                            jHi,
+                            jRel,
+                            jIdx,
+                            localVersions[jIdx] as number,
+                            sj.width,
+                            curJ.alignMod,
+                            curJ.tnum32,
+                            curJ.tnum64,
+                            jBufId,
+                          );
                           addDiffUpperFact(nextRel, jIdx, iIdx, entryBound, localVersions, false);
                         }
                       } else {
@@ -5900,21 +6241,26 @@ const MAX_LOOP_BACK_EDGES = 1024;
                   }
                 }
 
-                // 2. Single-base `ptr` lockstep with certified descending counter `rem` (`ptr_off + rem <= len`):
-                if (descMap !== undefined && lenLocalIdx >= 0) {
+                // 2. Single-base `ptr` lockstep with certified descending counter `rem` (`ptr_off + rem <= len[pBufId]`):
+                if (descMap !== undefined && lenLocalByBuf.length > 0) {
                   stepMap.forEach((sp, pIdx) => {
                     if (sp.sign <= 0 || sp.hasInnerLoopStep || sp.singleUncondPc < 0) return;
                     const entryP = preLoopEntries.get(pIdx);
                     if (entryP === undefined || entryP.kind !== "ptr" || entryP.lo !== 0 || entryP.hi !== 0) return;
+                    const pBufId = entryP.bufId ?? 0;
+                    const pLenLocal = lenLocalByBuf[pBufId] ?? -1;
+                    if (pLenLocal < 0) return;
+                    const pBufMaxLen = maxLenByBuf[pBufId] ?? effectiveMaxInputBytes;
                     const wrapMax = sp.width === 64 ? SAFE_U64_MAX : U32_MAX;
                     if (ptrMaxMemBytes < 0 || ptrMaxMemBytes > wrapMax - sp.totalStep) return;
                     descMap.forEach((sr, rIdx) => {
                       if (rIdx === pIdx || sr.singleUncondPc < 0 || sr.totalStep < sp.totalStep) return;
                       const entryR = preLoopEntries.get(rIdx);
                       if (entryR === undefined || entryR.width !== sp.width) return;
+                      const rRelForP = getMaxMinusLenForBuf(entryR, pBufId);
                       const rStartsAtMostLen =
-                        entryR.kind === "len" ||
-                        (entryR.kind === "int" && entryR.maxMinusLen !== null && entryR.maxMinusLen <= 0);
+                        (entryR.kind === "len" && getLenBufIds(entryR).indexOf(pBufId) >= 0) ||
+                        ((entryR.kind === "int" || entryR.kind === "len") && rRelForP !== null && rRelForP <= 0);
                       if (!rStartsAtMostLen) return;
                       const topOk =
                         sr.topGuardMinLo >= sr.totalStep &&
@@ -5930,9 +6276,20 @@ const MAX_LOOP_BACK_EDGES = 1024;
                       const curP = locals[pIdx]!;
                       const curR = locals[rIdx]!;
                       const rLo = curR.kind === "int" || curR.kind === "len" ? curR.lo : 0;
-                      const pHi = effectiveMaxInputBytes >= rLo ? effectiveMaxInputBytes - rLo : 0;
-                      locals[pIdx] = makePtr(0, pHi, -rLo, pIdx, localVersions[pIdx] as number, sp.width, curP.alignMod, curP.tnum32, curP.tnum64);
-                      addSumUpperFact(nextRel, pIdx, rIdx, effectiveMaxInputBytes, localVersions, null, false, true);
+                      const pHi = pBufMaxLen >= rLo ? pBufMaxLen - rLo : 0;
+                      locals[pIdx] = makePtr(
+                        0,
+                        pHi,
+                        -rLo,
+                        pIdx,
+                        localVersions[pIdx] as number,
+                        sp.width,
+                        curP.alignMod,
+                        curP.tnum32,
+                        curP.tnum64,
+                        pBufId,
+                      );
+                      addSumUpperFact(nextRel, pIdx, rIdx, pBufMaxLen, localVersions, null, false, true, pBufId);
                     });
                   });
                 }
@@ -5940,7 +6297,17 @@ const MAX_LOOP_BACK_EDGES = 1024;
 
               preLoopRel.sumUpper.forEach((sf) => {
                 if (!mutated.has(sf.a) && !mutated.has(sf.b)) {
-                  addSumUpperFact(nextRel, sf.a, sf.b, sf.bound, localVersions, locals, true, sf.boundIsLen === true);
+                  addSumUpperFact(
+                    nextRel,
+                    sf.a,
+                    sf.b,
+                    sf.bound,
+                    localVersions,
+                    locals,
+                    true,
+                    sf.boundIsLen === true,
+                    sf.boundBufId ?? 0,
+                  );
                   return;
                 }
                 if (stepMap === undefined || descMap === undefined || sf.boundIsLen === true) return;
@@ -6309,14 +6676,26 @@ const MAX_LOOP_BACK_EDGES = 1024;
             const nextRel = makeRelState();
             if (mergedRel !== null) {
               (mergedRel as RelState).sumUpper.forEach((f, k) => {
-                nextRel.sumUpper.set(k, {
+                const nextFact: {
+                  a: number;
+                  b: number;
+                  verA: number;
+                  verB: number;
+                  bound: number;
+                  boundIsLen?: boolean;
+                  boundBufId?: number;
+                } = {
                   a: f.a,
                   b: f.b,
                   verA: localVersions[f.a] as number,
                   verB: localVersions[f.b] as number,
                   bound: f.bound,
-                  ...(f.boundIsLen === true ? { boundIsLen: true } : {}),
-                });
+                };
+                if (f.boundIsLen === true) {
+                  nextFact.boundIsLen = true;
+                  nextFact.boundBufId = f.boundBufId ?? 0;
+                }
+                nextRel.sumUpper.set(k, nextFact);
               });
               (mergedRel as RelState).diffUpper.forEach((f, k) => {
                 nextRel.diffUpper.set(k, {
@@ -6415,7 +6794,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
         const lt = labelTypes(target);
         const brVals = popValsWithAbs(lt, insn);
         if (failure !== null) break;
-        let freshCmp = condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx) ? condVal.cmp : null;
+        let freshCmp = condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx, effectiveLenLocalByBuf) ? condVal.cmp : null;
         if (
           freshCmp === null &&
           condVal.alignMask !== null &&
@@ -6452,7 +6831,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           let allFresh = true;
           for (let ci = 0; ci < condVal.compoundCmps.length; ci++) {
             const c = condVal.compoundCmps[ci]!;
-            if (cmpStillFresh(c, localVersions, lenLocalIdx)) list.push(c);
+            if (cmpStillFresh(c, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) list.push(c);
             else allFresh = false;
           }
           if (list.length > 0) {
@@ -7060,7 +7439,17 @@ const MAX_LOOP_BACK_EDGES = 1024;
           break;
         }
         const selAbs = !topCtrl().unreachable
-          ? evalSelectWithCond(v1.a, v2.a, condVal, locals, localVersions, lenLocalIdx, effectiveMaxInputBytes)
+          ? evalSelectWithCond(
+              v1.a,
+              v2.a,
+              condVal,
+              locals,
+              localVersions,
+              lenLocalIdx,
+              effectiveMaxInputBytes,
+              effectiveLenLocalByBuf,
+              effectiveMaxLenByBuf,
+            )
           : joinAbs(v1.a, v2.a);
         push(v1.t === VAL_UNKNOWN ? v2.t : v1.t, selAbs, insn);
       } else if (op === 0x1c) {
@@ -7081,7 +7470,17 @@ const MAX_LOOP_BACK_EDGES = 1024;
         const selAbs = isRefTypeCode(vt)
           ? makeRef()
           : !topCtrl().unreachable
-            ? evalSelectWithCond(a1, a2, condVal, locals, localVersions, lenLocalIdx, effectiveMaxInputBytes)
+            ? evalSelectWithCond(
+                a1,
+                a2,
+                condVal,
+                locals,
+                localVersions,
+                lenLocalIdx,
+                effectiveMaxInputBytes,
+                effectiveLenLocalByBuf,
+                effectiveMaxLenByBuf,
+              )
             : joinAbs(a1, a2);
         push(vt, selAbs, insn);
       } else if (op === 0x20 || op === 0x21 || op === 0x22) {
@@ -7137,6 +7536,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             stored.localIdx = idx;
             stored.localVersion = ver;
             stored.localOffset = 0;
+            delete stored.entryLenParam;
             stored.subDiffMeta = null;
             stored.subFromMeta = null;
             stored.andSrcMeta = null;
@@ -7277,9 +7677,10 @@ const MAX_LOOP_BACK_EDGES = 1024;
         }
         if (failure !== null) break;
         const curLenLo =
-          memIdx === 0 && !lenMutatedAnywhere && lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined && locals[lenLocalIdx]!.kind === "len"
+          memIdx === 0 && !lenMutatedAnywhere && isEntryLenParamForBuf(locals[lenLocalIdx], lenLocalIdx, 0)
             ? locals[lenLocalIdx]!.lo
             : 0;
+        const curLenLoMap = currentLenLoByBuf(memIdx);
         const memErr = checkMemoryAccess(
           addrVal,
           insn.imm.offset,
@@ -7295,6 +7696,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
           maxPossibleMemBytes(mem, allowMemoryGrow),
           memIdx,
           allowReadOnlyMem1,
+          curLenLoMap,
+          effectiveMaxLenByBuf,
+          effectivePtrRegionByBuf,
         );
         if (memErr !== null && isFinalPass) {
           failure = memErr;
@@ -7503,7 +7907,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
         const res = makeInt(0, 1);
         if (!topCtrl().unreachable) {
           const negateOneCmp = (c: CmpMeta): CmpMeta | null => {
-            if (!cmpStillFresh(c, localVersions, lenLocalIdx)) return null;
+            if (!cmpStillFresh(c, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) return null;
             const flippedAg: AlignGuardMeta | null =
               c.alignGuard !== undefined && c.alignGuard !== null
                 ? {
@@ -7514,26 +7918,32 @@ const MAX_LOOP_BACK_EDGES = 1024;
                     eqZero: !c.alignGuard.eqZero,
                   }
                 : null;
-            const buildNeg = (nextOp: number, nextRhsConst: number | null): CmpMeta => ({
-              op: nextOp,
-              width: c.width,
-              lhsLocal: c.lhsLocal,
-              rhsLocal: c.rhsLocal,
-              lhsVersion: c.lhsVersion,
-              rhsVersion: c.rhsVersion,
-              lenVersion: c.lenVersion,
-              rhsConst: nextRhsConst,
-              rhsIsLen: c.rhsIsLen,
-              lhsConst: c.lhsConst,
-              lhsIsLen: c.lhsIsLen,
-              lhsOffset: c.lhsOffset,
-              rhsOffset: c.rhsOffset,
-              alignGuard: flippedAg,
-              lhsSumMeta: c.lhsSumMeta,
-              rhsSumMeta: c.rhsSumMeta,
-              lhsSubFromMeta: c.lhsSubFromMeta,
-              rhsSubFromMeta: c.rhsSubFromMeta,
-            });
+            const buildNeg = (nextOp: number, nextRhsConst: number | null): CmpMeta => {
+              const out: CmpMeta = {
+                op: nextOp,
+                width: c.width,
+                lhsLocal: c.lhsLocal,
+                rhsLocal: c.rhsLocal,
+                lhsVersion: c.lhsVersion,
+                rhsVersion: c.rhsVersion,
+                lenVersion: c.lenVersion,
+                rhsConst: nextRhsConst,
+                rhsIsLen: c.rhsIsLen,
+                lhsConst: c.lhsConst,
+                lhsIsLen: c.lhsIsLen,
+                lhsOffset: c.lhsOffset,
+                rhsOffset: c.rhsOffset,
+                alignGuard: flippedAg,
+                lhsSumMeta: c.lhsSumMeta,
+                rhsSumMeta: c.rhsSumMeta,
+                lhsSubFromMeta: c.lhsSubFromMeta,
+                rhsSubFromMeta: c.rhsSubFromMeta,
+              };
+              if (c.lhsLenBufIds !== undefined) out.lhsLenBufIds = c.lhsLenBufIds;
+              if (c.rhsLenBufIds !== undefined) out.rhsLenBufIds = c.rhsLenBufIds;
+              if (c.lenVersions !== undefined) out.lenVersions = c.lenVersions;
+              return out;
+            };
             if (c.op === 0x45) {
               return buildNeg(0x47, 0);
             }
@@ -7553,7 +7963,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 }
               : null;
           if (v.localIdx >= 0 && v.localOffset === 0 && v.localVersion === localVersions[v.localIdx]) {
-            res.cmp = {
+            const cmp0: CmpMeta = {
               op: 0x45,
               width: 32,
               lhsLocal: v.localIdx,
@@ -7569,6 +7979,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
               rhsOffset: 0,
               alignGuard: ag,
             };
+            if (v.kind === "len") cmp0.lhsLenBufIds = getLenBufIds(v);
+            if (lenLocalByBuf.length > 0) cmp0.lenVersions = snapshotLenVersions();
+            res.cmp = cmp0;
           } else if (v.cmp !== null) {
             const neg = negateOneCmp(v.cmp);
             if (neg !== null) res.cmp = neg;
@@ -7666,7 +8079,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             localVersions[rhs.subFromMeta.subLocal] === rhs.subFromMeta.subVer
               ? rhs.subFromMeta
               : null;
-          res.cmp = {
+          const cmp32: CmpMeta = {
             op,
             width: 32,
             lhsLocal: lhsLoc,
@@ -7686,6 +8099,10 @@ const MAX_LOOP_BACK_EDGES = 1024;
             lhsSubFromMeta,
             rhsSubFromMeta,
           };
+          if (lhs.kind === "len") cmp32.lhsLenBufIds = getLenBufIds(lhs);
+          if (rhs.kind === "len") cmp32.rhsLenBufIds = getLenBufIds(rhs);
+          if (lenLocalByBuf.length > 0) cmp32.lenVersions = snapshotLenVersions();
+          res.cmp = cmp32;
         }
         push(VAL_I32, res, insn);
       } else if (op === 0x50) {
@@ -7704,7 +8121,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 }
               : null;
           if (v.localIdx >= 0 && v.localOffset === 0 && v.localVersion === localVersions[v.localIdx]) {
-            res.cmp = {
+            const cmp64z: CmpMeta = {
               op: 0x45,
               width: 64,
               lhsLocal: v.localIdx,
@@ -7720,6 +8137,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
               rhsOffset: 0,
               alignGuard: ag,
             };
+            if (v.kind === "len") cmp64z.lhsLenBufIds = getLenBufIds(v);
+            if (lenLocalByBuf.length > 0) cmp64z.lenVersions = snapshotLenVersions();
+            res.cmp = cmp64z;
           } else if (ag !== null) {
             res.cmp = {
               op: 0x45,
@@ -7772,7 +8192,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
               };
             }
           }
-          res.cmp = {
+          const cmp64: CmpMeta = {
             op: op - 11,
             width: 64,
             lhsLocal: lhsLoc,
@@ -7788,6 +8208,10 @@ const MAX_LOOP_BACK_EDGES = 1024;
             rhsOffset: rhsFresh ? rhs.localOffset : 0,
             alignGuard: ag,
           };
+          if (lhs.kind === "len") cmp64.lhsLenBufIds = getLenBufIds(lhs);
+          if (rhs.kind === "len") cmp64.rhsLenBufIds = getLenBufIds(rhs);
+          if (lenLocalByBuf.length > 0) cmp64.lenVersions = snapshotLenVersions();
+          res.cmp = cmp64;
         }
         push(VAL_I32, res, insn);
       } else if (op >= 0x5b && op <= 0x60) {
@@ -7839,7 +8263,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             const wantOp: "and" | "or" = op === 0x71 ? "and" : "or";
             const terms: CmpMeta[] = [];
             const collectTerms = (side: AbsVal): { added: boolean; complete: boolean } => {
-              if (side.cmp !== null && cmpStillFresh(side.cmp, localVersions, lenLocalIdx)) {
+              if (side.cmp !== null && cmpStillFresh(side.cmp, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
                 terms.push(side.cmp);
                 return { added: true, complete: true };
               }
@@ -7848,7 +8272,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 let allFresh = true;
                 for (let ci = 0; ci < side.compoundCmps.length; ci++) {
                   const c = side.compoundCmps[ci]!;
-                  if (cmpStillFresh(c, localVersions, lenLocalIdx)) {
+                  if (cmpStillFresh(c, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
                     terms.push(c);
                     added = true;
                   } else {
@@ -8085,13 +8509,43 @@ const MAX_LOOP_BACK_EDGES = 1024;
           memOpCount += 1;
           if (isFinalPass) {
             const dstSubSpan = maxPossibleMemBytes(dstMem, allowMemoryGrow);
-            const e1 = checkBulkMemoryRange(dstVal, nVal, dstMem.minBytes, effectiveMaxInputBytes, insn, "write", subRegions, dstIs64, dstSubSpan, dstMemIdx, allowReadOnlyMem1);
+            const e1 = checkBulkMemoryRange(
+              dstVal,
+              nVal,
+              dstMem.minBytes,
+              effectiveMaxInputBytes,
+              insn,
+              "write",
+              subRegions,
+              dstIs64,
+              dstSubSpan,
+              dstMemIdx,
+              allowReadOnlyMem1,
+              currentLenLoByBuf(dstMemIdx),
+              effectiveMaxLenByBuf,
+              effectivePtrRegionByBuf,
+            );
             if (e1 !== null) {
               failure = e1;
               break;
             }
             const srcSubSpan = maxPossibleMemBytes(srcMem, allowMemoryGrow);
-            const e2 = checkBulkMemoryRange(srcVal, nVal, srcMem.minBytes, effectiveMaxInputBytes, insn, "read", subRegions, srcIs64, srcSubSpan, srcMemIdx, allowReadOnlyMem1);
+            const e2 = checkBulkMemoryRange(
+              srcVal,
+              nVal,
+              srcMem.minBytes,
+              effectiveMaxInputBytes,
+              insn,
+              "read",
+              subRegions,
+              srcIs64,
+              srcSubSpan,
+              srcMemIdx,
+              allowReadOnlyMem1,
+              currentLenLoByBuf(srcMemIdx),
+              effectiveMaxLenByBuf,
+              effectivePtrRegionByBuf,
+            );
             if (e2 !== null) {
               failure = e2;
               break;
@@ -8120,7 +8574,22 @@ const MAX_LOOP_BACK_EDGES = 1024;
           }
           memOpCount += 1;
           if (isFinalPass) {
-            const e1 = checkBulkMemoryRange(dstVal, nVal, mem.minBytes, effectiveMaxInputBytes, insn, "write", subRegions, thisMemIs64, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1);
+            const e1 = checkBulkMemoryRange(
+              dstVal,
+              nVal,
+              mem.minBytes,
+              effectiveMaxInputBytes,
+              insn,
+              "write",
+              subRegions,
+              thisMemIs64,
+              maxPossibleMemBytes(mem, allowMemoryGrow),
+              memIdx,
+              allowReadOnlyMem1,
+              currentLenLoByBuf(memIdx),
+              effectiveMaxLenByBuf,
+              effectivePtrRegionByBuf,
+            );
             if (e1 !== null) {
               failure = e1;
               break;
@@ -8220,9 +8689,10 @@ const MAX_LOOP_BACK_EDGES = 1024;
           }
           if (failure !== null) break;
           const curLenLo =
-            memIdx === 0 && !lenMutatedAnywhere && lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined && locals[lenLocalIdx]!.kind === "len"
+            memIdx === 0 && !lenMutatedAnywhere && isEntryLenParamForBuf(locals[lenLocalIdx], lenLocalIdx, 0)
               ? locals[lenLocalIdx]!.lo
               : 0;
+          const curLenLoMap = currentLenLoByBuf(memIdx);
           const memErr = checkMemoryAccess(
             addrVal,
             memOffset,
@@ -8238,6 +8708,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
             maxPossibleMemBytes(mem, allowMemoryGrow),
             memIdx,
             allowReadOnlyMem1,
+            curLenLoMap,
+            effectiveMaxLenByBuf,
+            effectivePtrRegionByBuf,
           );
           if (memErr !== null && isFinalPass) {
             failure = memErr;
@@ -8367,9 +8840,10 @@ const MAX_LOOP_BACK_EDGES = 1024;
         const thisMemIs64 = mem.isMemory64 ?? isMemory64;
         const thisMemAddrType = thisMemIs64 ? VAL_I64 : VAL_I32;
         const curLenLo =
-          memIdx === 0 && !lenMutatedAnywhere && lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined && locals[lenLocalIdx]!.kind === "len"
+          memIdx === 0 && !lenMutatedAnywhere && isEntryLenParamForBuf(locals[lenLocalIdx], lenLocalIdx, 0)
             ? locals[lenLocalIdx]!.lo
             : 0;
+        const curLenLoMap = currentLenLoByBuf(memIdx);
         const memOffset = insn.imm.offset;
         const memOffsetHi = insn.imm.offsetHi;
         const checkAtomicAlign = (addrVal: AbsVal, width: 1 | 2 | 4 | 8): boolean => {
@@ -8415,7 +8889,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           const addrVal = popExpect(thisMemAddrType, insn);
           if (failure !== null) break;
           if (isFinalPass) {
-            const memErr = checkMemoryAccess(addrVal, memOffset, 4, mem.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1);
+            const memErr = checkMemoryAccess(addrVal, memOffset, 4, mem.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1, curLenLoMap, effectiveMaxLenByBuf, effectivePtrRegionByBuf);
             if (memErr !== null) {
               failure = memErr;
               break;
@@ -8472,7 +8946,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
               );
               break;
             }
-            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1);
+            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1, curLenLoMap, effectiveMaxLenByBuf, effectivePtrRegionByBuf);
             if (memErr !== null) {
               failure = memErr;
               break;
@@ -8523,7 +8997,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           const addrVal = popExpect(thisMemAddrType, insn);
           if (failure !== null) break;
           if (isFinalPass) {
-            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem.minBytes, effectiveMaxInputBytes, insn, accessKind, subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1);
+            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem.minBytes, effectiveMaxInputBytes, insn, accessKind, subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1, curLenLoMap, effectiveMaxLenByBuf, effectivePtrRegionByBuf);
             if (memErr !== null) {
               failure = memErr;
               break;
@@ -8602,6 +9076,8 @@ const MAX_LOOP_BACK_EDGES = 1024;
           waiverChecker,
           waivedOut,
           bodyWorkBudget,
+          effectiveLenLocalByBuf,
+          effectiveMaxLenByBuf,
         );
         if (loopErr !== null) {
           finalFailure = loopErr;
@@ -8634,7 +9110,13 @@ const MAX_LOOP_BACK_EDGES = 1024;
           a.maxMinusLen === b.maxMinusLen &&
           a.sign === b.sign &&
           (a.isPtr === true) === (b.isPtr === true) &&
-          a.reqEntryLo === b.reqEntryLo
+          (a.bufId ?? 0) === (b.bufId ?? 0) &&
+          a.reqEntryLo === b.reqEntryLo &&
+          ((a.maxMinusLenByBuf === undefined && b.maxMinusLenByBuf === undefined) ||
+            (a.maxMinusLenByBuf !== undefined &&
+              b.maxMinusLenByBuf !== undefined &&
+              a.maxMinusLenByBuf.length === b.maxMinusLenByBuf.length &&
+              a.maxMinusLenByBuf.every((v, idx) => v === b.maxMinusLenByBuf![idx])))
         );
       };
 
@@ -8660,13 +9142,15 @@ const MAX_LOOP_BACK_EDGES = 1024;
           const scratch: AbsVal[] = [];
           for (let k = 0; k < localTypes.length; k++) {
             const existing = backEdgeLocals[k];
-            if (k === lenLocalIdx) {
+            const kLenBufIds = lenBufIdsByParam.get(k);
+            if (kLenBufIds !== undefined) {
+              const kMaxLen = maxLenByLenLocal.get(k) ?? effectiveMaxInputBytes;
               scratch.push(
-                !lenMutatedAnywhere
-                  ? makeLen(0, effectiveMaxInputBytes, lenLocalIdx, -1, memAddrWidth)
+                !lenMutatedSet.has(k)
+                  ? makeLen(0, kMaxLen, k, -1, memAddrWidth, 1, undefined, undefined, kLenBufIds)
                   : isMemory64
                     ? makeTop(64)
-                    : makeInt(0, U32_MAX, null, lenLocalIdx, 0),
+                    : makeInt(0, U32_MAX, null, k, 0),
               );
             } else if (loopMutatedLocals[li]!.has(k)) {
               const lt = localTypes[k] as number;
@@ -8674,13 +9158,20 @@ const MAX_LOOP_BACK_EDGES = 1024;
               const entryK = entrySnap !== null ? entrySnap[k] : undefined;
               if (prevK !== undefined) {
                 if (prevK.isPtr === true) {
-                  scratch.push(makePtr(prevK.lo, prevK.hi, prevK.maxMinusLen, k, 0, prevK.width));
+                  scratch.push(
+                    makePtr(prevK.lo, prevK.hi, prevK.maxMinusLen, k, 0, prevK.width, 1, undefined, undefined, prevK.bufId ?? 0),
+                  );
                 } else {
-                  scratch.push(makeIntW(prevK.width, prevK.lo, prevK.hi, prevK.maxMinusLen, k, 0, 0));
+                  scratch.push(
+                    withMaxMinusLenByBuf(
+                      makeIntW(prevK.width, prevK.lo, prevK.hi, prevK.maxMinusLen, k, 0, 0),
+                      prevK.maxMinusLenByBuf,
+                    ),
+                  );
                 }
               } else if (entryK !== undefined && entryK.kind === "ptr") {
                 const maxB = entryK.width === 64 ? SAFE_U64_MAX : U32_MAX;
-                scratch.push(makePtr(entryK.lo, maxB, null, k, 0, entryK.width));
+                scratch.push(makePtr(entryK.lo, maxB, null, k, 0, entryK.width, 1, undefined, undefined, entryK.bufId ?? 0));
               } else {
                 scratch.push(lt === VAL_I32 ? makeInt(0, U32_MAX, null, k, 0) : defaultAbsForType(lt, k, 0));
               }
@@ -8720,7 +9211,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           for (let bi = 1; bi < loop.backEdges.length; bi++) {
             const beLocs = loop.backEdges[bi]!.backEdgeLocals;
             for (let k = 0; k < localTypes.length; k++) {
-              if (k === lenLocalIdx || loopMutatedLocals[li]!.has(k)) continue;
+              if (lenBufIdsByParam.has(k) || loopMutatedLocals[li]!.has(k)) continue;
               const bv = beLocs[k];
               if (bv !== undefined) {
                 joinedScratch[k] = joinAbs(joinedScratch[k]!, bv);
@@ -8773,6 +9264,8 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 null,
                 null,
                 ptrMaxMemBytes,
+                effectiveLenLocalByBuf,
+                effectiveMaxLenByBuf,
               );
               if (lhs >= 0 && lhs < workScratch.length) {
                 const sv = workScratch[lhs]!;
@@ -8834,6 +9327,8 @@ const MAX_LOOP_BACK_EDGES = 1024;
                       null,
                       null,
                       ptrMaxMemBytes,
+                      effectiveLenLocalByBuf,
+                      effectiveMaxLenByBuf,
                     );
                   }
                   touchedLocals.forEach((loc) => {
@@ -8897,13 +9392,18 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 null,
                 null,
                 ptrMaxMemBytes,
+                effectiveLenLocalByBuf,
+                effectiveMaxLenByBuf,
               );
               if (atom.guardCmp.lhsLocal >= 0) touched.add(atom.guardCmp.lhsLocal);
               if (atom.guardCmp.rhsLocal >= 0) touched.add(atom.guardCmp.rhsLocal);
             } else if (atom.directCondLocal >= 0 && !atom.guardNegated) {
               const cur = targetScratch[atom.directCondLocal];
               if (cur !== undefined && cur.kind === "int" && cur.lo < 1) {
-                targetScratch[atom.directCondLocal] = makeInt(1, cur.hi, cur.maxMinusLen, atom.directCondLocal, 0, cur.localVersion, cur.alignMod, cur.tnum32);
+                targetScratch[atom.directCondLocal] = withMaxMinusLenByBuf(
+                  makeInt(1, cur.hi, cur.maxMinusLen, atom.directCondLocal, 0, cur.localVersion, cur.alignMod, cur.tnum32),
+                  cur.maxMinusLenByBuf,
+                );
                 touched.add(atom.directCondLocal);
               }
             }
@@ -9026,6 +9526,8 @@ const MAX_LOOP_BACK_EDGES = 1024;
               ((cert.isPtr && ev.kind === "ptr") || (!cert.isPtr && (ev.kind === "int" || ev.kind === "len"))) &&
               ev.hi < vMaxBound
             ) {
+              const evRelMap = !cert.isPtr ? copyMaxMinusLenByBuf(ev) : undefined;
+              const evBufId = cert.isPtr ? (ev.bufId ?? 0) : 0;
               if (topGuardMinLo >= cert.totalStep) {
                 const cand: LoopEntryRef = {
                   width: vWidth,
@@ -9033,8 +9535,12 @@ const MAX_LOOP_BACK_EDGES = 1024;
                   hi: ev.hi,
                   maxMinusLen: ev.maxMinusLen,
                   sign: -1,
-                  ...(cert.isPtr ? { isPtr: true } : {}),
                 };
+                if (evRelMap !== undefined) cand.maxMinusLenByBuf = evRelMap;
+                if (cert.isPtr) {
+                  cand.isPtr = true;
+                  cand.bufId = evBufId;
+                }
                 if (!cert.isPtr || pass === 0) {
                   refMap.set(v, cand);
                   if (cert.isPtr && pass === 0) anyPtrSeeded = true;
@@ -9045,6 +9551,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
                     if (
                       bs === undefined ||
                       bs.kind !== "ptr" ||
+                      (bs.bufId ?? 0) !== evBufId ||
                       bs.hi > cand.hi ||
                       (cand.maxMinusLen !== null && (bs.maxMinusLen === null || bs.maxMinusLen > cand.maxMinusLen))
                     ) {
@@ -9062,8 +9569,12 @@ const MAX_LOOP_BACK_EDGES = 1024;
                   maxMinusLen: ev.maxMinusLen,
                   sign: -1,
                   reqEntryLo: cert.totalStep,
-                  ...(cert.isPtr ? { isPtr: true } : {}),
                 };
+                if (evRelMap !== undefined) cand.maxMinusLenByBuf = evRelMap;
+                if (cert.isPtr) {
+                  cand.isPtr = true;
+                  cand.bufId = evBufId;
+                }
                 if (!cert.isPtr || pass === 0) {
                   refMap.set(v, cand);
                   if (cert.isPtr && pass === 0) anyPtrSeeded = true;
@@ -9074,6 +9585,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
                     if (
                       bs === undefined ||
                       bs.kind !== "ptr" ||
+                      (bs.bufId ?? 0) !== evBufId ||
                       bs.lo < cand.lo ||
                       bs.hi > cand.hi ||
                       (cand.maxMinusLen !== null && (bs.maxMinusLen === null || bs.maxMinusLen > cand.maxMinusLen))
@@ -9093,8 +9605,13 @@ const MAX_LOOP_BACK_EDGES = 1024;
           let allBackEdgesBounded = true;
           let worstLo: number | null = null;
           let worstHi: number | null = null;
-          let worstRel: number | null = null;
-          let relAvailable = true;
+          const evAsc = entrySnap !== null ? entrySnap[v] : undefined;
+          const ascPtrBufId = cert.isPtr && evAsc !== undefined && evAsc.kind === "ptr" ? (evAsc.bufId ?? 0) : 0;
+          const bufCount = lenLocalByBuf.length > 0 ? lenLocalByBuf.length : 1;
+          const worstRelByBuf: (number | null)[] = new Array<number | null>(bufCount).fill(null);
+          const relAvailByBuf: boolean[] = new Array<boolean>(bufCount).fill(true);
+          let ptrWorstRel: number | null = null;
+          let ptrRelAvail = true;
 
           const findBestExitGuard = (bePc: number): { backHi: number; backRel: number | null } | null => {
             if (vEgFacts === undefined || vEgFacts.length === 0) return null;
@@ -9139,15 +9656,30 @@ const MAX_LOOP_BACK_EDGES = 1024;
           for (let bi = 0; bi < loop.backEdges.length; bi++) {
             const be = loop.backEdges[bi]!;
             const sv = beRefinedByEdge[bi]?.get(v);
-            const svKindOk = sv !== undefined && (cert.isPtr ? sv.kind === "ptr" : sv.kind === "int");
-            if (svKindOk && (sv!.hi < vMaxBound || sv!.maxMinusLen !== null)) {
+            const svKindOk =
+              sv !== undefined &&
+              (cert.isPtr ? sv.kind === "ptr" && (sv.bufId ?? 0) === ascPtrBufId : sv.kind === "int");
+            if (svKindOk && (sv!.hi < vMaxBound || hasAnyMaxMinusLen(sv!))) {
               worstLo = worstLo === null || sv!.lo < worstLo ? sv!.lo : worstLo;
               worstHi = worstHi === null || sv!.hi > worstHi ? sv!.hi : worstHi;
-              if (sv!.maxMinusLen === null) {
-                relAvailable = false;
-                worstRel = null;
-              } else if (relAvailable) {
-                worstRel = worstRel === null || sv!.maxMinusLen > worstRel ? sv!.maxMinusLen : worstRel;
+              if (cert.isPtr) {
+                if (sv!.maxMinusLen === null) {
+                  ptrRelAvail = false;
+                  ptrWorstRel = null;
+                } else if (ptrRelAvail) {
+                  ptrWorstRel = ptrWorstRel === null || sv!.maxMinusLen > ptrWorstRel ? sv!.maxMinusLen : ptrWorstRel;
+                }
+              } else {
+                for (let bid = 0; bid < bufCount; bid++) {
+                  const svRel = getMaxMinusLenForBuf(sv!, bid);
+                  if (svRel === null) {
+                    relAvailByBuf[bid] = false;
+                    worstRelByBuf[bid] = null;
+                  } else if (relAvailByBuf[bid]) {
+                    const prev = worstRelByBuf[bid] ?? null;
+                    worstRelByBuf[bid] = prev === null || svRel > prev ? svRel : prev;
+                  }
+                }
               }
             } else {
               const egBound = findBestExitGuard(be.pc);
@@ -9157,29 +9689,56 @@ const MAX_LOOP_BACK_EDGES = 1024;
               }
               worstLo = 0;
               worstHi = worstHi === null || egBound.backHi > worstHi ? egBound.backHi : worstHi;
-              if (egBound.backRel === null) {
-                relAvailable = false;
-                worstRel = null;
-              } else if (relAvailable) {
-                worstRel = worstRel === null || egBound.backRel > worstRel ? egBound.backRel : worstRel;
+              if (cert.isPtr) {
+                if (egBound.backRel === null) {
+                  ptrRelAvail = false;
+                  ptrWorstRel = null;
+                } else if (ptrRelAvail) {
+                  ptrWorstRel = ptrWorstRel === null || egBound.backRel > ptrWorstRel ? egBound.backRel : ptrWorstRel;
+                }
+              } else {
+                if (egBound.backRel === null) {
+                  relAvailByBuf[0] = false;
+                  worstRelByBuf[0] = null;
+                } else if (relAvailByBuf[0]) {
+                  const prev0 = worstRelByBuf[0] ?? null;
+                  worstRelByBuf[0] = prev0 === null || egBound.backRel > prev0 ? egBound.backRel : prev0;
+                }
+                for (let bid = 1; bid < bufCount; bid++) {
+                  relAvailByBuf[bid] = false;
+                  worstRelByBuf[bid] = null;
+                }
               }
             }
           }
 
-          if (allBackEdgesBounded && worstHi !== null && (worstHi < vMaxBound || worstRel !== null)) {
+          let anyRelAvail = false;
+          if (cert.isPtr) {
+            anyRelAvail = ptrRelAvail && ptrWorstRel !== null;
+          } else {
+            for (let bid = 0; bid < bufCount; bid++) {
+              if (relAvailByBuf[bid] && worstRelByBuf[bid] !== null) {
+                anyRelAvail = true;
+                break;
+              }
+            }
+          }
+
+          if (allBackEdgesBounded && worstHi !== null && (worstHi < vMaxBound || anyRelAvail)) {
             if (cert.isPtr && pass === 0) {
               // Seed single-base `ptr` loop-header invariant from certified wrap-safe guards;
               // Narrowing Round 1 will verify EVERY back-edge state against this invariant!
-              const ev = entrySnap !== null ? entrySnap[v] : undefined;
-              const startLo = ev !== undefined && ev.kind === "ptr" ? ev.lo : 0;
-              refMap.set(v, {
+              const startLo = evAsc !== undefined && evAsc.kind === "ptr" ? evAsc.lo : 0;
+              const seeded: LoopEntryRef = {
                 width: vWidth,
                 lo: startLo,
                 hi: worstHi,
-                maxMinusLen: relAvailable ? worstRel : null,
+                maxMinusLen: ptrRelAvail ? ptrWorstRel : null,
                 sign: cert.sign,
                 isPtr: true,
-              });
+                bufId: ascPtrBufId,
+              };
+              refMap.set(v, seeded);
               anyPtrSeeded = true;
             } else {
               // Verify that the derived loop-entry bound actually covers EVERY live back-edge state
@@ -9194,7 +9753,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
                   coversAllBackStates = false;
                   break;
                 }
-                if (cert.isPtr && beState.kind !== "ptr") {
+                if (cert.isPtr && (beState.kind !== "ptr" || (beState.bufId ?? 0) !== ascPtrBufId)) {
                   coversAllBackStates = false;
                   break;
                 }
@@ -9205,22 +9764,66 @@ const MAX_LOOP_BACK_EDGES = 1024;
                   coversAllBackStates = false;
                   break;
                 }
-                if (relAvailable && worstRel !== null && beState.kind === wantKind) {
-                  if (beState.maxMinusLen === null || beState.maxMinusLen > worstRel) {
-                    relAvailable = false;
-                    worstRel = null;
+                if (beState.kind === wantKind) {
+                  if (cert.isPtr) {
+                    if (ptrRelAvail && ptrWorstRel !== null) {
+                      if (beState.maxMinusLen === null || beState.maxMinusLen > ptrWorstRel) {
+                        ptrRelAvail = false;
+                        ptrWorstRel = null;
+                      }
+                    }
+                  } else {
+                    for (let bid = 0; bid < bufCount; bid++) {
+                      const wr = worstRelByBuf[bid] ?? null;
+                      if (relAvailByBuf[bid] && wr !== null) {
+                        const bRel = getMaxMinusLenForBuf(beState, bid);
+                        if (bRel === null || bRel > wr) {
+                          relAvailByBuf[bid] = false;
+                          worstRelByBuf[bid] = null;
+                        }
+                      }
+                    }
                   }
                 }
               }
-              if (coversAllBackStates && (worstHi < vMaxBound || (relAvailable && worstRel !== null))) {
-                refMap.set(v, {
-                  width: vWidth,
-                  lo: refinedLo,
-                  hi: worstHi,
-                  maxMinusLen: relAvailable ? worstRel : null,
-                  sign: cert.sign,
-                  ...(cert.isPtr ? { isPtr: true } : {}),
-                });
+              if (cert.isPtr) {
+                if (coversAllBackStates && (worstHi < vMaxBound || (ptrRelAvail && ptrWorstRel !== null))) {
+                  const ptrRef: LoopEntryRef = {
+                    width: vWidth,
+                    lo: refinedLo,
+                    hi: worstHi,
+                    maxMinusLen: ptrRelAvail ? ptrWorstRel : null,
+                    sign: cert.sign,
+                    isPtr: true,
+                    bufId: ascPtrBufId,
+                  };
+                  refMap.set(v, ptrRef);
+                }
+              } else {
+                let finalRelMap: (number | null)[] | undefined = undefined;
+                let anyFinalRel = false;
+                for (let bid = 0; bid < bufCount; bid++) {
+                  if (relAvailByBuf[bid] && worstRelByBuf[bid] !== null) {
+                    anyFinalRel = true;
+                  } else {
+                    worstRelByBuf[bid] = null;
+                  }
+                }
+                if (anyFinalRel && bufCount > 1) {
+                  finalRelMap = worstRelByBuf.slice();
+                }
+                const finalRel0 = relAvailByBuf[0] ? (worstRelByBuf[0] ?? null) : null;
+                if (coversAllBackStates && (worstHi < vMaxBound || anyFinalRel)) {
+                  const intRef: LoopEntryRef = {
+                    width: vWidth,
+                    lo: refinedLo,
+                    hi: worstHi,
+                    maxMinusLen: finalRel0,
+                    sign: cert.sign,
+                  };
+                  if (finalRelMap !== undefined) intRef.maxMinusLenByBuf = finalRelMap;
+                  refMap.set(v, intRef);
+                }
               }
             }
           }
@@ -9612,10 +10215,12 @@ export type WasmModuleVerifyOptions = {
   assumeLeafAbi?: boolean;
   /** Explicit contract-derived entry ABI precondition (overrides implied leaf ABI bounds; `{ kind: "none" }` grants zero entry bounds on all profiles). */
   entryAbiPrecondition?: WasmEntryAbiPrecondition | null;
-  /** Exported function name eligible to receive `entryAbiPrecondition` when `{ kind: "ptr_len" }` is supplied. */
+  /** Exported function name eligible to receive `entryAbiPrecondition` when `{ kind: "ptr_len" }` or `{ kind: "multi_ptr_len" }` is supplied. */
   entryExportName?: string | null;
-  /** Assumed alignment of entry parameter 0 (`ptr`) when `assumeLeafAbi` is true (`1 | 2 | 4 | 8`, default `1`). */
-  ptrAlign?: 1 | 2 | 4 | 8;
+  /** Explicit per-export entry ABI preconditions for multi-export contracts (`exports[]`). */
+  entryPreconditionsByExport?: readonly WasmEntryPreconditionByExport[] | null;
+  /** Assumed alignment of entry parameter 0 (`ptr`) when `assumeLeafAbi` is true (`1 | 2 | 4 | 8 | 16`, default `1`). */
+  ptrAlign?: AlignMod;
   /** Declares that a `wasm*-browser-threads` module runs exclusively inside a Worker (`[[CanBlock]] = true`). */
   workerOnly?: boolean;
   /** Opt-in bounded linear recursion specification applied to cyclic SCC members. */
@@ -9689,14 +10294,15 @@ export type WasmModuleVerifyOptionsBuildResult =
 export function buildWasmModuleVerifyOptions(
   flags: WasmModuleVerifyCliFlags,
 ): WasmModuleVerifyOptionsBuildResult {
-  let ptrAlign: 1 | 2 | 4 | 8 = 1;
+  let ptrAlign: AlignMod = 1;
   if (flags.ptrAlignArg !== null) {
     if (flags.ptrAlignArg === "1") ptrAlign = 1;
     else if (flags.ptrAlignArg === "2") ptrAlign = 2;
     else if (flags.ptrAlignArg === "4") ptrAlign = 4;
     else if (flags.ptrAlignArg === "8") ptrAlign = 8;
+    else if (flags.ptrAlignArg === "16") ptrAlign = 16;
     else {
-      return { ok: false, message: `--ptr-align must be 1, 2, 4, or 8, got "${flags.ptrAlignArg}"` };
+      return { ok: false, message: `--ptr-align must be 1, 2, 4, 8, or 16, got "${flags.ptrAlignArg}"` };
     }
   }
   let recursion: WasmRecursionSpec | null = null;
@@ -9771,6 +10377,7 @@ export function verifyWasmModuleLeaf(
   const assumeLeafAbi = assumeLeafAbiOpt === true;
   const entryAbiPrecondition = options.entryAbiPrecondition ?? null;
   const entryExportName = options.entryExportName ?? null;
+  const entryPreconditionsByExport = options.entryPreconditionsByExport ?? null;
   const rawPtrAlign = options.ptrAlign ?? 1;
   const workerOnly = options.workerOnly === true;
   const patchMode = options.patchMode === true;
@@ -9778,14 +10385,42 @@ export function verifyWasmModuleLeaf(
   const patchCallContext = options.callContext ?? null;
   const structBounds = options.structBounds ?? null;
   const waivedSites: WasmWaivedSite[] = [];
+  const preconditionGrantsAbi = (pre: WasmEntryAbiPrecondition | null): boolean =>
+    pre !== null && (pre.kind === "ptr_len" || (pre.kind === "multi_ptr_len" && pre.buffers.length > 0));
+  const preconditionMaxAlign = (pre: WasmEntryAbiPrecondition | null): AlignMod => {
+    if (pre === null || pre.kind === "none") return 1;
+    if (pre.kind === "ptr_len") return pre.ptrAlign;
+    let best: AlignMod = 1;
+    for (let i = 0; i < pre.buffers.length; i++) {
+      const al = pre.buffers[i]!.ptrAlign;
+      if (al > best) best = al;
+    }
+    return best;
+  };
+  let byExportGrantsAbi = false;
+  let byExportMaxAlign: AlignMod = 1;
+  if (entryPreconditionsByExport !== null) {
+    for (let i = 0; i < entryPreconditionsByExport.length; i++) {
+      const p = entryPreconditionsByExport[i]!.precondition;
+      if (preconditionGrantsAbi(p)) byExportGrantsAbi = true;
+      const al = preconditionMaxAlign(p);
+      if (al > byExportMaxAlign) byExportMaxAlign = al;
+    }
+  }
   const effectiveThreadsEntryAbiGranted =
-    entryAbiPrecondition !== null ? entryAbiPrecondition.kind === "ptr_len" : assumeLeafAbi;
-  const effectiveThreadsPtrAlign =
-    entryAbiPrecondition !== null && entryAbiPrecondition.kind === "ptr_len"
-      ? entryAbiPrecondition.ptrAlign
-      : rawPtrAlign === 1 || rawPtrAlign === 2 || rawPtrAlign === 4 || rawPtrAlign === 8
-        ? rawPtrAlign
-        : 1;
+    entryPreconditionsByExport !== null
+      ? byExportGrantsAbi
+      : entryAbiPrecondition !== null
+        ? preconditionGrantsAbi(entryAbiPrecondition)
+        : assumeLeafAbi;
+  const effectiveThreadsPtrAlign: AlignMod =
+    entryPreconditionsByExport !== null
+      ? byExportMaxAlign
+      : entryAbiPrecondition !== null && preconditionGrantsAbi(entryAbiPrecondition)
+        ? preconditionMaxAlign(entryAbiPrecondition)
+        : rawPtrAlign === 1 || rawPtrAlign === 2 || rawPtrAlign === 4 || rawPtrAlign === 8 || rawPtrAlign === 16
+          ? rawPtrAlign
+          : 1;
   const threadsAssumptions: WasmLeafAssumptions | undefined = isThreads
     ? {
         entryAbiGranted: effectiveThreadsEntryAbiGranted,
@@ -9870,11 +10505,11 @@ export function verifyWasmModuleLeaf(
     structBoundAssumptions = summarizeStructBounds(structBounds);
   }
 
-  if (rawPtrAlign !== 1 && rawPtrAlign !== 2 && rawPtrAlign !== 4 && rawPtrAlign !== 8) {
+  if (rawPtrAlign !== 1 && rawPtrAlign !== 2 && rawPtrAlign !== 4 && rawPtrAlign !== 8 && rawPtrAlign !== 16) {
     return {
       ...base,
       code: "invalid-ptr-align",
-      message: `ptrAlign must be 1, 2, 4, or 8, got ${String(rawPtrAlign)}`,
+      message: `ptrAlign must be 1, 2, 4, 8, or 16, got ${String(rawPtrAlign)}`,
       offset: 0,
       violatedInvariant: "allowlist",
     };
@@ -10882,7 +11517,7 @@ export function verifyWasmModuleLeaf(
     const targetFt = allFuncTypes[resolved]!;
     const grantPatchEntryAbi =
       entryAbiPrecondition !== null
-        ? entryAbiPrecondition.kind === "ptr_len"
+        ? preconditionGrantsAbi(entryAbiPrecondition)
         : structBounds === null && assumeLeafAbi;
     const patchEntryPrecond: WasmEntryAbiPrecondition | null =
       entryAbiPrecondition !== null
@@ -11686,8 +12321,61 @@ export function verifyWasmModuleLeaf(
   const maxEntryGrowPagesByMem = new Map<number, number>();
   const maxAnyGrowPagesByMem = new Map<number, number>();
 
-  let explicitEntryFuncIndex: number | null = null;
-  if (entryAbiPrecondition !== null && entryAbiPrecondition.kind === "ptr_len") {
+  const explicitEntryPrecondByFunc = new Map<number, WasmEntryAbiPrecondition>();
+  const hasExplicitEntryPolicy = entryPreconditionsByExport !== null || entryAbiPrecondition !== null;
+  if (entryPreconditionsByExport !== null) {
+    for (let i = 0; i < entryPreconditionsByExport.length; i++) {
+      const entry = entryPreconditionsByExport[i]!;
+      let targetIdx: number | null = null;
+      for (let ei = 0; ei < mod.exports.length; ei++) {
+        const exp = mod.exports[ei]!;
+        if (exp.kind === "func" && exp.name === entry.exportName) {
+          targetIdx = exp.index;
+          break;
+        }
+      }
+      if (targetIdx === null || targetIdx < importedFuncs) {
+        return {
+          ...base,
+          code: "contract-violation",
+          message: `entry_preconditions target export "${entry.exportName}" is not a locally defined exported function`,
+          offset: 0,
+          violatedInvariant: "allowlist",
+          oracle: oracleInfo,
+        };
+      }
+      if (preconditionGrantsAbi(entry.precondition)) {
+        if (
+          internallyCalled.has(targetIdx) ||
+          tableReferencedFuncs.has(targetIdx) ||
+          targetIdx === mod.start
+        ) {
+          return {
+            ...base,
+            leaf: { ...base.leaf, funcIndex: targetIdx },
+            code: "contract-violation",
+            message: `entry_preconditions for export "${entry.exportName}" may only be granted to a non-start exported entry function that is neither internally called nor table-referenced`,
+            offset: 0,
+            violatedInvariant: "allowlist",
+            oracle: oracleInfo,
+          };
+        }
+      }
+      if (explicitEntryPrecondByFunc.has(targetIdx)) {
+        return {
+          ...base,
+          leaf: { ...base.leaf, funcIndex: targetIdx },
+          code: "contract-violation",
+          message: `multiple contract exports alias function ${String(targetIdx)} with separate entry_preconditions`,
+          offset: 0,
+          violatedInvariant: "allowlist",
+          oracle: oracleInfo,
+        };
+      }
+      explicitEntryPrecondByFunc.set(targetIdx, entry.precondition);
+    }
+  } else if (entryAbiPrecondition !== null && preconditionGrantsAbi(entryAbiPrecondition)) {
+    let explicitEntryFuncIndex: number | null = null;
     if (entryExportName !== null) {
       for (let ei = 0; ei < mod.exports.length; ei++) {
         const exp = mod.exports[ei]!;
@@ -11727,6 +12415,7 @@ export function verifyWasmModuleLeaf(
         oracle: oracleInfo,
       };
     }
+    explicitEntryPrecondByFunc.set(explicitEntryFuncIndex, entryAbiPrecondition);
   }
 
   // Build each certified cyclic SCC's membership Set once and share it across all members of
@@ -11811,16 +12500,14 @@ export function verifyWasmModuleLeaf(
     // function, and `{ kind: "none" }` everywhere else. Likewise, explicit `assumeLeafAbi: false`
     // disables implied entry ABI bounds on all profiles (not only threads).
     const fnEntryPrecondition: WasmEntryAbiPrecondition | null =
-      entryAbiPrecondition !== null
-        ? entryAbiPrecondition.kind === "ptr_len" && fnIdx === explicitEntryFuncIndex
-          ? entryAbiPrecondition
-          : { kind: "none" }
+      hasExplicitEntryPolicy
+        ? (explicitEntryPrecondByFunc.get(fnIdx) ?? { kind: "none" })
         : assumeLeafAbiOpt === false
           ? { kind: "none" }
           : null;
     const grantEntryAbi =
       fnEntryPrecondition !== null
-        ? fnEntryPrecondition.kind === "ptr_len"
+        ? preconditionGrantsAbi(fnEntryPrecondition)
         : isThreads || isStrictKernel
           ? assumeLeafAbi &&
             !internallyCalled.has(fnIdx) &&

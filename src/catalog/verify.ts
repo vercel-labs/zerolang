@@ -110,6 +110,7 @@ import {
   checkWasmModuleMatchesContract,
   contractWasmFeatures,
   deriveWasmEntryPrecondition,
+  deriveWasmEntryPreconditionsByExport,
   intersectWasmProfileWithContract,
 } from "./wasm-contract.ts";
 import { normalizeWasmFeatures, wasmFeatureList, type WasmFeatureSet } from "../wasm/types.ts";
@@ -117,7 +118,11 @@ import { runWasmPublicCases } from "./wasm-cases.ts";
 import { decodeWasmModule } from "../wasm/decode.ts";
 import { wasmProfileById } from "../wasm/targets.ts";
 import { validateWasmModuleBytes } from "../wasm/validate.ts";
-import { verifyWasmModuleLeaf } from "../wasm/verify-leaf.ts";
+import {
+  verifyWasmModuleLeaf,
+  type WasmMemorySubRegion,
+  type WasmModuleVerifyOptions,
+} from "../wasm/verify-leaf.ts";
 
 export type CatalogVerifyFacts = {
   bytes: number;
@@ -7779,13 +7784,33 @@ export function verifyCatalogBundleWithSource(
       return { report: fail(decodedMod.code, decodedMod.message, wc.id, wc.version), source: null };
     }
     const entryAbiPrecondition = deriveWasmEntryPrecondition(wc);
-    const leafVer = verifyWasmModuleLeaf(bytes, {
+    const entryPreconditionsByExport = deriveWasmEntryPreconditionsByExport(wc);
+    const verifyOpts: WasmModuleVerifyOptions = {
       profile: effectiveProfile,
       workerOnly: wc.worker_only,
-      entryAbiPrecondition,
-      entryExportName: wc.export,
       features: contractFeatures,
-    });
+    };
+    if (wc.memory.sub_regions !== undefined) {
+      const subRegions: WasmMemorySubRegion[] = [];
+      for (let sri = 0; sri < wc.memory.sub_regions.length; sri++) {
+        const sr = wc.memory.sub_regions[sri]!;
+        subRegions.push({
+          name: sr.name,
+          base: sr.base,
+          size: sr.size,
+          access: sr.access,
+          memIdx: 0,
+        });
+      }
+      verifyOpts.memorySubRegions = subRegions;
+    }
+    if (entryPreconditionsByExport !== null) {
+      verifyOpts.entryPreconditionsByExport = entryPreconditionsByExport;
+    } else {
+      verifyOpts.entryAbiPrecondition = entryAbiPrecondition;
+      verifyOpts.entryExportName = wc.export;
+    }
+    const leafVer = verifyWasmModuleLeaf(bytes, verifyOpts);
     if (leafVer.ok === false) {
       return { report: fail(leafVer.code, leafVer.message, wc.id, wc.version), source: null };
     }

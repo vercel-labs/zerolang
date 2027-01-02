@@ -100,6 +100,7 @@ type WasmExpectedValue = {
 };
 
 type WasmCaseStep = {
+  exportName: string | null;
   args: WasmValue[];
   expected: WasmExpectedValue[] | null;
   expectedTrap: TrapKind | null;
@@ -108,6 +109,7 @@ type WasmCaseStep = {
 };
 
 type WasmThreadSpec = {
+  exportName: string | null;
   args: WasmValue[];
   expected: WasmExpectedValue[] | null;
   expectedTrap: TrapKind | null;
@@ -115,6 +117,7 @@ type WasmThreadSpec = {
 
 type WasmPublicCase = {
   name: string;
+  exportName: string | null;
   memWrites: MemWrite[];
   steps: WasmCaseStep[];
   threads: WasmThreadSpec[] | null;
@@ -514,13 +517,22 @@ function parseWasmCasesSuite(text: string): { ok: true; cases: WasmPublicCase[] 
     }
 
     const allowedKeys = hasSteps
-      ? ["name", "mem_writes", "steps", "mem_checks"]
+      ? ["name", "export", "mem_writes", "steps", "mem_checks"]
       : hasThreads
-        ? ["name", "mem_writes", "threads", "mem_checks", "schedule", "schedule_seed", "quantum", "ns_per_step"]
-        : ["name", "mem_writes", "args", "expected", "expected_trap", "mem_checks"];
+        ? ["name", "export", "mem_writes", "threads", "mem_checks", "schedule", "schedule_seed", "quantum", "ns_per_step"]
+        : ["name", "export", "mem_writes", "args", "expected", "expected_trap", "mem_checks"];
     const caseKeyErr = checkKeys(obj, allowedKeys);
     if (caseKeyErr !== null) {
       return { ok: false, code: "case-invalid", message: `case "${name}": ${caseKeyErr}` };
+    }
+    const rawCaseExport = objGet(obj, "export");
+    let caseExportName: string | null = null;
+    if (rawCaseExport !== null) {
+      const s = asString(rawCaseExport);
+      if (s === null || s.length === 0) {
+        return { ok: false, code: "case-invalid", message: `case "${name}".export must be a non-empty string` };
+      }
+      caseExportName = s;
     }
 
     const mw = parseMemWriteList(objGet(obj, "mem_writes"), `case "${name}".mem_writes`);
@@ -586,15 +598,24 @@ function parseWasmCasesSuite(text: string): { ok: true; cases: WasmPublicCase[] 
         if (tObj === null) {
           return { ok: false, code: "case-invalid", message: `case "${name}".threads[${String(t)}] must be an object` };
         }
-        const tKeyErr = checkKeys(tObj, ["args", "expected", "expected_trap"]);
+        const tKeyErr = checkKeys(tObj, ["export", "args", "expected", "expected_trap"]);
         if (tKeyErr !== null) {
           return { ok: false, code: "case-invalid", message: `case "${name}".threads[${String(t)}]: ${tKeyErr}` };
+        }
+        const rawTExp = objGet(tObj, "export");
+        let tExportName: string | null = caseExportName;
+        if (rawTExp !== null) {
+          const s = asString(rawTExp);
+          if (s === null || s.length === 0) {
+            return { ok: false, code: "case-invalid", message: `case "${name}".threads[${String(t)}].export must be a non-empty string` };
+          }
+          tExportName = s;
         }
         const tArgs = parseArgList(objGet(tObj, "args"), `case "${name}".threads[${String(t)}].args`);
         if (!tArgs.ok) return { ok: false, code: "case-invalid", message: tArgs.message };
         const tExp = parseOutcomeExpectation(tObj, `case "${name}".threads[${String(t)}]`);
         if (!tExp.ok) return { ok: false, code: "case-invalid", message: tExp.message };
-        threads.push({ args: tArgs.args, expected: tExp.expected, expectedTrap: tExp.expectedTrap });
+        threads.push({ exportName: tExportName, args: tArgs.args, expected: tExp.expected, expectedTrap: tExp.expectedTrap });
       }
     } else if (hasSteps) {
       const stepsArr = asArr(objGet(obj, "steps"));
@@ -613,9 +634,18 @@ function parseWasmCasesSuite(text: string): { ok: true; cases: WasmPublicCase[] 
         if (sObj === null) {
           return { ok: false, code: "case-invalid", message: `case "${name}".steps[${String(s)}] must be an object` };
         }
-        const sKeyErr = checkKeys(sObj, ["args", "expected", "expected_trap", "mem_writes", "mem_checks"]);
+        const sKeyErr = checkKeys(sObj, ["export", "args", "expected", "expected_trap", "mem_writes", "mem_checks"]);
         if (sKeyErr !== null) {
           return { ok: false, code: "case-invalid", message: `case "${name}".steps[${String(s)}]: ${sKeyErr}` };
+        }
+        const rawSExp = objGet(sObj, "export");
+        let sExportName: string | null = caseExportName;
+        if (rawSExp !== null) {
+          const sName = asString(rawSExp);
+          if (sName === null || sName.length === 0) {
+            return { ok: false, code: "case-invalid", message: `case "${name}".steps[${String(s)}].export must be a non-empty string` };
+          }
+          sExportName = sName;
         }
         const sArgs = parseArgList(objGet(sObj, "args"), `case "${name}".steps[${String(s)}].args`);
         if (!sArgs.ok) return { ok: false, code: "case-invalid", message: sArgs.message };
@@ -626,6 +656,7 @@ function parseWasmCasesSuite(text: string): { ok: true; cases: WasmPublicCase[] 
         const sMc = parseMemCheckList(objGet(sObj, "mem_checks"), `case "${name}".steps[${String(s)}].mem_checks`);
         if (!sMc.ok) return { ok: false, code: "case-invalid", message: sMc.message };
         steps.push({
+          exportName: sExportName,
           args: sArgs.args,
           expected: sExp.expected,
           expectedTrap: sExp.expectedTrap,
@@ -639,6 +670,7 @@ function parseWasmCasesSuite(text: string): { ok: true; cases: WasmPublicCase[] 
       const cExp = parseOutcomeExpectation(obj, `case "${name}"`);
       if (!cExp.ok) return { ok: false, code: "case-invalid", message: cExp.message };
       steps.push({
+        exportName: caseExportName,
         args: cArgs.args,
         expected: cExp.expected,
         expectedTrap: cExp.expectedTrap,
@@ -658,6 +690,7 @@ function parseWasmCasesSuite(text: string): { ok: true; cases: WasmPublicCase[] 
     }
     out.push({
       name,
+      exportName: caseExportName,
       memWrites: mw.patches,
       steps,
       threads,
@@ -789,6 +822,49 @@ export function runWasmPublicCases(
       : MAX_WASM_SUITE_WALL_MS;
   const suiteDeadlineMs = Date.now() + maxWallMs;
 
+  const allowedExports = new Set<string>();
+  allowedExports.add(contract.export);
+  if (contract.exports !== undefined) {
+    for (let i = 0; i < contract.exports.length; i++) {
+      allowedExports.add(contract.exports[i]!.name);
+    }
+  }
+  for (let i = 0; i < parsedSuite.cases.length; i++) {
+    const tc = parsedSuite.cases[i]!;
+    if (tc.exportName !== null && !allowedExports.has(tc.exportName)) {
+      return {
+        ok: false,
+        code: "case-invalid",
+        message: `case "${tc.name}" references undeclared contract export "${tc.exportName}"`,
+        report: emptyReport,
+      };
+    }
+    for (let s = 0; s < tc.steps.length; s++) {
+      const sn = tc.steps[s]!.exportName;
+      if (sn !== null && !allowedExports.has(sn)) {
+        return {
+          ok: false,
+          code: "case-invalid",
+          message: `case "${tc.name}" step ${String(s)} references undeclared contract export "${sn}"`,
+          report: emptyReport,
+        };
+      }
+    }
+    if (tc.threads !== null) {
+      for (let t = 0; t < tc.threads.length; t++) {
+        const tn = tc.threads[t]!.exportName;
+        if (tn !== null && !allowedExports.has(tn)) {
+          return {
+            ok: false,
+            code: "case-invalid",
+            message: `case "${tc.name}" thread ${String(t)} references undeclared contract export "${tn}"`,
+            report: emptyReport,
+          };
+        }
+      }
+    }
+  }
+
   const outcomes: CaseOutcome[] = [];
   let executed = 0;
   let failed = 0;
@@ -817,7 +893,11 @@ export function runWasmPublicCases(
       }
       const threadPlan: ThreadPlanEntry[] = [];
       for (let t = 0; t < tc.threads.length; t++) {
-        threadPlan.push({ tid: t, exportName: contract.export, args: tc.threads[t]!.args });
+        threadPlan.push({
+          tid: t,
+          exportName: tc.threads[t]!.exportName ?? contract.export,
+          args: tc.threads[t]!.args,
+        });
       }
       const runRes = runCooperativeThreads(mod, {
         threadPlan,
@@ -913,7 +993,7 @@ export function runWasmPublicCases(
         const step = tc.steps[s]!;
         const initialWrites: MemWrite[] = s === 0 ? [...tc.memWrites, ...step.memWrites] : step.memWrites;
         const runRes = runCooperativeThreads(mod, {
-          threadPlan: [{ tid: 0, exportName: contract.export, args: step.args }],
+          threadPlan: [{ tid: 0, exportName: step.exportName ?? contract.export, args: step.args }],
           sharedMemory: sharedMem !== null ? sharedMem : undefined,
           existingInstances: workerInst !== null ? [workerInst] : undefined,
           initialWrites,
@@ -1031,7 +1111,7 @@ export function runWasmPublicCases(
       // and `inst.limits.timeoutMs` on every `callExport`, so refresh both before each step.
       inst.limits.fuel = remainingFuel;
       inst.limits.timeoutMs = stepWallMs;
-      const callRes = callExport(inst, contract.export, step.args);
+      const callRes = callExport(inst, step.exportName ?? contract.export, step.args);
       remainingFuel = Math.max(0, remainingFuel - Math.max(0, inst.fuelConsumed));
       if (callRes.status === "stopped" && (callRes.reason === "timeout" || callRes.reason === "out-of-fuel")) {
         stepErr = `step ${String(s)} aborted suite on ${callRes.reason}`;

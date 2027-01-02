@@ -1338,7 +1338,7 @@ Receipts emitted by WebAssembly Threads lowerings (`lowering: "wasm32-threads-v1
 (`"single-thread-atomics"` or `"interference-havoc"`), `shared_memory` (`false` under
 `"single-thread-atomics"`, boolean under `"interference-havoc"`), `atomics_count` (integer >= 0),
 `proof_scope` (`"post-instantiation-invocation"`), `blocking_context` (`"main" | "worker"`),
-`entry_abi_granted` (`boolean`), `ptr_align` (`1 | 2 | 4 | 8`), and
+`entry_abi_granted` (`boolean`), `ptr_align` (`1 | 2 | 4 | 8 | 16`), and
 `host_memory_model_unverified` (`true`). All eight fields are bound into the proof cache key and forbidden on
 legacy lowerings (`x64-ir-v1`, `arm64-v1`, `wasm32-v1`, `wasm64-v1`). Default `single-thread-atomics`
 proving and all `--mode side-channel` constant-time checks refuse shared-memory modules. Opt-in

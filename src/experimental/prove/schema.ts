@@ -2975,8 +2975,8 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
     if (ea === null) {
       return { ok: false, code: "receipt-invalid", message: "threads lowering requires boolean entry_abi_granted" };
     }
-    if (pa === null || pa.kind !== "num" || (pa.value !== 1 && pa.value !== 2 && pa.value !== 4 && pa.value !== 8)) {
-      return { ok: false, code: "receipt-invalid", message: "threads lowering requires ptr_align in {1, 2, 4, 8}" };
+    if (pa === null || pa.kind !== "num" || (pa.value !== 1 && pa.value !== 2 && pa.value !== 4 && pa.value !== 8 && pa.value !== 16)) {
+      return { ok: false, code: "receipt-invalid", message: "threads lowering requires ptr_align in {1, 2, 4, 8, 16}" };
     }
     if (hm !== true) {
       return { ok: false, code: "receipt-invalid", message: "threads lowering requires host_memory_model_unverified: true" };
