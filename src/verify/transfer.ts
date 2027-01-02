@@ -2373,6 +2373,500 @@ export function shiftLeftInt(src: IntVal, count: number, opWidth: number): RegVa
   return scaleIntByFactor(src, Math.pow(2, count), maxRes);
 }
 
+type BitWord = { readonly lo: number; readonly hi: number };
+
+function extractConstU64(v: RegVal, opWidth: 32 | 64): BitWord | null {
+  if (isInt(v) && v.lo === v.hi && v.lo >= 0 && v.lo <= 0xffffffff) {
+    return { lo: v.lo >>> 0, hi: 0 };
+  }
+  if (isSInt(v) && v.width === opWidth && v.lo === v.hi && v.lo < 0 && v.lo >= sintMin(opWidth)) {
+    return { lo: (4294967296 + v.lo) >>> 0, hi: opWidth === 64 ? 0xffffffff : 0 };
+  }
+  return null;
+}
+
+function regValFromConstU64(lo: number, hi: number, opWidth: 32 | 64): RegVal {
+  const uLo = lo >>> 0;
+  if (opWidth === 32) {
+    return intVal(uLo, uLo, null, null, pow2AlignOfConst(uLo));
+  }
+  const uHi = hi >>> 0;
+  if (uHi === 0) {
+    return intVal(uLo, uLo, null, null, pow2AlignOfConst(uLo));
+  }
+  if (uHi === 0xffffffff && uLo >= 1) {
+    const signed = uLo - 4294967296;
+    return sintVal(64, signed, signed, pow2AlignOfConst(Math.abs(signed)));
+  }
+  return topVal(64);
+}
+
+function lowMaskBitWord(widthBits: number, opWidth: 32 | 64): BitWord {
+  if (widthBits <= 0) return { lo: 0, hi: 0 };
+  if (widthBits <= 32 || opWidth === 32) {
+    const eff = widthBits >= 32 ? 32 : widthBits;
+    return { lo: (0xffffffff >>> (32 - eff)) >>> 0, hi: 0 };
+  }
+  const hiBits = widthBits >= 64 ? 32 : widthBits - 32;
+  return { lo: 0xffffffff, hi: (0xffffffff >>> (32 - hiBits)) >>> 0 };
+}
+
+function shlBitWord(word: BitWord, shift: number, opWidth: 32 | 64): BitWord {
+  const uLo = word.lo >>> 0;
+  if (opWidth === 32) {
+    const s = shift & 31;
+    return { lo: s === 0 ? uLo : (uLo << s) >>> 0, hi: 0 };
+  }
+  const uHi = word.hi >>> 0;
+  const s = shift & 63;
+  if (s === 0) return { lo: uLo, hi: uHi };
+  if (s === 32) return { lo: 0, hi: uLo };
+  if (s < 32) {
+    return {
+      lo: (uLo << s) >>> 0,
+      hi: ((uHi << s) | (uLo >>> (32 - s))) >>> 0,
+    };
+  }
+  return { lo: 0, hi: (uLo << (s - 32)) >>> 0 };
+}
+
+function rorBitWord(word: BitWord, count: number, opWidth: 32 | 64): BitWord {
+  const uLo = word.lo >>> 0;
+  if (opWidth === 32) {
+    const c = count & 31;
+    if (c === 0) return { lo: uLo, hi: 0 };
+    return { lo: ((uLo >>> c) | (uLo << (32 - c))) >>> 0, hi: 0 };
+  }
+  const uHi = word.hi >>> 0;
+  const c = count & 63;
+  if (c === 0) return { lo: uLo, hi: uHi };
+  if (c === 32) return { lo: uHi, hi: uLo };
+  if (c < 32) {
+    return {
+      lo: ((uLo >>> c) | (uHi << (32 - c))) >>> 0,
+      hi: ((uHi >>> c) | (uLo << (32 - c))) >>> 0,
+    };
+  }
+  const s = c - 32;
+  return {
+    lo: ((uHi >>> s) | (uLo << (32 - s))) >>> 0,
+    hi: ((uLo >>> s) | (uHi << (32 - s))) >>> 0,
+  };
+}
+
+function extrBitWord(hiW: BitWord, loW: BitWord, lsb: number, opWidth: 32 | 64): BitWord {
+  const lLo = loW.lo >>> 0;
+  const hLo = hiW.lo >>> 0;
+  if (opWidth === 32) {
+    const c = lsb & 31;
+    if (c === 0) return { lo: lLo, hi: 0 };
+    return { lo: ((lLo >>> c) | (hLo << (32 - c))) >>> 0, hi: 0 };
+  }
+  const lHi = loW.hi >>> 0;
+  const hHi = hiW.hi >>> 0;
+  const c = lsb & 63;
+  if (c === 0) return { lo: lLo, hi: lHi };
+  if (c === 32) return { lo: lHi, hi: hLo };
+  if (c < 32) {
+    return {
+      lo: ((lLo >>> c) | (lHi << (32 - c))) >>> 0,
+      hi: ((lHi >>> c) | (hLo << (32 - c))) >>> 0,
+    };
+  }
+  const s = c - 32;
+  return {
+    lo: ((lHi >>> s) | (hLo << (32 - s))) >>> 0,
+    hi: ((hLo >>> s) | (hHi << (32 - s))) >>> 0,
+  };
+}
+
+function ubfxBitWord(word: BitWord, lsb: number, widthBits: number, opWidth: 32 | 64): BitWord {
+  const shifted = extrBitWord({ lo: 0, hi: 0 }, word, lsb, opWidth);
+  const mask = lowMaskBitWord(widthBits, opWidth);
+  return {
+    lo: (shifted.lo & mask.lo) >>> 0,
+    hi: opWidth === 32 ? 0 : ((shifted.hi & mask.hi) >>> 0),
+  };
+}
+
+/**
+ * Sound abstract transfer for AArch64 unsigned bitfield extract (`ubfx` / `ubfm` with `imms >= immr`).
+ * Verified by `arm64_ubfx_bounded` in `prove-transfers.ts`.
+ */
+export function evalArm64Ubfx(src: RegVal, lsb: number, widthBits: number, opWidth: 32 | 64): RegVal {
+  if (lsb < 0 || widthBits < 1 || lsb + widthBits > opWidth) return topVal();
+  const c = extractConstU64(src, opWidth);
+  if (c !== null) {
+    const f = ubfxBitWord(c, lsb, widthBits, opWidth);
+    return regValFromConstU64(f.lo, f.hi, opWidth);
+  }
+  if (isInt(src) && src.hi <= MAX_TRACKED) {
+    if (lsb >= 32) return intVal(0, 0, null, null, MAX_ALIGN);
+    if (lsb + widthBits > 32) {
+      if (lsb === 0) return src;
+      const factor = Math.pow(2, lsb);
+      return intVal(Math.floor(src.lo / factor), Math.floor(src.hi / factor), null, null);
+    }
+    const mask = Math.pow(2, widthBits) - 1;
+    if (lsb === 0 && src.hi <= mask) return src;
+    const period = Math.pow(2, lsb + widthBits);
+    if (Math.floor(src.lo / period) === Math.floor(src.hi / period)) {
+      const factor = Math.pow(2, lsb);
+      const lo = Math.floor((src.lo % period) / factor);
+      const hi = Math.floor((src.hi % period) / factor);
+      return intVal(lo, hi, null, null, lo === hi ? pow2AlignOfConst(lo) : 1);
+    }
+    return intVal(0, mask, null, null);
+  }
+  if (widthBits <= 32) {
+    return intVal(0, Math.pow(2, widthBits) - 1, null, null);
+  }
+  return topVal(undefined, widthBits);
+}
+
+/**
+ * Sound abstract transfer for AArch64 unsigned bitfield insert in zero (`ubfiz` / `ubfm` with `imms < immr`).
+ */
+export function evalArm64Ubfiz(src: RegVal, lsb: number, widthBits: number, opWidth: 32 | 64): RegVal {
+  if (lsb < 0 || widthBits < 1 || lsb + widthBits > opWidth) return topVal();
+  const c = extractConstU64(src, opWidth);
+  if (c !== null) {
+    const low = ubfxBitWord(c, 0, widthBits, opWidth);
+    const shifted = shlBitWord(low, lsb, opWidth);
+    return regValFromConstU64(shifted.lo, shifted.hi, opWidth);
+  }
+  const low = evalArm64Ubfx(src, 0, widthBits, opWidth);
+  if (isInt(low)) {
+    if (low.lo === 0 && low.hi === 0) return intVal(0, 0, null, null, MAX_ALIGN);
+    if (lsb <= 31) {
+      return scaleIntByFactor(low, Math.pow(2, lsb), opWidth === 32 ? 0xffffffff : MAX_TRACKED);
+    }
+  }
+  return topVal();
+}
+
+/**
+ * Sound abstract transfer for AArch64 signed bitfield extract (`sbfx` / `sbfm` with `imms >= immr`).
+ * Produces unsigned `IntVal` when the extracted sign bit is proven 0, and signed `SIntVal`
+ * when negative values are possible (`arm64_sbfx_nonneg_sound` and `arm64_sbfx_signed_range_sound`
+ * in `prove-transfers.ts`).
+ */
+export function evalArm64Sbfx(src: RegVal, lsb: number, widthBits: number, opWidth: 32 | 64): RegVal {
+  if (lsb < 0 || widthBits < 1 || lsb + widthBits > opWidth) return topVal();
+  const c = extractConstU64(src, opWidth);
+  if (c !== null) {
+    const f = ubfxBitWord(c, lsb, widthBits, opWidth);
+    if (widthBits <= 32) {
+      const signBit = Math.pow(2, widthBits - 1);
+      if (f.lo < signBit) {
+        return intVal(f.lo, f.lo, null, null, pow2AlignOfConst(f.lo));
+      }
+      const signed = f.lo - Math.pow(2, widthBits);
+      return sintVal(opWidth, signed, signed, pow2AlignOfConst(Math.abs(signed)));
+    }
+    const signBitHi = Math.pow(2, widthBits - 33);
+    if (f.hi < signBitHi) {
+      return f.hi === 0 ? intVal(f.lo, f.lo, null, null, pow2AlignOfConst(f.lo)) : topVal(64);
+    }
+    const topMaskHi = widthBits === 64 ? 0 : ((~(0xffffffff >>> (64 - widthBits))) >>> 0);
+    const sHi = (f.hi | topMaskHi) >>> 0;
+    return regValFromConstU64(f.lo, sHi, 64);
+  }
+  if (isInt(src) && src.hi <= MAX_TRACKED) {
+    if (lsb >= 32) return intVal(0, 0, null, null, MAX_ALIGN);
+    if (lsb + widthBits > 32) {
+      if (lsb === 0) return src;
+      const factor = Math.pow(2, lsb);
+      return intVal(Math.floor(src.lo / factor), Math.floor(src.hi / factor), null, null);
+    }
+    const mod = Math.pow(2, widthBits);
+    const signBit = Math.pow(2, widthBits - 1);
+    if (lsb === 0 && src.hi < signBit) return src;
+    const period = Math.pow(2, lsb + widthBits);
+    if (Math.floor(src.lo / period) === Math.floor(src.hi / period)) {
+      const factor = Math.pow(2, lsb);
+      const fLo = Math.floor((src.lo % period) / factor);
+      const fHi = Math.floor((src.hi % period) / factor);
+      if (fHi < signBit) {
+        return intVal(fLo, fHi, null, null, fLo === fHi ? pow2AlignOfConst(fLo) : 1);
+      }
+      if (fLo >= signBit) {
+        const sLo = fLo - mod;
+        const sHi = fHi - mod;
+        return sintVal(opWidth, sLo, sHi, sLo === sHi ? pow2AlignOfConst(Math.abs(sLo)) : 1);
+      }
+    }
+    return sintVal(opWidth, -signBit, signBit - 1);
+  }
+  if (isSInt(src) && src.width === opWidth && lsb === 0) {
+    if (widthBits > 32) return src;
+    const signBit = Math.pow(2, widthBits - 1);
+    if (src.lo >= -signBit && src.hi <= signBit - 1) return src;
+  }
+  if (widthBits <= 32) {
+    const signBit = Math.pow(2, widthBits - 1);
+    return sintVal(opWidth, -signBit, signBit - 1);
+  }
+  return topVal();
+}
+
+/**
+ * Sound abstract transfer for AArch64 signed bitfield insert in zero (`sbfiz` / `sbfm` with `imms < immr`).
+ * Verified by `arm64_sbfiz_scale_sound` in `prove-transfers.ts`.
+ */
+export function evalArm64Sbfiz(src: RegVal, lsb: number, widthBits: number, opWidth: 32 | 64): RegVal {
+  if (lsb < 0 || widthBits < 1 || lsb + widthBits > opWidth) return topVal();
+  const extracted = evalArm64Sbfx(src, 0, widthBits, opWidth);
+  if (isInt(extracted)) {
+    if (extracted.lo === 0 && extracted.hi === 0) return intVal(0, 0, null, null, MAX_ALIGN);
+    if (lsb <= 31) {
+      return scaleIntByFactor(extracted, Math.pow(2, lsb), opWidth === 32 ? 0xffffffff : MAX_TRACKED);
+    }
+    return topVal();
+  }
+  if (isSInt(extracted) && extracted.width === opWidth && lsb <= 31) {
+    const factor = Math.pow(2, lsb);
+    const lo = extracted.lo * factor;
+    const hi = extracted.hi * factor;
+    if (lo >= sintMin(opWidth) && hi <= sintMax(opWidth)) {
+      const nextAlign = extracted.align * pow2AlignOfConst(factor);
+      const align = nextAlign > MAX_ALIGN ? MAX_ALIGN : nextAlign;
+      return sintVal(opWidth, lo, hi, align);
+    }
+  }
+  return topVal();
+}
+
+function evalArm64InsertField(
+  dst: RegVal,
+  src: RegVal,
+  srcLsb: number,
+  destLsb: number,
+  widthBits: number,
+  opWidth: 32 | 64,
+): RegVal {
+  if (
+    srcLsb < 0 ||
+    destLsb < 0 ||
+    widthBits < 1 ||
+    srcLsb + widthBits > opWidth ||
+    destLsb + widthBits > opWidth
+  ) {
+    return topVal();
+  }
+  if (destLsb === 0 && widthBits === opWidth) {
+    return evalArm64Ubfx(src, srcLsb, widthBits, opWidth);
+  }
+  const dConst = extractConstU64(dst, opWidth);
+  const sConst = extractConstU64(src, opWidth);
+  if (dConst !== null && sConst !== null) {
+    const field = ubfxBitWord(sConst, srcLsb, widthBits, opWidth);
+    const ins = shlBitWord(field, destLsb, opWidth);
+    const mask = shlBitWord(lowMaskBitWord(widthBits, opWidth), destLsb, opWidth);
+    const resLo = ((dConst.lo & (~mask.lo >>> 0)) | (ins.lo & mask.lo)) >>> 0;
+    const resHi = opWidth === 32 ? 0 : (((dConst.hi & (~mask.hi >>> 0)) | (ins.hi & mask.hi)) >>> 0);
+    return regValFromConstU64(resLo, resHi, opWidth);
+  }
+  const fieldVal = evalArm64Ubfx(src, srcLsb, widthBits, opWidth);
+  let dstInt: IntVal;
+  if (isInt(dst) && dst.hi <= MAX_TRACKED) {
+    dstInt = dst;
+  } else if (opWidth === 32) {
+    dstInt = { tag: "int", lo: 0, hi: 0xffffffff, minMinusLen: null, maxMinusLen: null, align: 1 };
+  } else {
+    return topVal();
+  }
+  if (destLsb >= 32) {
+    if (isInt(fieldVal) && fieldVal.lo === 0 && fieldVal.hi === 0) return dstInt;
+    return topVal();
+  }
+  let effWidth = widthBits;
+  if (destLsb + widthBits > 32) {
+    const maxLowField = Math.pow(2, 32 - destLsb) - 1;
+    if (!isInt(fieldVal) || fieldVal.hi > maxLowField) return topVal();
+    effWidth = 32 - destLsb;
+  }
+  const base = Math.pow(2, destLsb);
+  const span = Math.pow(2, effWidth);
+  const end = Math.pow(2, destLsb + effWidth);
+  const fieldMax = span - 1;
+  const fLo = isInt(fieldVal) ? fieldVal.lo : 0;
+  const fHi = isInt(fieldVal) && fieldVal.hi <= fieldMax ? fieldVal.hi : fieldMax;
+  const insLo = fLo * base;
+  const insHi = fHi * base;
+  const dLo = dstInt.lo;
+  const dHi = dstInt.hi;
+  const highLo = Math.floor(dLo / end) * end;
+  const highHi = Math.floor(dHi / end) * end;
+  let clearLo: number;
+  let clearHi: number;
+  if (destLsb === 0) {
+    clearLo = highLo;
+    clearHi = highHi;
+  } else if (Math.floor(dLo / base) === Math.floor(dHi / base)) {
+    clearLo = highLo + (dLo % base);
+    clearHi = highHi + (dHi % base);
+  } else {
+    clearLo = highLo;
+    const capped = highHi + (base - 1);
+    clearHi = dHi < capped ? dHi : capped;
+  }
+  const resLo = clearLo + insLo;
+  const resHi = clearHi + insHi;
+  let align = 1;
+  if (resLo === resHi) {
+    align = pow2AlignOfConst(resLo);
+  } else if (clearLo === 0 && clearHi === 0) {
+    const fAlign = isInt(fieldVal) ? fieldVal.align : 1;
+    const nextAlign = fAlign * pow2AlignOfConst(base);
+    align = nextAlign > MAX_ALIGN ? MAX_ALIGN : nextAlign;
+  } else if (destLsb === 0 && isInt(fieldVal)) {
+    align = gcdAlign(end >= MAX_ALIGN ? MAX_ALIGN : end, fieldVal.align);
+  }
+  return intVal(resLo, resHi, null, null, align);
+}
+
+/**
+ * Sound abstract transfer for AArch64 bitfield extract and insert at low end (`bfxil` / `bfm` with `imms >= immr`).
+ * Verified by `arm64_bfxil_interval_sound` in `prove-transfers.ts`.
+ */
+export function evalArm64Bfxil(
+  dst: RegVal,
+  src: RegVal,
+  lsb: number,
+  widthBits: number,
+  opWidth: 32 | 64,
+): RegVal {
+  return evalArm64InsertField(dst, src, lsb, 0, widthBits, opWidth);
+}
+
+/**
+ * Sound abstract transfer for AArch64 bitfield insert (`bfi` / `bfc` / `bfm` with `imms < immr`).
+ * Verified by `arm64_bfi_interval_sound` in `prove-transfers.ts`.
+ */
+export function evalArm64Bfi(
+  dst: RegVal,
+  src: RegVal,
+  lsb: number,
+  widthBits: number,
+  opWidth: 32 | 64,
+): RegVal {
+  return evalArm64InsertField(dst, src, 0, lsb, widthBits, opWidth);
+}
+
+/**
+ * Sound abstract transfer for AArch64 rotate right (`ror rd, rn, #imm` and `ror rd, rn, rm`).
+ * Folds exact constants and preserves tight intervals when no non-zero bits wrap into the high half
+ * (`arm64_ror64_aligned_sound` in `prove-transfers.ts`).
+ */
+export function evalArm64Ror(src: RegVal, count: number | null, opWidth: 32 | 64): RegVal {
+  if (isInt(src) && src.lo === 0 && src.hi === 0) {
+    return intVal(0, 0, null, null, MAX_ALIGN);
+  }
+  const srcNz = effectiveNonZeroWidth(src);
+  if (count === null) {
+    if (opWidth === 32) {
+      return intVal(0, 0xffffffff, null, null, 1, srcNz !== undefined && srcNz <= 32 ? 32 : undefined);
+    }
+    return topVal(srcNz !== undefined && srcNz <= 64 ? 64 : undefined);
+  }
+  const c = count & (opWidth === 64 ? 63 : 31);
+  if (c === 0) {
+    if (opWidth === 32) {
+      if ((isInt(src) && src.hi <= 0xffffffff) || (isSInt(src) && src.width === 32)) return src;
+      return intVal(0, 0xffffffff, null, null, 1, srcNz !== undefined && srcNz <= 32 ? srcNz : undefined);
+    }
+    return src;
+  }
+  const w = extractConstU64(src, opWidth);
+  if (w !== null) {
+    const r = rorBitWord(w, c, opWidth);
+    return regValFromConstU64(r.lo, r.hi, opWidth);
+  }
+  if (isInt(src) && src.hi <= MAX_TRACKED) {
+    if (c <= 12 && src.align >= Math.pow(2, c)) {
+      const factor = Math.pow(2, c);
+      return intVal(Math.floor(src.lo / factor), Math.floor(src.hi / factor), null, null);
+    }
+    if (opWidth === 32) {
+      if (src.hi < Math.pow(2, c)) {
+        return scaleIntByFactor(src, Math.pow(2, 32 - c), 0xffffffff);
+      }
+      return intVal(0, 0xffffffff, null, null, 1, srcNz !== undefined && srcNz <= 32 ? 32 : undefined);
+    }
+    if (c >= 33) {
+      return scaleIntByFactor(src, Math.pow(2, 64 - c), MAX_TRACKED);
+    }
+    return topVal(srcNz !== undefined && srcNz <= 64 ? 64 : undefined);
+  }
+  if (opWidth === 32) {
+    return intVal(0, 0xffffffff, null, null, 1, srcNz !== undefined && srcNz <= 32 ? 32 : undefined);
+  }
+  return topVal(srcNz !== undefined && srcNz <= 64 ? 64 : undefined);
+}
+
+/**
+ * Sound abstract transfer for AArch64 extract register (`extr rd, rn, rm, #lsb`).
+ * Extracts `opWidth` bits starting at `lsb` from the concatenation `(rn : rm)`
+ * (`arm64_extr64_sound` in `prove-transfers.ts`).
+ */
+export function evalArm64Extr(hi: RegVal, lo: RegVal, lsb: number, opWidth: 32 | 64): RegVal {
+  if (lsb < 0 || lsb >= opWidth) return topVal();
+  const c = lsb & (opWidth === 64 ? 63 : 31);
+  if (c === 0) {
+    if (opWidth === 32) {
+      if ((isInt(lo) && lo.hi <= 0xffffffff) || (isSInt(lo) && lo.width === 32)) return lo;
+      return intVal(0, 0xffffffff, null, null);
+    }
+    return lo;
+  }
+  const hConst = extractConstU64(hi, opWidth);
+  const lConst = extractConstU64(lo, opWidth);
+  if (hConst !== null && lConst !== null) {
+    const r = extrBitWord(hConst, lConst, c, opWidth);
+    return regValFromConstU64(r.lo, r.hi, opWidth);
+  }
+  const shift = opWidth - c;
+  let loPartLo: number;
+  let loPartHi: number;
+  if (isInt(lo) && lo.hi <= MAX_TRACKED) {
+    const factor = Math.pow(2, c);
+    loPartLo = c >= 32 ? 0 : Math.floor(lo.lo / factor);
+    loPartHi = c >= 32 ? 0 : Math.floor(lo.hi / factor);
+  } else if (shift <= 32) {
+    loPartLo = 0;
+    loPartHi = Math.pow(2, shift) - 1;
+  } else {
+    return topVal();
+  }
+  if (shift >= 32) {
+    const hiLow = evalArm64Ubfx(hi, 0, c, opWidth);
+    const hiLowZero =
+      (isInt(hiLow) && hiLow.lo === 0 && hiLow.hi === 0) ||
+      (isInt(hi) && c <= 12 && hi.align >= Math.pow(2, c));
+    if (!hiLowZero) return topVal();
+    return intVal(loPartLo, loPartHi, null, null, loPartLo === loPartHi ? pow2AlignOfConst(loPartLo) : 1);
+  }
+  const hiLow = evalArm64Ubfx(hi, 0, c, opWidth);
+  const maxHiLow = Math.pow(2, 32 - shift) - 1;
+  if (!isInt(hiLow) || hiLow.hi > maxHiLow) {
+    return opWidth === 32 ? intVal(0, 0xffffffff, null, null) : topVal();
+  }
+  const shiftFactor = Math.pow(2, shift);
+  const hiPartLo = hiLow.lo * shiftFactor;
+  const hiPartHi = hiLow.hi * shiftFactor;
+  const resLo = loPartLo + hiPartLo;
+  const resHi = loPartHi + hiPartHi;
+  let align = 1;
+  if (resLo === resHi) {
+    align = pow2AlignOfConst(resLo);
+  } else if (loPartLo === 0 && loPartHi === 0) {
+    const nextAlign = hiLow.align * pow2AlignOfConst(shiftFactor);
+    align = nextAlign > MAX_ALIGN ? MAX_ALIGN : nextAlign;
+  }
+  return intVal(resLo, resHi, null, null, align);
+}
+
 /**
  * Shared abstract transfer for unsigned integer multiplication (`imul` / `mul` / `umull`).
  * Delegates constant factors to `scaleIntByFactor` to preserve `scaledMaxMinusLen` and
@@ -3135,34 +3629,88 @@ function transferInsnArm64(
     return null;
   }
 
-  // Unsigned bitfield extract / insert (`ubfx`, `ubfiz`).
-  if ((op === "ubfx" || op === "ubfiz") && insn.dstReg !== null && insn.srcReg !== null) {
+  // Bitfield extract / insert / clear (`ubfx`, `ubfiz`, `sbfx`, `sbfiz`, `bfxil`, `bfi`, `bfc`).
+  if (
+    (op === "ubfx" ||
+      op === "ubfiz" ||
+      op === "sbfx" ||
+      op === "sbfiz" ||
+      op === "bfxil" ||
+      op === "bfi" ||
+      op === "bfc") &&
+    insn.dstReg !== null
+  ) {
     const lsb = insn.bitfieldLsb;
     const widthBits = insn.bitfieldWidth;
+    const opW: 32 | 64 = insn.opWidth === 32 ? 32 : 64;
     let value: RegVal = topVal();
-    if (lsb !== undefined && widthBits !== undefined && widthBits >= 1 && widthBits <= 32) {
-      const src = readSub(state, insn.srcReg, insn.srcSubReg, arch);
-      const mask = Math.pow(2, widthBits) - 1;
-      if (op === "ubfx") {
-        value = intVal(0, mask, null, null);
-        if (isInt(src) && src.hi <= MAX_TRACKED) {
-          if (lsb === 0 && src.hi <= mask) {
-            value = src;
-          } else if (lsb + widthBits <= 32 && src.hi < Math.pow(2, lsb + widthBits)) {
-            const factor = Math.pow(2, lsb);
-            value = intVal(Math.floor(src.lo / factor), Math.floor(src.hi / factor), null, null);
-          }
-        }
-      } else if (isInt(src) && lsb + widthBits <= 32 && src.hi <= mask) {
-        const factor = Math.pow(2, lsb);
-        if (src.hi * factor <= MAX_TRACKED) {
-          const nextAlign = src.align * factor;
-          const align = nextAlign > MAX_ALIGN ? MAX_ALIGN : nextAlign;
-          value = intVal(src.lo * factor, src.hi * factor, null, null, align);
-        }
+    if (lsb !== undefined && widthBits !== undefined && widthBits >= 1 && lsb >= 0 && lsb + widthBits <= opW) {
+      if (op === "ubfx" && insn.srcReg !== null) {
+        value = evalArm64Ubfx(readSub(state, insn.srcReg, insn.srcSubReg, arch), lsb, widthBits, opW);
+      } else if (op === "ubfiz" && insn.srcReg !== null) {
+        value = evalArm64Ubfiz(readSub(state, insn.srcReg, insn.srcSubReg, arch), lsb, widthBits, opW);
+      } else if (op === "sbfx" && insn.srcReg !== null) {
+        value = evalArm64Sbfx(readSub(state, insn.srcReg, insn.srcSubReg, arch), lsb, widthBits, opW);
+      } else if (op === "sbfiz" && insn.srcReg !== null) {
+        value = evalArm64Sbfiz(readSub(state, insn.srcReg, insn.srcSubReg, arch), lsb, widthBits, opW);
+      } else if (op === "bfxil" && insn.srcReg !== null) {
+        value = evalArm64Bfxil(
+          readSub(state, insn.dstReg, insn.dstSubReg, arch),
+          readSub(state, insn.srcReg, insn.srcSubReg, arch),
+          lsb,
+          widthBits,
+          opW,
+        );
+      } else if (op === "bfi" && insn.srcReg !== null) {
+        value = evalArm64Bfi(
+          readSub(state, insn.dstReg, insn.dstSubReg, arch),
+          readSub(state, insn.srcReg, insn.srcSubReg, arch),
+          lsb,
+          widthBits,
+          opW,
+        );
+      } else if (op === "bfc") {
+        value = evalArm64Bfi(
+          readSub(state, insn.dstReg, insn.dstSubReg, arch),
+          intVal(0, 0, null, null, MAX_ALIGN),
+          lsb,
+          widthBits,
+          opW,
+        );
       }
     }
     writeReg(state, insn.dstReg, insn.dstSubReg, value, arch);
+    return null;
+  }
+
+  // Extract (`extr rd, rn, rm, #lsb`) and rotate right (`ror rd, rn, #imm` / `ror rd, rn, rm`).
+  if (op === "extr" && insn.dstReg !== null && insn.srcReg !== null && insn.srcReg2 !== null) {
+    const opW: 32 | 64 = insn.opWidth === 32 ? 32 : 64;
+    const lsb = insn.immediate;
+    const value =
+      lsb !== null && lsb >= 0 && lsb < opW
+        ? evalArm64Extr(
+            readSub(state, insn.srcReg, insn.srcSubReg, arch),
+            readSub(state, insn.srcReg2, arm64RegSub(insn.srcReg2), arch),
+            lsb,
+            opW,
+          )
+        : topVal();
+    writeReg(state, insn.dstReg, insn.dstSubReg, value, arch);
+    return null;
+  }
+  if (op === "ror" && insn.dstReg !== null && insn.srcReg !== null) {
+    const opW: 32 | 64 = insn.opWidth === 32 ? 32 : 64;
+    const src = readSub(state, insn.srcReg, insn.srcSubReg, arch);
+    let count: number | null =
+      insn.srcReg2 === null && insn.immediate !== null ? (insn.immediate & (opW === 64 ? 63 : 31)) : null;
+    if (count === null && insn.srcReg2 !== null) {
+      const cntVal = readSub(state, insn.srcReg2, arm64RegSub(insn.srcReg2), arch);
+      if (isInt(cntVal) && cntVal.lo === cntVal.hi) {
+        count = cntVal.lo & (opW === 64 ? 63 : 31);
+      }
+    }
+    writeReg(state, insn.dstReg, insn.dstSubReg, evalArm64Ror(src, count, opW), arch);
     return null;
   }
 
@@ -4242,6 +4790,9 @@ function collectLoopThresholds(
           } else if (insn.opName === "ubfx" && insn.bitfieldWidth !== undefined && insn.bitfieldWidth >= 1 && insn.bitfieldWidth <= 31) {
             ensure(r);
             pushBounded(hiBuckets.get(r) as number[], Math.pow(2, insn.bitfieldWidth) - 1, overflowed, r);
+          } else if (insn.opName === "sbfx" && insn.bitfieldWidth !== undefined && insn.bitfieldWidth >= 2 && insn.bitfieldWidth <= 32) {
+            ensure(r);
+            pushBounded(hiBuckets.get(r) as number[], Math.pow(2, insn.bitfieldWidth - 1) - 1, overflowed, r);
           } else if ((insn.opName === "and" || insn.opName === "ands") && insn.srcReg2 === null && insn.immediate !== null && insn.immediate > 0 && insn.immediate <= MAX_TRACKED) {
             ensure(r);
             pushBounded(hiBuckets.get(r) as number[], insn.immediate, overflowed, r);

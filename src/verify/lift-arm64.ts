@@ -1365,10 +1365,10 @@ export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
     return liftHavoc(insn, `unmodeled:${insn.opClass}/${insn.opName}`);
   }
 
-  // `bitfield`: `ubfm`, `sbfm`, `bfm`, `ubfx`, `sbfx`, `bfi`, `bfxil`, `extr`
-  if (insn.opClass === "bitfield" && insn.dstReg !== null && insn.srcReg !== null) {
+  // `bitfield`: `ubfm`, `sbfm`, `bfm`, `ubfx`, `sbfx`, `bfi`, `bfxil`, `bfc`, `extr`
+  if (insn.opClass === "bitfield" && insn.dstReg !== null && (insn.srcReg !== null || insn.opName === "bfc")) {
     const dst = makePlace(insn.dstReg, w);
-    if (insn.opName === "extr") {
+    if (insn.opName === "extr" && insn.srcReg !== null) {
       const lsb = wBits(word, 15, 10);
       const hiExpr = regExpr(insn.srcReg, w);
       const loExpr = regExpr(insn.srcReg2 ?? insn.srcReg, w);
@@ -1390,7 +1390,7 @@ export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
           width: w,
           immr,
           imms,
-          src: regExpr(insn.srcReg, w),
+          src: insn.srcReg !== null ? regExpr(insn.srcReg, w) : { kind: "const", width: w, value: u64FromLoHi(0, 0) },
           dst: bfOp === "bfm" ? regExpr(insn.dstReg, w) : { kind: "const", width: w, value: u64FromLoHi(0, 0) },
         },
       },

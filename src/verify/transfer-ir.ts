@@ -91,6 +91,14 @@ import {
   checkSimdReturnDiscipline,
   establishWalks,
   evalAffineLea,
+  evalArm64Bfi,
+  evalArm64Bfxil,
+  evalArm64Extr,
+  evalArm64Ror,
+  evalArm64Sbfiz,
+  evalArm64Sbfx,
+  evalArm64Ubfiz,
+  evalArm64Ubfx,
   evalBitwiseOr,
   evalBitwiseXor,
   framePointerReg,
@@ -1356,6 +1364,10 @@ function evalArm64IrExpr(
           }
           return topVal();
         }
+        case "ror": {
+          const count = isInt(bv) && bv.lo === bv.hi ? bv.lo & (expr.width === 64 ? 63 : 31) : null;
+          return evalArm64Ror(av, count, expr.width);
+        }
         case "mul":
           return mulIntVals(av, bv);
         case "udiv":
@@ -1410,21 +1422,27 @@ function evalArm64IrExpr(
       return topVal();
     }
     case "bitfield": {
-      if (expr.op === "ubfm" && expr.imms >= expr.immr) {
-        const bits = expr.imms - expr.immr + 1;
-        if (bits <= 30) {
-          const maxMask = Math.pow(2, bits) - 1;
-          const xv = evalArm64IrExpr(state, tmps, tmpSrc, expr.src, insn, profile, arch);
-          if (isInt(xv) && xv.lo >= 0) {
-            const shiftedHi = Math.floor(xv.hi / Math.pow(2, expr.immr));
-            return intVal(0, shiftedHi < maxMask ? shiftedHi : maxMask, null, null);
-          }
-          return intVal(0, maxMask, null, null);
-        }
+      const xv = evalArm64IrExpr(state, tmps, tmpSrc, expr.src, insn, profile, arch);
+      if (expr.op === "ubfm") {
+        return expr.imms >= expr.immr
+          ? evalArm64Ubfx(xv, expr.immr, expr.imms - expr.immr + 1, expr.width)
+          : evalArm64Ubfiz(xv, expr.width - expr.immr, expr.imms + 1, expr.width);
       }
-      return topVal();
+      if (expr.op === "sbfm") {
+        return expr.imms >= expr.immr
+          ? evalArm64Sbfx(xv, expr.immr, expr.imms - expr.immr + 1, expr.width)
+          : evalArm64Sbfiz(xv, expr.width - expr.immr, expr.imms + 1, expr.width);
+      }
+      const dv = evalArm64IrExpr(state, tmps, tmpSrc, expr.dst, insn, profile, arch);
+      return expr.imms >= expr.immr
+        ? evalArm64Bfxil(dv, xv, expr.immr, expr.imms - expr.immr + 1, expr.width)
+        : evalArm64Bfi(dv, xv, expr.width - expr.immr, expr.imms + 1, expr.width);
     }
-    case "extr":
+    case "extr": {
+      const hiV = evalArm64IrExpr(state, tmps, tmpSrc, expr.hi, insn, profile, arch);
+      const loV = evalArm64IrExpr(state, tmps, tmpSrc, expr.lo, insn, profile, arch);
+      return evalArm64Extr(hiV, loV, expr.lsb, expr.width);
+    }
     case "movk":
       return topVal();
     case "csel": {

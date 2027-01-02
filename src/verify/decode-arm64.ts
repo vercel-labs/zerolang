@@ -548,6 +548,8 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
         });
       }
       const name = imms < immr ? "sbfiz" : "sbfx";
+      const bfLsb = imms < immr ? regBits - immr : immr;
+      const bfWidth = imms < immr ? imms + 1 : imms - immr + 1;
       return makeInsn(offset, bytes, "bitfield", name, {
         dstReg: dst,
         srcReg: src,
@@ -555,6 +557,8 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
         writesRegs: [dst],
         opWidth: width,
         srcWidth: width,
+        bitfieldLsb: bfLsb,
+        bitfieldWidth: bfWidth,
       });
     }
     if (opc === 2) {
@@ -608,6 +612,8 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
     }
     // BFM (opc === 1)
     const bfmName = rn === 31 && imms < immr ? "bfc" : imms < immr ? "bfi" : "bfxil";
+    const bfLsb = imms < immr ? regBits - immr : immr;
+    const bfWidth = imms < immr ? imms + 1 : imms - immr + 1;
     return makeInsn(offset, bytes, "bitfield", bfmName, {
       dstReg: dst,
       srcReg: bfmName === "bfc" ? null : src,
@@ -615,6 +621,8 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
       writesRegs: [dst],
       opWidth: width,
       srcWidth: width,
+      bitfieldLsb: bfLsb,
+      bitfieldWidth: bfWidth,
     });
   }
 
