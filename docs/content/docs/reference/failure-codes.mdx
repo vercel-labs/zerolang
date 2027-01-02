@@ -316,6 +316,7 @@ subcommand on [Proving routines](/docs/prove). The taint, solver, and independen
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `prove-unmodeled-insn` | <Num>1</Num> | The routine holds an instruction the target's SMT lowering does not model |
+| `prove-step-limit` | <Num>1</Num> | Acyclic symbolic execution exceeded the 4096-step per-segment cap (distinct from `prove-missing-invariant`, which reports a CFG cycle without a loop invariant) |
 | `prove-solver-disagreement` | <Num>1</Num> | `--crosscheck-solver` ran both solvers and they answered differently |
 | `ct-secret-branch`, `ct-secret-indirect-branch` | <Num>1</Num> | A secret value decides a branch, `br_if`, `br_table`, or an indirect transfer |
 | `ct-secret-mem-addr` | <Num>1</Num> | A secret value decides a load or store address |

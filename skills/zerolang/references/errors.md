@@ -32,6 +32,7 @@ Example (`illegal-memory-access` when reading `[rdi+rsi]` without guarding `len 
 | `wasm-atomic-alignment-mismatch` / `unaligned-atomic-access` | Set `align = log2(width)` and prove alignment via constant/stride/mask/guard or `--assume-leaf-abi --ptr-align <w>` |
 | `browser-main-thread-wait-disallowed` / `unshared-atomic-wait` / `unbounded-atomic-wait` | Pass `--worker-only`, use shared memory, and clamp `wait32`/`wait64` timeout to `0..1000000000` ns inside a bounded atomic-load retry loop |
 | `prove-shared-memory-unsupported` / `ct-shared-memory-unsupported` | Pass `--concurrency-model interference-havoc` (`--blocking-context worker` for waits) for shared trap-safety proofs; CT proofs cover unshared modules only |
+| `prove-step-limit` | Acyclic symbolic execution exceeded 4096 steps without hitting a cycle; add an intermediate cutpoint in `proof.json` |
 | `elf-symbol-not-found` / `elf-symbol-ambiguous` / `elf-symbol-ifunc` | List exact names/VAs with `zero symbols --elf <path>` and pass `--symbol-va <va>` for duplicates |
 | `elf-wx-violation` | Separate read-execute and read-write `PT_LOAD` segments |
 | `memory-address-type-mismatch` | Use `flags=0x05` Memory64 limits + `i64` addresses under `wasm64-*`, or switch to `wasm32-*` |
