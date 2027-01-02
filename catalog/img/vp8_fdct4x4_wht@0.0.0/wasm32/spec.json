@@ -1,0 +1,334 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "in_i16",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "read",
+      "nullable": false
+    },
+    {
+      "name": "out_i16",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "write",
+      "nullable": false
+    },
+    {
+      "name": "mode",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "scratch",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "readwrite",
+      "nullable": false
+    }
+  ],
+  "returns": [
+    {
+      "name": "status",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "lets": {
+    "bad": {
+      "op": "or",
+      "args": [
+        {
+          "op": "ugt",
+          "a": {
+            "op": "param",
+            "name": "mode"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 1
+          }
+        },
+        {
+          "op": "ugt",
+          "a": {
+            "op": "param",
+            "name": "in_i16"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 16777184
+          }
+        },
+        {
+          "op": "ugt",
+          "a": {
+            "op": "param",
+            "name": "out_i16"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 16777184
+          }
+        },
+        {
+          "op": "ugt",
+          "a": {
+            "op": "param",
+            "name": "scratch"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 16777152
+          }
+        }
+      ]
+    },
+    "ok": {
+      "op": "not",
+      "x": {
+        "op": "let",
+        "name": "bad"
+      }
+    },
+    "zeroWht": {
+      "op": "and",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "let",
+            "name": "bad"
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "mode"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 1
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "in_i16"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 64
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "out_i16"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 256
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "scratch"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 512
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u32",
+            "mem": "pre",
+            "ptr": "in_i16",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          }
+        },
+        {
+          "op": "forall_u64",
+          "var": "k",
+          "lo": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          },
+          "hi": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 32
+          },
+          "body": {
+            "op": "eq",
+            "a": {
+              "op": "load_u8",
+              "mem": "pre",
+              "ptr": "in_i16",
+              "off": {
+                "op": "var",
+                "name": "k"
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u8",
+              "v": 0
+            }
+          }
+        }
+      ]
+    }
+  },
+  "ensures": [
+    {
+      "op": "ite",
+      "cond": {
+        "op": "let",
+        "name": "bad"
+      },
+      "then": {
+        "op": "and",
+        "args": [
+          {
+            "op": "eq",
+            "a": {
+              "op": "result",
+              "name": "status"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 4294967295
+            }
+          },
+          {
+            "op": "mem_unchanged_all"
+          }
+        ]
+      },
+      "else": {
+        "op": "eq",
+        "a": {
+          "op": "result",
+          "name": "status"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 0
+        }
+      }
+    },
+    {
+      "op": "ite",
+      "cond": {
+        "op": "let",
+        "name": "zeroWht"
+      },
+      "then": {
+        "op": "and",
+        "args": [
+          {
+            "op": "eq",
+            "a": {
+              "op": "load_u32",
+              "mem": "post",
+              "ptr": "scratch",
+              "off": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 0
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "load_u32",
+              "mem": "post",
+              "ptr": "out_i16",
+              "off": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 0
+            }
+          },
+          {
+            "op": "forall_u64",
+            "var": "k",
+            "lo": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "hi": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 32
+            },
+            "body": {
+              "op": "eq",
+              "a": {
+                "op": "load_u8",
+                "mem": "post",
+                "ptr": "out_i16",
+                "off": {
+                  "op": "var",
+                  "name": "k"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 0
+              }
+            }
+          }
+        ]
+      },
+      "else": {
+        "op": "lit",
+        "sort": "bool",
+        "v": true
+      }
+    }
+  ]
+}
