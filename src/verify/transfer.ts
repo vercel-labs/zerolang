@@ -113,7 +113,11 @@ import {
 } from "./domain.ts";
 import { ARM64_CALLEE_SAVED_SIMD } from "./isa-arm64.ts";
 import { type LeafProfile } from "./isa-profile.ts";
-import { classifySyscallMemoryEffect, type AllowedRangeSyscalls } from "./syscalls.ts";
+import {
+  classifySyscallMemoryEffect,
+  type AllowedRangeSyscalls,
+  type SyscallMemOp,
+} from "./syscalls.ts";
 
 export type Transition = { ok: true; state: FlowState } | { ok: false; violation: Violation };
 
@@ -187,6 +191,85 @@ function syscallPtrWalkBounds(
   return { offLo, offHi, maxOffMinusLen };
 }
 
+const SYSCALL_PATH_MAX_BYTES = 4096;
+const SYSCALL_SOCKADDR_STORAGE_BYTES = 128;
+const SYSCALL_SOCKLEN_BYTES = 4;
+
+function isConstZeroInt(val: RegVal): boolean {
+  return isInt(val) && val.lo === 0 && val.hi === 0;
+}
+
+function checkSyscallRegionDrivers(
+  state: FlowState,
+  arch: ArchDescriptor,
+  insn: DecodedInsn,
+  syscallName: string,
+  base: string,
+  related: boolean,
+): Violation | null {
+  const declared = findRegionState(state, base);
+  if (declared !== null && related) {
+    for (let d = 1; d < declared.drivers.length; d++) {
+      const driver = declared.drivers[d] as string;
+      if (driver === state.lengthRegion) {
+        continue;
+      }
+      const index = archGprIndex(arch, driver);
+      const other = index < 0 ? null : (state.regs[index] as RegVal);
+      if (other === null || !isLength(other)) {
+        return bad(
+          "illegal-memory-access",
+          insn,
+          "memory bounds",
+          `syscall ${syscallName}: region "${base}" is measured by ${driver}, which is not proven equal to the length variable`,
+        );
+      }
+    }
+  } else if (declared !== null && declared.drivers.length > 0) {
+    const driver = declared.drivers[0] as string;
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: region "${base}" is measured by ${driver}, which is not proven equal to the length variable`,
+    );
+  }
+  return null;
+}
+
+function parseRoDataSegIndex(candidateBase: string): number {
+  const prefix = "rodata#seg";
+  if (!candidateBase.startsWith(prefix)) return -1;
+  const idxText = candidateBase.slice(prefix.length);
+  if (idxText.length === 0) return -1;
+  let value = 0;
+  for (let i = 0; i < idxText.length; i++) {
+    const code = idxText.charCodeAt(i);
+    if (code < 48 || code > 57) return -1;
+    value = value * 10 + (code - 48);
+  }
+  return value;
+}
+
+function hasProvenSyscallRodataNul(
+  candidateBase: string,
+  offLo: number,
+  offHi: number,
+  callSiteEnv: CallSiteVerifyEnv | null,
+): boolean {
+  const jumpTableCtx = callSiteEnv !== null ? callSiteEnv.jumpTableCtx : null;
+  if (jumpTableCtx === null || offLo < 0 || offLo > offHi) return false;
+  const segIdx = parseRoDataSegIndex(candidateBase);
+  if (segIdx < 0 || segIdx >= jumpTableCtx.roRegions.length) return false;
+  const seg = jumpTableCtx.roRegions[segIdx];
+  if (seg === undefined || offHi >= seg.bytes.length) return false;
+  const limit = Math.min(seg.bytes.length, offLo + SYSCALL_PATH_MAX_BYTES);
+  for (let i = offHi; i < limit; i++) {
+    if ((seg.bytes[i] as number) === 0) return true;
+  }
+  return false;
+}
+
 function checkSyscallBuffer(
   state: FlowState,
   arch: ArchDescriptor,
@@ -195,6 +278,7 @@ function checkSyscallBuffer(
   bufArg: number,
   lenArg: number,
   requireWritable: boolean,
+  nullable: boolean = false,
 ): Violation | null {
   const argRegs = arch.id === "linux-aarch64" ? ARM64_SYSCALL_ARG_REGS : X64_SYSCALL_ARG_REGS;
   const bufName = argRegs[bufArg];
@@ -218,6 +302,9 @@ function checkSyscallBuffer(
     );
   }
   const bufVal = state.regs[bufIdx] as RegVal;
+  if (nullable && isConstZeroInt(bufVal)) {
+    return null;
+  }
   const lenVal = state.regs[lenIdx] as RegVal;
   if (!isPtr(bufVal)) {
     return bad(
@@ -227,7 +314,7 @@ function checkSyscallBuffer(
       `syscall ${syscallName}: buffer pointer ${bufName} is not a proven pointer to a declared region`,
     );
   }
-  if (bufVal.nullable) {
+  if (bufVal.nullable && !nullable) {
     return bad(
       "illegal-memory-access",
       insn,
@@ -271,33 +358,8 @@ function checkSyscallBuffer(
         `syscall ${syscallName}: buffer pointer ${bufName} requires writable access, but region "${base}" is read-only`,
       );
     }
-    const declared = findRegionState(state, base);
-    if (declared !== null && region.related) {
-      for (let d = 1; d < declared.drivers.length; d++) {
-        const driver = declared.drivers[d] as string;
-        if (driver === state.lengthRegion) {
-          continue;
-        }
-        const index = archGprIndex(arch, driver);
-        const other = index < 0 ? null : (state.regs[index] as RegVal);
-        if (other === null || !isLength(other)) {
-          return bad(
-            "illegal-memory-access",
-            insn,
-            "memory bounds",
-            `syscall ${syscallName}: region "${base}" is measured by ${driver}, which is not proven equal to the length variable`,
-          );
-        }
-      }
-    } else if (declared !== null && declared.drivers.length > 0) {
-      const driver = declared.drivers[0] as string;
-      return bad(
-        "illegal-memory-access",
-        insn,
-        "memory bounds",
-        `syscall ${syscallName}: region "${base}" is measured by ${driver}, which is not proven equal to the length variable`,
-      );
-    }
+    const driverErr = checkSyscallRegionDrivers(state, arch, insn, syscallName, base, region.related);
+    if (driverErr !== null) return driverErr;
 
     const walked = syscallPtrWalkBounds(state, bufVal, region.related, region.scale, region.bias);
     if (walked.offLo > walked.offHi) {
@@ -351,17 +413,352 @@ function checkSyscallBuffer(
   return null;
 }
 
+function checkSyscallFixed(
+  state: FlowState,
+  arch: ArchDescriptor,
+  insn: DecodedInsn,
+  syscallName: string,
+  ptrArg: number,
+  bytes: number,
+  arm64Bytes: number | undefined,
+  requireWritable: boolean,
+  nullable: boolean = false,
+): Violation | null {
+  const argRegs = arch.id === "linux-aarch64" ? ARM64_SYSCALL_ARG_REGS : X64_SYSCALL_ARG_REGS;
+  const ptrName = argRegs[ptrArg];
+  if (ptrName === undefined) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: invalid pointer argument descriptor`,
+    );
+  }
+  const ptrIdx = archGprIndex(arch, ptrName);
+  if (ptrIdx < 0) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: missing pointer argument register`,
+    );
+  }
+  const ptrVal = state.regs[ptrIdx] as RegVal;
+  if (nullable && isConstZeroInt(ptrVal)) {
+    return null;
+  }
+  if (!isPtr(ptrVal)) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: pointer ${ptrName} is not a proven pointer to a declared region`,
+    );
+  }
+  if (ptrVal.nullable && !nullable) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: pointer ${ptrName} may be the null pointer`,
+    );
+  }
+  const byteCount = arch.id === "linux-aarch64" && arm64Bytes !== undefined ? arm64Bytes : bytes;
+  const bases = ptrBases(ptrVal);
+  if (bases.length === 0) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: pointer ${ptrName} has no declared region base`,
+    );
+  }
+  for (let i = 0; i < bases.length; i++) {
+    const base = bases[i] as string;
+    const region = regionLength(state, base, arch);
+    if (region === null) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: pointer ${ptrName} points into region "${base}", which has no declared span`,
+      );
+    }
+    if (requireWritable && !regionWritable(state, base)) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: pointer ${ptrName} requires writable access, but region "${base}" is read-only`,
+      );
+    }
+    const driverErr = checkSyscallRegionDrivers(state, arch, insn, syscallName, base, region.related);
+    if (driverErr !== null) return driverErr;
+
+    const walked = syscallPtrWalkBounds(state, ptrVal, region.related, region.scale, region.bias);
+    if (walked.offLo > walked.offHi) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: pointer ${ptrName} has no reachable offset inside region "${base}"`,
+      );
+    }
+    if (walked.offLo < 0) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: pointer ${ptrName} starts before region "${base}"`,
+      );
+    }
+    const endHi = walked.offHi + byteCount;
+    if (!Number.isSafeInteger(endHi) || endHi > region.lenHi) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: fixed ${String(byteCount)}-byte access [${String(walked.offLo)}, ${String(endHi)}) via ${ptrName} can exceed region "${base}" capacity (${String(region.lenHi)})`,
+      );
+    }
+    const unitScale = region.scale === 1 && region.bias === 0;
+    const guardedByLenLo = endHi <= region.lenLo;
+    const guardedByPtrRel =
+      region.related &&
+      unitScale &&
+      walked.maxOffMinusLen !== null &&
+      Number.isSafeInteger(walked.maxOffMinusLen + byteCount) &&
+      walked.maxOffMinusLen + byteCount <= 0;
+    if (!guardedByLenLo && !guardedByPtrRel) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: fixed ${String(byteCount)}-byte access via ${ptrName} is not proven to stay inside region "${base}"`,
+      );
+    }
+  }
+  return null;
+}
+
+function checkSyscallCstr(
+  state: FlowState,
+  arch: ArchDescriptor,
+  insn: DecodedInsn,
+  syscallName: string,
+  ptrArg: number,
+  nullable: boolean,
+  callSiteEnv: CallSiteVerifyEnv | null,
+): Violation | null {
+  const argRegs = arch.id === "linux-aarch64" ? ARM64_SYSCALL_ARG_REGS : X64_SYSCALL_ARG_REGS;
+  const ptrName = argRegs[ptrArg];
+  if (ptrName === undefined) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: invalid pathname argument descriptor`,
+    );
+  }
+  const ptrIdx = archGprIndex(arch, ptrName);
+  if (ptrIdx < 0) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: missing pathname argument register`,
+    );
+  }
+  const ptrVal = state.regs[ptrIdx] as RegVal;
+  if (nullable && isConstZeroInt(ptrVal)) {
+    return null;
+  }
+  if (!isPtr(ptrVal)) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: pathname pointer ${ptrName} is not a proven pointer to a declared region`,
+    );
+  }
+  if (ptrVal.nullable && !nullable) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: pathname pointer ${ptrName} may be the null pointer`,
+    );
+  }
+  const bases = ptrBases(ptrVal);
+  if (bases.length === 0) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: pathname pointer ${ptrName} has no declared region base`,
+    );
+  }
+  for (let i = 0; i < bases.length; i++) {
+    const base = bases[i] as string;
+    const region = regionLength(state, base, arch);
+    if (region === null) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: pathname pointer ${ptrName} points into region "${base}", which has no declared span`,
+      );
+    }
+    const driverErr = checkSyscallRegionDrivers(state, arch, insn, syscallName, base, region.related);
+    if (driverErr !== null) return driverErr;
+
+    const walked = syscallPtrWalkBounds(state, ptrVal, region.related, region.scale, region.bias);
+    if (walked.offLo > walked.offHi || walked.offLo < 0) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: pathname pointer ${ptrName} has no valid starting offset inside region "${base}"`,
+      );
+    }
+    const unitScale = region.scale === 1 && region.bias === 0;
+    const endHi = walked.offHi + SYSCALL_PATH_MAX_BYTES;
+    const boundedByPathMax =
+      Number.isSafeInteger(endHi) &&
+      endHi <= region.lenHi &&
+      (endHi <= region.lenLo ||
+        (region.related &&
+          unitScale &&
+          walked.maxOffMinusLen !== null &&
+          Number.isSafeInteger(walked.maxOffMinusLen + SYSCALL_PATH_MAX_BYTES) &&
+          walked.maxOffMinusLen + SYSCALL_PATH_MAX_BYTES <= 0));
+    const nulTerminatedRodata = hasProvenSyscallRodataNul(base, walked.offLo, walked.offHi, callSiteEnv);
+    if (!boundedByPathMax && !nulTerminatedRodata) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: pathname pointer ${ptrName} requires a proven NUL-terminated rodata string or at least ${String(SYSCALL_PATH_MAX_BYTES)} readable bytes in region "${base}"`,
+      );
+    }
+  }
+  return null;
+}
+
+function checkSyscallSockaddrOpt(
+  state: FlowState,
+  arch: ArchDescriptor,
+  insn: DecodedInsn,
+  syscallName: string,
+  addrArg: number,
+  lenPtrArg: number,
+): Violation | null {
+  const argRegs = arch.id === "linux-aarch64" ? ARM64_SYSCALL_ARG_REGS : X64_SYSCALL_ARG_REGS;
+  const addrName = argRegs[addrArg];
+  const lenPtrName = argRegs[lenPtrArg];
+  if (addrName === undefined || lenPtrName === undefined) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: invalid sockaddr argument descriptor`,
+    );
+  }
+  const addrIdx = archGprIndex(arch, addrName);
+  const lenPtrIdx = archGprIndex(arch, lenPtrName);
+  if (addrIdx < 0 || lenPtrIdx < 0) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: missing sockaddr argument register`,
+    );
+  }
+  const addrVal = state.regs[addrIdx] as RegVal;
+  const lenPtrVal = state.regs[lenPtrIdx] as RegVal;
+  if (isConstZeroInt(addrVal) && isConstZeroInt(lenPtrVal)) {
+    return null;
+  }
+  const addrErr = checkSyscallFixed(
+    state,
+    arch,
+    insn,
+    syscallName,
+    addrArg,
+    SYSCALL_SOCKADDR_STORAGE_BYTES,
+    undefined,
+    true,
+    false,
+  );
+  if (addrErr !== null) return addrErr;
+  return checkSyscallFixed(
+    state,
+    arch,
+    insn,
+    syscallName,
+    lenPtrArg,
+    SYSCALL_SOCKLEN_BYTES,
+    undefined,
+    true,
+    false,
+  );
+}
+
+function checkSyscallMemOp(
+  state: FlowState,
+  arch: ArchDescriptor,
+  insn: DecodedInsn,
+  syscallName: string,
+  op: SyscallMemOp,
+  callSiteEnv: CallSiteVerifyEnv | null,
+): Violation | null {
+  switch (op.op) {
+    case "read_ptr_len":
+      return checkSyscallBuffer(state, arch, insn, syscallName, op.ptrArg, op.lenArg, false, op.nullable === true);
+    case "write_ptr_len":
+      return checkSyscallBuffer(state, arch, insn, syscallName, op.ptrArg, op.lenArg, true, op.nullable === true);
+    case "read_fixed":
+      return checkSyscallFixed(
+        state,
+        arch,
+        insn,
+        syscallName,
+        op.ptrArg,
+        op.bytes,
+        op.arm64Bytes,
+        false,
+        op.nullable === true,
+      );
+    case "write_fixed":
+      return checkSyscallFixed(
+        state,
+        arch,
+        insn,
+        syscallName,
+        op.ptrArg,
+        op.bytes,
+        op.arm64Bytes,
+        true,
+        op.nullable === true,
+      );
+    case "read_cstr":
+      return checkSyscallCstr(state, arch, insn, syscallName, op.ptrArg, op.nullable === true, callSiteEnv);
+    case "write_sockaddr_opt":
+      return checkSyscallSockaddrOpt(state, arch, insn, syscallName, op.addrArg, op.lenPtrArg);
+  }
+}
+
 /**
- * Verifies guest-memory safety of an admitted standalone `syscall` / `svc #0`.
+ * Verifies guest-memory safety of an admitted `syscall` / `svc #0`.
  *
  * - Unknown/unmodeled syscalls are refused fail-closed (`opcode-not-allowed`).
  * - Pure scalar syscalls (`no_mem`) never touch guest memory and preserve frame facts.
- * - Buffer-reading (`read_buf_len`) and buffer-writing (`write_buf_len`) syscalls must
- *   prove `[arg[bufArg], arg[bufArg] + arg[lenArg])` inside a declared region with the
- *   required read/write permission; otherwise verification fails closed with
- *   `illegal-memory-access`.
- * - Other memory-touching syscalls (`unproven_mem`) whose pointer/struct/path arguments
- *   cannot be proved in region are refused fail-closed with `illegal-memory-access`.
+ * - Synchronous flat-buffer syscalls (`read_buf_len`, `write_buf_len`, `read_fixed`,
+ *   `write_fixed`, `read_cstr`, and `flat_mem`) must prove every touched span inside a
+ *   declared region with the required read/write permission and NUL termination; otherwise
+ *   verification fails closed with `illegal-memory-access`.
+ * - Other memory-touching syscalls (`unproven_mem`: nested vectors, `futex`, variable-length
+ *   arrays) are refused fail-closed with `illegal-memory-access`.
  */
 export function applySyscallMemoryEffect(
   preState: FlowState,
@@ -369,6 +766,7 @@ export function applySyscallMemoryEffect(
   insn: DecodedInsn,
   arch: ArchDescriptor,
   allowedSyscalls: AllowedRangeSyscalls | null,
+  callSiteEnv: CallSiteVerifyEnv | null = null,
 ): Violation | null {
   if (insn.opClass !== "syscall") return null;
   const name = allowedSyscalls !== null ? (allowedSyscalls.namesByOffset.get(insn.offset) ?? null) : null;
@@ -393,10 +791,46 @@ export function applySyscallMemoryEffect(
     return null;
   }
   if (effect.kind === "read_buf_len") {
-    return checkSyscallBuffer(preState, arch, insn, name, effect.bufArg, effect.lenArg, false);
+    return checkSyscallBuffer(preState, arch, insn, name, effect.bufArg, effect.lenArg, false, false);
   }
   if (effect.kind === "write_buf_len") {
-    return checkSyscallBuffer(preState, arch, insn, name, effect.bufArg, effect.lenArg, true);
+    return checkSyscallBuffer(preState, arch, insn, name, effect.bufArg, effect.lenArg, true, false);
+  }
+  if (effect.kind === "read_fixed") {
+    return checkSyscallFixed(
+      preState,
+      arch,
+      insn,
+      name,
+      effect.ptrArg,
+      effect.bytes,
+      effect.arm64Bytes,
+      false,
+      effect.nullable === true,
+    );
+  }
+  if (effect.kind === "write_fixed") {
+    return checkSyscallFixed(
+      preState,
+      arch,
+      insn,
+      name,
+      effect.ptrArg,
+      effect.bytes,
+      effect.arm64Bytes,
+      true,
+      effect.nullable === true,
+    );
+  }
+  if (effect.kind === "read_cstr") {
+    return checkSyscallCstr(preState, arch, insn, name, effect.ptrArg, effect.nullable === true, callSiteEnv);
+  }
+  if (effect.kind === "flat_mem") {
+    for (let i = 0; i < effect.ops.length; i++) {
+      const err = checkSyscallMemOp(preState, arch, insn, name, effect.ops[i]!, callSiteEnv);
+      if (err !== null) return err;
+    }
+    return null;
   }
   return bad(
     "illegal-memory-access",
@@ -3465,7 +3899,7 @@ export function applyInsn(
 
   const refusal = transferInsn(next, insn, profile, arch);
   if (insn.opClass === "syscall") {
-    const sysViolation = applySyscallMemoryEffect(state, next, insn, arch, allowedSyscalls);
+    const sysViolation = applySyscallMemoryEffect(state, next, insn, arch, allowedSyscalls, callSiteEnv);
     if (sysViolation !== null) {
       return { ok: false, violation: sysViolation };
     }

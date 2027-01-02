@@ -1039,7 +1039,7 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
     }
 
     if (insn.opClass === "syscall") {
-      const sysViolation = applySyscallMemoryEffect(state, next, insn, arch, allowedSyscalls);
+      const sysViolation = applySyscallMemoryEffect(state, next, insn, arch, allowedSyscalls, callSiteEnv);
       if (sysViolation !== null) return { ok: false, violation: sysViolation };
     }
 
@@ -1643,7 +1643,7 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
           // Linux AArch64 `svc #0` overwrites `x0` with the syscall return value / -errno
           // and invalidates pre-syscall flag facts.
           if (insn.opClass === "syscall") {
-            const sysViolation = applySyscallMemoryEffect(state, next, insn, arch, allowedSyscalls);
+            const sysViolation = applySyscallMemoryEffect(state, next, insn, arch, allowedSyscalls, callSiteEnv);
             if (sysViolation !== null) return { ok: false, violation: sysViolation };
             const x0Idx = archGprIndex(arch, "x0");
             if (x0Idx >= 0) {
