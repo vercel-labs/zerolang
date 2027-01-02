@@ -1,0 +1,98 @@
+{
+  "schema": "zerolang-cases-v1",
+  "cases": [
+    {
+      "name": "rc_overshoot_raises_q",
+      "buffers": [
+        {
+          "name": "state",
+          "hex": "50c300000000040013000000200000000800000064000000060000000a000000"
+        }
+      ],
+      "params": {
+        "state": "state",
+        "actual_bits": 200000
+      },
+      "expected": {
+        "status": 38
+      },
+      "expected_buffers": {
+        "state": "50c3000010b6010013000000260000000800000064000000060000000b000000"
+      }
+    },
+    {
+      "name": "rc_undershoot_lowers_q",
+      "buffers": [
+        {
+          "name": "state",
+          "hex": "50c30000801a0600130000003c0000000800000064000000080000002a000000"
+        }
+      ],
+      "params": {
+        "state": "state",
+        "actual_bits": 10000
+      },
+      "expected": {
+        "status": 52
+      },
+      "expected_buffers": {
+        "state": "50c30000c0b6060013000000340000000800000064000000080000002b000000"
+      }
+    },
+    {
+      "name": "rc_vbv_empty_slew_clamped",
+      "buffers": [
+        {
+          "name": "state",
+          "hex": "50c30000102700001300000028000000080000006e0000000400000000000000"
+        }
+      ],
+      "params": {
+        "state": "state",
+        "actual_bits": 500000
+      },
+      "expected": {
+        "status": 44
+      },
+      "expected_buffers": {
+        "state": "50c3000000000000130000002c000000080000006e0000000400000001000000"
+      }
+    },
+    {
+      "name": "rc_vbv_full_hits_min_q",
+      "buffers": [
+        {
+          "name": "state",
+          "hex": "50c3000000000800130000000c0000000a000000640000001000000063000000"
+        }
+      ],
+      "params": {
+        "state": "state",
+        "actual_bits": 0
+      },
+      "expected": {
+        "status": 10
+      },
+      "expected_buffers": {
+        "state": "50c3000000000800130000000a0000000a000000640000001000000064000000"
+      }
+    },
+    {
+      "name": "err_min_gt_max",
+      "buffers": [
+        {
+          "name": "state",
+          "hex": "50c3000000000400130000002000000050000000280000000600000000000000"
+        }
+      ],
+      "params": {
+        "state": "state",
+        "actual_bits": 50000
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    }
+  ]
+}

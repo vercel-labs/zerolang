@@ -1,0 +1,116 @@
+{
+  "schema": "zerolang-cases-v1",
+  "cases": [
+    {
+      "name": "vp8_kf_1280x720",
+      "buffers": [
+        {
+          "name": "params",
+          "hex": "000000000000000001000000d204000000050000d00200000000000000000000"
+        },
+        {
+          "name": "out_buf",
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "params": "params",
+        "out_buf": "out_buf"
+      },
+      "expected": {
+        "status": 10
+      },
+      "expected_buffers": {
+        "out_buf": "509a009d012a0005d002000000000000"
+      }
+    },
+    {
+      "name": "vp8_kf_1920x1080_scaled",
+      "buffers": [
+        {
+          "name": "params",
+          "hex": "000000000200000001000000ffff070080070000380400000100000002000000"
+        },
+        {
+          "name": "out_buf",
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "params": "params",
+        "out_buf": "out_buf"
+      },
+      "expected": {
+        "status": 10
+      },
+      "expected_buffers": {
+        "out_buf": "f4ffff9d012a80473884000000000000"
+      }
+    },
+    {
+      "name": "vp8_inter_pframe",
+      "buffers": [
+        {
+          "name": "params",
+          "hex": "0100000001000000010000000010000000000000000000000000000000000000"
+        },
+        {
+          "name": "out_buf",
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "params": "params",
+        "out_buf": "out_buf"
+      },
+      "expected": {
+        "status": 3
+      },
+      "expected_buffers": {
+        "out_buf": "13000200000000000000000000000000"
+      }
+    },
+    {
+      "name": "err_zero_fpsz",
+      "buffers": [
+        {
+          "name": "params",
+          "hex": "0000000000000000010000000000000080020000e00100000000000000000000"
+        },
+        {
+          "name": "out_buf",
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "params": "params",
+        "out_buf": "out_buf"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_kf_zero_width",
+      "buffers": [
+        {
+          "name": "params",
+          "hex": "0000000000000000010000006400000000000000e00100000000000000000000"
+        },
+        {
+          "name": "out_buf",
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "params": "params",
+        "out_buf": "out_buf"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    }
+  ]
+}
