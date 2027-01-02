@@ -1458,7 +1458,137 @@ test("synchronous flat-buffer syscall memory effects: positive and negative proo
     );
   }
 
-  // --- 6. Explicitly refused syscalls stay refused fail-closed ---
+  // --- 6. setsockopt: pointer-free (level, optname) allowlist; refuse nested-pointer options & non-constants ---
+  {
+    const u32Hex = (v: number): string =>
+      (v & 0xff).toString(16).padStart(2, "0") +
+      ((v >>> 8) & 0xff).toString(16).padStart(2, "0") +
+      ((v >>> 16) & 0xff).toString(16).padStart(2, "0") +
+      ((v >>> 24) & 0xff).toString(16).padStart(2, "0");
+
+    // mov r10, rcx; mov esi, <level>; mov edx, <optname>; mov eax, 54; syscall (@18); ret
+    const x64Setsockopt = (level: number, optname: number): number[] =>
+      parseHexBytes("4989ca" + "be" + u32Hex(level) + "ba" + u32Hex(optname) + "b8360000000f05c3");
+
+    // Positive: SOL_SOCKET (1) + SO_REUSEADDR (2), IPPROTO_TCP (6) + TCP_NODELAY (1), IPPROTO_IPV6 (41) + IPV6_V6ONLY (26)
+    for (const [level, optname] of [[1, 2], [6, 1], [41, 26]] as const) {
+      const b = x64Setsockopt(level, optname);
+      const r = verifyLeaf(
+        b, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", b.length, [
+          intParam("rdi", "fd", 0, 1024),
+          ptrParam("rcx", "optval", "read", "buf", 16),
+          intParam("r8", "optlen", 4, 4),
+        ]),
+        null, undefined, null, null, null, oneAllowed(18, "setsockopt"),
+      );
+      assert.equal(r.ok, true, `setsockopt(${level}, ${optname}) should pass: ${r.ok ? "" : r.message}`);
+    }
+
+    // Negative: SOL_SOCKET (1) + SO_ATTACH_FILTER (26) carries nested sock_filter* pointer -> MUST REFUSE!
+    // Also refuse SO_ATTACH_BPF (1, 50), SO_BINDTODEVICE (1, 25), and unknown options.
+    for (const [level, optname] of [[1, 26], [1, 50], [1, 51], [1, 25], [99, 1]] as const) {
+      const b = x64Setsockopt(level, optname);
+      const r = verifyLeaf(
+        b, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", b.length, [
+          intParam("rdi", "fd", 0, 1024),
+          ptrParam("rcx", "optval", "read", "buf", 16),
+          intParam("r8", "optlen", 16, 16),
+        ]),
+        null, undefined, null, null, null, oneAllowed(18, "setsockopt"),
+      );
+      assert.equal(r.ok, false, `setsockopt(${level}, ${optname}) must be refused`);
+      assert.equal(r.code, "illegal-memory-access");
+    }
+
+    // Negative: OOB optval/optlen even on allowlisted (SOL_SOCKET, SO_REUSEADDR) -> MUST REFUSE!
+    {
+      const b = x64Setsockopt(1, 2);
+      const r = verifyLeaf(
+        b, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", b.length, [
+          intParam("rdi", "fd", 0, 1024),
+          ptrParam("rcx", "optval", "read", "buf", 3),
+          intParam("r8", "optlen", 4, 4),
+        ]),
+        null, undefined, null, null, null, oneAllowed(18, "setsockopt"),
+      );
+      assert.equal(r.ok, false);
+      assert.equal(r.code, "illegal-memory-access");
+    }
+
+    // Negative: non-constant optname or non-constant level -> MUST REFUSE fail-closed!
+    {
+      // mov r10, rcx; mov eax, 54; syscall (@8); ret
+      const dynBytes = parseHexBytes("4989cab8360000000f05c3");
+      const dynOpt = verifyLeaf(
+        dynBytes, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", dynBytes.length, [
+          intParam("rdi", "fd", 0, 1024),
+          intParam("rsi", "level", 1, 1),
+          intParam("rdx", "optname", 2, 26),
+          ptrParam("rcx", "optval", "read", "buf", 16),
+          intParam("r8", "optlen", 4, 4),
+        ]),
+        null, undefined, null, null, null, oneAllowed(8, "setsockopt"),
+      );
+      assert.equal(dynOpt.ok, false, "non-constant optname must fail closed");
+      assert.equal(dynOpt.code, "illegal-memory-access");
+
+      const dynLevel = verifyLeaf(
+        dynBytes, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", dynBytes.length, [
+          intParam("rdi", "fd", 0, 1024),
+          intParam("rsi", "level", 1, 41),
+          intParam("rdx", "optname", 26, 26),
+          ptrParam("rcx", "optval", "read", "buf", 16),
+          intParam("r8", "optlen", 4, 4),
+        ]),
+        null, undefined, null, null, null, oneAllowed(8, "setsockopt"),
+      );
+      assert.equal(dynLevel.ok, false, "non-constant level must fail closed");
+      assert.equal(dynLevel.code, "illegal-memory-access");
+    }
+
+    // AArch64: positive SOL_SOCKET/SO_REUSEADDR (1, 2) vs negative SOL_SOCKET/SO_ATTACH_FILTER (1, 26)
+    const armSetsockopt = (level: number, optname: number): number[] =>
+      parseHexBytes(arm64WordsHex([
+        (0xd2800001 | ((level & 0xffff) << 5)) >>> 0,
+        (0xd2800002 | ((optname & 0xffff) << 5)) >>> 0,
+        0xd2801a08, // movz x8, #208 (SYS_setsockopt)
+        0xd4000001, // svc #0 (@12)
+        0xd65f03c0, // ret
+      ]));
+    const armOk = armSetsockopt(1, 2);
+    assert.equal(
+      verifyLeaf(
+        armOk, FUNC_ARM64_V2_PROFILE, null,
+        makeContract("linux-aarch64", armOk.length, [
+          intParam("x0", "fd", 0, 1024),
+          ptrParam("x3", "optval", "read", "buf", 16),
+          intParam("x4", "optlen", 4, 4),
+        ]),
+        null, undefined, null, null, null, oneAllowed(12, "setsockopt"),
+      ).ok,
+      true,
+    );
+    const armAttachFilter = armSetsockopt(1, 26);
+    assert.equal(
+      verifyLeaf(
+        armAttachFilter, FUNC_ARM64_V2_PROFILE, null,
+        makeContract("linux-aarch64", armAttachFilter.length, [
+          intParam("x0", "fd", 0, 1024),
+          ptrParam("x3", "optval", "read", "buf", 16),
+          intParam("x4", "optlen", 16, 16),
+        ]),
+        null, undefined, null, null, null, oneAllowed(12, "setsockopt"),
+      ).code,
+      "illegal-memory-access",
+    );
+  }
+
+  // --- 7. Explicitly refused syscalls stay refused fail-closed ---
   {
     const stub = parseHexBytes("b8000000000f05c3");
     const c = makeContract("linux-x86_64", stub.length, []);

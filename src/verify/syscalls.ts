@@ -2940,7 +2940,96 @@ export type SyscallMemOp =
       readonly nullable?: boolean;
     }
   | { readonly op: "read_cstr"; readonly ptrArg: number; readonly nullable?: boolean }
-  | { readonly op: "write_sockaddr_opt"; readonly addrArg: number; readonly lenPtrArg: number };
+  | { readonly op: "write_sockaddr_opt"; readonly addrArg: number; readonly lenPtrArg: number }
+  | {
+      readonly op: "read_setsockopt_allowlisted";
+      readonly levelArg: number;
+      readonly optnameArg: number;
+      readonly optvalArg: number;
+      readonly optlenArg: number;
+    };
+
+/**
+ * Closed allowlist of Linux `setsockopt(fd, level, optname, optval, optlen)` options whose
+ * `optval` payload is strictly a flat value (integer, `struct linger`, or `struct timeval`)
+ * containing zero nested pointers on Linux x86-64 and AArch64 (`asm-generic/socket.h`).
+ *
+ * Options carrying nested pointers (e.g. `SOL_SOCKET` / `SO_ATTACH_FILTER = 26`,
+ * `SO_ATTACH_BPF = 50`, `SO_ATTACH_REUSEPORT_CBPF = 51`, `SO_ATTACH_REUSEPORT_EBPF = 52`),
+ * C-string payloads (`SO_BINDTODEVICE = 25`), or any unlisted `(level, optname)` pair are
+ * refused fail-closed.
+ */
+export function isPointerFreeSetsockoptOption(level: number, optname: number): boolean {
+  // SOL_SOCKET (1)
+  if (level === 1) {
+    switch (optname) {
+      case 2: // SO_REUSEADDR (int)
+      case 6: // SO_BROADCAST (int)
+      case 7: // SO_SNDBUF (int)
+      case 8: // SO_RCVBUF (int)
+      case 9: // SO_KEEPALIVE (int)
+      case 10: // SO_OOBINLINE (int)
+      case 13: // SO_LINGER (struct linger)
+      case 15: // SO_REUSEPORT (int)
+      case 18: // SO_RCVLOWAT (int)
+      case 19: // SO_SNDLOWAT (int)
+      case 20: // SO_RCVTIMEO_OLD (struct timeval)
+      case 21: // SO_SNDTIMEO_OLD (struct timeval)
+      case 29: // SO_TIMESTAMP_OLD (int)
+      case 66: // SO_RCVTIMEO_NEW (struct __kernel_sock_timeval)
+      case 67: // SO_SNDTIMEO_NEW (struct __kernel_sock_timeval)
+        return true;
+      default:
+        return false;
+    }
+  }
+  // IPPROTO_IP (0)
+  if (level === 0) {
+    switch (optname) {
+      case 1: // IP_TOS (int)
+      case 2: // IP_TTL (int)
+      case 8: // IP_PKTINFO (int)
+      case 11: // IP_RECVERR (int)
+      case 33: // IP_MULTICAST_TTL (int / uchar)
+      case 34: // IP_MULTICAST_LOOP (int / uchar)
+        return true;
+      default:
+        return false;
+    }
+  }
+  // IPPROTO_TCP (6)
+  if (level === 6) {
+    switch (optname) {
+      case 1: // TCP_NODELAY (int)
+      case 2: // TCP_MAXSEG (int)
+      case 3: // TCP_CORK (int)
+      case 4: // TCP_KEEPIDLE (int)
+      case 5: // TCP_KEEPINTVL (int)
+      case 6: // TCP_KEEPCNT (int)
+      case 7: // TCP_SYNCNT (int)
+      case 8: // TCP_LINGER2 (int)
+      case 9: // TCP_DEFER_ACCEPT (int)
+      case 12: // TCP_QUICKACK (int)
+      case 18: // TCP_USER_TIMEOUT (int)
+        return true;
+      default:
+        return false;
+    }
+  }
+  // IPPROTO_IPV6 (41)
+  if (level === 41) {
+    switch (optname) {
+      case 16: // IPV6_UNICAST_HOPS (int)
+      case 26: // IPV6_V6ONLY (int; safe only at IPPROTO_IPV6, never SOL_SOCKET)
+      case 49: // IPV6_RECVPKTINFO (int)
+      case 67: // IPV6_TCLASS (int)
+        return true;
+      default:
+        return false;
+    }
+  }
+  return false;
+}
 
 /**
  * Memory-effect classification for a canonical Linux syscall during leaf/range
@@ -3033,7 +3122,18 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
       return { kind: "read_buf_len", bufArg: 1, lenArg: 2 };
 
     case "setsockopt":
-      return { kind: "read_buf_len", bufArg: 3, lenArg: 4 };
+      return {
+        kind: "flat_mem",
+        ops: [
+          {
+            op: "read_setsockopt_allowlisted",
+            levelArg: 1,
+            optnameArg: 2,
+            optvalArg: 3,
+            optlenArg: 4,
+          },
+        ],
+      };
 
     case "read":
     case "pread64":

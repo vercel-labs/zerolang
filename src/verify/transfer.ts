@@ -115,6 +115,7 @@ import { ARM64_CALLEE_SAVED_SIMD } from "./isa-arm64.ts";
 import { type LeafProfile } from "./isa-profile.ts";
 import {
   classifySyscallMemoryEffect,
+  isPointerFreeSetsockoptOption,
   type AllowedRangeSyscalls,
   type SyscallMemOp,
 } from "./syscalls.ts";
@@ -704,6 +705,66 @@ function checkSyscallSockaddrOpt(
   );
 }
 
+function checkSyscallSetsockopt(
+  state: FlowState,
+  arch: ArchDescriptor,
+  insn: DecodedInsn,
+  syscallName: string,
+  levelArg: number,
+  optnameArg: number,
+  optvalArg: number,
+  optlenArg: number,
+): Violation | null {
+  const argRegs = arch.id === "linux-aarch64" ? ARM64_SYSCALL_ARG_REGS : X64_SYSCALL_ARG_REGS;
+  const levelName = argRegs[levelArg];
+  const optnameName = argRegs[optnameArg];
+  if (levelName === undefined || optnameName === undefined) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: invalid level/optname argument descriptor`,
+    );
+  }
+  const levelIdx = archGprIndex(arch, levelName);
+  const optnameIdx = archGprIndex(arch, optnameName);
+  if (levelIdx < 0 || optnameIdx < 0) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: missing level/optname argument register`,
+    );
+  }
+  const levelVal = state.regs[levelIdx] as RegVal;
+  const optnameVal = state.regs[optnameIdx] as RegVal;
+  if (!isInt(levelVal) || levelVal.lo !== levelVal.hi) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: level register ${levelName} must be a statically proved constant integer`,
+    );
+  }
+  if (!isInt(optnameVal) || optnameVal.lo !== optnameVal.hi) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: optname register ${optnameName} must be a statically proved constant integer`,
+    );
+  }
+  if (!isPointerFreeSetsockoptOption(levelVal.lo, optnameVal.lo)) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: option (level=${String(levelVal.lo)}, optname=${String(optnameVal.lo)}) is not in the pointer-free flat setsockopt allowlist`,
+    );
+  }
+  return checkSyscallBuffer(state, arch, insn, syscallName, optvalArg, optlenArg, false, false);
+}
+
 function checkSyscallMemOp(
   state: FlowState,
   arch: ArchDescriptor,
@@ -745,6 +806,17 @@ function checkSyscallMemOp(
       return checkSyscallCstr(state, arch, insn, syscallName, op.ptrArg, op.nullable === true, callSiteEnv);
     case "write_sockaddr_opt":
       return checkSyscallSockaddrOpt(state, arch, insn, syscallName, op.addrArg, op.lenPtrArg);
+    case "read_setsockopt_allowlisted":
+      return checkSyscallSetsockopt(
+        state,
+        arch,
+        insn,
+        syscallName,
+        op.levelArg,
+        op.optnameArg,
+        op.optvalArg,
+        op.optlenArg,
+      );
   }
 }
 
