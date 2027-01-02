@@ -12806,8 +12806,10 @@ export function verifyWasmModuleLeaf(
 
   const isUniqueStartFunc =
     mod.start !== null &&
+    mod.start >= importedFuncs &&
     !exportedFuncIndices.has(mod.start) &&
     !tableReferencedFuncs.has(mod.start) &&
+    !declaredFuncs.has(mod.start) &&
     !internallyCalled.has(mod.start);
   const droppedDataForStart = new Set<number>();
   const droppedDataForOther = new Set<number>();

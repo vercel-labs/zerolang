@@ -1221,3 +1221,121 @@ test("dropped-segment state uses copy-on-write sharing and charges allocations t
   assert.equal(rBudget.ok, false);
   assert.equal(rBudget.code, "wasm-verify-budget");
 });
+
+// ============================================================================
+// 7. Review Regression: `start` Exposed Through `funcref` Global or `declaredFuncs`
+// ============================================================================
+
+test("start function exposed through a funcref global or declarative elem is not classified as unique", () => {
+  // Negative 1: `start` (func 0) performs `memory.init 0 0; data.drop 0`, AND an exported
+  // `funcref` global initializes to `ref.func 0` -> host can invoke `start` again after drop!
+  const startGlobalDataDrop = buildModule([
+    section(1, vec([funcType([], [])])),
+    section(3, [...uleb(2), 0, 0]),
+    section(5, vec([[0x01, 1, 1]])),
+    section(6, vec([[FUNCREF, 0x00, 0xd2, 0x00, 0x0b]])), // immutable funcref global = ref.func 0
+    section(7, vec([expItem("entry", 0x00, 1), expItem("g_start", 0x03, 0)])),
+    section(8, [0]), // start = func 0
+    section(12, [...uleb(1)]),
+    section(
+      10,
+      vec([
+        codeBody([], [
+          ...i32Const(0), ...i32Const(0), ...i32Const(4),
+          0xfc, 0x08, 0x00, 0x00, // memory.init 0 0
+          0xfc, 0x09, 0x00,       // data.drop 0
+        ]),
+        codeBody([], []),
+      ]),
+    ),
+    section(11, vec([[0x01, 4, 1, 2, 3, 4]])),
+  ]);
+  assert.equal(wasmGlobal.validate(new Uint8Array(startGlobalDataDrop)), true);
+  assert.equal(
+    verifyWasmModuleLeaf(startGlobalDataDrop, { profile: WASM32_SIMD_PROFILE }).code,
+    "memory-out-of-bounds",
+  );
+
+  // Negative 2: `start` (func 0) performs `table.init 0 0; elem.drop 0`, AND a `funcref` global
+  // references `ref.func 0` -> must also fail closed!
+  const startGlobalElemDrop = buildModule([
+    section(1, vec([funcType([], [])])),
+    section(3, [...uleb(2), 0, 0]),
+    section(4, vec([[FUNCREF, 0x01, 2, 2]])),
+    section(5, vec([[0x01, 1, 1]])),
+    section(6, vec([[FUNCREF, 0x00, 0xd2, 0x00, 0x0b]])), // global 0 = ref.func 0 (start)
+    section(7, vec([expItem("entry", 0x00, 1), expItem("g_start", 0x03, 0)])),
+    section(8, [0]),
+    section(9, vec([[0x01, 0x00, 2, 1, 1]])), // passive elem referencing func 1 only
+    section(
+      10,
+      vec([
+        codeBody([], [
+          ...i32Const(0), ...i32Const(0), ...i32Const(2),
+          0xfc, 0x0c, 0x00, 0x00, // table.init 0 0
+          0xfc, 0x0d, 0x00,       // elem.drop 0
+        ]),
+        codeBody([], []),
+      ]),
+    ),
+  ]);
+  assert.equal(wasmGlobal.validate(new Uint8Array(startGlobalElemDrop)), true);
+  assert.equal(
+    verifyWasmModuleLeaf(startGlobalElemDrop, { profile: WASM32_SIMD_PROFILE }).code,
+    "table-out-of-bounds",
+  );
+
+  // Negative 3: `start` (func 0) declared in a declarative element segment (allowing `ref.func 0` in code) -> fail closed!
+  const startDeclElemDrop = buildModule([
+    section(1, vec([funcType([], [])])),
+    section(3, [...uleb(2), 0, 0]),
+    section(5, vec([[0x01, 1, 1]])),
+    section(7, vec([expItem("entry", 0x00, 1)])),
+    section(8, [0]),
+    section(9, vec([[0x03, 0x00, 1, 0]])), // declarative elem declaring func 0
+    section(12, [...uleb(1)]),
+    section(
+      10,
+      vec([
+        codeBody([], [
+          ...i32Const(0), ...i32Const(0), ...i32Const(4),
+          0xfc, 0x08, 0x00, 0x00,
+          0xfc, 0x09, 0x00,
+        ]),
+        codeBody([], []),
+      ]),
+    ),
+    section(11, vec([[0x01, 4, 1, 2, 3, 4]])),
+  ]);
+  assert.equal(wasmGlobal.validate(new Uint8Array(startDeclElemDrop)), true);
+  assert.equal(
+    verifyWasmModuleLeaf(startDeclElemDrop, { profile: WASM32_SIMD_PROFILE }).code,
+    "memory-out-of-bounds",
+  );
+
+  // Positive control: `funcref` global exposes func 1 (NOT start func 0) -> `start` remains unique and verifies!
+  const unrelatedGlobalOk = buildModule([
+    section(1, vec([funcType([], [])])),
+    section(3, [...uleb(2), 0, 0]),
+    section(5, vec([[0x01, 1, 1]])),
+    section(6, vec([[FUNCREF, 0x00, 0xd2, 0x01, 0x0b]])), // global 0 = ref.func 1 (NOT start)
+    section(7, vec([expItem("entry", 0x00, 1), expItem("g_entry", 0x03, 0)])),
+    section(8, [0]),
+    section(12, [...uleb(1)]),
+    section(
+      10,
+      vec([
+        codeBody([], [
+          ...i32Const(0), ...i32Const(0), ...i32Const(4),
+          0xfc, 0x08, 0x00, 0x00,
+          0xfc, 0x09, 0x00,
+        ]),
+        codeBody([], []),
+      ]),
+    ),
+    section(11, vec([[0x01, 4, 1, 2, 3, 4]])),
+  ]);
+  assert.equal(wasmGlobal.validate(new Uint8Array(unrelatedGlobalOk)), true);
+  const rOk = verifyWasmModuleLeaf(unrelatedGlobalOk, { profile: WASM32_SIMD_PROFILE });
+  assert.equal(rOk.ok, true, `${rOk.code}: ${rOk.message}`);
+});
