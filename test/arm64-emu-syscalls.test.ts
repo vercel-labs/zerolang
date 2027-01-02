@@ -704,3 +704,260 @@ test("arm64-emu negative safety gate: forbidden, unavailable, and undeclared sys
   assert.equal(deniedRun.run.signal, 31);
   assert.equal(deniedRun.run.signalName, "SIGSYS");
 });
+
+test("arm64-emu review regressions: EPOLLET edge-triggering, nested epoll depth, round-robin fairness, and directory rename remapping", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "zero-arm64-reg-"));
+  const outputDir = join(scratch, "output");
+  mkdirSync(outputDir, { recursive: true });
+
+  const parsed = parseDeclaredArm64Syscalls(
+    "mkdirat,renameat,renameat2,chdir,getcwd,openat,read,write,pipe2,dup,ppoll,epoll_create1,epoll_ctl,epoll_pwait,close,exit_group",
+  );
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  const env = new Arm64SyscallEnv(parsed.numbers, new Uint8Array(0), 4096, 4096, null, outputDir);
+  const cpu = new Arm64Cpu();
+  const mem = new EmuMemory(4 * 1024 * 1024);
+  const base = 0x10000;
+  assert.equal(mem.mapPages(base, 0x4000, PERM_R | PERM_W, true), true);
+
+  const EPOLLET = 0x80000000;
+
+  try {
+    // 1. EPOLLET delivers once on unchanged/partially-drained pipe, and re-arms on new write / drain / MOD
+    assert.equal(invoke(env, cpu, mem, 59, [BigInt(base), 0n]).ret, 0n);
+    const pRaw = mem.readGuestBytes(base, 8, 8)!;
+    const prfd = new DataView(pRaw.buffer, pRaw.byteOffset, 8).getInt32(0, true);
+    const pwfd = new DataView(pRaw.buffer, pRaw.byteOffset, 8).getInt32(4, true);
+    const epEt = Number(invoke(env, cpu, mem, 20, [0n]).ret);
+    assert.ok(epEt >= 3);
+
+    const evIn = new Uint8Array(16);
+    const evInV = new DataView(evIn.buffer);
+    evInV.setUint32(0, (EPOLLIN | EPOLLET) >>> 0, true);
+    evInV.setBigUint64(8, 0x1001n, true);
+    assert.equal(mem.writeGuestBytes(base + 0x20, evIn, 16), true);
+    assert.equal(invoke(env, cpu, mem, 21, [BigInt(epEt), EPOLL_CTL_ADD, BigInt(prfd), BigInt(base + 0x20)]).ret, 0n);
+
+    // Write 4 bytes -> first wait delivers 1, second wait (unchanged) delivers 0
+    assert.equal(mem.writeGuestBytes(base + 0x40, Uint8Array.from([1, 2, 3, 4]), 4), true);
+    assert.equal(invoke(env, cpu, mem, 64, [BigInt(pwfd), BigInt(base + 0x40), 4n]).ret, 4n);
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(epEt), BigInt(base + 0x60), 4n, 0n, 0n, 0n]).ret, 1n);
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(epEt), BigInt(base + 0x60), 4n, 0n, 0n, 0n]).ret, 0n);
+
+    // Partial read of 2 bytes (2 bytes remain) -> still 0 (no spurious wakeup)
+    assert.equal(invoke(env, cpu, mem, 63, [BigInt(prfd), BigInt(base + 0x80), 2n]).ret, 2n);
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(epEt), BigInt(base + 0x60), 4n, 0n, 0n, 0n]).ret, 0n);
+
+    // Incoming write of 1 byte -> re-triggers EPOLLET once
+    assert.equal(invoke(env, cpu, mem, 64, [BigInt(pwfd), BigInt(base + 0x40), 1n]).ret, 1n);
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(epEt), BigInt(base + 0x60), 4n, 0n, 0n, 0n]).ret, 1n);
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(epEt), BigInt(base + 0x60), 4n, 0n, 0n, 0n]).ret, 0n);
+
+    // EPOLL_CTL_MOD re-arms ready fd once
+    assert.equal(invoke(env, cpu, mem, 21, [BigInt(epEt), EPOLL_CTL_MOD, BigInt(prfd), BigInt(base + 0x20)]).ret, 0n);
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(epEt), BigInt(base + 0x60), 4n, 0n, 0n, 0n]).ret, 1n);
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(epEt), BigInt(base + 0x60), 4n, 0n, 0n, 0n]).ret, 0n);
+
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(epEt)]).ret, 0n);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(prfd)]).ret, 0n);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(pwfd)]).ret, 0n);
+
+    // 2. Outermost-inward nested epoll depth enforcement and non-discarded readiness at max depth
+    const eps: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const fd = Number(invoke(env, cpu, mem, 20, [0n]).ret);
+      assert.ok(fd >= 3);
+      eps.push(fd);
+    }
+    evInV.setUint32(0, EPOLLIN, true);
+    evInV.setBigUint64(8, 0x2000n, true);
+    assert.equal(mem.writeGuestBytes(base + 0x20, evIn, 16), true);
+    // Add outermost inward: ep0 -> ep1 -> ep2 -> ep3 -> ep4 (4 edges = MAX_EPOLL_NEST_DEPTH)
+    for (let i = 0; i < 4; i++) {
+      assert.equal(invoke(env, cpu, mem, 21, [BigInt(eps[i]!), EPOLL_CTL_ADD, BigInt(eps[i + 1]!), BigInt(base + 0x20)]).ret, 0n);
+    }
+    // 5th edge ep4 -> ep5 must be rejected with -ELOOP (-40)
+    assert.equal(invoke(env, cpu, mem, 21, [BigInt(eps[4]!), EPOLL_CTL_ADD, BigInt(eps[5]!), BigInt(base + 0x20)]).ret, -40n);
+    // dup(ep0) cannot bypass self-add (-EINVAL) or cycle check (-ELOOP)
+    const ep0Dup = Number(invoke(env, cpu, mem, 23, [BigInt(eps[0]!)]).ret);
+    assert.ok(ep0Dup >= 3);
+    assert.equal(invoke(env, cpu, mem, 21, [BigInt(eps[0]!), EPOLL_CTL_ADD, BigInt(ep0Dup), BigInt(base + 0x20)]).ret, -22n);
+    assert.equal(invoke(env, cpu, mem, 21, [BigInt(eps[1]!), EPOLL_CTL_ADD, BigInt(ep0Dup), BigInt(base + 0x20)]).ret, -40n);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(ep0Dup)]).ret, 0n);
+
+    // Pipe attached to innermost valid ep4 propagates readiness all the way to ep0 in both epoll_pwait and ppoll
+    assert.equal(invoke(env, cpu, mem, 59, [BigInt(base), 0n]).ret, 0n);
+    const npRaw = mem.readGuestBytes(base, 8, 8)!;
+    const npr = new DataView(npRaw.buffer, npRaw.byteOffset, 8).getInt32(0, true);
+    const npw = new DataView(npRaw.buffer, npRaw.byteOffset, 8).getInt32(4, true);
+    assert.equal(invoke(env, cpu, mem, 21, [BigInt(eps[4]!), EPOLL_CTL_ADD, BigInt(npr), BigInt(base + 0x20)]).ret, 0n);
+    assert.equal(invoke(env, cpu, mem, 64, [BigInt(npw), BigInt(base + 0x40), 1n]).ret, 1n);
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(eps[0]!), BigInt(base + 0x60), 4n, 0n, 0n, 0n]).ret, 1n);
+    const pollEp0 = new Uint8Array(8);
+    new DataView(pollEp0.buffer).setInt32(0, eps[0]!, true);
+    new DataView(pollEp0.buffer).setUint16(4, EPOLLIN, true);
+    assert.equal(mem.writeGuestBytes(base + 0xa0, pollEp0, 8), true);
+    assert.equal(mem.writeGuestBytes(base + 0xb0, new Uint8Array(16), 16), true);
+    assert.equal(invoke(env, cpu, mem, 73, [BigInt(base + 0xa0), 1n, BigInt(base + 0xb0), 0n, 0n]).ret, 1n);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(npr)]).ret, 0n);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(npw)]).ret, 0n);
+    for (const fd of eps) assert.equal(invoke(env, cpu, mem, 57, [BigInt(fd)]).ret, 0n);
+
+    // 3. Round-robin fairness when ready descriptors exceed maxevents
+    const epRr = Number(invoke(env, cpu, mem, 20, [0n]).ret);
+    const rrPipes: [number, number][] = [];
+    for (let i = 0; i < 3; i++) {
+      assert.equal(invoke(env, cpu, mem, 59, [BigInt(base), 0n]).ret, 0n);
+      const raw = mem.readGuestBytes(base, 8, 8)!;
+      const r = new DataView(raw.buffer, raw.byteOffset, 8).getInt32(0, true);
+      const w = new DataView(raw.buffer, raw.byteOffset, 8).getInt32(4, true);
+      rrPipes.push([r, w]);
+      assert.equal(invoke(env, cpu, mem, 64, [BigInt(w), BigInt(base + 0x40), 1n]).ret, 1n);
+      evInV.setUint32(0, EPOLLIN, true);
+      evInV.setBigUint64(8, BigInt(101 + i), true);
+      assert.equal(mem.writeGuestBytes(base + 0x20, evIn, 16), true);
+      assert.equal(invoke(env, cpu, mem, 21, [BigInt(epRr), EPOLL_CTL_ADD, BigInt(r), BigInt(base + 0x20)]).ret, 0n);
+    }
+    const seenTags: bigint[] = [];
+    for (let i = 0; i < 3; i++) {
+      assert.equal(invoke(env, cpu, mem, 22, [BigInt(epRr), BigInt(base + 0x60), 1n, 0n, 0n, 0n]).ret, 1n);
+      const out = mem.readGuestBytes(base + 0x60, 16, 16)!;
+      seenTags.push(new DataView(out.buffer, out.byteOffset, 16).getBigUint64(8, true));
+    }
+    assert.deepEqual(seenTags, [101n, 102n, 103n]);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(epRr)]).ret, 0n);
+    for (const [r, w] of rrPipes) {
+      assert.equal(invoke(env, cpu, mem, 57, [BigInt(r)]).ret, 0n);
+      assert.equal(invoke(env, cpu, mem, 57, [BigInt(w)]).ret, 0n);
+    }
+
+    // 4. Directory rename remaps cwdVirtual and open directory descriptors (both rename and RENAME_EXCHANGE)
+    writeCStr(mem, base + 0x100, "/output/ren_src");
+    writeCStr(mem, base + 0x140, "/output/ren_src/child");
+    writeCStr(mem, base + 0x180, "/output/ren_dst");
+    assert.equal(invoke(env, cpu, mem, 34, [AT_FDCWD, BigInt(base + 0x100), 0o755n]).ret, 0n);
+    assert.equal(invoke(env, cpu, mem, 34, [AT_FDCWD, BigInt(base + 0x140), 0o755n]).ret, 0n);
+    assert.equal(invoke(env, cpu, mem, 49, [BigInt(base + 0x140)]).ret, 0n);
+    const dirFd = Number(invoke(env, cpu, mem, 56, [AT_FDCWD, BigInt(base + 0x100), 0x4000n, 0n]).ret);
+    assert.ok(dirFd >= 3);
+
+    // Rename /output/ren_src -> /output/ren_dst
+    assert.equal(invoke(env, cpu, mem, 38, [AT_FDCWD, BigInt(base + 0x100), AT_FDCWD, BigInt(base + 0x180)]).ret, 0n);
+    assert.ok(invoke(env, cpu, mem, 17, [BigInt(base + 0x200), 128n]).ret > 0n);
+    assert.equal(readCStr(mem, base + 0x200, 128), "/output/ren_dst/child");
+
+    // Create a replacement directory at /output/ren_src/child; relative ops must still hit /output/ren_dst!
+    assert.equal(invoke(env, cpu, mem, 34, [AT_FDCWD, BigInt(base + 0x100), 0o755n]).ret, 0n);
+    assert.equal(invoke(env, cpu, mem, 34, [AT_FDCWD, BigInt(base + 0x140), 0o755n]).ret, 0n);
+    writeCStr(mem, base + 0x280, "cwd_file.txt");
+    const cf = Number(invoke(env, cpu, mem, 56, [AT_FDCWD, BigInt(base + 0x280), BigInt(0x40 | 1), 0o644n]).ret);
+    assert.ok(cf >= 3);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(cf)]).ret, 0n);
+    assert.equal(existsSync(join(outputDir, "ren_dst", "child", "cwd_file.txt")), true);
+    assert.equal(existsSync(join(outputDir, "ren_src", "child", "cwd_file.txt")), false);
+
+    writeCStr(mem, base + 0x2a0, "dfd_file.txt");
+    const df = Number(invoke(env, cpu, mem, 56, [BigInt(dirFd), BigInt(base + 0x2a0), BigInt(0x40 | 1), 0o644n]).ret);
+    assert.ok(df >= 3);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(df)]).ret, 0n);
+    assert.equal(existsSync(join(outputDir, "ren_dst", "dfd_file.txt")), true);
+    assert.equal(existsSync(join(outputDir, "ren_src", "dfd_file.txt")), false);
+
+    // RENAME_EXCHANGE swaps /output/ren_dst and /output/ren_src -> cwd and dirFd follow to /output/ren_src
+    assert.equal(
+      invoke(env, cpu, mem, 276, [AT_FDCWD, BigInt(base + 0x180), AT_FDCWD, BigInt(base + 0x100), RENAME_EXCHANGE]).ret,
+      0n,
+    );
+    assert.ok(invoke(env, cpu, mem, 17, [BigInt(base + 0x200), 128n]).ret > 0n);
+    assert.equal(readCStr(mem, base + 0x200, 128), "/output/ren_src/child");
+    writeCStr(mem, base + 0x2c0, "after_xchg.txt");
+    const xf = Number(invoke(env, cpu, mem, 56, [BigInt(dirFd), BigInt(base + 0x2c0), BigInt(0x40 | 1), 0o644n]).ret);
+    assert.ok(xf >= 3);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(xf)]).ret, 0n);
+    assert.equal(existsSync(join(outputDir, "ren_src", "after_xchg.txt")), true);
+    assert.equal(existsSync(join(outputDir, "ren_dst", "after_xchg.txt")), false);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(dirFd)]).ret, 0n);
+  } finally {
+    env.closeAll();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("arm64-emu security regression: dense acyclic epoll DAG repeated 1024x in ppoll finishes quickly via memoization", () => {
+  const parsed = parseDeclaredArm64Syscalls("pipe2,write,ppoll,epoll_create1,epoll_ctl,epoll_pwait,close,exit_group");
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  const env = new Arm64SyscallEnv(parsed.numbers, new Uint8Array(0), 4096, 4096, null, null);
+  const cpu = new Arm64Cpu();
+  const mem = new EmuMemory(4 * 1024 * 1024);
+  const base = 0x10000;
+  assert.equal(mem.mapPages(base, 0x6000, PERM_R | PERM_W, true), true);
+
+  try {
+    // Build a 5-level dense DAG (depth 4 = MAX_EPOLL_NEST_DEPTH):
+    // root -> 14 L1 -> 14 L2 -> 14 L3 -> 14 L4 -> empty pipe (14^4 = 38,416 paths x 1024 ppoll slots = 39M+ unmemoized)
+    assert.equal(invoke(env, cpu, mem, 59, [BigInt(base), 0n]).ret, 0n);
+    const pRaw = mem.readGuestBytes(base, 8, 8)!;
+    const prfd = new DataView(pRaw.buffer, pRaw.byteOffset, 8).getInt32(0, true);
+    const pwfd = new DataView(pRaw.buffer, pRaw.byteOffset, 8).getInt32(4, true);
+
+    const rootEp = Number(invoke(env, cpu, mem, 20, [0n]).ret);
+    assert.ok(rootEp >= 3);
+    const layers: number[][] = [];
+    for (let l = 0; l < 4; l++) {
+      const layer: number[] = [];
+      for (let i = 0; i < 14; i++) {
+        const fd = Number(invoke(env, cpu, mem, 20, [0n]).ret);
+        assert.ok(fd >= 3);
+        layer.push(fd);
+      }
+      layers.push(layer);
+    }
+
+    const ev = new Uint8Array(16);
+    new DataView(ev.buffer).setUint32(0, EPOLLIN, true);
+    assert.equal(mem.writeGuestBytes(base + 0x20, ev, 16), true);
+
+    // Connect root -> L0 -> L1 -> L2 -> L3 -> pipe
+    for (const fd of layers[0]!) {
+      assert.equal(invoke(env, cpu, mem, 21, [BigInt(rootEp), EPOLL_CTL_ADD, BigInt(fd), BigInt(base + 0x20)]).ret, 0n);
+    }
+    for (let l = 0; l < 3; l++) {
+      for (const parent of layers[l]!) {
+        for (const child of layers[l + 1]!) {
+          assert.equal(invoke(env, cpu, mem, 21, [BigInt(parent), EPOLL_CTL_ADD, BigInt(child), BigInt(base + 0x20)]).ret, 0n);
+        }
+      }
+    }
+    for (const leaf of layers[3]!) {
+      assert.equal(invoke(env, cpu, mem, 21, [BigInt(leaf), EPOLL_CTL_ADD, BigInt(prfd), BigInt(base + 0x20)]).ret, 0n);
+    }
+
+    // List rootEp 1,024 times in ppoll with 0ms timeout
+    const pollArrAddr = base + 0x1000;
+    const pollBuf = new Uint8Array(1024 * 8);
+    const pollView = new DataView(pollBuf.buffer);
+    for (let i = 0; i < 1024; i++) {
+      pollView.setInt32(i * 8, rootEp, true);
+      pollView.setUint16(i * 8 + 4, EPOLLIN, true);
+      pollView.setUint16(i * 8 + 6, 0, true);
+    }
+    assert.equal(mem.writeGuestBytes(pollArrAddr, pollBuf, pollBuf.length), true);
+    assert.equal(mem.writeGuestBytes(base + 0x40, new Uint8Array(16), 16), true);
+
+    const t0 = performance.now();
+    assert.equal(invoke(env, cpu, mem, 73, [BigInt(pollArrAddr), 1024n, BigInt(base + 0x40), 0n, 0n]).ret, 0n);
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(rootEp), BigInt(base + 0x100), 16n, 0n, 0n, 0n]).ret, 0n);
+    // Now make the leaf pipe ready -> all 1024 ppoll entries report POLLIN quickly
+    assert.equal(mem.writeGuestBytes(base + 0x80, new Uint8Array([0x5a]), 1), true);
+    assert.equal(invoke(env, cpu, mem, 64, [BigInt(pwfd), BigInt(base + 0x80), 1n]).ret, 1n);
+    assert.equal(invoke(env, cpu, mem, 73, [BigInt(pollArrAddr), 1024n, BigInt(base + 0x40), 0n, 0n]).ret, 1024n);
+    const elapsedMs = performance.now() - t0;
+    assert.ok(elapsedMs < 250, `memoized dense epoll DAG ppoll took too long: ${elapsedMs.toFixed(1)}ms`);
+  } finally {
+    env.closeAll();
+  }
+});

@@ -102,9 +102,11 @@ const EPOLL_CTL_ADD: number = 1;
 const EPOLL_CTL_DEL: number = 2;
 const EPOLL_CTL_MOD: number = 3;
 const EPOLLONESHOT: number = 0x40000000;
+const EPOLLET: number = 0x80000000;
 const MAX_POLL_FDS: number = 1024;
 const MAX_EPOLL_EVENTS: number = 1024;
 const MAX_EPOLL_NEST_DEPTH: number = 4;
+const MAX_POLL_WALK_STEPS: number = 8192;
 
 const HOST_O_RDONLY: number = constants.O_RDONLY;
 const HOST_O_WRONLY: number = constants.O_WRONLY;
@@ -328,21 +330,12 @@ function writeTimespecMs(buf: Uint8Array, off: number, ms: number): void {
   putU32Le(buf, off + 12, 0);
 }
 
-function mapFsErrorToErrno(err: unknown, fallback: number): number {
-  if (err instanceof Error) {
-    const msg: string = err.message;
-    if (msg.startsWith("EEXIST:")) return EEXIST;
-    if (msg.startsWith("ENOENT:")) return ENOENT;
-    if (msg.startsWith("ENOTDIR:")) return ENOTDIR;
-    if (msg.startsWith("EISDIR:")) return EISDIR;
-    if (msg.startsWith("ENOTEMPTY:")) return ENOTEMPTY;
-    if (msg.startsWith("EBUSY:")) return EBUSY;
-    if (msg.startsWith("EACCES:")) return EACCES;
-    if (msg.startsWith("EPERM:")) return EPERM;
-    if (msg.startsWith("EROFS:")) return EROFS;
-    if (msg.startsWith("ENOSPC:")) return ENOSPC;
+function remapPathPrefix(path: string, oldPrefix: string, newPrefix: string, pathSep: string): string | null {
+  if (path === oldPrefix) return newPrefix;
+  if (path.startsWith(oldPrefix + pathSep)) {
+    return newPrefix + path.slice(oldPrefix.length);
   }
-  return fallback;
+  return null;
 }
 
 function putFixedString(buf: Uint8Array, off: number, text: string): void {
@@ -367,6 +360,8 @@ type SharedPipeState = {
   readers: number;
   writers: number;
   nonBlock: boolean;
+  readEdgeVersion: number;
+  writeEdgeVersion: number;
 };
 
 type SharedDirState = {
@@ -380,6 +375,8 @@ type SharedEventFdState = {
   hi: number;
   semaphore: boolean;
   nonBlock: boolean;
+  readEdgeVersion: number;
+  writeEdgeVersion: number;
 };
 
 type SharedTimerFdState = {
@@ -389,6 +386,7 @@ type SharedTimerFdState = {
   nextExpireMs: number;
   intervalMs: number;
   expirations: number;
+  readEdgeVersion: number;
 };
 
 type EpollWatchEntry = {
@@ -397,10 +395,18 @@ type EpollWatchEntry = {
   dataLo: number;
   dataHi: number;
   disabled: boolean;
+  etDelivered: boolean;
+  lastDeliveredVersion: number;
+  lastDeliveredMask: number;
 };
 
 type SharedEpollState = {
   entries: Map<number, EpollWatchEntry>;
+};
+
+type PollWalkBudget = {
+  steps: number;
+  timedOut: boolean;
 };
 
 type GuestFd =
@@ -511,8 +517,14 @@ export class Arm64SyscallEnv {
       }
     } else if (entry.kind === "pipe-read") {
       entry.pipe.readers -= 1;
+      if (entry.pipe.readers <= 0) {
+        entry.pipe.writeEdgeVersion += 1;
+      }
     } else if (entry.kind === "pipe-write") {
       entry.pipe.writers -= 1;
+      if (entry.pipe.writers <= 0) {
+        entry.pipe.readEdgeVersion += 1;
+      }
     }
     return true;
   }
@@ -747,6 +759,9 @@ export class Arm64SyscallEnv {
       for (let i = 0; i < n; i++) {
         entry.pipe.buf.push(data[i] as number);
       }
+      if (n > 0) {
+        entry.pipe.readEdgeVersion += 1;
+      }
       return n;
     }
     if (entry.kind === "eventfd") {
@@ -766,6 +781,9 @@ export class Arm64SyscallEnv {
       }
       ef.lo = sumLo;
       ef.hi = sumHiRaw >>> 0;
+      if (addLo !== 0 || addHi !== 0) {
+        ef.readEdgeVersion += 1;
+      }
       return 8;
     }
     if (entry.kind === "file") {
@@ -828,6 +846,9 @@ export class Arm64SyscallEnv {
       const out = new Uint8Array(n);
       for (let i = 0; i < n; i++) out[i] = entry.pipe.buf[i] as number;
       entry.pipe.buf.splice(0, n);
+      if (n > 0) {
+        entry.pipe.writeEdgeVersion += 1;
+      }
       return { ok: true, data: out };
     }
     if (entry.kind === "eventfd") {
@@ -853,6 +874,7 @@ export class Arm64SyscallEnv {
         ef.lo = 0;
         ef.hi = 0;
       }
+      ef.writeEdgeVersion += 1;
       return { ok: true, data: out };
     }
     if (entry.kind === "timerfd") {
@@ -941,29 +963,143 @@ export class Arm64SyscallEnv {
         const ticks: number = Math.floor(elapsed / tf.intervalMs) + 1;
         tf.expirations += ticks;
         tf.nextExpireMs += ticks * tf.intervalMs;
+        tf.readEdgeVersion += 1;
       } else {
         tf.expirations += 1;
         tf.armed = false;
+        tf.readEdgeVersion += 1;
       }
     }
     return nowMs;
   }
 
-  private epollContains(ep: SharedEpollState, targetFd: number, depth: number): boolean {
-    if (depth > MAX_EPOLL_NEST_DEPTH) return true;
+  private epollContainsState(
+    ep: SharedEpollState,
+    target: SharedEpollState,
+    depth: number,
+    visited: Set<SharedEpollState>,
+  ): boolean {
+    if (ep === target) return true;
+    if (depth > MAX_EPOLL_NEST_DEPTH + 1) return true;
+    if (visited.has(ep)) return false;
+    visited.add(ep);
     for (const watchedFd of ep.entries.keys()) {
-      if (watchedFd === targetFd) return true;
       const sub = this.fds.get(watchedFd);
       if (sub !== undefined && sub.kind === "epoll") {
-        if (this.epollContains(sub.epoll, targetFd, depth + 1)) return true;
+        if (this.epollContainsState(sub.epoll, target, depth + 1, visited)) return true;
       }
     }
     return false;
   }
 
-  /** Computes current Linux poll/epoll readiness mask for one guest fd. */
-  private pollFdReadiness(fd: number, depth: number): number {
-    if (depth > MAX_EPOLL_NEST_DEPTH) return 0;
+  /** Maximum number of epoll-to-epoll edges descending from `ep` (0 when `ep` watches no epoll). */
+  private maxEpollDescendantDepth(
+    ep: SharedEpollState,
+    depth: number,
+    memo: Map<SharedEpollState, number>,
+  ): number {
+    if (depth > MAX_EPOLL_NEST_DEPTH + 1) return depth;
+    const cached = memo.get(ep);
+    if (cached !== undefined) return cached;
+    memo.set(ep, 0);
+    let best: number = 0;
+    for (const watchedFd of ep.entries.keys()) {
+      const sub = this.fds.get(watchedFd);
+      if (sub !== undefined && sub.kind === "epoll") {
+        const childDepth: number = 1 + this.maxEpollDescendantDepth(sub.epoll, depth + 1, memo);
+        if (childDepth > best) best = childDepth;
+      }
+    }
+    memo.set(ep, best);
+    return best;
+  }
+
+  /** Maximum number of epoll-to-epoll edges ascending to `target` from any ancestor epoll. */
+  private maxEpollAncestorDepth(
+    target: SharedEpollState,
+    depth: number,
+    memo: Map<SharedEpollState, number>,
+  ): number {
+    if (depth > MAX_EPOLL_NEST_DEPTH + 1) return depth;
+    const cached = memo.get(target);
+    if (cached !== undefined) return cached;
+    memo.set(target, 0);
+    const seenParents = new Set<SharedEpollState>();
+    let best: number = 0;
+    for (const entry of this.fds.values()) {
+      if (entry.kind !== "epoll" || seenParents.has(entry.epoll)) continue;
+      seenParents.add(entry.epoll);
+      let watchesTarget: boolean = false;
+      for (const watchedFd of entry.epoll.entries.keys()) {
+        const child = this.fds.get(watchedFd);
+        if (child !== undefined && child.kind === "epoll" && child.epoll === target) {
+          watchesTarget = true;
+          break;
+        }
+      }
+      if (watchesTarget) {
+        const parentDepth: number = 1 + this.maxEpollAncestorDepth(entry.epoll, depth + 1, memo);
+        if (parentDepth > best) best = parentDepth;
+      }
+    }
+    memo.set(target, best);
+    return best;
+  }
+
+  /** Monotonic edge-trigger state version for one guest fd (distinct for read vs write edges). */
+  private fdEdgeVersion(
+    fd: number,
+    depth: number,
+    edgeVerMemo: Map<SharedEpollState, number>,
+    budget: PollWalkBudget,
+  ): number {
+    budget.steps += 1;
+    if ((budget.steps & 255) === 0 && this.wallDeadlineMs > 0 && Date.now() >= this.wallDeadlineMs) {
+      budget.timedOut = true;
+      return 0;
+    }
+    if (budget.timedOut || budget.steps > MAX_POLL_WALK_STEPS || depth > MAX_EPOLL_NEST_DEPTH + 1) return 0;
+    const entry = this.fds.get(fd);
+    if (entry === undefined) return 0;
+    if (entry.kind === "pipe-read") return entry.pipe.readEdgeVersion;
+    if (entry.kind === "pipe-write") return entry.pipe.writeEdgeVersion;
+    if (entry.kind === "eventfd") {
+      return ((entry.eventfd.readEdgeVersion * 1315423911) ^ entry.eventfd.writeEdgeVersion) >>> 0;
+    }
+    if (entry.kind === "timerfd") {
+      this.refreshTimerFd(entry.timerfd);
+      return entry.timerfd.readEdgeVersion;
+    }
+    if (entry.kind === "epoll") {
+      const cached = edgeVerMemo.get(entry.epoll);
+      if (cached !== undefined) return cached;
+      edgeVerMemo.set(entry.epoll, 0);
+      let acc: number = 0;
+      for (const watch of entry.epoll.entries.values()) {
+        if (budget.timedOut || budget.steps > MAX_POLL_WALK_STEPS) break;
+        if (watch.disabled) continue;
+        acc = (acc + this.fdEdgeVersion(watch.fd, depth + 1, edgeVerMemo, budget)) >>> 0;
+      }
+      edgeVerMemo.set(entry.epoll, acc);
+      return acc;
+    }
+    return 0;
+  }
+
+  /** Computes current Linux poll/epoll readiness mask for one guest fd (memoized per epoll node). */
+  private pollFdReadiness(
+    fd: number,
+    depth: number,
+    readinessMemo: Map<SharedEpollState, number>,
+    edgeVerMemo: Map<SharedEpollState, number>,
+    budget: PollWalkBudget,
+  ): number {
+    budget.steps += 1;
+    if ((budget.steps & 255) === 0 && this.wallDeadlineMs > 0 && Date.now() >= this.wallDeadlineMs) {
+      budget.timedOut = true;
+      return 0;
+    }
+    if (budget.timedOut || budget.steps > MAX_POLL_WALK_STEPS || depth > MAX_EPOLL_NEST_DEPTH + 1) return 0;
     const entry = this.fds.get(fd);
     if (entry === undefined) return POLLNVAL;
     if (entry.kind === "stdin") {
@@ -1005,20 +1141,46 @@ export class Arm64SyscallEnv {
       this.refreshTimerFd(entry.timerfd);
       return entry.timerfd.expirations > 0 ? (POLLIN | POLLRDNORM) : 0;
     }
-    // epoll fd is readable when at least one active watched fd has a matching ready event.
+    // epoll fd is readable when at least one active watched fd has a deliverable ready event.
+    const cached = readinessMemo.get(entry.epoll);
+    if (cached !== undefined) return cached;
+    readinessMemo.set(entry.epoll, 0);
+    let readyMask: number = 0;
     for (const watch of entry.epoll.entries.values()) {
+      if (budget.timedOut || budget.steps > MAX_POLL_WALK_STEPS) break;
       if (watch.disabled) continue;
-      const raw: number = this.pollFdReadiness(watch.fd, depth + 1);
-      if ((raw & ((watch.events & 0xffff) | POLLERR | POLLHUP)) !== 0) {
-        return POLLIN | POLLRDNORM;
+      const raw: number = this.pollFdReadiness(watch.fd, depth + 1, readinessMemo, edgeVerMemo, budget);
+      const revents: number = (raw & ((watch.events & 0xffff) | POLLERR | POLLHUP)) >>> 0;
+      if (revents === 0) {
+        watch.etDelivered = false;
+        continue;
       }
+      if ((watch.events & EPOLLET) !== 0) {
+        const ver: number = this.fdEdgeVersion(watch.fd, depth + 1, edgeVerMemo, budget);
+        if (watch.etDelivered && ver === watch.lastDeliveredVersion && (revents & ~watch.lastDeliveredMask) === 0) {
+          continue;
+        }
+      }
+      readyMask = POLLIN | POLLRDNORM;
+      break;
     }
-    return 0;
+    readinessMemo.set(entry.epoll, readyMask);
+    return readyMask;
   }
 
-  /** Returns the earliest positive wait (ms) until an armed watched timerfd expires, or -1 if none. */
-  private earliestTimerWaitMs(fd: number, depth: number): number {
-    if (depth > MAX_EPOLL_NEST_DEPTH) return -1;
+  /** Returns the earliest positive wait (ms) until an armed watched timerfd expires, or -1 if none (memoized). */
+  private earliestTimerWaitMs(
+    fd: number,
+    depth: number,
+    timerMemo: Map<SharedEpollState, number>,
+    budget: PollWalkBudget,
+  ): number {
+    budget.steps += 1;
+    if ((budget.steps & 255) === 0 && this.wallDeadlineMs > 0 && Date.now() >= this.wallDeadlineMs) {
+      budget.timedOut = true;
+      return -1;
+    }
+    if (budget.timedOut || budget.steps > MAX_POLL_WALK_STEPS || depth > MAX_EPOLL_NEST_DEPTH + 1) return -1;
     const entry = this.fds.get(fd);
     if (entry === undefined) return -1;
     if (entry.kind === "timerfd") {
@@ -1030,18 +1192,63 @@ export class Arm64SyscallEnv {
       return dt > 0 ? dt : 1;
     }
     if (entry.kind === "epoll") {
+      const cached = timerMemo.get(entry.epoll);
+      if (cached !== undefined) return cached;
+      timerMemo.set(entry.epoll, -1);
       let best: number = -1;
       for (const watch of entry.epoll.entries.values()) {
+        if (budget.timedOut || budget.steps > MAX_POLL_WALK_STEPS) break;
         if (watch.disabled) continue;
         if ((watch.events & (POLLIN | POLLRDNORM)) === 0) continue;
-        const dt: number = this.earliestTimerWaitMs(watch.fd, depth + 1);
+        const dt: number = this.earliestTimerWaitMs(watch.fd, depth + 1, timerMemo, budget);
         if (dt >= 0 && (best < 0 || dt < best)) {
           best = dt;
         }
       }
+      timerMemo.set(entry.epoll, best);
       return best;
     }
     return -1;
+  }
+
+  /** Updates `cwdVirtual` and all open directory/file descriptor paths after a successful rename. */
+  private remapOpenPathsAfterRename(
+    oldVirtual: string,
+    newVirtual: string,
+    oldHost: string,
+    newHost: string,
+    exchange: boolean,
+  ): void {
+    const cwdFromOld: string | null = remapPathPrefix(this.cwdVirtual, oldVirtual, newVirtual, "/");
+    if (cwdFromOld !== null) {
+      this.cwdVirtual = cwdFromOld;
+    } else if (exchange) {
+      const cwdFromNew: string | null = remapPathPrefix(this.cwdVirtual, newVirtual, oldVirtual, "/");
+      if (cwdFromNew !== null) this.cwdVirtual = cwdFromNew;
+    }
+    const seenDirs = new Set<SharedDirState>();
+    const seenFiles = new Set<SharedFileState>();
+    for (const entry of this.fds.values()) {
+      if (entry.kind === "dir" && !seenDirs.has(entry.dir)) {
+        seenDirs.add(entry.dir);
+        const fromOld: string | null = remapPathPrefix(entry.dir.hostPath, oldHost, newHost, sep);
+        if (fromOld !== null) {
+          entry.dir.hostPath = fromOld;
+        } else if (exchange) {
+          const fromNew: string | null = remapPathPrefix(entry.dir.hostPath, newHost, oldHost, sep);
+          if (fromNew !== null) entry.dir.hostPath = fromNew;
+        }
+      } else if (entry.kind === "file" && !seenFiles.has(entry.file)) {
+        seenFiles.add(entry.file);
+        const fromOld: string | null = remapPathPrefix(entry.file.hostPath, oldHost, newHost, sep);
+        if (fromOld !== null) {
+          entry.file.hostPath = fromOld;
+        } else if (exchange) {
+          const fromNew: string | null = remapPathPrefix(entry.file.hostPath, newHost, oldHost, sep);
+          if (fromNew !== null) entry.file.hostPath = fromNew;
+        }
+      }
+    }
   }
 
   /** Dispatches one `svc` syscall using Linux AArch64 ABI (`x8`=nr, `x0..x5`=args, `x0`=ret). */
@@ -1383,6 +1590,8 @@ export class Arm64SyscallEnv {
         readers: 1,
         writers: 1,
         nonBlock: (flags & O_NONBLOCK_LINUX) !== 0,
+        readEdgeVersion: 0,
+        writeEdgeVersion: 0,
       };
       const cloexec: boolean = (flags & O_CLOEXEC_LINUX) !== 0;
       this.fds.set(rfd, { kind: "pipe-read", pipe, cloexec });
@@ -2074,8 +2283,8 @@ export class Arm64SyscallEnv {
         mkdirSync(resolved.hostPath, { recursive: false, mode });
         this.createdOutputFiles += 1;
         this.setRet(cpu, 0);
-      } catch (err) {
-        this.setRet(cpu, -mapFsErrorToErrno(err, EACCES));
+      } catch {
+        this.setRet(cpu, -EACCES);
       }
       return SYS_RESULT_CONTINUE;
     }
@@ -2108,17 +2317,26 @@ export class Arm64SyscallEnv {
         this.setRet(cpu, -ENOENT);
         return SYS_RESULT_CONTINUE;
       }
-      try {
-        if ((flags & AT_REMOVEDIR) !== 0) {
-          if (!isDir) { this.setRet(cpu, -ENOTDIR); return SYS_RESULT_CONTINUE; }
+      if ((flags & AT_REMOVEDIR) !== 0) {
+        if (!isDir) { this.setRet(cpu, -ENOTDIR); return SYS_RESULT_CONTINUE; }
+        try {
+          if (readdirSync(resolved.hostPath).length > 0) {
+            this.setRet(cpu, -ENOTEMPTY);
+            return SYS_RESULT_CONTINUE;
+          }
           rmdirSync(resolved.hostPath);
-        } else {
-          if (isDir) { this.setRet(cpu, -EISDIR); return SYS_RESULT_CONTINUE; }
-          unlinkSync(resolved.hostPath);
+          this.setRet(cpu, 0);
+        } catch {
+          this.setRet(cpu, -ENOTEMPTY);
         }
-        this.setRet(cpu, 0);
-      } catch (err) {
-        this.setRet(cpu, -mapFsErrorToErrno(err, EACCES));
+      } else {
+        if (isDir) { this.setRet(cpu, -EISDIR); return SYS_RESULT_CONTINUE; }
+        try {
+          unlinkSync(resolved.hostPath);
+          this.setRet(cpu, 0);
+        } catch {
+          this.setRet(cpu, -EACCES);
+        }
       }
       return SYS_RESULT_CONTINUE;
     }
@@ -2210,25 +2428,32 @@ export class Arm64SyscallEnv {
         }
         try {
           renameSync(oldRes.hostPath, tmpPath);
-        } catch (err) {
-          this.setRet(cpu, -mapFsErrorToErrno(err, EACCES));
+        } catch {
+          this.setRet(cpu, -EACCES);
           return SYS_RESULT_CONTINUE;
         }
         try {
           renameSync(newRes.hostPath, oldRes.hostPath);
-        } catch (err) {
+        } catch {
           try { renameSync(tmpPath, oldRes.hostPath); } catch { /* best-effort rollback */ }
-          this.setRet(cpu, -mapFsErrorToErrno(err, EACCES));
+          this.setRet(cpu, -EACCES);
           return SYS_RESULT_CONTINUE;
         }
         try {
           renameSync(tmpPath, newRes.hostPath);
-        } catch (err) {
+        } catch {
           try { renameSync(oldRes.hostPath, newRes.hostPath); } catch { /* best-effort rollback */ }
           try { renameSync(tmpPath, oldRes.hostPath); } catch { /* best-effort rollback */ }
-          this.setRet(cpu, -mapFsErrorToErrno(err, EACCES));
+          this.setRet(cpu, -EACCES);
           return SYS_RESULT_CONTINUE;
         }
+        this.remapOpenPathsAfterRename(
+          oldRes.virtualPath,
+          newRes.virtualPath,
+          oldRes.hostPath,
+          newRes.hostPath,
+          true,
+        );
         this.setRet(cpu, 0);
         return SYS_RESULT_CONTINUE;
       }
@@ -2239,12 +2464,30 @@ export class Arm64SyscallEnv {
       if (newExists) {
         if (oldIsDir && !newIsDir) { this.setRet(cpu, -ENOTDIR); return SYS_RESULT_CONTINUE; }
         if (!oldIsDir && newIsDir) { this.setRet(cpu, -EISDIR); return SYS_RESULT_CONTINUE; }
+        if (oldIsDir && newIsDir) {
+          try {
+            if (readdirSync(newRes.hostPath).length > 0) {
+              this.setRet(cpu, -ENOTEMPTY);
+              return SYS_RESULT_CONTINUE;
+            }
+          } catch {
+            this.setRet(cpu, -EACCES);
+            return SYS_RESULT_CONTINUE;
+          }
+        }
       }
       try {
         renameSync(oldRes.hostPath, newRes.hostPath);
+        this.remapOpenPathsAfterRename(
+          oldRes.virtualPath,
+          newRes.virtualPath,
+          oldRes.hostPath,
+          newRes.hostPath,
+          false,
+        );
         this.setRet(cpu, 0);
-      } catch (err) {
-        this.setRet(cpu, -mapFsErrorToErrno(err, EACCES));
+      } catch {
+        this.setRet(cpu, -EACCES);
       }
       return SYS_RESULT_CONTINUE;
     }
@@ -2263,6 +2506,14 @@ export class Arm64SyscallEnv {
       if (!resolved.writable) { this.setRet(cpu, -EROFS); return SYS_RESULT_CONTINUE; }
       if (lenHi !== 0 || a1 > OUTPUT_FSIZE_LIMIT) {
         this.setRet(cpu, -EFBIG);
+        return SYS_RESULT_CONTINUE;
+      }
+      try {
+        const preSt = lstatSync(resolved.hostPath);
+        if (preSt.isSymbolicLink()) { this.setRet(cpu, -EACCES); return SYS_RESULT_CONTINUE; }
+        if (preSt.isDirectory()) { this.setRet(cpu, -EISDIR); return SYS_RESULT_CONTINUE; }
+      } catch {
+        this.setRet(cpu, -ENOENT);
         return SYS_RESULT_CONTINUE;
       }
       let hostFd: number = -1;
@@ -2284,11 +2535,11 @@ export class Arm64SyscallEnv {
         this.totalOutputBytes += growth;
         closeSync(hostFd);
         this.setRet(cpu, 0);
-      } catch (err) {
+      } catch {
         if (hostFd >= 0) {
           try { closeSync(hostFd); } catch { /* ignore */ }
         }
-        this.setRet(cpu, -mapFsErrorToErrno(err, ENOENT));
+        this.setRet(cpu, -EACCES);
       }
       return SYS_RESULT_CONTINUE;
     }
@@ -2339,6 +2590,8 @@ export class Arm64SyscallEnv {
           hi: 0,
           semaphore: (flags & EFD_SEMAPHORE) !== 0,
           nonBlock: (flags & O_NONBLOCK_LINUX) !== 0,
+          readEdgeVersion: 0,
+          writeEdgeVersion: 0,
         },
         cloexec: (flags & O_CLOEXEC_LINUX) !== 0,
       });
@@ -2369,6 +2622,7 @@ export class Arm64SyscallEnv {
           nextExpireMs: 0,
           intervalMs: 0,
           expirations: 0,
+          readEdgeVersion: 0,
         },
         cloexec: (flags & O_CLOEXEC_LINUX) !== 0,
       });
@@ -2405,6 +2659,7 @@ export class Arm64SyscallEnv {
         }
       }
       tf.expirations = 0;
+      tf.readEdgeVersion += 1;
       if (valParsed.ms === 0) {
         tf.armed = false;
         tf.nextExpireMs = 0;
@@ -2464,9 +2719,13 @@ export class Arm64SyscallEnv {
       const outBuf = new Uint8Array(byteLen);
       for (let i = 0; i < byteLen; i++) outBuf[i] = rawFds[i] as number;
 
+      const walkBudget: PollWalkBudget = { steps: 0, timedOut: false };
       const evalPoll = (): number => {
+        const readinessMemo = new Map<SharedEpollState, number>();
+        const edgeVerMemo = new Map<SharedEpollState, number>();
         let ready: number = 0;
         for (let i = 0; i < nfds; i++) {
+          if (walkBudget.timedOut) break;
           const off: number = i * 8;
           const pfd: number = getU32Le(rawFds, off) | 0;
           const reqEvents: number = getU16Le(rawFds, off + 4);
@@ -2475,7 +2734,7 @@ export class Arm64SyscallEnv {
             if (!this.fds.has(pfd)) {
               revents = POLLNVAL;
             } else {
-              const mask: number = this.pollFdReadiness(pfd, 0);
+              const mask: number = this.pollFdReadiness(pfd, 0, readinessMemo, edgeVerMemo, walkBudget);
               revents = (mask & (reqEvents | POLLERR | POLLHUP | POLLNVAL)) & 0xffff;
             }
           }
@@ -2486,25 +2745,31 @@ export class Arm64SyscallEnv {
       };
 
       let readyCount: number = evalPoll();
+      if (walkBudget.timedOut) return SYS_RESULT_TIMEOUT;
       if (readyCount === 0) {
+        const timerMemo = new Map<SharedEpollState, number>();
         let bestTimerMs: number = -1;
         for (let i = 0; i < nfds; i++) {
+          if (walkBudget.timedOut) return SYS_RESULT_TIMEOUT;
           const off: number = i * 8;
           const pfd: number = getU32Le(rawFds, off) | 0;
           const reqEvents: number = getU16Le(rawFds, off + 4);
           if (pfd < 0 || (reqEvents & (POLLIN | POLLRDNORM)) === 0) continue;
-          const dt: number = this.earliestTimerWaitMs(pfd, 0);
+          const dt: number = this.earliestTimerWaitMs(pfd, 0, timerMemo, walkBudget);
           if (dt >= 0 && (bestTimerMs < 0 || dt < bestTimerMs)) {
             bestTimerMs = dt;
           }
         }
+        if (walkBudget.timedOut) return SYS_RESULT_TIMEOUT;
         if (bestTimerMs >= 0 && (waitMs < 0 || bestTimerMs <= waitMs)) {
           const effectiveNowMs: number = Date.now() + this.blockedMs;
           if (bestTimerMs > 0 && this.wallDeadlineMs > 0 && effectiveNowMs + bestTimerMs >= this.wallDeadlineMs) {
             return SYS_RESULT_TIMEOUT;
           }
           this.blockedMs += bestTimerMs;
+          walkBudget.steps = 0;
           readyCount = evalPoll();
+          if (walkBudget.timedOut) return SYS_RESULT_TIMEOUT;
         } else if (waitMs < 0) {
           return SYS_RESULT_TIMEOUT;
         } else if (waitMs > 0) {
@@ -2550,7 +2815,10 @@ export class Arm64SyscallEnv {
       const targetFd: number = cpu.getRegLo(2, false) | 0;
       const targetEntry = this.fds.get(targetFd);
       if (targetEntry === undefined) { this.setRet(cpu, -EBADF); return SYS_RESULT_CONTINUE; }
-      if (targetFd === a0Signed) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+      if (targetFd === a0Signed || (targetEntry.kind === "epoll" && targetEntry.epoll === epEntry.epoll)) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
       if (targetEntry.kind === "file" || targetEntry.kind === "dir") {
         this.setRet(cpu, -EPERM);
         return SYS_RESULT_CONTINUE;
@@ -2582,9 +2850,17 @@ export class Arm64SyscallEnv {
           this.setRet(cpu, -ENOSPC);
           return SYS_RESULT_CONTINUE;
         }
-        if (targetEntry.kind === "epoll" && this.epollContains(targetEntry.epoll, a0Signed, 0)) {
-          this.setRet(cpu, -ELOOP);
-          return SYS_RESULT_CONTINUE;
+        if (targetEntry.kind === "epoll") {
+          if (this.epollContainsState(targetEntry.epoll, epEntry.epoll, 0, new Set<SharedEpollState>())) {
+            this.setRet(cpu, -ELOOP);
+            return SYS_RESULT_CONTINUE;
+          }
+          const ancDepth: number = this.maxEpollAncestorDepth(epEntry.epoll, 0, new Map<SharedEpollState, number>());
+          const descDepth: number = this.maxEpollDescendantDepth(targetEntry.epoll, 0, new Map<SharedEpollState, number>());
+          if (ancDepth + 1 + descDepth > MAX_EPOLL_NEST_DEPTH) {
+            this.setRet(cpu, -ELOOP);
+            return SYS_RESULT_CONTINUE;
+          }
         }
         epEntry.epoll.entries.set(targetFd, {
           fd: targetFd,
@@ -2592,6 +2868,9 @@ export class Arm64SyscallEnv {
           dataLo,
           dataHi,
           disabled: false,
+          etDelivered: false,
+          lastDeliveredVersion: -1,
+          lastDeliveredMask: 0,
         });
         this.setRet(cpu, 0);
         return SYS_RESULT_CONTINUE;
@@ -2607,6 +2886,9 @@ export class Arm64SyscallEnv {
         dataLo,
         dataHi,
         disabled: false,
+        etDelivered: false,
+        lastDeliveredVersion: -1,
+        lastDeliveredMask: 0,
       });
       this.setRet(cpu, 0);
       return SYS_RESULT_CONTINUE;
@@ -2644,38 +2926,71 @@ export class Arm64SyscallEnv {
         return SYS_RESULT_CONTINUE;
       }
       const outBuf = new Uint8Array(maxEvents * 16);
+      const walkBudget: PollWalkBudget = { steps: 0, timedOut: false };
       const collectReady = (): number => {
+        const readinessMemo = new Map<SharedEpollState, number>();
+        const edgeVerMemo = new Map<SharedEpollState, number>();
         let count: number = 0;
+        const rotated: EpollWatchEntry[] = [];
         for (const watch of epEntry.epoll.entries.values()) {
-          if (count >= maxEvents) break;
+          if (count >= maxEvents || walkBudget.timedOut) break;
           if (watch.disabled) continue;
-          const rawMask: number = this.pollFdReadiness(watch.fd, 0);
+          const rawMask: number = this.pollFdReadiness(watch.fd, 0, readinessMemo, edgeVerMemo, walkBudget);
+          if (walkBudget.timedOut) break;
           const revents: number = (rawMask & ((watch.events & 0xffff) | POLLERR | POLLHUP)) >>> 0;
-          if (revents !== 0) {
-            const off: number = count * 16;
-            putU32Le(outBuf, off, revents);
-            putU32Le(outBuf, off + 4, 0);
-            putU32Le(outBuf, off + 8, watch.dataLo);
-            putU32Le(outBuf, off + 12, watch.dataHi);
-            if ((watch.events & EPOLLONESHOT) !== 0) {
-              watch.disabled = true;
-            }
-            count++;
+          if (revents === 0) {
+            watch.etDelivered = false;
+            continue;
           }
+          if ((watch.events & EPOLLET) !== 0) {
+            const ver: number = this.fdEdgeVersion(watch.fd, 0, edgeVerMemo, walkBudget);
+            if (walkBudget.timedOut) break;
+            if (
+              watch.etDelivered &&
+              ver === watch.lastDeliveredVersion &&
+              (revents & ~watch.lastDeliveredMask) === 0
+            ) {
+              continue;
+            }
+            watch.etDelivered = true;
+            watch.lastDeliveredVersion = ver;
+            watch.lastDeliveredMask = revents;
+          }
+          const off: number = count * 16;
+          putU32Le(outBuf, off, revents);
+          putU32Le(outBuf, off + 4, 0);
+          putU32Le(outBuf, off + 8, watch.dataLo);
+          putU32Le(outBuf, off + 12, watch.dataHi);
+          if ((watch.events & EPOLLONESHOT) !== 0) {
+            watch.disabled = true;
+          }
+          rotated.push(watch);
+          count++;
+        }
+        // Round-robin rotation: move delivered entries to the tail so ready fds beyond maxevents are not starved.
+        for (let i = 0; i < rotated.length; i++) {
+          const w = rotated[i] as EpollWatchEntry;
+          epEntry.epoll.entries.delete(w.fd);
+          epEntry.epoll.entries.set(w.fd, w);
         }
         return count;
       };
 
       let readyCount: number = collectReady();
+      if (walkBudget.timedOut) return SYS_RESULT_TIMEOUT;
       if (readyCount === 0) {
-        const bestTimerMs: number = this.earliestTimerWaitMs(a0Signed, 0);
+        const timerMemo = new Map<SharedEpollState, number>();
+        const bestTimerMs: number = this.earliestTimerWaitMs(a0Signed, 0, timerMemo, walkBudget);
+        if (walkBudget.timedOut) return SYS_RESULT_TIMEOUT;
         if (bestTimerMs >= 0 && (timeoutMs < 0 || bestTimerMs <= timeoutMs)) {
           const effectiveNowMs: number = Date.now() + this.blockedMs;
           if (bestTimerMs > 0 && this.wallDeadlineMs > 0 && effectiveNowMs + bestTimerMs >= this.wallDeadlineMs) {
             return SYS_RESULT_TIMEOUT;
           }
           this.blockedMs += bestTimerMs;
+          walkBudget.steps = 0;
           readyCount = collectReady();
+          if (walkBudget.timedOut) return SYS_RESULT_TIMEOUT;
         } else if (timeoutMs < 0) {
           return SYS_RESULT_TIMEOUT;
         } else if (timeoutMs > 0) {
