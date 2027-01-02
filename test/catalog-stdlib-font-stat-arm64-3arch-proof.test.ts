@@ -100,5 +100,32 @@ describe("catalog/font/stat_axis_value_parse arm64 full-functional 3/3 parity pr
       );
       assert.equal(neg.ok, false, `corruption at out+${off} must fail spec`);
     }
+
+    // Negative control: modifying out on an invalid input (!valid) must fail mem_unchanged_all.
+    const invalidCase = pub.cases.find((c) => c.returns.format < 0);
+    assert.ok(invalidCase, "expected at least one invalid STAT case");
+    const dirtyOut = Buffer.from(invalidCase.buffers.out, "hex");
+    dirtyOut[0] = ((dirtyOut[0] ?? 0) ^ 0xff) & 0xff;
+    const negErrWrite = evaluateCasesJson(
+      loaded.spec,
+      JSON.stringify({
+        cases: [
+          {
+            name: "corrupt_out_on_error",
+            inputs: {
+              out_hex: invalidCase.buffers.out,
+              buf_hex: invalidCase.buffers.buf,
+              len: invalidCase.params.len,
+              value_idx: invalidCase.params.value_idx,
+            },
+            expected: {
+              format: "18446744073709551615",
+              out_post_hex: dirtyOut.toString("hex"),
+            },
+          },
+        ],
+      }),
+    );
+    assert.equal(negErrWrite.ok, false, "modifying out on !valid error path must fail spec");
   });
 });

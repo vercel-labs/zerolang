@@ -1636,28 +1636,11 @@
       "op": "or",
       "args": [
         {
-          "op": "not",
-          "x": {
-            "op": "let",
-            "name": "valid"
-          }
+          "op": "let",
+          "name": "valid"
         },
         {
-          "op": "eq",
-          "a": {
-            "op": "load_u64",
-            "mem": "post",
-            "ptr": "out",
-            "off": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 0
-            }
-          },
-          "b": {
-            "op": "let",
-            "name": "q0"
-          }
+          "op": "mem_unchanged_all"
         }
       ]
     },
