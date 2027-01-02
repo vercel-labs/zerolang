@@ -50,6 +50,7 @@ export default async function CatalogPage({ params }: CatalogPageProps) {
     <CatalogBrowser
       stats={stats}
       initialRoutines={initialRoutines}
+      catalogHref={getLocalizedPath(lang, "/catalog")}
       docsCatalogHref={getLocalizedPath(lang, "/docs/catalog")}
     />
   );

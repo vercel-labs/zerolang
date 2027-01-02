@@ -1,6 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CatalogRoutine, CatalogStats } from "./catalog-types";
+import {
+  routinePath,
+  unpackRoutine,
+  type CompactRoutineTuple,
+  type RoutineDetail,
+  type CatalogRoutine,
+  type CatalogStats,
+} from "./catalog-types";
 
 interface CatalogSummaryFile {
   stats: CatalogStats;
@@ -35,4 +42,36 @@ export function getCatalogIndexJson(): string {
     "utf8",
   );
   return cachedIndexJson;
+}
+
+let routines: Map<string, CatalogRoutine> | undefined;
+interface BundleDocs {
+  description: string;
+  notes: string;
+  builds: RoutineDetail["builds"];
+}
+
+let details: Record<string, BundleDocs> | undefined;
+
+export function catalogRoutes() {
+  if (!routines) {
+    const { archived } = getCatalogStats();
+    const tuples: CompactRoutineTuple[] = JSON.parse(getCatalogIndexJson());
+    routines = new Map(
+      tuples.map((tuple) => {
+        const routine = unpackRoutine(tuple);
+        return [routinePath(routine, archived), routine];
+      }),
+    );
+  }
+  return routines;
+}
+
+export function getRoutine(path: string) {
+  const routine = catalogRoutes().get(path);
+  if (!routine) return;
+  details ??= JSON.parse(
+    readFileSync(join(process.cwd(), ".catalog/details.json"), "utf8"),
+  ) as NonNullable<typeof details>;
+  return { ...routine, ...details[`${routine.id}@${routine.version}`] };
 }

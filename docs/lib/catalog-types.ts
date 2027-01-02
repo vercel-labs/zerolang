@@ -60,8 +60,25 @@ export interface CatalogStats {
   totalBuilds: number;
   archCounts: Record<CatalogArchKey, number>;
   domains: CatalogDomainStat[];
-  topDomains: CatalogDomainStat[];
-  featured: CatalogRoutine[];
+  archived: string[];
+  featured: RoutineDetail[];
+}
+
+export interface BuildDetail {
+  preview: [offset: string, hex: string, comment: string][];
+  digest: string;
+}
+
+export interface RoutineDetail extends CatalogRoutine {
+  builds: Partial<Record<CatalogArchKey, BuildDetail>>;
+}
+
+export function routinePath(routine: CatalogRoutine, archived: string[]) {
+  const key = `${routine.id}@${routine.version}`;
+  // Dotted paths bypass the site's language routing as static files.
+  return archived.includes(key)
+    ? `${routine.id}-v${routine.version.replaceAll(".", "-")}`
+    : routine.id;
 }
 
 export type CompactArchTuple = [

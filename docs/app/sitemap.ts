@@ -2,6 +2,7 @@ import { getPublicPath } from "@vercel/geistdocs/config";
 import { isPageVisibleForSurface } from "@vercel/geistdocs/page-visibility";
 import type { MetadataRoute } from "next";
 import { cacheLife } from "next/cache";
+import { catalogRoutes } from "@/lib/catalog";
 import { config } from "@/lib/geistdocs/config";
 import { absoluteUrl } from "@/lib/geistdocs/site-url";
 import { source } from "@/lib/geistdocs/source";
@@ -42,6 +43,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.8,
       url: url("/catalog"),
     },
+    ...Array.from(catalogRoutes().keys(), (path) => ({
+      url: url(`/catalog/${path}`),
+    })),
     ...pages,
   ];
 }

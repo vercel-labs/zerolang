@@ -1,4 +1,10 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,13 +24,14 @@ const catalogDir = existsSync(join(docsRoot, "../catalog"))
   : join(docsRoot, "catalog");
 const outDir = join(docsRoot, ".catalog");
 
-function extractSummary(markdown) {
+function extractIntent(markdown) {
   const lines = markdown.split(/\r?\n/);
   const paragraph = [];
   let started = false;
 
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
+  let i = 0;
+  for (; i < lines.length; i++) {
+    const line = lines[i].trim();
     if (!started) {
       if (!line || line.startsWith("#")) continue;
       started = true;
@@ -35,22 +42,25 @@ function extractSummary(markdown) {
     }
   }
 
-  return paragraph
-    .join(" ")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
+  return {
+    description: paragraph.join(" ").replace(/\s+/g, " ").trim(),
+    notes: lines.slice(i).join("\n").trim(),
+  };
 }
 
 function parseParam(raw) {
-  const slot = raw.reg ?? (typeof raw.index === "number" ? `#${raw.index}` : "");
+  const slot =
+    raw.reg ?? (typeof raw.index === "number" ? `#${raw.index}` : "");
   const name = raw.name ?? "";
   const kind = raw.kind ?? raw.type ?? "";
-  return raw.access ? { slot, name, kind, access: raw.access } : { slot, name, kind };
+  return raw.access
+    ? { slot, name, kind, access: raw.access }
+    : { slot, name, kind };
 }
 
 function parseReturn(raw) {
-  const slot = raw.reg ?? (typeof raw.index === "number" ? `#${raw.index}` : "");
+  const slot =
+    raw.reg ?? (typeof raw.index === "number" ? `#${raw.index}` : "");
   const name = raw.name ?? "";
   const kind = raw.kind ?? raw.type ?? "";
   return { slot, name, kind };
@@ -84,6 +94,7 @@ function packRoutine(routine) {
 function generate() {
   const startedAt = performance.now();
   const routines = [];
+  const details = {};
 
   if (existsSync(catalogDir)) {
     const areaEntries = readdirSync(catalogDir, { withFileTypes: true }).sort(
@@ -111,10 +122,12 @@ function generate() {
         const version = manifest.version ?? "0.0.0";
 
         const intentPath = join(bundleDir, "intent.md");
-        const summary = existsSync(intentPath)
-          ? extractSummary(readFileSync(intentPath, "utf8"))
-          : "";
+        const { description, notes } = extractIntent(
+          existsSync(intentPath) ? readFileSync(intentPath, "utf8") : "",
+        );
 
+        const summary = description.replace(/`([^`]+)`/g, "$1");
+        const builds = {};
         const arches = [];
         const rawArches = manifest.arches ?? {};
 
@@ -124,12 +137,27 @@ function generate() {
           const c = entry.contract;
           const abi = c.abi ?? {};
           const rawReturns = abi.returns ?? abi.results ?? [];
+          const hex = readFileSync(
+            join(bundleDir, archKey, "code.hex"),
+            "utf8",
+          );
+          const preview = [];
+          for (const line of hex.split(/\r?\n/)) {
+            const match = line.match(
+              /^\s*([0-9a-f]+):\s*([0-9a-f ]+)(?:;\s*(.*))?/i,
+            );
+            if (!match) continue;
+            preview.push([match[1], match[2].trim(), match[3] ?? ""]);
+            if (preview.length === 8) break;
+          }
+          builds[archKey] = { preview, digest: c.code_sha256 };
           arches.push({
             arch: archKey,
             target: c.target ?? "",
             profile: c.isa_profile ?? "",
             bytes: typeof c.code_bytes === "number" ? c.code_bytes : 0,
-            stackBytes: typeof abi.stack_bytes === "number" ? abi.stack_bytes : 0,
+            stackBytes:
+              typeof abi.stack_bytes === "number" ? abi.stack_bytes : 0,
             sideEffect: c.memory?.side_effect_class ?? "",
             termination: c.termination?.kind ?? "",
             verificationMode: c.verification_mode ?? "",
@@ -138,6 +166,11 @@ function generate() {
           });
         }
 
+        details[`${domain}/${name}@${version}`] = {
+          description,
+          notes,
+          builds,
+        };
         routines.push({
           id: `${domain}/${name}`,
           domain,
@@ -161,21 +194,33 @@ function generate() {
       archCounts[a.arch] += 1;
       totalBuilds += 1;
     }
-    byId.set(routine.id, routine);
+    const previous = byId.get(routine.id);
+    if (
+      !previous ||
+      previous.version.localeCompare(routine.version, "en", { numeric: true }) <
+        0
+    ) {
+      byId.set(routine.id, routine);
+    }
   }
 
   const domains = [...domainMap.entries()]
     .map(([domain, count]) => ({ domain, count }))
     .sort((a, b) => a.domain.localeCompare(b.domain));
 
-  const topDomains = [...domains]
-    .sort((a, b) => b.count - a.count || a.domain.localeCompare(b.domain))
-    .slice(0, 12);
+  // Only superseded bundles need a version in their public path.
+  const archived = routines
+    .filter((r) => byId.get(r.id) !== r)
+    .map((r) => `${r.id}@${r.version}`);
 
   const featured = [];
   for (const id of FEATURED_IDS) {
     const found = byId.get(id);
-    if (found) featured.push(found);
+    if (found)
+      featured.push({
+        ...found,
+        builds: details[`${id}@${found.version}`].builds,
+      });
   }
 
   const summaryPayload = {
@@ -185,13 +230,14 @@ function generate() {
       totalBuilds,
       archCounts,
       domains,
-      topDomains,
+      archived,
       featured,
     },
     initialRoutines: routines.slice(0, INITIAL_COUNT),
   };
 
   mkdirSync(outDir, { recursive: true });
+  writeFileSync(join(outDir, "details.json"), JSON.stringify(details));
   writeFileSync(
     join(outDir, "summary.json"),
     JSON.stringify(summaryPayload),
