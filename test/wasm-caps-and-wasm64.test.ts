@@ -37,6 +37,7 @@ import {
 } from "../src/wasm/index.ts";
 import { verifyWasmThreadsOwnership } from "../src/wasm/ownership.ts";
 import {
+  MAX_LOCAL_SNAPSHOT_SLOTS,
   MAX_MODULE_VERIFY_WORK,
   MAX_WASM_ALLOWED_IMPORTS,
   MAX_WASM_STRUCT_FIELDS,
@@ -585,4 +586,124 @@ test("exact (lo32, hi32) 64-bit constant arithmetic tracks constants > 2^53 - 1 
     ],
   });
   assert.equal(verifyWasmModuleLeaf(rawHiConstLoad, { profile: WASM64_BROWSER_PROFILE }).code, "memory-out-of-bounds");
+
+  // Negative: 64-bit wrapping constant arithmetic (add, mul, shl) MUST stay top and fail closed on load.
+  const wrappedAddLoad = buildWasm64Module({
+    minPagesLo: 1,
+    maxPagesLo: 1,
+    insns: [
+      0x42, ...sleb64(0xffffffff, -1), // 2^64 - 1
+      0x42, 0x01,                      // + 1 -> wraps mod 2^64 to 0
+      0x7c,
+      0x29, 0x03, 0x00,
+    ],
+  });
+  assert.equal(verifyWasmModuleLeaf(wrappedAddLoad, { profile: WASM64_BROWSER_PROFILE }).code, "memory-out-of-bounds");
+
+  const wrappedShlLoad = buildWasm64Module({
+    minPagesLo: 1,
+    maxPagesLo: 1,
+    insns: [
+      0x42, 0x01,
+      0x42, 60,
+      0x86, // 1 << 60
+      0x42, 4,
+      0x86, // << 4 -> wraps mod 2^64 to 0
+      0x29, 0x03, 0x00,
+    ],
+  });
+  assert.equal(verifyWasmModuleLeaf(wrappedShlLoad, { profile: WASM64_BROWSER_PROFILE }).code, "memory-out-of-bounds");
+});
+
+test("security review regression: many sequential loops x 1024 locals stay memory-bounded and fail closed on retained snapshot budget", () => {
+  assert.equal(MAX_LOCAL_SNAPSHOT_SLOTS, 262_144);
+
+  // 1. 19,000 sequential back-edge-free loops (`loop; end`, ~57 KiB) with 1,024 locals:
+  //    allocates zero loop-entry snapshots and verifies quickly without retaining ~20M objects.
+  const emptyLoopInsns: number[] = [];
+  for (let i = 0; i < 19_000; i++) {
+    emptyLoopInsns.push(0x03, 0x40, 0x0b); // loop (void) end
+  }
+  emptyLoopInsns.push(0x41, 0x00);
+  const emptyLoopsMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(7, [1, ...strBytes("f"), 0x00, 0]),
+    sec(10, [1, ...codeBody([[1024, I32]], emptyLoopInsns)]),
+  );
+  const t0 = performance.now();
+  const rEmpty = verifyWasmModuleLeaf(emptyLoopsMod, { profile: WASM32_SIMD_PROFILE, skipOracle: true });
+  const dtEmpty = performance.now() - t0;
+  assert.equal(rEmpty.ok, true, `${rEmpty.code}: ${rEmpty.message}`);
+  assert.ok(dtEmpty < 3000, `19,000 sequential empty loops x 1024 locals took too long: ${dtEmpty.toFixed(1)} ms`);
+
+  // 2. Positive control: 10 sequential bounded loops with back-edges x 1,024 locals verify cleanly
+  //    (10 * 2 * 1024 = 20,480 retained slots << 262,144).
+  const makeBoundedLoopsMod = (nLoops: number): number[] => {
+    const insns: number[] = [];
+    for (let k = 0; k < nLoops; k++) {
+      // local 0 = 0; loop: local 0 += 1; br_if 0 (local 0 <u 4); end
+      insns.push(
+        0x41, 0x00, 0x21, 0x00,
+        0x03, 0x40,
+        0x20, 0x00, 0x41, 0x01, 0x6a, 0x22, 0x00,
+        0x41, 0x04, 0x49, 0x0d, 0x00,
+        0x0b,
+      );
+    }
+    insns.push(0x20, 0x00);
+    return wasm(
+      sec(1, [1, ...funcType([], [I32])]),
+      sec(3, [1, 0]),
+      sec(5, [1, 0x01, 1, 1]),
+      sec(7, [1, ...strBytes("f"), 0x00, 0]),
+      sec(10, [1, ...codeBody([[1024, I32]], insns)]),
+    );
+  };
+  const rSmall = verifyWasmModuleLeaf(makeBoundedLoopsMod(10), { profile: WASM32_SIMD_PROFILE, skipOracle: true });
+  assert.equal(rSmall.ok, true, `${rSmall.code}: ${rSmall.message}`);
+
+  // 3. Negative (memory DoS): 500 sequential bounded loops with back-edges x 1,024 locals (~9.5 KiB body,
+  //    well under 64 KiB slot cap and instruction/nesting/back-edge budgets) MUST fail closed immediately
+  //    with `wasm-verify-budget` once retained snapshot slots exceed MAX_LOCAL_SNAPSHOT_SLOTS.
+  const t1 = performance.now();
+  const rManyBack = verifyWasmModuleLeaf(makeBoundedLoopsMod(500), { profile: WASM32_SIMD_PROFILE, skipOracle: true });
+  const dtManyBack = performance.now() - t1;
+  assert.equal(rManyBack.ok, false, "500 sequential back-edge loops x 1024 locals must hit retained snapshot budget");
+  assert.equal(rManyBack.code, "wasm-verify-budget");
+  assert.ok(dtManyBack < 3000, `500 sequential back-edge loops budget refusal took too long: ${dtManyBack.toFixed(1)} ms`);
+
+  // 4. Negative (memory DoS): 300 nested `if` blocks x 1,024 locals (under MAX_CTRL_DEPTH = 1024)
+  //    MUST fail closed with `wasm-verify-budget` before retaining 300K+ live cloned locals.
+  const nestedIfInsns: number[] = [];
+  for (let i = 0; i < 300; i++) nestedIfInsns.push(0x41, 0x01, 0x04, 0x40);
+  for (let i = 0; i < 300; i++) nestedIfInsns.push(0x0b);
+  nestedIfInsns.push(0x41, 0x00);
+  const nestedIfMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(7, [1, ...strBytes("f"), 0x00, 0]),
+    sec(10, [1, ...codeBody([[1024, I32]], nestedIfInsns)]),
+  );
+  const t2 = performance.now();
+  const rNestedIf = verifyWasmModuleLeaf(nestedIfMod, { profile: WASM32_SIMD_PROFILE, skipOracle: true });
+  const dtNestedIf = performance.now() - t2;
+  assert.equal(rNestedIf.ok, false, "300 nested if blocks x 1024 locals must hit retained snapshot budget");
+  assert.equal(rNestedIf.code, "wasm-verify-budget");
+  assert.ok(dtNestedIf < 3000, `nested if budget refusal took too long: ${dtNestedIf.toFixed(1)} ms`);
+
+  // 5. Soundness regression: single-fallthrough `loop; end` / `block; end` fast path MUST NOT
+  //    mark code after `end` unreachable — an OOB load right after `loop; end` MUST fail closed.
+  const oobAfterEmptyLoop = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(7, [1, ...strBytes("f"), 0x00, 0]),
+    sec(10, [1, ...codeBody([[16, I32]], [0x03, 0x40, 0x0b, 0x41, ...uleb(65536), 0x2d, 0x00, 0x00])]),
+  );
+  const rOobAfterLoop = verifyWasmModuleLeaf(oobAfterEmptyLoop, { profile: WASM32_SIMD_PROFILE });
+  assert.equal(rOobAfterLoop.ok, false);
+  assert.equal(rOobAfterLoop.code, "memory-out-of-bounds");
 });
