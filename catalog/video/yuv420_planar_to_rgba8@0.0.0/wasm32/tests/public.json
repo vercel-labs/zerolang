@@ -130,6 +130,42 @@
         }
       ],
       "mem_checks": []
+    },
+    {
+      "name": "err_w_66_over_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:4096",
+            "i32:198",
+            "i32:66",
+            "i32:2",
+            "i32:0",
+            "i32:16384"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "err_w_h_65536_overflow",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:4096",
+            "i32:6",
+            "i32:65536",
+            "i32:65536",
+            "i32:0",
+            "i32:16384"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
     }
   ]
 }

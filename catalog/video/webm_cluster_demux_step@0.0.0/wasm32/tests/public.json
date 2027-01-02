@@ -146,6 +146,56 @@
         }
       ],
       "mem_checks": []
+    },
+    {
+      "name": "err_trunc_id_at_64k",
+      "mem_writes": [
+        {
+          "offset": 4096,
+          "hex": "80"
+        },
+        {
+          "offset": 69631,
+          "hex": "a0"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:4096",
+            "i32:65536",
+            "i32:65535",
+            "i32:131072"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "err_trunc_2b_id_at_64k",
+      "mem_writes": [
+        {
+          "offset": 4096,
+          "hex": "80"
+        },
+        {
+          "offset": 69630,
+          "hex": "4286"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:4096",
+            "i32:65536",
+            "i32:65534",
+            "i32:131072"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
     }
   ]
 }

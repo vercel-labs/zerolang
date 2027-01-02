@@ -131,6 +131,54 @@
         "status": -1
       },
       "expected_buffers": {}
+    },
+    {
+      "name": "err_w_66_over_max",
+      "buffers": [
+        {
+          "name": "yuv",
+          "size": 198
+        },
+        {
+          "name": "out_rgba",
+          "size": 16384
+        }
+      ],
+      "params": {
+        "yuv": "yuv",
+        "yuv_bytes": 198,
+        "mode": 0,
+        "out_rgba": "out_rgba",
+        "width": 66,
+        "height": 2
+      },
+      "expected": {
+        "status": -1
+      }
+    },
+    {
+      "name": "err_w_h_65536_overflow",
+      "buffers": [
+        {
+          "name": "yuv",
+          "size": 6
+        },
+        {
+          "name": "out_rgba",
+          "size": 16384
+        }
+      ],
+      "params": {
+        "yuv": "yuv",
+        "yuv_bytes": 6,
+        "mode": 0,
+        "out_rgba": "out_rgba",
+        "width": 65536,
+        "height": 65536
+      },
+      "expected": {
+        "status": -1
+      }
     }
   ]
 }
