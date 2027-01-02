@@ -316,6 +316,7 @@ function importContractSignature(
         spanParam,
         fixedSpan,
         nullable: cp.nullable,
+        align: cp.align,
         abiReg: cp.reg,
       });
     } else if (cp.kind === "f32" || cp.kind === "f64" || cp.kind === "vec4f") {
@@ -394,7 +395,7 @@ function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam
   for (let i = 0; i < arr.length; i++) {
     const obj = asObj(arr[i] as JsonValue);
     if (obj === null) return { ok: false, code: "spec-invalid", message: `params[${String(i)}] must be an object` };
-    const badKey = checkAllowedKeys(obj, ["name", "kind", "sort", "elem", "access", "span_param", "fixed_span", "nullable"], `params[${String(i)}]`);
+    const badKey = checkAllowedKeys(obj, ["name", "kind", "sort", "elem", "access", "span_param", "fixed_span", "nullable", "align"], `params[${String(i)}]`);
     if (badKey !== null) return { ok: false, code: "spec-invalid", message: badKey };
     const name = asString(objGet(obj, "name"));
     const kind = asString(objGet(obj, "kind"));
@@ -441,9 +442,18 @@ function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam
       }
       const nullVal = objGet(obj, "nullable");
       const nullable = nullVal === null ? false : (asBool(nullVal) ?? false);
+      const alignVal = objGet(obj, "align");
+      let align = 1;
+      if (alignVal !== null && alignVal.kind !== "null") {
+        const a = asSafeInt(alignVal);
+        if (a === null || a < 1 || a > 4096 || (a & (a - 1)) !== 0) {
+          return { ok: false, code: "spec-invalid", message: `ptr param '${name}' align must be a power of two in [1, 4096]` };
+        }
+        align = a;
+      }
       const spanExpr: SpecSpanExpr | null =
         spanParam !== null ? { op: "param", name: spanParam } : fixedSpan !== null ? { op: "const", value: fixedSpan } : null;
-      out.push({ name, kind: "ptr", elem: eRaw, access: aRaw, spanExpr, spanParam, fixedSpan, nullable });
+      out.push({ name, kind: "ptr", elem: eRaw, access: aRaw, spanExpr, spanParam, fixedSpan, nullable, align });
     } else {
       return { ok: false, code: "spec-invalid", message: `params[${String(i)}].kind must be 'int', 'float', or 'ptr'` };
     }
@@ -2009,6 +2019,10 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "code",
   "proof_mode",
   "profile",
+  "abi",
+  "resolved_bindings",
+  "fp_env",
+  "caller_stack_window",
   "code_bytes",
   "insn_count",
   "code_sha256",

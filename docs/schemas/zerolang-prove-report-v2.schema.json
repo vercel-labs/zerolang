@@ -500,6 +500,62 @@
           "enum": ["full", "functional", "side-channel"]
         },
         "profile": { "type": "string", "minLength": 1 },
+        "abi": { "type": "string", "minLength": 1 },
+        "resolved_bindings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reg_bindings", "ret_bindings"],
+          "properties": {
+            "reg_bindings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["param", "reg"],
+                "properties": {
+                  "param": { "type": "string", "minLength": 1 },
+                  "reg": { "type": "string", "minLength": 1 },
+                  "minus_reg": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
+            "ret_bindings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["result", "loc"],
+                "properties": {
+                  "result": { "type": "string", "minLength": 1 },
+                  "loc": { "type": "string", "minLength": 1 },
+                  "minus_param": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        },
+        "fp_env": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["dependent", "rounding_mode", "flush_to_zero", "denormals_are_zero", "exceptions_masked"],
+          "properties": {
+            "dependent": { "type": "boolean" },
+            "rounding_mode": { "type": "string", "enum": ["RNE", "RTZ", "RDN", "RUP", "RTN", "RTP"] },
+            "flush_to_zero": { "type": "boolean" },
+            "denormals_are_zero": { "type": "boolean" },
+            "exceptions_masked": { "type": "boolean" }
+          }
+        },
+        "caller_stack_window": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["forbidden_prefix_bytes", "window_bytes", "writable"],
+          "properties": {
+            "forbidden_prefix_bytes": { "type": "integer", "minimum": 0 },
+            "window_bytes": { "type": "integer", "minimum": 0 },
+            "writable": { "type": "boolean" }
+          }
+        },
         "code_bytes": { "type": "integer", "minimum": 1 },
         "insn_count": { "type": "integer", "minimum": 0 },
         "code_sha256": { "$ref": "#/$defs/sha256_digest" },

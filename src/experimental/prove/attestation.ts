@@ -206,6 +206,72 @@ export function buildProofAssumptionLedger(input: {
   return entries;
 }
 
+export type ProofCrosscheckSeal = {
+  readonly enabled: boolean;
+  readonly agreed: number;
+  readonly disagreed: number;
+  readonly ineligible: number;
+};
+
+export type ProofResolvedParamBinding = {
+  readonly param: string;
+  readonly reg: string;
+  readonly minus_reg?: string;
+};
+
+export type ProofResolvedRetBinding = {
+  readonly result: string;
+  readonly loc: string;
+  readonly minus_param?: string;
+};
+
+export type ProofResolvedBindings = {
+  readonly reg_bindings: readonly ProofResolvedParamBinding[];
+  readonly ret_bindings: readonly ProofResolvedRetBinding[];
+};
+
+export type ProofFpEnvSeal = {
+  readonly dependent: boolean;
+  readonly rounding_mode: "RNE" | "RTZ" | "RDN" | "RUP" | "RTN" | "RTP";
+  readonly flush_to_zero: boolean;
+  readonly denormals_are_zero: boolean;
+  readonly exceptions_masked: boolean;
+};
+
+export type ProofCallerStackWindowSeal = {
+  readonly forbidden_prefix_bytes: number;
+  readonly window_bytes: number;
+  readonly writable: boolean;
+};
+
+export function canonicalizeResolvedBindingsJson(rb: ProofResolvedBindings): string {
+  const regParts: string[] = [];
+  for (let i = 0; i < rb.reg_bindings.length; i++) {
+    const b = rb.reg_bindings[i] as ProofResolvedParamBinding;
+    regParts.push(
+      '{"param":' +
+        JSON.stringify(b.param) +
+        ',"reg":' +
+        JSON.stringify(b.reg) +
+        (b.minus_reg !== undefined ? ',"minus_reg":' + JSON.stringify(b.minus_reg) : "") +
+        "}",
+    );
+  }
+  const retParts: string[] = [];
+  for (let i = 0; i < rb.ret_bindings.length; i++) {
+    const b = rb.ret_bindings[i] as ProofResolvedRetBinding;
+    retParts.push(
+      '{"result":' +
+        JSON.stringify(b.result) +
+        ',"loc":' +
+        JSON.stringify(b.loc) +
+        (b.minus_param !== undefined ? ',"minus_param":' + JSON.stringify(b.minus_param) : "") +
+        "}",
+    );
+  }
+  return '{"reg_bindings":[' + regParts.join(",") + '],"ret_bindings":[' + retParts.join(",") + "]}";
+}
+
 export type ProofSealPayload = {
   schema: string;
   lowering: string;
@@ -215,6 +281,10 @@ export type ProofSealPayload = {
   target: string;
   proof_mode: string;
   profile: string;
+  abi?: string | null;
+  resolved_bindings?: ProofResolvedBindings | null;
+  fp_env?: ProofFpEnvSeal | null;
+  caller_stack_window?: ProofCallerStackWindowSeal | null;
   code_sha256: string;
   rodata_sha256: string | null;
   contract_sha256: string | null;
@@ -235,6 +305,9 @@ export type ProofSealPayload = {
   assumed_callees?: readonly ProofAssumedCalleeSeal[] | null;
   assumption_ledger?: readonly ProofAssumptionEntry[] | null;
   solver_provenance?: SolverProvenance | null;
+  secondary_solver?: string | null;
+  secondary_solver_version?: string | null;
+  crosscheck?: ProofCrosscheckSeal | null;
 };
 
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
@@ -907,6 +980,66 @@ function canonicalSealInput(p: ProofSealPayload): string {
     p.solver_provenance !== undefined && p.solver_provenance !== null
       ? ',"solver_provenance":' + q(p.solver_provenance)
       : "";
+  const cc = p.crosscheck ?? null;
+  const secSolver = p.secondary_solver ?? null;
+  const secSolverVer = p.secondary_solver_version ?? null;
+  const hasCrosscheckClaim =
+    secSolver !== null ||
+    secSolverVer !== null ||
+    (cc !== null && (cc.enabled || cc.agreed !== 0 || cc.disagreed !== 0 || cc.ineligible !== 0));
+  const crosscheckPart = hasCrosscheckClaim
+    ? ',"secondary_solver":' +
+      qn(secSolver) +
+      ',"secondary_solver_version":' +
+      qn(secSolverVer) +
+      ',"crosscheck":' +
+      (cc === null
+        ? "null"
+        : '{"enabled":' +
+          (cc.enabled ? "true" : "false") +
+          ',"agreed":' +
+          String(cc.agreed) +
+          ',"disagreed":' +
+          String(cc.disagreed) +
+          ',"ineligible":' +
+          String(cc.ineligible) +
+          "}")
+    : "";
+  const abiId = p.abi ?? null;
+  const resBindings = p.resolved_bindings ?? null;
+  const abiPart =
+    abiId !== null || resBindings !== null
+      ? ',"abi":' +
+        qn(abiId) +
+        ',"resolved_bindings":' +
+        (resBindings === null ? "null" : canonicalizeResolvedBindingsJson(resBindings))
+      : "";
+  const fpEnv = p.fp_env ?? null;
+  const fpEnvPart =
+    fpEnv !== null
+      ? ',"fp_env":{"dependent":' +
+        (fpEnv.dependent ? "true" : "false") +
+        ',"rounding_mode":' +
+        q(fpEnv.rounding_mode) +
+        ',"flush_to_zero":' +
+        (fpEnv.flush_to_zero ? "true" : "false") +
+        ',"denormals_are_zero":' +
+        (fpEnv.denormals_are_zero ? "true" : "false") +
+        ',"exceptions_masked":' +
+        (fpEnv.exceptions_masked ? "true" : "false") +
+        "}"
+      : "";
+  const csw = p.caller_stack_window ?? null;
+  const cswPart =
+    csw !== null
+      ? ',"caller_stack_window":{"forbidden_prefix_bytes":' +
+        String(csw.forbidden_prefix_bytes) +
+        ',"window_bytes":' +
+        String(csw.window_bytes) +
+        ',"writable":' +
+        (csw.writable ? "true" : "false") +
+        "}"
+      : "";
   return (
     "{" +
     '"schema":' + q(p.schema) + "," +
@@ -945,6 +1078,10 @@ function canonicalSealInput(p: ProofSealPayload): string {
     assumedPart +
     ledgerPart +
     provPart +
+    crosscheckPart +
+    abiPart +
+    fpEnvPart +
+    cswPart +
     "}"
   );
 }

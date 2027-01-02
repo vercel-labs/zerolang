@@ -55,11 +55,29 @@ export type CalleeImplicitParam =
       reg: string;
       access: "read" | "write" | "readwrite";
       nullable: boolean;
+      align?: number;
       spanReg: string | null;
       spanMinusReg?: string | null;
       spanSort: SpecSort | null;
       fixedSpan: number | null;
     };
+
+/**
+ * General Hoare callee summary payload for native (`linux-x86_64` / `linux-aarch64`) interprocedural
+ * proofs (Hoare 1969 / Boogie modular procedure call rule): carries the proved callee's own spec and
+ * hints so the call site checks `requires`, havocs modified memory + clobbers, and assumes `ensures`
+ * inside an isolated callee frame.
+ */
+export type NativeHoareCalleeSummary = {
+  spec: RoutineSpec;
+  hints: ProofHints | null;
+  /** Sealed caller-stack window from a native callee receipt (when writable, havocs `[callee_sp + forbiddenPrefixBytes, callee_sp + forbiddenPrefixBytes + windowBytes)`). */
+  callerStackWindow?: {
+    readonly forbiddenPrefixBytes: number;
+    readonly windowBytes: number;
+    readonly writable: boolean;
+  } | null;
+};
 
 /** Verified callee summary bound to a relative call or tail-call branch offset (populated only after proving the callee). */
 export type CalleeSummaryHint = {
@@ -74,6 +92,8 @@ export type CalleeSummaryHint = {
   implicitParams?: CalleeImplicitParam[];
   /** Declared `memory.disjoint_pairs` from the callee's contract that must be proved at each call site. */
   disjointPairs?: readonly [string, string][];
+  /** General Hoare summary (when present, evaluated directly in an isolated callee frame at the call site). */
+  hoare?: NativeHoareCalleeSummary;
 };
 
 /** Verified or assumed callee summary bound to a wasm function index. */
@@ -83,10 +103,14 @@ export type WasmCalleeSummaryHint = {
   spec: RoutineSpec;
   specSha256: string;
   hintsSha256: string | null;
-  paramTypes: ("i32" | "i64")[];
-  resultTypes: ("i32" | "i64")[];
+  paramTypes: ("i32" | "i64" | "f32" | "f64" | "v128")[];
+  resultTypes: ("i32" | "i64" | "f32" | "f64" | "v128")[];
   paramBindings: { param: string; loc: string }[];
   retBindings: { result: string; loc: string }[];
+  /** Well-founded termination ranking expression for sound self-recursive calls (Floyd 1967). */
+  recursiveRanking?: SpecExpr | null;
+  /** Caller entry SMT constant symbol holding the entry rank (`w0_rec_rank`) for self-recursive calls. */
+  callerEntryRankSym?: string | null;
 };
 
 export type ProofHints = {
@@ -109,6 +133,11 @@ export type ProofHints = {
    * concrete offset instead of a case split at a symbolic index. Default: no unrolling.
    */
   forallStride?: number;
+  /**
+   * Well-founded unsigned bitvector termination ranking expression over routine parameters
+   * for sound self-recursive Wasm calls (Floyd 1967 / Hoare 1971).
+   */
+  recursionRanking?: SpecExpr | null;
 };
 
 export type HintsParseResult =
@@ -116,7 +145,7 @@ export type HintsParseResult =
   | { ok: false; code: string; message: string };
 
 const ALLOWED_ROOT_KEYS: readonly string[] = [
-  "schema", "target", "lets", "reg_bindings", "ret_bindings", "ret_exprs", "invariants", "auto_frame", "forall_stride",
+  "schema", "target", "lets", "reg_bindings", "ret_bindings", "ret_exprs", "invariants", "auto_frame", "forall_stride", "recursion_ranking",
 ];
 
 const ALLOWED_INV_KEYS: readonly string[] = [
@@ -1489,6 +1518,36 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
     autoFrame = rawAutoFrame.value;
   }
 
+  let recursionRanking: SpecExpr | null = null;
+  const rawRecRank = objGet(root, "recursion_ranking");
+  if (rawRecRank !== null && rawRecRank.kind !== "null") {
+    if (target !== "wasm32" && target !== "wasm64") {
+      return {
+        ok: false,
+        code: "hints-invalid",
+        message: "recursion_ranking is currently supported only for wasm32 and wasm64 targets",
+      };
+    }
+    const rrChecked = parseExprForHintsAnySort(rawRecRank, spec, hintLets);
+    if (!rrChecked.ok) {
+      return { ok: false, code: rrChecked.code, message: `recursion_ranking: ${rrChecked.message}` };
+    }
+    if (rrChecked.sort !== "u8" && rrChecked.sort !== "u32" && rrChecked.sort !== "u64") {
+      return {
+        ok: false,
+        code: "hints-type-error",
+        message: `recursion_ranking must have unsigned bitvector sort u8, u32, or u64, got '${rrChecked.sort}'`,
+      };
+    }
+    const rrExp = expandHintLets(rrChecked.expr, hintLetMap, "recursion_ranking");
+    if (!rrExp.ok) return rrExp;
+    const rrErr = validateRecursionRankingExpr(rrExp.expr);
+    if (rrErr !== null) {
+      return { ok: false, code: "hints-invalid", message: `recursion_ranking: ${rrErr}` };
+    }
+    recursionRanking = rrExp.expr;
+  }
+
   return {
     ok: true,
     hints: {
@@ -1500,6 +1559,70 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       invariants,
       autoFrame,
       ...(forallStride === null ? {} : { forallStride }),
+      ...(recursionRanking === null ? {} : { recursionRanking }),
     },
   };
+}
+
+function validateRecursionRankingExpr(expr: SpecExpr): string | null {
+  switch (expr.op) {
+    case "lit":
+    case "param":
+    case "var":
+    case "let":
+      return null;
+    case "result":
+      return "cannot reference return values ('result')";
+    case "reg":
+    case "entry_reg":
+    case "flag":
+    case "vec_broadcast_eq":
+    case "vec_eq":
+    case "vec_lane":
+    case "vec_lane_sum":
+      return `cannot reference machine register/flag '${expr.op}'`;
+    case "frame_outside":
+    case "mem_unchanged_all":
+      return `cannot contain '${expr.op}'`;
+    case "load":
+      if (expr.mem !== "pre") {
+        return "memory loads in recursion_ranking must use mem='pre'";
+      }
+      return validateRecursionRankingExpr(expr.off);
+    case "bitnot":
+    case "not":
+    case "zext":
+    case "sext":
+    case "trunc":
+      return validateRecursionRankingExpr(expr.x);
+    case "bin":
+    case "cmp": {
+      const aErr = validateRecursionRankingExpr(expr.a);
+      return aErr !== null ? aErr : validateRecursionRankingExpr(expr.b);
+    }
+    case "and":
+    case "or": {
+      for (let i = 0; i < expr.args.length; i++) {
+        const e = validateRecursionRankingExpr(expr.args[i] as SpecExpr);
+        if (e !== null) return e;
+      }
+      return null;
+    }
+    case "ite": {
+      const c = validateRecursionRankingExpr(expr.cond);
+      if (c !== null) return c;
+      const t = validateRecursionRankingExpr(expr.thenExpr);
+      return t !== null ? t : validateRecursionRankingExpr(expr.elseExpr);
+    }
+    case "quant": {
+      const lo = validateRecursionRankingExpr(expr.lo);
+      if (lo !== null) return lo;
+      const hi = validateRecursionRankingExpr(expr.hi);
+      return hi !== null ? hi : validateRecursionRankingExpr(expr.body);
+    }
+    case "fold_at":
+      return validateRecursionRankingExpr(expr.index);
+    default:
+      return `unsupported expression op '${expr.op}' in recursion_ranking`;
+  }
 }
