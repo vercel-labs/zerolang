@@ -276,10 +276,12 @@
       "files": {
         "intent.md": "sha256:af994bac2ac0b4ba836481eed64c510a4a9c7ae5a2570716723f43c1062db40a",
         "wasm32/code.hex": "sha256:c32a58b8f6ad943bf6078f81602959e1dc87663951a2f71b6c282482a9b7d5d6",
+        "wasm32/spec.json": "sha256:df8ecfbac2de077f08bf878b394de2c279791a79fad3de44cedf508b00775ed9",
         "wasm32/tests/public.json": "sha256:1c97fab4216acf0fabab55b1d3a05951cfa33e28847b3c28d098c0a0f44b7077"
       },
-      "bundle_digest": "sha256:9408d86436ce109eec11ceae3ac4524bfe855f4983d83bf6689fb9fcb4deb00b",
-      "tests_digest": "sha256:68bc050caf786abc3be9b16585ea7cd574fa11ab5fb059f579630c0a674fa53d"
+      "bundle_digest": "sha256:23d3783eca73d8d311a9781d2abeb5bdde46efd9fcc39dbddafb2d245f7cdea4",
+      "tests_digest": "sha256:68bc050caf786abc3be9b16585ea7cd574fa11ab5fb059f579630c0a674fa53d",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): mem_unchanged_all and bit-exact IEEE-754 f32 Veach power-heuristic (beta=2) witnesses ((0,0)->0, (1,1)->0.5, (1,0)->1, (0,1)->0; 0 loops)."
     }
   }
 }

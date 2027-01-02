@@ -277,10 +277,12 @@
       "files": {
         "intent.md": "sha256:be05daf4730e4fe1a8776e21039f7c1167ee73c39fb789a86be442749a8f1b57",
         "wasm32/code.hex": "sha256:71ba8029ecc8a5f67c1e90a7b1fb0a4c21ab2f986d1d754c870551fc17d91049",
+        "wasm32/spec.json": "sha256:b5c9de9b02022b17ff75394540d21de4249b2e3fc98103fe3f2754a985b396f2",
         "wasm32/tests/public.json": "sha256:69b8ac810cd0452e1363cf7e8b00c3ca2fc7af0abb4c447d2e44725132b612b1"
       },
-      "bundle_digest": "sha256:65539f83dd6acdfc5a4515e80fdf00916bf0fcdf7e99ce3470945c56f86f862f",
-      "tests_digest": "sha256:1e246b92900303ff49f97c700dfb446d4663f30d16f6cc29c95469394b4a02ef"
+      "bundle_digest": "sha256:92225079bff8e58b092b2cae56102b24df8dbeb1e998f1a45955b65a1f18ffb8",
+      "tests_digest": "sha256:1e246b92900303ff49f97c700dfb446d4663f30d16f6cc29c95469394b4a02ef",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): mem_unchanged_all and bit-exact IEEE-754 f32 3D dot-product witnesses ((1,2,3).(4,0,2)=10.0f; orthogonal (1,0,0).(0,1,0)=0.0f; 0 loops)."
     }
   }
 }

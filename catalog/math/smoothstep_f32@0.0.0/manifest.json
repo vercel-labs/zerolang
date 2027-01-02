@@ -159,10 +159,12 @@
       "files": {
         "intent.md": "sha256:7bacb6690b8308b0b2cece9aceffb40fbd01595c2f191b8075ff99fc208a0a3b",
         "wasm32/code.hex": "sha256:758fa353f8cb9765960f08b56dc2af43e741c2e131f313694bab7b870e6ef310",
+        "wasm32/spec.json": "sha256:419db8e4e6ccfc180a5fdbc38d6707dc2277919c9e6d25401aeb4b62fbddb0a7",
         "wasm32/tests/public.json": "sha256:3e70fa923c5b068d93b94689c7a370107ab4d978cf0bac19576339e8b40cc59f"
       },
-      "bundle_digest": "sha256:cbce11973c10db9d7fca6865b36945cd87c49951baf7c5887a0f08e3b588beab",
-      "tests_digest": "sha256:fac77a63ab77a3c94af8271c8bdc3626b9b13cb19110c20b29936a757a369c95"
+      "bundle_digest": "sha256:e538d35a23ce23620f5dd1fd17d1b8ef648450961a7a8f650588f132e28d5868",
+      "tests_digest": "sha256:fac77a63ab77a3c94af8271c8bdc3626b9b13cb19110c20b29936a757a369c95",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): mem_unchanged_all and bit-exact IEEE-754 f32 Hermite smoothstep witnesses ((0,1,0)->0, (0,1,0.5)->0.5, (0,1,1)->1, degenerate step (0,0,1)->1 and (0,0,-1)->0; 0 loops)."
     }
   }
 }

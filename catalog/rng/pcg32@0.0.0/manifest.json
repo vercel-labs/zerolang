@@ -306,10 +306,12 @@
       "files": {
         "intent.md": "sha256:98fded53c70f28fd72a1ddca5c8cf468f4e3ce767b77ae657c8b01fcd2756c80",
         "wasm32/code.hex": "sha256:14eaae4a0474f55a915e6a4b68dcdcdf731c049b7773510f9346b2a481dd0495",
+        "wasm32/spec.json": "sha256:a997c3a715eb4b1314c77ca8dcd0bbccf70275e5a304be707ee28fa9d73da477",
         "wasm32/tests/public.json": "sha256:d03955726e1b91c92401ec00fcd964d40fc771140b218b3c9f956bc266dc2c3e"
       },
-      "bundle_digest": "sha256:3e10f4c8b4903d2e29bcec1272470557d0ebb9e5f124c6a3f5707bde7af3e944",
-      "tests_digest": "sha256:bfec9ed214754e785cd9a9391ece4697ac444c680988c755b32f722af122e9c4"
+      "bundle_digest": "sha256:9bac79da423b316098b6fe5ef1958a3785f597368d0bebff5246364cb77a5fe1",
+      "tests_digest": "sha256:bfec9ed214754e785cd9a9391ece4697ac444c680988c755b32f722af122e9c4",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): inc preserved, universal oldstate==0 witness over all 2^64 stream increments (state'=inc|1, packed=0), and exact nonzero oldstate=2^44 witness (u32=0x20000, unit f32=2^-15=0x38000000 via i32.rotr + f32.reinterpret_i32; 0 loops)."
     }
   }
 }
