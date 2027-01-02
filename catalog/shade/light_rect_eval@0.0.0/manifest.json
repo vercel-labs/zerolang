@@ -281,11 +281,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:ffd678784dfd904e18023a851b1d1c13c299544041cb38fa4411cd10d6138767",
+        "arm64/spec.json": "sha256:bf8797c1c8dbce0eb49cf46534e0d524daeb257ef870e9406bbd4bbafd7036bd",
         "intent.md": "sha256:27fd86436525ac6463b63e5fff60d9f9657dbe2e4b1edc34225b7422de03d68c",
         "tests/public.json": "sha256:9075dc7be68ce5939043c95470db777a21aba09cb22e6149da06d6e0772b3b48"
       },
-      "bundle_digest": "sha256:69c1ca89f04b4819f958d3c10754e3b8d92c1af40d20f1e97976ac6186b286ed",
-      "tests_digest": "sha256:8c35592dfb8854659b9a8f34f360490a9c5260538da6d36e7531bb2ec300def2"
+      "bundle_digest": "sha256:620914920143c3299cd2378371aa4bb01394cf329f2d3b84aa9e0871ddb3c194",
+      "tests_digest": "sha256:8c35592dfb8854659b9a8f34f360490a9c5260538da6d36e7531bb2ec300def2",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): strict bit-exact IEEE-754 f32 light_rect_eval witnesses via load_u64/load_u8 (0 loops)."
     },
     "wasm32": {
       "id": "shade-wasm/light_rect_eval",
