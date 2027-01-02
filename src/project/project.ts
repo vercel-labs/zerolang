@@ -6,14 +6,18 @@
  * evaluator's own: a receipt written by hand, copied from another project, or edited
  * afterwards fails authentication, and a key file placed in the project is ignored.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { DEFAULT_ARCH, SUPPORTED_ARCHS, archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { defaultProfileForArch, profileForAbiForArch } from "../arch/dispatch.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
-import { digestBytes, digestText } from "../receipt/receipt.ts";
-import type { CatalogRange } from "../verify/elf.ts";
+import { ABSENT_FILE_DIGEST, digestBytes, digestText } from "../receipt/receipt.ts";
+import {
+  MAX_HARDENING_IMAGE_BYTES,
+  normalizeMaxImageBytes,
+  type CatalogRange,
+} from "../verify/elf.ts";
 import { isProjectSupportedProfile } from "../verify/isa-policy.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { MAX_ALLOWED_SYSCALLS, validateAllowedSyscalls } from "../verify/syscalls.ts";
@@ -104,13 +108,33 @@ export type Project = {
   file: ProjectFile;
   intent: string;
   tests: string;
+  /** `true` when `intent.md` was present on disk; `false` when tolerated as absent in non-evaluator verify. */
+  intentPresent?: boolean;
+  /** `true` when `tests/public.json` was present on disk; `false` when tolerated as absent in non-evaluator verify. */
+  testsPresent?: boolean;
   app: number[];
+};
+
+export type LoadProjectOptions = {
+  /**
+   * Maximum accepted image size in bytes (`[MAX_IMAGE_BYTES, MAX_HARDENING_IMAGE_BYTES]`).
+   * Defaults to `MAX_IMAGE_BYTES` (1 MiB).
+   */
+  maxImageBytes?: number;
+  /**
+   * When true (non-evaluator read-only verification commands), missing `intent.md` or
+   * `tests/public.json` are recorded as absent (digest sentinel `ABSENT_FILE_DIGEST`)
+   * rather than failing with `project-invalid`. Defaults to `false`.
+   */
+  allowMissingSpecFiles?: boolean;
 };
 
 export type Problem = { ok: false; code: string; message: string };
 
 export const PROJECT_SCHEMA = "zerolang-project-v1";
 export const DEFAULT_TARGET = "linux-x86_64";
+
+export { ABSENT_FILE_DIGEST, MAX_HARDENING_IMAGE_BYTES };
 
 export const KNOWN_TARGETS: readonly string[] = [
   ...SUPPORTED_ARCHS,
@@ -310,7 +334,9 @@ export function parseRanges(
   texts: readonly string[],
   abi: string,
   target: string = DEFAULT_TARGET,
+  maxImageBytes?: number,
 ): RangeSpec[] | Problem {
+  const effectiveMaxImageBytes = normalizeMaxImageBytes(maxImageBytes);
   const bounds = rangeBoundsFor(target, abi);
   if (bounds.ok === false) {
     return { ok: false, code: "usage", message: bounds.message };
@@ -336,7 +362,7 @@ export function parseRanges(
       };
     }
     const isDataRange = parts.length === 4 && parts[3] === "data";
-    const maxCap = isDataRange ? MAX_IMAGE_BYTES : bounds.maxBytes;
+    const maxCap = isDataRange ? effectiveMaxImageBytes : bounds.maxBytes;
     if (file_offset < 0 || capacity <= 0 || capacity > maxCap) {
       return {
         ok: false,
@@ -344,11 +370,11 @@ export function parseRanges(
         message: `range ${range_id} has an impossible offset or capacity; profile ${bounds.profileId} caps a range at ${maxCap} bytes`,
       };
     }
-    if (file_offset + capacity > MAX_IMAGE_BYTES) {
+    if (file_offset + capacity > effectiveMaxImageBytes) {
       return {
         ok: false,
         code: "capacity-overflow",
-        message: `range ${range_id} ends at ${file_offset + capacity}, past the ${MAX_IMAGE_BYTES}-byte image bound`,
+        message: `range ${range_id} ends at ${file_offset + capacity}, past the ${effectiveMaxImageBytes}-byte image bound`,
       };
     }
     const edges: number[] = [];
@@ -438,7 +464,12 @@ export function resolveProjectAllowedSyscallsArg(
   return { ok: true, syscalls: checked.syscalls };
 }
 
-export function loadProject(dir: string): { ok: true; project: Project } | Problem {
+export function loadProject(
+  dir: string,
+  options: LoadProjectOptions = {},
+): { ok: true; project: Project } | Problem {
+  const effectiveMaxImageBytes = normalizeMaxImageBytes(options.maxImageBytes);
+  const allowMissingSpecFiles = options.allowMissingSpecFiles === true;
   if (hasUnsafePathChars(dir)) {
     return { ok: false, code: "project-invalid", message: "the project path contains control characters" };
   }
@@ -519,11 +550,11 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
         message: `range ${range.range_id} has capacity ${range.capacity}, past the ${bounds.maxBytes}-byte slot profile ${bounds.profileId} reserves`,
       };
     }
-    if (range.file_offset + range.capacity > MAX_IMAGE_BYTES) {
+    if (range.file_offset + range.capacity > effectiveMaxImageBytes) {
       return {
         ok: false,
         code: "project-invalid",
-        message: `range ${range.range_id} ends at ${range.file_offset + range.capacity}, past the ${MAX_IMAGE_BYTES}-byte image bound`,
+        message: `range ${range.range_id} ends at ${range.file_offset + range.capacity}, past the ${effectiveMaxImageBytes}-byte image bound`,
       };
     }
     if (typeof range.used_length !== "number" || Number.isInteger(range.used_length) === false || range.used_length < 0 || range.used_length > range.capacity) {
@@ -781,23 +812,53 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
   }
   let intent = "";
   let tests = "";
+  let intentPresent = true;
+  let testsPresent = true;
+  const intentPath = join(dir, "intent.md");
+  const testsPath = join(dir, "tests", "public.json");
   try {
-    intent = readFileSync(join(dir, "intent.md"), "utf8");
-    tests = readFileSync(join(dir, "tests", "public.json"), "utf8");
+    if (allowMissingSpecFiles && !existsSync(intentPath)) {
+      intentPresent = false;
+    } else {
+      intent = readFileSync(intentPath, "utf8");
+    }
+    if (allowMissingSpecFiles && !existsSync(testsPath)) {
+      testsPresent = false;
+    } else {
+      tests = readFileSync(testsPath, "utf8");
+    }
   } catch (error) {
     return { ok: false, code: "project-invalid", message: (error as Error).message };
   }
   let app: number[] = [];
-  if (existsSync(join(dir, "app"))) {
-    const bytes = readFileSync(join(dir, "app"));
-    for (const byte of bytes) {
-      app.push(byte);
+  const appPath = join(dir, "app");
+  if (existsSync(appPath)) {
+    try {
+      const st = statSync(appPath);
+      if (st.size > effectiveMaxImageBytes) {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `the image is ${st.size} bytes, past the ${effectiveMaxImageBytes}-byte image bound`,
+        };
+      }
+      const bytes = readFileSync(appPath);
+      if (bytes.length > effectiveMaxImageBytes) {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `the image is ${bytes.length} bytes, past the ${effectiveMaxImageBytes}-byte image bound`,
+        };
+      }
+      app = new Array<number>(bytes.length);
+      for (let i = 0; i < bytes.length; i++) {
+        app[i] = bytes[i] as number;
+      }
+    } catch (error) {
+      return { ok: false, code: "project-invalid", message: (error as Error).message };
     }
   }
-  if (app.length > MAX_IMAGE_BYTES) {
-    return { ok: false, code: "project-invalid", message: `the image is ${app.length} bytes, past the ${MAX_IMAGE_BYTES}-byte image bound` };
-  }
-  return { ok: true, project: { dir, file: parsed, intent, tests, app } };
+  return { ok: true, project: { dir, file: parsed, intent, tests, intentPresent, testsPresent, app } };
 }
 
 /**
@@ -849,11 +910,11 @@ export function usedBytes(app: readonly number[], range: RangeSpec): number[] {
 }
 
 export function intentDigest(project: Project): string {
-  return digestText(project.intent);
+  return project.intentPresent === false ? ABSENT_FILE_DIGEST : digestText(project.intent);
 }
 
 export function testsDigest(project: Project): string {
-  return digestText(project.tests);
+  return project.testsPresent === false ? ABSENT_FILE_DIGEST : digestText(project.tests);
 }
 
 export function appDigest(project: Project): string {

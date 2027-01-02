@@ -210,7 +210,9 @@ import {
   hasElfMagic,
   inspectImageEnvelope,
   MAX_BSS_BYTES_USAGE,
+  MAX_IMAGE_BYTES_USAGE,
   parseMaxBssBytes,
+  parseMaxImageBytes,
   resolveProjectRangeVa,
   verifyElf,
   type AuthoredRange,
@@ -1381,6 +1383,7 @@ function publish(
   app: readonly number[],
   rangeId: string | null,
   expectedBase: string | null,
+  maxImageBytes?: number,
 ): { ok: true; digest: string; cases: CaseResult[] } | { ok: false; code: string; message: string } {
   // A project is untrusted input, so the working image is written only through a real
   // `app` entry inside it.
@@ -1409,7 +1412,7 @@ function publish(
     }
     publicResults = ran.results;
   }
-  const envelope = inspectImageEnvelope(app);
+  const envelope = inspectImageEnvelope(app, maxImageBytes);
   if (envelope.ok === false) {
     return { ok: false, code: envelope.code, message: envelope.message };
   }
@@ -1494,7 +1497,21 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
       usageError("create needs at least one --range id:offset:capacity, or a --template <name>");
       return { ok: false, status: EXIT_USAGE };
     }
-    const parsed = parseRanges(rangeTexts, abi, target);
+    let maxImageBytes: number | undefined = undefined;
+    if (hasFlag(args, "max-image-bytes")) {
+      const rawMax = flagValue(args, "max-image-bytes");
+      if (rawMax === null) {
+        usageError("--max-image-bytes needs a value");
+        return { ok: false, status: EXIT_USAGE };
+      }
+      const parsedMax = parseMaxImageBytes(rawMax);
+      if (parsedMax === null) {
+        usageError(MAX_IMAGE_BYTES_USAGE);
+        return { ok: false, status: EXIT_USAGE };
+      }
+      maxImageBytes = parsedMax;
+    }
+    const parsed = parseRanges(rangeTexts, abi, target, maxImageBytes);
     if (Array.isArray(parsed) === false) {
       const problem = parsed as { code: string; message: string };
       refuse(problem.code, problem.message);
@@ -6245,7 +6262,15 @@ function projectRangeCommand(parsed: Args): number {
   if (!Number.isSafeInteger(fileOffset) || fileOffset < 0 || !Number.isSafeInteger(capacity) || capacity <= 0) {
     return usageError("--offset must be a non-negative integer and --capacity must be a positive integer");
   }
-  const loaded = loadProject(dir);
+  let maxImageBytes: number = MAX_IMAGE_BYTES;
+  if (hasFlag(parsed, "max-image-bytes")) {
+    const rawMax = flagValue(parsed, "max-image-bytes");
+    if (rawMax === null) return usageError("--max-image-bytes needs a value");
+    const parsedMax = parseMaxImageBytes(rawMax);
+    if (parsedMax === null) return usageError(MAX_IMAGE_BYTES_USAGE);
+    maxImageBytes = parsedMax;
+  }
+  const loaded = loadProject(dir, { maxImageBytes });
   if (loaded.ok === false) return refuse(loaded.code, loaded.message);
   const project = loaded.project;
   if (authorReceiptPresent(dir)) {
@@ -6259,8 +6284,8 @@ function projectRangeCommand(parsed: Args): number {
       `range ${rangeId} capacity ${String(capacity)} exceeds ${bounds.profileId}'s ${String(bounds.maxBytes)}-byte limit (upgrade ABI with zero project-abi --abi zerolang-module-v1 for up to 16384 B)`,
     );
   }
-  if (fileOffset + capacity > MAX_IMAGE_BYTES) {
-    return refuse("capacity-overflow", `range ${rangeId} ends at ${String(fileOffset + capacity)}, past the ${String(MAX_IMAGE_BYTES)}-byte image bound`);
+  if (fileOffset + capacity > maxImageBytes) {
+    return refuse("capacity-overflow", `range ${rangeId} ends at ${String(fileOffset + capacity)}, past the ${String(maxImageBytes)}-byte image bound`);
   }
 
   const nextRange: RangeSpec =
@@ -6328,7 +6353,13 @@ function projectRangeCommand(parsed: Args): number {
     if (exRes.ok === false) return refuse(exRes.code, exRes.message);
     const authenticated = checkReceipt(
       accepted.sealed,
-      { app: accepted.app, intent: acceptedIntent, tests: acceptedTests, exceptions: exRes.text },
+      {
+        app: accepted.app,
+        intent: acceptedIntent,
+        tests: acceptedTests,
+        exceptions: exRes.text,
+        maxImageBytes,
+      },
       evaluatorKey.key,
     );
     if (authenticated.ok === false) {
@@ -6383,7 +6414,7 @@ function projectRangeCommand(parsed: Args): number {
     const previousText = readProjectText(dir);
     const written = writeProjectFile(dir, updated);
     if (written !== null) return refuse(written.code, written.message);
-    const published = publish(updatedProject, evaluatorKey.key, nextApp, firstCodeRangeId, current);
+    const published = publish(updatedProject, evaluatorKey.key, nextApp, firstCodeRangeId, current, maxImageBytes);
     if (published.ok === false) {
       restoreProjectText(dir, previousText);
       return refuse(published.code, published.message);
