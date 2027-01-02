@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
 import { verifyElf, type AuthoredRange, type CatalogRange } from "../src/verify/elf.ts";
+import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { verifyNativeCloneCallSites } from "../src/verify/native-thread-entry.ts";
 import { parseHexSource } from "../src/verify/parse-hex.ts";
 import { ROOT } from "./harness.ts";
@@ -881,4 +883,922 @@ test("verifyNativeCloneCallSites AArch64 invalidates worker pointers clobbered b
   // 5. Positive control: `cmp x0, x1` (`subs xzr, x0, x1` = 0xeb01001f) writes only flags, not x0.
   const rCmp = checkSeq([0x1f, 0x00, 0x01, 0xeb]);
   assert.equal(rCmp.ok, true, rCmp.ok ? "" : `cmp x0, x1 should preserve x0: ${rCmp.message}`);
+});
+
+function armWords(words: readonly number[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]! >>> 0;
+    out.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  }
+  return out;
+}
+
+function armAdr(rd: number, byteDelta: number): number {
+  const imm = byteDelta & 0x1fffff;
+  const immlo = imm & 3;
+  const immhi = (imm >>> 2) & 0x7ffff;
+  return (0x10000000 | (immlo << 29) | (immhi << 5) | (rd & 31)) >>> 0;
+}
+
+function armBl(byteDelta: number): number {
+  return (0x94000000 | (((byteDelta >> 2) & 0x03ffffff) >>> 0)) >>> 0;
+}
+
+function armB(byteDelta: number): number {
+  return (0x14000000 | (((byteDelta >> 2) & 0x03ffffff) >>> 0)) >>> 0;
+}
+
+function armBne(byteDelta: number): number {
+  return (0x54000001 | ((((byteDelta >> 2) & 0x7ffff) >>> 0) << 5)) >>> 0;
+}
+
+function armCbz(rt: number, byteDelta: number): number {
+  return (0xb4000000 | ((((byteDelta >> 2) & 0x7ffff) >>> 0) << 5) | (rt & 31)) >>> 0;
+}
+
+test("verifyNativeCloneCallSites tracks AArch64 bitmask-immediate mov and enforces PIE and stack bounds", () => {
+  const SPAWN_VA = CODE_BASE + 0x48;
+  const WORKER_VA = CODE_BASE + 0x20;
+
+  // 1. Positive: 64-bit bitmask-immediate `mov x2, #4096` (`orr x2, xzr, #0x1000` = 0xb27403e2).
+  const armMovX4096 = armWords([
+    armAdr(0, 0x20),
+    0xb27403e2, // mov x2, #4096
+    armBl(SPAWN_VA - (CODE_BASE + 0x08)),
+    0xd65f03c0, // ret
+  ]);
+  const r4096 = verifyNativeCloneCallSites({
+    arch: "linux-aarch64",
+    bytes: armMovX4096,
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [SPAWN_VA],
+    verifiedWorkerEntryVas: [WORKER_VA],
+    requirePcRelativeWorkerVa: true,
+  });
+  assert.equal(r4096.ok, true, r4096.ok ? "" : r4096.message);
+  if (r4096.ok) {
+    assert.equal(r4096.callSites.length, 1);
+    assert.equal(r4096.callSites[0]!.stackBytes, 4096);
+    assert.equal(r4096.callSites[0]!.workerEntryVa, WORKER_VA);
+  }
+
+  // 2. Positive: 32-bit zero-extending bitmask-immediate `mov w2, #4096` (`orr w2, wzr, #0x1000` = 0x321403e2).
+  const armMovW4096 = armWords([
+    armAdr(0, 0x20),
+    0x321403e2, // mov w2, #4096
+    armBl(SPAWN_VA - (CODE_BASE + 0x08)),
+    0xd65f03c0,
+  ]);
+  const rW4096 = verifyNativeCloneCallSites({
+    arch: "linux-aarch64",
+    bytes: armMovW4096,
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [SPAWN_VA],
+    verifiedWorkerEntryVas: [WORKER_VA],
+    requirePcRelativeWorkerVa: true,
+  });
+  assert.equal(rW4096.ok, true, rW4096.ok ? "" : rW4096.message);
+  if (rW4096.ok) assert.equal(rW4096.callSites[0]!.stackBytes, 4096);
+
+  // 3. Positive: 64-bit bitmask-immediate `mov x2, #1048576` (1 MiB upper bound = 0xb26c03e2).
+  const armMov1M = armWords([
+    armAdr(0, 0x20),
+    0xb26c03e2, // mov x2, #0x100000
+    armBl(SPAWN_VA - (CODE_BASE + 0x08)),
+    0xd65f03c0,
+  ]);
+  const r1M = verifyNativeCloneCallSites({
+    arch: "linux-aarch64",
+    bytes: armMov1M,
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [SPAWN_VA],
+    verifiedWorkerEntryVas: [WORKER_VA],
+    requirePcRelativeWorkerVa: true,
+  });
+  assert.equal(r1M.ok, true, r1M.ok ? "" : r1M.message);
+  if (r1M.ok) assert.equal(r1M.callSites[0]!.stackBytes, 1_048_576);
+
+  // 4. Negative: bitmask-immediate `mov x2, #2048` (< 4096 = 0xb27503e2) fails closed.
+  const r2048 = verifyNativeCloneCallSites({
+    arch: "linux-aarch64",
+    bytes: armWords([armAdr(0, 0x20), 0xb27503e2, armBl(SPAWN_VA - (CODE_BASE + 0x08)), 0xd65f03c0]),
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [SPAWN_VA],
+    verifiedWorkerEntryVas: [WORKER_VA],
+  });
+  assert.equal(r2048.ok, false);
+  if (!r2048.ok) assert.equal(r2048.code, "clone-invalid-stack-bytes");
+
+  // 5. Negative: bitmask-immediate `mov x2, #0x200000` (2 MiB > 1 MiB = 0xb26b03e2) fails closed.
+  const r2M = verifyNativeCloneCallSites({
+    arch: "linux-aarch64",
+    bytes: armWords([armAdr(0, 0x20), 0xb26b03e2, armBl(SPAWN_VA - (CODE_BASE + 0x08)), 0xd65f03c0]),
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [SPAWN_VA],
+    verifiedWorkerEntryVas: [WORKER_VA],
+  });
+  assert.equal(r2M.ok, false);
+  if (!r2M.ok) assert.equal(r2M.code, "clone-invalid-stack-bytes");
+
+  // 6. Negative: negative bitmask-immediate `mov x2, #-15` (`0xb27cf3e2`) invalidates x2 and fails closed.
+  const rNeg = verifyNativeCloneCallSites({
+    arch: "linux-aarch64",
+    bytes: armWords([armAdr(0, 0x20), 0xb27cf3e2, armBl(SPAWN_VA - (CODE_BASE + 0x08)), 0xd65f03c0]),
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [SPAWN_VA],
+    verifiedWorkerEntryVas: [WORKER_VA],
+  });
+  assert.equal(rNeg.ok, false);
+  if (!rNeg.ok) assert.equal(rNeg.code, "clone-invalid-stack-bytes");
+
+  // 7. Negative: bitmask-immediate worker VA `mov x0, #0x2000` (`0xb27303e0`) and `mov w0, #0x2000`
+  //    (`0x321303e0`) are NOT PC-relative and MUST fail closed on PIE (`clone-non-pie-worker-entry`).
+  for (const movWorkerWord of [0xb27303e0, 0x321303e0]) {
+    const rPie = verifyNativeCloneCallSites({
+      arch: "linux-aarch64",
+      bytes: armWords([movWorkerWord, 0xb27403e2, armBl(SPAWN_VA - (CODE_BASE + 0x08)), 0xd65f03c0]),
+      codeBaseVa: CODE_BASE,
+      spawnWorkerEntryVas: [SPAWN_VA],
+      verifiedWorkerEntryVas: [0x2000],
+      requirePcRelativeWorkerVa: true,
+    });
+    assert.equal(rPie.ok, false, "bitmask-immediate worker VA must fail closed on PIE");
+    if (!rPie.ok) assert.equal(rPie.code, "clone-non-pie-worker-entry");
+  }
+});
+
+test("verifyNativeCloneCallSites runs forward CFG constant propagation and callee-saved preservation on x86-64 and AArch64", () => {
+  const SPAWN_VA = CODE_BASE + 0x200;
+  const HELPER_VA = CODE_BASE + 0x300;
+  const WORKER_A = CODE_BASE + 0x100;
+  const WORKER_B = CODE_BASE + 0x140;
+
+  // --- x86-64 Positive 1: worker/stack hoisted before diamond CFG choosing worker arg (`rsi`) ---
+  {
+    const code: number[] = [];
+    code.push(0x48, 0x8d, 0x3d, ...rel32Le(CODE_BASE + code.length, 7, WORKER_A)); // lea rdi, [rip+WORKER_A]
+    code.push(0xba, 0x00, 0x40, 0x00, 0x00);                                      // mov edx, 16384
+    code.push(0x85, 0xf6);                                                        // test esi, esi
+    code.push(0x74, 0x07);                                                        // jz alt (+7)
+    code.push(0xbe, 0x01, 0x00, 0x00, 0x00);                                      // mov esi, 1
+    code.push(0xeb, 0x05);                                                        // jmp merge (+5)
+    code.push(0xbe, 0x02, 0x00, 0x00, 0x00);                                      // alt: mov esi, 2
+    code.push(0xe8, ...rel32Le(CODE_BASE + code.length, 5, SPAWN_VA));            // merge: call spawn_worker
+    code.push(0xc3);
+    const res = verifyNativeCloneCallSites({
+      arch: "linux-x86_64",
+      bytes: code,
+      codeBaseVa: CODE_BASE,
+      spawnWorkerEntryVas: [SPAWN_VA],
+      verifiedWorkerEntryVas: [WORKER_A],
+      requirePcRelativeWorkerVa: true,
+    });
+    assert.equal(res.ok, true, res.ok ? "" : res.message);
+    if (res.ok) {
+      assert.equal(res.callSites.length, 1);
+      assert.equal(res.callSites[0]!.workerEntryVa, WORKER_A);
+      assert.equal(res.callSites[0]!.stackBytes, 16384);
+    }
+  }
+
+  // --- AArch64 Positive 1: worker/stack hoisted before diamond CFG choosing worker arg (`x1`) ---
+  {
+    const code = armWords([
+      armAdr(0, WORKER_A - CODE_BASE),            // 0x00: adr x0, WORKER_A
+      0xb27403e2,                                 // 0x04: mov x2, #4096
+      armCbz(1, 0x0c),                            // 0x08: cbz x1, 0x14
+      0xd2800021,                                 // 0x0c: movz x1, #1
+      armB(0x08),                                 // 0x10: b 0x18
+      0xd2800041,                                 // 0x14: movz x1, #2
+      armBl(SPAWN_VA - (CODE_BASE + 0x18)),       // 0x18: bl spawn_worker
+      0xd65f03c0,                                 // 0x1c: ret
+    ]);
+    const res = verifyNativeCloneCallSites({
+      arch: "linux-aarch64",
+      bytes: code,
+      codeBaseVa: CODE_BASE,
+      spawnWorkerEntryVas: [SPAWN_VA],
+      verifiedWorkerEntryVas: [WORKER_A],
+      requirePcRelativeWorkerVa: true,
+    });
+    assert.equal(res.ok, true, res.ok ? "" : res.message);
+    if (res.ok) {
+      assert.equal(res.callSites[0]!.workerEntryVa, WORKER_A);
+      assert.equal(res.callSites[0]!.stackBytes, 4096);
+    }
+  }
+
+  // --- x86-64 Positive 2: loop + helper call preserving callee-saved `r12`/`r13` ---
+  {
+    const code: number[] = [];
+    code.push(0x4c, 0x8d, 0x25, ...rel32Le(CODE_BASE + code.length, 7, WORKER_A)); // lea r12, [rip+WORKER_A]
+    code.push(0x41, 0xbd, 0x00, 0x40, 0x00, 0x00);                                // mov r13d, 16384
+    code.push(0xbb, 0x04, 0x00, 0x00, 0x00);                                      // mov ebx, 4
+    const loopOff = code.length;
+    code.push(0xe8, ...rel32Le(CODE_BASE + code.length, 5, HELPER_VA));           // call external_helper
+    code.push(0x4c, 0x89, 0xe7);                                                  // mov rdi, r12
+    code.push(0x4c, 0x89, 0xea);                                                  // mov rdx, r13
+    code.push(0xe8, ...rel32Le(CODE_BASE + code.length, 5, SPAWN_VA));            // call spawn_worker
+    code.push(0x83, 0xeb, 0x01);                                                  // sub ebx, 1
+    code.push(0x75, (loopOff - (code.length + 2)) & 0xff);                        // jnz loop
+    code.push(0xc3);
+    const res = verifyNativeCloneCallSites({
+      arch: "linux-x86_64",
+      bytes: code,
+      codeBaseVa: CODE_BASE,
+      spawnWorkerEntryVas: [SPAWN_VA],
+      verifiedWorkerEntryVas: [WORKER_A],
+      requirePcRelativeWorkerVa: true,
+    });
+    assert.equal(res.ok, true, res.ok ? "" : res.message);
+  }
+
+  // --- AArch64 Positive 2: loop + helper call preserving callee-saved `x19`/`x20` ---
+  {
+    const code = armWords([
+      armAdr(19, WORKER_A - CODE_BASE),           // 0x00: adr x19, WORKER_A
+      0xb27403f4,                                 // 0x04: mov x20, #4096
+      0xd2800095,                                 // 0x08: movz x21, #4
+      armBl(HELPER_VA - (CODE_BASE + 0x0c)),      // 0x0c: bl external_helper
+      0xaa1303e0,                                 // 0x10: mov x0, x19
+      0xaa1403e2,                                 // 0x14: mov x2, x20
+      armBl(SPAWN_VA - (CODE_BASE + 0x18)),       // 0x18: bl spawn_worker
+      0xf10006b5,                                 // 0x1c: subs x21, x21, #1
+      armBne(-20),                                // 0x20: b.ne 0x0c
+      0xd65f03c0,                                 // 0x24: ret
+    ]);
+    const res = verifyNativeCloneCallSites({
+      arch: "linux-aarch64",
+      bytes: code,
+      codeBaseVa: CODE_BASE,
+      spawnWorkerEntryVas: [SPAWN_VA],
+      verifiedWorkerEntryVas: [WORKER_A],
+      requirePcRelativeWorkerVa: true,
+    });
+    assert.equal(res.ok, true, res.ok ? "" : res.message);
+  }
+
+  // --- Negative 1 (x86-64 & AArch64): loop mutating callee-saved worker reg on back-edge fails closed ---
+  {
+    const x64Mut: number[] = [];
+    x64Mut.push(0x4c, 0x8d, 0x25, ...rel32Le(CODE_BASE + x64Mut.length, 7, WORKER_A));
+    x64Mut.push(0x41, 0xbd, 0x00, 0x40, 0x00, 0x00);
+    const loopOff = x64Mut.length;
+    x64Mut.push(0x4c, 0x89, 0xe7);
+    x64Mut.push(0x4c, 0x89, 0xea);
+    x64Mut.push(0xe8, ...rel32Le(CODE_BASE + x64Mut.length, 5, SPAWN_VA));
+    x64Mut.push(0x49, 0x83, 0xc4, 0x01); // add r12, 1 (mutates r12 on back-edge!)
+    x64Mut.push(0x75, (loopOff - (x64Mut.length + 2)) & 0xff);
+    x64Mut.push(0xc3);
+    const rX = verifyNativeCloneCallSites({
+      arch: "linux-x86_64",
+      bytes: x64Mut,
+      codeBaseVa: CODE_BASE,
+      spawnWorkerEntryVas: [SPAWN_VA],
+      verifiedWorkerEntryVas: [WORKER_A],
+    });
+    assert.equal(rX.ok, false, "x86-64 loop mutating r12 on back-edge must fail closed");
+    if (!rX.ok) assert.equal(rX.code, "clone-unproved-worker-entry");
+
+    const armMut = armWords([
+      armAdr(19, WORKER_A - CODE_BASE),
+      0xb27403f4,
+      0xaa1303e0,
+      0xaa1403e2,
+      armBl(SPAWN_VA - (CODE_BASE + 0x10)),
+      0x91001273, // add x19, x19, #4 (mutates x19 on back-edge!)
+      armBne(-16),
+      0xd65f03c0,
+    ]);
+    const rA = verifyNativeCloneCallSites({
+      arch: "linux-aarch64",
+      bytes: armMut,
+      codeBaseVa: CODE_BASE,
+      spawnWorkerEntryVas: [SPAWN_VA],
+      verifiedWorkerEntryVas: [WORKER_A],
+    });
+    assert.equal(rA.ok, false, "AArch64 loop mutating x19 on back-edge must fail closed");
+    if (!rA.ok) assert.equal(rA.code, "clone-unproved-worker-entry");
+  }
+
+  // --- Negative 2 (x86-64 & AArch64): PIE diamond joining PC-relative with non-PC-relative fails closed ---
+  {
+    const x64Mix: number[] = [];
+    x64Mix.push(0x85, 0xf6);                                                        // test esi, esi
+    x64Mix.push(0x74, 0x09);                                                        // jz alt (+9)
+    x64Mix.push(0x48, 0x8d, 0x3d, ...rel32Le(CODE_BASE + x64Mix.length, 7, WORKER_A)); // pcRelative: true
+    x64Mix.push(0xeb, 0x05);                                                        // jmp merge (+5)
+    x64Mix.push(0xbf, WORKER_A & 0xff, (WORKER_A >>> 8) & 0xff, (WORKER_A >>> 16) & 0xff, 0); // mov edi, WORKER_A (pcRelative: false)
+    x64Mix.push(0xba, 0x00, 0x40, 0x00, 0x00);                                      // merge: mov edx, 16384
+    x64Mix.push(0xe8, ...rel32Le(CODE_BASE + x64Mix.length, 5, SPAWN_VA));
+    x64Mix.push(0xc3);
+    const rX = verifyNativeCloneCallSites({
+      arch: "linux-x86_64",
+      bytes: x64Mix,
+      codeBaseVa: CODE_BASE,
+      spawnWorkerEntryVas: [SPAWN_VA],
+      verifiedWorkerEntryVas: [WORKER_A],
+      requirePcRelativeWorkerVa: true,
+    });
+    assert.equal(rX.ok, false, "x86-64 diamond joining pcRelative true/false must fail on PIE");
+    if (!rX.ok) assert.equal(rX.code, "clone-non-pie-worker-entry");
+
+    const ARM_PIE_BASE = 0x1000;
+    const armMix = armWords([
+      armCbz(1, 0x0c),                        // 0x00: cbz x1, 0x0c
+      armAdr(0, 0x2000 - (ARM_PIE_BASE + 4)), // 0x04: adr x0, 0x2000 (pcRelative: true)
+      armB(0x08),                             // 0x08: b 0x10
+      0xb27303e0,                             // 0x0c: mov x0, #0x2000 (pcRelative: false!)
+      0xb27403e2,                             // 0x10: mov x2, #4096
+      armBl((ARM_PIE_BASE + 0x200) - (ARM_PIE_BASE + 0x14)),
+      0xd65f03c0,
+    ]);
+    const rA = verifyNativeCloneCallSites({
+      arch: "linux-aarch64",
+      bytes: armMix,
+      codeBaseVa: ARM_PIE_BASE,
+      spawnWorkerEntryVas: [ARM_PIE_BASE + 0x200],
+      verifiedWorkerEntryVas: [0x2000],
+      requirePcRelativeWorkerVa: true,
+    });
+    assert.equal(rA.ok, false, "AArch64 diamond joining pcRelative true/false must fail on PIE");
+    if (!rA.ok) assert.equal(rA.code, "clone-non-pie-worker-entry");
+  }
+
+  // --- Negative 3 (x86-64 & AArch64): diamond joining two different worker VAs fails closed ---
+  {
+    const x64Diff: number[] = [];
+    x64Diff.push(0x85, 0xf6);
+    x64Diff.push(0x74, 0x09);
+    x64Diff.push(0x48, 0x8d, 0x3d, ...rel32Le(CODE_BASE + x64Diff.length, 7, WORKER_A));
+    x64Diff.push(0xeb, 0x07);
+    x64Diff.push(0x48, 0x8d, 0x3d, ...rel32Le(CODE_BASE + x64Diff.length, 7, WORKER_B));
+    x64Diff.push(0xba, 0x00, 0x40, 0x00, 0x00);
+    x64Diff.push(0xe8, ...rel32Le(CODE_BASE + x64Diff.length, 5, SPAWN_VA));
+    x64Diff.push(0xc3);
+    const rX = verifyNativeCloneCallSites({
+      arch: "linux-x86_64",
+      bytes: x64Diff,
+      codeBaseVa: CODE_BASE,
+      spawnWorkerEntryVas: [SPAWN_VA],
+      verifiedWorkerEntryVas: [WORKER_A, WORKER_B],
+    });
+    assert.equal(rX.ok, false);
+    if (!rX.ok) assert.equal(rX.code, "clone-unproved-worker-entry");
+
+    const armDiff = armWords([
+      armCbz(1, 0x0c),
+      armAdr(0, WORKER_A - (CODE_BASE + 4)),
+      armB(0x08),
+      armAdr(0, WORKER_B - (CODE_BASE + 12)),
+      0xb27403e2,
+      armBl(SPAWN_VA - (CODE_BASE + 0x14)),
+      0xd65f03c0,
+    ]);
+    const rA = verifyNativeCloneCallSites({
+      arch: "linux-aarch64",
+      bytes: armDiff,
+      codeBaseVa: CODE_BASE,
+      spawnWorkerEntryVas: [SPAWN_VA],
+      verifiedWorkerEntryVas: [WORKER_A, WORKER_B],
+    });
+    assert.equal(rA.ok, false);
+    if (!rA.ok) assert.equal(rA.code, "clone-unproved-worker-entry");
+  }
+
+  // --- Negative 4 (x86-64 & AArch64): internal intra-span helper clobbering `r12`/`x19` fails closed ---
+  {
+    const x64BadLocal: number[] = [];
+    x64BadLocal.push(0x4c, 0x8d, 0x25, ...rel32Le(CODE_BASE + x64BadLocal.length, 7, WORKER_A));
+    x64BadLocal.push(0x41, 0xbd, 0x00, 0x40, 0x00, 0x00);
+    // call local_rogue (right after ret: 5 + 3 + 3 + 5 + 1 = +17 -> rel32 = 12)
+    x64BadLocal.push(0xe8, 0x0c, 0x00, 0x00, 0x00);
+    x64BadLocal.push(0x4c, 0x89, 0xe7);
+    x64BadLocal.push(0x4c, 0x89, 0xea);
+    x64BadLocal.push(0xe8, ...rel32Le(CODE_BASE + x64BadLocal.length, 5, SPAWN_VA));
+    x64BadLocal.push(0xc3);
+    // local_rogue: movabs r12, 0xdeadbeef; ret
+    x64BadLocal.push(0x49, 0xbc, 0xef, 0xbe, 0xad, 0xde, 0x00, 0x00, 0x00, 0x00, 0xc3);
+    const rX = verifyNativeCloneCallSites({
+      arch: "linux-x86_64",
+      bytes: x64BadLocal,
+      codeBaseVa: CODE_BASE,
+      spawnWorkerEntryVas: [SPAWN_VA],
+      verifiedWorkerEntryVas: [WORKER_A],
+    });
+    assert.equal(rX.ok, false, "internal helper clobbering r12 must invalidate r12");
+    if (!rX.ok) assert.equal(rX.code, "clone-unproved-worker-entry");
+
+    const armBadLocal = armWords([
+      armAdr(19, WORKER_A - CODE_BASE),     // 0x00
+      0xb27403f4,                           // 0x04: mov x20, #4096
+      armBl(0x14),                          // 0x08: bl 0x1c (local_rogue)
+      0xaa1303e0,                           // 0x0c: mov x0, x19
+      0xaa1403e2,                           // 0x10: mov x2, x20
+      armBl(SPAWN_VA - (CODE_BASE + 0x14)), // 0x14: bl spawn_worker
+      0xd65f03c0,                           // 0x18: ret
+      0xd29bd5b3,                           // 0x1c: movz x19, #0xdead (clobbers x19!)
+      0xd65f03c0,                           // 0x20: ret
+    ]);
+    const rA = verifyNativeCloneCallSites({
+      arch: "linux-aarch64",
+      bytes: armBadLocal,
+      codeBaseVa: CODE_BASE,
+      spawnWorkerEntryVas: [SPAWN_VA],
+      verifiedWorkerEntryVas: [WORKER_A],
+    });
+    assert.equal(rA.ok, false, "AArch64 internal helper clobbering x19 must invalidate x19");
+    if (!rA.ok) assert.equal(rA.code, "clone-unproved-worker-entry");
+  }
+
+  // --- Negative 5 (x86-64 & AArch64): unreachable dead-code spawn_worker with unproved args fails closed ---
+  {
+    const x64Dead = [0xc3, 0xe8, ...rel32Le(CODE_BASE + 1, 5, SPAWN_VA), 0xc3];
+    const rX = verifyNativeCloneCallSites({
+      arch: "linux-x86_64",
+      bytes: x64Dead,
+      codeBaseVa: CODE_BASE,
+      spawnWorkerEntryVas: [SPAWN_VA],
+      verifiedWorkerEntryVas: [WORKER_A],
+    });
+    assert.equal(rX.ok, false);
+    if (!rX.ok) assert.equal(rX.code, "clone-unproved-worker-entry");
+
+    const armDead = armWords([0xd65f03c0, armBl(SPAWN_VA - (CODE_BASE + 4)), 0xd65f03c0]);
+    const rA = verifyNativeCloneCallSites({
+      arch: "linux-aarch64",
+      bytes: armDead,
+      codeBaseVa: CODE_BASE,
+      spawnWorkerEntryVas: [SPAWN_VA],
+      verifiedWorkerEntryVas: [WORKER_A],
+    });
+    assert.equal(rA.ok, false);
+    if (!rA.ok) assert.equal(rA.code, "clone-unproved-worker-entry");
+  }
+});
+
+test("verifyNativeCloneCallSites permits certified jump tables with boundary enforcement on x86-64 and AArch64", () => {
+  const SPAWN_VA = CODE_BASE + 0x200;
+  const WORKER_VA = CODE_BASE + 0x100;
+
+  // --- x86-64 launcher with `jmp rax` at 0x00, case 0 at 0x02 (setup + call spawn_worker), case 1 at 0x14 (ret) ---
+  const x64Switch: number[] = [];
+  x64Switch.push(0xff, 0xe0); // 0x00: jmp rax
+  const x64Case0 = x64Switch.length; // 0x02
+  x64Switch.push(0x48, 0x8d, 0x3d, ...rel32Le(CODE_BASE + x64Switch.length, 7, WORKER_VA)); // 0x02..0x08
+  x64Switch.push(0xba, 0x00, 0x40, 0x00, 0x00); // 0x09..0x0d
+  const x64CallOff = x64Switch.length; // 0x0e
+  x64Switch.push(0xe8, ...rel32Le(CODE_BASE + x64Switch.length, 5, SPAWN_VA)); // 0x0e..0x12
+  x64Switch.push(0xc3); // 0x13
+  const x64Case1 = x64Switch.length; // 0x14
+  x64Switch.push(0x31, 0xc0, 0xc3); // 0x14: xor eax, eax; ret
+
+  // 1. Positive (x86-64): certified jump table passes.
+  const rXOk = verifyNativeCloneCallSites({
+    arch: "linux-x86_64",
+    bytes: x64Switch,
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [SPAWN_VA],
+    verifiedWorkerEntryVas: [WORKER_VA],
+    requirePcRelativeWorkerVa: true,
+    certifiedJumpTables: [{ jmpOffset: 0x00, targetOffsets: [x64Case0, x64Case1] }],
+  });
+  assert.equal(rXOk.ok, true, rXOk.ok ? "" : rXOk.message);
+
+  // 2. Negative (x86-64): omitting `certifiedJumpTables` refuses `jmp rax`.
+  const rXUncert = verifyNativeCloneCallSites({
+    arch: "linux-x86_64",
+    bytes: x64Switch,
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [SPAWN_VA],
+    verifiedWorkerEntryVas: [WORKER_VA],
+  });
+  assert.equal(rXUncert.ok, false);
+  if (!rXUncert.ok) assert.equal(rXUncert.code, "clone-indirect-transfer-forbidden");
+
+  // 3. Negative (x86-64): certified jump-table target landing directly on `call spawn_worker` (bypassing
+  //    case 0's `lea rdi` / `mov edx` setup) MUST join with uninitialized pre-switch state and fail closed!
+  const rXBypass = verifyNativeCloneCallSites({
+    arch: "linux-x86_64",
+    bytes: x64Switch,
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [SPAWN_VA],
+    verifiedWorkerEntryVas: [WORKER_VA],
+    certifiedJumpTables: [{ jmpOffset: 0x00, targetOffsets: [x64Case0, x64CallOff] }],
+  });
+  assert.equal(rXBypass.ok, false, "jump-table target skipping setup must fail closed");
+  if (!rXBypass.ok) assert.equal(rXBypass.code, "clone-unproved-worker-entry");
+
+  // 4. Positive (x86-64): worker/stack hoisted BEFORE certified `jmp rax` propagates along switch edges.
+  const x64Hoisted: number[] = [];
+  x64Hoisted.push(0x48, 0x8d, 0x3d, ...rel32Le(CODE_BASE + x64Hoisted.length, 7, WORKER_VA));
+  x64Hoisted.push(0xba, 0x00, 0x40, 0x00, 0x00);
+  const x64HJmp = x64Hoisted.length;
+  x64Hoisted.push(0xff, 0xe0); // jmp rax
+  const x64HCase0 = x64Hoisted.length;
+  x64Hoisted.push(0xe8, ...rel32Le(CODE_BASE + x64Hoisted.length, 5, SPAWN_VA));
+  x64Hoisted.push(0xc3);
+  const x64HCase1 = x64Hoisted.length;
+  x64Hoisted.push(0xc3);
+  const rXHoist = verifyNativeCloneCallSites({
+    arch: "linux-x86_64",
+    bytes: x64Hoisted,
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [SPAWN_VA],
+    verifiedWorkerEntryVas: [WORKER_VA],
+    requirePcRelativeWorkerVa: true,
+    certifiedJumpTables: [{ jmpOffset: x64HJmp, targetOffsets: [x64HCase0, x64HCase1] }],
+  });
+  assert.equal(rXHoist.ok, true, rXHoist.ok ? "" : rXHoist.message);
+
+  // --- AArch64 launcher with `br x4` at 0x00, case 0 at 0x04, bl at 0x0c, case 1 at 0x14 ---
+  const armSwitch = armWords([
+    0xd61f0080,                              // 0x00: br x4
+    armAdr(0, WORKER_VA - (CODE_BASE + 4)),  // 0x04: adr x0, WORKER_VA
+    0xb27403e2,                              // 0x08: mov x2, #4096
+    armBl(SPAWN_VA - (CODE_BASE + 0x0c)),    // 0x0c: bl spawn_worker
+    0xd65f03c0,                              // 0x10: ret
+    0xd2800000,                              // 0x14: movz x0, #0
+    0xd65f03c0,                              // 0x18: ret
+  ]);
+
+  // 5. Positive (AArch64): certified jump table passes.
+  const rAOk = verifyNativeCloneCallSites({
+    arch: "linux-aarch64",
+    bytes: armSwitch,
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [SPAWN_VA],
+    verifiedWorkerEntryVas: [WORKER_VA],
+    requirePcRelativeWorkerVa: true,
+    certifiedJumpTables: [{ jmpOffset: 0x00, targetOffsets: [0x04, 0x14] }],
+  });
+  assert.equal(rAOk.ok, true, rAOk.ok ? "" : rAOk.message);
+
+  // 6. Negative (AArch64): omitting `certifiedJumpTables` refuses `br x4`.
+  const rAUncert = verifyNativeCloneCallSites({
+    arch: "linux-aarch64",
+    bytes: armSwitch,
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [SPAWN_VA],
+    verifiedWorkerEntryVas: [WORKER_VA],
+  });
+  assert.equal(rAUncert.ok, false);
+  if (!rAUncert.ok) assert.equal(rAUncert.code, "clone-indirect-transfer-forbidden");
+
+  // 7. Negative (AArch64): jump-table target landing directly on `bl spawn_worker` (0x0c) fails closed!
+  const rABypass = verifyNativeCloneCallSites({
+    arch: "linux-aarch64",
+    bytes: armSwitch,
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [SPAWN_VA],
+    verifiedWorkerEntryVas: [WORKER_VA],
+    certifiedJumpTables: [{ jmpOffset: 0x00, targetOffsets: [0x04, 0x0c] }],
+  });
+  assert.equal(rABypass.ok, false, "AArch64 jump-table target skipping setup must fail closed");
+  if (!rABypass.ok) assert.equal(rABypass.code, "clone-unproved-worker-entry");
+
+  // 8. Negative: misaligned jump-table target fails closed (`clone-misaligned-external-entry`).
+  const rMisalign = verifyNativeCloneCallSites({
+    arch: "linux-x86_64",
+    bytes: x64Switch,
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [SPAWN_VA],
+    verifiedWorkerEntryVas: [WORKER_VA],
+    certifiedJumpTables: [{ jmpOffset: 0x00, targetOffsets: [x64Case0 + 1] }],
+  });
+  assert.equal(rMisalign.ok, false);
+  if (!rMisalign.ok) assert.equal(rMisalign.code, "clone-misaligned-external-entry");
+
+  // 9. Negative: `call_indirect` (`call rax` / `blr x0`) stays forbidden even when a certified jump table exists.
+  const x64CallInd = [0xff, 0xe0, 0xff, 0xd0, 0xc3];
+  const rXCallInd = verifyNativeCloneCallSites({
+    arch: "linux-x86_64",
+    bytes: x64CallInd,
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [SPAWN_VA],
+    verifiedWorkerEntryVas: [WORKER_VA],
+    certifiedJumpTables: [{ jmpOffset: 0x00, targetOffsets: [0x02] }],
+  });
+  assert.equal(rXCallInd.ok, false);
+  if (!rXCallInd.ok) assert.equal(rXCallInd.code, "clone-indirect-transfer-forbidden");
+});
+
+test("verifyElf proves loops, certified jump tables, and rejects rogue callee-saved clobbering helpers on x86-64 and AArch64", () => {
+  const MAIN_VA = 0x2000;
+  const WORKER_VA = 0x2100;
+  const HELPER1_VA = 0x2180;
+  const HELPER2_VA = 0x21c0;
+  const SPAWN_VA = 0x2200;
+  const EXIT_VA = 0x2400;
+  const TABLE_VA = 0x400;
+
+  const le32 = (v: number): number[] => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
+
+  const buildX64Pie = (opts: {
+    readonly main: readonly number[];
+    readonly worker: readonly number[];
+    readonly helper1: readonly number[];
+    readonly helper2: readonly number[];
+    readonly roTable?: readonly number[];
+  }) => {
+    const spawnHex = parseHexSource(readFileSync(join(ROOT, "catalog/sys/spawn_worker@0.0.0/x86_64/code.hex"), "utf8"));
+    const exitHex = parseHexSource(readFileSync(join(ROOT, "catalog/sys/exit@0.0.0/x86_64/code.hex"), "utf8"));
+    assert.equal(spawnHex.ok, true);
+    assert.equal(exitHex.ok, true);
+    const spawnBytes = spawnHex.ok ? spawnHex.source.bytes : [];
+    const exitBytes = exitHex.ok ? exitHex.source.bytes : [];
+
+    const buf = new Uint8Array(0x2000);
+    buf.fill(0xcc, 0x1000, 0x1500);
+    buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+    buf[4] = 2; buf[5] = 1; buf[6] = 1;
+    writeU16(buf, 16, 3); // ET_DYN
+    writeU16(buf, 18, 62); // EM_X86_64
+    writeU32(buf, 20, 1);
+    writeU64(buf, 24, MAIN_VA);
+    writeU64(buf, 32, 64);
+    writeU16(buf, 52, 64);
+    writeU16(buf, 54, 56);
+    writeU16(buf, 56, 4);
+
+    let ph = 64;
+    writeU32(buf, ph, 1); writeU32(buf, ph + 4, 4);
+    writeU64(buf, ph + 8, 0); writeU64(buf, ph + 16, 0); writeU64(buf, ph + 24, 0);
+    writeU64(buf, ph + 32, 0x600); writeU64(buf, ph + 40, 0x600); writeU64(buf, ph + 48, 0x1000);
+    ph += 56;
+    writeU32(buf, ph, 1); writeU32(buf, ph + 4, 5);
+    writeU64(buf, ph + 8, 0x1000); writeU64(buf, ph + 16, MAIN_VA); writeU64(buf, ph + 24, MAIN_VA);
+    writeU64(buf, ph + 32, 0x500); writeU64(buf, ph + 40, 0x500); writeU64(buf, ph + 48, 0x1000);
+    ph += 56;
+    writeU32(buf, ph, 1); writeU32(buf, ph + 4, 6);
+    writeU64(buf, ph + 8, 0x2000); writeU64(buf, ph + 16, 0x4000); writeU64(buf, ph + 24, 0x4000);
+    writeU64(buf, ph + 32, 0); writeU64(buf, ph + 40, 0x1000); writeU64(buf, ph + 48, 0x1000);
+    ph += 56;
+    writeU32(buf, ph, 0x6474e551); writeU32(buf, ph + 4, 6);
+    writeU64(buf, ph + 48, 16);
+
+    if (opts.roTable !== undefined) {
+      for (let i = 0; i < opts.roTable.length; i++) buf[TABLE_VA + i] = opts.roTable[i]!;
+    }
+    for (let i = 0; i < opts.main.length; i++) buf[0x1000 + i] = opts.main[i]!;
+    for (let i = 0; i < opts.worker.length; i++) buf[0x1100 + i] = opts.worker[i]!;
+    for (let i = 0; i < opts.helper1.length; i++) buf[0x1180 + i] = opts.helper1[i]!;
+    for (let i = 0; i < opts.helper2.length; i++) buf[0x11c0 + i] = opts.helper2[i]!;
+    for (let i = 0; i < spawnBytes.length; i++) buf[0x1200 + i] = spawnBytes[i]!;
+    for (let i = 0; i < exitBytes.length; i++) buf[0x1400 + i] = exitBytes[i]!;
+
+    return {
+      image: Array.from(buf),
+      ranges: [
+        { range_id: "main", file_offset: 0x1000, capacity: 0x100, used_length: opts.main.length, allowed_edges: [] },
+        { range_id: "worker", file_offset: 0x1100, capacity: 0x80, used_length: opts.worker.length, allowed_edges: [] },
+        { range_id: "helper1", file_offset: 0x1180, capacity: 0x40, used_length: opts.helper1.length, allowed_edges: [] },
+        { range_id: "helper2", file_offset: 0x11c0, capacity: 0x40, used_length: opts.helper2.length, allowed_edges: [] },
+      ] as readonly AuthoredRange[],
+      catalog: [
+        {
+          range_id: "cat_spawn_worker",
+          file_offset: 0x1200,
+          capacity: 0x200,
+          used_length: spawnBytes.length,
+          verification_mode: "audited_syscall_primitive",
+          side_effect_class: "syscall:clone",
+        },
+        {
+          range_id: "cat_exit",
+          file_offset: 0x1400,
+          capacity: 0x100,
+          used_length: exitBytes.length,
+          verification_mode: "audited_syscall_primitive",
+          side_effect_class: "syscall:exit",
+        },
+      ] as readonly CatalogRange[],
+    };
+  };
+
+  // main: lea r12, [rip+WORKER_VA]; mov r13d, 16384; mov ebx, 2;
+  //       loop: call helper1; mov rdi, r12; xor esi, esi; mov rdx, r13; call spawn_worker; sub ebx, 1; jnz loop;
+  //       xor edi, edi; jmp exit
+  const x64LoopMain: number[] = [];
+  x64LoopMain.push(0x4c, 0x8d, 0x25, ...rel32Le(MAIN_VA + x64LoopMain.length, 7, WORKER_VA));
+  x64LoopMain.push(0x41, 0xbd, 0x00, 0x40, 0x00, 0x00);
+  x64LoopMain.push(0xbb, 0x02, 0x00, 0x00, 0x00);
+  const x64LoopOff = x64LoopMain.length;
+  x64LoopMain.push(0xe8, ...rel32Le(MAIN_VA + x64LoopMain.length, 5, HELPER1_VA));
+  x64LoopMain.push(0x4c, 0x89, 0xe7);
+  x64LoopMain.push(0x31, 0xf6);
+  x64LoopMain.push(0x4c, 0x89, 0xea);
+  x64LoopMain.push(0xe8, ...rel32Le(MAIN_VA + x64LoopMain.length, 5, SPAWN_VA));
+  x64LoopMain.push(0x83, 0xeb, 0x01);
+  x64LoopMain.push(0x75, (x64LoopOff - (x64LoopMain.length + 2)) & 0xff);
+  x64LoopMain.push(0x31, 0xff);
+  x64LoopMain.push(0xe9, ...rel32Le(MAIN_VA + x64LoopMain.length, 5, EXIT_VA));
+
+  // worker with certified 2-entry read-only switch table (at WORKER_VA = 0x2100):
+  const x64SwitchWorker = [
+    0x48, 0x83, 0xff, 0x02,                                     // 0x00: cmp rdi, 2
+    0x73, 0x16,                                                 // 0x04: jae 0x1c
+    0x48, 0x8d, 0x0d, ...rel32Le(WORKER_VA + 0x06, 7, TABLE_VA), // 0x06: lea rcx, [rip+TABLE_VA]
+    0x48, 0x63, 0x04, 0xb9,                                     // 0x0d: movsxd rax, dword [rcx + rdi*4]
+    0x48, 0x01, 0xc8,                                           // 0x11: add rax, rcx
+    0xff, 0xe0,                                                 // 0x14: jmp rax
+    0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3,                         // 0x16: mov eax, 1; ret
+    0x31, 0xc0, 0xc3,                                           // 0x1c: xor eax, eax; ret
+  ];
+  const x64RoTable = [
+    ...le32((WORKER_VA + 0x16) - TABLE_VA),
+    ...le32((WORKER_VA + 0x1c) - TABLE_VA),
+  ];
+
+  // 1. Positive (x86-64 PIE): loop + ABI-clean helper + certified switch table in worker passes verifyElf!
+  const x64Good = buildX64Pie({
+    main: x64LoopMain,
+    worker: x64SwitchWorker,
+    helper1: [0x31, 0xc0, 0xc3], // xor eax, eax; ret (preserves r12/r13)
+    helper2: [0x31, 0xc0, 0xc3],
+    roTable: x64RoTable,
+  });
+  const rX64Good = verifyElf(x64Good.image, {
+    ranges: x64Good.ranges,
+    layout: "standalone",
+    catalog: x64Good.catalog,
+    profile: FUNC_V2_PROFILE,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(rX64Good.ok, true, rX64Good.ok ? "" : `${rX64Good.code}: ${rX64Good.message}`);
+
+  // 2. Negative (x86-64 PIE): rogue helper1 clobbers r12 (`movabs r12, 0xdeadbeef; ret`) -> MUST fail closed!
+  const x64Rogue = buildX64Pie({
+    main: x64LoopMain,
+    worker: [0x31, 0xc0, 0xc3],
+    helper1: [0x49, 0xbc, 0xef, 0xbe, 0xad, 0xde, 0x00, 0x00, 0x00, 0x00, 0xc3],
+    helper2: [0x31, 0xc0, 0xc3],
+  });
+  const rX64Rogue = verifyElf(x64Rogue.image, {
+    ranges: x64Rogue.ranges,
+    layout: "standalone",
+    catalog: x64Rogue.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(rX64Rogue.ok, false, "external helper clobbering r12 must fail closed in verifyElf");
+  assert.equal(rX64Rogue.code, "clone-unproved-worker-entry");
+
+  // 3. Negative (x86-64 PIE): transitive rogue helper (`helper1` jumps to `helper2` which clobbers r12) -> MUST fail closed!
+  const x64TransRogue = buildX64Pie({
+    main: x64LoopMain,
+    worker: [0x31, 0xc0, 0xc3],
+    helper1: [0xe9, ...rel32Le(HELPER1_VA, 5, HELPER2_VA)],
+    helper2: [0x49, 0xbc, 0xef, 0xbe, 0xad, 0xde, 0x00, 0x00, 0x00, 0x00, 0xc3],
+  });
+  const rX64Trans = verifyElf(x64TransRogue.image, {
+    ranges: x64TransRogue.ranges,
+    layout: "standalone",
+    catalog: x64TransRogue.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(rX64Trans.ok, false, "transitive helper clobbering r12 must fail closed in verifyElf");
+  assert.equal(rX64Trans.code, "clone-unproved-worker-entry");
+
+  // 4. Negative (x86-64 PIE): unguarded `jmp rax` in worker (missing bounds check -> NOT certified) fails closed!
+  const x64BadSwitch = buildX64Pie({
+    main: x64LoopMain,
+    worker: [
+      0x48, 0x8d, 0x0d, ...rel32Le(WORKER_VA, 7, TABLE_VA),
+      0x48, 0x63, 0x04, 0xb9,
+      0x48, 0x01, 0xc8,
+      0xff, 0xe0,
+      0x31, 0xc0, 0xc3,
+    ],
+    helper1: [0x31, 0xc0, 0xc3],
+    helper2: [0x31, 0xc0, 0xc3],
+    roTable: x64RoTable,
+  });
+  const rX64BadSw = verifyElf(x64BadSwitch.image, {
+    ranges: x64BadSwitch.ranges,
+    layout: "standalone",
+    catalog: x64BadSwitch.catalog,
+    profile: FUNC_V2_PROFILE,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(rX64BadSw.ok, false, "unguarded jump table inside clone ELF must fail closed");
+  assert.equal(rX64BadSw.code, "clone-indirect-transfer-forbidden");
+
+  // --- AArch64 PIE whole-image verifyElf parity ---
+  const buildArm64Pie = (helperWords: readonly number[]) => {
+    const spawnHex = parseHexSource(readFileSync(join(ROOT, "catalog/sys/spawn_worker@0.0.0/arm64/code.hex"), "utf8"));
+    const exitHex = parseHexSource(readFileSync(join(ROOT, "catalog/sys/exit@0.0.0/arm64/code.hex"), "utf8"));
+    assert.equal(spawnHex.ok, true);
+    assert.equal(exitHex.ok, true);
+    const spawnBytes = spawnHex.ok ? spawnHex.source.bytes : [];
+    const exitBytes = exitHex.ok ? exitHex.source.bytes : [];
+
+    const mainBytes = armWords([
+      armAdr(19, WORKER_VA - MAIN_VA),           // 0x00: adr x19, WORKER_VA
+      0xb27403f4,                                // 0x04: mov x20, #4096 (bitmask immediate!)
+      0xd2800055,                                // 0x08: movz x21, #2
+      armBl(HELPER1_VA - (MAIN_VA + 0x0c)),      // 0x0c: bl helper1
+      0xaa1303e0,                                // 0x10: mov x0, x19
+      0xd2800001,                                // 0x14: movz x1, #0
+      0xaa1403e2,                                // 0x18: mov x2, x20
+      armBl(SPAWN_VA - (MAIN_VA + 0x1c)),        // 0x1c: bl spawn_worker
+      0xf10006b5,                                // 0x20: subs x21, x21, #1
+      armBne(-24),                               // 0x24: b.ne 0x0c
+      0xd2800000,                                // 0x28: movz x0, #0
+      armB(EXIT_VA - (MAIN_VA + 0x2c)),          // 0x2c: b exit
+    ]);
+    const workerBytes = armWords([0xd2800000, 0xd65f03c0]);
+    const helperBytes = armWords(helperWords);
+
+    const buf = new Uint8Array(0x2000);
+    for (let o = 0x1000; o < 0x1500; o += 4) writeU32(buf, o, 0xd4200000); // brk #0 trap padding
+    buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+    buf[4] = 2; buf[5] = 1; buf[6] = 1;
+    writeU16(buf, 16, 3); // ET_DYN
+    writeU16(buf, 18, 183); // EM_AARCH64
+    writeU32(buf, 20, 1);
+    writeU64(buf, 24, MAIN_VA);
+    writeU64(buf, 32, 64);
+    writeU16(buf, 52, 64);
+    writeU16(buf, 54, 56);
+    writeU16(buf, 56, 4);
+
+    let ph = 64;
+    writeU32(buf, ph, 1); writeU32(buf, ph + 4, 4);
+    writeU64(buf, ph + 8, 0); writeU64(buf, ph + 16, 0); writeU64(buf, ph + 24, 0);
+    writeU64(buf, ph + 32, 64 + 4 * 56); writeU64(buf, ph + 40, 64 + 4 * 56); writeU64(buf, ph + 48, 0x1000);
+    ph += 56;
+    writeU32(buf, ph, 1); writeU32(buf, ph + 4, 5);
+    writeU64(buf, ph + 8, 0x1000); writeU64(buf, ph + 16, MAIN_VA); writeU64(buf, ph + 24, MAIN_VA);
+    writeU64(buf, ph + 32, 0x500); writeU64(buf, ph + 40, 0x500); writeU64(buf, ph + 48, 0x1000);
+    ph += 56;
+    writeU32(buf, ph, 1); writeU32(buf, ph + 4, 6);
+    writeU64(buf, ph + 8, 0x2000); writeU64(buf, ph + 16, 0x4000); writeU64(buf, ph + 24, 0x4000);
+    writeU64(buf, ph + 32, 0); writeU64(buf, ph + 40, 0x1000); writeU64(buf, ph + 48, 0x1000);
+    ph += 56;
+    writeU32(buf, ph, 0x6474e551); writeU32(buf, ph + 4, 6);
+    writeU64(buf, ph + 48, 16);
+
+    for (let i = 0; i < mainBytes.length; i++) buf[0x1000 + i] = mainBytes[i]!;
+    for (let i = 0; i < workerBytes.length; i++) buf[0x1100 + i] = workerBytes[i]!;
+    for (let i = 0; i < helperBytes.length; i++) buf[0x1180 + i] = helperBytes[i]!;
+    for (let i = 0; i < spawnBytes.length; i++) buf[0x1200 + i] = spawnBytes[i]!;
+    for (let i = 0; i < exitBytes.length; i++) buf[0x1400 + i] = exitBytes[i]!;
+
+    return {
+      image: Array.from(buf),
+      ranges: [
+        { range_id: "main", file_offset: 0x1000, capacity: 0x100, used_length: mainBytes.length, allowed_edges: [] },
+        { range_id: "worker", file_offset: 0x1100, capacity: 0x80, used_length: workerBytes.length, allowed_edges: [] },
+        { range_id: "helper1", file_offset: 0x1180, capacity: 0x40, used_length: helperBytes.length, allowed_edges: [] },
+      ] as readonly AuthoredRange[],
+      catalog: [
+        {
+          range_id: "cat_spawn_worker",
+          file_offset: 0x1200,
+          capacity: 0x200,
+          used_length: spawnBytes.length,
+          verification_mode: "audited_syscall_primitive",
+          side_effect_class: "syscall:clone",
+        },
+        {
+          range_id: "cat_exit",
+          file_offset: 0x1400,
+          capacity: 0x100,
+          used_length: exitBytes.length,
+          verification_mode: "audited_syscall_primitive",
+          side_effect_class: "syscall:exit",
+        },
+      ] as readonly CatalogRange[],
+    };
+  };
+
+  // 5. Positive (AArch64 PIE): loop with bitmask `mov x20, #4096` + ABI-clean helper passes verifyElf!
+  const armGood = buildArm64Pie([0xd2800000, 0xd65f03c0]); // movz x0, #0; ret
+  const rArmGood = verifyElf(armGood.image, {
+    arch: AARCH64_ARCH,
+    ranges: armGood.ranges,
+    layout: "standalone",
+    catalog: armGood.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(rArmGood.ok, true, rArmGood.ok ? "" : `${rArmGood.code}: ${rArmGood.message}`);
+
+  // 6. Negative (AArch64 PIE): rogue helper clobbers x19 (`movz x19, #0xdead; ret`) -> MUST fail closed!
+  const armRogue = buildArm64Pie([0xd29bd5b3, 0xd65f03c0]);
+  const rArmRogue = verifyElf(armRogue.image, {
+    arch: AARCH64_ARCH,
+    ranges: armRogue.ranges,
+    layout: "standalone",
+    catalog: armRogue.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(rArmRogue.ok, false, "AArch64 external helper clobbering x19 must fail closed in verifyElf");
+  assert.equal(rArmRogue.code, "clone-unproved-worker-entry");
 });
