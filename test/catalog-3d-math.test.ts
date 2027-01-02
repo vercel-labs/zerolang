@@ -22,7 +22,7 @@ const PR4_ROUTINES: readonly MathSpec[] = [
   { id: "math/vec3_norm", dir: "catalog/math/vec3_norm@0.0.0/x86_64", expectedBytes: 54, hasRodata: false },
   { id: "math/vec3_reflect", dir: "catalog/math/vec3_reflect@0.0.0/x86_64", expectedBytes: 39, hasRodata: false },
   { id: "math/onb_frisvad", dir: "catalog/math/onb_frisvad@0.0.0/x86_64", expectedBytes: 153, hasRodata: false },
-  { id: "math/mat4_mul_vec4", dir: "catalog/math/mat4_mul_vec4@0.0.0/x86_64", expectedBytes: 50, hasRodata: false },
+  { id: "math/mat4_mul_vec4", dir: "catalog/math/mat4_mul_vec4@0.0.0/x86_64", expectedBytes: 50, hasRodata: false, hasSpec: true },
   { id: "math/mat4_mul", dir: "catalog/math/mat4_mul@0.0.0/x86_64", expectedBytes: 85, hasRodata: false },
   { id: "math/mat4_perspective", dir: "catalog/math/mat4_perspective@0.0.0/x86_64", expectedBytes: 86, hasRodata: false },
   { id: "math/mat4_lookat", dir: "catalog/math/mat4_lookat@0.0.0/x86_64", expectedBytes: 297, hasRodata: false },

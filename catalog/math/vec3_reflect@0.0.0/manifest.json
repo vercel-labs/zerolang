@@ -223,11 +223,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:e9527447a4e3d918d1c6499ddd9d8ca37e0c946d670470fef1d504df0c35ac07",
+        "arm64/spec.json": "sha256:e3facb0b72fe0df84f5087934ffdf1273def0d170d20cddc6521a80fc61a0465",
         "intent.md": "sha256:39466fc89585b8c0a2bb4a9354bd79145cd394eaf364d23d56cad05ba16261f2",
         "tests/public.json": "sha256:2b50a8e9dbb3e92fc607675890210d445fcb1d154f04fd6d061b73edf48d3d31"
       },
-      "bundle_digest": "sha256:81cc350d81440f51a8c598b6df39226b424847aa41d373eb0f145241b67ec6bc",
-      "tests_digest": "sha256:c3c98b75a935639e673d61bcee1ee9cf37b2561cb578dcf7c0b2f90b5878af0d"
+      "bundle_digest": "sha256:ee6e7a016c1776444f8b4f43723039c6ca82ac0105406de035af036e96b34bd3",
+      "tests_digest": "sha256:c3c98b75a935639e673d61bcee1ee9cf37b2561cb578dcf7c0b2f90b5878af0d",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): mem_unchanged_all and IEEE-754 f32 specular reflection witnesses via vec4f_lane ((1,-1,0) across +Y -> (1,1,0); (0,0,-1) across +Z -> (0,0,+1); 0 loops)."
     },
     "wasm32": {
       "id": "math-wasm/vec3_reflect",
