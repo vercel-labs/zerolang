@@ -480,10 +480,12 @@ export function auditTargetAddressTaken(
     }
   };
 
-  // Helper to derive exact Elf64 dynamic symbol count from a DT_GNU_HASH table.
+  // Helper to derive Elf64 dynamic symbol count from a DT_GNU_HASH table.
+  // When all buckets are empty (`maxBucketSym === 0`), `symoffset` is only a lower bound because
+  // valid PIEs can carry trailing undefined dynamic symbols (`SHN_UNDEF`) past `symoffset`.
   const deriveGnuHashSymCount = (
     gnuHashVa: number,
-  ): { ok: true; count: number } | { ok: false; code: string; message: string } => {
+  ): { ok: true; count: number; isLowerBound: boolean } | { ok: false; code: string; message: string } => {
     const hdrFoff = vaToFileOffsetInLoads(parsed.loadSegments, gnuHashVa, 16);
     if (hdrFoff === null || hdrFoff + 16 > elfBytes.length) {
       return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC DT_GNU_HASH ${formatHexVa(gnuHashVa)} header is outside mapped PT_LOAD` };
@@ -520,7 +522,7 @@ export function auditTargetAddressTaken(
       if (idx > maxBucketSym) maxBucketSym = idx;
     }
     if (maxBucketSym === 0) {
-      return { ok: true, count: symoffset };
+      return { ok: true, count: symoffset, isLowerBound: true };
     }
     let curIdx = maxBucketSym;
     while (curIdx < MAX_RELOC_ENTRIES) {
@@ -534,7 +536,7 @@ export function auditTargetAddressTaken(
       }
       const chainVal = readU32LE(elfBytes, chainPos);
       if ((chainVal & 1) !== 0) {
-        return { ok: true, count: curIdx + 1 };
+        return { ok: true, count: curIdx + 1, isLowerBound: false };
       }
       curIdx += 1;
     }
@@ -544,7 +546,7 @@ export function auditTargetAddressTaken(
   // Step 1: Always derive the loader's dynamic view FIRST from PT_DYNAMIC, completely independent
   // of section headers, so truncated/missing/aliased SHT_DYNSYM headers can never shrink the audit.
   let hasPtDynamic = false;
-  let loaderDynsym: { readonly fileOffset: number; readonly count: number; readonly bytes: number } | null = null;
+  let loaderDynsym: { readonly fileOffset: number; readonly count: number; readonly bytes: number; readonly isLowerBound: boolean } | null = null;
   const ePhoffDyn = readU64SafeLE(elfBytes, 32);
   const ePhnumDyn = readU16LE(elfBytes, 56);
   if (ePhoffDyn !== null && ePhnumDyn > 0 && ePhoffDyn + ePhnumDyn * 56 <= elfBytes.length) {
@@ -683,13 +685,39 @@ export function auditTargetAddressTaken(
           if (vaToFileOffsetInLoads(parsed.loadSegments, dtHash, hashBytes) === null || hashFoff + hashBytes > elfBytes.length) {
             return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC DT_HASH table extends outside mapped PT_LOAD" };
           }
+          // Validate every SysV DT_HASH bucket and chain entry stays strictly < nchain so a forged
+          // lowered nchain (with a shrunk SHT_DYNSYM) cannot hide reachable exports past nchain.
+          const sysvBucketsOff = hashFoff + 8;
+          const sysvChainsOff = sysvBucketsOff + nbucket * 4;
+          for (let b = 0; b < nbucket; b++) {
+            const symIdx = readU32LE(elfBytes, sysvBucketsOff + b * 4);
+            if (symIdx >= nchain) {
+              return {
+                ok: false,
+                code: "elf-malformed",
+                message: `PT_DYNAMIC DT_HASH bucket[${String(b)}] index ${String(symIdx)} >= nchain (${String(nchain)})`,
+              };
+            }
+          }
+          for (let c = 0; c < nchain; c++) {
+            const nextIdx = readU32LE(elfBytes, sysvChainsOff + c * 4);
+            if (nextIdx >= nchain) {
+              return {
+                ok: false,
+                code: "elf-malformed",
+                message: `PT_DYNAMIC DT_HASH chain[${String(c)}] index ${String(nextIdx)} >= nchain (${String(nchain)})`,
+              };
+            }
+          }
           sysvCount = nchain;
         }
         let gnuCount: number | null = null;
+        let gnuIsLowerBound = false;
         if (dtGnuHash !== null) {
           const gRes = deriveGnuHashSymCount(dtGnuHash);
           if (gRes.ok === false) return gRes;
           gnuCount = gRes.count;
+          gnuIsLowerBound = gRes.isLowerBound;
         }
         if (sysvCount === null && gnuCount === null) {
           return {
@@ -698,14 +726,17 @@ export function auditTargetAddressTaken(
             message: "PT_DYNAMIC declares DT_SYMTAB without a valid DT_HASH or DT_GNU_HASH table to bound exported symbols",
           };
         }
-        if (sysvCount !== null && gnuCount !== null && sysvCount !== gnuCount) {
-          return {
-            ok: false,
-            code: "elf-malformed",
-            message: `PT_DYNAMIC DT_HASH symbol count (${String(sysvCount)}) disagrees with DT_GNU_HASH (${String(gnuCount)})`,
-          };
+        if (sysvCount !== null && gnuCount !== null) {
+          if (gnuIsLowerBound ? sysvCount < gnuCount : sysvCount !== gnuCount) {
+            return {
+              ok: false,
+              code: "elf-malformed",
+              message: `PT_DYNAMIC DT_HASH symbol count (${String(sysvCount)}) disagrees with DT_GNU_HASH (${String(gnuCount)})`,
+            };
+          }
         }
         const loaderCount = sysvCount !== null ? sysvCount : (gnuCount as number);
+        const loaderIsLowerBound = sysvCount === null && gnuIsLowerBound;
         if (loaderCount === 0) {
           return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC DT_SYMTAB derived symbol count must be >= 1" };
         }
@@ -718,7 +749,7 @@ export function auditTargetAddressTaken(
             message: `PT_DYNAMIC DT_SYMTAB (${String(loaderCount)} entries at ${formatHexVa(dtSymtab)}) extends outside mapped PT_LOAD`,
           };
         }
-        loaderDynsym = { fileOffset: dtSymFoff, count: loaderCount, bytes: loaderBytes };
+        loaderDynsym = { fileOffset: dtSymFoff, count: loaderCount, bytes: loaderBytes, isLowerBound: loaderIsLowerBound };
         // ALWAYS audit the full loader symbol table regardless of section headers.
         scanElf64SymExports(dtSymFoff, loaderCount, "PT_DYNAMIC DT_SYMTAB");
       }
@@ -890,12 +921,34 @@ export function auditTargetAddressTaken(
           };
         }
         if (loaderDynsym !== null) {
-          if (shOff !== loaderDynsym.fileOffset || shSize !== loaderDynsym.bytes) {
+          const sizeDisagrees = loaderDynsym.isLowerBound
+            ? shSize < loaderDynsym.bytes
+            : shSize !== loaderDynsym.bytes;
+          if (shOff !== loaderDynsym.fileOffset || sizeDisagrees) {
             return {
               ok: false,
               code: "elf-malformed",
               message: `SHT_DYNSYM #${String(i)} [0x${shOff.toString(16)}, +${String(shSize)}) disagrees with PT_DYNAMIC DT_SYMTAB [0x${loaderDynsym.fileOffset.toString(16)}, +${String(loaderDynsym.bytes)})`,
             };
+          }
+          // When GNU-hash buckets are empty (`isLowerBound`), any trailing entries past `symoffset`
+          // must be undefined (`SHN_UNDEF`); Step 2 still scans the full SHT_DYNSYM.
+          if (loaderDynsym.isLowerBound && shSize > loaderDynsym.bytes) {
+            const extraCount = Math.floor(shSize / 24);
+            if (extraCount > MAX_RELOC_ENTRIES) {
+              return { ok: false, code: "call-site-scan-limit", message: `dynsym audit exceeded ${String(MAX_RELOC_ENTRIES)} entries` };
+            }
+            for (let k = loaderDynsym.count; k < extraCount; k++) {
+              const sOff = shOff + k * 24;
+              const stShndx = readU16LE(elfBytes, sOff + 6);
+              if (stShndx !== 0) {
+                return {
+                  ok: false,
+                  code: "elf-malformed",
+                  message: `SHT_DYNSYM #${String(i)} entry #${String(k)} past empty-bucket DT_GNU_HASH symoffset is defined (shndx=${String(stShndx)})`,
+                };
+              }
+            }
           }
         } else if (hasPtDynamic) {
           return {

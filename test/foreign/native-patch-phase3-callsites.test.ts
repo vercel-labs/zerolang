@@ -2715,7 +2715,11 @@ test("Security regression: PT_DYNAMIC loader export audit (DT_SYMTAB + DT_HASH/D
     exportTargetAtSym2: boolean;
     includeSysvHash?: boolean;
     sysvNchain?: number;
+    sysvBucket0?: number;
+    sysvChain1?: number;
     includeGnuHash?: boolean;
+    gnuEmptyBuckets?: boolean;
+    gnuTrailingUndef?: boolean;
     gnuSymOffset?: number;
     gnuChainLastIdx?: number;
     dtSyment?: number;
@@ -2761,27 +2765,39 @@ test("Security regression: PT_DYNAMIC loader export audit (DT_SYMTAB + DT_HASH/D
     // PT_GNU_STACK RW (NX)
     w32(buf, 176, 0x6474e551); w32(buf, 180, 6); w64(buf, 224, 16);
 
-    // Populate code + loader dynsym (3 entries: 0=UND, 1=caller global, 2=fn_target global or local)
+    // Populate code + loader dynsym (3 entries: 0=UND, 1=caller or UND, 2=fn_target or UND)
     buf.set(baseCode, codeOff);
-    // sym 1: caller @ 0x1008 (STB_GLOBAL)
-    w32(buf, dynsymOff + 24 + 0, 11);
-    buf[dynsymOff + 24 + 4] = 0x12;
-    w16(buf, dynsymOff + 24 + 6, 1);
-    w64(buf, dynsymOff + 24 + 8, 0x1008);
-    w64(buf, dynsymOff + 24 + 16, 6);
-    // sym 2: fn_target @ 0x1000 (STB_GLOBAL if exportTargetAtSym2, else STB_LOCAL)
-    w32(buf, dynsymOff + 48 + 0, 1);
-    buf[dynsymOff + 48 + 4] = opts.exportTargetAtSym2 ? 0x12 : 0x02;
-    w16(buf, dynsymOff + 48 + 6, 1);
-    w64(buf, dynsymOff + 48 + 8, 0x1000);
-    w64(buf, dynsymOff + 48 + 16, 8);
+    if (opts.gnuTrailingUndef) {
+      // sym 1 & sym 2: SHN_UNDEF (st_shndx = 0) imported symbols (valid trailing undefined dynamic symbols!)
+      w32(buf, dynsymOff + 24 + 0, 11);
+      buf[dynsymOff + 24 + 4] = 0x12; // STB_GLOBAL, STT_FUNC, SHN_UNDEF
+      w16(buf, dynsymOff + 24 + 6, 0);
+      w32(buf, dynsymOff + 48 + 0, 1);
+      buf[dynsymOff + 48 + 4] = 0x12; // STB_GLOBAL, STT_FUNC, SHN_UNDEF
+      w16(buf, dynsymOff + 48 + 6, 0);
+    } else {
+      // sym 1: caller @ 0x1008 (STB_GLOBAL)
+      w32(buf, dynsymOff + 24 + 0, 11);
+      buf[dynsymOff + 24 + 4] = 0x12;
+      w16(buf, dynsymOff + 24 + 6, 1);
+      w64(buf, dynsymOff + 24 + 8, 0x1008);
+      w64(buf, dynsymOff + 24 + 16, 6);
+      // sym 2: fn_target @ 0x1000 (STB_GLOBAL if exportTargetAtSym2, else STB_LOCAL)
+      w32(buf, dynsymOff + 48 + 0, 1);
+      buf[dynsymOff + 48 + 4] = opts.exportTargetAtSym2 ? 0x12 : 0x02;
+      w16(buf, dynsymOff + 48 + 6, 1);
+      w64(buf, dynsymOff + 48 + 8, 0x1000);
+      w64(buf, dynsymOff + 48 + 16, 8);
+    }
 
     // Populate SysV DT_HASH: nbucket=1, nchain=sysvNchain (default 3)
     const nchain = opts.sysvNchain ?? 3;
     w32(buf, hashOff + 0, 1);
     w32(buf, hashOff + 4, nchain);
-    w32(buf, hashOff + 8, 1); // bucket[0] = 1
-    // chains[0..nchain-1] = 0
+    w32(buf, hashOff + 8, opts.sysvBucket0 ?? 1); // bucket[0]
+    if (opts.sysvChain1 !== undefined && nchain > 1) {
+      w32(buf, hashOff + 12 + 4, opts.sysvChain1); // chain[1]
+    }
 
     // Populate GNU DT_GNU_HASH: nbuckets=1, symoffset=1 (or override), bloom_size=1, bloom_shift=6
     const symoffset = opts.gnuSymOffset ?? 1;
@@ -2791,9 +2807,13 @@ test("Security regression: PT_DYNAMIC loader export audit (DT_SYMTAB + DT_HASH/D
     w32(buf, gnuHashOff + 8, 1); // bloom_size
     w32(buf, gnuHashOff + 12, 6); // bloom_shift
     w64(buf, gnuHashOff + 16, 1); // bloom[0]
-    w32(buf, gnuHashOff + 24, symoffset); // bucket[0] = symoffset
-    for (let idx = symoffset; idx <= lastIdx; idx++) {
-      w32(buf, gnuHashOff + 28 + (idx - symoffset) * 4, idx === lastIdx ? 1 : 0);
+    if (opts.gnuEmptyBuckets) {
+      w32(buf, gnuHashOff + 24, 0); // empty bucket[0] = 0
+    } else {
+      w32(buf, gnuHashOff + 24, symoffset); // bucket[0] = symoffset
+      for (let idx = symoffset; idx <= lastIdx; idx++) {
+        w32(buf, gnuHashOff + 28 + (idx - symoffset) * 4, idx === lastIdx ? 1 : 0);
+      }
     }
 
     // Build PT_DYNAMIC entries
@@ -2987,4 +3007,73 @@ test("Security regression: PT_DYNAMIC loader export audit (DT_SYMTAB + DT_HASH/D
     assert.equal(directRes.ok, false, "auditTargetAddressTaken must fail closed directly on multiple PT_DYNAMIC headers");
     if (!directRes.ok) assert.equal(directRes.code, "elf-malformed");
   }
+
+  // Case 13 (Review PRRT_kwDOSejWrM7LVXs7): Valid PIE with empty GNU-hash buckets (`buckets=[0]`,
+  //         `symoffset=1`) and trailing SHN_UNDEF dynamic symbols (`sh_size=72`, 3 entries) MUST be accepted!
+  const emptyBucketsValidPie = buildDynPie({
+    exportTargetAtSym2: false,
+    includeGnuHash: true,
+    gnuEmptyBuckets: true,
+    gnuTrailingUndef: true,
+    gnuSymOffset: 1,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rEmptyBucketsValid = checkNativePatch(emptyBucketsValidPie, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rEmptyBucketsValid.ok, true, rEmptyBucketsValid.ok ? "" : `${rEmptyBucketsValid.code}: ${rEmptyBucketsValid.message}`);
+
+  // Case 14: Valid PIE with BOTH DT_HASH (`nchain=3`) and empty-bucket DT_GNU_HASH (`symoffset=1`)
+  //          and trailing SHN_UNDEF dynamic symbols MUST also be accepted!
+  const emptyBucketsBothHashes = buildDynPie({
+    exportTargetAtSym2: false,
+    includeSysvHash: true,
+    sysvNchain: 3,
+    includeGnuHash: true,
+    gnuEmptyBuckets: true,
+    gnuTrailingUndef: true,
+    gnuSymOffset: 1,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rEmptyBucketsBoth = checkNativePatch(emptyBucketsBothHashes, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rEmptyBucketsBoth.ok, true, rEmptyBucketsBoth.ok ? "" : `${rEmptyBucketsBoth.code}: ${rEmptyBucketsBoth.message}`);
+
+  // Case 15: Empty GNU-hash buckets with a DEFINED trailing symbol past `symoffset` MUST still fail closed (`elf-malformed`)!
+  const emptyBucketsDefinedTail = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    gnuEmptyBuckets: true,
+    gnuTrailingUndef: false,
+    gnuSymOffset: 1,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rEmptyBucketsDef = checkNativePatch(emptyBucketsDefinedTail, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rEmptyBucketsDef.ok, false, "defined trailing symbol past empty-bucket DT_GNU_HASH symoffset must fail closed");
+  if (!rEmptyBucketsDef.ok) assert.equal(rEmptyBucketsDef.code, "elf-malformed");
+
+  // Case 16 (Security Review on 545f348): Forged lowered SysV DT_HASH nchain=2 (with matching shrunk
+  //         SHT_DYNSYM sh_size=48) where bucket[0]=2 still points past nchain to exported fn_target
+  //         at sym #2 MUST fail closed (`elf-malformed`)!
+  const forgedBucketElf = buildDynPie({
+    exportTargetAtSym2: true,
+    includeSysvHash: true,
+    sysvNchain: 2,
+    sysvBucket0: 2,
+    shtDynsyms: [{ off: 0x2000, size: 48, entsize: 24 }],
+  });
+  const rForgedBucket = checkNativePatch(forgedBucketElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rForgedBucket.ok, false, "forged DT_HASH bucket[0] >= nchain hiding exported sym #2 must fail closed");
+  if (!rForgedBucket.ok) assert.equal(rForgedBucket.code, "elf-malformed");
+
+  // Case 17: Forged lowered SysV DT_HASH nchain=2 (with matching shrunk SHT_DYNSYM sh_size=48) where
+  //         bucket[0]=1 is in bounds but chain[1]=2 points past nchain to exported sym #2 MUST fail closed!
+  const forgedChainElf = buildDynPie({
+    exportTargetAtSym2: true,
+    includeSysvHash: true,
+    sysvNchain: 2,
+    sysvBucket0: 1,
+    sysvChain1: 2,
+    shtDynsyms: [{ off: 0x2000, size: 48, entsize: 24 }],
+  });
+  const rForgedChain = checkNativePatch(forgedChainElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rForgedChain.ok, false, "forged DT_HASH chain[1] >= nchain hiding exported sym #2 must fail closed");
+  if (!rForgedChain.ok) assert.equal(rForgedChain.code, "elf-malformed");
 });
