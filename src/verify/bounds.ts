@@ -28,16 +28,20 @@ import {
   defaultEntryStackResidue,
 } from "./align.ts";
 import {
+  clobberAllSpillSlots,
   emptyFrame,
   evalWalkInterval,
+  findOverlappingSavedRegSlot,
   findRegBound,
   findRegionState,
   frameAccessRange,
-  frameSlotDepth,
   intVal,
+  isInLiveStackFrame,
+  isInStackRedZone,
   isInt,
   isLength,
   isPtr,
+  joinFrameAllocHighWater,
   MAX_TRACKED,
   noWritten,
   ptrAbsAlign,
@@ -323,7 +327,7 @@ function frameAccessProblem(
     }
     effectiveFrame = {
       rspOffset: nextOffset,
-      frameAlloc: nextOffset > frame.frameAlloc ? nextOffset : frame.frameAlloc,
+      frameAlloc: joinFrameAllocHighWater(frame.frameAlloc, nextOffset),
       pushes: frame.pushes,
       pushedDepths: frame.pushedDepths,
       slots: frame.slots,
@@ -332,11 +336,8 @@ function frameAccessProblem(
     effectiveDisp = disp - insn.stackDelta;
   }
   const range = frameAccessRange(effectiveFrame, effectiveDisp, width);
-  const inFrame = range.lo >= 1 && range.hi <= effectiveFrame.rspOffset;
-  const inRedZone =
-    profile.redZoneBytes > 0 &&
-    range.lo >= effectiveFrame.rspOffset + 1 &&
-    range.hi <= effectiveFrame.rspOffset + profile.redZoneBytes;
+  const inFrame = isInLiveStackFrame(range.lo, range.hi, effectiveFrame.rspOffset);
+  const inRedZone = isInStackRedZone(range.lo, range.hi, effectiveFrame.rspOffset, profile.redZoneBytes);
   if (!inFrame && !inRedZone) {
     if (range.lo <= 0) {
       const callerStack = abiCtx !== null ? abiCtx.callerStack : null;
@@ -439,32 +440,25 @@ function frameAccessProblem(
         "stack access at " +
         stackOperand(profile.stackReg, disp) +
         " leaves the " +
-        String(effectiveFrame.frameAlloc) +
+        String(effectiveFrame.rspOffset) +
         "-byte frame this routine allocated",
     };
   }
-  let depth = frameSlotDepth(range.lo);
-  if (depth < 8) {
-    depth = 8;
-  }
-  // The access meets every slot it touches, including the one that holds its highest
-  // byte: a store that covers the upper half of a slot rewrites the register saved there.
-  const last = frameSlotDepth(range.hi);
-  for (; depth <= last; depth += arch.slotBytes) {
-    const slot = effectiveFrame.slots.get(depth);
-    if (slot !== undefined && slot.kind === "savedReg") {
-      return {
-        code: "illegal-memory-access",
-        message:
-          "stack access overlaps " +
-          archRegName64(arch, slot.origReg) +
-          ", which this routine saved at [" +
-          profile.stackReg +
-          " + " +
-          String(effectiveFrame.rspOffset - depth) +
-          "] and has not popped",
-      };
-    }
+  // The access meets every saved-register byte interval it overlaps, including partial
+  // overlaps on any sub-byte or unaligned access.
+  const overlappingSaved = findOverlappingSavedRegSlot(effectiveFrame.slots, range.lo, range.hi);
+  if (overlappingSaved !== null && overlappingSaved.slot.kind === "savedReg") {
+    return {
+      code: "illegal-memory-access",
+      message:
+        "stack access overlaps " +
+        archRegName64(arch, overlappingSaved.slot.origReg) +
+        ", which this routine saved at [" +
+        profile.stackReg +
+        " + " +
+        String(effectiveFrame.rspOffset - overlappingSaved.depthHi) +
+        "] and has not popped",
+    };
   }
   return null;
 }
@@ -1636,11 +1630,7 @@ export function certifyJumpTablesSelfContained(
       }
     }
     if (mayAliasSpill && res.state.frame.slots.size > 0) {
-      for (const [depth, slot] of Array.from(res.state.frame.slots.entries())) {
-        if (slot.kind === "spill") {
-          res.state.frame.slots.delete(depth);
-        }
-      }
+      clobberAllSpillSlots(res.state.frame.slots);
     }
     return res;
   };
