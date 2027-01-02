@@ -186,6 +186,8 @@ import {
   routineOnlyPathCoverage,
   trySealProofReceipt,
   type ProofAssumptionEntry,
+  type ProofCallerStackWindowSeal,
+  type ProofFpEnvSeal,
   type ProofPathCoverage,
   type ProofResolvedBindings,
   type ProofSubject,
@@ -1179,8 +1181,8 @@ function proveVerifiedCallee(
   calleeTargetArch: CalleeTargetArch = "linux-x86_64",
   ancestors: ReadonlySet<number> = new Set<number>([callerStart]),
   receiptPolicy: CalleeReceiptPolicyContext | null = null,
-  priorCallees: readonly { absOffset: number; summary: CalleeSummaryHint }[] = [],
-): { ok: true; summary: CalleeSummaryHint } | { ok: false; result: ExperimentalResult } {
+  priorCallees: readonly { absOffset: number; summary: CalleeSummaryHint; fpEnvDependent: boolean }[] = [],
+): { ok: true; summary: CalleeSummaryHint; fpEnvDependent: boolean } | { ok: false; result: ExperimentalResult } {
   if (depth > MAX_CALLEE_NESTING_DEPTH) {
     return {
       ok: false,
@@ -1283,6 +1285,7 @@ function proveVerifiedCallee(
   const calleeHasFpSpec = specUsesFp(cParsedSpec.spec);
   const checkCalleeFpCompatibility = (
     usesFp: boolean,
+    receiptFpEnv: ProofFpEnvSeal | null = null,
   ): { ok: false; result: ExperimentalResult } | null => {
     if (!usesFp) return null;
     if (effectiveNativeFpModel === "refuse") {
@@ -1300,7 +1303,28 @@ function proveVerifiedCallee(
       };
     }
     const callerFpEnv = callerSpec.fpEnv ?? defaultFpEnvForTarget(calleeTargetArch);
-    const calleeFpEnv = cParsedSpec.spec.fpEnv ?? defaultFpEnvForTarget(calleeTargetArch);
+    const specFpEnv = cParsedSpec.spec.fpEnv ?? defaultFpEnvForTarget(calleeTargetArch);
+    const calleeFpEnv = receiptFpEnv ?? specFpEnv;
+    if (
+      receiptFpEnv !== null &&
+      (receiptFpEnv.rounding_mode !== specFpEnv.rounding_mode ||
+        receiptFpEnv.flush_to_zero !== specFpEnv.flush_to_zero ||
+        receiptFpEnv.denormals_are_zero !== specFpEnv.denormals_are_zero ||
+        receiptFpEnv.exceptions_masked !== specFpEnv.exceptions_masked)
+    ) {
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-fp-env-mismatch",
+            message: `callee receipt at ${String(target)} sealed FP environment (${receiptFpEnv.rounding_mode}) disagrees with callee spec FP environment (${specFpEnv.rounding_mode})`,
+          }),
+        ),
+      };
+    }
     if (
       callerFpEnv.rounding_mode !== calleeFpEnv.rounding_mode ||
       callerFpEnv.flush_to_zero !== calleeFpEnv.flush_to_zero ||
@@ -1327,6 +1351,12 @@ function proveVerifiedCallee(
 
   let cBytes: readonly number[];
   let receiptHasFpEnvLedger = false;
+  let calleeFpEnvDependent = calleeHasFpSpec;
+  let calleeWritableStackWindow: {
+    readonly forbiddenPrefixBytes: number;
+    readonly windowBytes: number;
+    readonly writable: boolean;
+  } | null = null;
   const nestedCallees: CalleeSummaryHint[] = [];
   const abi = calleeAbiForTarget(calleeTargetArch);
   const expectedCalleeBindings: ProofResolvedBindings | null =
@@ -1403,10 +1433,25 @@ function proveVerifiedCallee(
     }
     cBytes = vRes.liveBytes;
     receiptHasFpEnvLedger = vRes.assumptionLedger.some((e) => e.category === "fp_env");
-    const rcptFpErr = checkCalleeFpCompatibility(
-      calleeHasFpSpec || receiptHasFpEnvLedger || nativeCalleeUsesFpInsns(cBytes, calleeTargetArch),
-    );
+    const receiptFpDependent = vRes.fpEnv !== null && vRes.fpEnv.dependent === true;
+    calleeFpEnvDependent =
+      calleeHasFpSpec ||
+      receiptFpDependent ||
+      receiptHasFpEnvLedger ||
+      nativeCalleeUsesFpInsns(cBytes, calleeTargetArch);
+    const rcptFpErr = checkCalleeFpCompatibility(calleeFpEnvDependent, vRes.fpEnv);
     if (rcptFpErr !== null) return rcptFpErr;
+    if (
+      vRes.callerStackWindow !== null &&
+      vRes.callerStackWindow.writable &&
+      vRes.callerStackWindow.window_bytes > 0
+    ) {
+      calleeWritableStackWindow = {
+        forbiddenPrefixBytes: vRes.callerStackWindow.forbidden_prefix_bytes,
+        windowBytes: vRes.callerStackWindow.window_bytes,
+        writable: true,
+      };
+    }
     // Position-dependent callees (PC-relative data/address refs, indirect jumps, or external calls/branches)
     // depend on their exact enclosing image and virtual address/offset, not just `code_sha256`.
     if (nativeCalleeIsPositionDependent(cBytes, calleeTargetArch)) {
@@ -1443,9 +1488,8 @@ function proveVerifiedCallee(
       return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "hex-invalid", message: cParsedHex.error })) };
     }
     cBytes = cParsedHex.map.bytes;
-    const liveFpErr = checkCalleeFpCompatibility(
-      calleeHasFpSpec || nativeCalleeUsesFpInsns(cBytes, calleeTargetArch),
-    );
+    if (nativeCalleeUsesFpInsns(cBytes, calleeTargetArch)) calleeFpEnvDependent = true;
+    const liveFpErr = checkCalleeFpCompatibility(calleeFpEnvDependent);
     if (liveFpErr !== null) return liveFpErr;
 
     if (elfCtx !== null) {
@@ -1521,6 +1565,7 @@ function proveVerifiedCallee(
       const pr = priorCallees[p]!;
       if (pr.absOffset === absCalleeOff || childAncestors.has(pr.absOffset)) continue;
       nestedCallees.push({ ...pr.summary, target: pr.absOffset - absCalleeOff });
+      if (pr.fpEnvDependent) calleeFpEnvDependent = true;
     }
     if (nestedRest !== null) {
       const sub = proveVerifiedCallee(
@@ -1542,7 +1587,11 @@ function proveVerifiedCallee(
       );
       if (!sub.ok) return sub;
       nestedCallees.push(sub.summary);
+      if (sub.fpEnvDependent) calleeFpEnvDependent = true;
     }
+    // Re-check FP-environment compatibility now that transitive nested-callee FP dependence is known!
+    const transitiveFpErr = checkCalleeFpCompatibility(calleeFpEnvDependent);
+    if (transitiveFpErr !== null) return transitiveFpErr;
     const cHintsWithNested: ProofHints | null =
       nestedCallees.length > 0
         ? cHints !== null
@@ -1661,13 +1710,16 @@ function proveVerifiedCallee(
   const stateFrame = cParsedSpec.spec.ensures.find((e) => e.op === "frame_outside");
 
   // Path A: Pure scalar/register callee summary (`mem_unchanged_all`, no folds, scalar int params & returns only).
+  // Never take Path A or Path B when the callee has a writable caller-stack window, since Path C Hoare must havoc it.
   const isPureScalarCallee =
+    calleeWritableStackWindow === null &&
     cFold === null &&
     provesMemUnchangedAll &&
     cParsedSpec.spec.params.every((p) => p.kind === "int") &&
     cParsedSpec.spec.returns.every((r) => r.sort === "u8" || r.sort === "u32" || r.sort === "u64");
 
   const isAdditiveFoldCallee =
+    calleeWritableStackWindow === null &&
     cFold !== null &&
     callerFold !== null &&
     isAdditiveByteCountFold(cFold) &&
@@ -1723,6 +1775,7 @@ function proveVerifiedCallee(
     }
     return {
       ok: true,
+      fpEnvDependent: calleeFpEnvDependent,
       summary: {
         target,
         tailCall,
@@ -1734,6 +1787,7 @@ function proveVerifiedCallee(
         hoare: {
           spec: cParsedSpec.spec,
           hints: cHints,
+          callerStackWindow: calleeWritableStackWindow,
         },
       },
     };
@@ -1910,6 +1964,7 @@ function proveVerifiedCallee(
     }
     return {
       ok: true,
+      fpEnvDependent: calleeFpEnvDependent,
       summary: {
         target,
         tailCall,
@@ -2133,6 +2188,7 @@ function proveVerifiedCallee(
 
   return {
     ok: true,
+    fpEnvDependent: calleeFpEnvDependent,
     summary: {
       target,
       tailCall,
@@ -2941,6 +2997,8 @@ type PreparedProve =
       profileId: string;
       nativeAbiId: string | null;
       resolvedBindings: ProofResolvedBindings | null;
+      nativeFpEnv: ProofFpEnvSeal | null;
+      nativeCallerStackWindow: ProofCallerStackWindowSeal | null;
       codeBytes: number;
       insnCount: number;
       codeSha256: string;
@@ -4590,6 +4648,7 @@ function prepareProve(
   if (calleeArgs.length > 0 && isWasmThreadsTarget) {
     return donePrep(usageError("--callee is not supported for WebAssembly threads targets"));
   }
+  let anyNativeCalleeFpEnvDependent = false;
   if (calleeArgs.length > 0 && (target === "wasm32" || target === "wasm64")) {
     const decCaller = decodeWasmModule(routineBytes, { simd: true, memory64: target === "wasm64" });
     if (!decCaller.ok) {
@@ -4648,7 +4707,7 @@ function prepareProve(
     }
     const calleeArch: CalleeTargetArch = target;
     const verifiedCallees: CalleeSummaryHint[] = [];
-    const priorNativeCallees: { absOffset: number; summary: CalleeSummaryHint }[] = [];
+    const priorNativeCallees: { absOffset: number; summary: CalleeSummaryHint; fpEnvDependent: boolean }[] = [];
     for (let i = 0; i < calleeArgs.length; i++) {
       const sub = proveVerifiedCallee(
         parsedSpec.spec,
@@ -4668,8 +4727,13 @@ function prepareProve(
         priorNativeCallees,
       );
       if (!sub.ok) return donePrep(sub.result);
+      if (sub.fpEnvDependent) anyNativeCalleeFpEnvDependent = true;
       verifiedCallees.push(sub.summary);
-      priorNativeCallees.push({ absOffset: calleeBaseOffset + sub.summary.target, summary: sub.summary });
+      priorNativeCallees.push({
+        absOffset: calleeBaseOffset + sub.summary.target,
+        summary: sub.summary,
+        fpEnvDependent: sub.fpEnvDependent,
+      });
     }
     for (let i = 0; i < calleeTailArgs.length; i++) {
       const sub = proveVerifiedCallee(
@@ -4690,8 +4754,13 @@ function prepareProve(
         priorNativeCallees,
       );
       if (!sub.ok) return donePrep(sub.result);
+      if (sub.fpEnvDependent) anyNativeCalleeFpEnvDependent = true;
       verifiedCallees.push(sub.summary);
-      priorNativeCallees.push({ absOffset: calleeBaseOffset + sub.summary.target, summary: sub.summary });
+      priorNativeCallees.push({
+        absOffset: calleeBaseOffset + sub.summary.target,
+        summary: sub.summary,
+        fpEnvDependent: sub.fpEnvDependent,
+      });
     }
     if (verifiedCallees.length > 0) {
       hints =
@@ -4800,6 +4869,38 @@ function prepareProve(
       : target === "linux-x86_64"
         ? resolveX64Bindings(parsedSpec.spec, hints)
         : null;
+  const nativeFpEnvSeal: ProofFpEnvSeal | null =
+    target === "linux-x86_64" || target === "linux-aarch64"
+      ? (() => {
+          const effEnv = parsedSpec.spec.fpEnv ?? defaultFpEnvForTarget(target);
+          const dependent =
+            specUsesFp(parsedSpec.spec) ||
+            nativeCalleeUsesFpInsns(routineBytes, target) ||
+            anyNativeCalleeFpEnvDependent ||
+            calleeLedgerSink.some((e) => e.category === "fp_env");
+          return {
+            dependent,
+            rounding_mode: effEnv.rounding_mode,
+            flush_to_zero: effEnv.flush_to_zero,
+            denormals_are_zero: effEnv.denormals_are_zero,
+            exceptions_masked: effEnv.exceptions_masked,
+          };
+        })()
+      : null;
+  const nativeCallerStackWindowSeal: ProofCallerStackWindowSeal | null =
+    target === "linux-x86_64" || target === "linux-aarch64"
+      ? proveCallerStackWindow !== null
+        ? {
+            forbidden_prefix_bytes: proveCallerStackWindow.forbiddenPrefixBytes,
+            window_bytes: proveCallerStackWindow.windowBytes,
+            writable: proveCallerStackWindow.writable,
+          }
+        : {
+            forbidden_prefix_bytes: 0,
+            window_bytes: 0,
+            writable: false,
+          }
+      : null;
 
   const emitted =
     target === "wasm64-threads"
@@ -5019,6 +5120,8 @@ function prepareProve(
           profile: effectiveProfileId,
           ...(nativeAbiId !== null ? { abi: nativeAbiId } : {}),
           ...(resolvedNativeBindings !== null ? { resolved_bindings: resolvedNativeBindings } : {}),
+          ...(nativeFpEnvSeal !== null ? { fp_env: nativeFpEnvSeal } : {}),
+          ...(nativeCallerStackWindowSeal !== null ? { caller_stack_window: nativeCallerStackWindowSeal } : {}),
           code_bytes: routineBytes.length,
           insn_count: emitted.insnCount,
           code_sha256: emitted.codeSha256,
@@ -5301,6 +5404,8 @@ function prepareProve(
             profile: cached.profile,
             ...(nativeAbiId !== null ? { abi: nativeAbiId } : {}),
             ...(resolvedNativeBindings !== null ? { resolved_bindings: resolvedNativeBindings } : {}),
+            ...(nativeFpEnvSeal !== null ? { fp_env: nativeFpEnvSeal } : {}),
+            ...(nativeCallerStackWindowSeal !== null ? { caller_stack_window: nativeCallerStackWindowSeal } : {}),
             code_bytes: routineBytes.length,
             insn_count: emitted.insnCount,
             code_sha256: emitted.codeSha256,
@@ -5391,6 +5496,8 @@ function prepareProve(
     profileId: effectiveProfileId,
     nativeAbiId,
     resolvedBindings: resolvedNativeBindings,
+    nativeFpEnv: nativeFpEnvSeal,
+    nativeCallerStackWindow: nativeCallerStackWindowSeal,
     codeBytes: routineBytes.length,
     insnCount: emitted.insnCount,
     codeSha256: emitted.codeSha256,
@@ -5568,6 +5675,8 @@ function formatProveBatch(
         profile: prep.profileId,
         abi: prep.nativeAbiId,
         resolved_bindings: prep.resolvedBindings,
+        fp_env: prep.nativeFpEnv,
+        caller_stack_window: prep.nativeCallerStackWindow,
         code_sha256: prep.codeSha256,
         rodata_sha256: prep.rodataSha256,
         contract_sha256: prep.contractSha256,
@@ -5609,6 +5718,8 @@ function formatProveBatch(
       profile: prep.profileId,
       ...(prep.nativeAbiId !== null ? { abi: prep.nativeAbiId } : {}),
       ...(prep.resolvedBindings !== null ? { resolved_bindings: prep.resolvedBindings } : {}),
+      ...(prep.nativeFpEnv !== null ? { fp_env: prep.nativeFpEnv } : {}),
+      ...(prep.nativeCallerStackWindow !== null ? { caller_stack_window: prep.nativeCallerStackWindow } : {}),
       code_bytes: prep.codeBytes,
       insn_count: prep.insnCount,
       code_sha256: prep.codeSha256,

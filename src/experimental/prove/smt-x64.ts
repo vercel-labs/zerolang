@@ -2499,6 +2499,7 @@ function applyX64HoareCalleeSummary(
   st.nextSym.n += 1;
   const cFoldFnNames = new Map<string, string>();
   const cLetTerms = new Map<string, string>();
+  const calleeCw = hoare.callerStackWindow ?? null;
   const calleePreCtx: LowerCtx = {
     spec: effectiveCalleeSpec,
     entryState: calleePreState,
@@ -2519,7 +2520,7 @@ function applyX64HoareCalleeSummary(
     foldFnNames: cFoldFnNames,
     nextQuantId: baseCtx.nextQuantId,
     termBudget: st.termBudget,
-    callerStackWindow: null,
+    callerStackWindow: calleeCw,
   };
 
   const preGoals: string[] = [];
@@ -2655,10 +2656,39 @@ function applyX64HoareCalleeSummary(
       pathSnapshot: st.path.slice(),
     });
   }
-
+  const calleeCwHiOff =
+    calleeCw !== null && calleeCw.windowBytes > 0 ? calleeCw.forbiddenPrefixBytes + calleeCw.windowBytes : 0;
+  if (calleeCw !== null && calleeCw.windowBytes > 0) {
+    const cwLo =
+      calleeCw.forbiddenPrefixBytes === 0
+        ? calleeRsp
+        : "(bvadd " + calleeRsp + " " + bv64Int(calleeCw.forbiddenPrefixBytes) + ")";
+    st.memAccesses.push({
+      addr: cwLo,
+      width: calleeCw.windowBytes,
+      requiredAlign: 1,
+      write: false,
+      declCount: st.decls.length,
+      defCount: st.defs.length,
+      pathSnapshot: st.path.slice(),
+    });
+    if (calleeCw.writable) {
+      st.memAccesses.push({
+        addr: cwLo,
+        width: calleeCw.windowBytes,
+        requiredAlign: 1,
+        write: true,
+        declCount: st.decls.length,
+        defCount: st.defs.length,
+        pathSnapshot: st.path.slice(),
+      });
+    }
+  }
   // Check every callee parameter's implicit preconditions (int bounds, float finite_only, ptr span/non-null/stack-sep/memAccess).
   const calleeStackLo = calleePrivLo ?? calleeRsp;
   const calleeRetHi = isCall ? curRsp : "(bvadd " + curRsp + " " + bv64Int(8) + ")";
+  const calleeDisjointHi =
+    calleeCwHiOff > 8 ? "(bvadd " + calleeRsp + " " + bv64Int(calleeCwHiOff) + ")" : calleeRetHi;
   const x64PtrIntervals = new Map<string, { base: string; span: string; end: string }>();
   for (let i = 0; i < cSpec.params.length; i++) {
     const p = cSpec.params[i] as SpecParam;
@@ -2718,7 +2748,7 @@ function applyX64HoareCalleeSummary(
       }
       const endExpr = "(bvadd " + pTerm + " " + spanTerm + ")";
       const noWrap = "(bvuge " + endExpr + " " + pTerm + ")";
-      const sepStk = "(or (bvule " + endExpr + " " + calleeStackLo + ") (bvuge " + pTerm + " " + calleeRetHi + ") (= " + spanTerm + " " + bv64Int(0) + "))";
+      const sepStk = "(or (bvule " + endExpr + " " + calleeStackLo + ") (bvuge " + pTerm + " " + calleeDisjointHi + ") (= " + spanTerm + " " + bv64Int(0) + "))";
       preGoals.push(noWrap);
       preGoals.push(sepStk);
       reqGuardParts.push(noWrap);
@@ -2788,7 +2818,8 @@ function applyX64HoareCalleeSummary(
 
   // Havoc clobbered registers, vector/FP registers, opmasks, and flags.
   const provesMemUnchangedAll = cSpec.ensures.some((e) => e.op === "mem_unchanged_all");
-  const needMemHavoc = !provesMemUnchangedAll || calleePrivBytes > 0;
+  const hasWritableCalleeCw = calleeCw !== null && calleeCw.writable && calleeCw.windowBytes > 0;
+  const needMemHavoc = !provesMemUnchangedAll || calleePrivBytes > 0 || hasWritableCalleeCw;
   for (let i = 0; i < summary.clobbers.length; i++) {
     const cl = summary.clobbers[i] as string;
     if (cl === "mem" || cl === "flags" || cl === "rflags" || cl === "eflags") {

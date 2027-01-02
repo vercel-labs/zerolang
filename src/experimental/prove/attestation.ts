@@ -220,6 +220,20 @@ export type ProofResolvedBindings = {
   readonly ret_bindings: readonly ProofResolvedRetBinding[];
 };
 
+export type ProofFpEnvSeal = {
+  readonly dependent: boolean;
+  readonly rounding_mode: "RNE" | "RTZ" | "RDN" | "RUP" | "RTN" | "RTP";
+  readonly flush_to_zero: boolean;
+  readonly denormals_are_zero: boolean;
+  readonly exceptions_masked: boolean;
+};
+
+export type ProofCallerStackWindowSeal = {
+  readonly forbidden_prefix_bytes: number;
+  readonly window_bytes: number;
+  readonly writable: boolean;
+};
+
 export function canonicalizeResolvedBindingsJson(rb: ProofResolvedBindings): string {
   const regParts: string[] = [];
   for (let i = 0; i < rb.reg_bindings.length; i++) {
@@ -259,6 +273,8 @@ export type ProofSealPayload = {
   profile: string;
   abi?: string | null;
   resolved_bindings?: ProofResolvedBindings | null;
+  fp_env?: ProofFpEnvSeal | null;
+  caller_stack_window?: ProofCallerStackWindowSeal | null;
   code_sha256: string;
   rodata_sha256: string | null;
   contract_sha256: string | null;
@@ -988,6 +1004,32 @@ function canonicalSealInput(p: ProofSealPayload): string {
         ',"resolved_bindings":' +
         (resBindings === null ? "null" : canonicalizeResolvedBindingsJson(resBindings))
       : "";
+  const fpEnv = p.fp_env ?? null;
+  const fpEnvPart =
+    fpEnv !== null
+      ? ',"fp_env":{"dependent":' +
+        (fpEnv.dependent ? "true" : "false") +
+        ',"rounding_mode":' +
+        q(fpEnv.rounding_mode) +
+        ',"flush_to_zero":' +
+        (fpEnv.flush_to_zero ? "true" : "false") +
+        ',"denormals_are_zero":' +
+        (fpEnv.denormals_are_zero ? "true" : "false") +
+        ',"exceptions_masked":' +
+        (fpEnv.exceptions_masked ? "true" : "false") +
+        "}"
+      : "";
+  const csw = p.caller_stack_window ?? null;
+  const cswPart =
+    csw !== null
+      ? ',"caller_stack_window":{"forbidden_prefix_bytes":' +
+        String(csw.forbidden_prefix_bytes) +
+        ',"window_bytes":' +
+        String(csw.window_bytes) +
+        ',"writable":' +
+        (csw.writable ? "true" : "false") +
+        "}"
+      : "";
   return (
     "{" +
     '"schema":' + q(p.schema) + "," +
@@ -1028,6 +1070,8 @@ function canonicalSealInput(p: ProofSealPayload): string {
     provPart +
     crosscheckPart +
     abiPart +
+    fpEnvPart +
+    cswPart +
     "}"
   );
 }

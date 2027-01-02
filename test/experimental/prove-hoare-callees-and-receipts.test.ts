@@ -2167,6 +2167,18 @@ test("Review regressions: Wasm callee FP lets/requires NaN decls, native FP roun
           reg_bindings: [],
           ret_bindings: [{ result: "r", loc: "eax" }],
         },
+        fp_env: {
+          dependent: false,
+          rounding_mode: "RNE",
+          flush_to_zero: false,
+          denormals_are_zero: false,
+          exceptions_masked: true,
+        },
+        caller_stack_window: {
+          forbidden_prefix_bytes: 0,
+          window_bytes: 0,
+          writable: false,
+        },
         code_sha256: codeSha,
         rodata_sha256: null,
         contract_sha256: null,
@@ -2530,6 +2542,518 @@ test("Security Review 5d03f54 finding 2: Win64 native receipt cannot be reused a
     if (!vrTampered.ok) {
       assert.equal(vrTampered.code, "verify-receipt-bad-seal");
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Security Review 72300bb finding 1: FP-environment dependence is transitive through integer-only wrappers and sealed receipts", (t) => {
+  if (!HAS_Z3 && !REQUIRE_Z3) {
+    t.skip("z3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zl-sec-72300bb-fp-"));
+  const homeDir = join(dir, "home");
+  try {
+    // Leaf B (9 B): cvtsi2ss xmm0, edi; cvttss2si eax, xmm0; ret (rounds 16777217 -> 16777216 under RNE, 16777218 under RTP).
+    const leafBHex = join(dir, "leafB.hex");
+    writeFileSync(leafBHex, "f3 0f 2a c7 f3 0f 2c c0 c3\n", "utf8");
+    // Wrapper A (6 B): call +1 (offset 6 = leafB); ret — contains NO FP instructions!
+    const wrapAHex = join(dir, "wrapA.hex");
+    writeFileSync(wrapAHex, "e8 01 00 00 00 c3\n", "utf8");
+    const wrapALinkedHex = join(dir, "wrapA-linked.hex");
+    writeFileSync(wrapALinkedHex, "e8 01 00 00 00 c3 f3 0f 2a c7 f3 0f 2c c0 c3\n", "utf8");
+    // Outer C (6 B): call +1 (offset 6 = wrapA); ret; followed by wrapA (6 B) and leafB (9 B).
+    const outerLinkedHex = join(dir, "outer-linked.hex");
+    writeFileSync(outerLinkedHex, "e8 01 00 00 00 c3 e8 01 00 00 00 c3 f3 0f 2a c7 f3 0f 2c c0 c3\n", "utf8");
+
+    const leafBSpec = join(dir, "leafB.spec.json");
+    writeFileSync(
+      leafBSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [{ op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 16777217 } }],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 16777216 } },
+        ],
+      }),
+      "utf8",
+    );
+    const wrapASpec = join(dir, "wrapA.spec.json");
+    writeFileSync(
+      wrapASpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 160,
+        params: [{ name: "x", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [{ op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 16777217 } }],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 16777216 } },
+        ],
+      }),
+      "utf8",
+    );
+    const makeOuterSpec = (rm: "RNE" | "RTP") =>
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 320,
+        fp_env: {
+          register: "MXCSR",
+          rounding_mode: rm,
+          flush_to_zero: false,
+          denormals_are_zero: false,
+          exceptions_masked: true,
+        },
+        params: [{ name: "x", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [{ op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 16777217 } }],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 16777216 } }],
+      });
+    const outerRtpSpec = join(dir, "outer-rtp.spec.json");
+    const outerRneSpec = join(dir, "outer-rne.spec.json");
+    writeFileSync(outerRtpSpec, makeOuterSpec("RTP"), "utf8");
+    writeFileSync(outerRneSpec, makeOuterSpec("RNE"), "utf8");
+
+    // 1. Live nested chain: RTP outer -> integer-only wrapper A -> FP-insn leaf B MUST fail closed!
+    const badLiveChain = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", outerLinkedHex,
+      "--offset", "0",
+      "--length", "6",
+      "--spec", outerRtpSpec,
+      "--callee", `6:${wrapAHex}:${wrapASpec}|6:${leafBHex}:${leafBSpec}`,
+      "--fp-model", "ieee",
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(badLiveChain.status, 1, "RTP caller must refuse integer-only wrapper over rounding-sensitive callee");
+    assert.equal((JSON.parse(badLiveChain.stdout) as { code: string }).code, "prove-fp-env-mismatch");
+
+    // 2. Sealed receipt composition: prove wrapper A standalone (with callee leaf B) -> receipt seals fp_env.dependent=true, RNE.
+    const keyHex = "1122334455667788".repeat(4);
+    const keyPath = join(dir, "fp-trans.key");
+    writeFileSync(keyPath, keyHex + "\n", "utf8");
+    const envWithKey = { ...process.env, HOME: homeDir, ZEROLANG_KEY_FILE: keyPath };
+
+    const wrapAProve = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", wrapALinkedHex,
+        "--offset", "0",
+        "--length", "6",
+        "--spec", wrapASpec,
+        "--callee", `6:${leafBHex}:${leafBSpec}`,
+        "--fp-model", "ieee",
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(wrapAProve.status, 0, wrapAProve.stdout + wrapAProve.stderr);
+    const wrapARcpt = JSON.parse(wrapAProve.stdout) as Record<string, unknown>;
+    assert.equal(wrapARcpt["verdict"], "PROVED");
+    assert.deepEqual(wrapARcpt["fp_env"], {
+      dependent: true,
+      rounding_mode: "RNE",
+      flush_to_zero: false,
+      denormals_are_zero: false,
+      exceptions_masked: true,
+    });
+
+    // Prove wrapA at offset 6 inside outerLinkedHex so its subject image/offset match, then seal it with test key.
+    const wrapAInOuter = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", outerLinkedHex,
+        "--offset", "6",
+        "--length", "6",
+        "--spec", wrapASpec,
+        "--callee", `6:${leafBHex}:${leafBSpec}`,
+        "--fp-model", "ieee",
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(wrapAInOuter.status, 0, wrapAInOuter.stdout + wrapAInOuter.stderr);
+    const wrapAInOuterObj: Record<string, unknown> = {
+      ...(JSON.parse(wrapAInOuter.stdout) as Record<string, unknown>),
+      profile: "zerolang-func-v2",
+    };
+    const wrapASealPayload: ProofSealPayload = {
+      schema: String(wrapAInOuterObj["schema"]),
+      lowering: String(wrapAInOuterObj["lowering"]),
+      ir_schema: (wrapAInOuterObj["ir_schema"] as string | null) ?? null,
+      ok: Boolean(wrapAInOuterObj["ok"]),
+      verdict: String(wrapAInOuterObj["verdict"]),
+      target: String(wrapAInOuterObj["target"]),
+      proof_mode: String(wrapAInOuterObj["proof_mode"]),
+      profile: "zerolang-func-v2",
+      abi: (wrapAInOuterObj["abi"] as string | null) ?? null,
+      resolved_bindings: (wrapAInOuterObj["resolved_bindings"] as ProofSealPayload["resolved_bindings"]) ?? null,
+      fp_env: (wrapAInOuterObj["fp_env"] as ProofSealPayload["fp_env"]) ?? null,
+      caller_stack_window: (wrapAInOuterObj["caller_stack_window"] as ProofSealPayload["caller_stack_window"]) ?? null,
+      code_sha256: String(wrapAInOuterObj["code_sha256"]),
+      rodata_sha256: (wrapAInOuterObj["rodata_sha256"] as string | null) ?? null,
+      contract_sha256: (wrapAInOuterObj["contract_sha256"] as string | null) ?? null,
+      spec_sha256: String(wrapAInOuterObj["spec_sha256"]),
+      hints_sha256: (wrapAInOuterObj["hints_sha256"] as string | null) ?? null,
+      vc_set_sha256: String(wrapAInOuterObj["vc_set_sha256"]),
+      solved_query_set_sha256: (wrapAInOuterObj["solved_query_set_sha256"] as string | null) ?? null,
+      solver: String(wrapAInOuterObj["solver"]),
+      solver_version: (wrapAInOuterObj["solver_version"] as string | null) ?? null,
+      solver_mode: String(wrapAInOuterObj["solver_mode"]),
+      solver_binary_sha256: (wrapAInOuterObj["solver_binary_sha256"] as string | null) ?? null,
+      solver_trusted: Boolean(wrapAInOuterObj["solver_trusted"]),
+      rlimit: (wrapAInOuterObj["rlimit"] as number | null) ?? null,
+      side_channel: wrapAInOuterObj["side_channel"] as ProofSealPayload["side_channel"],
+      subject: wrapAInOuterObj["subject"] as ProofSealPayload["subject"],
+      path_coverage: wrapAInOuterObj["path_coverage"] as ProofSealPayload["path_coverage"],
+      threads: null,
+      assumed_callees: null,
+      assumption_ledger: (wrapAInOuterObj["assumption_ledger"] as ProofSealPayload["assumption_ledger"]) ?? null,
+      solver_provenance: (wrapAInOuterObj["solver_provenance"] as ProofSealPayload["solver_provenance"]) ?? null,
+    };
+    wrapAInOuterObj["seal"] = computeProofReceiptSeal(wrapASealPayload, keyHex);
+    const wrapAInOuterPath = join(dir, "wrapA-in-outer.receipt.json");
+    writeFileSync(wrapAInOuterPath, JSON.stringify(wrapAInOuterObj), "utf8");
+
+    // 2a. RTP outer composing sealed receipt of wrapA -> MUST fail closed with prove-fp-env-mismatch!
+    const badRcptOuter = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", outerLinkedHex,
+        "--offset", "0",
+        "--length", "6",
+        "--spec", outerRtpSpec,
+        "--callee", `receipt:6:${wrapAInOuterPath}:${wrapASpec}`,
+        "--callee-key", keyPath,
+        "--fp-model", "ieee",
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(badRcptOuter.status, 1, "RTP caller must refuse sealed receipt of FP-dependent integer wrapper");
+    assert.equal((JSON.parse(badRcptOuter.stdout) as { code: string }).code, "prove-fp-env-mismatch");
+
+    // 2b. Tampering with `fp_env.dependent = false` breaks HMAC seal!
+    const tamperedFpPath = join(dir, "wrapA-tampered-fp.receipt.json");
+    writeFileSync(
+      tamperedFpPath,
+      JSON.stringify({ ...wrapAInOuterObj, fp_env: { ...(wrapAInOuterObj["fp_env"] as object), dependent: false } }),
+      "utf8",
+    );
+    const badTamper = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", outerLinkedHex,
+        "--offset", "0",
+        "--length", "6",
+        "--spec", outerRtpSpec,
+        "--callee", `receipt:6:${tamperedFpPath}:${wrapASpec}`,
+        "--callee-key", keyPath,
+        "--fp-model", "ieee",
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(badTamper.status, 1);
+    assert.equal((JSON.parse(badTamper.stdout) as { code: string }).code, "prove-callee-receipt-bad-seal");
+
+    // 3. Positive control: matching RNE outer composing wrapA's sealed receipt -> PROVED!
+    const okRneOuter = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", outerLinkedHex,
+        "--offset", "0",
+        "--length", "6",
+        "--spec", outerRneSpec,
+        "--callee", `receipt:6:${wrapAInOuterPath}:${wrapASpec}`,
+        "--callee-key", keyPath,
+        "--fp-model", "ieee",
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(okRneOuter.status, 0, okRneOuter.stdout + okRneOuter.stderr);
+    assert.equal((JSON.parse(okRneOuter.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Security Review 72300bb finding 2: native receipt seals writable caller_stack_window and havocs caller stack on composition", (t) => {
+  if (!HAS_Z3 && !REQUIRE_Z3) {
+    t.skip("z3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zl-sec-72300bb-csw-"));
+  const homeDir = join(dir, "home");
+  try {
+    // Go-ABI callee (12 B): mov qword ptr [rsp+8], 42; xor eax, eax; ret  (48 c7 44 24 08 2a 00 00 00 31 c0 c3)
+    // Writes 42 into caller's stack slot [callee_rsp + 8] while proving `mem_unchanged_all` under `--abi go-internal --caller-stack-bytes 16`!
+    const calleeBytes = "48 c7 44 24 08 2a 00 00 00 31 c0 c3";
+    const calleeHex = join(dir, "go-clobber.hex");
+    writeFileSync(calleeHex, calleeBytes + "\n", "utf8");
+
+    const calleeSpec = join(dir, "go-clobber.spec.json");
+    writeFileSync(
+      calleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } },
+        ],
+      }),
+      "utf8",
+    );
+
+    const calleeHints = join(dir, "go-clobber.hints.json");
+    writeFileSync(
+      calleeHints,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { x: "rax" },
+        ret_bindings: { r: "rax" },
+      }),
+      "utf8",
+    );
+
+    const keyHex = "9988776655443322".repeat(4);
+    const keyPath = join(dir, "csw.key");
+    writeFileSync(keyPath, keyHex + "\n", "utf8");
+    const envWithKey = { ...process.env, HOME: homeDir, ZEROLANG_KEY_FILE: keyPath };
+
+    // 1. Prove the Go-ABI callee with a 16-byte writable caller stack window.
+    const calleeProve = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", calleeHex,
+        "--spec", calleeSpec,
+        "--hints", calleeHints,
+        "--abi", "go-internal",
+        "--signature", "u64-to-u64",
+        "--caller-stack-bytes", "16",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(calleeProve.status, 0, calleeProve.stdout + calleeProve.stderr);
+    const calleeRcpt = JSON.parse(calleeProve.stdout) as Record<string, unknown>;
+    assert.equal(calleeRcpt["verdict"], "PROVED");
+    assert.deepEqual(calleeRcpt["caller_stack_window"], {
+      forbidden_prefix_bytes: 8,
+      window_bytes: 16,
+      writable: true,
+    });
+    const calleeRcptPath = join(dir, "go-clobber.receipt.json");
+    writeFileSync(calleeRcptPath, calleeProve.stdout, "utf8");
+
+    // 2. Caller (26 B) allocates 24 B stack, writes 99 at [rsp+0] (INSIDE callee's [callee_rsp+8, callee_rsp+24) writable window!),
+    //    calls go-clobber, reloads rax = [rsp+0], cleans stack, returns.
+    //    sub rsp, 24        : 48 83 ec 18                  (4 B, off 0)
+    //    mov qword [rsp], 99: 48 c7 04 24 63 00 00 00      (8 B, off 4)
+    //    call +9 (off 26)   : e8 09 00 00 00               (5 B, off 12 -> next=17, 17+9=26)
+    //    mov rax, [rsp]     : 48 8b 04 24                  (4 B, off 17)
+    //    add rsp, 24        : 48 83 c4 18                  (4 B, off 21)
+    //    ret                : c3                           (1 B, off 25)
+    //    go-clobber         : at off 26 (12 B)
+    const badCallerHex = join(dir, "go-bad-caller.hex");
+    writeFileSync(
+      badCallerHex,
+      "48 83 ec 18 48 c7 04 24 63 00 00 00 e8 09 00 00 00 48 8b 04 24 48 83 c4 18 c3 " + calleeBytes + "\n",
+      "utf8",
+    );
+    const badCallerSpec = join(dir, "go-bad-caller.spec.json");
+    writeFileSync(
+      badCallerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 40,
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 99 } }],
+      }),
+      "utf8",
+    );
+    const badCallerHints = join(dir, "go-callee-bindings.hints.json");
+    writeFileSync(
+      badCallerHints,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: [{ param: "x", reg: "rax" }],
+        ret_bindings: [{ result: "r", loc: "rax" }],
+      }),
+      "utf8",
+    );
+
+    // Note: callee receipt has hints_sha256: null (bound via --abi go-internal --signature u64-to-u64),
+    // and caller runs under --abi go-internal --signature u64-to-u64 too!
+    void badCallerHints;
+    const refutedCaller = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", badCallerHex,
+        "--offset", "0",
+        "--length", "26",
+        "--spec", badCallerSpec,
+        "--abi", "go-internal",
+        "--signature", "u64-to-u64",
+        "--callee", `receipt:26:${calleeRcptPath}:${calleeSpec}:${calleeHints}`,
+        "--callee-key", keyPath,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(refutedCaller.status, 1, "caller relying on clobbered [rsp+0] slot inside callee writable window MUST NOT prove");
+    assert.equal((JSON.parse(refutedCaller.stdout) as { verdict: string }).verdict, "REFUTED", refutedCaller.stdout);
+
+    // 3. Positive control: caller stores 99 at [rsp+16] (OUTSIDE callee's 16-byte writable window [rsp+0, rsp+16)!) and reloads [rsp+16] -> PROVED!
+    //    sub rsp, 24           : 48 83 ec 18                     (4 B, off 0)
+    //    mov qword [rsp+16], 99: 48 c7 44 24 10 63 00 00 00      (9 B, off 4)
+    //    call +10 (off 28)     : e8 0a 00 00 00                  (5 B, off 13 -> next=18, 18+10=28)
+    //    mov rax, [rsp+16]     : 48 8b 44 24 10                  (5 B, off 18)
+    //    add rsp, 24           : 48 83 c4 18                     (4 B, off 23)
+    //    ret                   : c3                              (1 B, off 27)
+    //    go-clobber            : at off 28 (12 B)
+    const okCallerHex = join(dir, "go-ok-caller.hex");
+    writeFileSync(
+      okCallerHex,
+      "48 83 ec 18 48 c7 44 24 10 63 00 00 00 e8 0a 00 00 00 48 8b 44 24 10 48 83 c4 18 c3 " + calleeBytes + "\n",
+      "utf8",
+    );
+    const okCaller = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", okCallerHex,
+        "--offset", "0",
+        "--length", "28",
+        "--spec", badCallerSpec,
+        "--abi", "go-internal",
+        "--signature", "u64-to-u64",
+        "--callee", `receipt:28:${calleeRcptPath}:${calleeSpec}:${calleeHints}`,
+        "--callee-key", keyPath,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(okCaller.status, 0, okCaller.stdout + okCaller.stderr);
+    assert.equal((JSON.parse(okCaller.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // 4. Tampering with `caller_stack_window.writable = false` breaks the HMAC seal!
+    const tamperedCswPath = join(dir, "go-clobber-tampered.receipt.json");
+    writeFileSync(
+      tamperedCswPath,
+      JSON.stringify({
+        ...calleeRcpt,
+        caller_stack_window: { forbidden_prefix_bytes: 0, window_bytes: 0, writable: false },
+      }),
+      "utf8",
+    );
+    const badSealCsw = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", okCallerHex,
+        "--offset", "0",
+        "--length", "28",
+        "--spec", badCallerSpec,
+        "--abi", "go-internal",
+        "--signature", "u64-to-u64",
+        "--callee", `receipt:28:${tamperedCswPath}:${calleeSpec}:${calleeHints}`,
+        "--callee-key", keyPath,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(badSealCsw.status, 1);
+    assert.equal((JSON.parse(badSealCsw.stdout) as { code: string }).code, "prove-callee-receipt-bad-seal");
+
+    // 5. Legacy/synthetic native receipt omitting `caller_stack_window` (or `fp_env`) MUST fail closed even if validly sealed!
+    const noCswObj: Record<string, unknown> = { ...calleeRcpt };
+    delete noCswObj["caller_stack_window"];
+    const noCswPayload: ProofSealPayload = {
+      schema: String(noCswObj["schema"]),
+      lowering: String(noCswObj["lowering"]),
+      ir_schema: (noCswObj["ir_schema"] as string | null) ?? null,
+      ok: Boolean(noCswObj["ok"]),
+      verdict: String(noCswObj["verdict"]),
+      target: String(noCswObj["target"]),
+      proof_mode: String(noCswObj["proof_mode"]),
+      profile: String(noCswObj["profile"]),
+      abi: (noCswObj["abi"] as string | null) ?? null,
+      resolved_bindings: (noCswObj["resolved_bindings"] as ProofSealPayload["resolved_bindings"]) ?? null,
+      fp_env: (noCswObj["fp_env"] as ProofSealPayload["fp_env"]) ?? null,
+      code_sha256: String(noCswObj["code_sha256"]),
+      rodata_sha256: (noCswObj["rodata_sha256"] as string | null) ?? null,
+      contract_sha256: (noCswObj["contract_sha256"] as string | null) ?? null,
+      spec_sha256: String(noCswObj["spec_sha256"]),
+      hints_sha256: (noCswObj["hints_sha256"] as string | null) ?? null,
+      vc_set_sha256: String(noCswObj["vc_set_sha256"]),
+      solved_query_set_sha256: (noCswObj["solved_query_set_sha256"] as string | null) ?? null,
+      solver: String(noCswObj["solver"]),
+      solver_version: (noCswObj["solver_version"] as string | null) ?? null,
+      solver_mode: String(noCswObj["solver_mode"]),
+      solver_binary_sha256: (noCswObj["solver_binary_sha256"] as string | null) ?? null,
+      solver_trusted: Boolean(noCswObj["solver_trusted"]),
+      rlimit: (noCswObj["rlimit"] as number | null) ?? null,
+      side_channel: noCswObj["side_channel"] as ProofSealPayload["side_channel"],
+      subject: noCswObj["subject"] as ProofSealPayload["subject"],
+      path_coverage: noCswObj["path_coverage"] as ProofSealPayload["path_coverage"],
+      threads: null,
+      assumed_callees: null,
+      assumption_ledger: (noCswObj["assumption_ledger"] as ProofSealPayload["assumption_ledger"]) ?? null,
+      solver_provenance: (noCswObj["solver_provenance"] as ProofSealPayload["solver_provenance"]) ?? null,
+    };
+    noCswObj["seal"] = computeProofReceiptSeal(noCswPayload, keyHex);
+    const noCswPath = join(dir, "go-clobber-no-csw.receipt.json");
+    writeFileSync(noCswPath, JSON.stringify(noCswObj), "utf8");
+    const badNoCsw = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", okCallerHex,
+        "--offset", "0",
+        "--length", "28",
+        "--spec", badCallerSpec,
+        "--abi", "go-internal",
+        "--signature", "u64-to-u64",
+        "--callee", `receipt:28:${noCswPath}:${calleeSpec}:${calleeHints}`,
+        "--callee-key", keyPath,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(badNoCsw.status, 1, "native receipt missing caller_stack_window must fail closed");
+    assert.equal((JSON.parse(badNoCsw.stdout) as { code: string }).code, "prove-callee-receipt-mismatch");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

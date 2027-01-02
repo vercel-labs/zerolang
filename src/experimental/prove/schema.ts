@@ -2011,6 +2011,8 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "profile",
   "abi",
   "resolved_bindings",
+  "fp_env",
+  "caller_stack_window",
   "code_bytes",
   "insn_count",
   "code_sha256",

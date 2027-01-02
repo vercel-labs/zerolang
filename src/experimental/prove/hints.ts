@@ -70,6 +70,12 @@ export type CalleeImplicitParam =
 export type NativeHoareCalleeSummary = {
   spec: RoutineSpec;
   hints: ProofHints | null;
+  /** Sealed caller-stack window from a native callee receipt (when writable, havocs `[callee_sp + forbiddenPrefixBytes, callee_sp + forbiddenPrefixBytes + windowBytes)`). */
+  callerStackWindow?: {
+    readonly forbiddenPrefixBytes: number;
+    readonly windowBytes: number;
+    readonly writable: boolean;
+  } | null;
 };
 
 /** Verified callee summary bound to a relative call or tail-call branch offset (populated only after proving the callee). */

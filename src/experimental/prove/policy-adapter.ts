@@ -574,6 +574,8 @@ export function receiptToAssuranceInput(
       profile,
       abi: parsedAbi.abi,
       resolved_bindings: parsedAbi.resolvedBindings,
+      fp_env: parsedAbi.fpEnv,
+      caller_stack_window: parsedAbi.callerStackWindow,
       code_sha256: asString(objGet(root, "code_sha256")) ?? "",
       rodata_sha256: asString(objGet(root, "rodata_sha256")),
       contract_sha256: asString(objGet(root, "contract_sha256")),

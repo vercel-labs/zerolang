@@ -30,6 +30,8 @@ import {
   verifyProofReceiptSeal,
   type ProofAssumedCalleeSeal,
   type ProofAssumptionEntry,
+  type ProofCallerStackWindowSeal,
+  type ProofFpEnvSeal,
   type ProofResolvedBindings,
   type ProofSealPayload,
 } from "./attestation.ts";
@@ -667,6 +669,8 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     profile,
     abi: parsedAbi.abi,
     resolved_bindings: parsedAbi.resolvedBindings,
+    fp_env: parsedAbi.fpEnv,
+    caller_stack_window: parsedAbi.callerStackWindow,
     code_sha256: codeSha,
     rodata_sha256: asString(objGet(root, "rodata_sha256")),
     contract_sha256: contractSha,
@@ -1110,6 +1114,8 @@ export type CalleeReceiptCompositionResult =
       liveBytes: readonly number[] | null;
       assumptionLedger: ProofAssumptionEntry[];
       assumedCallees: ProofAssumedCalleeSeal[];
+      fpEnv: ProofFpEnvSeal | null;
+      callerStackWindow: ProofCallerStackWindowSeal | null;
     }
   | { ok: false; code: string; message: string };
 
@@ -1196,8 +1202,8 @@ export function verifyCalleeReceiptForComposition(
     };
   }
 
-  // Verify target ABI compatibility against profile and any container symbol metadata.
-  if (opts.expectedAbiId !== null && (opts.expectedTarget === "linux-x86_64" || opts.expectedTarget === "linux-aarch64")) {
+  // Verify native profile validity (sealed `abi` and `resolved_bindings` are enforced post-HMAC below).
+  if (opts.expectedTarget === "linux-x86_64" || opts.expectedTarget === "linux-aarch64") {
     const profObj = opts.expectedTarget === "linux-aarch64" ? arm64ProfileById(profile) : profileById(profile);
     if (profObj === null) {
       return {
@@ -1206,23 +1212,21 @@ export function verifyCalleeReceiptForComposition(
         message: `callee receipt profile '${profile}' is unknown for target '${opts.expectedTarget}'`,
       };
     }
-    let receiptAbi: string = profObj.abi;
-    const symKeys = ["elf_symbol", "pe_symbol", "macho_symbol"] as const;
-    for (let i = 0; i < symKeys.length; i++) {
-      const symObj = asObj(objGet(root, symKeys[i] as string));
-      if (symObj !== null) {
-        const symAbi = asString(objGet(symObj, "abi"));
-        if (symAbi !== null && symAbi.length > 0) {
-          receiptAbi = symAbi;
+    if (opts.expectedAbiId !== null) {
+      const symKeys = ["elf_symbol", "pe_symbol", "macho_symbol"] as const;
+      for (let i = 0; i < symKeys.length; i++) {
+        const symObj = asObj(objGet(root, symKeys[i] as string));
+        if (symObj !== null) {
+          const symAbi = asString(objGet(symObj, "abi"));
+          if (symAbi !== null && symAbi.length > 0 && !isCompatibleNativeAbi(symAbi, opts.expectedAbiId, opts.expectedTarget)) {
+            return {
+              ok: false,
+              code: "prove-callee-receipt-mismatch",
+              message: `callee receipt container symbol ABI '${symAbi}' is incompatible with caller ABI '${opts.expectedAbiId}'`,
+            };
+          }
         }
       }
-    }
-    if (!isCompatibleNativeAbi(receiptAbi, opts.expectedAbiId, opts.expectedTarget)) {
-      return {
-        ok: false,
-        code: "prove-callee-receipt-mismatch",
-        message: `callee receipt ABI '${receiptAbi}' is incompatible with caller ABI '${opts.expectedAbiId}'`,
-      };
     }
   }
 
@@ -1392,6 +1396,8 @@ export function verifyCalleeReceiptForComposition(
     profile,
     abi: parsedAbi.abi,
     resolved_bindings: parsedAbi.resolvedBindings,
+    fp_env: parsedAbi.fpEnv,
+    caller_stack_window: parsedAbi.callerStackWindow,
     code_sha256: codeSha,
     rodata_sha256: rodataSha,
     contract_sha256: contractSha,
@@ -1424,7 +1430,8 @@ export function verifyCalleeReceiptForComposition(
     };
   }
 
-  // Enforce sealed native ABI and resolved argument/return bindings strictly after HMAC verification.
+  // Enforce sealed native ABI, resolved argument/return bindings, FP-environment dependence,
+  // and caller-stack window strictly after HMAC verification.
   if (opts.expectedTarget === "linux-x86_64" || opts.expectedTarget === "linux-aarch64") {
     if (parsedAbi.abi === null) {
       return {
@@ -1457,6 +1464,20 @@ export function verifyCalleeReceiptForComposition(
           message: `callee receipt sealed resolved_bindings (${actualCanon}) do not match caller-expected bindings (${expectedCanon})`,
         };
       }
+    }
+    if (parsedAbi.fpEnv === null) {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-mismatch",
+        message: "native callee receipt must bind an explicit sealed 'fp_env' field",
+      };
+    }
+    if (parsedAbi.callerStackWindow === null) {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-mismatch",
+        message: "native callee receipt must bind an explicit sealed 'caller_stack_window' field",
+      };
     }
   }
 
@@ -1588,5 +1609,7 @@ export function verifyCalleeReceiptForComposition(
     liveBytes,
     assumptionLedger,
     assumedCallees,
+    fpEnv: parsedAbi.fpEnv,
+    callerStackWindow: parsedAbi.callerStackWindow,
   };
 }

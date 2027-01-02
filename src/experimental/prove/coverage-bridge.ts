@@ -54,7 +54,9 @@ import {
   verifyProofReceiptSeal,
   type ProofAssumptionEntry,
   type ProofAssumedCalleeSeal,
+  type ProofCallerStackWindowSeal,
   type ProofCrosscheckSeal,
+  type ProofFpEnvSeal,
   type ProofPathArm,
   type ProofPathCoverage,
   type ProofResolvedBindings,
@@ -510,7 +512,13 @@ export function parseCrosscheckFromReceipt(
 export function parseNativeAbiAndBindingsFromReceipt(
   root: JsonObject,
 ):
-  | { ok: true; abi: string | null; resolvedBindings: ProofResolvedBindings | null }
+  | {
+      ok: true;
+      abi: string | null;
+      resolvedBindings: ProofResolvedBindings | null;
+      fpEnv: ProofFpEnvSeal | null;
+      callerStackWindow: ProofCallerStackWindowSeal | null;
+    }
   | { ok: false; message: string } {
   const rawAbi = objGet(root, "abi");
   let abi: string | null = null;
@@ -576,7 +584,72 @@ export function parseNativeAbiAndBindingsFromReceipt(
     }
     resolvedBindings = { reg_bindings: regBindings, ret_bindings: retBindings };
   }
-  return { ok: true, abi, resolvedBindings };
+
+  const rawFpEnv = objGet(root, "fp_env");
+  let fpEnv: ProofFpEnvSeal | null = null;
+  if (rawFpEnv !== null && rawFpEnv.kind !== "null") {
+    const feObj = asObj(rawFpEnv);
+    if (feObj === null) {
+      return { ok: false, message: "receipt 'fp_env' must be an object when present" };
+    }
+    const dependent = asBool(objGet(feObj, "dependent"));
+    const rm = asString(objGet(feObj, "rounding_mode"));
+    const ftz = asBool(objGet(feObj, "flush_to_zero"));
+    const daz = asBool(objGet(feObj, "denormals_are_zero"));
+    const masked = asBool(objGet(feObj, "exceptions_masked"));
+    if (
+      dependent === null ||
+      (rm !== "RNE" && rm !== "RTZ" && rm !== "RDN" && rm !== "RUP" && rm !== "RTN" && rm !== "RTP") ||
+      ftz === null ||
+      daz === null ||
+      masked === null
+    ) {
+      return {
+        ok: false,
+        message: "receipt 'fp_env' requires boolean dependent/flush_to_zero/denormals_are_zero/exceptions_masked and valid rounding_mode",
+      };
+    }
+    fpEnv = {
+      dependent,
+      rounding_mode: rm,
+      flush_to_zero: ftz,
+      denormals_are_zero: daz,
+      exceptions_masked: masked,
+    };
+  }
+
+  const rawCsw = objGet(root, "caller_stack_window");
+  let callerStackWindow: ProofCallerStackWindowSeal | null = null;
+  if (rawCsw !== null && rawCsw.kind !== "null") {
+    const cswObj = asObj(rawCsw);
+    if (cswObj === null) {
+      return { ok: false, message: "receipt 'caller_stack_window' must be an object when present" };
+    }
+    const prefix = asNum(objGet(cswObj, "forbidden_prefix_bytes"));
+    const windowBytes = asNum(objGet(cswObj, "window_bytes"));
+    const writable = asBool(objGet(cswObj, "writable"));
+    if (
+      prefix === null ||
+      !Number.isInteger(prefix) ||
+      prefix < 0 ||
+      windowBytes === null ||
+      !Number.isInteger(windowBytes) ||
+      windowBytes < 0 ||
+      writable === null
+    ) {
+      return {
+        ok: false,
+        message: "receipt 'caller_stack_window' requires non-negative integer forbidden_prefix_bytes/window_bytes and boolean writable",
+      };
+    }
+    callerStackWindow = {
+      forbidden_prefix_bytes: prefix,
+      window_bytes: windowBytes,
+      writable,
+    };
+  }
+
+  return { ok: true, abi, resolvedBindings, fpEnv, callerStackWindow };
 }
 
 function readBoundedFileBytes(
@@ -945,6 +1018,8 @@ export function buildProofCoverageOverlay(
       profile,
       abi: parsedAbi.abi,
       resolved_bindings: parsedAbi.resolvedBindings,
+      fp_env: parsedAbi.fpEnv,
+      caller_stack_window: parsedAbi.callerStackWindow,
       code_sha256: asString(objGet(root, "code_sha256")) ?? "",
       rodata_sha256: asString(objGet(root, "rodata_sha256")),
       contract_sha256: asString(objGet(root, "contract_sha256")),
