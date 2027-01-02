@@ -386,10 +386,12 @@
       "files": {
         "intent.md": "sha256:a68a17376d177b2218e618b3ef799742ea5140e63e4992b98bc6ad61f265dfa7",
         "wasm32/code.hex": "sha256:7719048117c5178097012273f99b455fcf7a876df4aa9a698f2174460b9f97a3",
+        "wasm32/spec.json": "sha256:b3402dc3556cf1f170ae9528a4f32bebff807b83a91764f2c4f2742d0a7f51f4",
         "wasm32/tests/public.json": "sha256:a1f7945d00f390d1a0b78f0015485672e65398198b89daac8483cffbc1b78dbf"
       },
-      "bundle_digest": "sha256:fb547a5b7711c5bdb32dab053cd582e37c7d58994c6a8553cdeb6027d33ad492",
-      "tests_digest": "sha256:3a76a35aa83db750ef09b784094a75d39b7c1a061a1957d295e075599d4d1ed3"
+      "bundle_digest": "sha256:0d9e837ee901ed65678a02dc5a1ac262a2540a146b0510ab8a6e9ce213b80ad0",
+      "tests_digest": "sha256:3a76a35aa83db750ef09b784094a75d39b7c1a061a1957d295e075599d4d1ed3",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact 128-bit IEEE-754 f32 Hamilton quaternion product witnesses via load_u64 (i*j=k, i*i=-1, (1,2,3,4)*1=(1,2,3,4) with exact zero signs; 0 loops)."
     }
   }
 }

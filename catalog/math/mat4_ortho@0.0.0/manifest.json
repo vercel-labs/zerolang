@@ -335,10 +335,12 @@
       "files": {
         "intent.md": "sha256:7218c6dbc8f850b717ed42b4872eb831751f0a6078de8d4b3f5d202fd3ab05a0",
         "wasm32/code.hex": "sha256:6d74cb03a36d0941acec6cad761d10a881993eb25279b6311096f411c7734108",
+        "wasm32/spec.json": "sha256:0b7dfc6e422db9f0eec7cdae484cc215f1c0483c5d92b0010d700eda644c3764",
         "wasm32/tests/public.json": "sha256:c4c765be2fe287b1f7c3b94e0b9469e854fe1455ad4ee913c1b0be773f1b3a85"
       },
-      "bundle_digest": "sha256:c521ac4149a46ef97c510bef3ecd1e37aa2c8eb09cb76071d094cc4c0ed5bb80",
-      "tests_digest": "sha256:25f2d39350487bddb466187deed3a5f0d7cb8949b2c99e06a5efc1e50b12eed9"
+      "bundle_digest": "sha256:d2c3a5522ea6cef57b87403e659a39c73a138f1d0daa900b3a723999f437b675",
+      "tests_digest": "sha256:25f2d39350487bddb466187deed3a5f0d7cb8949b2c99e06a5efc1e50b12eed9",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact 512-bit IEEE-754 f32 4x4 orthographic projection matrix witness via load_u64 ([-1,1]x[-1,1]x[0,1] -> exact +0.0/1.0/-1.0 bit patterns; 0 loops)."
     }
   }
 }
