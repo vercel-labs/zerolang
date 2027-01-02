@@ -62,10 +62,12 @@ import {
   ptrMayReferenceLocalStack,
   ptrOffAlign,
   ptrVal,
+  regIsNonEscaping,
   regionLength,
   regionLogicalId,
   regionWritable,
   regIndex,
+  slotIsNonEscaping,
   stackAccessRange,
   stackPtrVal,
   topVal,
@@ -3077,13 +3079,13 @@ function readOverlapsNonEscapingSpill(
   if (resolved.kind === "unbounded_stack") {
     const slots = activeFrameSlots(state.frame);
     for (const slot of slots.values()) {
-      if (slot.kind === "spill" && ptrIsNonEscaping(state, slot.value)) {
+      if (slotIsNonEscaping(state, slot)) {
         return { overlaps: true, exactEightByte: false };
       }
     }
     if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined) {
       for (const cs of state.frame.callerSlots.values()) {
-        if (cs.initialized && ptrIsNonEscaping(state, cs.value)) {
+        if (cs.nonEscaping === true || (cs.initialized && ptrIsNonEscaping(state, cs.value))) {
           return { overlaps: true, exactEightByte: false };
         }
       }
@@ -3099,7 +3101,11 @@ function readOverlapsNonEscapingSpill(
     const entryLo = resolved.disp - state.frame.rspOffset;
     const entryHi = entryLo + access.width;
     for (const [off, cs] of state.frame.callerSlots.entries()) {
-      if (entryLo < off + 8 && entryHi > off && cs.initialized && ptrIsNonEscaping(state, cs.value)) {
+      if (
+        entryLo < off + 8 &&
+        entryHi > off &&
+        (cs.nonEscaping === true || (cs.initialized && ptrIsNonEscaping(state, cs.value)))
+      ) {
         return { overlaps: true, exactEightByte: entryLo === off && access.width === 8 };
       }
     }
@@ -3107,10 +3113,10 @@ function readOverlapsNonEscapingSpill(
   }
   const slots = activeFrameSlots(state.frame);
   for (const [depthHi, slot] of slots.entries()) {
-    if (slot.kind !== "spill") continue;
+    if (!slotIsNonEscaping(state, slot)) continue;
     const w = slot.width ?? 8;
     const slotLo = depthHi - w + 1;
-    if (slotLo <= resolved.range.hi && resolved.range.lo <= depthHi && ptrIsNonEscaping(state, slot.value)) {
+    if (slotLo <= resolved.range.hi && resolved.range.lo <= depthHi) {
       const exactEightByte =
         (resolved.kind === "exact_direct" || resolved.kind === "exact_indirect") &&
         access.width === 8 &&
@@ -3225,7 +3231,7 @@ function checkNonEscapeInsn(
       for (let vi = 0; vi < valRegs.length; vi++) {
         const vReg = valRegs[vi] as string;
         const v = readStackAwareReg(state, vReg, arch);
-        if (!ptrIsNonEscaping(state, v)) continue;
+        if (!ptrIsNonEscaping(state, v) && !regIsNonEscaping(state, vReg, arch)) continue;
         if (!strictlyLocal) {
           return violation(
             "illegal-memory-access",
@@ -3296,7 +3302,7 @@ function checkNonEscapeInsn(
       }
       if (isAddrReg) continue;
       const v = readStackAwareReg(state, r, arch);
-      if (ptrIsNonEscaping(state, v)) {
+      if (ptrIsNonEscaping(state, v) || regIsNonEscaping(state, r, arch)) {
         return violation(
           "illegal-memory-access",
           insn,
@@ -3307,10 +3313,10 @@ function checkNonEscapeInsn(
     }
   }
 
-  // Unconditionally refuse returning a non-escaping pointer at `ret` (even without a contract).
+  // Unconditionally refuse returning a non-escaping pointer (or tainted derivative) at `ret` (even without a contract).
   if (isReturnInsn(insn)) {
     const primaryVal = readStackAwareReg(state, arch.resultReg, arch);
-    if (ptrIsNonEscaping(state, primaryVal)) {
+    if (ptrIsNonEscaping(state, primaryVal) || regIsNonEscaping(state, arch.resultReg, arch)) {
       return violation(
         "return-value",
         insn,
@@ -3321,7 +3327,7 @@ function checkNonEscapeInsn(
     if (contract === null) {
       const secondaryReg = arch.id === "linux-aarch64" ? "x1" : "rdx";
       const secondaryVal = readStackAwareReg(state, secondaryReg, arch);
-      if (ptrMayReferenceLocalStack(secondaryVal)) {
+      if (ptrMayReferenceLocalStack(secondaryVal) || regIsNonEscaping(state, secondaryReg, arch)) {
         return violation(
           "return-value",
           insn,

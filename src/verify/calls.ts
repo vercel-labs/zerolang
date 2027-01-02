@@ -47,6 +47,7 @@ import {
   LOCAL_STACK_REGION,
   MAX_TRACKED,
   activeFrameOffset,
+  activeFrameSlots,
   addRegBound,
   clearRegRelationsFor,
   copyState,
@@ -73,10 +74,13 @@ import {
   ptrOffAlign,
   ptrVal,
   readFrameSpillInterval,
+  regIsNonEscaping,
   regionBaseAlign,
   regionLength,
   regionLogicalId,
   regionWritable,
+  setRegNonEscaping,
+  slotIsNonEscaping,
   stackIntervalsOverlap,
   topVal,
   type FlagFact,
@@ -1419,6 +1423,21 @@ function applyContractCall(
     const val = resolvedParam.val;
 
     if (param.kind === "int") {
+      if (regIsNonEscaping(state, param.reg, arch)) {
+        return {
+          ok: false,
+          violation: badCall(
+            "contract-precondition-failed",
+            insn,
+            "non-escaping pointer",
+            `${label} to ${contract.id}@${contract.version}: integer parameter ${param.name} (${param.reg}) cannot receive a value derived from a non-escaping stack or no_capture pointer`,
+            target,
+            `${param.reg} (${param.name}): non-pointer integer`,
+            `${param.reg}: derived from non-escaping pointer`,
+            `do not pass stack or no_capture pointer-derived values into integer parameter ${param.name}`,
+          ),
+        };
+      }
       // `syscall:clone` passes its 64-bit `arg` word opaquely into the spawned worker's first
       // ABI register (`rdi`/`x0`). A caller passing a proven pointer for a pointer-parameter
       // worker is validated against the worker's declared parameter contract in step 3b below.
@@ -1531,7 +1550,7 @@ function applyContractCall(
         ),
       };
     }
-    if (ptrIsNonEscaping(state, val)) {
+    if (ptrIsNonEscaping(state, val) || regIsNonEscaping(state, param.reg, arch)) {
       if (param.no_capture !== true) {
         return {
           ok: false,
@@ -1669,6 +1688,28 @@ function applyContractCall(
                 `place the local stack buffer outside saved callee-saved register slots`,
               ),
             };
+          }
+          if (param.access !== "write") {
+            const slots = activeFrameSlots(state.frame);
+            for (const [depthHi, slot] of slots.entries()) {
+              if (!slotIsNonEscaping(state, slot)) continue;
+              const slotLo = depthHi - (slot.width ?? 8) + 1;
+              if (slotLo <= range.hi && range.lo <= depthHi) {
+                return {
+                  ok: false,
+                  violation: badCall(
+                    "contract-precondition-failed",
+                    insn,
+                    "non-escaping pointer",
+                    `${label} to ${contract.id}@${contract.version}: readable local stack buffer ${param.name} (${param.reg}) overlaps a spilled non-escaping pointer at depth ${String(depthHi)}`,
+                    target,
+                    `${param.reg} (${param.name}): disjoint from spilled non-escaping pointer slots`,
+                    `${param.reg}: depths [${String(range.lo)}, ${String(range.hi)}] overlap non-escaping spill at [${String(slotLo)}, ${String(depthHi)}]`,
+                    `overwrite or place the local stack buffer disjoint from spilled stack/no_capture pointers before passing it to ${contract.id}@${contract.version}`,
+                  ),
+                };
+              }
+            }
           }
           if (param.access !== "read") {
             writtenLocalStackRanges.push(range);
@@ -2418,6 +2459,7 @@ function applyContractCall(
     const idx = archGprIndex(arch, reg);
     if (idx >= 0) {
       next.regs[idx] = topVal();
+      setRegNonEscaping(next, idx, false);
       markWritten(next, idx);
     }
     if (archNormalizeReg(arch, reg) === fpRegName) {

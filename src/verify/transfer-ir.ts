@@ -56,6 +56,7 @@ import {
   ptrOffAlign,
   ptrWalking,
   readFrameSpillInterval,
+  regIsNonEscaping,
   restoreEntry,
   sanitizeMultiBasePtr,
   sanitizeSpillValue,
@@ -109,6 +110,7 @@ import {
   mulIntVals,
   negateCondition,
   parseDynamicStackAlign,
+  propagateNonEscapingTaint,
   recordLocalStackWriteAccess,
   refineOnBranch,
   regMask,
@@ -773,6 +775,7 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
       syncRegRelations(state, next, insn, wMask, arch);
       restoreX64StringPreservedWalks(next, step.preservedWalks);
       establishWalks(next, profile, arch, walkHints);
+      propagateNonEscapingTaint(state, next, insn, profile, arch);
       return { ok: true, state: normalizeState(next) };
     }
     const tmps = new Map<number, RegVal>();
@@ -919,7 +922,9 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
             insn.opName === "mov"
               ? sanitizeSpillValue(evalX64IrExpr(state, tmps, tmpSrc, stmt.value, profile, arch), stmt.width)
               : null;
-          recordLocalStackWriteAccess(next, memAcc, 0, stored, profile, arch, state);
+          const srcTainted =
+            insn.opName === "mov" && insn.srcReg !== null && regIsNonEscaping(state, insn.srcReg, arch);
+          recordLocalStackWriteAccess(next, memAcc, 0, stored, profile, arch, state, srcTainted);
           break;
         }
         case "push": {
@@ -935,11 +940,12 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
             return { ok: false, violation: bad("stack-imbalance", insn, "local frame", "local stack frame exceeds the profile's local-frame budget") };
           }
           const v = evalX64IrExpr(next, tmps, tmpSrc, stmt.value, profile, arch);
+          const pushTainted = insn.readsRegs.length > 0 && regIsNonEscaping(state, insn.readsRegs[0] as string, arch);
           if (v.tag === "saved") {
             invalidateLocalStackAliasesInDepthRange(next, nextOffset - 7, nextOffset);
             setFrameSavedRegSlot(next.frame, nextOffset, v.origReg);
           } else {
-            setFrameSpillInterval(next.frame, nextOffset - 7, nextOffset, v);
+            setFrameSpillInterval(next.frame, nextOffset - 7, nextOffset, v, pushTainted);
           }
           next.frame.rspOffset = nextOffset;
           next.frame.pushes = pushes;
@@ -1189,6 +1195,7 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
     syncWalks(state, next, insn, wMask, arch);
     syncRegRelations(state, next, insn, wMask, arch);
     establishWalks(next, profile, arch, walkHints);
+    propagateNonEscapingTaint(state, next, insn, profile, arch);
 
     return { ok: true, state: normalizeState(next) };
   };
@@ -1719,13 +1726,18 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
             };
             const raw = evalArm64IrExpr(next, tmps, tmpSrc, stmt.value, insn, profile, arch);
             const sv = sanitizeSpillValue(raw, stmt.width);
+            const rawValExpr = stmt.value.kind === "tmp" ? tmpSrc.get(stmt.value.id) : stmt.value;
+            const armStoreTainted =
+              rawValExpr !== undefined &&
+              rawValExpr.kind === "reg" &&
+              regIsNonEscaping(state, rawValExpr.place.reg, arch);
             if (sv !== null && sv.tag === "saved" && next.frame.dynamicAlign === undefined) {
               const res = resolveLocalStackAccess(next, memAcc, dispDelta, profile, arch, state);
               if (res !== null && (res.kind === "exact_direct" || res.kind === "exact_indirect")) {
                 invalidateLocalStackAliasesInDepthRange(next, res.range.lo, res.range.hi);
               }
             }
-            recordLocalStackWriteAccess(next, memAcc, dispDelta, sv, profile, arch, state);
+            recordLocalStackWriteAccess(next, memAcc, dispDelta, sv, profile, arch, state, armStoreTainted);
           }
           break;
         }
@@ -1891,6 +1903,7 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
     syncWalks(state, next, insn, wMask, arch);
     syncRegRelations(state, next, insn, wMask, arch);
     establishWalks(next, profile, arch, walkHints);
+    propagateNonEscapingTaint(state, next, insn, profile, arch);
 
     return { ok: true, state: normalizeState(next) };
   };

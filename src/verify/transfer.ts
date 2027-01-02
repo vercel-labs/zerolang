@@ -110,16 +110,21 @@ import {
   ptrBases,
   ptrIsAmbiguous,
   ptrIsLocalStackOnly,
+  ptrIsNonEscaping,
   ptrMayReferenceLocalStack,
   ptrOffAlign,
   ptrVal,
   ptrWalking,
   provePtrSubSliceInRegion,
+  regIdxIsNonEscaping,
   regIndex,
+  regIsNonEscaping,
   regionLength,
   regionWritable,
   restoreEntry,
+  setRegNonEscaping,
   shiftWalks,
+  slotIsNonEscaping,
   stateLeq,
   tightenLowerRel,
   tightenUpperRel,
@@ -1325,7 +1330,9 @@ export function recordLocalStackWriteAccess(
   profile: LeafProfile,
   arch: ArchDescriptor = DEFAULT_ARCH,
   addrState: FlowState = state,
+  storedTainted: boolean = false,
 ): void {
+  const valTainted = storedTainted || (stored !== null && ptrIsNonEscaping(addrState, stored));
   const resolved = resolveLocalStackAccess(state, access, dispDelta, profile, arch, addrState);
   if (resolved === null) {
     if (!access.ripRelative && access.base !== null && archNormalizeReg(arch, access.base) !== profile.stackReg) {
@@ -1356,9 +1363,19 @@ export function recordLocalStackWriteAccess(
       for (const [off, prev] of state.frame.callerSlots.entries()) {
         if (entryLo < off + 8 && entryHi > off) {
           if (entryLo === off && access.width === 8) {
-            state.frame.callerSlots.set(off, { initialized: true, value: stored ?? topVal() });
+            const nextCs: { initialized: boolean; value: RegVal; nonEscaping?: boolean } = {
+              initialized: true,
+              value: stored ?? topVal(),
+            };
+            if (valTainted) nextCs.nonEscaping = true;
+            state.frame.callerSlots.set(off, nextCs);
           } else {
-            state.frame.callerSlots.set(off, { initialized: prev.initialized, value: topVal() });
+            const nextCs: { initialized: boolean; value: RegVal; nonEscaping?: boolean } = {
+              initialized: prev.initialized,
+              value: topVal(),
+            };
+            if (valTainted || prev.nonEscaping === true) nextCs.nonEscaping = true;
+            state.frame.callerSlots.set(off, nextCs);
           }
         }
       }
@@ -1366,21 +1383,21 @@ export function recordLocalStackWriteAccess(
     }
     invalidateOverlappingSpillSlots(activeFrameSlots(state.frame), resolved.range.lo, resolved.range.hi);
     if (
-      stored !== null &&
+      (stored !== null || valTainted) &&
       isTrackableStackInterval(resolved.range.lo, resolved.range.hi, activeFrameOffset(state.frame), profile.redZoneBytes)
     ) {
-      setFrameSpillInterval(state.frame, resolved.range.lo, resolved.range.hi, stored);
+      setFrameSpillInterval(state.frame, resolved.range.lo, resolved.range.hi, stored ?? topVal(), valTainted);
     }
     return;
   }
   invalidateOverlappingSpillSlots(activeFrameSlots(state.frame), resolved.range.lo, resolved.range.hi);
   if (
     resolved.kind === "exact_indirect" &&
-    stored !== null &&
+    (stored !== null || valTainted) &&
     state.frame.dynamicAlign === undefined &&
     isInLiveStackFrame(resolved.range.lo, resolved.range.hi, state.frame.rspOffset)
   ) {
-    setFrameSpillInterval(state.frame, resolved.range.lo, resolved.range.hi, stored);
+    setFrameSpillInterval(state.frame, resolved.range.lo, resolved.range.hi, stored ?? topVal(), valTainted);
   }
 }
 
@@ -1396,6 +1413,7 @@ export function verifiedFramePtrRestoreOffset(
   arch: ArchDescriptor = DEFAULT_ARCH,
 ): number | null {
   if (
+    state.frame.dynamicAlign !== undefined ||
     profile.maxLocalBytes <= 0 ||
     insn.opName !== "mov" ||
     insn.memAccess.length !== 0 ||
@@ -1439,6 +1457,9 @@ export function applyFramePtrRestore(
   profile: LeafProfile,
   arch: ArchDescriptor = DEFAULT_ARCH,
 ): string | null {
+  if (state.frame.dynamicAlign !== undefined) {
+    return "untracked-rsp";
+  }
   if (arch.id === "linux-aarch64") {
     if (targetOffset < 0 || targetOffset % 16 !== 0) return "frame-underflow";
     if (targetOffset > profile.maxFrameBytes) return "frame-overflow";
@@ -1461,6 +1482,9 @@ export function applyFramePtrRestore(
   state.frame.frameAlloc = joinFrameAllocHighWater(state.frame.frameAlloc, targetOffset);
   if (targetOffset < prevOffset) {
     invalidateLocalStackAliasesBelowRsp(state);
+    if (state.frame.fpAnchorDepth !== undefined && targetOffset < state.frame.fpAnchorDepth) {
+      state.frame.fpAnchorDepth = undefined;
+    }
   } else if (targetOffset > prevOffset) {
     clobberStraddlingSpillSlots(state.frame.slots, targetOffset);
   }
@@ -1593,12 +1617,16 @@ function recordFrameStores(preState: FlowState, nextState: FlowState, insn: Deco
   if (insn.opName === "push" || insn.opName === "pop") {
     return;
   }
+  const srcTainted =
+    insn.opName === "mov" &&
+    insn.srcReg !== null &&
+    regIsNonEscaping(preState, insn.srcReg, DEFAULT_ARCH);
   for (const access of insn.memAccess) {
     if (access.kind === "read") {
       continue;
     }
     const stored = frameStoredValue(preState, insn, access.width);
-    recordLocalStackWriteAccess(nextState, access, 0, stored, profile, DEFAULT_ARCH, preState);
+    recordLocalStackWriteAccess(nextState, access, 0, stored, profile, DEFAULT_ARCH, preState, srcTainted);
   }
 }
 
@@ -2368,16 +2396,28 @@ function recordArm64FrameStoreAt(
   width: number,
   stored: RegVal | null,
   profile: LeafProfile,
+  storedTainted: boolean = false,
 ): void {
+  const valTainted = storedTainted || (stored !== null && ptrIsNonEscaping(state, stored));
   if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined && disp >= state.frame.rspOffset) {
     const entryLo = disp - state.frame.rspOffset;
     const entryHi = entryLo + width;
     for (const [off, prev] of state.frame.callerSlots.entries()) {
       if (entryLo < off + 8 && entryHi > off) {
         if (entryLo === off && width === 8) {
-          state.frame.callerSlots.set(off, { initialized: true, value: stored ?? topVal() });
+          const nextCs: { initialized: boolean; value: RegVal; nonEscaping?: boolean } = {
+            initialized: true,
+            value: stored ?? topVal(),
+          };
+          if (valTainted) nextCs.nonEscaping = true;
+          state.frame.callerSlots.set(off, nextCs);
         } else {
-          state.frame.callerSlots.set(off, { initialized: prev.initialized, value: topVal() });
+          const nextCs: { initialized: boolean; value: RegVal; nonEscaping?: boolean } = {
+            initialized: prev.initialized,
+            value: topVal(),
+          };
+          if (valTainted || prev.nonEscaping === true) nextCs.nonEscaping = true;
+          state.frame.callerSlots.set(off, nextCs);
         }
       }
     }
@@ -2389,10 +2429,10 @@ function recordArm64FrameStoreAt(
     invalidateLocalStackAliasesInDepthRange(state, range.lo, range.hi);
   }
   if (
-    stored !== null &&
+    (stored !== null || valTainted) &&
     isTrackableStackInterval(range.lo, range.hi, activeFrameOffset(state.frame), profile.redZoneBytes)
   ) {
-    setFrameSpillInterval(state.frame, range.lo, range.hi, stored);
+    setFrameSpillInterval(state.frame, range.lo, range.hi, stored ?? topVal(), valTainted);
   }
 }
 
@@ -3769,16 +3809,18 @@ function transferInsnArm64(
         if (w === 1) return readSub(state, regName, "low8", arch);
         return null;
       };
+      const isArm64StoreTainted = (regName: string | null): boolean =>
+        insn.opClass === "mov" && regName !== null && regIsNonEscaping(state, regName, arch);
       if (onStack) {
         if ((op === "stp" || op === "stnp") && insn.memAccess.length === 2) {
           const second = insn.memAccess[1] as MemAccess;
           const v1 = readArm64StoreVal(insn.srcReg, first.width);
           const v2 = readArm64StoreVal(insn.srcReg2, second.width);
-          recordArm64FrameStoreAt(state, first.disp + dispDelta, first.width, v1, profile);
-          recordArm64FrameStoreAt(state, second.disp + dispDelta, second.width, v2, profile);
+          recordArm64FrameStoreAt(state, first.disp + dispDelta, first.width, v1, profile, isArm64StoreTainted(insn.srcReg));
+          recordArm64FrameStoreAt(state, second.disp + dispDelta, second.width, v2, profile, isArm64StoreTainted(insn.srcReg2));
         } else {
           const v = readArm64StoreVal(insn.srcReg, first.width);
-          recordArm64FrameStoreAt(state, first.disp + dispDelta, first.width, v, profile);
+          recordArm64FrameStoreAt(state, first.disp + dispDelta, first.width, v, profile, isArm64StoreTainted(insn.srcReg));
         }
       } else {
         // Indexed `[sp, xN]` or indirect `LOCAL_STACK_REGION` stores (e.g. `[x29, #-k]`, `[x0]`):
@@ -3787,14 +3829,14 @@ function transferInsnArm64(
           const second = insn.memAccess[1] as MemAccess;
           const v1 = readArm64StoreVal(insn.srcReg, first.width);
           const v2 = readArm64StoreVal(insn.srcReg2, second.width);
-          recordLocalStackWriteAccess(state, first, 0, v1, profile, arch);
-          recordLocalStackWriteAccess(state, second, 0, v2, profile, arch);
+          recordLocalStackWriteAccess(state, first, 0, v1, profile, arch, state, isArm64StoreTainted(insn.srcReg));
+          recordLocalStackWriteAccess(state, second, 0, v2, profile, arch, state, isArm64StoreTainted(insn.srcReg2));
         } else {
           for (let mi = 0; mi < insn.memAccess.length; mi++) {
             const m = insn.memAccess[mi] as MemAccess;
             if (m.kind === "read") continue;
             const v = mi === 0 ? readArm64StoreVal(insn.srcReg, m.width) : null;
-            recordLocalStackWriteAccess(state, m, 0, v, profile, arch);
+            recordLocalStackWriteAccess(state, m, 0, v, profile, arch, state, mi === 0 && isArm64StoreTainted(insn.srcReg));
           }
         }
       }
@@ -4584,8 +4626,11 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
       return "untracked-rsp";
     }
     let value: RegVal;
+    let pushedTainted = false;
     if (insn.readsRegs.length > 0) {
-      value = getReg(state, insn.readsRegs[0] as string);
+      const pushReg = insn.readsRegs[0] as string;
+      value = getReg(state, pushReg);
+      pushedTainted = regIsNonEscaping(state, pushReg, DEFAULT_ARCH);
     } else if (insn.immediate !== null) {
       if (insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) {
         value = intVal(insn.immediate, insn.immediate, null, null, pow2AlignOfConst(insn.immediate) ?? undefined);
@@ -4613,7 +4658,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
       invalidateLocalStackAliasesInDepthRange(state, nextOffset - 7, nextOffset);
       setFrameSavedRegSlot(state.frame, nextOffset, value.origReg);
     } else {
-      setFrameSpillInterval(state.frame, nextOffset - 7, nextOffset, value);
+      setFrameSpillInterval(state.frame, nextOffset - 7, nextOffset, value, pushedTainted);
     }
     return null;
   }
@@ -5692,7 +5737,251 @@ export function applyInsn(
   syncWalks(state, next, insn, writtenMask, arch);
   syncRegRelations(state, next, insn, writtenMask, arch);
   establishWalks(next, profile, arch, walkHints);
+  propagateNonEscapingTaint(state, next, insn, profile, arch);
   return { ok: true, state: normalizeStateInPlace(next) };
+}
+
+function accessReadsNonEscapingSpill(
+  access: MemAccess,
+  state: FlowState,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+): boolean {
+  const resolved = resolveLocalStackAccess(state, access, 0, profile, arch);
+  if (resolved === null) return false;
+  const slots = activeFrameSlots(state.frame);
+  if (resolved.kind === "unbounded_stack") {
+    for (const slot of slots.values()) {
+      if (slotIsNonEscaping(state, slot)) return true;
+    }
+    if (state.frame.dynamicAlign === undefined && state.frame.callerSlots !== undefined) {
+      for (const cs of state.frame.callerSlots.values()) {
+        if (cs.nonEscaping === true || (cs.initialized && ptrIsNonEscaping(state, cs.value))) return true;
+      }
+    }
+    return false;
+  }
+  if (
+    resolved.kind === "exact_direct" &&
+    state.frame.dynamicAlign === undefined &&
+    state.frame.callerSlots !== undefined &&
+    resolved.disp >= state.frame.rspOffset
+  ) {
+    const entryLo = resolved.disp - state.frame.rspOffset;
+    const entryHi = entryLo + access.width;
+    for (const [off, cs] of state.frame.callerSlots.entries()) {
+      if (entryLo < off + 8 && entryHi > off) {
+        if (cs.nonEscaping === true || (cs.initialized && ptrIsNonEscaping(state, cs.value))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  for (const [depthHi, slot] of slots.entries()) {
+    if (!slotIsNonEscaping(state, slot)) continue;
+    const w = slot.width ?? 8;
+    const slotLo = depthHi - w + 1;
+    if (slotLo <= resolved.range.hi && resolved.range.lo <= depthHi) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Propagates independent non-escaping pointer taint (`FlowState.nonEscapingRegs`) across one
+ * instruction step from `preState` to `nextState`. Shared by `transfer.ts` and `transfer-ir.ts`
+ * so reversible or opaque GPR ops (`xor`, `ror`, `neg`, `bswap`, `add`/`sub`, etc.) that widen
+ * a register to `top` or `int` can never launder a `LOCAL_STACK_REGION` or `no_capture` pointer.
+ */
+export function propagateNonEscapingTaint(
+  preState: FlowState,
+  nextState: FlowState,
+  insn: DecodedInsn,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+): void {
+  if (insn.opClass === "call" || insn.opClass === "call_indirect") {
+    return;
+  }
+  const op = insn.opName;
+  if (insn.opClass === "syscall") {
+    if (arch.id === "linux-x86_64") {
+      const raxIdx = archGprIndex(arch, "rax");
+      const rcxIdx = archGprIndex(arch, "rcx");
+      const r11Idx = archGprIndex(arch, "r11");
+      if (raxIdx >= 0) setRegNonEscaping(nextState, raxIdx, false);
+      if (rcxIdx >= 0) setRegNonEscaping(nextState, rcxIdx, false);
+      if (r11Idx >= 0) setRegNonEscaping(nextState, r11Idx, false);
+    } else if (arch.id === "linux-aarch64") {
+      const x0Idx = archGprIndex(arch, "x0");
+      if (x0Idx >= 0) setRegNonEscaping(nextState, x0Idx, false);
+    }
+    return;
+  }
+  if (insn.writesRegs.length === 0) {
+    return;
+  }
+
+  const isNarrowSubWrite =
+    arch.id === "linux-x86_64" &&
+    (insn.dstSubReg === "low8" || insn.dstSubReg === "high8" || insn.dstSubReg === "low16");
+
+  // Precompute whether any memory read operand overlaps a tainted spill slot.
+  let anyMemReadTainted = false;
+  if (insn.memAccess.length > 0 && op !== "lea") {
+    for (let mi = 0; mi < insn.memAccess.length; mi++) {
+      const m = insn.memAccess[mi]!;
+      if (m.kind === "write") continue;
+      if (accessReadsNonEscapingSpill(m, preState, profile, arch)) {
+        anyMemReadTainted = true;
+        break;
+      }
+    }
+  }
+
+  // Pure memory load overwrite (does NOT taint destination with address base/index registers).
+  const isPureMemLoad =
+    insn.memAccess.length > 0 &&
+    op !== "lea" &&
+    (op === "mov" ||
+      op === "movzx" ||
+      op === "movsx" ||
+      op === "ldr" ||
+      op === "ldur" ||
+      op === "ldp" ||
+      op === "ldnp" ||
+      op === "ldrb" ||
+      op === "ldrh" ||
+      op === "ldrsb" ||
+      op === "ldrsh" ||
+      op === "ldrsw");
+
+  // Self-clearing full-register idioms (`xor r, r`, `eor r, r, r`, `sub r, r`, `and r, 0`).
+  const isSelfClear =
+    insn.memAccess.length === 0 &&
+    !isNarrowSubWrite &&
+    insn.dstReg !== null &&
+    (((op === "xor" || op === "eor" || op === "sub") &&
+      insn.srcReg !== null &&
+      archNormalizeReg(arch, insn.dstReg) === archNormalizeReg(arch, insn.srcReg) &&
+      (insn.srcReg2 === null || archNormalizeReg(arch, insn.srcReg2) === archNormalizeReg(arch, insn.srcReg)) &&
+      insn.immediate === null &&
+      !insn.operandModifier) ||
+      (op === "and" && insn.immediate === 0 && insn.srcReg === null));
+
+  // Same-base single-base pointer subtraction (`sub dst, a, b` cancels the base address).
+  let isSameBasePtrDiff = false;
+  if (op === "sub" && insn.memAccess.length === 0 && !isNarrowSubWrite && insn.dstReg !== null) {
+    const lhsName = arch.id === "linux-aarch64" ? insn.srcReg : insn.dstReg;
+    const rhsName = arch.id === "linux-aarch64" ? insn.srcReg2 : insn.srcReg;
+    if (lhsName !== null && rhsName !== null && !insn.operandModifier) {
+      const lv = getReg(preState, lhsName, arch);
+      const rv = getReg(preState, rhsName, arch);
+      if (isPtr(lv) && isPtr(rv) && !ptrIsAmbiguous(lv) && !ptrIsAmbiguous(rv) && lv.base === rv.base) {
+        isSameBasePtrDiff = true;
+      }
+    }
+  }
+
+  // Pure constant immediate load (`mov dst, imm` / `movz` / `movn`).
+  const isPureImmLoad =
+    insn.memAccess.length === 0 &&
+    !isNarrowSubWrite &&
+    (op === "mov" || op === "movz" || op === "movn") &&
+    insn.readsRegs.length === 0;
+
+  // Address-only registers (used solely as memAccess base/index, not as a data operand).
+  const isAddrOnlyReg = (norm: string): boolean => {
+    if (op === "lea" || insn.memAccess.length === 0) return false;
+    let inMem = false;
+    for (let mi = 0; mi < insn.memAccess.length; mi++) {
+      const m = insn.memAccess[mi]!;
+      if (m.base !== null && archNormalizeReg(arch, m.base) === norm) inMem = true;
+      if (m.index !== null && archNormalizeReg(arch, m.index) === norm) inMem = true;
+    }
+    if (!inMem) return false;
+    if (insn.srcReg !== null && archNormalizeReg(arch, insn.srcReg) === norm) return false;
+    if (insn.srcReg2 !== null && archNormalizeReg(arch, insn.srcReg2) === norm) return false;
+    if (
+      insn.dstReg !== null &&
+      archNormalizeReg(arch, insn.dstReg) === norm &&
+      !isPureMemLoad
+    ) {
+      return false;
+    }
+    // Implicit data registers on x86-64 (`cmpxchg` reads `rax`, `mul`/`div` read `rax`/`rdx`, shifts read `rcx`).
+    if (
+      arch.id === "linux-x86_64" &&
+      (op === "cmpxchg" || op === "cmpxchg16b" || op === "mul" || op === "imul" || op === "div" || op === "idiv") &&
+      (norm === "rax" || norm === "rdx")
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  let anyDataInputTainted = anyMemReadTainted;
+  if (!isPureMemLoad) {
+    for (let ri = 0; ri < insn.readsRegs.length; ri++) {
+      const rName = insn.readsRegs[ri] as string;
+      const rNorm = archNormalizeReg(arch, rName);
+      if (isAddrOnlyReg(rNorm)) continue;
+      if (regIsNonEscaping(preState, rName, arch)) {
+        anyDataInputTainted = true;
+        break;
+      }
+    }
+  }
+
+  for (let wi = 0; wi < insn.writesRegs.length; wi++) {
+    const wName = insn.writesRegs[wi] as string;
+    const wNorm = archNormalizeReg(arch, wName);
+    if (wNorm === profile.stackReg || wNorm === "xzr") continue;
+    const wIdx = archGprIndex(arch, wNorm);
+    if (wIdx < 0) continue;
+
+    if (ptrIsNonEscaping(nextState, nextState.regs[wIdx] as RegVal)) {
+      setRegNonEscaping(nextState, wIdx, true);
+      continue;
+    }
+    if (op === "pop") {
+      const poppedSlot = preState.frame.slots.get(preState.frame.rspOffset);
+      const poppedTainted = poppedSlot !== undefined && slotIsNonEscaping(preState, poppedSlot);
+      setRegNonEscaping(nextState, wIdx, poppedTainted);
+      continue;
+    }
+    if (isSelfClear || isSameBasePtrDiff || isPureImmLoad) {
+      setRegNonEscaping(nextState, wIdx, false);
+      continue;
+    }
+    if (op === "xchg" && insn.memAccess.length === 0 && insn.dstReg !== null && insn.srcReg !== null) {
+      const dNorm = archNormalizeReg(arch, insn.dstReg);
+      const sNorm = archNormalizeReg(arch, insn.srcReg);
+      const incoming = wNorm === dNorm
+        ? regIsNonEscaping(preState, sNorm, arch)
+        : regIsNonEscaping(preState, dNorm, arch);
+      const prevTaint = isNarrowSubWrite ? regIdxIsNonEscaping(preState, wIdx) : false;
+      setRegNonEscaping(nextState, wIdx, incoming || prevTaint);
+      continue;
+    }
+    if (isPureMemLoad) {
+      let loadTainted = anyMemReadTainted;
+      if ((op === "ldp" || op === "ldnp") && insn.memAccess.length === 2) {
+        if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === wNorm) {
+          loadTainted = accessReadsNonEscapingSpill(insn.memAccess[0]!, preState, profile, arch);
+        } else if (insn.srcReg2 !== null && archNormalizeReg(arch, insn.srcReg2) === wNorm) {
+          loadTainted = accessReadsNonEscapingSpill(insn.memAccess[1]!, preState, profile, arch);
+        }
+      }
+      const prevTaint = isNarrowSubWrite ? regIdxIsNonEscaping(preState, wIdx) : false;
+      setRegNonEscaping(nextState, wIdx, loadTainted || prevTaint);
+      continue;
+    }
+    const prevTaint = isNarrowSubWrite ? regIdxIsNonEscaping(preState, wIdx) : false;
+    setRegNonEscaping(nextState, wIdx, anyDataInputTainted || prevTaint);
+  }
 }
 
 /**

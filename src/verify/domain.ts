@@ -6,7 +6,7 @@
  * which stays far below 2^53, so Node and the scriptc-compiled binary compute the same
  * answers with no precision loss and no BigInt.
  */
-import { DEFAULT_ARCH, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import {
   MAX_ALIGN,
   defaultEntryStackResidue,
@@ -299,7 +299,7 @@ export function assertNever(x: never): never {
 export type FrameSlot =
   | { kind: "savedReg"; origReg: number; width?: number }
   | { kind: "savedSimd"; simdReg: string; width: number }
-  | { kind: "spill"; value: RegVal; width?: number }
+  | { kind: "spill"; value: RegVal; width?: number; nonEscaping?: boolean }
   | { kind: "local"; width?: number };
 
 /**
@@ -345,6 +345,7 @@ export type CallerStackWindow = {
 export type CallerSlotRuntimeState = {
   initialized: boolean;
   value: RegVal;
+  nonEscaping?: boolean;
 };
 
 export type ForeignAbiVerifyContext = {
@@ -514,6 +515,13 @@ export type FlowState = {
    * `DF = 0` per System V AMD64 / Microsoft x64 ABI entry invariant.
    */
   dfUnknown?: true;
+  /**
+   * Bitmask of GPR indices (`1 << idx`) whose current value may carry bits derived from a
+   * non-escaping pointer (`LOCAL_STACK_REGION` or a `no_capture: true` contract parameter),
+   * tracked independently of `RegVal` precision so reversible/opaque ALU ops cannot launder
+   * a restricted address.
+   */
+  nonEscapingRegs?: number;
 };
 
 /** The written set at entry: no register has been written yet. */
@@ -565,7 +573,12 @@ function isBareTopVal(v: RegVal): boolean {
   return v.tag === "top" && v.nonZeroWidth === undefined && v.maxBitWidth === undefined;
 }
 
-function makeSpillSlot(value: RegVal, width: number): FrameSlot {
+function makeSpillSlot(value: RegVal, width: number, nonEscaping: boolean = false): FrameSlot {
+  if (nonEscaping) {
+    return width === 8
+      ? { kind: "spill", value, nonEscaping: true }
+      : { kind: "spill", value, width, nonEscaping: true };
+  }
   return width === 8 ? { kind: "spill", value } : { kind: "spill", value, width };
 }
 
@@ -665,7 +678,13 @@ export function clearSimdRegDirty(frame: FrameState, simdReg: string): void {
  * excess non-saved spill tracking soundly back to untyped `local` (absent) beyond
  * `MAX_TRACKED_SPILL_SLOTS`. Callee-saved `savedReg` slots are never overwritten or evicted.
  */
-export function setFrameSpillInterval(frame: FrameState, lo: number, hi: number, value: RegVal): void {
+export function setFrameSpillInterval(
+  frame: FrameState,
+  lo: number,
+  hi: number,
+  value: RegVal,
+  nonEscaping: boolean = false,
+): void {
   if (lo < 1 || hi < lo) return;
   const width = hi - lo + 1;
   const slots = activeFrameSlots(frame);
@@ -675,10 +694,17 @@ export function setFrameSpillInterval(frame: FrameState, lo: number, hi: number,
   }
   const sanitized = sanitizeSpillValue(value, width);
   if (sanitized === null) {
+    if (nonEscaping) {
+      slots.set(hi, makeSpillSlot(topVal(), width, true));
+    }
     return;
   }
   if (sanitized.tag === "saved") {
-    slots.set(hi, makeSpillSlot(sanitized, width));
+    slots.set(hi, makeSpillSlot(sanitized, width, nonEscaping));
+    return;
+  }
+  if (nonEscaping) {
+    slots.set(hi, makeSpillSlot(sanitized, width, true));
     return;
   }
   const spillCount = countTrackedSpillSlots(slots, isSavedSpillSlot);
@@ -753,7 +779,9 @@ export function copyFrame(frame: FrameState): FrameState {
   if (frame.callerSlots !== undefined) {
     callerSlots = new Map<number, CallerSlotRuntimeState>();
     for (const [off, cs] of frame.callerSlots.entries()) {
-      callerSlots.set(off, { initialized: cs.initialized, value: cs.value });
+      const copied: CallerSlotRuntimeState = { initialized: cs.initialized, value: cs.value };
+      if (cs.nonEscaping === true) copied.nonEscaping = true;
+      callerSlots.set(off, copied);
     }
   }
   const out: FrameState = {
@@ -852,7 +880,9 @@ function equalSlotsMap(a: ReadonlyMap<number, FrameSlot>, b: ReadonlyMap<number,
     if (
       x.kind === "spill" &&
       y.kind === "spill" &&
-      ((x.width ?? 8) !== (y.width ?? 8) || !equalVal(x.value, y.value))
+      ((x.width ?? 8) !== (y.width ?? 8) ||
+        (x.nonEscaping === true) !== (y.nonEscaping === true) ||
+        !equalVal(x.value, y.value))
     ) {
       return false;
     }
@@ -1034,6 +1064,46 @@ export function ptrIsNonEscaping(state: FlowState, value: RegVal): boolean {
     if (reg !== null && reg.noCapture === true) return true;
   }
   return false;
+}
+
+/**
+ * True when GPR `idx` carries independent non-escaping taint OR currently holds a
+ * non-escaping `PtrVal`.
+ */
+export function regIdxIsNonEscaping(state: FlowState, idx: number): boolean {
+  if (idx < 0 || idx >= state.regs.length) return false;
+  if (((state.nonEscapingRegs ?? 0) & (1 << idx)) !== 0) return true;
+  return ptrIsNonEscaping(state, state.regs[idx] as RegVal);
+}
+
+/**
+ * True when register `regName` is the stack pointer (`rsp`/`sp`) or carries non-escaping
+ * pointer taint (either via `state.nonEscapingRegs` or `PtrVal` provenance).
+ */
+export function regIsNonEscaping(
+  state: FlowState,
+  regName: string,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): boolean {
+  const norm = archNormalizeReg(arch, regName);
+  if (norm === arch.stackReg) return true;
+  if (norm === "xzr") return false;
+  const idx = archGprIndex(arch, norm);
+  return regIdxIsNonEscaping(state, idx);
+}
+
+/** Sets or clears the independent non-escaping taint bit for GPR index `idx`. */
+export function setRegNonEscaping(state: FlowState, idx: number, tainted: boolean): void {
+  if (idx < 0 || idx >= 31) return;
+  const bit = 1 << idx;
+  const prev = state.nonEscapingRegs ?? 0;
+  const next = tainted ? (prev | bit) : (prev & ~bit);
+  state.nonEscapingRegs = next === 0 ? undefined : next;
+}
+
+/** True when a frame slot holds a spilled value derived from a non-escaping pointer. */
+export function slotIsNonEscaping(state: FlowState, slot: FrameSlot): boolean {
+  return slot.kind === "spill" && (slot.nonEscaping === true || ptrIsNonEscaping(state, slot.value));
 }
 
 /**
@@ -2737,6 +2807,9 @@ export function copyState(state: FlowState): FlowState {
   if (state.lenModMasks !== undefined) out.lenModMasks = copyLenModMasks(state.lenModMasks);
   if (state.negLenGap !== undefined) out.negLenGap = copyNegLenGap(state.negLenGap);
   if (state.dfUnknown === true) out.dfUnknown = true;
+  if (state.nonEscapingRegs !== undefined && state.nonEscapingRegs !== 0) {
+    out.nonEscapingRegs = state.nonEscapingRegs;
+  }
   return out;
 }
 
@@ -2790,6 +2863,9 @@ function joinSlotsMap(
     if (a.has(depth)) continue;
     if (y.kind === "savedReg") {
       return null;
+    }
+    if (y.kind === "spill" && y.nonEscaping === true) {
+      slots.set(depth, makeSpillSlot(topVal(), y.width ?? 8, true));
     }
   }
   return slots;
@@ -2849,9 +2925,13 @@ export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
     for (const [off, xa] of a.callerSlots.entries()) {
       const xb = b.callerSlots.get(off);
       if (xb !== undefined && xa.initialized && xb.initialized) {
-        callerSlots.set(off, { initialized: true, value: joinVal(xa.value, xb.value) });
+        const entry: CallerSlotRuntimeState = { initialized: true, value: joinVal(xa.value, xb.value) };
+        if (xa.nonEscaping === true || xb.nonEscaping === true) entry.nonEscaping = true;
+        callerSlots.set(off, entry);
       } else {
-        callerSlots.set(off, { initialized: false, value: { tag: "top" } });
+        const entry: CallerSlotRuntimeState = { initialized: false, value: { tag: "top" } };
+        if (xa.nonEscaping === true || (xb !== undefined && xb.nonEscaping === true)) entry.nonEscaping = true;
+        callerSlots.set(off, entry);
       }
     }
   }
@@ -2890,6 +2970,9 @@ function joinSlot(a: FrameSlot | null, b: FrameSlot | null): FrameSlot | "mismat
     }
     return "mismatch";
   }
+  const leftNonEsc = left.kind === "spill" && left.nonEscaping === true;
+  const rightNonEsc = right.kind === "spill" && right.nonEscaping === true;
+  const eitherNonEsc = leftNonEsc || rightNonEsc;
   if (left.kind === "savedSimd" && right.kind === "savedSimd") {
     if (left.simdReg === right.simdReg && left.width === right.width) {
       return left;
@@ -2899,10 +2982,20 @@ function joinSlot(a: FrameSlot | null, b: FrameSlot | null): FrameSlot | "mismat
   if (left.kind === "spill" && right.kind === "spill") {
     const lw = left.width ?? 8;
     const rw = right.width ?? 8;
-    if (lw !== rw) return LOCAL_SLOT;
+    if (lw !== rw) {
+      return eitherNonEsc ? makeSpillSlot(topVal(), lw > rw ? lw : rw, true) : LOCAL_SLOT;
+    }
     const joined = joinVal(left.value, right.value);
-    if (isBareTopVal(joined)) return LOCAL_SLOT;
-    return makeSpillSlot(joined, lw);
+    if (isBareTopVal(joined)) {
+      return eitherNonEsc ? makeSpillSlot(topVal(), lw, true) : LOCAL_SLOT;
+    }
+    return makeSpillSlot(joined, lw, eitherNonEsc);
+  }
+  if (leftNonEsc) {
+    return makeSpillSlot(topVal(), left.width ?? 8, true);
+  }
+  if (rightNonEsc) {
+    return makeSpillSlot(topVal(), right.width ?? 8, true);
   }
   return LOCAL_SLOT;
 }
@@ -3178,6 +3271,8 @@ export function joinState(a: FlowState, b: FlowState, arch: ArchDescriptor = DEF
   const jg = joinNegLenGap(a.negLenGap, b.negLenGap);
   if (jg !== undefined) joined.negLenGap = jg;
   if (a.dfUnknown === true || b.dfUnknown === true) joined.dfUnknown = true;
+  const jNonEsc = (a.nonEscapingRegs ?? 0) | (b.nonEscapingRegs ?? 0);
+  if (jNonEsc !== 0) joined.nonEscapingRegs = jNonEsc;
   sanitizeMultiBaseState(joined, arch);
   return normalizeState(joined);
 }
@@ -3563,20 +3658,37 @@ function widenSlotsMap(
       }
       continue;
     }
+    const leftNonEsc = left.kind === "spill" && left.nonEscaping === true;
+    const rightNonEsc = right.kind === "spill" && right.nonEscaping === true;
+    const eitherNonEsc = leftNonEsc || rightNonEsc;
     if (left.kind === "spill" && right.kind === "spill") {
       const lw = left.width ?? 8;
       const rw = right.width ?? 8;
-      if (lw !== rw) continue;
+      if (lw !== rw) {
+        if (eitherNonEsc) {
+          slots.set(depth, makeSpillSlot(topVal(), lw > rw ? lw : rw, true));
+        }
+        continue;
+      }
       const widened = widenRegVal(left.value, right.value, limit, rspOffset);
       if (!isBareTopVal(widened)) {
-        slots.set(depth, makeSpillSlot(widened, lw));
+        slots.set(depth, makeSpillSlot(widened, lw, eitherNonEsc));
+      } else if (eitherNonEsc) {
+        slots.set(depth, makeSpillSlot(topVal(), lw, true));
       }
+    } else if (leftNonEsc) {
+      slots.set(depth, makeSpillSlot(topVal(), left.width ?? 8, true));
+    } else if (rightNonEsc) {
+      slots.set(depth, makeSpillSlot(topVal(), right.width ?? 8, true));
     }
   }
   for (const [depth, right] of incomingSlots.entries()) {
     if (oldSlots.has(depth)) continue;
     if (right.kind === "savedReg") {
       return null;
+    }
+    if (right.kind === "spill" && right.nonEscaping === true) {
+      slots.set(depth, makeSpillSlot(topVal(), right.width ?? 8, true));
     }
   }
   return slots;
@@ -3636,9 +3748,13 @@ export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limi
     for (const [off, left] of oldFrame.callerSlots.entries()) {
       const right = incomingFrame.callerSlots.get(off);
       if (right !== undefined && left.initialized && right.initialized) {
-        callerSlots.set(off, { initialized: true, value: widenRegVal(left.value, right.value, limit) });
+        const entry: CallerSlotRuntimeState = { initialized: true, value: widenRegVal(left.value, right.value, limit) };
+        if (left.nonEscaping === true || right.nonEscaping === true) entry.nonEscaping = true;
+        callerSlots.set(off, entry);
       } else {
-        callerSlots.set(off, { initialized: false, value: { tag: "top" } });
+        const entry: CallerSlotRuntimeState = { initialized: false, value: { tag: "top" } };
+        if (left.nonEscaping === true || (right !== undefined && right.nonEscaping === true)) entry.nonEscaping = true;
+        callerSlots.set(off, entry);
       }
     }
   }
@@ -3802,6 +3918,8 @@ export function widenState(
   const wg = joinNegLenGap(oldState.negLenGap, incoming.negLenGap);
   if (wg !== undefined) widenedOut.negLenGap = wg;
   if (oldState.dfUnknown === true || incoming.dfUnknown === true) widenedOut.dfUnknown = true;
+  const wNonEsc = (oldState.nonEscapingRegs ?? 0) | (incoming.nonEscapingRegs ?? 0);
+  if (wNonEsc !== 0) widenedOut.nonEscapingRegs = wNonEsc;
   sanitizeMultiBaseState(widenedOut, arch);
   return normalizeState(widenedOut);
 }
@@ -3892,6 +4010,11 @@ function slotsLeq(
     if (y.kind === "local" && x.kind === "savedReg") {
       return false;
     }
+    if (x.kind === "spill" && x.nonEscaping === true) {
+      if (y.kind !== "spill" || y.nonEscaping !== true || (y.width ?? 8) < (x.width ?? 8)) {
+        return false;
+      }
+    }
   }
   for (const [depth, y] of b.entries()) {
     if (y.kind === "local") continue;
@@ -3902,6 +4025,9 @@ function slotsLeq(
     }
     if (y.kind === "savedSimd") {
       if (x.kind !== "savedSimd" || x.simdReg !== y.simdReg || x.width !== y.width) return false;
+      continue;
+    }
+    if (y.nonEscaping === true && isBareTopVal(y.value)) {
       continue;
     }
     if (x.kind !== "spill" || (x.width ?? 8) !== (y.width ?? 8) || !valLeq(x.value, y.value)) {
@@ -3977,6 +4103,7 @@ export function stateLeq(a: FlowState, b: FlowState): boolean {
   if (!lenModMasksLeq(b.lenModMasks, a.lenModMasks)) return false;
   if (!negLenGapLeq(a.negLenGap, b.negLenGap)) return false;
   if (a.dfUnknown === true && b.dfUnknown !== true) return false;
+  if (((a.nonEscapingRegs ?? 0) & ~(b.nonEscapingRegs ?? 0)) !== 0) return false;
   return true;
 }
 
@@ -4249,6 +4376,7 @@ export function equalState(a: FlowState, b: FlowState): boolean {
   if (a.lengthRegion !== b.lengthRegion || !equalRegions(a.regions, b.regions)) return false;
   if (!equalFlags(a.flags, b.flags) || !equalFrame(a.frame, b.frame)) return false;
   if ((a.dfUnknown === true) !== (b.dfUnknown === true)) return false;
+  if ((a.nonEscapingRegs ?? 0) !== (b.nonEscapingRegs ?? 0)) return false;
   if (a.regs.length !== b.regs.length) return false;
   if (a.written.length !== b.written.length) return false;
   for (let i = 0; i < a.written.length; i++) {

@@ -189,9 +189,9 @@ test("indexed stack addressing: x86-64 and AArch64 bounded local stack arrays ve
 test("lea [rsp+k] and add dst, sp, #imm form bounded local stack pointers on x86-64 and AArch64", () => {
   // x86-64 positive: sub rsp, 64; lea rdx, [rsp+16]; xor ecx, ecx;
   //   loop: mov dword ptr [rdx + rcx*4], 7; inc rcx; cmp rcx, 12; jb loop;
-  //   mov eax, [rdx]; add rsp, 64; ret
+  //   mov eax, [rdx]; xor edx, edx; add rsp, 64; ret
   const LEA_LOOP_X64 =
-    "48 83 ec 40 48 8d 54 24 10 31 c9 c7 04 8a 07 00 00 00 48 ff c1 48 83 f9 0c 72 f0 8b 02 48 83 c4 40 c3";
+    "48 83 ec 40 48 8d 54 24 10 31 c9 c7 04 8a 07 00 00 00 48 ff c1 48 83 f9 0c 72 f0 8b 02 31 d2 48 83 c4 40 c3";
   const okLea = verifyBothEngines("lea-loop-x64", LEA_LOOP_X64, SIMD_PROFILE);
   assert.equal(okLea.ok, true, okLea.ok ? "" : okLea.message);
 
@@ -1226,4 +1226,229 @@ test("no_capture refuses bundles and calls with interior allowed_entry_offsets",
   const rCall = verifyBothEngines("call-interior-nocap", CALL_INTERIOR_X64, SIMD_PROFILE, ctxInterior, callerContract);
   assert.equal(rCall.ok, false, "caller must not pass local stack pointer to interior entry of no_capture callee");
   assert.equal(rCall.code, "contract-precondition-failed");
+});
+
+test("pre-alignment stack-pointer alias restore while dynamic alignment is active fails closed", () => {
+  // push rbp; mov rbp, rsp; mov r8, rsp; and rsp, -32; sub rsp, 32;
+  // mov rsp, r8 (pre-alignment alias while dynamicAlign active — must fail closed!);
+  // mov [rsp + 8], rax (would overwrite return address under stale alignedLocalOffset=32);
+  // mov rsp, rbp; pop rbp; ret
+  const ALIAS_RESTORE_UNDER_DYN_ALIGN =
+    "55 48 89 e5 49 89 e0 48 83 e4 e0 48 83 ec 20 4c 89 c4 48 89 44 24 08 48 89 ec 5d c3";
+  const res = verifyBothEngines("alias-restore-under-dyn-align", ALIAS_RESTORE_UNDER_DYN_ALIGN, SIMD_PROFILE);
+  assert.equal(res.ok, false, "restoring rsp from a non-fp pre-alignment alias while dynamically aligned must fail closed");
+  assert.equal(res.code, "stack-imbalance");
+});
+
+test("passing a local stack buffer span overlapping a spilled non-escaping pointer to a no_capture callee fails closed", () => {
+  const copyNoCapCallee = makeContract(
+    baseContractFields("test/copy_nocap", "linux-x86_64", "zerolang-simd-v1", 16, {
+      abi: {
+        params: [
+          {
+            reg: "rdi",
+            name: "src",
+            kind: "ptr",
+            access: "read",
+            regions: ["buf", "stack"],
+            span_bytes: { op: "const", value: 16 },
+            align: 8,
+            nullable: false,
+            no_capture: true,
+          },
+          {
+            reg: "rsi",
+            name: "dst",
+            kind: "ptr",
+            access: "write",
+            regions: ["scratch"],
+            span_bytes: { op: "const", value: 16 },
+            align: 8,
+            nullable: false,
+          },
+        ],
+        returns: [],
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "flags"],
+        preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15", "rdi", "rsi"],
+        stack_bytes: 0,
+        stack_align: 16,
+      },
+      memory: { side_effect_class: "mem_write", disjoint_pairs: [["rdi", "rsi"]], writes_only_declared_params: true },
+      termination: { kind: "straight_line", max_iterations: null },
+    }),
+  );
+  const callerContract = makeContract(
+    baseContractFields("test/caller_spilled_ptr_span", "linux-x86_64", "zerolang-simd-v1", 40, {
+      abi: {
+        params: [
+          {
+            reg: "rsi",
+            name: "dst",
+            kind: "ptr",
+            access: "write",
+            regions: ["scratch"],
+            span_bytes: { op: "const", value: 16 },
+            align: 8,
+            nullable: false,
+          },
+        ],
+        returns: [],
+        clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+        preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
+        stack_bytes: 24,
+        stack_align: 16,
+      },
+      memory: { side_effect_class: "mem_write", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "straight_line", max_iterations: null },
+    }),
+  );
+  const ctxCopy = makeCallCtx(0x1000, [{ range_id: "cat_copy", entry_va: 0x1100, contract: copyNoCapCallee }]);
+
+  // Negative: spill non-escaping ptr at [rsp+0], then pass [rsp..rsp+15] to copy_nocap
+  // 00: 48 83 ec 18 (sub rsp, 24)
+  // 04: 4c 8d 44 24 10 (lea r8, [rsp+16])
+  // 09: 4c 89 04 24 (mov [rsp], r8)
+  // 0d: 48 8d 3c 24 (lea rdi, [rsp])
+  // 11: e8 ea 00 00 00 (call 0x1100 -> 0x1016 + 0xea = 0x1100)
+  // 16: 48 83 c4 18 (add rsp, 24)
+  // 1a: c3 (ret)
+  const PASS_OVERLAPPING_SPILL =
+    "48 83 ec 18 4c 8d 44 24 10 4c 89 04 24 48 8d 3c 24 e8 ea 00 00 00 48 83 c4 18 c3";
+  const rBad = verifyBothEngines("call-stack-span-with-spilled-ptr", PASS_OVERLAPPING_SPILL, SIMD_PROFILE, ctxCopy, callerContract);
+  assert.equal(rBad.ok, false, "passing a stack buffer containing a spilled non-escaping pointer must fail closed");
+  assert.equal(rBad.code, "contract-precondition-failed");
+
+  // Positive: spill non-escaping ptr at [rsp+16], pass disjoint [rsp..rsp+15] to copy_nocap
+  // 00: 48 83 ec 18 (sub rsp, 24)
+  // 04: 4c 8d 44 24 10 (lea r8, [rsp+16])
+  // 09: 4c 89 44 24 10 (mov [rsp+16], r8)
+  // 0e: 48 8d 3c 24 (lea rdi, [rsp])
+  // 12: e8 e9 00 00 00 (call 0x1100 -> 0x1017 + 0xe9 = 0x1100)
+  // 17: 48 83 c4 18 (add rsp, 24)
+  // 1b: c3 (ret)
+  const PASS_DISJOINT_SPILL =
+    "48 83 ec 18 4c 8d 44 24 10 4c 89 44 24 10 48 8d 3c 24 e8 e9 00 00 00 48 83 c4 18 c3";
+  const rOk = verifyBothEngines("call-stack-span-disjoint-spill", PASS_DISJOINT_SPILL, SIMD_PROFILE, ctxCopy, callerContract);
+  assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+});
+
+test("reversible GPR ops and branch merges cannot launder non-escaping pointer taint", () => {
+  const noCapContractX64 = makeContract(
+    baseContractFields("test/nocap_taint_x64", "linux-x86_64", "zerolang-simd-v1", 64, {
+      abi: {
+        params: [
+          {
+            reg: "rdi",
+            name: "src",
+            kind: "ptr",
+            access: "read",
+            regions: ["buf", "stack"],
+            span_bytes: { op: "const", value: 16 },
+            align: 8,
+            nullable: false,
+            no_capture: true,
+          },
+          {
+            reg: "rsi",
+            name: "dst",
+            kind: "ptr",
+            access: "write",
+            regions: ["scratch"],
+            span_bytes: { op: "const", value: 16 },
+            align: 8,
+            nullable: false,
+          },
+        ],
+        returns: [],
+        clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+        preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
+        stack_bytes: 16,
+        stack_align: 16,
+      },
+      memory: { side_effect_class: "mem_write", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "straight_line", max_iterations: null },
+    }),
+  );
+
+  // 1. xor round-trip: mov rax, rdi; xor rax, 1; xor rax, 1; mov [rsi], rax; ret
+  const XOR_LAUNDER = "48 89 f8 48 83 f0 01 48 83 f0 01 48 89 06 c3";
+  const rXor = verifyBothEngines("taint-xor-launder", XOR_LAUNDER, SIMD_PROFILE, null, noCapContractX64);
+  assert.equal(rXor.ok, false, "xor round-trip on no_capture pointer must remain non-escaping");
+  assert.equal(rXor.code, "illegal-memory-access");
+
+  // 2. ror/rol round-trip on local stack pointer escaped via ret:
+  // sub rsp, 16; lea rax, [rsp]; ror rax, 7; rol rax, 7; add rsp, 16; ret
+  const ROT_RET_LAUNDER = "48 83 ec 10 48 8d 04 24 48 c1 c8 07 48 c1 c0 07 48 83 c4 10 c3";
+  const rRot = verifyBothEngines("taint-rot-ret-launder", ROT_RET_LAUNDER, SIMD_PROFILE);
+  assert.equal(rRot.ok, false, "rotate round-trip on local stack pointer must fail at ret");
+  assert.equal(rRot.code, "return-value");
+
+  // 3. xor -> stack spill -> reload -> xor -> store to [rsi]:
+  // sub rsp, 16; mov rax, rdi; xor rax, 1; mov [rsp], rax; mov rdx, [rsp]; xor rdx, 1; mov [rsi], rdx; add rsp, 16; ret
+  const SPILL_XOR_LAUNDER =
+    "48 83 ec 10 48 89 f8 48 83 f0 01 48 89 04 24 48 8b 14 24 48 83 f2 01 48 89 16 48 83 c4 10 c3";
+  const rSpillXor = verifyBothEngines("taint-spill-xor-launder", SPILL_XOR_LAUNDER, SIMD_PROFILE, null, noCapContractX64);
+  assert.equal(rSpillXor.ok, false, "spilling and reloading an xor-obfuscated no_capture pointer must remain non-escaping");
+  assert.equal(rSpillXor.code, "illegal-memory-access");
+
+  // 4. Branch merge of tainted rdi and untainted 0 through stack spill into [rsi]:
+  // sub rsp, 16; xor eax, eax; test ecx, ecx; jz +3; mov rax, rdi; mov [rsp], rax; mov rdx, [rsp]; mov [rsi], rdx; add rsp, 16; ret
+  const JOIN_SPILL_LAUNDER =
+    "48 83 ec 10 31 c0 85 c9 74 03 48 89 f8 48 89 04 24 48 8b 14 24 48 89 16 48 83 c4 10 c3";
+  const rJoin = verifyBothEngines("taint-join-spill-launder", JOIN_SPILL_LAUNDER, SIMD_PROFILE, null, noCapContractX64);
+  assert.equal(rJoin.ok, false, "joining a no_capture pointer with 0 must keep non-escaping taint");
+  assert.equal(rJoin.code, "illegal-memory-access");
+
+  // 5. AArch64 eor round-trip escape of no_capture x0 into [x1]
+  const noCapContractArm = makeContract(
+    baseContractFields("test/nocap_taint_arm", "linux-aarch64", FUNC_ARM64_V2_PROFILE.id, 16, {
+      abi: {
+        params: [
+          {
+            reg: "x0",
+            name: "src",
+            kind: "ptr",
+            access: "read",
+            regions: ["buf", "stack"],
+            span_bytes: { op: "const", value: 16 },
+            align: 8,
+            nullable: false,
+            no_capture: true,
+          },
+          {
+            reg: "x1",
+            name: "dst",
+            kind: "ptr",
+            access: "write",
+            regions: ["scratch"],
+            span_bytes: { op: "const", value: 16 },
+            align: 8,
+            nullable: false,
+          },
+        ],
+        returns: [],
+        clobbers: ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "flags"],
+        preserves: ["x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp"],
+        stack_bytes: 0,
+        stack_align: 16,
+      },
+      memory: { side_effect_class: "mem_write", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "straight_line", max_iterations: null },
+    }),
+  );
+  const ARM_EOR_LAUNDER = a64([
+    0xd2400002, // eor x2, x0, #1
+    0xd2400042, // eor x2, x2, #1
+    0xf9000022, // str x2, [x1]
+    0xd65f03c0, // ret
+  ]);
+  const rArmEor = verifyBothEngines("taint-arm-eor-launder", ARM_EOR_LAUNDER, FUNC_ARM64_V2_PROFILE, null, noCapContractArm);
+  assert.equal(rArmEor.ok, false, "AArch64 eor round-trip on no_capture pointer must remain non-escaping");
+  assert.equal(rArmEor.code, "illegal-memory-access");
+
+  // 6. Positive: same-base pointer difference cancels base address and clears taint, and xor eax, eax clears taint
+  // sub rsp, 16; lea rax, [rsp+8]; lea rdx, [rsp]; sub rax, rdx; mov [rsi], rax; xor eax, eax; add rsp, 16; ret
+  const PTR_DIFF_OK = "48 83 ec 10 48 8d 44 24 08 48 8d 14 24 48 29 d0 48 89 06 31 c0 48 83 c4 10 c3";
+  const rDiffOk = verifyBothEngines("taint-ptr-diff-ok", PTR_DIFF_OK, SIMD_PROFILE, null, noCapContractX64);
+  assert.equal(rDiffOk.ok, true, rDiffOk.ok ? "" : rDiffOk.message);
 });
