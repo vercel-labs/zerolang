@@ -72,6 +72,14 @@ export type ReceiptCheck =
 
 export const RECEIPT_SCHEMA = "zerolang-receipt-v1";
 
+/**
+ * Contract-documented digest sentinel for an optional spec file (`intent.md` or
+ * `tests/public.json`) that is absent on disk during non-evaluator verification.
+ * Distinct from `sha256:e3b0c442...` (the SHA-256 of an empty file) so an absent
+ * file never aliases a present empty file.
+ */
+export const ABSENT_FILE_DIGEST = "none:absent";
+
 export function digestBuffer(buffer: Buffer): string {
   return "sha256:" + createHash("sha256").update(buffer).digest("hex");
 }
@@ -307,7 +315,15 @@ function rangeOrderProblems(range: RangeRecord): ReceiptProblem[] {
   return problems;
 }
 
-export type Artifacts = { app: readonly number[]; intent: string; tests: string; exceptions?: string | null };
+export type Artifacts = {
+  app: readonly number[];
+  intent: string;
+  tests: string;
+  intentPresent?: boolean;
+  testsPresent?: boolean;
+  exceptions?: string | null;
+  maxImageBytes?: number;
+};
 
 /**
  * Checks a receipt against the artifacts it claims to describe and against the
@@ -404,7 +420,7 @@ export function checkReceipt(sealed: SealedReceipt, artifacts: Artifacts, key: s
       field: "app_digest",
     });
   }
-  const intentDigest = digestText(artifacts.intent);
+  const intentDigest = artifacts.intentPresent === false ? ABSENT_FILE_DIGEST : digestText(artifacts.intent);
   if (intentDigest !== receipt.intent_digest) {
     problems.push({
       code: "envelope-mismatch",
@@ -412,7 +428,7 @@ export function checkReceipt(sealed: SealedReceipt, artifacts: Artifacts, key: s
       field: "intent_digest",
     });
   }
-  const testsDigest = digestText(artifacts.tests);
+  const testsDigest = artifacts.testsPresent === false ? ABSENT_FILE_DIGEST : digestText(artifacts.tests);
   if (testsDigest !== receipt.tests_digest) {
     problems.push({
       code: "envelope-mismatch",
@@ -441,7 +457,7 @@ export function checkReceipt(sealed: SealedReceipt, artifacts: Artifacts, key: s
       field: "envelope_digest",
     });
   } else {
-    const checkedEnvelope = inspectImageEnvelope(artifacts.app);
+    const checkedEnvelope = inspectImageEnvelope(artifacts.app, artifacts.maxImageBytes);
     if (checkedEnvelope.kind !== "pinned") {
       const detail =
         checkedEnvelope.kind === "invalid"

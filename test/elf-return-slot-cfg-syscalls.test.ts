@@ -1183,3 +1183,279 @@ test("security regression (Finding 4): x86-64 narrow 32-bit lea esi in rt_sigact
   assert.equal(rspRes.ok, false, "32-bit lea esi, [rsp] must fail closed in rt_sigaction");
   assert.equal(rspRes.code, "elf-syscall");
 });
+
+test("return-slot proof rejects unbalanced cross-span cycles returning to root", () => {
+  const x64JmpRel32 = (fromVa: number, toVa: number): number[] => [
+    0xe9,
+    ...u32le((toVa - (fromVa + 5)) >>> 0),
+  ];
+
+  // main @ 0x401000: mov eax, 1; call helper (0x401100); jmp .
+  const mainBytes = [
+    0xb8, 0x01, 0x00, 0x00, 0x00,
+    ...x64CallRel32(0x401005, 0x401100),
+    0xeb, 0xfe,
+  ];
+  // Bad helper @ 0x401100: test eax, eax; jz +6 (ret); push rbx; jmp bounce (0x401200); ret
+  const badHelper = [
+    0x85, 0xc0,                         // +0: test eax, eax
+    0x74, 0x06,                         // +2: jz +6 -> +10 (ret)
+    0x53,                               // +4: push rbx (unbalanced!)
+    ...x64JmpRel32(0x401105, 0x401200), // +5: jmp bounce
+    0xc3,                               // +10: ret
+  ];
+  // bounce @ 0x401200: xor eax, eax; jmp helper (0x401100)
+  const bounce = [
+    0x31, 0xc0,                         // +0: xor eax, eax
+    ...x64JmpRel32(0x401202, 0x401100), // +2: jmp helper
+  ];
+  const badElf = buildStandaloneElf({
+    arch: "x86_64",
+    spans: [
+      { id: "main", relOffset: 0x00, bytes: mainBytes },
+      { id: "helper", relOffset: 0x100, bytes: badHelper },
+      { id: "bounce", relOffset: 0x200, bytes: bounce },
+    ],
+  });
+  const badRes = verifyElf(badElf.image, {
+    layout: "standalone",
+    ranges: badElf.ranges,
+  });
+  assert.equal(badRes.ok, false, "unbalanced push + cross-span cycle returning to root must be rejected");
+  assert.equal(badRes.code, "elf-syscall");
+  assert.match(badRes.message, /uncontrolled return/);
+
+  // Good helper @ 0x401100: balances push/pop before jumping to bounce -> passes.
+  const goodHelper = [
+    0x85, 0xc0,                         // +0: test eax, eax
+    0x74, 0x07,                         // +2: jz +7 -> +11 (ret)
+    0x53,                               // +4: push rbx
+    0x5b,                               // +5: pop rbx (balanced!)
+    ...x64JmpRel32(0x401106, 0x401200), // +6: jmp bounce
+    0xc3,                               // +11: ret
+  ];
+  const goodElf = buildStandaloneElf({
+    arch: "x86_64",
+    spans: [
+      { id: "main", relOffset: 0x00, bytes: mainBytes },
+      { id: "helper", relOffset: 0x100, bytes: goodHelper },
+      { id: "bounce", relOffset: 0x200, bytes: bounce },
+    ],
+  });
+  const goodRes = verifyElf(goodElf.image, {
+    layout: "standalone",
+    ranges: goodElf.ranges,
+  });
+  assert.equal(goodRes.ok, true, goodRes.ok ? "" : goodRes.message);
+});
+
+test(".rodata sigaction and jump-table exemptions are denied when policy permits remapping read-only pages writable", () => {
+  // 1. .rodata rt_sigaction struct with SIG_IGN (1).
+  const roSigIgn = [...u64le(1), ...u64le(0), ...u64le(0), ...u64le(0)];
+  // 48 8d 35 <disp32> = `lea rsi, [rip + disp]` (7B, next RIP = 0x401007)
+  const roSigCode = [0x48, 0x8d, 0x35, ...u32le(0x402000 - 0x401007), ...parseHex("b80d000000 0f05 ebfe")];
+  const roSigElf = buildStandaloneElf({
+    arch: "x86_64",
+    spans: [{ id: "main", relOffset: 0, bytes: roSigCode }],
+    roBytes: roSigIgn,
+  });
+
+  // Good case: no writable-remap syscalls -> .rodata sigaction accepted.
+  const okRoSig = verifyElf(roSigElf.image, {
+    layout: "standalone",
+    ranges: roSigElf.ranges,
+    allowedSyscalls: ["rt_sigaction", "exit_group"],
+  });
+  assert.equal(okRoSig.ok, true, okRoSig.ok ? "" : okRoSig.message);
+
+  // Bad cases: mprotect / mmap / mremap allowed -> .rodata sigaction rejected.
+  for (const remapSyscall of ["mprotect", "mmap", "mremap"]) {
+    const badRoSig = verifyElf(roSigElf.image, {
+      layout: "standalone",
+      ranges: roSigElf.ranges,
+      allowedSyscalls: ["rt_sigaction", remapSyscall, "exit_group"],
+    });
+    assert.equal(badRoSig.ok, false, `.rodata rt_sigaction must be refused when ${remapSyscall} is allowed`);
+    assert.equal(badRoSig.code, "elf-syscall");
+  }
+
+  // Good control: stack-relative rt_sigaction written in same basic block still passes with mprotect allowed.
+  const stackSigCode = parseHex("4883ec20 48c7042401000000 488d3424 b80d000000 0f05 ebfe");
+  const stackSigElf = buildStandaloneElf({
+    arch: "x86_64",
+    spans: [{ id: "main", relOffset: 0, bytes: stackSigCode }],
+  });
+  const okStackSig = verifyElf(stackSigElf.image, {
+    layout: "standalone",
+    ranges: stackSigElf.ranges,
+    allowedSyscalls: ["rt_sigaction", "mprotect", "exit_group"],
+  });
+  assert.equal(okStackSig.ok, true, okStackSig.ok ? "" : okStackSig.message);
+
+  // 2. Certified .rodata jump table with allowedSyscalls.
+  const x64JtCode = [
+    0x48, 0x83, 0xff, 0x02,
+    0x73, 0x20,
+    0x48, 0x8d, 0x05, ...u32le(0x402000 - 0x40100d),
+    0x48, 0x63, 0x14, 0xb8,
+    0x48, 0x01, 0xd0,
+    0xff, 0xe0,
+    0xb8, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xeb, 0x0e,
+    0xb8, 0xe7, 0x00, 0x00, 0x00, 0x0f, 0x05,
+    0xb8, 0xe7, 0x00, 0x00, 0x00, 0x0f, 0x05,
+    0xeb, 0xfe,
+  ];
+  const x64RoTable = [
+    ...u32le((0x401016 - 0x402000) | 0),
+    ...u32le((0x40101f - 0x402000) | 0),
+  ];
+  const x64JtElf = buildStandaloneElf({
+    arch: "x86_64",
+    spans: [{ id: "main", relOffset: 0, bytes: x64JtCode }],
+    roBytes: x64RoTable,
+  });
+
+  // Good case: no writable-remap syscalls -> jump-table exemption granted.
+  const okJt = verifyElf(x64JtElf.image, {
+    layout: "standalone",
+    ranges: x64JtElf.ranges,
+    profile: FUNC_V2_PROFILE,
+    allowedSyscalls: ["write", "exit_group"],
+  });
+  assert.equal(okJt.ok, true, okJt.ok ? "" : okJt.message);
+
+  // Bad cases: mprotect / mmap / mremap allowed -> jump-table exemption denied.
+  for (const remapSyscall of ["mprotect", "mmap", "mremap"]) {
+    const badJt = verifyElf(x64JtElf.image, {
+      layout: "standalone",
+      ranges: x64JtElf.ranges,
+      profile: FUNC_V2_PROFILE,
+      allowedSyscalls: ["write", remapSyscall, "exit_group"],
+    });
+    assert.equal(badJt.ok, false, `certified jump-table exemption must be refused when ${remapSyscall} is allowed`);
+    assert.equal(badJt.code, "elf-syscall");
+  }
+});
+
+test("frame-aware ELF return proof seeds cross-span interior branch targets (trampoline into epilogue rejected)", () => {
+  const x64JmpRel32 = (fromVa: number, toVa: number): number[] => [
+    0xe9,
+    ...u32le((toVa - (fromVa + 5)) >>> 0),
+  ];
+
+  // main @ 0x401000: call trampoline (0x401200); jmp .
+  const mainBytes = [
+    ...x64CallRel32(0x401000, 0x401200),
+    0xeb, 0xfe,
+  ];
+  // helper @ 0x401100: +0 push rbp (55); +1 pop rbp (5d); +2 ret (c3)
+  const helperWithFrame = [0x55, 0x5d, 0xc3];
+  // Bad trampoline @ 0x401200: jmp 0x401101 (jumps straight into epilogue `pop rbp; ret`!)
+  const badTrampoline = x64JmpRel32(0x401200, 0x401101);
+  const badElf = buildStandaloneElf({
+    arch: "x86_64",
+    spans: [
+      { id: "main", relOffset: 0x00, bytes: mainBytes },
+      { id: "helper", relOffset: 0x100, bytes: helperWithFrame },
+      { id: "trampoline", relOffset: 0x200, bytes: badTrampoline },
+    ],
+  });
+  const badRes = verifyElf(badElf.image, {
+    layout: "standalone",
+    ranges: badElf.ranges,
+  });
+  assert.equal(badRes.ok, false, "cross-span jump into frame epilogue must fail return-slot proof");
+  assert.equal(badRes.code, "elf-syscall");
+  assert.match(badRes.message, /uncontrolled return/);
+
+  // Good case 1: trampoline jumps to entry +0 of helper (push rbp; pop rbp; ret) -> passes.
+  const goodTrampEntry = x64JmpRel32(0x401200, 0x401100);
+  const goodElf1 = buildStandaloneElf({
+    arch: "x86_64",
+    spans: [
+      { id: "main", relOffset: 0x00, bytes: mainBytes },
+      { id: "helper", relOffset: 0x100, bytes: helperWithFrame },
+      { id: "trampoline", relOffset: 0x200, bytes: goodTrampEntry },
+    ],
+  });
+  const goodRes1 = verifyElf(goodElf1.image, {
+    layout: "standalone",
+    ranges: goodElf1.ranges,
+  });
+  assert.equal(goodRes1.ok, true, goodRes1.ok ? "" : goodRes1.message);
+
+  // Good case 2: trampoline jumps to interior +1 of a frame-free span (`nop; nop; ret`) -> balanced from +1 -> passes.
+  const helperNoFrame = [0x90, 0x90, 0xc3];
+  const goodElf2 = buildStandaloneElf({
+    arch: "x86_64",
+    spans: [
+      { id: "main", relOffset: 0x00, bytes: mainBytes },
+      { id: "helper", relOffset: 0x100, bytes: helperNoFrame },
+      { id: "trampoline", relOffset: 0x200, bytes: badTrampoline },
+    ],
+  });
+  const goodRes2 = verifyElf(goodElf2.image, {
+    layout: "standalone",
+    ranges: goodElf2.ranges,
+  });
+  assert.equal(goodRes2.ok, true, goodRes2.ok ? "" : goodRes2.message);
+});
+
+test("return-slot proof rejects FS/GS segment-prefixed stack stores even without an ISA profile", () => {
+  const mainBytes = [
+    ...x64CallRel32(0x401000, 0x401100),
+    ...parseHex("b8 e7 00 00 00 31 ff 0f 05 eb fe"),
+  ];
+
+  // Bad case 1: `sub rsp, 16; mov qword ptr fs:[rsp], rax; add rsp, 16; ret`
+  const fsHelper = parseHex("48 83 ec 10 64 48 89 04 24 48 83 c4 10 c3");
+  const fsElf = buildStandaloneElf({
+    arch: "x86_64",
+    spans: [
+      { id: "main", relOffset: 0x00, bytes: mainBytes },
+      { id: "helper", relOffset: 0x100, bytes: fsHelper },
+    ],
+  });
+  const fsRes = verifyElf(fsElf.image, {
+    layout: "standalone",
+    ranges: fsElf.ranges,
+    allowedSyscalls: ["arch_prctl", "exit_group"],
+  });
+  assert.equal(fsRes.ok, false, "fs:[rsp] store must not be treated as a flat stack write in return-slot proof");
+  assert.equal(fsRes.code, "elf-syscall");
+  assert.match(fsRes.message, /uncontrolled return/);
+
+  // Bad case 2: `sub rsp, 16; mov qword ptr gs:[rsp], rax; add rsp, 16; ret`
+  const gsHelper = parseHex("48 83 ec 10 65 48 89 04 24 48 83 c4 10 c3");
+  const gsElf = buildStandaloneElf({
+    arch: "x86_64",
+    spans: [
+      { id: "main", relOffset: 0x00, bytes: mainBytes },
+      { id: "helper", relOffset: 0x100, bytes: gsHelper },
+    ],
+  });
+  const gsRes = verifyElf(gsElf.image, {
+    layout: "standalone",
+    ranges: gsElf.ranges,
+    allowedSyscalls: ["arch_prctl", "exit_group"],
+  });
+  assert.equal(gsRes.ok, false, "gs:[rsp] store must not be treated as a flat stack write in return-slot proof");
+  assert.equal(gsRes.code, "elf-syscall");
+  assert.match(gsRes.message, /uncontrolled return/);
+
+  // Good case: plain flat stack store `sub rsp, 16; mov qword ptr [rsp], rax; add rsp, 16; ret` passes.
+  const flatHelper = parseHex("48 83 ec 10 48 89 04 24 48 83 c4 10 c3");
+  const flatElf = buildStandaloneElf({
+    arch: "x86_64",
+    spans: [
+      { id: "main", relOffset: 0x00, bytes: mainBytes },
+      { id: "helper", relOffset: 0x100, bytes: flatHelper },
+    ],
+  });
+  const flatRes = verifyElf(flatElf.image, {
+    layout: "standalone",
+    ranges: flatElf.ranges,
+    allowedSyscalls: ["arch_prctl", "exit_group"],
+  });
+  assert.equal(flatRes.ok, true, flatRes.ok ? "" : flatRes.message);
+});

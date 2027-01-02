@@ -1326,6 +1326,11 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "video/vp8_mc_sixtap_luma_chroma", code: "capacity-overflow" },
   { id: "video/vp8_mb_mode_mv_decode", code: "capacity-overflow" },
   { id: "video/yuv420_planar_to_rgba8", code: "capacity-overflow" },
+  // Phase 5 PR-23 (VP8 Entropy Encoder, Frame Header Writer, RC QP & WebM Muxer: all 4 arm64 bundles prove directly under v1!)
+  { id: "video/vp8_bool_encode_seq", code: "capacity-overflow" },
+  { id: "video/vp8_frame_hdr_write", code: "capacity-overflow" },
+  { id: "video/vp8_rc_qp_step", code: "capacity-overflow" },
+  { id: "video/webm_mux_write", code: "capacity-overflow" },
   { id: "font/glyf_compound_decode", code: "capacity-overflow" },
   { id: "font/cff_charstring_eval", code: "capacity-overflow" },
   { id: "font-arm64/cff_charstring_eval", code: "illegal-memory-access" },

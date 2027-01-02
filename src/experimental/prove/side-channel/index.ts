@@ -66,6 +66,7 @@ export {
   verifySideChannelWasm64,
   verifySideChannelWasm64Threads,
   wasmFuncBodySha256,
+  wasmFuncClosureSha256,
 } from "./taint-wasm32.ts";
 export { verifySideChannelX64 } from "./taint-x64.ts";
 export {

@@ -203,11 +203,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:9ecd1065012902f61db8c7db015babc6b00724779c1ff112402809a5950c8690",
+        "arm64/proof.json": "sha256:eddf34179a6bd721264d47c55e8c56d1b8bb63673b233fb3981fe8c3c8325e90",
+        "arm64/spec.json": "sha256:f036e85d15aaefa421e314e8e2c356fdb8ea3edaf5b60ef43d397ec03204f008",
         "intent.md": "sha256:c75ef0d5e0dabdc549aa6315f8ac8da067525f3d5fbd7f7881035992450198b0",
         "tests/public.json": "sha256:4acd77428a3b8b43c00eb392719b232b23d5bd2b9dcd9af38510c902012442b4"
       },
-      "bundle_digest": "sha256:e8f26699bc5cc7ebb7065ecb15380d22787e13069cd2ec732bce89abea5d4102",
-      "tests_digest": "sha256:961c87275db7f0c48ced6891e910232cbaa163ac8da41365f84016fcea8473ca"
+      "bundle_digest": "sha256:1db2f65bc2b5932e3c648c540e15056714b797d3a1a00353fcd578b475c740fa",
+      "tests_digest": "sha256:961c87275db7f0c48ced6891e910232cbaa163ac8da41365f84016fcea8473ca",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, linux-aarch64): mem_unchanged_all, exact constant-zero 5x5 patch witness (Gx=Gy=0 -> Sxx=Syy=Sxy=0 -> score=0), and 3-row loop termination."
     },
     "wasm32": {
       "id": "video-wasm/harris_corner_score",
