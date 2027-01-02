@@ -3,8 +3,10 @@
   "params": [
     {
       "name": "arr",
-      "kind": "int",
-      "sort": "u32"
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "readwrite",
+      "fixed_span": 4096
     },
     {
       "name": "count",
@@ -23,35 +25,168 @@
       "sort": "u64"
     }
   ],
-  "requires": [],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "arr"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 61440
+      }
+    }
+  ],
   "ensures": [
     {
-      "op": "or",
-      "args": [
-        {
-          "op": "eq",
-          "a": {
-            "op": "result",
-            "name": "final_idx"
+      "op": "ite",
+      "cond": {
+        "op": "and",
+        "args": [
+          {
+            "op": "ugt",
+            "a": {
+              "op": "param",
+              "name": "count"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
           },
-          "b": {
-            "op": "lit",
-            "sort": "u64",
-            "v": "0xffffffffffffffea"
-          }
-        },
-        {
-          "op": "ult",
-          "a": {
-            "op": "result",
-            "name": "final_idx"
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "count"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 512
+            }
           },
-          "b": {
-            "op": "param",
-            "name": "count"
+          {
+            "op": "ult",
+            "a": {
+              "op": "param",
+              "name": "idx"
+            },
+            "b": {
+              "op": "param",
+              "name": "count"
+            }
           }
-        }
-      ]
+        ]
+      },
+      "then": {
+        "op": "and",
+        "args": [
+          {
+            "op": "ult",
+            "a": {
+              "op": "result",
+              "name": "final_idx"
+            },
+            "b": {
+              "op": "param",
+              "name": "count"
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "result",
+              "name": "final_idx"
+            },
+            "b": {
+              "op": "param",
+              "name": "idx"
+            }
+          },
+          {
+            "op": "frame_outside",
+            "ptr": "arr",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "len": {
+              "op": "shl",
+              "a": {
+                "op": "param",
+                "name": "count"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 3
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "load_u64",
+              "mem": "post",
+              "ptr": "arr",
+              "off": {
+                "op": "shl",
+                "a": {
+                  "op": "result",
+                  "name": "final_idx"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 3
+                }
+              }
+            },
+            "b": {
+              "op": "load_u64",
+              "mem": "pre",
+              "ptr": "arr",
+              "off": {
+                "op": "shl",
+                "a": {
+                  "op": "param",
+                  "name": "idx"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 3
+                }
+              }
+            }
+          }
+        ]
+      },
+      "else": {
+        "op": "and",
+        "args": [
+          {
+            "op": "eq",
+            "a": {
+              "op": "result",
+              "name": "final_idx"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": "0xffffffffffffffea"
+            }
+          },
+          {
+            "op": "mem_unchanged_all"
+          }
+        ]
+      }
     }
   ]
 }
