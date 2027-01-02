@@ -28,6 +28,7 @@ import type { DecodedInsn } from "../arch/insn.ts";
 import { MAX_ALIGN, clampAlign, gcdAlign } from "./align.ts";
 import {
   MAX_TRACKED,
+  clobberAllSpillSlots,
   evalWalkInterval,
   findRegBound,
   findRegionState,
@@ -1076,6 +1077,7 @@ function advanceNativePtrVal(
   delta: X64StringPostDelta,
   rcxIdx: number,
   rcxVal: IntVal | null,
+  writtenMask: number,
   arch: ArchDescriptor,
 ): { readonly value: RegVal; readonly preservedWalks: readonly Walk[] } {
   if (ptr.nullable || delta.kind !== "interval") {
@@ -1143,9 +1145,13 @@ function advanceNativePtrVal(
 
   const preservedWalks: Walk[] = [];
   if (!spec.usesRcx) {
-    // Unprefixed string op shifts `ptr` by exact `+w` without touching `rcx`.
+    // Unprefixed string op shifts `ptr` by exact `+w`. Only preserve walks whose counter
+    // register(s) are NOT overwritten by this instruction (e.g., `lods` overwrites `rax`,
+    // `movs`/`cmps` overwrite `rsi`/`rdi`).
     for (let wi = 0; wi < ptr.walks.length; wi++) {
       const wk = ptr.walks[wi]!;
+      if (wk.reg >= 0 && wk.reg < 32 && (writtenMask & (1 << wk.reg)) !== 0) continue;
+      if (wk.reg2 >= 0 && wk.reg2 < 32 && (writtenMask & (1 << wk.reg2)) !== 0) continue;
       const shiftedSum = wk.sum + spec.elementBytes;
       if (Number.isSafeInteger(shiftedSum)) {
         preservedWalks.push({
@@ -1239,6 +1245,12 @@ export function stepX64StringFlow(
   const writtenRegs: string[] = [];
   const preservedWalks: X64StringPreservedWalk[] = [];
 
+  let writtenMask = 0;
+  if (spec.usesRcx && rcxIdx >= 0 && rcxIdx < 32) writtenMask |= 1 << rcxIdx;
+  if (spec.advancesSrc && rsiIdx >= 0 && rsiIdx < 32) writtenMask |= 1 << rsiIdx;
+  if (spec.advancesDst && rdiIdx >= 0 && rdiIdx < 32) writtenMask |= 1 << rdiIdx;
+  if (spec.writesRax && raxIdx >= 0 && raxIdx < 32) writtenMask |= 1 << raxIdx;
+
   if (spec.usesRcx && rcxIdx >= 0) {
     writtenRegs.push("rcx");
     if (post.rcx.kind === "interval") {
@@ -1266,7 +1278,7 @@ export function stepX64StringFlow(
     writtenRegs.push("rsi");
     const rsiBefore = before.regs[rsiIdx] as RegVal;
     if (isPtr(rsiBefore)) {
-      const adv = advanceNativePtrVal(before, rsiBefore, spec, post.srcDelta, rcxIdx, rcxVal, arch);
+      const adv = advanceNativePtrVal(before, rsiBefore, spec, post.srcDelta, rcxIdx, rcxVal, writtenMask, arch);
       after.regs[rsiIdx] = adv.value;
       if (adv.preservedWalks.length > 0) {
         preservedWalks.push({ regIdx: rsiIdx, walks: adv.preservedWalks });
@@ -1281,7 +1293,7 @@ export function stepX64StringFlow(
     writtenRegs.push("rdi");
     const rdiBefore = before.regs[rdiIdx] as RegVal;
     if (isPtr(rdiBefore)) {
-      const adv = advanceNativePtrVal(before, rdiBefore, spec, post.dstDelta, rcxIdx, rcxVal, arch);
+      const adv = advanceNativePtrVal(before, rdiBefore, spec, post.dstDelta, rcxIdx, rcxVal, writtenMask, arch);
       after.regs[rdiIdx] = adv.value;
       if (adv.preservedWalks.length > 0) {
         preservedWalks.push({ regIdx: rdiIdx, walks: adv.preservedWalks });
@@ -1353,10 +1365,5 @@ export function restoreX64StringPreservedWalks(
 }
 
 function clobberStringSpills(state: FlowState): void {
-  if (state.frame.slots.size === 0) return;
-  for (const [depth, slot] of Array.from(state.frame.slots.entries())) {
-    if (slot.kind === "spill") {
-      state.frame.slots.delete(depth);
-    }
-  }
+  clobberAllSpillSlots(state.frame.slots);
 }

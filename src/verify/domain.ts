@@ -8,13 +8,50 @@
  */
 import { DEFAULT_ARCH, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
 import { MAX_ALIGN, gcdAlign, pow2AlignOfConst, type EntryStackResidue } from "./align.ts";
+import {
+  MAX_TRACKED_SPILL_SLOTS,
+  clobberAllSpillSlots,
+  clobberSpillSlotsBelowRsp,
+  clobberStraddlingSpillSlots,
+  countTrackedSpillSlots,
+  findOverlappingSavedRegSlot,
+  invalidateOverlappingSpillSlots,
+  isInLiveStackFrame,
+  isInStackRedZone,
+  isTrackableStackInterval,
+  joinFrameAllocHighWater,
+  readExactSpillSlot,
+  stackAccessRange,
+  stackIntervalsOverlap,
+  stackSlotInterval,
+  type ByteIntervalSpill,
+  type StackByteInterval,
+  type StackSlotEntry,
+} from "./stack-slots.ts";
 
-export { MAX_ALIGN, gcdAlign, type EntryStackResidue };
+export {
+  MAX_ALIGN,
+  MAX_TRACKED_SPILL_SLOTS,
+  clobberAllSpillSlots,
+  clobberSpillSlotsBelowRsp,
+  clobberStraddlingSpillSlots,
+  findOverlappingSavedRegSlot,
+  gcdAlign,
+  invalidateOverlappingSpillSlots,
+  isInLiveStackFrame,
+  isInStackRedZone,
+  isTrackableStackInterval,
+  joinFrameAllocHighWater,
+  stackAccessRange,
+  stackIntervalsOverlap,
+  stackSlotInterval,
+  type ByteIntervalSpill,
+  type EntryStackResidue,
+  type StackByteInterval,
+  type StackSlotEntry,
+};
 
 export const MAX_TRACKED = 0xffffffff;
-export const MAX_STACK_SLOTS = 6;
-/** Maximum tracked non-callee-saved spill slots per FrameState (prevents state blowup on large module frames). */
-export const MAX_TRACKED_SPILL_SLOTS = 32;
 /** Maximum live synthetic `rodata#ret` regions per FlowState (prevents per-call region state blowup). */
 export const MAX_SYNTHETIC_RODATA_REGIONS = 16;
 export const WIDEN_CAP = 8192;
@@ -197,16 +234,17 @@ export function assertNever(x: never): never {
 }
 
 /**
- * What an eight-byte stack slot holds. A slot that saved a callee-saved register keeps
- * the register it belongs to, so a `pop` restores that register's entry value. A slot a
- * store wrote holds the value that was stored, which keeps the bounds of a pointer or a
- * counter across a spill and reload. `local` is scratch: allocated, with contents no
- * proof survives.
+ * What a stack byte-interval slot holds. A slot that saved a callee-saved register keeps
+ * the register it belongs to (8 bytes covering `[depthHi - 7, depthHi]`), so a `pop`
+ * restores that register's entry value. A `spill` slot covers the exact byte interval
+ * `[depthHi - (width ?? 8) + 1, depthHi]` (where `width` defaults to 8 when omitted),
+ * keeping the bounds of a spilled pointer or bounded integer across reloads. `local` is
+ * scratch: allocated, with contents no proof survives.
  */
 export type FrameSlot =
-  | { kind: "savedReg"; origReg: number }
-  | { kind: "spill"; value: RegVal }
-  | { kind: "local" };
+  | { kind: "savedReg"; origReg: number; width?: number }
+  | { kind: "spill"; value: RegVal; width?: number }
+  | { kind: "local"; width?: number };
 
 export type CallerStackSlotAccess = "ro_init" | "rw_uninit" | "rw_init";
 
@@ -258,9 +296,10 @@ export type ForeignAbiVerifyContext = {
 /**
  * The frame below the entry `rsp`, addressed by depth: depth 0 is the return address
  * at the entry `rsp`, and a larger depth is further down the stack. `rspOffset` is how
- * far the current `rsp` sits below the entry `rsp`, and `frameAlloc` is the deepest
- * `rspOffset` any path to this state reached, which is the extent of the frame the
- * routine allocated. `pushes` counts the registers pushed and not yet popped.
+ * far the current `rsp` sits below the entry `rsp`. `frameAlloc` is the high-water
+ * `rspOffset` across all paths reaching this state, used SOLELY for stack-budget
+ * accounting (never for live frame extent, live slot validity, or initializedness).
+ * `pushes` counts the registers pushed and not yet popped.
  */
 export type FrameState = {
   rspOffset: number;
@@ -436,28 +475,105 @@ export function emptyFrame(entryStackResidue: EntryStackResidue = "mod16_8"): Fr
   };
 }
 
+function isBareTopVal(v: RegVal): boolean {
+  return v.tag === "top" && v.nonZeroWidth === undefined && v.maxBitWidth === undefined;
+}
+
+function makeSpillSlot(value: RegVal, width: number): FrameSlot {
+  return width === 8 ? { kind: "spill", value } : { kind: "spill", value, width };
+}
+
 /**
- * Records a tracked spill slot in `frame.slots` up to `MAX_TRACKED_SPILL_SLOTS`, dropping
- * excess spill tracking soundly back to untyped `local` (absent) so large frames cannot
- * inflate verifier state. Callee-saved `savedReg` slots are never evicted.
+ * Validates that `value` is soundly representable as a spill of `width` bytes.
+ * Narrower stores truncate upper bits, so pointers, saved registers, and values wider
+ * than `width` bytes are never preserved across a sub-64-bit spill.
  */
-export function setFrameSpillSlot(frame: FrameState, depth: number, value: RegVal): void {
-  const existing = frame.slots.get(depth);
-  if (existing !== undefined && existing.kind === "spill") {
-    frame.slots.set(depth, { kind: "spill", value });
+export function sanitizeSpillValue(value: RegVal, width: number): RegVal | null {
+  if (width === 8) {
+    return isBareTopVal(value) ? null : value;
+  }
+  if (width === 4) {
+    if (isInt(value) && value.lo >= 0 && value.hi <= 0xffffffff) {
+      return value;
+    }
+    if (isSInt(value) && value.width === 32) {
+      return value;
+    }
+    return null;
+  }
+  if (width === 2) {
+    if (isInt(value) && value.lo >= 0 && value.hi <= 0xffff) {
+      return value;
+    }
+    return null;
+  }
+  if (width === 1) {
+    if (isInt(value) && value.lo >= 0 && value.hi <= 0xff) {
+      return value;
+    }
+    return null;
+  }
+  return null;
+}
+
+function isSavedSpillSlot(slot: FrameSlot): boolean {
+  return slot.kind === "spill" && slot.value.tag === "saved";
+}
+
+/**
+ * Records a tracked spill covering exact byte interval `[lo, hi]` in `frame.slots`
+ * (invalidating any partially or fully overlapping spills first). Drops excess non-saved
+ * spill tracking soundly back to untyped `local` (absent) beyond `MAX_TRACKED_SPILL_SLOTS`.
+ * Callee-saved `savedReg` slots are never overwritten or evicted.
+ */
+export function setFrameSpillInterval(frame: FrameState, lo: number, hi: number, value: RegVal): void {
+  if (lo < 1 || hi < lo) return;
+  const width = hi - lo + 1;
+  invalidateOverlappingSpillSlots(frame.slots, lo, hi);
+  if (findOverlappingSavedRegSlot(frame.slots, lo, hi) !== null) {
     return;
   }
-  let spillCount = 0;
-  for (const [, slot] of frame.slots.entries()) {
-    if (slot.kind === "spill") {
-      spillCount += 1;
-    }
+  const sanitized = sanitizeSpillValue(value, width);
+  if (sanitized === null) {
+    return;
   }
+  if (sanitized.tag === "saved") {
+    frame.slots.set(hi, makeSpillSlot(sanitized, width));
+    return;
+  }
+  const spillCount = countTrackedSpillSlots(frame.slots, isSavedSpillSlot);
   if (spillCount < MAX_TRACKED_SPILL_SLOTS) {
-    frame.slots.set(depth, { kind: "spill", value });
-  } else {
-    frame.slots.delete(depth);
+    frame.slots.set(hi, makeSpillSlot(sanitized, width));
   }
+}
+
+/**
+ * Records an 8-byte callee-saved register slot at `[depthHi - 7, depthHi]`, first
+ * invalidating every overlapping spill interval so saved and spill slots stay strictly disjoint.
+ */
+export function setFrameSavedRegSlot(frame: FrameState, depthHi: number, origReg: number): void {
+  invalidateOverlappingSpillSlots(frame.slots, depthHi - 7, depthHi);
+  frame.slots.set(depthHi, { kind: "savedReg", origReg });
+}
+
+/** Reads the spill value matching exact byte interval `[lo, hi]`, or null on mismatch/absence. */
+export function readFrameSpillInterval(frame: FrameState, lo: number, hi: number): RegVal | null {
+  const slot = readExactSpillSlot(frame.slots, lo, hi);
+  if (slot === null || slot.kind !== "spill") return null;
+  return slot.value;
+}
+
+/**
+ * Records a tracked spill slot at `[depth - width + 1, depth]` in `frame.slots` up to
+ * `MAX_TRACKED_SPILL_SLOTS`, dropping excess spill tracking soundly back to untyped `local`.
+ */
+export function setFrameSpillSlot(
+  frame: FrameState,
+  depth: number,
+  value: RegVal,
+  width: number = 8,
+): void {
+  setFrameSpillInterval(frame, depth - width + 1, depth, value);
 }
 
 export function copyFrame(frame: FrameState): FrameState {
@@ -498,8 +614,7 @@ export function frameAccessRange(
   disp: number,
   width: number,
 ): { lo: number; hi: number } {
-  const hi = frame.rspOffset - disp;
-  return { lo: hi - width + 1, hi: hi };
+  return stackAccessRange(frame.rspOffset, disp, width);
 }
 
 /** The slot a depth falls in: the shallowest eight-byte slot covering it. */
@@ -510,21 +625,11 @@ export function frameSlotDepth(depth: number): number {
 /**
  * Drops every slot deeper than the current `rsp`. A `call` writes the return address at
  * `[rsp-8]` and hands the callee the red zone below it, so nothing a store left below
- * the stack pointer the call was made at survives the call. A slot keyed at `depth`
- * covers the bytes from `depth - 7` to `depth`, so every key above `rspOffset` is below
- * the live frame.
+ * the stack pointer the call was made at survives the call. Similarly, releasing frame
+ * bytes (`add rsp` / `pop`) clears everything below the new `rsp`.
  */
 export function clobberBelowRsp(frame: FrameState): void {
-  if (frame.slots.size === 0) return;
-  const toDelete: number[] = [];
-  for (const depth of frame.slots.keys()) {
-    if (depth > frame.rspOffset) {
-      toDelete.push(depth);
-    }
-  }
-  for (let i = 0; i < toDelete.length; i++) {
-    frame.slots.delete(toDelete[i] as number);
-  }
+  clobberSpillSlotsBelowRsp(frame.slots, frame.rspOffset);
 }
 
 function equalDepths(a: readonly number[], b: readonly number[]): boolean {
@@ -535,7 +640,7 @@ function equalDepths(a: readonly number[], b: readonly number[]): boolean {
   return true;
 }
 
-/** Two frames agree when every slot holds the same thing at the same depth. */
+/** Two frames agree when every slot holds the same thing at the same byte interval. */
 export function equalFrame(a: FrameState, b: FrameState): boolean {
   if (
     a.rspOffset !== b.rspOffset ||
@@ -549,7 +654,13 @@ export function equalFrame(a: FrameState, b: FrameState): boolean {
     const y = b.slots.get(depth) ?? LOCAL_SLOT;
     if (x.kind !== y.kind) return false;
     if (x.kind === "savedReg" && y.kind === "savedReg" && x.origReg !== y.origReg) return false;
-    if (x.kind === "spill" && y.kind === "spill" && !equalVal(x.value, y.value)) return false;
+    if (
+      x.kind === "spill" &&
+      y.kind === "spill" &&
+      ((x.width ?? 8) !== (y.width ?? 8) || !equalVal(x.value, y.value))
+    ) {
+      return false;
+    }
   }
   for (const [depth, y] of b.slots.entries()) {
     if (a.slots.has(depth)) continue;
@@ -758,7 +869,7 @@ export function pruneAndCapSyntheticRoRegions(next: FlowState): void {
     }
     for (const [depth, slot] of next.frame.slots) {
       if (slot.kind === "spill" && hasEvicted(slot.value)) {
-        next.frame.slots.set(depth, { kind: "local" });
+        next.frame.slots.delete(depth);
       }
     }
   }
@@ -2267,14 +2378,15 @@ function mergeXmm15Dirty(a: boolean | undefined, b: boolean | undefined): boolea
 
 /**
  * Joins the frames two paths deliver. A path's frame disagrees with the other's when
- * the two sit at a different depth, allocated a different extent, pushed a different
- * number of registers, or hold different things in one slot; a spill slot keeps the
- * join of the two stored values.
+ * the two sit at a different live `rspOffset`, pushed a different set of registers, or
+ * disagree on a live `savedReg` slot. High-water `frameAlloc` joins via `Math.max` for
+ * stack-budget accounting ONLY (never for live frame extent or initializedness). A spill
+ * slot keeps the join of the two stored values only when both paths agree on the exact
+ * byte interval `[depthLo, depthHi]`.
  */
 export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
   if (
     a.rspOffset !== b.rspOffset ||
-    a.frameAlloc !== b.frameAlloc ||
     a.pushes !== b.pushes ||
     !equalDepths(a.pushedDepths, b.pushedDepths)
   ) {
@@ -2311,7 +2423,7 @@ export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
   }
   const out: FrameState = {
     rspOffset: a.rspOffset,
-    frameAlloc: a.frameAlloc,
+    frameAlloc: joinFrameAllocHighWater(a.frameAlloc, b.frameAlloc),
     pushes: a.pushes,
     pushedDepths: a.pushedDepths.slice(),
     slots: slots,
@@ -2327,8 +2439,8 @@ export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
 }
 
 /**
- * What one slot holds on both paths: `local` when the two paths disagree about a value
- * no proof reads, and `mismatch` when one path still holds a saved register there and
+ * What one slot holds on both paths: `local` when the two paths disagree about a spill
+ * interval or value, and `mismatch` when one path still holds a saved register there and
  * the other has written over it.
  */
 function joinSlot(a: FrameSlot | null, b: FrameSlot | null): FrameSlot | "mismatch" {
@@ -2341,7 +2453,12 @@ function joinSlot(a: FrameSlot | null, b: FrameSlot | null): FrameSlot | "mismat
     return "mismatch";
   }
   if (left.kind === "spill" && right.kind === "spill") {
-    return { kind: "spill", value: joinVal(left.value, right.value) };
+    const lw = left.width ?? 8;
+    const rw = right.width ?? 8;
+    if (lw !== rw) return LOCAL_SLOT;
+    const joined = joinVal(left.value, right.value);
+    if (isBareTopVal(joined)) return LOCAL_SLOT;
+    return makeSpillSlot(joined, lw);
   }
   return LOCAL_SLOT;
 }
@@ -2841,14 +2958,14 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
 }
 
 /**
- * Widens two frames at a loop header. Depth, allocated extent, push count, and every
- * saved-register slot must match; spill slots widen with the register widening operator,
- * and a slot written as local scratch on either path stays local.
+ * Widens two frames at a loop header. Live `rspOffset`, push count, live pushed depths,
+ * and every saved-register slot must match; high-water `frameAlloc` joins via `Math.max`
+ * (bounded above by `profile.maxFrameBytes`); matching byte-interval spill slots widen
+ * with the register widening operator, and any mismatching or local slot stays local.
  */
 export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limit: number): FrameState | null {
   if (
     oldFrame.rspOffset !== incomingFrame.rspOffset ||
-    oldFrame.frameAlloc !== incomingFrame.frameAlloc ||
     oldFrame.pushes !== incomingFrame.pushes ||
     !equalDepths(oldFrame.pushedDepths, incomingFrame.pushedDepths)
   ) {
@@ -2865,9 +2982,12 @@ export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limi
       return null;
     }
     if (left.kind === "spill" && right.kind === "spill") {
+      const lw = left.width ?? 8;
+      const rw = right.width ?? 8;
+      if (lw !== rw) continue;
       const widened = widenRegVal(left.value, right.value, limit);
-      if (widened.tag !== "top") {
-        slots.set(depth, { kind: "spill", value: widened });
+      if (!isBareTopVal(widened)) {
+        slots.set(depth, makeSpillSlot(widened, lw));
       }
     }
   }
@@ -2891,7 +3011,7 @@ export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limi
   }
   const out: FrameState = {
     rspOffset: oldFrame.rspOffset,
-    frameAlloc: oldFrame.frameAlloc,
+    frameAlloc: joinFrameAllocHighWater(oldFrame.frameAlloc, incomingFrame.frameAlloc),
     pushes: oldFrame.pushes,
     pushedDepths: oldFrame.pushedDepths.slice(),
     slots,
@@ -3114,7 +3234,12 @@ export function valLeq(a: RegVal, b: RegVal): boolean {
 
 /** True when frame `a` is contained in frame `b` (`a <= b`). */
 export function frameLeq(a: FrameState, b: FrameState): boolean {
-  if (a.rspOffset !== b.rspOffset || a.frameAlloc !== b.frameAlloc || a.pushes !== b.pushes) {
+  if (
+    a.rspOffset !== b.rspOffset ||
+    a.frameAlloc > b.frameAlloc ||
+    a.pushes !== b.pushes ||
+    !equalDepths(a.pushedDepths, b.pushedDepths)
+  ) {
     return false;
   }
   const resA = a.entryStackResidue ?? "mod16_8";
@@ -3135,7 +3260,9 @@ export function frameLeq(a: FrameState, b: FrameState): boolean {
       if (x.kind !== "savedReg" || x.origReg !== y.origReg) return false;
       continue;
     }
-    if (x.kind !== "spill" || !valLeq(x.value, y.value)) return false;
+    if (x.kind !== "spill" || (x.width ?? 8) !== (y.width ?? 8) || !valLeq(x.value, y.value)) {
+      return false;
+    }
   }
   return true;
 }

@@ -679,6 +679,43 @@ test("transfer.ts and transfer-ir.ts match identically across all string ops and
   const rdiUnprefixed = afterStosq.regs[rdiIdx]!;
   assert.ok(isPtr(rdiUnprefixed) && rdiUnprefixed.offLo === 16 && rdiUnprefixed.offHi === 16);
 
+  // 4b. Unprefixed `lodsb`: overwrites `rax`, so any walk on `rsi` referencing `rax` (as `reg`
+  //     or `reg2`) MUST be dropped, while a walk on untouched `rdx` shifts its sum by `+1`.
+  const rdxIdx = archGprIndex(DEFAULT_ARCH, "rdx");
+  const sLodsbWalk = makeFlowState({
+    lenLo: 16,
+    lenHi: 64,
+    regs: {
+      rsi: ptrWalking(
+        0,
+        0,
+        null,
+        [
+          { reg: raxIdx, reg2: -1, coeff: 1, lenScale: 1, sum: 0 },
+          { reg: rdxIdx, reg2: raxIdx, coeff: 1, lenScale: 1, sum: 0 },
+          { reg: rdxIdx, reg2: -1, coeff: 1, lenScale: 1, sum: 0 },
+        ],
+        "buf",
+      ),
+      rax: intVal(16, 64, 0, 0),
+      rdx: intVal(16, 64, 0, 0),
+    },
+  });
+  const afterLodsbWalk = stepBothEngines(sLodsbWalk, decodeOneX64([0xac]));
+  assert.equal(afterLodsbWalk.regs[raxIdx]!.tag, "top");
+  const rsiAfterLodsb = afterLodsbWalk.regs[rsiIdx]!;
+  assert.ok(isPtr(rsiAfterLodsb) && rsiAfterLodsb.offLo === 1 && rsiAfterLodsb.offHi === 1);
+  assert.equal(
+    rsiAfterLodsb.walks.some((w) => w.reg === raxIdx || w.reg2 === raxIdx),
+    false,
+    "unprefixed lodsb must drop walks referencing overwritten rax",
+  );
+  assert.equal(
+    rsiAfterLodsb.walks.some((w) => w.reg === rdxIdx && w.reg2 < 0 && w.sum === 1),
+    true,
+    "unprefixed lodsb preserves walks on untouched rdx shifted by +1",
+  );
+
   // 5. Unknown DF (`std` before `rep movsb`): both engines degrade `rcx`/`rdi`/`rsi` to `topVal()`.
   const sDirtyDf = stepBothEngines(sMov, decodeOneX64([0xfd]));
   const afterDirtyMov = stepBothEngines(sDirtyDf, decodeOneX64([0xf3, 0xa4]));

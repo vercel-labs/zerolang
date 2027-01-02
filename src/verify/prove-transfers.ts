@@ -29,7 +29,7 @@ function bv64Prelude(decls: readonly string[], body: readonly string[]): string 
   ].join("\n") + "\n";
 }
 
-/** Returns all 55 `QF_BV`/`QF_NIA` soundness verification conditions for abstract transfer proofs. */
+/** Returns all 61 `QF_BV`/`QF_NIA` soundness verification conditions for abstract transfer proofs. */
 export function buildTransferSoundnessVcs(): TransferVc[] {
   return [
     {
@@ -901,6 +901,130 @@ export function buildTransferSoundnessVcs(): TransferVc[] {
           `(assert (bvule lenB ${MAX_TRACKED_HEX}))`,
           "(assert (bvule idx (bvsub lenA #x0000000000000001)))",
           "(assert (not (bvult idx lenB)))",
+        ],
+      ),
+    },
+    {
+      id: "frame_alloc_join_high_water_sound",
+      category: "join",
+      description: "joining high-water `frameAlloc` via `max(allocA, allocB)` soundly bounds concrete peak stack depth on both branches without exceeding `maxFrame`",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const peakA (_ BitVec 64))",
+          "(declare-const peakB (_ BitVec 64))",
+          "(declare-const allocA (_ BitVec 64))",
+          "(declare-const allocB (_ BitVec 64))",
+          "(declare-const maxFrame (_ BitVec 64))",
+          "(declare-const takeA Bool)",
+          "(define-fun peak () (_ BitVec 64) (ite takeA peakA peakB))",
+          "(define-fun joinedAlloc () (_ BitVec 64) (ite (bvugt allocA allocB) allocA allocB))",
+        ],
+        [
+          "(assert (bvule peakA allocA))",
+          "(assert (bvule peakB allocB))",
+          "(assert (bvule allocA maxFrame))",
+          "(assert (bvule allocB maxFrame))",
+          "(assert (not (and (bvule peak joinedAlloc) (bvule joinedAlloc maxFrame))))",
+        ],
+      ),
+    },
+    {
+      id: "neg_frame_alloc_not_live_rsp",
+      category: "negative-control",
+      description: "negative control: joined high-water `frameAlloc = max(0, 64) = 64` with live `rspOffset = 0` does NOT make depth `8` valid inside the live frame `[1, rspOffset]` (must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const rspOffset (_ BitVec 64))",
+          "(declare-const frameAlloc (_ BitVec 64))",
+          "(declare-const depth (_ BitVec 64))",
+        ],
+        [
+          "(assert (= rspOffset #x0000000000000000))",
+          "(assert (= frameAlloc #x0000000000000040))",
+          "(assert (bvule #x0000000000000001 depth))",
+          "(assert (bvule depth frameAlloc))",
+          "(assert (not (bvule depth rspOffset)))",
+        ],
+      ),
+    },
+    {
+      id: "spill32_zext_reload_sound",
+      category: "transfer",
+      description: "spilling a 64-bit register known in `[lo, hi]` with `hi <= 0xffffffff` via 32-bit store and reloading via 32-bit zero-extending load preserves the exact 64-bit value in `[lo, hi]`",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const v (_ BitVec 64))",
+          "(declare-const lo (_ BitVec 64))",
+          "(declare-const hi (_ BitVec 64))",
+          "(define-fun stored32 () (_ BitVec 32) ((_ extract 31 0) v))",
+          "(define-fun reloaded64 () (_ BitVec 64) ((_ zero_extend 32) stored32))",
+        ],
+        [
+          "(assert (bvule lo v))",
+          "(assert (bvule v hi))",
+          `(assert (bvule hi ${MAX_TRACKED_HEX}))`,
+          "(assert (not (and (= reloaded64 v) (bvule lo reloaded64) (bvule reloaded64 hi))))",
+        ],
+      ),
+    },
+    {
+      id: "neg_spill32_truncates_ptr64",
+      category: "negative-control",
+      description: "negative control: storing/reloading a 64-bit pointer (`v >= 2^32`) at 32 bits truncates the upper 32 bits (`reloaded64 != v`, must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const v (_ BitVec 64))",
+          "(define-fun stored32 () (_ BitVec 32) ((_ extract 31 0) v))",
+          "(define-fun reloaded64 () (_ BitVec 64) ((_ zero_extend 32) stored32))",
+        ],
+        [
+          "(assert (bvuge v #x0000000100000000))",
+          "(assert (not (= reloaded64 v)))",
+        ],
+      ),
+    },
+    {
+      id: "spill_byte_interval_disjoint_sound",
+      category: "transfer",
+      description: "when byte intervals `[aLo, aHi]` and `[bLo, bHi]` fail the overlap test `aLo <= bHi && bLo <= aHi`, no byte depth `d` belongs to both intervals",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const aLo (_ BitVec 64))",
+          "(declare-const aHi (_ BitVec 64))",
+          "(declare-const bLo (_ BitVec 64))",
+          "(declare-const bHi (_ BitVec 64))",
+          "(declare-const d (_ BitVec 64))",
+        ],
+        [
+          "(assert (bvule aLo aHi))",
+          "(assert (bvule bLo bHi))",
+          "(assert (not (and (bvule aLo bHi) (bvule bLo aHi))))",
+          "(assert (bvule aLo d))",
+          "(assert (bvule d aHi))",
+          "(assert (bvule bLo d))",
+          "(assert (bvule d bHi))",
+        ],
+      ),
+    },
+    {
+      id: "neg_spill_partial_overlap_clobbers",
+      category: "negative-control",
+      description: "negative control: a 4-byte store to `[9, 12]` partially overlaps an 8-byte spill `[9, 16]` at byte depth `9`, so retaining `[9, 16]` without invalidation is unsound (must be SAT)",
+      expected: "sat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const d (_ BitVec 64))",
+        ],
+        [
+          "(assert (bvule #x0000000000000009 d))",
+          "(assert (bvule d #x0000000000000010))",
+          "(assert (bvule #x0000000000000009 d))",
+          "(assert (bvule d #x000000000000000c))",
         ],
       ),
     },
