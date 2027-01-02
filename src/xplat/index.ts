@@ -139,6 +139,9 @@ export {
   APP_V1_SLOT_COUNT,
   APP_V1_SLOT_END,
   APP_V1_SLOT_START,
+  APP_V2_CAP_LIMITS,
+  APP_V2_PROFILE_ID,
+  APP_V2_SEMANTICS_REV,
   HOST_APP_INFO_LAYOUT,
   HOST_APP_SUB_OP_NAMES,
   HOST_APP_V1_SLOTS,
@@ -161,9 +164,15 @@ export {
   appV1SlotByIndex,
   appV1SlotByName,
   computeAppV1ExtensionDigest,
+  computeAppV2ExtensionDigest,
+  hasAnyAppProfile,
   hasAppV1Profile,
+  hasAppV2Profile,
   hasGpuV1Profile,
+  resolveAppV2Caps,
   resolveHostSlotsWithProfiles,
+  type AppV2Caps,
+  type ResolveAppV2CapsResult,
 } from "./app-v1.ts";
 
 export {

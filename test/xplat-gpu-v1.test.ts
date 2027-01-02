@@ -955,7 +955,7 @@ test("native OS templates wire host-abi-gpu-v1 (slots 47..50) with bit-for-bit L
   }
   const macSrc = readFileSync(join(ROOT, "native/app-template-macos.m"), "utf8");
   assert.ok(
-    macSrc.includes("zl_metal_present_staged(present_sid, ZL_PRESENT_SCALE_NEAREST)"),
+    macSrc.includes("zl_metal_present_staged(present_wslot, present_sid, ZL_PRESENT_SCALE_NEAREST)"),
     "macOS GPU presentation must scale logical-sized swapchain frames onto Retina drawables",
   );
 

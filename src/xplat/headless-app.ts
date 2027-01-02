@@ -41,6 +41,8 @@ import {
 import {
   APP_V1_PROFILE_ID,
   APP_V1_SEMANTICS_REV,
+  APP_V2_PROFILE_ID,
+  APP_V2_SEMANTICS_REV,
   HOST_APP_INFO_LAYOUT,
   HOST_APP_SUB_OP_NAMES,
   HOST_APP_WIRE_SIZES,
@@ -58,6 +60,8 @@ import {
   HOST_WIN_STATE_FLAGS,
   XPLAT_GUI_V1_LAYOUT,
   computeAppV1ExtensionDigest,
+  computeAppV2ExtensionDigest,
+  resolveAppV2Caps,
   resolveHostSlotsWithProfiles,
 } from "./app-v1.ts";
 import {
@@ -123,6 +127,8 @@ export type ScheduledInputEvent = {
   readonly mods?: number;
   readonly code?: number;
   readonly payload?: readonly number[]; // up to 16 bytes
+  /** Optional 0-based window creation index for `app-v2` multi-window input routing (default: first active window). */
+  readonly windowIndex?: number;
 };
 
 export type HeadlessDialogFixture = {
@@ -153,6 +159,12 @@ export type HeadlessAppRunOptions = {
   /** Aggregate per-run byte budget across all pixel (`host_win_present`) and PCM (`host_audio_write`)
    *  payloads copied and hashed by the host (default 64 MiB). */
   readonly maxPayloadBytes?: number;
+  /** Opt into `host-abi-app-v2` with parameterized multi-window and multi-audio caps. */
+  readonly enableAppV2?: boolean;
+  /** Parameterized concurrent window cap (`1..16`, default `4`; requires `enableAppV2`). */
+  readonly maxWindows?: number;
+  /** Parameterized concurrent audio stream cap (`1..16`, default `4`; requires `enableAppV2`). */
+  readonly maxAudioStreams?: number;
   /** Opt into `host-abi-gpu-v1` (slots `47..50`) backed by `GpuNullBackend`. */
   readonly enableGpuV1?: boolean;
   /** Explicit opt-in for `CUSTOM_UNVERIFIED` shader pipelines (`gpu-shader-unverified`). */
@@ -361,6 +373,7 @@ type HeadlessHandleSlot = {
   fileWritable: boolean;
   isDialogSave: boolean;
   // Window fields
+  winCreationIndex: number;
   winW: number;
   winH: number;
   winStateFlags: number;
@@ -382,12 +395,42 @@ type HeadlessHandleSlot = {
   audioLastDrainNs: number;
   audioNullSink: boolean;
   gpuBackend: GpuNullBackend | null;
+  gpuOwnerWindow: HeadlessHandleSlot | null;
 };
 
 function runHeadlessAppInternal(
   opts: HeadlessAppRunOptions,
   replayTranscript: HostCallTranscriptV2 | null,
 ): HeadlessAppRunResult {
+  const enableAppV2 = opts.enableAppV2 === true;
+  if (!enableAppV2 && (opts.maxWindows !== undefined || opts.maxAudioStreams !== undefined)) {
+    return {
+      ok: false,
+      code: "app-v2-profile-required",
+      offset: 0,
+      message: "maxWindows and maxAudioStreams require enableAppV2",
+    };
+  }
+  let maxWindows = 1;
+  let maxAudioStreams = 1;
+  if (enableAppV2) {
+    const capsRes = resolveAppV2Caps({
+      maxWindows: opts.maxWindows,
+      maxAudioStreams: opts.maxAudioStreams,
+    });
+    if (!capsRes.ok) {
+      return { ok: false, code: capsRes.code, offset: 0, message: capsRes.message };
+    }
+    maxWindows = capsRes.caps.maxWindows;
+    maxAudioStreams = capsRes.caps.maxAudioStreams;
+  }
+  const appAbiVersion = enableAppV2 ? 2 : 1;
+  const effectiveAppProfileId = enableAppV2 ? APP_V2_PROFILE_ID : APP_V1_PROFILE_ID;
+  const effectiveAppDigest = enableAppV2
+    ? computeAppV2ExtensionDigest({ maxWindows, maxAudioStreams })
+    : computeAppV1ExtensionDigest();
+  const effectiveAppSemanticsRev = enableAppV2 ? APP_V2_SEMANTICS_REV : APP_V1_SEMANTICS_REV;
+
   const enableGpuV1 = opts.enableGpuV1 === true;
   const allowUnverifiedShaders = opts.allowUnverifiedShaders === true;
   if (allowUnverifiedShaders && !enableGpuV1) {
@@ -398,7 +441,7 @@ function runHeadlessAppInternal(
       message: "allowUnverifiedShaders requires enableGpuV1",
     };
   }
-  const activeProfiles = enableGpuV1 ? [APP_V1_PROFILE_ID, GPU_V1_PROFILE_ID] : [APP_V1_PROFILE_ID];
+  const activeProfiles = enableGpuV1 ? [effectiveAppProfileId, GPU_V1_PROFILE_ID] : [effectiveAppProfileId];
   const slotRes = resolveHostSlotsWithProfiles(opts.allowedHostSlots, activeProfiles);
   if (!slotRes.ok) {
     return { ok: false, code: slotRes.code, offset: 0, message: slotRes.message };
@@ -488,9 +531,9 @@ function runHeadlessAppInternal(
     profiles: enableGpuV1
       ? [
           {
-            id: APP_V1_PROFILE_ID,
-            digest: computeAppV1ExtensionDigest(),
-            semantics_rev: APP_V1_SEMANTICS_REV,
+            id: effectiveAppProfileId,
+            digest: effectiveAppDigest,
+            semantics_rev: effectiveAppSemanticsRev,
           },
           {
             id: GPU_V1_PROFILE_ID,
@@ -500,9 +543,9 @@ function runHeadlessAppInternal(
         ]
       : [
           {
-            id: APP_V1_PROFILE_ID,
-            digest: computeAppV1ExtensionDigest(),
-            semantics_rev: APP_V1_SEMANTICS_REV,
+            id: effectiveAppProfileId,
+            digest: effectiveAppDigest,
+            semantics_rev: effectiveAppSemanticsRev,
           },
         ],
     actual_rodata_bytes: rodataBuf.length,
@@ -558,8 +601,8 @@ function runHeadlessAppInternal(
     if (replayTranscript.schema !== HOST_TRANSCRIPT_V2_SCHEMA) {
       return emptyRes(`unexpected transcript schema '${String(replayTranscript.schema)}'`);
     }
-    if (replayTranscript.profile_id !== APP_V1_PROFILE_ID) {
-      return emptyRes(`cross-profile transcript mismatch: '${replayTranscript.profile_id}' != '${APP_V1_PROFILE_ID}'`);
+    if (replayTranscript.profile_id !== effectiveAppProfileId) {
+      return emptyRes(`cross-profile transcript mismatch: '${replayTranscript.profile_id}' != '${effectiveAppProfileId}'`);
     }
     if (replayTranscript.verified_subject_digest !== verifiedSubjectDigest) {
       return emptyRes("verified_subject_digest mismatch (slot mask, sub-ops, fp_mode, or core/rodata changed)");
@@ -731,9 +774,9 @@ function runHeadlessAppInternal(
   writeU64LE(ctxBuf, HOST_CONTEXT_LAYOUT.scratchPtrOffset, HEADLESS_GUI_MAP.scratchVa);
   writeU64LE(ctxBuf, HOST_CONTEXT_LAYOUT.scratchLenOffset, XPLAT_GUI_V1_LAYOUT.scratchBytes);
   // HostAppInfo [64..127]
-  ctxDv.setUint32(HOST_APP_INFO_LAYOUT.appAbiVersionOffset, 1, true);
-  ctxDv.setUint32(HOST_APP_INFO_LAYOUT.maxWindowsOffset, 1, true);
-  ctxDv.setUint32(HOST_APP_INFO_LAYOUT.maxAudioStreamsOffset, 1, true);
+  ctxDv.setUint32(HOST_APP_INFO_LAYOUT.appAbiVersionOffset, appAbiVersion, true);
+  ctxDv.setUint32(HOST_APP_INFO_LAYOUT.maxWindowsOffset, maxWindows, true);
+  ctxDv.setUint32(HOST_APP_INFO_LAYOUT.maxAudioStreamsOffset, maxAudioStreams, true);
   writeU64LE(ctxBuf, HOST_APP_INFO_LAYOUT.maxFbBytesOffset, XPLAT_GUI_V1_LAYOUT.maxFramebufferBytes);
   writeU64LE(ctxBuf, HOST_APP_INFO_LAYOUT.actualRodataBytesOffset, rodataBuf.length);
   writeU64LE(ctxBuf, HOST_APP_INFO_LAYOUT.coreCodeBytesOffset, coreBuf.length);
@@ -763,6 +806,7 @@ function runHeadlessAppInternal(
       fileReadable: i === 0,
       fileWritable: i === 1 || i === 2,
       isDialogSave: false,
+      winCreationIndex: -1,
       winW: 0,
       winH: 0,
       winStateFlags: HOST_WIN_STATE_FLAGS.FOCUSED,
@@ -783,6 +827,7 @@ function runHeadlessAppInternal(
       audioLastDrainNs: 0,
       audioNullSink: opts.nullAudioSink === true,
       gpuBackend: null,
+      gpuOwnerWindow: null,
     });
   }
 
@@ -819,7 +864,9 @@ function runHeadlessAppInternal(
     s.active = false;
     s.fileData = [];
     s.winInputQueue = [];
+    s.winCreationIndex = -1;
     s.gpuBackend = null;
+    s.gpuOwnerWindow = null;
     const ng = nextHandleGeneration(s.gen);
     if (ng === null) s.retired = true;
     else s.gen = ng;
@@ -834,9 +881,10 @@ function runHeadlessAppInternal(
     .sort((a, b) => a.timestamp_ns - b.timestamp_ns);
   let scriptedCursor = 0;
 
-  let activeWindowSlot: HeadlessHandleSlot | null = null;
-  let activeAudioSlot: HeadlessHandleSlot | null = null;
-  let activeGpuSlot: HeadlessHandleSlot | null = null;
+  const activeWindows: HeadlessHandleSlot[] = [];
+  const activeAudioStreams: HeadlessHandleSlot[] = [];
+  const activeGpuSlots: HeadlessHandleSlot[] = [];
+  let nextWindowCreationIndex = 0;
   let gpuSubmits = 0;
   let gpuFramesRendered = 0;
   let gpuShaderBytes = 0;
@@ -854,57 +902,72 @@ function runHeadlessAppInternal(
   const savedDocuments: Uint8Array[] = [];
   const entries: HostTranscriptV2Entry[] = [];
 
+  const resolveInputTargetWindow = (ev: ScheduledInputEvent): HeadlessHandleSlot | null => {
+    if (activeWindows.length === 0) return null;
+    if (ev.windowIndex === undefined) return activeWindows[0]!;
+    for (let wi = 0; wi < activeWindows.length; wi++) {
+      const w = activeWindows[wi]!;
+      if (w.winCreationIndex === ev.windowIndex) return w;
+    }
+    return null;
+  };
+
   const pumpScheduledInputUpTo = (nowNs: number): void => {
-    if (activeWindowSlot === null) return;
+    if (activeWindows.length === 0) return;
     while (scriptedCursor < pendingScripted.length && pendingScripted[scriptedCursor]!.timestamp_ns <= nowNs) {
       const ev = pendingScripted[scriptedCursor]!;
       scriptedCursor += 1;
+      const targetWin = resolveInputTargetWindow(ev);
+      if (targetWin === null) continue;
       if (ev.kind === HOST_INPUT_KIND.WIN_CLOSE) {
-        activeWindowSlot.winStateFlags |= HOST_WIN_STATE_FLAGS.CLOSE_REQUESTED;
-        activeWindowSlot.winStickyClose = true;
+        targetWin.winStateFlags |= HOST_WIN_STATE_FLAGS.CLOSE_REQUESTED;
+        targetWin.winStickyClose = true;
       } else if (ev.kind === HOST_INPUT_KIND.KEY_DOWN) {
         const code = (ev.code ?? 0) & 0xff;
         const idx = code >>> 3;
-        activeWindowSlot.winKeyBitmap[idx] = (activeWindowSlot.winKeyBitmap[idx] ?? 0) | (1 << (code & 7));
+        targetWin.winKeyBitmap[idx] = (targetWin.winKeyBitmap[idx] ?? 0) | (1 << (code & 7));
       } else if (ev.kind === HOST_INPUT_KIND.KEY_UP) {
         const code = (ev.code ?? 0) & 0xff;
         const idx = code >>> 3;
-        activeWindowSlot.winKeyBitmap[idx] = (activeWindowSlot.winKeyBitmap[idx] ?? 0) & ~(1 << (code & 7));
+        targetWin.winKeyBitmap[idx] = (targetWin.winKeyBitmap[idx] ?? 0) & ~(1 << (code & 7));
       }
-      if (activeWindowSlot.winInputQueue.length >= INPUT_QUEUE_CAPACITY) {
+      if (targetWin.winInputQueue.length >= INPUT_QUEUE_CAPACITY) {
         // Overflow policy: drop oldest MOUSE_MOVE if present, set LOST + INPUT_OVERFLOW, and
         // never grow winInputQueue past INPUT_QUEUE_CAPACITY.
-        const mmIdx = activeWindowSlot.winInputQueue.findIndex((e) => e.kind === HOST_INPUT_KIND.MOUSE_MOVE);
-        activeWindowSlot.winStateFlags |= HOST_WIN_STATE_FLAGS.INPUT_OVERFLOW;
+        const mmIdx = targetWin.winInputQueue.findIndex((e) => e.kind === HOST_INPUT_KIND.MOUSE_MOVE);
+        targetWin.winStateFlags |= HOST_WIN_STATE_FLAGS.INPUT_OVERFLOW;
         if (mmIdx >= 0) {
-          activeWindowSlot.winInputQueue.splice(mmIdx, 1);
-          activeWindowSlot.winInputQueue.push(ev);
+          targetWin.winInputQueue.splice(mmIdx, 1);
+          targetWin.winInputQueue.push(ev);
         } else if (ev.kind === HOST_INPUT_KIND.WIN_CLOSE) {
-          const nonCloseIdx = activeWindowSlot.winInputQueue.findIndex((e) => e.kind !== HOST_INPUT_KIND.WIN_CLOSE);
+          const nonCloseIdx = targetWin.winInputQueue.findIndex((e) => e.kind !== HOST_INPUT_KIND.WIN_CLOSE);
           if (nonCloseIdx >= 0) {
-            activeWindowSlot.winInputQueue.splice(nonCloseIdx, 1);
-            activeWindowSlot.winInputQueue.push(ev);
+            targetWin.winInputQueue.splice(nonCloseIdx, 1);
+            targetWin.winInputQueue.push(ev);
           }
         }
       } else {
-        activeWindowSlot.winInputQueue.push(ev);
+        targetWin.winInputQueue.push(ev);
       }
     }
   };
 
   const drainAudioUpTo = (nowNs: number): void => {
-    if (activeAudioSlot === null || !activeAudioSlot.active) return;
-    const elapsedNs = Math.max(0, nowNs - activeAudioSlot.audioLastDrainNs);
-    const framesDue = Math.floor((elapsedNs * activeAudioSlot.audioRate) / 1_000_000_000);
-    if (framesDue <= 0) return;
-    activeAudioSlot.audioLastDrainNs = nowNs;
-    if (framesDue <= activeAudioSlot.audioQueuedFrames) {
-      activeAudioSlot.audioQueuedFrames -= framesDue;
-      activeAudioSlot.audioPlayedFrames += framesDue;
-    } else {
-      activeAudioSlot.audioPlayedFrames += activeAudioSlot.audioQueuedFrames;
-      activeAudioSlot.audioQueuedFrames = 0;
-      activeAudioSlot.audioUnderruns += 1;
+    for (let ai = 0; ai < activeAudioStreams.length; ai++) {
+      const stream = activeAudioStreams[ai]!;
+      if (!stream.active) continue;
+      const elapsedNs = Math.max(0, nowNs - stream.audioLastDrainNs);
+      const framesDue = Math.floor((elapsedNs * stream.audioRate) / 1_000_000_000);
+      if (framesDue <= 0) continue;
+      stream.audioLastDrainNs = nowNs;
+      if (framesDue <= stream.audioQueuedFrames) {
+        stream.audioQueuedFrames -= framesDue;
+        stream.audioPlayedFrames += framesDue;
+      } else {
+        stream.audioPlayedFrames += stream.audioQueuedFrames;
+        stream.audioQueuedFrames = 0;
+        stream.audioUnderruns += 1;
+      }
     }
   };
 
@@ -933,7 +996,7 @@ function runHeadlessAppInternal(
     const baseT: Omit<HostCallTranscriptV2, "transcript_sha256"> = {
       schema: HOST_TRANSCRIPT_V2_SCHEMA,
       isa: "aarch64",
-      profile_id: APP_V1_PROFILE_ID,
+      profile_id: effectiveAppProfileId,
       verified_subject_digest: verifiedSubjectDigest,
       core_sha256: coreSha,
       rodata_sha256: rodataSha,
@@ -1361,7 +1424,7 @@ function runHeadlessAppInternal(
         const titleLen = rawArgs[2]!;
         if (descBytes === null || titleLen > XPLAT_GUI_V1_LAYOUT.maxTitleBytes) {
           result = descBytes === null ? HOST_ERRNO.EFAULT : HOST_ERRNO.EINVAL;
-        } else if (activeWindowSlot !== null) {
+        } else if (activeWindows.length >= maxWindows) {
           result = HOST_ERRNO.EMFILE;
         } else {
           const dv = new DataView(descBytes.buffer, descBytes.byteOffset, descBytes.byteLength);
@@ -1380,11 +1443,16 @@ function runHeadlessAppInternal(
             if (alloc === null) {
               result = HOST_ERRNO.EMFILE;
             } else {
+              alloc.slot.winCreationIndex = nextWindowCreationIndex;
+              nextWindowCreationIndex += 1;
               alloc.slot.winW = w;
               alloc.slot.winH = h;
+              alloc.slot.winSubmittedId = 0;
+              alloc.slot.winPresentedId = 0;
+              alloc.slot.winLastPresentNs = 0;
               alloc.slot.winStateFlags = HOST_WIN_STATE_FLAGS.FOCUSED | ((flags & HOST_WIN_FLAGS.FULLSCREEN) !== 0 ? HOST_WIN_STATE_FLAGS.FULLSCREEN : 0);
               alloc.slot.winNextVblankNs = Math.min(MAX_VIRTUAL_NS, virtualNowNs + vblankPeriodNs);
-              activeWindowSlot = alloc.slot;
+              activeWindows.push(alloc.slot);
               result = alloc.handle;
             }
           }
@@ -1395,11 +1463,15 @@ function runHeadlessAppInternal(
         if (s === null || s.kind !== "window") {
           result = HOST_ERRNO.EBADF;
         } else {
-          if (activeGpuSlot !== null) {
-            retireSlot(activeGpuSlot);
-            activeGpuSlot = null;
+          for (let gi = activeGpuSlots.length - 1; gi >= 0; gi--) {
+            const gSlot = activeGpuSlots[gi]!;
+            if (gSlot.gpuOwnerWindow === s) {
+              activeGpuSlots.splice(gi, 1);
+              retireSlot(gSlot);
+            }
           }
-          if (activeWindowSlot === s) activeWindowSlot = null;
+          const wIdx = activeWindows.indexOf(s);
+          if (wIdx >= 0) activeWindows.splice(wIdx, 1);
           retireSlot(s);
           result = 0;
         }
@@ -1551,7 +1623,7 @@ function runHeadlessAppInternal(
         const descBytes = mem.readGuestBytes(rawArgs[0]!, HOST_APP_WIRE_SIZES.AUDIO_DESC, HOST_APP_WIRE_SIZES.AUDIO_DESC);
         if (descBytes === null) {
           result = HOST_ERRNO.EFAULT;
-        } else if (activeAudioSlot !== null) {
+        } else if (activeAudioStreams.length >= maxAudioStreams) {
           result = HOST_ERRNO.EMFILE;
         } else {
           const dv = new DataView(descBytes.buffer, descBytes.byteOffset, descBytes.byteLength);
@@ -1582,7 +1654,7 @@ function runHeadlessAppInternal(
               alloc.slot.audioUnderruns = 0;
               alloc.slot.audioLastDrainNs = virtualNowNs;
               alloc.slot.audioNullSink = opts.nullAudioSink === true;
-              activeAudioSlot = alloc.slot;
+              activeAudioStreams.push(alloc.slot);
               result = alloc.handle;
             }
           }
@@ -1635,7 +1707,8 @@ function runHeadlessAppInternal(
         if (s === null || s.kind !== "audio") {
           result = HOST_ERRNO.EBADF;
         } else {
-          if (activeAudioSlot === s) activeAudioSlot = null;
+          const aIdx = activeAudioStreams.indexOf(s);
+          if (aIdx >= 0) activeAudioStreams.splice(aIdx, 1);
           retireSlot(s);
           result = 0;
         }
@@ -1662,33 +1735,34 @@ function runHeadlessAppInternal(
           if (s.winStickyClose || (wakeOnInput && s.winInputQueue.length > 0)) {
             wakeNs = virtualNowNs;
           } else {
-            // Check earliest scheduled input (or sticky WIN_CLOSE) before deadlineNs.
-            if (wakeOnInput && scriptedCursor < pendingScripted.length) {
-              const nextInputNs = pendingScripted[scriptedCursor]!.timestamp_ns;
-              if (nextInputNs < wakeNs) wakeNs = Math.max(virtualNowNs, nextInputNs);
-            } else {
-              for (let si = scriptedCursor; si < pendingScripted.length; si++) {
-                const ev = pendingScripted[si]!;
-                if (ev.timestamp_ns >= wakeNs) break;
-                if (ev.kind === HOST_INPUT_KIND.WIN_CLOSE) {
-                  wakeNs = Math.max(virtualNowNs, ev.timestamp_ns);
-                  break;
-                }
+            // Check earliest scheduled input (or sticky WIN_CLOSE) targeting this window before deadlineNs.
+            for (let si = scriptedCursor; si < pendingScripted.length; si++) {
+              const ev = pendingScripted[si]!;
+              if (ev.timestamp_ns >= wakeNs) break;
+              if (resolveInputTargetWindow(ev) !== s) continue;
+              if (wakeOnInput || ev.kind === HOST_INPUT_KIND.WIN_CLOSE) {
+                wakeNs = Math.max(virtualNowNs, ev.timestamp_ns);
+                break;
               }
             }
-            // Check earliest audio <= 50% watermark wake time when WAKE_ON_AUDIO is requested!
-            if (wakeOnAudio && activeAudioSlot !== null && activeAudioSlot.active) {
-              const watermark = Math.floor(activeAudioSlot.audioCapFrames / 2);
-              if (activeAudioSlot.audioQueuedFrames <= watermark) {
-                wakeNs = virtualNowNs;
-              } else {
-                const framesToDrain = activeAudioSlot.audioQueuedFrames - watermark;
-                const deltaNs = Math.ceil((framesToDrain * 1_000_000_000) / activeAudioSlot.audioRate);
-                const audioWakeNs = Math.min(
-                  MAX_VIRTUAL_NS,
-                  Math.max(virtualNowNs, activeAudioSlot.audioLastDrainNs + deltaNs),
-                );
-                if (audioWakeNs < wakeNs) wakeNs = audioWakeNs;
+            // Check earliest audio <= 50% watermark wake time across all active audio streams when WAKE_ON_AUDIO is requested!
+            if (wakeOnAudio && activeAudioStreams.length > 0) {
+              for (let ai = 0; ai < activeAudioStreams.length; ai++) {
+                const stream = activeAudioStreams[ai]!;
+                if (!stream.active) continue;
+                const watermark = Math.floor(stream.audioCapFrames / 2);
+                if (stream.audioQueuedFrames <= watermark) {
+                  wakeNs = virtualNowNs;
+                  break;
+                } else {
+                  const framesToDrain = stream.audioQueuedFrames - watermark;
+                  const deltaNs = Math.ceil((framesToDrain * 1_000_000_000) / stream.audioRate);
+                  const audioWakeNs = Math.min(
+                    MAX_VIRTUAL_NS,
+                    Math.max(virtualNowNs, stream.audioLastDrainNs + deltaNs),
+                  );
+                  if (audioWakeNs < wakeNs) wakeNs = audioWakeNs;
+                }
               }
             }
           }
@@ -1700,12 +1774,14 @@ function runHeadlessAppInternal(
           if (wakeOnInput && s.winInputQueue.length > 0) {
             reason |= HOST_TIMER_WAKE_REASON.INPUT;
           }
-          if (
-            wakeOnAudio &&
-            activeAudioSlot !== null &&
-            activeAudioSlot.audioQueuedFrames * 2 <= activeAudioSlot.audioCapFrames
-          ) {
-            reason |= HOST_TIMER_WAKE_REASON.AUDIO;
+          if (wakeOnAudio) {
+            for (let ai = 0; ai < activeAudioStreams.length; ai++) {
+              const stream = activeAudioStreams[ai]!;
+              if (stream.active && stream.audioQueuedFrames * 2 <= stream.audioCapFrames) {
+                reason |= HOST_TIMER_WAKE_REASON.AUDIO;
+                break;
+              }
+            }
           }
           if (virtualNowNs >= deadlineNs || reason === 0) {
             reason |= HOST_TIMER_WAKE_REASON.DEADLINE;
@@ -1779,32 +1855,39 @@ function runHeadlessAppInternal(
           result = GPU_ERR.EBADF;
         } else if (descBytes === null) {
           result = GPU_ERR.EFAULT;
-        } else if (activeGpuSlot !== null) {
-          result = HOST_ERRNO.EMFILE;
         } else {
-          const dv = new DataView(descBytes.buffer, descBytes.byteOffset, descBytes.byteLength);
-          const reqMem = dv.getUint32(0, true);
-          const flags = dv.getUint32(4, true);
-          let badReserved = flags !== 0;
-          for (let ri = 8; ri < GPU_WIRE_SIZES.INIT_DESC; ri += 4) {
-            if (dv.getUint32(ri, true) !== 0) badReserved = true;
+          let winHasGpu = activeGpuSlots.length >= maxWindows;
+          for (let gi = 0; gi < activeGpuSlots.length && !winHasGpu; gi++) {
+            if (activeGpuSlots[gi]!.gpuOwnerWindow === winS) winHasGpu = true;
           }
-          const swW = Math.min(winS.winW, GPU_LIMITS.MAX_TEX_DIM);
-          const swH = Math.min(winS.winH, GPU_LIMITS.MAX_TEX_DIM);
-          if (badReserved || swW === 0 || swH === 0 || reqMem > GPU_LIMITS.DEFAULT_MEM_BUDGET_BYTES) {
-            result = GPU_ERR.EINVAL;
+          if (winHasGpu) {
+            result = HOST_ERRNO.EMFILE;
           } else {
-            const alloc = allocSlot("gpu");
-            if (alloc === null) {
-              result = HOST_ERRNO.EMFILE;
+            const dv = new DataView(descBytes.buffer, descBytes.byteOffset, descBytes.byteLength);
+            const reqMem = dv.getUint32(0, true);
+            const flags = dv.getUint32(4, true);
+            let badReserved = flags !== 0;
+            for (let ri = 8; ri < GPU_WIRE_SIZES.INIT_DESC; ri += 4) {
+              if (dv.getUint32(ri, true) !== 0) badReserved = true;
+            }
+            const swW = Math.min(winS.winW, GPU_LIMITS.MAX_TEX_DIM);
+            const swH = Math.min(winS.winH, GPU_LIMITS.MAX_TEX_DIM);
+            if (badReserved || swW === 0 || swH === 0 || reqMem > GPU_LIMITS.DEFAULT_MEM_BUDGET_BYTES) {
+              result = GPU_ERR.EINVAL;
             } else {
-              const memBudget = reqMem === 0 ? GPU_LIMITS.DEFAULT_MEM_BUDGET_BYTES : reqMem;
-              alloc.slot.gpuBackend = new GpuNullBackend(swW, swH, {
-                maxMemBytes: memBudget,
-                allowUnverifiedShaders,
-              });
-              activeGpuSlot = alloc.slot;
-              result = alloc.handle;
+              const alloc = allocSlot("gpu");
+              if (alloc === null) {
+                result = HOST_ERRNO.EMFILE;
+              } else {
+                const memBudget = reqMem === 0 ? GPU_LIMITS.DEFAULT_MEM_BUDGET_BYTES : reqMem;
+                alloc.slot.gpuBackend = new GpuNullBackend(swW, swH, {
+                  maxMemBytes: memBudget,
+                  allowUnverifiedShaders,
+                });
+                alloc.slot.gpuOwnerWindow = winS;
+                activeGpuSlots.push(alloc.slot);
+                result = alloc.handle;
+              }
             }
           }
         }
@@ -1911,7 +1994,8 @@ function runHeadlessAppInternal(
         if (s === null || s.kind !== "gpu") {
           result = GPU_ERR.EBADF;
         } else {
-          if (activeGpuSlot === s) activeGpuSlot = null;
+          const gIdx = activeGpuSlots.indexOf(s);
+          if (gIdx >= 0) activeGpuSlots.splice(gIdx, 1);
           retireSlot(s);
           result = GPU_ERR.OK;
         }

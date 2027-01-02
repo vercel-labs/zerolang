@@ -10,7 +10,13 @@
  */
 import { createHash } from "node:crypto";
 
-import { APP_V1_PROFILE_ID, HOST_APP_INFO_LAYOUT, HOST_APP_V1_SLOTS } from "./app-v1.ts";
+import {
+  APP_V1_PROFILE_ID,
+  APP_V2_PROFILE_ID,
+  HOST_APP_INFO_LAYOUT,
+  HOST_APP_V1_SLOTS,
+  resolveAppV2Caps,
+} from "./app-v1.ts";
 import { GPU_V1_PROFILE_ID, GPU_V1_SLOT_END, HOST_GPU_V1_SLOTS } from "./gpu-v1.ts";
 import { HOST_ABI_SLOTS } from "./host-abi.ts";
 import { verifyComposedCore, type ComposedPlacement } from "./verify-composed.ts";
@@ -28,7 +34,8 @@ export const APP_PAYLOAD_FLAGS = {
   FTZ_DAZ: 1 << 0,
   GPU_V1: 1 << 1,
   GPU_SHADER_UNVERIFIED: 1 << 2,
-  ALL_MASK: (1 << 0) | (1 << 1) | (1 << 2),
+  APP_V2: 1 << 3,
+  ALL_MASK: (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3),
 } as const;
 
 export const APP_SUB_OP_BITS = {
@@ -57,6 +64,9 @@ export type PackAppPayloadOptions = {
   readonly allowedSubOpMask?: number;
   readonly ftzDaz?: boolean;
   readonly strictReadSafety?: boolean;
+  readonly enableAppV2?: boolean;
+  readonly maxWindows?: number;
+  readonly maxAudioStreams?: number;
   readonly enableGpuV1?: boolean;
   readonly allowUnverifiedShaders?: boolean;
   readonly placements?: readonly ComposedPlacement[];
@@ -74,6 +84,9 @@ export type PackAppPayloadResult =
       readonly catalogBytes: number;
       readonly shaderBytes: number;
       readonly strictReads: boolean;
+      readonly appV2: boolean;
+      readonly maxWindows: number;
+      readonly maxAudioStreams: number;
       readonly gpuV1: boolean;
       readonly gpuShaderUnverified: boolean;
     }
@@ -84,6 +97,9 @@ export type VerifyAppPayloadResult =
       readonly ok: true;
       readonly version: number;
       readonly flags: number;
+      readonly appV2: boolean;
+      readonly maxWindows: number;
+      readonly maxAudioStreams: number;
       readonly slotMaskLo: number;
       readonly slotMaskHi: number;
       readonly allowedSubOpMask: number;
@@ -157,13 +173,15 @@ export function verifyAppPayloadCodeSafety(opts: {
   readonly rodataLength: number;
   readonly allowedHostSlots: readonly string[];
   readonly strictReadSafety?: boolean;
+  readonly enableAppV2?: boolean;
   readonly enableGpuV1?: boolean;
   readonly placements?: readonly ComposedPlacement[];
 }): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } {
   const bytes = Array.from(opts.coreBytes);
   const appContextBytes = HOST_APP_INFO_LAYOUT.baseOffset + HOST_APP_INFO_LAYOUT.sizeBytes;
+  const appProfileId = opts.enableAppV2 === true ? APP_V2_PROFILE_ID : APP_V1_PROFILE_ID;
   const activeProfiles =
-    opts.enableGpuV1 === true ? [APP_V1_PROFILE_ID, GPU_V1_PROFILE_ID] : [APP_V1_PROFILE_ID];
+    opts.enableGpuV1 === true ? [appProfileId, GPU_V1_PROFILE_ID] : [appProfileId];
   if (opts.placements !== undefined && opts.placements.length > 0) {
     const comp = verifyComposedCore({
       isa: opts.isa,
@@ -235,6 +253,26 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
     };
   }
 
+  const enableAppV2 = opts.enableAppV2 === true;
+  if (!enableAppV2 && (opts.maxWindows !== undefined || opts.maxAudioStreams !== undefined)) {
+    return {
+      ok: false,
+      code: "app-v2-profile-required",
+      message: "maxWindows and maxAudioStreams require enableAppV2",
+    };
+  }
+  let maxWindows = 1;
+  let maxAudioStreams = 1;
+  if (enableAppV2) {
+    const capsRes = resolveAppV2Caps({
+      maxWindows: opts.maxWindows,
+      maxAudioStreams: opts.maxAudioStreams,
+    });
+    if (!capsRes.ok) return capsRes;
+    maxWindows = capsRes.caps.maxWindows;
+    maxAudioStreams = capsRes.caps.maxAudioStreams;
+  }
+
   const enableGpuV1 = opts.enableGpuV1 === true;
   const allowUnverifiedShaders = opts.allowUnverifiedShaders === true;
   if (allowUnverifiedShaders && !enableGpuV1) {
@@ -281,6 +319,7 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
     rodataLength: rodata.length,
     allowedHostSlots: baseSlotNames,
     strictReadSafety: strictReads,
+    enableAppV2,
     enableGpuV1,
     placements: opts.placements,
   });
@@ -300,6 +339,10 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
   let flags = opts.ftzDaz === false ? 0 : APP_PAYLOAD_FLAGS.FTZ_DAZ;
   if (enableGpuV1) flags |= APP_PAYLOAD_FLAGS.GPU_V1;
   if (allowUnverifiedShaders) flags |= APP_PAYLOAD_FLAGS.GPU_SHADER_UNVERIFIED;
+  if (enableAppV2) flags |= APP_PAYLOAD_FLAGS.APP_V2;
+  const capsField = enableAppV2
+    ? (((maxWindows & 0xff) | ((maxAudioStreams & 0xff) << 8)) >>> 0)
+    : 0;
   const body = new Uint8Array(core.length + rodata.length);
   body.set(core, 0);
   body.set(rodata, core.length);
@@ -317,7 +360,7 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
   dv.setUint32(24, subOps, true);
   dv.setUint32(28, core.length, true);
   dv.setUint32(32, rodata.length, true);
-  dv.setUint32(36, 0, true);
+  dv.setUint32(36, capsField, true);
   out.set(bodyDigestBytes, 40);
   out.set(body, APP_PAYLOAD_HEADER_BYTES);
 
@@ -332,6 +375,9 @@ export function packAppPayloadV1(opts: PackAppPayloadOptions): PackAppPayloadRes
     catalogBytes,
     shaderBytes: 0,
     strictReads,
+    appV2: enableAppV2,
+    maxWindows,
+    maxAudioStreams,
     gpuV1: enableGpuV1,
     gpuShaderUnverified: allowUnverifiedShaders,
   };
@@ -360,8 +406,27 @@ export function verifyAppPayloadV1(bytes: Uint8Array): VerifyAppPayloadResult {
   if (version !== APP_PAYLOAD_VERSION) {
     return { ok: false, code: "app-payload-bad-version", message: `unsupported payload version ${String(version)}` };
   }
-  if ((flags & ~APP_PAYLOAD_FLAGS.ALL_MASK) !== 0 || reserved !== 0) {
+  if ((flags & ~APP_PAYLOAD_FLAGS.ALL_MASK) !== 0) {
     return { ok: false, code: "app-payload-reserved-bits", message: "reserved header flags or fields are non-zero" };
+  }
+  const hasAppV2 = (flags & APP_PAYLOAD_FLAGS.APP_V2) !== 0;
+  let maxWindows = 1;
+  let maxAudioStreams = 1;
+  if (!hasAppV2) {
+    if (reserved !== 0) {
+      return { ok: false, code: "app-payload-reserved-bits", message: "reserved header flags or fields are non-zero" };
+    }
+  } else {
+    if ((reserved >>> 16) !== 0) {
+      return { ok: false, code: "app-payload-reserved-bits", message: "app-v2 header cap field sets reserved upper bits" };
+    }
+    const capsRes = resolveAppV2Caps({
+      maxWindows: reserved & 0xff,
+      maxAudioStreams: (reserved >>> 8) & 0xff,
+    });
+    if (!capsRes.ok) return capsRes;
+    maxWindows = capsRes.caps.maxWindows;
+    maxAudioStreams = capsRes.caps.maxAudioStreams;
   }
   const hasGpuV1 = (flags & APP_PAYLOAD_FLAGS.GPU_V1) !== 0;
   const hasUnverifiedShader = (flags & APP_PAYLOAD_FLAGS.GPU_SHADER_UNVERIFIED) !== 0;
@@ -398,6 +463,9 @@ export function verifyAppPayloadV1(bytes: Uint8Array): VerifyAppPayloadResult {
     ok: true,
     version,
     flags,
+    appV2: hasAppV2,
+    maxWindows,
+    maxAudioStreams,
     slotMaskLo: maskLo,
     slotMaskHi: maskHi,
     allowedSubOpMask: subOps,
@@ -429,6 +497,7 @@ export function verifyAppPayloadV1ForIsa(
     rodataLength: pv.rodataBytes.length,
     allowedHostSlots: slots.slotNames,
     strictReadSafety: opts?.strictReadSafety === true,
+    enableAppV2: pv.appV2,
     enableGpuV1,
     placements: opts?.placements,
   });

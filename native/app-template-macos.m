@@ -56,7 +56,10 @@
 #define ZL_PAYLOAD_FLAG_FTZ        1u
 #define ZL_PAYLOAD_FLAG_GPU_V1     (1u << 1)
 #define ZL_PAYLOAD_FLAG_GPU_SHADER (1u << 2)
-#define ZL_PAYLOAD_FLAGS_ALL       (ZL_PAYLOAD_FLAG_FTZ | ZL_PAYLOAD_FLAG_GPU_V1 | ZL_PAYLOAD_FLAG_GPU_SHADER)
+#define ZL_PAYLOAD_FLAG_APP_V2     (1u << 3)
+#define ZL_PAYLOAD_FLAGS_ALL       (ZL_PAYLOAD_FLAG_FTZ | ZL_PAYLOAD_FLAG_GPU_V1 | ZL_PAYLOAD_FLAG_GPU_SHADER | ZL_PAYLOAD_FLAG_APP_V2)
+#define ZL_APP_V2_MAX_WINDOWS      16u
+#define ZL_APP_V2_MAX_AUDIOS       16u
 
 #define ZL_ERR_EPERM         (-1LL)
 #define ZL_ERR_EBADF         (-9LL)
@@ -217,6 +220,8 @@ typedef struct {
     ZLHandleKind kind;
     int          fd;
     int          is_save_temp;
+    int          win_slot;
+    int          audio_slot;
     char         temp_path[1024];
     char         final_path[1024];
 } ZLHandleSlot;
@@ -229,6 +234,10 @@ static int      g_gpu_enabled = 0;
 static int      g_gpu_allow_shaders = 0;
 static ZLGpuContext g_gpu_ctx;
 static int      g_gpu_open = 0;
+static int      g_gpu_win_slot = -1;
+static uint32_t g_app_abi_version = 1u;
+static uint32_t g_max_windows = 1u;
+static uint32_t g_max_audio_streams = 1u;
 int             g_ftz_enabled = 1;
 void           *g_host_stack_top = NULL;
 static int      g_guest_exit_code = 0;
@@ -255,47 +264,92 @@ static uint64_t     g_scratch_base = 0;
 static uint64_t     g_gstack_base = 0;
 
 /* Window / Metal / Input state (protected by g_lock). */
-static int          g_win_open = 0;
-static uint32_t     g_win_handle = 0;
+typedef struct {
+    int          active;
+    uint32_t     w;
+    uint32_t     h;
+    uint32_t     fb_w;
+    uint32_t     fb_h;
+    uint32_t     scale_num;
+    uint32_t     refresh_mhz;
+    uint32_t     state_flags;
+    uint32_t     submitted_id;
+    uint32_t     presented_id;
+    uint32_t     dropped_frames;
+    uint64_t     last_present_ns;
+    uint8_t      key_bitmap[32];
+    ZLInputEvent input_ring[ZL_INPUT_CAP];
+    uint32_t     input_head;
+    uint32_t     input_count;
+    uint8_t     *stage_pixels;
+    uint32_t     stage_w;
+    uint32_t     stage_h;
+    uint32_t     stage_stride;
+    size_t       stage_cap;
+    uint32_t     stage_gen;
+    uint32_t     upload_tex_w;
+    uint32_t     upload_tex_h;
+} ZLWinSlot;
+
+static ZLWinSlot    g_windows[ZL_APP_V2_MAX_WINDOWS];
+static uint32_t     g_win_open_count = 0;
 static int          g_cursor_locked = 0;
 static int          g_cursor_hidden = 0;
 static uint32_t     g_cursor_shape = 0;
-static uint32_t     g_win_w = 0, g_win_h = 0;
-static uint32_t     g_win_fb_w = 0, g_win_fb_h = 0;
-static uint32_t     g_win_scale_num = 1000;
-static uint32_t     g_win_refresh_mhz = 60000;
-static uint32_t     g_win_state_flags = ZL_STATE_FOCUSED;
-static uint32_t     g_win_submitted_id = 0;
-static uint32_t     g_win_presented_id = 0;
-static uint32_t     g_win_dropped_frames = 0;
-static uint64_t     g_win_last_present_ns = 0;
-static uint8_t      g_key_bitmap[32];
-static ZLInputEvent g_input_ring[ZL_INPUT_CAP];
-static uint32_t     g_input_head = 0, g_input_count = 0;
 
-static uint8_t     *g_stage_pixels = NULL;
-static uint32_t     g_stage_w = 0, g_stage_h = 0, g_stage_stride = 0;
-static size_t       g_stage_cap = 0;
-static uint32_t     g_stage_gen = 0;
-
-static NSWindow    *g_ns_window = nil;
-static CAMetalLayer *g_metal_layer = nil;
+static NSWindow    *g_ns_windows[ZL_APP_V2_MAX_WINDOWS];
+static CAMetalLayer *g_metal_layers[ZL_APP_V2_MAX_WINDOWS];
 static id<MTLDevice> g_mtl_device = nil;
 static id<MTLCommandQueue> g_mtl_queue = nil;
-static id<MTLTexture> g_upload_tex = nil;
-static uint32_t     g_upload_tex_w = 0, g_upload_tex_h = 0;
+static id<MTLTexture> g_upload_textures[ZL_APP_V2_MAX_WINDOWS];
 
 /* Audio state (CoreAudio SPSC ring or automatic Null Audio Sink fallback). */
-static int          g_audio_open = 0;
-static uint32_t     g_audio_handle = 0;
-static uint32_t     g_audio_rate = 48000;
-static uint32_t     g_audio_bpf = 4;
-static uint32_t     g_audio_cap_frames = 1024;
-static uint32_t     g_audio_queued_frames = 0;
-static uint64_t     g_audio_played_frames = 0;
-static uint32_t     g_audio_underruns = 0;
-static uint64_t     g_audio_last_drain_ns = 0;
-static int          g_audio_null_sink = 1;
+typedef struct {
+    int          active;
+    uint32_t     rate;
+    uint32_t     bpf;
+    uint32_t     cap_frames;
+    uint32_t     queued_frames;
+    uint64_t     played_frames;
+    uint32_t     underruns;
+    uint64_t     last_drain_ns;
+    int          null_sink;
+} ZLAudioSlot;
+
+static ZLAudioSlot  g_audios[ZL_APP_V2_MAX_AUDIOS];
+static uint32_t     g_audio_open_count = 0;
+
+static ZLWinSlot *zl_win_slot_locked(const ZLHandleSlot *s) {
+    if (!s || s->kind != HK_WINDOW || s->win_slot < 0 || s->win_slot >= (int)ZL_APP_V2_MAX_WINDOWS) return NULL;
+    ZLWinSlot *ws = &g_windows[s->win_slot];
+    return ws->active ? ws : NULL;
+}
+
+static ZLWinSlot *zl_win_slot_by_idx_locked(int idx) {
+    if (idx < 0 || idx >= (int)ZL_APP_V2_MAX_WINDOWS) return NULL;
+    ZLWinSlot *ws = &g_windows[idx];
+    return ws->active ? ws : NULL;
+}
+
+static int zl_alloc_win_slot_locked(void) {
+    for (uint32_t i = 0; i < ZL_APP_V2_MAX_WINDOWS; i++) {
+        if (!g_windows[i].active) return (int)i;
+    }
+    return -1;
+}
+
+static ZLAudioSlot *zl_audio_slot_locked(const ZLHandleSlot *s) {
+    if (!s || s->kind != HK_AUDIO || s->audio_slot < 0 || s->audio_slot >= (int)ZL_APP_V2_MAX_AUDIOS) return NULL;
+    ZLAudioSlot *as = &g_audios[s->audio_slot];
+    return as->active ? as : NULL;
+}
+
+static int zl_alloc_audio_slot_locked(void) {
+    for (uint32_t i = 0; i < ZL_APP_V2_MAX_AUDIOS; i++) {
+        if (!g_audios[i].active) return (int)i;
+    }
+    return -1;
+}
 
 static uint64_t zl_mono_ns(void) {
     uint64_t t = mach_absolute_time();
@@ -314,6 +368,8 @@ static void zl_init_handles(void) {
     for (uint32_t i = 3; i < ZL_HANDLE_CAP; i++) {
         g_handles[i].gen = 1;
         g_handles[i].fd = -1;
+        g_handles[i].win_slot = -1;
+        g_handles[i].audio_slot = -1;
     }
 }
 
@@ -348,6 +404,8 @@ static void zl_retire_handle(ZLHandleSlot *s) {
     s->active = 0;
     s->kind = HK_NONE;
     s->fd = -1;
+    s->win_slot = -1;
+    s->audio_slot = -1;
     if (s->gen == 0xffffu) {
         s->retired = 1;
     } else {
@@ -355,33 +413,34 @@ static void zl_retire_handle(ZLHandleSlot *s) {
     }
 }
 
-static void zl_push_input_locked(const ZLInputEvent *ev) {
+static void zl_push_input_locked(ZLWinSlot *ws, const ZLInputEvent *ev) {
+    if (!ws) return;
     if (ev->kind == ZL_INPUT_WIN_CLOSE) {
-        g_win_state_flags |= ZL_STATE_CLOSE_REQ;
+        ws->state_flags |= ZL_STATE_CLOSE_REQ;
     }
-    if (g_input_count >= ZL_INPUT_CAP) {
+    if (ws->input_count >= ZL_INPUT_CAP) {
         uint32_t drop_pos = ZL_INPUT_CAP;
-        for (uint32_t i = 0; i < g_input_count; i++) {
-            uint32_t idx = (g_input_head + i) % ZL_INPUT_CAP;
-            if (g_input_ring[idx].kind == ZL_INPUT_MOUSE_MOVE) {
+        for (uint32_t i = 0; i < ws->input_count; i++) {
+            uint32_t idx = (ws->input_head + i) % ZL_INPUT_CAP;
+            if (ws->input_ring[idx].kind == ZL_INPUT_MOUSE_MOVE) {
                 drop_pos = i;
                 break;
             }
         }
-        if (drop_pos < g_input_count) {
-            for (uint32_t i = drop_pos; i + 1 < g_input_count; i++) {
-                uint32_t dst = (g_input_head + i) % ZL_INPUT_CAP;
-                uint32_t src = (g_input_head + i + 1) % ZL_INPUT_CAP;
-                g_input_ring[dst] = g_input_ring[src];
+        if (drop_pos < ws->input_count) {
+            for (uint32_t i = drop_pos; i + 1 < ws->input_count; i++) {
+                uint32_t dst = (ws->input_head + i) % ZL_INPUT_CAP;
+                uint32_t src = (ws->input_head + i + 1) % ZL_INPUT_CAP;
+                ws->input_ring[dst] = ws->input_ring[src];
             }
-            g_input_count--;
+            ws->input_count--;
         }
-        g_win_state_flags |= ZL_STATE_OVERFLOW;
+        ws->state_flags |= ZL_STATE_OVERFLOW;
     }
-    if (g_input_count < ZL_INPUT_CAP) {
-        uint32_t tail = (g_input_head + g_input_count) % ZL_INPUT_CAP;
-        g_input_ring[tail] = *ev;
-        g_input_count++;
+    if (ws->input_count < ZL_INPUT_CAP) {
+        uint32_t tail = (ws->input_head + ws->input_count) % ZL_INPUT_CAP;
+        ws->input_ring[tail] = *ev;
+        ws->input_count++;
     }
     pthread_cond_broadcast(&g_wake_cond);
 }
@@ -521,27 +580,42 @@ static uint16_t zl_nsmods_to_mods(NSEventModifierFlags fl) {
     return m;
 }
 
-static void zl_drain_null_audio_locked(uint64_t now_ns) {
-    if (!g_audio_open || !g_audio_null_sink || g_audio_rate == 0) return;
-    if (now_ns <= g_audio_last_drain_ns) return;
-    uint64_t elapsed_ns = now_ns - g_audio_last_drain_ns;
-    /* Overflow-safe (elapsed_ns * g_audio_rate) / 1e9 via quotient+remainder split: */
-    uint64_t rate = (uint64_t)g_audio_rate;
+static void zl_drain_audio_slot_locked(ZLAudioSlot *as, uint64_t now_ns) {
+    if (!as || !as->active || !as->null_sink || as->rate == 0) return;
+    if (now_ns <= as->last_drain_ns) return;
+    uint64_t elapsed_ns = now_ns - as->last_drain_ns;
+    /* Overflow-safe (elapsed_ns * as->rate) / 1e9 via quotient+remainder split: */
+    uint64_t rate = (uint64_t)as->rate;
     uint64_t whole_s = elapsed_ns / 1000000000ULL;
     uint64_t rem_ns  = elapsed_ns % 1000000000ULL;
-    uint64_t due = (whole_s > (uint64_t)g_audio_queued_frames + 1ULL)
-        ? ((uint64_t)g_audio_queued_frames + 1ULL)
+    uint64_t due = (whole_s > (uint64_t)as->queued_frames + 1ULL)
+        ? ((uint64_t)as->queued_frames + 1ULL)
         : (whole_s * rate + (rem_ns * rate) / 1000000000ULL);
     if (due == 0) return;
-    g_audio_last_drain_ns = now_ns;
-    if (due <= g_audio_queued_frames) {
-        g_audio_queued_frames -= (uint32_t)due;
-        g_audio_played_frames += due;
+    as->last_drain_ns = now_ns;
+    if (due <= as->queued_frames) {
+        as->queued_frames -= (uint32_t)due;
+        as->played_frames += due;
     } else {
-        g_audio_played_frames += g_audio_queued_frames;
-        g_audio_queued_frames = 0;
-        g_audio_underruns++;
+        as->played_frames += as->queued_frames;
+        as->queued_frames = 0;
+        as->underruns++;
     }
+}
+
+static void zl_drain_all_audio_locked(uint64_t now_ns) {
+    for (uint32_t i = 0; i < ZL_APP_V2_MAX_AUDIOS; i++) {
+        if (g_audios[i].active) zl_drain_audio_slot_locked(&g_audios[i], now_ns);
+    }
+}
+
+static int zl_any_audio_ready_locked(void) {
+    for (uint32_t i = 0; i < ZL_APP_V2_MAX_AUDIOS; i++) {
+        if (g_audios[i].active && g_audios[i].queued_frames * 2u <= g_audios[i].cap_frames) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static void zl_release_cursor_lock_main(void) {
@@ -561,6 +635,7 @@ static void zl_release_cursor_lock_main(void) {
 
 /* ---- Cocoa Window Delegate & Interactive Metal View ---- */
 @interface ZLMetalView : NSView
+@property (nonatomic, assign) int winSlot;
 @end
 
 @implementation ZLMetalView
@@ -570,30 +645,38 @@ static void zl_release_cursor_lock_main(void) {
     uint32_t hid = zl_macos_keycode_to_hid(event.keyCode);
     uint16_t mods = zl_nsmods_to_mods(event.modifierFlags);
     if (event.isARepeat) mods |= ZL_MOD_REPEAT;
+    int wslot = self.winSlot;
     pthread_mutex_lock(&g_lock);
-    if (hid > 0u && hid < 256u) g_key_bitmap[hid >> 3] |= (uint8_t)(1u << (hid & 7u));
-    ZLInputEvent ev;
-    memset(&ev, 0, sizeof(ev));
-    ev.kind = ZL_INPUT_KEY_DOWN;
-    ev.mods = mods;
-    ev.code = hid;
-    ev.timestamp_ns = zl_mono_ns();
-    zl_push_input_locked(&ev);
+    ZLWinSlot *ws = zl_win_slot_by_idx_locked(wslot);
+    if (ws) {
+        if (hid > 0u && hid < 256u) ws->key_bitmap[hid >> 3] |= (uint8_t)(1u << (hid & 7u));
+        ZLInputEvent ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.kind = ZL_INPUT_KEY_DOWN;
+        ev.mods = mods;
+        ev.code = hid;
+        ev.timestamp_ns = zl_mono_ns();
+        zl_push_input_locked(ws, &ev);
+    }
     pthread_mutex_unlock(&g_lock);
 }
 
 - (void)keyUp:(NSEvent *)event {
     uint32_t hid = zl_macos_keycode_to_hid(event.keyCode);
     uint16_t mods = zl_nsmods_to_mods(event.modifierFlags);
+    int wslot = self.winSlot;
     pthread_mutex_lock(&g_lock);
-    if (hid > 0u && hid < 256u) g_key_bitmap[hid >> 3] &= (uint8_t)~(1u << (hid & 7u));
-    ZLInputEvent ev;
-    memset(&ev, 0, sizeof(ev));
-    ev.kind = ZL_INPUT_KEY_UP;
-    ev.mods = mods;
-    ev.code = hid;
-    ev.timestamp_ns = zl_mono_ns();
-    zl_push_input_locked(&ev);
+    ZLWinSlot *ws = zl_win_slot_by_idx_locked(wslot);
+    if (ws) {
+        if (hid > 0u && hid < 256u) ws->key_bitmap[hid >> 3] &= (uint8_t)~(1u << (hid & 7u));
+        ZLInputEvent ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.kind = ZL_INPUT_KEY_UP;
+        ev.mods = mods;
+        ev.code = hid;
+        ev.timestamp_ns = zl_mono_ns();
+        zl_push_input_locked(ws, &ev);
+    }
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -616,8 +699,14 @@ static void zl_release_cursor_lock_main(void) {
     else if (hid == 0x39u) { group_mask = NSEventModifierFlagCapsLock; }
     else { return; }
 
+    int wslot = self.winSlot;
     pthread_mutex_lock(&g_lock);
-    int prev = (g_key_bitmap[hid >> 3] & (1u << (hid & 7u))) != 0;
+    ZLWinSlot *ws = zl_win_slot_by_idx_locked(wslot);
+    if (!ws) {
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
+    int prev = (ws->key_bitmap[hid >> 3] & (1u << (hid & 7u))) != 0;
     int down = 0;
     if (dev_mask != 0u) {
         if ((fl & group_mask) == 0) down = 0;
@@ -630,15 +719,15 @@ static void zl_release_cursor_lock_main(void) {
         pthread_mutex_unlock(&g_lock);
         return;
     }
-    if (down) g_key_bitmap[hid >> 3] |= (uint8_t)(1u << (hid & 7u));
-    else g_key_bitmap[hid >> 3] &= (uint8_t)~(1u << (hid & 7u));
+    if (down) ws->key_bitmap[hid >> 3] |= (uint8_t)(1u << (hid & 7u));
+    else ws->key_bitmap[hid >> 3] &= (uint8_t)~(1u << (hid & 7u));
     ZLInputEvent ev;
     memset(&ev, 0, sizeof(ev));
     ev.kind = down ? ZL_INPUT_KEY_DOWN : ZL_INPUT_KEY_UP;
     ev.mods = zl_nsmods_to_mods(fl);
     ev.code = hid;
     ev.timestamp_ns = zl_mono_ns();
-    zl_push_input_locked(&ev);
+    zl_push_input_locked(ws, &ev);
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -649,21 +738,25 @@ static void zl_release_cursor_lock_main(void) {
     int32_t y = (int32_t)(h - pt.y);
     int32_t dx = (int32_t)event.deltaX;
     int32_t dy = (int32_t)event.deltaY;
+    int wslot = self.winSlot;
     pthread_mutex_lock(&g_lock);
-    ZLInputEvent ev;
-    memset(&ev, 0, sizeof(ev));
-    ev.mods = zl_nsmods_to_mods(event.modifierFlags);
-    ev.timestamp_ns = zl_mono_ns();
-    if (g_cursor_locked) {
-        ev.kind = ZL_INPUT_MOUSE_MOVE_REL;
-        int32_t dxy[2] = { dx, dy };
-        memcpy(ev.payload, dxy, sizeof(dxy));
-    } else {
-        ev.kind = ZL_INPUT_MOUSE_MOVE;
-        int32_t xy[2] = { x, y };
-        memcpy(ev.payload, xy, sizeof(xy));
+    ZLWinSlot *ws = zl_win_slot_by_idx_locked(wslot);
+    if (ws) {
+        ZLInputEvent ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.mods = zl_nsmods_to_mods(event.modifierFlags);
+        ev.timestamp_ns = zl_mono_ns();
+        if (g_cursor_locked) {
+            ev.kind = ZL_INPUT_MOUSE_MOVE_REL;
+            int32_t dxy[2] = { dx, dy };
+            memcpy(ev.payload, dxy, sizeof(dxy));
+        } else {
+            ev.kind = ZL_INPUT_MOUSE_MOVE;
+            int32_t xy[2] = { x, y };
+            memcpy(ev.payload, xy, sizeof(xy));
+        }
+        zl_push_input_locked(ws, &ev);
     }
-    zl_push_input_locked(&ev);
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -671,15 +764,19 @@ static void zl_release_cursor_lock_main(void) {
     NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
     CGFloat h = self.bounds.size.height;
     int32_t p[3] = { (int32_t)pt.x, (int32_t)(h - pt.y), down };
+    int wslot = self.winSlot;
     pthread_mutex_lock(&g_lock);
-    ZLInputEvent ev;
-    memset(&ev, 0, sizeof(ev));
-    ev.kind = ZL_INPUT_MOUSE_BUTTON;
-    ev.mods = zl_nsmods_to_mods(event.modifierFlags);
-    ev.code = btn;
-    ev.timestamp_ns = zl_mono_ns();
-    memcpy(ev.payload, p, sizeof(p));
-    zl_push_input_locked(&ev);
+    ZLWinSlot *ws = zl_win_slot_by_idx_locked(wslot);
+    if (ws) {
+        ZLInputEvent ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.kind = ZL_INPUT_MOUSE_BUTTON;
+        ev.mods = zl_nsmods_to_mods(event.modifierFlags);
+        ev.code = btn;
+        ev.timestamp_ns = zl_mono_ns();
+        memcpy(ev.payload, p, sizeof(p));
+        zl_push_input_locked(ws, &ev);
+    }
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -696,31 +793,40 @@ static void zl_release_cursor_lock_main(void) {
 
 - (void)scrollWheel:(NSEvent *)event {
     int32_t wh[2] = { (int32_t)(event.scrollingDeltaX * 120.0), (int32_t)(event.scrollingDeltaY * 120.0) };
+    int wslot = self.winSlot;
     pthread_mutex_lock(&g_lock);
-    ZLInputEvent ev;
-    memset(&ev, 0, sizeof(ev));
-    ev.kind = ZL_INPUT_MOUSE_WHEEL;
-    ev.mods = zl_nsmods_to_mods(event.modifierFlags);
-    ev.timestamp_ns = zl_mono_ns();
-    memcpy(ev.payload, wh, sizeof(wh));
-    zl_push_input_locked(&ev);
+    ZLWinSlot *ws = zl_win_slot_by_idx_locked(wslot);
+    if (ws) {
+        ZLInputEvent ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.kind = ZL_INPUT_MOUSE_WHEEL;
+        ev.mods = zl_nsmods_to_mods(event.modifierFlags);
+        ev.timestamp_ns = zl_mono_ns();
+        memcpy(ev.payload, wh, sizeof(wh));
+        zl_push_input_locked(ws, &ev);
+    }
     pthread_mutex_unlock(&g_lock);
 }
 @end
 
 @interface ZLWindowDelegate : NSObject <NSWindowDelegate>
+@property (nonatomic, assign) int winSlot;
 @end
 
 @implementation ZLWindowDelegate
 - (BOOL)windowShouldClose:(NSWindow *)sender {
     (void)sender;
+    int wslot = self.winSlot;
     pthread_mutex_lock(&g_lock);
-    g_win_state_flags |= ZL_STATE_CLOSE_REQ;
-    ZLInputEvent ev;
-    memset(&ev, 0, sizeof(ev));
-    ev.kind = ZL_INPUT_WIN_CLOSE;
-    ev.timestamp_ns = zl_mono_ns();
-    zl_push_input_locked(&ev);
+    ZLWinSlot *ws = zl_win_slot_by_idx_locked(wslot);
+    if (ws) {
+        ws->state_flags |= ZL_STATE_CLOSE_REQ;
+        ZLInputEvent ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.kind = ZL_INPUT_WIN_CLOSE;
+        ev.timestamp_ns = zl_mono_ns();
+        zl_push_input_locked(ws, &ev);
+    }
     pthread_mutex_unlock(&g_lock);
     return NO;
 }
@@ -729,88 +835,103 @@ static void zl_release_cursor_lock_main(void) {
     NSWindow *w = (NSWindow *)notification.object;
     NSRect content = [w contentRectForFrameRect:w.frame];
     CGFloat scale = w.backingScaleFactor > 0.0 ? w.backingScaleFactor : 1.0;
+    int wslot = self.winSlot;
     pthread_mutex_lock(&g_lock);
-    g_win_w = (uint32_t)content.size.width;
-    g_win_h = (uint32_t)content.size.height;
-    g_win_fb_w = (uint32_t)(content.size.width * scale);
-    g_win_fb_h = (uint32_t)(content.size.height * scale);
-    g_win_scale_num = (uint32_t)(scale * 1000.0 + 0.5);
-    g_win_state_flags |= ZL_STATE_RESIZED;
-    if (g_metal_layer != nil) {
-        g_metal_layer.contentsScale = scale;
-        g_metal_layer.drawableSize = CGSizeMake(g_win_fb_w, g_win_fb_h);
+    ZLWinSlot *ws = zl_win_slot_by_idx_locked(wslot);
+    if (ws) {
+        ws->w = (uint32_t)content.size.width;
+        ws->h = (uint32_t)content.size.height;
+        ws->fb_w = (uint32_t)(content.size.width * scale);
+        ws->fb_h = (uint32_t)(content.size.height * scale);
+        ws->scale_num = (uint32_t)(scale * 1000.0 + 0.5);
+        ws->state_flags |= ZL_STATE_RESIZED;
+        if (g_metal_layers[wslot] != nil) {
+            g_metal_layers[wslot].contentsScale = scale;
+            g_metal_layers[wslot].drawableSize = CGSizeMake(ws->fb_w, ws->fb_h);
+        }
+        ZLInputEvent ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.kind = ZL_INPUT_WIN_RESIZE;
+        ev.timestamp_ns = zl_mono_ns();
+        memcpy(&ev.payload[0], &ws->fb_w, 4);
+        memcpy(&ev.payload[4], &ws->fb_h, 4);
+        zl_push_input_locked(ws, &ev);
     }
-    ZLInputEvent ev;
-    memset(&ev, 0, sizeof(ev));
-    ev.kind = ZL_INPUT_WIN_RESIZE;
-    ev.timestamp_ns = zl_mono_ns();
-    memcpy(&ev.payload[0], &g_win_fb_w, 4);
-    memcpy(&ev.payload[4], &g_win_fb_h, 4);
-    zl_push_input_locked(&ev);
     pthread_mutex_unlock(&g_lock);
 }
 
 - (void)windowDidResignKey:(NSNotification *)notification {
     (void)notification;
     zl_release_cursor_lock_main();
+    int wslot = self.winSlot;
     pthread_mutex_lock(&g_lock);
-    g_win_state_flags &= ~ZL_STATE_FOCUSED;
-    uint64_t now = zl_mono_ns();
-    for (uint32_t code = 0; code < 256; code++) {
-        if (g_key_bitmap[code >> 3] & (1u << (code & 7u))) {
-            g_key_bitmap[code >> 3] &= (uint8_t)~(1u << (code & 7u));
-            ZLInputEvent ev;
-            memset(&ev, 0, sizeof(ev));
-            ev.kind = ZL_INPUT_KEY_UP;
-            ev.code = code;
-            ev.timestamp_ns = now;
-            zl_push_input_locked(&ev);
+    ZLWinSlot *ws = zl_win_slot_by_idx_locked(wslot);
+    if (ws) {
+        ws->state_flags &= ~ZL_STATE_FOCUSED;
+        uint64_t now = zl_mono_ns();
+        for (uint32_t code = 0; code < 256; code++) {
+            if (ws->key_bitmap[code >> 3] & (1u << (code & 7u))) {
+                ws->key_bitmap[code >> 3] &= (uint8_t)~(1u << (code & 7u));
+                ZLInputEvent ev;
+                memset(&ev, 0, sizeof(ev));
+                ev.kind = ZL_INPUT_KEY_UP;
+                ev.code = code;
+                ev.timestamp_ns = now;
+                zl_push_input_locked(ws, &ev);
+            }
         }
+        ZLInputEvent fev;
+        memset(&fev, 0, sizeof(fev));
+        fev.kind = ZL_INPUT_WIN_FOCUS;
+        fev.code = 0;
+        fev.timestamp_ns = now;
+        zl_push_input_locked(ws, &fev);
     }
-    ZLInputEvent fev;
-    memset(&fev, 0, sizeof(fev));
-    fev.kind = ZL_INPUT_WIN_FOCUS;
-    fev.code = 0;
-    fev.timestamp_ns = now;
-    zl_push_input_locked(&fev);
     pthread_mutex_unlock(&g_lock);
 }
 
 - (void)windowDidBecomeKey:(NSNotification *)notification {
     (void)notification;
+    int wslot = self.winSlot;
     pthread_mutex_lock(&g_lock);
-    g_win_state_flags |= ZL_STATE_FOCUSED;
-    ZLInputEvent fev;
-    memset(&fev, 0, sizeof(fev));
-    fev.kind = ZL_INPUT_WIN_FOCUS;
-    fev.code = 1;
-    fev.timestamp_ns = zl_mono_ns();
-    zl_push_input_locked(&fev);
+    ZLWinSlot *ws = zl_win_slot_by_idx_locked(wslot);
+    if (ws) {
+        ws->state_flags |= ZL_STATE_FOCUSED;
+        ZLInputEvent fev;
+        memset(&fev, 0, sizeof(fev));
+        fev.kind = ZL_INPUT_WIN_FOCUS;
+        fev.code = 1;
+        fev.timestamp_ns = zl_mono_ns();
+        zl_push_input_locked(ws, &fev);
+    }
     pthread_mutex_unlock(&g_lock);
 }
 @end
 
-static ZLWindowDelegate *g_win_delegate = nil;
+static ZLWindowDelegate *g_win_delegates[ZL_APP_V2_MAX_WINDOWS];
 
-static void zl_metal_present_staged(uint32_t submitted_id, uint32_t flags) {
+static void zl_metal_present_staged(int wslot, uint32_t submitted_id, uint32_t flags) {
     @autoreleasepool {
-        if (g_metal_layer == nil || g_mtl_device == nil || g_mtl_queue == nil) return;
+        if (wslot < 0 || wslot >= (int)ZL_APP_V2_MAX_WINDOWS) return;
+        CAMetalLayer *layer = g_metal_layers[wslot];
+        if (layer == nil || g_mtl_device == nil || g_mtl_queue == nil) return;
 
         uint32_t w = 0, h = 0, stride = 0;
         uint8_t *copy_buf = NULL;
         pthread_mutex_lock(&g_lock);
-        if (g_stage_pixels != NULL && g_stage_w > 0 && g_stage_h > 0) {
-            w = g_stage_w;
-            h = g_stage_h;
-            stride = g_stage_stride;
+        ZLWinSlot *ws = zl_win_slot_by_idx_locked(wslot);
+        if (ws && ws->stage_pixels != NULL && ws->stage_w > 0 && ws->stage_h > 0) {
+            w = ws->stage_w;
+            h = ws->stage_h;
+            stride = ws->stage_stride;
             size_t total = (size_t)stride * (size_t)h;
             copy_buf = (uint8_t *)malloc(total);
-            if (copy_buf != NULL) memcpy(copy_buf, g_stage_pixels, total);
+            if (copy_buf != NULL) memcpy(copy_buf, ws->stage_pixels, total);
         }
         pthread_mutex_unlock(&g_lock);
         if (copy_buf == NULL) return;
 
-        id<CAMetalDrawable> drawable = [g_metal_layer nextDrawable];
+        id<CAMetalDrawable> drawable = [layer nextDrawable];
         if (drawable == nil) {
             free(copy_buf);
             if (flags & ZL_PRESENT_WAIT_VSYNC) {
@@ -818,8 +939,11 @@ static void zl_metal_present_staged(uint32_t submitted_id, uint32_t flags) {
                 nanosleep(&ts, NULL);
             }
             pthread_mutex_lock(&g_lock);
-            g_win_presented_id = submitted_id;
-            g_win_last_present_ns = zl_mono_ns();
+            ZLWinSlot *ws2 = zl_win_slot_by_idx_locked(wslot);
+            if (ws2) {
+                ws2->presented_id = submitted_id;
+                ws2->last_present_ns = zl_mono_ns();
+            }
             pthread_mutex_unlock(&g_lock);
             return;
         }
@@ -902,22 +1026,23 @@ static void zl_metal_present_staged(uint32_t submitted_id, uint32_t flags) {
             }
         }
 
-        if (g_upload_tex == nil || g_upload_tex_w != upload_w || g_upload_tex_h != upload_h) {
+        if (g_upload_textures[wslot] == nil || g_windows[wslot].upload_tex_w != upload_w || g_windows[wslot].upload_tex_h != upload_h) {
             MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB
                                                                                           width:upload_w
                                                                                          height:upload_h
                                                                                       mipmapped:NO];
             td.usage = MTLTextureUsageShaderRead;
             td.storageMode = MTLStorageModeShared;
-            g_upload_tex = [g_mtl_device newTextureWithDescriptor:td];
-            g_upload_tex_w = upload_w;
-            g_upload_tex_h = upload_h;
+            g_upload_textures[wslot] = [g_mtl_device newTextureWithDescriptor:td];
+            g_windows[wslot].upload_tex_w = upload_w;
+            g_windows[wslot].upload_tex_h = upload_h;
         }
-        if (g_upload_tex != nil) {
-            [g_upload_tex replaceRegion:MTLRegionMake2D(0, 0, upload_w, upload_h)
-                            mipmapLevel:0
-                              withBytes:upload_buf
-                            bytesPerRow:upload_stride];
+        id<MTLTexture> upload_tex = g_upload_textures[wslot];
+        if (upload_tex != nil) {
+            [upload_tex replaceRegion:MTLRegionMake2D(0, 0, upload_w, upload_h)
+                          mipmapLevel:0
+                            withBytes:upload_buf
+                          bytesPerRow:upload_stride];
         }
         free(scaled_buf);
         free(copy_buf);
@@ -926,7 +1051,7 @@ static void zl_metal_present_staged(uint32_t submitted_id, uint32_t flags) {
         id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
         NSUInteger cw = (NSUInteger)upload_w < drawable.texture.width ? (NSUInteger)upload_w : drawable.texture.width;
         NSUInteger ch = (NSUInteger)upload_h < drawable.texture.height ? (NSUInteger)upload_h : drawable.texture.height;
-        [blit copyFromTexture:g_upload_tex
+        [blit copyFromTexture:upload_tex
                   sourceSlice:0
                   sourceLevel:0
                  sourceOrigin:MTLOriginMake(0, 0, 0)
@@ -942,8 +1067,11 @@ static void zl_metal_present_staged(uint32_t submitted_id, uint32_t flags) {
                 ? (uint64_t)(d.presentedTime * 1000000000.0)
                 : zl_mono_ns();
             pthread_mutex_lock(&g_lock);
-            if (submitted_id > g_win_presented_id) g_win_presented_id = submitted_id;
-            g_win_last_present_ns = p_ns;
+            ZLWinSlot *ws3 = zl_win_slot_by_idx_locked(wslot);
+            if (ws3) {
+                if (submitted_id > ws3->presented_id) ws3->presented_id = submitted_id;
+                ws3->last_present_ns = p_ns;
+            }
             pthread_mutex_unlock(&g_lock);
         }];
         [cmd presentDrawable:drawable];
@@ -965,9 +1093,14 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             g_guest_exit_code = (int)(a0 & 0xffu);
             g_guest_done = 1;
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (g_ns_window != nil) {
-                    [g_ns_window orderOut:nil];
-                    g_ns_window = nil;
+                for (uint32_t wi = 0; wi < ZL_APP_V2_MAX_WINDOWS; wi++) {
+                    if (g_ns_windows[wi] != nil) {
+                        [g_ns_windows[wi] orderOut:nil];
+                        g_ns_windows[wi] = nil;
+                    }
+                    g_metal_layers[wi] = nil;
+                    g_upload_textures[wi] = nil;
+                    g_win_delegates[wi] = nil;
                 }
                 [NSApp stop:nil];
                 NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
@@ -1117,32 +1250,39 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             if (a2 > 0 && a1 != 0) memcpy(title_buf, (const void *)(uintptr_t)a1, (size_t)a2);
 
             pthread_mutex_lock(&g_lock);
-            if (g_win_open) {
+            if (g_win_open_count >= g_max_windows) {
                 pthread_mutex_unlock(&g_lock);
                 return ZL_ERR_EMFILE;
             }
-            int64_t h = zl_alloc_handle(HK_WINDOW, NULL);
+            int wslot = zl_alloc_win_slot_locked();
+            if (wslot < 0) {
+                pthread_mutex_unlock(&g_lock);
+                return ZL_ERR_EMFILE;
+            }
+            ZLHandleSlot *hs = NULL;
+            int64_t h = zl_alloc_handle(HK_WINDOW, &hs);
             if (h < 0) {
                 pthread_mutex_unlock(&g_lock);
                 return h;
             }
-            g_win_open = 1;
-            g_win_handle = (uint32_t)h;
-            g_win_w = d.w;
-            g_win_h = d.h;
-            g_win_fb_w = d.w;
-            g_win_fb_h = d.h;
-            g_win_scale_num = 1000;
-            g_win_state_flags = ZL_STATE_FOCUSED | ((d.flags & ZL_WIN_FLAG_FULLSCREEN) ? ZL_STATE_FULLSCREEN : 0u);
-            g_win_submitted_id = 0;
-            g_win_presented_id = 0;
-            g_win_dropped_frames = 0;
-            g_win_last_present_ns = 0;
+            hs->win_slot = wslot;
+            ZLWinSlot *ws = &g_windows[wslot];
+            uint8_t *saved_stage = ws->stage_pixels;
+            size_t saved_cap = ws->stage_cap;
+            memset(ws, 0, sizeof(*ws));
+            ws->active = 1;
+            ws->stage_pixels = saved_stage;
+            ws->stage_cap = saved_cap;
+            ws->w = d.w;
+            ws->h = d.h;
+            ws->fb_w = d.w;
+            ws->fb_h = d.h;
+            ws->scale_num = 1000;
+            ws->refresh_mhz = 60000;
+            ws->state_flags = ZL_STATE_FOCUSED | ((d.flags & ZL_WIN_FLAG_FULLSCREEN) ? ZL_STATE_FULLSCREEN : 0u);
+            g_win_open_count++;
             g_cursor_locked = 0;
             g_cursor_shape = 0;
-            memset(g_key_bitmap, 0, sizeof(g_key_bitmap));
-            g_input_head = 0;
-            g_input_count = 0;
             pthread_mutex_unlock(&g_lock);
 
             uint32_t w = d.w, ht = d.h, wflags = d.flags;
@@ -1151,41 +1291,53 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                 @autoreleasepool {
                     NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
                     if (wflags & ZL_WIN_FLAG_RESIZABLE) style |= NSWindowStyleMaskResizable;
-                    NSRect rect = NSMakeRect(100, 100, (CGFloat)w, (CGFloat)ht);
-                    g_ns_window = [[NSWindow alloc] initWithContentRect:rect
-                                                              styleMask:style
-                                                                backing:NSBackingStoreBuffered
-                                                                  defer:NO];
-                    g_win_delegate = [[ZLWindowDelegate alloc] init];
-                    [g_ns_window setDelegate:g_win_delegate];
-                    [g_ns_window setTitle:nsTitle];
-                    [g_ns_window setAcceptsMouseMovedEvents:YES];
+                    NSRect rect = NSMakeRect(100 + (CGFloat)(wslot * 24), 100 + (CGFloat)(wslot * 24), (CGFloat)w, (CGFloat)ht);
+                    NSWindow *win = [[NSWindow alloc] initWithContentRect:rect
+                                                                styleMask:style
+                                                                  backing:NSBackingStoreBuffered
+                                                                    defer:NO];
+                    ZLWindowDelegate *del = [[ZLWindowDelegate alloc] init];
+                    del.winSlot = wslot;
+                    g_ns_windows[wslot] = win;
+                    g_win_delegates[wslot] = del;
+                    [win setDelegate:del];
+                    [win setTitle:nsTitle];
+                    [win setAcceptsMouseMovedEvents:YES];
                     ZLMetalView *cv = [[ZLMetalView alloc] initWithFrame:NSMakeRect(0, 0, (CGFloat)w, (CGFloat)ht)];
+                    cv.winSlot = wslot;
                     [cv setWantsLayer:YES];
-                    [g_ns_window setContentView:cv];
-                    [g_ns_window makeFirstResponder:cv];
-                    g_mtl_device = MTLCreateSystemDefaultDevice();
+                    [win setContentView:cv];
+                    [win makeFirstResponder:cv];
+                    if (g_mtl_device == nil) {
+                        g_mtl_device = MTLCreateSystemDefaultDevice();
+                        if (g_mtl_device != nil) {
+                            g_mtl_queue = [g_mtl_device newCommandQueue];
+                        }
+                    }
                     if (g_mtl_device != nil) {
-                        g_mtl_queue = [g_mtl_device newCommandQueue];
-                        g_metal_layer = [CAMetalLayer layer];
-                        g_metal_layer.device = g_mtl_device;
-                        g_metal_layer.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
-                        g_metal_layer.framebufferOnly = NO;
-                        g_metal_layer.displaySyncEnabled = YES;
-                        CGFloat scale = g_ns_window.backingScaleFactor > 0.0 ? g_ns_window.backingScaleFactor : 1.0;
-                        g_metal_layer.contentsScale = scale;
-                        g_metal_layer.drawableSize = CGSizeMake((CGFloat)w * scale, (CGFloat)ht * scale);
-                        [cv setLayer:g_metal_layer];
+                        CAMetalLayer *ml = [CAMetalLayer layer];
+                        ml.device = g_mtl_device;
+                        ml.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+                        ml.framebufferOnly = NO;
+                        ml.displaySyncEnabled = YES;
+                        CGFloat scale = win.backingScaleFactor > 0.0 ? win.backingScaleFactor : 1.0;
+                        ml.contentsScale = scale;
+                        ml.drawableSize = CGSizeMake((CGFloat)w * scale, (CGFloat)ht * scale);
+                        g_metal_layers[wslot] = ml;
+                        [cv setLayer:ml];
                         pthread_mutex_lock(&g_lock);
-                        g_win_fb_w = (uint32_t)((CGFloat)w * scale);
-                        g_win_fb_h = (uint32_t)((CGFloat)ht * scale);
-                        g_win_scale_num = (uint32_t)(scale * 1000.0 + 0.5);
+                        ZLWinSlot *ws2 = zl_win_slot_by_idx_locked(wslot);
+                        if (ws2) {
+                            ws2->fb_w = (uint32_t)((CGFloat)w * scale);
+                            ws2->fb_h = (uint32_t)((CGFloat)ht * scale);
+                            ws2->scale_num = (uint32_t)(scale * 1000.0 + 0.5);
+                        }
                         pthread_mutex_unlock(&g_lock);
                     }
-                    [g_ns_window makeKeyAndOrderFront:nil];
+                    [win makeKeyAndOrderFront:nil];
                     if (wflags & ZL_WIN_FLAG_FULLSCREEN) {
-                        [g_ns_window setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
-                        [g_ns_window toggleFullScreen:nil];
+                        [win setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
+                        [win toggleFullScreen:nil];
                     }
                 }
             });
@@ -1194,15 +1346,21 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
         case 34: { /* host_win_destroy(win_h) */
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
-            if (!s || s->kind != HK_WINDOW) {
+            ZLWinSlot *ws = zl_win_slot_locked(s);
+            if (!s || !ws) {
                 pthread_mutex_unlock(&g_lock);
                 return ZL_ERR_EBADF;
             }
-            g_win_open = 0;
-            g_win_handle = 0;
-            if (g_gpu_open) {
+            int wslot = s->win_slot;
+            ws->active = 0;
+            ws->stage_w = 0;
+            ws->stage_h = 0;
+            ws->stage_stride = 0;
+            if (g_win_open_count > 0u) g_win_open_count--;
+            if (g_gpu_open && g_gpu_win_slot == wslot) {
                 zl_gpu_destroy(&g_gpu_ctx);
                 g_gpu_open = 0;
+                g_gpu_win_slot = -1;
                 for (uint32_t gi = 0; gi < ZL_HANDLE_CAP; gi++) {
                     if (g_handles[gi].active && g_handles[gi].kind == HK_GPU) zl_retire_handle(&g_handles[gi]);
                 }
@@ -1217,13 +1375,14 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                 }
                 g_cursor_shape = 0;
                 [[NSCursor arrowCursor] set];
-                if (g_ns_window != nil) {
-                    [g_ns_window setDelegate:nil];
-                    [g_ns_window orderOut:nil];
-                    g_ns_window = nil;
+                if (g_ns_windows[wslot] != nil) {
+                    [g_ns_windows[wslot] setDelegate:nil];
+                    [g_ns_windows[wslot] orderOut:nil];
+                    g_ns_windows[wslot] = nil;
                 }
-                g_metal_layer = nil;
-                g_upload_tex = nil;
+                g_win_delegates[wslot] = nil;
+                g_metal_layers[wslot] = nil;
+                g_upload_textures[wslot] = nil;
             });
             return 0;
         }
@@ -1232,26 +1391,27 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             ZLWinInfo *out = (ZLWinInfo *)(uintptr_t)a1;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
-            if (!s || s->kind != HK_WINDOW) {
+            ZLWinSlot *ws = zl_win_slot_locked(s);
+            if (!s || !ws) {
                 pthread_mutex_unlock(&g_lock);
                 return ZL_ERR_EBADF;
             }
             memset(out, 0, sizeof(*out));
-            out->fb_w_px = g_win_fb_w;
-            out->fb_h_px = g_win_fb_h;
-            out->logical_w = g_win_w;
-            out->logical_h = g_win_h;
-            out->scale_num = g_win_scale_num;
-            out->refresh_mHz = g_win_refresh_mhz;
-            out->state_flags = g_win_state_flags;
+            out->fb_w_px = ws->fb_w;
+            out->fb_h_px = ws->fb_h;
+            out->logical_w = ws->w;
+            out->logical_h = ws->h;
+            out->scale_num = ws->scale_num;
+            out->refresh_mHz = ws->refresh_mhz;
+            out->state_flags = ws->state_flags;
             out->win_gen = s->gen;
-            out->last_submitted_id = g_win_submitted_id;
-            out->last_presented_id = g_win_presented_id;
-            out->dropped_frames = g_win_dropped_frames;
-            out->last_present_ns = g_win_last_present_ns;
+            out->last_submitted_id = ws->submitted_id;
+            out->last_presented_id = ws->presented_id;
+            out->dropped_frames = ws->dropped_frames;
+            out->last_present_ns = ws->last_present_ns;
             out->vblank_period_ns = 16666667u;
-            memcpy(out->key_bitmap, g_key_bitmap, 32);
-            g_win_state_flags &= ~ZL_STATE_RESIZED;
+            memcpy(out->key_bitmap, ws->key_bitmap, 32);
+            ws->state_flags &= ~ZL_STATE_RESIZED;
             pthread_mutex_unlock(&g_lock);
             return 0;
         }
@@ -1270,28 +1430,30 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
 
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
-            if (!s || s->kind != HK_WINDOW) {
+            ZLWinSlot *ws = zl_win_slot_locked(s);
+            if (!s || !ws) {
                 pthread_mutex_unlock(&g_lock);
                 return ZL_ERR_EBADF;
             }
-            if ((size_t)need > g_stage_cap) {
-                uint8_t *nb = (uint8_t *)realloc(g_stage_pixels, (size_t)need);
+            int wslot = s->win_slot;
+            if ((size_t)need > ws->stage_cap) {
+                uint8_t *nb = (uint8_t *)realloc(ws->stage_pixels, (size_t)need);
                 if (!nb) {
                     pthread_mutex_unlock(&g_lock);
                     return ZL_ERR_ENOMEM;
                 }
-                g_stage_pixels = nb;
-                g_stage_cap = (size_t)need;
+                ws->stage_pixels = nb;
+                ws->stage_cap = (size_t)need;
             }
-            memcpy(g_stage_pixels, pix, (size_t)need);
-            g_stage_w = d.w;
-            g_stage_h = d.h;
-            g_stage_stride = d.stride;
-            g_stage_gen++;
-            uint32_t sid = ++g_win_submitted_id;
+            memcpy(ws->stage_pixels, pix, (size_t)need);
+            ws->stage_w = d.w;
+            ws->stage_h = d.h;
+            ws->stage_stride = d.stride;
+            ws->stage_gen++;
+            uint32_t sid = ++ws->submitted_id;
             pthread_mutex_unlock(&g_lock);
 
-            zl_metal_present_staged(sid, d.flags);
+            zl_metal_present_staged(wslot, sid, d.flags);
             return 0;
         }
         case 37: { /* host_win_set_title(win_h, title, title_len) */
@@ -1299,23 +1461,27 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             if (a2 > 0 && !zl_guest_range_readable(a1, a2)) return ZL_ERR_EFAULT;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
+            ZLWinSlot *ws = zl_win_slot_locked(s);
+            int wslot = (s && ws) ? s->win_slot : -1;
             pthread_mutex_unlock(&g_lock);
-            if (!s || s->kind != HK_WINDOW) return ZL_ERR_EBADF;
+            if (wslot < 0) return ZL_ERR_EBADF;
             char buf[ZL_MAX_TITLE_BYTES + 1];
             memset(buf, 0, sizeof(buf));
             if (a2 > 0 && a1 != 0) memcpy(buf, (const void *)(uintptr_t)a1, (size_t)a2);
             NSString *t = [NSString stringWithUTF8String:buf] ?: @"zerolang";
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (g_ns_window != nil) [g_ns_window setTitle:t];
+                if (g_ns_windows[wslot] != nil) [g_ns_windows[wslot] setTitle:t];
             });
             return 0;
         }
         case 38: { /* host_win_set_mode(win_h, mode_op, val) */
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
-            int is_focused = (g_win_state_flags & ZL_STATE_FOCUSED) != 0;
+            ZLWinSlot *ws = zl_win_slot_locked(s);
+            int wslot = (s && ws) ? s->win_slot : -1;
+            int is_focused = ws ? ((ws->state_flags & ZL_STATE_FOCUSED) != 0) : 0;
             pthread_mutex_unlock(&g_lock);
-            if (!s || s->kind != HK_WINDOW) return ZL_ERR_EBADF;
+            if (wslot < 0) return ZL_ERR_EBADF;
             uint32_t bit = 0;
             if (a1 == 1) bit = ZL_SUBOP_CURSOR_SHAPE;
             else if (a1 == 2) bit = ZL_SUBOP_FULLSCREEN;
@@ -1343,16 +1509,20 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             if (a1 == 2) { /* FULLSCREEN */
                 int want_fs = (a2 != 0);
                 dispatch_sync(dispatch_get_main_queue(), ^{
-                    if (g_ns_window != nil) {
-                        BOOL is_fs = (g_ns_window.styleMask & NSWindowStyleMaskFullScreen) != 0;
+                    NSWindow *win = g_ns_windows[wslot];
+                    if (win != nil) {
+                        BOOL is_fs = (win.styleMask & NSWindowStyleMaskFullScreen) != 0;
                         if ((want_fs && !is_fs) || (!want_fs && is_fs)) {
-                            [g_ns_window toggleFullScreen:nil];
+                            [win toggleFullScreen:nil];
                         }
                     }
                 });
                 pthread_mutex_lock(&g_lock);
-                if (want_fs) g_win_state_flags |= ZL_STATE_FULLSCREEN;
-                else g_win_state_flags &= ~ZL_STATE_FULLSCREEN;
+                ZLWinSlot *ws2 = zl_win_slot_by_idx_locked(wslot);
+                if (ws2) {
+                    if (want_fs) ws2->state_flags |= ZL_STATE_FULLSCREEN;
+                    else ws2->state_flags &= ~ZL_STATE_FULLSCREEN;
+                }
                 pthread_mutex_unlock(&g_lock);
                 return 0;
             }
@@ -1361,9 +1531,11 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                     if (!is_focused) return ZL_ERR_EPERM;
                     __block int64_t lock_rc = 0;
                     dispatch_sync(dispatch_get_main_queue(), ^{
-                        if (g_ns_window == nil || ![g_ns_window isKeyWindow]) {
+                        NSWindow *win = g_ns_windows[wslot];
+                        if (win == nil || ![win isKeyWindow]) {
                             pthread_mutex_lock(&g_lock);
-                            g_win_state_flags &= ~ZL_STATE_FOCUSED;
+                            ZLWinSlot *ws2 = zl_win_slot_by_idx_locked(wslot);
+                            if (ws2) ws2->state_flags &= ~ZL_STATE_FOCUSED;
                             pthread_mutex_unlock(&g_lock);
                             lock_rc = ZL_ERR_EPERM;
                             return;
@@ -1384,7 +1556,8 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             }
             /* a1 == 4: CLOSE_ACK */
             pthread_mutex_lock(&g_lock);
-            g_win_state_flags &= ~ZL_STATE_CLOSE_REQ;
+            ZLWinSlot *ws3 = zl_win_slot_by_idx_locked(wslot);
+            if (ws3) ws3->state_flags &= ~ZL_STATE_CLOSE_REQ;
             pthread_mutex_unlock(&g_lock);
             return 0;
         }
@@ -1394,19 +1567,20 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             ZLInputEvent *out = (ZLInputEvent *)(uintptr_t)a1;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
-            if (!s || s->kind != HK_WINDOW) {
+            ZLWinSlot *ws = zl_win_slot_locked(s);
+            if (!s || !ws) {
                 pthread_mutex_unlock(&g_lock);
                 return ZL_ERR_EBADF;
             }
-            uint32_t n = g_input_count < max_n ? g_input_count : max_n;
-            uint16_t lost = (g_win_state_flags & ZL_STATE_OVERFLOW) ? (uint16_t)ZL_MOD_LOST : 0u;
+            uint32_t n = ws->input_count < max_n ? ws->input_count : max_n;
+            uint16_t lost = (ws->state_flags & ZL_STATE_OVERFLOW) ? (uint16_t)ZL_MOD_LOST : 0u;
             for (uint32_t i = 0; i < n; i++) {
-                out[i] = g_input_ring[g_input_head];
+                out[i] = ws->input_ring[ws->input_head];
                 out[i].mods |= lost;
-                g_input_head = (g_input_head + 1u) % ZL_INPUT_CAP;
-                g_input_count--;
+                ws->input_head = (ws->input_head + 1u) % ZL_INPUT_CAP;
+                ws->input_count--;
             }
-            if (n > 0) g_win_state_flags &= ~ZL_STATE_OVERFLOW;
+            if (n > 0) ws->state_flags &= ~ZL_STATE_OVERFLOW;
             pthread_mutex_unlock(&g_lock);
             return (int64_t)n;
         }
@@ -1420,25 +1594,31 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                 return ZL_ERR_EINVAL;
             }
             pthread_mutex_lock(&g_lock);
-            if (g_audio_open) {
+            if (g_audio_open_count >= g_max_audio_streams) {
                 pthread_mutex_unlock(&g_lock);
                 return ZL_ERR_EMFILE;
             }
-            int64_t h = zl_alloc_handle(HK_AUDIO, NULL);
+            int aslot = zl_alloc_audio_slot_locked();
+            if (aslot < 0) {
+                pthread_mutex_unlock(&g_lock);
+                return ZL_ERR_EMFILE;
+            }
+            ZLHandleSlot *hs = NULL;
+            int64_t h = zl_alloc_handle(HK_AUDIO, &hs);
             if (h < 0) {
                 pthread_mutex_unlock(&g_lock);
                 return h;
             }
-            g_audio_open = 1;
-            g_audio_handle = (uint32_t)h;
-            g_audio_rate = d.sample_rate;
-            g_audio_bpf = d.channels * (d.fmt == ZL_AUDIO_FMT_F32_LE ? 4u : 2u);
-            g_audio_cap_frames = d.buf_frames;
-            g_audio_queued_frames = 0;
-            g_audio_played_frames = 0;
-            g_audio_underruns = 0;
-            g_audio_last_drain_ns = zl_mono_ns();
-            g_audio_null_sink = 1;
+            hs->audio_slot = aslot;
+            ZLAudioSlot *as = &g_audios[aslot];
+            memset(as, 0, sizeof(*as));
+            as->active = 1;
+            as->rate = d.sample_rate;
+            as->bpf = d.channels * (d.fmt == ZL_AUDIO_FMT_F32_LE ? 4u : 2u);
+            as->cap_frames = d.buf_frames;
+            as->last_drain_ns = zl_mono_ns();
+            as->null_sink = 1;
+            g_audio_open_count++;
             pthread_mutex_unlock(&g_lock);
             return h;
         }
@@ -1447,18 +1627,19 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             if (a2 > 0 && !zl_guest_range_readable(a1, a2)) return ZL_ERR_EFAULT;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
-            if (!s || s->kind != HK_AUDIO) {
+            ZLAudioSlot *as = zl_audio_slot_locked(s);
+            if (!s || !as || as->bpf == 0u) {
                 pthread_mutex_unlock(&g_lock);
                 return ZL_ERR_EBADF;
             }
             uint64_t now = zl_mono_ns();
-            zl_drain_null_audio_locked(now);
-            uint32_t req_frames = (uint32_t)(a2 / g_audio_bpf);
-            uint32_t avail = g_audio_cap_frames > g_audio_queued_frames ? (g_audio_cap_frames - g_audio_queued_frames) : 0;
+            zl_drain_audio_slot_locked(as, now);
+            uint32_t req_frames = (uint32_t)(a2 / as->bpf);
+            uint32_t avail = as->cap_frames > as->queued_frames ? (as->cap_frames - as->queued_frames) : 0;
             uint32_t take = req_frames < avail ? req_frames : avail;
-            if (g_audio_queued_frames == 0 && take > 0) g_audio_last_drain_ns = now;
-            g_audio_queued_frames += take;
-            int64_t accepted = (int64_t)take * (int64_t)g_audio_bpf;
+            if (as->queued_frames == 0 && take > 0) as->last_drain_ns = now;
+            as->queued_frames += take;
+            int64_t accepted = (int64_t)take * (int64_t)as->bpf;
             pthread_mutex_unlock(&g_lock);
             return accepted;
         }
@@ -1467,30 +1648,32 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             ZLAudioStatus *out = (ZLAudioStatus *)(uintptr_t)a1;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
-            if (!s || s->kind != HK_AUDIO) {
+            ZLAudioSlot *as = zl_audio_slot_locked(s);
+            if (!s || !as) {
                 pthread_mutex_unlock(&g_lock);
                 return ZL_ERR_EBADF;
             }
-            zl_drain_null_audio_locked(zl_mono_ns());
-            out->queued_frames = g_audio_queued_frames;
-            uint32_t fl = g_audio_null_sink ? ZL_AUDIO_NO_DEVICE : 0u;
-            out->cap_and_flags = (g_audio_cap_frames & 0x00ffffffu) | (fl << 24);
-            out->underruns = g_audio_underruns;
-            out->sample_rate = g_audio_rate;
-            out->played_frames = g_audio_played_frames;
-            out->device_latency_ns = g_audio_null_sink ? 0ULL : 5000000ULL;
+            zl_drain_audio_slot_locked(as, zl_mono_ns());
+            out->queued_frames = as->queued_frames;
+            uint32_t fl = as->null_sink ? ZL_AUDIO_NO_DEVICE : 0u;
+            out->cap_and_flags = (as->cap_frames & 0x00ffffffu) | (fl << 24);
+            out->underruns = as->underruns;
+            out->sample_rate = as->rate;
+            out->played_frames = as->played_frames;
+            out->device_latency_ns = as->null_sink ? 0ULL : 5000000ULL;
             pthread_mutex_unlock(&g_lock);
             return 0;
         }
         case 43: { /* host_audio_close(audio_h) */
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
-            if (!s || s->kind != HK_AUDIO) {
+            ZLAudioSlot *as = zl_audio_slot_locked(s);
+            if (!s || !as) {
                 pthread_mutex_unlock(&g_lock);
                 return ZL_ERR_EBADF;
             }
-            g_audio_open = 0;
-            g_audio_handle = 0;
+            as->active = 0;
+            if (g_audio_open_count > 0u) g_audio_open_count--;
             zl_retire_handle(s);
             pthread_mutex_unlock(&g_lock);
             return 0;
@@ -1499,24 +1682,30 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             if (a2 & ~(uint64_t)(ZL_TIMER_WAKE_AUDIO | ZL_TIMER_WAKE_INPUT)) return ZL_ERR_EINVAL;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
-            if (!s || s->kind != HK_WINDOW) {
+            ZLWinSlot *ws = zl_win_slot_locked(s);
+            if (!s || !ws) {
                 pthread_mutex_unlock(&g_lock);
                 return ZL_ERR_EBADF;
             }
             int wake_in = (a2 & ZL_TIMER_WAKE_INPUT) != 0;
             int wake_au = (a2 & ZL_TIMER_WAKE_AUDIO) != 0;
             uint64_t now = zl_mono_ns();
-            zl_drain_null_audio_locked(now);
-            int audio_ready = wake_au && g_audio_open && (g_audio_queued_frames * 2u <= g_audio_cap_frames);
-            while (!(g_win_state_flags & ZL_STATE_CLOSE_REQ) &&
-                   !(wake_in && g_input_count > 0) &&
+            zl_drain_all_audio_locked(now);
+            int audio_ready = wake_au && zl_any_audio_ready_locked();
+            while (!(ws->state_flags & ZL_STATE_CLOSE_REQ) &&
+                   !(wake_in && ws->input_count > 0) &&
                    !audio_ready &&
                    now < a1) {
                 uint64_t target_ns = a1;
-                if (wake_au && g_audio_open && g_audio_queued_frames > g_audio_cap_frames / 2u) {
-                    uint32_t to_drain = g_audio_queued_frames - (g_audio_cap_frames / 2u);
-                    uint64_t dns = ((uint64_t)to_drain * 1000000000ULL + g_audio_rate - 1ULL) / g_audio_rate;
-                    if (dns <= UINT64_MAX - now && now + dns < target_ns) target_ns = now + dns;
+                if (wake_au) {
+                    for (uint32_t ai = 0; ai < ZL_APP_V2_MAX_AUDIOS; ai++) {
+                        ZLAudioSlot *as = &g_audios[ai];
+                        if (as->active && as->rate > 0u && as->queued_frames > as->cap_frames / 2u) {
+                            uint32_t to_drain = as->queued_frames - (as->cap_frames / 2u);
+                            uint64_t dns = ((uint64_t)to_drain * 1000000000ULL + as->rate - 1ULL) / as->rate;
+                            if (dns <= UINT64_MAX - now && now + dns < target_ns) target_ns = now + dns;
+                        }
+                    }
                 }
                 uint64_t wait_ns = target_ns > now ? (target_ns - now) : 0;
                 if (wait_ns == 0) break;
@@ -1527,15 +1716,15 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                 absts.tv_nsec = (long)(nsec % 1000000000ULL);
                 pthread_cond_timedwait(&g_wake_cond, &g_lock, &absts);
                 now = zl_mono_ns();
-                zl_drain_null_audio_locked(now);
-                audio_ready = wake_au && g_audio_open && (g_audio_queued_frames * 2u <= g_audio_cap_frames);
+                zl_drain_all_audio_locked(now);
+                audio_ready = wake_au && zl_any_audio_ready_locked();
             }
             now = zl_mono_ns();
-            zl_drain_null_audio_locked(now);
+            zl_drain_all_audio_locked(now);
             uint64_t reason = 0;
-            if (g_win_state_flags & ZL_STATE_CLOSE_REQ) reason |= ZL_WAKE_CLOSE;
-            if (wake_in && g_input_count > 0) reason |= ZL_WAKE_INPUT;
-            if (wake_au && g_audio_open && g_audio_queued_frames * 2u <= g_audio_cap_frames) {
+            if (ws->state_flags & ZL_STATE_CLOSE_REQ) reason |= ZL_WAKE_CLOSE;
+            if (wake_in && ws->input_count > 0) reason |= ZL_WAKE_INPUT;
+            if (wake_au && zl_any_audio_ready_locked()) {
                 reason |= ZL_WAKE_AUDIO;
             }
             if (now >= a1 || reason == 0) reason |= ZL_WAKE_DEADLINE;
@@ -1626,7 +1815,8 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             }
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *win = zl_resolve_handle((uint32_t)a0);
-            if (!win || win->kind != HK_WINDOW) {
+            ZLWinSlot *ws = zl_win_slot_locked(win);
+            if (!win || !ws) {
                 pthread_mutex_unlock(&g_lock);
                 return ZL_ERR_EBADF;
             }
@@ -1634,8 +1824,8 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                 pthread_mutex_unlock(&g_lock);
                 return ZL_ERR_EMFILE;
             }
-            uint32_t sw_w = g_win_w > 0 ? g_win_w : g_win_fb_w;
-            uint32_t sw_h = g_win_h > 0 ? g_win_h : g_win_fb_h;
+            uint32_t sw_w = ws->w > 0 ? ws->w : ws->fb_w;
+            uint32_t sw_h = ws->h > 0 ? ws->h : ws->fb_h;
             int irc = zl_gpu_init(&g_gpu_ctx, sw_w, sw_h, (uint64_t)req_mem, g_gpu_allow_shaders);
             if (irc != ZL_GPU_ERR_OK) {
                 pthread_mutex_unlock(&g_lock);
@@ -1648,6 +1838,7 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                 return h;
             }
             g_gpu_open = 1;
+            g_gpu_win_slot = win->win_slot;
             pthread_mutex_unlock(&g_lock);
             return h;
         }
@@ -1669,27 +1860,29 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
                 return (int64_t)src;
             }
             uint32_t present_sid = 0;
-            if (res.present_count > 0 && g_gpu_ctx.swapchain_pixels && g_gpu_ctx.swapchain_bytes <= ZL_MAX_FB_BYTES) {
-                if (g_gpu_ctx.swapchain_bytes > g_stage_cap) {
-                    uint8_t *nb = (uint8_t *)realloc(g_stage_pixels, g_gpu_ctx.swapchain_bytes);
+            int present_wslot = g_gpu_win_slot;
+            ZLWinSlot *ws = zl_win_slot_by_idx_locked(present_wslot);
+            if (ws && res.present_count > 0 && g_gpu_ctx.swapchain_pixels && g_gpu_ctx.swapchain_bytes <= ZL_MAX_FB_BYTES) {
+                if (g_gpu_ctx.swapchain_bytes > ws->stage_cap) {
+                    uint8_t *nb = (uint8_t *)realloc(ws->stage_pixels, g_gpu_ctx.swapchain_bytes);
                     if (nb) {
-                        g_stage_pixels = nb;
-                        g_stage_cap = g_gpu_ctx.swapchain_bytes;
+                        ws->stage_pixels = nb;
+                        ws->stage_cap = g_gpu_ctx.swapchain_bytes;
                     }
                 }
-                if (g_stage_pixels && g_gpu_ctx.swapchain_bytes <= g_stage_cap) {
-                    memcpy(g_stage_pixels, g_gpu_ctx.swapchain_pixels, g_gpu_ctx.swapchain_bytes);
-                    g_stage_w = g_gpu_ctx.swapchain_w;
-                    g_stage_h = g_gpu_ctx.swapchain_h;
-                    g_stage_stride = g_gpu_ctx.swapchain_w * 4u;
-                    g_stage_gen++;
-                    present_sid = ++g_win_submitted_id;
+                if (ws->stage_pixels && g_gpu_ctx.swapchain_bytes <= ws->stage_cap) {
+                    memcpy(ws->stage_pixels, g_gpu_ctx.swapchain_pixels, g_gpu_ctx.swapchain_bytes);
+                    ws->stage_w = g_gpu_ctx.swapchain_w;
+                    ws->stage_h = g_gpu_ctx.swapchain_h;
+                    ws->stage_stride = g_gpu_ctx.swapchain_w * 4u;
+                    ws->stage_gen++;
+                    present_sid = ++ws->submitted_id;
                 }
             }
             pthread_mutex_unlock(&g_lock);
-            if (present_sid > 0) {
+            if (present_sid > 0 && present_wslot >= 0) {
                 /* Scale logical-sized GPU swapchain frames to fill Retina/HiDPI Metal drawables. */
-                zl_metal_present_staged(present_sid, ZL_PRESENT_SCALE_NEAREST);
+                zl_metal_present_staged(present_wslot, present_sid, ZL_PRESENT_SCALE_NEAREST);
             }
             memcpy((void *)(uintptr_t)a3, &res, sizeof(res));
             return 0;
@@ -1718,6 +1911,7 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             }
             zl_gpu_destroy(&g_gpu_ctx);
             g_gpu_open = 0;
+            g_gpu_win_slot = -1;
             zl_retire_handle(s);
             pthread_mutex_unlock(&g_lock);
             return 0;
@@ -1834,11 +2028,26 @@ static void *zl_guest_worker_main(void *arg) {
     memcpy(&hdr, wa->payload, sizeof(hdr));
     int has_gpu = (hdr.flags & ZL_PAYLOAD_FLAG_GPU_V1) != 0u;
     int has_gpu_shader = (hdr.flags & ZL_PAYLOAD_FLAG_GPU_SHADER) != 0u;
+    int has_app_v2 = (hdr.flags & ZL_PAYLOAD_FLAG_APP_V2) != 0u;
+    uint32_t max_win_cfg = 1u;
+    uint32_t max_aud_cfg = 1u;
+    int caps_ok = 1;
+    if (!has_app_v2) {
+        if (hdr.reserved != 0u) caps_ok = 0;
+    } else {
+        if ((hdr.reserved >> 16) != 0u) caps_ok = 0;
+        max_win_cfg = hdr.reserved & 0xffu;
+        max_aud_cfg = (hdr.reserved >> 8) & 0xffu;
+        if (max_win_cfg < 1u || max_win_cfg > ZL_APP_V2_MAX_WINDOWS ||
+            max_aud_cfg < 1u || max_aud_cfg > ZL_APP_V2_MAX_AUDIOS) {
+            caps_ok = 0;
+        }
+    }
     uint32_t slot_end = has_gpu ? ZL_GPU_SLOT_END : ZL_APP_SLOT_END;
     if (memcmp(hdr.magic, "ZLAPPV1\0", 8) != 0 || hdr.version != 1u ||
         (hdr.flags & ~ZL_PAYLOAD_FLAGS_ALL) != 0u ||
         (has_gpu_shader && !has_gpu) ||
-        hdr.reserved != 0u ||
+        !caps_ok ||
         (hdr.allowed_slot_mask >> slot_end) != 0ULL ||
         hdr.core_bytes == 0 || hdr.core_bytes > ZL_CORE_VA_MAX ||
         hdr.rodata_bytes > ZL_RODATA_VA_MAX ||
@@ -1860,6 +2069,9 @@ static void *zl_guest_worker_main(void *arg) {
     g_ftz_enabled = (hdr.flags & 1u) != 0;
     g_gpu_enabled = has_gpu;
     g_gpu_allow_shaders = has_gpu_shader;
+    g_app_abi_version = has_app_v2 ? 2u : 1u;
+    g_max_windows = max_win_cfg;
+    g_max_audio_streams = max_aud_cfg;
 
     const size_t total_va = ZL_TRAMP_VA_SIZE + ZL_CORE_VA_MAX + ZL_RODATA_VA_MAX +
                             ZL_CTX_SIZE + ZL_PAGE_SIZE + ZL_SCRATCH_SIZE;
@@ -1925,7 +2137,7 @@ static void *zl_guest_worker_main(void *arg) {
     memcpy(ctx_va + 40, &scratch_addr, 8);
     memcpy(ctx_va + 48, &scratch_len, 8);
 
-    uint32_t app_ver = 1u, max_win = 1u, max_aud = 1u;
+    uint32_t app_ver = g_app_abi_version, max_win = g_max_windows, max_aud = g_max_audio_streams;
     uint64_t max_fb = ZL_MAX_FB_BYTES;
     uint64_t actual_ro = hdr.rodata_bytes;
     uint64_t actual_code = hdr.core_bytes;
@@ -2017,6 +2229,10 @@ int main(int argc, char **argv) {
         pthread_join(worker, NULL);
     }
 
-    free(g_stage_pixels);
+    for (uint32_t wi = 0; wi < ZL_APP_V2_MAX_WINDOWS; wi++) {
+        free(g_windows[wi].stage_pixels);
+        g_windows[wi].stage_pixels = NULL;
+        g_windows[wi].stage_cap = 0;
+    }
     return g_guest_exit_code;
 }

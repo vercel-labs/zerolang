@@ -25,9 +25,33 @@ import {
 } from "./gpu-v1.ts";
 
 export const APP_V1_PROFILE_ID = "host-abi-app-v1-draft";
+export const APP_V2_PROFILE_ID = "host-abi-app-v2";
 export const APP_V1_SLOT_START = 33;
 export const APP_V1_SLOT_COUNT = 14;
 export const APP_V1_SLOT_END = APP_V1_SLOT_START + APP_V1_SLOT_COUNT; // 47 (exclusive)
+
+/**
+ * Parameterized multi-window and multi-audio caps for opt-in `host-abi-app-v2`.
+ * Wire offsets (`HOST_APP_INFO_LAYOUT`, `HOST_APP_WIRE_SIZES`, slots `33..46`) remain
+ * identical to `app-v1`; the ceilings (`16`) bound concurrent host window/audio resources.
+ */
+export const APP_V2_CAP_LIMITS = {
+  MIN_WINDOWS: 1,
+  DEFAULT_MAX_WINDOWS: 4,
+  MAX_WINDOWS_CEILING: 16,
+  MIN_AUDIO_STREAMS: 1,
+  DEFAULT_MAX_AUDIO_STREAMS: 4,
+  MAX_AUDIO_STREAMS_CEILING: 16,
+} as const;
+
+export type AppV2Caps = {
+  readonly maxWindows: number;
+  readonly maxAudioStreams: number;
+};
+
+export type ResolveAppV2CapsResult =
+  | { readonly ok: true; readonly caps: AppV2Caps }
+  | { readonly ok: false; readonly code: "app-v2-invalid-caps"; readonly message: string };
 
 /** Runtime-observed flags carried in `HostContext +4` (no redundant profile bit). */
 export const HOST_CTX_FLAGS = {
@@ -416,7 +440,54 @@ export function hasAppV1Profile(activeProfiles?: readonly string[]): boolean {
   return false;
 }
 
-/** Returns true iff `activeProfiles` opts into `gpu-v1` (which requires `app-v1`). */
+/** Returns true iff `activeProfiles` opts into `app-v2`. */
+export function hasAppV2Profile(activeProfiles?: readonly string[]): boolean {
+  if (activeProfiles === undefined || activeProfiles.length === 0) return false;
+  for (let i = 0; i < activeProfiles.length; i++) {
+    const p = activeProfiles[i]!;
+    if (p === APP_V2_PROFILE_ID || p === "app-v2") return true;
+  }
+  return false;
+}
+
+/** Returns true iff `activeProfiles` opts into either `app-v1` or `app-v2`. */
+export function hasAnyAppProfile(activeProfiles?: readonly string[]): boolean {
+  return hasAppV1Profile(activeProfiles) || hasAppV2Profile(activeProfiles);
+}
+
+/** Validates and resolves parameterized `app-v2` multi-window and multi-audio caps fail-closed. */
+export function resolveAppV2Caps(caps?: {
+  readonly maxWindows?: number;
+  readonly maxAudioStreams?: number;
+}): ResolveAppV2CapsResult {
+  const maxWindows = caps?.maxWindows ?? APP_V2_CAP_LIMITS.DEFAULT_MAX_WINDOWS;
+  const maxAudioStreams = caps?.maxAudioStreams ?? APP_V2_CAP_LIMITS.DEFAULT_MAX_AUDIO_STREAMS;
+  if (
+    !Number.isSafeInteger(maxWindows) ||
+    maxWindows < APP_V2_CAP_LIMITS.MIN_WINDOWS ||
+    maxWindows > APP_V2_CAP_LIMITS.MAX_WINDOWS_CEILING
+  ) {
+    return {
+      ok: false,
+      code: "app-v2-invalid-caps",
+      message: `maxWindows must be an integer in [${String(APP_V2_CAP_LIMITS.MIN_WINDOWS)}, ${String(APP_V2_CAP_LIMITS.MAX_WINDOWS_CEILING)}] (got ${String(maxWindows)})`,
+    };
+  }
+  if (
+    !Number.isSafeInteger(maxAudioStreams) ||
+    maxAudioStreams < APP_V2_CAP_LIMITS.MIN_AUDIO_STREAMS ||
+    maxAudioStreams > APP_V2_CAP_LIMITS.MAX_AUDIO_STREAMS_CEILING
+  ) {
+    return {
+      ok: false,
+      code: "app-v2-invalid-caps",
+      message: `maxAudioStreams must be an integer in [${String(APP_V2_CAP_LIMITS.MIN_AUDIO_STREAMS)}, ${String(APP_V2_CAP_LIMITS.MAX_AUDIO_STREAMS_CEILING)}] (got ${String(maxAudioStreams)})`,
+    };
+  }
+  return { ok: true, caps: { maxWindows, maxAudioStreams } };
+}
+
+/** Returns true iff `activeProfiles` opts into `gpu-v1` (which requires `app-v1` or `app-v2`). */
 export function hasGpuV1Profile(activeProfiles?: readonly string[]): boolean {
   if (activeProfiles === undefined || activeProfiles.length === 0) return false;
   for (let i = 0; i < activeProfiles.length; i++) {
@@ -459,6 +530,42 @@ export function computeAppV1ExtensionDigest(): string {
 }
 
 /**
+ * Deterministic SHA-256 digest of the opt-in `host-abi-app-v2` extension profile parameterized
+ * by `(maxWindows, maxAudioStreams)`. Keeps `computeAppV1ExtensionDigest()` and
+ * `computeHostAbiSummaryDigest()` 100% bit-identical.
+ */
+export function computeAppV2ExtensionDigest(caps?: {
+  readonly maxWindows?: number;
+  readonly maxAudioStreams?: number;
+}): string {
+  const resolved = resolveAppV2Caps(caps);
+  if (!resolved.ok) {
+    throw new Error(resolved.message);
+  }
+  const payload = JSON.stringify({
+    profile: APP_V2_PROFILE_ID,
+    app_abi_version: 2,
+    max_windows: resolved.caps.maxWindows,
+    max_audio_streams: resolved.caps.maxAudioStreams,
+    cap_limits: APP_V2_CAP_LIMITS,
+    slot_start: APP_V1_SLOT_START,
+    slot_count: APP_V1_SLOT_COUNT,
+    layout: XPLAT_GUI_V1_LAYOUT,
+    app_info: HOST_APP_INFO_LAYOUT,
+    wire_sizes: HOST_APP_WIRE_SIZES,
+    win_flags: HOST_WIN_FLAGS,
+    present_flags: HOST_PRESENT_FLAGS,
+    mode_ops: HOST_WIN_MODE_OP,
+    input_kinds: HOST_INPUT_KIND,
+    audio_fmt: HOST_AUDIO_FMT,
+    timer_wait_flags: HOST_TIMER_WAIT_FLAGS,
+    timer_wake_reason: HOST_TIMER_WAKE_REASON,
+    slots: HOST_APP_V1_SLOTS,
+  });
+  return "sha256:" + createHash("sha256").update(payload).digest("hex");
+}
+
+/**
  * Canonical semantics revision digest for `app-v1` runtime contracts (vsync, input, audio, dialogs).
  * Precomputed constant (`sha256(JSON.stringify(semantics))`) to avoid top-level hashing on CLI import.
  */
@@ -466,21 +573,37 @@ export const APP_V1_SEMANTICS_REV: string =
   "sha256:3fa17fa21dd5659de25e13c9d621a558d52e2205eb1ed8c4f0fea426cf0123d7";
 
 /**
+ * Canonical semantics revision digest for `app-v2` multi-window and multi-audio runtime contracts.
+ * Precomputed constant (`sha256(JSON.stringify(semantics))`) to avoid top-level hashing on CLI import.
+ */
+export const APP_V2_SEMANTICS_REV: string =
+  "sha256:3d3d25fa3e014b13c38692ac3f88202e96e7782906cc35ed532de8f23490ff12";
+
+/**
  * Resolves `allowedHostSlots` against base `host-abi-v1` (`0..32`) plus any opted-in profiles.
- * Fails closed when an `app-v1` slot (`33..46`) is requested without opting into `app-v1`,
- * or when any unknown/reserved slot is named.
+ * Fails closed when an `app-v1`/`app-v2` slot (`33..46`) is requested without opting into an app
+ * profile, when `app-v1` and `app-v2` are combined, or when any unknown/reserved slot is named.
  */
 export function resolveHostSlotsWithProfiles(
   names: readonly string[],
   activeProfiles?: readonly string[],
 ): ResolvedHostSlotsResult {
   const allowAppV1 = hasAppV1Profile(activeProfiles);
+  const allowAppV2 = hasAppV2Profile(activeProfiles);
+  if (allowAppV1 && allowAppV2) {
+    return {
+      ok: false,
+      code: "host-slot-profile-conflict",
+      message: `conflicting app profiles: cannot combine '${APP_V1_PROFILE_ID}' and '${APP_V2_PROFILE_ID}'`,
+    };
+  }
+  const allowApp = allowAppV1 || allowAppV2;
   const allowGpuV1 = hasGpuV1Profile(activeProfiles);
-  if (allowGpuV1 && !allowAppV1) {
+  if (allowGpuV1 && !allowApp) {
     return {
       ok: false,
       code: "host-slot-profile-required",
-      message: `profile '${GPU_V1_PROFILE_ID}' requires prerequisite profile '${APP_V1_PROFILE_ID}'`,
+      message: `profile '${GPU_V1_PROFILE_ID}' requires prerequisite profile '${APP_V1_PROFILE_ID}' or '${APP_V2_PROFILE_ID}'`,
     };
   }
   const byName = new Map<string, HostSlotSpec>();
@@ -488,7 +611,7 @@ export function resolveHostSlotsWithProfiles(
     const s = HOST_ABI_SLOTS[i]!;
     byName.set(s.name, s);
   }
-  if (allowAppV1) {
+  if (allowApp) {
     for (let i = 0; i < HOST_APP_V1_SLOTS.length; i++) {
       const s = HOST_APP_V1_SLOTS[i]!;
       byName.set(s.name, s);
@@ -507,11 +630,11 @@ export function resolveHostSlotsWithProfiles(
     if (raw.length === 0) continue;
     const spec = byName.get(raw);
     if (spec === undefined) {
-      if (!allowAppV1 && APP_V1_SLOT_BY_NAME.has(raw)) {
+      if (!allowApp && APP_V1_SLOT_BY_NAME.has(raw)) {
         return {
           ok: false,
           code: "host-slot-profile-required",
-          message: `host slot '${raw}' requires opt-in profile '${APP_V1_PROFILE_ID}'`,
+          message: `host slot '${raw}' requires opt-in profile '${APP_V1_PROFILE_ID}' or '${APP_V2_PROFILE_ID}'`,
         };
       }
       if (!allowGpuV1 && GPU_V1_SLOT_BY_NAME.has(raw)) {
@@ -540,8 +663,9 @@ export function resolveHostSlotsWithProfiles(
   };
 }
 
-/** Active slot ceiling given opted-in profiles (`33` base v1, `47` `app-v1`, `51` `app-v1`+`gpu-v1`). */
+/** Active slot ceiling given opted-in profiles (`33` base v1, `47` `app-v1`/`app-v2`, `51` app+`gpu-v1`). */
 export function activeSlotCountForProfiles(activeProfiles?: readonly string[]): number {
-  if (hasAppV1Profile(activeProfiles) && hasGpuV1Profile(activeProfiles)) return GPU_V1_SLOT_END;
-  return hasAppV1Profile(activeProfiles) ? APP_V1_SLOT_END : HOST_ACTIVE_SLOT_COUNT;
+  const allowApp = hasAnyAppProfile(activeProfiles);
+  if (allowApp && hasGpuV1Profile(activeProfiles)) return GPU_V1_SLOT_END;
+  return allowApp ? APP_V1_SLOT_END : HOST_ACTIVE_SLOT_COUNT;
 }

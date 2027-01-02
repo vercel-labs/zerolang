@@ -261,10 +261,16 @@ export function computeVerifiedSubjectV2Digest(input: VerifiedSubjectV2Input): S
     if (profileMap.has(p.id)) {
       return { ok: false, code: "subject-v2-duplicate-profile", message: `duplicate profile '${p.id}'` };
     }
-    if (p.id === "host-abi-app-v1-draft" || p.id === "host-abi-app-v1" || p.id === "app-v1") {
+    if (
+      p.id === "host-abi-app-v1-draft" ||
+      p.id === "host-abi-app-v1" ||
+      p.id === "app-v1" ||
+      p.id === "host-abi-app-v2" ||
+      p.id === "app-v2"
+    ) {
       appAliases += 1;
       if (appAliases > 1) {
-        return { ok: false, code: "subject-v2-duplicate-profile", message: `conflicting app-v1 profile alias '${p.id}'` };
+        return { ok: false, code: "subject-v2-duplicate-profile", message: `conflicting app profile alias '${p.id}'` };
       }
     }
     if (p.id === "host-abi-gpu-v1-draft" || p.id === "host-abi-gpu-v1" || p.id === "gpu-v1") {
@@ -281,7 +287,7 @@ export function computeVerifiedSubjectV2Digest(input: VerifiedSubjectV2Input): S
     return {
       ok: false,
       code: "subject-v2-missing-profile-dep",
-      message: "gpu-v1 profile requires app-v1 profile",
+      message: "gpu-v1 profile requires app-v1 or app-v2 profile",
     };
   }
 

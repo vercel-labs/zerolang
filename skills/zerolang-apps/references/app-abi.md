@@ -12,7 +12,10 @@ All slots are invoked via direct relative `call` (`x86_64`, SysV args `rdi, rsi,
 | `+40` | 8 B | `scratch_ptr` (`64 KiB` RW scratch arena) |
 | `+48` | 8 B | `scratch_len` (`0x10000`) |
 | `+56` | 8 B | `reserved` (`0`) |
-| `+64..+127` | 64 B | `HostAppInfo` (readable under `app-v1`; `[128..)` refused by `--strict-reads`) |
+| `+64` | 4 B | `HostAppInfo.app_abi_version` (`1` for `app-v1`, `2` for `app-v2`) |
+| `+68` | 4 B | `HostAppInfo.max_windows` (`1` for `app-v1`, `1..16` for `app-v2`) |
+| `+72` | 4 B | `HostAppInfo.max_audio_streams` (`1` for `app-v1`, `1..16` for `app-v2`) |
+| `+76..+127` | 52 B | Remaining `HostAppInfo` (`max_fb_bytes`, `actual_rodata_bytes`, `core_code_bytes`, `gpu_mem_budget_bytes`; `[128..)` refused by `--strict-reads`) |
 
 ## `host-abi-app-v1` Slots (`33..46`)
 

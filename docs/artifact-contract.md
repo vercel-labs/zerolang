@@ -50,7 +50,7 @@ There is no parallel source tree, no per-module hex directory, and no build step
   every W^X, coverage, inline-data, trap-padding, and syscall-policy check still applies
   across all executable segments.
 - A native ELF project manifest (`project.json`) may declare an optional `allowed_syscalls`
-  array of unique canonical Linux syscall names for its target architecture (at most 256
+  array of unique canonical Linux syscall names for its target architecture (at most 128
   entries, refused as `project-invalid` on `wasm32-*` targets or on unknown or duplicate
   names). When omitted, authored ranges may not issue `syscall` or `svc #0`. When present,
   `verify-elf` still scans every executable byte literally for `0f 05`, `0f 34`, `svc`,
@@ -1607,12 +1607,29 @@ refused as `cov-empty-target`.
     parameter with alignment `>= state_align` (`8 | 16`) and constant `span_bytes` `>= state_bytes`
     (`16..65536`, multiple of `state_align`), `state_version` must lie in `1..65535`,
     `memory.side_effect_class` cannot be `"pure"`, and `termination.kind` cannot be `"os_blocking"`.
-- Audited OS host runtime templates for opt-in `host-abi-app-v1` (slots `33..46`) and opt-in
-  `host-abi-gpu-v1` (slots `47..50`):
+- Audited OS host runtime templates for opt-in `host-abi-app-v1` (slots `33..46`), opt-in
+  `host-abi-app-v2` (parameterized multi-window and multi-audio caps keeping all `app-v1` wire
+  offsets and slots `33..46` unchanged), and opt-in `host-abi-gpu-v1` (slots `47..50`):
   - Native templates live in `native/app-template-linux.c` (`linux-x86_64`, ELF64),
     `native/app-template-win32.c` (`win32-x86_64`, PE32+), and `native/app-template-macos.m`
     (`darwin-aarch64`, Mach-O 64-bit), sharing the atomic `ZLGPU1` validator and deterministic
     built-in renderer in `native/zl-gpu-v1.h`.
+  - Opt-in `host-abi-app-v2` (`"host-abi-app-v2"` / `"app-v2"`) keeps base `host-abi-v1` and
+    `host-abi-app-v1` digests bit-identical and preserves all `xplat-gui-v1`, `HostAppInfo`
+    (`+64..+127`), and slot `33..46` wire offsets unchanged. It parameterizes concurrent window
+    (`maxWindows`, `1..16`, default `4`) and concurrent audio stream (`maxAudioStreams`, `1..16`,
+    default `4`) caps via `resolveAppV2Caps` (`app-v2-invalid-caps` on out-of-range values;
+    `app-v2-profile-required` when caps are passed without `app-v2`; `host-slot-profile-conflict`
+    and `subject-v2-duplicate-profile` when `app-v1` and `app-v2` are combined).
+  - Inside the 72-byte `ZLAPPV1` header (`src/xplat/app-payload.ts`), `app-v2` sets flag bit 3
+    (`APP_PAYLOAD_FLAGS.APP_V2 = 1 << 3`) and packs `maxWindows` (`bits 0..7`) and
+    `maxAudioStreams` (`bits 8..15`) into header offset `+36` (`bits 16..31` must be zero;
+    `app-v1` payloads keep bit 3 clear and offset `+36` strictly zero). Host runtimes and
+    Headless Replay v2 populate `HostAppInfo` with `app_abi_version = 2` (`+64`),
+    `max_windows` (`+68`), and `max_audio_streams` (`+72`), and return `-EMFILE` once concurrent
+    open windows or audio streams reach their configured cap.
+  - `zero xplat-app-pack`, `zero xplat-app-verify-image`, and `zero xplat-app-run` accept
+    `--app-v2`, `--max-windows <n>`, and `--max-audio-streams <n>`.
   - Guest program bytes (`core_code`, `core_rodata`, and placed catalog routines) remain
     100% zero generated code, verified by SHA-256 inside the 72-byte-header `ZLAPPV1` payload
     (`src/xplat/app-payload.ts`) before the host template maps code pages `PROT_READ|PROT_EXEC`.
@@ -1704,35 +1721,6 @@ refused as `cov-empty-target`.
     excluded from `+atomic` ordering claims and all four excluded from constant-time). Unlocked
     `xadd`/`cmpxchg`, `lock adc/sbb/bts/btr/btc`, AArch64 `dfb`, and raw atomics/barriers in
     single-threaded `xplat` portable v1 cores (`core-atomic-forbidden`) stay fail-closed.
-  - Opt-in x86-64 hardware crypto features (`+aes`, `+pclmul`, `+sha`):
-    - Legacy SSE AES-NI (`aesenc`, `aesenclast`, `aesdec`, `aesdeclast`, `aesimc`,
-      `aeskeygenassist`), PCLMULQDQ (`pclmulqdq`), and SHA-NI (`sha1rnds4`, `sha1nexte`,
-      `sha1msg1`, `sha1msg2`, `sha256rnds2` with implicit `xmm0` read, `sha256msg1`,
-      `sha256msg2`) are admitted from `zerolang-simd-v1` with the matching orthogonal feature
-      (`+aes`, `+pclmul`, or `+sha`), enforce 16-byte alignment on memory operands, and require
-      their respective CPUID bits (`aes`, `pclmulqdq`, `sha`).
-    - VEX-128 hardware crypto (`vaesenc`, `vaesenclast`, `vaesdec`, `vaesdeclast`, `vaesimc`,
-      `vaeskeygenassist` under `+aes`; `vpclmulqdq` under `+pclmul`) is admitted from
-      `zerolang-avx2-v1` (`requiredCpuLevel: "x86-64-v3"`, gated on `aes`/`pclmulqdq`; 256-bit
-      VEX forms remain refused so CPUs without `VAES`/`VPCLMULQDQ` stay fail-closed).
-    - All 21 forms lift in the `havoc` tier (`proveExact: false`), are DOITM v2 constant-time
-      eligible (`ctEligible: true`), and remain disallowed in portable `xplat` cores
-      (`core-cpu-feature-disallowed`).
-  - Opt-in AArch64 hardware CRC32 and Cryptographic profile features (`+crc32`, `+aes`, `+pmull`,
-    `+sha1`, `+sha256`):
-    - `+crc32` admits pure scalar GPR `crc32{b,h,w,x}` and `crc32c{b,h,w,x}` (`opClass: "crc32"`,
-      form keys `base:crc32*:reg`) from `zerolang-leaf-arm64-v1+crc32` upward, gated on
-      `hwcap_crc32`.
-    - `+aes` (`aese`/`aesd`/`aesmc`/`aesimc`, gated on `hwcap_aes`), `+pmull` (64x64->128
-      `pmull`/`pmull2`, gated on `hwcap_pmull`), `+sha1` (`sha1c`/`sha1p`/`sha1m`/`sha1h`/
-      `sha1su0`/`sha1su1`, gated on `hwcap_sha1`), and `+sha256` (`sha256h`/`sha256h2`/
-      `sha256su0`/`sha256su1`, gated on `hwcap_sha2`) use `opClass: "neon_crypto"` (`neon:*:reg`)
-      and require a NEON-capable base profile (`zerolang-neon-arm64-v1` upward), enforcing
-      callee-saved SIMD (`v8`..`v15`) preservation and keeping frozen base profiles unchanged.
-    - All five extensions are dual-decoded across `decode-arm64.ts`, `oracle-arm64.ts`, and
-      `llvm-mc`, backed by specification-grade Arm ASL (`arm-asl-a64-2025-12`) provenance rows in
-      `src/verify/isa-reference.ts`, and verified in lockstep across both the main verifier and
-      the IR verifier (`proveExact: false`, `ctEligible: true`).
 - Tiered foreign ELF64 inspection (`zero inspect-elf`, schema `zerolang-inspect-elf-v1`):
   - `zero inspect-elf --elf <path> [--target <id>] [--match <substring>] [--symbol <name> [--symbol-va <va>]] [--abi <id>] [--profile <id>] [--caller-stack-bytes <n>] [--max-leaf-bytes <n>] [--max-symbols <n>] [--no-leaf-audit] [--require-hardening] [--compact | --no-compact]`
     produces a bounded, read-only, four-tier inspection report for static or dynamically linked
