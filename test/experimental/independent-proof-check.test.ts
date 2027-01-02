@@ -503,6 +503,51 @@ test("Alethe proof audit, proof-to-VC binding, and model parser fail closed on t
   assert.equal(bindForged.ok, false);
   if (!bindForged.ok) assert.equal(bindForged.code, "binding-assume-mismatch");
 
+  // 3b. Security regression: nested `let` and `:named @p_N` alias bombs MUST fail closed promptly
+  //     via expanded-size budget charging (`binding-budget`) instead of growing exponentially.
+  // Build nested `(let ((v0 (= a #x00))) (let ((v1 (and v0 v0))) ... v31))`
+  let letBomb = "v31";
+  for (let d = 31; d >= 0; d--) {
+    const rhs = d === 0 ? "(= a #x00)" : `(and v${String(d - 1)} v${String(d - 1)})`;
+    letBomb = `(let ((v${String(d)} ${rhs})) ${letBomb})`;
+  }
+  const vcLetBomb = `(set-logic QF_BV)\n(declare-const a (_ BitVec 8))\n(assert ${letBomb})\n(check-sat)\n`;
+  const tLetVc = Date.now();
+  const resLetVc = verifyAletheProofBinding(vcLetBomb, "(\n(assume a0 false)\n(step t0 (cl) :rule false)\n)\n");
+  assert.equal(resLetVc.ok, false);
+  if (!resLetVc.ok) assert.equal(resLetVc.code, "binding-budget");
+  assert.ok(Date.now() - tLetVc < 1000, "nested let bomb in VC must abort promptly");
+
+  // Nested `:named @p_N` alias chain inside Alethe proof steps (`2^32` expanded size).
+  const namedSteps: string[] = [
+    "(",
+    "(assume a0 (= a #b00000000))",
+    "(step t0 (cl (! (= a #b00000000) :named @p_0)) :rule refl)",
+  ];
+  for (let d = 1; d <= 31; d++) {
+    const prev = `@p_${String(d - 1)}`;
+    namedSteps.push(`(step t${String(d)} (cl (! (and ${prev} ${prev}) :named @p_${String(d)})) :rule refl)`);
+  }
+  namedSteps.push("(step t32 (cl) :rule false)", ")");
+  const tNamed = Date.now();
+  const resNamed = verifyAletheProofBinding(
+    "(set-logic QF_BV)\n(declare-const a (_ BitVec 8))\n(assert (= a #x00))\n(check-sat)\n",
+    namedSteps.join("\n"),
+  );
+  assert.equal(resNamed.ok, false);
+  if (!resNamed.ok) assert.equal(resNamed.code, "binding-budget");
+  assert.ok(Date.now() - tNamed < 1000, "nested :named alias bomb in Alethe proof must abort promptly");
+
+  // Nested `let` alias bomb inside an Alethe `(assume ...)` formula.
+  const tLetPrf = Date.now();
+  const resLetPrf = verifyAletheProofBinding(
+    "(set-logic QF_BV)\n(declare-const a (_ BitVec 8))\n(assert (= a #x00))\n(check-sat)\n",
+    `(\n(assume a0 ${letBomb})\n(step t0 (cl) :rule false)\n)\n`,
+  );
+  assert.equal(resLetPrf.ok, false);
+  if (!resLetPrf.ok) assert.equal(resLetPrf.code, "binding-budget");
+  assert.ok(Date.now() - tLetPrf < 1000, "nested let bomb in Alethe assume must abort promptly");
+
   // 4. Model parser accepts valid cvc5 models and fails closed on missing, empty, or error models.
   const okModel = parseCvc5ModelOutput("sat\n(\n(define-fun x () (_ BitVec 8) #b00000100)\n)\n", true);
   assert.equal(okModel.ok, true);

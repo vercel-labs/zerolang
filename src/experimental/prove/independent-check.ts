@@ -793,45 +793,112 @@ export function inspectAletheProof(proofText: string): AletheProofAudit {
 
 const MAX_NORMALIZE_DEPTH = 256;
 const MAX_NORMALIZE_NODES = 65_536;
+const MAX_NORMALIZE_CHARS = 1_048_576;
+const MAX_NAMED_TERMS_TOTAL_CHARS = 4 * 1024 * 1024;
+const MAX_NAMED_TERMS_COUNT = 65_536;
+
+type NormalizeBudget = {
+  remainingNodes: number;
+  remainingChars: number;
+  exceeded: boolean;
+};
+
+type NamedTermsState = {
+  terms: Map<string, string>;
+  totalChars: number;
+};
+
+function createNormalizeBudget(): NormalizeBudget {
+  return {
+    remainingNodes: MAX_NORMALIZE_NODES,
+    remainingChars: MAX_NORMALIZE_CHARS,
+    exceeded: false,
+  };
+}
+
+function chargeNormalizeChars(budget: NormalizeBudget, count: number): boolean {
+  if (budget.exceeded) return false;
+  if (count < 0 || count > budget.remainingChars) {
+    budget.remainingChars = 0;
+    budget.exceeded = true;
+    return false;
+  }
+  budget.remainingChars -= count;
+  return true;
+}
+
+function formatReductionSExprBounded(expr: SExpr, budget: NormalizeBudget, depth: number): string {
+  if (budget.exceeded || depth > MAX_NORMALIZE_DEPTH || budget.remainingNodes <= 0) {
+    budget.exceeded = true;
+    return "";
+  }
+  budget.remainingNodes -= 1;
+  if (expr.kind === "atom") {
+    if (!chargeNormalizeChars(budget, expr.text.length)) return "";
+    return expr.text;
+  }
+  if (expr.items.length === 0) {
+    if (!chargeNormalizeChars(budget, 2)) return "";
+    return "()";
+  }
+  const sepChars = 2 + (expr.items.length > 1 ? expr.items.length - 1 : 0);
+  if (!chargeNormalizeChars(budget, sepChars)) return "";
+  const parts: string[] = [];
+  for (let i = 0; i < expr.items.length; i++) {
+    const child = expr.items[i];
+    if (child === undefined) continue;
+    parts.push(formatReductionSExprBounded(child, budget, depth + 1));
+    if (budget.exceeded) return "";
+  }
+  return "(" + parts.join(" ") + ")";
+}
 
 function normalizeAletheToString(
   expr: SExpr,
-  namedTerms: Map<string, string> | null,
+  namedState: NamedTermsState | null,
   letEnv: ReadonlyMap<string, string>,
   expandLets: boolean,
-  budget: { remaining: number; exceeded: boolean },
+  budget: NormalizeBudget,
   depth: number,
 ): string {
-  if (budget.exceeded || depth > MAX_NORMALIZE_DEPTH) {
+  if (budget.exceeded || depth > MAX_NORMALIZE_DEPTH || budget.remainingNodes <= 0) {
     budget.exceeded = true;
     return "";
   }
-  budget.remaining -= 1;
-  if (budget.remaining < 0) {
-    budget.exceeded = true;
-    return "";
-  }
+  budget.remainingNodes -= 1;
   if (expr.kind === "atom") {
     const letVal = letEnv.get(expr.text);
     if (letVal !== undefined) {
+      if (!chargeNormalizeChars(budget, letVal.length)) return "";
       return letVal;
     }
-    if (namedTerms !== null && expr.text.startsWith("@")) {
-      const def = namedTerms.get(expr.text);
+    if (namedState !== null && expr.text.startsWith("@")) {
+      const def = namedState.terms.get(expr.text);
       if (def !== undefined) {
+        if (!chargeNormalizeChars(budget, def.length)) return "";
         return def;
       }
     }
     if (expr.text.startsWith("#x")) {
       const bin = hexLiteralToBin(expr.text);
-      if (bin !== null) return bin;
+      if (bin !== null) {
+        if (!chargeNormalizeChars(budget, bin.length)) return "";
+        return bin;
+      }
     }
+    if (!chargeNormalizeChars(budget, expr.text.length)) return "";
     return expr.text;
   }
 
-  if (expr.items.length === 0) return "()";
+  if (expr.items.length === 0) {
+    if (!chargeNormalizeChars(budget, 2)) return "";
+    return "()";
+  }
   const head = expr.items[0];
-  if (head === undefined) return "()";
+  if (head === undefined) {
+    if (!chargeNormalizeChars(budget, 2)) return "";
+    return "()";
+  }
 
   // Normalize `(_ bv<N> <W>)` to canonical `#b...`.
   if (head.kind === "atom" && head.text === "_" && expr.items.length === 3) {
@@ -846,21 +913,39 @@ function normalizeAletheToString(
       /^[1-9][0-9]*$/.test(wAtom.text)
     ) {
       const bin = decimalToBinLiteral(bvAtom.text.slice(2), Number(wAtom.text));
-      if (bin !== null) return bin;
+      if (bin !== null) {
+        if (!chargeNormalizeChars(budget, bin.length)) return "";
+        return bin;
+      }
     }
   }
 
-  // Strip `(! <term> :named @p_N ...)` annotations and record `@p_N` DAG terms.
+  // Strip `(! <term> :named @p_N ...)` annotations and record `@p_N` DAG terms under cumulative size cap.
   if (head.kind === "atom" && head.text === "!" && expr.items.length >= 2) {
     const innerArg = expr.items[1];
-    if (innerArg === undefined) return "()";
-    const inner = normalizeAletheToString(innerArg, namedTerms, letEnv, expandLets, budget, depth + 1);
-    if (namedTerms !== null) {
+    if (innerArg === undefined) {
+      if (!chargeNormalizeChars(budget, 2)) return "";
+      return "()";
+    }
+    const inner = normalizeAletheToString(innerArg, namedState, letEnv, expandLets, budget, depth + 1);
+    if (budget.exceeded) return "";
+    if (namedState !== null) {
       for (let j = 2; j + 1 < expr.items.length; j += 2) {
         const k = expr.items[j];
         const v = expr.items[j + 1];
         if (k !== undefined && v !== undefined && k.kind === "atom" && k.text === ":named" && v.kind === "atom") {
-          namedTerms.set(v.text, inner);
+          const prev = namedState.terms.get(v.text);
+          const prevLen = prev !== undefined ? prev.length : 0;
+          const nextTotal = namedState.totalChars - prevLen + inner.length;
+          if (
+            (prev === undefined && namedState.terms.size >= MAX_NAMED_TERMS_COUNT) ||
+            nextTotal > MAX_NAMED_TERMS_TOTAL_CHARS
+          ) {
+            budget.exceeded = true;
+            return "";
+          }
+          namedState.terms.set(v.text, inner);
+          namedState.totalChars = nextTotal;
         }
       }
     }
@@ -879,12 +964,13 @@ function normalizeAletheToString(
           const bName = b.items[0];
           const bVal = b.items[1];
           if (bName !== undefined && bVal !== undefined && bName.kind === "atom") {
-            const val = normalizeAletheToString(bVal, namedTerms, letEnv, expandLets, budget, depth + 1);
+            const val = normalizeAletheToString(bVal, namedState, letEnv, expandLets, budget, depth + 1);
+            if (budget.exceeded) return "";
             nextEnv.set(bName.text, val);
           }
         }
       }
-      return normalizeAletheToString(bodyArg, namedTerms, nextEnv, expandLets, budget, depth + 1);
+      return normalizeAletheToString(bodyArg, namedState, nextEnv, expandLets, budget, depth + 1);
     }
   }
 
@@ -907,16 +993,22 @@ function normalizeAletheToString(
           }
         }
       }
-      const normBody = normalizeAletheToString(bodyArg, namedTerms, nextEnv, expandLets, budget, depth + 1);
-      return `(${head.text} ${formatReductionSExpr(bindList)} ${normBody})`;
+      const bindStr = formatReductionSExprBounded(bindList, budget, depth + 1);
+      if (budget.exceeded) return "";
+      const normBody = normalizeAletheToString(bodyArg, namedState, nextEnv, expandLets, budget, depth + 1);
+      if (budget.exceeded) return "";
+      if (!chargeNormalizeChars(budget, head.text.length + 4)) return "";
+      return `(${head.text} ${bindStr} ${normBody})`;
     }
   }
 
+  const sepChars = 2 + (expr.items.length > 1 ? expr.items.length - 1 : 0);
+  if (!chargeNormalizeChars(budget, sepChars)) return "";
   const outItems: string[] = [];
   for (let i = 0; i < expr.items.length; i++) {
     const child = expr.items[i];
     if (child === undefined) continue;
-    outItems.push(normalizeAletheToString(child, namedTerms, letEnv, expandLets, budget, depth + 1));
+    outItems.push(normalizeAletheToString(child, namedState, letEnv, expandLets, budget, depth + 1));
     if (budget.exceeded) return "";
   }
   return "(" + outItems.join(" ") + ")";
@@ -929,7 +1021,8 @@ function normalizeAletheToString(
  *  - Every `(anchor ...)` subproof is balanced and closed.
  *  - A top-level empty clause `(cl)` is derived.
  *
- * Fails closed on any unverified assumption, malformed proof, unclosed anchor, or missing `(cl)`.
+ * Fails closed on any unverified assumption, malformed proof, unclosed anchor, missing `(cl)`,
+ * or expanded-size normalization budget overflow (preventing exponential `let`/`:named` blowup).
  */
 export function verifyAletheProofBinding(vcSmt2: string, proofText: string): AletheProofBindingResult {
   const vcParsed = parseSmtScript(vcSmt2);
@@ -954,18 +1047,19 @@ export function verifyAletheProofBinding(vcSmt2: string, proofText: string): Ale
     if (head === "assert" && cmd.items.length === 2) {
       const assertBody = cmd.items[1];
       if (assertBody === undefined) continue;
-      const bRaw = { remaining: MAX_NORMALIZE_NODES, exceeded: false };
+      const bRaw = createNormalizeBudget();
       const rawNorm = normalizeAletheToString(assertBody, null, emptyEnv, false, bRaw, 0);
       if (bRaw.exceeded) {
         return { ok: false, code: "binding-budget", message: "VC assertion exceeded normalization budget" };
       }
       vcAllowedAssumes.add(rawNorm);
 
-      const bExp = { remaining: MAX_NORMALIZE_NODES, exceeded: false };
+      const bExp = createNormalizeBudget();
       const expNorm = normalizeAletheToString(assertBody, null, emptyEnv, true, bExp, 0);
-      if (!bExp.exceeded) {
-        vcAllowedAssumes.add(expNorm);
+      if (bExp.exceeded) {
+        return { ok: false, code: "binding-budget", message: "VC assertion let-expansion exceeded normalization budget" };
       }
+      vcAllowedAssumes.add(expNorm);
     } else if (
       head === "define-fun" &&
       cmd.items.length === 5 &&
@@ -976,13 +1070,14 @@ export function verifyAletheProofBinding(vcSmt2: string, proofText: string): Ale
       const params = cmd.items[2]!;
       const defBody = cmd.items[4];
       if (defBody === undefined) continue;
-      const bBody = { remaining: MAX_NORMALIZE_NODES, exceeded: false };
+      const bBody = createNormalizeBudget();
+      const paramsStr = params.items.length === 0 ? "" : formatReductionSExprBounded(params, bBody, 0);
       const bodyNorm = normalizeAletheToString(defBody, null, emptyEnv, true, bBody, 0);
-      if (!bBody.exceeded) {
-        const rhs =
-          params.items.length === 0 ? bodyNorm : `(lambda ${formatReductionSExpr(params)} ${bodyNorm})`;
-        vcAllowedAssumes.add(`(= ${fnName.text} ${rhs})`);
+      if (bBody.exceeded) {
+        return { ok: false, code: "binding-budget", message: "VC define-fun body exceeded normalization budget" };
       }
+      const rhs = params.items.length === 0 ? bodyNorm : `(lambda ${paramsStr} ${bodyNorm})`;
+      vcAllowedAssumes.add(`(= ${fnName.text} ${rhs})`);
     }
   }
 
@@ -990,7 +1085,7 @@ export function verifyAletheProofBinding(vcSmt2: string, proofText: string): Ale
     return { ok: false, code: "binding-vc-empty", message: "original VC has no assertions to bind" };
   }
 
-  const namedTerms = new Map<string, string>();
+  const namedState: NamedTermsState = { terms: new Map<string, string>(), totalChars: 0 };
   const anchorStack: string[] = [];
   let topLevelAssumes = 0;
   let matchedAssumes = 0;
@@ -1026,8 +1121,8 @@ export function verifyAletheProofBinding(vcSmt2: string, proofText: string): Ale
       if (assumeBody === undefined) {
         return { ok: false, code: "binding-proof-malformed", message: "malformed assume body in Alethe proof" };
       }
-      const b = { remaining: MAX_NORMALIZE_NODES, exceeded: false };
-      const key = normalizeAletheToString(assumeBody, namedTerms, emptyEnv, true, b, 0);
+      const b = createNormalizeBudget();
+      const key = normalizeAletheToString(assumeBody, namedState, emptyEnv, true, b, 0);
       if (b.exceeded) {
         return { ok: false, code: "binding-budget", message: "Alethe assume formula exceeded normalization budget" };
       }
@@ -1062,8 +1157,11 @@ export function verifyAletheProofBinding(vcSmt2: string, proofText: string): Ale
         derivesEmptyClause = true;
       }
       // Record any `:named @p_N` subterms introduced inside steps so later steps/assumes resolve them.
-      const b = { remaining: MAX_NORMALIZE_NODES, exceeded: false };
-      normalizeAletheToString(clause, namedTerms, emptyEnv, false, b, 0);
+      const b = createNormalizeBudget();
+      normalizeAletheToString(clause, namedState, emptyEnv, false, b, 0);
+      if (b.exceeded) {
+        return { ok: false, code: "binding-budget", message: "Alethe step clause exceeded normalization budget" };
+      }
       continue;
     }
     return { ok: false, code: "binding-proof-malformed", message: `unexpected Alethe form '${head}'` };
