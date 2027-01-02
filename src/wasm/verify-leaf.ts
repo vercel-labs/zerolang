@@ -5338,11 +5338,18 @@ function verifyFunctionBody(
         const maxPrev = guard.maxPages - guard.deltaLo;
         if (guard.prevMinPages >= 0 && maxPrev >= guard.prevMinPages) {
           const prevVal = targetLocals[guard.srcLocal]!;
-          const refined =
+          const baseRefined =
             guard.width === 64
-              ? makeInt64(guard.prevMinPages, maxPrev, prevVal.localIdx, prevVal.localVersion)
-              : makeInt(guard.prevMinPages, maxPrev, prevVal.localIdx, prevVal.localVersion);
-          if (prevVal.growMeta !== undefined) refined.growMeta = prevVal.growMeta;
+              ? makeInt64(guard.prevMinPages, maxPrev)
+              : makeInt(guard.prevMinPages, maxPrev);
+          const refined: AbsVal = {
+            ...baseRefined,
+            maxMinusLen: null,
+            localIdx: prevVal.localIdx,
+            localOffset: 0,
+            localVersion: prevVal.localVersion,
+            ...(prevVal.growMeta !== undefined ? { growMeta: prevVal.growMeta } : {}),
+          };
           targetLocals[guard.srcLocal] = refined;
         }
       }

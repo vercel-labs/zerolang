@@ -1339,3 +1339,91 @@ test("start function exposed through a funcref global or declarative elem is not
   const rOk = verifyWasmModuleLeaf(unrelatedGlobalOk, { profile: WASM32_SIMD_PROFILE });
   assert.equal(rOk.ok, true, `${rOk.code}: ${rOk.message}`);
 });
+
+// ============================================================================
+// 8. Regression: Growth-Success Refinement Must Not Fabricate `maxMinusLen`
+// ============================================================================
+
+test("memory.grow prev != -1 refinement keeps maxMinusLen null so local index 0 never gains entry-buffer bounds", () => {
+  // Exploit 1 (wasm32): entry ABI (ptr: i32, len: i32) -> i32.
+  // Saves ptr into local 2, stores memory.grow(1) into local 0 (localIdx === 0), checks local 0 != -1,
+  // then executes `memory.fill(saved_ptr, 0, local 0)` — which writes 1+ bytes even when len === 0!
+  const exploitFill32 = buildModule([
+    section(1, vec([funcType([I32, I32], [I32])])),
+    section(3, [...uleb(1), 0]),
+    section(5, vec([[0x01, 1, 4]])),
+    section(7, vec([expItem("entry", 0x00, 0)])),
+    section(
+      10,
+      vec([
+        codeBody([[1, I32]], [
+          0x20, 0x00, 0x21, 0x02, // local.set 2 = ptr
+          ...i32Const(1), 0x40, 0x00, 0x22, 0x00, // local.tee 0 = memory.grow(1)
+          ...i32Const(-1), 0x46,
+          0x04, 0x40, ...i32Const(0), 0x0f, 0x0b, // if (prev == -1) return 0
+          // memory.fill(dst = saved_ptr, val = 0, n = local 0) -> OOB when len === 0!
+          0x20, 0x02, ...i32Const(0), 0x20, 0x00, 0xfc, 0x0b, 0x00,
+          ...i32Const(1),
+        ]),
+      ]),
+    ),
+  ]);
+  assert.equal(wasmGlobal.validate(new Uint8Array(exploitFill32)), true);
+  assert.equal(
+    verifyWasmModuleLeaf(exploitFill32, { profile: WASM32_BROWSER_PROFILE, allowBoundedMemoryGrow: true }).code,
+    "memory-out-of-bounds",
+  );
+
+  // Exploit 2 (wasm32): arithmetic `saved_ptr + (local 0 - 1)` followed by `i32.load8_u` MUST fail closed!
+  const exploitPtrLoad32 = buildModule([
+    section(1, vec([funcType([I32, I32], [I32])])),
+    section(3, [...uleb(1), 0]),
+    section(5, vec([[0x01, 1, 4]])),
+    section(7, vec([expItem("entry", 0x00, 0)])),
+    section(
+      10,
+      vec([
+        codeBody([[1, I32]], [
+          0x20, 0x00, 0x21, 0x02, // local.set 2 = ptr
+          ...i32Const(1), 0x40, 0x00, 0x22, 0x00, // local.tee 0 = memory.grow(1)
+          ...i32Const(-1), 0x46,
+          0x04, 0x40, ...i32Const(0), 0x0f, 0x0b,
+          // saved_ptr + (local 0 - 1) -> must NOT inherit maxMinusLen = -1!
+          0x20, 0x02, 0x20, 0x00, ...i32Const(1), 0x6b, 0x6a,
+          0x2d, 0x00, 0x00,
+        ]),
+      ]),
+    ),
+  ]);
+  assert.equal(wasmGlobal.validate(new Uint8Array(exploitPtrLoad32)), true);
+  assert.equal(
+    verifyWasmModuleLeaf(exploitPtrLoad32, { profile: WASM32_BROWSER_PROFILE, allowBoundedMemoryGrow: true }).code,
+    "memory-out-of-bounds",
+  );
+
+  // Exploit 3 (wasm64): same bug with `makeInt64` on entry ABI (ptr: i64, len: i64) -> i64!
+  const exploitFill64 = buildModule([
+    section(1, vec([funcType([I64, I64], [I64])])),
+    section(3, [...uleb(1), 0]),
+    section(5, vec([[0x05, 1, 4]])),
+    section(7, vec([expItem("entry", 0x00, 0)])),
+    section(
+      10,
+      vec([
+        codeBody([[1, I64]], [
+          0x20, 0x00, 0x21, 0x02, // local.set 2 = ptr
+          ...i64ConstSmall(1), 0x40, 0x00, 0x22, 0x00, // local.tee 0 = memory.grow(1)
+          ...i64ConstParts(0xffffffff, 0xffffffff), 0x51, // i64.eq -1
+          0x04, 0x40, ...i64ConstSmall(0), 0x0f, 0x0b,
+          // memory.fill(dst = saved_ptr, val = 0, n = local 0) -> OOB when len === 0!
+          0x20, 0x02, ...i32Const(0), 0x20, 0x00, 0xfc, 0x0b, 0x00,
+          ...i64ConstSmall(1),
+        ]),
+      ]),
+    ),
+  ]);
+  assert.equal(
+    verifyWasmModuleLeaf(exploitFill64, { profile: WASM64_BROWSER_PROFILE, allowBoundedMemoryGrow: true }).code,
+    "memory-out-of-bounds",
+  );
+});
