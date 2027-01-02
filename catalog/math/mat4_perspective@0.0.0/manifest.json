@@ -281,11 +281,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:710bde781467b1a9d38051863cd7f7de0d497bba3c6e6309da86447a9294c190",
+        "arm64/spec.json": "sha256:7f66d520ec31ddaecf03eeeefed82adccdfbf7f1c08a8d79cadbef08311b9454",
         "intent.md": "sha256:ce97f3af9aa2a91d4d4b6414ec1ffb8fae939b103b80fd027f5fc96a520068ee",
         "tests/public.json": "sha256:7cd659dae02aaa277b7a5189156ca63e2b8648b6b4f510f9d8cffae4a6318cdf"
       },
-      "bundle_digest": "sha256:06d6af5389c384d41138fcf9f2b96bf16266e5eac363fcfb950dc9d84da5335f",
-      "tests_digest": "sha256:d9850cad76c73138acf9b274bdb5f6e92c513d4f061f438ea091ebfef957a889"
+      "bundle_digest": "sha256:6c529f4d504cd24947d56c9a9468d7b41e05462a09cda521924fe353bc3cb594",
+      "tests_digest": "sha256:d9850cad76c73138acf9b274bdb5f6e92c513d4f061f438ea091ebfef957a889",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): dst_out==dst and bit-exact 512-bit IEEE-754 f32 4x4 perspective projection matrix witness via load_u64 (0 loops)."
     },
     "wasm32": {
       "id": "math-wasm/mat4_perspective",

@@ -281,11 +281,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:d628b0e562a06f8e3cb9b6b732abe5f8cefabd2d6e539d68ebd78bda2de70c6d",
+        "arm64/spec.json": "sha256:21edb67d5dd94c2a8110300f2faee6c951e5d47d929297617eae2b327cfee145",
         "intent.md": "sha256:7218c6dbc8f850b717ed42b4872eb831751f0a6078de8d4b3f5d202fd3ab05a0",
         "tests/public.json": "sha256:b449b6a04c39576f95140fba2eb9cdef49392558bd13731d0906de757e25478d"
       },
-      "bundle_digest": "sha256:c69767353a0c7670e920e0ca44d595c8f33406668bdbff4bf353c9f4d1ce0d46",
-      "tests_digest": "sha256:19d3a3095b0d67421064de77a69c5853308512e3d9638fa02b8a216511cf8119"
+      "bundle_digest": "sha256:741ab1c20385ea51d239c640b7b3ac6ed8ec43819eb4181c189f9284a6c0c081",
+      "tests_digest": "sha256:19d3a3095b0d67421064de77a69c5853308512e3d9638fa02b8a216511cf8119",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): dst_out==dst and bit-exact 512-bit 4x4 orthographic projection matrix witnesses via load_u64/load_u8 (0 loops)."
     },
     "wasm32": {
       "id": "math-wasm/mat4_ortho",
