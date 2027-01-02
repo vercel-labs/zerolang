@@ -1143,3 +1143,270 @@ export function trySealProofReceipt(payload: ProofSealPayload): string | null {
   if (keyRes.ok === false) return null;
   return computeProofReceiptSeal(payload, keyRes.key);
 }
+
+export type StandaloneRodataInput = {
+  readonly bytes: readonly number[] | Uint8Array | null;
+  readonly rodataVa: number | null;
+  readonly codeVa: number | null;
+};
+
+export type ImageRoRegion = {
+  readonly va: number;
+  readonly bytes: Uint8Array;
+};
+
+export type ReceiptRodataCheckInput = {
+  readonly codeVa: number | null;
+  readonly rodataVa: number | null;
+  readonly rodataBytes: number | null;
+  readonly rodataSha256: string | null;
+  readonly codeSliceLength: number;
+  readonly callerStandalone?: StandaloneRodataInput | null;
+  readonly imageRoRegions?: readonly ImageRoRegion[] | null;
+  readonly imageCodeVa?: number | null;
+  readonly contractRodata?: { readonly sha256: string | null; readonly bytes: number | null } | null;
+};
+
+export type ReceiptRodataCheckResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly code:
+        | "verify-receipt-rodata-invalid"
+        | "verify-receipt-missing-rodata"
+        | "verify-receipt-rodata-mismatch"
+        | "verify-receipt-rodata-code-overlap";
+      readonly message: string;
+    };
+
+function sha256BytesPrefixed(bytes: readonly number[] | Uint8Array): string {
+  const view = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
+  return "sha256:" + createHash("sha256").update(view).digest("hex");
+}
+
+function readU16Le(buf: Uint8Array, off: number): number {
+  return (buf[off] as number) | ((buf[off + 1] as number) << 8);
+}
+
+function readU32Le(buf: Uint8Array, off: number): number {
+  return (
+    ((buf[off] as number) |
+      ((buf[off + 1] as number) << 8) |
+      ((buf[off + 2] as number) << 16) |
+      ((buf[off + 3] as number) << 24)) >>>
+    0
+  );
+}
+
+function readU64LeSafe(buf: Uint8Array, off: number): number | null {
+  const lo = readU32Le(buf, off);
+  const hi = readU32Le(buf, off + 4);
+  const v = hi * 4294967296 + lo;
+  return Number.isSafeInteger(v) ? v : null;
+}
+
+/**
+ * Extracts pure read-only (`PF_R` only, non-writable, non-executable) `PT_LOAD` segments and the
+ * executable virtual address of `[sliceOffset, sliceOffset + sliceLength)` from an ELF64 LE image.
+ * Returns `null` if the bytes are not a valid bounded ELF64 LE binary.
+ */
+export function extractElf64RoLayoutForSlice(
+  imageBytes: readonly number[] | Uint8Array | null | undefined,
+  sliceOffset: number,
+  sliceLength: number,
+): { readonly codeVa: number | null; readonly roRegions: ImageRoRegion[] } | null {
+  if (imageBytes === undefined || imageBytes === null) return null;
+  const buf = imageBytes instanceof Uint8Array ? imageBytes : Uint8Array.from(imageBytes);
+  if (buf.length < 64) return null;
+  if (buf[0] !== 0x7f || buf[1] !== 0x45 || buf[2] !== 0x4c || buf[3] !== 0x46) return null;
+  if (buf[4] !== 2 || buf[5] !== 1) return null; // ELFCLASS64, ELFDATA2LSB
+  const phoff = readU64LeSafe(buf, 32);
+  const phentsize = readU16Le(buf, 54);
+  const phnum = readU16Le(buf, 56);
+  if (phoff === null || phentsize < 56 || phnum === 0 || phnum > 1024) return null;
+  const phEnd = phoff + phentsize * phnum;
+  if (!Number.isSafeInteger(phEnd) || phEnd > buf.length) return null;
+
+  let codeVa: number | null = null;
+  const roRegions: ImageRoRegion[] = [];
+  for (let i = 0; i < phnum; i++) {
+    const base = phoff + i * phentsize;
+    const pType = readU32Le(buf, base);
+    if (pType !== 1) continue; // PT_LOAD
+    const pFlags = readU32Le(buf, base + 4);
+    const pOffset = readU64LeSafe(buf, base + 8);
+    const pVaddr = readU64LeSafe(buf, base + 16);
+    const pFilesz = readU64LeSafe(buf, base + 32);
+    if (pOffset === null || pVaddr === null || pFilesz === null) return null;
+    if (pOffset + pFilesz > buf.length || !Number.isSafeInteger(pVaddr + pFilesz)) return null;
+    const isR = (pFlags & 4) !== 0;
+    const isW = (pFlags & 2) !== 0;
+    const isX = (pFlags & 1) !== 0;
+    if (isR && !isW && isX && sliceOffset >= pOffset && sliceOffset + sliceLength <= pOffset + pFilesz) {
+      const va = pVaddr + (sliceOffset - pOffset);
+      if (Number.isSafeInteger(va)) codeVa = va;
+    } else if (isR && !isW && !isX && pFilesz > 0) {
+      roRegions.push({ va: pVaddr, bytes: buf.subarray(pOffset, pOffset + pFilesz) });
+    }
+  }
+  return { codeVa, roRegions };
+}
+
+/**
+ * Shared fail-closed rodata binding check used by `verify-receipt`, `coverage-bridge`, and
+ * `policy-adapter`. Never exempts standalone rodata on `contract_sha256` alone.
+ */
+export function verifyReceiptRodataBinding(input: ReceiptRodataCheckInput): ReceiptRodataCheckResult {
+  const caller = input.callerStandalone ?? null;
+  const hasCallerStandalone =
+    caller !== null && (caller.bytes !== null || caller.rodataVa !== null || caller.codeVa !== null);
+  const receiptHasStandaloneRange = input.rodataVa !== null || input.codeVa !== null;
+
+  if (receiptHasStandaloneRange) {
+    if (
+      input.codeVa === null ||
+      !Number.isSafeInteger(input.codeVa) ||
+      input.codeVa < 0 ||
+      input.rodataVa === null ||
+      !Number.isSafeInteger(input.rodataVa) ||
+      input.rodataVa < 0 ||
+      input.rodataBytes === null ||
+      !Number.isSafeInteger(input.rodataBytes) ||
+      input.rodataBytes < 0 ||
+      input.rodataSha256 === null ||
+      !isSha256Hex(input.rodataSha256)
+    ) {
+      return {
+        ok: false,
+        code: "verify-receipt-rodata-invalid",
+        message: "receipt binds standalone rodata but is missing valid code_va, rodata_va, rodata_bytes, or rodata_sha256",
+      };
+    }
+    const codeLo = input.codeVa;
+    const codeHi = input.codeVa + input.codeSliceLength;
+    const roLo = input.rodataVa;
+    const roHi = input.rodataVa + input.rodataBytes;
+    if (
+      !Number.isSafeInteger(codeHi) ||
+      !Number.isSafeInteger(roHi) ||
+      (input.rodataBytes > 0 && roLo < codeHi && codeLo < roHi)
+    ) {
+      return {
+        ok: false,
+        code: "verify-receipt-rodata-code-overlap",
+        message: `rodata range [0x${roLo.toString(16)}, 0x${roHi.toString(16)}) overlaps routine code [0x${codeLo.toString(16)}, 0x${codeHi.toString(16)})`,
+      };
+    }
+
+    if (hasCallerStandalone && caller !== null) {
+      if (caller.bytes === null || caller.rodataVa === null) {
+        return {
+          ok: false,
+          code: "verify-receipt-missing-rodata",
+          message: "receipt binds standalone rodata; pass --rodata-hex and --rodata-va (and --code-va if non-zero) to verify it",
+        };
+      }
+      const callerCodeVa = caller.codeVa ?? 0;
+      if (caller.bytes.length !== input.rodataBytes) {
+        return {
+          ok: false,
+          code: "verify-receipt-rodata-mismatch",
+          message: `rodata byte length mismatch: expected ${String(input.rodataBytes)}, got ${String(caller.bytes.length)}`,
+        };
+      }
+      const actualRoSha = sha256BytesPrefixed(caller.bytes);
+      if (actualRoSha !== input.rodataSha256) {
+        return {
+          ok: false,
+          code: "verify-receipt-rodata-mismatch",
+          message: `rodata digest mismatch: expected ${input.rodataSha256}, got ${actualRoSha}`,
+        };
+      }
+      if (caller.rodataVa !== input.rodataVa) {
+        return {
+          ok: false,
+          code: "verify-receipt-rodata-mismatch",
+          message: `rodata VA mismatch: expected 0x${input.rodataVa.toString(16)}, got 0x${caller.rodataVa.toString(16)}`,
+        };
+      }
+      if (callerCodeVa !== input.codeVa) {
+        return {
+          ok: false,
+          code: "verify-receipt-rodata-mismatch",
+          message: `code VA mismatch: expected 0x${input.codeVa.toString(16)}, got 0x${callerCodeVa.toString(16)}`,
+        };
+      }
+      return { ok: true };
+    }
+
+    if (input.imageRoRegions !== undefined && input.imageRoRegions !== null) {
+      if (input.imageCodeVa !== undefined && input.imageCodeVa !== null && input.imageCodeVa !== input.codeVa) {
+        return {
+          ok: false,
+          code: "verify-receipt-rodata-mismatch",
+          message: `project image code VA 0x${input.imageCodeVa.toString(16)} disagrees with receipt code_va 0x${input.codeVa.toString(16)}`,
+        };
+      }
+      for (let i = 0; i < input.imageRoRegions.length; i++) {
+        const seg = input.imageRoRegions[i]!;
+        if (roLo >= seg.va && roHi <= seg.va + seg.bytes.length) {
+          const slice = seg.bytes.subarray(roLo - seg.va, roHi - seg.va);
+          const actualSha = sha256BytesPrefixed(slice);
+          if (actualSha !== input.rodataSha256) {
+            return {
+              ok: false,
+              code: "verify-receipt-rodata-mismatch",
+              message: `project image rodata digest mismatch at 0x${roLo.toString(16)}: expected ${input.rodataSha256}, got ${actualSha}`,
+            };
+          }
+          return { ok: true };
+        }
+      }
+      return {
+        ok: false,
+        code: "verify-receipt-rodata-mismatch",
+        message: `project image has no read-only segment covering [0x${roLo.toString(16)}, 0x${roHi.toString(16)})`,
+      };
+    }
+
+    return {
+      ok: false,
+      code: "verify-receipt-missing-rodata",
+      message: "receipt binds standalone rodata; pass --rodata-hex and --rodata-va (and --code-va if non-zero) to verify it",
+    };
+  }
+
+  if (input.rodataSha256 !== null) {
+    if (hasCallerStandalone) {
+      return {
+        ok: false,
+        code: "verify-receipt-rodata-invalid",
+        message: "receipt binds rodata_sha256 without standalone rodata layout (code_va/rodata_va)",
+      };
+    }
+    const cRo = input.contractRodata ?? null;
+    if (
+      cRo === null ||
+      cRo.sha256 === null ||
+      cRo.sha256 !== input.rodataSha256 ||
+      (input.rodataBytes !== null && cRo.bytes !== input.rodataBytes)
+    ) {
+      return {
+        ok: false,
+        code: "verify-receipt-rodata-mismatch",
+        message: "receipt binds rodata_sha256 without standalone rodata layout and verified contract does not declare matching rodata",
+      };
+    }
+    return { ok: true };
+  }
+
+  if (hasCallerStandalone) {
+    return {
+      ok: false,
+      code: "verify-receipt-rodata-mismatch",
+      message: "caller supplied standalone rodata flags but receipt does not bind standalone rodata",
+    };
+  }
+
+  return { ok: true };
+}

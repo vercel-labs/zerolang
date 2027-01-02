@@ -34,8 +34,10 @@ import {
 } from "../../verify/assurance-policy.ts";
 import {
   verifyProofReceiptSeal,
+  verifyReceiptRodataBinding,
   type ProofSealPayload,
   type SolverProvenance,
+  type StandaloneRodataInput,
 } from "./attestation.ts";
 import { computeStatementId } from "./statement.ts";
 import {
@@ -88,6 +90,12 @@ export type ReceiptPolicyOptions = {
   readonly ciAttestationReplay?: CiAttestationReplayInput | null;
   /** True only when runtime hardware timing mode (DOITM / FEAT_DIT) was independently attested. */
   readonly hardwareTimingModeAttested?: boolean;
+  /** True only when the caller (e.g. `verify-receipt`) already verified any receipt rodata binding against live bytes. */
+  readonly rodataVerified?: boolean;
+  /** Optional explicit standalone rodata bytes + VAs when calling policy evaluation directly on a standalone-rodata receipt. */
+  readonly standaloneRodata?: StandaloneRodataInput | null;
+  /** Optional verified contract rodata declaration (`{ sha256, bytes }`) for contract-backed rodata receipts. */
+  readonly contractRodata?: { readonly sha256: string | null; readonly bytes: number | null } | null;
 };
 
 export type ReceiptTranslationResult =
@@ -604,6 +612,20 @@ export function receiptToAssuranceInput(
       crosscheck: parsedCc.crosscheck,
     };
     sealValid = verifyProofReceiptSeal(sealPayload, seal, key);
+    if (sealValid && opts.rodataVerified !== true) {
+      const roCheck = verifyReceiptRodataBinding({
+        codeVa: sealPayload.code_va ?? null,
+        rodataVa: sealPayload.rodata_va ?? null,
+        rodataBytes: sealPayload.rodata_bytes ?? null,
+        rodataSha256: sealPayload.rodata_sha256,
+        codeSliceLength: subject.slice_length,
+        callerStandalone: opts.standaloneRodata ?? null,
+        contractRodata: opts.contractRodata ?? null,
+      });
+      if (!roCheck.ok) {
+        sealValid = false;
+      }
+    }
   }
   if (!sealValid) {
     functional.push("contradiction_observed");

@@ -35,6 +35,8 @@ import {
   type ProofFpEnvSeal,
   type ProofResolvedBindings,
   type ProofSealPayload,
+  type StandaloneRodataInput,
+  verifyReceiptRodataBinding,
 } from "./attestation.ts";
 import { profileById } from "../../verify/index.ts";
 import { arm64ProfileById } from "../../verify/isa-arm64.ts";
@@ -872,112 +874,46 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail("verify-receipt-hints-mismatch", "caller supplied --hints but receipt does not bind hints_sha256");
   }
 
-  // Rodata binding check (fail closed — never exempt on contract_sha256 alone!).
-  // A receipt with `rodata_va !== null` or `code_va !== null` binds standalone rodata and MUST
-  // match caller-supplied `--rodata-hex`, `--rodata-va`, and `--code-va`.
-  // A receipt with `rodata_sha256 !== null` and `rodata_va === null` is valid ONLY if the
-  // verified `--contract` JSON itself declares `rodata.sha256` and `rodata.bytes` matching the
-  // receipt; otherwise (e.g. a contract declaring no rodata, or missing layout fields) fail closed.
-  const hasCallerStandaloneRodata =
+  // Rodata binding check via shared helper (fail closed — never exempt on contract_sha256 alone!).
+  let callerStandalone: StandaloneRodataInput | null = null;
+  if (
     (opts.rodataHex !== undefined && opts.rodataHex !== null) ||
     (opts.rodataVa !== undefined && opts.rodataVa !== null) ||
-    (opts.codeVa !== undefined && opts.codeVa !== null);
-  const receiptHasStandaloneRange = receiptRodataVa !== null || receiptCodeVa !== null;
-  if (receiptHasStandaloneRange) {
-    if (
-      receiptCodeVa === null ||
-      !Number.isSafeInteger(receiptCodeVa) ||
-      receiptCodeVa < 0 ||
-      receiptRodataVa === null ||
-      !Number.isSafeInteger(receiptRodataVa) ||
-      receiptRodataVa < 0 ||
-      receiptRodataBytes === null ||
-      !Number.isSafeInteger(receiptRodataBytes) ||
-      receiptRodataBytes < 0 ||
-      receiptRodataSha === null
-    ) {
-      return fail(
-        "verify-receipt-rodata-invalid",
-        "receipt binds standalone rodata but is missing valid code_va, rodata_va, rodata_bytes, or rodata_sha256",
-      );
+    (opts.codeVa !== undefined && opts.codeVa !== null)
+  ) {
+    let parsedRoBytes: readonly number[] | null = null;
+    if (opts.rodataHex !== undefined && opts.rodataHex !== null) {
+      const roParsed = parseHexSource(opts.rodataHex);
+      if (!roParsed.ok) {
+        return fail("verify-receipt-rodata-invalid", `invalid --rodata-hex: ${roParsed.error.message}`);
+      }
+      parsedRoBytes = roParsed.source.bytes;
     }
-    if (
-      opts.rodataHex === undefined ||
-      opts.rodataHex === null ||
-      opts.rodataVa === undefined ||
-      opts.rodataVa === null
-    ) {
-      return fail(
-        "verify-receipt-missing-rodata",
-        "receipt binds standalone rodata; pass --rodata-hex and --rodata-va (and --code-va if non-zero) to verify it",
-      );
-    }
-    const roParsed = parseHexSource(opts.rodataHex);
-    if (!roParsed.ok) {
-      return fail("verify-receipt-rodata-invalid", `invalid --rodata-hex: ${roParsed.error.message}`);
-    }
-    const actualRoBytes = roParsed.source.bytes;
-    const actualRoSha = sha256ByteArray(actualRoBytes);
-    const callerCodeVa = opts.codeVa ?? 0;
-    if (actualRoBytes.length !== receiptRodataBytes) {
-      return fail(
-        "verify-receipt-rodata-mismatch",
-        `rodata byte length mismatch: expected ${String(receiptRodataBytes)}, got ${String(actualRoBytes.length)}`,
-      );
-    }
-    if (actualRoSha !== receiptRodataSha) {
-      return fail(
-        "verify-receipt-rodata-mismatch",
-        `rodata digest mismatch: expected ${receiptRodataSha}, got ${actualRoSha}`,
-      );
-    }
-    if (opts.rodataVa !== receiptRodataVa) {
-      return fail(
-        "verify-receipt-rodata-mismatch",
-        `rodata VA mismatch: expected 0x${receiptRodataVa.toString(16)}, got 0x${opts.rodataVa.toString(16)}`,
-      );
-    }
-    if (callerCodeVa !== receiptCodeVa) {
-      return fail(
-        "verify-receipt-rodata-mismatch",
-        `code VA mismatch: expected 0x${receiptCodeVa.toString(16)}, got 0x${callerCodeVa.toString(16)}`,
-      );
-    }
-    const codeLo = receiptCodeVa;
-    const codeHi = receiptCodeVa + subject.slice_length;
-    const roLo = receiptRodataVa;
-    const roHi = receiptRodataVa + actualRoBytes.length;
-    if (actualRoBytes.length > 0 && roLo < codeHi && codeLo < roHi) {
-      return fail(
-        "verify-receipt-rodata-code-overlap",
-        `rodata range [0x${roLo.toString(16)}, 0x${roHi.toString(16)}) overlaps routine code [0x${codeLo.toString(16)}, 0x${codeHi.toString(16)})`,
-      );
-    }
-  } else if (receiptRodataSha !== null) {
-    if (hasCallerStandaloneRodata) {
-      return fail(
-        "verify-receipt-rodata-invalid",
-        "receipt binds rodata_sha256 without standalone rodata layout (code_va/rodata_va)",
-      );
-    }
-    const contractRodataObj = verifiedContractObj !== null ? asObj(objGet(verifiedContractObj, "rodata")) : null;
-    const contractRodataSha = contractRodataObj !== null ? asString(objGet(contractRodataObj, "sha256")) : null;
-    const contractRodataBytes = contractRodataObj !== null ? asNum(objGet(contractRodataObj, "bytes")) : null;
-    if (
-      contractRodataSha === null ||
-      contractRodataSha !== receiptRodataSha ||
-      (receiptRodataBytes !== null && contractRodataBytes !== receiptRodataBytes)
-    ) {
-      return fail(
-        "verify-receipt-rodata-mismatch",
-        "receipt binds rodata_sha256 without standalone rodata layout and verified contract does not declare matching rodata",
-      );
-    }
-  } else if (hasCallerStandaloneRodata) {
-    return fail(
-      "verify-receipt-rodata-mismatch",
-      "caller supplied standalone rodata flags but receipt does not bind standalone rodata",
-    );
+    callerStandalone = {
+      bytes: parsedRoBytes,
+      rodataVa: opts.rodataVa ?? null,
+      codeVa: opts.codeVa ?? null,
+    };
+  }
+  const contractRodataObj = verifiedContractObj !== null ? asObj(objGet(verifiedContractObj, "rodata")) : null;
+  const contractRodata =
+    contractRodataObj !== null
+      ? {
+          sha256: asString(objGet(contractRodataObj, "sha256")),
+          bytes: asNum(objGet(contractRodataObj, "bytes")),
+        }
+      : null;
+  const roCheck = verifyReceiptRodataBinding({
+    codeVa: receiptCodeVa,
+    rodataVa: receiptRodataVa,
+    rodataBytes: receiptRodataBytes,
+    rodataSha256: receiptRodataSha,
+    codeSliceLength: subject.slice_length,
+    callerStandalone,
+    contractRodata,
+  });
+  if (!roCheck.ok) {
+    return fail(roCheck.code, roCheck.message);
   }
 
   const statementId = computeStatementId({
@@ -1168,6 +1104,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     const decision = evaluateProofReceiptPolicy(opts.policy, recRead.text, {
       evaluatorKey,
       compiledSolverPinVerified,
+      rodataVerified: true,
       requireFunctional: opts.requireFunctional === true,
       requireConstantTime: opts.requireConstantTime === true,
       requireSecretErasure: opts.requireSecretErasure === true,
