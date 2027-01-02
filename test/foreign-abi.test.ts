@@ -505,9 +505,15 @@ test("foreign ABI: live Z3/Bitwuzla proofs for Go ABIInternal (x86-64 + AArch64)
   // 1. CLI end-to-end: `verify-leaf` + `--experimental=prove prove` over ELF with Go ABIInternal x86-64
   withTempDir((dir) => {
     const elfPath = join(dir, "go-internal-x64.elf");
+    const elfNoSpillPath = join(dir, "go-internal-x64-nospill.elf");
     const specPath = join(dir, "sum.spec.json");
     const hintsPath = join(dir, "sum.proof.json");
+    const hintsNoSpillPath = join(dir, "sum-nospill.proof.json");
+    const goInternalX64NoSpill = hexBytes(
+      "48 89 c7 48 89 de 31 c0 31 db 45 31 e4 48 39 f3 73 0d 0f b6 14 1f 48 01 d0 48 83 c3 01 eb ee c3",
+    );
     writeFileSync(elfPath, buildMinimalElf64(GO_INTERNAL_X64_BYTES_SUM, "pkg.SumBytes", "x64"));
+    writeFileSync(elfNoSpillPath, buildMinimalElf64(goInternalX64NoSpill, "pkg.SumBytes", "x64"));
     writeFileSync(specPath, bytesSumSpecText);
     writeFileSync(
       hintsPath,
@@ -519,6 +525,32 @@ test("foreign ABI: live Z3/Bitwuzla proofs for Go ABIInternal (x86-64 + AArch64)
         invariants: [
           {
             offset: 0x1b,
+            expr: {
+              op: "and",
+              args: [
+                { op: "mem_unchanged_all" },
+                { op: "eq", a: { op: "reg", name: "rdi" }, b: { op: "param", name: "buf" } },
+                { op: "eq", a: { op: "reg", name: "rsi" }, b: { op: "param", name: "len" } },
+                { op: "ule", a: { op: "reg", name: "rbx" }, b: { op: "param", name: "len" } },
+                { op: "eq", a: { op: "reg", name: "rax" }, b: { op: "fold_at", name: "sum_b", index: { op: "reg", name: "rbx" } } },
+              ],
+            },
+            ranking: { op: "sub", a: { op: "param", name: "len" }, b: { op: "reg", name: "rbx" } },
+          },
+        ],
+      }),
+    );
+    writeFileSync(
+      hintsNoSpillPath,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        auto_frame: true,
+        reg_bindings: { buf: "rax", len: "rbx", cap: "rcx" },
+        ret_bindings: { r: "rax" },
+        invariants: [
+          {
+            offset: 0x0d,
             expr: {
               op: "and",
               args: [
@@ -563,8 +595,9 @@ test("foreign ABI: live Z3/Bitwuzla proofs for Go ABIInternal (x86-64 + AArch64)
     const v2Json = JSON.parse(v2.stdout);
     assert.notEqual(v1Json.elf_symbol.verification_subject_digest, v2Json.elf_symbol.verification_subject_digest);
 
-    // Live proof via CLI
-    const proveRes = runCli([
+    // Spilling into the caller stack window before reading `buf` must REFUTE without a disjointness precondition
+    // (because `buf` may alias `[rsp+8, rsp+40)` in the shared memory model).
+    const aliasRefuted = runCli([
       "--experimental=prove",
       "prove",
       "--elf", elfPath,
@@ -574,6 +607,23 @@ test("foreign ABI: live Z3/Bitwuzla proofs for Go ABIInternal (x86-64 + AArch64)
       "--caller-stack-bytes", "32",
       "--spec", specPath,
       "--hints", hintsPath,
+      "--no-cache",
+      "--solver", solver,
+    ]);
+    assert.equal(aliasRefuted.status, 1, aliasRefuted.stderr || aliasRefuted.stdout);
+    assert.equal(JSON.parse(aliasRefuted.stdout).verdict, "REFUTED");
+
+    // Live proof via CLI on non-aliasing Go ABIInternal byte-sum (clobbers rbx/r12)
+    const proveRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf", elfNoSpillPath,
+      "--symbol", "pkg.SumBytes",
+      "--abi", "go-internal",
+      "--signature", "bytes-slice-to-u64",
+      "--caller-stack-bytes", "32",
+      "--spec", specPath,
+      "--hints", hintsNoSpillPath,
       "--solver", solver,
     ]);
     assert.equal(proveRes.status, 0, proveRes.stderr || proveRes.stdout);
@@ -618,6 +668,7 @@ test("foreign ABI: live Z3/Bitwuzla proofs for Go ABIInternal (x86-64 + AArch64)
     JSON.stringify({
       schema: "zerolang-proof-hints-v1",
       target: "linux-x86_64",
+      auto_frame: true,
       reg_bindings: { buf: "stack_u64:+8", len: "stack_u64:+16" },
       ret_bindings: { r: "stack_u64:+24" },
       invariants: [
@@ -656,11 +707,13 @@ test("foreign ABI: live Z3/Bitwuzla proofs for Go ABIInternal (x86-64 + AArch64)
   const abi0Solved = solveVcBatchWithEvidence({ vcs: abi0Vcs.vcs, solver, timeoutMs: 15000, evidenceSink: [] });
   assert.equal(abi0Solved.verdict, "PROVED");
 
-  // 3. Live proof of Go ABIInternal AArch64 (`x0 = buf`, `x1 = len`, `x2 = cap` + `[sp, #8]`/`[sp, #16]` spills)
+  // 3. Live proof of Go ABIInternal AArch64 (`x0 = buf`, `x1 = len`, `x2 = cap`):
+  //    Spilling into `[sp, #8]`/`[sp, #16]` before summing `buf` refutes when `buf` may alias the
+  //    caller window, while the register-only Go ABIInternal byte-sum proves cleanly.
   const armSpec = parseAndValidateSpec(bytesSumSpecText, null);
   assert.equal(armSpec.ok, true);
   if (!armSpec.ok) return;
-  const armHints = parseProofHints(
+  const armSpillHints = parseProofHints(
     JSON.stringify({
       schema: "zerolang-proof-hints-v1",
       target: "linux-aarch64",
@@ -685,11 +738,66 @@ test("foreign ABI: live Z3/Bitwuzla proofs for Go ABIInternal (x86-64 + AArch64)
     }),
     armSpec.spec,
   );
+  assert.equal(armSpillHints.ok, true);
+  if (!armSpillHints.ok) return;
+  const armSpillVcs = emitArm64ProofVcs(
+    GO_INTERNAL_ARM64_BYTES_SUM,
+    armSpec.spec,
+    armSpillHints.hints,
+    false,
+    false,
+    [],
+    { forbiddenPrefixBytes: 8, windowBytes: 24, writable: true },
+  );
+  assert.equal(armSpillVcs.ok, true, armSpillVcs.ok ? "" : armSpillVcs.message);
+  if (!armSpillVcs.ok) return;
+  const armSpillSolved = solveVcBatchWithEvidence({ vcs: armSpillVcs.vcs, solver, timeoutMs: 15000, evidenceSink: [] });
+  assert.equal(armSpillSolved.verdict, "REFUTED");
+
+  const goInternalArm64NoSpill = arm64Words([
+    0xaa0003e3, // 0x00: mov x3, x0
+    0xaa0103e4, // 0x04: mov x4, x1
+    0xd2800000, // 0x08: mov x0, #0
+    0xd2800005, // 0x0c: mov x5, #0
+    0xeb0400bf, // 0x10: cmp x5, x4
+    0x540000a2, // 0x14: b.cs +20 (-> 0x28)
+    0x38656866, // 0x18: ldrb w6, [x3, x5]
+    0x8b060000, // 0x1c: add x0, x0, x6
+    0x910004a5, // 0x20: add x5, x5, #1
+    0x17fffffb, // 0x24: b -20 (-> 0x10)
+    0xd65f03c0, // 0x28: ret
+  ]);
+  const armHints = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-aarch64",
+      auto_frame: true,
+      reg_bindings: { buf: "x0", len: "x1", cap: "x2" },
+      ret_bindings: { r: "x0" },
+      invariants: [
+        {
+          offset: 0x10,
+          expr: {
+            op: "and",
+            args: [
+              { op: "mem_unchanged_all" },
+              { op: "eq", a: { op: "reg", name: "x3" }, b: { op: "param", name: "buf" } },
+              { op: "eq", a: { op: "reg", name: "x4" }, b: { op: "param", name: "len" } },
+              { op: "ule", a: { op: "reg", name: "x5" }, b: { op: "param", name: "len" } },
+              { op: "eq", a: { op: "reg", name: "x0" }, b: { op: "fold_at", name: "sum_b", index: { op: "reg", name: "x5" } } },
+            ],
+          },
+          ranking: { op: "sub", a: { op: "param", name: "len" }, b: { op: "reg", name: "x5" } },
+        },
+      ],
+    }),
+    armSpec.spec,
+  );
   assert.equal(armHints.ok, true);
   if (!armHints.ok) return;
 
   const armVcs = emitArm64ProofVcs(
-    GO_INTERNAL_ARM64_BYTES_SUM,
+    goInternalArm64NoSpill,
     armSpec.spec,
     armHints.hints,
     false,

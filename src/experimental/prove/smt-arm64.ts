@@ -3381,6 +3381,7 @@ type LowerCtx = {
   nextQuantId: { n: number };
   termBudget: { remaining: number };
   callerStackWindow?: ProveCallerStackWindow | null;
+  exactMemUnchanged?: boolean;
 };
 
 function findParam(spec: RoutineSpec, name: string): SpecParam | null {
@@ -4037,7 +4038,7 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       const privBytes = ctx.spec.stackBytes + ctx.spec.redZoneBytes;
       const cw = ctx.callerStackWindow ?? null;
       const hasWritableCaller = cw !== null && cw.writable && cw.windowBytes > 0;
-      if (privBytes === 0 && !hasWritableCaller) {
+      if ((privBytes === 0 && !hasWritableCaller) || ctx.exactMemUnchanged === true) {
         return { term: "(= " + ctx.curState.mem + " " + ctx.entryState.mem + ")", safe: "true" };
       }
       const sp0 = ctx.entryState.regs.get("sp") as string;
@@ -5081,32 +5082,23 @@ export function emitArm64ProofVcs(
     callerStackWindow !== null && callerStackWindow.forbiddenPrefixBytes > 0
       ? callerStackWindow.forbiddenPrefixBytes
       : 0;
-  const writableCallerWindowTop =
-    callerStackWindow !== null && callerStackWindow.writable && callerStackWindow.windowBytes > 0
-      ? callerWindowTop
-      : forbiddenPrefix;
   if (privBytes > 0 || callerWindowTop > 0 || extStackReadRegions.length > 0) {
     preAsserts.push("(bvuge s0_sp " + bv64Int(privBytes + 16) + ")");
     preAsserts.push("(bvule s0_sp #xffffffffffff0000)");
   }
-  // Writable pointer parameters are ONLY excluded from `[s0_sp - privBytes, s0_sp + forbiddenPrefix)`
-  // (private stack frame + any ABI return-address prefix) — never from caller stack-argument slots
-  // (`extStackReadRegions` or any `--caller-stack-bytes` window), so stores through writable pointers
-  // that alias caller stack slots are faithfully observed on subsequent reloads. Read-only pointers
-  // under writable foreign ABI frames (Go ABIInternal/ABI0) match `mem_unchanged_all`'s writable ABI
-  // frame exclusion.
-  const privLo = privBytes > 0 ? "(bvsub s0_sp " + bv64Int(privBytes) + ")" : "s0_sp";
-  for (let i = 0; i < spec.params.length; i++) {
-    const p = spec.params[i] as SpecParam;
-    if (p.kind !== "ptr") continue;
-    const info = ptrSpanTerms.get(p.name);
-    if (info === undefined) continue;
-    const topBytes = p.access === "read" ? writableCallerWindowTop : forbiddenPrefix;
-    if (privBytes === 0 && topBytes === 0) continue;
-    const stackTop = topBytes > 0 ? "(bvadd s0_sp " + bv64Int(topBytes) + ")" : "s0_sp";
-    preAsserts.push(
-      "(or (= " + info.span + " " + bv64Int(0) + ") (bvule (bvadd " + info.base + " " + info.span + ") " + privLo + ") (bvuge " + info.base + " " + stackTop + "))",
-    );
+  // Pointer parameters (both read-only and writable) are ONLY excluded from the callee's private
+  // stack frame `[s0_sp - privBytes, s0_sp)` and any ABI return-address / forbidden prefix
+  // `[s0_sp, s0_sp + forbiddenPrefix)` — never from any caller stack-argument or foreign ABI
+  // caller window (`extStackReadRegions` or `--caller-stack-bytes`), which live in `s0_mem` so
+  // aliasing stores and loads are faithfully modeled.
+  if (privBytes > 0 || forbiddenPrefix > 0) {
+    const privLo = privBytes > 0 ? "(bvsub s0_sp " + bv64Int(privBytes) + ")" : "s0_sp";
+    const stackTop = forbiddenPrefix > 0 ? "(bvadd s0_sp " + bv64Int(forbiddenPrefix) + ")" : "s0_sp";
+    for (const [, info] of ptrSpanTerms) {
+      preAsserts.push(
+        "(or (= " + info.span + " " + bv64Int(0) + ") (bvule (bvadd " + info.base + " " + info.span + ") " + privLo + ") (bvuge " + info.base + " " + stackTop + "))",
+      );
+    }
   }
 
   // Allowed memory regions for `--smt-only` bounds checking.
@@ -5600,7 +5592,7 @@ export function emitArm64ProofVcs(
 
   // Sound opt-in loop auto-framing: frame GPRs/NEON registers unchanged across the loop,
   // either equal to their entry `s0_<reg>` or to a single prologue-invariant closed `s0_*` term.
-  type CutAutoFrame = { gprs: Map<string, string>; vecs: Map<string, string> };
+  type CutAutoFrame = { gprs: Map<string, string>; vecs: Map<string, string>; frameMem: boolean };
   const autoFrameByCut = new Map<number, CutAutoFrame>();
   if (hints !== null && hints.autoFrame && rawCutRuns.length > 0) {
     function buildDefMap(defs: readonly string[]): Map<string, string> {
@@ -5828,7 +5820,30 @@ export function emitArm64ProofVcs(
         }
       }
 
-      autoFrameByCut.set(cutOff, { gprs, vecs });
+      let frameMem = true;
+      for (let k = 0; k < relevantEntryIdxs.length; k++) {
+        const ei = relevantEntryIdxs[k] as number;
+        if ((entryRun.exits[ei] as Arm64SymState).mem !== entry.st.mem) {
+          frameMem = false;
+          break;
+        }
+      }
+      if (frameMem) {
+        for (const rel of relevant) {
+          const rc = rawByOffset.get(rel);
+          if (rc === undefined) continue;
+          for (let ei = 0; ei < rc.exits.length; ei++) {
+            const ex = rc.exits[ei] as Arm64SymState;
+            if (ex.loc.kind === "at" && relevant.has(ex.loc.offset) && ex.mem !== rc.lp.st.mem) {
+              frameMem = false;
+              break;
+            }
+          }
+          if (!frameMem) break;
+        }
+      }
+
+      autoFrameByCut.set(cutOff, { gprs, vecs, frameMem });
     }
   }
 
@@ -5838,7 +5853,13 @@ export function emitArm64ProofVcs(
     unrollGoals: boolean = false,
     strideOverride: number | null = null,
   ): LoweredExpr | null {
-    const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
+    const af = autoFrameByCut.get(inv.offset);
+    const ctx: LowerCtx = {
+      ...ctxBase,
+      curState,
+      vars: new Map<string, string>(),
+      exactMemUnchanged: af !== undefined && af.frameMem,
+    };
     const invStride =
       strideOverride !== null
         ? strideOverride
@@ -5850,9 +5871,11 @@ export function emitArm64ProofVcs(
     const exprToLower = unrollGoals && invStride !== null ? unrollForallGoals(inv.expr, invStride) : inv.expr;
     const lowered = lowerExprChecked(exprToLower, ctx);
     if (lowered === null) return null;
-    const af = autoFrameByCut.get(inv.offset);
-    if (af === undefined || (af.gprs.size === 0 && af.vecs.size === 0)) return lowered;
+    if (af === undefined || (af.gprs.size === 0 && af.vecs.size === 0 && !af.frameMem)) return lowered;
     const parts: string[] = [lowered.term];
+    if (af.frameMem && curState.mem !== entry.st.mem) {
+      parts.push("(= " + curState.mem + " " + entry.st.mem + ")");
+    }
     for (const [r, entryTerm] of af.gprs) {
       const curSym = curState.regs.get(r);
       if (curSym !== undefined) parts.push("(= " + curSym + " " + entryTerm + ")");

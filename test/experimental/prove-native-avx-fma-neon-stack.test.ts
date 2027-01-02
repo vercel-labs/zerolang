@@ -1253,3 +1253,69 @@ test("Security regression: writable pointer may alias caller stack-arg slot (sto
     }
   }
 });
+
+test("Security regression: readonly pointer may alias Go ABI writable caller window (store-to-window then readonly load refutes on x86-64 and AArch64)", () => {
+  const roAliasSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "buf", kind: "ptr", access: "read", fixed_span: 8 },
+        { name: "val", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "out", sort: "u8" }],
+      requires: [],
+      ensures: [
+        {
+          op: "eq",
+          a: { op: "result", name: "out" },
+          b: { op: "load_u8", mem: "pre", ptr: "buf", off: { op: "lit", sort: "u64", v: "0" } },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(roAliasSpec.ok, true, roAliasSpec.ok ? "" : roAliasSpec.message);
+  if (!roAliasSpec.ok) return;
+
+  const goWritableWin = { forbiddenPrefixBytes: 8, windowBytes: 24, writable: true };
+
+  // x86-64: store into Go ABI caller window `[rsp+8]` then load readonly `[rdi]` -> MUST refute!
+  // mov [rsp+8], sil (40 88 74 24 08); movzx eax, byte ptr [rdi] (0f b6 07); ret (c3)
+  const x64StoreWinThenLoadRo = [0x40, 0x88, 0x74, 0x24, 0x08, 0x0f, 0xb6, 0x07, 0xc3];
+  const x64Bad = emitX64ProofVcs(x64StoreWinThenLoadRo, roAliasSpec.spec, null, false, true, [], goWritableWin);
+  assert.equal(x64Bad.ok, true, x64Bad.ok ? "" : `${x64Bad.code}: ${x64Bad.message}`);
+  if (x64Bad.ok) {
+    assert.equal(
+      solveAllVcs(x64Bad.vcs).allUnsat,
+      false,
+      "x86-64 store to Go ABI caller window then readonly ptr load must refute when ptr may alias caller window",
+    );
+  }
+  // Sound order: load readonly `[rdi]` BEFORE storing into `[rsp+8]` -> MUST prove!
+  const x64LoadRoThenStoreWin = [0x0f, 0xb6, 0x07, 0x40, 0x88, 0x74, 0x24, 0x08, 0xc3];
+  const x64Good = emitX64ProofVcs(x64LoadRoThenStoreWin, roAliasSpec.spec, null, false, true, [], goWritableWin);
+  assert.equal(x64Good.ok, true, x64Good.ok ? "" : `${x64Good.code}: ${x64Good.message}`);
+  if (x64Good.ok) {
+    assert.equal(solveAllVcs(x64Good.vcs).allUnsat, true, "x86-64 readonly load before store to Go ABI window must prove");
+  }
+
+  // AArch64: store into Go ABI caller window `[sp, #8]` then load readonly `[x0]` -> MUST refute!
+  // strb w1, [sp, #8] (0x390023e1); ldrb w0, [x0] (0x39400000); ret (0xd65f03c0)
+  const armStoreWinThenLoadRo = arm64Words([0x390023e1, 0x39400000, 0xd65f03c0]);
+  const armBad = emitArm64ProofVcs(armStoreWinThenLoadRo, roAliasSpec.spec, null, false, true, [], goWritableWin);
+  assert.equal(armBad.ok, true, armBad.ok ? "" : `${armBad.code}: ${armBad.message}`);
+  if (armBad.ok) {
+    assert.equal(
+      solveAllVcs(armBad.vcs).allUnsat,
+      false,
+      "AArch64 store to Go ABI caller window then readonly ptr load must refute when ptr may alias caller window",
+    );
+  }
+  // Sound order: load readonly `[x0]` BEFORE storing into `[sp, #8]` -> MUST prove!
+  const armLoadRoThenStoreWin = arm64Words([0x39400002, 0x390023e1, 0x2a0203e0, 0xd65f03c0]);
+  const armGood = emitArm64ProofVcs(armLoadRoThenStoreWin, roAliasSpec.spec, null, false, true, [], goWritableWin);
+  assert.equal(armGood.ok, true, armGood.ok ? "" : `${armGood.code}: ${armGood.message}`);
+  if (armGood.ok) {
+    assert.equal(solveAllVcs(armGood.vcs).allUnsat, true, "AArch64 readonly load before store to Go ABI window must prove");
+  }
+});
