@@ -625,13 +625,6 @@ function bvU65Hex(u: U65, bits: WasmRgBits): string {
   return "#x" + (u.hi >>> 0).toString(16).padStart(8, "0") + (u.lo >>> 0).toString(16).padStart(8, "0");
 }
 
-function bvMaxHex(bits: WasmRgBits): string {
-  if (bits === 8) return "#xff";
-  if (bits === 16) return "#xffff";
-  if (bits === 32) return "#xffffffff";
-  return "#xffffffffffffffff";
-}
-
 /**
  * Exact non-wrapping address constant: 64-bit for wasm32 (so exclusive end `2^32` is
  * `#x0000000100000000` and never wraps to 0), 65-bit for wasm64 (`(concat #b0 #x...)`).
@@ -903,10 +896,13 @@ export function buildRgDynamicSetupObligations(
     }
   }
 
-  // Universal non-truncation and satisfiability of dynamic `bound_param` two-cell relations.
+  // Universal non-truncation and exact joint satisfiability for dynamic `bound_param` two-cell relations.
+  // First verify every narrowed 1B/2B `bound_param` fits without silent truncation.
+  const dynamicRelIndices = new Set<number>();
   for (let i = 0; i < rg.relations.length; i++) {
     const rel = rg.relations[i]!;
     if (rel.boundParam === null) continue;
+    dynamicRelIndices.add(i);
     const leftInv = findInvariantByName(rg, rel.left);
     const rightInv = findInvariantByName(rg, rel.right);
     if (leftInv === null || rightInv === null) {
@@ -924,23 +920,77 @@ export function buildRgDynamicSetupObligations(
       const maxNarrow = bits === 8 ? 0xff : 0xffff;
       obligations.push(`(bvule ${rawExpr} ${bvConstHex(maxNarrow, rawBits)})`);
     }
-    const loL = bvU65Hex(leftInv.min ?? u65Zero(), bits);
-    const hiL = leftInv.max !== null ? bvU65Hex(leftInv.max, bits) : bvMaxHex(bits);
-    const loR = bvU65Hex(rightInv.min ?? u65Zero(), bits);
-    const hiR = rightInv.max !== null ? bvU65Hex(rightInv.max, bits) : bvMaxHex(bits);
-    if (rel.kind === "diff_ule") {
-      obligations.push(
-        `(bvule ((_ zero_extend 1) ${loR}) (bvadd ((_ zero_extend 1) ${hiL}) ((_ zero_extend 1) ${kExpr})))`,
-      );
-    } else if (rel.kind === "sum_ule") {
-      obligations.push(
-        `(bvule (bvadd ((_ zero_extend 1) ${loL}) ((_ zero_extend 1) ${loR})) ((_ zero_extend 1) ${kExpr}))`,
-      );
-    } else if (rel.kind === "imp_uge") {
-      const g = rel.guard ?? u65FromSafeInt(1);
-      if (cmpU65(leftInv.min ?? u65Zero(), g) >= 0) {
-        obligations.push(`(bvuge ${hiR} ${kExpr})`);
+  }
+
+  // Group relations into connected components over shared cells; for every component containing
+  // at least one dynamic `bound_param` relation, require exact joint satisfiability across ALL
+  // cells and ALL relations (both static and dynamic) in that component for every permitted input:
+  //   (exists ((c_0 (_ BitVec W0)) ...) (and <single-cell bounds> <all component relations>))
+  // (Components with only constant bounds do not depend on input params and are checked once in vc_non_vacuity.)
+  if (dynamicRelIndices.size > 0) {
+    const relVisited = new Set<number>();
+    for (let seed = 0; seed < rg.relations.length; seed++) {
+      if (!dynamicRelIndices.has(seed) || relVisited.has(seed)) continue;
+      const compRels: number[] = [];
+      const compCells = new Set<string>();
+      const cellQueue: string[] = [];
+      const addRel = (rIdx: number): void => {
+        if (relVisited.has(rIdx)) return;
+        relVisited.add(rIdx);
+        compRels.push(rIdx);
+        const r = rg.relations[rIdx]!;
+        if (!compCells.has(r.left)) {
+          compCells.add(r.left);
+          cellQueue.push(r.left);
+        }
+        if (!compCells.has(r.right)) {
+          compCells.add(r.right);
+          cellQueue.push(r.right);
+        }
+      };
+      addRel(seed);
+      let qHead = 0;
+      while (qHead < cellQueue.length) {
+        const cellName = cellQueue[qHead++] as string;
+        for (let ri = 0; ri < rg.relations.length; ri++) {
+          if (relVisited.has(ri)) continue;
+          const r = rg.relations[ri]!;
+          if (r.left === cellName || r.right === cellName) {
+            addRel(ri);
+          }
+        }
       }
+
+      const binders: string[] = [];
+      const bodyClauses: string[] = [];
+      const symByCell = new Map<string, string>();
+      for (let ci = 0; ci < rg.invariants.length; ci++) {
+        const inv = rg.invariants[ci]!;
+        if (!compCells.has(inv.name)) continue;
+        const sym = `w_rg_js_${String(ci)}`;
+        const bits = widthToBits(inv.width);
+        binders.push(`(${sym} (_ BitVec ${String(bits)}))`);
+        symByCell.set(inv.name, sym);
+        const bnd = singleCellBoundsCond(sym, inv, bits);
+        if (bnd !== null) bodyClauses.push(bnd);
+      }
+      for (let k = 0; k < compRels.length; k++) {
+        const rel = rg.relations[compRels[k] as number]!;
+        const leftInv = findInvariantByName(rg, rel.left);
+        const lSym = symByCell.get(rel.left);
+        const rSym = symByCell.get(rel.right);
+        if (leftInv === null || lSym === undefined || rSym === undefined) {
+          return { ok: false, message: `relation '${rel.name}' references missing invariant` };
+        }
+        const bits = widthToBits(leftInv.width);
+        const pred = buildTwoCellPred(rel, bits, lSym, rSym, resolvedEnv);
+        if (pred === null) {
+          return { ok: false, message: `could not build joint-satisfiability predicate for relation '${rel.name}'` };
+        }
+        bodyClauses.push(pred);
+      }
+      const bodyFormula = bodyClauses.length === 1 ? bodyClauses[0]! : `(and ${bodyClauses.join(" ")})`;
+      obligations.push(`(exists (${binders.join(" ")}) ${bodyFormula})`);
     }
   }
 

@@ -2025,6 +2025,54 @@ test("wasm-threads-rg live Z3: dynamic base_param/len_param and two-cell RG (rin
     ]);
     assert.notEqual(resSumVac.status, 0);
     assert.equal(JSON.parse(resSumVac.stdout).verdict, "REFUTED");
+
+    // Negative 10 + Positive 5 (Security Review regression): relations sharing cells (`imp_uge(a, b, 0, 50)`
+    // + `sum_ule(a, b, bound_param: "cap")`) pass per-relation checks for `cap in [1, 64]` and pass
+    // `vc_non_vacuity` at `cap = 50`, yet are JOINTLY UNSATISFIABLE when `cap < 50`!
+    const sharedUnsatRgPath = join(dir, "shared-unsat-rg.json");
+    writeFileSync(
+      sharedUnsatRgPath,
+      JSON.stringify({
+        schema: "zerolang-wasm-rg-v1",
+        invariants: [
+          { name: "a", base_param: "ring", offset: 0, len: 4, width: 4, min: 0, max: 100 },
+          { name: "b", base_param: "ring", offset: 4, len: 4, width: 4, min: 0, max: 100 },
+        ],
+        relations: [
+          { name: "floor_b", kind: "imp_uge", left: "a", right: "b", guard: 0, bound: 50 },
+          { name: "sum_cap", kind: "sum_ule", left: "a", right: "b", bound_param: "cap" },
+        ],
+      }),
+    );
+    const resSharedUnsat = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", dynLenWasm, "--func", "worker",
+      "--spec", ringSpecPath, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", sharedUnsatRgPath,
+    ]);
+    assert.notEqual(resSharedUnsat.status, 0, "jointly unsatisfiable shared-cell relations for cap < 50 MUST be refuted");
+    assert.equal(JSON.parse(resSharedUnsat.stdout).verdict, "REFUTED");
+
+    // Positive 5: tightening requires to `cap >= 50` makes the shared-cell component jointly satisfiable for ALL inputs
+    const sharedSatSpecPath = join(dir, "shared-sat.spec.json");
+    writeFileSync(
+      sharedSatSpecPath,
+      JSON.stringify({
+        ...ringSpecObj,
+        requires: [
+          ...ringSpecObj.requires,
+          { op: "uge", a: { op: "param", name: "cap" }, b: { op: "lit", sort: "u32", v: "50" } },
+        ],
+      }),
+    );
+    const okSharedSat = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", dynLenWasm, "--func", "worker",
+      "--spec", sharedSatSpecPath, "--no-cache", "--solver", "z3",
+      "--concurrency-model", "rely-guarantee", "--ownership", ownPath, "--rely-guarantee", sharedUnsatRgPath,
+    ]);
+    assert.equal(okSharedSat.status, 0, `jointly satisfiable shared-cell relations (cap >= 50) must prove: ${okSharedSat.stdout}${okSharedSat.stderr}`);
+    assert.equal(JSON.parse(okSharedSat.stdout).verdict, "CONDITIONAL_PROVED");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
