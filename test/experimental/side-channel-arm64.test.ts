@@ -712,6 +712,10 @@ test("aarch64-dit-v2 covers DDI 0601 FEAT_DIT extensions while dit-v1 stays froz
     assert.equal(lookupArm64Latency(op, "aarch64-dit-v1"), null, `${op} must remain absent from frozen aarch64-dit-v1`);
     assert.equal(lookupArm64Latency(op, "aarch64-dit-v2"), "fixed_all", `${op} must be fixed_all under aarch64-dit-v2`);
   }
+  for (const bitscanOp of ["clz", "cls"]) {
+    assert.equal(lookupArm64Latency(bitscanOp, "aarch64-dit-v1"), "variable", `${bitscanOp} must remain variable under frozen aarch64-dit-v1`);
+    assert.equal(lookupArm64Latency(bitscanOp, "aarch64-dit-v2"), "fixed_all", `${bitscanOp} must be fixed_all under aarch64-dit-v2`);
+  }
   for (const varOp of ["udiv", "sdiv", "fadd", "fmul", "fdiv", "fsqrt"]) {
     assert.equal(lookupArm64Latency(varOp, "aarch64-dit-v2"), "variable", `${varOp} must remain variable under aarch64-dit-v2`);
   }
@@ -856,4 +860,200 @@ test("AArch64 carry arithmetic (adc/adcs/sbc/sbcs/ngc/ngcs) is fixed_all under a
   const badV1 = runCarryCt(goodCarry, secretRetSpec, "aarch64-dit-v1");
   assert.equal(badV1.ok, false, "frozen aarch64-dit-v1 must reject adc");
   if (!badV1.ok) assert.equal(badV1.code, "ct-unclassified-insn");
+});
+
+test("AArch64 clz and cls are fixed_all under aarch64-dit-v2 (32-bit and 64-bit), remain variable under frozen aarch64-dit-v1, and preserve secret taint", () => {
+  for (const op of ["clz", "cls"]) {
+    assert.equal(lookupArm64Latency(op, "aarch64-dit-v2"), "fixed_all", `${op} must be fixed_all under aarch64-dit-v2`);
+    assert.equal(lookupArm64Latency(op, "aarch64-dit-v1"), "variable", `${op} must remain variable under frozen aarch64-dit-v1`);
+  }
+
+  const params = [
+    { reg: "x1", name: "s", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+  ];
+  const publicRetSpec = {
+    schema: "zerolang-spec-v1",
+    secrets: {
+      params: [{ name: "s", scope: "value" }],
+      returns: [{ name: "r", classification: "public" }],
+      erase: {},
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const secretRetSpec = {
+    schema: "zerolang-spec-v1",
+    secrets: {
+      params: [{ name: "s", scope: "value" }],
+      returns: [{ name: "r", classification: "secret" }],
+      erase: {},
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const runBitscanCt = (words: readonly number[], spec: Record<string, unknown>, model: Arm64CtModelId) => {
+    const bytes = wordsToBytes(words);
+    const cText = makeArm64ContractText({
+      bytes,
+      params,
+      returns: [{ reg: "x0", name: "r", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+      clobbers: ["x0", "x1", "x2", "flags"],
+    });
+    const contract = parseContractText(cText);
+    const sp = parseAndValidateSpec(JSON.stringify(spec), cText);
+    assert.equal(sp.ok, true, sp.ok ? "" : sp.message);
+    if (!sp.ok) throw new Error("unreachable");
+    const vr = verifyLeafWithStates(bytes, LEAF_ARM64_PROFILE, null, contract);
+    assert.equal(vr.ok, true, vr.ok ? "" : `${vr.result.code}: ${vr.result.message}`);
+    if (!vr.ok) throw new Error("unreachable");
+    return verifySideChannelArm64(vr.insns, vr.states, sp.spec, contract, null, LEAF_ARM64_PROFILE, model);
+  };
+
+  // Positive under aarch64-dit-v2, negative (ct-secret-var-latency) under frozen aarch64-dit-v1:
+  //   64-bit `clz x0, x1; movz x1, #0; ret`
+  //   32-bit `clz w0, w1; movz x1, #0; ret`
+  //   64-bit `cls x0, x1; movz x1, #0; ret`
+  //   32-bit `cls w0, w1; movz x1, #0; ret`
+  const bitscanCases: readonly { label: string; words: readonly number[] }[] = [
+    { label: "clz64", words: [0xdac01020, 0xd2800001, 0xd65f03c0] },
+    { label: "clz32", words: [0x5ac01020, 0xd2800001, 0xd65f03c0] },
+    { label: "cls64", words: [0xdac01420, 0xd2800001, 0xd65f03c0] },
+    { label: "cls32", words: [0x5ac01420, 0xd2800001, 0xd65f03c0] },
+  ];
+  for (const c of bitscanCases) {
+    const okV2 = runBitscanCt(c.words, secretRetSpec, "aarch64-dit-v2");
+    assert.equal(okV2.ok, true, `${c.label} must pass under aarch64-dit-v2: ${okV2.ok ? "" : `${okV2.code}: ${okV2.message}`}`);
+    const badV1 = runBitscanCt(c.words, secretRetSpec, "aarch64-dit-v1");
+    assert.equal(badV1.ok, false, `${c.label} must stay refused under frozen aarch64-dit-v1`);
+    if (!badV1.ok) assert.equal(badV1.code, "ct-secret-var-latency", `${c.label} v1 refusal code`);
+  }
+
+  // Negative 1: clz/cls output still carries secret taint -> public return is refused (`ct-secret-return-leak`).
+  for (const c of bitscanCases) {
+    const leak = runBitscanCt(c.words, publicRetSpec, "aarch64-dit-v2");
+    assert.equal(leak.ok, false, `${c.label} must propagate secret taint into dstReg`);
+    if (!leak.ok) assert.equal(leak.code, "ct-secret-return-leak", `${c.label} leak code`);
+  }
+
+  // Negative 2: unerased scratch register written by clz/cls fails secret erasure (`ct-secret-reg-not-erased`).
+  for (const [label, opWord] of [
+    ["clz x2, x1", 0xdac01022],
+    ["cls x2, x1", 0xdac01422],
+  ] as const) {
+    const unerased = runBitscanCt([opWord, 0xd2800001, 0xd2800000, 0xd65f03c0], publicRetSpec, "aarch64-dit-v2");
+    assert.equal(unerased.ok, false, `${label} must leave x2 secret-tainted`);
+    if (!unerased.ok) {
+      assert.equal(unerased.code, "ct-secret-reg-not-erased");
+      assert.equal(unerased.detail, "x2:bits[0..63]");
+    }
+  }
+
+  // Negative 3: same-register `clz x1, x1` / `cls x1, x1` is NOT self-clearing (`ct-secret-reg-not-erased`).
+  for (const [label, opWord] of [
+    ["clz x1, x1", 0xdac01021],
+    ["cls x1, x1", 0xdac01421],
+  ] as const) {
+    const selfOp = runBitscanCt([opWord, 0xd2800000, 0xd65f03c0], publicRetSpec, "aarch64-dit-v2");
+    assert.equal(selfOp.ok, false, `${label} must NOT clear secret taint`);
+    if (!selfOp.ok) {
+      assert.equal(selfOp.code, "ct-secret-reg-not-erased");
+      assert.equal(selfOp.detail, "x1:bits[0..63]");
+    }
+  }
+
+  // Negative 4: branching on clz/cls result of a secret is still refused (`ct-secret-branch`).
+  for (const [label, opWord] of [
+    ["clz->cbnz", 0xdac01020],
+    ["cls->cbnz", 0xdac01420],
+  ] as const) {
+    const branch = runBitscanCt(
+      [opWord, 0xb5000060, 0xd2800001, 0xd65f03c0, 0xd2800001, 0xd65f03c0],
+      secretRetSpec,
+      "aarch64-dit-v2",
+    );
+    assert.equal(branch.ok, false, `${label} must refuse branch on secret clz/cls output`);
+    if (!branch.ok) assert.equal(branch.code, "ct-secret-branch");
+  }
+
+  // Negative 5: non-DIT variable-latency `udiv` remains refused under aarch64-dit-v2 (`ct-secret-var-latency`).
+  const udivV2 = runBitscanCt([0xd2800062, 0x9ac20820, 0xd2800001, 0xd65f03c0], secretRetSpec, "aarch64-dit-v2");
+  assert.equal(udivV2.ok, false, "udiv must stay refused under aarch64-dit-v2");
+  if (!udivV2.ok) assert.equal(udivV2.code, "ct-secret-var-latency");
+
+  // CLI end-to-end: routine using both `clz` and `cls` on secret `x1` passes `--ct-model aarch64-dit-v2`
+  // and is refused under frozen `--ct-model aarch64-dit-v1`.
+  const dir = mkdtempSync(join(tmpdir(), "zero-arm64-dit-v2-clz-cls-"));
+  try {
+    const cliWords = [0xdac01022, 0xdac01420, 0x8b020000, 0xd2800001, 0xd2800002, 0xd65f03c0];
+    const cliBytes = wordsToBytes(cliWords);
+    const hexPath = join(dir, "bitscan.hex");
+    const contractPath = join(dir, "bitscan.contract.json");
+    const specPath = join(dir, "bitscan.spec.json");
+    writeFileSync(
+      hexPath,
+      [
+        "0000: 22 10 c0 da ; clz x2, x1",
+        "0004: 20 14 c0 da ; cls x0, x1",
+        "0008: 00 00 02 8b ; add x0, x0, x2",
+        "000c: 01 00 80 d2 ; movz x1, #0",
+        "0010: 02 00 80 d2 ; movz x2, #0",
+        "0014: c0 03 5f d6 ; ret",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      contractPath,
+      makeArm64ContractText({
+        bytes: cliBytes,
+        params,
+        returns: [{ reg: "x0", name: "r", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+        clobbers: ["x0", "x1", "x2", "flags"],
+      }),
+      "utf8",
+    );
+    writeFileSync(specPath, JSON.stringify(secretRetSpec), "utf8");
+
+    const v2Res = runZero([
+      "--experimental=prove",
+      "prove",
+      "--target", "linux-aarch64",
+      "--hex", hexPath,
+      "--contract", contractPath,
+      "--spec", specPath,
+      "--mode", "side-channel",
+      "--ct-model", "aarch64-dit-v2",
+    ]);
+    assert.equal(v2Res.status, 0, v2Res.stdout + v2Res.stderr);
+    const v2Body = JSON.parse(v2Res.stdout) as {
+      ok: boolean;
+      verdict?: string;
+      side_channel?: { model?: string; latency_table_sha256?: string };
+    };
+    assert.equal(v2Body.ok, true);
+    assert.equal(v2Body.verdict, "SIDE_CHANNEL_PROVED");
+    assert.equal(v2Body.side_channel?.model, "aarch64-dit-v2");
+    assert.equal(v2Body.side_channel?.latency_table_sha256, latencyTableArm64Sha256("aarch64-dit-v2"));
+
+    const v1Res = runZero([
+      "--experimental=prove",
+      "prove",
+      "--target", "linux-aarch64",
+      "--hex", hexPath,
+      "--contract", contractPath,
+      "--spec", specPath,
+      "--mode", "side-channel",
+      "--ct-model", "aarch64-dit-v1",
+    ]);
+    assert.notEqual(v1Res.status, 0, "frozen aarch64-dit-v1 CLI must refuse secret clz/cls");
+    const v1Body = JSON.parse(v1Res.stdout) as {
+      ok: boolean;
+      code?: string;
+      side_channel?: { code?: string };
+    };
+    assert.equal(v1Body.ok, false);
+    assert.equal(v1Body.side_channel?.code ?? v1Body.code, "ct-secret-var-latency");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

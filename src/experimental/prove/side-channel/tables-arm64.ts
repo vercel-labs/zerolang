@@ -349,9 +349,10 @@ export const ARM64_LATENCY_TABLE: readonly Arm64LatencyRow[] = [
 ];
 
 /**
- * Additional AArch64 latency entries active only under `aarch64-dit-v2` (Arm A-profile
- * Architecture Registers DDI 0601 FEAT_DIT, rev 2026-09). `aarch64-dit-v1` remains frozen
- * on `ARM64_LATENCY_TABLE` alone so existing v1 digests and verdicts stay byte-identical.
+ * Additional and overridden AArch64 latency entries active only under `aarch64-dit-v2`
+ * (Arm A-profile Architecture Registers DDI 0601 FEAT_DIT, rev 2026-09). `aarch64-dit-v1`
+ * remains frozen on `ARM64_LATENCY_TABLE` alone so existing v1 digests and verdicts stay
+ * byte-identical.
  */
 export const ARM64_DIT_V2_EXTENSIONS: readonly Arm64LatencyRow[] = [
   // Add/subtract with carry (DDI 0601 FEAT_DIT: ADC, ADCS, SBC, SBCS; NGC/NGCS are SBC/SBCS aliases with Rn=xzr/wzr)
@@ -361,6 +362,11 @@ export const ARM64_DIT_V2_EXTENSIONS: readonly Arm64LatencyRow[] = [
   { opName: "sbcs", dit: "fixed_all" },
   { opName: "ngc", dit: "fixed_all" },
   { opName: "ngcs", dit: "fixed_all" },
+
+  // Data-processing (1 source) bitscan (DDI 0601 FEAT_DIT rev 2026-09: CLZ, CLS).
+  // Overrides frozen `aarch64-dit-v1`'s conservative `variable` entry under `aarch64-dit-v2` only.
+  { opName: "clz", dit: "fixed_all" },
+  { opName: "cls", dit: "fixed_all" },
 
   // Cryptographic AES & polynomial multiply (DDI 0601 FEAT_DIT)
   { opName: "aese", dit: "fixed_all" },
@@ -428,15 +434,15 @@ function assertArm64CtModel(model: Arm64CtModelId): Arm64CtModelId {
 
 export function lookupArm64Latency(opName: string, model: Arm64CtModelId): LatencyVerdict | null {
   const armModel = assertArm64CtModel(model);
-  for (let i = 0; i < ARM64_LATENCY_TABLE.length; i++) {
-    const r = ARM64_LATENCY_TABLE[i] as Arm64LatencyRow;
-    if (r.opName === opName) return r.dit;
-  }
   if (armModel === "aarch64-dit-v2") {
     for (let i = 0; i < ARM64_DIT_V2_EXTENSIONS.length; i++) {
       const r = ARM64_DIT_V2_EXTENSIONS[i] as Arm64LatencyRow;
       if (r.opName === opName) return r.dit;
     }
+  }
+  for (let i = 0; i < ARM64_LATENCY_TABLE.length; i++) {
+    const r = ARM64_LATENCY_TABLE[i] as Arm64LatencyRow;
+    if (r.opName === opName) return r.dit;
   }
   return null;
 }
@@ -467,8 +473,15 @@ export function latencyTableArm64Sha256(model: Arm64CtModelId): string {
   const lines: string[] = ["model:" + armModel];
   const rev = ditListRevisionForArm64Model(armModel);
   if (rev !== null) lines.push("dit_list_revision:" + rev);
+  const v2Overrides = new Set<string>();
+  if (armModel === "aarch64-dit-v2") {
+    for (let i = 0; i < ARM64_DIT_V2_EXTENSIONS.length; i++) {
+      v2Overrides.add((ARM64_DIT_V2_EXTENSIONS[i] as Arm64LatencyRow).opName);
+    }
+  }
   for (let i = 0; i < ARM64_LATENCY_TABLE.length; i++) {
     const r = ARM64_LATENCY_TABLE[i] as Arm64LatencyRow;
+    if (v2Overrides.has(r.opName)) continue;
     lines.push(r.opName + ":" + r.dit);
   }
   if (armModel === "aarch64-dit-v2") {
