@@ -455,10 +455,397 @@ export function auditTargetAddressTaken(
     if (refs.length < MAX_ADDRESS_TAKEN_REFS) refs.push(ref);
   };
 
+  const isExportedSymBind = (bind: number): boolean => bind === 1 || bind === 2 || bind === 10;
+
+  // Helper to scan a validated `[symFoff, symFoff + symCount * 24)` Elf64_Sym table for exports.
+  const scanElf64SymExports = (
+    symFoff: number,
+    symCount: number,
+    sourceLabel: string,
+  ): void => {
+    for (let k = 0; k < symCount; k++) {
+      const sOff = symFoff + k * 24;
+      const stInfo = elfBytes[sOff + 4] as number;
+      const bind = stInfo >>> 4;
+      const stShndx = readU16LE(elfBytes, sOff + 6);
+      const stVal = readU64SafeLE(elfBytes, sOff + 8);
+      if (stShndx !== 0 && stVal === targetVa && isExportedSymBind(bind)) {
+        pushRef({
+          kind: "dynsym-export",
+          vaddr: formatHexVa(targetVa),
+          detail: `exported in ${sourceLabel} entry #${String(k)}`,
+        });
+        break;
+      }
+    }
+  };
+
+  // Helper to derive exact Elf64 dynamic symbol count from a DT_GNU_HASH table.
+  const deriveGnuHashSymCount = (
+    gnuHashVa: number,
+  ): { ok: true; count: number } | { ok: false; code: string; message: string } => {
+    const hdrFoff = vaToFileOffsetInLoads(parsed.loadSegments, gnuHashVa, 16);
+    if (hdrFoff === null || hdrFoff + 16 > elfBytes.length) {
+      return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC DT_GNU_HASH ${formatHexVa(gnuHashVa)} header is outside mapped PT_LOAD` };
+    }
+    const nbuckets = readU32LE(elfBytes, hdrFoff + 0);
+    const symoffset = readU32LE(elfBytes, hdrFoff + 4);
+    const bloomSize = readU32LE(elfBytes, hdrFoff + 8);
+    if (bloomSize === 0) {
+      return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC DT_GNU_HASH bloom_size must be >= 1" };
+    }
+    if (nbuckets > MAX_RELOC_ENTRIES || bloomSize > MAX_RELOC_ENTRIES || symoffset > MAX_RELOC_ENTRIES) {
+      return { ok: false, code: "call-site-scan-limit", message: "PT_DYNAMIC DT_GNU_HASH header dimensions exceed scan limit" };
+    }
+    const fixedBytes = 16 + bloomSize * 8 + nbuckets * 4;
+    if (vaToFileOffsetInLoads(parsed.loadSegments, gnuHashVa, fixedBytes) === null || hdrFoff + fixedBytes > elfBytes.length) {
+      return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC DT_GNU_HASH bloom/buckets extend outside mapped PT_LOAD" };
+    }
+    const bucketsOff = hdrFoff + 16 + bloomSize * 8;
+    const chainsOff = bucketsOff + nbuckets * 4;
+    let maxBucketSym = 0;
+    for (let b = 0; b < nbuckets; b++) {
+      const idx = readU32LE(elfBytes, bucketsOff + b * 4);
+      if (idx === 0) continue;
+      if (idx < symoffset) {
+        return {
+          ok: false,
+          code: "elf-malformed",
+          message: `PT_DYNAMIC DT_GNU_HASH bucket[${String(b)}] index ${String(idx)} < symoffset ${String(symoffset)}`,
+        };
+      }
+      if (idx > MAX_RELOC_ENTRIES) {
+        return { ok: false, code: "call-site-scan-limit", message: `PT_DYNAMIC DT_GNU_HASH bucket index ${String(idx)} exceeds limit` };
+      }
+      if (idx > maxBucketSym) maxBucketSym = idx;
+    }
+    if (maxBucketSym === 0) {
+      return { ok: true, count: symoffset };
+    }
+    let curIdx = maxBucketSym;
+    while (curIdx < MAX_RELOC_ENTRIES) {
+      const chainOffsetFromTable = 16 + bloomSize * 8 + nbuckets * 4 + (curIdx - symoffset) * 4;
+      const chainPos = chainsOff + (curIdx - symoffset) * 4;
+      if (
+        vaToFileOffsetInLoads(parsed.loadSegments, gnuHashVa + chainOffsetFromTable, 4) === null ||
+        chainPos + 4 > elfBytes.length
+      ) {
+        return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC DT_GNU_HASH chain extends outside mapped PT_LOAD without terminator" };
+      }
+      const chainVal = readU32LE(elfBytes, chainPos);
+      if ((chainVal & 1) !== 0) {
+        return { ok: true, count: curIdx + 1 };
+      }
+      curIdx += 1;
+    }
+    return { ok: false, code: "call-site-scan-limit", message: `PT_DYNAMIC DT_GNU_HASH symbol count exceeds ${String(MAX_RELOC_ENTRIES)}` };
+  };
+
+  // Step 1: Always derive the loader's dynamic view FIRST from PT_DYNAMIC, completely independent
+  // of section headers, so truncated/missing/aliased SHT_DYNSYM headers can never shrink the audit.
+  let hasPtDynamic = false;
+  let loaderDynsym: { readonly fileOffset: number; readonly count: number; readonly bytes: number } | null = null;
+  const ePhoffDyn = readU64SafeLE(elfBytes, 32);
+  const ePhnumDyn = readU16LE(elfBytes, 56);
+  if (ePhoffDyn !== null && ePhnumDyn > 0 && ePhoffDyn + ePhnumDyn * 56 <= elfBytes.length) {
+    let ptDynCount = 0;
+    for (let pi = 0; pi < ePhnumDyn; pi++) {
+      const phOff = ePhoffDyn + pi * 56;
+      if (readU32LE(elfBytes, phOff) !== 2) continue; // PT_DYNAMIC = 2
+      ptDynCount += 1;
+      if (ptDynCount > 1) {
+        return {
+          ok: false,
+          code: "elf-malformed",
+          message: "multiple PT_DYNAMIC program headers are not permitted",
+        };
+      }
+      hasPtDynamic = true;
+      const dOff = readU64SafeLE(elfBytes, phOff + 8);
+      const dVaddr = readU64SafeLE(elfBytes, phOff + 16);
+      const dSize = readU64SafeLE(elfBytes, phOff + 32);
+      if (dOff === null || dVaddr === null || dSize === null || dSize === 0 || dOff + dSize > elfBytes.length) {
+        return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC program header is truncated or out of file bounds" };
+      }
+      const mappedDynOff = vaToFileOffsetInLoads(parsed.loadSegments, dVaddr, dSize);
+      if (mappedDynOff === null || mappedDynOff !== dOff) {
+        return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC program header does not match mapped PT_LOAD bytes" };
+      }
+      const seenDynTags = new Map<number, number>();
+      const recordUniqueTag = (tag: number, val: number): { ok: true } | { ok: false; code: string; message: string } => {
+        const prev = seenDynTags.get(tag);
+        if (prev !== undefined && prev !== val) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `PT_DYNAMIC contains conflicting duplicate tag ${String(tag)}`,
+          };
+        }
+        seenDynTags.set(tag, val);
+        return { ok: true };
+      };
+
+      let dtHash: number | null = null;
+      let dtGnuHash: number | null = null;
+      let dtSymtab: number | null = null;
+      let dtSyment: number | null = null;
+      let dtRela: number | null = null;
+      let dtRelaSz: number | null = null;
+      let dtRelaEnt: number | null = null;
+      let dtJmpRel: number | null = null;
+      let dtPltRelSz: number | null = null;
+      let dtPltRel: number | null = null;
+      let dtRelr: number | null = null;
+      let dtRelrSz: number | null = null;
+      let dtRelrEnt: number | null = null;
+      let dtInitArr: number | null = null;
+      let dtInitArrSz: number | null = null;
+      let dtFiniArr: number | null = null;
+      let dtFiniArrSz: number | null = null;
+      let dtPreInitArr: number | null = null;
+      let dtPreInitArrSz: number | null = null;
+      const uniqueTags = new Set([2, 4, 6, 7, 8, 9, 11, 20, 23, 25, 26, 27, 28, 32, 33, 35, 36, 37, 0x6ffffef5]);
+
+      for (let off = dOff; off + 16 <= dOff + dSize; off += 16) {
+        const tag = readU64SafeLE(elfBytes, off);
+        const val = readU64SafeLE(elfBytes, off + 8);
+        if (tag === null || tag === 0) break;
+        if (val === null) {
+          if (uniqueTags.has(tag)) {
+            return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC tag ${String(tag)} value exceeds safe integer range` };
+          }
+          continue;
+        }
+        if (uniqueTags.has(tag)) {
+          const uniq = recordUniqueTag(tag, val);
+          if (uniq.ok === false) return uniq;
+        }
+        if (tag === 4) dtHash = val;
+        else if (tag === 0x6ffffef5) dtGnuHash = val;
+        else if (tag === 6) dtSymtab = val;
+        else if (tag === 11) dtSyment = val;
+        else if (tag === 7) dtRela = val;
+        else if (tag === 8) dtRelaSz = val;
+        else if (tag === 9) dtRelaEnt = val;
+        else if (tag === 23) dtJmpRel = val;
+        else if (tag === 2) dtPltRelSz = val;
+        else if (tag === 20) dtPltRel = val;
+        else if (tag === 36) dtRelr = val;
+        else if (tag === 35) dtRelrSz = val;
+        else if (tag === 37) dtRelrEnt = val;
+        else if (tag === 25) dtInitArr = val;
+        else if (tag === 27) dtInitArrSz = val;
+        else if (tag === 26) dtFiniArr = val;
+        else if (tag === 28) dtFiniArrSz = val;
+        else if (tag === 32) dtPreInitArr = val;
+        else if (tag === 33) dtPreInitArrSz = val;
+      }
+
+      if (dtSyment !== null && dtSyment !== 24) {
+        return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC DT_SYMENT is ${String(dtSyment)}, expected 24` };
+      }
+      if (dtRelaEnt !== null && dtRelaEnt !== 24) {
+        return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC DT_RELAENT is ${String(dtRelaEnt)}, expected 24` };
+      }
+      if (dtRelrEnt !== null && dtRelrEnt !== 8) {
+        return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC DT_RELRENT is ${String(dtRelrEnt)}, expected 8` };
+      }
+      if (dtPltRel !== null && dtPltRel !== 7) {
+        return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC DT_PLTREL is ${String(dtPltRel)}, expected 7 (DT_RELA)` };
+      }
+      if (
+        (dtRela !== null && dtRelaSz === null) ||
+        (dtJmpRel !== null && dtPltRelSz === null) ||
+        (dtRelr !== null && dtRelrSz === null) ||
+        (dtInitArr !== null && dtInitArrSz === null) ||
+        (dtFiniArr !== null && dtFiniArrSz === null) ||
+        (dtPreInitArr !== null && dtPreInitArrSz === null)
+      ) {
+        return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC declares a relocation or init/fini table without its matching size tag" };
+      }
+
+      if (dtSymtab !== null) {
+        let sysvCount: number | null = null;
+        if (dtHash !== null) {
+          const hashFoff = vaToFileOffsetInLoads(parsed.loadSegments, dtHash, 8);
+          if (hashFoff === null || hashFoff + 8 > elfBytes.length) {
+            return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC DT_HASH ${formatHexVa(dtHash)} is outside mapped PT_LOAD` };
+          }
+          const nbucket = readU32LE(elfBytes, hashFoff + 0);
+          const nchain = readU32LE(elfBytes, hashFoff + 4);
+          if (nbucket === 0 || nchain === 0) {
+            return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC DT_HASH nbucket and nchain must be non-zero" };
+          }
+          if (nbucket > MAX_RELOC_ENTRIES || nchain > MAX_RELOC_ENTRIES) {
+            return { ok: false, code: "call-site-scan-limit", message: `PT_DYNAMIC DT_HASH dimensions exceed ${String(MAX_RELOC_ENTRIES)}` };
+          }
+          const hashBytes = 8 + (nbucket + nchain) * 4;
+          if (vaToFileOffsetInLoads(parsed.loadSegments, dtHash, hashBytes) === null || hashFoff + hashBytes > elfBytes.length) {
+            return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC DT_HASH table extends outside mapped PT_LOAD" };
+          }
+          sysvCount = nchain;
+        }
+        let gnuCount: number | null = null;
+        if (dtGnuHash !== null) {
+          const gRes = deriveGnuHashSymCount(dtGnuHash);
+          if (gRes.ok === false) return gRes;
+          gnuCount = gRes.count;
+        }
+        if (sysvCount === null && gnuCount === null) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: "PT_DYNAMIC declares DT_SYMTAB without a valid DT_HASH or DT_GNU_HASH table to bound exported symbols",
+          };
+        }
+        if (sysvCount !== null && gnuCount !== null && sysvCount !== gnuCount) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `PT_DYNAMIC DT_HASH symbol count (${String(sysvCount)}) disagrees with DT_GNU_HASH (${String(gnuCount)})`,
+          };
+        }
+        const loaderCount = sysvCount !== null ? sysvCount : (gnuCount as number);
+        if (loaderCount === 0) {
+          return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC DT_SYMTAB derived symbol count must be >= 1" };
+        }
+        const loaderBytes = loaderCount * 24;
+        const dtSymFoff = vaToFileOffsetInLoads(parsed.loadSegments, dtSymtab, loaderBytes);
+        if (dtSymFoff === null || dtSymFoff + loaderBytes > elfBytes.length) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `PT_DYNAMIC DT_SYMTAB (${String(loaderCount)} entries at ${formatHexVa(dtSymtab)}) extends outside mapped PT_LOAD`,
+          };
+        }
+        loaderDynsym = { fileOffset: dtSymFoff, count: loaderCount, bytes: loaderBytes };
+        // ALWAYS audit the full loader symbol table regardless of section headers.
+        scanElf64SymExports(dtSymFoff, loaderCount, "PT_DYNAMIC DT_SYMTAB");
+      }
+
+      const scanDynRelaTable = (va: number | null, sz: number | null, label: string): { ok: true } | { ok: false; code: string; message: string } => {
+        if (va === null || sz === null || sz === 0) return { ok: true };
+        if (sz % 24 !== 0) {
+          return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC ${label} size (${String(sz)}) is not a multiple of 24` };
+        }
+        const count = Math.floor(sz / 24);
+        if (count > MAX_RELOC_ENTRIES) {
+          return { ok: false, code: "reloc-scan-limit", message: `PT_DYNAMIC ${label} exceeds ${String(MAX_RELOC_ENTRIES)} entries` };
+        }
+        const foff = vaToFileOffsetInLoads(parsed.loadSegments, va, sz);
+        if (foff === null || foff + sz > elfBytes.length) {
+          return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC ${label} extends outside mapped PT_LOAD` };
+        }
+        for (let k = 0; k < count; k++) {
+          const rPos = foff + k * 24;
+          const rOffset = readU64SafeLE(elfBytes, rPos);
+          const rSym = readU32LE(elfBytes, rPos + 12);
+          const rAddend = readU64SafeLE(elfBytes, rPos + 16);
+          if (rSym === 0 && rAddend === targetVa) {
+            pushRef({
+              kind: "reloc-rela",
+              vaddr: rOffset !== null ? formatHexVa(rOffset) : "0x0",
+              detail: `PT_DYNAMIC ${label} addend equals target ${formatHexVa(targetVa)}`,
+            });
+          } else if (rSym > 0 && loaderDynsym !== null && rSym < loaderDynsym.count) {
+            const sp = loaderDynsym.fileOffset + rSym * 24;
+            const stShndx = readU16LE(elfBytes, sp + 6);
+            const stVal = readU64SafeLE(elfBytes, sp + 8);
+            if (stShndx !== 0 && stVal === targetVa) {
+              pushRef({
+                kind: "reloc-rela",
+                vaddr: rOffset !== null ? formatHexVa(rOffset) : "0x0",
+                detail: `PT_DYNAMIC ${label} references DT_SYMTAB #${String(rSym)} at ${formatHexVa(targetVa)}`,
+              });
+            }
+          }
+        }
+        return { ok: true };
+      };
+      const relaDynRes = scanDynRelaTable(dtRela, dtRelaSz, "DT_RELA");
+      if (relaDynRes.ok === false) return relaDynRes;
+      if (dtJmpRel !== null && dtPltRelSz !== null && dtPltRelSz > 0 && (dtPltRel === null || dtPltRel === 7)) {
+        const jmpRes = scanDynRelaTable(dtJmpRel, dtPltRelSz, "DT_JMPREL");
+        if (jmpRes.ok === false) return jmpRes;
+      }
+
+      if (dtRelr !== null && dtRelrSz !== null && dtRelrSz > 0) {
+        if (dtRelrSz % 8 !== 0) {
+          return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC DT_RELR size (${String(dtRelrSz)}) is not a multiple of 8` };
+        }
+        const count = Math.floor(dtRelrSz / 8);
+        if (count > MAX_RELOC_ENTRIES) {
+          return { ok: false, code: "reloc-scan-limit", message: `PT_DYNAMIC DT_RELR exceeds ${String(MAX_RELOC_ENTRIES)} entries` };
+        }
+        const foff = vaToFileOffsetInLoads(parsed.loadSegments, dtRelr, dtRelrSz);
+        if (foff === null || foff + dtRelrSz > elfBytes.length) {
+          return { ok: false, code: "elf-malformed", message: "PT_DYNAMIC DT_RELR extends outside mapped PT_LOAD" };
+        }
+        let where = 0;
+        const checkSlot = (slotVa: number): void => {
+          const sfo = vaToFileOffsetInLoads(parsed.loadSegments, slotVa, 8);
+          if (sfo !== null && sfo + 8 <= elfBytes.length && readU64SafeLE(elfBytes, sfo) === targetVa) {
+            pushRef({ kind: "reloc-relr", vaddr: formatHexVa(slotVa), detail: `PT_DYNAMIC DT_RELR pointer equals ${formatHexVa(targetVa)}` });
+          }
+        };
+        for (let k = 0; k < count; k++) {
+          const lo = readU32LE(elfBytes, foff + k * 8);
+          const hi = readU32LE(elfBytes, foff + k * 8 + 4);
+          if ((lo & 1) === 0) {
+            const addr = readU64SafeLE(elfBytes, foff + k * 8);
+            if (addr !== null) { checkSlot(addr); where = addr + 8; }
+          } else {
+            for (let bit = 1; bit < 32; bit++) if (((lo >>> bit) & 1) !== 0) checkSlot(where + (bit - 1) * 8);
+            for (let bit = 0; bit < 32; bit++) if (((hi >>> bit) & 1) !== 0) checkSlot(where + (31 + bit) * 8);
+            where += 63 * 8;
+          }
+        }
+      }
+
+      const scanDynPtrArray = (va: number | null, sz: number | null, label: string): { ok: true } | { ok: false; code: string; message: string } => {
+        if (va === null || sz === null || sz === 0) return { ok: true };
+        if (sz % 8 !== 0) {
+          return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC ${label} size (${String(sz)}) is not a multiple of 8` };
+        }
+        const count = Math.floor(sz / 8);
+        if (count > MAX_RELOC_ENTRIES) {
+          return { ok: false, code: "call-site-scan-limit", message: `PT_DYNAMIC ${label} exceeds ${String(MAX_RELOC_ENTRIES)} entries` };
+        }
+        const foff = vaToFileOffsetInLoads(parsed.loadSegments, va, sz);
+        if (foff === null || foff + sz > elfBytes.length) {
+          return { ok: false, code: "elf-malformed", message: `PT_DYNAMIC ${label} extends outside mapped PT_LOAD` };
+        }
+        for (let k = 0; k < count; k++) {
+          if (readU64SafeLE(elfBytes, foff + k * 8) === targetVa) {
+            pushRef({ kind: "init-fini-array", vaddr: formatHexVa(va + k * 8), detail: `PT_DYNAMIC ${label} entry points to ${formatHexVa(targetVa)}` });
+          }
+        }
+        return { ok: true };
+      };
+      const initArrRes = scanDynPtrArray(dtInitArr, dtInitArrSz, "DT_INIT_ARRAY");
+      if (initArrRes.ok === false) return initArrRes;
+      const finiArrRes = scanDynPtrArray(dtFiniArr, dtFiniArrSz, "DT_FINI_ARRAY");
+      if (finiArrRes.ok === false) return finiArrRes;
+      const preInitArrRes = scanDynPtrArray(dtPreInitArr, dtPreInitArrSz, "DT_PREINIT_ARRAY");
+      if (preInitArrRes.ok === false) return preInitArrRes;
+    }
+  }
+
+  // Step 2: Also audit EVERY section header (SHT_DYNSYM, SHT_RELA, SHT_RELR, init/fini arrays),
+  // taking the union with the loader view and failing closed whenever section headers disagree
+  // with the loader view or with each other in offset, extent, or entry size.
+  const eShoffAudit = readU64SafeLE(elfBytes, 40);
   const meta = readSectionTableMeta(elfBytes);
-  const dynsymFileOffsets = new Set<number>();
+  if (eShoffAudit !== null && eShoffAudit !== 0 && meta === null) {
+    return {
+      ok: false,
+      code: "elf-malformed",
+      message: "ELF declares e_shoff != 0 with an unreadable or truncated section header table",
+    };
+  }
   if (meta !== null) {
     const seenAuditSecs = new Set<string>();
+    let firstDynsymSpan: { readonly off: number; readonly size: number } | null = null;
     let totalRelocs = 0;
     let totalDynsym = 0;
     let totalInitArr = 0;
@@ -469,20 +856,66 @@ export function auditTargetAddressTaken(
       const shSize = readU64SafeLE(elfBytes, p + 32);
       const shLink = readU32LE(elfBytes, p + 40);
       const shEntsize = readU64SafeLE(elfBytes, p + 56);
-      if (shOff === null || shSize === null || shOff + shSize > elfBytes.length) continue;
+      const isAuditSec =
+        shType === SHT_DYNSYM ||
+        shType === SHT_RELA ||
+        shType === SHT_RELR ||
+        shType === SHT_INIT_ARRAY ||
+        shType === SHT_FINI_ARRAY ||
+        shType === SHT_PREINIT_ARRAY;
+      if (!isAuditSec) continue;
+      if (shOff === null || shSize === null || shOff + shSize > elfBytes.length) {
+        return {
+          ok: false,
+          code: "elf-malformed",
+          message: `audit section #${String(i)} (type ${String(shType)}) extends outside file bounds`,
+        };
+      }
 
-      // 1. `.dynsym` exports (fail closed on non-standard sh_entsize != 24 so a decoy larger-stride
-      //    dynsym section can never shadow or hide real Elf64_Sym export entries).
+      // 1. `.dynsym` exports: validate sh_entsize === 24 and exact multiple of 24 (even if sh_size === 0),
+      //    cross-check offset & extent against PT_DYNAMIC DT_SYMTAB and all other SHT_DYNSYM headers.
       if (shType === SHT_DYNSYM) {
-        if (shSize > 0 && shEntsize !== 24) {
+        if (shEntsize !== 24) {
           return {
             ok: false,
             code: "elf-malformed",
             message: `.dynsym section #${String(i)} has sh_entsize ${String(shEntsize ?? -1)}, expected 24`,
           };
         }
+        if (shSize % 24 !== 0) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `.dynsym section #${String(i)} sh_size (${String(shSize)}) is not a multiple of 24`,
+          };
+        }
+        if (loaderDynsym !== null) {
+          if (shOff !== loaderDynsym.fileOffset || shSize !== loaderDynsym.bytes) {
+            return {
+              ok: false,
+              code: "elf-malformed",
+              message: `SHT_DYNSYM #${String(i)} [0x${shOff.toString(16)}, +${String(shSize)}) disagrees with PT_DYNAMIC DT_SYMTAB [0x${loaderDynsym.fileOffset.toString(16)}, +${String(loaderDynsym.bytes)})`,
+            };
+          }
+        } else if (hasPtDynamic) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `SHT_DYNSYM #${String(i)} is present but PT_DYNAMIC declares no DT_SYMTAB`,
+          };
+        }
+        if (firstDynsymSpan !== null) {
+          if (shOff !== firstDynsymSpan.off || shSize !== firstDynsymSpan.size) {
+            return {
+              ok: false,
+              code: "elf-malformed",
+              message: `conflicting SHT_DYNSYM #${String(i)} [0x${shOff.toString(16)}, +${String(shSize)}) disagrees with earlier SHT_DYNSYM [0x${firstDynsymSpan.off.toString(16)}, +${String(firstDynsymSpan.size)})`,
+            };
+          }
+        } else {
+          firstDynsymSpan = { off: shOff, size: shSize };
+        }
         const ent = 24;
-        if (shSize > 0) dynsymFileOffsets.add(shOff);
         const secKey = `dynsym:${String(shOff)}:${String(shSize)}:${String(ent)}`;
         if (seenAuditSecs.has(secKey)) continue;
         seenAuditSecs.add(secKey);
@@ -491,21 +924,7 @@ export function auditTargetAddressTaken(
         if (totalDynsym > MAX_RELOC_ENTRIES) {
           return { ok: false, code: "call-site-scan-limit", message: `dynsym audit exceeded ${String(MAX_RELOC_ENTRIES)} entries` };
         }
-        for (let k = 0; k < count; k++) {
-          const sOff = shOff + k * ent;
-          const stInfo = elfBytes[sOff + 4] as number;
-          const bind = stInfo >>> 4;
-          const stShndx = readU16LE(elfBytes, sOff + 6);
-          const stVal = readU64SafeLE(elfBytes, sOff + 8);
-          if (stShndx !== 0 && stVal === targetVa && (bind === 1 || bind === 2)) {
-            pushRef({
-              kind: "dynsym-export",
-              vaddr: formatHexVa(targetVa),
-              detail: `exported in .dynsym entry #${String(k)}`,
-            });
-            break;
-          }
-        }
+        scanElf64SymExports(shOff, count, `.dynsym #${String(i)}`);
       }
 
       // 2. `.rela.*` relocations referencing `targetVa` via addend or linked symbol
@@ -515,6 +934,13 @@ export function auditTargetAddressTaken(
             ok: false,
             code: "elf-malformed",
             message: `SHT_RELA section #${String(i)} has sh_entsize ${String(shEntsize ?? -1)}, expected 24`,
+          };
+        }
+        if (shSize % 24 !== 0) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `SHT_RELA section #${String(i)} sh_size (${String(shSize)}) is not a multiple of 24`,
           };
         }
         const ent = 24;
@@ -581,6 +1007,13 @@ export function auditTargetAddressTaken(
             message: `SHT_RELR section #${String(i)} has sh_entsize ${String(shEntsize ?? -1)}, expected 8`,
           };
         }
+        if (shSize % 8 !== 0) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `SHT_RELR section #${String(i)} sh_size (${String(shSize)}) is not a multiple of 8`,
+          };
+        }
         const secKey = `relr:${String(shOff)}:${String(shSize)}:8`;
         if (seenAuditSecs.has(secKey)) continue;
         seenAuditSecs.add(secKey);
@@ -633,6 +1066,13 @@ export function auditTargetAddressTaken(
             message: `init/fini array section #${String(i)} has sh_entsize ${String(shEntsize ?? -1)}, expected 8`,
           };
         }
+        if (shSize % 8 !== 0) {
+          return {
+            ok: false,
+            code: "elf-malformed",
+            message: `init/fini array section #${String(i)} sh_size (${String(shSize)}) is not a multiple of 8`,
+          };
+        }
         const secKey = `arr:${String(shType)}:${String(shOff)}:${String(shSize)}:8`;
         if (seenAuditSecs.has(secKey)) continue;
         seenAuditSecs.add(secKey);
@@ -652,159 +1092,6 @@ export function auditTargetAddressTaken(
           }
         }
       }
-    }
-  }
-
-  // 3b. Also scan PT_DYNAMIC directly (DT_SYMTAB/DT_SYMENT/DT_HASH, DT_RELA, DT_RELR, DT_INIT_ARRAY, DT_FINI_ARRAY)
-  //     so section-stripped PIEs (`e_shoff === 0`) or disagreeing SHT_DYNSYM headers cannot bypass the audit.
-  const ePhoffDyn = readU64SafeLE(elfBytes, 32);
-  const ePhnumDyn = readU16LE(elfBytes, 56);
-  if (ePhoffDyn !== null && ePhnumDyn > 0 && ePhoffDyn + ePhnumDyn * 56 <= elfBytes.length) {
-    for (let pi = 0; pi < ePhnumDyn; pi++) {
-      const phOff = ePhoffDyn + pi * 56;
-      if (readU32LE(elfBytes, phOff) !== 2) continue; // PT_DYNAMIC = 2
-      const dOff = readU64SafeLE(elfBytes, phOff + 8);
-      const dSize = readU64SafeLE(elfBytes, phOff + 32);
-      if (dOff === null || dSize === null || dOff + dSize > elfBytes.length) continue;
-      let dtHash: number | null = null;
-      let dtSymtab: number | null = null;
-      let dtSyment: number | null = null;
-      let dtRela: number | null = null;
-      let dtRelaSz = 0;
-      let dtRelr: number | null = null;
-      let dtRelrSz = 0;
-      let dtInitArr: number | null = null;
-      let dtInitArrSz = 0;
-      let dtFiniArr: number | null = null;
-      let dtFiniArrSz = 0;
-      for (let off = dOff; off + 16 <= dOff + dSize; off += 16) {
-        const tag = readU64SafeLE(elfBytes, off);
-        const val = readU64SafeLE(elfBytes, off + 8);
-        if (tag === null || tag === 0) break;
-        if (val === null) continue;
-        if (tag === 4) dtHash = val;
-        else if (tag === 6) dtSymtab = val;
-        else if (tag === 11) dtSyment = val;
-        else if (tag === 7) dtRela = val;
-        else if (tag === 8) dtRelaSz = val;
-        else if (tag === 36) dtRelr = val;
-        else if (tag === 35) dtRelrSz = val;
-        else if (tag === 25) dtInitArr = val;
-        else if (tag === 27) dtInitArrSz = val;
-        else if (tag === 26) dtFiniArr = val;
-        else if (tag === 28) dtFiniArrSz = val;
-      }
-      if (dtSyment !== null && dtSyment !== 24) {
-        return {
-          ok: false,
-          code: "elf-malformed",
-          message: `PT_DYNAMIC DT_SYMENT is ${String(dtSyment)}, expected 24`,
-        };
-      }
-      if (dtSymtab !== null) {
-        const dtSymFoff = vaToFileOffsetInLoads(parsed.loadSegments, dtSymtab, 24);
-        if (dtSymFoff === null) {
-          return {
-            ok: false,
-            code: "elf-malformed",
-            message: `PT_DYNAMIC DT_SYMTAB ${formatHexVa(dtSymtab)} is outside mapped PT_LOAD segments`,
-          };
-        }
-        if (dynsymFileOffsets.size > 0) {
-          for (const secOff of dynsymFileOffsets) {
-            if (secOff !== dtSymFoff) {
-              return {
-                ok: false,
-                code: "elf-malformed",
-                message: `SHT_DYNSYM file offset 0x${secOff.toString(16)} disagrees with PT_DYNAMIC DT_SYMTAB offset 0x${dtSymFoff.toString(16)}`,
-              };
-            }
-          }
-        } else if (dtHash !== null) {
-          const hashFoff = vaToFileOffsetInLoads(parsed.loadSegments, dtHash, 8);
-          if (hashFoff !== null && hashFoff + 8 <= elfBytes.length) {
-            const nchain = readU32LE(elfBytes, hashFoff + 4);
-            if (nchain > MAX_RELOC_ENTRIES) {
-              return { ok: false, code: "call-site-scan-limit", message: `DT_SYMTAB entry count (${String(nchain)}) exceeds ${String(MAX_RELOC_ENTRIES)}` };
-            }
-            const symBytes = nchain * 24;
-            if (dtSymFoff + symBytes <= elfBytes.length) {
-              for (let k = 0; k < nchain; k++) {
-                const sOff = dtSymFoff + k * 24;
-                const stInfo = elfBytes[sOff + 4] as number;
-                const bind = stInfo >>> 4;
-                const stShndx = readU16LE(elfBytes, sOff + 6);
-                const stVal = readU64SafeLE(elfBytes, sOff + 8);
-                if (stShndx !== 0 && stVal === targetVa && (bind === 1 || bind === 2)) {
-                  pushRef({
-                    kind: "dynsym-export",
-                    vaddr: formatHexVa(targetVa),
-                    detail: `exported in PT_DYNAMIC DT_SYMTAB entry #${String(k)}`,
-                  });
-                  break;
-                }
-              }
-            }
-          }
-        }
-      }
-      if (dtRela !== null && dtRelaSz >= 24 && dtRelaSz <= MAX_RELOC_ENTRIES * 24) {
-        const foff = vaToFileOffsetInLoads(parsed.loadSegments, dtRela, dtRelaSz);
-        if (foff !== null && foff + dtRelaSz <= elfBytes.length) {
-          const count = Math.floor(dtRelaSz / 24);
-          for (let k = 0; k < count; k++) {
-            const rPos = foff + k * 24;
-            const rOffset = readU64SafeLE(elfBytes, rPos);
-            const rSym = readU32LE(elfBytes, rPos + 12);
-            const rAddend = readU64SafeLE(elfBytes, rPos + 16);
-            if (rSym === 0 && rAddend === targetVa) {
-              pushRef({
-                kind: "reloc-rela",
-                vaddr: rOffset !== null ? formatHexVa(rOffset) : "0x0",
-                detail: `PT_DYNAMIC DT_RELA addend equals target ${formatHexVa(targetVa)}`,
-              });
-            }
-          }
-        }
-      }
-      if (dtRelr !== null && dtRelrSz >= 8 && dtRelrSz <= MAX_RELOC_ENTRIES * 8) {
-        const foff = vaToFileOffsetInLoads(parsed.loadSegments, dtRelr, dtRelrSz);
-        if (foff !== null && foff + dtRelrSz <= elfBytes.length) {
-          const count = Math.floor(dtRelrSz / 8);
-          let where = 0;
-          const checkSlot = (slotVa: number): void => {
-            const sfo = vaToFileOffsetInLoads(parsed.loadSegments, slotVa, 8);
-            if (sfo !== null && sfo + 8 <= elfBytes.length && readU64SafeLE(elfBytes, sfo) === targetVa) {
-              pushRef({ kind: "reloc-relr", vaddr: formatHexVa(slotVa), detail: `PT_DYNAMIC DT_RELR pointer equals ${formatHexVa(targetVa)}` });
-            }
-          };
-          for (let k = 0; k < count; k++) {
-            const lo = readU32LE(elfBytes, foff + k * 8);
-            const hi = readU32LE(elfBytes, foff + k * 8 + 4);
-            if ((lo & 1) === 0) {
-              const addr = readU64SafeLE(elfBytes, foff + k * 8);
-              if (addr !== null) { checkSlot(addr); where = addr + 8; }
-            } else {
-              for (let bit = 1; bit < 32; bit++) if (((lo >>> bit) & 1) !== 0) checkSlot(where + (bit - 1) * 8);
-              for (let bit = 0; bit < 32; bit++) if (((hi >>> bit) & 1) !== 0) checkSlot(where + (31 + bit) * 8);
-              where += 63 * 8;
-            }
-          }
-        }
-      }
-      const scanDynPtrArray = (va: number | null, sz: number): void => {
-        if (va === null || sz < 8 || sz > MAX_RELOC_ENTRIES * 8) return;
-        const foff = vaToFileOffsetInLoads(parsed.loadSegments, va, sz);
-        if (foff === null || foff + sz > elfBytes.length) return;
-        const count = Math.floor(sz / 8);
-        for (let k = 0; k < count; k++) {
-          if (readU64SafeLE(elfBytes, foff + k * 8) === targetVa) {
-            pushRef({ kind: "init-fini-array", vaddr: formatHexVa(va + k * 8), detail: `PT_DYNAMIC init/fini entry points to ${formatHexVa(targetVa)}` });
-          }
-        }
-      };
-      scanDynPtrArray(dtInitArr, dtInitArrSz);
-      scanDynPtrArray(dtFiniArr, dtFiniArrSz);
     }
   }
 

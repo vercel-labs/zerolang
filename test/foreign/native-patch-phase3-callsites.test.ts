@@ -13,8 +13,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { applyNativePatch, revertNativePatch } from "../../src/foreign/native-patch-apply.ts";
-import { readElf64LayoutForNewSegment } from "../../src/foreign/native-patch-callsites.ts";
+import { auditTargetAddressTaken, readElf64LayoutForNewSegment } from "../../src/foreign/native-patch-callsites.ts";
 import { checkNativePatch } from "../../src/foreign/native-patch-check.ts";
+import { parseForeignElf } from "../../src/foreign/elf-symbols.ts";
+import { archById } from "../../src/arch/descriptor.ts";
 import {
   bytesToHexLower,
   computeExpectedOutputDigest,
@@ -2697,4 +2699,292 @@ test("Security regression: decoy larger-stride .dynsym/.rela.dyn or DT_SYMTAB di
   const rBadDtSym = checkNativePatch(withBadDtSymtab, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
   assert.equal(rBadDtSym.ok, false, "SHT_DYNSYM disagreeing with PT_DYNAMIC DT_SYMTAB must fail closed");
   if (!rBadDtSym.ok) assert.equal(rBadDtSym.code, "elf-malformed");
+});
+
+test("Security regression: PT_DYNAMIC loader export audit (DT_SYMTAB + DT_HASH/DT_GNU_HASH) cannot be shrunk by section headers", () => {
+  const baseCode = [
+    0x48, 0x8d, 0x04, 0x3f, 0xc3, 0x90, 0x90, 0x90, // 0x1000: fn_target (8 B)
+    0xe8, 0xf3, 0xff, 0xff, 0xff, 0xc3,             // 0x1008: caller (`call 0x1000; ret`)
+  ];
+  const replBytes = [0x48, 0x8d, 0x04, 0x3f, 0xc3];
+
+  // Builds a self-contained ELF64 x86-64 PIE with PT_LOAD #0 RX (0x1000), PT_LOAD #1 RW (0x2000,
+  // holding the loader's dynsym table at 0x2000, DT_HASH at 0x2080, DT_GNU_HASH at 0x20c0, and
+  // PT_DYNAMIC at 0x2120), PT_GNU_STACK (NX), plus configurable SHT_DYNSYM section headers.
+  const buildDynPie = (opts: {
+    exportTargetAtSym2: boolean;
+    includeSysvHash?: boolean;
+    sysvNchain?: number;
+    includeGnuHash?: boolean;
+    gnuSymOffset?: number;
+    gnuChainLastIdx?: number;
+    dtSyment?: number;
+    dupConflictingDtSymtab?: boolean;
+    secondPtDynamic?: boolean;
+    shtDynsyms?: readonly { off: number; size: number; entsize: number }[];
+  }): Uint8Array => {
+    const codeOff = 0x1000;
+    const rwOff = 0x2000;
+    const rwVa = 0x2000;
+    const rwFilesz = 0x200;
+    const dynsymOff = rwOff + 0x00;   // 0x2000: 3 Elf64_Sym entries = 72 B (0=null, 1=caller, 2=fn_target or local)
+    const hashOff = rwOff + 0x80;     // 0x2080: SysV DT_HASH
+    const gnuHashOff = rwOff + 0xc0;  // 0x20c0: GNU DT_GNU_HASH
+    const dynOff = rwOff + 0x120;     // 0x2120: PT_DYNAMIC
+
+    const strtab = "\0fn_target\0caller\0";
+    const shstr = "\0.text\0.symtab\0.strtab\0.shstrtab\0.dynsym\0";
+    const symtabOff = 0x2400;
+    const strtabOff = 0x2500;
+    const shstrOff = 0x2580;
+    const shoff = 0x2600;
+    const shtDynsyms = opts.shtDynsyms ?? [];
+    const shnum = 5 + shtDynsyms.length; // null, .text, .symtab, .strtab, .shstrtab, + dynsyms
+    const phnum = opts.secondPtDynamic ? 5 : 4; // RX, RW, GNU_STACK, PT_DYNAMIC (+ optional 2nd PT_DYNAMIC)
+    const buf = new Uint8Array(shoff + shnum * 64);
+
+    buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+    buf[4] = 2; buf[5] = 1; buf[6] = 1;
+    w16(buf, 16, 3); w16(buf, 18, 62); w32(buf, 20, 1);
+    w64(buf, 24, 0x1000); w64(buf, 32, 64); w64(buf, 40, shoff);
+    w16(buf, 52, 64); w16(buf, 54, 56); w16(buf, 56, phnum);
+    w16(buf, 58, 64); w16(buf, 60, shnum); w16(buf, 62, 4);
+
+    // PT_LOAD #0 RX
+    w32(buf, 64, 1); w32(buf, 68, 5);
+    w64(buf, 72, codeOff); w64(buf, 80, 0x1000); w64(buf, 88, 0x1000);
+    w64(buf, 96, baseCode.length); w64(buf, 104, baseCode.length); w64(buf, 112, 0x1000);
+    // PT_LOAD #1 RW + .bss
+    w32(buf, 120, 1); w32(buf, 124, 6);
+    w64(buf, 128, rwOff); w64(buf, 136, rwVa); w64(buf, 144, rwVa);
+    w64(buf, 152, rwFilesz); w64(buf, 160, 0x4500); w64(buf, 168, 0x1000);
+    // PT_GNU_STACK RW (NX)
+    w32(buf, 176, 0x6474e551); w32(buf, 180, 6); w64(buf, 224, 16);
+
+    // Populate code + loader dynsym (3 entries: 0=UND, 1=caller global, 2=fn_target global or local)
+    buf.set(baseCode, codeOff);
+    // sym 1: caller @ 0x1008 (STB_GLOBAL)
+    w32(buf, dynsymOff + 24 + 0, 11);
+    buf[dynsymOff + 24 + 4] = 0x12;
+    w16(buf, dynsymOff + 24 + 6, 1);
+    w64(buf, dynsymOff + 24 + 8, 0x1008);
+    w64(buf, dynsymOff + 24 + 16, 6);
+    // sym 2: fn_target @ 0x1000 (STB_GLOBAL if exportTargetAtSym2, else STB_LOCAL)
+    w32(buf, dynsymOff + 48 + 0, 1);
+    buf[dynsymOff + 48 + 4] = opts.exportTargetAtSym2 ? 0x12 : 0x02;
+    w16(buf, dynsymOff + 48 + 6, 1);
+    w64(buf, dynsymOff + 48 + 8, 0x1000);
+    w64(buf, dynsymOff + 48 + 16, 8);
+
+    // Populate SysV DT_HASH: nbucket=1, nchain=sysvNchain (default 3)
+    const nchain = opts.sysvNchain ?? 3;
+    w32(buf, hashOff + 0, 1);
+    w32(buf, hashOff + 4, nchain);
+    w32(buf, hashOff + 8, 1); // bucket[0] = 1
+    // chains[0..nchain-1] = 0
+
+    // Populate GNU DT_GNU_HASH: nbuckets=1, symoffset=1 (or override), bloom_size=1, bloom_shift=6
+    const symoffset = opts.gnuSymOffset ?? 1;
+    const lastIdx = opts.gnuChainLastIdx ?? 2;
+    w32(buf, gnuHashOff + 0, 1); // nbuckets
+    w32(buf, gnuHashOff + 4, symoffset);
+    w32(buf, gnuHashOff + 8, 1); // bloom_size
+    w32(buf, gnuHashOff + 12, 6); // bloom_shift
+    w64(buf, gnuHashOff + 16, 1); // bloom[0]
+    w32(buf, gnuHashOff + 24, symoffset); // bucket[0] = symoffset
+    for (let idx = symoffset; idx <= lastIdx; idx++) {
+      w32(buf, gnuHashOff + 28 + (idx - symoffset) * 4, idx === lastIdx ? 1 : 0);
+    }
+
+    // Build PT_DYNAMIC entries
+    const dynEntries: [number, number][] = [
+      [6, rwVa + (dynsymOff - rwOff)], // DT_SYMTAB
+      [11, opts.dtSyment ?? 24],       // DT_SYMENT
+    ];
+    if (opts.dupConflictingDtSymtab) {
+      dynEntries.push([6, rwVa + (dynsymOff - rwOff) + 24]);
+    }
+    if (opts.includeSysvHash) {
+      dynEntries.push([4, rwVa + (hashOff - rwOff)]); // DT_HASH
+    }
+    if (opts.includeGnuHash) {
+      dynEntries.push([0x6ffffef5, rwVa + (gnuHashOff - rwOff)]); // DT_GNU_HASH
+    }
+    dynEntries.push([0, 0]);
+    for (let i = 0; i < dynEntries.length; i++) {
+      w64(buf, dynOff + i * 16, dynEntries[i]![0]);
+      w64(buf, dynOff + i * 16 + 8, dynEntries[i]![1]);
+    }
+    const dynBytes = dynEntries.length * 16;
+    // PT_DYNAMIC phdr #3
+    w32(buf, 232, 2); w32(buf, 236, 6);
+    w64(buf, 240, dynOff); w64(buf, 248, dynOff); w64(buf, 256, dynOff);
+    w64(buf, 264, dynBytes); w64(buf, 272, dynBytes); w64(buf, 280, 8);
+    if (opts.secondPtDynamic) {
+      w32(buf, 288, 2); w32(buf, 292, 6);
+      w64(buf, 296, dynOff); w64(buf, 304, dynOff); w64(buf, 312, dynOff);
+      w64(buf, 320, dynBytes); w64(buf, 328, dynBytes); w64(buf, 336, 8);
+    }
+
+    // Populate .symtab (fn_target local, caller global) + .strtab + .shstrtab
+    for (let i = 0; i < strtab.length; i++) buf[strtabOff + i] = strtab.charCodeAt(i);
+    for (let i = 0; i < shstr.length; i++) buf[shstrOff + i] = shstr.charCodeAt(i);
+    // sym 1: fn_target (local)
+    w32(buf, symtabOff + 24, 1); buf[symtabOff + 28] = 0x02; w16(buf, symtabOff + 30, 1);
+    w64(buf, symtabOff + 32, 0x1000); w64(buf, symtabOff + 40, 8);
+    // sym 2: caller (global)
+    w32(buf, symtabOff + 48, 11); buf[symtabOff + 52] = 0x12; w16(buf, symtabOff + 54, 1);
+    w64(buf, symtabOff + 56, 0x1008); w64(buf, symtabOff + 64, 6);
+
+    const putSh = (idx: number, name: number, type: number, flags: number, addr: number, off: number, size: number, link: number, info: number, ent: number): void => {
+      const p = shoff + idx * 64;
+      w32(buf, p, name); w32(buf, p + 4, type); w64(buf, p + 8, flags);
+      w64(buf, p + 16, addr); w64(buf, p + 24, off); w64(buf, p + 32, size);
+      w32(buf, p + 40, link); w32(buf, p + 44, info); w64(buf, p + 48, 8); w64(buf, p + 56, ent);
+    };
+    putSh(1, 1, 1, 6, 0x1000, codeOff, baseCode.length, 0, 0, 0);
+    putSh(2, 7, 2, 0, 0, symtabOff, 72, 3, 2, 24);
+    putSh(3, 15, 3, 0, 0, strtabOff, strtab.length, 0, 0, 0);
+    putSh(4, 23, 3, 0, 0, shstrOff, shstr.length, 0, 0, 0);
+    for (let i = 0; i < shtDynsyms.length; i++) {
+      const ds = shtDynsyms[i]!;
+      putSh(5 + i, 33, 11, 2, ds.off, ds.off, ds.size, 3, 1, ds.entsize);
+    }
+    return buf;
+  };
+
+  // Case 1 (Finding 6): Truncated SHT_DYNSYM (sh_size=24) placed at DT_SYMTAB offset while loader
+  //         exports fn_target at sym #2 (sized by DT_HASH=3) MUST fail closed (`elf-malformed`)!
+  const truncDynSysv = buildDynPie({
+    exportTargetAtSym2: true,
+    includeSysvHash: true,
+    shtDynsyms: [{ off: 0x2000, size: 24, entsize: 24 }],
+  });
+  const rTruncSysv = checkNativePatch(truncDynSysv, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rTruncSysv.ok, false, "truncated SHT_DYNSYM at DT_SYMTAB offset must fail closed");
+  if (!rTruncSysv.ok) assert.equal(rTruncSysv.code, "elf-malformed");
+
+  // Case 2: Truncated SHT_DYNSYM (sh_size=24) with DT_GNU_HASH ONLY (no DT_HASH) MUST fail closed!
+  const truncDynGnu = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    shtDynsyms: [{ off: 0x2000, size: 24, entsize: 24 }],
+  });
+  const rTruncGnu = checkNativePatch(truncDynGnu, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rTruncGnu.ok, false, "truncated SHT_DYNSYM against DT_GNU_HASH must fail closed");
+  if (!rTruncGnu.ok) assert.equal(rTruncGnu.code, "elf-malformed");
+
+  // Case 3: DT_GNU_HASH ONLY with NO SHT_DYNSYM section header at all (section-stripped dynsym)
+  //         exporting fn_target at sym #2 MUST refuse with `target-address-taken`!
+  const gnuOnlyExport = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    shtDynsyms: [],
+  });
+  const rGnuExport = checkNativePatch(gnuOnlyExport, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rGnuExport.ok, false, "DT_GNU_HASH-only binary exporting target must refuse with target-address-taken");
+  if (!rGnuExport.ok) assert.equal(rGnuExport.code, "target-address-taken");
+
+  // Case 4 (Positive control): DT_GNU_HASH ONLY with matching SHT_DYNSYM (72 B) and local fn_target -> PASSES!
+  const gnuOnlyClean = buildDynPie({
+    exportTargetAtSym2: false,
+    includeGnuHash: true,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rGnuClean = checkNativePatch(gnuOnlyClean, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rGnuClean.ok, true, rGnuClean.ok ? "" : `${rGnuClean.code}: ${rGnuClean.message}`);
+
+  // Case 5: Missing hash tables (DT_SYMTAB present, NEITHER DT_HASH nor DT_GNU_HASH) -> FAIL CLOSED (`elf-malformed`)!
+  const missingHash = buildDynPie({
+    exportTargetAtSym2: true,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rMissingHash = checkNativePatch(missingHash, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rMissingHash.ok, false, "DT_SYMTAB without DT_HASH or DT_GNU_HASH must fail closed");
+  if (!rMissingHash.ok) assert.equal(rMissingHash.code, "elf-malformed");
+
+  // Case 6: DT_HASH vs DT_GNU_HASH symbol-count disagreement (nchain=2 vs gnu=3) -> FAIL CLOSED (`elf-malformed`)!
+  const hashDisagree = buildDynPie({
+    exportTargetAtSym2: true,
+    includeSysvHash: true,
+    sysvNchain: 2,
+    includeGnuHash: true,
+    gnuChainLastIdx: 2,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rHashDisagree = checkNativePatch(hashDisagree, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rHashDisagree.ok, false, "disagreeing DT_HASH and DT_GNU_HASH counts must fail closed");
+  if (!rHashDisagree.ok) assert.equal(rHashDisagree.code, "elf-malformed");
+
+  // Case 7: Zero sh_size SHT_DYNSYM (sh_size=0, sh_entsize=24) alongside non-empty DT_SYMTAB -> FAIL CLOSED (`elf-malformed`)!
+  const zeroSizeDynsym = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    shtDynsyms: [{ off: 0x2000, size: 0, entsize: 24 }],
+  });
+  const rZeroSize = checkNativePatch(zeroSizeDynsym, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rZeroSize.ok, false, "zero sh_size SHT_DYNSYM must fail closed");
+  if (!rZeroSize.ok) assert.equal(rZeroSize.code, "elf-malformed");
+
+  // Case 8: Non-multiple-of-24 sh_size SHT_DYNSYM (sh_size=36) -> FAIL CLOSED (`elf-malformed`)!
+  const oddSizeDynsym = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    shtDynsyms: [{ off: 0x2000, size: 36, entsize: 24 }],
+  });
+  const rOddSize = checkNativePatch(oddSizeDynsym, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rOddSize.ok, false, "non-multiple-of-24 SHT_DYNSYM size must fail closed");
+  if (!rOddSize.ok) assert.equal(rOddSize.code, "elf-malformed");
+
+  // Case 9: Overlapping / aliased conflicting SHT_DYNSYM sections (one 72 B, one 24 B) -> FAIL CLOSED (`elf-malformed`)!
+  const aliasedDynsyms = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    shtDynsyms: [
+      { off: 0x2000, size: 72, entsize: 24 },
+      { off: 0x2000, size: 24, entsize: 24 },
+    ],
+  });
+  const rAliased = checkNativePatch(aliasedDynsyms, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rAliased.ok, false, "conflicting aliased SHT_DYNSYM headers must fail closed");
+  if (!rAliased.ok) assert.equal(rAliased.code, "elf-malformed");
+
+  // Case 10: Invalid DT_SYMENT (48 != 24) -> FAIL CLOSED (`elf-malformed`)!
+  const badDtSyment = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    dtSyment: 48,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rBadSyment = checkNativePatch(badDtSyment, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rBadSyment.ok, false, "DT_SYMENT != 24 must fail closed");
+  if (!rBadSyment.ok) assert.equal(rBadSyment.code, "elf-malformed");
+
+  // Case 11: Conflicting duplicate DT_SYMTAB tags inside one PT_DYNAMIC -> FAIL CLOSED (`elf-malformed`)!
+  const dupDtSymtab = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    dupConflictingDtSymtab: true,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rDupDtSym = checkNativePatch(dupDtSymtab, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rDupDtSym.ok, false, "conflicting duplicate DT_SYMTAB tags must fail closed");
+  if (!rDupDtSym.ok) assert.equal(rDupDtSym.code, "elf-malformed");
+
+  // Case 12: Multiple PT_DYNAMIC program headers -> FAIL CLOSED in BOTH checkNativePatch AND direct auditTargetAddressTaken!
+  const multiPtDyn = buildDynPie({
+    exportTargetAtSym2: true,
+    includeGnuHash: true,
+    secondPtDynamic: true,
+    shtDynsyms: [{ off: 0x2000, size: 72, entsize: 24 }],
+  });
+  const rMultiDyn = checkNativePatch(multiPtDyn, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rMultiDyn.ok, false, "multiple PT_DYNAMIC headers must fail closed");
+  const parsedClean = parseForeignElf(gnuOnlyClean);
+  assert.equal(parsedClean.ok, true);
+  if (parsedClean.ok) {
+    const directRes = auditTargetAddressTaken(multiPtDyn, parsedClean.elf, archById("linux-x86_64")!, 0x1000, 0x1008);
+    assert.equal(directRes.ok, false, "auditTargetAddressTaken must fail closed directly on multiple PT_DYNAMIC headers");
+    if (!directRes.ok) assert.equal(directRes.code, "elf-malformed");
+  }
 });
