@@ -214,20 +214,29 @@ type PatternKind =
   | "fcmp"
   | "fp_imm"
   | "neon_3same"
+  | "neon_3same_fp16"
   | "neon_3diff"
   | "neon_dotprod"
   | "neon_aes"
   | "neon_sha2reg"
   | "neon_sha3reg"
+  | "neon_i8mm_vec"
+  | "neon_bf16_vec"
   | "neon_copy"
   | "neon_perm"
   | "neon_ext"
   | "neon_tbl"
   | "neon_2misc"
+  | "neon_2misc_fp16"
   | "neon_across"
   | "neon_modimm"
+  | "neon_modimm_fp16"
   | "neon_shimm"
+  | "neon_indexed"
   | "neon_scalar_addp"
+  | "neon_scalar_fp_pairwise"
+  | "neon_scalar_2misc_fp16"
+  | "neon_scalar_frecps_fp16"
   | "neon_scalar_cvtf"
   | "neon_scalar_fcvtz"
   | "neon_scalar_frecpe"
@@ -249,9 +258,9 @@ type PatternEntry = {
  * Order is unambiguous because every pair of entries has disjoint fixed bits.
  */
 const PATTERNS: readonly PatternEntry[] = [
-  // Advanced SIMD LD1/ST1 multiple structures & LD1R replicate
+  // Advanced SIMD LD1..4/ST1..4 multiple structures & LD1R..LD4R replicate
   { mask: 0xbf200000, match: 0x0c000000, kind: "neon_ldst_multi" },
-  { mask: 0xbf60f000, match: 0x0d40c000, kind: "neon_ld1r" },
+  { mask: 0xbf40d000, match: 0x0d40c000, kind: "neon_ld1r" },
   // Exact single-word / tightly masked system/branch forms first
   { mask: 0xffffffff, match: 0xd503201f, kind: "nop" },
   { mask: 0xffffffff, match: 0xd503203f, kind: "yield" },
@@ -319,20 +328,34 @@ const PATTERNS: readonly PatternEntry[] = [
 
   // Advanced SIMD (NEON) and Cryptographic Extensions
   { mask: 0x9f200400, match: 0x0e200400, kind: "neon_3same" },
+  { mask: 0x9f60c400, match: 0x0e400400, kind: "neon_3same_fp16" },
   { mask: 0x9f200c00, match: 0x0e200000, kind: "neon_3diff" },
   { mask: 0x9fe0fc00, match: 0x0e809400, kind: "neon_dotprod" },
   { mask: 0xffffcc00, match: 0x4e284800, kind: "neon_aes" },
   { mask: 0xfffe0c00, match: 0x5e280800, kind: "neon_sha2reg" },
   { mask: 0xffe08c00, match: 0x5e000000, kind: "neon_sha3reg" },
+  { mask: 0xdfe0fc00, match: 0x4e80a400, kind: "neon_i8mm_vec" },
+  { mask: 0xffe0fc00, match: 0x4e80ac00, kind: "neon_i8mm_vec" },
+  { mask: 0xbfe0fc00, match: 0x0e809c00, kind: "neon_i8mm_vec" },
+  { mask: 0xbfe0fc00, match: 0x2e40fc00, kind: "neon_bf16_vec" },
+  { mask: 0xffe0fc00, match: 0x6e40ec00, kind: "neon_bf16_vec" },
+  { mask: 0xbfe0fc00, match: 0x2ec0fc00, kind: "neon_bf16_vec" },
   { mask: 0x9fe08400, match: 0x0e000400, kind: "neon_copy" },
   { mask: 0xbf208c00, match: 0x0e000800, kind: "neon_perm" },
   { mask: 0xbfe08400, match: 0x2e000000, kind: "neon_ext" },
   { mask: 0xbfe08c00, match: 0x0e000000, kind: "neon_tbl" },
   { mask: 0x9f3e0c00, match: 0x0e200800, kind: "neon_2misc" },
+  { mask: 0x9f7e0c00, match: 0x0e780800, kind: "neon_2misc_fp16" },
   { mask: 0x9f3e0c00, match: 0x0e300800, kind: "neon_across" },
   { mask: 0x9ff80c00, match: 0x0f000400, kind: "neon_modimm" },
+  { mask: 0xbff8fc00, match: 0x0f00fc00, kind: "neon_modimm_fp16" },
   { mask: 0x9f800400, match: 0x0f000400, kind: "neon_shimm" },
+  { mask: 0x9f000400, match: 0x0f000000, kind: "neon_indexed" },
   { mask: 0xfffffc00, match: 0x5ef1b800, kind: "neon_scalar_addp" },
+  { mask: 0xff3e0c00, match: 0x7e300800, kind: "neon_scalar_fp_pairwise" },
+  { mask: 0xff7e0c00, match: 0x5e300800, kind: "neon_scalar_fp_pairwise" },
+  { mask: 0xdf7e0c00, match: 0x5e780800, kind: "neon_scalar_2misc_fp16" },
+  { mask: 0xff60fc00, match: 0x5e403c00, kind: "neon_scalar_frecps_fp16" },
   { mask: 0xdfbffc00, match: 0x5e21d800, kind: "neon_scalar_cvtf" },
   { mask: 0xdfbffc00, match: 0x5ea1b800, kind: "neon_scalar_fcvtz" },
   { mask: 0xdfbffc00, match: 0x5ea1d800, kind: "neon_scalar_frecpe" },
@@ -979,8 +1002,8 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
 
   if (kind === "fp3src") {
     const ftype = (word >>> 22) & 3;
-    if (ftype !== 0 && ftype !== 1) return failAt(bytes, offset, "unsupported fp3src ftype");
-    const tag = ftype === 0 ? "s" : "d";
+    if (ftype !== 0 && ftype !== 1 && ftype !== 3) return failAt(bytes, offset, "unsupported fp3src ftype");
+    const tag = ftype === 0 ? "s" : ftype === 1 ? "d" : "h";
     const o1 = (word >>> 21) & 1;
     const o0 = (word >>> 15) & 1;
     const ra = (word >>> 10) & 31;
@@ -996,19 +1019,21 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
       if (opcode === 6) return okInsn(bytes, offset, "fmov", gpr(rd, true, false) + ", v" + String(rn) + ".d[1]");
       return okInsn(bytes, offset, "fmov", "v" + String(rd) + ".d[1], " + gpr(rn, true, false));
     }
-    if (ftype !== 0 && ftype !== 1) return failAt(bytes, offset, "unsupported fp_int_cvt ftype");
-    const tag = ftype === 0 ? "s" : "d";
+    if (ftype !== 0 && ftype !== 1 && ftype !== 3) return failAt(bytes, offset, "unsupported fp_int_cvt ftype");
+    const tag = ftype === 0 ? "s" : ftype === 1 ? "d" : "h";
     if (rmode === 0 && (opcode === 6 || opcode === 7)) {
-      if ((wide && ftype !== 1) || (!wide && ftype !== 0)) return failAt(bytes, offset, "fmov width mismatch");
+      if (ftype !== 3 && ((wide && ftype !== 1) || (!wide && ftype !== 0))) return failAt(bytes, offset, "fmov width mismatch");
       if (opcode === 6) return okInsn(bytes, offset, "fmov", gpr(rd, wide, false) + ", " + fpReg(rn, tag));
       return okInsn(bytes, offset, "fmov", fpReg(rd, tag) + ", " + gpr(rn, wide, false));
     }
     if (rmode === 0 && (opcode === 2 || opcode === 3)) {
       return okInsn(bytes, offset, opcode === 2 ? "scvtf" : "ucvtf", fpReg(rd, tag) + ", " + gpr(rn, wide, false));
     }
-    if (opcode === 0 || opcode === 1) {
-      const modes = ["n", "p", "m", "z"];
-      const mnem = "fcvt" + (modes[rmode] as string) + (opcode === 0 ? "s" : "u");
+    if (opcode === 0 || opcode === 1 || (rmode === 0 && (opcode === 4 || opcode === 5))) {
+      const mnem =
+        opcode === 4 ? "fcvtas" :
+        opcode === 5 ? "fcvtau" :
+        "fcvt" + (["n", "p", "m", "z"][rmode] as string) + (opcode === 0 ? "s" : "u");
       return okInsn(bytes, offset, mnem, gpr(rd, wide, false) + ", " + fpReg(rn, tag));
     }
     return failAt(bytes, offset, "unallocated fp_int_cvt opcode");
@@ -1017,17 +1042,17 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
   if (kind === "fp2src") {
     const ftype = (word >>> 22) & 3;
     const opcode = (word >>> 12) & 15;
-    if (ftype !== 0 && ftype !== 1) return failAt(bytes, offset, "unsupported fp2src ftype");
+    if (ftype !== 0 && ftype !== 1 && ftype !== 3) return failAt(bytes, offset, "unsupported fp2src ftype");
     const mnems = ["fmul", "fdiv", "fadd", "fsub", "fmax", "fmin", "fmaxnm", "fminnm", "fnmul"];
     if (opcode >= mnems.length) return failAt(bytes, offset, "unallocated fp2src opcode");
-    const tag = ftype === 0 ? "s" : "d";
+    const tag = ftype === 0 ? "s" : ftype === 1 ? "d" : "h";
     return okInsn(bytes, offset, mnems[opcode] as string, fpReg(rd, tag) + ", " + fpReg(rn, tag) + ", " + fpReg(rm, tag));
   }
 
   if (kind === "fcsel") {
     const ftype = (word >>> 22) & 3;
-    if (ftype !== 0 && ftype !== 1) return failAt(bytes, offset, "unsupported fcsel ftype");
-    const tag = ftype === 0 ? "s" : "d";
+    if (ftype !== 0 && ftype !== 1 && ftype !== 3) return failAt(bytes, offset, "unsupported fcsel ftype");
+    const tag = ftype === 0 ? "s" : ftype === 1 ? "d" : "h";
     const cond = COND_CODE[(word >>> 12) & 15] as string;
     return okInsn(bytes, offset, "fcsel", fpReg(rd, tag) + ", " + fpReg(rn, tag) + ", " + fpReg(rm, tag) + ", " + cond);
   }
@@ -1035,11 +1060,13 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
   if (kind === "fp1src") {
     const ftype = (word >>> 22) & 3;
     const opcode = (word >>> 15) & 0x3f;
-    if (ftype !== 0 && ftype !== 1) return failAt(bytes, offset, "unsupported fp1src ftype");
-    const tag = ftype === 0 ? "s" : "d";
+    if (ftype !== 0 && ftype !== 1 && ftype !== 3) return failAt(bytes, offset, "unsupported fp1src ftype");
+    const tag = ftype === 0 ? "s" : ftype === 1 ? "d" : "h";
     if (opcode === 0) return okInsn(bytes, offset, "fmov", fpReg(rd, tag) + ", " + fpReg(rn, tag));
-    if (opcode === 4 && ftype === 1) return okInsn(bytes, offset, "fcvt", fpReg(rd, "s") + ", " + fpReg(rn, "d"));
-    if (opcode === 5 && ftype === 0) return okInsn(bytes, offset, "fcvt", fpReg(rd, "d") + ", " + fpReg(rn, "s"));
+    if (opcode === 4 && (ftype === 1 || ftype === 3)) return okInsn(bytes, offset, "fcvt", fpReg(rd, "s") + ", " + fpReg(rn, tag));
+    if (opcode === 5 && (ftype === 0 || ftype === 3)) return okInsn(bytes, offset, "fcvt", fpReg(rd, "d") + ", " + fpReg(rn, tag));
+    if (opcode === 7 && (ftype === 0 || ftype === 1)) return okInsn(bytes, offset, "fcvt", fpReg(rd, "h") + ", " + fpReg(rn, tag));
+    if (opcode === 6 && ftype === 1) return okInsn(bytes, offset, "bfcvt", fpReg(rd, "h") + ", " + fpReg(rn, "s"));
     const map: Record<number, string> = {
       1: "fabs", 2: "fneg", 3: "fsqrt",
       8: "frintn", 9: "frintp", 10: "frintm", 11: "frintz", 12: "frinta", 14: "frintx", 15: "frinti",
@@ -1052,19 +1079,19 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
   if (kind === "fcmp") {
     const ftype = (word >>> 22) & 3;
     const opc = (word >>> 3) & 3;
-    if (ftype !== 0 && ftype !== 1) return failAt(bytes, offset, "unsupported fcmp ftype");
+    if (ftype !== 0 && ftype !== 1 && ftype !== 3) return failAt(bytes, offset, "unsupported fcmp ftype");
     const isZero = (opc & 1) === 1;
     if (isZero && rm !== 0) return failAt(bytes, offset, "fcmp #0.0 with nonzero Rm");
-    const tag = ftype === 0 ? "s" : "d";
+    const tag = ftype === 0 ? "s" : ftype === 1 ? "d" : "h";
     const mnem = (opc & 2) === 0 ? "fcmp" : "fcmpe";
     return okInsn(bytes, offset, mnem, fpReg(rn, tag) + ", " + (isZero ? "#0.0" : fpReg(rm, tag)));
   }
 
   if (kind === "fp_imm") {
     const ftype = (word >>> 22) & 3;
-    if (ftype !== 0 && ftype !== 1) return failAt(bytes, offset, "unsupported fp_imm ftype");
+    if (ftype !== 0 && ftype !== 1 && ftype !== 3) return failAt(bytes, offset, "unsupported fp_imm ftype");
     const imm8 = (word >>> 13) & 0xff;
-    const tag = ftype === 0 ? "s" : "d";
+    const tag = ftype === 0 ? "s" : ftype === 1 ? "d" : "h";
     return okInsn(bytes, offset, "fmov", fpReg(rd, tag) + ", #" + hexSigned(imm8));
   }
 
@@ -1092,6 +1119,10 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
       else if (opcode === 5) mnem = u === 0 ? "sqsub" : "uqsub";
       else if (opcode === 6) mnem = u === 0 ? "cmgt" : "cmhi";
       else if (opcode === 7) mnem = u === 0 ? "cmge" : "cmhs";
+      else if (opcode === 8) mnem = u === 0 ? "sshl" : "ushl";
+      else if (opcode === 9) mnem = u === 0 ? "sqshl" : "uqshl";
+      else if (opcode === 10) mnem = u === 0 ? "srshl" : "urshl";
+      else if (opcode === 11) mnem = u === 0 ? "sqrshl" : "uqrshl";
       else if (opcode === 17) mnem = u === 0 ? "cmtst" : "cmeq";
       if (mnem !== "") {
         return okInsn(bytes, offset, mnem, vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", " + vecArr(rm, arr));
@@ -1100,11 +1131,19 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
     if (size !== 3) {
       const arr = arrName(size, q);
       let mnem = "";
-      if (opcode === 19 && u === 0) mnem = "mul";
+      if (opcode === 0) mnem = u === 0 ? "shadd" : "uhadd";
+      else if (opcode === 2) mnem = u === 0 ? "srhadd" : "urhadd";
+      else if (opcode === 4) mnem = u === 0 ? "shsub" : "uhsub";
+      else if (opcode === 19 && u === 0) mnem = "mul";
+      else if (opcode === 19 && u === 1 && size === 0) mnem = "pmul";
       else if (opcode === 18) mnem = u === 0 ? "mla" : "mls";
+      else if (opcode === 15) mnem = u === 0 ? "saba" : "uaba";
       else if (opcode === 12) mnem = u === 0 ? "smax" : "umax";
       else if (opcode === 13) mnem = u === 0 ? "smin" : "umin";
       else if (opcode === 14) mnem = u === 0 ? "sabd" : "uabd";
+      else if (opcode === 20) mnem = u === 0 ? "smaxp" : "umaxp";
+      else if (opcode === 21) mnem = u === 0 ? "sminp" : "uminp";
+      else if (opcode === 22 && (size === 1 || size === 2)) mnem = u === 0 ? "sqdmulh" : "sqrdmulh";
       if (mnem !== "") {
         return okInsn(bytes, offset, mnem, vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", " + vecArr(rm, arr));
       }
@@ -1129,14 +1168,19 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
         else if (opcode === 30) mnem = "fmin";
         else if (opcode === 31) mnem = "frsqrts";
       } else if (u === 1 && hi === 0) {
-        if (opcode === 27) mnem = "fmul";
+        if (opcode === 24) mnem = "fmaxnmp";
+        else if (opcode === 26) mnem = "faddp";
+        else if (opcode === 27) mnem = "fmul";
         else if (opcode === 28) mnem = "fcmge";
         else if (opcode === 29) mnem = "facge";
+        else if (opcode === 30) mnem = "fmaxp";
         else if (opcode === 31) mnem = "fdiv";
       } else {
-        if (opcode === 26) mnem = "fabd";
+        if (opcode === 24) mnem = "fminnmp";
+        else if (opcode === 26) mnem = "fabd";
         else if (opcode === 28) mnem = "fcmgt";
         else if (opcode === 29) mnem = "facgt";
+        else if (opcode === 30) mnem = "fminp";
       }
       if (mnem !== "") {
         return okInsn(bytes, offset, mnem, vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", " + vecArr(rm, arr));
@@ -1145,28 +1189,80 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
     return failAt(bytes, offset, "unallocated neon_3same");
   }
 
+  if (kind === "neon_3same_fp16") {
+    const a = (word >>> 23) & 1;
+    const opcode = (word >>> 11) & 7;
+    const arr = q === 1 ? "8h" : "4h";
+    let mnem = "";
+    if (u === 0 && a === 0) {
+      if (opcode === 0) mnem = "fmaxnm";
+      else if (opcode === 1) mnem = "fmla";
+      else if (opcode === 2) mnem = "fadd";
+      else if (opcode === 3) mnem = "fmulx";
+      else if (opcode === 4) mnem = "fcmeq";
+      else if (opcode === 6) mnem = "fmax";
+      else if (opcode === 7) mnem = "frecps";
+    } else if (u === 0 && a === 1) {
+      if (opcode === 0) mnem = "fminnm";
+      else if (opcode === 1) mnem = "fmls";
+      else if (opcode === 2) mnem = "fsub";
+      else if (opcode === 6) mnem = "fmin";
+      else if (opcode === 7) mnem = "frsqrts";
+    } else if (u === 1 && a === 0) {
+      if (opcode === 0) mnem = "fmaxnmp";
+      else if (opcode === 2) mnem = "faddp";
+      else if (opcode === 3) mnem = "fmul";
+      else if (opcode === 4) mnem = "fcmge";
+      else if (opcode === 5) mnem = "facge";
+      else if (opcode === 6) mnem = "fmaxp";
+      else if (opcode === 7) mnem = "fdiv";
+    } else {
+      if (opcode === 0) mnem = "fminnmp";
+      else if (opcode === 2) mnem = "fabd";
+      else if (opcode === 4) mnem = "fcmgt";
+      else if (opcode === 5) mnem = "facgt";
+      else if (opcode === 6) mnem = "fminp";
+    }
+    if (mnem !== "") {
+      return okInsn(bytes, offset, mnem, vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", " + vecArr(rm, arr));
+    }
+    return failAt(bytes, offset, "unallocated neon_3same_fp16");
+  }
+
   if (kind === "neon_3diff") {
     const opcode = (word >>> 12) & 15;
-    if (size <= 2 && (opcode === 0 || opcode === 1 || opcode === 8 || opcode === 10 || opcode === 12)) {
+    if (size <= 2) {
       const dstArr = arrName(size + 1, 1);
       const narrowArr = arrName(size, q);
-      if (opcode === 0) {
-        const mnem = u === 0 ? (q === 1 ? "saddl2" : "saddl") : (q === 1 ? "uaddl2" : "uaddl");
-        return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, narrowArr) + ", " + vecArr(rm, narrowArr));
+      if (opcode === 4 || opcode === 6) {
+        const mnem =
+          opcode === 4
+            ? (u === 0 ? (q === 1 ? "addhn2" : "addhn") : (q === 1 ? "raddhn2" : "raddhn"))
+            : (u === 0 ? (q === 1 ? "subhn2" : "subhn") : (q === 1 ? "rsubhn2" : "rsubhn"));
+        return okInsn(bytes, offset, mnem, vecArr(rd, narrowArr) + ", " + vecArr(rn, dstArr) + ", " + vecArr(rm, dstArr));
       }
-      if (opcode === 1) {
-        const mnem = u === 0 ? (q === 1 ? "saddw2" : "saddw") : (q === 1 ? "uaddw2" : "uaddw");
+      if (opcode === 1 || opcode === 3) {
+        const mnem =
+          opcode === 1
+            ? (u === 0 ? (q === 1 ? "saddw2" : "saddw") : (q === 1 ? "uaddw2" : "uaddw"))
+            : (u === 0 ? (q === 1 ? "ssubw2" : "ssubw") : (q === 1 ? "usubw2" : "usubw"));
         return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, dstArr) + ", " + vecArr(rm, narrowArr));
       }
-      let mnem: string;
-      if (opcode === 8) {
-        mnem = u === 0 ? (q === 1 ? "smlal2" : "smlal") : (q === 1 ? "umlal2" : "umlal");
-      } else if (opcode === 10) {
-        mnem = u === 0 ? (q === 1 ? "smlsl2" : "smlsl") : (q === 1 ? "umlsl2" : "umlsl");
-      } else {
-        mnem = u === 0 ? (q === 1 ? "smull2" : "smull") : (q === 1 ? "umull2" : "umull");
+      let mnem = "";
+      if (opcode === 0) mnem = u === 0 ? (q === 1 ? "saddl2" : "saddl") : (q === 1 ? "uaddl2" : "uaddl");
+      else if (opcode === 2) mnem = u === 0 ? (q === 1 ? "ssubl2" : "ssubl") : (q === 1 ? "usubl2" : "usubl");
+      else if (opcode === 5) mnem = u === 0 ? (q === 1 ? "sabal2" : "sabal") : (q === 1 ? "uabal2" : "uabal");
+      else if (opcode === 7) mnem = u === 0 ? (q === 1 ? "sabdl2" : "sabdl") : (q === 1 ? "uabdl2" : "uabdl");
+      else if (opcode === 8) mnem = u === 0 ? (q === 1 ? "smlal2" : "smlal") : (q === 1 ? "umlal2" : "umlal");
+      else if (opcode === 9 && u === 0 && size >= 1) mnem = q === 1 ? "sqdmlal2" : "sqdmlal";
+      else if (opcode === 10) mnem = u === 0 ? (q === 1 ? "smlsl2" : "smlsl") : (q === 1 ? "umlsl2" : "umlsl");
+      else if (opcode === 11 && u === 0 && size >= 1) mnem = q === 1 ? "sqdmlsl2" : "sqdmlsl";
+      else if (opcode === 12) mnem = u === 0 ? (q === 1 ? "smull2" : "smull") : (q === 1 ? "umull2" : "umull");
+      else if (opcode === 13 && u === 0 && size >= 1) mnem = q === 1 ? "sqdmull2" : "sqdmull";
+      else if (opcode === 14 && u === 0 && size === 0) mnem = q === 1 ? "pmull2" : "pmull";
+      if (mnem !== "") {
+        return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, narrowArr) + ", " + vecArr(rm, narrowArr));
       }
-      return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, narrowArr) + ", " + vecArr(rm, narrowArr));
     }
     if (u === 0 && size === 3 && opcode === 14) {
       const mnem = q === 1 ? "pmull2" : "pmull";
@@ -1209,6 +1305,31 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
     }
     if (op === 6) return okInsn(bytes, offset, "sha256su1", vecArr(rd, "4s") + ", " + vecArr(rn, "4s") + ", " + vecArr(rm, "4s"));
     return failAt(bytes, offset, "unallocated neon_sha3reg");
+  }
+
+  if (kind === "neon_i8mm_vec") {
+    const op6 = (word >>> 10) & 0x3f;
+    if (op6 === 0x27) {
+      const dstArr = q === 1 ? "4s" : "2s";
+      const srcArr = q === 1 ? "16b" : "8b";
+      return okInsn(bytes, offset, "usdot", vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr) + ", " + vecArr(rm, srcArr));
+    }
+    const mnem = op6 === 0x2b ? "usmmla" : (u === 0 ? "smmla" : "ummla");
+    return okInsn(bytes, offset, mnem, vecArr(rd, "4s") + ", " + vecArr(rn, "16b") + ", " + vecArr(rm, "16b"));
+  }
+
+  if (kind === "neon_bf16_vec") {
+    const op6 = (word >>> 10) & 0x3f;
+    const a = (word >>> 23) & 1;
+    if (a === 0 && op6 === 0x3f) {
+      const dstArr = q === 1 ? "4s" : "2s";
+      const srcArr = q === 1 ? "8h" : "4h";
+      return okInsn(bytes, offset, "bfdot", vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr) + ", " + vecArr(rm, srcArr));
+    }
+    if (a === 0 && op6 === 0x3b) {
+      return okInsn(bytes, offset, "bfmmla", vecArr(rd, "4s") + ", " + vecArr(rn, "8h") + ", " + vecArr(rm, "8h"));
+    }
+    return okInsn(bytes, offset, q === 1 ? "bfmlalt" : "bfmlalb", vecArr(rd, "4s") + ", " + vecArr(rn, "8h") + ", " + vecArr(rm, "8h"));
   }
 
   if (kind === "neon_copy") {
@@ -1296,16 +1417,28 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
       const arr = arrName(0, q);
       return okInsn(bytes, offset, u === 0 ? "cnt" : "mvn", vecArr(rd, arr) + ", " + vecArr(rn, arr));
     }
+    if (u === 1 && opcode === 5 && size === 1) {
+      const arr = arrName(0, q);
+      return okInsn(bytes, offset, "rbit", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+    }
+    if (opcode === 4 && size <= 2) {
+      const arr = arrName(size, q);
+      return okInsn(bytes, offset, u === 0 ? "cls" : "clz", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+    }
     if ((opcode === 2 || opcode === 6) && size <= 2) {
       const srcArr = arrName(size, q);
       const dstArr = size === 2 && q === 0 ? "1d" : arrName(size + 1, q);
       const mnem = opcode === 6 ? (u === 0 ? "sadalp" : "uadalp") : (u === 0 ? "saddlp" : "uaddlp");
       return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr));
     }
-    if (u === 0 && opcode === 18 && size <= 2) {
+    if ((opcode === 18 || opcode === 20) && size <= 2) {
       const dstArr = arrName(size, q);
       const srcArr = arrName(size + 1, 1);
-      return okInsn(bytes, offset, q === 1 ? "xtn2" : "xtn", vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr));
+      const mnem =
+        opcode === 18
+          ? (u === 0 ? (q === 1 ? "xtn2" : "xtn") : (q === 1 ? "sqxtun2" : "sqxtun"))
+          : (u === 0 ? (q === 1 ? "sqxtn2" : "sqxtn") : (q === 1 ? "uqxtn2" : "uqxtn"));
+      return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr));
     }
     if (u === 1 && opcode === 19 && size <= 2) {
       const dstArr = arrName(size + 1, 1);
@@ -1319,6 +1452,8 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
     }
     if (!(size === 3 && q === 0)) {
       const arr = arrName(size, q);
+      if (opcode === 3) return okInsn(bytes, offset, u === 0 ? "suqadd" : "usqadd", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      if (opcode === 7) return okInsn(bytes, offset, u === 0 ? "sqabs" : "sqneg", vecArr(rd, arr) + ", " + vecArr(rn, arr));
       if (opcode === 11) return okInsn(bytes, offset, u === 0 ? "abs" : "neg", vecArr(rd, arr) + ", " + vecArr(rn, arr));
       if (opcode === 8) return okInsn(bytes, offset, u === 0 ? "cmgt" : "cmge", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #0");
       if (opcode === 9) return okInsn(bytes, offset, u === 0 ? "cmeq" : "cmle", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #0");
@@ -1326,6 +1461,24 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
     }
     const sz = size & 1;
     const hi = (size >>> 1) & 1;
+    if (opcode === 23 && u === 0 && hi === 0) {
+      const dstArr = sz === 0 ? "4s" : "2d";
+      const srcArr = sz === 0 ? (q === 1 ? "8h" : "4h") : (q === 1 ? "4s" : "2s");
+      return okInsn(bytes, offset, q === 1 ? "fcvtl2" : "fcvtl", vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr));
+    }
+    if (opcode === 22 && u === 0 && hi === 0) {
+      const dstArr = sz === 0 ? (q === 1 ? "8h" : "4h") : (q === 1 ? "4s" : "2s");
+      const srcArr = sz === 0 ? "4s" : "2d";
+      return okInsn(bytes, offset, q === 1 ? "fcvtn2" : "fcvtn", vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr));
+    }
+    if (opcode === 22 && u === 1 && hi === 0 && sz === 1) {
+      const dstArr = q === 1 ? "4s" : "2s";
+      return okInsn(bytes, offset, q === 1 ? "fcvtxn2" : "fcvtxn", vecArr(rd, dstArr) + ", " + vecArr(rn, "2d"));
+    }
+    if (opcode === 22 && u === 0 && hi === 1 && sz === 0) {
+      const dstArr = q === 1 ? "8h" : "4h";
+      return okInsn(bytes, offset, q === 1 ? "bfcvtn2" : "bfcvtn", vecArr(rd, dstArr) + ", " + vecArr(rn, "4s"));
+    }
     if (!(sz === 1 && q === 0)) {
       const arr = sz === 0 ? (q === 1 ? "4s" : "2s") : "2d";
       if (hi === 1) {
@@ -1333,14 +1486,48 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
         if (opcode === 13) return okInsn(bytes, offset, u === 0 ? "fcmeq" : "fcmle", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #0.0");
         if (opcode === 14 && u === 0) return okInsn(bytes, offset, "fcmlt", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #0.0");
         if (opcode === 15) return okInsn(bytes, offset, u === 0 ? "fabs" : "fneg", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+        if (opcode === 24 && u === 0) return okInsn(bytes, offset, "frintp", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+        if (opcode === 25) return okInsn(bytes, offset, u === 0 ? "frintz" : "frinti", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+        if (opcode === 26) return okInsn(bytes, offset, u === 0 ? "fcvtps" : "fcvtpu", vecArr(rd, arr) + ", " + vecArr(rn, arr));
         if (opcode === 27) return okInsn(bytes, offset, u === 0 ? "fcvtzs" : "fcvtzu", vecArr(rd, arr) + ", " + vecArr(rn, arr));
         if (opcode === 29) return okInsn(bytes, offset, u === 0 ? "frecpe" : "frsqrte", vecArr(rd, arr) + ", " + vecArr(rn, arr));
         if (opcode === 31 && u === 1) return okInsn(bytes, offset, "fsqrt", vecArr(rd, arr) + ", " + vecArr(rn, arr));
-      } else if (opcode === 29) {
-        return okInsn(bytes, offset, u === 0 ? "scvtf" : "ucvtf", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      } else {
+        if (opcode === 24) return okInsn(bytes, offset, u === 0 ? "frintn" : "frinta", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+        if (opcode === 25) return okInsn(bytes, offset, u === 0 ? "frintm" : "frintx", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+        if (opcode === 26) return okInsn(bytes, offset, u === 0 ? "fcvtns" : "fcvtnu", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+        if (opcode === 27) return okInsn(bytes, offset, u === 0 ? "fcvtms" : "fcvtmu", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+        if (opcode === 28) return okInsn(bytes, offset, u === 0 ? "fcvtas" : "fcvtau", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+        if (opcode === 29) return okInsn(bytes, offset, u === 0 ? "scvtf" : "ucvtf", vecArr(rd, arr) + ", " + vecArr(rn, arr));
       }
     }
     return failAt(bytes, offset, "unallocated neon_2misc");
+  }
+
+  if (kind === "neon_2misc_fp16") {
+    const a = (word >>> 23) & 1;
+    const opcode = (word >>> 12) & 31;
+    const arr = q === 1 ? "8h" : "4h";
+    if (a === 1) {
+      if (opcode === 12) return okInsn(bytes, offset, u === 0 ? "fcmgt" : "fcmge", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #0.0");
+      if (opcode === 13) return okInsn(bytes, offset, u === 0 ? "fcmeq" : "fcmle", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #0.0");
+      if (opcode === 14 && u === 0) return okInsn(bytes, offset, "fcmlt", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #0.0");
+      if (opcode === 15) return okInsn(bytes, offset, u === 0 ? "fabs" : "fneg", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      if (opcode === 24 && u === 0) return okInsn(bytes, offset, "frintp", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      if (opcode === 25) return okInsn(bytes, offset, u === 0 ? "frintz" : "frinti", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      if (opcode === 26) return okInsn(bytes, offset, u === 0 ? "fcvtps" : "fcvtpu", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      if (opcode === 27) return okInsn(bytes, offset, u === 0 ? "fcvtzs" : "fcvtzu", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      if (opcode === 29) return okInsn(bytes, offset, u === 0 ? "frecpe" : "frsqrte", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      if (opcode === 31 && u === 1) return okInsn(bytes, offset, "fsqrt", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+    } else {
+      if (opcode === 24) return okInsn(bytes, offset, u === 0 ? "frintn" : "frinta", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      if (opcode === 25) return okInsn(bytes, offset, u === 0 ? "frintm" : "frintx", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      if (opcode === 26) return okInsn(bytes, offset, u === 0 ? "fcvtns" : "fcvtnu", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      if (opcode === 27) return okInsn(bytes, offset, u === 0 ? "fcvtms" : "fcvtmu", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      if (opcode === 28) return okInsn(bytes, offset, u === 0 ? "fcvtas" : "fcvtau", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      if (opcode === 29) return okInsn(bytes, offset, u === 0 ? "scvtf" : "ucvtf", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+    }
+    return failAt(bytes, offset, "unallocated neon_2misc_fp16");
   }
 
   if (kind === "neon_across") {
@@ -1363,7 +1550,130 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
       if (opcode === 12) return okInsn(bytes, offset, isMin ? "fminnmv" : "fmaxnmv", fpReg(rd, "s") + ", " + vecArr(rn, "4s"));
       if (opcode === 15) return okInsn(bytes, offset, isMin ? "fminv" : "fmaxv", fpReg(rd, "s") + ", " + vecArr(rn, "4s"));
     }
+    if (u === 0 && (size & 1) === 0) {
+      const isMin = (size & 2) !== 0;
+      const arr = q === 1 ? "8h" : "4h";
+      if (opcode === 12) return okInsn(bytes, offset, isMin ? "fminnmv" : "fmaxnmv", fpReg(rd, "h") + ", " + vecArr(rn, arr));
+      if (opcode === 15) return okInsn(bytes, offset, isMin ? "fminv" : "fmaxv", fpReg(rd, "h") + ", " + vecArr(rn, arr));
+    }
     return failAt(bytes, offset, "unallocated neon_across");
+  }
+
+  if (kind === "neon_modimm_fp16") {
+    const imm8 = (((word >>> 16) & 7) << 5) | rn;
+    const arr = q === 1 ? "8h" : "4h";
+    return okInsn(bytes, offset, "fmov", vecArr(rd, arr) + ", #" + hexSigned(imm8));
+  }
+
+  if (kind === "neon_indexed") {
+    const lBit = (word >>> 21) & 1;
+    const mBit = (word >>> 20) & 1;
+    const rmLow = (word >>> 16) & 15;
+    const opcode = (word >>> 12) & 15;
+    const hBit = (word >>> 11) & 1;
+    if (size === 2 && opcode === 14) {
+      const vm = (mBit << 4) | rmLow;
+      const idx = (hBit << 1) | lBit;
+      const dstArr = q === 1 ? "4s" : "2s";
+      const srcArr = q === 1 ? "16b" : "8b";
+      return okInsn(
+        bytes,
+        offset,
+        u === 0 ? "sdot" : "udot",
+        vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr) + ", v" + String(vm) + ".4b[" + String(idx) + "]",
+      );
+    }
+    if (u === 0 && opcode === 15) {
+      if (size === 2 || size === 0) {
+        const vm = (mBit << 4) | rmLow;
+        const idx = (hBit << 1) | lBit;
+        const dstArr = q === 1 ? "4s" : "2s";
+        const srcArr = q === 1 ? "16b" : "8b";
+        return okInsn(
+          bytes,
+          offset,
+          size === 2 ? "usdot" : "sudot",
+          vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr) + ", v" + String(vm) + ".4b[" + String(idx) + "]",
+        );
+      }
+      if (size === 1) {
+        const vm = (mBit << 4) | rmLow;
+        const idx = (hBit << 1) | lBit;
+        const dstArr = q === 1 ? "4s" : "2s";
+        const srcArr = q === 1 ? "8h" : "4h";
+        return okInsn(
+          bytes,
+          offset,
+          "bfdot",
+          vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr) + ", v" + String(vm) + ".2h[" + String(idx) + "]",
+        );
+      }
+      const idx = (hBit << 2) | (lBit << 1) | mBit;
+      return okInsn(
+        bytes,
+        offset,
+        q === 1 ? "bfmlalt" : "bfmlalb",
+        vecArr(rd, "4s") + ", " + vecArr(rn, "8h") + ", v" + String(rmLow) + ".h[" + String(idx) + "]",
+      );
+    }
+    if ((opcode === 1 || opcode === 5 || opcode === 9) && (size === 0 || size === 2 || size === 3)) {
+      let mnem = "";
+      if (u === 0 && opcode === 1) mnem = "fmla";
+      else if (u === 0 && opcode === 5) mnem = "fmls";
+      else if (u === 0 && opcode === 9) mnem = "fmul";
+      else if (u === 1 && opcode === 9) mnem = "fmulx";
+      if (mnem !== "") {
+        if (size === 3 && (q === 0 || lBit !== 0)) return failAt(bytes, offset, "invalid F64 indexed FP");
+        const vm = size === 0 ? rmLow : ((mBit << 4) | rmLow);
+        const idx = size === 0 ? ((hBit << 2) | (lBit << 1) | mBit) : size === 2 ? ((hBit << 1) | lBit) : hBit;
+        const arr = size === 0 ? (q === 1 ? "8h" : "4h") : size === 2 ? (q === 1 ? "4s" : "2s") : "2d";
+        const tag = size === 0 ? "h" : size === 2 ? "s" : "d";
+        return okInsn(
+          bytes,
+          offset,
+          mnem,
+          vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", v" + String(vm) + "." + tag + "[" + String(idx) + "]",
+        );
+      }
+    }
+    if (size === 1 || size === 2) {
+      const vm = size === 1 ? rmLow : ((mBit << 4) | rmLow);
+      const idx = size === 1 ? ((hBit << 2) | (lBit << 1) | mBit) : ((hBit << 1) | lBit);
+      const tag = size === 1 ? "h" : "s";
+      let same = "";
+      if (u === 1 && opcode === 0) same = "mla";
+      else if (u === 1 && opcode === 4) same = "mls";
+      else if (u === 0 && opcode === 8) same = "mul";
+      else if (u === 0 && opcode === 12) same = "sqdmulh";
+      else if (u === 0 && opcode === 13) same = "sqrdmulh";
+      if (same !== "") {
+        const arr = size === 1 ? (q === 1 ? "8h" : "4h") : (q === 1 ? "4s" : "2s");
+        return okInsn(
+          bytes,
+          offset,
+          same,
+          vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", v" + String(vm) + "." + tag + "[" + String(idx) + "]",
+        );
+      }
+      let lng = "";
+      if (opcode === 2) lng = u === 0 ? (q === 1 ? "smlal2" : "smlal") : (q === 1 ? "umlal2" : "umlal");
+      else if (opcode === 3 && u === 0) lng = q === 1 ? "sqdmlal2" : "sqdmlal";
+      else if (opcode === 6) lng = u === 0 ? (q === 1 ? "smlsl2" : "smlsl") : (q === 1 ? "umlsl2" : "umlsl");
+      else if (opcode === 7 && u === 0) lng = q === 1 ? "sqdmlsl2" : "sqdmlsl";
+      else if (opcode === 10) lng = u === 0 ? (q === 1 ? "smull2" : "smull") : (q === 1 ? "umull2" : "umull");
+      else if (opcode === 11 && u === 0) lng = q === 1 ? "sqdmull2" : "sqdmull";
+      if (lng !== "") {
+        const dstArr = size === 1 ? "4s" : "2d";
+        const srcArr = size === 1 ? (q === 1 ? "8h" : "4h") : (q === 1 ? "4s" : "2s");
+        return okInsn(
+          bytes,
+          offset,
+          lng,
+          vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr) + ", v" + String(vm) + "." + tag + "[" + String(idx) + "]",
+        );
+      }
+    }
+    return failAt(bytes, offset, "unallocated neon_indexed");
   }
 
   if (kind === "neon_modimm") {
@@ -1406,6 +1716,47 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
     return okInsn(bytes, offset, "addp", fpReg(rd, "d") + ", " + vecArr(rn, "2d"));
   }
 
+  if (kind === "neon_scalar_fp_pairwise") {
+    const isMin = ((word >>> 23) & 1) !== 0;
+    const sz = (word >>> 22) & 1;
+    const opcode = (word >>> 12) & 31;
+    let mnem = "";
+    if (opcode === 12) mnem = isMin ? "fminnmp" : "fmaxnmp";
+    else if (opcode === 13 && !isMin) mnem = "faddp";
+    else if (opcode === 15) mnem = isMin ? "fminp" : "fmaxp";
+    if (mnem !== "") {
+      const isFp16 = u === 0;
+      const tag = isFp16 ? "h" : sz === 0 ? "s" : "d";
+      const arr = isFp16 ? "2h" : sz === 0 ? "2s" : "2d";
+      return okInsn(bytes, offset, mnem, fpReg(rd, tag) + ", " + vecArr(rn, arr));
+    }
+    return failAt(bytes, offset, "unallocated neon_scalar_fp_pairwise");
+  }
+
+  if (kind === "neon_scalar_2misc_fp16") {
+    const a = (word >>> 23) & 1;
+    const opcode = (word >>> 12) & 31;
+    if (a === 0) {
+      if (opcode === 26) return okInsn(bytes, offset, u === 0 ? "fcvtns" : "fcvtnu", fpReg(rd, "h") + ", " + fpReg(rn, "h"));
+      if (opcode === 27) return okInsn(bytes, offset, u === 0 ? "fcvtms" : "fcvtmu", fpReg(rd, "h") + ", " + fpReg(rn, "h"));
+      if (opcode === 28) return okInsn(bytes, offset, u === 0 ? "fcvtas" : "fcvtau", fpReg(rd, "h") + ", " + fpReg(rn, "h"));
+      if (opcode === 29) return okInsn(bytes, offset, u === 0 ? "scvtf" : "ucvtf", fpReg(rd, "h") + ", " + fpReg(rn, "h"));
+    } else {
+      if (opcode === 12) return okInsn(bytes, offset, u === 0 ? "fcmgt" : "fcmge", fpReg(rd, "h") + ", " + fpReg(rn, "h") + ", #0.0");
+      if (opcode === 13) return okInsn(bytes, offset, u === 0 ? "fcmeq" : "fcmle", fpReg(rd, "h") + ", " + fpReg(rn, "h") + ", #0.0");
+      if (opcode === 14 && u === 0) return okInsn(bytes, offset, "fcmlt", fpReg(rd, "h") + ", " + fpReg(rn, "h") + ", #0.0");
+      if (opcode === 26) return okInsn(bytes, offset, u === 0 ? "fcvtps" : "fcvtpu", fpReg(rd, "h") + ", " + fpReg(rn, "h"));
+      if (opcode === 27) return okInsn(bytes, offset, u === 0 ? "fcvtzs" : "fcvtzu", fpReg(rd, "h") + ", " + fpReg(rn, "h"));
+      if (opcode === 29) return okInsn(bytes, offset, u === 0 ? "frecpe" : "frsqrte", fpReg(rd, "h") + ", " + fpReg(rn, "h"));
+    }
+    return failAt(bytes, offset, "unallocated neon_scalar_2misc_fp16");
+  }
+
+  if (kind === "neon_scalar_frecps_fp16") {
+    const a = (word >>> 23) & 1;
+    return okInsn(bytes, offset, a === 0 ? "frecps" : "frsqrts", fpReg(rd, "h") + ", " + fpReg(rn, "h") + ", " + fpReg(rm, "h"));
+  }
+
   if (kind === "neon_scalar_cvtf") {
     const tag = ((word >>> 22) & 1) === 0 ? "s" : "d";
     const mnem = u === 0 ? "scvtf" : "ucvtf";
@@ -1437,15 +1788,20 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
     const immb = (word >>> 16) & 7;
     const opcode = (word >>> 11) & 31;
     const immhb = (immh << 3) | immb;
-    if (opcode === 16 && u === 0 && (immh & 8) === 0) {
+    if ((opcode === 16 || opcode === 17 || opcode === 18 || opcode === 19) && (immh & 8) === 0) {
       const szIdx = (immh & 4) !== 0 ? 2 : (immh & 2) !== 0 ? 1 : 0;
       const esize = 8 << szIdx;
       const dstArr = arrName(szIdx, q);
       const srcArr = arrName(szIdx + 1, 1);
+      const baseMnem =
+        opcode === 16 ? (u === 0 ? "shrn" : "sqshrun") :
+        opcode === 17 ? (u === 0 ? "rshrn" : "sqrshrun") :
+        opcode === 18 ? (u === 0 ? "sqshrn" : "uqshrn") :
+        (u === 0 ? "sqrshrn" : "uqrshrn");
       return okInsn(
         bytes,
         offset,
-        q === 1 ? "shrn2" : "shrn",
+        q === 1 ? baseMnem + "2" : baseMnem,
         vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr) + ", #" + String(2 * esize - immhb),
       );
     }
@@ -1472,8 +1828,20 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
     if (opcode === 10 && u === 1) {
       return okInsn(bytes, offset, "sli", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #" + String(immhb - esize));
     }
+    if (opcode === 12 && u === 1) {
+      return okInsn(bytes, offset, "sqshlu", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #" + String(immhb - esize));
+    }
+    if (opcode === 14) {
+      return okInsn(bytes, offset, u === 0 ? "sqshl" : "uqshl", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #" + String(immhb - esize));
+    }
     if (opcode === 8 && u === 1) {
       return okInsn(bytes, offset, "sri", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #" + String(2 * esize - immhb));
+    }
+    if (opcode === 6) {
+      return okInsn(bytes, offset, u === 0 ? "srsra" : "ursra", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #" + String(2 * esize - immhb));
+    }
+    if (opcode === 4) {
+      return okInsn(bytes, offset, u === 0 ? "srshr" : "urshr", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #" + String(2 * esize - immhb));
     }
     if (opcode === 2) {
       return okInsn(bytes, offset, u === 0 ? "ssra" : "usra", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #" + String(2 * esize - immhb));
@@ -1488,16 +1856,21 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
     const isPost = ((word >>> 23) & 1) !== 0;
     const isLoad = ((word >>> 22) & 1) !== 0;
     const rm = (word >>> 16) & 31;
-    if (!isPost && rm !== 0) return failAt(bytes, offset, "non-post-index ld1/st1 requires Rm=0");
+    if (!isPost && rm !== 0) return failAt(bytes, offset, "non-post-index ld1..4/st1..4 requires Rm=0");
     const opcode = (word >>> 12) & 15;
     let nregs = 0;
-    if (opcode === 7) nregs = 1;
-    else if (opcode === 10) nregs = 2;
-    else if (opcode === 6) nregs = 3;
-    else if (opcode === 2) nregs = 4;
+    let structNum = 1;
+    if (opcode === 7) { nregs = 1; structNum = 1; }
+    else if (opcode === 10) { nregs = 2; structNum = 1; }
+    else if (opcode === 6) { nregs = 3; structNum = 1; }
+    else if (opcode === 2) { nregs = 4; structNum = 1; }
+    else if (opcode === 8) { nregs = 2; structNum = 2; }
+    else if (opcode === 4) { nregs = 3; structNum = 3; }
+    else if (opcode === 0) { nregs = 4; structNum = 4; }
     else return failAt(bytes, offset, "unallocated neon_ldst_multi");
     const bytesPerReg = q === 1 ? 16 : 8;
     const elemSize = (word >>> 10) & 3;
+    if (elemSize === 3 && q === 0 && structNum > 1) return failAt(bytes, offset, "ld2..4/st2..4 size=3 requires Q=1");
     const arr = elemSize === 3 && q === 0 ? "1d" : arrName(elemSize, q);
     const list: string[] = [];
     for (let i = 0; i < nregs; i++) list.push(vecArr((rd + i) & 31, arr));
@@ -1506,22 +1879,27 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
     if (isPost) {
       ops += rm === 31 ? ", #" + String(nregs * bytesPerReg) : ", " + gpr(rm, true, false);
     }
-    return okInsn(bytes, offset, isLoad ? "ld1" : "st1", ops);
+    return okInsn(bytes, offset, (isLoad ? "ld" : "st") + String(structNum), ops);
   }
 
   if (kind === "neon_ld1r") {
     const isPost = ((word >>> 23) & 1) !== 0;
+    const rBit = (word >>> 21) & 1;
+    const opcBit = (word >>> 13) & 1;
+    const nregs = 1 + rBit + (opcBit === 1 ? 2 : 0);
     const rm = (word >>> 16) & 31;
-    if (!isPost && rm !== 0) return failAt(bytes, offset, "non-post-index ld1r requires Rm=0");
+    if (!isPost && rm !== 0) return failAt(bytes, offset, "non-post-index ld1r..4r requires Rm=0");
     const elemSize = (word >>> 10) & 3;
     const elemBytes = 1 << elemSize;
     const arr = elemSize === 3 && q === 0 ? "1d" : arrName(elemSize, q);
+    const list: string[] = [];
+    for (let i = 0; i < nregs; i++) list.push(vecArr((rd + i) & 31, arr));
     const base = gpr(rn, true, true);
-    let ops = "{" + vecArr(rd, arr) + "}, [" + base + "]";
+    let ops = "{" + list.join(", ") + "}, [" + base + "]";
     if (isPost) {
-      ops += rm === 31 ? ", #" + String(elemBytes) : ", " + gpr(rm, true, false);
+      ops += rm === 31 ? ", #" + String(nregs * elemBytes) : ", " + gpr(rm, true, false);
     }
-    return okInsn(bytes, offset, "ld1r", ops);
+    return okInsn(bytes, offset, "ld" + String(nregs) + "r", ops);
   }
 
   return failAt(bytes, offset, "unknown pattern kind");
