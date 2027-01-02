@@ -232,7 +232,14 @@ import {
 } from "../../foreign/macho-symbols.ts";
 import { archById, type ArchDescriptor } from "../../arch/descriptor.ts";
 import { defaultProfileForArch } from "../../arch/dispatch.ts";
-import { defaultForeignProveBindings, foreignAbiSpecFor, isForeignAbiId, resolveForeignAbiContext, type ForeignProveDefaults } from "../../foreign/abi.ts";
+import {
+  defaultForeignProveBindings,
+  foreignAbiSpecFor,
+  isForeignAbiId,
+  isGuestExecForeignSignature,
+  resolveForeignAbiContext,
+  type ForeignProveDefaults,
+} from "../../foreign/abi.ts";
 import { writeBytesAtomic } from "../../foreign/native-patch-apply.ts";
 import { verifyFramelessLeafReplacement } from "../../foreign/native-patch-check.ts";
 import {
@@ -6428,6 +6435,14 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
     return equivErr(acValidated.code, acValidated.message);
   }
   const argContract = acValidated.contract;
+  if (argContract.kind !== "opaque-ints" && !isGuestExecForeignSignature(argContract.kind)) {
+    return equivErr(
+      "prove-equiv-unsupported-contract",
+      `arg_contract "${argContract.kind}" is a multi-buffer/writable preset not yet supported by --equiv-orig`,
+    );
+  }
+  const equivArgContractKind: "opaque-ints" | "buf-len-to-u64" | "bytes-slice-to-u64" | "string-to-u64" =
+    argContract.kind === "opaque-ints" ? "opaque-ints" : argContract.kind;
 
   const profileRaw: LeafProfile | null =
     arch.id === "linux-aarch64" ? arm64ProfileById(manifest.profile) : profileById(manifest.profile);
@@ -6584,7 +6599,7 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
     verificationSubjectDigest: provenance.subject.verification_subject_digest,
     origBytes: resolved.codeBytes,
     newBytes,
-    argContractKind: argContract.kind,
+    argContractKind: equivArgContractKind,
     ptrReg,
     lenReg,
     preservedRegs: equivPreservedRegs,

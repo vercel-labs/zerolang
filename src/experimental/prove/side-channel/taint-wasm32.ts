@@ -78,13 +78,13 @@ import type {
 } from "./types.ts";
 
 const MAX_RPO_PASSES = 64;
-const MAX_WASM_STACK = 256;
-const MAX_WASM_LOCALS = 256;
+const MAX_WASM_STACK = 1024;
+const MAX_WASM_LOCALS = 1024;
 const MAX_WASM_GLOBALS = 256;
 /** Per-function body byte cap for Wasm CT analysis (128 KiB to admit unrolled CT crypto kernels). */
 const MAX_WASM_CT_BODY_BYTES = 131_072;
 /** Aggregate lazily-allocated taint-state slot budget `(locals + globals + stack) * leaderStates`. */
-const MAX_WASM_CT_STATE_SLOTS = 262_144;
+const MAX_WASM_CT_STATE_SLOTS = 1_048_576;
 /** Aggregate byte budget across all lazily allocated region interval taint maps (16 MiB). */
 const MAX_TAINT_TOTAL_BYTES = 16 * 1024 * 1024;
 
