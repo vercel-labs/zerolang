@@ -64,6 +64,122 @@ export const WIN32_X64_LAYOUT = {
   stackReserveHeaderRva: 0xe0,
 } as const;
 
+/**
+ * Opt-in `xplat-large-v1` Windows x86-64 PE32+ layout (256 KiB code + 1 MiB rodata).
+ * Keeps `.text` (`0x1000..0x1BFFF`), `.rdata` (`0x1C000..0x1FFFF`), `.ctx`, `.shim`, and
+ * `.scratch` at their exact `xplat-112k-v1` RVAs so all 33 audited host thunks stay bit-identical,
+ * followed contiguously by `.core` (`0x3C000..0x7FFFF`, trampolines `0x3FC00..0x3FFFF`,
+ * `core_main` `0x40000..0x7FFFF`) and `.rodata` (`0x80000..0x17FFFF`, `rodataOffsetFromCore = 0x40000`).
+ */
+export const WIN32_X64_LARGE_LAYOUT = {
+  textSize: 0x1b000,
+  coreSecRva: 0x3c000,
+  coreSecSize: 0x44000,
+  coreSecRawPtr: 0x20000,
+  trampolineBaseRva: 0x3fc00,
+  trampolineTopRva: 0x3fff0,
+  coreRva: 0x40000,
+  coreMaxBytes: 0x40000,
+  rodataRva: 0x80000,
+  rodataBytes: 0x100000,
+  rodataRawPtr: 0x64000,
+  totalFileBytes: 0x164000,
+  sizeOfImage: 0x180000,
+} as const;
+
+/** Verbatim 5-byte x86-64 bridge at `0x4000` (`jmp +0x3bffb -> 0x40000`) for `xplat-large-v1`. */
+export const WIN32_X64_LARGE_ENTRY_BRIDGE_HEX = "e9 fb bf 03 00";
+
+/** Fixed RVA inside the `0x1123..0x1280` `.text` gap where Win32 x86-64 CPU gates live. */
+export const WIN32_X64_CPU_GATE_RVA = 0x1180;
+
+/**
+ * Hand-authored verbatim Win32 x86-64 startup CPUID/XGETBV gates at `0x1180`.
+ * Uses canonical `frame-rbp` prolog (`push rbp; mov rbp, rsp; and rsp, -16; sub rsp, 0x20`),
+ * calls `IAT[0]` `ExitProcess(126)` on missing features, and tail-jumps to `_start` (`0x1000`) on pass.
+ */
+export const WIN32_X64_CPU_GATE_HEX: Readonly<Record<"x86-64-v2" | "x86-64-v3" | "x86-64-v4", string>> = {
+  "x86-64-v2": `
+    55 48 89 e5 48 83 e4 f0 48 83 ec 20
+    31 c0 0f a2 83 f8 01 72 21
+    b8 01 00 00 00 0f a2 81 e1 01 22 98 00 81 f9 01 22 98 00 75 0c
+    b8 01 00 00 80 0f a2 f6 c1 01 75 0d
+    b9 7e 00 00 00 ff 15 3f ae 01 00 0f 0b
+    48 89 ec 5d e9 34 fe ff ff
+  `,
+  "x86-64-v3": `
+    55 48 89 e5 48 83 e4 f0 48 83 ec 20
+    31 c0 0f a2 83 f8 07 72 45
+    b8 01 00 00 00 0f a2 81 e1 01 12 d8 18 81 f9 01 12 d8 18 75 30
+    31 c9 0f 01 d0 83 e0 06 83 f8 06 75 23
+    b8 07 00 00 00 31 c9 0f a2 81 e3 28 01 00 00 81 fb 28 01 00 00 75 0c
+    b8 01 00 00 80 0f a2 f6 c1 20 75 0d
+    b9 7e 00 00 00 ff 15 1b ae 01 00 0f 0b
+    48 89 ec 5d e9 10 fe ff ff
+  `,
+  "x86-64-v4": `
+    55 48 89 e5 48 83 e4 f0 48 83 ec 20
+    31 c0 0f a2 83 f8 07 72 43
+    b8 01 00 00 00 0f a2 81 e1 01 12 d8 18 81 f9 01 12 d8 18 75 2e
+    31 c9 0f 01 d0 24 e6 3c e6 75 23
+    b8 07 00 00 00 31 c9 0f a2 81 e3 28 01 03 d0 81 fb 28 01 03 d0 75 0c
+    b8 01 00 00 80 0f a2 f6 c1 20 75 0d
+    b9 7e 00 00 00 ff 15 1d ae 01 00 0f 0b
+    48 89 ec 5d e9 12 fe ff ff
+  `,
+};
+
+/**
+ * Hand-authored verbatim `veh_handler` override for `xplat-large-v1` at `0x1280`:
+ * widens the in-image code range check from `0x17000` (`[0x1000, 0x18000)`) to
+ * `0x7F000` (`[0x1000, 0x80000)`) so faults inside `.core` (`0x40000..0x7FFFF`) are caught.
+ */
+export const WIN32_X64_VEH_HANDLER_LARGE_HEX = `
+55                             ; 1280: push rbp
+48 89 e5                       ; 1281: mov rbp, rsp
+48 83 e4 f0                    ; 1284: and rsp, -16
+48 83 ec 30                    ; 1288: sub rsp, 0x30
+48 8b 11                       ; 128c: mov rdx, [rcx]
+4c 8b 41 08                    ; 128f: mov r8, [rcx + 8]
+8b 02                          ; 1293: mov eax, [rdx]
+4d 8b 88 f8 00 00 00           ; 1295: mov r9, [r8 + 0xf8]
+89 45 f8                       ; 129c: mov [rbp - 8], eax
+4c 89 4d f0                    ; 129f: mov [rbp - 16], r9
+3d 03 00 00 80                 ; 12a3: cmp eax, 0x80000003
+74 07                          ; 12a8: je +7
+3d 04 00 00 80                 ; 12aa: cmp eax, 0x80000004
+75 18                          ; 12af: jne +24
+ff 15 a1 ad 01 00              ; 12b1: call [rip + 0x1ada1] -> IsDebuggerPresent
+85 c0                          ; 12b7: test eax, eax
+75 48                          ; 12b9: jnz +72
+8b 45 f8                       ; 12bb: mov eax, [rbp - 8]
+3d 03 00 00 80                 ; 12be: cmp eax, 0x80000003
+74 45                          ; 12c3: je +69
+4c 8b 4d f0                    ; 12c5: mov r9, [rbp - 16]
+4c 2b 0d 50 2d 02 00           ; 12c9: sub r9, [rip + 0x22d50]
+49 81 e9 00 10 00 00           ; 12d0: sub r9, 0x1000
+49 81 f9 00 f0 07 00           ; 12d7: cmp r9, 0x7f000 (covers .text + .core)
+72 2a                          ; 12de: jb +42
+3d 05 00 00 c0                 ; 12e0: cmp eax, 0xc0000005
+74 23                          ; 12e5: je +35
+3d fd 00 00 c0                 ; 12e7: cmp eax, 0xc00000fd
+74 1c                          ; 12ec: je +28
+3d 1d 00 00 c0                 ; 12ee: cmp eax, 0xc000001d
+74 15                          ; 12f3: je +21
+3d 96 00 00 c0                 ; 12f5: cmp eax, 0xc0000096
+74 0e                          ; 12fa: je +14
+3d 94 00 00 c0                 ; 12fc: cmp eax, 0xc0000094
+74 07                          ; 1301: je +7
+31 c0                          ; 1303: xor eax, eax
+48 89 ec                       ; 1305: mov rsp, rbp
+5d                             ; 1308: pop rbp
+c3                             ; 1309: ret
+48 c7 c1 ff ff ff ff           ; 130a: mov rcx, -1
+89 c2                          ; 1311: mov edx, eax
+ff 15 ef ac 01 00              ; 1313: call [rip + 0x1acef] -> TerminateProcess
+0f 0b                          ; 1319: ud2
+`;
+
 /** Fixed `KERNEL32.dll` IAT imports at `0x1C000 + index * 8`. */
 export const WIN32_X64_KERNEL32_IMPORTS: readonly string[] = [
   "ExitProcess",                    // 0:  0x1C000
@@ -3725,7 +3841,11 @@ c3                             ; 3b01: ret
   },
 ];
 
-export function buildWin32X64Trampolines(enabledSlotIndices: ReadonlySet<number>): Uint8Array {
+export function buildWin32X64Trampolines(
+  enabledSlotIndices: ReadonlySet<number>,
+  trampolineTopRva: number = WIN32_X64_LAYOUT.trampolineTopRva,
+  trampolineBaseRva: number = WIN32_X64_LAYOUT.trampolineBaseRva,
+): Uint8Array {
   const table = new Uint8Array(WIN32_X64_LAYOUT.trampolineBytes);
   table.fill(0xcc); // int3 trap on every disabled / reserved slot
 
@@ -3739,8 +3859,8 @@ export function buildWin32X64Trampolines(enabledSlotIndices: ReadonlySet<number>
   for (const slot of enabledSlotIndices) {
     const targetRva = thunkBySlot.get(slot);
     if (targetRva === undefined) continue;
-    const entryRva = WIN32_X64_LAYOUT.trampolineTopRva - slot * 16;
-    const off = entryRva - WIN32_X64_LAYOUT.trampolineBaseRva;
+    const entryRva = trampolineTopRva - slot * 16;
+    const off = entryRva - trampolineBaseRva;
     if (off < 0 || off + 16 > table.length) continue;
     // Direct `jmp rel32` (5 B) followed by 11 x `0xCC` trap padding
     table[off] = 0xe9;
@@ -3753,6 +3873,27 @@ export function parseWin32ShimChunkBytes(chunk: Win32X64ShimChunk): readonly num
   const parsed = parseHexInput(chunk.hex);
   if (!parsed.ok) {
     throw new Error(`Invalid hex in win32 shim chunk ${chunk.name}: ${parsed.error}`);
+  }
+  return parsed.bytes;
+}
+
+/** Parses the pinned verbatim Win32 x86-64 CPU gate for `x86-64-v2/v3/v4` (null for `x86-64-v1`). */
+export function parseWin32X64CpuGateBytes(cpuLevel: string): number[] | null {
+  if (cpuLevel !== "x86-64-v2" && cpuLevel !== "x86-64-v3" && cpuLevel !== "x86-64-v4") {
+    return null;
+  }
+  const parsed = parseHexInput(WIN32_X64_CPU_GATE_HEX[cpuLevel]);
+  if (!parsed.ok) {
+    throw new Error(`Invalid hex in win32-x86_64 cpu gate ${cpuLevel}: ${parsed.error.message}`);
+  }
+  return parsed.bytes;
+}
+
+/** Parses a verbatim hex snippet for Win32 x86-64 large-layout helpers. */
+export function parseWin32X64FixedHex(label: string, hex: string): number[] {
+  const parsed = parseHexInput(hex);
+  if (!parsed.ok) {
+    throw new Error(`Invalid hex in win32-x86_64 ${label}: ${parsed.error.message}`);
   }
   return parsed.bytes;
 }

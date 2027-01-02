@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 
 import {
   MAX_PORTABLE_STACK_BYTES,
+  MAX_PROBED_PORTABLE_STACK_BYTES,
   targetById,
   type IsaId,
   type NativeXplatTargetId,
@@ -238,12 +239,12 @@ export function computeVerifiedSubjectV2Digest(input: VerifiedSubjectV2Input): S
   if (
     !Number.isSafeInteger(input.max_stack_bytes) ||
     input.max_stack_bytes < 0 ||
-    input.max_stack_bytes > MAX_PORTABLE_STACK_BYTES
+    input.max_stack_bytes > MAX_PROBED_PORTABLE_STACK_BYTES
   ) {
     return {
       ok: false,
       code: "subject-v2-invalid-stack",
-      message: `max_stack_bytes must be an integer in [0, ${String(MAX_PORTABLE_STACK_BYTES)}]`,
+      message: `max_stack_bytes must be an integer in [0, ${String(MAX_PROBED_PORTABLE_STACK_BYTES)}]`,
     };
   }
   if (!Number.isSafeInteger(input.actual_rodata_bytes) || input.actual_rodata_bytes < 0) {
@@ -533,13 +534,20 @@ export function validatePortableReceipt(
   return { ok: true };
 }
 
-/** Validates a declared `max_stack_bytes` value against the fixed portable ceiling. */
-export function validatePortableStackBound(maxStackBytes: number): ReceiptValidationResult {
-  if (!Number.isInteger(maxStackBytes) || maxStackBytes < 0 || maxStackBytes > MAX_PORTABLE_STACK_BYTES) {
+/**
+ * Validates a declared `max_stack_bytes` value against the default 192 KiB portable ceiling
+ * (or the opt-in 2 MiB probed-stack ceiling when `allowProbedStack === true`).
+ */
+export function validatePortableStackBound(
+  maxStackBytes: number,
+  allowProbedStack: boolean = false,
+): ReceiptValidationResult {
+  const ceiling = allowProbedStack ? MAX_PROBED_PORTABLE_STACK_BYTES : MAX_PORTABLE_STACK_BYTES;
+  if (!Number.isInteger(maxStackBytes) || maxStackBytes < 0 || maxStackBytes > ceiling) {
     return {
       ok: false,
       code: "stack-bound-out-of-range",
-      message: `max_stack_bytes must be an integer in [0, ${String(MAX_PORTABLE_STACK_BYTES)}]`,
+      message: `max_stack_bytes must be an integer in [0, ${String(ceiling)}]`,
     };
   }
   return { ok: true };

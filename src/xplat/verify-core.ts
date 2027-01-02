@@ -20,6 +20,8 @@ import type { DecodedInsn, SubRegKind } from "../arch/insn.ts";
 import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
 import {
+  ARM64_FEAT_CRC32,
+  ARM64_FEAT_DOTPROD,
   cpuLevelRank,
   lookupArm64FormPolicy,
   lookupX64FormPolicy,
@@ -36,10 +38,21 @@ import {
   type HostSlotSpec,
 } from "./host-abi.ts";
 import { activeSlotCountForProfiles, resolveHostSlotsWithProfiles } from "./app-v1.ts";
-import { MAX_PORTABLE_STACK_BYTES, type IsaId } from "./targets.ts";
+import {
+  MAX_PORTABLE_STACK_BYTES,
+  MAX_PROBED_PORTABLE_STACK_BYTES,
+  STACK_PROBE_PAGE_BYTES,
+  type IsaId,
+} from "./targets.ts";
 import type { CoreEntryMode } from "./receipt.ts";
 
-export type PortableCpuLevel = "x86-64-v1" | "x86-64-v2" | "x86-64-v3" | "x86-64-v4" | "armv8.0-a";
+export type PortableCpuLevel =
+  | "x86-64-v1"
+  | "x86-64-v2"
+  | "x86-64-v3"
+  | "x86-64-v4"
+  | "armv8.0-a"
+  | "armv8.2-a";
 
 export type ResolvedPortableCpuLevel =
   | { readonly ok: true; readonly portableLevel: PortableCpuLevel; readonly policyLevel: CpuLevel }
@@ -62,10 +75,13 @@ export function resolvePortableCpuLevel(isa: IsaId, rawLevel?: string): Resolved
   if (level === "armv8.0-a" || level === "armv8-a") {
     return { ok: true, portableLevel: "armv8.0-a", policyLevel: "armv8-a" };
   }
+  if (level === "armv8.2-a") {
+    return { ok: true, portableLevel: "armv8.2-a", policyLevel: "armv8-a" };
+  }
   return {
     ok: false,
     code: "core-unknown-cpu-level",
-    message: `unsupported aarch64 cpuLevel '${level}' (expected armv8.0-a)`,
+    message: `unsupported aarch64 cpuLevel '${level}' (expected armv8.0-a or armv8.2-a)`,
   };
 }
 
@@ -84,6 +100,13 @@ export type VerifyCoreOptions = {
   readonly activeProfiles?: readonly string[];
   readonly entryMode?: CoreEntryMode;
   readonly maxStackBytes?: number;
+  /**
+   * When `true` (or automatically whenever `maxStackBytes > MAX_PORTABLE_STACK_BYTES`),
+   * requires every stack allocation exceeding `STACK_PROBE_PAGE_BYTES` (4 KiB) to touch
+   * each 4 KiB page sequentially via `[rsp/sp + disp]` / `push` / pre-index `stp`
+   * (Microsoft Win64 prolog / GCC `-fstack-clash-protection` precedent).
+   */
+  readonly requireStackProbe?: boolean;
   readonly cpuLevel?: string;
   /**
    * Internal composed-mode switch: when `true` and `entryMode !== "leaf"`, defers
@@ -982,6 +1005,8 @@ type FlowState = {
   savedSlots: Map<number, string>;
   nonStackPtrMaxOff: Map<string, number>;
   nonStackIntMax: Map<string, number>;
+  /** Deepest stack depth (bytes from function entry SP) proved touched by sequential <= 4 KiB probes. */
+  probedDepth: number;
 };
 
 const X64_NONNEG_64_ALU_OPS: ReadonlySet<string> = new Set([
@@ -1350,13 +1375,19 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
   }
 
   const maxAllowedStack = opts.maxStackBytes ?? MAX_PORTABLE_STACK_BYTES;
-  if (!Number.isInteger(maxAllowedStack) || maxAllowedStack < 0 || maxAllowedStack > MAX_PORTABLE_STACK_BYTES) {
+  if (
+    !Number.isInteger(maxAllowedStack) ||
+    maxAllowedStack < 0 ||
+    maxAllowedStack > MAX_PROBED_PORTABLE_STACK_BYTES
+  ) {
     return fail(
       "core-stack-ceiling-invalid",
       0,
-      `maxStackBytes must be an integer in [0, ${String(MAX_PORTABLE_STACK_BYTES)}]`,
+      `maxStackBytes must be an integer in [0, ${String(MAX_PROBED_PORTABLE_STACK_BYTES)}]`,
     );
   }
+  const enforceStackProbes =
+    opts.requireStackProbe === true || maxAllowedStack > MAX_PORTABLE_STACK_BYTES;
 
   const cpuRes = resolvePortableCpuLevel(isa, opts.cpuLevel);
   if (!cpuRes.ok) {
@@ -1529,11 +1560,21 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
     } else {
       const formEntry = lookupArm64FormPolicy(insn);
       if (formEntry !== null && formEntry.requiredCpuFeatures !== undefined && formEntry.requiredCpuFeatures.length > 0) {
-        return fail(
-          "core-cpu-feature-disallowed",
-          insn.offset,
-          `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} requires optional AArch64 feature(s) [${formEntry.requiredCpuFeatures.join(", ")}] disallowed at ${declaredPortableLevel}`,
-        );
+        const disallowedFeats: string[] = [];
+        for (let fi = 0; fi < formEntry.requiredCpuFeatures.length; fi++) {
+          const feat = formEntry.requiredCpuFeatures[fi]!;
+          if (declaredPortableLevel === "armv8.2-a" && feat === "hwcap_asimddp") {
+            continue;
+          }
+          disallowedFeats.push(feat);
+        }
+        if (disallowedFeats.length > 0) {
+          return fail(
+            "core-cpu-feature-disallowed",
+            insn.offset,
+            `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} requires optional AArch64 feature(s) [${disallowedFeats.join(", ")}] disallowed at ${declaredPortableLevel}`,
+          );
+        }
       }
     }
 
@@ -1704,11 +1745,14 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       if (!armScan.ok) {
         return fail("core-cpu-feature-disallowed", seg.start + armScan.offset, armScan.message);
       }
-      if (armScan.featuresMask !== 0) {
+      const allowedArmFeats =
+        declaredPortableLevel === "armv8.2-a" ? (ARM64_FEAT_CRC32 | ARM64_FEAT_DOTPROD) >>> 0 : 0;
+      const extraArmFeats = (armScan.featuresMask & ~allowedArmFeats) >>> 0;
+      if (extraArmFeats !== 0) {
         return fail(
           "core-cpu-feature-disallowed",
           seg.start,
-          `byte stream requires optional AArch64 HWCAP feature mask 0x${armScan.featuresMask.toString(16)} disallowed at ${declaredPortableLevel}`,
+          `byte stream requires optional AArch64 HWCAP feature mask 0x${extraArmFeats.toString(16)} disallowed at ${declaredPortableLevel}`,
         );
       }
     }
@@ -2027,6 +2071,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       savedSlots: new Map<number, string>(),
       nonStackPtrMaxOff: initNonStackPtrs,
       nonStackIntMax: initNonStackInts,
+      probedDepth: 0,
     });
 
     const worklist: number[] = [entryIdx];
@@ -2137,6 +2182,26 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
             }
           }
         }
+        let nextCallProbed = state.probedDepth;
+        if (enforceStackProbes) {
+          if (isa === "x86_64") {
+            const callTouchDepth = nextDepth + 8;
+            if (callTouchDepth - nextCallProbed > STACK_PROBE_PAGE_BYTES) {
+              return fail(
+                "core-stack-probe-missing",
+                insn.offset,
+                `call at stack depth ${String(nextDepth)} B skips > ${String(STACK_PROBE_PAGE_BYTES)} B unprobed gap (last probed ${String(nextCallProbed)} B)`,
+              );
+            }
+            if (callTouchDepth > nextCallProbed) nextCallProbed = callTouchDepth;
+          } else if (nextDepth > nextCallProbed) {
+            return fail(
+              "core-stack-probe-missing",
+              insn.offset,
+              `bl at stack depth ${String(nextDepth)} B requires probing [sp] first (last probed ${String(nextCallProbed)} B)`,
+            );
+          }
+        }
         return {
           next: {
             defined: nextDefined,
@@ -2144,6 +2209,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
             savedSlots: nextSlots,
             nonStackPtrMaxOff: nextPtrs,
             nonStackIntMax: nextInts,
+            probedDepth: nextCallProbed,
           },
         };
       }
@@ -2361,6 +2427,88 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       applyFlagWrites(isa, insn, nextDefined);
       updateNonStackProvenance(isa, insn, state, nextPtrs, nextInts);
 
+      let nextProbed = state.probedDepth;
+      if (enforceStackProbes) {
+        const delta = stackDeltas[idx]!;
+        const isPreWritebackSp =
+          (isa === "x86_64" && insn.opClass === "push") ||
+          (isa === "aarch64" && insn.writeback === "pre" && delta > 0);
+        if (isPreWritebackSp) {
+          if (nextDepth - nextProbed > STACK_PROBE_PAGE_BYTES) {
+            return fail(
+              "core-stack-probe-missing",
+              insn.offset,
+              `stack access at depth ${String(nextDepth)} B skips > ${String(STACK_PROBE_PAGE_BYTES)} B unprobed gap (last probed ${String(nextProbed)} B)`,
+            );
+          }
+          if (nextDepth > nextProbed) nextProbed = nextDepth;
+        } else {
+          for (let mi = 0; mi < insn.memAccess.length; mi++) {
+            const ma = insn.memAccess[mi]!;
+            if (ma.base !== spName) continue;
+            if (ma.index === null && ma.disp >= 0) {
+              const touchDepth = curDepth - ma.disp;
+              if (touchDepth > nextProbed) {
+                if (touchDepth - nextProbed > STACK_PROBE_PAGE_BYTES) {
+                  return fail(
+                    "core-stack-probe-missing",
+                    insn.offset,
+                    `stack access [${spName}+0x${ma.disp.toString(16)}] at depth ${String(touchDepth)} B skips > ${String(STACK_PROBE_PAGE_BYTES)} B unprobed gap (last probed ${String(nextProbed)} B)`,
+                  );
+                }
+                nextProbed = touchDepth;
+              }
+            } else if (curDepth - nextProbed > STACK_PROBE_PAGE_BYTES) {
+              return fail(
+                "core-stack-probe-missing",
+                insn.offset,
+                `indexed stack access at depth ${String(curDepth)} B requires probing within ${String(STACK_PROBE_PAGE_BYTES)} B (last probed ${String(nextProbed)} B)`,
+              );
+            }
+          }
+        }
+
+        // Prevent unprobed SP pointer escape (`mov rbx, rsp` / `lea rbx, [rsp+...]` / `add x1, sp, ...`).
+        if (insn.memAccess.length === 0 && insn.branchKind === null) {
+          let readsSp = false;
+          for (let ri = 0; ri < insn.readsRegs.length; ri++) {
+            const norm = isa === "x86_64" ? normalizeX64Reg(insn.readsRegs[ri]!) : normalizeArm64Reg(insn.readsRegs[ri]!);
+            if (norm === spName) {
+              readsSp = true;
+              break;
+            }
+          }
+          if (readsSp) {
+            let writesOther = false;
+            for (let wi = 0; wi < insn.writesRegs.length; wi++) {
+              const norm = isa === "x86_64" ? normalizeX64Reg(insn.writesRegs[wi]!) : normalizeArm64Reg(insn.writesRegs[wi]!);
+              if (norm !== spName) {
+                writesOther = true;
+                break;
+              }
+            }
+            if (writesOther && curDepth - nextProbed > STACK_PROBE_PAGE_BYTES) {
+              return fail(
+                "core-stack-probe-missing",
+                insn.offset,
+                `deriving pointer from ${spName} at depth ${String(curDepth)} B before probing within ${String(STACK_PROBE_PAGE_BYTES)} B (last probed ${String(nextProbed)} B)`,
+              );
+            }
+          }
+        }
+
+        if (delta < 0 || isRetInsn(insn)) {
+          if (curDepth - nextProbed > STACK_PROBE_PAGE_BYTES) {
+            return fail(
+              "core-stack-probe-missing",
+              insn.offset,
+              `stack allocation of ${String(curDepth)} B exceeds ${String(STACK_PROBE_PAGE_BYTES)} B without page-touching probes (last probed ${String(nextProbed)} B)`,
+            );
+          }
+          if (nextDepth < nextProbed) nextProbed = nextDepth;
+        }
+      }
+
       return {
         next: {
           defined: nextDefined,
@@ -2368,6 +2516,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
           savedSlots: nextSlots,
           nonStackPtrMaxOff: nextPtrs,
           nonStackIntMax: nextInts,
+          probedDepth: nextProbed,
         },
       };
     };
@@ -2405,6 +2554,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
             savedSlots: new Map<number, string>(outState.savedSlots),
             nonStackPtrMaxOff: new Map<string, number>(outState.nonStackPtrMaxOff),
             nonStackIntMax: new Map<string, number>(outState.nonStackIntMax),
+            probedDepth: outState.probedDepth,
           });
           if (!inQueue.has(sIdx)) {
             worklist.push(sIdx);
@@ -2426,12 +2576,14 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
           const mergedSlots = intersectSlotMap(prevIn.savedSlots, outState.savedSlots);
           const mergedPtrs = joinBoundMap(prevIn.nonStackPtrMaxOff, outState.nonStackPtrMaxOff, wPtr);
           const mergedInts = joinBoundMap(prevIn.nonStackIntMax, outState.nonStackIntMax, wInt);
+          const mergedProbed = Math.min(prevIn.probedDepth, outState.probedDepth);
           if (
             !sameStringSet(mergedDef, prevIn.defined) ||
             !sameStringSet(mergedPres, prevIn.preserved) ||
             !sameSlotMap(mergedSlots, prevIn.savedSlots) ||
             !sameBoundMap(mergedPtrs, prevIn.nonStackPtrMaxOff) ||
-            !sameBoundMap(mergedInts, prevIn.nonStackIntMax)
+            !sameBoundMap(mergedInts, prevIn.nonStackIntMax) ||
+            mergedProbed !== prevIn.probedDepth
           ) {
             inState.set(sIdx, {
               defined: mergedDef,
@@ -2439,6 +2591,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
               savedSlots: mergedSlots,
               nonStackPtrMaxOff: mergedPtrs,
               nonStackIntMax: mergedInts,
+              probedDepth: mergedProbed,
             });
             if (!inQueue.has(sIdx)) {
               worklist.push(sIdx);

@@ -1392,14 +1392,22 @@ test("verifyCore enforces closed per-instruction CPU level and feature allowlist
   const rNeon = verifyCore({ isa: "aarch64", bytes: [0x00, 0xe4, 0x00, 0x4f, 0xc0, 0x03, 0x5f, 0xd6], allowedHostSlots: [] });
   assert.equal(rNeon.ok, true, rNeon.ok ? "" : rNeon.message);
 
-  // 9. packLinuxPortableElf refuses AVX2 at default x86-64-v1 AND refuses unsupported v3 pack without runtime CPUID gate.
+  // 9. packLinuxPortableElf refuses AVX2 at default x86-64-v1, admits x86-64-v3 with pinned CPUID/XGETBV gate, and refuses unknown levels.
   const rPackAvxDefault = packLinuxPortableElf({ coreBytes: avx2Core, allowedHostSlots: [] });
   assert.equal(rPackAvxDefault.ok, false);
   if (!rPackAvxDefault.ok) assert.equal(rPackAvxDefault.code, "core-cpu-level-exceeded");
 
   const rPackV3 = packLinuxPortableElf({ coreBytes: avx2Core, allowedHostSlots: [], cpuLevel: "x86-64-v3" });
-  assert.equal(rPackV3.ok, false);
-  if (!rPackV3.ok) assert.equal(rPackV3.code, "pack-cpu-level-unsupported");
+  assert.equal(rPackV3.ok, true, rPackV3.ok ? "" : rPackV3.message);
+  if (rPackV3.ok) {
+    // Entry point must be the pinned startup CPUID/XGETBV gate at 0x3800, not _start (0x1000).
+    const view = new DataView(rPackV3.image.buffer, rPackV3.image.byteOffset, rPackV3.image.byteLength);
+    assert.equal(view.getUint32(24, true), 0x3800);
+  }
+
+  const rPackBadCpu = packLinuxPortableElf({ coreBytes: avx2Core, allowedHostSlots: [], cpuLevel: "x86-64-v9" });
+  assert.equal(rPackBadCpu.ok, false);
+  if (!rPackBadCpu.ok) assert.equal(rPackBadCpu.code, "core-unknown-cpu-level");
 
   // 10. CLI `xplat-verify` defaults to x86-64-v1 (refusing AVX2) and admits AVX2 with `--cpu-level x86-64-v3`
   //     binding `cpu_level` into `verified_subject_digest`.

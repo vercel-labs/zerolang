@@ -32,6 +32,30 @@ export const DARWIN_ARM64_LAYOUT = {
   totalFileBytes: 0x1c000 + 1024,
 } as const;
 
+/**
+ * Opt-in `xplat-large-v1` Darwin AArch64 Mach-O layout (256 KiB `core_code` + 1 MiB `core_rodata`,
+ * single contiguous `__TEXT` segment `0x00000..0x44000` for macOS AMFI/dyld compliance,
+ * `rodataOffsetFromCore = 0x40000`, `__DATA_*` shifted by `+0x128000`).
+ */
+export const DARWIN_ARM64_LARGE_LAYOUT = {
+  baseVa: 0x1_0000_0000,
+  textSize: 0x44000,
+  shimBaseVa: 0x1000,
+  trampolineBaseVa: 0x3c00,
+  coreVa: 0x4000,
+  coreMaxBytes: 0x40000,
+  rodataVa: 0x44000,
+  rodataBytes: 0x100000,
+  codeLimit: 0x144000,
+  contextVa: 0x144000,
+  contextBytes: 0x4000,
+  shimDataVa: 0x148000,
+  shimDataBytes: 0x8000,
+  scratchVa: 0x150000,
+  scratchBytes: 0x10000,
+  linkeditVa: 0x160000,
+} as const;
+
 export const DARWIN_MAX_THUNK_BYTES = 128;
 export const DARWIN_MAX_TOTAL_SHIM_BYTES = 3584;
 
@@ -365,6 +389,162 @@ export const DARWIN_ARM64_SHIM_CHUNKS: readonly DarwinShimChunk[] = [
     0c 7d 80 d2  4a 7d 0c 9b  00 00 0a 8b  c0 03 5f d6
   ` },
 ];
+
+/**
+ * Hand-authored verbatim `xplat-large-v1` overrides for the 18 Darwin AArch64 shim chunks
+ * that address `__DATA_CTX` (`0x144000`), `__DATA_SHIM` (`0x148000`), or `__DATA_SCRATCH`
+ * (`0x150000`) via `adrp` (`+0x128` pages relative to `xplat-112k-v1`). All other 36 chunks
+ * are shared verbatim with `DARWIN_ARM64_SHIM_CHUNKS`.
+ */
+export const DARWIN_ARM64_LARGE_SHIM_OVERRIDES: Readonly<Record<string, string>> = {
+  _start: `
+    09 0a 00 f0  2a 00 80 d2  2a 01 00 f9  20 85 00 a9
+    22 11 00 f9  0b 00 80 d2  4c 78 6b f8  6c 00 00 b4
+    6b 05 00 91  fd ff ff 17  2b 0d 00 f9  6c 0a 00 f0
+    2d 00 a0 d2  2c b5 02 a9  2e 0a 00 f0  0f 00 80 52
+    cf 01 00 b9  ca 0d 00 79  ce 41 00 91  ef 05 00 11
+    ff 0d 00 71  63 ff ff 54  e0 03 09 aa  01 00 88 d2
+    22 00 80 d2  50 09 80 d2  01 10 00 d4  e0 03 09 aa
+    e4 0b 00 94  00 1c 40 92  30 00 80 d2  01 10 00 d4
+  `,
+  resolve_handle: `
+    09 3c 00 12  0a 7c 10 53  3f 01 10 71  62 01 00 54
+    2b 0a 00 f0  6b 11 09 8b  6c 0d 40 79  9f 01 00 72
+    c0 00 00 54  6c 09 40 79  9f 01 0a 6b  61 00 00 54
+    60 01 80 b9  c0 03 5f d6  00 01 80 92  c0 03 5f d6
+  `,
+  alloc_handle: `
+    29 0a 00 f0  6a 00 80 52  2b 11 0a 8b  6c 0d 40 79
+    0c 01 00 34  4a 05 00 11  5f 01 10 71  63 ff ff 54
+    d0 00 80 d2  01 10 00 d4  e0 02 80 92  c0 03 5f d6
+    6c 09 40 79  4c 00 00 35  2c 00 80 52  60 01 00 b9
+    6c 09 00 79  2d 00 80 52  6d 0d 00 79  40 41 0c 2a
+    c0 03 5f d6
+  `,
+  copy_path_p1: `
+    42 0a 00 f0  eb ff ff 17
+  `,
+  path2_sys: `
+    fd 7b be a9  f3 53 01 a9  f3 03 02 aa  f4 03 03 aa
+    ec ff ff 97  1f 00 00 f1  6b 01 00 54  e0 03 13 aa
+    e1 03 14 aa  62 0a 00 90  d2 ff ff 97  1f 00 00 f1
+    ab 00 00 54  e1 03 00 aa  40 0a 00 f0  01 10 00 d4
+    64 ff ff 97  f3 53 41 a9  fd 7b c2 a8  c0 03 5f d6
+  `,
+  pack_darwin_stat: `
+    6b 0a 00 b0  69 31 40 f9  09 00 00 f9  69 09 40 79
+    2a 2d 00 12  0a 08 00 b9  2a 7d 0c 53  0a 0c 00 b9
+    69 29 43 a9  09 28 01 a9  69 29 42 a9  09 28 02 a9
+    00 00 80 d2  c0 03 5f d6
+  `,
+  open_tcp_sock: `
+    fd 7b be a9  62 0a 00 b0  5f 7c 00 a9  09 42 80 52
+    49 00 00 79  29 04 c0 5a  49 04 00 79  09 00 40 b9
+    49 04 00 b9  40 00 80 d2  21 00 80 d2  02 00 80 d2
+    30 0c 80 d2  01 10 00 d4  26 ff ff 97  1f 00 00 f1
+    4b 00 00 54  07 00 00 94  fd 7b c2 a8  c0 03 5f d6
+  `,
+  set_nosigpipe: `
+    63 0a 00 b0  63 40 00 91  2a 00 80 52  6a 00 00 b9
+    e9 03 00 aa  e1 ff 9f d2  42 04 82 d2  84 00 80 d2
+    30 0d 80 d2  01 10 00 d4  e0 03 09 aa  c0 03 5f d6
+  `,
+  tcp_listen_finish: `
+    fd 7b be a9  f3 53 01 a9  f3 03 00 aa  f4 03 01 aa
+    61 0a 00 b0  02 02 80 d2  10 0d 80 d2  01 10 00 d4
+    22 01 00 54  e0 03 13 aa  e1 03 14 aa  50 0d 80 d2
+    01 10 00 d4  82 00 00 54  e0 03 13 aa  e1 01 00 94
+    03 00 00 14  e1 03 13 aa  d6 fe ff 97  f3 53 41 a9
+    fd 7b c2 a8  c0 03 5f d6
+  `,
+  host_stat: `
+    fd 7b be a9  f3 53 01 a9  f3 03 02 aa  f4 03 03 aa
+    6c fe ff 97  1f 00 00 f1  6b 01 00 54  61 0a 00 b0
+    50 2a 80 d2  54 00 00 35  90 2a 80 d2  01 10 00 d4
+    e8 fd ff 97  1f 00 00 f1  6b 00 00 54  e0 03 13 aa
+    84 fe ff 97  f3 53 41 a9  fd 7b c2 a8  c0 03 5f d6
+  `,
+  host_fstat: `
+    fd 7b be a9  f3 0b 00 f9  f3 03 01 aa  11 fe ff 97
+    1f 00 00 f1  2b 01 00 54  61 0a 00 b0  70 2a 80 d2
+    01 10 00 d4  d7 fd ff 97  1f 00 00 f1  6b 00 00 54
+    e0 03 13 aa  73 fe ff 97  f3 0b 40 f9  fd 7b c2 a8
+    c0 03 5f d6
+  `,
+  host_dir_read: `
+    82 d8 ff b4  fd 7b bd a9  f3 53 01 a9  ff 13 00 f9
+    f3 03 01 aa  f4 03 02 aa  ee fd ff 97  1f 00 00 f1
+    8b 02 00 54  61 0a 00 b0  21 00 20 91  02 00 81 d2
+    e3 83 00 91  10 2b 80 d2  01 10 00 d4  b1 fd ff 97
+    1f 00 00 f1  6d 01 00 54  60 0a 00 b0  00 54 20 91
+    e1 03 13 aa  82 06 00 d1  9e fe ff 97  1f 00 00 f1
+    8b 00 00 54  49 01 80 52  69 6a 20 38  00 04 00 91
+    f3 53 41 a9  fd 7b c3 a8  c0 03 5f d6
+  `,
+  host_getcwd: `
+    fd 7b be a9  f3 53 01 a9  f3 03 00 aa  f4 03 01 aa
+    09 00 80 92  40 0a 00 f0  ca 05 80 52  0a 00 00 79
+    01 00 80 d2  02 00 80 d2  b0 00 80 d2  01 10 00 d4
+    e2 01 00 54  e9 03 00 aa  42 0a 00 f0  41 06 80 d2
+    90 0b 80 d2  01 10 00 d4  22 01 00 54  e0 03 09 aa
+    d0 00 80 d2  01 10 00 d4  40 0a 00 f0  e1 03 13 aa
+    e2 03 14 aa  57 fe ff 97  03 00 00 14  e1 03 09 aa
+    88 fd ff 97  f3 53 41 a9  fd 7b c2 a8  c0 03 5f d6
+  `,
+  host_tcp_listen: `
+    fd 7b be a9  f3 53 01 a9  f3 03 02 aa  1d fe ff 97
+    1f 00 00 f1  8b 01 00 54  f4 03 00 aa  e1 ff 9f d2
+    82 00 80 d2  63 0a 00 b0  63 40 00 91  84 00 80 d2
+    30 0d 80 d2  01 10 00 d4  e0 03 14 aa  e1 03 13 aa
+    84 fe ff 97  f3 53 41 a9  fd 7b c2 a8  c0 03 5f d6
+  `,
+  host_tcp_connect: `
+    fd 7b be a9  f3 0b 00 f9  f6 fd ff 97  1f 00 00 f1
+    8b 01 00 54  f3 03 00 aa  61 0a 00 b0  02 02 80 d2
+    50 0c 80 d2  01 10 00 d4  82 00 00 54  e0 03 13 aa
+    6c fd ff 97  03 00 00 14  e1 03 13 aa  45 fd ff 97
+    f3 0b 40 f9  fd 7b c2 a8  c0 03 5f d6
+  `,
+  host_poll_wait: `
+    fd 7b bc a9  f3 53 01 a9  f5 13 00 f9  f3 03 01 aa
+    f4 03 02 aa  f5 03 00 aa  e0 03 03 aa  e1 c3 00 91
+    18 fe ff 97  e5 03 00 aa  e0 03 15 aa  19 fd ff 97
+    1f 00 00 f1  eb 01 00 54  9f 42 00 71  49 00 00 54
+    14 02 80 52  01 00 80 d2  02 00 80 d2  63 0a 00 b0
+    e4 03 14 aa  70 2d 80 d2  01 10 00 d4  d9 fc ff 97
+    1f 00 00 f1  6d 00 00 54  e1 03 13 aa  29 00 00 94
+    f5 13 40 f9  f3 53 41 a9  fd 7b c4 a8  c0 03 5f d6
+  `,
+  fill_kevent: `
+    69 0a 00 b0  23 01 00 f9  23 11 00 f9  3f fd 00 a9
+    3f fd 02 a9  0a 00 80 12  2a 11 00 79  2a 00 80 12
+    2a 51 00 79  ad 00 80 52  2e 01 80 52  3f 00 00 72
+    ab 11 8e 1a  3f 00 1e 72  ac 11 8e 1a  4d 00 80 52
+    1f 08 00 71  ab 01 8b 1a  ac 01 8c 1a  2b 15 00 79
+    2c 55 00 79  22 0d 00 f9  22 1d 00 f9  e0 03 09 aa
+    c0 03 5f d6
+  `,
+  unpack_kevents: `
+    69 0a 00 b0  0a 00 80 d2  0e 00 80 12  5f 01 00 eb
+    62 02 00 54  2b 19 40 b9  2c 11 80 79  2d 00 80 52
+    8f 00 80 52  9f 01 0e 6b  ad 01 8f 1a  2c 15 40 79
+    9f 01 11 72  af 01 1c 32  ed 11 8d 1a  9f 01 12 72
+    af 01 1d 32  ed 11 8d 1a  ab 7d 60 b3  2b 7c 81 a8
+    29 81 00 91  4a 05 00 91  ed ff ff 17  c0 03 5f d6
+  `,
+};
+
+/** Returns the audited Darwin AArch64 shim chunk list for `xplat-112k-v1` or `xplat-large-v1`. */
+export function darwinArm64ShimChunksForLayout(large: boolean): readonly DarwinShimChunk[] {
+  if (!large) return DARWIN_ARM64_SHIM_CHUNKS;
+  const out: DarwinShimChunk[] = [];
+  for (let i = 0; i < DARWIN_ARM64_SHIM_CHUNKS.length; i++) {
+    const c = DARWIN_ARM64_SHIM_CHUNKS[i]!;
+    const override = DARWIN_ARM64_LARGE_SHIM_OVERRIDES[c.name];
+    out.push(override !== undefined ? { ...c, hex: override } : c);
+  }
+  return out;
+}
 
 export function parseDarwinShimChunkBytes(chunk: DarwinShimChunk): number[] {
   const parsed = parseHexInput(chunk.hex);
