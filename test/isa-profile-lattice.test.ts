@@ -671,12 +671,64 @@ test("cumulative call-chain stack summing, alignment slack, and OS 4 KiB guard-p
   assert.equal(rRzProbed.ok, true, rRzProbed.ok ? "" : `${rRzProbed.code}: ${rRzProbed.message}`);
   assert.equal(verifyLeafIr(rzProbed, AVX512_V2_PROFILE).ok, true);
 
+  //    (b2) Stack-relative `lea rax, [rsp]` does NOT touch memory and must NOT advance probe depth!
+  const leaFakeProbe = hexBytes(
+    "48 81 ec 00 10 00 00 " + // sub rsp, 4096
+    "48 8d 04 24 " + // lea rax, [rsp] (computes address only, does not touch memory)
+    "48 c7 44 24 f8 00 00 00 00 " + // mov qword [rsp - 8], 0 (depth 4104, unprobed!)
+    "48 81 c4 00 10 00 00 c3",
+  );
+  const rLeaFake = verifyLeaf(leaFakeProbe, AVX512_V2_PROFILE);
+  assert.equal(rLeaFake.ok, false, "lea rax, [rsp] must NOT advance stack probe depth");
+  if (!rLeaFake.ok) assert.equal(rLeaFake.code, "stack-imbalance");
+  assert.equal(verifyLeafIr(leaFakeProbe, AVX512_V2_PROFILE).ok, false);
+
+  //    (b3) Masked EVEX store `vmovdqu64 [rsp]{k1}, zmm0` may fault-suppress on k1=0 and must NOT advance probe depth!
+  const maskedFakeProbe = hexBytes(
+    "48 81 ec 00 10 00 00 " + // sub rsp, 4096
+    "62 f1 7d 48 ef c0 " + // vpxord zmm0, zmm0, zmm0
+    "c5 f4 47 c9 " + // kxorw k1, k1, k1 (k1 = 0 -> fault-suppressed!)
+    "62 f1 fe 49 7f 04 24 " + // vmovdqu64 [rsp]{k1}, zmm0
+    "48 c7 44 24 f8 00 00 00 00 " + // mov qword [rsp - 8], 0 (depth 4104, unprobed!)
+    "48 81 c4 00 10 00 00 c5 f8 77 c3",
+  );
+  const rMaskedFake = verifyLeaf(maskedFakeProbe, AVX512_V2_PROFILE);
+  assert.equal(rMaskedFake.ok, false, "masked EVEX store must NOT advance stack probe depth");
+  if (!rMaskedFake.ok) assert.equal(rMaskedFake.code, "stack-imbalance");
+
+  //    (b4) `push rbx` at 4088 B touches depth 4096 (NOT 4104) — valid one-page allocation and genuine probe!
+  const pushAt4088 = hexBytes("48 81 ec f8 0f 00 00 53 5b 48 81 c4 f8 0f 00 00 c3");
+  const rPush4088 = verifyLeaf(pushAt4088, AVX512_V2_PROFILE);
+  assert.equal(rPush4088.ok, true, rPush4088.ok ? "" : `${rPush4088.code}: ${rPush4088.message}`);
+  assert.equal(rPush4088.facts?.stackBytes, 4096);
+  assert.equal(verifyLeafIr(pushAt4088, AVX512_V2_PROFILE).ok, true);
+
+  const pushAt4088ThenRz = hexBytes("48 81 ec f8 0f 00 00 53 48 c7 44 24 f8 00 00 00 00 5b 48 81 c4 f8 0f 00 00 c3");
+  const rPushRz = verifyLeaf(pushAt4088ThenRz, AVX512_V2_PROFILE);
+  assert.equal(rPushRz.ok, true, rPushRz.ok ? "" : `${rPushRz.code}: ${rPushRz.message}`);
+
+  //    (b5) AArch64 pre-index `stp x29, x30, [sp, #-16]!` at 4080 B touches depth 4096 (NOT 4112)!
+  const armStpAt4080 = wordsToBytes([0xd13fc3ff, 0xa9bf7bfd, 0xa8c17bfd, 0x913fc3ff, 0xd65f03c0]);
+  const rArmStp4080 = verifyLeaf(armStpAt4080, MODULE_ARM64_PROFILE);
+  assert.equal(rArmStp4080.ok, true, rArmStp4080.ok ? "" : `${rArmStp4080.code}: ${rArmStp4080.message}`);
+  assert.equal(rArmStp4080.facts?.stackBytes, 4096);
+  assert.equal(verifyLeafIr(armStpAt4080, MODULE_ARM64_PROFILE).ok, true);
+
   //    (c) Multi-page frame (8192 B under custom 8 KiB profile): sequential 4 KiB probing PASSES, skipping 8192 B FAILS CLOSED!
   const bigX64Profile: LeafProfile = { ...AVX512_V2_PROFILE, maxStackBytes: 8192, maxFrameBytes: 8192, maxLocalBytes: 8192 };
   const x64Skip8k = hexBytes("48 81 ec 00 20 00 00 48 c7 04 24 00 00 00 00 48 81 c4 00 20 00 00 c3");
   const rSkip8k = verifyLeaf(x64Skip8k, bigX64Profile);
   assert.equal(rSkip8k.ok, false, "unprobed 8 KiB allocation must fail closed");
   if (!rSkip8k.ok) assert.equal(rSkip8k.code, "stack-imbalance");
+
+  const x64LeaFake8k = hexBytes(
+    "48 81 ec 00 10 00 00 48 8d 04 24 " +
+    "48 81 ec 00 10 00 00 48 c7 04 24 00 00 00 00 " +
+    "48 81 c4 00 20 00 00 c3",
+  );
+  const rLeaFake8k = verifyLeaf(x64LeaFake8k, bigX64Profile);
+  assert.equal(rLeaFake8k.ok, false, "lea rax, [rsp] must NOT satisfy 4 KiB page probe before second 4 KiB sub");
+  if (!rLeaFake8k.ok) assert.equal(rLeaFake8k.code, "stack-imbalance");
 
   const x64Probe8k = hexBytes(
     "48 81 ec 00 10 00 00 48 c7 04 24 00 00 00 00 " +

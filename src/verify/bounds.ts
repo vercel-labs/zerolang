@@ -2579,23 +2579,25 @@ function checkStackProbes(
 ): Violation | null {
   if (insns.length === 0) return null;
 
-  // Fast path: if no reachable instruction can exceed one OS guard page below entry SP
-  // (accounting for red zone, call return-address push, and AArch64 callee stack), no
-  // guard-page skip is possible.
+  // Fast path: if no reachable memory access or call can exceed one OS guard page below
+  // entry SP, no guard-page skip is possible.
   let needsProbeCheck = false;
-  const maxExtra = Math.max(profile.redZoneBytes, arch.callReturnPushBytes);
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
     const state = states[i] as FlowState;
-    let effRsp = state.frame.rspOffset;
-    if (insn.writeback === "pre" && insn.stackDelta !== 0) {
-      effRsp = state.frame.rspOffset - insn.stackDelta;
-    } else if (insn.opClass === "push") {
-      effRsp = state.frame.rspOffset + 8;
-    }
-    if (effRsp + maxExtra > OS_STACK_GUARD_PAGE_BYTES) {
-      needsProbeCheck = true;
-      break;
+    if (insn.opName !== "lea" && insn.opClass !== "lea") {
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const access = insn.memAccess[m]!;
+        if (access.ripRelative || access.base !== profile.stackReg) continue;
+        // Both x86-64 (`push`: disp=-8) and AArch64 (`stp/str [sp, #-N]!`: disp=-N) encode
+        // `access.disp` relative to pre-instruction SP (`state.frame.rspOffset`).
+        const deepest = state.frame.rspOffset - access.disp;
+        if (deepest > OS_STACK_GUARD_PAGE_BYTES) {
+          needsProbeCheck = true;
+          break;
+        }
+      }
+      if (needsProbeCheck) break;
     }
     if (insn.opClass === "call") {
       const target = callTargets.get(insn.offset);
@@ -2635,28 +2637,29 @@ function checkStackProbes(
     const insn = insns[idx] as DecodedInsn;
     const state = states[idx] as FlowState;
 
-    let effRsp = state.frame.rspOffset;
-    if (insn.writeback === "pre" && insn.stackDelta !== 0) {
-      effRsp = state.frame.rspOffset - insn.stackDelta;
-    } else if (insn.opClass === "push") {
-      effRsp = state.frame.rspOffset + 8;
-    }
-
-    for (let m = 0; m < insn.memAccess.length; m++) {
-      const access = insn.memAccess[m]!;
-      if (access.ripRelative || access.base !== profile.stackReg) continue;
-      const deepest = effRsp - access.disp;
-      if (deepest > 0) {
-        if (deepest - curProbed > OS_STACK_GUARD_PAGE_BYTES) {
-          return violation(
-            "stack-imbalance",
-            insn,
-            "stack guard-page probe",
-            `stack access at depth ${String(deepest)} B skips past an unprobed ${String(OS_STACK_GUARD_PAGE_BYTES)}-byte OS stack guard page (last probed depth ${String(curProbed)} B); probe each ${String(OS_STACK_GUARD_PAGE_BYTES)}-byte page sequentially`,
-          );
-        }
-        if (deepest > curProbed) {
-          curProbed = deepest;
+    // `lea` computes an address without touching memory and never probes a stack page.
+    // Masked EVEX accesses (`evexMask` 1..7) suppress faults when the mask is zero, so
+    // they must still satisfy the guard-page check when active but cannot advance `curProbed`.
+    if (insn.opName !== "lea" && insn.opClass !== "lea") {
+      const mayFaultSuppress = insn.evexMask !== undefined && insn.evexMask !== 0;
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const access = insn.memAccess[m]!;
+        if (access.ripRelative || access.base !== profile.stackReg) continue;
+        // `access.disp` is already relative to pre-instruction SP (`state.frame.rspOffset`)
+        // for all x86-64 (`push`: disp=-8) and AArch64 (`pre`/`post` writeback) encodings.
+        const deepest = state.frame.rspOffset - access.disp;
+        if (deepest > 0) {
+          if (deepest - curProbed > OS_STACK_GUARD_PAGE_BYTES) {
+            return violation(
+              "stack-imbalance",
+              insn,
+              "stack guard-page probe",
+              `stack access at depth ${String(deepest)} B skips past an unprobed ${String(OS_STACK_GUARD_PAGE_BYTES)}-byte OS stack guard page (last probed depth ${String(curProbed)} B); probe each ${String(OS_STACK_GUARD_PAGE_BYTES)}-byte page sequentially`,
+            );
+          }
+          if (!mayFaultSuppress && deepest > curProbed) {
+            curProbed = deepest;
+          }
         }
       }
     }
