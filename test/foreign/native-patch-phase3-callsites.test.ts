@@ -1557,6 +1557,28 @@ test("AArch64 call-site retargeting skips inline literal pools inside STT_FUNC s
     const rCapApply = applyNativePatch(capBypassElf, capMan);
     assert.equal(rCapApply.ok, false);
     if (rCapApply.ok === false) assert.equal(rCapApply.code, "call-site-scan-limit");
+
+    // 5. Function WITHOUT any indirect `br` that has a `$d` inline literal pool AND a `$x`-marked
+    //    exception landing pad after `ret` calling `fn_target`: the `$x` landing pad call MUST be
+    //    retargeted while the `$d` literal pool word stays untouched!
+    const ehLandingElf = buildIndirectBrArmElf(true);
+    // Replace `br x1` at 0x1008 (`0x10008`) with plain `ret` (`c0 03 5f d6`) so there is NO `br`,
+    // leaving 0x1000c (`$d`, fake `bl`) as data and 0x10010 (`$x`, real `bl` in EH landing pad) as code!
+    ehLandingElf.set([0xc0, 0x03, 0x5f, 0xd6], 0x1008);
+    const ehLandingPath = join(dir, "arm-eh-landing-mapped.elf");
+    writeFileSync(ehLandingPath, ehLandingElf);
+    const rEhLanding = runCli([
+      "native-patch-check", "--elf", ehLandingPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", "0004008bc0035fd6",
+    ]);
+    assert.equal(rEhLanding.status, 0, rEhLanding.stdout + rEhLanding.stderr);
+    const ehLandingObj = JSON.parse(rEhLanding.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
+    assert.equal(ehLandingObj.direct_call_sites, 1, "$x-marked EH landing pad bl at 0x10010 must be retargeted even without an indirect br");
+    const appEhLanding = applyNativePatch(ehLandingElf, ehLandingObj.proposed_manifest);
+    assert.equal(appEhLanding.ok, true);
+    if (appEhLanding.ok) {
+      assert.deepEqual(appEhLanding.outputBytes.subarray(0x100c, 0x1010), ehLandingElf.subarray(0x100c, 0x1010));
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

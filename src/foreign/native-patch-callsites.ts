@@ -1276,18 +1276,20 @@ export function enumerateDirectCallSites(
       }
     }
 
-    // For any function that executed an indirect `br` (e.g. a switch jump table):
+    // For every function symbol:
     //   - If `$x`/`$d` mapping symbols cover the function, scan unvisited `$x` words as proven
-    //     code and skip `$d` words as proven data.
-    //   - Otherwise fail closed if any unvisited non-literal word looks like a branch to `targetVa`,
+    //     code (catching switch-table targets and exception landing pads even without an indirect
+    //     `br`) while skipping `$d` words and `ldr (literal)` targets as proven data.
+    //   - Otherwise, if the function executed an indirect `br` without `$x`/`$d` mapping symbols,
+    //     fail closed if any unvisited non-literal word looks like a branch to `targetVa`,
     //     because we cannot prove whether it is a jump-table target block or inline data.
     for (let i = 0; i < armExecSyms.length; i++) {
-      if (sawIndirectBr[i] === 0) continue;
       const e = armExecSyms[i]!;
       const s = e.sym;
       const vis = visitedPerSym[i]!;
       const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
       const hasMapsForSym = secMaps !== null && arm64MappingKindAt(secMaps, s.vaddr) !== null;
+      if (!hasMapsForSym && sawIndirectBr[i] === 0) continue;
       for (let off = 0; off + 4 <= s.size; off += 4) {
         if (vis[off >>> 2] !== 0) continue;
         const pc = s.vaddr + off;
@@ -1295,7 +1297,7 @@ export function enumerateDirectCallSites(
         const foff = e.fileOffset + off;
         const w = readU32LE(elfBytes, foff);
         if (hasMapsForSym) {
-          if (arm64MappingKindAt(secMaps, pc) !== "x") continue;
+          if (arm64MappingKindAt(secMaps, pc) !== "x" || literalDataVas.has(pc)) continue;
           const cls = classifyArm64Word(w, pc);
           if ((cls.kind === "b" || cls.kind === "bl") && cls.target === targetVa) {
             const exp = [
