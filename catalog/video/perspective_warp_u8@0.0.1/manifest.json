@@ -418,10 +418,13 @@
       "files": {
         "intent.md": "sha256:55cf6a9e34f861de771288aa918c770379abb45bbdf1b56f3f4d4f29ffdf6f21",
         "wasm32/code.hex": "sha256:98f5d6e718c4db94b7dc5441df6dbeaea31edaf724dee16c9175281eaee089e2",
+        "wasm32/proof.json": "sha256:64679a4e4c9c2dc5ec1ec17376669f21e3fa7de86f81d02f106ef197dc6fc6ee",
+        "wasm32/spec.json": "sha256:d7c58daa9c6b7edda02a2d01bb1b6916cc1dd5921c2ecb38d8fecfafc543d4b9",
         "wasm32/tests/public.json": "sha256:666c7851ca72e36c6065fa41c6a5fab99a1b862e574d5dbd1cdb2f8da4fc9851"
       },
-      "bundle_digest": "sha256:3f1de5ec679d7f7a16ccfa600e4e187fca6f5c4b547c75aa3960b90b4a8f48ce",
-      "tests_digest": "sha256:0c3ab35c4b8d264f991b22e8bd64aaede831f624f1faba6491475a7bd336fc15"
+      "bundle_digest": "sha256:7cb0655096de47d396598515f3d9078686dbc27b480231c098732b33e756d2d5",
+      "tests_digest": "sha256:0c3ab35c4b8d264f991b22e8bd64aaede831f624f1faba6491475a7bd336fc15",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): pixels_written in {-1} U [0..16MiB], universal 1x1 tiled Q16.16 homography identity witness over all 256 src[0] values (dst[0]=src[0], pixels_written=1), and 2D tile loop termination."
     }
   }
 }

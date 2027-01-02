@@ -420,10 +420,13 @@
       "files": {
         "intent.md": "sha256:199e121b8ee9a1dd25a65c4c8752c775706e751e015a11373ab709d386dd6edc",
         "wasm32/code.hex": "sha256:de8153de395b5f07127f96b6a9597223f1eda7e2ee79eebc4acabe4caf76321c",
+        "wasm32/proof.json": "sha256:9c7f9d05f0e4a5b193e09ff76bf37bd1f36acee20511b01c65bc6e878f184573",
+        "wasm32/spec.json": "sha256:702ddc09c0841a6816c1941eba903da4e82f7fae4edcde7b86e7637f096aaed7",
         "wasm32/tests/public.json": "sha256:e79b6e390c4c58517c8258c4fbbc1fe35fe47221ae8b2024c843023655079b9b"
       },
-      "bundle_digest": "sha256:6aeec912562ada1bba4d48cdd9e2701b844a7c2e891d1a6a3ea38254c3aa9c57",
-      "tests_digest": "sha256:2895cb505e873f69f5f1724909b1bd253c9cb9441bcf7f6965adb4d345cec4ac"
+      "bundle_digest": "sha256:b074f5bb70d0cc312fa9a9f0f20bc25a199e1e1a3f5537b16cde841c95945a5c",
+      "tests_digest": "sha256:2895cb505e873f69f5f1724909b1bd253c9cb9441bcf7f6965adb4d345cec4ac",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): rc in {-1, 0}, universal 17x17x17 tetrahedral LUT origin-corner witness (RGB=(0,0,0) -> dst[0..2]=lut[0..2] over all 2^24 corner RGB triples), and 2-loop termination."
     }
   }
 }
